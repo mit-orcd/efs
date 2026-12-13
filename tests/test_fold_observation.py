@@ -97,8 +97,8 @@ void efs_place_fragments(const struct efs_node *nodes,uint32_t count,efs_ino_t i
 static int efs_bytes_are_zero(const uint8_t *p,size_t n) { (void)p;(void)n;return 0; }
 static void hash_write_fragments(const uint8_t *p[EFS_NUM_FRAGMENTS],uint32_t n,uint32_t cs,
                                  int z,uint64_t c,uint64_t a,uint64_t b,
-                                 uint8_t sums[EFS_NUM_FRAGMENTS][EFS_HASH_SIZE]) {
-    (void)p;(void)n;(void)cs;(void)z;(void)c;(void)a;(void)b;memset(sums,42,EFS_NUM_FRAGMENTS*EFS_HASH_SIZE);
+                                 uint8_t sums[EFS_NUM_FRAGMENTS][EFS_SUM_SIZE]) {
+    (void)p;(void)n;(void)cs;(void)z;(void)c;(void)a;(void)b;memset(sums,42,EFS_NUM_FRAGMENTS*EFS_SUM_SIZE);
 }
 __thread uint64_t efs_put_snap_order; /* K122: set by the caller of the PUT */
 static unsigned puts_sent,released_landed,released_given_up;
@@ -106,7 +106,7 @@ static uint32_t put_off[4],put_len[4];
 int efs_client_put_fragments_parallel(efs_ino_t ino,uint32_t ci,
                                     efs_node_id_t nodes[EFS_NUM_FRAGMENTS],
                                     const uint8_t *buf[EFS_NUM_FRAGMENTS],uint32_t len,
-                                    const uint8_t sums[EFS_NUM_FRAGMENTS][EFS_HASH_SIZE],
+                                    const uint8_t sums[EFS_NUM_FRAGMENTS][EFS_SUM_SIZE],
                                     uint32_t off,uint32_t span,struct efs_put_ticket *ticket) {
     memset(ticket,0,sizeof(*ticket));ticket->object=42;ticket->id.seq=++puts_sent;ticket->inode_gen=9;
     ticket->delta_off=off;ticket->delta_len=span;
@@ -127,7 +127,7 @@ void efs_client_lock_dir(efs_ino_t ino) { (void)ino; }
 void efs_client_unlock_dir(efs_ino_t ino) { (void)ino; }
 int efs_client_set_chunk(struct efs_export *ex,efs_ino_t ino,uint32_t ci,
                          const efs_node_id_t nodes[EFS_NUM_FRAGMENTS],
-                         const uint8_t sums[EFS_NUM_FRAGMENTS][EFS_HASH_SIZE]) {
+                         const uint8_t sums[EFS_NUM_FRAGMENTS][EFS_SUM_SIZE]) {
     (void)ex;(void)ino;(void)ci;(void)nodes;(void)sums;++replacements;return EFS_OK;
 }
 int efs_export_set_chunk_gen(struct efs_export *ex,efs_ino_t ino,uint32_t ci,uint64_t gen) {
@@ -147,7 +147,7 @@ static int put_win_is_owned(efs_ino_t ino,uint32_t ci,uint64_t seq) { (void)ino;
 static void (*between_table_and_record)(void);
 static void putid_note(efs_ino_t ino,uint32_t ci,uint64_t obj,uint64_t seq,
                        const efs_node_id_t nodes[EFS_NUM_FRAGMENTS],
-                       const uint8_t sums[EFS_NUM_FRAGMENTS][EFS_HASH_SIZE],
+                       const uint8_t sums[EFS_NUM_FRAGMENTS][EFS_SUM_SIZE],
                        uint32_t off,uint32_t len,uint32_t n,uint64_t newest,
                       const struct efs_chunk_entry *obs,uint64_t span_base_gen,
                       const struct efs_put_ticket *ticket) {

@@ -9,7 +9,7 @@ s=(root/'src/client/read.c').read_text()
 def fn(signature):
     a=s.index(signature+'\n{');return s[a:s.index('\n}',a)+2]
 a=s.index('struct frag_get_job {');job=s[a:s.index('\n};',a)+3]
-functions=[fn(x) for x in ['static int fragment_reply_verified(const uint8_t *data, uint32_t len,\n                                   const uint8_t sum[EFS_HASH_SIZE])',
+functions=[fn(x) for x in ['static int fragment_reply_verified(const uint8_t *data, uint32_t len,\n                                   const uint8_t sum[EFS_SUM_SIZE])',
  'static int get_one_reply(struct efs_conn *conn, struct frag_get_job *j)']]
 if 'static void get_two_parallel_run(' in s:
     functions.append(fn('static void get_two_parallel_run(struct frag_get_job *jobs)'))

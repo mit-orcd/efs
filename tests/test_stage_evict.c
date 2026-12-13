@@ -33,7 +33,7 @@ static void stage_file(struct efs_export *ex, efs_ino_t ino, efs_ino_t parent,
                                          0, 0, name);
     for (uint32_t c = 0; c < nchunks; c++) {
         efs_node_id_t nodes[EFS_NUM_FRAGMENTS] = {1, 2, 3};
-        uint8_t sums[EFS_NUM_FRAGMENTS][EFS_HASH_SIZE];
+        uint8_t sums[EFS_NUM_FRAGMENTS][EFS_SUM_SIZE];
         memset(sums, (int)(c + 1), sizeof(sums));
         assert(efs_export_set_chunk(ex, ino, c, nodes, sums) == EFS_OK);
     }
@@ -96,7 +96,7 @@ static void test_forget_name(void)
     assert(efs_export_create_with_ino(ctab, TROOT, TROOT, S_IFDIR | 0755, 0, 0, "/") == TROOT);
     assert(efs_export_link(ctab, ino, TROOT, "alias") == EFS_OK);
     efs_node_id_t nodes[EFS_NUM_FRAGMENTS] = {1, 2, 3};
-    uint8_t sums[EFS_NUM_FRAGMENTS][EFS_HASH_SIZE] = {{0}};
+    uint8_t sums[EFS_NUM_FRAGMENTS][EFS_SUM_SIZE] = {{0}};
     assert(efs_export_set_chunk(&ex, ino, 0, nodes, sums) == EFS_OK);
     assert(efs_export_lookup(&ex, TROOT, old, &row) == EFS_OK);
     efs_export_forget_name(&ex, TROOT, old, ino + 1);

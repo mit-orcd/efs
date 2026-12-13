@@ -311,7 +311,7 @@ void efs_client_stage_evict_kick(void)
     assert(!ci_held && !table_held); kicks++;
     if (mutate_at_kick) {
         efs_node_id_t nodes[EFS_NUM_FRAGMENTS]={0};
-        uint8_t sums[EFS_NUM_FRAGMENTS][EFS_HASH_SIZE]={{0}};
+        uint8_t sums[EFS_NUM_FRAGMENTS][EFS_SUM_SIZE]={{0}};
         assert(efs_export_set_chunk(&g_client.export,999,999,nodes,sums)==EFS_OK);
     }
 }
@@ -336,7 +336,7 @@ static void coalesce_reset(unsigned count)
 {
     efs_export_free(&g_client.export); efs_export_init(&g_client.export,1,"coalesce");
     efs_node_id_t nodes[EFS_NUM_FRAGMENTS]={0};
-    uint8_t sums[EFS_NUM_FRAGMENTS][EFS_HASH_SIZE]={{0}};
+    uint8_t sums[EFS_NUM_FRAGMENTS][EFS_SUM_SIZE]={{0}};
     for(unsigned n=0;n<count;n++)
         assert(efs_export_set_chunk(&g_client.export,10+n,n,nodes,sums)==EFS_OK);
     ci_held=ci_locks=table_held=table_locks=lookups=grow_reads=reserves=kicks=releases=mutate_at_kick=coalesce_alloc_refuse=0;

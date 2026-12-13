@@ -244,7 +244,7 @@ __thread const struct efs_chunk_rec *efs_replay_source;
  * is allocated under the ledger lock, so the ledger stays sorted. */
 static int ledger_add(efs_ino_t ino, uint32_t ci, uint64_t gen,
                       const efs_node_id_t nodes[EFS_NUM_FRAGMENTS],
-                      const uint8_t checksums[EFS_NUM_FRAGMENTS][EFS_HASH_SIZE],
+                      const uint8_t checksums[EFS_NUM_FRAGMENTS][EFS_SUM_SIZE],
                       uint32_t frag_len, uint32_t delta_off, uint32_t delta_len,
                       uint64_t order, struct efs_put_ticket *out)
 {
@@ -554,7 +554,7 @@ static int admit_batched(struct efs_put_ticket *t)
 
 int efs_client_put_admit(efs_ino_t ino, uint32_t ci,
                          const efs_node_id_t nodes[EFS_NUM_FRAGMENTS],
-                         const uint8_t checksums[EFS_NUM_FRAGMENTS][EFS_HASH_SIZE],
+                         const uint8_t checksums[EFS_NUM_FRAGMENTS][EFS_SUM_SIZE],
                          uint32_t frag_len, uint32_t delta_off, uint32_t delta_len,
                          struct efs_put_ticket *out)
 {

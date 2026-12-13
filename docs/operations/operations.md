@@ -167,10 +167,10 @@ data/exports/{export_id}/{d4}/{d3}/{d2}/{d1}/{d0}/{chunk>>10}/{chunk}.{frag}.{ge
 
 Fragment payload length depends on the object; an ordinary full data chunk
 produces 64 KiB fragments. Each fragment file ends in a 4 KiB tail page
-holding the 32-byte digest (`O_DIRECT` writes, D42). Server GET fails closed on missing/corrupt checksum evidence;
+holding the fragment record with its 8-byte sum (`O_DIRECT` writes, D42). Server GET fails closed on missing/corrupt checksum evidence;
 client GET paths compare replies with captured metadata digests where available.
-Fragment record format 2 binds the fragment identity and payload digest (K16,
-W75); the only repair is W154 rebuild on return.
+Fragment record format 3 binds the fragment identity and payload sum (K16,
+W75; an 8-byte sum since K363); the only repair is W154 rebuild on return.
 
 For a store-format change, follow [Upgrades](#upgrades). Neither startup
 refusal nor this storage description authorizes deleting a cluster's data.

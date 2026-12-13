@@ -4851,7 +4851,7 @@ static void test_gc_reap(void)
     struct efs_meta_chunk got;
     struct gc_probe pr;
     efs_node_id_t nodes[EFS_NUM_FRAGMENTS];
-    uint8_t sums[EFS_NUM_FRAGMENTS][EFS_HASH_SIZE];
+    uint8_t sums[EFS_NUM_FRAGMENTS][EFS_SUM_SIZE];
     uint8_t ack_bits = 0xff;
     uint8_t k_reap[EFS_KV_KEY_MAX], v[EFS_META_REAP_VAL];
     uint32_t krl = 0, vl;
@@ -6108,7 +6108,7 @@ static void test_gc_tail_alias(void)
     struct efs_meta_chunk got;
     struct gc_probe pr;
     efs_node_id_t nodes[EFS_NUM_FRAGMENTS];
-    uint8_t sums[EFS_NUM_FRAGMENTS][EFS_HASH_SIZE];
+    uint8_t sums[EFS_NUM_FRAGMENTS][EFS_SUM_SIZE];
     uint8_t ack_bits = 0;
     uint64_t gen = 0;
     int i;
@@ -6400,7 +6400,7 @@ static void dg_from(struct efs_kv *kv, efs_ino_t ino, uint64_t gen, uint8_t miss
 static int dg_gc_bits(struct efs_kv *kv, uint32_t anch, efs_ino_t ino, uint64_t gen,
                       uint8_t *bits)
 {
-    uint8_t key[EFS_KV_KEY_MAX], val[EFS_META_GC_VAL], sums[EFS_NUM_FRAGMENTS][EFS_HASH_SIZE];
+    uint8_t key[EFS_KV_KEY_MAX], val[EFS_META_GC_VAL], sums[EFS_NUM_FRAGMENTS][EFS_SUM_SIZE];
     efs_node_id_t nodes[EFS_NUM_FRAGMENTS];
     uint32_t kl = 0, vl = sizeof(val);
     int rc = efs_kv_key_gc(anch, ino, gen, 0, 0, key, &kl);

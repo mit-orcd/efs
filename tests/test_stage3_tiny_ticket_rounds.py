@@ -30,7 +30,7 @@ int main(void) {
  for(unsigned i=0;i<16;i++) {
   struct efs_put_ticket t;
   unsigned before=admits;
-  assert(!efs_client_put_admit(4097+i,0,nodes,(const uint8_t (*)[EFS_HASH_SIZE])cks,32,0,0,&t));
+  assert(!efs_client_put_admit(4097+i,0,nodes,(const uint8_t (*)[EFS_SUM_SIZE])cks,32,0,0,&t));
   assert(admits==before+1);
   efs_client_put_release(t.id.seq,1);
   pthread_mutex_lock(&settle_gate_mu);

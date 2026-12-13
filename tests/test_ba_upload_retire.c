@@ -44,7 +44,7 @@ static void ordinary_setup(void)
     memset(ordinary_frame + EFS_PUT_UPLOAD_HEADER_LEN, 91, p.put_fragment_len);
     for (unsigned i = 0; i < 3; i++) {
         p.ch.nodes[i] = i + 1;
-        efs_hash(ordinary_frame + EFS_PUT_UPLOAD_HEADER_LEN, p.put_fragment_len, p.ch.checksums[i]);
+        efs_sum(ordinary_frame + EFS_PUT_UPLOAD_HEADER_LEN, p.put_fragment_len, p.ch.checksums[i]);
     }
     assert(!efs_put_ticket_from_pub(&p, &ordinary_ticket));
     assert(!efs_put_upload_header(&ordinary_ticket, 1, 0, ordinary_frame));

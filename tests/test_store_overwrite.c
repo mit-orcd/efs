@@ -192,8 +192,8 @@ int main(void)
     {
         uint32_t fl = server_frag_len(&ex, 42);
         uint8_t *padded = calloc(1, fl); assert(padded); memcpy(padded, aligned, 10);
-        struct efs_frag_ident id; uint8_t d[EFS_HASH_SIZE], rec[EFS_FRAG_RECORD_BYTES];
-        fragment_ident(&ex, 42, 0, 0, fl, &id); efs_hash(padded, fl, d);
+        struct efs_frag_ident id; uint8_t d[EFS_SUM_SIZE], rec[EFS_FRAG_RECORD_BYTES];
+        fragment_ident(&ex, 42, 0, 0, fl, &id); efs_sum(padded, fl, d);
         assert(efs_frag_record_encode(&id, d, rec) == EFS_OK);
         assert(server.nodes[0].used==1000); check(path,padded,fl,rec); unlink(path);
         free(padded);

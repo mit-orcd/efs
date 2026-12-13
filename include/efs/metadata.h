@@ -30,14 +30,14 @@ struct efs_chunk_delta {
     uint64_t generation;
     uint64_t seq;
     efs_node_id_t nodes[EFS_NUM_FRAGMENTS];
-    uint8_t checksums[EFS_NUM_FRAGMENTS][EFS_HASH_SIZE];
+    uint8_t checksums[EFS_NUM_FRAGMENTS][EFS_SUM_SIZE];
 };
 
 struct efs_chunk_entry {
     efs_ino_t ino;
     uint32_t chunk_index;
     efs_node_id_t fragment_nodes[EFS_NUM_FRAGMENTS];
-    uint8_t checksums[EFS_NUM_FRAGMENTS][EFS_HASH_SIZE];
+    uint8_t checksums[EFS_NUM_FRAGMENTS][EFS_SUM_SIZE];
     uint64_t generation;
     uint32_t ndelta;
     uint64_t delta_seq; /* newest delta seq; 0 if ndelta == 0 */
@@ -64,7 +64,7 @@ static inline uint64_t efs_chunk_read_key(const struct efs_chunk_entry *ce)
     EFS_READ_KEY_VALUE(ce->generation);
     for (unsigned i = 0; i < EFS_NUM_FRAGMENTS; ++i) {
         EFS_READ_KEY_VALUE(ce->fragment_nodes[i]);
-        for (unsigned j = 0; j < EFS_HASH_SIZE; ++j)
+        for (unsigned j = 0; j < EFS_SUM_SIZE; ++j)
             EFS_READ_KEY_VALUE(ce->checksums[i][j]);
     }
     EFS_READ_KEY_VALUE(ce->ndelta);
@@ -75,7 +75,7 @@ static inline uint64_t efs_chunk_read_key(const struct efs_chunk_entry *ce)
         EFS_READ_KEY_VALUE(d->generation); EFS_READ_KEY_VALUE(d->seq);
         for (unsigned j = 0; j < EFS_NUM_FRAGMENTS; ++j) {
             EFS_READ_KEY_VALUE(d->nodes[j]);
-            for (unsigned k = 0; k < EFS_HASH_SIZE; ++k)
+            for (unsigned k = 0; k < EFS_SUM_SIZE; ++k)
                 EFS_READ_KEY_VALUE(d->checksums[j][k]);
         }
     }
@@ -89,7 +89,7 @@ static inline uint64_t efs_chunk_read_key(const struct efs_chunk_entry *ce)
         EFS_READ_KEY_VALUE(ce->packed.geometry);
         EFS_READ_KEY_VALUE(ce->packed.publication_group);
         EFS_READ_KEY_VALUE(ce->packed.offset); EFS_READ_KEY_VALUE(ce->packed.len);
-        for (unsigned i = 0; i < EFS_HASH_SIZE; ++i)
+        for (unsigned i = 0; i < EFS_SUM_SIZE; ++i)
             EFS_READ_KEY_VALUE(ce->packed.digest[i]);
     }
     EFS_READ_KEY_VALUE(ce->read_view.fence_epoch);
@@ -512,7 +512,7 @@ int efs_export_rename_at(struct efs_export *ex, efs_ino_t old_parent,
 /* Add or update a chunk entry. */
 int efs_export_set_chunk(struct efs_export *ex, efs_ino_t ino, uint32_t chunk_index,
                          const efs_node_id_t fragment_nodes[EFS_NUM_FRAGMENTS],
-                         const uint8_t checksums[EFS_NUM_FRAGMENTS][EFS_HASH_SIZE]);
+                         const uint8_t checksums[EFS_NUM_FRAGMENTS][EFS_SUM_SIZE]);
 /* W20. which=0 updates present_chunks (table), which=1 updates
  * present_extra (dirty dcache, not in the table). delta may be negative.
  * No-op when the inode row is not staged. */

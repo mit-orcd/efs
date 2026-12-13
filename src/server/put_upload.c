@@ -103,10 +103,10 @@ static int put_upload(struct efsd_server *s,const uint8_t *body,uint32_t bytes,
     int rc=efs_put_upload_header_decode(body,EFS_PUT_UPLOAD_HEADER_LEN,&ticket,&fi);
     if(rc!=EFS_OK || ticket.nodes[fi]!=s->id ||
        bytes-EFS_PUT_UPLOAD_HEADER_LEN!=ticket.fragment_len)return EFS_ERR_INVAL;
-    uint8_t checksum[EFS_HASH_SIZE];
+    uint8_t checksum[EFS_SUM_SIZE];
     const uint8_t *data=body+EFS_PUT_UPLOAD_HEADER_LEN;
-    efs_hash(data,ticket.fragment_len,checksum);
-    if(memcmp(checksum,ticket.checksums[fi],EFS_HASH_SIZE))return EFS_ERR_PROTO;
+    efs_sum(data,ticket.fragment_len,checksum);
+    if(memcmp(checksum,ticket.checksums[fi],EFS_SUM_SIZE))return EFS_ERR_PROTO;
 
     /* K34: a member in orderly stop acknowledges no fragment. The client
      * counts the refusal (PUT_CHUNK_ERROR) as a member that is gone, so a
@@ -221,9 +221,9 @@ int server_rebuild_put_parts(struct efsd_server *s,const uint8_t *body,
     if(export_id!=1 || server_degraded_mark_decode(body+4,&d)!=EFS_OK)return EFS_ERR_INVAL;
     uint32_t fi=(uint32_t)__builtin_ctz(d.missing_mask);
     if(efs_ino_is_meta_table(d.ino) || d.nodes[fi]!=s->id)return EFS_ERR_INVAL;
-    uint8_t checksum[EFS_HASH_SIZE];
-    efs_hash(data,len,checksum);
-    if(memcmp(checksum,d.checksums[fi],EFS_HASH_SIZE))return EFS_ERR_PROTO;
+    uint8_t checksum[EFS_SUM_SIZE];
+    efs_sum(data,len,checksum);
+    if(memcmp(checksum,d.checksums[fi],EFS_SUM_SIZE))return EFS_ERR_PROTO;
     uint64_t retire_mark=server_fragment_retire_mark(export_id,d.ino,d.chunk_index,fi);
     int rc=server_raft_host_degraded_check(body+4);
     if(rc!=EFS_OK)return rc==EFS_ERR_NOT_FOUND?EFS_ERR_STALE:rc;
@@ -314,7 +314,7 @@ int server_data_prove(struct efsd_server *s,const uint8_t *body,uint32_t bytes,u
         }
         it[n]=(struct server_prove_item){.ino=t.ino,.object=t.object,.mark=mark,.ci=t.ci,.fi=fi,
             .fragment_len=t.fragment_len,.verdict=EFS_PROVE_ERROR};
-        memcpy(it[n].sum,t.checksums[fi],EFS_HASH_SIZE);
+        memcpy(it[n].sum,t.checksums[fi],EFS_SUM_SIZE);
         idx[n++]=k;
     }
     int rc=EFS_OK;

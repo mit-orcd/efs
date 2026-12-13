@@ -17,10 +17,10 @@
  *       sequence (checksummed), outside meta/ on purpose;
  *   storage_paths[0]/meta/gc-journal/<seq:016llx>.seg  64-byte header +
  *       records, each checksummed: version 1 (W124) 64-byte inode records,
- *       version 2 (W125) 128-byte records with a kind: a dead inode, a
+ *       version 3 (W125, K363) 128-byte records with a kind: a dead inode, a
  *       retired packed segment (its fence keys EFS_RECLAIM_SEGMENT_EID) or
  *       one superseded fragment of a live inode.
- *       New segments are version 2; version 1 segments still replay.
+ *       New segments are version 3; version 1 segments still replay.
  * Segments [oldest, next) must all exist. Retirement advances `oldest` in the
  * state record before deleting the segment file, so a crash in between leaves
  * only a leftover file below `oldest`, which startup removes. Completion is not
@@ -51,7 +51,7 @@
 
 #define RJ_HDR_MAGIC "EFSRJNL1"
 #define RJ_STATE_MAGIC "EFSRJST1"
-#define RJ_VERSION 2u
+#define RJ_VERSION 3u
 #define RJ_HDR_BYTES 64u
 #define RJ_REC_V1_BYTES 64u
 #define RJ_REC_BYTES 128u
@@ -74,7 +74,7 @@ struct rj_rec {
     uint8_t kind; /* EFS_RECLAIM_INODE, _SEGMENT or _SUPERSEDED */
     uint8_t fi;   /* SUPERSEDED: fragment index */
     uint32_t ci;  /* SUPERSEDED: chunk index */
-    uint8_t sum[EFS_HASH_SIZE]; /* SUPERSEDED: the fragment's checksum */
+    uint8_t sum[EFS_SUM_SIZE]; /* SUPERSEDED: the fragment's checksum */
     uint32_t eid;
     efs_ino_t ino;
     uint64_t gen;
@@ -302,8 +302,8 @@ static int state_read(void)
     return 1;
 }
 
-/* Version 2: tag:4 kind:1 fragment:1 0:2 eid:4 chunk:4 ino:8 gen:8 seq:8
- * checksum:32 0:24, then hash:32 over the first 96 bytes. */
+/* Version 3: tag:4 kind:1 fragment:1 0:2 eid:4 chunk:4 ino:8 gen:8 seq:8
+ * sum:8 0:48, then hash:32 over the first 96 bytes. */
 static void rec_encode(uint8_t *b, const struct rj_rec *r)
 {
     memset(b, 0, RJ_REC_BYTES);
@@ -315,7 +315,7 @@ static void rec_encode(uint8_t *b, const struct rj_rec *r)
     put64(b + 16, r->ino);
     put64(b + 24, r->gen);
     put64(b + 32, r->seg);
-    memcpy(b + 40, r->sum, EFS_HASH_SIZE);
+    memcpy(b + 40, r->sum, EFS_SUM_SIZE);
     efs_hash(b, RJ_REC_DATA, b + RJ_REC_DATA);
 }
 static int rec_valid(const struct rj_rec *r)
@@ -345,14 +345,14 @@ static int rec_decode(const uint8_t *b, uint32_t version, uint64_t seq, struct r
         if (memcmp(h, b + RJ_REC_DATA, EFS_HASH_SIZE) || get32(b) != RJ_REC2_TAG || get64(b + 32) != seq)
             return -1;
         for (int i = 6; i < 8; i++) if (b[i]) return -1;
-        for (unsigned i = 72; i < RJ_REC_DATA; i++) if (b[i]) return -1;
+        for (unsigned i = 40 + EFS_SUM_SIZE; i < RJ_REC_DATA; i++) if (b[i]) return -1;
         r->kind = b[4];
         r->fi = b[5];
         r->eid = get32(b + 8);
         r->ci = get32(b + 12);
         r->ino = get64(b + 16);
         r->gen = get64(b + 24);
-        memcpy(r->sum, b + 40, EFS_HASH_SIZE);
+        memcpy(r->sum, b + 40, EFS_SUM_SIZE);
     }
     r->seg = seq;
     return rec_valid(r) ? 0 : -1;
@@ -459,7 +459,7 @@ static int journal_append_locked(const struct efs_reclaim_item *items, const uin
             struct rj_rec r = {.kind = it->kind, .fi = it->fragment, .ci = it->chunk,
                                .eid = it->export_id, .ino = it->ino,
                                .gen = it->generation, .seg = rj.seg_seq};
-            memcpy(r.sum, it->sum, EFS_HASH_SIZE);
+            memcpy(r.sum, it->sum, EFS_SUM_SIZE);
             rec_encode(buf + (size_t)k * RJ_REC_BYTES, &r);
         }
         int rc = write_all(rj.seg_fd, buf, (size_t)take * RJ_REC_BYTES);
@@ -487,7 +487,7 @@ static int journal_append_locked(const struct efs_reclaim_item *items, const uin
             r->kind = it->kind;
             r->fi = it->fragment;
             r->ci = it->chunk;
-            memcpy(r->sum, it->sum, EFS_HASH_SIZE);
+            memcpy(r->sum, it->sum, EFS_SUM_SIZE);
             r->eid = it->export_id;
             r->ino = it->ino;
             r->gen = it->generation;

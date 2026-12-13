@@ -11,14 +11,14 @@ size_t efs_packed_read_scratch_size(const struct efs_pack_ref *ref)
 int efs_packed_fragment_verify(const uint8_t *frag, uint32_t len,
     const uint8_t *reply_digest, const uint8_t *mapping_sum, int *which)
 {
-    uint8_t hash[EFS_HASH_SIZE];
-    efs_hash(frag, len, hash);
+    uint8_t hash[EFS_SUM_SIZE];
+    efs_sum(frag, len, hash);
     if (memcmp(hash, reply_digest, sizeof(hash))) { *which = 1; return EFS_ERR_CHECKSUM; }
     if (memcmp(hash, mapping_sum, sizeof(hash))) { *which = 2; return EFS_ERR_CHECKSUM; }
     return EFS_OK;
 }
 int efs_packed_read_base_scratch(const struct efs_pack_ref *ref, const efs_node_id_t nodes[3],
-    const uint8_t sums[3][EFS_HASH_SIZE], efs_packed_fetch_fn fetch, void *context, uint8_t *out, uint32_t size,
+    const uint8_t sums[3][EFS_SUM_SIZE], efs_packed_fetch_fn fetch, void *context, uint8_t *out, uint32_t size,
     void *scratch, size_t capacity)
 {
     uint8_t wire[EFS_PACK_REF_BYTES];
@@ -62,7 +62,7 @@ int efs_packed_read_base_scratch(const struct efs_pack_ref *ref, const efs_node_
     return rc;
 }
 int efs_packed_read_base(const struct efs_pack_ref *ref, const efs_node_id_t nodes[3],
-    const uint8_t sums[3][EFS_HASH_SIZE], efs_packed_fetch_fn fetch, void *context, uint8_t *out, uint32_t size)
+    const uint8_t sums[3][EFS_SUM_SIZE], efs_packed_fetch_fn fetch, void *context, uint8_t *out, uint32_t size)
 {
     size_t needed = efs_packed_read_scratch_size(ref);
     if (!needed) return EFS_ERR_INVAL;

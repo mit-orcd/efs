@@ -63,7 +63,7 @@ static void test_record(const uint8_t *data, uint8_t rec[EFS_FRAG_RECORD_BYTES])
 {
     struct efs_frag_ident id={.kind=EFS_FRAG_KIND_CHUNK,.space=1,.object=42,.generation=7,
         .payload_len=4096,.coding_profile=EFS_FRAG_PROFILE_K2F1};
-    uint8_t d[EFS_HASH_SIZE];efs_hash(data,4096,d);
+    uint8_t d[EFS_SUM_SIZE];efs_sum(data,4096,d);
     assert(!efs_frag_record_encode(&id,d,rec));
 }
 static int async_put(struct put_sync_root *r, const char *path, uint8_t *data)
@@ -736,10 +736,10 @@ static void test_barrier_history_fail_closed(void)
 static void write_frag(struct efsd_server *s,efs_ino_t ino,uint32_t ci,uint32_t fi,uint64_t gen,
                        uint64_t rec_ino,const uint8_t *data,char *path,size_t n)
 {
-    struct efs_export ex={.id=1};uint8_t rec[EFS_FRAG_RECORD_BYTES],d[EFS_HASH_SIZE];
+    struct efs_export ex={.id=1};uint8_t rec[EFS_FRAG_RECORD_BYTES],d[EFS_SUM_SIZE];
     efs_tls_chunk_gen=gen;fragment_path_at(s,0,&ex,ino,ci,fi,path,n);
     struct efs_frag_ident id;fragment_ident(&ex,rec_ino,ci,fi,4096,&id);efs_tls_chunk_gen=0;
-    efs_hash(data,4096,d);assert(!efs_frag_record_encode(&id,d,rec));
+    efs_sum(data,4096,d);assert(!efs_frag_record_encode(&id,d,rec));
     make_dir_for_file(path);
     uint8_t tail[4096]={0};memcpy(tail,rec,sizeof(rec)); /* payload || 4 KiB tail page */
     int fd=open(path,O_CREAT|O_TRUNC|O_WRONLY,0644);assert(fd>=0);
@@ -771,7 +771,7 @@ static void test_recovery_local(uint8_t *data)
     assert(access(torn,F_OK) && access(other,F_OK) && access(flip,F_OK));
     assert(s->nodes[0].used==(1<<20)-4196-2*4096);
     /* Against the published digest: matching is proven, another is dropped. */
-    uint8_t want[EFS_HASH_SIZE],wrong[EFS_HASH_SIZE];efs_hash(data,4096,want);
+    uint8_t want[EFS_SUM_SIZE],wrong[EFS_SUM_SIZE];efs_sum(data,4096,want);
     memcpy(wrong,want,sizeof(wrong));wrong[0]^=1;
     memset(&c,0,sizeof(c));
     assert(server_recovery_fragment_check(s,1,12345,7,1,0x77,want,&c)==EFS_OK && !c.dropped);
@@ -782,8 +782,8 @@ static void test_recovery_local(uint8_t *data)
      * chunk and segment wrappers and the scan report IO and keep it. */
     {
         static const int errs[]={EIO,EACCES,EMFILE};
-        uint8_t seg[8192],ssum[EFS_HASH_SIZE];char sp[EFS_MAX_PATH+128];int created=0;
-        memset(seg,0x5a,sizeof(seg));efs_hash(seg,sizeof(seg),ssum);
+        uint8_t seg[8192],ssum[EFS_SUM_SIZE];char sp[EFS_MAX_PATH+128];int created=0;
+        memset(seg,0x5a,sizeof(seg));efs_sum(seg,sizeof(seg),ssum);
         server_segment_path(s,0,0x1234,1,0,sp,sizeof(sp));
         assert(sg_write(s,sp,0,0x1234,1,0,seg,sizeof(seg),ssum,&created)==EFS_OK && created);
         uint64_t used=s->nodes[0].used;
@@ -820,10 +820,10 @@ static void test_recovery_local(uint8_t *data)
 static void prove_write(struct efsd_server *s,efs_ino_t ino,uint32_t ci,uint32_t fi,uint64_t name_gen,uint64_t rec_gen,
                         const uint8_t *data,uint32_t len,char *path,size_t n)
 {
-    struct efs_export ex={.id=1};uint8_t rec[EFS_FRAG_RECORD_BYTES],d[EFS_HASH_SIZE];
+    struct efs_export ex={.id=1};uint8_t rec[EFS_FRAG_RECORD_BYTES],d[EFS_SUM_SIZE];
     efs_tls_chunk_gen=rec_gen;struct efs_frag_ident id;fragment_ident(&ex,ino,ci,fi,len,&id);
     efs_tls_chunk_gen=name_gen;fragment_path_at(s,0,&ex,ino,ci,fi,path,n);efs_tls_chunk_gen=0;
-    efs_hash(data,len,d);assert(!efs_frag_record_encode(&id,d,rec));
+    efs_sum(data,len,d);assert(!efs_frag_record_encode(&id,d,rec));
     make_dir_for_file(path);
     uint8_t *file=calloc(1,(size_t)len+4096);assert(file);memcpy(file,data,len);memcpy(file+len,rec,sizeof(rec));
     int fd=open(path,O_CREAT|O_TRUNC|O_WRONLY,0644);assert(fd>=0);
@@ -832,7 +832,7 @@ static void prove_write(struct efsd_server *s,efs_ino_t ino,uint32_t ci,uint32_t
 static struct server_prove_item prove_item(efs_ino_t ino,uint32_t ci,uint32_t fi,uint64_t gen,const uint8_t *data,uint32_t len)
 {
     struct server_prove_item it={.ino=ino,.object=gen,.ci=ci,.fi=fi,.fragment_len=len};
-    efs_hash(data,len,it.sum);it.mark=server_fragment_retire_mark(1,ino,ci,fi);return it;
+    efs_sum(data,len,it.sum);it.mark=server_fragment_retire_mark(1,ino,ci,fi);return it;
 }
 static void test_k344_prove(void)
 {
@@ -881,7 +881,7 @@ static void test_k344_prove(void)
      * The delete here refuses (another digest) and leaves the file, yet the identity is retired: absent, never revived. */
     prove_write(s,500,1,0,0x11,0x11,data,L,p,sizeof(p));
     {struct server_prove_item late=prove_item(500,1,0,0x11,data,L);
-     uint8_t wrong[EFS_HASH_SIZE]={0};efs_tls_chunk_gen=0x11;
+     uint8_t wrong[EFS_SUM_SIZE]={0};efs_tls_chunk_gen=0x11;
      (void)server_delete_fragment_if_sum(s,&ex,500,1,0,wrong);efs_tls_chunk_gen=0;
      assert(!access(p,F_OK));
      assert(server_store_prove(s,&ex,&late,1)==EFS_OK && late.verdict==EFS_PROVE_ABSENT);
