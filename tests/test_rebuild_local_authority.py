@@ -41,7 +41,7 @@ struct efs_raft_host {struct efsd_server *s;};
 struct efs_export {uint32_t id;};
 struct efs_node {int unused;};
 struct efs_meta_degraded {uint32_t nodes[3];uint64_t ino,object_gen;
- uint32_t chunk_index;uint8_t checksums[3][32];};
+ uint32_t chunk_index;uint8_t checksums[3][8];};
 struct efs_store {int unused;};struct efs_nvme_store {int unused;};
 struct efs_frag_id {uint32_t export_id;uint64_t ino;uint32_t chunk_index,
  fragment_index;uint64_t chunk_generation;};

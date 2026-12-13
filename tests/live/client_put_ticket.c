@@ -87,11 +87,11 @@ static void fragment_probe(unsigned port,const struct efs_put_ticket *ticket,
 }
 /* A full chunk image: fill everywhere, then byte at `at` (if >=0). */
 static void image(uint8_t *chunk,uint8_t fill,int at,uint8_t value,uint8_t *frags[3],
-                  uint8_t checksums[3][EFS_HASH_SIZE])
+                  uint8_t checksums[3][EFS_SUM_SIZE])
 {
  memset(chunk,fill,CHUNK);if(at>=0)chunk[at]=value;
  assert(!efs_encode_chunk(chunk,CHUNK,CHUNK,frags));
- for(unsigned i=0;i<3;i++)efs_hash(frags[i],FRAG,checksums[i]);
+ for(unsigned i=0;i<3;i++)efs_sum(frags[i],FRAG,checksums[i]);
 }
 static uint32_t pick_ci(efs_ino_t ino,int cross)
 {
@@ -104,11 +104,11 @@ static uint32_t pick_ci(efs_ino_t ino,int cross)
 /* Admit and upload one object of ino/ci; the ledger entry is released as
  * landed (this probe reports it itself). */
 static void put_object(unsigned port,efs_ino_t ino,uint32_t ci,uint8_t *frags[3],
-                       uint8_t checksums[3][EFS_HASH_SIZE],uint32_t off,uint32_t len,
+                       uint8_t checksums[3][EFS_SUM_SIZE],uint32_t off,uint32_t len,
                        struct efs_put_ticket *t)
 {
  efs_node_id_t nodes[3];efs_place_fragments(g_client.nodes,g_client.node_count,ino,ci,nodes);
- assert(!efs_client_put_admit(ino,ci,nodes,(const uint8_t (*)[EFS_HASH_SIZE])checksums,FRAG,off,len,t));
+ assert(!efs_client_put_admit(ino,ci,nodes,(const uint8_t (*)[EFS_SUM_SIZE])checksums,FRAG,off,len,t));
  fragment_probe(port,t,frags,0,0,EFS_OK);
  efs_client_put_release(t->id.seq,1);
 }
@@ -170,14 +170,14 @@ int main(int argc,char **argv)
     for(unsigned i=0;i<members;i++){g_client.nodes[i].id=i+1;strcpy(g_client.nodes[i].addr,"127.0.0.1");g_client.nodes[i].port=port+i;}
     efs_client_conn_init();
     uint8_t *chunk=malloc(CHUNK),*frag_buf=malloc(3*FRAG),*frags[3]={frag_buf,frag_buf+FRAG,frag_buf+2*FRAG};
-    uint8_t checksums[3][EFS_HASH_SIZE];assert(chunk && frag_buf);
+    uint8_t checksums[3][EFS_SUM_SIZE];assert(chunk && frag_buf);
     struct efs_put_ticket t;uint32_t state=0;
     if(!strcmp(mode,"tickets")) {
         assert(argc==7);int cross=atoi(argv[5]);uint32_t ci=pick_ci(ino,cross);
         image(chunk,0x3c,(int)ci,0x99,frags,checksums);
         efs_node_id_t nodes[3];efs_place_fragments(g_client.nodes,g_client.node_count,ino,ci,nodes);
         /* Production admission (ledger, FileID, session admission). */
-        assert(!efs_client_put_admit(ino,ci,nodes,(const uint8_t (*)[EFS_HASH_SIZE])checksums,FRAG,0,0,&t));
+        assert(!efs_client_put_admit(ino,ci,nodes,(const uint8_t (*)[EFS_SUM_SIZE])checksums,FRAG,0,0,&t));
         assert(!efs_client_rpc_put_ticket(&t,1,&state) && state==EFS_PUT_TICKET_ADMITTED);
         assert(!efs_client_rpc_put_ticket(&t,0,&state) && state==EFS_PUT_TICKET_ADMITTED); /* exact re-admission */
         /* Lost admission reply: a raw ADMIT of a fresh ticket is applied and
@@ -276,7 +276,7 @@ int main(int argc,char **argv)
         struct efs_chunk_rec row;chunk_row(ino,ci,&row);
         /* Fold: one full image naming the observed span list. */
         memset(chunk,0,CHUNK);for(unsigned i=0;i<EFS_CHUNK_DELTA_MAX;i++)chunk[i]=(uint8_t)(0x10+i);
-        assert(!efs_encode_chunk(chunk,CHUNK,CHUNK,frags));for(unsigned i=0;i<3;i++)efs_hash(frags[i],FRAG,checksums[i]);
+        assert(!efs_encode_chunk(chunk,CHUNK,CHUNK,frags));for(unsigned i=0;i<3;i++)efs_sum(frags[i],FRAG,checksums[i]);
         put_object(port,ino,ci,frags,checksums,0,0,&all[n]);
         struct efs_chunk_rec r=record(&all[n],0,row.delta_base_n,row.delta_base_seq);
         assert(!report(&r,(uint64_t)(ci+1)*CHUNK));uint64_t fold=all[n++].object;
@@ -344,7 +344,7 @@ int main(int argc,char **argv)
         assert(argc==8);uint32_t ci=(uint32_t)strtoul(argv[5],0,10);
         image(chunk,(uint8_t)strtoul(argv[6],0,0),-1,0,frags,checksums);
         efs_node_id_t nodes[3];efs_place_fragments(g_client.nodes,g_client.node_count,ino,ci,nodes);
-        int rc=efs_client_put_admit(ino,ci,nodes,(const uint8_t (*)[EFS_HASH_SIZE])checksums,FRAG,0,0,&t);
+        int rc=efs_client_put_admit(ino,ci,nodes,(const uint8_t (*)[EFS_SUM_SIZE])checksums,FRAG,0,0,&t);
         printf("admit rc=%d\n",rc);
         if(rc!=EFS_OK)return 0;
         assert(!efs_client_rpc_put_ticket(&t,1,&state) && state==EFS_PUT_TICKET_ADMITTED);

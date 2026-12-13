@@ -34,7 +34,7 @@ int main(void) {
 #define CHANGE(expr) do { changed=r; expr; assert(!chunk_rec_same_read(&ce,&changed)); } while(0)
     CHANGE(changed.ino++); CHANGE(changed.chunk_index++);
     CHANGE(changed.chunk_generation++); CHANGE(changed.nodes[1]++);
-    CHANGE(changed.checksums[2][31]++);
+    CHANGE(changed.checksums[2][7]++);
     CHANGE(changed.delta_base_n--); CHANGE(changed.delta_base_seq++);
     CHANGE(changed.deltas[0].generation++); CHANGE(changed.deltas[0].seq++);
     CHANGE(changed.deltas[0].off++); CHANGE(changed.deltas[0].len++);
@@ -50,7 +50,7 @@ int main(void) {
     KEY_CHANGE(copy.deltas[0].seq++); KEY_CHANGE(copy.deltas[0].off++);
     KEY_CHANGE(copy.deltas[0].len++); KEY_CHANGE(copy.deltas[0].nodes[1]++);
     KEY_CHANGE(copy.deltas[0].checksums[1][0]++);
-    KEY_CHANGE(copy.fragment_nodes[2]++); KEY_CHANGE(copy.checksums[2][31]++);
+    KEY_CHANGE(copy.fragment_nodes[2]++); KEY_CHANGE(copy.checksums[2][7]++);
     KEY_CHANGE(copy.read_view.parts[1].epoch++);
     KEY_CHANGE(copy.read_view.parts[1].len++);
     changed=r;changed.deltas[7].len++;assert(chunk_rec_same_read(&ce,&changed));

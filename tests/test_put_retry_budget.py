@@ -39,7 +39,7 @@ static unsigned ack_at,sibling,attempt_ms;static uint64_t acked_ms,seen_deadline
 static uint64_t efs_client_rpc_deadline_ms(void){return deadline;}
 static void efs_client_rpc_set_deadline_ms(uint64_t d){deadline=d;}
 static int efs_client_rpc_past_deadline(void){return deadline&&report_clock_ms()>=deadline;}
-static int efs_client_put_admit(efs_ino_t ino,uint32_t ci,const efs_node_id_t nodes[3],const uint8_t checksums[3][EFS_HASH_SIZE],uint32_t len,uint32_t off,uint32_t dlen,struct efs_put_ticket *t)
+static int efs_client_put_admit(efs_ino_t ino,uint32_t ci,const efs_node_id_t nodes[3],const uint8_t checksums[3][EFS_SUM_SIZE],uint32_t len,uint32_t off,uint32_t dlen,struct efs_put_ticket *t)
 {(void)checksums;assert(ino==1&&!ci&&len==1&&!off&&!dlen&&(nodes[2]==3||nodes[2]==4)&&(deadline||efs_wait_current()));admitted_on[admits%8]=nodes[2];admits++;if(admit_rc)return admit_rc;memset(t,0,sizeof(*t));t->ino=ino;t->object=77;t->id.seq=admits;memcpy(t->nodes,nodes,12);return EFS_OK;}
 static void efs_client_put_release(uint64_t seq,int landed){assert(seq==admits&&!landed);releases++;}
 /* K34: down_third marks member 3 down in this client; reprobe_ok says
@@ -104,7 +104,7 @@ static int put_fragments_parallel_once(const struct efs_put_ticket *t,const uint
 '''+fn('report_retry_pause')+fn('static int degraded_record')+fn('put_quota_has_spares')+(fn('own_wait_expired') if 'own_wait_expired(' in s else '')+fn('put_fragments_parallel_run')+fn('put_fragments_parallel_body')+fn('efs_client_put_fragments_parallel')+r'''
 #define PUT(t) efs_client_put_fragments_parallel(1,0,nodes,fragments,1,checksums,0,0,t)
 int main(void){
- efs_node_id_t nodes[3]={1,2,3};const uint8_t *fragments[3]={0};const uint8_t checksums[3][EFS_HASH_SIZE]={{0}};struct efs_put_ticket t;
+ efs_node_id_t nodes[3]={1,2,3};const uint8_t *fragments[3]={0};const uint8_t checksums[3][EFS_SUM_SIZE]={{0}};struct efs_put_ticket t;
  for(unsigned i=0;i<5;i++)g_client.nodes[i].id=i+1;
  g_client.node_count=3;assert(!put_quota_has_spares(nodes,4));
  g_client.node_count=4;assert(put_quota_has_spares(nodes,4)&&!put_quota_has_spares(nodes,3));

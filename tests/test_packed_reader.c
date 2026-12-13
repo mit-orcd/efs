@@ -32,7 +32,7 @@ static int fetch(void *context, efs_node_id_t node, uint64_t id, uint64_t genera
     }
     memcpy(dst, fragments[fi], capacity);
     if ((int)fi == corrupt) dst[0] ^= 1;
-    uint8_t h[EFS_HASH_SIZE]; efs_hash(dst, capacity, h);
+    uint8_t h[EFS_SUM_SIZE]; efs_sum(dst, capacity, h);
     if (memcmp(h, expected_sum, sizeof(h))) { free(*ownedp); *ownedp = NULL; return EFS_ERR_CHECKSUM; }
     *fragp = dst;
     return EFS_OK;
@@ -63,7 +63,7 @@ int main(void)
     const efs_node_id_t nodes[3] = {1, 2, 3};
     for (unsigned i = 0; i < 3; i++) fragments[i] = storage + geometry / 2 * i;
     assert(!efs_encode_segment(image, geometry, geometry, fragments));
-    for (unsigned i = 0; i < 3; i++) efs_hash(fragments[i], geometry / 2, sums[i]);
+    for (unsigned i = 0; i < 3; i++) efs_sum(fragments[i], geometry / 2, sums[i]);
     assert(efs_packed_read_base_scratch(refs, nodes, (const uint8_t (*)[32])sums, fetch, NULL, output,
         sizeof(output), scratch, scratch_size - 1) == EFS_ERR_NOMEM);
     assert(!calls && !memcmp(output, saved, sizeof(output)));

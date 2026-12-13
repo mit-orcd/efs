@@ -145,10 +145,10 @@ static void b1_stripes(void)
 
     /* The record binds the role: fragment i never verifies as fragment j. */
     {
-        uint8_t payload[4096], digest[EFS_HASH_SIZE], rec[EFS_FRAG_RECORD_BYTES];
+        uint8_t payload[4096], digest[EFS_SUM_SIZE], rec[EFS_FRAG_RECORD_BYTES];
         for (size_t i = 0; i < sizeof(payload); i++)
             payload[i] = (uint8_t)(i * 31 + 7);
-        efs_hash(payload, sizeof(payload), digest);
+        efs_sum(payload, sizeof(payload), digest);
         for (uint32_t fi = 0; fi < EFS_NUM_FRAGMENTS; fi++) {
             struct efs_frag_ident id = {.kind = EFS_FRAG_KIND_CHUNK, .space = 1, .fragment_index = fi,
                 .chunk_index = 3, .payload_len = sizeof(payload), .coding_profile = EFS_FRAG_PROFILE_K2F1,
@@ -255,9 +255,9 @@ static void b2_payloads(void)
      * decode: a flipped payload byte, a flipped record byte, a record of
      * another chunk, generation, object or kind. */
     {
-        uint8_t pay[65536], dg[EFS_HASH_SIZE], rec[EFS_FRAG_RECORD_BYTES], bad[EFS_FRAG_RECORD_BYTES];
+        uint8_t pay[65536], dg[EFS_SUM_SIZE], rec[EFS_FRAG_RECORD_BYTES], bad[EFS_FRAG_RECORD_BYTES];
         memcpy(pay, data, sizeof(pay));
-        efs_hash(pay, sizeof(pay), dg);
+        efs_sum(pay, sizeof(pay), dg);
         struct efs_frag_ident id = {.kind = EFS_FRAG_KIND_CHUNK, .space = 1, .fragment_index = 1,
             .chunk_index = 2, .payload_len = sizeof(pay), .coding_profile = EFS_FRAG_PROFILE_K2F1,
             .object = 81927, .generation = 5};

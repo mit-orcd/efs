@@ -69,7 +69,7 @@ int main(int argc,char **argv)
         uint8_t *cmd=body+1;cmd[0]=EFS_MD_CMD_PUBLICATION_ADMIT;
         be64(cmd+1,req.rec.ino);be32(cmd+9,req.rec.chunk_index);
         uint8_t *q=cmd+29;
-        for(unsigned i=0;i<EFS_NUM_FRAGMENTS;i++){be32(q,req.rec.nodes[i]);q+=4+EFS_HASH_SIZE;}
+        for(unsigned i=0;i<EFS_NUM_FRAGMENTS;i++){be32(q,req.rec.nodes[i]);q+=4+EFS_SUM_SIZE;}
         q+=20;be64(q,1);be32(q+24,EFS_META_PROFILE_K2F1);q+=28;be64(q,UINT64_MAX);
         q+=17;assert(q==cmd+202);memcpy(q,req.id.client_uuid,16);be32(q+16,1);be64(q+20,1);
         /* Submit to each member: only the current leader accepts raw submit;

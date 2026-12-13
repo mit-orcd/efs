@@ -33,7 +33,7 @@ static struct efs_meta_pub make_pub(efs_ino_t ino, uint64_t gen, uint64_t seq)
     p.candidate_gen = efs_meta_candidate_gen(p.put_id.client_uuid, 1, seq, 0, 0);
     for (unsigned i = 0; i < EFS_NUM_FRAGMENTS; i++) {
         p.ch.nodes[i] = i + 1;
-        memset(p.ch.checksums[i], i + 1, EFS_HASH_SIZE);
+        memset(p.ch.checksums[i], i + 1, EFS_SUM_SIZE);
     }
     return p;
 }
@@ -89,7 +89,7 @@ static void codec(void)
     assert(efs_put_ticket_decode(bytes.wire,sizeof(bytes.wire)+1,&decoded)==EFS_ERR_INVAL && decoded.ino==123);
     bytes.wire[48]^=1;
     assert(efs_put_ticket_decode(bytes.wire,sizeof(bytes.wire),&decoded)==EFS_ERR_INVAL && decoded.ino==123);
-    bytes.wire[48]^=1;bytes.wire[212]=0xff;
+    bytes.wire[48]^=1;bytes.wire[140]=0xff;
     assert(efs_put_ticket_decode(bytes.wire,sizeof(bytes.wire),&decoded)==EFS_ERR_INVAL && decoded.ino==123);
     assert(efs_put_ticket_encode(NULL,again)==EFS_ERR_INVAL);
     puts("PUT ticket codec: fixed endian, exact length, malformed geometry/object/members and output canaries PASS");

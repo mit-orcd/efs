@@ -90,7 +90,7 @@ static struct efs_put_ticket ticket(uint32_t ci, uint64_t seq, uint8_t uuid)
     p.candidate_gen = efs_meta_candidate_gen(p.put_id.client_uuid, 1, seq, ci, 0);
     for (unsigned i = 0; i < EFS_NUM_FRAGMENTS; i++) {
         p.ch.nodes[i] = i + 1;
-        memset(p.ch.checksums[i], i + 1, EFS_HASH_SIZE);
+        memset(p.ch.checksums[i], i + 1, EFS_SUM_SIZE);
     }
     struct efs_put_ticket t;
     assert(efs_put_ticket_from_pub(&p, &t) == EFS_OK);

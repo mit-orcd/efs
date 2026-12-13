@@ -57,7 +57,7 @@ int main(void)
  p.candidate_gen=efs_meta_candidate_gen(p.put_id.client_uuid,1,1,0,0);
  uint32_t bytes=EFS_PUT_UPLOAD_HEADER_LEN+p.put_fragment_len;uint8_t *frame=malloc(bytes+1);assert(frame);
  memset(frame+EFS_PUT_UPLOAD_HEADER_LEN,91,p.put_fragment_len);
- for(unsigned i=0;i<3;i++){p.ch.nodes[i]=i+1;efs_hash(frame+EFS_PUT_UPLOAD_HEADER_LEN,p.put_fragment_len,p.ch.checksums[i]);}
+ for(unsigned i=0;i<3;i++){p.ch.nodes[i]=i+1;efs_sum(frame+EFS_PUT_UPLOAD_HEADER_LEN,p.put_fragment_len,p.ch.checksums[i]);}
  assert(!efs_put_ticket_from_pub(&p,&expected));assert(!efs_put_ticket_encode(&expected,expected_wire));
  assert(!efs_put_upload_header(&expected,1,0,frame));uint8_t path=0;
  assert(server_put_upload(&server,frame,bytes-1,&path)==EFS_ERR_INVAL&&path==255&&!stores&&!authorities);

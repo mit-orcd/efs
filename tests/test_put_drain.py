@@ -166,7 +166,7 @@ static unsigned present(const struct efs_put_ticket *t)
     unsigned mask = 0;
     for (unsigned fi = 0; fi < EFS_NUM_FRAGMENTS; fi++) {
         struct efs_frag_id id = fid(t, fi);
-        uint8_t buf[64], sum[EFS_HASH_SIZE];
+        uint8_t buf[64], sum[EFS_SUM_SIZE];
         uint32_t len = sizeof(buf);
         int ok = 0;
         if (efs_store_get(store[t->nodes[fi] - 1], &id, buf, &len, sum, &ok) == EFS_OK)
@@ -361,7 +361,7 @@ static struct efs_meta_pub pub(uint32_t ci, uint64_t seq, uint8_t uuid0, int dur
     p.candidate_gen = efs_meta_candidate_gen(p.put_id.client_uuid, 1, seq, ci, 0);
     for (unsigned i = 0; i < EFS_NUM_FRAGMENTS; i++) {
         p.ch.nodes[i] = i + 1;
-        memset(p.ch.checksums[i], (int)(seq * 7 + i + 1), EFS_HASH_SIZE);
+        memset(p.ch.checksums[i], (int)(seq * 7 + i + 1), EFS_SUM_SIZE);
     }
     return p;
 }
