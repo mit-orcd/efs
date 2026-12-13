@@ -2,7 +2,8 @@
 
 Alpha 1.1. Paper only: no code, host or run. Verdict: **NOTRUN** (for fable before any code, [D123](../decisions.md)).
 [D124](../decisions.md): the user chose packed containers, provided the measurements pass; payload-only files are the
-fallback. Source read at devel `2c78fd72a` (`src/server` unchanged since `5cf6f7df4`). Measured figures and why packed:
+fallback. Source read at devel `a1abfe470`
+(`src` and `include` unchanged from `2c78fd72a`). Measured figures and why packed:
 [layout note](k351-layout-note-20261213.md). Row: [K351](../k/K351.md).
 
 Marks: **[m]** measured, with whose; **[s]** read from source; **[d]** arithmetic; **[?]** proposal, assumption or unknown.
@@ -19,7 +20,9 @@ Round 4 ([K351](../k/K351.md), standalone probe; all figures codex-1's [m], not 
 - **The one-writer ratios are not the expected gain.** At 16 writers the gain over payload-only is 1.0x to 2.3x.
 - Which writer count a member sees depends on its stores: efsd has one writer pool per member, `CPUs - 4`, at most 64,
   shared by all stores (`server_default_writer_threads`) [s]. A member with one volume can reach 16 or more per store;
-  one with 14 stores has at most 4 or 5, where the gain is larger. The probe did not run 14 volumes [?].
+  one with 14 stores has at most 4 or 5. The gain there may be larger, as on
+  the 4-writer row, but the probe ran 4 writers on one idle volume, not 14, and the CPU count of such a host is not
+  stated here [?].
 - The hosts differ (node9900: LVM over two NVMe, sunit 32 KiB; node9901: one volume, largeio) and the cause of the
   difference is not isolated [m]. Which of the two a storage host resembles is unknown [?].
 
@@ -31,6 +34,9 @@ not at the layout. Shared and chain-per-writer containers measure the same, so t
 Flat from 4 to 16 writers means more queue depth does not help. Device bandwidth and the probe itself are both open [?];
 `fdatasync()` rate is not it if the probe syncs by the product rule (about 25 barriers/s at these rates [d]), which
 round 5 should state. To tell them apart:
+0. **First, run longer:** 60 s, or ten times the fragments. If round 4 kept round 3's 100,000 fragments, a run at
+   95,000/s lasted about 1 s, and a fixed setup cost (104 new containers) flattens a curve the same way [?]. A ceiling
+   that moves is the probe. Round 5 should state the run length of each arm.
 1. Same run at 32, 68 and 128 KiB: constant GB/s means bandwidth, constant fragments/s means a per-operation cost.
 2. `fio` `O_DIRECT` 68 KiB writes into preallocated files on the same volume at 1, 4 and 16 jobs, same sync cadence:
    the same ceiling means device or filesystem, a higher one means the probe.
@@ -47,10 +53,11 @@ file with its record outside the data (name or extended attribute; not designed 
 | durable/s at 16 writers, node9900 / 9901 [m] | 43,170 / 88,289 | 98,957 / 90,715 | the ceiling tests |
 | barrier p95 after 256 fragments [m] | 464 / 509 us, `syncfs` of the filesystem | 172 / 141 us, `fdatasync` of containers | |
 | read p50, p95 [m] | 93-99, 98-105 us | the same | |
-| delete | `unlink`, 25,000-31,000/s for files [m] | durable free not measured (the probe's was a RAM mark) | **durable free** |
+| delete | `unlink`, 25,000-31,000/s [m], sync rule not stated [?] | durable free not measured (the probe's was a RAM mark) | **both arms under one sync rule** |
 | refill after deletes [m] | 11,100-14,200/s | 34,878 / 27,525/s by slot reuse | churn |
 | index RAM, 107.5 TB member | none | up to 74 GB [?] | index memory |
-| start-up | as today | tables, about 17 s at 112 TB [d][?] | start-up scan |
+| clean start | the usage walk over 14.4 M files per TB (`compute_dir_usage`) [s], not measured | tables, about 17 s at 112 TB [d][?], opens and map build extra | start-up scan |
+| unclean start (K36) | 14.4 M `open()` and read per TB [s], not measured | the same bytes in 14,900 large reads per TB [d], not measured | recovery rate |
 | space | 28 KiB stranded extent gone [m] | free slots held until reused or compacted | preallocation, near-full ENOSPC |
 | new code [s] | path and record read/write, delete-if-sum, recovery | container module, index, admission, crash rules, compaction | |
 | crash behaviour | the filesystem's, plus keeping record and data one unit [?] | the ten rules below | power loss |
@@ -126,11 +133,13 @@ is the same integrity refusal as today. Descriptors: a bounded cache (the layout
 - dead inode: every entry of the inode in the index, no read needed (today the directory is removed);
 - **GC ACK is unchanged:** journaled reclaim ACKs after the journal `fsync()` and replays by identity, never by slot.
 - **Durable free**, before `retire_some` drops the journal segment and before the put-orphan reply: per batch and root,
-  write the zero record pages and table pages, then `server_gc_sync_roots()`, then rewrite and `fdatasync()` that root's
-  epoch record. `syncfs()` alone is not enough: a free changes no metadata, and it is the record's `fdatasync()` that
-  issues the drive flush covering such overwrites, which today's barrier already relies on (`store.c`, barrier comment) [s].
+  write the zero record pages and table pages, then ask that root's barrier thread, which owns the epoch record, and wait,
+  as `DATA_COMMIT` does (`put_sync_commit_ask`) [s]. The free joins the open epoch without marking a container dirty, so
+  the barrier runs even with no PUT pending. The barrier ends with the record's `fdatasync()`, which issues the drive
+  flush that covers an overwrite changing no metadata; today's barrier already relies on that (`store.c`, barrier
+  comment) [s]. A bare `syncfs()` is not enough.
   - **Cost** [d]: at most 8 KiB written per free (record page 4 KiB, table page 4 KiB, shared by frees near each other)
-    and one flush per root per batch (258 us `pwrite()`+`fdatasync()` median [m, KCD6]). No round has measured it [?].
+    and one barrier per root per batch (258 us `pwrite()`+`fdatasync()` median [m, KCD6] plus `syncfs`). Not measured [?].
   - **If that reliance is refused** for containers: `fdatasync()` each touched container, worst case one per free on a
     large member (random deletes over 14,900 containers per TB), about 3,900 frees/s serial [d], far below `unlink`.
 - **Reuse** waits until no reader pins the slot. It need not wait for the free to be durable: a replayed free goes by
@@ -236,7 +245,7 @@ layout marker, so neither build opens the other's store as empty.
 ## Code it replaces [s]
 
 In `store.c`: fragment path, write, read, delete-if-sum, the root walk (`server_find_fragment_root`, `frag_loc_cache`,
-K340), usage walk and recovery walk. In `reclaim.c`: the directory deleter, disk accounting and the list of containers to sync after frees. `writer.c`: the root
+K340), usage walk and recovery walk. In `reclaim.c`: the directory deleter and disk accounting. `writer.c`: the root
 picker. New: one container module. Unchanged: `segment_store.c`, the journal format, epochs, fences, wire.
 
 ## Gate, before it is built in
@@ -250,3 +259,5 @@ drives; compaction cost and space held at the trigger.
 1. Index F first (74 GB on a full 107.5 TB member), with S later only if wanted?
 2. Does 1.1 build the background scrub, or only the on-read, prove and recovery checks?
 3. Are the two-container bound and the compaction watermarks (1 and 2 GiB, half live) acceptable as starting values?
+4. Durable free: rely on the epoch record's `fdatasync()` for the drive flush, as the barrier does today, or
+   `fdatasync()` every touched container?
