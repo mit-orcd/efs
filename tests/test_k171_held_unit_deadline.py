@@ -37,6 +37,7 @@ static int runs, flushes;
 /* The unit gate as complete drives it (test_k171_unit_gate.py runs the real one). */
 struct unit_gate { int up; };
 static __thread struct unit_gate *t_unit_gate;
+struct efs_progress{int unused;};static __thread struct efs_progress *t_bg_report;
 static __thread __attribute__((unused)) uint32_t t_run_progress;
 static __thread __attribute__((unused)) int t_shape_capped;
 static uint32_t t_report_unsized;

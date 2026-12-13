@@ -1144,6 +1144,10 @@ static int pub_has_room(const void *arg)
     return !pub_full_locked();
 }
 
+/* K347: a REPORT without a wait scope (a background one) lends its slot this record, which each applied record
+ * stamps: its waiters count 30 s from the last one, as behind a foreground holder. */
+static __thread struct efs_progress *t_bg_report;
+
 /* Caller holds dirty_mu. Returns the slot index, or -1 when all are in
  * use. */
 static int pub_take_locked(efs_ino_t ino, uint64_t *keys, uint64_t mask)
@@ -1156,6 +1160,8 @@ static int pub_take_locked(efs_ino_t ino, uint64_t *keys, uint64_t mask)
         pub_slots[i].keys = keys;
         pub_slots[i].mask = mask;
         struct efs_progress *rec = efs_wait_record();
+        if (!rec)
+            rec = t_bg_report;
         if (rec) {
             efs_watch_set(&pub_held[i], rec, &pub_cv);
             efs_line_busy(&pub_room, (unsigned)i, rec);
@@ -3124,6 +3130,8 @@ static void report_applied(struct efs_wait *applied, efs_ino_t ino)
     if (ino)
         efs_file_stored(ino);
     efs_wait_event();
+    if (t_bg_report)
+        efs_progress_event(t_bg_report);
     if (applied)
         efs_wait_moved(applied, efs_wait_now_ms());
 }
@@ -4241,8 +4249,12 @@ static int report_dirty_ino_complete(efs_ino_t only_ino, int sync, int wait_held
     uint64_t refused = efs_client_put_refused();
     uint64_t seen = unit_change_gen(); /* read before each run: a change during it ends the next wait at once */
     t_unit_gate = only_ino ? &gate : NULL; /* a first run may cut (K201) */
+    struct efs_progress bg = {0};
+    if (!efs_wait_current())
+        t_bg_report = &bg;
     int rc = report_dirty_ino_run(only_ino, sync,
                                   completion_deadline, &resolved_stale, applied);
+    t_bg_report = NULL; /* the run released its slot, and with it the watch on bg */
     t_unit_gate = NULL;
     /* W77: wait/flush held units. K38/K45: a lost reply can resolve to a
      * definite PARTIAL/STALE AFTER the inner send loop has ended. The run

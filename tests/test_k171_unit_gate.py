@@ -137,7 +137,7 @@ static int report_dirty_ino_run(efs_ino_t ino, int sync, uint64_t end, int *reso
     free(held);
     return nheld || cut ? EFS_ERR_AGAIN : EFS_OK;
 }
-''' + function('report_dirty_ino_complete') + r'''
+''' + 'static __thread struct efs_progress *t_bg_report;\n' + function('report_dirty_ino_complete') + r'''
 #define B EFS_WAIT_B_MS
 #define LOAD(x) __atomic_load_n(&(x), __ATOMIC_ACQUIRE)
 #define STORE(x, v) __atomic_store_n(&(x), v, __ATOMIC_RELEASE)

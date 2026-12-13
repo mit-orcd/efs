@@ -423,6 +423,11 @@ int efs_client_rpc_bounded(void)
     return (t_scope && !t_scope->follow_only) || efs_net_deadline_ms() != 0;
 }
 
+void efs_progress_event(struct efs_progress *rec)
+{
+    stamp(rec, efs_wait_now_ms());
+}
+
 void efs_wait_event(void)
 {
     if (t_scope)

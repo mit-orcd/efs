@@ -54,6 +54,7 @@ static void efs_client_put_settle_kick(void){}
 static int unit_wait_idle(efs_ino_t ino){assert(ino==42);waits++;return EFS_OK;}
 struct unit_gate{int up;};
 static __thread struct unit_gate *t_unit_gate;
+struct efs_progress{int unused;};static __thread struct efs_progress *t_bg_report;
 static __thread __attribute__((unused)) uint32_t t_run_progress;
 static __thread __attribute__((unused)) int t_shape_capped;
 static uint32_t t_report_unsized;
