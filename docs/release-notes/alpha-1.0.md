@@ -66,6 +66,7 @@ cluster expiry policy is off until an operator turns it on (L20).
 | L17 | Bounded namespace operations | An operation with more than 144 metadata participants | Refused at once, atomically | D32 |
 | L18 | `df` and `du` are logical | Any | `df` uses cached member capacity and usage, retaining an unreachable member's last figures; it can lag cleanup and is not an availability guarantee. `du` counts server-side chunks | D17, POSIX P8–P9 |
 | L19 | Concurrent `O_APPEND` record loss closed without resolution | Concurrent buffered appends under load | Never reproduced, no known symptom; reopens if seen | D41 (K9/W87) |
+| L35 | `fsync()` or `close()` can report `EIO` for data that was stored (known case, accepted by the user Dec 13) | The metadata service takes longer than 30 s to apply the client's report of the file's written data (seen with seven mounts on one host and a saturated disk) | After about 30 s the call returns -1 with errno `EIO`. The data may still be stored and readable: the report can be applied seconds later, and a later `fsync()` of the same file can return 0. A program should treat the outcome as unknown, not as data loss: read back or checksum the data, or repeat the write and `fsync()`. POSIX lets `fsync()` fail with `EIO` after an I/O error; here none occurred | [K370](../status/k/K370.md) (fix planned for alpha 1.3); [K342](../status/k/K342.md) |
 
 ### Product scope and operations
 
