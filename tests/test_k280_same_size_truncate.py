@@ -13,8 +13,12 @@ errno of each (K280 page, step 3); it asserts nothing; `--only=OP` runs one of t
 and without `--probe` requires it to return 0. K283 (candidate live group K283): grow, chmod and utimens so, at 128 MiB and 150 ms,
 with K280_MAX_ENTRIES=64 (`--relay` moves the inode group's leader to member 3 just before the call): the member finishes every pin of the file with one entry per group (38 for 19 pins), where
 one entry per participant took 283 or more and the call failed EIO.
+Two events on the same publication (K283 group): `--step-down-mid` moves the inode group's leader to member 3 while the
+call waits behind the first held entry; `--restart-before-retire` stops and starts member 1 (both groups' leader here)
+after the RESOLVEs, before any RETIRE, and prints how many `txn-sweep`/`txn-recover` re-drives the members then logged.
+PASS is the same: every call returns 0.
 """
-import os, sys, tempfile, time
+import os, sys, tempfile, threading, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import k33_daemons as k  # noqa: E402
@@ -30,6 +34,10 @@ def ops(fd, path):
         'chmod': lambda: os.chmod(path, 0o600),
         'utimens': lambda: os.utime(path, (1_000_000_000, 1_000_000_000)),
     }
+
+
+def redrives(c):
+    return sum(c.log(i).count('raft-host: txn-sweep ') + c.log(i).count('raft-host: txn-recover ') for i in (1, 2, 3))
 
 
 def one(c, mount, drop, name, op):
@@ -49,15 +57,36 @@ def one(c, mount, drop, name, op):
             time.sleep(0.02)
         if '--relay' in sys.argv:  # a leader move before the call; the mount finds member 3 itself (nothing is relayed)
             k.place_leaders(c, 3, groups=(0,), timeout=15)
+        if '--restart-before-retire' in sys.argv:
+            swept = redrives(c)
+            c.stop(1)
+            c.restart(1)
+            c.wait_voters((1, 2, 3), lambda i, v: v == {0: (1, 7), 2: (1, 7)})
+            time.sleep(8)  # past HOST_REC_AGE_NS (5 s): the sweeper may re-drive the unretired decisions
         before = [c.last_run(i).count('RESOLVE entry held') for i in (1, 2, 3)]
         held0 = sum(before)
         at = time.monotonic()
         err = None
-        try:
-            ops(fd, path)[op]()
-        except OSError as e:
-            err = e.strerror
-        took = time.monotonic() - at
+        out = {}
+
+        def call():
+            try:
+                ops(fd, path)[op]()
+            except OSError as e:
+                out['err'] = e.strerror
+            out['took'] = time.monotonic() - at
+        t = threading.Thread(target=call)
+        t.start()
+        if '--step-down-mid' in sys.argv:
+            end = time.monotonic() + 20
+            while sum(c.last_run(i).count('RESOLVE entry held') for i in (1, 2, 3)) <= held0:
+                assert time.monotonic() < end and t.is_alive(), ('no entry held while the call waited', out)
+                time.sleep(.005)
+            k.place_leaders(c, 3, groups=(0,), timeout=15)
+            assert t.is_alive(), 'the call ended before the leader moved: the change did not happen during the batch'
+            print('%s: group 0 leader moved to member 3 %.2f s into the call' % (op, time.monotonic() - at), flush=True)
+        t.join()
+        err, took = out.get('err'), out['took']
         held, prev = 0, None
         end = time.monotonic() + 40
         counting = os.environ.get('K280_MAX_ENTRIES') or '--probe' in sys.argv
@@ -65,6 +94,8 @@ def one(c, mount, drop, name, op):
             prev = held
             time.sleep(2)
             held = sum(c.last_run(i).count('RESOLVE entry held') for i in (1, 2, 3)) - held0
+        if '--restart-before-retire' in sys.argv:
+            print('%s: re-drives logged since the restart: %d' % (op, redrives(c) - swept), flush=True)
         if os.environ.get('K280_MAX_ENTRIES'):
             assert held <= int(os.environ['K280_MAX_ENTRIES']), 'the drive proposed %d RESOLVE entries' % held
         if '--relay' in sys.argv:

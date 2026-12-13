@@ -17,7 +17,7 @@ for ((r = ${K256_FIRST:-0}; r < ${K256_FIRST:-0} + RUNS; r++)); do
     for arm in ${ARMS:-together split}; do
       tag=${TAG:-}$NET-$b-$arm$r
       on $H1 "$N start $tag 1 $I1 $I1" && on $H2 "$N start $tag 2 $I1 $I2" && on $H3 "$N start $tag 3 $I1 $I3" || exit 1
-      row=$(on $H1 "cd ~/build/k256/$b && mkdir -p /data1/efs/mounts && W=\$(mktemp -d /data1/efs/mounts/k256.XXXX) && EFS_TRANSPORT=$NET timeout 200 python3 scripts/evidence/k256/create_rate.py --work \$W --attach \$HOME/build/k256/run/$tag --ips $I1,$I2,$I3 $DEV --first-run $r --runs 1 --arms $arm --seconds 8 ${K256_LOAD}; find \$W -depth -type d -empty -delete" | grep '^{')
+      row=$(on $H1 "cd ~/build/k256/$b && mkdir -p /tmp/efs/mounts && W=\$(mktemp -d /tmp/efs/mounts/k256.XXXX) && EFS_TRANSPORT=$NET timeout 200 python3 scripts/evidence/k256/create_rate.py --work \$W --attach \$HOME/build/k256/run/$tag --ips $I1,$I2,$I3 $DEV --first-run $r --runs 1 --arms $arm --seconds 8 ${K256_LOAD}; find \$W -depth -type d -empty -delete" | grep '^{')
       on $H1 "$N stop $tag 1"; on $H2 "$N stop $tag 2"; on $H3 "$N stop $tag 3"
       waits=$(on $H1 "python3 ~/build/k256/$b/scripts/evidence/k256/apply_wait.py ~/build/k256/run/$tag")
       [ -n "$row" ] || { echo "no result for $tag; logs kept"; exit 1; }

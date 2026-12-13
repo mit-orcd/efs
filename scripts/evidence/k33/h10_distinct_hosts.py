@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""H10 (K33) on distinct hosts over TCP: three members, one mount host, then a fourth member joins under load.
+"""H10 (K33) on distinct hosts, TCP or RDMA: three members, one mount host, then a fourth member joins under load.
 
 Runs on the driver machine; every host is reached as `--ssh HOST 'bash -s'`. The source tree (built, seen at the
 same path by all hosts) is --src, daemons come from --bin. Members 1-3 form, the client mounts through member 2 and
@@ -10,6 +10,8 @@ answers mkfs/commands-policy/resync and is stopped, a new mount through member 4
 size, mode, mtime and SHA-256.
 Usage: h10_distinct_hosts.py --ssh PROG --src DIR --bin DIR --run NAME --out NEW_DIR
            --member HOST=IP (x3) --joiner HOST=IP --client HOST [--store-root /data1/01] [--port 21501]
+           [--transport tcp|rdma] [--rdma-dev HCA]
+With rdma the IPs must be the HCA's own, and every member and mount must log `transport rdma: rdma on HCA`.
 """
 import argparse, json, shlex, subprocess, sys, time
 from pathlib import Path
@@ -24,8 +26,11 @@ p.add_argument('--out', type=Path, required=True)
 p.add_argument('--member', action='append', required=True)
 p.add_argument('--store-root', default='/data1/01')
 p.add_argument('--port', type=int, default=21501)
+p.add_argument('--transport', choices=('tcp', 'rdma'), default='tcp')
+p.add_argument('--rdma-dev')
 a = p.parse_args()
 assert len(a.member) == 3 and 21000 <= a.port <= 21999
+assert (a.transport == 'rdma') == bool(a.rdma_dev), '--rdma-dev goes with --transport rdma'
 nodes = [m.split('=') for m in a.member + [a.joiner]]
 hosts = [h for h, _ in nodes]
 eps = [f'{ip}:{a.port}' for _, ip in nodes]
@@ -39,7 +44,9 @@ result = dict(run=a.run, members=dict(zip(hosts, eps)), client=a.client)
 
 def sh(host, cmd, timeout=120, check=True, stdin_json=None):
     """cmd on host; its stdout. stdin_json is written to a file there and fed to cmd."""
-    script = 'export EFS_TRANSPORT=tcp\n'
+    script = f'export EFS_TRANSPORT={a.transport}\n'
+    if a.rdma_dev:
+        script += f'export EFS_RDMA_DEV={shlex.quote(a.rdma_dev)}\n'
     if stdin_json is not None:
         script += f'cat >{logs}/stdin.json <<\'EFS_EOF\'\n{stdin_json}\nEFS_EOF\n'
         cmd += f' <{logs}/stdin.json'
@@ -94,12 +101,21 @@ def acked():
 
 
 def mount(seed):
-    sh(a.client, f'mkdir -p {mnt} && cd {logs} && {src}/scripts/client.sh {seed} {mnt} >{logs}/mount.log 2>&1', 120)
+    sh(a.client, f'mkdir -p {mnt} && cd {logs} && EFS_FUSE_LOG={logs}/fuse.log {src}/scripts/client.sh {seed} {mnt} >{logs}/mount.log 2>&1', 120)
 
 
 def unmount():
     return sh(a.client, f'{src}/scripts/client.sh stop {mnt} >>{logs}/mount.log 2>&1; rc=$?; '
                         f'mountpoint -q {mnt} && rc=1; exit $rc', 180, check=False)[0]
+
+
+def transport_shown():
+    if a.transport != 'rdma':
+        return
+    want = f'transport rdma: rdma on {a.rdma_dev}'
+    for host, name in [(h, 'efsd') for h in hosts] + [(a.client, 'fuse')]:
+        if sh(host, f'grep -c {shlex.quote(want)} {logs}/{name}.log', check=False)[0]:
+            why.append(f'{host}: {name}.log does not show `{want}`')
 
 
 why, started = [], []
@@ -143,6 +159,7 @@ try:
     result['status'] = status.strip()
     if unmount():
         why.append('unmount after load failed')
+    transport_shown()
     result['seed_stop'] = stop(0)[1].strip()
     mount(eps[3])
     rc, out = sh(a.client, f'python3 {src}/scripts/qualify.py _manifest verify', 240, check=False,
@@ -151,6 +168,7 @@ try:
     result['cold_verify'] = json.loads(out.strip().splitlines()[-1])
     if rc:
         why.append(f'cold verify failed: {out[-600:]}')
+    transport_shown()  # the second mount appended to the same log
     if unmount():
         why.append('unmount after cold read failed')
 except BaseException as exc:

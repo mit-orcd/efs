@@ -8,6 +8,8 @@ RESOLVEs. Kinds: symlink (the unguarded single-entry unlink), a regular file (gu
 (the transaction path); EFS makes no FIFO, socket or device node (mknod answers EPERM). `--natural N` runs N
 rounds a kind with no hold, group leaders on different members. `--after N` is the control: the unlink() starts only after
 rename() returned, N rounds from the renaming mount and N from the other. `--kinds a,b` limits the kinds.
+`--kinds dir` removes a just-renamed directory with rmdir() (not in the default kinds). `--cross` renames from a second
+directory d2 into d, so the name being unlinked is the target of a cross-directory rename. Aborted renames are not covered.
 PASS: every unlink() returns 0 and the name is gone. Needs make EFS_FAULTS=1 all tests/faults/efsd and FUSE."""
 import errno, os, shutil, stat, sys, tempfile, threading, time
 from pathlib import Path
@@ -22,6 +24,9 @@ after = arg('--after')
 natural = arg('--natural') or after  # no hold
 ROUNDS = natural or 2
 KINDS = {'symlink': stat.S_IFLNK, 'regular': stat.S_IFREG, 'hardlink': stat.S_IFREG}
+SRC = 'd2' if '--cross' in sys.argv else 'd'  # where rename() takes the name from
+if '--kinds' in sys.argv and 'dir' in sys.argv[sys.argv.index('--kinds') + 1].split(','):
+    KINDS['dir'] = stat.S_IFDIR
 if '--kinds' in sys.argv:
     KINDS = {x: KINDS[x] for x in sys.argv[sys.argv.index('--kinds') + 1].split(',')}
 
@@ -45,20 +50,22 @@ def seen(path, deadline):
 
 def one_round(c, a, b, gate, kind, i, who='other'):
     old, new = f'{kind}-{who}-old-{i}', f'{kind}-{who}-new-{i}'
-    path = a.path / 'd' / old
+    path = a.path / SRC / old
     if kind == 'symlink':
         os.symlink('target', path)
+    elif kind == 'dir':
+        os.mkdir(path)
     else:
         path.write_bytes(b'x')
         if kind == 'hardlink':
-            os.link(path, a.path / 'd' / f'{old}.keep')
+            os.link(path, a.path / SRC / f'{old}.keep')
     u = a if who == 'same' else b  # the unlinking mount
-    os.lstat(u.path / 'd' / old)
+    os.lstat(u.path / SRC / old)
     held0 = sum(c.last_run(n).count('RENAME_HOLD_DECIDED_FILE held') for n in (1, 2, 3))
     if not natural:
         os.mkfifo(gate)
     out = {}
-    ren = threading.Thread(target=lambda: out.update(rename=code(os.rename, a.path / 'd' / old, a.path / 'd' / new)))
+    ren = threading.Thread(target=lambda: out.update(rename=code(os.rename, a.path / SRC / old, a.path / 'd' / new)))
     ren.start()
     if not natural:
         end = time.monotonic() + 20
@@ -70,7 +77,8 @@ def one_round(c, a, b, gate, kind, i, who='other'):
     st = seen(u.path / 'd' / new, time.monotonic() + 10)
     assert st and stat.S_IFMT(st.st_mode) == KINDS[kind], (kind, i, st, out)
     out['in_flight'] = ren.is_alive()
-    un = threading.Thread(target=lambda: out.update(unlink=code(os.unlink, u.path / 'd' / new)))
+    remove = os.rmdir if kind == 'dir' else os.unlink
+    un = threading.Thread(target=lambda: out.update(unlink=code(remove, u.path / 'd' / new)))
     un.start()
     if not natural:
         un.join(.3)  # a retrying unlink() waits for the RESOLVE, so release while it is still out
@@ -84,7 +92,7 @@ def one_round(c, a, b, gate, kind, i, who='other'):
     out['listed'] = [new in os.listdir(m.path / 'd') for m in (a, b)]
     out['lstat'] = code(os.lstat, (b if u is a else a).path / 'd' / new)
     if kind == 'hardlink':
-        out['links_left'] = os.lstat(a.path / 'd' / f'{old}.keep').st_nlink
+        out['links_left'] = os.lstat(a.path / SRC / f'{old}.keep').st_nlink
     return out
 
 
@@ -108,6 +116,8 @@ def main():
         k.place_leaders(c, 2 if natural else 1, groups=(2,))
         a, b = k.Mount(c, 1, 'a'), k.Mount(c, 1, 'b')
         os.mkdir(a.path / 'd')
+        if SRC != 'd':
+            os.mkdir(a.path / SRC)
         for kind, who in [(kd, w) for kd in KINDS for w in (('same', 'other') if after else ('other',))]:
             count = {}
             for i in range(ROUNDS):
