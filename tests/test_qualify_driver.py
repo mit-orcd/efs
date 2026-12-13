@@ -1162,6 +1162,27 @@ try:
         errors = Q.check_private_cluster(dict(private_cluster=dict(root=bad)))
         assert any('must be under /data1/efs/runs' in e for e in errors), (bad, errors)
     assert not Q.check_private_cluster(dict(private_cluster=dict(root='/data1/efs/runs/qual')))
+    # D117: a fcstor client mounts under /tmp/efs/mounts/<run>, outside the store root, and nowhere else.
+    split = lambda mount_root, path: Q.check_private_cluster(dict(
+        private_cluster=dict(root='/data1/07/r', mount_root=mount_root), mounts=[dict(host='c', path=path)]))
+    assert not split('/tmp/efs/mounts/r', '/tmp/efs/mounts/r/mnt-0')
+    for mount_root, path in (('/tmp/efs/mounts', '/tmp/efs/mounts/mnt-0'), ('/tmp/x', '/tmp/x/mnt-0'),
+                             ('/tmp/efs/mounts/r', '/tmp/efs/mounts/other/mnt-0'),
+                             ('/tmp/efs/mounts/r', '/tmp/efs/mounts/r/../o')):
+        assert split(mount_root, path), (mount_root, path)
+    # The same through a plugin: the K15 distinct-host case over a directory standing in for two mounts.
+    k15 = tmp / 'k15'
+    (k15 / 'mnt').mkdir(parents=True)
+    (k15 / 'efs-fuse-mnt.log').write_text('')
+    (k15 / 'ssh').write_text('#!/bin/sh\nshift\nexec bash -c "$1"\n')
+    (k15 / 'ssh').chmod(0o755)
+    cl = dict(ssh=str(k15 / 'ssh'), source=str(root), nodes=[], mounts=[dict(host=h, path=str(k15 / 'mnt')) for h in 'ab'])
+    (k15 / 'cluster.json').write_text(json.dumps(cl))
+    for extra, want, say in (([], 0, 'exact in 2 views'), (['--lost-reply'], 1, 'no reply was lost')):
+        r = subprocess.run([sys.executable, str(root / 'scripts/evidence/task-gd/k15_append.py'), '--cluster',
+                            str(k15 / 'cluster.json'), '--out', str(k15 / 'out'), '--source', str(root), '--records', '40', *extra],
+                           capture_output=True, text=True, timeout=20)
+        assert r.returncode == want and say in r.stdout, (extra, r.returncode, r.stdout[-600:], r.stderr[-600:])
 finally:
     shutil.rmtree(tmp)
 print('qualify driver: stub pass/fail/not-run/deadline/liar verdicts, result fields, SHA256SUMS '
