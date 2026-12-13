@@ -1989,6 +1989,10 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+### D124 — K351: build packed fragment containers directly; payload-only files only as the fallback (user, Dec 13)
+
+The user, Dec 13, relayed by fable: "yes: build packed containers directly". This replaces the order of wave 529 (payload-only 64 KiB files first). The question to the user carried "provided the measurements pass", so the gate list in the [K351 layout note](../status/2026-12/k351-layout-note-20261213.md) stands; payload-only files return only if packed fails that gate. The location of a fragment inside a member stays on the member and never enters the chunk row (fable, the note's decision 3). The slot size (68 KiB, or 64 KiB with a record table) waits for codex-1's measurement. Next: the packed design on paper (index with the smaller-entry and table-block variants costed, start-up, space accounting, crash rules, compaction trigger), to fable before any code. Under D123, no alpha 1.1 code merges before candidate 4 is cut.
+
 ### D123 — alpha 1.1 and alpha 1.2 swap their contents: the storage engine and fragment redesign comes first (user, Dec 13)
 
 Dec 13, later, the user: "are we continue making progress in parallel with 1.1 also? schedule more work for session(s)". This overrides "after 1.0" for **design work only**. Alpha 1.1 design notes run now, from source reading and on paper. The rules:
