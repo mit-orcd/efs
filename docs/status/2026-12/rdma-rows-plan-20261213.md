@@ -24,7 +24,7 @@ These replace the proposals where they differ. The sections below that describe 
 Shared changes for the K015 and K021 distinct-host cells (`qualify.py` driver-owned cluster):
 
 - `check_private_cluster` in `scripts/qualify.py` requires every mount under `private_cluster.root`, which is `/data1/NN` for the stores. It needs a `mount_root` key for `/tmp/efs/mounts/<run>` (the harness change D117 lists as owed); about 5 lines.
-- The `ssh` key of the cluster file takes the `orcd` wrapper (`/Users/mike/git/efs/.claude/coord-scripts/orcd`); `gd_lib.py` hardcodes `task_gd_ssh.sh`, which refuses fcstor003-006. One line.
+- The `ssh` key of the cluster file takes the `orcd` wrapper (`/Users/mike/git/efs/.claude/coord-scripts/orcd`); `gd_lib.py` hardcoded `task_gd_ssh.sh`, which refuses fcstor003-006. Written: it takes the cluster file's `ssh`, by default [`orcd_ssh.sh`](../../../scripts/evidence/task-gd/orcd_ssh.sh), which drops two `.bashrc` warnings from `orcd` output.
 - The fault client (`EFS_FAULTS=1`) is selected by pointing `sources` for the writer mount's host (fcstor003) at the faults tree. The fault variables go in `private_cluster.env`, which also reaches fcstor004 and the members; their normal builds ignore them, so only one mount loses replies and the other is the peer whose writers must finish.
 
 All of this can be written and unit-checked without hosts, about 1 to 2 hours (estimate).
@@ -95,16 +95,34 @@ $ORCD fcstor003 'for h in 65 66 67; do ping -c1 -W2 172.16.223.$h >/dev/null && 
 K015 and K021 cells. The harness is written (Dec 13): [`mk_cluster.py`](../../../scripts/evidence/task-gd/mk_cluster.py) writes the cluster description, [`k15_append.py`](../../../scripts/evidence/task-gd/k15_append.py) `--lost-reply --cold` and [`k21_clients.py`](../../../scripts/evidence/task-gd/k21_clients.py) are the plugins, and `qualify.py` takes `private_cluster.mount_root`. Run from the repository root; `$B` = `/tmp/efs/bin/$S` or the built tree, `$F` = the faults tree, `RUN` = a run name.
 
 ```bash
-python3 scripts/evidence/task-gd/mk_cluster.py k015 rdma-k015.json --transport rdma --source $B --faults $F --store-root /data1/NN/RUN --mount-root /tmp/efs/mounts/RUN --ssh $ORCD --node fcstor011=172.16.223.65:18432 --node fcstor012=172.16.223.66:18432 --node fcstor013=172.16.223.67:18432 --mount fcstor003 --mount fcstor004
+python3 scripts/evidence/task-gd/mk_cluster.py k015 rdma-k015.json --transport rdma --source $B --faults $F --store-root /data1/NN/RUN --mount-root /tmp/efs/mounts/RUN --node fcstor011=172.16.223.65:18432 --node fcstor012=172.16.223.66:18432 --node fcstor013=172.16.223.67:18432 --mount fcstor003 --mount fcstor004
 ```
 
 ```bash
-python3 scripts/qualify.py run --cluster rdma-k015.json --out OUT/k015-1 --gates identity,topology,k15-lostreply --allow restart,turnover,remount
+python3 scripts/qualify.py run --cluster rdma-k015.json --out OUT/k015-1 --candidate $S --gates identity,topology,k15-lostreply --allow restart,turnover,remount
 ```
 
 K021 is the same with `k021`, the gate `k21-clients` and `--mount` given seven times (fcstor003, 003, 004, 004, 005, 005, 006).
 
 Cleanup after every run: the driver unmounts and stops its own daemons; remove only the run's own `/data1/NN/<run>` and `/tmp/efs/{runs,mounts}/<run>` with `edelete --force --delete`; check no `efsd` or `efs-fuse` of the run remains; release in the tracker.
+
+## Harness smoke (Dec 13)
+
+Purpose: show that the new harness modes run end to end before cut day, for K015 and K021. Verdict: PASS for the three plugin runs. Not a row result: each was one run, on devel's product code before the candidate is cut, so both rows stay VERIFY.
+
+- Source: `021922c15` (this branch; `src/` as devel `9801a3326`), built on fcstor003 in `/tmp/efs/runs/rdma-rows/{src,faults}` (`EFS_FAULTS=1` for faults) with libfuse 3.18.3 and `EFS_GIT_ID=021922c15387`, copied to the other hosts. Not built with `efs-build.sh`: the shared home has no inodes left (below). The driver and plugins ran from the Mac worktree with the fixes of this commit (`orcd_ssh.sh`, `private.host`, the restart after K021's stops).
+- Environment: three members on fcstor011-013, stores `/data1/08/rdma-rows-*`, 16G quota, `--direct-io` as `_node start` runs them, mounts on fcstor003-006 under `/tmp/efs/mounts/`; `mlx5_2`.
+- Commands: `mk_cluster.py` and `qualify.py run --candidate 021922c15387` as above.
+
+| run | transport | result |
+| --- | --- | --- |
+| K015 lost-reply + cold restart, 2000 records | RDMA | PASS: 1,996 acknowledged records exact in 4 views (warm and cold, both mounts), 4 lost replies, 102.8 s |
+| K015, same | TCP | PASS: same counts, 43.4 s |
+| K021, seven mounts on four hosts | RDMA | PASS: 7 suites exit 0 in 36.8 s, `.efs/stats` exit 0 only, 7 clean stops, members stop |
+
+`identity` PASS and `topology` NOTRUN (no declared shape, so the driver's overall verdict is NOTRUN) in all three. Members and mounts print `transport rdma: rdma on mlx5_2` (RDMA runs) in their logs.
+
+**Risk for candidate 4:** the `erbmi1` shared home is at its file-count quota (1,125k of 1,125k). `efs-build.sh` failed there with `Disk quota exceeded` on Dec 13, so the candidate's build on fcstor will fail until files are removed. The directories under `~/efs/src/` belong to other sessions and were not touched.
 
 ## Pass criteria
 

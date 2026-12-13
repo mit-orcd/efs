@@ -3,11 +3,12 @@
 
   mk_cluster.py k015|k021 OUT.json --transport rdma|tcp --source TREE [--faults TREE] --store-root /data1/NN/RUN
      --mount-root /tmp/efs/mounts/RUN --node HOST=ADDR:PORT (x3, the first is the seed) --mount HOST (repeated)
-     [--ssh PROG] [--rdma-dev mlx5_2] [--jobs 8]
+     [--ssh PROG (default orcd_ssh.sh)] [--rdma-dev mlx5_2] [--jobs 8]
 k015: the first --mount is the lossy one and needs --faults (an EFS_FAULTS=1 build of the same commit); one more is the peer.
 Then: scripts/qualify.py run --cluster OUT.json --out DIR --gates identity,topology,<k15-lostreply|k21-clients>
      --allow restart,turnover,remount"""
 import argparse, json
+from pathlib import Path
 
 
 def build(a):
@@ -18,9 +19,10 @@ def build(a):
     cl = dict(name=f'{a.cell}-{a.transport}', source=a.source, seed=nodes[0]['addr'], nodes=nodes, mounts=mounts,
               transport=a.transport, quota='16G per member', mgmt_host=nodes[0]['host'],
               features=dict(efs_commands='cluster commands-policy (default enabled)'),
+              # the driver reads its own tree's build identity on `private.host`, not where it runs
+              private=dict(host=nodes[0]['host'], root=f'{a.store_root}-live', port_base=19500),
               private_cluster=dict(root=a.store_root, mount_root=a.mount_root, quota='16G', ready_timeout_s=300, env=env))
-    if a.ssh:
-        cl['ssh'] = a.ssh
+    cl['ssh'] = a.ssh
     plugin = 'python3 "${{GD_REPO:-.}}"/scripts/evidence/task-gd/'  # the plugin runs where the driver runs
     if a.cell == 'k015':
         if not a.faults or len(mounts) != 2:
@@ -45,7 +47,7 @@ def main(argv=None):
     p.add_argument('--transport', choices=('tcp', 'rdma'), required=True)
     for name in ('source', 'store-root', 'mount-root'):
         p.add_argument('--' + name, required=True)
-    p.add_argument('--faults'); p.add_argument('--ssh'); p.add_argument('--rdma-dev', default='mlx5_2')
+    p.add_argument('--faults'); p.add_argument('--ssh', default=str(Path(__file__).resolve().with_name('orcd_ssh.sh'))); p.add_argument('--rdma-dev', default='mlx5_2')
     p.add_argument('--node', action='append', required=True); p.add_argument('--mount', action='append', required=True)
     p.add_argument('--jobs', type=int, default=8)
     a = p.parse_args(argv)

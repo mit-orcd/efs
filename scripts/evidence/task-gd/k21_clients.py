@@ -6,7 +6,8 @@ the same time; while its suite runs, `.efs/stats --json` is read on that mount e
 yet"). Then all mounts are stopped at once with `scripts/client.sh stop` (each exit 0 within 600 s, unmounted, its client
 log with `session revoked at unmount ... rc=0` and no `stop-refused`), then the members by SIGTERM (no SIGKILL). The
 metadata leaders are recorded before and after (a directory-test timeout with one member leading both groups: K300).
-PASS only if all of that holds. The cluster is left stopped; the driver's teardown removes it."""
+PASS only if all of that holds. After a pass the members and mounts are started again, for the driver's final identity
+read; its teardown stops and removes them."""
 import argparse, json, re, sys, threading, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -82,6 +83,11 @@ def main():
         rc, text = control.stop_cluster(g)
         if rc: bad.append(f'member stop rc={rc}: {text[-300:]}')
     collect(cl, out)
+    if not bad:  # the driver reads identities after its gates: hand it back a running cluster and mounts
+        rc, text = control.start_cluster(g)
+        for m in mounts:
+            if not rc: rc, text = control.client_start(g, m)
+        if rc: bad.append(f'restart for the driver failed rc={rc}: {text[-300:]}')
     lead = lambda d: {str(g_): addr for g_, (_, addr, _t) in d.items()}
     doc = dict(summary=dict(transport=cl.get('transport'), clients=len(mounts), suite_s=suite_s,
                             leaders_before=lead(before), leaders_after=lead(after), stops=[t for _, t in stops]), suites=suites)
