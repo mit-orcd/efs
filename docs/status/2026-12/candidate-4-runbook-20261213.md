@@ -104,7 +104,7 @@ No host runs two groups. Start each lane as one attempt per transport with `--sk
 | `Q6R` | rdma | 6 | fcstor005 (C) | 3,300 | 3,260 | rerun | rerun | rerun |
 | `Hg` | tcp | 3 | amd (E) | 4,100 | 3,651 | rerun | rerun | rerun |
 | `OT` | tcp | 3 | amd (E) | 4,800 | 2,042 | rerun | rerun | rerun |
-| `Q3R` | rdma | 3 | fcstor005 (C) | 5,700 | 4,525 | rerun | rerun | rerun |
+| `Q3R` | rdma | 3 | fcstor005 (C) | 5,700 | 5,027 (rehearsal, Dec 13; was 4,525) | rerun | rerun | rerun |
 | `Q3T` | tcp | 3 | fcstor004 (B) | 5,700 | 4,577 | rerun | rerun | rerun |
 | `Q9T` | tcp | 9 | fcstor004 (B) | 4,800 | 2,997 | rerun | rerun | rerun |
 | `Q9R` | rdma | 9 | fcstor005 (C) | 4,800 | 3,126 | rerun | rerun | rerun |
