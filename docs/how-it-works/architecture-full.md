@@ -1989,6 +1989,15 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+### D122 — ior runs wait until alpha 1.1 and 1.2 are implemented (user, Dec 13)
+
+The user, Dec 13, relayed by fable: "ior, we do after we have 1.1 and 1.2 implemented".
+
+What holds:
+- Candidate 4's group Hh (ior hard, [K018](../status/k/K018.md)) stays NOTRUN for alpha 1.0, with this decision as the recorded reason.
+- The [D48](#d48--alpha-10-cluster-sizes-3-6-and-9-ior-throughput-must-rise-with-the-member-count-user-nov-10) ior scaling check (3, 6 and 9 members) is not an alpha 1.0 pass/fail check. It moves behind alpha 1.2.
+- Fable tells the user this consequence. If the user objects, this entry changes.
+
 ### D121 — K360 moves to alpha 1.2 (user, Dec 13)
 
 The user, Dec 13, relayed by fable: "yes move k360 to alpha 1.2".
@@ -2416,6 +2425,8 @@ The user's words: "k32 appears to be a performance task for stage 3.0"; asked "M
 Asked "For K110, build the durable-proof fix or accept it as a documented alpha limit?", the user answered "Build the fix". K110 (batch D H1, diagnosed by Task FH; its page `2026-11/k110-fsync-after-sigkill-20261110.md` arrives with its branch): when the members holding a stripe each restart uncleanly between a write and its `fsync`, the client can never prove the stripe durable and every later `fsync` of the file fails until unmount, although every byte reads back exact. The fix is that page's option 2: each member keeps a bounded durable history of (incarnation, last barrier seq it made durable) per root, the PUT and COMMIT replies carry what the client needs, and the client counts a fragment acknowledged by an earlier incarnation as durable only when that history proves its barrier completed. This amends the sentence of D42 F23 and of the K36 page that such a fragment is never counted durable; the amended wording is applied when the fix merges. Everything else in D42 stands: no `fsync` returns 0 without two proven fragments per stripe, and power-loss scope is unchanged. Not chosen: documenting the case as an alpha limitation.
 
 ### D48 — alpha 1.0 cluster sizes 3, 6 and 9; ior throughput must rise with the member count (user, Nov 10)
+
+Dec 13: the ior scaling check moves behind alpha 1.2 ([D122](#d122--ior-runs-wait-until-alpha-11-and-12-are-implemented-user-dec-13)).
 
 Release of its rows changed by the user's scope decision, delegated to fable (Dec 13, wave 535): stays alpha 1.0: an acceptance bar, not an optimisation.
 

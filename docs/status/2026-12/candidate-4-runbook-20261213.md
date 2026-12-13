@@ -89,7 +89,7 @@ No host runs two groups. Walls are candidate 3's, or the Dec 12 pre-flight's whe
 | `RN` | tcp | 3 | amd (E) | 600 | 17 | rerun | rerun | rerun |
 | `SANA` | tcp | 0 | fcstor005 (C) | 900 | 815 | rerun | rerun | rerun |
 | `SANT` | tcp | 0 | fcstor006 (D) | 1,200 | 1,018 | rerun | rerun | rerun |
-| `Hh` | tcp | 3 | none | 3,600 | not run | rerun | rerun | rerun |
+| `Hh` | tcp | 3 | none | 3,600 | not run | NOTRUN (D122) | NOTRUN (D122) | NOTRUN (D122) |
 | `Hi` | tcp | 3 | fcstor005 (C) | 3,600 | 156 † | rerun | rerun | rerun |
 | `G` | tcp | 3 | amd (E) | 1,800 | 1,116 | rerun | rerun | rerun |
 | `K111` | tcp | 5 | fcstor006 (D) | 7,200 | 367 | rerun | rerun | rerun |
