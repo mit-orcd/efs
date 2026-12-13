@@ -7,7 +7,10 @@ changes of the two groups, every errno the writer got, creates/s over the 8 s, a
 between two AppendEntries received (EFS_FAULT_AE_GAP; silences under 100 ms are not logged). A run fails on a term
 change or an errno.
 
-Usage: hold_cell.py HOLD_MS RUNS. Needs `make efs-fuse efs-mgmt tests/faults/efsd`, EFS_STORE_ROOT and TMPDIR inside a
+With "replace" (the red line: a hold far past the sender probe's progress bound) a run passes only if both groups are
+led by another member during the hold; new_leader_s is the time from arming until `status` first showed that.
+
+Usage: hold_cell.py HOLD_MS RUNS [replace]. Needs `make efs-fuse efs-mgmt tests/faults/efsd`, EFS_STORE_ROOT and TMPDIR inside a
 run directory (AGENTS.md). EFS_EVIDENCE_PORTS=LOW-HIGH keeps the ports in a range.
 """
 import errno, os, re, shutil, sys, tempfile, threading, time
@@ -19,12 +22,16 @@ from k33_daemons import mgmt  # noqa: E402
 BEFORE, AFTER = 3.0, 5.0
 
 
+def peek(c):
+    """({group: (leader node id, term)} for the leaders reported now, raw output)."""
+    rc, out = mgmt(c.env, 'status', c.ep(2))
+    return {int(g): (int(n), int(t)) for n, rest in re.findall(r'^\s+node (\d+): leads (.*)$', out, re.M)
+            for g, t in re.findall(r'group (\d+) \(term (\d+)\)', rest)}, out
+
+
 def terms(c):
-    """{group: (leader node id, term)}."""
     for _ in range(50):
-        rc, out = mgmt(c.env, 'status', c.ep(2))
-        got = {int(g): (int(n), int(t)) for n, rest in re.findall(r'^\s+node (\d+): leads (.*)$', out, re.M)
-               for g, t in re.findall(r'group (\d+) \(term (\d+)\)', rest)}
+        got, out = peek(c)
         if len(got) == 2:
             return got
         time.sleep(.2)
@@ -51,7 +58,7 @@ def writer(top, stop, out):
             out['errors'].append(f'{op}:{errno.errorcode[e.errno]}')
 
 
-def one(hold_ms, run):
+def one(hold_ms, run, replace):
     work = Path(tempfile.mkdtemp(prefix='efs-k367-', dir=os.environ.get('TMPDIR')))
     env = {x: v for x, v in os.environ.items() if not x.startswith(('EFS_FAULT_', 'EFS_TEST_'))}
     env.update(EFS_TRANSPORT='tcp', EFS_FAULT_AE_GAP='1')
@@ -78,7 +85,14 @@ def one(hold_ms, run):
             staged = work / 'staged'
             staged.write_text(str(hold_ms))
             staged.rename(arms[1])
-            time.sleep(AFTER)
+            armed, moved = time.monotonic(), None
+            end = armed + AFTER + (hold_ms / 1000 if replace else 0)
+            while replace and moved is None and time.monotonic() < armed + hold_ms / 1000:
+                got = peek(c)[0]
+                if len(got) == 2 and all(got[g][0] != c.node_id(1) for g in got):
+                    moved = time.monotonic() - armed
+                time.sleep(.1)
+            time.sleep(max(0, end - time.monotonic()))
         finally:
             stop.set()
             t.join()
@@ -89,14 +103,15 @@ def one(hold_ms, run):
         gaps = {n: max([int(x) for x in re.findall(r'host-fault: ae gap group=\d+ ms=(\d+)', logs[n])], default=0)
                 for n in (2, 3)}
         changes = sum(after[g][1] - before[g][1] for g in before)
-        passed = held == 1 and not changes and not out['errors']
+        passed = held == 1 and (moved is not None if replace else not changes and not out['errors'])
         errors = {e: out['errors'].count(e) for e in sorted(set(out['errors']))}
         print(f"run={run} hold_ms={hold_ms} held={held} leaders_before={before} leaders_after={after} mount=1 "
               f"term_changes={changes} errors={errors} creates={len(out['done'])} "
               f"creates_s={len(out['done']) / took:.1f} follower_max_ae_gap_ms={gaps} "
+              + (f"new_leader_s={'none' if moved is None else f'{moved:.1f}'} " if replace else '') +
               f"{'PASS' if passed else 'FAIL'}", flush=True)
         c.check_alive()
-        return held, changes, len(out['errors']), len(out['done']) / took, max(gaps.values())
+        return held, changes, len(out['errors']), len(out['done']) / took, max(gaps.values()), moved, passed
     finally:
         arms[1].unlink(missing_ok=True)
         c.stop_all()
@@ -111,13 +126,16 @@ def main():
     if not k.fuse_ok():
         print('K367 hold cell: NOTRUN (FUSE unavailable)')
         return 2
-    got = [one(hold_ms, run) for run in range(1, runs + 1)]
+    replace = sys.argv[3:] == ['replace']
+    got = [one(hold_ms, run, replace) for run in range(1, runs + 1)]
     rates = sorted(r[3] for r in got)
-    bad = sum(r[0] != 1 or r[1] > 0 or r[2] > 0 for r in got)
+    bad = sum(not r[6] for r in got)
     print(f'SUMMARY hold_ms={hold_ms} runs={runs} held_once={sum(r[0] == 1 for r in got)} '
           f'runs_with_term_change={sum(r[1] > 0 for r in got)} runs_with_errno={sum(r[2] > 0 for r in got)} '
           f'creates_s_median={rates[len(rates) // 2]:.1f} min={rates[0]:.1f} max={rates[-1]:.1f} '
           f'follower_ae_gap_ms_max={max(r[4] for r in got)} min_of_run_max={min(r[4] for r in got)} '
+          + (f"runs_replaced={sum(r[5] is not None for r in got)} "
+             f"new_leader_s={sorted(round(r[5], 1) for r in got if r[5] is not None)} " if replace else '') +
           f"{'PASS' if not bad else 'FAIL'}")
     return 1 if bad else 0
 
