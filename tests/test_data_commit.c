@@ -45,6 +45,8 @@ static uint32_t prove_verdict[NN], prove_n[NN], last_type[NN], prove_bad[NN]; /*
 static int prove_calls[NN], prove_items[NN], prove_max_batch;
 /* A retried PUT acknowledged by the new incarnation while the DATA_PROVE request is out (fired once, in the reply). */
 static struct { struct efs_put_ticket t; uint64_t seq[3], ep[3], ack[3]; int armed; } renote;
+/* The stubs run on data_commit.c's per-node and prove threads, several at once: what they write, and what they
+ * read that another stub call writes, is atomic. The test reads it plain only after the call has joined them. */
 int efs_put_ticket_encode(const struct efs_put_ticket *t, uint8_t wire[EFS_PUT_TICKET_WIRE_LEN])
 {
     memset(wire, 0, EFS_PUT_TICKET_WIRE_LEN);
@@ -62,8 +64,8 @@ static __thread uint64_t deadline;
 uint64_t efs_client_rpc_deadline_ms(void) { return deadline; }
 uint64_t efs_net_deadline_ms(void) { return deadline; } /* progress.c */
 void efs_client_rpc_set_deadline_ms(uint64_t d) { deadline = d; }
-struct efs_conn *efs_client_conn_get(efs_node_id_t id) { assert(id && id < NN); return down[id] ? NULL : &conns[id]; }
-int efs_client_node_reprobe(efs_node_id_t id) { return !down[id]; }
+struct efs_conn *efs_client_conn_get(efs_node_id_t id) { assert(id && id < NN); return __atomic_load_n(&down[id], __ATOMIC_ACQUIRE) ? NULL : &conns[id]; }
+int efs_client_node_reprobe(efs_node_id_t id) { return !__atomic_load_n(&down[id], __ATOMIC_ACQUIRE); }
 void efs_client_conn_release(efs_node_id_t id, struct efs_conn *c) { (void)id; (void)c; }
 void efs_client_node_note_reply(efs_node_id_t id) { (void)id; }
 void efs_client_conn_drop(efs_node_id_t id, struct efs_conn *c) { (void)id; (void)c; }
@@ -74,14 +76,18 @@ int efs_conn_send_msg(struct efs_conn *c, uint8_t type, const void *p, uint32_t 
     if (type == EFS_MSG_DATA_PROVE) {
         const struct efs_msg_data_prove *q = p;
         assert(q && n == sizeof(*q) + q->count * sizeof(struct efs_data_prove_item) && q->count && q->count <= EFS_DATA_PROVE_MAX);
-        last_type[id] = type; prove_n[id] = q->count;
+        __atomic_store_n(&last_type[id], type, __ATOMIC_RELEASE);
+        __atomic_store_n(&prove_n[id], q->count, __ATOMIC_RELEASE);
         __atomic_fetch_add(&prove_calls[id], 1, __ATOMIC_ACQ_REL);
         __atomic_fetch_add(&prove_items[id], (int)q->count, __ATOMIC_ACQ_REL);
-        if ((int)q->count > prove_max_batch) prove_max_batch = (int)q->count;
+        int most = __atomic_load_n(&prove_max_batch, __ATOMIC_RELAXED);
+        while ((int)q->count > most && !__atomic_compare_exchange_n(&prove_max_batch, &most, (int)q->count, 1,
+                                                                     __ATOMIC_ACQ_REL, __ATOMIC_RELAXED))
+            ;
         return __atomic_load_n(&fail_net[id], __ATOMIC_ACQUIRE) ? -1 : 0;
     }
     assert(type == EFS_MSG_DATA_COMMIT && !p && !n);
-    last_type[id] = type;
+    __atomic_store_n(&last_type[id], type, __ATOMIC_RELEASE);
     __atomic_store_n(&commit_deadlines[id], efs_client_rpc_deadline_ms(), __ATOMIC_RELEASE);
     __atomic_fetch_add(&commits[id], 1, __ATOMIC_ACQ_REL);
     return __atomic_load_n(&fail_net[id], __ATOMIC_ACQUIRE) ? -1 : 0;
@@ -100,10 +106,9 @@ int efs_conn_recv_msg(struct efs_conn *c, uint8_t *type, void **p, uint32_t *n)
         return -1;
     }
     if (expire_commit[id]) return -1;
-    if (last_type[id] == EFS_MSG_DATA_PROVE) {
-        uint32_t cnt = prove_n[id];
-        if (renote.armed) {
-            renote.armed = 0;
+    if (__atomic_load_n(&last_type[id], __ATOMIC_ACQUIRE) == EFS_MSG_DATA_PROVE) {
+        uint32_t cnt = __atomic_load_n(&prove_n[id], __ATOMIC_ACQUIRE);
+        if (__atomic_exchange_n(&renote.armed, 0, __ATOMIC_ACQ_REL)) {
             assert(efs_client_stripe_note(&renote.t, renote.seq, renote.ep, renote.ack) == EFS_OK);
         }
         struct efs_msg_data_prove_reply *pr = calloc(1, sizeof(*pr) + cnt * sizeof(uint32_t));
@@ -116,7 +121,7 @@ int efs_conn_recv_msg(struct efs_conn *c, uint8_t *type, void **p, uint32_t *n)
         return 0;
     }
     if (die_in_commit[id]) { /* the member died after the request arrived */
-        down[id] = 1;
+        __atomic_store_n(&down[id], 1, __ATOMIC_RELEASE);
         return -1;
     }
     uint32_t nh = hist_n[id];
@@ -160,12 +165,13 @@ int efs_client_rpc_degraded_mark(efs_ino_t ino, uint64_t inode_gen, uint64_t obj
     __atomic_store_n(&metadata_deadline, efs_client_rpc_deadline_ms(), __ATOMIC_RELEASE);
     if (expire_during_mark) __atomic_store_n(&test_clock_jump_ms, 60001, __ATOMIC_RELEASE);
     __atomic_fetch_add(&test_clock_jump_ms, mark_takes_ms, __ATOMIC_ACQ_REL);
-    mark_at = mono_ms();
-    marks++; mark_ino = ino; mark_ci = ci; mark_fi = fi; mark_node = node;
-    if (publish_during_mark) {
+    __atomic_store_n(&mark_at, mono_ms(), __ATOMIC_RELAXED);
+    __atomic_store_n(&mark_ino, ino, __ATOMIC_RELAXED); __atomic_store_n(&mark_ci, ci, __ATOMIC_RELAXED);
+    __atomic_store_n(&mark_fi, fi, __ATOMIC_RELAXED); __atomic_store_n(&mark_node, node, __ATOMIC_RELAXED);
+    __atomic_fetch_add(&marks, 1, __ATOMIC_ACQ_REL);
+    if (__atomic_exchange_n(&publish_during_mark, 0, __ATOMIC_ACQ_REL)) {
         struct efs_chunk_rec rec = {.ino=ino, .chunk_index=ci,
             .chunk_generation=object, .file_generation=inode_gen};
-        publish_during_mark = 0;
         efs_client_stripes_published(&rec, 1);
     }
     return mark_rc;
