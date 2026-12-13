@@ -3,7 +3,9 @@
 - Purpose: acceptance figures for [K369](../k/K369.md). Verdict: apply-thread syscalls, longest apply and pin,
   create rate, bytes per create and reopen **PASS**; point-read p99 at 4 MiB is 1.2-1.7 µs (2-3%) above devel at a
   fixed create rate, outside the run-to-run spread, **accepted by fable** as the cost of one more source on the read
-  path (speed follow-up in alpha 1.3). No daemon or mounted cluster ran.
+  path (speed follow-up in alpha 1.3). [Mounted create storm](#mounted-create-storm): no errno at natural rate;
+  `EBUSY` and `EIO` reach a program when the cap refuses for over 30 s (forced), on both builds, **for fable** before
+  landing.
 - Source: branch `claude/k369-flush-thread`. Devel baseline `a186797fea` plus the branch's bench files. After:
   `698b7d76d` (before a rebase; its `src/kv` and `src/bench` equal the branch's but for one README line) for the
   full-rate, bytes, 5,000/s and reopen arms; `6c43b19fb` for the trace, paced-read and 300 s arms.
@@ -163,7 +165,7 @@ its time per MB is 10 to 30 times lower at similar sizes.
   the merge it waits for runs, they grow, up to the refusal bound `mem_budget` (128 MiB at 4 MiB, 256 MiB at 64 MiB
   on a host of this size; new entries refused at 3/4 of it). Seen at most 103.5 MB; no refusal. A merge that lasts
   long enough at full rate would reach the bound and applies would answer BUSY.
-- A snapshot view keeps the memtable it pinned outside the bound: [below](#view-pins).
+- A snapshot view holds the memtable it pinned only until that flush publishes it: [below](#view-pins).
 
 ## Who writes the memtable, and what bounds it
 
@@ -186,40 +188,23 @@ No other daemon path writes the store directly: the metadata writers in `src/met
 
 ## View pins
 
-A view holds a reference on the memtable it pinned and on every segment of that moment (`efs_kv_lsm_view_pin`,
-`kv_lsm.c` 2074-2130). Ordinary reads take no pin. The daemon pins in two places:
+A view pins every segment of its moment and, if rows are not yet in a segment, the frozen memtable
+(`efs_kv_lsm_view_pin`). Since `f3f14de60` the flush thread gives every such view the new segments in the same locked
+step that puts them in L0, so the view drops the memtable when the flush finishes and an export never reads one
+(`kv_views_publish`). Ordinary reads take no pin. The daemon pins in two places:
 
 | Pin | Lifetime | What ends it |
 |---|---|---|
 | Snapshot export for a lagging follower: the pump pins in `host_snap_open` (`raft_host.c` 4574), one per group (`snap_exporting`) | until the GC thread has written the whole group image (`host_snap_export_pass`, 13058-13084). It starts when that thread gets to it, after whatever maintenance pass is running; in the bench an export of a 100M-row store took about 56 s | the export returning, success or error; a lost race to publish it (4585); daemon stop (16130). **No time limit, and losing leadership does not end it** |
 | Local image before a snapshot import (13217-13220, GC thread) | that one export | the export returning |
 
-**The budget it is measured against** is one per `efsd` process (both metadata groups write one store), not the
-memtable setting: `mem_budget = max(min(L0 cap / 8, RAM / 16), 4 x memtable)` (`efs_kv_lsm_mem_budget`), which at
-default settings is 128 MiB (134,217,728 bytes) on a host with 2 GiB of RAM or more. Proposals are refused at 3/4 of
-it (96 MiB, the "100.7 MB proposal cap"); applies are refused at all of it. The 4,194,304 budget in the bound test
-is that test's own settings, not the daemon's.
-
-**One pin** holds one frozen memtable: the rows that were unflushed when it was pinned. It never grows while held:
-rows applied later go to the live memtable, which `apply_room` counts, and segments flushed later are not in the
-view. `apply_room` does not count the pinned memtable once its flush has published.
-
-**How many.** At most three at once: one per metadata group (`snap_exporting` is set with the view and cleared only
-after that view is unpinned, `raft_host.c` 4551, 4586-4590, 13070-13111) and one local image of an import (which
-exists only beside an export pinned before the member fell behind). A pin that would need a new freeze while a flush
-is running returns BUSY (`kv_freeze_locked`, `kv_compact.c` 972), so two pins hold different memtables only if a
-whole flush completed between them.
-
-**Memtable bytes per `efsd`, default settings**, in the engine's count (keys, values and per-row structures; not
-allocator slack):
-
-| Case | Live, counted by `apply_room` | Pinned, not counted | Total |
-|---|---|---|---|
-| Flush keeping up, two groups exporting | about 4 MiB | about 4 MiB each, two | about 12 MiB |
-| Flush a whole budget behind at both pins, two groups exporting | 128 MiB | 128 MiB each, two | 384 MiB |
-| Ceiling by the code: import local pin too, and every memtable one full apply scope (64 MiB) over | 192 MiB | 192 MiB each, three | 768 MiB |
-
-The last row needs entries far larger than any create writes; it is the code's limit, not an expected load.
+**Memory.** A pin adds no memtable bytes: until publication the frozen memtable is the store's own, counted by
+`apply_room` against `mem_budget` (128 MiB per `efsd` at default settings, proposals refused at 96 MiB, the "100.7 MB
+proposal cap"; the 4,194,304 budget in the bound test is that test's own). Before the swap a pinned memtable stayed
+outside the budget until the export ended, up to 384 MiB with two groups exporting and the flush behind.
+`tests/test_kv_flush_thread.py`: an export running and a second view waiting, the frozen memtable's bytes are freed
+when its flush ends; the export equals one pinned after publication. It failed before the swap; clean under
+ThreadSanitizer (fcstor011).
 
 **What a pin keeps besides its memtable.** The segments of that moment stay alive, so once compaction has replaced
 them their index, Bloom filter, cached blocks (up to 256 per segment, `KV_SEG_CACHE_SLOTS`) and files are extra, up
@@ -232,18 +217,16 @@ does not count it. Not measured. For scale, the bench process is about 210 MB re
 the order of 40 minutes at 4B if it grows in proportion (not measured). The second group's view waits for the first
 group's export, so it can be held for two exports.
 
-**New with K369, or the same on devel** (`c4ee97518`; `raft_host.c` and `kv_seg.c` are unchanged by K369, line
-numbers below are devel's):
+**Against devel** (`c4ee97518`; `raft_host.c` and `kv_seg.c` are unchanged by K369, line numbers are devel's):
 
 | What a snapshot export costs | devel | K369 | |
 |---|---|---|---|
-| Memtable rows held by the view | none. `host_snap_open` flushes on the pump thread first (`lsm_flush`, `kv_lsm.c` 1600-1645) and the view is a list of segments (`kv_lsm.c` 1998-2036) | the frozen memtable, from the pin to the unpin, also after it is published (the export reads the rows from it) | **new**: the 384 MiB and 768 MiB rows above do not exist on devel |
-| Old segments kept after compaction replaces them | yes: the view pins every segment (2022-2032); compaction dooms and closes a replaced one (`kv_compact.c` 871-876) and it is freed and unlinked only at the last reference (`kv_seg.c` 563-572) | the same | unchanged |
-| No time limit on the pin | unpinned only when the export returns (`raft_host.c` 13083-13084) or at daemon stop | the same | unchanged |
-| The export opens its own copy of every segment in the view | `kv_seg_open` per segment (`kv_lsm.c` 2540), so a second set of indexes while it runs | the same | unchanged |
+| Memtable rows held by the view | none: `host_snap_open` flushes on the pump thread first (`lsm_flush`, `kv_lsm.c` 1600-1645), the view is a list of segments (1998-2036) | none after the flush finishes (swap, `f3f14de60`) | same |
+| Old segments kept after compaction replaces them | yes: the view pins every segment (2022-2032); a replaced one is freed only at its last reference (`kv_compact.c` 871-876, `kv_seg.c` 563-572) | the same | unchanged |
+| No time limit on the pin | unpinned when the export returns (`raft_host.c` 13083-13084) or at daemon stop | the same | unchanged |
+| The export opens its own copy of every segment | `kv_seg_open` per segment (`kv_lsm.c` 2540): a second set of indexes while it runs | the same | unchanged |
 
-So the segment memory is an existing gap. The pinned memtable is K369's; dropping it at publication, by putting the
-published L0 segments into the view in its place, would give devel's behaviour back (not built).
+So the segment memory is an existing gap, to get its own line.
 
 ## When the proposal cap refuses
 
@@ -262,6 +245,43 @@ retries with backoff inside the call's own budget:
 
 `creat()` returning `EBUSY` and `fsync()` returning `EIO` are not errors POSIX gives for a busy server. The
 `unlink()` and `rename()` budgets were not traced to a number.
+
+## Mounted create storm
+
+`efsd` three members on amd over TCP, one `/data1` disk (9 ms `fdatasync`), three mounts, 48 threads creating 4 KiB
+files; head `0a8117da7` against its merge base `c4ee97518`. Commits after `0a8117da7` (the import check, the view
+swap) are not in the binaries. "Forced" is the fault build with a 1 MiB budget, a 2 MiB L0 cap and compaction
+stalled for 20 s at 40 s and for 60 s at 130 s.
+
+| | head | devel | head forced | devel forced |
+|---|---|---|---|---|
+| run, s | 600 | 600 | 240 | 240 |
+| files created | 58,200 | 55,234 | 14,024 | 9,987 |
+| errnos to the program | none | none | 18 `open` `EBUSY`, 16 `close` `EIO` | 32 `open` `EBUSY`, 14 `close` `EIO` |
+| proposals refused, all members | 0 | 0 | 76,265 | 67,884 |
+| longest `open()` / `close()`, s | 0.5 / 1.1 | 1.0 / 1.2 | 30.0 / 82.8 | 30.1 / 79.0 |
+| leader changes | 0 | 0 | yes (terms 1 to 4, 2 to 5) | yes (1 to 5, 2 to 6) |
+| `efsd` RSS, largest of three, MiB | 96 | 91 | 84 | 85 |
+| longest pump pass, ms | 186 | 303 | 473 | 1,622 |
+
+**What a program sees, in POSIX terms** (both builds): when the cap refuses for longer than 30 s,
+`open(O_CREAT|O_EXCL)` returns -1 `EBUSY` after 30 s, which POSIX does not give for a busy server; the client keeps
+the create queued (`efs_pending_create_queue`), so the file may still appear afterwards. `close()` of a file whose
+data is being published returns -1 `EIO` after 30 to 83 s although each `write()` returned 4096; whether those bytes
+were stored later was not checked. The 20 s stall produced no errno: the calls waited and succeeded. Errors came only
+from the 60 s stall. Creation returned to its earlier pace after each stall.
+
+The natural runs never reached the cap: unflushed rows stayed at 4.2 MB of 128 MiB and no client retried. So on this
+host the cap is reached only by force. Also seen on both builds: up to 19,719 refusals a second on one member from
+about 900 client retries in the whole run, so something inside the daemon re-proposes without pace; not traced.
+
+## Why the flush falls behind at full rate
+
+L0 reaches its cap and the flush is skipped (D9), because compaction does not keep up (K360). The 300 s bench arm run
+again with a stats line every 5 s (`MTS`, `src/bench/kv_model.c`): L0 starts at 731 MB after the load and reaches the
+1 GiB cap at about 150 s. Until then there are about two flushes a second and unflushed rows stay under 5 MB. After,
+each time unflushed rows climbed (peaks 26 to 74 MB, at most 78 MB) the flush count stood still with L0 at or above
+the cap. 10,447 creates/s, `busy` 0. A longer run can be expected to reach the 100.7 MB proposal cap (not run).
 
 ## Crash, export and format cases
 
@@ -296,6 +316,7 @@ kill point between the WAL switch and the freeze: both happen under the store lo
 
 ## Limits and what is left
 
-- No `efsd` or mounted cluster ran (server-only host). The cluster check, every leader pump pass under 400 ms, is the
-  K342 session's rerun on the merged head.
+- The bench host ran no `efsd`. The storm on amd had a 473 ms longest pump pass on head (forced), above the 400 ms of
+  the cluster check; that check is the K342 session's rerun on the merged head.
+- Not run: `test-long`, `make -i test` after `61bcb5210` and `f3f14de60`, and the rebase on K363 and K347.
 - The baseline is devel of Dec 12; later devel commits do not touch `src/kv`, and K363 is still to be merged in.
