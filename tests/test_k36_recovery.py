@@ -297,6 +297,11 @@ try:
     verify(a, 'node 3 down, two of its fragments lost', synced)
     step(f'2. node 3 killed after its 5th PUT acknowledgement; {torn.name} torn, '
           f'{gone.name} deleted; {len(synced)} fsynced files exact from two peers PASS')
+    # A degraded acknowledgement while all three members were up would be a finding; print the count.
+    killed_at = re.search(r'^(\S+) fault: injected crash at put-acked', c.last_run(3), re.M)[1]
+    early = sum('degraded acknowledgement, fragment' in line and line[:24] < killed_at
+                for line in a.logp.read_text().splitlines())
+    print(f'degraded publications before the kill: {early}', flush=True)
 
     # 3. Crash during recovery: restart, exit at the first mark, restart again.
     c.restart(3, extra_env={'EFS_FAULT_CRASH': 'recovery-marked'})
@@ -358,7 +363,16 @@ try:
     old_a = a.logp.read_text().count('\n')
     if 'W1' in files:
         # one of them keeps its length but not its bytes: node 3 must refuse it
-        bad = w1_n3[0]
+        # One node 3 acknowledged: the kill also leaves files whose PUT it never answered (0 bytes or partial,
+        # dropped by recovery), and the client never asks node 3 to prove a copy it did not count.
+        said_no = a.logp.read_text()
+        assert 'more degraded acknowledgements' not in said_no, 'suppressed lines: unacknowledged set unknown'
+        unacked = {int(g, 16) for g in re.findall(r'gen=([0-9a-f]+) nodes=\S+: degraded acknowledgement, '
+                                                  r'fragment \d for node %d not acknowledged' % c.node_id(3), said_no)}
+        acked = [f for f in w1_n3 if int(f.name.split('.')[2]) not in unacked]
+        assert acked and acked[0].stat().st_size > 4096 + 100, (acked, w1_n3, unacked)
+        bad = acked[0]
+        notes.append(f'first new node 3 file acknowledged: {w1_n3[0] in acked}')
         with open(bad, 'r+b') as f:
             f.seek(4096 + 100)
             byte = f.read(1)
