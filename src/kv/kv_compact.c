@@ -882,6 +882,10 @@ int kv_compact_locked(struct kv_lsm *l, int async)
                 (unsigned long long)(mono_ms() - t0), rc);
         goto cleanup;
     }
+    /* The inputs are out of the lists, so only pinned views still hold them. The last close unlinks the file:
+     * the compactor thread does that without mu, which the apply thread takes. */
+    if (async)
+        lsm_unlock(l);
     for (i = 0; i < n_doomed; i++) {
         char path[KV_LSM_PATH_MAX + 64];
 
@@ -889,6 +893,8 @@ int kv_compact_locked(struct kv_lsm *l, int async)
         kv_seg_doom(doomed[i].seg, path);
         kv_seg_close(doomed[i].seg);
     }
+    if (async)
+        lsm_lock(l);
     /* The checked MANIFEST directory barrier above already made the new
      * live set authoritative. Unlink durability is optional: a crash may
      * resurrect old SST names, which open() discards as manifest orphans.

@@ -706,7 +706,7 @@ static void test_symlink_rows(void)
             char manifest[EFS_TEST_PATH+16],line[128];unsigned long long seq;unsigned req=0;
             snprintf(manifest,sizeof(manifest),"%s/MANIFEST",store);
             FILE *f=fopen(manifest,"r");CHECK(f!=NULL,"import manifest");
-            if(f) {CHECK(fgets(line,sizeof(line),f)!=NULL && sscanf(line,"KVLSM2 %llu %u",&seq,&req)==2 && req==(EFS_KV_READER_WAL_NUMBERED|EFS_KV_READER_SYMLINK),"import durable reader gate");fclose(f);}
+            if(f) {CHECK(fgets(line,sizeof(line),f)!=NULL && sscanf(line,"KVLSM2 %llu %u",&seq,&req)==2 && req==EFS_KV_READER_SUPPORTED,"import durable reader gate");fclose(f);}
             efs_kv_lsm_close(kv);kv=efs_kv_lsm_open(store,NULL);CHECK(kv!=NULL,"gated import reopens");
             if(kv)efs_kv_lsm_close(kv);
         }

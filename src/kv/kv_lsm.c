@@ -532,7 +532,9 @@ static int durable_format(struct kv_lsm *l)
         fprintf(stderr, "kv-lsm: %s is an unnumbered log from an older build; refusing\n", old);
         return EFS_ERR_PROTO;
     }
-    l->required_reader = EFS_KV_READER_WAL_NUMBERED;
+    /* Every capability at once: a binary that accepts a numbered log has them all, so raising one later would
+     * protect nothing and would put a MANIFEST write and its wait on the apply path. */
+    l->required_reader = EFS_KV_READER_SUPPORTED;
     int rc = kv_manifest_write(l);
     if (!rc)
         l->durable_reader = l->required_reader;
@@ -1835,19 +1837,11 @@ int efs_kv_lsm_require_reader(struct efs_kv *kv,uint32_t required)
         if(!owned)pthread_rwlock_unlock(&l->writers);
         return EFS_OK;
     }
-    while(l->compact_busy || l->manifest_busy)lsm_cond_wait(l, &l->cv);
+    /* Only a store written without this capability (the bulk bench tool's) gets here. */
     l->required_reader|=required;
     /* Never roll back in-memory requirements on failure: rename may already
      * have succeeded. Retrying must re-establish, not infer, durability. */
-    int rc=kv_manifest_write(l);
-    if(!rc) {
-        int fd;do{fd=open(l->dir,O_RDONLY|O_DIRECTORY|O_CLOEXEC);}while(fd<0 && errno==EINTR);
-        if(fd<0)rc=EFS_ERR_IO;
-        else {
-            int sr;do{sr=fsync(fd);}while(sr<0 && errno==EINTR);
-            int cr=close(fd);if(sr<0 || cr<0)rc=EFS_ERR_IO;
-        }
-    }
+    int rc=kv_manifest_publish(l,0);
     if(!rc)l->durable_reader=l->required_reader;
     lsm_unlock(l);
     if(!owned)pthread_rwlock_unlock(&l->writers);
