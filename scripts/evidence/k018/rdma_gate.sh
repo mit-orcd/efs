@@ -61,7 +61,8 @@ pack_still() {
 
 build() {
   [ -z "${DRY:-}" ] || { on "$CL" "cd $SRC && cc -O2 -std=c99 -D_GNU_SOURCE -Iinclude -Isrc/common -Ideps/blake3 \
-      scripts/evidence/k018/k018_rows.c libefs.a -lpthread -lm -ldl -libverbs -o k018_rows"; return; }
+      scripts/evidence/k018/k018_rows.c libefs.a -lpthread -lm -ldl -libverbs -o k018_rows
+      python3 -m py_compile scripts/evidence/k018/*.py"; return; }
   local t h b=${H[2]}
   t=$(mktemp -d); mkdir "$t/scripts"; cp scripts/efs-build.sh "$t/scripts/"
   for h in "${H[@]}" "$CL"; do
@@ -74,6 +75,7 @@ build() {
   done
   on "$b" "cd $SRC && cc -O2 -std=c99 -D_GNU_SOURCE -Iinclude -Isrc/common -Ideps/blake3 scripts/evidence/k018/k018_rows.c \
       libefs.a -lpthread -lm -ldl -libverbs -o $ROWS"
+  on "$CL" "cd $SRC && python3 -m py_compile scripts/evidence/k018/*.py"   # the client's Python is 3.9
   for h in "${H[0]}" "${H[1]}" "$CL"; do "$ORCD" "$b" "cat $ROWS" | "$ORCD" "$h" "cat >$ROWS && chmod +x $ROWS"; done
 }
 
@@ -171,12 +173,20 @@ for step in "$@"; do
       on "$CL" "python3 $K/k018_check.py selfcheck $MNT/cold $RD/manifest $RD" ;;
     scan)
       gc_idle >/dev/null
+      if on "$CL" "test -d $RD/ops"; then pack_still >/dev/null; fi   # the restarted packer may repack or compact
       inos=$(on "$CL" "python3 $K/k018_check.py inos $MNT/cold $RD/manifest" | tr '\n' ' ')
-      on "$CL" "$ENV $ROWS rows ${EP[0]} $inos >$RD/rows.txt; wc -l <$RD/rows.txt"
-      frags frags
+      rows() { on "$CL" "$ENV $ROWS rows ${EP[0]} $inos >$RD/$1"; }
+      for n in 1 2 3; do   # a comparison needs metadata that held still around the store listings
+        rows rows.txt; frags frags; rows rows.after
+        if on "$CL" "cmp -s $RD/rows.txt $RD/rows.after"; then break; fi
+        echo "rows moved during the listing (try $n)"
+        [ $n != 3 ] || { echo "rows never held still" >&2; exit 1; }
+      done
+      on "$CL" "wc -l <$RD/rows.txt"
       # statfs back to live data is checked by the scan from what metadata names, within 2%
       now=$(used cold); base=$(on "$CL" "cat $RD/used0")
       on "$CL" "python3 $K/k018_check.py scan $RD/rows.txt $FRAGS used=$((now - base))"
+      on "$CL" "python3 $K/k018_check.py scanself $RD $RD/rows.txt $FRAGS"
       if on "$CL" "test -d $RD/ops"; then   # concurrent run: old segments gone from every member
         for i in 0 1 2; do id=$(node_id $i); on "$CL" "python3 $K/k018_check.py reclaimed $RD/packed$id.txt $RD/frags$id.txt"; done
       fi ;;

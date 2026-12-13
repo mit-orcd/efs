@@ -223,8 +223,9 @@ def rows_of(cluster, ino, eps):
     return {r['ci']: r for r in cluster.chunks(ino, eps)}
 
 
-def sample(cluster, eps, shared, mgmt, done, folds, peak):
-    """Poll the hot interleaved chunks (partial writes only, so a new base generation is a fold) and reclaim."""
+def sample(cluster, eps, shared, mgmt, done, folds, bare, peak):
+    """Poll the hot interleaved chunks (partial writes only) and reclaim. A fold is a new base generation on a
+    chunk whose previous sample showed live spans; a new base with no chain before it is counted apart."""
     last = {}
     turn = 0
     while not done.is_set():
@@ -234,9 +235,10 @@ def sample(cluster, eps, shared, mgmt, done, folds, peak):
             for ci, r in rows_of(cluster, ino, eps).items():
                 if ci < 32 and ci % 8 < 4:
                     before = last.get((name, ci))
-                    if before is not None and before != r['obj_gen']:
-                        folds[name, ino, ci] = folds.get((name, ino, ci), 0) + 1
-                    last[name, ci] = r['obj_gen']
+                    if before is not None and before[0] != r['obj_gen']:
+                        into = folds if before[1] else bare
+                        into[name, ino, ci] = into.get((name, ino, ci), 0) + 1
+                    last[name, ci] = r['obj_gen'], sum(s['len'] > 0 for s in r['span'])
             out = subprocess.run([mgmt, 'gc-status', eps[turn % len(eps)]], capture_output=True, text=True,
                                  timeout=30).stdout
             for key in ('pending_estimate', 'reclaim_pending_bytes'):
@@ -268,8 +270,8 @@ def mix(a, z, logdir, seed, folds_out, mgmt, eps, *sizes):
              for i in range(WORKERS)]
     for p in procs:
         p.start()
-    done, folds, peak = threading.Event(), {}, {}
-    sampler = threading.Thread(target=sample, args=(cluster, eps, shared, mgmt, done, folds, peak))
+    done, folds, bare, peak = threading.Event(), {}, {}, {}
+    sampler = threading.Thread(target=sample, args=(cluster, eps, shared, mgmt, done, folds, bare, peak))
     sampler.start()
     got = []
     while len(got) < WORKERS and not stop.is_set() and any(p.is_alive() for p in procs):
@@ -292,7 +294,8 @@ def mix(a, z, logdir, seed, folds_out, mgmt, eps, *sizes):
     out = [dict(name=n, ino=i, ci=c, folds=v) for (n, i, c), v in sorted(folds.items())]
     Path(folds_out).write_text(json.dumps(out, indent=1))
     print(f'load: seconds={time.time() - start:.0f} written_bytes={written} ops={dict(sorted(ops.items()))}')
-    print(f'folds: chunks={len(out)} seen={sum(f["folds"] for f in out)} reclaim_peak={peak}')
+    print(f'folds: chunks={len(out)} seen={sum(f["folds"] for f in out)} new_bases_without_a_chain={sum(bare.values())} '
+          f'reclaim_peak={peak}')
     need = ('shared', 'whole-chunk', 'multi-chunk', 'partial', 'shrink', 'grow', 'delete', 'small-packed-deleted',
             'small-packed-overwritten')
     missing = [k for k in need if not ops.get(k)]

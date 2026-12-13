@@ -5,6 +5,8 @@
                                                     other name under k018/; every folded file read and named
   k018_check.py selfcheck MOUNT MANIFEST OUTDIR      verify must report one altered hash and one removed name
   k018_check.py replay LOGDIR MANIFEST               k018_conc.py's per-writer logs into a manifest
+  k018_check.py scanself OUTDIR ROWS.txt ID=FRAGS.txt ...   scan must report one dropped fragment, one altered
+                                                    checksum and one unnamed file, and nothing else
   k018_check.py inos MOUNT MANIFEST                  inode numbers of the live files
   k018_check.py scan ROWS.txt ID=FRAGS.txt ...       k018_rows output: every fragment metadata names is on the member
                                                     it is placed on with the right length and sum, and every file in
@@ -171,6 +173,22 @@ def scan(rows, frags, used=None):
     return bad
 
 
+def scanself(outdir, rows, *specs):
+    node, path = specs[0].split('=', 1)
+    lines = [t for t in Path(path).read_text().splitlines() if t.startswith('frag ')]
+    altered = lines[1].split(' ', 9)
+    altered[7] = altered[7][:-1] + ('0' if altered[7][-1] != '0' else '1')
+    extra = lines[2].split(' ', 9)
+    extra[4], extra[9] = str(int(extra[4]) + 1), extra[9] + '.unnamed'
+    mutated = Path(outdir) / 'frags.mutated'
+    mutated.write_text('\n'.join([' '.join(altered)] + lines[2:] + [' '.join(extra)]) + '\n')
+    found = scan(rows, [f'{node}={mutated}'] + list(specs[1:]))
+    want = ['missing:', 'wrong fragment', 'unnamed or misplaced']
+    for w in want:
+        print(f'scanself: {w!r} reported={sum(w in f for f in found)}')
+    return [] if len(found) == 3 and all(any(w in f for f in found) for w in want) else ['scanself'] + found
+
+
 def segments_in(frags):
     """Segment fragments a store listing holds."""
     return {tuple(t.split()[1:6]) for t in Path(frags).read_text().splitlines() if t.startswith('frag 2 ')}
@@ -194,6 +212,8 @@ if __name__ == '__main__':
         out = verify(*args)
     elif cmd == 'selfcheck':
         out = selfcheck(*args)
+    elif cmd == 'scanself':
+        out = scanself(*args)
     elif cmd == 'scan':
         used = args.pop()[5:] if args[-1].startswith('used=') else None
         out = scan(args[0], args[1:], used)
