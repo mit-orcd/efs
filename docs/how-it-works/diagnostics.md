@@ -62,6 +62,7 @@ Found: 147 diagnostic keys in 362 (key, function) rows, 36 error codes; 451 `fpr
 | `append-reserve` | `src/client/efs_fuse/append.c` | `append_reserve_offset` | `client/efs_fuse.append` |
 | `append-reserve` | `src/client/inode_rpc.c` | `append_reply_fault` | `client/inode_rpc` |
 | `append-reserved-stop` | `src/client/write.c` | `efs_client_append_stage_commit` | `client/write` |
+| `append-held` | `src/client/progress.c` | `efs_qlock_unlock` | `client/progress` |
 | `append-wait` | `src/client/progress.c` | `qlock_report` | `client/progress` |
 | `append-wait-timeout` | `src/client/progress.c` | `qlock_report` | `client/progress` |
 | `background-pressure` | `src/client/efs_fuse/append.c` | `fuse_pressure_main` | `client/efs_fuse.append` |

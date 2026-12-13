@@ -3111,6 +3111,8 @@ static void report_applied(struct efs_wait *applied, efs_ino_t ino)
 {
     if (ino && efs_client_recall_progress)
         efs_client_recall_progress(ino);
+    if (ino)
+        efs_file_stored(ino);
     efs_wait_event();
     if (applied)
         efs_wait_moved(applied, efs_wait_now_ms());
@@ -4924,7 +4926,7 @@ static int put_recv_reply(efs_node_id_t nid, struct efs_conn *conn,
     uint8_t reply_type = 0, status = 0, path = 0xff;
     uint64_t epoch = 0, ack = 0;
     struct efs_put_full full = {0};
-    (void)ino; (void)ci; (void)fi;
+    (void)ci; (void)fi;
     if (efs_conn_recv_put_reply(conn, &reply_type, &status, &path, &epoch, &ack, &full) != 0 ||
         reply_type != EFS_MSG_PUT_CHUNK_REPLY || !epoch) {
         efs_client_conn_drop(nid, conn);
@@ -4950,6 +4952,7 @@ static int put_recv_reply(efs_node_id_t nid, struct efs_conn *conn,
         efs_client_conn_release(nid, conn);
         put_full_accepted(nid);
         efs_wait_event(); /* a new acknowledgement: the operation advanced */
+        efs_file_stored(ino); /* K347: and so did the file */
         if (seq_out)
             *seq_out = seq;
         if (epoch_out)
