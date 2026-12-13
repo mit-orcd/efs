@@ -521,12 +521,40 @@ compared by exit code and command: no devel command is missing, and the branch a
 `scripts/test_compare.py` (`claude/test-compare`, `--host fcstor011`): 820 test commands against 818, 7 did not pass
 in each, **0 only in the branch, 0 only in devel**. Logs: `fcstor011:/data1/08/efs/kv/runs/k369-mt/{head,devel}-test.log`.
 
+## Gate on the merged head
+
+Head `aba2d489f` (devel `8a30e1bd6` merged in), test fix `ed5ed6e52` on top. amd, intel1, intel2.
+
+| Check | Head | Devel |
+|---|---|---|
+| `make -i test`, commands that did not pass | 5 | the same 5; both K367 tests pass in head |
+| `make -i test-long` | 278 commands, `test_k122_same_chunk` over its 1.00 s bound | the same one failure |
+| `test_k122_same_chunk`, 5 alternating runs, median | 1.63 s | 1.62 s |
+| `make asan-check` at `ed5ed6e52` | 142 of 142 | 142 of 142 |
+
+`test_k36_recovery` first failed on the head: it corrupted the first new node 3 file, here one node 3 never
+acknowledged (0 bytes, dropped by recovery; devel failed the same way once). `ed5ed6e52` picks an acknowledged file.
+
+### Early degraded publication in k36 (K385, opened on devel)
+
+The series showed it 4 times in 40 on the branch, 0 in 40 on devel. A forced cell
+(`scripts/evidence/k369/stale_conn.py`: restart node 3, write 4 MiB at once, 240 restarts per tree) shows the same
+rate on both: **17 on the branch, 15 on devel**, so it is not K369's. `src/client` is identical on both trees.
+
+Cause, from a devel copy that printed each attempt: attempt 1 `failed=010`, attempt 2 `acked=111 resent=0`, then
+`degraded missing=2`. `put_fragments_parallel_run` sets `*unreachable_mask` on a hard failure and clears it only on
+the K35 resend; when that member is under a down-mark the retry goes through the reprobe path, which does not, so a
+fully acknowledged stripe is returned with the old mask and recorded degraded. The fragment is stored: `write()` and
+`close()` return 0 and no stripe is short. The false record queues a rebuild, and by K35's rule `fsync()` does not
+ask that member for proof of this stripe (not tested).
+
+Restart timing in the forced cell (ms from the restart call, rounds 4-6, median): node 3 listening 61 branch, 42
+devel; first new fragment 162 branch, 130 devel. Not needed to explain the forced rates; why k36 showed it only on
+the branch is open.
+
 ## Limits and what is left
 
 - The bench host ran no `efsd`. The storm on amd had a 473 ms longest pump pass on head (forced), above the 400 ms of
   the cluster check; that check is the K342 session's rerun on the merged head.
-- Not done: the rebase onto a devel with K363 and K347; then, on that head, the lists and storm runs again and
-  `make asan-check` against a base at or after wave 588 (`8247f1795`, K373). The two
-  K367 tests landed after this branch forked and have not run on it; they must pass on the merged head.
-- `test_k36_recovery` fails on both trees here because both predate its fix (`cd9e4f25e`, wave 563).
-- The baseline is devel of Dec 12; later devel commits do not touch `src/kv`, and K363 is still to be merged in.
+- The merged-head lists and storms are done (above). The mounted cluster check is the K342 rerun.
+- The earlier tables compare with devel of Dec 12; the gate above compares with devel `8a30e1bd6`.
