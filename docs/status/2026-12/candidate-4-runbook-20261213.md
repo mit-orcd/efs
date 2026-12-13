@@ -6,6 +6,8 @@ A plan, not a result. It replaces the [Dec 12 run book](candidate-4-runbook-2026
 
 ## Hosts on Dec 13
 
+Shared hosts: fstor007 is shared with codex-2 (mount client only, tracker checkout), node9900 and node9901 with codex-1 (its orcd-mini cluster); none is used here.
+
 | host | state | use here |
 | --- | --- | --- |
 | fcstor003-006 | free; RDMA `mlx5_2`, 24 cores, mounts allowed (D117) | lanes A-D; every RDMA group |
@@ -48,6 +50,8 @@ No host runs two groups. Walls are candidate 3's, or the Dec 12 pre-flight's whe
 - The frozen commit must carry `tests/store_root.py`'s `EFS_MOUNT_ROOT` (`53ea6c8eb`, on devel).
 
 ## Groups
+
+**Pending the user's decision, not yet columns:** [K370](../k/K370.md) (the client's report lookup: keep the 30 s limit, or wait while a member answers PENDING) and [K351](../k/K351.md) option 1 (fragment identity and checksum in the file name, every stored file exactly 64 KiB: with K363 now, or in alpha 1.2). Until each is decided, every group's survival under it is unknown, and this page is not complete.
 
 "keeps" means the group's command builds nothing the change touches, so a result taken now would still count; "rerun" means it does not.
 
