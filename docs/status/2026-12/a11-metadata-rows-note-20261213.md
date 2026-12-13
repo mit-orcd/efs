@@ -1,6 +1,6 @@
 # Alpha 1.1 design note: metadata rows (K362, K368, K352, K358), inputs to K360
 
-Paper only: no code, host or run. Verdict: **NOTRUN** (design input for fable). Read at devel `e9240f91c`; K363 row
+Alpha 1.1 (D123). Paper only: no code, host or run. Verdict: **NOTRUN** (design input for fable). Read at devel `e9240f91c`; K363 row
 sizes read at `claude/k363-hash64` `c6bc17b51` (not merged). Line numbers are devel's. Every size is derived from the
 encoders unless it says "measured".
 
@@ -48,6 +48,10 @@ With entry headers: inode 148, dentry 55 (15-byte name), chunk **141** (was 213)
 Measured by K363 (`scripts/evidence/k363/row_bytes.c`, key + value only, 64 lane rows amortised over 1,024 chunks, no
 9-byte header, in-memory KV, plain publish path): 211.2 to 139.2 bytes per chunk.
 
+For chunk runs and the smaller inode (K362 candidates 1 and 4): 21 inode bytes are directory-only (layout, nents,
+layout_epoch, used_shards). In a chunk value, coding profile, content_epoch, base_clip, stamp mark, writer uuid and epoch
+(40 bytes) would normally be the same across one writer's run; this is inferred, not measured.
+
 ### Transient and bookkeeping rows
 
 | row | key | value | note |
@@ -65,9 +69,10 @@ Measured by K363 (`scripts/evidence/k363/row_bytes.c`, key + value only, 64 lane
 
 The FUSE `REPORT` path is ticketed, not durable (`unpack_report_ticket`, `raft_host.c`; `publish_ticketed`,
 `publish.c:797`): it writes no receipt row, and retiring a ticket deletes it and advances one floor per stream. The
-durable `PUBLICATION` command writes a receipt, deleted on retire, and a floor **per (file, chunk, session)** that
-`publish.c:34` says survives inode deletion (about 64 bytes each with header). Not traced: which clients send
-`PUBLICATION`, and whether anything ever removes those floors. Owed before K362 totals are called complete.
+durable `PUBLICATION` command does write a floor **per (file, chunk, session)** that outlives the inode
+(`publish.c:34`), but no product client sends it: `efs_client_publication_writeback` has callers only in tests
+(`tests/test_publication_writeback.py`). So it adds nothing to the totals above. The server still accepts the request;
+whoever wires it up adds about 64 lasting bytes per chunk.
 
 Not sized: session record, xattr, lock, append and truncate receipts, transaction decision/guard/reduce, expiry,
 delegation, symlink target, pack segment object.
@@ -75,7 +80,9 @@ delegation, symlink target, pack segment object.
 **Format change.** None beyond K363's (`CHK4`, fragment record 3, identity 16, protocol 25). Further K362 candidates
 (shared key prefixes, chunk runs, smaller inode) each need a new segment, image or row mark, refused on mismatch.
 
-**For K360.** A create writes no chunk row, so K363 does not move the 100M create figures. It cuts data-file chunk bytes
+**For K360, WAL.** Each publish logs the chunk value in full, so K363 saves 72 value bytes per chunk in the WAL too.
+
+**For K360, merge.** A create writes no chunk row, so K363 does not move the 100M create figures. It cuts data-file chunk bytes
 by about a third, which changes byte totals, not the merge policy. Do not tune policy constants on a row size.
 
 ## 2. K368: one create in the apply path
@@ -103,8 +110,10 @@ no lease, `create_file_batch` in `src/meta/meta_apply/create.c`. It gives exactl
 | 16, 17 | new-inode intent, parent intent | `create.c:392`, `rows.c:27` | needed (16 may be implied by 10; not proven) |
 
 efsd's own path differs: a mounted create with a session adds a session get (`create.c:169`) and a lease put
-(18 gets, 8 puts). A HASHED parent replaces the parent put with a 96-byte lane put (the parent is rewritten only for a
-new lane bit) and adds a lane get (`create.c:290`), so 19 gets with a session.
+(18 gets, 8 puts). That get reads the same session-local key as gets 2 and 13 when the lease uuid is the op-id's
+(enforced for pending creates), so it is a fourth repeat that the same change drops. With a HASHED parent the parent put
+becomes a 96-byte lane put (the parent is rewritten only for a new lane bit), the parent intent check is replaced by a
+lane get (`create.c:290`) and a lane intent check (`rows.c:23`): 19 gets with a session.
 
 | put | WAL bytes (17-byte name) | rewrites a key already there | needed |
 |---|---|---|---|
@@ -122,7 +131,8 @@ entries to 205 (187 without headers) against its 202. The small differences are 
 
 **Smallest change (no format change):** drop gets 5, 13 and 15: 17 to 14. Function signatures only.
 
-**Optional, no format change:** intent rows exist only while a cross-group transaction is open. A per-group in-memory
+**Optional, no format change:** intent rows are written by a transaction's PREPARE and removed when it resolves or
+aborts (removal paths not all traced). A per-group in-memory
 count of intent rows would let gets 4, 10, 14, 16, 17 be skipped when it is 0. These are misses that Bloom filters
 already answer, so the gain is CPU only. Measure before building.
 
@@ -134,7 +144,7 @@ already answer, so the gain is CPU only. Measure before building.
   dseq and must move with it. Needs a transaction review.
 - Refusal gate: replicas must apply the same rows, so bump both the store identity and the protocol version.
 
-**For K360.** The 5 rewrites (319 of 524 item bytes) pay full price in the WAL. With few hot directories the memtable
+**For K360, WAL and merge.** The 5 rewrites (319 of 524 item bytes) pay full price in the WAL. With few hot directories the memtable
 keeps one version of each, so flush and merge see little of them; with random parents the parent inode and dseq rows do
 reach merges. Removing rows also shrinks K360's 457-byte denominator: **fable to pin the bar at 4.57 KB per create**, not
 "10 times whatever a create submits".
@@ -159,7 +169,9 @@ Refusal gate: the magic (an old image is refused), plus a protocol bump, since t
 `efs_kv_group_export`/`efs_kv_group_import` (the in-memory form, 32-bit length too) have callers only in tests: change
 them with it or delete them. Not checked: 32-bit counts outside the snapshot path (segment, manifest, query catalog).
 
-**For K360.** Count and export length must be 64-bit in any new manifest or level metadata. If K360 ends with range or
+**For K360, WAL.** None: the image is not logged.
+
+**For K360, merge.** Count and export length must be 64-bit in any new manifest or level metadata. If K360 ends with range or
 level files that can be shipped as they are, catch-up could send files with a manifest instead of a re-serialised
 image, and the count would disappear. Decide that before building the new header.
 
@@ -172,7 +184,7 @@ Source:
   `server_segment_rebuild_pass`. Two groups, so at most two members work.
 - A pass takes up to 256 chunk marks (`:14138`) or 64 segment marks, within 1 s.
 - `dg_one` (`:14037`) is fully serial: GET source a (`:14082`), GET source b (`:14084`), XOR, check, PUT to the returned
-  member (`:14109`), then one Raft `CLEAR` command per mark (`:14128`, `dg_propose_clear:14027`), waited for.
+  member (`:14109`), then one Raft `CLEAR` command per mark (`:14128`, `dg_propose_clear:14027`), waited for (`host_bg_propose:11280`).
 - Measured by K36: 16,384 stripes in 161 s, about 100 per second on one host. At that rate, 1 TB of 64 KiB fragments
   (about 15 million) takes about 42 hours (arithmetic).
 
@@ -188,7 +200,14 @@ A and B remove the serial cap. Only C meets the row's invariant. C must also set
 the old member, the old member returning with the stale fragment, and whether to re-place at once or after an absence
 timeout. Measure 3 and 9 members (the row's owed test) after A, before designing C in detail.
 
-**For K360.** Marks, GC records and tickets are queues: written once, deleted soon, scanned from a cursor. A rebuild of
+**Refusal gate.** A and C add commands that sit in the Raft log, so bump the store identity as well as the protocol
+version.
+
+**For K360, WAL.** Serial `CLEAR`s mean one Raft entry, and most likely one single-batch KV WAL commit, per stripe on
+every voter: the case K360 found dominated by fsync (whether efsd's apply hold ever groups them was not read). Step A's
+batched clear fixes that too.
+
+**For K360, merge.** Marks, GC records and tickets are queues: written once, deleted soon, scanned from a cursor. A rebuild of
 a whole member writes and deletes millions of mark rows in one key range. Per-range fold triggers should count
 tombstones, not only files, so a scan does not walk deleted marks. If K362 chunk runs are built, a run needs per-chunk
 node ids or must split on re-placement; decide that before the run format is fixed.
