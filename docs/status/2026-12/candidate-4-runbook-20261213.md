@@ -130,10 +130,77 @@ Rows that close outside the lanes must not be forgotten on cut day: each is list
 | --- | --- | --- | --- | --- |
 | K018 | concurrent RDMA run, serial step 1 below | fcstor012, 013, 005; client 006 | 45 min | coordinator |
 | K015 | RDMA and TCP, 3 runs each, serial step 2 | fcstor012, 013, 005; mounts 003, 004 | 1 h | coordinator |
-| K033 | H10 distinct hosts over RDMA, serial step 3 | fcstor hosts per K033 | to fill | coordinator |
-| K329 | separate run, to fill | to fill | to fill | to fill |
+| K033 | H10 distinct hosts over RDMA, serial step 3; needs a harness change first | members fcstor012, 013, 005; joiner 006; client 003 | about 10 min | coordinator |
+| K329 | `stat()` cell, 20 runs, TCP, loaded | amd, not beside lane E | about 30 min | coordinator |
 | K341 | read profile in the K342 rerun (EFS_READ_PROF=1) | intel1 | in the rerun | K342 session |
 | K367 | long tier, decided by the K342 rerun | intel1 | in the rerun | K342 session |
+| K255 | natural stall, disk-backed, 3 runs | fcstor006, after lane D | about 20 min | coordinator |
+| K256 | create rate over RDMA, one leader against split, 6 runs each; needs a harness path change first | fcstor003-005, after lanes A-C | about 15 min | coordinator |
+| K283 | the batch harness under ASan and UBSan | amd, not beside lane E | 2 min | coordinator |
+
+Walls marked "about" are estimates. No run here was started.
+
+### Commands, seeds, pass marks
+
+`$S` is the cut head (12 characters), `$SRC` and `$FAULTS` the two built trees of "Paths" on the host, `$B` = `/tmp/efs/bin/$S`, `$OUT` a new directory outside Git on the Mac, `$ORCD` the `orcd` wrapper. Mac commands run from the repository root; check each host out in the tracker first. Every RDMA run needs `transport rdma: rdma on <device>` from every member and mount, or it does not count. Result pages are under `docs/status/2026-12/`.
+
+**K018** (seed 18). Result: the "Concurrent run" section of `k018-rdma-gate-20261213.md`.
+
+```bash
+EFS_SESSION_ID=<id> M3=fcstor005 CL=fcstor006 SLOT=05 SEED=18 scripts/evidence/k018/rdma_gate.sh $S c1 build start mount small packed mix compact cold scan stop
+```
+
+PASS: every step exits 0; no errno to a writer; at least 2 GiB live and 1,600 files packed; cold read 0 findings; scan 0 findings; no reclaim error counter.
+
+**K015** (no seed). Result: `candidate-4-k015-<date>.md`.
+
+```bash
+for t in rdma tcp; do for n in 1 2 3; do R=k015-$t-$n; python3 scripts/evidence/task-gd/mk_cluster.py k015 $OUT/$R.json --transport $t --source $SRC --faults $FAULTS --store-root /data1/08/$R --mount-root /tmp/efs/mounts/$R --node fcstor012=172.16.223.66:18432 --node fcstor013=172.16.223.67:18432 --node fcstor005=172.16.223.59:18432 --mount fcstor003 --mount fcstor004; python3 scripts/qualify.py run --cluster $OUT/$R.json --out $OUT/$R --candidate $S --gates identity,topology,k15-lostreply --allow restart,turnover,remount; done; done
+```
+
+Both transports use the IPoIB addresses 172.16.223.x (the K033 TCP runs used 10.1.223.x). PASS: the `k15-lostreply` gate PASS in 6 of 6 (at least one lost reply each; the checks of [the rows plan](rdma-rows-plan-20261213.md), "Pass criteria"). `topology` reads NOTRUN, so the driver's overall verdict is NOTRUN; read the gate. Remove `/data1/08/$R` and the mount root after.
+
+**K033** (load seed = run name). `h10_distinct_hosts.py` exports `EFS_TRANSPORT=tcp` (line 42) and has no device option. Before the cut: add `--transport` and `--rdma-dev` (export `EFS_TRANSPORT` and `EFS_RDMA_DEV`), and smoke it once on devel. Not checked: that its listen wait (`ss -ltn`) holds for an RDMA member. Result: a section in `k033-k044-addition-20261213.md`.
+
+```bash
+python3 scripts/evidence/k33/h10_distinct_hosts.py --ssh $ORCD --src $SRC --bin $B --run k033-h10-rdma --out $OUT/k033 --store-root /data1/08 --transport rdma --rdma-dev mlx5_2 --member fcstor012=172.16.223.66 --member fcstor013=172.16.223.67 --member fcstor005=172.16.223.59 --joiner fcstor006=172.16.223.60 --client fcstor003
+```
+
+PASS: exit 0 and `"verdict": "PASS"` in `result.json` (no errno, no call over the deadline, every file equal on the cold read), plus the transport lines.
+
+**K329** (no seed; 40 `fdatasync()` writers). On amd, in `screen`, on the cut head (it holds K369 and K342, the row's "K342 rerun head"); the coordinator starts it. Result: a section in `k329-cause-20261211.md`.
+
+```bash
+cd $SRC && make -j16 all tests/faults/efsd && mkdir -p /data1/efs/runs/k329-c4 /data1/efs/mounts/k329-c4 /data1/efs/logs/$S/k329-c4 && EFS_STORE_ROOT=/data1/efs/runs/k329-c4 TMPDIR=/data1/efs/mounts/k329-c4 EFS_TRANSPORT=tcp bash scripts/evidence/k329/series.sh 20 0 40 /data1/efs/logs/$S/k329-c4/out
+```
+
+PASS: 20 of 20 print `EXIT 0` (`stat()` returns 0 and size 12288 inside 5 s). Any other run is red, and goes to fable "with the split": `scripts/evidence/k345/series.sh amd_efs 20 k329-c4-split head=$S` (stamped build, from the Mac), then on amd `python3 step2.py /data1/efs/logs/$S/k329-c4-split/out head`.
+
+**K255** (no seed). Result: a section in `k255-packer-full-pause-20261210.md`. Three times, on the host:
+
+```bash
+cd $FAULTS && mkdir -p /data1/08/k255-nat /tmp/efs/mounts/k255-nat && EFS_STORE_ROOT=/data1/08/k255-nat TMPDIR=/tmp/efs/mounts/k255-nat python3 scripts/evidence/create-stall/create_saturation.py --seconds 300 --quota 1G --verify 4x8:1
+```
+
+A run counts only if a member's used bytes reached 1 GiB (`used_bytes_per_s`); otherwise NOTRUN: lengthen `--seconds`, never lower the quota. PASS: no `errno` but `ENOSPC`, `stuck` empty, `close` `max_ms` at most 10,000, read-back 0 wrong. An `ENOSPC` is allowed only if the members were full of data packing could not shrink: read it against `used_bytes_per_s` and `pack_counters_per_s`, which also names the site.
+
+**K256** (no seed). Before the cut: `three_hosts.sh` makes its mount directory under `/data1/efs/mounts`; change it to `/tmp/efs/mounts` (D114). It uses `mlx5_0` (25 Gb/s RoCE), where devel showed the gap (split / one leader 2.61), not the `mlx5_2` fabric. Build the tree at `~/build/k256/c4` (shared home: check the quota) with `tests/faults/efsd`. Result: a section in `k256-leader-cost-20261211.md`.
+
+```bash
+K256_BUILDS=c4 K256_STORE=/data1/08/k256-c4 bash scripts/evidence/k256/three_hosts.sh 6 $OUT/k256-rdma.jsonl fcstor003 fcstor004 fcstor005
+```
+
+The script puts the mount on member 1's host; [the rows plan](rdma-rows-plan-20261213.md) reads D117 as member or client, never both. If that applies, the script also needs a mount-host argument. `mlx5_0` was not re-checked today (the tracker names `mlx5_2` for these hosts).
+
+PASS: median files/s split divided by one leader at most 1.2; leaders ended where asked in every run; `rdma on mlx5_0` in every member log.
+
+**K283** (no seed). On amd. Result: a line in `k283-resolve-batch-20261211.md`. Not yet run under a sanitizer.
+
+```bash
+cd $SRC && UBSAN_OPTIONS=halt_on_error=1 CC='cc -fsanitize=address,undefined -fno-omit-frame-pointer' python3 tests/test_fin_abort_handoff.py
+```
+
+PASS: exit 0, mutants killed, no sanitizer report.
 
 ## RDMA rows on the cut head (fable, Dec 13)
 
