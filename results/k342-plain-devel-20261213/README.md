@@ -1,8 +1,8 @@
 # Seven-mount suite on plain devel: dir_many_files, mount count, blocked calls (intel1, 2026-12-13 UTC)
 
 Purpose: K342/K369 (does devel without stamps fail the cases the stamped K367 runs failed). Verdict: FAIL at seven mounts
-(dir_many_files over its 75 s), PASS at one mount (6 of 6 runs). Slowness under this host's load, not a stuck call; by the
-lead's criterion (time growing faster than the mount count) no new cost row. No release gate claimed.
+(dir_many_files over its 75 s), PASS at one mount (6 of 6 runs). Slowness under this host's load, not a stuck call; the case
+run alone shows no cost growing with the number of clients (see below for what the suite runs leave open). No release gate claimed.
 
 ## Result in POSIX terms
 The case does open(O_CREAT)+write+close x300, readdir, unlink x300 in one directory per mount and must finish in 75 s.
@@ -17,8 +17,11 @@ the sampled call blocked 0-2 s (kernel wait request_wait_answer). No call hung, 
 | 2 | 22.4-22.7 | 0 of 1 | 23.1-23.2 |
 | 4 | 30.0-31.2 | 0 of 1 | 25.1-25.2 |
 | 7 | 45.4-46.7 (1 timed pass); 75 = killed (3 runs); 3 passes untimed or above | 3 of 7 | 27.3-27.6 |
-Seven times the mounts cost at most 1.44x alone, and about 1.4-4x in the whole suite (at least, where killed at 75 s):
-the time grows more slowly than the mount count. The one-mount spread (2x) follows the disk load left by the runs before.
+Case alone: 7 times the mounts take 1.44 times as long, so its own cost does not grow with the client count. In the whole
+suite the passing runs also grow more slowly than the mounts (45.6 s against 18.6-37.8 s). The killed runs only give a lower
+bound (75 s): extrapolating their progress (about 230 of 600 calls in b2, about 400 of 600 in b3; rough, assumes create and
+unlink cost the same) gives roughly 110-200 s, which against the best one-mount time would be more than 7 times. So the
+suite figures do not by themselves rule out growth faster than the mount count; an untimed-out run of those would.
 
 ## Runs and load (load1 mean/max; nvme0n1 %util mean, w_await mean/max ms, fdatasync await mean ms)
 | series | mounts | run | suite s | case result | load1 | util | w_await | f_await |
@@ -52,7 +55,7 @@ call / path under the case directory / seconds that same call had been seen; "-"
 
 ## Other
 - One plain run (a1, passing) had a mid-suite leader change in both groups at 03:51:13Z, 18 s after the mounts formed.
-- Source: devel 2bdfe7e216 (src, include, tests, scripts identical to the devel head at commit time). Series a: that tree,
+- Source: devel 2bdfe7e216, the head when the runs started (devel merged source changes afterwards). Series a: that tree,
   tests/faults/efsd, efs-fuse, efs-mgmt built with libfuse 3.18.3; no stamps.
 - Series b, scale, alone: same source plus the harness-only commits on claude/k342-plain-harness (b4aa24d5a: sample the
   blocked syscall of each case once a second, keep tracebacks and case durations, K21_CLIENTS, K21_FILTER). The sampling
