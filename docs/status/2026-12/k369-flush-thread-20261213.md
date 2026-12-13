@@ -4,7 +4,7 @@
   create rate, bytes per create and reopen **PASS**; point-read p99 at 4 MiB is 1.2-1.7 µs (2-3%) above devel at a
   fixed create rate, outside the run-to-run spread, **accepted by fable** as the cost of one more source on the read
   path (speed follow-up in alpha 1.3). [Mounted create storm](#mounted-create-storm): no errno at natural rate;
-  `EBUSY` and `EIO` reach a program when the cap leaves a group without a leader for over 30 s (forced), on both builds, **for fable** before
+  `EBUSY` and `EIO` reach a program when the cap holds for about a minute (forced), on both builds, **for fable** before
   landing.
 - Source: branch `claude/k369-flush-thread`. Devel baseline `a186797fea` plus the branch's bench files. After:
   `698b7d76d` (before a rebase; its `src/kv` and `src/bench` equal the branch's but for one README line) for the
@@ -258,25 +258,31 @@ build with a 1 MiB budget, a 2 MiB L0 cap and compaction stalled for 20 s at 40 
 | run, s | 600 | 600 | 240 | 240 |
 | files created | 58,200 | 55,234 | 14,024 | 9,987 |
 | errnos to the program | none | none | 18 `open` `EBUSY`, 16 `close` `EIO` | 32 `open` `EBUSY`, 14 `close` `EIO` |
-| nothing created | never | last 10 s only | about 40 s in the 60 s stall | about 40 s |
+| nothing created | never | never | about 40 s in the 60 s stall | about 40 s |
 | proposals refused, all members | 0 | 0 | 76,265 | 67,884 |
 | client busy retries / total wait, 3 mounts | 0 | 0 | 928 / 619 s | 735 / 464 s |
 | calls the client gave up on | 0 | 0 | 98 | 40 |
 | longest `open()` / `close()`, s | 0.5 / 1.1 | 1.0 / 1.2 | 30.0 / 82.8 | 30.1 / 79.0 |
 | leader changes | 0 | 0 | terms 1 to 4 and 2 to 5 | 1 to 5 and 2 to 6 |
 | longest time a group had no leader, s | 0 | 0 | 46 | 35 |
-| `efsd` RSS, largest of three, MiB | 91 | 91 | 84 | 85 |
+| `efsd` RSS, largest of three, MiB | 96 | 91 | 84 | 85 |
 | longest pump pass, ms | 186 | 303 | 473 | 1,622 |
 
-RSS in the natural runs climbs from 13 MiB to 79-88 MiB on the two larger members in the first minutes and stays
+RSS in the natural runs climbs from 13 MiB to about 80-90 MiB on the two larger members in the first minutes and stays
 there; in the forced runs it moves between 43 and 85 MiB with no growth over the run.
 
-**Where the errnos come from: no leader, not the refusal.** A leader under memory pressure steps down after four
-election timeouts and no pressured member campaigns (`capacity_hold`, `src/raft/raft.c`, unchanged from devel). In
-the 60 s stall every member was pressured, so both groups had no leader for 30 to 46 s (`raft: group=N election
-held: low capacity`). A call waiting for a leader longer than its 30 s budget then fails. Refusals at admission were
-brief bursts around the step-downs. The 20 s stall left the groups without a leader for a few seconds and produced
-no errno.
+**Where the errnos come from: two batches** (both inside and just after the 60 s stall; head times, UTC).
+
+1. **No leader** (09:06:14-15: all 18 `open` `EBUSY` and 8 of the 16 `close` `EIO`). A leader under memory pressure
+   steps down after four election timeouts and no pressured member campaigns (`capacity_hold`, `src/raft/raft.c`,
+   unchanged from devel). Every member was pressured, so both groups had no leader for 39 and 46 s (`raft: group=N
+   election held: low capacity`), longer than a call's 30 s budget.
+2. **BUSY from the daemon with leaders back** (09:07:07: the other 8 `EIO`). Both groups had leaders from 09:06:36 and
+   admission refused nothing after that, yet chunk reports were answered BUSY after proposing (`report-busy ...
+   phase=wait|finish fail_rc=-13 proposed=1`) for 30 s, until the client gave up with no progress. **Why the daemon
+   answers BUSY then is not traced.** Devel shows the same two batches.
+
+The 20 s stall left the groups without a leader for a few seconds and produced no errno.
 
 **What a program sees, in POSIX terms** (both builds): `open(O_CREAT|O_EXCL)` returns -1 `EBUSY` after 30 s, which
 POSIX does not give for a busy server; the client keeps the create queued (`efs_pending_create_queue`), so the file
@@ -295,13 +301,15 @@ Script: `scripts/evidence/k369/storm.sh`.
 
 ## Why the flush falls behind at full rate
 
-Two causes. The 300 s bench arm was run twice more with a stats line every 5 s (`MTS`, `src/bench/kv_model.c`),
-the second time keeping the store log (`s.kvlog`, which `hold.sh` removes; `EFS_RAFT_OBS=1` adds flush timings).
+Two causes. The 300 s bench arm (binaries from before the view swap) was run twice more with a stats line every 5 s
+(`MTS`, `src/bench/kv_model.c`), the second time with a local copy of `hold.sh` that does not delete the store log
+`s.kvlog`, and `EFS_RAFT_OBS=1` for flush timings.
 
 - **Single flushes stall.** A flush typically takes 0.1 s (median 98 ms); several took 6 to 9 s for the same 4 MiB
   and about 200 files, in the segment writes (`io_ms` up to 6.3 s), the manifest (`manifest_ms` up to 7.1 s) or both.
   There is one frozen memtable at a time, so rows pile up behind it: 26 to 34 MB while L0 was still well under its
-  1 GiB cap, with the flush count standing still. What stalls the device then is not traced.
+  1 GiB cap, with the flush count standing still. The compaction count barely moves in the same windows, so flush and
+  compaction stall together; the cause is not traced.
 - **L0 at its cap, flush skipped (D9)**, because compaction does not keep up (K360). L0 starts at 731 MB after the
   load and reaches the cap at about 150 s; after that the log shows five `kv-compact: backpressure` episodes, and
   unflushed rows reached 49 to 67 MB (78 MB in the first rerun).
@@ -332,8 +340,9 @@ kill point between the WAL switch and the freeze: both happen under the store lo
 - Red before: `tests/test_kv_compact_no_wait.py` on devel, a `require_reader` call waits 2,002 ms for the merge;
   after, every apply-path call takes 0-1 ms. The stall table above is the red-before for the flush.
 - KV unit and fault set (29 checks) PASS on fcstor012.
-- After the view swap: the 48 KV and source-slicing tests and `test_meta_apply` pass (efs1). ThreadSanitizer on
-  fcstor011 is clean for the KV unit tests; `test_snap_import_host` and `test_snap_import_pump` warn once on a global
+- After the view swap: the 48 KV and source-slicing tests and `test_meta_apply` pass (efs1). `test_kv_lsm` was red
+  on the branch since the flush thread (a put no longer flushes inline); it now flushes itself. ThreadSanitizer on
+  fcstor011 is clean for `test_kv_lsm`, `test_kv_snap_import` and the flush-thread, compaction and WAL harnesses; `test_snap_import_host` and `test_snap_import_pump` warn once on a global
   of the test's own (`watch_host`), and do so on `c4ee97518` too.
 - ThreadSanitizer, no warning: `test_kv_lsm`, `lsm_concurrent`, `fold_reopen`, `compact_manifest_view`,
   `manifest_order`, `snap_import`, `insertion_buffer`, `reader_gate`, `flush_thread`, `flush_finish`, `wal_faults`,
