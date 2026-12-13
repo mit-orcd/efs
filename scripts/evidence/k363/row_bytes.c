@@ -1,8 +1,8 @@
 /* K363: live metadata KV bytes added by publishing 1024 128-KiB chunks of one
  * file, through the real apply path into an in-memory KV. Builds unchanged on
  * both sides of the change. From a built tree:
- *   cc -O2 -Iinclude scripts/evidence/k363/row_bytes.c build/libefs.a \
- *      -lpthread -o /tmp/row_bytes && /tmp/row_bytes
+ *   cc -O2 -D_GNU_SOURCE -Iinclude scripts/evidence/k363/row_bytes.c libefs.a \
+ *      -lpthread -lm -o /tmp/row_bytes && /tmp/row_bytes
  */
 #include <assert.h>
 #include <stdio.h>
