@@ -464,7 +464,7 @@ Historical October 22 legend (retained):
 | K338 | pwrite() past another mount's open append reservation returns 0 from fsync() but reads back short when the chunk's metadata is in the other group | server, publication past the append watermark on a lane in the other metadata group (by reading; not yet measured) | VERIFY | yes | [K338](k/K338.md) |
 | K339 | one writer, one file: write() plus fsync() of 1 GiB runs at about 0.6 GB/s; the user requires 1.5 to 2 GiB/s | client and server, single-stream sequential write throughput; alpha 1.2 (D123) | OPEN | no | [K339](k/K339.md) |
 | K340 | a member's per-fragment store cost grows with its number of stores, so one writer is slower with 14 stores than with 4 | Alpha 1.1, storage engine and fragments (moved Dec 13); server, fragment store path (before the writer hand-off), against D113 | VERIFY | unstated | [K340](k/K340.md) |
-| K341 | a member times out reads on a metadata group it leads, with no read round pending | server, ReadIndex on the leader, under a disk stall | OPEN | yes | [K341](k/K341.md) |
+| K341 | a member times out reads on a metadata group it leads, with no read round pending | server, ReadIndex on the leader, under a disk stall | VERIFY | yes | [K341](k/K341.md) |
 | K342 | fsync() returns EIO after 35 s when a member holds one metadata report in its unit commit for 32 s, seven mounts on a saturated disk | server, metadata transaction commit (one host, seven mounts, single NVMe saturated) | OPEN | yes | [K342](k/K342.md) |
 | K343 | TSan reports a race on the always-locked reserved count in a cancelled fuse worker's thread-exit destructor (false report, suppressed) | client, TSan false report in the buffer pool (TSan lane; no wrong result, every access holds the lock) | VERIFY | no | [K343](k/K343.md) |
 | K344 | fsync() on a fresh descriptor returns EIO after members are SIGKILLed in turn, with every write intact (K110 sigkill-8k, 5 of 5 on devel) | client and server, durability proof after member restarts (K110 test, three members, TCP) | VERIFY | yes | [K344](k/K344.md) |
@@ -497,7 +497,7 @@ Historical October 22 legend (retained):
 | K371 | a metadata leader under memory pressure steps down and no member campaigns: the group has no leader for 35-46 s | Server Raft leadership under store back-pressure; blocks alpha 1.0 only if the K342 rerun shows memory pressure without an injected fault; found by the K369 forced storm (Dec 13); alpha 1.1 with the storage engine's overload behaviour unless the rerun makes it a 1.0 blocker | OPEN | no | [K371](k/K371.md) |
 | K372 | open(O_CREAT/O_EXCL) returns EBUSY after 30 s and the file may appear later | Client errno mapping for a create refused under store back-pressure; blocks alpha 1.0 with K371 if the rerun shows it; found by the K369 forced storm (Dec 13); alpha 1.0 if the mapping is a one-line change | OPEN | no | [K372](k/K372.md) |
 
-Current counts: 20 FIXED / 232 VERIFIED / 19 VERIFY / 9 CLOSED / 9 DECIDED / 83 OPEN (372 rows).
+Current counts: 20 FIXED / 232 VERIFIED / 20 VERIFY / 9 CLOSED / 9 DECIDED / 82 OPEN (372 rows).
 <!-- K-REGISTER:END -->
 
 
