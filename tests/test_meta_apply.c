@@ -10406,6 +10406,8 @@ static int k373_pub(struct efs_kv *kv, efs_ino_t ino, uint32_t ci, uint64_t end,
     p.content_epoch = r.content_epoch;
     p.now = T0 + gen;
     fill_ch(&p.ch);
+    p.ch.checksums[0][1] = (uint8_t)gen; /* distinct fragments, so a replaced object is not an alias */
+    p.ch.checksums[0][2] = (uint8_t)(gen >> 8);
     p.delta_off = doff;
     p.delta_len = dlen;
     p.missing_mask = missing;
@@ -10425,6 +10427,7 @@ static int k373_pub(struct efs_kv *kv, efs_ino_t ino, uint32_t ci, uint64_t end,
         p.put_member_mask = 7;
         mkop(&p.put_id, 7, 1);
         mkop(&p.publication_id, 7, 2);
+        p.candidate_gen = efs_meta_candidate_gen(p.put_id.client_uuid, 1, 1, ci, 0);
         p.receipt_locator.index = 1;
         p.receipt_locator.term = 1;
         CHECK(efs_put_ticket_from_pub(&p, &t) == EFS_OK && efs_put_ticket_admit(kv, &t) == EFS_OK, "admit");
