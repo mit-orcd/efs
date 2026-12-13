@@ -111,7 +111,7 @@ assert b.capacity_logical([G, G, G, 0]) == 2 * G
 
 
 def frag(path, kind, space, fi, obj, gen, ci, plen, direct):
-    rec = b.MAGIC + struct.pack('>HHIIIQQIII', 2, kind, 128, space, fi, obj, gen, ci, plen, 1)
+    rec = b.MAGIC + struct.pack('>HHIIIQQIII', 3, kind, 128, space, fi, obj, gen, ci, plen, 1)
     rec += bytes(128 - len(rec))
     tail = rec + bytes(4096 - 128) if direct else rec
     path.parent.mkdir(parents=True, exist_ok=True)

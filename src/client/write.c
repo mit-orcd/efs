@@ -448,7 +448,7 @@ struct put_id {
     uint64_t delegation_grant;
     uint64_t span_base_gen; /* immutable base observed by this span's PUT */
     efs_node_id_t nodes[EFS_NUM_FRAGMENTS];
-    uint8_t cks[EFS_NUM_FRAGMENTS][EFS_HASH_SIZE];
+    uint8_t cks[EFS_NUM_FRAGMENTS][EFS_SUM_SIZE];
     uint32_t delta_off;
     uint32_t delta_len; /* 0 = this PUT is a full-chunk image */
     uint32_t delta_base_n;
@@ -561,7 +561,7 @@ static struct put_id *putid_insert_slot(efs_ino_t ino, uint32_t ci)
  * one for the same chunk (see dcache_ent.object_seq). */
 static void putid_note(efs_ino_t ino, uint32_t ci, uint64_t gen, uint64_t seq,
                       const efs_node_id_t nodes[EFS_NUM_FRAGMENTS],
-                      const uint8_t cks[EFS_NUM_FRAGMENTS][EFS_HASH_SIZE],
+                      const uint8_t cks[EFS_NUM_FRAGMENTS][EFS_SUM_SIZE],
                       uint32_t delta_off, uint32_t delta_len,
                       uint32_t delta_base_n, uint64_t delta_base_seq,
                       const struct efs_chunk_entry *obs, uint64_t span_base_gen,
@@ -6168,7 +6168,7 @@ static int put_fragments_parallel_body(efs_ino_t ino, uint32_t chunk_index,
                                        efs_node_id_t nodes[EFS_NUM_FRAGMENTS],
                                        const uint8_t *fragments[EFS_NUM_FRAGMENTS],
                                        uint32_t frag_len,
-                                       const uint8_t checksums[EFS_NUM_FRAGMENTS][EFS_HASH_SIZE],
+                                       const uint8_t checksums[EFS_NUM_FRAGMENTS][EFS_SUM_SIZE],
                                        uint32_t delta_off, uint32_t delta_len,
                                        struct efs_put_ticket *ticket)
 {
@@ -6307,7 +6307,7 @@ int efs_client_put_fragments_parallel(efs_ino_t ino, uint32_t chunk_index,
                                       efs_node_id_t nodes[EFS_NUM_FRAGMENTS],
                                       const uint8_t *fragments[EFS_NUM_FRAGMENTS],
                                       uint32_t frag_len,
-                                      const uint8_t checksums[EFS_NUM_FRAGMENTS][EFS_HASH_SIZE],
+                                      const uint8_t checksums[EFS_NUM_FRAGMENTS][EFS_SUM_SIZE],
                                       uint32_t delta_off, uint32_t delta_len,
                                       struct efs_put_ticket *ticket)
 {
@@ -6326,7 +6326,7 @@ static void hash_write_fragments(const uint8_t *fragments[EFS_NUM_FRAGMENTS],
                                  uint32_t frag_len, uint32_t chunk_size,
                                  int from_zero, uint64_t chunk_start,
                                  uint64_t wr_start, uint64_t wr_end,
-                                 uint8_t checksums[EFS_NUM_FRAGMENTS][EFS_HASH_SIZE])
+                                 uint8_t checksums[EFS_NUM_FRAGMENTS][EFS_SUM_SIZE])
 {
     uint32_t half = chunk_size / 2;
     int frag0_zero = 0, frag1_zero = 0;
@@ -6347,21 +6347,21 @@ static void hash_write_fragments(const uint8_t *fragments[EFS_NUM_FRAGMENTS],
     if (frag0_zero)
         efs_hash_zero_fragment_len(frag_len, checksums[0]);
     else
-        efs_hash(fragments[0], frag_len, checksums[0]);
+        efs_sum(fragments[0], frag_len, checksums[0]);
 
     if (frag1_zero)
         efs_hash_zero_fragment_len(frag_len, checksums[1]);
     else
-        efs_hash(fragments[1], frag_len, checksums[1]);
+        efs_sum(fragments[1], frag_len, checksums[1]);
 
     if (frag0_zero && !frag1_zero)
-        memcpy(checksums[2], checksums[1], EFS_HASH_SIZE);
+        memcpy(checksums[2], checksums[1], EFS_SUM_SIZE);
     else if (frag1_zero && !frag0_zero)
-        memcpy(checksums[2], checksums[0], EFS_HASH_SIZE);
+        memcpy(checksums[2], checksums[0], EFS_SUM_SIZE);
     else if (frag0_zero && frag1_zero)
         efs_hash_zero_fragment_len(frag_len, checksums[2]);
     else
-        efs_hash(fragments[2], frag_len, checksums[2]);
+        efs_sum(fragments[2], frag_len, checksums[2]);
 }
 
 /* Per-owner completion tracker. Lives on the stack of put_pool_run's caller or in
@@ -6405,7 +6405,7 @@ struct chunk_put_job {
     struct efs_progress *rec; /* the submitter's, NULL without a scope */
     uint64_t absolute_ms;     /* the end of the submitter's scope; 0 none */
     efs_node_id_t nodes[EFS_NUM_FRAGMENTS];
-    uint8_t checksums[EFS_NUM_FRAGMENTS][EFS_HASH_SIZE];
+    uint8_t checksums[EFS_NUM_FRAGMENTS][EFS_SUM_SIZE];
     struct efs_put_ticket ticket; /* admitted ticket of object_gen (K13) */
 };
 
@@ -6493,7 +6493,7 @@ struct dcache_ent {
      * img_seq is skipped. */
     uint64_t img_seq;
     efs_node_id_t object_nodes[EFS_NUM_FRAGMENTS];
-    uint8_t object_cks[EFS_NUM_FRAGMENTS][EFS_HASH_SIZE];
+    uint8_t object_cks[EFS_NUM_FRAGMENTS][EFS_SUM_SIZE];
     /* Span identity of that PUT. putid is direct-mapped and can lose a
      * chunk; REPORT's fallback is this slot. delta_len 0 is a full image.
      * Leaving these unset made a collided span report as a full-chunk CAS
@@ -7068,7 +7068,7 @@ static int dcache_put_now_budgeted(efs_ino_t ino, uint32_t ci, const uint8_t *ch
     efs_encode_chunk(chunk, chunk_size, stripe, frags);
 
     const uint8_t *cfrags[EFS_NUM_FRAGMENTS] = {frags[0], frags[1], frags[2]};
-    uint8_t checksums[EFS_NUM_FRAGMENTS][EFS_HASH_SIZE];
+    uint8_t checksums[EFS_NUM_FRAGMENTS][EFS_SUM_SIZE];
     int from_zero = efs_bytes_are_zero(chunk, chunk_size);
     hash_write_fragments(cfrags, frag_len, stripe, from_zero, 0, 0,
                          stripe, checksums);
@@ -7169,7 +7169,7 @@ static int dcache_put_now_budgeted(efs_ino_t ino, uint32_t ci, const uint8_t *ch
         if (span) {
             struct efs_chunk_delta d;
             efs_node_id_t znodes[EFS_NUM_FRAGMENTS];
-            uint8_t zck[EFS_NUM_FRAGMENTS][EFS_HASH_SIZE];
+            uint8_t zck[EFS_NUM_FRAGMENTS][EFS_SUM_SIZE];
 
             /* A span must not replace the base image. The first span
              * on an empty chunk plants a generation-0 row to hang off. */

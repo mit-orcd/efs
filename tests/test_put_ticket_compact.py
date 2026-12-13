@@ -108,10 +108,10 @@ static void compaction(uint32_t every,uint32_t oldest){
  static struct efs_put_ticket all[2*LEDGER_MAX];uint32_t n=0,live=0;
  static uint8_t out[2*LEDGER_MAX];memset(out,0,sizeof(out));
  while(n<LEDGER_MAX)
-  assert(!ledger_add(4097,n,7,nodes,(const uint8_t (*)[EFS_HASH_SIZE])cks,32,0,0,0,&all[n])),n++;
+  assert(!ledger_add(4097,n,7,nodes,(const uint8_t (*)[EFS_SUM_SIZE])cks,32,0,0,0,&all[n])),n++;
  for(uint32_t i=0;i<n;i++)if(i<oldest || i%every){settle_forget(&all[i],1,1,1);out[i]=1;}
  while(efs_client_put_outstanding()<LEDGER_MAX && n<2*LEDGER_MAX)
-  assert(!ledger_add(4097,n,7,nodes,(const uint8_t (*)[EFS_HASH_SIZE])cks,32,0,0,0,&all[n])),n++;
+  assert(!ledger_add(4097,n,7,nodes,(const uint8_t (*)[EFS_SUM_SIZE])cks,32,0,0,0,&all[n])),n++;
  assert(g_ledger.cap<=LEDGER_SLOTS && g_ledger.end<=g_ledger.cap);
  uint64_t last=0;
  for(uint32_t i=0;i<n;i++){
@@ -223,13 +223,13 @@ int main(int argc,char **argv){
  seed(LEDGER_MAX);next_seq=2ull*LEDGER_MAX+1;
  struct efs_put_ticket new_ticket,t=g_ledger.e[1].ticket;
  uint64_t before=next_seq;
- assert(ledger_add(4097,0,7,nodes,(const uint8_t (*)[EFS_HASH_SIZE])cks,32,0,0,0,&new_ticket)==EFS_ERR_BUSY);
+ assert(ledger_add(4097,0,7,nodes,(const uint8_t (*)[EFS_SUM_SIZE])cks,32,0,0,0,&new_ticket)==EFS_ERR_BUSY);
  assert(next_seq==before && g_ledger.n==LEDGER_MAX);
  settle_forget(&t,1,1,1);
- assert(!ledger_add(4097,0,7,nodes,(const uint8_t (*)[EFS_HASH_SIZE])cks,32,0,0,0,&new_ticket));
+ assert(!ledger_add(4097,0,7,nodes,(const uint8_t (*)[EFS_SUM_SIZE])cks,32,0,0,0,&new_ticket));
  assert(g_ledger.n==LEDGER_MAX && ledger_find(before)->putting);
  assert(!ledger_after(before));
- assert(ledger_add(4097,0,7,nodes,(const uint8_t (*)[EFS_HASH_SIZE])cks,32,0,0,0,&new_ticket)==EFS_ERR_BUSY);
+ assert(ledger_add(4097,0,7,nodes,(const uint8_t (*)[EFS_SUM_SIZE])cks,32,0,0,0,&new_ticket)==EFS_ERR_BUSY);
  const uint32_t shapes[]={2,3,7,1000,LEDGER_MAX};
  for(unsigned i=0;i<5;i++){compaction(shapes[i],0);compaction(shapes[i],LEDGER_MAX/3);}
  puts("retired slots: compaction, order, index by object, ten shapes PASS");

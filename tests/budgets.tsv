@@ -808,6 +808,7 @@ python3 tests/test_rename_budget.py	30	1	fast suite, 30 s ceiling	test	client/op
 ./tests/test_session	30	1	fast suite, 30 s ceiling	test	meta/session	Isolated session + open-lease SM
 ./tests/test_erasure	30	1	fast suite, 30 s ceiling	test	data	Erasure encode and reconstruct
 ./tests/test_frag_record	30	1	fast suite, 30 s ceiling	test	common/frag_record	I25 identity-bound fragment record (fragment format 2): encode/verify
+./tests/test_sum_sizes	30	1	fast suite, 30 s ceiling	test	common/frag_record	K363 8-byte fragment sums: row, ticket and record sizes; a flipped bit is refused
 ./tests/test_small_segment	30	1	fast suite, 30 s ceiling	test	data	Small-segment erasure layout
 ./tests/test_packed_segment	30	1	fast suite, 30 s ceiling	test	common/packed_segment	Packed segment format
 ./tests/test_pack_ledger	30	1	fast suite, 30 s ceiling	test	common/pack_ledger	Pack ledger records

@@ -538,7 +538,7 @@ static const struct efs_node *pk_node(const struct efs_node *nodes, uint32_t cou
 }
 /* One fragment of a per-file chunk, checksum-verified: local store or a
  * GET_CHUNK to its node. */
-struct pk_object { const efs_node_id_t *nodes; const uint8_t (*sums)[EFS_HASH_SIZE]; uint64_t gen; };
+struct pk_object { const efs_node_id_t *nodes; const uint8_t (*sums)[EFS_SUM_SIZE]; uint64_t gen; };
 /* Preserve the cause before the caller's coarse EIO result. Bounded numeric
  * diagnostics only: a missing body, refused proof and bad checksum must not
  * become indistinguishable when investigating a retained packer failure. */
@@ -557,7 +557,7 @@ static int pk_get_fragment(const struct efs_node *nodes, uint32_t count, const s
                            const struct pk_object *obj, uint32_t fi, uint8_t *out, uint32_t len)
 {
     uint32_t id = obj->nodes[fi];
-    uint8_t sum[EFS_HASH_SIZE];
+    uint8_t sum[EFS_SUM_SIZE];
     if (id == pk.s->id) {
         pthread_mutex_lock(&pk.s->lock);
         struct efs_export *ex = server_export_acquire_or_create_locked(pk.s, 1);
@@ -594,16 +594,16 @@ static int pk_get_fragment(const struct efs_node *nodes, uint32_t count, const s
         }
         server_peer_conn_release(n->addr, n->port, pc);
         const uint8_t *r = reply;
-        int ok = type == EFS_MSG_GET_CHUNK_REPLY && rlen == 1 + EFS_HASH_SIZE + len && r[0] == EFS_GET_CHUNK_OK;
-        if (ok) { memcpy(sum, r + 1, EFS_HASH_SIZE); memcpy(out, r + 1 + EFS_HASH_SIZE, len); }
+        int ok = type == EFS_MSG_GET_CHUNK_REPLY && rlen == 1 + EFS_SUM_SIZE + len && r[0] == EFS_GET_CHUNK_OK;
+        if (ok) { memcpy(sum, r + 1, EFS_SUM_SIZE); memcpy(out, r + 1 + EFS_SUM_SIZE, len); }
         if (!ok) pk_fragment_failure("remote",c,obj,fi,EFS_ERR_IO,len,rlen,
                                      rlen ? r[0] : -1,0,type);
         free(reply);
         if (!ok) return EFS_ERR_IO;
     }
-    uint8_t h[EFS_HASH_SIZE];
-    efs_hash(out, len, h);
-    if(memcmp(h,obj->sums[fi],EFS_HASH_SIZE)) {
+    uint8_t h[EFS_SUM_SIZE];
+    efs_sum(out, len, h);
+    if(memcmp(h,obj->sums[fi],EFS_SUM_SIZE)) {
         pk_fragment_failure("checksum",c,obj,fi,EFS_ERR_CHECKSUM,len,len,-1,0,-1);
         return EFS_ERR_CHECKSUM;
     }
@@ -703,7 +703,7 @@ static int pk_read_file(const struct efs_node *nodes, uint32_t count, struct pk_
         if (rc == EFS_OK && f->c.base_visible < f->c.size)
             memset(f->data + f->c.base_visible, 0, f->c.size - f->c.base_visible);
     } else if (rc == EFS_OK && f->c.base.generation) {
-        struct pk_object o = {f->c.base.nodes, (const uint8_t (*)[EFS_HASH_SIZE])f->c.base.checksums,
+        struct pk_object o = {f->c.base.nodes, (const uint8_t (*)[EFS_SUM_SIZE])f->c.base.checksums,
                               f->c.base.generation};
         rc = pk_get_d1(nodes, count, &f->c, &o, a, b, flen);
         if (rc == EFS_OK)
@@ -713,7 +713,7 @@ static int pk_read_file(const struct efs_node *nodes, uint32_t count, struct pk_
         const struct efs_meta_delta *d = &f->c.deltas[i];
         if (!d->len || !d->generation) continue;
         if (d->off >= f->c.size) continue;
-        struct pk_object o = {d->nodes, (const uint8_t (*)[EFS_HASH_SIZE])d->checksums, d->generation};
+        struct pk_object o = {d->nodes, (const uint8_t (*)[EFS_SUM_SIZE])d->checksums, d->generation};
         rc = pk_get_d1(nodes, count, &f->c, &o, a, b, flen);
         uint64_t end = (uint64_t)d->off + d->len;
         if (end > f->c.size) end = f->c.size;
@@ -1026,7 +1026,7 @@ static uint32_t pk_segment(uint8_t group, uint64_t term, const struct efs_node *
         for (uint32_t i = 0; i < EFS_NUM_FRAGMENTS; i++) {
             o->nodes[i] = dest[i];
             members |= 1u << (dest[i] - 1);
-            efs_hash(f[i], flen, o->checksums[i]);
+            efs_sum(f[i], flen, o->checksums[i]);
         }
         if (efs_pack_ledger_init(image, geometry, refs, n, &owner, members, flags, &o->ledger) != EFS_OK) goto out;
         size_t olen;
@@ -1050,7 +1050,7 @@ static uint32_t pk_segment(uint8_t group, uint64_t term, const struct efs_node *
             b[4] = (uint8_t)(geometry >> 24); b[5] = (uint8_t)(geometry >> 16);
             b[6] = (uint8_t)(geometry >> 8); b[7] = (uint8_t)geometry;
             wr64(b + 8, id); wr64(b + 16, gen);
-            memcpy(b + 24, o->checksums[i], EFS_HASH_SIZE);
+            memcpy(b + 24, o->checksums[i], EFS_SUM_SIZE);
             memcpy(b + EFS_SEGMENT_PUT_HEADER, f[i], flen);
             puts[i] = (struct pk_put){nodes, count, o->nodes[i], b, EFS_SEGMENT_PUT_HEADER + flen, EFS_ERR_IO};
             pstarted[i] = i > 0 && pthread_create(&pt[i], NULL, pk_put_run, &puts[i]) == 0;
@@ -1305,7 +1305,7 @@ static int pk_get_segfrag(const struct efs_node *nodes, uint32_t count, const st
                           uint32_t fi, uint8_t *out, uint32_t len)
 {
     uint32_t id = o->nodes[fi], group = o->ledger.publication_group;
-    uint8_t sum[EFS_HASH_SIZE];
+    uint8_t sum[EFS_SUM_SIZE];
     int rc;
     if (id == pk.s->id) {
         rc = server_segment_read(pk.s, group, o->ledger.segment_id, o->ledger.segment_generation,
@@ -1333,13 +1333,13 @@ static int pk_get_segfrag(const struct efs_node *nodes, uint32_t count, const st
         const uint8_t *r = reply;
         rc = type == EFS_MSG_GET_SEGMENT_REPLY && rlen == EFS_SEGMENT_GET_REPLY + len &&
              !r[0] && !r[1] && !r[2] && !r[3] ? EFS_OK : EFS_ERR_IO;
-        if (rc == EFS_OK) { memcpy(sum, r + 8, EFS_HASH_SIZE); memcpy(out, r + EFS_SEGMENT_GET_REPLY, len); }
+        if (rc == EFS_OK) { memcpy(sum, r + 8, EFS_SUM_SIZE); memcpy(out, r + EFS_SEGMENT_GET_REPLY, len); }
         free(reply);
     }
     if (rc != EFS_OK) return rc;
-    uint8_t h[EFS_HASH_SIZE];
-    efs_hash(out, len, h);
-    return memcmp(h, o->checksums[fi], EFS_HASH_SIZE) || memcmp(sum, o->checksums[fi], EFS_HASH_SIZE)
+    uint8_t h[EFS_SUM_SIZE];
+    efs_sum(out, len, h);
+    return memcmp(h, o->checksums[fi], EFS_SUM_SIZE) || memcmp(sum, o->checksums[fi], EFS_SUM_SIZE)
            ? EFS_ERR_CHECKSUM : EFS_OK;
 }
 /* Any two of the three fragments; the image is validated once, into *view.

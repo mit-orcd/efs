@@ -12,7 +12,7 @@ code=r'''
 #include <pthread.h>
 typedef uint32_t efs_node_id_t;
 typedef uint64_t efs_ino_t;
-#define EFS_HASH_SIZE 32
+#define EFS_SUM_SIZE 8
 static int read_frag_timeout_ms=2000;
 static uint64_t current, expected;
 static int result;
@@ -28,7 +28,7 @@ static int get_fragment_run(efs_node_id_t n,efs_ino_t ino,uint32_t ci,
 }
 ''' + body + r'''
 int main(void) {
- uint8_t data[1],sum[32];uint32_t len=0;
+ uint8_t data[1],sum[EFS_SUM_SIZE];uint32_t len=0;
  uint64_t parents[]={0,15000,11000,9999};
  for(unsigned i=0;i<4;i++) for(int r=0;r<3;r++) {
   current=parents[i];expected=current && current<12000?current:12000;

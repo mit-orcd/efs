@@ -3592,7 +3592,7 @@ static int cmd_raft_publish(int argc, char **argv)
     req.rec.nodes[1] = 2;
     req.rec.nodes[2] = 3;
     for (i = 0; i < EFS_NUM_FRAGMENTS; i++)
-        memset(req.rec.checksums[i], (uint8_t)(0xa5 + i), EFS_HASH_SIZE);
+        memset(req.rec.checksums[i], (uint8_t)(0xa5 + i), EFS_SUM_SIZE);
     {
         size_t rn = efs_chunk_rec_pack(buf + sizeof(req.hdr),
                                        sizeof(buf) - sizeof(req.hdr),

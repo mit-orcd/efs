@@ -34,8 +34,8 @@ static void delayed_apply(unsigned port, efs_ino_t ino, const struct efs_opid *i
 {
     /* Submit directly to Raft, bypassing REPORT's leader-side admission.
      * Both entries must reject at serialized apply, even for existing state. */
-    uint8_t commands[2][224] = {{0}};
-    uint32_t lengths[2] = {38, 224};
+    uint8_t commands[2][152] = {{0}};
+    uint32_t lengths[2] = {38, 152};
     commands[0][0] = efs_raft_shard_group(efs_kv_inode_shard(ino));
     commands[0][1] = EFS_MD_CMD_ACTIVATE_LANE;
     for (unsigned i=0; i<8; i++) commands[0][2+i]=(uint8_t)(ino>>(56-8*i));

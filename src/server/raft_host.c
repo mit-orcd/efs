@@ -123,7 +123,7 @@ _Static_assert(HOST_NGROUPS == GROUP_VIEW_NGROUPS, "group_view.h slot count");
 #define HOST_TRUNC_LAZY_LEN 94u
 /* PUBLISH: +8 inode_gen +8 mtime_gen +1 flags (bit0: lane_local — applied
  * on the lane's group, whose KV has no inode row; see meta_apply.h). */
-#define HOST_PUBLISH_LEN   (29u + (uint32_t)EFS_NUM_FRAGMENTS * (4u + EFS_HASH_SIZE) + \
+#define HOST_PUBLISH_LEN   (29u + (uint32_t)EFS_NUM_FRAGMENTS * (4u + EFS_SUM_SIZE) + \
                             EFS_OPID_UUID_LEN + 4u + 8u + 8u + 8u + 4u + \
                             8u + 8u + 1u)
 /* Many publications per Raft proposal (data.md §7.3). 2048 × ~202 B ≈
@@ -3081,7 +3081,7 @@ int64_t server_raft_host_ledger_count(unsigned gi, int kind)
     return efs_ledger_count(h->kv, gi ? 2u : 1u, kind, &n) == EFS_OK ? (int64_t)n : -1;
 }
 
-/* EFS_MD_CMD_PUT_ORPHAN_ACK [n:2] then n times [frags:1][ticket:224] (K133:
+/* EFS_MD_CMD_PUT_ORPHAN_ACK [n:2] then n times [frags:1][ticket:152] (K133:
  * one entry per collector pass), every ticket on this group. A malformed entry
  * halts; a per-record refusal (no record) is a logical verdict, logged and
  * skipped. IO and NOMEM retry the whole entry (each ack is idempotent). */
@@ -3797,8 +3797,8 @@ static void unpack_publication(const uint8_t *cmd, struct efs_meta_pub *p,
     for (i = 0; i < EFS_NUM_FRAGMENTS; i++) {
         p->ch.nodes[i] = rd32be(q);
         q += 4;
-        memcpy(p->ch.checksums[i], q, EFS_HASH_SIZE);
-        q += EFS_HASH_SIZE;
+        memcpy(p->ch.checksums[i], q, EFS_SUM_SIZE);
+        q += EFS_SUM_SIZE;
     }
     p->delta_off = rd32be(q + 0);
     p->delta_len = rd32be(q + 4);
@@ -8345,8 +8345,8 @@ static int pack_publish_cmd(uint8_t *out, uint32_t *len, const struct efs_meta_p
     for (i = 0; i < EFS_NUM_FRAGMENTS; i++) {
         wr32be(q, p->ch.nodes[i]);
         q += 4;
-        memcpy(q, p->ch.checksums[i], EFS_HASH_SIZE);
-        q += EFS_HASH_SIZE;
+        memcpy(q, p->ch.checksums[i], EFS_SUM_SIZE);
+        q += EFS_SUM_SIZE;
     }
     /* Session bytes are unused on this path. A span publish stores its
      * range here; a full CAS stores the delta list it observed. Old
@@ -8373,7 +8373,7 @@ static int pack_publish_cmd(uint8_t *out, uint32_t *len, const struct efs_meta_p
     return EFS_OK;
 }
 
-/* EFS_MD_CMD_PUT_TICKET_SETTLE: [tag][count:2][ticket:224 x count], one
+/* EFS_MD_CMD_PUT_TICKET_SETTLE: [tag][count:2][ticket:152 x count], one
  * session/lane-shard stream, strictly increasing sequence. */
 static int host_unpack_settle(const uint8_t *cmd, uint32_t clen,
                                     struct efs_put_ticket *tickets, uint32_t *count)
@@ -12414,7 +12414,7 @@ static void host_gc_records(struct efs_raft_host *h, struct efs_export *ex,
 {
     EFS_NODE_TABLE(nodes);
     uint32_t count;
-    struct gc_frag_item { efs_ino_t ino; uint64_t gen; uint32_t ci; uint8_t lane, fi, node; uint8_t sum[EFS_HASH_SIZE]; };
+    struct gc_frag_item { efs_ino_t ino; uint64_t gen; uint32_t ci; uint8_t lane, fi, node; uint8_t sum[EFS_SUM_SIZE]; };
     struct gc_frag_item *it = nodes ? calloc((size_t)n * EFS_NUM_FRAGMENTS, sizeof(*it)) : NULL;
     uint32_t m = 0;
     if (!it) return;
@@ -12424,7 +12424,7 @@ static void host_gc_records(struct efs_raft_host *h, struct efs_export *ex,
     pthread_mutex_unlock(&h->s->lock);
     for (int r = 0; r < n; r++) {
         efs_node_id_t fnodes[EFS_NUM_FRAGMENTS];
-        uint8_t sums[EFS_NUM_FRAGMENTS][EFS_HASH_SIZE], ack_bits = 0;
+        uint8_t sums[EFS_NUM_FRAGMENTS][EFS_SUM_SIZE], ack_bits = 0;
         if (efs_meta_unpack_gc(vals[r], EFS_META_GC_VAL, fnodes, &ack_bits, sums) != EFS_OK)
             continue;
         for (int fi = 0; fi < EFS_NUM_FRAGMENTS; fi++) {
@@ -12436,7 +12436,7 @@ static void host_gc_records(struct efs_raft_host *h, struct efs_export *ex,
             x->ci = rd32be(keys[r] + 20);
             x->fi = (uint8_t)fi;
             x->node = (uint8_t)fnodes[fi];
-            memcpy(x->sum, sums[fi], EFS_HASH_SIZE);
+            memcpy(x->sum, sums[fi], EFS_SUM_SIZE);
         }
     }
     int32_t *rc = calloc(m ? m : 1, sizeof(*rc));
@@ -12465,7 +12465,7 @@ static void host_gc_records(struct efs_raft_host *h, struct efs_export *ex,
             const struct gc_frag_item *x = &it[pick[i][j]];
             uint8_t *q = req + 8 + (size_t)j * EFS_GC_FRAG_ITEM_BYTES;
             wr64be(q, x->ino); wr64be(q + 8, x->gen); wr32be(q + 16, x->ci); q[20] = x->fi;
-            memcpy(q + 24, x->sum, EFS_HASH_SIZE);
+            memcpy(q + 24, x->sum, EFS_SUM_SIZE);
         }
         if (pc->kind == EFS_CONN_TCP) {
             efs_set_recv_timeout(pc->fd, HOST_GC_BATCH_IO_MS);
@@ -12487,7 +12487,7 @@ static void host_gc_records(struct efs_raft_host *h, struct efs_export *ex,
                 items[j] = (struct efs_reclaim_item){.export_id = ex->id, .ino = x->ino,
                     .generation = x->gen, .kind = EFS_RECLAIM_SUPERSEDED, .chunk = x->ci,
                     .fragment = x->fi};
-                memcpy(items[j].sum, x->sum, EFS_HASH_SIZE);
+                memcpy(items[j].sum, x->sum, EFS_SUM_SIZE);
                 lrc[j] = EFS_ERR_BUSY;
             }
             (void)server_reclaim_accept(h->s, items, npick[i], lrc);
@@ -13851,7 +13851,7 @@ static int dg_get_fragment(struct efs_raft_host *h, struct efs_export *ex,
                            uint8_t *out, uint32_t *len)
 {
     efs_node_id_t id = d->nodes[fi];
-    uint8_t sum[EFS_HASH_SIZE];
+    uint8_t sum[EFS_SUM_SIZE];
 
     if (id == h->s->id) {
         struct efs_store st;
@@ -13886,19 +13886,19 @@ static int dg_get_fragment(struct efs_raft_host *h, struct efs_export *ex,
         }
         dg_conn_release(n, pc);
         const uint8_t *r = reply;
-        int ok = type == EFS_MSG_GET_CHUNK_REPLY && rlen > 1 + EFS_HASH_SIZE &&
-                 r[0] == EFS_GET_CHUNK_OK && rlen - 1 - EFS_HASH_SIZE <= *len;
+        int ok = type == EFS_MSG_GET_CHUNK_REPLY && rlen > 1 + EFS_SUM_SIZE &&
+                 r[0] == EFS_GET_CHUNK_OK && rlen - 1 - EFS_SUM_SIZE <= *len;
         if (ok) {
-            *len = rlen - 1 - EFS_HASH_SIZE;
-            memcpy(out, r + 1 + EFS_HASH_SIZE, *len);
+            *len = rlen - 1 - EFS_SUM_SIZE;
+            memcpy(out, r + 1 + EFS_SUM_SIZE, *len);
         }
         free(reply);
         if (!ok)
             return EFS_ERR_IO;
     }
-    uint8_t got[EFS_HASH_SIZE];
-    efs_hash(out, *len, got);
-    return memcmp(got, d->checksums[fi], EFS_HASH_SIZE) ? EFS_ERR_CHECKSUM : EFS_OK;
+    uint8_t got[EFS_SUM_SIZE];
+    efs_sum(out, *len, got);
+    return memcmp(got, d->checksums[fi], EFS_SUM_SIZE) ? EFS_ERR_CHECKSUM : EFS_OK;
 }
 
 static int dg_put_fragment(struct efs_raft_host *h, struct efs_export *ex,
@@ -14042,7 +14042,7 @@ static int dg_one(struct efs_raft_host *h, uint8_t group, struct efs_export *ex,
              b = (fi + 2) % EFS_NUM_FRAGMENTS, la = EFS_MAX_CHUNK_SIZE / 2,
              lb = EFS_MAX_CHUNK_SIZE / 2;
     uint64_t now = now_us_();
-    uint8_t sum[EFS_HASH_SIZE];
+    uint8_t sum[EFS_SUM_SIZE];
     int live, rc;
 
     live = efs_meta_degraded_live(h->kv, d);
@@ -14087,8 +14087,8 @@ static int dg_one(struct efs_raft_host *h, uint8_t group, struct efs_export *ex,
     if (rc == EFS_OK)
         rc = efs_rebuild_fragment(buf[0], buf[1], buf[2], la);
     if (rc == EFS_OK) {
-        efs_hash(buf[2], la, sum);
-        if (memcmp(sum, d->checksums[fi], EFS_HASH_SIZE))
+        efs_sum(buf[2], la, sum);
+        if (memcmp(sum, d->checksums[fi], EFS_SUM_SIZE))
             rc = EFS_ERR_CHECKSUM;
     }
     if (rc != EFS_OK) {
@@ -19165,7 +19165,7 @@ static int recovery_segment_cb(void *user, const uint8_t *key, uint32_t klen,
         wr64be(r + 12, o->ledger.segment_generation);
         wr32be(r + 20, (uint32_t)i);
         wr32be(r + 24, o->ledger.geometry);
-        memcpy(r + 28, o->checksums[i], EFS_HASH_SIZE);
+        memcpy(r + 28, o->checksums[i], EFS_SUM_SIZE);
         p->n++;
         break;
     }

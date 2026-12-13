@@ -13,7 +13,7 @@ export salt are not bound (see Change).
 ## Change
 
 Branch `devel-k16`, based on devel `7c510c60f`. Format and rules:
-[data.md, fragment record format 2](../../how-it-works/protocols/data.md#fragment-record-format-2-implemented-w75).
+[data.md, fragment record format 2](../../how-it-works/protocols/data.md#fragment-record-format-3-implemented-w75-8-byte-sums-k363).
 
 - `include/efs/frag_record.h`, `src/common/frag_record.c`: the 128-byte
   record codec (encode, parse, verify identity, verify payload).

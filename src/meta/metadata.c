@@ -3529,7 +3529,7 @@ int efs_export_rename(struct efs_export *ex, efs_ino_t ino,
 
 int efs_export_set_chunk(struct efs_export *ex, efs_ino_t ino, uint32_t chunk_index,
                          const efs_node_id_t fragment_nodes[EFS_NUM_FRAGMENTS],
-                         const uint8_t checksums[EFS_NUM_FRAGMENTS][EFS_HASH_SIZE])
+                         const uint8_t checksums[EFS_NUM_FRAGMENTS][EFS_SUM_SIZE])
 {
     if (!ex)
         return EFS_ERR_INVAL;
@@ -3546,7 +3546,7 @@ int efs_export_set_chunk(struct efs_export *ex, efs_ino_t ino, uint32_t chunk_in
         memcpy(ex->chunks[pos].fragment_nodes, fragment_nodes,
                sizeof(efs_node_id_t) * EFS_NUM_FRAGMENTS);
         memcpy(ex->chunks[pos].checksums, checksums,
-               EFS_HASH_SIZE * EFS_NUM_FRAGMENTS);
+               EFS_SUM_SIZE * EFS_NUM_FRAGMENTS);
         ex->chunks[pos].map_snap = 0;
         return EFS_OK;
     }
@@ -3569,7 +3569,7 @@ int efs_export_set_chunk(struct efs_export *ex, efs_ino_t ino, uint32_t chunk_in
     ce->ino = ino;
     ce->chunk_index = chunk_index;
     memcpy(ce->fragment_nodes, fragment_nodes, sizeof(efs_node_id_t) * EFS_NUM_FRAGMENTS);
-    memcpy(ce->checksums, checksums, EFS_HASH_SIZE * EFS_NUM_FRAGMENTS);
+    memcpy(ce->checksums, checksums, EFS_SUM_SIZE * EFS_NUM_FRAGMENTS);
     chunk_idx_put(ex, ino, chunk_index, pos);
     icnt_inc(ex, ino);
     efs_export_present_add(ex, ino, 0, 1);

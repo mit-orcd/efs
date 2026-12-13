@@ -4198,6 +4198,13 @@ def _stop_registered(procs, budget=1.0):
         left = survivors()
         if not left:
             return []
+        # A child forked while the group signal was in flight can miss it
+        # (seen on macOS). An occupied group keeps its id: signal it again.
+        for pgid in left:
+            try:
+                _signal_group(pgid, signal.SIGKILL)
+            except OSError:
+                pass
         reap()
         if time.monotonic() >= deadline:
             return left

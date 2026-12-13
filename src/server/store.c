@@ -793,7 +793,7 @@ static void fragment_refused(const char *op, const char *path, int rc,
 int server_delete_fragment_if_sum(struct efsd_server *s, struct efs_export *ex,
                                   efs_ino_t ino, uint32_t chunk_index,
                                   uint32_t fragment_index,
-                                  const uint8_t expect_sum[EFS_HASH_SIZE])
+                                  const uint8_t expect_sum[EFS_SUM_SIZE])
 {
     if (!s || !ex || !expect_sum)
         return EFS_ERR_INVAL;
@@ -808,7 +808,7 @@ int server_delete_fragment_if_sum(struct efsd_server *s, struct efs_export *ex,
     __atomic_store_n(&frag_retire_epoch[rb], frag_retire_epoch[rb] + 1, __ATOMIC_RELEASE);
     for (uint32_t ri = 0; ri < n; ri++) {
         struct stat st;
-        uint8_t rec[EFS_FRAG_RECORD_BYTES], got[EFS_HASH_SIZE];
+        uint8_t rec[EFS_FRAG_RECORD_BYTES], got[EFS_SUM_SIZE];
         uint64_t payload;
         fragment_path_at(s, ri, ex, ino, chunk_index, fragment_index, path,
                          sizeof(path));
@@ -1383,7 +1383,7 @@ int server_gc_inode_delete(struct efsd_server *s, efs_export_id_t eid, efs_ino_t
  * caller's one server_gc_sync_roots for the whole batch. */
 int server_delete_fragment_if_sum_deferred(struct efsd_server *s, struct efs_export *ex,
                                            efs_ino_t ino, uint32_t ci, uint32_t fi,
-                                           const uint8_t sum[EFS_HASH_SIZE])
+                                           const uint8_t sum[EFS_SUM_SIZE])
 {
     t_gc_defer_sync = 1;
     int rc = server_delete_fragment_if_sum(s, ex, ino, ci, fi, sum);
@@ -1395,7 +1395,7 @@ int server_delete_fragment_if_sum_deferred(struct efsd_server *s, struct efs_exp
  * syncfs per distinct filesystem. */
 int server_gc_superseded_delete(struct efsd_server *s, efs_export_id_t eid, efs_ino_t ino,
                                 uint32_t ci, uint32_t fi, uint64_t gen,
-                                const uint8_t sum[EFS_HASH_SIZE], int durable)
+                                const uint8_t sum[EFS_SUM_SIZE], int durable)
 {
     if (!s || !eid || ino <= EFS_ROOT_INO || efs_ino_is_meta_table(ino) || !gen ||
         fi >= EFS_NUM_FRAGMENTS || !sum) return EFS_ERR_INVAL;
@@ -2587,15 +2587,15 @@ int server_recovery_prove_file(const char *path, struct efs_frag_ident *want,
                  ? EFS_OK : EFS_ERR_IO;
     close(fd);
     if (rc == EFS_OK) {
-        uint8_t digest[EFS_HASH_SIZE], got[EFS_HASH_SIZE];
+        uint8_t digest[EFS_SUM_SIZE], got[EFS_SUM_SIZE];
         const char *field = NULL;
         want->payload_len = (uint32_t)payload;
         rc = efs_frag_record_verify(buf + payload, (size_t)st.st_size - (size_t)payload, want,
                                     digest, &field);
         if (rc == EFS_OK) {
-            efs_hash(buf, (size_t)payload, got);
-            if (memcmp(got, digest, EFS_HASH_SIZE) ||
-                (expect && memcmp(digest, expect, EFS_HASH_SIZE)))
+            efs_sum(buf, (size_t)payload, got);
+            if (memcmp(got, digest, EFS_SUM_SIZE) ||
+                (expect && memcmp(digest, expect, EFS_SUM_SIZE)))
                 rc = EFS_ERR_CHECKSUM;
         }
     }
@@ -2634,7 +2634,7 @@ static int recovery_chunk_path(struct efsd_server *s, uint32_t root, efs_export_
 
 int server_recovery_fragment_check(struct efsd_server *s, efs_export_id_t eid, efs_ino_t ino,
                                    uint32_t ci, uint32_t fi, uint64_t gen,
-                                   const uint8_t expect[EFS_HASH_SIZE],
+                                   const uint8_t expect[EFS_SUM_SIZE],
                                    struct server_recovery_files *c)
 {
     uint32_t n = s->storage_path_count ? s->storage_path_count : 1;
@@ -3037,7 +3037,7 @@ static int fragment_read_root(struct efsd_server *s, uint32_t root,
                               struct efs_export *ex, efs_ino_t ino,
                               uint32_t chunk_index, uint32_t fragment_index,
                               uint8_t *data, uint32_t *data_len,
-                              uint8_t checksum[EFS_HASH_SIZE])
+                              uint8_t checksum[EFS_SUM_SIZE])
 {
     uint8_t rec[EFS_FRAG_RECORD_BYTES];
     int rec_ok = 0;
@@ -3078,7 +3078,7 @@ static int read_fragment_verified(struct efsd_server *s, struct efs_export *ex,
                                   efs_ino_t ino, uint32_t chunk_index,
                                   uint32_t fragment_index, uint8_t *data,
                                   uint32_t *data_len,
-                                  uint8_t checksum[EFS_HASH_SIZE], int *sum_ok)
+                                  uint8_t checksum[EFS_SUM_SIZE], int *sum_ok)
 {
     *sum_ok = 0;
     uint32_t n = s->storage_path_count ? s->storage_path_count : 1;
@@ -3196,9 +3196,9 @@ int server_store_prove(struct efsd_server *s, struct efs_export *ex, struct serv
         int failed = EFS_ERR_NOT_FOUND;
         for (uint32_t ri = 0; ri < roots && found[k] == UINT32_MAX; ri++) {
             uint32_t got = 0;
-            uint8_t sum[EFS_HASH_SIZE];
+            uint8_t sum[EFS_SUM_SIZE];
             int rr = fragment_read_root(s, ri, ex, p->ino, p->ci, p->fi, buf, &got, sum);
-            if (rr == EFS_OK && got == p->fragment_len && !memcmp(sum, p->sum, EFS_HASH_SIZE))
+            if (rr == EFS_OK && got == p->fragment_len && !memcmp(sum, p->sum, EFS_SUM_SIZE))
                 found[k] = ri;
             else if (rr == EFS_OK)
                 failed = EFS_ERR_CHECKSUM; /* another object under this name */
@@ -3248,7 +3248,7 @@ int server_store_prove(struct efsd_server *s, struct efs_export *ex, struct serv
 
 int server_read_fragment_with_sum(struct efsd_server *s, struct efs_export *ex,
                                   efs_ino_t ino, uint32_t ci, uint32_t fi,
-                                  uint8_t *data, uint32_t *len, uint8_t sum[EFS_HASH_SIZE], int *sum_ok)
+                                  uint8_t *data, uint32_t *len, uint8_t sum[EFS_SUM_SIZE], int *sum_ok)
 {
     return read_fragment_verified(s, ex, ino, ci, fi, data, len, sum, sum_ok);
 }
@@ -3488,7 +3488,7 @@ int server_write_fragment_with_sum_sync(struct efsd_server *s, struct efs_export
                                         efs_ino_t ino, uint32_t chunk_index,
                                         uint32_t fragment_index,
                                         const uint8_t *data, uint32_t data_len,
-                                        const uint8_t checksum[EFS_HASH_SIZE]);
+                                        const uint8_t checksum[EFS_SUM_SIZE]);
 
 /* path must be the server_fragment_path() result for this fragment.
  * Every fragment file carries the I25 record (frag_record.h) after its
@@ -3525,17 +3525,17 @@ static int server_write_fragment_to_path(struct efsd_server *s, struct efs_expor
 #ifdef EFS_BENCH_BUILD
     arg.sync_write = s->bench_sync;
 #endif
-    uint8_t digest[EFS_HASH_SIZE], rec[EFS_FRAG_RECORD_BYTES];
+    uint8_t digest[EFS_SUM_SIZE], rec[EFS_FRAG_RECORD_BYTES];
     struct efs_frag_ident ident;
     if (!checksum) {
         if (data_len == arg.len) {
-            efs_hash(data, data_len, digest);
+            efs_sum(data, data_len, digest);
         } else {
             uint8_t *padded = calloc(1, arg.len);
             if (!padded)
                 return EFS_ERR_NOMEM;
             memcpy(padded, data, data_len);
-            efs_hash(padded, arg.len, digest);
+            efs_sum(padded, arg.len, digest);
             free(padded);
         }
         checksum = digest;
@@ -3709,7 +3709,7 @@ int server_write_fragment_with_sum_sync(struct efsd_server *s, struct efs_export
                                         efs_ino_t ino, uint32_t chunk_index,
                                         uint32_t fragment_index,
                                         const uint8_t *data, uint32_t data_len,
-                                        const uint8_t checksum[EFS_HASH_SIZE])
+                                        const uint8_t checksum[EFS_SUM_SIZE])
 {
     char path[8192];
     int prc = server_fragment_path(s, ex, ino, chunk_index, fragment_index, path,

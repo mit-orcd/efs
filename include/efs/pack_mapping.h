@@ -28,7 +28,7 @@
 struct efs_pack_object {
     struct efs_pack_ledger ledger;
     efs_node_id_t nodes[EFS_NUM_FRAGMENTS];
-    uint8_t checksums[EFS_NUM_FRAGMENTS][EFS_HASH_SIZE];
+    uint8_t checksums[EFS_NUM_FRAGMENTS][EFS_SUM_SIZE];
 };
 /* Anchor shard of a publication group: 1 for group 0, 2 for group 2. */
 uint32_t efs_pack_group_anchor(uint32_t group);

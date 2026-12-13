@@ -23,10 +23,10 @@
 #define EFS_PUT_TICKET_RETIRED 4u /* transport floor proof only; never stored as a ticket */
 #define EFS_PUT_TICKET_REJECTED 5u /* terminal, never published; body retained */
 #define EFS_PUT_TICKET_KEY_LEN 51u
-/* body:176 | orphan ack mask:4 | admit_stamp:8. The stamp is the lane's publish
+/* body:104 | orphan ack mask:4 | admit_stamp:8. The stamp is the lane's publish
  * sequence at admission (K122); it is not part of the wire ticket. */
-#define EFS_PUT_TICKET_VAL_LEN 196u
-#define EFS_PUT_TICKET_BODY_LEN 180u
+#define EFS_PUT_TICKET_VAL_LEN 124u
+#define EFS_PUT_TICKET_BODY_LEN 108u
 struct efs_put_ticket {
     struct efs_opid id;
     efs_ino_t ino;
@@ -35,7 +35,7 @@ struct efs_put_ticket {
     uint64_t object;
     uint8_t body_digest[EFS_HASH_SIZE];
     efs_node_id_t nodes[EFS_NUM_FRAGMENTS];
-    uint8_t checksums[EFS_NUM_FRAGMENTS][EFS_HASH_SIZE];
+    uint8_t checksums[EFS_NUM_FRAGMENTS][EFS_SUM_SIZE];
     uint32_t delta_off, delta_len, coding_profile, fragment_len;
     uint32_t member_mask; /* configured-member slots, captured at admission */
     uint64_t delegation_grant; /* client snapshot used by REPORT, outside the storage ticket */
@@ -43,7 +43,7 @@ struct efs_put_ticket {
 };
 /* Fixed endian transport, no ABI padding or caller-supplied state. Decode
  * validates the complete immutable body before any authority/admission work. */
-#define EFS_PUT_TICKET_WIRE_LEN 224u
+#define EFS_PUT_TICKET_WIRE_LEN 152u
 int efs_put_ticket_encode(const struct efs_put_ticket *,uint8_t[EFS_PUT_TICKET_WIRE_LEN]);
 int efs_put_ticket_decode(const uint8_t *,uint32_t,struct efs_put_ticket *);
 int efs_put_ticket_from_pub(const struct efs_meta_pub *, struct efs_put_ticket *);

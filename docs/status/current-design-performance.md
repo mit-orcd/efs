@@ -8,7 +8,7 @@ filesystem improvements, not database-specific optimization.
 ## December 7 disposition of the write-publication review
 
 The user made [K257](k/K257.md), [K258](k/K258.md) and [K259](k/K259.md)
-blocking requirements for Alpha 1.1: rolling uploads, per-inode dirty discovery
+blocking requirements for Alpha 1.2 (D123; was 1.1): rolling uploads, per-inode dirty discovery
 and shorter publication-snapshot locks. Their implementation instructions and
 [shared evidence contract](alpha-1.1-consolidation.md#k257k259-write-publication-blockers)
 are authoritative. This release assignment does not import compact spans or

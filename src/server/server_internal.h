@@ -191,7 +191,7 @@ struct server_prove_item {
     efs_ino_t ino;
     uint64_t object, mark; /* chunk generation; retire mark read before the authority */
     uint32_t ci, fi, fragment_len;
-    uint8_t sum[EFS_HASH_SIZE];
+    uint8_t sum[EFS_SUM_SIZE];
     uint32_t verdict; /* EFS_PROVE_* */
 };
 int server_store_prove(struct efsd_server *s, struct efs_export *ex, struct server_prove_item *it, uint32_t n);
@@ -226,7 +226,7 @@ int server_put_stream_seal(struct efsd_server *, const uint8_t uuid[16], uint32_
 int server_put_stream_floor(struct efsd_server *, const uint8_t uuid[16], uint32_t epoch,
                             uint32_t shard, uint64_t *floor);
 int server_delete_fragment_if_sum_deferred(struct efsd_server *, struct efs_export *, efs_ino_t, uint32_t,
-                                           uint32_t, const uint8_t sum[EFS_HASH_SIZE]);
+                                           uint32_t, const uint8_t sum[EFS_SUM_SIZE]);
 /* D31 + K13: EFS_MSG_PUT_ORPHAN_DELETE (src/server/put_orphan.c). */
 int server_put_orphan_delete(struct efsd_server *, const uint8_t *, uint32_t,
                              struct efs_msg_put_orphan_delete_reply *);
@@ -308,7 +308,7 @@ int server_storage_direct_io_check(const char *dir, char *why, size_t why_len);
 int server_delete_fragment_if_sum(struct efsd_server *s, struct efs_export *ex,
                                   efs_ino_t ino, uint32_t chunk_index,
                                   uint32_t fragment_index,
-                                  const uint8_t expect_sum[EFS_HASH_SIZE]);
+                                  const uint8_t expect_sum[EFS_SUM_SIZE]);
 
 /* NVMe adapter for efs/store.h. Bind to an already-acquired export. */
 struct efs_nvme_store {
@@ -328,7 +328,7 @@ int server_read_fragment_with_sum(struct efsd_server *s, struct efs_export *ex,
                                   efs_ino_t ino, uint32_t chunk_index,
                                   uint32_t fragment_index, uint8_t *data,
                                   uint32_t *data_len,
-                                  uint8_t checksum[EFS_HASH_SIZE], int *sum_ok);
+                                  uint8_t checksum[EFS_SUM_SIZE], int *sum_ok);
 
 /* Free per-connection-thread hot-path arenas (call when a conn thread ends). */
 void server_handler_tls_cleanup(void);
@@ -393,7 +393,7 @@ int server_write_fragment_with_sum_sync(struct efsd_server *s, struct efs_export
                                         efs_ino_t ino, uint32_t chunk_index,
                                         uint32_t fragment_index,
                                         const uint8_t *data, uint32_t data_len,
-                                        const uint8_t checksum[EFS_HASH_SIZE]);
+                                        const uint8_t checksum[EFS_SUM_SIZE]);
 
 
 /* Queue fragment write onto the writer pool (or run inline if pool is off). */
@@ -402,7 +402,7 @@ int server_write_fragment_with_sum(struct efsd_server *s, struct efs_export *ex,
                                    efs_ino_t ino, uint32_t chunk_index,
                                    uint32_t fragment_index,
                                    const uint8_t *data, uint32_t data_len,
-                                   const uint8_t checksum[EFS_HASH_SIZE]);
+                                   const uint8_t checksum[EFS_SUM_SIZE]);
 
 int server_default_writer_threads(void);
 /* Opt-in diagnostics; enable/reset only while no writes are in flight. */
@@ -795,7 +795,7 @@ int server_recovery_drop(struct efsd_server *s, const char *path, uint64_t bytes
  * none does, IO when an unprovable copy could not be removed. */
 int server_recovery_fragment_check(struct efsd_server *s, efs_export_id_t eid, efs_ino_t ino,
                                    uint32_t ci, uint32_t fi, uint64_t gen,
-                                   const uint8_t expect[EFS_HASH_SIZE],
+                                   const uint8_t expect[EFS_SUM_SIZE],
                                    struct server_recovery_files *c);
 /* Every local fragment file (chunk and segment) proven or dropped. */
 int server_recovery_scan_local(struct efsd_server *s, struct server_recovery_files *c,
@@ -840,7 +840,7 @@ struct efs_reclaim_item {
     uint8_t kind;
     uint8_t fragment;     /* SUPERSEDED */
     uint32_t chunk;       /* SUPERSEDED */
-    uint8_t sum[EFS_HASH_SIZE]; /* SUPERSEDED: deleted only if it still matches */
+    uint8_t sum[EFS_SUM_SIZE]; /* SUPERSEDED: deleted only if it still matches */
 };
 int server_reclaim_init(struct efsd_server *s); /* after the usage inventory */
 void server_reclaim_shutdown(struct efsd_server *s);
@@ -882,7 +882,7 @@ int server_gc_sync_roots(struct efsd_server *s);
  * chunk and inode directories if they are now empty. Debits `used`. */
 int server_gc_superseded_delete(struct efsd_server *s, efs_export_id_t eid, efs_ino_t ino,
                                 uint32_t ci, uint32_t fi, uint64_t gen,
-                                const uint8_t sum[EFS_HASH_SIZE], int durable);
+                                const uint8_t sum[EFS_SUM_SIZE], int durable);
 
 /* ---- W125 packed segment store (src/server/segment_store.c) ---- */
 struct efs_pack_object;
@@ -893,7 +893,7 @@ int server_segment_put(struct efsd_server *s, const uint8_t *body, uint32_t byte
 int server_segment_get(struct efsd_server *s, const uint8_t *req, uint32_t bytes,
                        uint8_t **reply, uint32_t *reply_len);
 int server_segment_read(struct efsd_server *s, uint32_t group, uint64_t id, uint64_t gen,
-                        uint32_t fi, uint32_t len, uint8_t *out, uint8_t sum[EFS_HASH_SIZE]);
+                        uint32_t fi, uint32_t len, uint8_t *out, uint8_t sum[EFS_SUM_SIZE]);
 uint64_t server_segment_payload(struct efsd_server *s, uint32_t group, uint64_t id, uint64_t gen);
 int server_segment_delete(struct efsd_server *s, uint32_t group, uint64_t id, uint64_t gen,
                           uint64_t *removed);
@@ -905,7 +905,7 @@ void server_segment_audit(struct efsd_server *s, const uint8_t *req, uint32_t by
                           uint8_t **reply, uint32_t *reply_len);
 /* Local verdict for one placed fragment (EFS_SEGMENT_AUDIT_OK, ...). */
 uint32_t server_segment_check(struct efsd_server *s, uint32_t group, uint64_t id, uint64_t gen,
-                              uint32_t fi, uint32_t geometry, const uint8_t sum[EFS_HASH_SIZE]);
+                              uint32_t fi, uint32_t geometry, const uint8_t sum[EFS_SUM_SIZE]);
 /* ---- K37 segment rebuild on return (src/server/segment_rebuild.c) ----
  * One pass per group this node leads, from the GC loop: audit members
  * that returned with a new incarnation, then rebuild marked segments. */

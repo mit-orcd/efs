@@ -147,7 +147,7 @@ int main(int argc,char **argv){
  assert(argc==3);int scenario=atoi(argv[2]);
  int init=efs_put_phase_init(argv[1]);
  efs_node_id_t nodes[3]={1,2,3};const uint8_t *fragments[3]={0};
- const uint8_t checksums[3][EFS_HASH_SIZE]={{0}};struct efs_put_ticket t;
+ const uint8_t checksums[3][EFS_SUM_SIZE]={{0}};struct efs_put_ticket t;
  for(unsigned i=0;i<5;i++)g_client.nodes[i].id=i+1;
  g_client.node_count=3;terminal=EFS_OK;deadline=report_clock_ms()+1000;
  switch(scenario) {

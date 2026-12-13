@@ -133,8 +133,8 @@ void efs_client_stripe_closed(const struct efs_put_ticket *t){assert(t && t->obj
 int efs_client_put_referenced(efs_ino_t ino,uint32_t ci,uint64_t object){(void)ino;(void)ci;return object==referenced_object;}
 int efs_client_put_held(efs_ino_t ino,uint32_t ci,uint64_t object){(void)ino;(void)ci;return object==held_object;}
 static const efs_node_id_t nodes[3]={1,2,3};
-static uint8_t cks[3][EFS_HASH_SIZE];
-static int admit(uint32_t ci,struct efs_put_ticket *t){return efs_client_put_admit(4097,ci,nodes,(const uint8_t (*)[EFS_HASH_SIZE])cks,32,0,0,t);}
+static uint8_t cks[3][EFS_SUM_SIZE];
+static int admit(uint32_t ci,struct efs_put_ticket *t){return efs_client_put_admit(4097,ci,nodes,(const uint8_t (*)[EFS_SUM_SIZE])cks,32,0,0,t);}
 /* K32: eight chunk jobs of one write, each on its own worker thread. */
 static struct efs_put_admit_cohort cohort;
 static pthread_mutex_t gate_mu=PTHREAD_MUTEX_INITIALIZER;static pthread_cond_t gate_cv=PTHREAD_COND_INITIALIZER;
@@ -221,10 +221,10 @@ static void batch_settle_races_new_puts(int unknown)
 }
 int main(void){
  g_client.node_count=4;g_client.export_id=1;for(unsigned i=0;i<4;i++)g_client.nodes[i].id=i+1;
- for(unsigned i=0;i<3;i++)memset(cks[i],i+1,EFS_HASH_SIZE);
+ for(unsigned i=0;i<3;i++)memset(cks[i],i+1,EFS_SUM_SIZE);
  struct efs_put_ticket a,b,c,d,e;
  /* A deleted or unresolvable file admits nothing and records nothing. */
- assert(efs_client_put_admit(4098,0,nodes,(const uint8_t (*)[EFS_HASH_SIZE])cks,32,0,0,&a)==EFS_ERR_PROTO);
+ assert(efs_client_put_admit(4098,0,nodes,(const uint8_t (*)[EFS_SUM_SIZE])cks,32,0,0,&a)==EFS_ERR_PROTO);
  assert(!efs_client_put_outstanding());
  gen_rc=EFS_ERR_NOT_FOUND;assert(admit(0,&a)==EFS_ERR_NOT_FOUND && !efs_client_put_outstanding());gen_rc=0;
  /* Admission: one FileID lookup per inode; the lane shard admits the
@@ -435,7 +435,7 @@ int main(void){
  efs_client_put_settle_stop();
  /* K122 S-4: the snapshot order belongs to this admission only. An admission that returns before a ticket
   * exists (unresolvable file) must not leave it for the next job on the thread. */
- efs_put_snap_order=777;assert(efs_client_put_admit(4098,0,nodes,(const uint8_t (*)[EFS_HASH_SIZE])cks,32,0,0,&a)==EFS_ERR_PROTO && !efs_put_snap_order);
+ efs_put_snap_order=777;assert(efs_client_put_admit(4098,0,nodes,(const uint8_t (*)[EFS_SUM_SIZE])cks,32,0,0,&a)==EFS_ERR_PROTO && !efs_put_snap_order);
  efs_put_snap_order=777;assert(!admit(30,&a) && a.order==777 && !efs_put_snap_order);
  assert(!admit(31,&a) && a.order==0);
  /* OPEN's confirmed immutable FileID avoids the first PUT lookup, while
@@ -443,26 +443,26 @@ int main(void){
  unsigned before_gen=gen_rpcs, before_admit=admits;
  efs_client_put_fileid_note(6001,7);
  gen_rc=EFS_ERR_IO;
- assert(!efs_client_put_admit(6001,0,nodes,(const uint8_t (*)[EFS_HASH_SIZE])cks,32,0,0,&b));
+ assert(!efs_client_put_admit(6001,0,nodes,(const uint8_t (*)[EFS_SUM_SIZE])cks,32,0,0,&b));
  assert(b.inode_gen==7 && gen_rpcs==before_gen && admits==before_admit+1);
  admit_rc=EFS_ERR_STALE;
- assert(efs_client_put_admit(6001,1,nodes,(const uint8_t (*)[EFS_HASH_SIZE])cks,32,0,0,&c)==EFS_ERR_STALE);
+ assert(efs_client_put_admit(6001,1,nodes,(const uint8_t (*)[EFS_SUM_SIZE])cks,32,0,0,&c)==EFS_ERR_STALE);
  assert(gen_rpcs==before_gen && admits==before_admit+2);admit_rc=0;
  /* A newer confirmed identity replaces the slot but is not authority:
   * even that exact generation must still survive server admission. */
  efs_client_put_fileid_note(6001,8);expected_gen=8;admit_rc=EFS_ERR_STALE;
- assert(efs_client_put_admit(6001,2,nodes,(const uint8_t (*)[EFS_HASH_SIZE])cks,32,0,0,&c)==EFS_ERR_STALE);
+ assert(efs_client_put_admit(6001,2,nodes,(const uint8_t (*)[EFS_SUM_SIZE])cks,32,0,0,&c)==EFS_ERR_STALE);
  assert(gen_rpcs==before_gen && admits==before_admit+3);admit_rc=0;expected_gen=7;
  /* Direct-map eviction only loses the optimization: exact inode tags
   * prevent another inode's generation from becoming this one's FileID. */
  uint64_t collision=6002;
  while(((collision*0x9E3779B97F4A7C15ull)>>52)!=((6001ull*0x9E3779B97F4A7C15ull)>>52))collision++;
  efs_client_put_fileid_note(collision,7);
- assert(efs_client_put_admit(6001,0,nodes,(const uint8_t (*)[EFS_HASH_SIZE])cks,32,0,0,&c)==EFS_ERR_IO);
+ assert(efs_client_put_admit(6001,0,nodes,(const uint8_t (*)[EFS_SUM_SIZE])cks,32,0,0,&c)==EFS_ERR_IO);
  assert(gen_rpcs==++before_gen);
  /* Zero identities cannot seed; a different inode still resolves normally. */
  efs_client_put_fileid_note(6002,0);efs_client_put_fileid_note(0,7);
- assert(efs_client_put_admit(6002,0,nodes,(const uint8_t (*)[EFS_HASH_SIZE])cks,32,0,0,&c)==EFS_ERR_IO);
+ assert(efs_client_put_admit(6002,0,nodes,(const uint8_t (*)[EFS_SUM_SIZE])cks,32,0,0,&c)==EFS_ERR_IO);
  assert(gen_rpcs==before_gen+1);gen_rc=0;
  puts("confirmed OPEN FileID reuse: no redundant lookup, admission refusal preserved PASS");
  /* K171: a cancelled caller (its process is being killed) does not pause and ask again. */

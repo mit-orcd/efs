@@ -19,11 +19,11 @@
 
 static int nvme_get(void *ctx, const struct efs_frag_id *id,
                     uint8_t *buf, uint32_t *len,
-                    uint8_t sum[EFS_HASH_SIZE], int *sum_ok)
+                    uint8_t sum[EFS_SUM_SIZE], int *sum_ok)
 {
     struct efs_nvme_store *n = ctx;
     int dummy_ok = 0;
-    uint8_t dummy_sum[EFS_HASH_SIZE];
+    uint8_t dummy_sum[EFS_SUM_SIZE];
     int *ok = sum_ok ? sum_ok : &dummy_ok;
     uint8_t *ck = sum ? sum : dummy_sum;
 
@@ -52,7 +52,7 @@ static int nvme_get(void *ctx, const struct efs_frag_id *id,
 #endif
 static int nvme_put(void *ctx, const struct efs_frag_id *id,
                     const uint8_t *buf, uint32_t len,
-                    const uint8_t sum[EFS_HASH_SIZE])
+                    const uint8_t sum[EFS_SUM_SIZE])
 {
     struct efs_nvme_store *n = ctx;
     int rc;
@@ -94,7 +94,7 @@ static int nvme_del(void *ctx, const struct efs_frag_id *id)
 }
 
 static int nvme_del_if_sum(void *ctx, const struct efs_frag_id *id,
-                           const uint8_t expect_sum[EFS_HASH_SIZE])
+                           const uint8_t expect_sum[EFS_SUM_SIZE])
 {
     struct efs_nvme_store *n = ctx;
     int rc;

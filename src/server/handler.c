@@ -522,7 +522,7 @@ void server_handle_conn(struct efs_conn *conn)
                  * per-GET malloc and no 64 KiB reply-assembly memcpy. Over
                  * RDMA the reply buffer is a registered QP send buffer, so
                  * the disk read is also the DMA source (zero data copies). */
-                uint32_t need = 1 + EFS_HASH_SIZE + frag_len;
+                uint32_t need = 1 + EFS_SUM_SIZE + frag_len;
                 uint8_t *reply = NULL;
                 int rdma_buf = 0;
                 if (chan == EFS_CONN_RDMA) {
@@ -551,7 +551,7 @@ void server_handle_conn(struct efs_conn *conn)
                     reply[0] = EFS_GET_CHUNK_ERROR;
                 } else {
                     uint32_t data_len = 0;
-                    uint8_t *dptr = reply + 1 + EFS_HASH_SIZE;
+                    uint8_t *dptr = reply + 1 + EFS_SUM_SIZE;
                     int sum_ok = 0;
                     struct efs_store st;
                     struct efs_nvme_store nctx;
@@ -574,7 +574,7 @@ void server_handle_conn(struct efs_conn *conn)
                      * served; repair is a control-plane job (W74). */
                     if (rc == EFS_OK && sum_ok) {
                         reply[0] = EFS_GET_CHUNK_OK;
-                        out_len = 1 + EFS_HASH_SIZE + data_len;
+                        out_len = 1 + EFS_SUM_SIZE + data_len;
                     } else if (rc == EFS_ERR_FRAG_FORMAT ||
                                rc == EFS_ERR_FRAG_IDENTITY ||
                                rc == EFS_ERR_CHECKSUM) {
@@ -592,7 +592,7 @@ void server_handle_conn(struct efs_conn *conn)
                                       out_len);
                 efs_iostats_add(EFS_IOSTAT_GET,
                                 reply[0] == EFS_GET_CHUNK_OK
-                                    ? out_len - 1 - EFS_HASH_SIZE
+                                    ? out_len - 1 - EFS_SUM_SIZE
                                     : 0,
                                 efs_iostats_measure_us() - io_t0,
                                 reply[0] != EFS_GET_CHUNK_OK);
@@ -767,7 +767,7 @@ void server_handle_conn(struct efs_conn *conn)
                     for (int b = 0; b < 4; b++) ci = ci << 8 | m[16 + b];
                     items[i] = (struct efs_reclaim_item){.export_id = eid, .ino = ino, .generation = gen,
                         .kind = EFS_RECLAIM_SUPERSEDED, .chunk = ci, .fragment = m[20]};
-                    memcpy(items[i].sum, m + 24, EFS_HASH_SIZE);
+                    memcpy(items[i].sum, m + 24, EFS_SUM_SIZE);
                     rep->rc[i] = EFS_ERR_BUSY;
                 }
                 (void)server_reclaim_accept(g_server, items, cnt, rep->rc);
