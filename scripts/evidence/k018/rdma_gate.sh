@@ -1,6 +1,8 @@
 #!/bin/bash
 # K018 alpha 1.0 gate without ior (D122). Run on the Mac from the repository root.
 #   rdma_gate.sh <commit> <run> <step>...     steps in order: build start mount load cold scan stop
+#   concurrent run (two mounts x four writers, packed files): build start mount small packed mix compact cold scan stop
+#   sizes: SMALL SHARED SHARED_MIB OWN OWN_MIB WRITE_MIB; FAIL_AT=N makes one writer fail (self-check)
 # RDMA gate: check out all four hosts in one tracker call first; EFS_SESSION_ID = that session. Members M1 M2
 # (fcstor012, fcstor013) and M3, client CL: two of fcstor003-006 (CL may mount, D117). Builds go under /tmp/efs.
 # Dry run of the same steps on one host over TCP (proves the harness, not the row): DRY=<ssh alias>; the commit's
@@ -8,6 +10,8 @@
 set -euo pipefail
 C=$(git rev-parse --short=12 "$1"); RUN=$2; shift 2
 SEED=${SEED:-18}; OPS=${OPS:-1500}
+SMALL=${SMALL:-1600}; SHARED=${SHARED:-4}; SHARED_MIB=${SHARED_MIB:-64}
+OWN=${OWN:-4}; OWN_MIB=${OWN_MIB:-64}; WRITE_MIB=${WRITE_MIB:-1280}
 ORCD=$(cd "$(git rev-parse --git-common-dir)/.." && pwd)/.claude/coord-scripts/orcd
 RD=/tmp/efs/runs/k018-$RUN        # per host: logs, pids; on the client also manifest and results (local disk)
 if [ -n "${DRY:-}" ]; then
@@ -32,6 +36,27 @@ on() { # <host> <script>
   if [ -n "${DRY:-}" ]; then ssh -o BatchMode=yes "$h" 'bash -s' <<<"$script"; else "$ORCD" "$h" 'bash -s' <<<"$script"; fi
 }
 mgmt() { on "$CL" "$ENV $BIN/efs-mgmt $*"; }
+put() { # <client path>: stdin to that file
+  if [ -n "${DRY:-}" ]; then ssh -o BatchMode=yes "$CL" "cat >$1"; else "$ORCD" "$CL" "cat >$1"; fi
+}
+frags() { # <suffix>: each store's fragment listing to $RD/<suffix><node id>.txt on the client
+  local i; FRAGS=
+  for i in 0 1 2; do
+    local id; id=$(node_id $i); FRAGS="$FRAGS $id=$RD/$1$id.txt"
+    on "${H[$i]}" "$ROWS frags ${STORE[$i]}" | put "$RD/$1$id.txt"
+  done
+}
+# Packer figures of every member (summary only: the 0 queues nothing), and a wait until they hold still.
+packer() { mgmt pack-compact "${EP[0]}" 0; }
+figures() { packer | grep -oE ' (segments|files_packed|compacted_total|built)=[0-9]+' | tr '\n' ' '; }
+pack_still() {
+  local n before after
+  for n in $(seq 20); do
+    before=$(figures); sleep 75; after=$(figures)
+    [ "$before" != "$after" ] || { packer; return 0; }
+  done
+  packer; echo "packer never settled" >&2; return 1
+}
 
 build() {
   [ -z "${DRY:-}" ] || { on "$CL" "cd $SRC && cc -O2 -std=c99 -D_GNU_SOURCE -Iinclude -Isrc/common -Ideps/blake3 \
@@ -121,6 +146,19 @@ for step in "$@"; do
     load)
       on "$CL" "$ENV python3 $K/k018_load.py $MNT/a $MNT/b $RD/manifest $SEED $OPS $RD/folds.json $BIN/efs-mgmt $EPS"
       for i in 0 1 2; do on "${H[$i]}" "echo member $i log lines naming a fold: \$(grep -ciw fold $RD/efsd$i.log || true)"; done ;;
+    small) on "$CL" "$ENV python3 $K/k018_conc.py small $MNT/a $MNT/b $RD/ops $SEED $SMALL" ;;
+    packed)
+      for n in $(seq 60); do
+        got=$(packer | grep -oE 'files_packed=[0-9]+' | cut -d= -f2 | paste -sd+ - | bc)
+        [ "$got" -lt "$SMALL" ] || break; sleep 10
+      done
+      pack_still; [ "$got" -ge "$SMALL" ] || { echo "only $got of $SMALL small files packed" >&2; exit 1; }
+      frags packed ;;
+    mix)
+      on "$CL" "$ENV K018_FAIL_AT=${FAIL_AT:-} python3 $K/k018_conc.py mix $MNT/a $MNT/b $RD/ops $SEED $RD/folds.json \
+        $BIN/efs-mgmt $EPS $SHARED $SHARED_MIB $OWN $OWN_MIB $WRITE_MIB
+        python3 $K/k018_check.py replay $RD/ops $RD/manifest" ;;
+    compact) pack_still; mgmt pack-compact "${EP[0]}" 1000000 >/dev/null; pack_still ;;
     cold)
       unmount_fs a; unmount_fs b; gc_idle; counters
       for i in 0 1 2; do stop_member $i; done
@@ -133,19 +171,13 @@ for step in "$@"; do
       gc_idle >/dev/null
       inos=$(on "$CL" "python3 $K/k018_check.py inos $MNT/cold $RD/manifest" | tr '\n' ' ')
       on "$CL" "$ENV $ROWS rows ${EP[0]} $inos >$RD/rows.txt; wc -l <$RD/rows.txt"
-      frags=
-      for i in 0 1 2; do
-        id=$(node_id $i); frags="$frags $id=$RD/frags$id.txt"
-        list=$(on "${H[$i]}" "$ROWS frags ${STORE[$i]}")
-        on "$CL" "cat >$RD/frags$id.txt <<'FRAGS'
-$list
-FRAGS"
-      done
-      on "$CL" "python3 $K/k018_check.py scan $RD/rows.txt $frags"
-      # statfs back to live data: 128 KiB per object metadata names (a base image or a live span), within 2%
+      frags frags
+      # statfs back to live data is checked by the scan from what metadata names, within 2%
       now=$(used cold); base=$(on "$CL" "cat $RD/used0")
-      objs=$(on "$CL" "grep -c '^obj ' $RD/rows.txt")
-      python3 -c "d=$now-$base;r=d/($objs*131072);print(f'used: {d} bytes over the empty cluster, $objs named objects, ratio {r:.3f}');raise SystemExit(0 if 0.98<=r<=1.02 else 1)" ;;
+      on "$CL" "python3 $K/k018_check.py scan $RD/rows.txt $FRAGS used=$((now - base))"
+      if on "$CL" "test -d $RD/ops"; then   # concurrent run: old segments gone from every member
+        for i in 0 1 2; do id=$(node_id $i); on "$CL" "python3 $K/k018_check.py reclaimed $RD/packed$id.txt $RD/frags$id.txt"; done
+      fi ;;
     stop)
       unmount_fs cold || true
       for i in 0 1 2; do stop_member $i; done
