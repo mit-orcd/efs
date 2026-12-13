@@ -159,10 +159,61 @@ its time per MB is 10 to 30 times lower at similar sizes.
   the merge it waits for runs, they grow, up to the refusal bound `mem_budget` (128 MiB at 4 MiB, 256 MiB at 64 MiB
   on a host of this size; new entries refused at 3/4 of it). Seen at most 103.5 MB; no refusal. A merge that lasts
   long enough at full rate would reach the bound and applies would answer BUSY.
-- A snapshot view keeps the memtable frozen when it was pinned until it is unpinned, also after the flush; that copy
-  is then outside the bound. So each live view costs up to one frozen memtable (by the engine's byte count, at most
-  `mem_budget`; 103.5 MB was the largest total seen at 64 MiB): two groups exporting at once, two of them, plus the
-  files of segments merged away meanwhile. From the code; process memory was not measured.
+- A snapshot view keeps the memtable it pinned outside the bound: [below](#view-pins).
+
+## Who writes the memtable, and what bounds it
+
+From the source; no run. `efs_kv_lsm_apply_room` has two callers in the daemon, both in `src/server/raft_host.c`:
+`host_apply` (line 4360, limit `mem_budget`) and `host_kv_pressure` (line 6876, 3/4 of it, for admission and
+leadership). The engine's own put and batch path (`lsm_batch_committed`, `kv_lsm.c` 1209) never asks: it freezes if it
+can and otherwise lets the memtable grow (`kv_maybe_flush_locked`, `kv_compact.c` 1006).
+
+| Writer | Asks first | Bound | What bounding it would take |
+|---|---|---|---|
+| `host_apply`: every Raft entry, leader and follower (create, unlink, rename, txn steps, pack, publication, session, lock, mkfs, membership) | yes, once per entry | `mem_budget` plus one entry's writes. One apply scope may hold up to 64 MiB (`EFS_KV_APPLY_BYTES`, `kv.h` 22) | nothing; the overshoot is that cap |
+| Snapshot import on a follower (`snap_import_poll` → `efs_kv_import_step`, `raft_host.c` 4769-4826, `kv_snap.c` 782) | **no** | none from the store. At most 1,024 keys or 1 MiB per step, one step per leader retry of the last chunk (about 50 ms), so about 20 MiB/s | ask `apply_room(kv, 0)` before the step and answer BUSY; the leader already retries that. About 3 lines in `raft_host.c` |
+| Import mark set and clear, applied-cursor rewind (`raft_host.c` 4658, 4674, 4822, 10152) | no | one small row each, at most a few per import | nothing needed |
+| WAL replay at open (`replay_item`, `kv_lsm.c` 1523) | no | the log left on disk, so whatever had accumulated before the stop, including the rows above; no freeze happens during replay | freeze during replay once the flush thread runs, if the first two rows ever let the log pass the budget |
+| Test hooks (`EFS_FAULT_*`, `raft_host.c` 3330, 21453) | no | one row, test builds only | nothing |
+
+No other daemon path writes the store directly: the metadata writers in `src/meta` are reached from `host_apply`
+(traced by following calls from the daemon's functions; a call through a function pointer would be missed).
+
+## View pins
+
+A view holds a reference on the memtable it pinned and on every segment of that moment (`efs_kv_lsm_view_pin`,
+`kv_lsm.c` 2074-2130). Ordinary reads take no pin. The daemon pins in two places:
+
+| Pin | Lifetime | What ends it |
+|---|---|---|
+| Snapshot export for a lagging follower: the pump pins in `host_snap_open` (`raft_host.c` 4574), one per group (`snap_exporting`) | until the GC thread has written the whole group image (`host_snap_export_pass`, 13058-13084). It starts when that thread gets to it, after whatever maintenance pass is running; in the bench an export of a 100M-row store took about 56 s | the export returning, success or error; a lost race to publish it (4585); daemon stop (16130). **No time limit, and losing leadership does not end it** |
+| Local image before a snapshot import (13217-13220, GC thread) | that one export | the export returning |
+
+Worst case, in the engine's byte count: a view adds at most one memtable as it was at the pin, so at most
+`mem_budget` plus one entry, and the bound above does not count it once it is flushed. Two groups exporting can hold
+two such memtables while a third total of up to `mem_budget` fills: about 3 x 128 MiB at the 4 MiB default and
+3 x 256 MiB at 64 MiB on a large host, plus one more memtable if an import's local view is taken at the same time,
+plus the index and filter memory and disk files of segments merged away since. Reaching it needs a memtable already at
+the budget at each pin; `host_snap_open` flushes first, so a healthy pin holds about the memtable setting. Not
+measured.
+
+## When the proposal cap refuses
+
+From the source; no run. The K342 rerun will measure it. At 3/4 of `mem_budget` (100.7 MB at 4 MiB) the leader's
+`host_admit` answers BUSY to new proposals; transaction resolution, drops and session cleanup are exempt
+(`raft_host.c` 6886-6900). The same test marks the member as pressured: a leader that stays so for four election
+timeouts (2-4 s) steps down, so a peer with room can lead (`efs_raft_set_pressure`, `raft.h` 374-380). The client
+retries with backoff inside the call's own budget:
+
+| Call | Budget | Errno when it runs out |
+|---|---|---|
+| `creat()`, `open(O_CREAT)` | 30 s for the whole call (`efs_fuse_create_at`, `namespace.c`) | `EBUSY` (`fuse_create_errno` → `fuse_stat_errno`) |
+| `mkdir()`, `rmdir()` | 30 s (`ll_run.c` 145, 190) | `EBUSY` |
+| `unlink()`, `rename()` | the RPC budget | `EBUSY` (`fuse_unlink_errno`) |
+| `fsync()`, `close()` with data to publish | the writer's REPORT budget, 30 s | `EIO` (`write.c`, `flush-meta stage=report`; [failure routes](../../how-it-works/failure-routes.md)) |
+
+`creat()` returning `EBUSY` and `fsync()` returning `EIO` are not errors POSIX gives for a busy server. The
+`unlink()` and `rename()` budgets were not traced to a number.
 
 ## Crash, export and format cases
 
