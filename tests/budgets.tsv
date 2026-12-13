@@ -1151,3 +1151,4 @@ python3 tests/test_flush_foreign_put_fail.py own	1.63	1	K171 rule B (Dec 7): fas
 python3 tests/test_posix_export_root_access.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.support	Export root search and mutation permissions, with old bypass mutants refused
 python3 tests/test_posix_sparse_seek_boundary.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.release,client/efs_fuse.ll_run	Sparse seek EOF and held descriptor freshness, dirty local state and shared deadline
 python3 tests/test_posix_low_cache_driver.py	30	1	fast suite, 30 s ceiling	test	harness	C7 low-cache driver preserves case limits, profile settings and failure accounting
+python3 tests/test_test_compare.py	30	1	fast suite, 30 s ceiling	test	harness	test_compare.py finds every kind of test that did not pass and the arm difference

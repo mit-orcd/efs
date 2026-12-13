@@ -236,6 +236,11 @@ A new test goes into `test` only if it is CPU-bound and finishes in well
 under a second; anything slower goes into `test-long`.
 `tests/test_make_test_recipe.py` checks that `test-all` runs every unit
 binary and Python test, and that no command runs in both groups.
+To compare two `make -i test` or `test-long` logs (stdout and stderr
+together), use `scripts/test_compare.py BASE.log HEAD.log --host NAME`; never
+judge them by exit status or a grep for FAIL. It lists per arm every test that
+did not pass and the difference, marks the rows of
+`tests/known_env_failures.tsv` as KNOWN, and exits 1 on anything new in HEAD.
 `scripts/make_test_summary.sh` runs `test-all` by default; set
 `EFS_TEST_TARGET=test` or `test-long` to run one group. It writes
 `timings.tsv`, slowest first, to keep the split honest. With
