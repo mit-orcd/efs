@@ -628,7 +628,7 @@ int efs_client_put_referenced(efs_ino_t ino, uint32_t ci, uint64_t object) { (vo
 int efs_client_put_held(efs_ino_t ino,uint32_t ci,uint64_t object){(void)ino;(void)ci;(void)object;return 0;}
 #include "OWNER"
 static const efs_node_id_t nodes[3] = {1, 2, 3};
-static uint8_t cks[3][EFS_HASH_SIZE];
+static uint8_t cks[3][EFS_SUM_SIZE];
 static struct efs_put_admit_cohort cohort;
 static pthread_mutex_t gate_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t gate_cv = PTHREAD_COND_INITIALIZER;
@@ -643,7 +643,7 @@ static void *job_main(void *arg)
     while (entered < 8) pthread_cond_wait(&gate_cv, &gate_mu);
     pthread_mutex_unlock(&gate_mu);
     if (late && j->ci % 8 == 7) usleep(100000);
-    assert(efs_client_put_admit(4097, j->ci, nodes, (const uint8_t (*)[EFS_HASH_SIZE])cks, 32, 0, 0, &j->t) == EFS_OK);
+    assert(efs_client_put_admit(4097, j->ci, nodes, (const uint8_t (*)[EFS_SUM_SIZE])cks, 32, 0, 0, &j->t) == EFS_OK);
     efs_client_put_cohort_leave();
     return NULL;
 }

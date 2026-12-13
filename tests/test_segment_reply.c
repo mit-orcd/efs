@@ -31,13 +31,13 @@ static void send_frame(int fd, uint8_t type, const void *payload, uint32_t plen)
 }
 
 /* A well-formed success reply: status 0, bytes CAP, digest of the body. */
-static void send_success(int fd, const uint8_t *body, uint8_t digest[EFS_HASH_SIZE])
+static void send_success(int fd, const uint8_t *body, uint8_t digest[EFS_SUM_SIZE])
 {
     uint8_t hdr[EFS_SEGMENT_GET_REPLY] = {0};
     put_be32(hdr + 4, CAP);
-    efs_hash(body, CAP, hdr + 8);
+    efs_sum(body, CAP, hdr + 8);
     if (digest)
-        memcpy(digest, hdr + 8, EFS_HASH_SIZE);
+        memcpy(digest, hdr + 8, EFS_SUM_SIZE);
     uint8_t *frame = malloc(EFS_SEGMENT_GET_REPLY + CAP);
     assert(frame);
     memcpy(frame, hdr, EFS_SEGMENT_GET_REPLY);

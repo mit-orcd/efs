@@ -535,7 +535,7 @@ static void pack_chunk(uint8_t *p, const struct efs_meta_chunk *ch)
     for (i = 0; i < EFS_NUM_FRAGMENTS; i++)
         efs_store_be32(p + CHUNK_HDR + (uint32_t)i * 4u, ch->nodes[i]);
     memcpy(p + CHUNK_HDR + 4 * EFS_NUM_FRAGMENTS, ch->checksums,
-           EFS_HASH_SIZE * EFS_NUM_FRAGMENTS);
+           EFS_SUM_SIZE * EFS_NUM_FRAGMENTS);
     efs_store_be32(p + CHUNK_BODY, CHUNK_STAMP_MARK);
     be64(p + CHUNK_BODY + 4, ch->image_stamp);
     memcpy(p + CHUNK_BODY + 12, ch->image_owner.client_uuid, EFS_OPID_UUID_LEN);
@@ -560,7 +560,7 @@ int unpack_chunk(const uint8_t *p, uint32_t n, struct efs_meta_chunk *ch)
     for (i = 0; i < EFS_NUM_FRAGMENTS; i++)
         ch->nodes[i] = efs_load_be32(p + CHUNK_HDR + (uint32_t)i * 4u);
     memcpy(ch->checksums, p + CHUNK_HDR + 4 * EFS_NUM_FRAGMENTS,
-           EFS_HASH_SIZE * EFS_NUM_FRAGMENTS);
+           EFS_SUM_SIZE * EFS_NUM_FRAGMENTS);
     if (efs_load_be32(p + CHUNK_BODY) != CHUNK_STAMP_MARK)
         return EFS_ERR_PROTO; /* another layout: fail closed */
     ch->image_stamp = rd64(p + CHUNK_BODY + 4);
@@ -593,7 +593,7 @@ int unpack_chunk(const uint8_t *p, uint32_t n, struct efs_meta_chunk *ch)
     return EFS_OK;
 }
 
-/* Delta record: off:4 len:4 gen:8 epoch:8 seq:8 nodes:12 cks:96 = 140. */
+/* Delta record: off:4 len:4 gen:8 epoch:8 seq:8 nodes:12 cks:24 = 68. */
 static void pack_delta_rec(uint8_t *p, const struct efs_meta_delta *d)
 {
     int i;
@@ -606,7 +606,7 @@ static void pack_delta_rec(uint8_t *p, const struct efs_meta_delta *d)
     for (i = 0; i < EFS_NUM_FRAGMENTS; i++)
         efs_store_be32(p + 32 + (uint32_t)i * 4u, d->nodes[i]);
     memcpy(p + 32 + 4 * EFS_NUM_FRAGMENTS, d->checksums,
-           EFS_HASH_SIZE * EFS_NUM_FRAGMENTS);
+           EFS_SUM_SIZE * EFS_NUM_FRAGMENTS);
 }
 
 static int unpack_delta_rec(const uint8_t *p, struct efs_meta_delta *d)
@@ -622,7 +622,7 @@ static int unpack_delta_rec(const uint8_t *p, struct efs_meta_delta *d)
     for (i = 0; i < EFS_NUM_FRAGMENTS; i++)
         d->nodes[i] = efs_load_be32(p + 32 + (uint32_t)i * 4u);
     memcpy(d->checksums, p + 32 + 4 * EFS_NUM_FRAGMENTS,
-           EFS_HASH_SIZE * EFS_NUM_FRAGMENTS);
+           EFS_SUM_SIZE * EFS_NUM_FRAGMENTS);
     return EFS_OK;
 }
 

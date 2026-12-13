@@ -74,7 +74,7 @@ static void run(unsigned roots)
     }
     strcpy(s.storage_path, s.storage_paths[0]);
     struct efs_export ex = {.id = 1, .chunk_size = EFS_DEFAULT_CHUNK_SIZE};
-    uint8_t *body, sum[EFS_HASH_SIZE];
+    uint8_t *body, sum[EFS_SUM_SIZE];
     assert(!posix_memalign((void **)&body, 4096, EFS_FRAGMENT_SIZE));
     memset(body, 0x61, EFS_FRAGMENT_SIZE);
     memset(sum, 0x62, sizeof(sum));

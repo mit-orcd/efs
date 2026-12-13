@@ -503,7 +503,7 @@ extern __thread const struct efs_chunk_rec *efs_replay_source;
 extern __thread uint64_t efs_put_snap_order; /* K122: see put_ticket_owner.c */
 int efs_client_put_admit(efs_ino_t ino, uint32_t ci,
                          const efs_node_id_t nodes[EFS_NUM_FRAGMENTS],
-                         const uint8_t checksums[EFS_NUM_FRAGMENTS][EFS_HASH_SIZE],
+                         const uint8_t checksums[EFS_NUM_FRAGMENTS][EFS_SUM_SIZE],
                          uint32_t frag_len, uint32_t delta_off, uint32_t delta_len,
                          struct efs_put_ticket *out);
 void efs_client_put_release(uint64_t seq, int landed);
@@ -797,7 +797,7 @@ void efs_client_table_lock(void);
 int efs_client_set_chunk(struct efs_export *ex, efs_ino_t ino,
                          uint32_t chunk_index,
                          const efs_node_id_t fragment_nodes[EFS_NUM_FRAGMENTS],
-                         const uint8_t checksums[EFS_NUM_FRAGMENTS][EFS_HASH_SIZE]);
+                         const uint8_t checksums[EFS_NUM_FRAGMENTS][EFS_SUM_SIZE]);
 void efs_client_table_unlock(void);
 
 extern struct efs_client g_client;
@@ -977,7 +977,7 @@ void efs_client_enable_meta_batch(uint32_t every_n_ops);
 int efs_client_get_fragment(efs_node_id_t node_id, efs_ino_t ino, uint32_t chunk_index,
                             uint32_t fragment_index, uint32_t expected_frag_len,
                             uint8_t *data, uint32_t *data_len,
-                            uint8_t checksum[EFS_HASH_SIZE],
+                            uint8_t checksum[EFS_SUM_SIZE],
                             uint64_t chunk_generation);
 
 /* Store a fragment on a node. Returns 0 on success. */
@@ -1144,7 +1144,7 @@ int efs_client_put_fragments_parallel(efs_ino_t ino, uint32_t chunk_index,
                                       efs_node_id_t nodes[EFS_NUM_FRAGMENTS],
                                       const uint8_t *fragments[EFS_NUM_FRAGMENTS],
                                       uint32_t frag_len,
-                                      const uint8_t checksums[EFS_NUM_FRAGMENTS][EFS_HASH_SIZE],
+                                      const uint8_t checksums[EFS_NUM_FRAGMENTS][EFS_SUM_SIZE],
                                       uint32_t delta_off, uint32_t delta_len,
                                       struct efs_put_ticket *ticket);
 

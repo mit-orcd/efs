@@ -486,7 +486,7 @@ Historical October 22 legend (retained):
 | K360 | the metadata store writes most of its bytes merging small new files with each other: 689 GB written to store 20 GB of rows at 100M files | Server metadata store (kv_compact), write amplification growing with store size; alpha 1.1 (the user, Dec 13, D121; replaces "fixed now" of Dec 12) | OPEN | no | [K360](k/K360.md) |
 | K361 | the metadata key-value store is analysed at 100 million to 4 billion objects: where loading and operating it spend time and bytes, and whether its design holds at 2^32 objects | Server metadata store (`src/kv`), scale analysis and verdict (alpha 1.1, by the user's word) | OPEN | no | [K361](k/K361.md) |
 | K362 | metadata rows are stored larger than they need to be: a file with data costs about 540-640 bytes of rows on each voter, one 213-byte row per 128 KiB chunk | Server metadata store format, space and write volume (alpha 1.1, by the user's word; a store-format change is accepted) | OPEN | no | [K362](k/K362.md) |
-| K363 | each chunk row stores three 256-bit fragment hashes (96 of its 180 value bytes); the user decided 64 bits per fragment, built now | Server metadata store format, data path and wire, data integrity (in the current sequence of KV work, by the user's word; not an alpha 1.0 blocker) | OPEN | yes | [K363](k/K363.md) |
+| K363 | each chunk row stores three 256-bit fragment hashes (96 of its 180 value bytes); the user decided 64 bits per fragment, built now | Server metadata store format, data path and wire, data integrity (in the current sequence of KV work, by the user's word; landed before candidate 4) | VERIFIED | yes | [K363](k/K363.md) |
 | K364 | metadata store blocks are written uncompressed; general block compression would shrink every row kind except the hashes | Server metadata store format, space (alpha 1.1, by the user's word) | OPEN | no | [K364](k/K364.md) |
 | K365 | write() in 64 or 100 KiB pieces runs at a third of the 128 KiB rate: chunks completed in pieces leave the client only when the 256 MiB buffer limit forces them out | Client write path, throughput (alpha 1.2, with K339) | OPEN | no | [K365](k/K365.md) |
 | K366 | write() of 4 KiB runs at about 0.17 GiB/s: the kernel sends one FUSE WRITE per call and each costs about 21 us | Client write path, per-request cost (alpha 1.2, with K339) | OPEN | no | [K366](k/K366.md) |
@@ -497,7 +497,7 @@ Historical October 22 legend (retained):
 | K371 | a metadata leader under memory pressure steps down and no member campaigns: the group has no leader for 35-46 s | Server Raft leadership under store back-pressure; blocks alpha 1.0 only if the K342 rerun shows memory pressure without an injected fault; found by the K369 forced storm (Dec 13); alpha 1.1 with the storage engine's overload behaviour unless the rerun makes it a 1.0 blocker | OPEN | no | [K371](k/K371.md) |
 | K372 | open(O_CREAT/O_EXCL) returns EBUSY after 30 s and the file may appear later | Client errno mapping for a create refused under store back-pressure; blocks alpha 1.0 with K371 if the rerun shows it; found by the K369 forced storm (Dec 13); alpha 1.0 if the mapping is a one-line change | OPEN | no | [K372](k/K372.md) |
 
-Current counts: 20 FIXED / 232 VERIFIED / 20 VERIFY / 9 CLOSED / 9 DECIDED / 82 OPEN (372 rows).
+Current counts: 20 FIXED / 233 VERIFIED / 20 VERIFY / 9 CLOSED / 9 DECIDED / 81 OPEN (372 rows).
 <!-- K-REGISTER:END -->
 
 

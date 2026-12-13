@@ -19,16 +19,16 @@ static struct efs_frag_ident base(uint32_t kind)
 static void check_kind(uint32_t kind)
 {
     static uint8_t payload[4096];
-    uint8_t digest[EFS_HASH_SIZE], got[EFS_HASH_SIZE], rec[EFS_FRAG_RECORD_BYTES];
+    uint8_t digest[EFS_SUM_SIZE], got[EFS_SUM_SIZE], rec[EFS_FRAG_RECORD_BYTES];
     const char *field;
     for (unsigned i = 0; i < sizeof(payload); i++) payload[i] = (uint8_t)(i * 7 + kind);
     struct efs_frag_ident id = base(kind);
-    efs_hash(payload, sizeof(payload), digest);
+    efs_sum(payload, sizeof(payload), digest);
     assert(efs_frag_record_encode(&id, digest, rec) == EFS_OK);
 
     /* Right identity passes and returns the payload (wire) digest. */
     assert(efs_frag_verify(payload, sizeof(payload), rec, sizeof(rec), &id, got, &field) == EFS_OK);
-    assert(!memcmp(got, digest, EFS_HASH_SIZE) && !field);
+    assert(!memcmp(got, digest, EFS_SUM_SIZE) && !field);
     struct efs_frag_ident parsed;
     assert(efs_frag_record_parse(rec, sizeof(rec), &parsed, NULL) == EFS_OK);
     assert(!memcmp(&parsed, &id, sizeof(id)));
@@ -49,7 +49,7 @@ static void check_kind(uint32_t kind)
         }
         field = NULL;
         memset(got, 0xa5, sizeof(got));
-        uint8_t unchanged[EFS_HASH_SIZE];memcpy(unchanged,got,sizeof(got));
+        uint8_t unchanged[EFS_SUM_SIZE];memcpy(unchanged,got,sizeof(got));
         int rc = efs_frag_record_verify(rec, sizeof(rec), &w, got, &field);
         assert(rc == EFS_ERR_FRAG_IDENTITY);
         assert(!memcmp(got,unchanged,sizeof(got)));
@@ -102,10 +102,10 @@ static void check_kind(uint32_t kind)
     /* The previous on-disk tail (bare 32-byte payload digest, zero padded). */
     {
         uint8_t old[EFS_FRAG_RECORD_BYTES] = {0};
-        memcpy(old, digest, EFS_HASH_SIZE);
+        memcpy(old, digest, EFS_SUM_SIZE);
         assert(efs_frag_verify(payload, sizeof(payload), old, sizeof(old), &id, got, NULL) == EFS_ERR_FRAG_FORMAT);
         uint8_t seg1[EFS_FRAG_RECORD_BYTES] = {0}; /* old segment tail */
-        memcpy(seg1, digest, EFS_HASH_SIZE);
+        memcpy(seg1, digest, EFS_SUM_SIZE);
         seg1[32] = 0; seg1[34] = 0x10; memcpy(seg1 + 36, "EFSSEG1", 8);
         assert(efs_frag_record_verify(seg1, sizeof(seg1), &id, got, NULL) == EFS_ERR_FRAG_FORMAT);
     }
@@ -126,7 +126,7 @@ int main(void)
     check_kind(EFS_FRAG_KIND_CHUNK);
     check_kind(EFS_FRAG_KIND_SEGMENT);
     struct efs_frag_ident seg = base(EFS_FRAG_KIND_SEGMENT);
-    uint8_t d[EFS_HASH_SIZE] = {1}, rec[EFS_FRAG_RECORD_BYTES];
+    uint8_t d[EFS_SUM_SIZE] = {1}, rec[EFS_FRAG_RECORD_BYTES];
     seg.chunk_index = 1; /* segments have no chunk index */
     assert(efs_frag_record_encode(&seg, d, rec) == EFS_ERR_INVAL);
     puts("frag_record: encode/verify, identity fields, payload/record corruption, unknown format PASS");

@@ -58,7 +58,7 @@ static struct efs_meta_pub rec(const struct fx *f, uint8_t who, uint64_t seq, in
     p.candidate_gen = efs_meta_candidate_gen(p.put_id.client_uuid, 1, seq, 0, 0);
     for (unsigned i = 0; i < EFS_NUM_FRAGMENTS; i++) {
         p.ch.nodes[i] = i + 1;
-        memset(p.ch.checksums[i], (int)(seq * 16 + i + 1), EFS_HASH_SIZE);
+        memset(p.ch.checksums[i], (int)(seq * 16 + i + 1), EFS_SUM_SIZE);
     }
     return p;
 }

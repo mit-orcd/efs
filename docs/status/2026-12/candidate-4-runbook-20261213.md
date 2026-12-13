@@ -124,6 +124,8 @@ Both need a large host Codex holds (node9900 or node9901), or stay NOTRUN.
 
 ## Dry checks, Dec 13
 
+**Home file quota (ORCD, added Dec 13, wave 579).** The fcstor hosts share one NFS home (`erbmi1`). On Dec 13 it held 1,118k of its 1,125k-file hard limit, so `efs-build.sh` failed there with "Disk quota exceeded". Before any build on cut day, run `quota -s` on one fcstor host through the `orcd` wrapper. Stop if fewer than 50k files are free (the `files` column against `limit`): a source tree is about 7,000 files and a build more. Until the home is cleared, build under `/tmp/efs` on each host, not in `~/efs/src`. Clearing it is the user's call (fable holds the list).
+
 Login, checkout, libfuse and free space only; each host released after its check.
 
 | host | login and checkout | libfuse 3.18.3 | free | paths |

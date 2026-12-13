@@ -33,10 +33,10 @@ def exact(sock, length):
         result += part
     return result
 
-HELLO=struct.pack('>IB',17,165)+b'EFSP'+struct.pack('=IQ',24,0)  # CLIENT_HELLO, EFS_PROTOCOL_VERSION 24
+HELLO=struct.pack('>IB',17,165)+b'EFSP'+struct.pack('=IQ',25,0)  # CLIENT_HELLO, EFS_PROTOCOL_VERSION 24
 def declare(sock):
     sock.sendall(HELLO);n=struct.unpack('>I',exact(sock,4))[0];reply=exact(sock,n)
-    assert n==9 and reply[0]==166 and struct.unpack('=iI',reply[1:])==(0,24),('declaration refused',reply)
+    assert n==9 and reply[0]==166 and struct.unpack('=iI',reply[1:])==(0,25),('declaration refused',reply)
 
 with tempfile.TemporaryDirectory(prefix='efs-tail-smoke-') as work:
     env = {k: v for k, v in os.environ.items() if not k.startswith('EFS_')}
@@ -57,7 +57,7 @@ with tempfile.TemporaryDirectory(prefix='efs-tail-smoke-') as work:
         node = ticket.nodes[0]-1
         assert rpc(node, 6, ticket_put.unticketed_body(ino))[:2] == bytes([7, 1]), 'unticketed PUT accepted'
         assert rpc(node, 6, ticket.body(0))[:2] == bytes([7, 0])
-        checksum = bytes.fromhex('70ff942c316810ac5ffe7081fc049dba30713646b1d6d7272cd5948ad5579804')
+        checksum = bytes.fromhex('70ff942c316810ac')
         get = Get(eid=1, ino=ino, gen=ticket.object)
         fragment = next((cluster.roots(node)[0]/'data/exports/1').rglob(f'0.0.{ticket.object}'))
         original = fragment.read_bytes()
@@ -66,7 +66,7 @@ with tempfile.TemporaryDirectory(prefix='efs-tail-smoke-') as work:
         def check(label, accepted):
             reply = rpc(node, 4, bytes(get))
             if accepted:
-                assert reply[:2] == bytes([5, 0]) and reply[2:34] == checksum and reply[34:] == b'x'*65536, (label, reply[:40])
+                assert reply[:2] == bytes([5, 0]) and reply[2:10] == checksum and reply[10:] == b'x'*65536, (label, reply[:40])
             else:
                 # I25: a refused record is INTEGRITY (3), never served.
                 assert reply == bytes([5, 3]), (label, reply[:40])

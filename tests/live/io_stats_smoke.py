@@ -38,10 +38,10 @@ def exact(sock, length):
         result += part
     return result
 
-HELLO=struct.pack('>IB',17,165)+b'EFSP'+struct.pack('=IQ',24,0)  # CLIENT_HELLO, EFS_PROTOCOL_VERSION 24
+HELLO=struct.pack('>IB',17,165)+b'EFSP'+struct.pack('=IQ',25,0)  # CLIENT_HELLO, EFS_PROTOCOL_VERSION 24
 def declare(sock):
     sock.sendall(HELLO);n=struct.unpack('>I',exact(sock,4))[0];reply=exact(sock,n)
-    assert n==9 and reply[0]==166 and struct.unpack('=iI',reply[1:])==(0,24),('declaration refused',reply)
+    assert n==9 and reply[0]==166 and struct.unpack('=iI',reply[1:])==(0,25),('declaration refused',reply)
 
 with tempfile.TemporaryDirectory(prefix='efs-io-stats-') as work:
     cluster = ticket_put.Cluster(root, work, extra=['--quota', '16M'], env=os.environ)
@@ -65,7 +65,7 @@ with tempfile.TemporaryDirectory(prefix='efs-io-stats-') as work:
         assert rpc(node, 6, ticket.body(0))[:2] == bytes([7,0])
         get=Get(eid=1,ino=ino,gen=ticket.object)
         reply=rpc(node,4,bytes(get))
-        assert reply[:2] == bytes([5,0]) and reply[34:] == b'x'*65536, (reply[:40],len(reply))
+        assert reply[:2] == bytes([5,0]) and reply[10:] == b'x'*65536, (reply[:40],len(reply))
         ticket_put.unlink(helper, cluster.base, 'io-stats', env=cluster.env)
         deadline = time.monotonic()+60
         while 'removed_fragments=1 ' not in status('gc-status', node):

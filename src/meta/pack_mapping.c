@@ -66,7 +66,7 @@ int efs_pack_object_encode(const struct efs_pack_object *o, uint8_t *out,
     if (rc != EFS_OK) return rc;
     size_t total = EFS_PACK_OBJECT_HEADER + len + EFS_HASH_SIZE;
     if (cap < total) return EFS_ERR_OVERFLOW;
-    memcpy(image, "EFSPMAP2", 8); efs_store_be32(image + 8, total);
+    memcpy(image, "EFSPMAP3", 8); efs_store_be32(image + 8, total);
     for (unsigned i = 0; i < EFS_NUM_FRAGMENTS; i++) efs_store_be32(image + 12 + i * 4, o->nodes[i]);
     memcpy(image + 24, o->checksums, sizeof(o->checksums));
     efs_hash(image, total - EFS_HASH_SIZE, image + total - EFS_HASH_SIZE);
@@ -77,7 +77,7 @@ int efs_pack_object_decode(const uint8_t *in, size_t bytes, struct efs_pack_obje
 {
     if (!in || !out || bytes < EFS_PACK_OBJECT_HEADER + EFS_PACK_LEDGER_HEADER +
             EFS_PACK_LEDGER_RECORD + 2 * EFS_HASH_SIZE ||
-        bytes > EFS_PACK_OBJECT_MAX_BYTES || memcmp(in, "EFSPMAP2", 8) ||
+        bytes > EFS_PACK_OBJECT_MAX_BYTES || memcmp(in, "EFSPMAP3", 8) ||
         efs_load_be32(in + 8) != bytes || efs_load_be64(in + 120)) return EFS_ERR_PROTO;
     uint8_t sum[EFS_HASH_SIZE];
     efs_hash(in, bytes - EFS_HASH_SIZE, sum);
@@ -132,7 +132,7 @@ struct abandon {
  * the decoded ledger; anything else goes on to the full decode. */
 static int abandon_maybe(const struct abandon *a, const uint8_t *v, uint32_t vl)
 {
-    if (vl < PO_DEAD + 4 || memcmp(v, "EFSPMAP2", 8) || memcmp(v + PO_LEDGER, "EFSLIFE2", 8)) return 1;
+    if (vl < PO_DEAD + 4 || memcmp(v, "EFSPMAP3", 8) || memcmp(v + PO_LEDGER, "EFSLIFE2", 8)) return 1;
     if (efs_load_be32(v + PO_PHASE) != EFS_PACK_ACTIVE) return 0;
     /* Preserve the full sum even for corrupt encoded counters. */
     uint64_t count = efs_load_be32(v + PO_COUNT), settled = (uint64_t)efs_load_be32(v + PO_LIVE) + efs_load_be32(v + PO_DEAD);

@@ -75,7 +75,7 @@ static void flip_byte(const char *path,off_t at)
  * previous (payload-only digest) tail are refused with distinct codes. */
 static void test_identity(struct efsd_server *s,struct efs_export *ex,uint8_t *body)
 {
- uint8_t good[EFS_HASH_SIZE],sum[EFS_HASH_SIZE];efs_hash(body,EFS_FRAGMENT_SIZE,good);
+ uint8_t good[EFS_SUM_SIZE],sum[EFS_SUM_SIZE];efs_sum(body,EFS_FRAGMENT_SIZE,good);
  uint8_t *out;assert(!posix_memalign((void**)&out,4096,EFS_FRAGMENT_SIZE));
  {
   efs_ino_t ino=9000;
@@ -111,7 +111,7 @@ static void test_identity(struct efsd_server *s,struct efs_export *ex,uint8_t *b
   {
    int z=open(p[2],O_WRONLY|O_TRUNC);assert(z>=0);
    assert(pwrite(z,body,EFS_FRAGMENT_SIZE,0)==EFS_FRAGMENT_SIZE);
-   uint8_t tail[4096]={0};memcpy(tail,good,EFS_HASH_SIZE);
+   uint8_t tail[4096]={0};memcpy(tail,good,EFS_SUM_SIZE);
    assert(pwrite(z,tail,sizeof(tail),EFS_FRAGMENT_SIZE)==(ssize_t)sizeof(tail));close(z);
    len=EFS_FRAGMENT_SIZE;int rc=server_read_fragment_with_sum(s,ex,ino,2,0,out,&len,sum,&ok);
    assert(rc==EFS_ERR_FRAG_FORMAT&&!ok);
@@ -154,7 +154,7 @@ static void test_identity(struct efsd_server *s,struct efs_export *ex,uint8_t *b
 static int probe_get(struct efsd_server *s,struct efs_export *ex,efs_ino_t ino,uint32_t ci,
                      const uint8_t *body,uint8_t *out)
 {
- uint8_t sum[EFS_HASH_SIZE];uint32_t len=EFS_FRAGMENT_SIZE;int ok=0;
+ uint8_t sum[EFS_SUM_SIZE];uint32_t len=EFS_FRAGMENT_SIZE;int ok=0;
  memset(frag_loc_cache,0,sizeof(frag_loc_cache));memset(out,0,len);probe_misses=0;aligned_allocs=0;
  int rc=server_read_fragment_with_sum(s,ex,ino,ci,0,out,&len,sum,&ok);
  if(rc==EFS_OK)assert(ok==EFS_STORE_SUM_PRESENT&&len==EFS_FRAGMENT_SIZE&&!memcmp(out,body,len));
@@ -168,7 +168,7 @@ static void test_root_probe(const uint8_t *body)
  for(int i=0;i<NROOTS;i++){efs_test_path(dir[i],sizeof(dir[i]),"efs-probe-XXXXXX");assert(efs_test_mkdtemp(dir[i]));strcpy(s.storage_paths[i],dir[i]);}
  strcpy(s.storage_path,dir[0]);
  struct efs_export ex={.id=1,.chunk_size=EFS_DEFAULT_CHUNK_SIZE};
- uint8_t sum[EFS_HASH_SIZE],*out;efs_hash(body,EFS_FRAGMENT_SIZE,sum);
+ uint8_t sum[EFS_SUM_SIZE],*out;efs_sum(body,EFS_FRAGMENT_SIZE,sum);
  assert(!posix_memalign((void**)&out,4096,EFS_FRAGMENT_SIZE));
  efs_tls_chunk_gen=900;efs_tls_write_root=-1;efs_tls_path_hint=-1;
  assert(!server_writer_pool_start(&s));
@@ -222,7 +222,7 @@ static void test_root_probe(const uint8_t *body)
   assert(!server_write_fragment_with_sum_sync(&s,&ex,600,hc,0,body,EFS_FRAGMENT_SIZE,sum));
   fragment_path_at(&s,(uint32_t)pair[i][0],&ex,600,hc,0,torn,sizeof(torn));
   assert(!truncate(torn,EFS_FRAGMENT_SIZE/2));
-  uint8_t got[EFS_HASH_SIZE];uint32_t len=EFS_FRAGMENT_SIZE;int ok=0;
+  uint8_t got[EFS_SUM_SIZE];uint32_t len=EFS_FRAGMENT_SIZE;int ok=0;
   assert(!server_read_fragment_with_sum(&s,&ex,600,hc,0,out,&len,got,&ok)); /* cache hit */
   assert(ok==EFS_STORE_SUM_PRESENT&&len==EFS_FRAGMENT_SIZE&&!memcmp(out,body,len));
   uint64_t refused=server_fragment_refusals();
@@ -249,7 +249,7 @@ int main(int argc,char **argv){
  pthread_mutex_init(&s.lock,NULL);s.nodes[0].id=1;strcpy(s.storage_paths[0],a);strcpy(s.storage_paths[1],b);strcpy(s.storage_path,a);
  struct efs_export ex={.id=1,.chunk_size=EFS_DEFAULT_CHUNK_SIZE};
  uint8_t *body;assert(!posix_memalign((void**)&body,4096,EFS_FRAGMENT_SIZE));memset(body,0x61,EFS_FRAGMENT_SIZE);
- uint8_t sum[EFS_HASH_SIZE],wrong[EFS_HASH_SIZE];memset(sum,0x62,sizeof(sum));memset(wrong,0x63,sizeof(wrong));
+ uint8_t sum[EFS_SUM_SIZE],wrong[EFS_SUM_SIZE];memset(sum,0x62,sizeof(sum));memset(wrong,0x63,sizeof(wrong));
  for(int pass=0;pass<=1;pass++){
   ex.chunk_size=EFS_DEFAULT_CHUNK_SIZE;
   efs_tls_chunk_gen=100+pass;

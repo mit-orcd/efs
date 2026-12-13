@@ -6,7 +6,7 @@ struct mem_rec {
     struct efs_frag_id id;
     uint32_t len;
     uint8_t *data;
-    uint8_t sum[EFS_HASH_SIZE];
+    uint8_t sum[EFS_SUM_SIZE];
     int has_sum;
     struct mem_rec *next;
 };
@@ -42,7 +42,7 @@ static struct mem_rec **find_slot(struct mem_store *m, const struct efs_frag_id 
 
 static int mem_get(void *ctx, const struct efs_frag_id *id,
                    uint8_t *buf, uint32_t *len,
-                   uint8_t sum[EFS_HASH_SIZE], int *sum_ok)
+                   uint8_t sum[EFS_SUM_SIZE], int *sum_ok)
 {
     struct mem_store *m = ctx;
     struct mem_rec **pp;
@@ -62,13 +62,13 @@ static int mem_get(void *ctx, const struct efs_frag_id *id,
     if (sum_ok)
         *sum_ok = (*pp)->has_sum;
     if (sum && (*pp)->has_sum)
-        memcpy(sum, (*pp)->sum, EFS_HASH_SIZE);
+        memcpy(sum, (*pp)->sum, EFS_SUM_SIZE);
     return EFS_OK;
 }
 
 static int mem_put(void *ctx, const struct efs_frag_id *id,
                    const uint8_t *buf, uint32_t len,
-                   const uint8_t sum[EFS_HASH_SIZE])
+                   const uint8_t sum[EFS_SUM_SIZE])
 {
     struct mem_store *m = ctx;
     struct mem_rec **pp;
@@ -90,7 +90,7 @@ static int mem_put(void *ctx, const struct efs_frag_id *id,
         (*pp)->len = len;
         (*pp)->has_sum = (sum != NULL);
         if (sum)
-            memcpy((*pp)->sum, sum, EFS_HASH_SIZE);
+            memcpy((*pp)->sum, sum, EFS_SUM_SIZE);
         return EFS_OK;
     }
     r = calloc(1, sizeof(*r));
@@ -103,7 +103,7 @@ static int mem_put(void *ctx, const struct efs_frag_id *id,
     r->len = len;
     r->has_sum = (sum != NULL);
     if (sum)
-        memcpy(r->sum, sum, EFS_HASH_SIZE);
+        memcpy(r->sum, sum, EFS_SUM_SIZE);
     r->next = NULL;
     *pp = r;
     m->nrec++;
@@ -150,7 +150,7 @@ static void mem_destroy(void *ctx)
  * exact-match record IS the dead generation — there is no path-aliasing
  * like the NVMe backend. The sum check stays as the executor's contract. */
 static int mem_del_if_sum(void *ctx, const struct efs_frag_id *id,
-                          const uint8_t expect_sum[EFS_HASH_SIZE])
+                          const uint8_t expect_sum[EFS_SUM_SIZE])
 {
     struct mem_store *m = ctx;
     struct mem_rec **pp;
@@ -162,7 +162,7 @@ static int mem_del_if_sum(void *ctx, const struct efs_frag_id *id,
     if (!*pp)
         return EFS_OK;
     if (!(*pp)->has_sum ||
-        memcmp((*pp)->sum, expect_sum, EFS_HASH_SIZE) != 0)
+        memcmp((*pp)->sum, expect_sum, EFS_SUM_SIZE) != 0)
         return EFS_ERR_EXIST;
     r = *pp;
     *pp = r->next;
