@@ -8,12 +8,15 @@ between two AppendEntries received (EFS_FAULT_AE_GAP; silences under 100 ms are 
 change or an errno.
 
 With "replace" (the red line: a hold far past the sender probe's progress bound) a run passes only if both groups are
-led by another member during the hold; new_leader_s is the time from arming until `status` first showed that.
+elected on another member during the hold; new_leader_s is from the held member's "apply held" log line to the later of
+the two groups' "became leader" lines (`status` waits on the held member, so it cannot time this). follower AE gaps are
+not meaningful there: the old leader's stale frames after release end a "silence" too.
 
 Usage: hold_cell.py HOLD_MS RUNS [replace]. Needs `make efs-fuse efs-mgmt tests/faults/efsd`, EFS_STORE_ROOT and TMPDIR inside a
 run directory (AGENTS.md). EFS_EVIDENCE_PORTS=LOW-HIGH keeps the ports in a range.
 """
 import errno, os, re, shutil, sys, tempfile, threading, time
+from datetime import datetime
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'tests'))
 import k33_daemons as k  # noqa: E402
@@ -22,16 +25,12 @@ from k33_daemons import mgmt  # noqa: E402
 BEFORE, AFTER = 3.0, 5.0
 
 
-def peek(c):
-    """({group: (leader node id, term)} for the leaders reported now, raw output)."""
-    rc, out = mgmt(c.env, 'status', c.ep(2))
-    return {int(g): (int(n), int(t)) for n, rest in re.findall(r'^\s+node (\d+): leads (.*)$', out, re.M)
-            for g, t in re.findall(r'group (\d+) \(term (\d+)\)', rest)}, out
-
-
 def terms(c):
+    """{group: (leader node id, term)}."""
     for _ in range(50):
-        got, out = peek(c)
+        rc, out = mgmt(c.env, 'status', c.ep(2))
+        got = {int(g): (int(n), int(t)) for n, rest in re.findall(r'^\s+node (\d+): leads (.*)$', out, re.M)
+               for g, t in re.findall(r'group (\d+) \(term (\d+)\)', rest)}
         if len(got) == 2:
             return got
         time.sleep(.2)
@@ -56,6 +55,26 @@ def writer(top, stop, out):
             out['done'].append(time.monotonic())
         except OSError as e:
             out['errors'].append(f'{op}:{errno.errorcode[e.errno]}')
+
+
+def stamps(log, pattern):
+    return [datetime.fromisoformat(t).timestamp()
+            for t in re.findall(rf'^(\S+)Z {pattern}', log, re.M)]
+
+
+def replaced_after(logs, hold_ms):
+    """Seconds from the hold to both groups having a leader elected on member 2 or 3, or None."""
+    held = stamps(logs[1], 'host-fault: leader apply held')
+    if not held:
+        return None
+    took = []
+    for g in (0, 2):
+        won = [t - held[0] for n in (2, 3) for t in stamps(logs[n], f'raft: group={g} became leader')
+               if 0 <= t - held[0] < hold_ms / 1000]
+        if not won:
+            return None
+        took.append(min(won))
+    return max(took)
 
 
 def one(hold_ms, run, replace):
@@ -85,14 +104,7 @@ def one(hold_ms, run, replace):
             staged = work / 'staged'
             staged.write_text(str(hold_ms))
             staged.rename(arms[1])
-            armed, moved = time.monotonic(), None
-            end = armed + AFTER + (hold_ms / 1000 if replace else 0)
-            while replace and moved is None and time.monotonic() < armed + hold_ms / 1000:
-                got = peek(c)[0]
-                if len(got) == 2 and all(got[g][0] != c.node_id(1) for g in got):
-                    moved = time.monotonic() - armed
-                time.sleep(.1)
-            time.sleep(max(0, end - time.monotonic()))
+            time.sleep(AFTER + (hold_ms / 1000 if replace else 0))
         finally:
             stop.set()
             t.join()
@@ -103,6 +115,7 @@ def one(hold_ms, run, replace):
         gaps = {n: max([int(x) for x in re.findall(r'host-fault: ae gap group=\d+ ms=(\d+)', logs[n])], default=0)
                 for n in (2, 3)}
         changes = sum(after[g][1] - before[g][1] for g in before)
+        moved = replaced_after(logs, hold_ms) if replace else None
         passed = held == 1 and (moved is not None if replace else not changes and not out['errors'])
         errors = {e: out['errors'].count(e) for e in sorted(set(out['errors']))}
         print(f"run={run} hold_ms={hold_ms} held={held} leaders_before={before} leaders_after={after} mount=1 "
