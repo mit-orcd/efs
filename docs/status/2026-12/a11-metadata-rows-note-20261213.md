@@ -4,6 +4,10 @@ Alpha 1.1 (D123). Paper only: no code, host or run. Verdict: **NOTRUN** (design 
 sizes read at `claude/k363-hash64` `c6bc17b51` (not merged). Line numbers are devel's. Every size is derived from the
 encoders unless it says "measured".
 
+**Update, wave 624 (K377, fable):** the alpha 1.0 fix adds `explicit_at` to the inode row, 128 to 136 bytes, one format
+bump with K374 and K376. Not on devel yet ([K377](../k/K377.md) is open). Row and per-file figures below are for the
+136-byte row; figures marked "measured" were taken at 128.
+
 A stored row costs `9 + key + value` bytes in a segment (`src/kv/kv_seg.c:235`) and in a snapshot image
 (`src/kv/kv_lsm.c:2592`). A WAL record is `12 + sum(9 + key + value)` (`wal_encode`, `src/kv/kv_wal.c:163`).
 
@@ -27,7 +31,7 @@ voter of the group. Nothing returns an error; the cost is disk, memory, merge an
 
 | row | key | value | fields of the value, in order (bytes) | encoder |
 |---|---|---|---|---|
-| inode (kind 2) | 11: shard 2, kind 1, ino 8 | 128 | ino 8 (repeats key), generation 8, mode 4, nlink 4, parent 8, base_size 8, active_lanes 8, content_epoch 8, layout 1, pad 3, nents 4, layout_epoch 8, used_shards 8, uid 4, gid 4, mtime 8, atime 8, ctime 8, mtime_gen 8, parent_version 8 | `pack_inode`, `rows.c:307` |
+| inode (kind 2) | 11: shard 2, kind 1, ino 8 | **136** (128 before K377) | ino 8 (repeats key), generation 8, mode 4, nlink 4, parent 8, base_size 8, active_lanes 8, content_epoch 8, layout 1, pad 3, nents 4, layout_epoch 8, used_shards 8, uid 4, gid 4, mtime 8, atime 8, ctime 8, mtime_gen 8, parent_version 8, explicit_at 8 (K377) | `pack_inode`, `rows.c:307` |
 | dentry (3) | 11 + name: parent 8 | 20 | ino 8, generation 8, type 4 | `pack_dentry`, `rows.c:489` |
 | chunk (4) | 24: ino 8, gen 8, lane 1, index 4 | **108** (was 180) | object generation 8, coding profile 4, content_epoch 8, base_clip 4, 3 node ids 12, **3 sums 24** (was 96), stamp mark `CHK4` 4, image_stamp 8, writer uuid 16, epoch 4, seq 8, image_order 8 | `pack_chunk`, `rows.c:527` |
 | chunk, packed | 24 | 204 | the above + 96-byte packed reference (record digest, unchanged by K363) | `packed_segment.h:14` |
@@ -36,13 +40,13 @@ voter of the group. Nothing returns an error; the cost is disk, memory, merge an
 | lane authority (25) | 20 | 32 | format 4, chunk size 4, epoch 8, floor 8, lanes 4, pad 4 | `pack_lane_authority`, `rows.c:471` |
 | content fence (24) | 20 | 24 + 24n | format, count, revision, complete_from, then (epoch, size, done) | `efs_meta_pack_fence_history` |
 
-With entry headers: inode 148, dentry 55 (15-byte name), chunk **141** (was 213), lane 125 (at most 64 per file).
+With entry headers: inode 156, dentry 55 (15-byte name), chunk **141** (was 213), lane 125 (at most 64 per file).
 
 | file | before K363 | after |
 |---|---|---|
-| empty | 203 | 203 |
-| one chunk (inode + dentry + lane + chunk) | 541 | **469** |
-| one packed chunk | 637 | 565 |
+| empty | 211 | 211 |
+| one chunk (inode + dentry + lane + chunk) | 549 | **477** |
+| one packed chunk | 645 | 573 |
 | chunk rows per GiB of data, per voter | 1.75 MB | 1.16 MB |
 
 Measured by K363 (`scripts/evidence/k363/row_bytes.c`, key + value only, 64 lane rows amortised over 1,024 chunks, no
@@ -118,16 +122,18 @@ lane get (`create.c:290`) and a lane intent check (`rows.c:23`): 19 gets with a 
 | put | WAL bytes (17-byte name) | rewrites a key already there | needed |
 |---|---|---|---|
 | dentry | 57 | no | yes |
-| new inode | 148 | no | yes |
-| parent inode | 148 | yes (mtime, ctime, nents) | yes |
+| new inode | 156 | no | yes |
+| parent inode | 156 | yes (mtime, ctime, nents) | yes |
 | op-id window | 101 | yes | yes |
 | alloc | 20 | yes | yes |
 | alloc version | 21 | yes | only as the log/transaction allocator's compare value |
 | dseq | 29 | yes | only as `rmdir`'s emptiness witness |
-| total + 12 | **536** | | |
+| total + 12 | **552** | | |
 
-536 matches K360's measured WAL bytes per create. Keys plus values come to 461 against K368's 457, and the two new
-entries to 205 (187 without headers) against its 202. The small differences are not explained here.
+At 128 bytes the total was 536, which matches K360's measured WAL bytes per create; 552 is derived, not measured (a
+HASHED parent writes a lane row instead, so it gains 8, not 16). Keys plus values come to 477 (461 at 128, against
+K368's measured 457), and the two new entries to 213, 195 without headers (205 and 187, against its 202). The small
+differences are not explained here. So a create will submit about **473** bytes [derived: 457 + 16], 210 of them new.
 
 **Smallest change (no format change):** drop gets 5, 13 and 15: 17 to 14. Function signatures only.
 
@@ -144,10 +150,11 @@ already answer, so the gain is CPU only. Measure before building.
   dseq and must move with it. Needs a transaction review.
 - Refusal gate: replicas must apply the same rows, so bump both the store identity and the protocol version.
 
-**For K360, WAL and merge.** The 5 rewrites (319 of 524 item bytes) pay full price in the WAL. With few hot directories the memtable
+**For K360, WAL and merge.** The 5 rewrites (327 of 540 item bytes) pay full price in the WAL. With few hot directories the memtable
 keeps one version of each, so flush and merge see little of them; with random parents the parent inode and dseq rows do
-reach merges. Removing rows also shrinks K360's 457-byte denominator: **fable to pin the bar at 4.57 KB per create**, not
-"10 times whatever a create submits".
+reach merges. Changing rows also moves K360's 457-byte denominator, down when rows go and up with `explicit_at`. Fable pinned the
+bar at **a fixed 4.57 KB of device bytes per create, WAL included** (wave 575), so K377 does not move it: it is about
+9.7 times the 473 bytes a create will submit.
 
 ## 3. K352: the snapshot row limit
 
