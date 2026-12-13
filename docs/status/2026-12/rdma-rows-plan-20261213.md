@@ -92,27 +92,17 @@ Across the two groups, from each of fcstor003-006 to each of fcstor011-013 (IPoI
 $ORCD fcstor003 'for h in 65 66 67; do ping -c1 -W2 172.16.223.$h >/dev/null && echo ok $h || echo FAIL $h; done'
 ```
 
-K015 and K021 cells (cluster files and the two plugins are written in step 2; port 18432, stores `/data1/NN/<run>/`, mounts `/tmp/efs/mounts/<run>/`, `EFS_RDMA_DEV=mlx5_2`):
+K015 and K021 cells. The harness is written (Dec 13): `scripts/evidence/task-gd/mk_cluster.py` writes the cluster description, `k15_append.py --lost-reply --cold` and `k21_clients.py` are the plugins, and `qualify.py` takes `private_cluster.mount_root`. Run from the repository root; `$B` = `/tmp/efs/bin/$S` or the built tree, `$F` = the faults tree, `RUN` = a run name.
+
+```bash
+python3 scripts/evidence/task-gd/mk_cluster.py k015 rdma-k015.json --transport rdma --source $B --faults $F --store-root /data1/NN/RUN --mount-root /tmp/efs/mounts/RUN --ssh $ORCD --node fcstor011=172.16.223.65:18432 --node fcstor012=172.16.223.66:18432 --node fcstor013=172.16.223.67:18432 --mount fcstor003 --mount fcstor004
+```
 
 ```bash
 python3 scripts/qualify.py run --cluster rdma-k015.json --out OUT/k015-1 --gates identity,topology,k15-lostreply --allow restart,turnover,remount
 ```
 
-```bash
-python3 scripts/qualify.py run --cluster rdma-k021.json --out OUT/k021-1 --gates identity,topology,k21-clients --allow restart,turnover,remount
-```
-
-The K015 TCP arm uses the same command with a second cluster file, `"transport": "tcp"`. W52 A/B, on fcstor006, once per tree (`$T` = the built tree of `2f92f2f46` or `32b472c5b`; add `--client-label default` for the baseline):
-
-```bash
-EFS_MOUNT_ROOT=/tmp/efs/mounts python3 tests/live/append_failover.py --rel $T --root /data1/NN/w52ab --port 18300 --records 20000 --writers 4
-```
-
-K029 S1, only if ruled, from fcstor003 with `ez_agent.py` in a screen on each member host, after the transport option exists. Unchecked: that `ez_soak.py` works with its controller and mounts on a host that is no member (batch S mounted on a member host), and the mount path under D117:
-
-```bash
-python3 scripts/evidence/ez/ez_soak.py --transport rdma --ctl ~/efs/ctl --work /tmp/efs/runs/s1 --out /tmp/efs/logs/$S/s1 --bin /tmp/efs/bin/$S --store-root /data1/NN/s1 --source $S --member fcstor011=172.16.223.65:18441 --member fcstor012=172.16.223.66:18442 --member fcstor013=172.16.223.67:18443 --member fcstor005=172.16.223.59:18444 --hours 4
-```
+K021 is the same with `k021`, the gate `k21-clients` and `--mount` given seven times (fcstor003, 003, 004, 004, 005, 005, 006).
 
 Cleanup after every run: the driver unmounts and stops its own daemons; remove only the run's own `/data1/NN/<run>` and `/tmp/efs/{runs,mounts}/<run>` with `edelete --force --delete`; check no `efsd` or `efs-fuse` of the run remains; release in the tracker.
 
