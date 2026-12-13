@@ -47,7 +47,7 @@ static pthread_cond_t work = PTHREAD_COND_INITIALIZER;
 static unsigned live, replies, closes;
 static struct attr_call *attr_call;
 static struct pending_attr *resuming_attr;
-static fuse_req_t t_req;
+static fuse_req_t t_req;static uint64_t ll_t0;static uint64_t stats_now_ms(void){return 0;}
 static __thread efs_ino_t efs_client_strict_ino;
 struct efs_file_handle { struct efs_file_delegation *delegation; };
 struct fuse_file_info { struct efs_file_handle *handle; };
