@@ -98,12 +98,14 @@ static void server_raft_host_submit(const uint8_t *payload, uint32_t plen, struc
     + cut(segment, 'static int sr_propose(', '/* Mark fragment fi of a segment') + r'''
 ''' + cut(recovery, 'struct rv_seg {', '\n};') + r'''
 };
-static struct { pthread_mutex_t mu; struct rv_seg *segs; uint32_t nsegs, capsegs; struct efs_recovery_stats st; struct efs_meta_degraded *marks;
+static struct { pthread_mutex_t mu; uint64_t forward_logged_ms; struct rv_seg *segs; uint32_t nsegs, capsegs; struct efs_recovery_stats st; struct efs_meta_degraded *marks;
                 uint32_t nmarks, capmarks; } rv = {.mu = PTHREAD_MUTEX_INITIALIZER};
 #define RV_ADD(field, n) do { pthread_mutex_lock(&rv.mu); rv.st.field += (n); pthread_mutex_unlock(&rv.mu); } while (0)
 #define RV_RETRY_MS 500u
 #define rv_fail(...) (failed++, -1)
 #define rv_reason(...) ((void)0)
+#define rv_now_ms() 1u
+#define RV_FORWARD_LOG_MS 10000u
 #define efs_telemetry_log(...) ((void)0)
 #define server_fault_crash_point(p) ((void)0)
 static int server_put_sync_void_all(const char *w) { (void)w; return EFS_OK; }
@@ -120,13 +122,14 @@ static int rv_seg_state(const struct rv_seg *g, uint32_t *mask)
 static int bad;
 static void run(const char *name, int want_rc, int want_failed, uint64_t want_already, uint64_t want_marked)
 {
+    uint64_t dropped = drop_check + drop_mark;
     struct efs_meta_degraded d = {0};
     d.missing_mask = 1;
     memset(&rv.st, 0, sizeof(rv.st));
     failed = waits = 0;
     int rc = rv_mark(&d, 0);
     int ok = rc == want_rc && failed == want_failed && rv.st.already_marked == want_already &&
-             rv.st.marked == want_marked;
+             rv.st.marked == want_marked && rv.st.forward_failures == dropped;
     printf("%s: %s: rc %d, %s, already_marked %llu, marked %llu, retries %d\n", ok ? "PASS" : "FAIL", name,
            rc, failed ? "FAILED" : "running", (unsigned long long)rv.st.already_marked,
            (unsigned long long)rv.st.marked, waits);
@@ -138,8 +141,10 @@ static void run_segment(const char *name, int want_rc, int want_failed)
     struct rv_seg g = {.group = 2, .fi = 0, .id = 7, .gen = 1};
     memset(&rv.st, 0, sizeof(rv.st));
     failed = waits = seg_bit = 0;
+    uint64_t dropped = drop_mark;
     int rc = rv_seg_mark(&g);
-    int ok = rc == want_rc && failed == want_failed && rv.st.segments_marked == !want_failed;
+    int ok = rc == want_rc && failed == want_failed && rv.st.segments_marked == !want_failed &&
+             rv.st.forward_failures == dropped;
     printf("%s: %s: rc %d, %s, segments marked %llu\n", ok ? "PASS" : "FAIL", name, rc,
            failed ? "FAILED" : "running", (unsigned long long)rv.st.segments_marked);
     bad += !ok;
@@ -159,6 +164,10 @@ int main(void)
     run_segment("connection drops during the forwarded segment mark", 0, 0);
     peer_rc = EFS_ERR_IO;
     run_segment("the peer answers EFS_ERR_IO to the segment mark", -1, 1);
+    drop_mark = 1; /* any other sender of a segment mark keeps IO */
+    int other = server_segment_mark_commit(2, 7, 1, 0, 0);
+    printf("%s: a dropped segment mark that is not recovery's: rc %d\n", other == EFS_ERR_IO ? "PASS" : "FAIL", other);
+    bad += other != EFS_ERR_IO;
     free(rv.marks);
     free(rv.segs);
     return bad != 0;
