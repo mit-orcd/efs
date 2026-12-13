@@ -116,3 +116,32 @@ EFS_TEST_TSAN=1 python3 tests/test_k347_file_progress.py      # head, three time
 
 Not run: `make test-long`, a mounted case, the K367 + K369 rerun. Devel moved during the gate (two test fixes and status
 pages, no `src`); the head is to be gated again after K363 is merged.
+
+## Gate with devel bf88ad695 (Dec 13) — PASS, no new failure
+
+Head b39603828 (= the branch merged with devel bf88ad695). intel1: 8 CPUs, 15 GB, Rocky 10, gcc 14.4.1, TCP loopback,
+stores under `/data1/efs/runs/k347-*`. Devel arm: d94c7f1f4.
+
+```bash
+export EFS_STORE_ROOT=/data1/efs/runs/k347-<commit>/store TMPDIR=/data1/efs/runs/k347-<commit>/tmp
+make -j8 && make asan-check && make -i test > test.log 2>&1      # and make -i test-long > long.log 2>&1
+python3 scripts/test_compare.py devel.log head.log --host intel1
+make -j8 test-bins efs-kv-bench && <one differing command>       # reruns: devel, then head, alternating
+```
+
+* `make asan-check` on b39603828: PASS, 142 run, 0 failed. The devel baseline is 142/142 on 8247f1795 (K373 gate);
+  later devel commits change no `src/` behaviour.
+* `make -i test` on b39603828: the rows only in head are nine RDMA NOTRUN (the devel `test` run was on efs3, which has
+  a soft RDMA device) and `test_test_compare.py`, which passed: its PASS line contains "expected FAIL lines".
+* `make -i test-long` ran on **1d2b79a90** (the branch with devel d94c7f1f4, before this merge), not on b39603828:
+  intel1 5693 s; devel on efs3 9699 s, where 13 cases were refused for disk space. Head-only:
+  `test_k122_same_chunk.py multi8`. Later devel changes in `src/`: K373 only (`attr.c`).
+* The 33 differing commands, devel and b39603828 alternately on intel1: all pass on both (devel
+  `test_kv_bench_smoke.py` needed `efs-kv-bench` built first).
+* `test_k122_same_chunk.py`, five alternating runs per arm, failures devel/head: default 5/3, multi8 2/2,
+  multi2 0/0. It fails on both trees.
+* `test_writer_fence_merge.py` on the Mac: 0 of 20 fail on d94c7f1f4 and on 1d2b79a90. One earlier pass failed on
+  both (devel rc=1, head rc=2), output not kept, cause unknown.
+* The late-reader arm on 1d2b79a90, Linux: PASS.
+
+Raw logs: intel1 `/data1/efs/evidence/k347-gate-20261213` until the branch is merged.
