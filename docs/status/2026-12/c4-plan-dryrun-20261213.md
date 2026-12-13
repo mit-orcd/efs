@@ -126,3 +126,53 @@ Two optional changes to the plan, the rest to text.
 | 5 | K335 Owed (K row) | asks for a mounted run and says one passed | name what is still open, or "the candidate run" | cannot be read as done or owed |
 
 The table shows fields separated by spaces; the file uses tabs.
+
+## Owed parts of K255, K256, K283, K293, K298 (second pass, devel `a1abfe470`)
+
+Paper only, nothing run. Outcomes: **a** an existing group covers it, **b** a separate run (commands in the [run book](candidate-4-runbook-20261213.md), "Runs outside the lanes"), **c** not needed for alpha 1.0. All five rows block alpha, so every **c** goes to fable. Each "row says" is from line 13 of `docs/status/k/K<n>.md`.
+
+| row | row says | outcome | reason |
+| --- | --- | --- | --- |
+| K255 | "Candidate group K255 on a frozen candidate (candidate 4)" | a: `K255` | already planned |
+| K255 | "a natural stall on a disk-backed run (quota never reached)" | b | the two Dec 10 runs never filled a member (137 MiB of 1 GiB) on a busy amd disk; fcstor NVMe is idle |
+| K255 | "a failed admit or timed-out segment write still pauses 30 s" | **c, fable** | needs a member at its quota and a failed admit or a timeout; no case produces it ([page](k255-packer-full-pause-20261210.md):117; `src/server/packer.c:995-1137`). It can still end `close()` with `ENOSPC` while packing could free room. Holds only if the stall run does not name `admit_errors` |
+| K256 | "The candidate run" | a: `G` (`test_raft`) | already planned |
+| K256 | "RDMA figures without other runs on the hosts" | b | the Dec 11 RDMA series shared node9900/9901 with another agent |
+| K256 | "the rejected-probe cell" | **c, fable** | a unit cell for one line of `on_ae_rep()` that no test can observe otherwise ([page](k256-leader-cost-20261211.md):75, :348); no program-visible part |
+| K256 | "a cause for the rebuild PUT failures in fix run 5" | **c, fable** | an investigation, not a run: rebuild PUTs over their 800 ms bound under load; no errno reached a program. Give it its own non-blocking row (search the register first) |
+| K283 | "sanitizers" | b | `test_fin_abort_handoff` is not in `sanitizer_check.sh`, so `SANA`/`SANT` do not run it ([page](k283-resolve-batch-20261211.md):89) |
+| K283 | "a leader change during the batch, a restart before RETIRE, live recovery re-drive" | **c, fable** | page: the real leader-change path "was not produced" (:56) and recovery's call is "covered by reading only" (:88). Anything but all-OK falls back to the pre-fix loop, covered by harness cases; **a recovery re-drive whose batch succeeds is new code, seen only in the harness** |
+| K283 | "RDMA and 6-9 members" | **c, fable** | by reading, the change batches commands inside the member and depends on neither |
+| K293 | "rmdir of a just-renamed directory" | **c, fable** | by reading, `server_raft_host_rmdir` (`src/server/raft_host.c:25977`) looks the name up with `host_txn_coord`, so a decided rename's new name is found (not `ENOENT`, as `unlink()` had it) and removal is a transaction that meets the intent. Not run |
+| K293 | "cross-directory and aborted renames" | **c, fable** | by reading, the fix tests for an intent on the name `unlink()` is given, whatever directory it came from (`src/meta/meta_apply/namespace.c:122`, `:220`; [page](k293-fix-20261210.md):61); after an aborted rename `ENOENT` is the right answer |
+| K298 | "Candidate group K298 on candidate 4" | a: `K298` | already planned |
+| K298 | "RDMA, more than three members" | a: `SK`, `SR` | 7 members, TCP and RDMA, with member stops and `ftruncate()` in the load; the row's wave 402 pointer says candidate 4's soak verifies the fix. Plan line below ([page](k298-barrier-cancel-ebusy-20261211.md):99) |
+| K298 | "chmod/utimensat/fallocate/stat across a stop" | a for the cancel path: `G` (`test_k171_progress` runs `delegation_lifetime.py`); **c, fable** for a mounted run | all go through `efs_metadata_end()`, where the fix is |
+
+### Changes for the coordinator to apply
+
+Plan, one line (tab separated in the file); apply it only with a yes to the soaks judging K298, since any `SK` or `SR` failure then fails the row:
+
+| row | current | proposed |
+| --- | --- | --- |
+| K298 | `K298 a G,K298 test_k171_progress - - tcp 3 30` | `K298 a G,K298,SK,SR test_k171_progress - - either 7 270` |
+
+Owed lines, after fable rules on the **c** parts:
+
+| row | proposed `- Owed:` |
+| --- | --- |
+| K255 | Candidate group K255 and the disk-backed stall run (runs outside the lanes). Stated limit, not owed: at a full quota a failed admit or a timed-out segment write still pauses that group 30 s. |
+| K256 | The candidate run; the RDMA create-rate series and no other load (runs outside the lanes). The rebuild PUT failures are row K<new>. |
+| K283 | Candidate 4; the sanitizer run of `test_fin_abort_handoff` (runs outside the lanes). Not owed for alpha 1.0: live leader change, restart before RETIRE, recovery re-drive, RDMA, 6-9 members. |
+| K293 | Candidate group K293 on candidate 4. Not owed for alpha 1.0: `rmdir()`, cross-directory and aborted renames. |
+| K298 | Candidate groups K298, SK and SR on candidate 4. Not owed for alpha 1.0: a mounted `chmod`/`utimensat`/`fallocate`/`stat` across a stop. |
+
+### Code needed before the cut
+
+Each to be smoked once on devel: `--transport`/`--rdma-dev` in `h10_distinct_hosts.py` (K033); the mount directory (and, if D117 applies, a mount host) in `k256/three_hosts.sh` (K256). The other commands need none.
+
+### Run book inconsistencies found
+
+- "RDMA rows" still says K018, K015 and K033 run in parallel, with K015 on fcstor003-004 only. "Runs outside the lanes" gives K015 members 012, 013, 005, which are K018's: they cannot run together. Commands follow the newer table.
+- Serial, those four steps are about 2 h 35 min (45 + 60 + 10 + 40), not 1 h 40 min; with lane B the day is about 7 h 30 min plus builds and the runs after the lanes.
+- H10 needs five hosts, not "the K015 hosts".
