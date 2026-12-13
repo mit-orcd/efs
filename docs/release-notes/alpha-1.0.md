@@ -126,7 +126,10 @@ gates and changed no defect's disposition.
 group Hh (`ior` hard with 36 ranks writing one shared file, the check for data lost under fold and reclaim, K018) is
 NOTRUN; group Hi (`ior` hard with 8 ranks over two mounts on one shared file, the check for a `write()` that returned
 `EIO`, K038) runs with the `ior` 4.0.0 already built. The D48 check that
-`ior` throughput rises from 3 to 6 to 9 members is not an alpha 1.0 pass/fail check; it follows alpha 1.2.
+`ior` throughput rises from 3 to 6 to 9 members is not an alpha 1.0 pass/fail check; it follows alpha 1.2. Alpha 1.0 has
+no measurement of throughput against member count on distinct hosts: the 3, 6 and 9 member cells of the candidate
+run all members on one host and one drive, so they test function at that size, not scaling, and their rates must not
+be compared across member counts. Do not read the candidate as showing that throughput scales.
 
 Batch arrays in the metadata apply code are sized from named counts
 ([K373](../status/k/K373.md)); no user-visible effect.
