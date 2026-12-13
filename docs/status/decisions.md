@@ -31,6 +31,11 @@ remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution s
 
 ## D123 — alpha 1.1 and alpha 1.2 swap their contents: the storage engine and fragment redesign comes first (user, Dec 13)
 
+Dec 13, later, the user: "are we continue making progress in parallel with 1.1 also? schedule more work for session(s)". This overrides "after 1.0" for **design work only**. Alpha 1.1 design notes run now, from source reading and on paper. The rules:
+- No alpha 1.1 product code merges into devel before candidate 4 is cut.
+- No 1.1 session takes a host that a 1.0 gate needs.
+- Each note goes to fable for review before any code is planned.
+
 The user, Dec 13, relayed by fable: "i think Alpha 1.2: storage engine and fragment redesign should be 1.1 and Alpha 1.1: write and read speed on the client and data path should be 1.2. i dont want to improve client and performance tests, before storage engine and fragment redesign was finished".
 
 What holds:
