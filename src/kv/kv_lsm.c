@@ -81,16 +81,6 @@ static int mkdir_p(const char *path)
     return efs_mkdir_p(path, buf, sizeof(buf));
 }
 
-int kv_sync_dir(const char *dir)
-{
-    int fd = open(dir, O_RDONLY | O_DIRECTORY);
-    if (fd < 0)return EFS_ERR_IO;
-    int rc;
-    do { rc=fsync(fd); } while(rc<0 && errno==EINTR);
-    int closed=close(fd);
-    return rc || closed ? EFS_ERR_IO : EFS_OK;
-}
-
 /* --- memtable -------------------------------------------------------- */
 
 /* The key lives in the entry's own allocation: the memtable binary
@@ -344,6 +334,15 @@ out:
     return rc;
 }
 
+/* Bound insertion work to a small sorted delta instead of shifting the large
+ * table once per record. */
+int kv_mtab_merge_full(struct kv_mtab *m, struct kv_mtab *pending)
+{
+    if (pending->n < 1024 && pending->bytes < (256u << 10))
+        return EFS_OK;
+    return kv_mtab_merge(m, pending);
+}
+
 /* --- live set -------------------------------------------------------- */
 
 static void drop_segs(struct kv_lsm *l)
@@ -379,19 +378,28 @@ static int query_manifest_digest(const char *path,uint8_t digest[32])
         int bad=ferror(f);fclose(f);if(bad)return EFS_ERR_IO;}
     blake3_hasher_finalize(&h,digest,32);return EFS_OK;
 }
-static int query_checkpoint_write(struct kv_lsm *l,const char *manifest)
+/* What one MANIFEST (and its query checkpoint) says, taken under mu, written without it. */
+struct manifest_snap {
+    uint64_t next_seq;
+    uint32_t required, n_l0, n_l1;
+    uint64_t lineage[2], revision[4096];
+    uint64_t seq[]; /* n_l0 newest first, then n_l1 */
+};
+
+static int query_checkpoint_write(const char *dir,const uint64_t lineage[2],const uint64_t revision[4096],
+                                  const char *manifest)
 {
     struct query_checkpoint *q=calloc(1,sizeof(*q));if(!q)return EFS_ERR_NOMEM;
     q->magic=UINT64_C(0x4546535152455631);
-    memcpy(q->lineage,l->query_lineage,sizeof(q->lineage));
-    memcpy(q->revision,l->query_flushed,sizeof(q->revision));
+    memcpy(q->lineage,lineage,sizeof(q->lineage));
+    memcpy(q->revision,revision,sizeof(q->revision));
     int rc=query_manifest_digest(manifest,q->manifest);
     blake3_hasher h;blake3_hasher_init(&h);
     blake3_hasher_update(&h,q,offsetof(struct query_checkpoint,digest));
     blake3_hasher_finalize(&h,q->digest,32);
     char path[KV_LSM_PATH_MAX+32],temp[KV_LSM_PATH_MAX+32];
-    snprintf(path,sizeof(path),"%s/QUERY-REVISIONS",l->dir);
-    snprintf(temp,sizeof(temp),"%s/QUERY-REVISIONS.new",l->dir);
+    snprintf(path,sizeof(path),"%s/QUERY-REVISIONS",dir);
+    snprintf(temp,sizeof(temp),"%s/QUERY-REVISIONS.new",dir);
     FILE *f=rc?NULL:fopen(temp,"wb");if(!rc && !f)rc=EFS_ERR_IO;
     if(f){if(fwrite(q,1,sizeof(*q),f)!=sizeof(*q) || fflush(f) || fsync(fileno(f)))rc=EFS_ERR_IO;
         if(fclose(f) && !rc)rc=EFS_ERR_IO;}
@@ -422,49 +430,115 @@ static int query_checkpoint_load(struct kv_lsm *l)
     if(!f)return EFS_ERR_IO;
     valid=fread(l->query_lineage,1,sizeof(l->query_lineage),f)==sizeof(l->query_lineage);fclose(f);
     if(!valid || !(l->query_lineage[0] || l->query_lineage[1]))return EFS_ERR_IO;
-    (void)query_checkpoint_write(l,manifest); /* optional derived state */
+    (void)query_checkpoint_write(l->dir,l->query_lineage,l->query_flushed,manifest); /* optional derived state */
     (void)kv_sync_dir(l->dir); /* optional derived state */
     return EFS_OK;
 }
-int kv_manifest_write(struct kv_lsm *l)
+static struct manifest_snap *manifest_take(const struct kv_lsm *l)
+{
+    struct manifest_snap *m = malloc(sizeof(*m) + ((size_t)l->n_l0 + l->n_l1) * sizeof(m->seq[0]));
+    if (!m)
+        return NULL;
+    m->next_seq = l->next_seq;
+    m->required = l->required_reader;
+    m->n_l0 = l->n_l0;
+    m->n_l1 = l->n_l1;
+    memcpy(m->lineage, l->query_lineage, sizeof(m->lineage));
+    memcpy(m->revision, l->query_flushed, sizeof(m->revision));
+    for (uint32_t i = 0; i < l->n_l0; i++)
+        m->seq[i] = l->l0[i].seq;
+    for (uint32_t i = 0; i < l->n_l1; i++)
+        m->seq[l->n_l0 + i] = l->l1[i].seq;
+    return m;
+}
+
+static int manifest_store(const char *dir, const struct manifest_snap *m)
 {
     char path[KV_LSM_PATH_MAX + 32];
     char tmp[KV_LSM_PATH_MAX + 32];
     FILE *f;
     uint32_t i;
 
-    snprintf(path, sizeof(path), "%s/MANIFEST", l->dir);
-    snprintf(tmp, sizeof(tmp), "%s/MANIFEST.tmp", l->dir);
+    snprintf(path, sizeof(path), "%s/MANIFEST", dir);
+    snprintf(tmp, sizeof(tmp), "%s/MANIFEST.tmp", dir);
     f = fopen(tmp, "wb");
     if (!f)
         return EFS_ERR_IO;
-    int header=l->required_reader ?
-        fprintf(f,"KVLSM2 %llu %u\n",(unsigned long long)l->next_seq,l->required_reader) :
-        fprintf(f,"KVLSM1 %llu\n",(unsigned long long)l->next_seq);
-    if (header < 0)
+    if (fprintf(f, "KVLSM2 %llu %u\n", (unsigned long long)m->next_seq, m->required) < 0)
         goto fail;
-    for (i = 0; i < l->n_l0; i++)
-        if (fprintf(f, "0 %llu\n", (unsigned long long)l->l0[i].seq) < 0)
-            goto fail;
-    for (i = 0; i < l->n_l1; i++)
-        if (fprintf(f, "1 %llu\n", (unsigned long long)l->l1[i].seq) < 0)
+    for (i = 0; i < m->n_l0 + m->n_l1; i++)
+        if (fprintf(f, "%d %llu\n", i < m->n_l0 ? 0 : 1, (unsigned long long)m->seq[i]) < 0)
             goto fail;
     if (fflush(f) != 0 || fsync(fileno(f)) != 0)
         goto fail;
     if(fclose(f)!=0) {
         unlink(tmp);return EFS_ERR_IO;
     }
-    (void)query_checkpoint_write(l,tmp);
+    (void)query_checkpoint_write(dir,m->lineage,m->revision,tmp);
     if (rename(tmp, path) != 0) {
         unlink(tmp);
         return EFS_ERR_IO;
     }
-    return kv_sync_dir(l->dir);
+    return kv_sync_dir(dir);
 
 fail:
     fclose(f);
     unlink(tmp);
     return EFS_ERR_IO;
+}
+
+int kv_manifest_write(struct kv_lsm *l)
+{
+    struct manifest_snap *m = manifest_take(l);
+    int rc = m ? manifest_store(l->dir, m) : EFS_ERR_NOMEM;
+    free(m);
+    return rc;
+}
+
+int kv_manifest_publish(struct kv_lsm *l, int drop_mu)
+{
+    while (l->manifest_busy)
+        lsm_cond_wait(l, &l->cv);
+    struct manifest_snap *m = manifest_take(l);
+    if (!m)
+        return EFS_ERR_NOMEM;
+    l->manifest_busy = 1;
+    int rc;
+    if (drop_mu) {
+        lsm_unlock(l);
+        rc = manifest_store(l->dir, m);
+        lsm_lock(l);
+    } else {
+        int yielded = lsm_view_yield(l);
+        rc = manifest_store(l->dir, m);
+        lsm_view_reclaim(l, yielded);
+    }
+    l->manifest_busy = 0;
+    pthread_cond_broadcast(&l->cv);
+    free(m);
+    return rc;
+}
+
+/* A fresh store gets its MANIFEST before its log. */
+static int durable_format(struct kv_lsm *l)
+{
+    if (l->durable_reader)
+        return EFS_OK;
+    /* A store from before the numbered log may have only its "wal": refuse it untouched. */
+    char old[KV_LSM_PATH_MAX + 32];
+    snprintf(old, sizeof(old), "%s/wal", l->dir);
+    if (access(old, F_OK) == 0) {
+        /* sync: startup, before the reporter exists */
+        fprintf(stderr, "kv-lsm: %s is an unnumbered log from an older build; refusing\n", old);
+        return EFS_ERR_PROTO;
+    }
+    /* Every capability at once: a binary that accepts a numbered log has them all, so raising one later would
+     * protect nothing and would put a MANIFEST write and its wait on the apply path. */
+    l->required_reader = EFS_KV_READER_SUPPORTED;
+    int rc = kv_manifest_write(l);
+    if (!rc)
+        l->durable_reader = l->required_reader;
+    return rc;
 }
 
 /* Any .sst the MANIFEST does not list is a crashed flush or compaction
@@ -586,15 +660,14 @@ static int manifest_load(struct kv_lsm *l)
         fclose(f);
         return EFS_ERR_PROTO;
     }
-    if(sscanf(line,"KVLSM1 %llu %c",&ns,&extra)!=1) {
+    {
         /* Refuse unknown or archived capabilities before opening any rows. */
         char canonical[128];
         if(sscanf(line,"KVLSM2 %llu %u %c",&ns,&requirements,&extra)!=2 ||
-           (!requirements || (requirements & ~EFS_KV_READER_SUPPORTED))) {
-            if(sscanf(line,"KVLSM2 %llu %u",&ns,&requirements)==2)
-                /* sync: startup, before the reporter exists */
-                fprintf(stderr,"kv-lsm: %s/MANIFEST has an unsupported or malformed "
-                        "reader requirement (%u); refusing\n",l->dir,requirements);
+           !(requirements & EFS_KV_READER_WAL_NUMBERED) || (requirements & ~EFS_KV_READER_SUPPORTED)) {
+            /* sync: startup, before the reporter exists */
+            fprintf(stderr,"kv-lsm: %s/MANIFEST has an unsupported or malformed "
+                    "reader requirement (%.40s); refusing\n",l->dir,line);
             fclose(f);return EFS_ERR_PROTO;
         }
         snprintf(canonical,sizeof(canonical),"KVLSM2 %llu %u\n",ns,requirements);
@@ -673,6 +746,10 @@ static int lookup_mt(struct kv_lsm *l, const uint8_t *key, uint32_t klen,
     uint32_t at = kv_mtab_pos(mt, key, klen, &found);
     if(!found) {
         mt = &l->mt;
+        at = kv_mtab_pos(mt, key, klen, &found);
+    }
+    if (!found && l->imm) {
+        mt = &l->imm->mt;
         at = kv_mtab_pos(mt, key, klen, &found);
     }
 
@@ -882,6 +959,7 @@ struct scan_work_bound {
     uint8_t last[EFS_KV_KEY_MAX];
 };
 
+
 static int merge_scan(struct kv_lsm *l, int private_read,
                       const uint8_t *prefix, uint32_t plen,
                       const uint8_t *start, uint32_t slen,
@@ -889,12 +967,13 @@ static int merge_scan(struct kv_lsm *l, int private_read,
                                 const uint8_t *val, uint32_t vlen),
                       void *user, struct scan_work_bound *bound)
 {
-    struct msrc stack_src[KV_LSM_MAX_SEGS * 2 + 3];
+    struct msrc stack_src[KV_SCAN_STACK_SRCS];
     struct msrc *src = stack_src;
     const uint8_t *seek = slen ? start : prefix;
     uint32_t seek_len = slen ? slen : plen;
-    uint32_t nsrc = 0, i, cap = KV_LSM_MAX_SEGS * 2 + 3;
-    uint32_t need = 1 + (l->pending_mt.n != 0) + apply_staging(l);
+    uint32_t nsrc = 0, i, cap = KV_SCAN_STACK_SRCS;
+    uint32_t need = 1 + (l->pending_mt.n != 0) + (l->imm != NULL) + apply_staging(l);
+    _Static_assert(sizeof(stack_src) / sizeof(*stack_src) == KV_SCAN_STACK_SRCS, "cap is the array");
     struct kv_candidates candidates, sizing;
     int src_heap = 0;
     int rc = EFS_OK;
@@ -905,7 +984,7 @@ static int merge_scan(struct kv_lsm *l, int private_read,
     if (private_read) {
         /* Size only relevant sources. The old allocation used every source
          * segment even for a point/prefix lookup and grew with the namespace. */
-        need=1+(l->pending_mt.n!=0);
+        need=1+(l->pending_mt.n!=0)+(l->imm!=NULL);
         for(i=0;i<l->n_l0+l->n_l1;i++){
             struct seg_slot *sl=i<l->n_l0?&l->l0[i]:&l->l1[i-l->n_l0];
             int excluded=0;
@@ -950,6 +1029,14 @@ static int merge_scan(struct kv_lsm *l, int private_read,
         src[nsrc].mi = kv_mtab_pos(&l->mt, seek, seek_len, &found);
     }
     nsrc++;
+    if (l->imm) {
+        src[nsrc].mt = &l->imm->mt;
+        if (seek_len) {
+            int found;
+            src[nsrc].mi = kv_mtab_pos(&l->imm->mt, seek, seek_len, &found);
+        }
+        nsrc++;
+    }
     while ((i = kv_candidates_next(l, &candidates)) < l->n_l0+l->n_l1) {
         struct seg_slot *sl = i < l->n_l0 ? &l->l0[i] : &l->l1[i - l->n_l0];
 
@@ -1165,11 +1252,10 @@ static int lsm_batch_committed(void *ctx, const struct efs_kv_item *items, uint3
     rc = arc;
     if (rc == EFS_OK)
         rc = kv_mtab_batch(&l->pending_mt, items, n);
-    /* Bound insertion work to a small sorted delta instead of shifting the
-     * large committed table every Raft entry. WAL/apply order and visibility
-     * still share this mutex; buffered entries are newer scan/get sources. */
-    if(rc==EFS_OK && (l->pending_mt.n >= 1024 || l->pending_mt.bytes >= (256u<<10)))
-        rc=kv_mtab_merge(&l->mt,&l->pending_mt);
+    /* WAL/apply order and visibility still share this mutex; buffered entries
+     * are newer scan/get sources. */
+    if(rc==EFS_OK)
+        rc=kv_mtab_merge_full(&l->mt,&l->pending_mt);
     /* The record is durable already. Refuse further writes after any failed
      * RAM apply; cold replay remains the source of truth. */
     if (rc != EFS_OK)
@@ -1178,9 +1264,8 @@ static int lsm_batch_committed(void *ctx, const struct efs_kv_item *items, uint3
         for (i = 0; i < n; i++)
             metadata_dirty(l, items[i].key, items[i].klen, items[i].op,
                            lsm_commit_cleanup ? lsm_commit_cleanup[i] : 0);
-    /* mu prevents the next batch from applying until this flush returns.
-     * Publish the fully applied WAL watermark first, so reset cannot erase
-     * another thread's durable-but-not-yet-applied record. */
+    /* Publish the applied WAL watermark first: a freeze below switches the log only when nothing is
+     * logged past it. */
     l->apply_next = seq + 1;
     if (rc == EFS_OK)
         rc = kv_maybe_flush_locked(l);
@@ -1375,7 +1460,13 @@ static void lsm_destroy(void *ctx)
 
     if (!l)
         return;
+    kv_flusher_stop(l);
     kv_compactor_stop(l);
+    for (struct efs_kv_lsm_view *v = l->held; v; v = v->next)
+        v->l = NULL; /* its flush failed: the view outlives the store with its memtable */
+    l->held = NULL;
+    kv_imm_unref(l->imm);
+    l->imm = NULL;
     kv_wal_close(l->wal);
     drop_segs(l);
     free(l->l0);
@@ -1387,6 +1478,7 @@ static void lsm_destroy(void *ctx)
     kv_mtab_clear(&l->mt);
     kv_mtab_clear(&l->pending_mt);
     kv_buf_free(&l->scratch);
+    pthread_cond_destroy(&l->flush_cv);
     pthread_cond_destroy(&l->compact_cv);
     pthread_cond_destroy(&l->cv);
     pthread_mutex_destroy(&l->mu);
@@ -1440,7 +1532,8 @@ static int replay_item(void *user, uint8_t op, const uint8_t *key,
 
     if (op != KV_OP_PUT && op != KV_OP_DEL)
         return EFS_ERR_PROTO;
-    int rc=kv_mtab_set(&l->mt, op, key, klen, val, vlen);
+    int rc=kv_mtab_set(&l->pending_mt, op, key, klen, val, vlen);
+    if(!rc)rc=kv_mtab_merge_full(&l->mt,&l->pending_mt);
     if(!rc){int enabled=l->query_tracking;l->query_tracking=0;metadata_dirty(l,key,klen,op==KV_OP_PUT?EFS_KV_PUT:EFS_KV_DEL,0);l->query_tracking=enabled;}
     return rc;
 }
@@ -1450,7 +1543,6 @@ struct efs_kv *efs_kv_lsm_open(const char *dir, const struct efs_kv_lsm_cfg *cfg
     struct efs_kv *kv;
     struct kv_lsm *l;
     pthread_mutexattr_t mattr;
-    char wal_path[KV_LSM_PATH_MAX + 32];
     size_t dlen;
 
     if (!dir)
@@ -1524,7 +1616,7 @@ struct efs_kv *efs_kv_lsm_open(const char *dir, const struct efs_kv_lsm_cfg *cfg
         free(l);
         return NULL;
     }
-    if (pthread_cond_init(&l->compact_cv, NULL) != 0) {
+    if (pthread_cond_init(&l->compact_cv, NULL) != 0 || pthread_cond_init(&l->flush_cv, NULL) != 0) {
         pthread_cond_destroy(&l->cv);
         pthread_mutex_destroy(&l->mu);
         pthread_mutexattr_destroy(&mattr);
@@ -1570,21 +1662,25 @@ struct efs_kv *efs_kv_lsm_open(const char *dir, const struct efs_kv_lsm_cfg *cfg
     }
     if(query_checkpoint_load(l)!=EFS_OK)memset(l->query_lineage,0,sizeof(l->query_lineage));
     gc_orphans(l);
-    snprintf(wal_path, sizeof(wal_path), "%s/wal", l->dir);
-    /* Replayed records rebuild the memtable and stay in the log: the reset
-     * that discards them only runs once they are a durable segment. */
-    if (kv_wal_replay(wal_path, replay_item, l) != EFS_OK) {
-        lsm_destroy(l);
-        free(kv);
-        return NULL;
-    }
-    if (kv_wal_open(wal_path, l->cfg.sync_mode, &l->wal) != EFS_OK) {
+    /* Replayed records rebuild the memtable and stay in the log until a flush
+     * makes them a durable segment. A file reserves a memtable and a quarter. */
+    uint64_t mmax = l->cfg.memtable_max ? l->cfg.memtable_max : KV_LSM_MEM_DEFAULT;
+    /* The requirement is durable before the first record, so a build without the numbered log refuses the store
+     * instead of seeing it empty. */
+    if (durable_format(l) != EFS_OK ||
+        kv_wal_open(l->dir, l->cfg.sync_mode, mmax + mmax / 4, replay_item, l, &l->wal) != EFS_OK ||
+        kv_mtab_merge(&l->mt, &l->pending_mt) != EFS_OK) {
         lsm_destroy(l);
         free(kv);
         return NULL;
     }
     kv->ops = &lsm_ops;
     kv->ctx = l;
+    if (kv_flusher_start(l) != EFS_OK) {
+        lsm_destroy(l);
+        free(kv);
+        return NULL;
+    }
     kv_compactor_start(l);
     return kv;
 }
@@ -1597,57 +1693,47 @@ void efs_kv_lsm_close(struct efs_kv *kv)
     free(kv);
 }
 
+/* wait: every record applied before the call is in a durable segment on return. Without it the call only
+ * freezes: BUSY while an earlier memtable is still being written and this one has rows, or L0 is at its cap. */
 static int lsm_flush(struct efs_kv *kv, int wait)
 {
     struct kv_lsm *l;
-    int rc;
+    int rc = EFS_OK;
 
     if (!kv || !kv->ctx)
         return EFS_ERR_INVAL;
     l = kv->ctx;
     lsm_lock(l);
-    /* A flush emits at most one L0 file per key[0]. Counting those runs
-     * walks the memtable. The raft pump calls this on every snapshot
-     * open; refuse before the walk when a full memtable cannot fit. */
-    if (!wait && (l->mt.n || l->pending_mt.n) && kv_l0_bytes(l) >= kv_l0_cap(l)) {
-        if (l->compact_started) {
-            l->compact_req = 1;
-            pthread_cond_signal(&l->compact_cv);
-        }
-        lsm_unlock(l);
-        return EFS_ERR_BUSY;
-    }
-    /* Snapshot flush only needs the memtable durable. Compaction is the
-     * background thread's job; at the engine cap, wait for it instead of
-     * rewriting L1 on this call. The pump must not wait. */
-    if (wait) {
-        while (kv_l0_bytes(l) >= kv_l0_cap(l) && !l->io_failed) {
-            if (!l->compact_started) {
-                rc = kv_compact_locked(l, 0);
-                if (rc != EFS_OK) {
-                    lsm_unlock(l);
-                    return rc;
-                }
-                break;
-            }
-            l->compact_req = 1;
-            pthread_cond_signal(&l->compact_cv);
-            lsm_cond_wait(l, &l->cv);
-        }
-    }
     if (l->io_failed) {
         lsm_unlock(l);
         return EFS_ERR_IO;
     }
-    rc = kv_flush_locked(l);
-    if (rc == EFS_OK && l->compact_started) {
-        uint32_t l0max = l->cfg.l0_max ? l->cfg.l0_max : KV_LSM_L0_DEFAULT;
-
-        if (l->n_l0 >= l0max) {
-            l->compact_req = 1;
-            pthread_cond_signal(&l->compact_cv);
-        }
+    if (!wait) {
+        /* The pump must not wait: freeze or refuse. A pinned view reads the frozen memtable. */
+        if (l->mt.n || l->pending_mt.n)
+            rc = kv_freeze_locked(l);
+        lsm_unlock(l);
+        return rc;
     }
+    const uint64_t want = l->freeze_gen + (l->mt.n || l->pending_mt.n ? 1 : 0);
+    while (l->done_gen < want && !l->io_failed) {
+        if (!l->imm) {
+            if (kv_l0_bytes(l) >= kv_l0_cap(l) && !l->compact_started) {
+                rc = kv_compact_locked(l, 0);
+                if (rc != EFS_OK)
+                    break;
+            }
+            rc = kv_freeze_locked(l);
+            if (rc == EFS_OK)
+                continue;
+            if (rc != EFS_ERR_BUSY)
+                break;
+            rc = EFS_OK; /* L0 at its cap: the compactor was kicked */
+        }
+        lsm_cond_wait(l, &l->cv);
+    }
+    if (rc == EFS_OK && l->io_failed)
+        rc = l->flush_rc ? l->flush_rc : EFS_ERR_IO;
     lsm_unlock(l);
     return rc;
 }
@@ -1756,19 +1842,11 @@ int efs_kv_lsm_require_reader(struct efs_kv *kv,uint32_t required)
         if(!owned)pthread_rwlock_unlock(&l->writers);
         return EFS_OK;
     }
-    while(l->compact_busy)lsm_cond_wait(l, &l->cv);
+    /* Only a store written without this capability (the bulk bench tool's) gets here. */
     l->required_reader|=required;
     /* Never roll back in-memory requirements on failure: rename may already
      * have succeeded. Retrying must re-establish, not infer, durability. */
-    int rc=kv_manifest_write(l);
-    if(!rc) {
-        int fd;do{fd=open(l->dir,O_RDONLY|O_DIRECTORY|O_CLOEXEC);}while(fd<0 && errno==EINTR);
-        if(fd<0)rc=EFS_ERR_IO;
-        else {
-            int sr;do{sr=fsync(fd);}while(sr<0 && errno==EINTR);
-            int cr=close(fd);if(sr<0 || cr<0)rc=EFS_ERR_IO;
-        }
-    }
+    int rc=kv_manifest_publish(l,0);
     if(!rc)l->durable_reader=l->required_reader;
     lsm_unlock(l);
     if(!owned)pthread_rwlock_unlock(&l->writers);
@@ -1815,7 +1893,7 @@ int efs_kv_lsm_stats(struct efs_kv *kv, struct efs_kv_lsm_stats *out)
     if (l->magic != KV_LSM_MAGIC)
         return EFS_ERR_INVAL;
     lsm_peek_lock(l);
-    out->mt_bytes = kv_memtable_bytes(l);
+    out->mt_bytes = kv_unflushed_bytes(l);
     out->l0_bytes = kv_l0_bytes(l);
     out->n_l0 = l->n_l0;
     out->n_l1 = l->n_l1;
@@ -1852,14 +1930,14 @@ int efs_kv_lsm_apply_room(struct efs_kv *kv, int admit)
     l = kv->ctx;
     lim = admit ? l->mem_budget / 4u * 3u : l->mem_budget;
     lsm_peek_lock(l);
-    int over = kv_memtable_bytes(l) >= lim;
+    int over = kv_unflushed_bytes(l) >= lim;
     int logged = l->room_logged;
     lsm_peek_unlock(l);
     if (!over && !admit && logged) {
         lsm_lock(l);
-        if (l->room_logged && kv_memtable_bytes(l) < lim) {
+        if (l->room_logged && kv_unflushed_bytes(l) < lim) {
             efs_telemetry_log(0, "kv-bound: apply resumed mt_bytes=%llu deferred=%llu\n",
-                    (unsigned long long)kv_memtable_bytes(l),
+                    (unsigned long long)kv_unflushed_bytes(l),
                     (unsigned long long)l->apply_deferred);
             l->room_logged = 0;
         }
@@ -1872,15 +1950,15 @@ int efs_kv_lsm_apply_room(struct efs_kv *kv, int admit)
     /* Flush now if L0 has room; otherwise this only kicks the compactor
      * (kv_maybe_flush_locked never waits on it). */
     lsm_lock(l);
-    if (kv_memtable_bytes(l) >= lim) {
+    if (kv_unflushed_bytes(l) >= lim) {
         rc = kv_maybe_flush_locked(l);
-        if (rc == EFS_OK && kv_memtable_bytes(l) >= lim) {
+        if (rc == EFS_OK && kv_unflushed_bytes(l) >= lim) {
             rc = EFS_ERR_BUSY;
             l->apply_deferred++;
             if (!l->room_logged) {
                 efs_telemetry_log(0, "kv-bound: apply deferred mt_bytes=%llu budget=%llu "
                         "l0_bytes=%llu l0_cap=%llu\n",
-                        (unsigned long long)kv_memtable_bytes(l),
+                        (unsigned long long)kv_unflushed_bytes(l),
                         (unsigned long long)l->mem_budget,
                         (unsigned long long)kv_l0_bytes(l),
                         (unsigned long long)kv_l0_cap(l));
@@ -1888,7 +1966,7 @@ int efs_kv_lsm_apply_room(struct efs_kv *kv, int admit)
             }
         } else if (rc == EFS_OK && l->room_logged) {
             efs_telemetry_log(0, "kv-bound: apply resumed mt_bytes=%llu deferred=%llu\n",
-                    (unsigned long long)kv_memtable_bytes(l),
+                    (unsigned long long)kv_unflushed_bytes(l),
                     (unsigned long long)l->apply_deferred);
             l->room_logged = 0;
         }
@@ -1995,10 +2073,23 @@ int efs_kv_lsm_sync_covered(struct efs_kv *kv,uint64_t prefix,int *covered)
         kv_wal_sync_covered(l->wal,prefix,covered);
 }
 
-struct efs_kv_lsm_view {
-    struct kv_seg **seg;
-    uint32_t n;
-};
+void kv_views_publish(struct kv_lsm *l, const struct seg_slot *neu, uint32_t nneu)
+{
+    struct efs_kv_lsm_view *v;
+
+    while ((v = l->held)) {
+        l->held = v->next;
+        /* Room for KV_RANGE_N was allocated at the pin; newest first, like l0. */
+        memmove(v->seg + nneu, v->seg, v->n * sizeof(*v->seg));
+        for (uint32_t i = 0; i < nneu; i++) {
+            v->seg[i] = neu[nneu - 1 - i].seg;
+            kv_seg_pin(v->seg[i]);
+        }
+        v->n += nneu;
+        kv_imm_unref(v->imm);
+        __atomic_store_n(&v->imm, NULL, __ATOMIC_RELEASE);
+    }
+}
 
 int efs_kv_lsm_view_pin(struct efs_kv *kv, struct efs_kv_lsm_view **out)
 {
@@ -2013,12 +2104,31 @@ int efs_kv_lsm_view_pin(struct efs_kv *kv, struct efs_kv_lsm_view **out)
     if (!v)
         return EFS_ERR_NOMEM;
     lsm_lock(l);
-    v->seg = calloc(l->n_l0 + l->n_l1 ? l->n_l0 + l->n_l1 : 1,
+    /* The view is every applied row. The live memtable joins it as imm; BUSY while the last one is still
+     * being written, and the caller comes back. */
+    if (l->mt.n || l->pending_mt.n) {
+        int rc = kv_freeze_locked(l);
+        if (rc != EFS_OK) {
+            lsm_unlock(l);
+            free(v);
+            return rc;
+        }
+    }
+    const int take_imm = l->imm && !l->imm->in_l0;
+    v->seg = calloc((size_t)l->n_l0 + l->n_l1 + (take_imm ? KV_RANGE_N : 1),
                     sizeof(*v->seg));
     if (!v->seg) {
         lsm_unlock(l);
         free(v);
         return EFS_ERR_NOMEM;
+    }
+    v->l = l;
+    v->gen = l->imm ? l->imm->gen : 0;
+    if (take_imm) {
+        v->imm = l->imm;
+        __atomic_add_fetch(&v->imm->refs, 1, __ATOMIC_RELAXED);
+        v->next = l->held;
+        l->held = v;
     }
     for (i = 0; i < l->n_l0; i++) {
         v->seg[v->n] = l->l0[i].seg;
@@ -2035,8 +2145,8 @@ int efs_kv_lsm_view_pin(struct efs_kv *kv, struct efs_kv_lsm_view **out)
     return EFS_OK;
 }
 
-int efs_kv_lsm_view_get(struct efs_kv_lsm_view *v, const uint8_t *key,
-                        uint32_t klen, uint8_t *val, uint32_t *vlen)
+static int view_get_locked(struct efs_kv_lsm_view *v, const uint8_t *key,
+                           uint32_t klen, uint8_t *val, uint32_t *vlen)
 {
     struct kv_buf b;
     uint32_t i;
@@ -2044,6 +2154,23 @@ int efs_kv_lsm_view_get(struct efs_kv_lsm_view *v, const uint8_t *key,
     if (!v || !key || klen == 0 || !vlen)
         return EFS_ERR_INVAL;
     memset(&b, 0, sizeof(b));
+    if (v->imm) {
+        int found;
+        uint32_t at = kv_mtab_pos(&v->imm->mt, key, klen, &found);
+        if (found) {
+            const struct kv_ent *e = v->imm->mt.e[at];
+            if (e->op == KV_OP_DEL)
+                return EFS_ERR_NOT_FOUND;
+            if (*vlen < e->vlen || (e->vlen > 0 && !val)) {
+                *vlen = e->vlen;
+                return EFS_ERR_NOMEM;
+            }
+            if (e->vlen)
+                memcpy(val, e->val, e->vlen);
+            *vlen = e->vlen;
+            return EFS_OK;
+        }
+    }
     for (i = 0; i < v->n; i++) {
         uint8_t op = 0;
         int rc = kv_seg_get(v->seg[i], key, klen, &b, &op);
@@ -2073,14 +2200,38 @@ int efs_kv_lsm_view_get(struct efs_kv_lsm_view *v, const uint8_t *key,
     return EFS_ERR_NOT_FOUND;
 }
 
+/* Shared lock: the flush thread swaps the memtable for segments under the exclusive one. */
+int efs_kv_lsm_view_get(struct efs_kv_lsm_view *v, const uint8_t *key,
+                        uint32_t klen, uint8_t *val, uint32_t *vlen)
+{
+    if (!v || !key || klen == 0 || !vlen)
+        return EFS_ERR_INVAL;
+    int taken = v->l ? lsm_rlock(v->l) : 0;
+    int rc = view_get_locked(v, key, klen, val, vlen);
+    if (v->l)
+        lsm_runlock(v->l, taken);
+    return rc;
+}
+
 void efs_kv_lsm_view_unpin(struct efs_kv_lsm_view *v)
 {
     uint32_t i;
 
     if (!v)
         return;
+    /* A view whose memtable reached L0, or whose store is closed, is on no list. */
+    if (v->l && __atomic_load_n(&v->imm, __ATOMIC_ACQUIRE)) {
+        lsm_lock(v->l);
+        for (struct efs_kv_lsm_view **p = &v->l->held; *p; p = &(*p)->next)
+            if (*p == v) {
+                *p = v->next;
+                break;
+            }
+        lsm_unlock(v->l);
+    }
     for (i = 0; i < v->n; i++)
         kv_seg_unpin(v->seg[i]);
+    kv_imm_unref(v->imm);
     free(v->seg);
     free(v);
 }
@@ -2133,7 +2284,7 @@ int efs_kv_lsm_snapshot_pin(struct efs_kv *kv, uint64_t mt_limit,
     uint64_t slots=(uint64_t)l->n_l0+l->n_l1;
     uint64_t arrays=(slots?slots:1)*(sizeof(*s->pinned)+sizeof(*s->input.l0));
     if(slots>UINT32_MAX || sizeof(*s)>mt_limit || arrays>mt_limit-sizeof(*s) ||
-       kv_memtable_bytes(l)>mt_limit-sizeof(*s)-arrays){rc=EFS_ERR_BUSY;goto unlock;}
+       kv_unflushed_bytes(l)>mt_limit-sizeof(*s)-arrays){rc=EFS_ERR_BUSY;goto unlock;}
     rc=kv_mtab_merge(&l->mt,&l->pending_mt);
     if(rc!=EFS_OK)goto unlock;
     count=l->n_l0+l->n_l1;
@@ -2147,13 +2298,15 @@ int efs_kv_lsm_snapshot_pin(struct efs_kv *kv, uint64_t mt_limit,
         seg_slot_set(&s->input.l0[s->input.n_l0],s->pinned[i]);
         s->input.n_l0++;
     }
-    if (l->mt.n) {
-        s->input.mt.e=calloc(l->mt.n,sizeof(*s->input.mt.e));
-        s->input.mt.pfx=malloc(l->mt.n*sizeof(*s->input.mt.pfx));
+    const struct kv_mtab *older = l->imm ? &l->imm->mt : NULL;
+    const uint32_t rows = l->mt.n + (older ? older->n : 0);
+    if (rows) {
+        s->input.mt.e=calloc(rows,sizeof(*s->input.mt.e));
+        s->input.mt.pfx=malloc(rows*sizeof(*s->input.mt.pfx));
         if (!s->input.mt.e || !s->input.mt.pfx) {
             rc=EFS_ERR_NOMEM; goto unlock;
         }
-        s->input.mt.cap=l->mt.n;
+        s->input.mt.cap=rows;
     }
     memcpy(s->input.query_revision,l->query_revision,sizeof(l->query_revision));
     memcpy(s->input.query_lineage,l->query_lineage,sizeof(l->query_lineage));
@@ -2161,8 +2314,12 @@ int efs_kv_lsm_snapshot_pin(struct efs_kv *kv, uint64_t mt_limit,
     memcpy(s->input.transaction_activity,l->transaction_activity,sizeof(l->transaction_activity));
     memcpy(s->input.metadata_revision,l->metadata_revision,
            sizeof(l->metadata_revision));
-    /* Entries are already sorted, so each insertion is an append. */
-    for (uint32_t i=0;i<l->mt.n;i++) {
+    /* Entries are already sorted, so each insertion of the first pass is an append. */
+    for (uint32_t i=0;older && i<older->n && rc==EFS_OK;i++) {
+        const struct kv_ent *e=older->e[i];
+        rc=kv_mtab_set(&s->input.mt,e->op,e->key,e->klen,e->val,e->vlen);
+    }
+    for (uint32_t i=0;i<l->mt.n && rc==EFS_OK;i++) {
         const struct kv_ent *e=l->mt.e[i];
         rc=kv_mtab_set(&s->input.mt,e->op,e->key,e->klen,e->val,e->vlen);
         if (rc!=EFS_OK) break;
@@ -2408,6 +2565,8 @@ static int vx_write(struct vx_buf *b, const void *p, size_t n)
 
 
 struct vx_src {
+    const struct kv_mtab *mt; /* a memtable source, else seg and it */
+    uint32_t mi;
     struct kv_seg *seg;
     struct kv_seg_iter *it;
     const uint8_t *key;
@@ -2420,6 +2579,19 @@ struct vx_src {
 
 static int vx_pull(struct vx_src *s)
 {
+    if (s->mt) {
+        if (s->mi >= s->mt->n) {
+            s->done = 1;
+            return EFS_OK;
+        }
+        const struct kv_ent *e = s->mt->e[s->mi++];
+        s->key = e->key;
+        s->klen = e->klen;
+        s->val = e->val;
+        s->vlen = e->vlen;
+        s->op = e->op;
+        return EFS_OK;
+    }
     int rc = kv_seg_iter_next(s->it, &s->key, &s->klen, &s->val, &s->vlen,
                               &s->op);
 
@@ -2522,6 +2694,20 @@ int efs_kv_lsm_view_export(struct efs_kv_lsm_view *v, uint8_t group,
     if (!v || !path || (group != 0 && group != 2)) {
         free(wkbuf);
         return EFS_ERR_INVAL;
+    }
+    /* Raft compacts its log on the strength of this file: the rows must be durable here first. This runs
+     * off the pump, so waiting for the flush costs no heartbeat. */
+    if (v->gen) { /* by then the flush has swapped the memtable out of the view */
+        struct kv_lsm *l = v->l;
+        lsm_lock(l);
+        while (l->done_gen < v->gen && !l->io_failed)
+            lsm_cond_wait(l, &l->cv);
+        rc = l->done_gen >= v->gen ? EFS_OK : EFS_ERR_IO;
+        lsm_unlock(l);
+        if (rc != EFS_OK) {
+            free(wkbuf);
+            return rc;
+        }
     }
     cap = v->n ? v->n : 1;
     src = calloc(cap, sizeof(*src));
@@ -2680,6 +2866,8 @@ out:
     if (rc != EFS_OK)
         unlink(tmp);
     for (i = 0; i < nsrc; i++) {
+        if (src[i].mt)
+            continue;
         kv_seg_iter_close(src[i].it);
         kv_seg_close(src[i].seg);
     }
@@ -2698,7 +2886,11 @@ int efs_kv_lsm_quiesce(struct efs_kv *kv)
     l = kv->ctx;
     lsm_lock(l);
     l0max = l->cfg.l0_max ? l->cfg.l0_max : KV_LSM_L0_DEFAULT;
-    while (!l->io_failed && (l->compact_busy || l->n_l0 >= l0max)) {
+    while (!l->io_failed && (l->imm || l->compact_busy || l->n_l0 >= l0max)) {
+        if (l->imm) {
+            lsm_cond_wait(l, &l->cv);
+            continue;
+        }
         if (!l->compact_started) {
             int rc = kv_compact_locked(l, 0);
 

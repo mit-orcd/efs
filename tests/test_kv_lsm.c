@@ -13,6 +13,7 @@
 #include "../src/kv/kv_lsm_internal.h"
 
 #include <dirent.h>
+#include <limits.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
@@ -428,6 +429,41 @@ static void test_scan_from(void)
     efs_kv_lsm_close(kv);
 }
 
+/* The log file appends go to: the highest number with a header (the one above it is only prepared). */
+static void current_wal(char *path, size_t cap)
+{
+    unsigned top = 0;
+    DIR *d = opendir(g_dir);
+    struct dirent *e;
+    while (d && (e = readdir(d)) != NULL)
+        if (!strncmp(e->d_name, "wal.", 4) && (unsigned)atoi(e->d_name + 4) > top) {
+            char p[PATH_MAX], magic[8];
+            snprintf(p, sizeof(p), "%s/%s", g_dir, e->d_name);
+            FILE *f = fopen(p, "rb");
+            if (f && fread(magic, 1, 8, f) == 8 && !memcmp(magic, "EFSKVW01", 8))
+                top = (unsigned)atoi(e->d_name + 4);
+            if (f) fclose(f);
+        }
+    if (d) closedir(d);
+    snprintf(path, cap, "%s/wal.%u", g_dir, top);
+}
+
+/* Where the records of a log file end: after its 20-byte header, before any reserved zeros. */
+static uint64_t wal_records_end(const char *path)
+{
+    FILE *f = fopen(path, "rb");
+    uint8_t h[8];
+    uint64_t end = 20;
+    if (!f || fseeko(f, 20, SEEK_SET)) { if (f) fclose(f); return 0; }
+    while (fread(h, 1, sizeof(h), f) == sizeof(h)) {
+        uint32_t len = (uint32_t)h[4] | (uint32_t)h[5] << 8 | (uint32_t)h[6] << 16 | (uint32_t)h[7] << 24;
+        if (!len || len > KV_LSM_REC_MAX || fseeko(f, len, SEEK_CUR)) break;
+        end += 8 + len;
+    }
+    fclose(f);
+    return end;
+}
+
 /* Recovery must remove the discarded bytes, not merely stop replay: a new
  * acknowledged record must still be reachable after a second process crash. */
 static void test_torn_tail(void)
@@ -451,9 +487,10 @@ static void test_torn_tail(void)
         CHECK(kv && get_is(kv, "good", "yes") == EFS_OK, "normal reserved EOF recovery");
         if (!kv) return;
         efs_kv_lsm_close(kv);
-        char path[600]; struct stat before, after;
-        snprintf(path, sizeof(path), "%s/wal", g_dir);
-        CHECK(!stat(path, &before), "prefix length");
+        char path[600];
+        current_wal(path, sizeof(path));
+        uint64_t end = wal_records_end(path);
+        CHECK(end > 20 && !truncate(path, (off_t)end), "prefix length");
         FILE *f = fopen(path, "ab");
         CHECK(f != NULL, "open append invalid tail");
         if (!f) return;
@@ -464,7 +501,6 @@ static void test_torn_tail(void)
         if (child == 0) {
             kv = open_store(EFS_KV_LSM_SYNC, 0);
             if (!kv || get_is(kv, "good", "yes") != EFS_OK ||
-                stat(path, &after) || after.st_size != before.st_size ||
                 put_s(kv, "after", "acknowledged") != EFS_OK) _exit(2);
             _exit(0); /* No destructor or compaction may mask the WAL defect. */
         }
@@ -540,6 +576,10 @@ static void test_bulk_auto_compact(void)
         snprintf(k, sizeof(k), "bulk/%06d", i);
         snprintf(v, sizeof(v), "value-for-%06d-padding-padding", i);
         if (put_s(kv, k, v) != EFS_OK)
+            bad++;
+        /* A put does not wait for the flush thread (K369): without this a slow host writes everything out in a
+         * few large flushes and L0 never holds enough files to compact. */
+        if (i % 300 == 299 && efs_kv_lsm_flush(kv) != EFS_OK)
             bad++;
     }
     CHECK(bad == 0, "bulk puts");
@@ -825,6 +865,52 @@ static void test_l1_grows(void)
     efs_kv_lsm_close(kv);
 }
 
+static int count_cb(void *user, const uint8_t *key, uint32_t klen,
+                    const uint8_t *val, uint32_t vlen)
+{
+    (void)key; (void)klen; (void)val; (void)vlen;
+    ++*(int *)user;
+    return 0;
+}
+
+/* A scan keeps its merge sources in a fixed stack array and takes the heap past it. One L0 file per flush walks
+ * the source count over that edge (K369: the array was one short of the limit, and a prefix scan overflowed it). */
+static void test_scan_many_sources(void)
+{
+    struct efs_kv_lsm_cfg cfg;
+    struct efs_kv *kv;
+    char k[3] = {0, 'k', 0};
+    int i, bad = 0, at = 0, past = 0;
+    struct efs_kv_scan_stats st;
+
+    rmtree(g_dir);
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.sync_mode = EFS_KV_LSM_NOSYNC;
+    cfg.memtable_max = 4u * 1024u * 1024u;
+    cfg.l0_max = 1000;
+    kv = efs_kv_lsm_open(g_dir, &cfg);
+    CHECK(kv != NULL, "open many sources");
+    if (!kv)
+        return;
+    for (i = 0; i < 136; i++) {
+        int n = 0;
+
+        k[0] = (char)(i + 1);
+        if (put_s(kv, k, "v") != EFS_OK || efs_kv_lsm_flush(kv) != EFS_OK)
+            bad++;
+        efs_kv_lsm_scan_stats(NULL, 1);
+        if (efs_kv_scan(kv, count_cb, &n) != EFS_OK || n != i + 1)
+            bad++;
+        efs_kv_lsm_scan_stats(&st, 1);
+        /* sources: every segment plus the live memtable */
+        at += st.segs + 1 == KV_SCAN_STACK_SRCS;
+        past += st.segs + 1 == KV_SCAN_STACK_SRCS + 1;
+    }
+    CHECK(bad == 0, "scan across 1 to 136 segments");
+    CHECK(at && past, "scanned at the stack array's size and one past it");
+    efs_kv_lsm_close(kv);
+}
+
 /* 49 L0 files: a one-run flush still fits, but the pump must not walk
  * the memtable to discover that. nowait refuses; the waiting flush
  * still places the run. */
@@ -863,7 +949,9 @@ static void test_flush_nowait(void)
     /* D10: admission is L0 bytes (1 GiB), not a file count. 51 tiny files
      * are far under that, so the nowait flush places the run. */
     CHECK(efs_kv_lsm_flush_nowait(kv) == EFS_OK, "nowait under the byte cap");
-    CHECK(efs_kv_lsm_seg_count(kv, &l0, &l1) == EFS_OK && l0 == 51,
+    /* It only freezes: the flush thread publishes, the waiting form waits for it. */
+    CHECK(efs_kv_lsm_flush(kv) == EFS_OK &&
+          efs_kv_lsm_seg_count(kv, &l0, &l1) == EFS_OK && l0 == 51,
           "nowait flush published");
     efs_kv_lsm_close(kv);
 }
@@ -2274,22 +2362,10 @@ static void test_apply_scope(void)
  }
  int status=0;waitpid(child,&status,0);CHECK(WIFEXITED(status)&&!WEXITSTATUS(status),"torn record child committed");
  char wal[1024];
- snprintf(wal,sizeof(wal),"%s/wal",g_dir);
+ current_wal(wal,sizeof(wal));
  /* Linux reserves a zero-filled tail; tear the logical record, not allocation. */
- FILE *f=fopen(wal,"rb");uint64_t end=0;uint8_t header[8];
- CHECK(f!=NULL,"read owned WAL record lengths");
- if(f) {
-  while(fread(header,1,sizeof(header),f)==sizeof(header)) {
-   uint32_t length=(uint32_t)header[4]|(uint32_t)header[5]<<8|
-                   (uint32_t)header[6]<<16|(uint32_t)header[7]<<24;
-   if(!length)break;
-   CHECK(length>=4 && length<=KV_LSM_REC_MAX,"bounded valid fixture record");
-   if(length<4 || length>KV_LSM_REC_MAX)break;
-   end+=8+length;if(fseeko(f,length,SEEK_CUR))break;
-  }
-  fclose(f);
- }
- CHECK(end>8 && !truncate(wal,(off_t)end-1),"tear final actual record before reserved tail");
+ uint64_t end=wal_records_end(wal);
+ CHECK(end>28 && !truncate(wal,(off_t)end-1),"tear final actual record before reserved tail");
  kv=open_store(EFS_KV_LSM_SYNC,0);
  CHECK(kv && get_is(kv,"a","base")==EFS_OK && get_is(kv,"cursor","3")==EFS_OK,"torn atomic record exposes neither effects nor frontier");
  if(kv)efs_kv_lsm_close(kv);
@@ -2451,6 +2527,7 @@ int main(int argc, char **argv)
     RUN(test_compact_full_l0);
     RUN(test_l1_grows);
     RUN(test_flush_nowait);
+    RUN(test_scan_many_sources);
     RUN(test_pinned_view);
     RUN(test_peek_beside_reader);
     RUN(test_peeks_during_flush);

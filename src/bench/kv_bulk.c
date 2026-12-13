@@ -446,7 +446,7 @@ static void load_bulk(const char *dir, struct plan *pl, int threads)
     snprintf(path, sizeof(path), "%s/MANIFEST", dir);
     FILE *in = fopen(body, "r"), *out = fopen(tmp, "w");
     if (!in || !out) { perror("MANIFEST"); exit(1); }
-    fprintf(out, "KVLSM1 %" PRIu64 "\n", next_seq);
+    fprintf(out, "KVLSM2 %" PRIu64 " %u\n", next_seq, EFS_KV_READER_SUPPORTED);
     while (fgets(line, sizeof(line), in)) fputs(line, out);
     fclose(in);
     if (fflush(out) || fsync(fileno(out)) || fclose(out) || rename(tmp, path)) { perror(path); exit(1); }

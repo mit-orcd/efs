@@ -1,5 +1,10 @@
 #ifndef EFS_KV_LSM_INTERNAL_H
 #define EFS_KV_LSM_INTERNAL_H
+/* Lock order: writers -> mu -> view_rw -> peek_mu; cand_mu and the WAL's own mutex are leaves (the WAL mutex is
+ * taken under mu at a freeze, never the other way round). manifest_busy is not a mutex but a flag under mu,
+ * waited for on cv: its owner may drop mu while it writes the MANIFEST, so no order against mu exists to
+ * break. Publishers of a MANIFEST (flush thread, compaction, reader requirement) hold it from the snapshot of
+ * the level lists to the rename, so MANIFESTs reach disk in the order their lists were taken. */
 #include "kv_order.h"
 
 #include "efs/checksum.h"
@@ -35,6 +40,9 @@
 #define KV_LSM_MEM_DEFAULT  (4u * 1024u * 1024u)
 #define KV_LSM_L0_DEFAULT   4u
 #define KV_LSM_MAX_SEGS     64u
+/* Merge sources a scan holds on its stack before it takes the heap (not a limit): two levels of segments, then staging,
+ * pending, the live memtable and the frozen one. */
+#define KV_SCAN_STACK_SRCS (KV_LSM_MAX_SEGS * 2 + 4)
 /* Query-source scan scratch, distinct from borrowed authoritative indexes.
  * At most 256 private block buffers of 128 KiB plus fixed iterator/merge
  * objects; broad or oversized input refuses without poisoning the store. */
@@ -77,7 +85,12 @@ void kv_buf_free(struct kv_buf *b);
 
 struct kv_wal;
 
-int kv_wal_open(const char *path, int sync_mode, struct kv_wal **out);
+/* Replays <dir>/wal.<n> through cb, removes what does not continue the log and opens it for appends.
+ * prealloc is what a new file reserves. */
+int kv_wal_open(const char *dir, int sync_mode, uint64_t prealloc,
+                int (*cb)(void *user, uint8_t op, const uint8_t *key,
+                          uint32_t klen, const uint8_t *val, uint32_t vlen),
+                void *user, struct kv_wal **out);
 void kv_wal_close(struct kv_wal *w);
 /* Appends one record and returns only once it is durable (SYNC mode).
  * Concurrent callers share one fsync. *out_seq is the record's position in
@@ -91,14 +104,11 @@ int kv_wal_detach(struct kv_wal *w,uint64_t *prefix);
 int kv_wal_sync_prefix(struct kv_wal *w,uint64_t prefix);
 int kv_wal_sync_now(struct kv_wal *w);
 int kv_wal_sync_covered(struct kv_wal *w,uint64_t prefix,int *covered);
-/* Empties the log; call only after the memtable is a durable segment. */
-/* Reset only when every appended record is already in durable segments.
- * Otherwise retain the entire WAL so the unapplied tail survives a crash. */
-int kv_wal_reset(struct kv_wal *w, uint64_t applied);
-int kv_wal_replay(const char *path,
-                  int (*cb)(void *user, uint8_t op, const uint8_t *key,
-                            uint32_t klen, const uint8_t *val, uint32_t vlen),
-                  void *user);
+/* A flush: prepare_next, switch (every record logged is applied, so the older files hold only what the flush
+ * writes), and after its MANIFEST is durable drop_old. */
+int kv_wal_prepare_next(struct kv_wal *w);
+int kv_wal_switch(struct kv_wal *w, uint64_t applied);
+int kv_wal_drop_old(struct kv_wal *w);
 
 /* --- engine (shared by kv_lsm.c and kv_compact.c) -------------------- */
 
@@ -198,6 +208,37 @@ static inline int seg_slot_excludes(const struct seg_slot *sl, int r)
     return r < sl->rlo || r > sl->rhi;
 }
 
+/* A frozen memtable: immutable from the freeze on. The flush thread writes it to L0 segments; readers and
+ * pinned views hold it as the source right behind the live memtable. Freed by the last reference. */
+struct kv_imm {
+    struct kv_mtab mt;
+    uint32_t refs;            /* atomic */
+    uint64_t gen;             /* freeze number; done_gen reaches it once it is a durable segment */
+    uint64_t upto;            /* last WAL append number in it */
+    int switched;             /* the log moved on: older files hold only what is in here */
+    uint64_t query[4096];     /* query_revision at the freeze */
+    int in_l0;                /* its segments are in L0: a view pinned now takes those, not this */
+};
+
+static inline void kv_imm_unref(struct kv_imm *im)
+{
+    if (im && __atomic_sub_fetch(&im->refs, 1, __ATOMIC_ACQ_REL) == 0) {
+        void kv_mtab_clear(struct kv_mtab *m);
+        kv_mtab_clear(&im->mt);
+        free(im);
+    }
+}
+
+/* A pinned view: the segments of that moment, newest first. */
+struct efs_kv_lsm_view {
+    struct kv_seg **seg;
+    uint32_t n;
+    struct kv_imm *imm; /* newer than every segment, held only until its flush puts it in L0 */
+    uint64_t gen;       /* done_gen reaches it once every row of the view is durable */
+    struct kv_lsm *l;
+    struct efs_kv_lsm_view *next; /* l->held */
+};
+
 struct kv_lsm {
     void (*decode_error)(void *, const uint8_t *, uint32_t);
     void *decode_error_ctx;
@@ -246,6 +287,14 @@ struct kv_lsm {
     int compact_busy;
     int compact_req;
     int bp_logged;
+    /* The flush thread writes imm to segments; the apply thread only freezes (memory and the log's header). */
+    pthread_t flush_thr;
+    pthread_cond_t flush_cv;
+    int flush_started, flush_stop, flush_todo, flush_rc;
+    struct kv_imm *imm;       /* NULL when nothing is being flushed */
+    struct efs_kv_lsm_view *held; /* views holding imm until it is in L0 */
+    uint64_t freeze_gen, done_gen;
+    int manifest_busy;
     uint64_t l0_cap_bytes;  /* K22: cfg.l0_bytes or KV_LSM_L0_BYTES */
     uint64_t mem_budget;    /* K22: derived; see efs_kv_lsm_mem_budget */
     uint64_t apply_deferred;
@@ -494,9 +543,15 @@ struct msrc {
     int done;
 };
 
+/* The live memtable: what the next freeze takes. */
 static inline uint64_t kv_memtable_bytes(const struct kv_lsm *l)
 {
     return l->mt.bytes + l->pending_mt.bytes;
+}
+/* Everything not yet in a segment: what the memory budget bounds. */
+static inline uint64_t kv_unflushed_bytes(const struct kv_lsm *l)
+{
+    return kv_memtable_bytes(l) + (l->imm ? l->imm->mt.bytes : 0);
 }
 /* K22/W23: the engine's L0 byte cap (production KV_LSM_L0_BYTES). */
 static inline uint64_t kv_l0_cap(const struct kv_lsm *l)
@@ -512,12 +567,19 @@ void kv_mtab_clear(struct kv_mtab *m);
 uint32_t kv_mtab_pos(const struct kv_mtab *m, const uint8_t *key, uint32_t klen,
                      int *found);
 int kv_mtab_batch(struct kv_mtab *m, const struct efs_kv_item *items, uint32_t n);
+int kv_mtab_merge_full(struct kv_mtab *m, struct kv_mtab *pending);
 int kv_mtab_set(struct kv_mtab *m, uint8_t op, const uint8_t *key,
                 uint32_t klen, const uint8_t *val, uint32_t vlen);
 /* Advances past keys below lower; sets done at the end of the source. */
 int kv_msrc_advance(struct kv_lsm *l, struct msrc *s, const uint8_t *lower,
                     uint32_t lower_len);
+/* Caller holds mu and owns manifest_busy or is alone (open). */
 int kv_manifest_write(struct kv_lsm *l);
+/* Caller holds mu. Waits for manifest_busy, writes the lists as they stand; with drop_mu (outermost hold only)
+ * mu is released across the file I/O. */
+int kv_manifest_publish(struct kv_lsm *l, int drop_mu);
+/* The flush put `neu` in L0: every view holding the frozen memtable takes these segments instead (lock held). */
+void kv_views_publish(struct kv_lsm *l, const struct seg_slot *neu, uint32_t nneu);
 int kv_l1_cmp(const void *a, const void *b);
 /* Caller holds l->mu. Grows l->l1 so n_l1 may exceed KV_LSM_MAX_SEGS. */
 int kv_l1_reserve(struct kv_lsm *l, uint32_t need);
@@ -527,7 +589,11 @@ uint64_t kv_l0_bytes(const struct kv_lsm *l);
 
 /* Callers hold l->mu. kv_compact_locked(async=1) drops mu across the
  * merge and reacquires it before returning. */
-int kv_flush_locked(struct kv_lsm *l);
+/* Moves the memtable to imm for the flush thread. BUSY: one is still being written, or L0 has no room. */
+int kv_freeze_locked(struct kv_lsm *l);
+int kv_flusher_start(struct kv_lsm *l);
+/* Finishes the flush in hand; freezes nothing more. */
+void kv_flusher_stop(struct kv_lsm *l);
 int kv_compact_locked(struct kv_lsm *l, int async);
 int kv_maybe_flush_locked(struct kv_lsm *l);
 void kv_compactor_start(struct kv_lsm *l);

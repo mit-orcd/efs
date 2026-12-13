@@ -5,9 +5,11 @@
 - `kv_mem.c` — in-memory ordered KV for the simulator and unit tests.
 - `kv_lsm.c` — on-disk LSM store: memtable plus segment list, one internal lock serializing put/get/del/scan/batch.
 - `kv_lsm_internal.h` — private structs shared by the `kv_*.c` files.
-- `kv_wal.c` — write-ahead log for the memtable.
+- `kv_wal.c` — write-ahead log for the memtable: numbered files `wal.<n>`, switched and removed by a flush.
 - `kv_seg.c` — immutable sorted segment files and sparse block index.
-- `kv_compact.c` — memtable→segment flush and segment merging.
+- `kv_compact.c` — memtable→segment flush and segment merging. The flush thread, which writes the frozen memtable, is here too.
+
+Format: MANIFEST `KVLSM2` carries the reader bits, the WAL is `wal.<n>`. A store made by this binary carries every bit this binary knows.
 - `kv_snap.c` — snapshot export/import of the applied state.
 - `kv_key.c` — key encoding.
 - `kv_order.h` — the one unsigned byte ordering used in memory, segments and snapshot merge.

@@ -39,15 +39,16 @@ int main(void)
     assert(!efs_kv_put(kv,key,sizeof(key),value,sizeof(value)));assert(!efs_kv_lsm_flush(kv));
     efs_kv_lsm_close(kv);
     header(dir,line);unsigned long long seq;
-    assert(sscanf(line,"KVLSM1 %llu",&seq)==1);
-    char saved[128];snprintf(saved,sizeof(saved),"KVLSM1 %llu\n",seq);
-    /* KVLSM2 with a requirement and every other version/requirement are
-     * refused, never opened as an empty or partial store. */
-    char required[128];snprintf(required,sizeof(required),"KVLSM2 %llu 1\n",seq);
-    char padded[128];snprintf(padded,sizeof(padded),"KVLSM2 %llu 02\n",seq);
-    char three[128];snprintf(three,sizeof(three),"KVLSM2 %llu 3\n",seq);
-    const char *bad[]={required,padded,three,"KVLSM3 1 1\n","KVLSM2 1 0\n",
-        "KVLSM2 1 4294967298\n","KVLSM2 1 2 extra\n","KVLSM2 1 -1\n","KVLSM2 1 8\n","KVLSM2 1 7\n"};
+    unsigned req=0;
+    assert(sscanf(line,"KVLSM2 %llu %u",&seq,&req)==2 && req==EFS_KV_READER_SUPPORTED);
+    char saved[128];snprintf(saved,sizeof(saved),"KVLSM2 %llu 8\n",seq);
+    /* A header without the numbered-log requirement (an older store) and every unknown version or
+     * requirement are refused, never opened as an empty or partial store. */
+    char required[128];snprintf(required,sizeof(required),"KVLSM2 %llu 9\n",seq);
+    char padded[128];snprintf(padded,sizeof(padded),"KVLSM2 %llu 08\n",seq);
+    char unnumbered[128];snprintf(unnumbered,sizeof(unnumbered),"KVLSM1 %llu\n",seq);
+    const char *bad[]={required,padded,unnumbered,"KVLSM3 1 8\n","KVLSM2 1 0\n","KVLSM2 1 2\n",
+        "KVLSM2 1 4294967304\n","KVLSM2 1 10 extra\n","KVLSM2 1 -1\n","KVLSM2 1 24\n","KVLSM2 1 15\n"};
     for(unsigned i=0;i<sizeof(bad)/sizeof(bad[0]);i++) {
         replace_header(dir,bad[i]);assert(!efs_kv_lsm_open(dir,NULL));
     }
@@ -58,38 +59,38 @@ int main(void)
     assert(!efs_kv_get(kv,key,sizeof(key),got,&bytes) && got[0]==41);
     assert(!efs_kv_put(kv,key,sizeof(key),value,sizeof(value)));assert(!efs_kv_lsm_flush(kv));
     efs_kv_lsm_close(kv);
-    header(dir,line);assert(sscanf(line,"KVLSM1 %llu",&seq)==1);
-    /* Requiring PACK_V2 is durable, idempotent and survives writes and
+    header(dir,line);assert(sscanf(line,"KVLSM2 %llu %u",&seq,&req)==2 && req==EFS_KV_READER_WAL_NUMBERED);
+    /* A store written with fewer capabilities (the bulk tool's) still gets one raised durably. Requiring PACK_V2 is durable, idempotent and survives writes and
      * reopen; only PACK_V2 may be required. */
     kv=efs_kv_lsm_open(dir,NULL);assert(kv);
     assert(efs_kv_lsm_require_reader(kv,1)==EFS_ERR_INVAL);
     assert(efs_kv_lsm_require_reader(kv,3)==EFS_ERR_INVAL);
     assert(!efs_kv_lsm_require_reader(kv,EFS_KV_READER_PACK_V2));
-    header(dir,line);unsigned req=0;
-    assert(sscanf(line,"KVLSM2 %llu %u",&seq,&req)==2 && req==EFS_KV_READER_PACK_V2);
+    header(dir,line);req=0;
+    assert(sscanf(line,"KVLSM2 %llu %u",&seq,&req)==2 && req==(EFS_KV_READER_WAL_NUMBERED|EFS_KV_READER_PACK_V2));
     assert(!efs_kv_lsm_require_reader(kv,EFS_KV_READER_PACK_V2));
     assert(!efs_kv_put(kv,key,sizeof(key),value,sizeof(value)));assert(!efs_kv_lsm_flush(kv));
     assert(!efs_kv_lsm_compact(kv));efs_kv_lsm_close(kv);
     header(dir,line);req=0;
-    assert(sscanf(line,"KVLSM2 %llu %u",&seq,&req)==2 && req==EFS_KV_READER_PACK_V2);
+    assert(sscanf(line,"KVLSM2 %llu %u",&seq,&req)==2 && req==(EFS_KV_READER_WAL_NUMBERED|EFS_KV_READER_PACK_V2));
     kv=efs_kv_lsm_open(dir,NULL);assert(kv);bytes=sizeof(got);
     assert(!efs_kv_get(kv,key,sizeof(key),got,&bytes) && got[0]==41);
     efs_kv_lsm_close(kv);
     header(dir,line);assert(sscanf(line,"KVLSM2 %llu %u",&seq,&req)==2);
     kv=efs_kv_lsm_open(dir,NULL);assert(kv);
-    assert(efs_kv_lsm_require_reader(kv,8)==EFS_ERR_INVAL);
+    assert(efs_kv_lsm_require_reader(kv,16)==EFS_ERR_INVAL);
     assert(!efs_kv_lsm_require_reader(kv,EFS_KV_READER_SYMLINK));
-    header(dir,line);assert(sscanf(line,"KVLSM2 %llu %u",&seq,&req)==2 && req==6);
+    header(dir,line);assert(sscanf(line,"KVLSM2 %llu %u",&seq,&req)==2 && req==14);
     efs_kv_lsm_close(kv);kv=efs_kv_lsm_open(dir,NULL);assert(kv);
     assert(!efs_kv_lsm_require_reader(kv,EFS_KV_READER_PACK_V2));
-    header(dir,line);assert(sscanf(line,"KVLSM2 %llu %u",&seq,&req)==2 && req==6);
+    header(dir,line);assert(sscanf(line,"KVLSM2 %llu %u",&seq,&req)==2 && req==14);
     bytes=sizeof(got);assert(!efs_kv_get(kv,key,sizeof(key),got,&bytes) && got[0]==41);
     efs_kv_lsm_close(kv);
     assert(!nftw(dir,cleanup,32,FTW_DEPTH|FTW_PHYS));
     efs_test_path(dir,sizeof(dir),"efs-kv-link-gate-XXXXXX");assert(efs_test_mkdtemp(dir));
     kv=efs_kv_lsm_open(dir,NULL);assert(kv);
     assert(!efs_kv_lsm_require_reader(kv,EFS_KV_READER_SYMLINK));
-    header(dir,line);assert(sscanf(line,"KVLSM2 %llu %u",&seq,&req)==2 && req==4);
+    header(dir,line);assert(sscanf(line,"KVLSM2 %llu %u",&seq,&req)==2 && req==EFS_KV_READER_SUPPORTED);
     efs_kv_lsm_close(kv);kv=efs_kv_lsm_open(dir,NULL);assert(kv);efs_kv_lsm_close(kv);
     assert(!nftw(dir,cleanup,32,FTW_DEPTH|FTW_PHYS));
     for(int batch=0;batch<2;batch++) {
@@ -110,7 +111,7 @@ int main(void)
         q.new_value=target;q.new_len=sizeof(target);
         rc=batch?efs_txn_prepare_excl_batch(kv,&t,&parts,&q,1):efs_txn_prepare_excl(kv,&t,&parts,tk,tl,0,EFS_TXN_PUT,q.new_value,q.new_len);
         assert(!rc);header(dir,line);
-        assert(sscanf(line,"KVLSM2 %llu %u",&seq,&req)==2 && req==EFS_KV_READER_SYMLINK);
+        assert(sscanf(line,"KVLSM2 %llu %u",&seq,&req)==2 && req==EFS_KV_READER_SUPPORTED);
         efs_kv_lsm_close(kv);kv=efs_kv_lsm_open(dir,NULL);assert(kv);
         bn=sizeof(buf);assert(!efs_kv_get(kv,ik,il,buf,&bn));
         uint8_t *image=NULL;uint32_t image_len=0;
@@ -130,7 +131,7 @@ int main(void)
             int done=0;while(!done)assert(!efs_kv_import_step(im,&done));efs_kv_import_close(im);
         }
         free(image);header(dest,line);
-        assert(sscanf(line,"KVLSM2 %llu %u",&seq,&req)==2 && req==EFS_KV_READER_SYMLINK);
+        assert(sscanf(line,"KVLSM2 %llu %u",&seq,&req)==2 && req==EFS_KV_READER_SUPPORTED);
         efs_kv_lsm_close(copy);copy=efs_kv_lsm_open(dest,NULL);assert(copy);
         assert(!efs_txn_decide(copy,sh,&t,EFS_TXN_COMMIT));assert(!efs_txn_resolve(copy,&t,sh,EFS_TXN_COMMIT));
         bn=sizeof(buf);assert(!efs_kv_get(copy,tk,tl,buf,&bn)&&bn==sizeof(target)&&!memcmp(buf,target,bn));
@@ -140,6 +141,13 @@ int main(void)
         bn=sizeof(buf);assert(!efs_kv_get(kv,tk,tl,buf,&bn) && bn==sizeof(target) && !memcmp(buf,target,bn));
         efs_kv_lsm_close(kv);assert(!nftw(dir,cleanup,32,FTW_DEPTH|FTW_PHYS));
     }
-    puts("KV reader gate: unsupported KVLSM2 and malformed MANIFESTs refused, plain store stays KVLSM1, PACK_V2/SYMLINK requirements durable PASS");
+    /* A store that has only the unnumbered "wal" is refused and left untouched. */
+    efs_test_path(dir,sizeof(dir),"efs-kv-old-wal-XXXXXX");assert(efs_test_mkdtemp(dir));
+    char old[EFS_TEST_PATH+16];snprintf(old,sizeof(old),"%s/wal",dir);
+    FILE *w=fopen(old,"wb");assert(w&&!fclose(w));
+    assert(!efs_kv_lsm_open(dir,NULL));
+    snprintf(old,sizeof(old),"%s/MANIFEST",dir);assert(access(old,F_OK));
+    assert(!nftw(dir,cleanup,32,FTW_DEPTH|FTW_PHYS));
+    puts("KV reader gate: unsupported KVLSM2 and malformed MANIFESTs refused, every store requires the numbered log, an unnumbered one is refused, PACK_V2/SYMLINK requirements durable PASS");
     return 0;
 }

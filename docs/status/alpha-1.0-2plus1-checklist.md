@@ -492,7 +492,7 @@ Historical October 22 legend (retained):
 | K366 | write() of 4 KiB runs at about 0.17 GiB/s: the kernel sends one FUSE WRITE per call and each costs about 21 us | Client write path, per-request cost (alpha 1.2, with K339) | OPEN | no | [K366](k/K366.md) |
 | K367 | a metadata leader whose apply pass outlasts the election timeout sends no heartbeats and is deposed while healthy: fsync() and close() return EIO or wait 24-34 s | Server Raft pump, leader liveness under apply load (the leader side of the K342 follower stall) | VERIFY | yes | [K367](k/K367.md) |
 | K368 | one create in the metadata apply path does 17 key reads and 7 key writes, submitting 457 bytes to the store for 202 bytes of lasting rows | Server metadata apply path (`meta_apply`), store traffic per operation (with the KV work, K361); alpha 1.1, storage engine and fragments (the user, Dec 13 (wave 532)) | OPEN | no | [K368](k/K368.md) |
-| K369 | the metadata store's memtable flush runs on the pump thread under the host mutex, so every proposer of the group waits for it (up to 0.3 s at 4 MiB, 0.5 s at 64 MiB) | Server metadata store (kv flush) on the raft host's apply path; blocks alpha 1.0 (wave 519); gate for K360 step 1 | OPEN | yes | [K369](k/K369.md) |
+| K369 | the metadata store's memtable flush runs on the pump thread under the host mutex, so every proposer of the group waits for it (up to 0.3 s at 4 MiB, 0.5 s at 64 MiB) | Server metadata store (kv flush) on the raft host's apply path; blocks alpha 1.0 (wave 519); gate for K360 step 1 | VERIFY | yes | [K369](k/K369.md) |
 | K370 | fsync() returns EIO for data that is stored, because the client's report lookup is skipped once the send has used the whole 30 s | Client publication (report resolve after a slow send); found under K342; alpha 1.3 (the user, Dec 13) | OPEN | no | [K370](k/K370.md) |
 | K371 | a metadata leader under memory pressure steps down and no member campaigns: the group has no leader for 35-46 s | Server Raft leadership under store back-pressure; blocks alpha 1.0 only if the K342 rerun shows memory pressure without an injected fault; found by the K369 forced storm (Dec 13); alpha 1.1 with the storage engine's overload behaviour unless the rerun makes it a 1.0 blocker | OPEN | no | [K371](k/K371.md) |
 | K372 | open(O_CREAT/O_EXCL) returns EBUSY after 30 s and the file may appear later | Client errno mapping for a create refused under store back-pressure; blocks alpha 1.0 with K371 if the rerun shows it; found by the K369 forced storm (Dec 13); alpha 1.0 if the mapping is a one-line change | OPEN | no | [K372](k/K372.md) |
@@ -510,7 +510,7 @@ Historical October 22 legend (retained):
 | K384 | fsync() or close() returns 0 while the file's chunk mapping is still in an uncommitted background REPORT; a client death then loses the bytes with no error | Client publication slot (`client/write.c` 1919 `dirty_snap_take_record`, 1364 slot, 418 `report_retry_without_identity`, 7265/7272 marks); found by the K374 session while sizing K382 commit 2 | VERIFY | yes | [K384](k/K384.md) |
 | K385 | a write to a member restarted about 100 ms earlier is published one fragment short with all three members up | Client data path after a member restart; found by the K369 session in the k36 series, forced on devel | OPEN | no | [K385](k/K385.md) |
 
-Current counts: 20 FIXED / 233 VERIFIED / 23 VERIFY / 9 CLOSED / 9 DECIDED / 91 OPEN (385 rows).
+Current counts: 20 FIXED / 233 VERIFIED / 24 VERIFY / 9 CLOSED / 9 DECIDED / 90 OPEN (385 rows).
 <!-- K-REGISTER:END -->
 
 

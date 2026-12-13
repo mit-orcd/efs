@@ -38,7 +38,7 @@ int main(void)
     assert(efs_test_mkdtemp(dir));segment(dir,30,0);segment(dir,20,1);
     char path[EFS_TEST_PATH+256];snprintf(path,sizeof(path),"%s/MANIFEST",dir);
     FILE *f=fopen(path,"w");assert(f);
-    assert(fprintf(f,"KVLSM1 31\n0 20\n0 30\n")>0);assert(!fclose(f));
+    assert(fprintf(f,"KVLSM2 31 8\n0 20\n0 30\n")>0);assert(!fclose(f));
     struct efs_kv_lsm_cfg cfg={.memtable_max=1<<20,.l0_max=64};
     for(unsigned pass=0;pass<3;pass++) {
         struct efs_kv *kv=efs_kv_lsm_open(dir,&cfg);assert(kv);

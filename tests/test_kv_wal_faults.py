@@ -45,109 +45,186 @@ static int fault_fallocate(int fd,int mode,off_t start,off_t len) {
 #endif
 #undef fdatasync
 static unsigned mask;
+static uint8_t order[64];static unsigned norder;
 static int count_record(void *u,uint8_t op,const uint8_t *k,uint32_t kl,const uint8_t *v,uint32_t vl) {
     (void)op;(void)k;(void)kl;(void)v;(void)vl;(*(unsigned*)u)++;return EFS_OK;
 }
+static int record(void *u,uint8_t op,const uint8_t *k,uint32_t kl,const uint8_t *v,uint32_t vl) {
+    (void)u;(void)op;(void)v;(void)vl;assert(kl==1);mask|=1u<<(*k-'A');if(norder<sizeof(order))order[norder++]=*k;return EFS_OK;
+}
+struct store {char dir[EFS_TEST_PATH];char wal[EFS_TEST_PATH+32];};
+static void store_new(struct store *s) {
+    efs_test_path(s->dir,sizeof(s->dir),"efs-wal-XXXXXX");assert(efs_test_mkdtemp(s->dir));
+    snprintf(s->wal,sizeof(s->wal),"%s/wal.1",s->dir);
+}
+static void store_gone(struct store *s) {
+    for(unsigned i=0;i<16;i++){char p[EFS_TEST_PATH+32];snprintf(p,sizeof(p),"%s/wal.%u",s->dir,i);unlink(p);}
+    assert(!rmdir(s->dir));
+}
+static struct kv_wal *open_wal(struct store *s,int (*cb)(void*,uint8_t,const uint8_t*,uint32_t,const uint8_t*,uint32_t),void *u) {
+    struct kv_wal *w=NULL;mask=0;norder=0;assert(!kv_wal_open(s->dir,EFS_KV_LSM_SYNC,1u<<20,cb,u,&w));return w;
+}
+static int replay_fails(struct store *s) {
+    struct kv_wal *w=NULL;mask=0;norder=0;return kv_wal_open(s->dir,EFS_KV_LSM_SYNC,1u<<20,record,NULL,&w);
+}
 static void reservation(void) {
-    char path[EFS_TEST_PATH];efs_test_path(path,sizeof(path),"efs-wal-reserve-XXXXXX");int fd=efs_test_mkstemp(path);assert(fd>=0);close(fd);
+    struct store s;store_new(&s);
     struct kv_wal *w;uint64_t seq;char val[1024];memset(val,0x5a,sizeof(val));
     struct efs_kv_item item={EFS_KV_PUT,(const uint8_t*)"X",1,(const uint8_t*)val,sizeof(val)};
-    assert(kv_wal_open(path,EFS_KV_LSM_SYNC,&w)==EFS_OK);assert(kv_wal_hold(w,1)==EFS_OK);
-    for(unsigned i=0;i<1500;i++) {
-        assert(kv_wal_append(w,&item,1,&seq)==EFS_OK);
-        assert(w->allocated_bytes >= w->bytes && w->allocated_bytes-w->bytes < 1048576);
-    }
-    assert(kv_wal_hold(w,0)==EFS_OK);kv_wal_close(w);
-    unsigned count=0;assert(kv_wal_replay(path,count_record,&count)==EFS_OK && count==1500);
-    struct stat st;assert(!stat(path,&st));uint64_t valid=st.st_size;
-    assert(kv_wal_open(path,EFS_KV_LSM_SYNC,&w)==EFS_OK && w->bytes==valid);
-    assert(kv_wal_append(w,&item,1,&seq)==EFS_OK);assert(kv_wal_reset(w,seq-1)==EFS_OK && w->bytes>valid);
-    assert(kv_wal_reset(w,seq)==EFS_OK && w->bytes==0 && w->allocated_bytes==0);
-    assert(kv_wal_append(w,&item,1,&seq)==EFS_OK);kv_wal_close(w);count=0;
-    assert(kv_wal_replay(path,count_record,&count)==EFS_OK && count==1);unlink(path);
+    unsigned count=0;w=open_wal(&s,count_record,&count);assert(!kv_wal_hold(w,1));
+#ifdef __linux__
+    allocation_calls=0;
+#endif
+    for(unsigned i=0;i<1500;i++)assert(!kv_wal_append(w,&item,1,&seq));
+#ifdef __linux__
+    assert(!allocation_calls); /* an append never allocates, past the reservation included */
+#endif
+    assert(!kv_wal_hold(w,0));kv_wal_close(w);
+    w=open_wal(&s,count_record,&count);assert(count==1500);
+    struct stat st;assert(!stat(s.wal,&st)&&(uint64_t)st.st_size>=w->bytes);
+    kv_wal_close(w);store_gone(&s);
 }
 
-static int record(void *u,uint8_t op,const uint8_t *k,uint32_t kl,const uint8_t *v,uint32_t vl) {
-    (void)u;(void)op;(void)v;(void)vl;assert(kl==1);mask|=1u<<(*k-'A');return EFS_OK;
-}
 static void run(int sync_error) {
-    char path[EFS_TEST_PATH];efs_test_path(path,sizeof(path),"efs-wal-fault-XXXXXX");int fd=efs_test_mkstemp(path);assert(fd>=0);close(fd);
+    struct store s;store_new(&s);
     struct kv_wal *w;uint64_t seq;
     struct efs_kv_item item={EFS_KV_PUT,(const uint8_t*)"A",1,(const uint8_t*)"a",1};
-    assert(kv_wal_open(path,EFS_KV_LSM_SYNC,&w)==EFS_OK);
+    w=open_wal(&s,record,NULL);
     assert(kv_wal_append(w,&item,1,&seq)==EFS_OK);
     write_fail=!sync_error;sync_fail=sync_error;calls=0;item.key=(const uint8_t*)"B";
     assert(kv_wal_append(w,&item,1,&seq)==EFS_ERR_IO);
     write_fail=sync_fail=0;item.key=(const uint8_t*)"C";
     assert(kv_wal_append(w,&item,1,&seq)==EFS_ERR_IO && seq==0);
     assert(kv_wal_hold(w,1)==EFS_ERR_IO);
-    assert(kv_wal_reset(w,UINT64_MAX)==EFS_ERR_IO);
-    kv_wal_close(w);mask=0;
-    assert(kv_wal_replay(path,record,NULL)==EFS_OK);
+    assert(kv_wal_prepare_next(w)==EFS_ERR_IO && kv_wal_switch(w,UINT64_MAX)==EFS_ERR_IO);
+    assert(kv_wal_drop_old(w)==EFS_ERR_IO);
+    kv_wal_close(w);
+    w=open_wal(&s,record,NULL);
     assert(mask&1);assert(!(mask&4)); /* B's failed sync may or may not persist. */
-    assert(kv_wal_open(path,EFS_KV_LSM_SYNC,&w)==EFS_OK);
-    assert(kv_wal_append(w,&item,1,&seq)==EFS_OK);kv_wal_close(w);mask=0;
-    assert(kv_wal_replay(path,record,NULL)==EFS_OK && (mask&5)==5);
-    unlink(path);
+    assert(kv_wal_append(w,&item,1,&seq)==EFS_OK);kv_wal_close(w);
+    w=open_wal(&s,record,NULL);assert((mask&5)==5);kv_wal_close(w);
+    store_gone(&s);
 }
 static void allocation_fallback(void) {
 #ifdef __linux__
     int errors[]={EOPNOTSUPP,ENOSPC};
     for(unsigned i=0;i<sizeof(errors)/sizeof(errors[0]);i++) {
-        char path[EFS_TEST_PATH];efs_test_path(path,sizeof(path),"efs-wal-fallback-XXXXXX");int fd=efs_test_mkstemp(path);assert(fd>=0);close(fd);
+        struct store s;store_new(&s);
         struct kv_wal *w;uint64_t seq;
         struct efs_kv_item item={EFS_KV_PUT,(const uint8_t*)"A",1,(const uint8_t*)"a",1};
-        assert(kv_wal_open(path,EFS_KV_LSM_SYNC,&w)==EFS_OK);
         allocation_fail=errors[i];allocation_calls=0;
+        unsigned count=0;w=open_wal(&s,count_record,&count);
+        assert(allocation_calls==1);
         assert(kv_wal_append(w,&item,1,&seq)==EFS_OK);
-        assert(w->prealloc_off && w->bytes==w->allocated_bytes && allocation_calls==1);
         assert(kv_wal_append(w,&item,1,&seq)==EFS_OK && allocation_calls==1);
-        allocation_fail=0;kv_wal_close(w);unsigned count=0;
-        assert(kv_wal_replay(path,count_record,&count)==EFS_OK && count==2);unlink(path);
+        kv_wal_close(w);
+        w=open_wal(&s,count_record,&count);assert(count==2);
+        allocation_fail=0;kv_wal_close(w);store_gone(&s);
     }
 #endif
 }
+static uint64_t put(struct kv_wal *w,const char *key) {
+    uint64_t seq;struct efs_kv_item item={EFS_KV_PUT,(const uint8_t*)key,1,(const uint8_t*)"v",1};
+    assert(!kv_wal_append(w,&item,1,&seq));return seq;
+}
+static void expect_order(const char *keys) {assert(norder==strlen(keys)&&!memcmp(order,keys,norder));}
+static int gone(struct store *s,unsigned no) {
+    char p[EFS_TEST_PATH+32];snprintf(p,sizeof(p),"%s/wal.%u",s->dir,no);return access(p,F_OK)!=0;
+}
+/* A flush's switch and removal, and what a reopen does with each state a crash can leave. */
+static void rotation(void) {
+    struct store s;store_new(&s);
+    struct kv_wal *w=open_wal(&s,record,NULL);
+    put(w,"A");uint64_t h=put(w,"B");
+    assert(kv_wal_switch(w,h)==EFS_ERR_BUSY); /* no next file yet */
+    assert(!kv_wal_prepare_next(w) && !kv_wal_prepare_next(w) && !gone(&s,2));
+    assert(kv_wal_switch(w,h-1)==EFS_ERR_BUSY); /* a record is logged and not applied */
+    assert(!kv_wal_switch(w,h));
+    put(w,"C");
+    assert(!kv_wal_prepare_next(w) && kv_wal_switch(w,UINT64_MAX)==EFS_OK); /* old file already synced */
+    put(w,"D");
+    kv_wal_close(w);
+    /* Crash before the removal: every file replays, in order. A prepared empty file is dropped. */
+    w=open_wal(&s,record,NULL);expect_order("ABCD");
+    put(w,"E");assert(!kv_wal_prepare_next(w));kv_wal_close(w);
+    w=open_wal(&s,record,NULL);expect_order("ABCDE");assert(gone(&s,4));
+    assert(!kv_wal_prepare_next(w) && !kv_wal_switch(w,0) && !kv_wal_drop_old(w));
+    assert(gone(&s,1)&&gone(&s,2)&&gone(&s,3)&&!gone(&s,4));
+    put(w,"F");kv_wal_close(w);
+    w=open_wal(&s,record,NULL);expect_order("F");kv_wal_close(w);
+    store_gone(&s);
+}
+/* Power loss: the older file loses records while the newer one keeps its own. Nothing of the newer file may
+ * be replayed, whether the older one was cut inside a record or at a record boundary. */
+static void prefix_rule(void) {
+    for(unsigned torn=0;torn<2;torn++) {
+        struct store s;store_new(&s);
+        struct kv_wal *w=open_wal(&s,record,NULL);
+        assert(!kv_wal_hold(w,1));
+        put(w,"A");uint64_t first=w->bytes;put(w,"B");uint64_t end=w->bytes;
+        assert(!kv_wal_prepare_next(w) && !kv_wal_switch(w,UINT64_MAX));
+        put(w,"C");kv_wal_close(w);
+        assert(!truncate(s.wal,(off_t)(torn?end-1:first)));
+        w=open_wal(&s,record,NULL);expect_order("A");assert(gone(&s,2));
+        put(w,"D");kv_wal_close(w);
+        w=open_wal(&s,record,NULL);expect_order("AD");kv_wal_close(w);
+        store_gone(&s);
+    }
+}
+/* A barrier covers the older file before the newer one. */
+static void two_file_sync(void) {
+    struct store s;store_new(&s);
+    struct kv_wal *w=open_wal(&s,record,NULL);
+    assert(!kv_wal_hold(w,1));put(w,"A");
+    assert(!kv_wal_prepare_next(w) && !kv_wal_switch(w,UINT64_MAX));
+    put(w,"B");
+    pthread_mutex_lock(&sync_gate);sync_entered=0;pthread_mutex_unlock(&sync_gate);
+    assert(!kv_wal_sync_now(w) && w->synced==2 && sync_entered==2);
+    assert(!kv_wal_hold(w,0));kv_wal_close(w);store_gone(&s);
+}
 static void malformed_batch(void) {
-    char path[EFS_TEST_PATH];efs_test_path(path,sizeof(path),"efs-wal-malformed-XXXXXX");int fd=efs_test_mkstemp(path);assert(fd>=0);
+    struct store s;store_new(&s);
+    {struct kv_wal *w=open_wal(&s,record,NULL);kv_wal_close(w);}
+    assert(!truncate(s.wal,20));int fd=open(s.wal,O_RDWR|O_APPEND);assert(fd>=0);
     uint8_t bytes[24]={0};
     efs_store_le32(bytes+4,16);efs_store_le32(bytes+8,2);
     bytes[12]=KV_OP_PUT;efs_store_le32(bytes+13,1);efs_store_le32(bytes+17,1);
     bytes[21]='A';bytes[22]='a';bytes[23]=KV_OP_PUT;
     efs_store_le32(bytes,efs_crc32(bytes+8,16));
     assert(write(fd,bytes,sizeof(bytes))==sizeof(bytes));close(fd);
-    mask=0;assert(kv_wal_replay(path,record,NULL)==EFS_ERR_PROTO && mask==0);
-    fd=open(path,O_RDONLY);assert(fd>=0);assert(lseek(fd,0,SEEK_END)==24);close(fd);unlink(path);
+    assert(replay_fails(&s)==EFS_ERR_PROTO && mask==0);
+    fd=open(s.wal,O_RDONLY);assert(fd>=0);assert(lseek(fd,0,SEEK_END)==44);close(fd);store_gone(&s);
 }
 static void interior_damage(void) {
     for(unsigned gap=0;gap<2;gap++) {
-        char path[EFS_TEST_PATH];efs_test_path(path,sizeof(path),"efs-wal-interior-XXXXXX");int fd=efs_test_mkstemp(path);assert(fd>=0);close(fd);
+        struct store s;store_new(&s);int fd;
         struct kv_wal *w;uint64_t seq;
         struct efs_kv_item item={EFS_KV_PUT,(const uint8_t*)"A",1,(const uint8_t*)"a",1};
-        assert(kv_wal_open(path,EFS_KV_LSM_SYNC,&w)==EFS_OK);
+        w=open_wal(&s,record,NULL);
         assert(kv_wal_append(w,&item,1,&seq)==EFS_OK);uint64_t first=w->bytes;
         item.key=(const uint8_t*)"B";assert(kv_wal_append(w,&item,1,&seq)==EFS_OK);
         uint64_t end=w->bytes;kv_wal_close(w);
-        fd=open(path,O_RDWR);assert(fd>=0);
+        fd=open(s.wal,O_RDWR);assert(fd>=0);
         if(gap) {
             uint8_t b[64];assert(end-first<sizeof(b));assert(pread(fd,b,end-first,first)==(ssize_t)(end-first));
             uint8_t zero[8]={0};assert(pwrite(fd,zero,8,first)==8);
             assert(pwrite(fd,b,end-first,first+8)==(ssize_t)(end-first));
         } else {
-            uint8_t bad;assert(pread(fd,&bad,1,0)==1);bad^=1;assert(pwrite(fd,&bad,1,0)==1);
+            uint8_t bad;assert(pread(fd,&bad,1,20)==1);bad^=1;assert(pwrite(fd,&bad,1,20)==1);
         }
         assert(!fdatasync(fd));struct stat before,after;assert(!fstat(fd,&before));close(fd);
-        mask=0;assert(kv_wal_replay(path,record,NULL)==EFS_ERR_PROTO);
-        assert(!stat(path,&after) && before.st_size==after.st_size);
-        fd=open(path,O_RDONLY);assert(fd>=0);uint8_t key;
+        assert(replay_fails(&s)==EFS_ERR_PROTO);
+        assert(!stat(s.wal,&after) && before.st_size==after.st_size);
+        fd=open(s.wal,O_RDONLY);assert(fd>=0);uint8_t key;
         /* B's key is the penultimate byte of its complete frame. */
-        assert(pread(fd,&key,1,(off_t)end+(gap?8:0)-2)==1 && key=='B');close(fd);unlink(path);
+        assert(pread(fd,&key,1,(off_t)end+(gap?8:0)-2)==1 && key=='B');close(fd);store_gone(&s);
     }
 }
 struct prefix_job {struct kv_wal *w;uint64_t prefix;int rc;};
 static void *flush_prefix(void *p){struct prefix_job *j=p;j->rc=kv_wal_sync_prefix(j->w,j->prefix);return NULL;}
 static void detached_prefix(void) {
- char path[EFS_TEST_PATH];efs_test_path(path,sizeof(path),"efs-wal-prefix-XXXXXX");int fd=efs_test_mkstemp(path);assert(fd>=0);close(fd);
- struct kv_wal *w;uint64_t seq,prefix;assert(!kv_wal_open(path,EFS_KV_LSM_SYNC,&w));
+ struct store s;store_new(&s);
+ struct kv_wal *w=open_wal(&s,record,NULL);uint64_t seq,prefix;
  struct efs_kv_item item={EFS_KV_PUT,(const uint8_t*)"P",1,(const uint8_t*)"V",1};
  assert(!kv_wal_hold(w,1));assert(!kv_wal_hold(w,1));
  assert(kv_wal_detach(w,&prefix)==EFS_ERR_BUSY && w->hold==2);
@@ -177,9 +254,26 @@ static void detached_prefix(void) {
  sync_fail=1;assert(kv_wal_sync_prefix(w,prefix)==EFS_ERR_IO && w->synced==4);sync_fail=0;
  assert(kv_wal_sync_prefix(w,prefix)==EFS_ERR_IO);
  assert(kv_wal_sync_covered(w,first_prefix,&covered)==EFS_ERR_IO&&!covered);
- kv_wal_close(w);unlink(path);
+ kv_wal_close(w);store_gone(&s);
 }
-int main(void){run(0);run(1);malformed_batch();interior_damage();reservation();allocation_fallback();detached_prefix();puts("WAL sticky failures and reopen recovery PASS");}
+/* A detached barrier in flight across the switch proves its own prefix only: the old file stays open for it and
+ * a record appended to the new file meanwhile is not claimed. */
+static void detached_across_switch(void) {
+    struct store s;store_new(&s);
+    struct kv_wal *w=open_wal(&s,record,NULL);uint64_t prefix;
+    assert(!kv_wal_hold(w,1));put(w,"A");assert(!kv_wal_detach(w,&prefix)&&prefix==1);
+    pthread_mutex_lock(&sync_gate);sync_pause=1;sync_entered=0;pthread_mutex_unlock(&sync_gate);
+    struct prefix_job job={w,prefix,0};pthread_t thread;assert(!pthread_create(&thread,NULL,flush_prefix,&job));
+    pthread_mutex_lock(&sync_gate);while(!sync_entered)pthread_cond_wait(&sync_cv,&sync_gate);pthread_mutex_unlock(&sync_gate);
+    assert(!kv_wal_prepare_next(w) && !kv_wal_switch(w,prefix));
+    assert(!kv_wal_hold(w,1));put(w,"B");
+    pthread_mutex_lock(&sync_gate);sync_pause=0;pthread_cond_broadcast(&sync_cv);pthread_mutex_unlock(&sync_gate);
+    pthread_join(thread,NULL);assert(!job.rc&&w->synced==1&&w->appended==2);
+    assert(!kv_wal_sync_prefix(w,2)&&w->synced==2);
+    assert(!kv_wal_hold(w,0));kv_wal_close(w);
+    w=open_wal(&s,record,NULL);expect_order("AB");kv_wal_close(w);store_gone(&s);
+}
+int main(void){run(0);run(1);malformed_batch();interior_damage();reservation();allocation_fallback();detached_prefix();rotation();prefix_rule();two_file_sync();detached_across_switch();puts("WAL sticky failures and reopen recovery PASS");}
 '''
 with tempfile.TemporaryDirectory(prefix='efs-wal-faults-') as directory:
     p=Path(directory)/'test.c';p.write_text(source)

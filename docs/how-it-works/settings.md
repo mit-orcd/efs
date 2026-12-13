@@ -398,7 +398,7 @@ W153 wording. An `EFS_FAULTS` build refuses the old fault-hook names too.
 ## Compile-time modes
 
 Oct 28: the durability-index regression adds one compile-only counting seam
-(13 names in the current checker since A8 made `EFS_APPEND_ABANDON_MS`, `EFS_DEFAULT_SHARD_BITS` and `EFS_KV_WAL_RESERVE_BYTES` plain constants). It is not read from the environment and
+(13 names in the current checker since A8 made `EFS_APPEND_ABANDON_MS` and `EFS_DEFAULT_SHARD_BITS` plain constants). It is not read from the environment and
 does not add an operational setting or an alternative product strategy. The
 before/after counts earlier on this page describe the original Oct 24 audit.
 

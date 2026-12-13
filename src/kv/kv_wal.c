@@ -1,17 +1,24 @@
 #include "kv_lsm_internal.h"
 
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
 #include <sys/stat.h>
 #ifdef __linux__
 #include <linux/falloc.h>
 #endif
 
-#define EFS_KV_WAL_RESERVE_BYTES (1024ull * 1024ull)
+/* The log is <dir>/wal.<n>, n consecutive. Each file starts with a header: the magic, the ordinal (records
+ * ever logged) of its first record, and a CRC of both. Replay goes on into file n+1 only when that ordinal is
+ * where file n ended, so a file whose tail was lost can never be followed by newer records. A flush switches
+ * appends to a new file and removes the older ones once its MANIFEST is durable. */
+#define WAL_MAGIC "EFSKVW01"
+#define WAL_HDR 20
 
 int kv_buf_set(struct kv_buf *b, const uint8_t *src, uint32_t n)
 {
@@ -39,8 +46,14 @@ void kv_buf_free(struct kv_buf *b)
 struct kv_wal {
     int fd;
     int sync_mode;
-    uint64_t bytes, allocated_bytes; /* Valid EOF never includes reserved zeros. */
-    int prealloc_off;
+    char dir[KV_LSM_PATH_MAX];
+    uint64_t bytes;     /* Valid EOF of the current file; never includes reserved zeros. */
+    uint64_t prealloc;  /* Reserved for a new file, so appends never change its size. */
+    uint64_t first_no, cur_no; /* lowest file still on disk, file appends go to */
+    uint64_t base;      /* ordinal of the record before append number 1 */
+    int old_fd;         /* file cur_no-1 while it may hold unsynced records */
+    uint64_t old_last;  /* last append number in it */
+    int next_fd;        /* file cur_no+1, created, reserved and in the directory */
     pthread_mutex_t mu;
     pthread_cond_t cv;
     /* Group commit: appended counts records written, synced counts records
@@ -91,61 +104,41 @@ static int write_all(int fd, const uint8_t *p, size_t n, uint64_t off)
     return EFS_OK;
 }
 
-/* Bounded EOF reservation amortizes small durable append allocation. Recovery
- * truncates the zero tail before reopen. Unsupported/full allocation is only
- * an optimization failure: ordinary exact writes still decide admission. */
-static void wal_reserve(struct kv_wal *w, uint64_t end)
+int kv_sync_dir(const char *dir)
+{
+    int fd = open(dir, O_RDONLY | O_DIRECTORY);
+    if (fd < 0)return EFS_ERR_IO;
+    int rc;
+    do { rc=fsync(fd); } while(rc<0 && errno==EINTR);
+    int closed=close(fd);
+    return rc || closed ? EFS_ERR_IO : EFS_OK;
+}
+
+static void wal_path(const char *dir, uint64_t no, char *out, size_t cap)
+{
+    snprintf(out, cap, "%s/wal.%llu", dir, (unsigned long long)no);
+}
+
+/* Reservation is an optimization only: ordinary exact writes still decide admission. Recovery truncates the
+ * zero tail. Never called on the append path: allocating can wait for the file system's journal. */
+static void wal_reserve(const struct kv_wal *w, int fd, uint64_t from)
 {
 #ifdef __linux__
-    const uint64_t chunk = EFS_KV_WAL_RESERVE_BYTES;
-    uint64_t reserve;
-    if (!chunk || w->prealloc_off || w->sync_mode != EFS_KV_LSM_SYNC ||
-        end <= w->allocated_bytes || end > INT64_MAX - chunk) return;
-    reserve = (end + chunk - 1) & ~(chunk - 1);
+    if (w->sync_mode != EFS_KV_LSM_SYNC || w->prealloc <= from) return;
     int rc;
-    do { rc = fallocate(w->fd, 0, (off_t)w->allocated_bytes,
-                         (off_t)(reserve - w->allocated_bytes)); }
+    do { rc = fallocate(fd, 0, (off_t)from, (off_t)(w->prealloc - from)); }
     while (rc < 0 && errno == EINTR);
-    if (rc == 0) w->allocated_bytes = reserve;
-    else w->prealloc_off = 1;
 #else
-    (void)w; (void)end;
+    (void)w; (void)fd; (void)from;
 #endif
 }
 
-int kv_wal_open(const char *path, int sync_mode, struct kv_wal **out)
+static void wal_header(uint8_t h[WAL_HDR], uint64_t first)
 {
-    struct kv_wal *w;
-
-    if (!path || !out)
-        return EFS_ERR_INVAL;
-    w = calloc(1, sizeof(*w));
-    if (!w)
-        return EFS_ERR_NOMEM;
-    w->sync_mode = sync_mode;
-    w->fd = open(path, O_WRONLY | O_CREAT, 0644);
-    if (w->fd < 0) {
-        free(w);
-        return EFS_ERR_IO;
-    }
-    struct stat st;
-    if (fstat(w->fd, &st) != 0 || st.st_size < 0) {
-        close(w->fd); free(w); return EFS_ERR_IO;
-    }
-    w->bytes = w->allocated_bytes = (uint64_t)st.st_size;
-    if (pthread_mutex_init(&w->mu, NULL) != 0) {
-        close(w->fd);
-        free(w);
-        return EFS_ERR_IO;
-    }
-    if (pthread_cond_init(&w->cv, NULL) != 0) {
-        pthread_mutex_destroy(&w->mu);
-        close(w->fd);
-        free(w);
-        return EFS_ERR_IO;
-    }
-    *out = w;
-    return EFS_OK;
+    memcpy(h, WAL_MAGIC, 8);
+    efs_store_le32(h + 8, (uint32_t)first);
+    efs_store_le32(h + 12, (uint32_t)(first >> 32));
+    efs_store_le32(h + 16, efs_crc32(h, 16));
 }
 
 void kv_wal_close(struct kv_wal *w)
@@ -154,6 +147,10 @@ void kv_wal_close(struct kv_wal *w)
         return;
     if (w->fd >= 0)
         close(w->fd);
+    if (w->old_fd >= 0)
+        close(w->old_fd);
+    if (w->next_fd >= 0)
+        close(w->next_fd);
     pthread_cond_destroy(&w->cv);
     pthread_mutex_destroy(&w->mu);
     free(w->rec);
@@ -234,10 +231,13 @@ static int kv_wal_fsync_to_locked(struct kv_wal *w, uint64_t mine)
         }
         w->syncing = 1;
         target = w->appended;
+        /* A switch during this barrier moves appends on; what target names stays in these two. */
+        int fd = w->fd, old = w->old_fd >= 0 && w->synced < w->old_last ? w->old_fd : -1;
         pthread_mutex_unlock(&w->mu);
         /* WAL recovery needs bytes and file length, not timestamp metadata.
-         * fdatasync retains both durability requirements. */
-        rc = fdatasync(w->fd) == 0 ? EFS_OK : EFS_ERR_IO;
+         * fdatasync retains both durability requirements. The older file goes
+         * first: replay stops at a short older file. */
+        rc = (old < 0 || fdatasync(old) == 0) && fdatasync(fd) == 0 ? EFS_OK : EFS_ERR_IO;
         pthread_mutex_lock(&w->mu);
         w->syncing = 0;
         if (rc != EFS_OK) w->io_failed = 1;
@@ -273,7 +273,6 @@ int kv_wal_append(struct kv_wal *w, const struct efs_kv_item *items, uint32_t n,
         pthread_mutex_unlock(&w->mu);
         return EFS_ERR_IO;
     }
-    wal_reserve(w, w->bytes + len);
     rc = write_all(w->fd, w->rec, len, w->bytes);
     if (rc != EFS_OK) {
         w->io_failed = 1;
@@ -282,7 +281,6 @@ int kv_wal_append(struct kv_wal *w, const struct efs_kv_item *items, uint32_t n,
         return rc;
     }
     w->bytes += len;
-    if (w->allocated_bytes < w->bytes) w->allocated_bytes = w->bytes;
     mine = ++w->appended;
     *out_seq = mine;
     /* Hold defers fsync to kv_wal_hold(0). Memtable apply still happens
@@ -361,32 +359,99 @@ int kv_wal_sync_covered(struct kv_wal *w,uint64_t prefix,int *covered)
     pthread_mutex_unlock(&w->mu);return rc;
 }
 
-int kv_wal_reset(struct kv_wal *w, uint64_t applied)
+/* Create the file the next switch moves to. One caller at a time (the flush owner); no lock is held across
+ * the system calls. */
+int kv_wal_prepare_next(struct kv_wal *w)
 {
-    int rc = EFS_OK;
+    char path[KV_LSM_PATH_MAX + 32];
+    if (!w)
+        return EFS_ERR_INVAL;
+    pthread_mutex_lock(&w->mu);
+    int have = w->next_fd >= 0, failed = w->io_failed;
+    uint64_t no = w->cur_no + 1;
+    pthread_mutex_unlock(&w->mu);
+    if (failed)
+        return EFS_ERR_IO;
+    if (have)
+        return EFS_OK;
+    wal_path(w->dir, no, path, sizeof(path));
+    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd < 0)
+        return EFS_ERR_IO;
+    wal_reserve(w, fd, 0);
+    if (w->sync_mode == EFS_KV_LSM_SYNC && kv_sync_dir(w->dir) != EFS_OK) {
+        close(fd);
+        return EFS_ERR_IO;
+    }
+    pthread_mutex_lock(&w->mu);
+    w->next_fd = fd;
+    pthread_mutex_unlock(&w->mu);
+    return EFS_OK;
+}
 
+/* Move appends to the prepared file, only when every record so far is at or below applied: then the older
+ * files hold nothing but what the caller is about to flush. EFS_ERR_BUSY leaves the log as it is. */
+int kv_wal_switch(struct kv_wal *w, uint64_t applied)
+{
+    uint8_t h[WAL_HDR];
+    if (!w)
+        return EFS_ERR_INVAL;
+    pthread_mutex_lock(&w->mu);
+    int rc = w->io_failed ? EFS_ERR_IO : w->next_fd < 0 || w->appended > applied ||
+             (w->old_fd >= 0 && (w->syncing || w->synced < w->old_last)) ? EFS_ERR_BUSY : EFS_OK;
+    if (rc == EFS_OK) {
+        wal_header(h, w->base + w->appended);
+        rc = write_all(w->next_fd, h, WAL_HDR, 0);
+        if (rc != EFS_OK) {
+            w->io_failed = 1;
+            pthread_cond_broadcast(&w->cv);
+        } else {
+            if (w->old_fd >= 0)
+                close(w->old_fd);
+            w->old_fd = w->fd;
+            w->old_last = w->appended;
+            w->fd = w->next_fd;
+            w->next_fd = -1;
+            w->cur_no++;
+            w->bytes = WAL_HDR;
+        }
+    }
+    pthread_mutex_unlock(&w->mu);
+    return rc;
+}
+
+/* Remove every file older than the current one; call only when their records are in segments a durable
+ * MANIFEST lists. Oldest first, each removal made durable, so the files left stay consecutive. */
+int kv_wal_drop_old(struct kv_wal *w)
+{
+    char path[KV_LSM_PATH_MAX + 32];
     if (!w)
         return EFS_ERR_INVAL;
     pthread_mutex_lock(&w->mu);
     while (w->syncing)
         pthread_cond_wait(&w->cv, &w->mu);
-    if (w->io_failed) {
-        pthread_mutex_unlock(&w->mu);
-        return EFS_ERR_IO;
-    }
-    if (w->appended > applied) {
-        pthread_mutex_unlock(&w->mu);
-        return EFS_OK;
-    }
-    if (ftruncate(w->fd, 0) != 0)
-        rc = EFS_ERR_IO;
-    else if (w->sync_mode == EFS_KV_LSM_SYNC && fsync(w->fd) != 0)
-        rc = EFS_ERR_IO;
+    int rc = w->io_failed ? EFS_ERR_IO : EFS_OK;
+    uint64_t no = w->first_no, end = w->cur_no;
     if (rc == EFS_OK) {
-        w->synced = w->appended;
-        w->bytes = w->allocated_bytes = 0;
-    } else
+        if (w->old_fd >= 0)
+            close(w->old_fd);
+        w->old_fd = -1;
+        if (w->synced < w->old_last)
+            w->synced = w->old_last; /* durable as segments */
+    }
+    pthread_mutex_unlock(&w->mu);
+    for (; rc == EFS_OK && no < end; no++) {
+        wal_path(w->dir, no, path, sizeof(path));
+        if (unlink(path) != 0 || (w->sync_mode == EFS_KV_LSM_SYNC && kv_sync_dir(w->dir) != EFS_OK))
+            rc = EFS_ERR_IO;
+    }
+    pthread_mutex_lock(&w->mu);
+    if (rc == EFS_OK)
+        w->first_no = end;
+    else {
         w->io_failed = 1;
+        pthread_cond_broadcast(&w->cv);
+    }
     pthread_mutex_unlock(&w->mu);
     return rc;
 }
@@ -398,25 +463,40 @@ static int read_exact(FILE *f, uint8_t *p, uint32_t n)
     return ferror(f) ? EFS_ERR_IO : EFS_ERR_NOT_FOUND;
 }
 
-int kv_wal_replay(const char *path,
-                  int (*cb)(void *user, uint8_t op, const uint8_t *key,
-                            uint32_t klen, const uint8_t *val, uint32_t vlen),
-                  void *user)
+/* One file. expect is the ordinal its header must name, or UINT64_MAX for the oldest file. *fits is 0 when
+ * the file is empty or does not continue the older one: nothing was read and nothing was changed. */
+static int replay_file(const char *path, uint64_t expect, uint64_t *first, uint64_t *records, uint64_t *end_off,
+                       int *fits,
+                       int (*cb)(void *user, uint8_t op, const uint8_t *key,
+                                 uint32_t klen, const uint8_t *val, uint32_t vlen),
+                       void *user)
 {
     FILE *f;
-    uint8_t hdr[8];
+    uint8_t hdr[8], head[WAL_HDR] = {0}, zero[WAL_HDR] = {0};
     uint8_t *buf = NULL;
     uint32_t cap = 0;
     off_t valid_end = 0;
     int rc = EFS_OK, repair_tail = 0;
 
-    if (!path || !cb)
-        return EFS_ERR_INVAL;
+    *fits = 0;
+    *records = 0;
     /* Recovery owns the WAL exclusively, before the append descriptor opens.
      * A discarded tail must be removed before any subsequent append. */
     f = fopen(path, "r+b");
     if (!f)
-        return errno == ENOENT ? EFS_OK : EFS_ERR_IO;
+        return EFS_ERR_IO;
+    size_t got_head = fread(head, 1, WAL_HDR, f);
+    if (ferror(f)) { fclose(f); return EFS_ERR_IO; }
+    /* A header is written with the file's first records and made durable with them, so a file without one
+     * holds nothing that was ever acknowledged. A wrong non-zero header is damage. */
+    if (got_head < WAL_HDR || !memcmp(head, zero, WAL_HDR)) { fclose(f); return EFS_OK; }
+    uint8_t want[WAL_HDR];
+    *first = efs_load_le32(head + 8) | (uint64_t)efs_load_le32(head + 12) << 32;
+    wal_header(want, *first);
+    if (memcmp(head, want, WAL_HDR)) { fclose(f); return EFS_ERR_PROTO; }
+    if (expect != UINT64_MAX && *first != expect) { fclose(f); return EFS_OK; }
+    *fits = 1;
+    valid_end = WAL_HDR;
     for (;;) {
         uint32_t crc, paylen, n, off, i;
 
@@ -491,6 +571,7 @@ int kv_wal_replay(const char *path,
         if (rc != EFS_OK) break;
         valid_end = ftello(f);
         if (valid_end < 0) { rc = EFS_ERR_IO; break; }
+        (*records)++;
     }
     /* Never repair after an I/O/callback/structural error: preserve evidence
      * and refuse open. Only the existing torn/CRC-invalid tail rule permits it. */
@@ -510,7 +591,126 @@ int kv_wal_replay(const char *path,
         if (ftruncate(fileno(f), valid_end) != 0 ||
             fdatasync(fileno(f)) != 0) rc = EFS_ERR_IO;
     }
+    /* Older files stay part of the log until a flush removes them: make what was just read durable. */
+    if (rc == EFS_OK && fdatasync(fileno(f)) != 0) rc = EFS_ERR_IO;
     free(buf);
+    *end_off = (uint64_t)valid_end;
     if (fclose(f) != 0 && rc == EFS_OK) rc = EFS_ERR_IO;
     return rc;
+}
+
+static int cmp_u64(const void *a, const void *b)
+{
+    uint64_t x = *(const uint64_t *)a, y = *(const uint64_t *)b;
+    return x < y ? -1 : x > y;
+}
+
+/* The wal.<n> numbers in dir, sorted. */
+static int wal_list(const char *dir, uint64_t **out, size_t *out_n)
+{
+    DIR *d = opendir(dir);
+    uint64_t *v = NULL;
+    size_t n = 0, cap = 0;
+    int rc = EFS_OK;
+    if (!d)
+        return EFS_ERR_IO;
+    struct dirent *e;
+    while (rc == EFS_OK && (errno = 0, e = readdir(d)) != NULL) {
+        if (strncmp(e->d_name, "wal.", 4) || !e->d_name[4] ||
+            strspn(e->d_name + 4, "0123456789") != strlen(e->d_name + 4))
+            continue;
+        if (n == cap) {
+            uint64_t *p = realloc(v, (cap = cap ? cap * 2 : 8) * sizeof(*v));
+            if (!p) { rc = EFS_ERR_NOMEM; break; }
+            v = p;
+        }
+        v[n++] = strtoull(e->d_name + 4, NULL, 10);
+    }
+    if (rc == EFS_OK && errno)
+        rc = EFS_ERR_IO;
+    closedir(d);
+    if (rc == EFS_OK && n > 1) {
+        qsort(v, n, sizeof(*v), cmp_u64);
+        for (size_t i = 1; i < n; i++)
+            if (v[i] != v[i - 1] + 1) rc = EFS_ERR_PROTO;
+    }
+    if (rc != EFS_OK) { free(v); return rc; }
+    *out = v;
+    *out_n = n;
+    return EFS_OK;
+}
+
+int kv_wal_open(const char *dir, int sync_mode, uint64_t prealloc,
+                int (*cb)(void *user, uint8_t op, const uint8_t *key,
+                          uint32_t klen, const uint8_t *val, uint32_t vlen),
+                void *user, struct kv_wal **out)
+{
+    char path[KV_LSM_PATH_MAX + 32];
+    uint64_t *no = NULL, first = 0, records = 0, next = 0, end_off = 0;
+    size_t n = 0, kept = 0;
+    int fits, rc;
+
+    if (!dir || !cb || !out || strlen(dir) >= KV_LSM_PATH_MAX)
+        return EFS_ERR_INVAL;
+    rc = wal_list(dir, &no, &n);
+    if (rc != EFS_OK)
+        return rc;
+    uint64_t valid = 0;
+    for (; kept < n; kept++) {
+        wal_path(dir, no[kept], path, sizeof(path));
+        rc = replay_file(path, kept ? next : UINT64_MAX, &first, &records, &end_off, &fits, cb, user);
+        if (rc != EFS_OK || !fits)
+            break;
+        next = first + records;
+        valid = end_off;
+    }
+    /* What does not continue the log goes, newest first so what is left stays consecutive. */
+    for (size_t i = n; rc == EFS_OK && i > kept; i--) {
+        wal_path(dir, no[i - 1], path, sizeof(path));
+        if (unlink(path) != 0 || kv_sync_dir(dir) != EFS_OK)
+            rc = EFS_ERR_IO;
+    }
+    struct kv_wal *w = rc == EFS_OK ? calloc(1, sizeof(*w)) : NULL;
+    if (rc == EFS_OK && !w)
+        rc = EFS_ERR_NOMEM;
+    if (rc != EFS_OK) {
+        free(no);
+        return rc;
+    }
+    w->sync_mode = sync_mode;
+    memcpy(w->dir, dir, strlen(dir) + 1);
+    w->prealloc = prealloc;
+    w->fd = w->old_fd = w->next_fd = -1;
+    w->base = next;
+    w->first_no = kept ? no[0] : 1;
+    w->cur_no = kept ? no[kept - 1] : 1;
+    w->bytes = kept ? valid : WAL_HDR;
+    wal_path(dir, w->cur_no, path, sizeof(path));
+    free(no);
+    w->fd = open(path, O_WRONLY | O_CREAT, 0644);
+    if (w->fd < 0)
+        rc = EFS_ERR_IO;
+    if (rc == EFS_OK && !kept) {
+        uint8_t h[WAL_HDR];
+        wal_header(h, 0);
+        rc = write_all(w->fd, h, WAL_HDR, 0);
+    }
+    if (rc == EFS_OK) {
+        wal_reserve(w, w->fd, w->bytes);
+        rc = kv_sync_dir(dir);
+    }
+    if (rc == EFS_OK && pthread_mutex_init(&w->mu, NULL) != 0)
+        rc = EFS_ERR_IO;
+    else if (rc == EFS_OK && pthread_cond_init(&w->cv, NULL) != 0) {
+        pthread_mutex_destroy(&w->mu);
+        rc = EFS_ERR_IO;
+    }
+    if (rc != EFS_OK) {
+        if (w->fd >= 0)
+            close(w->fd);
+        free(w);
+        return rc;
+    }
+    *out = w;
+    return EFS_OK;
 }

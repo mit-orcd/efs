@@ -263,3 +263,4 @@ K384	a	K384C	-	-	-	tcp	3	1
 K376	a	MT	-	-	-	tcp	3	1
 K377	a	MT	-	-	-	tcp	3	1
 K382	a	MT	-	-	-	tcp	3	1
+K369	b	G	test_kv_flush_thread.py,test_kv_compact_no_wait.py,test_kv_wal_faults.py	-	-	tcp	3	30
