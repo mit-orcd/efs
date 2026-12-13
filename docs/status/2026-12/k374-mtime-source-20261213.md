@@ -292,22 +292,40 @@ The publication carries the age of the file's last write; the member stores its 
 `EFS_PROTOCOL_VERSION` from 25 (`protocol.h:488`), so an old client is refused and its seconds are never read as an
 age. Members forward the records (`raft_host.c:8085`). `efs-mgmt raft-publish` (`efs_mgmt.c:3566`) must send age 0.
 
-### Client: the write time
+### Client: the write time (condition a)
 
-New client-only table, inode to the `CLOCK_BOOTTIME` instant of the last write (monotonic, and counts suspend). No
-existing place fits: `ino_dirty.since_ms` is the oldest mark and a same-size overwrite makes no mark at `write()`
-(`write.c:8507`); `mtime_pin` drops entries past 256 (`write.c:1696`); `struct efs_inode` is shared with the member
-(`metadata.h:108`). Set at write entry, before the bytes are accepted (`ll_run.c:431`, `447`), and by `fallocate`
-(`ll_run.c:515`); freed with a clean inode at forget. The REPORT builder reads it beside the size. The age is computed
-at each send (`inode_rpc.c`, where the records are copied out), so a retry is not stale: a REPORT's receipt is keyed
-by session and publication id, not by payload (`raft_host.c:33339`), and a duplicate keeps the first decision. A
-write accepted after the builder read the table goes in the next publication. No entry means age 0, today's stamp.
+The age is that of the last write the REPORT covers, so the time travels with the bytes, not with the file. No
+per-file table. A `CLOCK_BOOTTIME` instant (monotonic, counts suspend) taken at `write()` entry (`ll_run.c:431`,
+`447`), before any byte is accepted, is kept **per chunk mark**, not per file (a per-file value would give a held-back
+unit's later time to the chunks that do go out). It moves along this chain, keeping the maximum at each step:
+
+1. the write-behind job that carries the bytes (`struct efs_wb_job`, `writeback.c:18`, written at `writeback.c:360`
+   through `write_chunks_no_replicate`, `write.c:13460`);
+2. a new `write_ns` in `struct dcache_ent` (`write.c:6434`). The `dcache_set_dirty` callers, grouped by function
+   name (not each read): new bytes set it (`dcache_patch_full`, `dcache_patch`, `dcache_patch_sparse`,
+   `dcache_merge_owned`, the lane write, `efs_client_append_stage_commit`: `write.c:7784`, `8304`, `8347`, `8643`,
+   `8926`, `11634`); a re-dirty after a flush, steal or look keeps it (`9282` to `10195`); a slot taken for another
+   chunk starts at 0 (`8684`);
+3. the PUT's snapshot, taken with `snap_seq` (`write.c:6566`), and passed to the chunk's dirty mark when the PUT lands
+   (`write.c:7265`);
+4. an array beside the chunk marks in `struct ino_dirty`, then in the `dirty_snap` that a REPORT takes
+   (`write.c:1917`) and in `report_held`, and back on a re-mark or a held unit (`write.c:2015`, `11388`); a second mark
+   of a chunk keeps the later time;
+5. the file's size record, as the maximum over the chunks this REPORT carries.
+
+A write accepted while a publication is under way goes to a slot and a mark that this REPORT did not take, so its time
+goes with the next one. One gap: the chunk record's identity is read after the marks are taken, so it can name a newer
+upload than the time covers; the next publication then moves `st_mtime` once, to that write's time. The age is computed
+at each send (`inode_rpc.c`, where the records are copied out); a REPORT's receipt is keyed by session and publication
+id, not by payload (`raft_host.c:33339`), so a resend with a larger age is the same request and keeps the first
+decision. No time means age 0, today's stamp. A size-only record stamps nothing (only `publish.c` stamps a lane).
+An extending `fallocate()` goes through the truncate path (K376).
 
 ### Member: the stamp and the clamp
 
 On receipt, turn the age into an instant on the member's monotonic clock, and back to an age when forwarding, so time
 queued in a member is not lost. Where the record is in hand (`raft_host.c:30509`):
-`stamp = now - age`, not below 0. Add `stamp` to `struct efs_meta_pub` beside `now` (8 bytes in the command:
+`stamp = now - age`, 0 when the age exceeds `now`. Add `stamp` to `struct efs_meta_pub` beside `now` (8 bytes in the command:
 `raft_host.c:126`, `3795`, `8343`, `pub_stage.c:40`, `86`). `now` stays, because the packer's candidate key uses it
 (`publish.c:739`). The staged publication path (`raft_host.c:33624`) has no record and no active client caller
 (`src/client/README.md:29`): its stamp is `now`.
@@ -341,17 +359,114 @@ In `test_k374_stat_publish.py`; one host shares one clock, so clock differences 
 
 ### Cost beyond B
 
-About 120 lines and one new client table; no new member state on disk beyond the 8 command bytes. `protocol.h` (field,
-version) 10; `write.c` table 35; `inode_rpc.c` 10; `ll_run.c` 6; `handler.c` and `raft_host.c` (receipt, forward,
+About 170 lines for K374; no new table, and no member state beyond the 8 command bytes. K376 and K377 add to this
+(see "Size" below). `protocol.h` (field, version) 10; `write.c` and the write-behind job 85; `inode_rpc.c` 10; `ll_run.c` 6; `handler.c` and `raft_host.c` (receipt, forward,
 stamp, command) 45; `meta_apply.h`, `publish.c`, `pub_stage.c`, `efs_mgmt.c` 10. Fresh cluster: the command and the
 wire change.
 
 ### Found on the way, both in today's code, not run
 
-- **Truncate stores the client's wall clock.** `truncate()`, `ftruncate()` and `O_TRUNC` send the client's
-  `CLOCK_REALTIME` (`ops.c:2031`, sent by the `setattr` RPC below it), the member uses it (`raft_host.c:27567`) and
-  keeps the maximum in mtime and ctime (`append.c:465`). A client N seconds ahead makes later writes leave `st_mtime`
-  unchanged for N seconds, and breaks the order case. The reason in the comment (a REPORT refused for an older mtime)
-  no longer exists on the member. Proposal: send 0, which makes the member use its own clock.
-- **A future `utimensat()` time survives a later `write()`.** The row's time and the lane's are combined by maximum
-  (`attr.c`), so after `touch -d 2030` a write leaves `st_mtime` in 2030. Linux sets it to now.
+The truncate clock is now [K376](#k376-truncate-sends-no-client-time); the future `utimensat()` time is now
+[K377](#k377-where-the-maximum-came-from-and-the-rule). The sections from here were read at devel `9a8e7b0a5`.
+
+### What the member checks (condition b)
+
+- `age_ns` is unsigned, so an age is never negative; an age above the member's `now` gives stamp 0.
+- The stamp is `now - age`, never after the member's `now`.
+- `st_ctime` never goes back: the lane takes the maximum (`publish.c:523`) and `stat()` the maximum with the row.
+- Back-dating bound: `stat()` returns the maximum of the row and the lanes, so no age, however large, lowers a time the
+  member has already returned; it can only leave it unchanged. K377 changes this for one case: a write after an explicit
+  future time lowers `st_mtime` to the write's time, as POSIX requires.
+
+### Setattr on a file with unpublished writes (condition c)
+
+| call | publishes first? | source |
+|---|---|---|
+| `utimensat()` that sets mtime | yes, and fails if that fails | `namespace.c:669` to `append.c:490` |
+| `chmod()`, `chown()` | expected, not confirmed: the change barrier (`lookup.c:561`) ends this mount's rights and a recall flushes (`delegation.c:353`); the chain between was not read, and `ops.c:1891` skips its own drain for mode and owner | confirm by case |
+| `truncate()`, `ftruncate()`, `O_TRUNC` | yes | `namespace.c:725`, `ops.c:2026` |
+
+So in the case "write at t=3, `touch -d` at t=5, publication at t=20" the write is published at t=5, before the
+explicit time is set. `chmod()` needs no publish-first for `st_ctime`, which is a maximum. With two mounts, a write
+on B and `touch -d` on A: whether A's `utimensat()` waits for B's publication was not read; K377's rule below keeps
+the explicit time if B publishes later.
+
+### K377: where the maximum came from, and the rule
+
+No decision id found. Searched `docs/status/decisions.md` for `max`, `mtime`, `st_mtime`, `monoton`, `backward`,
+`utimens`, `clock step` and `CLOCK_REALTIME`, and `docs/using/`, `docs/status/known-errors.md` and the release notes
+for the same rule: no hit states it. `scripts/evidence/mtime-comparison/` and `results/soak/mtime-*-20261122.md`
+measure the duration of `mtime_monotonic_many_writes`, not this rule. It is design text, [architecture](../../how-it-works/architecture.md)
+"Times": implicit updates are clamped by `MAX` because `CLOCK_REALTIME` can step back, "a documented HPC-suited choice,
+not bit-exact wall-clock POSIX" (commit fd0006b88, Sep 2). No record that the user was asked.
+
+The member must know when an explicit time was set. New row field `explicit_at` (member's `now` at SETATTR of mtime,
+0 = none). The 128-byte inode row has only 3 free bytes (57 to 59, `rows.c:318`), so the row format changes: 136
+bytes (`EFS_META_INO_BYTES`, `meta_apply.h:25`, used by name; hard-coded 128s and the admission charge, `meta_apply.h:24`,
+to be checked), one bump with the protocol's for K374, K376 and K377, fresh clusters. Lanes do not change.
+
+- SETATTR of mtime: `base_mtime` = the given time, `explicit_at` = now (`mtime.c:32`).
+- `stat()` (`attr.c:214`, `pack.c:405`): with `explicit_at` set, a lane's time counts only if it is later than
+  `explicit_at`, and then it replaces the explicit time, future or not; otherwise the maximum as today.
+- Every implicit update of the row (`lanes.c:157`, `311`, `append.c:465`, `create.c:279`, `664`, `namespace.c:55`,
+  `452`, `675`, `800`, `readdir.c:636`, `txn.c:815`), if later than `explicit_at`: `base_mtime` = now, `explicit_at` = 0.
+  One helper. This also fixes the same defect for directories (`touch -d 2030 dir`, then create a file in it).
+- `st_ctime` keeps the strict maximum.
+
+When it matters: a write made before `utimensat()` and published after it, for example mount B's write held by
+`ENOSPC` or an outage while A runs `touch -d 2001 f`. Today, and with age alone, the later publication's maximum
+replaces 2001. The alternative without a clock compare is one flag in byte 57, "the base is explicit": it keeps the
+row size, but lets that late publication replace the explicit time, which the wave 620 ruling excludes.
+
+`explicit_at` is from the inode's leader and a write's stamp from its lane's leader, so a write within their clock
+offset after `utimensat()` can be judged earlier, and then leaves the explicit time until the next write.
+
+### K376: truncate sends no client time
+
+`resize_file` stamps the client's `CLOCK_REALTIME` (`ops.c:2031`); the member uses it (`raft_host.c:27567`,
+`append.c:465`). Delete that block and send 0, which already makes the member use its own clock. The reason in its
+comment (a REPORT refused for an older mtime) no longer exists on the member. Extending `fallocate()` uses the same
+function.
+
+Same defect, not in the K376 row, **for a ruling**: `utimensat()` with `UTIME_NOW` (`touch f`) sends the client's clock
+(`namespace.c:630`, `643`). Proposal: two SETATTR mask bits, `MTIME_NOW` and `ATIME_NOW`, and the member fills its own
+time; same bump. The permission rule for both `UTIME_NOW` (K253: owner or write permission) must keep holding.
+
+The member routes `SIZE|MTIME` to the truncate path, and 0 there takes `now_ns()` (`raft_host.c:27565`, `27777`).
+
+Red-before without touching a host clock: in the faults client only, an environment setting adds 20 s at the stamping
+sites (`now_ns`, `ops.c:24` and `31`; `namespace.c:630` and `644`). Not an `LD_PRELOAD` shim: it would also move the
+client's absolute timed waits (`read.c:1661`, `put_ticket_owner.c:441`, `1002`).
+
+### Size
+
+Estimates: K374 170 lines, K376 15 plus 25 for `UTIME_NOW`, K377 90, the faults hook 15: about 300 lines, plus tests.
+D126 put write age in alpha 1.0 if small.
+
+### P entry wording (condition e)
+
+> `st_mtime` and `st_ctime` of a file are when the `write()` happened, in the clock of the member that stores it: its
+> own time less the write's age. Unlike XFS, the value is stored at the first `fstat()`, `stat()`, `fsync()`, `close()`
+> or other mount's look. It is later than the `write()` by the publication's travel time. Writes closer together than
+> that plus the clock offset between members may show equal or reversed times, and a later write inside that margin
+> may leave `st_mtime` unchanged; the same applies to a `write()` just after `utimensat()`. While a flush is refused
+> `ENOSPC`, the writing mount shows its own local time, which may move once when space returns.
+
+### Added cases (K376, K377, the XFS comparison)
+
+| case | check | devel |
+|---|---|---|
+| `skewed_truncate` | with the shim: `truncate`, 5 s, `write`, `fsync`: `st_mtime` moves | red |
+| `skewed_order` | with the shim on one mount: truncate f1, then write f2: times in write order | red |
+| `future_then_write` | `touch -d 2030 f`, write, `fsync`: `st_mtime` is now | red |
+| `future_dir_then_create` | the same for a directory and a create in it | red |
+| `explicit_survives_late_publish` | write at t=3, `touch -d` at t=5, `fsync` at t=20: the explicit time (flush-first; does not reach `explicit_at`) | green |
+| `explicit_survives_other_mount` | B writes, its flush held by a fault hook; A: `touch -d 2001`; release: 2001 stays. Also with `chmod` in place of `touch`: `st_mtime` is B's write | expected red, if A does not wait for B |
+| `touch_now_skewed` (if the `UTIME_NOW` proposal is taken) | with the shim: `touch f` is the member's now | red |
+
+XFS comparison: the same script runs on the mount and on a local XFS directory of the test host; the expected values
+(which time moves, which order, equal or not) come from the XFS run. It checks `stat -f -c %T` is `xfs` and is NOTRUN
+otherwise. The tracker lists `tmp_fs: xfs` on intel1, intel2, nuc, xorinox, fstor007, node9900, node9901 and the
+fcstor hosts (not checked on the host).
+
+Step 2 still starts with the kernel GETATTR measurement (condition d).
