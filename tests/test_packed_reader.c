@@ -96,7 +96,7 @@ int main(void)
     /* AK: one hash, two authorities, each catching corruption independently. */
     uint8_t frag_copy[EFS_SEGMENT_MAX_SIZE / 2];
     memcpy(frag_copy, fragments[0], geometry / 2);
-    uint8_t wrong[32]; memcpy(wrong, sums[0], 32); wrong[0] ^= 1;
+    uint8_t wrong[EFS_SUM_SIZE]; memcpy(wrong, sums[0], sizeof(wrong)); wrong[0] ^= 1;
     int which = 0;
     assert(!efs_packed_fragment_verify(frag_copy, geometry / 2, sums[0], sums[0], &which));
     frag_copy[0] ^= 1;

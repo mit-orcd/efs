@@ -37,7 +37,7 @@ struct efs_export *server_export_acquire_or_create_locked(struct efsd_server *s,
 {assert(s==&server&&id==1);export_refs++;return &export;}
 void server_export_put(struct efsd_server *s,struct efs_export *ex)
 {assert(s==&server);if(ex){assert(ex==&export&&export_refs==1);export_refs--;}}
-static int store(void *ctx,const struct efs_frag_id *id,const uint8_t *data,uint32_t bytes,const uint8_t sum[32])
+static int store(void *ctx,const struct efs_frag_id *id,const uint8_t *data,uint32_t bytes,const uint8_t sum[EFS_SUM_SIZE])
 {
  assert(ctx==&server&&id->ino==expected.ino&&id->chunk_generation==expected.object&&id->inode_generation==(rebuild_mode?0u:7u));
  assert(id->fragment_index==0&&bytes==expected.fragment_len&&data[0]==91&&sum[0]==expected.checksums[0][0]);
