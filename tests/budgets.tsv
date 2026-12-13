@@ -665,6 +665,7 @@ python3 tests/test_live_ticketed_put.py	30	1	fast suite, 30 s ceiling	test	harne
 ./tests/test_rdma_segmented burst-asym	30	1	fast suite, 30 s ceiling	test	common/rdma	Two processes, unequal physical receive pools [burst-asym]
 ./tests/test_rdma_segmented churn	30	1	fast suite, 30 s ceiling	test	common/rdma	Two processes, unequal physical receive pools [churn]
 python3 tests/test_host_outbox.py	30	1	fast suite, 30 s ceiling	test	server/raft_host	Exercise production priority replacement with interleaved Raft groups
+python3 tests/test_k367_beat.py	30	1	fast suite, 30 s ceiling	test	server/raft_host	The heartbeat probe is published, retracted and taken across threads
 python3 tests/test_raft_read_probe.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.read_index	Actual bounded sender read probe
 python3 tests/test_raft_read_admission.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.read_index	Concurrent lock-free admissions select only rounds whose probes follow arrival
 python3 tests/test_kv_leader_pressure.py	30	1	fast suite, 30 s ceiling	test	server/raft_host	W166: admission and leadership share one KV pressure predicate

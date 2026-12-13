@@ -75,6 +75,12 @@
  * becomes a 30s/message drip. Restore the pool timeout before release so
  * bounce RPCs keep the long budget. */
 #define HOST_SEND_IO_MS    250
+/* K41 and K367: a voter silent, or a pump without progress, for this many ticks is unresponsive. */
+#define HOST_UNRESPONSIVE_TICKS (4u * HOST_ELECT_BASE)
+/* K367: a sender repeats a leader's liveness probe while the pump is inside a pass, at the heartbeat interval, until
+ * the pump made no progress for HOST_UNRESPONSIVE_TICKS (the span of the core's own step-down of a leader that cannot
+ * take work): past it a stuck or dead-disk leader must be replaced. */
+#define HOST_BEAT_US       ((uint64_t)HOST_HB_TICKS * HOST_TICK_US)
 #define HOST_GC_BATCH_IO_MS 10000 /* W124 reclaim batch acceptance reply */
 #define HOST_INBOX_MAX     256
 /* Bound lock-held receive work: completed read proofs must be published
@@ -202,6 +208,11 @@ struct host_outbox {
      * thread only; reconnected on the next message after an error. */
     struct efs_conn *conn;
     unsigned pending_entries[HOST_NGROUPS];
+    /* K367 (guarded by h->outbox_mu): the probe the pump published for each group, empty when this node does not
+     * lead it, and when an AppendEntries of the group was last queued here. */
+    uint8_t beat[HOST_NGROUPS][EFS_WIRE_RAFT_HDR_LEN];
+    uint8_t beat_on[HOST_NGROUPS];
+    uint64_t ae_us[HOST_NGROUPS];
     /* W14.2: two lanes. pri is heartbeats, AE replies, votes; ent is
      * entry-carrying AppendEntries and snapshot chunks, in order.
      * The sender drains pri first so a full entry lane cannot hide a
@@ -537,6 +548,8 @@ struct efs_raft_host {
      * tx_running=0 tells senders to drop-and-exit and host_send to drop. */
     pthread_mutex_t outbox_mu;
     int tx_running;
+    /* K367, atomics: monotonic time of the pump's last progress, 0 while it sleeps. */
+    uint64_t pump_progress_us, pump_gap_max_us;
     struct host_outbox tx[EFS_RAFT_MAX_PEERS];
     uint8_t close_step_cursor[HOST_NGROUPS][11];
     uint32_t close_step_cursor_len[HOST_NGROUPS];
@@ -1308,6 +1321,73 @@ static int host_sender_pick(struct host_outbox *tx, uint8_t **bufs,
 static int
 outbox_pure_read_control(const uint8_t *buf,uint32_t len);
 
+/* K367: the pump is one thread under h->mu, and one apply step can outlast a follower's election timer. The pump
+ * publishes each group's liveness probe (efs_raft_beat); a sender thread with nothing queued repeats it while the pump
+ * is inside a pass. The probe is never queued: what is retracted is never sent later. */
+static void host_beat_publish(struct efs_raft_host *h)
+{
+    for (int gi = 0; gi < HOST_NGROUPS; gi++)
+        for (int peer = 0; peer < EFS_RAFT_MAX_PEERS; peer++) {
+            struct efs_raft_msg m;
+            uint8_t frame[EFS_WIRE_RAFT_HDR_LEN];
+            uint32_t len = 0;
+            int on = h->g[gi].hosted && h->g[gi].r && efs_raft_beat(h->g[gi].r, peer, &m) &&
+                     efs_wire_raft_encode(&m, frame, sizeof(frame), &len) == EFS_OK && len == sizeof(frame);
+            pthread_mutex_lock(&h->outbox_mu);
+            h->tx[peer].beat_on[gi] = (uint8_t)on;
+            if (on)
+                memcpy(h->tx[peer].beat[gi], frame, sizeof(frame));
+            pthread_mutex_unlock(&h->outbox_mu);
+        }
+}
+
+/* The core's retract hook, on whichever thread ends the leadership (h->mu held). */
+static void host_beat_retract(void *net, uint8_t group)
+{
+    struct efs_raft_host *h = net;
+    int gi = efs_raft_frame_group(group);
+    if (gi < 0)
+        return;
+    pthread_mutex_lock(&h->outbox_mu);
+    for (int peer = 0; peer < EFS_RAFT_MAX_PEERS; peer++)
+        h->tx[peer].beat_on[gi] = 0;
+    pthread_mutex_unlock(&h->outbox_mu);
+}
+
+/* The pump: a pass began, or one step of it returned. */
+static void host_beat_progress(struct efs_raft_host *h)
+{
+    uint64_t now = efs_batch_obs_now_us();
+    uint64_t before = __atomic_exchange_n(&h->pump_progress_us, now, __ATOMIC_ACQ_REL);
+    /* The longest step seen is what the beat bound has to exceed. */
+    if (before && now - before >= 100000 && now - before > h->pump_gap_max_us && raft_obs_on()) {
+        h->pump_gap_max_us = now - before;
+        efs_telemetry_log(0, "raft-host: pump progress gap max ms=%llu\n",
+                (unsigned long long)((now - before) / 1000));
+    }
+}
+
+/* Under h->outbox_mu, with nothing queued: the probes due now, at most `max`; the caller sends and frees them. */
+static int host_beat_take(struct efs_raft_host *h, struct host_outbox *tx, uint8_t **bufs, uint32_t *lens,
+                          int max, uint64_t now)
+{
+    uint64_t progress = __atomic_load_n(&h->pump_progress_us, __ATOMIC_ACQUIRE);
+    int n = 0;
+    if (!progress || (now > progress && now - progress >= (uint64_t)HOST_UNRESPONSIVE_TICKS * HOST_TICK_US))
+        return 0;
+    for (int gi = 0; gi < HOST_NGROUPS && n < max; gi++) {
+        if (!tx->beat_on[gi] || now < tx->ae_us[gi] + HOST_BEAT_US)
+            continue;
+        bufs[n] = malloc(EFS_WIRE_RAFT_HDR_LEN);
+        if (!bufs[n])
+            break;
+        memcpy(bufs[n], tx->beat[gi], EFS_WIRE_RAFT_HDR_LEN);
+        lens[n++] = EFS_WIRE_RAFT_HDR_LEN;
+        tx->ae_us[gi] = now;
+    }
+    return n;
+}
+
 static void *host_sender(void *arg)
 {
     struct host_outbox *tx = arg;
@@ -1324,9 +1404,23 @@ static void *host_sender(void *arg)
         int obs = raft_obs_on();
 
         pthread_mutex_lock(&h->outbox_mu);
-        while (tx->npri == 0 && tx->nent == 0 && h->tx_running)
-            pthread_cond_wait(&tx->cv, &h->outbox_mu);
+        depth = tx->conn ? host_sender_depth(tx->conn) : 1;
+        while (tx->npri == 0 && tx->nent == 0 && h->tx_running) {
+            n = host_beat_take(h, tx, bufs, lens, depth, efs_batch_obs_now_us());
+            if (n)
+                break;
+            struct timespec end;
+            clock_gettime(CLOCK_MONOTONIC, &end);
+            end.tv_nsec += (long)(HOST_BEAT_US * 1000);
+            if (end.tv_nsec >= 1000000000L) {
+                end.tv_sec++;
+                end.tv_nsec -= 1000000000L;
+            }
+            (void)pthread_cond_timedwait(&tx->cv, &h->outbox_mu, &end);
+        }
         if (!h->tx_running) {
+            for (i = 0; i < n; i++)
+                free(bufs[i]);
             for (i = 0; i < tx->npri; i++)
                 free(tx->pri[i].buf);
             for (i = 0; i < tx->nent; i++)
@@ -1343,8 +1437,8 @@ static void *host_sender(void *arg)
         }
         /* The depth depends on the conn, which only this thread touches;
          * a conn that is not up yet is sized at one frame. */
-        depth = tx->conn ? host_sender_depth(tx->conn) : 1;
-        n=host_sender_pick(tx,bufs,lens,depth);
+        if (!n)
+            n=host_sender_pick(tx,bufs,lens,depth);
         pthread_mutex_unlock(&h->outbox_mu);
 
         if (obs)
@@ -1730,6 +1824,8 @@ static int host_send(void *net, const struct efs_raft_msg *msg)
         free(heap);
         return EFS_ERR_AGAIN;
     }
+    if (heap[0] == EFS_RAFT_MSG_AE_REQ && efs_raft_frame_group(heap[1]) >= 0)
+        tx->ae_us[efs_raft_frame_group(heap[1])] = efs_batch_obs_now_us(); /* K367: no probe needed beside it */
     /* Ordered work already queued for this peer/group will be sent first.
      * Refuse a redundant attempt.
      * Dequeue releases this guard; the transport pipeline remains unchanged.
@@ -4185,12 +4281,51 @@ static int host_fault_group_held(uint8_t group)
 }
 #endif
 
+#if EFS_FAULTS
+/* K367: holds one apply step of a leader for the milliseconds written in the armed file. Removing the file takes
+ * the arm, so one arming is one hold. The pump thread is in here with h->mu held. */
+static void host_fault_leader_apply_hold(struct host_group *g)
+{
+    const char *path = getenv("EFS_FAULT_LEADER_APPLY_HOLD_FILE"); /* sync: test-only fault or debug hook */
+    unsigned ms = 0;
+    FILE *f;
+    if (!path || efs_raft_role(g->r) != EFS_RAFT_LEADER || !(f = fopen(path, "r")))
+        return;
+    if (fscanf(f, "%u", &ms) != 1)
+        ms = 0;
+    fclose(f);
+    if (!ms || unlink(path) != 0)
+        return;
+    /* sync: test-only fault or debug hook */
+    fprintf(stderr, "host-fault: leader apply held group=%u ms=%u\n", g->group, ms);
+    struct timespec left = {ms / 1000, (long)(ms % 1000) * 1000000L};
+    while (nanosleep(&left, &left) != 0 && errno == EINTR) {}
+    /* sync: test-only fault or debug hook */
+    fprintf(stderr, "host-fault: leader apply released group=%u\n", g->group);
+}
+
+/* K367: the longest silences between two AppendEntries of a group as this member received them; 100 ms and up. */
+static void host_fault_ae_gap(const uint8_t *payload)
+{
+    static uint64_t last[256];
+    if (payload[0] != EFS_RAFT_MSG_AE_REQ || !getenv("EFS_FAULT_AE_GAP")) /* sync: test-only fault or debug hook */
+        return;
+    uint64_t now = now_us_(), before = __atomic_exchange_n(&last[payload[1]], now, __ATOMIC_RELAXED);
+    if (before && now > before && now - before >= 100000)
+        /* sync: test-only fault or debug hook */
+        fprintf(stderr, "host-fault: ae gap group=%u ms=%llu\n", payload[1],
+                (unsigned long long)((now - before) / 1000));
+}
+#endif
+
 static int host_apply(void *app, uint64_t index, uint64_t term,
                       const uint8_t *cmd, uint32_t clen)
 {
     EFS_METRIC_SCOPE(EM_APPLY);
     struct host_group *g = app;
     struct efs_raft_host *h = g->host;
+    if (h)
+        host_beat_progress(h); /* K367: the previous step of this pass returned */
     uint64_t a0 = 0;
     uint64_t wp0 = write_prof_on() ? wprof_now() : 0;
     int rc, ret;
@@ -4230,6 +4365,7 @@ static int host_apply(void *app, uint64_t index, uint64_t term,
         const char *gate=getenv("EFS_FAULT_PUBLICATION_APPLY_FILE");
         if (gate && access(gate,F_OK)==0) return EFS_ERR_BUSY;
     }
+    host_fault_leader_apply_hold(g);
 #endif
     if (raft_obs_on())
         a0 = now_us_();
@@ -10187,6 +10323,7 @@ static void *host_pump(void *arg)
             h->obs_apply_cnt = 0;
             h->obs_apply_cycle_us = 0;
         }
+        host_beat_progress(h);
         pthread_mutex_lock(&h->mu);
         if (batch_obs) BO_HIST(BH_PUMP_LOCK_US, efs_batch_obs_now_us() - phase_us);
         if (obs) {
@@ -10306,6 +10443,7 @@ static void *host_pump(void *arg)
         for (i = 0; i < HOST_NGROUPS; i++) {
             applied_now[i] = h->g[i].hosted && h->g[i].r
                                  ? efs_raft_applied(h->g[i].r) : 0;
+            host_beat_progress(h);
             (void)host_maybe_snapshot(h, i);
             if (h->g[i].r)
                 __atomic_store_n(&h->g[i].voters, efs_raft_voters(h->g[i].r),
@@ -10343,6 +10481,7 @@ static void *host_pump(void *arg)
             h->obs_last_dump_ms = report_ms;
             report_due = 1;
         }
+        host_beat_publish(h);
         pthread_mutex_unlock(&h->mu);
         host_obs_roles_report(h, roles, nroles);
         if (report_due) efs_telemetry_submit(h->telemetry, &periodic, sizeof(periodic));
@@ -10392,6 +10531,7 @@ static void *host_pump(void *arg)
          * local propose, shutdown) — whichever comes first. Timer cadence is
          * unchanged; events just remove the up-to-5 ms wait. h->mu is NOT
          * held here, so proposers and the inbox never queue behind it. */
+        __atomic_store_n(&h->pump_progress_us, 0, __ATOMIC_RELEASE); /* asleep: no probes */
         memset(&pfd, 0, sizeof(pfd));
         pfd.fd = h->pump_efd;
         pfd.events = POLLIN;
@@ -10421,6 +10561,7 @@ static void *host_pump(void *arg)
         if (host_persist_durable_tail(h, idx, now_us_(), 1) != EFS_OK)
             efs_telemetry_log(0, "raft-host: shutdown durability failed; checkpoint retained\n");
     }
+    __atomic_store_n(&h->pump_progress_us, 0, __ATOMIC_RELEASE); /* K367: a gone pump is not covered */
     return NULL;
 }
 
@@ -10533,6 +10674,7 @@ static int attach_replica(struct efs_raft_host *h, int gi, uint32_t cfg_voters)
     cfg.store_ctx = st;
     cfg.send = host_send;
     cfg.send_ready = host_send_ready;
+    cfg.retract = host_beat_retract;
     cfg.recv_persist = host_receive_persist;
     /* Duplicate prefix ACKs cannot retire a newer outstanding batch, for
      * either engine. Keeping the window avoids redundant durable rewrites;
@@ -16041,6 +16183,20 @@ void server_raft_host_stop(void)
  * read-only requests can then be consumed; progress stays on ordered recv.
  * The core requires a known current-term leader and matching durable prefix;
  * no commit, apply, storage promise or membership change occurs here. */
+/* K367, under h->inbox_mu: 1 if this header-only commit probe or probe reply with no read context is already queued
+ * (same type, group, flags, sender, term and boot: the first 28 bytes), so it can be discarded. A member whose pump is
+ * inside a long pass receives one per 50 ms per group and peer, and a full inbox drops whatever comes next. */
+static int host_inbox_coalesce(struct efs_raft_host *h, const uint8_t *p, uint32_t n)
+{
+    if (n != EFS_WIRE_RAFT_HDR_LEN || (p[0] != EFS_RAFT_MSG_AE_REQ && p[0] != EFS_RAFT_MSG_AE_REP) || p[2] != 1 ||
+        efs_raft_frame_rd64(p + 28))
+        return 0;
+    for (int i = 0; i < h->inbox_n; i++)
+        if (h->inbox[i].len == n && !memcmp(h->inbox[i].buf, p, 28) && !efs_raft_frame_rd64(h->inbox[i].buf + 28))
+            return 1;
+    return 0;
+}
+
 static int host_read_control(struct efs_raft_host *h,const uint8_t *p,uint32_t n)
 {
     struct efs_raft_msg msg;
@@ -16102,8 +16258,16 @@ int server_raft_host_inbox(const uint8_t *payload, uint32_t plen)
                     plen, (unsigned)HOST_FRAME_MAX, payload[0], (unsigned long long)n);
         return EFS_ERR_INVAL;
     }
+#if EFS_FAULTS
+    host_fault_ae_gap(payload);
+#endif
     if (host_read_control(h,payload,plen)) return EFS_OK;
     pthread_mutex_lock(&h->inbox_mu);
+    if (host_inbox_coalesce(h,payload,plen)) {
+        pthread_mutex_unlock(&h->inbox_mu);
+        host_pump_kick(h);
+        return EFS_OK;
+    }
     if (h->inbox_n>=HOST_INBOX_MAX || plen>HOST_INBOX_BYTES-h->inbox_bytes) goto busy;
     copy = malloc(plen);
     if (!copy) { pthread_mutex_unlock(&h->inbox_mu); return EFS_ERR_NOMEM; }
@@ -19644,7 +19808,6 @@ int server_raft_host_pack_leader(uint8_t group, uint64_t *term, uint64_t *commit
  * AppendEntries (heartbeats go every HOST_HB_TICKS) for HOST_UNRESPONSIVE_TICKS,
  * as node-id bits (bit id - 1); 0 when this node does not lead the group.
  * One liveness signal of the packer's placement among several. */
-#define HOST_UNRESPONSIVE_TICKS (4u * HOST_ELECT_BASE)
 uint32_t server_raft_host_unresponsive_voters(uint8_t group)
 {
     struct efs_raft_host *h = g_host;

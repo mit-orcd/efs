@@ -120,6 +120,7 @@ struct efs_raft {
     void *store_ctx;
     efs_raft_send_fn send;
     efs_raft_send_ready_fn send_ready;
+    void (*retract)(void *net, uint8_t group);
     void *net;
     efs_raft_apply_fn apply;
     void *app;
@@ -340,6 +341,21 @@ static int receive_store(struct efs_raft *r, enum receive_store_kind kind,
     return receive_store_run(&call);
 }
 
+/* K367: a host may send liveness probes for a leader while this core is busy (efs_raft_beat). It must forget
+ * them at once when leadership ends or the peers change; set_follower() is the only way back to follower. */
+static void beat_retract(struct efs_raft *r)
+{
+    if (r->retract)
+        r->retract(r->net, r->group);
+}
+
+static void set_follower(struct efs_raft *r)
+{
+    if (r->role == EFS_RAFT_LEADER)
+        beat_retract(r);
+    r->role = EFS_RAFT_FOLLOWER;
+}
+
 static void fence_storage_at(struct efs_raft *r, const char *where, int line)
 {
     if (!r->storage_failed)
@@ -352,7 +368,7 @@ static void fence_storage_at(struct efs_raft *r, const char *where, int line)
     r->storage_failed = 1;
     r->commit_index = r->last_applied;
     read_proof_forget(r);
-    r->role = EFS_RAFT_FOLLOWER;
+    set_follower(r);
     r->leader = -1;
     r->allow_campaign = 0;
     r->read_in_flight = 0;
@@ -409,6 +425,7 @@ static void install_log_cfg(struct efs_raft *r, const uint8_t *cmd,
     if (a != r->log_old || b != r->log_new) {
         read_proof_forget(r);
         r->read_in_flight = 0;
+        beat_retract(r); /* K367: the peer set may have lost a member */
     }
     if (cmd[0] == EFS_RAFT_CMD_JOINT) {
         b = efs_load_be32(cmd + 5);
@@ -555,7 +572,7 @@ static int maybe_step_down(struct efs_raft *r, uint64_t term)
     r->current_term = term;
     r->voted_for = -1;
     read_proof_forget(r);
-    r->role = EFS_RAFT_FOLLOWER;
+    set_follower(r);
     r->leader = -1;
     r->vote_bits = 0;
     r->read_in_flight = 0;
@@ -568,7 +585,7 @@ static void maybe_leave(struct efs_raft *r)
 {
     if (r->role == EFS_RAFT_LEADER && !in_app_cfg(r, r->id)) {
         read_proof_forget(r);
-        r->role = EFS_RAFT_FOLLOWER;
+        set_follower(r);
         r->leader = -1;
         r->vote_bits = 0;
     }
@@ -629,6 +646,7 @@ static int apply_committed(struct efs_raft *r)
                 __atomic_store_n(&r->app_old, efs_load_be32(cmd + 1), __ATOMIC_RELEASE);
                 __atomic_store_n(&r->app_new, 0, __ATOMIC_RELEASE);
             }
+            beat_retract(r); /* K367: the peer set may have lost a member */
             rc = save_cfg(r);
             if (rc != EFS_OK) {
                 free(cmd);
@@ -1543,7 +1561,7 @@ static int start_prevote(struct efs_raft *r)
     if (capacity_hold(r))
         return EFS_OK;
     read_proof_forget(r);
-    r->role = EFS_RAFT_FOLLOWER;
+    set_follower(r);
     r->leader = -1;
     r->prevote_term = r->current_term + 1;
     r->prevote_bits = 1u << r->id;
@@ -1740,7 +1758,7 @@ static int on_ae_req(struct efs_raft *r, const struct efs_raft_msg *in)
         return send_msg(r, &m);
     }
     read_proof_forget(r);
-    r->role = EFS_RAFT_FOLLOWER;
+    set_follower(r);
     r->leader = in->from;
     reset_election(r);
     rc = last_log(r, &last_i, &last_t);
@@ -2246,7 +2264,7 @@ static int on_snap_req(struct efs_raft *r, const struct efs_raft_msg *in)
         return send_msg(r, &m);
     }
     read_proof_forget(r);
-    r->role = EFS_RAFT_FOLLOWER;
+    set_follower(r);
     r->leader = in->from;
     reset_election(r);
     incl = in->last_log_index;
@@ -2479,7 +2497,7 @@ struct efs_raft *efs_raft_new(const struct efs_raft_cfg *cfg)
     r->group = cfg->group;
     r->boot_id = cfg->boot_id ? cfg->boot_id : 1;
     read_proof_forget(r);
-    r->role = EFS_RAFT_FOLLOWER;
+    set_follower(r);
     r->leader = -1;
     r->voted_for = -1;
     r->log_old = voters; __atomic_store_n(&r->app_old, voters, __ATOMIC_RELEASE);
@@ -2495,6 +2513,7 @@ struct efs_raft *efs_raft_new(const struct efs_raft_cfg *cfg)
     r->store_ctx = cfg->store_ctx ? cfg->store_ctx : cfg->store;
     r->send = cfg->send;
     r->send_ready = cfg->send_ready;
+    r->retract = cfg->retract;
     r->recv_persist = cfg->recv_persist;
     r->preserve_ack_window = cfg->preserve_ack_window;
     r->elect_log_all = cfg->elect_log_all;
@@ -2557,6 +2576,30 @@ void efs_raft_free(struct efs_raft *r)
  * Use the already validated acknowledged prefix without resending the
  * outstanding data window or inventing replication/durability authority.
  * Replies and follower commit catch-up retain ordinary receive validation. */
+int efs_raft_beat(struct efs_raft *r, int to, struct efs_raft_msg *m)
+{
+    uint64_t pt = 0, end;
+    if (!r || !m || r->storage_failed || r->role != EFS_RAFT_LEADER || to < 0 || to >= EFS_RAFT_MAX_PEERS ||
+        to == r->id || !(peer_mask(r) & (1u << to)))
+        return 0;
+    end = r->match_index[to];
+    /* A compacted match has no term: a guess would be rejected and walk next_index back. */
+    if (end && log_term(r, end, &pt) != EFS_OK)
+        return 0;
+    memset(m, 0, sizeof(*m));
+    m->type = EFS_RAFT_MSG_AE_REQ;
+    m->to = to;
+    m->from = r->id;
+    m->group = r->group;
+    m->term = r->current_term;
+    m->boot_id = r->boot_id;
+    m->vote_granted = 1; /* a commit probe: its reply must not clear ae_inflight */
+    m->prev_index = end;
+    m->prev_term = pt;
+    m->leader_commit = r->commit_index;
+    return 1; /* last_log_index 0: no read context, so no reply proves a read */
+}
+
 int efs_raft_heartbeat(struct efs_raft *r)
 {
     if (!r) return EFS_ERR_INVAL;
@@ -2596,7 +2639,7 @@ int efs_raft_tick(struct efs_raft *r)
                 r->pressure_ticks = 0;
                 leader_exit_note(r, r->current_term, "capacity");
                 read_proof_forget(r);
-                r->role = EFS_RAFT_FOLLOWER;
+                set_follower(r);
                 r->leader = -1;
                 r->vote_bits = 0;
                 r->read_in_flight = 0;
@@ -3309,7 +3352,7 @@ int efs_raft_request_resync(struct efs_raft *r)
      * timer/TimeoutNow elections; a delayed grant must not make it leader. */
     read_proof_forget(r);
     if (r->role == EFS_RAFT_CANDIDATE) {
-        r->role = EFS_RAFT_FOLLOWER;
+        set_follower(r);
         r->leader = -1;
     }
     r->prevote_term = 0;
@@ -3399,7 +3442,7 @@ int efs_raft_step_down(struct efs_raft *r)
     if (r->role == EFS_RAFT_LEADER)
         leader_exit_note(r, r->current_term, "voluntary");
     read_proof_forget(r);
-    r->role = EFS_RAFT_FOLLOWER;
+    set_follower(r);
     r->leader = -1;
     r->vote_bits = 0;
     r->read_in_flight = 0;

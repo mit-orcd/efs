@@ -1263,6 +1263,9 @@ static void test_snapshot(void)
     efs_raft_mem_free(st);
 }
 
+static int retracts;
+static void count_retract(void *net, uint8_t group) { (void)net; (void)group; retracts++; }
+
 static void boot_n(struct net *n, struct efs_raft_store **st, struct app *app,
                   struct efs_raft_cfg *cfg, int npeers, uint32_t voters)
 {
@@ -1278,6 +1281,7 @@ static void boot_n(struct net *n, struct efs_raft_store **st, struct app *app,
     cfg->net = n;
     cfg->apply = apply_cmd;
     cfg->boot_id = 1;
+    cfg->retract = count_retract;
     for (i = 0; i < npeers; i++) {
         st[i] = efs_raft_mem_create();
         cfg->id = i;
@@ -1752,6 +1756,65 @@ static void test_listener_starved(void)
     CHECK(!efs_raft_starved_peers_known(n.r[lid]), "replies from before the flag are not an answer");
     elect(&n, 8);
     CHECK(efs_raft_starved_peers_known(n.r[lid]), "every voter has answered since the flag went up");
+    free_n(&n, st, 3);
+}
+
+/* K367: the frame another thread may send for a leader, and every way it is withdrawn. */
+static void test_beat_probe(void)
+{
+    struct net n;
+    struct efs_raft_store *st[3];
+    struct app app[3];
+    struct efs_raft_cfg cfg;
+    struct efs_raft_msg m;
+    uint8_t cmd = 'B';
+    uint64_t term, commit;
+    int lid, a, b;
+
+    boot_n(&n, st, app, &cfg, 3, 0x7);
+    CHECK(elect(&n, 30) == 1, "elect");
+    lid = leader_id(&n);
+    if (lid < 0) { free_n(&n, st, 3); return; }
+    a = (lid + 1) % 3;
+    b = (lid + 2) % 3;
+    CHECK(!efs_raft_beat(n.r[lid], lid, &m), "no probe to self");
+    CHECK(!efs_raft_beat(n.r[a], b, &m), "a follower has no probe");
+    n.drop[a] = 1;
+    CHECK(efs_raft_propose(n.r[lid], &cmd, 1, NULL) == EFS_OK, "write without a");
+    elect(&n, 4);
+    commit = efs_raft_commit(n.r[lid]);
+    CHECK(efs_raft_beat(n.r[lid], a, &m) == 1, "probe to a lagging peer");
+    CHECK(m.prev_index < commit && m.nentries == 0 && m.last_log_index == 0, "probe at the peer's match");
+    n.drop[a] = 0;
+    term = efs_raft_term(n.r[lid]);
+    CHECK(efs_raft_recv(n.r[a], &m) == EFS_OK, "follower takes the probe");
+    CHECK(leader_id(&n) == lid && efs_raft_term(n.r[a]) == term, "nothing moved");
+
+    retracts = 0;
+    CHECK(efs_raft_step_down(n.r[lid]) == EFS_OK, "step down");
+    CHECK(retracts == 1 && !efs_raft_beat(n.r[lid], a, &m), "step down retracts");
+    free_n(&n, st, 3);
+
+    boot_n(&n, st, app, &cfg, 3, 0x7);
+    CHECK(elect(&n, 30) == 1, "elect again");
+    lid = leader_id(&n);
+    if (lid < 0) { free_n(&n, st, 3); return; }
+    a = (lid + 1) % 3;
+    b = (lid + 2) % 3;
+    retracts = 0;
+    CHECK(wait_voters(&n, 0x7u & ~(1u << b), 60) == lid, "remove b");
+    CHECK(retracts >= 1 && !efs_raft_beat(n.r[lid], b, &m), "removed peer has no probe");
+    CHECK(efs_raft_beat(n.r[lid], a, &m) == 1, "the other keeps one");
+    retracts = 0;
+    memset(&m, 0, sizeof(m));
+    m.type = EFS_RAFT_MSG_AE_REP;
+    m.group = cfg.group;
+    m.from = a;
+    m.to = lid;
+    m.term = efs_raft_term(n.r[lid]) + 1;
+    m.boot_id = 1;
+    CHECK(efs_raft_recv(n.r[lid], &m) == EFS_OK, "newer term");
+    CHECK(retracts == 1 && !efs_raft_beat(n.r[lid], a, &m), "newer term retracts");
     free_n(&n, st, 3);
 }
 
@@ -4767,6 +4830,7 @@ int main(int argc, char **argv)
         RUN(test_four_voters);
         RUN(test_membership_persistence);
         RUN(test_leadership_transfer);
+        RUN(test_beat_probe);
         RUN(test_listener_starved);
         RUN(test_resync_fences_elections);
         RUN(test_snapshot_rejects_delayed_compacted_prefix);

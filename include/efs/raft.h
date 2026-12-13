@@ -238,6 +238,8 @@ struct efs_raft_cfg {
     efs_raft_send_fn send;
     efs_raft_send_ready_fn send_ready;
     efs_raft_recv_persist_fn recv_persist;
+    /* K367, optional: leadership ended or the group's peers changed; every efs_raft_beat() frame is void. */
+    void (*retract)(void *net, uint8_t group);
     /* A successful ACK below the outstanding window's first index cannot
      * retire that newer window. The server host enables it; 0 keeps the
      * original retirement for the core tests. */
@@ -267,6 +269,8 @@ int efs_raft_tick(struct efs_raft *r);
 /* Owner-serialized empty liveness probes on a wall-clock deadline. Preserves
  * in-flight data windows and all receive/persistence/term/prefix fences. */
 int efs_raft_heartbeat(struct efs_raft *r);
+/* K367: fills the liveness probe this leader may repeat to `to` while it is busy. 1 if filled, 0 if there is none. */
+int efs_raft_beat(struct efs_raft *r, int to, struct efs_raft_msg *m);
 int efs_raft_recv(struct efs_raft *r, const struct efs_raft_msg *msg);
 /* Process already queued messages in order. Only contiguous, same-leader,
  * same-term new appends share persistence; conflicts, reads, elections and

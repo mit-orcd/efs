@@ -193,6 +193,7 @@ int efs_raft_leader(const struct efs_raft*r){return r->leader;}
 int efs_raft_transfer(struct efs_raft*r,int t){(void)t;r->xfers++;if(r->xfer_rc==EFS_OK)(void)efs_raft_step_down(r);return r->xfer_rc;}
 static void leader_exit_note(struct efs_raft*r,uint64_t t,const char*why){assert(t==r->current_term&&why);r->exits++;}
 static void read_proof_forget(struct efs_raft*r){r->read_in_flight=0;}
+static void set_follower(struct efs_raft*r){r->role=EFS_RAFT_FOLLOWER;} /* retraction: test_k367_beat.py */
 static void reset_election(struct efs_raft*r){r->resets++;}
 static void host_publish_group(struct efs_raft_host*h,unsigned g){h->published|=1u<<g;}
 ''' + fn(raft_core, 'int efs_raft_role(') + fn(raft_core, 'int efs_raft_step_down(') + fn(raft_core, 'void efs_raft_allow_campaign(') + fn(raft_host, 'static void host_stop_leading(') + r'''
