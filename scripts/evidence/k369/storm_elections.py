@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Elections and leaderless time of storm.py OUT directories, from the once-a-second member samples (member logs drop
-role lines when their queue is full). Usage: storm_elections.py OUT..."""
-import json, sys
+role lines when their queue is full), and the step-down triggers the logs name, inside the sampled window and
+outside it (formation before, shutdown after). Usage: storm_elections.py OUT..."""
+import json, re, sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 
@@ -46,5 +48,17 @@ for out in map(Path, sys.argv[1:]):
         print(f' {g}: term {first}->{term} (elections {term - first}) capacity_stepdowns={sum(stepdowns.values())} '
               f'gaps={len(gaps)} leaderless={sum(gaps):.0f} longest={max(gaps, default=0):.0f}')
         print('    ' + '; '.join(events))
+    logged = {}
+    for n in (1, 2, 3):
+        for line in (out / f'n{n}.log').read_text(errors='replace').splitlines():
+            m = (re.search(r'leader steps down term=\S+ why=([\w-]+)', line) or
+                 re.search(r'leader steps down: (low capacity)', line) or
+                 re.search(r'raft-host: group=\d+ (operator step-down|accept-starved)', line))
+            if not m:
+                continue
+            t = datetime.strptime(line[:23], '%Y-%m-%dT%H:%M:%S.%f').replace(tzinfo=timezone.utc).timestamp()
+            where = 'before' if t < t0 else 'after' if t > samples[-1]['t'] else 'run'
+            logged[where, m[1]] = logged.get((where, m[1]), 0) + 1
+    print(' step-down lines: ' + ', '.join(f'{w} {k}={v}' for (w, k), v in sorted(logged.items())))
     print(f' leaderless_per_10k_files={total / files * 1e4:.1f} total={total:.0f} samples={len(samples)} '
           f'member_answers_missing={partial}')
