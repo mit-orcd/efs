@@ -12,19 +12,24 @@ Marks: **[m]** measured, with whose; **[s]** read from source; **[d]** arithmeti
 - **Container:** one preallocated 64 MiB file `data/containers/<id>` on one store root. **Slot:** room for one fragment.
   **Table block:** a container's list of which identity is in which slot. **Compaction** here means moving live slots
   out of a container; it is not W125 segment compaction. "Packed segments" (W125) stay files and are unchanged.
-- A 4 KiB header (magic, layout version, slot size, export), written once at creation and never rewritten. 963 slots of
+- A 4 KiB header (magic, layout version, slot size), written once at creation and never rewritten. 963 slots of
   `frag_len + 4096` (payload, today's 128-byte record, `efs/frag_record.h`), one `pwritev()` per PUT [s for the iovecs].
   48 KiB tail, holding the table block [d]. Chunk fragments of one export all have one length [s].
+- A container is not tied to an export: the record's `space` field names it [s]. Today there is one export [s].
 - Chunk fragments only. Segment and metadata-table fragments stay files with their own barriers [s].
 - A fragment's location never leaves the member (fable). No chunk row, ticket or wire message changes.
 
 ## Where writes go
 
 Per root and slot size, **at most two containers accept writes**: one being appended, one sealed container reopened to
-refill its free slots. This bound sets four things:
-- **Barrier:** at most two `fdatasync()` and the epoch record's, per root and epoch: about 0.75 ms at the 258 us
+refill its free slots. The bound covers every **new** slot,
+compaction copies included. It sets four things:
+- **Barrier:** two `fdatasync()` and the epoch record's per root and epoch: about 0.75 ms at the 258 us
   `pwrite()`+`fdatasync()` median [m, KCD6 drive, `fsync-data-commit` page] [d]; today one `syncfs()` of the filesystem.
-- **Unclean start:** only those two can hold slots their table does not list.
+  codex-1's packed barrier p95 after 256 fragments was 172 and 141 us [m]. A retry rewrite or a prove can dirty a third
+  container; frees are synced by their own path (Delete).
+- **Unclean start:** only those two can hold acknowledged slots their table does not list. A free that tore a table
+  page of a sealed container adds that container to the scan (rule 5).
 - **Runs:** a root's writes arrive in one container in order (index variant R below).
 - **Compaction** is not needed to reuse space: a free slot takes any new fragment of that size.
 
@@ -37,20 +42,21 @@ The record in the slot is the authority; RAM finds the slot; table blocks rebuil
 table block, 32 KiB per 963 fragments, 34 bytes each [d]. Key: inode, chunk, fragment, plus the object generation, which
 is a hash and can't be derived (`efs_meta_candidate_gen`) [s]; a 4-byte tag of it is enough, the record decides.
 
-| variant | RAM per TB (14.4 M fragments) | lookup | update | 107.5 TB member |
+| variant | RAM per TB (14.4 M), many fragments per inode | one per inode | lookup, update | 107.5 TB member |
 |---|---|---|---|---|
-| F: one hash entry per fragment, about 48 B [?] | 0.69 GB | one probe | insert, delete O(1) | 74 GB |
-| R: per inode, runs of consecutive slots: 12 B per run + 6 B per fragment [?] | 0.09 to 0.26 GB | inode, then search runs by chunk | append O(1); a delete leaves a hole; a new run is an insert | 9 to 28 GB |
-| **S (proposed):** per inode, sorted blocks of {chunk 4, location 4, tag 4, fragment 1} = 13 B | 0.19 to 0.27 GB (full to 70 % full blocks) | inode, then O(log n) | B-tree insert, delete | 20 to 29 GB |
-| T: RAM holds only ranges of (inode, chunk) per container; tables read on demand | 0.4 MB to 0.34 GB | + one 32 KiB read per uncached container; misses may read too | extend a range; stale ranges stay until rewritten | under 1 to 37 GB |
+| **F (proposed first):** one hash entry per fragment, about 48 B [?] | 0.69 GB | the same | one probe; insert, delete O(1) | 74 GB |
+| R: per inode, runs of consecutive slots: 12 B per run + 6 B per fragment [?] | 0.09 to 0.26 GB | about F | search runs by chunk; delete leaves a hole, new run is an insert | 9 to 74 GB |
+| S: per inode, sorted blocks of {chunk 4, location 4, tag 4, fragment 1} = 13 B | 0.19 to 0.27 GB (full to 70 % full blocks) | about F (entry inline in the inode node) | O(log n); B-tree insert, delete | 20 to 74 GB |
+| T: RAM holds only ranges of (inode, chunk) per container; tables read on demand | 0.4 MB to 0.34 GB | about F | + one 32 KiB read per uncached container; misses may read too | under 1 to 74 GB |
 
-- A file with one fragment on the member costs a per-inode node as well: R and S then cost about what F does [?].
-- **This corrects the layout note's "9 to 49 GB".** R reaches 9 GB only when a root's container holds one file's
-  fragments in a row. The writer picks the root by load and a hash of inode, chunk and fragment (`pick_write_path`) [s],
-  and concurrent writers share the open container, so runs may be one long: then R is 28 GB [d].
-- S is proposed because its bound does not depend on the workload and it has no run logic. R saves at most 20 GB, in the
-  best case only. F is the fallback if the B-tree is not worth it: simplest, 74 GB of 250 GB.
-- T caches nothing useful cheaply: keeping every table is 0.48 GB per TB, more than S [d]. It suits only a small working set.
+- A file of one chunk has at most one fragment on a member, so a member full of small files costs every variant about
+  what F does. **RAM must be sized for F's figure whichever is built.**
+- **This corrects the layout note's "9 to 49 GB".** Besides small files, the writer picks the root by load and a hash of
+  inode, chunk and fragment (`pick_write_path`) [s] and concurrent writers share the open container, so R's runs may be
+  one long (28 GB of 6 B entries and 12 B runs) [d].
+- **F first:** its cost does not depend on the workload, and it has no tree or run logic. The index is RAM only, rebuilt
+  from the tables, so S can replace it later with no reformat, if large-file members need the 54 GB back.
+- T saves nothing for a large working set: keeping every table is 0.48 GB per TB, more than S [d].
 - "Location" is 4 bytes: a member-wide container number (1.67 M at 112 TB, 21 bits) and a slot (10 bits) [d].
 
 ## PUT, read, delete
@@ -68,19 +74,20 @@ is the same integrity refusal as today. Descriptors: a bounded cache (the layout
 - delete-if-sum reads the record page, verifies identity, compares the sum; a different sum is `EFS_ERR_EXIST`, a record
   that does not verify is refused and kept, as now (I25);
 - dead inode: every entry of the inode in the index, no read needed (today the directory is removed);
-- **GC ACK is unchanged.** Journaled reclaim ACKs after the journal `fsync()` and replays by identity, never by slot;
-  `retire_some` and the put-orphan batch keep their one `server_gc_sync_roots()`, a `syncfs()` that also covers freed
-  slots, so deletes add no per-container sync and no new code there.
+- **GC ACK is unchanged:** journaled reclaim ACKs after the journal `fsync()` and replays by identity, never by slot.
+- **A free is made durable by `fdatasync()` of each container it touched**, before `retire_some` drops the journal
+  segment and before the put-orphan reply. `server_gc_sync_roots()`'s `syncfs()` stays for segment files, but is not
+  shown to flush the drive for an `O_DIRECT` overwrite that changes no metadata [?]. Cost: containers touched per batch.
 - **Reuse** waits until no reader pins the slot. It need not wait for the free to be durable: a replayed free goes by
   identity, and the direct path has not replied yet.
 
 **Scrub.** There is none today [s]. In containers: read a container whole (64 MiB), check every listed slot's record and
-64-bit sum, report a bad one the way the segment audit does, at a bounded rate. 8 TB at 100 MiB/s is 22 h per drive [d].
+64-bit sum, report a bad one the way the segment audit does, at a bounded rate. 8 TB at an assumed 100 MiB/s [?] is 21 h per drive [d].
 Whether 1.1 builds a background pass is a question below; reads, prove and recovery check sums without it.
 
 ## Start-up
 
-A container is **sealed** when every 4 KiB page of its table block has a good checksum (8 pages, 127 entries each);
+A container is **sealed** when every 4 KiB page of its table block has a good checksum (8 pages of 127 32-byte entries [?]);
 anything else is open and its records are scanned. A clean stop writes the tables of open containers.
 
 | clean start | per TB [d] | 112 TB [d] |
@@ -96,7 +103,7 @@ directory walk (`compute_dir_usage`) [s].
 under 1 s at 100,000/s [d]), and journal replay, which needs the index. Then K36 as now: every local fragment is read
 whole and proven, and COMMIT stays refused until the end [s]. In containers that is one large read per 963 fragments
 instead of 14.4 million `open()`s per TB; the bytes are the same: 130 s per TB, 4 h for 112 TB at one stream of
-7,319 MiB/s [d]. Per-drive parallel rate is not measured [?].
+7,319 MiB/s, BLAKE3 CPU not counted [d]. Per-drive parallel rate is not measured [?].
 
 ## Space and a full disk
 
@@ -145,8 +152,8 @@ It only gives blocks back to the filesystem: for segments, the journal, metadata
 - **Empty containers** beyond one spare per root are unlinked at once; nothing is copied.
 - **Trigger** [?]: a filesystem's free space above the floor falls under 1 GiB and it holds at least one container's
   worth of free slots; stop at 2 GiB. No trigger from fragmentation alone.
-- **Victim:** the sealed container with the fewest live slots, at most half live. Copying costs L/(1-L) bytes per byte
-  returned at live fraction L: at most 1 [d]. Targets are free slots elsewhere, or the spare.
+- **Victim:** the sealed container with the fewest live slots, at most half live. Copying costs L bytes per byte returned to the
+  filesystem at live fraction L: at most 0.5 [d]. Targets come from the same allocator (the two containers, or the spare).
 - **I/O budget** [?]: one victim per root at a time, at most 16 copies in flight, so at most 32 MiB read and 32 MiB written
   per 64 MiB returned; it stops while PUTs wait on the epoch's back-pressure.
 - **Order:** copy; `fdatasync()` the targets; per slot under the fragment mutex switch the index and zero the source
@@ -174,7 +181,7 @@ layout marker, so neither build opens the other's store as empty.
 ## Code it replaces [s]
 
 In `store.c`: fragment path, write, read, delete-if-sum, the root walk (`server_find_fragment_root`, `frag_loc_cache`,
-K340), usage walk and recovery walk. In `reclaim.c`: the directory deleter and disk accounting. `writer.c`: the root
+K340), usage walk and recovery walk. In `reclaim.c`: the directory deleter, disk accounting and the list of containers to sync after frees. `writer.c`: the root
 picker. New: one container module. Unchanged: `segment_store.c`, the journal format, epochs, fences, wire.
 
 ## Gate, before it is built in
@@ -184,6 +191,6 @@ two containers per root; recovery proof rate per drive with all drives; compacti
 
 ## Questions for fable
 
-1. Index S (13 B sorted per inode), or F first for simplicity at 74 GB on a full member?
+1. Index F first (74 GB on a full 107.5 TB member), with S later only if wanted?
 2. Does 1.1 build the background scrub, or only the on-read, prove and recovery checks?
 3. Are the two-container bound and the compaction watermarks (1 and 2 GiB, half live) acceptable as starting values?
