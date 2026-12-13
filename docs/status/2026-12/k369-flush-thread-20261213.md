@@ -232,6 +232,19 @@ does not count it. Not measured. For scale, the bench process is about 210 MB re
 the order of 40 minutes at 4B if it grows in proportion (not measured). The second group's view waits for the first
 group's export, so it can be held for two exports.
 
+**New with K369, or the same on devel** (`c4ee97518`; `raft_host.c` and `kv_seg.c` are unchanged by K369, line
+numbers below are devel's):
+
+| What a snapshot export costs | devel | K369 | |
+|---|---|---|---|
+| Memtable rows held by the view | none. `host_snap_open` flushes on the pump thread first (`lsm_flush`, `kv_lsm.c` 1600-1645) and the view is a list of segments (`kv_lsm.c` 1998-2036) | the frozen memtable, from the pin to the unpin, also after it is published (the export reads the rows from it) | **new**: the 384 MiB and 768 MiB rows above do not exist on devel |
+| Old segments kept after compaction replaces them | yes: the view pins every segment (2022-2032); compaction dooms and closes a replaced one (`kv_compact.c` 871-876) and it is freed and unlinked only at the last reference (`kv_seg.c` 563-572) | the same | unchanged |
+| No time limit on the pin | unpinned only when the export returns (`raft_host.c` 13083-13084) or at daemon stop | the same | unchanged |
+| The export opens its own copy of every segment in the view | `kv_seg_open` per segment (`kv_lsm.c` 2540), so a second set of indexes while it runs | the same | unchanged |
+
+So the segment memory is an existing gap. The pinned memtable is K369's; dropping it at publication, by putting the
+published L0 segments into the view in its place, would give devel's behaviour back (not built).
+
 ## When the proposal cap refuses
 
 From the source; no run. The K342 rerun will measure it. At 3/4 of `mem_budget` (100.7 MB at 4 MiB) the leader's
