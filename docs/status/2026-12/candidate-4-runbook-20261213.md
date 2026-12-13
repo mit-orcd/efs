@@ -30,7 +30,7 @@ No host runs two groups. Start each lane as one attempt per transport with `--sk
 | B | fcstor004 | SIR Q3T Q9T Q6T | 17,687 s (4.9 h) |
 | C | fcstor005 | Q3R Q6R Q9R OR SANA Hi | 15,727 s (4.4 h) |
 | D | fcstor006 | SK SANT E3 K111 | 16,441 s (4.6 h) |
-| E | amd | SIT Hg OT G Ha Hb Hc He K252 K272 K273 K280 K283 K268 K284 K289 K293 K255 K291 K296 K298 K297 K330 K236 Hd K125 PN RH IN SC RN ML LF | 16,596 s (4.6 h) |
+| E | amd | SIT Hg OT G Ha Hb Hc He K252 K272 K273 K280 K283 K283C K268 K284 K289 K293 K293C K255 K291 K296 K298 K297 K330 K236 Hd K125 PN RH IN SC RN ML LF | 16,656 s (4.6 h) |
 
 - The whole run is about 4.9 h (lane B). `SIR` took 6,966 s in candidate 3 and 14,049 s in candidate 2. Run it as lane B's own attempt, and start `Q3T`, `Q9T` and `Q6T` on whichever of A, C or D ends first if `SIR` is still running then: the run stays near 5 to 5.5 h.
 - `SANA`, `SANT`, `G`, `E3`, `K125` and `SC` took their candidate 3 walls on node9900 (192 cores). On 24 or 32 cores `G` (ceiling 1,800 s, was 1,116 s) and `SANT` (1,200 s, was 1,018 s) are the closest to their ceilings, and `SC` (200 s, was 150 s). A ceiling is never raised; a group cut at it is reported as cut.
@@ -56,6 +56,8 @@ No host runs two groups. Start each lane as one attempt per transport with `--sk
 
 **Decided Dec 13 (the user):** [K370](../k/K370.md) is deferred to alpha 1.3 and is not in candidate 4; today's client behaviour stays. [K351](../k/K351.md) option 1 (fragment identity in the file name, 64 KiB files) is alpha 1.2 and not in candidate 4.
 
+‡ `K283C`, `K293C`: the tests alone on xorinox on Dec 13 at `1149c6613a00`, without the build; not run on amd through the driver.
+
 "keeps" means the group's command builds nothing the change touches, so a result taken now would still count; "rerun" means it does not.
 
 | group | transport | members | host (lane) | ceiling s | wall s | K363 | K369 | K367, K342 |
@@ -69,10 +71,12 @@ No host runs two groups. Start each lane as one attempt per transport with `--sk
 | `K273` | tcp | 3 | amd (E) | 600 | 7 | rerun | rerun | rerun |
 | `K280` | tcp | 3 | amd (E) | 600 | 4 | rerun | rerun | rerun |
 | `K283` | tcp | 3 | amd (E) | 600 | 74 † | rerun | rerun | rerun |
+| `K283C` | tcp | 3 | amd (E) | 600 | 150 ‡ | rerun | rerun | rerun |
 | `K268` | tcp | 6 | amd (E) | 600 | 53 † | rerun | rerun | rerun |
 | `K284` | tcp | 3 | amd (E) | 600 | 9 | rerun | rerun | rerun |
 | `K289` | tcp | 3 | amd (E) | 600 | 8 | rerun | rerun | rerun |
 | `K293` | tcp | 3 | amd (E) | 600 | 10 † | rerun | rerun | rerun |
+| `K293C` | tcp | 3 | amd (E) | 600 | 20 ‡ | rerun | rerun | rerun |
 | `K255` | tcp | 3 | amd (E) | 600 | 27 † | rerun | rerun | rerun |
 | `K291` | tcp | 3 | amd (E) | 600 | 6 † | rerun | rerun | rerun |
 | `K296` | tcp | 3 | amd (E) | 600 | 34 † | rerun | rerun | rerun |
@@ -124,15 +128,15 @@ Both need a large host Codex holds (node9900 or node9901), or stay NOTRUN.
 
 ## Cut prerequisites (fable, Dec 13)
 
-Candidate 4 is not cut until each row below has landed and has a plan line whose group runs its cases. Until then, placeholder groups that fail on purpose stand in the plan (`MT` for K374/K376/K377, `K283C`, `K293C`: `exit 1`), so a cut cannot pass them; each is replaced by the real cases when they land. The dry run's "26 rows with a plan line" was counted before these rows existed.
+Candidate 4 is not cut until each row below has landed and has a plan line whose group runs its cases. Until then, placeholder groups that fail on purpose stand in the plan (`MT` for K374/K376/K377: `exit 1`; `K283C` and `K293C` now hold their cases), so a cut cannot pass them; each is replaced by the real cases when they land. The dry run's "26 rows with a plan line" was counted before these rows existed.
 
 | row | what must land first | plan line |
 | --- | --- | --- |
 | K342, K347, K369 | the landing chain and the K342 rerun | when each turns VERIFY |
 | K374, K376, K377 | one fix: option B plus write age, the truncate stamp, explicit times (D126) | one group with the mtime cases and the XFS comparison, added when the cases land |
 | K349 | the K342 fix head's seven-mount series, or a statement to the user | to rule |
-| K033, K256 harness changes | `--transport`/`--rdma-dev`; mounts under `/tmp/efs/mounts` | existing |
-| K283, K293 cells | the cells fable asked for (leader change and restart before RETIRE; rmdir of a just-renamed directory and a cross-directory rename onto a name being unlinked) | added with the cells |
+| K033, K256 harness changes | `--transport`/`--rdma-dev`; mounts under `/tmp/efs/mounts` | existing; changed, neither run |
+| K283, K293 cells | the cells fable asked for (leader change and restart before RETIRE; rmdir of a just-renamed directory and a cross-directory rename onto a name being unlinked) | `K283C`, `K293C` |
 
 ## Runs outside the lanes (fable, Dec 13)
 
@@ -142,12 +146,12 @@ Rows that close outside the lanes must not be forgotten on cut day: each is list
 | --- | --- | --- | --- | --- |
 | K018 | concurrent RDMA run, serial step 1 below | fcstor012, 013, 005; client 006 | 45 min | coordinator |
 | K015 | RDMA and TCP, 3 runs each, serial step 2 | fcstor012, 013, 005; mounts 003, 004 | 1 h | coordinator |
-| K033 | H10 distinct hosts over RDMA, serial step 3; needs a harness change first | members fcstor012, 013, 005; joiner 006; client 003 | about 10 min | coordinator |
+| K033 | H10 distinct hosts over RDMA, serial step 3 | members fcstor012, 013, 005; joiner 006; client 003 | about 10 min | coordinator |
 | K329 | `stat()` cell, 20 runs, TCP, loaded | amd, not beside lane E | about 30 min | coordinator |
 | K341 | read profile in the K342 rerun (EFS_READ_PROF=1) | intel1 | in the rerun | K342 session |
 | K367 | long tier, decided by the K342 rerun | intel1 | in the rerun | K342 session |
 | K255 | natural stall, disk-backed, 3 runs | fcstor006, after lane D | about 20 min | coordinator |
-| K256 | create rate over RDMA, one leader against split, 6 runs each; needs a harness path change first | fcstor003-005, after lanes A-C | about 15 min | coordinator |
+| K256 | create rate over RDMA, one leader against split, 6 runs each | fcstor003-005, after lanes A-C | about 15 min | coordinator |
 | K283 | the batch harness under ASan and UBSan | amd, not beside lane E | 2 min | coordinator |
 
 Walls marked "about" are estimates. No run here was started.
@@ -172,7 +176,7 @@ for t in rdma tcp; do for n in 1 2 3; do R=k015-$t-$n; python3 scripts/evidence/
 
 Both transports use the IPoIB addresses 172.16.223.x (the K033 TCP runs used 10.1.223.x). PASS: the `k15-lostreply` gate PASS in 6 of 6 (at least one lost reply each; the checks of [the rows plan](rdma-rows-plan-20261213.md), "Pass criteria"). `topology` reads NOTRUN, so the driver's overall verdict is NOTRUN; read the gate. Remove `/data1/08/$R` and the mount root after.
 
-**K033** (load seed = run name). `h10_distinct_hosts.py` exports `EFS_TRANSPORT=tcp` (line 42) and has no device option. Before the cut: add `--transport` and `--rdma-dev` (export `EFS_TRANSPORT` and `EFS_RDMA_DEV`), and smoke it once on devel. Not checked: that its listen wait (`ss -ltn`) holds for an RDMA member. Result: a section in `k033-k044-addition-20261213.md`.
+**K033** (load seed = run name). The `--transport` and `--rdma-dev` options are in the harness but have not been run, on TCP or RDMA. Result: a section in `k033-k044-addition-20261213.md`.
 
 ```bash
 python3 scripts/evidence/k33/h10_distinct_hosts.py --ssh $ORCD --src $SRC --bin $B --run k033-h10-rdma --out $OUT/k033 --store-root /data1/08 --transport rdma --rdma-dev mlx5_2 --member fcstor012=172.16.223.66 --member fcstor013=172.16.223.67 --member fcstor005=172.16.223.59 --joiner fcstor006=172.16.223.60 --client fcstor003
@@ -196,7 +200,7 @@ cd $FAULTS && mkdir -p /data1/08/k255-nat /tmp/efs/mounts/k255-nat && EFS_STORE_
 
 A run counts only if a member's used bytes reached 1 GiB (`used_bytes_per_s`); otherwise NOTRUN: lengthen `--seconds`, never lower the quota. PASS: no `errno` but `ENOSPC`, `stuck` empty, `close` `max_ms` at most 10,000, read-back 0 wrong. An `ENOSPC` is allowed only if the members were full of data packing could not shrink: read it against `used_bytes_per_s` and `pack_counters_per_s`, which also names the site.
 
-**K256** (no seed). Before the cut: `three_hosts.sh` makes its mount directory under `/data1/efs/mounts`; change it to `/tmp/efs/mounts` (D114). It uses `mlx5_0` (25 Gb/s RoCE), where devel showed the gap (split / one leader 2.61), not the `mlx5_2` fabric. Build the tree at `~/build/k256/c4` (shared home: check the quota) with `tests/faults/efsd`. Result: a section in `k256-leader-cost-20261211.md`.
+**K256** (no seed). `three_hosts.sh` now mounts under `/tmp/efs/mounts` (D114); not run since. It uses `mlx5_0` (25 Gb/s RoCE), where devel showed the gap (split / one leader 2.61), not the `mlx5_2` fabric. Build the tree at `~/build/k256/c4` (shared home: check the quota) with `tests/faults/efsd`. Result: a section in `k256-leader-cost-20261211.md`.
 
 ```bash
 K256_BUILDS=c4 K256_STORE=/data1/08/k256-c4 bash scripts/evidence/k256/three_hosts.sh 6 $OUT/k256-rdma.jsonl fcstor003 fcstor004 fcstor005
@@ -214,6 +218,11 @@ cd $SRC && UBSAN_OPTIONS=halt_on_error=1 CC='cc -fsanitize=address,undefined -fn
 
 PASS: exit 0, mutants killed, no sanitizer report.
 
+**Release-note lines, not covered** (proposed by the cells session, for fable):
+
+- K283: `chmod()`, `utimens()` and growing `ftruncate()` while the recovery pass re-drives a publication, and after a restart of the member that itself re-drives it, have no live test. The `K283C` restart cell restarts another member; the re-drive it sees is the decision sweep on a member that stayed up.
+- K293: a `rename()` that ends aborted while another client `unlink()`s or `rmdir()`s either name has no test.
+
 ## RDMA rows on the cut head (fable, Dec 13)
 
 These run on the head candidate 4 is cut from, after the last landing and before the candidate's groups start. All are on hardware RDMA (`mlx5_2`), and each host is released when its last step ends.
@@ -224,7 +233,7 @@ Serial: only six hosts with hardware RDMA are usable (fcstor003-006, 012, 013), 
 | --- | --- | --- | --- | --- |
 | 1 | K018 concurrent run (full size: 8 writers, about 2.5 GiB live, 5 times rewritten, packed small files) | fcstor012, fcstor013, fcstor005 | fcstor006 | 45 min (about 35 expected, extrapolated from TCP) |
 | 2 | K015 lost-reply and cold remount, RDMA and TCP, 3 runs each | fcstor012, fcstor013, fcstor005 | lossy mount fcstor003, peer mount fcstor004 | about 1 h |
-| 3 | K033 H10 distinct hosts over RDMA (needs the `--transport`/`--rdma-dev` harness change first) | per K033 | fcstor hosts | short |
+| 3 | K033 H10 distinct hosts over RDMA | per K033 | fcstor hosts | short |
 | 4 | K021, W119 seven mounts | fcstor012, fcstor013, fcstor005 (three, no fourth) | fcstor003, 004, 006 (mounts 3, 2, 2) | 40 min |
 
 Not fcstor014 (down). K029 closes on the candidate's `SR` soak (D63); K015's W52 A/B is NOTRUN (D116).
