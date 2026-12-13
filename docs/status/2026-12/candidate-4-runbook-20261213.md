@@ -122,6 +122,19 @@ No host runs two groups. Start each lane as one attempt per transport with `--sk
 
 Both need a large host Codex holds (node9900 or node9901), or stay NOTRUN.
 
+## Runs outside the lanes (fable, Dec 13)
+
+Rows that close outside the lanes must not be forgotten on cut day: each is listed here and on the candidate's summary page beside the lanes with PASS or FAIL. Commands, seeds and pass marks are filled in before the cut (the dry-run session drafts them).
+
+| row | run | host | wall | started by |
+| --- | --- | --- | --- | --- |
+| K018 | concurrent RDMA run, serial step 1 below | fcstor012, 013, 005; client 006 | 45 min | coordinator |
+| K015 | RDMA and TCP, 3 runs each, serial step 2 | fcstor012, 013, 005; mounts 003, 004 | 1 h | coordinator |
+| K033 | H10 distinct hosts over RDMA, serial step 3 | fcstor hosts per K033 | to fill | coordinator |
+| K329 | separate run, to fill | to fill | to fill | to fill |
+| K341 | read profile in the K342 rerun (EFS_READ_PROF=1) | intel1 | in the rerun | K342 session |
+| K367 | long tier, decided by the K342 rerun | intel1 | in the rerun | K342 session |
+
 ## RDMA rows on the cut head (fable, Dec 13)
 
 These run on the head candidate 4 is cut from, after the last landing and before the candidate's groups start. All are on hardware RDMA (`mlx5_2`), and each host is released when its last step ends.
