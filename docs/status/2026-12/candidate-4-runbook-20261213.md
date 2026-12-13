@@ -295,3 +295,5 @@ Gates that can run now, in one short session, if a result that may need repeatin
 | --- | --- | --- |
 | K256, K329, K335 | xorinox (free, 16 cores, dry-checked), after an `efs-build.sh` of the devel head | about 5 minutes |
 | K343 | amd, when the K363 session releases it: the entry `tsan_tsd_destructor` needs a toolchain that reports, and amd's does | about 5 minutes |
+
+SK in the rehearsal (Dec 13): PASS on fcstor006 in 14,594 s, all 33 of 33 events, where candidate 3's SK failed twice (the second on Dec 11) with a busy error during a clean leader stop. Most likely K298 (FIXED, merged at `516bd5691`: a refused barrier cancel was returned as ftruncate()'s result); K335 (`ce7d69666` and earlier) also changed ftruncate()'s busy handling. One pass: consistent with the fix, not proof.
