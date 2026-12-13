@@ -19,6 +19,8 @@ for arm in ${ARMS:-natural forced}; do
         (cd "/data1/efs/src/$c" && timeout 1500 python3 scripts/evidence/k369/storm.py --bin "/data1/efs/bin/$c" \
             --out "$out" $extra > "$out.out" 2>&1)
         echo "rc=$? $(tail -1 "$out.out" | cut -c1-900)"
+        # A dead daemon reads as an unmount message in the line above, and leaves no summary.
+        [ -f "$out/summary.json" ] && ! grep -q "died unexpectedly" "$out.out" || echo "INVALID $name $c: see $out.out"
     done
   done
 done
