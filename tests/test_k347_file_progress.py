@@ -27,6 +27,7 @@ table = fuse[a:fuse.index('/* Close:', a)]
 code = r'''
 #include "client_internal.h"
 #include "progress.h"
+#include "rw_span.h"
 #include "efs/protocol.h"
 #include "efs/put_upload.h"
 #include <assert.h>
@@ -36,7 +37,8 @@ code = r'''
 #include <string.h>
 #include <time.h>
 ''' + linehooks.C + r'''
-uint64_t efs_net_deadline_ms(void){return 0;}
+static __thread uint64_t net_dl; /* the call deadline of a read() */
+uint64_t efs_net_deadline_ms(void){return net_dl;}
 int efs_client_rpc_past_deadline(void){return 0;}
 void efs_buf_pressure_unlock(struct efs_qlock *l){efs_qlock_unlock(l);}
 void efs_buf_pressure_watch(struct efs_qlock *l,int on){(void)l;(void)on;}
@@ -67,7 +69,7 @@ static int put_full_refused(efs_node_id_t n,const struct efs_put_full *a){(void)
 __thread void (*efs_client_recall_progress)(efs_ino_t);
 ''' + fn(w, 'static int put_recv_reply(') + fn(w, 'static void report_applied(') + r'''
 #define INO 6974u
-static int killable=1, plain, waiter_rc=-1, done, post_over=-1;
+static int spans, killable=1, plain, waiter_rc=-1, done, post_over=-1;
 static struct efs_qlock stripe; /* a lock of no one file, as the writeback's */
 static uint64_t done_at;
 static struct efs_progress *waiter_rec;
@@ -77,6 +79,8 @@ static void *waiter(void *arg){
     struct efs_wait_scope s; efs_wait_scope_enter(&s,0);
     t_req=killable?(void *)1:NULL;
     fuse_interrupt_watch();
+    struct efs_rw_span span;
+    if(spans) assert(!efs_rw_write_begin(&span,INO,0,UINT32_MAX)); /* as an O_APPEND write() */
     __atomic_store_n(&waiter_rec,efs_wait_record(),__ATOMIC_RELEASE);
     waiter_rc=plain?efs_qlock_lock(&stripe,INO,"writeback"):append_lock_flush(INO);
     __atomic_store_n(&done_at,efs_wait_now_ms(),__ATOMIC_RELEASE);
@@ -85,6 +89,7 @@ static void *waiter(void *arg){
         post_over=efs_wait_over(&next);
         if(plain) efs_qlock_unlock(&stripe); else append_unlock(INO);
     }
+    if(spans) efs_rw_write_end(&span);
     (void)fuse_interrupt_end(0);
     efs_wait_scope_leave(&s);
     __atomic_store_n(&done,1,__ATOMIC_RELEASE);
@@ -104,6 +109,25 @@ static void *flusher(void *arg){
 static void store(efs_ino_t ino,int report){
     struct stored x={ino,report}; pthread_t t;
     assert(!pthread_create(&t,NULL,flusher,&x)); assert(!pthread_join(t,NULL));
+}
+
+/* late-reader: the waiting write holds its span; a read() of two chunks arrives behind it with its own 16 s. */
+static int reader_rc=-99, reader_done; static unsigned reader_slept; static uint64_t reader_at;
+static int read_stub(efs_ino_t i,uint64_t o,size_t n,char *b,size_t *got){(void)i;(void)o;(void)b;*got=n;return 0;}
+static void *reader(void *arg){
+    static char buf[8192]; size_t got;
+    slept_own=&reader_slept; net_dl=efs_wait_now_ms()+16000;
+    reader_rc=efs_rw_read(INO,4096,0,sizeof(buf),buf,&got,read_stub);
+    reader_at=efs_wait_now_ms();
+    __atomic_store_n(&reader_done,1,__ATOMIC_RELEASE);
+    return arg;
+}
+/* Another file's write comes and goes: rw_span wakes its waiters, which look at the clock. */
+static void wake_reader(void){
+    unsigned before=__atomic_load_n(&reader_slept,__ATOMIC_ACQUIRE);
+    struct efs_rw_span other;
+    assert(!efs_rw_write_begin(&other,INO+5,0,0)); efs_rw_write_end(&other);
+    UNTIL(__atomic_load_n(&reader_slept,__ATOMIC_ACQUIRE)>before || __atomic_load_n(&reader_done,__ATOMIC_ACQUIRE));
 }
 
 /* Move the clock, wake the waiter, and return once it sleeps again or has ended. */
@@ -127,12 +151,15 @@ int main(int argc,char **argv){
     plain=!strcmp(c,"plain-lock");
     if(plain) assert(!efs_qlock_init(&stripe) && !efs_qlock_lock(&stripe,INO,"writeback"));
     else { assert(!append_lock(INO,"pressure")); q=append_mu(INO); }
+    spans=!strcmp(c,"late-reader");
+    pthread_t rd;
     efs_ino_t mate=INO+1; /* another file of the same stamp slot (progress.c's FILE_STORED_N) */
     while(efs_ino_lock_slot(mate,1024)!=efs_ino_lock_slot(INO,1024)) mate++;
     pthread_t t; assert(!pthread_create(&t,NULL,waiter,NULL));
     UNTIL(SLEPT()>=1);
-    /* 5 s steps to 100 s; then the holder releases. */
-    for(unsigned at=5;at<=100 && !__atomic_load_n(&done,__ATOMIC_ACQUIRE);at+=5){
+    /* 5 s steps to 100 s; then the holder releases. late-reader: 2 s steps, the release at 40 s. */
+    const unsigned by=spans?2:5, last=spans?40:100;
+    for(unsigned at=by;at<=last && !__atomic_load_n(&done,__ATOMIC_ACQUIRE);at+=by){
         if(!strcmp(c,"other-flusher")||!strcmp(c,"plain-lock")||!strcmp(c,"no-watch")||!strcmp(c,"refused")||!strcmp(c,"killed")) store(INO,0);
         if(!strcmp(c,"report-applied")) store(INO,1);
         if(!strcmp(c,"stops-at-20") && at<=25) store(INO,0); /* at 0, 5, .. 20 s */
@@ -143,11 +170,20 @@ int main(int argc,char **argv){
             fuse_call_interrupted((void *)1,__atomic_load_n(&waiter_rec,__ATOMIC_ACQUIRE));
             UNTIL(__atomic_load_n(&done,__ATOMIC_ACQUIRE)); break;
         }
-        step(q,5000);
+        if(spans) store(INO,0);
+        step(q,by*1000);
+        if(spans && at==20){
+            assert(!pthread_create(&rd,NULL,reader,NULL));
+            UNTIL(__atomic_load_n(&reader_slept,__ATOMIC_ACQUIRE)>=1 || __atomic_load_n(&reader_done,__ATOMIC_ACQUIRE));
+        } else if(spans && at>20 && !__atomic_load_n(&reader_done,__ATOMIC_ACQUIRE)) wake_reader();
     }
     if(plain) efs_qlock_unlock(&stripe); else append_unlock(INO);
     assert(!pthread_join(t,NULL));
     efs_wait_scope_leave(&h);
+    if(spans){
+        assert(!pthread_join(rd,NULL));
+        fprintf(stderr,"reader rc=%d at=%llu\n",reader_rc,(unsigned long long)(reader_at-1000));
+    }
     printf("%d %llu %d\n",waiter_rc,(unsigned long long)(done_at-1000),post_over);
     return 0;
 }
@@ -166,6 +202,8 @@ CASES = {
     'refused': (False, 30, -1),             # BUSY replies are not progress
     'no-watch': (False, 30, 5000),          # not killable: not extended, though the file was stored 5 s ago
     'killed': (False, 40, None),            # extended, then SIGKILL at 40 s
+    # a read() arriving behind the write at 20 s fails at its own 16 s; the write it waited behind then succeeds
+    'late-reader': (True, 40, None),
 }
 
 with tempfile.TemporaryDirectory(prefix='efs-k347-') as d:
@@ -174,7 +212,7 @@ with tempfile.TemporaryDirectory(prefix='efs-k347-') as d:
     subprocess.run(shlex.split(os.environ.get('CC', 'cc')) + sanitize_env.cflags() +
                    ['-DEFS_WAIT_HOOKS', '-std=gnu11', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function',
                     '-pthread', '-I' + str(root / 'include'), '-I' + str(root / 'src/client'),
-                    str(root / 'src/client/progress.c'), str(p), '-o', str(p.with_suffix(''))], check=True)
+                    str(root / 'src/client/progress.c'), str(root / 'src/client/rw_span.c'), str(p), '-o', str(p.with_suffix(''))], check=True)
     bad = []
     for case, (got, secs, file_ago) in CASES.items():
         r = subprocess.run([str(p.with_suffix('')), case], capture_output=True, text=True, timeout=30)
@@ -182,6 +220,11 @@ with tempfile.TemporaryDirectory(prefix='efs-k347-') as d:
             bad.append('%s: exit %d %s' % (case, r.returncode, r.stderr[-2000:]))
             continue
         rc, ms, post_over = (int(x) for x in r.stdout.split())
+        if case == 'late-reader':
+            said = [l for l in r.stderr.splitlines() if l.startswith('reader ')]
+            print('late-reader    %s' % said)
+            if said != ['reader rc=%d at=36000' % -8]:
+                bad.append('late-reader: %s; wanted NO_QUORUM (EIO) at 36 s' % said)
         print('%-14s rc=%d after %d ms' % (case, rc, ms))
         if (rc == 0) != got or ms != secs * 1000 or (got and post_over != 0):
             bad.append('%s: rc=%d after %d ms, next wait over=%d; wanted %s after %d s'

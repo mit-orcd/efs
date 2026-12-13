@@ -45,7 +45,8 @@ record; the delegation waits pass no source (`efs_wait_cond(..., NULL, ...)`).
 outcome as on devel: its 16 s end first (`EIO`), and only the write it waited behind can now succeed later instead of
 failing. One that arrives later could succeed on devel, because the write failed and released the span inside the read's
 16 s; if the write now goes on, that `read()` fails. The same holds for any call whose own bound outlasts what was left
-of the write's: it could get through on devel and can now fail while the write goes on. Not reproduced.
+of the write's: it could get through on devel and can now fail while the write goes on. The last arm of the cell below
+shows the `read()` case on the real span table and `progress.c`; not reproduced on a mount.
 
 **Known limit (text for the K347 row):** `read()` on a file can return its usual error at about 16 s while a `write()` to
 the same file that it waited behind succeeds later; that read wait has no kill watch, before or after the fix (a
@@ -59,7 +60,7 @@ sleeper. A SIGKILL that follows a handled signal is seen at the next look, up to
 ## Limits
 
 * `close()`, truncate, `fallocate` and `utimens` keep devel's bound at the append lock.
-* Known limit, not reproduced: `read()` behind a queued `write()` can fail at about 16 s while that write succeeds later,
+* Known limit, shown in the cell, not reproduced on a mount: `read()` behind a queued `write()` can fail at about 16 s while that write succeeds later,
   and the read wait has no kill watch, before or after the fix (above).
 * No claim on the three `stage=put` failures (s12, s17#9, s17b#11).
 * It changes s11 only if that file's PUTs were acknowledged inside the window. That is inferred, never logged. The new
@@ -87,11 +88,13 @@ watch, `put_recv_reply` and `report_applied`. The holder records nothing unless 
 | the **holder's** own PUTs acknowledged | lock at 100 s | lock at 100 s |
 | nothing; another file; a file in the same slot; BUSY replies | `EBUSY` at 30 s | `EBUSY` at 30 s |
 | no kill watch; a plain lock of no one file | `EBUSY` at 30 s | `EBUSY` at 30 s |
+| a `read()` arrives behind the moving write at 20 s (16 s deadline); release at 40 s | write fails at 30 s, `read()` succeeds at 30 s | `read()` fails at 36 s, write succeeds at 40 s |
 
 The first four arms are the red-before ones. "The holder's PUTs acknowledged", the design's original wording of the
 first arm, is **already green on devel**: the waiter follows the holder's record, so it is a control, not a red arm. Devel was run by copying the test into a
 `git archive 6d2a54d5801a` tree (its log-line checks fail there too, as the lines are new). Removing the slot's inode
-check, or the per-file test, fails the matching arm.
+check, or the per-file test, fails the matching arm. The `read()` arm was added later: it shows behaviour and is not a
+red-before arm; it was run on the Mac against devel `ece321032`, not on Linux or under TSan.
 
 Gate on amd (x86_64, gcc 15.2.0, private libfuse 3.18.3, stores under `/data1/efs/runs/k347-<commit>`), each tree from
 `git archive`:
