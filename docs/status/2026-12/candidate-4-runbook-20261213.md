@@ -15,14 +15,14 @@ Shared hosts: fstor007 is shared with codex-2 (mount client only, tracker checko
 | intel1, intel2 | held by the K342 and K367 sessions | spare after the cut: 8 cores, 15 GB, no wall measured |
 | fcstor012, fcstor013 | free; servers only, no mounts | none: each group runs members and mounts on one host |
 | fcstor007-010, fstor007, node9900, node9901 | held by Codex | not used |
-| fcstor011 | held (K360) | not used |
+| fcstor011 | free since Dec 13 (the user removed its 8 stale k210 mounts as root); servers only under D114 | RDMA rows (K021) and spare servers |
 | fcstor014, fcstor015 | down | not used |
 
 Read `/api/q/free-hosts` and `/api/held` again before the start.
 
 ## Lanes
 
-No host runs two groups. Walls are candidate 3's, or the Dec 12 pre-flight's where marked † in the table; they are not predictions for a changed build.
+No host runs two groups. Start each lane as one attempt per transport with `--skip`, as the [dry run](c4-plan-dryrun-20261213.md) shows: `--groups X` selects every row naming X and runs all of their groups, and one `--transport` skips the other's groups. Walls are candidate 3's, or the Dec 12 pre-flight's where marked † in the table; they are not predictions for a changed build.
 
 | lane | host | groups, in this order | planned wall |
 | --- | --- | --- | ---: |
@@ -122,6 +122,19 @@ No host runs two groups. Walls are candidate 3's, or the Dec 12 pre-flight's whe
 
 Both need a large host Codex holds (node9900 or node9901), or stay NOTRUN.
 
+## Runs outside the lanes (fable, Dec 13)
+
+Rows that close outside the lanes must not be forgotten on cut day: each is listed here and on the candidate's summary page beside the lanes with PASS or FAIL. Commands, seeds and pass marks are filled in before the cut (the dry-run session drafts them).
+
+| row | run | host | wall | started by |
+| --- | --- | --- | --- | --- |
+| K018 | concurrent RDMA run, serial step 1 below | fcstor012, 013, 005; client 006 | 45 min | coordinator |
+| K015 | RDMA and TCP, 3 runs each, serial step 2 | fcstor012, 013, 005; mounts 003, 004 | 1 h | coordinator |
+| K033 | H10 distinct hosts over RDMA, serial step 3 | fcstor hosts per K033 | to fill | coordinator |
+| K329 | separate run, to fill | to fill | to fill | to fill |
+| K341 | read profile in the K342 rerun (EFS_READ_PROF=1) | intel1 | in the rerun | K342 session |
+| K367 | long tier, decided by the K342 rerun | intel1 | in the rerun | K342 session |
+
 ## RDMA rows on the cut head (fable, Dec 13)
 
 These run on the head candidate 4 is cut from, after the last landing and before the candidate's groups start. All are on hardware RDMA (`mlx5_2`), and each host is released when its last step ends.
@@ -137,7 +150,7 @@ Not fcstor014 (down). K029 closes on the candidate's `SR` soak (D63); K015's W52
 
 ## Dry checks, Dec 13
 
-**Home file quota (ORCD, added Dec 13, wave 579).** The fcstor hosts share one NFS home (`erbmi1`). On Dec 13 it held 1,118k of its 1,125k-file hard limit, so `efs-build.sh` failed there with "Disk quota exceeded". Before any build on cut day, run `quota -s` on one fcstor host through the `orcd` wrapper. Stop if fewer than 50k files are free (the `files` column against `limit`): a source tree is about 7,000 files and a build more. Until the home is cleared, build under `/tmp/efs` on each host, not in `~/efs/src`. Clearing it is the user's call (fable holds the list). Re-read on Dec 13 after the coordinator's removals and others': 757k of 1,125k files (368k free), 49 GB of 200 GB. fcstor011 still carries 8 stale FUSE mounts under `~/build/k210-branch` and `~/build/k210-devel` (no process holds them): `fusermount -u` as `erbmi1` fails with "failed to chdir ... Permission denied" because the setuid helper cannot enter the NFS home, so they stay until someone with root on fcstor011 unmounts them; fcstor011 stays out of the cut-day plan until then.
+**Home file quota (ORCD, added Dec 13, wave 579).** The fcstor hosts share one NFS home (`erbmi1`). On Dec 13 it held 1,118k of its 1,125k-file hard limit, so `efs-build.sh` failed there with "Disk quota exceeded". Before any build on cut day, run `quota -s` on one fcstor host through the `orcd` wrapper. Stop if fewer than 50k files are free (the `files` column against `limit`): a source tree is about 7,000 files and a build more. Until the home is cleared, build under `/tmp/efs` on each host, not in `~/efs/src`. Clearing it is the user's call (fable holds the list). Re-read on Dec 13 after the removals: 757k of 1,125k files (368k free), 49 GB of 200 GB. Test mounts go only under `/tmp/efs/mounts` or `/data1/efs/mounts`, never under the NFS home: `fusermount -u` cannot unmount there (the setuid helper cannot enter the root-squashed home), so fcstor011's eight k210 mounts needed the user's root.
 
 Login, checkout, libfuse and free space only; each host released after its check.
 

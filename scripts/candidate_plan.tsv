@@ -15,10 +15,10 @@ K014	a	Q3T,OT,OR	-	*=k14-torn-read	OT+OR=k14-torn-read	either	3	86
 K015	a	OT,OR,SK,SR	-	-	OT+OR=w52-20k+stepdown-8k+lostreply-2k	either	7	270
 K016	a	G,Q3R,Q6R,Q9R,Q3T,OT	test_frag_record,test_store_durability,test_store_gc,test_get_integrity	Q3T=fragment-integrity;Q3R+Q6R+Q9R=e1-manifest	OT=fragment-integrity	either	9	79
 K017	a	Hg	-	-	-	tcp	3	62
-K018	a	Hh	-	-	-	tcp	3	2
+K018	c	-	-	-	-	tcp	0	0
 K019	a	Q3T,OT	-	*=gc-reclamation	OT=gc-reclamation-posix+gc-put-barrier	tcp	3	79
 K020	a	Q3T,Q6T,Q9T,Q3R,Q6R,Q9R	-	*=b-checks	-	either	9	79
-K021	a	Hc	-	-	-	tcp	3	2
+K021	a	Hc,OR	-	-	OR=k21-seven-clients	either	3	86
 K022	a	SIT,SIR	-	-	SIT+SIR=k22-leader-admission+k22-snapshot-import-1gib	either	3	480
 K028	b	G	test_member_limit,test_placement	-	-	tcp	3	30
 K029	a	OT,OR,SK,SR	-	-	OT+OR=w52-20k+stepdown-8k+lostreply-2k	either	7	270

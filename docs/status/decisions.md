@@ -29,6 +29,14 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+## D125 — L37 accepted: a read() behind a stuck write can return EIO after about 16 s (user, Dec 13)
+
+The user, Dec 13, relayed by fable: "yes: Do you accept this known limit for alpha 1.0, which is now in the merged code: a read() behind a stuck write on the same file can return an I/O error after about 16 seconds, cannot be interrupted, and the write may then succeed?" Release-notes line L37 and POSIX entry P34 change from proposed to accepted ([K347](k/K347.md)).
+
+## D126 — K374: option B plus the write age, as XFS behaves (user, Dec 13; fable's reading of a pasted yes)
+
+The user, Dec 13, sent "yes:" with fable's whole K374 recommendation pasted under it. Fable reads it as agreement with the recommendation as written, together with the user's bar from the same day: "As always I want this be as posix compliant as possible, or behave the same as Linux/xfs". The recommendation: option B (a stat() or fstat() of a file with unpublished writes publishes first; every value returned is the member's stored value), plus the write age, so that the stored st_mtime is the moment of write() in the member's clock, as XFS behaves. Both go into alpha 1.0 if the costing shows the write age is small; otherwise B in alpha 1.0 and the write age in alpha 1.2. The costing page goes to fable first; no code before the K342/K347/K369 chain lands ([K374](k/K374.md)).
+
 ## D124 — K351: build packed fragment containers directly; payload-only files only as the fallback (user, Dec 13)
 
 The user, Dec 13, relayed by fable: "yes: build packed containers directly". This replaces the order of wave 529 (payload-only 64 KiB files first). The question to the user carried "provided the measurements pass", so the gate list in the [K351 layout note](2026-12/k351-layout-note-20261213.md) stands; payload-only files return only if packed fails that gate. The location of a fragment inside a member stays on the member and never enters the chunk row (fable, the note's decision 3). The slot size (68 KiB, or 64 KiB with a record table) waits for codex-1's measurement. Next: the packed design on paper (index with the smaller-entry and table-block variants costed, start-up, space accounting, crash rules, compaction trigger), to fable before any code. Under D123, no alpha 1.1 code merges before candidate 4 is cut.
