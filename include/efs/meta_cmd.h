@@ -11,7 +11,7 @@
  * Only the commands the production host applies belong here. Retired
  * tags are refused (EFS_MD_CMD_IS_RETIRED). */
 
-/* W86: [tag:1][immutable ticket:224]. STATUS is ReadIndex-only; ADMIT
+/* W86: [tag:1][immutable ticket:152]. STATUS is ReadIndex-only; ADMIT
  * is serialized apply. Reply salt is ticket state, never permission to PUT. */
 /* REPORT envelope: [tag][uuid:16][epoch:4][legacy PUBLISH:202]*N.
  * Fences every mapping at serialized apply without reusing delta fields. */
@@ -37,7 +37,7 @@
      ((c) >= EFS_MD_CMD_RESERVED2_MIN && (c) <= EFS_MD_CMD_RESERVED2_MAX) || \
      EFS_MD_CMD_IS_RETIRED(c))
 /* K261, RPC only, never logged: forwarded ticket STATUS in batches (src/server/status_batch.h).
- * STATUS_BATCH goes to the lane leader: [n:1] then n times [ticket:224]. SESSION_ADMIT_LIST goes
+ * STATUS_BATCH goes to the lane leader: [n:1] then n times [ticket:152]. SESSION_ADMIT_LIST goes
  * from it to the group owning the sessions: [m:1] then m times [uuid:16][epoch:4][lane shard:4].
  * Both reply with the count in `index` and two verdict bits per entry in `salt`. */
 #define EFS_MD_REQ_PUT_TICKET_STATUS_BATCH 116
@@ -87,7 +87,7 @@
 #define EFS_MD_REQ_QUERY_POLICY 44 /* ReadIndex only, reply index=version/salt=mask */
 #define EFS_MD_CMD_REPORT_PUBLISH 41
 /* Client settle (K13): ADMITTED -> REJECTED, then retire a PUBLISHED or
- * REJECTED ticket that heads its stream. One 224-byte ticket body. */
+ * REJECTED ticket that heads its stream. One 152-byte ticket body. */
 #define EFS_MD_CMD_PUT_TICKET_SETTLE 42
 #define EFS_MD_CMD_PUT_TICKET_ADMIT 39
 #define EFS_MD_REQ_PUT_TICKET_STATUS 40
@@ -122,13 +122,13 @@
 #define EFS_MD_CMD_TXN_RETIRE 83 /* [txid:16][coord:4][now_ns:8]: every RESOLVE applied */
 /* W154 on the group of the mark's anchor shard: [rebuilt:1][ino:8]
  * [inode_gen:8][object_gen:8][ci:4][lane:1][missing:1][nodes:4*3]
- * [checksums:32*3], 140 B. Retires one degraded mark (efs_meta_apply_degraded_clear). */
+ * [checksums:8*3], 68 B. Retires one degraded mark (efs_meta_apply_degraded_clear). */
 #define EFS_MD_CMD_DEGRADED_CLEAR 84
 /* RPC only (K13 + W154), never logged: [mark:EFS_REBUILD_MARK_LEN] as in
  * EFS_MSG_REBUILD_PUT. OK when the mark's group, after a ReadIndex, holds
  * exactly this mark; NOT_FOUND when absent; STALE when it differs. */
 #define EFS_MD_REQ_DEGRADED_CHECK 85
-/* RPC only (K139), never logged: [n:1] then n times [ticket:224], 1 <= n <=
+/* RPC only (K139), never logged: [n:1] then n times [ticket:152], 1 <= n <=
  * EFS_PUT_ORPHAN_BATCH_MAX, every ticket on the request's group. After one
  * ReadIndex the reply salt has bit i set when ticket i's orphan record exists
  * and names exactly that ticket (the proof a member needs to delete its
@@ -138,12 +138,12 @@
  * `frags` deleted them durably; the apply records them
  * (efs_put_ticket_orphan_ack) and retires an orphan record with the last one. */
 #define EFS_MD_CMD_PUT_ORPHAN_ACK 86
-/* K133: [tag][n:2] then n times [frags:1][ticket:224], 1 <= n <= 32, every ticket
+/* K133: [tag][n:2] then n times [frags:1][ticket:152], 1 <= n <= 32, every ticket
  * on the entry's group: one entry per collector pass. */
 #define EFS_MD_PUT_ORPHAN_ACK_LEN(n) (3u + (n) * (1u + EFS_PUT_TICKET_WIRE_LEN))
 #define EFS_MD_PUT_ORPHAN_ACK_MAX EFS_MD_PUT_ORPHAN_ACK_LEN(32u)
 #define EFS_MD_DEGRADED_CLEAR_LEN (1u + 1u + 8u + 8u + 8u + 4u + 1u + 1u + \
-                                   4u * EFS_NUM_FRAGMENTS + EFS_HASH_SIZE * EFS_NUM_FRAGMENTS)
+                                   4u * EFS_NUM_FRAGMENTS + EFS_SUM_SIZE * EFS_NUM_FRAGMENTS)
 #define EFS_MD_CMD_RESOLVE 7
 #define EFS_MD_CMD_DROP    8
 /* K29: one entry carrying a transaction's PREPAREs, its RESOLVEs or its DROPs
@@ -172,7 +172,7 @@
  * addition (MEMBERS, notice); the reply is its verdict. */
 #define EFS_MD_REQ_MEMBER_ADD 93
 #define EFS_MD_CMD_TXN_BATCH 88 /* K29; 86 is PUT_ORPHAN_ACK, 85 is a request */
-/* K32 (K13 batching), on one Raft group: [tag][n:2][ticket:224]*n,
+/* K32 (K13 batching), on one Raft group: [tag][n:2][ticket:152]*n,
  * 2 <= n <= EFS_PUT_TICKET_BATCH_MAX, every ticket on a lane shard of the
  * entry's group and of one mount session. ADMIT_BATCH admits each ticket as
  * its own ADMIT would (no order; distinct sequences). SETTLE_BATCH carries
@@ -223,7 +223,7 @@
  * live) and STALE (another fragment already marked) are logical. */
 #define EFS_MD_CMD_RECOVERY_MARK 248 /* 249 is K35's DEGRADED_MARK */
 #define EFS_MD_RECOVERY_MARK_LEN (1u + 8u + 8u + 8u + 4u + 1u + 1u + \
-                                  4u * EFS_NUM_FRAGMENTS + EFS_HASH_SIZE * EFS_NUM_FRAGMENTS)
+                                  4u * EFS_NUM_FRAGMENTS + EFS_SUM_SIZE * EFS_NUM_FRAGMENTS)
 #define EFS_MD_PUT_TICKET_DRAIN_LEN 25u
 #define EFS_MD_TXN_BATCH_MAX 96u /* commands per entry */
 #define EFS_MD_CMD_SESSION 9 /* matches sim SIM_CMD_SESSION */

@@ -200,7 +200,7 @@ void efs_client_table_unlock(void)
 int efs_client_set_chunk(struct efs_export *ex, efs_ino_t ino,
                          uint32_t chunk_index,
                          const efs_node_id_t fragment_nodes[EFS_NUM_FRAGMENTS],
-                         const uint8_t checksums[EFS_NUM_FRAGMENTS][EFS_HASH_SIZE])
+                         const uint8_t checksums[EFS_NUM_FRAGMENTS][EFS_SUM_SIZE])
 {
     efs_dcache_yield_extra(ino, chunk_index);
     return efs_export_set_chunk(ex, ino, chunk_index, fragment_nodes,

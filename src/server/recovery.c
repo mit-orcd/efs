@@ -78,7 +78,7 @@
 struct rv_seg {
     uint32_t group, fi, geometry;
     uint64_t id, gen;
-    uint8_t sum[EFS_HASH_SIZE];
+    uint8_t sum[EFS_SUM_SIZE];
 };
 
 static struct {
@@ -646,7 +646,7 @@ static int rv_segment_ref(const uint8_t *rec)
     g.gen = ((uint64_t)rv_rd32(rec + 12) << 32) | rv_rd32(rec + 16);
     g.fi = rv_rd32(rec + 20);
     g.geometry = rv_rd32(rec + 24);
-    memcpy(g.sum, rec + 28, EFS_HASH_SIZE);
+    memcpy(g.sum, rec + 28, EFS_SUM_SIZE);
     struct server_recovery_files c = {0};
     if (g.fi >= EFS_NUM_FRAGMENTS || !g.id || !g.gen)
         return rv_fail("malformed segment inventory record");

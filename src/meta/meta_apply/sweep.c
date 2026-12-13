@@ -607,7 +607,7 @@ static int gc_ack_apply(struct efs_kv *kv, const struct efs_gc_ack_item *it,
     memset(retired, 0, EFS_META_GC_ACK_MAX);
     for (i = 0; i < n; i++) {
         efs_node_id_t nodes[EFS_NUM_FRAGMENTS];
-        uint8_t sums[EFS_NUM_FRAGMENTS][EFS_HASH_SIZE];
+        uint8_t sums[EFS_NUM_FRAGMENTS][EFS_SUM_SIZE];
         uint8_t ack_bits;
         uint32_t kg = 0, vn;
         uint8_t key[EFS_KV_KEY_MAX];
@@ -643,7 +643,7 @@ static int gc_ack_apply(struct efs_kv *kv, const struct efs_gc_ack_item *it,
                 retired[j] = 1;
             } else {
                 efs_meta_pack_gc(vals[j], nodes, ack_bits,
-                                 (const uint8_t (*)[EFS_HASH_SIZE])sums);
+                                 (const uint8_t (*)[EFS_SUM_SIZE])sums);
             }
             continue;
         }
@@ -668,7 +668,7 @@ static int gc_ack_apply(struct efs_kv *kv, const struct efs_gc_ack_item *it,
             retired[bn] = 1;
         } else {
             efs_meta_pack_gc(vals[bn], nodes, ack_bits,
-                             (const uint8_t (*)[EFS_HASH_SIZE])sums);
+                             (const uint8_t (*)[EFS_SUM_SIZE])sums);
             batch[bn].op = EFS_KV_PUT;
             batch[bn].val = vals[bn];
             batch[bn].vlen = EFS_META_GC_VAL;

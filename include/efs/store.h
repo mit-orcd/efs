@@ -38,11 +38,11 @@ struct efs_store_ops {
      * *sum_ok is an efs_store_sum_state; nonzero means a stored digest exists. */
     int (*get)(void *ctx, const struct efs_frag_id *id,
                uint8_t *buf, uint32_t *len,
-               uint8_t sum[EFS_HASH_SIZE], int *sum_ok);
+               uint8_t sum[EFS_SUM_SIZE], int *sum_ok);
     /* sum may be NULL (no sidecar). */
     int (*put)(void *ctx, const struct efs_frag_id *id,
                const uint8_t *buf, uint32_t len,
-               const uint8_t sum[EFS_HASH_SIZE]);
+               const uint8_t sum[EFS_SUM_SIZE]);
     int (*del)(void *ctx, const struct efs_frag_id *id);
     /* Checksum-conditional delete for the data-plane GC (L7): fragment
      * paths do not carry the generation, so the reaper must not unlink a
@@ -53,7 +53,7 @@ struct efs_store_ops {
      * remains (the dead generation's bytes are already overwritten —
      * the record may be acked), EFS_ERR_IO on a real failure (retry). */
     int (*del_if_sum)(void *ctx, const struct efs_frag_id *id,
-                      const uint8_t expect_sum[EFS_HASH_SIZE]);
+                      const uint8_t expect_sum[EFS_SUM_SIZE]);
     void (*destroy)(void *ctx);
 };
 
@@ -64,7 +64,7 @@ struct efs_store {
 
 static inline int efs_store_get(struct efs_store *s, const struct efs_frag_id *id,
                                 uint8_t *buf, uint32_t *len,
-                                uint8_t sum[EFS_HASH_SIZE], int *sum_ok)
+                                uint8_t sum[EFS_SUM_SIZE], int *sum_ok)
 {
     if (!s || !s->ops || !s->ops->get)
         return EFS_ERR_INVAL;
@@ -73,7 +73,7 @@ static inline int efs_store_get(struct efs_store *s, const struct efs_frag_id *i
 
 static inline int efs_store_put(struct efs_store *s, const struct efs_frag_id *id,
                                 const uint8_t *buf, uint32_t len,
-                                const uint8_t sum[EFS_HASH_SIZE])
+                                const uint8_t sum[EFS_SUM_SIZE])
 {
     if (!s || !s->ops || !s->ops->put)
         return EFS_ERR_INVAL;
@@ -89,7 +89,7 @@ static inline int efs_store_del(struct efs_store *s, const struct efs_frag_id *i
 
 static inline int efs_store_del_if_sum(struct efs_store *s,
                                        const struct efs_frag_id *id,
-                                       const uint8_t expect_sum[EFS_HASH_SIZE])
+                                       const uint8_t expect_sum[EFS_SUM_SIZE])
 {
     if (!s || !s->ops || !s->ops->del_if_sum)
         return EFS_ERR_INVAL;

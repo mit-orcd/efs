@@ -71,12 +71,12 @@ static void get_two_parallel(struct frag_get_job *jobs);
 static void *frag_get_thread(void *arg)
 {
     struct frag_get_job *j = arg;
-    uint8_t sum[EFS_HASH_SIZE];
+    uint8_t sum[EFS_SUM_SIZE];
     j->rc = efs_client_get_fragment(j->node, j->ino, j->chunk_index, j->fi,
                                     j->frag_len, j->out, &j->len, sum,
                                     j->chunk_generation);
     if (j->rc == EFS_OK && j->expected_sum &&
-        memcmp(sum, j->expected_sum, EFS_HASH_SIZE) != 0) {
+        memcmp(sum, j->expected_sum, EFS_SUM_SIZE) != 0) {
         j->rc = EFS_ERR_CHECKSUM;
         j->len = 0;
     }
@@ -119,11 +119,11 @@ static void read_frag_prof_init(void)
  * checksum is 16 bits and offloaded, RDMA's ICRC ends at the HCA. Packed
  * segment reads, W154 rebuild and the packer already re-hash. */
 static int fragment_reply_verified(const uint8_t *data, uint32_t len,
-                                   const uint8_t sum[EFS_HASH_SIZE])
+                                   const uint8_t sum[EFS_SUM_SIZE])
 {
-    uint8_t actual[EFS_HASH_SIZE];
-    efs_hash(data, len, actual);
-    return memcmp(actual, sum, EFS_HASH_SIZE) == 0;
+    uint8_t actual[EFS_SUM_SIZE];
+    efs_sum(data, len, actual);
+    return memcmp(actual, sum, EFS_SUM_SIZE) == 0;
 }
 
 /* Issue two fragment GETs and wait for both on this thread. */
@@ -131,9 +131,9 @@ static int get_one_reply(struct efs_conn *conn, struct frag_get_job *j)
 {
     uint8_t reply_type = 0;
     uint8_t status = 0;
-    uint8_t sum[EFS_HASH_SIZE];
+    uint8_t sum[EFS_SUM_SIZE];
 
-    if (efs_conn_recv_msg_into(conn, &reply_type, &status, sum, EFS_HASH_SIZE,
+    if (efs_conn_recv_msg_into(conn, &reply_type, &status, sum, EFS_SUM_SIZE,
                                j->out, j->frag_len) != 0 ||
         reply_type != EFS_MSG_GET_CHUNK_REPLY) {
         j->rc = EFS_ERR_NET;
@@ -155,7 +155,7 @@ static int get_one_reply(struct efs_conn *conn, struct frag_get_job *j)
         j->rc = EFS_ERR_NOT_FOUND;
         return 0;
     }
-    if ((j->expected_sum && memcmp(sum, j->expected_sum, EFS_HASH_SIZE) != 0) ||
+    if ((j->expected_sum && memcmp(sum, j->expected_sum, EFS_SUM_SIZE) != 0) ||
         !fragment_reply_verified(j->out, j->frag_len, sum)) {
         j->rc = EFS_ERR_CHECKSUM;
         return 0; /* Reply consumed; the connection remains usable. */
@@ -188,7 +188,7 @@ static int get_pair_start(struct frag_get_job *job, struct efs_conn **conn,
     }
     /* K270: the readiness poll receives the reply before get_one_reply runs. */
     if (*conn)
-        efs_conn_expect_reply(*conn, EFS_HASH_SIZE, job->out, job->frag_len);
+        efs_conn_expect_reply(*conn, EFS_SUM_SIZE, job->out, job->frag_len);
     efs_client_rpc_set_deadline_ms(previous);
     return *conn != NULL;
 }
@@ -518,7 +518,7 @@ static int efs_client_decode_placed_chunk_attempts(efs_ino_t ino, uint32_t chunk
         if (!scratch) return EFS_ERR_BUSY; /* deadline passed */
         struct packed_fetch_ctx pctx = {.group = ce.packed.publication_group};
         int prc = efs_packed_read_base_scratch(&ce.packed, ce.fragment_nodes,
-            (const uint8_t (*)[EFS_HASH_SIZE])ce.checksums, packed_fetch, &pctx,
+            (const uint8_t (*)[EFS_SUM_SIZE])ce.checksums, packed_fetch, &pctx,
             chunk_out, chunk_size, scratch, needed);
         /* A missing last fragment can hide an earlier holder skipped by
          * its stale down-mark. Re-probe recorded holders once for either
@@ -539,7 +539,7 @@ static int efs_client_decode_placed_chunk_attempts(efs_ino_t ino, uint32_t chunk
         if (recovered) {
             pctx = (struct packed_fetch_ctx){.group = ce.packed.publication_group};
             prc = efs_packed_read_base_scratch(&ce.packed, ce.fragment_nodes,
-                (const uint8_t (*)[EFS_HASH_SIZE])ce.checksums, packed_fetch, &pctx,
+                (const uint8_t (*)[EFS_SUM_SIZE])ce.checksums, packed_fetch, &pctx,
                 chunk_out, chunk_size, scratch, needed);
         }
         efs_buf_free(scratch, (uint32_t)needed);
@@ -550,12 +550,12 @@ static int efs_client_decode_placed_chunk_attempts(efs_ino_t ino, uint32_t chunk
         return packed_short(ino, &ce, &pctx, prc);
     }
     if (have_ce) {
-        uint8_t zck[EFS_HASH_SIZE];
+        uint8_t zck[EFS_SUM_SIZE];
         efs_hash_zero_fragment_len(frag_len, zck);
         if (treat_zero_cksum_as_hole &&
-            memcmp(ce.checksums[0], zck, EFS_HASH_SIZE) == 0 &&
-            memcmp(ce.checksums[1], zck, EFS_HASH_SIZE) == 0 &&
-            memcmp(ce.checksums[2], zck, EFS_HASH_SIZE) == 0) {
+            memcmp(ce.checksums[0], zck, EFS_SUM_SIZE) == 0 &&
+            memcmp(ce.checksums[1], zck, EFS_SUM_SIZE) == 0 &&
+            memcmp(ce.checksums[2], zck, EFS_SUM_SIZE) == 0) {
             memset(chunk_out, 0, chunk_size);
             return EFS_OK;
         }
@@ -833,7 +833,7 @@ static int fetch_mapping(efs_ino_t ino, uint32_t ci, uint8_t *buf, uint32_t len,
                          const struct efs_chunk_entry *ce, int published)
 {
     uint32_t frag_len = data_frag_size();
-    uint8_t zck[EFS_HASH_SIZE];
+    uint8_t zck[EFS_SUM_SIZE];
     int stub = 0;
     /* Hole, not a GET. Reasons a GET here is DECODE:
      *  - truncate stubs (zero digest / all-zero checksums, no objects)
@@ -842,18 +842,18 @@ static int fetch_mapping(efs_ino_t ino, uint32_t ci, uint8_t *buf, uint32_t len,
      * A published non-stub mapping is a real object; fail loud. */
     if (published) {
         efs_hash_zero_fragment_len(frag_len, zck);
-        if ((memcmp(ce->checksums[0], zck, EFS_HASH_SIZE) == 0 &&
-             memcmp(ce->checksums[1], zck, EFS_HASH_SIZE) == 0 &&
-             memcmp(ce->checksums[2], zck, EFS_HASH_SIZE) == 0) ||
-            (efs_bytes_are_zero(ce->checksums[0], EFS_HASH_SIZE) &&
-             efs_bytes_are_zero(ce->checksums[1], EFS_HASH_SIZE) &&
-             efs_bytes_are_zero(ce->checksums[2], EFS_HASH_SIZE)))
+        if ((memcmp(ce->checksums[0], zck, EFS_SUM_SIZE) == 0 &&
+             memcmp(ce->checksums[1], zck, EFS_SUM_SIZE) == 0 &&
+             memcmp(ce->checksums[2], zck, EFS_SUM_SIZE) == 0) ||
+            (efs_bytes_are_zero(ce->checksums[0], EFS_SUM_SIZE) &&
+             efs_bytes_are_zero(ce->checksums[1], EFS_SUM_SIZE) &&
+             efs_bytes_are_zero(ce->checksums[2], EFS_SUM_SIZE)))
             stub = 1;
         else {
             efs_hash_zero_fragment(zck);
-            if (memcmp(ce->checksums[0], zck, EFS_HASH_SIZE) == 0 &&
-                memcmp(ce->checksums[1], zck, EFS_HASH_SIZE) == 0 &&
-                memcmp(ce->checksums[2], zck, EFS_HASH_SIZE) == 0)
+            if (memcmp(ce->checksums[0], zck, EFS_SUM_SIZE) == 0 &&
+                memcmp(ce->checksums[1], zck, EFS_SUM_SIZE) == 0 &&
+                memcmp(ce->checksums[2], zck, EFS_SUM_SIZE) == 0)
                 stub = 1;
         }
     }
@@ -923,7 +923,7 @@ static int fetch_published_once(efs_ino_t ino, uint32_t ci, uint8_t *buf,
 static int get_fragment_run(efs_node_id_t node_id, efs_ino_t ino, uint32_t chunk_index,
                             uint32_t fragment_index, uint32_t expected_frag_len,
                             uint8_t *data, uint32_t *data_len,
-                            uint8_t checksum[EFS_HASH_SIZE],
+                            uint8_t checksum[EFS_SUM_SIZE],
                             uint64_t chunk_generation)
 {
     if (node_id == 0 || expected_frag_len == 0)
@@ -974,7 +974,7 @@ static int get_fragment_run(efs_node_id_t node_id, efs_ino_t ino, uint32_t chunk
         uint8_t status = 0;
         if (efs_conn_send_msg(conn, EFS_MSG_GET_CHUNK, &req, sizeof(req)) != 0 ||
             efs_conn_recv_msg_into(conn, &reply_type, &status,
-                                   checksum, EFS_HASH_SIZE,
+                                   checksum, EFS_SUM_SIZE,
                                    data, expected_frag_len) != 0 ||
             reply_type != EFS_MSG_GET_CHUNK_REPLY) {
             efs_client_conn_drop(node_id, conn);
@@ -1020,7 +1020,7 @@ static int get_fragment_run(efs_node_id_t node_id, efs_ino_t ino, uint32_t chunk
 int efs_client_get_fragment(efs_node_id_t node_id, efs_ino_t ino,
                             uint32_t chunk_index, uint32_t fragment_index,
                             uint32_t expected_frag_len, uint8_t *data,
-                            uint32_t *data_len, uint8_t checksum[EFS_HASH_SIZE],
+                            uint32_t *data_len, uint8_t checksum[EFS_SUM_SIZE],
                             uint64_t chunk_generation)
 {
     uint64_t previous = efs_client_rpc_deadline_ms();
@@ -1278,12 +1278,12 @@ retry_fragments:
     ngood = 0;
     for (i = 0; i < EFS_NUM_FRAGMENTS && ngood < 2; i++) {
         uint32_t got = 0;
-        uint8_t sum[EFS_HASH_SIZE];
+        uint8_t sum[EFS_SUM_SIZE];
         int grc = efs_client_get_fragment(d->nodes[i], ino, ci, i, frag_len,
                                           frags[i], &got, sum, d->generation);
 
         if (grc == EFS_OK && got == frag_len &&
-            memcmp(sum, d->checksums[i], EFS_HASH_SIZE) == 0) {
+            memcmp(sum, d->checksums[i], EFS_SUM_SIZE) == 0) {
             have[i] = 1;
             ngood++;
         } else if (grc == EFS_ERR_CHECKSUM || grc == EFS_OK) {

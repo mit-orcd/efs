@@ -260,7 +260,7 @@ enum efs_msg_type {
     /* D31 + K13 + K133: the lane group leader's collection of the abandoned
      * fragments one member holds, for one pass. Payload: export:4, n:4
      * (1 <= n <= EFS_PUT_ORPHAN_DELETE_MAX), then n times fragment:4 and the
-     * 224-byte ticket, highest sequence of a stream first. For each item the
+     * 152-byte ticket, highest sequence of a stream first. For each item the
      * member deletes fragment `fragment` only on itself (nodes[fragment]),
      * after durably sealing the ticket's stream floor (a late PUT of the
      * stream is refused from then on), and only while the stored bytes carry
@@ -357,7 +357,7 @@ struct efs_msg_settings_reply {
  * that places a fragment on `node`, as the degraded mark it would carry if
  * that fragment were lost; every ADMITTED ticket that does; every ACTIVE
  * packed segment with LIVE records that does, as [group:4][id:8]
- * [generation:8][fragment:4][geometry:4][checksum:32] big-endian. */
+ * [generation:8][fragment:4][geometry:4][checksum:8] big-endian. */
 #define EFS_RECOVERY_SCAN_CHUNKS 1u
 #define EFS_RECOVERY_SCAN_TICKETS 2u
 #define EFS_RECOVERY_SCAN_SEGMENTS 3u
@@ -388,11 +388,11 @@ struct efs_msg_membership_reply {
     uint8_t record[EFS_MEMBERSHIP_MAX_LEN];  /* efs_membership_encode */
 };
 #define EFS_PUT_ORPHAN_DELETE_MAX 32u
-#define EFS_PUT_ORPHAN_ITEM_LEN (4u + 224u)
+#define EFS_PUT_ORPHAN_ITEM_LEN (4u + 152u)
 #define EFS_PUT_ORPHAN_DELETE_LEN(n) (8u + (n) * EFS_PUT_ORPHAN_ITEM_LEN)
 struct efs_msg_put_orphan_delete_reply { int32_t rc; int32_t item_rc[EFS_PUT_ORPHAN_DELETE_MAX]; };
 #define EFS_REBUILD_MARK_LEN (8u + 8u + 8u + 4u + 1u + 1u + \
-                              4u * EFS_NUM_FRAGMENTS + EFS_HASH_SIZE * EFS_NUM_FRAGMENTS)
+                              4u * EFS_NUM_FRAGMENTS + EFS_SUM_SIZE * EFS_NUM_FRAGMENTS)
 #define EFS_REBUILD_PUT_HEADER_LEN (4u + EFS_REBUILD_MARK_LEN)
 
 /* Retired message IDs: no handler in this build. The server closes a
@@ -485,7 +485,7 @@ struct efs_msg_pack_compact_reply {
  * 13 = a lock request carries the mount's request order, a lock record stores it (K226);
  * 14 = explicit termination attestation for a fenced UUID and epoch (K236);
  * 24 = the writer-view reply's fence history carries complete_from (K208). */
-#define EFS_PROTOCOL_VERSION 24u /* the fence history says how far back it answers */
+#define EFS_PROTOCOL_VERSION 25u /* K363: fragment checksums are 8 bytes */
 /* features bit: the declaring end is a daemon (peer_pool.c); a client declares 0. */
 #define EFS_HELLO_F_SERVER 1ull
 struct efs_msg_client_hello { uint8_t magic[4]; uint32_t version; uint64_t features; };
@@ -517,16 +517,16 @@ int efs_decl_gate_frame(struct efs_decl_gate *g, struct efs_conn *c, uint8_t typ
                         const void *payload, uint32_t len);
 
 /* W125 segment messages, big-endian byte layouts:
- * PUT   [group:1][fragment:1][0:2][geometry:4][id:8][generation:8][checksum:32]
+ * PUT   [group:1][fragment:1][0:2][geometry:4][id:8][generation:8][checksum:8]
  *       then geometry/2 payload bytes; reply efs_msg_segment_put_reply (rc).
  * GET   [group:1][fragment:1][0:2][geometry:4][id:8][generation:8];
- *       reply [rc:4][payload bytes:4][checksum:32] then the payload.
+ *       reply [rc:4][payload bytes:4][checksum:8] then the payload.
  * GC    [group:1][0:3][count:4] then count [id:8][generation:8];
  *       reply efs_msg_gc_inode_batch_reply (one rc per item).
  * FRAG  [export:4][count:4] then count
- *       [ino:8][generation:8][chunk:4][fragment:1][0:3][checksum:32];
+ *       [ino:8][generation:8][chunk:4][fragment:1][0:3][checksum:8];
  *       reply efs_msg_gc_inode_batch_reply. */
-#define EFS_SEGMENT_PUT_HEADER 56u
+#define EFS_SEGMENT_PUT_HEADER 32u
 /* PUT header byte 2: 0 for the packer's copy of an admitted segment, or
  * EFS_SEGMENT_PUT_F_REBUILD for the K37 rebuild of a published segment's
  * one missing fragment: stored only while the group's degraded mark names
@@ -534,7 +534,7 @@ int efs_decl_gate_frame(struct efs_decl_gate *g, struct efs_conn *c, uint8_t typ
 #define EFS_SEGMENT_PUT_F_REBUILD 1u
 /* K37 SEGMENT_AUDIT, big-endian:
  * request [group:1][flags:1][0:2][count:4][incarnation:8] then count items
- *         [id:8][generation:8][fragment:1][0:3][geometry:4][checksum:32];
+ *         [id:8][generation:8][fragment:1][0:3][geometry:4][checksum:8];
  *         flags EFS_SEGMENT_AUDIT_F_COMPLETE: the sender finished a sweep of
  *         this member for the group at that incarnation (count 0);
  * reply   [rc:4][count:4][incarnation:8][audited groups:4][settled:4] then
@@ -544,7 +544,7 @@ int efs_decl_gate_frame(struct efs_decl_gate *g, struct efs_conn *c, uint8_t typ
  * leader of group g completed a sweep of this incarnation; settled is 0
  * while a storage root's recovery is uncertain (no evidence is given). */
 #define EFS_SEGMENT_AUDIT_HEADER 16u
-#define EFS_SEGMENT_AUDIT_ITEM 56u
+#define EFS_SEGMENT_AUDIT_ITEM 32u
 #define EFS_SEGMENT_AUDIT_REPLY 24u
 #define EFS_SEGMENT_AUDIT_MAX 256u
 #define EFS_SEGMENT_AUDIT_F_COMPLETE 1u
@@ -553,10 +553,10 @@ int efs_decl_gate_frame(struct efs_decl_gate *g, struct efs_conn *c, uint8_t typ
 #define EFS_SEGMENT_AUDIT_BAD 2u
 #define EFS_SEGMENT_AUDIT_ERROR 3u
 #define EFS_SEGMENT_GET_HEADER 24u
-#define EFS_SEGMENT_GET_REPLY 40u
+#define EFS_SEGMENT_GET_REPLY 16u
 #define EFS_GC_SEGMENT_BATCH_MAX 256u
 #define EFS_GC_FRAG_BATCH_MAX 1024u
-#define EFS_GC_FRAG_ITEM_BYTES 56u
+#define EFS_GC_FRAG_ITEM_BYTES 32u
 
 /* Storage session seal/check. Reply echoes the exact identity and floor.
  * check_only never writes; missing/corrupt certificates are not success. */
@@ -911,8 +911,8 @@ struct efs_msg_get_chunk {
     uint64_t chunk_generation;
 };
 
-/* Reply payload: [status:1][checksum:32][fragment_data:data_len]
- * data_len = frame_payload_len - 1 - EFS_HASH_SIZE when status == OK. */
+/* Reply payload: [status:1][checksum:8][fragment_data:data_len]
+ * data_len = frame_payload_len - 1 - EFS_SUM_SIZE when status == OK. */
 #define EFS_GET_CHUNK_OK     0
 #define EFS_GET_CHUNK_NOT_FOUND 1
 #define EFS_GET_CHUNK_ERROR  2
@@ -925,14 +925,14 @@ struct efs_msg_get_chunk {
  * immutable admitted ticket (put_upload.h), then exactly ticket.fragment_len
  * bytes. There is no unticketed data PUT; storage refuses any other shape.
  * No path hint: an ambiguous retry must probe every storage root. */
-#define EFS_PUT_HEADER_LEN 232u
+#define EFS_PUT_HEADER_LEN 160u
 /* Network bench only (EFS_MSG_BENCH_PUT): header + data_len bytes, discarded. */
 struct efs_msg_bench_put {
     efs_export_id_t export_id;
     efs_ino_t ino;
     uint32_t chunk_index;
     uint32_t fragment_index;
-    uint8_t checksum[EFS_HASH_SIZE];
+    uint8_t checksum[EFS_SUM_SIZE];
     uint32_t data_len;
     uint64_t chunk_generation;
     uint32_t path_hint;
@@ -1036,7 +1036,7 @@ static inline int efs_data_commit_reply_ok(const void *reply, uint32_t len)
  * BLAKE3 from the ticket), runs one store barrier over the roots that hold
  * proven copies, and answers one verdict per item. rc != EFS_OK, a count or
  * a verdict outside the table is a whole answer not proven. */
-#define EFS_DATA_PROVE_TICKET_LEN 224u /* == EFS_PUT_TICKET_WIRE_LEN (static assert in the server) */
+#define EFS_DATA_PROVE_TICKET_LEN 152u /* == EFS_PUT_TICKET_WIRE_LEN (static assert in the server) */
 #define EFS_DATA_PROVE_MAX 32u
 #define EFS_PROVE_PROVEN 1u /* exact fragment verified and made durable by the barrier */
 #define EFS_PROVE_ABSENT 2u /* missing, mismatching, retired, fenced or superseded: not this fragment */
@@ -1753,7 +1753,7 @@ struct efs_chunk_rec {
     efs_ino_t ino;
     uint32_t chunk_index;
     efs_node_id_t nodes[EFS_NUM_FRAGMENTS];
-    uint8_t checksums[EFS_NUM_FRAGMENTS][EFS_HASH_SIZE];
+    uint8_t checksums[EFS_NUM_FRAGMENTS][EFS_SUM_SIZE];
     uint64_t base_gen;
     uint64_t chunk_generation;
     uint64_t file_generation; /* exact FileID: REPORT ticket FileID (always); CAPTURED_FILEID also binds the authority check */

@@ -105,7 +105,7 @@ static int bench_node_index(efs_node_id_t nid)
 static int put_chunk_fanout(efs_ino_t ino, uint32_t chunk_index,
                             const efs_node_id_t nodes[EFS_NUM_FRAGMENTS],
                             const uint8_t *zero_frag,
-                            const uint8_t checksum[EFS_HASH_SIZE],
+                            const uint8_t checksum[EFS_SUM_SIZE],
                             uint64_t per_node_bytes[EFS_MAX_NODES],
                             struct efs_conn **sticky_conns)
 {
@@ -192,7 +192,7 @@ static int put_chunk_fanout(efs_ino_t ino, uint32_t chunk_index,
         req->fragment_index = (uint32_t)i;
         req->data_len = bench_frag_len;
         req->path_hint = 0;
-        memcpy(req->checksum, checksum, EFS_HASH_SIZE);
+        memcpy(req->checksum, checksum, EFS_SUM_SIZE);
         if (zero_frag)
             memcpy((uint8_t *)req + sizeof(*req), zero_frag, bench_frag_len);
     }
@@ -358,7 +358,7 @@ struct worker_arg {
     uint64_t chunks_fail;
     uint64_t per_node_bytes[EFS_MAX_NODES]; /* indexed by membership slot */
     uint8_t *zero_frag;
-    uint8_t checksum[EFS_HASH_SIZE];
+    uint8_t checksum[EFS_SUM_SIZE];
 };
 
 static uint64_t g_chunk_seq;
@@ -1384,7 +1384,7 @@ int main(int argc, char **argv)
     uint8_t *zero_frag = calloc(1, EFS_FRAGMENT_SIZE);
     if (!zero_frag)
         return 1;
-    uint8_t checksum[EFS_HASH_SIZE];
+    uint8_t checksum[EFS_SUM_SIZE];
     efs_hash_zero_fragment(checksum);
 
     char perf_path[512];
@@ -1428,7 +1428,7 @@ int main(int argc, char **argv)
         args[i].id = i;
         args[i].deadline = deadline;
         args[i].zero_frag = zero_frag;
-        memcpy(args[i].checksum, checksum, EFS_HASH_SIZE);
+        memcpy(args[i].checksum, checksum, EFS_SUM_SIZE);
         if (pthread_create(&tids[i], NULL, worker_main, &args[i]) != 0) {
             args[i].chunks_fail++;
             tids[i] = 0;

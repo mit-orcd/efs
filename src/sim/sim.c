@@ -26,7 +26,7 @@ static void hist(struct efs_sim *sim, uint32_t kind, uint64_t a, uint64_t b)
 }
 
 static void frag_sum(const struct efs_frag_id *id, const uint8_t *data,
-                     uint32_t len, uint8_t out[EFS_HASH_SIZE])
+                     uint32_t len, uint8_t out[EFS_SUM_SIZE])
 {
     uint8_t hdr[64];
     uint8_t *tmp;
@@ -41,13 +41,13 @@ static void frag_sum(const struct efs_frag_id *id, const uint8_t *data,
     memcpy(hdr + 40, &id->coding_profile_id, sizeof(id->coding_profile_id));
     tmp = malloc(64 + (size_t)len);
     if (!tmp) {
-        efs_hash(hdr, sizeof(hdr), out);
+        efs_sum(hdr, sizeof(hdr), out);
         return;
     }
     memcpy(tmp, hdr, 64);
     if (len)
         memcpy(tmp + 64, data, len);
-    efs_hash(tmp, 64 + (size_t)len, out);
+    efs_sum(tmp, 64 + (size_t)len, out);
     free(tmp);
 }
 
@@ -155,12 +155,12 @@ static int place_rank(struct efs_sim *sim, efs_ino_t ino, uint32_t ci,
 
 static int frag_ok(struct efs_sim *sim, const struct efs_frag_id *id,
                    int *server_out, uint8_t *buf, uint32_t *len,
-                   uint8_t sum[EFS_HASH_SIZE])
+                   uint8_t sum[EFS_SUM_SIZE])
 {
     efs_node_id_t ranks[EFS_NUM_FRAGMENTS];
     int si;
-    uint8_t got[EFS_HASH_SIZE];
-    uint8_t expect[EFS_HASH_SIZE];
+    uint8_t got[EFS_SUM_SIZE];
+    uint8_t expect[EFS_SUM_SIZE];
     int sum_ok = 0;
     int rc;
 
@@ -178,15 +178,15 @@ static int frag_ok(struct efs_sim *sim, const struct efs_frag_id *id,
     if (!sum_ok)
         return EFS_ERR_IO;
     frag_sum(id, buf, *len, expect);
-    if (memcmp(got, expect, EFS_HASH_SIZE) != 0)
+    if (memcmp(got, expect, EFS_SUM_SIZE) != 0)
         return EFS_ERR_IO; /* I25: corrupt / identity mismatch → unavailable */
     if (sum)
-        memcpy(sum, got, EFS_HASH_SIZE);
+        memcpy(sum, got, EFS_SUM_SIZE);
     return EFS_OK;
 }
 
 static int durable_count(struct efs_sim *sim, const struct efs_frag_id *base,
-                         uint8_t sums[EFS_NUM_FRAGMENTS][EFS_HASH_SIZE],
+                         uint8_t sums[EFS_NUM_FRAGMENTS][EFS_SUM_SIZE],
                          efs_node_id_t ranks[EFS_NUM_FRAGMENTS])
 {
     int n = 0;
@@ -253,7 +253,7 @@ static int apply_put(struct efs_sim *sim, struct sim_ev *e)
     struct efs_frag_id id;
     efs_node_id_t ranks[EFS_NUM_FRAGMENTS];
     int si;
-    uint8_t sum[EFS_HASH_SIZE];
+    uint8_t sum[EFS_SUM_SIZE];
     uint8_t type = 0;
     void *pl = NULL;
     uint32_t plen = 0;
@@ -289,7 +289,7 @@ static int apply_put(struct efs_sim *sim, struct sim_ev *e)
 
 static int apply_publish(struct efs_sim *sim, struct sim_ev *e)
 {
-    uint8_t sums[EFS_NUM_FRAGMENTS][EFS_HASH_SIZE];
+    uint8_t sums[EFS_NUM_FRAGMENTS][EFS_SUM_SIZE];
     efs_node_id_t ranks[EFS_NUM_FRAGMENTS];
     struct efs_meta_pub p;
     struct efs_meta_row row;
@@ -332,7 +332,7 @@ static int apply_publish(struct efs_sim *sim, struct sim_ev *e)
     p.coding_profile_id = EFS_META_PROFILE_K2F1;
     for (i = 0; i < EFS_NUM_FRAGMENTS; i++) {
         p.ch.nodes[i] = ranks[i];
-        memcpy(p.ch.checksums[i], sums[i], EFS_HASH_SIZE);
+        memcpy(p.ch.checksums[i], sums[i], EFS_SUM_SIZE);
     }
     rc = sim_raft_publish(sim, (int)e->client, &p);
     if (rc != EFS_OK)
@@ -1095,7 +1095,7 @@ int efs_sim_repair_role(struct efs_sim *sim,efs_ino_t ino,uint32_t ci,uint32_t f
     rc=efs_sim_inode_nlink(sim,ino,NULL,&igen);if(rc)return rc;
     uint32_t fl=EFS_SIM_CHUNK/2;uint8_t *block=malloc(3u*fl);if(!block)return EFS_ERR_NOMEM;
     efs_node_id_t ranks[3];place_rank(sim,ino,ci,ranks);
-    struct efs_frag_id id;uint8_t sum[EFS_HASH_SIZE];
+    struct efs_frag_id id;uint8_t sum[EFS_SUM_SIZE];
     for(unsigned f=0;f<3;f++)if(f!=fi){
         uint32_t len=fl;fill_frag(&id,ino,igen,ch.generation,ci,f);
         int si=(int)ranks[f]-1;
