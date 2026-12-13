@@ -80,10 +80,18 @@ static void fewer_capabilities(const char *dir) {
     assert(f && fprintf(f, "KVLSM2 %llu 8\n", seq) > 0 && fwrite(body, 1, n, f) == n && !fclose(f));
 }
 int main(int argc, char **argv) {
-    assert(argc == 2);
+    assert(argc == 2 || argc == 3); /* argv[2]: "die" in the held window, or "read" what that left */
     struct efs_kv_lsm_cfg cfg = {.sync_mode = EFS_KV_LSM_SYNC, .memtable_max = 1u << 20, .l0_max = 4};
     struct efs_kv *kv = efs_kv_lsm_open(argv[1], &cfg);
     assert(kv);
+    if (argc == 3 && !strcmp(argv[2], "read")) {
+        __atomic_store_n(&released, 1, __ATOMIC_RELEASE); /* nothing is held in this run */
+        verify(kv, 5000);
+        assert(!efs_kv_lsm_compact(kv));
+        verify(kv, 5000);
+        efs_kv_lsm_close(kv);
+        return 0;
+    }
     efs_kv_lsm_close(kv);
     fewer_capabilities(argv[1]);
     kv = efs_kv_lsm_open(argv[1], &cfg);
@@ -109,6 +117,7 @@ int main(int argc, char **argv) {
     for (unsigned i = 0; i < 100; i++) put(kv, i, 5000 + i);
     assert(!efs_kv_lsm_flush(kv));
     assert(slow || !__atomic_load_n(&released, __ATOMIC_ACQUIRE)); /* published while still held */
+    if (argc == 3) _exit(0); /* killed with the merge still open over the published flush */
     assert(!pthread_join(t, NULL));
     assert(!efs_kv_lsm_compact(kv));
     verify(kv, 5000);
@@ -133,4 +142,6 @@ with tempfile.TemporaryDirectory(prefix='efs-kv-compact-no-wait-') as td:
     subprocess.run(cc + flags + [str(c), str(obj), str(root / 'libefs.a'), '-lm', '-ldl', '-o', str(binary)],
                    check=True)
     subprocess.run([str(binary), str(d / 'store')], check=True, timeout=60)
+    subprocess.run([str(binary), str(d / 'killed'), 'die'], check=True, timeout=60)
+    subprocess.run([str(binary), str(d / 'killed'), 'read'], check=True, timeout=60)
 print('KV compaction held: apply_room, apply, require_reader, view_pin and a flush publication do not wait for it PASS')

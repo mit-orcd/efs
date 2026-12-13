@@ -150,14 +150,28 @@ static void held_flush(struct efs_kv *kv, const char *dir) {
     static uint8_t big[64 * 1024];
     uint8_t k[8] = {200, 0, 0, 0};
     unsigned n = 0;
+    struct efs_kv_lsm_stats st;
+    uint64_t admit_at = 0; /* unflushed bytes when a new proposal is first refused */
     while (efs_kv_lsm_apply_room(kv, 0) == EFS_OK) {
+        if (!admit_at && efs_kv_lsm_apply_room(kv, 1) == EFS_ERR_BUSY) {
+            assert(!efs_kv_lsm_stats(kv, &st));
+            admit_at = st.mt_bytes;
+        }
         k[1] = n >> 8; k[2] = n;
         assert(!efs_kv_put(kv, k, 4, big, sizeof(big)));
         assert(++n < 4096);
     }
     assert(efs_kv_lsm_apply_room(kv, 0) == EFS_ERR_BUSY);
-    struct efs_kv_lsm_stats st;
     assert(!efs_kv_lsm_stats(kv, &st) && st.mt_bytes >= st.mem_budget && st.apply_deferred >= 2);
+    /* The bound: at most one row past the budget, and a caller that asks first adds nothing while BUSY. */
+    uint64_t top = st.mt_bytes;
+    assert(admit_at >= st.mem_budget / 4 * 3 && admit_at < st.mem_budget / 4 * 3 + sizeof(big) + 1024);
+    assert(top < st.mem_budget + sizeof(big) + 1024);
+    for (int i = 0; i < 100; i++)
+        assert(efs_kv_lsm_apply_room(kv, 0) == EFS_ERR_BUSY && efs_kv_lsm_apply_room(kv, 1) == EFS_ERR_BUSY);
+    assert(!efs_kv_lsm_stats(kv, &st) && st.mt_bytes == top);
+    printf("flush held: budget=%llu new proposals refused at=%llu applies refused at=%llu, unchanged after 100 tries\n",
+           (unsigned long long)st.mem_budget, (unsigned long long)admit_at, (unsigned long long)top);
     assert(efs_kv_lsm_flush_nowait(kv) == EFS_ERR_BUSY);
     assert(efs_kv_lsm_view_pin(kv, &busy) == EFS_ERR_BUSY && !busy);
     release();
