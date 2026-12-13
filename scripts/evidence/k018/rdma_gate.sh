@@ -179,7 +179,7 @@ for step in "$@"; do
         for i in 0 1 2; do id=$(node_id $i); on "$CL" "python3 $K/k018_check.py reclaimed $RD/packed$id.txt $RD/frags$id.txt"; done
       fi ;;
     stop)
-      unmount_fs cold || true
+      for m in a b cold; do unmount_fs $m 2>/dev/null || true; done   # a failed run leaves a and b mounted
       for i in 0 1 2; do stop_member $i; done
       for i in 0 1 2; do on "${H[$i]}" "~/bin/edelete --force --delete ${STORE[$i]} >/dev/null"; done ;;
     *) echo "unknown step $step" >&2; exit 2 ;;
