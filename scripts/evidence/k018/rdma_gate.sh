@@ -1,0 +1,155 @@
+#!/bin/bash
+# K018 alpha 1.0 gate without ior (D122). Run on the Mac from the repository root.
+#   rdma_gate.sh <commit> <run> <step>...     steps in order: build start mount load cold scan stop
+# RDMA gate: check out all four hosts in one tracker call first; EFS_SESSION_ID = that session. Members M1 M2
+# (fcstor012, fcstor013) and M3, client CL: two of fcstor003-006 (CL may mount, D117). Builds go under /tmp/efs.
+# Dry run of the same steps on one host over TCP (proves the harness, not the row): DRY=<ssh alias>; the commit's
+# tree must be built at /data1/efs/src/<commit> with libefs.a, efsd, efs-fuse, efs-mgmt.
+set -euo pipefail
+C=$(git rev-parse --short=12 "$1"); RUN=$2; shift 2
+SEED=${SEED:-18}; OPS=${OPS:-1500}
+ORCD=$(cd "$(git rev-parse --git-common-dir)/.." && pwd)/.claude/coord-scripts/orcd
+RD=/tmp/efs/runs/k018-$RUN        # per host: logs, pids; on the client also manifest and results (local disk)
+if [ -n "${DRY:-}" ]; then
+  H=("$DRY" "$DRY" "$DRY"); CL=$DRY; IP=(127.0.0.1 127.0.0.1 127.0.0.1); PORT=(19500 19501 19502)
+  SRC=/data1/efs/src/$C; BIN=$SRC; ROWS=$SRC/k018_rows; MNT=/data1/efs/mounts/k018-$RUN
+  STORE=(/data1/efs/runs/k018-$RUN/n1 /data1/efs/runs/k018-$RUN/n2 /data1/efs/runs/k018-$RUN/n3)
+  ENV="EFS_TRANSPORT=tcp"; PROOF='transport .*tcp'
+else
+  H=(fcstor012 fcstor013 "${M3:-fcstor004}"); CL=${CL:-fcstor005}; SLOT=${SLOT:-01}; IP=(); PORT=(19500 19500 19500)
+  for h in "${H[@]}"; do   # the tracker's IPoIB address
+    IP+=("$(curl -sf "http://127.0.0.1:8765/api/q/login/$h" | python3 -c 'import json,sys;print(json.load(sys.stdin)["rdma_addr"])')")
+  done
+  SRC=/tmp/efs/src/$C; BIN=/tmp/efs/bin/$C; ROWS=$BIN/k018_rows; MNT=/tmp/efs/mounts/k018-$RUN
+  STORE=("/data1/$SLOT/k018-$RUN" "/data1/$SLOT/k018-$RUN" "/data1/$SLOT/k018-$RUN")
+  ENV="EFS_TRANSPORT=rdma EFS_RDMA_DEV=mlx5_2"; PROOF='transport rdma: rdma on mlx5_2'   # strict, no TCP fallback
+fi
+EP=("${IP[0]}:${PORT[0]}" "${IP[1]}:${PORT[1]}" "${IP[2]}:${PORT[2]}"); EPS=${EP[0]},${EP[1]},${EP[2]}
+K=$SRC/scripts/evidence/k018
+
+on() { # <host> <script>
+  local h=$1 script; shift; script=$(printf 'set -euo pipefail\n%s\nexit\n' "$*")
+  if [ -n "${DRY:-}" ]; then ssh -o BatchMode=yes "$h" 'bash -s' <<<"$script"; else "$ORCD" "$h" 'bash -s' <<<"$script"; fi
+}
+mgmt() { on "$CL" "$ENV $BIN/efs-mgmt $*"; }
+
+build() {
+  [ -z "${DRY:-}" ] || { on "$CL" "cd $SRC && cc -O2 -std=c99 -D_GNU_SOURCE -Iinclude -Isrc/common -Ideps/blake3 \
+      scripts/evidence/k018/k018_rows.c libefs.a -lpthread -lm -ldl -libverbs -o k018_rows"; return; }
+  local t h b=${H[2]}
+  t=$(mktemp -d); mkdir "$t/scripts"; cp scripts/efs-build.sh "$t/scripts/"
+  for h in "${H[@]}" "$CL"; do
+    printf '%s\tA\t%s\torcd\t/tmp/efs/src\t/tmp/efs/bin\t-\t$HOME/efs/libfuse\n' "$h" "$b"
+  done >"$t/scripts/build-groups.tsv"
+  GIT_DIR=$(git rev-parse --git-common-dir) EFS_ORCD=$ORCD sh "$t/scripts/efs-build.sh" "$C" "${H[@]}" "$CL"
+  rm -f "$t/scripts/efs-build.sh" "$t/scripts/build-groups.tsv"; rmdir "$t/scripts" "$t"
+  for h in "${H[@]}" "$CL"; do   # the checkers and b_checks.py, on every role
+    git archive --format=tar.gz "$C" scripts include src deps | "$ORCD" "$h" "mkdir -p $SRC && tar -xzmf - -C $SRC"
+  done
+  on "$b" "cd $SRC && cc -O2 -std=c99 -D_GNU_SOURCE -Iinclude -Isrc/common -Ideps/blake3 scripts/evidence/k018/k018_rows.c \
+      libefs.a -lpthread -lm -ldl -libverbs -o $ROWS"
+  for h in "${H[0]}" "${H[1]}" "$CL"; do "$ORCD" "$b" "cat $ROWS" | "$ORCD" "$h" "cat >$ROWS && chmod +x $ROWS"; done
+}
+
+start_member() { # <index> <pattern that says the group is up>
+  local i=$1 args
+  if [ "$i" = 0 ]; then args="${EP[0]} ${STORE[0]}"; else args="--join ${EP[0]} --listen ${EP[$i]} ${STORE[$i]}"; fi
+  on "${H[$i]}" "mkdir -p $RD; $ENV nohup $BIN/efsd $args --quota 64G >$RD/efsd$i.log 2>&1 </dev/null & echo \$! >$RD/efsd$i.pid"
+}
+wait_log() { # <index> <regex>
+  on "${H[$1]}" "for n in \$(seq 120); do grep -qE '$2' $RD/efsd$1.log && exit 0; kill -0 \$(cat $RD/efsd$1.pid) || break; sleep 1; done
+    tail -5 $RD/efsd$1.log; exit 1"
+}
+proof() { # <mount name>: every member of the current start, and the mount, on the wanted transport
+  local i
+  for i in 0 1 2; do on "${H[$i]}" "grep -m1 -E '$PROOF' $RD/efsd$i.log"; done
+  on "$CL" "grep -m1 -E '$PROOF' $RD/fuse-$1.log"
+}
+stop_member() {
+  on "${H[$1]}" "p=\$(cat $RD/efsd$1.pid); kill \$p; for n in \$(seq 70); do kill -0 \$p 2>/dev/null || break; sleep 1; done
+    if kill -0 \$p 2>/dev/null; then echo \$p still running; exit 1; fi; cat ${STORE[$1]}/log/efsd.exit; echo"
+}
+mount_fs() { # <name>
+  on "$CL" "mkdir -p $MNT/$1 $RD; $ENV nohup $BIN/efs-fuse ${EP[*]} $MNT/$1 >$RD/fuse-$1.log 2>&1 </dev/null & echo \$! >$RD/fuse-$1.pid
+    for n in \$(seq 90); do mountpoint -q $MNT/$1 && timeout 5 stat -f $MNT/$1 >/dev/null && exit 0; sleep 1; done; tail $RD/fuse-$1.log; exit 1"
+}
+unmount_fs() { # as scripts/client.sh stop: drain, detach, then the daemon (its own pid, not nohup's) must end
+  on "$CL" "p=\$(grep -oE 'daemon pid=[0-9]+' $RD/fuse-$1.log | tail -1 | cut -d= -f2)
+    $BIN/efs-fuse --stop $MNT/$1; fusermount3 -u $MNT/$1
+    for n in \$(seq 90); do kill -0 \$p 2>/dev/null || break; sleep 1; done
+    if kill -0 \$p 2>/dev/null || mountpoint -q $MNT/$1; then echo client \$p still running or mounted; exit 1; fi"
+}
+used() { on "$CL" "python3 -c 'import os;s=os.statvfs(\"$MNT/$1\");print((s.f_blocks-s.f_bfree)*s.f_frsize)'"; }
+
+# Reclaim idle: over 60 s no member removed anything, every group some member sampled has nothing pending.
+gc_idle() {
+  local n i before after
+  gc() { for i in 0 1 2; do mgmt gc-status "${EP[$i]}"; done; }
+  for n in $(seq 40); do
+    before=$(gc | grep -oE 'removed_fragments=[0-9]+'); sleep 60; after=$(gc)
+    if [ "$before" = "$(grep -oE 'removed_fragments=[0-9]+' <<<"$after")" ] &&
+       ! grep -qE 'pending_estimate=[1-9]|trunc_pending.*=[1-9]' <<<"$after" &&
+       grep -q 'group=0 sampled=1' <<<"$after" && grep -q 'group=2 sampled=1' <<<"$after"; then echo "$after"; return 0; fi
+  done
+  echo "$after"; echo "reclaim never idle" >&2; return 1
+}
+counters() { # <gc-status output>: reclaim above zero and error free on every member
+  local i out
+  for i in 0 1 2; do
+    out=$(mgmt gc-status "${EP[$i]}")
+    grep -qE 'removed_fragments=[1-9]' <<<"$out" || { echo "member $i: no fragment reclaimed" >&2; return 1; }
+    if grep -qE '(delete_errors|mismatches|sweep_errors|reap_errors|ack_errors|scan_errors|missing_exports)=[1-9]' <<<"$out"
+    then echo "$out"; echo "member $i: reclaim errors" >&2; return 1; fi
+    echo "member $i: $(grep -oE '(removed_fragments|reclaimed_payload_bytes|unlinked_file_bytes)=[0-9]+' <<<"$out" | tr '\n' ' ')"
+  done
+}
+node_id() { on "${H[$1]}" "grep -oE 'node [0-9]+ listening on ' $RD/efsd$1.log | tail -1 | grep -oE '[0-9]+'"; }
+
+for step in "$@"; do
+  echo "== $step ($(date +%T))"
+  case $step in
+    build) build ;;
+    start)
+      for i in 0 1 2; do
+        on "${H[$i]}" "d=${STORE[$i]}; test ! -e \$d
+          case \$d in /data1/[0-9][0-9]/*) m=\${d%/*}; mountpoint -q \$m && test -w \$m ;; esac; mkdir -p \$d"
+      done
+      start_member 0; start_member 1; start_member 2
+      for i in 0 1 2; do wait_log $i 'raft-host: formed: 3 members'; done
+      mgmt status "${EP[0]}" ;;
+    mount) mount_fs a; mount_fs b; proof a; on "$CL" "mkdir -p $RD"; u=$(used a); on "$CL" "echo $u >$RD/used0"; echo "used on the empty cluster: $u" ;;
+    load)
+      on "$CL" "$ENV python3 $K/k018_load.py $MNT/a $MNT/b $RD/manifest $SEED $OPS $RD/folds.json $BIN/efs-mgmt $EPS"
+      for i in 0 1 2; do on "${H[$i]}" "echo member $i log lines naming a fold: \$(grep -ciw fold $RD/efsd$i.log || true)"; done ;;
+    cold)
+      unmount_fs a; unmount_fs b; gc_idle; counters
+      for i in 0 1 2; do stop_member $i; done
+      for i in 0 1 2; do start_member $i; done
+      for i in 0 1 2; do wait_log $i 'raft-host: up raft_id=[0-9]+ n=3 formed'; done
+      mount_fs cold; proof cold
+      on "$CL" "python3 $K/k018_check.py verify $MNT/cold $RD/manifest $RD/folds.json"
+      on "$CL" "python3 $K/k018_check.py selfcheck $MNT/cold $RD/manifest $RD" ;;
+    scan)
+      gc_idle >/dev/null
+      inos=$(on "$CL" "python3 $K/k018_check.py inos $MNT/cold $RD/manifest" | tr '\n' ' ')
+      on "$CL" "$ENV $ROWS rows ${EP[0]} $inos >$RD/rows.txt; wc -l <$RD/rows.txt"
+      frags=
+      for i in 0 1 2; do
+        id=$(node_id $i); frags="$frags $id=$RD/frags$id.txt"
+        list=$(on "${H[$i]}" "$ROWS frags ${STORE[$i]}")
+        on "$CL" "cat >$RD/frags$id.txt <<'FRAGS'
+$list
+FRAGS"
+      done
+      on "$CL" "python3 $K/k018_check.py scan $RD/rows.txt $frags"
+      # statfs back to live data: 128 KiB per object metadata names (a base image or a live span), within 2%
+      now=$(used cold); base=$(on "$CL" "cat $RD/used0")
+      objs=$(on "$CL" "grep -c '^obj ' $RD/rows.txt")
+      python3 -c "d=$now-$base;r=d/($objs*131072);print(f'used: {d} bytes over the empty cluster, $objs named objects, ratio {r:.3f}');raise SystemExit(0 if 0.98<=r<=1.02 else 1)" ;;
+    stop)
+      unmount_fs cold || true
+      for i in 0 1 2; do stop_member $i; done
+      for i in 0 1 2; do on "${H[$i]}" "~/bin/edelete --force --delete ${STORE[$i]} >/dev/null"; done ;;
+    *) echo "unknown step $step" >&2; exit 2 ;;
+  esac
+done
