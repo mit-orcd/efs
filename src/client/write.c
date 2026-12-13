@@ -5986,7 +5986,6 @@ static int put_fragments_parallel_run(const struct efs_put_ticket *ticket,
     int hard_attempts = 0, resent = 0;
     uint32_t refused = 0; /* K176: slots whose member answered "full" to any attempt */
     *quota_mask = 0;
-    *unreachable_mask = 0;
     for (int i = 0; i < EFS_NUM_FRAGMENTS; i++)
         seq[i] = epoch[i] = pos[i] = 0;
     int reprobed = 0, quota_waited = 0;
@@ -5998,6 +5997,7 @@ static int put_fragments_parallel_run(const struct efs_put_ticket *ticket,
         int had = acked[0] + acked[1] + acked[2];
         memset(quota, 0, sizeof(quota));
         *quota_mask = 0;
+        *unreachable_mask = 0; /* K385: this attempt's hard failures, never an earlier one's */
         struct efs_put_phase_token attempt_phase=efs_put_phase_begin(EFS_PP_ATTEMPT);
         rc = put_fragments_parallel_once(ticket, fragments, failed, acked, quota, seq, epoch, pos);
         efs_put_phase_end(attempt_phase,rc);
@@ -6038,7 +6038,6 @@ static int put_fragments_parallel_run(const struct efs_put_ticket *ticket,
             if (!resent && (*unreachable_mask & (1u << slot)) && !(missing & *quota_mask) &&
                 !efs_client_node_is_down(nodes[slot]) && !efs_client_op_silent(nodes[slot]) && !efs_client_rpc_past_deadline()) {
                 resent = 1;
-                *unreachable_mask = 0;
                 efs_client_conn_invalidate_node(nodes[slot]);
                 continue;
             }
