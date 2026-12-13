@@ -2114,7 +2114,7 @@ facts for A6, not decisions.
 
 ## P. Stage 3: performance
 
-**Release scope, Dec 13 (wave 535, the user's scope decision delegated to fable):** the Stage 3 optimisation rounds move to alpha 1.3: P1 as the baseline for rounds, P2, P4, P3-A to P3-J, the ORCD tiny-file findings 3-5, W126 step 4, the W44/D26 follow-up and the client-side limiters. W124 and P3-K (cost only; the barrier keeps covering every acknowledged fragment) move to alpha 1.2 with the fragment store. Staying in alpha 1.0: the D50 ior easy write gate as a pass/fail check (with K27), the D48 scaling bar, and W53, whose keep-or-revert call is the user's. Text below is kept as written.
+**Release scope, Dec 13 (wave 535, the user's scope decision delegated to fable):** the Stage 3 optimisation rounds move to alpha 1.3: P1 as the baseline for rounds, P2, P4, P3-A to P3-J, the ORCD tiny-file findings 3-5, W126 step 4, the W44/D26 follow-up and the client-side limiters. W124 and P3-K (cost only; the barrier keeps covering every acknowledged fragment) move to alpha 1.2 with the fragment store. Staying in alpha 1.0: the D50 ior easy write gate as a pass/fail check (with K27), the D48 scaling bar, W53 is decided (D120, Dec 13): W41 stays, the tail is a known limitation (L36), and its cause moves to alpha 1.3. Text below is kept as written.
 
 Starts only after Stage 2 passes on the frozen candidate. Stage 3 is run as
 **rounds**. Each round measures, picks the largest in-scope limiter, changes

@@ -29,6 +29,16 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+## D120 — W41 stays; W53's close() tail is a known limitation of alpha 1.0 (user, Dec 13)
+
+The user, Dec 13, relayed by fable, choosing between keeping W41 with the tail as a known limitation and reverting it: "(1) keep the change, known limitation".
+
+What holds:
+- W41 stays in alpha 1.0. W53's measured tail is the new reference for that cell: on fcstor010, `close()` of small files in a create/close storm beside four 8 GiB `dd` writers has p99 101-122 ms (37.2 ms before W41) and maximum 217-277 ms (52.8 ms); the writers finish in 8.30-8.37 s instead of 9.70 s. No error and no wrong result.
+- The old P1.2 gate of p99 <= 51 ms for this cell no longer applies in alpha 1.0. No budget row in `tests/budgets.tsv` carries it, so none changes.
+- Locating the cause (per-close split of REPORT RPC time against client lock time) moves to alpha 1.3 with W53.
+- Listed as limitation L36 in the alpha 1.0 release notes and as deviation P31 on the POSIX page.
+
 ## D119 — ior may be downloaded and built on the test hosts (user, Dec 12)
 
 The user, Dec 12, answering whether sessions may download and build `ior` on gate hosts for groups Hh and Hi (K018, K038) and D48's 3/6/9 scaling: "Yes, build ior".
