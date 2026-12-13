@@ -47,6 +47,7 @@ No host runs two groups. Walls are candidate 3's, or the Dec 12 pre-flight's whe
 - The attempt `DIR` of the `qualify.py` groups (`Q6T`, `Q6R`, `Q3R`, `Q3T`, `Q9T`, `Q9R`) must be under `/data1/NN` or `/data1/efs/runs/<run>`: it refuses a `--work` elsewhere.
 - Login: `amd_efs`; ORCD only through the `orcd` wrapper.
 - libfuse 3.18.3 private: `scripts/deploy-libfuse.sh` on the host, then `scripts/efs-build.sh <commit> <host>...` with `EFS_SESSION_ID`. The `FAULTS` tree is a second `git archive` tree built with `EFS_FAULTS=1`: `efs-build.sh` makes none.
+- `efs-build.sh` builds four binaries only. Before the run, build in **both** trees with the candidate's `EFS_GIT_ID`, `EFS_GIT_DESCRIBE` and `EFS_GIT_BRANCH=candidate` ([instructions](../2026-11/candidate-run-instructions-20261130.md)): `make all efsd efs-fuse efs-mgmt tests/faults/efsd tests/faults/symlink-replay-client tests/faults/fullwait-client`, adding `EFS_FAULTS=1` in the faults tree. Without them `RN` and `RH` stop with `SETUP: ... is not built`.
 - The frozen commit must carry `tests/store_root.py`'s `EFS_MOUNT_ROOT` (`53ea6c8eb`, on devel).
 
 ## Groups
