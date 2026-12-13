@@ -499,8 +499,10 @@ Historical October 22 legend (retained):
 | K373 | efs_meta_apply_epoch_fence writes a 66th batch item into a 65-entry stack array (simulator and unit tests only) | Server metadata apply, memory safety; reached only by the simulator and unit tests, not by efsd; found by ASan on the K369 branch's KV unit set (Dec 13), present on devel | VERIFY | no | [K373](k/K373.md) |
 | K374 | st_mtime of a file written on one mount moves to the time another mount first looks at it, with no write in between | Client write path, file times; found by the partial-chunk visibility probe on xefs2, devel 5cf6f7df4 (Dec 13) | OPEN | yes | [K374](k/K374.md) |
 | K375 | unlink() retried with the file's current identity after a stale refusal returns EIO once in test_k126_victim (K363 head, intel2) | Server namespace, unlink retry; seen once under test-long load | OPEN | no | [K375](k/K375.md) |
+| K376 | truncate() stores the client's wall clock as st_mtime, so a client whose clock runs ahead makes later writes leave st_mtime unchanged | Client setattr and member apply, file times; from source by the K374 session (Dec 13), not run | OPEN | unstated | [K376](k/K376.md) |
+| K377 | a write() after utimensat() set a future st_mtime leaves st_mtime in the future | Member apply, file times; from source by the K374 session (Dec 13), not run | OPEN | unstated | [K377](k/K377.md) |
 
-Current counts: 20 FIXED / 233 VERIFIED / 21 VERIFY / 9 CLOSED / 9 DECIDED / 83 OPEN (375 rows).
+Current counts: 20 FIXED / 233 VERIFIED / 21 VERIFY / 9 CLOSED / 9 DECIDED / 85 OPEN (377 rows).
 <!-- K-REGISTER:END -->
 
 
