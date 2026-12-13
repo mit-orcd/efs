@@ -29,6 +29,7 @@ struct efs_raft { int recv_persisting,role,leader,resync_requested,resync_deferr
     uint64_t prevote_term,prevote_bits,vote_bits,commit_index,last_applied; };
 static unsigned forgets,resets;
 static void read_proof_forget(struct efs_raft*r){(void)r;forgets++;}
+static void set_follower(struct efs_raft*r){r->role=EFS_RAFT_FOLLOWER;} /* retraction: test_k367_beat.py */
 static void reset_election(struct efs_raft*r){(void)r;resets++;}
 ''' + body + r'''
 int main(void){
