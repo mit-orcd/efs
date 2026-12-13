@@ -62,12 +62,13 @@ cluster expiry policy is off until an operator turns it on (L20).
 | L13 | `fallocate` limited, *proposed* | Any mode but 0 or `KEEP_SIZE` inside the file | `EOPNOTSUPP`; mode 0 extends with a hole and reserves no space | POSIX P4 |
 | L14 | Extended attributes in `user.` only, *proposed* | ACLs, SELinux labels, `trusted.*` | `EOPNOTSUPP` | POSIX P5 |
 | L15 | Special files, *proposed* | `mknod` of a FIFO, socket or device | `EPERM` | POSIX P6 |
-| L16 | Unpublished writes die with the client | The client process dies before its writes are closed, synced or drained | Those writes are lost; an orderly `client.sh stop` drains or refuses | D28 |
+| L16 | Unpublished writes die with the client, however long ago `write()` returned | The client process or host dies before the writes are closed, synced or drained; a partial chunk of a new file is sent only at `fsync()`, `close()` or when another mount looks | Those writes are lost (60 s after `write()` measured; Linux local filesystems write back within about 30 s). Another mount that looks sees the bytes, so this is not a visibility limit; an orderly `client.sh stop` drains or refuses | D28, [POSIX P10](../using/alpha-1.0-posix.md#known-deviations) |
 | L17 | Bounded namespace operations | An operation with more than 144 metadata participants | Refused at once, atomically | D32 |
 | L18 | `df` and `du` are logical | Any | `df` uses cached member capacity and usage, retaining an unreachable member's last figures; it can lag cleanup and is not an availability guarantee. `du` counts server-side chunks | D17, POSIX P8–P9 |
 | L19 | Concurrent `O_APPEND` record loss closed without resolution | Concurrent buffered appends under load | Never reproduced, no known symptom; reopens if seen | D41 (K9/W87) |
-| L35 | `fsync()` or `close()` can report `EIO` for data that was stored (known case, accepted by the user Dec 13) | The metadata service takes longer than 30 s to apply the client's report of the file's written data (seen with seven mounts on one host and a saturated disk) | After about 30 s the call returns -1 with errno `EIO`. The data may still be stored and readable: the report can be applied seconds later, and a later `fsync()` of the same file can return 0. A program should treat the outcome as unknown, not as data loss: read back or checksum the data, or repeat the write and `fsync()`. POSIX lets `fsync()` fail with `EIO` after an I/O error; here none occurred | [K370](../status/k/K370.md) (fix planned for alpha 1.3); [K342](../status/k/K342.md) |
+| L35 | `fsync()` or `close()` can report `EIO` for data that was stored (known case, accepted by the user Dec 13) | The metadata service takes longer than 30 s to apply the client's report of the file's written data (seen with seven mounts on one host and a saturated disk) | After about 30 s the call returns -1 with errno `EIO`. The data may still be stored and readable: the report can be applied seconds later, and a later `fsync()` of the same file can return 0 (the data was shown stored in 7 of 18 cases seen; the others likely stored or unknown). `close()` ends the same way, and a `SIGKILL` sent during the `close()` wait acts only when it ends, within about 30 s. This covers only a call whose 30 s went into the report: an `fsync()` `EIO` for any other reason is a defect, not this limit ([K347](../status/k/K347.md) is a known one). Only the errno is accepted: the 30-60 s such a call takes is still open ([K342](../status/k/K342.md), [K369](../status/k/K369.md)). A program should treat the outcome as unknown, not as data loss: read back or checksum the data, or repeat the write and `fsync()`. POSIX lets `fsync()` fail with `EIO` after an I/O error; here none occurred | [K370](../status/k/K370.md) (fix planned for alpha 1.3); [K342](../status/k/K342.md) |
 | L36 | Slower `close()` tail for small files beside large writers (known limitation, the user Dec 13) | A storm of small-file creates and `close()` calls while four other processes each write 8 GiB (fcstor010) | `close()` returns 0 as before, but its p99 is 101-122 ms instead of 37 ms and its maximum 217-277 ms instead of 53 ms; the large writes finish about 14 % sooner. No error and no wrong result. POSIX sets no time bound on `close()` | [D120](../status/decisions.md), W53 (cause owed, alpha 1.3) |
+| L37 | `read()` can fail at about 16 s while it waits behind a held-up `write()` (known limit, *proposed*) | A `write()` to a file is held up behind a slow flush of that file, and a `read()` of two or more chunks of the range being written (the whole file with `O_APPEND`) waits for it | The `read()` returns -1 with errno `EIO` after about 16 s. POSIX allows `EIO` only for an I/O error; here none occurred, and nothing stored is changed or lost. The waiting `read()` cannot be interrupted, so a `SIGKILL` acts only when the wait ends. The pending K347 change lets the `write()` it waited for go on and succeed after the `read()` has failed. Not reproduced on a mount | [K347](../status/k/K347.md) |
 
 ### Product scope and operations
 
@@ -102,6 +103,8 @@ followed the target once, not reproduced).
 
 ## Open items that are not yet limitations
 
+[K371](../status/k/K371.md) and [K372](../status/k/K372.md): seen only with an injected stall.
+
 Unresolved defects are release gates, not accepted limitations. Read the
 [current K register](../status/alpha-1.0-2plus1-checklist.md#k-stage-1-known-defects-in-the-alpha-scope)
 for each defect's blocking flag, cause, reproducer and owed gate, and the
@@ -117,6 +120,15 @@ INCOMPLETE. Historical audits remain linked above; this review ran no live
 gates and changed no defect's disposition.
 
 ## Qualification and history
+
+`ior` in the alpha 1.0 candidate ([D122](../status/decisions.md#d122--ior-runs-wait-until-alpha-11-and-12-are-implemented-user-dec-13)):
+group Hh (`ior` hard with 36 ranks writing one shared file, the check for data lost under fold and reclaim, K018) is
+NOTRUN; group Hi (`ior` hard with 8 ranks over two mounts on one shared file, the check for a `write()` that returned
+`EIO`, K038) runs with the `ior` 4.0.0 already built. The D48 check that
+`ior` throughput rises from 3 to 6 to 9 members is not an alpha 1.0 pass/fail check; it follows alpha 1.2.
+
+Batch arrays in the metadata apply code are sized from named counts
+([K373](../status/k/K373.md)); no user-visible effect.
 
 Current acceptance and unresolved defects are tracked in the
 [release checklist](../status/alpha-1.0-2plus1-checklist.md).
