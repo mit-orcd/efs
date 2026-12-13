@@ -256,7 +256,16 @@ static void *apply_main(void *arg)
         efsd_cycle(KV);
         if (!(cycles & 255)) {
             struct efs_kv_lsm_stats st;
-            if (efs_kv_lsm_stats(KV, &st) == EFS_OK && st.mt_bytes > mt_max) mt_max = st.mt_bytes;
+            if (efs_kv_lsm_stats(KV, &st) == EFS_OK) {
+                if (st.mt_bytes > mt_max) mt_max = st.mt_bytes;
+                static uint64_t next_ns;
+                if (mono_ns() >= next_ns) { /* is the flush slow, or skipped with L0 at its cap? */
+                    next_ns = mono_ns() + 5000000000ull;
+                    printf("MTS t=%.0f applied=%" PRIu64 " mt_bytes=%" PRIu64 " l0_bytes=%" PRIu64 " l0_cap=%" PRIu64
+                           " n_l0=%u flushes=%" PRIu64 " compactions=%" PRIu64 "\n", mono_ns() / 1e9, k,
+                           st.mt_bytes, st.l0_bytes, st.l0_cap, st.n_l0, st.flushes, st.compactions);
+                }
+            }
         }
         cycles++;
         __atomic_store_n(&applied, k, __ATOMIC_RELAXED);

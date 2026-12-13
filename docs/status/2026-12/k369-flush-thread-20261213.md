@@ -43,6 +43,9 @@ reopen); they may be deleted once this merges.
 
 Each script removes its store when it ends.
 
+The mounted create storm (`scripts/evidence/k369/storm.py`, both builds and both arms by
+`scripts/evidence/k369/storm.sh RUN HEAD DEVEL`; its header gives the layout; `storm_summary.py` reduces a run).
+
 ## The apply thread's file calls
 
 `applier.sh`, after: in all four orders, 6-8 snapshot pins each, the only file call of the applying thread is
@@ -102,7 +105,8 @@ Fixed 5,000 creates/s, random, 16 readers, one export running, 3 runs each, µs:
 | miss | 59.4 (59.4-59.4, 0) | 60.6 (60.0-66.3, 6.3) | +1.2 (2.0%) | no |
 | readdir (scan) | 6382 (6256-6446, 190) | 4735 (4735-4977, 242) | -1647 (-26%) | no |
 
-The point-read difference is larger than devel's run-to-run spread (at most 0.5 µs) and smaller than the spread of
+The point-read difference, +1.2 to +1.7 µs, is outside devel's spread (at most 0.5 µs): a real, small cost, accepted.
+It is smaller than the spread of
 the runs after (4.9-6.3 µs, from one high first run); no run after was faster than any devel run. In the same
 runs devel's longest apply was 133-144 ms and pin 26-38 ms; after, 6-12 ms and 0.3 ms.
 
@@ -163,21 +167,22 @@ its time per MB is 10 to 30 times lower at similar sizes.
 
 ## Who writes the memtable, and what bounds it
 
-From the source; no run. `efs_kv_lsm_apply_room` has two callers in the daemon, both in `src/server/raft_host.c`:
-`host_apply` (line 4360, limit `mem_budget`) and `host_kv_pressure` (line 6876, 3/4 of it, for admission and
+From the source; no run. `efs_kv_lsm_apply_room` has three callers: `efs_kv_import_step` (`kv_snap.c`, since `61bcb5210`),
+`host_apply` (`raft_host.c` 4360, limit `mem_budget`) and `host_kv_pressure` (line 6876, 3/4 of it, for admission and
 leadership). The engine's own put and batch path (`lsm_batch_committed`, `kv_lsm.c` 1209) never asks: it freezes if it
 can and otherwise lets the memtable grow (`kv_maybe_flush_locked`, `kv_compact.c` 1006).
 
 | Writer | Asks first | Bound | What bounding it would take |
 |---|---|---|---|
 | `host_apply`: every Raft entry, leader and follower (create, unlink, rename, txn steps, pack, publication, session, lock, mkfs, membership) | yes, once per entry | `mem_budget` plus one entry's writes. One apply scope may hold up to 64 MiB (`EFS_KV_APPLY_BYTES`, `kv.h` 22) | nothing; the overshoot is that cap |
-| Snapshot import on a follower (`snap_import_poll` → `efs_kv_import_step`, `raft_host.c` 4769-4826, `kv_snap.c` 782) | **no** | none from the store. At most 1,024 keys or 1 MiB per step, one step per leader retry of the last chunk (about 50 ms), so about 20 MiB/s | ask `apply_room(kv, 0)` before the step and answer BUSY; the leader already retries that. About 3 lines in `raft_host.c` |
+| Snapshot import on a follower (`snap_import_poll` → `efs_kv_import_step`, `raft_host.c` 4769-4826, `kv_snap.c`) | yes, before each batch, since `61bcb5210`; before that **no** | `mem_budget` plus one batch (1,024 keys or 1 MiB). A refused step keeps its batch; the next leader retry asks again, which flushes or kicks the compactor | done. `tests/test_kv_flush_thread.py`: with the flush held at the budget, 100 steps answer BUSY and write nothing, and the import finishes after the release. It failed without the check |
 | Import mark set and clear, applied-cursor rewind (`raft_host.c` 4658, 4674, 4822, 10152) | no | one small row each, at most a few per import | nothing needed |
-| WAL replay at open (`replay_item`, `kv_lsm.c` 1523) | no | the log left on disk, so whatever had accumulated before the stop, including the rows above; no freeze happens during replay | freeze during replay once the flush thread runs, if the first two rows ever let the log pass the budget |
+| WAL replay at open (`replay_item`, `kv_lsm.c` 1523) | no | the log left on disk, which holds only rows written under the two bounds above (the log is dropped as flushes publish), so about `mem_budget` plus one entry; no freeze happens during replay | nothing more |
 | Test hooks (`EFS_FAULT_*`, `raft_host.c` 3330, 21453) | no | one row, test builds only | nothing |
 
 No other daemon path writes the store directly: the metadata writers in `src/meta` are reached from `host_apply`
-(traced by following calls from the daemon's functions; a call through a function pointer would be missed).
+(traced by following calls from the daemon's functions). The store's function tables are two, the engine
+(`kv_lsm.c` 1503) and the in-memory store (`kv_mem.c` 297); `meta/txn.c` 627 wraps the engine inside an apply.
 
 ## View pins
 
@@ -189,13 +194,43 @@ A view holds a reference on the memtable it pinned and on every segment of that 
 | Snapshot export for a lagging follower: the pump pins in `host_snap_open` (`raft_host.c` 4574), one per group (`snap_exporting`) | until the GC thread has written the whole group image (`host_snap_export_pass`, 13058-13084). It starts when that thread gets to it, after whatever maintenance pass is running; in the bench an export of a 100M-row store took about 56 s | the export returning, success or error; a lost race to publish it (4585); daemon stop (16130). **No time limit, and losing leadership does not end it** |
 | Local image before a snapshot import (13217-13220, GC thread) | that one export | the export returning |
 
-Worst case, in the engine's byte count: a view adds at most one memtable as it was at the pin, so at most
-`mem_budget` plus one entry, and the bound above does not count it once it is flushed. Two groups exporting can hold
-two such memtables while a third total of up to `mem_budget` fills: about 3 x 128 MiB at the 4 MiB default and
-3 x 256 MiB at 64 MiB on a large host, plus one more memtable if an import's local view is taken at the same time,
-plus the index and filter memory and disk files of segments merged away since. Reaching it needs a memtable already at
-the budget at each pin; `host_snap_open` flushes first, so a healthy pin holds about the memtable setting. Not
-measured.
+**The budget it is measured against** is one per `efsd` process (both metadata groups write one store), not the
+memtable setting: `mem_budget = max(min(L0 cap / 8, RAM / 16), 4 x memtable)` (`efs_kv_lsm_mem_budget`), which at
+default settings is 128 MiB (134,217,728 bytes) on a host with 2 GiB of RAM or more. Proposals are refused at 3/4 of
+it (96 MiB, the "100.7 MB proposal cap"); applies are refused at all of it. The 4,194,304 budget in the bound test
+is that test's own settings, not the daemon's.
+
+**One pin** holds one frozen memtable: the rows that were unflushed when it was pinned. It never grows while held:
+rows applied later go to the live memtable, which `apply_room` counts, and segments flushed later are not in the
+view. `apply_room` does not count the pinned memtable once its flush has published.
+
+**How many.** At most three at once: one per metadata group (`snap_exporting` is set with the view and cleared only
+after that view is unpinned, `raft_host.c` 4551, 4586-4590, 13070-13111) and one local image of an import (which
+exists only beside an export pinned before the member fell behind). A pin that would need a new freeze while a flush
+is running returns BUSY (`kv_freeze_locked`, `kv_compact.c` 972), so two pins hold different memtables only if a
+whole flush completed between them.
+
+**Memtable bytes per `efsd`, default settings**, in the engine's count (keys, values and per-row structures; not
+allocator slack):
+
+| Case | Live, counted by `apply_room` | Pinned, not counted | Total |
+|---|---|---|---|
+| Flush keeping up, two groups exporting | about 4 MiB | about 4 MiB each, two | about 12 MiB |
+| Flush a whole budget behind at both pins, two groups exporting | 128 MiB | 128 MiB each, two | 384 MiB |
+| Ceiling by the code: import local pin too, and every memtable one full apply scope (64 MiB) over | 192 MiB | 192 MiB each, three | 768 MiB |
+
+The last row needs entries far larger than any create writes; it is the code's limit, not an expected load.
+
+**What a pin keeps besides its memtable.** The segments of that moment stay alive, so once compaction has replaced
+them their index, Bloom filter, cached blocks (up to 256 per segment, `KV_SEG_CACHE_SLOTS`) and files are extra, up
+to one more copy of the store's segment memory per view (shared between views that hold the same segment). This grows
+while the pin is held under heavy creates, it grows with the store rather than with the budget, and `apply_room`
+does not count it. Not measured. For scale, the bench process is about 210 MB resident just after opening a
+100M-row store.
+
+**How long.** No time limit. An export of a 100M-row store took about 58 s in the bench (5 exports in 291 s), so of
+the order of 40 minutes at 4B if it grows in proportion (not measured). The second group's view waits for the first
+group's export, so it can be held for two exports.
 
 ## When the proposal cap refuses
 
