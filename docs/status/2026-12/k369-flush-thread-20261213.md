@@ -1,8 +1,9 @@
 # K369: the memtable flush on its own thread, before and after
 
 - Purpose: acceptance figures for [K369](../k/K369.md). Verdict: apply-thread syscalls, longest apply and pin,
-  create rate, bytes per create and reopen **PASS**; read p99 at 4 MiB **not met for point reads** (+2-3% median at a
-  fixed create rate, more at full rate) and left to the tech lead. No daemon or mounted cluster ran.
+  create rate, bytes per create and reopen **PASS**; point-read p99 at 4 MiB is 1.2-1.7 µs (2-3%) above devel at a
+  fixed create rate, outside the run-to-run spread, **accepted by fable** as the cost of one more source on the read
+  path (speed follow-up in alpha 1.3). No daemon or mounted cluster ran.
 - Source: branch `claude/k369-flush-thread`. Devel baseline `a186797fea` plus the branch's bench files. After:
   `698b7d76d` (before a rebase; its `src/kv` and `src/bench` equal the branch's but for one README line) for the
   full-rate, bytes, 5,000/s and reopen arms; `6c43b19fb` for the trace, paced-read and 300 s arms.
@@ -75,16 +76,17 @@ names rate, not create p99.
 
 ## Read p99 beside creates (4 MiB)
 
-Fixed 5,000 creates/s, random, 16 readers, one export running, median of 3 (min-max), µs:
+Fixed 5,000 creates/s, random, 16 readers, one export running, 3 runs each, µs:
 
-| Op | devel | after |
-|---|---|---|
-| lookup (hit) | 69.0 (69.0-69.0) | 70.4 (70.4-75.4) |
-| getattr (hit) | 57.7 (57.7-58.2) | 59.4 (58.8-63.7) |
-| miss | 59.4 (59.4-59.4) | 60.6 (60.0-66.3) |
-| readdir (scan) | 6382 (6256-6446) | 4735 (4735-4977) |
+| Op | devel median (min-max, spread) | after median (min-max, spread) | median difference | ranges overlap |
+|---|---|---|---|---|
+| lookup (hit) | 69.0 (69.0-69.0, 0) | 70.4 (70.4-75.4, 5.0) | +1.4 (2.0%) | no |
+| getattr (hit) | 57.7 (57.7-58.2, 0.5) | 59.4 (58.8-63.7, 4.9) | +1.7 (2.9%) | no |
+| miss | 59.4 (59.4-59.4, 0) | 60.6 (60.0-66.3, 6.3) | +1.2 (2.0%) | no |
+| readdir (scan) | 6382 (6256-6446, 190) | 4735 (4735-4977, 242) | -1647 (-26%) | no |
 
-Point reads are 2-3% slower at the median and the ranges barely or do not overlap; scans are 26% faster. In the same
+The point-read difference is larger than devel's run-to-run spread (at most 0.5 µs) and smaller than the spread of
+the runs after (4.9-6.3 µs, from one high first run); no run after was faster than any devel run. In the same
 runs devel's longest apply was 133-144 ms and pin 26-38 ms; after, 6-12 ms and 0.3 ms.
 
 Without exports, one run each at 5,000/s: lookup 50.2 → 48.7 (load), 89.4 → 73.2 (random); miss 40.3 → 39.1,
@@ -120,6 +122,10 @@ dominates, so this does not measure the slope.
 
 ## Memory
 
+- Bound under a held flush (`test_kv_flush_thread.py`, budget 4 MiB, 64 KiB rows): `apply_room` answers BUSY to new
+  proposals at 3,156,108 bytes unflushed (3/4) and to applies at 4,205,644, one row past the budget; 100 further
+  tries answer BUSY and the count does not move. The bound holds for a caller that asks `apply_room` first, as `efsd`
+  does; the engine does not refuse a put.
 - Unflushed rows (live memtable plus the frozen one) are no longer held near the memtable setting: while a flush or
   the merge it waits for runs, they grow, up to the refusal bound `mem_budget` (128 MiB at 4 MiB, 256 MiB at 64 MiB
   on a host of this size; new entries refused at 3/4 of it). Seen at most 103.5 MB; no refusal. A merge that lasts
@@ -129,6 +135,25 @@ dominates, so this does not measure the slope.
   `mem_budget`; 103.5 MB was the largest total seen at 64 MiB): two groups exporting at once, two of them, plus the
   files of segments merged away meanwhile. From the code; process memory was not measured.
 
+## Crash, export and format cases
+
+| Case | Run | Result |
+|---|---|---|
+| Kill after the freeze (WAL already switched), segment unfinished | `test_kv_flush_thread.py`, point `segment` | PASS |
+| Kill with segments written, before the MANIFEST | same, `before-manifest` | PASS |
+| Kill after the MANIFEST, before the old WAL file is removed | same, `after-manifest` | PASS |
+| Kill after the old WAL file is removed | same, `after-drop` | PASS |
+| Merge held open across a flush publication, then kill | `test_kv_compact_no_wait.py`, `die` then `read` | PASS |
+| Detached sync outstanding across the WAL switch | `test_kv_wal_faults.py`, `detached_across_switch` (no kill) | PASS |
+| Power loss: old file cut mid-record, and at a record boundary, new file intact | same, `prefix_rule` | PASS |
+| Export with the frozen memtable held equals export after publication, both groups | `test_kv_flush_thread.py`, `held` | PASS |
+| New build opens a devel store | `efs-kv-bench`, stores made by each build (2M rows, then 50,000 through the engine) | refused (`KVLSM1`), store unchanged |
+| Devel build opens a new store | same | refused (reader bits 14), store unchanged |
+
+The kill cases compare every row and the scan count with the expected values, not export bytes. There is no separate
+kill point between the WAL switch and the freeze: both happen under the store lock and leave the same files as the
+`segment` point. Each build reopened its own store after the refusal.
+
 ## Tests
 
 - Red before: `tests/test_kv_compact_no_wait.py` on devel, a `require_reader` call waits 2,002 ms for the merge;
@@ -136,8 +161,8 @@ dominates, so this does not measure the slope.
 - KV unit and fault set (29 checks) PASS on fcstor012.
 - ThreadSanitizer, no warning: `test_kv_lsm`, `lsm_concurrent`, `fold_reopen`, `compact_manifest_view`,
   `manifest_order`, `snap_import`, `insertion_buffer`, `reader_gate`, `flush_thread`, `flush_finish`, `wal_faults`,
-  `compact_no_wait` (the last two rerun after they were extended; one race in the test itself fixed in `dffaf61c1`).
-  `detect_deadlocks=0`.
+  `compact_no_wait` (rerun after they were extended, `flush_thread` and `compact_no_wait` last with the two cases
+  above; one race in the test itself fixed in `dffaf61c1`). `detect_deadlocks=0`.
 - `make -i test` at `348457abb` against devel on fcstor012, binds confined to ports 21000-21999: identical failing
   lists, two on each (`formation failure hidden` and the harness-regression list).
 

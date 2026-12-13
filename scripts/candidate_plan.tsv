@@ -254,3 +254,4 @@ K341	b	G	test_k341_read_round_start.py	-	-	tcp	3	30
 K300	a	OR	-	-	OR=k21-seven-clients	rdma	3	86
 K350	b	G	test_store_durability	-	-	tcp	3	30
 K367	b	G	test_k367_beat.py,test_raft	-	-	tcp	3	30
+K369	b	G	test_kv_flush_thread.py,test_kv_compact_no_wait.py,test_kv_wal_faults.py	-	-	tcp	3	30
