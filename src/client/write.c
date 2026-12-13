@@ -1909,6 +1909,9 @@ struct dirty_snap {
     int meta_dirty;
     uint32_t dirty_ops;
     uint64_t since_ms;
+    /* K384: every file whose marks were taken, chunk marks alone too: the whole-set slot lists these, so fsync()
+     * of one waits for this REPORT. ino_keys also sizes the irecs and the re-mark, so it cannot hold them. */
+    uint64_t *held_keys, held_mask, held_count;
 };
 
 /* Move one record's marks into the snapshot (W41). Caller holds
@@ -1916,6 +1919,12 @@ struct dirty_snap {
  * record left in place. */
 static int dirty_snap_take_record(struct dirty_snap *ds, struct ino_dirty *r)
 {
+    if (r->ino_marked || r->chunk_count) {
+        if (dirty_set_ensure(&ds->held_keys, &ds->held_mask,
+                             ds->held_count + 1) != 0)
+            return -1;
+        dirty_set_put(ds->held_keys, ds->held_mask, r->ino, &ds->held_count);
+    }
     if (r->ino_marked) {
         if (dirty_set_ensure(&ds->ino_keys, &ds->ino_mask,
                              ds->ino_count + 1) != 0)
@@ -1987,6 +1996,7 @@ static void dirty_snap_save_locked(struct dirty_snap *ds, efs_ino_t only_ino)
 static void dirty_snap_free(struct dirty_snap *ds)
 {
     free(ds->ino_keys);
+    free(ds->held_keys);
     free(ds->chunk_keys);
     free(ds->chunk_inos);
     free(ds->chunk_idxs);
@@ -2003,14 +2013,14 @@ static void report_release(int pub, efs_ino_t only_ino, const struct dirty_snap 
         report_idle_ask(only_ino);
         return;
     }
-    for (uint64_t i = 0; ds->ino_keys && i <= ds->ino_mask; i++)
-        if (ds->ino_keys[i])
-            report_idle_ask(ds->ino_keys[i]);
+    for (uint64_t i = 0; ds->held_keys && i <= ds->held_mask; i++)
+        if (ds->held_keys[i])
+            report_idle_ask(ds->held_keys[i]);
 }
 
 /* Flush failed: re-mark everything the snapshot covered so the next flush
  * retries it. g_client.lock must be held. The snapshot is NOT freed here
- * (W41: the caller releases the pub slot that aliases ds->ino_keys first,
+ * (W41: the caller releases the pub slot that aliases ds->held_keys first,
  * then dirty_snap_free). */
 static void dirty_snap_remark_locked(struct dirty_snap *ds)
 {
@@ -3506,12 +3516,12 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
     pthread_mutex_lock(&g_client.dirty_mu);
     dirty_snap_save_locked(&ds, only_ino);
     pub_slots[pub].pressure_records = ds.ino_count + 2 * ds.chunk_count;
-    pub_slots[pub].files = only_ino ? 0 : ds.ino_count;
+    pub_slots[pub].files = only_ino ? 0 : ds.held_count;
     pub_slots[pub].since_ms = ds.since_ms;
     /* Keep these inodes reading as dirty until the owner has the size. */
     if (!only_ino) {
-        pub_slots[pub].keys = ds.ino_keys;
-        pub_slots[pub].mask = ds.ino_mask;
+        pub_slots[pub].keys = ds.held_keys;
+        pub_slots[pub].mask = ds.held_mask;
     }
     pthread_mutex_unlock(&g_client.dirty_mu);
 
