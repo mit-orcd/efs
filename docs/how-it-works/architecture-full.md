@@ -1673,7 +1673,7 @@ remain open Alpha 1.1 blockers under [D95](#d95--k260-k261-and-k274-move-to-alph
 compared `09bb6f909` with `6288972af` and passed the exercised cases. Shared `mmap`/`msync`, the
 lazy entry meeting `O_APPEND`, and the ENOSPC byte rule were not run. [K284](../status/k/K284.md)
 tracks the read error after a refused flush and remains an Alpha 1.0 blocker under
-[D96](#d96--k284-blocks-alpha-10-user-dec-9).
+[D96](#d96--k284-blocks-alpha-10-user-dec-9). [K344 after 8+ member incarnations](../status/2026-12/k344-incarnations-20261213.md): red before the fix (`fsync()` `EIO`), green on devel.
 
 [alpha-1.1 merge gate](../status/2026-12/alpha11-gate-20261208.md) at `09bd57a55`, Dec 8: PASS for K238, K263 2a, K264, K267 and K270 (one test-only TSan red); merged in wave 339. [Second gate](../status/2026-12/alpha11-gate-2-20261208.md) at `4ac2c10bf` (K263 2c+2d, K267 torn copies, K270 test): PASS, merged in wave 341. [alpha 1.1 design note: metadata rows](../status/2026-12/a11-metadata-rows-note-20261213.md), Dec 13, source only: K362 row sizes after K363, K368 create reads and writes, K352 snapshot count, K358 rebuild, inputs to K360. NOTRUN. [K351 layout note](../status/2026-12/k351-layout-note-20261213.md), Dec 13, source only: packed containers directly against payload-only files first; recommends packed. NOTRUN.
 
