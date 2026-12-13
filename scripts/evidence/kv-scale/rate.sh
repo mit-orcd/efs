@@ -5,6 +5,7 @@
 # (SETTLE is how long merges went on after the last create), then per order one create run killed with SIGKILL
 # after 23 s and its reopen timed three times (OPEN s=). KB per create is WRITES write_bytes / (applied_per_s * s).
 set -u
+me=$(cd "$(dirname "$0")" && pwd)/$(basename "$0")
 b=$1; r=$2; files=${3:-100000000}; big=${4:-4}
 mkdir -p "$r" && cd "$r" || exit 1
 ulimit -n "$(ulimit -Hn)"
@@ -13,7 +14,10 @@ base() {
     "$HOME/bin/edelete" --force --delete "$r/s" >/dev/null 2>&1; rm -f s.state s.kvlog
     "$t" --path "$r/s" --mode bulk --big-dirs "$big" --add-entries "$files" >base.log 2>&1 || { echo FAIL base; exit 1; }
 }
-for policy in "default:" "mem64files1000:--memtable 64M --l0-max 1000"; do
+wide="mem64files1000:--memtable 64M --l0-max 1000"
+[ -n "${DEFAULT_ONLY:-}" ] && wide=
+for policy in "default:" "$wide"; do
+    [ -n "$policy" ] || continue
     name=${policy%%:*}; flags=${policy#*:}
     for o in load random "load --nosync"; do
         echo "== rate5000 $name $o $(date +%T) load=$(cut -d' ' -f1-3 /proc/loadavg)"
@@ -32,7 +36,7 @@ for policy in "default:" "mem64files1000:--memtable 64M --l0-max 1000"; do
         base
         "$t" --path "$r/s" $flags --order "$o" --add-entries 100000000 >kill.log 2>&1 &
         pid=$!; sleep 23; kill -9 "$pid" || echo "FAIL kill: create run already gone"; wait "$pid" 2>/dev/null
-        du -b s/wal* 2>/dev/null
+        python3 "$(dirname "$me")/walbytes.py" s/wal*
         for n in 1 2 3; do
             "$t" --path "$r/s" $flags --read-random-entries 1 >open.log 2>&1
             grep -h '^OPEN\|FAIL' open.log

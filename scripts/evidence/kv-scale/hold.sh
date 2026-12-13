@@ -1,5 +1,5 @@
 #!/bin/sh
-# K369 3b, how long one call keeps the pump, and the model's read p99: sh hold.sh BINDIR RUNDIR [FILES BIGDIRS REPS]
+# K369 3b (MODEL, MHOLD, MREAD are also the 3c rate and read p99), how long one call keeps the pump, and the model's read p99: sh hold.sh BINDIR RUNDIR [FILES BIGDIRS REPS]
 # Per repeat and memtable (4M, 64M): a fresh bulk base, then per key order 60 s of the efsd model at full create
 # rate with 16 readers and a snapshot pin every 200,000 creates. MHOLD is the longest apply, apply_room and pin.
 set -u

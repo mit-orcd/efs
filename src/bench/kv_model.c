@@ -5,6 +5,9 @@
 #include "kv_scale.h"
 #include <pthread.h>
 #include <unistd.h>
+#ifdef __linux__
+#include <sys/syscall.h>
+#endif
 
 #define BUCKETS 2048
 #define CLIENT_FILES 1000000u
@@ -198,6 +201,7 @@ static void *gc_main(void *arg)
 static uint64_t *client_dir; /* interleaved: the directory each client fills */
 /* K369: how long one call on the applier keeps the pump. apply = apply_begin..apply_end, pin = the snapshot
  * prepare (flush_nowait and view_pin), room = apply_room's first answer; busy = entries it deferred. */
+static long applier_tid;
 static uint64_t apply_hist[BUCKETS], apply_calls, apply_max_ns, room_max_ns, room_busy, pin_max_ns, pins, mt_max;
 
 static uint64_t pick_dir(uint64_t k)
@@ -209,6 +213,9 @@ static uint64_t pick_dir(uint64_t k)
 
 static void *apply_main(void *arg)
 {
+#ifdef __linux__
+    applier_tid = (long)syscall(SYS_gettid); /* applier.sh traces this thread */
+#endif
     (void)arg;
     role = R_APPLY;
     uint64_t t0 = mono_ns(), k = 0, last_export = 0;
@@ -456,9 +463,9 @@ void model_run(struct efs_kv *kv, const char *path, const struct model_cfg *c, c
                    pct(h[op], n[op], 0.5), pct(h[op], n[op], 0.99), pct(h[op], n[op], 0.999));
     if (apply_calls)
         printf("MHOLD applies=%" PRIu64 " apply_p999_us=%.1f apply_max_ms=%.1f room_max_ms=%.1f busy=%" PRIu64
-               " pins=%" PRIu64 " pin_max_ms=%.1f mt_max_bytes=%" PRIu64 "\n",
+               " pins=%" PRIu64 " pin_max_ms=%.1f mt_max_bytes=%" PRIu64 " applier_tid=%ld\n",
                apply_calls, pct(apply_hist, apply_calls, 0.999), apply_max_ns / 1e6, room_max_ns / 1e6, room_busy,
-               pins, pin_max_ns / 1e6, mt_max);
+               pins, pin_max_ns / 1e6, mt_max, applier_tid);
     printf("MCPU cores applier=%.2f sync=%.2f readers=%.2f export=%.2f rest_flush_compaction=%.2f\n",
            apply_cpu / secs, sync_cpu / secs, read_cpu / secs, export_cpu / secs,
            (cpu - apply_cpu - sync_cpu - read_cpu - export_cpu) / secs);
