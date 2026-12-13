@@ -7,6 +7,56 @@ fallback. Source read at devel `2c78fd72a` (`src/server` unchanged since `5cf6f7
 
 Marks: **[m]** measured, with whose; **[s]** read from source; **[d]** arithmetic; **[?]** proposal, assumption or unknown.
 
+## Expected gain, at member concurrency
+
+Round 4 ([K351](../k/K351.md), standalone probe; all figures codex-1's [m], not verified). Durable fragments/s:
+
+| host | writers on one volume | today | payload-only | packed (shared) | packed over today / payload-only [d] |
+|---|---|---|---|---|---|
+| node9900 | 1 / 4 / 16 | 2,341 / 9,493 / 20,475 | 3,588 / 12,400 / 43,170 | 34,540 / 94,076 / 98,957 | 16 writers: 4.8x / 2.3x; 4 writers: 9.9x / 7.6x |
+| node9901 | 1 / 4 / 16 | 11,804 / 37,772 / 82,212 | 13,070 / 40,682 / 88,289 | 27,343 / 79,915 / 90,715 | 16 writers: 1.1x / 1.0x; 4 writers: 2.1x / 2.0x |
+
+- **The one-writer ratios are not the expected gain.** At 16 writers the gain over payload-only is 1.0x to 2.3x.
+- Which writer count a member sees depends on its stores: efsd has one writer pool per member, `CPUs - 4`, at most 64,
+  shared by all stores (`server_default_writer_threads`) [s]. A member with one volume can reach 16 or more per store;
+  one with 14 stores has at most 4 or 5, where the gain is larger. The probe did not run 14 volumes [?].
+- The hosts differ (node9900: LVM over two NVMe, sunit 32 KiB; node9901: one volume, largeio) and the cause of the
+  difference is not isolated [m]. Which of the two a storage host resembles is unknown [?].
+
+### The ceiling
+
+Packed flattens at about 90,000 to 99,000/s from 4 writers on: **6.3 to 6.9 GB/s of 68 KiB slots** [d]. On node9901 at
+16 writers all three layouts are within 10 % in bytes (5.7, 5.8, 6.3 GB/s) [d], which points at a limit common to them,
+not at the layout. Shared and chain-per-writer containers measure the same, so the one shared container is not it [m].
+Flat from 4 to 16 writers means more queue depth does not help. Device bandwidth and the probe itself are both open [?];
+`fdatasync()` rate is not it if the probe syncs by the product rule (about 25 barriers/s at these rates [d]), which
+round 5 should state. To tell them apart:
+1. Same run at 32, 68 and 128 KiB: constant GB/s means bandwidth, constant fragments/s means a per-operation cost.
+2. `fio` `O_DIRECT` 68 KiB writes into preallocated files on the same volume at 1, 4 and 16 jobs, same sync cadence:
+   the same ceiling means device or filesystem, a higher one means the probe.
+3. During the probe: `iostat -x` (MB/s, queue size, utilisation) and per-thread CPU; one thread at 100 % is the probe.
+4. Two probe processes at once: a higher sum means the probe.
+
+## Payload-only or packed (to re-read with round 5)
+
+D124 chose packed "provided the measurements pass"; fable re-reads it when round 5 is in. Payload-only is the 64 KiB
+file with its record outside the data (name or extended attribute; not designed here).
+
+| criterion | payload-only | packed | round 5 |
+|---|---|---|---|
+| durable/s at 16 writers, node9900 / 9901 [m] | 43,170 / 88,289 | 98,957 / 90,715 | the ceiling tests |
+| barrier p95 after 256 fragments [m] | 464 / 509 us, `syncfs` of the filesystem | 172 / 141 us, `fdatasync` of containers | |
+| read p50, p95 [m] | 93-99, 98-105 us | the same | |
+| delete | `unlink`, 25,000-31,000/s for files [m] | durable free not measured (the probe's was a RAM mark) | **durable free** |
+| refill after deletes [m] | 11,100-14,200/s | 34,878 / 27,525/s by slot reuse | churn |
+| index RAM, 107.5 TB member | none | up to 74 GB [?] | index memory |
+| start-up | as today | tables, about 17 s at 112 TB [d][?] | start-up scan |
+| space | 28 KiB stranded extent gone [m] | free slots held until reused or compacted | preallocation, near-full ENOSPC |
+| new code [s] | path and record read/write, delete-if-sum, recovery | container module, index, admission, crash rules, compaction | |
+| crash behaviour | the filesystem's, plus keeping record and data one unit [?] | the ten rules below | power loss |
+
+One catch for payload-only: GET carries no checksum [s], so a name that holds the sum cannot be opened by exact name.
+
 ## Terms and shape
 
 - **Container:** one preallocated 64 MiB file `data/containers/<id>` on one store root. **Slot:** room for one fragment.
@@ -75,9 +125,14 @@ is the same integrity refusal as today. Descriptors: a bounded cache (the layout
   that does not verify is refused and kept, as now (I25);
 - dead inode: every entry of the inode in the index, no read needed (today the directory is removed);
 - **GC ACK is unchanged:** journaled reclaim ACKs after the journal `fsync()` and replays by identity, never by slot.
-- **A free is made durable by `fdatasync()` of each container it touched**, before `retire_some` drops the journal
-  segment and before the put-orphan reply. `server_gc_sync_roots()`'s `syncfs()` stays for segment files, but is not
-  shown to flush the drive for an `O_DIRECT` overwrite that changes no metadata [?]. Cost: containers touched per batch.
+- **Durable free**, before `retire_some` drops the journal segment and before the put-orphan reply: per batch and root,
+  write the zero record pages and table pages, then `server_gc_sync_roots()`, then rewrite and `fdatasync()` that root's
+  epoch record. `syncfs()` alone is not enough: a free changes no metadata, and it is the record's `fdatasync()` that
+  issues the drive flush covering such overwrites, which today's barrier already relies on (`store.c`, barrier comment) [s].
+  - **Cost** [d]: at most 8 KiB written per free (record page 4 KiB, table page 4 KiB, shared by frees near each other)
+    and one flush per root per batch (258 us `pwrite()`+`fdatasync()` median [m, KCD6]). No round has measured it [?].
+  - **If that reliance is refused** for containers: `fdatasync()` each touched container, worst case one per free on a
+    large member (random deletes over 14,900 containers per TB), about 3,900 frees/s serial [d], far below `unlink`.
 - **Reuse** waits until no reader pins the slot. It need not wait for the free to be durable: a replayed free goes by
   identity, and the direct path has not replied yet.
 
@@ -186,8 +241,9 @@ picker. New: one container module. Unchanged: `segment_store.c`, the journal for
 
 ## Gate, before it is built in
 
-The layout note's list for packed (D124), and from this design: run lengths under one and many writers; barrier rate with
-two containers per root; recovery proof rate per drive with all drives; compaction cost and space held at the trigger.
+The layout note's list for packed (D124), and from this design: the ceiling tests above; the durable free rate; run
+lengths under one and many writers; barrier rate with two containers per root; recovery proof rate per drive with all
+drives; compaction cost and space held at the trigger.
 
 ## Questions for fable
 
