@@ -24,8 +24,9 @@ SIGNALS = r'Segmentation fault|Killed|Terminated|Bus error|Illegal instruction|F
 SHELL = re.compile(rf'^(?:\S+: line \d+: +\d+ +)?(Aborted|{SIGNALS})(?: +\(core dumped\))?(?: {{2,}}.*)?$')
 TIMEOUT = re.compile(r'\bTIMEOUT\b|\bTimeoutExpired\b')
 FAIL = re.compile(r'\bFAIL(?:ED)?\b')
-# Lines a passing test prints about a failure it wanted.
-EXPECTED = re.compile(r'mutant\b.*\bkilled\b|FAIL(?:ED)? as (?:expected|required)|\bexpected_rc=(\d+) actual_rc=\1\b')
+# Lines a passing test prints about a failure it wanted, and product log lines
+# (a failure that matters also makes the test exit non-zero).
+EXPECTED = re.compile(r'mutant\b.*\bkilled\b|FAIL(?:ED)? as (?:expected|required)|\bexpected_rc=(\d+) actual_rc=\1\b|^efs: ')
 VERDICT = re.compile(r'\b(pass\w*|ok|fail\w*|notrun|skip\w*|finished|success\w*|fixed|clean|killed)\b|as expected|as required|0 failure', re.I)
 
 

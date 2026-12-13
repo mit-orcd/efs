@@ -14,6 +14,7 @@ K1 mutant read killed: A FAIL: wanted
 expected_rc=1 actual_rc=1: FAIL wanted
 watchdog FAIL as expected; injected timeout 15s
 Killed mutants: 3
+efs: RDMA send type=42 FAILED (segmented send failed)
 good: PASS
 python3 tests/test_exit.py
 checking PASS
