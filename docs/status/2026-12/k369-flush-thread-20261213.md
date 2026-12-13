@@ -5,7 +5,8 @@
   fixed create rate, outside the run-to-run spread, **accepted by fable** as the cost of one more source on the read
   path (speed follow-up in alpha 1.3). [Mounted create storm](#mounted-create-storm): no errno at natural rate;
   `EBUSY` and `EIO` reach a program when the cap holds for about a minute (forced), on both builds, **for fable** before
-  landing.
+  landing. A forced run found a branch-only stack overflow in the prefix scan, **fixed**
+  ([what it did](#a-daemon-crash-a-forced-run-found-branch-only-fixed)).
 - Source: branch `claude/k369-flush-thread`. Devel baseline `a186797fea` plus the branch's bench files. After:
   `698b7d76d` (before a rebase; its `src/kv` and `src/bench` equal the branch's but for one README line) for the
   full-rate, bytes, 5,000/s and reopen arms; `6c43b19fb` for the trace, paced-read and 300 s arms.
@@ -299,6 +300,54 @@ is the build or chance.
 Raw logs: `amd:/data1/efs/logs/<commit>/k369-storm/{natural,forced}/`, commits `0a8117da72d1` and `c4ee9751895b`.
 Script: `scripts/evidence/k369/storm.sh`.
 
+### Three forced runs each, on the fixed head
+
+Branch `4f69addf1907` (the scan fix; later commits name its limit, same compiled code, and touch a test) against the
+merge base `c4ee97518`, alternating on amd with the arguments of "forced" above
+(`ARMS=forced REPS=3 sh storm.sh k369-storm4 4f69addf1907 c4ee9751895b`). No daemon exited in any of the six.
+Leaderless is total/longest seconds, group 0; group 2.
+
+| Run | Branch files | `open` `EBUSY` / `close` `EIO` | Leaderless | Devel files | `open` `EBUSY` / `close` `EIO` | Leaderless |
+|---|---|---|---|---|---|---|
+| 1 | 14,158 | 37 / 9 | 49.7/48.2; 48.2/39.4 | 9,300 | 19 / 20 | 7.9/7.9; 47.7/46.9 |
+| 2 | 13,828 | 25 / 15 | 45.2/34.1; 46.5/45.8 | 9,357 | 38 / 3 | 101.2/69.6; 39.5/32.3 |
+| 3 | 14,046 | 24 / 16 | 51.3/49.3; 49.8/39.9 | 9,359 | 6 / 16 | 39.5/30.9; 39.6/30.7 |
+
+The branch creates about 1.5 times as many files in the same time. It returns more errnos in runs 1 and 3 and one
+fewer in run 2 (46, 40, 40 against 39, 41, 22); per 1,000 files that is 3.2, 2.9, 2.8 against 4.2, 4.4, 2.4. The
+leaderless seconds overlap: both groups together 98, 92, 101 against 56, 141, 79. One `write()` took 12 s in branch run 2
+(devel's longest 0.5 s). Whether this is "no worse" is **for fable**. Raw logs:
+`amd:/data1/efs/logs/<commit>/k369-storm4/forced-{1,2,3}/`.
+
+One more forced run with `efsd`, `efs-fuse` and `efs-mgmt` built with AddressSanitizer and UBSan (branch only,
+`4f69addf1907`, not compared): 14,087 files, 23 `open` `EBUSY`, 17 `close` `EIO`, leaderless 46.0/34.2; 43.4/32.5, no
+sanitizer report and no daemon exit (`amd:/data1/efs/logs/4f69addf1907/k369-asan/`).
+
+The one daemon exit in any storm run was in an earlier branch run (`096ebcdd249d/k369-storm3/forced-1`, next section);
+its errnos and leader figures are not used anywhere on this page, and are no evidence for K371 or K372. The runs in
+the table above this subsection had no daemon exit.
+
+### A daemon crash a forced run found (branch only, fixed)
+
+One member's `efsd` died with `*** buffer overflow detected ***` (SIGABRT) in a prefix scan on its GC thread
+(`efs_kv_lsm_scan_work`, `merge_scan`). K369 raised the scan's source limit from 131 to 132 for the frozen memtable
+and left the stack array at 131, so a scan with exactly 132 sources wrote a 64-byte entry past it. Devel has 131 and 131.
+Fixed by `8803ab1e1` and `9af5c7af3` (one named constant and a static assert); `test_scan_many_sources` in
+`test_kv_lsm` aborts without the fix.
+
+- **What a program saw:** no call returned an errno in the 17-22 s between the crash and the harness's teardown.
+  All three mounts paused about 1 s and went on creating, 35-48 files/s each, on the other two members.
+- **Not observed:** anything after that (the harness ends the run when a daemon dies), the member's restart, and the
+  data: no file was read back. The crash is in a read path and the fortify check stops before the write. A build
+  without that check would zero 64 bytes of stack past the array and go on.
+- **Why no gate had seen it:** it needs exactly 132 sources (live memtable, frozen memtable and 130 segments, or 131
+  segments); more than 132 takes the heap. No test went past 80 segments, and no AddressSanitizer run had been made on
+  this branch.
+- **Other sizes K369 changed, checked:** the pinned view's segment array (reserves 512, the most one flush writes); the
+  flush's output array (ranges counted first, more than 512 refused); its job array (drained when full); the snapshot
+  pin's row arrays (sized from both memtables); the MANIFEST copy (both levels); the export's heap (sized after the view
+  swap); the private-read scan limit (its store has no frozen memtable); the WAL's file list (grown as read).
+
 ## Why the flush falls behind at full rate
 
 Two causes. The 300 s bench arm (binaries from before the view swap) was run twice more with a stats line every 5 s
@@ -351,9 +400,58 @@ kill point between the WAL switch and the freeze: both happen under the store lo
 - `make -i test` at `348457abb` against devel on fcstor012, binds confined to ports 21000-21999: identical failing
   lists, two on each (`formation failure hidden` and the harness-regression list).
 
+**Sanitizers, at `9af5c7af3`**, on fcstor011: the KV unit tests, `test_meta_apply` and every Python harness that
+compiles KV source (87 entries), each compile going through a `gcc`/`cc` wrapper that adds the flags. No other gate on
+this page ran under a sanitizer, except ThreadSanitizer where it says so; `test_scan_many_sources` is in the set.
+
+- **AddressSanitizer and UBSan:** three fail, the same way on the merge base: `test_meta_apply` stops at a stack buffer
+  overflow in `efs_meta_apply_epoch_fence` (`attr.c:477`, 66 items into 65; **devel has it**, not fixed here, and the
+  tests after it did not run), `test_txn_apply_exact` (LeakSanitizer), `test_txn_stack_frames` (ASan's larger frames).
+  `test_kv_bench_smoke` passes once its binary is built.
+- **ThreadSanitizer:** `test_kv_compact_no_wait` had a race on its own release flag (fixed, `e653a7618`, then clean);
+  `test_kv_lsm` and `test_kv_bench_smoke` pass with `die_after_fork=0` and the binary built. Four fail the same way on
+  the merge base (compile warnings or time limit under TSan): `test_apply_unsupported`, `test_kv_key_prefix`,
+  `test_pack_compact_progress`, `test_txn_apply_exact`.
+
+## Full test lists on amd
+
+These lists were taken **before the scan fix**. `test` and `test-long` together (`make test-all`), branch at `096ebcdd2` (later commits change only documents and the
+storm scripts) against the merge base `c4ee97518`, one tree after the other on amd (32 CPUs, private libfuse 3.18.3).
+In each `git archive` tree:
+
+```sh
+TMPDIR=/tmp/k369-tmp EFS_STORE_ROOT=/data1/efs/runs/k369-suite-<commit> EFS_TEST_JOBS=8 bash scripts/make_test_summary.sh
+```
+
+| Tree | Commands | FAIL | NOTRUN | Over budget |
+|---|---|---|---|---|
+| branch | 1,104 | 17 | 3 | 176 |
+| merge base | 1,102 | 21 | 4 | 166 |
+
+Sixteen failures are in both lists. Only the branch: `test_k240_report_no_id.py`, which passes alone on both. Only the
+merge base: `test_k109_stalled_member_unmount.py`, `test_k128_utimens_writer.py`, `test_k137_foreign_hold.py`,
+`test_k171_progress.py`, `test_readindex_tickets.py`. Another session built and started two small clusters on amd
+04:44-04:47 (host time), during the branch run; every branch failure was rerun alone afterwards.
+
+Alone on both trees, the 17 branch failures and five tests the branch ran much slower: the slower five pass in about the
+same time (within 3 s). These still fail on both: `test_k36_recovery.py`, `test_k190_wave.py skew`,
+`test_k131_rename_open.py`, `test_k38_shared_chunk_pressure.py`, `test_k122_same_chunk.py` and its `multi8`. Two were
+then run six more times on each tree (seven runs with the first):
+
+| Case | Branch | Merge base |
+|---|---|---|
+| `test_k122_same_chunk.py multi2`, longest call, bound 8 s | fails 7 of 7, 9.7-15.6 s | fails 6 of 7, 9.8-24.2 s |
+| `test_k236_cross_mount.py --created-commits`, commits for 12 files, bound under 144 | fails 2 of 7, 138-146, mean 142.1 | fails 0 of 7, 139-143, mean 140.7 |
+
+The second count includes one periodic commit per group and second, and both trees fail it under the full suite (159
+and 158). The 1.4-commit difference in the means is inside the spread of either tree; its cause is not traced. Logs:
+`amd:/data1/efs/logs/<commit>/k369-suite-<commit>/` and `amd:/data1/efs/logs/k369-alone/`.
+
 ## Limits and what is left
 
 - The bench host ran no `efsd`. The storm on amd had a 473 ms longest pump pass on head (forced), above the 400 ms of
   the cluster check; that check is the K342 session's rerun on the merged head.
-- Not run: `test-long`, `make -i test` after `61bcb5210` and `f3f14de60`, and the rebase on K363 and K347.
+- Not done: the rebase onto a devel with K363 and K347, and the lists and storm runs again on that head. The two
+  K367 tests landed after this branch forked and have not run on it; they must pass on the merged head.
+- `test_k36_recovery` fails on both trees here because both predate its fix (`cd9e4f25e`, wave 563).
 - The baseline is devel of Dec 12; later devel commits do not touch `src/kv`, and K363 is still to be merged in.
