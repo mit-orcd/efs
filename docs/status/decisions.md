@@ -73,6 +73,8 @@ Fable's reading, labelled as fable's: a gate, measurement or evidence run counti
 
 ## D115 — The io_uring transport test of the mount goes to alpha 1.2 (user, Dec 11)
 
+Release moved (Dec 13, wave 532): the user moved K254 to alpha 1.3 ("yes move them"); alpha 1.2 holds only the storage engine and fragments.
+
 The user, Dec 11, in fable's chat: "add a "K" for alpha 1.2 to test fuse io uring". [K254](k/K254.md) already owes that test, so it is retargeted, not duplicated: from alpha 1.1 (D87) to alpha 1.2. What it owes: the mount over libfuse 3.18's io_uring transport, a functional gate and a rate comparison against the default `/dev/fuse` transport on the same host and build. It does not block alpha 1.0; alpha 1.0 mounts only over `/dev/fuse`. Prerequisite: a host whose kernel offers the transport and a libfuse built with liburing; both need root installs the user has not approved, so nothing is installed now. The user did not answer whether liburing goes on every host; by fable's reading, io_uring is not an alpha 1.0 matter, so the libfuse deploy records `io_uring=yes|no` per host and refuses nothing.
 
 ## D114 — Where things go on the test hosts: fcstor are servers only; per-commit source, binaries and logs (user, Dec 11)
@@ -105,6 +107,8 @@ The user, Dec 11, in the coordinator's chat, asked whether the slowdown when one
 The user, Dec 11, in the coordinator's chat, after a table of the rows still open for alpha 1.0 listed K208 as another agent's: "k208 is also yours". What holds: [K208](k/K208.md) is the coordinator's row and still blocks alpha 1.0. [D77](#d77--k208-is-built-by-another-agent-the-coordinators-wait-on-progress-fix-is-dropped-user-dec-2) is superseded in its "another agent" part. Nothing from another agent landed since Dec 2: no K208 commit in devel after wave 252, no K208 branch, no Codex checkout with K208 work. The fix dropped on Dec 2 (`/Users/mike/efs-artifacts/k208-wait-fix-20261202/`, 12 lines in `report_dirty_ino_run`) is a starting point, not a patch to apply: `src/client/write.c` has changed by about 7,600 lines since.
 
 ## D110 — Observability (per-operation totals, call IDs, span records) goes to alpha 1.2 (user, Dec 11)
+
+Release moved (Dec 13, wave 532): the user moved K302-K308 to alpha 1.3 ("yes move them"); alpha 1.2 holds only the storage engine and fragments.
 
 "fable questions" relayed a proposal the user had agreed to in its chat: (A) always-on per-operation totals of calls, time, RPCs and commits; (B) a call ID per syscall carried through the client, members and forwards; (C) one span record replacing about 17 EFS_*_TRACE/PROF/OBS switches; (D) a fixed stage list with named wait reasons; (E) an OTLP exporter and join script for Grafana. No OpenTelemetry SDK, collector or new dependency; per-thread state only on the hot path, no global atomic collectors (the user's constraint). Fable suggested alpha 1.1 except piece A. Asked "Which part of the observability work goes in alpha 1.0?", the user answered "they all go into alpha 1.2". What holds: [K302](k/K302.md) does not block alpha 1.0 or 1.1; no session before alpha 1.2 work begins.
 
