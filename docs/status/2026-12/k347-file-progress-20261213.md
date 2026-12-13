@@ -1,0 +1,88 @@
+# K347 fix: an append-lock wait follows its file (2026-12-13)
+
+Item: K347. Stage: **VERIFY**; K347 stays open. Verdict: the unit cell **PASS**; the mounted rerun (K367 + K369) is
+**NOTRUN**. It covers the s11 kind of failure only (the append-lock wait), **not** the three `stage=put` failures.
+Branch `claude/k347-file-progress`, gated head 7aa78123605c, against devel 6d2a54d5801a. Design: fable's option 1 on
+the [progress reading](k347-progress-20261213.md).
+
+## The change
+
+`fsync()`, `write()` or `write_buf()` waiting for a file's append lock counted 30 s from the holder's last event and
+returned `EIO` (`EAGAIN` for a write) while the file's data was still being stored. It now counts the same 30 s from
+the later of that event and the time the file's data was last stored: a fragment PUT acknowledged
+(`put_recv_reply`) or a `REPORT` record applied (`report_applied`). No bound is longer and no sleep is added.
+
+Client only: `progress.c`/`.h`, those two functions of `write.c`, one line of `efs_fuse/append.c` (the lock is a
+file's) and `efs_fuse/write.c` (installing the kill watch marks the call killable).
+
+## Which waits read the file's stamp
+
+| wait | reads it | why |
+|---|---|---|
+| append lock, call with a SIGKILL watch | yes | s11: the waiter followed a holder that recorded nothing |
+| append lock, call without one (`close()`, truncate, reserve paths) | no | it could not be killed; keeps devel's bound |
+| writeback inode lock (same code, striped) | no | one stripe holds many files |
+| one PUT's own wait | no | a stuck chunk beside acknowledged ones would never end |
+| RPC retry loops (`efs_wait_over`) | no direct read | they wait on a member, not on the file |
+| `put_win_*`, `span_wait`, `wb_sync_ino`, unit gate | no direct read | they already follow the doer's record |
+
+**Indirect effect.** The waiter's record takes the file's time, so the same call's later waits, and anyone already
+following that record, inherit it. A `write()` holds its span and delegation use while queued, so a `read()` or a
+metadata call queued behind those (no kill watch) can also be kept past 30 s.
+
+**Kill.** `fuse_call_interrupted` (`efs_fuse/write.c`) asks for a pending SIGKILL, and it wakes the append-lock
+sleeper. A SIGKILL that follows a handled signal is seen at the next look, up to 30 s later, as before.
+
+## Limits
+
+* No claim on the three `stage=put` failures (s12, s17#9, s17b#11).
+* It changes s11 only if that file's PUTs were acknowledged inside the window. That is inferred, never logged. The new
+  `file_ms_ago` on the give-up line settles it on a rerun.
+* A `REPORT` stamps only when the run is for one inode.
+* Each fragment acknowledgement takes one client-wide mutex.
+* 1024 direct-mapped stamp slots: two files in one slot evict each other, and the waiter then behaves as on devel.
+
+## Log lines
+
+`append-held ino= holder_op= held_ms=` when a lock held 1 s or more is released. `append-wait-timeout` gains
+`file_ms_ago=` (-1: nothing of the file was seen stored).
+
+## Cell and results
+
+`python3 tests/test_k347_file_progress.py`: the real `progress.c` on a stepped clock with the real append table, kill
+watch, `put_recv_reply` and `report_applied`. The holder records nothing unless the arm says so.
+
+| arm | devel | head |
+|---|---|---|
+| another flusher's PUTs of the file acknowledged every 5 s | `EBUSY` at 30 s | lock at 100 s |
+| its `REPORT` records applied every 5 s | `EBUSY` at 30 s | lock at 100 s |
+| acknowledgements stop at 20 s | `EBUSY` at 30 s | `EBUSY` at 50 s |
+| acknowledged as in the first arm, SIGKILL at 40 s | `EBUSY` at 30 s | `EBUSY` at 40 s |
+| the **holder's** own PUTs acknowledged | lock at 100 s | lock at 100 s |
+| nothing; another file; a file in the same slot; BUSY replies | `EBUSY` at 30 s | `EBUSY` at 30 s |
+| no kill watch; a plain lock of no one file | `EBUSY` at 30 s | `EBUSY` at 30 s |
+
+The first four arms are the red-before ones. "The holder's PUTs acknowledged" is **already green on devel**: the waiter
+follows the holder's record, so it is a control, not a red arm. Devel was run by copying the test into a
+`git archive 6d2a54d5801a` tree (its log-line checks fail there too, as the lines are new). Removing the slot's inode
+check, or the per-file test, fails the matching arm.
+
+Gate on amd (x86_64, gcc 15.2.0, private libfuse 3.18.3, stores under `/data1/efs/runs/k347-<commit>`), each tree from
+`git archive`:
+
+```
+EFS_STORE_ROOT=/data1/efs/runs/k347-<commit>/store TMPDIR=/data1/efs/runs/k347-<commit>/tmp make -j8
+EFS_STORE_ROOT=... TMPDIR=... make -i test
+EFS_TEST_TSAN=1 python3 tests/test_k347_file_progress.py      # head, three times
+```
+
+* Both builds succeed.
+* `make -i test`, failing lines sorted with numbers and paths normalised: head adds none. Devel has 3 ignored make
+  errors and head 2 (devel's extra one is `test-stop-control`, with an `AssertionError` and a `Traceback`); the other
+  35 failing lines are the same.
+* The new cell ran in head's `make test`, all arms as above. TSan: three runs, no warning.
+* Eight copies of the cell at once, three rounds: slowest 0.176 s.
+* `make docs-check` passes.
+
+Not run: `make test-long`, a mounted case, the K367 + K369 rerun. Devel moved during the gate (two test fixes and status
+pages, no `src`); the head is to be gated again after K363 is merged.
