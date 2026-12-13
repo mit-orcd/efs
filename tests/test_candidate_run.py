@@ -1455,11 +1455,12 @@ class Driver(unittest.TestCase):
                                                                   '/data1/efs/mounts/r/a', '/data1/efs/mounts/r/tmp'])
 
     def test_tmp_itself_is_never_a_root(self):
+        # literal paths: under /data1/efs/runs, where hosts put TMPDIR and so self.d, a root also has a mount directory
         for tmp in ('', '/tmp', '/tmp/', '/'):
             with mock.patch.dict(os.environ, {'TMPDIR': tmp}):
-                self.assertEqual(len(cr.own_roots(self.d)), 1, tmp)
-        with mock.patch.dict(os.environ, {'TMPDIR': str(self.d)}):
-            self.assertEqual(len(cr.own_roots(self.d)), 2)
+                self.assertEqual(cr.own_roots('/nowhere/out'), ['/nowhere/out'], tmp)
+        with mock.patch.dict(os.environ, {'TMPDIR': '/nowhere/tmp'}):
+            self.assertEqual(cr.own_roots('/nowhere/out'), ['/nowhere/out', '/nowhere/tmp'])
 
     def test_dry_and_list_run_nothing(self):
         self.assertEqual(self.go('--dry')[0], 0)

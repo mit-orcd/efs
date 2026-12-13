@@ -57,9 +57,11 @@ class StoreUsageTest(unittest.TestCase):
             p = self.root/name
             if p in victims and p.exists(): p.unlink(); removed.append(name)
             return self.open_entry(parent, name)
+        # read before the walk: with nine entries XFS may give the directory a block that it frees once eight are gone
+        held = self.root.stat().st_blocks*512
         measured = self.scan(deleting)
         self.assertEqual(len(removed), 8)
-        self.assertEqual(measured, sum(p.stat().st_blocks*512 for p in (self.root, kept)))
+        self.assertEqual(measured, held + kept.stat().st_blocks*512)
         self.assertGreater(measured, 0)
 
     def test_pinned_directory_rename_does_not_hide_retained_payload(self):
