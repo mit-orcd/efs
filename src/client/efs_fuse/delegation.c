@@ -1472,8 +1472,12 @@ static void run_attr_step(struct pending_attr *p, int stop)
             ll_getattr(p->req, p->ino, NULL);
         efs_client_rpc_set_deadline_ms(previous);
         resuming_attr = NULL;
-    } else
-        fuse_reply_err(p->req, interrupted ? EINTR : -fuse_stat_errno(rc));
+    } else {
+        int err = interrupted ? EINTR : -fuse_stat_errno(rc);
+        if (err == EIO) /* K342: ll_run.c's reply-eio line, for the one reply made here */
+            fprintf(stderr, "reply-eio call=attr-resume ms=%llu\n", (unsigned long long)(efs_wait_now_ms() - p->from));
+        fuse_reply_err(p->req, err);
+    }
     /* The name may have been removed or redirected during the recall. */
     abandon_attr(p);
     efs_buf_metadata_free(p, sizeof(*p));

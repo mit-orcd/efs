@@ -38,7 +38,7 @@ static void efs_delegation_leave(struct efs_delegation_use *use)
 {assert(use->held&&delegation_depth==1);delegation_depth--;}
 static int efs_rc_to_errno(int rc){return rc ? -EIO : 0;}
 
-static fuse_req_t t_req;
+static fuse_req_t t_req;static uint64_t ll_t0;
 static int reply_errno;
 static off_t reply_offset;
 

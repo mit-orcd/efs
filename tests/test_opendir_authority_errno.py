@@ -22,7 +22,7 @@ typedef uint64_t fuse_ino_t;
 typedef void *fuse_req_t;
 struct fuse_file_info {uint64_t fh;};
 struct efs_dirh {uint64_t ino;};
-static fuse_req_t t_req;
+static fuse_req_t t_req;static uint64_t ll_t0;static uint64_t stats_now_ms(void){return 0;}
 static int stat_rc,kind,enabled=1,is_dir=1,allocation_fail,error=-1,opens,allocations;
 static int virt_kind(uint64_t ino){(void)ino;return kind;}
 static int commands_enabled(void){return enabled;}
