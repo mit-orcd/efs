@@ -102,13 +102,13 @@ Tests: `tests/test_w153_formation.py` `tests/test_k33_setup.py` `tests/test_k33_
 
 ## Outbox and sender threads
 
-Does: Per-peer outbound queues with two lanes (heartbeats, AE replies and votes; entry-carrying AppendEntries and snapshot chunks in order). `host_send` encodes and queues under `h->mu`, coalescing a stale heartbeat or reply and evicting when full; a lazily started sender thread per peer batches the blocking send and ACK on a private connection. Fresh-read probes are queued beside, never instead of, the original frame.
+Does: Per-peer outbound queues with two lanes (heartbeats, AE replies and votes; entry-carrying AppendEntries and snapshot chunks in order). `host_send` encodes and queues under `h->mu`, coalescing a stale heartbeat or reply and evicting when full; a lazily started sender thread per peer batches the blocking send and ACK on a private connection. While the pump is inside a pass, an idle sender also sends the leader probe the pump published (`host_beat_*`), so a long apply step does not silence the leader; the probe is withdrawn when leadership or membership changes, and stops after `HOST_BEAT_STALL_US` without pump progress. Fresh-read probes are queued beside, never instead of, the original frame.
 
 State: `h->tx[]` (`struct host_outbox`: `pri[]`, `ent[]`, counters, `read_probe_*`, the per-peer cv) under `h->outbox_mu`; the sender's private `conn` is owned by its thread only; `tx_running` is the stop gate.
 
 Entry points: none public.
 
-Functions: `host_sender_depth` `host_sender_take` `host_sender_pick` `host_sender` `outbox_nentries` `outbox_entry_lane` `outbox_is_heartbeat` `outbox_is_ae_rep` `outbox_pure_read_control` `outbox_pri_replace` `host_fill_ae_hdr` `host_wire_taken` `host_send_ready` `host_read_probe` `host_send` `host_stop_senders`
+Functions: `host_sender_depth` `host_sender_take` `host_sender_pick` `host_sender` `outbox_nentries` `outbox_entry_lane` `outbox_is_heartbeat` `outbox_is_ae_rep` `outbox_pure_read_control` `outbox_pri_replace` `host_fill_ae_hdr` `host_wire_taken` `host_send_ready` `host_read_probe` `host_send` `host_beat_publish` `host_beat_retract` `host_beat_progress` `host_beat_take` `host_stop_senders`
 
 Logs: no keyed lines in [diagnostics](diagnostics.md).
 
@@ -122,7 +122,7 @@ State: `h->inbox` and counters under `h->inbox_mu`; `pump_efd` (eventfd, no lock
 
 Entry points: `server_raft_host_inbox` In file: `host_pump_kick` (any thread, never blocks), `host_stored_decode_error` (KV scan callbacks).
 
-Functions: `host_inbox_take` `host_pump_poll_timeout` `host_note_queued_reads` `host_receive_persist` `host_inbox_batch_handoff` `drain_inbox` `applied_path` `host_applied_interval` `host_capture_cursor` `host_publish_cursor` `persist_applied` `host_save_applied` `host_persist_durable_tail` `load_applied` `host_pump_kick` `host_pending_reads` `host_stored_decode_error` `host_stop_leading` `host_heartbeat_due` `host_pump` `host_read_control` `server_raft_host_inbox`
+Functions: `host_fault_ae_gap` `host_inbox_take` `host_pump_poll_timeout` `host_note_queued_reads` `host_receive_persist` `host_inbox_batch_handoff` `drain_inbox` `applied_path` `host_applied_interval` `host_capture_cursor` `host_publish_cursor` `persist_applied` `host_save_applied` `host_persist_durable_tail` `load_applied` `host_pump_kick` `host_pending_reads` `host_stored_decode_error` `host_stop_leading` `host_heartbeat_due` `host_pump` `host_inbox_coalesce` `host_read_control` `server_raft_host_inbox`
 
 Logs: `raft-host` lines from `host_stop_leading`, `host_pump`, `server_raft_host_inbox`
 
@@ -208,7 +208,7 @@ State: apply-result ring and `kv_incomplete`, `incompatible`, `incompat_*` field
 
 Entry points: none public. In file: `host_apply`, `host_apply_dispatch` (registered with each raft core).
 
-Functions: `host_apply_dispatch` `host_mark_incompatible` `host_clear_incomplete` `host_kv_cursor` `host_fault_group_held` `host_apply` `host_group_incompatible`
+Functions: `host_fault_leader_apply_hold` `host_apply_dispatch` `host_mark_incompatible` `host_clear_incomplete` `host_kv_cursor` `host_fault_group_held` `host_apply` `host_group_incompatible`
 
 Logs: `txn-fault` (host_apply); `raft-host` lines from `host_mark_incompatible`, `host_clear_incomplete`, `host_apply`
 

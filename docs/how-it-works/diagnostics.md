@@ -5,7 +5,7 @@ Generated page: any source change that adds, renames or moves a diagnostic key m
 
 Look a log key or `rc` up here, then `graphify explain <Component>`. Scanned: every `.c` and `.h` under `src/` and `include/`; the calls `fprintf(stderr, "...")` and `efs_telemetry_log(level, "...")` (the other `*log*` functions take no literal key or are not diagnostics). A key is the leading `word-word` token of the literal, followed by a space or `:`. Recurring failures have a route that says what the line proves: [failure routes](failure-routes.md).
 
-Found: 146 diagnostic keys in 357 (key, function) rows, 36 error codes; 451 `fprintf(stderr` calls carry no key and are not listed.
+Found: 147 diagnostic keys in 362 (key, function) rows, 36 error codes; 451 `fprintf(stderr` calls carry no key and are not listed.
 
 ## Error codes
 
@@ -111,9 +111,11 @@ Found: 146 diagnostic keys in 357 (key, function) rows, 36 error codes; 451 `fpr
 | `host-fault` | `src/server/raft_host.c` | `apply_dir_cmd` | `server/raft_host` |
 | `host-fault` | `src/server/raft_host.c` | `host_ask_leader` | `server/raft_host` |
 | `host-fault` | `src/server/raft_host.c` | `host_dir_spread_pass` | `server/raft_host` |
+| `host-fault` | `src/server/raft_host.c` | `host_fault_ae_gap` | `server/raft_host` |
 | `host-fault` | `src/server/raft_host.c` | `host_fault_append_reserve` | `server/raft_host` |
 | `host-fault` | `src/server/raft_host.c` | `host_fault_defer_run` | `server/raft_host` |
 | `host-fault` | `src/server/raft_host.c` | `host_fault_hold_file` | `server/raft_host` |
+| `host-fault` | `src/server/raft_host.c` | `host_fault_leader_apply_hold` | `server/raft_host` |
 | `host-fault` | `src/server/raft_host.c` | `host_fault_mark` | `server/raft_host` |
 | `host-fault` | `src/server/raft_host.c` | `host_fault_report_one_wait` | `server/raft_host` |
 | `host-fault` | `src/server/raft_host.c` | `host_fault_report_pause` | `server/raft_host` |
@@ -242,6 +244,7 @@ Found: 146 diagnostic keys in 357 (key, function) rows, 36 error codes; 451 `fpr
 | `raft-host` | `src/server/raft_host.c` | `host_admit` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_apply` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_auto_form` | `server/raft_host` |
+| `raft-host` | `src/server/raft_host.c` | `host_beat_progress` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_clear_incomplete` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_coord_assert_no_view` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_create_ex` | `server/raft_host` |
@@ -354,6 +357,8 @@ Found: 146 diagnostic keys in 357 (key, function) rows, 36 error codes; 451 `fpr
 | `replay-busy` | `src/client/write.c` | `replay_busy_step` | `client/write` |
 | `reply-buffer` | `src/client/reply_buffers.h` | `reply_buffers_event` | `client/reply_buffers` |
 | `reply-buffer` | `src/client/reply_buffers.h` | `reply_buffers_fault` | `client/reply_buffers` |
+| `reply-eio` | `src/client/efs_fuse/delegation.c` | `run_attr_step` | `client/efs_fuse.delegation` |
+| `reply-eio` | `src/client/efs_fuse/ll_run.c` | `ll_reply_err` | `client/efs_fuse.ll_run` |
 | `report-admission` | `src/client/write.c` | `efs_client_report_admit` | `client/write` |
 | `report-busy` | `src/server/raft_host.c` | `host_report_exec` | `server/raft_host` |
 | `report-drop` | `src/client/write.c` | `report_units_remark` | `client/write` |

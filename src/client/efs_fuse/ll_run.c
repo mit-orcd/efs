@@ -15,6 +15,18 @@
 #include "lookup.h"
 #include "../reply_buffers.h"
 
+/* K342: an EIO reply is otherwise silent on several paths (read, a blocking write()'s EAGAIN, the name calls), so each
+ * one names its handler and the request's age. Diagnostic only; a fenced mount answers every call EIO, hence the cap. */
+static __thread uint64_t ll_t0;
+static void ll_reply_err(fuse_req_t req, int err, const char *call)
+{
+    static unsigned told;
+    if (err == EIO && __atomic_fetch_add(&told, 1, __ATOMIC_RELAXED) < 1000)
+        fprintf(stderr, "reply-eio call=%s ms=%llu\n", call, (unsigned long long)(stats_now_ms() - ll_t0));
+    fuse_reply_err(req, err);
+}
+#define fuse_reply_err(req, err) ll_reply_err(req, err, __func__)
+
 void ll_lookup(fuse_req_t req, fuse_ino_t parent, const char *name)
 {
     struct fuse_entry_param e;
@@ -24,6 +36,7 @@ void ll_lookup(fuse_req_t req, fuse_ino_t parent, const char *name)
     efs_attr_call_begin(&call);
     t_lookup_memo_serial = lookup_memo_start();
     t_req = req;
+    ll_t0 = stats_now_ms();
     rc = efs_fuse_lookup_at(parent, name, &e);
     t_lookup_memo_serial = 0;
     t_req = NULL;
@@ -69,6 +82,7 @@ void ll_getattr(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi)
     struct attr_call call = {.req = req, .ino = ino};
     efs_attr_call_begin(&call);
     t_req = req;
+    ll_t0 = stats_now_ms();
     rc = efs_fuse_getattr_ino(ino, &st, fi);
     t_req = NULL;
     if (efs_attr_call_parked(&call))
@@ -89,6 +103,7 @@ void ll_setattr_run(fuse_req_t req, fuse_ino_t ino, struct stat *attr,
     int rc;
     lookup_memo_mutation_begin();
     t_req = req;
+    ll_t0 = stats_now_ms();
     if (to_set & FUSE_SET_ATTR_SIZE) {
         struct efs_inode row;
         /* Size only. st_blocks is not an input to truncate. */
@@ -123,6 +138,7 @@ void ll_readlink(fuse_req_t req, fuse_ino_t ino)
     char buf[EFS_MAX_PATH];
     int rc;
     t_req = req;
+    ll_t0 = stats_now_ms();
     rc = efs_fuse_readlink_ino(ino, buf, sizeof(buf));
     t_req = NULL;
     if (rc)
@@ -141,6 +157,7 @@ void ll_mkdir_run(fuse_req_t req, fuse_ino_t parent, const char *name,
     struct deep_callback_sample path_sample = deep_callback_begin(req, name);
     lookup_memo_mutation_begin();
     t_req = req;
+    ll_t0 = stats_now_ms();
     uint64_t previous = efs_client_rpc_deadline_ms();
     uint64_t deadline = stats_now_ms() + 30000;
     if (previous && previous < deadline) deadline = previous;
@@ -172,6 +189,7 @@ void ll_unlink_run(fuse_req_t req, fuse_ino_t parent, const char *name)
     int rc;
     lookup_memo_mutation_begin();
     t_req = req;
+    ll_t0 = stats_now_ms();
     rc = efs_fuse_unlink_at(parent, name);
     lookup_memo_mutation_end();
     t_req = NULL;
@@ -184,6 +202,7 @@ void ll_rmdir_run(fuse_req_t req, fuse_ino_t parent, const char *name)
     struct deep_callback_sample path_sample = deep_callback_begin(req, name);
     lookup_memo_mutation_begin();
     t_req = req;
+    ll_t0 = stats_now_ms();
     /* Same namespace callback budget as MKDIR, covering parent reads and
      * same-opid admission retries together. Never extend an inherited bound. */
     uint64_t previous = efs_client_rpc_deadline_ms();
@@ -207,6 +226,7 @@ void ll_symlink_run(fuse_req_t req, const char *link, fuse_ino_t parent,
     int rc;
     lookup_memo_mutation_begin();
     t_req = req;
+    ll_t0 = stats_now_ms();
     rc = efs_fuse_symlink_at(link, parent, name, &new_ino);
     if (rc == 0)
         rc = lookup_fill_committed((fuse_ino_t)new_ino, &e, "symlink",
@@ -227,6 +247,7 @@ void ll_rename_run(fuse_req_t req, fuse_ino_t parent, const char *name,
     efs_ino_t src_ino = 0;
     lookup_memo_mutation_begin();
     t_req = req;
+    ll_t0 = stats_now_ms();
     rc = efs_fuse_rename_at(parent, name, newparent, newname, flags, &src_ino);
     lookup_memo_mutation_end();
     t_req = NULL;
@@ -241,6 +262,7 @@ void ll_link_run(fuse_req_t req, fuse_ino_t ino, fuse_ino_t newparent,
     int rc;
     lookup_memo_mutation_begin();
     t_req = req;
+    ll_t0 = stats_now_ms();
     rc = efs_fuse_link_at(ino, newparent, newname);
     if (rc == 0)
         rc = lookup_fill_committed(ino, &e, "link", newparent, newname);
@@ -259,6 +281,7 @@ void ll_open_run(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi)
     if (mutating)
         lookup_memo_mutation_begin();
     t_req = req;
+    ll_t0 = stats_now_ms();
     struct open_call call = {.req = req};
     efs_open_call_begin(&call);
     rc = efs_fuse_open_ino(ino, fi);
@@ -273,6 +296,7 @@ void ll_open_run(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi)
 void ll_finish_open(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi, int rc)
 {
     t_req = req;
+    ll_t0 = stats_now_ms();
     lookup_pin_open_done(req, rc);
     t_req = NULL;
     if (rc)
@@ -313,6 +337,7 @@ static void ll_read_body(fuse_req_t req, fuse_ino_t ino, size_t size, off_t off,
     char *buf;
     int n, owned = 0;
     t_req = req;
+    ll_t0 = stats_now_ms();
     /* Zero-copy reply: a chunk-aligned read whose chunks are all in the
      * read cache goes to the kernel as one writev of the cached images
      * (fuse_reply_iov; fuse_reply_data would copy a multi-buffer vector
@@ -383,6 +408,7 @@ void ll_read(fuse_req_t req, fuse_ino_t ino, size_t size, off_t off,
 {
     uint64_t previous __attribute__((cleanup(ll_data_deadline_restore))) = ll_data_deadline_begin();
     struct efs_delegation_use use = {.reading = 1};
+    ll_t0 = stats_now_ms();
     /* D92: a mount that knows it is fenced serves no byte it holds (the .efs files are its own text). */
     int rc = !virt_kind(ino) && efs_client_session_fenced() ? EFS_ERR_FENCED : efs_delegation_enter(fi, &use);
     if (rc == EFS_OK && use.shared)
@@ -401,6 +427,7 @@ void ll_write_run(fuse_req_t req, fuse_ino_t ino, const char *buf,
     int n;
     lookup_memo_mutation_begin();
     t_req = req;
+    ll_t0 = stats_now_ms();
     n = efs_fuse_write(ino, buf, size, off, fi);
     lookup_memo_mutation_end();
     t_req = NULL;
@@ -416,6 +443,7 @@ void ll_write_buf_run(fuse_req_t req, fuse_ino_t ino, struct fuse_bufvec *bufv,
     int n;
     lookup_memo_mutation_begin();
     t_req = req;
+    ll_t0 = stats_now_ms();
     n = efs_fuse_write_buf(ino, bufv, off, fi);
     lookup_memo_mutation_end();
     t_req = NULL;
@@ -430,6 +458,7 @@ void ll_flush_run(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi)
     int rc;
     lookup_memo_mutation_begin();
     t_req = req;
+    ll_t0 = stats_now_ms();
     rc = efs_fuse_flush_ino(ino, fi);
     int lock_rc = efs_fuse_plock_flush(ino, fi); /* K226: after the data, whatever its result */
     if (!rc)
@@ -444,6 +473,7 @@ void ll_release(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi)
     int rc;
     lookup_memo_mutation_begin();
     t_req = req;
+    ll_t0 = stats_now_ms();
     if (efs_dcache_trace_on())
         fprintf(stderr, "release ino=%llu begin\n", (unsigned long long)ino);
     rc = efs_fuse_release_ino(ino, fi);
@@ -460,6 +490,7 @@ void ll_fsync_run(fuse_req_t req, fuse_ino_t ino, int datasync,
     int rc;
     lookup_memo_mutation_begin();
     t_req = req;
+    ll_t0 = stats_now_ms();
     rc = efs_fuse_fsync_ino(ino, datasync, fi);
     lookup_memo_mutation_end();
     t_req = NULL;
@@ -490,6 +521,7 @@ void ll_fallocate_run(fuse_req_t req, fuse_ino_t ino, int mode, off_t offset,
 
     lookup_memo_mutation_begin();
     t_req = req;
+    ll_t0 = stats_now_ms();
     if (vk) {
         lookup_memo_mutation_end();
         t_req = NULL;
@@ -556,6 +588,7 @@ void ll_opendir(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi)
     struct efs_dirh *dh;
     int vk = virt_kind(ino);
     t_req = req;
+    ll_t0 = stats_now_ms();
     if (vk == 1 || vk == 3) {
         t_req = NULL;
         fuse_reply_err(req, ENOTDIR);
@@ -619,6 +652,7 @@ void ll_readdir(fuse_req_t req, fuse_ino_t ino, size_t size, off_t off,
     int rc;
 
     t_req = req;
+    ll_t0 = stats_now_ms();
     if (!dh) {
         memset(&local, 0, sizeof(local));
         local.ino = (efs_ino_t)ino;
@@ -700,6 +734,7 @@ void ll_statfs(fuse_req_t req, fuse_ino_t ino)
     int rc;
     (void)ino;
     t_req = req;
+    ll_t0 = stats_now_ms();
     rc = efs_fuse_statfs(NULL, &stbuf);
     t_req = NULL;
     if (rc)
@@ -713,6 +748,7 @@ void ll_access(fuse_req_t req, fuse_ino_t ino, int mask)
     int rc;
     struct deep_callback_sample path_sample = deep_callback_begin(req, NULL);
     t_req = req;
+    ll_t0 = stats_now_ms();
     rc = efs_fuse_access_ino(ino, mask);
     t_req = NULL;
     deep_callback_reply_begin(&path_sample);
@@ -734,6 +770,7 @@ void ll_mknod_run(fuse_req_t req, fuse_ino_t parent, const char *name,
     (void)rdev;
     lookup_memo_mutation_begin();
     t_req = req;
+    ll_t0 = stats_now_ms();
     if (!S_ISREG(mode))
         rc = -EPERM;
     else {
@@ -755,6 +792,7 @@ void ll_create_run(fuse_req_t req, fuse_ino_t parent, const char *name,
 {
     lookup_memo_mutation_begin();
     t_req = req;
+    ll_t0 = stats_now_ms();
     struct open_call call = {.req = req};
     efs_open_call_begin(&call);
     struct efs_inode created = {0};
@@ -773,6 +811,7 @@ void ll_finish_create(fuse_req_t req, struct fuse_file_info *fi,
     struct fuse_entry_param e;
     const struct efs_inode created = *result;
     t_req = req;
+    ll_t0 = stats_now_ms();
     int opened = (rc == 0);
     if (rc == 0 && created.ino) {
         /* CREATE already returned this committed row. A fresh GETATTR here
@@ -806,6 +845,7 @@ void ll_getlk(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi,
 {
     int rc;
     t_req = req;
+    ll_t0 = stats_now_ms();
     rc = efs_fuse_getlk_ino(ino, fi, lock);
     t_req = NULL;
     if (rc)
@@ -819,6 +859,7 @@ void ll_setlk(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi,
 {
     int rc;
     t_req = req;
+    ll_t0 = stats_now_ms();
     rc = efs_fuse_setlk_ino(ino, fi, lock, sleep);
     t_req = NULL;
     fuse_reply_err(req, rc ? -rc : 0);
@@ -829,6 +870,7 @@ void ll_flock(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi,
 {
     int rc;
     t_req = req;
+    ll_t0 = stats_now_ms();
     rc = efs_fuse_flock_ino(ino, fi, op);
     t_req = NULL;
     fuse_reply_err(req, rc ? -rc : 0);
@@ -840,6 +882,7 @@ void ll_lseek(fuse_req_t req, fuse_ino_t ino, off_t off, int whence,
     uint64_t previous __attribute__((cleanup(ll_data_deadline_restore))) = ll_data_deadline_begin();
     off_t r;
     t_req = req;
+    ll_t0 = stats_now_ms();
     r = efs_fuse_lseek_ino(ino, off, whence, fi);
     t_req = NULL;
     if (efs_client_rpc_past_deadline())
@@ -875,6 +918,7 @@ void ll_setxattr_run(fuse_req_t req, fuse_ino_t ino, const char *name,
 
     lookup_memo_mutation_begin();
     t_req = req;
+    ll_t0 = stats_now_ms();
     rc = xattr_user_name(name);
     if (rc == 0 && virt_kind(ino))
         rc = -EOPNOTSUPP;
@@ -908,6 +952,7 @@ void ll_getxattr(fuse_req_t req, fuse_ino_t ino, const char *name,
     int rc;
 
     t_req = req;
+    ll_t0 = stats_now_ms();
     rc = xattr_user_name(name);
     if (rc == 0 && virt_kind(ino))
         rc = -EOPNOTSUPP;
@@ -936,6 +981,7 @@ void ll_listxattr(fuse_req_t req, fuse_ino_t ino, size_t size)
     int rc = 0;
 
     t_req = req;
+    ll_t0 = stats_now_ms();
     if (virt_kind(ino))
         rc = -EOPNOTSUPP;
     if (rc == 0) {
@@ -961,6 +1007,7 @@ void ll_removexattr_run(fuse_req_t req, fuse_ino_t ino, const char *name)
 
     lookup_memo_mutation_begin();
     t_req = req;
+    ll_t0 = stats_now_ms();
     rc = xattr_user_name(name);
     if (rc == 0 && virt_kind(ino))
         rc = -EOPNOTSUPP;

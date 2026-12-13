@@ -49,7 +49,7 @@ typedef uint64_t fuse_ino_t;
 typedef void *fuse_req_t;
 struct fuse_file_info {uint64_t fh,lock_owner;};
 /* K228: no kernel request here (t_req stays NULL: nothing arms an interrupt); the interrupt itself is the mounted test's. */
-static __thread fuse_req_t t_req;
+static __thread fuse_req_t t_req;static __thread uint64_t ll_t0;
 struct efs_open_intr {pthread_mutex_t mu;};
 static void efs_open_intr_init(struct efs_open_intr*in){pthread_mutex_init(&in->mu,NULL);}
 static void efs_open_intr_set(struct efs_open_intr*in){(void)in;}
@@ -164,7 +164,7 @@ static void efs_client_opid_wait_changed(uint64_t s,unsigned ms){(void)s;assert(
  __atomic_add_fetch(&clock_ms,ms>1000?1000:ms,__ATOMIC_RELAXED);}
 
 /* ll_flush_run's surroundings. */
-static __thread fuse_req_t t_req;
+static __thread fuse_req_t t_req;static __thread uint64_t ll_t0;
 static int data_rc,flushed,replied,reply_rc;
 static unsigned releases_at_flush,releases_at_reply;
 static void lookup_memo_mutation_begin(void){}

@@ -524,6 +524,7 @@ with tempfile.TemporaryDirectory(prefix='efs-w155-report-') as d:
     assert re.search(r'report-resolve id=5515\w*/7/\w+:\d+ ino=4242 outcome=applied rc=0', log), log
     assert 'outcome=resent rc=0' in log, log
     assert re.search(r'outcome=unknown rc=-?\d+ .* -> EIO, outcome unknown after the bound', log), log
+    assert ' over=signal -> EIO' in log and ' over=deadline -> EIO' in log, log  # K342: why the lookup was over
     assert 'outcome=partial rc=-14' in log, log
     # K38: the PARTIAL verdict names the record that stayed behind
     assert re.search(r'outcome=partial rc=-14 .* stuck=\d+:1 gen=[0-9a-f]+ span=\d+\+\d+ base=5 committed=4d why=span-base', log), log

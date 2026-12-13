@@ -13,3 +13,4 @@ src/server/raft_host.c	10	683d05c65b93	host_lock_receipt_proof answers STALE; ut
 include/efs/opid.h	1	3d4f3674d371	declaration of the window key builder
 include/efs/meta_apply.h	2	d74c75154e07	declarations of the floored probes
 include/efs/kv_key.h	5	0d8280bc75a6	kinds and key builders
+src/bench/kv_bulk.c	1	66095d19d90f	bench loader only: writes one synthetic OPID receipt row (seq last_seq) into a private benchmark store built offline; no client, no session, no acknowledgement floor is read or moved

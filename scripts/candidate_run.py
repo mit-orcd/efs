@@ -56,6 +56,8 @@ import sys
 import time
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent / 'tests'))
+from store_root import mount_path  # noqa: E402
 FIELDS = ('SRC', 'FAULTS', 'SHA', 'DIR', 'RDMA_DEV', 'RDMA_IP', 'COPY_TO')
 GROUP_HEAD = 'group\tstatus\trc\twall_s\tlog\tverdict\tnote\n'
 RANK = {'PASS': 0, 'NOTRUN': 1, 'FAIL': 2}
@@ -492,9 +494,11 @@ def processes():
 
 
 def own_roots(out):
-    """The directories whose processes and mounts belong to this run: --dir, and TMPDIR when it is a directory of its own."""
+    """The directories whose processes and mounts belong to this run: --dir, TMPDIR when it is a directory of its own, and
+    where the mounts of work under either go (under /data1/efs/runs that is not the same directory)."""
     tmp = os.environ.get('TMPDIR', '').rstrip('/')
-    return [str(Path(out).resolve())] + ([str(Path(tmp).resolve())] if tmp and str(Path(tmp).resolve()) not in ('/', str(Path('/tmp').resolve())) else [])
+    roots = [str(Path(out).resolve())] + ([str(Path(tmp).resolve())] if tmp and str(Path(tmp).resolve()) not in ('/', str(Path('/tmp').resolve())) else [])
+    return roots + [m for r in roots if (m := str(mount_path(r))) != r]
 
 
 def sweep(roots, before, mounts='/proc/mounts'):
