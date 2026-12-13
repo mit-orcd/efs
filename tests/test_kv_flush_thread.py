@@ -16,6 +16,7 @@ cc = shlex.split(os.environ.get('CC', 'cc'))
 extra = ['-fsanitize=address,undefined', '-fno-omit-frame-pointer'] if os.environ.get('EFS_TEST_SANITIZE') == '1' else []
 code = r'''
 #include "kv_lsm_internal.h"
+#include "efs/kv_snap.h"
 #include <assert.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -143,7 +144,39 @@ static void held_flush(struct efs_kv *kv, const char *dir) {
     efs_kv_lsm_view_unpin(late.v);
     /* While one flush is held, writes go on, a second freeze is refused, and at the budget applies are
      * deferred (the writer never waits). */
-    put_gen(kv, 3);
+    /* A snapshot import waiting to land: one row the leader has and this store has not. */
+    char in[4096], loc[4096], src_dir[4096];
+    snprintf(in, sizeof(in), "%s.in", dir);
+    snprintf(loc, sizeof(loc), "%s.loc", dir);
+    snprintf(src_dir, sizeof(src_dir), "%s.src", dir);
+    uint8_t extra[EFS_KV_KEY_MAX]; uint32_t extra_n = 0; uint64_t extra_v = 77;
+    assert(!efs_kv_key_inode(3, 999999, extra, &extra_n));
+    struct efs_kv_lsm_view *view = NULL;
+    assert(!efs_kv_lsm_view_pin(kv, &view));
+    assert(!efs_kv_lsm_view_export(view, 0, loc));
+    efs_kv_lsm_view_unpin(view);
+    struct efs_kv *src = efs_kv_lsm_open(src_dir, NULL);
+    assert(src);
+    assert(!efs_kv_lsm_view_pin(kv, &view));
+    assert(!efs_kv_lsm_view_export(view, 0, in));
+    efs_kv_lsm_view_unpin(view);
+    /* src = those rows plus one */
+    { struct efs_kv_import *fill = NULL; int done = 0; char empty[4096];
+      snprintf(empty, sizeof(empty), "%s.empty", dir);
+      assert(!efs_kv_lsm_view_pin(src, &view));
+      assert(!efs_kv_lsm_view_export(view, 0, empty));
+      efs_kv_lsm_view_unpin(view);
+      assert(!efs_kv_import_open(src, 0, in, empty, &fill));
+      while (!done) assert(!efs_kv_import_step(fill, &done));
+      efs_kv_import_close(fill); unlink(empty); }
+    assert(!efs_kv_put(src, extra, extra_n, (uint8_t *)&extra_v, 8));
+    assert(!efs_kv_lsm_view_pin(src, &view));
+    assert(!efs_kv_lsm_view_export(view, 0, in));
+    efs_kv_lsm_view_unpin(view);
+    efs_kv_lsm_close(src);
+    struct efs_kv_import *im = NULL;
+    assert(!efs_kv_import_open(kv, 0, in, loc, &im));
+    put_gen(kv, 3); /* after the pins above, which flush the memtable */
     hold_flush();
     assert(!efs_kv_lsm_flush_nowait(kv));
     wait_held();
@@ -172,11 +205,22 @@ static void held_flush(struct efs_kv *kv, const char *dir) {
     assert(!efs_kv_lsm_stats(kv, &st) && st.mt_bytes == top);
     printf("flush held: budget=%llu new proposals refused at=%llu applies refused at=%llu, unchanged after 100 tries\n",
            (unsigned long long)st.mem_budget, (unsigned long long)admit_at, (unsigned long long)top);
+    /* At the budget an import step is refused like any apply, and keeps its batch. */
+    int imported = 0;
+    for (int i = 0; i < 100; i++) assert(efs_kv_import_step(im, &imported) == EFS_ERR_BUSY && !imported);
+    { uint64_t got; uint32_t vn = 8; assert(efs_kv_get(kv, extra, extra_n, (uint8_t *)&got, &vn) == EFS_ERR_NOT_FOUND); }
+    assert(!efs_kv_lsm_stats(kv, &st) && st.mt_bytes == top);
     assert(efs_kv_lsm_flush_nowait(kv) == EFS_ERR_BUSY);
     assert(efs_kv_lsm_view_pin(kv, &busy) == EFS_ERR_BUSY && !busy);
     release();
     assert(!efs_kv_lsm_flush(kv));
     assert(efs_kv_lsm_apply_room(kv, 0) == EFS_OK);
+    while (!imported) assert(!efs_kv_import_step(im, &imported));
+    efs_kv_import_close(im);
+    { uint64_t got = 0; uint32_t vn = 8;
+      assert(!efs_kv_get(kv, extra, extra_n, (uint8_t *)&got, &vn) && got == extra_v); }
+    assert(!efs_kv_del(kv, extra, extra_n));
+    unlink(in); unlink(loc);
     for (unsigned i = 0; i < n; i++) {
         k[1] = i >> 8; k[2] = i;
         assert(!efs_kv_del(kv, k, 4));

@@ -805,7 +805,11 @@ int efs_kv_import_step(struct efs_kv_import *im, int *done)
                 im->arena + at + im->items[i].klen : NULL;
             at += (size_t)im->items[i].klen + im->items[i].vlen;
         }
-        rc = efs_kv_batch(im->kv, im->items, im->n);
+        /* An import is an apply: it waits for room like one, or a slow flush lets the memtable grow without
+         * limit (K369). */
+        rc = efs_kv_lsm_apply_room(im->kv, 0);
+        if (rc == EFS_OK)
+            rc = efs_kv_batch(im->kv, im->items, im->n);
         if (rc != EFS_OK)
             return rc;      /* the pending batch is kept; a caller may step again */
         im->n = 0;
