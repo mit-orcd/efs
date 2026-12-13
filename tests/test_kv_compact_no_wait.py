@@ -27,7 +27,7 @@ int seam_iter_open(struct kv_seg *s, struct kv_seg_iter **out) {
     pthread_mutex_lock(&gate);
     held = 1;
     pthread_cond_broadcast(&gate_cv);
-    while (!released) pthread_cond_wait(&gate_cv, &gate);
+    while (!__atomic_load_n(&released, __ATOMIC_ACQUIRE)) pthread_cond_wait(&gate_cv, &gate);
     pthread_mutex_unlock(&gate);
     return kv_seg_iter_open(s, out);
 }
