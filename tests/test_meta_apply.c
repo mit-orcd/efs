@@ -3588,7 +3588,7 @@ static void test_k373_fence_all_lanes(void)
                                             r.content_epoch) == EFS_OK, "bootstrap lane");
     CHECK(efs_meta_apply_epoch_fence(kv, ino) == EFS_OK, "fence");
     CHECK(efs_meta_apply_get_inode(kv, ino, &r) == EFS_OK && r.content_epoch == 1, "epoch 1");
-    efs_kv_destroy(kv);
+    efs_kv_mem_free(kv);
 }
 
 static void test_stat_fence_and_gen(void)
