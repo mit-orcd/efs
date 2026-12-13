@@ -104,3 +104,10 @@ sized; log sync averages 13 ms). Sync per duplicate was not counted directly. An
 the query check (3, 8, 9, 12; `answers [0, 1]`, also 2-4 runs per earlier 12-run series), one mount's rc (5). Runs 1 and 7 passed. intel1 devel was also red in earlier series.
 
 No design here and no change to the resend rule.
+
+**Branches bundled (Dec 13, wave 573).** The superseded instrumentation branches are deleted from Git and kept as bundles under `~/efs-artifacts/bundles/` (sha256 in `SHA256SUMS`):
+- `claude/k342-lanewait-stamp` as `k342-lanewait-stamp-ce98aba9b.bundle`;
+- `claude/k342-plain-harness` as `k342-plain-harness-b4aa24d5a.bundle`;
+- `claude/k342-stamps` as `k342-stamps-efe6b53a5.bundle`;
+- `claude/k367-stamps` as `k367-stamps-33ccdc7ca.bundle`.
+Restore one with `git fetch <bundle> <branch>`. `claude/k367-gstamps` stays for the K342 rerun.
