@@ -44,7 +44,7 @@ reopen); they may be deleted once this merges.
 Each script removes its store when it ends.
 
 The mounted create storm (`scripts/evidence/k369/storm.py`, both builds and both arms by
-`scripts/evidence/k369/storm.sh RUN HEAD DEVEL`; its header gives the layout; `storm_summary.py` reduces a run).
+`scripts/evidence/k369/storm.sh RUN HEAD DEVEL`; its header gives the layout; `scripts/evidence/k369/storm_summary.py` reduces a run).
 
 ## The apply thread's file calls
 
