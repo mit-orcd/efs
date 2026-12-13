@@ -115,7 +115,9 @@ static void reset(unsigned files){
  memset(h.g,0,sizeof(h.g));h.snap_batch=0;memset(h.trunc_cursor_len,0,sizeof(h.trunc_cursor_len));
  not_leader=read_index_rc=resync=import_in_read=import_ends_in_read=0;stamp_gen=1;newer=0;need=1;asks=drops=proposed[0]=proposed[1]=0;server.gc_trunc_unswept=0;}
 static struct trunc_pass_result pass(void){return host_gc_trunc_pass(&h,hosted,hosted?2:1);}
-int main(void){pthread_mutex_init(&server.lock,NULL);pthread_mutex_init(&h.mu,NULL);pthread_mutex_init(&h.snap_mu,NULL);
+int main(void){pthread_mutex_init(&server.lock,NULL);
+ /* server_raft_host_submit refuses a reserved or retired tag, and a log command must never carry this one */
+ assert(!EFS_MD_CMD_IS_RESERVED(EFS_MD_REQ_TRUNC_STAMPS)&&!efs_md_cmd_applicable(EFS_MD_REQ_TRUNC_STAMPS));pthread_mutex_init(&h.mu,NULL);pthread_mutex_init(&h.snap_mu,NULL);
  for(hosted=0;hosted<=2;hosted+=2){
   uint64_t mine=hosted?2:1; /* the lane this member hosts */
   reset(1);for(unsigned n=0;n<10;n++)pass();

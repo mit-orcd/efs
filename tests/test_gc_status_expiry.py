@@ -57,7 +57,7 @@ def main():
     built=subprocess.run([str(binary),'--help'],capture_output=True,text=True).stdout
     assert 'expiry-status' in built and 'expiry-policy' in built,built
     result=probe(binary,'gc-status',6)
-    assert 'trunc_pending group0=3 group2=4 unswept=7' in result.stdout,result
+    assert 'trunc_pending group0=3 group2=4\ntrunc_unswept=7\n' in result.stdout,result
     assert 'reclaim_state=ok' in result.stdout and 'gc_io=dir_sync' in result.stdout,result
     assert result.returncode==0 and 'expired_files=17' in result.stdout and 'expired_size_unknown_files=2' in result.stdout,result
     expiry_status(binary)
