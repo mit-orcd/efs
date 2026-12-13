@@ -174,5 +174,8 @@ acknowledgement for 30 s still fails its waiter.
 `tests/test_k171_report_wait.py`, `a_background_replays_acknowledgements_renew_the_waiter`: the real fan-out and PUT
 reply, only the fan's own thread acknowledged; acknowledged and refused (`BUSY`) arms. Red plain and TSan with either
 half of the change removed (no stamp in `put_recv_reply`; record not passed to the fan's thread). PASS plain and TSan,
-20 runs each on the Mac, no TSan warning. Source change SHA-256 `6332e0a4da5f997759a68c7582c90d182bbe040ae511b3ef7978a1745fbe1ca1` (changed lines only). Gate NOTRUN.
+20 runs each on the Mac, no TSan warning. The replay's PUT runs on its fan thread:
+`dcache_replay_stale_ex` → `dcache_put_now` → `efs_client_put_fragments_parallel` → `put_fragments_parallel_once`, which
+reads every reply with `put_recv_reply`; none of these hands the PUT to another thread (no `pthread_create` or PUT pool
+on the path). Source change SHA-256 `6332e0a4da5f997759a68c7582c90d182bbe040ae511b3ef7978a1745fbe1ca1` (changed lines only). Gate NOTRUN.
 
