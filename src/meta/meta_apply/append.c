@@ -785,7 +785,7 @@ int efs_meta_capture_append(struct efs_kv *kv, efs_ino_t ino, uint64_t len,
     if (rc != EFS_OK) return rc;
     /* Cursor, receipt and reservation have fixed image positions. Lane
      * capture below establishes EOF before those replacements are built. */
-    out->count = 4;
+    out->count = EFS_META_APPEND_FIXED_IMAGES;
     phys = row.base_size;
     for (uint8_t lane = 0; lane < EFS_META_LANES; ++lane) {
         struct lane_rec stamp;
@@ -1290,7 +1290,8 @@ static int append_release(struct efs_kv *kv,struct efs_kv *stored,efs_ino_t ino,
     uint8_t k_rsv[EFS_KV_KEY_MAX],k_cur[EFS_KV_KEY_MAX],k_ino[EFS_KV_KEY_MAX];
     uint8_t v_rsv[APPEND_RSV_VAL],v_cur[APPEND_CUR_VAL],v_ino[INO_VAL];
     uint8_t k_ln[EFS_META_LANES][EFS_KV_KEY_MAX],v_ln[EFS_META_LANES][LANE_VAL];
-    struct efs_kv_item it[EFS_META_LANES+3];
+    enum { RELEASE_ITEMS = 1 + 1 + EFS_META_LANES + 1 }; /* reservation, cursor, lanes, inode */
+    struct efs_kv_item it[RELEASE_ITEMS];
     uint32_t kr=0,kc=0,ki=0,n=0,vn=sizeof(v_rsv);
     *released=0;
     int rc=efs_meta_apply_get_inode(kv,ino,&row);

@@ -239,15 +239,18 @@ int publish_inner_as(struct efs_kv *kv, const struct efs_meta_pub *p,
     uint8_t old_ln[LANE_VAL], old_ch[CHUNK_VAL_MAX];
     /* gc_queue indexes by the global item number: chunk + lane + inode
      * + the superseded base + one record per delta. */
-    uint8_t k_gc[4 + EFS_CHUNK_DELTA_MAX][EFS_KV_KEY_MAX];
-    uint8_t v_gc[4 + EFS_CHUNK_DELTA_MAX][EFS_META_GC_VAL];
+    enum { PUB_GC_SLOTS = 3 + 1 + EFS_CHUNK_DELTA_MAX };
+    uint8_t k_gc[PUB_GC_SLOTS][EFS_KV_KEY_MAX];
+    uint8_t v_gc[PUB_GC_SLOTS][EFS_META_GC_VAL];
     uint32_t kc = 0, kl = 0, ki = 0, vn, ch_vlen = 0;
     uint64_t committed = 0;
     uint64_t inode_gen, mtime_gen, row_base_size = 0, row_active = 0;
     struct lane_rec ln;
     /* W154: plus one mark delete per superseded object and one new mark. */
     struct efs_kv_item it[11 + 2 * EFS_CHUNK_DELTA_MAX];
-    uint8_t k_dg[2 + EFS_CHUNK_DELTA_MAX][EFS_KV_KEY_MAX];
+    /* Mark keys: the superseded base, one per delta, the new mark. */
+    enum { PUB_DG_KEYS = 1 + EFS_CHUNK_DELTA_MAX + 1 };
+    uint8_t k_dg[PUB_DG_KEYS][EFS_KV_KEY_MAX];
     uint8_t v_dg[EFS_META_DEGRADED_VAL];
     uint32_t ndg = 0, dg_removed = 0, dg_anchor;
     int dg_added = 0;
