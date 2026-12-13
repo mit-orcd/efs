@@ -316,12 +316,13 @@ Leaderless is total/longest seconds, group 0; group 2.
 The branch creates about 1.5 times as many files in the same time. It returns more errnos in runs 1 and 3 and one
 fewer in run 2 (46, 40, 40 against 39, 41, 22); per 1,000 files that is 3.2, 2.9, 2.8 against 4.2, 4.4, 2.4. The
 leaderless seconds overlap: both groups together 98, 92, 101 against 56, 141, 79. One `write()` took 12 s in branch run 2
-(devel's longest 0.5 s). Whether this is "no worse" is **for fable**. Raw logs:
+(0.81 s in branch run 1; devel's longest 0.18 s). Whether this is "no worse" is **for fable**. Raw logs:
 `amd:/data1/efs/logs/<commit>/k369-storm4/forced-{1,2,3}/`.
 
 One more forced run with `efsd`, `efs-fuse` and `efs-mgmt` built with AddressSanitizer and UBSan (branch only,
 `4f69addf1907`, not compared): 14,087 files, 23 `open` `EBUSY`, 17 `close` `EIO`, leaderless 46.0/34.2; 43.4/32.5, no
-sanitizer report and no daemon exit (`amd:/data1/efs/logs/4f69addf1907/k369-asan/`).
+sanitizer report and no daemon exit; `efsd` RSS 133 MiB at the first sample and about 2 GiB at most, and the binary
+had ASan's symbols (`amd:/data1/efs/logs/4f69addf1907/k369-asan/`).
 
 The one daemon exit in any storm run was in an earlier branch run (`096ebcdd249d/k369-storm3/forced-1`, next section);
 its errnos and leader figures are not used anywhere on this page, and are no evidence for K371 or K372. The runs in
@@ -405,8 +406,8 @@ compiles KV source (87 entries), each compile going through a `gcc`/`cc` wrapper
 this page ran under a sanitizer, except ThreadSanitizer where it says so; `test_scan_many_sources` is in the set.
 
 - **AddressSanitizer and UBSan:** three fail, the same way on the merge base: `test_meta_apply` stops at a stack buffer
-  overflow in `efs_meta_apply_epoch_fence` (`attr.c:477`, 66 items into 65; **devel has it**, not fixed here, and the
-  tests after it did not run), `test_txn_apply_exact` (LeakSanitizer), `test_txn_stack_frames` (ASan's larger frames).
+  overflow in `efs_meta_apply_epoch_fence` (`attr.c:477`, 66 items into 65; K373, fixed on devel at `8247f1795`, after
+  this merge base; the tests after it did not run), `test_txn_apply_exact` (LeakSanitizer), `test_txn_stack_frames` (ASan's larger frames).
   `test_kv_bench_smoke` passes once its binary is built.
 - **ThreadSanitizer:** `test_kv_compact_no_wait` had a race on its own release flag (fixed, `e653a7618`, then clean);
   `test_kv_lsm` and `test_kv_bench_smoke` pass with `die_after_fork=0` and the binary built. Four fail the same way on
@@ -451,7 +452,10 @@ and 158). The 1.4-commit difference in the means is inside the spread of either 
 FAIL, 3 NOTRUN, 175 over budget; devel 21 FAIL. Every non-zero exit is counted. 18 are in both lists. Only the branch:
 `test_client_metadata_authority.py` (a 10 s limit), which then passed three times of three alone on both trees. Only
 devel: `test_k106_accept_starved.py handover`, `test_k109_stalled_member_unmount.py`, `test_k137_foreign_hold.py`.
-Logs: `amd:/data1/efs/logs/4f69addf1907/k369-suite-4f69addf1907/`.
+The devel
+figures are the list above, not a second run. `test_compare.py` cannot read the gate runner's logs, so this list is
+compared by exit code and command: no devel command is missing, and the branch adds its two new tests. Logs:
+`amd:/data1/efs/logs/4f69addf1907/k369-suite-4f69addf1907/`.
 
 **`make -i test`** at `d193bff82` against `c4ee97518` on fcstor011 (ports confined to 21000-21999), compared with
 `scripts/test_compare.py` (`claude/test-compare`, `--host fcstor011`): 820 test commands against 818, 7 did not pass
