@@ -155,7 +155,8 @@ void efsd_stop(struct efs_kv *kv)
     pthread_cond_signal(&SY.cv);
     pthread_mutex_unlock(&SY.mu);
     pthread_join(sync_thread, NULL);
-    OK(efs_kv_del(kv, CURSOR, sizeof(CURSOR)));
+    int rc = efs_kv_del(kv, CURSOR, sizeof(CURSOR));
+    if (rc != EFS_ERR_NOT_FOUND) OK(rc); /* --apply-rate 0 never wrote it */
 }
 
 /* host_snap_export_pass: one pinned view of one group, written out whole. */
@@ -255,8 +256,8 @@ static void *apply_main(void *arg)
 
 /* ---- readers ------------------------------------------------------------ */
 
-enum { OP_LOOKUP, OP_GETATTR, OP_READDIR, OPS };
-static const char *const OPN[] = {"lookup", "getattr", "readdir"};
+enum { OP_LOOKUP, OP_GETATTR, OP_READDIR, OP_MISS, OPS };
+static const char *const OPN[] = {"lookup", "getattr", "readdir", "miss"};
 struct reader { pthread_t th; uint32_t id; uint64_t n[OPS], errors, hist[OPS][BUCKETS]; double cpu; };
 
 static int no_txn(void *ctx, const struct efs_txid *t, uint32_t shard, int *decision)
@@ -304,6 +305,13 @@ static void *read_main(void *arg)
         file_name(g, name);
         struct efs_meta_dentry de = {0};
         uint64_t t = mono_ns();
+        if (i % 4 == 1) { /* a name that is not there, as a create looks it up */
+            size_t len = strlen(name);
+            memcpy(name + len, "-", 2);
+            int gone = efs_meta_apply_lookup_tx(KV, F->ino[lo], name, no_txn, NULL, &de);
+            timed(r, OP_MISS, t, gone == EFS_ERR_NOT_FOUND ? EFS_OK : EFS_ERR_EXIST);
+            continue;
+        }
         int rc = efs_meta_apply_lookup_tx(KV, F->ino[lo], name, no_txn, NULL, &de);
         timed(r, OP_LOOKUP, t, rc);
         if (rc != EFS_OK) continue;
