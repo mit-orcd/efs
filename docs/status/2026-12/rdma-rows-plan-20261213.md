@@ -92,7 +92,7 @@ Across the two groups, from each of fcstor003-006 to each of fcstor011-013 (IPoI
 $ORCD fcstor003 'for h in 65 66 67; do ping -c1 -W2 172.16.223.$h >/dev/null && echo ok $h || echo FAIL $h; done'
 ```
 
-K015 and K021 cells. The harness is written (Dec 13): `scripts/evidence/task-gd/mk_cluster.py` writes the cluster description, `k15_append.py --lost-reply --cold` and `k21_clients.py` are the plugins, and `qualify.py` takes `private_cluster.mount_root`. Run from the repository root; `$B` = `/tmp/efs/bin/$S` or the built tree, `$F` = the faults tree, `RUN` = a run name.
+K015 and K021 cells. The harness is written (Dec 13): [`mk_cluster.py`](../../../scripts/evidence/task-gd/mk_cluster.py) writes the cluster description, [`k15_append.py`](../../../scripts/evidence/task-gd/k15_append.py) `--lost-reply --cold` and [`k21_clients.py`](../../../scripts/evidence/task-gd/k21_clients.py) are the plugins, and `qualify.py` takes `private_cluster.mount_root`. Run from the repository root; `$B` = `/tmp/efs/bin/$S` or the built tree, `$F` = the faults tree, `RUN` = a run name.
 
 ```bash
 python3 scripts/evidence/task-gd/mk_cluster.py k015 rdma-k015.json --transport rdma --source $B --faults $F --store-root /data1/NN/RUN --mount-root /tmp/efs/mounts/RUN --ssh $ORCD --node fcstor011=172.16.223.65:18432 --node fcstor012=172.16.223.66:18432 --node fcstor013=172.16.223.67:18432 --mount fcstor003 --mount fcstor004
