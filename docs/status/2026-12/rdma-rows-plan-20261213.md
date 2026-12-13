@@ -40,7 +40,7 @@ All seven are `mlx5_2`, one subnet (tracker): fcstor003-006 = `172.16.223.57`-`.
 
 A host is used as a member or as a client, never both (D117). Three members and not four for K021: a fourth member would have to come from fcstor003-006 and leave three client hosts.
 
-**K018 and the K363 session.** Asked on Dec 13 which hosts and slots its K018 step 1 look picked and for how long; no answer at the time of writing. The tracker showed no hold on fcstor003-006 or 011-013 then. K018 goes first; the host list here is to be re-read against its answer and against `/api/held` before the start.
+**K018 and the K363 session.** It answered on Dec 13: K018 step 1 has not started (it waits on the K363 hand-over). No hosts, `/data1/NN` slots or hold time are picked and no host was checked. Its brief has a client and three members from fcstor003-006 and 011-013, released before the candidate 4 cut. So the timing here cannot be fixed yet: these runs follow K018's release, and its duration is unknown. K018 goes first; re-read `/api/held` before the start.
 
 ## Order and duration
 
