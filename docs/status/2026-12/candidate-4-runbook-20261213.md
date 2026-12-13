@@ -115,6 +115,8 @@ No host runs two groups. Start each lane as one attempt per transport with `--sk
 | `SIT` | tcp | 3 | amd (E) | 28,800 | 8,352 | rerun | rerun | rerun |
 | `SIR` | rdma | 3 | fcstor004 (B) | 28,800 | 6,966 | rerun | rerun | rerun |
 
+How the ceilings were derived (the note column of `scripts/candidate_groups.tsv`; Dec 13, for reading a crossing): `Q6R` 3,300 s is the run plan's 55 min (it passed in 2,704 s on fstor007 in the Nov 26 dry run), not candidate 3's wall rounded up; `Q3R` 5,700 s is 8% over the Nov 26 dry run's 5,284 s; `E3` 475 s is the sum of its two budget rows; `SANA` 900 s is a measured 510 s list plus a 68 s build with margin; `SR` and `SK` 16,200 s are the run plan's 4.5 h, with no passing whole run behind them. Five groups plan within 10% of their ceiling (`Q6R` 99%, `E3` 96%, `SANA` 91%, `SR` and `SK` 90%). Fable, Dec 13: a ceiling is never raised; a crossing is a red with its cause from per-test timings; `Q3R` at 5,027 s, 11% over candidate 3, is itself a finding (per-test comparison owed).
+
 `K297` builds `test_reclaim` from the store sources, which K363 changes, and no `raft_host.c`. `K330` slices `rv_watch_pass`, the `rv_mark` range and two helpers from `recovery.c`; K363's two hunks there (lines 81 and 649 at the head read) fall outside every slice. Under K369 both keep: neither calls the metadata store. Its branch `claude/k369-flush-thread` (`7831b17fe`) so far holds only a WAL replay change in `src/kv`; the design keeps the work there, and names one possible `raft_host.c` call in snapshot prepare.
 
 ## Groups no free host can run
