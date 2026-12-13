@@ -83,16 +83,17 @@ rc, out = compare(ok, red)
 assert rc == 1 and '+ ABORT    ./tests/test_abort' in out, out
 rc, out = compare(ok, red, '--host', 'xefs2')  # known: shown, not counted
 assert rc == 0 and 'KNOWN: no such runtime' in out and '(KNOWN)' in out, out
-rc, out = compare(ok, 'python3 tests/test_a.py\nPASS\n')  # a cut log
-assert rc == 1 and '+ MISSING  ./tests/test_abort' in out, out
+three = ok + 'python3 tests/test_b.py\nPASS\n'
+for base, head, word in ((ok, three, 'ADDED    python3 tests/test_b.py'),  # named: explained
+                         (three, ok.replace('python3 tests/test_a.py', 'python3 tests/test_b.py'),
+                          'REMOVED  python3 tests/test_a.py')):
+    rc, out = compare(base, head)
+    assert rc == 0 and word in out and '+0 unexplained' in out, out
+rc, out = compare(three, ok)  # head stops early
+assert rc == 1 and 'cut log? python3 tests/test_b.py' in out, out
+rc, out = compare(ok, ok + 'python3 tests/test_a.py\nPASS\n')  # no name for the extra run
+assert rc == 1 and '+1 unexplained' in out and '2 test commands' in out and '3 test commands' in out, out
 assert compare(ok, '')[0] == 2 and compare('', ok)[0] == 2
-assert compare(ok, 'python3 tests/test_a.py\nPASS\n', '--host', 'xefs2')[0] == 0  # gap explained by a known test
-more = ok + 'python3 tests/test_b.py\nPASS\n'
-for pair in ((ok, more), (more, 'python3 tests/test_a.py\nPASS\n')):  # counts differ, not explained
-    rc, out = compare(*pair, '--host', 'xefs2')
-    assert rc == 1 and 'test count: base' in out, out
-rc, out = compare(ok, more)
-assert '+ ADDED    python3 tests/test_b.py' in out and '2 test commands' in out and '3 test commands' in out, out
 # make_test_summary.sh's summary.txt: the gate runner's format
 SUMMARY = ('TOTAL 9 FAIL 4 NOTRUN 1 STATUS FAIL (1s) OVERBUDGET 1 BUILD 1s\n'
            '1\t1\tpython3 tests/test_exit.py\tAssertionError: a\ttab\ttmp/fail-1.log\n'
@@ -110,9 +111,9 @@ assert compare(SUMMARY, SUMMARY)[0] == 0
 passed = 'TOTAL 9 FAIL 0 NOTRUN 0 STATUS PASS (1s)\n'
 rc, out = compare(passed, SUMMARY)
 assert rc == 1 and '+ ABORT    ./tests/test_abort' in out, out
-assert compare(passed, passed.replace('TOTAL 9', 'TOTAL 10'))[0] == 1
-rc, out = compare(passed, passed.replace('TOTAL 9', 'TOTAL 8'))
-assert rc == 1 and 'MISSING' in out, out
+for n in ('TOTAL 8', 'TOTAL 10'):  # a summary names no passing test
+    rc, out = compare(passed, passed.replace('TOTAL 9', n))
+    assert rc == 1 and 'unexplained' in out, out
 # no test found, or a cut summary, is an error, never an empty list
 for text in ('', 'gate started\n', 'TOTAL 0 FAIL 1 NOTRUN 0 STATUS FAIL (build failed)\n',
              SUMMARY[:SUMMARY.index('3\t-6')]):
@@ -123,4 +124,4 @@ root = Path(__file__).resolve().parents[1]
 for test, why in T.known_rows(root / 'tests/known_env_failures.tsv', 'xefs2'):
     assert (root / 'tests' / f'{test}.py').exists() and why, test
 assert len(T.known_rows(root / 'tests/known_env_failures.tsv', 'xefs2')) == 5
-print('test_compare: every kind, expected FAIL lines, difference, known, missing and summary.txt PASS')
+print('test_compare: every kind, expected FAIL lines, difference, known, test counts and summary.txt PASS')

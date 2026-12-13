@@ -7,17 +7,18 @@
 A log is either a `make -i test` / `test-long` log or the summary.txt of
 scripts/make_test_summary.sh (the gate runner). The summary names only the
 commands that failed or were NOTRUN: there is no FAIL or NORESULT check on a
-passing command, and MISSING is only "HEAD's TOTAL is smaller than BASE's".
+passing command, and only the TOTALs say whether both ran the same tests.
 
 Make logs must hold stdout and stderr together (`make -i test > log 2>&1`); `make -i`
 exits 0 whatever happens, so neither its status nor a FAIL grep is a verdict.
 Kinds: EXIT, ABORT, SIGNAL, TIMEOUT (make and shell lines), FAIL (a FAIL line
-that is not an expected one), NORESULT (a test printed no verdict), NOTRUN, and
-MISSING (started in BASE, not in HEAD: a cut or aborted log).
+that is not an expected one), NORESULT (a test printed no verdict) and NOTRUN.
+A test in one make log only is listed as ADDED or REMOVED.
 --host selects the rows of tests/known_env_failures.tsv; they are printed as
-KNOWN, never dropped. Exit 0: HEAD adds nothing unknown and both arms ran the
-same number of tests; 1: it adds something, or the counts differ by more than
-the known tests present in one arm only (a branch that adds a test says so here); 2: an arm
+KNOWN, never dropped. Exit 0: HEAD adds no unknown failure and the ADDED and
+REMOVED names account for the difference in test counts. Exit 1: an unknown
+failure; counts that differ without names (any summary.txt); or a HEAD log
+without BASE's last test (cut, or that test was removed: look). Exit 2: an arm
 shows no test or is a cut summary (nothing to compare).
 """
 import argparse, fnmatch, re, subprocess, sys, tempfile
@@ -151,32 +152,35 @@ def main(argv=None):
         if not started:
             print(f'== {label} {path}: 0 test commands: not a make -i test log or a summary.txt with tests)')
             return 2
-        arms.append((set(started), bad, text.startswith('TOTAL '), len(started)))
+        arms.append((started, bad, text.startswith('TOTAL ')))
         print(f'== {label}: {len(started)} test commands, {len(bad)} did not pass')
         for (name, kind), line in sorted(bad.items()):
             why = known(rows, name)
             print(f'  {kind:8} {name}\n           {f"KNOWN: {why}" if why else line}')
-    (base_ran, base, base_summary, base_count), (head_ran, head, head_summary, head_count) = arms
-    missing = base_ran - head_ran
+    (base_ran, base, base_summary), (head_ran, head, head_summary) = arms
+    # only a make log names its passing tests
+    named = not (base_summary or head_summary)
     if base_summary != head_summary:
-        missing = set()
-        print('== one arm is a summary.txt, the other a make log: MISSING not checked, kinds may differ')
-    new = sorted(set(head) - set(base)) + sorted((n, 'MISSING') for n in missing)
-    gone = sorted(set(base) - set(head))
+        print('== one arm is a summary.txt, the other a make log: tests not compared by name, kinds may differ')
+    new, gone = sorted(set(head) - set(base)), sorted(set(base) - set(head))
     unknown = [k for k in new if not known(rows, k[0])]
     print(f'== difference: {len(new)} only in head ({len(unknown)} unknown), {len(gone)} only in base')
     for sign, keys in (('+', new), ('-', gone)):
         for name, kind in keys:
             print(f'  {sign} {kind:8} {name}{"  (KNOWN)" if known(rows, name) else ""}')
-    # only a make log names its passing tests, so only there can a known row explain the gap
-    extra = head_ran - base_ran if head_count > base_count else base_ran - head_ran
-    gap = abs(head_count - base_count)
-    explained = 0 if base_summary or head_summary else sum(1 for n in extra if known(rows, n))
-    print(f'== test count: base {base_count}, head {head_count}, differ by {gap}, {explained} explained by known failures')
-    if not (base_summary or head_summary):
-        for name in sorted(head_ran - base_ran):
-            print(f'  + ADDED    {name}')
-    return 1 if unknown or gap > explained else 0
+    added = sorted(set(head_ran) - set(base_ran)) if named else []
+    removed = sorted(set(base_ran) - set(head_ran)) if named else []
+    for label, names in (('ADDED', added), ('REMOVED', removed)):
+        for name in names:
+            print(f'  {label:8} {name}')
+    gap = len(head_ran) - len(base_ran)
+    unexplained = gap - (len(added) - len(removed))
+    print(f'== test count: base {len(base_ran)}, head {len(head_ran)}, {unexplained:+d} unexplained')
+    # a log that stopped early would otherwise pass as "tests removed"
+    cut = named and base_ran[-1] not in head_ran
+    if cut:
+        print(f"== head lacks base's last test, cut log? {base_ran[-1]}")
+    return 1 if unknown or unexplained or cut else 0
 
 
 if __name__ == '__main__':
