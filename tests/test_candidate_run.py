@@ -1449,6 +1449,11 @@ class Driver(unittest.TestCase):
         finally:
             bystander.kill(); bystander.wait(); bystander.stdin.close()
 
+    def test_the_d114_mount_directory_is_a_root(self):
+        with mock.patch.dict(os.environ, {'TMPDIR': '/data1/efs/runs/r/tmp'}):
+            self.assertEqual(cr.own_roots('/data1/efs/runs/r/a'), ['/data1/efs/runs/r/a', '/data1/efs/runs/r/tmp',
+                                                                  '/data1/efs/mounts/r/a', '/data1/efs/mounts/r/tmp'])
+
     def test_tmp_itself_is_never_a_root(self):
         for tmp in ('', '/tmp', '/tmp/', '/'):
             with mock.patch.dict(os.environ, {'TMPDIR': tmp}):
