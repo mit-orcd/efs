@@ -415,11 +415,16 @@ to be checked), one bump with the protocol's for K374, K376 and K377, fresh clus
 
 When it matters: a write made before `utimensat()` and published after it, for example mount B's write held by
 `ENOSPC` or an outage while A runs `touch -d 2001 f`. Today, and with age alone, the later publication's maximum
-replaces 2001. The alternative without a clock compare is one flag in byte 57, "the base is explicit": it keeps the
-row size, but lets that late publication replace the explicit time, which the wave 620 ruling excludes.
+replaces 2001.
 
-`explicit_at` is from the inode's leader and a write's stamp from its lane's leader, so a write within their clock
-offset after `utimensat()` can be judged earlier, and then leaves the explicit time until the next write.
+Ruled (wave 624): `explicit_at` in the row, one format and one protocol bump for K374, K376 and K377.
+
+The residual. Let D be the clock of the inode's leader, which sets `explicit_at`, minus the clock of the leader of the
+lane that takes the write, which sets the stamp. A `write()` begun more than D after `utimensat()` returned always
+counts. If D is positive, a `write()` begun within D of it can be judged earlier and leaves the explicit time until the
+next write (the publication's travel time only narrows this). D is 0 when one member leads both, barring a clock step.
+The other way round, a `write()` made before `utimensat()` and published after it (another mount, held) can replace the
+explicit time if it was made less than the publication's travel time minus D before.
 
 ### K376: truncate sends no client time
 
@@ -428,8 +433,8 @@ offset after `utimensat()` can be judged earlier, and then leaves the explicit t
 comment (a REPORT refused for an older mtime) no longer exists on the member. Extending `fallocate()` uses the same
 function.
 
-Same defect, not in the K376 row, **for a ruling**: `utimensat()` with `UTIME_NOW` (`touch f`) sends the client's clock
-(`namespace.c:630`, `643`). Proposal: two SETATTR mask bits, `MTIME_NOW` and `ATIME_NOW`, and the member fills its own
+Same defect, folded into K376 (wave 624): `utimensat()` with `UTIME_NOW` (`touch f`) sends the client's clock
+(`namespace.c:630`, `643`). Fix: two SETATTR mask bits, `MTIME_NOW` and `ATIME_NOW`, and the member fills its own
 time; same bump. The permission rule for both `UTIME_NOW` (K253: owner or write permission) must keep holding.
 
 The member routes `SIZE|MTIME` to the truncate path, and 0 there takes `now_ns()` (`raft_host.c:27565`, `27777`).
@@ -449,7 +454,9 @@ D126 put write age in alpha 1.0 if small.
 > own time less the write's age. Unlike XFS, the value is stored at the first `fstat()`, `stat()`, `fsync()`, `close()`
 > or other mount's look. It is later than the `write()` by the publication's travel time. Writes closer together than
 > that plus the clock offset between members may show equal or reversed times, and a later write inside that margin
-> may leave `st_mtime` unchanged; the same applies to a `write()` just after `utimensat()`. While a flush is refused
+> may leave `st_mtime` unchanged. A `write()` begun within D after `utimensat()` returned may leave the explicit time
+> until the next write, where D is how far the clock of the leader of the file's inode is ahead of the clock of the
+> leader that takes the write (nothing when D is zero or negative). While a flush is refused
 > `ENOSPC`, the writing mount shows its own local time, which may move once when space returns.
 
 ### Added cases (K376, K377, the XFS comparison)
@@ -461,8 +468,8 @@ D126 put write age in alpha 1.0 if small.
 | `future_then_write` | `touch -d 2030 f`, write, `fsync`: `st_mtime` is now | red |
 | `future_dir_then_create` | the same for a directory and a create in it | red |
 | `explicit_survives_late_publish` | write at t=3, `touch -d` at t=5, `fsync` at t=20: the explicit time (flush-first; does not reach `explicit_at`) | green |
-| `explicit_survives_other_mount` | B writes, its flush held by a fault hook; A: `touch -d 2001`; release: 2001 stays. Also with `chmod` in place of `touch`: `st_mtime` is B's write | expected red, if A does not wait for B |
-| `touch_now_skewed` (if the `UTIME_NOW` proposal is taken) | with the shim: `touch f` is the member's now | red |
+| `explicit_survives_other_mount` | B writes, its flush held by a fault hook; A: `touch -d 2001`; release: 2001 stays (see "Open step-2 cases") | expected red, if A does not wait for B |
+| `touch_now_skewed` | with the shim: `touch f` is the member's now | red |
 
 XFS comparison: the same script runs on the mount and on a local XFS directory of the test host; the expected values
 (which time moves, which order, equal or not) come from the XFS run. It checks `stat -f -c %T` is `xfs` and is NOTRUN
@@ -470,3 +477,15 @@ otherwise. The tracker lists `tmp_fs: xfs` on intel1, intel2, nuc, xorinox, fsto
 fcstor hosts (not checked on the host).
 
 Step 2 still starts with the kernel GETATTR measurement (condition d).
+
+### Open step-2 cases
+
+Neither path was traced to the end in the source; both cases run in step 2, and a failure there changes the design.
+
+| case | steps | the XFS run of the script expects |
+|---|---|---|
+| `chmod_publishes_first` (also `chown`) | write at t=0, no `fsync`; `chmod` at t=5; `fsync` at t=20; `stat` after each | `st_mtime` = t=0 in every `stat`; `st_ctime` = t=5 after the `chmod` and the `fsync` |
+| `explicit_survives_other_mount` | B writes at t=0 and keeps the data unpublished; A: `touch -d 2001` at t=5; B: `fsync` at t=20; both `stat` | both: `st_mtime` = 2001, `st_ctime` = t=5, B's data is read back |
+
+XFS has one kernel, so A and B are two processes there. "t=" is the instant the script reads before each call, compared
+with a tolerance well under the 5 s gaps.
