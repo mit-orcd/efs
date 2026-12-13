@@ -32,6 +32,7 @@ No host runs two groups. Walls are candidate 3's, or the Dec 12 pre-flight's whe
 
 - The whole run is about 4.9 h (lane B). `SIR` took 6,966 s in candidate 3 and 14,049 s in candidate 2. Run it as lane B's own attempt, and start `Q3T`, `Q9T` and `Q6T` on whichever of A, C or D ends first if `SIR` is still running then: the run stays near 5 to 5.5 h.
 - `SANA`, `SANT`, `G`, `E3`, `K125` and `SC` took their candidate 3 walls on node9900 (192 cores). On 24 or 32 cores `G` (ceiling 1,800 s, was 1,116 s) and `SANT` (1,200 s, was 1,018 s) are the closest to their ceilings, and `SC` (200 s, was 150 s). A ceiling is never raised; a group cut at it is reported as cut.
+- If amd is not free at the start, spread lane E over A-D: 82,072 s over four hosts, about 5.7 h. `SANA` and `SANT` have not run on fcstor.
 - `Hi` is on a fcstor lane because `ior` 4.0.0 is built only there (D119, `$HOME/efs-tools/ior-4.0.0-ompi/`).
 
 ## Paths
@@ -44,7 +45,7 @@ No host runs two groups. Walls are candidate 3's, or the Dec 12 pre-flight's whe
 - The attempt `DIR` of the `qualify.py` groups (`Q6T`, `Q6R`, `Q3R`, `Q3T`, `Q9T`, `Q9R`) must be under `/data1/NN` or `/data1/efs/runs/<run>`: it refuses a `--work` elsewhere.
 - Login: `amd_efs`; ORCD only through the `orcd` wrapper.
 - libfuse 3.18.3 private: `scripts/deploy-libfuse.sh` on the host, then `scripts/efs-build.sh <commit> <host>...` with `EFS_SESSION_ID`. The `FAULTS` tree is a second `git archive` tree built with `EFS_FAULTS=1`: `efs-build.sh` makes none.
-- The frozen commit must carry `tests/store_root.py`'s `EFS_MOUNT_ROOT` (on devel since wave 485).
+- The frozen commit must carry `tests/store_root.py`'s `EFS_MOUNT_ROOT` (`53ea6c8eb`, on devel).
 
 ## Groups
 
@@ -103,7 +104,7 @@ No host runs two groups. Walls are candidate 3's, or the Dec 12 pre-flight's whe
 | `SIT` | tcp | 3 | amd (E) | 28,800 | 8,352 | rerun | rerun |
 | `SIR` | rdma | 3 | fcstor004 (B) | 28,800 | 6,966 | rerun | rerun |
 
-`K297` builds `test_reclaim` from the store sources, which K363 changes, and no `raft_host.c`. `K330` slices `rv_watch_pass` and `rv_mark` from `recovery.c`; K363 changes that file but not those two functions.
+`K297` builds `test_reclaim` from the store sources, which K363 changes, and no `raft_host.c`. `K330` slices `rv_watch_pass`, the `rv_mark` range and two helpers from `recovery.c`; K363's two hunks there (lines 81 and 649 at the head read) fall outside every slice.
 
 ## Groups no free host can run
 
@@ -123,18 +124,19 @@ Login, checkout, libfuse and free space only; each host released after its check
 | fcstor003, 004, 005 | ok | present | `/data1/08` 7.0 T, `/tmp` 404 G or more | slots 01-14, `/data1/08` writable, `/tmp/efs/mounts` there, no daemon of ours |
 | fcstor006 | ok | present | same | `/data1/08` writable; `/tmp/efs/mounts` to be created |
 | amd | not checked out: held. From the Dec 12 pre-flight: `amd_efs` ok | present | `/data1` 369 G | stores and mounts accepted by the ten groups' run |
+| xorinox | `xorinox_efs` ok | present | `/data1` 2.4 T | `/data1/efs/runs` writable |
 | intel1, intel2 | not checked: held, and not assigned | - | - | - |
 
 ## VERIFY rows that can be gated now
 
-"Touched by" lists the functions of the row's `src/` commits on devel that a pending change also edits, by diff hunk. Heads read: K363 `claude/k363-hash64` `b8ea356cf`; K367 `claude/k367-heartbeat` `c1763005a` (fault hooks only so far, the fix is not written); K342 has no fix head, so `k342-batching-wip` `e2b22f260` stands in for "pump and unit commit"; K345 `claude/k345-recall-priority` `dd02ea7fa`. Read the column as a lower bound.
+"Touched by" lists the functions of the row's `src/` commits on devel that a pending change also edits, by diff hunk. Heads read: K363 `claude/k363-hash64` `b8ea356cf`; K367 `claude/k367-heartbeat` `c1763005a` (fault hooks only so far, the fix is not written); K342 has no fix head, so `k342-batching-wip` `e2b22f260` stands in for "pump and unit commit"; K345 `claude/k345-recall-priority` `dd02ea7fa`. Read the column as a lower bound. **Every "yes" below holds against these heads only: K367, K342 and K345's member side have no fix head yet, and the K329 tests build session and rights-change code and `apply_wait.h`, where K345's remaining work points. Re-check when the fix heads exist.**
 
 | row | gate (`candidate_plan.tsv`) | touched by | result now holds? |
 | --- | --- | --- | --- |
-| K256 | b `G` `test_raft` | none | **yes**: the test exercises `raft.c`, which none of the four changes |
-| K335 | b `G` `test_k335_decided_lock.py` | none | **yes** |
-| K329 | b `G` `test_k329_resume`, `test_session_admission`, `test_namespace_authority`, `test_ticket_status_pair`, `test_apply_wait` | K342 (`host_wait_applied_mode`) | **yes for these five**: they build none of the changed functions; the row's mounted behaviour is not covered |
-| K343 | c, no command; the row owes its TSan entry on a toolchain that reports | none | **yes** |
+| K256 | b `G` `test_raft` | none | **yes, today's heads**: the test exercises `raft.c`, which none of the four changes |
+| K335 | b `G` `test_k335_decided_lock.py` | none | **yes, today's heads** |
+| K329 | b `G` `test_k329_resume`, `test_session_admission`, `test_namespace_authority`, `test_ticket_status_pair`, `test_apply_wait` | K342 (`host_wait_applied_mode`) | **yes for these five, today's heads**: they build none of the changed functions; the row's mounted behaviour is not covered |
+| K343 | c, no plan command; the row owes `EFS_SAN_ONLY=tsan_tsd_destructor bash tests/sanitizer_check.sh tsan` on a toolchain that reports | none | **yes, today's heads** |
 | K338 | b `G` `test_k190_cut` | K342 (`host_report_once`) | no |
 | K340 | b `G` `test_k340_first_write`, `test_store_durability` | K363 | no |
 | K341 | b `G` `test_k341_read_round_start.py` | K342 (`host_receive_persist`) | no |
@@ -150,9 +152,9 @@ Login, checkout, libfuse and free space only; each host released after its check
 | K183, K198 | a `SK` | no `src/` commit names the rows | no: live gate, same reason |
 | K300 | a `OR` | none (`raft.c`) | no: live RDMA gate, same reason |
 
-Gates to run now, one short session:
+Gates that can run now, in one short session, if a result that may need repeating after the fix heads is wanted:
 
 | rows | host | estimated wall (not measured) |
 | --- | --- | --- |
-| K256, K329, K335 | xorinox (free, 16 cores), after an `efs-build.sh` of the devel head | about 5 minutes |
+| K256, K329, K335 | xorinox (free, 16 cores, dry-checked), after an `efs-build.sh` of the devel head | about 5 minutes |
 | K343 | amd, when the K363 session releases it: the entry `tsan_tsd_destructor` needs a toolchain that reports, and amd's does | about 5 minutes |
