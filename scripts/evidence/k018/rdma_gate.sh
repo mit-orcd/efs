@@ -117,7 +117,7 @@ for step in "$@"; do
       start_member 0; start_member 1; start_member 2
       for i in 0 1 2; do wait_log $i 'raft-host: formed: 3 members'; done
       mgmt status "${EP[0]}" ;;
-    mount) mount_fs a; mount_fs b; proof a; used a >/tmp/k018-$RUN.used0; cat /tmp/k018-$RUN.used0 ;;
+    mount) mount_fs a; mount_fs b; proof a; on "$CL" "mkdir -p $RD"; u=$(used a); on "$CL" "echo $u >$RD/used0"; echo "used on the empty cluster: $u" ;;
     load)
       on "$CL" "$ENV python3 $K/k018_load.py $MNT/a $MNT/b $RD/manifest $SEED $OPS $RD/folds.json $BIN/efs-mgmt $EPS"
       for i in 0 1 2; do on "${H[$i]}" "echo member $i log lines naming a fold: \$(grep -ciw fold $RD/efsd$i.log || true)"; done ;;
@@ -143,7 +143,7 @@ FRAGS"
       done
       on "$CL" "python3 $K/k018_check.py scan $RD/rows.txt $frags"
       # statfs back to live data: 128 KiB per object metadata names (a base image or a live span), within 2%
-      now=$(used cold); base=$(cat /tmp/k018-$RUN.used0)
+      now=$(used cold); base=$(on "$CL" "cat $RD/used0")
       objs=$(on "$CL" "grep -c '^obj ' $RD/rows.txt")
       python3 -c "d=$now-$base;r=d/($objs*131072);print(f'used: {d} bytes over the empty cluster, $objs named objects, ratio {r:.3f}');raise SystemExit(0 if 0.98<=r<=1.02 else 1)" ;;
     stop)
