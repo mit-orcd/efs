@@ -216,7 +216,7 @@
 #define EFS_MD_DEGRADED_MARK_LEN 34u
 /* K36 verified recovery, on the group of the mark's anchor shard:
  * [ino:8][inode_gen:8][object_gen:8][ci:4][lane:1][missing:1][nodes:4*3]
- * [checksums:32*3] after the tag, 139 B. A recovering storage node dropped
+ * [checksums:8*3] after the tag, 67 B. A recovering storage node dropped
  * its fragment of a published object (missing, torn or mismatching); the
  * apply writes the W154 degraded mark so the leader rebuilds it
  * (efs_meta_apply_recovery_mark). Verdicts OK, NOT_FOUND (object no longer

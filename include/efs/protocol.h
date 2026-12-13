@@ -251,7 +251,7 @@ enum efs_msg_type {
      * a degraded stripe. Header EFS_REBUILD_PUT_HEADER_LEN: export:4, then
      * the degraded mark fixed-endian (EFS_REBUILD_MARK_LEN: ino:8
      * inode_gen:8 object_gen:8 ci:4 lane:1 missing:1 nodes:4*3
-     * checksums:32*3); then the fragment. The object is published,
+     * checksums:8*3); then the fragment. The object is published,
      * so no ticket authorizes it: storage stores it only when the durable
      * mark names exactly this fragment for this node. Reply: the
      * EFS_PUT_REPLY_LEN PUT reply. */

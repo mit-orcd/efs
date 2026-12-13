@@ -1403,14 +1403,14 @@ int efs_meta_apply_activate_lanes(struct efs_kv *kv, efs_ino_t ino,
  * means a newer generation occupies the slot; the dead bytes are already
  * gone and the record may be acked). */
 #define EFS_META_GC_VAL (4 * EFS_NUM_FRAGMENTS + 4 + \
-                         EFS_SUM_SIZE * EFS_NUM_FRAGMENTS) /* 112 */
+                         EFS_SUM_SIZE * EFS_NUM_FRAGMENTS) /* 40 */
 /* W154 degraded mark value (EFS_KV_KIND_DEGRADED, key as the GC record):
- * [inode_generation:8][missing_mask:1][0:3][nodes:4*3][checksums:32*3].
+ * [inode_generation:8][missing_mask:1][0:3][nodes:4*3][checksums:8*3].
  * A full-image publication over the chunk deletes the marks of the
  * objects it supersedes in its own batch; a pass on the group leader
  * rebuilds the rest (efs_meta_apply_degraded_clear retires them). */
 #define EFS_META_DEGRADED_VAL (8 + 4 + 4 * EFS_NUM_FRAGMENTS + \
-                               EFS_SUM_SIZE * EFS_NUM_FRAGMENTS) /* 120 */
+                               EFS_SUM_SIZE * EFS_NUM_FRAGMENTS) /* 48 */
 struct efs_meta_degraded {
     efs_ino_t ino;
     uint64_t inode_gen;
