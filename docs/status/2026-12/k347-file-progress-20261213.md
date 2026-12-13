@@ -20,21 +20,40 @@ file's) and `efs_fuse/write.c` (installing the kill watch marks the call killabl
 | wait | reads it | why |
 |---|---|---|
 | append lock, call with a SIGKILL watch | yes | s11: the waiter followed a holder that recorded nothing |
-| append lock, call without one (`close()`, truncate, reserve paths) | no | it could not be killed; keeps devel's bound |
+| append lock, call without one (`close()`, truncate, `fallocate`, `utimens`, a recall's flush outside `write()`/`fsync()`) | no | it could not be killed; keeps devel's bound |
 | writeback inode lock (same code, striped) | no | one stripe holds many files |
 | one PUT's own wait | no | a stuck chunk beside acknowledged ones would never end |
 | RPC retry loops (`efs_wait_over`) | no direct read | they wait on a member, not on the file |
 | `put_win_*`, `span_wait`, `wb_sync_ino`, unit gate | no direct read | they already follow the doer's record |
 
-**Indirect effect.** The waiter's record takes the file's time, so the same call's later waits, and anyone already
-following that record, inherit it. A `write()` holds its span and delegation use while queued, so a `read()` or a
-metadata call queued behind those (no kill watch) can also be kept past 30 s.
+**The waiting call itself.** Its record takes the file's time, so its later waits inherit it. All the lock waits inside
+`write()` (append reservation and the `unit`, `shared-entry`, `shared-write`, `reserve` and `burst` flushes) are
+extended like `fsync()`'s.
+
+**Calls behind a queued `write()` do not wait longer.** (This replaces the earlier statement that a `read()` or a
+metadata call there could be kept past 30 s. Source reading, not run.) While queued it holds its span (`rw_span`), its
+delegation admission and, in shared mode, `shared_write`. Of these only the span lets a waiter follow the write's
+record; the delegation waits pass no source (`efs_wait_cond(..., NULL, ...)`).
+
+| call behind it | follows the write | kill watch | ends by |
+|---|---|---|---|
+| `read()` over two or more chunks of the span (`O_APPEND` spans the file) | yes, `span_wait` | none | its 16 s call deadline (`LL_DATA_DEADLINE_MS`), as on devel |
+| another shared-mode `write()` of the file (`efs_delegation_write_begin`) | no | yes (`fuse_call_interrupted`) | its own bound, unchanged |
+| a metadata call or a delegation recall waiting for the admission (`quiesce`, `efs_metadata_begin`) | no | none added | its own bound and call deadline, unchanged |
+
+**So the limit is the other way round:** the queued `write()` can now stay, while the file moves, past the bound at
+which a call behind it gives up. On devel the write failed first and released; now that call can fail (`EIO` or its
+own error) while the write goes on. Not reproduced.
+
+A call queued behind it on the append lock follows the lock's holder, not the queued waiter.
 
 **Kill.** `fuse_call_interrupted` (`efs_fuse/write.c`) asks for a pending SIGKILL, and it wakes the append-lock
 sleeper. A SIGKILL that follows a handled signal is seen at the next look, up to 30 s later, as before.
 
 ## Limits
 
+* `close()`, truncate, `fallocate` and `utimens` keep devel's bound at the append lock.
+* A call behind a queued `write()` can now give up before the write does (above).
 * No claim on the three `stage=put` failures (s12, s17#9, s17b#11).
 * It changes s11 only if that file's PUTs were acknowledged inside the window. That is inferred, never logged. The new
   `file_ms_ago` on the give-up line settles it on a rerun.
@@ -62,8 +81,8 @@ watch, `put_recv_reply` and `report_applied`. The holder records nothing unless 
 | nothing; another file; a file in the same slot; BUSY replies | `EBUSY` at 30 s | `EBUSY` at 30 s |
 | no kill watch; a plain lock of no one file | `EBUSY` at 30 s | `EBUSY` at 30 s |
 
-The first four arms are the red-before ones. "The holder's PUTs acknowledged" is **already green on devel**: the waiter
-follows the holder's record, so it is a control, not a red arm. Devel was run by copying the test into a
+The first four arms are the red-before ones. "The holder's PUTs acknowledged", the design's original wording of the
+first arm, is **already green on devel**: the waiter follows the holder's record, so it is a control, not a red arm. Devel was run by copying the test into a
 `git archive 6d2a54d5801a` tree (its log-line checks fail there too, as the lines are new). Removing the slot's inode
 check, or the per-file test, fails the matching arm.
 
