@@ -8,6 +8,27 @@ def lines(path):
     return [json.loads(x) for x in path.read_text().splitlines() if x.startswith('{')]
 
 
+def leaderless(out, group, end):
+    """Seconds with no member in role LEADER, from the group's first leader to the last sample: (total, longest)."""
+    ev = sorted((int(m[2]) / 1000, n, m[1] == 'LEADER') for n in (1, 2, 3)
+                for m in re.finditer(rf'raft-obs: {group} term \S+ role \w+->(\w+) .*? t=(\d+)ms',
+                                     (out / f'n{n}.log').read_text(errors='replace')))
+    leaders, since, gaps = set(), None, []
+    for t, n, lead in ev:
+        if t > end:
+            break
+        had = bool(leaders)
+        (leaders.add if lead else leaders.discard)(n)
+        if had and not leaders:
+            since = t
+        elif leaders and since is not None:
+            gaps.append(t - since)
+            since = None
+    if since is not None:
+        gaps.append(end - since)
+    return round(sum(gaps), 1), round(max(gaps, default=0), 1)
+
+
 for out in map(Path, sys.argv[1:]):
     s = json.loads((out / 'summary.json').read_text())
     rows = lines(out / 'samples.jsonl')
@@ -23,6 +44,9 @@ for out in map(Path, sys.argv[1:]):
     print('files/s per 30 s:', [round(per[k] / 30) for k in sorted(per)])
     stuck = max((r['waiting'][1], r['waiting'][0]) for r in workers if r['waiting'][0])
     print('oldest call seen running:', stuck)
+    # The landing comparison (fable, Dec 13): these three, run for run.
+    print(f"COMPARE {out} files={s['files']} errors={s['errors']} leaderless_s(total,longest)="
+          f"g0={leaderless(out, 'g0', rows[-1]['t'])} g2={leaderless(out, 'g2', rows[-1]['t'])}")
     for n in ('n1', 'n2', 'n3'):
         m = [r[n] for r in rows if n in r and 'error' not in r[n]]
         silent = sum(1 for r in rows if 'error' in r.get(n, {}))
