@@ -4185,6 +4185,43 @@ static int host_fault_group_held(uint8_t group)
 }
 #endif
 
+#if EFS_FAULTS
+/* K367: holds one apply step of a leader for the milliseconds written in the armed file. Removing the file takes
+ * the arm, so one arming is one hold. The pump thread is in here with h->mu held. */
+static void host_fault_leader_apply_hold(struct host_group *g)
+{
+    const char *path = getenv("EFS_FAULT_LEADER_APPLY_HOLD_FILE"); /* sync: test-only fault or debug hook */
+    unsigned ms = 0;
+    FILE *f;
+    if (!path || efs_raft_role(g->r) != EFS_RAFT_LEADER || !(f = fopen(path, "r")))
+        return;
+    if (fscanf(f, "%u", &ms) != 1)
+        ms = 0;
+    fclose(f);
+    if (!ms || unlink(path) != 0)
+        return;
+    /* sync: test-only fault or debug hook */
+    fprintf(stderr, "host-fault: leader apply held group=%u ms=%u\n", g->group, ms);
+    struct timespec left = {ms / 1000, (long)(ms % 1000) * 1000000L};
+    while (nanosleep(&left, &left) != 0 && errno == EINTR) {}
+    /* sync: test-only fault or debug hook */
+    fprintf(stderr, "host-fault: leader apply released group=%u\n", g->group);
+}
+
+/* K367: the longest silences between two AppendEntries of a group as this member received them; 100 ms and up. */
+static void host_fault_ae_gap(const uint8_t *payload)
+{
+    static uint64_t last[256];
+    if (payload[0] != EFS_RAFT_MSG_AE_REQ || !getenv("EFS_FAULT_AE_GAP")) /* sync: test-only fault or debug hook */
+        return;
+    uint64_t now = now_us_(), before = __atomic_exchange_n(&last[payload[1]], now, __ATOMIC_RELAXED);
+    if (before && now > before && now - before >= 100000)
+        /* sync: test-only fault or debug hook */
+        fprintf(stderr, "host-fault: ae gap group=%u ms=%llu\n", payload[1],
+                (unsigned long long)((now - before) / 1000));
+}
+#endif
+
 static int host_apply(void *app, uint64_t index, uint64_t term,
                       const uint8_t *cmd, uint32_t clen)
 {
@@ -4230,6 +4267,7 @@ static int host_apply(void *app, uint64_t index, uint64_t term,
         const char *gate=getenv("EFS_FAULT_PUBLICATION_APPLY_FILE");
         if (gate && access(gate,F_OK)==0) return EFS_ERR_BUSY;
     }
+    host_fault_leader_apply_hold(g);
 #endif
     if (raft_obs_on())
         a0 = now_us_();
@@ -16102,6 +16140,9 @@ int server_raft_host_inbox(const uint8_t *payload, uint32_t plen)
                     plen, (unsigned)HOST_FRAME_MAX, payload[0], (unsigned long long)n);
         return EFS_ERR_INVAL;
     }
+#if EFS_FAULTS
+    host_fault_ae_gap(payload);
+#endif
     if (host_read_control(h,payload,plen)) return EFS_OK;
     pthread_mutex_lock(&h->inbox_mu);
     if (h->inbox_n>=HOST_INBOX_MAX || plen>HOST_INBOX_BYTES-h->inbox_bytes) goto busy;
