@@ -1239,7 +1239,19 @@ This also gives the simulator ([verification.md](../verification.md)) a
 natural corruption fault to inject, which is the only way the property is
 ever actually tested.
 
-#### Fragment record format 2 (implemented, W75)
+#### Fragment record format 3 (implemented, W75; 8-byte sums, K363)
+
+A **fragment sum** is the first 8 bytes of BLAKE3 of one fragment's payload
+(`EFS_SUM_SIZE`). The chunk row (108 bytes of value, three sums), its span
+records, PUT tickets, GC and repair records and the wire carry that sum. It is
+only ever compared with another version of the same fragment name (inode or
+segment, chunk index, fragment index), so 64 bits is enough to catch a corrupt,
+torn or misdirected fragment. The one comparison with a constant is the
+all-zero fragment test that turns a chunk into a hole. Every other digest in
+EFS (packed records, publication, journal and page checksums, the record's own
+bound digest) stays 32 bytes. Per PiB of file data (2^33 chunks of 128 KiB)
+the chunk row values hold about 0.93 TB on each voter, of which the three sums
+are 0.21 TB.
 
 Every fragment file a storage node writes, chunk fragments and packed-segment
 fragments alike, carries one fixed 128-byte **fragment record**
@@ -1253,7 +1265,7 @@ integers are big-endian.
 ```text
 off  size  field
   0     8  magic "EFSFRAG\0"
-  8     2  version = 2
+  8     2  version = 3
  10     2  kind: 1 chunk fragment, 2 packed-segment fragment
  12     4  record bytes = 128
  16     4  space: export id (chunk) | publication group (segment)
@@ -1264,7 +1276,8 @@ off  size  field
  44     4  payload length
  48     4  coding profile = 1 (fixed 2+1)
  52     4  reserved, zero
- 56    32  payload digest = BLAKE3(payload)
+ 56     8  payload digest = first 8 bytes of BLAKE3(payload), the fragment sum
+ 64    24  reserved, zero
  88    32  bound digest   = BLAKE3(record bytes [0, 88))
 120     8  reserved, zero
 ```
@@ -1290,7 +1303,7 @@ candidate generation. The storage node checks, in order:
 3. The bound digest matches. A rotted record is `EFS_ERR_CHECKSUM`.
 4. Every identity field equals the requested identity, including the export
    geometry's payload length. A mismatch is `EFS_ERR_FRAG_IDENTITY`.
-5. For data fragments, BLAKE3 of the payload equals the payload digest. A
+5. For data fragments, the sum of the payload equals the payload digest. A
    mismatch is `EFS_ERR_CHECKSUM`. Metadata-table pages stop after step 4,
    because their payload integrity is the EFSR root checksums.
 
@@ -1301,7 +1314,7 @@ client logs `read: I25 node refused fragment` and treats the fragment as
 unavailable. A read then decodes from the other two fragments, which pass the
 same server-side checks and are compared with the chunk-map digests captured
 by the reader. The node's check ends at its reply buffer, so the client
-hashes every received fragment payload (BLAKE3) and compares it with the
+computes the sum of every received fragment payload and compares it with the
 reply's digest before the fragment is decoded: TCP checksums and RDMA's ICRC
 do not cover host memory or the receive path. There is no switch
 ([D42 audit](../../status/2026-10/read-verify-audit-20261024.md)). Two refused fragments fail the read with EIO. Nothing is
@@ -1338,7 +1351,9 @@ both fields on the GET and GC wire and in the client read path. That is a
 separate follow-up.
 
 **No earlier format is read.** The storage root marker (`.efs-engine`) now
-records root format 1, meaning fragment record format 2. At startup a root
+records root format 1. The fragment record is format 3; a format 2 record is
+refused as `EFS_ERR_FRAG_FORMAT`, and a member store written by that build is
+refused at start by its identity version (16 now). At startup a root
 whose marker names format 0, the payload-only 32-byte digest tail, is
 refused, and so is an unmarked root whose `data/` directory is not empty. The error
 names the format, for example `storage: <root> has root format 0 (fragment
