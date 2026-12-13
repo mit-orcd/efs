@@ -142,54 +142,21 @@ static int kv_flush_finish_jobs(struct kv_lsm *l, struct seg_slot *neu,
     return EFS_OK;
 }
 
-int kv_flush_locked(struct kv_lsm *l)
+static void compact_kick(struct kv_lsm *l);
+
+/* The L0 files of one frozen memtable, one per key range, newest sequence first at publication. Runs without
+ * mu: imm does not change and the ids are reserved. */
+static int flush_write(struct kv_lsm *l, const struct kv_imm *im, struct seg_slot *neu, uint32_t *out_n,
+                       uint64_t seq)
 {
     char path[KV_LSM_PATH_MAX + 64];
-    struct seg_slot neu[KV_RANGE_N];
     struct kv_seg_w *w = NULL;
     struct kv_flush_job jobs[KV_FLUSH_FINISH_MAX] = {0};
-    uint32_t njobs = 0;
-    uint32_t nneu = 0, i, runs = 0;
-    int cur = -1, prev = -1;
-    int rc = EFS_OK, yielded = 0, outer;
-    uint64_t t0, t_io = 0, t_pub = 0;
+    uint32_t njobs = 0, nneu = 0, i;
+    int cur = -1, rc = EFS_OK;
 
-    rc=kv_mtab_merge(&l->mt,&l->pending_mt);
-    if(rc!=EFS_OK)return rc;
-    if (l->mt.n == 0)
-        return EFS_OK;
-    if (kv_l0_bytes(l) >= kv_l0_cap(l))
-        return EFS_ERR_BUSY;
-    /* Stop once another run cannot fit in the output array. */
-    for (i = 0; i < l->mt.n; i++) {
-        int r = key_range(l->mt.e[i]->key, l->mt.e[i]->klen);
-
-        if (r != prev) {
-            runs++;
-            prev = r;
-            if (runs > KV_RANGE_N)
-                return EFS_ERR_BUSY;
-        }
-    }
-    memset(neu, 0, sizeof(neu));
-    /* From here the memtable holds everything the older log files hold, unless a record is logged and not yet
-     * applied: then the switch refuses and the whole log stays. */
-    rc = kv_wal_prepare_next(l->wal);
-    if (rc != EFS_OK)
-        return rc;
-    rc = kv_wal_switch(l->wal, l->apply_next - 1);
-    if (rc != EFS_OK && rc != EFS_ERR_BUSY)
-        return rc;
-    const int switched = rc == EFS_OK;
-    rc = EFS_OK;
-    /* W126: writing and fsyncing one L0 file per range took the leader's
-     * exclusive view for the whole flush, so every LOOKUP queued behind
-     * it. The memtable is frozen from here to the publish (writers wait
-     * on mu), so readers may keep reading it while the files are written. */
-    t0 = mono_ms();
-    outer = yielded = lsm_view_yield(l);
-    for (i = 0; i < l->mt.n; i++) {
-        struct kv_ent *e = l->mt.e[i];
+    for (i = 0; i < im->mt.n; i++) {
+        struct kv_ent *e = im->mt.e[i];
         int r = key_range(e->key, e->klen);
 
         if (r != cur) {
@@ -203,15 +170,7 @@ int kv_flush_locked(struct kv_lsm *l)
                         goto fail;
                 }
             }
-            /* One file per range; range 0 splits into 256, so a
-             * memtable can hold up to KV_RANGE_N runs. A cap of 256
-             * here made a wide memtable BUSY on every flush, and the
-             * apply kept it in RAM forever. */
-            if (nneu >= KV_RANGE_N) {
-                rc = EFS_ERR_BUSY;
-                goto fail;
-            }
-            neu[nneu].seq = l->next_seq++;
+            neu[nneu].seq = seq++;
             kv_seg_path(l, 0, neu[nneu].seq, path, sizeof(path));
             rc = kv_seg_w_open(path, &w);
             if (rc != EFS_OK)
@@ -225,58 +184,16 @@ int kv_flush_locked(struct kv_lsm *l)
             goto fail;
         }
     }
-    if (w) {
+    if (w)
         jobs[njobs++] = (struct kv_flush_job){.writer=w, .slot=nneu++};
-        w = NULL;
-    }
     if (njobs) {
         rc = kv_flush_finish_jobs(l, neu, jobs, njobs);
         njobs = 0;
         if (rc != EFS_OK)
             goto fail;
     }
-    t_io = mono_ms() - t0;
-    /* Publish exclusively: the level array may move (reserve) and the
-     * memtable empties. Then the MANIFEST and WAL reset, which readers
-     * never see, run with mu only again. */
-    lsm_view_reclaim(l, yielded);
-    rc = kv_l0_reserve(l, l->n_l0 + nneu);
-    if (rc != EFS_OK) {
-        yielded = 0;
-        goto fail;
-    }
-    if (nneu && l->n_l0)
-        memmove(&l->l0[nneu], &l->l0[0], l->n_l0 * sizeof(l->l0[0]));
-    for (i = 0; i < nneu; i++)
-        l->l0[i] = neu[nneu - 1 - i];
-    l->n_l0 += nneu;
-    kv_candidates_changed(l);
-    memcpy(l->query_flushed,l->query_revision,sizeof(l->query_flushed));
-    /* Until the memtable clears, readers find the rows in both it and the
-     * new L0 files, with identical values; the memtable wins. */
-    yielded = lsm_view_yield(l);
-    t_pub = mono_ms();
-    /* Segments about to be durable may hold records the log has not synced. Without this a power loss could
-     * replay a shorter log over newer segments. */
-    rc = kv_wal_sync_now(l->wal);
-    if (rc == EFS_OK)
-        rc = kv_manifest_write(l);
-    lsm_view_reclaim(l, yielded);
-    if (rc == EFS_OK) {
-        kv_mtab_clear(&l->mt);
-        yielded = lsm_view_yield(l);
-        if (switched)
-            rc = kv_wal_drop_old(l->wal);
-        lsm_view_reclaim(l, yielded);
-    }
-    t_pub = mono_ms() - t_pub;
-    if (rc == EFS_OK)
-        __atomic_add_fetch(&l->flushes, 1, __ATOMIC_RELAXED);
-    if (t_io + t_pub >= 100)
-        efs_telemetry_log(0, "kv-flush: files=%u io_ms=%llu manifest_ms=%llu "
-                "view_yielded=%d rc=%d\n", nneu, (unsigned long long)t_io,
-                (unsigned long long)t_pub, outer, rc);
-    return rc;
+    *out_n = nneu;
+    return EFS_OK;
 
 fail:
     /* Queued jobs have not started until finish_jobs; a returned cohort
@@ -284,9 +201,93 @@ fail:
     for (uint32_t j = 0; j < njobs; j++)
         if (jobs[j].writer)
             kv_seg_w_abort(jobs[j].writer);
-    lsm_view_reclaim(l, yielded);
-    flush_drop_new(l, neu, nneu);
+    *out_n = nneu;
     return rc;
+}
+
+/* One flush, on the flush thread: segments, the log synced through what they hold, L0 and MANIFEST, then the
+ * older log files. imm stays a read source until the end; after a failure it stays for good and the engine
+ * refuses writes (the log has every record). */
+static void flush_one(struct kv_lsm *l, struct kv_imm *im)
+{
+    struct seg_slot neu[KV_RANGE_N];
+    uint32_t nneu = 0, i, runs = 0;
+    int prev = -1, rc = EFS_OK, published = 0;
+    uint64_t t0 = mono_ms(), t_io, first;
+
+    for (i = 0; i < im->mt.n; i++) {
+        int r = key_range(im->mt.e[i]->key, im->mt.e[i]->klen);
+
+        if (r != prev) {
+            runs++;
+            prev = r;
+        }
+    }
+    if (runs > KV_RANGE_N)
+        rc = EFS_ERR_PROTO; /* ranges ascend with the keys */
+    memset(neu, 0, sizeof(neu));
+    lsm_lock(l);
+    first = l->next_seq;
+    l->next_seq += runs;
+    lsm_unlock(l);
+    if (rc == EFS_OK)
+        rc = flush_write(l, im, neu, &nneu, first);
+    t_io = mono_ms() - t0;
+    /* Segments about to be durable may hold records the log has not synced. Without this a power loss could
+     * replay a shorter log over newer segments. */
+    if (rc == EFS_OK)
+        rc = kv_wal_sync_prefix(l->wal, im->upto);
+    lsm_lock(l);
+    if (rc == EFS_OK) {
+        while (l->manifest_busy)
+            lsm_cond_wait(l, &l->cv);
+        rc = kv_l0_reserve(l, l->n_l0 + nneu);
+    }
+    if (rc == EFS_OK) {
+        if (nneu && l->n_l0)
+            memmove(&l->l0[nneu], &l->l0[0], l->n_l0 * sizeof(l->l0[0]));
+        for (i = 0; i < nneu; i++)
+            l->l0[i] = neu[nneu - 1 - i];
+        l->n_l0 += nneu;
+        published = 1;
+        kv_candidates_changed(l);
+        memcpy(l->query_flushed, im->query, sizeof(l->query_flushed));
+        /* Until imm goes, readers find the rows in both it and the new L0 files, with identical values. */
+        rc = kv_manifest_publish(l, 1);
+    }
+    lsm_unlock(l);
+    if (rc == EFS_OK && im->switched)
+        rc = kv_wal_drop_old(l->wal);
+    if (rc == EFS_OK)
+        rc = kv_wal_prepare_next(l->wal); /* so the next freeze finds it */
+    if (!published)
+        flush_drop_new(l, neu, nneu);
+    const uint64_t ms = mono_ms() - t0;
+    const uint64_t bytes = im->mt.bytes;
+    lsm_lock(l);
+    if (rc == EFS_OK) {
+        l->done_gen = im->gen;
+        l->imm = NULL;
+        __atomic_add_fetch(&l->flushes, 1, __ATOMIC_RELAXED);
+        uint32_t l0max = l->cfg.l0_max ? l->cfg.l0_max : KV_LSM_L0_DEFAULT;
+        if (l->n_l0 >= l0max && l->compact_started)
+            compact_kick(l);
+    } else {
+        l->io_failed = 1;
+        l->flush_rc = rc;
+    }
+    const uint32_t n_l0 = l->n_l0;
+    pthread_cond_broadcast(&l->cv);
+    lsm_unlock(l);
+    if (rc == EFS_OK)
+        kv_imm_unref(im); /* the engine's reference; views may keep it */
+    if (ms >= 100 || rc != EFS_OK)
+        efs_telemetry_log(0, "kv-flush: files=%u io_ms=%llu manifest_ms=%llu rc=%d\n", nneu,
+                (unsigned long long)t_io, (unsigned long long)(ms - t_io), rc);
+    const char *observe = getenv("EFS_RAFT_OBS");
+    if (observe && !strcmp(observe, "1") && ms >= 20)
+        efs_telemetry_log(0, "kv-flush-prof: bytes=%llu ms=%llu l0=%u rc=%d\n",
+                (unsigned long long)bytes, (unsigned long long)ms, n_l0, rc);
 }
 
 /* True when seg's key range intersects [lo,hi]. */
@@ -865,11 +866,9 @@ int kv_compact_locked(struct kv_lsm *l, int async)
         qsort(l->l1, l->n_l1, sizeof(l->l1[0]), kv_l1_cmp);
     kv_candidates_changed(l);
     /* The replacement files are complete and logically equivalent to the
-     * still-retained inputs. Keep writer ownership, but let readers/peeks
-     * progress through MANIFEST I/O, as the flush path already does. */
-    int publication_yielded = lsm_view_yield(l);
-    rc = kv_manifest_write(l);
-    lsm_view_reclaim(l, publication_yielded);
+     * still-retained inputs. The compactor thread drops mu across the
+     * MANIFEST I/O: the apply thread must not wait for it. */
+    rc = kv_manifest_publish(l, async);
     if (rc != EFS_OK) {
         /* Release detached view references without dooming their files:
          * a lost MANIFEST rename still needs every original input. */
@@ -960,6 +959,44 @@ static void compact_kick(struct kv_lsm *l)
     pthread_cond_signal(&l->compact_cv);
 }
 
+int kv_freeze_locked(struct kv_lsm *l)
+{
+    if (l->io_failed)
+        return EFS_ERR_IO;
+    if (l->imm || l->flush_stop)
+        return EFS_ERR_BUSY;
+    int rc = kv_mtab_merge(&l->mt, &l->pending_mt);
+    if (rc != EFS_OK)
+        return rc;
+    if (l->mt.n == 0)
+        return EFS_OK;
+    if (kv_l0_bytes(l) >= kv_l0_cap(l)) {
+        compact_kick(l);
+        return EFS_ERR_BUSY;
+    }
+    struct kv_imm *im = calloc(1, sizeof(*im));
+    if (!im)
+        return EFS_ERR_NOMEM;
+    im->refs = 1;
+    im->upto = l->apply_next - 1;
+    /* The memtable holds everything the older log files hold, unless a record is logged and not yet applied:
+     * then the switch refuses and the whole log stays. */
+    rc = kv_wal_switch(l->wal, im->upto);
+    if (rc != EFS_OK && rc != EFS_ERR_BUSY) {
+        free(im);
+        return rc;
+    }
+    im->switched = rc == EFS_OK;
+    im->mt = l->mt;
+    memset(&l->mt, 0, sizeof(l->mt));
+    memcpy(im->query, l->query_revision, sizeof(im->query));
+    im->gen = ++l->freeze_gen;
+    l->imm = im;
+    l->flush_todo = 1;
+    pthread_cond_signal(&l->flush_cv);
+    return EFS_OK;
+}
+
 int kv_maybe_flush_locked(struct kv_lsm *l)
 {
     uint32_t mmax = l->cfg.memtable_max ? l->cfg.memtable_max : KV_LSM_MEM_DEFAULT;
@@ -968,11 +1005,6 @@ int kv_maybe_flush_locked(struct kv_lsm *l)
 
     if (kv_memtable_bytes(l) < mmax)
         return EFS_OK;
-    /* The only stall left: L0 is at the engine cap, so the writer waits
-     * until the compactor publishes. That is 16x behind (l0_max is 4);
-     * log it. Inline compact only if the thread never started. */
-    /* A flush may add one file per key range, so wait until that many
-     * slots are free, not merely until one slot is. */
     /* D9: the apply path is the pump and holds h->mu. Waiting here for a
      * compaction (24 s for range 0) is a 24 s pump hold. Leave the
      * memtable in place and let the compactor catch up; the leader's
@@ -988,30 +1020,65 @@ int kv_maybe_flush_locked(struct kv_lsm *l)
         return EFS_OK;
     }
     l->bp_logged = 0;
-    if (l->io_failed)
-        return EFS_ERR_IO;
-    const char *observe=getenv("EFS_RAFT_OBS");
-    int prof=observe && !strcmp(observe,"1");
-    uint64_t started=prof?mono_ms():0,bytes_before=l->mt.bytes;
-    rc = kv_flush_locked(l);
-    if(prof && mono_ms()-started>=20)
-        efs_telemetry_log(0,"kv-flush-prof: bytes=%llu ms=%llu l0=%u rc=%d\n",
-                (unsigned long long)bytes_before,(unsigned long long)(mono_ms()-started),l->n_l0,rc);
-    if (rc == EFS_ERR_BUSY) {
-        /* Not enough L0 slots for this memtable's ranges. The keys are
-         * in the memtable and the WAL; the apply must not fail. */
-        compact_kick(l);
-        return EFS_OK;
+    if (l->n_l0 >= l0max && !l->compact_started) {
+        rc = kv_compact_locked(l, 0);
+        if (rc != EFS_OK)
+            return rc;
     }
+    /* BUSY: the last one is still being written. The keys stay here and in the WAL; the apply must not fail. */
+    rc = kv_freeze_locked(l);
+    return rc == EFS_ERR_BUSY ? EFS_OK : rc;
+}
+
+static void *flush_main(void *arg)
+{
+    struct kv_lsm *l = arg;
+
+    lsm_lock(l);
+    for (;;) {
+        while (!l->flush_todo && !l->flush_stop)
+            lsm_cond_wait(l, &l->flush_cv);
+        if (!l->flush_todo)
+            break;
+        l->flush_todo = 0;
+        struct kv_imm *im = l->imm;
+        lsm_unlock(l);
+        flush_one(l, im);
+        lsm_lock(l);
+        /* Writes piled up behind that flush may have stopped since: take them without waiting for one. */
+        if (!l->flush_stop && !l->io_failed) {
+            int rc = kv_maybe_flush_locked(l);
+            if (rc != EFS_OK)
+                l->io_failed = 1;
+        }
+    }
+    lsm_unlock(l);
+    return NULL;
+}
+
+int kv_flusher_start(struct kv_lsm *l)
+{
+    /* The first freeze finds its file. */
+    int rc = kv_wal_prepare_next(l->wal);
     if (rc != EFS_OK)
         return rc;
-    if (l->n_l0 >= l0max) {
-        if (l->compact_started)
-            compact_kick(l);
-        else
-            return kv_compact_locked(l, 0);
-    }
+    if (pthread_create(&l->flush_thr, NULL, flush_main, l) != 0)
+        return EFS_ERR_IO;
+    l->flush_started = 1;
     return EFS_OK;
+}
+
+void kv_flusher_stop(struct kv_lsm *l)
+{
+    if (!l || !l->flush_started)
+        return;
+    lsm_lock(l);
+    l->flush_stop = 1;
+    pthread_cond_signal(&l->flush_cv);
+    pthread_cond_broadcast(&l->cv);
+    lsm_unlock(l);
+    pthread_join(l->flush_thr, NULL);
+    l->flush_started = 0;
 }
 
 static void *compactor_main(void *arg)

@@ -138,9 +138,9 @@ Found: 146 diagnostic keys in 361 (key, function) rows, 36 error codes; 451 `fpr
 | `kv-compact` | `src/kv/kv_compact.c` | `kv_maybe_flush_locked` | `kv/kv_compact` |
 | `kv-fault` | `src/kv/kv_compact.c` | `compactor_main` | `kv/kv_compact` |
 | `kv-fault` | `src/kv/kv_lsm.c` | `efs_kv_lsm_open` | `kv/kv_lsm` |
+| `kv-flush` | `src/kv/kv_compact.c` | `flush_one` | `kv/kv_compact` |
 | `kv-flush` | `src/kv/kv_compact.c` | `kv_flush_finish_jobs` | `kv/kv_compact` |
-| `kv-flush` | `src/kv/kv_compact.c` | `kv_flush_locked` | `kv/kv_compact` |
-| `kv-flush-prof` | `src/kv/kv_compact.c` | `kv_maybe_flush_locked` | `kv/kv_compact` |
+| `kv-flush-prof` | `src/kv/kv_compact.c` | `flush_one` | `kv/kv_compact` |
 | `kv-lsm` | `src/kv/kv_lsm.c` | `durable_format` | `kv/kv_lsm` |
 | `kv-lsm` | `src/kv/kv_lsm.c` | `manifest_load` | `kv/kv_lsm` |
 | `kv-lsm` | `src/kv/kv_lsm_internal.h` | `lsm_lock` | `kv/kv_lsm_internal` |

@@ -13,6 +13,7 @@
 #include "../src/kv/kv_lsm_internal.h"
 
 #include <dirent.h>
+#include <limits.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
@@ -428,15 +429,21 @@ static void test_scan_from(void)
     efs_kv_lsm_close(kv);
 }
 
-/* The log file appends go to: the highest number. */
+/* The log file appends go to: the highest number with a header (the one above it is only prepared). */
 static void current_wal(char *path, size_t cap)
 {
     unsigned top = 0;
     DIR *d = opendir(g_dir);
     struct dirent *e;
     while (d && (e = readdir(d)) != NULL)
-        if (!strncmp(e->d_name, "wal.", 4) && (unsigned)atoi(e->d_name + 4) > top)
-            top = (unsigned)atoi(e->d_name + 4);
+        if (!strncmp(e->d_name, "wal.", 4) && (unsigned)atoi(e->d_name + 4) > top) {
+            char p[PATH_MAX], magic[8];
+            snprintf(p, sizeof(p), "%s/%s", g_dir, e->d_name);
+            FILE *f = fopen(p, "rb");
+            if (f && fread(magic, 1, 8, f) == 8 && !memcmp(magic, "EFSKVW01", 8))
+                top = (unsigned)atoi(e->d_name + 4);
+            if (f) fclose(f);
+        }
     if (d) closedir(d);
     snprintf(path, cap, "%s/wal.%u", g_dir, top);
 }
@@ -892,7 +899,9 @@ static void test_flush_nowait(void)
     /* D10: admission is L0 bytes (1 GiB), not a file count. 51 tiny files
      * are far under that, so the nowait flush places the run. */
     CHECK(efs_kv_lsm_flush_nowait(kv) == EFS_OK, "nowait under the byte cap");
-    CHECK(efs_kv_lsm_seg_count(kv, &l0, &l1) == EFS_OK && l0 == 51,
+    /* It only freezes: the flush thread publishes, the waiting form waits for it. */
+    CHECK(efs_kv_lsm_flush(kv) == EFS_OK &&
+          efs_kv_lsm_seg_count(kv, &l0, &l1) == EFS_OK && l0 == 51,
           "nowait flush published");
     efs_kv_lsm_close(kv);
 }

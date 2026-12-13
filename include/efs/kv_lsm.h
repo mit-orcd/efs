@@ -83,13 +83,13 @@ int efs_kv_lsm_scan_yield(struct efs_kv *, const uint8_t *, uint32_t, uint32_t,
 #define EFS_KV_READER_SUPPORTED (EFS_KV_READER_PACK_V2 | EFS_KV_READER_SYMLINK | EFS_KV_READER_WAL_NUMBERED)
 int efs_kv_lsm_require_reader(struct efs_kv *, uint32_t required);
 
-/* Test/maintenance hooks. flush makes the memtable an L0 segment; compact
- * merges L0 plus the overlapping L1 into a new L1. */
+/* Test/maintenance hooks. flush returns once every applied record is in a
+ * durable L0 segment; compact merges L0 plus the overlapping L1 into a new L1. */
 int efs_kv_lsm_flush(struct efs_kv *kv);
-/* Same flush, but BUSY immediately when L0 cannot take another full
- * memtable (one file per key range). Does not walk the memtable and
- * does not wait. The raft pump uses this; a waiting flush there was
- * the snapshot-open stack. */
+/* Hands the memtable to the flush thread and returns: no file I/O and no
+ * waiting. BUSY while an earlier memtable is still being written and there
+ * are new rows, or L0 is at its byte cap. A view pinned afterwards holds the
+ * rows, and its export waits until they are durable. The raft pump uses this. */
 int efs_kv_lsm_flush_nowait(struct efs_kv *kv);
 int efs_kv_lsm_compact(struct efs_kv *kv);
 int efs_kv_lsm_seg_count(struct efs_kv *kv, uint32_t *l0, uint32_t *l1);
