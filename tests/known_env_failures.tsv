@@ -1,6 +1,6 @@
 # host (fnmatch)	test	reason. scripts/test_compare.py prints a match as KNOWN, never drops it.
 xefs*	test_k160_hosted_slot	no ThreadSanitizer runtime on the VM (package libtsan not installed, Dec 13)
-xefs*	test_host_outbox	no ASan/UBSan runtime on the VM (libasan, libubsan not installed): the sanitizer probe does not link
-xefs*	test_kv_key_prefix	no ASan/UBSan runtime on the VM (libasan, libubsan not installed): the sanitizer probe does not link
-xefs*	test_readindex_pair	no ASan/UBSan runtime on the VM (libasan, libubsan not installed): the sanitizer probe does not link
-xefs*	test_rdma_handler_alignment	no UBSan runtime on the VM (libubsan not installed): the -fsanitize=undefined harness does not link
+xefs[23]	test_host_outbox	no ASan/UBSan runtime on the VM (libasan, libubsan not installed): the sanitizer probe does not link
+xefs[23]	test_kv_key_prefix	no ASan/UBSan runtime on the VM (libasan, libubsan not installed): the sanitizer probe does not link
+xefs[23]	test_readindex_pair	no ASan/UBSan runtime on the VM (libasan, libubsan not installed): the sanitizer probe does not link
+xefs[23]	test_rdma_handler_alignment	no UBSan runtime on the VM (libubsan not installed): the -fsanitize=undefined harness does not link

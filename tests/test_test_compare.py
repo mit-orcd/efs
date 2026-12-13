@@ -124,4 +124,6 @@ root = Path(__file__).resolve().parents[1]
 for test, why in T.known_rows(root / 'tests/known_env_failures.tsv', 'xefs2'):
     assert (root / 'tests' / f'{test}.py').exists() and why, test
 assert len(T.known_rows(root / 'tests/known_env_failures.tsv', 'xefs2')) == 5
+# xefs1 has the ASan/UBSan runtimes: a failure of those tests there is real
+assert [t for t, _ in T.known_rows(root / 'tests/known_env_failures.tsv', 'xefs1')] == ['test_k160_hosted_slot']
 print('test_compare: every kind, expected FAIL lines, difference, known, test counts and summary.txt PASS')
