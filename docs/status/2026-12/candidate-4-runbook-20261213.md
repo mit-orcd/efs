@@ -122,6 +122,18 @@ No host runs two groups. Start each lane as one attempt per transport with `--sk
 
 Both need a large host Codex holds (node9900 or node9901), or stay NOTRUN.
 
+## Cut prerequisites (fable, Dec 13)
+
+Candidate 4 is not cut until each row below has landed and has a plan line whose group runs its cases. The dry run's "26 rows with a plan line" was counted before these rows existed.
+
+| row | what must land first | plan line |
+| --- | --- | --- |
+| K342, K347, K369 | the landing chain and the K342 rerun | when each turns VERIFY |
+| K374, K376, K377 | one fix: option B plus write age, the truncate stamp, explicit times (D126) | one group with the mtime cases and the XFS comparison, added when the cases land |
+| K349 | the K342 fix head's seven-mount series, or a statement to the user | to rule |
+| K033, K256 harness changes | `--transport`/`--rdma-dev`; mounts under `/tmp/efs/mounts` | existing |
+| K283, K293 cells | the cells fable asked for (leader change and restart before RETIRE; rmdir of a just-renamed directory and a cross-directory rename onto a name being unlinked) | added with the cells |
+
 ## Runs outside the lanes (fable, Dec 13)
 
 Rows that close outside the lanes must not be forgotten on cut day: each is listed here and on the candidate's summary page beside the lanes with PASS or FAIL. Commands, seeds and pass marks are filled in before the cut (the dry-run session drafts them).
