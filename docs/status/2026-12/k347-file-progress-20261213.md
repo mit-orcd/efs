@@ -161,7 +161,7 @@ retires nothing before its reply.
 cell-only scratch diff, SHA-256 `c9bc5dad2b91234029e979456f961a582cc5aabd089442572d3b98787dbfb916`: `K347: the ticket
 wait failed while a REPORT published other shards' tickets`), PASS on the branch, plain and TSan.
 `only_older_tickets_renew` keeps the negative: newer tickets renew nothing. From source and unit cells; not seen on a
-cluster. Gate NOTRUN.
+cluster. Gate below.
 
 ## A background replay's re-uploads (Dec 13, same branch)
 
@@ -177,5 +177,18 @@ half of the change removed (no stamp in `put_recv_reply`; record not passed to t
 20 runs each on the Mac, no TSan warning. The replay's PUT runs on its fan thread:
 `dcache_replay_stale_ex` → `dcache_put_now` → `efs_client_put_fragments_parallel` → `put_fragments_parallel_once`, which
 reads every reply with `put_recv_reply`; none of these hands the PUT to another thread (no `pthread_create` or PUT pool
-on the path). Source change SHA-256 `6332e0a4da5f997759a68c7582c90d182bbe040ae511b3ef7978a1745fbe1ca1` (changed lines only). Gate NOTRUN.
+on the path). Source change SHA-256 `6332e0a4da5f997759a68c7582c90d182bbe040ae511b3ef7978a1745fbe1ca1` (changed lines only); the two
+removals, hunks only, SHA-256 `37f42902edbf321d12eb1a9c6777fc32562d1a281ff406c57056b1a295fee7d8`. Gate below.
+
+## Gate for both commits, Dec 13: PASS (stage VERIFY)
+
+Head `efa83afcb` against base `devel` `3f1ce59c2`, private libfuse 3.18.3, each arm a `git archive` plus `deps/blake3`.
+
+| run | hosts | base | head |
+|---|---|---|---|
+| `make -i test`, 822 commands, `scripts/test_compare.py` | xefs3 (base), xefs2 (head): x86_64 VMs, Fedora 42, 2 CPUs, `-j2` | 17 did not pass | 17, the same; exit 0 |
+| `make asan-check`, 143 entries | fcstor003, mounts under `/tmp/efs/mounts/k384-asan`, stores in `/data1/09` | 0 failed | 0 failed |
+
+The 17 are RDMA NOTRUN cases and missing sanitizer runtimes and tools on the VMs. `make tsan-check` was not run: the new
+cells ran under TSan on the Mac only.
 
