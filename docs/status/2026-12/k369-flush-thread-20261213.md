@@ -447,11 +447,22 @@ The second count includes one periodic commit per group and second, and both tre
 and 158). The 1.4-commit difference in the means is inside the spread of either tree; its cause is not traced. Logs:
 `amd:/data1/efs/logs/<commit>/k369-suite-<commit>/` and `amd:/data1/efs/logs/k369-alone/`.
 
+**On the fixed head** (`4f69addf1907`, the same amd command, against the merge-base list above): 1,104 commands, 19
+FAIL, 3 NOTRUN, 175 over budget; devel 21 FAIL. Every non-zero exit is counted. 18 are in both lists. Only the branch:
+`test_client_metadata_authority.py` (a 10 s limit), which then passed three times of three alone on both trees. Only
+devel: `test_k106_accept_starved.py handover`, `test_k109_stalled_member_unmount.py`, `test_k137_foreign_hold.py`.
+Logs: `amd:/data1/efs/logs/4f69addf1907/k369-suite-4f69addf1907/`.
+
+**`make -i test`** at `d193bff82` against `c4ee97518` on fcstor011 (ports confined to 21000-21999), compared with
+`scripts/test_compare.py` (`claude/test-compare`, `--host fcstor011`): 820 test commands against 818, 7 did not pass
+in each, **0 only in the branch, 0 only in devel**. Logs: `fcstor011:/data1/08/efs/kv/runs/k369-mt/{head,devel}-test.log`.
+
 ## Limits and what is left
 
 - The bench host ran no `efsd`. The storm on amd had a 473 ms longest pump pass on head (forced), above the 400 ms of
   the cluster check; that check is the K342 session's rerun on the merged head.
-- Not done: the rebase onto a devel with K363 and K347, and the lists and storm runs again on that head. The two
+- Not done: the rebase onto a devel with K363 and K347; then, on that head, the lists and storm runs again and
+  `make asan-check` against a base at or after wave 588 (`8247f1795`, K373). The two
   K367 tests landed after this branch forked and have not run on it; they must pass on the merged head.
 - `test_k36_recovery` fails on both trees here because both predate its fix (`cd9e4f25e`, wave 563).
 - The baseline is devel of Dec 12; later devel commits do not touch `src/kv`, and K363 is still to be merged in.
