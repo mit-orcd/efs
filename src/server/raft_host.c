@@ -10561,6 +10561,7 @@ static void *host_pump(void *arg)
         if (host_persist_durable_tail(h, idx, now_us_(), 1) != EFS_OK)
             efs_telemetry_log(0, "raft-host: shutdown durability failed; checkpoint retained\n");
     }
+    __atomic_store_n(&h->pump_progress_us, 0, __ATOMIC_RELEASE); /* K367: a gone pump is not covered */
     return NULL;
 }
 

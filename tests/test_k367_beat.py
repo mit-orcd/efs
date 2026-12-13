@@ -106,8 +106,8 @@ static void inbox_cell(void)
     while (h.inbox_n < HOST_INBOX_MAX)
         assert(deliver(full, sizeof(full)));
     frame(p, EFS_RAFT_MSG_AE_REQ, 1, 1, 1, 5, 0);
-    p[50] = 9;                             /* a newer commit: the queued frame stays as it was */
-    assert(host_inbox_coalesce(&h, p, sizeof(p)) && !h.inbox[0].buf[50]);
+    p[67] = 9;                             /* a newer commit: the queued frame stays as it was */
+    assert(host_inbox_coalesce(&h, p, sizeof(p)) && !h.inbox[0].buf[67]);
     for (int i = 4; i < HOST_INBOX_MAX; i++)
         assert(!memcmp(h.inbox[i].buf, full, sizeof(full)));
     assert(!host_inbox_coalesce(&h, full, sizeof(full)));          /* a real reply is never merged */
