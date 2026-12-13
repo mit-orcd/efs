@@ -135,19 +135,27 @@ window:
 Source at devel 7f8147418. No code yet. "Publish" means: store this mount's completed writes of the file and wait
 for the member to stamp them.
 
-### Two questions for a ruling
+### Rulings (wave 605)
 
-1. **`ENOSPC`.** Condition 2 names `ENOSPC`; D98 (user) says that while a flush is refused `ENOSPC` the writing mount
-   keeps its own size and mtime. Recommended: keep D98. `stat()` returns 0 with the own size and the local mtime, the
-   one local stamp left. The stat publication's own `ENOSPC` result selects this answer (`delegation.c:360` sets the
-   refused flag only for a recall's flush, so the flag alone is not enough). A `stat()` that fails `ENOSPC` is not in POSIX's error list, and `rm` stats a name before it
-   unlinks it, so it could stop the user freeing space.
-2. **Lookup replies.** Recommended: a LOOKUP publishes nothing. `stat()` by path is a LOOKUP and then a GETATTR (attribute
-   timeout 0, `lookup.c:21`), and the GETATTR publishes. Publishing in LOOKUP would also run on `open()`, `unlink()`
-   and `rename()` by path, inside the kernel's directory lock, and a failure there must not stop `unlink()`. Cost:
-   `statx(AT_STATX_DONT_SYNC)` may show the LOOKUP reply (stored mtime from before the write). The kernel re-asking is
-   not measured; case `stat_by_path` checks it. If it fails, add the same call at the top of
-   `lookup_regular_barrier` (`lookup.c:288`, ahead of the `proved` shortcut at 295), ignoring its failure there.
+1. **Full store.** D98 stands: while the mount's flush is refused `ENOSPC`, `stat()` returns 0 with the local size and
+   mtime, so it never stops `rm` freeing space. The stat publication's own `ENOSPC` result selects this answer as well
+   as the refused flag (`delegation.c:360` sets the flag only for a recall's flush). The P entry names the one
+   exception: `st_mtime` may move once, when space returns and the data is stored.
+2. **A LOOKUP publishes nothing.** Its reply for a file with unstored writes must carry attribute timeout zero, so that
+   the kernel sends the GETATTR, which publishes.
+
+### Reply timeouts today: already zero, no change
+
+Every attribute and entry timeout the client sends is 0: `fill_entry` sets `attr_timeout` and `entry_timeout`
+(`lookup.c:21-22`) for LOOKUP, CREATE and the other entry replies, and GETATTR and SETATTR reply with 0.0
+(`ll_run.c:94`, `119`). Nothing else assigns either field, and writeback cache is off (`plock_init.c:885`). So ruling 2
+needs no code. That the kernel then sends the GETATTR is its behaviour, not shown by this source: `stat_by_path`
+proves it.
+
+A LOOKUP reply for a file this mount holds unstored writes of gives, today, the write-time local mtime: the reply row
+goes through `adopt_lookup` when the mount holds the file's rights (`lookup.c:331`), which copies the local mtime
+(`ops.c:1401-1402`). After option B it gives the member's stored mtime, from before the write, with the local size.
+`statx(AT_STATX_DONT_SYNC)` can show that reply.
 
 ### The one place
 
@@ -169,7 +177,7 @@ A getattr that parks for a barrier and resumes runs the helper again; it then pu
 |---|---|---|
 | `stat()`/`fstat()`/`statx()`: GETATTR | `ll_run.c:77` to `getattr.c:180` | the call above |
 | `create`/`link`/`mkdir`/`.`/`..` entry replies | `lookup.c:243` to `getattr.c:180` | covered (so `link()` of a dirty file publishes) |
-| LOOKUP by name | `lookup.c:288` | question 2 |
+| LOOKUP by name | `lookup.c:288` | publishes nothing (ruling 2); its reply already has timeout 0 |
 | SETATTR reply | `lookup.c:547`, `getattr.c:167` | nothing: the change barrier already takes this mount's rights back, which publishes (confirm by case) |
 | CREATE reply for a new file | `ll_run.c:823` | nothing: no writes yet |
 | readdir | `getattr.c` `fuse_add_direntry` | nothing: `d_ino` and `d_type` only |
@@ -182,7 +190,7 @@ measured below.
 ### What is removed
 
 The overlay leaves the GETATTR path: `efs_client_stat_open` (`ops.c:1439`, `1482`) returns the member's row, size and
-mtime, except while the flush is refused (question 1). Keeping the size there would pair this mount's size with the
+mtime, except while the flush is refused (ruling 1). Keeping the size there would pair this mount's size with the
 stored mtime, and the next look would show the same size with a later mtime. The other callers keep the size, because
 `read()`, `lseek()`, truncate and the kernel's end of file after a LOOKUP need it, and copy the mtime
 (`ops.c:1401-1402`) only while the flush is refused:
@@ -208,7 +216,7 @@ unchanged. One more local value: `efs_client_stat_open` answers success with the
 |---|---|---|
 | success | 0 | 0, stored values |
 | member down, no quorum, busy past its bound, I/O error | -1 `EIO` | -1 `EIO` (K204: no `EBUSY`) |
-| refused, store full | -1 `ENOSPC` | question 1 (recommended: 0, D98) |
+| refused, store full | -1 `ENOSPC` | 0, local values (ruling 1, D98) |
 | signal while waiting | -1 `EINTR` | -1 `EINTR` (needs the watch above) |
 
 A failed `stat()` leaves the bytes buffered and does not call `efs_file_sync_error` (`support.c:476`), so the next
@@ -217,6 +225,11 @@ finds nothing to send (`write.c:3723`, no commit), and reads the same row. A `wr
 show in the size and not in the mtime; POSIX leaves their order open.
 
 ## Test plan (option B)
+
+**Step 2 first: measure the kernel's own GETATTRs** on `O_APPEND` writes and on `lseek(SEEK_END)`, before any code.
+Devel is enough: one mount, 1,000 of each with no `stat()`, counting GETATTR requests in libfuse's `-d` log (not tried
+with `efs-fuse`; failing that, the `RPC-PROF` `getattr=` delta). If there is one per call, each appended line becomes a
+publication and cost case (a) decides.
 
 `tests/test_k374_stat_publish.py`, new, in `test-long` with a `tests/budgets.tsv` row: `k33_daemons` cluster, A on
 member 1 and B on member 2, as `test_k236_cross_mount.py`. "Times" means `st_mtime`, `st_ctime` and `st_size`.
@@ -232,7 +245,7 @@ member 1 and B on member 2, as `test_k236_cross_mount.py`. "Times" means `st_mti
 | `two_processes_one_value` | two processes `fstat` one dirty file at once: equal | green |
 | `publish_fails_then_fsync` | fault on: `fstat` `EIO`, `fsync` `EIO`; off: `fsync` 0, B reads every byte | red |
 | `signal_during_publish` | slow publication, signal: `EINTR`, next `fsync` 0 | red |
-| `full_store_owner` | small quota: per question 1; `rm` succeeds | green |
+| `full_store_owner` | a flush refused `ENOSPC`: `stat()` returns 0 with local values; `unlink()` of another file succeeds; space returns; `stat()` shows the stored time | green |
 | `chmod_dirty_file` | A `chmod`s with unstored writes: A's `fstat` and B's `stat` equal | green |
 | `stat_under_writer` | a second thread appends while A and B `stat`: the same size never comes with two mtimes | red |
 
