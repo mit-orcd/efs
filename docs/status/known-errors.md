@@ -20,6 +20,7 @@ Each entry says, as a storage engineer would: the system call, the condition, wh
 | [K346](k/K346.md) | `truncate()` of a 300 MiB file to 10 MiB in the seven-mount suite, with an unlanded K342 patch | -1 `EIO` or `EBUSY`, yet the file has the new size | 0, or -1 with the size unchanged | 1 of 9 runs on intel1 (Dec 12), none on devel | Correct bytes, wrong answer |
 | [K350](k/K350.md) | First `write()` of a new 68 KiB fragment file on node9900's striped XFS store (el9 5.14), while the allocator works inside some regions of an aged allocation group | Returns the full count, but about 6 ms of system CPU instead of under 1 ms; one writer's rate falls to about a seventh | 0 | node9900 only; about a third of first writes in a slow region, none after; never on efs1 (6.19) | Correct |
 | [K348](k/K348.md) | `fsync()` in the seven-mount suite while another call on the same file holds its append lock | -1 `EBUSY` after 30 s, once | 0 | 1 of 12 runs on intel1, devel with stamps (Dec 12) | Not known; bytes kept in the client cache |
+| [K375](k/K375.md) | `unlink()` retried with the file's current identity after a stale refusal, in `test_k126_victim` under test-long load | -1 `EIO` (status 5), once | 0, name removed | 1 of 6 runs on intel2 (Dec 13, K363 head); 0 in 20 runs since | Correct |
 
 ## Candidates, not parked
 
