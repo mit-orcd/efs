@@ -68,6 +68,9 @@ try:
     assert rc==0 and 'rc=0' in out,out
     assert kd.fuse_ok(),'NOTRUN: FUSE prerequisites absent'
     mount=kd.Mount(c,1,'mnt')
+    sys.path.insert(0,str(root/'tests/live'))
+    from query_timing import wait_indexed
+    wait_indexed(mount.path,60)  # so the cases time a refresh, not the first catalog build
     args=[sys.executable,str(root/'tests/posix/posix_suite.py'),str(mount.path),
           '--suite','extras','--filter','virt_','--jobs','3','--results',str(a.out/'cases.tsv')]
     (a.out/'command.json').write_text(json.dumps(args)+'\n')
