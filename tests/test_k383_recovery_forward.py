@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""K383: recovery's degraded-mark check and mark write are forwarded on 4+ members. A forward whose
+"""K383: recovery's degraded-mark check and mark writes (chunk and packed segment) are forwarded on 4+ members. A forward whose
 connection drops must be retried; a local KV read error, or the peer's own EFS_ERR_IO, still ends the
 mark in FAILED. Sliced from the real sources: rv_mark and its transient test (recovery.c), the check and
-mark wrappers, host_bg_propose and submit's DEGRADED_CHECK block (raft_host.c). Stubbed: host_remote_cmd
+mark wrappers, host_bg_propose, pack_propose and submit's DEGRADED_CHECK block (raft_host.c), and the
+segment mark down to it (segment_rebuild.c). Stubbed: host_remote_cmd
 (a dropped connection is its return of IO with the reply still zeroed, as host_rpc_submit leaves it)."""
 import os, shutil, subprocess, sys, tempfile, shlex
 from pathlib import Path
@@ -12,6 +13,7 @@ sys.path.insert(0, str(root / 'tests'))
 from sanitize_env import cflags, timeout
 
 recovery = (root / 'src/server/recovery.c').read_text()
+segment = (root / 'src/server/segment_rebuild.c').read_text()
 host = (root / 'src/server/raft_host.c').read_text()
 
 
@@ -27,6 +29,8 @@ code = r'''
 #include <stdlib.h>
 #include <string.h>
 #include "efs/meta_apply.h"
+#include "efs/meta_cmd.h"
+#include "efs/pack_mapping.h"
 #include "efs/protocol.h"
 struct efs_raft;
 struct efs_raft_host { pthread_mutex_t mu; int running; };
@@ -34,7 +38,7 @@ static struct efs_raft_host the_host = {PTHREAD_MUTEX_INITIALIZER, 1}, *g_host =
 
 /* the script of one scenario */
 static int hosted, local_rc, peer_rc, drop_check, drop_mark, have_mark;
-static int failed, waits, checks, marks;
+static int failed, waits, checks, marks, seg_bit;
 
 static void server_degraded_mark_encode(uint8_t *m, const struct efs_meta_degraded *d)
 { (void)d; memset(m, 0, EFS_REBUILD_MARK_LEN); }
@@ -51,10 +55,12 @@ static int host_remote_cmd(struct efs_raft_host *h, uint8_t g, const uint8_t *cm
     memset(rep, 0, sizeof(*rep));
     rep->leader_hint = -1;
     int check = cmd[0] == EFS_MD_REQ_DEGRADED_CHECK;
+    if (cmd[0] == EFS_MD_CMD_PACK_DEGRADED) seg_bit = 1; /* applied only if the reply below is OK */
     int *drop = check ? &drop_check : &drop_mark;
     check ? checks++ : marks++;
-    if (*drop) { (*drop)--; return EFS_ERR_IO; }
+    if (*drop) { (*drop)--; seg_bit &= 2; return EFS_ERR_IO; }
     rep->rc = peer_rc ? peer_rc : check ? (have_mark ? EFS_OK : EFS_ERR_NOT_FOUND) : EFS_OK;
+    if (seg_bit == 1) seg_bit = rep->rc == EFS_OK ? 2 : 0;
     return rep->rc;
 }
 /* this member neither hosts a replica of the mark's group nor leads it */
@@ -86,8 +92,13 @@ static void server_raft_host_submit(const uint8_t *payload, uint32_t plen, struc
 ''' + cut(host, '    if(clen && cmd[0]==EFS_MD_REQ_DEGRADED_CHECK) {', '    if(clen && cmd[0]==EFS_MD_REQ_PUT_ORPHAN_PROOF) {') + r'''
 }
 ''' + cut(host, 'int server_raft_host_degraded_check(', 'static int host_degraded_check(') \
-    + cut(host, 'int server_raft_host_recovery_mark(', '/* W64') + r'''
-static struct { pthread_mutex_t mu; struct efs_recovery_stats st; struct efs_meta_degraded *marks;
+    + cut(host, 'int server_raft_host_recovery_mark(', '/* W64') \
+    + cut(host, 'int server_raft_host_pack_propose(', '/* Keep fresh metadata proofs') \
+    + cut(segment, 'static void sr_put64(', 'static uint32_t sr_get32(') \
+    + cut(segment, 'static int sr_propose(', '/* Mark fragment fi of a segment') + r'''
+''' + cut(recovery, 'struct rv_seg {', '\n};') + r'''
+};
+static struct { pthread_mutex_t mu; struct rv_seg *segs; uint32_t nsegs, capsegs; struct efs_recovery_stats st; struct efs_meta_degraded *marks;
                 uint32_t nmarks, capmarks; } rv = {.mu = PTHREAD_MUTEX_INITIALIZER};
 #define RV_ADD(field, n) do { pthread_mutex_lock(&rv.mu); rv.st.field += (n); pthread_mutex_unlock(&rv.mu); } while (0)
 #define RV_RETRY_MS 500u
@@ -101,6 +112,11 @@ static int rv_grow(void **a, uint32_t n, uint32_t *cap, size_t one)
 { if (n < *cap) return 0; void *p = realloc(*a, (n + 8) * one); if (!p) return -1; *a = p; *cap = n + 8; return 0; }
 ''' + cut(recovery, 'static int rv_transient(int rc)', 'static int rv_fail(') \
     + cut(recovery, 'static int rv_note_mark(', '/* Is this store\'s fragment') + r'''
+/* the segment's row as this member reads it: the mark is there once a forward was answered OK */
+static int rv_seg_state(const struct rv_seg *g, uint32_t *mask)
+{ *mask = seg_bit == 2 ? 1u << g->fi : 0; return EFS_OK; }
+#define rv_seg_unrecoverable(g, m, l) ((void)0)
+''' + cut(recovery, 'static int rv_seg_mark(', '/* A packed segment fragment the metadata places here') + r'''
 static int bad;
 static void run(const char *name, int want_rc, int want_failed, uint64_t want_already, uint64_t want_marked)
 {
@@ -117,6 +133,18 @@ static void run(const char *name, int want_rc, int want_failed, uint64_t want_al
     bad += !ok;
     hosted = local_rc = peer_rc = drop_check = drop_mark = have_mark = 0;
 }
+static void run_segment(const char *name, int want_rc, int want_failed)
+{
+    struct rv_seg g = {.group = 2, .fi = 0, .id = 7, .gen = 1};
+    memset(&rv.st, 0, sizeof(rv.st));
+    failed = waits = seg_bit = 0;
+    int rc = rv_seg_mark(&g);
+    int ok = rc == want_rc && failed == want_failed && rv.st.segments_marked == !want_failed;
+    printf("%s: %s: rc %d, %s, segments marked %llu\n", ok ? "PASS" : "FAIL", name, rc,
+           failed ? "FAILED" : "running", (unsigned long long)rv.st.segments_marked);
+    bad += !ok;
+    peer_rc = drop_mark = 0;
+}
 int main(void)
 {
     have_mark = 1; drop_check = 1;
@@ -127,7 +155,12 @@ int main(void)
     run("local KV read error in the check", -1, 1, 0, 0);
     peer_rc = EFS_ERR_IO;
     run("the peer answers EFS_ERR_IO", -1, 1, 0, 0);
+    drop_mark = 1;
+    run_segment("connection drops during the forwarded segment mark", 0, 0);
+    peer_rc = EFS_ERR_IO;
+    run_segment("the peer answers EFS_ERR_IO to the segment mark", -1, 1);
     free(rv.marks);
+    free(rv.segs);
     return bad != 0;
 }
 '''
