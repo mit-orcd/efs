@@ -359,7 +359,9 @@ Fixed by `8803ab1e1` and `9af5c7af3` (one named constant and a static assert); `
 - **What a program gets if that heap allocation fails** (from the source; no run injects it): `readdir()` returns
   `EIO`. `rmdir()`, and `rename()` onto a directory, check emptiness on the leader before proposing, and a failure there
   also returns `EIO` with nothing changed. `rmdir()` checks again when its entry applies; an allocation failure there
-  is not a verdict, so the member retries the entry and the call waits. The other scan limit, 256 segments returning
+  is not a verdict, so the member retries the entry and the call waits. Each attempt is logged, `raft-host: apply rmdir rc=<rc> index=<n> parent=<ino> name=<name>`
+  (`src/server/raft_host.c:2446`), a routine line that a full log queue drops and counts. K199 halts a group only for
+  a commit that can never apply, so none happens here. The other scan limit, 256 segments returning
   `EBUSY` (`KV_LSM_SNAPSHOT_SCAN_SEGS`), is on the query-snapshot scans, not on these calls, and is the same on devel.
 - The head's later move of that constant to the header leaves the seven `src/kv` objects' code identical to
   `5a45b465e`'s, and the 27 harnesses that name `kv_lsm` pass (fcstor011), so the runs above stand.
