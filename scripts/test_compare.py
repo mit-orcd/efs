@@ -15,7 +15,9 @@ Kinds: EXIT, ABORT, SIGNAL, TIMEOUT (make and shell lines), FAIL (a FAIL line
 that is not an expected one), NORESULT (a test printed no verdict), NOTRUN, and
 MISSING (started in BASE, not in HEAD: a cut or aborted log).
 --host selects the rows of tests/known_env_failures.tsv; they are printed as
-KNOWN, never dropped. Exit 0: HEAD adds nothing unknown; 1: it does; 2: an arm
+KNOWN, never dropped. Exit 0: HEAD adds nothing unknown and both arms ran the
+same number of tests; 1: it adds something, or the counts differ by more than
+the known tests present in one arm only (a branch that adds a test says so here); 2: an arm
 shows no test or is a cut summary (nothing to compare).
 """
 import argparse, fnmatch, re, subprocess, sys, tempfile
@@ -147,14 +149,14 @@ def main(argv=None):
             print(f'== {label} {path}: {e}')
             return 2
         if not started:
-            print(f'== {label} {path}: no test found (not a make -i test log or a summary.txt with tests)')
+            print(f'== {label} {path}: 0 test commands: not a make -i test log or a summary.txt with tests)')
             return 2
-        arms.append((set(started), bad, text.startswith('TOTAL ')))
+        arms.append((set(started), bad, text.startswith('TOTAL '), len(started)))
         print(f'== {label}: {len(started)} test commands, {len(bad)} did not pass')
         for (name, kind), line in sorted(bad.items()):
             why = known(rows, name)
             print(f'  {kind:8} {name}\n           {f"KNOWN: {why}" if why else line}')
-    (base_ran, base, base_summary), (head_ran, head, head_summary) = arms
+    (base_ran, base, base_summary, base_count), (head_ran, head, head_summary, head_count) = arms
     missing = base_ran - head_ran
     if base_summary != head_summary:
         missing = set()
@@ -166,7 +168,15 @@ def main(argv=None):
     for sign, keys in (('+', new), ('-', gone)):
         for name, kind in keys:
             print(f'  {sign} {kind:8} {name}{"  (KNOWN)" if known(rows, name) else ""}')
-    return 1 if unknown else 0
+    # only a make log names its passing tests, so only there can a known row explain the gap
+    extra = head_ran - base_ran if head_count > base_count else base_ran - head_ran
+    gap = abs(head_count - base_count)
+    explained = 0 if base_summary or head_summary else sum(1 for n in extra if known(rows, n))
+    print(f'== test count: base {base_count}, head {head_count}, differ by {gap}, {explained} explained by known failures')
+    if not (base_summary or head_summary):
+        for name in sorted(head_ran - base_ran):
+            print(f'  + ADDED    {name}')
+    return 1 if unknown or gap > explained else 0
 
 
 if __name__ == '__main__':

@@ -243,7 +243,9 @@ did not pass and the difference, marks the rows of
 `tests/known_env_failures.tsv` as KNOWN, and exits 1 on anything new in HEAD.
 It also reads the gate runner's `summary.txt`, which names only failed and
 NOTRUN commands, so a passing command's FAIL lines are not checked there. A
-log with no test in it is an error (exit 2).
+log with no test in it is an error (exit 2). It prints each arm's test count and
+exits 1 when they differ by more than the known-failures rows explain, so a
+branch that adds a test reports it that way.
 `scripts/make_test_summary.sh` runs `test-all` by default; set
 `EFS_TEST_TARGET=test` or `test-long` to run one group. It writes
 `timings.tsv`, slowest first, to keep the split honest. With

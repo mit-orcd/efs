@@ -85,7 +85,14 @@ rc, out = compare(ok, red, '--host', 'xefs2')  # known: shown, not counted
 assert rc == 0 and 'KNOWN: no such runtime' in out and '(KNOWN)' in out, out
 rc, out = compare(ok, 'python3 tests/test_a.py\nPASS\n')  # a cut log
 assert rc == 1 and '+ MISSING  ./tests/test_abort' in out, out
-assert compare(ok, '')[0] == 2
+assert compare(ok, '')[0] == 2 and compare('', ok)[0] == 2
+assert compare(ok, 'python3 tests/test_a.py\nPASS\n', '--host', 'xefs2')[0] == 0  # gap explained by a known test
+more = ok + 'python3 tests/test_b.py\nPASS\n'
+for pair in ((ok, more), (more, 'python3 tests/test_a.py\nPASS\n')):  # counts differ, not explained
+    rc, out = compare(*pair, '--host', 'xefs2')
+    assert rc == 1 and 'test count: base' in out, out
+rc, out = compare(ok, more)
+assert '+ ADDED    python3 tests/test_b.py' in out and '2 test commands' in out and '3 test commands' in out, out
 # make_test_summary.sh's summary.txt: the gate runner's format
 SUMMARY = ('TOTAL 9 FAIL 4 NOTRUN 1 STATUS FAIL (1s) OVERBUDGET 1 BUILD 1s\n'
            '1\t1\tpython3 tests/test_exit.py\tAssertionError: a\ttab\ttmp/fail-1.log\n'
@@ -103,6 +110,7 @@ assert compare(SUMMARY, SUMMARY)[0] == 0
 passed = 'TOTAL 9 FAIL 0 NOTRUN 0 STATUS PASS (1s)\n'
 rc, out = compare(passed, SUMMARY)
 assert rc == 1 and '+ ABORT    ./tests/test_abort' in out, out
+assert compare(passed, passed.replace('TOTAL 9', 'TOTAL 10'))[0] == 1
 rc, out = compare(passed, passed.replace('TOTAL 9', 'TOTAL 8'))
 assert rc == 1 and 'MISSING' in out, out
 # no test found, or a cut summary, is an error, never an empty list
