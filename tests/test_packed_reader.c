@@ -6,7 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 static uint8_t *fragments[3];
-static uint8_t sums[3][32];
+static uint8_t sums[3][EFS_SUM_SIZE];
 static int missing = -1, corrupt = -1, busy, calls, owned_mode;
 static uint64_t expected_id, expected_gen;
 static int fetch(void *context, efs_node_id_t node, uint64_t id, uint64_t generation,
