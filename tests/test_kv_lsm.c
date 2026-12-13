@@ -577,6 +577,10 @@ static void test_bulk_auto_compact(void)
         snprintf(v, sizeof(v), "value-for-%06d-padding-padding", i);
         if (put_s(kv, k, v) != EFS_OK)
             bad++;
+        /* A put does not wait for the flush thread (K369): without this a slow host writes everything out in a
+         * few large flushes and L0 never holds enough files to compact. */
+        if (i % 300 == 299 && efs_kv_lsm_flush(kv) != EFS_OK)
+            bad++;
     }
     CHECK(bad == 0, "bulk puts");
     for (i = 0; i < 4000; i += 3) {

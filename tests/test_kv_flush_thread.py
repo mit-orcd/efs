@@ -28,6 +28,19 @@ static const char *die_at = "";
 static int hold, held;
 static pthread_mutex_t gate = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t gate_cv = PTHREAD_COND_INITIALIZER;
+/* A running export parked at its first segment, and the bytes of memtables freed. */
+static int export_hold, export_held;
+static uint64_t cleared;
+void seam_clear(struct kv_mtab *m) {
+    __atomic_add_fetch(&cleared, m->bytes, __ATOMIC_RELAXED);
+    kv_mtab_clear(m);
+}
+int seam_open(const char *path, struct kv_seg **out) {
+    pthread_mutex_lock(&gate);
+    while (export_hold) { export_held = 1; pthread_cond_broadcast(&gate_cv); pthread_cond_wait(&gate_cv, &gate); }
+    pthread_mutex_unlock(&gate);
+    return kv_seg_open(path, out);
+}
 static void die(const char *point) { if (!strcmp(die_at, point)) _exit(0); }
 int seam_finish(struct kv_seg_w *w) {
     pthread_mutex_lock(&gate);
@@ -125,12 +138,29 @@ static void held_flush(struct efs_kv *kv, const char *dir) {
         snprintf(early.path[g], sizeof(early.path[g]), "%s.early%d", dir, g);
         snprintf(late.path[g], sizeof(late.path[g]), "%s.late%d", dir, g);
     }
+    struct efs_kv_lsm_view *queued = NULL; /* the other group's view, pinned and waiting its turn */
+    assert(!efs_kv_lsm_view_pin(kv, &queued));
+    struct efs_kv_lsm_stats frozen;
+    assert(!efs_kv_lsm_stats(kv, &frozen) && frozen.mt_bytes);
+    pthread_mutex_lock(&gate); export_hold = 1; export_held = 0; pthread_mutex_unlock(&gate);
+    __atomic_store_n(&cleared, 0, __ATOMIC_RELAXED);
     pthread_t t;
     assert(!pthread_create(&t, NULL, export_main, &early));
     usleep(200000);
     assert(!__atomic_load_n(&early.done, __ATOMIC_ACQUIRE)); /* not before the rows are durable */
     release();
+    pthread_mutex_lock(&gate); while (!export_held) pthread_cond_wait(&gate_cv, &gate); pthread_mutex_unlock(&gate);
+    /* The export is running, both views are still pinned: the frozen memtable goes when its flush ends. */
+    for (int i = 0; i < 10000 && __atomic_load_n(&cleared, __ATOMIC_RELAXED) < frozen.mt_bytes; i++) usleep(1000);
+    printf("frozen memtable %llu bytes, freed with the export still running %llu\n",
+           (unsigned long long)frozen.mt_bytes, (unsigned long long)__atomic_load_n(&cleared, __ATOMIC_RELAXED));
+    assert(__atomic_load_n(&cleared, __ATOMIC_RELAXED) >= frozen.mt_bytes);
+    assert(!__atomic_load_n(&early.done, __ATOMIC_ACQUIRE));
+    { uint8_t k[EFS_KV_KEY_MAX]; uint32_t n = key_of(2, k), vn = 8; uint64_t got = 0; /* the swapped view reads */
+      assert(!efs_kv_lsm_view_get(queued, k, n, (uint8_t *)&got, &vn) && got == want(2, 2)); }
+    pthread_mutex_lock(&gate); export_hold = 0; pthread_cond_broadcast(&gate_cv); pthread_mutex_unlock(&gate);
     assert(!pthread_join(t, NULL));
+    efs_kv_lsm_view_unpin(queued);
     assert(!efs_kv_lsm_flush(kv));
     assert(!efs_kv_lsm_view_pin(kv, &late.v));
     export_main(&late);
@@ -263,9 +293,13 @@ with tempfile.TemporaryDirectory(prefix='efs-kv-flush-thread-') as td:
     obj, binary = d / 'compact.o', d / 'test'
     flags = ['-std=gnu11', '-D_GNU_SOURCE', '-Wall', '-Wextra', '-Werror', '-I'+str(root/'include'),
              '-I'+str(root/'src/kv'), '-pthread', *extra, *shlex.split(os.environ.get('FLUSH_TEST_CFLAGS', ''))]
-    seams = ['-Dkv_seg_w_finish=seam_finish', '-Dkv_manifest_publish=seam_publish', '-Dkv_wal_drop_old=seam_drop']
+    seams = ['-Dkv_seg_w_finish=seam_finish', '-Dkv_manifest_publish=seam_publish', '-Dkv_wal_drop_old=seam_drop',
+             '-Dkv_mtab_clear=seam_clear']
     subprocess.run(cc + flags + seams + ['-c', str(root/'src/kv/kv_compact.c'), '-o', str(obj)], check=True)
-    subprocess.run(cc + flags + [str(c), str(obj), str(root/'libefs.a'), '-lm', '-ldl', '-o', str(binary)], check=True)
+    lsm = d / 'lsm.o'
+    subprocess.run(cc + flags + ['-I'+str(root/'deps/blake3'), '-Wno-format-truncation', '-Dkv_seg_open=seam_open', '-c', str(root/'src/kv/kv_lsm.c'),
+                                 '-o', str(lsm)], check=True)
+    subprocess.run(cc + flags + [str(c), str(obj), str(lsm), str(root/'libefs.a'), '-lm', '-ldl', '-o', str(binary)], check=True)
     subprocess.run([str(binary), 'held', str(d/'held')], check=True, timeout=120)
     subprocess.run([str(binary), 'read3', str(d/'held')], check=True, timeout=60)
     for point in ('segment', 'before-manifest', 'after-manifest', 'after-drop'):

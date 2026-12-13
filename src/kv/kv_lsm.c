@@ -1460,6 +1460,9 @@ static void lsm_destroy(void *ctx)
         return;
     kv_flusher_stop(l);
     kv_compactor_stop(l);
+    for (struct efs_kv_lsm_view *v = l->held; v; v = v->next)
+        v->l = NULL; /* its flush failed: the view outlives the store with its memtable */
+    l->held = NULL;
     kv_imm_unref(l->imm);
     l->imm = NULL;
     kv_wal_close(l->wal);
@@ -2068,12 +2071,23 @@ int efs_kv_lsm_sync_covered(struct efs_kv *kv,uint64_t prefix,int *covered)
         kv_wal_sync_covered(l->wal,prefix,covered);
 }
 
-struct efs_kv_lsm_view {
-    struct kv_seg **seg;
-    uint32_t n;
-    struct kv_imm *imm; /* newer than every segment, or NULL */
-    struct kv_lsm *l;
-};
+void kv_views_publish(struct kv_lsm *l, const struct seg_slot *neu, uint32_t nneu)
+{
+    struct efs_kv_lsm_view *v;
+
+    while ((v = l->held)) {
+        l->held = v->next;
+        /* Room for KV_RANGE_N was allocated at the pin; newest first, like l0. */
+        memmove(v->seg + nneu, v->seg, v->n * sizeof(*v->seg));
+        for (uint32_t i = 0; i < nneu; i++) {
+            v->seg[i] = neu[nneu - 1 - i].seg;
+            kv_seg_pin(v->seg[i]);
+        }
+        v->n += nneu;
+        kv_imm_unref(v->imm);
+        __atomic_store_n(&v->imm, NULL, __ATOMIC_RELEASE);
+    }
+}
 
 int efs_kv_lsm_view_pin(struct efs_kv *kv, struct efs_kv_lsm_view **out)
 {
@@ -2098,7 +2112,8 @@ int efs_kv_lsm_view_pin(struct efs_kv *kv, struct efs_kv_lsm_view **out)
             return rc;
         }
     }
-    v->seg = calloc(l->n_l0 + l->n_l1 ? l->n_l0 + l->n_l1 : 1,
+    const int take_imm = l->imm && !l->imm->in_l0;
+    v->seg = calloc((size_t)l->n_l0 + l->n_l1 + (take_imm ? KV_RANGE_N : 1),
                     sizeof(*v->seg));
     if (!v->seg) {
         lsm_unlock(l);
@@ -2106,9 +2121,13 @@ int efs_kv_lsm_view_pin(struct efs_kv *kv, struct efs_kv_lsm_view **out)
         return EFS_ERR_NOMEM;
     }
     v->l = l;
-    v->imm = l->imm;
-    if (v->imm)
+    v->gen = l->imm ? l->imm->gen : 0;
+    if (take_imm) {
+        v->imm = l->imm;
         __atomic_add_fetch(&v->imm->refs, 1, __ATOMIC_RELAXED);
+        v->next = l->held;
+        l->held = v;
+    }
     for (i = 0; i < l->n_l0; i++) {
         v->seg[v->n] = l->l0[i].seg;
         kv_seg_pin(v->seg[v->n]);
@@ -2124,8 +2143,8 @@ int efs_kv_lsm_view_pin(struct efs_kv *kv, struct efs_kv_lsm_view **out)
     return EFS_OK;
 }
 
-int efs_kv_lsm_view_get(struct efs_kv_lsm_view *v, const uint8_t *key,
-                        uint32_t klen, uint8_t *val, uint32_t *vlen)
+static int view_get_locked(struct efs_kv_lsm_view *v, const uint8_t *key,
+                           uint32_t klen, uint8_t *val, uint32_t *vlen)
 {
     struct kv_buf b;
     uint32_t i;
@@ -2179,12 +2198,35 @@ int efs_kv_lsm_view_get(struct efs_kv_lsm_view *v, const uint8_t *key,
     return EFS_ERR_NOT_FOUND;
 }
 
+/* Shared lock: the flush thread swaps the memtable for segments under the exclusive one. */
+int efs_kv_lsm_view_get(struct efs_kv_lsm_view *v, const uint8_t *key,
+                        uint32_t klen, uint8_t *val, uint32_t *vlen)
+{
+    if (!v || !key || klen == 0 || !vlen)
+        return EFS_ERR_INVAL;
+    int taken = v->l ? lsm_rlock(v->l) : 0;
+    int rc = view_get_locked(v, key, klen, val, vlen);
+    if (v->l)
+        lsm_runlock(v->l, taken);
+    return rc;
+}
+
 void efs_kv_lsm_view_unpin(struct efs_kv_lsm_view *v)
 {
     uint32_t i;
 
     if (!v)
         return;
+    /* A view whose memtable reached L0, or whose store is closed, is on no list. */
+    if (v->l && __atomic_load_n(&v->imm, __ATOMIC_ACQUIRE)) {
+        lsm_lock(v->l);
+        for (struct efs_kv_lsm_view **p = &v->l->held; *p; p = &(*p)->next)
+            if (*p == v) {
+                *p = v->next;
+                break;
+            }
+        lsm_unlock(v->l);
+    }
     for (i = 0; i < v->n; i++)
         kv_seg_unpin(v->seg[i]);
     kv_imm_unref(v->imm);
@@ -2653,19 +2695,19 @@ int efs_kv_lsm_view_export(struct efs_kv_lsm_view *v, uint8_t group,
     }
     /* Raft compacts its log on the strength of this file: the rows must be durable here first. This runs
      * off the pump, so waiting for the flush costs no heartbeat. */
-    if (v->imm) {
+    if (v->gen) { /* by then the flush has swapped the memtable out of the view */
         struct kv_lsm *l = v->l;
         lsm_lock(l);
-        while (l->done_gen < v->imm->gen && !l->io_failed)
+        while (l->done_gen < v->gen && !l->io_failed)
             lsm_cond_wait(l, &l->cv);
-        rc = l->done_gen >= v->imm->gen ? EFS_OK : EFS_ERR_IO;
+        rc = l->done_gen >= v->gen ? EFS_OK : EFS_ERR_IO;
         lsm_unlock(l);
         if (rc != EFS_OK) {
             free(wkbuf);
             return rc;
         }
     }
-    cap = v->n + 1;
+    cap = v->n ? v->n : 1;
     src = calloc(cap, sizeof(*src));
     heap = calloc(cap, sizeof(*heap));
     if (!src || !heap) {
@@ -2673,13 +2715,6 @@ int efs_kv_lsm_view_export(struct efs_kv_lsm_view *v, uint8_t group,
         free(heap);
         free(wkbuf);
         return EFS_ERR_NOMEM;
-    }
-    if (v->imm) { /* source 0 wins ties */
-        src[0].mt = &v->imm->mt;
-        rc = vx_pull(&src[0]);
-        if (rc != EFS_OK)
-            goto out;
-        nsrc = 1;
     }
     for (i = 0; i < v->n; i++) {
         const char *sp = kv_seg_filepath(v->seg[i]);

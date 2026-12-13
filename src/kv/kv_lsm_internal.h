@@ -214,6 +214,7 @@ struct kv_imm {
     uint64_t upto;            /* last WAL append number in it */
     int switched;             /* the log moved on: older files hold only what is in here */
     uint64_t query[4096];     /* query_revision at the freeze */
+    int in_l0;                /* its segments are in L0: a view pinned now takes those, not this */
 };
 
 static inline void kv_imm_unref(struct kv_imm *im)
@@ -224,6 +225,16 @@ static inline void kv_imm_unref(struct kv_imm *im)
         free(im);
     }
 }
+
+/* A pinned view: the segments of that moment, newest first. */
+struct efs_kv_lsm_view {
+    struct kv_seg **seg;
+    uint32_t n;
+    struct kv_imm *imm; /* newer than every segment, held only until its flush puts it in L0 */
+    uint64_t gen;       /* done_gen reaches it once every row of the view is durable */
+    struct kv_lsm *l;
+    struct efs_kv_lsm_view *next; /* l->held */
+};
 
 struct kv_lsm {
     void (*decode_error)(void *, const uint8_t *, uint32_t);
@@ -278,6 +289,7 @@ struct kv_lsm {
     pthread_cond_t flush_cv;
     int flush_started, flush_stop, flush_todo, flush_rc;
     struct kv_imm *imm;       /* NULL when nothing is being flushed */
+    struct efs_kv_lsm_view *held; /* views holding imm until it is in L0 */
     uint64_t freeze_gen, done_gen;
     int manifest_busy;
     uint64_t l0_cap_bytes;  /* K22: cfg.l0_bytes or KV_LSM_L0_BYTES */
@@ -563,6 +575,8 @@ int kv_manifest_write(struct kv_lsm *l);
 /* Caller holds mu. Waits for manifest_busy, writes the lists as they stand; with drop_mu (outermost hold only)
  * mu is released across the file I/O. */
 int kv_manifest_publish(struct kv_lsm *l, int drop_mu);
+/* The flush put `neu` in L0: every view holding the frozen memtable takes these segments instead (lock held). */
+void kv_views_publish(struct kv_lsm *l, const struct seg_slot *neu, uint32_t nneu);
 int kv_l1_cmp(const void *a, const void *b);
 /* Caller holds l->mu. Grows l->l1 so n_l1 may exceed KV_LSM_MAX_SEGS. */
 int kv_l1_reserve(struct kv_lsm *l, uint32_t need);

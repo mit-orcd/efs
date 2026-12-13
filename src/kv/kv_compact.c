@@ -250,6 +250,8 @@ static void flush_one(struct kv_lsm *l, struct kv_imm *im)
             l->l0[i] = neu[nneu - 1 - i];
         l->n_l0 += nneu;
         published = 1;
+        im->in_l0 = 1;
+        kv_views_publish(l, neu, nneu);
         kv_candidates_changed(l);
         memcpy(l->query_flushed, im->query, sizeof(l->query_flushed));
         /* Until imm goes, readers find the rows in both it and the new L0 files, with identical values. */
