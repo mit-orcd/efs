@@ -72,7 +72,9 @@ static void check_kind(uint32_t kind)
         memcpy(bad, rec, sizeof(bad));
         bad[b] ^= 0x10;
         int rc = efs_frag_record_verify(bad, sizeof(bad), &id, got, NULL);
-        assert(rc == EFS_ERR_CHECKSUM || (b >= 52 && b < 56 && rc == EFS_ERR_FRAG_FORMAT));
+        /* reserved bytes must be zero and are refused before the digest */
+        int reserved = (b >= 52 && b < 56) || (b >= 56 + EFS_SUM_SIZE && b < 88);
+        assert(rc == EFS_ERR_CHECKSUM || (reserved && rc == EFS_ERR_FRAG_FORMAT));
     }
     /* A consistent record re-hashed under another identity still names the
      * other object: binding is by content, not by the record's own hash. */
@@ -90,8 +92,8 @@ static void check_kind(uint32_t kind)
         uint8_t bad[EFS_FRAG_RECORD_BYTES];
         memcpy(bad, rec, sizeof(bad));
         switch (f) {
-        case 0: bad[9] = 3; break;          /* version 3 */
-        case 1: bad[9] = 1; break;          /* version 1 */
+        case 0: bad[9] = EFS_FRAG_RECORD_VERSION + 1; break; /* a later format */
+        case 1: bad[9] = EFS_FRAG_RECORD_VERSION - 1; break; /* the previous format */
         case 2: bad[0] = 'X'; break;        /* magic */
         case 3: bad[11] = 9; break;         /* kind */
         default: bad[15] = 64; break;       /* record bytes */

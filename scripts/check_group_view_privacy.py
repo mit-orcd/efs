@@ -97,7 +97,7 @@ def main():
         print("private owner fields named outside the owner:")
         print("\n".join(bad))
         return 1
-    print("owner privacy: no private field of group_view or read_proof named outside the owner")
+    print("owner privacy: no private field of group_view or read_proof named outside the owner: PASS")
     return 0
 
 sys.exit(main())

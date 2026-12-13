@@ -89,6 +89,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tests'))
 from store_root import DESIGNATED, live_path, mount_path, refusal  # noqa: E402
 RESERVED_PORTS = {17432, 17433, 17434, 17435, 27432, 27433}
+MOUNT_ROOT = re.compile(r'/(tmp/efs|data1/efs)/mounts/[^/]+$')
 DESTRUCTIVE = ('restart', 'turnover', 'remount')
 NOTRUN_RC = 77
 PASS, FAIL, NOTRUN = 'PASS', 'FAIL', 'NOTRUN'
@@ -737,10 +738,14 @@ class PrivateCluster(Controller):
         if errors:
             return 1, '; '.join(errors)
         root = self.pc['root']
-        for host in sorted({n['host'] for n in self.nodes} | {m['host'] for m in self.q.cluster.get('mounts', [])}):
-            rc, text = g.run('teardown-delete', host, delete_command(root), 900)
+        mounts = {m['host'] for m in self.q.cluster.get('mounts', [])}
+        deletes = [(h, root) for h in sorted({n['host'] for n in self.nodes} | mounts)]
+        if self.pc.get('mount_root', root) != root:
+            deletes += [(h, self.pc['mount_root']) for h in sorted(mounts)]
+        for host, path in deletes:
+            rc, text = g.run('teardown-delete', host, delete_command(path), 900)
             if rc:
-                errors.append(f'delete {host}:{root}: exit {rc}')
+                errors.append(f'delete {host}:{path}: exit {rc}')
         return (1, '; '.join(errors)) if errors else (0, '')
 
 
@@ -751,11 +756,16 @@ def check_private_cluster(cluster):
     # Path shape only: the stores are on other hosts, where `_node start` also checks the volume.
     if not DESIGNATED.match(os.path.normpath(root)):
         errors.append(f'private_cluster.root {root!r} must be under /data1/efs/runs/<run> or /data1/NN')
-    for kind, entries, key in (('node', cluster.get('nodes', []), 'store'), ('mount', cluster.get('mounts', []), 'path')):
+    mount_root = pc.get('mount_root', root)  # D117: a fcstor client mounts outside its /data1/NN store root
+    if mount_root != root and not MOUNT_ROOT.match(os.path.normpath(mount_root)):
+        errors.append(f'private_cluster.mount_root {mount_root!r} must be /tmp/efs/mounts/<run> or /data1/efs/mounts/<run>')
+    for kind, entries, key, base, name in (('node', cluster.get('nodes', []), 'store', root, 'root'),
+                                           ('mount', cluster.get('mounts', []), 'path', mount_root,
+                                            'mount_root' if mount_root != root else 'root')):
         for e in entries:
             path = e.get(key, '')
-            if not path.startswith(root.rstrip('/') + '/'):
-                errors.append(f'{kind} {e.get("addr") or path!r}: {key} {path!r} is not under private_cluster.root')
+            if not os.path.normpath(path).startswith(base.rstrip('/') + '/'):
+                errors.append(f'{kind} {e.get("addr") or path!r}: {key} {path!r} is not under private_cluster.{name}')
     for n in cluster.get('nodes', []):
         port = int(n.get('addr', ':0').rsplit(':', 1)[-1] or 0)
         if port in RESERVED_PORTS:

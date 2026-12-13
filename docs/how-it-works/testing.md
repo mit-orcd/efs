@@ -78,7 +78,8 @@ and its [four-member RDMA description](../../scripts/evidence/task-ey/fcstor-4x1
 That example uses `private_cluster`, which gives the driver ownership of
 startup and teardown, including removal of its private roots. That root, and
 `--work` of a `--loopback` run, must be under `/data1/efs/runs/<run>` or
-`/data1/NN`; the driver refuses other paths. Omit that block
+`/data1/NN`; the driver refuses other paths. Mounts go under the same root, or under
+`private_cluster.mount_root` (`/tmp/efs/mounts/<run>` on a fcstor client host, D117). Omit that block
 when describing an existing cluster that must stay running. Use the actual
 deployment’s endpoints, paths and build identity.
 
@@ -235,6 +236,16 @@ A new test goes into `test` only if it is CPU-bound and finishes in well
 under a second; anything slower goes into `test-long`.
 `tests/test_make_test_recipe.py` checks that `test-all` runs every unit
 binary and Python test, and that no command runs in both groups.
+To compare two `make -i test` or `test-long` logs (stdout and stderr
+together), use `scripts/test_compare.py BASE.log HEAD.log --host NAME`; never
+judge them by exit status or a grep for FAIL. It lists per arm every test that
+did not pass and the difference, marks the rows of
+`tests/known_env_failures.tsv` as KNOWN, and exits 1 on anything new in HEAD.
+It also reads the gate runner's `summary.txt`, which names only failed and
+NOTRUN commands, so a passing command's FAIL lines are not checked there. A
+log with no test in it is an error (exit 2). Tests in one make log only are
+listed as ADDED or REMOVED and explain the difference in counts; it exits 1 when
+counts differ without names, or when HEAD lacks BASE's last test (a cut log).
 `scripts/make_test_summary.sh` runs `test-all` by default; set
 `EFS_TEST_TARGET=test` or `test-long` to run one group. It writes
 `timings.tsv`, slowest first, to keep the split honest. With

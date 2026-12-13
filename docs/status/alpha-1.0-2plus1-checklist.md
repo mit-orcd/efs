@@ -496,8 +496,9 @@ Historical October 22 legend (retained):
 | K370 | fsync() returns EIO for data that is stored, because the client's report lookup is skipped once the send has used the whole 30 s | Client publication (report resolve after a slow send); found under K342; alpha 1.3 (the user, Dec 13) | OPEN | no | [K370](k/K370.md) |
 | K371 | a metadata leader under memory pressure steps down and no member campaigns: the group has no leader for 35-46 s | Server Raft leadership under store back-pressure; blocks alpha 1.0 only if the K342 rerun shows memory pressure without an injected fault; found by the K369 forced storm (Dec 13); alpha 1.1 with the storage engine's overload behaviour unless the rerun makes it a 1.0 blocker | OPEN | no | [K371](k/K371.md) |
 | K372 | open(O_CREAT/O_EXCL) returns EBUSY after 30 s and the file may appear later | Client errno mapping for a create refused under store back-pressure; blocks alpha 1.0 with K371 if the rerun shows it; found by the K369 forced storm (Dec 13); alpha 1.0 if the mapping is a one-line change | OPEN | no | [K372](k/K372.md) |
+| K373 | efs_meta_apply_epoch_fence writes a 66th batch item into a 65-entry stack array (simulator and unit tests only) | Server metadata apply, memory safety; reached only by the simulator and unit tests, not by efsd; found by ASan on the K369 branch's KV unit set (Dec 13), present on devel | VERIFY | no | [K373](k/K373.md) |
 
-Current counts: 20 FIXED / 233 VERIFIED / 20 VERIFY / 9 CLOSED / 9 DECIDED / 81 OPEN (372 rows).
+Current counts: 20 FIXED / 233 VERIFIED / 21 VERIFY / 9 CLOSED / 9 DECIDED / 81 OPEN (373 rows).
 <!-- K-REGISTER:END -->
 
 
