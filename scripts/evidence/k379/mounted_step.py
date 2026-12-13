@@ -1,0 +1,61 @@
+#!/usr/bin/env python3
+"""K379 through the real request path: four members on loopback, group 0 led by node 1 and group 2 by node 4, so
+each leader hosts only one metadata group and must ask the other's leader for its lane stamps.
+
+Run from a built tree (`make tests/faults/efsd efs-fuse efs-mgmt`) with EFS_STORE_ROOT set. Writes eight 4 MiB
+files, truncates each to 0, then waits for `gc-status` on both leaders to show no truncate history pending.
+PASS: pending reaches 0 in 30 s and neither leader counted an unswept skip. Before the fix it never reaches 0."""
+import os, re, shutil, sys, tempfile, time
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'tests'))
+import k33_daemons as k  # noqa: E402
+
+
+def status(c, node):
+    rc, text = k.mgmt(c.env, 'gc-status', c.ep(node))
+    m = re.search(r'trunc_pending group0=(\d+) group2=(\d+)', text)
+    assert rc == 0 and m, text
+    u = re.search(r'trunc_unswept=(\d+)', text)
+    return int(m[1]), int(m[2]), int(u[1]) if u else None, text
+
+
+def main():
+    env = {x: v for x, v in os.environ.items() if not x.startswith('EFS_FAULT_')}
+    env.setdefault('EFS_TRANSPORT', 'tcp')
+    work = Path(tempfile.mkdtemp(prefix='efs-k379-mounted-', dir=os.environ.get('TMPDIR')))
+    c = k.Cluster(work, 'c', (1, 2, 3, 4), env)
+    try:
+        c.start(1)
+        for i in (2, 3, 4):
+            c.start(i, join=1)
+        for i in (1, 2, 3, 4):
+            c.wait_log(i, r'raft-host: formed: 4 members')
+        k.place_leaders(c, 1, groups=(0,), timeout=30)
+        k.place_leaders(c, 4, groups=(2,), timeout=30)
+        m = k.Mount(c, 2, 'writer')
+        names = [m.path / f'f{i}' for i in range(8)]
+        for f in names:
+            with open(f, 'wb') as out:
+                out.write(k.payload(f.name, 4 << 20))
+                out.flush()
+                os.fsync(out.fileno())
+        for f in names:
+            os.truncate(f, 0)
+        at = time.monotonic()
+        while True:
+            a, b = status(c, 1), status(c, 4)
+            if not a[0] and not b[1]:
+                break
+            assert time.monotonic() - at < 30, 'truncate histories still pending:\n' + a[3] + b[3]
+            time.sleep(.2)
+        print('pending 0 after %.1f s, trunc_unswept %s and %s' % (time.monotonic() - at, a[2], b[2]))
+        assert not a[2] and not b[2], 'a leader skipped an inode: trunc_unswept %s %s' % (a[2], b[2])
+        print('K379 mounted step: both one-group leaders retired the truncate histories PASS')
+    finally:
+        c.stop_all()
+    shutil.rmtree(work, ignore_errors=True)
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
