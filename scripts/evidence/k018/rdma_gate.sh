@@ -2,7 +2,7 @@
 # K018 alpha 1.0 gate without ior (D122). Run on the Mac from the repository root.
 #   rdma_gate.sh <commit> <run> <step>...     steps in order: build start mount load cold scan stop
 #   concurrent run (two mounts x four writers, packed files): build start mount small packed mix compact cold scan stop
-#   sizes: SMALL SHARED SHARED_MIB OWN OWN_MIB WRITE_MIB; FAIL_AT=N makes one writer fail (self-check)
+#   sizes: SMALL SHARED SHARED_MIB OWN OWN_MIB WRITE_MIB MIN_LIVE; FAIL_AT=N makes one writer fail (self-check)
 # RDMA gate: check out all four hosts in one tracker call first; EFS_SESSION_ID = that session. Members M1 M2
 # (fcstor012, fcstor013) and M3, client CL: two of fcstor003-006 (CL may mount, D117). Builds go under /tmp/efs.
 # Dry run of the same steps on one host over TCP (proves the harness, not the row): DRY=<ssh alias>; the commit's
@@ -11,7 +11,8 @@ set -euo pipefail
 C=$(git rev-parse --short=12 "$1"); RUN=$2; shift 2
 SEED=${SEED:-18}; OPS=${OPS:-1500}
 SMALL=${SMALL:-1600}; SHARED=${SHARED:-4}; SHARED_MIB=${SHARED_MIB:-64}
-OWN=${OWN:-4}; OWN_MIB=${OWN_MIB:-64}; WRITE_MIB=${WRITE_MIB:-1280}
+OWN=${OWN:-4}; OWN_MIB=${OWN_MIB:-72}; WRITE_MIB=${WRITE_MIB:-1280}   # WRITE_MIB: rewritten per writer, after the fill
+MIN_LIVE=${MIN_LIVE:-2147483648}
 ORCD=$(cd "$(git rev-parse --git-common-dir)/.." && pwd)/.claude/coord-scripts/orcd
 RD=/tmp/efs/runs/k018-$RUN        # per host: logs, pids; on the client also manifest and results (local disk)
 if [ -n "${DRY:-}" ]; then
@@ -157,7 +158,8 @@ for step in "$@"; do
     mix)
       on "$CL" "$ENV K018_FAIL_AT=${FAIL_AT:-} python3 $K/k018_conc.py mix $MNT/a $MNT/b $RD/ops $SEED $RD/folds.json \
         $BIN/efs-mgmt $EPS $SHARED $SHARED_MIB $OWN $OWN_MIB $WRITE_MIB
-        python3 $K/k018_check.py replay $RD/ops $RD/manifest" ;;
+        out=\$(python3 $K/k018_check.py replay $RD/ops $RD/manifest); echo \"\$out\"
+        n=\${out#*live_bytes=}; [ \${n%% *} -ge $MIN_LIVE ] || { echo \"live bytes below $MIN_LIVE\"; exit 1; }" ;;
     compact) pack_still; mgmt pack-compact "${EP[0]}" 1000000 >/dev/null; pack_still ;;
     cold)
       unmount_fs a; unmount_fs b; gc_idle; counters

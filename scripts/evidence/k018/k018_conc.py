@@ -174,7 +174,7 @@ def worker(wid, a, z, logdir, seed, cfg, smalls, packed, stop, result):
             size[name] = cfg['own_mib'] * MIB
             w.create(name, size[name])
             own.append(name)
-        target = cfg['write_mib'] * MIB
+        target = w.written + cfg['write_mib'] * MIB   # rewrites only: the fill above is not counted
         serial = 0
         while w.written < target and not stop.is_set():
             if rng.random() < 0.5:
