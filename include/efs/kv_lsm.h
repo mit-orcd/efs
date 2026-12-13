@@ -76,7 +76,9 @@ int efs_kv_lsm_scan_yield(struct efs_kv *, const uint8_t *, uint32_t, uint32_t,
  * persist their capability bits in KVLSM2. Requirements only increase.
  * Unknown bits and archived capability 1 are refused. Only success establishes
  * durability; retry after an uncertain failure. In-memory KVs have no disk
- * format. Fresh matching clusters are required; no mixed-version fallback. */
+ * format. Fresh matching clusters are required; no mixed-version fallback.
+ * A store made by this binary carries every bit this binary knows, so the apply
+ * path never writes one; only a store written with fewer still raises them. */
 #define EFS_KV_READER_PACK_V2 2u
 #define EFS_KV_READER_SYMLINK 4u /* targets and EXCL values through 4095 bytes */
 #define EFS_KV_READER_WAL_NUMBERED 8u /* the log is wal.<n>; every store this build writes */

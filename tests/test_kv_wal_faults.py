@@ -256,7 +256,24 @@ static void detached_prefix(void) {
  assert(kv_wal_sync_covered(w,first_prefix,&covered)==EFS_ERR_IO&&!covered);
  kv_wal_close(w);store_gone(&s);
 }
-int main(void){run(0);run(1);malformed_batch();interior_damage();reservation();allocation_fallback();detached_prefix();rotation();prefix_rule();two_file_sync();puts("WAL sticky failures and reopen recovery PASS");}
+/* A detached barrier in flight across the switch proves its own prefix only: the old file stays open for it and
+ * a record appended to the new file meanwhile is not claimed. */
+static void detached_across_switch(void) {
+    struct store s;store_new(&s);
+    struct kv_wal *w=open_wal(&s,record,NULL);uint64_t prefix;
+    assert(!kv_wal_hold(w,1));put(w,"A");assert(!kv_wal_detach(w,&prefix)&&prefix==1);
+    pthread_mutex_lock(&sync_gate);sync_pause=1;sync_entered=0;pthread_mutex_unlock(&sync_gate);
+    struct prefix_job job={w,prefix,0};pthread_t thread;assert(!pthread_create(&thread,NULL,flush_prefix,&job));
+    pthread_mutex_lock(&sync_gate);while(!sync_entered)pthread_cond_wait(&sync_cv,&sync_gate);pthread_mutex_unlock(&sync_gate);
+    assert(!kv_wal_prepare_next(w) && !kv_wal_switch(w,prefix));
+    assert(!kv_wal_hold(w,1));put(w,"B");
+    pthread_mutex_lock(&sync_gate);sync_pause=0;pthread_cond_broadcast(&sync_cv);pthread_mutex_unlock(&sync_gate);
+    pthread_join(thread,NULL);assert(!job.rc&&w->synced==1&&w->appended==2);
+    assert(!kv_wal_sync_prefix(w,2)&&w->synced==2);
+    assert(!kv_wal_hold(w,0));kv_wal_close(w);
+    w=open_wal(&s,record,NULL);expect_order("AB");kv_wal_close(w);store_gone(&s);
+}
+int main(void){run(0);run(1);malformed_batch();interior_damage();reservation();allocation_fallback();detached_prefix();rotation();prefix_rule();two_file_sync();detached_across_switch();puts("WAL sticky failures and reopen recovery PASS");}
 '''
 with tempfile.TemporaryDirectory(prefix='efs-wal-faults-') as directory:
     p=Path(directory)/'test.c';p.write_text(source)
