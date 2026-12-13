@@ -115,7 +115,7 @@ def main():
                     get=Get(eid=1,ino=ino,gen=ticket.object)
                     def good():
                         reply=rpc(4,bytes(get))
-                        assert reply[:2]==bytes([5,0]) and reply[34:]==b'x'*65536,reply[:40]
+                        assert reply[:2]==bytes([5,0]) and reply[10:]==b'x'*65536,reply[:40]
                     def bad(label):
                         # I25/K16: a refused fragment record is INTEGRITY (3),
                         # never served.

@@ -65,13 +65,13 @@ int main(int argc,char **argv)
         FILE *saved=fopen(file,"wb");assert(saved);assert(fwrite(&req,1,sizeof(req),saved)==sizeof(req));assert(!fclose(saved));
         /* Raw replicated admission isolates the crash between the endpoint's
          * admission and publication proposals. Drop its original ACK. */
-        uint8_t body[231]={0};body[0]=efs_raft_shard_group(shard);
+        uint8_t body[159]={0};body[0]=efs_raft_shard_group(shard);
         uint8_t *cmd=body+1;cmd[0]=EFS_MD_CMD_PUBLICATION_ADMIT;
         be64(cmd+1,req.rec.ino);be32(cmd+9,req.rec.chunk_index);
         uint8_t *q=cmd+29;
         for(unsigned i=0;i<EFS_NUM_FRAGMENTS;i++){be32(q,req.rec.nodes[i]);q+=4+EFS_SUM_SIZE;}
         q+=20;be64(q,1);be32(q+24,EFS_META_PROFILE_K2F1);q+=28;be64(q,UINT64_MAX);
-        q+=17;assert(q==cmd+202);memcpy(q,req.id.client_uuid,16);be32(q+16,1);be64(q+20,1);
+        q+=17;assert(q==cmd+130);memcpy(q,req.id.client_uuid,16);be32(q+16,1);be64(q+20,1);
         /* Submit to each member: only the current leader accepts raw submit;
          * duplicates are bound to the same immutable intent. */
         for(unsigned node=0;node<4;node++) {

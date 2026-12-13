@@ -49,9 +49,9 @@ static void fragment_probe(unsigned port,const struct efs_put_ticket *ticket,
    assert(!efs_send_msg(fd,EFS_MSG_GET_CHUNK,&get,sizeof(get)));
    uint8_t type;void *reply=NULL;uint32_t bytes;
    assert(!efs_recv_msg(fd,&type,&reply,&bytes));
-   assert(type==EFS_MSG_GET_CHUNK_REPLY&&bytes==1+32+ticket->fragment_len&&*(uint8_t *)reply==EFS_GET_CHUNK_OK);
-   assert(!memcmp((uint8_t *)reply+1,ticket->checksums[fi],32));
-   assert(!memcmp((uint8_t *)reply+33,frags[fi],ticket->fragment_len));free(reply);
+   assert(type==EFS_MSG_GET_CHUNK_REPLY&&bytes==1+EFS_SUM_SIZE+ticket->fragment_len&&*(uint8_t *)reply==EFS_GET_CHUNK_OK);
+   assert(!memcmp((uint8_t *)reply+1,ticket->checksums[fi],EFS_SUM_SIZE));
+   assert(!memcmp((uint8_t *)reply+1+EFS_SUM_SIZE,frags[fi],ticket->fragment_len));free(reply);
   }
   uint8_t header[EFS_PUT_UPLOAD_HEADER_LEN];assert(!efs_put_upload_header(ticket,1,fi,header));
   if(lose_reply) {
