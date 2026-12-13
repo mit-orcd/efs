@@ -11674,7 +11674,9 @@ all-zero fragment test that turns a chunk into a hole. Every other digest in
 EFS (packed records, publication, journal and page checksums, the record's own
 bound digest) stays 32 bytes. Per PiB of file data (2^33 chunks of 128 KiB)
 the chunk row values hold about 0.93 TB on each voter, of which the three sums
-are 0.21 TB.
+are 0.21 TB. Measured through the apply path
+(`scripts/evidence/k363/row_bytes.c`, keys included): 139.2 bytes per chunk,
+about 1.20 TB per PiB; with 32-byte sums it was 211.2 and 1.81 TB.
 
 Every fragment file a storage node writes, chunk fragments and packed-segment
 fragments alike, carries one fixed 128-byte **fragment record**

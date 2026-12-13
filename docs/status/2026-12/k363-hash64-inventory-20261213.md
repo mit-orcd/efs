@@ -85,7 +85,7 @@ not a collision) can only do it to their own file.
 | member store (identity, KV rows, raft log) | `IDENT_VERSION` 15, refused at start | 16 |
 | fragment record | `EFS_FRAG_RECORD_VERSION` 2 | 3 |
 | chunk row | `CHUNK_STAMP_MARK` "CHK3" | "CHK4" |
-| reclaim journal | `RJ_VERSION` 2 (also reads 1) | 3 only; version 1 reader removed |
+| reclaim journal | `RJ_VERSION` 2 (also reads 1) | 3; version 2 refused; the version 1 reader stays (its records hold no sums) |
 | pack object | magic "EFSPMAP2" | "EFSPMAP3" |
 | client and peer connections | `EFS_PROTOCOL_VERSION` 24, exact match in HELLO | 25 |
 
