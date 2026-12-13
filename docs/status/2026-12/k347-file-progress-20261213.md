@@ -146,3 +146,19 @@ make -j8 test-bins efs-kv-bench && <one differing command>       # reruns: devel
 * The late-reader arm on 1d2b79a90, Linux: PASS.
 
 Raw logs: intel1 `/data1/efs/evidence/k347-gate-20261213` until the branch is merged.
+
+## PUT ticket wait (Dec 13, branch `claude/k347-ticket-wait`, on K384's change)
+
+A `write()`, `fsync()` or `close()` whose upload finds its lane-shard stream full waits for tickets to be retired,
+which happens after a REPORT publishes them. It was renewed only by older tickets of its own stream, so a REPORT
+publishing other shards for more than 30 s let it fail (`EBUSY`) although the mount was publishing. It is now renewed
+by any older ticket's retirement, on any shard (`settle_forget`, `put_ticket_owner.c`). The older tickets are a fixed
+set, so a waiter behind publications that retire none of them still ends after 30 s, as before. No timeout changes.
+Not changed: the 1 s bound of an admission outside a wait scope, the ledger-full line, and a single REPORT RPC, which
+retires nothing before its reply.
+
+`tests/test_k171_ticket_wait.py`, `older_tickets_of_other_streams_renew`: red on `506ddd644`, plain and TSan (the
+cell-only scratch diff, SHA-256 `c9bc5dad2b91234029e979456f961a582cc5aabd089442572d3b98787dbfb916`: `K347: the ticket
+wait failed while a REPORT published other shards' tickets`), PASS on the branch, plain and TSan.
+`only_older_tickets_renew` keeps the negative: newer tickets renew nothing. From source and unit cells; not seen on a
+cluster. Gate NOTRUN.

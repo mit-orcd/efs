@@ -39,7 +39,6 @@ struct ledger_entry {
 /* On the stack of an admission refused while its lane-shard stream may be full. */
 struct stream_wait {
     struct stream_wait *next;
-    uint32_t shard;
     uint64_t seq;        /* of its own ticket: only older ones renew the wait */
     uint64_t retired_ms; /* a settle retired one; 0: none since the last look */
 };
@@ -355,7 +354,8 @@ static void stream_unlist(struct stream_wait *me)
     pthread_mutex_unlock(&g_ledger.mu);
 }
 
-/* EFS_OK: a ticket older than me's left its stream, ask again. The tickets that
+/* EFS_OK: a ticket older than me's was retired, ask again. K347: on any lane shard, not only me's stream: the
+ * REPORT that will publish the ones ahead here is progressing while it publishes others. The tickets that
  * were there first are a fixed set, so the renewals end. The server picks who
  * gets a freed place; a newcomer can take it. */
 static int stream_wait(struct stream_wait *me, struct efs_wait *w, uint64_t end_ms)
@@ -578,7 +578,7 @@ int efs_client_put_admit(efs_ino_t ino, uint32_t ci,
         rc = batched; /* 0 is EFS_OK: the single form */
     }
     if (rc == EFS_OK) ledger_mark_sent(out->id.seq);
-    struct stream_wait full = {NULL, ticket_shard(out), out->id.seq, 0};
+    struct stream_wait full = {NULL, out->id.seq, 0};
     struct efs_wait wait;
     uint64_t wait_end = 0;
     int enlisted = 0;
@@ -770,7 +770,7 @@ static int settle_forget(const struct efs_put_ticket *t, uint32_t n, uint32_t ma
         efs_client_stripe_closed(&t[j]);
         freed = 1;
         for (struct stream_wait *s = g_ledger.refused; s; s = s->next)
-            if (s->shard == ticket_shard(&t[j]) && t[j].id.seq < s->seq) {
+            if (t[j].id.seq < s->seq) {
                 s->retired_ms = efs_wait_now_ms();
                 renewed = 1;
             }
