@@ -16,7 +16,8 @@
 #include "efs/checksum.h"
 #include "efs/frag_record.h"
 #include "efs/protocol.h"
-#include "network.h"
+#include "efs/network.h"
+#include "parse_host_port.h"
 
 static void hex(const uint8_t *s)
 {
