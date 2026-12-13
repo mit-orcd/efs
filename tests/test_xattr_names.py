@@ -17,7 +17,7 @@ code=r'''
 #include <string.h>
 typedef uint64_t fuse_ino_t;
 typedef void *fuse_req_t;
-static fuse_req_t t_req;
+static fuse_req_t t_req;static uint64_t ll_t0;static uint64_t stats_now_ms(void){return 0;}
 static struct {uint64_t export_id;} g_client;
 static int depth,replied=-1,calls,mutations,rpc_rc;
 static int virt_kind(uint64_t ino){(void)ino;return 0;}

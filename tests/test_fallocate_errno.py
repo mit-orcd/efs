@@ -22,7 +22,7 @@ typedef uint64_t fuse_ino_t;
 typedef void *fuse_req_t;
 struct fuse_file_info {uint64_t fh;};
 #define FALLOC_FL_KEEP_SIZE 1
-static fuse_req_t t_req;
+static fuse_req_t t_req;static uint64_t ll_t0;
 static struct {uint64_t export_id;} g_client;
 static uint64_t efs_client_metadata_seq, deadline;
 static uint64_t stats_now_ms(void){return 100;}
