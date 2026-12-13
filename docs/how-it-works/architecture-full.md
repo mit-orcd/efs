@@ -1763,7 +1763,7 @@ establish completed implementation.
 
 Extracted from the status index on 2026-10-15, preserving row order, identifiers and recorded verdicts. Rows include dated acceptance scopes; newer item evidence and explicit human direction take precedence. This extraction is not a fresh qualification or a recomputed open-item count. The [status index](#appendix-1--status--current-index-and-acceptance-entry-points) links newer platform evidence and scope changes; the [complete earlier index](../status/archive/status-index-before-restructure-20261015.md) preserves its surrounding history.
 
-#### December 7: Alpha 1.0 Stage 3 blockers (moved to alpha 1.1 on Dec 9, D95)
+#### December 7: Alpha 1.0 Stage 3 blockers (moved to alpha 1.1 on Dec 9, D95; alpha 1.2 since D123)
 
 User-directed ([D91](#d91--k260-and-k261-block-alpha-10-user-dec-7), replaced by [D95](#d95--k260-k261-and-k274-move-to-alpha-11-user-dec-9)), OPEN: [K260 foreground dirty-cache insertion](../status/k/K260.md) and
 [K261 PUT ticket admission](../status/k/K261.md). The 10 GiB sequential RDMA profile
@@ -1785,7 +1785,7 @@ as measured CPU costs. [Evidence and reproduction](../../results/stage3/rdma-rea
 
 [K269 server GETATTR lookup](../status/k/K269.md), [K270 client fragment receive/decode](../status/k/K270.md) and [K271 server publication and sync attribution](../status/k/K271.md) are OPEN investigations. The [ORCD read and write profile](../../results/stage3/orcd-read-write-profile-20261207.md) gives the measured intervals, CPU shares, reproduction steps and limits. Existing release decisions for K257–K267 still apply. Performance changes and qualification are NOTRUN.
 
-#### December 7: Alpha 1.1 write-publication blockers
+#### December 7: Alpha 1.2 write-publication blockers (alpha 1.1 until D123)
 
 User-required, OPEN: [K257 rolling uploads](../status/k/K257.md),
 [K258 per-inode dirty discovery](../status/k/K258.md),
@@ -1814,7 +1814,7 @@ separate states. Close only when the item's named acceptance gates are recorded.
 | apply-abort-counters | **W172** · aborted metadata retirements leave known counters below retained rows | correctness / process-state ownership | FIXED (scoped) on devel-split; real operation/final-commit failure reproduced, concurrent abort/derive and host lifecycle regressions; live cluster NOTRUN | [evidence](../status/2026-11/apply-abort-ownership-20261112.md) |
 | efficiency-review4 | **W173** · incremental directory bookkeeping and remaining simulator codecs | efficiency / maintenance review | COMPLETE (scoped): E7/D5 reviewed; full `5ea4` and focused `bc32` qualification PASS; remote21/retained-bulk cleanup complete; local workroot action follows docs merge; original failures and current-gate routes retained ([current record](../evidence/2026-11-29-efficiency-fixes4.md)); N1 follows W171 | [findings and gates](../evidence/2026-11-29-efficiency-review4.md) |
 | crash-recovery-feature | **W123** · automatic crash recovery through per-file durable versions | new feature / durability recovery | NOT ACCEPTED: implementation and correctness evidence exist on `devel-w123-recovery`; formal performance failed. Standalone ports do not accept the feature; [last recorded checkpoint](../status/w123-current.md), W71 still open | [feature and gates](../backlog/crash-safe-durable-versions.md) |
-| fast-delete | **W124** · fast delete: batched reclaim, quota credit at commit, then packing (W125) (alpha 1.2, Dec 13) | performance / capacity | PARTIALLY IMPLEMENTED: parts 1–2 have implementation evidence; the detailed page retains its exact branch/build and deferred slot-reuse/subtree work. Do not treat the original proposal as unstarted or as release acceptance | [proposal and gates](../backlog/fast-delete-reclaim.md) · [evidence](../status/2026-10/orcd-mini-gc-delete-profile-5d673efa8-20261018.md) |
+| fast-delete | **W124** · fast delete: batched reclaim, quota credit at commit, then packing (W125) (alpha 1.1, D123) | performance / capacity | PARTIALLY IMPLEMENTED: parts 1–2 have implementation evidence; the detailed page retains its exact branch/build and deferred slot-reuse/subtree work. Do not treat the original proposal as unstarted or as release acceptance | [proposal and gates](../backlog/fast-delete-reclaim.md) · [evidence](../status/2026-10/orcd-mini-gc-delete-profile-5d673efa8-20261018.md) |
 | small-file-packing | **W125** · small-file packing by default (background packer after close) | capacity / performance | IMPLEMENTED: background packing after close is on devel; the linked plan is historical. Owed release gates and defects remain in the alpha checklist | [proposal and gates](../backlog/small-file-packing-default.md) · [plan](../backlog/small-file-packing-plan.md) · [D37](#appendix-4--decisions--taken-and-pending) |
 | kv-reader-convoy | **W126** · KV readers convoy behind exclusive LSM phases on a busy leader | performance | DEPLOYED on orcd-mini `8fb4247ad` (steps 1 and 3): `make test` 813/813 (1 environmental docs-check failure), POSIX smoke 216/216; A/B lock-wait gate PASS (leader LSM waits 2–4× lower), create-rate gate FAIL (no measurable gain; bounded by `h->mu` and fsync); step 4 deferred; peek ordering defect pinned by K30 FIXED, merged into devel (`d5a1df25e`; tested at `680a7d0dd`): peeks take `peek_mu` after `view_rw`, so a writer queued behind a reader no longer holds them back; intel1: TSan clean, `make leak-check` 25/25, `make test-all` 442 with 1 FAIL that also fails on base (`test_k33_client_view.py`) and 14 host NOTRUN; orcd-mini A/B rerun NOTRUN ([peek fix](../status/2026-10/w126-peek-order-20261024.md), [K30](../status/2026-10/k30-intermittent-tests-20261023.md)) | [item](#w126) · [A/B](../status/2026-10/orcd-mini-w126-ab-8fb4247ad-20261022.md) · [origin](../status/2026-10/orcd-mini-profile-47ba6b590-20261021.md) |
 | apply-unknown-tag | **W127** · metadata apply accepts unknown command tags as applied | correctness | FIXED, merged into devel `08cc16af4`; private RDMA gate PASS (`scripts/evidence/w127/w127_incompatible_entry.sh`); unit gates PASS, private 3-node gate PASS; RDMA/multi-host NOTRUN ([implementation](#w127-w131-fix)) | [item](#w127) · [audit](../reviews/dead-code-review-20261021.md) |
@@ -1989,6 +1989,18 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+### D123 — alpha 1.1 and alpha 1.2 swap their contents: the storage engine and fragment redesign comes first (user, Dec 13)
+
+The user, Dec 13, relayed by fable: "i think Alpha 1.2: storage engine and fragment redesign should be 1.1 and Alpha 1.1: write and read speed on the client and data path should be 1.2. i dont want to improve client and performance tests, before storage engine and fragment redesign was finished".
+
+What holds:
+- **Alpha 1.1 is the storage engine and fragment redesign:** K309, K317, K325, K331, K340, K351-K356, K358, K360, K361, K362, K364, K368, W124, P3-K. K371's overload scope goes with them.
+- **Alpha 1.2 is client and data-path speed:** K257, K263, K264, K267, K269, K270, K274, K278, K339, K365, K366. The four fixed rows (K261, K291, K332, K333) move with the group, one rule for all four; their fixes are already on devel.
+- **Order of work:** no client speed work and no performance-test work starts before the storage engine and fragment redesign is finished. After alpha 1.0, the next designs are K351 (fragment layout), then K360 (merge policy and WAL), then the rest of the engine rows. Nothing from the alpha 1.2 list gets a session before that.
+- **Restated:** D89 and D95 rows are alpha 1.2 blockers. D118's rows are alpha 1.2. D121 (K360) is alpha 1.1. "Alpha 1.2 holds only the storage engine and fragments" (wave 532) now reads alpha 1.1.
+- **Unchanged:** alpha 1.3, ior after both are implemented (D122), and K345 option B in alpha 1.3.
+- **Not relabelled:** K292 and K295 are other agents' rows, labelled by them.
+
 ### D122 — ior runs wait until alpha 1.1 and 1.2 are implemented (user, Dec 13)
 
 The user, Dec 13, relayed by fable: "ior, we do after we have 1.1 and 1.2 implemented".
@@ -1999,6 +2011,8 @@ What holds:
 - Fable tells the user this consequence. If the user objects, this entry changes.
 
 ### D121 — K360 moves to alpha 1.2 (user, Dec 13)
+
+Dec 13: K360 is alpha 1.1 since D123 (the storage engine release now comes first).
 
 The user, Dec 13, relayed by fable: "yes move k360 to alpha 1.2".
 
@@ -2028,6 +2042,8 @@ What holds:
 - Downloads beyond `ior` still need the user's word.
 
 ### D118 — K263 to K267 and K339 do not block alpha 1.0; they are alpha 1.1 (user, Dec 11)
+
+Dec 13: alpha 1.2 since D123.
 
 Release of its rows changed by the user's scope decision, delegated to fable (Dec 13, wave 535): K339 and K263-K267 stay alpha 1.1, except K265 and K266 (untouched) which move to alpha 1.3; the stale "Alpha 1.0 Stage 3" label is corrected.
 
@@ -2064,7 +2080,7 @@ Fable's reading, labelled as fable's: a gate, measurement or evidence run counti
 
 ### D115 — The io_uring transport test of the mount goes to alpha 1.2 (user, Dec 11)
 
-Release moved (Dec 13, wave 532): the user moved K254 to alpha 1.3 ("yes move them"); alpha 1.2 holds only the storage engine and fragments.
+Release moved (Dec 13, wave 532): the user moved K254 to alpha 1.3 ("yes move them"); alpha 1.2 holds only the storage engine and fragments (alpha 1.1 since [D123](#d123--alpha-11-and-alpha-12-swap-their-contents-the-storage-engine-and-fragment-redesign-comes-first-user-dec-13)).
 
 The user, Dec 11, in fable's chat: "add a "K" for alpha 1.2 to test fuse io uring". [K254](../status/k/K254.md) already owes that test, so it is retargeted, not duplicated: from alpha 1.1 (D87) to alpha 1.2. What it owes: the mount over libfuse 3.18's io_uring transport, a functional gate and a rate comparison against the default `/dev/fuse` transport on the same host and build. It does not block alpha 1.0; alpha 1.0 mounts only over `/dev/fuse`. Prerequisite: a host whose kernel offers the transport and a libfuse built with liburing; both need root installs the user has not approved, so nothing is installed now. The user did not answer whether liburing goes on every host; by fable's reading, io_uring is not an alpha 1.0 matter, so the libfuse deploy records `io_uring=yes|no` per host and refuses nothing.
 
@@ -2101,7 +2117,7 @@ The user, Dec 11, in the coordinator's chat, after a table of the rows still ope
 
 ### D110 — Observability (per-operation totals, call IDs, span records) goes to alpha 1.2 (user, Dec 11)
 
-Release moved (Dec 13, wave 532): the user moved K302-K308 to alpha 1.3 ("yes move them"); alpha 1.2 holds only the storage engine and fragments.
+Release moved (Dec 13, wave 532): the user moved K302-K308 to alpha 1.3 ("yes move them"); alpha 1.2 holds only the storage engine and fragments (alpha 1.1 since [D123](#d123--alpha-11-and-alpha-12-swap-their-contents-the-storage-engine-and-fragment-redesign-comes-first-user-dec-13)).
 
 "fable questions" relayed a proposal the user had agreed to in its chat: (A) always-on per-operation totals of calls, time, RPCs and commits; (B) a call ID per syscall carried through the client, members and forwards; (C) one span record replacing about 17 EFS_*_TRACE/PROF/OBS switches; (D) a fixed stage list with named wait reasons; (E) an OTLP exporter and join script for Grafana. No OpenTelemetry SDK, collector or new dependency; per-thread state only on the hot path, no global atomic collectors (the user's constraint). Fable suggested alpha 1.1 except piece A. Asked "Which part of the observability work goes in alpha 1.0?", the user answered "they all go into alpha 1.2". What holds: [K302](../status/k/K302.md) does not block alpha 1.0 or 1.1; no session before alpha 1.2 work begins.
 
@@ -2172,6 +2188,8 @@ The user, Dec 9, asked "Should K284 block alpha 1.0?" after the coordinator open
 
 ### D95 — K260, K261 and K274 move to alpha 1.1 (user, Dec 9)
 
+Dec 13: K261 and K274 are alpha 1.2 since D123.
+
 Release of its rows changed by the user's scope decision, delegated to fable (Dec 13, wave 535): K260 moves to alpha 1.3 (findings only); K274 keeps its label.
 
 The user, Dec 9, after the coordinator explained the three unmerged attempts: "move these "K" to alpha 1.1". This replaces [D91](#d91--k260-and-k261-block-alpha-10-user-dec-7) for alpha 1.0: [K260](../status/k/K260.md) (sequential `write()` stalls on the file's publication slot) and [K261](../status/k/K261.md) (PUT ticket admission time) no longer block alpha 1.0, and [K274](../status/k/K274.md) (a chunk rewritten in pieces reads its old data) moves with them. All three stay OPEN as alpha 1.1 blockers, under the alpha 1.1 exit checklist; their `Blocks alpha: no` follows D87/K254 (that field counts alpha 1.0 blockers). Nothing in alpha 1.0 depends on them: each is a write-speed item with no wrong byte, errno or lost data known. The tried changes are kept as bundles ([ledger 20261209-101](../status/2026-11/ledger/20261209-101-branch-bundles.md)).
@@ -2221,6 +2239,8 @@ should the test require?" The user's answer: "Linux: append, limits row". The te
 `pwrite()` does not move the descriptor's offset in either case, and the limits page carries the deviation as P26.
 
 ### D89 — three write-publication improvements block alpha 1.1 (user, Dec 7)
+
+Dec 13: these rows are alpha 1.2 blockers since [D123](#d123--alpha-11-and-alpha-12-swap-their-contents-the-storage-engine-and-fragment-redesign-comes-first-user-dec-13).
 
 Release of its rows changed by the user's scope decision, delegated to fable (Dec 13, wave 535): K258 and K259 move to alpha 1.3 (no fix built or measured).
 
