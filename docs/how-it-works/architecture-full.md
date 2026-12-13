@@ -1989,6 +1989,16 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+### D121 — K360 moves to alpha 1.2 (user, Dec 13)
+
+The user, Dec 13, relayed by fable: "yes move k360 to alpha 1.2".
+
+What holds:
+- [K360](../status/k/K360.md) (metadata store write amplification) is alpha 1.2 work, with K361, K353 and K354, which design C touches anyway. It replaces the Dec 12 ruling "fixed now, alpha 1.1 at the latest".
+- Design B was ruled out on measured and modelled figures (wave 564). The next K360 step is a design note for C (size-tiered runs per range), after K369 lands and the WAL facts are in.
+- The 1B and 4B scale-ladder runs wait with K360.
+- Unchanged: [K369](../status/k/K369.md) and the KV replay fix stay in alpha 1.0.
+
 ### D120 — W41 stays; W53's close() tail is a known limitation of alpha 1.0 (user, Dec 13)
 
 The user, Dec 13, relayed by fable, choosing between keeping W41 with the tail as a known limitation and reverting it: "(1) keep the change, known limitation".
