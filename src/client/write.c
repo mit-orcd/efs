@@ -2129,6 +2129,7 @@ struct replay_fan {
     struct efs_progress *rec; /* K171: the submitter's wait scope, if any: its record and end */
     uint64_t absolute_ms;
     struct efs_wait over;     /* under mu: B without a replay done ends the claims */
+    struct efs_progress *bg; /* K347: the record a background REPORT lent its slot; each acknowledged re-upload stamps it */
     int pressure_alloc; /* the submitter's pressure scope */
     struct efs_buf_pressure_waiter *owner; /* the submitter's waiter: replay frees are its own */
     int error;
@@ -2141,6 +2142,8 @@ static void *replay_fan_thread(void *arg)
     efs_client_rpc_set_deadline_ms(f->deadline);
     struct efs_wait_scope joined; /* the replays' waits and progress are the submitter's */
     efs_wait_scope_join(&joined, f->rec, f->absolute_ms);
+    struct efs_progress *outer_bg = t_bg_report;
+    t_bg_report = f->bg;
     int outer_alloc = efs_buf_pressure_alloc_scope(f->pressure_alloc);
     struct efs_buf_pressure_waiter *outer = efs_buf_pressure_behalf(f->owner);
 
@@ -2191,6 +2194,7 @@ static void *replay_fan_thread(void *arg)
     }
     efs_buf_pressure_behalf(outer);
     efs_buf_pressure_alloc_scope(outer_alloc);
+    t_bg_report = outer_bg;
     efs_wait_scope_leave(&joined);
     efs_client_rpc_set_deadline_ms(previous);
     return NULL;
@@ -2208,6 +2212,7 @@ static int replay_fan_run(struct stale_pair *rp, uint64_t n)
         return EFS_ERR_BUSY;
     f.deadline = efs_client_rpc_deadline_ms();
     f.rec = efs_wait_record();
+    f.bg = t_bg_report;
     f.absolute_ms = efs_wait_current() ? efs_wait_current()->absolute_ms : 0;
     efs_wait_begin(&f.over);
     f.pressure_alloc = efs_buf_pressure_alloc_active();
@@ -4975,6 +4980,8 @@ static int put_recv_reply(efs_node_id_t nid, struct efs_conn *conn,
         put_full_accepted(nid);
         efs_wait_event(); /* a new acknowledgement: the operation advanced */
         efs_file_stored(ino); /* K347: and so did the file */
+        if (t_bg_report)
+            efs_progress_event(t_bg_report); /* K347: and the background REPORT whose replay this is */
         if (seq_out)
             *seq_out = seq;
         if (epoch_out)
