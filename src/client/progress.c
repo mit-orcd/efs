@@ -500,6 +500,38 @@ void efs_progress_hand_over(struct efs_progress *slot,
     stamp(slot, load(&from->event_ms));
 }
 
+/* K347: when data of an inode was last stored, on this file's own flushers' word or anyone's. shortcut:
+ * direct-mapped; inodes that share a slot evict each other, and a waiter then keeps only its holder's progress, as
+ * before. Widen it if two busy files are seen to collide. */
+#define FILE_STORED_N 1024u
+static pthread_mutex_t stored_mu = PTHREAD_MUTEX_INITIALIZER;
+static struct { efs_ino_t ino; uint64_t ms; } file_stamps[FILE_STORED_N];
+
+void efs_file_stored(efs_ino_t ino)
+{
+    uint32_t i = efs_ino_lock_slot(ino, FILE_STORED_N);
+    pthread_mutex_lock(&stored_mu);
+    file_stamps[i].ino = ino;
+    file_stamps[i].ms = efs_wait_now_ms(); /* read under the mutex: never goes back */
+    pthread_mutex_unlock(&stored_mu);
+}
+
+/* 0: none known. */
+static uint64_t file_stored_ms(efs_ino_t ino)
+{
+    uint32_t i = efs_ino_lock_slot(ino, FILE_STORED_N);
+    pthread_mutex_lock(&stored_mu);
+    uint64_t ms = file_stamps[i].ino == ino ? file_stamps[i].ms : 0;
+    pthread_mutex_unlock(&stored_mu);
+    return ms;
+}
+
+void efs_wait_killable(int on)
+{
+    if (t_scope)
+        t_scope->rec->killable = on;
+}
+
 void efs_wait_begin(struct efs_wait *w)
 {
     memset(w, 0, sizeof(*w));
@@ -955,13 +987,19 @@ static void qlock_take(struct efs_qlock *l, uint64_t ino, const char *op)
  * releasers it queued behind had reached. A release itself is not an event. */
 static void qlock_source(struct efs_qlock *l,
                          const struct efs_qlock_waiter *me,
-                         struct efs_progress *out)
+                         efs_ino_t ino, struct efs_progress *out)
 {
     efs_progress_set(out, &l->cv); /* with or without a holder to merge */
     if (l->held && l->holder)
         efs_progress_merge(out, l->holder, &l->cv);
     if (me->event_ms > out->event_ms)
         out->event_ms = me->event_ms;
+    /* K347: the file is moving, whoever moves it. Same bound, counted from there. */
+    if (l->per_file && t_scope && t_scope->rec->killable) {
+        uint64_t file = file_stored_ms(ino);
+        if (file > out->event_ms)
+            out->event_ms = file;
+    }
 }
 
 /* l->mu held. */
@@ -982,10 +1020,12 @@ static void qlock_report(const struct efs_qlock *l, int gave_up, uint64_t ino,
              (unsigned long long)(l->held ? now - l->held_since_ms : 0),
              (unsigned long long)(now - last),
              (unsigned long long)w->step_bound_ms);
-    if (gave_up)
-        fprintf(stderr, "append-wait-timeout %s\n", fields);
-    else
-        fprintf(stderr, "append-wait %s\n", fields);
+    if (gave_up && l->per_file) { /* file_ms_ago=-1: nothing of this file was seen stored */
+        uint64_t file = file_stored_ms(ino);
+        fprintf(stderr, "append-wait-timeout %s file_ms_ago=%lld\n", fields,
+                file ? (long long)(now - file) : -1LL);
+    } else
+        fprintf(stderr, "%s %s\n", gave_up ? "append-wait-timeout" : "append-wait", fields);
 }
 
 /* l->mu held. */
@@ -1020,7 +1060,7 @@ static int qlock_lock(struct efs_qlock *l, uint64_t ino, const char *op)
     struct efs_progress source;
     int rc = EFS_OK, reported = 0;
     while (l->held || l->head != &me) {
-        qlock_source(l, &me, &source);
+        qlock_source(l, &me, ino, &source);
         efs_wait_moved(&w, me.moved_ms);
         uint64_t report_at = w.since_ms + QLOCK_REPORT_MS;
         if (!reported && efs_wait_now_ms() >= report_at) {
@@ -1035,7 +1075,7 @@ static int qlock_lock(struct efs_qlock *l, uint64_t ino, const char *op)
             break;
         }
     }
-    qlock_source(l, &me, &source); /* before this record can be the holder's */
+    qlock_source(l, &me, ino, &source); /* before this record can be the holder's */
     efs_wait_end(&w, &source);
     efs_wait_operation_stalled(&w);
     qlock_unqueue(l, &me);
@@ -1070,6 +1110,13 @@ void efs_qlock_unlock(struct efs_qlock *l)
             "a lock released by a thread that does not hold it");
     uint64_t event = l->holder ? load(&l->holder->event_ms) : 0;
     uint64_t now = efs_wait_now_ms();
+    if (l->per_file && now - l->held_since_ms >= QLOCK_REPORT_MS) {
+        int was = cancel_off(); /* a cancel inside the write would leave the lock held */
+        fprintf(stderr, "append-held ino=%llu holder_op=%s held_ms=%llu\n",
+                (unsigned long long)l->holder_ino, l->holder_op ? l->holder_op : "none",
+                (unsigned long long)(now - l->held_since_ms));
+        pthread_setcancelstate(was, NULL);
+    }
     for (struct efs_qlock_waiter *q = l->head; q; q = q->next) {
         q->moved_ms = now;
         if (event > q->event_ms)

@@ -65,6 +65,7 @@ static struct append_ent *append_ent_take(efs_ino_t ino)
             e = NULL;
         } else {
             e->ino = ino;
+            e->q.per_file = 1;
             e->next = b->head;
             b->head = e;
             __atomic_add_fetch(&g_append_ents, 1, __ATOMIC_RELAXED);

@@ -53,6 +53,7 @@ int efs_conn_reply_watch_us(struct efs_conn *c,int budget){(void)budget;return e
 int efs_conn_put_reply_watch(struct efs_conn *c,int budget){(void)budget;return efs_conn_reply_watch_quick(c);}
 static void efs_client_node_note_ok(efs_node_id_t n){(void)n;}
 static unsigned stamps;static void efs_wait_event(void){stamps++;} /* K171: the operation advanced */
+static unsigned file_stamps;static void efs_file_stored(efs_ino_t ino){assert(ino==1);file_stamps++;} /* K347: with it, the file */
 /* K176: every accept clears the member's full state, every refusal as full records it. */
 static unsigned accepts,refusals;
 static void put_full_accepted(efs_node_id_t n){(void)n;accepts++;}
@@ -70,6 +71,7 @@ int main(void){
  g_client.export_id=1;struct efs_put_ticket ticket={.ino=1,.ci=0,.nodes={1,2,3},.fragment_len=1};
  const uint8_t *fragments[3]={0};int failed[3];
  for(mode=0;mode<12;mode++){
+  file_stamps=stamps=0;
   drops=releases=fails=sends=checkouts=0;
   uint64_t start=report_clock_ms();deadline=mode==2?start:start+15;
   /* mode 9: fragments 0 and 1 were acknowledged by an earlier attempt of
@@ -80,6 +82,7 @@ int main(void){
   /* K171: one stamp for each new acknowledgement; none for a carried one, a
    * BUSY, QUOTA or STALE reply, or a silent member. */
   assert(stamps==(unsigned)(acked[0]+acked[1]+acked[2])-(mode==9?2:0));
+  assert(file_stamps==stamps);
   if(mode==9)assert(sends==1&&checkouts==1&&acked[0]&&acked[1]&&!acked[2]);
   /* mode 6: the third member answers BUSY after the quorum: alive, its
    * fragment not stored, so the caller may complete the stripe (K34). */

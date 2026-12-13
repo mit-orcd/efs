@@ -166,6 +166,7 @@ struct efs_progress {
     int of_self; /* a set that holds the merger's own record */
     unsigned joined; /* scopes other jobs have on this record */
     int cancelled;
+    int killable; /* the owning call has a SIGKILL watch now (efs_wait_killable) */
     int interrupted; /* efs_wait_interrupt: a signal reached the caller; by itself it cancels nothing */
     int (*ask)(int); /* efs_wait_cancel_ask */
     int ask_arg;
@@ -325,6 +326,13 @@ int efs_progress_cancelled(struct efs_progress *rec);
 void efs_wait_interrupt(struct efs_progress *rec);
 int efs_wait_interrupted(void);
 
+/* The calling operation's waits can be ended by a kill from now on (on), or no longer (0). Only such a call's
+ * append-lock wait follows the file (efs_file_stored): a wait others can prolong must be killable. */
+void efs_wait_killable(int on);
+/* Any thread: data of ino was stored now: a fragment PUT acknowledged, or a REPORT record applied. Nothing else:
+ * not a send, a lookup, a retry or a refusal. */
+void efs_file_stored(efs_ino_t ino);
+
 /* The clock. A test builds with EFS_WAIT_HOOKS and supplies it and the one
  * blocking call, a sleep on a condition progress.c made on that clock;
  * until_ms 0 = no limit. Returns 0, ETIMEDOUT or an error. */
@@ -386,6 +394,7 @@ struct efs_qlock {
     struct efs_cv cv;
     struct efs_qlock_waiter *head, *tail;
     int held;
+    int per_file; /* one inode's lock (the append lock), not a stripe: waiters follow efs_file_stored */
     pthread_t owner;
     struct efs_progress *holder; /* NULL: the holder has no scope */
     struct efs_watch watch;      /* of the holder, waking cv */
