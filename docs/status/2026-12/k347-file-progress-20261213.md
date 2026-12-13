@@ -94,7 +94,8 @@ The first four arms are the red-before ones. "The holder's PUTs acknowledged", t
 first arm, is **already green on devel**: the waiter follows the holder's record, so it is a control, not a red arm. Devel was run by copying the test into a
 `git archive 6d2a54d5801a` tree (its log-line checks fail there too, as the lines are new). Removing the slot's inode
 check, or the per-file test, fails the matching arm. The `read()` arm was added later: it shows behaviour and is not a
-red-before arm; it was run on the Mac against devel `ece321032`, not on Linux or under TSan.
+red-before arm; it was run on the Mac against devel
+`ece321032`, and the whole cell at `f05c1e999` three times under TSan on amd (rc 0, no warning).
 
 Gate on amd (x86_64, gcc 15.2.0, private libfuse 3.18.3, stores under `/data1/efs/runs/k347-<commit>`), each tree from
 `git archive`:
