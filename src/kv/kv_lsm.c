@@ -959,6 +959,10 @@ struct scan_work_bound {
     uint8_t last[EFS_KV_KEY_MAX];
 };
 
+/* Merge sources a scan holds on its stack before it takes the heap: two levels of segments, then staging,
+ * pending, the live memtable and the frozen one. */
+#define KV_SCAN_STACK_SRCS (KV_LSM_MAX_SEGS * 2 + 4)
+
 static int merge_scan(struct kv_lsm *l, int private_read,
                       const uint8_t *prefix, uint32_t plen,
                       const uint8_t *start, uint32_t slen,
@@ -966,12 +970,13 @@ static int merge_scan(struct kv_lsm *l, int private_read,
                                 const uint8_t *val, uint32_t vlen),
                       void *user, struct scan_work_bound *bound)
 {
-    struct msrc stack_src[KV_LSM_MAX_SEGS * 2 + 4];
+    struct msrc stack_src[KV_SCAN_STACK_SRCS];
     struct msrc *src = stack_src;
     const uint8_t *seek = slen ? start : prefix;
     uint32_t seek_len = slen ? slen : plen;
-    uint32_t nsrc = 0, i, cap = sizeof(stack_src) / sizeof(*stack_src);
+    uint32_t nsrc = 0, i, cap = KV_SCAN_STACK_SRCS;
     uint32_t need = 1 + (l->pending_mt.n != 0) + (l->imm != NULL) + apply_staging(l);
+    _Static_assert(sizeof(stack_src) / sizeof(*stack_src) == KV_SCAN_STACK_SRCS, "cap is the array");
     struct kv_candidates candidates, sizing;
     int src_heap = 0;
     int rc = EFS_OK;
