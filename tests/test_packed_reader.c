@@ -15,7 +15,7 @@ static int fetch(void *context, efs_node_id_t node, uint64_t id, uint64_t genera
 {
     assert(!context && node == fi + 1 && id == expected_id && generation == expected_gen && capacity == geometry / 2);
     /* The reader passes this fragment's mapping digest down, unmodified. */
-    assert(!memcmp(expected_sum, sums[fi], 32));
+    assert(!memcmp(expected_sum, sums[fi], EFS_SUM_SIZE));
     calls++;
     *fragp = NULL; *ownedp = NULL;
     if (busy) return EFS_ERR_BUSY;
@@ -42,7 +42,7 @@ static void verify_full_read(const struct efs_pack_ref *refs, const efs_node_id_
 {
     for (unsigned i = 0; i < 16; i++) {
         memset(output, 0xa5, EFS_MIN_CHUNK_SIZE); calls = 0;
-        assert(!efs_packed_read_base_scratch(refs + i, nodes, (const uint8_t (*)[32])sums, fetch, NULL,
+        assert(!efs_packed_read_base_scratch(refs + i, nodes, (const uint8_t (*)[EFS_SUM_SIZE])sums, fetch, NULL,
             output, EFS_MIN_CHUNK_SIZE, scratch, scratch_size));
         assert(!memcmp(output, payload, 512));
         for (unsigned j = 512; j < EFS_MIN_CHUNK_SIZE; j++) assert(!output[j]);
@@ -64,10 +64,10 @@ int main(void)
     for (unsigned i = 0; i < 3; i++) fragments[i] = storage + geometry / 2 * i;
     assert(!efs_encode_segment(image, geometry, geometry, fragments));
     for (unsigned i = 0; i < 3; i++) efs_sum(fragments[i], geometry / 2, sums[i]);
-    assert(efs_packed_read_base_scratch(refs, nodes, (const uint8_t (*)[32])sums, fetch, NULL, output,
+    assert(efs_packed_read_base_scratch(refs, nodes, (const uint8_t (*)[EFS_SUM_SIZE])sums, fetch, NULL, output,
         sizeof(output), scratch, scratch_size - 1) == EFS_ERR_NOMEM);
     assert(!calls && !memcmp(output, saved, sizeof(output)));
-    assert(efs_packed_read_base_scratch(refs, nodes, (const uint8_t (*)[32])sums, fetch, NULL, scratch,
+    assert(efs_packed_read_base_scratch(refs, nodes, (const uint8_t (*)[EFS_SUM_SIZE])sums, fetch, NULL, scratch,
         sizeof(output), scratch, scratch_size) == EFS_ERR_INVAL);
     assert(!calls);
     for (int failed = -1; failed < 3; failed++) {
@@ -83,15 +83,15 @@ int main(void)
     verify_full_read(refs, nodes, output, scratch, scratch_size, payload);
     owned_mode = 0; corrupt = -1;
     missing = -1; corrupt = 0;
-    assert(!efs_packed_read_base(refs, nodes, (const uint8_t (*)[32])sums, fetch, NULL, output, sizeof(output)));
+    assert(!efs_packed_read_base(refs, nodes, (const uint8_t (*)[EFS_SUM_SIZE])sums, fetch, NULL, output, sizeof(output)));
     missing = 1; memset(output, 0x5a, sizeof(output)); memcpy(saved, output, sizeof(output));
-    assert(efs_packed_read_base(refs, nodes, (const uint8_t (*)[32])sums, fetch, NULL, output, sizeof(output)) != EFS_OK);
+    assert(efs_packed_read_base(refs, nodes, (const uint8_t (*)[EFS_SUM_SIZE])sums, fetch, NULL, output, sizeof(output)) != EFS_OK);
     assert(!memcmp(output, saved, sizeof(output)));
     missing = corrupt = -1; busy = 1; calls = 0;
-    assert(efs_packed_read_base(refs, nodes, (const uint8_t (*)[32])sums, fetch, NULL, output, sizeof(output)) == EFS_ERR_BUSY && calls == 1);
+    assert(efs_packed_read_base(refs, nodes, (const uint8_t (*)[EFS_SUM_SIZE])sums, fetch, NULL, output, sizeof(output)) == EFS_ERR_BUSY && calls == 1);
     assert(!memcmp(output, saved, sizeof(output))); busy = 0;
     struct efs_pack_ref bad = refs[0]; bad.digest[0] ^= 1;
-    assert(efs_packed_read_base(&bad, nodes, (const uint8_t (*)[32])sums, fetch, NULL, output, sizeof(output)) != EFS_OK);
+    assert(efs_packed_read_base(&bad, nodes, (const uint8_t (*)[EFS_SUM_SIZE])sums, fetch, NULL, output, sizeof(output)) != EFS_OK);
     assert(!memcmp(output, saved, sizeof(output)));
     /* AK: one hash, two authorities, each catching corruption independently. */
     uint8_t frag_copy[EFS_SEGMENT_MAX_SIZE / 2];
