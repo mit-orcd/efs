@@ -493,7 +493,7 @@ Historical October 22 legend (retained):
 | K367 | a metadata leader whose apply pass outlasts the election timeout sends no heartbeats and is deposed while healthy: fsync() and close() return EIO or wait 24-34 s | Server Raft pump, leader liveness under apply load (the leader side of the K342 follower stall) | OPEN | yes | [K367](k/K367.md) |
 | K368 | one create in the metadata apply path does 17 key reads and 7 key writes, submitting 457 bytes to the store for 202 bytes of lasting rows | Server metadata apply path (`meta_apply`), store traffic per operation (with the KV work, K361); alpha 1.2, storage engine and fragments (the user, Dec 13 (wave 532)) | OPEN | no | [K368](k/K368.md) |
 | K369 | the metadata store's memtable flush runs on the pump thread under the host mutex, so every proposer of the group waits for it (up to 0.3 s at 4 MiB, 0.5 s at 64 MiB) | Server metadata store (kv flush) on the raft host's apply path; blocks alpha 1.0 (wave 519); gate for K360 step 1 | OPEN | yes | [K369](k/K369.md) |
-| K370 | fsync() returns EIO for data that is stored, because the client's report lookup is skipped once the send has used the whole 30 s | Client publication (report resolve after a slow send); found under K342 | OPEN | yes | [K370](k/K370.md) |
+| K370 | fsync() returns EIO for data that is stored, because the client's report lookup is skipped once the send has used the whole 30 s | Client publication (report resolve after a slow send); found under K342; alpha 1.3 (the user, Dec 13) | OPEN | no | [K370](k/K370.md) |
 
 Current counts: 20 FIXED / 232 VERIFIED / 19 VERIFY / 8 CLOSED / 9 DECIDED / 82 OPEN (370 rows).
 <!-- K-REGISTER:END -->

@@ -2,7 +2,7 @@
 
 A plan, not a result. It replaces the [Dec 12 run book](candidate-4-runbook-20261212.md). No cluster was started for it. Operator steps and the driver's rules stay on the [instructions page](../2026-11/candidate-run-instructions-20261130.md) and the [driver page](../2026-11/candidate-run-driver-20261124.md).
 
-**Candidate 4 is cut after [K363](../k/K363.md), [K369](../k/K369.md), [K367](../k/K367.md), [K342](../k/K342.md) and [K345](../k/K345.md) land, and after [K370](../k/K370.md) (decided Dec 13), so no group runs twice.** K363 changes the store format, the wire and the client; K369 moves the metadata store's flush to its own thread and changes its on-disk format (numbered WAL files; old and new code refuse each other's stores); K367 and K342 change the member's pump and unit commit. A result taken before them does not carry over (table below).
+**Candidate 4 is cut after [K363](../k/K363.md), [K369](../k/K369.md), [K367](../k/K367.md), [K342](../k/K342.md) and [K345](../k/K345.md) land, so no group runs twice.** K363 changes the store format, the wire and the client; K369 moves the metadata store's flush to its own thread and changes its on-disk format (numbered WAL files; old and new code refuse each other's stores); K367 and K342 change the member's pump and unit commit. A result taken before them does not carry over (table below).
 
 ## Hosts on Dec 13
 
@@ -51,7 +51,7 @@ No host runs two groups. Walls are candidate 3's, or the Dec 12 pre-flight's whe
 
 ## Groups
 
-**Decided Dec 13 (the user):** [K370](../k/K370.md) is option (b): `fsync()` keeps waiting while a member answers PENDING, up to an upper limit not yet set. It changes the client's publication path, so every group with a mount that calls `fsync()` or `close()` would need a rerun; candidate 4 is therefore also cut after K370 lands. [K351](../k/K351.md) option 1 (fragment identity in the file name, 64 KiB files) is alpha 1.2 and not in candidate 4.
+**Decided Dec 13 (the user):** [K370](../k/K370.md) is deferred to alpha 1.3 and is not in candidate 4; today's client behaviour stays. [K351](../k/K351.md) option 1 (fragment identity in the file name, 64 KiB files) is alpha 1.2 and not in candidate 4.
 
 "keeps" means the group's command builds nothing the change touches, so a result taken now would still count; "rerun" means it does not.
 
