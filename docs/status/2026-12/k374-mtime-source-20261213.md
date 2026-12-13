@@ -456,7 +456,9 @@ D126 put write age in alpha 1.0 if small.
 > that plus the clock offset between members may show equal or reversed times, and a later write inside that margin
 > may leave `st_mtime` unchanged. A `write()` begun within D after `utimensat()` returned may leave the explicit time
 > until the next write, where D is how far the clock of the leader of the file's inode is ahead of the clock of the
-> leader that takes the write (nothing when D is zero or negative). While a flush is refused
+> leader that takes the write (nothing when D is zero or negative). A `write()` made before `utimensat()` on another
+> mount that is held up, and published after it, may replace the explicit time if it was made less than the
+> publication's travel time minus D before the call (nothing when the travel time is at most D). While a flush is refused
 > `ENOSPC`, the writing mount shows its own local time, which may move once when space returns.
 
 ### Added cases (K376, K377, the XFS comparison)
@@ -477,6 +479,16 @@ otherwise. The tracker lists `tmp_fs: xfs` on intel1, intel2, nuc, xorinox, fsto
 fcstor hosts (not checked on the host).
 
 Step 2 still starts with the kernel GETATTR measurement (condition d).
+
+Where EFS is not exact, the comparison reports these as "differs, bounded by", not as a pass for equality:
+
+| sequence | XFS | EFS |
+|---|---|---|
+| `utimensat()`, then a `write()` within D | `st_mtime` is the write's time | differs, bounded by D: the explicit time may stay until the next write |
+| `write()` on a held-up mount, then `utimensat()`, published later | the explicit time stays | differs, bounded by travel time minus D: a write made that close before the call may replace the explicit time |
+
+D and the travel time are as above; the script's 5 s gaps are outside both bounds on a healthy cluster, so the other
+cases expect equality.
 
 ### Open step-2 cases
 
