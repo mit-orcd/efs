@@ -135,6 +135,7 @@ Candidate 4 is not cut until each row below has landed and has a plan line whose
 | K342, K347, K369 | the landing chain and the K342 rerun | when each turns VERIFY |
 | K374, K376, K377 | one fix: option B plus write age, the truncate stamp, explicit times (D126) | one group with the mtime cases and the XFS comparison, added when the cases land |
 | K349 | the K342 fix head's seven-mount series, or a statement to the user | to rule |
+| K378 | the K342 rerun's rebuild counts (fable's outcomes on the row) | none; decided by the rerun |
 | K033, K256 harness changes | `--transport`/`--rdma-dev`; mounts under `/tmp/efs/mounts` | existing; changed, neither run |
 | K283, K293 cells | the cells fable asked for (leader change and restart before RETIRE; rmdir of a just-renamed directory and a cross-directory rename onto a name being unlinked) | `K283C`, `K293C` |
 
