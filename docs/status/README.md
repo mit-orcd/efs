@@ -39,7 +39,7 @@ lazy entry meeting `O_APPEND`, and the ENOSPC byte rule were not run. [K284](k/K
 tracks the read error after a refused flush and remains an Alpha 1.0 blocker under
 [D96](decisions.md#d96--k284-blocks-alpha-10-user-dec-9).
 
-[alpha-1.1 merge gate](2026-12/alpha11-gate-20261208.md) at `09bd57a55`, Dec 8: PASS for K238, K263 2a, K264, K267 and K270 (one test-only TSan red); merged in wave 339. [Second gate](2026-12/alpha11-gate-2-20261208.md) at `4ac2c10bf` (K263 2c+2d, K267 torn copies, K270 test): PASS, merged in wave 341.
+[alpha-1.1 merge gate](2026-12/alpha11-gate-20261208.md) at `09bd57a55`, Dec 8: PASS for K238, K263 2a, K264, K267 and K270 (one test-only TSan red); merged in wave 339. [Second gate](2026-12/alpha11-gate-2-20261208.md) at `4ac2c10bf` (K263 2c+2d, K267 torn copies, K270 test): PASS, merged in wave 341. [alpha 1.1 design note: metadata rows](2026-12/a11-metadata-rows-note-20261213.md), Dec 13, source only: K362 row sizes after K363, K368 create reads and writes, K352 snapshot count, K358 rebuild, inputs to K360. NOTRUN.
 
 ## Alpha 1.1 planning
 
@@ -116,4 +116,4 @@ Add findings under an unused identity in the [queue](work-queue.md), checking
 Keep supporting pages discoverable in the catalog. Accepted design does not
 establish completed implementation.
 
-[Qualified guard/stop integration candidate on frozen9305](2026-12/qualified-guard-stop-integration-20261201.md) ports only the two reviewed corrections and tests. Local model/compile checks and original local stop-start failure are explicit; source-bound Linux evidence is carried separately. No mtime repair/runtime/merge PASS.
+[Qualified guard/stop integration candidate on frozen9305](2026-12/qualified-guard-stop-integration-20261201.md) ports only the two reviewed corrections and tests. Local model/compile checks and original local stop-start failure are explicit; source-bound Linux evidence is carried separately. No mtime repair/runtime/merge PASS. [K341 leader read with no round pending](2026-12/k341-leader-read-20261213.md): on devel `e9240f91c` the Dec 12 fix's case is closed, but a pump pass that holds the host mutex 400 ms or more still times out the leader's reads (FAIL, test hook; no errno). Decided by the [K342](k/K342.md) rerun.
