@@ -2864,25 +2864,69 @@ def concurrent_write_and_readdir(d):
 EFS_NOT_INDEXED_EXIT = 75
 
 
-def efs_command_output(argv, deadline):
-    """Run an .efs command; wait out "not indexed yet" until the case deadline.
-    A catalog refresh interval longer than the case budget is reported as
-    SKIP with that reason, not as a command failure."""
+def efs_query(argv, deadline):
+    """One .efs query's JSON reply, or None for "not indexed yet"."""
+    import json
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise Fail(".efs command exceeded the configured case budget")
+    try:
+        return json.loads(subprocess.check_output(argv, timeout=min(30, remaining)))
+    except subprocess.CalledProcessError as error:
+        if error.returncode != EFS_NOT_INDEXED_EXIT:
+            raise
+        return None
+
+
+def efs_wait_content(argv, d, deadline, has_content):
+    """Poll an .efs query, called right after the write it must show, until its
+    snapshot has the content. The catalog's generation is the refresh signal:
+    the next one may have captured the tree before the write, the one after
+    cannot have, so that one lacking the content fails the case. The time
+    ceiling is derived from the catalog's own period and measured build time,
+    and only ends a case whose catalog stops refreshing."""
+    global _CASE_NOTE
+    written = changed = time.monotonic()
+    mount = os.path.abspath(d)
+    while not os.path.ismount(mount):
+        mount = os.path.dirname(mount)
+    root_stats = [sys.executable, os.path.join(mount, ".efs", "stats"), "--json"]
+    first, latest = {}, {}  # publisher boot_id -> generation
+    build = poll = 0.0
     while True:
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            raise Fail(".efs command exceeded the configured case budget")
-        try:
-            return subprocess.check_output(argv, timeout=min(30, remaining))
-        except subprocess.CalledProcessError as error:
-            if error.returncode != EFS_NOT_INDEXED_EXIT:
-                raise
-        # Retry only if the command still gets 1 s after the pause; a sliver
-        # of budget made a retry time out as a hard failure.
-        if time.monotonic() + 1.5 >= deadline:
-            raise Fail("not indexed yet within the case budget (catalog refresh "
-                       "interval is longer)", soft=True)
+        started = time.monotonic()
+        result = efs_query(argv, deadline)
+        if result is not None and has_content(result):
+            _CASE_NOTE = "write to visible %.1f s" % (time.monotonic() - written)
+            return
+        # A directory not indexed yet carries no snapshot: read the root's.
+        reply = result if result is not None else efs_query(root_stats, deadline)
+        now = time.monotonic()
+        poll = max(poll, now - started + .5)
+        if reply is not None:
+            snap = reply["snapshot"]
+            boot, generation = snap["boot_id"], snap["generation"]
+            period = snap["refresh_ms"] / 1000
+            build = max(build, reply["build"]["total_ms"] / 1000)
+            allowance = 2 * (build + poll)  # two builds, and seeing each
+            if latest.get(boot) != generation:
+                latest[boot], changed = generation, now
+            why = "period %g s, allowance %.1f s, %.1f s after the write: %s" % (
+                period, allowance, now - written, result)
+            if generation >= first.setdefault(boot, generation) + 2:
+                raise Fail("two catalog refreshes after the write, still missing; " + why)
+            if now - changed > period + allowance or now - written > 2 * period + allowance:
+                raise Fail("catalog did not advance; " + why)
+        if now + 1.5 >= deadline:
+            raise Fail("content not published within the runner's wall: %s" % result)
         time.sleep(.5)
+
+
+# The runner needs a static wall per case before the catalog can be read; the
+# case's own ceiling is derived in efs_wait_content and binds first up to a
+# refresh period of about 4 minutes.
+EFS_QUERY_RUNNER_WALL_S = 600
+_CASE_NOTE = ""  # a passing case's measurement, for its result row
 
 
 def efs_case_deadline():
@@ -2893,8 +2937,8 @@ def efs_case_deadline():
 
 
 @extra
+@budget(EFS_QUERY_RUNNER_WALL_S)
 def virt_stats_readable(d):
-    import json
     deadline = efs_case_deadline()
     wr(os.path.join(d, "a"), b"x")
     p = os.path.join(d, ".efs", "stats")
@@ -2903,36 +2947,24 @@ def virt_stats_readable(d):
     st = os.lstat(p)
     assert statmod.S_ISREG(st.st_mode) and st.st_mode & 0o111
     assert rd(p).startswith(b"#!/usr/bin/env python3"), "stats is readable source"
-    out = efs_command_output([sys.executable, p, "--json"], deadline)
-    result = json.loads(out)
-    assert result["complete"] is True and "tree_bytes" in result["stats"], result
+    efs_wait_content(
+        [sys.executable, p, "--json"], d, deadline,
+        lambda r: r["complete"] is True and
+        (r["stats"]["tree_files"], r["stats"]["tree_bytes"]) == (1, 1))
     expect_err((errno.EPERM, errno.EACCES, errno.ENOENT, errno.EIO, errno.ENOTDIR), os.unlink, p)
 
 
 @extra
+@budget(EFS_QUERY_RUNNER_WALL_S)
 def virt_find_query(d):
-    import json
-    # A published snapshot may legitimately predate this write. Use the case's
-    # configured wall budget instead of a hidden shorter visibility cutoff;
-    # the parent still kills the whole process group at the original deadline.
     deadline = efs_case_deadline()
     wr(os.path.join(d, "report.txt"), b"x")
     p = os.path.join(d, ".efs", "find")
     if not os.path.exists(p):
         raise Fail(".efs commands absent (opt-in disabled)", soft=True)
-    while True:
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            raise Fail(".efs/find missed report.txt within the configured case budget")
-        out = efs_command_output([sys.executable, p, "report", "--json"], deadline)
-        if time.monotonic() >= deadline:
-            raise Fail(".efs/find exceeded the configured case budget")
-        result = json.loads(out)
-        if b"report.txt" in {bytes.fromhex(e["path_hex"]) for e in result["entries"]}:
-            break
-        if time.monotonic() > deadline:
-            raise Fail(".efs/find missed report.txt")
-        time.sleep(.1)
+    efs_wait_content(
+        [sys.executable, p, "report", "--json"], d, deadline,
+        lambda r: b"report.txt" in {bytes.fromhex(e["path_hex"]) for e in r["entries"]})
 
 
 @extra
@@ -4042,7 +4074,7 @@ def invoke(fn, tdir):
             return "FAIL", "%s: %s" % (type(e).__name__, e)
         except TestTimeout:
             return "FAIL", "%s: %s" % (type(e).__name__, e)
-    return "PASS", ""
+    return "PASS", _CASE_NOTE
 
 
 def format_result_line(name, status, detail):
@@ -4198,6 +4230,13 @@ def _stop_registered(procs, budget=1.0):
         left = survivors()
         if not left:
             return []
+        # A child forked while the group signal was in flight can miss it
+        # (seen on macOS). An occupied group keeps its id: signal it again.
+        for pgid in left:
+            try:
+                _signal_group(pgid, signal.SIGKILL)
+            except OSError:
+                pass
         reap()
         if time.monotonic() >= deadline:
             return left

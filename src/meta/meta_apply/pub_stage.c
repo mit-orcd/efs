@@ -55,8 +55,8 @@ int efs_meta_pub_stage_encode(const struct efs_meta_pub *p, const struct efs_opi
     q = out + 94;
     for (i = 0; i < EFS_NUM_FRAGMENTS; i++, q += 4)
         efs_store_be32(q, p->ch.nodes[i]);
-    for (i = 0; i < EFS_NUM_FRAGMENTS; i++, q += EFS_HASH_SIZE)
-        memcpy(q, p->ch.checksums[i], EFS_HASH_SIZE);
+    for (i = 0; i < EFS_NUM_FRAGMENTS; i++, q += EFS_SUM_SIZE)
+        memcpy(q, p->ch.checksums[i], EFS_SUM_SIZE);
     memcpy(q, session->client_uuid, EFS_OPID_UUID_LEN);
     efs_store_be32(q + EFS_OPID_UUID_LEN, session->session_epoch);
     q += EFS_OPID_UUID_LEN + 4;
@@ -101,8 +101,8 @@ int efs_meta_pub_stage_decode(const uint8_t *in, uint32_t n, struct efs_meta_pub
     q = in + 94;
     for (i = 0; i < EFS_NUM_FRAGMENTS; i++, q += 4)
         p->ch.nodes[i] = efs_load_be32(q);
-    for (i = 0; i < EFS_NUM_FRAGMENTS; i++, q += EFS_HASH_SIZE)
-        memcpy(p->ch.checksums[i], q, EFS_HASH_SIZE);
+    for (i = 0; i < EFS_NUM_FRAGMENTS; i++, q += EFS_SUM_SIZE)
+        memcpy(p->ch.checksums[i], q, EFS_SUM_SIZE);
     p->ticketed = 1;
     memcpy(p->put_id.client_uuid, q, EFS_OPID_UUID_LEN);
     p->put_id.session_epoch = efs_load_be32(q + EFS_OPID_UUID_LEN);

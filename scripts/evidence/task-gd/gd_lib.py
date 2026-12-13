@@ -1,9 +1,40 @@
 """Task GD helpers for the controller scripts that run on the Mac and reach the fcstor hosts through task_gd_ssh.sh."""
-import json, re, subprocess, sys, time
+import json, os, re, subprocess, sys, time
 from pathlib import Path
+from types import SimpleNamespace
 
 HERE = Path(__file__).resolve().parent
-SSH = str(HERE / 'task_gd_ssh.sh')
+SSH = os.environ.get('GD_SSH') or str(HERE / 'task_gd_ssh.sh')
+
+
+def use(cl):
+    """The cluster description's `ssh` wrapper (PROG HOST COMMAND, e.g. the coordinator's orcd), as qualify.py uses it."""
+    global SSH
+    SSH = cl.get('ssh') or SSH
+
+
+def control(cl):
+    """qualify.py's own start and stop of the described cluster, for a plugin that restarts or stops it."""
+    sys.path.insert(0, str(HERE.parents[1]))
+    import qualify as Q
+
+    class Shim:
+        cluster = cl
+        source, helper, mgmt_cmd, mgmt = Q.Qualify.source, Q.Qualify.helper, Q.Qualify.mgmt_cmd, Q.Qualify.mgmt
+
+    def run(label, host, cmd, deadline):
+        rc, out, err = ssh(host, cmd, timeout=deadline)
+        print(f'{label} {host} rc={rc}', flush=True)
+        return rc, out + err
+    return Q.PrivateCluster(Shim()), SimpleNamespace(run=run)
+
+
+def client_log(m):
+    mount = Path(m['path'])
+    rc, text, err = ssh(m['host'], f'cat {mount.parent}/efs-fuse-{mount.name}.log')
+    if rc:
+        raise RuntimeError(f'client log of {m["host"]}:{mount}: rc={rc} {err.strip()[-200:]}')
+    return text
 
 
 def ssh(host, cmd, stdin=None, timeout=300):
@@ -41,9 +72,12 @@ def member_pid(node):
 def collect(cl, out):
     """Copy each host's daemon and client logs of the driver-owned cluster into OUT/logs/<host>/ (they die with the teardown)."""
     import base64, io, tarfile
-    root = (cl.get('private_cluster') or {}).get('root', '/tmp/efs-taskGD/cluster')
+    pc = cl.get('private_cluster') or {}
+    root = pc.get('root', '/tmp/efs-taskGD/cluster')
     for h in sorted({n['host'] for n in cl['nodes']} | {m['host'] for m in cl['mounts']}):
-        rc, text, _ = ssh(h, f'cd {root} && tar -czf - *.log 2>/dev/null | base64 -w0')
+        dirs = f'{root} {pc.get("mount_root", "")}'
+        rc, text, _ = ssh(h, f'for d in {dirs}; do [ -d $d ] && (cd $d && ls *.log 2>/dev/null | sed "s|^|$d/|"); done | '
+                             'tar -czf - --transform "s|.*/||" -T - 2>/dev/null | base64 -w0')
         try:
             d = Path(out) / 'logs' / h; d.mkdir(parents=True, exist_ok=True)
             tarfile.open(fileobj=io.BytesIO(base64.b64decode(text)), mode='r:gz').extractall(d)

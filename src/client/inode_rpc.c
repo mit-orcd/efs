@@ -4692,7 +4692,7 @@ int efs_client_rpc_report_resolve(efs_export_id_t export_id,
     struct efs_step step;
     struct efs_conn *held[64] = {0}; /* queries not answered yet */
     unsigned queries = 0, resends = 0, pass = 0;
-    const char *outcome = "unknown";
+    const char *outcome = "unknown", *why_over = "no";
     efs_node_id_t from = 0;
     int first = rc, last_asked = 0, last_none = 0;
     struct efs_msg_report_receipt_reply partial;
@@ -4730,6 +4730,7 @@ int efs_client_rpc_report_resolve(efs_export_id_t export_id,
          * SIGKILL), only the queries still unanswered are looked at: an
          * answer that has arrived counts. */
         const int over = rpc_prof_now_us() / 1000ull >= end || efs_wait_cancelled();
+        why_over = !over ? "no" : efs_wait_cancelled() ? "signal" : "deadline";
         efs_node_id_t silent = 0;
 
         efs_client_rpc_set_deadline_ms(over ? 0 : end);
@@ -4826,9 +4827,9 @@ done:
      * was proposed. That is not proof (a host can restart or evict), so an
      * unresolved request stays unknown. */
     fprintf(stderr, "report-resolve id=%s ino=%llu outcome=%s rc=%d first_rc=%d from=%u "
-            "queries=%u resends=%u none=%d/%d ms=%llu%s%s\n", ident, (unsigned long long)ino,
+            "queries=%u resends=%u none=%d/%d ms=%llu over=%s%s%s\n", ident, (unsigned long long)ino,
             outcome, rc, first, from, queries, resends, last_none, last_asked,
-            (unsigned long long)(rpc_prof_now_us() / 1000ull - start), stuck,
+            (unsigned long long)(rpc_prof_now_us() / 1000ull - start), why_over, stuck,
             strcmp(outcome, "unknown") ? "" : " -> EIO, outcome unknown after the bound");
     if (!strcmp(outcome, "unknown")) {
         /* The optional last-close shortcut applies only to a single owned

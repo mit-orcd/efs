@@ -152,11 +152,13 @@ struct efs_meta_append_image {
     int op;
     uint8_t expected[EFS_OPID_VAL_MAX], value[EFS_OPID_VAL_MAX];
 };
+/* A captured plan's images: inode, cursor, receipt, reservation, then one per lane. */
+enum { EFS_META_APPEND_FIXED_IMAGES = 4 };
 struct efs_meta_append_plan {
     struct efs_txn_parts parts;
     uint32_t count;
     uint64_t offset;
-    struct efs_meta_append_image images[EFS_META_LANES + 4];
+    struct efs_meta_append_image images[EFS_META_LANES + EFS_META_APPEND_FIXED_IMAGES];
 };
 struct efs_meta_append_ops {
     int (*prepare)(void *, const struct efs_txid *, const struct efs_txn_parts *,
@@ -396,7 +398,7 @@ struct efs_meta_chunk {
      * shows only [0, base_clip). Only ever lowered; a new base resets it. */
     uint32_t base_clip;
     efs_node_id_t nodes[EFS_NUM_FRAGMENTS];
-    uint8_t checksums[EFS_NUM_FRAGMENTS][EFS_HASH_SIZE];
+    uint8_t checksums[EFS_NUM_FRAGMENTS][EFS_SUM_SIZE];
     struct efs_pack_ref packed; /* profile PACK only; canonical persisted extension */
     /* K122: the lane's `seq` when this image was published (0: no image has
      * published a stamp), and the PUT identity that published it (all zero
@@ -482,7 +484,7 @@ struct efs_meta_delta {
     uint64_t content_epoch;
     uint64_t seq;
     efs_node_id_t nodes[EFS_NUM_FRAGMENTS];
-    uint8_t checksums[EFS_NUM_FRAGMENTS][EFS_HASH_SIZE];
+    uint8_t checksums[EFS_NUM_FRAGMENTS][EFS_SUM_SIZE];
 };
 
 struct efs_meta_chunk_view {
@@ -1173,7 +1175,7 @@ int efs_meta_publication_receipt(struct efs_kv *, const struct efs_meta_pub *,
  * committed one is BUSY until resolved, an unknown decision is BUSY. */
 #define EFS_PUB_STAGE_VERSION 3u /* includes the captured delegation grant */
 #define EFS_PUB_PIN_VERSION 5u /* includes session, grant and the staged reach (K208) */
-#define EFS_PUB_STAGE_LEN 246u
+#define EFS_PUB_STAGE_LEN (138u + EFS_NUM_FRAGMENTS * (4u + EFS_SUM_SIZE))
 /* K136: the PREPARE payload of a stage is the record plus the txid of an owner the group's leader read as
  * ABORT-decided (zero: none). The apply reaps a stage only when its owner is that txid. */
 #define EFS_PUB_STAGE_PREPARE_LEN (EFS_PUB_STAGE_LEN + 16u)
@@ -1403,14 +1405,14 @@ int efs_meta_apply_activate_lanes(struct efs_kv *kv, efs_ino_t ino,
  * means a newer generation occupies the slot; the dead bytes are already
  * gone and the record may be acked). */
 #define EFS_META_GC_VAL (4 * EFS_NUM_FRAGMENTS + 4 + \
-                         EFS_HASH_SIZE * EFS_NUM_FRAGMENTS) /* 112 */
+                         EFS_SUM_SIZE * EFS_NUM_FRAGMENTS) /* 40 */
 /* W154 degraded mark value (EFS_KV_KIND_DEGRADED, key as the GC record):
- * [inode_generation:8][missing_mask:1][0:3][nodes:4*3][checksums:32*3].
+ * [inode_generation:8][missing_mask:1][0:3][nodes:4*3][checksums:8*3].
  * A full-image publication over the chunk deletes the marks of the
  * objects it supersedes in its own batch; a pass on the group leader
  * rebuilds the rest (efs_meta_apply_degraded_clear retires them). */
 #define EFS_META_DEGRADED_VAL (8 + 4 + 4 * EFS_NUM_FRAGMENTS + \
-                               EFS_HASH_SIZE * EFS_NUM_FRAGMENTS) /* 120 */
+                               EFS_SUM_SIZE * EFS_NUM_FRAGMENTS) /* 48 */
 struct efs_meta_degraded {
     efs_ino_t ino;
     uint64_t inode_gen;
@@ -1419,7 +1421,7 @@ struct efs_meta_degraded {
     uint8_t lane;
     uint8_t missing_mask;
     efs_node_id_t nodes[EFS_NUM_FRAGMENTS];
-    uint8_t checksums[EFS_NUM_FRAGMENTS][EFS_HASH_SIZE];
+    uint8_t checksums[EFS_NUM_FRAGMENTS][EFS_SUM_SIZE];
 };
 void efs_meta_pack_degraded(uint8_t *p, const struct efs_meta_degraded *d);
 /* Decode one mark from its key and value. PROTO on a malformed row or a
@@ -1480,11 +1482,11 @@ int efs_meta_chunk_refs_scan(struct efs_kv *kv, uint32_t shard, const uint8_t *a
 
 void efs_meta_pack_gc(uint8_t *p, const efs_node_id_t nodes[EFS_NUM_FRAGMENTS],
                       uint8_t ack_bits,
-                      const uint8_t sums[EFS_NUM_FRAGMENTS][EFS_HASH_SIZE]);
+                      const uint8_t sums[EFS_NUM_FRAGMENTS][EFS_SUM_SIZE]);
 int efs_meta_unpack_gc(const uint8_t *p, uint32_t n,
                        efs_node_id_t nodes[EFS_NUM_FRAGMENTS],
                        uint8_t *ack_bits,
-                       uint8_t sums[EFS_NUM_FRAGMENTS][EFS_HASH_SIZE]);
+                       uint8_t sums[EFS_NUM_FRAGMENTS][EFS_SUM_SIZE]);
 void efs_meta_pack_reap(uint8_t *p, uint64_t generation,
                         uint64_t active_lanes);
 int efs_meta_unpack_reap(const uint8_t *p, uint32_t n, uint64_t *generation,

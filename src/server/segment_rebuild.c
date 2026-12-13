@@ -165,7 +165,7 @@ static int sr_rpc(const struct efs_node *n, uint8_t type, const void *a, uint32_
 }
 
 /* ---- audit ---- */
-struct sr_item { uint64_t id, gen; uint32_t fi, geometry; uint8_t sum[EFS_HASH_SIZE]; };
+struct sr_item { uint64_t id, gen; uint32_t fi, geometry; uint8_t sum[EFS_SUM_SIZE]; };
 struct sr_reply { int32_t rc; uint32_t count, audited, settled; uint64_t inc; uint8_t v[EFS_SEGMENT_AUDIT_MAX]; };
 
 /* One audit exchange with member `id` (local call for this node). */
@@ -188,7 +188,7 @@ static int sr_audit_call(struct efsd_server *s, const struct efs_node *nodes, ui
         sr_put64(it + 8, items[i].gen);
         it[16] = (uint8_t)items[i].fi;
         sr_put32(it + 20, items[i].geometry);
-        memcpy(it + 24, items[i].sum, EFS_HASH_SIZE);
+        memcpy(it + 24, items[i].sum, EFS_SUM_SIZE);
     }
     if (id == s->id) {
         server_segment_audit(s, req, len, &rep, &rlen);
@@ -285,7 +285,7 @@ static int sr_collect_cb(void *u, const uint8_t *k, uint32_t kl, const uint8_t *
         it->gen = c->o.ledger.segment_generation;
         it->fi = fi;
         it->geometry = c->o.ledger.geometry;
-        memcpy(it->sum, c->o.checksums[fi], EFS_HASH_SIZE);
+        memcpy(it->sum, c->o.checksums[fi], EFS_SUM_SIZE);
     }
     return 0;
 }
@@ -415,7 +415,7 @@ static int sr_get_fragment(struct efsd_server *s, const struct efs_node *nodes, 
                            const struct efs_pack_object *o, uint32_t fi, uint8_t *out)
 {
     uint32_t id = o->nodes[fi], group = o->ledger.publication_group, len = o->ledger.geometry / 2;
-    uint8_t sum[EFS_HASH_SIZE], h[EFS_HASH_SIZE];
+    uint8_t sum[EFS_SUM_SIZE], h[EFS_SUM_SIZE];
     int rc;
     if (id == s->id) {
         rc = server_segment_read(s, group, o->ledger.segment_id, o->ledger.segment_generation, fi,
@@ -437,14 +437,14 @@ static int sr_get_fragment(struct efsd_server *s, const struct efs_node *nodes, 
         if (rc == EFS_OK && (sr_get32(rep + 4) != len || rlen != EFS_SEGMENT_GET_REPLY + len))
             rc = EFS_ERR_PROTO;
         if (rc == EFS_OK) {
-            memcpy(sum, rep + 8, EFS_HASH_SIZE);
+            memcpy(sum, rep + 8, EFS_SUM_SIZE);
             memcpy(out, rep + EFS_SEGMENT_GET_REPLY, len);
         }
         free(rep);
     }
     if (rc != EFS_OK) return rc;
-    efs_hash(out, len, h);
-    return memcmp(h, o->checksums[fi], EFS_HASH_SIZE) || memcmp(sum, o->checksums[fi], EFS_HASH_SIZE)
+    efs_sum(out, len, h);
+    return memcmp(h, o->checksums[fi], EFS_SUM_SIZE) || memcmp(sum, o->checksums[fi], EFS_SUM_SIZE)
            ? EFS_ERR_CHECKSUM : EFS_OK;
 }
 
@@ -454,7 +454,7 @@ static uint32_t sr_check_one(struct efsd_server *s, const struct efs_node *nodes
 {
     struct sr_item it = {o->ledger.segment_id, o->ledger.segment_generation, fi, o->ledger.geometry, {0}};
     struct sr_reply rep;
-    memcpy(it.sum, o->checksums[fi], EFS_HASH_SIZE);
+    memcpy(it.sum, o->checksums[fi], EFS_SUM_SIZE);
     memset(&rep, 0, sizeof(rep));
     if (sr_audit_call(s, nodes, count, o->nodes[fi], (uint8_t)o->ledger.publication_group, 0, 0,
                       &it, 1, &rep) != EFS_OK || rep.rc != EFS_OK)
@@ -477,7 +477,7 @@ static int sr_put_rebuilt(struct efsd_server *s, const struct efs_node *nodes, u
     sr_put32(body + 4, o->ledger.geometry);
     sr_put64(body + 8, o->ledger.segment_id);
     sr_put64(body + 16, o->ledger.segment_generation);
-    memcpy(body + 24, o->checksums[fi], EFS_HASH_SIZE);
+    memcpy(body + 24, o->checksums[fi], EFS_SUM_SIZE);
     memcpy(body + EFS_SEGMENT_PUT_HEADER, data, len);
     if (o->nodes[fi] == s->id) {
         rc = server_segment_put(s, body, EFS_SEGMENT_PUT_HEADER + len);
@@ -576,11 +576,11 @@ static int sr_one(struct efsd_server *s, struct efs_kv *kv, uint8_t group,
                 (unsigned long long)gen, fi, src[k], o->nodes[src[k]], rc);
         goto out;
     }
-    uint8_t sum[EFS_HASH_SIZE];
+    uint8_t sum[EFS_SUM_SIZE];
     rc = efs_rebuild_fragment(buf[0], buf[1], buf[2], len);
     if (rc == EFS_OK) {
-        efs_hash(buf[2], len, sum);
-        if (memcmp(sum, o->checksums[fi], EFS_HASH_SIZE)) rc = EFS_ERR_CHECKSUM;
+        efs_sum(buf[2], len, sum);
+        if (memcmp(sum, o->checksums[fi], EFS_SUM_SIZE)) rc = EFS_ERR_CHECKSUM;
     }
     if (rc != EFS_OK) {
         SR_ADD(segment_rebuild_failures, 1);

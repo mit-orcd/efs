@@ -403,7 +403,7 @@ struct bench_slot {
     uint64_t errors;
     struct lat_vec lat;
     uint8_t *buf;
-    uint8_t sum[EFS_HASH_SIZE];
+    uint8_t sum[EFS_SUM_SIZE];
 };
 
 /* The PUT handler's store call, verbatim minus the socket: same export
@@ -445,16 +445,16 @@ static int slot_get(struct bench_slot *sl, uint32_t chunk_index)
         .chunk_generation = 1, /* every object has a nonzero generation */
     };
     uint32_t data_len = sl->frag_len;
-    uint8_t sum[EFS_HASH_SIZE];
+    uint8_t sum[EFS_SUM_SIZE];
     int sum_ok = 0;
     efs_store_nvme_bind(&st, &nctx, sl->s, sl->ex);
     int rc = efs_store_get(&st, &fid, sl->buf, &data_len, sum, &sum_ok);
     if (rc != 0 || data_len != sl->frag_len)
         return rc != 0 ? rc : EFS_ERR_IO;
     if (sum_ok) {
-        uint8_t vh[EFS_HASH_SIZE];
-        efs_hash(sl->buf, data_len, vh);
-        if (memcmp(vh, sum, EFS_HASH_SIZE) != 0)
+        uint8_t vh[EFS_SUM_SIZE];
+        efs_sum(sl->buf, data_len, vh);
+        if (memcmp(vh, sum, EFS_SUM_SIZE) != 0)
             return EFS_ERR_IO;
     }
     return EFS_OK;
@@ -739,7 +739,7 @@ static int run_data_bench(struct efsd_server *s, double time_sec, int qd, int ce
             return 1;
         }
         fill_nonzero(slots[i].buf, frag_len, (uint64_t)i + 1);
-        efs_hash(slots[i].buf, frag_len, slots[i].sum);
+        efs_sum(slots[i].buf, frag_len, slots[i].sum);
     }
 
     uint64_t errors = 0;

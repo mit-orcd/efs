@@ -1,6 +1,11 @@
 #!/usr/bin/env python3
 """K36 / F23 (D42): verified recovery after an unclean stop, on real daemons.
 
+After a member crash and restart, fsync() returns 0 only for data whose
+fragments that member has re-proven by length and checksum and made durable
+(K344); a fragment from the crashed run that fails either check is refused and
+never counted.
+
 Private efsd daemons on loopback (tests/k33_daemons.py, tests/faults/efsd
 with EFS_FAULTS hooks) and efs-fuse; stores under TMPDIR, free ports, never
 17xxx. Large files exercise chunk recovery; small files exercise packed recovery.
@@ -24,8 +29,9 @@ store, since a process kill keeps the page cache.
    phase=fence`, data-commit to node 3 fails and a fresh mount's fsync
    proves its stripe on the other two only (K35: marked degraded). Released:
    `recovery: verified`, data-commit succeeds and a fresh fsync proves all
-   three fragments; the fragments node 3's crashed run acknowledged to
-   mount A stay lost in its fsync (the ambiguous write is not proven). The interrupted run dropped the
+   three fragments; mount A's fsync has node 3 re-prove the fragments its
+   crashed run acknowledged: an intact one is counted, a damaged one is
+   refused (K344). The interrupted run dropped the
    torn file; sync-status counts both losses as missing and marked; W154
    rebuilds every marked fragment (`rebuilt=2` or more, `rebuild_waiting=0`).
 5. No acknowledged byte is lost while two peers hold it: node 1 stops and a
@@ -280,6 +286,7 @@ try:
         notes.append(f'W1 write during the crash: {e}')
     crashed(c, 3, 137)
     assert 'fault: injected crash at put-acked' in c.last_run(3)
+    w1_n3 = [f for f in frags(c, 3) if f not in before]
     torn, gone = before[0], before[-1]
     os.truncate(torn, 4096 + 100)
     gone.unlink()
@@ -344,11 +351,19 @@ try:
     log_b = b.logp.read_text()
     assert log_b.count('marked degraded for rebuild on return') == fenced_marks, \
         ('after recovery node 3 COMMITs again: all three fragments durable', log_b[-2000:])
-    # The earlier ambiguous write stays unproven: mount A's fragments that
-    # node 3's crashed run acknowledged are lost (another incarnation), so
-    # its fsync of W1 never counts them durable.
+    # The earlier ambiguous write: node 3's crashed run acknowledged some of
+    # mount A's fragments, so its barrier history cannot vouch for them. K344:
+    # fsync of W1 may count them durable only after node 3 verified and synced
+    # each one (DATA_PROVE).
     old_a = a.logp.read_text().count('\n')
     if 'W1' in files:
+        # one of them keeps its length but not its bytes: node 3 must refuse it
+        bad = w1_n3[0]
+        with open(bad, 'r+b') as f:
+            f.seek(4096 + 100)
+            byte = f.read(1)
+            f.seek(4096 + 100)
+            f.write(bytes([byte[0] ^ 0xff]))
         try:
             with open(a.path / 'W1', 'rb+') as f:
                 os.fsync(f.fileno())
@@ -358,9 +373,18 @@ try:
         rows = re.findall(r'fsync ino=\d+ chunk=\d+ gen=\S+ nodes=(\d+),(\d+),(\d+) '
                           r'fragments=([A-Z])([A-Z])([A-Z])', tail)
         n3 = [r[3 + r[:3].index(str(c.node_id(3)))] for r in rows if str(c.node_id(3)) in r[:3]]
-        assert n3 and 'D' not in n3, ('crashed-run fragments of node 3 counted durable', tail[-2000:])
-        notes.append(f'W1 fsync after recovery: {len(n3)} stripes, node 3 fragment states '
-                     f'{"".join(sorted(set(n3)))} (never D)')
+        # The client prints a stripe's states only while it lacks a copy: a fully proven stripe has no line to read.
+        # So the one line that may name node 3 is the damaged stripe's, and it must not count node 3.
+        nid = c.node_id(3)
+        said = re.search(r'DATA_PROVE node %d: (\d+) fragments, rc 0: (\d+) proven, (\d+) absent, 0 error' % nid, tail)
+        assert said and said[3] == '1' and int(said[2]) == int(said[1]) - 1, ('node 3 did not refuse one', tail[-2000:])
+        bad_row = [(r[0], r[4 + r[1:4].index(str(nid))]) for r in
+                   re.findall(r'fsync ino=\d+ chunk=(\d+) gen=\S+ nodes=(\d+),(\d+),(\d+) fragments=([A-Z])([A-Z])([A-Z])', tail)
+                   if str(nid) in r[1:4]]
+        assert [ch for ch, _ in bad_row] == [bad.name.split('.')[0]] and bad_row[0][1] != 'D', \
+            ('refused fragment counted durable', bad_row, tail[-2000:])
+        assert not re.search(r'[1-9]\d* fragments proven by their barrier history', tail), tail[-2000:]
+        notes.append(f'W1 fsync after recovery: {said[0]}; chunk {bad_row[0][0]} node 3 state {bad_row[0][1]}')
     # Every mark this recovery wrote or found is retired by W154 (tickets the
     # client left ADMITTED may still settle later; nothing waits on them).
     st = wait_status(c, 3, lambda s: s['rebuilt'] >= 2 - back and s['rebuild_waiting'] == 0,
@@ -372,7 +396,7 @@ try:
                   'rebuilt', 'superseded', 'unrecoverable', 'waiting')) +
                  f' rebuilt_before_fence={back}')
     step('4. fence held until verified (data-commit EIO, fresh fsync only 2 of 3 durable), '
-          'then cleared (data-commit OK, fresh fsync 3 of 3); crashed-run fragments stay lost; '
+          'then cleared (data-commit OK, fresh fsync 3 of 3); crashed-run fragments durable only once verified; '
           f'torn and missing fragments rebuilt ({notes[-1]}) PASS')
 
     # 5. No acknowledged byte lost while two peers hold it.
@@ -583,4 +607,4 @@ for n in notes:
     print(n)
 print(f'K36 recovery: crash during PUT, publication, reclaim, compaction and recovery; torn and '
       f'missing fragments; fence held then cleared; COMMIT after recovery, crashed-run '
-      f'fragments stay unproven; no acknowledged byte lost: PASS ({time.time() - t0:.1f} s)')
+      f'fragments counted only once re-proven; no acknowledged byte lost: PASS ({time.time() - t0:.1f} s)')

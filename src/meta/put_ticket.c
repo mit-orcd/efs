@@ -92,9 +92,9 @@ int efs_put_ticket_encode(const struct efs_put_ticket *t,
     wr32(out+44,t->ci);wr64(out+48,t->object);memcpy(out+56,t->body_digest,32);
     for(unsigned i=0;i<EFS_NUM_FRAGMENTS;i++)wr32(out+88+4*i,t->nodes[i]);
     memcpy(out+100,t->checksums,sizeof(t->checksums));
-    wr32(out+196,t->delta_off);wr32(out+200,t->delta_len);
-    wr32(out+204,t->coding_profile);wr32(out+208,t->fragment_len);
-    wr32(out+212,t->member_mask);wr64(out+216,t->order);return EFS_OK;
+    wr32(out+124,t->delta_off);wr32(out+128,t->delta_len);
+    wr32(out+132,t->coding_profile);wr32(out+136,t->fragment_len);
+    wr32(out+140,t->member_mask);wr64(out+144,t->order);return EFS_OK;
 }
 int efs_put_ticket_decode(const uint8_t *in,uint32_t bytes,struct efs_put_ticket *out)
 {
@@ -105,8 +105,8 @@ int efs_put_ticket_decode(const uint8_t *in,uint32_t bytes,struct efs_put_ticket
     t.object=rd64(in+48);memcpy(t.body_digest,in+56,32);
     for(unsigned i=0;i<EFS_NUM_FRAGMENTS;i++)t.nodes[i]=rd32(in+88+4*i);
     memcpy(t.checksums,in+100,sizeof(t.checksums));
-    t.delta_off=rd32(in+196);t.delta_len=rd32(in+200);t.coding_profile=rd32(in+204);
-    t.fragment_len=rd32(in+208);t.member_mask=rd32(in+212);t.order=rd64(in+216);
+    t.delta_off=rd32(in+124);t.delta_len=rd32(in+128);t.coding_profile=rd32(in+132);
+    t.fragment_len=rd32(in+136);t.member_mask=rd32(in+140);t.order=rd64(in+144);
     int rc=ticket_key(&t,key);if(rc!=EFS_OK)return rc;
     *out=t;return EFS_OK;
 }
@@ -121,14 +121,14 @@ static void ticket_value(const struct efs_put_ticket *t, uint32_t state,
     for (unsigned i = 0; i < EFS_NUM_FRAGMENTS; i++)
         wr32(val + 48 + i * 4, t->nodes[i]);
     memcpy(val + 60, t->checksums, sizeof(t->checksums));
-    wr32(val + 156, t->delta_off);
-    wr32(val + 160, t->delta_len);
-    wr32(val + 164, t->coding_profile);
-    wr32(val + 168, t->fragment_len);
-    wr32(val + 172, t->member_mask);
-    wr32(val + 176, 0);
-    wr64(val + 180, 0); /* admit_stamp: set by insert_ticket, kept by rewrites */
-    wr64(val + 188, 0); /* order: the client's snapshot order, set by insert_ticket, kept by rewrites */
+    wr32(val + 84, t->delta_off);
+    wr32(val + 88, t->delta_len);
+    wr32(val + 92, t->coding_profile);
+    wr32(val + 96, t->fragment_len);
+    wr32(val + 100, t->member_mask);
+    wr32(val + 104, 0);
+    wr64(val + 108, 0); /* admit_stamp: set by insert_ticket, kept by rewrites */
+    wr64(val + 116, 0); /* order: the client's snapshot order, set by insert_ticket, kept by rewrites */
 }
 static int ticket_floor(struct efs_kv *kv, const uint8_t key[51], uint64_t *floor)
 {
@@ -217,7 +217,7 @@ int efs_put_ticket_get(struct efs_kv *kv, const struct efs_put_ticket *t,
     *state = rd32(val + 4);
     return EFS_OK;
 }
-/* The stored admission stamp and order (val[180,196)), after the full body validation of get. */
+/* The stored admission stamp and order (val[108,124)), after the full body validation of get. */
 static int stored_tail(struct efs_kv *kv, const struct efs_put_ticket *t, uint8_t tail[16])
 {
     uint8_t key[51], val[EFS_PUT_TICKET_VAL_LEN];
@@ -229,7 +229,7 @@ static int stored_tail(struct efs_kv *kv, const struct efs_put_ticket *t, uint8_
         rc = efs_kv_get(kv, key, sizeof(key), val, &len);
     if (rc != EFS_OK)
         return rc;
-    memcpy(tail, val + 180, 16);
+    memcpy(tail, val + 108, 16);
     return EFS_OK;
 }
 int efs_put_ticket_admit_stamp(struct efs_kv *kv, const struct efs_put_ticket *t, uint64_t *stamp)
@@ -356,8 +356,8 @@ static int insert_ticket(struct efs_kv *kv, const struct efs_put_ticket *t,
     if (same.count)
         return EFS_ERR_PROTO;
     ticket_value(t, state, val);
-    wr64(val + 180, stamp);
-    wr64(val + 188, t->order);
+    wr64(val + 108, stamp);
+    wr64(val + 116, t->order);
     struct efs_kv_item items[3] = {{EFS_KV_PUT, key, 51, val, sizeof(val)}};
     unsigned n = 1;
     count_item(key, live + 1, ck, cv, &items[n++]);
@@ -407,7 +407,7 @@ int efs_put_ticket_publish_item(struct efs_kv *kv, const struct efs_put_ticket *
     if (state != EFS_PUT_TICKET_ADMITTED)
         return EFS_ERR_STALE;
     ticket_value(t, EFS_PUT_TICKET_PUBLISHED, val);
-    rc = stored_tail(kv, t, val + 180);
+    rc = stored_tail(kv, t, val + 108);
     if (rc != EFS_OK)
         return rc;
     *item = (struct efs_kv_item){EFS_KV_PUT, key, 51, val, EFS_PUT_TICKET_VAL_LEN};
@@ -500,7 +500,7 @@ int efs_put_ticket_reject(struct efs_kv *kv,const struct efs_put_ticket *t)
     if (state==EFS_PUT_TICKET_REJECTED) return EFS_OK;
     if (state!=EFS_PUT_TICKET_ADMITTED) return EFS_ERR_STALE; /* PUBLISHED */
     ticket_value(t,EFS_PUT_TICKET_REJECTED,val);
-    rc=stored_tail(kv,t,val+180);
+    rc=stored_tail(kv,t,val+108);
     if (rc!=EFS_OK) return rc;
     return efs_kv_put(kv,key,sizeof(key),val,sizeof(val));
 }
@@ -563,8 +563,8 @@ static int orphan_value_ok(const struct efs_put_ticket *t,const uint8_t *val,uin
     uint8_t want[EFS_PUT_TICKET_VAL_LEN];
     if (len != EFS_PUT_TICKET_VAL_LEN) return EFS_ERR_PROTO;
     ticket_value(t,EFS_PUT_TICKET_REJECTED,want);
-    uint32_t mask=rd32(val+176);
-    if (memcmp(val,want,176) || mask>=EFS_PUT_ORPHAN_ALL || rd64(val+180) || rd64(val+188)) return EFS_ERR_PROTO;
+    uint32_t mask=rd32(val+104);
+    if (memcmp(val,want,104) || mask>=EFS_PUT_ORPHAN_ALL || rd64(val+108) || rd64(val+116)) return EFS_ERR_PROTO;
     if (acked) *acked=mask;
     return EFS_OK;
 }
@@ -604,8 +604,8 @@ int efs_put_ticket_orphan_ack(struct efs_kv *kv,const struct efs_put_ticket *t,u
     if (rc!=EFS_OK) return rc;
     acked|=frags;
     if (acked==EFS_PUT_ORPHAN_ALL) return efs_kv_del(kv,key,sizeof(key));
-    if (acked==rd32(val+176)) return EFS_OK;
-    wr32(val+176,acked);
+    if (acked==rd32(val+104)) return EFS_OK;
+    wr32(val+104,acked);
     return efs_kv_put(kv,key,sizeof(key),val,sizeof(val));
 }
 
@@ -627,8 +627,8 @@ int efs_put_ticket_orphan_decode(const uint8_t *key,uint32_t kl,const uint8_t *v
     t.object=rd64(val+8);memcpy(t.body_digest,val+16,EFS_HASH_SIZE);
     for (unsigned i=0;i<EFS_NUM_FRAGMENTS;i++) t.nodes[i]=rd32(val+48+4*i);
     memcpy(t.checksums,val+60,sizeof(t.checksums));
-    t.delta_off=rd32(val+156);t.delta_len=rd32(val+160);t.coding_profile=rd32(val+164);
-    t.fragment_len=rd32(val+168);t.member_mask=rd32(val+172);
+    t.delta_off=rd32(val+84);t.delta_len=rd32(val+88);t.coding_profile=rd32(val+92);
+    t.fragment_len=rd32(val+96);t.member_mask=rd32(val+100);
     uint8_t want[EFS_PUT_ORPHAN_KEY_LEN];
     /* The key must be the one this ticket derives (anchor and lane shard). */
     if (orphan_key(&t,want)!=EFS_OK || memcmp(want,key,sizeof(want)))
@@ -707,8 +707,8 @@ int efs_put_ticket_row_decode(const uint8_t *key,uint32_t kl,const uint8_t *val,
     t.ci=rd32(key+47);t.object=rd64(val+8);memcpy(t.body_digest,val+16,EFS_HASH_SIZE);
     for (unsigned i=0;i<EFS_NUM_FRAGMENTS;i++) t.nodes[i]=rd32(val+48+4*i);
     memcpy(t.checksums,val+60,sizeof(t.checksums));
-    t.delta_off=rd32(val+156);t.delta_len=rd32(val+160);t.coding_profile=rd32(val+164);
-    t.fragment_len=rd32(val+168);t.member_mask=rd32(val+172);
+    t.delta_off=rd32(val+84);t.delta_len=rd32(val+88);t.coding_profile=rd32(val+92);
+    t.fragment_len=rd32(val+96);t.member_mask=rd32(val+100);
     uint8_t want[EFS_PUT_TICKET_KEY_LEN];
     if (ticket_key(&t,want)!=EFS_OK || memcmp(want,key,sizeof(want))) return EFS_ERR_PROTO;
     *out=t;*state=rd32(val+4);
@@ -729,8 +729,8 @@ static int stream_head_ticket(struct efs_kv *kv,const uint8_t pre[23],struct efs
     t->ci=rd32(h.key+47);t->object=rd64(h.val+8);memcpy(t->body_digest,h.val+16,EFS_HASH_SIZE);
     for (unsigned i=0;i<EFS_NUM_FRAGMENTS;i++) t->nodes[i]=rd32(h.val+48+4*i);
     memcpy(t->checksums,h.val+60,sizeof(t->checksums));
-    t->delta_off=rd32(h.val+156);t->delta_len=rd32(h.val+160);t->coding_profile=rd32(h.val+164);
-    t->fragment_len=rd32(h.val+168);t->member_mask=rd32(h.val+172);
+    t->delta_off=rd32(h.val+84);t->delta_len=rd32(h.val+88);t->coding_profile=rd32(h.val+92);
+    t->fragment_len=rd32(h.val+96);t->member_mask=rd32(h.val+100);
     uint8_t want[51];
     if (ticket_key(t,want)!=EFS_OK || memcmp(want,h.key,51)) return EFS_ERR_PROTO;
     rc=efs_put_ticket_get(kv,t,state);

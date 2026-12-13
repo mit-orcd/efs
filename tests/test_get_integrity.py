@@ -156,7 +156,7 @@ static struct efs_read_peer_order read_peer_order;
 /* ---- fake storage nodes -------------------------------------------- */
 enum { M_OK, M_FLIP, M_SUBST, M_LIE, M_INTEGRITY, M_NOTFOUND, M_CLOSE };
 enum { K_BASE, K_SPAN, K_SEG, K_KINDS };
-static uint8_t frag[K_KINDS][3][FL], sums[K_KINDS][3][EFS_HASH_SIZE];
+static uint8_t frag[K_KINDS][3][FL], sums[K_KINDS][3][EFS_SUM_SIZE];
 static uint32_t seg_fl;
 static _Atomic int use_rdma; /* read by server threads */
 static unsigned direct_replies;
@@ -195,23 +195,23 @@ static int take(int kind, int fi)
 }
 /* Payload and digest the node sends for this mode. 0: send them. */
 static int reply_body(int kind, int fi, int m, uint32_t len, uint8_t *body,
-                      uint8_t sum[EFS_HASH_SIZE])
+                      uint8_t sum[EFS_SUM_SIZE])
 {
     int src = m == M_SUBST ? (fi + 1) % 3 : fi;
     memcpy(body, frag[kind][src], len);
-    memcpy(sum, sums[kind][src], EFS_HASH_SIZE);
+    memcpy(sum, sums[kind][src], EFS_SUM_SIZE);
     if (m == M_FLIP || m == M_LIE) {    /* after the node's own hash */
         body[FLIP_LO % len] ^= 0x20;    /* inside the span in either half */
         body[FLIP_HI % len] ^= 0x20;
     }
     if (m == M_LIE)
-        efs_hash(body, len, sum);       /* a self-consistent wrong reply */
+        efs_sum(body, len, sum);       /* a self-consistent wrong reply */
     return m == M_OK || m == M_FLIP || m == M_SUBST || m == M_LIE ? 0 : m;
 }
 static void *serve(void *arg)
 {
     int fd = (int)(intptr_t)arg;
-    static __thread uint8_t reply[1 + EFS_HASH_SIZE + FL + EFS_SEGMENT_GET_REPLY];
+    static __thread uint8_t reply[1 + EFS_SUM_SIZE + FL + EFS_SEGMENT_GET_REPLY];
     struct efs_conn *c = efs_conn_wrap_tcp(fd, 1);
     assert(c);
     if (use_rdma) {
@@ -233,13 +233,13 @@ static void *serve(void *arg)
                        g->chunk_generation == SPAN_GEN ? K_SPAN : -1;
             assert(kind >= 0 && g->ino == INO && g->chunk_index == 0 && g->fragment_index < 3);
             int fi = (int)g->fragment_index, m = take(kind, fi);
-            int r = reply_body(kind, fi, m, FL, reply + 1 + EFS_HASH_SIZE, reply + 1);
+            int r = reply_body(kind, fi, m, FL, reply + 1 + EFS_SUM_SIZE, reply + 1);
             free(req);
             if (r == M_CLOSE) break;
             reply[0] = r == 0 ? EFS_GET_CHUNK_OK :
                        r == M_INTEGRITY ? EFS_GET_CHUNK_INTEGRITY : EFS_GET_CHUNK_NOT_FOUND;
             if (efs_conn_send_msg(c, EFS_MSG_GET_CHUNK_REPLY, reply,
-                             r == 0 ? 1 + EFS_HASH_SIZE + FL : 1)) break;
+                             r == 0 ? 1 + EFS_SUM_SIZE + FL : 1)) break;
         } else if (type == EFS_MSG_GET_SEGMENT && len == EFS_SEGMENT_GET_HEADER) {
             const uint8_t *q = req;
             int fi = q[1], m = take(K_SEG, fi);
@@ -286,7 +286,7 @@ static int overlay_chunk_deltas_ce(efs_ino_t ino, uint32_t ci, uint8_t *buf,
 int efs_client_get_fragment(efs_node_id_t node_id, efs_ino_t ino,
                             uint32_t chunk_index, uint32_t fragment_index,
                             uint32_t expected_frag_len, uint8_t *data,
-                            uint32_t *data_len, uint8_t checksum[EFS_HASH_SIZE],
+                            uint32_t *data_len, uint8_t checksum[EFS_SUM_SIZE],
                             uint64_t chunk_generation);
 ''' + production + r'''
 /* ---- cases ----------------------------------------------------------- */
@@ -305,7 +305,7 @@ static void make_row(int packed, int with_span)
     row.generation = BASE_GEN;
     for (int i = 0; i < 3; i++) {
         row.fragment_nodes[i] = (efs_node_id_t)(i + 1);
-        memcpy(row.checksums[i], sums[packed ? K_SEG : K_BASE][i], EFS_HASH_SIZE);
+        memcpy(row.checksums[i], sums[packed ? K_SEG : K_BASE][i], EFS_SUM_SIZE);
     }
     if (packed) {
         row.packed = seg_ref;
@@ -321,7 +321,7 @@ static void make_row(int packed, int with_span)
         row.deltas[0].seq = 1;
         for (int i = 0; i < 3; i++) {
             row.deltas[0].nodes[i] = (efs_node_id_t)(i + 1);
-            memcpy(row.deltas[0].checksums[i], sums[K_SPAN][i], EFS_HASH_SIZE);
+            memcpy(row.deltas[0].checksums[i], sums[K_SPAN][i], EFS_SUM_SIZE);
         }
     }
 }
@@ -513,11 +513,11 @@ int main(void)
     seg_ref = seg_refs[0];
     for (int k = 0; k < K_KINDS; k++)
         for (int i = 0; i < 3; i++)
-            efs_hash(frag[k][i], k == K_SEG ? seg_fl : FL, sums[k][i]);
+            efs_sum(frag[k][i], k == K_SEG ? seg_fl : FL, sums[k][i]);
     /* A substituted fragment must differ from the requested one. */
     for (int k = 0; k < K_KINDS; k++)
         for (int i = 0; i < 3; i++)
-            assert(memcmp(sums[k][i], sums[k][(i + 1) % 3], EFS_HASH_SIZE));
+            assert(memcmp(sums[k][i], sums[k][(i + 1) % 3], EFS_SUM_SIZE));
 
     chunk_get_cases();
     span_cases();

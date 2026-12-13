@@ -49,7 +49,7 @@ static struct efs_meta_pub make_pub(efs_ino_t ino, uint64_t gen, uint64_t seq)
     p.candidate_gen = efs_meta_candidate_gen(p.put_id.client_uuid, 1, seq, 0, 0);
     for (unsigned i = 0; i < EFS_NUM_FRAGMENTS; i++) {
         p.ch.nodes[i] = i + 1;
-        memset(p.ch.checksums[i], (int)(16 * seq + i + 1), EFS_HASH_SIZE);
+        memset(p.ch.checksums[i], (int)(16 * seq + i + 1), EFS_SUM_SIZE);
     }
     return p;
 }
@@ -75,7 +75,7 @@ static unsigned present(const struct efs_put_ticket *t)
     unsigned mask = 0;
     for (unsigned fi = 0; fi < EFS_NUM_FRAGMENTS; fi++) {
         struct efs_frag_id id = fid(t, fi);
-        uint8_t buf[64], sum[EFS_HASH_SIZE];
+        uint8_t buf[64], sum[EFS_SUM_SIZE];
         uint32_t len = sizeof(buf);
         int ok = 0;
         if (efs_store_get(c.store[t->nodes[fi] - 1], &id, buf, &len, sum, &ok) == EFS_OK)
@@ -274,7 +274,7 @@ static void codec_and_bounds(void)
     rec.k[1] ^= 3; /* wrong anchor */
     assert(efs_put_ticket_orphan_decode(rec.k, sizeof(rec.k), rec.v, sizeof(rec.v), &out, &acked) == EFS_ERR_PROTO);
     rec.k[1] ^= 3;
-    rec.v[179] = 7; /* a fully acknowledged record is never stored */
+    rec.v[107] = 7; /* a fully acknowledged record is never stored */
     assert(efs_put_ticket_orphan_decode(rec.k, sizeof(rec.k), rec.v, sizeof(rec.v), &out, &acked) == EFS_ERR_PROTO);
     assert(efs_put_ticket_orphan_ack(kv, &t, 0) == EFS_ERR_INVAL);
     assert(efs_put_ticket_orphan_ack(kv, &t, 8) == EFS_ERR_INVAL);
@@ -317,7 +317,7 @@ int main(void)
     }
     {
         struct efs_frag_id id = fid(&d, 0);
-        uint8_t other[32] = {9}, sum[EFS_HASH_SIZE];
+        uint8_t other[32] = {9}, sum[EFS_SUM_SIZE];
         memset(sum, 0xEE, sizeof(sum));
         assert(efs_store_del(c.store[0], &id) == EFS_OK);
         assert(efs_store_put(c.store[0], &id, other, sizeof(other), sum) == EFS_OK);

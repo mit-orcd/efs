@@ -36,22 +36,22 @@ static uint64_t stream_floor(void)
     return f;
 }
 int server_delete_fragment_if_sum_deferred(struct efsd_server *s, struct efs_export *ex, efs_ino_t ino,
-                                           uint32_t ci, uint32_t fi, const uint8_t sum[EFS_HASH_SIZE])
+                                           uint32_t ci, uint32_t fi, const uint8_t sum[EFS_SUM_SIZE])
 {
     /* The delete names exactly this ticket's object and checksum. */
     assert(s == &server && ex->id == 1 && ino == expected.ino && ci == expected.ci && fi == 0);
     /* d: nothing is deleted before this member sealed the stream at the ticket's seq. */
     assert(stream_floor() >= expected.id.seq);
-    assert(efs_tls_chunk_gen == expected.object && !memcmp(sum, expected.checksums[0], EFS_HASH_SIZE));
+    assert(efs_tls_chunk_gen == expected.object && !memcmp(sum, expected.checksums[0], EFS_SUM_SIZE));
     deletes++;
     return delete_rc;
 }
 int server_gc_superseded_delete(struct efsd_server *s, efs_export_id_t eid, efs_ino_t ino,
                                 uint32_t ci, uint32_t fi, uint64_t gen,
-                                const uint8_t sum[EFS_HASH_SIZE], int durable)
+                                const uint8_t sum[EFS_SUM_SIZE], int durable)
 {
     assert(s == &server && eid == 1 && ino == expected.ino && ci == expected.ci && fi == 0 &&
-           gen == expected.object && !durable && !memcmp(sum, expected.checksums[0], EFS_HASH_SIZE));
+           gen == expected.object && !durable && !memcmp(sum, expected.checksums[0], EFS_SUM_SIZE));
     cleanups++;
     return EFS_OK;
 }
@@ -82,7 +82,7 @@ int main(void)
     p.candidate_gen = efs_meta_candidate_gen(p.put_id.client_uuid, 3, 11, 3, 0);
     for (unsigned i = 0; i < 3; i++) {
         p.ch.nodes[i] = i + 1;
-        memset(p.ch.checksums[i], (int)(40 + i), EFS_HASH_SIZE);
+        memset(p.ch.checksums[i], (int)(40 + i), EFS_SUM_SIZE);
     }
     assert(!efs_put_ticket_from_pub(&p, &expected));
     assert(!efs_put_ticket_encode(&expected, expected_wire));

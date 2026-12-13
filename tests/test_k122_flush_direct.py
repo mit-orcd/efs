@@ -96,10 +96,10 @@ static __attribute__((unused)) struct {struct efs_node nodes[3];uint32_t node_co
 static __attribute__((unused)) int efs_bytes_are_zero(const void *p,size_t n){assert(p && n==CS);return 0;}
 static __attribute__((unused)) void efs_hash_zero_fragment_len(size_t n,uint8_t *o){(void)n;(void)o;assert(0);}
 static __attribute__((unused)) void efs_place_fragments(const struct efs_node *n,uint32_t count,efs_ino_t i,uint32_t ci,efs_node_id_t *out){(void)n;(void)count;(void)i;(void)ci;for(int k=0;k<3;k++)out[k]=k+1;}
-static __attribute__((unused)) void hash_write_fragments(const uint8_t **p,uint32_t f,uint32_t cs,int z,uint64_t start,uint64_t lo,uint64_t hi,uint8_t out[3][EFS_HASH_SIZE]){(void)p;(void)f;(void)cs;(void)z;(void)start;(void)lo;(void)hi;memset(out,0,3*EFS_HASH_SIZE);}
+static __attribute__((unused)) void hash_write_fragments(const uint8_t **p,uint32_t f,uint32_t cs,int z,uint64_t start,uint64_t lo,uint64_t hi,uint8_t out[3][EFS_SUM_SIZE]){(void)p;(void)f;(void)cs;(void)z;(void)start;(void)lo;(void)hi;memset(out,0,3*EFS_SUM_SIZE);}
 static __attribute__((unused)) void efs_rdcache_invalidate(efs_ino_t i,uint32_t c){(void)i;(void)c;}
-static __attribute__((unused)) int efs_client_put_admit(efs_ino_t i,uint32_t c,efs_node_id_t *n,const uint8_t ck[3][EFS_HASH_SIZE],uint32_t f,uint32_t o,uint32_t l,struct efs_put_ticket *t){(void)i;(void)c;(void)n;(void)ck;(void)f;(void)o;(void)l;(void)t;assert(0);return EFS_ERR_IO;}
-static __attribute__((unused)) int efs_client_put_fragments_parallel(efs_ino_t i,uint32_t c,efs_node_id_t *n,const uint8_t **p,uint32_t f,uint8_t ck[3][EFS_HASH_SIZE],uint32_t o,uint32_t l,struct efs_put_ticket *t){
+static __attribute__((unused)) int efs_client_put_admit(efs_ino_t i,uint32_t c,efs_node_id_t *n,const uint8_t ck[3][EFS_SUM_SIZE],uint32_t f,uint32_t o,uint32_t l,struct efs_put_ticket *t){(void)i;(void)c;(void)n;(void)ck;(void)f;(void)o;(void)l;(void)t;assert(0);return EFS_ERR_IO;}
+static __attribute__((unused)) int efs_client_put_fragments_parallel(efs_ino_t i,uint32_t c,efs_node_id_t *n,const uint8_t **p,uint32_t f,uint8_t ck[3][EFS_SUM_SIZE],uint32_t o,uint32_t l,struct efs_put_ticket *t){
  (void)n;(void)ck;assert(i==7 && c<2 && f==CS/2 && !o && !l);
  assert(windows==1 && old_snapshot[0]=='A' && cached[0]=='B');
  assert(!"K122: direct PUT reached fragment transport beside an older flush");

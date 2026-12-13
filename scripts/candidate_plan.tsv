@@ -245,7 +245,7 @@ K208	b	G	test_k208_epoch_wait.py,test_k208_old_epoch_set	-	-	tcp	3	30
 K301	b	G	test_k171_progress.py	-	-	tcp	3	30
 K268	a	G,K268	test_host_read_deadline.py	-	-	tcp	6	30
 K261	b	G	test_ticket_status_pair.py,test_host_read_deadline.py	-	-	tcp	3	30
-K344	a	G,OT	test_data_commit,test_store_durability	-	OT=sigkill-8k	tcp	3	73
+K344	a	G,OT,IN	test_data_commit,test_store_durability	-	OT=sigkill-8k	tcp	3	73
 K343	c	-	-	-	-	tcp	0	0
 K340	b	G	test_k340_first_write,test_store_durability	-	-	tcp	3	30
 K256	b	G	test_raft	-	-	tcp	3	30
@@ -253,5 +253,7 @@ K329	b	G	test_k329_resume,test_session_admission,test_namespace_authority,test_t
 K341	b	G	test_k341_read_round_start.py	-	-	tcp	3	30
 K300	a	OR	-	-	OR=k21-seven-clients	rdma	3	86
 K350	b	G	test_store_durability	-	-	tcp	3	30
+K363	b	G	test_frag_record,test_get_integrity,test_membership,test_sum_sizes	-	-	tcp	3	30
 K367	b	G	test_k367_beat.py,test_raft	-	-	tcp	3	30
+K373	a	SANA	-	-	-	tcp	0	15
 K369	b	G	test_kv_flush_thread.py,test_kv_compact_no_wait.py,test_kv_wal_faults.py	-	-	tcp	3	30

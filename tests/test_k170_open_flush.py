@@ -329,7 +329,7 @@ typedef void *fuse_req_t;
 #ifndef FALLOC_FL_KEEP_SIZE /* glibc defines it already */
 #define FALLOC_FL_KEEP_SIZE 1
 #endif
-static fuse_req_t t_req;static int replied;
+static fuse_req_t t_req;static int replied;static uint64_t ll_t0;
 static void lookup_memo_mutation_begin(void){}
 static void lookup_memo_mutation_end(void){}
 static void fuse_reply_err(fuse_req_t r,int e){(void)r;replied=e;}

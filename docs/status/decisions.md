@@ -29,6 +29,44 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+## D123 — alpha 1.1 and alpha 1.2 swap their contents: the storage engine and fragment redesign comes first (user, Dec 13)
+
+Dec 13, later, the user: "are we continue making progress in parallel with 1.1 also? schedule more work for session(s)". This overrides "after 1.0" for **design work only**. Alpha 1.1 design notes run now, from source reading and on paper. The rules:
+- No alpha 1.1 product code merges into devel before candidate 4 is cut.
+- No 1.1 session takes a host that a 1.0 gate needs.
+- Each note goes to fable for review before any code is planned.
+
+The user, Dec 13, relayed by fable: "i think Alpha 1.2: storage engine and fragment redesign should be 1.1 and Alpha 1.1: write and read speed on the client and data path should be 1.2. i dont want to improve client and performance tests, before storage engine and fragment redesign was finished".
+
+What holds:
+- **Alpha 1.1 is the storage engine and fragment redesign:** K309, K317, K325, K331, K340, K351-K356, K358, K360, K361, K362, K364, K368, W124, P3-K. K371's overload scope goes with them.
+- **Alpha 1.2 is client and data-path speed:** K257, K263, K264, K267, K269, K270, K274, K278, K339, K365, K366. The four fixed rows (K261, K291, K332, K333) move with the group, one rule for all four; their fixes are already on devel.
+- **Order of work:** no client speed work and no performance-test work starts before the storage engine and fragment redesign is finished. After alpha 1.0, the next designs are K351 (fragment layout), then K360 (merge policy and WAL), then the rest of the engine rows. Nothing from the alpha 1.2 list gets a session before that.
+- **Restated:** D89 and D95 rows are alpha 1.2 blockers. D118's rows are alpha 1.2. D121 (K360) is alpha 1.1. "Alpha 1.2 holds only the storage engine and fragments" (wave 532) now reads alpha 1.1.
+- **Unchanged:** alpha 1.3, ior after both are implemented (D122), and K345 option B in alpha 1.3.
+- **Not relabelled:** K292 and K295 are other agents' rows, labelled by them.
+
+## D122 — ior runs wait until alpha 1.1 and 1.2 are implemented (user, Dec 13)
+
+The user, Dec 13, relayed by fable: "ior, we do after we have 1.1 and 1.2 implemented".
+
+What holds:
+- Candidate 4's group Hh (ior hard, [K018](k/K018.md)) stays NOTRUN for alpha 1.0, with this decision as the recorded reason.
+- The [D48](#d48--alpha-10-cluster-sizes-3-6-and-9-ior-throughput-must-rise-with-the-member-count-user-nov-10) ior scaling check (3, 6 and 9 members) is not an alpha 1.0 pass/fail check. It moves behind alpha 1.2.
+- Fable tells the user this consequence. If the user objects, this entry changes.
+
+## D121 — K360 moves to alpha 1.2 (user, Dec 13)
+
+Dec 13: K360 is alpha 1.1 since D123 (the storage engine release now comes first).
+
+The user, Dec 13, relayed by fable: "yes move k360 to alpha 1.2".
+
+What holds:
+- [K360](k/K360.md) (metadata store write amplification) is alpha 1.2 work, with K361, K353 and K354, which design C touches anyway. It replaces the Dec 12 ruling "fixed now, alpha 1.1 at the latest".
+- Design B was ruled out on measured and modelled figures (wave 564). The next K360 step is a design note for C (size-tiered runs per range), after K369 lands and the WAL facts are in.
+- The 1B and 4B scale-ladder runs wait with K360.
+- Unchanged: [K369](k/K369.md) and the KV replay fix stay in alpha 1.0.
+
 ## D120 — W41 stays; W53's close() tail is a known limitation of alpha 1.0 (user, Dec 13)
 
 The user, Dec 13, relayed by fable, choosing between keeping W41 with the tail as a known limitation and reverting it: "(1) keep the change, known limitation".
@@ -49,6 +87,8 @@ What holds:
 - Downloads beyond `ior` still need the user's word.
 
 ## D118 — K263 to K267 and K339 do not block alpha 1.0; they are alpha 1.1 (user, Dec 11)
+
+Dec 13: alpha 1.2 since D123.
 
 Release of its rows changed by the user's scope decision, delegated to fable (Dec 13, wave 535): K339 and K263-K267 stay alpha 1.1, except K265 and K266 (untouched) which move to alpha 1.3; the stale "Alpha 1.0 Stage 3" label is corrected.
 
@@ -85,7 +125,7 @@ Fable's reading, labelled as fable's: a gate, measurement or evidence run counti
 
 ## D115 — The io_uring transport test of the mount goes to alpha 1.2 (user, Dec 11)
 
-Release moved (Dec 13, wave 532): the user moved K254 to alpha 1.3 ("yes move them"); alpha 1.2 holds only the storage engine and fragments.
+Release moved (Dec 13, wave 532): the user moved K254 to alpha 1.3 ("yes move them"); alpha 1.2 holds only the storage engine and fragments (alpha 1.1 since [D123](#d123--alpha-11-and-alpha-12-swap-their-contents-the-storage-engine-and-fragment-redesign-comes-first-user-dec-13)).
 
 The user, Dec 11, in fable's chat: "add a "K" for alpha 1.2 to test fuse io uring". [K254](k/K254.md) already owes that test, so it is retargeted, not duplicated: from alpha 1.1 (D87) to alpha 1.2. What it owes: the mount over libfuse 3.18's io_uring transport, a functional gate and a rate comparison against the default `/dev/fuse` transport on the same host and build. It does not block alpha 1.0; alpha 1.0 mounts only over `/dev/fuse`. Prerequisite: a host whose kernel offers the transport and a libfuse built with liburing; both need root installs the user has not approved, so nothing is installed now. The user did not answer whether liburing goes on every host; by fable's reading, io_uring is not an alpha 1.0 matter, so the libfuse deploy records `io_uring=yes|no` per host and refuses nothing.
 
@@ -122,7 +162,7 @@ The user, Dec 11, in the coordinator's chat, after a table of the rows still ope
 
 ## D110 — Observability (per-operation totals, call IDs, span records) goes to alpha 1.2 (user, Dec 11)
 
-Release moved (Dec 13, wave 532): the user moved K302-K308 to alpha 1.3 ("yes move them"); alpha 1.2 holds only the storage engine and fragments.
+Release moved (Dec 13, wave 532): the user moved K302-K308 to alpha 1.3 ("yes move them"); alpha 1.2 holds only the storage engine and fragments (alpha 1.1 since [D123](#d123--alpha-11-and-alpha-12-swap-their-contents-the-storage-engine-and-fragment-redesign-comes-first-user-dec-13)).
 
 "fable questions" relayed a proposal the user had agreed to in its chat: (A) always-on per-operation totals of calls, time, RPCs and commits; (B) a call ID per syscall carried through the client, members and forwards; (C) one span record replacing about 17 EFS_*_TRACE/PROF/OBS switches; (D) a fixed stage list with named wait reasons; (E) an OTLP exporter and join script for Grafana. No OpenTelemetry SDK, collector or new dependency; per-thread state only on the hot path, no global atomic collectors (the user's constraint). Fable suggested alpha 1.1 except piece A. Asked "Which part of the observability work goes in alpha 1.0?", the user answered "they all go into alpha 1.2". What holds: [K302](k/K302.md) does not block alpha 1.0 or 1.1; no session before alpha 1.2 work begins.
 
@@ -193,6 +233,8 @@ The user, Dec 9, asked "Should K284 block alpha 1.0?" after the coordinator open
 
 ## D95 — K260, K261 and K274 move to alpha 1.1 (user, Dec 9)
 
+Dec 13: K261 and K274 are alpha 1.2 since D123.
+
 Release of its rows changed by the user's scope decision, delegated to fable (Dec 13, wave 535): K260 moves to alpha 1.3 (findings only); K274 keeps its label.
 
 The user, Dec 9, after the coordinator explained the three unmerged attempts: "move these "K" to alpha 1.1". This replaces [D91](#d91--k260-and-k261-block-alpha-10-user-dec-7) for alpha 1.0: [K260](k/K260.md) (sequential `write()` stalls on the file's publication slot) and [K261](k/K261.md) (PUT ticket admission time) no longer block alpha 1.0, and [K274](k/K274.md) (a chunk rewritten in pieces reads its old data) moves with them. All three stay OPEN as alpha 1.1 blockers, under the alpha 1.1 exit checklist; their `Blocks alpha: no` follows D87/K254 (that field counts alpha 1.0 blockers). Nothing in alpha 1.0 depends on them: each is a write-speed item with no wrong byte, errno or lost data known. The tried changes are kept as bundles ([ledger 20261209-101](2026-11/ledger/20261209-101-branch-bundles.md)).
@@ -242,6 +284,8 @@ should the test require?" The user's answer: "Linux: append, limits row". The te
 `pwrite()` does not move the descriptor's offset in either case, and the limits page carries the deviation as P26.
 
 ## D89 — three write-publication improvements block alpha 1.1 (user, Dec 7)
+
+Dec 13: these rows are alpha 1.2 blockers since [D123](#d123--alpha-11-and-alpha-12-swap-their-contents-the-storage-engine-and-fragment-redesign-comes-first-user-dec-13).
 
 Release of its rows changed by the user's scope decision, delegated to fable (Dec 13, wave 535): K258 and K259 move to alpha 1.3 (no fix built or measured).
 
@@ -446,6 +490,8 @@ The user's words: "k32 appears to be a performance task for stage 3.0"; asked "M
 Asked "For K110, build the durable-proof fix or accept it as a documented alpha limit?", the user answered "Build the fix". K110 (batch D H1, diagnosed by Task FH; its page `2026-11/k110-fsync-after-sigkill-20261110.md` arrives with its branch): when the members holding a stripe each restart uncleanly between a write and its `fsync`, the client can never prove the stripe durable and every later `fsync` of the file fails until unmount, although every byte reads back exact. The fix is that page's option 2: each member keeps a bounded durable history of (incarnation, last barrier seq it made durable) per root, the PUT and COMMIT replies carry what the client needs, and the client counts a fragment acknowledged by an earlier incarnation as durable only when that history proves its barrier completed. This amends the sentence of D42 F23 and of the K36 page that such a fragment is never counted durable; the amended wording is applied when the fix merges. Everything else in D42 stands: no `fsync` returns 0 without two proven fragments per stripe, and power-loss scope is unchanged. Not chosen: documenting the case as an alpha limitation.
 
 ## D48 — alpha 1.0 cluster sizes 3, 6 and 9; ior throughput must rise with the member count (user, Nov 10)
+
+Dec 13: the ior scaling check moves behind alpha 1.2 ([D122](#d122--ior-runs-wait-until-alpha-11-and-12-are-implemented-user-dec-13)).
 
 Release of its rows changed by the user's scope decision, delegated to fable (Dec 13, wave 535): stays alpha 1.0: an acceptance bar, not an optimisation.
 

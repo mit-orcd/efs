@@ -73,7 +73,7 @@ int efs_metadata_end(struct efs_metadata_barrier *b)
     return EFS_OK;
 }
 static struct fuse_ctx ctx={100,100};
-static fuse_req_t t_req;
+static fuse_req_t t_req;static uint64_t ll_t0;
 static const struct fuse_ctx *ll_ctx(void){assert(t_req);return &ctx;}
 static struct efs_inode row;
 static fuse_ino_t requested_ino=42;

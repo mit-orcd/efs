@@ -149,7 +149,7 @@ static char roots[2][256];
 static struct efsd_server S;
 static struct efs_export EX={.id=1,.chunk_size=EFS_DEFAULT_CHUNK_SIZE};
 static uint8_t *body;
-static uint8_t sum[EFS_HASH_SIZE];
+static uint8_t sum[EFS_SUM_SIZE];
 
 /* The startup inventory efsd.c runs: the local counter is the full scan,
  * never the advisory usage.bin snapshot. */
@@ -677,8 +677,8 @@ static void seg_setup(uint64_t id)
     q[0] = 0; q[1] = 0; q[4] = 0; q[5] = 0; q[6] = 0x40; q[7] = 0; /* geometry 16384 */
     for (int i = 0; i < 8; i++) { q[8 + i] = (uint8_t)(id >> (56 - 8 * i)); q[16 + i] = i == 7; }
     memset(q + EFS_SEGMENT_PUT_HEADER, 0x5e, 8192);
-    efs_hash(q + EFS_SEGMENT_PUT_HEADER, 8192, q + 24);
-    memcpy(seg_obj.checksums[0], q + 24, EFS_HASH_SIZE);
+    efs_sum(q + EFS_SEGMENT_PUT_HEADER, 8192, q + 24);
+    memcpy(seg_obj.checksums[0], q + 24, EFS_SUM_SIZE);
     seg_phase = EFS_PACK_ACTIVE;
 }
 static int seg_accept(uint64_t id)
@@ -881,7 +881,7 @@ static void t_segment(void)
     assert(S.full_quota_freed == quota_freed - 8192 && S.full_disk_adj == disk_freed - 8192);
     assert(server_segment_put(&S, seg_body, sizeof(seg_body)) == EFS_OK); /* retry: no new charge */
     assert(used() == base + 8192);
-    uint8_t out[8192], s2[EFS_HASH_SIZE];
+    uint8_t out[8192], s2[EFS_SUM_SIZE];
     assert(!server_segment_read(&S, 0, 0x5e60001, 1, 0, 8192, out, s2));
     assert(!memcmp(out, seg_body + EFS_SEGMENT_PUT_HEADER, 8192));
     seg_body[EFS_SEGMENT_PUT_HEADER] ^= 1; /* payload no longer matches its checksum */
@@ -919,7 +919,7 @@ static void seg_audit_req(uint8_t *req, uint32_t flags, uint64_t inc, uint64_t i
     for (int i = 0; i < 8; i++) { it[i] = (uint8_t)(id >> (56 - 8 * i)); it[8 + i] = i == 7; }
     it[16] = 0;
     it[22] = 0x40; /* geometry 16384 */
-    memcpy(it + 24, seg_obj.checksums[0], EFS_HASH_SIZE);
+    memcpy(it + 24, seg_obj.checksums[0], EFS_SUM_SIZE);
 }
 static int32_t seg_audit(uint32_t flags, uint64_t inc, uint64_t id, uint32_t n, uint32_t *v,
                          uint32_t *audited)
@@ -993,7 +993,7 @@ static void t_segment_audit_rebuild(void)
     assert(server_segment_put(&S, seg_body, sizeof(seg_body)) == EFS_OK);
     assert(server_segment_check(&S, 0, id, 1, 0, 16384, seg_obj.checksums[0]) == EFS_SEGMENT_AUDIT_OK);
     assert(server_segment_put(&S, seg_body, sizeof(seg_body)) == EFS_OK); /* retried: already good */
-    uint8_t out[8192], s2[EFS_HASH_SIZE];
+    uint8_t out[8192], s2[EFS_SUM_SIZE];
     assert(!server_segment_read(&S, 0, id, 1, 0, 8192, out, s2));
     assert(!memcmp(out, seg_body + EFS_SEGMENT_PUT_HEADER, 8192));
     /* Header refusals. */
@@ -1179,7 +1179,7 @@ static int sup_accept(efs_ino_t ino, uint32_t ci, const uint8_t *s)
 {
     struct efs_reclaim_item it = {.export_id = 1, .ino = ino, .generation = 1000 + ci,
                                   .kind = EFS_RECLAIM_SUPERSEDED, .chunk = ci, .fragment = 0};
-    memcpy(it.sum, s, EFS_HASH_SIZE);
+    memcpy(it.sum, s, EFS_SUM_SIZE);
     int32_t rc = 0;
     (void)server_reclaim_accept(&S, &it, 1, &rc);
     return rc;
@@ -1200,7 +1200,7 @@ static void t_superseded(void)
     uint64_t base = used();
     assert(!put(9600, 0, 0) && !put(9601, 0, 1) && !put(9601, 1024, 0) && !put(9602, 0, 0));
     assert(used() == base + 4ull * EFS_FRAGMENT_SIZE);
-    uint8_t other[EFS_HASH_SIZE]; memset(other, 0x77, sizeof(other));
+    uint8_t other[EFS_SUM_SIZE]; memset(other, 0x77, sizeof(other));
     assert(sup_accept(9600, 0, sum) == EFS_OK);
     assert(sup_accept(9601, 0, sum) == EFS_OK);
     assert(sup_accept(9602, 0, other) == EFS_OK); /* reused slot: kept */

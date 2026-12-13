@@ -135,15 +135,15 @@ int dcache_put_now(efs_ino_t i,uint32_t c,const uint8_t *p,uint32_t n,uint64_t b
 __thread uint64_t efs_put_snap_order;
 uint32_t data_frag_size(void){return CS/2;}
 int efs_bytes_are_zero(const void *p,size_t n){const uint8_t *b=p;for(size_t i=0;i<n;i++)if(b[i])return 0;return 1;}
-void efs_hash_zero_fragment_len(size_t n,uint8_t *p){(void)n;memset(p,0,EFS_HASH_SIZE);}
+void efs_hash_zero_fragment_len(size_t n,uint8_t *p){(void)n;memset(p,0,EFS_SUM_SIZE);}
 void efs_place_fragments(const struct efs_node *n,uint32_t count,efs_ino_t i,uint32_t ci,efs_node_id_t *out){(void)n;(void)count;(void)i;(void)ci;for(int k=0;k<3;k++)out[k]=k+1;}
 int efs_encode_chunk(const uint8_t *p,size_t n,size_t cs,uint8_t *out[EFS_NUM_FRAGMENTS]){(void)p;(void)n;memset(out[2],0,cs/2);return EFS_OK;}
-void hash_write_fragments(const uint8_t **p,uint32_t f,uint32_t cs,int z,uint64_t st,uint64_t lo,uint64_t hi,uint8_t out[3][EFS_HASH_SIZE]){(void)p;(void)f;(void)cs;(void)z;(void)st;(void)lo;(void)hi;memset(out,0,3*EFS_HASH_SIZE);}
+void hash_write_fragments(const uint8_t **p,uint32_t f,uint32_t cs,int z,uint64_t st,uint64_t lo,uint64_t hi,uint8_t out[3][EFS_SUM_SIZE]){(void)p;(void)f;(void)cs;(void)z;(void)st;(void)lo;(void)hi;memset(out,0,3*EFS_SUM_SIZE);}
 /* Only the wave 105 worker (baseline mutant, K122_FLUSH_DIRECT_SOURCE/U1_WORKER_SOURCE) calls this; the branch has no efs_dcache_drop. */
 __attribute__((unused)) void efs_dcache_drop(efs_ino_t i,uint32_t c){(void)i;(void)c;free(g_dcache.e[0].data);g_dcache.e[0].data=NULL;}
 void efs_rdcache_invalidate(efs_ino_t i,uint32_t c){(void)i;(void)c;}
-int efs_client_put_admit(efs_ino_t i,uint32_t c,const efs_node_id_t n[EFS_NUM_FRAGMENTS],const uint8_t ck[3][EFS_HASH_SIZE],uint32_t f,uint32_t o,uint32_t l,struct efs_put_ticket *t){(void)i;(void)c;(void)n;(void)ck;(void)f;(void)o;(void)l;last_order=efs_put_snap_order;puts++;memset(sent,0,CS);t->object=100;return EFS_OK;}
-int efs_client_put_fragments_parallel(efs_ino_t i,uint32_t c,efs_node_id_t n[EFS_NUM_FRAGMENTS],const uint8_t *p[EFS_NUM_FRAGMENTS],uint32_t f,const uint8_t ck[3][EFS_HASH_SIZE],uint32_t o,uint32_t l,struct efs_put_ticket *t){(void)i;(void)c;(void)n;(void)ck;(void)o;(void)l;last_order=efs_put_snap_order;puts++;memcpy(sent,p[0],f);memcpy(sent+f,p[1],f);t->object=100;return EFS_OK;}
+int efs_client_put_admit(efs_ino_t i,uint32_t c,const efs_node_id_t n[EFS_NUM_FRAGMENTS],const uint8_t ck[3][EFS_SUM_SIZE],uint32_t f,uint32_t o,uint32_t l,struct efs_put_ticket *t){(void)i;(void)c;(void)n;(void)ck;(void)f;(void)o;(void)l;last_order=efs_put_snap_order;puts++;memset(sent,0,CS);t->object=100;return EFS_OK;}
+int efs_client_put_fragments_parallel(efs_ino_t i,uint32_t c,efs_node_id_t n[EFS_NUM_FRAGMENTS],const uint8_t *p[EFS_NUM_FRAGMENTS],uint32_t f,const uint8_t ck[3][EFS_SUM_SIZE],uint32_t o,uint32_t l,struct efs_put_ticket *t){(void)i;(void)c;(void)n;(void)ck;(void)o;(void)l;last_order=efs_put_snap_order;puts++;memcpy(sent,p[0],f);memcpy(sent+f,p[1],f);t->object=100;return EFS_OK;}
 int dcache_store(efs_ino_t i,uint32_t c,const uint8_t *p,uint32_t n){(void)i;(void)c;(void)p;(void)n;return -1;}
 void frag_ptrs(uint8_t *b,uint32_t n,uint8_t **p){for(int i=0;i<3;i++)p[i]=b+i*n;}
 int assemble_write_chunk(efs_ino_t i,uint64_t old,uint64_t off,const char *p,uint64_t start,uint64_t lo,uint64_t hi,uint32_t n,uint8_t *out,int *z){(void)i;(void)old;(void)off;(void)p;(void)start;(void)lo;(void)hi;(void)n;(void)out;(void)z;return EFS_ERR_IO;}

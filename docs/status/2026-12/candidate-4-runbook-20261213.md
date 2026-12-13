@@ -30,7 +30,7 @@ No host runs two groups. Walls are candidate 3's, or the Dec 12 pre-flight's whe
 | B | fcstor004 | SIR Q3T Q9T Q6T | 17,687 s (4.9 h) |
 | C | fcstor005 | Q3R Q6R Q9R OR SANA Hi | 15,727 s (4.4 h) |
 | D | fcstor006 | SK SANT E3 K111 | 16,441 s (4.6 h) |
-| E | amd | SIT Hg OT G Ha Hb Hc He K252 K272 K273 K280 K283 K268 K284 K289 K293 K255 K291 K296 K298 K297 K330 K236 Hd K125 PN RH SC RN ML LF | 16,596 s (4.6 h) |
+| E | amd | SIT Hg OT G Ha Hb Hc He K252 K272 K273 K280 K283 K268 K284 K289 K293 K255 K291 K296 K298 K297 K330 K236 Hd K125 PN RH IN SC RN ML LF | 16,596 s (4.6 h) |
 
 - The whole run is about 4.9 h (lane B). `SIR` took 6,966 s in candidate 3 and 14,049 s in candidate 2. Run it as lane B's own attempt, and start `Q3T`, `Q9T` and `Q6T` on whichever of A, C or D ends first if `SIR` is still running then: the run stays near 5 to 5.5 h.
 - `SANA`, `SANT`, `G`, `E3`, `K125` and `SC` took their candidate 3 walls on node9900 (192 cores). On 24 or 32 cores `G` (ceiling 1,800 s, was 1,116 s) and `SANT` (1,200 s, was 1,018 s) are the closest to their ceilings, and `SC` (200 s, was 150 s). A ceiling is never raised; a group cut at it is reported as cut.
@@ -89,7 +89,7 @@ No host runs two groups. Walls are candidate 3's, or the Dec 12 pre-flight's whe
 | `RN` | tcp | 3 | amd (E) | 600 | 17 | rerun | rerun | rerun |
 | `SANA` | tcp | 0 | fcstor005 (C) | 900 | 815 | rerun | rerun | rerun |
 | `SANT` | tcp | 0 | fcstor006 (D) | 1,200 | 1,018 | rerun | rerun | rerun |
-| `Hh` | tcp | 3 | none | 3,600 | not run | rerun | rerun | rerun |
+| `Hh` | tcp | 3 | none | 3,600 | not run | NOTRUN (D122) | NOTRUN (D122) | NOTRUN (D122) |
 | `Hi` | tcp | 3 | fcstor005 (C) | 3,600 | 156 † | rerun | rerun | rerun |
 | `G` | tcp | 3 | amd (E) | 1,800 | 1,116 | rerun | rerun | rerun |
 | `K111` | tcp | 5 | fcstor006 (D) | 7,200 | 367 | rerun | rerun | rerun |
@@ -122,7 +122,22 @@ No host runs two groups. Walls are candidate 3's, or the Dec 12 pre-flight's whe
 
 Both need a large host Codex holds (node9900 or node9901), or stay NOTRUN.
 
+## RDMA rows on the cut head (fable, Dec 13)
+
+These run on the head candidate 4 is cut from, after the last landing and before the candidate's groups start. All are on hardware RDMA (`mlx5_2`), and each host is released when its last step ends.
+
+| order | row | members | client(s) | planned wall |
+| --- | --- | --- | --- | --- |
+| 1, in parallel | K018 concurrent run (full size: 8 writers, about 2.5 GiB live, 5 times rewritten, packed small files) | fcstor012, fcstor013, fcstor005 | fcstor006 | 45 min (about 35 expected, extrapolated from TCP) |
+| 1, in parallel | K015 lost-reply and cold remount, RDMA and TCP | the K015 harness's own, on fcstor003-004 | fcstor003-004 | about 1 h |
+| 1, in parallel | K033 H10 over RDMA | with the K015 hosts, after K015 | fcstor003-004 | short |
+| 2, after K018 | K021, W119 seven mounts | fcstor011-013; if fcstor011 is still blocked by its stale mounts, a host from 003-006 freed by K015 | the remaining three of 003-006 (mounts 3, 2, 2; the result says so) | 40 min |
+
+Not fcstor014 (down). K029 closes on the candidate's `SR` soak (D63); K015's W52 A/B is NOTRUN (D116).
+
 ## Dry checks, Dec 13
+
+**Home file quota (ORCD, added Dec 13, wave 579).** The fcstor hosts share one NFS home (`erbmi1`). On Dec 13 it held 1,118k of its 1,125k-file hard limit, so `efs-build.sh` failed there with "Disk quota exceeded". Before any build on cut day, run `quota -s` on one fcstor host through the `orcd` wrapper. Stop if fewer than 50k files are free (the `files` column against `limit`): a source tree is about 7,000 files and a build more. Until the home is cleared, build under `/tmp/efs` on each host, not in `~/efs/src`. Clearing it is the user's call (fable holds the list).
 
 Login, checkout, libfuse and free space only; each host released after its check.
 

@@ -81,7 +81,7 @@ int main(void) {
     uint8_t value[PO_DEAD + 4] = {0};
     struct efs_opid me = {.client_uuid = {1}, .session_epoch = 7};
     struct abandon a = {.me = &me};
-    memcpy(value, "EFSPMAP2", 8);
+    memcpy(value, "EFSPMAP3", 8);
     memcpy(value + PO_LEDGER, "EFSLIFE2", 8);
     efs_store_be32(value + PO_PHASE, EFS_PACK_ACTIVE);
     /* Foreign owner: unsettled rows must reach the full validating decode. */

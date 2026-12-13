@@ -146,9 +146,12 @@ A query is complete for its published snapshot, not a fresh `readdir` of the
 live tree. A cold or returning publisher may report not indexed yet, an
 explicit refusal, or an older snapshot with freshness/error diagnostics.
 Do not count those as a fresh-query PASS or raise refresh budgets to hide a
-failed default-profile check. Current cold-query acceptance is incomplete
-([Task K](../status/2026-10/k44-retired-replica-routing-20261026.md),
-[Task M](../status/2026-10/gate-fstor007-20261027.md)).
+failed default-profile check. Cold-query acceptance (K044, Dec 13) passes a
+case only on content: it polls until the snapshot holds the case's own write
+and fails if two catalog generations pass without it, or if no generation
+change is seen within one refresh period plus the build allowance ("catalog did
+not advance"). The ceiling is derived from the catalog's `refresh_ms`, not a
+constant, and each passing case records its write-to-visible time.
 
 Stored-row decoder failures fence the affected metadata replica (W130/W165).
 Preserve evidence and use the [follower resync runbook](alpha-1.0-guide.md#a-metadata-replica-halts-w130w165);

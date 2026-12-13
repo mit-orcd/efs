@@ -3569,6 +3569,28 @@ static void test_lookup_path(void)
     efs_kv_mem_free(kv);
 }
 
+/* K373: the largest epoch-fence batch, the inode row, every lane and the K208
+ * history row. Only a sanitizer build sees an overrun. */
+static void test_k373_fence_all_lanes(void)
+{
+    struct efs_kv *kv = efs_kv_mem_create();
+    struct efs_meta_row r;
+    efs_ino_t ino = 0;
+
+    CHECK(kv != NULL, "kv");
+    CHECK(efs_meta_apply_init(kv, T0) == EFS_OK, "init");
+    CHECK(efs_meta_apply_create_file(kv, &g_at, EFS_ROOT_INO, S_IFREG | 0644, "a",
+                                     &ino) == EFS_OK, "create");
+    CHECK(efs_meta_apply_activate_lanes(kv, ino, ~0ULL) == EFS_OK, "activate");
+    CHECK(efs_meta_apply_get_inode(kv, ino, &r) == EFS_OK && r.active_lanes == ~0ULL, "row");
+    for (int lane = 0; lane < EFS_META_LANES; lane++)
+        CHECK(efs_meta_apply_bootstrap_lane(kv, ino, r.generation, (uint8_t)lane,
+                                            r.content_epoch) == EFS_OK, "bootstrap lane");
+    CHECK(efs_meta_apply_epoch_fence(kv, ino) == EFS_OK, "fence");
+    CHECK(efs_meta_apply_get_inode(kv, ino, &r) == EFS_OK && r.content_epoch == 1, "epoch 1");
+    efs_kv_mem_free(kv);
+}
+
 static void test_stat_fence_and_gen(void)
 {
     struct efs_kv *kv = efs_kv_mem_create();
@@ -4851,7 +4873,7 @@ static void test_gc_reap(void)
     struct efs_meta_chunk got;
     struct gc_probe pr;
     efs_node_id_t nodes[EFS_NUM_FRAGMENTS];
-    uint8_t sums[EFS_NUM_FRAGMENTS][EFS_HASH_SIZE];
+    uint8_t sums[EFS_NUM_FRAGMENTS][EFS_SUM_SIZE];
     uint8_t ack_bits = 0xff;
     uint8_t k_reap[EFS_KV_KEY_MAX], v[EFS_META_REAP_VAL];
     uint32_t krl = 0, vl;
@@ -6108,7 +6130,7 @@ static void test_gc_tail_alias(void)
     struct efs_meta_chunk got;
     struct gc_probe pr;
     efs_node_id_t nodes[EFS_NUM_FRAGMENTS];
-    uint8_t sums[EFS_NUM_FRAGMENTS][EFS_HASH_SIZE];
+    uint8_t sums[EFS_NUM_FRAGMENTS][EFS_SUM_SIZE];
     uint8_t ack_bits = 0;
     uint64_t gen = 0;
     int i;
@@ -6400,7 +6422,7 @@ static void dg_from(struct efs_kv *kv, efs_ino_t ino, uint64_t gen, uint8_t miss
 static int dg_gc_bits(struct efs_kv *kv, uint32_t anch, efs_ino_t ino, uint64_t gen,
                       uint8_t *bits)
 {
-    uint8_t key[EFS_KV_KEY_MAX], val[EFS_META_GC_VAL], sums[EFS_NUM_FRAGMENTS][EFS_HASH_SIZE];
+    uint8_t key[EFS_KV_KEY_MAX], val[EFS_META_GC_VAL], sums[EFS_NUM_FRAGMENTS][EFS_SUM_SIZE];
     efs_node_id_t nodes[EFS_NUM_FRAGMENTS];
     uint32_t kl = 0, vl = sizeof(val);
     int rc = efs_kv_key_gc(anch, ino, gen, 0, 0, key, &kl);
@@ -10323,11 +10345,315 @@ static void test_k136_create_captured_parent(void)
     efs_kv_mem_free(a);efs_kv_mem_free(b);efs_kv_mem_free(snap);
 }
 
+/* K373: each fixed-size apply batch at the most items its function can put in it, and one past where a count can
+ * ask for more. The wrapper records what reaches the KV, so an ASan run is known to have filled the array. */
+static struct {
+    const struct efs_kv_ops *real;
+    struct efs_kv_ops ops;
+    uint32_t last, max, gc;
+} g_k373;
+
+static int k373_batch(void *ctx, const struct efs_kv_item *it, uint32_t n)
+{
+    g_k373.last = n;
+    if (n > g_k373.max)
+        g_k373.max = n;
+    for (uint32_t i = 0; i < n; i++)
+        g_k373.gc += it[i].op == EFS_KV_PUT && it[i].klen > 2 && it[i].key[2] == EFS_KV_KIND_GC;
+    return g_k373.real->batch(ctx, it, n);
+}
+
+static void k373_count(struct efs_kv *kv)
+{
+    g_k373.real = kv->ops;
+    g_k373.ops = *kv->ops;
+    g_k373.ops.batch = k373_batch;
+    kv->ops = &g_k373.ops;
+    g_k373.last = g_k373.max = g_k373.gc = 0;
+}
+
+static void k373_done(struct efs_kv *kv)
+{
+    kv->ops = g_k373.real;
+    efs_kv_mem_free(kv);
+}
+
+static void k373_all_lanes(struct efs_kv *kv, efs_ino_t ino, struct efs_meta_row *r)
+{
+    CHECK(efs_meta_apply_activate_lanes(kv, ino, ~0ULL) == EFS_OK, "activate");
+    CHECK(efs_meta_apply_get_inode(kv, ino, r) == EFS_OK && r->active_lanes == ~0ULL, "row");
+    for (int lane = 0; lane < EFS_META_LANES; lane++)
+        CHECK(efs_meta_apply_bootstrap_lane(kv, ino, r->generation, (uint8_t)lane,
+                                            r->content_epoch) == EFS_OK, "bootstrap lane");
+}
+
+/* One publication of chunk `ci`: a span when dlen, else a full image over whatever list is there. */
+static int k373_pub(struct efs_kv *kv, efs_ino_t ino, uint32_t ci, uint64_t end, uint64_t gen,
+                    uint64_t expect, uint32_t doff, uint32_t dlen, uint8_t missing, int receipted)
+{
+    struct efs_meta_pub p;
+    struct efs_meta_row r;
+
+    memset(&p, 0, sizeof(p));
+    CHECK(efs_meta_apply_get_inode(kv, ino, &r) == EFS_OK, "pub row");
+    p.ino = ino;
+    p.inode_gen = r.generation;
+    p.chunk_index = ci;
+    p.new_size = end;
+    p.expected_gen = expect;
+    p.candidate_gen = gen;
+    p.coding_profile_id = EFS_META_PROFILE_K2F1;
+    p.content_epoch = r.content_epoch;
+    p.now = T0 + gen;
+    fill_ch(&p.ch);
+    p.ch.checksums[0][1] = (uint8_t)gen; /* distinct fragments, so a replaced object is not an alias */
+    p.ch.checksums[0][2] = (uint8_t)(gen >> 8);
+    p.delta_off = doff;
+    p.delta_len = dlen;
+    p.missing_mask = missing;
+    if (!dlen) {
+        struct efs_meta_delta ds[EFS_CHUNK_DELTA_MAX];
+        if (efs_meta_apply_get_chunk_deltas(kv, ino, ci, ds, EFS_CHUNK_DELTA_MAX,
+                                            &p.delta_base_n, &p.delta_base_seq) != EFS_OK)
+            p.delta_base_n = 0, p.delta_base_seq = 0;
+    }
+    if (receipted) {
+        /* Ticket and durable receipt: two more items in the same batch. */
+        struct efs_put_ticket t;
+        p.fresh_object = 1;
+        p.ticketed = 1;
+        p.durable_result = 1;
+        p.put_fragment_len = 2048;
+        p.put_member_mask = 7;
+        mkop(&p.put_id, 7, 1);
+        mkop(&p.publication_id, 7, 2);
+        p.candidate_gen = efs_meta_candidate_gen(p.put_id.client_uuid, 1, 1, ci, 0);
+        p.receipt_locator.index = 1;
+        p.receipt_locator.term = 1;
+        CHECK(efs_put_ticket_from_pub(&p, &t) == EFS_OK && efs_put_ticket_admit(kv, &t) == EFS_OK, "admit");
+    }
+    return efs_meta_apply_publish(kv, &p);
+}
+
+/* publish: 27 slots. Most items: chunk, lane, inode, 9 GC records, 9 degraded marks retired, the new mark, ticket,
+ * receipt and pack candidate. One past the span list is the 9th live span, refused. A client reaches it with eight
+ * small pwrite()s into one chunk of a file of at most 16 KiB and then a whole rewrite, one fragment unacked. */
+static void test_k373_limit_publish(void)
+{
+    struct efs_kv *kv = efs_kv_mem_create();
+    efs_ino_t ino = 0;
+
+    CHECK(efs_meta_apply_init(kv, T0) == EFS_OK &&
+          efs_meta_apply_create_file(kv, &g_at, EFS_ROOT_INO, S_IFREG | 0644, "a", &ino) == EFS_OK, "create");
+    session_everywhere(kv, 7);
+    CHECK(k373_pub(kv, ino, 0, 4096, 0x100, 0, 0, 0, 1, 0) == EFS_OK, "base");
+    for (uint32_t i = 0; i < EFS_CHUNK_DELTA_MAX; i++)
+        CHECK(k373_pub(kv, ino, 0, 4096, 0x101 + i, 0x100, i * 100, 50, 1, 0) == EFS_OK, "span");
+    k373_count(kv);
+    CHECK(k373_pub(kv, ino, 0, 4096, 0x1ff, 0x100, 900, 50, 1, 0) == EFS_ERR_STALE && g_k373.max == 0,
+          "9th live span refused, nothing written");
+    CHECK(k373_pub(kv, ino, 0, 8192, 0x200, 0x100, 0, 0, 1, 1) == EFS_OK, "full image over 8 spans");
+    CHECK(g_k373.last == 25 && g_k373.gc == 9, "publish batch");
+    k373_done(kv);
+}
+
+/* rmdir: 77 slots. Most items: two dentry keys or one, inode, xattr, parent, parent lane stamp, dseq, op receipt,
+ * 64 retired lanes and the version. No argument carries a count, so there is no "limit plus one" to ask for. A
+ * client reaches it with rmdir() of an emptied directory that had grown hashed with entries on every lane. */
+static void test_k373_limit_rmdir(void)
+{
+    struct efs_kv *kv = efs_kv_mem_create();
+    struct efs_meta_row r;
+    struct efs_opid_req q;
+    efs_ino_t p = 0, c = 0;
+
+    CHECK(efs_meta_apply_init(kv, T0) == EFS_OK &&
+          efs_meta_apply_mkdir(kv, &g_at, EFS_ROOT_INO, S_IFDIR | 0755, "p", &p) == EFS_OK, "parent");
+    CHECK(efs_meta_dir_begin_split(kv, p) == EFS_OK, "split parent");
+    while (efs_meta_dir_migrate_one(kv, p) == EFS_OK)
+        ;
+    CHECK(efs_meta_dir_finish_hashed(kv, p) == EFS_OK &&
+          efs_meta_apply_mkdir(kv, &g_at, p, S_IFDIR | 0755, "c", &c) == EFS_OK, "child");
+    CHECK(efs_meta_dir_begin_split(kv, c) == EFS_OK, "split child");
+    while (efs_meta_dir_migrate_one(kv, c) == EFS_OK)
+        ;
+    CHECK(efs_meta_dir_finish_hashed(kv, c) == EFS_OK &&
+          efs_meta_apply_get_inode(kv, c, &r) == EFS_OK, "child hashed");
+    r.used_shards = ~0ULL;
+    put_row(kv, &r);
+    CHECK(efs_meta_apply_xattr(kv, c, T0, EFS_XATTR_SET, 0, (const uint8_t *)"user.a", 6,
+                               (const uint8_t *)"v", 1) == EFS_OK, "xattr");
+    session_everywhere(kv, 7);
+    memset(&q, 0, sizeof(q));
+    mkop(&q.id, 7, 1);
+    k373_count(kv);
+    CHECK(efs_meta_apply_rmdir_op(kv, p, "c", T0 + 1, &q) == EFS_OK, "rmdir");
+    CHECK(g_k373.last == 72, "rmdir batch");
+    k373_done(kv);
+}
+
+/* GC ACK: EFS_META_GC_ACK_MAX (128) slots. A client reaches it by rm or overwrite of 128 chunks' worth of objects;
+ * efsd's collector then acknowledges them in one entry. */
+static void test_k373_limit_gc_ack(void)
+{
+    struct efs_kv *kv = efs_kv_mem_create();
+    struct efs_gc_ack_item a[EFS_META_GC_ACK_MAX + 1];
+    efs_ino_t ino = 0;
+    struct efs_meta_row r;
+
+    CHECK(efs_meta_apply_init(kv, T0) == EFS_OK &&
+          efs_meta_apply_create_file(kv, &g_at, EFS_ROOT_INO, S_IFREG | 0644, "a", &ino) == EFS_OK &&
+          efs_meta_apply_get_inode(kv, ino, &r) == EFS_OK, "create");
+    for (uint32_t i = 0; i <= EFS_META_GC_ACK_MAX; i++) {
+        CHECK(k373_pub(kv, ino, i, (i + 1) * 4096ull, 0x1000 + i, 0, 0, 0, 0, 0) == EFS_OK, "fill");
+        CHECK(k373_pub(kv, ino, i, (i + 1) * 4096ull, 0x2000 + i, 0x1000 + i, 0, 0, 0, 0) == EFS_OK, "overwrite");
+        a[i] = (struct efs_gc_ack_item){.ino = ino, .gen = 0x1000 + i,
+                                        .lane = (uint8_t)(i % EFS_META_LANES), .ci = i, .frag = 0};
+    }
+    k373_count(kv);
+    CHECK(efs_meta_apply_gc_ack(kv, a, EFS_META_GC_ACK_MAX + 1) == EFS_ERR_INVAL && g_k373.max == 0,
+          "129 refused, nothing written");
+    CHECK(efs_meta_apply_gc_ack(kv, a, EFS_META_GC_ACK_MAX) == EFS_OK && g_k373.last == EFS_META_GC_ACK_MAX,
+          "128 in one batch");
+    k373_done(kv);
+}
+
+/* Tail sweep: 904 slots. A changed row costs at most its DEL and 9 GC records, and a call changes at most 64 rows,
+ * so it holds 641 items; the 65th row and the 257th scanned row wait for the next call. A client reaches it with
+ * ftruncate() of a large file whose chunks each carry eight small overwrites. */
+static void test_k373_limit_tail_sweep(void)
+{
+    const uint64_t cs = EFS_MIN_CHUNK_SIZE;
+    for (int shape = 0; shape < 2; shape++) {
+        struct efs_kv *kv = efs_kv_mem_create();
+        struct efs_meta_chunk got;
+        struct efs_meta_row r;
+        efs_ino_t ino = 0;
+        uint64_t e = 0, swept = 0, gen = 0x1000;
+        uint32_t rows = shape ? 257 : 65;
+
+        CHECK(efs_meta_apply_init(kv, T0) == EFS_OK &&
+              efs_meta_apply_create_file(kv, &g_at, EFS_ROOT_INO, S_IFREG | 0644, "a", &ino) == EFS_OK, "create");
+        for (uint32_t i = 0; i < rows; i++) {
+            uint32_t ci = i * EFS_META_LANES; /* all on lane 0 */
+            uint64_t base = gen++;
+            CHECK(k373_pub(kv, ino, ci, (ci + 1) * cs, base, 0, 0, 0, 0, 0) == EFS_OK, "row");
+            for (uint32_t d = 0; !shape && d < EFS_CHUNK_DELTA_MAX; d++)
+                CHECK(k373_pub(kv, ino, ci, (ci + 1) * cs, gen++, base, d * 100, 50, 0, 0) == EFS_OK, "span");
+        }
+        /* Cut everything, or only the tail of the last row. */
+        CHECK(lazy_trunc(kv, ino, EFS_META_TRUNCATE_SHRINK,
+                         shape ? (rows - 1) * EFS_META_LANES * cs + 100 : 0, 1, 0, &e) == EFS_OK, "shrink");
+        CHECK(efs_meta_apply_get_inode(kv, ino, &r) == EFS_OK, "row");
+        k373_count(kv);
+        CHECK(sweep_once(kv, ino, 0) == EFS_OK &&
+              efs_meta_get_lane_swept(kv, ino, r.generation, 0, &swept) == EFS_OK && swept == 0,
+              "first call stops short");
+        CHECK(g_k373.last == (shape ? 1u : 641u) && g_k373.gc == (shape ? 0u : 576u), "first batch");
+        CHECK(sweep_once(kv, ino, 0) == EFS_OK &&
+              efs_meta_get_lane_swept(kv, ino, r.generation, 0, &swept) == EFS_OK && swept == e,
+              "second call finishes");
+        CHECK(g_k373.last == (shape ? 2u : 11u) && g_k373.gc == (shape ? 0u : 585u), "second batch");
+        for (uint32_t i = 0; !shape && i < rows; i++)
+            CHECK(efs_meta_apply_get_chunk(kv, ino, i * EFS_META_LANES, &got) == EFS_ERR_NOT_FOUND, "swept");
+        k373_done(kv);
+    }
+}
+
+static int k373_any(void *user, const uint8_t *k, uint32_t kl, const uint8_t *v, uint32_t vl)
+{
+    (void)k; (void)kl; (void)v; (void)vl;
+    ++*(uint32_t *)user;
+    return 0;
+}
+
+/* Reservation purge: two 32-slot batches in reap_done, leftover reservations and receipts; 33 takes two. */
+static void test_k373_limit_purge(void)
+{
+    for (uint32_t count = 32; count <= 33; count++) {
+        struct efs_kv *kv = efs_kv_mem_create();
+        struct efs_meta_row r;
+        efs_ino_t ino = 0;
+        uint8_t key[EFS_KV_KEY_MAX], prefix[EFS_KV_KEY_MAX], val[48] = {0};
+        uint32_t kl = 0, pl = 0, ish, left = 0;
+
+        CHECK(efs_meta_apply_init(kv, T0) == EFS_OK &&
+              efs_meta_apply_create_file(kv, &g_at, EFS_ROOT_INO, S_IFREG | 0644, "a", &ino) == EFS_OK &&
+              efs_meta_apply_get_inode(kv, ino, &r) == EFS_OK, "create");
+        ish = efs_kv_inode_shard(ino);
+        for (uint32_t i = 0; i < count; i++) {
+            CHECK(efs_kv_key_append_rsv(ish, ino, r.generation, i, key, &kl) == EFS_OK &&
+                  efs_kv_put(kv, key, kl, val, sizeof(val)) == EFS_OK, "reservation");
+            CHECK(efs_kv_key_inode(ish, ino, key, &kl) == EFS_OK, "receipt key");
+            key[2] = EFS_KV_KIND_APPEND_RECEIPT;
+            memset(key + kl, 0, 20);
+            key[kl + 15] = (uint8_t)i;
+            CHECK(efs_kv_put(kv, key, kl + 20, val, sizeof(val)) == EFS_OK, "receipt");
+        }
+        CHECK(efs_meta_apply_unlink(kv, EFS_ROOT_INO, "a", T0) == EFS_OK, "unlink");
+        k373_count(kv);
+        CHECK(efs_meta_apply_reap_done(kv, ino, r.generation) == EFS_OK && g_k373.max == 32, "reap");
+        CHECK(efs_kv_key_append_rsv_prefix(ish, ino, r.generation, prefix, &pl) == EFS_OK &&
+              efs_kv_scan_prefix(kv, prefix, pl, k373_any, &left) == EFS_OK && left == 0, "no reservation left");
+        CHECK(efs_kv_key_inode(ish, ino, prefix, &pl) == EFS_OK, "prefix");
+        prefix[2] = EFS_KV_KIND_APPEND_RECEIPT;
+        CHECK(efs_kv_scan_prefix(kv, prefix, pl, k373_any, &left) == EFS_OK && left == 0, "no receipt left");
+        k373_done(kv);
+    }
+}
+
+static int k373_emit(void *ctx, const struct efs_kv_item *it, uint32_t n)
+{
+    return efs_kv_batch(ctx, it, n);
+}
+
+/* Append on a file with all 64 lanes. reserve (68 slots) holds cursor, reservation, lanes and receipt: 67; the
+ * capture efsd runs instead has 68 images (inode too); release (67) holds reservation, cursor, lanes and inode: 67.
+ * None takes a count. */
+static void test_k373_limit_append(void)
+{
+    struct efs_kv *kv = efs_kv_mem_create();
+    struct coord_ctx cc = {.kv = kv};
+    struct efs_meta_append_plan *plan = calloc(1, sizeof(*plan));
+    struct efs_meta_row r;
+    struct efs_opid_req q;
+    efs_ino_t ino = 0;
+    uint64_t off = 1;
+    int released = 0;
+
+    CHECK(plan && efs_meta_apply_init(kv, T0) == EFS_OK &&
+          efs_meta_apply_create_file(kv, &g_at, EFS_ROOT_INO, S_IFREG | 0644, "a", &ino) == EFS_OK, "create");
+    k373_all_lanes(kv, ino, &r);
+    session_everywhere(kv, 7);
+    memset(&q, 0, sizeof(q));
+    mkop(&q.id, 7, 1);
+    k373_count(kv);
+    CHECK(efs_meta_apply_append_reserve(kv, ino, 6, &q.id, coord_fn, &cc, &off) == EFS_OK && off == 0, "reserve");
+    CHECK(g_k373.last == 67, "reserve batch");
+    mkop(&q.id, 7, 2);
+    q.ack = 1;
+    CHECK(efs_meta_capture_append(kv, ino, 6, &q, coord_fn, &cc, plan) == EFS_OK && plan->count == EFS_META_LANES + 4,
+          "capture fills every image");
+    g_k373.last = 0;
+    CHECK(efs_meta_collect_append_discard(kv, kv, ino, off, EFS_META_APPEND_FENCED_HOLE, k373_emit, kv,
+                                          &released) == EFS_OK && released == 1, "release");
+    CHECK(g_k373.last == EFS_META_LANES + 3, "release batch");
+    free(plan);
+    k373_done(kv);
+}
+
 int main(int argc, char **argv)
 {
     run_init(argc, argv);
     RUN(test_k165_ino_fold_exact);
     RUN(test_k269_stat_cache);
+    RUN(test_k373_fence_all_lanes);
+    RUN(test_k373_limit_publish);
+    RUN(test_k373_limit_rmdir);
+    RUN(test_k373_limit_gc_ack);
+    RUN(test_k373_limit_tail_sweep);
+    RUN(test_k373_limit_purge);
+    RUN(test_k373_limit_append);
     RUN(test_trunc_sweep);
     RUN(test_truncate_lazy);
     RUN(test_k114_truncate_identity);

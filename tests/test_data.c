@@ -32,8 +32,8 @@ static void test_mem_store(void)
                                 .fragment_index = 2 };
     uint8_t buf[64];
     uint8_t got[64];
-    uint8_t sum[EFS_HASH_SIZE];
-    uint8_t sum_got[EFS_HASH_SIZE];
+    uint8_t sum[EFS_SUM_SIZE];
+    uint8_t sum_got[EFS_SUM_SIZE];
     uint32_t len;
     int sum_ok = 0;
     const char *pay = "fragment-bytes";
@@ -41,7 +41,7 @@ static void test_mem_store(void)
     CHECK(s != NULL, "mem create");
     memset(buf, 0, sizeof(buf));
     memcpy(buf, pay, strlen(pay));
-    efs_hash(buf, (size_t)strlen(pay), sum);
+    efs_sum(buf, (size_t)strlen(pay), sum);
 
     CHECK(efs_store_put(s, &id, buf, (uint32_t)strlen(pay), sum) == EFS_OK,
           "put");
@@ -51,7 +51,7 @@ static void test_mem_store(void)
     CHECK(len == strlen(pay), "get len");
     CHECK(memcmp(got, pay, len) == 0, "get bytes");
     CHECK(sum_ok == 1, "sum_ok");
-    CHECK(memcmp(sum, sum_got, EFS_HASH_SIZE) == 0, "sum bytes");
+    CHECK(memcmp(sum, sum_got, EFS_SUM_SIZE) == 0, "sum bytes");
 
     len = sizeof(got);
     CHECK(efs_store_get(s, &miss, got, &len, NULL, NULL) == EFS_ERR_NOT_FOUND,

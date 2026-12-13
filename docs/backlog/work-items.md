@@ -3210,7 +3210,7 @@ logged line; GC neither deletes nor acknowledges. No old format is read:
 root format 0 refuses startup. Inode generation and export salt are not in
 the record because GET/GC do not carry them; FileID separation rests on the
 unique candidate generation (follow-up). Format in
-[data.md](../how-it-works/protocols/data.md#fragment-record-format-2-implemented-w75);
+[data.md](../how-it-works/protocols/data.md#fragment-record-format-3-implemented-w75-8-byte-sums-k363);
 evidence in [K16 summary](../status/2026-10/k16-w75-identity-format-20261022.md).
 Not merged; RDMA and hardware gates NOTRUN.
 
