@@ -15,6 +15,7 @@
 
 #include "efs/checksum.h"
 #include "efs/frag_record.h"
+#include "efs/packed_segment.h"
 #include "efs/protocol.h"
 #include "efs/network.h"
 #include "parse_host_port.h"
@@ -71,9 +72,21 @@ static int rows(const char *ep, const char *ino_text)
         for (uint32_t i = 0; i < r->count; i++) {
             const struct efs_chunk_rec *c = &r->recs[i];
             static const efs_node_id_t none[EFS_NUM_FRAGMENTS];
-            if (c->publish_flags & EFS_CHUNK_REC_F_PACKED)
-                printf("packed %" PRIu64 " %u\n", (uint64_t)req.ino, c->chunk_index);
-            else if (memcmp(c->nodes, none, sizeof(none)) || c->chunk_generation)
+            if (c->publish_flags & EFS_CHUNK_REC_F_PACKED) {
+                struct efs_pack_ref ref;
+                if (efs_pack_ref_decode(c->packed_ref, sizeof(c->packed_ref), &ref) != EFS_OK) {
+                    free(reply);
+                    return -1;
+                }
+                printf("packed %" PRIu64 " %u %" PRIu64 " %" PRIu64 " %u %u %u %u", (uint64_t)req.ino,
+                       c->chunk_index, ref.segment_id, ref.segment_generation, ref.geometry,
+                       (unsigned)c->nodes[0], (unsigned)c->nodes[1], (unsigned)c->nodes[2]);
+                for (unsigned f = 0; f < EFS_NUM_FRAGMENTS; f++) {
+                    putchar(' ');
+                    hex(c->checksums[f]);
+                }
+                putchar('\n');
+            } else if (memcmp(c->nodes, none, sizeof(none)) || c->chunk_generation)
                 object(req.ino, c->chunk_index, "base", c->chunk_generation, 0, c->nodes, c->checksums);
             for (uint32_t d = 0; d < c->delta_base_n && d < EFS_CHUNK_DELTA_MAX; d++)
                 if (c->deltas[d].len)
@@ -83,7 +96,7 @@ static int rows(const char *ep, const char *ino_text)
         uint32_t count = r->count;
         uint32_t last = count ? r->recs[count - 1].chunk_index : 0;
         free(reply);
-        if (count < 64)
+        if (count < req.max)
             return 0;
         req.start = last + 1;
     }
