@@ -779,6 +779,7 @@ python3 tests/test_gc_reap_shutdown.py	30	1	fast suite, 30 s ceiling	test	server
 python3 tests/test_reap_fairness.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.gc	Execute the actual batched REAP pass: capped scans advance a round-robin cursor, a refused or busy inode
 python3 tests/test_trunc_gc_fairness.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.gc	Execute production truncate maintenance under slow proposals and a stuck prefix
 python3 tests/test_k_trunc_pick.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.gc	K282: the truncate sweep picks the newest old-enough history entry, keeps it until retired, and drops it on request
+python3 tests/test_k379_trunc_unhosted.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.gc	K379: the truncate sweep on a member with one metadata group asks the other group for its lane stamps and retires only when all are known swept
 python3 tests/test_tiny_overload_oracle.py	30	1	fast suite, 30 s ceiling	test	harness	A refused-I/O verdict cannot waive the acknowledged-byte cold oracle
 python3 tests/test_session_register_verdict.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.session	Production session verdict and Raft advancement for first-owner REGISTER
 python3 tests/test_namespace_session_apply.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.session	Actual apply dispatcher preserves REGISTER/ESTABLISH business verdicts

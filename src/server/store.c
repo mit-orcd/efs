@@ -530,7 +530,7 @@ int server_unlink_fragment_files(struct efsd_server *s, struct efs_export *ex,
 void server_gc_status(struct efsd_server *s, struct efs_msg_gc_status_reply *out)
 {
     memset(out, 0, sizeof(*out));
-    out->version = 5;
+    out->version = 6;
     out->node_id = s->id;
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -568,6 +568,7 @@ void server_gc_status(struct efsd_server *s, struct efs_msg_gc_status_reply *out
         uint64_t first = __atomic_load_n(&s->gc_first_seen_us[i], __ATOMIC_RELAXED);
         out->first_seen_age_ms[i] = GC_AGE(first);
     }
+    out->trunc_unswept = __atomic_load_n(&s->gc_trunc_unswept, __ATOMIC_RELAXED);
     for (unsigned i = 0; i < EFS_GC_IO_CLASSES; i++) {
 #define GC_IO_LOAD(f) out->io[i].f = __atomic_load_n(&s->gc_io[i].f, __ATOMIC_RELAXED)
         GC_IO_LOAD(ops); GC_IO_LOAD(bytes); GC_IO_LOAD(errors); GC_IO_LOAD(us_sum);

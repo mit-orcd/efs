@@ -32,7 +32,7 @@ def probe(binary,command,version,payload_size=None,healthy=1,uncertain=0):
     expiry=struct.pack('=6I12Q2I',1,1,healthy,uncertain,1,1,
                        17,16384,2,3,4,5,1000,2000,64,0,3000,0,1,0)
     reclaim=struct.pack('=12Q2IQ',*([0]*12),0,0,0)
-    trunc=struct.pack('=2Q',3,4)
+    trunc=struct.pack('=3Q',3,4,7)
     payload=base+io+expiry+reclaim+trunc
     if payload_size is not None:payload=payload[:payload_size]
     errors=[]
@@ -56,13 +56,13 @@ def main():
     binary=Path(sys.argv[1] if len(sys.argv)>1 else './efs-mgmt').resolve()
     built=subprocess.run([str(binary),'--help'],capture_output=True,text=True).stdout
     assert 'expiry-status' in built and 'expiry-policy' in built,built
-    result=probe(binary,'gc-status',5)
-    assert 'trunc_pending group0=3 group2=4' in result.stdout,result
+    result=probe(binary,'gc-status',6)
+    assert 'trunc_pending group0=3 group2=4 unswept=7' in result.stdout,result
     assert 'reclaim_state=ok' in result.stdout and 'gc_io=dir_sync' in result.stdout,result
     assert result.returncode==0 and 'expired_files=17' in result.stdout and 'expired_size_unknown_files=2' in result.stdout,result
     expiry_status(binary)
-    # Older layouts (versions 1-4, shorter replies) and wrong lengths are refused.
-    for version,size in ((1,231),(2,328),(3,456),(4,568),(5,568),(5,583),(4,None),(6,None)):
+    # Older layouts (versions 1-5, shorter replies) and wrong lengths are refused.
+    for version,size in ((1,231),(2,328),(3,456),(4,568),(5,568),(5,583),(4,None),(5,None),(6,584),(7,None)):
         result=probe(binary,'gc-status',version,size)
         assert result.returncode!=0 and 'unavailable' in result.stderr,(version,size,result)
     print('GC status: current v5 reply with expiry and reclaim fields; older layouts and malformed replies refused PASS')
