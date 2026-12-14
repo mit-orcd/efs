@@ -2,6 +2,8 @@
 
 Undated on purpose: this page is the one place that says where W123 stands. Update it when the source, verdict, failures, active run or next action changes; dated evidence pages keep the detail.
 
+**W123 data deleted ([D140](decisions.md), user, Dec 14).** Removed so far: efs1 /data1/efs/w123 (by codex-1); fcstor003, 321 paths, 131,454 MiB (/data1/01, 02 and 03/efs-w123-fleet and the w123-* entries under /data1/01/efs/evidence and /data1/14); fcstor005, 9 paths, 62,856 MiB (/data1/01, 04, 05, 06 and 07/efs-w123-fleet and four /data1/01/efs/evidence/w123-* entries). Still to go: fcstor004 (2,251 GiB, approved), fcstor006, fcstor007-010, fcstor011-013, fcstor014 and fcstor015, as each host is free. The host paths named below and on the dated W123 pages on devel-w123-recovery no longer exist there; their recorded figures and methods remain. No rerun can start from them. The branch and the verdict below are unchanged.
+
 **Last recorded checkpoint (Nov 2, 2026; head and port study updated Nov 4)**
 
 Runtime and branch-head details below were not revalidated in the Nov 12
