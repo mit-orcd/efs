@@ -67,8 +67,8 @@ and do not fence; after the re-format a mount that made no call is fenced, no ca
 every operation of the table answers `EIO`, and the fenced mount unmounts cleanly. A source check in the same test
 fails when a table entry has no fence check or no walk. Unit: `tests/test_declaration_gate.c`.
 
-**Over RDMA** (`fcstor005`, `mlx5_0`, the 25 Gb/s Ethernet port, so RoCE, not the InfiniBand port `mlx5_2`;
-`EFS_TRANSPORT=rdma`, mount logs say `transport rdma`): the first version of the
+**Over RDMA** (`fcstor005`, `EFS_TRANSPORT=rdma`, mount logs say `transport rdma`; the log line names the
+default device, `mlx5_0`, and which device carried the connections is not shown: `EFS_RDMA_DEV` was not set): the first version of the
 test (`35744a6b4`: the re-format cells only, which `devel` can run) is red on `devel` `ea53b2821` 3 of 3 (6, 7 and 7
 leaks, 10 calls without `EIO`); the test above passes on the branch 3 of 3. Eight copies at once, three rounds, TCP:
 24 of 24, 72 to 104 s. Logs: `byhand-k398-rdma-20261214.tar.gz`, sha256
