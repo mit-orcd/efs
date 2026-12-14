@@ -107,7 +107,7 @@ followed the target once, not reproduced).
 
 [K371](../status/k/K371.md) and [K372](../status/k/K372.md): seen only with an injected stall.
 
-[K348](../status/k/K348.md): `fsync()` can return `EBUSY`, which POSIX does not list for it, after its 30 s wait under a seven-mount load on one disk: 3 in about 60 test runs. Parked as a known error; it blocks the release if seen on the candidate hosts.
+[K348](../status/k/K348.md): `fsync()` can return -1 `EIO` after its 30 s wait although the data is stored, under a seven-mount load on one disk (not the L35 case): 4 in about 60 test runs (whether the first two returned `EBUSY` is being checked). Parked as a known error; it blocks the release if seen on the candidate hosts.
 
 Unresolved defects are release gates, not accepted limitations. Read the
 [current K register](../status/alpha-1.0-2plus1-checklist.md#k-stage-1-known-defects-in-the-alpha-scope)
