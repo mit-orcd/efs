@@ -26,8 +26,9 @@ recall inside that same fault and checks every acknowledged byte after release.
   ftruncate(), part and then all of discarded chunk 1 are written again, before this mount has asked for its row),
   write() and fsync() work, half of chunk 2 written again reads back alone on the other mount, and a descriptor open at
   the drop that never asked gets EIO once; or unlink() of the file, or rename() over it, succeeds. below: nothing was lost past the
-  stored size, and the file's error is devel's: write() and fsync() stay EIO after an ftruncate() too (its result is
-  printed). That round's writer then does it with the published size inside a chunk (100 bytes stored, 200 written at 50
+  stored size, so the given-up record leaves no sticky error (K403, D86): the descriptor that ran the REPORT gets EIO
+  that once, one that never asked gets it once at its first fsync(), one opened later gets none, write() works without
+  a truncate, and ftruncate() then write() and fsync() work. That round's writer then does it with the published size inside a chunk (100 bytes stored, 200 written at 50
   and their record given up): fsync() and close() return EIO, the other mount reads the 100 stored bytes, one drop line,
   and ftruncate(100) ends the error.
 Not covered: report-stuck and report-span-lost themselves, a record given up while newer bytes of its chunk wait, a
@@ -403,13 +404,17 @@ try:
         gone = os.dup(fd)
         late = os.open(path, os.O_WRONLY)
         got += [result(os.close, gone), result(os.fsync, late), result(os.close, late)]
-        assert got == ['EIO'] * 6 and not give.exists(), (how, 'after the give-up', got)
+        # K403: below the published size the loss is told once per description; above it, the error stands (K201).
+        want = ['OK', 'EIO', 'OK', 'OK', 'OK', 'OK'] if how == 'below' else ['EIO'] * 6
+        assert got == want and not give.exists(), (how, 'after the give-up', got)
         released = [result(os.fstat, x) for x in (gone, late)]
         assert released == ['EBADF'] * 2, (how, 'close() returned EIO', released)
         drops = re.findall(rf'report-drop ino={ino} lost={lost} chunks=(\d+) bytes=(\d+) kept=(\d+)', w.text())
         total = tuple(sum(int(d[i]) for d in drops) for i in range(3))
         assert total == (end - 1, (end - 1) * BLK, 0), (how, 'the whole write() discarded, none cached', drops)
         stored = old[:head * BLK]
+        if how == 'below':  # that pwrite() stored, and the close() after it published it
+            stored = TAIL + stored[len(TAIL):]
         # on the writer through a descriptor already open: closing one more would be one more EIO
         if how != 'ftruncate':  # that round writes a discarded chunk before this mount has asked for its row again
             got = (os.fstat(asks).st_size, os.pread(asks, SIZE, 0))
@@ -420,12 +425,12 @@ try:
         if how == 'below':
             cut = result(os.ftruncate, fd, BLK)
             took = time.monotonic() - t
-            got = [result(os.pwrite, fd, TAIL, 0), result(os.fsync, fd), result(os.fsync, quiet)]
-            assert got == ['EIO'] * 3, (how, 'the error stands', cut, got)
-            want = (BLK, old[:BLK]) if cut == 'OK' else (head * BLK, stored)
-            assert see(other, how) == want, (how, 'after ftruncate()', cut)
+            got = [result(os.pwrite, fd, TAIL, 0), result(os.fsync, fd), result(os.fsync, quiet), result(os.fsync, quiet)]
+            assert [cut] + got == ['OK', 'OK', 'OK', 'EIO', 'OK'], (how, 'told once, then works', cut, got)
+            assert see(other, how) == (BLK, stored[:BLK]), (how, 'after ftruncate()')
             closes = [result(os.close, x) for x in (fd, asks, quiet)]
             assert [result(os.fstat, x) for x in (fd, asks, quiet)] == ['EBADF'] * 3, (how, closes)
+            assert closes == ['OK'] * 3, (how, closes)
             print(f'K201 dropped: {how} ftruncate() {cut} in {took:.3f} s, write() {got[0]}, close() {closes}, '
                   f'drop lines {len(drops)}')
         elif how in ('unlink', 'rename'):
