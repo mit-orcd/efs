@@ -513,8 +513,9 @@ Historical October 22 legend (retained):
 | K387 | with members at their connection cap, mounts that were working get fsync() EIO and store writes two of three on a healthy cluster | Client connection pool against the member's connection cap; the client half of K106 | OPEN | yes | [K387](k/K387.md) |
 | K388 | read() returns wrong bytes after fsync() returned 0 on both mounts: pwrite() beside another mount's O_APPEND write() (test_k211_turn_content, 8 of 8) | Data content; client publication beside an open append reservation of another mount (K211's content case) | OPEN | yes | [K388](k/K388.md) |
 | K389 | bytes of a call that returned EIO can appear later when a member holding a received REPORT was frozen past the id window and nothing newer covers the range | Server publication; the K382 residual after its commit 2 (aborted publication with no staged unit) | OPEN | yes | [K389](k/K389.md) |
+| K390 | fstat() after a mount's own fsync() returned a size 1,728 bytes short of its write's end, once, with another mount appending (K388 probe) | Client size after fsync; seen once in the K388 probes | OPEN | no | [K390](k/K390.md) |
 
-Current counts: 20 FIXED / 233 VERIFIED / 24 VERIFY / 9 CLOSED / 9 DECIDED / 94 OPEN (389 rows).
+Current counts: 20 FIXED / 233 VERIFIED / 24 VERIFY / 9 CLOSED / 9 DECIDED / 95 OPEN (390 rows).
 <!-- K-REGISTER:END -->
 
 
