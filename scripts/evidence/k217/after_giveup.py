@@ -91,6 +91,11 @@ try:
     call('after it: write', os.pwrite, d, y, 2 * BLK)
     call('after it: fsync', os.fsync, d)
     call('after it: close', os.close, d)
+    d = call('ftruncate to 0: open', os.open, path, os.O_RDWR)
+    call('ftruncate to 0', os.ftruncate, d, 0)
+    call('after 0: write', os.pwrite, d, y, 0)
+    call('after 0: fsync', os.fsync, d)
+    call('after 0: close', os.close, d)
     r = subprocess.run([k.tool('fusermount3'), '-u', str(w.path)], capture_output=True, text=True, timeout=600)
     w.p.wait(timeout=300)
     print(f'  fusermount3 -u rc={r.returncode} {r.stderr.strip()!r}; efs-fuse exit {w.p.returncode}; '
