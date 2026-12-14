@@ -892,6 +892,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_k05_mount_gate.py
 	python3 tests/test_put_ticket_owner.py
 	python3 tests/test_k171_ticket_wait.py
+	python3 tests/test_k397_file_grant.py
 	python3 tests/test_put_ticket_compact.py
 	python3 tests/test_stage3_tiny_ticket_rounds.py
 	python3 tests/test_stage3_round_phases.py
@@ -1833,6 +1834,7 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k235_ofd_release_mounted.py
 	python3 tests/test_k228_setlkw_open.py
 	python3 tests/test_k227_partial_unlock_mounted.py
+	python3 tests/test_k392_mounted.py
 	python3 tests/test_k237_again_wait.py
 	python3 tests/test_k236_cross_mount.py --members 6 --fence-receipt
 	python3 tests/test_k236_cross_mount.py --failed-shared-write

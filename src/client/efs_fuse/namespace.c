@@ -499,7 +499,20 @@ int fuse_kill_privileges(fuse_ino_t ino)
         mode &= ~S_ISGID;
     if (mode == row.mode)
         return 0;
-    return efs_rc_to_errno(efs_client_chmod(row.ino, mode));
+    if (efs_client_metadata_seq) /* truncate and fallocate hold the barrier */
+        return efs_rc_to_errno(efs_client_chmod(row.ino, mode));
+    /* K392: as chmod() does. Without a barrier the member refuses it while any mount holds cache rights. */
+    struct efs_metadata_barrier barrier = {0};
+    rc = efs_metadata_begin(&barrier, &row, 0);
+    if (rc == EFS_OK) {
+        efs_client_metadata_seq = barrier.id.seq;
+        /* One level deep: a regular file's barrier has a non-zero seq. The mode is read again under it. */
+        rc = fuse_kill_privileges(ino);
+        efs_client_metadata_seq = 0;
+    } else
+        rc = efs_rc_to_errno(rc);
+    int end = efs_metadata_end(&barrier);
+    return rc ? rc : efs_rc_to_errno(end);
 }
 
 int fuse_kill_write_privileges(fuse_ino_t ino, struct fuse_file_info *fi,

@@ -6,7 +6,7 @@ A plan, not a result. It replaces the [Dec 12 run book](candidate-4-runbook-2026
 
 ## Hosts on Dec 13
 
-Shared hosts: fstor007 is shared with codex-2 (mount client only, tracker checkout), node9900 and node9901 with codex-1 (its orcd-mini cluster); none is used here.
+Shared hosts: fstor007 is shared with codex-2 (mount client only, tracker checkout; codex-2's port 1981 cluster comes down by D130, after which fstor007 goes to codex-3's 1 to 32 writer part), node9900 and node9901 with codex-1 (its orcd-mini cluster); none is used here.
 
 | host | state | use here |
 | --- | --- | --- |
@@ -16,6 +16,7 @@ Shared hosts: fstor007 is shared with codex-2 (mount client only, tracker checko
 | fcstor012, fcstor013 | free; servers only, no mounts | none: each group runs members and mounts on one host |
 | fcstor007-010, fstor007, node9900, node9901 | held by Codex | not used |
 | fcstor011 | free since Dec 13 (the user removed its 8 stale k210 mounts as root); servers only under D114 | RDMA rows (K021) and spare servers |
+| fcstor011-013 members, fcstor003 mount client | held by codex-4 from Dec 14 (K365 cluster effects, the user's request via fable; scratch diff, no merge) | not used by these sessions while held; fcstor005 stays for ours |
 | fcstor014, fcstor015 | down | not used |
 
 Read `/api/q/free-hosts` and `/api/held` again before the start.
@@ -51,6 +52,10 @@ No host runs two groups. Start each lane as one attempt per transport with `--sk
 - libfuse 3.18.3 private: `scripts/deploy-libfuse.sh` on the host, then `scripts/efs-build.sh <commit> <host>...` with `EFS_SESSION_ID`. The `FAULTS` tree is a second `git archive` tree built with `EFS_FAULTS=1`: `efs-build.sh` makes none.
 - `efs-build.sh` builds four binaries only. Before the run, build in **both** trees with the candidate's `EFS_GIT_ID`, `EFS_GIT_DESCRIBE` and `EFS_GIT_BRANCH=candidate` ([instructions](../2026-11/candidate-run-instructions-20261130.md)): `make all efsd efs-fuse efs-mgmt tests/faults/efsd tests/faults/symlink-replay-client tests/faults/fullwait-client`, adding `EFS_FAULTS=1` in the faults tree. Without them `RN` and `RH` stop with `SETUP: ... is not built`.
 - The frozen commit must carry `tests/store_root.py`'s `EFS_MOUNT_ROOT` (`53ea6c8eb`, on devel).
+
+**Eight copies on one host** (budget and group ceilings). Give each copy its own `EFS_EVIDENCE_PORTS` range (300 ports
+serves a three-member test). With one range shared by all eight, 2 of 24 `test_k392_mounted.py` runs failed at daemon
+start on fcstor005 (Dec 14): `bind failed for 127.0.0.1:21015: Address already in use`. A harness matter, not a row.
 
 ## Groups
 
@@ -125,6 +130,18 @@ How the ceilings were derived (the note column of `scripts/candidate_groups.tsv`
 
 `K297` builds `test_reclaim` from the store sources, which K363 changes, and no `raft_host.c`. `K330` slices `rv_watch_pass`, the `rv_mark` range and two helpers from `recovery.c`; K363's two hunks there (lines 81 and 649 at the head read) fall outside every slice. Under K369 both keep: neither calls the metadata store. Its branch `claude/k369-flush-thread` (`7831b17fe`) so far holds only a WAL replay change in `src/kv`; the design keeps the work there, and names one possible `raft_host.c` call in snapshot prepare.
 
+## test-long room (fable, Dec 14)
+
+Check any "test-long is full" claim against this table and the output line of `tests/test_make_test_recipe.py`, not against an older sentence. Bound 1,750 s at 8 jobs.
+
+| Entry | Seconds | State |
+|---|---|---|
+| devel at wave 762 | 1,620 | measured by the recipe check |
+| K388 d3 model test | +5 (1,625) | in d3's branch, budget row 44 s |
+| K382 | 55 | reserved |
+| K392 `test_k392_mounted.py` | 41 | on claude/k392-cells: 1.25 x the larger of the eight-copies-at-once maximum (15.1 s) and the gate wall (32.1 s, intel2, 8618c8da6); budgeted gate with it 1,625 s; K392C keeps it too |
+| K387 entry | the rest, about 60 | reserved, not measured |
+
 ## Groups no free host can run
 
 | group | rows | why |
@@ -159,6 +176,9 @@ Candidate 4 is not cut until each row below has landed and has a plan line whose
 | K393 | no chunk acknowledged with two of three copies while every member is up (the wait for the third reply ends on the answer, the down mark or the attempt's own budget, design on the row) | K393C fails until its red-before lands |
 | K395 | hand-overs settle with six members and starved accept queues; no fsync() or close() EIO | K395C fails until its reproducer lands |
 | K397 | in the sixcut starve, fsync() returns 0 or EIO within one 30 s budget, never later; no client loop retries after a no-progress end without an event for the call | K397C fails until the fix lands |
+| K398 | a mount left up across a re-format never gets bytes or a size from the new cluster; every call after the restart returns the fence's errno | K398C fails until the fix lands |
+| K399 | a group whose leader cannot hear from a majority for an election timeout gets a leader that commits; metadata calls to it end within one 30 s budget | K399C fails until the fix lands |
+| K372 | open() with O_CREAT and O_EXCL that returns -1 leaves no file; it returns only errors POSIX lists for it | K372C fails until the fix lands |
 | K283, K293 cells | the cells fable asked for (leader change and restart before RETIRE; rmdir of a just-renamed directory and a cross-directory rename onto a name being unlinked) | `K283C`, `K293C` |
 
 Ruling (fable, Dec 14, wave 725): group OR does not block the cut. Arm D on devel 39e654122, fcstor005 (24 cores, RDMA mlx5_2, load 11 to 27 at run start), leaders split 6/6/6: 18 of 18 green, 0 fsync() or close() errors of any errno, 0 REPORTs held over 30 s (longest report phase 0.489 s), 0 degraded lines. Limit: the group is green on its own hosts; K342's starvation and K393's two-of-three acknowledgements were shown only on the 8-core one-disk hosts and are not disproved by it. The cut stays blocked by the register's blocks-yes rows (among them K342, K393, K395, K388 with K386, K392, K389, K387, and K300 until its longest-call answer); the register decides, not this list. K348 stays parked.

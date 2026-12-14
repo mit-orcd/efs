@@ -806,7 +806,7 @@ static int start_callbacks(void)
  * metadata groups know it (a rights query makes the members tell the other group). An election or a lost reply is
  * asked again inside one no-progress budget (D64): with the grant handed out unasked the members answer the
  * publication "busy" until this mount's worker has asked, and a new file's first fsync() waits for that worker. */
-static uint64_t file_grant(efs_ino_t ino, uint64_t gen)
+static int file_grant(efs_ino_t ino, uint64_t gen, uint64_t *out)
 {
     uint64_t grant = 0;
     struct efs_file_delegation *due = NULL;
@@ -822,8 +822,9 @@ static uint64_t file_grant(efs_ino_t ino, uint64_t gen)
         }
     }
     pthread_mutex_unlock(&mu);
+    *out = grant;
     if (!due)
-        return grant;
+        return EFS_OK;
     struct efs_opid id;
     struct efs_delegation_view v;
     struct efs_wait_scope scope;
@@ -843,6 +844,9 @@ static uint64_t file_grant(efs_ino_t ino, uint64_t gen)
         rc = efs_wait_cond(&w, &due->changed, &mu, NULL, efs_wait_now_ms() + 20);
         pthread_mutex_unlock(&mu);
     }
+    /* K397 (D64): a budget with nothing moved ends the call, not just this wait. */
+    if (rc != EFS_OK && efs_wait_over(&w))
+        efs_wait_operation_stalled(&w);
     efs_wait_end(&w, NULL);
     efs_wait_scope_leave(&scope);
     pthread_mutex_lock(&mu);
@@ -850,7 +854,9 @@ static uint64_t file_grant(efs_ino_t ino, uint64_t gen)
         due->mirror_due = 0;
     pthread_mutex_unlock(&mu);
     file_put(due);
-    return grant;
+    /* K397: a grant the other group may not know is never used; its publication would be refused for good.
+     * NOT_FOUND stays, so the bytes of a removed file are let go; anything else is EIO to the program. */
+    return rc == EFS_OK || rc == EFS_ERR_NOT_FOUND ? rc : EFS_ERR_BUSY;
 }
 
 int efs_delegation_attach(efs_ino_t ino, uint64_t gen, struct fuse_file_info *fi, int created)

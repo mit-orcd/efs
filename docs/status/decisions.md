@@ -29,7 +29,27 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
-## D128 — No limit: bytes of a call that returned an I/O error never appear later (user, Dec 13)
+## D131 — Accepted for alpha 1.0: bytes kept after fsync() or close() returned EIO are stored later (user, Dec 14)
+
+Fable asked the user: "Accept for 1.0 that data is stored later after fsync() or close() returned an error?" The user's answer: "Accept for 1.0".
+
+What was put before the user: with the servers away, write() returns 9 and fsync() or close() returns EIO; the mount keeps the bytes and stores them once the servers are back (on a later touch of the file, or about 2 s after the members return when the file is closed, possibly after the program closed it); this mount shows the 9 bytes at once, another mount once stored; a program that retries an O_APPEND record after the error gets it twice. It differs from L35 (an error although already stored) and from D128 (discarded bytes appearing later, refused); neither is stretched to cover it.
+
+Scope (fable): bytes the mount keeps after a failed fsync() or close() and stores later. Not covered: a read() on the same mount that does not return the bytes (a defect), bytes discarded and reappearing (D128 stands), the STALE discard (D86), anything the unmount cell turns up. The release-note line waits on the unmount cell (a clean unmount with kept bytes while the members are away: store, hang or drop, and what umount returns); read() on this mount and more than one run per cell stay owed ([K397](k/K397.md)).
+
+## D130 — codex-2's standing port 1981 cluster comes down (user, Dec 14)
+
+Fable asked the user: "Should codex-2 take down its standing port 1981 cluster and free fstor007?" The user's answer, relayed by fable: "Yes, take it down".
+
+Scope (fable, passed to codex-2 through the user): a clean unmount of codex-2's mount on fstor007 (no lazy or forced unmount), the four members on fcstor007-010 stopped, the tracker bookings released; the stores stay on disk until the user says otherwise (codex-2 reports paths and sizes). Only codex-2 touches it. Afterwards fstor007 is free for codex-3's 1 to 32 writer part. Port 1981 itself stays off limits to these sessions.
+
+## D129 — L40 accepted: the K388 order fix's direct-I/O price for alpha 1.0 (user, Dec 14)
+
+Fable asked the user whether alpha 1.0 accepts the price of the K388 d3 order fix, which clears FUSE_CAP_ASYNC_DIO so the kernel hands the mount one request at a time per file. The user's answer: "Accept for 1.0".
+
+The price as measured (fcstor006, one mount, fio libaio O_DIRECT, queue depth 16, 10 s cells, two runs, before to after): 4 KiB random reads, 1 job about 8,000 to 1,050 IOPS and 4 jobs about 7,500 to 2,700; 4 KiB random writes, 1 job about 2,480 to 1,260 and 4 jobs unchanged; 1 MiB reads and writes about equal with 1 job and faster with 4; the synchronous 4 KiB 4-job read 5 to 14% lower. What follows: d3 lands on its gates (tsan-check passed; make -i test on the head merged with K392 owed); the release notes carry it as L40. The one-binary price reruns (mount-time switch, a null pair, the 4-job cell alone) finish the figures; a price materially larger than the above goes back to the user.
+
+No limit: bytes of a call that returned an I/O error never appear later (user, Dec 13)
 
 Fable asked the user: "Do you accept the known limit for alpha 1.0 that bytes from a call that returned an I/O error can still appear later, if a server holding a copy was frozen for more than about a minute and nothing newer was written over that range?" The user's answer: "NO".
 

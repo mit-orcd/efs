@@ -56,6 +56,9 @@ for b in (k.EFSD, k.MGMT):
         sys.exit(f'{b} missing: run make first')
 CALLS = int(os.environ.get('K106_CALLS_WINDOW', 30))  # `calls`: seconds every voter stays starved
 which = sys.argv[1:] or ['handover', 'all_starved', 'two_starved', 'one_healthy', 'toggle', 'prlimit']
+KNOWN = {'handover', 'all_starved', 'two_starved', 'one_healthy', 'toggle', 'prlimit', 'six', 'sixcut', 'calls', 'sixcalls'}
+if set(which) - KNOWN:  # an unknown name ran nothing and printed PASS (K387 session, Dec 14)
+    sys.exit(f'unknown scenario: {sorted(set(which) - KNOWN)}')
 # `sixcut` (K395): `six` with member 1 restarted first, so it holds no raft connection to member 2 when the flags go up and
 # member 2 never hears group 0's new leader. One such episode failed 12 to 14 of 16 runs (the rest: the mount marked member 2
 # down and went round it), so up to four episodes run; the first bad one fails the test.

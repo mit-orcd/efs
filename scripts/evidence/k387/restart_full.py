@@ -74,7 +74,7 @@ def peer_conns(i):
         f = ln.split()
         if pid in ln:
             for j in IDS:
-                if j != i and f[3].endswith(f':{c.ports[j]}'):
+                if j != i and f[3].endswith((f':{c.ports[j]}', f':{c.ports[j] + 5000}')):  # +5000: member_listener.py
                     n[j] += 1
     return dict(n)
 

@@ -3194,7 +3194,9 @@ static int rpc_put_ticket(const struct efs_put_ticket *ticket,uint32_t n,int pro
     struct efs_wait w __attribute__((cleanup(efs_wait_done)));
     efs_wait_begin(&w);
     for(unsigned attempt=0;bounded || attempt<8;attempt++) {
-        if(efs_wait_over(&w))return lost?EFS_ERR_NET:EFS_ERR_BUSY;
+        /* K397 (D64): the operation is marked stalled, so a caller that asks again gets no new budget unless
+         * something moved for the call since. */
+        if(efs_wait_over(&w)){efs_wait_operation_stalled(&w);return lost?EFS_ERR_NET:EFS_ERR_BUSY;}
         efs_node_id_t nid=target;
         struct efs_conn *conn=target?efs_client_conn_get(target):raft_voter_conn_skip(shard,&nid,skip);
         uint8_t type=0;uint32_t bytes=0;void *payload=NULL;
