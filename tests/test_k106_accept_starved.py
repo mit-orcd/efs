@@ -56,7 +56,13 @@ for b in (k.EFSD, k.MGMT):
         sys.exit(f'{b} missing: run make first')
 CALLS = int(os.environ.get('K106_CALLS_WINDOW', 30))  # `calls`: seconds every voter stays starved
 which = sys.argv[1:] or ['handover', 'all_starved', 'two_starved', 'one_healthy', 'toggle', 'prlimit']
+# `sixcut` (K395): `six` with member 1 restarted first, so it holds no raft connection to member 2 when the flags go up and
+# member 2 never hears group 0's new leader. One such episode failed 12 to 14 of 16 runs (the rest: the mount marked member 2
+# down and went round it), so up to four episodes run; the first bad one fails the test.
+CUT = which == ['sixcut']
+which = ['six'] if CUT else which
 IDS = (1, 2, 3, 4, 5, 6) if which in (['six'], ['sixcalls']) else (1, 2, 3)
+which = which * 4 if CUT else which
 BOUND = 12  # s: two election timeouts and a redial; one call's own limit is 30 s
 
 work = Path(tempfile.mkdtemp(prefix='efs-k106-starved-', dir=os.environ.get('TMPDIR')))
@@ -191,9 +197,11 @@ def total(pat):
 
 
 try:
+    def shimmed(i):
+        return {'LD_PRELOAD': str(work / 'noaccept.so'), 'K106_NOACCEPT': str(flags[i])}
+
     for i in IDS:
-        c.start(i, join=None if i == 1 else 1, quota='4G',
-                extra_env={'LD_PRELOAD': str(work / 'noaccept.so'), 'K106_NOACCEPT': str(flags[i])})
+        c.start(i, join=None if i == 1 else 1, quota='4G', extra_env=shimmed(i))
         if i == 3 and len(IDS) == 3:
             c.wait_voters((1, 2, 3), lambda i, v: len(v) >= 2 and all(sv and m == 7 for sv, m in v.values()), timeout=120)
     if len(IDS) > 3:
@@ -227,13 +235,20 @@ try:
             reach = {'one_healthy': (3,), 'six': (1, 4)}.get(s)  # a member that can still answer status while the others are starved
             if s == 'one_healthy':
                 k.place_leaders(c, 2)
+            if CUT:
+                c.stop(1)
+                c.restart(1, extra_env=shimmed(1), quota='4G')
+                c.wait_members((1,), len(IDS), timeout=120)
+                if os.environ.get('K395_CONTROL'):  # the control: same restart, but member 1 has sent to member 2; must pass
+                    k.place_leaders(c, 1, groups=(0,))
+                k.place_leaders(c, 3)
             if s == 'two_starved':
                 c.procs[1].send_signal(signal.SIGSTOP)
             # With every voter starved no call that needs a new connection can start, whoever leads: the calls are asserted only
             # where a healthy member can be dialed.
             wr = Writers(reach[0] if reach else 1) if (reach or s == 'all_starved') and k.fuse_ok() else None
             if wr:  # the mount holds its connections before anyone is starved: every writer thread has committed once
-                wait(lambda: wr.done() >= 2 * len(wr.th), 'the writers committing before the flags')
+                wait(lambda: wr.done() >= (40 if CUT else 2 * len(wr.th)), 'the writers committing before the flags')
             stall = settled = time.time()
             try:
                 for i in ids:
@@ -271,6 +286,9 @@ try:
             finally:
                 if wr:
                     nops, nerr, longest = wr.end(settled)
+                    if sys.exc_info()[0]:  # what the application saw, when an assertion above ends the scenario
+                        print(f'K106 accept starved: {s}: failed calls (start s, call, duration s, errno): write()/fsync()/close() '
+                              f'{wr.lost}, open() {[(round(o[0] - wr.ops[0][0], 1), o[3], round(o[1], 1), o[2]) for o in wr.ops if o[2] and o[3] == "open"]}', flush=True)
                 clear_all()
                 wait(lambda: total(r'accept-starved: cleared') - c0 >= len(ids), 'the flags clearing', 10)
                 if s == 'two_starved':
