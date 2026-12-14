@@ -156,9 +156,11 @@ Candidate 4 is not cut until each row below has landed and has a plan line whose
 | K388 | read() returns the bytes both writers wrote after pwrite() beside another mount's O_APPEND write(); the content case in G | K388C fails until the case is green and in G |
 | K389 | the pin route (D128): bytes of a call that returned EIO never appear later, frozen member included | K389C fails until the cases land |
 | K392 | the owner's write() after its own mount's chmod() 06755 returns its count, set-ID bits cleared (regression against candidate 1) | K392C fails until the non-root test lands |
-| K393 | no chunk acknowledged with two of three copies while every member is up (arm D on the group OR hosts counts them) | K393C fails until the deadline's owner is named |
+| K393 | no chunk acknowledged with two of three copies while every member is up (the wait for the third reply ends on the answer, the down mark or the attempt's own budget, design on the row) | K393C fails until its red-before lands |
 | K395 | hand-overs settle with six members and starved accept queues; no fsync() or close() EIO | K395C fails until its reproducer lands |
 | K283, K293 cells | the cells fable asked for (leader change and restart before RETIRE; rmdir of a just-renamed directory and a cross-directory rename onto a name being unlinked) | `K283C`, `K293C` |
+
+Ruling (fable, Dec 14, wave 725): group OR does not block the cut. Arm D on devel 39e654122, fcstor005 (24 cores, RDMA mlx5_2, load 11 to 27 at run start), leaders split 6/6/6: 18 of 18 green, 0 fsync() or close() errors of any errno, 0 REPORTs held over 30 s (longest report phase 0.489 s), 0 degraded lines. Limit: the group is green on its own hosts; K342's starvation and K393's two-of-three acknowledgements were shown only on the 8-core one-disk hosts and are not disproved by it. The cut stays blocked by the register's blocks-yes rows (among them K342, K393, K395, K388 with K386, K392, K389, K387, and K300 until its longest-call answer); the register decides, not this list. K348 stays parked.
 
 Rule (fable, Dec 13, wave 682, after K388): a blocks-yes row is not VERIFIED on a by-hand case unless that case is in a candidate group or is run by name in the candidate run. Every by-hand case a blocks-yes row's VERIFY or VERIFIED rests on is listed and run once on current devel; reds are cut items. K211's content case goes into G.
 
