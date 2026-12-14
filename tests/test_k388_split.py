@@ -68,7 +68,7 @@ def held_case(case, A, B, control, fifo):
 
         def other():
             nonlocal b
-            if case == 'overwrite':
+            if case in ('overwrite', 'unaligned', 'segments'):
                 return os.pwrite(b, aligned(b'b', size), MIB)
             if case == 'truncate':
                 return os.ftruncate(b, 0)
