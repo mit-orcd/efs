@@ -11066,10 +11066,11 @@ writes share an inode.
   contradict immediate cross-client visibility (§3 of the spec).
 
   **The FUSE syscall boundary is an explicit unresolved contract.** POSIX
-  requires syscall-level read/write atomicity, but with
-  `FUSE_CAP_ASYNC_DIO` the kernel may split one large direct-I/O syscall
-  into several smaller concurrent FUSE write requests, and FUSE does not
-  tag requests with their originating syscall. So "POSIX-atomic at `write()`
+  requires syscall-level read/write atomicity, but the
+  kernel splits one large direct-I/O syscall into several FUSE write
+  requests (the mount no longer asks for `FUSE_CAP_ASYNC_DIO`, K388, D129,
+  so they arrive one at a time and in order), and FUSE does not tag
+  requests with their originating syscall. So "POSIX-atomic at `write()`
   granularity" and "atomicity unit = one FUSE write request" cannot both be
   final claims. This is a **kernel-interface limitation, not an EFS protocol
   problem** — the machinery above publishes whatever unit the client hands
