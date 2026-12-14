@@ -520,8 +520,9 @@ Historical October 22 legend (retained):
 | K394 | fsync() returned EBUSY after 64 s for a 300 MiB file whose data was stored (seven-mount suite, once; corrected from EIO) | Client fsync wait; seen once in the K342 diag series | CLOSED | no | [K394](k/K394.md) |
 | K395 | a starved member that does not know its group's leader answers BUSY to forwarded LOOKUP and REPORT: calls wait 18-30 s and return EIO, or stall about 20 s (test_k106_accept_starved scenario six) | Server leadership hand-over under accept starvation; test-observed only | OPEN | yes | [K395](k/K395.md) |
 | K396 | write(), fsync() or close() can return EIO although data of the file was acknowledged, or its own wait was granted, less than 30 s before: the no-progress clock of a call is not reset by progress it depends on | Client no-progress clock (D64); by source, not seen | OPEN | no | [K396](k/K396.md) |
+| K397 | fsync() does not return for minutes on a cluster with a working majority: the put-ticket admission is tried again up to 50 times after each try ended with no progress | Client no-progress rule (D64) on retry loops; member's leader lookup | OPEN | yes | [K397](k/K397.md) |
 
-Current counts: 20 FIXED / 232 VERIFIED / 25 VERIFY / 10 CLOSED / 9 DECIDED / 100 OPEN (396 rows).
+Current counts: 20 FIXED / 232 VERIFIED / 25 VERIFY / 10 CLOSED / 9 DECIDED / 101 OPEN (397 rows).
 <!-- K-REGISTER:END -->
 
 
