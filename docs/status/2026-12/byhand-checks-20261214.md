@@ -1028,6 +1028,20 @@ and the data-loss exit 1 after `fusermount3 -u` detaches nothing. K398's "clean 
 `fusermount3 -u`: the test asserts `cluster.notes` is empty, and the harness writes a note when it has to fall back to
 `fusermount3 -uz` (`Mount.lazy` in `tests/k33_daemons.py`; `scripts/client.sh` `--force-discard` also detaches lazily).
 
+### Which bound ends the `stat()` of the file after `close()` answered `EIO`
+
+`scripts/evidence/k397/more_facts.py stat-0`, `stat-45`, `stat-first`, product code at `devel`, `xefs3`, two runs each.
+`stat()` issued 0 s and 45 s after `close()` returned: in one run of each it returned `EIO` after **16.3 s**, the next
+`stat()` after 8.0 s; in the other it answered 9 bytes at once from the mount's own rights. The same time at 0 s and at
+45 s: the bound is counted **from the call**, not from the start of the outage. The mount's log shows the calls are
+`LOOKUP`s: `reply-eio call=ll_lookup ms=8248`, `8014`, `8018`, so one lookup gives up after about 8 s and `stat()` makes
+two. By source, not verified: a flush by a caller with no wait scope starts no round later than
+`EFS_FLUSH_ROUNDS_MS` = 8000 (`src/client/write.c`), and this mount holds unpublished bytes of the file; no flush line in
+the log confirms that the lookup runs it. It is not L37's 16 s (`LL_DATA_DEADLINE_MS`, data requests). `stat-first` (a
+stored, closed file, asked the moment the members stop) answered at once on both mounts, so it says nothing about the bound.
+
+Logs: `byhand-k397-statbound-20261214.tar.gz` (`xefs3`, `~admin/evidence/`), sha256 `bb430c2a812606d9b649100bb9020459f4e670aa083abc919954d58633aa114a`.
+
 ### K106 passes cited by this session, after the unknown-cell-name hole
 
 - **`sixcut` control, 7 of 8 (xefs1):** shown to have run. Each of the seven passing controls counted four
