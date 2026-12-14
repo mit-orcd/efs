@@ -252,9 +252,82 @@ So the mount usually did hold connections when it marked a member, mostly all wi
 unanswered; idle live ones were 0 to 2, and sometimes none were held at all. A kept idle connection per member
 would not by itself have shown the member answering unless the mount asked something on it.
 
+**The table above and the first follow-up's "members marked down" list only the dial marks.** There are four places in
+`src/client/node_cache.c` (devel `48421d210`) that mark a member down:
+
+| Path | Line | What it prints |
+|---|---|---|
+| dial: declaration unanswered for the whole bound (`node_mark_silent_locked`) | 1068 | `node-dial-silent` (1085) |
+| reply waiter: its own exchange with the member unanswered for the whole bound | 1280 | `node-waiter-cut` (1284), only if it cut something |
+| dial: fourth failed dial in a row | 1074 | nothing of its own |
+| `efs_client_node_note_fail`: fourth failure in a row | 645 | nothing |
+
+The first two check `NODE_ANSWERED_SINCE`, so "no answering connection" holds for both; streak marks are invisible in
+the kept logs. `node-waiter-cut` appears in six of the ten kept copies: 1-1 (member 3, 1 held connection cut), 1-3
+(member 3, 5; member 1, 2 and 4 dials), 2-4 (member 3, 4), 2-6 (member 3, 4), 3-1 (member 3, 2), 3-3 (member 3, 2 and 2
+dials). In 2-6 that cut at 06:26:00 is the first mark of the run.
+
 Copy 2-2 of the rerun returned `EIO` with no down mark: two refused dials (members 2 and 1), then
 `dcache-flush-fail ... stage=put rc=-13` (`EFS_ERR_BUSY`) after 34 s and `fsync()` `EIO`. That is a second route
 to `EIO` in `all_starved`, not K387's down mark.
+
+## K395: cause reading and reproduction rate (Dec 14, second follow-up)
+
+All on `fcstor003`, devel `dc4090580`, scenario `six`, 16 copies at once (the first series: 8 and 16). `efsd` /
+`efs-fuse` sha256 prefixes: unpatched `440a0b682b7a` / `7fc25eb2dc2b`; diagnostic builds (`scripts/evidence/k395/probe.py`,
+lines added over five series) `fde5ba174ad0` / `4784047a8d0b`, `fd3aa86c3d55` / `a0765e4239f7`, `2f4b6bb50857` /
+`11bde4a6e895`, `39bab9f65a7d` / `a7b6a9a98cdc` (`gcc -g`), `bf17f0f5192e` with `tests/faults/efsd` `17b39bccf6ee` (`gcc -g`).
+
+| Series | Runs | `hand-overs never settled` | `calls after the leaders settled did not happen in 20 s` |
+|---|---|---|---|
+| unpatched | 64 | 1 | 2 |
+| diagnostic, series 1 (24 x 8, 32 x 16) | 56 | 3 | 0 |
+| diagnostic, series 2 to 5 | 240 | 10 | 8 |
+| diagnostic, keeping passing copies (`K106_KEEP=1`) | 32 | 0 | 1 |
+
+**No red-before.** About 1 in 20 on the unpatched build (3 of 64); no forced condition was built.
+
+**Hand-overs, who refused whom.** Member 3 (leader of both groups) hands over within about 20 ms of the flags: group 0
+to member 1, and group 2 to member 2 first, which the core refuses because member 2 said it is starved
+(`transfer group=2 to=2 peer_starved=1`), then to member 4. In some runs (the kept `da99dbd7f` copy among them) the send to
+member 2 goes out before member 3 knows, and starved member 2 ends up leading group 2. No further hand-over follows.
+Members 2 and 3 refuse new connections for the whole window.
+
+**What the mount waited on.** Requests answered `EFS_INODE_RPC_BUSY`: `LOOKUP` (type 43, 16 attempts, about 18 s) and
+`REPORT_CHUNKS` (type 67, 41 attempts, 30 s), then `EIO`. In the failing copies where one member logs many `BUSY`
+replies it is member 2. Its origin is `rc=-13` (`EFS_ERR_BUSY`) at the final `set_inode_rc` of `host_lookup_once`
+(`raft_host.c:20906`) and `host_report_once` (`raft_host.c:33228`), lines of devel `48421d210`. The call inside those two
+functions that first returns `-13` is **not identified**.
+
+**What separates failing from passing copies** (probe lines, last state while starved):
+
+| Copies | Member 2's leader for group 0, term |
+|---|---|
+| 31 passing | member 1, term 3 (all 31) |
+| `never settled`, 7 of 8 with a state line | **none**, term 2 (one of the seven also leads group 2) |
+| `never settled`, the eighth | member 1, term 3; member 2 leads group 2 while starved |
+| `20 s`, 5 of 9 | member 1, term 3 |
+| `20 s`, 4 of 9 | **none**, term 2 |
+
+Member 4's `LOOKUP` forward to starved member 2 is refused (`forward failed rpc=43 to=2 conn=0` in member 4's log) in
+all 8 `20 s` copies read (the ninth, from the keep-logs series, was not read for it) and in 0 of the 31 passing ones.
+
+So the failing copies show three states: a starved member 2 that never learns group 0's new leader (it then has nowhere
+to send a `ReadIndex`, and its `BUSY` replies pile up), a starved member 2 leading group 2, and a leader (member 4) that
+cannot dial starved member 2. The candidate forced condition is the first: member 2 left without group 0's leader. Why
+some runs have the extra election that teaches member 2 the leader and others do not is **not explained**.
+
+**K367:** no trace of its cause (a leader's apply pass outlasting the election timer). Group 0 goes to term 2 by the
+logged hand-over, with member 1 leading. Passing runs and some failing ones then have one more election, to term 3, with
+member 1 leading again; no logged hand-over explains it. A member 2 that gets no heartbeats campaigning on its own timer
+is the likely trigger, **not shown**. The hanging copies with a leaderless member 2 have no such election.
+
+**Refused member-to-member dials.** The `forward failed ... conn=0` lines are dials from one member to a starved one
+being refused: the evidence K387's first ruling asked for before any peer exemption.
+
+Logs of every failing copy of these series and three passing ones are kept until the finding is on a row, on the
+workstation: `~/Library/Application Support/Claude/side-session-notes/local_f78da5ba-b5e9-4c85-9bfa-66d14d829502/byhand-k387-k395-logs-dc4090580.tar.gz`,
+sha256 `1213c6d350c64d44674b051afa3790f8645e5b7b53be8b5d9a6c7d993c0ce2e0`.
 
 ## Limits
 

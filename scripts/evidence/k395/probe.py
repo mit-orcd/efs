@@ -5,6 +5,8 @@ Mount (k387probe): at each down mark, the member's held/busy/waiting connections
 Members (k395probe): every 2 s each hosted group's role/leader/commit, why a hand-over was refused, failed
 member-to-member forwards, and for BUSY inode replies the caller (addr2line -f -i -e efsd OFF).
 Then: make all efsd efs-fuse efs-mgmt tests/faults/efsd, and run tests/test_k106_accept_starved.py six | all_starved.
+The origin line in set_inode_rc prints a return address: build with CC="gcc -g" and resolve it with
+addr2line -f -i -e tests/faults/efsd (at - 1). Keep passing copies' logs with K106_KEEP=1.
 Written against devel dc4090580; an anchor that no longer matches fails the script."""
 import sys,os
 os.chdir(sys.argv[1])
@@ -99,3 +101,17 @@ s=s[:i]+'''static __attribute__((noinline)) int k395busy(int line)
 '''+s[i:]
 open(p,'w').write('#define _GNU_SOURCE\n#include <dlfcn.h>\n'+s)
 edit(p,'cut_log:\n    if (w && w->cut)\n','cut_log:\n    {\n        static int said;\n        if (__sync_fetch_and_add(&said, 1) % 8 == 0)\n            fprintf(stderr, "k395probe: forward failed rpc=%u to=%d conn=%d n=%d\\n", req_type, rid + 1, pc != NULL, said);\n    }\n    if (w && w->cut)\n')
+
+# origin of a BUSY inode reply: set_inode_rc's caller
+p='src/server/raft_host.c'
+s=open(p).read()
+m=re.search(r'\nstatic [^\n]*set_inode_rc\([^)]*\)\s*\{\n',s); assert m,'set_inode_rc'
+rc=re.search(r'set_inode_rc\(([^)]*)\)',m.group(0)).group(1).split(',')[1].split()[-1]
+body=r"""    if (@RC@ == EFS_ERR_BUSY || @RC@ == EFS_ERR_AGAIN || @RC@ == EFS_ERR_NOLCK) {
+        static int said;
+        if (__sync_fetch_and_add(&said, 1) % 8 == 0)
+            fprintf(stderr, "k395probe: origin rc=%d at=%p n=%d\n", (int)@RC@, __builtin_return_address(0), said);
+    }
+""".replace('@RC@',rc)
+s=s[:m.start()]+'\nstatic __attribute__((noinline)) '+m.group(0)[len('\nstatic '):]+body+s[m.end():]
+open(p,'w').write(s)
