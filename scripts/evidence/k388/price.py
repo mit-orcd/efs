@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # K388: the price of no FUSE_ASYNC_DIO. One mount, fio libaio O_DIRECT; run from a tree built as is and from one with
 # aiooff.py applied. A file per job, 10 s each cell. K388_CELLS=sync: psync arms, buffered and O_DIRECT, and libaio at
-# depth 1, instead of the depth-16 cells. "new" extends a new file; the others work inside a written one.
+# depth 1, instead of the depth-16 cells;
+# K388_CELLS=pairs: the depth-16 cells and the three synchronous O_DIRECT reads that came out lower in two runs. "new" extends a new file; the others work inside a written one.
 import json, os, shutil, subprocess
 from pathlib import Path
 src = Path(__file__).with_name('anchor.py').read_text()
@@ -49,6 +50,10 @@ try:
         for rw in ('write', 'read'):
             mib, iops, err = fio(d, rw, '1m', 1, 4)
             print(f'CELL price libaio direct=1 {rw} bs=1m depth=1 jobs=4: {mib:.0f} MiB/s err={err}', flush=True)
+    if os.environ.get('K388_CELLS') == 'pairs':
+        for rw, bs, jobs in (('read', '1m', 1), ('randread', '4k', 1), ('randread', '4k', 4)):
+            mib, iops, err = fio(d, rw, bs, 1, jobs, engine='psync')
+            print(f'CELL price psync direct=1 {rw} bs={bs} jobs={jobs}: {mib:.0f} MiB/s {iops:.0f} IOPS err={err}', flush=True)
 finally:
     for m in mounts:
         m.closing = True
