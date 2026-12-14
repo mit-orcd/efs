@@ -4,7 +4,8 @@
 # tests/faults/efsd made; restart_full.py taken from the script's own directory).
 RUN=$1 BASE=$2 LST=$3
 SCRIPT=$(cd "$(dirname "$0")" && pwd)/restart_full.py
-export EFS_TRANSPORT=tcp LD_LIBRARY_PATH=$HOME/efs/libfuse/3.18.3/lib EFS_EVIDENCE_PORTS=21000-21099
+# WINDOW=0 as `screen` set it in the recorded run: readings at 3, 10 and 30 s
+export WINDOW=0 EFS_TRANSPORT=tcp LD_LIBRARY_PATH=$HOME/efs/libfuse/3.18.3/lib EFS_EVIDENCE_PORTS=21000-21099
 restart() { # arm tree who mode n
     local d=/data1/01/$RUN/$1-$3-$4-$5
     mkdir -p "$d" "$2/scripts/evidence/k387" && cp "$SCRIPT" "$2/scripts/evidence/k387/"
