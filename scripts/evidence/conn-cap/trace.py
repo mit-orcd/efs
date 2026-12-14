@@ -8,6 +8,7 @@ cap, same marks> runs the other two) or ARM=stock (run from the stock tree: the 
   ARM=all EFS_STORE_ROOT=... TMPDIR=... LOGS=<dir> python3 scripts/evidence/conn-cap/trace.py
 Each arm stays under 300 s. Linux, FUSE, no root."""
 import collections, errno, os, re, shutil, subprocess, sys, tempfile, threading, time
+from concurrent.futures import ThreadPoolExecutor
 from multiprocessing import get_context
 from pathlib import Path
 sys.path.insert(0, str(Path.cwd() / 'tests'))
@@ -17,6 +18,8 @@ ARM = os.environ.get('ARM', 'all')
 CAP = 4096 if ARM == 'stock' else int(os.environ.get('CAP', 128))
 WRITERS = int(os.environ.get('WRITERS', 4))
 ONE = int(os.environ.get('ONE', 1))
+NAMES = 'ABCDEFGHIJ'[:int(os.environ.get('MOUNTS', 5))]  # writer mounts, the same in every arm
+WSLEEP = float(os.environ.get('WSLEEP', 0.05))
 STOCK = Path(os.environ['STOCK']) / 'tests/faults/efsd' if os.environ.get('STOCK') else None
 assert ARM != 'one' or STOCK, 'ARM=one needs STOCK'
 mp = get_context('fork')
@@ -81,7 +84,7 @@ def writers(mnt, name, stop, threads):
             y = timed(log, 'fsync', os.fsync, fd)
             z = timed(log, 'close', os.close, fd)
             res.write(f'{f} {"ok" if w == SIZE and y is None and z is None and ok[threading.get_ident()] else "failed"}\n')
-            time.sleep(0.2)
+            time.sleep(WSLEEP)
     ts = [threading.Thread(target=run, args=(t,)) for t in range(threads)]
     [t.start() for t in ts]
     [t.join() for t in ts]
@@ -134,13 +137,23 @@ def capped_now():
     return any('accept-starved: set' in (c.dir / f'n{i}.log').read_text(errors='replace') for i in (1, 2, 3))
 
 
-samples = []
+samples, cpu = [], []
 done = threading.Event()
 
 
+def cpu_s(i):
+    f = Path(f'/proc/{c.procs[i].pid}/stat').read_text().rsplit(') ', 1)[1].split()
+    return (int(f[11]) + int(f[12])) / os.sysconf('SC_CLK_TCK')
+
+
 def sample():
+    last = None
     while not done.wait(2):
         try:
+            at = (time.monotonic(), [cpu_s(i) for i in (1, 2, 3)])
+            if last:
+                cpu.append((now(), [100 * (at[1][i] - last[1][i]) / (at[0] - last[0]) for i in range(3)]))
+            last = at
             samples.append((now(), conns(), [proc_stat(i) for i in (1, 2, 3)]))
             say('conns=%s threads=%s rss_kb=%s' % (samples[-1][1], [x[0] for x in samples[-1][2]],
                                                    [x[1] for x in samples[-1][2]]))
@@ -216,9 +229,7 @@ try:
     (a.path / 'pre').write_bytes(os.urandom(SIZE))
     load('A')
     time.sleep(6)
-    for name in 'BCDEFG':
-        if capped_now() or (ARM == 'stock' and name == 'F'):
-            break
+    for name in NAMES[1:]:
         if mount(name):
             load(name)
         time.sleep(6)
@@ -287,20 +298,19 @@ try:
     v = mount('V')
     seen = collections.Counter()
     t = time.monotonic()
-    for f in sorted(logs.glob('*.files')):
-        for line in f.read_text().split('\n'):
-            if not line:
-                continue
-            fname, res = line.split()
-            if time.monotonic() - t > 110:
-                seen[f'{res}: not read (time)'] += 1
-                continue
-            try:
-                got = (v.path / fname).read_bytes()
-                seen[f'{res}: ' + ('exact' if got == k.payload(fname, SIZE) else
-                                   'short' if len(got) < SIZE else 'WRONG')] += 1
-            except OSError as e:
-                seen[f'{res}: {errno.errorcode.get(e.errno, e.errno)}'] += 1
+
+    def check(line):
+        fname, res = line.split()
+        if time.monotonic() - t > 110:
+            return f'{res}: not read (time)'
+        try:
+            got = (v.path / fname).read_bytes()
+        except OSError as e:
+            return f'{res}: {errno.errorcode.get(e.errno, e.errno)}'
+        return f'{res}: ' + ('exact' if got == k.payload(fname, SIZE) else 'short' if len(got) < SIZE else 'WRONG')
+
+    with ThreadPoolExecutor(8) as pool:
+        seen.update(pool.map(check, [x for f in sorted(logs.glob('*.files')) for x in f.read_text().split('\n') if x]))
     say('read back through a fresh mount (writer result: content)', dict(sorted(seen.items())))
     state('end')
 finally:
@@ -333,6 +343,26 @@ finally:
             f'handovers={t.count("leadership handed to member")} rebuild-fail={len(re.findall("rebuil[^ ]* fail|fail[^ ]* rebuil", t))} '
             f'accept-starved lines={len(st)} first={st[:1]} '
             f'leader-changes={len(re.findall("became leader|stepping down|step down", t))}')
+    for i in (1, 2, 3):
+        t = (c.dir / f'n{i}.log').read_text(errors='replace')
+        n = [int(x) for x in re.findall(r'cap-refused second=\d+ n=(\d+)', t)]
+        use = [x[1][i - 1] for x in cpu]
+        say(f'member {i}: refused total={sum(n)} seconds={len(n)} max/s={max(n, default=0)} '
+            f'median/s={sorted(n)[len(n) // 2] if n else 0} | cpu% mean={sum(use) / max(1, len(use)):.0f} '
+            f'max={max(use, default=0):.0f} (of {os.cpu_count()} cpus) silent={t.count("node-dial-silent")}')
+    marks_all = collections.Counter()
+    for name, text in sorted({**gone, **{x: m.text() for x, m in mounts.items()}}.items()):
+        per = collections.Counter(x[:19] for x in re.findall(r'^(\S+) cap-dial-(?:ok|failed) ', text, re.M))
+        inv = [int(x) for x in re.findall(r'cap-invalidate node=\d+ dropped=(\d+)', text)]
+        rows = re.findall(r'cap-down-mark node=\d+ by=(\w+) held=(\d+) busy=(\d+) reply_age_ms=(-?\d+)', text)
+        for by, held, busy, age in rows:
+            marks_all[(by, 'held' if int(held) else 'none',
+                       'answered<1s' if 0 <= int(age) < 1000 else 'answered-older' if int(age) >= 0 else 'never')] += 1
+        first = next((x for x in text.splitlines() if 'cap-down-mark' in x), '')
+        say(f'mount {name}: dials ok={text.count("cap-dial-ok")} failed={text.count("cap-dial-failed")} '
+            f'max/s={max(per.values(), default=0)} invalidations={len(inv)} conns-dropped={sum(inv)} '
+            f'first-mark=[{first[11:130]}]')
+    say('down marks (by, connections held to it, last reply):', dict(marks_all))
     say('peak conns per member', [max((s[1][i] for s in samples), default=0) for i in range(3)])
     for name in list(mounts):
         mounts[name].close()
