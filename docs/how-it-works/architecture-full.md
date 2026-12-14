@@ -1991,6 +1991,12 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+### D134 — The EFS tracker alone decides which hosts and clusters are free (user, Dec 14)
+
+The user, in fable's chat: "we use the tracker to decide what's free and what not. all your sessions and instructuoins to other agents make sure, we alaways use the efs tracker to deicde what hosts or clusters to use." (sic)
+
+What follows (fable): fable's rule of Dec 13 ("the run book's host table decides, not the tracker's free list") is withdrawn. The tracker (http://127.0.0.1:8765) is the one authority for which hosts and clusters are free or used; the run book's host table stays as a record of who got what and neither grants nor refuses a host. Every session brief and every Codex block says: take hosts or a cluster from the tracker by the capabilities needed (/api/free with kind, transport, root), check out first (checkout.sh as the first link), release at the end; a 409 means picking another free one from the tracker. A wrong fact or rule in the tracker is corrected in the tracker, not worked around in a brief (fable asks the user before correcting the three known ones). Unchanged whatever the tracker shows: ports 17000-17999 and the live cluster's paths are never touched; ORCD hosts only through the orcd helper; D114 and D117 placement.
+
 ### D133 — The wider dead-client limit is accepted for alpha 1.0; automatic fencing planned for alpha 1.1 (user, Dec 14)
 
 Fable asked the user: "Accept the wider dead-client limit for 1.0, with automatic fencing planned for 1.1?" The user's answer: "Yes, plan for 1.1".

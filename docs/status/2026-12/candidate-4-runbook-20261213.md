@@ -20,7 +20,7 @@ Shared hosts: fstor007 is shared with codex-2 (mount client only, tracker checko
 | efs1, efs2, efs3 | held by codex-1 from Dec 14 (D132: packed-layout power loss and full device, K356 physically full store) | not used by these sessions; xefs1-3 stay ours |
 | fcstor014, fcstor015 | down | not used |
 
-Read `/api/q/free-hosts` and `/api/held` again before the start.
+The tracker decides which hosts are free ([D134](../decisions.md)); this table only records who got what. Read `/api/q/free-hosts` and `/api/held` again before the start.
 
 ## Lanes
 
