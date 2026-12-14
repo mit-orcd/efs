@@ -294,6 +294,14 @@ below. A failed revoke is resumed by `efs-mgmt raft-session fence`. `client.sh s
 **loses** the unresolved writes; use it only when that loss is accepted.
 Signals and a plain `umount` bypass the drain.
 
+**`efs-fuse` does not end by itself while its file system is mounted**, except by crashing (an `abort()` on a broken
+internal invariant, or a fatal signal). A fenced mount session and a mount whose cluster was replaced stay mounted and
+answer `EIO`. After a crash or `SIGKILL` the mount point is dead: by Linux FUSE behaviour, not tested here, calls on it
+and on open files fail `ENOTCONN` (a call in flight at that moment, `ECONNABORTED`) until `fusermount3 -u`, and writes
+not yet published are lost. On `SIGTERM`, `SIGINT`, `SIGHUP` or a failed `/dev/fuse` loop the mount point is detached
+lazily before the last drain, so it disappears while the process may still report `UNMOUNT DATA LOSS`: take
+`fusermount3 -u` returning 0 with `efs-fuse` still running, then its exit code, as the sign of a clean unmount.
+
 **With a member down or stalled, a clean stop still finishes (K54, K109).**
 The session revoke seals the revoked epoch on a strict majority of the
 configured storage members (2 of 3, 3 of 4 or 5); it does not need every
