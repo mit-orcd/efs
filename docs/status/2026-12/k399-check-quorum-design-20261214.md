@@ -4,7 +4,7 @@
   design](k387-k395-design-20261214.md). Source lines are devel `6ec80ace0`'s.
 
 **In POSIX terms:** a call that needs the group to commit (`open()` with `O_CREAT`, `mkdir()`, `rename()`, `fsync()` of a
-new file) fails after the 30 s budget (`fsync()` with `EIO`; the errno of the others is from the sighting below), for as long as the leader can send but not hear.
+new file) fails after its budget (seen below: `open()` with `O_CREAT` returns `EIO`; the others are not measured), for as long as the leader can send but not hear.
 
 ## 1. The rule, with no new number
 
@@ -18,7 +18,8 @@ leader, reset the election timer).
   a leader never gives up sooner than a follower's timer would. The alternative is `election_ticks` (500 ms), the bound
   pre-vote already uses for "a leader is live". **I recommend the upper bound.**
 - **Heard from:** a new per-peer tick, stamped on every append reply of the current term, **refusals included** (also
-  the commit probes' and the K367 beats' replies), and on every snapshot reply. Votes and pre-votes do not count.
+  the commit probes' and the K367 beats' replies), on the replies `efs_raft_read_control` consumes inline (they never
+  reach `on_ae_rep`; both its accounted and its read-proof branch), and on every snapshot reply. Votes and pre-votes do not count.
   `become_leader` stamps every peer, so a new leader has one full window. `peer_ack_tick` is not reused: it is stamped
   only on success (`on_ae_rep`, and the batch path) and the hand-over depends on that.
 
@@ -99,10 +100,17 @@ Run at a tree root: `EFS_STORE_ROOT=<dir> TMPDIR=<dir> EFS_EVIDENCE_PORTS=21000-
 | hand-over | none; member 1 logs `accept-starved: set` | none |
 | after `accept()` works again (+10 s) | commit 5442 | |
 
-The capped and starved arms do not produce this shape: with three voters and one member restarted, the leader still
-hears the other starved member over the link it already holds, so it has a majority. The sighting is therefore built:
-[`k399_sight.py`](../../../scripts/evidence/k387/k399_sight.py) holds one raft frame from each follower in the leader's
-handler while its `accept()` fails.
+**The calls:** the mount log shows the three failures as `create-eio stage=lookup-no-parent-row`: `open()` with
+`O_CREAT` returned `EIO`. The durations in the table are of one writer iteration (`open`, `write`, `fsync`, `close`),
+not of one call.
+
+**Whether an arm already produces it is not settled.** The sighting is built
+([`k399_sight.py`](../../../scripts/evidence/k387/k399_sight.py): one raft frame from each follower held in the leader's
+handler while its `accept()` fails). In round 2 of [`sixrev`](k387-proofs-20261214.md#sixrev-with-a-control) group 0's
+starved leader stayed leader for the whole window, both other voters logged failed declarations to it, and its applied
+index went 508 to 522 in 93 s and then 524 in 70 s more. But group 2, led by a member that was not starved, barely
+moved either (167 to 171), the failed-dial line does not name its dialer (raft sender or peer pool), and the logs hold
+no time-stamped commit index. A deaf leader there is neither shown nor excluded.
 
 Logs for the sighting: `k399-k387-destroy-logs.tar.gz`, sha256
 `6da59b695e7cf636f8e403dab4aec8a2eefbcd009fbb5f85f11590f6823a36c2`, in the session group's notes folder.
