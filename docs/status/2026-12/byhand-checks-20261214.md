@@ -367,9 +367,30 @@ silent for the whole exchange bound). One failing copy logged the same silent-co
 member 2 is **not explained**, and no forced condition for that side was found: the test runs up to four episodes and
 fails on the first bad one.
 
-**No passing control yet.** Restarting member 1 drops more than its raft connection to member 2. `K395_CONTROL=1` adds
-the control to `sixcut`: the same restart, then member 1 leads group 0 once (so it dials member 2) before member 3 takes
-it back. It **must pass** for the sentence above on the cause to stand; **NOTRUN**.
+**Control and cell side by side** (`xefs1`, 2 CPUs, one of each at a time, 8 pairs, same build of `0374a12d0`:
+`tests/faults/efsd` `ffc4a350a92c`, `efsd` `f8f1612fd47c`, `efs-fuse` `7d28b6f3b2c4`). The control is `sixcut` with
+`K395_CONTROL=1`: the same restart, then member 1 leads group 0 once (so it dials member 2 before the flags) before
+member 3 takes it back.
+
+| Arm | Failed | Detail |
+|---|---|---|
+| `sixcut` | 8 of 8 | all `hand-overs never settled` in the first episode; `fsync()` `EIO` in the test output of 4, `open()` `EIO` or `EBUSY` in all 8 |
+| control | 1 of 8 | 7 passed all four episodes; the one failure is the `20 s` shape in its first episode, no failed call |
+
+The control's one failure is what unforced `six` also shows. So the cell's `never settled` failures come from member 1
+having no connection to member 2, not from the restart. Lines of the pairs: `byhand-k395-pairs-0374a12d0.tar.gz`
+(sha256 `4e1b9ad091d3263f3a1369e6ffa08a804289a497ac1616c4417a5f5849abfa27`).
+
+**The dial member 1 made to member 2, and how it failed** (line numbers of `0374a12d0`). It is the Raft sender's own
+connection to a peer, not one from the pool: `host_sender` calls `server_peer_conn_new`
+(`src/server/raft_host.c:1452`) → `peer_connect` (`src/server/peer_pool.c:338`; the sender sets no deadline, so `:342`
+gives the whole setup `EFS_CONNECT_TIMEOUT_SEC`, 2 s) → `peer_setup`. `efs_connect_tcp` (`:290`) **succeeds**: the
+kernel completes TCP although member 2's `accept()` fails with `EMFILE`. The protocol declaration after it,
+`efs_conn_declare_server` (`:314`, `src/common/protocol.c:855`), gets no answer and returns `EFS_ERR_NET` (-6) at the
+deadline (`errno` read then: 110), so `peer_setup` returns NULL (`:317`); the sender drops the frames it had popped and
+dials again for the next ones. In one instrumented `sixcut` copy (`tests/faults/efsd` `777cb7e144ae`) member 1 logged
+340 such failures to member 2's port, the first 2.0 s after it became leader, and no failed `connect`. So a starved
+member does not refuse the connection: it takes it and never answers.
 
 The dial and receive lines come from `scripts/evidence/k395/dial_rx.py` (diagnostic build `tests/faults/efsd`
 `1b434f0dd757`, `efs-fuse` `eb2def746b9d`). The logs of the three 16-copy `sixcut` series were deleted with the run

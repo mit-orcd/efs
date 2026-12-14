@@ -1,5 +1,5 @@
 """K395 diagnostic only, never committed into the product: `python3 dial_rx.py TREE` adds to TREE/src/server/raft_host.c a line per new raft
-dial and dropped raft connection, and every 2 s the raft frames received per group and type (`k395diag:`).
+dial and dropped raft connection, the step a failed peer dial stopped at (connect or declare), and every 2 s the raft frames received per group and type (`k395diag:`).
 Applied to devel a732456d14 for the 48-copy table and the first `sixcut` series."""
 import sys,os
 os.chdir(sys.argv[1])
@@ -36,4 +36,13 @@ edit('    if (host_read_control(h,payload,plen)) return EFS_OK;\n    pthread_mut
     if (host_read_control(h,payload,plen)) return EFS_OK;
     pthread_mutex_lock(&h->inbox_mu);
 ''')
+open(p,'w').write(s)
+
+# peer_pool.c: which step of a failed daemon-to-daemon dial returned (connect, or the protocol declaration after it)
+p='src/server/peer_pool.c'
+s=open(p).read()
+edit('    int fd = efs_connect_tcp(host, port);\n    if (fd < 0)\n        return NULL;\n',
+     '    int fd = efs_connect_tcp(host, port);\n    if (fd < 0) {\n        efs_telemetry_log(0, "k395diag: setup fail at=connect port=%u errno=%d\\n", port, errno);\n        return NULL;\n    }\n')
+edit('    if (efs_conn_declare_server(nc) != EFS_OK) {\n',
+     '    int drc = efs_conn_declare_server(nc);\n    if (drc != EFS_OK) {\n        efs_telemetry_log(0, "k395diag: setup fail at=declare port=%u rc=%d errno=%d\\n", port, drc, errno);\n')
 open(p,'w').write(s)
