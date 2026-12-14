@@ -1103,3 +1103,13 @@ directory and `EFS_MOUNT_ROOT` under `/tmp/efs/mounts`.
 The fourth follow-up's trees on `fcstor003` were removed. Its kept copies also left their cluster stores directly under
 `/data1/05` (and earlier series under `/data1/05` of `fcstor005`): 94 and 136 directories, all matched to this work by
 their logs or name lists and removed on Dec 14.
+
+### Removal by name pattern on `fcstor005` (Dec 14, 16:12Z)
+
+One removal used patterns (`/data1/09/byhand-*`, `/tmp/efs/runs/byhand-*`, `/tmp/efs/mounts/byhand-*`,
+`~/efs/src/*-tsan`, `~/efs/src/*-k398san`) and did not list first; its output shows only what was left. `~/efs/src` is one
+shared ORCD home. By this session's command log these existed and matched, all made by it: `/data1/09/byhand-tsan`,
+`/tmp/efs/runs/byhand-tsan`, `/tmp/efs/mounts/byhand-tsan`, `~/efs/src/0db1e28cd-tsan`, `~/efs/src/6d7c9ff3d-tsan`,
+`~/efs/src/b4c9aedb9389-k398san`. The log cannot show that nothing else matched: a missing tree whose name ends in `-tsan`
+or `-k398san` should be matched against this time. `/data1/09` was empty afterwards.
+
