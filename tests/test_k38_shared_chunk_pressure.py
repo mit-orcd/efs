@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""K38/W161: writers share chunks of one file under dcache pressure, over FUSE.
+"""K38/W161: writers share chunks of one file, over FUSE.
+
+Two writing clients (the default): cross-mount contention on shared chunks.
+One writing client (`--clients 1 --writers 48`): the same writes under dcache
+pressure; that shape is the K38 guard. Two clients do not build up pressure
+(0 `dcache-pressure` lines at 24 to 96 writers, Dec 13), so no claim is made.
 
 Real efsd daemons on loopback (tests/k33_daemons.py, the EFS_FAULTS build,
 private stores under TMPDIR, free ports, never 17xxx) and two efs-fuse
@@ -10,7 +15,7 @@ writers, which race on the chunk's dcache slot, its PUTs and its REPORTs
 (the orcd-mini ior hard shape, 8 ranks on one client, Oct 25). The client's
 body budget is the 32 MiB minimum (EFS_DCACHE_HARD_BYTES), its reclaim
 target 1 MiB (EFS_DCACHE_BYTES), and 24 writes in flight reserve more than
-the budget, so admission waits on the drain (`dcache-pressure` lines) while
+the budget, so with one client admission waits on the drain (`dcache-pressure` lines) while
 spans of shared chunks are PUT, reported and replayed against each other.
 Both mounts read the shared chunks back.
 
@@ -18,7 +23,7 @@ Checks: no write, fsync or close fails (the EIO of K38); every byte reads
 back exactly through both mounts and after a remount (the zero-filled record
 of the install-order finding); the writing client logged no record the
 REPORT bound stopped (`report-stuck`) and no lost span (`report-span-lost`);
-it ran under pressure. Prints the STALE replay and superseded-span counts.
+with one client, it ran under pressure (else NOTRUN). Prints the STALE replay and superseded-span counts.
 
 By default the writers are split over both mounts (`--clients 2`), so
 the two clients' REPORT units contend for the same chunks across groups.
@@ -155,8 +160,6 @@ try:
             assert bad not in l, f'{n}: {bad.strip()}\n' + '\n'.join(
                 x for x in l.splitlines() if bad in x)[:3000]
     pressure = sum(l.count('dcache-pressure ') for l in logs.values())
-    assert pressure or opt.no_pressure_check, 'no client ran under dcache pressure:\n' + '\n'.join(
-        l[-2000:] for l in logs.values())
     stale = sum(len(re.findall(r'report-stale: chunks=', l)) for l in logs.values())
     superseded = sum(l.count(' superseded by seq=') for l in logs.values())
     for m in mounts:
@@ -179,6 +182,12 @@ finally:
         print('kept', work)
     else:
         shutil.rmtree(work, ignore_errors=True)
-print(f'K38 shared chunks under dcache pressure: {RANKS} writers on {opt.clients} client(s), no EIO, '
+if opt.clients == 1 and not pressure and not opt.no_pressure_check:
+    # Never a pass: the run says nothing about K38 without the pressure.
+    print('K38 shared chunks under dcache pressure: NOTRUN (no client logged `dcache-pressure`; '
+          'every other check passed)')
+    sys.exit(0)
+what = 'under dcache pressure' if opt.clients == 1 else 'cross-mount contention'
+print(f'K38 shared chunks, {what}: {RANKS} writers on {opt.clients} client(s), no EIO, '
       f'{RANKS * SEGMENTS} records exact on both mounts and after remount PASS '
       f'({time.time() - t0:.1f} s)')

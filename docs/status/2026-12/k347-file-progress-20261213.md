@@ -146,3 +146,49 @@ make -j8 test-bins efs-kv-bench && <one differing command>       # reruns: devel
 * The late-reader arm on 1d2b79a90, Linux: PASS.
 
 Raw logs: intel1 `/data1/efs/evidence/k347-gate-20261213` until the branch is merged.
+
+## PUT ticket wait (Dec 13, branch `claude/k347-ticket-wait`, on K384's change)
+
+A `write()`, `fsync()` or `close()` whose upload finds its lane-shard stream full waits for tickets to be retired,
+which happens after a REPORT publishes them. It was renewed only by older tickets of its own stream, so a REPORT
+publishing other shards for more than 30 s let it fail (`EBUSY`) although the mount was publishing. It is now renewed
+by any older ticket's retirement, on any shard (`settle_forget`, `put_ticket_owner.c`). The older tickets are a fixed
+set, so a waiter behind publications that retire none of them still ends after 30 s, as before. No timeout changes.
+Not changed: the 1 s bound of an admission outside a wait scope, the ledger-full line, and a single REPORT RPC, which
+retires nothing before its reply.
+
+`tests/test_k171_ticket_wait.py`, `older_tickets_of_other_streams_renew`: red on `506ddd644`, plain and TSan (the
+cell-only scratch diff, SHA-256 `c9bc5dad2b91234029e979456f961a582cc5aabd089442572d3b98787dbfb916`: `K347: the ticket
+wait failed while a REPORT published other shards' tickets`), PASS on the branch, plain and TSan.
+`only_older_tickets_renew` keeps the negative: newer tickets renew nothing. From source and unit cells; not seen on a
+cluster. Gate below.
+
+## A background replay's re-uploads (Dec 13, same branch)
+
+fable's ruling: an acknowledged re-upload is progress, since the same wait must behave the same whoever holds the slot.
+A foreground holder's PUTs already stamped its record; a background REPORT's did not, so a waiter behind a STALE replay
+failed (`EBUSY`) after 30 s although fragments were being stored. The replay's fan-out threads now carry the record the
+REPORT lent its slot, and each acknowledged PUT stamps it (`replay_fan_thread`, `put_recv_reply`). A replay with no
+acknowledgement for 30 s still fails its waiter.
+
+`tests/test_k171_report_wait.py`, `a_background_replays_acknowledgements_renew_the_waiter`: the real fan-out and PUT
+reply, only the fan's own thread acknowledged; acknowledged and refused (`BUSY`) arms. Red plain and TSan with either
+half of the change removed (no stamp in `put_recv_reply`; record not passed to the fan's thread). PASS plain and TSan,
+20 runs each on the Mac, no TSan warning. The replay's PUT runs on its fan thread:
+`dcache_replay_stale_ex` → `dcache_put_now` → `efs_client_put_fragments_parallel` → `put_fragments_parallel_once`, which
+reads every reply with `put_recv_reply`; none of these hands the PUT to another thread (no `pthread_create` or PUT pool
+on the path). Source change SHA-256 `6332e0a4da5f997759a68c7582c90d182bbe040ae511b3ef7978a1745fbe1ca1` (changed lines only); the two
+removals, hunks only, SHA-256 `37f42902edbf321d12eb1a9c6777fc32562d1a281ff406c57056b1a295fee7d8`. Gate below.
+
+## Gate for both commits, Dec 13: PASS (stage VERIFY)
+
+Head `efa83afcb` against base `devel` `3f1ce59c2`, private libfuse 3.18.3, each arm a `git archive` plus `deps/blake3`.
+
+| run | hosts | base | head |
+|---|---|---|---|
+| `make -i test`, 822 commands, `scripts/test_compare.py` | xefs3 (base), xefs2 (head): x86_64 VMs, Fedora 42, 2 CPUs, `-j2` | 17 did not pass | 17, the same; exit 0 |
+| `make asan-check`, 143 entries | fcstor003, mounts under `/tmp/efs/mounts/k384-asan`, stores in `/data1/09` | 0 failed | 0 failed |
+
+The 17 are RDMA NOTRUN cases and missing sanitizer runtimes and tools on the VMs. `make tsan-check` was not run: the new
+cells ran under TSan on the Mac only.
+

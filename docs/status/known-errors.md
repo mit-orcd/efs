@@ -21,6 +21,7 @@ Each entry says, as a storage engineer would: the system call, the condition, wh
 | [K350](k/K350.md) | First `write()` of a new 68 KiB fragment file on node9900's striped XFS store (el9 5.14), while the allocator works inside some regions of an aged allocation group | Returns the full count, but about 6 ms of system CPU instead of under 1 ms; one writer's rate falls to about a seventh | 0 | node9900 only; about a third of first writes in a slow region, none after; never on efs1 (6.19) | Correct |
 | [K348](k/K348.md) | `fsync()` in the seven-mount suite while another call on the same file holds its append lock | -1 `EBUSY` after 30 s, once | 0 | 1 of 12 runs on intel1, devel with stamps (Dec 12) | Not known; bytes kept in the client cache |
 | [K375](k/K375.md) | `unlink()` retried with the file's current identity after a stale refusal, in `test_k126_victim` under test-long load | -1 `EIO` (status 5), once | 0, name removed | 1 of 6 runs on intel2 (Dec 13, K363 head); 0 in 20 runs since | Correct |
+| [K390](k/K390.md) | `fstat()` after `pwrite()` of 1 MiB from an unaligned buffer and `fsync()` returning 0 on the same descriptor, while another mount appends with `O_APPEND` (K388 probe) | `st_size` 1,728 bytes short of the write's end (the end of the kernel's first request), once | `st_size` at least the write's end | 1 of 24 on fcstor006 (Dec 13, devel); 0 in 4,792 traced since | Not known for that write |
 
 ## Candidates, not parked
 

@@ -42,6 +42,8 @@ code=r'''
 #include "client_internal.h"
 #include "progress.h"
 #include "put_window.h"
+#include "efs/protocol.h"
+#include "efs/put_upload.h"
 #include <assert.h>
 #include <errno.h>
 #include <stdio.h>
@@ -76,7 +78,39 @@ static void meta_flush_queue(efs_ino_t ino, unsigned delay_ms) {
 }
 #define REPORT_LANDED_CHUNKS 8192u
 __thread void (*efs_client_recall_progress)(efs_ino_t); /* efs_fuse/delegation.c; report_applied calls it */
-'''+structure('dirty_snap')+''.join(function(n) for n in ('dirty_set_ensure','dirty_set_put','dirty_set_has','idirty_find'))+slots+budget+function('idirty_free')+function('report_idle_ask')+function('report_landed_note')+function('dirty_snap_take_record')+function('dirty_snap_free')+function('report_release')+function('dirty_snap_save_locked')+function('pub_wait_end_ms')+function('write_accept_begin')+function('write_accept_end')+function('report_applied')+'''
+'''+structure('dirty_snap')+''.join(function(n) for n in ('dirty_set_ensure','dirty_set_put','dirty_set_has','idirty_find'))+slots+budget+function('idirty_free')+function('report_idle_ask')+function('report_landed_note')+function('dirty_snap_take_record')+function('dirty_snap_free')+function('report_release')+function('dirty_snap_save_locked')+function('pub_wait_end_ms')+function('write_accept_begin')+function('write_accept_end')+function('report_applied')+r'''
+/* A STALE replay of two chunks: the real fan-out and PUT reply; only the fan's own thread gets a reply. */
+#define REPLAY_THREADS 16
+#define EFS_ERR_DRAIN_BUDGET (-1000)
+__thread const struct efs_chunk_rec *efs_replay_source;
+static uint8_t reply_status;
+static unsigned replay_calls;
+static pthread_t replay_holder;
+int efs_conn_recv_put_reply(struct efs_conn *c,uint8_t *t,uint8_t *status,uint8_t *path,uint64_t *epoch,uint64_t *ack,struct efs_put_full *full){
+    (void)c;(void)full;*epoch=1;*ack=0;*path=0xff;*t=EFS_MSG_PUT_CHUNK_REPLY;*status=reply_status;return 0;}
+void efs_client_conn_drop(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;}
+void efs_client_conn_release(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;}
+void efs_client_node_note_reply(efs_node_id_t n){(void)n;}
+void efs_client_node_note_fail(efs_node_id_t n){(void)n;}
+void efs_client_node_note_ok(efs_node_id_t n){(void)n;}
+uint64_t efs_client_commit_note(efs_node_id_t n){(void)n;return 1;}
+static void put_full_accepted(efs_node_id_t n){(void)n;}
+static int put_full_refused(efs_node_id_t n,const struct efs_put_full *a){(void)n;(void)a;return 0;}
+int efs_buf_pressure_alloc_active(void){return 0;}
+int efs_buf_pressure_alloc_scope(int v){return v;}
+struct efs_buf_pressure_waiter *efs_buf_pressure_self(void){return NULL;}
+struct efs_buf_pressure_waiter *efs_buf_pressure_behalf(struct efs_buf_pressure_waiter *w){return w;}
+void efs_client_rpc_set_deadline_ms(uint64_t d){deadline=d;}
+'''+function('put_recv_reply')+structure('stale_pair')+structure('replay_fan')+r'''
+static int dcache_replay_stale_ex(efs_ino_t ino,uint32_t ci,int absent){
+    (void)ci;(void)absent;
+    __atomic_add_fetch(&replay_calls,1,__ATOMIC_ACQ_REL);
+    while(__atomic_load_n(&replay_calls,__ATOMIC_ACQUIRE)%2) sched_yield();
+    static struct efs_conn c;
+    if(!pthread_equal(pthread_self(),replay_holder)) (void)put_recv_reply(1,&c,ino,0,0,NULL,NULL,NULL);
+    return EFS_OK;
+}
+'''+''.join(function(n) for n in ('own_wait_expired','replay_fan_thread','replay_fan_run'))+'''
 static void report_takes(int pub, struct dirty_snap *out) {
     efs_ino_t only_ino = 0; struct dirty_snap ds = {0};
 '''+taken+'''    *out = ds;
@@ -87,6 +121,7 @@ enum { WRITER, REPORT, ADMIT, BACKGROUND };
 struct caller {
     pthread_t th; int kind, scoped; efs_ino_t ino; uint64_t records, deadline;
     int rc, done, go, event, events;
+    int replays; /* a BACKGROUND holder whose events are a replay's re-uploads */
 };
 #define LOAD(x) __atomic_load_n(&(x),__ATOMIC_ACQUIRE)
 #define STORE(x,v) __atomic_store_n(&(x),v,__ATOMIC_RELEASE)
@@ -114,7 +149,11 @@ static void *call(void *arg) {
     STORE(c->done, 1);
     while (!LOAD(c->go)) {
         if (LOAD(c->event) > c->events) {
-            if (c->kind == BACKGROUND) report_applied(NULL, c->ino); else efs_wait_event();
+            if (c->replays) {
+                struct stale_pair pp[2] = {{ .ino = c->ino }, { .ino = c->ino, .ci = 1 }};
+                replay_holder = pthread_self();
+                assert(replay_fan_run(pp, 2) == EFS_OK);
+            } else if (c->kind == BACKGROUND) report_applied(NULL, c->ino); else efs_wait_event();
             STORE(c->events, c->events + 1);
         }
         sched_yield();
@@ -587,6 +626,29 @@ static void a_background_holders_records_renew_the_waiter(void) {
         quiet();
     }
 }
+/* ... and behind one that replays, an acknowledged re-upload is that progress; a refused one is not. */
+static void a_background_replays_acknowledgements_renew_the_waiter(void) {
+    for (int acks = 1; acks >= 0; acks--) {
+        struct caller h = { .kind = BACKGROUND, .ino = 42, .replays = 1 };
+        struct caller f = { .kind = REPORT, .ino = 42, .scoped = 1 };
+        reply_status = acks ? EFS_PUT_CHUNK_OK : EFS_PUT_CHUNK_BUSY;
+        hold(&h); block(&f);
+        unsigned i = 0;
+        for (; i < 30000 / (4 * B / 5) + 2; i++) {
+            unsigned n = SLEPT(); inode(4 * B / 5, 0); UNTIL(DONE(f) || SLEPT() > n);
+            if (DONE(f)) break;
+            progress(&h);
+        }
+        if (acks) {
+            if (DONE(f)) { fprintf(stderr, "K347: refused behind a background replay whose re-uploads are acknowledged\n"); exit(1); }
+            end(&h); end(&f); assert(f.rc >= 0);
+        } else {
+            assert(i == 1); end(&f); assert(f.rc == PUB_REFUSED);
+            end(&h);
+        }
+        quiet();
+    }
+}
 int main(void) {
     assert(!pthread_mutex_init(&g_client.dirty_mu, NULL));
     report_limit_records = 8; report_limit_bytes = 16384;
@@ -605,6 +667,8 @@ int main(void) {
     a_queue_behind_a_slot_wait_follows_the_slots();
     fsync_waits_for_a_whole_set_holding_its_chunk();
     a_background_holders_records_renew_the_waiter();
+    a_background_replays_acknowledgements_renew_the_waiter();
+    puts("K347 a waiter behind a background replay follows its acknowledged re-uploads PASS");
     puts("K347 a waiter behind a background REPORT follows its applied records PASS");
     puts("K384 a chunk-only file's fsync() waits for the whole-set REPORT that holds its chunk PASS");
     puts("K171 publication slots: held inode and full pool in order of arrival; B after the holders' progress; no join past a queued REPORT PASS");

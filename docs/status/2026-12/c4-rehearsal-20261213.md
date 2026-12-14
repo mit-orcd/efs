@@ -80,8 +80,10 @@ command seconds / harness `wall_seconds` (the difference is setup and cold resta
 | 6 | 84.6 / 66.1 | 88.2 / 69.7 |
 | mean | 79.3 / 60.7 | 85.1 / 66.4 |
 
-Today's build took longer in all six pairs (mean 7% on command seconds, 9% on `wall_seconds`), but the two sets overlap (one c3 rep was slower than two of today's). c3's build ran first in every pair. Whether that is a slowdown since c3 is
-the tech lead's and fable's call.
+Today's build took longer in all six pairs (mean 7% on command seconds, 9% on `wall_seconds`), but the two sets overlap (one c3 rep was slower than two of today's). c3's build ran first in every pair. Three more pairs with today's build first (today / c3, command seconds, then `wall_seconds`): 85.4 / 80.4 and 66.9 / 62.3,
+77.3 / 80.4 and 58.4 / 61.3, 83.4 / 79.6 and 65.5 / 61.5. **Mixed:** today lost two of the three, the second run lost one.
+Over all nine pairs today's build lost eight (mean 84.1 against 79.6 s, 6%; `wall_seconds` 65.5 against 61.1, 7%). Recorded, no
+further action (fable's rule for a mixed result).
 
 fcstor004, rehearsal build only, three reps: 78.1 / 60.2, 76.5 / 57.2, 87.7 / 68.5 (another host and drive of the same model).
 
