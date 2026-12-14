@@ -67,7 +67,7 @@ boot = fuse[fuse.index('static int raft_bootstrap_metadata('):]
 boot = boot[:boot.index('\nready:')]
 assert boot.index('efs_fd_declare(fd)') < boot.index('EFS_MSG_RAFT_STATUS'), 'bootstrap declares before RAFT_STATUS'
 # Raw-socket Python senders and the W127 gate script declare too.
-hello = "struct.pack('>IB',17,165)+b'EFSP'+struct.pack('=IQQ',26,0,0)"
+hello = "struct.pack('>IB',17,165)+b'EFSP'+struct.pack('=IQQ',26,2,0)"
 for f in ['tests/live/expiry_lifecycle.py', 'tests/live/fragment_integrity.py', 'tests/live/fragment_tail_smoke.py',
           'tests/live/io_stats_smoke.py', 'tests/live/gc_reclamation.py', 'tests/live/query_rpc.py',
           'tests/live/raft_read_freshness.py', 'scripts/evidence/w127/w127_incompatible_entry.sh']:

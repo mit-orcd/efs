@@ -5,8 +5,9 @@ Three members, mount A holds a file open (read once, so its pages are cached) wi
 the old descriptor and re-opening the old path. The members are stopped, their stores removed, and they are formed
 again; mount B creates a file, which gets the same inode number. No call of A ever returns bytes or a size of the new
 cluster (the page cache may still answer the old bytes), and every call made once A has seen the new members answers
-EIO, fsync() and close() included."""
-import errno, os, shutil, sys, tempfile, threading, time
+EIO, fsync() and close() included; every operation of the mount's table is walked. A mount that makes no call is
+fenced too. A second case: one member's address served by another cluster leaves the mount working."""
+import errno, fcntl, os, re, shutil, sys, tempfile, threading, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import k33_daemons as k
@@ -14,8 +15,106 @@ import k33_daemons as k
 OLD = b'old cluster\n'
 NEW = b'NEW CLUSTER, another file, another size\n'
 env = {key: val for key, val in os.environ.items() if not key.startswith('EFS_FAULT_')}
-cluster = k.Cluster(Path(tempfile.mkdtemp(prefix='efs-k398-')), 'cluster', [1, 2, 3], env)
+work = Path(tempfile.mkdtemp(prefix='efs-k398-'))
+cluster = k.Cluster(work, 'cluster', [1, 2, 3], env)
+foreign = k.Cluster(work, 'foreign', [1], env)
 mounts, calls, stop = [], [], threading.Event()
+FENCED = 'Every call now fails EIO'
+# The table's entries with no walk: teardown, and read/write, which the session fence answers (walked above).
+NOT_WALKED = {'init', 'destroy', 'forget', 'forget_multi', 'release', 'releasedir', 'read', 'write', 'write_buf'}
+
+
+def walk(root, reading, writing):
+    """One call per operation in the mount's table (efs_ll_ops): a new entry without one fails here."""
+    def access():
+        if not os.access(root, os.W_OK):
+            raise OSError(errno.EIO, 'access refused')
+
+    lock = lambda: fcntl.lockf(writing, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    cases = {
+        'lookup': lambda: os.stat(root / 'never-looked-up'), 'getattr': lambda: os.fstat(reading),
+        'setattr': lambda: os.fchmod(writing, 0o600), 'readlink': lambda: os.readlink(root / 'ln'),
+        'mknod': lambda: os.mkfifo(root / 'fifo'), 'mkdir': lambda: os.mkdir(root / 'dd'),
+        'unlink': lambda: os.unlink(root / 'f'), 'rmdir': lambda: os.rmdir(root / 'd'),
+        'symlink': lambda: os.symlink('f', root / 'ln2'), 'rename': lambda: os.rename(root / 'f', root / 'g'),
+        'link': lambda: os.link(root / 'f', root / 'h'), 'open': lambda: os.close(os.open(root / 'f', os.O_RDWR)),
+        'flush': lambda: os.close(os.dup(writing)), 'fsync': lambda: os.fsync(writing),
+        'fallocate': lambda: os.posix_fallocate(writing, 0, 4096), 'opendir': lambda: os.close(os.open(root, os.O_RDONLY)),
+        'readdir': lambda: os.listdir(root), 'statfs': lambda: os.statvfs(root), 'access': access,
+        'create': lambda: os.close(os.open(root / 'new', os.O_CREAT | os.O_WRONLY)), 'getlk': lambda: fcntl.fcntl(
+            writing, fcntl.F_GETLK, bytes(32)), 'setlk': lock, 'flock': lambda: fcntl.flock(reading, fcntl.LOCK_SH),
+        'lseek': lambda: os.lseek(reading, 0, os.SEEK_DATA), 'setxattr': lambda: os.setxattr(root / 'f', 'user.a', b'1'),
+        'getxattr': lambda: os.getxattr(root / 'f', 'user.a'), 'listxattr': lambda: os.listxattr(root / 'f'),
+        'removexattr': lambda: os.removexattr(root / 'f', 'user.a'),
+    }
+    source = (Path(__file__).resolve().parent.parent / 'src/client/efs_fuse/main.c').read_text()
+    table = re.search(r'efs_ll_ops = \{(.*?)\n\};', source, re.S)[1]
+    ops = set(re.findall(r'^\s*\.(\w+) =', table, re.M))
+    assert ops - NOT_WALKED == set(cases), f'operations with no walk: {sorted(ops - NOT_WALKED - set(cases))}'
+    # A walk can get its EIO from the lookup before its own handler, so each handler's check is read too.
+    bodies = (Path(__file__).resolve().parent.parent / 'src/client/efs_fuse/ll_run.c').read_text()
+    unchecked = [op for op in ops - NOT_WALKED
+                 if not re.search(r'^(?:static )?void ll_%s(?:_run)?\([^{;]*\)\n\{\n    LL_REPLACED\(' % op, bodies, re.M)]
+    assert not unchecked, f'handlers without the fence check first: {sorted(unchecked)}'
+    for op, fn in cases.items():
+        call(f'walk {op}', fn)
+
+
+def answered_zero():
+    """Members that answer cluster 0: a mount with an identity sends them nothing, and is not fenced."""
+    second = k.Mount(cluster, 2, 'w')
+    mounts.append(second)
+    put(second.path / 'cold', OLD)
+    second.close()
+    a, flag = mounts[0], work / 'zero'
+    cold = os.open(a.path / 'cold', os.O_RDONLY)  # never read by this mount
+    for node in (1, 2, 3):
+        cluster.stop(node)
+    flag.write_text('')
+    for node in (1, 2, 3):
+        cluster.start(node, join=None if node == 1 else 1, quota='1G',
+                      extra_env={'EFS_FAULT_DECLARE_ZERO_FILE': str(flag)})
+    cluster.wait_members([1, 2, 3], 3)
+    try:
+        got = os.pread(cold, 4096, 0)
+    except OSError as e:
+        got = e.errno
+    assert got == errno.EIO, got
+    logs = ''.join((cluster.dir / f'n{i}.log').read_text(errors='replace') for i in (1, 2, 3))
+    assert 'a frame followed' not in logs, 'the mount sent a request to a member that answered 0'
+    flag.unlink()
+    for node in (1, 2, 3):
+        cluster.stop(node)
+    for node in (1, 2, 3):
+        cluster.start(node, join=None if node == 1 else 1, quota='1G')
+    cluster.wait_members([1, 2, 3], 3)
+    assert os.pread(cold, 4096, 0) == OLD and FENCED not in a.text()
+    os.close(cold)
+    print('K398: members answering cluster 0: nothing sent, no fence PASS')
+
+
+def one_foreign_member():
+    """Member 3's address answers as another cluster: refused, and the mount goes on with the other two."""
+    second = k.Mount(cluster, 2, 'c')
+    mounts.append(second)
+    put(second.path / 'kept', OLD)
+    cluster.stop(3)
+    foreign.ports[1] = cluster.ports[3]
+    foreign.start(1, quota='1G')
+    a = mounts[0]
+    deadline = time.monotonic() + 30
+    while 'refused a member of cluster' not in a.text() and time.monotonic() < deadline:
+        time.sleep(0.5)
+    assert 'refused a member of cluster' in a.text(), 'the foreign member was never met'
+    assert (a.path / 'kept').read_bytes() == OLD
+    put(a.path / 'while-foreign', OLD)  # create and fsync with that address foreign
+    assert FENCED not in a.text(), 'one foreign member fenced a healthy mount'
+    foreign.stop(1)
+    cluster.start(3, join=1, quota='1G')
+    cluster.wait_members([1, 2, 3], 3)
+    second.close()
+    mounts.remove(second)
+    print('K398: one foreign member: refused, the mount works PASS')
 
 
 def call(label, fn):
@@ -68,7 +167,13 @@ try:
     form()
     mounts.append(k.Mount(cluster, 1, 'a'))
     a = mounts[0]
+    idle = k.Mount(cluster, 3, 'idle')
+    mounts.append(idle)
     old = put(a.path / 'f', OLD)
+    (a.path / 'd').mkdir()
+    (a.path / 'ln').symlink_to('f')
+    one_foreign_member()
+    answered_zero()
     reading = os.open(a.path / 'f', os.O_RDONLY)
     writing = os.open(a.path / 'f', os.O_WRONLY)
     assert os.pread(reading, 4096, 0) == OLD
@@ -80,13 +185,15 @@ try:
         shutil.rmtree(cluster.dir / f'n{node}')
         (cluster.dir / f'n{node}.log').rename(cluster.dir / f'old-n{node}.log')
     form()
-    mounts.append(k.Mount(cluster, 2, 'b'))
-    b = mounts[1]
+    b = k.Mount(cluster, 2, 'b')
+    mounts.append(b)
     new = put(b.path / 'other-file', NEW)
     assert new == old, f'the probe needs the number again: {old} then {new}'
     time.sleep(10)  # A's view thread asks every second
+    assert FENCED in idle.text(), 'a mount that makes no call was not fenced'
     after = time.monotonic()
     time.sleep(2)
+    walk(a.path, reading, writing)
     call('stat new name', lambda: os.stat(a.path / 'other-file'))
     call('open+read new name', lambda: reopen(a.path / 'other-file'))
     call('stat old name', lambda: os.stat(a.path / 'f'))
@@ -115,9 +222,13 @@ try:
     assert not leaked and not bad, f'{len(leaked)} leaks, {len(bad)} calls without EIO'
     assert any(start >= after and label == 'fstat old descriptor' for start, label, _, _ in calls)
     assert call('close reading descriptor', lambda: os.close(reading)) == errno.EIO
+    a.close()  # fusermount3 -u of the fenced mount succeeds and efs-fuse ends
+    mounts.remove(a)
+    assert not cluster.notes, cluster.notes
     print('K398: a re-formatted cluster shows nothing to a mount left up; its calls answer EIO PASS')
 finally:
     stop.set()
     for m in mounts:
         m.close()
+    foreign.stop_all()
     cluster.stop_all()

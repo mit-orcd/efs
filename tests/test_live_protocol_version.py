@@ -14,9 +14,9 @@ root = Path(__file__).resolve().parents[1]
 ver = int(re.search(r'#define EFS_PROTOCOL_VERSION (\d+)u', (root/'include/efs/protocol.h').read_text()).group(1))
 # (what the number is, pattern with the number as group 1)
 DECLARED = (
-    ('declares', r"b'EFSP'\s*\+\s*struct\.pack\('=IQQ',\s*(\d+),\s*0,\s*0\)"),
-    ('declares', r"pack\('@4sIQQ',\s*b'EFSP',\s*(\d+),\s*0,\s*0\)"),
-    ('expects a declaration of', r"b'EFSP' and struct\.unpack\('=IQQ',\s*hello\[5:\]\)\s*==\s*\((\d+),\s*0,\s*0\)"),
+    ('declares', r"b'EFSP'\s*\+\s*struct\.pack\('=IQQ',\s*(\d+),\s*[02],\s*0\)"),
+    ('declares', r"pack\('@4sIQQ',\s*b'EFSP',\s*(\d+),\s*[02],\s*0\)"),
+    ('expects a declaration of', r"b'EFSP' and struct\.unpack\('=IQQ',\s*hello\[5:\]\)\s*==\s*\((\d+),\s*[02],\s*0\)"),
     ('expects a declaration of', r"b'EFSP' and _st\.unpack\('<I', body\[4:8\]\)\[0\] == (\d+)"),
     ('names the version', r"(?m)^(?:PROTOCOL|VERSION) = (\d+)\s+# EFS_PROTOCOL_VERSION"),
 )

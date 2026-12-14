@@ -211,7 +211,7 @@ try:
     # QUERY_STATS_REPLY (26), never totals.
     with socket.create_connection(('127.0.0.1',base+old),10) as sock:
         sock.settimeout(10)
-        sock.sendall(struct.pack('>IB',17,165)+b'EFSP'+struct.pack('=IQQ',26,0,0))  # CLIENT_HELLO v26
+        sock.sendall(struct.pack('>IB',17,165)+b'EFSP'+struct.pack('=IQQ',26,2,0))  # CLIENT_HELLO v26
         hello=b''
         while len(hello)<21:
             chunk=sock.recv(21-len(hello));assert chunk,'declaration closed early';hello+=chunk

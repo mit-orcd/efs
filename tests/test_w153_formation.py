@@ -84,7 +84,7 @@ try:
     # connection without a reply and logs the refusal, as for every other one.
     import socket, struct
     with socket.create_connection((HOST, c.ports[1]), timeout=5) as s:
-        s.sendall(struct.pack('!IB', 25, 165) + struct.pack('@4sIQQ', b'EFSP', 26, 0, 0))
+        s.sendall(struct.pack('!IB', 25, 165) + struct.pack('@4sIQQ', b'EFSP', 26, 2, 0))
         got = b''
         while len(got) < 21:  # 4-byte length, type 166, rc, served version and cluster
             chunk = s.recv(21 - len(got))

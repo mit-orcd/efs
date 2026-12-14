@@ -4,6 +4,7 @@
 #include "efs/protocol.h"
 #include "efs/checksum.h"
 #include "efs/common.h"
+#include <assert.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <stdarg.h>
@@ -261,6 +262,7 @@ static int mint_token(uint64_t *tok)
         }
         *tok = get64(b);
     } while (!*tok);
+    assert(*tok); /* K398: a cluster identity is never 0, which means "cannot say" */
     close(fd);
     return EFS_OK;
 }

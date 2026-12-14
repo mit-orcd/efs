@@ -68,6 +68,7 @@ static int probe_node_rpc(const char *nhost, uint16_t nport, uint8_t msg, uint8_
         return 0;
     efs_set_recv_timeout(pfd, EFS_STATUS_PROBE_MS);
     efs_set_send_timeout(pfd, EFS_STATUS_PROBE_MS);
+    efs_declare_admin();
     if (efs_fd_declare(pfd) != EFS_OK) {
         close(pfd);
         return 0;

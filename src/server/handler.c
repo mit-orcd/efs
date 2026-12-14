@@ -167,6 +167,9 @@ void server_handle_conn(struct efs_conn *conn)
 {
     int fd = conn->fd;
     struct efs_decl_gate decl = {0}; /* W133: one declaration per connection */
+#if EFS_FAULTS
+    int answered_zero = 0;
+#endif
     int close_conn = 0;
     while (!close_conn) {
         uint8_t type = 0;
@@ -262,6 +265,19 @@ void server_handle_conn(struct efs_conn *conn)
          * before an accepted CLIENT_HELLO; the gate answers declarations
          * and refuses everything else fail-closed (no reply, connection
          * closed, one logged line). Retired IDs are refused as retired. */
+#if EFS_FAULTS
+        /* K398 (test only): while EFS_FAULT_DECLARE_ZERO_FILE names an existing file this member answers a
+         * declaration with cluster 0, as if it could not say, and logs every client frame that follows one. */
+        const char *zero = getenv("EFS_FAULT_DECLARE_ZERO_FILE");
+        if (type == EFS_MSG_CLIENT_HELLO && zero && access(zero, F_OK) == 0) {
+            efs_declare_member(0);
+            struct efs_msg_client_hello h = {0}; /* only a client that names a cluster: a mount, not efs-mgmt */
+            memcpy(&h, payload, payload_len < sizeof(h) ? payload_len : sizeof(h));
+            answered_zero = h.cluster != 0;
+        } else if (answered_zero) {
+            fprintf(stderr, "handler: EFS_FAULT_DECLARE_ZERO_FILE: a frame followed, type=%u\n", type);
+        }
+#endif
         int gate = EFS_GATE_DISPATCH;
         if (!EFS_MSG_IS_RETIRED(type))
             gate = efs_decl_gate_frame(&decl, conn, type, payload, payload_len);

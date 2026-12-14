@@ -827,11 +827,9 @@ int efs_conn_put_reply_watch(struct efs_conn *c, int budget_us)
 }
 
 static uint64_t mounted_cluster, member_cluster; /* K398; atomic */
-static void (*other_cluster)(uint64_t mounted, uint64_t theirs);
 
-void efs_declare_mounted(uint64_t cluster, void (*other)(uint64_t, uint64_t))
+void efs_declare_mounted(uint64_t cluster)
 {
-    __atomic_store_n(&other_cluster, other, __ATOMIC_RELEASE);
     __atomic_store_n(&mounted_cluster, cluster, __ATOMIC_RELEASE);
 }
 
@@ -840,17 +838,33 @@ void efs_declare_member(uint64_t cluster)
     __atomic_store_n(&member_cluster, cluster, __ATOMIC_RELEASE);
 }
 
+static uint64_t declare_features; /* of efs_fd_declare: 0 in a mount */
+
 static uint64_t mounted(void) { return __atomic_load_n(&mounted_cluster, __ATOMIC_ACQUIRE); }
 
 static int declare_check(uint8_t type, const void *reply, uint32_t len)
 {
     const struct efs_msg_client_hello_reply *r = reply;
-    if (type != EFS_MSG_CLIENT_HELLO_REPLY || len != sizeof(*r)) return EFS_ERR_PROTO;
-    uint64_t mine = mounted();
-    if (mine && r->cluster && r->cluster != mine) { /* before r->rc: a member that refuses us says who it is */
-        __atomic_load_n(&other_cluster, __ATOMIC_ACQUIRE)(mine, r->cluster);
+    static uint64_t logged;
+    if (type != EFS_MSG_CLIENT_HELLO_REPLY) return EFS_ERR_PROTO;
+    if (len != sizeof(*r)) {
+        uint32_t version = 0; /* the version is at the same place in every reply */
+        if (len >= offsetof(struct efs_msg_client_hello_reply, version) + sizeof(version))
+            memcpy(&version, (const uint8_t *)reply + offsetof(struct efs_msg_client_hello_reply, version),
+                   sizeof(version));
+        if (__atomic_add_fetch(&logged, 1, __ATOMIC_RELAXED) <= 10)
+            efs_telemetry_log(0, "declaration: refused a member of protocol %u; this binary speaks %u\n",
+                              version, EFS_PROTOCOL_VERSION);
         return EFS_ERR_PROTO;
     }
+    uint64_t mine = mounted();
+    if (mine && r->cluster && r->cluster != mine) { /* before r->rc: a member that refuses us says who it is */
+        if (__atomic_add_fetch(&logged, 1, __ATOMIC_RELAXED) <= 10)
+            efs_telemetry_log(0, "declaration: refused a member of cluster %016llx; mounted cluster %016llx\n",
+                              (unsigned long long)r->cluster, (unsigned long long)mine);
+        return EFS_ERR_FOREIGN;
+    }
+    if (mine && !r->cluster && r->rc == EFS_OK) return EFS_ERR_UNFORMED;
     if (r->rc != EFS_OK) return r->rc;
     /* One supported protocol: a server on any other version is refused,
      * even one that accepted us (a fail-open server must not be used). */
@@ -872,11 +886,14 @@ static int conn_declare(struct efs_conn *c, uint64_t features)
     free(reply);
     return rc;
 }
-int efs_conn_declare(struct efs_conn *c) { return conn_declare(c, 0); }
+void efs_declare_admin(void) { __atomic_store_n(&declare_features, EFS_HELLO_F_ADMIN, __ATOMIC_RELEASE); }
+
+int efs_conn_declare(struct efs_conn *c) { return conn_declare(c, __atomic_load_n(&declare_features, __ATOMIC_ACQUIRE)); }
 int efs_conn_declare_server(struct efs_conn *c) { return conn_declare(c, EFS_HELLO_F_SERVER); }
 int efs_fd_declare(int fd)
 {
     struct efs_msg_client_hello h = {{'E', 'F', 'S', 'P'}, EFS_PROTOCOL_VERSION, 0, mounted()};
+    h.features = __atomic_load_n(&declare_features, __ATOMIC_ACQUIRE);
     uint8_t type = 0;
     void *reply = NULL;
     uint32_t len = 0;
@@ -897,6 +914,7 @@ int efs_connect_declared(const char *host, uint16_t port)
         return -1;
     efs_set_recv_timeout(fd, EFS_IO_TIMEOUT_MS);
     efs_set_send_timeout(fd, EFS_IO_TIMEOUT_MS);
+    efs_declare_admin(); /* a tool dials this way */
     int rc = efs_fd_declare(fd);
     if (rc != EFS_OK) {
         efs_telemetry_log(0, "efs: %s:%u refused or did not answer the protocol %u "
@@ -995,6 +1013,7 @@ int efs_decl_gate_frame(struct efs_decl_gate *g, struct efs_conn *c, uint8_t typ
             rep.rc = EFS_OK;
             g->declared = 1;
             g->server = (h.features & EFS_HELLO_F_SERVER) != 0;
+            g->limited = member && !h.cluster && !(h.features & (EFS_HELLO_F_SERVER | EFS_HELLO_F_ADMIN));
         }
         efs_conn_send_msg(c, EFS_MSG_CLIENT_HELLO_REPLY, &rep, sizeof(rep));
         if (ok)
@@ -1003,6 +1022,11 @@ int efs_decl_gate_frame(struct efs_decl_gate *g, struct efs_conn *c, uint8_t typ
         if (payload && len >= offsetof(struct efs_msg_client_hello, version) + sizeof(version))
             memcpy(&version, (const uint8_t *)payload + offsetof(struct efs_msg_client_hello, version), sizeof(version));
         gate_refuse_log(foreign ? "declaration of another cluster, protocol" : "declaration of protocol", version);
+        return EFS_GATE_REFUSE;
+    }
+    if (g->limited && type != EFS_MSG_HEARTBEAT && type != EFS_MSG_LIST_NODES && type != EFS_MSG_MEMBERSHIP_READ &&
+        type != EFS_MSG_RAFT_STATUS) {
+        gate_refuse_log("message from a connection that named no cluster:", type);
         return EFS_GATE_REFUSE;
     }
     if (!g->declared && efs_declaration_required(type)) {

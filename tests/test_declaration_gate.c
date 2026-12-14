@@ -410,9 +410,6 @@ static int test_rdma_path(void)
 }
 
 /* K398: each side refuses a nonzero cluster that differs from its own; 0 on either side is no verdict. */
-static uint64_t told_mine, told_theirs;
-static unsigned told;
-static void note_other(uint64_t mine, uint64_t theirs) { told++; told_mine = mine; told_theirs = theirs; }
 static void member_answers(uint64_t member, uint64_t declared, int refused)
 {
     int sv[2];
@@ -434,7 +431,7 @@ static void member_answers(uint64_t member, uint64_t declared, int refused)
     efs_conn_destroy(srv);
     close(sv[0]);
 }
-static void client_reads(int rc, uint64_t theirs, int want, unsigned calls)
+static void client_reads(int rc, uint64_t theirs, int want)
 {
     int sv[2];
     CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0, "socketpair");
@@ -443,7 +440,6 @@ static void client_reads(int rc, uint64_t theirs, int want, unsigned calls)
     uint8_t type = 0;
     void *payload = NULL;
     uint32_t len = 0;
-    unsigned before = told;
     CHECK(pthread_create(&th, NULL, fd_declare_thread, &j) == 0, "thread");
     CHECK(efs_recv_msg(sv[1], &type, &payload, &len) == 0, "server saw the declaration");
     CHECK(((struct efs_msg_client_hello *)payload)->cluster == 7, "client declares the mounted cluster");
@@ -451,8 +447,57 @@ static void client_reads(int rc, uint64_t theirs, int want, unsigned calls)
     struct efs_msg_client_hello_reply rep = { rc, EFS_PROTOCOL_VERSION, theirs };
     CHECK(efs_send_msg(sv[1], EFS_MSG_CLIENT_HELLO_REPLY, &rep, sizeof(rep)) == 0, "reply");
     pthread_join(th, NULL);
-    CHECK(j.rc == want && told == before + calls, "client verdict");
-    CHECK(!calls || (told_mine == 7 && told_theirs == theirs), "the mount is told both");
+    CHECK(j.rc == want, "client verdict");
+    usleep(20000);
+    CHECK(fd_has_nothing(sv[1]), "nothing is sent after a refused answer");
+    close(sv[0]);
+    close(sv[1]);
+}
+/* A declaration to member 7, then one message: is it served? */
+static void limited(uint64_t features, uint64_t declared, uint8_t msg, int want)
+{
+    int sv[2];
+    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0, "socketpair");
+    struct efs_conn *srv = efs_conn_wrap_tcp(sv[1], 1);
+    struct efs_msg_client_hello h = {{'E', 'F', 'S', 'P'}, EFS_PROTOCOL_VERSION, features, declared};
+    struct efs_decl_gate g = {0};
+    efs_declare_member(7);
+    CHECK(srv && efs_send_msg(sv[0], EFS_MSG_CLIENT_HELLO, &h, sizeof(h)) == 0, "declare");
+    CHECK(serve_one(srv, &g, NULL) == EFS_GATE_ANSWERED, "accepted");
+    CHECK(efs_send_msg(sv[0], msg, NULL, 0) == 0, "request");
+    CHECK(serve_one(srv, &g, NULL) == want, "served or refused by what the connection named");
+    efs_conn_destroy(srv);
+    close(sv[0]);
+}
+/* Protocol 25 sent a 16-byte hello and read an 8-byte reply: both sides refuse at once, neither waits. */
+static void test_protocol_25(void)
+{
+    int sv[2];
+    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0, "socketpair");
+    struct efs_conn *srv = efs_conn_wrap_tcp(sv[1], 1);
+    struct { char magic[4]; uint32_t version; uint64_t features; } old = {{'E', 'F', 'S', 'P'}, 25, 0};
+    struct efs_decl_gate g = {0};
+    uint8_t type = 0;
+    void *rep = NULL;
+    uint32_t len = 0;
+    CHECK(srv && efs_send_msg(sv[0], EFS_MSG_CLIENT_HELLO, &old, sizeof(old)) == 0, "25 declares");
+    CHECK(serve_one(srv, &g, NULL) == EFS_GATE_REFUSE && !g.declared, "a 26 member refuses 25");
+    CHECK(efs_recv_msg(sv[0], &type, &rep, &len) == 0 && len > 8, "25 gets a reply of a length it refuses");
+    free(rep);
+    efs_conn_destroy(srv);
+    close(sv[0]);
+
+    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0, "socketpair");
+    struct declare_job j = { sv[0], NULL, -1 };
+    pthread_t th;
+    void *payload = NULL;
+    struct { int32_t rc; uint32_t version; } reply = { EFS_ERR_PROTO, 25 };
+    CHECK(pthread_create(&th, NULL, fd_declare_thread, &j) == 0, "thread");
+    CHECK(efs_recv_msg(sv[1], &type, &payload, &len) == 0, "25 member saw the declaration");
+    free(payload);
+    CHECK(efs_send_msg(sv[1], EFS_MSG_CLIENT_HELLO_REPLY, &reply, sizeof(reply)) == 0, "25 replies");
+    pthread_join(th, NULL);
+    CHECK(j.rc == EFS_ERR_PROTO, "a 26 client refuses a 25 member");
     close(sv[0]);
     close(sv[1]);
 }
@@ -462,13 +507,19 @@ static void test_cluster_identity(void)
     member_answers(7, 0, 0);
     member_answers(0, 7, 0);
     member_answers(7, 9, 1);
+    limited(0, 0, EFS_MSG_INODE_LOOKUP, EFS_GATE_REFUSE);
+    limited(0, 0, EFS_MSG_MEMBERSHIP_READ, EFS_GATE_DISPATCH);
+    limited(0, 0, EFS_MSG_LIST_NODES, EFS_GATE_DISPATCH);
+    limited(EFS_HELLO_F_ADMIN, 0, EFS_MSG_INODE_LOOKUP, EFS_GATE_DISPATCH);
+    limited(EFS_HELLO_F_SERVER, 0, EFS_MSG_INODE_LOOKUP, EFS_GATE_DISPATCH);
+    limited(0, 7, EFS_MSG_INODE_LOOKUP, EFS_GATE_DISPATCH);
     efs_declare_member(0);
-    efs_declare_mounted(7, note_other);
-    client_reads(EFS_OK, 7, EFS_OK, 0);
-    client_reads(EFS_OK, 0, EFS_OK, 0);
-    client_reads(EFS_OK, 9, EFS_ERR_PROTO, 1);
-    client_reads(EFS_ERR_PROTO, 9, EFS_ERR_PROTO, 1);
-    efs_declare_mounted(0, NULL);
+    efs_declare_mounted(7);
+    client_reads(EFS_OK, 7, EFS_OK);
+    client_reads(EFS_OK, 0, EFS_ERR_UNFORMED);
+    client_reads(EFS_OK, 9, EFS_ERR_FOREIGN);
+    client_reads(EFS_ERR_PROTO, 9, EFS_ERR_FOREIGN);
+    efs_declare_mounted(0);
 }
 
 int main(void)
@@ -479,6 +530,7 @@ int main(void)
     test_server_bit();
     test_connect_declared();
     test_cluster_identity();
+    test_protocol_25();
     int rdma = test_rdma_path();
     printf("test_declaration_gate: OK (protocol %u, TCP PASS, RDMA %s)\n",
            EFS_PROTOCOL_VERSION, rdma ? "PASS" : "NOTRUN");

@@ -225,6 +225,24 @@ __attribute__((constructor)) static void view_cv_init(void)
 {
     cv_init_monotonic(&g_view.cv);
 }
+
+/* K398: one member answering as another cluster is that member's trouble (a reused address): its connection is
+ * refused and it counts as unreachable. A majority of the view answering so is a re-format: the mount is fenced. */
+static void member_declared(int idx, int rc) /* idx: the node table's slot */
+{
+    static uint8_t foreign[EFS_MAX_NODES];
+    if (idx < 0 || idx >= EFS_MAX_NODES || (rc != EFS_OK && rc != EFS_ERR_FOREIGN))
+        return;
+    __atomic_store_n(&foreign[idx], rc == EFS_ERR_FOREIGN, __ATOMIC_RELEASE);
+    if (rc == EFS_OK)
+        return;
+    uint32_t count = __atomic_load_n(&g_client.node_count, __ATOMIC_ACQUIRE), n = 0;
+    for (uint32_t i = 0; i < count; i++)
+        n += __atomic_load_n(&foreign[i], __ATOMIC_ACQUIRE);
+    if (n > count / 2)
+        efs_client_cluster_replaced(n, count);
+}
+
 static __thread int view_thread_self;
 
 static int view_reply(int fd, struct efs_conn *c, struct efs_membership *out)
@@ -329,7 +347,7 @@ int efs_client_view_mount(void)
             g_view.cur = m;
             g_view.have = 1;
             pthread_mutex_unlock(&g_view.mu);
-            efs_declare_mounted(m.cluster, efs_client_cluster_replaced);
+            efs_declare_mounted(m.cluster);
             printf("membership view: revision %u, %u members, cluster %016llx (from node %u)\n",
                    efs_member_view_revision(&m), m.count, (unsigned long long)m.cluster,
                    g_client.nodes[i].id);
@@ -383,10 +401,9 @@ static int view_consider(efs_node_id_t from, const struct efs_membership *m)
          * for a moment after a commit, so not a refusal. */
         if (verdict != EFS_VIEW_SAME && verdict != EFS_VIEW_OLDER)
             view_refused_locked(verdict, from, m, NULL);
-        uint64_t mine = g_view.cur.cluster;
         pthread_mutex_unlock(&g_view.mu);
         if (verdict == EFS_VIEW_OTHER_CLUSTER)
-            efs_client_cluster_replaced(mine, m->cluster);
+            member_declared(node_index_for_id(from), EFS_ERR_FOREIGN);
         return 0;
     }
     pthread_mutex_unlock(&g_view.mu);
@@ -766,7 +783,9 @@ static int node_exchange(const char *host, uint16_t port, int idx, int bg)
                 stopped = __atomic_load_n(&g_client.node_probe_stop, __ATOMIC_SEQ_CST);
             }
             if (!stopped) {
-                ok = efs_conn_declare(nc) == EFS_OK;
+                int prc = efs_conn_declare(nc);
+                member_declared(idx, prc);
+                ok = prc == EFS_OK;
                 silent = !ok && local_bound && efs_net_remaining_ms(INT_MAX) == 0 && !node_reply_queued(fd);
             }
             if (bg) {
@@ -1047,6 +1066,7 @@ dial: ;
                         g_client.conn_dial_fd[idx][free_slot] = fd + 1;
                     pthread_mutex_unlock(&g_client.conn_lock[idx]);
                     int drc = cut ? EFS_ERR_NET : efs_conn_declare(nc);
+                    member_declared(idx, drc);
                     pthread_mutex_lock(&g_client.conn_lock[idx]);
                     cut |= g_client.conn_wait[idx][free_slot] == CONN_WAIT_CUT;
                     g_client.conn_wait[idx][free_slot] = 0;
