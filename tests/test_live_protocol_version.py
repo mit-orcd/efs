@@ -58,6 +58,8 @@ for p in sorted(files):
             here += 2
         else:
             bad.append(f'{name}: mock declaration/reply must use the header-checked helper version')
+    # K398: the declaration carries the cluster, so its frame is 1 + 24 bytes.
+    if magic and re.search(r"'>IB',\s*17,\s*165", t): bad.append(f'{name}: the declaration frame length is 25, not 17')
     if magic and not here: bad.append(f"{name}: writes b'EFSP' in a form this test does not read")
     seen += here
 assert seen, 'no hand-built declarations found; update the patterns'
