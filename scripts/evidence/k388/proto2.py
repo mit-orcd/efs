@@ -140,7 +140,8 @@ open(w, 'w').write(t)
 
 # the daemon answers the by-inode name, and the xattr probe
 patch('src/client/efs_fuse/ll_run.c', 'void ll_lookup(fuse_req_t req, fuse_ino_t parent, const char *name)\n{\n    struct fuse_entry_param e;\n    int rc;\n',
-      '''    if (parent == FUSE_ROOT_ID && !strncmp(name, ".k388.", 6)) {
+      '''    int k388_is_probe(pid_t tid);
+    if (parent == FUSE_ROOT_ID && !strncmp(name, ".k388.", 6) && k388_is_probe(fuse_req_ctx(req)->pid)) {
         struct stat st;
         fuse_ino_t ino = strtoull(name + 6, NULL, 10);
         rc = efs_fuse_getattr_ino(ino, &st, NULL);
@@ -155,11 +156,13 @@ patch('src/client/efs_fuse/ll_run.c', 'void ll_lookup(fuse_req_t req, fuse_ino_t
 ''')
 patch('src/client/efs_fuse/main.c', '                        const char *value, size_t size, int flags)\n{\n',
       '''    if (!strcmp(name, "system.efs.k388")) {
-        if (k388_is_probe(fuse_req_ctx(req)->pid)) {
-            fprintf(stderr, "K388 probe-fsync ino=%llu pid=%d\\n", (unsigned long long)ino, (int)fuse_req_ctx(req)->pid);
-            k388_note("probe-fsync", (efs_ino_t)ino);
-            k388_release((efs_ino_t)ino);
+        if (!k388_is_probe(fuse_req_ctx(req)->pid)) {
+            fuse_reply_err(req, EOPNOTSUPP); /* nobody but the mount's own helper is answered */
+            return;
         }
+        fprintf(stderr, "K388 probe-fsync ino=%llu pid=%d\\n", (unsigned long long)ino, (int)fuse_req_ctx(req)->pid);
+        k388_note("probe-fsync", (efs_ino_t)ino);
+        k388_release((efs_ino_t)ino);
         fuse_reply_err(req, 0);
         return;
     }
