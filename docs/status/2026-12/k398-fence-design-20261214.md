@@ -100,3 +100,21 @@ only with a record that passed `efs_member_view_parse_reply`, which ends in `efs
 40 rounds and `efs_fuse_bootstrap` returns 1 (`src/client/efs_fuse/main.c`, "K33: the committed record this mount
 starts from"): the mount does not start. The first pooled dial is after it (answer 1). No flow needs a mounted client
 without an identity; `efs-mgmt` and the live tests are not mounts and declare `ADMIN`.
+
+**Over InfiniBand, device named (Dec 14, `fcstor003`).** `EFS_TRANSPORT=rdma`, `EFS_RDMA_DEV=mlx5_2`, members and
+mounts on `172.16.223.57` (the tracker's device and address; the logs say `rdma on mlx5_2`), 200 Gb/s InfiniBand,
+loopback on one host. The re-format cells (`35744a6b4`) are red on `devel` `7c818e057` 3 of 3, and the branch's test
+(tree `4e0f8eccf`) is green 3 of 3. Logs: `byhand-k398-rdma-mlx5_2-20261214.tar.gz`, sha256
+`74a6a0debf1958e0649d159a5533bfd0e3a3a7b5a4687f76189b444aefceb2ce`.
+
+**Gates on `fcstor005`, tree `4e0f8eccf`** (no RDMA device set, so none is named): build, `py_compile` on Python 3.9,
+`make -i test` clean, `k36`, `k36seg`, `k21` seven clients and `asan-check` (144 run, 0 failed) pass; `posix-core` and
+`posix-2client` pass (verdict `NOTRUN` only for the unselected identity gate); `sixcut` fails `hand-overs never settled`
+(known, [K395](../k/K395.md)). `make -i test-long` had five ignored failures:
+
+| Test | Cause | State |
+| --- | --- | --- |
+| `test_k54_member_down_fence`, `test_expiry_policy_live`, `posix_expiry --private` | this branch: hand-built declarations gave the 24-byte body a length of 17 | fixed in `5ccddb463`, all three pass (`fcstor011`) |
+| `test_k122_same_chunk` | longest call 1.27 s over the 1.00 s bound; 3 of 3 pass on the branch, 1 of 3 fails on `devel` | timing, not this branch |
+| `test_k211_turn_content` `past` | fails 3 of 3 on the branch and on `devel` `7c818e057` | [K388](../k/K388.md) |
+
