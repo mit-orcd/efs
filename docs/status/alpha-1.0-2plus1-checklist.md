@@ -518,8 +518,9 @@ Historical October 22 legend (retained):
 | K392 | write() by the owner returns EIO, and every later write() on that descriptor, after the same mount set set-ID bits on the open file (chmod or fchmod); nothing is stored and the bits stay set | Client and member setattr; set-ID clearing on the owner's write | OPEN | yes | [K392](k/K392.md) |
 | K393 | chunks are acknowledged with two of three copies on a healthy cluster under load: the third PUT's deadline passes with no member stopped | Client fragment upload; redundancy on a healthy cluster (D113, D64) | OPEN | yes | [K393](k/K393.md) |
 | K394 | fsync() returned EIO after 64 s for a 300 MiB file whose data was stored, with no member holding the file's REPORT (seven-mount suite, once) | Client fsync wait; seen once in the K342 diag series | OPEN | no | [K394](k/K394.md) |
+| K395 | test_k106_accept_starved scenario six reports hand-overs that never settled, once under eight-copy load | Server leadership hand-over under accept starvation; test-observed only | OPEN | no | [K395](k/K395.md) |
 
-Current counts: 20 FIXED / 232 VERIFIED / 24 VERIFY / 9 CLOSED / 9 DECIDED / 100 OPEN (394 rows).
+Current counts: 20 FIXED / 232 VERIFIED / 24 VERIFY / 9 CLOSED / 9 DECIDED / 101 OPEN (395 rows).
 <!-- K-REGISTER:END -->
 
 

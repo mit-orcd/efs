@@ -23,6 +23,7 @@ Each entry says, as a storage engineer would: the system call, the condition, wh
 | [K375](k/K375.md) | `unlink()` retried with the file's current identity after a stale refusal, in `test_k126_victim` under test-long load | -1 `EIO` (status 5), once | 0, name removed | 1 of 6 runs on intel2 (Dec 13, K363 head); 0 in 20 runs since | Correct |
 | [K390](k/K390.md) | `fstat()` after `pwrite()` of 1 MiB from an unaligned buffer and `fsync()` returning 0 on the same descriptor, while another mount appends with `O_APPEND` (K388 probe) | `st_size` 1,728 bytes short of the write's end (the end of the kernel's first request), once | `st_size` at least the write's end | 1 of 24 on fcstor006 (Dec 13, devel); 0 in 4,792 traced since | Not known for that write |
 | [K394](k/K394.md) | `fsync()` of a 300 MiB file in the seven-mount suite, no member holding its REPORT | -1 `EIO` after 64 s, once | 0 (the data was stored) | 1 of 36 runs on intel1 (Dec 13, K342 diag build); 0 in 72 runs on devel since | Correct, read back intact |
+| [K395](k/K395.md) | None reaches an application: `test_k106_accept_starved` scenario six (six members, starved accept queues) under eight copies at once | The test reports leadership hand-overs that never settled, once | Hand-overs settle | 1 of 24 on devel (Dec 13-14); 0 in the required runs | Not affected |
 
 ## Candidates, not parked
 
