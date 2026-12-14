@@ -143,13 +143,14 @@ the members raised the flag; "lost" counts `put-ticket: lost exchange` lines end
 | 3-7 | 60.4, 60.4 | +5.1 | +5.1 | 3, 1, 2 | 145 / 8 |
 
 So every failing copy has a new dial refused, then a member marked down, then the `EIO`. This is consistent with
-K387's mechanism, with two things **not shown**: whether the mount still held an answering connection to a member it
+[K387](../k/K387.md)'s mechanism, with two things **not shown**: whether the mount still held an answering connection to a member it
 marked down (members logged 5 to 18 live connections when the flag rose, peers included), and whether passing copies
 mark members down too (they kept no mount log).
 
-The `six` copy is a different shape: no refused dial, no down-mark and no lost exchange in its mount log, yet
+The `six` copy is the second sighting of [K395](../k/K395.md), and a different shape from the table: no refused dial, no down-mark and no lost exchange in its mount log, yet
 `reply-eio` for `fsync()` after 90 s and for `close()` after 30 s, and the test stopped at
-`hand-overs never settled` before it reached the writers' check. Not diagnosed.
+`hand-overs never settled` before it reached the writers' check, so unlike the first sighting's summary, errors did
+reach application calls here. Member lines are in the kept logs. Not diagnosed.
 
 ### K262: ports
 
