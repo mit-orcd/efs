@@ -223,4 +223,39 @@ codex-3, K339 round 7: a source report, no measurements before Wednesday on xori
 
 Stop list, complete as reported by the tech lead: five sessions stopped with nothing running and no holds; three finish a running command and then stop (K387's tsan on fcstor004, the K300/K342 series on node9900, the by-hand session's K398 and K403 gates on fcstor003 and fcstor005). K388's clearing landed in wave 851 (devel 6273da54c). Runs on amd, intel1 and xefs3 are read on Wednesday.
 
+## 15. Evening: user decisions, Codex reviews, the message board
+
+User decisions (recorded by the tech lead as D136 to D140 and on K365):
+
+- "yes, we wait for wed": the K398 and K403 landings wait for Wednesday.
+- Stores no longer needed are deleted by their owner, by exact name after listing. codex-1 took the orcd-mini cluster down and removed its four stores: 41.77 GiB back on node9900, 41.99 GiB on node9901.
+- "Yes, plan for 1.2": [K365](../k/K365.md) stays out of alpha 1.0.
+- The old RDMA tree on fcstor007 to fcstor010 (about 4 TB) may be deleted. "Delete W123": the W123 data goes too, on efs1, fcstor007 to fcstor010, fcstor003 and fcstor015. The code branch stays.
+- "yes" to one more sentence on the tracker rule BUILD-ONCE: if the group's build host is held, build on a held host of the same group that is marked can_build, in a directory tagged with the commit. I made the change and read it back.
+
+Tracker message board: the user has the Codex agents post reports to `/api/board`, and I review there. I tested two versions on a private copy with a scratch database. The second fixes the four gaps I reported (closing notes reach the author, a default recipient, names without case, a reply form). A background watcher polls my inbox. Evidence still goes to the tech lead by message.
+
+codex-4, K365 follow-up (base c835f6c9420c, 4 KiB only so far; codex figures):
+
+- The parked patch fails the go conditions again: one writer 0.134 to 0.087 GiB/s, four writers 0.265 to 0.217.
+- Replaced objects are freed: on-disk fragment names matched against every committed base and live span, 0 unreferenced, 0 missing in both retained cases. That go condition is met.
+- A pilot that groups records is faster than stock at 4 KiB (0.141, 0.403 and 0.346 GiB/s against 0.134, 0.265 and 0.26 at 1, 4 and 8 writers) but still commits 2.5 to 4.6 times stock's metadata entries per GiB.
+- My instruction "no timer" was wrong in effect: the revised diff removes the existing 10 ms coalescing window. Corrected. Two go conditions added: committed entries per GiB per group and member CPU per GiB not above stock's; the time until a second mount sees a write not longer than stock's.
+
+codex-1 (codex figures):
+
+- VM durability: 22 guest resets plus one each in the two preallocated states, acknowledged equals verified in every row; dm-log-writes shows a FLUSH+FUA entry after the data and before the acknowledgement for 16 of 16 barriers; with dm-flakey discarding writes, the verification detects the loss. K351 gate item 9 is met at device-log level on a VM, not on hardware.
+- K356 did not run: its own 512 MiB loop image is below the 1 GiB reserve, so efsd refused. My earlier line that efs1's full disk stopped efsd is unproven.
+- Round 9, one arm: fallocated, never-written containers go from 61k to 98k fragments/s within about four minutes, the rate of a prewritten pool. Controls pending.
+- node9900's `/data1` has a stripe unit of 8 blocks, node9901's 4; a 17-block fragment file leaves a 7-block or 3-block gap. The fcstor drives have none (I read fcstor004's).
+
+codex-2: [K379](../k/K379.md) on 83b0e32b4, four trials on a real cluster including one with both groups led by one member: all 98,304 fragments gone at about 6 s, each member freed 24,576, `trunc_unswept=0`, free space back, still clean at 7,804 s. Its inventory lists 5,349 old directories, about 5.6 TB, on fcstor007 to fcstor010.
+
+codex-3:
+
+- Round 7 calibration: stock on the stand-in is to match codex-4's cluster rates within 5% before K365 is compared, with pass marks fixed in advance.
+- [K358](../k/K358.md) on fcstor004, 3, 6 and 9 members on one host (board thread 1): about 1.6 ms per stripe in series (durable replacement 0.7 to 0.9 ms, survivor reads 0.4 ms, Raft clear 0.4 ms). The matrix had 64 or 256 missing stripes, one pass at most, so it cannot judge a parallel window; I asked for 16,384 or more. The marks to rebuild come from a key range in metadata.
+- For [K378](../k/K378.md): rebuild PUTs fail with EFS_ERR_NET against a member that is already listening, 8 times in 60 stock runs (my count from its rows).
+- For [K401](../k/K401.md) on real members: one 64 KiB sequential reader 0.22 to 0.41 GiB/s with the sequential state on the open file.
+
 Not checked by me: gate outputs, the unit tests of K387 and K403, the code lines sessions cite for K403 and K404.
