@@ -129,6 +129,18 @@ How the ceilings were derived (the note column of `scripts/candidate_groups.tsv`
 
 `K297` builds `test_reclaim` from the store sources, which K363 changes, and no `raft_host.c`. `K330` slices `rv_watch_pass`, the `rv_mark` range and two helpers from `recovery.c`; K363's two hunks there (lines 81 and 649 at the head read) fall outside every slice. Under K369 both keep: neither calls the metadata store. Its branch `claude/k369-flush-thread` (`7831b17fe`) so far holds only a WAL replay change in `src/kv`; the design keeps the work there, and names one possible `raft_host.c` call in snapshot prepare.
 
+## test-long room (fable, Dec 14)
+
+Check any "test-long is full" claim against this table and the output line of `tests/test_make_test_recipe.py`, not against an older sentence. Bound 1,750 s at 8 jobs.
+
+| Entry | Seconds | State |
+|---|---|---|
+| devel at wave 762 | 1,620 | measured by the recipe check |
+| K388 d3 model test | +5 (1,625) | in d3's branch, budget row 44 s |
+| K382 | 55 | reserved |
+| K392 `test_k392_mounted.py` | 10 | reserved; row by 1.25 x the larger of the eight-copies-at-once maximum and the gate wall, on the head that lands; K392C keeps it too |
+| K387 entry | the rest, about 60 | reserved, not measured |
+
 ## Groups no free host can run
 
 | group | rows | why |
