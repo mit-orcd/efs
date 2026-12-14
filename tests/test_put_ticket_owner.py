@@ -35,7 +35,7 @@ struct efs_client g_client;
 
 /* put_ticket_owner.c's pause, counted (-Dusleep); it still sleeps. */
 static unsigned pauses;
-int test_usleep(useconds_t us){__atomic_fetch_add(&pauses,1,__ATOMIC_RELAXED);
+int test_usleep(unsigned us){__atomic_fetch_add(&pauses,1,__ATOMIC_RELAXED);
  struct timespec t={us/1000000,(long)(us%1000000)*1000};return nanosleep(&t,NULL);}
 /* The next exchange is the one the operation's budget ends in, as efs_client_rpc_put_ticket ends it. */
 static int stall_next;
