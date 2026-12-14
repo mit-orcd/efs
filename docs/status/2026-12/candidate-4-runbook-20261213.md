@@ -157,6 +157,7 @@ Candidate 4 is not cut until each row below has landed and has a plan line whose
 | K389 | the pin route (D128): bytes of a call that returned EIO never appear later, frozen member included | K389C fails until the cases land |
 | K392 | the owner's write() after its own mount's chmod() 06755 returns its count, set-ID bits cleared (regression against candidate 1) | K392C fails until the non-root test lands |
 | K393 | no chunk acknowledged with two of three copies while every member is up (arm D on the group OR hosts counts them) | K393C fails until the deadline's owner is named |
+| K395 | hand-overs settle with six members and starved accept queues; no fsync() or close() EIO | K395C fails until its reproducer lands |
 | K283, K293 cells | the cells fable asked for (leader change and restart before RETIRE; rmdir of a just-renamed directory and a cross-directory rename onto a name being unlinked) | `K283C`, `K293C` |
 
 Rule (fable, Dec 13, wave 682, after K388): a blocks-yes row is not VERIFIED on a by-hand case unless that case is in a candidate group or is run by name in the candidate run. Every by-hand case a blocks-yes row's VERIFY or VERIFIED rests on is listed and run once on current devel; reds are cut items. K211's content case goes into G.
