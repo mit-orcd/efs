@@ -32,7 +32,7 @@ def cell(A, ctx, control, fifo, name, aio, size):
     ref = (ctypes.c_char * (4 * MIB)).from_buffer(buf)
     Path(f'{fifo}.ready').unlink(missing_ok=True)
     seen = len(A.logp.read_text(errors='replace'))
-    control.write_text(f'write-request 4 {fifo}\n')
+    control.write_text(f'write-request 0 {fifo}\n')
     cb = Iocb(opcode=1, fd=fd, buf=ctypes.addressof(ref), nbytes=4 * MIB, offset=4 * MIB)
     ptr = (ctypes.POINTER(Iocb) * 1)(ctypes.pointer(cb))
     t = threading.Thread(target=(lambda: libc.syscall(209, ctx, 1, ptr)) if aio else

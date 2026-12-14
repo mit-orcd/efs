@@ -116,7 +116,8 @@ def explore(prog, rule):
             elif h and h[1] == INF:
                 h = (min(h[0], r), INF, r + 1)
             else:
-                h = (min(h[0], r), max(h[1], r + 1), 0) if h else (r, r + 1, 0)
+                app = int(kind == 'append' or bool(h and h[2]))  # R0: the range holds append bytes, and stays closed
+                h = (min(h[0], r), max(h[1], r + 1), app) if h else (r, r + 1, app)
             step = (k + 1, 0, None) if i + 1 == call[2] else (k, i + 1, order)
             stack.append((new, pos[:m] + (step,) + pos[m + 1:], holds[:m] + (h,) + holds[m + 1:], before,
                           tuple(o for o in queue if o != m), trace + ((m, 'req', call, r),)))

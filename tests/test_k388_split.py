@@ -8,6 +8,8 @@ mount B then acts on the same file. B may wait for A; what must hold is that the
   first-share  A is the only writer so far; B open()s O_APPEND and write()s 4 KiB (the recall path)
   append       B held the O_APPEND descriptor before A wrote
   overwrite    B pwrite()s the same 2 MiB
+  unaligned    A writes 1 MiB from an unaligned buffer; B overwrites it
+  segments     A pwritev()s 1 MiB in 1024 pieces; B overwrites it
   truncate     B ftruncate()s the file to 0
   appenders    no hold: two mounts write() 2 MiB O_APPEND records at once, 10 each
 """
@@ -18,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import k33_daemons as k  # noqa: E402
 
 MIB = 1024 * 1024
-CASES = ('first-share', 'append', 'overwrite', 'truncate', 'appenders')
+CASES = ('first-share', 'append', 'overwrite', 'truncate', 'unaligned', 'segments', 'appenders')
 
 
 def aligned(byte, size):
@@ -50,8 +52,15 @@ def held_case(case, A, B, control, fifo):
         if case != 'first-share':
             b = os.open(B.path / case, os.O_WRONLY | (os.O_APPEND if case == 'append' else 0))
         os.fsync(a)
-        control.write_text(f'write-request 2 {fifo}\n')
-        wa, a_out = start(lambda: os.pwrite(a, aligned(b'a', 2 * MIB), MIB))
+        control.write_text(f'write-request 1 {fifo}\n')  # the second request
+        size = MIB if case in ('unaligned', 'segments') else 2 * MIB
+        def mine():
+            if case == 'unaligned':  # both requests start in the same MiB
+                return os.pwrite(a, memoryview(aligned(b'a', size + 4096))[48:48 + size], MIB)
+            if case == 'segments':  # 1024 pieces of 1 KiB, a page each: four requests
+                return os.pwritev(a, [b'a' * 1024] * 1024, MIB)
+            return os.pwrite(a, aligned(b'a', size), MIB)
+        wa, a_out = start(mine)
         end = time.monotonic() + 30
         while not Path(f'{fifo}.ready').exists():  # not the mount log: an earlier case's line is still there
             assert time.monotonic() < end, f'{case}: the second request was never held'
@@ -60,7 +69,7 @@ def held_case(case, A, B, control, fifo):
         def other():
             nonlocal b
             if case == 'overwrite':
-                return os.pwrite(b, aligned(b'b', 2 * MIB), MIB)
+                return os.pwrite(b, aligned(b'b', size), MIB)
             if case == 'truncate':
                 return os.ftruncate(b, 0)
             if b is None:
@@ -76,7 +85,7 @@ def held_case(case, A, B, control, fifo):
         os.close(release)
         wa.join(60)
         wb.join(60)
-        assert a_out == [(2 * MIB, None)], f'A {a_out}'
+        assert a_out == [(size, None)], f'A {a_out}'
         assert len(b_out) == 1 and b_out[0][1] is None, f'B {b_out}'
         os.fsync(a)
         os.fsync(b)
@@ -85,12 +94,12 @@ def held_case(case, A, B, control, fifo):
         if b is not None:
             os.close(b)
     data = (B.path / case).read_bytes()
-    A_all, x = b'a' * (2 * MIB), b'x' * MIB
+    A_all, x = b'a' * size, b'x' * MIB
     if case in ('first-share', 'append'):
         assert early in (None, MIB), f'{case}: B returned first with its record at {early}, inside A\'s write'
         legal = [x + A_all + b'b' * 4096] if early is None else [x + A_all]  # B first: A's later bytes cover it
-    elif case == 'overwrite':
-        legal = [x + A_all, x + b'b' * (2 * MIB)]
+    elif case in ('overwrite', 'unaligned', 'segments'):
+        legal = [x + A_all, x + b'b' * size]
     else:
         legal = [b'', bytes(MIB) + A_all]
     assert data in legal, (f'{case}: size {len(data)}, a {data.count(b"a")}, b {data.count(b"b")}, '

@@ -108,11 +108,38 @@ int efs_fault_delegation_hold(const char *phase, efs_ino_t ino)
 }
 
 /* K388: logs each WRITE request and holds the one that starts in MiB `mib` of its file, before it is admitted. */
+/* K388: "write-request <n> <fifo> [ino]" holds WRITE number n (from 0) that this mount got for one inode since the file
+ * was armed: two requests of one unaligned write() start in the same MiB, so an offset cannot name the second. Once
+ * such a file has been seen every WRITE is logged; the order test reads them after the one-shot file is gone. */
 void efs_fault_write_hold(efs_ino_t ino, uint32_t mib)
 {
-    if (getenv("EFS_FAULT_U1_HOLD"))
+    static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
+    static efs_ino_t counted;
+    static uint32_t next;
+    static int seen;
+    const char *path = getenv("EFS_FAULT_U1_HOLD");
+    char phase[32] = "";
+    if (!path)
+        return;
+    pthread_mutex_lock(&mu);
+    FILE *f = fopen(path, "r");
+    int armed = f && fscanf(f, "%31s", phase) == 1 && !strcmp(phase, "write-request");
+    if (f)
+        fclose(f);
+    if (armed && ino != counted) {
+        counted = ino;
+        next = 0;
+    }
+    uint32_t n = armed ? next++ : 0;
+    if (!armed)
+        counted = 0;
+    seen |= armed;
+    int log = seen;
+    pthread_mutex_unlock(&mu);
+    if (log)
         fprintf(stderr, "write-request ino=%llu mib=%u\n", (unsigned long long)ino, mib);
-    (void)u1_fault_hold("write-request", ino, mib);
+    if (armed)
+        (void)u1_fault_hold("write-request", ino, n);
 }
 
 static int u1_fault_patch_refused(efs_ino_t ino, uint32_t ci)

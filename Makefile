@@ -292,7 +292,6 @@ test-report-pressure:
 	python3 tests/test_k171_commit_wait.py
 	python3 tests/test_put_sync_commit_roots.py
 	python3 tests/test_k171_progress.py
-	python3 tests/test_k388_model.py
 	python3 tests/test_report_partial_verdict.py
 	python3 tests/test_report_snapshot_locks.py
 	python3 tests/test_report_retry_budget.py
@@ -1798,6 +1797,7 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k188_flush_after_truncate.py
 	python3 tests/test_k188_held_append.py rewrite
 	python3 tests/test_k188_held_append.py cut
+	python3 tests/test_k388_model.py
 	python3 tests/test_k188_held_append.py open closed stale-cut lost relen held
 	python3 tests/test_k191_late_reserve.py
 	python3 tests/test_k191_failed_append.py
