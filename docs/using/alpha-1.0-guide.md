@@ -181,6 +181,8 @@ commands are given too.
 
 ### Format and start a new cluster
 
+Before re-formatting a cluster's stores, unmount every client of the old cluster. A client left mounted across a re-format can read another file's data through a descriptor it held open ([K398](../status/k/K398.md), until fixed).
+
 A fresh store becomes a new cluster when started with an address and
 without `--join`. Formatting is automatic: once the first node and two
 joiners are present, the cluster forms and starts serving. The first node is id 1;

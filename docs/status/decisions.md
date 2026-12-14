@@ -29,7 +29,13 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
-## D128 — No limit: bytes of a call that returned an I/O error never appear later (user, Dec 13)
+## D129 — L40 accepted: the K388 order fix's direct-I/O price for alpha 1.0 (user, Dec 14)
+
+Fable asked the user whether alpha 1.0 accepts the price of the K388 d3 order fix, which clears FUSE_CAP_ASYNC_DIO so the kernel hands the mount one request at a time per file. The user's answer: "Accept for 1.0".
+
+The price as measured (fcstor006, one mount, fio libaio O_DIRECT, queue depth 16, 10 s cells, two runs, before to after): 4 KiB random reads, 1 job about 8,000 to 1,050 IOPS and 4 jobs about 7,500 to 2,700; 4 KiB random writes, 1 job about 2,480 to 1,260 and 4 jobs unchanged; 1 MiB reads and writes about equal with 1 job and faster with 4; the synchronous 4 KiB 4-job read 5 to 14% lower. What follows: d3 lands on its gates (tsan-check passed; make -i test on the head merged with K392 owed); the release notes carry it as L40. The one-binary price reruns (mount-time switch, a null pair, the 4-job cell alone) finish the figures; a price materially larger than the above goes back to the user.
+
+No limit: bytes of a call that returned an I/O error never appear later (user, Dec 13)
 
 Fable asked the user: "Do you accept the known limit for alpha 1.0 that bytes from a call that returned an I/O error can still appear later, if a server holding a copy was frozen for more than about a minute and nothing newer was written over that range?" The user's answer: "NO".
 
