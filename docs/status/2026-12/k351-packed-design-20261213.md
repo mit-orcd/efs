@@ -288,3 +288,10 @@ Round 5 lines changed (fable):
 Why node9900's file layout costs so much: 62.3% of sampled cycles in five XFS free-extent allocator functions (xfs_alloc_cur_check, xfs_alloc_walk_iter and the btree steps), against 12.3% on node9901. The filesystems differ in device stack (LVM against the raid device), kernel build, stripe unit and mount options (node9901: largeio, allocsize=128m); free-space state not measured. Reading: a file per fragment makes the member's cost depend on the filesystem's free-space state; packed does not. A 128 KiB extent-size hint helps node9900 (40.6k to 60.3k at 16 writers, system CPU 317 to 202) and gives nothing or a loss on node9901; not a deployment recommendation for alpha 1.0.
 
 Other results: durable deletes for files 10-14k/s with a directory fsync per unlink, 27-33k/s per batch of 64 or 1,024; packed frees of 39-69k/s were round 5's short arms, not like for like; one barrier per batch stands on the files' own gain. The checkpoint table written when a container fills raised barrier p95 in 6 of 6 comparisons (2.2-5.5 to 4.9-7.9 ms) with throughput either way; map rebuild 64-69 ms, 306-329 ms and 2.2 s with 1, 8 and 64 unfilled containers over 192 full ones. The mixed-load packed arm was limited by the probe's supply of reusable identities (writers waited 73-74% of the time), so it is not a layout comparison; packed read p95 worse on node9900 (674 against 572-606 us), better on node9901 (637 against 724-755), all inside pread(). Not run: power loss, a physically full device; the table's crash safety is still not established.
+
+## Conditions of D124 (user, Dec 13, wave 695)
+
+1. The design bounds the index memory (0.6 to 1.1 GB of RAM per TB stored if all resident; 58 to 117 GB for a full fcstor member) or keeps part of the index on disk.
+2. The damaged-table and crash tests pass before packed replaces today's layout.
+
+Open and untested: power loss; a physically full device.
