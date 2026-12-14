@@ -444,23 +444,28 @@ It is in the put-ticket ADMIT of one chunk, sent to **member 1**, the leader of 
   clock), then `k395wait: new` 20 ms later from `rpc_put_ticket`'s `efs_wait_begin`. No `reset` line in either mount (27
   and 28 `new`). **The clock is not reset; a new one is started.**
 - What starts it is `efs_client_put_admit`'s loop (`src/client/put_ticket_owner.c`, `tries++ >= 50`): on BUSY it pauses
-  20 ms and calls again, up to 50 times, and no time bound covers the loop. From the code, one ticket can therefore hold
-  `fsync()` for about 26 minutes (51 x 31 s); the end was not seen. That the loop is this one is inferred from the 20 ms
-  gap and the code (`tries` was optimized out).
-- Why member 1 answers BUSY every time: before admitting it reads the client's session at group 2's leader. It hosts no
-  group 2, and after the starved hand-over member 4 leads it. It asks members 2 and 3 (both starved) and never member 4:
-  `host_session_owner_get` → `host_ask_leader` (400 ms) → `host_remote_cmd_impl` → `host_pick_peer`
-  (`src/server/raft_host.c`), which keeps one `skip` and returns the first other member that hosts the group, so it
-  alternates between the two lowest-numbered ones while the heartbeat ranks them as answering. A 12 s breakpoint trace of
-  `host_rpc_submit` on member 1 shows 16 group 2 requests (14 of them the session read, command 9 sub 0), all to members
-  2 and 3.
+  20 ms and calls again, up to 50 times. A plain `fsync()` sets no deadline (`efs_fuse_fsync_ino` passes on the caller's,
+  0; the `bounded = 1` in the frames is its wait scope), so nothing else ends the loop. From the code, one ticket can
+  therefore hold `fsync()` for about 26 minutes (51 x 31 s); the end was not seen. That the loop is this one is inferred
+  from the 20 ms gap and the code (`tries` was optimized out).
+- Why member 1 answers BUSY (from the code and a 12 s trace of one stuck copy): before admitting it reads the client's
+  session at the leader of the session's group, here group 2, which it does not host. A breakpoint on `host_rpc_submit`
+  shows 16 requests to group 2 in 12 s (14 of them the session read, command 9 sub 0): 12 to member 2 and 4 to member 3,
+  both starved, none to member 4. Member 3 logged that it handed group 2 to member 4; the logs and state of members 4 to
+  6 were not checked. `host_pick_peer` (`src/server/raft_host.c`) takes the remembered leader, else the first other
+  member that hosts the group in member order, and skips only the one that just failed, so it reaches the third one only
+  if it remembers it or ranks an earlier one as not answering. What members 2 and 3 answered was not observed.
 - No leadership line follows the hand-over in members 1 to 3's logs, and the starve flags were still set (the test was
   waiting for the writers). So the suspicion that each hand-over or leader change resets the clock is not borne out.
+- Only 2 of 16 copies stuck. This path needs the client's session to belong to a group the ticket's leader does not host
+  (the group comes from the client's random id); whether that is what set the two apart was **not explained**.
 
 This path does not involve member 2 knowing group 0's leader, so a fix that only teaches member 2 the leader leaves it.
-In fable's terms these are retries that move nothing for the call. Against the rows: K396 is a clock that is not reset when it
-should be; K348 is one `fsync()` `EIO` under load; K300 is stalled directory calls; [K171](../k/K171.md) is the same
-admission path, and its event wait covers a full put stream, not this branch (BUSY with the stream not full).
+In fable's terms these are retries that move nothing for the call. Against the rows: K396 is a clock that is not reset
+when it should be; K348 is one `fsync()` `EIO` under load; K300 is stalled directory calls;
+[K171](../k/K171.md) is the same admission path, and its event wait covers a full put stream, not this branch (BUSY with
+the stream not full). Of the rows that cite D64, and those naming these functions ([K168](../k/K168.md), the leader
+hint), none records it.
 
 ### The 90 s `fsync()` of the first 8 copies
 
@@ -500,9 +505,11 @@ after the failed call was not checked.
   `NOT_PRIMARY` or a lost exchange, and `efs_client_node_note_ok` runs before the status is read, so a member that answers
   BUSY is never cut for silence.
 
-Kept mount lines of the two stuck copies: 43 and 44 of `k395busy: type=125 from=3 noted_g0=3` (`CREATE_RETAINED` sent to
-member 3 as group 0's leader, which member 1 had been since the hand-over). The first 8 copies also showed `type=67`
-(REPORT) `from=2`; those lines were not kept.
+**What the kept runs show.** The `57d1a54baa` mount logs have REPORT answered BUSY to the end
+(`retry-stop type=67 attempts=41 reason=no-progress last_status=5`, and `reason=deadline`), and new connections to member
+2 failing (`node 2 refused or did not answer the protocol 25 declaration (rc=-6)`, `retry ... why=recv rc=-6 nid=2`).
+**No kept line names the member that answered BUSY**: that member 2 is the REPORT target comes from the code above and
+from `type=67 from=2` lines of the first 8 copies, which were not kept.
 
 The kept lines and gdb stacks: `byhand-k395-stuck-fe66bf76a.tar.gz` (sha256
 `9a36123f6a2ba7855338a511780287170b14781da96e18f26f340474b5df4a55`), in the folder named above.

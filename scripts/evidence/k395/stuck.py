@@ -9,7 +9,19 @@
   The gdb dump it then tries came out empty on fcstor003; take the stacks by hand while the test waits:
   `gdb -p <efs-fuse pid> -batch -ex 'thread apply all bt'`.
 `by` covers only the two event entry points patched below. The patch shifts the line numbers of inode_rpc.c, progress.c
-and ll_run.c."""
+and ll_run.c.
+
+The member-side trace of the page: `timeout -s INT 12 gdb -p <member 1 efsd pid> -batch -nx -x bp.gdb`, with bp.gdb:
+    set pagination off
+    break host_rpc_submit
+    commands
+     silent
+     printf "submit rid=%d group=%d cmd=%d/%d io_ms=%d\\n", rid, group, cmd[0], cmd[1], io_ms
+     continue
+    end
+    continue
+    detach
+(rid is the raft id: member number minus 1.)"""
 import os, sys
 os.chdir(sys.argv[1])
 
