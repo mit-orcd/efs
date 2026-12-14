@@ -17,6 +17,7 @@ static struct deep_callback_sample deep_callback_begin(void *op,const char *ino)
 static void deep_callback_reply_begin(struct deep_callback_sample *sample){(void)sample;}
 static void deep_callback_end(struct deep_callback_sample sample,const char *op,unsigned long long ino,int rc){(void)sample;(void)op;(void)ino;(void)rc;}
 
+#define LL_REPLACED(req, ino) do { } while (0)
 #include <assert.h>
 #include <errno.h>
 #include <stdint.h>

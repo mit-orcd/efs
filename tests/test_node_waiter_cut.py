@@ -73,6 +73,7 @@ def build(d,code):
  return build_harness(Path(d)/'t.c',code,CC,flags)
 if case=='gating':
  code=r'''
+#define member_declared(idx, rc) ((void)(idx), (void)(rc))
 #include "client_internal.h"
 #include <assert.h>
 #include <stdio.h>

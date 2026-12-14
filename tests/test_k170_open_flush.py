@@ -108,6 +108,7 @@ product = (re.search(r'^#define FUSE_UNIT_GATED.*$', f, re.M)[0] + '\n' + fn(f, 
            fn(f, 'll_fallocate_run'))
 
 code = r'''
+#define LL_REPLACED(req, ino) do { } while (0)
 #include "client_internal.h"
 #include "tests/delegation_fixture.h"
 __thread uint64_t efs_client_metadata_seq;

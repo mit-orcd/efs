@@ -11,6 +11,7 @@ ll = (Path(__file__).resolve().parents[1] / 'src/client/efs_fuse/ll_run.c').read
 deadline = ll[ll.index('#define LL_DATA_DEADLINE_MS'):ll.index('#define LL_READ_REFS_MAX')]
 callback = ll[ll.index('void ll_lseek('):ll.index('static int xattr_user_name(')]
 program = r'''
+#define LL_REPLACED(req, ino) do { } while (0)
 #include <assert.h>
 #include <errno.h>
 #include <stddef.h>
