@@ -101,3 +101,48 @@ rep('''    if (g_client.node_fail_streak[idx] < 1000)
             (long)((char *)__builtin_return_address(0) - (char *)efs_client_node_note_fail));
     if (g_client.node_fail_streak[idx] >= EFS_NODE_DOWN_FAILS)''')
 p.write_text(s)
+
+# who was refused: every TCP dial logs its local port and caller (offset from efs_connect_tcp, for addr2line),
+# the member logs the refused peer port, and a rebuild PUT refused by the mark check logs rc and time.
+p = pathlib.Path('src/common/network.c'); s = p.read_text()
+i = s.index('int efs_connect_tcp(const char *host, uint16_t port)')
+s = s[:i] + 'static int cap_connect_tcp(const char *host, uint16_t port)' + s[i + len('int efs_connect_tcp(const char *host, uint16_t port)'):]
+j = s.index('\n}\n', i) + 3
+s = s[:j] + """
+int efs_connect_tcp(const char *host, uint16_t port)
+{
+    int fd = cap_connect_tcp(host, port);
+    struct sockaddr_in me;
+    socklen_t ml = sizeof(me);
+    if (fd >= 0 && !getsockname(fd, (struct sockaddr *)&me, &ml))
+        fprintf(stderr, "cap-connect lport=%u dport=%u caller=%ld\\n", ntohs(me.sin_port), (unsigned)port,
+                (long)((char *)__builtin_return_address(0) - (char *)efs_connect_tcp));
+    return fd;
+}
+""" + s[j:]
+p.write_text(s)
+
+p = pathlib.Path('src/server/efsd.c'); s = p.read_text()
+rep("""            __sync_fetch_and_sub(&g_live_conns, 1);
+            close(fd);
+            accept_starved_set(STARVED_CAP, "connection cap");""", """            __sync_fetch_and_sub(&g_live_conns, 1);
+            {
+                struct sockaddr_in cap_peer;
+                socklen_t cap_len = sizeof(cap_peer);
+                if (!getpeername(fd, (struct sockaddr *)&cap_peer, &cap_len))
+                    fprintf(stderr, "cap-refused-port %u\\n", ntohs(cap_peer.sin_port));
+            }
+            close(fd);
+            accept_starved_set(STARVED_CAP, "connection cap");""")
+p.write_text(s)
+
+p = pathlib.Path('src/server/put_upload.c'); s = p.read_text()
+rep("""    int rc=server_raft_host_degraded_check(body+4);
+    if(rc!=EFS_OK)return""", """    struct timespec cap_a, cap_b;
+    clock_gettime(CLOCK_MONOTONIC, &cap_a);
+    int rc=server_raft_host_degraded_check(body+4);
+    clock_gettime(CLOCK_MONOTONIC, &cap_b);
+    if(rc!=EFS_OK)fprintf(stderr, "cap-rebuild-check ino=%llu ci=%u rc=%d ms=%lld\\n", (unsigned long long)d.ino,
+            d.chunk_index, rc, (long long)((cap_b.tv_sec - cap_a.tv_sec) * 1000 + (cap_b.tv_nsec - cap_a.tv_nsec) / 1000000));
+    if(rc!=EFS_OK)return""")
+p.write_text(s)

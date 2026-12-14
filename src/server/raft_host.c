@@ -13475,7 +13475,8 @@ static int host_gc_expiry_groups(struct efs_raft_host *h)
  * it, and every chunk was uploaded again, the first uploads abandoned
  * until unmount (D4). Ages live in this leader's memory; a restart only
  * delays a sweep. Bounded per pass; a restart rediscovers the work from
- * the committed keys. Needs both groups local to read lane stamps. */
+ * the committed keys. The lane stamps of a group this member does not host
+ * are asked from that group's leader (K379). */
 #define TRUNC_PASS_INODES 32u
 #define TRUNC_SCAN_INODES 256u /* candidates per scan: young ones wait */
 #define TRUNC_PASS_PROPOSALS 128u
@@ -13558,6 +13559,68 @@ static int trunc_scan_cb(void *user, const uint8_t *key, uint32_t klen,
     return ++c->n == TRUNC_SCAN_INODES;
 }
 
+/* K379: EFS_MD_REQ_TRUNC_STAMPS {ino[8], gen[8], lanes[8], target[8]} to the leader of the lanes' group. */
+#define TRUNC_STAMPS_REQ_LEN 33u
+static int host_trunc_ask(struct efs_raft_host *h, uint8_t group, const uint8_t *req, uint64_t st[3]);
+/* What the applied stamps say about `lanes` for the history entry `target`. st[0]: swept to it. st[1]: held by a
+ * sweep of a newer entry. st[2]: the sum of (cursor + 1) over the lanes a sweep of exactly `target` holds; it grows
+ * while a long lane moves. */
+static void trunc_lanes_stamps(struct efs_kv *kv, efs_ino_t ino, uint64_t gen, uint64_t lanes, uint64_t target,
+                               uint64_t st[3])
+{
+    st[0] = st[1] = st[2] = 0;
+    for (uint8_t lane = 0; lane < EFS_META_LANES; lane++) {
+        uint64_t bit = 1ull << lane, at = 0, reached = 0, next = 0;
+        if (!(lanes & bit))
+            continue;
+        if (efs_meta_get_lane_swept(kv, ino, gen, lane, &at) == EFS_OK && at >= target)
+            st[0] |= bit;
+        else if (efs_meta_get_lane_sweep_target(kv, ino, gen, lane, &reached) == EFS_OK && reached > target)
+            st[1] |= bit;
+        else if (reached == target) {
+            (void)efs_meta_get_lane_sweep_next(kv, ino, gen, lane, &next);
+            st[2] += next + 1;
+        }
+    }
+}
+/* 1 with st filled. 0: not known, so not swept; counted, and the group is not asked again in this pass (`down`). */
+static int trunc_stamps(struct efs_raft_host *h, uint8_t group, efs_ino_t ino, uint64_t gen, uint64_t lanes,
+                        uint64_t target, unsigned *down, uint64_t st[3])
+{
+    static uint64_t logged_us; /* GC thread only */
+    if (host_hosts(h, group)) {
+        trunc_lanes_stamps(h->kv, ino, gen, lanes, target, st);
+        return 1;
+    }
+    int rc = EFS_ERR_BUSY;
+    unsigned bit = 1u << (group >> 1);
+    if (!(*down & bit)) {
+        uint8_t req[TRUNC_STAMPS_REQ_LEN] = {EFS_MD_REQ_TRUNC_STAMPS};
+        wr64be(req + 1, ino);
+        wr64be(req + 9, gen);
+        wr64be(req + 17, lanes);
+        wr64be(req + 25, target);
+        rc = host_trunc_ask(h, group, req, st);
+        if (rc == EFS_OK) {
+            st[0] &= lanes;
+            st[1] &= lanes;
+            if (!(st[0] & st[1]))
+                return 1;
+            rc = EFS_ERR_PROTO;
+        }
+        *down |= bit;
+    }
+    uint64_t skips = __atomic_add_fetch(&h->s->gc_trunc_unswept, 1, __ATOMIC_RELAXED);
+    uint64_t now = now_us_();
+    if (!logged_us || now - logged_us >= 10000000ull) {
+        logged_us = now;
+        efs_telemetry_log(0, "raft-host: gc truncate: lane stamps of group %u not read (%s), ino=%llu stays "
+                "pending; %llu skips so far\n", group, efs_strerror(rc), (unsigned long long)ino,
+                (unsigned long long)skips);
+    }
+    return 0;
+}
+
 static struct trunc_pass_result host_gc_trunc_pass(struct efs_raft_host *h, uint8_t group, uint32_t anchor)
 {
     struct trunc_pass_result result={0};
@@ -13569,11 +13632,9 @@ static struct trunc_pass_result host_gc_trunc_pass(struct efs_raft_host *h, uint
     unsigned gi = group == 0 ? 0 : 1;
     uint32_t visited = 0;
     int more = 0;
+    unsigned down = 0; /* groups whose stamps could not be read in this pass */
 
     memset(&c, 0, sizeof(c));
-
-    if (!host_hosts(h, EFS_RAFT_GROUP_SHARD) || !host_hosts(h, EFS_RAFT_GROUP_SHARD2))
-        return result;
 
     pthread_mutex_lock(&h->s->lock);
     struct efs_export *ex = server_export_acquire_locked(h->s, 1);
@@ -13630,31 +13691,32 @@ static struct trunc_pass_result host_gc_trunc_pass(struct efs_raft_host *h, uint
         target = hist.entries[at].epoch;
         swept++;
         uint64_t todo[2] = {0, 0}, ready = 0; /* lanes still to sweep, by group; lanes swept, not yet recorded */
-        uint64_t was_target[EFS_META_LANES], was_next[EFS_META_LANES]; /* of the lanes in todo */
+        uint64_t need[2] = {0, 0}, moved[2] = {0, 0};
         int stale = 0;
         for (uint8_t lane = 0; lane < EFS_META_LANES; lane++) {
-            uint64_t bit = 1ull << lane, at_epoch = 0, reached = 0;
+            uint64_t bit = 1ull << lane;
             if (!(row.active_lanes & bit) || (hist.entries[hist.count - 1].done & bit))
                 continue;
             pending |= bit;
-            if (efs_meta_get_lane_swept(h->kv, c.ino[i], row.generation, lane, &at_epoch) == EFS_OK &&
-                at_epoch >= target)
-                ready |= bit;
-            else if (efs_meta_get_lane_sweep_target(h->kv, c.ino[i], row.generation, lane, &reached) == EFS_OK &&
-                     reached > target)
-                stale = 1;
-            else {
-                was_target[lane] = reached;
-                was_next[lane] = 0;
-                (void)efs_meta_get_lane_sweep_next(h->kv, c.ino[i], row.generation, lane, &was_next[lane]);
-                todo[efs_raft_shard_group(efs_kv_lane_shard(c.ino[i], lane)) >> 1] |= bit;
-            }
+            need[efs_raft_shard_group(efs_kv_lane_shard(c.ino[i], lane)) >> 1] |= bit;
+        }
+        for (unsigned g = 0; g < 2; g++) {
+            uint64_t st[3];
+            /* not known: nothing is proposed for this group, the pending key stays */
+            if (!need[g] || !trunc_stamps(h, (uint8_t)(g << 1), c.ino[i], row.generation, need[g], target, &down, st))
+                continue;
+            ready |= st[0];
+            stale |= st[1] != 0;
+            todo[g] = need[g] & ~(st[0] | st[1]);
+            moved[g] = st[2];
         }
         if (stale) { /* a sweep for a newer entry holds a lane: this one cannot finish */
             trunc_work_drop(c.ino[i]);
             continue;
         }
         for (unsigned g = 0; g < 2; g++) {
+            uint64_t asked = todo[g], st[3];
+            int sent = 0;
             while (todo[g] && trunc_pass_room(started, budget)) {
                 uint64_t batch = 0;
                 for (unsigned n = 0; n < EFS_MD_TRUNC_SWEEP_LANES_MAX && todo[g]; n++) {
@@ -13675,19 +13737,12 @@ static struct trunc_pass_result host_gc_trunc_pass(struct efs_raft_host *h, uint
                 if (host_gc_propose(h, (uint8_t)(g << 1), cmd, 38 + 16 * hist.count) == EFS_OK)
                     result.progress++;
                 budget--;
-                for (uint8_t lane = 0; lane < EFS_META_LANES; lane++) {
-                    uint64_t at_epoch = 0, reached = 0, next = 0;
-                    if (!(batch & (1ull << lane)))
-                        continue;
-                    if (efs_meta_get_lane_swept(h->kv, c.ino[i], row.generation, lane, &at_epoch) == EFS_OK &&
-                        at_epoch >= target)
-                        ready |= 1ull << lane;
-                    else if (efs_meta_get_lane_sweep_target(h->kv, c.ino[i], row.generation, lane, &reached) == EFS_OK &&
-                             reached == target &&
-                             efs_meta_get_lane_sweep_next(h->kv, c.ino[i], row.generation, lane, &next) == EFS_OK &&
-                             (was_target[lane] != target || next > was_next[lane]))
-                        more = 1; /* the cursor moved and the lane has rows left: not a reason to idle */
-                }
+                sent = 1;
+            }
+            if (sent && trunc_stamps(h, (uint8_t)(g << 1), c.ino[i], row.generation, asked, target, &down, st)) {
+                ready |= st[0];
+                if (st[2] > moved[g] || (st[0] && st[0] != asked))
+                    more = 1; /* a cursor moved and lanes have rows left: not a reason to idle */
             }
         }
         if (ready && trunc_pass_room(started, budget)) {
@@ -17801,6 +17856,74 @@ static int host_delegation_view(struct efs_raft_host *h, uint8_t group, efs_ino_
     return state->mirror_pending ? EFS_ERR_BUSY : EFS_OK;
 }
 
+static int host_trunc_ask(struct efs_raft_host *h, uint8_t group, const uint8_t *req, uint64_t st[3])
+{
+    struct efs_msg_raft_mkfs_reply reply;
+    memset(&reply, 0, sizeof(reply));
+    int rc = host_ask_leader(h, group, req, TRUNC_STAMPS_REQ_LEN, &reply);
+    if (rc == EFS_OK)
+        rc = reply.rc;
+    st[0] = reply.salt;
+    st[1] = reply.term;
+    st[2] = reply.index;
+    return rc;
+}
+
+/* 1 while this replica's rows of `group` may be partial: a snapshot import (also one cut by a crash) or a resync. */
+static int host_trunc_stamps_unready(struct efs_raft_host *h, uint8_t group, uint64_t *import_gen)
+{
+    pthread_mutex_lock(&h->mu);
+    struct host_group *g = group_slot(h, group);
+    int bad = !g || g->kv_incomplete || (g->r && efs_raft_resync_pending(g->r));
+    pthread_mutex_unlock(&h->mu);
+    if (bad)
+        return 1;
+    pthread_mutex_lock(&h->snap_mu);
+    bad = __atomic_load_n(&g->import_block, __ATOMIC_ACQUIRE) ||
+          __atomic_load_n(&g->import_dirty, __ATOMIC_ACQUIRE) || g->import_state != SNAP_IMP_IDLE;
+    *import_gen = g->import_gen;
+    pthread_mutex_unlock(&h->snap_mu);
+    return bad || __atomic_load_n(&h->snap_batch, __ATOMIC_ACQUIRE);
+}
+
+/* K379: lane sweep stamps for a truncate pass on a member without this group. Only the leader, after a read index,
+ * from applied rows. Reply: salt swept mask, term held mask, index cursor sum. */
+static void host_trunc_stamps_serve(struct efs_raft_host *h, uint8_t group, const uint8_t *cmd, uint32_t clen,
+                                    struct efs_msg_raft_mkfs_reply *out)
+{
+    uint64_t ino = clen == TRUNC_STAMPS_REQ_LEN ? rd64be(cmd + 1) : 0;
+    uint64_t gen = ino ? rd64be(cmd + 9) : 0, lanes = ino ? rd64be(cmd + 17) : 0, target = ino ? rd64be(cmd + 25) : 0;
+    int bad = !lanes;
+    for (uint8_t lane = 0; lane < EFS_META_LANES; lane++)
+        if ((lanes >> lane & 1) && efs_raft_shard_group(efs_kv_lane_shard(ino, lane)) != group)
+            bad = 1;
+    if (bad) {
+        out->rc = EFS_ERR_INVAL;
+        return;
+    }
+    if (!host_leads_view(h, group)) {
+        out->rc = EFS_ERR_NOT_PRIMARY;
+        out->leader_hint = host_hint_leader(h, group);
+        return;
+    }
+    uint64_t before = 0, after = 0, st[3] = {0, 0, 0};
+    int hint = -1, rc = EFS_ERR_BUSY;
+    if (!host_trunc_stamps_unready(h, group, &before))
+        rc = host_read_index(h, group, &hint);
+    if (rc == EFS_OK) {
+        trunc_lanes_stamps(h->kv, ino, gen, lanes, target, st);
+        if (host_trunc_stamps_unready(h, group, &after) || after != before)
+            rc = EFS_ERR_BUSY;
+    }
+    out->rc = rc;
+    out->leader_hint = hint;
+    if (rc == EFS_OK) {
+        out->salt = st[0];
+        out->term = st[1];
+        out->index = st[2];
+    }
+}
+
 void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
                              struct efs_msg_raft_mkfs_reply *out)
 {
@@ -18436,6 +18559,10 @@ void server_raft_host_submit(const uint8_t *payload, uint32_t plen,
         }
         out->rc = rc;
         out->leader_hint = hint;
+        return;
+    }
+    if (clen && cmd[0] == EFS_MD_REQ_TRUNC_STAMPS) {
+        host_trunc_stamps_serve(h, group, cmd, clen, out);
         return;
     }
     if (clen && cmd[0] == EFS_MD_REQ_RIGHTS_HOLDER) {

@@ -10642,9 +10642,38 @@ static void test_k373_limit_append(void)
     k373_done(kv);
 }
 
+/* K379 names the truncate it retires by (inode, target content_epoch): within a file's life every shrink raises the
+ * target, and a later create does not get a deleted regular file's number, even where the watermark offers it. */
+static void test_k379_truncate_identity(void)
+{
+    struct efs_kv *kv = efs_kv_mem_create();
+    struct efs_meta_row r;
+    efs_ino_t ino = 0, next = 0;
+    uint8_t k[EFS_KV_KEY_MAX], v[8];
+    uint32_t kl = 0;
+    uint64_t last = 0;
+
+    CHECK(efs_meta_apply_init(kv, T0) == EFS_OK, "init");
+    CHECK(efs_meta_apply_create_file(kv, &g_at, EFS_ROOT_INO, S_IFREG | 0644, "k379", &ino) == EFS_OK && ino, "create");
+    for (int i = 0; i < 3; i++) {
+        CHECK(trunc_to(kv, ino, 100) == EFS_OK && trunc_to(kv, ino, 10) == EFS_OK, "extend, shrink");
+        CHECK(efs_meta_apply_get_inode(kv, ino, &r) == EFS_OK && r.content_epoch > last, "the target strictly increases");
+        last = r.content_epoch;
+    }
+    CHECK(efs_meta_apply_unlink(kv, EFS_ROOT_INO, "k379", T0) == EFS_OK, "unlink");
+    CHECK(efs_kv_key_alloc(efs_kv_inode_shard(ino), k, &kl) == EFS_OK, "alloc key");
+    wr64_test(v, ino);
+    CHECK(efs_kv_put(kv, k, kl, v, 8) == EFS_OK, "rewind the watermark to the deleted number");
+    CHECK(efs_meta_apply_create_file(kv, &g_at, EFS_ROOT_INO, S_IFREG | 0644, "again", &next) == EFS_OK && next &&
+              next != ino && efs_kv_inode_shard(next) == efs_kv_inode_shard(ino),
+          "a deleted regular file's number is not reused");
+    efs_kv_mem_free(kv);
+}
+
 int main(int argc, char **argv)
 {
     run_init(argc, argv);
+    RUN(test_k379_truncate_identity);
     RUN(test_k165_ino_fold_exact);
     RUN(test_k269_stat_cache);
     RUN(test_k373_fence_all_lanes);

@@ -42,6 +42,9 @@
  * Both reply with the count in `index` and two verdict bits per entry in `salt`. */
 #define EFS_MD_REQ_PUT_TICKET_STATUS_BATCH 116
 #define EFS_MD_REQ_SESSION_ADMIT_LIST 117
+/* K379, RPC only, never logged: a group's leader answers its lane sweep stamps after a ReadIndex.
+ * ino[8], gen[8], lanes[8], target[8]; reply salt = swept mask, term = held mask, index = cursor sum. */
+#define EFS_MD_REQ_TRUNC_STAMPS 118
 /* Exact single-shard APPEND image envelope; no replica-local EOF selection. */
 #define EFS_MD_APPEND_COMPLETE_ATOMIC_LEN 101u
 #define EFS_MD_REQ_EXPIRY_CLOCK 63 /* local clock health only */
