@@ -617,6 +617,40 @@ To reproduce: take `fe66bf76a`, put devel's `tests/test_k106_accept_starved.py` 
 EFS_STORE_ROOT=/data1/NN/RUN EFS_MOUNT_ROOT=/tmp/efs/mounts/RUN EFS_TRANSPORT=tcp EFS_EVIDENCE_REUSE=1 K106_KEEP=1 EFS_EVIDENCE_PORTS=19000-19199 timeout -k 30 1500 python3 tests/test_k106_accept_starved.py sixcut
 ```
 
+### K397 part 1: three checks before a go
+
+From the kept logs and source; no new run. `scripts/evidence/k395/wait_ends.py` prints the sixcut table from the kept
+round-one and round-two files.
+
+**(a) Scope of the stuck `ADMIT` thread: a normal one.** In the kept stacks `efs_client_put_admit` runs inline on a FUSE
+request thread, in `fsync()` and in `close()`. `efs_fuse_fsync_ino` enters the scope for the first,
+`efs_append_flush_report` for the second, each for one call. A follow-only scope or none would label an end `deadline`,
+and these read `no-progress`.
+
+**(b) What raises the call's record.** A `BUSY` or `NOT_PRIMARY` reply raises nothing. These do:
+
+- a ticket command answered `OK`, a new fragment acknowledgement, an answered `REPORT` or commit group, a settled proof,
+  a joined set's progress;
+- without moving this ticket: room being reclaimed on a full member (K176), another caller's answered commit group,
+  cache room coming nearer (`bufpool.c`), a delegation recall's progress. Whether these count is not ruled.
+
+In sixcut nothing raised it between tries: the chained ends read `ack_ago=-1`, apart from 0 to 4 per copy whose event is
+as old as the try itself.
+
+| stuck copies | ends per copy | each try | first try begins after `fsync()` starts |
+|---|---|---|---|
+| 7 | 29 to 77 | 30.0 to 32.8 s | 0 s in 3; in 2 an earlier try is another call's (`close()`); **30.0 s in 2** |
+
+So marking the call stalled at the first end would give `EIO` at about 31 s in five and about 61 s in two. What took the
+first 30 s is not in the logs. The stuck calls did return later: after 391 to 451 s in round two, where the test cleared
+the fault, and about 1,200 s in round one.
+
+**(c) The K387 probe build's 159 s `fsync()` (`kept-4-5`, build `cbc5d6882`): the same loop.** Three `ADMIT` tries ended
+`no-progress` at 10:07:17, 10:07:54 and 10:08:30, each beginning where the last ended, on a record with no event. A later
+try was admitted, one fragment answered `BUSY`, and the PUT's own wait, never renewed, ended the call. No `BUSY` kept a
+wait alive. The first try began 29 s into the call, so the mark would have returned at about 68 s. It is a sighting on an
+unmerged build, not a red-before on devel. The callers were resolved with a rebuild of that commit.
+
 ## Limits
 
 - K234: `budget-expired=0` in all three runs, so the throttle made REPORTs of 8 s or more but no send budget expired;
