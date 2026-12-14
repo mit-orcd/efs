@@ -7,6 +7,8 @@ a = '    fuse_interrupt_watch();\n'
 j = t.index(a, i) + len(a)
 t = t[:j] + '''    {
         const char *hold = getenv("K388_HOLD"), *at = getenv("K388_HOLD_OFF");
+        if (hold)
+            fprintf(stderr, "K388 request off=%lld\\n", (long long)offset);
         if (hold && at && offset == strtoll(at, NULL, 10)) {
             char p[512];
             snprintf(p, sizeof(p), "%s.held", hold);
