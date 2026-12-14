@@ -212,7 +212,7 @@ def statbound(delay):
 
 def moment(stopped):
     """stat() at the moment `stopped` members stop for 20 s, of a file holding bytes not yet written back and of one
-    holding none; with two members stopped (group 2 loses quorum) also open()+read() and a second write()."""
+    holding none, with open()+read() and a second write() of the kept-bytes file issued at the same moment."""
     a, b = mount(1, 'a'), mount(2, 'b')
     clean, path = a.path / 'clean', a.path / 'dirty'
     put(clean, REC)
@@ -225,7 +225,7 @@ def moment(stopped):
     say(f'members {stopped} stopped')
     calls = [('stat, kept bytes', os.stat, path), ('stat, no kept bytes', os.stat, clean)]
     calls += [('open+read, kept bytes', open_read, 'open+read, kept bytes', path),
-                  ('second write(), held descriptor', os.pwrite, fd, REC, len(REC))]
+              ('second write(), held descriptor', os.pwrite, fd, REC, len(REC))]
     threads = [threading.Thread(target=call, args=c) for c in calls]
     for t in threads:
         t.start()
