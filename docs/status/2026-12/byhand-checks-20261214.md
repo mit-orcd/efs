@@ -639,7 +639,7 @@ as old as the try itself.
 
 | stuck copies | ends per copy | each try | first try begins after `fsync()` starts |
 |---|---|---|---|
-| 7 | 29 to 77 | 30.0 to 32.8 s | about 0 s in 5, **30.0 s in 2** |
+| 7 | 29 to 77 | 30.0 to 32.8 s | 0 s in 3; in 2 an earlier try is another call's (`close()`); **30.0 s in 2** |
 
 So marking the call stalled at the first end would give `EIO` at about 31 s in five and about 61 s in two. What took the
 first 30 s is not in the logs. The stuck calls did return later: after 391 to 451 s in round two, where the test cleared
