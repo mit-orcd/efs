@@ -881,6 +881,45 @@ fail for the fence first (the [sessions page](../../how-it-works/protocols/sessi
 first the flush drops the bytes and no descriptor is left to tell. So the earlier "`fsync()` and `close()` return `EIO`"
 for a removed file describes a case a live holder does not meet.
 
+### K397 1b: bytes stored after `fsync()` answered `EIO` (four facts)
+
+POSIX: `fsync()` `EIO` says the data may or may not be on stable storage; being stored later is legal. What is unusual
+here is how often.
+
+Runs: `scripts/evidence/k397/after_eio.py [more]` on trees stamped as in "rerun with every step and
+member exchange stamped" above, `xefs2`, members stopped so group 2 has no quorum.
+"Without 1b" is `71e86bcad5` (part 1 only), "with 1b" is `03f66a5f2`. 9 bytes written, `fsync()` failed. Held and
+closed cases: two identical runs per build. Release-during-outage and failed-`fsync()` append: one run per build.
+
+**1. Does 1b cause it?** No: without 1b the bytes are stored too. The trigger differs:
+
+| after the members are back | without 1b | with 1b |
+|---|---|---|
+| file held open, no call for 60 s | not stored | not stored |
+| next `fsync()` | `EIO` once more (30 s); stored when another mount then asked | returns 0, and stores them |
+| `close()` done, members back right after it | not stored until another mount asked | stored about 2 s later by the FUSE release, no program call |
+| `close()` and release both over while members still stopped | stored when another mount asked | the same |
+
+So 1b changes more than when the error comes: a repeated `fsync()` can now succeed, and a release can store the bytes by
+itself.
+
+**2. Who stores them, and when.** A later call on the file, another mount's access, or (with 1b) the release that
+follows `close()`. Nothing was seen to store them by time alone in 60 s; longer was not watched. They can be stored
+after `close()` and after the last descriptor is gone.
+
+**3. What the program sees.** Right after the `EIO`: `stat()` on this mount says 9; `stat()` on another mount answers
+`EIO` after 30 s while the members are stopped. After the bytes are stored: another mount's `stat()` says 9 and
+`open()`+`read()` returns them. `read()` on this mount was not run.
+
+**4. `O_APPEND`.** If the record's `write()` itself answered `EIO` (outage already on): nothing was stored, a retry adds
+no second copy. If `write()` returned 9 and its `fsync()` answered `EIO` (outage starts between them): the record is
+stored later **and** the program's retry appends it again: `record-0, record-1, record-1`. Both builds, one run each.
+A local Linux file system also leaves an appended record in the file after a failed `fsync()`, so the same retry duplicates
+there too (general behaviour, not run here).
+
+`create()` itself answered `EBUSY` with group 2 stopped in some of the clusters, on both builds, six times in a row in
+two runs; those runs say nothing about these facts.
+
 ### K106 passes cited by this session, after the unknown-cell-name hole
 
 - **`sixcut` control, 7 of 8 (xefs1):** shown to have run. Each of the seven passing controls counted four
