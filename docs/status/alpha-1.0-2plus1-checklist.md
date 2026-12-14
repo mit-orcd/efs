@@ -510,8 +510,9 @@ Historical October 22 legend (retained):
 | K384 | fsync() or close() returns 0 while the file's chunk mapping is still in an uncommitted background REPORT; a client death then loses the bytes with no error | Client publication slot (`client/write.c` 1919 `dirty_snap_take_record`, 1364 slot, 418 `report_retry_without_identity`, 7265/7272 marks); found by the K374 session while sizing K382 commit 2 | VERIFY | yes | [K384](k/K384.md) |
 | K385 | after a member restart, a stripe with all three fragments acknowledged is recorded as degraded and rebuilt needlessly | Client data path after a member restart; found by the K369 session in the k36 series, forced on devel | OPEN | no | [K385](k/K385.md) |
 | K386 | one write(), fsync() or close() in test_k122_same_chunk multi8 takes 10.9 to 13.4 s against its 8 s bound on devel | Client call latency under eight writers on one chunk; seen in the test-long room gate | OPEN | yes | [K386](k/K386.md) |
+| K387 | with members at their connection cap, mounts that were working get fsync() EIO and store writes two of three on a healthy cluster | Client connection pool against the member's connection cap; the client half of K106 | OPEN | yes | [K387](k/K387.md) |
 
-Current counts: 20 FIXED / 233 VERIFIED / 24 VERIFY / 9 CLOSED / 9 DECIDED / 91 OPEN (386 rows).
+Current counts: 20 FIXED / 233 VERIFIED / 24 VERIFY / 9 CLOSED / 9 DECIDED / 92 OPEN (387 rows).
 <!-- K-REGISTER:END -->
 
 
