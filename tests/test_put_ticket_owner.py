@@ -16,6 +16,7 @@ production 1 ms bound."""
 from pathlib import Path
 import os,shlex,subprocess,sys,tempfile
 from sanitize_env import cflags, wrap
+import linehooks
 root=Path(__file__).resolve().parents[1]
 code=r'''
 #include "client_internal.h"
@@ -28,6 +29,17 @@ code=r'''
 #include <string.h>
 #include <stdio.h>
 struct efs_client g_client;
+/* This test's build only; the tests that reuse this source define neither hook. */
+#ifdef EFS_WAIT_HOOKS
+#include "linehooks.h"
+
+/* put_ticket_owner.c's pause, counted (-Dusleep); it still sleeps. */
+static unsigned pauses;
+int test_usleep(useconds_t us){__atomic_fetch_add(&pauses,1,__ATOMIC_RELAXED);
+ struct timespec t={us/1000000,(long)(us%1000000)*1000};return nanosleep(&t,NULL);}
+/* The next exchange is the one the operation's budget ends in, as efs_client_rpc_put_ticket ends it. */
+static int stall_next;
+#endif
 static uint64_t expected_gen=7, current_grant;
 static int grant_rc;
 static int file_grant(efs_ino_t ino, uint64_t gen, uint64_t *out) {
@@ -63,6 +75,11 @@ int efs_client_rpc_put_ticket(const struct efs_put_ticket *t,int probe,uint32_t 
  assert(t->inode_gen==expected_gen && t->member_mask==15 && t->fragment_len==32 && t->coding_profile==EFS_META_PROFILE_K2F1);
  assert(t->object==efs_meta_candidate_gen(t->id.client_uuid,1,t->id.seq,t->ci,0));
  admits++;
+#ifdef EFS_WAIT_HOOKS
+ if(stall_next){stall_next=0;struct efs_wait w;efs_wait_begin(&w);
+  __atomic_add_fetch(&fake_now,EFS_WAIT_B_MS,__ATOMIC_ACQ_REL);
+  assert(efs_wait_over(&w));efs_wait_operation_stalled(&w);efs_wait_end(&w,NULL);return EFS_ERR_BUSY;}
+#endif
  if(unregistered){unregistered--;return EFS_ERR_UNREGISTERED;}
  if(admit_lost)return EFS_ERR_NET;
  if(admit_rc)return admit_rc;
@@ -471,6 +488,16 @@ int main(void){
   unsigned before=admits;admit_rc=EFS_ERR_BUSY;
   assert(admit(60,&c)==EFS_ERR_BUSY);
   assert(admits==before+1);admit_rc=0;efs_wait_scope_leave(&s);}
+#ifdef EFS_WAIT_HOOKS
+ efs_client_rpc_set_deadline_ms(0); /* left at 1 ms by a case above */
+ /* K397: the exchange that ends the operation's budget with nothing moved is the last one, with no pause. */
+ {fake_now=efs_wait_now_ms();struct efs_wait_scope s;efs_wait_scope_enter(&s,0);
+  unsigned before=admits,slept0=pauses;admit_rc=EFS_ERR_BUSY;stall_next=1;
+  assert(admit(60,&c)==EFS_ERR_BUSY);
+  printf("after the stalled end: %u exchanges, %u pauses\n",admits-before-1,pauses-slept0);
+  assert(admits==before+1 && pauses==slept0);
+  admit_rc=0;efs_wait_scope_leave(&s);fake_now=0;}
+#endif
  /* A rebase retains the grant of the refused snapshot through the
   * replacement ticket, even when the same mount is offered the file again. */
  struct efs_chunk_rec source={.ino=4097,.chunk_index=61,.file_generation=7,.delegation_grant=11};
@@ -501,12 +528,13 @@ sources = [os.environ.get('EFS_PUT_OWNER_SOURCE', 'src/client/put_ticket_owner.c
 flags = ['-std=gnu11', '-Wall', '-Wextra', '-Werror',
          '-I'+str(root/'include'), '-I'+str(root/'src/client'),
          '-I'+str(root/'deps/blake3'), '-DEFS_PUT_ADMIT_LINGER_US=20000000u',
+         '-DEFS_WAIT_HOOKS', '-Dusleep=test_usleep',
          '-DBLAKE3_NO_SSE2', '-DBLAKE3_NO_SSE41', '-DBLAKE3_NO_AVX2',
          '-DBLAKE3_NO_AVX512', '-DBLAKE3_USE_NEON=0',
          '-ffunction-sections', '-fdata-sections']
 gc = '-Wl,--gc-sections' if sys.platform.startswith('linux') else '-Wl,-dead_strip'
 with tempfile.TemporaryDirectory(prefix='efs-put-owner-') as d:
- p=Path(d)/'test.c';p.write_text(code)
+ p=Path(d)/'test.c';p.write_text(code);(Path(d)/'linehooks.h').write_text(linehooks.C)
  subprocess.run(shlex.split(os.environ.get('CC','cc'))+cflags()+flags+
                 [str(p)]+[str(root/f) for f in sources]+
                 [gc,'-pthread','-lm','-o',str(p.with_suffix(''))],check=True)
