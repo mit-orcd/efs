@@ -190,7 +190,8 @@ static void efs_fuse_destroy(void *userdata)
                                    (unsigned long long)g_drain_chunks_left);
         if (meta)
             (void)snprintf(what + at, sizeof(what) - at, "%smetadata not published", at ? ", " : "");
-        fprintf(stderr, "efs-fuse: UNMOUNT DATA LOSS: %s (%s); writes that were never reported are gone\n", what,
+        fprintf(stderr, "efs-fuse: UNMOUNT DATA LOSS: %s (%s); the unstored writes are gone, whether or not fsync() or close() "
+                "already answered an error for them\n", what,
                 g_drain_gave_up[0] ? g_drain_gave_up : "the shutdown REPORT failed");
         unmount_unclean("data not stored at unmount");
     } else if (g_drain_gave_up[0]) {
