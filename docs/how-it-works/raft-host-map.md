@@ -448,11 +448,11 @@ State: `trunc_age[]` (first-seen time of each history entry) and `trunc_work[]` 
 
 Entry points: none public. In file: `host_gc_trunc_pass` (the GC thread).
 
-Functions: `trunc_slot` `trunc_sweep_due` `trunc_pick` `trunc_work_drop` `trunc_pass_room` `trunc_scan_cb` `host_gc_trunc_pass`
+Functions: `trunc_slot` `trunc_sweep_due` `trunc_pick` `trunc_work_drop` `trunc_pass_room` `trunc_scan_cb` `trunc_lanes_stamps` `trunc_stamps` `host_gc_trunc_pass`
 
 Logs: no keyed lines in [diagnostics](diagnostics.md).
 
-Tests: `tests/test_trunc_gc_fairness.py` `tests/test_k_trunc_pick.py`
+Tests: `tests/test_trunc_gc_fairness.py` `tests/test_k_trunc_pick.py` `tests/test_k379_trunc_unhosted.py`
 
 ## Put-orphan and put-drain passes
 
@@ -560,7 +560,7 @@ State: `g_host` (the singleton: release-stored at start, set to NULL on a failed
 
 Entry points: `server_raft_host_start` `server_raft_host_stop` `server_raft_host_submit` `server_raft_host_step_down` `server_raft_host_gc_running` `server_raft_host_kv`
 
-Functions: `server_raft_host_start` `server_raft_host_stop` `host_put_ticket_batch_submit` `server_raft_host_submit` `host_ticket_status_admit` `server_raft_host_step_down` `server_raft_host_gc_running` `server_raft_host_kv`
+Functions: `server_raft_host_start` `server_raft_host_stop` `host_put_ticket_batch_submit` `host_trunc_ask` `host_trunc_stamps_unready` `host_trunc_stamps_serve` `server_raft_host_submit` `host_ticket_status_admit` `server_raft_host_step_down` `server_raft_host_gc_running` `server_raft_host_kv`
 
 Logs: `raft-host` lines from `server_raft_host_start`, `server_raft_host_submit`, `server_raft_host_step_down`
 

@@ -502,7 +502,7 @@ Historical October 22 legend (retained):
 | K376 | truncate() stores the client's wall clock as st_mtime, so a client whose clock runs ahead makes later writes leave st_mtime unchanged | Client setattr and member apply, file times; from source by the K374 session (Dec 13), not run | OPEN | yes | [K376](k/K376.md) |
 | K377 | a write() after utimensat() set a future st_mtime leaves st_mtime in the future | Member apply, file times; from source by the K374 session (Dec 13), not run | OPEN | yes | [K377](k/K377.md) |
 | K378 | rebuild PUTs fail after degraded acknowledgements, leaving chunks with no spare for 4 to 33 s (K256 fix run 6, 12 chunks) | Server rebuild after a degraded acknowledgement; seen in the K256 leader-cost fix run 6 on intel1 (Dec 11) | OPEN | yes | [K378](k/K378.md) |
-| K379 | after ftruncate() the dropped data is never deleted while the inode group's leader does not host both metadata groups (space never returns; ENOSPC) | Server GC: truncate sweep scheduling (`host_gc_trunc_pass`, `src/server/raft_host.c`); found by codex-2 on fcstor007-010, confirmed from source | OPEN | yes | [K379](k/K379.md) |
+| K379 | after ftruncate() the dropped data is never deleted while the inode group's leader does not host both metadata groups (space never returns; ENOSPC) | Server GC: truncate sweep scheduling (`host_gc_trunc_pass`, `src/server/raft_host.c`); found by codex-2 on fcstor007-010, confirmed from source | VERIFY | yes | [K379](k/K379.md) |
 | K380 | after a lost or damaged reclaim journal, a member leaves dead fragments of inodes whose metadata group it does not host (space of deleted files never returns) | Server reclaim journal recovery (`recover_walk`, `src/server/reclaim.c` 1123-1133; raft_host.c:19664); 4+ member clusters; residual of K229 | OPEN | no | [K380](k/K380.md) |
 | K381 | a member without the coordinator group discards the refused stage abort hint; writes meeting a stranded publication stage wait until the recovery pass (fsync() EIO possible) | Server publication stage abort hint (`host_stage_hint_one`, `host_txn_coord`, `src/server/raft_host.c` 8782, 8668); 4+ member clusters; found by the K379 forwarder audit | OPEN | no | [K381](k/K381.md) |
 | K382 | recovery ages a publication stage by the publishing mount's clock; a mount 20-30 s ahead can make another mount's fsync() return EIO | Server publication stage recovery: the age test reads the time from the publication id (the mount's wall clock); found on the K381 page | OPEN | yes | [K382](k/K382.md) |
@@ -522,6 +522,7 @@ Historical October 22 legend (retained):
 | K396 | write(), fsync() or close() can return EIO although data of the file was acknowledged, or its own wait was granted, less than 30 s before: the no-progress clock of a call is not reset by progress it depends on | Client no-progress clock (D64); by source, not seen | OPEN | no | [K396](k/K396.md) |
 
 Current counts: 20 FIXED / 232 VERIFIED / 24 VERIFY / 10 CLOSED / 9 DECIDED / 101 OPEN (396 rows).
+Current counts: 20 FIXED / 232 VERIFIED / 26 VERIFY / 9 CLOSED / 9 DECIDED / 96 OPEN (392 rows).
 <!-- K-REGISTER:END -->
 
 
