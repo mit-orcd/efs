@@ -528,8 +528,9 @@ Historical October 22 legend (retained):
 | K402 | no session expires by itself: a killed or powered-off client blocks other clients until an operator fences it (alpha 1.1, automatic session expiry) | Server sessions and leases, fencing; alpha 1.1 (the user, Dec 14, D133) | OPEN | no | [K402](k/K402.md) |
 | K403 | after one fsync() or close() returned EIO for bytes the servers refused, every later write() and fsync() on that file from that mount returns EIO until the file system is mounted again | client, write-back error state after a give-up | OPEN | yes | [K403](k/K403.md) |
 | K404 | when the device that owns a connection's address cannot do RDMA, the transport silently uses the first usable device, on another network than the one configured | Transport, RDMA device choice; alpha 1.1 (fable, Dec 14) | OPEN | no | [K404](k/K404.md) |
+| K405 | after an unclean stop a returning member checks every local fragment before repair can start, so the time to the first repair grows with the data on the member | Storage engine, member start-up; alpha 1.1 (fable, Dec 14) | OPEN | no | [K405](k/K405.md) |
 
-Current counts: 20 FIXED / 230 VERIFIED / 28 VERIFY / 10 CLOSED / 9 DECIDED / 107 OPEN (404 rows).
+Current counts: 20 FIXED / 230 VERIFIED / 28 VERIFY / 10 CLOSED / 9 DECIDED / 108 OPEN (405 rows).
 <!-- K-REGISTER:END -->
 
 
