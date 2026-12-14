@@ -132,6 +132,7 @@ def open_read(label, path):
 def failed_fsync():
     """A file whose fsync() answered EIO with group 2 down: mounts a and b, the path and a's descriptor."""
     a, b = mount(1, 'a'), mount(2, 'b')
+    put(a.path / 'pre', b'x')  # a first create before the stop: without it create() itself often answers EBUSY (K372)
     for again in range(6):
         stop()
         path = a.path / f'f{again}'
