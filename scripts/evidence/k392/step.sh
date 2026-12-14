@@ -12,7 +12,8 @@ mkdir -p $TMPDIR
 for i in 1 2 3; do
   timeout 600 python3 $R/cell.py $PWD $R/h >$R/run-$rev-$i.log 2>&1; rc=$?
   echo "$rev run $i rc=$rc $(grep ^RESULT $R/run-$rev-$i.log)" >>$R/runs.log
-  [ $rc = 1 ] && exit 1
+  # only an EIO from write() is bad: a traceback also exits 1
+  [ $rc = 1 ] && grep -q '^RESULT write/fsync errno=EIO' $R/run-$rev-$i.log && exit 1
   [ $rc = 125 ] && exit 125
   [ $rc = 0 ] || exit 255
 done
