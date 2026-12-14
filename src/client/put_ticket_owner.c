@@ -554,6 +554,14 @@ static int admit_batched(struct efs_put_ticket *t)
     return ended != EFS_OK ? ended : me.admitted;
 }
 
+/* K397 (D64): the operation's budget ran out and nothing moved for it since, so its next exchange sends nothing. */
+static int operation_stalled_out(void)
+{
+    struct efs_wait w __attribute__((cleanup(efs_wait_done)));
+    efs_wait_begin(&w);
+    return efs_wait_over(&w);
+}
+
 int efs_client_put_admit(efs_ino_t ino, uint32_t ci,
                          const efs_node_id_t nodes[EFS_NUM_FRAGMENTS],
                          const uint8_t checksums[EFS_NUM_FRAGMENTS][EFS_SUM_SIZE],
@@ -595,7 +603,7 @@ int efs_client_put_admit(efs_ino_t ino, uint32_t ci,
         if (rc != EFS_ERR_BUSY || efs_client_rpc_past_deadline() || efs_wait_cancelled()) break;
         if (!efs_client_put_stream_full(out)) {
             /* A session or proposal answer: nothing here ends it, so pause. */
-            if (tries++ >= 50) break;
+            if (tries++ >= 50 || operation_stalled_out()) break;
             efs_client_put_settle_kick();
             usleep(20000);
         } else if (!enlisted) {
