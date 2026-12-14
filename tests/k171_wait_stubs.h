@@ -30,7 +30,7 @@ static inline int fake_stalled(void)
 #define efs_wait_over(w) ((void)(w), fake_scope ? fake_stalled() : efs_client_rpc_past_deadline())
 #define efs_wait_event() ((void)fake_events++)
 #define efs_wait_moved(w, at) ((void)(w), (void)(at), (void)fake_moves++)
-#define efs_wait_operation_stalled(w) ((void)(w), (void)fake_marks++)
+#define efs_wait_operation_stalled(w) ((void)(w), (void)__atomic_fetch_add(&fake_marks,1,__ATOMIC_RELAXED))
 /* A harness that includes progress.h may link the real progress.c: its scopes and ends stay real there. */
 #ifndef EFS_CLIENT_PROGRESS_H
 /* A loop's end as a time: the thread deadline alone, as without a scope. A harness with a clock redefines it. */
