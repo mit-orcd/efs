@@ -15,6 +15,7 @@ K379C	tcp	3	1	60	placeholder (fable, Dec 13): fails until the cases land	-	echo 
 K383C	tcp	3	1	60	placeholder (fable, Dec 13): fails until the cases land	-	echo 'K383 recovery-forward cases not landed'; exit 1
 K384C	tcp	3	1	60	placeholder (fable, Dec 13): fails until the cases land	-	echo 'K384 fsync-after-background-REPORT cases not landed'; exit 1
 K387C	tcp	3	1	60	placeholder (fable, Dec 13): fails until the cases land	-	echo 'K387 connection-cap cases not landed'; exit 1
+K388C	tcp	3	1	60	placeholder (fable, Dec 13): fails until the content case is green and in G	-	echo 'K388 content case not green'; exit 1
 Ha	tcp	3	1	600	600 s floor (mine): single-script reproducer, plan time is seconds	-	cd {FAULTS} && python3 scripts/evidence/k12/create_lost_reply.py --work {DIR}/ha
 Hb	tcp	3	1	600	600 s floor (mine): single-script reproducer, plan time is seconds	-	cd {FAULTS} && python3 scripts/evidence/k05/partition_client.py --work {DIR}/hb
 Hc	tcp	3	2	600	600 s floor (mine): single-script reproducer, plan time is seconds	-	cd {FAULTS} && python3 scripts/evidence/k21/seven_clients.py --work {DIR}/hc

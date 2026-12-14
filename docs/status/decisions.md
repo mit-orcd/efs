@@ -617,6 +617,8 @@ With this, every A6 selector is decided except `EFS_READ_VERIFY`, which waits on
 
 ## D41 — K9 / W87 closed without resolution (user, Oct 24)
 
+**Reopened Dec 13 (wave 681, fable):** [K388](k/K388.md): read() returns wrong bytes after fsync() returned 0 beside another mount's O_APPEND write() (test_k211_turn_content, 8 of 8, nothing injected). Whether it is K9's record loss is not yet known.
+
 The buffered concurrent append record loss (K9 / W87) is **closed without a
 root cause or fix**. It was never reproduced: 23 oracle rounds, 19,597
 records, churn/GC/POSIX load on efs2
