@@ -210,4 +210,17 @@ Rulings after the stop instruction:
 - The GET-pair branch (d74058558) and the close-cell branch (efc937b7f) are not agreed landings; both stay unmerged until Wednesday.
 - efs1: ten landed source trees were removed by exact name before the cancel arrived; `/data1` went from 82% to 69%. `/data1/efs/w123` is not landed work and stays; it is the user's call.
 
+## 14. codex-3 round 7 (source only), K403 first landing, stop list
+
+codex-3, K339 round 7: a source report, no measurements before Wednesday on xorinox, base 8f6b8fd79.
+
+- Sequential reads smaller than a chunk get almost no read-ahead on devel. The sequential-run state is per worker thread (`src/client/read.c`, `t_seq_ino`, `t_seq_next`, `t_seq_run`; I read those lines), and the next `read()` of the same open file may run on another worker. Codex figures from round 6: 175 accepted prefetch submissions per GiB on stock against 8,462 with the state on the open file. A second cause for [K401](../k/K401.md).
+- K365's chunks sent twice: by source both a first object that reached metadata and one replaced before its REPORT are possible; which one happens is not known. The second kind is stored and never reported.
+- The futex sleeps cannot be attributed from source; a per-call-site probe is prepared.
+- The copy back into the cache image after an upload is needed as the code stands; sharing the snapshot is a design item for 1.2.
+
+[K403](../k/K403.md), first landing: I accepted the rewrite of the `below` round in `tests/test_k201_mounted.py` (ec71de2e4) and gave the landing word on conditions. The round now pins: the `fsync()` that ran the REPORT returns EIO, the next returns 0, a second open description that was open at the loss gets EIO once, one opened later gets none, `write()` stores without a truncate, every `close()` returns 0. The four rounds with a lost byte past the stored size are unchanged. Conditions, on the final merged head: the `dropped` cell and `test_k403_write_latch` 3 of 3 by name; the K190, K382 and K217 cells by name; `make -i test` with 0 differences; tsan green; one by-source line on what "unresolved" is for. The second-landing design note was written after the stop and waits for Wednesday.
+
+Stop list, complete as reported by the tech lead: five sessions stopped with nothing running and no holds; three finish a running command and then stop (K387's tsan on fcstor004, the K300/K342 series on node9900, the by-hand session's K398 and K403 gates on fcstor003 and fcstor005). K388's clearing landed in wave 851 (devel 6273da54c). Runs on amd, intel1 and xefs3 are read on Wednesday.
+
 Not checked by me: gate outputs, the unit tests of K387 and K403, the code lines sessions cite for K403 and K404.
