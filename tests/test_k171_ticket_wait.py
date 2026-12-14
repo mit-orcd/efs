@@ -12,6 +12,28 @@ import os,shlex,subprocess,sys,tempfile
 from sanitize_env import cflags, wrap
 import linehooks
 root=Path(__file__).resolve().parents[1]
+rpc=Path(os.environ.get('EFS_INODE_RPC_SOURCE',root/'src/client/inode_rpc.c')).read_text()
+a=rpc.index('static int rpc_put_ticket(');a=rpc[a:rpc.index('\n}',a)+3]
+# K397: the real request loop over a member that only ever answers BUSY; each exchange costs 100 ms of the clock.
+exchange=r'''
+static void vic_mut(uint64_t i){(void)i;}
+int efs_client_session_check(void){return EFS_OK;}
+void efs_client_session_fence(int rc){(void)rc;}
+struct efs_conn *efs_client_conn_get(efs_node_id_t n){(void)n;return NULL;}
+static struct efs_conn *raft_voter_conn_skip(uint32_t shard,efs_node_id_t *nid,efs_node_id_t skip){(void)shard;(void)skip;*nid=1;return NULL;}
+void efs_client_conn_release(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;}
+void efs_client_conn_drop(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;}
+static void rpc_retry_peer(uint32_t s,efs_node_id_t n,efs_node_id_t *t,efs_node_id_t *k,int f){(void)s;(void)n;(void)t;(void)k;(void)f;}
+static void rpc_forget_leader(uint8_t g,efs_node_id_t n,efs_node_id_t h){(void)g;(void)n;(void)h;}
+static int rpc_writer_retry_pause(unsigned n){(void)n;return EFS_OK;}
+static unsigned busy_answers;
+static int rpc_mkfs_exchange(efs_node_id_t n,struct efs_conn *c,const void *body,uint32_t len,uint8_t *type,void **payload,uint32_t *bytes){
+ (void)n;(void)c;(void)body;(void)len;
+ struct efs_msg_raft_mkfs_reply r={.rc=EFS_ERR_BUSY,.leader_hint=-1};
+ busy_answers++;fake_now+=100;
+ *type=EFS_MSG_RAFT_MKFS_REPLY;*bytes=sizeof(r);*payload=malloc(sizeof(r));memcpy(*payload,&r,sizeof(r));return 0;
+}
+'''+a
 owner=Path(os.environ.get('EFS_PUT_OWNER_SOURCE',root/'src/client/put_ticket_owner.c')).resolve()
 head=r'''
 #include "client_internal.h"
@@ -68,9 +90,12 @@ static unsigned refused_rpcs, retired;
 static uint64_t retire_in_refusal; /* retired before the refusal arrives */
 static void forget(struct efs_put_ticket t){settle_forget(&t,1,1,1);}
 static struct efs_put_ticket early;
+EXCHANGE
+static int real_requests; /* K397: go through rpc_put_ticket itself */
 int efs_client_rpc_put_ticket(const struct efs_put_ticket *t,int probe,uint32_t *state)
 {
  assert(!probe);*state=0;
+ if(real_requests)return rpc_put_ticket(t,1,0,state);
  if(t->id.seq==__atomic_load_n(&refuse_seq,__ATOMIC_ACQUIRE)){
   __atomic_add_fetch(&refused_rpcs,1,__ATOMIC_ACQ_REL);
   if(retire_in_refusal){retire_in_refusal=0;forget(early);refuse_seq=0;}
@@ -333,6 +358,21 @@ static void another_cause_pauses_and_gives_up(void){
  unsigned before=SLEPT();struct efs_put_ticket t;
  assert(admit(0,&t)==EFS_ERR_BUSY && refused_rpcs==51 && SLEPT()==before);
 }
+/* K397 (D64): an admission whose member only answers BUSY costs one budget, not one per try; a later wait of the same
+ * operation costs nothing until the operation moves, and then it has a budget again. */
+static void a_busy_member_costs_one_budget(void){
+ empty();real_requests=1;struct efs_wait_scope sc;efs_wait_scope_enter(&sc,0);
+ struct efs_put_ticket t;uint64_t from=fake_now;
+ assert(admit(0,&t)==EFS_ERR_BUSY);
+ if(fake_now-from>EFS_WAIT_B_MS+100){
+  fprintf(stderr,"K397: the admission took %llu ms of clock, budget %u ms (%u BUSY answers)\n",
+          (unsigned long long)(fake_now-from),EFS_WAIT_B_MS,busy_answers);exit(1);}
+ from=fake_now;unsigned sent=busy_answers;
+ assert(admit(0,&t)==EFS_ERR_BUSY && fake_now==from && busy_answers==sent);
+ fake_now+=1;efs_wait_event();from=fake_now;
+ assert(admit(0,&t)==EFS_ERR_BUSY && fake_now-from>=EFS_WAIT_B_MS && busy_answers>sent);
+ efs_wait_scope_leave(&sc);real_requests=0;
+}
 #endif
 int main(void){
  g_client.node_count=4;fake_now=1000;
@@ -356,6 +396,7 @@ int main(void){
  an_older_retirement_gives_another_b();
  a_retirement_before_the_listing_is_not_lost();
  another_cause_pauses_and_gives_up();
+ a_busy_member_costs_one_budget();
  puts("K171 ticket stream: a full stream waits for an older ticket to be retired, without a pause or a lost retirement; other refusals keep the pause PASS");
 #endif
  empty();efs_client_put_settle_stop();return 0;
@@ -371,7 +412,7 @@ flags=['-std=gnu11','-Wall','-Wextra','-Werror','-I'+str(root/'include'),'-I'+st
   '-ffunction-sections','-fdata-sections']
 gc='-Wl,--gc-sections' if sys.platform.startswith('linux') else '-Wl,-dead_strip'
 with tempfile.TemporaryDirectory(prefix='efs-k171-ticket-') as d:
- p=Path(d)/'test.c';p.write_text(code)
+ p=Path(d)/'test.c';p.write_text(code.replace('EXCHANGE',exchange))
  linger='-DEFS_PUT_ADMIT_LINGER_US=%du'
  for name,extra in (('ledger',['-DLEDGER_CASES=1','-DLEDGER_MAX=4u',linger%1000]),
                     ('stream',['-DLEDGER_CASES=0',linger%1000]),
