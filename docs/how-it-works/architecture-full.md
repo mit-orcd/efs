@@ -1991,6 +1991,10 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+### D135 — codex-2 deletes the 56 stores of the old port 1981 cluster (user, Dec 14)
+
+Relayed by fable. Question as shown to the user: "Should codex-2 delete the 56 stores of the old port 1981 cluster (26 GiB)?" Answer: "Yes, delete them". Scope: only the 56 directories /data1/{01..14}/k339-485c730c-14roots-03 on fcstor007, fcstor008, fcstor009 and fcstor010, by exact name, by codex-2, after it lists them. Nothing else under /data1/NN is covered; the older run directories there are being listed only. Follows [D130](#d130--codex-2s-standing-port-1981-cluster-comes-down-user-dec-14).
+
 ### D134 — The EFS tracker alone decides which hosts and clusters are free (user, Dec 14)
 
 The user, in fable's chat: "we use the tracker to decide what's free and what not. all your sessions and instructuoins to other agents make sure, we alaways use the efs tracker to deicde what hosts or clusters to use." (sic)
