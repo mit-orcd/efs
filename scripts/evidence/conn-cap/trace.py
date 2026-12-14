@@ -340,7 +340,7 @@ finally:
         t = (c.dir / f'n{i}.log').read_text(errors='replace')
         st = [l for l in t.splitlines() if 'accept-starved' in l]
         say(f'member {i}: peer-dial-failed={t.count("cap-peer-dial-failed")} '
-            f'handovers={t.count("leadership handed to member")} rebuild-fail={len(re.findall("rebuil[^ ]* fail|fail[^ ]* rebuil", t))} '
+            f'handovers={t.count("leadership handed to member")} rebuild-fail={len(re.findall("PUT failed|source fragments unavailable", t))} '
             f'accept-starved lines={len(st)} first={st[:1]} '
             f'leader-changes={len(re.findall("became leader|stepping down|step down", t))}')
     for i in (1, 2, 3):
