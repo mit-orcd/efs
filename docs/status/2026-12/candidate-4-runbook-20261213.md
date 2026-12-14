@@ -138,7 +138,7 @@ Check any "test-long is full" claim against this table and the output line of `t
 | devel at wave 762 | 1,620 | measured by the recipe check |
 | K388 d3 model test | +5 (1,625) | in d3's branch, budget row 44 s |
 | K382 | 55 | reserved |
-| K392 `test_k392_mounted.py` | 10 | reserved; row by 1.25 x the larger of the eight-copies-at-once maximum and the gate wall, on the head that lands; K392C keeps it too |
+| K392 `test_k392_mounted.py` | 41 | on claude/k392-cells: 1.25 x the larger of the eight-copies-at-once maximum (15.1 s) and the gate wall (32.1 s, intel2, 8618c8da6); budgeted gate with it 1,625 s; K392C keeps it too |
 | K387 entry | the rest, about 60 | reserved, not measured |
 
 ## Groups no free host can run
