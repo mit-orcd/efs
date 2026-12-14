@@ -245,7 +245,7 @@ Historical October 22 legend (retained):
 | K119 | A failed snapshot import blocks the member until a leader sends an image | server / Raft snapshot import, failed state | VERIFIED | no | [K119](k/K119.md) |
 | K120 | A blocking FLOCK that is sent again queues a second waiter | client, metadata / file locks under retry | VERIFIED | no | [K120](k/K120.md) |
 | K121 | A mutation the caller gave up on can still be applied later | client, metadata / late execution after a failed retry | VERIFIED | yes | [K121](k/K121.md) |
-| K122 | A late REPORT copy can publish a superseded object over a newer one | client, metadata / publication under retry | VERIFIED | yes | [K122](k/K122.md) |
+| K122 | A late REPORT copy can publish a superseded object over a newer one | client, metadata / publication under retry | VERIFY | yes | [K122](k/K122.md) |
 | K123 | TSan lane: packer moves none of the refused files after a member returns | test lane / packer after a member returns (TSan only) | VERIFIED | no | [K123](k/K123.md) |
 | K124 | TSan: unsynchronized retire counters (finisher against recovery thread) | data race on statistics counters (TSan lane) | VERIFIED | no | [K124](k/K124.md) |
 | K125 | fsync in a member outage is EIO although the missing slot was rebuilt | durability proof / fsync availability across member restarts | VERIFIED | yes | [K125](k/K125.md) |
@@ -522,7 +522,7 @@ Historical October 22 legend (retained):
 | K396 | write(), fsync() or close() can return EIO although data of the file was acknowledged, or its own wait was granted, less than 30 s before: the no-progress clock of a call is not reset by progress it depends on | Client no-progress clock (D64); by source, not seen | OPEN | no | [K396](k/K396.md) |
 | K397 | fsync() does not return for minutes on a cluster with a working majority: the put-ticket admission is tried again up to 50 times after each try ended with no progress | Client no-progress rule (D64) on retry loops; member's leader lookup | OPEN | yes | [K397](k/K397.md) |
 
-Current counts: 20 FIXED / 232 VERIFIED / 26 VERIFY / 10 CLOSED / 9 DECIDED / 100 OPEN (397 rows).
+Current counts: 20 FIXED / 231 VERIFIED / 27 VERIFY / 10 CLOSED / 9 DECIDED / 100 OPEN (397 rows).
 <!-- K-REGISTER:END -->
 
 
