@@ -163,7 +163,8 @@ def call(name, fn):
 def k392(c, a, b):
     """K392 (--k392): the order of chmod() and open(), a mode without set-ID bits, fchmod(), and what is left after
     the write() that fails: the next write(), fsync() and close() on the same descriptor, then a fresh mount."""
-    for name in ('chmod_before_open', 'held_chmod_0600', 'held_fchmod_06755', 'held_chmod_06755'):
+    for name in ('chmod_before_open', 'held_chmod_0600', 'held_fchmod_06755', 'held_chmod_06755',
+                 'held_chmod_06755_no_peer_stat', 'held_chmod_06755_reopen'):
         os.close(os.open(a.path / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o755))
         if name == 'chmod_before_open':
             os.chmod(a.path / name, 0o6755)
@@ -172,13 +173,21 @@ def k392(c, a, b):
             os.chmod(a.path / name, 0o600)
         if name == 'held_fchmod_06755':
             os.fchmod(fd, 0o6755)
-        if name == 'held_chmod_06755':
+        if name.startswith('held_chmod_06755'):
             os.chmod(a.path / name, 0o6755)
-        print(f'{name}: B stat() mode {mode(b.path / name)}')
+        if name.endswith('_no_peer_stat'):
+            print(f'{name}: mount B does not touch the file')
+        else:
+            print(f'{name}: B stat() mode {mode(b.path / name)}')
         call('write', lambda: os.write(fd, b'b' * 4096))
         call('second write', lambda: os.write(fd, b'c' * 4096))
         call('fsync', lambda: os.fsync(fd))
         call('close', lambda: os.close(fd))
+        if name.endswith('_reopen'):
+            fd = os.open(a.path / name, os.O_WRONLY)
+            call('reopen O_WRONLY, write', lambda: os.write(fd, b'd' * 4096))
+            call('close', lambda: os.close(fd))
+            print(f'  A stat() mode {mode(a.path / name)}')
         fresh = Mount(c, 3, 'fresh-' + name)
         data = (fresh.path / name).read_bytes()
         print(f'  fresh mount: size {len(data)}, mode {mode(fresh.path / name)}, bytes ' +
