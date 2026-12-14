@@ -188,4 +188,26 @@ codex-3, K339 round 6 (codex figures):
 - Read gate: with at least as many cursors as streams, interleaved reads on one descriptor go from about 110 to 65 to 68 µs; random reads cost 1 to 2% more GETs; strided reads do not move. No stock arm in that section. Sequential 64 KiB with one reader gains 39% at 26% more CPU; eight readers lose 7.5%.
 - [K365](../k/K365.md) with the gate, one writer: 4 KiB +12%, 64 KiB +67%, 100 KiB +48%; records per REPORT rise (23.5 to 34.7 at 4 KiB, 50.6 to 157.6 at 100 KiB); 32 chunks per GiB are sent twice at 4 KiB. The real cluster (codex-4) still decides.
 
+## 13. codex-4 on K365, codex-1 on the VMs, and rulings after the stop
+
+codex-4, [K365](../k/K365.md) on a real cluster (codex figures; I recomputed the REPORT counts from its per-run rows). Conditions: fcstor011 to fcstor013 as members with one store each, fcstor003 as the only client, RDMA, base 51e7f8fa7 (before K387's ordered checkout and K388's d3), private libfuse 3.18.3, patch = round 5's `k365.diff` without the read gate, member logging on in both arms, five alternating pairs, 170 of 170 runs.
+
+- One writer, new 1 GiB file, through `fsync()` and `close()`, stock against patch in GiB/s: 4 KiB 0.124 to 0.090 (slower in 5 of 5 pairs), 64 KiB 0.160 to 0.530, 100 KiB 0.157 to 0.590, 128 KiB 0.554 to 0.594 (3 of 5, unchanged), 1 MiB 0.508 to 0.621. The row's invariant holds with the patch: 64 and 100 KiB reach the 128 KiB rate.
+- 4 KiB with 2, 4 and 8 writers: +4%, -17%, -23%. 64 KiB with 2, 4 and 8 writers: +152%, +84%, +40%.
+- Why 4 KiB loses: the patch sends many small REPORTs. REPORTs that carry chunk records, per GiB, stock against patch: 147 to 447 with one writer, 175 to 1,989 with eight; records in each fall from 56 to 18 and from 47 to 4. Member CPU per GiB rises 35 to 80% (fcstor011: 5.5 to 10.0 CPU-s). At 64 KiB the same count is 102 to 99 with one writer and halves with more.
+- My round 6 line "here it packs more" was wrong for 4 KiB; the stand-in runs no metadata service and showed +12% where the cluster shows -31%.
+- Chunks sent twice: 32 per GiB at 4 KiB and 6 at 64 KiB with the patch, none on stock with one writer; stock also repeats with 4 and 8 writers (up to 239 in a run). Whether the replaced objects are freed was not measured.
+- Correctness on a healthy cluster: 60 of 60 second-mount read-backs pass (overwrite, partial last chunk, holes, truncate under a writer, read and stat from a second mount, numbered appends from two mounts). No member was stopped and no publication failed in any run.
+
+Ruling: K365 gets two go conditions. On the same cluster, 4 KiB with 1, 4 and 8 writers is not slower than stock, and REPORTs carrying chunk records per GiB are not above stock's. And the objects replaced by a second send are shown freed. The early send needs the grouping the row already names (K366). My recommendation to the user under D132: K365 stays in alpha 1.2.
+
+codex-1, packed probe on efs3 and efs2 (chat summary, no written report yet): 22 abrupt guest resets, every acknowledged fragment verified after remount; at allocator exhaustion extending and preallocating return ENOSPC while overwriting an existing slot works, and writes resume after space is freed. A guest reset keeps the hypervisor and disk running, so it cannot show a missing flush; K351 gate item 9 is partly met. dm-flakey and dm-log-writes ship with the VMs' kernel as modules; codex-1 has the device-level form as its next item.
+
+Rulings after the stop instruction:
+
+- The acceptances withdrawn for the placement breach are restored on the fcstor005 reruns: K403 below the size (red on devel 3 of 3, green on the branch 3 of 3) and one member stopped for 20 s (6 of 6, no error).
+- [K398](../k/K398.md), 6 old members re-formatted to 3 new: accepted as a finding. The mount sees no bytes or names of the new cluster and every call returns EIO, but no fence happens and a call takes up to 19 s to fail. The landing word is unchanged; the row goes to VERIFY, not further. Follow-up for Wednesday or later: fence on foreign answers from a majority of the members that answered in the round; one foreign member alone must not fence.
+- The GET-pair branch (d74058558) and the close-cell branch (efc937b7f) are not agreed landings; both stay unmerged until Wednesday.
+- efs1: ten landed source trees were removed by exact name before the cancel arrived; `/data1` went from 82% to 69%. `/data1/efs/w123` is not landed work and stays; it is the user's call.
+
 Not checked by me: gate outputs, the unit tests of K387 and K403, the code lines sessions cite for K403 and K404.
