@@ -65,6 +65,31 @@ try:
     call('second mount stat size', os.fstat, peer, show=lambda s: s.st_size)
     os.close(peer)
     call('close, writing descriptor', os.close, fd)
+    print(f'  hook lines: {w.text().count("fault-give-up ino=")} (trigger file left: {give.exists()})', flush=True)
+
+    def write_sync(label, p, at, data=y):
+        """open(), write(), fsync(), close() on their own, each printed."""
+        d = call(f'{label}: open', os.open, p, os.O_RDWR | os.O_CREAT, 0o644)
+        if d is None:
+            return
+        call(f'{label}: write', os.pwrite, d, data, at)
+        call(f'{label}: fsync', os.fsync, d)
+        call(f'{label}: close', os.close, d)
+
+    write_sync('every descriptor closed, same range', path, 2 * BLK)
+    write_sync('a range below the lost chunk', path, 0)
+    write_sync('a range above the lost chunk', path, 3 * BLK)
+    write_sync('another file on this mount', w.path / 'g', 0)
+    write_sync('second mount writes this file', other.path / 'f', 2 * BLK, x)
+    write_sync('then this mount, same range', path, 2 * BLK)
+    d = os.open(path, os.O_RDONLY)
+    call('this mount read', os.pread, d, PAGE, 2 * BLK, show=what)
+    os.close(d)
+    d = call('ftruncate to the lost chunk: open', os.open, path, os.O_RDWR)
+    call('ftruncate to 2 * 128 KiB', os.ftruncate, d, 2 * BLK)
+    call('after it: write', os.pwrite, d, y, 2 * BLK)
+    call('after it: fsync', os.fsync, d)
+    call('after it: close', os.close, d)
     r = subprocess.run([k.tool('fusermount3'), '-u', str(w.path)], capture_output=True, text=True, timeout=600)
     w.p.wait(timeout=300)
     print(f'  fusermount3 -u rc={r.returncode} {r.stderr.strip()!r}; efs-fuse exit {w.p.returncode}; '
