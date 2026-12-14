@@ -1,54 +1,67 @@
-# K398: design facts before the fix (Dec 14)
+# K398: design facts and the fix on the branch (Dec 14)
 
 The row: [K398](../k/K398.md). The failure and its probe: [k398-reformat-20261214.md](k398-reformat-20261214.md).
-Everything here is by source, `devel` `b2f4e212e`. Nothing is built.
+By source, the branch `claude/k398-fence`. **Not landed.** The RDMA red-before is not run.
 
-## The declaration today
+## Wire
 
-`struct efs_msg_client_hello` is magic, version, features; the reply is rc, version (`protocol.h`). **Neither direction
-carries the cluster's identity**, so part 1 needs a wire change (version 25 to 26).
+Every change of bytes on the wire takes the next number: this is 25 → 26. The client declaration gains `cluster` (what
+the client mounted) and `features` bit `EFS_HELLO_F_ADMIN`; the reply gains `cluster` (the member's own). The seed
+mints `cluster` when a store is formatted (`member_store.c`, `mint_token`): it draws again while the value is 0 and
+asserts it is not, so 0 only ever means "cannot say".
 
-The identity exists: the seed mints a random 64-bit `cluster` when a store is formatted (`member_store.c`,
-`mint_token`), every member stores it, and the client receives it in the membership record at mount.
+Mixed builds were refused between daemons already (the join `HELLO` carries the build id). A mount or tool was refused
+on the version only. A 25 binary and a 26 one refuse each other at once with a logged line: the member refuses the
+16-byte declaration and answers; the client refuses a reply of the other length.
 
 ## Part 1: refuse at the connection
 
-| | proposal |
+| case | verdict |
 |---|---|
-| request | adds `cluster`: what the client mounted; 0 before its first membership record, and for `efs-mgmt` |
-| reply | adds `cluster`: the member's own; 0 while joining or unformed |
-| member refuses | both nonzero and different |
-| client refuses | reply's `cluster` nonzero and different from the mounted one, before any request |
-| either side 0 | no verdict: a member that cannot yet say is retried, never a fence |
+| member and client name different clusters | both refuse (`EFS_ERR_FOREIGN`) |
+| client has an identity, reply says 0 | client refuses (`EFS_ERR_UNFORMED`) and sends nothing on the connection |
+| declared 0, no server or operator flag, member has an identity | served the membership record, node list, Raft status and heartbeat only |
+| member has no identity yet | no verdict from the member; it holds no cluster's data |
 
-Every client connection is declared through `protocol.c` (`efs_fd_declare`, `efs_conn_declare`) and every member checks
-in `efs_decl_gate_frame`, so each side has one place.
+The operator flag is set by `efs-mgmt` and the test harnesses, which mount nothing. It is not authentication, like the
+server bit.
+
+Every client connection is declared through `protocol.c` and every member checks in `efs_decl_gate_frame`. RDMA, by
+source: the upgrade is asked on the TCP connection after an accepted declaration (`client/node_cache.c`,
+`server/peer_pool.c`); the member refuses an upgrade on an undeclared or limited connection, and the same
+`server_handle_conn` loop, with the same gate state, serves the frames afterwards. A member restart drops the queue
+pair.
+
+A refused connection counts against the member like a failed dial, so it goes into the same back-off as a dead one.
 
 ## Part 2: fence the mount
 
-**The fence has to be raised by the declaration check, not only by `view_refused_locked`.** Once part 1 refuses the
-connection, the client never gets the new cluster's membership record, so `view_refused_locked` is not reached for
-another cluster. Keep the fence there too (a divergent record from the same identity).
+One foreign answer can be a reused address while the mount's own cluster is healthy, and the fence is permanent. So
+one foreign member is only refused. The mount fences when **more than half of its node table** answers as another
+cluster. The view thread asks every second (`EFS_VIEW_POLL_MS`), so a mount that makes no call is fenced too.
 
-The view thread connects every second (`EFS_VIEW_POLL_MS`), so the mount learns within about a second with no call
-from the program.
+A fenced-for-replacement mount answers `EIO` on every entry of its FUSE table: `read`/`write` by the session fence,
+the rest by a check at the top of each handler. `init`, `destroy`, `forget`, `forget_multi`, `release`, `releasedir`
+are left alone, so unmount works. `copy_file_range` and `ioctl` are not in the table. An ordinary session fence is
+unchanged.
 
-What honours the fence today: `read()` (D92, `ll_read`), a `stat()` answered from the mount's own rights
-(`efs_client_session_usable`), `write()`. Not seen in the handlers: `lookup`, `getattr` from a member, `open`,
-`readdir`, `flush`, `fsync`. Each needs the check, so that every call answers the fence's `EIO` and `fsync()`/`close()`
-never return 0 after a failed `pwrite()`.
-
-A buffered `read()` or `mmap` of pages the kernel already holds does not reach the daemon. It returns old bytes, never
-the new file's; the row allows that. Making those fail as well would need the inodes invalidated at the fence.
+A buffered `read()` or `mmap` of pages the kernel already holds does not reach the daemon: old bytes, never the new
+file's.
 
 ## State held across the restart
 
 | state | what stops it |
 |---|---|
-| session id | refused at the connection by part 1 (without it: unknown session, fence at the next admission) |
-| leases and cache rights | part 1 for anything sent. Rights used **locally** are trusted for up to 30 s after the last session proof, without a connection: old bytes until the view thread's refusal fences (part 2) |
-| lock owners | part 1 for requests. The new cluster does not know the lock and grants it again; the old program still believes it holds it, and learns only from the fence's `EIO` on its next call |
-| append reservations | refused at the connection by part 1 |
-| resent opids | refused at the connection by part 1: the resend needs a new connection, declared first |
+| session id | refused at the connection |
+| leases and cache rights | nothing is sent. Rights used **locally** are trusted for up to 30 s after the last session proof: old bytes until the fence |
+| lock owners | requests are refused. The new cluster grants the lock again; the old program learns at its next call |
+| append reservations | refused at the connection |
+| resent opids | a resend needs a new connection, declared first |
 
-Not checked: that the RDMA data path cannot reach a member without a declared connection first.
+## Test
+
+`tests/test_k398_reformat.py` (three members, FUSE). Red on `devel`: 7 leaks of new-cluster data, 10 calls without
+`EIO`. On the branch: one foreign member leaves the mount reading and creating; members answering 0 are sent nothing
+and do not fence; after the re-format a mount that made no call is fenced, no call returns new bytes, every call and
+every operation of the table answers `EIO`, and the fenced mount unmounts cleanly. A source check in the same test
+fails when a table entry has no fence check or no walk. Unit: `tests/test_declaration_gate.c`.
