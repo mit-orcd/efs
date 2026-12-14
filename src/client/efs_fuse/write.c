@@ -716,11 +716,13 @@ int efs_fuse_write(fuse_ino_t ino, const char *buf, size_t size,
     struct efs_delegation_use use = {0};
     if (fills_chunk(size))
         efs_delegation_more_coming(fi);
-    int rc = efs_rc_to_errno(efs_delegation_enter(fi, &use));
-    if (!rc)
-        rc = efs_client_rpc_past_deadline() ?
-        fuse_write_admission_error("write", "entry-deadline", -EAGAIN, size, offset, fi) :
+    /* K392: before this write holds the file: the clearing's metadata barrier waits for every write() that does. */
+    int rc = efs_client_rpc_past_deadline() ? 0 :
         fuse_write_remove_privileges(ino, fi, size, offset);
+    if (!rc)
+        rc = efs_rc_to_errno(efs_delegation_enter(fi, &use));
+    if (!rc && efs_client_rpc_past_deadline())
+        rc = fuse_write_admission_error("write", "entry-deadline", -EAGAIN, size, offset, fi);
     uint64_t shared_cookie = 0;
     if (rc == 0)
         rc = efs_rc_to_errno(efs_delegation_write_begin(&use));
@@ -1000,11 +1002,13 @@ int efs_fuse_write_buf(fuse_ino_t ino, struct fuse_bufvec *buf,
     struct efs_delegation_use use = {0};
     if (buf && fills_chunk(fuse_buf_size(buf)))
         efs_delegation_more_coming(fi);
-    int rc = efs_rc_to_errno(efs_delegation_enter(fi, &use));
-    if (!rc)
-        rc = efs_client_rpc_past_deadline() ?
-        fuse_write_admission_error("write_buf", "entry-deadline", -EAGAIN, buf ? fuse_buf_size(buf) : 0, offset, fi) :
+    /* K392: before this write holds the file: the clearing's metadata barrier waits for every write() that does. */
+    int rc = efs_client_rpc_past_deadline() ? 0 :
         fuse_write_remove_privileges(ino, fi, buf ? fuse_buf_size(buf) : 0, offset);
+    if (!rc)
+        rc = efs_rc_to_errno(efs_delegation_enter(fi, &use));
+    if (!rc && efs_client_rpc_past_deadline())
+        rc = fuse_write_admission_error("write_buf", "entry-deadline", -EAGAIN, buf ? fuse_buf_size(buf) : 0, offset, fi);
     uint64_t shared_cookie = 0;
     if (rc == 0)
         rc = efs_rc_to_errno(efs_delegation_write_begin(&use));

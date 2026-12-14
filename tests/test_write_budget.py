@@ -43,10 +43,13 @@ int efs_delegation_enter(struct fuse_file_info *fi, struct efs_delegation_use *u
     (void)fi;
     assert(!use->shared && !active_delegation);
     active_delegation = 1;
+    use->file = (void *)&active_delegation; /* fi may be NULL here */
     return EFS_OK;
 }
 void efs_delegation_leave(struct efs_delegation_use *use)
 {
+    if (!use->file)
+        return;
     assert(!use->shared && active_delegation);
     active_delegation = 0;
 }

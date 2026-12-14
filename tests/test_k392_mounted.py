@@ -22,12 +22,38 @@ def mode(path):
     return stat.S_IMODE(os.stat(path).st_mode)
 
 
+def peer_holds(path, peer):
+    """B holds cache rights (it reads: a write() of B's would clear the bits itself), then A opens and writes."""
+    fd = os.open(path, os.O_WRONLY)
+    try:
+        assert os.write(fd, OLD) == 4096
+    finally:
+        os.close(fd)
+    os.chmod(path, 0o6755)
+    other = os.open(peer, os.O_RDONLY)
+    try:
+        for _ in range(30):
+            assert os.pread(other, 4096, 0) == OLD
+        print('peer_holds: B has read, A opens', flush=True)
+        fd = os.open(path, os.O_WRONLY)
+        try:
+            assert os.pwrite(fd, NEW, 4096) == 4096
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    finally:
+        os.close(other)
+    return OLD + NEW
+
+
 def cell(name, a, b):
     """Returns the bytes the file must hold at the end; its mode must be 0755 (0600 in held_0600)."""
     path = a / name
     os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o755))
     if name == 'chmod_before_open':
         os.chmod(path, 0o6755)
+    if name == 'peer_holds':
+        return peer_holds(path, b / name)
     fd = os.open(path, os.O_RDWR)
     want = b''
     try:
@@ -35,7 +61,7 @@ def cell(name, a, b):
             for _ in range(20):
                 assert os.write(fd, OLD) == 4096
             want = OLD * 20
-        if name in ('read_between', 'peer_holds', 'ftruncate', 'chown'):
+        if name in ('read_between', 'ftruncate', 'chown'):
             assert os.write(fd, OLD) == 4096
             want = OLD
         if name == 'held_fchmod':
@@ -47,16 +73,7 @@ def cell(name, a, b):
         if name == 'read_between':
             for _ in range(20):
                 assert os.pread(fd, 4096, 0) == OLD
-        if name == 'peer_holds':  # B takes the rights by reading: a write() of B's would clear the bits itself
-            other = os.open(b / name, os.O_RDONLY)
-            try:
-                for _ in range(30):
-                    assert os.pread(other, 4096, 0) == OLD
-                print('peer_holds: B has read, A writes', flush=True)
-                assert os.write(fd, NEW) == 4096
-            finally:
-                os.close(other)
-        elif name == 'ftruncate':
+        if name == 'ftruncate':
             os.ftruncate(fd, 2048)
             return OLD[:2048]
         elif name == 'chown':
