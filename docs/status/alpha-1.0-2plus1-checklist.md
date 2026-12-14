@@ -517,10 +517,10 @@ Historical October 22 legend (retained):
 | K391 | after a member restart every new fragment takes the fallback placement path, and PUTs are slower with 14 stores than with 4 | Server fragment placement after reopen; store-count scaling (D113) | OPEN | no | [K391](k/K391.md) |
 | K392 | write() by the owner returns EIO, and every later write() on that descriptor, after the same mount set set-ID bits on the open file (chmod or fchmod); nothing is stored and the bits stay set | Client and member setattr; set-ID clearing on the owner's write | OPEN | yes | [K392](k/K392.md) |
 | K393 | chunks are acknowledged with two of three copies on a healthy cluster under load: the third PUT's deadline passes with no member stopped | Client fragment upload; redundancy on a healthy cluster (D113, D64) | OPEN | yes | [K393](k/K393.md) |
-| K394 | fsync() returned EBUSY after 64 s for a 300 MiB file whose data was stored (seven-mount suite, once; corrected from EIO) | Client fsync wait; seen once in the K342 diag series | OPEN | no | [K394](k/K394.md) |
+| K394 | fsync() returned EBUSY after 64 s for a 300 MiB file whose data was stored (seven-mount suite, once; corrected from EIO) | Client fsync wait; seen once in the K342 diag series | CLOSED | no | [K394](k/K394.md) |
 | K395 | test_k106_accept_starved scenario six reports hand-overs that never settled, once under eight-copy load | Server leadership hand-over under accept starvation; test-observed only | OPEN | no | [K395](k/K395.md) |
 
-Current counts: 20 FIXED / 232 VERIFIED / 24 VERIFY / 9 CLOSED / 9 DECIDED / 101 OPEN (395 rows).
+Current counts: 20 FIXED / 232 VERIFIED / 24 VERIFY / 10 CLOSED / 9 DECIDED / 100 OPEN (395 rows).
 <!-- K-REGISTER:END -->
 
 
