@@ -7,12 +7,12 @@ src = Path(__file__).with_name('anchor.py').read_text()
 ns = {'__file__': str(Path(__file__).with_name('anchor.py'))}
 exec(src[:src.index('try:\n    for i in (1, 2, 3):')], ns)
 c, work, env, Mount, MIB, k = (ns[n] for n in ('c', 'work', 'env', 'Mount', 'MIB', 'k33_daemons'))
-N = 200
+N = int(os.environ.get('K388_N', '200'))
 
 
 def commits():
     out = k.mgmt(c.env, 'raft-status', c.ep(1))[1]
-    return sum(int(x) for x in re.findall(r'group \d+ hosted=\d+ .*?commit=(\d+)', out))
+    return {int(g): int(x) for g, x in re.findall(r'group (\d+) hosted=\d+ .*?commit=(\d+)', out)}
 
 
 def count(fn):
@@ -20,7 +20,7 @@ def count(fn):
     a, t = commits(), time.monotonic()
     fn()
     time.sleep(3)
-    return commits() - a, time.monotonic() - t
+    return {g: n - a[g] for g, n in commits().items()}, time.monotonic() - t
 
 
 mounts = []
@@ -53,8 +53,9 @@ try:
 
     two = count(both)
     for name, (n, s) in (('one mount', alone), ('two mounts', two)):
-        print(f'CELL cost {name}: {n} commits for {N} writes in {s:.1f} s; {(n - idle / idle_s * s) / N:.2f} per write '
-              f'above idle ({idle / idle_s:.2f}/s)', flush=True)
+        above = {g: round((v - idle[g] / idle_s * s) / N, 2) for g, v in n.items()}
+        print(f'CELL cost {name} N={N}: commit index rose {n} in {s:.1f} s; per write above idle, by group {above}, '
+              f'all {sum(above.values()):.2f} (idle {idle} in {idle_s:.0f} s)', flush=True)
     os.close(fa)
     os.close(fb)
 finally:
