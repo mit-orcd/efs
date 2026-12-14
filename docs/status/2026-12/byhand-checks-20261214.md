@@ -883,8 +883,10 @@ for a removed file describes a case a live holder does not meet.
 
 ### K397 1b: bytes stored after `fsync()` answered `EIO` (four facts)
 
-POSIX: `fsync()` `EIO` says the data may or may not be on stable storage; being stored later is legal. What is unusual
-here is how often.
+POSIX: `fsync()` `EIO` says the data may or may not be on stable storage, so POSIX allows it to be stored later. EFS's
+own bar is stricter in one place: D128 (user, Dec 13) accepts no limit for bytes the mount **discarded** after an I/O
+error appearing later. Here the mount keeps the bytes. Whether D128 also covers a failed `fsync()` or `close()` is not
+decided here.
 
 Runs: `scripts/evidence/k397/after_eio.py [more]` on trees stamped as in "rerun with every step and
 member exchange stamped" above, `xefs2`, members stopped so group 2 has no quorum.
@@ -899,6 +901,9 @@ closed cases: two identical runs per build. Release-during-outage and failed-`fs
 | next `fsync()` | `EIO` once more (30 s); stored when another mount then asked | returns 0, and stores them |
 | `close()` done, members back right after it | not stored until another mount asked | stored about 2 s later by the FUSE release, no program call |
 | `close()` and release both over while members still stopped | stored when another mount asked | the same |
+
+"Another mount asked": the mount's log shows the other mount's request recalling its delegation (command 112) just
+before it publishes; its own `stat()`, run just before, sends nothing.
 
 So 1b changes more than when the error comes: a repeated `fsync()` can now succeed, and a release can store the bytes by
 itself.
@@ -917,8 +922,14 @@ stored later **and** the program's retry appends it again: `record-0, record-1, 
 A local Linux file system also leaves an appended record in the file after a failed `fsync()`, so the same retry duplicates
 there too (general behaviour, not run here).
 
-`create()` itself answered `EBUSY` with group 2 stopped in some of the clusters, on both builds, six times in a row in
-two runs; those runs say nothing about these facts.
+Logs of every run (mounts `a.log`, `b.log`, members `n*.log`, scripts): `byhand-k397-four-facts-20261214.tar.gz`, sha256
+`4ac204389123f0d2b3ca5f45d269f0503553e403c181c677182570e8e26db69e`.
+
+**Sighting: `create()` answers `EBUSY` for a whole cluster's life.** With members 3 and 4 stopped, `create()` answered
+`EBUSY` after about 30 s in 7 of the 14 runs, on both builds (`devel.log`, `devel-5`, `head-3`, `-4`, `-5`, `-7`, `-8`),
+and no retry in the same cluster ever succeeded (24 retries in the four runs that retried six times, members continued
+between them). The other clusters created at once. In all 7 the first group-0 leader was member 1; in the 7 good ones it
+was member 1 twice. Where the leaders were at the time of the call was not recorded. Not investigated.
 
 ### K106 passes cited by this session, after the unknown-cell-name hole
 

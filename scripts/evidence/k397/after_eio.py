@@ -82,8 +82,8 @@ def after(a, b, name, ino, healed):
 
 
 def begin(a, name, flags=0):
-    """Creates the file with group 2 stopped. A create can itself answer EBUSY then (K372): continue the members and
-    start over under another name."""
+    """Creates the file with group 2 stopped. A create can itself answer EBUSY then: continue the members and try
+    another name. In the runs so far a cluster that did this never stopped, so a new run is what helps."""
     for again in range(6):
         lose()
         path = a.path / f'{name}{again or ""}'
