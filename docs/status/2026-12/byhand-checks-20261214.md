@@ -1163,11 +1163,14 @@ through `O_APPEND`; a write leaving a gap) `write()`, `fsync()` and `close()` re
 Logs (`fcstor005`, with the arm (a) runs): `byhand-k403-k397-fcstor005-cells-20261214.tar.gz`, sha256
 `d9cb0f2a80bd84605094f7669f16add24ba8f1efcbd33028b00cfe6d597a829b`.
 
-### `stat()` at the first moment of a one-member stop (arm (a), `fcstor012`)
+### `stat()` at the first moment of a one-member stop (arm (a), `fcstor005`)
 
 `scripts/evidence/k397/more_facts.py moment-a3` (group 2's leader stopped 20 s) and `moment-a4` (a follower), 3 runs
-each, all the same: at the stop `stat()` of a file with and without unwritten bytes, `open()`+`read()` and a second
-`write()` all succeed, and so do `fsync()`, `close()` and the second mount's read after. No error. The answers to
+each, `devel` `eda933d1e`, all the same: at the stop `stat()` of a file with and without unwritten bytes,
+`open()`+`read()` and a second `write()` all succeed, and so do `fsync()`, `close()` and the second mount's read after.
+No error. An earlier pass on the server-only `fcstor012` is not evidence (D117).
+
+The answers to
 `stat()`, `write()`, `open()` and `read()` took 0.0 s, so they came from the mount's own state; what reached the members
 during the stop is the write-back at the `close()` of the reading descriptor, which in two `moment-a3` runs took 5.0 s
 and succeeded.
