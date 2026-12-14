@@ -1015,6 +1015,19 @@ dropped the object, which would be a defect). It ends in the same two calls as `
 cut past a lost byte (`report_drop_rest`) removes the cached entries, so `read()` returns stored bytes (K201's mounted
 test). A removed inode (`dcache_retire_gone`) drops the entry and reports through `fsync()`/`close()`.
 
+### Private libfuse 3.18.3 and lazy unmount (by source)
+
+`fuse_session_unmount` calls `fuse_kern_unmount` (`lib/mount.c`, tag `fuse-3.18.3`, read upstream: no source tree is kept
+on the hosts). If the connection is already gone (`POLLERR`: an external `fusermount3 -u`, or an abort) it does nothing.
+If the file system is **still mounted**, every path is lazy: as root `fuse_mnt_umount(..., lazy=1)`; otherwise
+`umount2(MNT_DETACH)`, then `fusermount3 --unmount --quiet --lazy`. `efs-fuse` reaches it still mounted when its
+session loop ends on its own side: `SIGTERM`, `SIGINT` or `SIGHUP` (`fuse_set_signal_handlers`), a loop error, or a start
+failure after the mount. The detach comes before the last drain, so the path disappears while the client may still report
+`UNMOUNT DATA LOSS`. `SIGKILL` and `_exit` never reach it and leave a dead mount. A fenced mount does not end by itself,
+and the data-loss exit 1 after `fusermount3 -u` detaches nothing. K398's "clean unmount works" is a real
+`fusermount3 -u`: the test asserts `cluster.notes` is empty, and the harness writes a note when it has to fall back to
+`fusermount3 -uz` (`Mount.lazy` in `tests/k33_daemons.py`; `scripts/client.sh` `--force-discard` also detaches lazily).
+
 ### K106 passes cited by this session, after the unknown-cell-name hole
 
 - **`sixcut` control, 7 of 8 (xefs1):** shown to have run. Each of the seven passing controls counted four
