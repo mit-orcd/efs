@@ -96,10 +96,10 @@ The by-hand session removed trees under `~/efs/src` on fcstor005 by the patterns
 
 ## 6. Owed to me
 
-- K398: gates on the merged head and the two cells, then my landing word.
+- K398: for the landing word, the gate readout on the merged head and the RDMA re-format cell with `EFS_RDMA_DEV` from the tracker. Not holding the landing but holding the row at VERIFY: a re-format to fewer members on the same addresses with a mount left up, where the majority trigger may never fire; if red I change the trigger in a second landing. The test's 104 s are a budget question only.
 - K403: the by-source answer on "unresolved", the mounted run of `claude/k403-latch`, the three appender cells.
 - K397: the one-member 20 s cell; part 2.
-- K387: reruns on the merged head; then the GET pair and the list of sites.
+- K387: the GET pair in node order and the list of sites (the PUT order is landed).
 - K388: the clearing head with its three page lines; the answer on `k106_accept_starved`.
 - K399: the would-step-down counts and the unit.
 - K372: the source trace and the red-before with the outage cell.
@@ -132,5 +132,24 @@ The by-hand session removed trees under `~/efs/src` on fcstor005 by the patterns
 - `k106_accept_starved` under tsan, no race report in either failure:
   - devel: `fsync()` returned `EIO` after 32 to 35 s with one member not accepting. Not a D64 question. The defect is 30 s without progress while two of three members were healthy; that is the family of [K342](../k/K342.md) and K397 part 2. Recorded on K106 with the mount's give-up line; a cut item by the cut rule.
   - d3: the test's own step-down was refused ("target not caught up"). The test retries until the target has caught up, with no sleep and no raised bound.
+
+## 10. codex-1, K351 round 8 (reviewed Dec 14)
+
+Alpha 1.1; nothing blocks 1.0. The packed gate list in the [layout note](k351-layout-note-20261213.md) is not passed yet. Figures are codex-1's.
+
+Three consequences for the packed design:
+
+1. Preallocation is mandatory, and "written once" is the fastest state. Four writers on node9901, first writes: containers grown by the writes 26k fragments/s (below today's files at 33k); fallocated and unwritten 62k to 85k (one rotation of three never caught up); written once 85k. The cost of writing every byte twice during a first fill is unmeasured.
+2. The index is unresolved. Resident: 107.4 bytes per fragment (32-byte entries at 30% occupancy), about 165 GB for a full fcstor member against the note's 74 GB. On disk: 0.19 bytes per fragment and 72 to 80 µs more on read p95, but only for keys range-sorted by container. Interleaved identities and the write side are unmeasured.
+3. Start-up must not depend on inline records: 54 to 68 ms per container from inline records against 0.25 to 0.30 ms from a valid checkpoint table. At about 1.67 million containers per member that is 25 to 32 hours serial against 7 to 8 minutes. The design needs a bound on containers without a valid checkpoint.
+
+Also:
+
+- Five-minute arms on node9901: packed on prewritten slots 86k to 96k/s, today's files 32k to 34k at 4 writers and 49k at 16. That is the best case for packed (overwrite against file creation). Packed did not gain from 4 to 16 writers.
+- K351's cause at scale, node9900, today's layout: one free piece of 4 to 7 blocks left per file for 7.5 million files; rate 3,470/s falling to about 850/s; first-write p95 0.36 ms rising to 9.9 ms at 28% used. node9901 shows none of it (0.004 pieces per file). The geometry difference is asked for.
+- Frees at batch 64 and 1,024: files 23k to 28k/s with a barrier p95 of 3 to 44 ms; packed 57k to 69k/s with a barrier p95 under 0.1 ms. A packed free returns no space to XFS.
+- The kill matrix (24 cases, no counted fragment missing) shows the rebuild logic, not durability. Power loss stays the gate item and is in the VM block, with a cut during first writes into unwritten containers.
+- Gate list, B items: 1, 2 and 6 partly measured; 3 partly; 4, 5, 7, 8 and 9 open. The slot size D124 waits for (64 KiB slots with a record table) is still unmeasured.
+- Round 9 block given to the user for codex-1: close node9901 without the replay; the VM items with K356's full store first; then an index for interleaved identities with its write cost, packed on node9900, the first-fill cost of each container state at 16 writers, reuse uncapped after churn, 64 KiB slots with a record table, the checkpoint bound and parallel rebuild, `xfs_info` of both stores.
 
 Not checked by me: gate outputs, the unit tests of K387 and K403, the code lines sessions cite for K403 and K404.
