@@ -7,11 +7,12 @@ K220 on live mounts, one private three-member TCP cluster on one host:
 2. which write()s of the caller remove set-user-ID/set-group-ID bits: mount A holds the file open for writing, mount B
    (another client) runs chmod, A write()s, B stat()s. `local` is the same sequence on a file in TMPDIR.
 Exit 0 when every cell ran; the modes are reported. With --check, also assert what this branch is meant to do
-(older heads: leave it off). Linux, FUSE. Build first: make all efsd.
+(older heads: leave it off).
+With --k392, only the K392 cells (see k392()). Linux, FUSE. Build first: make all efsd.
 mount(8) drops the environment: for `mount -t` and fstab, an `efs-fuse` (here: a wrapper that execs the tree's) must be
 in /usr/local/bin or /usr/bin, e.g. bind-mounted over /usr/local/bin inside an
 `unshare -Urm --propagation slave` namespace."""
-import os, platform, shutil, stat, subprocess, sys, tempfile, time
+import errno, os, platform, shutil, stat, subprocess, sys, tempfile, time
 from pathlib import Path
 
 tree = Path(sys.argv[1]).resolve()
@@ -151,6 +152,40 @@ def cell(case, a, b):
     return got, after, closed
 
 
+def call(name, fn):
+    try:
+        r = fn()
+        print(f'  {name} -> {r}', flush=True)
+    except OSError as e:
+        print(f'  {name} -> -1 {errno.errorcode[e.errno]}', flush=True)
+
+
+def k392(c, a, b):
+    """K392 (--k392): the order of chmod() and open(), a mode without set-ID bits, fchmod(), and what is left after
+    the write() that fails: the next write(), fsync() and close() on the same descriptor, then a fresh mount."""
+    for name in ('chmod_before_open', 'held_chmod_0600', 'held_fchmod_06755', 'held_chmod_06755'):
+        os.close(os.open(a.path / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o755))
+        if name == 'chmod_before_open':
+            os.chmod(a.path / name, 0o6755)
+        fd = os.open(a.path / name, os.O_WRONLY)
+        if name == 'held_chmod_0600':
+            os.chmod(a.path / name, 0o600)
+        if name == 'held_fchmod_06755':
+            os.fchmod(fd, 0o6755)
+        if name == 'held_chmod_06755':
+            os.chmod(a.path / name, 0o6755)
+        print(f'{name}: B stat() mode {mode(b.path / name)}')
+        call('write', lambda: os.write(fd, b'b' * 4096))
+        call('second write', lambda: os.write(fd, b'c' * 4096))
+        call('fsync', lambda: os.fsync(fd))
+        call('close', lambda: os.close(fd))
+        fresh = Mount(c, 3, 'fresh-' + name)
+        data = (fresh.path / name).read_bytes()
+        print(f'  fresh mount: size {len(data)}, mode {mode(fresh.path / name)}, bytes ' +
+              ''.join(f'{chr(x)}x{data.count(x)} ' for x in sorted(set(data))), flush=True)
+        fresh.close()
+
+
 work = Path(tempfile.mkdtemp(prefix='efs-k220-mc-', dir=os.environ.get('TMPDIR')))
 env = dict({k: v for k, v in os.environ.items() if not k.startswith('EFS_FAULT_')}, EFS_TRANSPORT='tcp')
 c = Cluster(work, 'c', [1, 2, 3], env)
@@ -163,6 +198,9 @@ try:
     a, b = Mount(c, 1, 'a'), Mount(c, 2, 'b')
     print('plain: /proc/mounts:', *line(a.path))
     expect('nosuid' in line(a.path)[0].split()[3].split(','), 'a plain mount is nosuid')
+    if '--k392' in sys.argv[2:]:
+        k392(c, a, b)
+        raise SystemExit(0)
     for case in ('unseen', 'seen_stat', 'seen_fstat_unpublished', 'own_chmod', 'peer_removed'):
         # unseen: the known limit. uid 0 keeps the bits; peer_removed's writer must not put them back.
         want = '0o6755' if case == 'unseen' or (os.getuid() == 0 and case != 'peer_removed') else '0o755'
