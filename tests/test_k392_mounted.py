@@ -92,6 +92,8 @@ CELLS = ('own_chmod', 'warmed', 'chmod_before_open', 'held_0600', 'held_fchmod',
 
 
 def main(names):
+    if set(names) - set(CELLS):  # an unknown name would run the plain own_chmod shape under its name
+        sys.exit(f'unknown cell: {sorted(set(names) - set(CELLS))}')
     if os.getuid() == 0:
         print('NOTRUN: test_k392_mounted (root keeps the set-ID bits)')
         return 77
