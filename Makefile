@@ -892,6 +892,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_k05_mount_gate.py
 	python3 tests/test_put_ticket_owner.py
 	python3 tests/test_k171_ticket_wait.py
+	python3 tests/test_k397_file_grant.py
 	python3 tests/test_put_ticket_compact.py
 	python3 tests/test_stage3_tiny_ticket_rounds.py
 	python3 tests/test_stage3_round_phases.py

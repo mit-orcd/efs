@@ -254,9 +254,11 @@ static int ledger_add(efs_ino_t ino, uint32_t ci, uint64_t gen,
     p.ino = ino;
     p.chunk_index = ci;
     p.inode_gen = gen;
-    uint64_t (*grant)(efs_ino_t, uint64_t) =
+    int (*grant)(efs_ino_t, uint64_t, uint64_t *) =
         __atomic_load_n(&g_client.delegation_grant, __ATOMIC_ACQUIRE);
-    p.delegation_grant = grant ? grant(ino, gen) : 0;
+    int confirmed = grant ? grant(ino, gen, &p.delegation_grant) : EFS_OK;
+    if (confirmed != EFS_OK)
+        return confirmed;
     const struct efs_chunk_rec *source = efs_replay_source;
     if (source && source->ino == ino && source->chunk_index == ci &&
         (source->file_generation != gen || source->delegation_grant != p.delegation_grant))
