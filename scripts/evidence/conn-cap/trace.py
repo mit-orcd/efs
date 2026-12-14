@@ -217,7 +217,7 @@ try:
     say('T0 wall', time.strftime('%H:%M:%S', time.gmtime()), 'UTC')
     for i in (1, 2, 3):
         k.EFSD = STOCK if ARM == 'one' and i != ONE else k.root / 'tests/faults/efsd'
-        c.start(i, join=None if i == 1 else 1, quota='12G')
+        c.start(i, join=None if i == 1 else 1, quota=os.environ.get('QUOTA', '12G'))
         if i == 3:
             c.wait_voters((1, 2, 3), lambda i, v: v == {0: (1, 7), 2: (1, 7)}, timeout=60)
     k.place_leaders(c, 1, groups=(0, 2), timeout=15)

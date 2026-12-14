@@ -90,3 +90,14 @@ rep('''        if (live > EFS_SERVER_MAX_CONNS) {
             cap_n++;
 ''')
 p.write_text(s)
+
+p = pathlib.Path('src/client/node_cache.c'); s = p.read_text()
+rep('''    if (g_client.node_fail_streak[idx] < 1000)
+        g_client.node_fail_streak[idx]++;
+    if (g_client.node_fail_streak[idx] >= EFS_NODE_DOWN_FAILS)''', '''    if (g_client.node_fail_streak[idx] < 1000)
+        g_client.node_fail_streak[idx]++;
+    /* caller = offset from this function: addr2line -e efs-fuse <nm address of it + offset> */
+    fprintf(stderr, "cap-note-fail node=%u streak=%d caller=%ld\\n", (unsigned)node_id, g_client.node_fail_streak[idx],
+            (long)((char *)__builtin_return_address(0) - (char *)efs_client_node_note_fail));
+    if (g_client.node_fail_streak[idx] >= EFS_NODE_DOWN_FAILS)''')
+p.write_text(s)
