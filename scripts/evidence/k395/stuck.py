@@ -10,6 +10,12 @@
   `efs-mgmt raft-status 127.0.0.1:<port>` (member n is at the run's first port + n - 1).
 `by` covers only the two event entry points patched below. The patch shifts the line numbers of inode_rpc.c, progress.c
 and ll_run.c.
+It also adds `k395ask:` in raft_host.c (a member's failed request for a group it does not host: whom it asked, the
+skipped member, the remembered leader, the heartbeat marks; at most 4,000 lines a process) and, in the test, `k395open:`
+(for each failed open(), after the flags clear, what stat() of the name says through a fresh mount). Round one of Dec 14
+ran an earlier version that read raft-status from inside the test, which hangs.
+The outside watcher, while a copy's log shows `k395stuck:` (i = the copy, port of member m = 19000 + i*200 + m - 1):
+    for m in 1 4; do timeout 20 ./efs-mgmt raft-status 127.0.0.1:$((19000+i*200+m-1)); done   # twice, 20 s apart
 
 The member-side trace of the page: `timeout -s INT 12 gdb -p <member 1 efsd pid> -batch -nx -x bp.gdb`, with bp.gdb:
     set pagination off

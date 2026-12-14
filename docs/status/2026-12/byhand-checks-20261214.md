@@ -516,7 +516,9 @@ The kept lines and gdb stacks: `byhand-k395-stuck-fe66bf76a.tar.gz` (sha256
 
 ## K397: client loops that call again after a try ended (Dec 14, fifth follow-up)
 
-From the source at devel `a97471843`; only the first row was seen at run time. "Budget" is D64's 30 s without progress.
+From the source at devel `a97471843`; only the first row was seen multiplying at run time. "Budget" is D64's 30 s without
+progress. Method: loops counted by a `tries`, `attempt`, `round` or `pass` counter, and callers that go on after `BUSY`,
+`NET`, `AGAIN` or `DRAIN_BUDGET`. The `for (;;)` loops of `write.c`, `read.c` and `append.c` were not all read.
 
 **Multiplies the budget:**
 
@@ -531,11 +533,19 @@ Its callers check their own budget only **between** tries, so one try is this wh
 
 | Call | Loop | What bounds it |
 |---|---|---|
-| metadata calls, `open()`'s LOOKUP and CREATE (`inode_rpc.c`, `attempt < 16`) | 16 sends | one `efs_wait_begin` before the loop; 16 is a cap on sends only without a deadline. One `open()` runs two such calls, each with its own budget after the one before it succeeded |
+| metadata calls, `open()`'s LOOKUP and CREATE (`inode_rpc.c`, `attempt < 16`) | 16 sends | one `efs_wait_begin` before the loop. Without a deadline the 16 sends end LOOKUP first, at about 16 s (`retry-stop type=43 attempts=16`), under the 30 s budget |
 | session commands, put ticket, degraded mark (`bounded \|\| attempt < 8`) | 8 | one wait before the loop |
 | REPORT rounds (`write.c`, report loop; 7 attempts for a non-STALE error) | 7 | the caller's applied wait, or 8 s, checked at the top of every round; `report_resolve` has one wait |
 | commit (`data_commit.c`) | 2 passes, 2 attempts | one deadline of one budget |
 | append reservation (`append.c`, `attempt < 400`) | 400 | one `moving` wait checked every attempt |
+
+A program saw `open()` return `EIO` after 16 to 38 s here (16 to 55 s in the pairs). The 32 s ones are consistent with two
+`open(O_CREAT)` in one directory run one after the other by the kernel: completions came 16 s apart, one per thread in
+turn. That reading is inferred, and the 48 to 55 s of the pairs are not explained.
+
+Also read, none multiplies: `rpc_send_recv_admitted` sends again only after an answered `UNREGISTERED`;
+`append_flush_room_run` goes on only after `DRAIN_BUDGET` and a wait for cache room; the publication ack and the read
+re-probe repeat once.
 
 `write.c`'s 16 held-record rounds end on a deadline, on the applied wait or on the K190 and K231 exits; which one ends a
 held round with no deadline was not traced. `flock` (30 s clock), close's release (250 spins, the deadline), `rmdir`
@@ -562,9 +572,16 @@ copies every one of member 1's 1,677 to 4,105 logged asks had `missed=0` (the he
 answering) and none had member 4 as the noted leader (the log stops at 4,000 lines per process, so two copies are cut
 short). Member 1 then takes the first member that hosts group 2: member 2. A silent member usually uses the whole 400 ms
 of the ask, so the next ask starts again at member 2 (`skip=-1` on 1,901 of 2,687 in one copy); when there is time for a
-second try it goes to member 3. Their `NOT_PRIMARY` replies carry no hint, or member 3, which had handed group 2 on.
-Over round one's logs on both hosts there is one request to member 4. Unstuck copies mostly had members 2 and 3 marked
-as missing heartbeats at some point, or had member 4 noted (8 of 12); the other 4 show neither.
+second try it goes to member 3. Most failed asks are `rc=-13`: no connection in the time left, not a reply. Where they
+did reply `NOT_PRIMARY`, the hint was empty or member 3, which had handed group 2 on.
+Over round one's logs on both hosts there is one request to member 4. Of the 12 unstuck copies, 9 had members 2 and 3
+marked as missing heartbeats at some point or had member 4 noted; the other 3 show neither. The stuck copies logged
+1,080 to 2,085 failed session reads of group 2 (command 9 sub 0), the unstuck ones 0 to 4. Whether an unstuck copy's
+client session belongs to group 0, so that member 1 never needs group 2, is **not determined**: these logs show failures
+only.
+
+**`close()` too, from the stack:** the first stuck copies had a `ll_flush_run` thread in the same `efs_client_put_admit`.
+`close()` was not timed.
 
 **Member state from inside the test cannot be read while the call is stuck:** starting any process from the test hangs,
 most likely because the child closes its inherited descriptor on the mount. Read it from outside.
@@ -574,7 +591,7 @@ most likely because the child closes its inherited descriptor on the mount. Read
 | errno | Calls | Time in the call | File afterwards |
 |---|---|---|---|
 | `EBUSY` | 3 | 30.0 to 30.4 s | **exists** (size 0) in 2, absent in 1 |
-| `EIO` | 70 | 16 to 32 s | absent in all 70 |
+| `EIO` | 70 | 16 to 38 s | absent in all 70 |
 
 So `open()` can report `EBUSY` for a create that happened, and a retry with `O_EXCL` then gets `EEXIST`. Absent means
 absent at the check, 20 s or more after the flags cleared. Stuck copies of round one were killed by the run's time limit
@@ -583,10 +600,22 @@ before the check.
 **`K106_KEEP`:** `tests/store_root.py` now prints `kept store <path>` at exit for every store it keeps (any test, kept on
 purpose or after a failure). A test killed by a signal prints nothing.
 
-Lines kept, in the folder named above: `byhand-k397-r1-fcstor003.tar.gz` (sha256 `d65e154b04da…`),
-`byhand-k397-r1-fcstor005.tar.gz` (`bd057be90ab1…`), `byhand-k397-r2-fcstor003.tar.gz` (`029ee88f50bb…`),
-`byhand-k397-r2-fcstor005.tar.gz` (`f1fc038479b0…`). Every tree and store of these runs was removed and both hosts
-released.
+Lines kept, in the folder named above:
+
+- `byhand-k397-r1-fcstor003.tar.gz` sha256 `d65e154b04daaceedc041c9cb9ca6965c32c2eadee44275806324756b90fccb5`
+- `byhand-k397-r1-fcstor005.tar.gz` sha256 `bd057be90ab1448bef794eeab748e1d9cb62821047b209192d425f270688778b`
+- `byhand-k397-r2-fcstor003.tar.gz` sha256 `029ee88f50bbbe042a9d374393fc089ebb61dccb6b2570f208c26d4034576316`
+- `byhand-k397-r2-fcstor005.tar.gz` sha256 `f1fc038479b05b4b62c434ac4cc89b092fc0b3a2a4f9796f6b5b528c2177cac1`
+
+Every tree and store of these runs was removed and both hosts released.
+
+To reproduce: take `fe66bf76a`, put devel's `tests/test_k106_accept_starved.py` over it, run
+`python3 scripts/evidence/k395/stuck.py TREE`, `make all efsd efs-fuse efs-mgmt tests/faults/efsd`, then 8 copies at once
+(`i` = 0 to 7), each with its own port range; the watcher that reads the members is in the script's docstring.
+
+```bash
+EFS_STORE_ROOT=/data1/NN/RUN EFS_MOUNT_ROOT=/tmp/efs/mounts/RUN EFS_TRANSPORT=tcp EFS_EVIDENCE_REUSE=1 K106_KEEP=1 EFS_EVIDENCE_PORTS=19000-19199 timeout -k 30 1500 python3 tests/test_k106_accept_starved.py sixcut
+```
 
 ## Limits
 
