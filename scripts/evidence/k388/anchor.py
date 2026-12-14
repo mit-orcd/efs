@@ -103,19 +103,22 @@ try:
             assert Path(hold + '.held').exists(), 'the second request never came'
             if case == 'umount':  # unmount of A while its probe waits for the inode lock
                 time.sleep(1)
-                sh.stdin.write(f'fusermount3 -u {A.path} 2>/dev/null; echo $?; fusermount3 -uz {A.path}; echo $?\n')
-                sh.stdin.close()
-                busy, lazy = sh.stdout.read().split()
-                A.closing = True
-                Path(hold + '.go').touch()
+                sh.stdin.write(f'fusermount3 -u {A.path} 2>/dev/null; echo $?; read go; fusermount3 -u {A.path}; echo $?\n')
+                sh.stdin.flush()
+                busy = sh.stdout.readline().strip()
+                Path(hold + '.go').touch()  # the held request is released
                 wa.join(60)
                 os.close(afd)
                 os.close(bfd)
+                sh.stdin.write('go\n')
+                sh.stdin.close()
+                again = sh.stdout.read().strip()
+                A.closing = True
                 try:
                     A.p.wait(30)
                 except Exception:
                     pass
-                print(f'CASE {case}: fusermount3 -u rc {busy}, -uz rc {lazy}; A pwrite() {a_out}; daemon exit {A.p.poll()}; '
+                print(f'CASE {case}: fusermount3 -u rc {busy} while held, {again} after; A pwrite() {a_out}; daemon exit {A.p.poll()}; '
                       f'size seen by C {size_of(C.path / name)}', flush=True)
                 continue
             if case == 'kill':  # A's daemon dies while its probe waits for the inode lock
