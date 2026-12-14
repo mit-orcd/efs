@@ -523,8 +523,9 @@ Historical October 22 legend (retained):
 | K397 | fsync() does not return for minutes on a cluster with a working majority: the put-ticket admission is tried again up to 50 times after each try ended with no progress | Client no-progress rule (D64) on retry loops; member's leader lookup | OPEN | yes | [K397](k/K397.md) |
 | K398 | inode numbers are kept from reuse only by the allocator watermark; every create writes generation 1, so a watermark that ever goes back gives an old descriptor another file's data | Metadata inode allocation; identity of a file across its lifetime | OPEN | no | [K398](k/K398.md) |
 | K399 | a raft leader whose followers cannot reach it stays leader and commits nothing; there is no check-quorum step-down | Metadata raft leadership; liveness of a group when links are one-way | OPEN | yes | [K399](k/K399.md) |
+| K400 | several asynchronous direct-I/O requests in flight per thread, restored with a modelled order rule (alpha 1.2) | Client FUSE capability FUSE_CAP_ASYNC_DIO and the K388 order model; alpha 1.2 (the user, Dec 14, D129; D123) | OPEN | no | [K400](k/K400.md) |
 
-Current counts: 20 FIXED / 231 VERIFIED / 27 VERIFY / 10 CLOSED / 9 DECIDED / 102 OPEN (399 rows).
+Current counts: 20 FIXED / 231 VERIFIED / 27 VERIFY / 10 CLOSED / 9 DECIDED / 103 OPEN (400 rows).
 <!-- K-REGISTER:END -->
 
 
