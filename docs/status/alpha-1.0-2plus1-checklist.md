@@ -336,7 +336,7 @@ Historical October 22 legend (retained):
 | K210 | link() sent a second time while the first copy is still served returns EEXIST for the link it made | server, a repeated namespace request across a leader change (one client) | VERIFIED | no | [K210](k/K210.md) |
 | K211 | pwrite() beside another mount's O_APPEND write() on one file: fsync() returns EIO (at the end: both mounts; below the size or past the end: the pwrite() mount) | client and server, publication beside an open append reservation of another client | VERIFIED | yes | [K211](k/K211.md) |
 | K212 | read() in 4 KiB steps of a file written by O_APPEND writers takes about 5 ms per call | client, read path over append records (performance) | VERIFIED | no | [K212](k/K212.md) |
-| K213 | Five tests failed once or a few times under load with no error returned to an application | tests under load; member and daemon behaviour, causes unknown | OPEN | no | [K213](k/K213.md) |
+| K213 | Five tests failed once or a few times under load with no error returned to an application | tests under load; member and daemon behaviour, causes unknown | OPEN | yes | [K213](k/K213.md) |
 | K214 | read() can leave old bytes in a partial page (first or last) of the caller's buffer when the process forks during the call (every open uses direct I/O) | client and kernel: FUSE direct I/O with fork() in the reading process (limit for applications) | CLOSED | no | [K214](k/K214.md) |
 | K215 | A late copy of a publication record of an already committed transaction can leave a file busy | server, a delayed first copy of a transaction step (three orders, apply level) | OPEN | no | [K215](k/K215.md) |
 | K216 | test_pump_logging fails when a member serves its first data request in the last 5 s before the test reads the logs | test, a known window of its own check (member I/O statistics line) | VERIFIED | no | [K216](k/K216.md) |
@@ -509,8 +509,9 @@ Historical October 22 legend (retained):
 | K383 | a member whose store recovery never finishes (endless retry or FAILED) refuses COMMIT with no bound; stripes written meanwhile stay one fragment short while fsync() returns 0 | Server store recovery (`recovery.c` 416 retry, `rv_fail`; `store.c` 2019 `recovery_uncertain`); found on the K382 page, section 3 | VERIFY | yes | [K383](k/K383.md) |
 | K384 | fsync() or close() returns 0 while the file's chunk mapping is still in an uncommitted background REPORT; a client death then loses the bytes with no error | Client publication slot (`client/write.c` 1919 `dirty_snap_take_record`, 1364 slot, 418 `report_retry_without_identity`, 7265/7272 marks); found by the K374 session while sizing K382 commit 2 | VERIFY | yes | [K384](k/K384.md) |
 | K385 | after a member restart, a stripe with all three fragments acknowledged is recorded as degraded and rebuilt needlessly | Client data path after a member restart; found by the K369 session in the k36 series, forced on devel | OPEN | no | [K385](k/K385.md) |
+| K386 | one write(), fsync() or close() in test_k122_same_chunk multi8 takes 10.9 to 13.4 s against its 8 s bound on devel | Client call latency under eight writers on one chunk; seen in the test-long room gate | OPEN | yes | [K386](k/K386.md) |
 
-Current counts: 20 FIXED / 233 VERIFIED / 24 VERIFY / 9 CLOSED / 9 DECIDED / 90 OPEN (385 rows).
+Current counts: 20 FIXED / 233 VERIFIED / 24 VERIFY / 9 CLOSED / 9 DECIDED / 91 OPEN (386 rows).
 <!-- K-REGISTER:END -->
 
 

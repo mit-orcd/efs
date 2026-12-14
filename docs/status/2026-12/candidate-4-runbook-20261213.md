@@ -151,6 +151,7 @@ Candidate 4 is not cut until each row below has landed and has a plan line whose
 | K382 | the times fix's own commit: no member decision reads a client clock (with K374, K376, K377) | MT fails until the cases land |
 | K379 | the truncate sweep without both groups local: fix after K369, 4- and 6-member space-returns cases | K379C fails until they land |
 | K033, K256 harness changes | `--transport`/`--rdma-dev`; mounts under `/tmp/efs/mounts` | existing; changed, neither run |
+| lane E rehearsal | lane E (amd: unit and long groups, SC, ...) rehearsed once before the cut, as soon as amd is free of the K385 gate; any test red on devel in a candidate group is a cut item (K386, K213's k122 case) | existing groups |
 | K283, K293 cells | the cells fable asked for (leader change and restart before RETIRE; rmdir of a just-renamed directory and a cross-directory rename onto a name being unlinked) | `K283C`, `K293C` |
 
 ## Runs outside the lanes (fable, Dec 13)
