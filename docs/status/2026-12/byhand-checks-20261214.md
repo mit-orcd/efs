@@ -458,7 +458,9 @@ It is in the put-ticket ADMIT of one chunk, sent to **member 1**, the leader of 
   waiting for the writers). So the suspicion that each hand-over or leader change resets the clock is not borne out.
 
 This path does not involve member 2 knowing group 0's leader, so a fix that only teaches member 2 the leader leaves it.
-No row covers it (K348 is one `fsync()` `EIO` under load; K396 is a clock that is not reset when it should be).
+In fable's terms these are retries that move nothing for the call. Against the rows: K396 is a clock that is not reset when it
+should be; K348 is one `fsync()` `EIO` under load; K300 is stalled directory calls; [K171](../k/K171.md) is the same
+admission path, and its event wait covers a full put stream, not this branch (BUSY with the stream not full).
 
 ### The 90 s `fsync()` of the first 8 copies
 
