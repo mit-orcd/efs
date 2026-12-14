@@ -41,6 +41,7 @@ static struct efs_msg_publication_reply request(const struct efs_msg_publication
 }
 int main(int argc,char **argv)
 {
+    efs_declare_admin();
     assert(argc==6);base=(unsigned)atoi(argv[1]);
     g_client.node_count=4;g_client.export_id=1;
     for(unsigned i=0;i<4;i++) {

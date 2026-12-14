@@ -33,6 +33,7 @@ static struct packet pack(uint8_t type,const void *body,uint32_t bytes,const str
 }
 int main(int argc,char **argv)
 {
+    efs_declare_admin();
  assert(argc==4 || argc==5 || argc==6);unsigned port=atoi(argv[1]);efs_ino_t parent=strtoull(argv[2],0,10);
  if(argc==6 && !strcmp(argv[4],"cold")){
   assert(!strcmp(argv[4],"cold"));struct packet old[7];FILE *f=fopen(argv[5],"rb");assert(f);

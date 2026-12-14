@@ -62,4 +62,8 @@ for p in sorted(files):
     seen += here
 assert seen, 'no hand-built declarations found; update the patterns'
 assert not bad, f'protocol {ver}: ' + '; '.join(bad)
+# K398: the operator bit is said by efs-mgmt and the harnesses, each in its own main(); never by the mount.
+admin = sorted(str(f.relative_to(root)) for f in (root/'src').rglob('*.c')
+               if re.search(r'efs_declare_admin\(\)|EFS_HELLO_F_ADMIN', f.read_text()))
+assert admin == ['src/common/protocol.c', 'src/mgmt/efs_mgmt.c'], f'the operator declaration is said in {admin}'
 print(f'hand-built declarations: {seen} sites on protocol {ver} PASS')

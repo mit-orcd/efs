@@ -914,7 +914,6 @@ int efs_connect_declared(const char *host, uint16_t port)
         return -1;
     efs_set_recv_timeout(fd, EFS_IO_TIMEOUT_MS);
     efs_set_send_timeout(fd, EFS_IO_TIMEOUT_MS);
-    efs_declare_admin(); /* a tool dials this way */
     int rc = efs_fd_declare(fd);
     if (rc != EFS_OK) {
         efs_telemetry_log(0, "efs: %s:%u refused or did not answer the protocol %u "

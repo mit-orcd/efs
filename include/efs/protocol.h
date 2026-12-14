@@ -503,7 +503,7 @@ struct efs_msg_client_hello_reply { int32_t rc; uint32_t version; uint64_t clust
 /* This process mounted `cluster`: it declares it. An answer from another one is EFS_ERR_FOREIGN, an answer that
  * names none is EFS_ERR_UNFORMED: nothing more is sent on either connection. */
 void efs_declare_mounted(uint64_t cluster);
-/* An operator tool that dials without efs_connect_declared and mounted nothing. */
+/* An operator tool or harness, which mounted nothing, says so once. Never efs-fuse, never from the environment. */
 void efs_declare_admin(void);
 /* This process is a member of `cluster`: its gate answers it and refuses a declaration of another one. */
 void efs_declare_member(uint64_t cluster);

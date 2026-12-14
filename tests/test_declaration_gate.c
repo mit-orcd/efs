@@ -410,12 +410,12 @@ static int test_rdma_path(void)
 }
 
 /* K398: each side refuses a nonzero cluster that differs from its own; 0 on either side is no verdict. */
-static void member_answers(uint64_t member, uint64_t declared, int refused)
+static void member_answers(uint64_t member, uint64_t declared, uint64_t features, int refused)
 {
     int sv[2];
     CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0, "socketpair");
     struct efs_conn *srv = efs_conn_wrap_tcp(sv[1], 1);
-    struct efs_msg_client_hello h = {{'E', 'F', 'S', 'P'}, EFS_PROTOCOL_VERSION, 0, declared};
+    struct efs_msg_client_hello h = {{'E', 'F', 'S', 'P'}, EFS_PROTOCOL_VERSION, features, declared};
     struct efs_decl_gate g = {0};
     uint8_t type = 0;
     void *rep = NULL;
@@ -503,10 +503,11 @@ static void test_protocol_25(void)
 }
 static void test_cluster_identity(void)
 {
-    member_answers(7, 7, 0);
-    member_answers(7, 0, 0);
-    member_answers(0, 7, 0);
-    member_answers(7, 9, 1);
+    member_answers(7, 7, 0, 0);
+    member_answers(7, 0, 0, 0);
+    member_answers(0, 7, 0, 0);
+    member_answers(7, 9, 0, 1);
+    member_answers(7, 9, EFS_HELLO_F_ADMIN, 1); /* the operator bit excuses 0, never another cluster */
     limited(0, 0, EFS_MSG_INODE_LOOKUP, EFS_GATE_REFUSE);
     limited(0, 0, EFS_MSG_MEMBERSHIP_READ, EFS_GATE_DISPATCH);
     limited(0, 0, EFS_MSG_LIST_NODES, EFS_GATE_DISPATCH);
