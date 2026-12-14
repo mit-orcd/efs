@@ -1127,6 +1127,7 @@ each, `devel` `eda933d1e`, all the same: at the stop `stat()` of a file with and
 `open()`+`read()` and a second `write()` all succeed, and so do `fsync()`, `close()` and the second mount's read after.
 No error. An earlier pass on the server-only `fcstor012` is not evidence (D117).
 ### K403: why the error was "unresolved", and the change (branch `claude/k403-latch`; no mounted run yet)
+### K403: why the error was "unresolved", and the change (branch `claude/k403-latch`)
 
 **Why it exists.** `unresolved` is D27's sticky state (user, Oct 2): a stalled record keeps its dirty bytes, every
 `fsync()`/`close()` answers `EIO` while it does, and only its publication ends that. `publish-stalled` still does exactly
@@ -1148,3 +1149,26 @@ Run so far (Mac): the sliced harnesses `test_k201_ordered_size`, `test_k38_stale
 `test_wb_runtime` and eight others pass. Owed: `tests/test_k403_write_latch.py` red on `devel` and green here; the K190,
 K382, K217 and K201 mounted cells; ASan and TSan; `make -i test` against `devel`; a `tests/budgets.tsv` row for the new
 test, from a measured run.
+
+**Mounted runs (Dec 14, `fcstor012`, TCP, loopback, three members; `devel` `8f6b8fd79` against the branch merged with
+it, `e644818ff`).** `tests/test_k403_write_latch.py`: red on `devel` 3 of 3 (31 failed checks each: the retried
+`fsync()` and every later `write()`, `fsync()`, `close()` are `EIO` in all five cells), green on the branch 3 of 3.
+`devel` then moved (`2d7ab7f52`, K387's connection order, same file); the branch carries it from `708c11619`, and the
+gates on that head are recorded below when they end.
+
+**Past the published size** (`... past`, printed, no assert), 3 runs each, the same on `devel` and on the branch: after
+the first `fsync()` `EIO`, `stat()` gives the published size 262144, and in all three cells (write at that size; the same
+through `O_APPEND`; a write leaving a gap) `write()`, `fsync()` and `close()` return `EIO` and the size stays.
+
+Logs: `byhand-k403-cells-20261214.tar.gz`, sha256
+`408f2c84e98cbffdd9337eb7c731cb57039fd2d2665f7d6b335af8d29281a49a`.
+
+### `stat()` at the first moment of a one-member stop (arm (a), `fcstor012`)
+
+`scripts/evidence/k397/more_facts.py moment-a3` (group 2's leader stopped 20 s) and `moment-a4` (a follower), 3 runs
+each, all the same: at the stop `stat()` of a file with and without unwritten bytes, `open()`+`read()` and a second
+`write()` all succeed, and so do `fsync()`, `close()` and the second mount's read after. No error. The answers to
+`stat()`, `write()`, `open()` and `read()` took 0.0 s, so they came from the mount's own state; what reached the members
+during the stop is the write-back at the `close()` of the reading descriptor, which in two `moment-a3` runs took 5.0 s
+and succeeded.
+
