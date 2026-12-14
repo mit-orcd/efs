@@ -340,7 +340,7 @@ Historical October 22 legend (retained):
 | K214 | read() can leave old bytes in a partial page (first or last) of the caller's buffer when the process forks during the call (every open uses direct I/O) | client and kernel: FUSE direct I/O with fork() in the reading process (limit for applications) | CLOSED | no | [K214](k/K214.md) |
 | K215 | A late copy of a publication record of an already committed transaction can leave a file busy | server, a delayed first copy of a transaction step (three orders, apply level) | OPEN | no | [K215](k/K215.md) |
 | K216 | test_pump_logging fails when a member serves its first data request in the last 5 s before the test reads the logs | test, a known window of its own check (member I/O statistics line) | VERIFIED | no | [K216](k/K216.md) |
-| K217 | After fsync() fails with EIO, the writer's mount keeps returning the dropped bytes from read(), also over another mount's later write | client, read cache after a given-up publication (one mount shows bytes that are not in the file) | VERIFIED | yes | [K217](k/K217.md) |
+| K217 | After fsync() fails with EIO, the writer's mount keeps returning the dropped bytes from read(), also over another mount's later write | client, read cache after a given-up publication (one mount shows bytes that are not in the file) | VERIFY | yes | [K217](k/K217.md) |
 | K218 | utimens() returns EBUSY on a healthy cluster when eight processes set times on eight files through one mount | server answers busy on the mount's own operation-id record; the mount's window of 16 operation ids then refuses other calls | VERIFIED | yes | [K218](k/K218.md) |
 | K219 | O_APPEND write() and fsync() return EIO or a short count with no member down when a server step of the append comes more than 5 s after the one before | server, the 5 s transaction scan against a transaction its own member still drives (forced with a hold) | VERIFIED | yes | [K219](k/K219.md) |
 | K220 | Every write() by a non-root process waits for one attribute read from the metadata member first: 4 KiB writes run at one eighth of the earlier rate | client, write path: set-ID clearing before a write asks the metadata member each time (performance; by reading also availability) | VERIFY | yes | [K220](k/K220.md) |
@@ -527,7 +527,7 @@ Historical October 22 legend (retained):
 | K401 | random reads of 128 KiB or more start a sequential prefetch every time and fetch about 15 times the fragments they need (alpha 1.2) | Client read path, prefetch size trigger; alpha 1.2 (fable, Dec 14) | OPEN | no | [K401](k/K401.md) |
 | K402 | no session expires by itself: a killed or powered-off client blocks other clients until an operator fences it (alpha 1.1, automatic session expiry) | Server sessions and leases, fencing; alpha 1.1 (the user, Dec 14, D133) | OPEN | no | [K402](k/K402.md) |
 
-Current counts: 20 FIXED / 231 VERIFIED / 27 VERIFY / 10 CLOSED / 9 DECIDED / 105 OPEN (402 rows).
+Current counts: 20 FIXED / 230 VERIFIED / 28 VERIFY / 10 CLOSED / 9 DECIDED / 105 OPEN (402 rows).
 <!-- K-REGISTER:END -->
 
 
