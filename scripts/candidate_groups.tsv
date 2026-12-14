@@ -17,7 +17,7 @@ K384C	tcp	3	1	60	placeholder (fable, Dec 13): fails until the cases land	-	echo 
 K387C	tcp	3	1	60	placeholder (fable, Dec 13): fails until the cases land	-	echo 'K387 connection-cap cases not landed'; exit 1
 K388C	tcp	3	1	60	placeholder (fable, Dec 13): fails until the content case is green and in G	-	echo 'K388 content case not green'; exit 1
 K389C	tcp	3	1	60	placeholder (fable, Dec 13): fails until the pin cases land	-	echo 'K389 dropped-bytes pin cases not landed'; exit 1
-K392C	tcp	3	1	60	placeholder (fable, Dec 13): fails until the own_chmod test lands	-	echo 'K392 own_chmod test not landed'; exit 1
+K392C	tcp	3	1	600	600 s floor (mine): 5 s on xefs2 plus the build	-	cd {SRC} && make -j16 efsd efs-fuse efs-mgmt && mkdir -p {DIR}/k392 && TMPDIR={DIR}/k392 python3 tests/test_k392_mounted.py
 K393C	tcp	3	1	60	placeholder (fable, Dec 14): fails until the deadline's owner is named and arm D's count is in	-	echo 'K393 degraded acknowledgements: cause not named'; exit 1
 K395C	tcp	3	1	60	placeholder (fable, Dec 14): fails until a red-before for unsettled hand-overs lands	-	echo 'K395 reproducer not landed'; exit 1
 K397C	tcp	3	1	60	placeholder (fable, Dec 14): fails until the no-progress retry fix and its sixcut timing land	-	echo 'K397 fsync() not returning: fix not landed'; exit 1
