@@ -651,6 +651,183 @@ try was admitted, one fragment answered `BUSY`, and the PUT's own wait, never re
 wait alive. The first try began 29 s into the call, so the mark would have returned at about 68 s. It is a sighting on an
 unmerged build, not a red-before on devel. The callers were resolved with a rebuild of that commit.
 
+### K397 part 1: timed `sixcut` on the fix alone
+
+**Not green.** `5403a72c4` (`rpc_put_ticket`'s wait-over exit marks the operation stalled) plus the timestamps of
+`scripts/evidence/k397/timed.py`; fcstor005, two rounds of eight copies at once, tcp, stores on `/data1/05`, run with the
+command above. The unit case in `tests/test_k171_ticket_wait.py` was 51 budgets before the fix and 1 after.
+
+No `fsync()` stayed stuck in 16 copies (before: 7 of 32 past 260 s). All 16 copies still ended `FAIL` (14 on
+`hand-overs never settled`, 2 on `calls after the leaders settled did not happen in 20 s`, both seen before the fix).
+The 21 failed `fsync()` calls, all `EIO`, timed from the call's start:
+
+| duration | calls | where the time went |
+|---|---|---|
+| 30 to 37 s | 6 | one wait: the ticket `ADMIT`, or the `REPORT` |
+| 60 to 64 s | 12 | 30 s before the ticket `ADMIT`, then the `ADMIT` (7) or the `REPORT` (5) |
+| about 90 s | 3 | that 30 s twice, then 30 s more |
+
+**Where the first 30 s goes was not placed by these stamps**; the rerun below places it. Lines kept:
+`byhand-k397-part1-timed-5403a72c4.tar.gz` sha256 `91e15775dd93abaa867d248858c6fa310ba6ed5619c1c75ec18656abde5be760`.
+
+**`write()`'s pressure publish (from source).** It has no try count, but it cannot repeat without movement: before every
+drain and while asleep the writer's own pressure wait is asked, which ends 30 s after it began or last moved (room came
+nearer), and `write()` returns `EAGAIN`. That movement is the buffer pool's, not this file's publish. A drain's scope
+borrows `write()`'s record, so part 1 also ends a repeated publish's `ADMIT` at once. The background pressure thread
+drains under the same `holder_op=pressure` name with a fresh scope each time and no caller waiting. The K342 `intel1`
+lines of the sighting were not read.
+
+### K372: why the file exists after a failed `open()`
+
+**Source trace** (devel `f6d407eef`). `efs_fuse_create_at` gives the create 30 s: a probe, the session admit, then the
+`CREATE` itself, which marks the request `attempted`. With no receipt at the end of those 30 s the result is set to
+`BUSY` whatever the last reply was, and reaches the program as `EBUSY`. Because the request was attempted and not
+answered, `efs_pending_create_queue` gives it to a background worker, and `efs_pending_create_step` calls
+`efs_client_create_resume`, which **probes and then sends the same `CREATE` again** until a receipt. On success it only
+clears the pending token; by its own comment it never unlinks a name after an ambiguous result. So the create is not
+withdrawn: the client goes on making it after `open()` has failed.
+
+**Sample.** `scripts/evidence/k372/when.py` on top of `stuck.py`, tree `fe66bf76a` with devel's test, fcstor003, two
+rounds of eight `sixcut` copies. 21 failed `open()` calls: 20 `EIO`, none with a file afterwards; 1 `EBUSY`, with the
+file there (size 0). For that one the worker got the receipt, result `OK`, **on its own re-send 5.0 s after `open()`
+returned**; its probe just before showed none. With the earlier rounds: `EBUSY` 4 calls, file present in 3; `EIO` 90
+calls, present in none. One timed sample: it shows the re-send can be what completes the create, not how often.
+
+The `EIO` calls never reached the create (none logged `create NAME failed`): they failed in a step before it.
+
+**Same shape elsewhere.** Only `open(O_CREAT)` (and an open's adoption) keeps a request and sends it again in the
+background. `mkdir()`, `mknod()`, `symlink()` and `link()` send within the call's own time; a lost reply there leaves the
+outcome unknown, but nothing sends again after the call returned. Not tested.
+
+**For the design.** Stopping the re-send alone is not enough: the first send can still be on its way, and the request's
+slot is only freed by a receipt. Withdrawing needs a member-side step that orders with the create, answering either "made"
+or "will never be made". Not designed further.
+
+Lines kept: `byhand-k372-fe66bf76a.tar.gz` sha256 `42524db2b6b9516fd703b00823e6ece5ce643c52ac1aadf9fc5541b9d9d4d127`.
+
+### K397: rerun with every step and member exchange stamped
+
+**The extra 30 s is the delegation request: a second site of this row, older than part 1.** `ledger_add`
+(`put_ticket_owner.c`) asks `file_grant` (`delegation.c`) before it takes a slot. When the file's delegation has
+`mirror_due` set, `file_grant` repeats the delegation read while the member answers `BUSY`, for one whole budget. It then
+returns the grant it already had, sets no stall mark, and the admission goes on with a new budget. It is not the ledger's
+slot wait.
+
+Same commit and host as above, plus `scripts/evidence/k397/exchanges.py`; two rounds of eight copies;
+`scripts/evidence/k397/classify.py` on the sixteen mount logs. A movement below is an `ADMIT` answered `OK`, which raises
+the call's record (`rpc_put_ticket`); a delegation `OK` raises nothing.
+
+| 27 failed `fsync()` calls over 31 s | count |
+|---|---|
+| went on after a delegation wait that ran out with only `BUSY` (1, 2 or 3 such waits: 14, 6, 1) | 21 |
+| over 32 s since the last movement (all 62 to 63 s: no movement at all) | 10 |
+| neither | 6 |
+
+- The 62 s calls are one delegation wait, then an `ADMIT` loop answered only `BUSY`.
+- The longer calls repeat the delegation wait: the same call admits chunk 0 again and `file_grant` pays 30 s again. The
+  member asked is 1 each time, which the test does not starve (it starves 2 and 3); it answers `BUSY` after 2 to 3 s, so
+  it is not silent. Why one `fsync()` admits chunk 0 more than once is not known: the stamps carry no inode.
+- The last 30 s, by what was logged as it ended: the `ADMIT` loop (10), `report-loop` `BUSY` (13),
+  `dcache-flush-fail stage=put` (4). The last two waits' own exchanges are not recorded.
+
+Lines kept: `byhand-k397-exchanges-5403a72c4.tar.gz` sha256 `28b47ec3f57937a2479e9a582088a6d506b4d3ca3ebc32665044b9327abc87d3`.
+
+### K397 part 1b: is the grant `file_grant` returns safe to use after its wait?
+
+**No, by source; not reproduced.** The request is not a refresh of something the mount already holds. `mirror_due` means a
+`create` gave this mount the rights (grant 1) from the file's home group, and the other group has not been told. The
+member's answer to the rights query first tells it (`host_delegation_view`: `host_delegation_sync`, two commits), and
+says `BUSY` while the row is still `mirror_pending`, or when a step of the telling says `BUSY`.
+
+A publication under the grant before that is not accepted:
+
+- on the home group's lanes, `efs_delegation_publish` answers `BUSY` while `mirror_pending`;
+- on the other group's lanes, a missing mirror row reads as "no holder", so the publication is refused with
+  `ERR_DELEGATION`. The receipt is terminal, and the client keeps the bytes and returns the error
+  (`write.c`, `EFS_PUBLICATION_REJECTED`), so that publication cannot later succeed.
+
+`file_grant` has one user, `ledger_add` (through `g_client.delegation_grant`), for every ticket admission. It returns
+grant 1 after any failure of the query, not only after the budget. `ADMIT` does not check the grant, so it answers `OK`
+and the refusal can only come at `REPORT`. So waiting is needed (in one call the answer turned `OK` at 29 s), and
+returning the grant after a failed wait is a defect. A stall mark alone does not end the call: the `ADMIT` that follows
+answers `OK`, which raises the record. The admission has to fail. These runs logged no `ERR_DELEGATION` refusal; a mounted
+case that holds the telling past a budget (the `created-view` and `grant-view` faults of `test_k236_cross_mount.py`) would
+show it.
+
+**Why member 1 answers `BUSY` for 30 s.** Member 1 leads group 0, the home group, and does not hold group 2 (voters 2, 3
+and 4), so it tells group 2 through member 4. Members 2 and 3 are starved. Its answers take 2 to 3 s, the apply wait, and
+its own log has `report-busy ... phase=wait fail_rc=-13` for the same stretch, which is the home-group refusal above. Which
+of the two commits does not finish, and whether member 1 failed to reach group 2's leader (part 2's cause) or group 2 could
+not commit with two voters starved, **is not shown** by these logs.
+
+**The 27 calls, all ending `EIO`:**
+
+| calls | delegation waits that ran out | what moved | duration |
+|---|---|---|---|
+| 10 | 1 | nothing; then an `ADMIT` loop answered only `BUSY` for 30 s | 62 to 63 s |
+| 11 | 1, 2 or 3 (4, 6, 1 calls) | `ADMIT` `OK` after the last wait, then 30 s of `BUSY` in `report-loop` or the dcache flush | 60 to 125 s |
+| 6 | 0 | `ADMIT` `OK` (at 1 to 3 s, or 36 s), then 30 s of `BUSY` | 31 to 66 s |
+
+**The 6 calls with no ran-out wait** did not go on after a no-progress end: each returned `EIO` at the end of its last
+wait, 30 to 31 s after its last `ADMIT` `OK`.
+
+| calls (duration) | last wait | how it ended |
+|---|---|---|
+| 4 (31, 34, 34, 66 s) | the `REPORT`, answered only `BUSY` | `retry-stop type=67 reason=no-progress`, then `report-resolve ... outcome=unknown ... queries=0 ... over=deadline`: no lookup sent, `EIO` |
+| 2 (33, 34 s) | the fragment upload after `ADMIT` | `dcache-flush-fail stage=put rc=-13`, `EIO` |
+
+- What the upload waited for is not recorded (`exchanges.py` covers raft commands only). Member 3, starved, was cut as
+  silent 5 to 6 s into those calls. The only raft answers in that stretch are the background delegation poll's.
+- The 66 s call first had a delegation wait that was answered `OK` after 29 to 30 s, so it did not run out. That `OK`
+  raised nothing (K396 (i)).
+- These calls' rights queries answered `OK`, which a member gives only once the other group has been told, so their
+  `REPORT` `BUSY` is not shown to be that refusal. Its cause is not shown.
+
+Owed: a rerun whose stamps carry inode and chunk, to say why one `fsync()` admits chunk 0 more than once.
+
+### K397 part 1: gates
+
+`claude/k397-part1` at `ae1b3073d` (product commit `2e1bed8da` and one test stub made atomic), based on devel `6447db943`.
+
+| gate | where | tree | result |
+|---|---|---|---|
+| `make -i test` | xefs1, devel `f6d407eef` against the fix | `5403a72c4` (same product change; devel changed no `src`, `include` or `Makefile` line in between) | 825 tests each, 0 differences |
+| `asan-check` | xefs1 | `5403a72c4` | 144 run, 0 failed |
+| `tsan-check` | fcstor005 (xefs1 has no tsan runtime) | `2e1bed8da` | 132 run, 1 failed, no sanitizer warning |
+
+The one failure is `tsan_tsd_destructor` (`this toolchain does not show the case`), a check on the compiler's runtime. It
+fails the same way on devel `6447db943` on that host.
+
+Lines kept: `byhand-k397p1-gates-5403a72c4.tar.gz` sha256 `a0619328029080b6f083009eb98ac85a9c84ec0731e72f34e6ec3aed28bcef10`,
+`byhand-k397p1-tsan-2e1bed8da.tar.gz` sha256 `40ed2d30ceb0a255f65aac5bc0514cddead0d10f7ba781b64eaebf8f10273c82`.
+
+### K397 1b: what protects the window while group 2 has not been told (by source, devel `6447db943`)
+
+**For K397's row.** Group 2's lanes **would** accept a publication with no grant (`mirror_get` reads a missing row as "no
+holder", `permits`). Only the home group's refusals protect the file: every rights change answers `BUSY` while
+`mirror_pending` (`efs_delegation_apply_attrs`, `delegation.c`), and a rights query is answered `OK` only after the other
+group is told (`host_delegation_view`, `raft_host.c`). So another mount gets no descriptor in the window. A path
+`truncate()` or `chmod()` is refused too.
+
+**This rests on: only `open()` or `create()` yields a handle a mount can publish with.** `efs_file_open` is called only
+from `open.c` and `namespace.c`, each followed by the rights attach, and a failed attach fails the call. There is no
+export by handle (`plock_init.c` clears `FUSE_CAP_EXPORT_SUPPORT`, D42), no `tmpfile` handler, and no other program links
+the write path. A change that gives a mount a handle without that attach must revisit this.
+
+**Inode numbers are not handed out again.** A generation does not separate two lives of a number: every create writes
+`row.generation = 1` (`create.c`). What closes it is the allocator (`init.c`, `alloc_next_free`, `alloc_hint_or_next`): a
+number is taken only at or above the shard's watermark, which each allocation moves past it, and a number whose inode key
+has transaction history is skipped. The code also allows for a watermark that lags; I found no writer that lowers it, and
+a removed file with no transaction history under a lowered watermark would not be caught. `architecture.md` says the
+generation changes on reuse, which `create.c` does not do.
+
+**What another mount's `open()` sees.** It returns success: its own rights query makes the member tell group 2 (two
+commits), then the creator's rights are recalled. If the telling keeps failing, the query answers `BUSY` and the `open()`
+waits within its own budget, then fails. Measured on a healthy three-member cluster (xefs2, `6447db943` plus part 1 and
+1b, `scripts/evidence/k397/other_open.py 500`: create on one mount, open at once from another while the creator holds it):
+500 opens, 0 errors, median 26.7 ms, p99 66.7 ms, max 92.6 ms. That time includes the recall, and the run does not show
+how many of the opens arrived before the telling had finished.
+
 ## Limits
 
 - K234: `budget-expired=0` in all three runs, so the throttle made REPORTs of 8 s or more but no send budget expired;
