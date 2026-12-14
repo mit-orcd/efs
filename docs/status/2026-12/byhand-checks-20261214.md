@@ -28,7 +28,7 @@ proposal; no product change).
 | K262 | `python3 tests/test_k262_same_mount.py` | amd | 3 | PASS: 0 torn of 5,770 / 12,547 / 5,886 reads |
 | K235 | `python3 scripts/evidence/k235/owner_reuse.py 1000` | amd | 3 | PASS: 0 of 1,000 rounds still locked after 3 s. The lock-owner counts need the uncommitted `K235TRACE` line and were not taken |
 | K128 | `python3 tests/test_k128_writer_stall.py` | amd | 3 | PASS: 0 failed `utimensat()` of 200; writer at 0.52, 0.57, 0.55 of its alone rate |
-| K106 | `python3 tests/test_k106_accept_starved.py all_starved two_starved toggle prlimit one_healthy`, then `... six` | amd | 3 | PASS |
+| K106 | `python3 tests/test_k106_accept_starved.py all_starved two_starved toggle prlimit one_healthy`, then `... six` | amd | 3 | PASS, but that test did not check calls in flight (see Follow-up) |
 | K249 | `python3 tests/test_k249_slot_put_mounted.py --work $TMPDIR/efs-K249-N --out DIR --build-root <EFS_FAULTS=1 tree>`, run from that tree | amd | 3 (10 iterations each) | PASS: `stored` 30 of 30; the `take` and `slot-put` holds reached |
 | K220 | `python3 scripts/evidence/k220/mount_check.py <tree> --check` | amd | 3 | **FAIL** 3 of 3: cell `own_chmod`, `write()` returns -1 `EIO` |
 | K220 | `EFS_K220_WHO=nonroot sh scripts/evidence/k220/run_leader.sh <tree> <out> 3 3` (run number 1, 2, 3) | amd | 3 | PASS, stop and kill: no `write()` failed; longest 5.2 to 6.0 s (stop), 0.7 to 0.8 s (kill). uid 0 cells NOTRUN (they need `unshare`) |
@@ -86,10 +86,10 @@ short cases, one for the long ones. The budget figure is 1.25 x that max, rounde
 
 | Case | copies passed | max wall, s | budget, s | proposed place |
 |---|---|---|---|---|
-| K262 same mount | 23 of 24 (one port collision, see Limits) | 19.1 | 25 | **test-long** |
+| K262 same mount | 24 of 24 after the port fix (see Follow-up) | 19.1 | 25 | **test-long** |
 | K128 writer stall | 24 of 24 | 47.2 | 59 | **test-long, in place of** `test_k128_utimens_writer.py` (budget 20 today): the same run plus the writer-fraction assertion |
-| K106 five scenarios | 24 of 24 | 34.7, and 111.6 in two copies | 140 | candidate group |
-| K106 `six` | 23 of 24 | 55.6 | 70 | candidate group, after the failure below is looked at |
+| K106 five scenarios | **red**: `all_starved` fails 10 of 24 with the fixed test (see Follow-up) | 34.7, and 111.6 in two copies (old test) | - | none while red |
+| K106 `six` | **red**: 23 of 24 again with the fixed test | 55.6 | - | none while red |
 | K126 `unlink`, `rename` | 24 of 24, 24 of 24 | 83.6, 39.8 | 105, 50 | candidate group (exit 3, order not produced, is possible) |
 | K189, six shapes | 8 of 8 each | 43.9, 42.3, 151.7, 69.6, 154.5, 290.4 | 945 together | candidate group |
 | K190 `extend_shapes`, six shapes | 8 of 8 each, 0 files with zeros | 285.9, 488.1, 101.3, 369.9, 302.8, 361.5 | 2,390 together | candidate group |
@@ -105,13 +105,108 @@ row added and the K128 command swapped it gives 1,628 s. K382's, K387's and K388
 not in either figure. K262's phase is already run by the qualification gate `k14-torn-read`, so it can be left out if
 room is short.
 
-**Seen in the timing rounds (under eight copies, not in the three required runs):**
+**Seen in the timing rounds (under eight copies, not in the three required runs):** K106 `six` failed once with
+`hand-overs never settled`, and `all_starved` printed PASS in two copies where an `fsync()` had returned `EIO`. The test
+did not check the calls in flight while leadership moved, so none of the earlier K106 passes says those calls succeeded.
+It does now; the rerun is below.
 
-- K106 `six`, 1 of 24: `AssertionError: hand-overs never settled` after 60 s. Not diagnosed.
-- K106 `all_starved`, 2 of 24: the scenario passes, but a call in flight while leadership moved failed after 60.4 s,
-  `fsync()` with `EIO` (and in one copy `open()` with `EIO` after 24.5 s). [K106](../k/K106.md) already records
-  `fsync()` `EIO` with every voter out of descriptors under load as not assigned. In the three required runs every call
-  in flight returned 0.
+## Follow-up (Dec 14)
+
+### K106: any `write()`, `fsync()` or `close()` error now fails the scenario
+
+`da99dbd7f` (test only; `src/` and `include/` as `fa49460a7`) asserts it in every scenario that runs writers:
+`all_starved`, `one_healthy`, `six`, `calls` and `sixcalls`. `handover` (the gated one), `two_starved`, `toggle` and
+`prlimit` run no writers. Tree `~/efs/src/da99dbd7f799-byhand` on `fcstor003` (`fcstor005` was held by another
+session), libfuse 3.18.3, `efsd` sha256 `ecb8824cd843`, `efs-fuse` `3b388181ef7c`.
+
+- Alone, once each: the default scenarios PASS, `six` PASS.
+- `all_starved`, eight copies at once, three rounds: **10 of 24 FAIL**, each because `fsync()` returned `EIO`
+  (`close()` too, in the mount log) on a call in flight, after 31 to 61 s. Passing copies took 8 to 12 s.
+- `six`, the same: 23 of 24. One `hand-overs never settled` again.
+- Not rerun under load with the fix: `one_healthy`, `two_starved`, `toggle`, `prlimit`, `handover`.
+
+What the failing copies show. The shim makes every member's `accept()` fail with `EMFILE` for the whole scenario
+(the members' `accept: Too many open files` lines are the injection, not a connection cap). Times are seconds after
+the members raised the flag; "lost" counts `put-ticket: lost exchange` lines ending `another voter` / `NET`.
+
+| Copy | `fsync()` `EIO` after, s | first `refused or did not answer the protocol 25 declaration (rc=-6)` | first `node-dial-silent: ... marked down` | members marked down | lost |
+|---|---|---|---|---|---|
+| 1-0 | 60.4, 60.4 | +5.2 | +5.2 | 3, 1, 2 | 145 / 8 |
+| 1-1 | 36.3, 60.4 | +5.1 | +5.7 | 1, 2 | 41 / 0 |
+| 1-3 | 60.4, 60.4 | +11.7 | +11.7 | 2 | 145 / 8 |
+| 2-2 | 60.4, 60.4 | +5.1 | +5.1 | 3, 1, 2 | 145 / 8 |
+| 2-4 | 44.7, 60.4 | +14.5 | +14.5 | 2, 1 | 41 / 0 |
+| 2-6 | 35.4, 40.4 | +11.1 | +35.4 | 2, 3 | 6 / 0 |
+| 3-1 | 31.1 (one call) | +5.6 | +5.6 | 1, 2, 1 | 0 / 0 |
+| 3-3 | 35.1, 61.0 | +6.9 | +34.4 | 2 | 24 / 0 |
+| 3-5 | 60.4, 60.4 | +5.1 | +5.1 | 3, 1, 2 | 238 / 22 |
+| 3-7 | 60.4, 60.4 | +5.1 | +5.1 | 3, 1, 2 | 145 / 8 |
+
+Nine of the ten have a new dial refused, then that member marked down, then the `EIO`. Copy 2-6 differs: its five
+refused lines all name member 1, which is never marked down; members 2 and 3 are marked down about 24 s later with no
+refused line for either, and the first `reply-eio` has the same timestamp as the first down-mark. The nine are consistent with
+[K387](../k/K387.md)'s mechanism, with two things **not shown**: whether the mount still held an answering connection to a member it
+marked down (members logged 5 to 18 live connections when the flag rose, peers included), and whether passing copies
+mark members down too (they kept no mount log).
+
+The `six` copy is the second sighting of [K395](../k/K395.md), and a different shape from the table: no refused dial, no down-mark and no lost exchange in its mount log, yet
+`reply-eio` for `fsync()` after 90 s and for `close()` after 30 s, and the test stopped at
+`hand-overs never settled` before it reached the writers' check, so unlike the first sighting's summary, errors did
+reach application calls here. Not diagnosed.
+
+Member lines of that copy (members 2 and 3 starved), all the hand-over, election and accept-starved lines there are:
+
+| Time (Z) | Member | Line |
+|---|---|---|
+| 06:29:03.061, 06:29:03.840 | 1, 3 | became leader, group 0 (member 1) and group 2 (member 3), term 1 |
+| 06:29:04.900 | 2, 3 | `accept-starved: set`, 13 and 28 live connections |
+| 06:29:04.904, .905 | 3 | group 2 handed to member 2, group 0 handed to member 1 |
+| 06:31:07.186 | 2, 3 | `accept-starved: cleared`, 11 and 23 live connections |
+| 06:31:07.187 | 2 | group 2: `ended: stayed leader, no follower could take over (0 handed over and did not lead)` |
+
+For the 122 s between, no member logs a further line of those kinds. The check that failed is 60 s with no new
+hand-over and no `fsync()` completed; the mount's `fsync()` calls that returned `EIO` after 90 s began at about the
+time of the hand-over. The logs do not show whether member 1 took group 0.
+
+### K262: ports
+
+`tests/test_k262_same_mount.py` now takes its three ports from `EFS_EVIDENCE_PORTS` (default 31000-31999), with an
+abstract-socket lock per block, instead of a random base. Eight copies at once, three rounds, on `fcstor003`:
+24 of 24 PASS, 16 to 19 s.
+
+### K128: the stall test checks what the gated utimens case checks
+
+`tests/test_k128_writer_stall.py` is `test_k128_utimens_writer.main(stall=True)`; the gate runs the same `main()` with
+`stall=False`. `grep -n stall tests/test_k128_utimens_writer.py` shows the flag only in the two printed lines and in one
+added check. Both modes therefore assert, from the same code:
+
+| Gated assertion (`test_k128_utimens_writer.py`) | In the stall test |
+|---|---|
+| every `utimensat()` of the loop returns 0 | same |
+| the loop finishes within its deadline, the writer stops within 60 s | same |
+| the writer has no error, alone and beside the loop | same |
+| the writer completes an operation after the loop | same |
+| after the writer stops, `utimensat()` succeeds and both mounts read back the exact atime and mtime | same |
+| none | writer beside the loop at least 0.02 of its alone rate (added) |
+
+So the stall test can replace the gated command. Its eight-copy wall (47.2 s) is above the gated row's 20 s budget,
+which was set from solo runs; the gated command does the same work.
+
+### Proposed candidate groups
+
+One group per row, TCP, three members. "Last green" is the commit and host of the three passing runs.
+
+| Case | Proposed group | Last green | Host |
+|---|---|---|---|
+| K106 five scenarios and `six` | `K106` (add the commands to the existing group) | `da99dbd7f`, alone, once each; red under eight copies (above) | fcstor003 |
+| K126 `unlink`, `rename` | new `K126` | `fa49460a7` | fcstor005 |
+| K189, six shapes | new `K189` | `fa49460a7` | fcstor005 |
+| K190, six shapes | new `K190` | `fa49460a7` | amd |
+| K220 `run_leader.sh` | new `K220` (non-root cells) | `fa49460a7` | amd |
+| K234 `throttle.sh` | new `K234`, alone on its host | `fa49460a7` | amd |
+| K235 `owner_reuse.py` | new `K235` | `fa49460a7` | amd |
+| K249 mounted case | new `K249` (`EFS_FAULTS=1` tree) | `fa49460a7` | amd |
+| K253 root suite | a step on a VM as root, not a driver group | `fa49460a7` | efs3 (aarch64) |
 
 ## Limits
 
@@ -120,11 +215,17 @@ room is short.
 - One host per case, TCP only; RDMA NOTRUN.
 - K190 and K189 were run without fault hooks or with the test's own, as written; no new cell was added except K392's.
 - K253's script mounts under its own `/tmp` scratch, which its guards require, not under `/data1/efs/mounts`.
-- K262 in the timing rounds: one of 24 copies failed to start a member, `bind ... Address already in use`
-  (`k14_atomic_cluster.sh` takes a random port base that another copy can take). A gate that runs it can fail this way.
 
 ## Cleanup
 
 Run, mount and store directories on `amd`, `fcstor005`, `efs1` and `efs3` were removed with `edelete`. The raw logs of
 every series but the K249 rerun and its eight copies were removed with them, before this page was merged, including the
 kept fixture of the failed K106 `six` copy. Those K249 logs are in `amd:/data1/efs/logs/fa49460a7992/byhand-d1be`.
+
+Follow-up (`fcstor003`): the logs of the eleven failing K106 copies (test output, mount and member logs) are kept
+until the finding is on a row, outside Git, on the workstation that ran the session:
+`~/Library/Application Support/Claude/side-session-notes/local_f78da5ba-b5e9-4c85-9bfa-66d14d829502/byhand-k106-fail-logs-da99dbd7f.tar.gz`,
+sha256 `8dd99f7a99d38bd4d8f9fe1354de2dc2485f89e9c831b57ce762ff8cdb893fd5`. Its store, log and build directories on
+the host were removed with `edelete`. Rerun: `for i in 0..7` `EFS_TRANSPORT=tcp python3
+tests/test_k106_accept_starved.py all_starved` at once, with `TMPDIR` and `EFS_STORE_ROOT` in the run's store
+directory and `EFS_MOUNT_ROOT` under `/tmp/efs/mounts`.
