@@ -1991,6 +1991,10 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+### D132 — K365's release decided after codex-4's real-cluster report; codex-1 runs the VM power-loss and full-device tests (user, Dec 14)
+
+Relayed by fable. (1) On "K365 speed patch: whether it goes into alpha 1.0 or stays for 1.2 (I recommend deciding after codex-4 reports)": "yes to your recommendadton" (sic). No release decision on K365 now. (2) On "Power-loss and full-disk tests on the VMs: whether codex-1 runs them or one of our own sessions": "codex". codex-1 runs on efs1-3 (admin login by alias, sudo, tracker checkout): power loss and full device for the packed-layout probe (K351, D124's conditions), and K356's physically full store with EFS itself (fill to 95%, rm a big file, write at once, both windows). This replaces "the first idle session with a VM" for K356 (wave 799); xefs1-3 stay with these sessions.
+
 ### D131 — Accepted for alpha 1.0: bytes kept after fsync() or close() returned EIO are stored later (user, Dec 14)
 
 Fable asked the user: "Accept for 1.0 that data is stored later after fsync() or close() returned an error?" The user's answer: "Accept for 1.0".

@@ -17,6 +17,7 @@ Shared hosts: fstor007 is shared with codex-2 (mount client only, tracker checko
 | fcstor007-010, fstor007, node9900, node9901 | held by Codex | not used |
 | fcstor011 | free since Dec 13 (the user removed its 8 stale k210 mounts as root); servers only under D114 | RDMA rows (K021) and spare servers |
 | fcstor011-013 members, fcstor003 mount client | held by codex-4 from Dec 14 (K365 cluster effects, the user's request via fable; scratch diff, no merge) | not used by these sessions while held; fcstor005 stays for ours |
+| efs1, efs2, efs3 | held by codex-1 from Dec 14 (D132: packed-layout power loss and full device, K356 physically full store) | not used by these sessions; xefs1-3 stay ours |
 | fcstor014, fcstor015 | down | not used |
 
 Read `/api/q/free-hosts` and `/api/held` again before the start.
