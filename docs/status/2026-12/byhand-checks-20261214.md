@@ -823,10 +823,141 @@ generation changes on reuse, which `create.c` does not do.
 
 **What another mount's `open()` sees.** It returns success: its own rights query makes the member tell group 2 (two
 commits), then the creator's rights are recalled. If the telling keeps failing, the query answers `BUSY` and the `open()`
-waits within its own budget, then fails. Measured on a healthy three-member cluster (xefs2, `6447db943` plus part 1 and
-1b, `scripts/evidence/k397/other_open.py 500`: create on one mount, open at once from another while the creator holds it):
+waits within its own budget, then fails. Measured on a healthy three-member cluster (xefs2, `6447db943` plus part 1,
+without 1b: the archived head did not carry it; `scripts/evidence/k397/other_open.py 500`: create on one mount, open at once from another while the creator holds it):
 500 opens, 0 errors, median 26.7 ms, p99 66.7 ms, max 92.6 ms. That time includes the recall, and the run does not show
 how many of the opens arrived before the telling had finished.
+
+### K397 1b: the stamped `sixcut` with parts 1 and 1b, without part 2
+
+`c427a917a` with `timed.py` and `exchanges.py`, `sixcut` eight copies at once, two rounds, `fcstor003`. All 16 runs
+still fail (14 `hand-overs never settled`, 2 `calls after the leaders settled did not happen`): a green needs part 2.
+53 `fsync()` calls returned `EIO`:
+
+| group | calls | returned after |
+|---|---|---|
+| a delegation wait ran out with nothing moved: the admission fails at that wait | 42 | 30 s |
+| an `ADMIT` was answered `OK` (movement), a later stage then failed | 9 | 31 to 35 s |
+| no `ADMIT` answered `OK`: the `BUSY` loop to the end of its budget | 2 | 33 s |
+
+No request is sent after a wait that ran out (0 delegation or `ADMIT` exchanges). This is what was expected: the calls
+that waited twice or more now end at the first wait. The part 1 run was on another host, so its count of failed calls
+(30) is not a before figure.
+
+Three calls returned more than 32 s after their last movement: the two `BUSY` loops (grant confirmed at 0.0 s, last
+answer at 31.6 s, return at 33.4 s) and one of the nine (`ADMIT` `OK` at 0.1 s, nothing these stamps see until the
+return at 32.9 s). The stamps do not place the last stretch of any of them.
+
+Lines: `byhand-k397-1b-sixcut-c427a917a.tar.gz` sha256 `8b8f874f52c344b523fbd8382c6761cf769ebd8e95799bbe95a05e1bdede4414`.
+
+### K397 1b: three points owed before VERIFY
+
+**The three calls more than 32 s past their last movement.**
+
+- Two `ADMIT` loops (33.4 s): the last request was sent at 29.6 s and answered `BUSY` at 31.6 s (2.0 s, as each before
+  it), so it was in flight when the budget ended. The return came 1.8 s **after** that answer, with no request sent. By
+  source that stretch is `efs_client_put_admit`'s own retry loop (`put_ticket_owner.c`): on `BUSY` it sleeps 20 ms and
+  calls again, up to 50 times. Part 1 made each of those calls return at once (the record is marked stalled), so the loop
+  adds at least 1 s of sleeping and no request. It is bounded, but it is the call going on after its budget ended.
+- The third (32.9 s): its last stamped exchange is the `ADMIT` `OK` at 0.1 s. The fragment upload (not stamped) ended at
+  about 2.4 s; the `REPORT` then had its own 30.4 s (`reason=no-progress`, outcome unknown). Within the rule.
+
+**What the program gets when `file_grant` answers `BUSY`.**
+
+- `fsync()` and `close()`: `EIO` (run: `after_eio.py`, 30.0 s each).
+- `write()` on a blocking descriptor: never `EBUSY` or `EAGAIN` (by source). Both entry points pass the result through
+  `fuse_write_errno` (`efs_fuse/write.c`), which makes it `EIO`; `ENOSPC` if the store is full (`fuse_write_full`).
+  `O_NONBLOCK` gets `EAGAIN`.
+- `write()`'s pressure drain does **not** end at once: a drain's `BUSY` inside the call's wait scope is "no verdict"
+  (`fuse_write_admit_run`), so the writer waits for room and drains again. Each later attempt gets no new budget (stall
+  mark); the writer's own pressure wait ends the call 30 s after room last moved, with `EIO` as above. Not run.
+
+**When can `file_grant` see `NOT_FOUND` while this mount holds the file open?** By source, not while its session is
+live: `efs_meta_apply_reclaim` answers `BUSY` while `nlink` is not 0 or any open lease exists (`efs_lease_any`), the
+rights row is marked reclaimed only in that same deletion, and another mount's `unlink()` or `rename()` over the name
+keeps the row. What reaches it: unsent bytes left after the last descriptor was released (a `close()` that failed; the
+release sends the lease's `CLOSE` whatever is still dirty, `open.c`) and then removed, and a fenced session, whose calls
+fail for the fence first (the [sessions page](../../how-it-works/protocols/sessions.md); not traced in code). In the
+first the flush drops the bytes and no descriptor is left to tell. So the earlier "`fsync()` and `close()` return `EIO`"
+for a removed file describes a case a live holder does not meet.
+
+### K397 1b: bytes stored after `fsync()` answered `EIO` (four facts)
+
+POSIX: `fsync()` `EIO` says the data may or may not be on stable storage, so POSIX allows it to be stored later. EFS's
+own bar is stricter in one place: D128 (user, Dec 13) accepts no limit for bytes the mount **discarded** after an I/O
+error appearing later. Here the mount keeps the bytes. Whether D128 also covers a failed `fsync()` or `close()` is not
+decided here.
+
+Runs: `scripts/evidence/k397/after_eio.py [more]` on trees stamped as in "rerun with every step and
+member exchange stamped" above, `xefs2`, members stopped so group 2 has no quorum.
+"Without 1b" is `71e86bcad5` (part 1 only), "with 1b" is `03f66a5f2`. 9 bytes written, `fsync()` failed. Held and
+closed cases: two identical runs per build. Release-during-outage and failed-`fsync()` append: one run per build.
+
+**1. Does 1b cause it?** No: without 1b the bytes are stored too. The trigger differs:
+
+| after the members are back | without 1b | with 1b |
+|---|---|---|
+| file held open, no call for 60 s | not stored | not stored |
+| next `fsync()` | `EIO` once more (30 s); stored when another mount then asked | returns 0, and stores them |
+| `close()` done, members back right after it | not stored until another mount asked | stored about 2 s later by the FUSE release, no program call |
+| `close()` and release both over while members still stopped | stored when another mount asked | the same |
+
+"Another mount asked": the mount's log shows the other mount's request recalling its delegation (command 112) just
+before it publishes; its own `stat()`, run just before, sends nothing.
+
+So 1b changes more than when the error comes: a repeated `fsync()` can now succeed, and a release can store the bytes by
+itself.
+
+**2. Who stores them, and when.** A later call on the file, another mount's access, or (with 1b) the release that
+follows `close()`. Nothing was seen to store them by time alone in 60 s; longer was not watched. They can be stored
+after `close()` and after the last descriptor is gone.
+
+**3. What the program sees.** Right after the `EIO`: `stat()` on this mount says 9; `stat()` on another mount answers
+`EIO` after 30 s while the members are stopped. After the bytes are stored: another mount's `stat()` says 9 and
+`open()`+`read()` returns them. `read()` on this mount was not run.
+
+**4. `O_APPEND`.** If the record's `write()` itself answered `EIO` (outage already on): nothing was stored, a retry adds
+no second copy. If `write()` returned 9 and its `fsync()` answered `EIO` (outage starts between them): the record is
+stored later **and** the program's retry appends it again: `record-0, record-1, record-1`. Both builds, one run each.
+A local Linux file system also leaves an appended record in the file after a failed `fsync()`, so the same retry duplicates
+there too (general behaviour, not run here).
+
+**The same question on `close()`, and the two paths end to end** (by source, `devel`; the run lines are the closed cases
+above).
+
+- `close()` is the FLUSH request (`efs_fuse_flush_ino`, `efs_fuse/write.c`): it publishes the file and answers `EIO` on
+  any failure except quota (`ENOSPC` for a descriptor that could write, 0 for a read-only one). So a `close()` `EIO` is
+  the same "may or may not be stored" answer as `fsync()`'s, on a second path, and the descriptor is gone either way.
+- `fsync()` (`fuse_fsync_run`): publish (admission, fragments, REPORT), then the description's writeback errors, then
+  COMMIT on the nodes holding the fragments. Quota is `ENOSPC`, everything else `EIO`.
+- A publication that fails on either path re-marks the bytes dirty: "the bytes stay and are offered again"
+  (`client/write.c`, `report_refused_end`'s comment and `dirty_snap_remark_locked`). The one exception is bytes the
+  members refuse for good (`STALE`, D86): the failing call discards them, so nothing of them appears later.
+- `write()` on this path: a buffered `write()` does not publish. It returns the count, and the failure is reported by
+  the later `fsync()`/`close()`. An `O_SYNC`/`O_DSYNC` `write()` is `write()` then that `fsync()` and returns its
+  `EIO`/`ENOSPC` (D93), with the bytes still cached. An `O_APPEND` `write()` must first reserve its range at the members,
+  so with them out it fails itself (`EIO`, run above) and stores nothing. A blocking `write()` that finds no cache room
+  and sees none for 30 s answers `EIO`, `O_NONBLOCK` `EAGAIN`.
+- Not run: `close()` with quota, a `STALE` discard, `O_SYNC`.
+
+Logs of every run (mounts `a.log`, `b.log`, members `n*.log`, scripts): `byhand-k397-four-facts-20261214.tar.gz`, sha256
+`4ac204389123f0d2b3ca5f45d269f0503553e403c181c677182570e8e26db69e`.
+
+**Sighting: `create()` answers `EBUSY` for a whole cluster's life.** With members 3 and 4 stopped, `create()` answered
+`EBUSY` after about 30 s in 7 of the 14 runs, on both builds (`devel.log`, `devel-5`, `head-3`, `-4`, `-5`, `-7`, `-8`),
+and no retry in the same cluster ever succeeded (24 retries in the four runs that retried six times, members continued
+between them). The other clusters created at once. In all 7 the first group-0 leader was member 1; in the 7 good ones it
+was member 1 twice. Where the leaders were at the time of the call was not recorded. Not investigated.
+
+### K106 passes cited by this session, after the unknown-cell-name hole
+
+- **`sixcut` control, 7 of 8 (xefs1):** shown to have run. Each of the seven passing controls counted four
+  `K106 accept starved: six: N hand-overs` lines, which only `sixcut` prints four of. The raw log of one (`ctl-1.log`) is
+  kept in `byhand-k395-pairs-0374a12d0.tar.gz`; for the other six the count was recorded and the logs were not kept.
+- **The "3 of 3" control** on [the K387 proofs page](k387-proofs-20261214.md) is another session's run; not audited here.
+- **`one_healthy`, 24 of 24 (`dc4090580`):** **void**, only exit codes and seconds were kept. Run again: `71e86bcad5`,
+  eight copies at once, three rounds, `fcstor003`: **24 of 24 PASS**, each with its `one_healthy: N hand-overs` line
+  (`byhand-k106-one-healthy-71e86bcad5.tar.gz` sha256 `dcb226dd79faef00fb807ac33fd482b0721ca5da594438113e1e6344a9d4a87b`).
 
 ## Limits
 

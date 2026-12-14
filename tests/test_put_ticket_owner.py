@@ -29,8 +29,9 @@ code=r'''
 #include <stdio.h>
 struct efs_client g_client;
 static uint64_t expected_gen=7, current_grant;
-static uint64_t file_grant(efs_ino_t ino, uint64_t gen) {
- assert(ino==4097 && gen==7);return current_grant;
+static int grant_rc;
+static int file_grant(efs_ino_t ino, uint64_t gen, uint64_t *out) {
+ assert(ino==4097 && gen==7);*out=current_grant;return grant_rc;
 }
 static uint64_t next_seq=1;static unsigned gen_rpcs,admits,sessions,settles;
 static int admit_rc,admit_lost,session_rc,unregistered,settle_rc,gen_rc;
@@ -482,7 +483,10 @@ int main(void){
  source.delegation_grant=11;source.file_generation=6;
  assert(admit(61,&c)==EFS_ERR_DELEGATION && admits==old_admits);
  source.file_generation=7;assert(!admit(61,&c) && c.delegation_grant==11);
- efs_replay_source=NULL;g_client.delegation_grant=NULL;
+ efs_replay_source=NULL;
+ /* K397: a grant that could not be confirmed admits nothing. */
+ old_admits=admits;grant_rc=EFS_ERR_BUSY;assert(admit(61,&c)==EFS_ERR_BUSY && admits==old_admits);
+ grant_rc=EFS_OK;g_client.delegation_grant=NULL;
  puts("K13 ticket ledger: FileID binding, admission before PUT, lost/stale admission retention, putting protection, sweep, ordered per-stream batched settle, partial and fenced retirement; K32 cohort ADMIT_BATCH per group, single-ADMIT fallback, multi-stream SETTLE_BATCH PASS");
  return 0;
 }

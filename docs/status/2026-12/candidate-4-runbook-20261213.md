@@ -6,7 +6,7 @@ A plan, not a result. It replaces the [Dec 12 run book](candidate-4-runbook-2026
 
 ## Hosts on Dec 13
 
-Shared hosts: fstor007 is shared with codex-2 (mount client only, tracker checkout), node9900 and node9901 with codex-1 (its orcd-mini cluster); none is used here.
+Shared hosts: fstor007 is shared with codex-2 (mount client only, tracker checkout; codex-2's port 1981 cluster comes down by D130, after which fstor007 goes to codex-3's 1 to 32 writer part), node9900 and node9901 with codex-1 (its orcd-mini cluster); none is used here.
 
 | host | state | use here |
 | --- | --- | --- |
@@ -175,6 +175,8 @@ Candidate 4 is not cut until each row below has landed and has a plan line whose
 | K393 | no chunk acknowledged with two of three copies while every member is up (the wait for the third reply ends on the answer, the down mark or the attempt's own budget, design on the row) | K393C fails until its red-before lands |
 | K395 | hand-overs settle with six members and starved accept queues; no fsync() or close() EIO | K395C fails until its reproducer lands |
 | K397 | in the sixcut starve, fsync() returns 0 or EIO within one 30 s budget, never later; no client loop retries after a no-progress end without an event for the call | K397C fails until the fix lands |
+| K398 | a mount left up across a re-format never gets bytes or a size from the new cluster; every call after the restart returns the fence's errno | K398C fails until the fix lands |
+| K399 | a group whose leader cannot hear from a majority for an election timeout gets a leader that commits; metadata calls to it end within one 30 s budget | K399C fails until the fix lands |
 | K372 | open() with O_CREAT and O_EXCL that returns -1 leaves no file; it returns only errors POSIX lists for it | K372C fails until the fix lands |
 | K283, K293 cells | the cells fable asked for (leader change and restart before RETIRE; rmdir of a just-renamed directory and a cross-directory rename onto a name being unlinked) | `K283C`, `K293C` |
 
