@@ -506,7 +506,8 @@ int fuse_kill_privileges(fuse_ino_t ino)
     rc = efs_metadata_begin(&barrier, &row, 0);
     if (rc == EFS_OK) {
         efs_client_metadata_seq = barrier.id.seq;
-        rc = fuse_kill_privileges(ino); /* from the mode as it is under the barrier */
+        /* One level deep: a regular file's barrier has a non-zero seq. The mode is read again under it. */
+        rc = fuse_kill_privileges(ino);
         efs_client_metadata_seq = 0;
     } else
         rc = efs_rc_to_errno(rc);
