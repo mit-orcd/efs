@@ -27,8 +27,13 @@ static void ll_reply_err(fuse_req_t req, int err, const char *call)
 }
 #define fuse_reply_err(req, err) ll_reply_err(req, err, __func__)
 
+/* K398: a mount of a cluster that no longer exists serves nothing but its own .efs files. */
+#define LL_REPLACED(req, ino) do { if (!virt_kind(ino) && efs_client_other_cluster()) { \
+    fuse_reply_err(req, EIO); return; } } while (0)
+
 void ll_lookup(fuse_req_t req, fuse_ino_t parent, const char *name)
 {
+    LL_REPLACED(req, parent);
     struct fuse_entry_param e;
     int rc;
     struct deep_callback_sample path_sample = deep_callback_begin(req, name);
@@ -74,6 +79,7 @@ void ll_forget_multi(fuse_req_t req, size_t count,
 
 void ll_getattr(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi)
 {
+    LL_REPLACED(req, ino);
     struct stat st;
     int rc;
     struct deep_callback_sample path_sample = deep_callback_begin(req, NULL);
@@ -96,6 +102,7 @@ void ll_getattr(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi)
 void ll_setattr_run(fuse_req_t req, fuse_ino_t ino, struct stat *attr,
                        int to_set, struct fuse_file_info *fi)
 {
+    LL_REPLACED(req, ino);
     struct stat st;
     off_t old_size = -1;
     int rc;
@@ -131,6 +138,7 @@ void ll_setattr_run(fuse_req_t req, fuse_ino_t ino, struct stat *attr,
 
 void ll_readlink(fuse_req_t req, fuse_ino_t ino)
 {
+    LL_REPLACED(req, ino);
     char buf[EFS_MAX_PATH];
     int rc;
     t_req = req;
@@ -146,6 +154,7 @@ void ll_readlink(fuse_req_t req, fuse_ino_t ino)
 void ll_mkdir_run(fuse_req_t req, fuse_ino_t parent, const char *name,
                      mode_t mode)
 {
+    LL_REPLACED(req, parent);
     efs_ino_t new_ino = 0;
     struct fuse_entry_param e;
     struct efs_inode created = {0};
@@ -180,6 +189,7 @@ void ll_mkdir_run(fuse_req_t req, fuse_ino_t parent, const char *name,
 
 void ll_unlink_run(fuse_req_t req, fuse_ino_t parent, const char *name)
 {
+    LL_REPLACED(req, parent);
     int rc;
     t_req = req;
     ll_t0 = stats_now_ms();
@@ -190,6 +200,7 @@ void ll_unlink_run(fuse_req_t req, fuse_ino_t parent, const char *name)
 
 void ll_rmdir_run(fuse_req_t req, fuse_ino_t parent, const char *name)
 {
+    LL_REPLACED(req, parent);
     int rc;
     struct deep_callback_sample path_sample = deep_callback_begin(req, name);
     t_req = req;
@@ -211,6 +222,7 @@ void ll_rmdir_run(fuse_req_t req, fuse_ino_t parent, const char *name)
 void ll_symlink_run(fuse_req_t req, const char *link, fuse_ino_t parent,
                        const char *name)
 {
+    LL_REPLACED(req, parent);
     efs_ino_t new_ino = 0;
     struct fuse_entry_param e;
     int rc;
@@ -231,6 +243,7 @@ void ll_rename_run(fuse_req_t req, fuse_ino_t parent, const char *name,
                       fuse_ino_t newparent, const char *newname,
                       unsigned int flags)
 {
+    LL_REPLACED(req, parent);
     int rc;
     efs_ino_t src_ino = 0;
     t_req = req;
@@ -244,6 +257,7 @@ void ll_rename_run(fuse_req_t req, fuse_ino_t parent, const char *name,
 void ll_link_run(fuse_req_t req, fuse_ino_t ino, fuse_ino_t newparent,
                     const char *newname)
 {
+    LL_REPLACED(req, ino);
     struct fuse_entry_param e;
     int rc;
     t_req = req;
@@ -260,6 +274,7 @@ void ll_link_run(fuse_req_t req, fuse_ino_t ino, fuse_ino_t newparent,
 
 void ll_open_run(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi)
 {
+    LL_REPLACED(req, ino);
     int rc;
     t_req = req;
     ll_t0 = stats_now_ms();
@@ -430,6 +445,7 @@ void ll_write_buf_run(fuse_req_t req, fuse_ino_t ino, struct fuse_bufvec *bufv,
 
 void ll_flush_run(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi)
 {
+    LL_REPLACED(req, ino);
     int rc;
     t_req = req;
     ll_t0 = stats_now_ms();
@@ -458,6 +474,7 @@ void ll_release(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi)
 void ll_fsync_run(fuse_req_t req, fuse_ino_t ino, int datasync,
                      struct fuse_file_info *fi)
 {
+    LL_REPLACED(req, ino);
     int rc;
     t_req = req;
     ll_t0 = stats_now_ms();
@@ -484,6 +501,7 @@ void ll_fsync_run(fuse_req_t req, fuse_ino_t ino, int datasync,
 void ll_fallocate_run(fuse_req_t req, fuse_ino_t ino, int mode, off_t offset,
                          off_t length, struct fuse_file_info *fi)
 {
+    LL_REPLACED(req, ino);
     struct efs_inode row;
     uint64_t end;
     int rc, vk = virt_kind(ino);
@@ -548,6 +566,7 @@ void ll_fallocate_run(fuse_req_t req, fuse_ino_t ino, int mode, off_t offset,
 
 void ll_opendir(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi)
 {
+    LL_REPLACED(req, ino);
     struct efs_dirh *dh;
     int vk = virt_kind(ino);
     t_req = req;
@@ -605,6 +624,7 @@ void ll_opendir(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi)
 void ll_readdir(fuse_req_t req, fuse_ino_t ino, size_t size, off_t off,
                        struct fuse_file_info *fi)
 {
+    LL_REPLACED(req, ino);
     struct efs_dirh *dh = (fi && fi->fh)
                               ? (struct efs_dirh *)(uintptr_t)fi->fh
                               : NULL;
@@ -693,6 +713,7 @@ void ll_releasedir(fuse_req_t req, fuse_ino_t ino,
 
 void ll_statfs(fuse_req_t req, fuse_ino_t ino)
 {
+    LL_REPLACED(req, ino);
     struct statvfs stbuf;
     int rc;
     (void)ino;
@@ -708,6 +729,7 @@ void ll_statfs(fuse_req_t req, fuse_ino_t ino)
 
 void ll_access(fuse_req_t req, fuse_ino_t ino, int mask)
 {
+    LL_REPLACED(req, ino);
     int rc;
     struct deep_callback_sample path_sample = deep_callback_begin(req, NULL);
     t_req = req;
@@ -727,6 +749,7 @@ void ll_access(fuse_req_t req, fuse_ino_t ino, int mask)
 void ll_mknod_run(fuse_req_t req, fuse_ino_t parent, const char *name,
                      mode_t mode, dev_t rdev)
 {
+    LL_REPLACED(req, parent);
     efs_ino_t new_ino = 0;
     struct fuse_entry_param e;
     int rc;
@@ -751,6 +774,7 @@ void ll_mknod_run(fuse_req_t req, fuse_ino_t parent, const char *name,
 void ll_create_run(fuse_req_t req, fuse_ino_t parent, const char *name,
                       mode_t mode, struct fuse_file_info *fi)
 {
+    LL_REPLACED(req, parent);
     t_req = req;
     ll_t0 = stats_now_ms();
     struct open_call call = {.req = req};
@@ -801,6 +825,7 @@ void ll_finish_create(fuse_req_t req, struct fuse_file_info *fi,
 void ll_getlk(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi,
                      struct flock *lock)
 {
+    LL_REPLACED(req, ino);
     int rc;
     t_req = req;
     ll_t0 = stats_now_ms();
@@ -815,6 +840,7 @@ void ll_getlk(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi,
 void ll_setlk(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi,
                      struct flock *lock, int sleep)
 {
+    LL_REPLACED(req, ino);
     int rc;
     t_req = req;
     ll_t0 = stats_now_ms();
@@ -826,6 +852,7 @@ void ll_setlk(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi,
 void ll_flock(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi,
                      int op)
 {
+    LL_REPLACED(req, ino);
     int rc;
     t_req = req;
     ll_t0 = stats_now_ms();
@@ -837,6 +864,7 @@ void ll_flock(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi,
 void ll_lseek(fuse_req_t req, fuse_ino_t ino, off_t off, int whence,
                      struct fuse_file_info *fi)
 {
+    LL_REPLACED(req, ino);
     uint64_t previous __attribute__((cleanup(ll_data_deadline_restore))) = ll_data_deadline_begin();
     off_t r;
     t_req = req;
@@ -872,6 +900,7 @@ static int xattr_user_name(const char *name)
 void ll_setxattr_run(fuse_req_t req, fuse_ino_t ino, const char *name,
                         const char *value, size_t size, int flags)
 {
+    LL_REPLACED(req, ino);
     int rc;
 
     t_req = req;
@@ -903,6 +932,7 @@ void ll_setxattr_run(fuse_req_t req, fuse_ino_t ino, const char *name,
 void ll_getxattr(fuse_req_t req, fuse_ino_t ino, const char *name,
                         size_t size)
 {
+    LL_REPLACED(req, ino);
     uint8_t buf[EFS_XATTR_VALUE_MAX];
     uint32_t n = sizeof(buf);
     int rc;
@@ -932,6 +962,7 @@ void ll_getxattr(fuse_req_t req, fuse_ino_t ino, const char *name,
 
 void ll_listxattr(fuse_req_t req, fuse_ino_t ino, size_t size)
 {
+    LL_REPLACED(req, ino);
     uint8_t buf[EFS_XATTR_BLOB_MAX];
     uint32_t n = sizeof(buf);
     int rc = 0;
@@ -959,6 +990,7 @@ void ll_listxattr(fuse_req_t req, fuse_ino_t ino, size_t size)
 
 void ll_removexattr_run(fuse_req_t req, fuse_ino_t ino, const char *name)
 {
+    LL_REPLACED(req, ino);
     int rc;
 
     t_req = req;

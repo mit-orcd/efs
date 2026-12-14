@@ -14,9 +14,9 @@ root = Path(__file__).resolve().parents[1]
 ver = int(re.search(r'#define EFS_PROTOCOL_VERSION (\d+)u', (root/'include/efs/protocol.h').read_text()).group(1))
 # (what the number is, pattern with the number as group 1)
 DECLARED = (
-    ('declares', r"b'EFSP'\s*\+\s*struct\.pack\('=IQ',\s*(\d+),\s*0\)"),
-    ('declares', r"pack\('@4sIQ',\s*b'EFSP',\s*(\d+),\s*0\)"),
-    ('expects a declaration of', r"b'EFSP' and struct\.unpack\('=IQ',\s*hello\[5:\]\)\s*==\s*\((\d+),\s*0\)"),
+    ('declares', r"b'EFSP'\s*\+\s*struct\.pack\('=IQQ',\s*(\d+),\s*0,\s*0\)"),
+    ('declares', r"pack\('@4sIQQ',\s*b'EFSP',\s*(\d+),\s*0,\s*0\)"),
+    ('expects a declaration of', r"b'EFSP' and struct\.unpack\('=IQQ',\s*hello\[5:\]\)\s*==\s*\((\d+),\s*0,\s*0\)"),
     ('expects a declaration of', r"b'EFSP' and _st\.unpack\('<I', body\[4:8\]\)\[0\] == (\d+)"),
     ('names the version', r"(?m)^(?:PROTOCOL|VERSION) = (\d+)\s+# EFS_PROTOCOL_VERSION"),
 )
@@ -26,7 +26,7 @@ ANSWERED = (
     ('expects reply version', r"assert served==(\d+)"),
     ('declares by default', r"def connect\(i,version=(\d+)\)"),
     ('replies version', r"reply=struct\.pack\('=iI',0,(\d+)\)"),
-    ('replies version', r"_st\.pack\('<iI', 0 if good else -7, (\d+)\)"),
+    ('replies version', r"_st\.pack\('<iIQ', 0 if good else -7, (\d+), 0\)"),
 )
 bad, seen = [], 0
 files = list((root/'tests').rglob('*.py')) + list((root/'scripts').rglob('*'))
@@ -48,7 +48,7 @@ for p in sorted(files):
         guard = "assert wire_version and H.PROTOCOL == int(wire_version[1])"
         header = "(root / 'include/efs/protocol.h').read_text(), re.M)"
         declaration = "b'EFSP' and _st.unpack('<I', body[4:8])[0] == H.PROTOCOL"
-        reply = "_st.pack('<iI', 0 if good else -7, H.PROTOCOL)"
+        reply = "_st.pack('<iIQ', 0 if good else -7, H.PROTOCOL, 0)"
         helper = (root / 'scripts/stage2_helpers.py').read_text()
         helper_version = re.search(r'^PROTOCOL = (\d+)\s+# EFS_PROTOCOL_VERSION', helper, re.M)
         guarded = (header in t and guard in t and declaration in t and reply in t

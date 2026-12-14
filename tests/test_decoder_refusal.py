@@ -35,9 +35,9 @@ def recv(s):
 def connect(i,version=26):
     s=socket.create_connection((fixture.HOST,c.ports[i]),timeout=5)
     # Native structure ABI, exactly as efs_msg_client_hello on this host.
-    frame(s,165,struct.pack('@4sIQ',b'EFSP',version,0))
+    frame(s,165,struct.pack('@4sIQQ',b'EFSP',version,0,0))
     tag,body=recv(s);assert tag==166
-    rc,served=struct.unpack('@iI',body);assert served==26
+    rc,served=struct.unpack('@iI',body[:8]);assert served==26
     return s,rc
 def status(i):
     rc,text=fixture.mgmt(env,'raft-status',c.ep(i));assert not rc,text

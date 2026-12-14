@@ -409,6 +409,68 @@ static int test_rdma_path(void)
     return 1;
 }
 
+/* K398: each side refuses a nonzero cluster that differs from its own; 0 on either side is no verdict. */
+static uint64_t told_mine, told_theirs;
+static unsigned told;
+static void note_other(uint64_t mine, uint64_t theirs) { told++; told_mine = mine; told_theirs = theirs; }
+static void member_answers(uint64_t member, uint64_t declared, int refused)
+{
+    int sv[2];
+    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0, "socketpair");
+    struct efs_conn *srv = efs_conn_wrap_tcp(sv[1], 1);
+    struct efs_msg_client_hello h = {{'E', 'F', 'S', 'P'}, EFS_PROTOCOL_VERSION, 0, declared};
+    struct efs_decl_gate g = {0};
+    uint8_t type = 0;
+    void *rep = NULL;
+    uint32_t len = 0;
+    efs_declare_member(member);
+    CHECK(srv && efs_send_msg(sv[0], EFS_MSG_CLIENT_HELLO, &h, sizeof(h)) == 0, "declare");
+    CHECK(serve_one(srv, &g, NULL) == (refused ? EFS_GATE_REFUSE : EFS_GATE_ANSWERED), "member verdict");
+    CHECK(efs_recv_msg(sv[0], &type, &rep, &len) == 0 && len == sizeof(struct efs_msg_client_hello_reply), "reply");
+    const struct efs_msg_client_hello_reply *r = rep;
+    CHECK(r->cluster == member && r->rc == (refused ? EFS_ERR_PROTO : EFS_OK) && g.declared == !refused,
+          "the reply names the member's cluster");
+    free(rep);
+    efs_conn_destroy(srv);
+    close(sv[0]);
+}
+static void client_reads(int rc, uint64_t theirs, int want, unsigned calls)
+{
+    int sv[2];
+    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0, "socketpair");
+    struct declare_job j = { sv[0], NULL, -1 };
+    pthread_t th;
+    uint8_t type = 0;
+    void *payload = NULL;
+    uint32_t len = 0;
+    unsigned before = told;
+    CHECK(pthread_create(&th, NULL, fd_declare_thread, &j) == 0, "thread");
+    CHECK(efs_recv_msg(sv[1], &type, &payload, &len) == 0, "server saw the declaration");
+    CHECK(((struct efs_msg_client_hello *)payload)->cluster == 7, "client declares the mounted cluster");
+    free(payload);
+    struct efs_msg_client_hello_reply rep = { rc, EFS_PROTOCOL_VERSION, theirs };
+    CHECK(efs_send_msg(sv[1], EFS_MSG_CLIENT_HELLO_REPLY, &rep, sizeof(rep)) == 0, "reply");
+    pthread_join(th, NULL);
+    CHECK(j.rc == want && told == before + calls, "client verdict");
+    CHECK(!calls || (told_mine == 7 && told_theirs == theirs), "the mount is told both");
+    close(sv[0]);
+    close(sv[1]);
+}
+static void test_cluster_identity(void)
+{
+    member_answers(7, 7, 0);
+    member_answers(7, 0, 0);
+    member_answers(0, 7, 0);
+    member_answers(7, 9, 1);
+    efs_declare_member(0);
+    efs_declare_mounted(7, note_other);
+    client_reads(EFS_OK, 7, EFS_OK, 0);
+    client_reads(EFS_OK, 0, EFS_OK, 0);
+    client_reads(EFS_OK, 9, EFS_ERR_PROTO, 1);
+    client_reads(EFS_ERR_PROTO, 9, EFS_ERR_PROTO, 1);
+    efs_declare_mounted(0, NULL);
+}
+
 int main(void)
 {
     test_policy();
@@ -416,6 +478,7 @@ int main(void)
     test_client_refuses_other_version();
     test_server_bit();
     test_connect_declared();
+    test_cluster_identity();
     int rdma = test_rdma_path();
     printf("test_declaration_gate: OK (protocol %u, TCP PASS, RDMA %s)\n",
            EFS_PROTOCOL_VERSION, rdma ? "PASS" : "NOTRUN");

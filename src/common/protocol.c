@@ -826,10 +826,31 @@ int efs_conn_put_reply_watch(struct efs_conn *c, int budget_us)
     }
 }
 
+static uint64_t mounted_cluster, member_cluster; /* K398; atomic */
+static void (*other_cluster)(uint64_t mounted, uint64_t theirs);
+
+void efs_declare_mounted(uint64_t cluster, void (*other)(uint64_t, uint64_t))
+{
+    __atomic_store_n(&other_cluster, other, __ATOMIC_RELEASE);
+    __atomic_store_n(&mounted_cluster, cluster, __ATOMIC_RELEASE);
+}
+
+void efs_declare_member(uint64_t cluster)
+{
+    __atomic_store_n(&member_cluster, cluster, __ATOMIC_RELEASE);
+}
+
+static uint64_t mounted(void) { return __atomic_load_n(&mounted_cluster, __ATOMIC_ACQUIRE); }
+
 static int declare_check(uint8_t type, const void *reply, uint32_t len)
 {
     const struct efs_msg_client_hello_reply *r = reply;
     if (type != EFS_MSG_CLIENT_HELLO_REPLY || len != sizeof(*r)) return EFS_ERR_PROTO;
+    uint64_t mine = mounted();
+    if (mine && r->cluster && r->cluster != mine) { /* before r->rc: a member that refuses us says who it is */
+        __atomic_load_n(&other_cluster, __ATOMIC_ACQUIRE)(mine, r->cluster);
+        return EFS_ERR_PROTO;
+    }
     if (r->rc != EFS_OK) return r->rc;
     /* One supported protocol: a server on any other version is refused,
      * even one that accepted us (a fail-open server must not be used). */
@@ -837,7 +858,7 @@ static int declare_check(uint8_t type, const void *reply, uint32_t len)
 }
 static int conn_declare(struct efs_conn *c, uint64_t features)
 {
-    struct efs_msg_client_hello h = {{'E', 'F', 'S', 'P'}, EFS_PROTOCOL_VERSION, features};
+    struct efs_msg_client_hello h = {{'E', 'F', 'S', 'P'}, EFS_PROTOCOL_VERSION, features, mounted()};
     uint8_t type = 0;
     void *reply = NULL;
     uint32_t len = 0;
@@ -855,7 +876,7 @@ int efs_conn_declare(struct efs_conn *c) { return conn_declare(c, 0); }
 int efs_conn_declare_server(struct efs_conn *c) { return conn_declare(c, EFS_HELLO_F_SERVER); }
 int efs_fd_declare(int fd)
 {
-    struct efs_msg_client_hello h = {{'E', 'F', 'S', 'P'}, EFS_PROTOCOL_VERSION, 0};
+    struct efs_msg_client_hello h = {{'E', 'F', 'S', 'P'}, EFS_PROTOCOL_VERSION, 0, mounted()};
     uint8_t type = 0;
     void *reply = NULL;
     uint32_t len = 0;
@@ -959,8 +980,15 @@ int efs_decl_gate_frame(struct efs_decl_gate *g, struct efs_conn *c, uint8_t typ
 #endif
         /* Always answered, so a mismatched client learns the served version;
          * a refused declaration still closes the connection. */
-        struct efs_msg_client_hello_reply rep = {EFS_ERR_PROTO, EFS_PROTOCOL_VERSION};
-        int ok = efs_client_hello_check(payload, len) == EFS_OK;
+        uint64_t member = __atomic_load_n(&member_cluster, __ATOMIC_ACQUIRE);
+        struct efs_msg_client_hello_reply rep = {EFS_ERR_PROTO, EFS_PROTOCOL_VERSION, member};
+        int ok = efs_client_hello_check(payload, len) == EFS_OK, foreign = 0;
+        if (ok) {
+            struct efs_msg_client_hello h;
+            memcpy(&h, payload, sizeof(h));
+            foreign = h.cluster && member && h.cluster != member;
+            ok = !foreign;
+        }
         if (ok) {
             struct efs_msg_client_hello h;
             memcpy(&h, payload, sizeof(h));
@@ -974,7 +1002,7 @@ int efs_decl_gate_frame(struct efs_decl_gate *g, struct efs_conn *c, uint8_t typ
         uint32_t version = 0;
         if (payload && len >= offsetof(struct efs_msg_client_hello, version) + sizeof(version))
             memcpy(&version, (const uint8_t *)payload + offsetof(struct efs_msg_client_hello, version), sizeof(version));
-        gate_refuse_log("declaration of protocol", version);
+        gate_refuse_log(foreign ? "declaration of another cluster, protocol" : "declaration of protocol", version);
         return EFS_GATE_REFUSE;
     }
     if (!g->declared && efs_declaration_required(type)) {

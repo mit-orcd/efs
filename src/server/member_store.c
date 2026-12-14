@@ -1,6 +1,7 @@
 /* Store ownership, the durable boot counter and the persisted member
  * identity with the committed membership. See member_store.h. */
 #include "member_store.h"
+#include "efs/protocol.h"
 #include "efs/checksum.h"
 #include "efs/common.h"
 #include <errno.h>
@@ -393,11 +394,14 @@ int member_store_open(struct member_store *ms, const char *dir, int seed, const 
             return EFS_ERR_IO;
         }
         ms->created = 1;
+        efs_declare_member(ms->cluster);
         return EFS_OK;
     }
     rc = member_store_identity_decode(buf, got, ms, err, errlen);
     if (rc != EFS_OK)
         member_store_close(ms);
+    else
+        efs_declare_member(ms->cluster);
     return rc;
 }
 
@@ -456,6 +460,7 @@ static int ms_persist(struct member_store *ms, const struct member_store *next, 
     *ms = *next;
     ms->lockfd = lockfd;
     ms->created = created;
+    efs_declare_member(ms->cluster);
     return EFS_OK;
 }
 

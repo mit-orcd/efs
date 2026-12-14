@@ -329,6 +329,7 @@ int efs_client_view_mount(void)
             g_view.cur = m;
             g_view.have = 1;
             pthread_mutex_unlock(&g_view.mu);
+            efs_declare_mounted(m.cluster, efs_client_cluster_replaced);
             printf("membership view: revision %u, %u members, cluster %016llx (from node %u)\n",
                    efs_member_view_revision(&m), m.count, (unsigned long long)m.cluster,
                    g_client.nodes[i].id);
@@ -382,7 +383,10 @@ static int view_consider(efs_node_id_t from, const struct efs_membership *m)
          * for a moment after a commit, so not a refusal. */
         if (verdict != EFS_VIEW_SAME && verdict != EFS_VIEW_OLDER)
             view_refused_locked(verdict, from, m, NULL);
+        uint64_t mine = g_view.cur.cluster;
         pthread_mutex_unlock(&g_view.mu);
+        if (verdict == EFS_VIEW_OTHER_CLUSTER)
+            efs_client_cluster_replaced(mine, m->cluster);
         return 0;
     }
     pthread_mutex_unlock(&g_view.mu);

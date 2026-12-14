@@ -489,12 +489,19 @@ struct efs_msg_pack_compact_reply {
  * 12 = the append reply carries a starved-listener bit, byte 3 bit 2 (K106): an older member refuses the byte at decode;
  * 13 = a lock request carries the mount's request order, a lock record stores it (K226);
  * 14 = explicit termination attestation for a fenced UUID and epoch (K236);
- * 24 = the writer-view reply's fence history carries complete_from (K208). */
+ * 24 = the writer-view reply's fence history carries complete_from (K208);
+ * 26 = the declaration and its reply carry the cluster's identity (K398). */
 #define EFS_PROTOCOL_VERSION 26u /* K363: fragment checksums are 8 bytes; K372: retained abandon (185/186); shared with times-fix and K398 */
 /* features bit: the declaring end is a daemon (peer_pool.c); a client declares 0. */
 #define EFS_HELLO_F_SERVER 1ull
-struct efs_msg_client_hello { uint8_t magic[4]; uint32_t version; uint64_t features; };
-struct efs_msg_client_hello_reply { int32_t rc; uint32_t version; };
+/* cluster: the sender's (K398); 0 cannot say yet (before its first membership record, a joining store, efsd and
+ * efs-mgmt declaring). Two different nonzero values refuse the connection. */
+struct efs_msg_client_hello { uint8_t magic[4]; uint32_t version; uint64_t features; uint64_t cluster; };
+struct efs_msg_client_hello_reply { int32_t rc; uint32_t version; uint64_t cluster; };
+/* This process mounted `cluster`: it declares it, and on an answer from another one calls `other` and refuses. */
+void efs_declare_mounted(uint64_t cluster, void (*other)(uint64_t mounted, uint64_t theirs));
+/* This process is a member of `cluster`: its gate answers it and refuses a declaration of another one. */
+void efs_declare_member(uint64_t cluster);
 /* Send the declaration and check the reply; 0 when accepted. */
 struct efs_conn;
 int efs_conn_declare(struct efs_conn *c);
