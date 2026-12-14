@@ -41,11 +41,12 @@ try:
     k.FUSE = plain
     path = w.path / 'f'
     old, x, y = payload('old', 4 * BLK), payload('x', PAGE), payload('y', PAGE)
+    z = payload('z', PAGE)  # the second mount's own bytes
     stored = old[2 * BLK:3 * BLK]
 
     def what(b):
         head = b[:PAGE]
-        name = 'stored' if head == stored[:PAGE] else 'GIVEN-UP x' if head == x else 'y' if head == y else 'other'
+        name = 'stored' if head == stored[:PAGE] else 'GIVEN-UP x' if head == x else 'y' if head == y else "second mount's z" if head == z else 'other'
         return f'{len(b)} bytes, {name}'
 
     fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o644)
@@ -80,11 +81,11 @@ try:
     write_sync('a range below the lost chunk', path, 0)
     write_sync('a range above the lost chunk', path, 3 * BLK)
     write_sync('another file on this mount', w.path / 'g', 0)
-    write_sync('second mount writes this file', other.path / 'f', 2 * BLK, x)
+    write_sync('second mount writes this file', other.path / 'f', 2 * BLK, z)
     write_sync('then this mount, same range', path, 2 * BLK)
     d = os.open(path, os.O_RDONLY)
     call('this mount read', os.pread, d, PAGE, 2 * BLK, show=what)
-    os.close(d)
+    call('this mount close of the read-only descriptor', os.close, d)
     d = call('ftruncate to the lost chunk: open', os.open, path, os.O_RDWR)
     call('ftruncate to 2 * 128 KiB', os.ftruncate, d, 2 * BLK)
     call('after it: write', os.pwrite, d, y, 2 * BLK)
