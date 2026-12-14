@@ -156,6 +156,8 @@ Candidate 4 is not cut until each row below has landed and has a plan line whose
 | K388 | read() returns the bytes both writers wrote after pwrite() beside another mount's O_APPEND write(); the content case in G | K388C fails until the case is green and in G |
 | K283, K293 cells | the cells fable asked for (leader change and restart before RETIRE; rmdir of a just-renamed directory and a cross-directory rename onto a name being unlinked) | `K283C`, `K293C` |
 
+Rule (fable, Dec 13, wave 682, after K388): a blocks-yes row is not VERIFIED on a by-hand case unless that case is in a candidate group or is run by name in the candidate run. Every by-hand case a blocks-yes row's VERIFY or VERIFIED rests on is listed and run once on current devel; reds are cut items. K211's content case goes into G.
+
 ## Runs outside the lanes (fable, Dec 13)
 
 Rows that close outside the lanes must not be forgotten on cut day: each is listed here and on the candidate's summary page beside the lanes with PASS or FAIL. Commands, seeds and pass marks are filled in before the cut (the dry-run session drafts them).
