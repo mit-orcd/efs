@@ -5,6 +5,7 @@
 (what it returns, how long, the exit code of efs-fuse), then the members return: what a second mount reads.
 `ebusy`, `ebusy-first`: create() in that state, after some files were made or as the cluster's first create; when it
 answers EBUSY, the facts about that cluster after the members return.
+`outage`, `outage-closed`, `return30`: see the functions.
 Build first: make efsd efs-fuse efs-mgmt tests/faults/efsd. Set EFS_STORE_ROOT and EFS_MOUNT_ROOT; argument is the
 case. A new cluster each run."""
 import os, re, signal, subprocess, sys, tempfile, time
@@ -121,6 +122,74 @@ def umount():
     call('B open+read', read_all, b.path / path.name)
 
 
+def open_read(label, path):
+    fd, err = call(f'{label}: open', os.open, path, os.O_RDONLY)
+    if not err:
+        call(f'{label}: read', os.pread, fd, 64, 0)
+        os.close(fd)
+
+
+def failed_fsync():
+    """A file whose fsync() answered EIO with group 2 down: mounts a and b, the path and a's descriptor."""
+    a, b = mount(1, 'a'), mount(2, 'b')
+    put(a.path / 'pre', b'x')  # a first create before the stop: without it create() itself often answers EBUSY (K372)
+    for again in range(6):
+        stop()
+        path = a.path / f'f{again}'
+        fd, err = call('create with group 2 stopped', os.open, path, os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600)
+        if not err:
+            break
+        cont()
+        time.sleep(15)
+    else:
+        raise SystemExit('NOTRUN: create() kept answering EBUSY')
+    call('write', os.write, fd, REC)
+    call('fsync', os.fsync, fd)
+    return a, b, path, fd
+
+
+def outage(close_away):
+    """Which call of a new open()+read() fails while the members are away, on this mount and on another, and what a
+    new one reads after they return. `outage-closed` closes the written descriptor before that."""
+    a, b, path, fd = failed_fsync()
+    if close_away:
+        call('close', os.close, fd)
+    call('A stat size', os.stat, path)
+    if not close_away:
+        call('A pread on the held descriptor', os.pread, fd, 64, 0)
+    open_read('A new, members away', path)
+    open_read('B, members away', b.path / path.name)
+    call('B stat size', os.stat, b.path / path.name)
+    cont()
+    open_read('A new, at once after the return', path)
+    time.sleep(30)
+    open_read('A new, 30 s after the return', path)
+    open_read('B, 30 s after the return', b.path / path.name)
+    if not close_away:
+        call('close', os.close, fd)
+
+
+def return30():
+    """The members return 30 s into the unmount's wait."""
+    a, b, path, fd = failed_fsync()
+    call('close', os.close, fd)
+    start = time.monotonic()
+    r = subprocess.run([k.tool('fusermount3'), '-u', str(a.path)], capture_output=True, text=True, timeout=600)
+    say(f'  fusermount3 -u with members away: rc={r.returncode} {r.stderr.strip()!r} ({time.monotonic() - start:.1f} s)')
+    time.sleep(30)
+    say(f'  efs-fuse before the return: {"running" if a.p.poll() is None else "exit %d" % a.p.returncode}')
+    cont()
+    try:
+        a.p.wait(timeout=180)
+        say(f'  efs-fuse exit {a.p.returncode} ({time.monotonic() - start:.1f} s after the unmount began)')
+    except subprocess.TimeoutExpired:
+        say('  efs-fuse still running 180 s after the return')
+    for line in a.text().splitlines()[-30:]:
+        if re.search(r'unmount|DATA LOSS|drain', line, re.I):
+            say('  A log:', line[:220])
+    open_read('B after the exit', b.path / path.name)
+
+
 def ebusy():
     a = mount(1, 'a')
     before = sys.argv[1] == 'ebusy'  # `ebusy-first`: the stop comes before the cluster's first create
@@ -176,7 +245,8 @@ def ebusy():
 
 try:
     form()
-    {'umount': umount, 'ebusy': ebusy, 'ebusy-first': ebusy}[sys.argv[1]]()
+    {'umount': umount, 'ebusy': ebusy, 'ebusy-first': ebusy, 'return30': return30,
+     'outage': lambda: outage(False), 'outage-closed': lambda: outage(True)}[sys.argv[1]]()
 finally:
     for i in (3, 4):
         try:

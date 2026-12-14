@@ -972,6 +972,34 @@ members are still stopped.
 Logs: `byhand-k397-unmount-ebusy-20261214.tar.gz`, sha256
 `9ca46ae1284e52e90ac8acf5e3e63b962c7980ed19497fc0de0e6cd59e204fe1`.
 
+### Which call fails, the reopen after the return, and a return during the unmount
+
+Same script, product code at `devel` `5d447bcce`, probe at `2e03d62e4`, `xefs3`, a new six-member cluster per run, one
+file made before the stop. Errno and time are the caller's. `outage` keeps the written descriptor open;
+`outage-closed` closes it first. Two runs of each.
+
+| Call, after `fsync()` returned `EIO` | Descriptor held (2 runs) | Descriptor closed, `close()` `EIO` 30 s (2 runs) |
+| --- | --- | --- |
+| `stat()` on this mount | 9 bytes at once | `EIO` after 16.5, 16.6 s |
+| `read()` on the held descriptor | the 9 bytes at once | none |
+| new `open()` on this mount | `EIO` after 30.0 s | `EIO` after 8.0 s |
+| `open()` on a second mount | `EIO` after 30.0, 30.2 s | `EIO` after 30.0, 30.8 s |
+| `stat()` on the second mount | `EIO` after 30 s | `EIO` after 30 s |
+| new `open()`+`read()` after the return, at once and 30 s later, both mounts | the 9 bytes | the 9 bytes |
+
+`open()` is the call that fails; `read()` is never reached. So `stat()` answers 9 at once from the mount's own rights
+only while a descriptor is open; after `close()` it waits and fails like the other calls.
+
+**Members return 30 s into the unmount wait** (`return30`, 3 runs, all the same): `close()` had returned `EIO`;
+`fusermount3 -u` returns 0 at once; `efs-fuse` is still running at 30 s; after the continue it exits **0** about 1 s
+later (31.2 s after the unmount began), with no `UNMOUNT DATA LOSS` line, and the second mount reads the 9 bytes.
+
+The first round of `outage` and `outage-closed` (no file made before the stop) is NOTRUN: all 6 `create()` tries of each
+returned `EBUSY`, each try with members 3 and 4 stopped again; group leaders were not recorded.
+
+Logs: `byhand-k397-unmount-cells-20261214.tar.gz` (`xefs3`, `~admin/evidence/`), sha256
+`be6e2bb30edbe33e3286f5d59a16a8b38ec761d910fc6f89de662978e73aacc3`.
+
 ### K106 passes cited by this session, after the unknown-cell-name hole
 
 - **`sixcut` control, 7 of 8 (xefs1):** shown to have run. Each of the seven passing controls counted four
