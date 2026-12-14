@@ -943,11 +943,34 @@ above).
 Logs of every run (mounts `a.log`, `b.log`, members `n*.log`, scripts): `byhand-k397-four-facts-20261214.tar.gz`, sha256
 `4ac204389123f0d2b3ca5f45d269f0503553e403c181c677182570e8e26db69e`.
 
-**Sighting: `create()` answers `EBUSY` for a whole cluster's life.** With members 3 and 4 stopped, `create()` answered
-`EBUSY` after about 30 s in 7 of the 14 runs, on both builds (`devel.log`, `devel-5`, `head-3`, `-4`, `-5`, `-7`, `-8`),
-and no retry in the same cluster ever succeeded (24 retries in the four runs that retried six times, members continued
-between them). The other clusters created at once. In all 7 the first group-0 leader was member 1; in the 7 good ones it
-was member 1 twice. Where the leaders were at the time of the call was not recorded. Not investigated.
+**Sighting: `create()` answers `EBUSY` with group 2 down, in some clusters.** With members 3 and 4 stopped, `create()`
+answered `EBUSY` after about 30 s in 7 of the 14 runs, on both builds (`devel.log`, `devel-5`, `head-3`, `-4`, `-5`,
+`-7`, `-8`); the other clusters created at once. In all 7 the first group-0 leader was member 1; in the 7 good ones it
+was member 1 twice.
+
+**Correction.** This page said no retry in such a cluster ever succeeds. That was wrong: each of the 24 retries stopped
+members 3 and 4 again before calling `create()`. Retries made after the members returned succeed (below).
+
+### After the `EBUSY`, and a clean unmount with kept bytes
+
+`scripts/evidence/k397/more_facts.py`, `devel` `074b1dc0b`, `xefs3`, a new six-member cluster per run.
+
+**Clean unmount while the members are still away** (`umount`, 2 runs, both the same; a third run's `create()` kept
+answering `EBUSY`, NOTRUN). `fsync()` `EIO` after 30 s; `read()` on the same descriptor at once: the 9 bytes; a new
+`open()`+`read()` on that mount: `EIO` after 30 s; `close()`: `EIO` after 30 s. Then `fusermount3 -u`: **returns 0 at
+once**; `efs-fuse` stays 111 s, exits 1 and logs `UNMOUNT DATA LOSS: 1 chunks never put`. After the members return,
+another mount reads the file as size 0. So the kept bytes are dropped, and the unmount command reports success. The log
+line also says the writes "were never reported", which is wrong here.
+
+**After the members return** (`ebusy-first`, the stop before the cluster's first create: 2 of 5 clusters hit `EBUSY`,
+36 s). 20 s after the continue: `stat()` of the failed name `ENOENT`; 4 of 4 new names created at once; the first name
+created; `mkdir()` and a create in it; a fresh mount creates; a create 150 s later. Group 0: member 1 leads, term 1,
+commit and applied 66 on all three voters. With a file and a directory made before the stop (`ebusy`), 6 of 6 clusters
+created with group 2 down. Small counts. Not run: writes to a file that existed before an `EBUSY`; `mkdir()` while the
+members are still stopped.
+
+Logs: `byhand-k397-unmount-ebusy-20261214.tar.gz`, sha256
+`9ca46ae1284e52e90ac8acf5e3e63b962c7980ed19497fc0de0e6cd59e204fe1`.
 
 ### K106 passes cited by this session, after the unknown-cell-name hole
 
