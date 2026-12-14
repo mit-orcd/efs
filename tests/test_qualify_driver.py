@@ -1134,6 +1134,7 @@ try:
     assert [str(m) for m in lb.mounts] == [f'/data1/efs/mounts/r/q/w/loopback/mnt-{x}' for x in 'ab'], lb.mounts
     assert str(lb.stores[0]) == '/data1/efs/runs/r/q/w/loopback/n1', lb.stores
     # The same rule for every harness (tests/store_root.py mount_path), and the shell scripts' copies of it.
+    os.environ.pop('EFS_MOUNT_ROOT', None)   # a fcstor gate sets it; the D117 case below sets its own
     assert str(Q.mount_path('/data1/07/w')) == '/data1/07/w'
     assert str(Q.mount_path('/data1/efs/runs/r/w')) == '/data1/efs/mounts/r/w'
     for script in ('k14/k14_atomic_cluster.sh', 'k05/k05_session_fence_gate.sh'):
