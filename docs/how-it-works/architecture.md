@@ -533,10 +533,12 @@ I6/I7.
 - **`efs_ino_t` is 64-bit.** The target is ≥ 2³² *live* objects, so the ID
   space must exceed that to cover deleted/recreated objects, avoid dangerous
   immediate reuse, tolerate stale client handles, and leave headroom.
-- **Inode generation / incarnation.** Each inode carries a generation that
-  changes on reuse, so a stale handle for a deleted `ino` never silently
-  becomes a handle for a new object (ABA protection). A handle is
-  `(ino, generation)`.
+- **Inode generation / incarnation.** A handle is `(ino, generation)`. Every
+  create writes generation 1, so the generation does not tell two uses of a
+  number apart. What keeps a stale handle for a deleted `ino` off a new object
+  is that the allocator does not hand a number out again: it takes numbers only
+  at or above the shard's watermark, which only moves forward (K398). A
+  generation that changes on reuse, as a second guard, is not built.
 - **`FileID = (ino, inode_generation)` scopes every persistent data-plane
   identity** — fragment objects, chunk-map entries, write lanes, append
   reservations, publication intents. A bare `ino` is *not* sufficient there:
