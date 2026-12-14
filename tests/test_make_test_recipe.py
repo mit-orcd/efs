@@ -17,6 +17,7 @@ pass silently.
 """
 # Python tests the recipe does not run, each with its reason.
 NOT_WIRED = {
+    'tests/test_k388_order.py': 'K388: red while the mount asks FUSE_CAP_ASYNC_DIO; it is wired with the change that clears it (a published slowdown, the user\'s decision)',
     'tests/test_k388_split.py': 'K388: red on devel (5 of 5 cases) until the write turn lands; it is wired with that change',
     'tests/test_k381_stage_hint_unhosted.py': 'K381 red-before: fails on devel until a member without the coordinator group forwards or counts the stage abort hint; the fix wires it into make test and the sanitizer list',
     'tests/test_k379_trunc_unhosted.py': 'K379 red-before: fails on devel until the truncate sweep reaches the unhosted group; the fix wires it into make test and the sanitizer list',

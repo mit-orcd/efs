@@ -11,7 +11,7 @@ that reaches the end, and takes from r on; ftruncate() wants the whole file.
 R0 is the control: no open-ended append range. aio is the control for FUSE_ASYNC_DIO on: the requests of one call
 arrive in any order.
 aio-keep is aio without the drop for a request out of place: the control that shows a deadlock is found.
-K388_MAXN=2 runs calls of 1 and 2 requests (the gated test, tests/test_k388_model.py).
+K388_MAXN=2 runs calls of 1 and 2 requests and K388_OFFS=0,1,3 fewer write offsets (the gated test, test_k388_model.py).
 
 A file is cells of one request each. 2 mounts with 2 calls each, and 3 mounts with 1 call each, run every interleaving of
 every choice of calls (overwrite, write at or past the end, O_APPEND, truncate; 1 to 3 requests). K388_DEEP=1 adds 3
@@ -24,7 +24,8 @@ import itertools, os, sys
 INIT = 2  # initial size in cells
 INF = 99
 NS = range(1, int(os.environ.get('K388_MAXN', '3')) + 1)
-CALLS = ([('write', off, n) for off in (0, 1, 2, 3) for n in NS] + [('append', None, n) for n in NS]
+OFFS = [int(x) for x in os.environ.get('K388_OFFS', '0,1,2,3').split(',')]
+CALLS = ([('write', off, n) for off in OFFS for n in NS] + [('append', None, n) for n in NS]
          + [('trunc', n, 1) for n in (0, 1)])
 
 

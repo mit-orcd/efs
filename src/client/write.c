@@ -107,9 +107,11 @@ int efs_fault_delegation_hold(const char *phase, efs_ino_t ino)
     return u1_fault_hold(phase, ino, 0);
 }
 
-/* K388: holds the WRITE request that starts in MiB `mib` of its file, before it is admitted. */
+/* K388: logs each WRITE request and holds the one that starts in MiB `mib` of its file, before it is admitted. */
 void efs_fault_write_hold(efs_ino_t ino, uint32_t mib)
 {
+    if (getenv("EFS_FAULT_U1_HOLD"))
+        fprintf(stderr, "write-request ino=%llu mib=%u\n", (unsigned long long)ino, mib);
     (void)u1_fault_hold("write-request", ino, mib);
 }
 

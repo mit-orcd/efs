@@ -67,7 +67,7 @@ def held_case(case, A, B, control, fifo):
                 b = os.open(B.path / case, os.O_WRONLY | os.O_APPEND)
             return os.write(b, b'b' * 4096)
         wb, b_out = start(other)
-        wb.join(3)
+        wb.join(5)  # longer than the K211 park of 2 s
         early = None
         if not wb.is_alive() and case in ('first-share', 'append'):  # B went first: its record is at the old end
             early = (B.path / case).read_bytes().find(b'b')

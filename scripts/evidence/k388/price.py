@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # K388: the price of no FUSE_ASYNC_DIO. One mount, fio libaio O_DIRECT; run from a tree built as is and from one with
-# aiooff.py applied. A file per job, 10 s each cell. "new" extends a new file; the others work inside a written one.
+# aiooff.py applied. A file per job, 10 s each cell. K388_CELLS=sync: psync arms, buffered and O_DIRECT, and libaio at
+# depth 1, instead of the depth-16 cells. "new" extends a new file; the others work inside a written one.
 import json, os, shutil, subprocess
 from pathlib import Path
 src = Path(__file__).with_name('anchor.py').read_text()
@@ -10,9 +11,9 @@ c, work, env, Mount = (ns[k] for k in ('c', 'work', 'env', 'Mount'))
 mounts = []
 
 
-def fio(d, rw, bs, depth, jobs, size='512m'):
+def fio(d, rw, bs, depth, jobs, size='512m', engine='libaio', direct=1):
     out = subprocess.run(['fio', '--name=p', f'--directory={d}', f'--rw={rw}', f'--bs={bs}', f'--iodepth={depth}',
-                          f'--numjobs={jobs}', f'--size={size}', '--ioengine=libaio', '--direct=1', '--thread',
+                          f'--numjobs={jobs}', f'--size={size}', f'--ioengine={engine}', f'--direct={direct}', '--thread',
                           '--group_reporting', '--time_based', '--runtime=10', '--output-format=json',
                           '--filename_format=$jobnum.' + ('new.' if size == '2g' else '') + 'dat'],
                          capture_output=True, text=True, timeout=200)
@@ -35,8 +36,19 @@ try:
                    check=True, stdout=subprocess.DEVNULL, timeout=200)
     for rw, bs in (('write', '1m'), ('randwrite', '4k'), ('read', '1m'), ('randread', '4k')):
         for depth, jobs in ((16, 1), (16, 4)):
-            mib, iops, err = fio(d, rw, bs, depth, jobs)
-            print(f'CELL price {rw} bs={bs} depth={depth} jobs={jobs}: {mib:.0f} MiB/s {iops:.0f} IOPS err={err}', flush=True)
+            if os.environ.get('K388_CELLS') != 'sync':
+                mib, iops, err = fio(d, rw, bs, depth, jobs)
+                print(f'CELL price {rw} bs={bs} depth={depth} jobs={jobs}: {mib:.0f} MiB/s {iops:.0f} IOPS err={err}', flush=True)
+    if os.environ.get('K388_CELLS') == 'sync':  # one request at a time either way: controls, and the 4-job gain
+        for direct in (0, 1):
+            for rw, bs in (('write', '1m'), ('randwrite', '4k'), ('read', '1m'), ('randread', '4k')):
+                for jobs in (1, 4):
+                    mib, iops, err = fio(d, rw, bs, 1, jobs, engine='psync', direct=direct)
+                    print(f'CELL price psync direct={direct} {rw} bs={bs} jobs={jobs}: {mib:.0f} MiB/s {iops:.0f} IOPS '
+                          f'err={err}', flush=True)
+        for rw in ('write', 'read'):
+            mib, iops, err = fio(d, rw, '1m', 1, 4)
+            print(f'CELL price libaio direct=1 {rw} bs=1m depth=1 jobs=4: {mib:.0f} MiB/s err={err}', flush=True)
 finally:
     for m in mounts:
         m.closing = True
