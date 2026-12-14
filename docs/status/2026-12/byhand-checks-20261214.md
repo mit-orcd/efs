@@ -1150,18 +1150,18 @@ Run so far (Mac): the sliced harnesses `test_k201_ordered_size`, `test_k38_stale
 K382, K217 and K201 mounted cells; ASan and TSan; `make -i test` against `devel`; a `tests/budgets.tsv` row for the new
 test, from a measured run.
 
-**Mounted runs (Dec 14, `fcstor012`, TCP, loopback, three members; `devel` `8f6b8fd79` against the branch merged with
-it, `e644818ff`).** `tests/test_k403_write_latch.py`: red on `devel` 3 of 3 (31 failed checks each: the retried
-`fsync()` and every later `write()`, `fsync()`, `close()` are `EIO` in all five cells), green on the branch 3 of 3.
-`devel` then moved (`2d7ab7f52`, K387's connection order, same file); the branch carries it from `708c11619`, and the
-gates on that head are recorded below when they end.
+**Mounted runs (Dec 14, `fcstor005`, TCP, loopback, three members; `devel` `eda933d1e` against the branch,
+`4dc24dd6f`).** `tests/test_k403_write_latch.py`: red on `devel` 3 of 3 (31 failed checks each: the retried `fsync()`
+and every later `write()`, `fsync()`, `close()` are `EIO` in all five cells), green on the branch 3 of 3. The full gates
+on that head are recorded below when they end. An earlier pass on `fcstor012` is not evidence: that host is server-only
+and may not mount (D114, D117).
 
 **Past the published size** (`... past`, printed, no assert), 3 runs each, the same on `devel` and on the branch: after
 the first `fsync()` `EIO`, `stat()` gives the published size 262144, and in all three cells (write at that size; the same
 through `O_APPEND`; a write leaving a gap) `write()`, `fsync()` and `close()` return `EIO` and the size stays.
 
-Logs: `byhand-k403-cells-20261214.tar.gz`, sha256
-`408f2c84e98cbffdd9337eb7c731cb57039fd2d2665f7d6b335af8d29281a49a`.
+Logs (`fcstor005`, with the arm (a) runs): `byhand-k403-k397-fcstor005-cells-20261214.tar.gz`, sha256
+`d9cb0f2a80bd84605094f7669f16add24ba8f1efcbd33028b00cfe6d597a829b`.
 
 ### `stat()` at the first moment of a one-member stop (arm (a), `fcstor012`)
 
