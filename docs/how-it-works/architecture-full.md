@@ -1989,7 +1989,13 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
-### D127 — d3 and d4 run a fixed amount of work, not a fixed time; elapsed time is the tracked figure (user, Dec 13)
+### D128 — No limit: bytes of a call that returned an I/O error never appear later (user, Dec 13)
+
+Fable asked the user: "Do you accept the known limit for alpha 1.0 that bytes from a call that returned an I/O error can still appear later, if a server holding a copy was frozen for more than about a minute and nothing newer was written over that range?" The user's answer: "NO".
+
+What follows (fable): the K382 residual is closed in alpha 1.0. The pin route (abort records the seq on the tickets of a publication with no staged unit; 80+ lines, a variable-length pin row and a command to the lane shards) moves from alpha 1.1 into the cut prerequisites as [K389](../status/k/K389.md), blocks yes. No release-note limit for it. Design to fable before code: what is pinned, who releases it, what a frozen member does with a received REPORT on resume, whether the wire changes (if so it shares the times fix's protocol bump; if not, the times fix lands on its own gate and the pin route follows). The P sentence is stated without the exception.
+
+d3 and d4 run a fixed amount of work, not a fixed time; elapsed time is the tracked figure (user, Dec 13)
 
 The user, Dec 13, relayed by fable, on the d3/d4 ceiling question: "there shouldn't be a time component for testing quality of written files. rather than 10 minutes, choose abs amount of files so you can always track time elapsed on host". Neither option (a) (keep the ceilings, a crossing is a red) nor (c) (a ceiling derived from files verified) is taken; the (c) page on `claude/c4-verify-ceiling` is superseded and the branch is deleted. No ceiling changes anywhere.
 

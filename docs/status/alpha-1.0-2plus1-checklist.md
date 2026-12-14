@@ -512,8 +512,9 @@ Historical October 22 legend (retained):
 | K386 | one write(), fsync() or close() in test_k122_same_chunk multi8 takes 10.9 to 13.4 s against its 8 s bound on devel | Client call latency under eight writers on one chunk; seen in the test-long room gate | OPEN | yes | [K386](k/K386.md) |
 | K387 | with members at their connection cap, mounts that were working get fsync() EIO and store writes two of three on a healthy cluster | Client connection pool against the member's connection cap; the client half of K106 | OPEN | yes | [K387](k/K387.md) |
 | K388 | read() returns wrong bytes after fsync() returned 0 on both mounts: pwrite() beside another mount's O_APPEND write() (test_k211_turn_content, 8 of 8) | Data content; client publication beside an open append reservation of another mount (K211's content case) | OPEN | yes | [K388](k/K388.md) |
+| K389 | bytes of a call that returned EIO can appear later when a member holding a received REPORT was frozen past the id window and nothing newer covers the range | Server publication; the K382 residual after its commit 2 (aborted publication with no staged unit) | OPEN | yes | [K389](k/K389.md) |
 
-Current counts: 20 FIXED / 233 VERIFIED / 24 VERIFY / 9 CLOSED / 9 DECIDED / 93 OPEN (388 rows).
+Current counts: 20 FIXED / 233 VERIFIED / 24 VERIFY / 9 CLOSED / 9 DECIDED / 94 OPEN (389 rows).
 <!-- K-REGISTER:END -->
 
 

@@ -154,6 +154,7 @@ Candidate 4 is not cut until each row below has landed and has a plan line whose
 | lane E rehearsal | lane E (amd: unit and long groups, SC, ...) rehearsed once before the cut, as soon as amd is free of the K385 gate; any test red on devel in a candidate group is a cut item (K386, K213's k122 case) | existing groups |
 | K387 | a refused dial for an additional connection never marks a member down while the mount holds an answering connection to it; connected mounts get no EIO and no degraded writes at the cap | K387C fails until the cases land |
 | K388 | read() returns the bytes both writers wrote after pwrite() beside another mount's O_APPEND write(); the content case in G | K388C fails until the case is green and in G |
+| K389 | the pin route (D128): bytes of a call that returned EIO never appear later, frozen member included | K389C fails until the cases land |
 | K283, K293 cells | the cells fable asked for (leader change and restart before RETIRE; rmdir of a just-renamed directory and a cross-directory rename onto a name being unlinked) | `K283C`, `K293C` |
 
 Rule (fable, Dec 13, wave 682, after K388): a blocks-yes row is not VERIFIED on a by-hand case unless that case is in a candidate group or is run by name in the candidate run. Every by-hand case a blocks-yes row's VERIFY or VERIFIED rests on is listed and run once on current devel; reds are cut items. K211's content case goes into G.
