@@ -997,6 +997,9 @@ int efs_fuse_write_buf(fuse_ino_t ino, struct fuse_bufvec *buf,
     struct efs_wait_scope scope;
     efs_wait_scope_enter(&scope, previous);
     fuse_interrupt_watch();
+#if EFS_FAULTS
+    efs_fault_write_hold((efs_ino_t)ino, (uint32_t)(offset >> 20));
+#endif
     struct efs_delegation_use use = {0};
     if (buf && fills_chunk(fuse_buf_size(buf)))
         efs_delegation_more_coming(fi);

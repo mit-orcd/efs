@@ -107,6 +107,12 @@ int efs_fault_delegation_hold(const char *phase, efs_ino_t ino)
     return u1_fault_hold(phase, ino, 0);
 }
 
+/* K388: holds the WRITE request that starts in MiB `mib` of its file, before it is admitted. */
+void efs_fault_write_hold(efs_ino_t ino, uint32_t mib)
+{
+    (void)u1_fault_hold("write-request", ino, mib);
+}
+
 static int u1_fault_patch_refused(efs_ino_t ino, uint32_t ci)
 {
     const char *path = getenv("EFS_FAULT_U1_PATCH_REFUSE");

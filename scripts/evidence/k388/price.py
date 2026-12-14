@@ -1,0 +1,48 @@
+#!/usr/bin/env python3
+# K388: the price of no FUSE_ASYNC_DIO. One mount, fio libaio O_DIRECT; run from a tree built as is and from one with
+# aiooff.py applied. A file per job, 10 s each cell. "new" extends a new file; the others work inside a written one.
+import json, os, shutil, subprocess
+from pathlib import Path
+src = Path(__file__).with_name('anchor.py').read_text()
+ns = {'__file__': str(Path(__file__).with_name('anchor.py'))}
+exec(src[:src.index('try:\n    for i in (1, 2, 3):')], ns)
+c, work, env, Mount = (ns[k] for k in ('c', 'work', 'env', 'Mount'))
+mounts = []
+
+
+def fio(d, rw, bs, depth, jobs, size='512m'):
+    out = subprocess.run(['fio', '--name=p', f'--directory={d}', f'--rw={rw}', f'--bs={bs}', f'--iodepth={depth}',
+                          f'--numjobs={jobs}', f'--size={size}', '--ioengine=libaio', '--direct=1', '--thread',
+                          '--group_reporting', '--time_based', '--runtime=10', '--output-format=json',
+                          '--filename_format=$jobnum.' + ('new.' if size == '2g' else '') + 'dat'],
+                         capture_output=True, text=True, timeout=200)
+    if out.returncode:
+        raise SystemExit('fio: ' + (out.stderr or out.stdout)[-400:])
+    job = json.loads(out.stdout[out.stdout.index('{'):])['jobs'][0]
+    side = job['read' if 'read' in rw else 'write']
+    return side['bw'] / 1024, side['iops'], job['error']
+
+
+try:
+    for i in (1, 2, 3):
+        c.start(i, join=None if i == 1 else 1, quota='16G')
+    for i in (1, 2, 3):
+        c.wait_log(i, r'raft-host: formed: 3 members')
+    mounts = [Mount(c, 1, 'a-1', env=env)]
+    d = mounts[0].path
+    subprocess.run(['fio', '--name=p', f'--directory={d}', '--rw=write', '--bs=1m', '--numjobs=4', '--size=512m',
+                    '--ioengine=psync', '--end_fsync=1', '--filename_format=$jobnum.dat'],
+                   check=True, stdout=subprocess.DEVNULL, timeout=200)
+    for rw, bs in (('write', '1m'), ('randwrite', '4k'), ('read', '1m'), ('randread', '4k')):
+        for depth, jobs in ((16, 1), (16, 4)):
+            mib, iops, err = fio(d, rw, bs, depth, jobs)
+            print(f'CELL price {rw} bs={bs} depth={depth} jobs={jobs}: {mib:.0f} MiB/s {iops:.0f} IOPS err={err}', flush=True)
+finally:
+    for m in mounts:
+        m.closing = True
+        try:
+            m.close()
+        except Exception as e:
+            print('close', e)
+    c.stop_all()
+    shutil.rmtree(work, ignore_errors=True)
