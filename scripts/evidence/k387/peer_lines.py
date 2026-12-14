@@ -29,6 +29,8 @@ static inline struct efs_conn *k387_new(const char *f, int l, const char *h, uin
     struct efs_conn *c = (server_peer_conn_new)(h, p);
     if (!c)
         K387("newfail %s:%d port=%u errno=%d", f, l, (unsigned)p, errno);
+    else
+        K387("new %s:%d port=%u", f, l, (unsigned)p);
     return c;
 }
 #define server_peer_conn_new(h, p) k387_new(__FILE__, __LINE__, h, p)
@@ -49,6 +51,14 @@ edit(P, '''            if (!nc) {
                 pthread_mutex_lock(&p->lock);''', '''            if (!nc) {
                 K387("pooldialfail port=%u class=%d", (unsigned)pt, cls);
                 pthread_mutex_lock(&p->lock);''')
+edit(P, '''            p->fail_streak = 0;
+            p->down_until_ms = 0;
+            pthread_mutex_unlock(&p->lock);
+            return nc;''', '''            p->fail_streak = 0;
+            p->down_until_ms = 0;
+            K387("pooldialed port=%u class=%d", (unsigned)p->port, cls);
+            pthread_mutex_unlock(&p->lock);
+            return nc;''')
 edit(P, '''            efs_conn_peer_closed(c)) {
             p->conn[free_s] = NULL;''', '''            efs_conn_peer_closed(c)) {
             K387("closed port=%u slot=%d", (unsigned)p->port, free_s);

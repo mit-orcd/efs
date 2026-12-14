@@ -3,7 +3,7 @@
 
 Run after peer_lines.py. Two slots of each pool class are exempt from the idle reap and opened by the heartbeat
 probe thread each cycle (a failed open of this kind does not count toward the pool's cooldown); a raft sender with
-no connection dials one without waiting for traffic. Line: `k387-peer kept port=P class=C`."""
+no connection dials one without waiting for traffic. Its opens show as `k387-peer pooldialed`."""
 from pathlib import Path
 
 
@@ -30,11 +30,8 @@ void k387_peer_keep(const char *host, uint16_t port)
         for (int k = 0; k < 2; k++)
             c[k] = peer_conn_get(host, port, cls, &quiet);
         for (int k = 0; k < 2; k++)
-            if (c[k]) {
-                if (c[k]->last_ok_ms <= 0)
-                    K387("kept port=%u class=%d", (unsigned)port, cls);
+            if (c[k])
                 server_peer_conn_release(host, port, c[k]);
-            }
     }
 }
 
