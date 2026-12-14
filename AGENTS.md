@@ -59,8 +59,11 @@ Store locations:
 
 ## EFS client mount points
 
-Create every EFS client mount point under `/data1/efs/mounts/` on the client
-host, including private clusters, benchmarks and test fixtures. Before mounting,
+Create every EFS client mount point where the host's tracker entry
+(`mount_root`) puts it: `/data1/efs/mounts/<run>` on hosts with that layout,
+`/tmp/efs/mounts/<run>` on fcstor003 to fcstor006, the only fcstor hosts that
+may mount (D114, D117; fcstor007 to fcstor015 are servers only). This holds for
+private clusters, benchmarks and test fixtures. Before mounting,
 verify the designated data volume is mounted, create the mount directory there
 if needed, and check the resolved path that the client or harness will use.
 If the directory cannot be created or used, stop before mounting and tell the

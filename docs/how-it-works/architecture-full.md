@@ -1283,10 +1283,11 @@ unsupported initially** (documented limitation; `MAP_PRIVATE` unaffected).
 
 The FUSE layer must not re-serialize what efs parallelized — requirements,
 not tuning: `FOPEN_DIRECT_IO`, `FOPEN_PARALLEL_DIRECT_WRITES`,
-`FUSE_CAP_ASYNC_DIO`, `FUSE_CAP_PARALLEL_DIROPS`, large
-`max_write`/`max_pages`, sufficient `max_background`. `FUSE_CAP_ASYNC_DIO`
-is in deliberate tension with write atomicity — see the unresolved contract
-in §7.3. Direct-I/O disables kernel readahead, so **the client owns an
+`FUSE_CAP_PARALLEL_DIROPS`, large `max_write`/`max_pages`, sufficient
+`max_background`. Alpha 1.0 does not ask for `FUSE_CAP_ASYNC_DIO`: it let the
+kernel send the pieces of one direct-I/O call out of order, which broke write
+order (K388); its price is accepted in D129 — see the unresolved contract in
+§7.3. Direct-I/O disables kernel readahead, so **the client owns an
 adaptive asynchronous prefetch pipeline** — a performance requirement of
 the direct-I/O decision (§9). FUSE-over-io_uring is evaluated as the
 interface matures.
