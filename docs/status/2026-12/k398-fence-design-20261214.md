@@ -67,8 +67,36 @@ and do not fence; after the re-format a mount that made no call is fenced, no ca
 every operation of the table answers `EIO`, and the fenced mount unmounts cleanly. A source check in the same test
 fails when a table entry has no fence check or no walk. Unit: `tests/test_declaration_gate.c`.
 
-**Over RDMA** (`fcstor005`, `mlx5_0`, `EFS_TRANSPORT=rdma`, mount logs say `transport rdma`): the first version of the
+**Over RDMA** (`fcstor005`, `mlx5_0`, the 25 Gb/s Ethernet port, so RoCE, not the InfiniBand port `mlx5_2`;
+`EFS_TRANSPORT=rdma`, mount logs say `transport rdma`): the first version of the
 test (`35744a6b4`: the re-format cells only, which `devel` can run) is red on `devel` `ea53b2821` 3 of 3 (6, 7 and 7
 leaks, 10 calls without `EIO`); the test above passes on the branch 3 of 3. Eight copies at once, three rounds, TCP:
 24 of 24, 72 to 104 s. Logs: `byhand-k398-rdma-20261214.tar.gz`, sha256
 `ca479e5f59b81fe3fb8c9d08cfb30cda04c6bb0750d7c9f0f1562afa852c1541`.
+
+## Three questions from the review, by source
+
+1. **No pooled connection is dialled before `efs_declare_mounted`.** `efs_fuse_bootstrap` dials four times before the
+   identity is set: `efs_client_discover_nodes`, `protocol_check`, `raft_bootstrap_metadata` and
+   `efs_client_view_mount`. Each uses its own socket and closes it, and sends only `LIST_NODES`, `RAFT_STATUS` or the
+   membership read, which a limited connection serves. The first pooled dial is after `efs_client_session_start`.
+2. **The gate does not re-check; a mount never keeps a connection answered 0.** A formed member reads `identity.bin` in
+   `member_store_open` (`efs_declare_member`) before `efsd` listens, so it cannot accept a client before it knows its
+   cluster. A joining store does listen with identity 0 (`join_as_new`), and the connection it accepts then is not
+   limited. A mount has named its cluster, so `declare_check` turns that reply into `UNFORMED` and every caller of the
+   declaration closes the socket on any error. A program that ignored the reply would keep full service; none in the
+   tree does.
+3. **`UNFORMED` from a pooled dial never reaches a program as such.** The dial returns no connection and counts as a
+   failed dial (`EFS_NODE_DOWN_FAILS` in a row mark the member down for `EFS_NODE_DOWN_MS`), so the caller retries
+   within its budget. A normally restarting member does not answer 0 (point 2). Only a joining store, a store with no
+   identity yet, and the fault hook do.
+
+Member-to-member declarations carry 0; the join `HELLO` has its own checks. The `SERVER` and `ADMIN` flags skip the
+limit and are not authentication (L22).
+
+**Can a mount run with identity 0? No.** `efs_declare_mounted` has one caller, `efs_client_view_mount`, and it is reached
+only with a record that passed `efs_member_view_parse_reply`, which ends in `efs_membership_valid`
+(`src/common/membership.c`: a record with `!ms->cluster` is invalid). With no such record the function fails after its
+40 rounds and `efs_fuse_bootstrap` returns 1 (`src/client/efs_fuse/main.c`, "K33: the committed record this mount
+starts from"): the mount does not start. The first pooled dial is after it (answer 1). No flow needs a mounted client
+without an identity; `efs-mgmt` and the live tests are not mounts and declare `ADMIN`.
