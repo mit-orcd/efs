@@ -208,6 +208,54 @@ One group per row, TCP, three members. "Last green" is the commit and host of th
 | K249 mounted case | new `K249` (`EFS_FAULTS=1` tree) | `fa49460a7` | amd |
 | K253 root suite | a step on a VM as root, not a driver group | `fa49460a7` | efs3 (aarch64) |
 
+## K387 questions and `one_healthy` (Dec 14, second follow-up)
+
+`one_healthy`, eight copies at once, three rounds, devel `dc4090580`, `fcstor003`: **24 of 24 PASS**.
+
+**Copy 2-6 is a failed dial too.** The `refused or did not answer` line is printed at most five times per mount
+(`warned < 5`, `src/client/node_cache.c`), and that copy's five were all spent on member 1. Its two
+`node-dial-silent` lines come from the only place that prints them: a dial whose TCP connect was accepted and whose
+declaration stayed unanswered for the whole 5 s bound (`efs_client_conn_get`, the `whole` branch calling
+`node_mark_silent_locked`). No new row is needed on that account.
+
+**Was there an answering connection at the mark?** No, for every logged mark: that branch is taken only when
+`NODE_ANSWERED_SINCE(idx, dial_from)` is false, so no reply from the member had been accepted on any connection
+since the dial began, 5 s or more before. The kept logs do not say how many connections were held; `waits ended=N`
+counts the held ones cut while waiting for a reply. Per kept failing copy, `member: waits ended`:
+
+| Copy | Answering | `node-dial-silent`, member: waits ended |
+|---|---|---|
+| 1-0 | no | 3: 5, 1: 2, 2: 0 |
+| 1-1 | no | 1: 0, 2: 0 |
+| 1-3 | no | 2: 1 |
+| 2-2 | no | 3: 6, 1: 1, 2: 1 |
+| 2-4 | no | 2: 0, 1: 1 |
+| 2-6 (the variant) | no | 2: 0, 3: 1 |
+| 3-1 | no | 1: 2, 2: 0, 1: 0 |
+| 3-3 | no | 2: 0 |
+| 3-5 | no | 3: 6, 1: 1, 2: 1 |
+| 3-7 | no | 3: 5, 1: 2, 2: 1 |
+
+**Held connections, from a rerun with diagnostic lines** (`scripts/evidence/k395/probe.py`, not for merge; same
+devel; `all_starved` 8 x 3: 5 of 24 failed). At each mark the mount printed the member's held, busy and waiting
+connections and the age of its last accepted reply:
+
+| Rerun copy | member: held / waiting / last reply, s |
+|---|---|
+| 1-0 | 3: 7/6/6.0, 1: 3/3/11.0, 2: 1/1/16.0 |
+| 1-5 | 3: 8/7/5.1, 1: 2/2/10.2, 2: 2/2/15.2 |
+| 1-6 | 2: 0/0/5.5, 1: 1/0/5.3, later 2: 0/0/47, 1: 0/0/47, 3: 3/2/11.7 |
+| 2-4 | 3: 5/4/5.6, 1: 2/2/7.1, 2: 0/0/5.1 |
+| 2-2 | **no member marked down at all** |
+
+So the mount usually did hold connections when it marked a member, mostly all with a request outstanding and
+unanswered; idle live ones were 0 to 2, and sometimes none were held at all. A kept idle connection per member
+would not by itself have shown the member answering unless the mount asked something on it.
+
+Copy 2-2 of the rerun returned `EIO` with no down mark: two refused dials (members 2 and 1), then
+`dcache-flush-fail ... stage=put rc=-13` (`EFS_ERR_BUSY`) after 34 s and `fsync()` `EIO`. That is a second route
+to `EIO` in `all_starved`, not K387's down mark.
+
 ## Limits
 
 - K234: `budget-expired=0` in all three runs, so the throttle made REPORTs of 8 s or more but no send budget expired;
