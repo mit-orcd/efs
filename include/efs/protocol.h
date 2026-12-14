@@ -641,6 +641,8 @@ struct efs_msg_gc_status_reply {
     struct efs_reclaim_status reclaim;
     /* Version 5 appends D25 TRUNC_PENDING inodes seen by the last pass. */
     uint64_t trunc_pending[2];
+    /* Version 6 appends K379: lane stamp reads of an unhosted group that failed. */
+    uint64_t trunc_unswept;
 };
 
 /* D25 read authority for write admission, including holes and new lanes.

@@ -17,6 +17,7 @@ code=r'''
 #include <assert.h>
 #include <pthread.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #define efs_kv_scan_prefix fake_kv_scan_prefix
 #define TRUNC_SCAN_INODES 256u
@@ -24,7 +25,7 @@ code=r'''
 #define TRUNC_PASS_INODES 32u
 #define GC_FRAG_BUDGET_US 200000
 #define N 100
-struct fake_server {pthread_mutex_t lock;uint64_t gc_trunc_seen[2];};
+struct fake_server {pthread_mutex_t lock;uint64_t gc_trunc_seen[2],gc_trunc_unswept;};
 struct efs_raft_host {struct fake_server *s;struct efs_kv *kv;uint8_t trunc_cursor[2][11];uint32_t trunc_cursor_len[2];};
 static uint64_t clock_us,commit_us=60000,active=1,refuse,held_row;static unsigned need=1,examined[64];static unsigned calls,blocked,scan_error,page_limit=4096;
 static unsigned pending[N+1],retired[N+1];static uint64_t lane_swept[N+1],done[N+1];
@@ -34,8 +35,12 @@ static uint64_t rd64be(const uint8_t *p){uint64_t v=0;for(unsigned i=0;i<8;i++)v
 static void wr64be(uint8_t *p,uint64_t v){for(unsigned i=0;i<8;i++)p[i]=(uint8_t)(v>>(56-i*8));}
 static void wr32be(uint8_t *p,uint32_t v){for(unsigned i=0;i<4;i++)p[i]=(uint8_t)(v>>(24-i*8));}
 static int host_hosts(struct efs_raft_host *h,uint8_t group){(void)h;(void)group;return 1;}
+/* this member hosts both groups: nothing is asked */
+static int host_trunc_ask(struct efs_raft_host *h,uint8_t group,const uint8_t *req,uint64_t st[3]){(void)h;(void)group;(void)req;(void)st;abort();}
 static struct efs_export *server_export_acquire_locked(struct fake_server *s,unsigned id){(void)s;(void)id;return NULL;}
 static unsigned server_data_chunk_size(struct efs_export *ex){(void)ex;return 65536;}
+#define efs_telemetry_log(fd,...) fprintf(stderr,__VA_ARGS__)
+extern const char *efs_strerror(int);const char *efs_strerror(int rc){(void)rc;return "error";}
 static void server_export_put(struct fake_server *s,struct efs_export *ex){(void)s;(void)ex;}
 static int trunc_sweep_due(efs_ino_t ino,uint64_t target,uint64_t now){(void)ino;(void)target;(void)now;return 1;}
 static int trunc_pick(efs_ino_t ino,const struct efs_fence_history *hist,uint64_t now){(void)ino;(void)now;return (int)hist->count-1;}

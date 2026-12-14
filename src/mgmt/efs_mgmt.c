@@ -761,7 +761,7 @@ static int cmd_gc_status_mode(int argc, char **argv,int expiry_only)
     /* Only the current reply layout (version 5) is read. */
     if (rc || type != EFS_MSG_GC_STATUS_REPLY ||
         len != sizeof(struct efs_msg_gc_status_reply) ||
-        ((struct efs_msg_gc_status_reply *)payload)->version != 5) {
+        ((struct efs_msg_gc_status_reply *)payload)->version != 6) {
         fprintf(stderr, "GC status unavailable: no current-format reply\n");
         free(payload);
         return 1;
@@ -818,6 +818,8 @@ static int cmd_gc_status_mode(int argc, char **argv,int expiry_only)
                (unsigned long long)g->first_seen_age_ms[i]);
     printf("trunc_pending group0=%llu group2=%llu\n",
            (unsigned long long)g->trunc_pending[0], (unsigned long long)g->trunc_pending[1]);
+    /* K379; its own line: cumulative, so not part of a "pending is zero" check */
+    printf("trunc_unswept=%llu\n", (unsigned long long)g->trunc_unswept);
     {
         const struct efs_expiry_status *e=&g->expiry;
         const char *state=!e->available?"unavailable":!e->enabled?"disabled":
