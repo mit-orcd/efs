@@ -1991,6 +1991,10 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+### D140 — W123 data is deleted (user, Dec 14; replaces D139's W123 half)
+
+The user, in this chat, after D139 recorded the literal reading: "yes: w123 meant delete the data". So /data1/efs/w123 on efs1 (about 15 GiB) and the W123 directories under /data1/NN on fcstor007-010 (about 238 GiB, from codex-2's inventory) are deleted, each by the agent holding that host in the tracker: check that no process has files open under them, list, remove exactly those directories by name, free space before and after. Only the data: the branch devel-w123-recovery is not touched. With the data gone, W123's recovery cannot be rerun from these stores.
+
 ### D139 — The old RDMA port 1981 tree (about 4 TB) may be deleted; W123 data stays pending confirmation (user, Dec 14)
 
 Relayed by fable. (1) "yes: Old RDMA cluster data, about 4 TB on fcstor007 to fcstor010: whether it can be deleted." The tree efs-rdma1981-e5f7b961-20261207 under /data1/NN on fcstor007-010 may be deleted, by codex-2 (it holds those hosts and has the inventory): check that no process has files open under it, list, remove exactly those directories by name, free space before and after. (2) "yes: W123 data (238 GiB there, 15 GiB on efs1): whether it is still needed." Read literally, W123 is still needed and stays: /data1/efs/w123 on efs1 and the W123 directories on fcstor007-010 are not removed. The two questions had opposite polarity, so fable asks the user to confirm that reading; until then nothing of W123 is touched (W123 is not landed; branch devel-w123-recovery).
