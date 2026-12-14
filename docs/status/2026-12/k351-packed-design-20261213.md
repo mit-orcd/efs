@@ -261,3 +261,8 @@ drives; compaction cost and space held at the trigger.
 3. Are the two-container bound and the compaction watermarks (1 and 2 GiB, half live) acceptable as starting values?
 4. Durable free: rely on the epoch record's `fdatasync()` for the drive flush, as the barrier does today, or
    `fdatasync()` every touched container?
+
+
+## Round 5 measurements (codex-1, Dec 13; recorded wave 674)
+
+Figures and conditions are on [K351](../k/K351.md) (Dec 13, wave 674). Design consequences (fable): containers per writer (shared containers plateau at 75 to 100k fragments/s, +30% per writer at 4 writers); containers zero-filled in the background before use (first writes into fallocated space cost 110 to 310 us per fdatasync); an index entry smaller than the measured 64 bytes or a table not fully resident (~0.94 GB RAM per TB); a record table written as a checkpoint when a container seals or on a timer, inline records authoritative, start-up reads tables and scans only unsealed containers; question 4 answered: one barrier per batch of frees. Packed is not faster at 16 or more writers per store on node9901.
