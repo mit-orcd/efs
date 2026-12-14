@@ -5,9 +5,10 @@
 (what it returns, how long, the exit code of efs-fuse), then the members return: what a second mount reads.
 `ebusy`, `ebusy-first`: create() in that state, after some files were made or as the cluster's first create; when it
 answers EBUSY, the facts about that cluster after the members return.
-`outage`, `outage-closed`, `return30`, `stat-first`, `stat-0`, `stat-45`: see the functions.
+`outage`, `outage-closed`, `return30`, `stat-first`, `stat-0`, `stat-45`, `moment-a3`, `moment-a4`, `moment-b`: see the functions.
 Build first: make efsd efs-fuse efs-mgmt tests/faults/efsd. Set EFS_STORE_ROOT and EFS_MOUNT_ROOT; argument is the
 case. A new cluster each run."""
+import threading
 import os, re, signal, subprocess, sys, tempfile, time
 from pathlib import Path
 sys.path.insert(0, str(Path('tests').resolve()))
@@ -209,6 +210,41 @@ def statbound(delay):
     cont()
 
 
+def moment(stopped):
+    """stat() at the moment `stopped` members stop for 20 s, of a file holding bytes not yet written back and of one
+    holding none; with two members stopped (group 2 loses quorum) also open()+read() and a second write()."""
+    a, b = mount(1, 'a'), mount(2, 'b')
+    clean, path = a.path / 'clean', a.path / 'dirty'
+    put(clean, REC)
+    fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600)
+    os.write(fd, REC)
+    k.place_leaders(cluster, 1, groups=(0,))
+    k.place_leaders(cluster, 3, groups=(2,))
+    for i in stopped:
+        cluster.procs[i].send_signal(signal.SIGSTOP)
+    say(f'members {stopped} stopped')
+    calls = [('stat, kept bytes', os.stat, path), ('stat, no kept bytes', os.stat, clean)]
+    if len(stopped) == 2:
+        calls += [('open+read, kept bytes', open_read, 'open+read, kept bytes', path),
+                  ('second write(), held descriptor', os.pwrite, fd, REC, len(REC))]
+    threads = [threading.Thread(target=call, args=c) for c in calls]
+    for t in threads:
+        t.start()
+    time.sleep(20)
+    for i in stopped:
+        cluster.procs[i].send_signal(signal.SIGCONT)
+    say(f'members {stopped} continued (20 s)')
+    for t in threads:
+        t.join(200)
+    call('after: stat, kept bytes', os.stat, path)
+    call('after: fsync', os.fsync, fd)
+    call('after: close', os.close, fd)
+    open_read('after: second mount', b.path / 'dirty')
+    for line in a.text().splitlines():
+        if 'reply-eio' in line:
+            say('  A log:', line[:200])
+
+
 def ebusy():
     a = mount(1, 'a')
     before = sys.argv[1] == 'ebusy'  # `ebusy-first`: the stop comes before the cluster's first create
@@ -266,7 +302,8 @@ try:
     form()
     {'umount': umount, 'ebusy': ebusy, 'ebusy-first': ebusy, 'return30': return30,
      'outage': lambda: outage(False), 'outage-closed': lambda: outage(True),
-     **{f'stat-{d}': (lambda d=d: statbound(d)) for d in ('first', '0', '45')}}[sys.argv[1]]()
+     **{f'stat-{d}': (lambda d=d: statbound(d)) for d in ('first', '0', '45')},
+     'moment-a3': lambda: moment((3,)), 'moment-a4': lambda: moment((4,)), 'moment-b': lambda: moment((3, 4))}[sys.argv[1]]()
 finally:
     for i in (3, 4):
         try:
