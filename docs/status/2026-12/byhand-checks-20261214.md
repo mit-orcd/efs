@@ -425,6 +425,86 @@ EFS_STORE_ROOT=/data1/NN EFS_MOUNT_ROOT=/tmp/efs/mounts/RUN EFS_TRANSPORT=tcp EF
 **The `20 s` shape** also occurs with member 2 fed (the two failures above), so the cell does not force that route (member
 4's forward to starved member 2 refused). The fix's green check is `sixcut` plus `six`, 8 copies x 3 rounds.
 
+## K395: the call that does not return, open() errno, the client half (Dec 14, fourth follow-up)
+
+FAIL (K395); product unchanged. Tree: `claude/k393-k342-diag` at `fe66bf76a` (its `call-end` and `wait-over` lines),
+devel's `test_k106_accept_starved.py` from `b3ebb6b2f`, and `scripts/evidence/k395/stuck.py TREE`; built on `fcstor003`
+(`tests/faults/efsd` `817d8c381654`, `efsd` `2b064b003a16`, `efs-fuse` `f3c40cc92446`), TCP, stores in `/data1/05`,
+`sixcut` 8 at once with `K106_KEEP=1` and `EFS_EVIDENCE_PORTS=$((19000+i*200))-$((19199+i*200))`. The first 8 copies all
+ended `hand-overs never settled` with no stuck call (longest `fsync()` 90 to 91 s). In the next 8, two copies held
+`fsync()` calls that had not returned after 260 s and 290 s.
+
+### The stuck `fsync()`
+
+It is in the put-ticket ADMIT of one chunk, sent to **member 1**, the leader of the ticket's group:
+`fsync` → `efs_dcache_flush_ino` → … → `efs_client_put_admit` → `efs_client_rpc_put_ticket` → `rpc_put_ticket`
+(`gdb -p` on both live mounts; `nid=1`, `attempt=11`, `lost=0`).
+
+- Each try ends by itself: `wait-over check=no-progress` after 31.2 s (`since_ago` equal to `from_ago`: nothing moved the
+  clock), then `k395wait: new` 20 ms later from `rpc_put_ticket`'s `efs_wait_begin`. No `reset` line in either mount (27
+  and 28 `new`). **The clock is not reset; a new one is started.**
+- What starts it is `efs_client_put_admit`'s loop (`src/client/put_ticket_owner.c`, `tries++ >= 50`): on BUSY it pauses
+  20 ms and calls again, up to 50 times, and no time bound covers the loop. From the code, one ticket can therefore hold
+  `fsync()` for about 26 minutes (51 x 31 s); the end was not seen. That the loop is this one is inferred from the 20 ms
+  gap and the code (`tries` was optimized out).
+- Why member 1 answers BUSY every time: before admitting it reads the client's session at group 2's leader. It hosts no
+  group 2, and after the starved hand-over member 4 leads it. It asks members 2 and 3 (both starved) and never member 4:
+  `host_session_owner_get` → `host_ask_leader` (400 ms) → `host_remote_cmd_impl` → `host_pick_peer`
+  (`src/server/raft_host.c`), which keeps one `skip` and returns the first other member that hosts the group, so it
+  alternates between the two lowest-numbered ones while the heartbeat ranks them as answering. A 12 s breakpoint trace of
+  `host_rpc_submit` on member 1 shows 16 group 2 requests (14 of them the session read, command 9 sub 0), all to members
+  2 and 3.
+- No leadership line follows the hand-over in members 1 to 3's logs, and the starve flags were still set (the test was
+  waiting for the writers). So the suspicion that each hand-over or leader change resets the clock is not borne out.
+
+This path does not involve member 2 knowing group 0's leader, so a fix that only teaches member 2 the leader leaves it.
+No row covers it (K348 is one `fsync()` `EIO` under load; K396 is a clock that is not reset when it should be).
+
+### The 90 s `fsync()` of the first 8 copies
+
+In one copy read in full, the call's stages ran about 30 s each. The clock restarts at 30 and 60 s were acknowledged data
+fragments (`put_recv_reply` on `EFS_PUT_CHUNK_OK`, and `put_fragments_parallel_run` when the acknowledged count rose),
+which count as progress by design; the other waits were new ones at later stages. The last stage was a REPORT answered
+BUSY for 30 s, then `EIO`. Why the acknowledgements took 30 s is **not explained**. `by=` names only two of the stamp
+entry points. The lines of these 8 copies were not kept.
+
+The kept `sixcut` logs of `57d1a54baa` show three `fsync()` calls that lasted 326 to 332 s and returned `EIO` about 32 s
+after the flags cleared, so such a call lasts as long as the starve does.
+
+### `open()` errno on `xefs1`
+
+From the test output of the 8 `sixcut` copies of the pairs (`0374a12d0`): the program's
+`open(path, O_CREAT|O_WRONLY|O_EXCL)` returned -1 with **both** values.
+
+| errno | Calls | Time in the call | Copies |
+|---|---|---|---|
+| `EIO` (5) | 36 | 16 to 55 s | 7 of 8 |
+| `EBUSY` (16) | 4 | 30.0 s | 4 of 8 (one each) |
+
+POSIX.1 `open()` does not list `EBUSY`, and lists `EIO` only for STREAMS files. An implementation may return further
+errors (XSH 2.3), but not another number where the standard requires one. Here the file system should complete the
+create or report an I/O failure; `EBUSY` tells the program something is in use, which is not so. Whether the file exists
+after the failed call was not checked.
+
+### What keeps a mount on a starved member
+
+`src/client/inode_rpc.c`:
+
+- A request for one group goes to the noted leader if it is a voter and not marked down, else to the first voter in
+  member order that is not down (`raft_voter_conn_skip`). Group 2 with no noted leader is therefore member 2.
+- REPORT goes to a voter of both groups (`raft_dual_voter_conn`): members 2 and 3, which are exactly the starved ones,
+  member 2 first, whatever leader is noted. Only with both marked down does it fall back to a group 0 voter.
+- A BUSY answer changes nothing: the loop asks the same target again, the noted leader is forgotten only on
+  `NOT_PRIMARY` or a lost exchange, and `efs_client_node_note_ok` runs before the status is read, so a member that answers
+  BUSY is never cut for silence.
+
+Kept mount lines of the two stuck copies: 43 and 44 of `k395busy: type=125 from=3 noted_g0=3` (`CREATE_RETAINED` sent to
+member 3 as group 0's leader, which member 1 had been since the hand-over). The first 8 copies also showed `type=67`
+(REPORT) `from=2`; those lines were not kept.
+
+The kept lines and gdb stacks: `byhand-k395-stuck-fe66bf76a.tar.gz` (sha256
+`9a36123f6a2ba7855338a511780287170b14781da96e18f26f340474b5df4a55`), in the folder named above.
+
 ## Limits
 
 - K234: `budget-expired=0` in all three runs, so the throttle made REPORTs of 8 s or more but no send budget expired;
@@ -446,3 +526,6 @@ sha256 `8dd99f7a99d38bd4d8f9fe1354de2dc2485f89e9c831b57ce762ff8cdb893fd5`. Its s
 the host were removed with `edelete`. Rerun: `for i in 0..7` `EFS_TRANSPORT=tcp python3
 tests/test_k106_accept_starved.py all_starved` at once, with `TMPDIR` and `EFS_STORE_ROOT` in the run's store
 directory and `EFS_MOUNT_ROOT` under `/tmp/efs/mounts`.
+The fourth follow-up's trees on `fcstor003` were removed. Its kept copies also left their cluster stores directly under
+`/data1/05` (and earlier series under `/data1/05` of `fcstor005`): 94 and 136 directories, all matched to this work by
+their logs or name lists and removed on Dec 14.
