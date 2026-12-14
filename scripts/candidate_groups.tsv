@@ -23,6 +23,7 @@ K395C	tcp	3	1	60	placeholder (fable, Dec 14): fails until a red-before for unset
 K397C	tcp	3	1	60	placeholder (fable, Dec 14): fails until the no-progress retry fix and its sixcut timing land	-	echo 'K397 fsync() not returning: fix not landed'; exit 1
 K398C	tcp	3	1	60	placeholder (fable, Dec 14): fails until the re-format refusal and fence land with reformat.py as the test	-	echo 'K398 mount across a re-format reads another file: fix not landed'; exit 1
 K399C	tcp	3	1	60	placeholder (fable, Dec 14): fails until the check-quorum step-down fix and its red-before land	-	echo 'K399 leader without a quorum stays leader: fix not landed'; exit 1
+K403C	tcp	3	1	60	placeholder (fable, Dec 14): fails until the give-up latch fix lands with its five cells	-	echo 'K403 file unwritable on the mount after a give-up: fix not landed'; exit 1
 K372C	tcp	3	1	60	placeholder (fable, Dec 14): fails until the create-left-in-place trace and its sixcut stat() cell land	-	echo 'K372 open() error with the file created: not fixed'; exit 1
 Ha	tcp	3	1	600	600 s floor (mine): single-script reproducer, plan time is seconds	-	cd {FAULTS} && python3 scripts/evidence/k12/create_lost_reply.py --work {DIR}/ha
 Hb	tcp	3	1	600	600 s floor (mine): single-script reproducer, plan time is seconds	-	cd {FAULTS} && python3 scripts/evidence/k05/partition_client.py --work {DIR}/hb

@@ -179,6 +179,7 @@ Candidate 4 is not cut until each row below has landed and has a plan line whose
 | K397 | in the sixcut starve, fsync() returns 0 or EIO within one 30 s budget, never later; no client loop retries after a no-progress end without an event for the call | K397C fails until the fix lands |
 | K398 | a mount left up across a re-format never gets bytes or a size from the new cluster; every call after the restart returns the fence's errno | K398C fails until the fix lands |
 | K399 | a group whose leader cannot hear from a majority for an election timeout gets a leader that commits; metadata calls to it end within one 30 s budget | K399C fails until the fix lands |
+| K403 | after a give-up, a retried fsync() returns 0 and later write() and fsync() on that file store their bytes on the same mount | K403C fails until the fix lands |
 | K372 | open() with O_CREAT and O_EXCL that returns -1 leaves no file; it returns only errors POSIX lists for it | K372C fails until the fix lands |
 | K283, K293 cells | the cells fable asked for (leader change and restart before RETIRE; rmdir of a just-renamed directory and a cross-directory rename onto a name being unlinked) | `K283C`, `K293C` |
 
