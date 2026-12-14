@@ -23,8 +23,9 @@ on the version only. A 25 binary and a 26 one refuse each other at once with a l
 | declared 0, no server or operator flag, member has an identity | served the membership record, node list, Raft status and heartbeat only |
 | member has no identity yet | no verdict from the member; it holds no cluster's data |
 
-The operator flag is set by `efs-mgmt` and the test harnesses, which mount nothing. It is not authentication, like the
-server bit.
+The operator flag is said by `efs-mgmt` and each C harness in its own `main()` (`efs_declare_admin()`), never from the
+environment and never by `efs-fuse` (`test_live_protocol_version.py` reads the sources). A connection that names a
+different cluster is refused with the flag set too. It is not authentication, like the server bit.
 
 Every client connection is declared through `protocol.c` and every member checks in `efs_decl_gate_frame`. RDMA, by
 source: the upgrade is asked on the TCP connection after an accepted declaration (`client/node_cache.c`,
