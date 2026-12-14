@@ -52,6 +52,10 @@ No host runs two groups. Start each lane as one attempt per transport with `--sk
 - `efs-build.sh` builds four binaries only. Before the run, build in **both** trees with the candidate's `EFS_GIT_ID`, `EFS_GIT_DESCRIBE` and `EFS_GIT_BRANCH=candidate` ([instructions](../2026-11/candidate-run-instructions-20261130.md)): `make all efsd efs-fuse efs-mgmt tests/faults/efsd tests/faults/symlink-replay-client tests/faults/fullwait-client`, adding `EFS_FAULTS=1` in the faults tree. Without them `RN` and `RH` stop with `SETUP: ... is not built`.
 - The frozen commit must carry `tests/store_root.py`'s `EFS_MOUNT_ROOT` (`53ea6c8eb`, on devel).
 
+**Eight copies on one host** (budget and group ceilings). Give each copy its own `EFS_EVIDENCE_PORTS` range (300 ports
+serves a three-member test). With one range shared by all eight, 2 of 24 `test_k392_mounted.py` runs failed at daemon
+start on fcstor005 (Dec 14): `bind failed for 127.0.0.1:21015: Address already in use`. A harness matter, not a row.
+
 ## Groups
 
 **Decided Dec 13 (the user):** [K370](../k/K370.md) is deferred to alpha 1.3 and is not in candidate 4; today's client behaviour stays. [K351](../k/K351.md) option 1 (fragment identity in the file name, 64 KiB files) is alpha 1.2 and not in candidate 4.
