@@ -161,4 +161,31 @@ Also:
 - `k211_turn_content` red 3 of 3 on devel: a cut item on K388 by the cut rule.
 - node9900: the tracker knows the cluster there (orcd-mini, up, build 485c730cb02c, RDMA, members and mounts on node9900 and node9901), but no session holds it, so both hosts list as free. It is not codex-1's. Put to the user for codex-2. The K300 and K342 arm may run beside it while it is idle; its page names the neighbour and it touches none of its paths, processes or ports.
 
+## 12. Late rulings and Codex reviews, Dec 14
+
+User decisions and instructions:
+
+- "Yes, delete them": codex-2 removes the 56 stores of the old port 1981 cluster, `/data1/{01..14}/k339-485c730c-14roots-03` on fcstor007 to fcstor010, by exact name. Nothing else under `/data1/NN`.
+- "later on, make sure the tech lead's sub sessions, aren't starting any new work and dont continue current work after their last external commands finished." Passed to the tech lead: no new work in any sub-session; a running host command finishes, its result is read and summarised, the hold released, and the session stops.
+
+Rulings:
+
+- Placement breach: the by-hand session mounted EFS on fcstor011 and fcstor012, which are server-only (D117). I withdrew my acceptance of the one-member 20 s cell and of K403's red and green until the reruns on fcstor005 replace them.
+- K388 on 6.19.14 aarch64 (efs2): every held route held. The close round passes with the list of running shared calls disabled, so no cell shows what covers `close()`. A follow-up, not a landing condition: a fault hold between the failed publication and the discard, and a close round that is red with the list disabled and green with it. K388 does not go to VERIFIED before that cell exists.
+- efs1's `/data1` is 82% full with old trees of ours (`/data1/efs/w123` 15 G, `/data1/efs/src` 6 G). It has to be cleared, by exact name, before codex-1's three-VM test.
+- The orcd-mini cluster on node9900 and node9901 is a leftover; nobody measures on it. codex-1 takes it down after the K342 hold on node9900 is released, stopping only its four members by pid.
+
+codex-2, storage round 4 so far (codex figures; take-down checked by a read-only look):
+
+- The port 1981 cluster is down: unmounted with `fusermount3 -u`, members stopped by pid, 56 stores (26.07 GiB) left on disk until the user's word above.
+- [K379](../k/K379.md) on devel 83b0e32b4, real four-member cluster, split leaders: two runs passed the full hour, all 98,304 fragments gone within 7 s, eight files present at size 0. A third was clear at 40 minutes when the connection dropped. The run with both groups on one member and items 2 to 7 are still owed.
+
+codex-3, K339 round 6 (codex figures):
+
+- Two lines of mine after round 5 were wrong. A smaller connection cap is still faster with the stand-in on epoll (24 against 64: 6.1% with one writer, 3.7% with eight), so it is not the socket effect. And the unpaced writer's extra CPU (3.0 against 1.2 CPU-s per GiB) is not explained by hand-offs or an extra copy: copies are equal in both arms, the named wait sites cover about 3.7 of 33 to 45 switch-outs per write, about 23 are futex sleeps without a stack, and one notification per chunk did not help.
+- Every byte is copied twice inside the client (into an upload snapshot and back into the cache image), paced or not.
+- The ceiling stays "not separated": epoll changed the 128 KiB write rate by under 2% (1.66 GiB/s with one writer, 1.62 with eight), but the stand-in is still one loop at about 0.7 of a core.
+- Read gate: with at least as many cursors as streams, interleaved reads on one descriptor go from about 110 to 65 to 68 µs; random reads cost 1 to 2% more GETs; strided reads do not move. No stock arm in that section. Sequential 64 KiB with one reader gains 39% at 26% more CPU; eight readers lose 7.5%.
+- [K365](../k/K365.md) with the gate, one writer: 4 KiB +12%, 64 KiB +67%, 100 KiB +48%; records per REPORT rise (23.5 to 34.7 at 4 KiB, 50.6 to 157.6 at 100 KiB); 32 chunks per GiB are sent twice at 4 KiB. The real cluster (codex-4) still decides.
+
 Not checked by me: gate outputs, the unit tests of K387 and K403, the code lines sessions cite for K403 and K404.
