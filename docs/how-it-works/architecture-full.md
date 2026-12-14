@@ -2000,6 +2000,7 @@ Extended the same day (relayed by fable): "yes delete: W123 data on fcstor003 an
 Extended again the same day (relayed by fable): "Yes, all hosts", on "Should the W123 deletion cover every fcstor machine where W123 data is found?". The W123 data is deleted on every fcstor host where it is found (known beyond the hosts above: fcstor004 /data1/07/efs-w123-fleet), by the same rules: exact names from an inventory, prefixes w123- and efs-w123 only, never a parent directory, no open files, free space before and after, anything else listed to the tech lead first, a host total above 1 TB told to the user first; per host only when the tracker shows it free and after checking it out; hosts held by Codex agents are left to their holders or to later.
 
 fcstor004's inventory (fable, read-only): 90 paths, all with the two prefixes, five /data1/NN/efs-w123-fleet directories (01, 04, 05, 06, 07) and 85 /data1/01/efs/evidence/w123-* entries, 2,251 GiB in total, no open files, no efsd. Above 1 TB, so the user was asked: "Yes, delete it" (Dec 14). Removed once codex-3 releases fcstor004 (it holds it for K358 rebuild runs, which use /data1/04).
+Progress (Dec 14): efs1's /data1/efs/w123 removed by codex-1 (available 6.67 to 13.53 GB); fcstor003 inventoried by fable, 321 paths, all prefix-matched, 128 GiB, removal running.
 
 ### D139 — The old RDMA port 1981 tree (about 4 TB) may be deleted; W123 data stays pending confirmation (user, Dec 14)
 
