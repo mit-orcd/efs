@@ -43,11 +43,9 @@ One more run of each, five at a time, output stamped (fcstor005).
 race or progress detectors: the same work as fixed counts takes the same time, and less work needs a red run on a broken build,
 which was not done. `d4` belongs to the D127 fixed-count work. The product waits (38 s, 30 s, 60 s) are the rows' subject.
 
-## Further room, not taken
+## Second pass (wave 679)
 
-Twelve rows under 3x are still 30 s or more above 1.25 x their gate maximum (810 budget seconds by that estimate, without the
-eight-copy measurement it needs): `e3_catchup` 3, 4, 5, `b6 full`, `k33_growth`, `mount_silent_member`,
-`k35_fsync_degraded`, `k109_stalled_member_unmount`, `d4_progress`, `k38` (kept, above), `k33_interrupt`, `k136_utimens_lanes`.
+Eleven of the twelve rows still 30 s or more above 1.25 x their gate maximum were re-measured on fcstor005 (devel `5907571d6`, three rounds of eight copies, 24 of 24 per row) and set to 1.25 x the larger of the eight-copy wall and the recorded gate walls (`k38` kept at 95): `e3_catchup` 4 250 to 140, 5 275 to 165, 3 200 to 120, `b6 full` 235 to 170, `k33_growth` 155 to 85, `mount_silent_member` 205 to 145, `k35_fsync_degraded` 175 to 120, `k109_stalled_member_unmount` 125 to 95, `d4_progress` 144.75 to 115, `k33_interrupt` 75 to 40, `k136_utimens_lanes` 150 to 125. Modeled gate 1,716 to 1,612 s of 1,750; row sum 8,147 to 7,477 s.
 
 ## Four reds on devel (fcstor005 gate), against fcstor004's devel base gate of the same day
 
