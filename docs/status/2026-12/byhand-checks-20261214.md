@@ -142,7 +142,9 @@ the members raised the flag; "lost" counts `put-ticket: lost exchange` lines end
 | 3-5 | 60.4, 60.4 | +5.1 | +5.1 | 3, 1, 2 | 238 / 22 |
 | 3-7 | 60.4, 60.4 | +5.1 | +5.1 | 3, 1, 2 | 145 / 8 |
 
-So every failing copy has a new dial refused, then a member marked down, then the `EIO`. This is consistent with
+Nine of the ten have a new dial refused, then that member marked down, then the `EIO`. Copy 2-6 differs: its five
+refused lines all name member 1, which is never marked down; members 2 and 3 are marked down about 24 s later with no
+refused line for either, and the first `reply-eio` has the same timestamp as the first down-mark. The nine are consistent with
 [K387](../k/K387.md)'s mechanism, with two things **not shown**: whether the mount still held an answering connection to a member it
 marked down (members logged 5 to 18 live connections when the flag rose, peers included), and whether passing copies
 mark members down too (they kept no mount log).
@@ -150,7 +152,21 @@ mark members down too (they kept no mount log).
 The `six` copy is the second sighting of [K395](../k/K395.md), and a different shape from the table: no refused dial, no down-mark and no lost exchange in its mount log, yet
 `reply-eio` for `fsync()` after 90 s and for `close()` after 30 s, and the test stopped at
 `hand-overs never settled` before it reached the writers' check, so unlike the first sighting's summary, errors did
-reach application calls here. Member lines are in the kept logs. Not diagnosed.
+reach application calls here. Not diagnosed.
+
+Member lines of that copy (members 2 and 3 starved), all the hand-over, election and accept-starved lines there are:
+
+| Time (Z) | Member | Line |
+|---|---|---|
+| 06:29:03.061, 06:29:03.840 | 1, 3 | became leader, group 0 (member 1) and group 2 (member 3), term 1 |
+| 06:29:04.900 | 2, 3 | `accept-starved: set`, 13 and 28 live connections |
+| 06:29:04.904, .905 | 3 | group 2 handed to member 2, group 0 handed to member 1 |
+| 06:31:07.186 | 2, 3 | `accept-starved: cleared`, 11 and 23 live connections |
+| 06:31:07.187 | 2 | group 2: `ended: stayed leader, no follower could take over (0 handed over and did not lead)` |
+
+For the 122 s between, no member logs a further line of those kinds. The check that failed is 60 s with no new
+hand-over and no `fsync()` completed; the mount's `fsync()` calls that returned `EIO` after 90 s began at about the
+time of the hand-over. The logs do not show whether member 1 took group 0.
 
 ### K262: ports
 

@@ -279,7 +279,7 @@ try:
                 assert not wr.lost, f'write()/fsync()/close() failed: (start s, call, duration s, errno) {wr.lost}'
             if wr and s == 'all_starved':  # the mount holds its connections: the leader stays, so no call fails or waits for an election
                 bad = wr.errs + [e for e in wr.early if e[3]]
-                # A call that needs a new connection (an idle one was closed) cannot dial anyone and fails after its deadline, as on
+                # An open() that needs a new connection (an idle one was closed) cannot dial anyone and fails after its deadline, as on
                 # devel: that is reported, not asserted (alone it is 0 of ~250); the leader staying put is what is asserted.
                 if bad:
                     print(f'K106 accept starved: all_starved reports {len(bad)} failed calls (start s, call, duration s, errno): {bad}', flush=True)
