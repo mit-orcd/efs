@@ -152,4 +152,13 @@ Also:
 - Gate list, B items: 1, 2 and 6 partly measured; 3 partly; 4, 5, 7, 8 and 9 open. The slot size D124 waits for (64 KiB slots with a record table) is still unmeasured.
 - Round 9 block given to the user for codex-1: close node9901 without the replay; the VM items with K356's full store first; then an index for interleaved identities with its write cost, packed on node9900, the first-fill cost of each container state at 16 writers, reuse uncapped after churn, 64 KiB slots with a record table, the checkpoint bound and parallel rebuild, `xfs_info` of both stores.
 
+## 11. Evening rulings, Dec 14
+
+- K403 past the size: a second landing on K403, no new number, blocks yes with the row. After a give-up with the lost byte past the published size, `write()` at the size `stat()` returns, an `O_APPEND` write and a write leaving a gap all return `EIO` until `ftruncate()`, on devel and on the branch. D70's words are "a shorter file", and a shorter file takes an append. Invariant: the loss is returned as `EIO` once, on each descriptor that had bytes discarded; after that the file is a shorter file on that mount and all three writes store. A design note comes to me before code: what records that the loss was returned, what a second descriptor sees, how the K201 cells that pin "EIO until a truncate" are rewritten so K201's own invariant is still asserted, and one cell for the full-store route (space returns after `ENOSPC`).
+- K403 below the size: red on devel 3 of 3, green on the branch 3 of 3. I read the src and give the word when its gates are green.
+- [K397](../k/K397.md): one member stopped for 20 s (leader or follower, 3 runs each) gave no error. No D64 defect. Accepted.
+- [K398](../k/K398.md): landing word given on two results, with no further look unless src changes: tsan on the K398 tree green, and `make -i test` on the final head merged with devel with 0 differences. The RDMA re-format on `mlx5_2` with the device named was red 3 of 3 on devel and green 3 of 3. K398's own src is unchanged since the head I read (ec99ba125). The fewer-members re-format cell holds the row at VERIFY after landing.
+- `k211_turn_content` red 3 of 3 on devel: a cut item on K388 by the cut rule.
+- node9900: the tracker knows the cluster there (orcd-mini, up, build 485c730cb02c, RDMA, members and mounts on node9900 and node9901), but no session holds it, so both hosts list as free. It is not codex-1's. Put to the user for codex-2. The K300 and K342 arm may run beside it while it is idle; its page names the neighbour and it touches none of its paths, processes or ports.
+
 Not checked by me: gate outputs, the unit tests of K387 and K403, the code lines sessions cite for K403 and K404.
