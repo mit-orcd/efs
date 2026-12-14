@@ -515,7 +515,7 @@ Historical October 22 legend (retained):
 | K389 | bytes of a call that returned EIO can appear later when a member holding a received REPORT was frozen past the id window and nothing newer covers the range | Server publication; the K382 residual after its commit 2 (aborted publication with no staged unit) | OPEN | yes | [K389](k/K389.md) |
 | K390 | fstat() after a mount's own fsync() returned a size 1,728 bytes short of its write's end, once, with another mount appending (K388 probe) | Client size after fsync; seen once in the K388 probes | OPEN | no | [K390](k/K390.md) |
 | K391 | after a member restart every new fragment takes the fallback placement path, and PUTs are slower with 14 stores than with 4 | Server fragment placement after reopen; store-count scaling (D113) | OPEN | no | [K391](k/K391.md) |
-| K392 | write() by the file's owner returns EIO after the same mount chmod()ed the file 06755 while it held it open (regression against candidate 1) | Client and member setattr; set-ID clearing on the owner's write | OPEN | yes | [K392](k/K392.md) |
+| K392 | write() by the owner returns EIO, and every later write() on that descriptor, after the same mount set set-ID bits on the open file (chmod or fchmod); nothing is stored and the bits stay set | Client and member setattr; set-ID clearing on the owner's write | OPEN | yes | [K392](k/K392.md) |
 
 Current counts: 20 FIXED / 232 VERIFIED / 25 VERIFY / 9 CLOSED / 9 DECIDED / 97 OPEN (392 rows).
 <!-- K-REGISTER:END -->
