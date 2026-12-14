@@ -1120,3 +1120,9 @@ shared ORCD home. By this session's command log these existed and matched, all m
 `~/efs/src/b4c9aedb9389-k398san`. The log cannot show that nothing else matched: a missing tree whose name ends in `-tsan`
 or `-k398san` should be matched against this time. `/data1/09` was empty afterwards.
 
+### `stat()` at the first moment of a one-member stop (arm (a), `fcstor005`)
+
+`scripts/evidence/k397/more_facts.py moment-a3` (group 2's leader stopped 20 s) and `moment-a4` (a follower), 3 runs
+each, `devel` `eda933d1e`, all the same: at the stop `stat()` of a file with and without unwritten bytes,
+`open()`+`read()` and a second `write()` all succeed, and so do `fsync()`, `close()` and the second mount's read after.
+No error. An earlier pass on the server-only `fcstor012` is not evidence (D117).
