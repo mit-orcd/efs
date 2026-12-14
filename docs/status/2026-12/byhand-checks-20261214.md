@@ -287,7 +287,7 @@ lines added over five series) `fde5ba174ad0` / `4784047a8d0b`, `fd3aa86c3d55` / 
 | diagnostic, series 2 to 5 | 240 | 8 | 8 |
 | diagnostic, keeping passing copies (`K106_KEEP=1`) | 32 | 0 | 1 |
 
-**No red-before.** About 1 in 20 on the unpatched build (3 of 64); no forced condition was built.
+**No red-before in these series.** About 1 in 20 on the unpatched build (3 of 64); the forced cell came later, [below](#k395-the-forced-cell-dec-14-third-follow-up).
 
 **Hand-overs, who refused whom.** Member 3 (leader of both groups) hands over within about 20 ms of the flags: group 0
 to member 1, and group 2 to member 2 first, which the core refuses because member 2 said it is starved
@@ -323,14 +323,12 @@ all 8 `20 s` copies read (the ninth, from the keep-logs series, was not read for
 
 So the failing copies show three states: a starved member 2 that never learns group 0's new leader (it then has nowhere
 to send a `ReadIndex`, and its `BUSY` replies pile up), a starved member 2 leading group 2, and a leader (member 4) that
-cannot dial starved member 2. The candidate forced condition is the first: member 2 left without group 0's leader. Why
-some runs have the extra election that teaches member 2 the leader and others do not is **not explained**.
+cannot dial starved member 2. The first is explained below, in [the forced cell](#k395-the-forced-cell-dec-14-third-follow-up).
 
-**K367:** **not checked** for its cause: a drain pass longer than the election timer needs K367's per-pass stamps,
-which these builds did not have. What the lines show: group 0 goes to term 2 by the logged hand-over, with member 1
-leading. Passing runs and some failing ones then have one more election, to term 3, which replaces a healthy leader
-(member 1, elected again) with no logged hand-over. A member 2 that gets no heartbeats campaigning on its own timer is
-the likely trigger, **not shown**. The hanging copies with a leaderless member 2 have no such election.
+**Correction (third follow-up).** An earlier version of this page read term 3 as an extra, unlogged election and named
+K367 as a candidate. There is no extra election: term 1 is the boot election, the test's own `place_leaders` moves
+group 0 to member 3 (term 2) when member 3 did not win at boot, and the starved hand-over back to member 1 is then term
+3. Term 2 under starvation means member 3 won at boot.
 
 **Refused member-to-member dials.** The `forward failed ... conn=0` lines are dials from one member to a starved one
 being refused: the evidence K387's first ruling asked for before any peer exemption.
@@ -338,6 +336,63 @@ being refused: the evidence K387's first ruling asked for before any peer exempt
 Logs of every failing copy of these series and three passing ones are kept until the finding is on a row, on the
 workstation: `~/Library/Application Support/Claude/side-session-notes/local_f78da5ba-b5e9-4c85-9bfa-66d14d829502/byhand-k387-k395-logs-dc4090580.tar.gz`,
 sha256 `1213c6d350c64d44674b051afa3790f8645e5b7b53be8b5d9a6c7d993c0ce2e0`.
+
+## K395: the forced cell (Dec 14, third follow-up)
+
+**Why member 2 has no leader.** A raft connection is opened by the sender on its first message. If member 1 has never led
+group 0, it has never sent member 2 anything; when the starved hand-over makes it leader, its first dial to member 2 is
+refused and so is every retry, and member 2 (which accepts nothing) hears no heartbeat of group 0. 48 copies of `six` on
+devel `a732456d14` with dial and receive lines added (`fcstor005`, 16 at once):
+
+| Group 0's leader at boot | Member 2 while starved | Copies (failed) |
+|---|---|---|
+| member 3 | cut off from group 0 | 3 (1) |
+| member 1 | receives group 0's AppendEntries | 29 (2, both the `20 s` shape) |
+| member 1 | window too short to tell | 14 (0) |
+| member 2 | receives, or too short to tell | 2 (0) |
+
+**The cell.** `tests/test_k106_accept_starved.py sixcut`: scenario `six` with member 1 restarted (and member 3 made leader
+again) before the writers start, and 40 files committed before the flags so the mount holds connections to every member.
+No product hook. One episode is not certain:
+
+| `sixcut`, one episode per run | Failed of 16 |
+|---|---|
+| 2 writer threads, 4 files of warm-up | 14 |
+| 8 writer threads (dropped: worse) | 10 |
+| 2 writer threads, 40 files of warm-up | 12 |
+
+In all 16 copies of the first row member 2 was cut off; the two that passed had marked member 2 down (its connection went
+silent for the whole exchange bound) and routed round it. No forced condition for that side was found, so the test runs up
+to four episodes and fails on the first bad one.
+
+**The cell as committed: red in 24 of 24** (8 copies x 3 rounds, `fcstor005`, devel `57d1a54baa` plus
+the test edit, no diagnostic lines; `tests/faults/efsd` `704a977ad598`, `efsd` `26c07af99733`, `efs-fuse`
+`36e47d9abf31`). 19 failed in the first episode, 5 in the second. 21 ended `hand-overs never settled`, 3 `calls after
+the leaders settled did not happen in 20 s`. What the test's own output says the application saw:
+
+| Copies | Calls |
+|---|---|
+| 12 | `fsync()` returned `EIO` (errno 5) after 30 to 125 s |
+| 8 | only `never returned`: a writer thread was still inside a call 120 s after the writers were told to stop; which call is not printed |
+| 1 | `open()` `EIO` only |
+| 2 | `open()` `EBUSY` (errno 16) only |
+| 1 | no failed call |
+
+So `fsync()` `EIO` is in half the runs, not all; every run is red. The 30 to 125 s are longer than the 18 to 30 s of
+the natural copies (not explained). In the mount logs, a retry stopped on `EFS_INODE_RPC_BUSY` (`last_status=5`) in 19
+of the 24 and `fsync` was answered `EIO` in 19. Lines of all 24 are kept on the workstation,
+`byhand-k395-sixcut-57d1a54baa.tar.gz` (sha256 `c5688c4e2f3aaaa789de3a14bbf8309937b9aab5ed209e65916c3fdc13d6e7c0`),
+and of the diagnostic series, `byhand-k395-diag-a732456d14.tar.gz` (sha256
+`f8df0b03a9b97b19ad529fb2f7ecc272c867726c150a9825fdfb6744c572bd2b`), in the folder named above.
+
+Reproduce, from a built tree on a host with the usual store and mount directories:
+
+```bash
+EFS_STORE_ROOT=/data1/NN EFS_MOUNT_ROOT=/tmp/efs/mounts/RUN EFS_TRANSPORT=tcp EFS_EVIDENCE_PORTS=19000-19199 timeout -k 30 2400 python3 tests/test_k106_accept_starved.py sixcut
+```
+
+**The `20 s` shape** also occurs with member 2 fed (the two failures above), so the cell does not force that route (member
+4's forward to starved member 2 refused). The fix's green check is `sixcut` plus `six`, 8 copies x 3 rounds.
 
 ## Limits
 
