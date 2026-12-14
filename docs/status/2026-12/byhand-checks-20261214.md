@@ -1126,3 +1126,25 @@ or `-k398san` should be matched against this time. `/data1/09` was empty afterwa
 each, `devel` `eda933d1e`, all the same: at the stop `stat()` of a file with and without unwritten bytes,
 `open()`+`read()` and a second `write()` all succeed, and so do `fsync()`, `close()` and the second mount's read after.
 No error. An earlier pass on the server-only `fcstor012` is not evidence (D117).
+### K403: why the error was "unresolved", and the change (branch `claude/k403-latch`; no mounted run yet)
+
+**Why it exists.** `unresolved` is D27's sticky state (user, Oct 2): a stalled record keeps its dirty bytes, every
+`fsync()`/`close()` answers `EIO` while it does, and only its publication ends that. `publish-stalled` still does exactly
+that. K38's `report-stuck` and `report-span-lost` (commit `48c78447a`) took the same counter but **abandon** the record:
+nothing is retained, so nothing can ever publish it and lower the count. K201 later gave one way out, for a lost byte
+past the published size (a truncate).
+
+**The change.** All three give-ups (hook, `report-stuck`, `report-span-lost`: the route of cell 3b) pass
+`dcache_identity_abandon`. With no lost byte, the error now ends once the chunk's copies are gone: at once in
+`dcache_given_up_drop`, when the PUT in flight ends, at once when newer bytes wait (they are what publishes) or when the
+unit is dead (the claim drops every member before anything is sent). It leaves `EIO` once on each description open then
+(`efs_wb_error_lose`), as after D86's discard. Only this give-up's own count is lowered; a D27 stalled record keeps the
+file failing (`tests/test_wb_runtime.py`). A lost byte past the published size keeps K201's behaviour: `EIO` until a
+truncate. A give-up in a background report with no description open tells nobody: the `close()` that left the bytes had
+already answered `EIO`. `dcache_retire_rejected` passes the same function for a deleted, closed file, where no
+description exists.
+
+Run so far (Mac): the sliced harnesses `test_k201_ordered_size`, `test_k38_stale_span_replay`, `test_k38_report_bound`,
+`test_wb_runtime` and eight others pass. Owed: `tests/test_k403_write_latch.py` red on `devel` and green here; the K190,
+K382, K217 and K201 mounted cells; ASan and TSan; `make -i test` against `devel`; a `tests/budgets.tsv` row for the new
+test, from a measured run.
