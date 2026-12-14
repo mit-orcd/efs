@@ -29,6 +29,10 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+## D136 — K398 and K403 land Wednesday; the orcd-mini stores are deleted after the take-down (user, Dec 14)
+
+Relayed by fable. (1) On "K398 and K403 landings: both wait for Wednesday unless you allow the two small reruns now": "yes, we wait for wed". No rerun tonight; both land Wednesday or later on the conditions already given (K398: the member_declared stub in tests/test_k387_checkout_order.py, the sliced harnesses on the Mac, make -i test on the final merged head with 0 differences; K403: the final-head cells, make -i test and tsan). (2) On "orcd-mini stores (about 83 GiB): they stay on disk after the take-down unless you want them deleted": "deleted stores that are no longer needed". Scope: codex-1, after taking orcd-mini down once node9900 is released, deletes /data1/efs/runs/k339-orcd-mini-485c730c on node9901 (n1, n3) and node9900 (n2, n4), the paths taken from the four members' command lines, by exact name after listing; the LIVE-DATA1 paths (/data1/efs/n1 to n4, mnt, orcd-mini-mnt) stay untouched. Fable's reading, given to the user: a store its owner no longer needs is removed by that owner, by exact name, after listing; nothing of unknown ownership is removed without asking.
+
 ## D135 — codex-2 deletes the 56 stores of the old port 1981 cluster (user, Dec 14)
 
 Relayed by fable. Question as shown to the user: "Should codex-2 delete the 56 stores of the old port 1981 cluster (26 GiB)?" Answer: "Yes, delete them". Scope: only the 56 directories /data1/{01..14}/k339-485c730c-14roots-03 on fcstor007, fcstor008, fcstor009 and fcstor010, by exact name, by codex-2, after it lists them. Nothing else under /data1/NN is covered; the older run directories there are being listed only. Follows [D130](#d130--codex-2s-standing-port-1981-cluster-comes-down-user-dec-14).
