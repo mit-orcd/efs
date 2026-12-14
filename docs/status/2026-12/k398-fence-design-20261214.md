@@ -1,7 +1,7 @@
 # K398: design facts and the fix on the branch (Dec 14)
 
 The row: [K398](../k/K398.md). The failure and its probe: [k398-reformat-20261214.md](k398-reformat-20261214.md).
-By source, the branch `claude/k398-fence`. **Not landed.** The RDMA red-before is not run.
+By source and by test, the branch `claude/k398-fence`. **Not landed.**
 
 ## Wire
 
@@ -66,3 +66,9 @@ file's.
 and do not fence; after the re-format a mount that made no call is fenced, no call returns new bytes, every call and
 every operation of the table answers `EIO`, and the fenced mount unmounts cleanly. A source check in the same test
 fails when a table entry has no fence check or no walk. Unit: `tests/test_declaration_gate.c`.
+
+**Over RDMA** (`fcstor005`, `mlx5_0`, `EFS_TRANSPORT=rdma`, mount logs say `transport rdma`): the first version of the
+test (`35744a6b4`: the re-format cells only, which `devel` can run) is red on `devel` `ea53b2821` 3 of 3 (6, 7 and 7
+leaks, 10 calls without `EIO`); the test above passes on the branch 3 of 3. Eight copies at once, three rounds, TCP:
+24 of 24, 72 to 104 s. Logs: `byhand-k398-rdma-20261214.tar.gz`, sha256
+`ca479e5f59b81fe3fb8c9d08cfb30cda04c6bb0750d7c9f0f1562afa852c1541`.
