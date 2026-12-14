@@ -327,6 +327,20 @@ void efs_wb_loss_cleared(efs_ino_t ino)
     pthread_mutex_unlock(&g_wb_error_mu);
 }
 
+/* K403: a given-up record's bytes are gone: its unresolved error ends and one EIO stays for each open description that
+ * has not seen it, as after D86's discard. A lost byte still standing (given_up, K201) keeps its count. */
+static void wb_error_discarded(efs_ino_t ino)
+{
+    pthread_mutex_lock(&g_wb_error_mu);
+    struct wb_inode_error *n = wb_error_get(ino, 0);
+    if (n && n->state.unresolved > n->given_up) {
+        (void)efs_wb_error_resolve(&n->state);
+        efs_wb_error_lose(&n->state);
+        wb_error_retire(n);
+    }
+    pthread_mutex_unlock(&g_wb_error_mu);
+}
+
 static void wb_error_record_resolve(efs_ino_t ino)
 {
     pthread_mutex_lock(&g_wb_error_mu);
@@ -12032,6 +12046,8 @@ static void dcache_given_up_drop(efs_ino_t ino, uint32_t ci, uint64_t gen, uint6
             e->given_up_seq = seq;
         if (newer || e->snapshots) {
             pthread_mutex_unlock(dcache_mu(s));
+            if (newer) /* the given-up bytes are not what waits; a PUT in flight comes back here when it ends */
+                wb_error_discarded(ino);
             return;
         }
         if (e->stalled) { /* its pending error ends with the entry; the caller recorded the loss */
@@ -12045,6 +12061,7 @@ static void dcache_given_up_drop(efs_ino_t ino, uint32_t ci, uint64_t gen, uint6
     dcache_drop_locked(ino, ci, 1);         /* keeps it if a write() got in meanwhile */
     dcache_forget_images(ino, ci);
     efs_client_map_opened(ino);             /* the next read() asks for the row again */
+    wb_error_discarded(ino); /* only now: until the copies are gone a write() must not patch them */
 }
 
 /* A span that failed closed has its verdict: the slot stops naming it as
@@ -12082,6 +12099,8 @@ static void dcache_identity_abandon(efs_ino_t ino, uint32_t ci, uint64_t gen,
         wb_error_given_up(ino);
     if (!noted && !dead) /* K201 discards a dead unit whole, at the next claim */
         dcache_given_up_drop(ino, ci, gen, seq);
+    else if (!noted) /* a dead unit is never published: the claim drops every member before anything is sent */
+        wb_error_discarded(ino);
 }
 
 /* K201: a write() is seen whole or not at all, so a unit with a given-up chunk is dead: every member is discarded.

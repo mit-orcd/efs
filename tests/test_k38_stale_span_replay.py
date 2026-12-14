@@ -103,6 +103,7 @@ static int dcache_body_to_rdcache(struct dcache_ent *e,uint8_t **img,uint32_t *l
 static void dcache_img_to_rdcache(efs_ino_t ino,uint32_t ci,uint8_t *img,uint32_t len){(void)ino;(void)ci;(void)img;(void)len;}
 static uint64_t loss_at,loss_end;
 static void wb_error_given_up(efs_ino_t ino){(void)ino;}
+static void wb_error_discarded(efs_ino_t ino){(void)ino;}
 static pthread_mutex_t g_unit_mu=PTHREAD_MUTEX_INITIALIZER;
 static int unit_kill(efs_ino_t ino,uint32_t ci,uint64_t *at,uint64_t *end){(void)ino;(void)ci;(void)at;(void)end;return 0;} /* no unit */
 static int loss_noted=1; /* 0: the given-up bytes lie below the published size (K217) */

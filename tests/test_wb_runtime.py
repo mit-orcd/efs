@@ -194,6 +194,23 @@ int main(void) {
     assert(!g_wb_errors[42%WB_ERROR_BUCKETS]);
     standing=100;assert(wb_error_record_add(42));wb_error_given_up(42);standing=UINT64_MAX;efs_wb_loss_cleared(42);
     assert(!g_wb_errors[42%WB_ERROR_BUCKETS]); /* nothing open: nothing kept */
+    /* K403: a given-up record whose bytes are gone leaves one EIO per description, then the file is usable again.
+     * A record still held (D27) keeps the file failing. */
+    assert(!efs_file_open(&d1,42));
+    assert(wb_error_record_add(42));assert(wb_error_record_add(42)); /* one held, one discarded */
+    wb_error_discarded(42);
+    assert(efs_wb_inode_stalled(42));
+    assert(efs_file_sync_error(&d1,42,0,EFS_OK)==EFS_ERR_IO&&efs_file_sync_error(&d1,42,0,EFS_OK)==EFS_ERR_IO);
+    wb_error_record_resolve(42);assert(!efs_wb_inode_stalled(42));
+    assert(efs_file_sync_error(&d1,42,0,EFS_OK)==EFS_OK);
+    assert(wb_error_record_add(42));wb_error_discarded(42);
+    assert(!efs_wb_inode_stalled(42));
+    assert(!efs_file_open(&d2,42)); /* opened after: nothing to tell */
+    assert(efs_file_sync_error(&d1,42,1,EFS_OK)==EFS_ERR_IO&&efs_file_sync_error(&d1,42,0,EFS_OK)==EFS_OK);
+    assert(efs_file_sync_error(&d2,42,0,EFS_OK)==EFS_OK);
+    efs_file_close(&d1);efs_file_close(&d2);
+    assert(wb_error_record_add(42));wb_error_discarded(42);
+    assert(!g_wb_errors[42%WB_ERROR_BUCKETS]); /* nothing open: nothing kept */
     assert(k208_rounds(100,1,1,EFS_OK)==0);            /* the file moved in every round */
     assert(k208_rounds(100,100,0,EFS_OK)==8);          /* it did not: the eighth round stalls */
     assert(k208_rounds(100,0,0,EFS_ERR_NOMEM)==8);     /* an incomplete table shows nothing */

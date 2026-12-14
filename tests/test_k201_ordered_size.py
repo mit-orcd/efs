@@ -139,6 +139,8 @@ static unsigned cleared,given_up,marks,losses,resolved,putids,forgot,invalid,reo
 static void efs_wb_loss_cleared(efs_ino_t i){(void)i;__atomic_add_fetch(&cleared,1,__ATOMIC_RELAXED);}
 static void wb_error_given_up(efs_ino_t i){(void)i;given_up++;}
 static void wb_error_record_lost(efs_ino_t i){(void)i;losses++;}
+static int discarded; /* K403: given-up errors ended because the bytes are gone */
+static void wb_error_discarded(efs_ino_t i){(void)i;discarded++;}
 static void wb_error_record_resolve(efs_ino_t i){(void)i;resolved++;}
 static void efs_client_mark_chunk_dirty(efs_ino_t i,uint32_t ci){(void)i;(void)ci;marks++;}
 static void efs_client_mark_ino_dirty(efs_ino_t i){(void)i;}
@@ -355,7 +357,7 @@ int main(void){
  /* A write() over chunks 1 and 2 past the published size, its upper chunk given up: both are discarded and the claim
   * stops where the write() began. Another mount sees none of it. */
  begin("unit-past");efs_client_published_note(7,0,CS);landed(7,1,CS);landed(7,2,CS);span(1,2);
- dcache_identity_abandon(7,2,102,1);CHECK(efs_client_lost_byte(7)==CS&&given_up==1);
+ discarded=0;dcache_identity_abandon(7,2,102,1);CHECK(efs_client_lost_byte(7)==CS&&given_up==1&&!discarded);
  {const uint32_t c[1]={1};shaped(&r,c,1);}
  CHECK(r.ir[0].size<=CS&&!carries(&r,1)&&!nus&&dead(&r)==2);
  CHECK(!remark(&r)&&!cached(7)&&losses==2&&forgot>=2&&reopened&&!spans()&&!g_unit_dead&&!marks);
@@ -374,7 +376,7 @@ int main(void){
   * the file's other records go on. The row of each member is forgotten and asked for again, cached (chunk 1) or not
   * (chunk 2). */
  begin("unit-below");efs_client_published_note(7,0,4*CS);landed(7,1,CS);landed(7,3,CS);span(1,2);
- dcache_identity_abandon(7,1,101,1);CHECK(efs_client_lost_byte(7)==UINT64_MAX&&!given_up);
+ discarded=0;dcache_identity_abandon(7,1,101,1);CHECK(efs_client_lost_byte(7)==UINT64_MAX&&!given_up&&discarded==1);
  {const uint32_t c[1]={3};shaped(&r,c,1);}
  CHECK(r.ir[0].size==4*CS&&carries(&r,3)&&dead(&r)==2);
  CHECK(!remark(&r)&&cached(7)==1&&entry(7,3)&&forgot==2&&reopened==1&&!spans()&&!g_unit_dead&&losses==1);
