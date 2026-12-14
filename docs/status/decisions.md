@@ -29,6 +29,14 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+## D131 — Accepted for alpha 1.0: bytes kept after fsync() or close() returned EIO are stored later (user, Dec 14)
+
+Fable asked the user: "Accept for 1.0 that data is stored later after fsync() or close() returned an error?" The user's answer: "Accept for 1.0".
+
+What was put before the user: with the servers away, write() returns 9 and fsync() or close() returns EIO; the mount keeps the bytes and stores them once the servers are back (on a later touch of the file, or about 2 s after the members return when the file is closed, possibly after the program closed it); this mount shows the 9 bytes at once, another mount once stored; a program that retries an O_APPEND record after the error gets it twice. It differs from L35 (an error although already stored) and from D128 (discarded bytes appearing later, refused); neither is stretched to cover it.
+
+Scope (fable): bytes the mount keeps after a failed fsync() or close() and stores later. Not covered: a read() on the same mount that does not return the bytes (a defect), bytes discarded and reappearing (D128 stands), the STALE discard (D86), anything the unmount cell turns up. The release-note line waits on the unmount cell (a clean unmount with kept bytes while the members are away: store, hang or drop, and what umount returns); read() on this mount and more than one run per cell stay owed ([K397](k/K397.md)).
+
 ## D130 — codex-2's standing port 1981 cluster comes down (user, Dec 14)
 
 Fable asked the user: "Should codex-2 take down its standing port 1981 cluster and free fstor007?" The user's answer, relayed by fable: "Yes, take it down".
