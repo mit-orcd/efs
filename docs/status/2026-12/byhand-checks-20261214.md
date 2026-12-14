@@ -1153,7 +1153,7 @@ test, from a measured run.
 **Mounted runs (Dec 14, `fcstor005`, TCP, loopback, three members; `devel` `eda933d1e` against the branch,
 `4dc24dd6f`).** `tests/test_k403_write_latch.py`: red on `devel` 3 of 3 (31 failed checks each: the retried `fsync()`
 and every later `write()`, `fsync()`, `close()` are `EIO` in all five cells), green on the branch 3 of 3. The full gates
-on that head are recorded below when they end. An earlier pass on `fcstor012` is not evidence: that host is server-only
+on that head are under "K403: gates" below. An earlier pass on `fcstor012` is not evidence: that host is server-only
 and may not mount (D114, D117).
 
 **Past the published size** (`... past`, printed, no assert), 3 runs each, the same on `devel` and on the branch: after
@@ -1175,3 +1175,27 @@ The answers to
 during the stop is the write-back at the `close()` of the reading descriptor, which in two `moment-a3` runs took 5.0 s
 and succeeded.
 
+### Removal by name pattern on `fcstor005` (Dec 14, 16:12Z)
+
+One removal used patterns (`/data1/09/byhand-*`, `/tmp/efs/runs/byhand-*`, `/tmp/efs/mounts/byhand-*`,
+`~/efs/src/*-tsan`, `~/efs/src/*-k398san`) and did not list first; its output shows only what was left. `~/efs/src` is one
+shared ORCD home. By this session's command log these existed and matched, all made by it: `/data1/09/byhand-tsan`,
+`/tmp/efs/runs/byhand-tsan`, `/tmp/efs/mounts/byhand-tsan`, `~/efs/src/0db1e28cd-tsan`, `~/efs/src/6d7c9ff3d-tsan`,
+`~/efs/src/b4c9aedb9389-k398san`. The log cannot show that nothing else matched: a missing tree whose name ends in `-tsan`
+or `-k398san` should be matched against this time. `/data1/09` was empty afterwards.
+
+### K403: gates (Dec 14, `fcstor005`, head `4dc24dd6f`; NOT green)
+
+`make -i test`: 0 ignored, as on `devel` `eda933d1e`. `asan-check`: 144 run, 0 failed. `tsan-check`: 133 run, 1 failed
+(`tsan_tsd_destructor` NOTRUN, the known entry). `make -i test-long`: 4 ignored (no `devel` `test-long` run beside it):
+
+- `test_k201_mounted.py dropped`: the `below` round pinned the old sticky `EIO`. Updated in `ec71de2e4`, after this head;
+  by name it is green 3 of 3 on the branch and red on `devel`.
+- `test_k217_dropped_read.py` `before`: expects `write()` to answer `EIO` after a given-up record below the size, and
+  `EIO` on a later descriptor's `write()`, `fsync()`, `close()`. That is the behaviour this change removes. NOT updated:
+  K403 cannot land until it is, and its later asserts have not run.
+- `test_k211_turn_content.py` `past`: known on `devel` (K388).
+- `test_make_test_recipe.py`: `test_k403_write_latch.py` has no `tests/budgets.tsv` row. Owed.
+
+Logs: `byhand-k403-gates-4dc24dd6f-20261214.tar.gz`, sha256
+`b9882753aa0831f4452c53b7a186f2e3e73bc9ccc312cac5982cfae649280755`.
