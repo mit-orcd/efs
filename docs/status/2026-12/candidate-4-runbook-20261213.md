@@ -6,7 +6,7 @@ A plan, not a result. It replaces the [Dec 12 run book](candidate-4-runbook-2026
 
 ## Hosts on Dec 13
 
-Shared hosts: fstor007 is shared with codex-2 (mount client only, tracker checkout), node9900 and node9901 with codex-1 (its orcd-mini cluster); none is used here.
+Shared hosts: fstor007 is shared with codex-2 (mount client only, tracker checkout; codex-2's port 1981 cluster comes down by D130, after which fstor007 goes to codex-3's 1 to 32 writer part), node9900 and node9901 with codex-1 (its orcd-mini cluster); none is used here.
 
 | host | state | use here |
 | --- | --- | --- |

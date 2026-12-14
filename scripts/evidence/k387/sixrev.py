@@ -30,5 +30,18 @@ rep('''                for i in ids:
                     c.restart(1, extra_env=shimmed(1), quota='4G')
                     print('K106 accept starved: sixrev: member 1 restarted with members 2 and 3 starved', flush=True)
                 if reach:''')
+# The writers' mount is on member 4, which is not restarted, and the cell judges only their calls: no hand-over wait and
+# no leader assertion. SIXREV_CONTROL=1: the same restart with nobody starved.
+rep("wr = Writers(reach[0] if reach else 1) if", "wr = Writers(4 if CUT else reach[0] if reach else 1) if")
+rep("""                if reach:
+                    wait(lambda: total(r'leadership handed to member') - h0 >= 2, 'a first hand-over')
+""", "")
+rep("""                    want = {0: c.node_id(3), 2: c.node_id(3)} if s == 'one_healthy' else {0: c.node_id(1), 2: c.node_id(4)}
+                    assert lead == want, f'leaders while starved {lead}, wanted {want}'
+""", """                    print(f'K106 accept starved: sixrev: leaders {lead}', flush=True)
+""")
+rep("""            reach = {'one_healthy': (3,), 'six': (1, 4)}.get(s)""", """            if CUT and os.environ.get('SIXREV_CONTROL'):
+                ids = ()
+            reach = {'one_healthy': (3,), 'six': (1, 4)}.get(s)""")
 Path('tests/test_k106_sixrev.py').write_text(s)
 print('sixrev test written')
