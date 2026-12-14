@@ -1055,6 +1055,13 @@ and the data-loss exit 1 after `fusermount3 -u` detaches nothing. K398's "clean 
 `fusermount3 -u`: the test asserts `cluster.notes` is empty, and the harness writes a note when it has to fall back to
 `fusermount3 -uz` (`Mount.lazy` in `tests/k33_daemons.py`; `scripts/client.sh` `--force-discard` also detaches lazily).
 
+Rule for evidence (fable, Dec 14): a "clean unmount" cell is `fusermount3 -u` returning 0 while `efs-fuse` is alive, then
+the process exit code. A kill followed by the mount point being gone is never cited for unmounting. Does `efs-fuse` end
+by itself while mounted? No `fuse_session_exit` or `fuse_exit` call exists under `src/client`; the `exit` sites are the
+launcher and the `perf` child. What is left is `abort()` on broken invariants (`progress.c`, `node_cache.c`,
+`inode_rpc.c`, `write.c`, `append.c`, `writeback.c`, `open.c`, `put_ticket_owner.c` in fault builds) and fatal signals.
+Fenced and replaced mounts stay and answer `EIO`. The operator guide says so under "Mount and unmount a client".
+
 ### Which bound ends the `stat()` of the file after `close()` answered `EIO`
 
 `scripts/evidence/k397/more_facts.py stat-0`, `stat-45`, `stat-first`, product code at `devel`, `xefs3`, two runs each.
