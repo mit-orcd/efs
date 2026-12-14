@@ -5,7 +5,7 @@
 (what it returns, how long, the exit code of efs-fuse), then the members return: what a second mount reads.
 `ebusy`, `ebusy-first`: create() in that state, after some files were made or as the cluster's first create; when it
 answers EBUSY, the facts about that cluster after the members return.
-`outage`, `outage-closed`, `return30`: see the functions.
+`outage`, `outage-closed`, `return30`, `stat-first`, `stat-0`, `stat-45`: see the functions.
 Build first: make efsd efs-fuse efs-mgmt tests/faults/efsd. Set EFS_STORE_ROOT and EFS_MOUNT_ROOT; argument is the
 case. A new cluster each run."""
 import os, re, signal, subprocess, sys, tempfile, time
@@ -190,6 +190,25 @@ def return30():
     open_read('B after the exit', b.path / path.name)
 
 
+def statbound(delay):
+    """Which bound ends stat(): `first` asks about a stored, closed file the moment members stop; a number asks about
+    the file with kept bytes that many seconds after its close() returned EIO."""
+    if delay == 'first':
+        a, b = mount(1, 'a'), mount(2, 'b')
+        put(a.path / 'pre', REC)
+        stop()
+        call('A stat, at the stop', os.stat, a.path / 'pre')
+        call('B stat, after it', os.stat, b.path / 'pre')
+        cont()
+        return
+    a, b, path, fd = failed_fsync()
+    call('close', os.close, fd)
+    time.sleep(int(delay))
+    call(f'A stat, {delay} s after close', os.stat, path)
+    call('A stat again', os.stat, path)
+    cont()
+
+
 def ebusy():
     a = mount(1, 'a')
     before = sys.argv[1] == 'ebusy'  # `ebusy-first`: the stop comes before the cluster's first create
@@ -246,7 +265,8 @@ def ebusy():
 try:
     form()
     {'umount': umount, 'ebusy': ebusy, 'ebusy-first': ebusy, 'return30': return30,
-     'outage': lambda: outage(False), 'outage-closed': lambda: outage(True)}[sys.argv[1]]()
+     'outage': lambda: outage(False), 'outage-closed': lambda: outage(True),
+     **{f'stat-{d}': (lambda d=d: statbound(d)) for d in ('first', '0', '45')}}[sys.argv[1]]()
 finally:
     for i in (3, 4):
         try:
