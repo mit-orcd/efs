@@ -30,10 +30,13 @@ int efs_delegation_enter(struct fuse_file_info *fi, struct efs_delegation_use *u
     (void)fi;
     assert(!use->shared && !active_delegation);
     active_delegation = 1;
+    use->file = (void *)&active_delegation; /* fi may be NULL here */
     return EFS_OK;
 }
 void efs_delegation_leave(struct efs_delegation_use *use)
 {
+    if (!use->file)
+        return;
     assert(!use->shared && active_delegation);
     active_delegation = 0;
 }
@@ -60,7 +63,8 @@ static int shared_write_refresh(efs_ino_t ino, struct fuse_file_info *fi, off_t 
 static uint64_t efs_client_metadata_seq;
 int efs_metadata_begin(struct efs_metadata_barrier *b, const struct efs_inode *row, int reading)
 {
-    assert(!efs_client_metadata_seq && row->ino == 42 && !reading);
+    /* K392: a barrier waits for the write()s that hold the file, so it must not be begun by one of them. */
+    assert(!active_delegation && !efs_client_metadata_seq && row->ino == 42 && !reading);
     b->id.seq = 1;
     return EFS_OK;
 }
@@ -101,7 +105,7 @@ static int __attribute__((unused)) efs_client_stat_local(fuse_ino_t i,struct efs
 static int watched;
 static int __attribute__((unused)) efs_client_rpc_getattr_permissions(uint64_t e,fuse_ino_t i,struct efs_inode*r){(void)e;asks++;assert(i==42);assert(truncating?deadline && deadline<=ceiling:scoped&&watched);if(truncating){assert(!flushes);truncate_deadline_seen=deadline;}*r=row;return refresh_rc;}
 static int __attribute__((unused)) efs_client_stat_refresh(fuse_ino_t i,struct efs_inode*r){(void)i;assert(truncating && !flushes);*r=row;return refresh_rc;}
-static int efs_client_chmod(fuse_ino_t i,mode_t m){assert(i==42&&(truncating||watched));chmods++;if(!chmod_rc)row.mode=m;return chmod_rc;}
+static int efs_client_chmod(fuse_ino_t i,mode_t m){assert(i==42&&(truncating||watched)&&efs_client_metadata_seq);chmods++;if(!chmod_rc)row.mode=m;return chmod_rc;}
 static int fuse_stat_errno(int r){return r==EFS_ERR_NOT_FOUND?-ENOENT:r==EFS_ERR_BUSY?-EBUSY:-EIO;}
 static int efs_rc_to_errno(int r){return r==EFS_ERR_NOT_FOUND?-ENOENT:r==EFS_ERR_BUSY?-EBUSY:r==EFS_ERR_AGAIN?-EAGAIN:r?-EIO:0;}
 static void lookup_memo_mutation_begin(void){}
@@ -166,22 +170,22 @@ int main(void){
   /* K220: no set-ID bit held: no attribute read, whether or not the metadata member answers. */
   reset(0644);hold(S_IFREG|0644);go(vector,3,0,&f);assert(reply==3 && writes==1 && !asks && !chmods);
   reset(0755);hold(S_IFREG|0755);refresh_rc=EFS_ERR_NET;go(vector,3,0,&f);assert(reply==3 && !asks);
-  /* A bit held: asked and cleared before the bytes are taken (efs_fuse_write asserts it). */
-  reset(04755);hold(S_IFREG|04755);go(vector,3,0,&f);assert(reply==3 && asks==1 && chmods==1 && (row.mode&07777)==0755);
-  reset(02755);hold(S_IFREG|02755);go(vector,3,0,&f);assert(reply==3 && asks==1 && chmods==1 && (row.mode&07777)==0755);
+  /* A bit held: asked (again under the barrier) and cleared before the bytes are taken (efs_fuse_write asserts it). */
+  reset(04755);hold(S_IFREG|04755);go(vector,3,0,&f);assert(reply==3 && asks==2 && chmods==1 && (row.mode&07777)==0755);
+  reset(02755);hold(S_IFREG|02755);go(vector,3,0,&f);assert(reply==3 && asks==2 && chmods==1 && (row.mode&07777)==0755);
   reset(06755);hold(S_IFREG|06755);refresh_rc=EFS_ERR_NET;go(vector,3,0,&f);assert(reply==-EIO && asks==1 && !writes);
   /* set-group-ID without group execute is held as a bit: asked, kept. */
   reset(02644);hold(S_IFREG|02644);go(vector,3,0,&f);assert(reply==3 && asks==1 && !chmods && (row.mode&07777)==02644);
   /* A stale held bit (the member's row has none): every write() asks, nothing is written back. */
   reset(0755);hold(S_IFREG|04755);go(vector,3,0,&f);go(vector,3,0,&f);assert(reply==3 && asks==2 && !chmods && writes==2);
   /* After the clear the held row has no bit (that half: test_client_metadata_authority): the next write() skips. */
-  reset(06755);hold(S_IFREG|06755);go(vector,3,0,&f);assert(asks==1 && chmods==1);
-  hold(row.mode);go(vector,3,0,&f);assert(reply==3 && asks==1 && chmods==1 && writes==2);
+  reset(06755);hold(S_IFREG|06755);go(vector,3,0,&f);assert(asks==2 && chmods==1);
+  hold(row.mode);go(vector,3,0,&f);assert(reply==3 && asks==2 && chmods==1 && writes==2);
   /* uid 0 with a held bit: no attribute read, no chmod, the bit stays. */
   reset(06755);hold(S_IFREG|06755);ctx.uid=0;go(vector,3,0,&f);assert(reply==3 && writes==1 && !asks && !chmods && (row.mode&07777)==06755);
   /* Unknown: no row, or a row without a mode. */
-  reset(06755);go(vector,3,0,&f);assert(reply==3 && asks==1 && chmods==1);
-  reset(06755);hold(0);go(vector,3,0,&f);assert(reply==3 && asks==1 && chmods==1);
+  reset(06755);go(vector,3,0,&f);assert(reply==3 && asks==2 && chmods==1);
+  reset(06755);hold(0);go(vector,3,0,&f);assert(reply==3 && asks==2 && chmods==1);
  }
  /* Truncate asks whatever is held. */
  reset(0644);hold(S_IFREG|0644);assert(!cut(&f));assert(asks==1 && truncates==1);
@@ -209,6 +213,8 @@ assert run(body)==0,'production write privilege clearing failed'
 mutants=[('dirty EOF adoption',body.replace('efs_client_rpc_getattr_permissions(g_client.export_id, (efs_ino_t)ino, &row)','efs_client_stat_refresh((efs_ino_t)ino, &row)')),
  ('SUID retained',body.replace('row.mode & ~S_ISUID','row.mode')),
  ('SGID retained',body.replace('mode &= ~S_ISGID;','mode &= ~0;')),
+ ('clearing without a barrier',body.replace('if (efs_client_metadata_seq) /* truncate','if (1) /* truncate')),
+ ('clearing under the write\'s own hold',body.replace('int rc = efs_client_rpc_past_deadline() ? 0 :','(void)efs_delegation_enter(fi, &use);\n    int rc = efs_client_rpc_past_deadline() ? 0 :')),
  ('WRITE bypass',body.replace('fuse_write_remove_privileges(ino, fi, size, offset);','0;')),
  ('WRITE_BUF bypass',body.replace('fuse_write_remove_privileges(ino, fi, buf ? fuse_buf_size(buf) : 0, offset);','0;')),
  ('caller deadline dropped',body.replace('efs_wait_scope_enter(&scope, previous);','efs_wait_scope_enter(&scope, 0);')),

@@ -491,7 +491,7 @@ From the test output of the 8 `sixcut` copies of the pairs (`0374a12d0`): the pr
 POSIX.1 `open()` does not list `EBUSY`, and lists `EIO` only for STREAMS files. An implementation may return further
 errors (XSH 2.3), but not another number where the standard requires one. Here the file system should complete the
 create or report an I/O failure; `EBUSY` tells the program something is in use, which is not so. Whether the file exists
-after the failed call was not checked.
+afterwards: see the fifth follow-up.
 
 ### What keeps a mount on a starved member
 
@@ -513,6 +513,143 @@ from `type=67 from=2` lines of the first 8 copies, which were not kept.
 
 The kept lines and gdb stacks: `byhand-k395-stuck-fe66bf76a.tar.gz` (sha256
 `9a36123f6a2ba7855338a511780287170b14781da96e18f26f340474b5df4a55`), in the folder named above.
+
+## K397: client loops that call again after a try ended (Dec 14, fifth follow-up)
+
+From the source at devel `a97471843`; only the first row was seen multiplying at run time. "Budget" is D64's 30 s without
+progress. Method: loops counted by a `tries`, `attempt`, `round` or `pass` counter, and callers that go on after `BUSY`,
+`NET`, `AGAIN` or `DRAIN_BUDGET`. The `for (;;)` loops of `write.c`, `read.c` and `append.c` were not all read.
+
+**Multiplies the budget:**
+
+| Loop | Tries | One try | Worst case | Seen |
+|---|---|---|---|---|
+| `efs_client_put_admit` (`put_ticket_owner.c`, `tries++ >= 50`; up to 8 of them session re-admits) | 51 | `rpc_put_ticket`, its own budget | 51 x 31 s, about 26 min | 260 s and 290 s, not returned |
+
+Its callers check their own budget only **between** tries, so one try is this whole loop: the flush's put-retry loop
+(`write.c`, `efs_wait_over(&loop)`) and `efs_client_put_fragments_parallel` (up to 128 attempts). Neither bounds it.
+
+**One budget over the whole loop (does not multiply):**
+
+| Call | Loop | What bounds it |
+|---|---|---|
+| metadata calls, `open()`'s LOOKUP and CREATE (`inode_rpc.c`, `attempt < 16`) | 16 sends | one `efs_wait_begin` before the loop. Without a deadline the 16 sends end LOOKUP first, at about 16 s (`retry-stop type=43 attempts=16`), under the 30 s budget |
+| session commands, put ticket, degraded mark (`bounded \|\| attempt < 8`) | 8 | one wait before the loop |
+| REPORT rounds (`write.c`, report loop; 7 attempts for a non-STALE error) | 7 | the caller's applied wait, or 8 s, checked at the top of every round; `report_resolve` has one wait |
+| commit (`data_commit.c`) | 2 passes, 2 attempts | one deadline of one budget |
+| append reservation (`append.c`, `attempt < 400`) | 400 | one `moving` wait checked every attempt |
+
+A program saw `open()` return `EIO` after 16 to 38 s here (16 to 55 s in the pairs). The 32 s ones are consistent with two
+`open(O_CREAT)` in one directory run one after the other by the kernel: completions came 16 s apart, one per thread in
+turn. That reading is inferred, and the 48 to 55 s of the pairs are not explained.
+
+Also read, none multiplies: `rpc_send_recv_admitted` sends again only after an answered `UNREGISTERED`;
+`append_flush_room_run` goes on only after `DRAIN_BUDGET` and a wait for cache room; the publication ack and the read
+re-probe repeat once.
+
+`write.c`'s 16 held-record rounds end on a deadline, on the applied wait or on the K190 and K231 exits; which one ends a
+held round with no deadline was not traced. `flock` (30 s clock), close's release (250 spins, the deadline), `rmdir`
+(20 answered tries) and the start-up loops are not no-progress retries.
+
+**Counted loops with no clock of their own:** publication, writer view, lane writer view, lane bootstrap, delegation
+query and session revoke (8 each), query snapshot (16). Each repeat follows an answer or a lost exchange, and a lost one
+with a silent member can take the connection's receive bound (30 s) before the next member is tried. Worst case by
+count: 8 or 16 x 30 s if every member asked stays silent. Not observed, and whether a caller's deadline or scope covers
+each of them was not traced.
+
+### Member 4, and the file after a failed `open()` (fifth follow-up, runs)
+
+FAIL (K397, K372); product unchanged. Same tree as the fourth follow-up (`fe66bf76a`, devel's test, the extended
+`scripts/evidence/k395/stuck.py`, which now logs each failed request of a member for a group it does not host as
+`k395ask:`, and `stat()`s each name whose `open()` failed through a fresh mount after the flags clear). `fcstor003`
+(`tests/faults/efsd` `a978944a6573`, `efsd` `65cba18bc730`, `efs-fuse` `e5c3a758e69a`) and `fcstor005` (`2fa65998cf5d`,
+`9d2988e698b3`, `6be81ef2074c`), two rounds of 8 `sixcut` copies each, stores in a run directory under `/data1/05`,
+TCP. Stuck `fsync()`: 4 of 16 copies in round one, 3 of 16 in round two (260 to 290 s, not returned).
+
+**Why member 4 was not asked.** During three stuck `fsync()`s of round two, `efs-mgmt raft-status` from outside, twice
+20 s apart: member 4 `role=LEADER` of group 2, member 1 `group2=node0` (no leader known). In round one's four stuck
+copies every one of member 1's 1,677 to 4,105 logged asks had `missed=0` (the heartbeat ranked members 2 and 3 as
+answering) and none had member 4 as the noted leader (the log stops at 4,000 lines per process, so two copies are cut
+short). Member 1 then takes the first member that hosts group 2: member 2. A silent member usually uses the whole 400 ms
+of the ask, so the next ask starts again at member 2 (`skip=-1` on 1,901 of 2,687 in one copy); when there is time for a
+second try it goes to member 3. Most failed asks are `rc=-13`: no connection in the time left, not a reply. Where they
+did reply `NOT_PRIMARY`, the hint was empty or member 3, which had handed group 2 on.
+Over round one's logs on both hosts there is one request to member 4. Of the 12 unstuck copies, 9 had members 2 and 3
+marked as missing heartbeats at some point or had member 4 noted; the other 3 show neither. The stuck copies logged
+1,080 to 2,085 failed session reads of group 2 (command 9 sub 0), the unstuck ones 0 to 4. Whether an unstuck copy's
+client session belongs to group 0, so that member 1 never needs group 2, is **not determined**: these logs show failures
+only.
+
+**`close()` too, from the stack:** the first stuck copies had a `ll_flush_run` thread in the same `efs_client_put_admit`.
+`close()` was not timed.
+
+**Member state from inside the test cannot be read while the call is stuck:** starting any process from the test hangs,
+most likely because the child closes its inherited descriptor on the mount. Read it from outside.
+
+**The file after a failed `open(O_CREAT|O_WRONLY|O_EXCL)`:**
+
+| errno | Calls | Time in the call | File afterwards |
+|---|---|---|---|
+| `EBUSY` | 3 | 30.0 to 30.4 s | **exists** (size 0) in 2, absent in 1 |
+| `EIO` | 70 | 16 to 38 s | absent in all 70 |
+
+So `open()` can report `EBUSY` for a create that happened, and a retry with `O_EXCL` then gets `EEXIST`. Absent means
+absent at the check, 20 s or more after the flags cleared. Stuck copies of round one were killed by the run's time limit
+before the check.
+
+**`K106_KEEP`:** `tests/store_root.py` now prints `kept store <path>` at exit for every store it keeps (any test, kept on
+purpose or after a failure). A test killed by a signal prints nothing.
+
+Lines kept, in the folder named above:
+
+- `byhand-k397-r1-fcstor003.tar.gz` sha256 `d65e154b04daaceedc041c9cb9ca6965c32c2eadee44275806324756b90fccb5`
+- `byhand-k397-r1-fcstor005.tar.gz` sha256 `bd057be90ab1448bef794eeab748e1d9cb62821047b209192d425f270688778b`
+- `byhand-k397-r2-fcstor003.tar.gz` sha256 `029ee88f50bbbe042a9d374393fc089ebb61dccb6b2570f208c26d4034576316`
+- `byhand-k397-r2-fcstor005.tar.gz` sha256 `f1fc038479b05b4b62c434ac4cc89b092fc0b3a2a4f9796f6b5b528c2177cac1`
+
+Every tree and store of these runs was removed and both hosts released.
+
+To reproduce: take `fe66bf76a`, put devel's `tests/test_k106_accept_starved.py` over it, run
+`python3 scripts/evidence/k395/stuck.py TREE`, `make all efsd efs-fuse efs-mgmt tests/faults/efsd`, then 8 copies at once
+(`i` = 0 to 7), each with its own port range; the watcher that reads the members is in the script's docstring.
+
+```bash
+EFS_STORE_ROOT=/data1/NN/RUN EFS_MOUNT_ROOT=/tmp/efs/mounts/RUN EFS_TRANSPORT=tcp EFS_EVIDENCE_REUSE=1 K106_KEEP=1 EFS_EVIDENCE_PORTS=19000-19199 timeout -k 30 1500 python3 tests/test_k106_accept_starved.py sixcut
+```
+
+### K397 part 1: three checks before a go
+
+From the kept logs and source; no new run. `scripts/evidence/k395/wait_ends.py` prints the sixcut table from the kept
+round-one and round-two files.
+
+**(a) Scope of the stuck `ADMIT` thread: a normal one.** In the kept stacks `efs_client_put_admit` runs inline on a FUSE
+request thread, in `fsync()` and in `close()`. `efs_fuse_fsync_ino` enters the scope for the first,
+`efs_append_flush_report` for the second, each for one call. A follow-only scope or none would label an end `deadline`,
+and these read `no-progress`.
+
+**(b) What raises the call's record.** A `BUSY` or `NOT_PRIMARY` reply raises nothing. These do:
+
+- a ticket command answered `OK`, a new fragment acknowledgement, an answered `REPORT` or commit group, a settled proof,
+  a joined set's progress;
+- without moving this ticket: room being reclaimed on a full member (K176), another caller's answered commit group,
+  cache room coming nearer (`bufpool.c`), a delegation recall's progress. Whether these count is not ruled.
+
+In sixcut nothing raised it between tries: the chained ends read `ack_ago=-1`, apart from 0 to 4 per copy whose event is
+as old as the try itself.
+
+| stuck copies | ends per copy | each try | first try begins after `fsync()` starts |
+|---|---|---|---|
+| 7 | 29 to 77 | 30.0 to 32.8 s | 0 s in 3; in 2 an earlier try is another call's (`close()`); **30.0 s in 2** |
+
+So marking the call stalled at the first end would give `EIO` at about 31 s in five and about 61 s in two. What took the
+first 30 s is not in the logs. The stuck calls did return later: after 391 to 451 s in round two, where the test cleared
+the fault, and about 1,200 s in round one.
+
+**(c) The K387 probe build's 159 s `fsync()` (`kept-4-5`, build `cbc5d6882`): the same loop.** Three `ADMIT` tries ended
+`no-progress` at 10:07:17, 10:07:54 and 10:08:30, each beginning where the last ended, on a record with no event. A later
+try was admitted, one fragment answered `BUSY`, and the PUT's own wait, never renewed, ended the call. No `BUSY` kept a
+wait alive. The first try began 29 s into the call, so the mark would have returned at about 68 s. It is a sighting on an
+unmerged build, not a red-before on devel. The callers were resolved with a rebuild of that commit.
 
 ## Limits
 
