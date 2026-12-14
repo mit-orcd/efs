@@ -23,7 +23,8 @@ campaigns on its own timer.
                  group, terms +1, member 3 does not lead again, both groups keep a leader;
  prlimit         the real thing: member 3's RLIMIT_NOFILE lowered to what it has open; a dial is refused by the kernel
                  path (EMFILE from accept), both groups hand over, the limit restored: it clears and leads again.
-In the starved scenarios a mount writes and fsyncs throughout (it holds its connections, so it needs no new one): no error, and
+In the starved scenarios a mount writes and fsyncs throughout (it holds its connections, so it needs no new one): a write(),
+fsync() or close() error fails the scenario, in flight or not; an open() error is judged per scenario; and
 every call started after the last hand-over returns within BOUND s (the calls in flight while leadership moved are
 reported: they wait for the next election, longer when the new leader needs a connection) in one_healthy (in six they are reported only: the stripes also live on the starved members and wait for their hellos); with every voter starved no call needing
 a new connection can start, whoever leads, so that case is judged by the leaders, the hand-over count and the log lines. Usage:
@@ -166,6 +167,9 @@ class Writers:
         late = [o for o in self.ops if o[0] >= after]
         self.early = [(round(o[0] - self.ops[0][0], 1), o[3], round(o[1], 1), o[2]) for o in self.ops if o[0] < after and (o[2] or o[1] > 2)]
         self.errs = [(round(o[0] - self.ops[0][0], 1), o[3], round(o[1], 1), o[2]) for o in late if o[2]]
+        # Never tolerated, in any scenario: a failed write(), fsync() or close() (open() needs a new dial), or a call that never returned.
+        self.lost = [(round(o[0] - self.ops[0][0], 1), o[3], round(o[1], 1), o[2]) for o in self.ops if o[2] and o[3] != 'open']
+        self.lost += [('never returned', t.name) for t in self.th if t.is_alive()]
         return len(late), len(self.errs), max((o[1] for o in late), default=0)
 
 
@@ -271,6 +275,8 @@ try:
                 wait(lambda: total(r'accept-starved: cleared') - c0 >= len(ids), 'the flags clearing', 10)
                 if s == 'two_starved':
                     c.procs[1].send_signal(signal.SIGCONT)
+            if wr:
+                assert not wr.lost, f'write()/fsync()/close() failed: (start s, call, duration s, errno) {wr.lost}'
             if wr and s == 'all_starved':  # the mount holds its connections: the leader stays, so no call fails or waits for an election
                 bad = wr.errs + [e for e in wr.early if e[3]]
                 # A call that needs a new connection (an idle one was closed) cannot dial anyone and fails after its deadline, as on
@@ -313,6 +319,7 @@ try:
                     for ln in c.log(i).splitlines():
                         if re.search(r'accept-starved|handed to member|leader elected|became leader|stepped down', ln):
                             print(f'calls: n{i} {ln[:200]}', flush=True)
+            assert not wr.lost, f'write()/fsync()/close() failed: (start s, call, duration s, errno) {wr.lost}'
             print(f'K106 accept starved: calls: hand-overs {total(r"leadership handed to member")}, stayed-leader lines {total(r"ended: stayed leader")}', flush=True)
         elif s == 'toggle':
             before = {g: v[1] for g, v in raft_status(1).items()}
