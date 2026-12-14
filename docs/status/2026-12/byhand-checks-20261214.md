@@ -850,9 +850,36 @@ return at 32.9 s). The stamps do not place the last stretch of any of them.
 
 Lines: `byhand-k397-1b-sixcut-c427a917a.tar.gz` sha256 `8b8f874f52c344b523fbd8382c6761cf769ebd8e95799bbe95a05e1bdede4414`.
 
-**A removed file (`NOT_FOUND` passes through `file_grant`).** By source, not run: `fsync()` and `close()` return `EIO`,
-not 0. The flush drops the file's unsent bytes (`dcache_retire_gone`, `write.c`) only when `getattr` also says
-`NOT_FOUND`, and it records a writeback error that is never resolved (`wb_error_record_add`).
+### K397 1b: three points owed before VERIFY
+
+**The three calls more than 32 s past their last movement.**
+
+- Two `ADMIT` loops (33.4 s): the last request was sent at 29.6 s and answered `BUSY` at 31.6 s (2.0 s, as each before
+  it), so it was in flight when the budget ended. The return came 1.8 s **after** that answer, with no request sent. By
+  source that stretch is `efs_client_put_admit`'s own retry loop (`put_ticket_owner.c`): on `BUSY` it sleeps 20 ms and
+  calls again, up to 50 times. Part 1 made each of those calls return at once (the record is marked stalled), so the loop
+  adds at least 1 s of sleeping and no request. It is bounded, but it is the call going on after its budget ended.
+- The third (32.9 s): its last stamped exchange is the `ADMIT` `OK` at 0.1 s. The fragment upload (not stamped) ended at
+  about 2.4 s; the `REPORT` then had its own 30.4 s (`reason=no-progress`, outcome unknown). Within the rule.
+
+**What the program gets when `file_grant` answers `BUSY`.**
+
+- `fsync()` and `close()`: `EIO` (run: `after_eio.py`, 30.0 s each).
+- `write()` on a blocking descriptor: never `EBUSY` or `EAGAIN` (by source). Both entry points pass the result through
+  `fuse_write_errno` (`efs_fuse/write.c`), which makes it `EIO`; `ENOSPC` if the store is full (`fuse_write_full`).
+  `O_NONBLOCK` gets `EAGAIN`.
+- `write()`'s pressure drain does **not** end at once: a drain's `BUSY` inside the call's wait scope is "no verdict"
+  (`fuse_write_admit_run`), so the writer waits for room and drains again. Each later attempt gets no new budget (stall
+  mark); the writer's own pressure wait ends the call 30 s after room last moved, with `EIO` as above. Not run.
+
+**When can `file_grant` see `NOT_FOUND` while this mount holds the file open?** By source, not while its session is
+live: `efs_meta_apply_reclaim` answers `BUSY` while `nlink` is not 0 or any open lease exists (`efs_lease_any`), the
+rights row is marked reclaimed only in that same deletion, and another mount's `unlink()` or `rename()` over the name
+keeps the row. What reaches it: unsent bytes left after the last descriptor was released (a `close()` that failed; the
+release sends the lease's `CLOSE` whatever is still dirty, `open.c`) and then removed, and a fenced session, whose calls
+fail for the fence first (the [sessions page](../../how-it-works/protocols/sessions.md); not traced in code). In the
+first the flush drops the bytes and no descriptor is left to tell. So the earlier "`fsync()` and `close()` return `EIO`"
+for a removed file describes a case a live holder does not meet.
 
 ### K106 passes cited by this session, after the unknown-cell-name hole
 
