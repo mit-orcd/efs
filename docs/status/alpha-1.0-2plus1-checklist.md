@@ -525,8 +525,9 @@ Historical October 22 legend (retained):
 | K399 | a raft leader whose followers cannot reach it stays leader and commits nothing; there is no check-quorum step-down | Metadata raft leadership; liveness of a group when links are one-way | OPEN | yes | [K399](k/K399.md) |
 | K400 | several asynchronous direct-I/O requests in flight per thread, restored with a modelled order rule (alpha 1.2) | Client FUSE capability FUSE_CAP_ASYNC_DIO and the K388 order model; alpha 1.2 (the user, Dec 14, D129; D123) | OPEN | no | [K400](k/K400.md) |
 | K401 | random reads of 128 KiB or more start a sequential prefetch every time and fetch about 15 times the fragments they need (alpha 1.2) | Client read path, prefetch size trigger; alpha 1.2 (fable, Dec 14) | OPEN | no | [K401](k/K401.md) |
+| K402 | no session expires by itself: a killed or powered-off client blocks other clients until an operator fences it (alpha 1.1, automatic session expiry) | Server sessions and leases, fencing; alpha 1.1 (the user, Dec 14, D133) | OPEN | no | [K402](k/K402.md) |
 
-Current counts: 20 FIXED / 231 VERIFIED / 27 VERIFY / 10 CLOSED / 9 DECIDED / 104 OPEN (401 rows).
+Current counts: 20 FIXED / 231 VERIFIED / 27 VERIFY / 10 CLOSED / 9 DECIDED / 105 OPEN (402 rows).
 <!-- K-REGISTER:END -->
 
 

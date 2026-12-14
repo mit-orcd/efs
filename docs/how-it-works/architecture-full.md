@@ -1991,6 +1991,14 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+### D133 — The wider dead-client limit is accepted for alpha 1.0; automatic fencing planned for alpha 1.1 (user, Dec 14)
+
+Fable asked the user: "Accept the wider dead-client limit for 1.0, with automatic fencing planned for 1.1?" The user's answer: "Yes, plan for 1.1".
+
+What was put before the user: under K388's design a killed client blocks other clients' truncates and overlapping writes to a file it had open, not only their appends, until an operator fences it; the server could detect a dead client (closed connections at once for a killed process, silence past a time limit for power or network loss) and fence by a lease timer; EFS has the client half (rights trusted for 30 s after the last session proof) and the fence command, but no server-side trigger; the history D54, then D59 "A: operator only"; and the reason for 1.1: healthy mounts stall 60 to 80 s under load today, so a timer near that would fence live clients, and the time limit is a published number for the user to decide.
+
+Scope (fable): this accepts the operator-only fence for the wider set of blocked calls in alpha 1.0. It does not accept wrong data or any call that hangs without the D64 bound; blocked calls still fail with EIO after their budget as L30 describes. L30's text gains truncates and overlapping writes beside appends once K388's member design fixes the exact set. D59 stays in force until the user changes it. Automatic session expiry is [K402](../status/k/K402.md) (alpha 1.1).
+
 ### D132 — K365's release decided after codex-4's real-cluster report; codex-1 runs the VM power-loss and full-device tests (user, Dec 14)
 
 Relayed by fable. (1) On "K365 speed patch: whether it goes into alpha 1.0 or stays for 1.2 (I recommend deciding after codex-4 reports)": "yes to your recommendadton" (sic). No release decision on K365 now. (2) On "Power-loss and full-disk tests on the VMs: whether codex-1 runs them or one of our own sessions": "codex". codex-1 runs on efs1-3 (admin login by alias, sudo, tracker checkout): power loss and full device for the packed-layout probe (K351, D124's conditions), and K356's physically full store with EFS itself (fill to 95%, rm a big file, write at once, both windows). This replaces "the first idle session with a VM" for K356 (wave 799); xefs1-3 stay with these sessions.
