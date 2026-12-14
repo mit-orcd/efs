@@ -41,6 +41,25 @@ edit('src/server/server_internal.h', '#define server_peer_conn_new(h, p) k387_ne
      '#define server_peer_conn_new(h, p) k387_new(__FILE__, __LINE__, h, p)\nvoid k387_peer_keep(const char *host, uint16_t port);\n')
 edit('src/server/cluster.c', '''    p->ok = send_heartbeat(p->id - 1u, p->addr, p->port) == 0;''', '''    p->ok = send_heartbeat(p->id - 1u, p->addr, p->port) == 0;
     k387_peer_keep(p->addr, p->port); /* within the probe's deadline */''')
+# The tests starve a cluster a few seconds old: until every member has answered once, a cycle every 200 ms.
+C = 'src/server/cluster.c'
+edit(C, 'static struct hb_peer hb_peer[EFS_MAX_NODES + 1]; /* by node id, under s->lock */',
+     'static struct hb_peer hb_peer[EFS_MAX_NODES + 1]; /* by node id, under s->lock */\nstatic int k387_unmet = 1;')
+edit(C, 'return stop_wait(s, &s->heartbeat_lock, &s->heartbeat_wake, EFS_HEARTBEAT_MS, "heartbeat");',
+     'return stop_wait(s, &s->heartbeat_lock, &s->heartbeat_wake, k387_unmet ? 200 : EFS_HEARTBEAT_MS, "heartbeat");')
+edit(C, '''                hb_probe_run(&probe[k]);
+        }''', '''                hb_probe_run(&probe[k]);
+        }
+        {
+            static uint32_t met; /* one bit per node id */
+            uint32_t want = 0;
+            for (uint32_t k = 0; k < np; k++) {
+                want |= 1u << (probe[k].id - 1u);
+                if (probe[k].ok)
+                    met |= 1u << (probe[k].id - 1u);
+            }
+            k387_unmet = !np || (want & ~met) != 0;
+        }''')
 edit('src/server/raft_host.c', '''            (void)pthread_cond_timedwait(&tx->cv, &h->outbox_mu, &end);
         }
         if (!h->tx_running) {''', '''            (void)pthread_cond_timedwait(&tx->cv, &h->outbox_mu, &end);
