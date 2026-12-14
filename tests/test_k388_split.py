@@ -129,6 +129,8 @@ def appenders(A, B):
 
 
 def main():
+    if unknown := set(sys.argv[1:]) - set(CASES):
+        sys.exit(f'unknown case: {sorted(unknown)}; one of {CASES}')
     if not k.fuse_ok():
         print('NOTRUN: no FUSE')
         return 0

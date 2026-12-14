@@ -56,6 +56,8 @@ def cell(A, ctx, control, fifo, name, aio, size):
 
 
 def main():
+    if sys.argv[1:]:
+        sys.exit(f'test_k388_order.py takes no case name: {sys.argv[1:]}')
     if not k.fuse_ok() or platform.machine() != 'x86_64':
         print('NOTRUN: no FUSE, or not x86_64')
         return 0
