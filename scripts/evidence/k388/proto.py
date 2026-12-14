@@ -45,6 +45,19 @@ static void k388_tid(pid_t from, pid_t to)
     pthread_mutex_unlock(&k388_mu);
 }
 
+/* One line per probe event in K388_TURN/probes.log: it outlives a test that removes its mount logs. */
+void k388_note(const char *what, efs_ino_t ino)
+{
+    char p[512];
+    const char *dir = getenv("K388_TURN");
+    snprintf(p, sizeof(p), "%s/probes.log", dir ? dir : "/nonexistent");
+    FILE *f = fopen(p, "a");
+    if (f) {
+        fprintf(f, "%s %llu\n", what, (unsigned long long)ino);
+        fclose(f);
+    }
+}
+
 void k388_release(efs_ino_t ino)
 {
     pthread_mutex_lock(&k388_mu);
@@ -73,6 +86,7 @@ static void *k388_probe_main(void *arg)
         closedir(d);
     int fd = path[0] ? open(path, O_RDONLY) : -1;
     if (fd < 0 || fsync(fd) != 0) {
+        k388_note("probe-failed", ino);
         fprintf(stderr, "K388 probe-failed ino=%llu path=%s errno=%d\n", (unsigned long long)ino, path, errno);
         k388_release(ino);
     }
@@ -99,6 +113,7 @@ static void *k388_proc_main(void *arg)
     }
     k388_tid(0, pid);
     if (waitpid(pid, &st, 0) == pid && st != 0) {
+        k388_note("probe-failed", ino);
         fprintf(stderr, "K388 probe-failed ino=%llu status=%d\n", (unsigned long long)ino, st);
         k388_release(ino);
     }
@@ -157,6 +172,7 @@ m = 'src/client/efs_fuse/main.c'
 patch(m, 'static char g_mountpoint[EFS_MAX_PATH] = "/";\n', '''const char *k388_mnt(void) { return g_mountpoint; }
 int k388_is_probe(pid_t tid);
 void k388_release(efs_ino_t ino);
+void k388_note(const char *what, efs_ino_t ino);
 #define K388_FH 0x4b33383800000001ull
 ''')
 for fn, body in (
@@ -165,7 +181,7 @@ for fn, body in (
     ('static void ll_flush(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi)\n{\n',
      '    if (fi && fi->fh == K388_FH) {\n        fuse_reply_err(req, 0);\n        return;\n    }\n'),
     ('                     struct fuse_file_info *fi)\n{\n    EFS_METRIC_SCOPE(EM_FUSE_FSYNC);\n',
-     '    if (k388_is_probe(fuse_req_ctx(req)->pid)) {\n        fprintf(stderr, "K388 probe-fsync ino=%llu pid=%d\\n", (unsigned long long)ino, (int)fuse_req_ctx(req)->pid);\n        k388_release((efs_ino_t)ino);\n        fuse_reply_err(req, 0);\n        return;\n    }\n'),
+     '    if (k388_is_probe(fuse_req_ctx(req)->pid)) {\n        fprintf(stderr, "K388 probe-fsync ino=%llu pid=%d\\n", (unsigned long long)ino, (int)fuse_req_ctx(req)->pid);\n        k388_note("probe-fsync", (efs_ino_t)ino);\n        k388_release((efs_ino_t)ino);\n        fuse_reply_err(req, 0);\n        return;\n    }\n'),
 ):
     patch(m, fn, body)
 patch('src/client/efs_fuse/ll_run.c',

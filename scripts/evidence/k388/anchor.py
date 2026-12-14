@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # K388 experiment cases (needs hold.py and, for the fix arm, proto.py with K388_TURN=DIR). Run from the tree root:
-#   anchor.py held held-append appenders idle kill        (kill last: it ends mount A)
-import mmap, os, signal, sys, tempfile, shutil, threading, time
+#   anchor.py held held-append appenders idle umount kill   (umount and kill last: each ends mount A)
+import mmap, os, signal, subprocess, sys, tempfile, shutil, threading, time
 from pathlib import Path
 sys.path.insert(0, str(Path.cwd() / 'tests'))
 import k33_daemons
@@ -60,6 +60,9 @@ try:
             Path(hold + s).unlink(missing_ok=True)
         name = f'f{n}'
         (A.path / name).write_bytes(b'')
+        sh = None
+        if case == 'umount':  # started before the file is open: on el9 the close at exec would wait for A's write()
+            sh = subprocess.Popen(['sh'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
         bfd = os.open(B.path / name, os.O_WRONLY | os.O_APPEND)
         if case in ('appenders', 'idle'):
             Path(hold + '.go').touch()  # nothing is held
@@ -90,6 +93,7 @@ try:
             data = (C.path / name).read_bytes()
             print(f'CASE {case}: B write() {took * 1000:.1f} ms, at {data.find(b"c")}; A bytes wrong '
                   f'{2 * MIB - data[4 * MIB:6 * MIB].count(b"a")}', flush=True)
+            os.close(afd)
         else:
             wa, a_out = start(lambda: os.write(afd, aligned(b'a', 2 * MIB)) if append else
                               os.pwrite(afd, aligned(b'a', 2 * MIB), 4 * MIB))
@@ -97,6 +101,23 @@ try:
             while not Path(hold + '.held').exists() and time.monotonic() - t0 < 30:
                 time.sleep(0.01)
             assert Path(hold + '.held').exists(), 'the second request never came'
+            if case == 'umount':  # unmount of A while its probe waits for the inode lock
+                time.sleep(1)
+                sh.stdin.write(f'fusermount3 -u {A.path} 2>/dev/null; echo $?; fusermount3 -uz {A.path}; echo $?\n')
+                sh.stdin.close()
+                busy, lazy = sh.stdout.read().split()
+                A.closing = True
+                Path(hold + '.go').touch()
+                wa.join(60)
+                os.close(afd)
+                os.close(bfd)
+                try:
+                    A.p.wait(30)
+                except Exception:
+                    pass
+                print(f'CASE {case}: fusermount3 -u rc {busy}, -uz rc {lazy}; A pwrite() {a_out}; daemon exit {A.p.poll()}; '
+                      f'size seen by C {size_of(C.path / name)}', flush=True)
+                continue
             if case == 'kill':  # A's daemon dies while its probe waits for the inode lock
                 time.sleep(1)
                 A.p.send_signal(signal.SIGKILL)
@@ -115,6 +136,7 @@ try:
                             print(f'CASE {case}: aborted connection {d.name}', flush=True)
                     wa.join(15)
                     print(f'CASE {case}: after abort A pwrite() returned: {a_out}', flush=True)
+                os.close(bfd)
                 continue
             wb, b_out = start(lambda: os.write(bfd, b'c' * 4096))
             wb.join(5)
