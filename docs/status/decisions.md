@@ -29,6 +29,12 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+## D130 — codex-2's standing port 1981 cluster comes down (user, Dec 14)
+
+Fable asked the user: "Should codex-2 take down its standing port 1981 cluster and free fstor007?" The user's answer, relayed by fable: "Yes, take it down".
+
+Scope (fable, passed to codex-2 through the user): a clean unmount of codex-2's mount on fstor007 (no lazy or forced unmount), the four members on fcstor007-010 stopped, the tracker bookings released; the stores stay on disk until the user says otherwise (codex-2 reports paths and sizes). Only codex-2 touches it. Afterwards fstor007 is free for codex-3's 1 to 32 writer part. Port 1981 itself stays off limits to these sessions.
+
 ## D129 — L40 accepted: the K388 order fix's direct-I/O price for alpha 1.0 (user, Dec 14)
 
 Fable asked the user whether alpha 1.0 accepts the price of the K388 d3 order fix, which clears FUSE_CAP_ASYNC_DIO so the kernel hands the mount one request at a time per file. The user's answer: "Accept for 1.0".
