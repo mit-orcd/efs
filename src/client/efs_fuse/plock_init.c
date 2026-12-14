@@ -867,8 +867,8 @@ void efs_fuse_init(void *userdata, struct fuse_conn_info *conn)
         conn->want &= ~FUSE_CAP_ATOMIC_O_TRUNC;
 #endif
 #ifdef FUSE_CAP_ASYNC_DIO
-        if (conn->capable & FUSE_CAP_ASYNC_DIO)
-            conn->want |= FUSE_CAP_ASYNC_DIO;
+        /* K388, D129: one request at a time for every call, io_submit() included. libfuse asks by default, so clear it. */
+        conn->want &= ~FUSE_CAP_ASYNC_DIO;
 #endif
 #ifdef FUSE_CAP_HANDLE_KILLPRIV
         /* Entry points remove privileges explicitly. libfuse 3.16 does

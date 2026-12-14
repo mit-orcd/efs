@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """K388: the kernel hands the mount one WRITE request of a call at a time, io_submit() included. The write turn's rule
-(a call's requests are contiguous and arrive in order) depends on it. Red while the mount asks FUSE_CAP_ASYNC_DIO.
+(a call's requests are contiguous and arrive in order) depends on it. Red with FUSE_CAP_ASYNC_DIO asked for, which the mount clears (D129).
 
 test_k388_order.py, from a tree with efsd, efs-mgmt and tests/faults/fullwait-client built. x86_64 (raw AIO syscalls).
 A 4 MiB write at 4 MiB is held in its first request (EFS_FAULT_U1_HOLD "write-request"); the requests the mount has

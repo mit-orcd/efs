@@ -1318,8 +1318,8 @@ def failed_shared_write(cluster, work):
 
 
 class Aio:
-    """Linux native AIO by system call (x86-64): the kernel sends the submitted writes of one direct-I/O file
-    to a FUSE mount without waiting for the first (FUSE_ASYNC_DIO), which write() from two threads does not."""
+    """Linux native AIO by system call (x86-64). The mount does not ask for FUSE_ASYNC_DIO (K388), so
+    io_submit() hands over one write at a time and returns when the last one is answered."""
     SETUP, DESTROY, GETEVENTS, SUBMIT, PWRITE = 206, 207, 208, 209, 1
 
     class Iocb(ctypes.Structure):
@@ -1361,18 +1361,40 @@ class Aio:
         return {e.data: e.res for e in events}
 
 
+SYSCALL = {'pread': 17, 'pwrite': 18, 'close': 3, 'fsync': 74, 'ftruncate': 77, 'fallocate': 285}   # x86-64
+SECOND_PROCESS = ('import os,sys\nfd=os.open(sys.argv[1],os.O_WRONLY)\nprint(flush=True)\nsys.stdin.readline()\n'
+                  'os.pwrite(fd,b"P"*4096,int(sys.argv[2]))')
+
+
+def inside(task, call, returned=lambda: False):
+    """The task is blocked in that system call, or the call has returned."""
+    deadline = time.monotonic() + 5
+    while not returned() and Path(f'/proc/{task}/syscall').read_text().split()[0] != str(SYSCALL[call]):
+        assert time.monotonic() < deadline, f'{task} never entered {call}'
+        time.sleep(0.01)
+
+
 def concurrent_shared_writes(cluster, work):
-    """Two pwrite() calls of one file in the mount at once, one of them failing: the one that returned its count is
-    stored, the one that returned -1 is not (D53, and no acknowledged write is lost)."""
+    """Calls of one file made while an io_submit() write of it is unanswered, the write then failing: the failed
+    bytes are never stored and no acknowledged write is lost (D53). Without FUSE_ASYNC_DIO (K388, D129) the kernel
+    holds most of those calls until the write is answered, and each such route asserts that from libfuse's own
+    request log; a read() reaches the mount, and close() does on some kernels (6.12, not el9's 5.14)."""
     peer = mount(cluster, 2, 'peer')
     control = work / 'hold'
     normal = k.FUSE
     try:
         k.FUSE = k.root / 'tests/faults/fullwait-client'
-        owner = mount(cluster, 1, 'owner', env=dict(cluster.env, EFS_FAULT_U1_HOLD=str(control)))
+        owner = mount(cluster, 1, 'owner', env=dict(cluster.env, EFS_FAULT_U1_HOLD=str(control)), extra_args=('-d',))
     finally:
         k.FUSE = normal
-    with ExitStack() as fds:
+    failures = []
+
+    def round_done(name, note, wrong=''):
+        print(f'ROUND {name}: {"FAIL " + wrong if wrong else "PASS"}; {note}', flush=True)
+        if wrong:
+            failures.append(f'{name}: {wrong}')
+
+    with ExitStack() as fds, ThreadPoolExecutor(2) as pool:
         a = opened(fds, owner.path / 'pair', os.O_CREAT | os.O_EXCL | os.O_RDWR)
         contents = bytearray(b'0' * (2 * PART))
         overwrite(a, contents, bytes(contents), 0)
@@ -1381,76 +1403,131 @@ def concurrent_shared_writes(cluster, work):
         verify(b, contents)
         direct = opened(fds, owner.path / 'pair', os.O_RDWR | os.O_DIRECT)
         ino = os.fstat(a).st_ino
-        waiting = Path(f'/sys/fs/fuse/connections/{os.minor(os.stat(owner.path).st_dev)}/waiting')
         aio = Aio()
 
-        def pair(round_, release_after_both_wait):
-            first, second = bytes([65 + round_ % 26]) * PART, bytes([97 + round_ % 26]) * PART
-            fifo = work / f'pair-{round_}'
+        def stored():
+            verify(b, contents)
+            os.fsync(a)
+            verify(b, contents)
+            verify(a, contents)
+
+        def held_write(name, writes):
+            """io_submit() of writes from a thread, the first held in its commit, which the release then refuses."""
+            fifo = work / name
             os.mkfifo(fifo)
             release = opened(fds, fifo, os.O_RDWR | os.O_NONBLOCK)
-            if not release_after_both_wait:
-                os.write(release, b'L')
             held = owner.text().count(f'u1-held phase=report-send ino={ino} ci=0\n')
             control.write_text(f'report-send 0 {fifo} {ino}\n')
-            aio.submit(direct, [(first, 0), (second, PART)])
-            if release_after_both_wait:
-                # One write is held in its commit. The kernel counts both as sent to the mount and unanswered.
-                deadline = time.monotonic() + 5
-                while owner.text().count(f'u1-held phase=report-send ino={ino} ci=0\n') == held or int(waiting.read_text()) < 2:
-                    assert time.monotonic() < deadline, f'the two writes did not reach the mount at once: {waiting.read_text()}'
-                    time.sleep(0.01)
-                os.write(release, b'L')
-            results = aio.results(2)
+            first = pool.submit(aio.submit, direct, writes)
+            deadline = time.monotonic() + 5
+            while owner.text().count(f'u1-held phase=report-send ino={ino} ci=0\n') == held:
+                assert time.monotonic() < deadline, f'{name}: the write did not reach its commit'
+                time.sleep(0.01)
+            return first, release, len(owner.text())   # requests from here on are not the held one's
+
+        def arrived(mark, opcode):
+            return len(re.findall(rf'unique: \d+, opcode: {opcode} ', owner.text()[mark:]))
+
+        def both(round_):
+            return bytes([65 + round_ % 26]) * PART, bytes([97 + round_ % 26]) * PART
+
+        def settle(results, payloads):
             assert not control.exists(), 'no commit of the pair met the refusal'
             assert sorted(results.values()) == [-errno.EIO, PART], results
-            for index, payload in enumerate((first, second)):
+            for index, payload in enumerate(payloads):
                 if results[index] == PART:
                     contents[index * PART:(index + 1) * PART] = payload
             # The acknowledged write is stored, the failed one is not, on both mounts and after a flush.
-            verify(b, contents)
-            os.fsync(a)
-            verify(b, contents)
-            verify(a, contents)
+            stored()
 
-        def beside(name, other):
-            """A pwrite() held in its commit, another call of the file arrives in the mount, the commit is refused:
-            the other call must not store what the pwrite() gives up."""
-            fifo = work / f'beside-{name}'
+        payloads = both(0)
+        mark = len(owner.text())
+        first, release, _ = held_write('pair-0', [(payloads[0], 0), (payloads[1], PART)])
+        time.sleep(0.5)
+        writes = arrived(mark, 'WRITE')
+        os.write(release, b'L')
+        first.result(timeout=30)
+        settle(aio.results(2), payloads)
+        round_done('pair-0', f'{writes} of the two writes of one io_submit() in the mount',
+                   '' if writes == 1 else 'the second write arrived before the first was answered')
+        for round_ in range(1, 25):
+            payloads = both(round_)
+            fifo = work / f'pair-{round_}'
             os.mkfifo(fifo)
             release = opened(fds, fifo, os.O_RDWR | os.O_NONBLOCK)
-            held = owner.text().count(f'u1-held phase=report-send ino={ino} ci=0\n')
+            os.write(release, b'L')
             control.write_text(f'report-send 0 {fifo} {ino}\n')
-            aio.submit(direct, [(b'X' * PART, 0)])
-            with ThreadPoolExecutor(1) as pool:
-                deadline = time.monotonic() + 5
-                while owner.text().count(f'u1-held phase=report-send ino={ino} ci=0\n') == held:
-                    assert time.monotonic() < deadline, 'the write did not reach its commit'
-                    time.sleep(0.01)
-                call = pool.submit(other)
-                while int(waiting.read_text()) < 2:
-                    assert time.monotonic() < deadline, f'{name} did not reach the mount beside the write'
-                    time.sleep(0.01)
-                time.sleep(0.1)  # the second call queues behind the held commit
-                os.write(release, b'L')
-                results = aio.results(1)
-                call.result(timeout=30)
-            assert results[0] == -errno.EIO, results
-            verify(b, contents)
-            os.fsync(a)
-            verify(b, contents)
-            verify(a, contents)
+            aio.submit(direct, [(payloads[0], 0), (payloads[1], PART)])
+            settle(aio.results(2), payloads)
+        round_done('pair-1..24', 'one write of each pair refused, the other stored')
 
-        pair(0, True)
-        for round_ in range(1, 25):
-            pair(round_, False)
+        def beside(name, call, other, opcode, held, stores=b''):
+            """other() while the write is unanswered. held: the kernel must not send its request until then."""
+            def second():
+                task.append(f'self/task/{threading.get_native_id()}')
+                return other()
+            task = []
+            first, release, mark = held_write(f'beside-{name}', [(b'X' * PART, 0)])
+            running = pool.submit(second)
+            while not task:
+                time.sleep(0.001)
+            inside(task[0], call, running.done)
+            time.sleep(0.5)
+            seen = arrived(mark, opcode)
+            os.write(release, b'L')
+            first.result(timeout=30)
+            results = aio.results(1)
+            value = running.result(timeout=30)
+            assert results[0] == -errno.EIO, results
+            assert arrived(mark, opcode), f'{name}: the request log never showed {opcode}'   # an empty log holds nothing
+            contents[PART:PART + len(stores)] = stores   # what other() wrote
+            stored()
+            note = (f'round run: {opcode} reached the mount beside the unanswered write' if seen else
+                    f'hold asserted: {opcode} reached the mount only after the write was answered')
+            round_done(name, note, 'the second request arrived before the write was answered' if held and seen else '')
+            return value
+
+        def pwrite_from(fd, payload):
+            assert os.pwrite(fd, payload, PART) == len(payload)
+
+        beside('pwrite-thread', 'pwrite', lambda: pwrite_from(a, b'T' * 4096), 'WRITE', True, b'T' * 4096)
+        page = mmap.mmap(-1, 4096)
+        page.write(b'D' * 4096)
+        other_direct = opened(fds, owner.path / 'pair', os.O_RDWR | os.O_DIRECT)
+        beside('pwrite-o-direct', 'pwrite', lambda: pwrite_from(other_direct, page), 'WRITE', True, b'D' * 4096)
+
+        child = subprocess.Popen([sys.executable, '-c', SECOND_PROCESS, str(owner.path / 'pair'), str(PART)],
+                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        child.stdout.readline()
+        first, release, mark = held_write('beside-pwrite-process', [(b'X' * PART, 0)])
+        child.stdin.write('\n')
+        child.stdin.flush()
+        inside(child.pid, 'pwrite')
+        time.sleep(0.5)
+        seen = arrived(mark, 'WRITE')
+        os.write(release, b'L')
+        first.result(timeout=30)
+        assert aio.results(1)[0] == -errno.EIO
+        assert child.wait(timeout=30) == 0
+        assert arrived(mark, 'WRITE'), 'pwrite-process: the request log never showed WRITE'
+        contents[PART:PART + 4096] = b'P' * 4096
+        stored()
+        round_done('pwrite-process', 'round run: WRITE reached the mount' if seen else 'hold asserted: WRITE held by the kernel',
+                   'the second request arrived before the write was answered' if seen else '')
+
+        beside('ftruncate', 'ftruncate', lambda: os.ftruncate(a, 2 * PART), 'SETATTR', True)
+        beside('fallocate', 'fallocate', lambda: os.posix_fallocate(a, 0, 2 * PART), 'FALLOCATE', True)
+        beside('fsync', 'fsync', lambda: os.fsync(a), 'FSYNC', True)
+        # 6.12 sends FLUSH beside an unanswered write and el9's 5.14 does not: the request log says which this run was,
+        # and either way nothing of the failed write is stored.
         extra = os.open(owner.path / 'pair', os.O_RDWR)
-        beside('close', lambda: os.close(extra))
-        beside('ftruncate', lambda: os.ftruncate(a, 2 * PART))
-        beside('fallocate', lambda: os.posix_fallocate(a, 0, 2 * PART))
-        beside('fsync', lambda: os.fsync(a))
-    print('PASS two shared pwrite() calls at once, one failing: the acknowledged one stored, the failed one not, 25 pairs;'
-          ' close(), ftruncate(), fallocate() and fsync() beside a failing pwrite() do not store it', flush=True)
+        beside('close', 'close', lambda: os.close(extra), 'FLUSH', False)
+        before = bytes(contents[:PART])
+        read = beside('read', 'pread', lambda: os.pread(a, PART, 0), 'READ', False)
+        assert read == before, 'a read() beside a failing write returned bytes of the failed write'
+    assert not failures, failures
+    print('PASS calls beside an unanswered io_submit() write that fails: nothing of it stored, nothing acknowledged'
+          ' lost; 25 pairs and 9 routes', flush=True)
 
 
 def metadata_revision(cluster, work):
@@ -2053,7 +2130,7 @@ def main():
     mode.add_argument('--failed-shared-write', action='store_true', help='a pwrite() that failed in shared mode is never stored later')
     mode.add_argument('--unknown-outcome', action='store_true', help='a call whose commit a member held past the bound does not take effect after another mount\'s later call')
     mode.add_argument('--failed-shared-append', action='store_true', help='an O_APPEND write() refused for lack of space is never stored later')
-    mode.add_argument('--concurrent-shared-writes', action='store_true', help='two pwrite() calls of one file at once, one failing')
+    mode.add_argument('--concurrent-shared-writes', action='store_true', help='calls of a file beside an io_submit() write of it that fails')
     mode.add_argument('--lost-access-reply', action='store_true', help='discard a shared ACCESS reply across a leader handoff')
     mode.add_argument('--metadata-revision', action='store_true', help='replace leader between metadata read views')
     mode.add_argument('--quota-observation', action='store_true', help='observe failed owner attributes then restore space')

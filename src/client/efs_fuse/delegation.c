@@ -1121,10 +1121,12 @@ void efs_delegation_leave(struct efs_delegation_use *use)
 }
 
 /* K236 (D53): a shared-mode write() of a file runs alone among the mount's writes of that file, from its entry
- * flush to its publication or discard; cached writes run beside each other. The kernel sends plain write() calls of
- * a file one at a time, but not those of asynchronous direct I/O (FUSE_ASYNC_DIO): two at once shared a chunk and a
- * REPORT, and the failing one's discard took the bytes of one that had returned its count. A cached write is kept
- * out too: the file can turn exclusive while a shared write that entered before is still running.
+ * flush to its publication or discard; cached writes run beside each other. Asynchronous direct I/O with
+ * FUSE_ASYNC_DIO put two at once in the mount: they shared a chunk and a REPORT, and the failing one's discard took
+ * the bytes of one that had returned its count. The mount no longer asks for it (K388, D129), and every route
+ * test_k236_cross_mount --concurrent-shared-writes measures (io_submit(), pwrite() of a thread or process) is now
+ * held by the kernel, so no second write() is known to reach this wait; it stays for K400, which restores the flag.
+ * A cached write is kept out too: the file can turn exclusive while a shared write that entered before is running.
  * The wait ends without progress as every wait of the operation does (D64). */
 int efs_delegation_write_begin(struct efs_delegation_use *use)
 {

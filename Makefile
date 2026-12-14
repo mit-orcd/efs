@@ -1801,6 +1801,7 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k188_held_append.py rewrite
 	python3 tests/test_k188_held_append.py cut
 	python3 tests/test_k388_model.py
+	python3 tests/test_k388_order.py
 	python3 tests/test_k188_held_append.py open closed stale-cut lost relen held
 	python3 tests/test_k191_late_reserve.py
 	python3 tests/test_k191_failed_append.py
