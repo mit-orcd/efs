@@ -1991,6 +1991,10 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+### D139 — The old RDMA port 1981 tree (about 4 TB) may be deleted; W123 data stays pending confirmation (user, Dec 14)
+
+Relayed by fable. (1) "yes: Old RDMA cluster data, about 4 TB on fcstor007 to fcstor010: whether it can be deleted." The tree efs-rdma1981-e5f7b961-20261207 under /data1/NN on fcstor007-010 may be deleted, by codex-2 (it holds those hosts and has the inventory): check that no process has files open under it, list, remove exactly those directories by name, free space before and after. (2) "yes: W123 data (238 GiB there, 15 GiB on efs1): whether it is still needed." Read literally, W123 is still needed and stays: /data1/efs/w123 on efs1 and the W123 directories on fcstor007-010 are not removed. The two questions had opposite polarity, so fable asks the user to confirm that reading; until then nothing of W123 is touched (W123 is not landed; branch devel-w123-recovery).
+
 ### D138 — BUILD-ONCE: a held build host means building on another held can_build host of the group (user, Dec 14)
 
 Relayed by fable. Question: "Want me to add that sentence to the BUILD-ONCE rule in the tracker?" Answer: "yes". The tracker rule now reads (read back by fable): "Build a commit once on the group's build host and copy; skip when bin/<commit> already exists. If the group's build host is held, build on a host of the same group that you hold and that is marked can_build, in a directory tagged with the commit." Follows D134 (the tracker decides) and the user's one-standard principle.
