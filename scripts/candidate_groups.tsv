@@ -18,6 +18,8 @@ K387C	tcp	3	1	60	placeholder (fable, Dec 13): fails until the cases land	-	echo 
 K388C	tcp	3	1	60	placeholder (fable, Dec 13): fails until the content case is green and in G	-	echo 'K388 content case not green'; exit 1
 K389C	tcp	3	1	60	placeholder (fable, Dec 13): fails until the pin cases land	-	echo 'K389 dropped-bytes pin cases not landed'; exit 1
 K392C	tcp	3	1	60	placeholder (fable, Dec 13): fails until the own_chmod test lands	-	echo 'K392 own_chmod test not landed'; exit 1
+K393C	tcp	3	1	60	placeholder (fable, Dec 14): fails until the deadline's owner is named and arm D's count is in	-	echo 'K393 degraded acknowledgements: cause not named'; exit 1
+K395C	tcp	3	1	60	placeholder (fable, Dec 14): fails until a red-before for unsettled hand-overs lands	-	echo 'K395 reproducer not landed'; exit 1
 Ha	tcp	3	1	600	600 s floor (mine): single-script reproducer, plan time is seconds	-	cd {FAULTS} && python3 scripts/evidence/k12/create_lost_reply.py --work {DIR}/ha
 Hb	tcp	3	1	600	600 s floor (mine): single-script reproducer, plan time is seconds	-	cd {FAULTS} && python3 scripts/evidence/k05/partition_client.py --work {DIR}/hb
 Hc	tcp	3	2	600	600 s floor (mine): single-script reproducer, plan time is seconds	-	cd {FAULTS} && python3 scripts/evidence/k21/seven_clients.py --work {DIR}/hc

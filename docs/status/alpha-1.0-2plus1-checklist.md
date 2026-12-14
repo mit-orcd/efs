@@ -423,7 +423,7 @@ Historical October 22 legend (retained):
 | K297 | Reclaim removes a chunk or a packed segment while a recovery proof guards it | server, store: reclaim against recovery (reported by another agent, Codex; not yet reproduced on this workstream) | FIXED | yes | [K297](k/K297.md) |
 | K298 | ftruncate() returned EBUSY within 0.9 s across a clean leader stop in the soak | client, the errno of a truncate during a leader change (two mounts; candidate 3 soak SK) | FIXED | yes | [K298](k/K298.md) |
 | K299 | Recovery forgets every root's barrier history when a published fragment is unlinked during its metadata phase | server, recovery against a concurrent unlink (found by fable's K297 session) | OPEN | no | [K299](k/K299.md) |
-| K300 | Directory tests stall past their limits on one of seven RDMA mounts | client or server, liveness of create/unlink and mkdir/rmdir under seven concurrent mounts over RDMA (candidate 3 group OR) | VERIFY | yes | [K300](k/K300.md) |
+| K300 | Directory tests stall past their limits on one of seven RDMA mounts | client or server, liveness of create/unlink and mkdir/rmdir under seven concurrent mounts over RDMA (candidate 3 group OR) | OPEN | yes | [K300](k/K300.md) |
 | K301 | a path call on a file this mount closed within about 13 ms waits a 20 ms retry (chmod, utimensat, rename, unlink: 33-44 ms against about 9) | Metadata latency after the mount's own close() (blocks alpha by D107) | FIXED | yes | [K301](k/K301.md) |
 | K302 | no count of calls, time, RPCs and commits per kind of system call | Alpha 1.3 observability (D110; moved by the user, Dec 13 (wave 532)): always-on totals per kind of call | OPEN | no | [K302](k/K302.md) |
 | K303 | a system call cannot be followed from the mount to the members | Alpha 1.3 observability (D110; moved by the user, Dec 13 (wave 532)): a call ID on the wire | OPEN | no | [K303](k/K303.md) |
@@ -471,7 +471,7 @@ Historical October 22 legend (retained):
 | K345 | stat() of a file another mount holds open returns the right size only after 6 to 32 s beside a create load on a slow disk | client and server, `stat()` beside another mount's open writer under a disk stall (three members on one host, TCP) | DECIDED | no | [K345](k/K345.md) |
 | K346 | truncate() returned EIO or EBUSY once while the file was shrunk all the same | Client or server, a shrink under a seven-mount load (rare; seen once, on an unlanded patch) | OPEN | no | [K346](k/K346.md) |
 | K347 | fsync() returns EIO after a data flush ends BUSY (rc -13) on a healthy cluster; the data is published 32-39 s later | Client, data upload under a seven-mount load (4 of 55 runs, Dec 13) | OPEN | yes | [K347](k/K347.md) |
-| K348 | fsync() returned EBUSY once after 30 s waiting for the file's append lock, seven mounts on a saturated disk | Client, `fsync()` waiting behind another call on the same file under a seven-mount load (rare; seen once) | OPEN | no | [K348](k/K348.md) |
+| K348 | fsync() returns EIO after the 30 s flush bound although the data is stored, seven mounts on a saturated disk (not the L35 case) | Client, `fsync()` waiting behind another call on the same file under a seven-mount load (rare; seen once) | OPEN | no | [K348](k/K348.md) |
 | K349 | the seven-mount suite misses its test deadlines on intel1 over TCP (10 of 12 runs red on devel) | Test or server, seven mounts and three members on one host (intel1, one NVMe, load 12-17 on 8 CPUs) | OPEN | yes | [K349](k/K349.md) |
 | K350 | a store on XFS: the first write of each new fragment file takes milliseconds of CPU in the allocator once free space is fragmented (node9900, Dec 12) | Server store on XFS, speed: every fragment PUT creates and first-writes a new file (no stored data at risk) | VERIFY | no | [K350](k/K350.md) |
 | K351 | fragment files are written without regard to the store filesystem's geometry (stripe unit and width, allocation alignment) | Server store layout, speed (alpha 1.1, by the user's word) | OPEN | no | [K351](k/K351.md) |
@@ -516,8 +516,11 @@ Historical October 22 legend (retained):
 | K390 | fstat() after a mount's own fsync() returned a size 1,728 bytes short of its write's end, once, with another mount appending (K388 probe) | Client size after fsync; seen once in the K388 probes | OPEN | no | [K390](k/K390.md) |
 | K391 | after a member restart every new fragment takes the fallback placement path, and PUTs are slower with 14 stores than with 4 | Server fragment placement after reopen; store-count scaling (D113) | OPEN | no | [K391](k/K391.md) |
 | K392 | write() by the owner returns EIO, and every later write() on that descriptor, after the same mount set set-ID bits on the open file (chmod or fchmod); nothing is stored and the bits stay set | Client and member setattr; set-ID clearing on the owner's write | OPEN | yes | [K392](k/K392.md) |
+| K393 | chunks are acknowledged with two of three copies on a healthy cluster under load: the third PUT's deadline passes with no member stopped | Client fragment upload; redundancy on a healthy cluster (D113, D64) | OPEN | yes | [K393](k/K393.md) |
+| K394 | fsync() returned EBUSY after 64 s for a 300 MiB file whose data was stored (seven-mount suite, once; corrected from EIO) | Client fsync wait; seen once in the K342 diag series | CLOSED | no | [K394](k/K394.md) |
+| K395 | with six members and starved accept queues, leadership hand-overs never settle and fsync() and close() return EIO (test_k106_accept_starved scenario six, 2 of 48 copies) | Server leadership hand-over under accept starvation; test-observed only | OPEN | yes | [K395](k/K395.md) |
 
-Current counts: 20 FIXED / 232 VERIFIED / 25 VERIFY / 9 CLOSED / 9 DECIDED / 97 OPEN (392 rows).
+Current counts: 20 FIXED / 232 VERIFIED / 24 VERIFY / 10 CLOSED / 9 DECIDED / 100 OPEN (395 rows).
 <!-- K-REGISTER:END -->
 
 
