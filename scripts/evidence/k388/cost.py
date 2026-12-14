@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # K388 cost, the "before": Raft commits per 1 MiB pwrite() today, one mount writing a file alone and two mounts
-# writing it (disjoint halves, strictly in turn). No patch. The idle rate is measured and subtracted.
-import os, re, shutil, time
+# writing it (disjoint halves, strictly in turn). The idle rate is measured and subtracted. With kinds.py applied, the
+# entries member 1 applied in each phase are also counted by command kind (include/efs: EFS_MD_CMD_*), idle included.
+import collections, os, re, shutil, time
 from pathlib import Path
 src = Path(__file__).with_name('anchor.py').read_text()
 ns = {'__file__': str(Path(__file__).with_name('anchor.py'))}
@@ -15,11 +16,15 @@ def commits():
     return {int(g): int(x) for g, x in re.findall(r'group (\d+) hosted=\d+ .*?commit=(\d+)', out)}
 
 
-def count(fn):
+def count(fn, label=None):
     time.sleep(3)
+    seen = len(c.log(1))
     a, t = commits(), time.monotonic()
     fn()
     time.sleep(3)
+    kinds = collections.Counter(re.findall(r'K388 apply g=(\d+) cmd=(\d+)', c.log(1)[seen:]))
+    if label and kinds:
+        print(f'KINDS {label}: ' + ', '.join(f'g{g} cmd{k}={n}' for (g, k), n in sorted(kinds.items(), key=lambda x: -x[1])), flush=True)
     return {g: n - a[g] for g, n in commits().items()}, time.monotonic() - t
 
 
@@ -40,7 +45,7 @@ try:
             os.pwrite(fa, buf, i * MIB)
         os.fsync(fa)
 
-    alone = count(solo)
+    alone = count(solo, 'one mount')
     fb = os.open(B.path / 'f', os.O_WRONLY)
     os.pwrite(fb, buf, (N - 1) * MIB)
 
@@ -51,7 +56,7 @@ try:
         os.fsync(fa)
         os.fsync(fb)
 
-    two = count(both)
+    two = count(both, 'two mounts')
     for name, (n, s) in (('one mount', alone), ('two mounts', two)):
         above = {g: round((v - idle[g] / idle_s * s) / N, 2) for g, v in n.items()}
         print(f'CELL cost {name} N={N}: commit index rose {n} in {s:.1f} s; per write above idle, by group {above}, '

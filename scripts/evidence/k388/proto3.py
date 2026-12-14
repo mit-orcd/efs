@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-# K388 EXPERIMENT, scratch tree only, apply after proto2.py: the stand-in turn holds byte ranges, not the file.
-# Each WRITE request takes [off, off+len) as an OFD lock on K388_TURN/turn.<ino> (one open file description per
-# mount, so a mount never conflicts with itself and its ranges add up). An O_APPEND request takes [size-1, inf), size
-# read from K388_TURN/size.<ino>, which every request and ftruncate() keeps; ftruncate() takes the whole file. A
-# mount drops its ranges when its next request is not contiguous with the last one, and when its probe returns.
-# A waiter leaves K388_TURN/want.<ino>.<pid>.<tid>.<start>.<end>: the holder probes only then (K388_POLL_MS), and a
-# mount does not take a range a waiter is queued for.
+# K388 EXPERIMENT, scratch tree only, apply after proto2.py: the stand-in turn holds byte ranges, not the file. The rule
+# is model.py's R2, nothing else. Each WRITE request takes [off, off+len) as an OFD lock on K388_TURN/turn.<ino> (one
+# open file description per mount, so a mount never conflicts with itself). An O_APPEND request takes [size-1, inf),
+# size read from K388_TURN/size.<ino> (kept by every request and ftruncate()), then gives byte size-1 back, so it waits
+# for any range that reaches the end and holds from the end on. ftruncate() takes the whole file. A mount drops its
+# range before a truncate, before a write that does not start where its last request ended, before an append while the
+# range holds no append, and when its probe returns. A waiter leaves K388_TURN/want.<ino>.<pid>.<tid>.<from>.<to>.<ns>:
+# the holder probes only then (K388_POLL_MS), and a mount that holds no range waits behind an earlier waiter for an
+# overlapping one. A writeback request (mmap) takes and waits for nothing.
 def patch(path, anchor, new, before=False):
     t = open(path).read()
     assert t.count(anchor) >= 1, anchor
@@ -18,6 +20,7 @@ assert 'k388_watch_main' in t, 'apply proto2.py first'
 a = t.index('void k388_take(efs_ino_t ino)\n{\n')
 b = t.index('int efs_fuse_write(fuse_ino_t ino,', a)
 t = t[:a] + r'''static long long k388_last[4096]; /* end of this mount's last request on the file */
+static char k388_app[4096];       /* its range holds an append's bytes */
 
 static long long k388_size(efs_ino_t ino, long long end, int set)
 {
@@ -37,15 +40,15 @@ static long long k388_size(efs_ino_t ino, long long end, int set)
 }
 
 /* Is another mount queued for a range that overlaps [from, to)? */
-static int k388_queued(efs_ino_t ino, long long from, long long to)
+static int k388_queued(efs_ino_t ino, long long from, long long to, long long since)
 {
     char pre[64];
     int n = snprintf(pre, sizeof(pre), "want.%llu.", (unsigned long long)ino), hit = 0, pid, tid;
-    long long s, e;
+    long long s, e, at;
     DIR *d = opendir(getenv("K388_TURN"));
     for (struct dirent *de; d && !hit && (de = readdir(d));)
-        if (!strncmp(de->d_name, pre, n) && sscanf(de->d_name + n, "%d.%d.%lld.%lld", &pid, &tid, &s, &e) == 4)
-            hit = pid != (int)getpid() && s < to && from < e;
+        if (!strncmp(de->d_name, pre, n) && sscanf(de->d_name + n, "%d.%d.%lld.%lld.%lld", &pid, &tid, &s, &e, &at) == 5)
+            hit = pid != (int)getpid() && at < since && s < to && from < e;
     if (d)
         closedir(d);
     return hit;
@@ -75,7 +78,7 @@ void k388_range(efs_ino_t ino, long long off, long long len, int append)
     }
     fd = k388_t[i].fd;
     held = k388_t[i].held;
-    int drop = held && (len < 0 || (!append && off != k388_last[i]));
+    int drop = held && (len < 0 || (append ? !k388_app[i] : off != k388_last[i]));
     pthread_mutex_unlock(&k388_mu);
     if (drop) {
         k388_lock(fd, F_UNLCK, 0, LLONG_MAX, F_OFD_SETLK);
@@ -84,23 +87,30 @@ void k388_range(efs_ino_t ino, long long off, long long len, int append)
     char want[640] = "";
     struct timespec a, b;
     int waited = 0;
-    long long from, to;
+    long long from, to, since = LLONG_MAX, placed = 0;
     clock_gettime(CLOCK_MONOTONIC, &a);
     for (;;) {
         long long size = append ? k388_size(ino, 0, 0) : 0;
         from = len < 0 ? 0 : append ? (size ? size - 1 : 0) : off;
         to = len < 0 || append ? LLONG_MAX : off + len;
-        int queued = !want[0] && k388_queued(ino, from, to);
+        int queued = !held && k388_queued(ino, from, to, since);
         if (!queued && k388_lock(fd, F_WRLCK, from, to, F_OFD_SETLK) == 0) {
-            if (!append || k388_size(ino, 0, 0) == size)
+            if (!append || k388_size(ino, 0, 0) == size) {
+                placed = size;
+                if (append && !held && size)
+                    k388_lock(fd, F_UNLCK, size - 1, size, F_OFD_SETLK);
                 break;
+            }
             if (!held)
                 k388_lock(fd, F_UNLCK, 0, LLONG_MAX, F_OFD_SETLK);
             continue;
         }
         if (!want[0]) {
-            snprintf(want, sizeof(want), "%s/want.%llu.%d.%d.%lld.%lld", dir, (unsigned long long)ino, (int)getpid(),
-                     (int)syscall(SYS_gettid), from, to);
+            struct timespec w;
+            clock_gettime(CLOCK_MONOTONIC, &w);
+            since = (long long)w.tv_sec * 1000000000 + w.tv_nsec;
+            snprintf(want, sizeof(want), "%s/want.%llu.%d.%d.%lld.%lld.%lld", dir, (unsigned long long)ino, (int)getpid(),
+                     (int)syscall(SYS_gettid), from, to, since);
             int wf = open(want, O_CREAT | O_WRONLY | O_CLOEXEC, 0600);
             if (wf >= 0)
                 close(wf);
@@ -114,13 +124,14 @@ void k388_range(efs_ino_t ino, long long off, long long len, int append)
     if (len < 0)
         k388_size(ino, off, 1);
     else
-        k388_size(ino, (append ? from + (from ? 1 : 0) : off) + len, 0);
+        k388_size(ino, (append ? placed : off) + len, 0);
     if (waited)
         fprintf(stderr, "K388 wait ino=%llu waited_us=%lld\n", (unsigned long long)ino,
                 (long long)(b.tv_sec - a.tv_sec) * 1000000 + (b.tv_nsec - a.tv_nsec) / 1000);
     pthread_mutex_lock(&k388_mu);
     k388_t[i].held = 1;
-    k388_last[i] = off + (len > 0 ? len : 0);
+    k388_last[i] = len < 0 ? -1 : (append ? placed : off) + len;
+    k388_app[i] = append || (held && k388_app[i]);
     unsigned long long epoch = held ? k388_epoch[i] : ++k388_epoch[i];
     pthread_mutex_unlock(&k388_mu);
     if (held)
@@ -150,12 +161,12 @@ t = t[:a] + '''    long us = (long)(atof(getenv("K388_POLL_MS") ? getenv("K388_P
         pthread_mutex_unlock(&k388_mu);
         if (!live)
             return NULL;
-        if (k388_queued(w.ino, 0, LLONG_MAX))
+        if (k388_queued(w.ino, 0, LLONG_MAX, LLONG_MAX))
             break;
         usleep(us);
     }
 ''' + t[b:]
-t = t.replace('static void *k388_watch_main(void *arg)\n{', 'static int k388_queued(efs_ino_t ino, long long from, long long to);\n\nstatic void *k388_watch_main(void *arg)\n{', 1)
+t = t.replace('static void *k388_watch_main(void *arg)\n{', 'static int k388_queued(efs_ino_t ino, long long from, long long to, long long since);\n\nstatic void *k388_watch_main(void *arg)\n{', 1)
 # release drops every range
 old = 'flock(k388_t[i].fd, LOCK_UN);'
 assert old in t
@@ -164,5 +175,5 @@ t = t.replace('#include <dirent.h>\n', '#include <dirent.h>\n#include <limits.h>
 for fn, args in (('int efs_fuse_write(fuse_ino_t ino,', 'offset, size'), ('int efs_fuse_write_buf(fuse_ino_t ino,', 'offset, fuse_buf_size(buf)')):
     i = t.index(fn)
     j = t.index('    k388_take((efs_ino_t)ino);\n', i)
-    t = t[:j] + '    k388_range((efs_ino_t)ino, %s, fi && (fi->flags & O_APPEND));\n' % args + t[j + len('    k388_take((efs_ino_t)ino);\n'):]
+    t = t[:j] + '    if (!fi || !fi->writepage)\n        k388_range((efs_ino_t)ino, %s, fi && (fi->flags & O_APPEND));\n' % args + t[j + len('    k388_take((efs_ino_t)ino);\n'):]
 open(w, 'w').write(t)

@@ -943,11 +943,62 @@ above).
 Logs of every run (mounts `a.log`, `b.log`, members `n*.log`, scripts): `byhand-k397-four-facts-20261214.tar.gz`, sha256
 `4ac204389123f0d2b3ca5f45d269f0503553e403c181c677182570e8e26db69e`.
 
-**Sighting: `create()` answers `EBUSY` for a whole cluster's life.** With members 3 and 4 stopped, `create()` answered
-`EBUSY` after about 30 s in 7 of the 14 runs, on both builds (`devel.log`, `devel-5`, `head-3`, `-4`, `-5`, `-7`, `-8`),
-and no retry in the same cluster ever succeeded (24 retries in the four runs that retried six times, members continued
-between them). The other clusters created at once. In all 7 the first group-0 leader was member 1; in the 7 good ones it
-was member 1 twice. Where the leaders were at the time of the call was not recorded. Not investigated.
+**Sighting: `create()` answers `EBUSY` with group 2 down, in some clusters.** With members 3 and 4 stopped, `create()`
+answered `EBUSY` after about 30 s in 7 of the 14 runs, on both builds (`devel.log`, `devel-5`, `head-3`, `-4`, `-5`,
+`-7`, `-8`); the other clusters created at once. In all 7 the first group-0 leader was member 1; in the 7 good ones it
+was member 1 twice.
+
+**Correction.** This page said no retry in such a cluster ever succeeds. That was wrong: each of the 24 retries stopped
+members 3 and 4 again before calling `create()`. Retries made after the members returned succeed (below).
+
+### After the `EBUSY`, and a clean unmount with kept bytes
+
+`scripts/evidence/k397/more_facts.py`, `devel` `074b1dc0b`, `xefs3`, a new six-member cluster per run.
+
+**Clean unmount while the members are still away** (`umount`, 2 runs, both the same; a third run's `create()` kept
+answering `EBUSY`, NOTRUN). `fsync()` `EIO` after 30 s; `read()` on the same descriptor at once: the 9 bytes; a new
+`open()`+`read()` on that mount: `EIO` after 30 s; `close()`: `EIO` after 30 s. Then `fusermount3 -u`: **returns 0 at
+once**; `efs-fuse` stays 111 s, exits 1 and logs `UNMOUNT DATA LOSS: 1 chunks never put`. After the members return,
+another mount reads the file as size 0. So the kept bytes are dropped, and the unmount command reports success. The log
+line also says the writes "were never reported", which is wrong here.
+
+**After the members return** (`ebusy-first`, the stop before the cluster's first create: 2 of 5 clusters hit `EBUSY`,
+36 s). 20 s after the continue: `stat()` of the failed name `ENOENT`; 4 of 4 new names created at once; the first name
+created; `mkdir()` and a create in it; a fresh mount creates; a create 150 s later. Group 0: member 1 leads, term 1,
+commit and applied 66 on all three voters. With a file and a directory made before the stop (`ebusy`), 6 of 6 clusters
+created with group 2 down. Small counts. Not run: writes to a file that existed before an `EBUSY`; `mkdir()` while the
+members are still stopped.
+
+Logs: `byhand-k397-unmount-ebusy-20261214.tar.gz`, sha256
+`9ca46ae1284e52e90ac8acf5e3e63b962c7980ed19497fc0de0e6cd59e204fe1`.
+
+### Which call fails, the reopen after the return, and a return during the unmount
+
+Same script, product code at `devel` `5d447bcce`, probe at `2e03d62e4`, `xefs3`, a new six-member cluster per run, one
+file made before the stop. Errno and time are the caller's. `outage` keeps the written descriptor open;
+`outage-closed` closes it first. Two runs of each.
+
+| Call, after `fsync()` returned `EIO` | Descriptor held (2 runs) | Descriptor closed, `close()` `EIO` 30 s (2 runs) |
+| --- | --- | --- |
+| `stat()` on this mount | 9 bytes at once | `EIO` after 16.5, 16.6 s |
+| `read()` on the held descriptor | the 9 bytes at once | none |
+| new `open()` on this mount | `EIO` after 30.0 s | `EIO` after 8.0 s |
+| `open()` on a second mount | `EIO` after 30.0, 30.2 s | `EIO` after 30.0, 30.8 s |
+| `stat()` on the second mount | `EIO` after 30 s | `EIO` after 30 s |
+| new `open()`+`read()` after the return, at once and 30 s later, both mounts | the 9 bytes | the 9 bytes |
+
+`open()` is the call that fails; `read()` is never reached. So `stat()` answers 9 at once from the mount's own rights
+only while a descriptor is open; after `close()` it waits and fails like the other calls.
+
+**Members return 30 s into the unmount wait** (`return30`, 3 runs, all the same): `close()` had returned `EIO`;
+`fusermount3 -u` returns 0 at once; `efs-fuse` is still running at 30 s; after the continue it exits **0** about 1 s
+later (31.2 s after the unmount began), with no `UNMOUNT DATA LOSS` line, and the second mount reads the 9 bytes.
+
+The first round of `outage` and `outage-closed` (no file made before the stop) is NOTRUN: all 6 `create()` tries of each
+returned `EBUSY`, each try with members 3 and 4 stopped again; group leaders were not recorded.
+
+Logs: `byhand-k397-unmount-cells-20261214.tar.gz` (`xefs3`, `~admin/evidence/`), sha256
+`be6e2bb30edbe33e3286f5d59a16a8b38ec761d910fc6f89de662978e73aacc3`.
 
 ### K106 passes cited by this session, after the unknown-cell-name hole
 

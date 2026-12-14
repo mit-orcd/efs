@@ -1005,6 +1005,9 @@ int efs_fuse_write_buf(fuse_ino_t ino, struct fuse_bufvec *buf,
     /* K392: before this write holds the file: the clearing's metadata barrier waits for every write() that does. */
     int rc = efs_client_rpc_past_deadline() ? 0 :
         fuse_write_remove_privileges(ino, fi, buf ? fuse_buf_size(buf) : 0, offset);
+#if EFS_FAULTS
+    efs_fault_write_hold((efs_ino_t)ino, (uint32_t)(offset >> 20));
+#endif
     if (!rc)
         rc = efs_rc_to_errno(efs_delegation_enter(fi, &use));
     if (!rc && efs_client_rpc_past_deadline())

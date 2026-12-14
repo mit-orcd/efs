@@ -17,6 +17,8 @@ pass silently.
 """
 # Python tests the recipe does not run, each with its reason.
 NOT_WIRED = {
+    'tests/test_k388_order.py': 'K388: red while the mount asks FUSE_CAP_ASYNC_DIO; it is wired with the change that clears it (a published slowdown, the user\'s decision)',
+    'tests/test_k388_split.py': 'K388: red on devel (7 of 7 cases) until the write turn lands; it is wired with that change',
     'tests/test_k381_stage_hint_unhosted.py': 'K381 red-before: fails on devel until a member without the coordinator group forwards or counts the stage abort hint; the fix wires it into make test and the sanitizer list',
     'tests/test_k329_stat.py': 'K329 mounted cases lag, busy, signal, silent (three members, hooks in tests/faults/efsd, FUSE; 17 to 19, 32 to 34, 18 to 23 and 55 to 57 s on amd under a unit-test gate): candidate group K329 runs them (python3 tests/test_k329_stat.py MODE with EFS_STORE_ROOT and TMPDIR set), the test-long total being full at 1750 of 1750 s; make test holds the sliced cells (test_session_admission, test_namespace_authority, test_report_owner_prepare, test_namespace_admission_rounds, test_append_session_host, test_ticket_status_pair, test_status_batch)',
     'tests/test_k268_stop_forward.py': 'K268 stop cases, three and six members (8 copies at once on amd: 59 s): candidate group K268 runs it, the test-long total being full at 1750 of 1750 s',

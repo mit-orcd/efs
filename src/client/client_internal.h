@@ -385,6 +385,7 @@ int efs_client_rpc_lease_edge(efs_ino_t,uint64_t,const struct efs_opid_req *,
     unsigned flags,uint64_t pending_token,int probe,uint64_t *known);
 #if EFS_FAULTS
 int efs_fault_delegation_hold(const char *phase, efs_ino_t ino);
+void efs_fault_write_hold(efs_ino_t ino, uint32_t mib);
 #endif
 
 struct efs_delegation_view {
