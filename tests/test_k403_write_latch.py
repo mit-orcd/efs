@@ -69,7 +69,7 @@ try:
         check(cell, 'read', os.pread, fd, PAGE, 2 * BLK, want=stored)
         at = 2 * BLK
         if cell == 'reopen':
-            os.close(fd)
+            check(cell, 'close before reopen', lambda: os.close(fd) or 0, want=0)
             fd = os.open(path, os.O_RDWR)
         elif cell == 'range':
             at = 0
@@ -101,7 +101,7 @@ try:
         assert w.text().count('fault-give-up ino=') == n + 1, 'NOTRUN: no record given up'
         size = show(cell, 'stat size', lambda: os.stat(path).st_size)
         if flags:
-            os.close(fd)
+            show(cell, 'close before reopen', lambda: os.close(fd) or 'ok')
             fd = show(cell, 'open O_APPEND', os.open, path, os.O_RDWR | flags)
         at = (size if isinstance(size, int) else 2 * BLK) + gap
         show(cell, f'write at {at}', os.pwrite, fd, y, at)
