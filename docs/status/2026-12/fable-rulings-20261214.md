@@ -258,4 +258,24 @@ codex-3:
 - For [K378](../k/K378.md): rebuild PUTs fail with EFS_ERR_NET against a member that is already listening, 8 times in 60 stock runs (my count from its rows).
 - For [K401](../k/K401.md) on real members: one 64 KiB sequential reader 0.22 to 0.41 GiB/s with the sequential state on the open file.
 
+## 16. Late evening: board reviews, rulings, W123 removal
+
+User decisions: "Yes, all hosts" (the W123 deletion covers every fcstor host where the data is found); "Yes, delete it" (2,251 GiB on fcstor004).
+
+Rulings and corrections of mine:
+
+- [K356](../k/K356.md): the exception the row was held open for has fired. On stores at their floor (three VMs, 6 GiB loop stores, reserve controlled, no-seed control passing), a writer started right after `unlink()` of a 1 GiB file returned failed in 2 of 3 runs: `write()`, `fsync()` and `close()` returned ENOSPC after 216 and 219 MiB; a retry at the failed offset succeeded 69.2 s after the `unlink()`, and a second mount verified every byte. By my own note on the row that case blocks alpha 1.0 until the user accepts a published limit; I asked. Mechanism (codex-1, from source and logs): the client's dirty-cache pressure wait ends after 30 s without buffer movement and a pending reclaim is not movement; the first deletion waits on GC passes. An earlier ENOSPC on 3 GiB stores was the reserve (runtime floor 1,280 MiB), not this.
+- I withdrew my attribution of degraded acknowledgements to the floor: the control with 3 GiB free logged 82, the two failing runs 0 and 7. Evidence for [K393](../k/K393.md) and the long-call rows as "VM fixture, cause open".
+- [K365](../k/K365.md): my instruction "no timer" was wrong in effect (it removed the existing 10 ms window); my "admit tickets ahead" variant is infeasible, because a ticket binds the chunk's digest and checksums at admission (codex-4). The excess commits are single `PUT_TICKET_ADMIT` entries, not REPORTs. Condition relaxed after the user's remark: committed entries within about 10% of stock's are acceptable when the rate gain is large. The corrected variant passes at four and eight writers (about 2x), not at one (17% slower, 7x entries). Visibility on a second mount: met.
+- [K358](../k/K358.md): the per-pass cap (256) with the 1,000 ms gap after a pass is the first bound. Six members on one host, 16,384 missing stripes, five repeats: stock 361 stripes/s, capped with windows 425 to 495, cap lifted and serial 615.
+- [K405](../k/K405.md), opened by the tech lead on my proposal: a returning member's local fragment check grows with the data on it (1.30 to 12.46 s for four times the rows, loss fixed).
+- [K351](../k/K351.md): the packed layout passes its probe measurements (D124's proviso). fallocate is enough (three alternating pairs within 1%); the 64 KiB slot with a record table needs a mirrored table and then recovers 963 of 963; a bounded descriptor cache is enough; routing 5 to 11 B per fragment. Not measured: a real efsd, a physical power cut, compaction cost, write rate at a real fill level beyond the probe's speed. I withdrew the round 8 reading that written-once is the fastest state.
+- [K403](../k/K403.md): `test_k217_dropped_read` `before` needs the same rewrite as K201's `below` round, and my look, before the landing.
+
+Maintainability review (board threads 5 and 6, commit 04e3e12e6a36): codex-5 on product code, codex-6 on tests, scripts and docs. All findings accepted as candidates; the page follows when codex-6's follow-up is in. Two wrong-direction doc lines were fixed by the tech lead the same evening (AGENTS.md mount rule against D117; architecture.md against D129).
+
+W123 removal (D140), by me: fcstor003 321 paths, 131,454 MiB; fcstor005 9 paths, 62,856 MiB; both verified clean and released. Open: fcstor004 (held by codex-3), fcstor014 and fcstor015 (refuse sessions), the hosts codex-4 and codex-2 hold.
+
+A breach of mine: I ran a read-only inventory on fcstor004 after the tracker had refused my checkout, because I piped the checkout helper. The overlap was with the tech lead's own short hold. The helper now runs as its own call.
+
 Not checked by me: gate outputs, the unit tests of K387 and K403, the code lines sessions cite for K403 and K404.
