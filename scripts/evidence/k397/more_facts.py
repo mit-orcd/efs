@@ -217,15 +217,14 @@ def moment(stopped):
     clean, path = a.path / 'clean', a.path / 'dirty'
     put(clean, REC)
     fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600)
-    os.write(fd, REC)
     k.place_leaders(cluster, 1, groups=(0,))
     k.place_leaders(cluster, 3, groups=(2,))
+    os.write(fd, REC)  # after the placement, so nothing has had time to write it back
     for i in stopped:
         cluster.procs[i].send_signal(signal.SIGSTOP)
     say(f'members {stopped} stopped')
     calls = [('stat, kept bytes', os.stat, path), ('stat, no kept bytes', os.stat, clean)]
-    if len(stopped) == 2:
-        calls += [('open+read, kept bytes', open_read, 'open+read, kept bytes', path),
+    calls += [('open+read, kept bytes', open_read, 'open+read, kept bytes', path),
                   ('second write(), held descriptor', os.pwrite, fd, REC, len(REC))]
     threads = [threading.Thread(target=call, args=c) for c in calls]
     for t in threads:
