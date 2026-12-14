@@ -122,4 +122,15 @@ The by-hand session removed trees under `~/efs/src` on fcstor005 by the patterns
 | codex-3 | xorinox | [K339](../k/K339.md) round 6: the stand-in first, a gate with several cursors, the PUT pool, REPORT counts with K365 | block given; xorinox is not reachable from the current network |
 | codex-4 | fcstor003, fcstor011-013 | K365 on a real cluster | no report yet |
 
+## 9. Later the same day
+
+- The user: "aside from orcd, start things inside screen as always, the mac's VMs are available, efs1-3". efs1, efs2 and efs3 run on the Mac (aarch64, 4 CPUs each) and answer from any network; xefs1-3 do not until Wednesday. They are taken through the tracker; D132's assignment to codex-1 stands. Correctness cells only: they are too small for rate figures.
+- codex-3 does not restart round 6 on those VMs (4 ARM CPUs against 16 on xorinox; figures would not continue rounds 4 and 5). It prepares the code parts and measures on xorinox on Wednesday.
+- K387 ordered checkout landed (devel 8f6b8fd79); accepted, conditions met. That commit is the base for codex-3's cap-16 rerun.
+- K388 clearing (`claude/k388-noasync` 4525d9107), src diff read: landing word yes, on one condition. Devel moved under it, so: merge devel, then `make -i test` against devel with 0 differences and the K236 concurrent-shared-writes case and the order test green by name on the merged head.
+- K388's order rule: the session's reading holds, not mine. The rule needs the kernel's WRITE, SETATTR and FALLOCATE holds for the length of a call; FSYNC and FLUSH are tripwires. [K400](../k/K400.md) must replace all three inside the mount before the flag returns. Owed on the page by source: the mount never sets FOPEN_PARALLEL_DIRECT_WRITES and write-back cache stays off. The K236 case stays in the candidate group on both kernels as the tripwire.
+- `k106_accept_starved` under tsan, no race report in either failure:
+  - devel: `fsync()` returned `EIO` after 32 to 35 s with one member not accepting. Not a D64 question. The defect is 30 s without progress while two of three members were healthy; that is the family of [K342](../k/K342.md) and K397 part 2. Recorded on K106 with the mount's give-up line; a cut item by the cut rule.
+  - d3: the test's own step-down was refused ("target not caught up"). The test retries until the target has caught up, with no sleep and no raised bound.
+
 Not checked by me: gate outputs, the unit tests of K387 and K403, the code lines sessions cite for K403 and K404.
