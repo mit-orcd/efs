@@ -922,6 +922,24 @@ stored later **and** the program's retry appends it again: `record-0, record-1, 
 A local Linux file system also leaves an appended record in the file after a failed `fsync()`, so the same retry duplicates
 there too (general behaviour, not run here).
 
+**The same question on `close()`, and the two paths end to end** (by source, `devel`; the run lines are the closed cases
+above).
+
+- `close()` is the FLUSH request (`efs_fuse_flush_ino`, `efs_fuse/write.c`): it publishes the file and answers `EIO` on
+  any failure except quota (`ENOSPC` for a descriptor that could write, 0 for a read-only one). So a `close()` `EIO` is
+  the same "may or may not be stored" answer as `fsync()`'s, on a second path, and the descriptor is gone either way.
+- `fsync()` (`fuse_fsync_run`): publish (admission, fragments, REPORT), then the description's writeback errors, then
+  COMMIT on the nodes holding the fragments. Quota is `ENOSPC`, everything else `EIO`.
+- A publication that fails on either path re-marks the bytes dirty: "the bytes stay and are offered again"
+  (`client/write.c`, `report_refused_end`'s comment and `dirty_snap_remark_locked`). The one exception is bytes the
+  members refuse for good (`STALE`, D86): the failing call discards them, so nothing of them appears later.
+- `write()` on this path: a buffered `write()` does not publish. It returns the count, and the failure is reported by
+  the later `fsync()`/`close()`. An `O_SYNC`/`O_DSYNC` `write()` is `write()` then that `fsync()` and returns its
+  `EIO`/`ENOSPC` (D93), with the bytes still cached. An `O_APPEND` `write()` must first reserve its range at the members,
+  so with them out it fails itself (`EIO`, run above) and stores nothing. A blocking `write()` that finds no cache room
+  and sees none for 30 s answers `EIO`, `O_NONBLOCK` `EAGAIN`.
+- Not run: `close()` with quota, a `STALE` discard, `O_SYNC`.
+
 Logs of every run (mounts `a.log`, `b.log`, members `n*.log`, scripts): `byhand-k397-four-facts-20261214.tar.gz`, sha256
 `4ac204389123f0d2b3ca5f45d269f0503553e403c181c677182570e8e26db69e`.
 
