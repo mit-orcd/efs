@@ -175,6 +175,8 @@ flush_foreign_put_fail_own|tests/test_flush_foreign_put_fail.py own
 # Harnesses that build their own TSan binary (W138 rules: run or fail).
 apply_ring|tests/test_apply_ring.py
 session_latch|tests/test_session_latch_tsan.py
+# K387: concurrent PUT checkouts against the real pool.
+k387_checkout_order|tests/test_k387_checkout_order.py
 # K170: the real bufpool and write admission under drain-scratch exhaustion (the tests build with -Wno-tsan: the fences are K153's).
 k170_drain_scratch|tests/test_k170_drain_scratch.py
 k170_open_flush|tests/test_k170_open_flush.py

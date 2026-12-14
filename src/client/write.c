@@ -5339,7 +5339,18 @@ static int put_fragments_parallel_once(const struct efs_put_ticket *ticket,
      * counts once (K39: it was counted here and in the loop above, so one
      * earlier acknowledgement made a quorum and the attempt could return
      * OK holding a single fragment). */
-    for (int i = 0; i < EFS_NUM_FRAGMENTS; i++) {
+    /* K387: take the connections in node-id order, so no PUT waits for one member's pool while it holds a higher
+     * member's (rotating fragment order deadlocked full pools until the 5 s checkout gave up). Sends keep fragment
+     * order. */
+    int order[EFS_NUM_FRAGMENTS];
+    for (int k = 0; k < EFS_NUM_FRAGMENTS; k++) {
+        int j = k;
+        for (; j && nodes[order[j - 1]] > nodes[k]; j--)
+            order[j] = order[j - 1];
+        order[j] = k;
+    }
+    for (int k = 0; k < EFS_NUM_FRAGMENTS; k++) {
+        int i = order[k];
         if (acked_out && acked_out[i]) {
             acks++;
             continue;
