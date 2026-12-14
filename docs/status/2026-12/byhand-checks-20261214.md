@@ -1002,18 +1002,45 @@ Logs: `byhand-k397-unmount-cells-20261214.tar.gz` (`xefs3`, `~admin/evidence/`),
 
 ### K217's give-up: the cells past its test (the third class of `fsync()` `EIO`)
 
-`scripts/evidence/k217/after_giveup.py`, product code at `devel` `ff589722e` or later, `xefs3`, three members, the record
-given up with the hook (`EFS_FAULT_GIVE_UP`, what `report-stuck` does), three runs, all the same. `read()` of the range on
-the writing descriptor: the **stored** bytes. A second and third `fsync()`: `EIO`. `write()` of the same range on that
-descriptor: `EIO`, nothing stored. Second mount: stored bytes, stored size. `close()`: `EIO`. `fusermount3 -u`: 0,
-`efs-fuse` exit 0, no `UNMOUNT DATA LOSS`. Fresh mount: stored bytes and size, and a new `write()`+`fsync()` there
-succeeds. So unlike L42's `STALE` discard, the error stays on this mount's file: a retried `fsync()` does not return 0.
+`scripts/evidence/k217/after_giveup.py`, product code at `devel`, `xefs3`, three members, one record given up with the
+hook (`EFS_FAULT_GIVE_UP`, what `report-stuck` does), three runs, all the same. The hook fires **once**: it removes its
+trigger file before it gives up, and each mount log has one `fault-give-up` line. The range is below the file's published
+size.
 
-By source, not run. `report-span-lost` reads the mount's own landed span back from the members, not from a local disk; it
-fails that way only if the fragments are gone or wrong there (two of three lost, a checksum failure, or a member that
-dropped the object, which would be a defect). It ends in the same two calls as `report-stuck`. No hook forces it. A
-cut past a lost byte (`report_drop_rest`) removes the cached entries, so `read()` returns stored bytes (K201's mounted
-test). A removed inode (`dcache_retire_gone`) drops the entry and reports through `fsync()`/`close()`.
+| After the first `fsync()` `EIO` | Result |
+| --- | --- |
+| `read()` of the range, writing descriptor and a new one | the stored bytes |
+| second and third `fsync()`, `write()` on the writing descriptor | `EIO` |
+| every descriptor closed, `open()` again, `write()`/`fsync()`/`close()`: same range, below it, above it | `EIO` |
+| another file on the same mount | works |
+| second mount: reads, then writes this file | works |
+| this mount after that: `write()` of the range | `EIO`; `read()` returns the second mount's bytes |
+| `ftruncate()` to the lost chunk, then to 0, on this mount | returns 0; `write()`/`fsync()` still `EIO` |
+| `fusermount3 -u` | 0, `efs-fuse` exit 0, no `UNMOUNT DATA LOSS` |
+| fresh mount | reads and writes the file |
+
+So the file stays unwritable on that mount until it is remounted. This is not L42's behaviour.
+
+**What latches it, by source.** The give-up path calls `wb_error_record_add` (`src/client/write.c:4027` for
+`report-stuck`): `unresolved` goes up and `efs_wb_error_sync` answers `EIO` while it is not 0; `wb_error_retire` keeps the
+node while it is not 0, so closing every descriptor changes nothing. Only a publication of that record or
+`wb_loss_settle` lowers it. `wb_loss_settle` needs `given_up`, which is counted only when a lost byte was noted, and
+`efs_client_lost_note` (`src/client/ops.c:493`) notes one only for bytes **past** the published size. Below it, nothing
+clears the error for the life of the mount. Past it, a truncate below the lost byte does (`ops.c:463`, K201).
+
+**Why D86's route differs.** `report_refused_end` (`write.c:4260`) calls `efs_dcache_take_back` and records no
+unresolved error, so only the failing call reports and the next `fsync()` returns 0.
+
+**Other causes, by source, not run.** `report-span-lost` reads the mount's own landed span back from the members; it fails
+only if the fragments are gone or wrong there. No hook forces it. A cut past a lost byte (`report_drop_rest`) removes the
+cached entries, so `read()` returns stored bytes (K201's mounted test). A removed inode (`dcache_retire_gone`) is another
+mount's removal of a file this mount still holds dirty bytes of with no open descriptor (K102's shape); an open
+descriptor keeps an unlinked file alive, on the same and on another mount (`peer_open_unlink_nlink`).
+
+`report-stuck` is a route real runs took ([K038](../k/K038.md), [K017](../k/K017.md)).
+
+Logs: `byhand-k217-latch-20261214.tar.gz` (`xefs3`, `~admin/evidence/`), sha256
+`b5866b7e1d628cfb25dc92c8edfddfa2c1f1a6eb5680c63feeeff8029edb6a20`.
 
 ### K106 passes cited by this session, after the unknown-cell-name hole
 
