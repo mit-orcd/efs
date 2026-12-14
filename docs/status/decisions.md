@@ -29,6 +29,10 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+## D138 — BUILD-ONCE: a held build host means building on another held can_build host of the group (user, Dec 14)
+
+Relayed by fable. Question: "Want me to add that sentence to the BUILD-ONCE rule in the tracker?" Answer: "yes". The tracker rule now reads (read back by fable): "Build a commit once on the group's build host and copy; skip when bin/<commit> already exists. If the group's build host is held, build on a host of the same group that you hold and that is marked can_build, in a directory tagged with the commit." Follows D134 (the tracker decides) and the user's one-standard principle.
+
 ## D137 — The K365 speed patch is planned for alpha 1.2, not in 1.0 (user, Dec 14)
 
 Relayed by fable. Question as shown: "Should the K365 speed patch stay out of alpha 1.0 and be planned for 1.2?" Answer: "Yes, plan for 1.2". This closes D132's open half. Basis: codex-4's real-cluster result (64 and 100 KiB about 3 times faster; 4 KiB 17 to 31% slower with 3 to 11 times the REPORTs carrying chunk records; correctness 60 of 60 on a healthy cluster only). Fable's two go conditions stay on [K365](k/K365.md) for 1.2 (4 KiB not slower than stock with no more such REPORTs; replaced objects shown freed), plus the usual landing gates on failed publications (the K190, K382, K403 and K201 cells).
