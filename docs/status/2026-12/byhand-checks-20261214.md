@@ -491,7 +491,7 @@ From the test output of the 8 `sixcut` copies of the pairs (`0374a12d0`): the pr
 POSIX.1 `open()` does not list `EBUSY`, and lists `EIO` only for STREAMS files. An implementation may return further
 errors (XSH 2.3), but not another number where the standard requires one. Here the file system should complete the
 create or report an I/O failure; `EBUSY` tells the program something is in use, which is not so. Whether the file exists
-after the failed call was not checked.
+afterwards: see the fifth follow-up.
 
 ### What keeps a mount on a starved member
 
@@ -513,6 +513,80 @@ from `type=67 from=2` lines of the first 8 copies, which were not kept.
 
 The kept lines and gdb stacks: `byhand-k395-stuck-fe66bf76a.tar.gz` (sha256
 `9a36123f6a2ba7855338a511780287170b14781da96e18f26f340474b5df4a55`), in the folder named above.
+
+## K397: client loops that call again after a try ended (Dec 14, fifth follow-up)
+
+From the source at devel `a97471843`; only the first row was seen at run time. "Budget" is D64's 30 s without progress.
+
+**Multiplies the budget:**
+
+| Loop | Tries | One try | Worst case | Seen |
+|---|---|---|---|---|
+| `efs_client_put_admit` (`put_ticket_owner.c`, `tries++ >= 50`; up to 8 of them session re-admits) | 51 | `rpc_put_ticket`, its own budget | 51 x 31 s, about 26 min | 260 s and 290 s, not returned |
+
+Its callers check their own budget only **between** tries, so one try is this whole loop: the flush's put-retry loop
+(`write.c`, `efs_wait_over(&loop)`) and `efs_client_put_fragments_parallel` (up to 128 attempts). Neither bounds it.
+
+**One budget over the whole loop (does not multiply):**
+
+| Call | Loop | What bounds it |
+|---|---|---|
+| metadata calls, `open()`'s LOOKUP and CREATE (`inode_rpc.c`, `attempt < 16`) | 16 sends | one `efs_wait_begin` before the loop; 16 is a cap on sends only without a deadline. One `open()` runs two such calls, each with its own budget after the one before it succeeded |
+| session commands, put ticket, degraded mark (`bounded \|\| attempt < 8`) | 8 | one wait before the loop |
+| REPORT rounds (`write.c`, report loop; 7 attempts for a non-STALE error) | 7 | the caller's applied wait, or 8 s, checked at the top of every round; `report_resolve` has one wait |
+| commit (`data_commit.c`) | 2 passes, 2 attempts | one deadline of one budget |
+| append reservation (`append.c`, `attempt < 400`) | 400 | one `moving` wait checked every attempt |
+
+`write.c`'s 16 held-record rounds end on a deadline, on the applied wait or on the K190 and K231 exits; which one ends a
+held round with no deadline was not traced. `flock` (30 s clock), close's release (250 spins, the deadline), `rmdir`
+(20 answered tries) and the start-up loops are not no-progress retries.
+
+**Counted loops with no clock of their own:** publication, writer view, lane writer view, lane bootstrap, delegation
+query and session revoke (8 each), query snapshot (16). Each repeat follows an answer or a lost exchange, and a lost one
+with a silent member can take the connection's receive bound (30 s) before the next member is tried. Worst case by
+count: 8 or 16 x 30 s if every member asked stays silent. Not observed, and whether a caller's deadline or scope covers
+each of them was not traced.
+
+### Member 4, and the file after a failed `open()` (fifth follow-up, runs)
+
+FAIL (K397, K372); product unchanged. Same tree as the fourth follow-up (`fe66bf76a`, devel's test, the extended
+`scripts/evidence/k395/stuck.py`, which now logs each failed request of a member for a group it does not host as
+`k395ask:`, and `stat()`s each name whose `open()` failed through a fresh mount after the flags clear). `fcstor003`
+(`tests/faults/efsd` `a978944a6573`, `efsd` `65cba18bc730`, `efs-fuse` `e5c3a758e69a`) and `fcstor005` (`2fa65998cf5d`,
+`9d2988e698b3`, `6be81ef2074c`), two rounds of 8 `sixcut` copies each, stores in a run directory under `/data1/05`,
+TCP. Stuck `fsync()`: 4 of 16 copies in round one, 3 of 16 in round two (260 to 290 s, not returned).
+
+**Why member 4 was not asked.** During three stuck `fsync()`s of round two, `efs-mgmt raft-status` from outside, twice
+20 s apart: member 4 `role=LEADER` of group 2, member 1 `group2=node0` (no leader known). In round one's four stuck
+copies every one of member 1's 1,677 to 4,105 logged asks had `missed=0` (the heartbeat ranked members 2 and 3 as
+answering) and none had member 4 as the noted leader (the log stops at 4,000 lines per process, so two copies are cut
+short). Member 1 then takes the first member that hosts group 2: member 2. A silent member usually uses the whole 400 ms
+of the ask, so the next ask starts again at member 2 (`skip=-1` on 1,901 of 2,687 in one copy); when there is time for a
+second try it goes to member 3. Their `NOT_PRIMARY` replies carry no hint, or member 3, which had handed group 2 on.
+Over round one's logs on both hosts there is one request to member 4. Unstuck copies mostly had members 2 and 3 marked
+as missing heartbeats at some point, or had member 4 noted (8 of 12); the other 4 show neither.
+
+**Member state from inside the test cannot be read while the call is stuck:** starting any process from the test hangs,
+most likely because the child closes its inherited descriptor on the mount. Read it from outside.
+
+**The file after a failed `open(O_CREAT|O_WRONLY|O_EXCL)`:**
+
+| errno | Calls | Time in the call | File afterwards |
+|---|---|---|---|
+| `EBUSY` | 3 | 30.0 to 30.4 s | **exists** (size 0) in 2, absent in 1 |
+| `EIO` | 70 | 16 to 32 s | absent in all 70 |
+
+So `open()` can report `EBUSY` for a create that happened, and a retry with `O_EXCL` then gets `EEXIST`. Absent means
+absent at the check, 20 s or more after the flags cleared. Stuck copies of round one were killed by the run's time limit
+before the check.
+
+**`K106_KEEP`:** `tests/store_root.py` now prints `kept store <path>` at exit for every store it keeps (any test, kept on
+purpose or after a failure). A test killed by a signal prints nothing.
+
+Lines kept, in the folder named above: `byhand-k397-r1-fcstor003.tar.gz` (sha256 `d65e154b04da…`),
+`byhand-k397-r1-fcstor005.tar.gz` (`bd057be90ab1…`), `byhand-k397-r2-fcstor003.tar.gz` (`029ee88f50bb…`),
+`byhand-k397-r2-fcstor005.tar.gz` (`f1fc038479b0…`). Every tree and store of these runs was removed and both hosts
+released.
 
 ## Limits
 

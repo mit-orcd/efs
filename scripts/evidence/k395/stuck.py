@@ -6,8 +6,8 @@
 - `k395busy:` a line per BUSY inode reply (at most 30000): the member that answered, the mount's noted leader of each
   group (for what keeps a mount on one member);
 - in the test, a call still not returned 100 s after the writers are told to stop: the call is printed (`k395stuck:`).
-  The gdb dump it then tries came out empty on fcstor003; take the stacks by hand while the test waits:
-  `gdb -p <efs-fuse pid> -batch -ex 'thread apply all bt'`.
+  Take stacks or member status by hand while the test waits: `gdb -p <efs-fuse pid> -batch -ex 'thread apply all bt'`,
+  `efs-mgmt raft-status 127.0.0.1:<port>` (member n is at the run's first port + n - 1).
 `by` covers only the two event entry points patched below. The patch shifts the line numbers of inode_rpc.c, progress.c
 and ll_run.c.
 
@@ -87,9 +87,45 @@ edit(p, "        [t.join(120) for t in self.th]\n",
      """        [t.join(100) for t in self.th]
         if any(t.is_alive() for t in self.th):
             print(f'k395stuck: (call, age s, path) {[(n, round(time.time() - t0, 1), p) for n, t0, p in list(self.cur.values())]}', flush=True)
-            out = work / f'gdb-{time.time_ns()}.txt'
-            with out.open('w') as f:
-                subprocess.run(['gdb', '-p', str(self.m.p.pid), '-batch', '-ex', 'thread apply all bt'], stdout=f, stderr=f)
-            print(f'k395stuck: mount stacks in {out}', flush=True)
+            # Nothing may start a process here: the child closes the inherited file descriptors on the mount, and that
+            # close waits behind the stuck fsync. Read the members from outside (`efs-mgmt raft-status`).
+            time.sleep(90)
             [t.join(20) for t in self.th]
 """)
+
+# Dec 14, second round: did the file of a failed open() exist, and who does a member ask for a group it does not host.
+edit(p, "        self.stop, self.ops, self.th, self.cur = threading.Event(), [], [], {}\n",
+     "        self.stop, self.ops, self.th, self.cur, self.bad = threading.Event(), [], [], {}, []\n")
+edit(p, "                    err = e.errno\n                self.cur.pop(t, None)\n",
+     "                    err = e.errno\n                    if name == 'open':\n"
+     "                        self.bad.append((os.path.basename(path), err, round(time.time() - t0, 1), time.time()))\n"
+     "                self.cur.pop(t, None)\n")
+edit(p, "                wait(lambda: total(r'accept-starved: cleared') - c0 >= len(ids), 'the flags clearing', 10)\n",
+     """                wait(lambda: total(r'accept-starved: cleared') - c0 >= len(ids), 'the flags clearing', 10)
+                if wr and wr.bad:  # a fresh mount, so the answer is the servers'
+                    time.sleep(20)
+                    m2 = k.Mount(c, 1, f'chk-{time.time_ns()}')
+                    for name, err, dur, t_end in list(wr.bad):
+                        try:
+                            st = os.stat(f'{m2.path}/{name}')
+                            got = f'exists size={st.st_size}'
+                        except OSError as e:
+                            got = f'stat errno={e.errno}'
+                        print(f'k395open: errno={err} dur_s={dur} checked_s_later={time.time() - t_end:.0f} {got} {name}', flush=True)
+""")
+
+p = 'src/server/raft_host.c'
+edit(p, '        rc = host_rpc_submit(h, rid, group, cmd, clen, rep, io_ms);\n        if (rc != EFS_OK) {\n            /* K205',
+     '''        rc = host_rpc_submit(h, rid, group, cmd, clen, rep, io_ms);
+        if (!host_hosts(h, group) && (rc != EFS_OK || rep->rc != EFS_OK)) {
+            static unsigned told;
+            uint32_t mi, ma;
+            host_peers_get(&h->gv, &mi, &ma);
+            if (__atomic_fetch_add(&told, 1, __ATOMIC_RELAXED) < 4000)
+                fprintf(stderr, "k395ask: group=%u cmd=%u/%u to=%d skip=%d noted=%d missed=%x marked=%x rc=%d reply_rc=%d hint=%d\\n",
+                        group, cmd[0], clen > 1 ? cmd[1] : 0, rid, skip,
+                        __atomic_load_n(&g_fwd_leader[group >> 1], __ATOMIC_RELAXED), mi, ma, rc,
+                        rc == EFS_OK ? rep->rc : 0, rc == EFS_OK ? rep->leader_hint : -1);
+        }
+        if (rc != EFS_OK) {
+            /* K205''')
