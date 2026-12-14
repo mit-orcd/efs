@@ -1000,6 +1000,21 @@ returned `EBUSY`, each try with members 3 and 4 stopped again; group leaders wer
 Logs: `byhand-k397-unmount-cells-20261214.tar.gz` (`xefs3`, `~admin/evidence/`), sha256
 `be6e2bb30edbe33e3286f5d59a16a8b38ec761d910fc6f89de662978e73aacc3`.
 
+### K217's give-up: the cells past its test (the third class of `fsync()` `EIO`)
+
+`scripts/evidence/k217/after_giveup.py`, product code at `devel` `ff589722e` or later, `xefs3`, three members, the record
+given up with the hook (`EFS_FAULT_GIVE_UP`, what `report-stuck` does), three runs, all the same. `read()` of the range on
+the writing descriptor: the **stored** bytes. A second and third `fsync()`: `EIO`. `write()` of the same range on that
+descriptor: `EIO`, nothing stored. Second mount: stored bytes, stored size. `close()`: `EIO`. `fusermount3 -u`: 0,
+`efs-fuse` exit 0, no `UNMOUNT DATA LOSS`. Fresh mount: stored bytes and size, and a new `write()`+`fsync()` there
+succeeds. So unlike L42's `STALE` discard, the error stays on this mount's file: a retried `fsync()` does not return 0.
+
+By source, not run. `report-span-lost` reads the mount's own landed span back from the members, not from a local disk; it
+fails that way only if the fragments are gone or wrong there (two of three lost, a checksum failure, or a member that
+dropped the object, which would be a defect). It ends in the same two calls as `report-stuck`. No hook forces it. A
+cut past a lost byte (`report_drop_rest`) removes the cached entries, so `read()` returns stored bytes (K201's mounted
+test). A removed inode (`dcache_retire_gone`) drops the entry and reports through `fsync()`/`close()`.
+
 ### K106 passes cited by this session, after the unknown-cell-name hole
 
 - **`sixcut` control, 7 of 8 (xefs1):** shown to have run. Each of the seven passing controls counted four
