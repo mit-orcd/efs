@@ -114,7 +114,7 @@ try:
         print(f'LEAKED from the new cluster, {label}: {got!r}')
     assert not leaked and not bad, f'{len(leaked)} leaks, {len(bad)} calls without EIO'
     assert any(start >= after and label == 'fstat old descriptor' for start, label, _, _ in calls)
-    os.close(reading)
+    assert call('close reading descriptor', lambda: os.close(reading)) == errno.EIO
     print('K398: a re-formatted cluster shows nothing to a mount left up; its calls answer EIO PASS')
 finally:
     stop.set()
