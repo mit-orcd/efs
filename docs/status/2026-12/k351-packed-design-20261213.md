@@ -266,3 +266,32 @@ drives; compaction cost and space held at the trigger.
 ## Round 5 measurements (codex-1, Dec 13; recorded wave 674)
 
 Figures and conditions are on [K351](../k/K351.md) (Dec 13, wave 674). Design consequences (fable): containers per writer (shared containers plateau at 75 to 100k fragments/s, +30% per writer at 4 writers); containers zero-filled in the background before use (first writes into fallocated space cost 110 to 310 us per fdatasync); index memory open until codex-1 reports entry bytes, slot count and load factor (the 64 MiB was a synthetic pre-sized table); a record table written as a checkpoint when a container seals or on a timer, inline records authoritative, start-up reads tables and scans only unsealed containers (a design input: the table's crash safety is not established); question 4 answered: one barrier per batch of frees. Packed is not faster at 16 or more writers per store on node9901. The scaling table is short-burst (100,000 fragments per arm); node9900's file-layout CPU is unexplained, so node9901 is the cleaner comparison.
+
+## Round 6 measurements (codex-1, Dec 13; recorded wave 693)
+
+Source: codex-1 K351 round 6 (Dec 13; node9900 and node9901, 60 s arms, three rotations, 108 + 38 arms; report outside the repo at Documents/Codex/2026-12-08/efs-alpha11-qualification/outputs/k351-round6; codex-1's figures, not verified here). Sustained durable fragments/s, median of three, writers 1 / 4 / 16:
+
+| layout | node9900 | node9901 |
+| --- | --- | --- |
+| today's (file per fragment) | 2.3k / 14.9k / 40.6k | 11.0k / 31.3k / 38.6k |
+| payload-only files | 3.2k / 25.6k / 87.8k | 11.8k / 33.2k / 39.9k |
+| packed, shared containers | 32.6k / 88.4k / 88.3k | 27.2k / 63.1k / 47.5k (range 36-88k) |
+| packed, container per writer | 32.7k / 76.2k / 69.8k | 26.0k / 41.1k / 40.9k |
+
+System CPU-seconds per million fragments: packed 10-20 on both hosts; files 54-92 on node9901, 88-417 on node9900. Corrected (fable, wave 694): device busy % shows no ceiling. node9901's packed arm ran 34k, 63k and 78k fragments/s at 4 writers and 36k, 47k and 88k at 16, each steady within its 60 s, all at 97-99% busy; queue time per device write was about 98 us in the slow run and 33 us in the fast one. node9901's packed rate is run-dependent (35k to 88k) and unexplained; every node9901 packed cell rose from rotation 1 to rotation 3. node9900's file layout at one writer ran 840, 2,260 and 7,047/s in rotations 1 to 3, steady within each run: its rate depends on run order or filesystem state, so quote the range, not a ratio.
+
+Round 5 lines changed (fable):
+1. "node9901: today's layout faster at 16 writers" was short-burst. Sustained, packed is at or above today's layout in each rotation: node9900 88.3k against 40.6k at 16 writers (file arm only 43-75% busy); node9901 36.1 against 31.4, 47.5 against 39.6, 88.1 against 38.6k, though its slowest packed run is inside the file layouts' range.
+2. "One container per writer, +30%": not reproduced, no gain shown (three runs; ranges overlap on node9900). The condition is dropped; containers are shared.
+3. Index memory: 36 to 71 bytes per entry between load 0.9 and 0.45, so 0.6 to 1.1 GB of RAM per TB stored at full 64 KiB fragments; smaller fragments need more. A full fcstor member (14 stores of 7.0 TiB, checked on fcstor012; 250 GB RAM) needs 58 to 117 GB if the whole index is resident. Design condition: this page bounds the index memory or keeps it out of RAM.
+
+Why node9900's file layout costs so much: 62.3% of sampled cycles in five XFS free-extent allocator functions (xfs_alloc_cur_check, xfs_alloc_walk_iter and the btree steps), against 12.3% on node9901. The filesystems differ in device stack (LVM against the raid device), kernel build, stripe unit and mount options (node9901: largeio, allocsize=128m); free-space state not measured. Reading: a file per fragment makes the member's cost depend on the filesystem's free-space state; packed does not. A 128 KiB extent-size hint helps node9900 (40.6k to 60.3k at 16 writers, system CPU 317 to 202) and gives nothing or a loss on node9901; not a deployment recommendation for alpha 1.0.
+
+Other results: durable deletes for files 10-14k/s with a directory fsync per unlink, 27-33k/s per batch of 64 or 1,024; packed frees of 39-69k/s were round 5's short arms, not like for like; one barrier per batch stands on the files' own gain. The checkpoint table written when a container fills raised barrier p95 in 6 of 6 comparisons (2.2-5.5 to 4.9-7.9 ms) with throughput either way; map rebuild 64-69 ms, 306-329 ms and 2.2 s with 1, 8 and 64 unfilled containers over 192 full ones. The mixed-load packed arm was limited by the probe's supply of reusable identities (writers waited 73-74% of the time), so it is not a layout comparison; packed read p95 worse on node9900 (674 against 572-606 us), better on node9901 (637 against 724-755), all inside pread(). Not run: power loss, a physically full device; the table's crash safety is still not established.
+
+## Conditions of D124 (user, Dec 13, wave 695)
+
+1. The design bounds the index memory (0.6 to 1.1 GB of RAM per TB stored if all resident; 58 to 117 GB for a full fcstor member) or keeps part of the index on disk.
+2. The damaged-table and crash tests pass before packed replaces today's layout.
+
+Open and untested: power loss; a physically full device.
