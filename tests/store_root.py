@@ -4,7 +4,7 @@ EFS_STORE_ROOT names the run's directory on the host's data volume: /data1/efs/r
 numbered slot. There is no fallback. Work directories and the tests' logs stay under TMPDIR; so do FUSE mount points,
 except that a TMPDIR inside a run directory mounts under /data1/efs/mounts (mount_path).
 """
-import atexit, os, re, shutil, tempfile
+import atexit, os, re, shutil, sys, tempfile
 from pathlib import Path
 
 DESIGNATED = re.compile(r'/data1/(efs/runs/[^/]+|\d\d)(/|$)')
@@ -61,8 +61,10 @@ def store_root():
 
 def store_dir(link):
     """A new directory under the store root, also reachable as `link` (in the test's work directory).
-    It is removed at exit if the test removed `link` with its work directory; otherwise both are kept."""
+    It is removed at exit if the test removed `link` with its work directory; otherwise both are kept and the store's
+    path is printed, so whoever cleans up removes it by name (a killed test prints nothing)."""
     d = Path(tempfile.mkdtemp(prefix=link.name + '-', dir=store_root()))
     link.symlink_to(d)
-    atexit.register(lambda: os.path.lexists(link) or shutil.rmtree(d, ignore_errors=True))
+    atexit.register(lambda: print(f'kept store {d}', file=sys.stderr, flush=True) if os.path.lexists(link)
+                    else shutil.rmtree(d, ignore_errors=True))
     return d
