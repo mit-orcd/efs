@@ -117,8 +117,8 @@ static void efs_fuse_destroy(void *userdata)
             /* A fenced session can never publish again (K5/I23): waiting
              * would only delay the unmount. Report the loss once. */
             if (mrc == EFS_ERR_FENCED || efs_client_session_fenced()) {
-                fprintf(stderr, "efs-fuse: mount session fenced; writes that "
-                                "were never reported are discarded\n");
+                fprintf(stderr, "efs-fuse: mount session fenced; the unstored "
+                                "writes are discarded\n");
                 drc = mrc = EFS_OK;
                 break;
             }
