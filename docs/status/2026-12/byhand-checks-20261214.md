@@ -325,7 +325,7 @@ So the failing copies show three states: a starved member 2 that never learns gr
 to send a `ReadIndex`, and its `BUSY` replies pile up), a starved member 2 leading group 2, and a leader (member 4) that
 cannot dial starved member 2. The first is explained below, in [the forced cell](#k395-the-forced-cell-dec-14-third-follow-up).
 
-**Correction (third follow-up).** An earlier version of this page read term 3 as an extra, unlogged election and named
+**Correction (third follow-up).** Checked on member 2's state lines of the kept `dc4090580` copies: the term while starved is at most one above the term before the flags (1 to 2 in 9, 2 to 3 in 6, unchanged in 4). An earlier version of this page read term 3 as an extra, unlogged election and named
 K367 as a candidate. There is no extra election: term 1 is the boot election, the test's own `place_leaders` moves
 group 0 to member 3 (term 2) when member 3 did not win at boot, and the starved hand-over back to member 1 is then term
 3. Term 2 under starvation means member 3 won at boot.
@@ -361,9 +361,19 @@ No product hook. One episode is not certain:
 | 8 writer threads (dropped: worse) | 10 |
 | 2 writer threads, 40 files of warm-up | 12 |
 
-In all 16 copies of the first row member 2 was cut off; the two that passed had marked member 2 down (its connection went
-silent for the whole exchange bound) and routed round it. No forced condition for that side was found, so the test runs up
-to four episodes and fails on the first bad one.
+In all 16 copies of the first row member 1's dials to member 2 failed; six of them were also read for what member 2
+received, and all six got no group 0 AppendEntries. The two that passed had marked member 2 down (its connection went
+silent for the whole exchange bound). One failing copy logged the same silent-connection cut, so what keeps a mount on
+member 2 is **not explained**, and no forced condition for that side was found: the test runs up to four episodes and
+fails on the first bad one.
+
+**No passing control yet.** Restarting member 1 drops more than its raft connection to member 2. `K395_CONTROL=1` adds
+the control to `sixcut`: the same restart, then member 1 leads group 0 once (so it dials member 2) before member 3 takes
+it back. It **must pass** for the sentence above on the cause to stand; **NOTRUN**.
+
+The dial and receive lines come from `scripts/evidence/k395/dial_rx.py` (diagnostic build `tests/faults/efsd`
+`1b434f0dd757`, `efs-fuse` `eb2def746b9d`). The logs of the three 16-copy `sixcut` series were deleted with the run
+directory; the 24 committed-cell copies and five diagnostic copies are kept.
 
 **The cell as committed: red in 24 of 24** (8 copies x 3 rounds, `fcstor005`, devel `57d1a54baa` plus
 the test edit, no diagnostic lines; `tests/faults/efsd` `704a977ad598`, `efsd` `26c07af99733`, `efs-fuse`
@@ -379,7 +389,7 @@ the leaders settled did not happen in 20 s`. What the test's own output says the
 | 1 | no failed call |
 
 So `fsync()` `EIO` is in half the runs, not all; every run is red. The 30 to 125 s are longer than the 18 to 30 s of
-the natural copies (not explained). In the mount logs, a retry stopped on `EFS_INODE_RPC_BUSY` (`last_status=5`) in 19
+the natural copies (not explained), and a call that never returns was not seen in them. In the mount logs, a retry stopped on `EFS_INODE_RPC_BUSY` (`last_status=5`) in 19
 of the 24 and `fsync` was answered `EIO` in 19. Lines of all 24 are kept on the workstation,
 `byhand-k395-sixcut-57d1a54baa.tar.gz` (sha256 `c5688c4e2f3aaaa789de3a14bbf8309937b9aab5ed209e65916c3fdc13d6e7c0`),
 and of the diagnostic series, `byhand-k395-diag-a732456d14.tar.gz` (sha256

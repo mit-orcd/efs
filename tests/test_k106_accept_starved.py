@@ -239,6 +239,8 @@ try:
                 c.stop(1)
                 c.restart(1, extra_env=shimmed(1), quota='4G')
                 c.wait_members((1,), len(IDS), timeout=120)
+                if os.environ.get('K395_CONTROL'):  # the control: same restart, but member 1 has sent to member 2; must pass
+                    k.place_leaders(c, 1, groups=(0,))
                 k.place_leaders(c, 3)
             if s == 'two_starved':
                 c.procs[1].send_signal(signal.SIGSTOP)
