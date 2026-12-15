@@ -13758,7 +13758,9 @@ A change is finished when all of these hold. Do not stop early and do not
 substitute one for another.
 
 1. **Code changes build for the target machine class.** Use a local work
-   directory on the authorized test host, not its shared network home.
+   directory on the authorized test host, except on the fcstor group, which
+   shares one build on its NFS home (tracker rules NFS-HOME and BUILD-ONCE);
+   daemon stores never go on a shared home.
    `-march=native` can produce instructions another host cannot execute.
    Documentation-only changes use the documentation checks below.
 2. **Unit tests pass:** `make test` while editing, and `make test-all`
@@ -13817,8 +13819,9 @@ rediscover them (the other recurring ones are already in §3):
 
 - **EEXIST on a unique, never-used name is a bug, never benign.** Do not
   swallow it as a race and move on.
-- **`pgrep -x`, never `pgrep -f`** on this project's processes — the `-f`
-  pattern matches your own ssh command line and kills your own session.
+- **`pgrep -x`, never `pgrep -f`, to find a process to signal** — the `-f`
+  pattern matches your own ssh command line and kills your own session. A
+  read-only listing may use `pgrep -af`.
 
 ### Keeping the agent handoff current
 
@@ -13868,10 +13871,11 @@ direct invocation.
 
 ### Generated files
 
-`graphify-out/`, `docs/how-it-works/architecture-full.md` and
-`docs/how-it-works/architecture.html` are generated and committed on purpose
-(never add them to `.gitignore`; stage with `git add -f`). `.rgignore` and
-`.ignore` hide them from ripgrep and ag, so a symbol search finds code, not
+`graphify-out/` is generated and ignored (devel ignores it since `e7c7a374f`):
+never stage it. `docs/how-it-works/architecture-full.md` and
+`docs/how-it-works/architecture.html` are generated and tracked on purpose
+(never add them to `.gitignore`). `.rgignore` and
+`.ignore` hide the generated files from ripgrep and ag, so a symbol search finds code, not
 copies; read them by path. `.gitattributes` marks them
 `linguist-generated=true -diff merge=ours`. Run once per clone:
 
