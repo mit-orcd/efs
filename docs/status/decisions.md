@@ -44,6 +44,7 @@ Extended again the same day (relayed by fable): "Yes, all hosts", on "Should the
 fcstor004's inventory (fable, read-only): 90 paths, all with the two prefixes, five /data1/NN/efs-w123-fleet directories (01, 04, 05, 06, 07) and 85 /data1/01/efs/evidence/w123-* entries, 2,251 GiB in total, no open files, no efsd. Above 1 TB, so the user was asked: "Yes, delete it" (Dec 14). Removed once codex-3 releases fcstor004 (it holds it for K358 rebuild runs, which use /data1/04).
 Progress (Dec 14): efs1's /data1/efs/w123 removed by codex-1 (available 6.67 to 13.53 GB); fcstor003 inventoried by fable, 321 paths, all prefix-matched, 128 GiB, removal running.
 Progress: fcstor003 (321 paths, 131,454 MiB) and fcstor005 (9 paths, 62,856 MiB) removed by fable. Inventory from codex-4 while it held the hosts (bytes allocated): fcstor006 about 55.8 GB, fcstor011 about 56.5 GB, fcstor012 about 54.8 GB, fcstor013 about 1,322 GB (/data1/04/efs-w123-fleet alone 1,276 GB); fcstor013 is above 1 TB, so the user is told its size before removal.
+The user, Dec 15 (relayed by fable): "yes, delete: fcstor013: whether I delete its roughly 1,322 GB of W123 data as well." Removed by fable once codex-4 releases fcstor013.
 
 ## D139 — The old RDMA port 1981 tree (about 4 TB) may be deleted; W123 data stays pending confirmation (user, Dec 14)
 
