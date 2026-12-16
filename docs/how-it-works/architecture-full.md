@@ -1992,6 +1992,10 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+### D143 — Codex agents may run test-only modified builds on their own test machines (user, Dec 15)
+
+Relayed by fable. Question: "May Codex agents run test-only modified builds on their own test machines when a queued task asks for it?" (codex-2 asked before running the three scratch server variants of its K356 task, its brief having been measurement and source reading only). Answer: "Yes, test-only builds". Covers all six agents' queued tasks. Unchanged: scratch diffs only, never a branch, merge or push; no new default or bound proposed; hosts by tracker checkout (D134, D142).
+
 ### D142 — codex-1 may book node9900 and node9901; the tracker keeps Codex use from overlapping (user, Dec 15)
 
 Relayed by fable. Question: "May codex-1 book node9900 and node9901 for its crash-recovery measurements?" (codex-1 had asked for the owner's explicit approval). Answer: "yes, approved, you use the tracker to make sure there is no overlapping use of hosts or clusters". codex-1 checks both out in the tracker before its first command; the LIVE-DATA1 paths stay untouched. The second half is a standing instruction to fable for every Codex assignment: one lane per agent, hosts only by tracker checkout, no two holders of a host or cluster (D134). The coordinator's Wednesday gate hosts (fcstor003, fcstor005, amd) are in no Codex lane.
