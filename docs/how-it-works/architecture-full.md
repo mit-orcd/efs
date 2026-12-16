@@ -2008,6 +2008,7 @@ fcstor004's inventory (fable, read-only): 90 paths, all with the two prefixes, f
 Progress (Dec 14): efs1's /data1/efs/w123 removed by codex-1 (available 6.67 to 13.53 GB); fcstor003 inventoried by fable, 321 paths, all prefix-matched, 128 GiB, removal running.
 Progress: fcstor003 (321 paths, 131,454 MiB) and fcstor005 (9 paths, 62,856 MiB) removed by fable. Inventory from codex-4 while it held the hosts (bytes allocated): fcstor006 about 55.8 GB, fcstor011 about 56.5 GB, fcstor012 about 54.8 GB, fcstor013 about 1,322 GB (/data1/04/efs-w123-fleet alone 1,276 GB); fcstor013 is above 1 TB, so the user is told its size before removal.
 The user, Dec 15 (relayed by fable): "yes, delete: fcstor013: whether I delete its roughly 1,322 GB of W123 data as well." Removed by fable once codex-4 releases fcstor013.
+Done Dec 15 by codex-2 on fcstor007-010 (D139 and D140 together): all 74 listed directories removed and verified absent (the 56 old RDMA directories efs-rdma1981-e5f7b961-20261207 and the 18 W123 directories), after checking no process of the shared account referenced them and nothing was mounted; free space gained, GiB: fcstor007 1,092.60, fcstor008 1,115.32, fcstor009 1,052.46, fcstor010 1,022.32, total 4,282.70.
 
 ### D139 — The old RDMA port 1981 tree (about 4 TB) may be deleted; W123 data stays pending confirmation (user, Dec 14)
 
