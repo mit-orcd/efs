@@ -1013,8 +1013,8 @@ static struct ino_dirty *idirty_get(efs_ino_t ino)
 /* REPORT record budget admissions, set up with the publication slots below. */
 static struct efs_line report_room;
 
-/* Unlink and free a record (its arrays are the caller's if they were
- * moved out first — pass them NULL via idirty_detach). */
+/* Unlink and free a record. Clear any transferred array pointer first,
+ * retaining the counts until the live dirty totals are debited. */
 static void idirty_free(struct ino_dirty *r)
 {
     struct ino_dirty **pp = &g_idirty[(uint64_t)r->ino % IDIRTY_BUCKETS];
@@ -12281,29 +12281,38 @@ int efs_dcache_taken_back_pending(efs_ino_t ino, uint32_t first, uint32_t end)
  * so nothing else of the file is unpublished. The same write() may succeed next: no lost byte, no writeback error. */
 void efs_dcache_take_back(efs_ino_t ino, uint32_t first, uint32_t end)
 {
-    struct dirty_snap ds;
+    uint32_t *indices = NULL;
+    uint64_t marked = 0;
     uint32_t left = 0;
 
-    memset(&ds, 0, sizeof(ds));
     pthread_mutex_lock(&g_client.dirty_mu);
     int pub = pub_get_locked(ino, 1, 0);
     pthread_mutex_unlock(&g_client.dirty_mu);
     report_snapshot_lock(ino);
     pthread_mutex_lock(&g_client.dirty_mu);
-    dirty_snap_save_locked(&ds, ino);
+    /* Use the per-inode REPORT ownership rule, but never allocate to
+     * discard. D86 needs the original indices after dropping both locks. */
+    struct ino_dirty *r = idirty_find(ino);
+    if (r && (t_shared_call == ino || !shared_call_locked(ino))) {
+        marked = r->chunk_count;
+        if (first >= end) {
+            indices = r->chunk_idxs;
+            r->chunk_idxs = NULL;
+        }
+        idirty_free(r);
+    }
     pthread_mutex_unlock(&g_client.dirty_mu);
     report_snapshot_unlock(ino);
     for (uint32_t ci = first; ci < end; ci++)
         left += !shared_take_back_chunk(ino, ci);
     if (first >= end) /* D86: every chunk the file had a mark for */
-        for (uint64_t i = 0; i < ds.chunk_count; i++)
-            if (ds.chunk_inos[i] == ino)
-                left += !shared_take_back_chunk(ino, ds.chunk_idxs[i]);
+        for (uint64_t i = 0; i < marked; i++)
+            left += !shared_take_back_chunk(ino, indices[i]);
     fprintf(stderr, "shared-take-back ino=%llu chunks=[%u,%u) marked=%llu in_upload=%u slot=%d: of a failed write(), "
-            "discarded\n", (unsigned long long)ino, first, end, (unsigned long long)ds.chunk_count, left, pub);
+            "discarded\n", (unsigned long long)ino, first, end, (unsigned long long)marked, left, pub);
     if (pub >= 0)
         pub_release(pub);
-    dirty_snap_free(&ds);
+    free(indices);
 }
 
 /* The entries past the byte that this REPORT never carried (not put yet): listed by a walk of the cache, then each
