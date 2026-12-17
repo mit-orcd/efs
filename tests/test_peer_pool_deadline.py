@@ -43,11 +43,34 @@ static int controlled_wait(pthread_cond_t *cv,pthread_mutex_t *mu,const struct t
  assert(delta>0 && delta<=(remaining<0?5000:remaining)*1000000LL);
  assert(delta>=(remaining<0?4990:2)*1000000LL);waits++;return ETIMEDOUT;}
 #define pthread_cond_timedwait controlled_wait
-#define pthread_cond_signal watch_signal
 /* K223: no sockets: a shut fd is recorded, and a parked handshake waits for its own. */
 static int test_shutdown(int fd,int how);
 #define shutdown test_shutdown
+/* K387: pause checkout A just before it takes the peer lock. */
+static __thread uint64_t fake_ms;
+static __thread pthread_mutex_t *pause_at;
+static int paused, resume_checkout;
+static int pool_clock(clockid_t id, struct timespec *ts){
+ if(id!=CLOCK_MONOTONIC || !fake_ms)return clock_gettime(id,ts);
+ ts->tv_sec=fake_ms/1000;ts->tv_nsec=(fake_ms%1000)*1000000;return 0;
+}
+static int pool_lock(pthread_mutex_t *mu){
+ if(pause_at==mu){
+  pause_at=NULL;
+  pthread_mutex_lock(&wait_mu);
+  paused=1;pthread_cond_signal(&wait_cv);
+  while(!resume_checkout)pthread_cond_wait(&wait_cv,&wait_mu);
+  pthread_mutex_unlock(&wait_mu);
+  fake_ms=100003;
+ }
+ return pthread_mutex_lock(mu);
+}
+#define pthread_cond_signal watch_signal
+#define clock_gettime pool_clock
+#define pthread_mutex_lock pool_lock
 #include "peer_pool.c"
+#undef pthread_mutex_lock
+#undef clock_gettime
 #undef shutdown
 #undef pthread_cond_timedwait
 #undef pthread_cond_signal
@@ -127,6 +150,46 @@ static void stop_ends_peer_waits(struct peer_slot *p){
  for(int i=0;i<3;i++)assert(!pthread_join(t[i],&r[i]) && !r[i]);
  assert(!timed_out);real_wait=0;
  puts("peer pool: the daemon's stop shuts parked handshakes and checked-out connections and refuses new ones (K223) PASS");
+}
+static void *delayed_checkout(void *arg){
+ pause_at=arg;fake_ms=100000;
+ return server_peer_conn_get("127.0.0.1",17433);
+}
+static void idle_scan_order(void){
+ const char *host="127.0.0.1";
+ struct peer_slot *p=peer_slot_for(host,17433);assert(p);
+ struct efs_conn fresh={0},old={0},busy={0},boundary={0};
+ pthread_t a;void *got;
+ int before=destroys,saved_fd=live_fd;
+ live_fd=-1; /* Refuse refill so a destroyed link cannot be replaced. */
+ p->conn[0]=&fresh;p->busy[0]=1;p->reaped_ms=99002;
+ assert(!pthread_create(&a,NULL,delayed_checkout,&p->lock));
+ pthread_mutex_lock(&wait_mu);
+ while(!paused)pthread_cond_wait(&wait_cv,&wait_mu);
+ /* B completes a frame and returns its slot while A is delayed. */
+ fresh.last_ok_ms=100001;fake_ms=100002;
+ server_peer_conn_release(host,17433,&fresh);
+ assert(p->reaped_ms==100002 && !p->busy[0] && destroys==before);
+ resume_checkout=1;pthread_cond_signal(&wait_cv);pthread_mutex_unlock(&wait_mu);
+ assert(!pthread_join(a,&got));
+ fprintf(stderr,"K387 delayed checkout: destroys=%d scan=%llu retained=%d\n",
+         destroys-before,(unsigned long long)p->reaped_ms,got==&fresh);
+ assert(got==&fresh && p->reaped_ms==100002 && destroys==before);
+ /* Both unsigned differences would wrap with A's stale timestamp. */
+ old.last_ok_ms=busy.last_ok_ms=71001;boundary.last_ok_ms=71002;
+ p->conn[1]=&old;p->conn[2]=&busy;p->busy[2]=1;p->conn[3]=&boundary;
+ fake_ms=101001;server_peer_conn_release(host,17433,&fresh);
+ assert(p->reaped_ms==100002 && p->conn[1]==&old && destroys==before);
+ fake_ms=101002;assert(server_peer_conn_get(host,17433)==&fresh);
+ assert(p->reaped_ms==101002 && !p->conn[1] && destroys==before+1);
+ assert(p->busy[2] && p->conn[2]==&busy && p->conn[3]==&boundary);
+ server_peer_conn_release(host,17433,&fresh);
+ server_peer_conn_release(host,17433,&busy);
+ p->conn[2]=p->conn[3]=NULL;
+ p->reaped_ms=0;fake_ms=101003;
+ assert(server_peer_conn_get(host,17433)==&fresh && p->reaped_ms==101003);
+ server_peer_conn_release(host,17433,&fresh);
+ p->conn[0]=NULL;fake_ms=0;live_fd=saved_fd;
 }
 int main(void){struct efs_conn owners[EFS_PEER_CONNS_PER_NODE];
  struct peer_slot *p=peer_slot_for("127.0.0.1",17432);assert(p);
@@ -234,6 +297,7 @@ int main(void){struct efs_conn owners[EFS_PEER_CONNS_PER_NODE];
  live_fd=-1;assert(!server_peer_conn_get_armed("127.0.0.1",17432,&ar) && p->fail_streak==3 && p->down_until_ms);
  live_fd=1000;p->fail_streak=0;p->down_until_ms=0;
  assert(!server_peer_conn_get("127.0.0.1",17432) && p->fail_streak==1 && !p->busy[0]);
+ idle_scan_order();
  stop_ends_peer_waits(p);
  puts("peer pool: auto-mode upgrade broken after its send destroys the connection, an unsent or refused one stays tcp (K100) PASS");
  puts("peer pool: a dial its caller cut or refused does not count toward the down cooldown, every other failed dial does (K205) PASS");
