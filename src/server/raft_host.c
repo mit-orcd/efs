@@ -557,6 +557,7 @@ struct efs_raft_host {
     uint32_t reap_cursor_len[HOST_NGROUPS];
     uint8_t trunc_cursor[HOST_NGROUPS][11];
     uint32_t trunc_cursor_len[HOST_NGROUPS];
+    uint8_t trunc_scan_nonempty[HOST_NGROUPS]; /* GC thread, one flag per cursor */
     uint8_t orphan_cursor[HOST_NGROUPS][11];
     uint32_t orphan_cursor_len[HOST_NGROUPS];
     uint8_t orphan_discovery_cursor[HOST_NGROUPS][EFS_KV_KEY_MAX];
@@ -13728,7 +13729,15 @@ static struct trunc_pass_result host_gc_trunc_pass(struct efs_raft_host *h, uint
                                   trunc_scan_cb, &c, resume, &resume_len, sizeof(resume));
     if (scan_rc < 0)
         return result;
-    __atomic_store_n(&h->s->gc_trunc_seen[group == 0 ? 0 : 1], c.n, __ATOMIC_RELAXED);
+    /* A page can consist entirely of tombstones or the inclusive
+     * resume key. Keep the last positive sample until a complete
+     * traversal from the prefix start has seen no pending markers. */
+    if (!c.skip_len)
+        h->trunc_scan_nonempty[gi] = 0;
+    if (c.n)
+        h->trunc_scan_nonempty[gi] = 1;
+    if (c.n || (!scan_rc && !h->trunc_scan_nonempty[gi]))
+        __atomic_store_n(&h->s->gc_trunc_seen[gi], c.n, __ATOMIC_RELAXED);
 #if EFS_FAULTS
     {   /* D25 g6: hold the sweep (a stalled lane) while the file exists;
          * the pending count above stays live. */
