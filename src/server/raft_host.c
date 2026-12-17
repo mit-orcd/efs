@@ -17893,7 +17893,9 @@ static void host_trunc_stamps_serve(struct efs_raft_host *h, uint8_t group, cons
 {
     uint64_t ino = clen == TRUNC_STAMPS_REQ_LEN ? rd64be(cmd + 1) : 0;
     uint64_t gen = ino ? rd64be(cmd + 9) : 0, lanes = ino ? rd64be(cmd + 17) : 0, target = ino ? rd64be(cmd + 25) : 0;
-    int bad = !lanes;
+    /* Match the sweep apply contract. A zero target would make even
+     * a lane with swept_epoch == 0 appear complete. */
+    int bad = !gen || !lanes || !target;
     for (uint8_t lane = 0; lane < EFS_META_LANES; lane++)
         if ((lanes >> lane & 1) && efs_raft_shard_group(efs_kv_lane_shard(ino, lane)) != group)
             bad = 1;
