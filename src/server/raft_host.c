@@ -13727,8 +13727,10 @@ static struct trunc_pass_result host_gc_trunc_pass(struct efs_raft_host *h, uint
     int scan_rc = host_gc_scan_work(h, prefix, sizeof(prefix),
                                   c.skip_len ? c.skip : NULL, c.skip_len,
                                   trunc_scan_cb, &c, resume, &resume_len, sizeof(resume));
-    if (scan_rc < 0)
+    if (scan_rc < 0) {
+        __atomic_fetch_add(&h->s->gc_scan_errors, 1, __ATOMIC_RELAXED);
         return result;
+    }
     /* A page can consist entirely of tombstones or the inclusive
      * resume key. Keep the last positive sample until a complete
      * traversal from the prefix start has seen no pending markers. */
