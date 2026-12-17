@@ -395,6 +395,7 @@ struct host_lock_wait {
 
 
 struct efs_raft_host {
+    int probe_next[HOST_NGROUPS]; /* relaxed, per-group fallback only */
     struct efs_telemetry *telemetry; /* immutable until host workers stop */
     struct host_kv_worker *kv_worker_p;           /* pump only (K127): the pump's workers, */
     struct host_checkpoint_worker *ckpt_worker_p; /* read by host_workers_quiesce on the pump */
@@ -5678,8 +5679,8 @@ static int host_peer_hosts(struct efs_raft_host *h, int rid, const uint8_t *grou
  * marked down: a preference, so a mistaken verdict never leaves a request without a peer. A leader that did
  * not answer, or is marked, is passed over only on a first try (skip < 0); a marked remembered one is also
  * forgotten. Named again after another member answered, it is picked. */
-static int host_pick_peer(struct efs_raft_host *h, const uint8_t *groups, int ng,
-                          int skip)
+static int host_pick_peer_from(struct efs_raft_host *h, const uint8_t *groups, int ng,
+                          int skip, int *cursor)
 {
     uint32_t missed, marked;
     int rid, best = -1, rank = 3;
@@ -5700,7 +5701,17 @@ static int host_pick_peer(struct efs_raft_host *h, const uint8_t *groups, int ng
             }
         }
     }
-    for (rid = 0; rid < __atomic_load_n(&h->n,__ATOMIC_ACQUIRE); rid++) {
+    /* K397: a failed RPC can consume the entire routing window. Start
+     * the next blind probe after this pick, even across calls. Only ties
+     * rotate. Concurrent probes may share a start, never a leader hint. */
+    int n = __atomic_load_n(&h->n, __ATOMIC_ACQUIRE);
+    int start = cursor ? __atomic_load_n(cursor, __ATOMIC_RELAXED) : 0;
+    if (start >= n)
+        start = 0;
+    for (int i = 0; i < n; i++) {
+        rid = start + i;
+        if (rid >= n)
+            rid -= n;
         if (rid == h->raft_id || rid == skip)
             continue;
         int r = marked >> rid & 1u ? 2 : missed >> rid & 1u ? 1 : 0;
@@ -5709,7 +5720,20 @@ static int host_pick_peer(struct efs_raft_host *h, const uint8_t *groups, int ng
             rank = r;
         }
     }
+    if (cursor && best >= 0)
+        __atomic_store_n(cursor, best + 1, __ATOMIC_RELAXED);
     return best;
+}
+
+static int host_pick_peer(struct efs_raft_host *h, const uint8_t *groups, int ng, int skip)
+{
+    return host_pick_peer_from(h, groups, ng, skip, NULL);
+}
+
+static int host_pick_probe(struct efs_raft_host *h, uint8_t group, int skip)
+{
+    int *cursor = (group >> 1) < HOST_NGROUPS ? &h->probe_next[group >> 1] : NULL;
+    return host_pick_peer_from(h, &group, 1, skip, cursor);
 }
 
 /* K168: what this member knows about a peer's liveness, as the packer's placement
@@ -6144,7 +6168,7 @@ static int host_remote_cmd_impl(struct efs_raft_host *h, uint8_t group,
          * mutation wait, past HOST_FIN_MAX_NS, so the stranded PREPAREs
          * made the client's unlink BUSY for its whole budget (Task FF). */
         if ((rid < 0 || rid == h->raft_id || rid == skip) && !host_local_view(h, group))
-            rid = host_pick_peer(h, &group, 1, skip);
+            rid = host_pick_probe(h, group, skip);
         if (rid < 0 || rid == h->raft_id || rid == skip) {
             if (host_past_deadline(&end))
                 return EFS_ERR_NOT_PRIMARY;

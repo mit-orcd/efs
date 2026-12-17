@@ -301,7 +301,7 @@ void host_leader_wait_begin(struct host_leader_wait *w,struct group_views *gv,ui
 static void host_peers_get(const struct group_views *gv,uint32_t *missed,uint32_t *marked){assert(gv);*missed=0;*marked=t_marked;}
 static int host_local_leader(struct efs_raft_host *h,uint8_t g){(void)h;(void)g;return hosted?leader:-1;}
 static int host_local_view(struct efs_raft_host *h,uint8_t g){(void)h;(void)g;return hosted;}
-static int host_pick_peer(struct efs_raft_host *h,const uint8_t *g,int ng,int skip){(void)h;(void)g;(void)ng;return skip==picked?-1:picked;}
+static int host_pick_probe(struct efs_raft_host *h,uint8_t g,int skip){(void)h;(void)g;return skip==picked?-1:picked;}
 static void host_fwd_leader_note(uint8_t g,int rid){(void)g;(void)rid;}
 static int host_group_incompatible(struct efs_raft_host *h,uint8_t g){(void)h;(void)g;return 0;}
 #define efs_telemetry_log(level,...) (logs++)

@@ -44,8 +44,8 @@ static int host_local_leader(struct efs_raft_host *h, uint8_t g)
 __attribute__((unused)) static int host_local_view(struct efs_raft_host *h, uint8_t g)
 { (void)h; (void)g; return hosted; }
 /* Membership order: rid 0, then rid 2 (self is rid 1). */
-static int host_pick_peer(struct efs_raft_host *h, const uint8_t *g, int ng, int skip)
-{ (void)g; (void)ng; picks++; for (int r = 0; r < 3; r++) if (r != h->raft_id && r != skip) return r; return -1; }
+static int host_pick_probe(struct efs_raft_host *h, uint8_t g, int skip)
+{ (void)g;  picks++; for (int r = 0; r < 3; r++) if (r != h->raft_id && r != skip) return r; return -1; }
 static void host_fwd_leader_note(uint8_t g, int rid) { (void)g; (void)rid; }
 /* rid 2 is SIGSTOPped: TCP accepts, nothing answers, the full wait runs. */
 static int host_rpc_submit(struct efs_raft_host *h, int rid, uint8_t g, const uint8_t *c,
