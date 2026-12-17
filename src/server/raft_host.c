@@ -13484,7 +13484,7 @@ static int host_gc_expiry_groups(struct efs_raft_host *h)
 #define TRUNC_AGE_SLOTS 4096u
 #define TRUNC_AGE_PROBES 8u
 static struct { efs_ino_t ino; uint64_t target, first_ns; } trunc_age[TRUNC_AGE_SLOTS]; /* GC thread only */
-static struct { efs_ino_t ino; uint64_t target; } trunc_work[TRUNC_AGE_SLOTS]; /* GC thread only */
+static struct { efs_ino_t ino; uint64_t target, seen_ns; } trunc_work[TRUNC_AGE_SLOTS]; /* GC thread only */
 static uint32_t trunc_slot(efs_ino_t ino, uint64_t target)
 {
     return (uint32_t)(((ino ^ target * 0xC2B2AE3D27D4EB4Full) * 0x9E3779B97F4A7C15ull) >> 52) % TRUNC_AGE_SLOTS;
@@ -13519,6 +13519,23 @@ static int trunc_sweep_due(efs_ino_t ino, uint64_t target, uint64_t now)
     trunc_age[victim].first_ns = now;
     return 0;
 }
+/* A work-slot collision must not restart both lane rounds on every pass.
+ * Search past holes left by drop. Prefer a free slot, then the least
+ * recently seen choice in this bounded window. Eviction can lose a
+ * preference, never the age check or the committed progress of a lane. */
+static uint32_t trunc_work_slot(efs_ino_t ino)
+{
+    uint32_t first = trunc_slot(ino, 0), best = first;
+    for (unsigned i = 0; i < TRUNC_AGE_PROBES; i++) {
+        uint32_t w = (first + i) % TRUNC_AGE_SLOTS;
+        if (trunc_work[w].ino == ino)
+            return w;
+        if (trunc_work[best].ino &&
+            (!trunc_work[w].ino || trunc_work[w].seen_ns < trunc_work[best].seen_ns))
+            best = w;
+    }
+    return best;
+}
 /* K282: the entry to sweep, as an index into hist, or -1 while none is old enough. Every entry has its own age, so a
  * shrink every second does not keep the newest one young for ever. A sweep of an entry covers all older ones and its
  * RETIRE drops them: the newest old-enough entry is taken, and kept until it is retired, so the next shrink does not
@@ -13530,21 +13547,26 @@ static int trunc_pick(efs_ino_t ino, const struct efs_fence_history *hist, uint6
     for (uint32_t k = hist->count; k-- > 0;)
         if (trunc_sweep_due(ino, hist->entries[k].epoch, now) && pick < 0)
             pick = (int)k;
-    uint32_t w = (uint32_t)((ino * 0x9E3779B97F4A7C15ull) >> 52) % TRUNC_AGE_SLOTS;
-    if (trunc_work[w].ino == ino)
+    uint32_t w = trunc_work_slot(ino);
+    if (trunc_work[w].ino == ino) {
         for (uint32_t k = 0; k < hist->count; k++)
-            if (hist->entries[k].epoch == trunc_work[w].target)
+            if (hist->entries[k].epoch == trunc_work[w].target) {
+                trunc_work[w].seen_ns = now;
                 return (int)k;
+            }
+        trunc_work[w].ino = 0;
+    }
     if (pick >= 0) {
         trunc_work[w].ino = ino;
         trunc_work[w].target = hist->entries[pick].epoch;
+        trunc_work[w].seen_ns = now;
     }
     return pick;
 }
 /* The held entry cannot finish (a lane already reached a newer target): choose again at the next pass. */
 static void trunc_work_drop(efs_ino_t ino)
 {
-    uint32_t w = (uint32_t)((ino * 0x9E3779B97F4A7C15ull) >> 52) % TRUNC_AGE_SLOTS;
+    uint32_t w = trunc_work_slot(ino);
     if (trunc_work[w].ino == ino)
         trunc_work[w].ino = 0;
 }
