@@ -13493,6 +13493,13 @@ static uint32_t trunc_slot(efs_ino_t ino, uint64_t target)
 {
     return (uint32_t)(trunc_hash(ino, target) >> 52) % TRUNC_AGE_SLOTS;
 }
+/* Use different hash bits for the step so colliding home slots do not
+ * also share every alternative. An odd step visits distinct slots in
+ * the power-of-two table. Identical probe sets can still fill. */
+static uint32_t trunc_stride(efs_ino_t ino, uint64_t target)
+{
+    return (uint32_t)((trunc_hash(ino, target) >> 40) % TRUNC_AGE_SLOTS) | 1u;
+}
 /* 1 when (ino, target) was first seen at least TRUNC_SWEEP_MIN_AGE_NS ago. */
 static int trunc_sweep_due(efs_ino_t ino, uint64_t target, uint64_t now)
 {
@@ -13501,11 +13508,8 @@ static int trunc_sweep_due(efs_ino_t ino, uint64_t target, uint64_t now)
      * grace interval (including the exact due instant). This lets young
      * residents mature under frequent scans. Excess contenders can wait
      * or lose age under sustained pressure, never inherit another age. */
-    /* Equal home slots need not contend for the same seven alternatives.
-     * Use separate hash bits and an odd stride so the probes are distinct
-     * modulo the power-of-two table. Identical probe sets can still fill. */
     uint32_t home = trunc_slot(ino, target), victim = home;
-    uint32_t stride = ((trunc_hash(ino, target) >> 40) % TRUNC_AGE_SLOTS) | 1u;
+    uint32_t stride = trunc_stride(ino, target);
     for (uint32_t i = 0; i < TRUNC_AGE_PROBES; i++) {
         uint32_t slot = (home + i * stride) % TRUNC_AGE_SLOTS;
         if (!trunc_age[slot].ino) {
@@ -13533,9 +13537,9 @@ static int trunc_sweep_due(efs_ino_t ino, uint64_t target, uint64_t now)
  * preference, never the age check or the committed progress of a lane. */
 static uint32_t trunc_work_slot(efs_ino_t ino)
 {
-    uint32_t first = trunc_slot(ino, 0), best = first;
+    uint32_t first = trunc_slot(ino, 0), stride = trunc_stride(ino, 0), best = first;
     for (unsigned i = 0; i < TRUNC_AGE_PROBES; i++) {
-        uint32_t w = (first + i) % TRUNC_AGE_SLOTS;
+        uint32_t w = (first + i * stride) % TRUNC_AGE_SLOTS;
         if (trunc_work[w].ino == ino)
             return w;
         if (trunc_work[best].ino &&
