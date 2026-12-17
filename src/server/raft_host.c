@@ -13669,17 +13669,22 @@ static struct trunc_pass_result host_gc_trunc_pass(struct efs_raft_host *h, uint
         uint64_t target, pending = 0;
         int rc = efs_meta_apply_get_inode(h->kv, c.ino[i], &row);
 
+        /* A failed read leaves this marker for a later pass. Only a missing
+         * inode, a changed generation or a known empty history merits cleanup. */
+        if (rc != EFS_OK && rc != EFS_ERR_NOT_FOUND)
+            continue;
         memset(&hist, 0, sizeof(hist));
-
-        if (rc == EFS_OK && row.generation == c.gen[i])
+        if (rc == EFS_OK && row.generation == c.gen[i]) {
             rc = efs_meta_get_fence_history(h->kv, c.ino[i], row.generation,
                                             EFS_META_FENCE_INODE, &hist);
-        if (rc != EFS_OK || row.generation != c.gen[i] || !hist.count) {
-            /* Unlinked (or nothing left): RETIRE drops the pending key. */
+            if (rc != EFS_OK)
+                continue;
+        }
+        if (!hist.count) {
             cmd[0] = EFS_MD_CMD_RETIRE;
             wr64be(cmd + 1, c.ino[i]);
             wr64be(cmd + 9, c.gen[i]);
-            wr64be(cmd + 17, hist.count && rc == EFS_OK ? hist.entries[hist.count - 1].epoch : 1);
+            wr64be(cmd + 17, 1);
             if(host_gc_propose(h, ig, cmd, 25)==EFS_OK)result.progress++;
             budget--;
             continue;
