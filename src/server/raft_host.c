@@ -13485,9 +13485,13 @@ static int host_gc_expiry_groups(struct efs_raft_host *h)
 #define TRUNC_AGE_PROBES 8u
 static struct { efs_ino_t ino; uint64_t target, first_ns; } trunc_age[TRUNC_AGE_SLOTS]; /* GC thread only */
 static struct { efs_ino_t ino; uint64_t target, seen_ns; } trunc_work[TRUNC_AGE_SLOTS]; /* GC thread only */
+static uint64_t trunc_hash(efs_ino_t ino, uint64_t target)
+{
+    return (ino ^ target * 0xC2B2AE3D27D4EB4Full) * 0x9E3779B97F4A7C15ull;
+}
 static uint32_t trunc_slot(efs_ino_t ino, uint64_t target)
 {
-    return (uint32_t)(((ino ^ target * 0xC2B2AE3D27D4EB4Full) * 0x9E3779B97F4A7C15ull) >> 52) % TRUNC_AGE_SLOTS;
+    return (uint32_t)(trunc_hash(ino, target) >> 52) % TRUNC_AGE_SLOTS;
 }
 /* 1 when (ino, target) was first seen at least TRUNC_SWEEP_MIN_AGE_NS ago. */
 static int trunc_sweep_due(efs_ino_t ino, uint64_t target, uint64_t now)
@@ -13497,9 +13501,13 @@ static int trunc_sweep_due(efs_ino_t ino, uint64_t target, uint64_t now)
      * grace interval (including the exact due instant). This lets young
      * residents mature under frequent scans. Excess contenders can wait
      * or lose age under sustained pressure, never inherit another age. */
+    /* Equal home slots need not contend for the same seven alternatives.
+     * Use separate hash bits and an odd stride so the probes are distinct
+     * modulo the power-of-two table. Identical probe sets can still fill. */
     uint32_t home = trunc_slot(ino, target), victim = home;
+    uint32_t stride = ((trunc_hash(ino, target) >> 40) % TRUNC_AGE_SLOTS) | 1u;
     for (uint32_t i = 0; i < TRUNC_AGE_PROBES; i++) {
-        uint32_t slot = (home + i) % TRUNC_AGE_SLOTS;
+        uint32_t slot = (home + i * stride) % TRUNC_AGE_SLOTS;
         if (!trunc_age[slot].ino) {
             victim = slot;
             break;
