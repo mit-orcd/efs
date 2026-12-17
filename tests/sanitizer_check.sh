@@ -156,6 +156,7 @@ k204_own_marks_live|tests/test_k204_own_marks.py
 read_proof_interface|tests/test_read_proof
 read_proof_shutdown|tests/test_read_proof_shutdown.py
 k379_trunc_unhosted|tests/test_k379_trunc_unhosted.py
+statfs_refresh_order|tests/test_statfs_refresh_order.py
 k381_stage_hint_unhosted|tests/test_k381_stage_hint_unhosted.py
 # Task V1: every exit of a flusher closes its PUT window (real put_window.c, stubbed cache).
 put_window_callers_ok|tests/test_put_window_callers.py ok
@@ -395,6 +396,7 @@ k204_own_marks_live|tests/test_k204_own_marks.py
 read_proof_interface|tests/test_read_proof
 read_proof_shutdown|tests/test_read_proof_shutdown.py
 k379_trunc_unhosted|tests/test_k379_trunc_unhosted.py
+statfs_refresh_order|tests/test_statfs_refresh_order.py
 k381_stage_hint_unhosted|tests/test_k381_stage_hint_unhosted.py
 # Task V1: every exit of a flusher closes its PUT window (real put_window.c, stubbed cache).
 put_window_callers_ok|tests/test_put_window_callers.py ok

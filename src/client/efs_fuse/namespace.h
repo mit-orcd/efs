@@ -6,7 +6,9 @@
 /* namespace.c: CREATE, MKDIR, UNLINK, RMDIR, STATFS, chmod/chown, SYMLINK,
  * LINK, utimens, TRUNCATE.
  *
- * Owns no state. CREATE acquires the created inode's lease through open.h
+ * STATFS reserves refreshes under ref_mu. g_client.lock protects per-ID
+ * samples and successful reservation times. Neither lock spans STATUS I/O.
+ * CREATE acquires the created inode's lease through open.h
  * (efs_open_acquire_created); mknod, which opens nothing, has it settle the
  * pending token (efs_pending_create_settle). When the reply is lost, CREATE
  * queues its struct efs_pending_create for the retry pass. TRUNCATE and utimens

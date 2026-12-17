@@ -311,34 +311,81 @@ int efs_fuse_rmdir_at(fuse_ino_t parent_ino, const char *name)
 /* Refresh node used/quota from STATUS at most every 5 s (df callers). The
  * discovery-time values otherwise never move, and a df that never moves
  * looks like a quota bug. Best-effort: failures keep the last values. */
-static struct {
+struct statfs_sample {
     efs_node_id_t id;
     uint64_t capacity, available, valid;
-} statfs_capacity[EFS_MAX_NODES];
+    uint64_t published_ms; /* Reservation time of the last successful STATUS for this ID. */
+};
+static struct statfs_sample statfs_capacity[EFS_MAX_NODES];
+
+/* g_client.lock protects both tables. Match by ID even if the node order changes. */
+static struct efs_node *statfs_node_locked(efs_node_id_t id)
+{
+    for (uint32_t i = 0; i < g_client.node_count && i < EFS_MAX_NODES; i++)
+        if (g_client.nodes[i].id == id)
+            return &g_client.nodes[i];
+    return NULL;
+}
+
+static struct statfs_sample *statfs_sample_locked(efs_node_id_t id)
+{
+    for (uint32_t i = 0; i < EFS_MAX_NODES; i++)
+        if (statfs_capacity[i].id == id)
+            return &statfs_capacity[i];
+    return NULL;
+}
+
+static void statfs_publish_locked(efs_node_id_t id, uint64_t start_ms,
+                                  const struct efs_msg_status_reply *r)
+{
+    struct efs_node *node = statfs_node_locked(id);
+    if (!node)
+        return;
+    struct statfs_sample *sample = statfs_sample_locked(id);
+    if (!sample) {
+        /* A new member can only displace an empty or departed entry. */
+        for (uint32_t i = 0; i < EFS_MAX_NODES; i++)
+            if (!statfs_capacity[i].id || !statfs_node_locked(statfs_capacity[i].id)) {
+                sample = &statfs_capacity[i];
+                break;
+            }
+    }
+    if (!sample || (sample->id == id && sample->published_ms >= start_ms))
+        return;
+    node->used = r->used;
+    node->quota = r->quota;
+    *sample = (struct statfs_sample){id, r->capacity_bytes, r->available_bytes,
+                                     r->capacity_valid, start_ms};
+}
 
 static void statfs_refresh_usage(void)
 {
     static uint64_t last_ms;
     static pthread_mutex_t ref_mu = PTHREAD_MUTEX_INITIALIZER;
     struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    uint64_t now_ms = (uint64_t)ts.tv_sec * 1000 + (uint64_t)ts.tv_nsec / 1000000;
     pthread_mutex_lock(&ref_mu);
-    if (now_ms - last_ms < 5000) {
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) {
+        pthread_mutex_unlock(&ref_mu);
+        return;
+    }
+    uint64_t now_ms = (uint64_t)ts.tv_sec * 1000 + (uint64_t)ts.tv_nsec / 1000000;
+    if (now_ms < last_ms || now_ms - last_ms < 5000) {
         pthread_mutex_unlock(&ref_mu);
         return;
     }
     last_ms = now_ms;
     pthread_mutex_unlock(&ref_mu);
 
+    efs_node_id_t ids[EFS_MAX_NODES];
+    pthread_mutex_lock(&g_client.lock);
     uint32_t n = g_client.node_count;
     if (n > EFS_MAX_NODES)
         n = EFS_MAX_NODES;
+    for (uint32_t i = 0; i < n; i++)
+        ids[i] = g_client.nodes[i].id;
+    pthread_mutex_unlock(&g_client.lock);
     for (uint32_t i = 0; i < n; i++) {
-        efs_node_id_t nid;
-        pthread_mutex_lock(&g_client.lock);
-        nid = g_client.nodes[i].id;
-        pthread_mutex_unlock(&g_client.lock);
+        efs_node_id_t nid = ids[i];
         struct efs_conn *conn = efs_client_conn_get(nid);
         if (!conn)
             continue;
@@ -352,16 +399,7 @@ static void statfs_refresh_usage(void)
             struct efs_msg_status_reply r;
             memcpy(&r, payload, sizeof(r));
             pthread_mutex_lock(&g_client.lock);
-            for (uint32_t j = 0; j < g_client.node_count; j++)
-                if (g_client.nodes[j].id == nid) {
-                    g_client.nodes[j].used = r.used;
-                    g_client.nodes[j].quota = r.quota;
-                    statfs_capacity[j].id = nid;
-                    statfs_capacity[j].capacity = r.capacity_bytes;
-                    statfs_capacity[j].available = r.available_bytes;
-                    statfs_capacity[j].valid = r.capacity_valid;
-                    break;
-                }
+            statfs_publish_locked(nid, now_ms, &r);
             pthread_mutex_unlock(&g_client.lock);
             efs_client_conn_release(nid, conn);
         } else {
@@ -390,9 +428,10 @@ int efs_fuse_statfs(const char *path, struct statvfs *stbuf)
         uint64_t q = g_client.nodes[i].quota, u = g_client.nodes[i].used;
         quota[i] = q;
         room[i] = q > u ? q - u : 0;
-        if (statfs_capacity[i].valid && statfs_capacity[i].id == g_client.nodes[i].id) {
-            quota[i] = statfs_capacity[i].capacity;
-            room[i] = statfs_capacity[i].available;
+        const struct statfs_sample *sample = statfs_sample_locked(g_client.nodes[i].id);
+        if (sample && sample->valid) {
+            quota[i] = sample->capacity;
+            room[i] = sample->available;
         } else if (q == 0) {
             all_quota = 0;
         }
