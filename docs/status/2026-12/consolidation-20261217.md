@@ -46,7 +46,7 @@ The user's own tracker branches, `claude/lucid-raman-abb17e` and `claude/tracker
 | `claude/k388-close-cell` (efc937b7f) | 1 / 1 | K388 close cell (a test) | Show it fails with a delayed FLUSH removed (thread 135), or rewrite it |
 | `claude/k387-m2` | 6 / 2 | K399 step a: counts the periods a leader has not heard from a majority, with no behaviour change; K387 red unit; design page | fable's look at the design; unit gate on the new devel (its fcstor004 gate was at `915d4317d`) |
 | `claude/k385-mask` | 4 / 1 | K385, blocks no: a PUT's hard-failure mask describes the last attempt | Per the row, it lands after K379 and the times change; re-gate then |
-| `claude/san-runner` | 17 / 0 | Sanitizer entry classes, parallel SANT/SANA and measured budgets (test tooling) | Compare with Codex piece E's sanitizer changes first, so that one set lands; `make docs-check`; budgets from eight copies |
+| `claude/san-runner` | 17 / 0 | Sanitizer entry classes, parallel SANT/SANA and measured budgets (test tooling) | The gates session compares with Codex piece E's sanitizer changes first, so that one set lands; `make docs-check`; budgets from eight copies |
 | `claude/d127-fixed-count` | 9 / 0 | D127: qualify d3 and d4 do a fixed amount of work with counted coverage (scripts and a page) | Qualify unit tests on a host; docs-check; the user's ruling the page asks for (`--load-s`) |
 | `claude/k396-drain-unit` | 1 / 0 | K396's owed unit | Land with K396's fix as its red-before, not alone |
 | `claude/k360-write-cost` | 12 / 4 | K360: 64 MiB memtable default, and the WAL replay fix `6abda4a66` | Held: a new default needs the user; the replay fix lands with K369 (row ruling). Alpha 1.2 |
@@ -56,7 +56,7 @@ The user's own tracker branches, `claude/lucid-raman-abb17e` and `claude/tracker
 | Branch | Where |
 |---|---|
 | `claude/k387-member`, `claude/k211-content-triage`, `claude/rdma-rows-harness` | 0 unique commits: every change has an equivalent in devel |
-| `claude/k397-admit` | Its src change (`inode_rpc.c`) and the K397 and K372 scripts are byte-identical in devel. Only its notes on the by-hand page differ; the K397 row carries those findings (waves 7xx-8xx). Can go once fable agrees the page needs no diff |
+| `claude/k397-admit` | Nothing devel lacks (fable, Dec 17): its src and scripts are byte-identical in devel; the two files that differ are newer in devel (the by-hand page's corrected xefs2 sentence and later K397 1b sections; `tests/k171_wait_stubs.h`'s atomic stall-mark counter, ae1b3073d). No page diff needed |
 | `claude/k386-note`, `claude/k386-whole`, `claude/k386-evidence` | Contained in devel |
 
 ### C. Superseded or given up
