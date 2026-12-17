@@ -208,10 +208,12 @@ static void print_member_recovery(const char *host, uint16_t port)
             break;
         }
         if (state)
-            printf("      recovery state=%s incarnation=%llu forward_failures=%llu%s%.*s\n",
+            printf("      recovery state=%s incarnation=%llu forward_failures=%llu%s%.*s%s\n",
                    state, (unsigned long long)v->incarnation,
                    (unsigned long long)v->forward_failures, v->reason[0] ? " " : "",
-                   (int)sizeof(v->reason), v->reason);
+                   (int)sizeof(v->reason), v->reason,
+                   (v->state == EFS_RECOVERY_RUNNING || v->state == EFS_RECOVERY_FAILED)
+                       ? " store fenced (COMMIT refused)" : "");
     }
     free(reply);
     close(fd);

@@ -92,9 +92,9 @@ class Status(unittest.TestCase):
         self.assertEqual(len(blocks), 11)
         expected = ['skipped (member down)', 'unavailable (connect)', 'unavailable (request)',
                     'invalid (type)', 'invalid (length)', 'invalid (state=99)', 'state=NONE forward_failures=206',
-                    'state=RUNNING incarnation=107 forward_failures=207 waiting on peer',
+                    'state=RUNNING incarnation=107 forward_failures=207 waiting on peer store fenced (COMMIT refused)',
                     'state=VERIFIED incarnation=108 forward_failures=208',
-                    'state=FAILED incarnation=109 forward_failures=209 waiting on peer']
+                    'state=FAILED incarnation=109 forward_failures=209 waiting on peer store fenced (COMMIT refused)']
         for i, (block, message) in enumerate(zip(blocks[1:], expected)):
             with self.subTest(member=i):
                 lines = block.splitlines()
