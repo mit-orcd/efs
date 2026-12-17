@@ -29,6 +29,10 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+## D144 — An unanswered file creation returns EIO, not EBUSY (user, Dec 17)
+
+Relayed by fable. Question: "Should a file creation that gets no answer in 30 s return EIO instead of EBUSY?" Shown: open() with O_CREAT returns EIO instead of EBUSY when the existing 30 s wait (or the caller's deadline) runs out; a request not yet sent at that point is cancelled; no new limit, retry or timeout; K372 stays open and blocking because a request already sent can still create the file (wave 814 check: 3 of 13). Answer: "Yes, return EIO". Covers Codex commits 10442669c and 50aeb4d69, to land without their scripts/evidence/k372/retained.py hunks once claude/val-d is green on Linux (make -i test against devel, tsan); client only, no protocol number. Not covered: mknod() keeping EBUSY in the same situation (to the user after val-d's explanation), and the write-retry experiment (120c6795d plus the three lines of f70160513).
+
 ## D143 — Codex agents may run test-only modified builds on their own test machines (user, Dec 15)
 
 Relayed by fable. Question: "May Codex agents run test-only modified builds on their own test machines when a queued task asks for it?" (codex-2 asked before running the three scratch server variants of its K356 task, its brief having been measurement and source reading only). Answer: "Yes, test-only builds". Covers all six agents' queued tasks. Unchanged: scratch diffs only, never a branch, merge or push; no new default or bound proposed; hosts by tracker checkout (D134, D142).
