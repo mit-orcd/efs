@@ -8,6 +8,7 @@ shrink every 1.3 s was never swept, the history reached 32 entries and ftruncate
 import os, subprocess, tempfile
 from pathlib import Path
 import csrc
+from sanitize_env import cflags, timeout, wrap
 root = Path(__file__).resolve().parents[1]
 s = csrc.module('raft_host', 'EFS_TRUNC_PICK_SOURCE')
 a = s.index('#define TRUNC_AGE_SLOTS')
@@ -246,5 +247,5 @@ with tempfile.TemporaryDirectory(prefix='efs-trunc-pick-') as tmp:
     p = Path(tmp) / 'test.c'
     p.write_text(code)
     subprocess.run([os.environ.get('CC', 'cc'), '-std=gnu11', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function',
-                    '-I' + str(root / 'include'), str(p), '-o', str(p.with_suffix(''))], check=True)
-    subprocess.run([str(p.with_suffix(''))], check=True, timeout=5)
+                    *cflags(), '-I' + str(root / 'include'), str(p), '-o', str(p.with_suffix(''))], check=True)
+    subprocess.run(wrap() + [str(p.with_suffix(''))], check=True, timeout=timeout(5))

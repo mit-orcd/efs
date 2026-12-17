@@ -448,7 +448,7 @@ State: `trunc_age[]` (first-seen time of each history entry) and `trunc_work[]` 
 
 Entry points: none public. In file: `host_gc_trunc_pass` (the GC thread).
 
-Functions: `trunc_slot` `trunc_sweep_due` `trunc_pick` `trunc_work_drop` `trunc_pass_room` `trunc_scan_cb` `trunc_lanes_stamps` `trunc_stamps` `host_gc_trunc_pass`
+Functions: `trunc_hash` `trunc_slot` `trunc_stride` `trunc_sweep_due` `trunc_work_slot` `trunc_pick` `trunc_work_drop` `trunc_pass_room` `trunc_scan_cb` `trunc_lanes_stamps` `trunc_stamps` `host_gc_trunc_pass`
 
 Logs: no keyed lines in [diagnostics](diagnostics.md).
 
