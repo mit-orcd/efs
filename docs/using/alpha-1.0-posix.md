@@ -162,6 +162,30 @@ known gaps below; a coverage claim is not fresh execution on this audit base.
 | P33 | K370: `fsync()` or `close()` `EIO` after the report of the written data took the whole 30 s | The call returns -1 with `EIO` after about 30 s although the data may be stored; a later `fsync()` can return 0. Treat the outcome as unknown: read the data back, or write again and `fsync()` | Not in the POSIX suite (seven mounts on one host, saturated disk) | Known limitation of alpha 1.0 (user, Dec 13), release notes L35; alpha 1.3 |
 | P34 | K347: `read()` waiting behind a held-up `write()` of the same file | `read()` of two or more chunks of the written range returns -1 with `EIO` after about 16 s, and the wait cannot be interrupted | Not in the POSIX suite; not reproduced on a mount | Accepted limit (D125), release notes L37 |
 | P35 | K356 (D141, L43): space returns late after `unlink()` on a full file system | After `unlink()` on a full file system, `write()`, `fsync()` and `close()` may return `ENOSPC` until the deleted file's space has returned, a delay that grows with the amount deleted; data already confirmed is not affected and the same write succeeds on retry once the space is back. XFS frees the space at once | none (VM fixture in K356) | Accepted for alpha 1.0 (D141); fix in alpha 1.1 |
+| P36 | Asynchronous direct I/O | With the mount declining `FUSE_CAP_ASYNC_DIO`, a thread using libaio on an `O_DIRECT` file can wait in `io_submit()` for each request. Small random I/O can slow sharply. | K388, one file per job, L40 | Accepted cost (D129). |
+| P38 | Bytes refused permanently | When the members permanently refuse the bytes, the failed flush discards them and releases cache rights. Both mounts see the stored version. A later `fsync()` can succeed without storing the discarded bytes. | K190, K236, L42 | D86 requires discard. D128 forbids discarded bytes from reappearing. |
+| P39 | Other calls blocked by a dead client | In the K388 design a dead client can also block truncates and overlapping writes on a file it held open. The affected calls fail with `EIO` after their no-progress budget until the operator fences the session. | Wider scope of P25 and L30 | D133. Exact coverage depends on the member design. |
+| P41 | Writer outcome after P34 | An error from the blocked `read()` does not tell the reader whether the concurrent `write()` succeeded. That write can still finish successfully. | K347 | D125 |
+| P43 | A gap below another writer’s data | If one mount dies before sending its bytes and another has stored bytes farther along, the later bytes keep their offsets and the gap reads as zeros. The lost write alone cannot extend the file. | K190 | D72 |
+| P44 | Space after a shrink | `ftruncate()` can expose the new size before `statfs()` shows the space back. | Logical truncate | D25 allows deferred reclamation only. |
+| P45 | Eviction of an idle query | A new query can evict the least recently used idle stream when a member’s 16 slots are full. The next page of the evicted stream fails as stale. If every stream is busy the new query is refused. | K169 | D62 |
+| P46 | First writes and extending writes | First writes to an existing file can take extra time to obtain cache rights. Extending a file can also be slower because `fsync()` waits for all publication records to apply. | K236 and K190. The D75 comparison measured 17–28% slower extending streams. | D73, D75, D83. D83 gives a new file's rights in the create; existing files keep the cost of their first writes. |
+| P47 | A flush making progress | Continued fragment acknowledgements can keep `write()` or `close()` waiting beyond 30 s. The progress budget measures time without progress. | K171, K172 | D64, D80 |
+
+**Rare errors and test observations (D67)**
+
+These observations include probes and tests that never failed on a mount. The register distinguishes them from accepted behavior.
+
+| Row | What happened | Scope |
+| --- | --- | --- |
+| K215 | A late publication step near a shrink or outstanding append can leave `read()` failing with `EBUSY` or `fsync()` and `close()` failing with `EIO` until cleanup or append close. | Three apply-level orders only. Stored data remained correct. |
+| K213 | Four intermittent test failures concerned tracing, an internal busy reply, a delayed daemon exit and missing statistics. Application calls succeeded with correct bytes. | Only these four are parked. The separate `test_k122_same_chunk` case blocks alpha. |
+| K337 | During rolling restarts with quorum, `rename()` returned `EIO` once. | No repeat in 20 runs and 180 restarts. Stored data correct. |
+| K346 | A `truncate()` from 300 MiB to 10 MiB reported `EIO` or `EBUSY` but the size changed. | One of nine runs on an unlanded K342 patch. No sighting on devel. |
+| K350 | On node9900, a new fragment’s first write to XFS sometimes returned its full count with about 6 ms of system CPU instead of under 1 ms. | Regional and transient. Correct bytes. Warning and guide remain in VERIFY. |
+| K348 | With seven mounts on a saturated disk, `fsync()` failed with `EIO` despite stored data. | K348’s corrected account records four in about 60 runs, one waiting on the append lock and three at PUT. P33 concerns REPORT. |
+| K375 | After a stale refusal, `unlink()` retried with the current identity returned `EIO` once. | One of six loaded test runs, none in the following 20. Stored data correct. |
+| K390 | Beside another mount’s append, `fstat()` reported a size 1,728 bytes short after an unaligned 1 MiB `pwrite()` and successful `fsync()`. | One of 24, then zero in 4,792 traced runs. Stored bytes for that write remain unknown. |
 
 These requirements are **not waived as alpha limitations**: no unexplained
 loss of acknowledged bytes or directory names, and no EIO from ordinary
