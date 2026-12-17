@@ -32,7 +32,7 @@ static uint64_t report_clock_ms(void){struct timespec t;clock_gettime(CLOCK_MONO
 static uint64_t efs_client_rpc_deadline_ms(void){return deadline;}
 static int efs_client_rpc_past_deadline(void){return deadline && report_clock_ms()>=deadline;}
 static int efs_net_remaining_ms(int cap){if(!deadline)return cap;uint64_t now=report_clock_ms();if(now>=deadline)return 0;return deadline-now<(uint64_t)cap?(int)(deadline-now):cap;}
-static volatile int down3;static unsigned dropped3,touched3;
+static _Atomic int down3;static unsigned dropped3,touched3;
 static int dcalls,w21,w23,op3;static unsigned dials3;
 static int efs_client_node_is_down(efs_node_id_t n){if(mode==21)return n==3&&dcalls++>=1;return n==3&&down3;}
 static int efs_client_op_silent(efs_node_id_t n){return n==3&&op3;}
