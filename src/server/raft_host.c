@@ -13598,6 +13598,7 @@ struct trunc_scan_ctx {
     efs_ino_t ino[TRUNC_SCAN_INODES];
     uint64_t gen[TRUNC_SCAN_INODES];
     uint32_t n, skip_len;
+    int malformed;
     uint8_t skip[11];
 };
 static int trunc_scan_cb(void *user, const uint8_t *key, uint32_t klen,
@@ -13606,8 +13607,13 @@ static int trunc_scan_cb(void *user, const uint8_t *key, uint32_t klen,
     struct trunc_scan_ctx *c = user;
     if (klen == c->skip_len && !memcmp(key, c->skip, klen))
         return 0;
-    if (klen != 11 || key[2] != EFS_KV_KIND_TRUNC_PENDING || vlen != 8)
+    /* Keep scanning for independent work. An invalid marker cannot
+     * authorize even a lookup, and the page cannot certify a drain. */
+    if (klen != 11 || key[2] != EFS_KV_KIND_TRUNC_PENDING || vlen != 8 ||
+        !rd64be(key + 3) || !rd64be(val)) {
+        c->malformed = 1;
         return 0;
+    }
     c->ino[c->n] = rd64be(key + 3);
     c->gen[c->n] = rd64be(val);
     return ++c->n == TRUNC_SCAN_INODES;
@@ -13727,16 +13733,16 @@ static struct trunc_pass_result host_gc_trunc_pass(struct efs_raft_host *h, uint
     int scan_rc = host_gc_scan_work(h, prefix, sizeof(prefix),
                                   c.skip_len ? c.skip : NULL, c.skip_len,
                                   trunc_scan_cb, &c, resume, &resume_len, sizeof(resume));
-    if (scan_rc < 0) {
+    if (scan_rc < 0 || c.malformed)
         __atomic_fetch_add(&h->s->gc_scan_errors, 1, __ATOMIC_RELAXED);
+    if (scan_rc < 0)
         return result;
-    }
     /* A page can consist entirely of tombstones or the inclusive
      * resume key. Keep the last positive sample until a complete
      * traversal from the prefix start has seen no pending markers. */
     if (!c.skip_len)
         h->trunc_scan_nonempty[gi] = 0;
-    if (c.n)
+    if (c.n || c.malformed)
         h->trunc_scan_nonempty[gi] = 1;
     if (c.n || (!scan_rc && !h->trunc_scan_nonempty[gi]))
         __atomic_store_n(&h->s->gc_trunc_seen[gi], c.n, __ATOMIC_RELAXED);
