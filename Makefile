@@ -704,6 +704,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_k136_create_stamp.py
 	python3 tests/test_k136_digest_kinds.py
 	python3 tests/test_k136_stage_hint_fill.py
+	python3 tests/test_k381_stage_hint_unhosted.py
 	python3 tests/test_graph_community_labels.py
 	python3 tests/test_leader_placement.py
 	python3 tests/csrc.py
@@ -745,6 +746,8 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_lookup_parent_boundary.py
 	python3 tests/test_storage_capacity.py
 	python3 tests/test_status_version.py
+	python3 tests/test_status_capacity.py
+	python3 tests/test_k383_status.py
 	python3 tests/test_create_credentials.py
 	python3 tests/test_permission_groups.py
 	python3 tests/test_chown_permissions.py
@@ -1172,6 +1175,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_trunc_gc_fairness.py
 	python3 tests/test_k_trunc_pick.py
 	python3 tests/test_k379_trunc_unhosted.py
+	python3 tests/test_statfs_refresh_order.py
 	python3 tests/test_tiny_overload_oracle.py
 	python3 tests/test_session_register_verdict.py
 	python3 tests/test_namespace_session_apply.py

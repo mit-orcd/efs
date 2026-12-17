@@ -173,24 +173,47 @@ static void status_leader_placement(const struct efs_node *nodes, const uint8_t 
     free(r);
 }
 
-/* K383: a member whose store recovery is running or FAILED refuses COMMIT; say so under its line. */
+/* K383: one diagnostic sample. Keep it distinct from sync-status root evidence. */
 static void print_member_recovery(const char *host, uint16_t port)
 {
     int fd = efs_connect_declared(host, port);
-    if (fd < 0)
+    if (fd < 0) {
+        puts("      recovery unavailable (connect)");
         return;
+    }
     efs_set_recv_timeout(fd, EFS_STATUS_PROBE_MS);
     efs_set_send_timeout(fd, EFS_STATUS_PROBE_MS);
     uint8_t type = 0;
     void *reply = NULL;
     uint32_t len = 0;
-    if (send_recv(fd, EFS_MSG_SYNC_STATS, NULL, 0, &type, &reply, &len) == 0 &&
-        type == EFS_MSG_SYNC_STATS_REPLY && len == sizeof(struct efs_msg_sync_stats_reply)) {
+    if (send_recv(fd, EFS_MSG_SYNC_STATS, NULL, 0, &type, &reply, &len) != 0) {
+        puts("      recovery unavailable (request)");
+    } else if (type != EFS_MSG_SYNC_STATS_REPLY) {
+        puts("      recovery invalid (type)");
+    } else if (!reply || len != sizeof(struct efs_msg_sync_stats_reply)) {
+        puts("      recovery invalid (length)");
+    } else {
         const struct efs_recovery_stats *v = &((const struct efs_msg_sync_stats_reply *)reply)->recovery;
-        if (v->state == EFS_RECOVERY_RUNNING || v->state == EFS_RECOVERY_FAILED)
-            printf("      recovery %s: store fenced (COMMIT refused), forward_failures=%llu %.*s\n",
-                   v->state == EFS_RECOVERY_FAILED ? "FAILED" : "running",
-                   (unsigned long long)v->forward_failures, (int)sizeof(v->reason), v->reason);
+        const char *state = NULL;
+        switch (v->state) {
+        case EFS_RECOVERY_NONE:
+            printf("      recovery state=NONE forward_failures=%llu\n",
+                   (unsigned long long)v->forward_failures);
+            break;
+        case EFS_RECOVERY_RUNNING:  state = "RUNNING"; break;
+        case EFS_RECOVERY_FAILED:   state = "FAILED"; break;
+        case EFS_RECOVERY_VERIFIED: state = "VERIFIED"; break;
+        default:
+            printf("      recovery invalid (state=%u)\n", v->state);
+            break;
+        }
+        if (state)
+            printf("      recovery state=%s incarnation=%llu forward_failures=%llu%s%.*s%s\n",
+                   state, (unsigned long long)v->incarnation,
+                   (unsigned long long)v->forward_failures, v->reason[0] ? " " : "",
+                   (int)sizeof(v->reason), v->reason,
+                   (v->state == EFS_RECOVERY_RUNNING || v->state == EFS_RECOVERY_FAILED)
+                       ? " store fenced (COMMIT refused)" : "");
     }
     free(reply);
     close(fd);
@@ -354,6 +377,8 @@ static int cmd_status(int argc, char **argv)
         }
         if (up)
             print_member_recovery(list->nodes[i].addr, list->nodes[i].port);
+        else
+            puts("      recovery skipped (member down)");
         char paths[EFS_MAX_PATH];
         strncpy(paths, list->nodes[i].storage_path, sizeof(paths) - 1);
         paths[sizeof(paths) - 1] = '\0';
@@ -383,9 +408,15 @@ static int cmd_status(int argc, char **argv)
         format_bytes(usable_used, used_s, sizeof(used_s));
         format_bytes(usable_free, free_s, sizeof(free_s));
         format_bytes(usable_cap, cap_s, sizeof(cap_s));
-        double pct = 100.0 * (double)usable_used / (double)usable_cap;
-        printf("Usable (2+1 logical): used=%s  free=%s  capacity=%s (%.1f%%; filesystem capacity)\n",
-               used_s, free_s, cap_s, pct);
+        /* Valid samples can still leave fewer than three nonzero members. */
+        if (usable_cap) {
+            double pct = 100.0 * (double)usable_used / (double)usable_cap;
+            printf("Usable (2+1 logical): used=%s  free=%s  capacity=%s (%.1f%%; filesystem capacity)\n",
+                   used_s, free_s, cap_s, pct);
+        } else {
+            printf("Usable (2+1 logical): used=%s  free=%s  capacity=%s (n/a; filesystem capacity)\n",
+                   used_s, free_s, cap_s);
+        }
         /* Machine consumers must not reconstruct bytes from rounded TiB. */
         printf("Usable bytes: used=%llu free=%llu capacity=%llu\n",
                (unsigned long long)usable_used, (unsigned long long)usable_free,
