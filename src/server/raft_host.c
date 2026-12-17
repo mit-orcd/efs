@@ -13859,7 +13859,10 @@ static struct trunc_pass_result host_gc_trunc_pass(struct efs_raft_host *h, uint
     /* The scan may have filled a page that this time slice could not finish.
      * Resume after the last VISITED inode, never past unattempted candidates.
      * Partial/BUSY inodes retain their durable marker and return on the wrap. */
-    if (visited < c.n && visited) {
+    /* A full callback page stops before the LSM supplies a work
+     * cursor. Even if every row deferred without spending a proposal,
+     * resume after the last visited key so later rows get a turn. */
+    if (visited && (visited < c.n || (scan_rc > 0 && !resume_len))) {
         memcpy(h->trunc_cursor[gi], prefix, sizeof(prefix));
         wr64be(h->trunc_cursor[gi] + 3, c.ino[visited - 1]);
         h->trunc_cursor_len[gi] = 11;
