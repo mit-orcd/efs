@@ -2080,13 +2080,13 @@ Fable asked the user whether alpha 1.0 accepts the price of the K388 d3 order fi
 
 The price as measured (fcstor006, one mount, fio libaio O_DIRECT, queue depth 16, 10 s cells, two runs, before to after): 4 KiB random reads, 1 job about 8,000 to 1,050 IOPS and 4 jobs about 7,500 to 2,700; 4 KiB random writes, 1 job about 2,480 to 1,260 and 4 jobs unchanged; 1 MiB reads and writes about equal with 1 job and faster with 4; the synchronous 4 KiB 4-job read 5 to 14% lower. What follows: d3 lands on its gates (tsan-check passed; make -i test on the head merged with K392 owed); the release notes carry it as L40. The one-binary price reruns (mount-time switch, a null pair, the 4-job cell alone) finish the figures; a price materially larger than the above goes back to the user.
 
-No limit: bytes of a call that returned an I/O error never appear later (user, Dec 13)
+### D128 — No limit: bytes of a call that returned an I/O error never appear later (user, Dec 13)
 
 Fable asked the user: "Do you accept the known limit for alpha 1.0 that bytes from a call that returned an I/O error can still appear later, if a server holding a copy was frozen for more than about a minute and nothing newer was written over that range?" The user's answer: "NO".
 
 What follows (fable): the K382 residual is closed in alpha 1.0. The pin route (abort records the seq on the tickets of a publication with no staged unit; 80+ lines, a variable-length pin row and a command to the lane shards) moves from alpha 1.1 into the cut prerequisites as [K389](../status/k/K389.md), blocks yes. No release-note limit for it. Design to fable before code: what is pinned, who releases it, what a frozen member does with a received REPORT on resume, whether the wire changes (if so it shares the times fix's protocol bump; if not, the times fix lands on its own gate and the pin route follows). The P sentence is stated without the exception.
 
-d3 and d4 run a fixed amount of work, not a fixed time; elapsed time is the tracked figure (user, Dec 13)
+### D127 — d3 and d4 run a fixed amount of work, not a fixed time; elapsed time is the tracked figure (user, Dec 13)
 
 The user, Dec 13, relayed by fable, on the d3/d4 ceiling question: "there shouldn't be a time component for testing quality of written files. rather than 10 minutes, choose abs amount of files so you can always track time elapsed on host". Neither option (a) (keep the ceilings, a crossing is a red) nor (c) (a ceiling derived from files verified) is taken; the (c) page on `claude/c4-verify-ceiling` is superseded and the branch is deleted. No ceiling changes anywhere.
 

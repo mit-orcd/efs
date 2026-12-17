@@ -74,7 +74,7 @@ The user's own tracker branches, `claude/lucid-raman-abb17e` and `claude/tracker
 | `claude/k342-loop-arm` | 17 / 15 | Yes, K342 (waves 913-915), 33 of 36. Contains `deadline_note` |
 | `claude/k387-proof1-diag` | 19 / 15 | K387 proofs page. Contains `deadline_note` |
 | `claude/k393-k342-diag` | 16 / 15 | K393 and K342 notes. Contains `deadline_note` |
-| `claude/k367-gstamps` | 5 / 10 | K342 and K367 pages ("do not merge" commits). The K342 rerun page says it stays for the rerun, so it can go once K342's table is done |
+| `claude/k367-gstamps` | 5 / 10 | K342 and K367 pages ("do not merge" commits). STILL NEEDED (section C, Dec 17): K367's cause is not stamped, and the K347 page says to rerun with these stamps; it stays |
 | `claude/k342-rerun-diag` | 25 / 7 | K342 rerun page. Its newer page text and `cut_readback.py` are not in devel: land the page only, then delete |
 | `claude/k386-trace` | 28 / 9 | K386 trace page. The page differs from devel: land the page only, then delete. K386 still owes a run with these lines |
 | `claude/k387-design` | 1 / 0 | Its scripts are in devel; the design page differs: land the page, then delete |
@@ -95,3 +95,9 @@ There are two protocol claims: K398 and `times-fix` both declare protocol 26.
 9. **The docs-only pages from group D**, any time, as one documents landing.
 
 Not ordered here: pieces C and D, K360's default and the MANIFEST format, which wait for the user.
+
+## Dec 17 rulings (fable)
+
+- `claude/san-runner` does not land before alpha 1.0: train 1 carries the sanitizer entries in today's format. Bundle in `/Users/mike/git/efs-bundles/san-runner.bundle`; the runner can be reopened after alpha.
+- `claude/k393-k342-diag` and `claude/k367-gstamps` are still needed (section C).
+- Bundles live in `/Users/mike/git/efs-bundles/`, outside the repository.
