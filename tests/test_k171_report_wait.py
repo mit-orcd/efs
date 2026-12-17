@@ -7,6 +7,9 @@ ends, and when a REPORT leaves it.
 The real slots, acceptance gate and record budget of write.c, over the real
 progress.c with a stopped clock. No daemon or mount.
 """
+if not __debug__:
+    raise SystemExit('K171 REPORT requires Python assertions')
+
 from pathlib import Path
 import os,re,shlex,subprocess,tempfile
 from sanitize_env import cflags, wrap
@@ -78,7 +81,43 @@ static void meta_flush_queue(efs_ino_t ino, unsigned delay_ms) {
 }
 #define REPORT_LANDED_CHUNKS 8192u
 __thread void (*efs_client_recall_progress)(efs_ino_t); /* efs_fuse/delegation.c; report_applied calls it */
-'''+structure('dirty_snap')+''.join(function(n) for n in ('dirty_set_ensure','dirty_set_put','dirty_set_has','idirty_find'))+slots+budget+function('idirty_free')+function('report_idle_ask')+function('report_landed_note')+function('dirty_snap_take_record')+function('dirty_snap_free')+function('report_release')+function('dirty_snap_save_locked')+function('pub_wait_end_ms')+function('write_accept_begin')+function('write_accept_end')+function('report_applied')+r'''
+/* Only the acquiring thread, only while saving this snapshot. Fail the
+ * actual allocation, including either half of the parallel array growth. */
+enum snap_fault { HEALTHY, HELD_KEYS, INO_KEYS, CHUNK_INOS, CHUNK_IDXS };
+static __thread enum snap_fault fault;
+static __thread unsigned failed_allocs, failed_takes, skip_alloc;
+static __thread enum snap_fault allocating;
+static int fail_once(enum snap_fault site) {
+    if (fault == HEALTHY || fault != site) return 0;
+    if (skip_alloc) { skip_alloc--; return 0; }
+    fault = HEALTHY;
+    failed_allocs++;
+    return 1;
+}
+#define calloc(n,s) (fail_once(allocating) ? NULL : calloc(n,s))
+'''+structure('dirty_snap')+function('dirty_set_ensure')+r'''
+#undef calloc
+'''+''.join(function(n) for n in ('dirty_set_put','dirty_set_has','idirty_find'))+slots+budget+function('idirty_free')+function('report_idle_ask')+function('report_landed_note')+r'''
+#define dirty_set_ensure(keys,mask,count) \
+    (allocating = (keys) == &ds->held_keys ? HELD_KEYS : INO_KEYS, dirty_set_ensure(keys,mask,count))
+#define realloc(p,n) (fail_once((void *)&(p) == &ds->chunk_inos ? CHUNK_INOS : CHUNK_IDXS) ? NULL : realloc(p,n))
+'''+function('dirty_snap_take_record')+r'''
+#undef realloc
+#undef dirty_set_ensure
+static int observe_take(struct dirty_snap *ds, struct ino_dirty *r) {
+    int rc = dirty_snap_take_record(ds, r);
+    allocating = HEALTHY;
+    if (rc) {
+        assert(rc == -1 && r->ino == 42);
+        failed_takes++;
+    }
+    return rc;
+}
+#define dirty_snap_take_record observe_take
+'''+function('dirty_snap_free')+function('report_release')+function('dirty_snap_save_locked')+function('pub_wait_end_ms')+function('write_accept_begin')+function('write_accept_end')+function('report_applied')+''.join(
+    function(n) for n in ('pack_dirty_chunk', 'idirty_get', 'efs_client_mark_ino_dirty',
+                          'efs_client_mark_chunk_dirty', 'dirty_snap_remark_locked'))+r'''
+#undef dirty_snap_take_record
 /* A STALE replay of two chunks: the real fan-out and PUT reply; only the fan's own thread gets a reply. */
 #define REPLAY_THREADS 16
 #define EFS_ERR_DRAIN_BUDGET (-1000)
@@ -111,8 +150,8 @@ static int dcache_replay_stale_ex(efs_ino_t ino,uint32_t ci,int absent){
     return EFS_OK;
 }
 '''+''.join(function(n) for n in ('own_wait_expired','replay_fan_thread','replay_fan_run'))+'''
-static void report_takes(int pub, struct dirty_snap *out) {
-    efs_ino_t only_ino = 0; struct dirty_snap ds = {0};
+static void report_takes(int pub, efs_ino_t only_ino, struct dirty_snap *out) {
+    struct dirty_snap ds = {0};
 '''+taken+'''    *out = ds;
 }
 '''+r'''
@@ -588,6 +627,296 @@ static void a_failed_report_is_asked_for_after_one_that_works(void) {
     quiet();
 }
 
+static int take_whole(struct dirty_snap *ds) {
+    pthread_mutex_lock(&g_client.dirty_mu);
+    int slot = pub_enter_locked(0, 1, NULL, 0);
+    assert(slot >= 0);
+    report_takes(slot, 0, ds);
+    pthread_mutex_unlock(&g_client.dirty_mu);
+    return slot;
+}
+
+/* Buckets 42 and 43 are visited in order. Check the actual chunk pairs,
+ * not held_keys: whether the holder excludes a waiter is tested below. */
+static void check_taken(const struct dirty_snap *ds, unsigned chunks) {
+    assert(!ds->ino_count && ds->chunk_count == chunks);
+    assert(!idirty_find(42) && !idirty_find(43));
+    if (chunks) assert(ds->chunk_inos[0] == 42 && ds->chunk_idxs[0] == 7);
+    if (chunks == 3) {
+        assert(ds->chunk_inos[1] == 42 && ds->chunk_idxs[1] == 11);
+        assert(ds->chunk_inos[2] == 43 && ds->chunk_idxs[2] == 5);
+    }
+}
+
+/* K384: the first whole REPORT fails. Only the retry can hold the waiter.
+ * Use a fresh retry for each waiter so the sleep barrier belongs to it. */
+static void retry_after_failure(unsigned chunks, efs_ino_t waiter) {
+    struct dirty_snap first = {0}, retry = {0};
+    pthread_mutex_lock(&g_client.lock);
+    if (chunks) efs_client_mark_chunk_dirty(42, 7);
+    if (chunks == 3) {
+        efs_client_mark_chunk_dirty(42, 11);
+        efs_client_mark_chunk_dirty(43, 5);
+    }
+    int slot = take_whole(&first);
+    check_taken(&first, chunks);
+    dirty_snap_remark_locked(&first);
+    report_release(slot, 0, &first);
+    dirty_snap_free(&first);
+    quiet();
+    struct ino_dirty *r = idirty_find(42);
+    if (chunks) assert(r && !r->ino_marked && r->chunk_count == (chunks == 3 ? 2u : 1u));
+    else assert(!r);
+    r = idirty_find(43);
+    if (chunks == 3) assert(r && !r->ino_marked && r->chunk_count == 1);
+    else assert(!r);
+    slot = take_whole(&retry);
+    pthread_mutex_unlock(&g_client.lock);
+    check_taken(&retry, chunks);
+
+    struct caller f = { .kind = REPORT, .ino = waiter, .scoped = 1 };
+    unsigned n = SLEPT();
+    run(&f);
+    UNTIL(DONE(f) || SLEPT() > n);
+    if ((chunks && waiter == 42) || (chunks == 3 && waiter == 43)) {
+        if (DONE(f)) {
+            fprintf(stderr, "K384: waiter %llu bypassed retry holding %u restored chunks\n",
+                    (unsigned long long)waiter, chunks);
+            exit(1);
+        }
+        report_release(slot, 0, &retry);
+        end(&f);
+    } else {
+        assert(DONE(f) && SLEPT() == n);
+        end(&f);
+        report_release(slot, 0, &retry);
+    }
+    assert(f.rc >= 0);
+    dirty_snap_free(&retry);
+    g_client.meta_flush_started = 1;
+    report_ask_failed();
+    g_client.meta_flush_started = 0;
+    assert(!pub_failed_n && !queued_n);
+    quiet();
+}
+
+/* Exercise the allocation exit of report_dirty_ino_run, including slot
+ * release, delayed drain and the return code. Stand in for its table unlock. */
+static void report_snapshot_unlock(efs_ino_t ino) {
+    (void)ino;
+    assert(!pthread_mutex_unlock(&g_client.lock));
+}
+/* K236/D86: real slots and marks, no cache or network. Capture the normal
+ * discard diagnostic here so it cannot change the gate's pressure output. */
+static void report_snapshot_lock(efs_ino_t ino) {
+    assert(ino == 42 && !pthread_mutex_lock(&g_client.lock));
+}
+static char discard_log[256];
+static unsigned discarded;
+static uint32_t indices[4];
+static int refused_slot;
+static int shared_take_back_chunk(efs_ino_t ino, uint32_t ci) {
+    assert(ino == 42 && discarded < 4);
+    assert(!pthread_mutex_trylock(&g_client.lock));
+    assert(!pthread_mutex_trylock(&g_client.dirty_mu));
+    assert(!idirty_find(42) && pub_has_locked(42) == !refused_slot);
+    pthread_mutex_unlock(&g_client.dirty_mu);
+    pthread_mutex_unlock(&g_client.lock);
+    indices[discarded++] = ci;
+    return ci != 7; /* exactly one PUT still in upload */
+}
+#define fprintf(stream,...) snprintf(discard_log, sizeof(discard_log), __VA_ARGS__)
+'''+function('efs_dcache_take_back')+r'''
+#undef fprintf
+
+static void *discard_worker(void *arg) {
+    struct efs_wait_scope scope;
+    assert(!t_shared_call);
+    efs_wait_scope_enter(&scope, 0);
+    efs_dcache_take_back(42, 0, 0);
+    efs_wait_scope_leave(&scope);
+    return arg;
+}
+
+static void discard_case(int owner, int range, int refuse, enum snap_fault site) {
+    int cell = owner ? efs_dcache_shared_write_begin(42) : -1;
+    if (owner) assert(cell >= 0 && t_shared_call == 42);
+    efs_client_mark_ino_dirty(42);
+    efs_client_mark_chunk_dirty(42, 7);
+    efs_client_mark_chunk_dirty(42, 11);
+    efs_client_mark_chunk_dirty(42, 7);
+    efs_client_mark_chunk_dirty(43, 5);
+    assert(g_idirty_n == 2 && g_client.dirty_ino_count == 1 && g_client.dirty_chunk_count == 3);
+    discarded = 0;
+    refused_slot = refuse;
+    if (owner) {
+        /* A foreign D86 call must leave the listed writer's marks alone. */
+        pthread_t foreign;
+        assert(!pthread_create(&foreign, NULL, discard_worker, NULL));
+        assert(!pthread_join(foreign, NULL));
+        assert(!discarded && idirty_find(42) && idirty_find(42)->chunk_count == 2);
+        assert(strstr(discard_log, "marked=0 in_upload=0 "));
+        quiet();
+    }
+    discard_log[0] = 0;
+    if (refuse) {
+        fill(PUB_SLOTS);
+        unsigned n = SLEPT();
+        pthread_t blocked;
+        assert(!pthread_create(&blocked, NULL, discard_worker, NULL));
+        UNTIL(SLEPT() > n);
+        room(B, 0);
+        assert(!pthread_join(blocked, NULL));
+        assert(slots_used() == PUB_SLOTS && strstr(discard_log, "slot=-3:"));
+        unfill(0, PUB_SLOTS);
+    } else {
+        failed_allocs = failed_takes = 0;
+        fault = site;
+        efs_dcache_take_back(42, range ? 6 : 0, range ? 9 : 0);
+        if (failed_allocs)
+            fprintf(stderr, "K384 discard: faults=%u failed_takes=%u live=%zu marks=%llu calls=%u %s",
+                    failed_allocs, failed_takes, g_idirty_n,
+                    (unsigned long long)g_client.dirty_chunk_count, discarded, discard_log);
+        assert(!failed_allocs && fault == site);
+        fault = HEALTHY;
+    }
+    assert(strstr(discard_log, "marked=2 in_upload=1 "));
+    if (range) assert(discarded == 3 && indices[0] == 6 && indices[1] == 7 && indices[2] == 8);
+    else assert(discarded == 2 && indices[0] == 7 && indices[1] == 11);
+    if (owner) efs_dcache_shared_write_end(cell);
+    quiet();
+    assert(!idirty_find(42) && g_idirty_n == 1 && !g_client.dirty_ino_count && g_client.dirty_chunk_count == 1);
+    /* The next whole snapshot may carry 43 only. */
+    struct dirty_snap ds = {0};
+    pthread_mutex_lock(&g_client.lock);
+    int slot = take_whole(&ds);
+    pthread_mutex_unlock(&g_client.lock);
+    assert(!ds.ino_count && ds.chunk_count == 1 && ds.chunk_inos[0] == 43 && ds.chunk_idxs[0] == 5);
+    report_release(slot, 0, &ds);
+    dirty_snap_free(&ds);
+    assert(!g_idirty_n && !g_client.dirty_chunk_count);
+    quiet();
+}
+
+static int allocation_exit(int pub, efs_ino_t only_ino, struct dirty_snap ds) {
+    int fault_fail = 0;
+    void *crecs = NULL, *cseq = NULL, *irecs = NULL;
+    uint64_t extra_cap = 0;
+'''+run[run.index('    if (', run.index('#endif', run.index('int fault_fail = 0'))):run.index('    /* W41: a per-inode snapshot')]+r'''
+    return EFS_OK; /* would continue building the REPORT */
+}
+
+/* 41 fills the first allocation. Failing growth on 42 must leave both live. */
+static void late_take_failure(enum snap_fault site) {
+    struct dirty_snap ds = {0}, retry = {0};
+    pthread_mutex_lock(&g_client.lock);
+    for (unsigned i = 0; i < 64; i++) efs_client_mark_chunk_dirty(41, i);
+    efs_client_mark_chunk_dirty(42, 7);
+    pthread_mutex_lock(&g_client.dirty_mu);
+    g_client.meta_dirty = 1;
+    g_client.meta_dirty_ops = 9;
+    struct ino_dirty *first = idirty_find(41);
+    first->arrived = 1;
+    first->since_ms = 123;
+    int slot = pub_enter_locked(0, 1, NULL, 0);
+    assert(slot >= 0);
+    failed_allocs = failed_takes = 0;
+    skip_alloc = 1;
+    fault = site;
+    report_takes(slot, 0, &ds);
+    assert(!skip_alloc && fault == HEALTHY && failed_allocs == 1 && failed_takes == 1);
+    assert(ds.take_failed && !ds.chunk_count && !ds.ino_count && !ds.held_count);
+    assert(idirty_find(41) == first && first->arrived && first->since_ms == 123);
+    assert(g_client.meta_dirty && g_client.meta_dirty_ops == 9);
+    assert(g_idirty_n == 2 && g_client.dirty_chunk_count == 65);
+    pthread_mutex_unlock(&g_client.dirty_mu);
+    assert(allocation_exit(slot, 0, ds) == EFS_ERR_NOMEM);
+    pthread_mutex_lock(&g_client.lock);
+    slot = take_whole(&retry);
+    pthread_mutex_unlock(&g_client.lock);
+    assert(!retry.take_failed && retry.chunk_count == 65 && retry.held_count == 2);
+    assert(retry.meta_dirty && retry.dirty_ops == 9 && !g_client.meta_dirty && !g_client.meta_dirty_ops);
+    for (unsigned i = 0; i < 64; i++)
+        assert(retry.chunk_inos[i] == 41 && retry.chunk_idxs[i] == i);
+    assert(retry.chunk_inos[64] == 42 && retry.chunk_idxs[64] == 7);
+    report_release(slot, 0, &retry);
+    dirty_snap_free(&retry);
+    quiet();
+}
+
+static void partial_take(efs_ino_t only, int mixed, enum snap_fault site, efs_ino_t waiter) {
+    struct dirty_snap ds = {0}, retry = {0};
+    pthread_mutex_lock(&g_client.lock);
+    efs_client_mark_chunk_dirty(42, 7);
+    if (mixed) {
+        efs_client_mark_ino_dirty(42);
+        efs_client_mark_chunk_dirty(42, 11);
+    }
+    efs_client_mark_chunk_dirty(43, 5);
+    pthread_mutex_lock(&g_client.dirty_mu);
+    int slot = pub_enter_locked(only, 1, NULL, 0);
+    assert(slot >= 0);
+    failed_allocs = failed_takes = 0;
+    fault = site;
+    report_takes(slot, only, &ds);
+    assert(fault == HEALTHY && failed_allocs == (site != HEALTHY) && failed_takes == failed_allocs);
+    struct ino_dirty *r = idirty_find(42);
+    assert(!!r == (site != HEALTHY));
+    if (r) assert(r->ino_marked == mixed && r->chunk_count == 1u + mixed);
+    assert(ds.take_failed == (site != HEALTHY));
+    assert(!!idirty_find(43) == (only || ds.take_failed));
+    assert(ds.ino_count == (unsigned)(mixed && !ds.take_failed));
+    assert(ds.chunk_count == (ds.take_failed ? 0u : 1u + mixed + !only));
+    if (ds.take_failed)
+        assert(!ds.held_count && !ds.held_keys && !ds.ino_keys && !ds.chunk_inos && !ds.chunk_idxs);
+    else if (!only)
+        assert(ds.chunk_inos[ds.chunk_count-1] == 43 && ds.chunk_idxs[ds.chunk_count-1] == 5);
+    int held = only ? waiter == only : !ds.take_failed;
+    assert(pub_slot_holds(slot, waiter) == held);
+    pthread_mutex_unlock(&g_client.dirty_mu);
+    pthread_mutex_unlock(&g_client.lock);
+
+    struct caller f = { .kind = REPORT, .ino = waiter, .scoped = 1 };
+    unsigned n = SLEPT();
+    run(&f);
+    UNTIL(DONE(f) || SLEPT() > n);
+    assert(held ? !DONE(f) : DONE(f) && SLEPT() == n);
+    if (!held) end(&f);
+    pthread_mutex_lock(&g_client.lock);
+    if (ds.take_failed) {
+        assert(allocation_exit(slot, only, ds) == EFS_ERR_NOMEM);
+    } else {
+        /* A complete snapshot still re-marks on a later REPORT failure. */
+        dirty_snap_remark_locked(&ds);
+        report_release(slot, only, &ds);
+        dirty_snap_free(&ds);
+        pthread_mutex_unlock(&g_client.lock);
+    }
+    if (held) end(&f);
+    assert(f.rc >= 0);
+    quiet();
+
+    pthread_mutex_lock(&g_client.lock);
+    assert(g_idirty_n == 2 && g_client.dirty_chunk_count == 2u + mixed);
+    assert(g_client.dirty_ino_count == (unsigned)mixed);
+    slot = take_whole(&retry);
+    pthread_mutex_unlock(&g_client.lock);
+    assert(!g_idirty_n && !g_client.dirty_chunk_count && !g_client.dirty_ino_count);
+    assert(retry.held_count == 2 && pub_slot_holds(slot, 42) && pub_slot_holds(slot, 43));
+    assert(retry.ino_count == (unsigned)mixed && dirty_set_has(retry.ino_keys, retry.ino_mask, 42) == mixed);
+    assert(retry.chunk_count == 2u + mixed);
+    assert(retry.chunk_inos[0] == 42 && retry.chunk_idxs[0] == 7);
+    if (mixed) assert(retry.chunk_inos[1] == 42 && retry.chunk_idxs[1] == 11);
+    assert(retry.chunk_inos[1+mixed] == 43 && retry.chunk_idxs[1+mixed] == 5);
+    report_release(slot, 0, &retry);
+    dirty_snap_free(&retry);
+    g_client.meta_flush_started = 1;
+    report_ask_failed();
+    g_client.meta_flush_started = 0;
+    assert(!pub_failed_n && !queued_n);
+    quiet();
+}
+
 /* K384: a file with a chunk mark and no inode mark, taken by a whole-set REPORT: its own fsync() waits for that. */
 static void fsync_waits_for_a_whole_set_holding_its_chunk(void) {
     struct ino_dirty *r = calloc(1, sizeof(*r)); assert(r);
@@ -597,7 +926,7 @@ static void fsync_waits_for_a_whole_set_holding_its_chunk(void) {
     struct dirty_snap ds = {0};
     pthread_mutex_lock(&g_client.dirty_mu);
     int whole = pub_enter_locked(0, 1, NULL, 0); assert(whole >= 0);
-    report_takes(whole, &ds);
+    report_takes(whole, 0, &ds);
     pthread_mutex_unlock(&g_client.dirty_mu);
     assert(ds.chunk_count == 1 && !idirty_find(42));
     struct caller f = { .kind = REPORT, .ino = 42, .scoped = 1 };
@@ -665,6 +994,29 @@ int main(void) {
     a_holder_learns_it_was_waited_for();
     a_snapshot_leaves_a_held_inode();
     a_queue_behind_a_slot_wait_follows_the_slots();
+    assert(!pthread_mutex_init(&g_client.lock, NULL));
+    for (int mixed = 0; mixed <= 1; mixed++)
+        for (int site = HEALTHY; site <= CHUNK_IDXS; site++) {
+            if (!mixed && site == INO_KEYS) continue;
+            for (efs_ino_t waiter = 42; waiter <= 43; waiter++) {
+                partial_take(42, mixed, site, waiter);
+                partial_take(0, mixed, site, waiter);
+            }
+        }
+    discard_case(0, 0, 0, HEALTHY);
+    discard_case(1, 1, 0, HEALTHY);
+    discard_case(0, 0, 1, HEALTHY);
+    discard_case(0, 0, 0, HELD_KEYS);
+    discard_case(1, 1, 0, HELD_KEYS);
+    late_take_failure(CHUNK_INOS);
+    late_take_failure(CHUNK_IDXS);
+    retry_after_failure(1, 42);
+    retry_after_failure(1, 43);
+    retry_after_failure(0, 42);
+    retry_after_failure(3, 42);
+    retry_after_failure(3, 43);
+    retry_after_failure(3, 44);
+    puts("K384 restored chunk holds matching waiter through retry, other inode and empty controls PASS");
     fsync_waits_for_a_whole_set_holding_its_chunk();
     a_background_holders_records_renew_the_waiter();
     a_background_replays_acknowledgements_renew_the_waiter();
