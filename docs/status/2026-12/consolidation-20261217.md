@@ -25,7 +25,7 @@ Three sessions are enough:
 2. **Gates and landings:** the by-hand checks session. It holds the K398 worktree and knows the sliced-harness checks. It runs section 2's group A gates, and I land.
 3. **Host runs:** the K300+K342 session, which already knows the tracker, checkout and cleanup routine. It takes the K342 table and the candidate 4 RDMA and H10 groups.
 
-The other five can close once the user agrees: KV scale, Candidate 4 rehearsal, Alpha 1.1 design note, K363, RDMA rows and K033/K044. Their branches are dealt with in section 2.
+The other six can close once the user agrees: KV scale, Candidate 4 rehearsal, Alpha 1.1 design note, K363, RDMA rows and K033/K044. Their branches are dealt with in section 2.
 
 One condition: the Haiku session's gates (tsan, asan-check, `make -i test` against devel) run in the gates session, not in the Haiku session itself.
 
@@ -86,9 +86,9 @@ There are two protocol claims: K398 and `times-fix` both declare protocol 26.
 
 1. **K407 and the K384 second path** (step 2, no wire change).
 2. **K398 (protocol 26).** It is smaller, its gate is nearly done, and it blocks yes.
-3. **Codex piece A** (truncate cleanup in `raft_host.c`, no wire change). It goes here because K398 and `times-fix` both touch `raft_host.c`. With A right after K398, `times-fix` is rebased once, onto both.
+3. **Codex piece A**, cut by Codex as `codex/land-trunc-gc` (truncate cleanup in `raft_host.c`, no wire change). It goes here because K398 and `times-fix` both touch `raft_host.c`. With A right after K398, `times-fix` is rebased once, onto both.
 4. **`times-fix` (protocol 27).** A full re-gate after the rebase.
-5. **Codex piece B** (small fixes; its first item, the K384 second path, already lands in step 1). B touches `peer_pool.c` and the statfs sample, which `times-fix` may also touch, so it comes after.
+5. **Codex piece B**, cut by Codex as `codex/land-small-fixes` (small fixes; its first item, the K384 second path, already lands in step 1). B touches `peer_pool.c` and the statfs sample, which `times-fix` may also touch, so it comes after.
 6. **K403, K387 GET pair and K388 close cell**, each once its section 4 point is settled, in any order. None has a wire change.
 7. **`k387-m2` (K399 counter) and K385**, after `times-fix`, as K385's row asks.
 8. **Tooling: `san-runner` against piece E's sanitizer changes, and `d127-fixed-count`.** These have no src change and can land between any two of the above.
