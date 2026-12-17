@@ -86,3 +86,12 @@ Sessions resume one by one, each with a brief that names the Codex findings for 
 - The board queue still holds 21 entries from before the break, most of them done since. Closing an old thread can start the next entry, so no thread is closed until the queue is cleaned.
 - Threads 40, 219 and 325 wait for a fable ruling; 7, 16, 21, 26 and 27 for closure.
 - Not checked: the workers' private report folders, the K356 and K358 raw data, and whether each changed test expectation on the branch is right (66 commits are candidates).
+
+## Client write path, piece C (val-c1 round 3, ruled Dec 17)
+
+- C (9930913d5, c8541beef) may not surface BUSY from a local wait to write(); D64. A blocking `write()` never returns `EAGAIN`: a local connection-pool wait that expires waits under the caller's progress scope and ends in `EIO` after one no-progress budget. This applies an existing decision; it is no new limit.
+- In POSIX terms: on val-c12 a pool-wait expiry is classed local and ends BUSY, which `client/efs_fuse/write.c:232` maps to `-EAGAIN` for a blocking `write()`; devel classes the same expiry as a peer failure and returns `ETIMEDOUT` or `EIO`. POSIX gives `EAGAIN` from `write()` only on `O_NONBLOCK` descriptors. Source reading (`review-20261217`, val-c1 round 3); not forced on a mount.
+- C does not land as cut and goes back to its author. No gate is spent on C until astra's need table (thread 422, reply 2042) shows which blocking rows have no fix other than C; if none, C goes into a bundle and waits.
+- The retry experiment (120c6795d with the f70160513 remerge) does not reach K393's symptom: with two acknowledgements the third slot's class does not cause a retry. It stays in `/Users/mike/git/efs-bundles/codex-keep-6.bundle`.
+- f423acd77 does not apply on val-c12 and shows no behavioural red there. The `test_node_reprobe` retarget (3a562d27e) is accepted.
+
