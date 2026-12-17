@@ -558,6 +558,7 @@ struct efs_raft_host {
     uint32_t reap_cursor_len[HOST_NGROUPS];
     uint8_t trunc_cursor[HOST_NGROUPS][11];
     uint32_t trunc_cursor_len[HOST_NGROUPS];
+    uint64_t stage_hint_unasked; /* Atomic count of stage hints skipped for unhosted coordinators. */
     uint8_t orphan_cursor[HOST_NGROUPS][11];
     uint32_t orphan_cursor_len[HOST_NGROUPS];
     uint8_t orphan_discovery_cursor[HOST_NGROUPS][EFS_KV_KEY_MAX];
@@ -8781,6 +8782,27 @@ static int host_get_dir_row(struct efs_raft_host *h, efs_ino_t ino, uint8_t *cov
     return rc;
 }
 
+/* K381: the hint helper deliberately treats an unreadable decision as no
+ * hint. Count placement refusals here, without counting ordinary transaction
+ * reads or treating a hosted leader change as an unhosted coordinator. */
+static int host_stage_hint_coord(void *user, const struct efs_txid *t, uint32_t shard, int *dec)
+{
+    struct efs_raft_host *h = user;
+    uint8_t group = efs_raft_shard_group(shard);
+
+#if EFS_FAULTS
+    host_coord_assert_no_view();
+#endif
+    if (host_hosts(h, group))
+        return host_txn_coord(h, t, shard, dec);
+
+    uint64_t skipped = __atomic_add_fetch(&h->stage_hint_unasked, 1, __ATOMIC_RELAXED);
+    if (skipped && !(skipped & (skipped - 1)))
+        efs_telemetry_log(0, "raft-host: stage abort hint skipped: coordinator group %u unhosted, "
+                          "stage_hint_unasked=%llu\n", group, (unsigned long long)skipped);
+    return EFS_ERR_NOT_PRIMARY;
+}
+
 /* K136: the PREPARE of a publication stage carries, after the record, the txid of the owner of the stage
  * already on that chunk when this group's leader read its transaction decided ABORT (zero: none). The
  * apply reaps by that value alone, so every member of the group acts on the same bytes whatever the
@@ -8803,7 +8825,7 @@ static void host_stage_hint_one(struct efs_raft_host *h, uint8_t *cmd, uint32_t 
         cmd[off + 2] != EFS_KV_KIND_CHUNK || clen - (off + klen) != EFS_PUB_STAGE_PREPARE_LEN)
         return;
     memcpy(t.bytes, cmd + 2, 16);
-    (void)efs_meta_pub_stage_abort_hint(h->kv, cmd + off, klen, &t, host_txn_coord, h,
+    (void)efs_meta_pub_stage_abort_hint(h->kv, cmd + off, klen, &t, host_stage_hint_coord, h,
                                         cmd + off + klen + EFS_PUB_STAGE_LEN);
 }
 

@@ -44,7 +44,7 @@ static int host_group_incompatible(struct efs_raft_host *h, uint8_t g) { (void)h
 static void *group_raft(struct efs_raft_host *h, uint8_t g) { (void)h; (void)g; return (void *)1; }
 static int efs_raft_role_stub(void *r) { (void)r; return role_leader ? EFS_RAFT_LEADER : EFS_RAFT_FOLLOWER; }
 #define efs_raft_role(r) efs_raft_role_stub(r)
-static int host_txn_coord(void *u, const struct efs_txid *t, uint32_t c, int *d) { (void)u; (void)t; (void)c; (void)d; return 0; }
+static int host_stage_hint_coord(void *u, const struct efs_txid *t, uint32_t c, int *d) { (void)u; (void)t; (void)c; (void)d; return 0; }
 int efs_meta_pub_stage_abort_hint(struct efs_kv *kv, const uint8_t *k, uint32_t kl, const struct efs_txid *self,
                                   efs_txn_coord_fn coord, void *ctx, uint8_t out[16])
 { (void)kv; (void)k; (void)kl; (void)self; (void)coord; (void)ctx; hint_calls++; memset(out, 0xAB, 16); return 0; }

@@ -704,6 +704,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_k136_create_stamp.py
 	python3 tests/test_k136_digest_kinds.py
 	python3 tests/test_k136_stage_hint_fill.py
+	python3 tests/test_k381_stage_hint_unhosted.py
 	python3 tests/test_graph_community_labels.py
 	python3 tests/test_leader_placement.py
 	python3 tests/csrc.py
