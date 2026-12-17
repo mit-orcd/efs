@@ -13618,36 +13618,59 @@ static int host_trunc_ask(struct efs_raft_host *h, uint8_t group, const uint8_t 
 /* What the applied stamps say about `lanes` for the history entry `target`. st[0]: swept to it. st[1]: held by a
  * sweep of a newer entry. st[2]: the sum of (cursor + 1) over the lanes a sweep of exactly `target` holds; it grows
  * while a long lane moves. */
-static void trunc_lanes_stamps(struct efs_kv *kv, efs_ino_t ino, uint64_t gen, uint64_t lanes, uint64_t target,
+static int trunc_lanes_stamps(struct efs_kv *kv, efs_ino_t ino, uint64_t gen, uint64_t lanes, uint64_t target,
                                uint64_t st[3])
 {
+    /* Missing generation/lane: nothing stamped, a sweep may initialize it.
+     * Publish the group only after every requested lane has been read. */
+    uint64_t swept = 0, held = 0, progress = 0;
     st[0] = st[1] = st[2] = 0;
     for (uint8_t lane = 0; lane < EFS_META_LANES; lane++) {
-        uint64_t bit = 1ull << lane, at = 0, reached = 0, next = 0;
+        uint64_t bit = 1ull << lane, at, reached, next;
         if (!(lanes & bit))
             continue;
-        if (efs_meta_get_lane_swept(kv, ino, gen, lane, &at) == EFS_OK && at >= target)
-            st[0] |= bit;
-        else if (efs_meta_get_lane_sweep_target(kv, ino, gen, lane, &reached) == EFS_OK && reached > target)
-            st[1] |= bit;
+        int rc = efs_meta_get_lane_swept(kv, ino, gen, lane, &at);
+        if (rc == EFS_ERR_NOT_FOUND)
+            continue;
+        if (rc != EFS_OK)
+            return rc;
+        if (at >= target) {
+            swept |= bit;
+            continue;
+        }
+        rc = efs_meta_get_lane_sweep_target(kv, ino, gen, lane, &reached);
+        if (rc == EFS_ERR_NOT_FOUND)
+            continue;
+        if (rc != EFS_OK)
+            return rc;
+        if (reached > target)
+            held |= bit;
         else if (reached == target) {
-            (void)efs_meta_get_lane_sweep_next(kv, ino, gen, lane, &next);
-            st[2] += next + 1;
+            rc = efs_meta_get_lane_sweep_next(kv, ino, gen, lane, &next);
+            if (rc == EFS_ERR_NOT_FOUND)
+                continue;
+            if (rc != EFS_OK)
+                return rc;
+            progress += next + 1;
         }
     }
+    st[0] = swept;
+    st[1] = held;
+    st[2] = progress;
+    return EFS_OK;
 }
-/* 1 with st filled. 0: not known, so not swept; counted, and the group is not asked again in this pass (`down`). */
+/* 1 with st filled. 0: unknown and counted. Do not ask a failed remote group again this pass. */
 static int trunc_stamps(struct efs_raft_host *h, uint8_t group, efs_ino_t ino, uint64_t gen, uint64_t lanes,
                         uint64_t target, unsigned *down, uint64_t st[3])
 {
     static uint64_t logged_us; /* GC thread only */
-    if (host_hosts(h, group)) {
-        trunc_lanes_stamps(h->kv, ino, gen, lanes, target, st);
-        return 1;
-    }
     int rc = EFS_ERR_BUSY;
     unsigned bit = 1u << (group >> 1);
-    if (!(*down & bit)) {
+    if (host_hosts(h, group)) {
+        rc = trunc_lanes_stamps(h->kv, ino, gen, lanes, target, st);
+        if (rc == EFS_OK)
+            return 1;
+    } else if (!(*down & bit)) {
         uint8_t req[TRUNC_STAMPS_REQ_LEN] = {EFS_MD_REQ_TRUNC_STAMPS};
         wr64be(req + 1, ino);
         wr64be(req + 9, gen);
@@ -17971,7 +17994,7 @@ static void host_trunc_stamps_serve(struct efs_raft_host *h, uint8_t group, cons
     if (!host_trunc_stamps_unready(h, group, &before))
         rc = host_read_index(h, group, &hint);
     if (rc == EFS_OK) {
-        trunc_lanes_stamps(h->kv, ino, gen, lanes, target, st);
+        rc = trunc_lanes_stamps(h->kv, ino, gen, lanes, target, st);
         if (host_trunc_stamps_unready(h, group, &after) || after != before)
             rc = EFS_ERR_BUSY;
     }
