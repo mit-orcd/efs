@@ -1,0 +1,76 @@
+# Review of the Codex work done Dec 16 to 17 2026, for the tech lead
+
+From the session "fable questions" (a fork of the user's session). Between Dec 16 04:08 UTC and Dec 17 20:30 UTC the user had "astra", a Codex coordinator, run the eight Codex workers. astra assigned the work and accepted it, so "accepted" on the board is not an independent check.
+
+How this was reviewed: eight read-only Haiku sessions summarised all board threads up to 398; fable read the net product diff, checked the claims marked "checked" below in the source, and did not re-run any test. Pinned: integration branch `codex/astra-alpha-integration` at `4103c2893`, devel at `484e8f5fd`.
+
+## 1. State
+
+- devel gained two documentation commits only. Nothing was pushed.
+- The integration branch is 443 commits ahead: 368 without merges, of which 47 change `src/` or `include/`. Net product change: 16 files, about 690 lines added and 190 removed. No protocol, wire or log format change; no existing row of `tests/budgets.tsv` changed (checked).
+- 227 of 242 Codex branches are contained in it. 15 are not.
+- Evidence: unit tests and source slices, mostly on the Mac, plus focused unit runs on Linux (xorinox, some on efs3). The reviewers found no `make test-all`, no mounted run and no cluster run of the branch's code. Measurements on real hosts (K256, K339, K351, K356, K358, K378, K401, K405) ran devel or scratch builds, not the branch.
+- Red on Linux by their own report: K372 (`retained.py --wave814`, exit 81) and K389 (replay, exit 1). The K384 sanitizer run on efs3 died with SIGILL, cause unknown.
+
+## 2. A defect on devel that can delete live metadata files (checked in source)
+
+Found by codex-5, board threads 32 and 35. It is in devel and not caused by the Codex work. It has no K row and no fix on the integration branch; [K353](../k/K353.md) is a different defect.
+
+**In POSIX terms:** at start a member opens its metadata store's list of live files, `MANIFEST`. If `open()` fails for any reason, for example `EACCES`, `EIO` or `ENFILE`, the member treats the store as new and empty. It then calls `unlink()` on every segment file that the list does not name, which is all of them. A read error in the middle of the list has the same effect for the files after that point.
+
+- `manifest_load()` in `src/kv/kv_lsm.c` returns `EFS_OK` on any failed `fopen()`, and does not call `ferror()` after its read loop.
+- The open path then calls `gc_orphans()`, which unlinks every `seg-*.sst` not in the two lists.
+- Shown by codex-5 on a Mac source slice with a marker file (`chmod`, and injected `EMFILE`, `EACCES`, `EIO`). Not shown on a live store. Under `EMFILE` the directory open probably fails too, so nothing is deleted; `EACCES`, `EIO` and a short `ENFILE` are the realistic triggers.
+
+Ruling asked of the tech lead: open a K row, blocks alpha: yes. Fix in the smallest form: only `ENOENT` means "no list yet"; every other open error and any `ferror()` refuses the start and deletes nothing. The start must also refuse when the list is missing but segment files exist, if the K33 retry and JOINING paths allow it: codex-5's first candidate broke K33 retries, its third (`manifest41-v3`, private folder) passes 74 of 74 mock cases and is input for that part only. Red-before: one case per error on a real store directory, each checking that the segment files are still there. A list cut off exactly at a line end cannot be detected in today's format; that is a format decision for the user and not part of this fix.
+
+Until it lands: if a member refuses to start or starts empty after an I/O or permission error, keep its store and do not restart it.
+
+## 3. The integration branch: not one landing
+
+Do not merge it as a whole. Take the net change by area onto fresh branches from devel, each with its own red-before and gates.
+
+| Piece | Content | Position |
+|---|---|---|
+| A | Truncate cleanup in `raft_host.c`: failed inode or history read no longer retires the marker; slot collisions no longer starve an inode; failed lane-stamp read is no longer taken as an answer; malformed marker is counted | Reads sound. `04f0e54d2` is from thread 390, suspended soon after; review it by itself. `TRUNC_AGE_PROBES 8` is a new internal constant |
+| B | Small fixes: `peer_pool.c` clock read before the lock (idle scan closed a fresh connection), stale `statfs` sample, K384 snapshot when memory runs out, K381 counter, K383 status lines, K397 probe order | Reads sound. Own landing after A |
+| C | Client PUT path: `write.c`, `node_cache.c`, `network.c`, `protocol.c` (K393, K387) | Held. Changes behaviour: after two acknowledgements, a third that this client could not send is retried and can end in an error, where today the write is acknowledged degraded. Contains the experiment `120c6795d`. astra's own condition, no landing before the live cause is known (thread 375, reply 1469), is not met. Needs the user's decision, tsan, asan-check, mounted runs and a rate comparison |
+| D | CREATE: `EBUSY` after an exhausted wait becomes `EIO` (K372) | Held for the user: an errno a program sees. K372 itself stays red |
+| E | Tests, gate tools, about 16,000 lines under `scripts/` | Take what a named gate runs. Review the candidate plan change (K379 now needs K379M, K379M6, K379C; K384 needs SANT) and the ten new budget rows as plan changes |
+
+K379 took 186 of the 443 commits, 79 of 86 worker replies in one half only refined checkers, no part ran on a cluster, and K379C still exits 1 without running. No further K379 checker work before one real mounted run.
+
+## 4. The held claude branches
+
+Textually they conflict with the integration branch in documents and `tests/test_k387_checkout_order.py` only (checked with `git merge-tree`). The board's findings against them:
+
+- **K398** (`claude/k398-fence`): "3 of 6 foreign members does not fence" is already ruled in [K398](../k/K398.md), wave 849, as a follow-up that blocks nothing. No change.
+- **Protocol 26 twice** (checked): `claude/k398-fence` and `claude/times-fix` both declare 26 with different layouts. The one that lands second takes 27.
+- **K403** (`claude/k403-latch`): the Codex side withholds integration (threads 219, 306); its ownership questions must be answered before landing.
+- **K388** (`claude/k388-close-cell`): thread 135 says the close test also passes with a delayed FLUSH, so it does not isolate the case. Check before landing.
+- **K387 GET pair** (`claude/k387-get-order`): the 2.25 s budget has no raw receipts (thread 309). Re-measure.
+
+## 5. Order proposed
+
+1. Read the three runs left since Dec 14 (amd k300gate, intel1 k342E, xefs3 fm), then release the hosts.
+2. The `MANIFEST` fix.
+3. The held branches, with the points of section 4 settled.
+4. Pieces A and B. Pieces C and D after the user's decisions. E as each piece needs it.
+
+Sessions resume one by one, each with a brief that names the Codex findings for its row. The hold of Dec 17 stays until the user agrees to this order.
+
+## 6. Measurements worth keeping (Codex figures, not re-run)
+
+- K378: 50 restarts, 204,800 rebuild writes after the member listened, 0 failed; 60 failed before it listened.
+- K358: 14 cells of 5 runs on separate hosts, no degraded acknowledgement; median 360 stripes/s stock, 602 with the cap lifted.
+- K356: one deleter per store: 3.8 times faster with 4 stores, 11.5 times with 14, two pairs each.
+- K405: 895 s stock, 70 s with 64 workers; different fixtures, so no speed-up is claimed.
+- K256: one 4 KiB writer falls from 0.144 to 0.052 GiB/s between empty and 1,397 GiB; order and remounts are mixed in, and a second `EIO` stopped the campaign.
+
+## 7. Not settled
+
+- Fourteen threads were stopped by an automated safety stop, cause not stated: 83, 200, 342, 356, 360, 372, 375, 377, 384, 385, 387, 389, 390, 394. Their partial work has no credit. Nobody resumes them by another route.
+- The pause for astra is posted (thread 399) and not yet read by it.
+- The board queue still holds 21 entries from before the break, most of them done since. Closing an old thread can start the next entry, so no thread is closed until the queue is cleaned.
+- Threads 40, 219 and 325 wait for a fable ruling; 7, 16, 21, 26 and 27 for closure.
+- Not checked: the workers' private report folders, the K356 and K358 raw data, and whether each changed test expectation on the branch is right (66 commits are candidates).
