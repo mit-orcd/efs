@@ -17,6 +17,16 @@ def function(name):
     m=re.search(r'^(?:static )?[^\n;]*\b'+name+r'\([^;]+?\)\n\{',w,re.M)
     assert m,name
     return w[m.start():w.index('\n}',m.end())+2]+'\n'
+def ensure_hooked():
+    # Injection point for K384: the first allocation of dirty_snap_take_record fails as calloc would.
+    t=function('dirty_set_ensure'); head=t.index('{\n')+2
+    return t[:head]+'    if (fail_set_ensure) { fail_set_ensure = 0; fail_fired++; return -1; }\n'+t[head:]
+def report_head():
+    # The real report_dirty_ino_run up to its empty-snapshot exit (cn == 0 && in == 0); the rest is not run here.
+    t=function('report_dirty_ino_run'); a=t.index('    if (cn == 0 && in == 0) {')
+    head=t[:t.index('\n    }\n',a)+len('\n    }\n')]+'    return EFS_OK;\n}\n'
+    # Locals and parameters used only after the exit: read here so the cut compiles under -Werror.
+    return head.replace('    return EFS_OK;\n}\n','    (void)completion_deadline; (void)applied; (void)slot_waited; (void)report_sent;\n    return EFS_OK;\n}\n')
 def structure(name):
     a=w.index('struct '+name+' {'); return w[a:w.index('\n};',a)+3]+'\n'
 # K201 kick. Every exit of a REPORT that detached marks leaves its slot through report_release, after the marks are
@@ -78,7 +88,7 @@ static void meta_flush_queue(efs_ino_t ino, unsigned delay_ms) {
 }
 #define REPORT_LANDED_CHUNKS 8192u
 __thread void (*efs_client_recall_progress)(efs_ino_t); /* efs_fuse/delegation.c; report_applied calls it */
-'''+structure('dirty_snap')+''.join(function(n) for n in ('dirty_set_ensure','dirty_set_put','dirty_set_has','idirty_find'))+slots+budget+function('idirty_free')+function('report_idle_ask')+function('report_landed_note')+function('dirty_snap_take_record')+function('dirty_snap_free')+function('report_release')+function('dirty_snap_save_locked')+function('pub_wait_end_ms')+function('write_accept_begin')+function('write_accept_end')+function('report_applied')+r'''
+'''+structure('dirty_snap')+structure('unit_sent')+structure('report_held')+'static int fail_set_ensure, fail_fired;\n'+ensure_hooked()+''.join(function(n) for n in ('dirty_set_put','dirty_set_has','idirty_find','pack_dirty_chunk','idirty_get'))+slots+budget+function('idirty_free')+function('report_idle_ask')+function('report_landed_note')+function('dirty_snap_take_record')+function('dirty_snap_remark_locked')+function('dirty_snap_free')+function('report_release')+function('dirty_snap_save_locked')+function('pub_wait_end_ms')+function('write_accept_begin')+function('write_accept_end')+function('report_applied')+r'''
 /* A STALE replay of two chunks: the real fan-out and PUT reply; only the fan's own thread gets a reply. */
 #define REPLAY_THREADS 16
 #define EFS_ERR_DRAIN_BUDGET (-1000)
@@ -649,6 +659,47 @@ static void a_background_replays_acknowledgements_renew_the_waiter(void) {
         quiet();
     }
 }
+/* Stubs for helpers the empty-snapshot path calls but that do not run on it: the per-inode snapshot lock, the chunk and
+ * inode loops (empty), the unit and size shaping (empty) and the id mint. Each returns what an empty snapshot needs. */
+static __thread int t_report_refused, t_run_progress, t_shape_capped, t_report_unsized;
+static void report_snapshot_lock(efs_ino_t ino) { (void)ino; }
+static void report_snapshot_unlock(efs_ino_t ino) { (void)ino; }
+static void putid_drop(efs_ino_t ino, uint32_t ci, uint64_t gen) { (void)ino; (void)ci; (void)gen; }
+static int report_get_chunk(efs_ino_t only_ino, efs_ino_t ino, uint32_t ci, struct efs_chunk_entry *ce) { (void)only_ino; (void)ino; (void)ci; (void)ce; return -1; }
+static int report_fill_owned(efs_ino_t ino, uint32_t ci, struct efs_chunk_rec *rec, uint64_t *seq, const efs_node_id_t observed[EFS_NUM_FRAGMENTS]) { (void)ino; (void)ci; (void)rec; (void)seq; (void)observed; return 0; }
+static void cbase_apply(struct efs_chunk_rec *r) { (void)r; }
+static uint64_t dcache_base_gen_of(efs_ino_t ino, uint32_t ci, uint64_t fallback) { (void)ino; (void)ci; return fallback; }
+static int report_units_shape(struct efs_chunk_rec *crecs, uint64_t *cseq, uint32_t *pcn, struct unit_sent **sent, uint32_t *nsent, struct report_held **held, uint32_t *nheld) { (void)crecs; (void)cseq; (void)pcn; (void)sent; (void)nsent; (void)held; (void)nheld; return EFS_OK; }
+static void report_pubid_mint(struct efs_report_pubid *id) { (void)id; }
+static uint32_t report_units_remark(const struct report_held *held, uint32_t nheld) { (void)held; return nheld; }
+static int report_repair_add(efs_ino_t *repair, uint32_t *n, efs_ino_t ino) { (void)repair; (void)n; (void)ino; return 0; }
+int efs_client_rpc_getattr(efs_export_id_t export_id, efs_ino_t ino, struct efs_inode *out) { (void)export_id; (void)ino; (void)out; return -1; }
+static int report_get_inode(efs_ino_t only_ino, efs_ino_t ino, struct efs_inode *inode) { (void)only_ino; (void)ino; (void)inode; return -1; }
+static uint32_t report_claim_sizes(struct efs_chunk_rec *crecs, uint64_t *cseq, uint32_t *pcn, struct efs_ino_size_rec *irecs, uint64_t *cap, uint32_t in, struct unit_sent *sent, uint32_t *nsent, struct report_held **held, uint32_t *nheld) { (void)crecs; (void)cseq; (void)pcn; (void)irecs; (void)cap; (void)in; (void)sent; (void)nsent; (void)held; (void)nheld; return 0; }
+static uint32_t report_hold_unsized(struct efs_chunk_rec *crecs, uint64_t *cseq, uint32_t *pcn, const struct efs_ino_size_rec *irecs, uint32_t in, const efs_ino_t *gone, uint32_t ngone, struct unit_sent *sent, uint32_t *nsent, struct report_held **held, uint32_t *nheld) { (void)crecs; (void)cseq; (void)pcn; (void)irecs; (void)in; (void)gone; (void)ngone; (void)sent; (void)nsent; (void)held; (void)nheld; return 0; }
+'''+''.join(function(n) for n in ('efs_client_mark_chunk_dirty','efs_client_mark_ino_dirty'))+r'''
+int efs_client_mtime_is_pinned(efs_ino_t ino) { (void)ino; return 0; }
+'''+report_head()+r'''
+/* K384: the synchronous REPORT (fsync) of a file whose marks cannot be copied out of the table. The REPORT must
+ * fail with NOMEM and leave the marks on the record; it must not look like an empty success. */
+static void a_failed_snapshot_is_not_an_empty_success(void) {
+    struct efs_wait *applied = NULL;
+    int stale = 0;
+    pthread_mutex_lock(&g_client.lock);
+    efs_client_mark_chunk_dirty(41, 0);
+    pthread_mutex_unlock(&g_client.lock);
+    fail_set_ensure = 1;
+    int rc = report_dirty_ino_run(41, 1, 0, &stale, applied);
+    fail_set_ensure = 0;
+    assert(fail_fired == 1); /* the injected allocation failed in dirty_snap_take_record */
+    struct ino_dirty *r = idirty_find(41);
+    printf("K384 sync REPORT after a failed take: rc=%d marks=%u\n", rc, r ? (unsigned)r->chunk_count : 0u);
+    assert(rc == EFS_ERR_NOMEM);
+    assert(r && r->chunk_count == 1);
+    pthread_mutex_lock(&g_client.dirty_mu); idirty_free(r); pthread_mutex_unlock(&g_client.dirty_mu);
+    quiet();
+}
+
 int main(void) {
     assert(!pthread_mutex_init(&g_client.dirty_mu, NULL));
     report_limit_records = 8; report_limit_bytes = 16384;
@@ -666,6 +717,7 @@ int main(void) {
     a_snapshot_leaves_a_held_inode();
     a_queue_behind_a_slot_wait_follows_the_slots();
     fsync_waits_for_a_whole_set_holding_its_chunk();
+    a_failed_snapshot_is_not_an_empty_success();
     a_background_holders_records_renew_the_waiter();
     a_background_replays_acknowledgements_renew_the_waiter();
     puts("K347 a waiter behind a background replay follows its acknowledged re-uploads PASS");
