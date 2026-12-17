@@ -13602,9 +13602,9 @@ static int trunc_stamps(struct efs_raft_host *h, uint8_t group, efs_ino_t ino, u
         wr64be(req + 25, target);
         rc = host_trunc_ask(h, group, req, st);
         if (rc == EFS_OK) {
-            st[0] &= lanes;
-            st[1] &= lanes;
-            if (!(st[0] & st[1]))
+            /* SWEEP_DONE trusts this answer. Neither mask may name an
+             * unrequested lane, even if its other bits look plausible. */
+            if (!((st[0] | st[1]) & ~lanes) && !(st[0] & st[1]))
                 return 1;
             rc = EFS_ERR_PROTO;
         }
