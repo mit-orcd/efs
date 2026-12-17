@@ -7,6 +7,7 @@ contradicts. Checks every result.json field the evidence summary needs, the
 exit status, SHA256SUMS (and that tampering is caught: negative control),
 the summary draft and the F3 row, the refusal of an output directory inside
 Git, and --plan command lines for the real gates. Nothing touches a cluster.
+Use --check-status for the isolated status, E4 and A13 checks only.
 """
 import collections, contextlib, importlib.util, io, json, os, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
@@ -14,9 +15,13 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 root = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location('qualify', root / 'scripts/qualify.py')
-Q = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(Q)
+
+
+def load_qualify():
+    spec = importlib.util.spec_from_file_location('qualify', root / 'scripts/qualify.py')
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def run(*argv):
@@ -71,6 +76,34 @@ def node_fixture_children(binary):
         elif leaked and not primary:
             raise AssertionError(f'node fixture left live children: {leaked}')
 
+
+# Dispatch before unrelated checks, harness imports or temporary directories.
+usage = 'usage: test_qualify_driver.py [--check-status | --a13-fifth-only]'
+if sys.argv[1:] in (['-h'], ['--help']):
+    print(usage)
+    print('--check-status runs only the inert status, E4 and A13 checks with subprocesses blocked.')
+    sys.exit(0)
+if sys.argv[1:] not in ([], ['--check-status'], ['--a13-fifth-only']):
+    print(usage, file=sys.stderr)
+    sys.exit(2)
+if sys.argv[1:] == ['--check-status']:
+    if not __debug__:
+        sys.exit('--check-status requires assertions enabled (remove -O)')
+    checks = (check_e4_status, check_capacity_status, check_a13_raft_records,
+              check_a13_voter_ids, check_a13_voter_time, check_a13_seed_down,
+              check_a13_identity, check_a13_growth, check_a13_status)
+    with patch.object(subprocess, 'Popen', side_effect=AssertionError('unexpected subprocess')) as launch:
+        Q = load_qualify()
+        for check in checks:
+            check(Q)
+        check_a13_fifth(dict(load(root / 'scripts/qualify_matrix.json')['fixture'], e1_sizes=[64]))
+        launch.assert_not_called()
+    print('PASS --check-status:', ', '.join(fn.__name__ for fn in (*checks, check_a13_fifth)),
+          '(10 helpers, no subprocesses)')
+    sys.exit(0)
+
+
+Q = load_qualify()
 
 # Pure helpers.
 assert 'edelete --force --delete' in Q.delete_command('/tmp/private tree')
