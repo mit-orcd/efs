@@ -13482,6 +13482,7 @@ static int host_gc_expiry_groups(struct efs_raft_host *h)
 #define TRUNC_PASS_PROPOSALS 128u
 #define TRUNC_SWEEP_MIN_AGE_NS (2000ull * 1000000ull)
 #define TRUNC_AGE_SLOTS 4096u
+#define TRUNC_AGE_PROBES 8u
 static struct { efs_ino_t ino; uint64_t target, first_ns; } trunc_age[TRUNC_AGE_SLOTS]; /* GC thread only */
 static struct { efs_ino_t ino; uint64_t target; } trunc_work[TRUNC_AGE_SLOTS]; /* GC thread only */
 static uint32_t trunc_slot(efs_ino_t ino, uint64_t target)
@@ -13491,14 +13492,32 @@ static uint32_t trunc_slot(efs_ino_t ino, uint64_t target)
 /* 1 when (ino, target) was first seen at least TRUNC_SWEEP_MIN_AGE_NS ago. */
 static int trunc_sweep_due(efs_ino_t ino, uint64_t target, uint64_t now)
 {
-    uint32_t slot = trunc_slot(ino, target);
-    if (trunc_age[slot].ino != ino || trunc_age[slot].target != target) {
-        trunc_age[slot].ino = ino;
-        trunc_age[slot].target = target;
-        trunc_age[slot].first_ns = now;
-        return 0;
+    /* No holes are created: the first empty slot ends the search. When
+     * saturated, replace the oldest first sighting only after its full
+     * grace interval (including the exact due instant). This lets young
+     * residents mature under frequent scans. Excess contenders can wait
+     * or lose age under sustained pressure, never inherit another age. */
+    uint32_t home = trunc_slot(ino, target), victim = home;
+    for (uint32_t i = 0; i < TRUNC_AGE_PROBES; i++) {
+        uint32_t slot = (home + i) % TRUNC_AGE_SLOTS;
+        if (!trunc_age[slot].ino) {
+            victim = slot;
+            break;
+        }
+        if (trunc_age[slot].ino == ino && trunc_age[slot].target == target) {
+            uint64_t first = trunc_age[slot].first_ns;
+            return now >= first && now - first >= TRUNC_SWEEP_MIN_AGE_NS;
+        }
+        if (trunc_age[slot].first_ns < trunc_age[victim].first_ns)
+            victim = slot;
     }
-    return now - trunc_age[slot].first_ns >= TRUNC_SWEEP_MIN_AGE_NS;
+    uint64_t first = trunc_age[victim].first_ns;
+    if (trunc_age[victim].ino && (now < first || now - first <= TRUNC_SWEEP_MIN_AGE_NS))
+        return 0;
+    trunc_age[victim].ino = ino;
+    trunc_age[victim].target = target;
+    trunc_age[victim].first_ns = now;
+    return 0;
 }
 /* K282: the entry to sweep, as an index into hist, or -1 while none is old enough. Every entry has its own age, so a
  * shrink every second does not keep the newest one young for ever. A sweep of an entry covers all older ones and its
