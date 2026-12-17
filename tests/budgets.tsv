@@ -270,6 +270,7 @@ python3 tests/test_cursor_checkpoint.py	30	1	fast suite, 30 s ceiling	test	serve
 python3 tests/test_lookup_errno.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.lookup	Actual FUSE LOOKUP callback must not report unavailable authority as absence
 python3 tests/test_storage_capacity.py	30	1	fast suite, 30 s ceiling	test	server/store	Filesystem capacity deduplicates roots and respects optional quotas
 python3 tests/test_status_version.py	30	1	fast suite, 30 s ceiling	test	mgmt/efs_mgmt	Compare actual status identities without confusing build time with code
+python3 tests/test_k383_status.py	30	1	fast suite, 30 s ceiling	test	mgmt/efs_mgmt	K383 member recovery reports and missing probes
 python3 tests/test_create_credentials.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.namespace	Execute FUSE CREATE/MKDIR/SYMLINK with differing creator and parent groups
 python3 tests/test_permission_groups.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.support	Real permission-group helper: oversized libfuse counts cannot overread
 python3 tests/test_chown_permissions.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.support	Execute the FUSE ownership-change authorization helper with actual identities

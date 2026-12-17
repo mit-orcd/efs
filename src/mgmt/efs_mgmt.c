@@ -173,24 +173,45 @@ static void status_leader_placement(const struct efs_node *nodes, const uint8_t 
     free(r);
 }
 
-/* K383: a member whose store recovery is running or FAILED refuses COMMIT; say so under its line. */
+/* K383: one diagnostic sample. Keep it distinct from sync-status root evidence. */
 static void print_member_recovery(const char *host, uint16_t port)
 {
     int fd = efs_connect_declared(host, port);
-    if (fd < 0)
+    if (fd < 0) {
+        puts("      recovery unavailable (connect)");
         return;
+    }
     efs_set_recv_timeout(fd, EFS_STATUS_PROBE_MS);
     efs_set_send_timeout(fd, EFS_STATUS_PROBE_MS);
     uint8_t type = 0;
     void *reply = NULL;
     uint32_t len = 0;
-    if (send_recv(fd, EFS_MSG_SYNC_STATS, NULL, 0, &type, &reply, &len) == 0 &&
-        type == EFS_MSG_SYNC_STATS_REPLY && len == sizeof(struct efs_msg_sync_stats_reply)) {
+    if (send_recv(fd, EFS_MSG_SYNC_STATS, NULL, 0, &type, &reply, &len) != 0) {
+        puts("      recovery unavailable (request)");
+    } else if (type != EFS_MSG_SYNC_STATS_REPLY) {
+        puts("      recovery invalid (type)");
+    } else if (!reply || len != sizeof(struct efs_msg_sync_stats_reply)) {
+        puts("      recovery invalid (length)");
+    } else {
         const struct efs_recovery_stats *v = &((const struct efs_msg_sync_stats_reply *)reply)->recovery;
-        if (v->state == EFS_RECOVERY_RUNNING || v->state == EFS_RECOVERY_FAILED)
-            printf("      recovery %s: store fenced (COMMIT refused), forward_failures=%llu %.*s\n",
-                   v->state == EFS_RECOVERY_FAILED ? "FAILED" : "running",
-                   (unsigned long long)v->forward_failures, (int)sizeof(v->reason), v->reason);
+        const char *state = NULL;
+        switch (v->state) {
+        case EFS_RECOVERY_NONE:
+            printf("      recovery state=NONE forward_failures=%llu\n",
+                   (unsigned long long)v->forward_failures);
+            break;
+        case EFS_RECOVERY_RUNNING:  state = "RUNNING"; break;
+        case EFS_RECOVERY_FAILED:   state = "FAILED"; break;
+        case EFS_RECOVERY_VERIFIED: state = "VERIFIED"; break;
+        default:
+            printf("      recovery invalid (state=%u)\n", v->state);
+            break;
+        }
+        if (state)
+            printf("      recovery state=%s incarnation=%llu forward_failures=%llu%s%.*s\n",
+                   state, (unsigned long long)v->incarnation,
+                   (unsigned long long)v->forward_failures, v->reason[0] ? " " : "",
+                   (int)sizeof(v->reason), v->reason);
     }
     free(reply);
     close(fd);
@@ -354,6 +375,8 @@ static int cmd_status(int argc, char **argv)
         }
         if (up)
             print_member_recovery(list->nodes[i].addr, list->nodes[i].port);
+        else
+            puts("      recovery skipped (member down)");
         char paths[EFS_MAX_PATH];
         strncpy(paths, list->nodes[i].storage_path, sizeof(paths) - 1);
         paths[sizeof(paths) - 1] = '\0';
