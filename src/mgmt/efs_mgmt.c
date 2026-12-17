@@ -406,9 +406,15 @@ static int cmd_status(int argc, char **argv)
         format_bytes(usable_used, used_s, sizeof(used_s));
         format_bytes(usable_free, free_s, sizeof(free_s));
         format_bytes(usable_cap, cap_s, sizeof(cap_s));
-        double pct = 100.0 * (double)usable_used / (double)usable_cap;
-        printf("Usable (2+1 logical): used=%s  free=%s  capacity=%s (%.1f%%; filesystem capacity)\n",
-               used_s, free_s, cap_s, pct);
+        /* Valid samples can still leave fewer than three nonzero members. */
+        if (usable_cap) {
+            double pct = 100.0 * (double)usable_used / (double)usable_cap;
+            printf("Usable (2+1 logical): used=%s  free=%s  capacity=%s (%.1f%%; filesystem capacity)\n",
+                   used_s, free_s, cap_s, pct);
+        } else {
+            printf("Usable (2+1 logical): used=%s  free=%s  capacity=%s (n/a; filesystem capacity)\n",
+                   used_s, free_s, cap_s);
+        }
         /* Machine consumers must not reconstruct bytes from rounded TiB. */
         printf("Usable bytes: used=%llu free=%llu capacity=%llu\n",
                (unsigned long long)usable_used, (unsigned long long)usable_free,

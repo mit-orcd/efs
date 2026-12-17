@@ -746,6 +746,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_lookup_parent_boundary.py
 	python3 tests/test_storage_capacity.py
 	python3 tests/test_status_version.py
+	python3 tests/test_status_capacity.py
 	python3 tests/test_k383_status.py
 	python3 tests/test_create_credentials.py
 	python3 tests/test_permission_groups.py
