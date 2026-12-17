@@ -434,6 +434,7 @@ kv_lsm|tests/test_kv_lsm
 # W123 ports: MANIFEST order at load; a real fold and flush overlap through SIGKILL and reopen.
 kv_manifest_order|tests/test_kv_manifest_order
 kv_fold_reopen|tests/test_kv_fold_reopen
+kv_manifest_open|tests/test_kv_manifest_open
 kv_snap_import|tests/test_kv_snap_import
 snap_import_host|tests/test_snap_import_host
 snap_import_pump|tests/test_snap_import_pump
