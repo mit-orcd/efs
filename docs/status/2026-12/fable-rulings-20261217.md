@@ -26,6 +26,18 @@ Ruling asked of the tech lead: open a K row, blocks alpha: yes. Fix in the small
 
 Until it lands: if a member refuses to start or starts empty after an I/O or permission error, keep its store and do not restart it.
 
+### 2b. `fsync()` can return 0 with nothing published when memory runs out (checked in source)
+
+Added after the last two review reports. Found by astra and codex-5 (thread 377, replies 1819 to 1829). In devel.
+
+**In POSIX terms:** `fsync()` or `close()` returns 0, but the new size and block list of the file have not reached the servers. The client keeps its marks and publishes them with a later report, so nothing is lost while the mount lives. If the client dies before that, data that `fsync()` confirmed is gone.
+
+- `dirty_snap_save_locked()` in `src/client/write.c` discards the result of `dirty_snap_take_record()`. When an allocation there fails, the snapshot is empty.
+- `report_dirty_ino_run()` treats an empty snapshot as a clean file and returns `EFS_OK`. `efs_append_flush_report()` passes that on, and `fuse_fsync_run()` then only commits the data stripes; nothing looks at the marks again.
+- Condition: a small `malloc()` or `realloc()` fails in the client, for example under an address-space limit. Rare on Linux. The unit test injects the failure; the wrong `fsync()` result itself was not run.
+
+Ruling asked: note it on [K384](../k/K384.md) or a row of its own, as the tech lead prefers. The fix exists on the integration branch, `f1edfef7a` and `1c5a1fc88` (a failed snapshot ends in `ENOMEM` inside the client and leaves every mark in place). It is the first item of piece B, with a red-before that shows `fsync()` returning 0, then tsan and asan-check. It must be taken without piece C, which changes the same file.
+
 ## 3. The integration branch: not one landing
 
 Do not merge it as a whole. Take the net change by area onto fresh branches from devel, each with its own red-before and gates.
