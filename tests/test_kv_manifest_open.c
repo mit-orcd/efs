@@ -213,10 +213,14 @@ static void eacces_real(void)
     struct efs_kv *kv;
 
     g_case = "EACCES on open (chmod 000)";
+    if (geteuid() == 0) {
+        /* root opens a mode 000 file; the injected EACCES cases above cover the errno */
+        printf("test_kv_manifest_open: SKIP chmod 000 case (running as root)\n");
+        return;
+    }
     build_store();
     snapshot_segs();
     snprintf(m, sizeof(m), "%s/MANIFEST", g_dir);
-    CHECK(geteuid() != 0, "run as a non-root user: root opens a mode 000 file");
     CHECK(chmod(m, 0) == 0, "chmod MANIFEST 000");
     kv = open_store();
     CHECK(chmod(m, 0600) == 0, "chmod MANIFEST back to 0600");
