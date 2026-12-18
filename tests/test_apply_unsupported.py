@@ -83,7 +83,7 @@ void fail_batch(struct efs_kv *);
 #include <pthread.h>
 #include <stdio.h>
 #include <stdarg.h>
-void efs_telemetry_log(int critical, const char *format, ...) {
+__attribute__((weak)) void efs_telemetry_log(int critical, const char *format, ...) {
     (void)critical; va_list ap; va_start(ap, format); vfprintf(stderr, format, ap); va_end(ap);
 }
 #include <stdlib.h>
@@ -218,7 +218,7 @@ nsprog = '#define HOST_OPID_TRAILER 0\n' + r"""
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
-void efs_telemetry_log(int critical, const char *format, ...) { (void)critical; (void)format; }
+__attribute__((weak)) void efs_telemetry_log(int critical, const char *format, ...) { (void)critical; (void)format; }
 #define APPLY_LOG(...) ((void)0)
 struct efs_raft_host {struct efs_kv *kv;};
 static uint64_t rd64be(const uint8_t *p){uint64_t v=0;for(int i=0;i<8;i++)v=v<<8|p[i];return v;}
@@ -321,7 +321,7 @@ decoders = '#define HOST_DIR_LEN %s\n' % re.search(r'^#define HOST_DIR_LEN +(\S+
 #include <stdint.h>
 #include <stdio.h>
 #include <stdarg.h>
-void efs_telemetry_log(int critical, const char *format, ...) {
+__attribute__((weak)) void efs_telemetry_log(int critical, const char *format, ...) {
     (void)critical; va_list ap; va_start(ap, format); vfprintf(stderr, format, ap); va_end(ap);
 }
 #include <string.h>

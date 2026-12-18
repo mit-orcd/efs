@@ -5,7 +5,7 @@ make test-fault-units passes the fault libefs.a (tests/faults/units/libefs.a, EF
 once with EFS_TEST_LIBEFS set to it and must exit 0 and report on stderr that it linked that library. A harness
 that fails there for a reason of its own (it asserts plain-build behaviour) is in SKIP with its reason; the reasons
 are checked by tests/test_make_test_recipe.py. Usage: test_fault_linked.py LIBEFS  (run with the repo root as cwd)."""
-import os, subprocess, sys, time
+import ast, os, subprocess, sys, time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -15,13 +15,17 @@ SKIP = {
 }
 
 
+def links_libefs(path):
+    """True when the harness imports libefs from sanitize_env at module level and calls it (AST, not text)."""
+    tree = ast.parse(path.read_text(), str(path))
+    imported = any(isinstance(n, ast.ImportFrom) and n.module == 'sanitize_env' and any(a.name == 'libefs' for a in n.names)
+                   for n in tree.body)
+    called = any(isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == 'libefs' for n in ast.walk(tree))
+    return imported and called
+
+
 def linked_harnesses():
-    out = []
-    for p in sorted((ROOT / 'tests').glob('*.py')):
-        text = p.read_text()
-        if 'from sanitize_env import libefs' in text and 'libefs()' in text:
-            out.append(p.relative_to(ROOT).as_posix())
-    return out
+    return [p.relative_to(ROOT).as_posix() for p in sorted((ROOT / 'tests').glob('*.py')) if links_libefs(p)]
 
 
 def main(argv):

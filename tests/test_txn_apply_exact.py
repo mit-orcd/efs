@@ -3,7 +3,6 @@
 
 Compiles the production host_apply (with its incompatible-group state,
 apply scope and applied-index cursor) and the production apply_txn_cmd
-from sanitize_env import libefs  # K416: the libefs.a this harness links
 from src/server/raft_host.c over libefs.a and a real on-disk KV LSM. The
 dispatch stand-in forwards transaction tags to apply_txn_cmd, which is all
 host_apply_dispatch does for them.
@@ -28,6 +27,7 @@ Checked, through host_apply:
     would otherwise reclaim an expired tombstone; it stays.
 Not covered: a running Raft group or cluster (NOTRUN).
 """
+from sanitize_env import libefs  # K416: the libefs.a this harness links
 from pathlib import Path
 import os, re, shlex, subprocess, tempfile
 import csrc
@@ -67,7 +67,7 @@ code = '#define EFS_FAULTS 0\n#define HOST_APPLY_RC_RING 16\n#define HOST_APPLY_
 #include <pthread.h>
 #include <stdio.h>
 #include <stdarg.h>
-void efs_telemetry_log(int critical, const char *format, ...) {
+__attribute__((weak)) void efs_telemetry_log(int critical, const char *format, ...) {
     (void)critical; va_list ap; va_start(ap, format); vfprintf(stderr, format, ap); va_end(ap);
 }
 #include <stdlib.h>

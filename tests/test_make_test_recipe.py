@@ -246,7 +246,7 @@ for p in sorted((root / 'tests').glob('*.py')):
     text = p.read_text()
     if "'libefs.a'" in text and rel not in LIBEFS_LITERAL_OK:
         literal.append(rel)
-    if 'from sanitize_env import libefs' in text and 'libefs()' in text:
+    if re.search(r'^from sanitize_env import .*\blibefs\b', text, re.M) and re.search(r'(?<![\w.])libefs\(\)', text):
         linked.append(rel)
 assert not literal, 'harnesses with a literal libefs.a path, use sanitize_env.libefs() (K416): %s' % literal
 assert len(linked) >= FAULT_LINKED_MIN, 'only %d harnesses link libefs.a through libefs(), at least %d expected (K416)' % (len(linked), FAULT_LINKED_MIN)
