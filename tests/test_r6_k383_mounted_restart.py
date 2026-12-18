@@ -11,12 +11,14 @@ Loopback members (tests/k33_daemons.py, the EFS_FAULTS build), mounts A on node 
      from `efs-mgmt sync-status`; no fixed sleep, the state is polled.
   4. the degraded chunk and segment counts (`efs-mgmt status`) return to 0 within the stated limit; the three files read
      back exact through A and B.
-  5. the second event, live: node 4 gets SIGKILL and restarts with EFS_FAULT_FWD_DROP_FILE set (the K383 step-5 hook,
-     commit bad438350 on claude/k383-hook). The hook drops one forwarded degraded check or recovery mark of that
-     recovery after its reply was installed, more than 400 ms into the call. Node 4 does not host group 0, so its
-     checks are forwarded. Node 4's fragment files are removed while it is down (fault injection: a SIGKILL alone
-     forwards nothing), so its recovery has missing fragments to check. Recovery verified, degraded counts zero,
-     the files exact through A and B.
+  5. the gate trigger, named as ruled: a member loses fragment files while it is down (as after a power loss, not a
+     SIGKILL: a SIGKILL leaves them in the page cache and recovery forwards nothing, measured "refs checked=30
+     missing=0"), and a forwarded recovery reply is dropped. Node 4 gets SIGKILL, its store fragment files are removed
+     (test-only fault injection), two odd-inode files are written while it is down (group 0, whose checks node 4
+     forwards), and it restarts with EFS_FAULT_FWD_DROP_FILE set (the K383 step-5 hook, claude/k383-hook). The hook
+     drops one forwarded degraded check or recovery mark of that recovery after its reply was installed, more than
+     400 ms into the call. Green: recovery verified, degraded counts zero, files exact through A and B. The 5r lines
+     give what a read of each affected file returns through A and B after the recovery outcome.
 Exit 0 pass, 1 fail, 77 NOTRUN (no FUSE).
 Run: EFS_STORE_ROOT=<run dir> python3 tests/test_r6_k383_mounted_restart.py --members 4"""
 import argparse, hashlib, os, re, signal, sys, tempfile, time
@@ -191,6 +193,16 @@ def main():
             print('5b. recovery of node 4 verified after the dropped forward', flush=True)
         except AssertionError:
             bad.append(f'5. recovery of node 4 not verified after the dropped forward; last sync-status {sync_state(c, 4)}')
+        # caller-visible result right after the recovery outcome: what a read of each affected file returns through
+        # mount A and through mount B (bytes exact, or the errno the read raised)
+        for name, want in [(n, v[0]) for n, v in down4.items()]:
+            for label, mnt in (('A', a), ('B', b)):
+                try:
+                    got = (mnt.path / name).read_bytes()
+                    res = 'exact' if got == want else f'WRONG BYTES ({len(got)} B)'
+                except OSError as e:
+                    res = f'errno {e.errno} ({os.strerror(e.errno)})'
+                print(f'5r. read {name} through {label}: {res}', flush=True)
         end, n = time.time() + DEGRADED_S, (None, None, None)
         while time.time() < end:
             n = degraded(c, 1)
