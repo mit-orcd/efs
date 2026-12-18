@@ -302,6 +302,8 @@ if DUAL:
  assert(rc==EFS_ERR_BUSY);expect("srdsrd");assert(hook_calls==0);'''}[case]
  build(r'''
 #include "client_internal.h"
+static efs_node_id_t g_last_ok[2] __attribute__((unused)); static void __attribute__((unused)) rpc_note_ok(uint8_t g, efs_node_id_t n){(void)g;(void)n;} enum { RPC_BUSY_MOVE_N = 3 };
+enum { EFS_RAFT_GROUP_SHARD = 0, EFS_RAFT_GROUP_SHARD2 = 2 };
 #include "efs/kv_key.h"
 #include <assert.h>
 #include <stdio.h>

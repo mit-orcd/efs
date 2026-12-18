@@ -41,6 +41,7 @@ static struct efs_meta_read_routes g_read_routes={.mu=PTHREAD_MUTEX_INITIALIZER}
 static int efs_client_node_is_down(efs_node_id_t n){(void)n;return 0;}
 static void rpc_learn_leader(const struct efs_msg_inode_reply*r){(void)r;}
 static unsigned g_group_leader[2];
+static efs_node_id_t g_last_ok[2] __attribute__((unused)); static void __attribute__((unused)) rpc_note_ok(uint8_t g, efs_node_id_t n){(void)g;(void)n;} enum { RPC_BUSY_MOVE_N = 3 };
 static unsigned mode,sends,begins,ends,pauses;
 static unsigned char original[sizeof(struct efs_msg_inode_create)+EFS_OPID_WIRE_LEN];static uint32_t original_len;
 static int active;
