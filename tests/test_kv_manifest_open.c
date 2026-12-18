@@ -336,6 +336,44 @@ static void control_orphan_beside_manifest_is_collected(void)
     CHECK(segs_intact(), "listed segments intact");
 }
 
+/* Controls that stay green: records in the log and no segment (nothing was flushed), MANIFEST lost. Nothing is lost:
+ * gc_orphans() does not touch a log file, and the reopen replays every record. */
+static void control_log_without_manifest_replays(void)
+{
+    struct efs_kv *kv;
+    char k[32], v[32], p[EFS_TEST_PATH + 64];
+    uint32_t l0 = 1, l1 = 1;
+
+    g_case = "control: log without a segment, MANIFEST lost: every record replays";
+    new_dir();
+    kv = open_store();
+    assert(kv);
+    for (int i = 0; i < 20; i++) {
+        snprintf(k, sizeof(k), "k%03d", i);
+        snprintf(v, sizeof(v), "v%03d", i);
+        assert(efs_kv_put(kv, (const uint8_t *)k, (uint32_t)strlen(k),
+                          (const uint8_t *)v, (uint32_t)strlen(v)) == EFS_OK);
+    }
+    CHECK(efs_kv_lsm_seg_count(kv, &l0, &l1) == EFS_OK && l0 == 0 && l1 == 0, "no segment before the close");
+    efs_kv_lsm_close(kv);
+    snprintf(p, sizeof(p), "%s/MANIFEST", g_dir);
+    CHECK(!unlink(p), "MANIFEST removed");
+    kv = open_store();
+    CHECK(kv != NULL, "open succeeds with a log and no MANIFEST");
+    if (kv) {
+        for (int i = 0; i < 20; i++) {
+            uint8_t got[64];
+            uint32_t len = sizeof(got);
+
+            snprintf(k, sizeof(k), "k%03d", i);
+            snprintf(v, sizeof(v), "v%03d", i);
+            CHECK(efs_kv_get(kv, (const uint8_t *)k, (uint32_t)strlen(k), got, &len) == EFS_OK &&
+                  len == strlen(v) && memcmp(got, v, len) == 0, "record replayed");
+        }
+        efs_kv_lsm_close(kv);
+    }
+}
+
 int main(void)
 {
     efs_test_path(g_root, sizeof(g_root), "efs-kv-manifest-open-XXXXXX");
@@ -346,6 +384,7 @@ int main(void)
     segments_without_manifest_are_refused();
     control_only_temp_manifest_opens();
     control_orphan_beside_manifest_is_collected();
+    control_log_without_manifest_replays();
     refused("EACCES on open (injected)", EACCES, 0);
     refused("EIO on open (injected)", EIO, 0);
     refused("ENFILE on open (injected)", ENFILE, 0);
