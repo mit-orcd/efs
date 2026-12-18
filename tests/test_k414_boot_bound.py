@@ -195,7 +195,7 @@ for fg in (False, True):
     scenario('no-member', fg, members=(1, 2), stall=False)
 
 
-def hold_scenario(fg, kind, rtype, holders):
+def hold_scenario(fg, kind, rtype, holders, must_hold):
     """Arms (d) and (e): each member in holders holds its first request of type rtype (the daemon's
     EFS_FAULT_HOLD_REQUEST_FILE, any body) until the cell releases it. Arm (d), rtype LIST_NODES, holders (1, 2): the
     mount's bootstrap addresses are members 1 and 2, and discovery waits on each reply; member 2 is reached at 30 s,
@@ -224,8 +224,8 @@ def hold_scenario(fg, kind, rtype, holders):
         r = run_mount(c, tag, fg, nodes=[c.ep(1), c.ep(2)])
         held = [i for i in holders if f'EFS_FAULT_HOLD_REQUEST_FILE holds type={rtype}' in c.log(i)]
         print(f'K414 {tag}: members holding type {rtype}: {held}')
-        if held != list(holders):
-            FAILS.append((tag, f'members {list(holders)} did not all hold their type-{rtype} request'))
+        if not set(must_hold) <= set(held):
+            FAILS.append((tag, f'members {list(must_hold)} did not hold their type-{rtype} request'))
         check(tag, r)
     finally:
         for i in holders:
@@ -239,9 +239,12 @@ def hold_scenario(fg, kind, rtype, holders):
 
 
 for fg in (False, True):
-    hold_scenario(fg, 'discovery', LIST_NODES, holders=(1, 2))
+    hold_scenario(fg, 'discovery', LIST_NODES, holders=(1, 2), must_hold=(1, 2))
 for fg in (False, True):
-    hold_scenario(fg, 'view', MEMBERSHIP_READ, holders=(1, 2, 3))
+    # The view loop reaches member 1 first and waits its 30 s there; the bound (35 s) or the parent's kill ends the run
+    # before a later member is tried, so only member 1's hold is a requirement. Members 2 and 3 are held too, so that
+    # an answer from any of them would be the only way past the stall.
+    hold_scenario(fg, 'view', MEMBERSHIP_READ, holders=(1, 2, 3), must_hold=(1,))
 if FAILS:
     for f in FAILS:
         print('FAIL K414 start-up bound:', *f)
