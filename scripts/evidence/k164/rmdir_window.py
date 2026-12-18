@@ -10,7 +10,14 @@ so a create applied between the two is part of the witnesses and the rmdir commi
   3. the hold is released (it stays under 5 s).
 Prints `K164W {json}` (create result, rmdir rc, stat(parent), fstat nlink, `unreachable_child` log lines, the fault-build `k164:` trace) and a verdict.
 DEFECT (exit 1): the create returned a descriptor while the rmdir returned 0 (and stat(parent) is ENOENT), or a log line says a create committed an
-unreachable child. Exit 0: no defect (the rmdir was refused, or the create was). Exit 2: setup failure (the hold never held, or the create did not return)."""
+unreachable child. Exit 0: no defect (the rmdir was refused, or the create was). Exit 2: setup failure (the hold never held, or the create did not return).
+
+Strict exit (Codex 501), POSIX terms. Calls: rmdir(parent) on mount 2 parked in the server after its emptiness check;
+open(parent/name, O_CREAT|O_EXCL) on mount 1 meanwhile. POSIX and Linux on xfs serialise them: either the create wins and
+rmdir() returns ENOTEMPTY (stat(parent) 0, the new name is visible on both mounts, fstat nlink 1), or the rmdir wins and
+the create returns ENOENT (rmdir() 0, stat(parent) ENOENT). Exit 0 ONLY for one of those two outcomes; any other pair or
+errno (EIO, EBUSY, ESTALE, EEXIST, a hung call), a child that is not visible after the win, or a missing FUSE exits 1 (2
+for a setup that never got its order); NOTRUN is never a pass."""
 import errno, json, os, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'tests'))
@@ -36,7 +43,7 @@ def release(gate):
 def main():
     k.FUSE = k.root / 'tests/faults/symlink-replay-client'
     if not k.fuse_ok():
-        print('NOTRUN: needs FUSE and tests/faults/symlink-replay-client'); return 0
+        print('NOTRUN: needs FUSE and tests/faults/symlink-replay-client: not a pass'); return 2
     work = Path(tempfile.mkdtemp(prefix='efs-k164w-', dir=os.environ.get('TMPDIR')))
     rg = work / 'empty.fifo'
     env = {x: v for x, v in os.environ.items() if not x.startswith(('EFS_FAULT_', 'EFS_TEST_'))}
@@ -104,6 +111,11 @@ def main():
         out['trace'] = [l.strip() for l in lg.splitlines() if 'k164:' in l and ('name=' + name) in l][-4:]
         out['load'] = os.getloadavg()[0]
         defect = (out['create'] == 'fd' and out.get('rmdir') == 0) or out['unreachable_child']
+        create_won = out['create'] == 'fd' and out.get('rmdir') == 'ENOTEMPTY' and out['stat_parent'] == 'ok' \
+            and out.get('fstat_nlink') == 1 and (rm.path / 'parent' / name).exists() and (d / name).exists()
+        rmdir_won = out['create'] == 'ENOENT' and out.get('rmdir') == 0 and out['stat_parent'] == 'ENOENT'
+        out['serialised'] = 'create-first' if create_won else 'rmdir-first' if rmdir_won else 'NEITHER'
+        defect = defect or (out['threads_done'] and not (create_won or rmdir_won))
         print('K164W ' + json.dumps(out), flush=True)
         print('K164W ' + ('DEFECT' if defect else 'no defect in this run'), flush=True)
         rc = 1 if defect else (0 if out['create_returned_while_parked'] and out['threads_done'] else 2)
