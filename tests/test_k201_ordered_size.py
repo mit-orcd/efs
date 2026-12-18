@@ -75,7 +75,7 @@ product += walk_text + '\n' + fn('efs_dcache_lost_settle')
 a = src.index('struct wb_inode_error {')
 product = '\n#include "efs/wb_recovery.h"\n#define WB_ERROR_BUCKETS 256\n' + src[a:src.index('};', a) + 3] + '\n' + \
     'static pthread_mutex_t g_wb_error_mu = PTHREAD_MUTEX_INITIALIZER;\nstatic struct wb_inode_error *g_wb_errors[WB_ERROR_BUCKETS];\n' + \
-    fn('wb_error_get') + '\n' + fn('wb_error_record_add') + '\n' + product
+    fn('wb_error_get') + '\n' + fn('wb_error_record_add') + '\n' + fn('efs_wb_inode_stalled') + '\n' + product
 cut_units = fn('report_cut_units')
 assert cut_units.count('realloc(*held') == 1
 product = product.replace(cut_units, cut_units.replace('realloc(*held', 'cut_realloc(*held'))
@@ -411,6 +411,17 @@ static unsigned inode_unresolved(efs_ino_t ino)
     pthread_mutex_unlock(&g_wb_error_mu);
     return n;
 }
+/* The give-up (report_fault_give_up, report-stuck, span-lost, PUT-time give-up): one record, and the description loss.
+ * The record stands for the given-up copy until the copy is gone, so it is resolved at that drop, not before. */
+static void give_up_record(efs_ino_t ino)
+{
+    (void)wb_error_record_add(ino);
+    pthread_mutex_lock(&g_wb_error_mu);
+    struct wb_inode_error *r = wb_error_get(ino, 0);
+    if (r) efs_wb_error_lose(&r->state);
+    pthread_mutex_unlock(&g_wb_error_mu);
+}
+
 static void fault_record_case(int in_flight)
 {
     const efs_ino_t ino = in_flight ? 88 : 77; /* a fresh inode: the registry is shared by the cases above */
@@ -418,36 +429,39 @@ static void fault_record_case(int in_flight)
     CHECK(efs_client_lost_note(ino, 2 * CS, 3 * CS));        /* the lost byte: chunk 2 */
     struct dcache_ent *e = landed(ino, 2, CS);
     if (in_flight) e->snapshots = 1, e->snap_seq = 1;
-    CHECK(inode_unresolved(ino) == 0);
-    /* an open description: its node, sampled at open (cursor = sequence 0) */
+    CHECK(inode_unresolved(ino) == 0 && !efs_wb_inode_stalled(ino));
+    /* an open description, sampled at open */
     pthread_mutex_lock(&g_wb_error_mu);
     struct wb_inode_error *node = wb_error_get(ino, 1);
     node->descriptions = 1;               /* held by the open description: retire keeps the node */
     uint64_t cursor = node->state.sequence;
     pthread_mutex_unlock(&g_wb_error_mu);
-    /* report_fault_give_up, write.c:2999-3001, as changed: the refused copy records a loss, not an unresolved error */
-    pthread_mutex_lock(&g_wb_error_mu);                    /* the body of wb_error_record_lost (the harness's stub only counts) */
-    { struct wb_inode_error *r = wb_error_get(ino, 0); if (r) efs_wb_error_lose(&r->state); }
-    pthread_mutex_unlock(&g_wb_error_mu);
+    unsigned peak = 0;
+    give_up_record(ino);                  /* the give-up: exactly one add */
     dcache_identity_abandon(ino, 2, 102, 1);
     putid_drop_snapshot(ino, 2, 102, 1);
-    CHECK(inode_unresolved(ino) == 0);
+    peak = inode_unresolved(ino) > peak ? inode_unresolved(ino) : peak;
+    CHECK(inode_unresolved(ino) == 1);
+    CHECK(efs_wb_inode_stalled(ino));     /* the window: write() into the lost chunk is gated until the copy is gone */
+    if (in_flight) {
+        /* the PUT is still in flight: its end calls dcache_given_up_drop twice, once with the snapshot up (no record of its own), then at the drop */
+        dcache_given_up_drop(ino, 2, 102, 1);
+        CHECK(inode_unresolved(ino) == 1 && efs_wb_inode_stalled(ino));
+        e->snapshots = 0;
+        dcache_given_up_drop(ino, 2, 102, 1);   /* the drop: resolves the one the give-up added */
+        peak = inode_unresolved(ino) > peak ? inode_unresolved(ino) : peak;
+        CHECK(inode_unresolved(ino) == 0 && !efs_wb_inode_stalled(ino));
+    } else {
+        uint32_t chunks = 0, kept = 0; uint64_t bytes = 0;
+        (void)report_drop_chunk(ino, 2, 0, &chunks, &bytes, &kept);   /* the drop with kept = 0 */
+        CHECK(kept == 0);
+        CHECK(inode_unresolved(ino) == 0 && !efs_wb_inode_stalled(ino));
+    }
+    CHECK(peak == 1);                     /* 0 -> 1 -> 0, never 2 */
     pthread_mutex_lock(&g_wb_error_mu);
     CHECK(efs_wb_error_sync(&node->state, &cursor, 0) == 1);   /* the description's one EIO */
     CHECK(efs_wb_error_sync(&node->state, &cursor, 0) == 0);   /* then 0 */
     pthread_mutex_unlock(&g_wb_error_mu);
-    /* the drop with kept = 0 (report_drop_chunk) */
-    if (in_flight) {
-        /* the PUT ends: dcache_snapshot_done -> dcache_given_up_drop (write.c:12116 adds a record when newer or in flight) */
-        e->snapshots = 1; e->given_up_mut = 0;
-        dcache_given_up_drop(ino, 2, 102, 1);
-        CHECK(inode_unresolved(ino) == 2);                 /* the double record, if the drop path adds one */
-        e->snapshots = 0;
-    }
-    uint32_t chunks = 0, kept = 0; uint64_t bytes = 0;
-    (void)report_drop_chunk(ino, 2, 0, &chunks, &bytes, &kept);
-    CHECK(kept == 0);
-    CHECK(inode_unresolved(ino) == 0);                       /* RED: the record is never resolved */
     printf("K403 fault-record %s: unresolved after the drop = %u\n", in_flight ? "in-flight" : "kept-empty", inode_unresolved(ino));
 }
 
