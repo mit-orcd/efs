@@ -1,5 +1,7 @@
 # K351: packed fragment containers, the design
 
+Pointer (Dec 18, wave 1111): the user confirmed packed containers ([D162](../decisions.md)); the explanation he supported and his candidate of alternating the two table copies are on [K351](../k/K351.md) (Dec 18 entry).
+
 Alpha 1.1. Paper only: no code, host or run. Verdict: **NOTRUN** (for fable before any code, [D123](../decisions.md)).
 [D124](../decisions.md): the user chose packed containers, provided the measurements pass; payload-only files are the
 fallback. Source read at devel `a1abfe470`
