@@ -196,7 +196,7 @@ def validate_result(result, command, filters=None):
             result.get("operation") != command or result.get("complete") is not True):
         raise ValueError("unsupported or incomplete query result")
     snapshot = result.get("snapshot")
-    required = ("boot_id", "generation", "source_ns", "built_ns", "build_started_ns", "applied_g0",
+    required = ("boot_id", "generation", "source_ns", "built_ns", "build_started_ns", "build_seq", "build_done_seq", "applied_g0",
                 "applied_g2", "term_g0", "term_g2", "refresh_error", "refresh_n", "refresh_ms")
     if not isinstance(snapshot, dict) or any(type(snapshot.get(k)) is not int for k in required):
         raise ValueError("query lacks snapshot identity/freshness")

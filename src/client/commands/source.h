@@ -198,7 +198,7 @@ static const char efs_command_source[] =
 "            result.get(\"operation\") != command or result.get(\"complete\") is not True):\n"
 "        raise ValueError(\"unsupported or incomplete query result\")\n"
 "    snapshot = result.get(\"snapshot\")\n"
-"    required = (\"boot_id\", \"generation\", \"source_ns\", \"built_ns\", \"applied_g0\",\n"
+"    required = (\"boot_id\", \"generation\", \"source_ns\", \"built_ns\", \"build_started_ns\", \"build_seq\", \"build_done_seq\", \"applied_g0\",\n"
 "                \"applied_g2\", \"term_g0\", \"term_g2\", \"refresh_error\", \"refresh_n\", \"refresh_ms\")\n"
 "    if not isinstance(snapshot, dict) or any(type(snapshot.get(k)) is not int for k in required):\n"
 "        raise ValueError(\"query lacks snapshot identity/freshness\")\n"

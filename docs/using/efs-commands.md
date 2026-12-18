@@ -98,18 +98,19 @@ For `kind: "restore"`, `restore_ns` measures the current process's validated
 restore; the three build-phase fields are zero. Original build timings are not
 persisted or reconstructed.
 
-`snapshot.build_started_ns` is the start of the latest catalog build attempt, on
-the same clock as `snapshot.built_ns` (the latest publish). A build is running
-while `build_started_ns` is later than `built_ns`. The field is written with no
-lock when an attempt starts and read with no lock by queries, so a query never
-waits for a build or for another query. After a failed build, `build_started_ns`
-stays newer than `built_ns` until the next successful publish, and `refresh_error`
-is set; a wait on such a catalog fails by design: the rule below reads the stuck
-state as a running build that never publishes, so the case fails at its wall. Both are zero before the first
-attempt. The case suite (`efs_wait_content`) uses them: no attempt within one
-refresh period plus poll after the previous change fails, and a running build that
-publishes later than twice its own reported time plus poll fails. A missing field
-is a refusal, not a default.
+`snapshot.build_seq` counts the catalog build attempts started, and
+`snapshot.build_done_seq` is set to it when an attempt ends, whether it published
+or failed (`refresh_error` is then set). An attempt is running while the two
+differ; this is the only build state a reader should compare. Both change under
+a lock-free atomic, so a query never waits for a build or for another query.
+`snapshot.build_started_ns` is the start of the latest attempt on the server's
+realtime clock, for display only: it is not compared, so a clock step cannot make
+a build look running. Both counters and the clock are zero before the first
+attempt. The case suite (`efs_wait_content`) starts a quiet clock at the write and
+restarts it at every change of `build_done_seq`, failed attempts included: no build
+may start within one refresh period plus poll of that clock, and a running build is
+timed from when the reader first sees it running. A missing field is a refusal, not
+a default.
 
 
 Dates, sizes and filters use the published **server metadata snapshot**. They

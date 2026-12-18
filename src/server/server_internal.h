@@ -615,6 +615,9 @@ int server_raft_host_inode_reaped(efs_ino_t ino, int *dead);
 struct efs_server_query_view {
     struct efs_query_catalog *catalog;
     uint64_t boot_id,source_ns,built_ns,build_started_ns,generation,applied[2],terms[2],pin_ms,build_ms;
+    /* build_seq counts attempts started; build_done_seq is set to it when an attempt ends (success or
+     * failure). An attempt is running iff they differ. Both are atomic; build_started_ns is display only. */
+    uint64_t build_seq,build_done_seq;
     uint64_t pending_changes,pending_since_ms,lag_sample_ms,lag_sample_ns;
 };
 int server_raft_host_query_features_checked(uint32_t *mask);
