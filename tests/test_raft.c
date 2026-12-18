@@ -4788,9 +4788,60 @@ static int run_unmatched(void)
     return bad;
 }
 
+
+#if EFS_FAULTS
+/* K389 route 3 hook: EFS_FAULT_RAFT_GIVEUP_TYPE names the first byte of one proposal that is appended but not sent; the
+ * proposer gets EIO while the entry is uncommitted. Heartbeats then replicate and commit it (the outcome is unknown, not lost). */
+static void test_k389_giveup_once(void)
+{
+    struct net n = { .n = 3 };
+    struct efs_raft_store *st[3];
+    struct app app[3];
+    struct efs_raft_cfg cfg;
+    int i, lid;
+    uint8_t cmd = 'G';
+    uint64_t idx = 0, idx2 = 0;
+
+    memset(app, 0, sizeof(app));
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.n = 3;
+    cfg.send = send_now;
+    cfg.net = &n;
+    cfg.apply = apply_cmd;
+    for (i = 0; i < 3; i++) {
+        st[i] = efs_raft_mem_create();
+        cfg.id = i;
+        cfg.store = st[i];
+        cfg.store_ctx = st[i];
+        cfg.election_ticks = (uint32_t)(4 + i * 4);
+        cfg.heartbeat_ticks = 1;
+        cfg.app = &app[i];
+        n.r[i] = test_raft_new(&cfg);
+    }
+    CHECK(elect(&n, 20) == 1, "elect");
+    lid = leader_id(&n);
+    setenv("EFS_FAULT_RAFT_GIVEUP_TYPE", "71", 1); /* 'G' */
+    CHECK(efs_raft_propose(n.r[lid], &cmd, 1, &idx) == EFS_ERR_IO && idx > 0,
+          "the proposer gives up with EIO on the held type");
+    CHECK(efs_raft_commit(n.r[lid]) < idx, "the given-up entry is not committed at once");
+    CHECK(efs_raft_propose(n.r[lid], &cmd, 1, &idx2) == EFS_OK && idx2 > idx,
+          "the same type proposes normally the second time");
+    elect(&n, 8); /* heartbeats replicate and commit the appended entry */
+    CHECK(efs_raft_commit(n.r[lid]) >= idx2, "the given-up entry commits later");
+    unsetenv("EFS_FAULT_RAFT_GIVEUP_TYPE");
+    for (i = 0; i < 3; i++) {
+        efs_raft_free(n.r[i]);
+        efs_raft_mem_free(st[i]);
+    }
+}
+#endif
+
 int main(int argc, char **argv)
 {
     run_init(argc, argv);
+#if EFS_FAULTS
+    RUN(test_k389_giveup_once);
+#endif
     for (ack_window_fixture_mode=0;ack_window_fixture_mode<(g_list?1:2);ack_window_fixture_mode++) {
         RUN(test_wall_heartbeat_coarse_pump);
         RUN(test_note_durable_without_apply);

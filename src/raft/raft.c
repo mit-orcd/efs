@@ -3045,6 +3045,19 @@ int efs_raft_propose(struct efs_raft *r, const uint8_t *cmd, uint32_t clen,
         return rc;
     if (index_out)
         *index_out = ix;
+#if EFS_FAULTS
+    /* K389 route 3: the first entry whose first byte is EFS_FAULT_RAFT_GIVEUP_TYPE (decimal) is appended and not sent;
+     * the proposer gives up with an unknown outcome (EIO) while it is uncommitted. Once per process. */
+    {
+        static int fired;
+        const char *want = getenv("EFS_FAULT_RAFT_GIVEUP_TYPE");
+        if (want && clen && cmd[0] == (uint8_t)strtoul(want, NULL, 10) &&
+            !__atomic_exchange_n(&fired, 1, __ATOMIC_SEQ_CST)) {
+            fprintf(stderr, "k389-giveup type=%u index=%llu\n", (unsigned)cmd[0], (unsigned long long)ix);
+            return EFS_ERR_IO;
+        }
+    }
+#endif
     /* This synchronous append is covered even while the current quorum is
      * solo. Later learners must receive its committed tail before promotion. */
     send_idx_cover(r, ix);

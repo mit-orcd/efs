@@ -25413,6 +25413,11 @@ static int host_hashed_create_txn(struct efs_raft_host *h, efs_ino_t parent,
     host_fault_hold_file("EFS_FAULT_CREATE_HOLD_TXN_FILE");
 #endif
     psh = efs_kv_inode_shard(parent);
+#if EFS_FAULTS
+    /* K132 witness: a create that reaches the hashed transaction with a pending lease, parent and name in different groups. */
+    if (pending && efs_raft_shard_group(psh) != efs_raft_shard_group(dsh))
+        fprintf(stderr, "k132-hashed-create pending cross-group psh=%u dsh=%u\n", psh, dsh);
+#endif
     lane = prow->layout==EFS_META_LAYOUT_LOCAL?0:efs_kv_dir_lane(name);
     bit = 1ull << lane;
     if(prow->layout!=EFS_META_LAYOUT_LOCAL)prow->used_shards |= bit;
@@ -25527,6 +25532,10 @@ static int host_hashed_create_txn(struct efs_raft_host *h, efs_ino_t parent,
                 .lease_value_len = pending ? (uint32_t)sizeof(pending_value) : 1u,
                 .hint = hint,
             };
+#if EFS_FAULTS
+            /* K132: held before its PREPARE, after the captures (the FIFO order of a pending create against a rival). */
+            host_fault_hold_file("EFS_FAULT_CREATE_HOLD_PREPARE_FILE");
+#endif
             rc = host_create_txn_prepare(&cp);
         }
         if (rc == EFS_OK)
