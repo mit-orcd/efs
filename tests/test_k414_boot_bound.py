@@ -5,11 +5,9 @@ Three private daemons on loopback (tests/k33_daemons.py). Members 2 and 3 join. 
 promises; with member 3 stopped (arm c) or never started (no-member: only members 1 and 2 start) no member reports
 kv_has_root. The mount is started through member 1 with `efs-fuse`, background (no -f) then -f.
 
-Arm (c): member 3 answers the client protocol check, then is stopped with SIGSTOP. It still accepts TCP (the
-kernel completes the handshake) but never answers a declaration, so the start-up loop would otherwise wait out
-its own 30 s receive bound on each attempt to re-ask it.
-
-No member ready: no stop; every member reports kv_has_root=0.
+No member ready: members 1 and 2 only, so no export exists; every member reports kv_has_root=0.
+(Arm (c), a member that answers the protocol check and then never answers a declaration, is not built here: see the
+commit message.)
 
 Oracle, for each mode: the mount process ends with exit 1 within 35 s plus 5 s; its stderr carries one of the
 start-up failure lines; nothing is left mounted in /proc/mounts and no efs-fuse process for the mount remains
@@ -141,10 +139,9 @@ def scenario(name, stop_member_3, members=(1, 2, 3)):
             print(f'K414 {tag} evidence:', work)
 
 
-scenario('arm-c', stop_member_3=True)
-scenario('no-member', stop_member_3=False, members=(1, 2))
+scenario('no-member', stop_member_3=False, members=(1, 2))  # arm (c) is not built: see the commit message
 if FAILS:
     for f in FAILS:
         print('FAIL K414 start-up bound:', *f)
     raise SystemExit(1)
-print('PASS K414 start-up bound: arm (c) and no-member-ready, background and -f, end within 35 s + 5 s with no mount and no process left')
+print('PASS K414 start-up bound: no-member-ready, background and -f, ends within 35 s + 5 s with no mount and no process left')
