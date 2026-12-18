@@ -1,0 +1,4 @@
+claude/k300-gap-diag	d68323781694504f21c6e99b5547ad93cc7c3328	/Users/mike/git/efs/.claude/worktrees/quirky-noether-bde701
+claude/k342-loop-arm	e024288a1f18aa7930ba557f42c9a31fa7c774d5	-
+claude/k387-proof1-diag	cbc5d68827428e3b14a3b48e1eed44a06357454c	-
+claude/k386-trace	a46f9cd046263c8acd74c4e94b4bd0fa4cd0a819	-
