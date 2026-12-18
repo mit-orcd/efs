@@ -1759,6 +1759,52 @@ static void test_listener_starved(void)
     free_n(&n, st, 3);
 }
 
+/* K399: a leader whose followers cannot reach it (every message TO it is dropped, its own appends and
+ * heartbeats still arrive) must stop leading, or metadata calls routed to the group return EIO for as long as
+ * its heartbeats keep the followers from campaigning. */
+static void tick_all(struct net *n, int ticks)
+{
+    for (int t = 0; t < ticks; t++)
+        for (int i = 0; i < n->n; i++) (void)efs_raft_tick(n->r[i]);
+}
+
+static void test_k399_deaf_leader(void)
+{
+    for (int both = 0; both < 2; both++) {
+        struct net n;
+        struct efs_raft_store *st[3];
+        struct app app[3];
+        struct efs_raft_cfg cfg;
+        boot_n(&n, st, app, &cfg, 3, 0x7);
+        CHECK(elect(&n, 40) == 1, "k399 fixture elected");
+        int lid = leader_id(&n);
+        if (lid < 0) { free_n(&n, st, 3); return; }
+        tick_all(&n, 100);
+        uint64_t term = efs_raft_term(n.r[lid]), idx = 0;
+        n.drop[lid] = 1;
+        n.isolate[lid] = both;
+        CHECK(efs_raft_propose(n.r[lid], (const uint8_t *)"x", 1, &idx) == EFS_OK, "k399 propose");
+        tick_all(&n, 3000);
+        int others_lead = 0;
+        uint64_t others_term = 0, others_commit = 0;
+        for (int i = 0; i < 3; i++) {
+            if (i == lid || efs_raft_role(n.r[i]) != EFS_RAFT_LEADER) continue;
+            others_lead++;
+            others_term = efs_raft_term(n.r[i]);
+            others_commit = efs_raft_commit(n.r[i]);
+        }
+        CHECK(others_lead == 1 && others_term == term + 1,
+              "k399: the followers elect at the next term");
+        CHECK(others_commit >= idx, "k399: the proposal's index commits on the new leader");
+        if (!both)
+            CHECK(efs_raft_term(n.r[lid]) == term, "k399: a deaf leader's term does not move");
+        CHECK(efs_raft_role(n.r[lid]) != EFS_RAFT_LEADER,
+              both ? "k399 control: the cut-off leader stops leading"
+                   : "k399: a leader that hears no follower stops leading");
+        free_n(&n, st, 3);
+    }
+}
+
 /* K367: the frame another thread may send for a leader, and every way it is withdrawn. */
 static void test_beat_probe(void)
 {
@@ -4832,6 +4878,7 @@ int main(int argc, char **argv)
         RUN(test_leadership_transfer);
         RUN(test_beat_probe);
         RUN(test_listener_starved);
+        RUN(test_k399_deaf_leader);
         RUN(test_resync_fences_elections);
         RUN(test_snapshot_rejects_delayed_compacted_prefix);
         RUN(test_read_probe_compacted_follower);
