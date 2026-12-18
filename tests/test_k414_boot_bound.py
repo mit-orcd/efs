@@ -31,7 +31,9 @@ if not k.fuse_ok():
 BOUND_S = 35.0    # the one start-up bound (EFS_BOOT_BOUND_MS)
 MARGIN_S = 5.0    # the oracle's margin over the bound
 LOOK_S = 45.0     # look again this long after start: a child that outlives its parent is visible here
-MESSAGES = ('no node reports a Raft export', 'did not start serving within 35s', 'exited before serving')
+MESSAGES = ('no node reports a Raft export', 'did not start serving within 35s', 'exited before serving',
+            'Could not discover cluster', 'no node answered the protocol check')
+LIST_NODES = 12   # EFS_MSG_LIST_NODES (include/efs/protocol.h)
 FAILS = []
 
 
@@ -61,11 +63,11 @@ def wait_for(path, text, timeout_s):
     raise RuntimeError(f'{text!r} not printed by the mount within {timeout_s} s')
 
 
-def run_mount(c, name, fg, arm=None):
+def run_mount(c, name, fg, arm=None, nodes=None):
     mnt = c.mnt / name
     mnt.mkdir(parents=True)
     logp = c.dir / f'{name}.log'
-    args = [k.FUSE, c.ep(1), str(mnt), '-ofsname=none,subtype=efs-fuse']
+    args = [k.FUSE, *(nodes or [c.ep(1)]), str(mnt), '-ofsname=none,subtype=efs-fuse']
     if fg:
         args.append('-f')   # after the mountpoint: efs-fuse parses options after it
     t0 = time.monotonic()
@@ -189,6 +191,45 @@ for fg in (False, True):
     scenario('arm-c', fg, members=(1, 2, 3), stall=True)
 for fg in (False, True):
     scenario('no-member', fg, members=(1, 2), stall=False)
+
+
+def discovery_scenario(fg):
+    """Arm (d): the mount's bootstrap addresses are members 1 and 2. Each holds its first LIST_NODES request (the
+    daemon's EFS_FAULT_HOLD_REQUEST_FILE, type 12, any body) until the cell releases it, so discovery waits on each
+    address's reply. Bounded by the boot deadline, the mount gives up at 35 s with one message; without the bound each
+    address waits its own 30 s (60 s in all)."""
+    tag = f'discovery-{"fg" if fg else "bg"}'
+    work = Path(tempfile.mkdtemp(prefix=f'efs-k414-{tag}-', dir=os.environ.get('TMPDIR')))
+    env = {kk: v for kk, v in os.environ.items() if not kk.startswith('EFS_FAULT_')}
+    gates = {i: work / f'list-gate-{i}' for i in (1, 2)}
+    fifos = {i: work / f'list-fifo-{i}' for i in (1, 2)}
+    c = Cluster(work, tag, [1, 2, 3], env)
+    try:
+        c.start(1, extra_env={'EFS_FAULT_HOLD_REQUEST_FILE': str(gates[1])}, quota='256M')
+        c.start(2, join=1, extra_env={'EFS_FAULT_HOLD_REQUEST_FILE': str(gates[2])}, quota='256M')
+        c.wait_log(1, r'membership: joining store .* at %s waits for formation' % re.escape(c.ep(2)))
+        for i in (1, 2):
+            os.mkfifo(fifos[i])
+            gates[i].write_text(f'{LIST_NODES} -1 0 {fifos[i]}\n')
+        r = run_mount(c, tag, fg, nodes=[c.ep(1), c.ep(2)])
+        held = [i for i in (1, 2) if 'EFS_FAULT_HOLD_REQUEST_FILE holds type=12' in c.log(i)]
+        print(f'K414 {tag}: members holding LIST_NODES: {held}')
+        if held != [1, 2]:
+            FAILS.append((tag, 'a bootstrap address did not hold its LIST_NODES request'))
+        check(tag, r)
+    finally:
+        for i in (1, 2):
+            if fifos[i].exists():
+                try:
+                    os.close(os.open(fifos[i], os.O_WRONLY | os.O_NONBLOCK))
+                except OSError:
+                    pass
+        c.stop_all()
+        print(f'K414 {tag} evidence:', work)
+
+
+for fg in (False, True):
+    discovery_scenario(fg)
 if FAILS:
     for f in FAILS:
         print('FAIL K414 start-up bound:', *f)

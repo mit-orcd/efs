@@ -601,6 +601,10 @@ static int protocol_check(void)
 {
     uint32_t accepted = 0, refused = 0;
     for (uint32_t i = 0; i < g_client.node_count; i++) {
+        if (g_boot_deadline_ms - boot_now_ms() <= 0) {
+            fprintf(stderr, "efs-fuse: no node answered the protocol check before the boot bound\n");
+            return EFS_ERR_NET;
+        }
         int fd = efs_connect_tcp(g_client.nodes[i].addr, g_client.nodes[i].port);
         if (fd < 0)
             continue;
@@ -773,7 +777,20 @@ ready:
 /* Only the serving process may open transport devices or make bootstrap
  * connections. In particular, rxe rejects a verbs descriptor opened before
  * fork/setsid even when no completion poller has started yet (K197). */
+static int efs_fuse_bootstrap_body(const char **nodes, uint32_t node_count);
+
+/* K414: discovery, the protocol check and the metadata loop all end at g_boot_deadline_ms. Discovery's LIST_NODES
+ * reply wait is EFS_IO_TIMEOUT_MS (30 s) per bootstrap address otherwise. The deadline is cleared on every exit, so
+ * the session RPCs after the boot never see it. */
 static int efs_fuse_bootstrap(const char **nodes, uint32_t node_count)
+{
+    efs_net_set_deadline_ms((uint64_t)g_boot_deadline_ms);
+    int rc = efs_fuse_bootstrap_body(nodes, node_count);
+    efs_net_set_deadline_ms(0);
+    return rc;
+}
+
+static int efs_fuse_bootstrap_body(const char **nodes, uint32_t node_count)
 {
     if (efs_transport_startup("efs-fuse") != EFS_OK)
         return 1;
