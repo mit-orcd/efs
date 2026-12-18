@@ -141,8 +141,13 @@ void server_peer_pool_init(void)
     for (uint32_t i = 0; i < EFS_MAX_NODES; i++) {
         memset(&g_peers[i], 0, sizeof(g_peers[i]));
         pthread_mutex_init(&g_peers[i].lock, NULL);
-        for (int k = 0; k < PEER_CLASSES; k++)
-            pthread_cond_init(&g_peers[i].cv[k], NULL);
+        for (int k = 0; k < PEER_CLASSES; k++) {
+            pthread_condattr_t ca;
+            pthread_condattr_init(&ca);
+            pthread_condattr_setclock(&ca, CLOCK_MONOTONIC);
+            pthread_cond_init(&g_peers[i].cv[k], &ca);
+            pthread_condattr_destroy(&ca);
+        }
     }
     __atomic_store_n(&g_stopping, 0, __ATOMIC_RELEASE);
     __atomic_store_n(&g_peers_inited, 1, __ATOMIC_RELEASE);
@@ -407,7 +412,7 @@ static struct efs_conn *peer_conn_get(const char *host, uint16_t port, int cls,
             struct timespec ts;
             int wait_ms=efs_net_remaining_ms(5000);
             if(!wait_ms) { pthread_mutex_unlock(&p->lock);return NULL; }
-            clock_gettime(CLOCK_REALTIME, &ts);
+            clock_gettime(CLOCK_MONOTONIC, &ts);
             ts.tv_sec+=wait_ms/1000;
             ts.tv_nsec+=(long)(wait_ms%1000)*1000000;
             if(ts.tv_nsec>=1000000000L) { ts.tv_sec++;ts.tv_nsec-=1000000000L; }

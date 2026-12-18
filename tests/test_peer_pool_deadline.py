@@ -18,6 +18,11 @@ code=r'''
 #include <time.h>
 #include <stdio.h>
 #include <stdarg.h>
+#ifdef __APPLE__
+#define pthread_condattr_setclock(a,c) 0 /* macOS lacks it: both sides use the wall clock here; Linux hosts run the monotonic one */
+#undef CLOCK_MONOTONIC
+#define CLOCK_MONOTONIC CLOCK_REALTIME
+#endif
 #include <sys/socket.h>
 void efs_telemetry_log(int critical, const char *format, ...) {
     (void)critical; va_list ap; va_start(ap, format); vfprintf(stderr, format, ap); va_end(ap);
@@ -38,7 +43,7 @@ static int controlled_wait(pthread_cond_t *cv,pthread_mutex_t *mu,const struct t
  if(real_wait){static __thread int counted;
   if(!counted){counted=1;pthread_mutex_lock(&wait_mu);waiting++;pthread_cond_signal(&wait_cv);pthread_mutex_unlock(&wait_mu);}
   int rc=pthread_cond_timedwait(cv,mu,end);if(rc==ETIMEDOUT)__atomic_add_fetch(&timed_out,1,__ATOMIC_SEQ_CST);return rc;}
- struct timespec now;clock_gettime(CLOCK_REALTIME,&now);
+ struct timespec now;clock_gettime(CLOCK_MONOTONIC,&now);
  long long delta=(end->tv_sec-now.tv_sec)*1000000000LL+end->tv_nsec-now.tv_nsec;
  assert(delta>0 && delta<=(remaining<0?5000:remaining)*1000000LL);
  assert(delta>=(remaining<0?4990:2)*1000000LL);waits++;return ETIMEDOUT;}

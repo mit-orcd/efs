@@ -29,9 +29,9 @@ static int k_clock_gettime(clockid_t id, struct timespec *ts)
 }
 /* clock of each condition variable, learned from its init attribute */
 static struct { pthread_cond_t *cv; clockid_t id; } conds[2048]; static int nconds;
-static struct { pthread_condattr_t *a; clockid_t id; } attrs[8]; static int nattrs;
+static struct { pthread_condattr_t *a; clockid_t id; } attrs[1]; static int nattrs;
 __attribute__((unused)) static int k_setclock(pthread_condattr_t *a, clockid_t id)
-{ attrs[nattrs].a = a; attrs[nattrs].id = id; nattrs++; return pthread_condattr_setclock(a, id); }
+{ attrs[0].a = a; attrs[0].id = id; nattrs = 1; return pthread_condattr_setclock(a, id); }
 static int k_cond_init(pthread_cond_t *cv, const pthread_condattr_t *a)
 {
     clockid_t id = CLOCK_REALTIME;
