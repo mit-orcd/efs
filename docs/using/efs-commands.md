@@ -100,12 +100,16 @@ persisted or reconstructed.
 
 `snapshot.build_started_ns` is the start of the latest catalog build attempt, on
 the same clock as `snapshot.built_ns` (the latest publish). A build is running
-while `build_started_ns` is later than `built_ns`; a failed attempt leaves that
-state set until the next publish. Both are zero before the first attempt. The
-case suite (`efs_wait_content`) uses them: no attempt within one refresh period
-plus poll after the previous change fails, and a running build that publishes
-later than twice its own reported time plus poll fails. A missing field is a
-refusal, not a default.
+while `build_started_ns` is later than `built_ns`. The field is written with no
+lock when an attempt starts and read with no lock by queries, so a query never
+waits for a build or for another query. After a failed build, `build_started_ns`
+stays newer than `built_ns` until the next successful publish, and `refresh_error`
+is set; a wait on such a catalog fails by design: the rule below reads the stuck
+state as a running build that never publishes, so the case fails at its wall. Both are zero before the first
+attempt. The case suite (`efs_wait_content`) uses them: no attempt within one
+refresh period plus poll after the previous change fails, and a running build that
+publishes later than twice its own reported time plus poll fails. A missing field
+is a refusal, not a default.
 
 
 Dates, sizes and filters use the published **server metadata snapshot**. They
