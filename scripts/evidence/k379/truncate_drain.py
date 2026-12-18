@@ -10,7 +10,7 @@ POSIX terms: ftruncate(2) and fsync(2) returned 0, so the old data is gone from 
 within BOUND_S. Pass: control drains and split drains within BOUND_S. Fail (exit 1): split does not drain (the K379 defect),
 or the control does not drain (the cell is broken). Exit 77 without FUSE.
 Usage: truncate_drain.py [split|control] (no argument: both arms, split last)."""
-import errno, os, sys, tempfile, time
+import errno, os, re, sys, tempfile, time
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / 'tests'))
@@ -21,20 +21,26 @@ SIZE = 8 << 20
 
 
 def place(c, group, target, timeout=30):
-    """Move one group's leader to member `target` (the operator transfer, as place_leaders does for both groups)."""
+    """Move one group's leader to member `target`: the operator transfer as k33_daemons.place_leaders does it (a BUSY
+    reply is retried, any other error stops the cell, a successful transfer is polled until it shows)."""
     by_id = {c.node_id(i): i for i in c.ports}
     wanted = c.node_id(target)
-    end = time.monotonic() + timeout * k.SLOW
+    stop = time.monotonic() + timeout * k.SLOW
     while True:
         placement = c.leader_placement(1)
         if placement[group] == wanted:
             return
-        assert time.monotonic() < end, f'group {group} leader did not move to member {target}: {placement}'
-        cur = by_id[placement[group]]
-        rc, out = k.mgmt(c.env, 'raft-step-down', c.ep(cur), str(group), str(wanted))
+        rc, out = k.mgmt(c.env, 'raft-step-down', c.ep(by_id[placement[group]]), str(group), str(wanted))
         if rc != 0:
-            print(f'step-down group {group} to member {target}: rc {rc} {out.strip()[-200:]}', flush=True)
-            time.sleep(0.5)
+            assert re.search(r'\brc=-13\b', out), f'step-down group {group} to member {target}: {out.strip()[-300:]}'
+            assert time.monotonic() < stop, f'group {group}: transfer stayed BUSY: {out.strip()[-200:]}'
+            time.sleep(0.1)
+            continue
+        while time.monotonic() < stop:
+            if c.leader_placement(1)[group] == wanted:
+                return
+            time.sleep(0.1)
+        raise AssertionError(f'group {group} did not move to member {target}')
 
 
 def total(c):
