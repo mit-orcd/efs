@@ -59,16 +59,18 @@ def arm(name):
         for i in (1, 2, 3, 4):
             c.wait_log(i, r'raft-host: formed: 4 members')
         c.wait_members([1, 2, 3, 4], 4)
-        # Four members: group 2 votes on {2,3,4} (member 1 has no group-2 replica, k33_daemons.voters_ok). split: group 0's
-        # leader is member 1, which hosts only group 0 (the K379 condition). control: group 0's leader is member 2, which hosts both.
-        place(c, 2, 3)
-        place(c, 0, 1 if name == 'split' else 2)
-        p = c.leader_placement(1)
-        print(f'{name}: leaders {p} (node ids; member 1 = {c.node_id(1)})', flush=True)
+        # Four members (k33_daemons.voters_ok): group 0 is hosted by members 1-3, group 2 by members 2-4. The file's inode
+        # group is its shard's parity (odd shard: group 0; even: group 2; efs_kv_anchor_shard). split: that group's leader
+        # is the member hosting only that group (1 for group 0, 4 for group 2); control: member 2, which hosts both.
         m = k.Mount(c, 3, 'a')
-        base = total(c)
         path = m.path / 'f.dat'
         fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
+        ino = os.fstat(fd).st_ino
+        group, one_group = (0, 1) if ino & 1 else (2, 4)
+        place(c, group, one_group if name == 'split' else 2)
+        p = c.leader_placement(1)
+        print(f'{name}: file ino {ino} (group {group}), leaders {p} (node ids; member 1 = {c.node_id(1)})', flush=True)
+        base = total(c)
         assert os.write(fd, b'k379' * (SIZE // 4)) == SIZE
         os.fsync(fd)
         grown = total(c)
