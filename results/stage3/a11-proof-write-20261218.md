@@ -365,3 +365,45 @@ do not explain this particular large-write loss.
 | rdma | 102400 | 8 | plain | 10488 | 8184 | 0 | 119 | 8200 | 2820 | 1612185600 |
 | rdma | 102400 | 8 | k365 | 10488 | 8180 | 7544 | 72 | 8204 | 2932 | 1614348288 |
 | rdma | 102400 | 8 | gate16 | 10488 | 8187 | 6973 | 73 | 8197 | 3044 | 1614151680 |
+
+## Finishing-piece confirmation and functional fault cases
+
+The one-writer completion logs counted all 8,192 pieces as exactly
+16,384 bytes at the 16 KiB request size, on both transports and both
+patched arms. The four one-writer 100 KiB traces each contained 327
+4 KiB, 328 8 KiB and 328 12 KiB finishing pieces. These verify the
+input to the threshold check independently of throughput and early-claim
+counts. The histogram reducer is `scripts/evidence/a11_proof_write/piece_hist.sh`.
+
+All four TCP functional runs passed on fresh disposable fcstor004 +
+fcstor011–013 stores, with one 384 MiB file written in 64 KiB pieces.
+Each used the respective trace-only candidate writer, a separate plain
+reader mount, and base `7255fc82bc37651d458c1828ab8c6a61180e27d8`.
+The failed-publication arms built members with `EFS_FAULTS=1` solely for
+the existing single-record REPORT refusal trigger. Fault server SHA-256
+`272f0014136464faa832fafe705d2311aa659b9ff43694e8e2c73f0ff36a1439`.
+The stopped-member arms used stock members. No latency or throughput
+figure was taken from these runs.
+
+| Writer | Case | Fault evidence | Writer fsync | Second mount |
+| --- | --- | --- | --- | --- |
+| Exact K365 | REPORT refusal | Member logged one refusal of the file's chunk 1 | Success | 402,653,184 bytes exact by SHA-256 |
+| Gate16 | REPORT refusal | Member logged one refusal of the file's chunk 1 | Success | 402,653,184 bytes exact by SHA-256 |
+| Exact K365 | fcstor013 stopped | Early claim observed before stop; at least 2,930 degraded acknowledgements observed | Success | 402,653,184 bytes exact on the surviving pair |
+| Gate16 | fcstor013 stopped | Early claim observed before stop; at least 124 degraded acknowledgements observed | Success | 402,653,184 bytes exact on the surviving pair |
+
+The stopped-member counts are lower bounds from individual log lines and
+the emitted rate-limit summary. The numbers are not a relative protection
+or throughput comparison. The existing cap can leave markers from the
+last partial second unsummarized. The REPORT-refusal cases logged zero
+degraded acknowledgements.
+
+Reproduce with `python3 scripts/evidence/a11_proof_write/fault_live.py ORCD_WRAPPER HELPER RAW`
+after the timed fixtures are stopped. `HELPER` is the same connection
+implementation as above. Each fault arm creates its own `/data1/09` run
+directories. State latches require an observed completion-path claim before
+the stopped member is taken down and before releasing the paused writer.
+The private refusal marker is armed before writes and its consumption
+is verified from member logs. All functional mounts and stores were torn
+down. Fault cases were run over TCP. RDMA fault repetitions, which were
+separate from the requested healthy transport comparison, were not run.
