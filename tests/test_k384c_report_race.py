@@ -70,7 +70,11 @@ def main():
         a.closing = True   # a deliberate kill, not a daemon crash (k33 watchdog)
         a.p.send_signal(signal.SIGKILL)
         a.p.wait(timeout=30 * k.SLOW)
-        os.close(fd)       # the dead mount would stay busy under an open descriptor; ENOTCONN either way
+        try:
+            os.close(fd)   # ENOTCONN on the dead mount; the descriptor is released either way
+        except OSError:
+            pass
+        fd = None
         # 5. B reads F
         state, got = None, None
         try:
@@ -88,7 +92,10 @@ def main():
             notes.append(f'fsync(2) returned {res.get("rc")}: the bytes are not owed; B reads {state or "no bytes"}')
     finally:
         if fd is not None:   # only when the kill never ran (an earlier failure)
-            os.close(fd)
+            try:
+                os.close(fd)
+            except OSError:
+                pass
         for m in mounts:
             try:
                 m.close()
