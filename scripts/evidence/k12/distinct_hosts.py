@@ -14,7 +14,7 @@ Three members on three hosts, the mount on a fourth. Arms (the row's Owed combin
   physical  real packet loss on the wire (docs/testing/k12-merge-20261202.md:151-153), no hook: sudo tc/netem on the mount's seed member
             (egress, TCP source port = the efsd port, destination = the client IP only; never the default route, so ssh and the tracker
             are untouched) drops --loss-pct % of the replies to the client while a plain create() runs, then the rule is removed.
-            ONLY on efs1 and efs2 (D149, wave 985, narrowed to efs1-2 for K012 on Dec 18: xefs2 carries Astra's client measurements), through onhost.sh holds; the arm refuses any other host before any sudo
+            ONLY on xefs1 and xefs3 (D149, wave 985, narrowed for K012 on Dec 18: xefs2 is never touched), through onhost.sh holds; the arm refuses any other host before any sudo
             and is NOTRUN elsewhere (never in the default --arms). `tc qdisc show` of the interface is recorded before, printed after and
             must match; a mismatch, or a missing tc/netem, stops the arm and is reported at once. Same assertions: a descriptor, one
             file, second O_EXCL EEXIST, cold mount same inode/bytes. No packages installed.
@@ -94,15 +94,15 @@ def cold(got, tag, via):
     return why
 
 
-VMS = {'efs1', 'efs2'}  # D149 as narrowed for K012 (Dec 18): efs1-2 only, xefs1-3 keep Astra's client measurements
+VMS = {'xefs1', 'xefs3'}  # D149 as narrowed for K012 (Dec 18, tech lead): seeds xefs1 and xefs3 only; xefs2 is never touched (K329, Astra)
 
 
 class Netem:
     """Loss on one member's replies to the client on the VMs only; removed on every exit path; qdisc state compared before/after."""
     def __init__(self, host, client_ip, port, pct):
-        assert host in VMS, f'{host}: netem is allowed on efs1-2 only (D149, narrowed for K012 Dec 18); physical-loss arm NOTRUN here'
+        assert host in VMS, f'{host}: netem is allowed on xefs1 and xefs3 only (D149, narrowed for K012 Dec 18); physical-loss arm NOTRUN here'
         self.h, self.cip, self.port, self.pct, self.on, self.dev = host, client_ip, port, pct, False, None
-        assert c.sh(host, 'command -v tc >/dev/null && sudo -n true && echo ok').strip() == 'ok', f'{host}: tc or passwordless sudo missing: stop, install nothing'
+        assert c.sh(host, 'command -v tc >/dev/null && sudo -n -l tc >/dev/null && echo ok').strip() == 'ok', f'{host}: tc or passwordless sudo missing: stop, install nothing'
         self.dev = c.sh(host, f"ip -o route get {client_ip} | sed -n 's/.* dev \\([^ ]*\\).*/\\1/p'").strip()
         assert self.dev, f'{host}: no interface toward {client_ip}'
         self.before = self.show()
@@ -114,7 +114,7 @@ class Netem:
     def add(self):
         d = self.dev
         self.on = True
-        c.sh(self.h, f'sudo -n tc qdisc add dev {d} root handle 1: prio bands 3 priomap 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n'
+        c.sh(self.h, f'sudo -n tc qdisc replace dev {d} root handle 1: prio bands 3 priomap 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n'
              f'sudo -n tc qdisc add dev {d} parent 1:3 handle 30: netem loss {self.pct}%\n'
              f'sudo -n tc filter add dev {d} parent 1: protocol ip prio 1 u32 match ip protocol 6 0xff match ip sport {self.port} 0xffff '
              f'match ip dst {self.cip}/32 flowid 1:3')
