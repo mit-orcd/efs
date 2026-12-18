@@ -113,26 +113,28 @@ def check(name, r):
 
 
 def scenario(name, stop_member_3, members=(1, 2, 3)):
-    work = Path(tempfile.mkdtemp(prefix=f'efs-k414-{name}-', dir=os.environ.get('TMPDIR')))
-    env = {kk: v for kk, v in os.environ.items() if not kk.startswith('EFS_FAULT_')}
-    c = Cluster(work, name, [1, 2, 3], env)
-    try:
-        c.start(1)
-        c.start(2, join=1)
-        if 3 in members:
-            c.start(3, join=1)
-        # Three joined members form by themselves (about 2 s); two never form, so no export exists.
-        for i in [m for m in members if m != 1]:
-            c.wait_log(1, r'membership: joining store .* at %s waits for formation' % re.escape(c.ep(i)))
-        for fg in (False, True):
-            tag = f'{name}-{"fg" if fg else "bg"}'
+    # A fresh cluster per mode: a background run that resumes member 3 would let formation complete for the
+    # foreground run on the same cluster, and that run would then not test the bound.
+    for fg in (False, True):
+        tag = f'{name}-{"fg" if fg else "bg"}'
+        work = Path(tempfile.mkdtemp(prefix=f'efs-k414-{tag}-', dir=os.environ.get('TMPDIR')))
+        env = {kk: v for kk, v in os.environ.items() if not kk.startswith('EFS_FAULT_')}
+        c = Cluster(work, tag, [1, 2, 3], env)
+        try:
+            c.start(1)
+            c.start(2, join=1)
+            if 3 in members:
+                c.start(3, join=1)
+            # Three joined members form by themselves (about 2 s); two never form, so no export exists.
+            for i in [m for m in members if m != 1]:
+                c.wait_log(1, r'membership: joining store .* at %s waits for formation' % re.escape(c.ep(i)))
             r = run_mount(c, tag, fg, stop_member_3)
             if stop_member_3 and 'did not answer the protocol' in r['text']:
                 FAILS.append((tag, 'member 3 was not answered at protocol check; the stall did not reach the loop'))
             check(tag, r)
-    finally:
-        c.stop_all()
-        print(f'K414 {name} evidence:', work)
+        finally:
+            c.stop_all()
+            print(f'K414 {tag} evidence:', work)
 
 
 scenario('arm-c', stop_member_3=True)
