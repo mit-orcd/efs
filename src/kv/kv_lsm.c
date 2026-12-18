@@ -452,23 +452,44 @@ static struct manifest_snap *manifest_take(const struct kv_lsm *l)
     return m;
 }
 
+/* K418: the MANIFEST ends with "END <rows> <fnv1a-64 of the row lines, hex>". A cut file has no end line, or a
+ * count or hash that does not match its rows, and is refused. */
+#define MANIFEST_FNV_BASIS 1469598103934665603ull
+#define MANIFEST_FNV_PRIME 1099511628211ull
+static uint64_t manifest_fnv(uint64_t h, const char *s)
+{
+    for (; *s; s++)
+        h = (h ^ (uint8_t)*s) * MANIFEST_FNV_PRIME;
+    return h;
+}
+
 static int manifest_store(const char *dir, const struct manifest_snap *m)
 {
     char path[KV_LSM_PATH_MAX + 32];
     char tmp[KV_LSM_PATH_MAX + 32];
+    char row[64];
     FILE *f;
     uint32_t i;
+    uint64_t h = MANIFEST_FNV_BASIS;
+    char hdr[64];
 
     snprintf(path, sizeof(path), "%s/MANIFEST", dir);
     snprintf(tmp, sizeof(tmp), "%s/MANIFEST.tmp", dir);
     f = fopen(tmp, "wb");
     if (!f)
         return EFS_ERR_IO;
-    if (fprintf(f, "KVLSM2 %llu %u\n", (unsigned long long)m->next_seq, m->required) < 0)
+    snprintf(hdr, sizeof(hdr), "KVLSM2 %llu %u\n", (unsigned long long)m->next_seq, m->required);
+    if (fputs(hdr, f) < 0)
         goto fail;
-    for (i = 0; i < m->n_l0 + m->n_l1; i++)
-        if (fprintf(f, "%d %llu\n", i < m->n_l0 ? 0 : 1, (unsigned long long)m->seq[i]) < 0)
+    h = manifest_fnv(h, hdr);
+    for (i = 0; i < m->n_l0 + m->n_l1; i++) {
+        snprintf(row, sizeof(row), "%d %llu\n", i < m->n_l0 ? 0 : 1, (unsigned long long)m->seq[i]);
+        if (fputs(row, f) < 0)
             goto fail;
+        h = manifest_fnv(h, row);
+    }
+    if (fprintf(f, "END %u %016llx\n", m->n_l0 + m->n_l1, (unsigned long long)h) < 0)
+        goto fail;
     if (fflush(f) != 0 || fsync(fileno(f)) != 0)
         goto fail;
     if(fclose(f)!=0) {
@@ -680,6 +701,7 @@ static int manifest_load(struct kv_lsm *l)
     FILE *f;
     char line[128];
     unsigned long long ns = 0;
+    uint64_t h = MANIFEST_FNV_BASIS;
     int rc = EFS_OK;
 
     snprintf(path, sizeof(path), "%s/MANIFEST", l->dir);
@@ -704,14 +726,35 @@ static int manifest_load(struct kv_lsm *l)
         }
         snprintf(canonical,sizeof(canonical),"KVLSM2 %llu %u\n",ns,requirements);
         if(strcmp(line,canonical)){fclose(f);return EFS_ERR_PROTO;}
+        h = manifest_fnv(MANIFEST_FNV_BASIS, line); /* K418: the header is under the end-line hash */
         l->required_reader=l->durable_reader=requirements;
     }
     l->next_seq = ns;
+    /* K418: rows count and hash up to the end line; EOF without it, or a count or hash that differs, is refused. */
+    uint64_t rows = 0;
+    unsigned long long want_rows = 0, want_hash = 0;
+    int ended = 0;
     while (fgets(line, sizeof(line), f)) {
         int level;
         unsigned long long seq;
         struct kv_seg *s = NULL;
 
+        if (!strncmp(line, "END ", 4)) {
+            char canon[64];
+            if (sscanf(line, "END %llu %llx", &want_rows, &want_hash) != 2) {
+                rc = EFS_ERR_PROTO;
+                break;
+            }
+            snprintf(canon, sizeof(canon), "END %llu %016llx\n", want_rows, want_hash);
+            if (strcmp(line, canon)) {
+                rc = EFS_ERR_PROTO;
+                break;
+            }
+            ended = 1;
+            break;
+        }
+        h = manifest_fnv(h, line);
+        rows++;
         if (sscanf(line, "%d %llu", &level, &seq) != 2) {
             rc = EFS_ERR_PROTO;
             break;
@@ -750,6 +793,14 @@ static int manifest_load(struct kv_lsm *l)
     /* A read error ends the loop like EOF; the rows after it must not be taken as absent. */
     if (rc == EFS_OK && ferror(f))
         rc = EFS_ERR_IO;
+    /* The end line must be last and must match the rows read; without it the list may be cut short. */
+    if (rc == EFS_OK && (!ended || fgets(line, sizeof(line), f) != NULL ||
+                         rows != want_rows || h != want_hash)) {
+        /* sync: startup, before the reporter exists */
+        fprintf(stderr, "kv-lsm: %s/MANIFEST has no end line or its rows do not match (%llu rows read); refusing, nothing deleted\n",
+                l->dir, (unsigned long long)rows);
+        rc = EFS_ERR_PROTO;
+    }
     fclose(f);
     if (rc != EFS_OK)
         return rc;
