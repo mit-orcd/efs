@@ -143,13 +143,25 @@ def main():
         drop.write_text('1\n')
         c.stop(4, sig=signal.SIGKILL)
         # written while node 4 is down: its recovery must check and mark these fragments (the forwarded work)
-        down4 = payload('down4', 2 * 1024 * 1024)
-        fd = os.open(a.path / 'down4.dat', os.O_RDWR | os.O_CREAT, 0o644)
-        try:
-            os.write(fd, down4)
-            os.fsync(fd)
-        finally:
-            os.close(fd)
+        # Node 4 hosts only group 2, so its checks for group 0 (odd inode shards) are the forwarded ones: write files
+        # until two odd-inode files exist (the inode numbers come from the mount, see tests/test_r6_k379_space_returns.py).
+        down4 = {}
+        for j in range(8):
+            if len([x for x in down4.values() if x[1] % 2]) >= 2:
+                break
+            name = f'down4-{j}.dat'
+            data = payload(name, 2 * 1024 * 1024)
+            fd = os.open(a.path / name, os.O_RDWR | os.O_CREAT, 0o644)
+            try:
+                os.write(fd, data)
+                os.fsync(fd)
+                ino = os.fstat(fd).st_ino
+            finally:
+                os.close(fd)
+            down4[name] = (data, ino)
+        if len([x for x in down4.values() if x[1] % 2]) < 2:
+            bad.append('5. could not write two odd-inode files while node 4 was down (group 0 forwards)')
+        print('5x. written while node 4 down: ' + ', '.join(f'{n} ino={v[1]}' for n, v in down4.items()), flush=True)
         c.restart(4, extra_env={'EFS_FAULT_FWD_DROP_FILE': str(drop)})
         end = time.time() + RECOVERY_S
         while drop.exists() and time.time() < end:
@@ -171,7 +183,7 @@ def main():
             time.sleep(1)
         if not (n[0] == 0 and n[1] == 0):
             bad.append(f'5. degraded chunks/segments still {n[:2]} {DEGRADED_S:.0f} s after the dropped forward')
-        for name, want in (('base.dat', base), ('during.dat', during), ('down4.dat', down4)):
+        for name, want in [('base.dat', base), ('during.dat', during)] + [(n, v[0]) for n, v in down4.items()]:
             if (a.path / name).read_bytes() != want or (b.path / name).read_bytes() != want:
                 bad.append(f'5. {name} not exact after the dropped forward')
     finally:
