@@ -21,7 +21,9 @@ for name in ('data_chunk_size',):
 entry=w[w.index('struct dcache_ent {'):w.index('\n};',w.index('struct dcache_ent {'))+3]
 handles=csrc.hblock('efs_fuse','struct efs_file_handle {','\n};\n')+f[f.index('#define EFS_FILE_FH_TAG'):csrc.upto(f,'int virt_kind(')]
 source=r'''
+#if defined(__clang__)
 #pragma clang diagnostic ignored "-Wunused-function" /* the copied D27 helpers this scenario does not call */
+#endif
 #pragma GCC diagnostic ignored "-Wunused-function"
 #include "efs/protocol.h"
 #include "efs/metadata.h"
