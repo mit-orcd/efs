@@ -2,6 +2,7 @@
 #include "efs/metrics.h"
 #include "efs/settings.h"
 #include "client_internal.h"
+#include "degraded_reason.h"
 #include "put_window.h"
 #include "put_phase.h"
 #include "progress.h"
@@ -5959,8 +5960,7 @@ static void reroute_untried_fragments(efs_ino_t ino, uint32_t chunk_index,
  * down, away or full mark on. */
 static void degraded_why(int failed, char *buf, size_t cap)
 {
-    static const char *what[] = {"no-spare", "none", "hard", "budget", "busy"};
-    int at = snprintf(buf, cap, "why=%s marks=", what[failed >= -1 && failed <= 3 ? failed + 1 : 1]);
+    int at = snprintf(buf, cap, "why=%s marks=", efs_degraded_reason(failed));
     int any = 0;
     for (uint32_t n = 0; n < g_client.node_count && at > 0 && (size_t)at < cap; n++) {
         efs_node_id_t id = g_client.nodes[n].id;
@@ -5989,6 +5989,7 @@ static int degraded_record(efs_ino_t ino, uint32_t chunk_index, uint64_t object,
         fflush(stderr);
         return EFS_ERR_NOMEM;
     }
+    efs_degraded_count(failed);
     char why[160];
     degraded_why(failed, why, sizeof(why));
     degraded_ack_log(ino, chunk_index, object, nodes, __builtin_ctz(missing), why);
@@ -6308,6 +6309,7 @@ static int put_fragments_parallel_body(efs_ino_t ino, uint32_t chunk_index,
         rc = put_fragments_parallel_run(ticket, fragments, &quota_mask, ack_seq, ack_epoch,
                                         ack_pos, &away_mask, &own);
         efs_put_phase_end(run_phase,rc);
+        int away_why = -2; /* unreachable: no re-place was tried (placement limit or deadline) */
         if (rc == EFS_OK && away_mask && placement < EFS_NUM_FRAGMENTS - 1 &&
             !efs_client_rpc_past_deadline()) {
             /* K35: a member failed hard and the stripe was acknowledged on
@@ -6336,10 +6338,11 @@ static int put_fragments_parallel_body(efs_ino_t ino, uint32_t chunk_index,
                 memset(ticket, 0, sizeof(*ticket));
                 continue;
             }
+            away_why = -1; /* no spare: the re-place found none */
             memcpy(nodes, before, sizeof(before));
         }
         if (rc == EFS_OK && away_mask) /* stays on two fragments */
-            rc = degraded_record(ino, chunk_index, ticket->object, ticket->nodes, away_mask, -1);
+            rc = degraded_record(ino, chunk_index, ticket->object, ticket->nodes, away_mask, away_why);
         if (rc == EFS_OK) {
             /* K35: fsync proves this object from its acknowledgements. */
             struct efs_put_phase_token stripe_phase=efs_put_phase_begin(EFS_PP_STRIPE);
