@@ -13,7 +13,13 @@ is established (x created and unlinked) and B is emptied.
   3. the hold is released.
 Prints `K166 {json}` and a verdict. DEFECT (exit 1): the rename returned 0 and the rmdir returned 0 (stat(B) ENOENT, x unreachable).
 Exit 0: no defect (the rmdir was refused). Exit 2: setup failure (no pair found, a hold never held, or the rename did not return while parked).
-The fault build logs `k166: rename same=.. ssh=.. dsh=.. s_lane=.. d_lane=.. two_dseq=..` (printed under `trace`)."""
+The fault build logs `k166: rename same=.. ssh=.. dsh=.. s_lane=.. d_lane=.. two_dseq=..` (printed under `trace`).
+
+Strict exit (Codex 501), POSIX terms. Calls: rmdir(B) on mount 2 parked after its emptiness check; rename(A/x, B/x) on mount 1.
+POSIX and Linux on xfs serialise them: rename wins -> rename() 0, rmdir() ENOTEMPTY, stat(B) 0, x only in B; rmdir wins ->
+rmdir() 0, rename() ENOENT, stat(B) ENOENT, x still in A with its bytes. Exit 0 ONLY for one of those two outcomes; any other
+errno or pair (EIO, EBUSY, ESTALE, both 0, both refused), x lost or in both places, or a hung call exits 1; a setup that
+did not produce the order exits 2 and is never a pass."""
 import errno, json, os, re, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'tests'))
@@ -43,7 +49,7 @@ def release(gate):
 def main():
     k.FUSE = k.root / 'tests/faults/symlink-replay-client'
     if not k.fuse_ok():
-        print('NOTRUN: needs FUSE and tests/faults/symlink-replay-client'); return 0
+        print('NOTRUN: needs FUSE and tests/faults/symlink-replay-client: not a pass'); return 2
     work = Path(tempfile.mkdtemp(prefix='efs-k166-', dir=os.environ.get('TMPDIR')))
     rg = work / 'empty.fifo'
     env = {x: v for x, v in os.environ.items() if not x.startswith(('EFS_FAULT_', 'EFS_TEST_'))}
@@ -118,6 +124,12 @@ def main():
         out['trace'] = [l.strip() for l in logs().splitlines() if 'k166:' in l][-3:]
         out['load'] = os.getloadavg()[0]
         defect = out['rename'] == 0 and out.get('rmdir') == 0
+        rename_won = out['rename'] == 0 and out.get('rmdir') == 'ENOTEMPTY' and out['stat_B'] == 'ok' \
+            and out.get('x_in_B') is True and out.get('x_in_A') is False and (B / x).read_bytes() == b'k166'
+        rmdir_won = out['rename'] == 'ENOENT' and out.get('rmdir') == 0 and out['stat_B'] == 'ENOENT' \
+            and out.get('x_in_A') is True and (A / x).read_bytes() == b'k166'
+        out['serialised'] = 'rename-first' if rename_won else 'rmdir-first' if rmdir_won else 'NEITHER'
+        defect = defect or (out['threads_done'] and not (rename_won or rmdir_won))
         t = re.search(r'k166: rename same=(\d+) ssh=(\d+) dsh=(\d+) s_lane=(\d+) d_lane=(\d+)', ' '.join(out['trace']))
         shard = bool(t) and t.group(1) == '0' and t.group(2) == t.group(3) and t.group(4) == t.group(5)  # two directories on one lane shard
         out['shard_condition_held'] = shard
