@@ -278,3 +278,4 @@ K399	a	K399C	-	-	-	tcp	3	1
 K403	a	K403C	-	-	-	tcp	3	1
 K372	a	K372C	-	-	-	tcp	3	1
 K407	a	K407C	-	-	-	tcp	3	1
+K418	b	G	test_kv_manifest_open	-	-	tcp	3	30

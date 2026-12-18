@@ -541,10 +541,10 @@ Historical October 22 legend (retained):
 | K415 | stat() of a file no other mount holds returns EIO after 30 s: the leader answers the mount's session registration BUSY at a 2 s cap, then applies it | server own-proposal wait (2 s cap) and the client's session registration re-send | OPEN | no | [K415](k/K415.md) |
 | K416 | Unit cases and harnesses that need a fault build (EFS_FAULTS) never run in any gate, so a fix's guard can be removed with every gate green | test infrastructure (gate recipe) | OPEN | yes | [K416](k/K416.md) |
 | K417 | calls return their error later than the 30 s budget: stat() via the view path after 37-60 s, fsync() after 33.5-36.7 s | client call bounds (D64) | OPEN | yes | [K417](k/K417.md) |
-| K418 | a MANIFEST cut at a line boundary or with a damaged sequence number opens as a shorter list, and the member unlinks the omitted segment files | metadata store start-up (src/kv/kv_lsm.c), stored data | OPEN | yes | [K418](k/K418.md) |
+| K418 | a MANIFEST cut at a line boundary or with a damaged sequence number opens as a shorter list, and the member unlinks the omitted segment files | metadata store start-up (src/kv/kv_lsm.c), stored data | VERIFY | yes | [K418](k/K418.md) |
 | K419 | efs-bench in network mode is refused by every member: it sends BENCH_PUT without a connection declaration | tools (src/bench/efs_bench.c), protocol declaration gate | OPEN | no | [K419](k/K419.md) |
 
-Current counts: 20 FIXED / 212 VERIFIED / 47 VERIFY / 10 CLOSED / 9 DECIDED / 121 OPEN (419 rows).
+Current counts: 20 FIXED / 212 VERIFIED / 48 VERIFY / 10 CLOSED / 9 DECIDED / 120 OPEN (419 rows).
 <!-- K-REGISTER:END -->
 
 
