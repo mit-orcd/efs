@@ -5,6 +5,7 @@ import argparse
 import concurrent.futures
 import csv
 import hashlib
+import mmap
 import os
 from pathlib import Path
 import random
@@ -31,34 +32,39 @@ def worker(stream, args, directory, ready):
                          block * block_size) != block_size:
                 raise OSError("short setup write")
         os.fsync(fd)
+        if args.direct:
+            direct_fd = os.open(path, os.O_RDWR | os.O_DIRECT)
+        else:
+            direct_fd = os.dup(fd)
         ready.wait(timeout=120)
 
-        for block in order:
-            offset = block * block_size
-            if args.operation.endswith("read"):
-                expected = payload(stream, block, block_size, 0)
-                start = time.monotonic_ns()
-                actual = os.pread(fd, block_size, offset)
-                end = time.monotonic_ns()
-                if actual != expected:
-                    raise OSError(f"read mismatch at {path}:{offset}")
-                count = len(actual)
-            else:
-                data = payload(stream, block, block_size, 1)
-                if args.operation == "fsync":
-                    if os.pwrite(fd, data, offset) != block_size:
-                        raise OSError("short fsync preparation write")
+        with mmap.mmap(-1, block_size) as aligned:
+            for block in order:
+                offset = block * block_size
+                if args.operation.endswith("read"):
+                    expected = payload(stream, block, block_size, 0)
                     start = time.monotonic_ns()
-                    os.fsync(fd)
+                    count = os.preadv(direct_fd, [aligned], offset)
                     end = time.monotonic_ns()
-                    count = 0
+                    if count != block_size or aligned[:] != expected:
+                        raise OSError(f"read mismatch at {path}:{offset}")
                 else:
-                    start = time.monotonic_ns()
-                    count = os.pwrite(fd, data, offset)
-                    end = time.monotonic_ns()
-                    if count != block_size:
-                        raise OSError("short timed write")
-            samples.append((stream, block, start, end, count))
+                    aligned[:] = payload(stream, block, block_size, 1)
+                    if args.operation == "fsync":
+                        if os.pwritev(direct_fd, [aligned], offset) != block_size:
+                            raise OSError("short fsync preparation write")
+                        start = time.monotonic_ns()
+                        os.fsync(direct_fd)
+                        end = time.monotonic_ns()
+                        count = 0
+                    else:
+                        start = time.monotonic_ns()
+                        count = os.pwritev(direct_fd, [aligned], offset)
+                        end = time.monotonic_ns()
+                        if count != block_size:
+                            raise OSError("short timed write")
+                samples.append((stream, block, start, end, count))
+        os.close(direct_fd)
         os.fsync(fd)
 
     if not args.operation.endswith("read"):
@@ -76,6 +82,7 @@ def main():
         "sequential-read", "random-read", "sequential-write", "random-write", "fsync"))
     parser.add_argument("size", type=int, choices=(4096, 131072, 1048576))
     parser.add_argument("streams", type=int, choices=(1, 8))
+    parser.add_argument("--direct", action="store_true", help="use aligned O_DIRECT preadv/pwritev")
     parser.add_argument("--blocks", type=int, required=True)
     parser.add_argument("--seed", type=int, default=597)
     args = parser.parse_args()
