@@ -1992,6 +1992,12 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+### D148 — K363 (64-bit fragment hash) is built after 1.0, not before the candidate (user, Dec 17)
+
+Relayed by fable. Question: "Build the 64-bit fragment checksum (K363) before the 1.0 candidate, or right after 1.0?" Buttons: "After 1.0" / "Before the candidate". Shown with it: K363 has no defect a program can see; each chunk's metadata stores three 256-bit checksums where 64 bits would do; it changes the storage format and the wire protocol to save metadata space; stores are not carried over between versions, so after 1.0 costs nothing in compatibility; before adds one more format change and its corruption tests to the candidate's path; the user said "built now" on Dec 12; fable recommended after 1.0. Answer: "After 1.0".
+
+Effect: K363 stays OPEN with Blocks alpha: no, planned for the first release after 1.0 (1.1 list). Its candidate-plan line is removed; its hash tests on devel still run in make test, credited to no K363 claim. 1.0 ships with the 256-bit hashes: not a limit, no release-note line beyond the metadata size figure if the notes state one.
+
 ### D147 — K018: alpha 1.0 ships without the Hh proof that D122 postpones (user, Dec 17)
 
 Relayed by fable. Question: "Accept K018 as a known limit for alpha 1.0?" Buttons: "Accept for 1.0" / "Explain K018 first". Context given earlier: its proof is the ior run postponed until after 1.1 and 1.2 (D122). Answer: "Accept for 1.0".
