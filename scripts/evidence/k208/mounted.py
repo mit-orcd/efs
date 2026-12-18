@@ -24,6 +24,7 @@ CS, MIB, TOP = 1 << 17, 1 << 20, 1 << 30
 STORM_S = float(os.environ.get('K208_STORM_S', 8))
 CUT_STORM_S = float(os.environ.get('K208_CUT_STORM_S', 40))  # past the 30 s at which devel's fsync() returned EIO
 reds = []
+OPEN = []   # descriptors a cell opened through Wall.file(); run() closes what a failed cell left
 
 
 def data(tag, n):
@@ -60,6 +61,7 @@ class World:
         os.ftruncate(fd, size)
         os.fsync(fd)
         other = os.open(self.b.path / name, os.O_RDWR)
+        OPEN.extend(((fd, str(self.a.path)), (other, str(self.b.path))))
         return name, fd, other
 
     def read(self, name, off, n):
@@ -649,6 +651,7 @@ def run(label, f, *a):
     if ONLY and label.split()[0] not in ONLY:
         return
     print(f'-- {PLACE} {label}', flush=True)
+    OPEN.clear()
     try:
         f(*a)
         print(f'ok {PLACE} {label}', flush=True)
@@ -656,6 +659,13 @@ def run(label, f, *a):
         traceback.print_exc()
         reds.append(label)
         print(f'RED {PLACE} {label}: {e}', flush=True)
+    finally:   # a failed check() skips the cell's own os.close: the mounts could not unmount (Mount.close() names this pid)
+        for d, where in OPEN:
+            try:
+                if os.readlink(f'/proc/self/fd/{d}').startswith(where):
+                    os.close(d)
+            except OSError:
+                pass
 
 
 work = Path(tempfile.mkdtemp(prefix='efs-k208m-', dir=os.environ.get('TMPDIR')))
