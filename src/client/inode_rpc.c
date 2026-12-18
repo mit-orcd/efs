@@ -2079,13 +2079,13 @@ int efs_client_create_resume(struct efs_client_create_request *r,int probe_only)
 }
 
 /* K372 (b): the identity's wait ended unresolved. Seal it at the owner (EFS_MSG_RETAINED_ABANDON) until a verdict
- * comes back or the deadline end_ms passes. EFS_ERR_BUSY: sealed for good, nothing was or will be created under this
- * identity (the caller may retry). EFS_OK or a recorded verdict (EXIST, OVERFLOW): the seal found the create applied or
- * refused, and the receipt is probed for the result. EFS_ERR_IO: no verdict by end_ms, or the probe failed; the identity
- * stays queued and is never created again. */
-/* The errno of a sealed identity (open() of a name whose create was sealed for good). One constant: the value is
- * under decision (POSIX open() lists no EBUSY; it may become EIO). */
-#define EFS_K372_SEALED_RC EFS_ERR_BUSY
+ * comes back or the deadline end_ms passes. EFS_K372_SEALED_RC (EIO): sealed for good, nothing was or will be created
+ * under this identity; the mount log says "abandoned, not created". EFS_OK or a recorded verdict (EXIST, OVERFLOW): the
+ * seal found the create applied or refused, and the receipt is probed for the result. EFS_ERR_IO: no verdict by end_ms,
+ * or the probe failed; the mount log says the outcome is unknown and the name may appear. The identity stays queued
+ * and is never created again. */
+/* The errno of a sealed identity: one constant (fable, D146/D152: EIO is the class's errno; the difference is in the log). */
+#define EFS_K372_SEALED_RC EFS_ERR_IO
 int efs_client_create_abandon(struct efs_client_create_request *r, uint64_t end_ms)
 {
     if(!r || !r->active || r->complete || !r->wire.routed)return EFS_ERR_IO;
@@ -2107,11 +2107,16 @@ int efs_client_create_abandon(struct efs_client_create_request *r, uint64_t end_
     if(reply.known && reply.sealed) {
         r->complete=1;r->result=EFS_K372_SEALED_RC;r->revoked=1;opid_end(r->slot);r->slot=-1;
         rc=EFS_K372_SEALED_RC;
+        fprintf(stderr,"k372: create abandoned, not created: parent=%llu seq=%llu (this name will not appear from this call; a retry starts clean)\n",
+            (unsigned long long)r->wire.create.parent,(unsigned long long)r->wire.q.id.seq);
     } else if(reply.known) {
         /* The receipt holds the create's verdict: probe it for the inode (OK) or the refusal. */
         (void)create_request_rpc(r,1);
         rc=r->complete?r->result:EFS_ERR_IO;
     }
+    if(rc==EFS_ERR_IO && !(reply.known && reply.sealed))
+        fprintf(stderr,"k372: create outcome unknown at the bound: parent=%llu seq=%llu (the outcome is unknown and the name may appear)\n",
+            (unsigned long long)r->wire.create.parent,(unsigned long long)r->wire.q.id.seq);
     efs_client_rpc_set_deadline_ms(previous);
     return rc;
 }

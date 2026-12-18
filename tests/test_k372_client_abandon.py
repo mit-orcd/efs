@@ -93,7 +93,7 @@ static void test_a_sealed(void)
     reset_state(30000); fresh(&r);
     script[0].known = 1; script[0].sealed = 1; nscript = 1;
     int rc = efs_client_create_abandon(&r, 60000);
-    CHECK(rc == EFS_K372_SEALED_RC, "sealed errno");
+    CHECK(rc == EFS_ERR_IO && EFS_K372_SEALED_RC == EFS_ERR_IO, "sealed errno is EIO");
     CHECK(r.complete == 1 && r.result == EFS_K372_SEALED_RC && r.revoked == 1, "identity marked complete");
     CHECK(r.slot == -1 && opid_ends == 1, "slot freed once");
     CHECK(probe_calls == 0 && nonprobe_calls == 0, "no probe, no create on a seal");
