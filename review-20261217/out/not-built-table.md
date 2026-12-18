@@ -31,7 +31,8 @@ What follows, per POSIX:
 - In the window where a write-back job for the inode is queued or in flight and neither the dirty set nor a dcache pin is set, the overlay and read gates do not see the pending bytes. A `stat()` on the same mount returns the RPC size, which lacks the in-flight extension, and a `read()` gates on the RPC view.
 - `write()` has not returned in that window. POSIX lets a `stat()` or `read()` concurrent with an unreturned `write()` see the size before or after it. No POSIX requirement is broken in that window.
 - After `write()` returns, the job is done (the enqueue waits) and the dirty mark is set at write.c:7354, so the overlay applies again.
-- Not settled from source: whether a queued job can outlive the `write()` that queued it (the `append.c:1352` "left" check suggests a background publish can see queued jobs); whether the job's body is pinned in dcache while in flight. If either is true, the window extends past `write()` return and a `stat()` after `write()` could return the pre-write size. That would be a POSIX-visible defect; I did not establish it.
+- Settled below ("K174 open points, settled from source"): neither open point produces a window after `write()` returns.
+
 
 Errno and bytes: no errno is involved in the window as read; the observable is a size (and mtime) that is older than an unreturned write, and possibly a truncate from another mount. I did not run anything.
 
@@ -47,3 +48,45 @@ Verdict on the residual: within K174's Owed, which names this exact item ("`efs_
 - K036 and K118 are blocks-no. They are in the table because the tech lead asked for the nine rows.
 - My earlier verdicts changed: K012 and K219 and K118 to partly built; K374 to design only. See `not-built-compare.md` (`fa64f4c0a`).
 - Not checked: diffs behind each merge; whether the Codex citations for K036 and K118 hold (I did not re-read those lines); the bench create half of K174.
+
+## K174 open points, settled from source
+
+Both points were traced on devel `e34ed47b9`. Line numbers are from that tree.
+
+### 1. Can a queued write-back job outlive its write()?
+No. `write()` waits for the job, and every queued job runs.
+- Callers: `src/client/efs_fuse/write.c:463` (`efs_fuse_write_store`) and `:916` (write_buf loop) call `efs_wb_enqueue_owned`, and return its rc.
+- `efs_wb_enqueue_owned` (`writeback.c:480`): early returns at `:526` happen before the job is queued ("not enqueued"). Once queued (`:540`), the caller runs `while (!done) pthread_cond_wait(...)` (`:554`) and returns `job_rc`. There is no exit from that wait.
+- The worker (`efs_wb_thread`) runs `efs_client_write_no_replicate` (`:360`), then sets `*job.done = 1` (`:378`). On shutdown it exits only when the queue is empty (`:274`), so queued jobs are drained, not dropped.
+- So `efs_wb_pending(ino)` is true only while a `write()` on that inode is in progress. The `append.c:1352` "left" check (idle publish) counts jobs of writes still in progress; it does not see orphaned jobs.
+- The comment at `writeback.c:480` ("Blocks until the PUT has 2-of-3 fragment quorum") is stale in one way: the worker does not check the upload rc (see point 2), so the write returns OK.
+
+### 2. Is the job's body pinned in dcache while in flight?
+Yes, once it is stored. The body is not pinned before it is stored.
+Trace (`write.c`):
+- `efs_client_write_no_replicate` (`:13526`) → `write_chunks_no_replicate` (`:13558`) → `put_pool_run` → `chunk_put_worker` (`:13439`).
+- `chunk_put_worker` marks `job->deferred = 1` (`:13458`) and calls `dcache_try_patch_run` (`:13459`) with the job's copy of the bytes. Failure there records a loss and returns EIO (`:13462`).
+- `dcache_try_patch_run` (`:8671`) stores the bytes through `dcache_store_full_chunk` (`:8621`), `dcache_patch` (`:8412`) or `dcache_load_and_patch`. The stored entry is dirty and pinned: `dcache_pin_add` at `:8437` ("keeps dirty ⟹ pinned") and at `:8791`.
+- After the store, `chunk_put_worker` calls `steal_and_put(job)` (tail, after `:13470`) and sets `job->rc = EFS_OK` whatever the upload returns (K252 comment). So the PUT attempt runs inside `write()`. A failed upload leaves the chunk dirty and pinned.
+- After the PUT loop, `write_chunks_no_replicate` grows the export size under `idx_mu` and calls `efs_client_mark_ino_dirty(ino)` (`:13618`), then returns.
+
+### What a program can see
+- Before the store (bytes only in the job's copy): `efs_client_ino_has_unpublished_data` is false for the inode's dirty set and pins, and `efs_wb_pending` is true. A `stat()` returns the RPC size. This is inside a `write()` that has not returned.
+- After the store and before the export size grows and the ino mark is set (`:13600` to `:13618`): the pin is set, so the overlay applies, but it reads the export size, which does not yet include the write. A `stat()` can return the pre-write size for bytes beyond the old end. This is also inside an unreturned `write()`.
+- After `write()` returns: the export size includes the write, the ino mark is set (`:13618`), and the chunk is dirty and pinned. The overlay and the read gates see the write. No post-return window found.
+- POSIX: a concurrent `stat()` or `read()` may see either state while `write()` has not returned. After return, the next `stat()` and `read()` must show the written bytes. The source gives that after return.
+
+### Limits and what I did not check
+- `mark_ino_dirty` (`write.c:1799`) returns early if `g_client.meta_batch` is zero. I did not check when `meta_batch` is zero. If it is, the ino mark is skipped; the pinned dirty chunk still keeps the predicate true, so the conclusion above holds for the chunk path.
+- Nothing was run. Everything here is from reading the source.
+- Not checked: whether the pin is released after a successful PUT (`steal_and_put`), which would matter for a later stat().
+
+### POSIX limits page
+- The page is `docs/using/alpha-1.0-posix.md` (devel `e34ed47b9`). No row names `efs_wb_pending`, the write-back queue, or a `stat()` after `write()` has returned.
+- Nearest row: **P27** (K262, "`read()` and `write()` on one mount are atomic per FUSE request"). It covers a concurrent `read()` during a `write()` on one mount, per FUSE request, and says "a concurrent `read()` can return the bytes of the first requests only". The in-flight window above falls under P27's scope.
+- **P21** (K236) is cross-mount (`write()` seen by another mount), not this mount.
+- **P10** (unpublished buffered writes lost on death) is unrelated.
+
+### Verdict on the residual
+- The two open points do not produce a post-return window on the source read. The residual is the concurrent case inside `write()`, which P27 already describes as a limit, so on this evidence it does not need a new row.
+- Stated as an open point for fable: the `meta_batch` check, and whether the pin survives a successful PUT for a later `stat()`.
