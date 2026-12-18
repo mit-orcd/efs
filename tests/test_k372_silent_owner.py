@@ -6,7 +6,7 @@ same silent voter again. The drain never reaches the new leader.
 Reds (each must fail at head 21918ede6):
  1. the owner's host is silent (timeouts, no reset), a new leader exists: the seal lands within two attempts
  2. two of three voters are silent: the seal lands within three attempts
- 3. the answering voter is not the leader and replies NOT_PRIMARY with a hint: the seal lands in the same attempt
+ 3. (guard, not a red) the answering voter replies NOT_PRIMARY with a hint: production follows it in the same call
 
 Sliced from src/client/inode_rpc.c: efs_client_create_abandon and its helpers (pause, revocation, resume, reset).
 The owner send is modelled: a stateless send reaches voter 1 (the production pick at head: no carried target, the leader
@@ -22,7 +22,8 @@ SRC = base.SRC
 
 OWNER = r"""
 /* owner model: voters 1..3; silent voters never answer (the call burns its deadline, no count); the leader seals;
- * a follower answers NOT_PRIMARY with a hint naming the leader */
+ * a follower answers NOT_PRIMARY with a hint naming the leader, and the call follows the hint at once, as
+ * rpc_send_recv_shard_once does (inode_rpc.c: hinted=1, target=primary_id, same call) */
 static uint32_t silent_mask, leader_id;
 static int owner_sends;
 static uint64_t drain_bound_ms = 30000;
@@ -34,19 +35,25 @@ static int rpc_send_recv_owner(efs_ino_t ino, uint8_t type, const void *req, uin
         reply_len != sizeof(struct efs_msg_retained_abandon_reply))
         return EFS_ERR_PROTO;
     owner_sends++;
-    const unsigned target = 1; /* stateless send at head: the first voter */
     struct efs_msg_retained_abandon_reply *r = reply;
     memset(r, 0, sizeof(*r));
-    if (silent_mask & (1u << (target - 1))) {
-        now_ms = deadline_ms; /* no reset, no reply: the whole call deadline passes */
-        return EFS_ERR_BUSY;
+    unsigned target = 1; /* stateless send at head: the first voter */
+    for (int hops = 0; hops < 4; hops++) {
+        if (silent_mask & (1u << (target - 1))) {
+            now_ms = deadline_ms; /* no reset, no reply: the whole call deadline passes */
+            return EFS_ERR_BUSY;
+        }
+        now_ms += 5;
+        if (target == leader_id) {
+            r->known = 1; r->sealed = 1; r->rpc.status = EFS_INODE_RPC_OK;
+            return EFS_OK;
+        }
+        memset(r, 0, sizeof(*r));
+        r->rpc.status = EFS_INODE_RPC_NOT_PRIMARY;
+        r->rpc.primary_id = leader_id; /* a hint: followed in this call */
+        target = leader_id;
     }
-    if (target == leader_id) {
-        r->known = 1; r->sealed = 1; r->rpc.status = EFS_INODE_RPC_OK; now_ms += 5;
-        return EFS_OK;
-    }
-    r->rpc.status = EFS_INODE_RPC_NOT_PRIMARY; now_ms += 5; /* hint names the leader; head does not follow it */
-    return EFS_OK;
+    return EFS_ERR_BUSY;
 }
 """
 
@@ -95,7 +102,8 @@ static void test_2_two_silent_voters(void)
     for (int k = 0; k < 3 && !r.complete; k++) attempt(&r);
     CHECK(r.complete && r.revoked, "two silent voters: the seal must land within three attempts");
 }
-/* 3: voter 1 answers NOT_PRIMARY with a hint naming leader 2: sealed in the same attempt */
+/* 3: voter 1 answers NOT_PRIMARY with a hint naming leader 2: sealed in the same attempt. A GUARD, not a red: production
+ * already follows the hint inside the call (inode_rpc.c NOT_PRIMARY branch: target = primary_id), so this passes at head. */
 static void test_3_hint_same_attempt(void)
 {
     struct efs_client_create_request r;
@@ -103,7 +111,7 @@ static void test_3_hint_same_attempt(void)
     fresh(&r);
     attempt(&r);
     CHECK(r.complete && r.revoked, "NOT_PRIMARY with a hint: the seal must land in the same attempt");
-    CHECK(owner_sends == 1 || owner_sends == 2, "the hint is followed within the attempt, not after a full deadline");
+    CHECK(owner_sends == 1, "the hint is followed within the call: one send, not a full deadline then a resend");
 }
 int main(void)
 {
