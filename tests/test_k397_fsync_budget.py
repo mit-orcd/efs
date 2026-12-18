@@ -92,15 +92,29 @@ def k397_worst(ops, cur, since, now):
 
 
 def k397_watch(wr, since):
-    """K397: every fsync() still running at or after `since` returns within K397_BUDGET s; the result line gives the two
-    classes apart (started before the flags, after them)."""
-    end = time.monotonic() + K397_WATCH
+    """K397: every fsync() started at or after `since` returns within K397_BUDGET s, judged on its full duration. The window
+    is K397_WATCH s; a call still running at its end is waited for, not abandoned, until it has run past the budget (bounded:
+    the wait ends one budget after the window at the latest). The result line gives the two classes apart."""
+    start = time.monotonic()
+    end = start + K397_WATCH
+    hard = end + K397_BUDGET + 0.5
+    pending = None  # the fsync() calls still running at the window's end (start times): waited for
     while True:
         now = time.monotonic()
         pre, post = k397_worst(wr.ops, wr.cur, since, now)
-        if max(pre[0], post[0]) > K397_BUDGET or now >= end:
+        if max(pre[0], post[0]) > K397_BUDGET:
+            break
+        if now >= end and pending is None:
+            pending = {c[0] for c in wr.cur.values() if c and c[1] == 'fsync' and c[0] >= since}
+        if pending is not None:
+            pending &= {c[0] for c in wr.cur.values() if c and c[1] == 'fsync'}
+            if not pending or now >= hard:
+                break
+        if now >= hard:
             break
         time.sleep(0.5)
+    now = time.monotonic()
+    pre, post = k397_worst(wr.ops, wr.cur, since, now)
     print(f'K397 sixfsync: before the flags worst fsync() {pre[0]:.1f} s (started {pre[1]:+.1f} s, {pre[2]}); '
           f'after the flags worst {post[0]:.1f} s (started {post[1]:+.1f} s, {post[2]}); '
           f'budget {K397_BUDGET:.0f} s (one no-progress budget of 30 s)', flush=True)
@@ -110,7 +124,10 @@ def k397_watch(wr, since):
 
 def k397_selfcheck():
     """K397 watch, no cluster: a fake writer with one fsync() call. Each case says whether k397_watch must report it
-    (AssertionError) or stay silent. Case A is the j1 case: a call started 0.5 s before the flags and still in flight."""
+    (AssertionError) or stay silent. Case A is the j1 case: a call started 0.5 s before the flags and still in flight.
+    Cases F run on a virtual clock at the cell's real scale (budget 31 s, window 90 s, the flags at 0 s): a call that
+    starts at 70 s and runs 40 s must be reported, and so must a call that starts at 60 s, runs 40 s and returns after
+    the window (its age is 30 s when the window ends). Each call is (start s, duration s), in flight from start to end."""
     global K397_BUDGET, K397_WATCH
     saved = K397_BUDGET, K397_WATCH
     K397_BUDGET, K397_WATCH = 2.0, 6.0
@@ -129,10 +146,50 @@ def k397_selfcheck():
         c = reported([(now - 5, 2.0, 0, 'fsync')], {}, now)           # done before the flags: not the cell's call
     finally:
         K397_BUDGET, K397_WATCH = saved
-    ok = a and b and not c
-    print(f'K397 watch selfcheck: in flight before the flags {a}, after the flags {b}, done before {c}: '
-          + ('PASS' if ok else 'FAIL (a call in flight at the flags is not reported)'), flush=True)
+    f1, f2, f3, f4 = k397_virtual_cases()
+    ok = a and b and not c and f1 and f2 and f3 and not f4
+    print(f'K397 watch selfcheck: in flight before the flags {a}, after the flags {b}, done before {c}, '
+          f'70 s start for 40 s {f1}, started at 60 s, 40 s long, returns after the window {f2}, '
+          f'a 32 s call {f3}, a 30.8 s call (silent, its EIO is the wr.lost check) {not f4}: '
+          + ('PASS' if ok else 'FAIL (a call that outlives the watch window is not reported)'), flush=True)
     return ok
+
+
+def k397_virtual_cases():
+    """K397 red (Dec 18): the watch at the cell's scale on a virtual clock. Returns (a call started at 70 s and running
+    40 s is reported, a call started at 60 s and 40 s long is reported)."""
+    global K397_BUDGET, K397_WATCH
+    real_mono, real_sleep = time.monotonic, time.sleep
+    saved = K397_BUDGET, K397_WATCH
+    results = []
+    class Clock:
+        t = 0.0
+    class Calls:
+        def __init__(self, calls): self.calls = calls
+        @property
+        def ops(self):   # calls that have returned by the clock's now
+            return [(s, d, 0, 'fsync') for s, d in self.calls if s + d <= Clock.t]
+        @property
+        def cur(self):   # the call in flight at the clock's now
+            return {i: (s, 'fsync') for i, (s, d) in enumerate(self.calls) if s <= Clock.t < s + d}
+    try:
+        time.monotonic = lambda: Clock.t
+        def sleep(sec):
+            Clock.t += sec
+        time.sleep = sleep
+        K397_BUDGET, K397_WATCH = 31.0, 90.0
+        for calls in ([(70.0, 40.0)], [(60.0, 40.0)], [(60.0, 32.0)], [(60.0, 30.8)]):
+            Clock.t = 0.0
+            wr = Calls(calls)
+            try:
+                k397_watch(wr, 0.0)
+                results.append(False)
+            except AssertionError:
+                results.append(True)
+    finally:
+        time.monotonic, time.sleep = real_mono, real_sleep
+        K397_BUDGET, K397_WATCH = saved
+    return results[0], results[1], results[2], results[3]
 
 
 if which == ['k397watch']:
