@@ -151,7 +151,10 @@ def attempt(n):
             qg = m2.path / 'd' / 'g'
             linked = (exists and qg.exists() and q.stat().st_nlink == 2 and qg.stat().st_nlink == 2
                       and os.path.samestat(q.stat(), qg.stat()) and qg.read_bytes() == want)
-            print(f'step 6: g exists: {qg.exists()}; f and g one inode with 2 links and the bytes: {linked}', flush=True)
+            gb = qg.read_bytes() if qg.exists() else None
+            print(f'step 6: g exists: {qg.exists()}, g size {None if gb is None else len(gb)}, g bytes equal {gb == want}, '
+                  f'g nlink {qg.stat().st_nlink if qg.exists() else None}, f exists {exists}; f and g one inode with '
+                  f'2 links and the bytes: {linked}', flush=True)
         res = 'B' if got == want and linked and (MODE != 'rename' or (qs.exists() and qs.read_bytes() == b'S')) else 'A'
         print(f'K121 {MODE}: RESULT {res} ' + ('(late copy changed nothing)' if res == 'B' else '(late copy APPLIED: acknowledged data lost)'), flush=True)
     finally:
