@@ -51,6 +51,8 @@ struct app {
     int park;              /* sim: refuse apply */
     struct efs_kv *kv;     /* stalled-compactor arm */
     uint64_t applied;
+    uint64_t calls;      /* apply calls, each index once */
+    uint64_t order_bad;  /* apply calls not at applied + 1 */
 };
 
 static struct efs_raft_msg *deep_copy(const struct efs_raft_msg *src)
@@ -111,6 +113,8 @@ static int app_apply(void *a_, uint64_t index, uint64_t term,
         rc = efs_kv_put(a->kv, cmd, 16, cmd + 16, clen - 16);
         if (rc != EFS_OK) return rc;
     }
+    if (index <= a->applied) a->order_bad++; /* strictly increasing, each once */
+    a->calls++;
     a->applied = index;
     return EFS_OK;
 }
@@ -372,12 +376,13 @@ static void test_capacity_leadership(void)
 }
 
 
-/* The host's admission watermark (host_admit): new work is refused while
- * the whole unapplied tail, committed or not, is at 3/4 of the cap. */
+/* The host's admission watermark (host_admit): new work is refused while the whole
+ * unapplied tail, committed or not, is at 3/4 of the cap. Returns 1 held, 0 not held,
+ * -1 when the query itself fails (callers CHECK == 1). */
 static int host_admission_held(struct efs_raft *r)
 {
     struct efs_raft_log_progress lp;
-    if (efs_raft_log_progress(r, &lp) != EFS_OK) return 1;
+    if (efs_raft_log_progress(r, &lp) != EFS_OK) return -1;
     return lp.max_unapplied && lp.unapplied >= lp.max_unapplied / 4u * 3u;
 }
 
@@ -453,57 +458,95 @@ static void test_tail_campaigns(void)
     shutdown_net(&n);
 }
 
-/* S1 recovery with delivery: a leader is elected from the tails, holds
- * admission and does not step down while the tail is uncommitted, then
- * commits and applies it and admits again. */
+/* S1 recovery with delivery. Phase 1: AppendEntries replies are lost, so the
+ * tails elect a leader that hears nobody. K399: after the window (2 *
+ * election_ticks) that leader steps down with why=no-quorum, the term does not
+ * move, and nothing is admitted while no node leads. Phase 2: replies resume;
+ * a leader is elected, the old tail commits and applies exactly once, in order,
+ * on every replica, and admission is released. */
 static void test_tail_recovery(void)
 {
     struct net n;
     struct efs_raft_log_progress lp;
-    int l = -1, t;
+    int l = -1, t, stepped = -1, checked = 0;
+    uint64_t term_at_step = 0;
     fprintf(stderr, "test_tail_recovery (S1, delivering)\n");
     boot_tail(&n, NULL);
-    /* Phase 1: AppendEntries replies are lost, so the leader cannot
-     * commit anything; votes and heartbeats still flow. */
     n.drop_ae_rep = 1;
     for (t = 0; t < 400 && (l = leader_of(&n)) < 0; t++) tick_all(&n);
     CHECK(l >= 0, "a leader is elected from uncommitted tails");
     if (l < 0) { shutdown_net(&n); return; }
     uint64_t term = efs_raft_term(n.r[l]);
-    for (t = 0; t < 100; t++) tick_all(&n); /* > 4 election timeouts */
-    CHECK(leader_of(&n) == l && efs_raft_term(n.r[l]) == term,
-          "leader with only an uncommitted tail keeps leading");
+    uint64_t prev_term[NR];
+    int prev_lead[NR], downs = 0;
+    for (int i = 0; i < NR; i++) {
+        prev_term[i] = efs_raft_term(n.r[i]);
+        prev_lead[i] = efs_raft_role(n.r[i]) == EFS_RAFT_LEADER;
+    }
+    for (t = 0; t < 100; t++) {
+        /* while no node leads, the admission watermark holds on every node, every tick */
+        if (leader_of(&n) < 0)
+            for (int i = 0; i < NR; i++) {
+                CHECK(host_admission_held(n.r[i]) == 1, "admission held on every tick while no node leads");
+                checked++;
+            }
+        tick_all(&n);
+        /* every step-down in the phase, on every node: the stepping node keeps its term across the
+         * tick in which it stops leading. Elections by the followers may move other terms. */
+        for (int i = 0; i < NR; i++) {
+            int lead = efs_raft_role(n.r[i]) == EFS_RAFT_LEADER;
+            if (prev_lead[i] && !lead) {
+                downs++;
+                if (stepped < 0) { stepped = t; term_at_step = efs_raft_term(n.r[i]); }
+                CHECK(efs_raft_term(n.r[i]) == prev_term[i],
+                      "a step-down does not move the stepping node's term");
+            }
+            prev_lead[i] = lead;
+            prev_term[i] = efs_raft_term(n.r[i]);
+        }
+    }
+    CHECK(downs > 0, "the phase has a step-down to check");
+    CHECK(stepped >= 0 && stepped <= 40, "the deaf leader steps down after the window");
     CHECK(efs_raft_log_progress(n.r[l], &lp) == EFS_OK, "leader progress");
-    CHECK(lp.capacity_stepdowns == 0, "no capacity step-down for the own tail");
-    CHECK(lp.low_capacity == 0, "uncommitted tail is not low capacity");
-    CHECK(lp.last_index == TAIL_LEN + 1, "leader appended only its no-op");
-    CHECK(efs_raft_commit(n.r[l]) == 0, "nothing committed without acks");
-    CHECK(host_admission_held(n.r[l]), "admission held while the tail is uncommitted");
+    CHECK(lp.capacity_stepdowns == 0 && lp.low_capacity == 0,
+          "not a capacity step-down: the no-quorum path");
+    CHECK(checked > 0, "some refused proposals were checked while no node led");
+    CHECK(host_admission_held(n.r[l]) == 1, "admission held while the tail is uncommitted");
     for (int i = 0; i < NR; i++)
         CHECK(efs_raft_applied(n.r[i]) == 0, "no uncommitted entry applied");
-    /* Phase 2: replies flow; the no-op commits the tail everywhere. */
+    /* Phase 2: replies flow; a leader commits the tail with its no-op. */
     n.drop_ae_rep = 0;
-    for (t = 0; t < 200; t++) {
-        int done = 1;
-        tick_all(&n);
-        for (int i = 0; i < NR; i++)
-            if (efs_raft_applied(n.r[i]) < TAIL_LEN + 1) done = 0;
+    /* Elections in phase 1 each appended a no-op, so the final index is the
+     * lead's commit, not a fixed count. Every index up to it applies once. */
+    uint64_t fin = 0;
+    for (t = 0; t < 400; t++) {
+        int lead0 = leader_of(&n);
+        int done = lead0 >= 0 && efs_raft_commit(n.r[lead0]) > TAIL_LEN;
+        for (int i = 0; i < NR && done; i++)
+            if (efs_raft_applied(n.r[i]) != efs_raft_commit(n.r[lead0])) done = 0;
         if (done) break;
+        tick_all(&n);
     }
-    CHECK(leader_of(&n) == l, "same leader after commit");
-    CHECK(efs_raft_commit(n.r[l]) == TAIL_LEN + 1, "tail and no-op committed");
+    int lead = leader_of(&n);
+    CHECK(lead >= 0, "a leader is elected once replies resume");
+    if (lead < 0) { shutdown_net(&n); return; }
+    fin = efs_raft_commit(n.r[lead]);
+    CHECK(fin > TAIL_LEN, "the whole tail is committed");
     for (int i = 0; i < NR; i++) {
-        fprintf(stderr, "  node=%d role=%d commit=%llu applied=%llu\n", i,
+        fprintf(stderr, "  node=%d role=%d commit=%llu applied=%llu calls=%llu\n", i,
                 efs_raft_role(n.r[i]), (unsigned long long)efs_raft_commit(n.r[i]),
-                (unsigned long long)efs_raft_applied(n.r[i]));
-        CHECK(efs_raft_applied(n.r[i]) == TAIL_LEN + 1, "tail applied on every replica");
+                (unsigned long long)efs_raft_applied(n.r[i]), (unsigned long long)apps[i].calls);
+        /* leader no-ops carry no command and never reach app_apply */
+        CHECK(apps[i].calls == TAIL_LEN, "each tail entry applied exactly once");
+        CHECK(apps[i].order_bad == 0 && apps[i].applied == TAIL_LEN, "tail applied in order");
+        CHECK(efs_raft_applied(n.r[i]) == fin, "tail applied on every replica");
         CHECK(unapplied(n.r[i]) == 0, "nothing left unapplied");
     }
-    CHECK(!host_admission_held(n.r[l]), "admission watermark released");
+    CHECK(!host_admission_held(n.r[lead]), "admission watermark released");
     {
         uint64_t idx = 0;
         uint8_t cmd[8] = {0x7a};
-        CHECK(efs_raft_propose(n.r[l], cmd, sizeof(cmd), &idx) == EFS_OK,
+        CHECK(efs_raft_propose(n.r[lead], cmd, sizeof(cmd), &idx) == EFS_OK,
               "leader admits new work");
         for (t = 0; t < 20; t++) tick_all(&n);
         for (int i = 0; i < NR; i++)

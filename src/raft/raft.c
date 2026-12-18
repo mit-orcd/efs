@@ -61,6 +61,7 @@ struct efs_raft {
     uint64_t ae_inflight_commit[EFS_RAFT_MAX_PEERS];
     uint64_t ae_inflight_end[EFS_RAFT_MAX_PEERS]; /* last index that batch carried */
     uint64_t peer_ack_tick[EFS_RAFT_MAX_PEERS]; /* transfer liveness only */
+    uint64_t peer_heard_tick[EFS_RAFT_MAX_PEERS]; /* any current-term reply: check-quorum only (K399) */
     uint64_t lead_tick; /* ticks when this replica last became leader */
     unsigned peer_ack_bits;
     uint64_t ticks; /* efs_raft_tick count, for ae_inflight aging */
@@ -566,6 +567,18 @@ static void leader_exit_note(struct efs_raft *r, uint64_t term, const char *why)
             (unsigned long long)r->match_index[4], (unsigned long long)r->match_index[5],
             (unsigned long long)r->match_index[6], (unsigned long long)r->elect_events,
             elect_note_skipped(r));
+}
+
+/* Leave the leader role from the tick: the capacity and check-quorum exits. */
+static void leader_step_down_now(struct efs_raft *r, const char *why)
+{
+    leader_exit_note(r, r->current_term, why);
+    read_proof_forget(r);
+    set_follower(r);
+    r->leader = -1;
+    r->vote_bits = 0;
+    r->read_in_flight = 0;
+    reset_election(r);
 }
 
 static int maybe_step_down(struct efs_raft *r, uint64_t term)
@@ -1367,6 +1380,8 @@ static int become_leader(struct efs_raft *r)
     r->read_index = 0;
     r->read_acks = 0;
     r->peer_ack_bits = 0;
+    for (i = 0; i < EFS_RAFT_MAX_PEERS; i++)
+        r->peer_heard_tick[i] = r->ticks; /* a new leader gets one full window */
     reset_election(r);
     rc = last_log(r, &last_i, &last_t);
     if (rc != EFS_OK)
@@ -1988,6 +2003,20 @@ static int on_ae_req(struct efs_raft *r, const struct efs_raft_msg *in)
     return send_msg(r, &m);
 }
 
+/* K399 contact: a reply counts only from a current voter (both sets in a joint change) at its
+ * current incarnation. Delayed duplicates are not rejected: no reply type echoes a send
+ * window, so a same-term duplicate from a current voter still counts (stated limit). */
+static void heard_stamp(struct efs_raft *r, const struct efs_raft_msg *in)
+{
+    if (in->from < 0 || in->from >= EFS_RAFT_MAX_PEERS || !is_voter(r, in->from))
+        return;
+    if (in->term != r->current_term)
+        return; /* a delayed reply from an older term proves nothing about now */
+    if ((in->boot_id ? in->boot_id : 1) != r->peer_boot[in->from])
+        return;
+    r->peer_heard_tick[in->from] = r->ticks;
+}
+
 static int on_ae_rep(struct efs_raft *r, const struct efs_raft_msg *in)
 {
     if (maybe_step_down(r, in->term) < 0) return EFS_ERR_IO;
@@ -1996,6 +2025,7 @@ static int on_ae_rep(struct efs_raft *r, const struct efs_raft_msg *in)
     if (in->from < 0 || in->from >= EFS_RAFT_MAX_PEERS)
         return EFS_OK;
     r->peer_reply_seq[in->from] = ++r->reply_seq;
+    heard_stamp(r, in); /* refusals count: the link works */
     /* A commit probe echoes vote_granted. Clearing inflight here would
      * forget an entry batch that is still unanswered. */
     if (!in->vote_granted) {
@@ -2431,6 +2461,7 @@ static int on_snap_rep(struct efs_raft *r, const struct efs_raft_msg *in)
         return EFS_OK;
     if (in->from < 0 || in->from >= EFS_RAFT_MAX_PEERS)
         return EFS_OK;
+    heard_stamp(r, in);
     r->ae_inflight[in->from] = 0;
     if (!in->success) {
         if (getenv("EFS_RAFT_DBG"))
@@ -2642,17 +2673,27 @@ int efs_raft_tick(struct efs_raft *r)
                         r->pressure, (unsigned long long)r->last_applied,
                         (unsigned long long)r->commit_index);
                 r->pressure_ticks = 0;
-                leader_exit_note(r, r->current_term, "capacity");
-                read_proof_forget(r);
-                set_follower(r);
-                r->leader = -1;
-                r->vote_bits = 0;
-                r->read_in_flight = 0;
-                reset_election(r);
+                leader_step_down_now(r, "capacity");
                 return EFS_OK;
             }
         } else {
             r->pressure_ticks = 0;
+        }
+        /* K399 check-quorum: a leader that hears no majority for 2*election_ticks
+         * (the longest a follower waits) cannot commit and its heartbeats keep the
+         * followers from electing; leave so they can. */
+        if (!solo(r)) {
+            unsigned heard = 1u << r->id;
+            for (int i = 0; i < EFS_RAFT_MAX_PEERS; i++)
+                if (i != r->id && r->ticks - r->peer_heard_tick[i] <= 2u * (uint64_t)r->election_ticks)
+                    heard |= 1u << i;
+            if (!quorum_ok(r, heard)) {
+                efs_telemetry_log(0, "raft: group=%u leader steps down: no quorum heard "
+                        "within %u ticks (heard=0x%x commit=%llu)\n", r->group,
+                        2u * r->election_ticks, heard, (unsigned long long)r->commit_index);
+                leader_step_down_now(r, "no-quorum");
+                return EFS_OK;
+            }
         }
         r->hb_elapsed++;
         if (r->hb_elapsed >= r->heartbeat_ticks)
@@ -3701,6 +3742,7 @@ int efs_raft_read_control(struct efs_raft *r,const struct efs_raft_msg *in)
     int current=r->read_in_flight==1 && in->last_log_index==r->read_round &&
         r->read_cfg_old==r->log_old && r->read_cfg_new==r->log_new;
     if (!accounted && !current)return 0;
+    heard_stamp(r, in);
     if (accounted) {
         r->peer_ack_bits|=1u<<in->from;
         r->peer_ack_tick[in->from]=r->ticks;

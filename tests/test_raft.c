@@ -1766,6 +1766,373 @@ static void test_listener_starved(void)
     free_n(&n, st, 3);
 }
 
+/* K399: a leader whose followers cannot reach it (every message TO it is dropped, its own appends and
+ * heartbeats still arrive) must stop leading, or metadata calls routed to the group return EIO for as long as
+ * its heartbeats keep the followers from campaigning. */
+static void tick_all(struct net *n, int ticks)
+{
+    for (int t = 0; t < ticks; t++)
+        for (int i = 0; i < n->n; i++) (void)efs_raft_tick(n->r[i]);
+}
+
+static void k399_reply_m(struct net *n, int lid, int from, int success, uint64_t match)
+{
+    struct efs_raft_msg m;
+    memset(&m, 0, sizeof(m));
+    m.type = EFS_RAFT_MSG_AE_REP;
+    m.from = from;
+    m.to = lid;
+    m.group = 0;
+    m.term = efs_raft_term(n->r[lid]);
+    m.boot_id = 1;
+    m.success = success;
+    m.match_index = match;
+    (void)efs_raft_recv(n->r[lid], &m);
+}
+
+static void k399_reply(struct net *n, int lid, int from, int success)
+{
+    k399_reply_m(n, lid, from, success, 0);
+}
+
+/* K399: a refusal (the follower's log is behind) proves the link works, so it keeps the leader. */
+static void test_k399_refusal_counts_as_heard(void)
+{
+    struct net n;
+    struct efs_raft_store *st[3];
+    struct app app[3];
+    struct efs_raft_cfg cfg;
+    boot_n(&n, st, app, &cfg, 3, 0x7);
+    CHECK(elect(&n, 40) == 1, "k399 refusal fixture elected");
+    int lid = leader_id(&n);
+    if (lid < 0) { free_n(&n, st, 3); return; }
+    n.drop[lid] = 1;
+    for (int t = 0; t < 3000; t++) {
+        if (t % 2 == 0) { /* every two ticks: inside any window */
+            k399_reply(&n, lid, (lid + 1) % 3, 0);
+            k399_reply(&n, lid, (lid + 2) % 3, 0);
+        }
+        (void)efs_raft_tick(n.r[lid]);
+    }
+    CHECK(efs_raft_role(n.r[lid]) == EFS_RAFT_LEADER, "k399: refusals keep a leader whose followers answer");
+    free_n(&n, st, 3);
+}
+
+/* K399: one follower heard every gap ticks. The leader keeps its role at a gap of 2*election_ticks
+ * and steps down at one more tick. */
+static void test_k399_window_edge(void)
+{
+    for (int pass = 0; pass < 2; pass++) {
+        struct net n;
+        struct efs_raft_store *st[3];
+        struct app app[3];
+        struct efs_raft_cfg cfg;
+        boot_n(&n, st, app, &cfg, 3, 0x7);
+        CHECK(elect(&n, 40) == 1, "k399 window fixture elected");
+        int lid = leader_id(&n);
+        if (lid < 0) { free_n(&n, st, 3); return; }
+        uint32_t et = (uint32_t)(4 + lid * 4);
+        uint32_t gap = 2u * et + (uint32_t)pass;
+        int stepped = 0;
+        n.drop[lid] = 1;
+        for (uint32_t t = 0; t < 20u * gap; t++) {
+            if (t % gap == 0)
+                k399_reply(&n, lid, (lid + 1) % 3, 1);
+            (void)efs_raft_tick(n.r[lid]);
+            if (efs_raft_role(n.r[lid]) != EFS_RAFT_LEADER) { stepped = 1; break; }
+        }
+        if (pass == 0)
+            CHECK(!stepped, "k399: a reply exactly 2*election_ticks old keeps the leader");
+        else
+            CHECK(stepped, "k399: a reply older than 2*election_ticks no longer keeps the leader");
+        free_n(&n, st, 3);
+    }
+}
+
+/* K399: during a joint change (3 -> 4) the leader needs a majority of both sets: old 2 of 3 and
+ * new 3 of 4. Replies are held so the joint entry stays uncommitted; the learner's catch-up is
+ * injected by hand. One follower heard is not enough; two followers heard are. */
+static void test_k399_joint_needs_both_sets(void)
+{
+    for (int two = 0; two < 2; two++) {
+        struct net n;
+        struct efs_raft_store *st[4];
+        struct app app[4];
+        struct efs_raft_cfg cfg;
+        boot_n(&n, st, app, &cfg, 4, 0x7);
+        CHECK(elect(&n, 40) == 1, "k399 joint fixture elected");
+        int lid = leader_id(&n);
+        if (lid < 0) { free_n(&n, st, 4); return; }
+        n.hold_ae_replies = 1;
+        int joint = 0;
+        for (int t = 0; t < 200 && !joint; t++) {
+            k399_reply_m(&n, lid, 3, 1, efs_raft_commit(n.r[lid])); /* learner caught up */
+            if (efs_raft_change(n.r[lid], 0xf) == EFS_OK)
+                joint = 1; /* appended, not committed: ticks start only after this */
+            else
+                elect(&n, 1);
+        }
+        CHECK(joint, "k399 joint change began");
+        CHECK(joint && efs_raft_change(n.r[lid], 0xf) == EFS_ERR_BUSY,
+              "k399 joint entry is in the log (a second change is refused while it is pending)");
+        if (!joint) { free_n(&n, st, 4); continue; }
+        int lead = lid;
+        n.drop[lid] = 1;
+        for (int t = 0; t < 40; t++) {
+            if (t % 2 == 0) {
+                if (!two) k399_reply(&n, lead, (lead + 1) % 3, 1);
+                else {
+                    k399_reply(&n, lead, (lead + 1) % 3, 1);
+                    k399_reply(&n, lead, (lead + 2) % 3, 1);
+                }
+            }
+            (void)efs_raft_tick(n.r[lead]);
+        }
+        if (two)
+            CHECK(efs_raft_role(n.r[lead]) == EFS_RAFT_LEADER,
+                  "k399 joint: a majority of both sets keeps the leader");
+        else
+            CHECK(efs_raft_role(n.r[lead]) != EFS_RAFT_LEADER,
+                  "k399 joint: a majority of the old set alone does not keep the leader");
+        free_n(&n, st, 4);
+    }
+}
+
+/* K399 window edge: a reply delivered just before the tick, after a
+ * gap of 2*election_ticks-1, keeps the leader. This does NOT test a stalled inbox:
+ * the harness has no queued inbox, so the stall case is untested (K399 page). */
+static void test_k399_reply_at_window_edge_before_tick(void)
+{
+    struct net n;
+    struct efs_raft_store *st[3];
+    struct app app[3];
+    struct efs_raft_cfg cfg;
+    boot_n(&n, st, app, &cfg, 3, 0x7);
+    CHECK(elect(&n, 40) == 1, "k399 window-edge fixture elected");
+    int lid = leader_id(&n);
+    if (lid < 0) { free_n(&n, st, 3); return; }
+    n.drop[lid] = 1;
+    uint32_t et = (uint32_t)(4 + lid * 4);
+    for (int w = 0; w < 10; w++) {
+        for (uint32_t t = 0; t + 1 < 2u * et; t++)
+            (void)efs_raft_tick(n.r[lid]);
+        /* delivery is synchronous here: the reply is applied at once, before the next tick */
+        k399_reply(&n, lid, (lid + 1) % 3, 1);
+        (void)efs_raft_tick(n.r[lid]);
+        CHECK(efs_raft_role(n.r[lid]) == EFS_RAFT_LEADER, "k399 window edge: a reply just before the tick keeps the leader");
+        if (efs_raft_role(n.r[lid]) != EFS_RAFT_LEADER) break;
+    }
+    free_n(&n, st, 3);
+}
+
+static void k399_reply_from(struct net *n, int lid, int from, int success, uint64_t boot)
+{
+    struct efs_raft_msg m;
+    memset(&m, 0, sizeof(m));
+    m.type = EFS_RAFT_MSG_AE_REP;
+    m.from = from;
+    m.to = lid;
+    m.group = 0;
+    m.term = efs_raft_term(n->r[lid]);
+    m.boot_id = boot;
+    m.success = success;
+    (void)efs_raft_recv(n->r[lid], &m);
+}
+
+/* K399: only a current voter's reply is contact. Node 3 is booted but not a voter; its replies
+ * alone must not keep the leader. */
+static void test_k399_nonvoter_reply_not_contact(void)
+{
+    struct net n;
+    struct efs_raft_store *st[4];
+    struct app app[4];
+    struct efs_raft_cfg cfg;
+    boot_n(&n, st, app, &cfg, 4, 0x7);
+    n.drop[3] = 1;
+    CHECK(elect(&n, 40) == 1, "k399 nonvoter fixture elected");
+    int lid = leader_id(&n);
+    if (lid < 0) { free_n(&n, st, 4); return; }
+    n.drop[3] = 0;
+    n.drop[lid] = 1;
+    for (int t = 0; t < 3000; t++) {
+        if (t % 2 == 0)
+            k399_reply_from(&n, lid, 3, 1, 1);
+        (void)efs_raft_tick(n.r[lid]);
+    }
+    CHECK(efs_raft_role(n.r[lid]) != EFS_RAFT_LEADER,
+          "k399: a non-voter's replies do not keep the leader");
+    free_n(&n, st, 4);
+}
+
+/* K399: a reply from a stale incarnation of a voter is not contact. The voter first announces boot 2,
+ * then only boot 1 replies arrive. */
+static void test_k399_stale_incarnation_not_contact(void)
+{
+    struct net n;
+    struct efs_raft_store *st[3];
+    struct app app[3];
+    struct efs_raft_cfg cfg;
+    boot_n(&n, st, app, &cfg, 3, 0x7);
+    CHECK(elect(&n, 40) == 1, "k399 incarnation fixture elected");
+    int lid = leader_id(&n);
+    if (lid < 0) { free_n(&n, st, 3); return; }
+    int f = (lid + 1) % 3;
+    n.drop[lid] = 1;
+    k399_reply_from(&n, lid, f, 1, 2); /* the new incarnation */
+    for (int t = 0; t < 3000; t++) {
+        if (t % 2 == 0)
+            k399_reply_from(&n, lid, f, 1, 1); /* the old incarnation, delayed */
+        (void)efs_raft_tick(n.r[lid]);
+    }
+    CHECK(efs_raft_role(n.r[lid]) != EFS_RAFT_LEADER,
+          "k399: a stale-incarnation reply does not keep the leader");
+    free_n(&n, st, 3);
+}
+
+/* K399 stated limit: a delayed same-term duplicate from a current voter counts as contact while the
+ * leader still leads, because no reply type carries a send-window echo. A duplicate arriving after
+ * the leader has stepped down cannot bring it back. */
+/* K399 duplicates: a same-term ACK repeated by a current voter while the leader still
+ * leads counts again (the stated limit: a delayed same-term duplicate inside the window
+ * refreshes contact). Without the duplicate the leader steps down by window+2. */
+static void test_k399_duplicate_limit(void)
+{
+    for (int dup = 0; dup < 2; dup++) {
+        struct net n;
+        struct efs_raft_store *st[3];
+        struct app app[3];
+        struct efs_raft_cfg cfg;
+        boot_n(&n, st, app, &cfg, 3, 0x7);
+        CHECK(elect(&n, 40) == 1, "k399 duplicate fixture elected");
+        int lid = leader_id(&n);
+        if (lid < 0) { free_n(&n, st, 3); return; }
+        uint32_t window = 2u * (uint32_t)(4 + lid * 4);
+        int f = (lid + 1) % 3;
+        n.drop[lid] = 1;
+        k399_reply_from(&n, lid, f, 1, 1); /* the fresh reply */
+        for (uint32_t t = 1; t <= window + 2; t++) {
+            if (dup && t == window - 1)
+                k399_reply_from(&n, lid, f, 1, 1); /* same-term duplicate while leading */
+            (void)efs_raft_tick(n.r[lid]);
+        }
+        if (dup)
+            CHECK(efs_raft_role(n.r[lid]) == EFS_RAFT_LEADER,
+                  "k399: a same-term duplicate from a current voter inside the window still counts");
+        else
+            CHECK(efs_raft_role(n.r[lid]) != EFS_RAFT_LEADER,
+                  "k399: a single reply steps the leader down within one window");
+        free_n(&n, st, 3);
+    }
+}
+
+/* K399: a delayed reply from an older term is not contact, even from a voter at its current
+ * incarnation: a leader that hears only that reply steps down as if it heard nobody. */
+static void test_k399_old_term_not_contact(void)
+{
+    struct net n;
+    struct efs_raft_store *st[3];
+    struct app app[3];
+    struct efs_raft_cfg cfg;
+    /* Two voters, nodes 0 and 1; node 2 is a non-voter. starved_peers_known returns 0
+     * while any live voter has not answered since the flag went up, and it skips
+     * non-voters (raft.c:3063). With a third live voter silent, the probe could not
+     * flip the result, so the third node is kept out of the voter set. */
+    boot_n(&n, st, app, &cfg, 3, 0x3);
+    CHECK(elect(&n, 40) == 1, "k399 old-term fixture elected");
+    int lid = leader_id(&n);
+    if (lid < 0) { free_n(&n, st, 3); return; }
+    /* the sender must be a voter, or the probe is dropped and the checks pass vacuously */
+    CHECK(lid == 0 || lid == 1, "k399 old-term: the leader is a voter");
+    int f = lid == 0 ? 1 : 0;
+    uint64_t cur = efs_raft_term(n.r[lid]);
+    CHECK(cur >= 1, "k399 old-term fixture has a term");
+    n.drop[lid] = 1;
+    /* Before any tick: a stale-term probe must not move the ack state or the read round.
+     * starved_peers_known reads peer_ack_bits/peer_ack_tick/peer_reply_seq; read_pending
+     * and read_ready read read_in_flight (a quorum would turn 1 into 2 and show in
+     * read_ready). This cell does not separately check read_acks. */
+    efs_raft_set_listener_starved(n.r[lid], 0);
+    efs_raft_set_listener_starved(n.r[lid], 1); /* a fresh transition snapshots starved_seq */
+    int starved0 = efs_raft_starved_peers_known(n.r[lid]);
+    CHECK(efs_raft_read_begin(n.r[lid]) == EFS_OK, "k399 old-term: a read round begins");
+    CHECK(efs_raft_read_pending(n.r[lid]) == 1, "k399 old-term: the round is in flight");
+    int ready0 = efs_raft_read_ready(n.r[lid]);
+    struct efs_raft_msg stale;
+    memset(&stale, 0, sizeof(stale));
+    stale.type = EFS_RAFT_MSG_AE_REP;
+    stale.from = f;
+    stale.to = lid;
+    stale.group = 0;
+    stale.term = cur - 1;
+    stale.boot_id = 1;
+    stale.success = 1;
+    stale.vote_granted = 1;
+    stale.match_index = 0;
+    stale.last_log_index = efs_raft_read_round(n.r[lid]);
+    (void)efs_raft_read_control(n.r[lid], &stale);
+    CHECK(efs_raft_starved_peers_known(n.r[lid]) == starved0,
+          "k399 old-term: a stale-term reply does not change peer_ack_bits");
+    CHECK(efs_raft_read_pending(n.r[lid]) == 1 && efs_raft_read_ready(n.r[lid]) == ready0,
+          "k399 old-term: a stale-term reply does not change read_in_flight");
+    for (int t = 0; t < 3000; t++) {
+        if (t % 2 == 0) {
+            struct efs_raft_msg m;
+            memset(&m, 0, sizeof(m));
+            m.type = EFS_RAFT_MSG_AE_REP;
+            m.from = f;
+            m.to = lid;
+            m.group = 0;
+            m.term = cur - 1; /* the old term */
+            m.boot_id = 1;
+            m.success = 1;
+            m.vote_granted = 1; /* a probe ACK: a stamp needs match <= known match */
+            m.match_index = 0;
+            (void)efs_raft_read_control(n.r[lid], &m); /* the stamp path: an old-term probe ACK */
+        }
+        (void)efs_raft_tick(n.r[lid]);
+    }
+    CHECK(efs_raft_role(n.r[lid]) != EFS_RAFT_LEADER,
+          "k399: an old-term reply does not keep the leader");
+    free_n(&n, st, 3);
+}
+
+static void test_k399_deaf_leader(void)
+{
+    for (int both = 0; both < 2; both++) {
+        struct net n;
+        struct efs_raft_store *st[3];
+        struct app app[3];
+        struct efs_raft_cfg cfg;
+        boot_n(&n, st, app, &cfg, 3, 0x7);
+        CHECK(elect(&n, 40) == 1, "k399 fixture elected");
+        int lid = leader_id(&n);
+        if (lid < 0) { free_n(&n, st, 3); return; }
+        tick_all(&n, 100);
+        uint64_t term = efs_raft_term(n.r[lid]), idx = 0;
+        n.drop[lid] = 1;
+        n.isolate[lid] = both;
+        CHECK(efs_raft_propose(n.r[lid], (const uint8_t *)"x", 1, &idx) == EFS_OK, "k399 propose");
+        tick_all(&n, 3000);
+        int others_lead = 0;
+        uint64_t others_term = 0, others_commit = 0;
+        for (int i = 0; i < 3; i++) {
+            if (i == lid || efs_raft_role(n.r[i]) != EFS_RAFT_LEADER) continue;
+            others_lead++;
+            others_term = efs_raft_term(n.r[i]);
+            others_commit = efs_raft_commit(n.r[i]);
+        }
+        CHECK(others_lead == 1 && others_term == term + 1,
+              "k399: the followers elect at the next term");
+        CHECK(others_commit >= idx, "k399: the proposal's index commits on the new leader");
+        if (!both)
+            CHECK(efs_raft_term(n.r[lid]) == term, "k399: a deaf leader's term does not move");
+        CHECK(efs_raft_role(n.r[lid]) != EFS_RAFT_LEADER,
+              both ? "k399 control: the cut-off leader stops leading"
+                   : "k399: a leader that hears no follower stops leading");
+        free_n(&n, st, 3);
+    }
+}
+
 /* K367: the frame another thread may send for a leader, and every way it is withdrawn. */
 static void test_beat_probe(void)
 {
@@ -4923,6 +5290,15 @@ int main(int argc, char **argv)
         RUN(test_leadership_transfer);
         RUN(test_beat_probe);
         RUN(test_listener_starved);
+        RUN(test_k399_deaf_leader);
+        RUN(test_k399_refusal_counts_as_heard);
+        RUN(test_k399_window_edge);
+        RUN(test_k399_joint_needs_both_sets);
+        RUN(test_k399_reply_at_window_edge_before_tick);
+        RUN(test_k399_nonvoter_reply_not_contact);
+        RUN(test_k399_stale_incarnation_not_contact);
+        RUN(test_k399_duplicate_limit);
+        RUN(test_k399_old_term_not_contact);
         RUN(test_resync_fences_elections);
         RUN(test_snapshot_rejects_delayed_compacted_prefix);
         RUN(test_read_probe_compacted_follower);
