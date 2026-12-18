@@ -60,7 +60,7 @@ def block(start):
 
 
 REG = '\n'.join(['#define WB_ERROR_BUCKETS 256', block('struct wb_inode_error {'), block('struct efs_wb_description {'),
-    'static pthread_mutex_t g_wb_error_mu = PTHREAD_MUTEX_INITIALIZER;', 'static struct wb_inode_error *g_wb_errors[WB_ERROR_BUCKETS];'] + [function_if(n) for n in ['dcache_newer_dirt','wb_error_get','wb_error_retire','efs_wb_description_open','efs_wb_description_close','efs_wb_description_sync','efs_wb_inode_stalled','wb_error_record_add','wb_error_record_lost','wb_error_record_resolve','wb_error_discarded','dcache_owed_mark']])
+    'static pthread_mutex_t g_wb_error_mu = PTHREAD_MUTEX_INITIALIZER;', 'static struct wb_inode_error *g_wb_errors[WB_ERROR_BUCKETS];'] + [function_if(n) for n in ['dcache_newer_dirt','wb_error_get','wb_error_retire','efs_wb_description_open','efs_wb_description_close','efs_wb_description_sync','efs_wb_inode_stalled','wb_error_record_add','wb_error_record_lost','wb_error_record_resolve','wb_error_discarded','dcache_owed_mark','dcache_owed_clear_locked']])
 
 
 source = r'''
@@ -127,7 +127,7 @@ static void t_close(efs_ino_t i, uint32_t ci) {
     if (expect_completion) {
         assert(releases == ++release_before);
         if (expect_dirty) assert(g_dcache.e[0].dirty);
-        if (expect_retired) assert(drops && efs_wb_inode_stalled(1));
+        if (expect_retired) assert(drops && !efs_wb_inode_stalled(1)); /* K403: the record ends with the drop (D86) */
     }
     closes++; put_win_close(i, ci);
 }
@@ -193,7 +193,7 @@ int efs_client_rpc_getattr(uint32_t ex,efs_ino_t ino,struct efs_inode *out) {
     if(commit_in_retire){struct dcache_ent *e=&g_dcache.e[0];e->committed_object=9;e->committed_seq=e->snap_seq+5;}
     return gone?EFS_ERR_NOT_FOUND:EFS_OK;
 }
-static void dcache_drop_locked(efs_ino_t ino,uint32_t ci,int mode) { (void)mode;(void)ino;(void)ci;drops++;if(g_dcache.e[0].dirty)dirty_bytes-=g_dcache.e[0].len;g_dcache.e[0].dirty=0;g_dcache.e[0].on_dirty=0;g_dcache.e[0].pin_held=0; }
+static void dcache_drop_locked(efs_ino_t ino,uint32_t ci,int mode) { (void)mode;(void)ino;(void)ci;drops++;dcache_owed_clear_locked(&g_dcache.e[0]); /* K403: the free takes the copy's record */if(g_dcache.e[0].dirty)dirty_bytes-=g_dcache.e[0].len;g_dcache.e[0].dirty=0;g_dcache.e[0].on_dirty=0;g_dcache.e[0].pin_held=0; }
 void *efs_buf_alloc(uint32_t n) { return ++allocs==alloc_fail_at?NULL:malloc(n); }
 void *efs_buf_alloc_result(uint32_t n,int *rc){void *p=efs_buf_alloc(n);*rc=p?EFS_OK:EFS_ERR_NOMEM;return p;}
 void efs_buf_free(void *p,uint32_t n) { (void)n;releases++;free(p); }
@@ -531,7 +531,13 @@ int main(int argc,char **argv) {
         assert(g_dcache.e[0].data&&g_dcache.e[0].dirty&&g_dcache.e[0].whole_seq>40);
         given_up_cases();
     } else if(!strcmp(sc,"retired")) {
-        put_rc=EFS_ERR_NOT_FOUND;gone=1;pipe_one(0);check("retired pipe");
+        /* K403 caller terms (D86): the retirement is one writeback error for the open description: its first fsync() answers
+         * EIO once, then 0; the entry and its copy are gone (checked by the drop and the stalled count above). */
+        put_rc=EFS_ERR_NOT_FOUND;gone=1;
+        struct efs_wb_description *dd=efs_wb_description_open(1);
+        pipe_one(0);check("retired pipe");
+        int f1=efs_wb_description_sync(dd,0),f2=efs_wb_description_sync(dd,0);efs_wb_description_close(dd);
+        if(!(f1==1&&f2==0)){fprintf(stderr,"FAIL retired: first fsync %d then %d (want 1 then 0)\n",f1,f2);exit(1);}
         reset();put_rc=EFS_ERR_NOT_FOUND;gone=1;
         (void)dcache_flush_slot_inner_budgeted(0,1,1);check("retired direct");
         /* K176: a full member refuses with QUOTA, removed inode or not. */
@@ -552,7 +558,7 @@ int main(int argc,char **argv) {
         for(int i=0;i<3;i++)assert(steal_add(&p,&added)==EFS_OK&&added);
         release_before=releases;expect_completion=1;
         assert(flush_pipe_drain(&p)==EFS_ERR_BUSY);
-        assert(retire_checks==1&&drops==1&&efs_wb_inode_stalled(1));
+        assert(retire_checks==1&&drops==1&&!efs_wb_inode_stalled(1));
         assert(g_dcache.e[0].dirty&&p.n==0);
         for(int i=0;i<3;i++)assert(p.copies[i]==NULL);
         expect_completion=0;check("mixed retirement and failure");
