@@ -14,8 +14,16 @@ Three loopback daemons (tests/k33_daemons.py, the EFS_FAULTS efsd), one mount on
   rename : s holds 'S', f holds 200000 bytes. rename(s, f) (over the existing target) is held and fails. The application
            writes 60000 bytes at the end of f and closes. The held copy is released.
 RESULT B: the late copy changed nothing (f is there with its 260000 bytes; for rename s is still there too).
-RESULT A: the late copy was applied (f is gone, or f was replaced by s): acknowledged data is lost. Exit 1 on A."""
-import os, signal, subprocess, sys, tempfile, threading, time
+RESULT A: the late copy was applied (f is gone, or f was replaced by s): acknowledged data is lost. Exit 1 on A.
+
+Strict exit (Codex 501), POSIX terms. unlink(f) / rename(s, f): the caller's call returns EBUSY at its own deadline (the
+call failed; POSIX leaves a failed unlink/rename without effect, and Linux on xfs applies it exactly once or not at all).
+The application then write()s 60000 bytes, fsync()s (must return 0: the write is ACKNOWLEDGED and durable, not only closed)
+and close()s (0). Qualified ordering: the late copy counts only if the member logged its dispatch (handled and answered)
+AFTER that fsync() returned; any other order, an error other than EBUSY at the first call, a failed append/fsync/close,
+or a missing FUSE is a FAIL (exit 3 or 1), never a pass. Durable fresh read: a mount made after the dispatch reads f with
+the exact 260000 bytes, st_size 260000, and (rename) s holding b'S'. Exit 0 only on RESULT B of an attempt with that order."""
+import errno, os, signal, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import k33_daemons as k  # noqa: E402
@@ -37,8 +45,8 @@ def msg_type(work):
 
 def attempt(n):
     if not k.fuse_ok():
-        print('NOTRUN: needs FUSE (fusermount3 and /dev/fuse)')
-        return 0
+        print('NOTRUN: needs FUSE (fusermount3 and /dev/fuse): not a pass, exit 3')
+        return 3
     work = Path(tempfile.mkdtemp(prefix='efs-k121d-', dir=os.environ.get('TMPDIR')))
     typ = msg_type(work)
     hold, fifo = work / 'hold', work / 'release'
@@ -71,6 +79,7 @@ def attempt(n):
                 r['value'] = 'ok'
             except OSError as e:
                 r['error'] = repr(e)
+                r['errno'] = e.errno
             r['seconds'] = time.monotonic() - t0
         t = threading.Thread(target=body)
         t.start()
@@ -92,14 +101,23 @@ def attempt(n):
         if 'error' not in r:
             print(f'NOTRUN-ORDER: the operation succeeded ({r})', flush=True)
             return 2
+        if r['errno'] != errno.EBUSY:
+            print(f'FAIL: the failed {MODE} did not return EBUSY at its deadline: {r}', flush=True)
+            return 1
         want = b'A' * 200000 + b'Z' * 60000
         try:
-            with open(f, 'ab') as h:
-                h.write(b'Z' * 60000)
+            fd2 = os.open(f, os.O_WRONLY | os.O_APPEND)
+            try:
+                put = os.write(fd2, b'Z' * 60000)
+                assert put == 60000, f'short write {put}'
+                os.fsync(fd2)   # acknowledged and durable before the late copy is released
+            finally:
+                os.close(fd2)
             now = f.read_bytes()
-        except OSError as e:
+        except (OSError, AssertionError) as e:
             now = None
-            print(f'step 4: the application append failed: {e!r}', flush=True)
+            print(f'FAIL step 4: the application write/fsync/close failed: {e!r}', flush=True)
+            return 1
         print(f'step 4: 60000 bytes appended and closed; file now {None if now is None else len(now)} bytes, '
               f'reads back whole: {now == want}', flush=True)
         if now != want:   # the operation was already applied (or the append failed): not the order under test
@@ -112,8 +130,12 @@ def attempt(n):
         q, qs = m2.path / 'd' / 'f', m2.path / 'd' / 's'
         exists = q.exists()
         got = q.read_bytes() if exists else None
+        size = q.stat().st_size if exists else None
+        if got == want and size != len(want):
+            print(f'FAIL step 6: st_size {size} differs from the bytes read ({None if got is None else len(got)})', flush=True)
+            return 1
         print(f'step 6: f exists: {exists}; bytes equal: {got == want}; s exists: {qs.exists()}', flush=True)
-        res = 'B' if got == want and (MODE == 'unlink' or qs.exists()) else 'A'
+        res = 'B' if got == want and (MODE == 'unlink' or (qs.exists() and qs.read_bytes() == b'S')) else 'A'
         print(f'K121 {MODE}: RESULT {res} ' + ('(late copy changed nothing)' if res == 'B' else '(late copy APPLIED: acknowledged data lost)'), flush=True)
     finally:
         try:
