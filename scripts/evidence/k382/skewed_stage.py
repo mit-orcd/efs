@@ -74,13 +74,24 @@ def main():
         # the owner dies mid-publication; member 1 dies while parked and restarts without the hook
         a.closing = True
         a.p.kill(); a.p.wait()
+        try:
+            os.close(fa)   # the dead owner's descriptor would keep its mount busy (Mount.close() refuses it)
+        except OSError as e:
+            res['owner_close'] = errno.errorcode.get(e.errno, str(e.errno))
         mounts.remove(a)
         c.procs[1].send_signal(signal.SIGKILL); c.procs[1].wait()
         park.unlink(missing_ok=True)
         c.restart(1)
         c.wait_log(1, r'raft-host: up ', timeout=60)
         k.place_leaders(c, 1, groups=(0, 2), timeout=60)
-        fb = os.open(b.path / name, os.O_RDWR)
+        t0 = time.monotonic()
+        try:
+            fb = os.open(b.path / name, os.O_RDWR)
+        except OSError as e:
+            res['open'] = (errno.errorcode.get(e.errno, str(e.errno)), round(time.monotonic() - t0, 2))
+            print(f'K382 skew {SKEW} s: B open() {res["open"]}', flush=True)
+            return 1
+        res['open'] = ('0', round(time.monotonic() - t0, 2))
         t0 = time.monotonic()
         try:
             n = os.pwrite(fb, b'B' * 4096, FAR)
