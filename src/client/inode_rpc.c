@@ -2064,6 +2064,8 @@ int efs_client_create_resume(struct efs_client_create_request *r,int probe_only)
     if(r->complete)return r->result;
     int rc=create_request_rpc(r,1);
     if(r->complete || probe_only || rc!=EFS_ERR_BUSY)return create_request_revocation(r,rc);
+    /* K372 (b): an identity whose wait ended unresolved is sealed or probed by the abandon exchange, never submitted. */
+    if(r->abandon)return EFS_ERR_BUSY;
     /* The parent read-index may be BUSY before the server can resolve the
      * dentry shard. This is a valid unresolved probe, not malformed proof.
      * Retain the identity and let the caller retry without submitting. */
@@ -2082,19 +2084,23 @@ int efs_client_create_resume(struct efs_client_create_request *r,int probe_only)
  * comes back or the deadline end_ms passes. EFS_K372_SEALED_RC (EIO): sealed for good, nothing was or will be created
  * under this identity; the mount log says "abandoned, not created". EFS_OK or a recorded verdict (EXIST, OVERFLOW): the
  * seal found the create applied or refused, and the receipt is probed for the result. EFS_ERR_IO: no verdict by end_ms,
- * or the probe failed; the mount log says the outcome is unknown and the name may appear. The identity stays queued
- * and is never created again. */
+ * or the probe failed; the mount log says the outcome is unknown and the name may appear. From the first call on,
+ * r->abandon is set and efs_client_create_resume never submits CREATE_RETAINED for this identity again: a later drain
+ * (efs_pending_create_step) re-sends the abandon until a verdict, so the client never creates after it reported EIO. */
 /* The errno of a sealed identity: one constant (fable, D146/D152: EIO is the class's errno; the difference is in the log). */
 #define EFS_K372_SEALED_RC EFS_ERR_IO
 int efs_client_create_abandon(struct efs_client_create_request *r, uint64_t end_ms)
 {
     if(!r || !r->active || r->complete || !r->wire.routed)return EFS_ERR_IO;
+    r->abandon=1;
     uint64_t previous=efs_client_rpc_deadline_ms();
     efs_client_rpc_set_deadline_ms(end_ms);
     struct efs_msg_retained_abandon req;
     memset(&req,0,sizeof(req));
     req.kind=EFS_RETAINED_OP_CREATE;req.shard=r->wire.shard;req.q=r->wire.q;
+    /* Zeroed up front: the loop may not run when end_ms has passed on entry. */
     struct efs_msg_retained_abandon_reply reply;
+    memset(&reply,0,sizeof(reply));
     int rc=EFS_ERR_IO;
     while(!efs_client_rpc_past_deadline()) {
         memset(&reply,0,sizeof(reply));

@@ -28,7 +28,7 @@ struct efs_client_create_request {
     struct efs_msg_create_retained wire;
     struct efs_inode inode;
     uint64_t generation;
-    int slot,active,attempted,admitted,complete,result,revoked;
+    int slot,active,attempted,admitted,complete,result,revoked,abandon;
 };
 #define usleep fake_usleep
 static uint64_t now_ms, deadline_ms;
@@ -63,6 +63,10 @@ static int rpc_send_recv_owner(efs_ino_t ino, uint8_t type, const void *req, uin
 }
 /* the probe: probe_ok answers with the create's inode (complete); otherwise it is unresolved */
 static int probe_ok, probe_calls, nonprobe_calls;
+/* stubs for the sliced efs_client_create_resume and its revocation check (inode_rpc.c, not stubbed in the harness) */
+static int efs_client_rpc_identity_revoked(const void *id, int *out) { (void)id; *out = 0; return EFS_OK; }
+static int efs_client_session_admit(uint32_t shard, const void *id) { (void)shard; (void)id; return EFS_OK; }
+static void opid_refresh_ack(const void *q) { (void)q; }
 static int create_request_rpc(struct efs_client_create_request *r, int probe)
 {
     if (probe) probe_calls++; else nonprobe_calls++;
@@ -149,8 +153,42 @@ static void test_d_absolute_bound(void)
     CHECK(now_ms <= 60001, "no fresh 30 s after a slow exchange");
     printf("test_d_absolute_bound: %s\n", fails == before ? "PASS" : "FAIL");
 }
+/* (e) an unknown outcome, then the drain: the drain never submits CREATE_RETAINED again; only abandons (and probes of
+ * the receipt) run until a verdict, and a sealed verdict closes the identity */
+static void test_e_drain_never_creates(void)
+{
+    struct efs_client_create_request r;
+    int before = fails;
+    reset_state(30000); fresh(&r);
+    script[0].known = 0; script[0].sealed = 0; nscript = 1;
+    CHECK(efs_client_create_abandon(&r, 60000) == EFS_ERR_IO, "unknown outcome at the bound");
+    CHECK(r.abandon == 1 && r.complete == 0 && r.active == 1, "identity queued, marked abandoned");
+    int calls = rpc_calls;
+    CHECK(efs_client_create_resume(&r, 0) == EFS_ERR_BUSY, "drain: resume refuses to submit");
+    CHECK(nonprobe_calls == 0, "drain: no CREATE_RETAINED submission");
+    CHECK(rpc_calls == calls, "drain: resume sends no abandon itself");
+    script[0].known = 1; script[0].sealed = 1; nscript = 1;
+    now_ms += 5;
+    CHECK(efs_client_create_abandon(&r, now_ms + 1000) == EFS_K372_SEALED_RC, "drain: abandon gets the seal");
+    CHECK(r.complete == 1 && nonprobe_calls == 0, "drain: sealed, closed, never created");
+    printf("test_e_drain_never_creates: %s\n", fails == before ? "PASS" : "FAIL");
+}
+/* (f) the bound has passed on entry: nothing is sent, the reply is not read, the identity stays queued */
+static void test_f_bound_on_entry(void)
+{
+    struct efs_client_create_request r;
+    int before = fails;
+    reset_state(70000); fresh(&r);
+    script[0].known = 1; script[0].sealed = 1; nscript = 1;
+    CHECK(efs_client_create_abandon(&r, 60000) == EFS_ERR_IO, "EIO when the bound passed on entry");
+    CHECK(rpc_calls == 0, "no exchange when the bound passed");
+    CHECK(r.complete == 0 && r.abandon == 1 && r.active == 1, "identity stays queued");
+    printf("test_f_bound_on_entry: %s\n", fails == before ? "PASS" : "FAIL");
+}
 int main(void)
 {
+    test_e_drain_never_creates();
+    test_f_bound_on_entry();
     test_a_sealed();
     test_b_known_not_sealed();
     test_c_busy_to_bound();
@@ -185,7 +223,9 @@ def main():
         text = f.read()
     abandon = slice_text(text, "#define EFS_K372_SEALED_RC", "int efs_client_create_abandon(")
     reset = slice_text(text, None, "int efs_client_create_reset(")
-    src = PRELUDE + "\n" + reset + "\n" + abandon + "\n" + MAIN
+    revocation = slice_text(text, None, "static int create_request_revocation(")
+    resume = slice_text(text, None, "int efs_client_create_resume(")
+    src = PRELUDE + "\n" + revocation + "\n" + resume + "\n" + reset + "\n" + abandon + "\n" + MAIN
     with tempfile.TemporaryDirectory() as d:
         c = os.path.join(d, "client_abandon.c")
         exe = os.path.join(d, "client_abandon")

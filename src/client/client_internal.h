@@ -468,6 +468,7 @@ struct efs_client_create_request {
     struct efs_inode inode;
     uint64_t generation;
     int slot,active,attempted,admitted,complete,result,revoked;
+    int abandon; /* K372 (b): the abandon exchange has started; the identity is never submitted again */
 };
 /* Wait until an identity ends or max_ms passes (admission retry pacing). */
 void efs_client_opid_wait(unsigned max_ms);

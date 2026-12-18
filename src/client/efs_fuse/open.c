@@ -1038,7 +1038,12 @@ static int efs_pending_create_step(struct efs_pending_create *entry)
     if(!request->attempted && !request->complete) {
         (void)efs_client_create_cancel(request);
     } else {
-        rc=efs_client_create_resume(request,0);
+        /* K372 (b): an identity whose wait ended unresolved is only sealed or probed, never submitted again. */
+        if(request->abandon) {
+            uint64_t end=efs_client_rpc_deadline_ms();
+            if(!end)end=stats_now_ms()+60000;
+            rc=efs_client_create_abandon(request,end);
+        } else rc=efs_client_create_resume(request,0);
         if(!request->complete)goto pending;
         if(request->result==EFS_OK) {
             pthread_mutex_t *stripe=open_edge_mu(request->inode.ino);

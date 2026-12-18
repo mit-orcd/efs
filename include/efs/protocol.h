@@ -1490,8 +1490,6 @@ struct efs_msg_retained_abandon_reply {
     struct efs_msg_inode_reply rpc;
     uint8_t sealed, known;
 };
-/* Placeholder protocol number for the abandon exchange; the real EFS_PROTOCOL_VERSION is set at landing, after K388. */
-#define EFS_K372_PROTOCOL_PLACEHOLDER 28u
 
 /* One supported page layout. Byte and logical-key scan bounds are fixed,
  * including tombstones, filtered names and internal scan/proof retries. */
