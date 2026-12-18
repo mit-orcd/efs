@@ -101,3 +101,15 @@ Not ordered here: pieces C and D, K360's default and the MANIFEST format, which 
 - `claude/san-runner` does not land before alpha 1.0: train 1 carries the sanitizer entries in today's format. Bundle in `/Users/mike/git/efs-bundles/san-runner.bundle`; the runner can be reopened after alpha.
 - `claude/k393-k342-diag` and `claude/k367-gstamps` are still needed (section C).
 - Bundles live in `/Users/mike/git/efs-bundles/`, outside the repository.
+
+## Session summaries (archived Dec 17)
+
+The five review sessions' own summaries, committed before the user's archive ("Yes, archive them", Dec 17):
+
+- [val-c1: Codex C1+C2 write path (local_9fba399a)](review-sessions-20261217/val-c1.md)
+- [val-c2: Codex C2 local checks (local_dd7b8330)](review-sessions-20261217/val-c2.md)
+- [B: nine Claude branches without src (local_409d47e0)](review-sessions-20261217/section-B-verdicts.md)
+- [B: deletion list](review-sessions-20261217/claude-delete-B.txt)
+- [C: seven diagnostic Claude branches (local_afa01fe8)](review-sessions-20261217/claude-c-verdicts.md)
+- [C: deletion list](review-sessions-20261217/claude-delete-C.txt)
+- [P: candidate run plan check for VERIFY rows (local_fdbdc739)](review-sessions-20261217/candidate-plan-check.md)
