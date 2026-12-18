@@ -13,6 +13,10 @@ Three loopback daemons (tests/k33_daemons.py, the EFS_FAULTS efsd), one mount on
            The application then appends 60000 bytes to f through the same mount and closes. The held copy is released.
   rename : s holds 'S', f holds 200000 bytes. rename(s, f) (over the existing target) is held and fails. The application
            writes 60000 bytes at the end of f and closes. The held copy is released.
+  unlink-link: as unlink, but f has a second hard link g (link count 2). Codex review-2466/574: the guard returns OK for an
+           unchanged link count above one before it checks revision and size, so the late unlink may still remove the NAME f
+           while g keeps the data. POSIX: a failed unlink leaves the name; after the append f and g are one inode, link count 2,
+           260000 bytes. Not in the Makefile yet; red on devel is the finding, not a regression.
 RESULT B: the late copy changed nothing (f is there with its 260000 bytes; for rename s is still there too).
 RESULT A: the late copy was applied (f is gone, or f was replaced by s): acknowledged data is lost. Exit 1 on A.
 
@@ -32,14 +36,15 @@ import k33_daemons as k  # noqa: E402
 root = Path(__file__).resolve().parents[1]
 HOLD_NODE, MOUNT_NODE = 3, 1
 MODE = sys.argv[1] if len(sys.argv) > 1 else 'unlink'
-assert MODE in ('unlink', 'rename'), MODE
+assert MODE in ('unlink', 'rename', 'unlink-link'), MODE
+OP = 'rename' if MODE == 'rename' else 'unlink'   # unlink-link: the same unlink of a file that has a second hard link
 SINGLE = len(sys.argv) > 2 and sys.argv[2] == 'single'   # K126 phase 1 (e): no member is stopped, only the first copy is held
 
 
 def msg_type(work):
     src = work / 'ty.c'
     src.write_text('#include <stdio.h>\n#include "efs/protocol.h"\nint main(void){printf("%u",(unsigned)'
-                   + ('EFS_MSG_INODE_UNLINK' if MODE == 'unlink' else 'EFS_MSG_INODE_RENAME_AT') + ');return 0;}\n')
+                   + ('EFS_MSG_INODE_UNLINK' if OP == 'unlink' else 'EFS_MSG_INODE_RENAME_AT') + ');return 0;}\n')
     subprocess.run(['cc', '-std=gnu11', '-I' + str(root / 'include'), str(src), '-o', str(work / 'ty')], check=True)
     return subprocess.run([str(work / 'ty')], check=True, capture_output=True, text=True).stdout.strip()
 
@@ -70,13 +75,16 @@ def attempt(n):
         f.write_bytes(b'A' * 200000)
         if MODE == 'rename':
             s.write_bytes(b'S')
+        g = d / 'g'
+        if MODE == 'unlink-link':
+            os.link(f, g)   # the victim's link count is 2 and stays 2 until the late unlink applies
         hold.write_text(f'{typ} -1 0 {fifo}\n')
         r = {}
 
         def body():
             t0 = time.monotonic()
             try:
-                os.unlink(f) if MODE == 'unlink' else os.rename(s, f)
+                os.unlink(f) if OP == 'unlink' else os.rename(s, f)
                 r['value'] = 'ok'
             except OSError as e:
                 r['error'] = repr(e)
@@ -138,7 +146,13 @@ def attempt(n):
             print(f'FAIL step 6: st_size {size} differs from the bytes read ({None if got is None else len(got)})', flush=True)
             return 1
         print(f'step 6: f exists: {exists}; bytes equal: {got == want}; s exists: {qs.exists()}', flush=True)
-        res = 'B' if got == want and (MODE == 'unlink' or (qs.exists() and qs.read_bytes() == b'S')) else 'A'
+        linked = True
+        if MODE == 'unlink-link':
+            qg = m2.path / 'd' / 'g'
+            linked = (exists and qg.exists() and q.stat().st_nlink == 2 and qg.stat().st_nlink == 2
+                      and os.path.samestat(q.stat(), qg.stat()) and qg.read_bytes() == want)
+            print(f'step 6: g exists: {qg.exists()}; f and g one inode with 2 links and the bytes: {linked}', flush=True)
+        res = 'B' if got == want and linked and (MODE != 'rename' or (qs.exists() and qs.read_bytes() == b'S')) else 'A'
         print(f'K121 {MODE}: RESULT {res} ' + ('(late copy changed nothing)' if res == 'B' else '(late copy APPLIED: acknowledged data lost)'), flush=True)
     finally:
         try:
