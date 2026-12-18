@@ -28,7 +28,8 @@ import k33_daemons as k  # noqa: E402
 assert k.fuse_ok(), 'FUSE unavailable'
 IDS = (1, 2, 3)
 SIZE = 1 << 20
-REPORT_TYPE, MKFS_TYPE, SETTLE_TAG, WINDOW_S = 67, 95, 42, 65
+REPORT_TYPE, MKFS_TYPE, SETTLE_TAG = 67, 95, 42
+WINDOW_S = int(os.environ.get('K389_WINDOW_S', 65))  # hold time of the REPORT copy
 work = Path(tempfile.mkdtemp(prefix='efs-k389f-', dir=os.environ.get('TMPDIR')))
 env = {x: v for x, v in os.environ.items() if not x.startswith('EFS_FAULT_')}
 env.setdefault('EFS_TRANSPORT', 'tcp')
@@ -149,6 +150,11 @@ try:
         out['peer_is_old'] = got == old
         out['peer_new_bytes'] = sum(x == y for x, y in zip(got, new))
         out['peer_old_bytes'] = sum(x == y for x, y in zip(got, old))
+        fresh = k.Mount(c, 3, 'fresh')  # a mount with no cache of the baseline: is the peer's OLD only its cache?
+        got = read_all(fresh.path / 'f')
+        out['fresh_is_new'] = got == new
+        out['fresh_is_old'] = got == old
+        out['fresh_new_bytes'] = sum(x == y for x, y in zip(got, new))
         if out['settle_held']:
             release(fifo_set)
         time.sleep(3)
@@ -159,7 +165,7 @@ try:
                                     else 'DID NOT DRIVE report-stuck (EIO via take-back)'
                                     if out['call'].get('errno') == 'EIO' and out['refused_discard'] else
                                     'DID NOT DRIVE a discard')) if mode == 'trial' else \
-        ('RED: the discarded bytes appeared' if out.get('peer_is_new') else
+        ('RED: the discarded bytes appeared' if out.get('peer_is_new') or out.get('fresh_is_new') else
          'green: the baseline stayed')
 finally:
     for p in procs:
