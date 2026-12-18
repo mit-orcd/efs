@@ -2143,12 +2143,24 @@ int efs_client_create_abandon(struct efs_client_create_request *r, uint64_t end_
         rc=EFS_K372_SEALED_RC;
         fprintf(stderr,"k372: create abandoned, not created: parent=%llu seq=%llu (this name will not appear from this call; a retry starts clean)\n",
             (unsigned long long)r->wire.create.parent,(unsigned long long)r->wire.q.id.seq);
+    } else if(reply.known && reply.rpc.status==EFS_INODE_RPC_OK && reply.rpc.inode.ino && reply.generation) {
+        /* K372 fix 1b: the seal answered a receipt that created the name; it carries the inode, so no probe is needed */
+        r->inode=reply.rpc.inode;r->generation=reply.generation;
+        r->complete=1;r->result=EFS_OK;opid_end(r->slot);r->slot=-1;
+        rc=EFS_OK;
+        efs_k372_log_known(r,rc);
+    } else if(reply.known && reply.rpc.status==EFS_INODE_RPC_EXIST) {
+        /* K372 fix 1b: the receipt says the name existed before this create: the verdict is EXIST, no probe */
+        r->complete=1;r->result=EFS_ERR_EXIST;opid_end(r->slot);r->slot=-1;
+        rc=EFS_ERR_EXIST;
+        efs_k372_log_known(r,rc);
     } else if(reply.known) {
         /* D152 (wait and know): the receipt holds the verdict; repeat the probe, paced as the abandon is, until it resolves
          * to the inode (OK) or the refusal, the fence latch is set, or the bound passes. Unresolved at the bound: EIO, the
          * identity stays queued for the background settle (D145) and nothing is logged as a verdict. */
         unsigned probe_pause_us=pause_us;
         for(;;) {
+            if(efs_client_session_fenced())break; /* K372 fix 5: a fence that landed during the pause sends no probe */
             (void)create_request_rpc(r,1);
             if(r->complete || efs_client_session_fenced())break;
             uint64_t now=efs_wait_now_ms();

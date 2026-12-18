@@ -22446,24 +22446,37 @@ static void host_abandon_map(int rc,int hint,struct efs_msg_retained_abandon_rep
 }
 
 /* K372 claim 1: an abandon this member cannot answer goes to a peer that hosts the child's group. One hop only: a
- * forwarded request (routed=1) is answered NOT_PRIMARY by any member that lacks the group, so it cannot chain. Attempts are
- * bounded by the member count, each peer tried once, as host_retained_create_forward does. */
+ * forwarded request (routed=1) is answered NOT_PRIMARY by any member that lacks the group, so it cannot chain. Each
+ * hosting peer is asked once (K372 fix 6). */
 static void host_retained_abandon_forward(struct efs_raft_host *h,const struct efs_msg_retained_abandon *request,
                                           struct efs_msg_retained_abandon_reply *out,uint8_t group)
 {
     struct efs_msg_retained_abandon fwd=*request;
-    int skip=-1;
+    int n=__atomic_load_n(&h->n,__ATOMIC_ACQUIRE);
     out->rpc.status=EFS_INODE_RPC_NOT_PRIMARY;
     if(request->routed)return;
     fwd.routed=1;
-    for(int attempt=0;attempt<__atomic_load_n(&h->n,__ATOMIC_ACQUIRE);attempt++) {
-        int peer=host_pick_peer(h,&group,1,skip);
-        if(peer<0)return;
+    /* K372 fix 6: every member that hosts the group, once, in id order: a refusal moves on, never back */
+    for(int peer=0;peer<n;peer++) {
+        if(peer==h->raft_id || !host_peer_hosts(h,peer,&group,1))continue;
         if(host_inode_rpc_peer(h,peer,EFS_MSG_RETAINED_ABANDON,&fwd,sizeof(fwd),
                 EFS_MSG_RETAINED_ABANDON_REPLY,out,sizeof(*out))==0 &&
            out->rpc.status!=EFS_INODE_RPC_NOT_PRIMARY)return;
         memset(out,0,sizeof(*out));out->rpc.status=EFS_INODE_RPC_NOT_PRIMARY;
-        skip=peer;
+    }
+}
+/* K372 fix 1b: a known seal answers its receipt, so the client needs no probe. The receipt's inode and generation go in
+   the reply: a created name answers OK with its inode, an existing one EXIST. Nothing is read when the seal was applied now. */
+static void host_abandon_receipt(struct efs_raft_host *h,const struct efs_msg_retained_abandon *request,
+                                 struct efs_msg_retained_abandon_reply *out)
+{
+    struct efs_opid_reply receipt;
+    if(host_opid_replay(h,request->shard,&request->q,&receipt)<=0)return;
+    host_opid_reply_ino(h,0,"",&receipt,0,&out->rpc);
+    if(out->rpc.status==EFS_INODE_RPC_OK && receipt.rc==EFS_OK && receipt.ino) {
+        struct efs_meta_row row;
+        out->generation=1;
+        if(efs_meta_apply_get_inode(h->kv,receipt.ino,&row)==EFS_OK)out->generation=row.generation;
     }
 }
 void server_raft_host_retained_abandon(const struct efs_msg_retained_abandon *request,
@@ -22484,6 +22497,7 @@ void server_raft_host_retained_abandon(const struct efs_msg_retained_abandon *re
 #endif
     rc=host_abandon_seal(h,request->shard,&request->q,&hint);
     host_abandon_map(rc,hint,out);
+    if(out->known && !out->sealed)host_abandon_receipt(h,request,out);
 }
 
 static int host_namespace_capacity(const char *phase, uint32_t used)

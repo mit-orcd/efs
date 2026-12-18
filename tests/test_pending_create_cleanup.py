@@ -185,6 +185,11 @@ int main(void) {
    assert(logs==5&&p->tries==(unsigned)(abandons-sent));
    g_pending_creates=NULL;efs_pending_create_free(p);vclock=0;
   }
+  /* K372 fix 4: with no caller deadline the drain's first abandon gets the ordinary 30 s create bound, not 60 s */
+  {vclock=1;vnow=20000000;window_max=0;rpc_deadline=0;
+   struct efs_pending_create *f=unknown();f->request.abandon=1;
+   assert(efs_pending_create_drain()==EFS_ERR_IO&&window_max>0&&window_max<=30000);
+   g_pending_creates=NULL;efs_pending_create_free(f);vclock=0;}
   struct efs_pending_create *e=unknown();e->request.abandon=1;int before=abandons;
   assert(efs_pending_create_drain()==EFS_ERR_IO&&abandons==before+1);
   assert(e->tries==1&&e->backoff_ms==2&&e->not_before_ms>0&&g_pending_creates==e);
@@ -209,6 +214,10 @@ int main(void) {
   unknown();assert(!g_pending_create_count&&!g_pending_creates&&drops==dropped+1+3);
   /* the drain never reached the queued identities again: no abandon after unmount */
   assert(!efs_pending_create_drain());
+  /* K372 fix 7: the unmount latch is per mount; a retry worker started again in this process takes identities again */
+  efs_pending_create_reopen();
+  struct efs_pending_create *again=unknown();assert(g_pending_creates==again&&g_pending_create_count==1);
+  g_pending_creates=NULL;efs_pending_create_free(again);
  }
  puts("FUSE pending CREATE cleanup: bounded admission, unattempted cancel, unknown proof retention, old-close barrier, immutable token retry and negative proof PASS");
 }

@@ -1488,6 +1488,7 @@ struct efs_msg_retained_abandon {
 };
 struct efs_msg_retained_abandon_reply {
     struct efs_msg_inode_reply rpc;
+    uint64_t generation; /* K372 fix 1b: a receipt's FileID generation, with the inode (rpc.inode) when known and created */
     uint8_t sealed, known;
 };
 

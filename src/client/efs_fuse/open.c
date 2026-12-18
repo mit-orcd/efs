@@ -1052,7 +1052,7 @@ static int efs_pending_create_step(struct efs_pending_create *entry)
         /* claim 2 (K372): a CREATE that was sent is never sent again; its identity is sealed or probed. */
         if(request->abandon || request->attempted) {
             uint64_t end=efs_client_rpc_deadline_ms();
-            if(!end)end=stats_now_ms()+60000;
+            if(!end)end=stats_now_ms()+30000; /* K372 fix 4: the ordinary create bound, never a 60 s block */
             rc=efs_client_create_abandon(request,end);
         } else rc=efs_client_create_resume(request,0);
         if(!request->complete)goto pending;
@@ -1126,6 +1126,13 @@ static int efs_pending_create_drain(void)
         efs_pending_abandon_pace(entry,stats_now_ms());
     efs_pending_create_queue(entry);
     return rc;
+}
+/* The unmount latch belongs to one mount: a retry worker started again in this process takes identities again (K372 fix 7). */
+void efs_pending_create_reopen(void)
+{
+    pthread_mutex_lock(&g_pending_create_mu);
+    g_pending_create_closed=0;
+    pthread_mutex_unlock(&g_pending_create_mu);
 }
 void efs_pending_create_drop_all(void)
 {
@@ -1265,6 +1272,7 @@ static void *efs_open_retry_worker(void *unused)
 }
 void efs_open_retry_start(void)
 {
+    efs_pending_create_reopen();
     __atomic_store_n(&g_open_retry_running,1,__ATOMIC_RELEASE);
     efs_client_receipt_collector_start();
     if(pthread_create(&g_open_retry_thread,NULL,efs_open_retry_worker,NULL)==0)

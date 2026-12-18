@@ -38,7 +38,10 @@ static uint64_t now_ms, deadline_ms;
 /* a pause that starts at or after pause_bound is a defect: counted, and the unit fails on it */
 static uint64_t pause_bound;
 static int pauses_after_bound;
-static void fake_usleep(unsigned us) { if (pause_bound && now_ms >= pause_bound) pauses_after_bound++; now_ms += (us + 999) / 1000; }
+/* K372 fix 5: the mount-wide fence latch; fence_on_pause sets it during the next pause (a FENCED reply arriving then) */
+static int g_fenced, fence_calls, fence_on_pause;
+static void fake_usleep(unsigned us) { if (pause_bound && now_ms >= pause_bound) pauses_after_bound++; now_ms += (us + 999) / 1000;
+    if (fence_on_pause) { fence_on_pause = 0; g_fenced = 1; } }
 static uint64_t efs_client_rpc_deadline_ms(void) { return deadline_ms; }
 static void efs_client_rpc_set_deadline_ms(uint64_t m) { deadline_ms = m; }
 static int efs_client_rpc_past_deadline(void) { return now_ms >= deadline_ms; }
@@ -49,7 +52,7 @@ static void efs_k372_log_known(const struct efs_client_create_request *r, int rc
 static int opid_ends;
 static void opid_end(int slot) { (void)slot; opid_ends++; }
 /* scripted abandon replies: step i answers with script[i] (the last step repeats); cost is the time it takes */
-static struct { int known, sealed, fenced; uint64_t cost; } script[8];
+static struct { int known, sealed, fenced, status; uint64_t cost, ino, gen; } script[8];
 static int nscript, rpc_calls;
 static uint64_t rpc_start[64], last_start;
 static int rpc_send_recv_owner(efs_ino_t ino, uint8_t type, const void *req, uint32_t req_len, uint8_t expect,
@@ -69,6 +72,9 @@ static int rpc_send_recv_owner(efs_ino_t ino, uint8_t type, const void *req, uin
     r->known = script[i].known;
     r->sealed = script[i].sealed;
     r->rpc.status = script[i].fenced ? EFS_INODE_RPC_FENCED : script[i].known ? EFS_INODE_RPC_OK : EFS_INODE_RPC_ERROR;
+    if (script[i].status) r->rpc.status = script[i].status;
+    r->rpc.inode.ino = script[i].ino;
+    r->generation = script[i].gen;
     return EFS_OK;
 }
 /* the probe: probe_ok answers with the create's inode (complete); otherwise it is unresolved */
@@ -77,7 +83,6 @@ static int probe_ok, probe_calls, nonprobe_calls;
 static int probe_fail_left;
 /* stubs for the sliced efs_client_create_resume and its revocation check (inode_rpc.c, not stubbed in the harness) */
 /* K372 claim 5: the mount-wide fence latch (inode_rpc.c efs_client_session_fence / _fenced) */
-static int g_fenced, fence_calls;
 static void efs_client_session_fence(int rc) { (void)rc; g_fenced = 1; fence_calls++; }
 static int efs_client_session_fenced(void) { return g_fenced; }
 static int efs_client_rpc_identity_revoked(const struct efs_opid *id, int *out) { (void)id; *out = 0; return EFS_OK; }
@@ -139,6 +144,41 @@ static void test_b_known_not_sealed(void)
     CHECK(rpc_calls == 1, "one abandon exchange");
     CHECK(probe_calls == 1 && nonprobe_calls == 0, "the probe only; no second create sent");
     printf("test_b_known_not_sealed: %s\n", fails == before ? "PASS" : "FAIL");
+}
+/* (i) K372 fix 1b: a seal that answers a receipt carries the receipt's inode and generation, so the client takes the
+ * verdict from the seal and sends no probe: the probe here would fail for the whole bound. "exists" carries no inode. */
+static void test_i_seal_reply_carries_the_verdict(void)
+{
+    struct efs_client_create_request r;
+    int before = fails;
+    reset_state(30000); fresh(&r);
+    script[0].known = 1; script[0].sealed = 0; script[0].status = EFS_INODE_RPC_OK; script[0].ino = 7; script[0].gen = 1; nscript = 1;
+    probe_ok = 0; probe_fail_left = 1000000;
+    int rc = efs_client_create_abandon(&r, 60000);
+    CHECK(rc == EFS_OK, "created seal: the verdict is OK, not EIO at the bound");
+    CHECK(r.complete == 1 && r.result == EFS_OK && r.inode.ino == 7 && r.generation == 1, "created seal: inode and generation from the seal");
+    CHECK(probe_calls == 0 && nonprobe_calls == 0, "created seal: no probe, no create");
+    CHECK(now_ms < 60000, "created seal: returns before the bound");
+    fresh(&r);
+    script[0].known = 1; script[0].sealed = 0; script[0].status = EFS_INODE_RPC_EXIST; script[0].ino = 0; script[0].gen = 0; nscript = 1;
+    rc = efs_client_create_abandon(&r, 60000);
+    CHECK(rc == EFS_ERR_EXIST && r.complete == 1 && r.result == EFS_ERR_EXIST, "exists seal: EXIST from the seal");
+    CHECK(probe_calls == 0, "exists seal: no probe");
+    printf("test_i_seal_reply_carries_the_verdict: %s\n", fails == before ? "PASS" : "FAIL");
+}
+/* (j) K372 fix 5: a fence that lands during a pause ends the probe loop before the next probe is sent */
+static void test_j_fence_during_pause_stops_probe(void)
+{
+    struct efs_client_create_request r;
+    int before = fails;
+    reset_state(30000); fresh(&r);
+    g_fenced = 0; fence_on_pause = 1;
+    script[0].known = 1; script[0].sealed = 0; nscript = 1; probe_ok = 0; probe_fail_left = 1000;
+    int rc = efs_client_create_abandon(&r, 60000);
+    CHECK(probe_calls == 1, "fence during the pause: no probe is sent after the latch is set");
+    CHECK(rc == EFS_ERR_FENCED, "fence during the pause: the verdict is FENCED, not a probe result");
+    printf("test_j_fence_during_pause_stops_probe: %s\n", fails == before ? "PASS" : "FAIL");
+    g_fenced = 0;
 }
 /* (h) D152 (wait and know): a known, unsealed verdict keeps its probe repeating, paced as the abandon is, until the
  * probe resolves or the bound is reached. One transient probe failure then OK returns 0 with the descriptor.
@@ -280,6 +320,8 @@ int main(void)
     test_f_bound_on_entry();
     test_a_sealed();
     test_b_known_not_sealed();
+    test_i_seal_reply_carries_the_verdict();
+    test_j_fence_during_pause_stops_probe();
     test_c_busy_to_bound();
     test_d_absolute_bound();
     test_h_probe_repeats_until_resolved();

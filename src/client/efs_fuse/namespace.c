@@ -51,6 +51,13 @@ static int fuse_create_errno(int create_rc, efs_ino_t parent, const char *name)
     return fuse_stat_errno(create_rc == EFS_OK ? EFS_ERR_IO : create_rc);
 }
 
+/* D144 (K372 fix 2): a create whose wait ends without a verdict is EIO, not EBUSY; nothing was created. Only the
+ * create waits use this; other BUSY answers (mkdir, symlink) keep EBUSY. */
+static int fuse_create_wait_errno(int create_rc, efs_ino_t parent, const char *name)
+{
+    return create_rc == EFS_ERR_BUSY ? -EIO : fuse_create_errno(create_rc, parent, name);
+}
+
 /* Wait only before an identity is allocated. Retained requests always resume
  * their exact identity; local receipt-window pressure must not turn a short
  * burst of creates into an application-visible EBUSY. */
@@ -125,7 +132,7 @@ int efs_fuse_create_at(fuse_ino_t parent_ino, const char *name,
     int create_rc=efs_pending_create_alloc(end,&pending_create);
     if(create_rc!=EFS_OK) {
         fprintf(stderr,"create %s failed (no pending-create slot efs_rc=%d)\n",name,create_rc);
-        return fuse_create_errno(create_rc,parent.ino,name);
+        return fuse_create_wait_errno(create_rc,parent.ino,name);
     }
     efs_client_rpc_set_deadline_ms(end);
     for(int renewed=0;;renewed=1) {
@@ -147,8 +154,8 @@ int efs_fuse_create_at(fuse_ino_t parent_ino, const char *name,
         create_rc=efs_client_create_abandon(&pending_create->request,bound);
         /* The bound passed with no verdict: the name may still appear (L44). */
         if(create_rc==EFS_ERR_IO && !pending_create->request.complete)
-            fprintf(stderr,"k372: create outcome unknown at the bound: parent=%llu seq=%llu (the outcome is unknown and the name may appear)\n",
-                (unsigned long long)parent.ino,(unsigned long long)pending_create->request.wire.q.id.seq);
+            fprintf(stderr,"k372: create outcome unknown at the bound, settling in background: parent=%llu seq=%llu name=%s (the name may appear)\n",
+                (unsigned long long)parent.ino,(unsigned long long)pending_create->request.wire.q.id.seq,name);
     }
     if(create_rc==EFS_OK && pending_create->request.complete) {
         ino=pending_create->request.inode.ino;
@@ -159,13 +166,16 @@ int efs_fuse_create_at(fuse_ino_t parent_ino, const char *name,
             (void)efs_client_create_reset(&pending_create->request);
             efs_pending_create_free(pending_create);
         } else if(!pending_create->request.attempted) {
+            /* a20b3ea52: the wait ended before the first send, so nothing was sent and nothing was created */
+            fprintf(stderr,"k372: create wait ended before the first send: nothing sent, nothing created (parent=%llu name=%s)\n",
+                (unsigned long long)parent.ino,name);
             (void)efs_client_create_cancel(&pending_create->request);
             efs_pending_create_free(pending_create);
         } else efs_pending_create_queue(pending_create);
         pending_create=NULL;
     }
     if (create_rc != EFS_OK) {
-        int e = fuse_create_errno(create_rc, parent.ino, name);
+        int e = fuse_create_wait_errno(create_rc, parent.ino, name);
         if (e == -EEXIST && fi && !(fi->flags & O_EXCL)) {
             struct efs_inode exist;
             int found = 0;

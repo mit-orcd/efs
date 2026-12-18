@@ -191,6 +191,7 @@ void efs_pending_create_free(struct efs_pending_create *entry);
 void efs_pending_create_queue(struct efs_pending_create *entry);
 /* Unmount: frees every queued identity without resuming or sealing it (the session revoke fences the members). */
 void efs_pending_create_drop_all(void);
+void efs_pending_create_reopen(void);
 void efs_pending_create_settle(struct efs_pending_create *entry,uint64_t deadline);
 int efs_open_retry_pass(uint64_t deadline);
 void efs_open_retry_start(void);
