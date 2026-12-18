@@ -388,23 +388,25 @@ static struct efs_conn *peer_conn_get(const char *host, uint16_t port, int cls,
     /* A release while we waited can advance both reaped_ms and last_ok_ms.
      * Sample under the lock so unsigned elapsed times cannot underflow. */
     uint64_t now = peer_now_ms();
-    /* Down-cooldown: don't even try to connect to a peer that has failed
-     * repeatedly; the caller treats NULL as "peer down" and skips it fast. */
-    if (p->down_until_ms > now) {
-        pthread_mutex_unlock(&p->lock);
-        return NULL;
-    }
     peer_reap_idle_locked(p, now);
     for (;;) {
         if(__atomic_load_n(&g_stopping, __ATOMIC_ACQUIRE) || !efs_net_remaining_ms(1)) {
             pthread_mutex_unlock(&p->lock);return NULL;
         }
+        /* Down-cooldown (K420): it gates new dials only. An idle open connection is
+         * used as before; a peer in cooldown with none free is refused fast, so the
+         * caller treats NULL as "peer down" and skips it. */
+        int cool = p->down_until_ms > peer_now_ms();
         int free_s = -1;
         for (int s = begin; s < end; s++) {
-            if (!p->busy[s]) {
+            if (!p->busy[s] && (!cool || p->conn[s])) {
                 free_s = s;
                 break;
             }
+        }
+        if (free_s < 0 && cool) {
+            pthread_mutex_unlock(&p->lock);
+            return NULL;
         }
         if (free_s < 0) {
             /* Bounded wait: never park a caller forever on a busy pool; after
