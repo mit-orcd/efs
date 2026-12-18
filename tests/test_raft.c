@@ -1329,6 +1329,54 @@ static void test_step_down_no_campaign(void)
     free_n(&n, st, 3);
 }
 
+/* K399, red before the fix (check-quorum step-down not built). POSIX terms: every metadata call routed to the group
+ * (open(O_CREAT), mkdir(), rename(), fsync() of a new file) waits for a commit that never comes and ends in EIO after the
+ * 30 s no-progress budget, while the leader keeps sending heartbeats that the followers answer. Here every message TO the
+ * leader is lost (the followers cannot dial it): its heartbeats still reach them, so they never campaign. The invariant
+ * (docs/status/k/K399.md): a leader that heard no majority for 2 * election_ticks steps down (its term does not move)
+ * and the followers elect a leader that commits the entry the old leader proposed. A local file system never returns EIO
+ * for a healthy majority, so this must hold within the window plus one heartbeat. */
+static void test_k399_leader_without_quorum(void)
+{
+    struct net n = { .n = 3 };
+    struct efs_raft_store *st[3];
+    struct app app[3];
+    struct efs_raft_cfg cfg;
+    int lid, i, t, nl;
+    uint8_t cmd = 'K';
+    uint64_t idx = 0;
+    uint32_t window;
+
+    boot_n(&n, st, app, &cfg, 3, 0x7);
+    CHECK(elect(&n, 30) == 1, "elect");
+    lid = leader_id(&n);
+    CHECK(lid >= 0, "leader");
+    if (lid < 0) {
+        free_n(&n, st, 3);
+        return;
+    }
+    window = 2u * (uint32_t)(4 + lid * 4);   /* 2 * election_ticks of that member (boot_n) */
+    n.drop[lid] = 1;                         /* nothing reaches the leader; it still sends */
+    CHECK(efs_raft_propose(n.r[lid], &cmd, 1, &idx) == EFS_OK && idx > 0, "propose");
+    for (t = 0; t < (int)window + 2; t++)    /* window plus one heartbeat and one stamp of slack */
+        for (i = 0; i < 3; i++)
+            CHECK(efs_raft_tick(n.r[i]) == EFS_OK, "tick");
+    CHECK(efs_raft_role(n.r[lid]) != EFS_RAFT_LEADER,
+          "the leader heard from no peer for a whole window and is still leader (EIO for every call to the group)");
+    for (t = 0; t < 60; t++)
+        for (i = 0; i < 3; i++)
+            if (i != lid)
+                CHECK(efs_raft_tick(n.r[i]) == EFS_OK, "tick");
+    nl = -1;
+    for (i = 0; i < 3; i++)
+        if (i != lid && efs_raft_role(n.r[i]) == EFS_RAFT_LEADER)
+            nl = i;
+    CHECK(nl >= 0, "a follower was elected after the old leader left");
+    if (nl >= 0)
+        CHECK(efs_raft_commit(n.r[nl]) >= idx, "the new leader commits the entry the old one proposed");
+    free_n(&n, st, 3);
+}
+
 static int wait_voters(struct net *n, uint32_t want, int ticks)
 {
     int t, lid;
@@ -4818,6 +4866,7 @@ int main(int argc, char **argv)
         RUN(test_single_entry_arena_boundaries);
         RUN(test_multi_entry_arena_growth);
         RUN(test_step_down_no_campaign);
+        RUN(test_k399_leader_without_quorum);
         RUN(test_replicate_and_readindex);
         RUN(test_readindex_outstanding_batch);
         RUN(test_read_probe_committed_prefix);
