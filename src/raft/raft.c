@@ -5,6 +5,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include "efs/telemetry.h"
+#if EFS_FAULTS
+#include <errno.h>
+#include <fcntl.h>
+#include <unistd.h>
+#endif
 
 struct recv_replies {
     struct { int to, success, probe, busy, starved; uint64_t match, read; } reply[EFS_RAFT_RECV_MAX];
@@ -3084,6 +3089,26 @@ int efs_raft_propose(struct efs_raft *r, const uint8_t *cmd, uint32_t clen,
         return rc;
     if (index_out)
         *index_out = ix;
+#if EFS_FAULTS
+    /* K389 route 3: the first entry whose first byte is EFS_FAULT_RAFT_GIVEUP_TYPE (decimal) is held after its append and
+     * before it is sent, so it is uncommitted while held; the FIFO EFS_FAULT_RAFT_GIVEUP_FIFO releases it (one byte). Once. */
+    {
+        static int fired;
+        const char *want = getenv("EFS_FAULT_RAFT_GIVEUP_TYPE"), *gate = getenv("EFS_FAULT_RAFT_GIVEUP_FIFO");
+        if (want && gate && clen && cmd[0] == (uint8_t)strtoul(want, NULL, 10) &&
+            !__atomic_exchange_n(&fired, 1, __ATOMIC_SEQ_CST)) {
+            char b;
+            int fd;
+            fprintf(stderr, "k389-held type=%u index=%llu\n", (unsigned)cmd[0], (unsigned long long)ix);
+            while ((fd = open(gate, O_RDONLY)) < 0 && errno == EINTR) {}
+            if (fd >= 0) {
+                while (read(fd, &b, 1) < 0 && errno == EINTR) {}
+                close(fd);
+            }
+            fprintf(stderr, "k389-released type=%u index=%llu\n", (unsigned)cmd[0], (unsigned long long)ix);
+        }
+    }
+#endif
     /* This synchronous append is covered even while the current quorum is
      * solo. Later learners must receive its committed tail before promotion. */
     send_idx_cover(r, ix);

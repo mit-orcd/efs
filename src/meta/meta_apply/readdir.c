@@ -717,6 +717,10 @@ static int rmdir_admitted(struct efs_kv *kv, efs_ino_t parent, const char *name,
             rc=efs_meta_capture_dir_retire_lane(kv,&row,(uint8_t)lane,
                   retire_key[lane],&kn,old,&oldn,retire_value[lane]);
             if(rc!=EFS_OK)return rc;
+#if EFS_FAULTS
+            /* K136 witness: a retired HASHED lane of a removed directory, one line per lane (keyed by inode and lane). */
+            fprintf(stderr, "k136-retire ino=%llu lane=%u\n", (unsigned long long)row.ino, (unsigned)lane);
+#endif
             it[n++]=(struct efs_kv_item){EFS_KV_PUT,retire_key[lane],kn,
                                        retire_value[lane],EFS_META_LANE_BYTES};
         }

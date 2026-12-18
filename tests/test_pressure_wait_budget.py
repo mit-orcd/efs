@@ -27,8 +27,9 @@ code=r'''
 uint64_t efs_dcache_puts_done(void){return 0;}
 #undef efs_buf_pressure_wait
 #undef efs_buf_pressure_overdue
+static int real_wait; /* K396: the pool's own wait and clock, not the stubs */
 static int overdue,overdue_after_drain; /* the writer's own wait is over; becomes so in the next drain */
-static int efs_buf_pressure_overdue(void){return overdue;}
+static int efs_buf_pressure_overdue(void){return real_wait?native_pressure_overdue():overdue;}
 #define FUSE_PRESSURE_CONTENDED 1
 #define HELD_BYTES (32u << 20)
 void efs_setting_u64(const char *n,unsigned long long v){(void)n;(void)v;}
@@ -69,6 +70,7 @@ static int pressure_flush_locked(efs_ino_t ino){
 static int efs_test_pressure_wait(uint64_t end){
  waits++;
  assert(t_pressure_waiter);
+ if(real_wait)return native_pressure_wait(end);
  now=ready_at && (!end || ready_at<end)?ready_at:end;
  if(ready_at && now>=ready_at){
   if(heal)storage_rc=0;
@@ -144,6 +146,16 @@ int main(void){
   efs_wait_scope_enter(&scope,0);rc=fuse_write_admit(262144,0);efs_wait_scope_leave(&scope);
   assert(!rc && flushes==2 && waits==1 && now==901);cleanup(1);
  }
+ /* K396: a drain that only ever answers BUSY commits nothing, so nothing renews the wait: one B, then the refusal. */
+ {
+  struct efs_wait_scope scope;
+  reset(0,0,0);efs_qlock_unlock(&stripe);locked=0;storage_rc=EFS_ERR_BUSY;real_wait=1;
+  uint64_t t0=efs_wait_now_ms();
+  efs_wait_scope_enter(&scope,0);rc=fuse_write_admit(262144,0);efs_wait_scope_leave(&scope);
+  uint64_t took=efs_wait_now_ms()-t0;
+  assert(rc==-EAGAIN && owned && flushes<=4 && took>=EFS_WAIT_B_MS && took<2*EFS_WAIT_B_MS);
+  cleanup(0);real_wait=0;
+ }
  /* Internal callers without a deadline still have a finite fallback. */
  reset(0,0,1);assert(fuse_write_admit(262144,0)==-EAGAIN);
  assert(now==801 && waits==1 && owned && !deadline);cleanup(0);
@@ -154,5 +166,5 @@ int main(void){
 '''
 with tempfile.TemporaryDirectory(prefix='efs-pressure-wait-') as d:
     p=Path(d)/'t.c';p.write_text(code)
-    subprocess.run(shlex.split(os.environ.get('CC','cc'))+shlex.split(os.environ.get('EXTRA_CFLAGS',''))+['-std=gnu11','-Wall','-Wextra','-Werror','-pthread','-I'+str(root),'-I'+str(root/'include'),str(p),'-o',str(p.with_suffix(''))],check=True)
+    subprocess.run(shlex.split(os.environ.get('CC','cc'))+shlex.split(os.environ.get('EXTRA_CFLAGS',''))+['-DEFS_WAIT_B_MS=500u','-std=gnu11','-Wall','-Wextra','-Werror','-pthread','-I'+str(root),'-I'+str(root/'include'),str(p),'-o',str(p.with_suffix(''))],check=True)
     subprocess.run([str(p.with_suffix(''))],check=True,timeout=15)
