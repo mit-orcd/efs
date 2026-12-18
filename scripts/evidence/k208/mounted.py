@@ -353,7 +353,8 @@ def cell_storm_once(w, ci, published):
             out['count'] = os.pwrite(fd, d, base)
             out['pwrite_s'] = time.monotonic() - t
             t = time.monotonic()
-            out['fsync_ret'] = os.fsync(fd)
+            os.fsync(fd)
+            out['fsync_ret'] = 0   # os.fsync() returns None; reaching here is its return 0 (no OSError)
             out['fsync_s'] = time.monotonic() - t
         except OSError as e:
             out['err'] = errno.errorcode[e.errno]
