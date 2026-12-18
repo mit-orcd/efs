@@ -5526,7 +5526,7 @@ static void session_revoke_progress(void *ctx,const char *stage,uint32_t done,ui
                           2ull*total);
 }
 
-static char g_session_end_reason[192];
+static char g_session_end_reason[320];
 
 const char *efs_client_session_end_reason(void)
 {
@@ -5758,5 +5758,14 @@ int efs_client_session_end(void)
                  "revoke rc=%d phase=%s shard=%u touched=%u%s%s%s%s",rc,res.phase,res.shard,
                  res.ntouch,*stop?" reason=":"",*stop?res.reason:"",
                  *stop&&*res.waited?" waited=":"",*stop?res.waited:"");
+    if (rc!=EFS_OK) {
+        /* K372 ruling (a): an unclean unmount names the fence the operator must run (the L41 drain's wording). */
+        char hex[2*EFS_OPID_UUID_LEN+1];
+        for (unsigned i=0;i<EFS_OPID_UUID_LEN;i++)
+            snprintf(hex+2*i,3,"%02x",id.client_uuid[i]);
+        size_t at=strlen(g_session_end_reason);
+        snprintf(g_session_end_reason+at,sizeof(g_session_end_reason)-at,
+                 "; the name may appear until the operator fences: efs-mgmt raft-session NODE:PORT fence %s (NODE:PORT: any live member)",hex);
+    }
     return rc;
 }

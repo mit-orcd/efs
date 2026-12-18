@@ -43,7 +43,7 @@ int efs_session_revoke(const struct efs_session_rpc *rpc, const uint8_t uuid[EFS
  res->waited = "";
  return revoke_rc;
 }
-static char g_session_end_reason[192];
+static char g_session_end_reason[320];
 """
 
 MAIN = r"""
@@ -53,6 +53,9 @@ int main(void) {
  int rc = efs_client_session_end();
  assert(revoke_calls == 1 && "latched session: the revoke must still run");
  assert(rc != EFS_OK && "latched session, unreachable shard: the unmount must not report clean");
+ /* (a): the unclean reason names the operator's fence and the session uuid (zero in this stub) */
+ assert(strstr(g_session_end_reason, "efs-mgmt raft-session NODE:PORT fence 00000000000000000000000000000000") != NULL);
+ assert(strstr(g_session_end_reason, "the name may appear until the operator fences") != NULL);
  /* B: latched, and the revoke completes: clean */
  g_client.session_fenced = 1; revoke_rc = EFS_OK; revoke_calls = 0;
  rc = efs_client_session_end();
