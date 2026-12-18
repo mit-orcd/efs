@@ -20,7 +20,9 @@ import k33_daemons as k  # noqa: E402
 spec = importlib.util.spec_from_file_location('times_cells', ROOT / 'scripts/evidence/mt/times_cells.py')
 tc = importlib.util.module_from_spec(spec); spec.loader.exec_module(tc)
 
-SKEW = int(sys.argv[1]) if len(sys.argv) > 1 and sys.argv[1] != 'control' else (0 if 'control' in sys.argv[1:] else 25)
+SKEW = 0
+LAST = {}   # the open() duration of the last arm, for the comparison
+SKEW_ADD_MAX_S = 5.0   # the skewed arm may not wait this much longer than the true-clock arm
 BOUND = 30 * k.SLOW
 BODY = bytes(range(256)) * 4096 * 16
 FAR = 40 << 20
@@ -113,7 +115,9 @@ def main():
             print(f'K382 FAIL: B\'s call failed or ran past the {BOUND:.0f} s bound: {res}', flush=True); return 1
         got = (b.path / name).read_bytes()
         assert len(got) >= FAR + 4096 and got[FAR:FAR + 4096] == b'B' * 4096, 'B did not read its bytes back'
-        print(f'K382 skew {SKEW} s: PASS', flush=True)
+        LAST['open'] = res['open'][1]
+        LAST['fsync'] = res['fsync'][1]
+        print(f'K382 skew {SKEW} s: PASS (no errno; open {res["open"][1]} s, fsync {res["fsync"][1]} s)', flush=True)
         return 0
     finally:
         for m in mounts:
@@ -123,4 +127,22 @@ def main():
 
 
 if __name__ == '__main__':
-    sys.exit(main())
+    # both arms in one run: the true-clock arm, then the arm with the owner's clock SKEW ahead; the skewed arm must not
+    # wait more than SKEW_ADD_MAX_S longer than the control in B's open() (the stage's age must not come from a client clock)
+    rcs, opens = {}, {}
+    for SKEW in (0, 25):
+        rcs[SKEW] = main()
+        opens[SKEW] = LAST.get('open')
+    if any(rc not in (0,) for rc in rcs.values()):
+        print(f'K382: FAIL or NOTRUN per arm {rcs}', flush=True)
+        sys.exit(1 if 1 in rcs.values() else 2)
+    if opens[0] is None or opens[25] is None:
+        print('K382: no open time recorded; not a pass', flush=True)
+        sys.exit(2)
+    delta = opens[25] - opens[0]
+    print(f'K382 comparison: open() true clock {opens[0]} s, skew 25 s {opens[25]} s, added {delta:.2f} s', flush=True)
+    if delta > SKEW_ADD_MAX_S:
+        print(f'K382 FAIL: the owner clock 25 s ahead adds {delta:.2f} s to B\'s open() (bound {SKEW_ADD_MAX_S} s)', flush=True)
+        sys.exit(1)
+    print('K382: PASS', flush=True)
+    sys.exit(0)
