@@ -530,7 +530,7 @@ Historical October 22 legend (retained):
 | K404 | when the device that owns a connection's address cannot do RDMA, the transport silently uses the first usable device, on another network than the one configured | Transport, RDMA device choice; alpha 1.1 (fable, Dec 14) | OPEN | no | [K404](k/K404.md) |
 | K405 | after an unclean stop a returning member checks every local fragment before repair can start, so the time to the first repair grows with the data on the member | Storage engine, member start-up; alpha 1.1 (fable, Dec 14) | OPEN | no | [K405](k/K405.md) |
 | K406 | open() with O_CREAT and without O_EXCL can return EEXIST when the existing name cannot be looked up in eight tries | client namespace, create path (efs_fuse/namespace.c) | OPEN | no | [K406](k/K406.md) |
-| K407 | a member that cannot open or read its metadata store's MANIFEST starts as an empty store and unlinks every segment file | metadata store start-up (src/kv/kv_lsm.c), stored data | OPEN | yes | [K407](k/K407.md) |
+| K407 | a member that cannot open or read its metadata store's MANIFEST starts as an empty store and unlinks every segment file | metadata store start-up (src/kv/kv_lsm.c), stored data | VERIFY | yes | [K407](k/K407.md) |
 | K408 | 24 timed waits build their deadline from CLOCK_REALTIME, so a wall-clock step shortens or lengthens them | member and client timed waits (pthread_cond_timedwait on default condition variables), timeouts | OPEN | no | [K408](k/K408.md) |
 | K409 | with marks pending for a member that stays down, the rebuild scan reaches a returned member's marks only after up to M/1,024 seconds | Server rebuild, scan order (raft_host.c host_rebuild_pass/dg_one); related to K358 (rate) and K378 (retry on return) | OPEN | no | [K409](k/K409.md) |
 | K410 | utimensat() on a file under write can wait 76.7 s with no deadline and then return EBUSY (K128's forced worst case) | client, utimens beside a writer; wait without a deadline | OPEN | no | [K410](k/K410.md) |
@@ -542,7 +542,7 @@ Historical October 22 legend (retained):
 | K416 | Unit cases and harnesses that need a fault build (EFS_FAULTS) never run in any gate, so a fix's guard can be removed with every gate green | test infrastructure (gate recipe) | OPEN | yes | [K416](k/K416.md) |
 | K417 | calls return their error later than the 30 s budget: stat() via the view path after 37-60 s, fsync() after 33.5-36.7 s | client call bounds (D64) | OPEN | yes | [K417](k/K417.md) |
 
-Current counts: 20 FIXED / 212 VERIFIED / 46 VERIFY / 10 CLOSED / 9 DECIDED / 120 OPEN (417 rows).
+Current counts: 20 FIXED / 212 VERIFIED / 47 VERIFY / 10 CLOSED / 9 DECIDED / 119 OPEN (417 rows).
 <!-- K-REGISTER:END -->
 
 
