@@ -53,32 +53,54 @@ Claims count scheduling attempts. REPORT invocation counts exclude retries
 below the observed client call boundary. Timing results come from the
 uninstrumented clients.
 
-## Priority 4 KiB TCP checkpoint
+## Priority 4 KiB result
 
-All 45 timing arms and nine diagnostic arms passed second-mount verification.
-K365's median paired throughput losses were 8.95%, 6.28% and 22.82% for
-one, four and eight writers. Each median loss exceeded the plain
-min-to-max spread. Gate16 kept the medians within the plain spread.
-K365 substantially shortened final fsync while increasing total write time.
-The eight-writer p95 was 332.24 ms plain, 17.37 ms K365 and 347.54 ms Gate16.
+Both transports completed 45 timing arms and nine diagnostic arms with
+full second-mount verification and zero logged degraded acknowledgements.
+On TCP, K365's median paired throughput losses were 8.95%, 6.28% and 22.82%
+at one, four and eight writers. All exceeded the plain min-to-max spread.
+On RDMA the corresponding paired losses were 30.74%, 18.96% and 29.52%.
+The median-rate separation exceeded the plain spread at four and eight
+writers. The one-writer RDMA absolute median separation was within its
+wider plain spread. Gate16's median rates were within the matching plain
+spread in all six size/stream/transport cells. No timing comparison crosses
+transports. Observed summed RDMA data-frame receive-byte deltas across the
+three members were 1,676,186,249–1,722,432,212 per timing arm.
 
-The 4 KiB diagnostic arms issued 262,144 write calls per GiB. K365 made
-8,192/8,191/8,189 early reclaim claims at one/four/eight writers, about one
-per completed 128 KiB chunk. Plain and Gate16 had zero such claims.
-At eight writers REPORT records were nearly unchanged (8,196 versus 8,195),
-but record-bearing invocations rose from 167 to 2,423 and commits from
-2,663 to 19,468. The candidate's PUT-payload increase was only about
-0.38% over plain in that cell. Gate16 returned REPORT and commit counts
-near plain. This isolates a publication work increase in the current
-candidate. Aggregate commits also include ticket work and background commits.
-The measurement does not attribute all added commits to REPORT.
+With eight writers, exact K365 lowered final fsync p95 from 332.24 to
+17.37 ms on TCP and from 328.20 to 18.09 ms on RDMA while it increased
+total completion time. Gate16 returned final fsync tails near plain.
 
-Each row below uses the build, topology and measured fixture above.
-Rounds are per arm. Beyond-spread compares the absolute median change
-with max minus min of the five corresponding plain rates.
+Each diagnostic row had 262,144 calls and one GiB of logical writes.
+The diagnostic early scheduling trace recorded about one claim per
+128 KiB chunk in K365, and zero in plain and Gate16. At eight writers,
+TCP REPORT invocations/GiB went from 167 to 2,423 with nearly unchanged
+records (8,196 to 8,195); RDMA went from 148 to 2,455 (8,194 to 8,195
+records). Per write this is TCP 0.000637 to 0.009243 REPORTs and
+RDMA 0.000565 to 0.009365. The diagnostic Raft commit deltas per write
+were TCP 0.010159 to 0.074265 and RDMA 0.010433 to 0.077755. Timed
+per-GiB commit medians are in the table. PUT payload changed by less than
+0.5% in the diagnostic eight-writer cells. This shows that the candidate
+split about the same publication records across more metadata exchanges.
+Commit deltas include ticket operations and background commits, so
+the additional entries cannot all be attributed to REPORT. The diagnostic
+did not separately count hash calls or measure time inside each RPC.
+
+Beyond-spread compares the absolute median change from plain with max minus
+min of the five corresponding plain rates. The timing and instrumentation
+arms are separate scratch builds.
 
 | Transport | Phase | Request | Writers | Arm | Rounds | GiB/s median [min, max] | Paired vs plain | Beyond plain spread | fsync p50/p95/p99 ms | Commits/GiB median | Degraded ACK log count |
 | --- | --- | ---: | ---: | --- | ---: | ---: | ---: | --- | ---: | ---: | ---: |
+| rdma | first4 | 4096 | 1 | plain | 5 | 0.142 [0.125, 0.159] | +0.0% | — | 105.49/268.19/268.19 | 1747 | 0 |
+| rdma | first4 | 4096 | 1 | k365 | 5 | 0.110 [0.090, 0.128] | -30.7% | within spread | 11.22/59.77/59.77 | 11651 | 0 |
+| rdma | first4 | 4096 | 1 | gate16 | 5 | 0.140 [0.135, 0.176] | +0.1% | within spread | 148.29/294.44/294.44 | 1757 | 0 |
+| rdma | first4 | 4096 | 4 | plain | 5 | 0.303 [0.283, 0.311] | +0.0% | — | 292.66/477.41/496.05 | 2528 | 0 |
+| rdma | first4 | 4096 | 4 | k365 | 5 | 0.246 [0.241, 0.248] | -19.0% | loss | 12.70/15.90/17.11 | 16266 | 0 |
+| rdma | first4 | 4096 | 4 | gate16 | 5 | 0.293 [0.278, 0.308] | -5.1% | within spread | 289.94/462.70/614.00 | 2518 | 0 |
+| rdma | first4 | 4096 | 8 | plain | 5 | 0.311 [0.304, 0.318] | +0.0% | — | 188.18/328.20/337.42 | 2774 | 0 |
+| rdma | first4 | 4096 | 8 | k365 | 5 | 0.218 [0.212, 0.224] | -29.5% | loss | 12.35/18.09/19.25 | 19786 | 0 |
+| rdma | first4 | 4096 | 8 | gate16 | 5 | 0.311 [0.297, 0.322] | -2.2% | within spread | 201.32/344.34/408.60 | 2858 | 0 |
 | tcp | first4 | 4096 | 1 | plain | 5 | 0.193 [0.188, 0.196] | +0.0% | — | 115.83/131.48/131.48 | 1800 | 0 |
 | tcp | first4 | 4096 | 1 | k365 | 5 | 0.175 [0.170, 0.199] | -8.9% | loss | 9.15/11.04/11.04 | 12155 | 0 |
 | tcp | first4 | 4096 | 1 | gate16 | 5 | 0.196 [0.191, 0.203] | +2.0% | within spread | 139.01/215.15/215.15 | 1750 | 0 |
@@ -100,7 +122,39 @@ with max minus min of the five corresponding plain rates.
 | tcp | 8 | plain | 262144 | 8191 | 0 | 167 | 8196 | 2663 | 1611399168 |
 | tcp | 8 | k365 | 262144 | 8192 | 8189 | 2423 | 8195 | 19468 | 1617494016 |
 | tcp | 8 | gate16 | 262144 | 8190 | 0 | 153 | 8194 | 2438 | 1611005952 |
+| rdma | 1 | plain | 262144 | 8192 | 0 | 146 | 8192 | 1693 | 1610612736 |
+| rdma | 1 | k365 | 262144 | 8192 | 8190 | 433 | 8196 | 11945 | 1616707584 |
+| rdma | 1 | gate16 | 262144 | 8192 | 0 | 155 | 8192 | 1783 | 1610612736 |
+| rdma | 4 | plain | 262144 | 8192 | 0 | 122 | 8192 | 2485 | 1610612736 |
+| rdma | 4 | k365 | 262144 | 8192 | 8191 | 1069 | 8195 | 15885 | 1617690624 |
+| rdma | 4 | gate16 | 262144 | 8192 | 0 | 135 | 8192 | 2604 | 1610612736 |
+| rdma | 8 | plain | 262144 | 8192 | 0 | 148 | 8194 | 2735 | 1611005952 |
+| rdma | 8 | k365 | 262144 | 8192 | 8187 | 2455 | 8195 | 20383 | 1617690624 |
+| rdma | 8 | gate16 | 262144 | 8192 | 0 | 136 | 8192 | 2615 | 1610612736 |
 
-Raw checkpoint evidence is under
+## Reproduction
+
+1. Check out fcstor004 as client and fcstor011–013 as members. Verify the
+   exact numbered slot mounts, emptiness, ownership, IPv4 addresses, and
+   active `mlx5_2` devices. Use only a private fresh store per measured
+   transport and a separate private store for each fault scenario.
+2. Create `source-build.tar.gz` with
+   `git archive --format=tar.gz 7255fc82bc37651d458c1828ab8c6a61180e27d8 Makefile src include deps scripts/deps`.
+   Stage the tarball and original `k365.diff` in
+   `/tmp/efs/logs/7255fc82bc37/a11_proof_write_1218` on fcstor004.
+   Start `build-min.sh` there in screen. It builds stock once, copies its
+   tree into the worker's candidate build tree, applies the original diff,
+   and then builds the Gate16 cut. Both source trees are private task trees.
+3. Run `python3 scripts/evidence/a11_proof_write/live.py ORCD_WRAPPER HELPER RAW first4 tcp rdma`.
+   `HELPER` is the tested reusable Connection implementation in
+   `scripts/evidence/a11_frag_settled_live.py` at A11-FRAG commit
+   `23aab45e43a1e74fdc9b9e776ba73fa85f8996cf`. Use `decision tcp rdma`
+   for the matched Gate16 16/64/100 KiB cells and `rest tcp rdma` for
+   128 KiB and 1 MiB. Each invocation starts and tears down its own fixture.
+   Use a distinct `--attempt` for recovery from a preflight failure.
+   `python3 scripts/evidence/a11_proof_write/table.py RAW/*.jsonl` rebuilds
+   the comparison tables from completed runs.
+
+Raw checkpoint evidence and the binary fingerprints are in
 `/Users/mike/Documents/Codex/2026-12-18/you-are-sol-frag-assigned-a11/work/a11_proof_write/raw`.
-RDMA 4 KiB, other sizes and fault cases are pending at this checkpoint.
+The larger request sizes and fault cases are pending at this checkpoint.

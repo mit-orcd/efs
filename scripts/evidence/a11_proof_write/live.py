@@ -164,7 +164,7 @@ def main():
     ap.add_argument("wrapper")
     ap.add_argument("helper", type=Path)
     ap.add_argument("raw", type=Path)
-    ap.add_argument("group", choices=("first4", "rest"))
+    ap.add_argument("group", choices=("first4", "decision", "rest"))
     ap.add_argument("transports", nargs="+", choices=("tcp", "rdma"))
     ap.add_argument("--attempt", type=int, default=2)
     args = ap.parse_args()
@@ -176,7 +176,8 @@ def main():
         with ThreadPoolExecutor() as pool:
             list(pool.map(lambda c: c.run("hostname", 220), [client, *members]))
         stage(client, args.raw)
-        phases = ("first4", "diag") if args.group == "first4" else ("priority", "gate16")
+        phases = {"first4": ("first4", "diag"), "decision": ("decision",),
+                  "rest": ("priority",)}[args.group]
         for transport in args.transports:
             matrix(client, members, args.raw, transport, phases, args.group, args.attempt)
     finally:

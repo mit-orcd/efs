@@ -191,7 +191,7 @@ def arm(args, reader, env, size, writers, pair, flavor):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("transport", choices=("tcp", "rdma"))
-    parser.add_argument("phase", choices=("first4", "priority", "gate16", "diag"))
+    parser.add_argument("phase", choices=("first4", "priority", "decision", "diag"))
     parser.add_argument("prefix")
     parser.add_argument("binaries", type=Path)
     parser.add_argument("logs", type=Path)
@@ -203,12 +203,12 @@ def main():
     env["EFS_TRANSPORT"] = args.transport
     if args.transport == "rdma":
         env["EFS_RDMA_DEV"] = "mlx5_2"
-    sizes_by_phase = {"first4": (4096,), "priority": SIZES[1:],
-                      "gate16": (65536, 102400), "diag": (4096,)}
+    sizes_by_phase = {"first4": (4096,), "priority": (131072, 1048576),
+                      "decision": (16384, 65536, 102400), "diag": (4096,)}
     arms_by_phase = {
         "first4": ("plain", "k365", "gate16"),
         "priority": ("plain", "k365"),
-        "gate16": ("plain", "gate16"),
+        "decision": ("plain", "k365", "gate16"),
         "diag": ("plain", "k365", "gate16"),
     }
     sizes, arms = sizes_by_phase[args.phase], arms_by_phase[args.phase]

@@ -48,6 +48,25 @@ def format_table(rows):
                 print("| " + " | ".join(labels + arm_columns(arms, plain)) + " |")
 
 
+
+def gate_table(rows):
+    print("\n| Transport | Request | Writers | Plain median | K365 median [min, max] | Gate16 median | Gate vs K365 | Within K365 spread |")
+    print("| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |")
+    for tag, group in sorted(cell(rows).items()):
+        samples = {
+            flavor: [row["throughput_gib_s"] for row in group if row["flavor"] == flavor]
+            for flavor in ("plain", "k365", "gate16")
+        }
+        if not all(samples.values()):
+            continue
+        comparison = samples["k365"]
+        stock, baseline, gate = [median(samples[side]) for side in ("plain", "k365", "gate16")]
+        spread = max(comparison) - min(comparison)
+        print(f"| {tag[0]} | {tag[2]} | {tag[3]} | {stock:.3f} | "
+              f"{baseline:.3f} [{min(comparison):.3f}, {max(comparison):.3f}] | "
+              f"{gate:.3f} | {100 * (gate / baseline - 1):+.1f}% | "
+              f"{'yes' if abs(gate - baseline) <= spread else 'no'} |")
+
 def diag_table(rows):
     print("| Transport | Writers | Arm | Write calls | Piece-completed chunks | Early claims | Record REPORTs | REPORT records | Commits | PUT payload bytes |")
     print("| --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
@@ -75,6 +94,8 @@ def main():
         raise ValueError("unverified trial in supplied evidence")
     format_table([row for row in rows if row["phase"] != "diag"])
     print()
+    if decisions := [row for row in rows if row["phase"] == "decision"]:
+        gate_table(decisions)
     if diagnostics := [row for row in rows if row["phase"] == "diag"]:
         diag_table(diagnostics)
 
