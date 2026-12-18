@@ -295,6 +295,8 @@ int efs_raft_submit(struct efs_raft *r, uint64_t idx);
 #if EFS_FAULTS
 /* K389 hold (test only): cap the send ceiling at idx (0 lifts the cap). Caller holds the lock. */
 int efs_raft_fault_ceiling(struct efs_raft *r, uint64_t idx);
+/* K389 hold check: EFS_OK sets the cap at held_ix-1; EFS_ERR_INVAL (held_ix <= 1) sets nothing, the caller submits. */
+int efs_raft_fault_cap(struct efs_raft *r, uint64_t held_ix);
 #endif
 /* Send every entry covered by efs_raft_submit, one batch per peer.
  * No empty heartbeat. Caller holds the lock. */

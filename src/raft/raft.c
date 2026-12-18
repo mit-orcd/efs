@@ -3126,6 +3126,17 @@ int efs_raft_submit(struct efs_raft *r, uint64_t idx)
 }
 
 #if EFS_FAULTS
+/* K389 hold check: a hold at held_ix caps the ceiling at held_ix-1. Index 1 would cap at 0, which lifts the cap, so
+ * it is refused (EFS_ERR_INVAL, nothing set); the caller submits instead. */
+int efs_raft_fault_cap(struct efs_raft *r, uint64_t held_ix)
+{
+    if (!r)
+        return EFS_ERR_INVAL;
+    if (held_ix <= 1)
+        return EFS_ERR_INVAL;
+    return efs_raft_fault_ceiling(r, held_ix - 1);
+}
+
 int efs_raft_fault_ceiling(struct efs_raft *r, uint64_t idx)
 {
     uint64_t pending;

@@ -4792,6 +4792,47 @@ static int run_unmatched(void)
 /* The Raft mechanism behind the K389 route 3 hold (raft_host.c host_propose_impl): an entry appended with
  * efs_raft_propose_local is not sent and does not commit until efs_raft_submit covers it; heartbeats then commit it. */
 #if EFS_FAULTS
+/* K389 hold check at index 1 (EFS_FAULTS): efs_raft_fault_cap refuses held_ix <= 1 (the cap would be 0, which lifts
+ * it), so the caller submits at once: the entry commits without any release, and no cap is left set. */
+static void test_k389_cap_index_one_refused(void)
+{
+    struct net n = { .n = 3 };
+    struct efs_raft_store *st[3];
+    struct app app[3];
+    struct efs_raft_cfg cfg;
+    int i, lid;
+    uint8_t c = 'J';
+    uint64_t idx = 0;
+
+    memset(app, 0, sizeof(app));
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.n = 3;
+    cfg.send = send_now;
+    cfg.net = &n;
+    cfg.apply = apply_cmd;
+    for (i = 0; i < 3; i++) {
+        st[i] = efs_raft_mem_create();
+        cfg.id = i;
+        cfg.store = st[i];
+        cfg.store_ctx = st[i];
+        cfg.election_ticks = (uint32_t)(4 + i * 4);
+        cfg.heartbeat_ticks = 1;
+        cfg.app = &app[i];
+        n.r[i] = test_raft_new(&cfg);
+    }
+    CHECK(elect(&n, 20) == 1, "elect");
+    lid = leader_id(&n);
+    CHECK(efs_raft_fault_cap(n.r[lid], 1) == EFS_ERR_INVAL, "a hold at index 1 is refused");
+    CHECK(efs_raft_propose_local(n.r[lid], &c, 1, &idx) == EFS_OK && idx > 0, "append for the refused hold");
+    CHECK(efs_raft_submit(n.r[lid], idx) == EFS_OK, "refused hold submits at once");
+    elect(&n, 8);
+    CHECK(efs_raft_commit(n.r[lid]) >= idx, "entry commits with no release and no cap left set");
+    for (i = 0; i < 3; i++) {
+        efs_raft_free(n.r[i]);
+        efs_raft_mem_free(st[i]);
+    }
+}
+
 /* K389 hold cap (EFS_FAULTS): while the first entry is held, a second proposal submitted on the group must not send or
  * commit it. The ceiling stays below the held index; releasing lifts it, and both commit in order. */
 static void test_k389_ceiling_holds_second(void)
@@ -4889,6 +4930,7 @@ int main(int argc, char **argv)
     RUN(test_propose_local_submit_commits);
 #if EFS_FAULTS
     RUN(test_k389_ceiling_holds_second);
+    RUN(test_k389_cap_index_one_refused);
 #endif
     for (ack_window_fixture_mode=0;ack_window_fixture_mode<(g_list?1:2);ack_window_fixture_mode++) {
         RUN(test_wall_heartbeat_coarse_pump);
