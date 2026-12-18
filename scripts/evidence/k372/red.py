@@ -37,7 +37,7 @@ from pathlib import Path
 
 tree = Path(sys.argv[1]).resolve()
 arm = sys.argv[2]
-assert arm in ('bound', 'created', 'abandoned', 'sealed', 'drain', 'known', 'unmount'), arm
+assert arm in ('bound', 'created', 'abandoned', 'sealed', 'drain', 'known', 'unmount', 'seal'), arm
 sys.path.insert(0, str(tree / 'tests'))
 import k33_daemons as k  # noqa: E402
 
@@ -159,7 +159,7 @@ try:
         res['open_seconds'] = round(time.monotonic() - t, 3)
 
     os.mkfifo(gate)
-    if arm in ('drain', 'known', 'unmount'):
+    if arm in ('drain', 'known', 'unmount', 'seal'):
         os.mkfifo(gate2)
     step('start the create')
     th = threading.Thread(target=attempt, daemon=True)
@@ -169,7 +169,25 @@ try:
         time.sleep(0.1)
     assert held(c) > 0, 'the create was never held'
     res['held_members'] = sorted({i for i in IDS if HELD in c.log(i)})
-    if arm == 'known':
+    if arm == 'seal':
+        # seal wins: the create stays held at the member until the abandon's seal is applied, then it is released
+        th.join(240)
+        assert not th.is_alive(), 'the create did not return at the bound'
+        res['stat_after_return'] = peer_stat(b, name)
+        step('release the abandon: the member applies the seal')
+        release_text(c, gate2, f'host-fault: {ABANDON} held')
+        end = time.time() + 60
+        while time.time() < end and not any('k372: seal applied' in c.log(i) for i in IDS):
+            time.sleep(0.2)
+        res['seal_line'] = any('k372: seal applied' in c.log(i) for i in IDS)
+        time.sleep(3)
+        step('release the held create after the seal')
+        release_text(c, gate, HELD)
+        time.sleep(10)
+        res['stat_after_answer'] = peer_stat(b, name)
+        res['writer_log_sealed'] = 'k372: create abandoned, not created' in a.text()
+        verdict_check(c, a, res)
+    elif arm == 'known':
         th.join(240)
         assert not th.is_alive(), 'the create did not return at the bound'
         res['stat_after_return'] = peer_stat(b, name)
@@ -270,6 +288,8 @@ elif arm == 'known':
     red = False  # a cell: the name appears after the EIO when the create is released before the abandon is answered
     res['cell'] = {'name_appears_after_eio': res.get('stat_after_create_release') == 'present',
                    'errno': res.get('open')}
+elif arm == 'seal':
+    red = not res.get('verdict_vs_name_ok', False)
 elif arm == 'unmount':
     red = res.get('late_appear_seconds') is not None
 elif arm == 'drain':

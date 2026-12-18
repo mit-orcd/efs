@@ -22430,7 +22430,10 @@ void server_raft_host_create_retained(const struct efs_msg_create_retained *requ
  * Waits through host_create_refuse until K415 lands host_wait_own_proposal; the switch is this one line. */
 static int host_abandon_seal(struct efs_raft_host *h,uint32_t shard,const struct efs_opid_req *q,int *hint)
 {
-    return host_create_refuse(h,shard,q,EFS_ERR_STALE,hint);
+    int rc=host_create_refuse(h,shard,q,EFS_ERR_STALE,hint);
+    /* K372: the member's record that the seal was applied (rc is the apply's verdict); the red driver orders a held create after it */
+    efs_telemetry_printf(h->telemetry,"k372: seal applied shard=%u rc=%d\n",(unsigned)shard,rc);
+    return rc;
 }
 
 /* The seal's verdict is the operation's verdict: a receipt already recorded (created, exists, or too large) answers
