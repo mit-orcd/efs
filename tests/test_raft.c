@@ -1898,7 +1898,7 @@ static void test_k399_joint_needs_both_sets(void)
     }
 }
 
-/* K399 window edge, drain order: a reply delivered just before the tick, after a
+/* K399 window edge: a reply delivered just before the tick, after a
  * gap of 2*election_ticks-1, keeps the leader. This does NOT test a stalled inbox:
  * the harness has no queued inbox, so the stall case is untested (K399 page). */
 static void test_k399_reply_at_window_edge_before_tick(void)
