@@ -22445,6 +22445,27 @@ static void host_abandon_map(int rc,int hint,struct efs_msg_retained_abandon_rep
     } else set_inode_rc(&out->rpc,rc,hint);
 }
 
+/* K372 claim 1: an abandon this member cannot answer goes to a peer that hosts the child's group. One hop only: a
+ * forwarded request (routed=1) is answered NOT_PRIMARY by any member that lacks the group, so it cannot chain. Attempts are
+ * bounded by the member count, each peer tried once, as host_retained_create_forward does. */
+static void host_retained_abandon_forward(struct efs_raft_host *h,const struct efs_msg_retained_abandon *request,
+                                          struct efs_msg_retained_abandon_reply *out,uint8_t group)
+{
+    struct efs_msg_retained_abandon fwd=*request;
+    int skip=-1;
+    out->rpc.status=EFS_INODE_RPC_NOT_PRIMARY;
+    if(request->routed)return;
+    fwd.routed=1;
+    for(int attempt=0;attempt<__atomic_load_n(&h->n,__ATOMIC_ACQUIRE);attempt++) {
+        int peer=host_pick_peer(h,&group,1,skip);
+        if(peer<0)return;
+        if(host_inode_rpc_peer(h,peer,EFS_MSG_RETAINED_ABANDON,&fwd,sizeof(fwd),
+                EFS_MSG_RETAINED_ABANDON_REPLY,out,sizeof(*out))==0 &&
+           out->rpc.status!=EFS_INODE_RPC_NOT_PRIMARY)return;
+        memset(out,0,sizeof(*out));out->rpc.status=EFS_INODE_RPC_NOT_PRIMARY;
+        skip=peer;
+    }
+}
 void server_raft_host_retained_abandon(const struct efs_msg_retained_abandon *request,
                                        struct efs_msg_retained_abandon_reply *out)
 {
@@ -22453,7 +22474,11 @@ void server_raft_host_retained_abandon(const struct efs_msg_retained_abandon *re
     if(!h || !host_accepting(h)){set_inode_rc(&out->rpc,EFS_ERR_NOT_PRIMARY,-1);return;} /* stopping: not this member, no hint */
     if(!request || request->kind!=EFS_RETAINED_OP_CREATE || request->shard>EFS_KV_SHARD_MASK ||
        !efs_opid_req_valid(&request->q) || !request->q.id.session_epoch || request->q.ack>=request->q.id.seq)return;
-    if(!host_hosts(h,efs_raft_shard_group(request->shard))){set_inode_rc(&out->rpc,EFS_ERR_NOT_PRIMARY,-1);return;}
+    if(!host_hosts(h,efs_raft_shard_group(request->shard))) {
+        /* K372 claim 1: the owner of the parent need not host the child's group; forward it as CREATE does (one hop). */
+        host_retained_abandon_forward(h,request,out,efs_raft_shard_group(request->shard));
+        return;
+    }
 #if EFS_FAULTS
     host_fault_hold_file("EFS_FAULT_ABANDON_HOLD_FILE"); /* K372 red: hold the seal so the drain runs unresolved */
 #endif

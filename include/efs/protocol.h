@@ -1482,7 +1482,7 @@ struct efs_msg_create_retained_reply {
  * can never apply after it); known=1 means a receipt was found and rpc carries its verdict. Neither means no answer. */
 #define EFS_RETAINED_OP_CREATE 1
 struct efs_msg_retained_abandon {
-    uint8_t kind, pad[3];
+    uint8_t kind, routed, pad[2]; /* routed: forwarded once by a member that lacks the child's group */
     uint32_t shard;
     struct efs_opid_req q;
 };
