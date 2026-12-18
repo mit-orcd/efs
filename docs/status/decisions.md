@@ -29,6 +29,12 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+## D147 — K018: alpha 1.0 ships without the Hh proof that D122 postpones (user, Dec 17)
+
+Relayed by fable. Question: "Accept K018 as a known limit for alpha 1.0?" Buttons: "Accept for 1.0" / "Explain K018 first". Context given earlier: its proof is the ior run postponed until after 1.1 and 1.2 (D122). Answer: "Accept for 1.0".
+
+Scope (fable, narrow because K018 is a data-loss row with no open cause): covers shipping 1.0 without the Hh (ior hard, distinct-host RDMA) proof only. Not an acceptance of data loss and not a published limit: no release-note line. Not covered: the concurrent RDMA run of the cut-day serial plan (`scripts/evidence/k018/rdma_gate.sh`, seed 18, 8 writers, members fcstor012, 013, 005, client fcstor006, hardware RDMA; candidate-4 run book, serial step 1). It is not an ior run, it runs on hardware available now, and K018 keeps blocking alpha until it passes.
+
 ## D146 — mknod() returns EIO, like open(), when its creation gets no answer in time (user, Dec 17)
 
 Relayed by fable. Question: "Should mknod() return EIO like open() when its creation gets no answer in time?" Shown with it: when the user ruled D144 for open(O_CREAT), mknod() was left out and still returns EBUSY in the same situation; with the K372 design nothing is created in the sealed case; fable's recommendation EIO, a one-line change. Answer: "Yes, return EIO".
