@@ -66,13 +66,13 @@ try:
             expect(cell, 'second descriptor, then', call(lambda: os.fsync(other_fd) or 0), 0)
             expect(cell, 'first descriptor, then', call(lambda: os.fsync(fd) or 0), 0)
             expect(cell, 'read on the second descriptor', call(os.pread, other_fd, PAGE, 2 * BLK), stored)
-            os.close(other_fd)
+            expect(cell, 'close of the second descriptor', call(lambda: os.close(other_fd) or 0), 0)
         elif cell == 'kept':
             # Kept bytes: -1 EIO on every descriptor until they are stored, then 0.
             again = os.open(path, os.O_RDWR)
             expect(cell, 'fsync on the writing descriptor while kept', call(os.fsync, fd), 'EIO')
             expect(cell, 'fsync on a second descriptor while kept', call(os.fsync, again), 'EIO')
-            os.close(again)
+            expect(cell, 'close of the second descriptor while kept', call(os.close, again), 'EIO')
         elif cell == 'matched-discard':
             expect(cell, 'retried fsync after the matched discard', call(lambda: os.fsync(fd) or 0), 0)
             expect(cell, 'read after the matched discard', call(os.pread, fd, PAGE, 2 * BLK), stored)
