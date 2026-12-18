@@ -12335,6 +12335,7 @@ static int report_drop_chunk(efs_ino_t ino, uint32_t ci, int dead, uint32_t *chu
     pthread_mutex_lock(dcache_mu(s));
     struct dcache_ent *e = dcache_find_meta(s, ino, ci);
     int had = e != NULL, held = e && (efs_writer_state_owned(e->writer) || e->snapshots);
+    int owed = e && e->owed; /* K403: the give-up recorded this chunk's loss already: the drop is its resolve, not a loss */
     /* K201: a given-up chunk with the byte inside it is not past the byte. Its cached body keeps it pinned, or it was
      * stalled, with nothing left to publish (nothing newer, its object committed or given up): discarded here too. */
     int settled = e && !e->dirty && e->object_gen && e->committed_object == e->object_gen &&
@@ -12352,7 +12353,7 @@ static int report_drop_chunk(efs_ino_t ino, uint32_t ci, int dead, uint32_t *chu
         return 0;
     if (!past && (!had || held || busy))
         return !(held || busy); /* bytes below the lost one wait for their own REPORT */
-    if (wend) /* told before they go: no fsync() in between answers success */
+    if (wend && !owed) /* told before they go: no fsync() in between answers success */
         wb_error_record_lost(ino);
     if (had)
         dcache_drop_locked(ino, ci, 0);
