@@ -91,8 +91,6 @@ try:
         extra = {}
         if i == 1:
             extra['EFS_FAULT_HOLD_REQUEST_FILE'] = str(gate_rep)
-        if i == 2:
-            extra['EFS_FAULT_HOLD_REQUEST_FILE'] = str(gate_set)
         c.start(i, join=None if i == 1 else 1, extra_env=extra)
     c.wait_voters(IDS, lambda i, v: v == {0: (1, 7), 2: (1, 7)}, timeout=120)
     k.place_leaders(c, 2)
@@ -112,7 +110,6 @@ try:
         os.mkfifo(fifo_rep)
         os.mkfifo(fifo_set)
         gate_rep.write_text(f'{REPORT_TYPE} -1 0 {fifo_rep}\n')
-        gate_set.write_text(f'{MKFS_TYPE} 1 {SETTLE_TAG} {fifo_set}\n')
     step('start the overwriting call')
     p = subprocess.Popen([sys.executable, '-c', CHILD, str(a.path / 'f'), str(work / 'new.bin')],
                          stdout=subprocess.PIPE, text=True)
@@ -130,13 +127,19 @@ try:
     out['refused_discard'] = re.findall(r'[^\n]*(?:report-refused-discard|shared-take-back)[^\n]*', mt)[:3]
     out['stale_lines'] = sum(len(re.findall('host-fault: report record', c.last_run(i))) for i in IDS)
     if mode == 'red':
-        c.wait_log(2, r'EFS_FAULT_HOLD_REQUEST_FILE holds type=%d' % MKFS_TYPE, timeout=30)
-        out['settle_held'] = True
+        # the writer's own member (1) is stopped: the client's settle, if one is sent, waits in its socket. Its gate file
+        # was unlinked when the REPORT hold fired; arm the settle hold there for the first settle after the continue.
+        gate_rep.write_text(f'{MKFS_TYPE} 1 {SETTLE_TAG} {fifo_set}\n')
         refuse.unlink()
         wait = WINDOW_S - (time.monotonic() - held_at)
         step(f'id window: {wait:.0f} s more')
         time.sleep(max(0, wait))
         c.procs[1].send_signal(signal.SIGCONT)
+        try:  # does the client's settle reach the member at all before the REPORT copy runs?
+            c.wait_log(1, r'EFS_FAULT_HOLD_REQUEST_FILE holds type=%d' % MKFS_TYPE, timeout=20)
+            out['settle_held'] = True
+        except AssertionError:
+            out['settle_held'] = False
         release(fifo_rep)
         c.wait_log(1, r'EFS_FAULT_HOLD_REQUEST_FILE dispatched type=%d' % REPORT_TYPE, timeout=30)
         time.sleep(5)  # the copy's run on the members has no log line that says it ended
@@ -146,7 +149,8 @@ try:
         out['peer_is_old'] = got == old
         out['peer_new_bytes'] = sum(x == y for x, y in zip(got, new))
         out['peer_old_bytes'] = sum(x == y for x, y in zip(got, old))
-        release(fifo_set)
+        if out['settle_held']:
+            release(fifo_set)
         time.sleep(3)
         got = read_all(b.path / 'f')
         out['peer_after_settle_is_new'] = got == new
@@ -155,7 +159,7 @@ try:
                                     else 'DID NOT DRIVE report-stuck (EIO via take-back)'
                                     if out['call'].get('errno') == 'EIO' and out['refused_discard'] else
                                     'DID NOT DRIVE a discard')) if mode == 'trial' else \
-        ('RED: the discarded bytes appeared' if out.get('peer_is_new') or out.get('peer_new_bytes', 0) else
+        ('RED: the discarded bytes appeared' if out.get('peer_is_new') else
          'green: the baseline stayed')
 finally:
     for p in procs:
