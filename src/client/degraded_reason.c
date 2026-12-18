@@ -4,15 +4,15 @@
 #include "degraded_reason.h"
 #include <stdint.h>
 
-#define DGR_NAMES 7 /* -2 unreachable, -1 no-spare, 0 none, 1 hard, 2 budget, 3 busy, 4 local */
+#define DGR_NAMES 6 /* -2 unreachable, -1 no-spare, 0 none, 1 hard, 2 budget, 3 busy */
 
-static const char *const dgr_name[DGR_NAMES] = {"unreachable", "no-spare", "none", "hard", "budget", "busy", "local"};
+static const char *const dgr_name[DGR_NAMES] = {"unreachable", "no-spare", "none", "hard", "budget", "busy"};
 static uint64_t dgr_total[DGR_NAMES];
 static int dgr_printed;
 
 static int dgr_index(int failed)
 {
-    return failed >= -2 && failed <= 4 ? failed + 2 : 2; /* out of range: "none", as before */
+    return failed >= -2 && failed <= 3 ? failed + 2 : 2; /* out of range (4 included): "none" */
 }
 
 const char *efs_degraded_reason(int failed)
