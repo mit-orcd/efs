@@ -1,0 +1,158 @@
+#!/usr/bin/env python3
+"""python3 red.py <built tree> bound | created | abandoned
+
+K372: open(O_CREAT|O_EXCL) on a mount returns EIO at its deadline while its create is still held before apply, and the
+name appears later. Three loopback members (the EFS_FAULTS efsd), a writer mount through member 1, a peer mount through
+member 3; groups 0 and 2 led by member 2. Every member holds a non-probe create delivery before it is proposed
+(EFS_FAULT_CREATE_HOLD_RETAINED_FILE, raft_host.c server_raft_host_create_retained): the hold stands in for a group
+without quorum, so the create cannot apply until the gate is released.
+
+  created    released 3 s after the hold: open() returns OK, the name exists (control, green on devel).
+  abandoned  the hold is never released before the check: open() returns an errno at its deadline, stat() from the
+             peer is ENOENT and stays ENOENT for 20 s (control, green on devel).
+  bound      open() returns an errno at its deadline; stat() from the peer is ENOENT (authoritative absence); then the
+             gate is released and stat() is polled for 20 s. The name appearing is RED: discarded-as-EIO create applied.
+  sealed     as bound (K372 (b)): the abandon seals the identity at the owner, so the errno is EIO and the name never
+             appears after the held create is released; a retry of the same open then succeeds with a fresh identity.
+             GREEN = open EIO, peer ENOENT at return, name absent for 20 s after release, retry OK.
+
+Quorum is not removed: the hold is at delivery, before the proposal, so the create cannot apply just as with no quorum.
+Prints one line `K372 red {...}` with the kernel (uname -r) and exits 1 when the arm is red.
+Build first: make tests/faults/efsd efs-fuse efs-mgmt."""
+import errno, json, os, platform, sys, tempfile, threading, time
+from pathlib import Path
+
+tree = Path(sys.argv[1]).resolve()
+arm = sys.argv[2]
+assert arm in ('bound', 'created', 'abandoned', 'sealed'), arm
+sys.path.insert(0, str(tree / 'tests'))
+import k33_daemons as k  # noqa: E402
+
+assert k.fuse_ok(), 'FUSE unavailable'
+IDS = (1, 2, 3)
+HOLD = 'EFS_FAULT_CREATE_HOLD_RETAINED_FILE'
+HELD = f'host-fault: {HOLD} held'
+work = Path(tempfile.mkdtemp(prefix='efs-k372r-', dir=os.environ.get('TMPDIR')))
+gate = work / 'gate-create'
+env = {x: v for x, v in os.environ.items() if not x.startswith('EFS_FAULT_')}
+env.setdefault('EFS_TRANSPORT', 'tcp')
+env[HOLD] = str(gate)
+out = {'arm': arm, 'work': str(work), 'kernel': platform.release()}
+
+
+def step(what):
+    now = time.time()
+    print(f'step {time.strftime("%H:%M:%S", time.gmtime(now))}.{int(now % 1 * 1000):03d} {what}', file=sys.stderr, flush=True)
+
+
+def held(c):
+    return sum(c.log(i).count(HELD) for i in IDS)
+
+
+def release(c):
+    """One reader per held delivery: a non-blocking writer open fails with ENXIO until a reader waits in open()."""
+    n = held(c)
+    step(f'release {n} held creates')
+    for _ in range(n):
+        end = time.time() + 30
+        while True:
+            try:
+                fd = os.open(gate, os.O_WRONLY | os.O_NONBLOCK)
+                break
+            except OSError as e:
+                if e.errno != errno.ENXIO or time.time() > end:
+                    raise
+                time.sleep(0.05)
+        os.write(fd, b'1')
+        os.close(fd)
+    gate.unlink(missing_ok=True)  # later deliveries pass the hook
+
+
+def peer_stat(b, name):
+    try:
+        os.stat(b.path / name)
+        return 'present'
+    except FileNotFoundError:
+        return 'ENOENT'
+    except OSError as e:
+        return errno.errorcode.get(e.errno, str(e.errno))
+
+
+c = k.Cluster(work, 'c', IDS, env)
+res = {}
+try:
+    for i in IDS:
+        c.start(i, join=None if i == 1 else 1)
+    c.wait_voters(IDS, lambda i, v: v == {0: (1, 7), 2: (1, 7)}, timeout=120)
+    k.place_leaders(c, 2)
+    a, b = k.Mount(c, 1, 'writer'), k.Mount(c, 3, 'peer')
+    name = 'n'
+
+    def attempt():
+        t = time.monotonic()
+        try:
+            fd = os.open(a.path / name, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+            os.close(fd)
+            res['open'] = 'OK'
+        except OSError as e:
+            res['open'] = errno.errorcode.get(e.errno, str(e.errno))
+        res['open_seconds'] = round(time.monotonic() - t, 3)
+
+    os.mkfifo(gate)
+    step('start the create')
+    th = threading.Thread(target=attempt, daemon=True)
+    th.start()
+    end = time.time() + 60
+    while held(c) == 0 and time.time() < end:
+        time.sleep(0.1)
+    assert held(c) > 0, 'the create was never held'
+    res['held_members'] = sorted({i for i in IDS if HELD in c.log(i)})
+    if arm == 'created':
+        time.sleep(3)
+        release(c)
+        th.join(90)
+        res['name_at_peer'] = peer_stat(b, name)
+    else:
+        th.join(120)
+        assert not th.is_alive(), 'the create did not return at its deadline'
+        res['stat_after_return'] = peer_stat(b, name)
+        if arm in ('bound', 'sealed'):
+            release(c)
+            t0 = time.monotonic()
+            res['late_appear_seconds'] = None
+            while time.monotonic() - t0 < 20:
+                if peer_stat(b, name) == 'present':
+                    res['late_appear_seconds'] = round(time.monotonic() - t0, 3)
+                    break
+                time.sleep(0.2)
+            res['stat_after_release'] = peer_stat(b, name)
+            if arm == 'sealed':
+                res['retry'] = None
+                try:
+                    fd = os.open(a.path / name, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+                    os.close(fd)
+                    res['retry'] = 'OK'
+                except OSError as e:
+                    res['retry'] = errno.errorcode.get(e.errno, str(e.errno))
+        else:
+            time.sleep(20)
+            res['stat_after_20s'] = peer_stat(b, name)
+            release(c)
+            time.sleep(2)
+finally:
+    gate.unlink(missing_ok=True)
+    c.stop_all()
+
+if arm == 'created':
+    red = res.get('open') != 'OK' or res.get('name_at_peer') != 'present'
+elif arm == 'abandoned':
+    red = res.get('stat_after_20s') != 'ENOENT'
+elif arm == 'sealed':
+    red = not (res.get('open') == 'EIO' and res.get('stat_after_return') == 'ENOENT' and
+               res.get('late_appear_seconds') is None and res.get('retry') == 'OK')
+else:
+    red = res.get('late_appear_seconds') is not None
+out.update(res)
+out['verdict'] = 'RED' if red else 'GREEN'
+print('K372 red ' + json.dumps(out), flush=True)
+sys.exit(1 if red else 0)
