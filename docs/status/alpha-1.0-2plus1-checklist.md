@@ -135,7 +135,7 @@ Historical October 22 legend (retained):
 | K9 | W87 buffered concurrent append loses records under load | data correctness | CLOSED | no | [K009](k/K009.md) |
 | K10 | W121 a fork racing another thread's FUSE direct-I/O read can leave stale bytes in the caller's buffe | data correctness | DECIDED | no | [K010](k/K010.md) |
 | K11 | Span committed but fragment PUTs never landed (W55) | data correctness | VERIFIED | yes | [K011](k/K011.md) |
-| K12 | O_EXCL create answered EEXIST | correctness | VERIFIED | yes | [K012](k/K012.md) |
+| K12 | O_EXCL create answered EEXIST | correctness | VERIFY | yes | [K012](k/K012.md) |
 | K13 | Folded span retry resurrects after history eviction (W88, W86) | publication correctness | VERIFIED | yes | [K013](k/K013.md) |
 | K14 | Multi-chunk publication is not atomic (torn reads, W77) | integration gap | VERIFIED | yes | [K014](k/K014.md) |
 | K15 | Append reservation replay across leader changes; slow REPORT (W64, W52) | correctness | VERIFY | yes | [K015](k/K015.md) |
@@ -143,7 +143,7 @@ Historical October 22 legend (retained):
 | K17 | STALE replay convergence: C1 passed, pub-stale criterion open (0a, D27) | correctness | VERIFIED | yes | [K017](k/K017.md) |
 | K18 | Fold/GC data loss (W54, W38): distinct-host RDMA gate not run | correctness | VERIFY | yes | [K018](k/K018.md) |
 | K19 | GC final drain and lost-ledger reconciliation (W61, W62, W63) | reclaim correctness | VERIFIED | yes | [K019](k/K019.md) |
-| K20 | Capacity reporting wrong on any node count; silent protection debt (W42) | correctness | VERIFIED | yes | [K020](k/K020.md) |
+| K20 | Capacity reporting wrong on any node count; silent protection debt (W42) | correctness | VERIFY | yes | [K020](k/K020.md) |
 | K21 | Concurrent RDMA failures and blocked clean stop (W119, W65) | correctness / liveness | VERIFY | yes | [K021](k/K021.md) |
 | K22 | Raft follower memory and lag are not bounded (W23) | resource bound | VERIFIED | yes | [K022](k/K022.md) |
 | K23 | W71 hardware power-loss gate; W74 automatic repair; W123 crash recovery | durability scope | DECIDED | no | [K023](k/K023.md) |
@@ -537,7 +537,7 @@ Historical October 22 legend (retained):
 | K411 | efs-kv-bench's efsd-model phase fails efs_kv_lsm_view_pin with -13 (busy) in about half of the smoke runs, on devel and train 1 | metadata key-value store; view pin under contention; make test flake | OPEN | no | [K411](k/K411.md) |
 | K412 | ftruncate() to the file's current size returns 0 but leaves st_mtime and st_ctime unchanged (Linux advances both) | client truncate; file times; member-stamped times (K376, times-fix) | OPEN | yes | [K412](k/K412.md) |
 
-Current counts: 20 FIXED / 224 VERIFIED / 34 VERIFY / 10 CLOSED / 9 DECIDED / 115 OPEN (412 rows).
+Current counts: 20 FIXED / 222 VERIFIED / 36 VERIFY / 10 CLOSED / 9 DECIDED / 115 OPEN (412 rows).
 <!-- K-REGISTER:END -->
 
 
