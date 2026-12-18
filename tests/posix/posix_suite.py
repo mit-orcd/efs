@@ -2878,21 +2878,26 @@ def efs_query(argv, deadline):
         return None
 
 
+EFS_CATALOG_CAP_PERIODS = 5  # no publish after the write within five refresh periods fails the case
+
+
 def efs_wait_content(argv, d, deadline, has_content):
     """Poll an .efs query, called right after the write it must show, until its
     snapshot has the content. The catalog's generation is the refresh signal:
     the next one may have captured the tree before the write, the one after
-    cannot have, so that one lacking the content fails the case. The time
-    ceiling is derived from the catalog's own period and measured build time,
-    and only ends a case whose catalog stops refreshing."""
+    cannot have, so that one lacking the content fails the case. A publish is
+    judged by its own build: the allowance for the wait it ends is 2 * (that
+    publish's build time + poll), so a build that is slow only under load is
+    not measured by an earlier, faster one. Before the first publish the wait
+    has no build to judge, so only the five-period cap can end it."""
     global _CASE_NOTE
     written = changed = time.monotonic()
     mount = os.path.abspath(d)
     while not os.path.ismount(mount):
         mount = os.path.dirname(mount)
     root_stats = [sys.executable, os.path.join(mount, ".efs", "stats"), "--json"]
-    first, latest = {}, {}  # publisher boot_id -> generation
-    build = poll = 0.0
+    first, latest = {}, {}  # publisher boot_id -> generation at the write, latest seen
+    poll = 0.0
     while True:
         started = time.monotonic()
         result = efs_query(argv, deadline)
@@ -2907,16 +2912,21 @@ def efs_wait_content(argv, d, deadline, has_content):
             snap = reply["snapshot"]
             boot, generation = snap["boot_id"], snap["generation"]
             period = snap["refresh_ms"] / 1000
-            build = max(build, reply["build"]["total_ms"] / 1000)
-            allowance = 2 * (build + poll)  # two builds, and seeing each
-            if latest.get(boot) != generation:
+            first.setdefault(boot, generation)
+            latest.setdefault(boot, generation)
+            why = "period %g s, %.1f s after the write: %s" % (period, now - written, result)
+            if latest[boot] != generation:  # a publish
+                publish_build = reply["build"]["total_ms"] / 1000
+                allowance = 2 * (publish_build + poll)
+                why = "period %g s, allowance %.1f s (publish build %.1f s), %.1f s after the write: %s" % (
+                    period, allowance, publish_build, now - written, result)
+                if now - changed > period + allowance:
+                    raise Fail("catalog published late for its own build; " + why)
                 latest[boot], changed = generation, now
-            why = "period %g s, allowance %.1f s, %.1f s after the write: %s" % (
-                period, allowance, now - written, result)
-            if generation >= first.setdefault(boot, generation) + 2:
+            if generation >= first[boot] + 2:
                 raise Fail("two catalog refreshes after the write, still missing; " + why)
-            if now - changed > period + allowance or now - written > 2 * period + allowance:
-                raise Fail("catalog did not advance; " + why)
+            if latest[boot] == first[boot] and now - written > EFS_CATALOG_CAP_PERIODS * period:
+                raise Fail("catalog published nothing within %d periods; %s" % (EFS_CATALOG_CAP_PERIODS, why))
         if now + 1.5 >= deadline:
             raise Fail("content not published within the runner's wall: %s" % result)
         time.sleep(.5)

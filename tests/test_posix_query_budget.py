@@ -48,12 +48,24 @@ class QueryCase(unittest.TestCase):
         t=self.fails('two catalog refreshes',find=lambda t:reply(4 if t<5 else 5 if t<9 else 6))
         self.assertLess(t,11)
 
-    def test_stopped_catalog_fails_one_period_and_allowance_on(self):
-        self.assertTrue(60<self.fails('catalog did not advance',find=lambda t:reply(4))<64)
+    def test_no_publish_fails_at_the_five_period_cap(self):
+        t=self.fails('published nothing within 5 periods',find=lambda t:reply(4))
+        self.assertTrue(300<t<306)
 
-    def test_ceiling_follows_the_period_and_the_build(self):
-        self.assertLess(self.fails('catalog did not advance',find=lambda t:reply(4,period=2)),6)
-        self.assertGreater(self.fails('catalog did not advance',find=lambda t:reply(4,build_ms=30000)),119)
+    def test_cap_follows_the_period(self):
+        self.assertLess(self.fails('published nothing within 5 periods',find=lambda t:reply(4,period=2)),12)
+
+    def test_publish_is_judged_by_its_own_build(self):
+        # A 30 s publish at 120 s is inside 60 s + 2 * (30 s + poll); at 130 s it is late for its own build.
+        self.run_case(find=lambda t:reply(4) if t<120 else reply(5,HIT,build_ms=30000))
+        self.assertRegex(suite._CASE_NOTE,r'^write to visible 12[0-9]\.\d s$')
+        self.fails('published late for its own build',find=lambda t:reply(4) if t<130 else reply(5,build_ms=30000))
+
+    def test_earlier_fast_builds_do_not_judge_a_slow_publish(self):
+        # The served snapshot was built in 10 ms; the publish after the write took 30 s and lands at 110 s,
+        # inside its own allowance (60 s + 2 * (30 s + poll)). The old rule judged it by the 10 ms build and failed at 62 s.
+        self.run_case(find=lambda t:reply(4,build_ms=10) if t<110 else reply(5,HIT,build_ms=30000))
+        self.assertRegex(suite._CASE_NOTE,r'^write to visible 11[0-9]\.\d s$')
 
     def test_another_publisher_keeps_its_own_count(self):
         replies=iter([reply(4),reply(9,boot_id=8),reply(5,HIT)])
