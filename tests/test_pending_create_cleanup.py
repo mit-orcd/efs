@@ -48,6 +48,7 @@ void efs_client_opid_wait_changed(uint64_t sig,unsigned ms){assert(ms==1&&sig+1=
 code+=structs+s[a:b]+r'''
 int efs_client_create_cancel(struct efs_client_create_request *r){assert(!r->attempted);cancels++;memset(r,0,sizeof(*r));return EFS_OK;}
 int efs_client_create_reset(struct efs_client_create_request *r){assert(r->complete);memset(r,0,sizeof(*r));return EFS_OK;}
+int efs_client_create_abandon(struct efs_client_create_request *r,uint64_t end_ms){(void)end_ms;(void)r;return EFS_ERR_IO;}
 int efs_client_create_resume(struct efs_client_create_request *r,int probe) {
  assert(!probe&&r->wire.q.id.seq==3);
  assert(!pthread_mutex_trylock(&g_pending_create_mu));pthread_mutex_unlock(&g_pending_create_mu);
