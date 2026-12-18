@@ -9995,7 +9995,7 @@ static int dcache_flush_slot_inner_budgeted(uint32_t s, efs_ino_t only_ino, int 
         /* A failed PUT of newer bytes is re-dirtied only below: no drop then. */
         int drop = dcache_snapshot_done_locked(held);
         if (drop != 2) /* K236: a chunk taken back goes whether its PUT landed or not */
-            drop = drop && prc == EFS_OK;
+            drop = drop && (prc == EFS_OK || !held->dirty); /* K403: a given-up chunk with no newer bytes too */
         uint64_t drop_gen = drop ? held->object_gen : 0, drop_seq = drop ? held->object_seq : 0;
         if (prc != EFS_OK && !retired) /* K249: the window closes before the re-mark below, both under io and mu */
             put_win_failed(ino, ci);
@@ -12099,8 +12099,8 @@ static void dcache_identity_abandon(efs_ino_t ino, uint32_t ci, uint64_t gen,
         wb_error_given_up(ino);
     if (!noted && !dead) /* K201 discards a dead unit whole, at the next claim */
         dcache_given_up_drop(ino, ci, gen, seq);
-    else if (!noted) /* a dead unit is never published: the claim drops every member before anything is sent */
-        wb_error_discarded(ino);
+    else if (!noted) /* a dead unit is never published: its given-up copy goes before the latch ends */
+        dcache_given_up_drop(ino, ci, gen, seq);
 }
 
 /* K201: a write() is seen whole or not at all, so a unit with a given-up chunk is dead: every member is discarded.

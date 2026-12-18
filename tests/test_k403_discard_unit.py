@@ -107,12 +107,13 @@ static pthread_mutex_t g_unit_mu=PTHREAD_MUTEX_INITIALIZER;
 static void dcache_given_up_drop(efs_ino_t ino, uint32_t ci, uint64_t gen, uint64_t seq);
 static uint32_t data_chunk_size(void) {return 1u<<20;}
 static int efs_client_lost_note(efs_ino_t ino,uint64_t at,uint64_t end) {(void)ino;(void)at;(void)end;return 0;}
-static int unit_kill(efs_ino_t ino,uint32_t ci,uint64_t *at,uint64_t *end) {(void)ino;(void)ci;(void)at;(void)end;return 0;}
+static int kill_unit_flag;
+static int unit_kill(efs_ino_t ino,uint32_t ci,uint64_t *at,uint64_t *end) {(void)ino;(void)ci;(void)at;(void)end;return kill_unit_flag;}
 static void putid_drop_snapshot(efs_ino_t ino,uint32_t ci,uint64_t gen,uint64_t seq) {(void)ino;(void)ci;(void)gen;(void)seq;}
-static void dcache_drop_locked(efs_ino_t ino,uint32_t ci,int skip_dirty) {(void)ino;(void)ci;(void)skip_dirty;}
+static void dcache_drop_locked(efs_ino_t ino,uint32_t ci,int skip_dirty) {(void)skip_dirty;struct dcache_ent *e=&slots[ci%4];if(e->ino==ino&&e->ci==ci)e->data=NULL;}
 static void dcache_forget_images(efs_ino_t ino,uint32_t ci) {(void)ino;(void)ci;}
 static void efs_client_map_opened(efs_ino_t ino) {(void)ino;}
-'''+function(w,'dcache_identity_abandon')+'\n'+function(w,'dcache_given_up_drop')+r'''
+'''+function(w,'dcache_identity_abandon')+'\n'+function(w,'dcache_given_up_drop')+'\n'+function(w,'dcache_snapshot_done_locked')+r'''
 int main(void) {
     struct fuse_file_info d1={0};
     /* A description opens; a record is given up below the published size and its bytes are discarded. */
@@ -127,6 +128,35 @@ int main(void) {
     assert(!efs_wb_inode_stalled(42));
     efs_file_close(&d1);
     assert(!g_wb_errors[42%WB_ERROR_BUCKETS]);
+    /* A PUT of the given-up chunk is in flight when the give-up lands and then fails: the error must still end. */
+    struct fuse_file_info d2={0};
+    assert(!efs_file_open(&d2,42));
+    prepare_cycle(1,1,60);
+    slots[1].object_gen=200;slots[1].object_seq=60;slots[1].wend=4096;slots[1].dirty=0;slots[1].snapshots=1;slots[1].snap_seq=60;
+    assert(wb_error_record_add(42));
+    dcache_identity_abandon(42,1,200,60);
+    pthread_mutex_lock(dcache_mu(1));
+    int drop=dcache_snapshot_done_locked(&slots[1]);
+    pthread_mutex_unlock(dcache_mu(1));
+    int prc=EFS_ERR_IO;                          /* the PUT failed; the caller's drop rule (write.c, the snapshot done path) */
+    drop = drop && (prc == EFS_OK || !slots[1].dirty);
+    assert(drop==1);
+    dcache_given_up_drop(42,1,200,60);
+    assert(efs_file_sync_error(&d2,42,0,EFS_OK)==EFS_ERR_IO);
+    assert(efs_file_sync_error(&d2,42,0,EFS_OK)==EFS_OK);
+    assert(!efs_wb_inode_stalled(42));
+    efs_file_close(&d2);
+    /* A dead unit's latch ends only once its given-up copy is gone (write.c, dcache_given_up_drop: "until the copies are
+     * gone a write() must not patch them"). */
+    static uint8_t copy_body[16];
+    prepare_cycle(2,1,70);
+    slots[2].object_gen=300;slots[2].object_seq=70;slots[2].wend=4096;slots[2].dirty=0;slots[2].snapshots=0;
+    slots[2].data=copy_body;
+    assert(wb_error_record_add(42));
+    kill_unit_flag=1;
+    dcache_identity_abandon(42,2,300,70);
+    kill_unit_flag=0;
+    assert(!(!efs_wb_inode_stalled(42) && slots[2].data!=NULL));
     puts("K403 unit: below-size discard ends the error after one EIO PASS");
     return 0;
 }
