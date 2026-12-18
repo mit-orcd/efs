@@ -29,7 +29,7 @@ STAGES = [
     ("put", ("put_upload",)),
     ("stored_get", ("fragment_read_root", "server_segment_read")),
     ("receive_get", ("fragment_reply_verified", "get_one_reply", "efs_client_get_fragment", "efs_packed_fragment_verify", "efs_client_decode_placed_chunk_attempts")),
-    ("encode", ("hash_write_fragments", "dcache_put_now_budgeted")),
+    ("write_hash", ("hash_write_fragments", "dcache_put_now_budgeted")),
 ]
 
 def classify(frames):
@@ -37,6 +37,10 @@ def classify(frames):
         return "no_stack", ""
     first_ip = frames[0].split()[0]
     leaf = " ".join(frame for frame in frames if frame.split()[0] == first_ip)
+    if "xor_into" in leaf and any("efs_encode_chunk" in frame for frame in frames):
+        return "encode_parity_xor", ""
+    if "efs_encode_chunk" in leaf:
+        return "encode_glue", ""
     if not any(x in leaf for x in ("blake3", "efs_sum", "efs_hash")):
         return "other", ""
     isa = next((x for x in ("avx512", "avx2", "sse41", "sse2") if x in leaf), "")
