@@ -621,16 +621,20 @@ static int protocol_check(void)
 
 static int raft_bootstrap_metadata(void)
 {
+    /* K414: a member that accepted the declaration and then did not answer this request is skipped by later
+     * attempts; when every member is skipped, all are retried (a recovering member still serves). */
+    uint8_t stalled[EFS_MAX_NODES] = {0};
     for (int attempt = 0; attempt < 50; attempt++) {
         for (uint32_t i = 0; i < g_client.node_count; i++) {
-            if (g_boot_silent[i])
+            if (g_boot_silent[i] || stalled[i])
                 continue;
             int fd = efs_connect_tcp(g_client.nodes[i].addr,
                                      g_client.nodes[i].port);
             if (fd < 0)
                 continue;
-            efs_set_recv_timeout(fd, EFS_IO_TIMEOUT_MS);
-            efs_set_send_timeout(fd, EFS_IO_TIMEOUT_MS);
+            /* K414: the status poll waits as long as the declaration does (protocol_check), not a full I/O timeout */
+            efs_set_recv_timeout(fd, 3000);
+            efs_set_send_timeout(fd, 3000);
             if (efs_fd_declare(fd) != EFS_OK) { /* W133: declared first */
                 close(fd);
                 continue;
@@ -638,8 +642,11 @@ static int raft_bootstrap_metadata(void)
             uint8_t type = 0;
             void *payload = NULL;
             uint32_t plen = 0;
-            if (efs_send_msg(fd, EFS_MSG_RAFT_STATUS, NULL, 0) == 0 &&
-                efs_recv_msg(fd, &type, &payload, &plen) == 0 &&
+            int io = efs_send_msg(fd, EFS_MSG_RAFT_STATUS, NULL, 0);
+            int rx = io == 0 ? efs_recv_msg(fd, &type, &payload, &plen) : EFS_ERR_NET;
+            if (rx == EFS_ERR_NET)   /* timed out or closed after the declaration: no answer */
+                stalled[i] = 1;
+            if (rx == 0 &&
                 type == EFS_MSG_RAFT_STATUS_REPLY &&
                 plen >= sizeof(struct efs_msg_raft_status_reply)) {
                 struct efs_msg_raft_status_reply *r = payload;
@@ -652,6 +659,11 @@ static int raft_bootstrap_metadata(void)
             free(payload);
             close(fd);
         }
+        uint32_t skipped = 0;
+        for (uint32_t i = 0; i < g_client.node_count; i++)
+            skipped += g_boot_silent[i] || stalled[i];
+        if (skipped >= g_client.node_count)
+            memset(stalled, 0, sizeof(stalled));
         usleep(100000); /* 100ms; mkfs/election may still be running */
     }
     fprintf(stderr,
