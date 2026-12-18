@@ -32,8 +32,19 @@ The row cites a both-groups check at raft_host.c:13570. At the current head I fo
 (14807-14816) and runs the trunc pass for each group it leads. So the split in this cell (member 1 leads group 0 without a
 group-2 replica) still runs the pass for its group, and the result is consistent with that code.
 
-## Not done
+## 4 GiB run (the reproducer's scale), amd
 
-- A 4 GiB file (the reproducer's scale).
-- A statfs-time measurement on 4 and 6 members.
-- Runs of the control at the same scale after the split.
+Host amd (kernel 7.0.0-44-generic, 32 CPUs, /data1 with 185 GB free at start), tree commit 2ac27c573 (driver as of the
+run; archive `/data1/efs/src/k379-4g-cells3`), EFS_FAULTS=1 build, member quota 6 GiB (K379_MIB=4096). Command:
+`K379_MIB=4096 python3 scripts/evidence/k379/truncate_drain.py control split`, once per arm.
+
+| Arm | File inode group | Group leaders (node ids) | Fragments after write | Drained in |
+|---|---|---|---|---|
+| control | 0 | group 0 on member 2 | 99,840 | 34.1 s |
+| split | 0 | group 0 on member 1 (hosts only group 0) | 99,840 | 36.2 s |
+
+Verdict: not reproduced at this size either. Both arms drained within the 60 s bound, and the split arm is not slower than control
+by more than 2 s. The reproducer watched 32 s and saw no drain; here the drain takes about 34 to 36 s in both arms, so a 32 s
+watch would end before the drain. The reproducer's own shape (its leader placement and timing) is not known to this cell.
+
+Two runs failed before this one and are not counted: a 4 GiB single write returned short (ENOSPC on the 1 GiB default member quota).
