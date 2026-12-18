@@ -1,24 +1,26 @@
-# CHECK rows, batch 2 of 5: plan test bodies against the Owed line
+# CHECK rows, batch 2 of 5 (redo): plan test bodies against the row's Invariant, Reproducer or Owed line
 
-Source only. Read at devel `8d54b39d2`. Plan group G (tcp, 3 members, 30 min, `make test-all`) per `scripts/candidate_groups.tsv`. Nothing was run. CHECK is not a pass until read.
+Source only. Read at devel `8d54b39d2`. Plan group G (tcp, `make test-all`). Nothing was run.
 
-Result for the whole batch: none of the ten rows has an Owed bullet in its row (checked at line 13 and in the register join; the rows carry only a VERIFIED note). Each verdict is therefore "unjudged": there is no Owed text to compare the test body against. The plan test named for each row exists at devel head.
+Rule applied (tech lead, correction 1): judge the plan test against the row's Invariant line and Reproducer, and its Owed line. Use matches / narrower / does not match. "Unjudged" only if the row has none of the three.
 
-| Row | Plan test(s) (file present at devel) | Verdict | Reason |
+Result: none of the ten rows has an Invariant, Reproducer or Owed bullet. Checked by grep in each row file (`^- Invariant`, `^- Reproducer`, `^- Owed`, and the word "invariant", "reproducer", "owed" anywhere: zero bullets). K045, K046, K047 and K054 use the word "Owed" in running text only. So all ten are **unjudged**, as the rule allows, and each row's claim is quoted from its `## Item` section below so the tech lead can write the missing bullet.
+
+| Row | Claim (`## Item`, quoted in part) | Plan test(s) | Verdict |
 |---|---|---|---|
-| K054 | `tests/test_k37_segment_rebuild.py`, `tests/test_k54_member2_unmount.py`, `tests/test_k54_member_down_fence.py` | unjudged | No Owed bullet in the row. |
-| K055 | `tests/test_b6_unavailable.py` | unjudged | No Owed bullet in the row. |
-| K062 | `tests/test_client_metadata_authority.py` | unjudged | No Owed bullet in the row. |
-| K063 | `tests/test_client_metadata_authority.py` | unjudged | No Owed bullet in the row. Same test as K062; the two rows cannot be told apart by the plan. |
-| K064 | `tests/test_readdir_permission_authority.py` | unjudged | No Owed bullet in the row. |
-| K066 | `tests/test_append_reservation_reply.py` | unjudged | No Owed bullet in the row. |
-| K069 | `tests/test_attribute_authority_errno.py` | unjudged | No Owed bullet in the row. |
-| K070 | `tests/test_create_credentials.py` | unjudged | No Owed bullet in the row. |
-| K074 | `tests/test_ao_readdir_live.py`, `tests/test_dir_migrate_visibility.py`, `tests/test_meta_apply.c` | unjudged | No Owed bullet in the row. |
-| K075 | `tests/test_ao_readdir_live.py`, `tests/test_dir_migrate_route.py`, `tests/test_forward_once.py` | unjudged | No Owed bullet in the row. |
+| K054 | "Member-down clean unmount: a clean client stop fails at the session revoke (`revoke rc=-13 phase=storage-fence`) while any member is down, because the storage fence must reach every configured member" | `test_k37_segment_rebuild`, `test_k54_member2_unmount`, `test_k54_member_down_fence` | unjudged: no Invariant/Reproducer/Owed bullet |
+| K055 | "Task AI real-RDMA full gate on fcstor015" | `test_b6_unavailable` | unjudged: no bullet. The item names an RDMA gate on one host; the plan test is TCP (G). Noted, not a verdict. |
+| K062 | "Task BB: dirty inode overlays replaced fresh RPC metadata wholesale ... stale mapping freshness could still expose discarded bytes after shrink/regrow" | `test_client_metadata_authority` | unjudged: no bullet |
+| K063 | "Task BB" (same group as K062) | `test_client_metadata_authority` | unjudged: no bullet. Its item text is only "Task BB"; the plan test is identical to K062's. |
+| K064 | "Task BB" | `test_readdir_permission_authority` | unjudged: no bullet |
+| K066 | "Task EIO" | `test_append_reservation_reply` | unjudged: no bullet. The item text is only "Task EIO". |
+| K069 | "Task EIO" | `test_attribute_authority_errno` | unjudged: no bullet. The item text is only "Task EIO". |
+| K070 | "Task EIO" | `test_create_credentials` | unjudged: no bullet. The item text is only "Task EIO". |
+| K074 | "Task AO: a COMMITted cross-group directory migration whose destination participant is unresolved ... was invisible to materialized-only READDIR" | `test_ao_readdir_live`, `test_dir_migrate_visibility`, `test_meta_apply.c` | unjudged: no bullet |
+| K075 | "Task AO" | `test_ao_readdir_live`, `test_dir_migrate_route`, `test_forward_once` | unjudged: no bullet. The item text is only "Task AO". |
 
 ## Notes for the tech lead
 
-- All ten rows are VERIFIED with a Dec 11 note ("every plan check PASS on `2e855776f`"). They stay CHECK in plan-vs-blocks because the group has no Owed line to read against. Either write an Owed bullet for each row or move the rows out of the CHECK list.
-- K062 and K063 share a plan test, and K074 and K075 share two. The plan cannot separate them.
-- Not checked: the test bodies themselves, since no Owed text exists to match them to.
+- Six rows (K063, K064, K066, K069, K070, K075) have an Item that is only a task label ("Task BB", "Task EIO", "Task AO"). They cannot be judged against any claim until the row says what must hold.
+- K062/K063 and K074/K075 share plan tests. The plan cannot separate them.
+- Not checked: the test bodies themselves, since there is no claim to match them against.
