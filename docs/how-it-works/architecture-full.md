@@ -1992,6 +1992,14 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+### D158 — alpha 1.1 is the storage engine and fragment redesign plus the client speed work (user, Dec 18)
+
+Asked by fable in its session, verbatim: "What does alpha 1.1 contain?", with two readings: (1) the engine redesign plus the client speed changes, the fifteen engine-tied items staying with the engine in 1.1; (2) the client speed changes only, the engine and its items moving to 1.2. The user's answer, verbatim: "Engine plus client speed".
+
+Effect: alpha 1.1 = the storage engine and fragment redesign ([D123](#d123--alpha-11-and-alpha-12-swap-their-contents-the-storage-engine-and-fragment-redesign-comes-first-user-dec-13)) plus the client read and write speed work (K401 part A, K365, the A11 tasks). Alpha 1.2 = the deferred correctness fixes ([D157](#d157--fixes-deferred-past-alpha-10-go-to-alpha-12-alpha-11-is-performance-work-user-dec-18)). This amends D123's second half (client speed is no longer 1.2) and keeps its first half. D123's sentence about not improving the client before the engine is finished was neither repeated nor withdrawn, so no order inside 1.1 is written here; if planning needs one, it is a question for the user.
+
+The fifteen spots wave 1092 left unchanged stay alpha 1.1 where the item is engine or format work or depends on it: D148 and K363 (fragment hash), K352 (snapshot past 2^32 rows), K380 (reclaim leak, with the engine rows), K398:21 (format question), K356:65, K378:83, and K371 (its trigger is the store's back-pressure, the engine's overload behaviour; cause not traced, and it moves to 1.2 if the cause turns out to be the raft campaign rule alone). K353 is split: the EMFILE-reported-as-NOT_FOUND mapping is a plain fix with no engine dependence and goes to alpha 1.2 by D157; the one-descriptor-per-segment bound is engine design and stays 1.1.
+
 ### D157 — fixes deferred past alpha 1.0 go to alpha 1.2; alpha 1.1 is performance work (user, Dec 18)
 
 Relayed by fable, given with D156's answer, verbatim: "Limit, fix in 1.2 and btw, move fixes generally to 1.2 in 1.1 we will focus on performance".
