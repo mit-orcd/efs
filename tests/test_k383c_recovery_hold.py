@@ -53,9 +53,12 @@ def wait_state(c, i, pred, timeout, what):
 
 
 def degraded(c, i):
+    """(degraded chunks, degraded segments, cluster state) from `efs-mgmt status` on member i; None where a line is absent."""
     rc, out = k.mgmt(c.env, 'status', c.ep(i))
-    m = re.search(r'^Degraded segments: (\d+)', out, re.M)
-    return int(m.group(1)) if m else None
+    ch = re.search(r'^Degraded chunks: (\d+)', out, re.M)
+    sg = re.search(r'^Degraded segments: (\d+)', out, re.M)
+    cs = re.search(r'^Cluster state: (\S+)', out, re.M)
+    return (int(ch.group(1)) if ch else None, int(sg.group(1)) if sg else None, cs.group(1) if cs else None)
 
 
 def main():
@@ -123,14 +126,16 @@ def main():
             smalls[name] = payload(name, (1, 300, 512, 4096, 5000, 9000, 12000, 16384)[j % 8])
             (a.path / name).write_bytes(smalls[name])
         time.sleep(4 * k.SLOW)     # the packer's minimum age and interval
-        held_deg = degraded(c, 1)
-        notes.append(f'degraded segments while held (24 packed files written): {held_deg}')
+        held = degraded(c, 1)
+        notes.append(f'status on node 1 while node 3 is held: chunks={held[0]} segments={held[1]} state={held[2]}')
         if any((a.path / n).read_bytes() != v for n, v in smalls.items()):
             bad.append('packed files written while node 3 was held do not read back exact through A')
-        if held_deg is not None and held_deg > 0:
+        if (held[0] or 0) + (held[1] or 0) > 0:
             st = sync_state(c, 3)
             if st[0] != 'running':
-                bad.append(f'degraded segments while held but node 3 recovery is {st}')
+                bad.append(f'degraded while held but node 3 recovery is {st}')
+            if held[2] != 'DEGRADED':
+                bad.append(f'degraded while held but the status cluster state is {held[2]}')
 
         # 5. release the hold; recovery verified and the stripes repaired within the stated time
         hold.unlink()
@@ -142,11 +147,11 @@ def main():
         end, n = time.time() + RECOVERY_S, None
         while time.time() < end:
             n = degraded(c, 1)
-            if n == 0:
+            if n[0] == 0 and n[1] == 0 and n[2] == 'OK':
                 break
             time.sleep(1)
-        if n != 0:
-            bad.append(f'degraded segments still {n} {RECOVERY_S:.0f} s after release')
+        if not (n[0] == 0 and n[1] == 0):
+            bad.append(f'degraded chunks/segments still {n[:2]} {RECOVERY_S:.0f} s after release')
         else:
             print(f'5. recovery verified and no degraded segment {time.time() - t_rel:.1f} s after release', flush=True)
         if (a.path / 'during.dat').read_bytes() != during:
