@@ -229,3 +229,139 @@ the instrumented arms.
 | rdma | 16384 | 8 | plain | 65536 | 8185 | 0 | 155 | 8200 | 3307 | 1612185600 |
 | rdma | 16384 | 8 | k365 | 65536 | 8192 | 7866 | 240 | 8192 | 4251 | 1610612736 |
 | rdma | 16384 | 8 | gate16 | 65536 | 8191 | 7879 | 241 | 8196 | 3995 | 1611595776 |
+
+## 64 and 100 KiB Gate16 decision
+
+All 180 timing arms and 36 separately instrumented arms passed byte-for-byte
+verification from the second plain mount. Healthy trials logged zero
+degraded acknowledgements. Both candidate arms beat plain beyond its
+observed spread in each measured cell.
+
+At 64 KiB, Gate16's median was inside the exact-K365 range at every
+writer count on both transports. At 100 KiB it was inside that range at
+four and eight writers, but below the minimum at one writer on both
+transports. TCP one writer went 0.170 plain, 0.637 exact K365 and
+0.530 Gate16 GiB/s. The 16.9% Gate16 drop from K365 exceeded the
+K365 spread. RDMA went 0.180, 0.656 and 0.533 GiB/s. The 18.7% gap
+put the gate below the K365 minimum, though it was smaller than the
+full width of the wider K365 range. Thus the 100 KiB one-writer result
+does not establish preservation of the full K365 gain.
+
+Only the two range-completion predicates in `src/client/write.c` differ
+between Gate16 and exact K365. Both add an inclusive 16 KiB threshold
+on the piece that completes the chunk. There is no additional scheduling,
+REPORT, ticket, or configuration change. The traced build source hashes
+were `70388c2cce76a67e4960fcbc62234ee5d27e96423a12841f3a85df3ad7a39765`
+(K365) and `2fff819ae074119b2d51c545ce6d73078f9ab7af4182a422f927695d85b93730`
+(Gate16), independently reconstructed and matched to the build backups.
+
+At 16 KiB, exact-length completing pieces qualify and the one-writer
+early-claim totals in K365 and Gate16 were nearly identical on both
+transports. The one-writer timing gap therefore does not demonstrate
+exclusion at equality. The timed commit totals and separately sampled
+REPORT invocation counts were higher under Gate16 there. The tests did
+not isolate why the timing and grouping differed among already eligible
+claims.
+
+At 100 KiB, write and chunk boundaries can leave 4, 8 or 12 KiB finishing
+pieces. The aligned sequential one-writer workload presents 983 such
+pieces per GiB by geometry. Observed one-writer early claims fell from
+8,175 to 7,209 on TCP and 8,137 to 7,204 on RDMA. Median final fsync
+increased from 93.32 to 221.73 ms on TCP and from 73.91 to 221.40 ms
+on RDMA. The claim reduction and longer tails are consistent with the
+cut deferring some completed chunks. In the separate RDMA diagnostic
+arm, REPORT invocations went down (89 to 24), so extra REPORT calls
+do not explain this particular large-write loss.
+
+| Transport | Phase | Request | Writers | Arm | Rounds | GiB/s median [min, max] | Paired vs plain | Beyond plain spread | fsync p50/p95/p99 ms | Commits/GiB median | Diagnostic REPORTs/GiB | Degraded ACK log count |
+| --- | --- | ---: | ---: | --- | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: |
+| rdma | decision | 65536 | 1 | plain | 5 | 0.179 [0.177, 0.200] | +0.0% | — | 881.46/983.30/983.30 | 1513 | 102 | 0 |
+| rdma | decision | 65536 | 1 | k365 | 5 | 0.596 [0.547, 0.687] | +233.4% | gain | 35.22/121.89/121.89 | 2750 | 84 | 0 |
+| rdma | decision | 65536 | 1 | gate16 | 5 | 0.559 [0.530, 0.675] | +212.6% | gain | 22.22/85.48/85.48 | 3153 | 62 | 0 |
+| rdma | decision | 65536 | 4 | plain | 5 | 0.472 [0.458, 0.490] | +0.0% | — | 345.74/555.12/692.59 | 2667 | 117 | 0 |
+| rdma | decision | 65536 | 4 | k365 | 5 | 0.672 [0.664, 0.693] | +44.0% | gain | 146.23/350.69/387.08 | 2787 | 61 | 0 |
+| rdma | decision | 65536 | 4 | gate16 | 5 | 0.667 [0.653, 0.672] | +41.4% | gain | 124.35/335.52/343.94 | 2843 | 66 | 0 |
+| rdma | decision | 65536 | 8 | plain | 5 | 0.575 [0.557, 0.601] | +0.0% | — | 268.98/570.92/705.20 | 2938 | 124 | 0 |
+| rdma | decision | 65536 | 8 | k365 | 5 | 0.678 [0.659, 0.684] | +15.1% | gain | 179.07/330.42/373.48 | 3218 | 87 | 0 |
+| rdma | decision | 65536 | 8 | gate16 | 5 | 0.662 [0.598, 0.703] | +16.1% | gain | 188.28/363.17/422.66 | 2924 | 98 | 0 |
+| rdma | decision | 102400 | 1 | plain | 5 | 0.180 [0.148, 0.195] | +0.0% | — | 832.33/1297.61/1297.61 | 1613 | 99 | 0 |
+| rdma | decision | 102400 | 1 | k365 | 5 | 0.656 [0.558, 0.697] | +257.1% | gain | 73.91/146.75/146.75 | 2482 | 89 | 0 |
+| rdma | decision | 102400 | 1 | gate16 | 5 | 0.533 [0.514, 0.594] | +230.1% | gain | 221.40/305.94/305.94 | 2735 | 24 | 0 |
+| rdma | decision | 102400 | 4 | plain | 5 | 0.474 [0.400, 0.493] | +0.0% | — | 387.37/559.88/842.29 | 2750 | 106 | 0 |
+| rdma | decision | 102400 | 4 | k365 | 5 | 0.665 [0.650, 0.696] | +41.2% | gain | 188.41/341.05/355.09 | 2911 | 49 | 0 |
+| rdma | decision | 102400 | 4 | gate16 | 5 | 0.654 [0.611, 0.671] | +41.1% | gain | 199.37/294.09/386.99 | 2760 | 42 | 0 |
+| rdma | decision | 102400 | 8 | plain | 5 | 0.578 [0.566, 0.596] | +0.0% | — | 259.96/502.02/588.82 | 3023 | 119 | 0 |
+| rdma | decision | 102400 | 8 | k365 | 5 | 0.669 [0.656, 0.692] | +16.1% | gain | 193.79/346.60/415.02 | 2986 | 72 | 0 |
+| rdma | decision | 102400 | 8 | gate16 | 5 | 0.659 [0.560, 0.670] | +13.1% | gain | 223.81/394.48/450.07 | 3145 | 73 | 0 |
+| tcp | decision | 65536 | 1 | plain | 5 | 0.179 [0.171, 0.187] | +0.0% | — | 1068.97/1081.20/1081.20 | 1515 | 100 | 0 |
+| tcp | decision | 65536 | 1 | k365 | 5 | 0.634 [0.606, 0.641] | +254.4% | gain | 92.47/128.49/128.49 | 1832 | 31 | 0 |
+| tcp | decision | 65536 | 1 | gate16 | 5 | 0.607 [0.575, 0.622] | +237.1% | gain | 85.64/266.89/266.89 | 1915 | 53 | 0 |
+| tcp | decision | 65536 | 4 | plain | 5 | 0.396 [0.391, 0.405] | +0.0% | — | 449.53/582.93/615.97 | 2324 | 117 | 0 |
+| tcp | decision | 65536 | 4 | k365 | 5 | 0.626 [0.608, 0.646] | +59.9% | gain | 146.69/378.63/385.03 | 2180 | 65 | 0 |
+| tcp | decision | 65536 | 4 | gate16 | 5 | 0.621 [0.601, 0.628] | +54.3% | gain | 190.51/368.88/384.16 | 2231 | 67 | 0 |
+| tcp | decision | 65536 | 8 | plain | 5 | 0.490 [0.475, 0.501] | +0.0% | — | 302.76/607.13/730.45 | 2762 | 134 | 0 |
+| tcp | decision | 65536 | 8 | k365 | 5 | 0.602 [0.540, 0.617] | +21.2% | gain | 208.44/452.57/458.26 | 2572 | 90 | 0 |
+| tcp | decision | 65536 | 8 | gate16 | 5 | 0.608 [0.601, 0.621] | +24.7% | gain | 256.23/385.13/408.07 | 2502 | 89 | 0 |
+| tcp | decision | 102400 | 1 | plain | 5 | 0.170 [0.164, 0.178] | +0.0% | — | 1097.37/1168.05/1168.05 | 1609 | 99 | 0 |
+| tcp | decision | 102400 | 1 | k365 | 5 | 0.637 [0.619, 0.651] | +275.1% | gain | 93.32/205.28/205.28 | 1762 | 24 | 0 |
+| tcp | decision | 102400 | 1 | gate16 | 5 | 0.530 [0.512, 0.532] | +211.2% | gain | 221.73/252.42/252.42 | 2193 | 28 | 0 |
+| tcp | decision | 102400 | 4 | plain | 5 | 0.392 [0.380, 0.396] | +0.0% | — | 422.07/799.81/826.40 | 2431 | 107 | 0 |
+| tcp | decision | 102400 | 4 | k365 | 5 | 0.629 [0.593, 0.643] | +59.9% | gain | 186.00/352.30/421.58 | 2122 | 49 | 0 |
+| tcp | decision | 102400 | 4 | gate16 | 5 | 0.604 [0.596, 0.645] | +58.5% | gain | 173.54/331.86/342.71 | 2117 | 36 | 0 |
+| tcp | decision | 102400 | 8 | plain | 5 | 0.490 [0.468, 0.498] | +0.0% | — | 317.94/534.09/640.66 | 2684 | 129 | 0 |
+| tcp | decision | 102400 | 8 | k365 | 5 | 0.622 [0.610, 0.632] | +28.3% | gain | 259.75/361.49/384.69 | 2421 | 71 | 0 |
+| tcp | decision | 102400 | 8 | gate16 | 5 | 0.611 [0.598, 0.621] | +24.7% | gain | 239.58/346.62/368.11 | 2389 | 70 | 0 |
+
+
+| Transport | Request | Writers | Plain median | K365 median [min, max] | Gate16 median | Gate vs K365 | Difference ≤ K365 spread | Inside K365 range |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- |
+| rdma | 65536 | 1 | 0.179 | 0.596 [0.547, 0.687] | 0.559 | -6.3% | yes | yes |
+| rdma | 65536 | 4 | 0.472 | 0.672 [0.664, 0.693] | 0.667 | -0.8% | yes | yes |
+| rdma | 65536 | 8 | 0.575 | 0.678 [0.659, 0.684] | 0.662 | -2.4% | yes | yes |
+| rdma | 102400 | 1 | 0.180 | 0.656 [0.558, 0.697] | 0.533 | -18.7% | yes | no |
+| rdma | 102400 | 4 | 0.474 | 0.665 [0.650, 0.696] | 0.654 | -1.8% | yes | yes |
+| rdma | 102400 | 8 | 0.578 | 0.669 [0.656, 0.692] | 0.659 | -1.6% | yes | yes |
+| tcp | 65536 | 1 | 0.179 | 0.634 [0.606, 0.641] | 0.607 | -4.2% | yes | yes |
+| tcp | 65536 | 4 | 0.396 | 0.626 [0.608, 0.646] | 0.621 | -0.8% | yes | yes |
+| tcp | 65536 | 8 | 0.490 | 0.602 [0.540, 0.617] | 0.608 | +1.1% | yes | yes |
+| tcp | 102400 | 1 | 0.170 | 0.637 [0.619, 0.651] | 0.530 | -16.9% | no | no |
+| tcp | 102400 | 4 | 0.392 | 0.629 [0.593, 0.643] | 0.604 | -3.9% | yes | yes |
+| tcp | 102400 | 8 | 0.490 | 0.622 [0.610, 0.632] | 0.611 | -1.8% | yes | yes |
+| Transport | Request | Writers | Arm | Write calls | Piece-completed chunks | Early claims | Record REPORTs | REPORT records | Commits | PUT payload bytes |
+| --- | ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| tcp | 65536 | 1 | plain | 16384 | 8192 | 0 | 100 | 8192 | 1468 | 1610612736 |
+| tcp | 65536 | 1 | k365 | 16384 | 8192 | 8182 | 31 | 8192 | 1777 | 1610612736 |
+| tcp | 65536 | 1 | gate16 | 16384 | 8192 | 8171 | 53 | 8192 | 2104 | 1610809344 |
+| tcp | 65536 | 4 | plain | 16384 | 8189 | 0 | 117 | 8195 | 2435 | 1611202560 |
+| tcp | 65536 | 4 | k365 | 16384 | 8191 | 7978 | 65 | 8194 | 2001 | 1611202560 |
+| tcp | 65536 | 4 | gate16 | 16384 | 8192 | 8017 | 67 | 8194 | 2040 | 1611399168 |
+| tcp | 65536 | 8 | plain | 16384 | 8190 | 0 | 134 | 8197 | 2633 | 1611595776 |
+| tcp | 65536 | 8 | k365 | 16384 | 8187 | 7724 | 90 | 8204 | 2516 | 1613168640 |
+| tcp | 65536 | 8 | gate16 | 16384 | 8188 | 7625 | 89 | 8315 | 2687 | 1612185600 |
+| tcp | 102400 | 1 | plain | 10486 | 8192 | 0 | 99 | 8192 | 1581 | 1610612736 |
+| tcp | 102400 | 1 | k365 | 10486 | 8192 | 8175 | 24 | 8192 | 1863 | 1610612736 |
+| tcp | 102400 | 1 | gate16 | 10486 | 8192 | 7209 | 28 | 8192 | 2244 | 1610612736 |
+| tcp | 102400 | 4 | plain | 10488 | 8192 | 0 | 107 | 8192 | 2368 | 1610612736 |
+| tcp | 102400 | 4 | k365 | 10488 | 8191 | 7911 | 49 | 8193 | 2034 | 1611595776 |
+| tcp | 102400 | 4 | gate16 | 10488 | 8192 | 7099 | 36 | 8192 | 2277 | 1610809344 |
+| tcp | 102400 | 8 | plain | 10488 | 8173 | 0 | 129 | 8211 | 2723 | 1616314368 |
+| tcp | 102400 | 8 | k365 | 10488 | 8189 | 7840 | 71 | 8195 | 2338 | 1613561856 |
+| tcp | 102400 | 8 | gate16 | 10488 | 8186 | 7075 | 70 | 8198 | 2418 | 1613955072 |
+| rdma | 65536 | 1 | plain | 16384 | 8192 | 0 | 102 | 8192 | 1482 | 1610612736 |
+| rdma | 65536 | 1 | k365 | 16384 | 8192 | 8044 | 84 | 8192 | 2926 | 1610809344 |
+| rdma | 65536 | 1 | gate16 | 16384 | 8192 | 8099 | 62 | 8192 | 2868 | 1610809344 |
+| rdma | 65536 | 4 | plain | 16384 | 8192 | 0 | 117 | 8192 | 2562 | 1610612736 |
+| rdma | 65536 | 4 | k365 | 16384 | 8191 | 7989 | 61 | 8337 | 2773 | 1611399168 |
+| rdma | 65536 | 4 | gate16 | 16384 | 8192 | 7863 | 66 | 8192 | 2897 | 1610809344 |
+| rdma | 65536 | 8 | plain | 16384 | 8187 | 0 | 124 | 8202 | 2928 | 1612578816 |
+| rdma | 65536 | 8 | k365 | 16384 | 8183 | 7756 | 87 | 8202 | 3156 | 1612775424 |
+| rdma | 65536 | 8 | gate16 | 16384 | 8190 | 7701 | 98 | 8217 | 3188 | 1612775424 |
+| rdma | 102400 | 1 | plain | 10486 | 8192 | 0 | 99 | 8192 | 1591 | 1610612736 |
+| rdma | 102400 | 1 | k365 | 10486 | 8192 | 8137 | 89 | 8192 | 3106 | 1611202560 |
+| rdma | 102400 | 1 | gate16 | 10486 | 8192 | 7204 | 24 | 8192 | 2612 | 1610612736 |
+| rdma | 102400 | 4 | plain | 10488 | 8192 | 0 | 106 | 8192 | 2688 | 1610612736 |
+| rdma | 102400 | 4 | k365 | 10488 | 8190 | 7972 | 49 | 8194 | 2806 | 1611399168 |
+| rdma | 102400 | 4 | gate16 | 10488 | 8190 | 7084 | 42 | 8194 | 2748 | 1611595776 |
+| rdma | 102400 | 8 | plain | 10488 | 8184 | 0 | 119 | 8200 | 2820 | 1612185600 |
+| rdma | 102400 | 8 | k365 | 10488 | 8180 | 7544 | 72 | 8204 | 2932 | 1614348288 |
+| rdma | 102400 | 8 | gate16 | 10488 | 8187 | 6973 | 73 | 8197 | 3044 | 1614151680 |
