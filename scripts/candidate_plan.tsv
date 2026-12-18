@@ -264,6 +264,7 @@ K376	a	MT	-	-	-	tcp	3	1
 K377	a	MT	-	-	-	tcp	3	1
 K382	a	MT	-	-	-	tcp	3	1
 K369	b	G	test_kv_flush_thread.py,test_kv_compact_no_wait.py,test_kv_wal_faults.py	-	-	tcp	3	30
+K385	b	G	test_put_retry_budget	-	-	tcp	3	30
 K386	a	G	test_k122_same_chunk.py multi8	-	-	tcp	3	30
 K387	a	K387C	-	-	-	tcp	3	1
 K388	a	K388C	-	-	-	tcp	3	1

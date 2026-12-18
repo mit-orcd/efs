@@ -4,8 +4,8 @@ clears them, also while a mount holds cache rights on the file.
 
 Mount A writes, mount B holds rights in `peer_holds`; a third mount reads every byte and mode at the end.
 `warmed` is 20 write()s before the chmod() (the mount holds rights at the chmod()), `read_between` a read() on the
-same descriptor after it, `chown` and `ftruncate` the other calls that must clear the bits, `two_writers` two asynchronous direct
-write()s of one mount at once.
+same descriptor after it, `chown` and `ftruncate` the other calls that must clear the bits, `two_writers` two direct writes per round.
+Completion counts do not establish overlap.
 EFS_TRANSPORT defaults to tcp. Needs efsd, efs-fuse, efs-mgmt and FUSE; root keeps the bits, so NOTRUN as root.
 `python3 test_k392_mounted.py [cell ...]` runs the named cells.
 """
@@ -31,8 +31,7 @@ class Iocb(ctypes.Structure):
 
 
 def two_writers(path):
-    """Two write()s of one mount in the clearing at once: plain write()s of a file come one at a time, so these are
-    asynchronous direct I/O over bytes the file already has."""
+    """Check both direct write counts over existing bytes. The requests may execute serially."""
     setup, destroy, submit, getevents = {'x86_64': (206, 207, 209, 208), 'aarch64': (0, 1, 2, 4)}[platform.machine()]
     libc = ctypes.CDLL(None, use_errno=True)
     fd = os.open(path, os.O_WRONLY)
@@ -138,6 +137,22 @@ CELLS = ('own_chmod', 'warmed', 'chmod_before_open', 'held_0600', 'held_fchmod',
          'ftruncate', 'chown', 'two_writers')
 
 
+def check_logs(mounts, problems):
+    """Keep earlier vetoes even if a later scan sees different contents."""
+    for m in mounts:
+        try:
+            text = m.logp.read_text(errors='replace')
+        except OSError as exc:
+            problem = f'{m.logp} unavailable: {exc}'
+        else:
+            if 'reply-eio' not in text:
+                continue
+            problem = f'{m.logp} logged reply-eio'
+        if problem not in problems:
+            problems.add(problem)
+            print('FAIL:', problem)
+
+
 def main(names):
     if set(names) - set(CELLS):  # an unknown name would run the plain own_chmod shape under its name
         sys.exit(f'unknown cell: {sorted(set(names) - set(CELLS))}')
@@ -152,6 +167,8 @@ def main(names):
     env.setdefault('EFS_TRANSPORT', 'tcp')
     c = Cluster(work, 'c', [1, 2, 3], env)
     mounts, failed, want = [], [], {}
+    problems = set()
+    completed = False
     try:
         for i in (1, 2, 3):
             c.start(i, join=None if i == 1 else 1, quota='2G')
@@ -166,9 +183,7 @@ def main(names):
             except OSError as e:
                 failed.append(name)
                 print(f'FAIL {name}: -1 {errno.errorcode[e.errno]}', flush=True)
-        if any('reply-eio' in m.logp.read_text(errors='replace') for m in mounts):
-            failed.append('reply-eio')
-            print('FAIL: a mount logged reply-eio')
+        check_logs(mounts, problems)
         mounts.append(Mount(c, 3, 'fresh'))
         for name, data in want.items():
             path = mounts[-1].path / name
@@ -176,16 +191,25 @@ def main(names):
             if got != data or bits != expected:
                 failed.append(name)
                 print(f'FAIL {name}: fresh mount size {len(got)} (want {len(data)}), mode {bits:o} (want {expected:o})')
+        completed = True
     finally:
-        for m in mounts:
-            m.close()
-        c.stop_all()
-        if failed:
-            print('kept', work)
-        else:
-            shutil.rmtree(work, ignore_errors=True)
-    print(f"test_k392_mounted: {len(names) - len(set(failed) - {'reply-eio'})} of {len(names)} cells passed")
-    return 1 if failed else 0
+        # stop_all closes registered mounts before stopping the members.
+        stopped = False
+        try:
+            c.stop_all()
+            stopped = True
+        except Exception as exc:
+            if completed:
+                raise
+            print(f'FAIL: cleanup also failed: {exc}', file=sys.stderr)
+        finally:
+            check_logs(mounts, problems)
+            if not completed or not stopped or failed or problems:
+                print('kept', work)
+            else:
+                shutil.rmtree(work, ignore_errors=True)
+    print(f"test_k392_mounted: {len(names) - len(set(failed))} of {len(names)} cells passed")
+    return 1 if failed or problems else 0
 
 
 if __name__ == '__main__':

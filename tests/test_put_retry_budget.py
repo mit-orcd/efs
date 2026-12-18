@@ -3,7 +3,9 @@
 K171: in a wait scope a BUSY member does not use up the 128 attempts; the PUT ends
 EFS_WAIT_B_MS after its own last acknowledgement (stepped clock, real progress.c)."""
 from pathlib import Path
-import os,subprocess,tempfile
+import os,subprocess,sys,tempfile
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+import sanitize_env
 root=Path(__file__).resolve().parents[1];current=(root/'src/client/write.c').read_text()
 s=Path(os.environ.get('PUT_RETRY_SOURCE',root/'src/client/write.c')).read_text()
 def fn(name):
@@ -81,6 +83,9 @@ const char *efs_strerror(int rc){(void)rc;return "injected";}
 static int degrade,note_rc=EFS_OK;static unsigned notes,logs;static uint32_t noted_mask;
 /* K34: busy_third>0 makes member 3 answer BUSY on that many OK attempts. */
 static int busy_third,quota_recover_after;
+/* K385: attempt 1 fails hard on member 3 and marks it down (the reprobe path, not the K35 resend);
+ * with flap==2 the retry after the reprobe fails hard too. */
+static int flap;
 static int dgobj_note(efs_ino_t ino,uint32_t ci,uint64_t gen,uint32_t mask)
 {(void)ino;(void)ci;assert(gen==77);notes++;noted_mask=mask;return note_rc;}
 static void degraded_ack_log(efs_ino_t ino,uint32_t ci,uint64_t gen,const efs_node_id_t *nodes,int fi,const char *why)
@@ -89,6 +94,8 @@ static void degraded_why(int failed,char *buf,size_t cap){snprintf(buf,cap,"why=
 static int put_fragments_parallel_once(const struct efs_put_ticket *t,const uint8_t **fragments,int *failed,int *acked,int *quota,uint64_t *seq,uint64_t *epoch,uint64_t *pos)
 {(void)pos;(void)fragments;assert(t->object==77&&t->id.seq==admits);assert((deadline||efs_wait_current())&&acked&&quota&&seq&&epoch);calls++;seen_deadline=deadline;
  if(sibling)efs_wait_event(); /* another PUT of the same operation advances */
+ if(flap){unsigned bad=t->nodes[2]==3&&(calls==1||flap==2);if(calls==1)down_third=1;
+  for(unsigned i=0;i<3;i++){failed[i]=bad&&i==2;if(!failed[i]){acked[i]=1;seq[i]=calls*3+i+1;epoch[i]=9;}}return EFS_OK;}
  if(stepped)stepped+=attempt_ms;
  if((degrade_hard||busy_third||mark_once)&&t->nodes[2]==3){dials3++;if(silent_dial)efs_client_op_silent_mark(3);}for(unsigned i=0;i<3;i++)failed[i]=hard_fail||(degrade_hard&&i==2&&t->nodes[2]==3)?1:2;usleep(5000);
  int rc=recover_busy && calls>2 ? EFS_OK : terminal;
@@ -240,6 +247,23 @@ int main(void){
  assert(aways==1&&admits==before+1&&releases==rel&&drops==dr&&nodes[2]==3&&stripes==st+1&&notes==nb+1&&logs==lg+1);
  assert(calls==2&&invalidations==inv+1);
 
+ /* K385: the mask describes the final attempt only. (a) the retry after the reprobe is acknowledged by all
+  * three: a whole stripe, not recorded degraded, no rebuild queued, member 3 not marked away, not placed again
+  * even with a spare. (b) the retry fails too: degraded as before, placed again where a spare exists. */
+ for(int spare=0;spare<2;spare++){
+  g_client.node_count=spare?4:3;
+  nodes[2]=3;calls=0;probes=0;reprobe_ok=1;aways=0;spare_left=spare;flap=1;before=admits;rel=releases;nb=notes;lg=logs;
+  deadline=report_clock_ms()+500;
+  assert(PUT(&t)==EFS_OK&&calls==2&&probes==1);
+  assert(held==3&&notes==nb&&logs==lg&&!aways&&admits==before+1&&releases==rel&&nodes[2]==3);
+  nodes[2]=3;calls=0;probes=0;aways=0;spare_left=spare;flap=2;before=admits;nb=notes;lg=logs;
+  deadline=report_clock_ms()+500;
+  assert(PUT(&t)==EFS_OK&&probes==1&&aways==1);
+  if(spare)assert(admits==before+2&&nodes[2]==4&&held==3&&notes==nb&&logs==lg);
+  else assert(admits==before+1&&nodes[2]==3&&held==2&&notes==nb+1&&noted_mask==4&&logs==lg+1&&calls==3); /* the K35 resend still runs */
+ }
+ flap=0;down_third=0;g_client.node_count=3;nodes[2]=3;spare_left=0;aways=0;
+
  /* K106 round 7: a member whose declaration stayed silent for the whole bound marks THIS operation: the K35 resend
   * (a second whole bound inside the same put window) is skipped and the stripe takes the degraded path at once. */
  degrade=1;degrade_hard=1;spare_left=0;aways=0;fulls=0;nodes[2]=3;
@@ -378,6 +402,6 @@ int main(void){
 assert 'rc = put_fragments_parallel_once(ticket, fragments, failed, acked, quota, seq, epoch, pos);' in s
 with tempfile.TemporaryDirectory(prefix='efs-put-retry-') as d:
  p=Path(d)/'t.c';p.write_text(code)
- subprocess.run(['cc','-std=gnu11','-D_GNU_SOURCE','-pthread','-Wall','-Wextra','-Werror','-DEFS_WAIT_HOOKS','-I'+str(root/'include'),'-I'+str(root/'src/client'),str(p),str(root/'src/client/progress.c'),'-o',str(p.with_suffix(''))],check=True)
- subprocess.run([str(p.with_suffix(''))],check=True,timeout=5)
-print('PUT retry: admission inside the budget, one ticket per object across retries, inherited backoff, no expired sends/reprobes, terminal STALE/QUOTA/NET release the ticket, a full member is placed around or ENOSPC, full resends paced until the verdict or the deadline, a BUSY PUT on a full cluster ENOSPC (K176), a BUSY third member completed or the write failed, never degraded, a down-marked third member probed once (K34), an unreachable one resent once, then placed around where a spare exists (K35) PASS')
+ subprocess.run(['cc',*sanitize_env.cflags(),'-std=gnu11','-D_GNU_SOURCE','-pthread','-Wall','-Wextra','-Werror','-DEFS_WAIT_HOOKS','-I'+str(root/'include'),'-I'+str(root/'src/client'),str(p),str(root/'src/client/progress.c'),'-o',str(p.with_suffix(''))],check=True)
+ subprocess.run(sanitize_env.wrap()+[str(p.with_suffix(''))],check=True,timeout=sanitize_env.timeout(5))
+print('PUT retry: admission inside the budget, one ticket per object across retries, inherited backoff, no expired sends/reprobes, terminal STALE/QUOTA/NET release the ticket, a full member is placed around or ENOSPC, full resends paced until the verdict or the deadline, a BUSY PUT on a full cluster ENOSPC (K176), a BUSY third member completed or the write failed, never degraded, a down-marked third member probed once (K34) and its whole stripe not recorded degraded (K385), an unreachable one resent once, then placed around where a spare exists (K35) PASS')

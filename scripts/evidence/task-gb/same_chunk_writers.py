@@ -13,11 +13,11 @@ usage: same_chunk_writers.py WRITERS MODE SECONDS [--count N] [--chunks C] [--ma
   --check  after the run read the file through a fresh mount and assert it is one writer's whole image ('whole', 'multi':
            every word of the file carries one tag), one writer's block ('4k-same') or every writer's block ('4k-disjoint');
            exit 1 on a fsync error too.
-  --max-call S  exit 1 when any single write+fsync took longer than S seconds (a client that backs off or waits
+  --max-call S  exit 1 when any tag+pwrite+fsync attempt or individual writer close took longer than S seconds (a client that backs off or waits
            where it should replay).
 
 Three loopback daemons (tests/k33_daemons.py, tests/faults/efsd), two mounts (nodes 1 and 2), the writers alternate
-over the mounts. Prints: ops/s, EIO count, longest call, minimum acknowledged writes of any writer.
+over the mounts. Prints: ops/s, EIO count, longest tag+pwrite+fsync attempt, minimum acknowledged writes of any writer.
 Run it from a source tree after `make tests/faults/efsd efs-fuse efs-mgmt` (the script uses the tree it lives in).
 Needs FUSE; prints NOTRUN without it. K122_KEEP=1 keeps the run dir."""
 import os, struct, subprocess, sys, tempfile, threading, time
@@ -75,9 +75,11 @@ def main(argv):
         paths = [m.path / 'f' for m in mounts]
         if mode not in ('whole', 'multi', 'own'):  # spans need an existing base chunk
             fd = os.open(paths[0], os.O_WRONLY | os.O_CREAT, 0o644)
-            os.pwrite(fd, b'0' * CS, 0)  # zero-tag base
+            seeded = os.pwrite(fd, b'0' * CS, 0)  # zero-tag base
             os.fsync(fd)
             os.close(fd)
+            if seeded != CS:
+                raise RuntimeError(f'short base write: {seeded} of {CS}')
         fds = [os.open(paths[w % 2].with_name(f'o{w}') if mode == 'own' else paths[w % 2], os.O_WRONLY | os.O_CREAT, 0o644) for w in range(writers)]
         res = [dict(ok=0, eio=0, other=0, longest=0.0) for _ in range(writers)]
         stop = time.monotonic() + seconds
@@ -89,42 +91,84 @@ def main(argv):
             while (r['ok'] + r['eio'] + r['other'] < count) if count else time.monotonic() < stop:
                 t0 = time.monotonic()
                 try:
-                    os.pwrite(fds[w], tag(w, r['ok'] + r['eio'] + r['other'] + 1, size), off)
+                    written = os.pwrite(fds[w], tag(w, r['ok'] + r['eio'] + r['other'] + 1, size), off)
                     os.fsync(fds[w])
+                    if written != size:
+                        raise RuntimeError(f'short pwrite: {written} of {size}')
                     r['ok'] += 1
                 except OSError as e:
                     r['eio' if e.errno == 5 else 'other'] += 1
-                r['longest'] = max(r['longest'], time.monotonic() - t0)
+                finally:
+                    r['longest'] = max(r['longest'], time.monotonic() - t0)
+
+        failures = [None] * writers
+
+        def worker(w):
+            try:
+                loop(w)
+            except BaseException as exc:
+                failures[w] = exc
 
         t0 = time.monotonic()
-        th = [threading.Thread(target=loop, args=(w,)) for w in range(writers)]
+        th = [threading.Thread(target=worker, args=(w,)) for w in range(writers)]
         [t.start() for t in th]
         [t.join() for t in th]
         el = time.monotonic() - t0
-        for fd in fds:
-            os.close(fd)
+        # Attempt each descriptor once. Retrying a failed close risks
+        # closing a descriptor that has already been reused.
+        close_ok = True
+        for w, fd in enumerate(fds):
+            error = None
+            start = time.monotonic()
+            try:
+                os.close(fd)
+            except OSError as exc:
+                error = exc
+            res[w]['close_s'] = time.monotonic() - start
+            if error is not None:
+                close_ok = False
+                print(f"close writer={w} mount={mounts[w % 2].path} seconds={res[w]['close_s']!r} failed: {error}", flush=True)
         oks = sum(r['ok'] for r in res)
         eio = sum(r['eio'] for r in res)
         other = sum(r['other'] for r in res)
         print(f"writers={writers} mode={mode} elapsed={el:.1f}s ops/s={oks / el:.1f} EIO={eio} other_errors={other} "
               f"longest={max(r['longest'] for r in res):.2f}s min_acked={min(r['ok'] for r in res)}", flush=True)
-        ok = eio == 0 and other == 0
+        ok = close_ok and eio == 0 and other == 0
+        for w, r in enumerate(res):
+            if failures[w] is not None:
+                print(f'worker {w} failed: {failures[w]!r}', flush=True)
+                ok = False
+            if count and r['ok'] != count:
+                print(f"worker {w} acknowledged {r['ok']} of {count}", flush=True)
+                ok = False
         if max_call is not None:
-            slow = max(r['longest'] for r in res)
-            print(f"longest call {slow:.2f}s, bound {max_call:.2f}s: {'PASS' if slow <= max_call else 'FAIL'}", flush=True)
+            slow = max(max(r['longest'], r['close_s']) for r in res)
+            for w, r in enumerate(res):
+                for op, duration in (('tag+pwrite+fsync', r['longest']), ('close', r['close_s'])):
+                    if duration > max_call:
+                        print(f'{op} writer={w} mount={mounts[w % 2].path} seconds={duration!r}', flush=True)
+            print(f"longest call {slow:.2f}s, bound {max_call:.2f}s (tag+pwrite+fsync or close timing only): {'PASS' if slow <= max_call else 'FAIL'}", flush=True)
             ok = ok and slow <= max_call
         if check and mode != 'own':
             data = (k.Mount(c, 3, 'fresh').path / 'f').read_bytes()
+            def issued(block, size, owner=None):
+                if len(block) != size or size < 8:
+                    return False
+                w, it = struct.unpack('>HxxI', block[:8])
+                return (w < writers and (owner is None or owner == w)
+                        and 1 <= it <= res[w]['ok'] and block == tag(w, it, size))
+
             if mode in ('whole', 'multi'):
-                t = tags(data)
-                good = len(data) == (CS if mode == 'whole' else CS * chunks) and len(t) == 1 and next(iter(t))[0] < writers
+                good = issued(data, CS if mode == 'whole' else CS * chunks)
             elif mode == '4k-same':
-                good = (len(data) == CS and data[SP:] == b'0' * (CS - SP) and len(tags(data[:SP])) == 1
-                        and next(iter(tags(data[:SP])))[0] < writers)
+                good = issued(data[:SP], SP) and data[SP:] == b'0' * (CS - SP)
             else:
-                good = len(data) == CS and all(tags(data[SP * w:SP * (w + 1)]) <= {(w, i) for i in range(1, 100000)}
-                                               for w in range(writers))
-            print(f"final content check: {'PASS' if good else 'FAIL'} (tags {sorted(tags(data))[:4]}, {len(data)} bytes)", flush=True)
+                good = (len(data) == CS and data[SP * writers:] == b'0' * (CS - SP * writers)
+                        and all(issued(data[SP * w:SP * (w + 1)], SP, w) for w in range(writers)))
+            if count is not None and count > 0:
+                good = good and all(r['ok'] == count for r in res)
+            sample = sorted(tags(data))[:4] if len(data) % 8 == 0 else 'unaligned length'
+            print(f"final content check: {'PASS' if good else 'FAIL'} (tags {sample}, {len(data)} bytes)", flush=True)
             ok = ok and good
         for m in list(c.mounts):
             m.close()

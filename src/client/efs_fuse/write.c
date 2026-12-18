@@ -691,6 +691,10 @@ static int shared_write_finish(efs_ino_t ino, struct fuse_file_info *fi, off_t o
 {
     if (rc > 0)
         rc = shared_write_publish(ino, rc, cookie, unknown);
+#if EFS_FAULTS
+    if (rc < 0) /* K388: what another call's REPORT can meet, failed and not yet discarded */
+        (void)efs_fault_delegation_hold("take-back", ino);
+#endif
     uint32_t cs = fuse_chunk_size();
     if (fi && (fi->flags & O_APPEND)) {
         uint64_t off = 0, len = 0;
