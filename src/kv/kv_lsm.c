@@ -654,7 +654,8 @@ static int manifest_load(struct kv_lsm *l)
     snprintf(path, sizeof(path), "%s/MANIFEST", l->dir);
     f = fopen(path, "rb");
     if (!f)
-        return EFS_OK;
+        /* Only a missing list means an empty store; any other failure would let gc_orphans unlink live segments. */
+        return errno == ENOENT ? EFS_OK : EFS_ERR_IO;
     unsigned requirements=0;char extra;
     if (!fgets(line, sizeof(line), f)) {
         fclose(f);
@@ -715,6 +716,9 @@ static int manifest_load(struct kv_lsm *l)
             l->n_l1++;
         }
     }
+    /* A read error ends the loop like EOF; the rows after it must not be taken as absent. */
+    if (rc == EFS_OK && ferror(f))
+        rc = EFS_ERR_IO;
     fclose(f);
     if (rc != EFS_OK)
         return rc;

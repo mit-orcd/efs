@@ -1013,8 +1013,8 @@ static struct ino_dirty *idirty_get(efs_ino_t ino)
 /* REPORT record budget admissions, set up with the publication slots below. */
 static struct efs_line report_room;
 
-/* Unlink and free a record (its arrays are the caller's if they were
- * moved out first — pass them NULL via idirty_detach). */
+/* Unlink and free a record. Clear any transferred array pointer first,
+ * retaining the counts until the live dirty totals are debited. */
 static void idirty_free(struct ino_dirty *r)
 {
     struct ino_dirty **pp = &g_idirty[(uint64_t)r->ino % IDIRTY_BUCKETS];
@@ -1953,11 +1953,11 @@ struct dirty_snap {
     /* K384: every file whose marks were taken, chunk marks alone too: the whole-set slot lists these, so fsync()
      * of one waits for this REPORT. ino_keys also sizes the irecs and the re-mark, so it cannot hold them. */
     uint64_t *held_keys, held_mask, held_count;
+    int take_failed; /* No record detached. The REPORT must return NOMEM. */
 };
 
-/* Move one record's marks into the snapshot (W41). Caller holds
- * dirty_mu; `r` is unlinked and freed. Returns -1 on NOMEM with the
- * record left in place. */
+/* Copy under dirty_mu. Leave every live record in place until the entire
+ * snapshot fits, so rollback itself never has to allocate memory. */
 static int dirty_snap_take_record(struct dirty_snap *ds, struct ino_dirty *r)
 {
     if (r->ino_marked || r->chunk_count) {
@@ -2000,8 +2000,17 @@ static int dirty_snap_take_record(struct dirty_snap *ds, struct ino_dirty *r)
     }
     if (!ds->since_ms || r->since_ms < ds->since_ms)
         ds->since_ms = r->since_ms;
-    idirty_free(r);
     return 0;
+}
+
+static void dirty_snap_free(struct dirty_snap *ds)
+{
+    free(ds->ino_keys);
+    free(ds->held_keys);
+    free(ds->chunk_keys);
+    free(ds->chunk_inos);
+    free(ds->chunk_idxs);
+    memset(ds, 0, sizeof(*ds));
 }
 
 /* Detach the marks a REPORT will publish. only_ino: that inode's record
@@ -2014,34 +2023,38 @@ static void dirty_snap_save_locked(struct dirty_snap *ds, efs_ino_t only_ino)
     if (only_ino) {
         struct ino_dirty *r = idirty_find(only_ino);
 
-        if (r && (t_shared_call == only_ino || !shared_call_locked(only_ino))) /* K236: as below */
-            (void)dirty_snap_take_record(ds, r);
+        if (r && (t_shared_call == only_ino || !shared_call_locked(only_ino))) {
+            if (dirty_snap_take_record(ds, r) != 0)
+                goto failed;
+            idirty_free(r);
+        }
         return;
     }
+    /* Publication slots and shared calls cannot change under dirty_mu.
+     * In particular, a failure on a later file must leave the earlier
+     * files' chunk arrays, ages and arrival flags intact. */
+    for (size_t b = 0; b < IDIRTY_BUCKETS; b++)
+        for (struct ino_dirty *r = g_idirty[b]; r; r = r->next)
+            if (!pub_has_locked(r->ino) && !shared_call_locked(r->ino) &&
+                dirty_snap_take_record(ds, r) != 0)
+                goto failed;
+
     ds->meta_dirty = g_client.meta_dirty;
     ds->dirty_ops = g_client.meta_dirty_ops;
     g_client.meta_dirty = 0;
     g_client.meta_dirty_ops = 0;
     for (size_t b = 0; b < IDIRTY_BUCKETS; b++) {
-        struct ino_dirty *r = g_idirty[b], *next;
-
-        while (r) {
+        struct ino_dirty *next;
+        for (struct ino_dirty *r = g_idirty[b]; r; r = next) {
             next = r->next;
             if (!pub_has_locked(r->ino) && !shared_call_locked(r->ino))
-                (void)dirty_snap_take_record(ds, r);
-            r = next;
+                idirty_free(r);
         }
     }
-}
-
-static void dirty_snap_free(struct dirty_snap *ds)
-{
-    free(ds->ino_keys);
-    free(ds->held_keys);
-    free(ds->chunk_keys);
-    free(ds->chunk_inos);
-    free(ds->chunk_idxs);
-    memset(ds, 0, sizeof(*ds));
+    return;
+failed:
+    dirty_snap_free(ds);
+    ds->take_failed = 1;
 }
 
 /* A REPORT leaves its slot, its marks applied or put back. An ask for one of
@@ -3628,7 +3641,8 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
         report_fault_hold_wait(only_ino, (uint64_t)fault_slow_ms * (ds.ino_count + ds.chunk_count), ds.ino_count, "slow");
     }
 #endif
-    if (fault_fail || (ds.chunk_count && (!crecs || !cseq)) || ((ds.ino_count + extra_cap) && !irecs)) {
+    if (ds.take_failed || fault_fail || (ds.chunk_count && (!crecs || !cseq)) ||
+        ((ds.ino_count + extra_cap) && !irecs)) {
         free(crecs);
         free(cseq);
         free(irecs);
@@ -12267,29 +12281,38 @@ int efs_dcache_taken_back_pending(efs_ino_t ino, uint32_t first, uint32_t end)
  * so nothing else of the file is unpublished. The same write() may succeed next: no lost byte, no writeback error. */
 void efs_dcache_take_back(efs_ino_t ino, uint32_t first, uint32_t end)
 {
-    struct dirty_snap ds;
+    uint32_t *indices = NULL;
+    uint64_t marked = 0;
     uint32_t left = 0;
 
-    memset(&ds, 0, sizeof(ds));
     pthread_mutex_lock(&g_client.dirty_mu);
     int pub = pub_get_locked(ino, 1, 0);
     pthread_mutex_unlock(&g_client.dirty_mu);
     report_snapshot_lock(ino);
     pthread_mutex_lock(&g_client.dirty_mu);
-    dirty_snap_save_locked(&ds, ino);
+    /* Use the per-inode REPORT ownership rule, but never allocate to
+     * discard. D86 needs the original indices after dropping both locks. */
+    struct ino_dirty *r = idirty_find(ino);
+    if (r && (t_shared_call == ino || !shared_call_locked(ino))) {
+        marked = r->chunk_count;
+        if (first >= end) {
+            indices = r->chunk_idxs;
+            r->chunk_idxs = NULL;
+        }
+        idirty_free(r);
+    }
     pthread_mutex_unlock(&g_client.dirty_mu);
     report_snapshot_unlock(ino);
     for (uint32_t ci = first; ci < end; ci++)
         left += !shared_take_back_chunk(ino, ci);
     if (first >= end) /* D86: every chunk the file had a mark for */
-        for (uint64_t i = 0; i < ds.chunk_count; i++)
-            if (ds.chunk_inos[i] == ino)
-                left += !shared_take_back_chunk(ino, ds.chunk_idxs[i]);
+        for (uint64_t i = 0; i < marked; i++)
+            left += !shared_take_back_chunk(ino, indices[i]);
     fprintf(stderr, "shared-take-back ino=%llu chunks=[%u,%u) marked=%llu in_upload=%u slot=%d: of a failed write(), "
-            "discarded\n", (unsigned long long)ino, first, end, (unsigned long long)ds.chunk_count, left, pub);
+            "discarded\n", (unsigned long long)ino, first, end, (unsigned long long)marked, left, pub);
     if (pub >= 0)
         pub_release(pub);
-    dirty_snap_free(&ds);
+    free(indices);
 }
 
 /* The entries past the byte that this REPORT never carried (not put yet): listed by a walk of the cache, then each

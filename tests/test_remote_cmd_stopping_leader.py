@@ -38,8 +38,8 @@ static int efs_net_remaining_ms(int cap) { return cap; }
 static int host_local_leader(struct efs_raft_host *h, uint8_t g)
 { (void)h; (void)g; return now_us >= elected_at_us ? 2 : 0; }
 static int host_local_view(struct efs_raft_host *h, uint8_t g) { (void)h; (void)g; return 1; }
-static int host_pick_peer(struct efs_raft_host *h, const uint8_t *g, int ng, int skip)
-{ (void)h; (void)g; (void)ng; (void)skip; picks++; return -1; }
+static int host_pick_probe(struct efs_raft_host *h, uint8_t g, int skip)
+{ (void)h; (void)g;  (void)skip; picks++; return -1; }
 static void host_fwd_leader_note(uint8_t g, int rid) { (void)g; (void)rid; }
 static int host_rpc_submit(struct efs_raft_host *h, int rid, uint8_t g, const uint8_t *c,
                            uint32_t n, struct efs_msg_raft_mkfs_reply *rep, int io_ms)

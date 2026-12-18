@@ -639,7 +639,8 @@ struct efs_msg_gc_status_reply {
     struct efs_expiry_status expiry;
     /* Version 4 appends W124 node reclaim state. */
     struct efs_reclaim_status reclaim;
-    /* Version 5 appends D25 TRUNC_PENDING inodes seen by the last pass. */
+    /* Version 5 appends the last nonempty D25 TRUNC_PENDING page count.
+     * Zero initially and after a complete empty traversal. No snapshot guarantee. */
     uint64_t trunc_pending[2];
     /* Version 6 appends K379: lane stamp reads of an unhosted group that failed. */
     uint64_t trunc_unswept;

@@ -156,6 +156,9 @@ k204_own_marks_live|tests/test_k204_own_marks.py
 read_proof_interface|tests/test_read_proof
 read_proof_shutdown|tests/test_read_proof_shutdown.py
 k379_trunc_unhosted|tests/test_k379_trunc_unhosted.py
+k_trunc_pick|tests/test_k_trunc_pick.py
+statfs_refresh_order|tests/test_statfs_refresh_order.py
+k381_stage_hint_unhosted|tests/test_k381_stage_hint_unhosted.py
 # Task V1: every exit of a flusher closes its PUT window (real put_window.c, stubbed cache).
 put_window_callers_ok|tests/test_put_window_callers.py ok
 put_window_callers_fail|tests/test_put_window_callers.py fail
@@ -394,6 +397,9 @@ k204_own_marks_live|tests/test_k204_own_marks.py
 read_proof_interface|tests/test_read_proof
 read_proof_shutdown|tests/test_read_proof_shutdown.py
 k379_trunc_unhosted|tests/test_k379_trunc_unhosted.py
+k_trunc_pick|tests/test_k_trunc_pick.py
+statfs_refresh_order|tests/test_statfs_refresh_order.py
+k381_stage_hint_unhosted|tests/test_k381_stage_hint_unhosted.py
 # Task V1: every exit of a flusher closes its PUT window (real put_window.c, stubbed cache).
 put_window_callers_ok|tests/test_put_window_callers.py ok
 put_window_callers_fail|tests/test_put_window_callers.py fail
@@ -428,6 +434,7 @@ kv_lsm|tests/test_kv_lsm
 # W123 ports: MANIFEST order at load; a real fold and flush overlap through SIGKILL and reopen.
 kv_manifest_order|tests/test_kv_manifest_order
 kv_fold_reopen|tests/test_kv_fold_reopen
+kv_manifest_open|tests/test_kv_manifest_open
 kv_snap_import|tests/test_kv_snap_import
 snap_import_host|tests/test_snap_import_host
 snap_import_pump|tests/test_snap_import_pump

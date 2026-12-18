@@ -180,7 +180,7 @@ State: `g_fwd_leader[]` (leader hint, relaxed atomic store in `host_fwd_leader_n
 
 Entry points: none public. In file: `host_remote_cmd`, `host_inode_forward`, `host_pick_peer`, `host_leader_cover_pick` (every handler's forward path).
 
-Functions: `peer_addr` `host_slot_raft` `host_hosts` `host_hosts_all` `bounce_add` `host_fwd_leader_pick` `host_fwd_leader_note` `host_pick_peer` `host_peer_hosts` `host_peer_believed_down` `host_hint_peer` `host_hint_leader` `host_route_voters` `host_leader_cover_pick` `host_need_both` `host_report_primary_pick` `host_submit_read_only` `host_reply_wait` `host_rpc_submit` `host_status_forward` `host_remote_cmd_impl` `host_prepare_resendable` `server_raft_host_prepare_txid` `server_fault_hold_prepare` `host_report_resendable` `host_cmd_resendable` `host_submit_self` `host_remote_cmd_resend` `host_remote_cmd` `host_ask_leader` `host_deadline_us` `host_past_deadline` `host_inode_resendable` `host_inode_peer_done` `host_inode_rpc_peer` `host_inode_forward` `host_fwd_opid` `host_fwd_create` `host_fwd_lookup` `host_fwd_getattr` `host_fwd_hold` `host_fwd_flock` `host_fwd_append` `host_fwd_unlink` `host_fwd_link` `host_fwd_rename` `host_fwd_lookup_path` `host_fwd_readdir` `host_fwd_setattr` `host_fwd_truncate_opid` `host_fwd_getchunks` `host_fwd_report` `host_serving_forward_restore` `host_fwd_readlink`
+Functions: `peer_addr` `host_slot_raft` `host_hosts` `host_hosts_all` `bounce_add` `host_fwd_leader_pick` `host_fwd_leader_note` `host_pick_peer_from` `host_pick_peer` `host_pick_probe` `host_peer_hosts` `host_peer_believed_down` `host_hint_peer` `host_hint_leader` `host_route_voters` `host_leader_cover_pick` `host_need_both` `host_report_primary_pick` `host_submit_read_only` `host_reply_wait` `host_rpc_submit` `host_status_forward` `host_remote_cmd_impl` `host_prepare_resendable` `server_raft_host_prepare_txid` `server_fault_hold_prepare` `host_report_resendable` `host_cmd_resendable` `host_submit_self` `host_remote_cmd_resend` `host_remote_cmd` `host_ask_leader` `host_deadline_us` `host_past_deadline` `host_inode_resendable` `host_inode_peer_done` `host_inode_rpc_peer` `host_inode_forward` `host_fwd_opid` `host_fwd_create` `host_fwd_lookup` `host_fwd_getattr` `host_fwd_hold` `host_fwd_flock` `host_fwd_append` `host_fwd_unlink` `host_fwd_link` `host_fwd_rename` `host_fwd_lookup_path` `host_fwd_readdir` `host_fwd_setattr` `host_fwd_truncate_opid` `host_fwd_getchunks` `host_fwd_report` `host_serving_forward_restore` `host_fwd_readlink`
 
 Logs: no keyed lines in [diagnostics](diagnostics.md).
 
@@ -194,7 +194,7 @@ State: `host_group.arc[]` (apply-result ring, seqlock slots written by `host_app
 
 Entry points: none public. In file: `host_propose`, `host_propose_wait`, `host_wait_verdict`, `host_wait_settled`, `host_wait_refs` (called by the writing handlers), `host_bg_propose` (GC and background passes).
 
-Functions: `propose_q_add` `propose_q_sub` `propose_q_busy` `host_durable_synced_mode` `host_durable_synced` `host_note_durable_synced` `host_mark_durable_covered` `host_tag_bad` `host_tag_refused` `host_kv_pressure` `host_admit` `host_submit_serves_forward` `host_forward_refused` `host_propose_impl` `host_stage_hint_one` `host_propose_hinted` `host_arc_read` `host_arc_verdict` `host_apply_rc` `host_arc_apply_us` `host_wait_verdict` `host_wait_settled` `host_propose_mode` `host_propose` `host_propose_wait_idx_impl` `host_propose_wait_idx` `host_propose_wait` `host_bg_propose` `host_wait_ref_groups` `host_wait_refs` `host_wait_refs_each`
+Functions: `propose_q_add` `propose_q_sub` `propose_q_busy` `host_durable_synced_mode` `host_durable_synced` `host_note_durable_synced` `host_mark_durable_covered` `host_tag_bad` `host_tag_refused` `host_kv_pressure` `host_admit` `host_submit_serves_forward` `host_forward_refused` `host_propose_impl` `host_stage_hint_coord` `host_stage_hint_one` `host_propose_hinted` `host_arc_read` `host_arc_verdict` `host_apply_rc` `host_arc_apply_us` `host_wait_verdict` `host_wait_settled` `host_propose_mode` `host_propose` `host_propose_wait_idx_impl` `host_propose_wait_idx` `host_propose_wait` `host_bg_propose` `host_wait_ref_groups` `host_wait_refs` `host_wait_refs_each`
 
 Logs: `raft-host` lines from `host_tag_refused`, `host_admit`
 
@@ -448,7 +448,7 @@ State: `trunc_age[]` (first-seen time of each history entry) and `trunc_work[]` 
 
 Entry points: none public. In file: `host_gc_trunc_pass` (the GC thread).
 
-Functions: `trunc_slot` `trunc_sweep_due` `trunc_pick` `trunc_work_drop` `trunc_pass_room` `trunc_scan_cb` `trunc_lanes_stamps` `trunc_stamps` `host_gc_trunc_pass`
+Functions: `trunc_hash` `trunc_slot` `trunc_stride` `trunc_sweep_due` `trunc_work_slot` `trunc_pick` `trunc_work_drop` `trunc_pass_room` `trunc_scan_cb` `trunc_lanes_stamps` `trunc_stamps` `host_gc_trunc_pass`
 
 Logs: no keyed lines in [diagnostics](diagnostics.md).
 

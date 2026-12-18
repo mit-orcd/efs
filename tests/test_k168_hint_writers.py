@@ -3,7 +3,7 @@
 
 A hint reaches a client through `leader_hint`, `primary_id`, a hint out-pointer (`*hint =`, `*leader_hint =`,
 `*primary_id =`) and `set_inode_rc(..., EFS_ERR_NOT_PRIMARY, x)`. Those are the SINKS. The rule is on sinks, not on names:
- 1. a raw pick (host_pick_peer / host_fwd_leader_pick: a forward target, no liveness) is only ever the right-hand side of
+ 1. a raw pick (host_pick_probe / host_pick_peer / host_fwd_leader_pick: a forward target, no liveness) is only ever the right-hand side of
     an assignment to a plain variable (rid, peer, first, target, gs->leader), never an argument or a returned value, so it
     cannot travel into a sink through a helper argument;
  2. every sink takes its value from an allowlisted source: a constant none (-1, 0), a liveness-checked helper
@@ -25,7 +25,7 @@ read_proof = csrc.module('read_proof')
 # recovery, view and termination-query exits use the local ReadIndex hint.
 # K379 adds three in host_trunc_stamps_serve: host_hint_leader when not leader, the local -1 and the ReadIndex hint.
 EXPECTED = (246, 23, 12, 0)  # (raft_host.c sinks, functions with raw picks, read_proof.c sinks, its raw picks); K211 piece 2 added a local carrier, host_turn_retire's `int hint = -1` (never stored in a reply), and the turn redirect of server_raft_host_append: its hint is host_append_site's member (the group views' leader of both, else the lowest member voting in both, never a raw pick) and is dropped when host_peer_believed_down; K205 added the constant none of host_submit_self's out-of-memory reply; K165 added two local carriers: `pctx.base.hint = hint` (host_ug_pin_victim, copy of host_ug_pin's) and `int hint = -1` (the REPORT wrapper), neither is stored in a reply; K189 added one such local, host_aborted_busy's `hint = -1` for its ReadIndex (the answer it changes is BUSY, which carries no hint), and host_pub_unit_commit's `hh = -1` for its ReadIndex (its answers, REPORT_ABORTED and STALE, carry no hint) Merge e0516c81d (Dec 2, the append candidate) added two sinks: host_resolve_caught_up's `*hint = fast_hint` and one more in its single-append path; counted here by the coordinator at the landing after it, not classified by their author. K296 added two: the rights-holder query's not-leader exit (view.leader or host_hint_peer) and its ReadIndex hint. K283 added one local carrier, host_resolve_batch's `hint = -1` for its proposals and wait, never stored in a reply. K329 added one (a session question asked of a member that does not lead answers host_hint_leader) and removed two `*hint=reply.leader_hint` lines, two sinks each: the session owner's hint is no longer passed on to the client.
-RAW = ('host_pick_peer', 'host_fwd_leader_pick')
+RAW = ('host_pick_probe', 'host_pick_peer', 'host_fwd_leader_pick')
 RAW_VARS = {'rid', 'peer', 'first', 'target'}  # the variables a raw pick may be stored in (plus gs->leader, a status line)
 HINT_VARS = {'hint', 'lid', 'hh', 'preferred'}  # locals holding a hint; each assignment to one is checked too
 FUNCS = {'host_hint_peer', 'host_hint_leader', 'host_halted_hint', 'host_reply_hint', 'efs_raft_leader',
@@ -108,6 +108,11 @@ fa = src.index('static int host_forward_refused(')
 body = src[fa:src.index('\n}\n', fa)]
 assert re.match(r'static int host_forward_refused\(struct efs_raft_host \*h, uint8_t group, int \*leader_hint\)', body), body[:120]
 assert 'host_hint_leader(h, group)' in body, body
+# Only these two raw wrappers may call the shared ranking function.
+assert sorted(re.findall(r'^(?!static ).*host_pick_peer_from\(.*', src, re.M)) == sorted([
+    '    return host_pick_peer_from(h, groups, ng, skip, NULL);',
+    '    return host_pick_peer_from(h, &group, 1, skip, cursor);',
+])
 n_sinks, n_raw = scan(src)
 rp_sinks, rp_raw = scan(read_proof)
 # A new sink changes these counts: classify it (allowlist, or a fix), then update the numbers.

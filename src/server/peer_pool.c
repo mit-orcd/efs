@@ -373,7 +373,6 @@ static struct efs_conn *peer_conn_get(const char *host, uint16_t port, int cls,
     if (!p)
         return NULL;
 
-    uint64_t now = peer_now_ms();
     int begin = cls == PEER_DATA ? 0 : cls == PEER_READ ? EFS_PEER_DATA_CONNS :
                 EFS_PEER_DATA_CONNS + EFS_PEER_READ_CONNS;
     int end = cls == PEER_DATA ? EFS_PEER_DATA_CONNS :
@@ -381,6 +380,9 @@ static struct efs_conn *peer_conn_get(const char *host, uint16_t port, int cls,
               EFS_PEER_CONNS_PER_NODE;
     pthread_cond_t *cv = &p->cv[cls];
     pthread_mutex_lock(&p->lock);
+    /* A release while we waited can advance both reaped_ms and last_ok_ms.
+     * Sample under the lock so unsigned elapsed times cannot underflow. */
+    uint64_t now = peer_now_ms();
     /* Down-cooldown: don't even try to connect to a peer that has failed
      * repeatedly; the caller treats NULL as "peer down" and skips it fast. */
     if (p->down_until_ms > now) {

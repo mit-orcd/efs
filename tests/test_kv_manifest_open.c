@@ -1,0 +1,284 @@
+/* K407: a MANIFEST that cannot be opened or read in full refuses the store
+ * open and deletes no segment file. Only a MANIFEST that does not exist
+ * (ENOENT) means an empty store. Real store directories, real KV code; the
+ * injected faults are the stdio calls of kv_lsm.c, redirected at compile time
+ * (the same way test_kv_wal_faults.py reaches static code). No old format and
+ * no timing assumption. */
+#include "efs/common.h"
+#include "efs/kv.h"
+#include "efs/kv_lsm.h"
+#include <assert.h>
+#include <dirent.h>
+#include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <unistd.h>
+#include "test_tmpdir.h"
+
+static int failures;
+static const char *g_case = "setup";
+static char g_root[EFS_TEST_PATH];
+static char g_dir[EFS_TEST_PATH + 32];
+static unsigned g_n;
+
+#define CHECK(cond, msg)                                                      \
+    do {                                                                      \
+        if (!(cond)) {                                                        \
+            fprintf(stderr, "FAIL %s: %s (%s:%d)\n", g_case, msg, __FILE__, __LINE__); \
+            failures++;                                                       \
+        }                                                                     \
+    } while (0)
+
+/* Fault state read by the redirected calls below. */
+static int f_open_errno, f_read_at, f_read_calls, f_read_err;
+static FILE *fault_fopen(const char *path, const char *mode);
+static char *fault_fgets(char *s, int n, FILE *f);
+static int fault_ferror(FILE *f);
+
+#define fopen fault_fopen
+#define fgets fault_fgets
+#define ferror fault_ferror
+#include "../src/kv/kv_lsm.c"
+#undef fopen
+#undef fgets
+#undef ferror
+
+static FILE *fault_fopen(const char *path, const char *mode)
+{
+    size_t n = strlen(path);
+
+    if (f_open_errno && mode[0] == 'r' && n >= 9 && strcmp(path + n - 9, "/MANIFEST") == 0) {
+        errno = f_open_errno;
+        return NULL;
+    }
+    return fopen(path, mode);
+}
+
+/* The read_at-th line read of the MANIFEST fails: NULL, and the stream reports an error. */
+static char *fault_fgets(char *s, int n, FILE *f)
+{
+    if (f_read_at && ++f_read_calls == f_read_at) {
+        f_read_err = 1;
+        return NULL;
+    }
+    return fgets(s, n, f);
+}
+
+static int fault_ferror(FILE *f)
+{
+    return f_read_err || ferror(f);
+}
+
+struct seg {
+    char name[64];
+    off_t size;
+};
+static struct seg g_segs[16];
+static unsigned g_nsegs;
+
+static void new_dir(void)
+{
+    snprintf(g_dir, sizeof(g_dir), "%s/c%u", g_root, ++g_n);
+    assert(!mkdir(g_dir, 0700));
+}
+
+static struct efs_kv *open_store(void)
+{
+    struct efs_kv_lsm_cfg cfg;
+
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.sync_mode = EFS_KV_LSM_NOSYNC;
+    cfg.l0_max = 3;
+    return efs_kv_lsm_open(g_dir, &cfg);
+}
+
+/* Two flushes: two L0 segments, both listed in MANIFEST. */
+static void build_store(void)
+{
+    struct efs_kv *kv;
+    char k[32], v[32];
+    uint32_t l0 = 0, l1 = 0;
+
+    new_dir();
+    kv = open_store();
+    assert(kv);
+    for (int pass = 0; pass < 2; pass++) {
+        for (int i = 0; i < 50; i++) {
+            snprintf(k, sizeof(k), "k%d_%03d", pass, i);
+            snprintf(v, sizeof(v), "v%d_%03d", pass, i);
+            assert(efs_kv_put(kv, (const uint8_t *)k, (uint32_t)strlen(k),
+                              (const uint8_t *)v, (uint32_t)strlen(v)) == EFS_OK);
+        }
+        assert(efs_kv_lsm_flush(kv) == EFS_OK);
+    }
+    assert(efs_kv_lsm_seg_count(kv, &l0, &l1) == EFS_OK);
+    assert(l0 == 2 && l1 == 0);
+    efs_kv_lsm_close(kv);
+}
+
+static void snapshot_segs(void)
+{
+    DIR *d = opendir(g_dir);
+    struct dirent *de;
+
+    assert(d);
+    g_nsegs = 0;
+    while ((de = readdir(d))) {
+        size_t n = strlen(de->d_name);
+        char p[EFS_TEST_PATH + 128];
+        struct stat st;
+
+        if (strncmp(de->d_name, "seg-", 4) != 0 || n < 9 || strcmp(de->d_name + n - 4, ".sst") != 0)
+            continue;
+        assert(g_nsegs < 16);
+        snprintf(p, sizeof(p), "%s/%s", g_dir, de->d_name);
+        assert(!stat(p, &st));
+        snprintf(g_segs[g_nsegs].name, sizeof(g_segs[g_nsegs].name), "%s", de->d_name);
+        g_segs[g_nsegs].size = st.st_size;
+        g_nsegs++;
+    }
+    closedir(d);
+    assert(g_nsegs == 2);
+}
+
+static int segs_intact(void)
+{
+    for (unsigned i = 0; i < g_nsegs; i++) {
+        char p[EFS_TEST_PATH + 128];
+        struct stat st;
+
+        snprintf(p, sizeof(p), "%s/%s", g_dir, g_segs[i].name);
+        if (stat(p, &st) != 0 || st.st_size != g_segs[i].size)
+            return 0;
+    }
+    return 1;
+}
+
+static int manifest_exists(void)
+{
+    char p[EFS_TEST_PATH + 64];
+    struct stat st;
+
+    snprintf(p, sizeof(p), "%s/MANIFEST", g_dir);
+    return stat(p, &st) == 0;
+}
+
+/* A store that was refused: no segment file gone, MANIFEST kept, and a clean
+ * open afterwards still reads the data. */
+static void check_refused(struct efs_kv *kv)
+{
+    struct efs_kv *again;
+    uint8_t buf[64];
+    uint32_t len = sizeof(buf);
+
+    CHECK(kv == NULL, "open refused");
+    if (kv)
+        efs_kv_lsm_close(kv);
+    CHECK(segs_intact(), "every segment file still there, same size");
+    CHECK(manifest_exists(), "MANIFEST kept");
+    again = open_store();
+    CHECK(again != NULL, "store opens once the fault is gone");
+    if (again) {
+        CHECK(efs_kv_get(again, (const uint8_t *)"k1_010", 6, buf, &len) == EFS_OK &&
+              len == 6 && memcmp(buf, "v1_010", 6) == 0, "data readable after the refusal");
+        efs_kv_lsm_close(again);
+    }
+}
+
+static void refused(const char *name, int open_errno, int read_at)
+{
+    struct efs_kv *kv;
+
+    g_case = name;
+    build_store();
+    snapshot_segs();
+    f_open_errno = open_errno;
+    f_read_at = read_at;
+    f_read_calls = 0;
+    f_read_err = 0;
+    kv = open_store();
+    f_open_errno = 0;
+    f_read_at = 0;
+    f_read_err = 0;
+    check_refused(kv);
+}
+
+/* The same open with the real EACCES from mode 000, not an injected one. */
+static void eacces_real(void)
+{
+    char m[EFS_TEST_PATH + 64];
+    struct efs_kv *kv;
+
+    g_case = "EACCES on open (chmod 000)";
+    if (geteuid() == 0) {
+        /* root opens a mode 000 file; the injected EACCES cases above cover the errno */
+        printf("test_kv_manifest_open: SKIP chmod 000 case (running as root)\n");
+        return;
+    }
+    build_store();
+    snapshot_segs();
+    snprintf(m, sizeof(m), "%s/MANIFEST", g_dir);
+    CHECK(chmod(m, 0) == 0, "chmod MANIFEST 000");
+    kv = open_store();
+    CHECK(chmod(m, 0600) == 0, "chmod MANIFEST back to 0600");
+    check_refused(kv);
+}
+
+static void control_reopen(void)
+{
+    struct efs_kv *kv;
+    uint8_t buf[64];
+    uint32_t len = sizeof(buf);
+
+    g_case = "control: normal reopen";
+    build_store();
+    snapshot_segs();
+    kv = open_store();
+    CHECK(kv != NULL, "open");
+    if (kv) {
+        CHECK(efs_kv_get(kv, (const uint8_t *)"k0_000", 6, buf, &len) == EFS_OK && len == 6,
+              "value readable after reopen");
+        efs_kv_lsm_close(kv);
+    }
+    CHECK(segs_intact(), "segment files intact after a normal reopen");
+}
+
+static void control_fresh(void)
+{
+    struct efs_kv *kv;
+    uint32_t l0 = 1, l1 = 1;
+
+    g_case = "control: new empty directory (ENOENT) starts";
+    new_dir();
+    kv = open_store();
+    CHECK(kv != NULL, "empty directory opens");
+    if (kv) {
+        CHECK(efs_kv_lsm_seg_count(kv, &l0, &l1) == EFS_OK && l0 == 0 && l1 == 0, "no segments");
+        efs_kv_lsm_close(kv);
+    }
+}
+
+int main(void)
+{
+    efs_test_path(g_root, sizeof(g_root), "efs-kv-manifest-open-XXXXXX");
+    assert(efs_test_mkdtemp(g_root));
+
+    control_reopen();
+    control_fresh();
+    refused("EACCES on open (injected)", EACCES, 0);
+    refused("EIO on open (injected)", EIO, 0);
+    refused("ENFILE on open (injected)", ENFILE, 0);
+    refused("EMFILE on open (injected)", EMFILE, 0);
+    refused("read error in the middle of MANIFEST", 0, 3);
+    eacces_real();
+
+    if (failures) {
+        fprintf(stderr, "test_kv_manifest_open: %d failure(s)\n", failures);
+        return 1;
+    }
+    printf("test_kv_manifest_open: OK\n");
+    return 0;
+}

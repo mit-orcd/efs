@@ -395,6 +395,7 @@ struct host_lock_wait {
 
 
 struct efs_raft_host {
+    int probe_next[HOST_NGROUPS]; /* relaxed, per-group fallback only */
     struct efs_telemetry *telemetry; /* immutable until host workers stop */
     struct host_kv_worker *kv_worker_p;           /* pump only (K127): the pump's workers, */
     struct host_checkpoint_worker *ckpt_worker_p; /* read by host_workers_quiesce on the pump */
@@ -557,6 +558,8 @@ struct efs_raft_host {
     uint32_t reap_cursor_len[HOST_NGROUPS];
     uint8_t trunc_cursor[HOST_NGROUPS][11];
     uint32_t trunc_cursor_len[HOST_NGROUPS];
+    uint8_t trunc_scan_nonempty[HOST_NGROUPS]; /* GC thread, one flag per cursor */
+    uint64_t stage_hint_unasked; /* Atomic count of stage hints skipped for unhosted coordinators. */
     uint8_t orphan_cursor[HOST_NGROUPS][11];
     uint32_t orphan_cursor_len[HOST_NGROUPS];
     uint8_t orphan_discovery_cursor[HOST_NGROUPS][EFS_KV_KEY_MAX];
@@ -5678,8 +5681,8 @@ static int host_peer_hosts(struct efs_raft_host *h, int rid, const uint8_t *grou
  * marked down: a preference, so a mistaken verdict never leaves a request without a peer. A leader that did
  * not answer, or is marked, is passed over only on a first try (skip < 0); a marked remembered one is also
  * forgotten. Named again after another member answered, it is picked. */
-static int host_pick_peer(struct efs_raft_host *h, const uint8_t *groups, int ng,
-                          int skip)
+static int host_pick_peer_from(struct efs_raft_host *h, const uint8_t *groups, int ng,
+                          int skip, int *cursor)
 {
     uint32_t missed, marked;
     int rid, best = -1, rank = 3;
@@ -5700,7 +5703,17 @@ static int host_pick_peer(struct efs_raft_host *h, const uint8_t *groups, int ng
             }
         }
     }
-    for (rid = 0; rid < __atomic_load_n(&h->n,__ATOMIC_ACQUIRE); rid++) {
+    /* K397: a failed RPC can consume the entire routing window. Start
+     * the next blind probe after this pick, even across calls. Only ties
+     * rotate. Concurrent probes may share a start, never a leader hint. */
+    int n = __atomic_load_n(&h->n, __ATOMIC_ACQUIRE);
+    int start = cursor ? __atomic_load_n(cursor, __ATOMIC_RELAXED) : 0;
+    if (start >= n)
+        start = 0;
+    for (int i = 0; i < n; i++) {
+        rid = start + i;
+        if (rid >= n)
+            rid -= n;
         if (rid == h->raft_id || rid == skip)
             continue;
         int r = marked >> rid & 1u ? 2 : missed >> rid & 1u ? 1 : 0;
@@ -5709,7 +5722,20 @@ static int host_pick_peer(struct efs_raft_host *h, const uint8_t *groups, int ng
             rank = r;
         }
     }
+    if (cursor && best >= 0)
+        __atomic_store_n(cursor, best + 1, __ATOMIC_RELAXED);
     return best;
+}
+
+static int host_pick_peer(struct efs_raft_host *h, const uint8_t *groups, int ng, int skip)
+{
+    return host_pick_peer_from(h, groups, ng, skip, NULL);
+}
+
+static int host_pick_probe(struct efs_raft_host *h, uint8_t group, int skip)
+{
+    int *cursor = (group >> 1) < HOST_NGROUPS ? &h->probe_next[group >> 1] : NULL;
+    return host_pick_peer_from(h, &group, 1, skip, cursor);
 }
 
 /* K168: what this member knows about a peer's liveness, as the packer's placement
@@ -6144,7 +6170,7 @@ static int host_remote_cmd_impl(struct efs_raft_host *h, uint8_t group,
          * mutation wait, past HOST_FIN_MAX_NS, so the stranded PREPAREs
          * made the client's unlink BUSY for its whole budget (Task FF). */
         if ((rid < 0 || rid == h->raft_id || rid == skip) && !host_local_view(h, group))
-            rid = host_pick_peer(h, &group, 1, skip);
+            rid = host_pick_probe(h, group, skip);
         if (rid < 0 || rid == h->raft_id || rid == skip) {
             if (host_past_deadline(&end))
                 return EFS_ERR_NOT_PRIMARY;
@@ -8757,6 +8783,27 @@ static int host_get_dir_row(struct efs_raft_host *h, efs_ino_t ino, uint8_t *cov
     return rc;
 }
 
+/* K381: the hint helper deliberately treats an unreadable decision as no
+ * hint. Count placement refusals here, without counting ordinary transaction
+ * reads or treating a hosted leader change as an unhosted coordinator. */
+static int host_stage_hint_coord(void *user, const struct efs_txid *t, uint32_t shard, int *dec)
+{
+    struct efs_raft_host *h = user;
+    uint8_t group = efs_raft_shard_group(shard);
+
+#if EFS_FAULTS
+    host_coord_assert_no_view();
+#endif
+    if (host_hosts(h, group))
+        return host_txn_coord(h, t, shard, dec);
+
+    uint64_t skipped = __atomic_add_fetch(&h->stage_hint_unasked, 1, __ATOMIC_RELAXED);
+    if (skipped && !(skipped & (skipped - 1)))
+        efs_telemetry_log(0, "raft-host: stage abort hint skipped: coordinator group %u unhosted, "
+                          "stage_hint_unasked=%llu\n", group, (unsigned long long)skipped);
+    return EFS_ERR_NOT_PRIMARY;
+}
+
 /* K136: the PREPARE of a publication stage carries, after the record, the txid of the owner of the stage
  * already on that chunk when this group's leader read its transaction decided ABORT (zero: none). The
  * apply reaps by that value alone, so every member of the group acts on the same bytes whatever the
@@ -8779,7 +8826,7 @@ static void host_stage_hint_one(struct efs_raft_host *h, uint8_t *cmd, uint32_t 
         cmd[off + 2] != EFS_KV_KIND_CHUNK || clen - (off + klen) != EFS_PUB_STAGE_PREPARE_LEN)
         return;
     memcpy(t.bytes, cmd + 2, 16);
-    (void)efs_meta_pub_stage_abort_hint(h->kv, cmd + off, klen, &t, host_txn_coord, h,
+    (void)efs_meta_pub_stage_abort_hint(h->kv, cmd + off, klen, &t, host_stage_hint_coord, h,
                                         cmd + off + klen + EFS_PUB_STAGE_LEN);
 }
 
@@ -13482,23 +13529,71 @@ static int host_gc_expiry_groups(struct efs_raft_host *h)
 #define TRUNC_PASS_PROPOSALS 128u
 #define TRUNC_SWEEP_MIN_AGE_NS (2000ull * 1000000ull)
 #define TRUNC_AGE_SLOTS 4096u
+#define TRUNC_AGE_PROBES 8u
 static struct { efs_ino_t ino; uint64_t target, first_ns; } trunc_age[TRUNC_AGE_SLOTS]; /* GC thread only */
-static struct { efs_ino_t ino; uint64_t target; } trunc_work[TRUNC_AGE_SLOTS]; /* GC thread only */
+static struct { efs_ino_t ino; uint64_t target, seen_ns; } trunc_work[TRUNC_AGE_SLOTS]; /* GC thread only */
+static uint64_t trunc_hash(efs_ino_t ino, uint64_t target)
+{
+    return (ino ^ target * 0xC2B2AE3D27D4EB4Full) * 0x9E3779B97F4A7C15ull;
+}
 static uint32_t trunc_slot(efs_ino_t ino, uint64_t target)
 {
-    return (uint32_t)(((ino ^ target * 0xC2B2AE3D27D4EB4Full) * 0x9E3779B97F4A7C15ull) >> 52) % TRUNC_AGE_SLOTS;
+    return (uint32_t)(trunc_hash(ino, target) >> 52) % TRUNC_AGE_SLOTS;
+}
+/* Use different hash bits for the step so colliding home slots do not
+ * also share every alternative. An odd step visits distinct slots in
+ * the power-of-two table. Identical probe sets can still fill. */
+static uint32_t trunc_stride(efs_ino_t ino, uint64_t target)
+{
+    return (uint32_t)((trunc_hash(ino, target) >> 40) % TRUNC_AGE_SLOTS) | 1u;
 }
 /* 1 when (ino, target) was first seen at least TRUNC_SWEEP_MIN_AGE_NS ago. */
 static int trunc_sweep_due(efs_ino_t ino, uint64_t target, uint64_t now)
 {
-    uint32_t slot = trunc_slot(ino, target);
-    if (trunc_age[slot].ino != ino || trunc_age[slot].target != target) {
-        trunc_age[slot].ino = ino;
-        trunc_age[slot].target = target;
-        trunc_age[slot].first_ns = now;
-        return 0;
+    /* No holes are created: the first empty slot ends the search. When
+     * saturated, replace the oldest first sighting only after its full
+     * grace interval (including the exact due instant). This lets young
+     * residents mature under frequent scans. Excess contenders can wait
+     * or lose age under sustained pressure, never inherit another age. */
+    uint32_t home = trunc_slot(ino, target), victim = home;
+    uint32_t stride = trunc_stride(ino, target);
+    for (uint32_t i = 0; i < TRUNC_AGE_PROBES; i++) {
+        uint32_t slot = (home + i * stride) % TRUNC_AGE_SLOTS;
+        if (!trunc_age[slot].ino) {
+            victim = slot;
+            break;
+        }
+        if (trunc_age[slot].ino == ino && trunc_age[slot].target == target) {
+            uint64_t first = trunc_age[slot].first_ns;
+            return now >= first && now - first >= TRUNC_SWEEP_MIN_AGE_NS;
+        }
+        if (trunc_age[slot].first_ns < trunc_age[victim].first_ns)
+            victim = slot;
     }
-    return now - trunc_age[slot].first_ns >= TRUNC_SWEEP_MIN_AGE_NS;
+    uint64_t first = trunc_age[victim].first_ns;
+    if (trunc_age[victim].ino && (now < first || now - first <= TRUNC_SWEEP_MIN_AGE_NS))
+        return 0;
+    trunc_age[victim].ino = ino;
+    trunc_age[victim].target = target;
+    trunc_age[victim].first_ns = now;
+    return 0;
+}
+/* A work-slot collision must not restart both lane rounds on every pass.
+ * Search past holes left by drop. Prefer a free slot, then the least
+ * recently seen choice in this bounded window. Eviction can lose a
+ * preference, never the age check or the committed progress of a lane. */
+static uint32_t trunc_work_slot(efs_ino_t ino)
+{
+    uint32_t first = trunc_slot(ino, 0), stride = trunc_stride(ino, 0), best = first;
+    for (unsigned i = 0; i < TRUNC_AGE_PROBES; i++) {
+        uint32_t w = (first + i * stride) % TRUNC_AGE_SLOTS;
+        if (trunc_work[w].ino == ino)
+            return w;
+        if (trunc_work[best].ino &&
+            (!trunc_work[w].ino || trunc_work[w].seen_ns < trunc_work[best].seen_ns))
+            best = w;
+    }
+    return best;
 }
 /* K282: the entry to sweep, as an index into hist, or -1 while none is old enough. Every entry has its own age, so a
  * shrink every second does not keep the newest one young for ever. A sweep of an entry covers all older ones and its
@@ -13511,21 +13606,26 @@ static int trunc_pick(efs_ino_t ino, const struct efs_fence_history *hist, uint6
     for (uint32_t k = hist->count; k-- > 0;)
         if (trunc_sweep_due(ino, hist->entries[k].epoch, now) && pick < 0)
             pick = (int)k;
-    uint32_t w = (uint32_t)((ino * 0x9E3779B97F4A7C15ull) >> 52) % TRUNC_AGE_SLOTS;
-    if (trunc_work[w].ino == ino)
+    uint32_t w = trunc_work_slot(ino);
+    if (trunc_work[w].ino == ino) {
         for (uint32_t k = 0; k < hist->count; k++)
-            if (hist->entries[k].epoch == trunc_work[w].target)
+            if (hist->entries[k].epoch == trunc_work[w].target) {
+                trunc_work[w].seen_ns = now;
                 return (int)k;
+            }
+        trunc_work[w].ino = 0;
+    }
     if (pick >= 0) {
         trunc_work[w].ino = ino;
         trunc_work[w].target = hist->entries[pick].epoch;
+        trunc_work[w].seen_ns = now;
     }
     return pick;
 }
 /* The held entry cannot finish (a lane already reached a newer target): choose again at the next pass. */
 static void trunc_work_drop(efs_ino_t ino)
 {
-    uint32_t w = (uint32_t)((ino * 0x9E3779B97F4A7C15ull) >> 52) % TRUNC_AGE_SLOTS;
+    uint32_t w = trunc_work_slot(ino);
     if (trunc_work[w].ino == ino)
         trunc_work[w].ino = 0;
 }
@@ -13544,6 +13644,7 @@ struct trunc_scan_ctx {
     efs_ino_t ino[TRUNC_SCAN_INODES];
     uint64_t gen[TRUNC_SCAN_INODES];
     uint32_t n, skip_len;
+    int malformed;
     uint8_t skip[11];
 };
 static int trunc_scan_cb(void *user, const uint8_t *key, uint32_t klen,
@@ -13552,8 +13653,13 @@ static int trunc_scan_cb(void *user, const uint8_t *key, uint32_t klen,
     struct trunc_scan_ctx *c = user;
     if (klen == c->skip_len && !memcmp(key, c->skip, klen))
         return 0;
-    if (klen != 11 || key[2] != EFS_KV_KIND_TRUNC_PENDING || vlen != 8)
+    /* Keep scanning for independent work. An invalid marker cannot
+     * authorize even a lookup, and the page cannot certify a drain. */
+    if (klen != 11 || key[2] != EFS_KV_KIND_TRUNC_PENDING || vlen != 8 ||
+        !rd64be(key + 3) || !rd64be(val)) {
+        c->malformed = 1;
         return 0;
+    }
     c->ino[c->n] = rd64be(key + 3);
     c->gen[c->n] = rd64be(val);
     return ++c->n == TRUNC_SCAN_INODES;
@@ -13565,36 +13671,59 @@ static int host_trunc_ask(struct efs_raft_host *h, uint8_t group, const uint8_t 
 /* What the applied stamps say about `lanes` for the history entry `target`. st[0]: swept to it. st[1]: held by a
  * sweep of a newer entry. st[2]: the sum of (cursor + 1) over the lanes a sweep of exactly `target` holds; it grows
  * while a long lane moves. */
-static void trunc_lanes_stamps(struct efs_kv *kv, efs_ino_t ino, uint64_t gen, uint64_t lanes, uint64_t target,
+static int trunc_lanes_stamps(struct efs_kv *kv, efs_ino_t ino, uint64_t gen, uint64_t lanes, uint64_t target,
                                uint64_t st[3])
 {
+    /* Missing generation/lane: nothing stamped, a sweep may initialize it.
+     * Publish the group only after every requested lane has been read. */
+    uint64_t swept = 0, held = 0, progress = 0;
     st[0] = st[1] = st[2] = 0;
     for (uint8_t lane = 0; lane < EFS_META_LANES; lane++) {
-        uint64_t bit = 1ull << lane, at = 0, reached = 0, next = 0;
+        uint64_t bit = 1ull << lane, at, reached, next;
         if (!(lanes & bit))
             continue;
-        if (efs_meta_get_lane_swept(kv, ino, gen, lane, &at) == EFS_OK && at >= target)
-            st[0] |= bit;
-        else if (efs_meta_get_lane_sweep_target(kv, ino, gen, lane, &reached) == EFS_OK && reached > target)
-            st[1] |= bit;
+        int rc = efs_meta_get_lane_swept(kv, ino, gen, lane, &at);
+        if (rc == EFS_ERR_NOT_FOUND)
+            continue;
+        if (rc != EFS_OK)
+            return rc;
+        if (at >= target) {
+            swept |= bit;
+            continue;
+        }
+        rc = efs_meta_get_lane_sweep_target(kv, ino, gen, lane, &reached);
+        if (rc == EFS_ERR_NOT_FOUND)
+            continue;
+        if (rc != EFS_OK)
+            return rc;
+        if (reached > target)
+            held |= bit;
         else if (reached == target) {
-            (void)efs_meta_get_lane_sweep_next(kv, ino, gen, lane, &next);
-            st[2] += next + 1;
+            rc = efs_meta_get_lane_sweep_next(kv, ino, gen, lane, &next);
+            if (rc == EFS_ERR_NOT_FOUND)
+                continue;
+            if (rc != EFS_OK)
+                return rc;
+            progress += next + 1;
         }
     }
+    st[0] = swept;
+    st[1] = held;
+    st[2] = progress;
+    return EFS_OK;
 }
-/* 1 with st filled. 0: not known, so not swept; counted, and the group is not asked again in this pass (`down`). */
+/* 1 with st filled. 0: unknown and counted. Do not ask a failed remote group again this pass. */
 static int trunc_stamps(struct efs_raft_host *h, uint8_t group, efs_ino_t ino, uint64_t gen, uint64_t lanes,
                         uint64_t target, unsigned *down, uint64_t st[3])
 {
     static uint64_t logged_us; /* GC thread only */
-    if (host_hosts(h, group)) {
-        trunc_lanes_stamps(h->kv, ino, gen, lanes, target, st);
-        return 1;
-    }
     int rc = EFS_ERR_BUSY;
     unsigned bit = 1u << (group >> 1);
-    if (!(*down & bit)) {
+    if (host_hosts(h, group)) {
+        rc = trunc_lanes_stamps(h->kv, ino, gen, lanes, target, st);
+        if (rc == EFS_OK)
+            return 1;
+    } else if (!(*down & bit)) {
         uint8_t req[TRUNC_STAMPS_REQ_LEN] = {EFS_MD_REQ_TRUNC_STAMPS};
         wr64be(req + 1, ino);
         wr64be(req + 9, gen);
@@ -13602,9 +13731,9 @@ static int trunc_stamps(struct efs_raft_host *h, uint8_t group, efs_ino_t ino, u
         wr64be(req + 25, target);
         rc = host_trunc_ask(h, group, req, st);
         if (rc == EFS_OK) {
-            st[0] &= lanes;
-            st[1] &= lanes;
-            if (!(st[0] & st[1]))
+            /* SWEEP_DONE trusts this answer. Neither mask may name an
+             * unrequested lane, even if its other bits look plausible. */
+            if (!((st[0] | st[1]) & ~lanes) && !(st[0] & st[1]))
                 return 1;
             rc = EFS_ERR_PROTO;
         }
@@ -13650,9 +13779,19 @@ static struct trunc_pass_result host_gc_trunc_pass(struct efs_raft_host *h, uint
     int scan_rc = host_gc_scan_work(h, prefix, sizeof(prefix),
                                   c.skip_len ? c.skip : NULL, c.skip_len,
                                   trunc_scan_cb, &c, resume, &resume_len, sizeof(resume));
+    if (scan_rc < 0 || c.malformed)
+        __atomic_fetch_add(&h->s->gc_scan_errors, 1, __ATOMIC_RELAXED);
     if (scan_rc < 0)
         return result;
-    __atomic_store_n(&h->s->gc_trunc_seen[group == 0 ? 0 : 1], c.n, __ATOMIC_RELAXED);
+    /* A page can consist entirely of tombstones or the inclusive
+     * resume key. Keep the last positive sample until a complete
+     * traversal from the prefix start has seen no pending markers. */
+    if (!c.skip_len)
+        h->trunc_scan_nonempty[gi] = 0;
+    if (c.n || c.malformed)
+        h->trunc_scan_nonempty[gi] = 1;
+    if (c.n || (!scan_rc && !h->trunc_scan_nonempty[gi]))
+        __atomic_store_n(&h->s->gc_trunc_seen[gi], c.n, __ATOMIC_RELAXED);
 #if EFS_FAULTS
     {   /* D25 g6: hold the sweep (a stalled lane) while the file exists;
          * the pending count above stays live. */
@@ -13669,17 +13808,22 @@ static struct trunc_pass_result host_gc_trunc_pass(struct efs_raft_host *h, uint
         uint64_t target, pending = 0;
         int rc = efs_meta_apply_get_inode(h->kv, c.ino[i], &row);
 
+        /* A failed read leaves this marker for a later pass. Only a missing
+         * inode, a changed generation or a known empty history merits cleanup. */
+        if (rc != EFS_OK && rc != EFS_ERR_NOT_FOUND)
+            continue;
         memset(&hist, 0, sizeof(hist));
-
-        if (rc == EFS_OK && row.generation == c.gen[i])
+        if (rc == EFS_OK && row.generation == c.gen[i]) {
             rc = efs_meta_get_fence_history(h->kv, c.ino[i], row.generation,
                                             EFS_META_FENCE_INODE, &hist);
-        if (rc != EFS_OK || row.generation != c.gen[i] || !hist.count) {
-            /* Unlinked (or nothing left): RETIRE drops the pending key. */
+            if (rc != EFS_OK)
+                continue;
+        }
+        if (!hist.count) {
             cmd[0] = EFS_MD_CMD_RETIRE;
             wr64be(cmd + 1, c.ino[i]);
             wr64be(cmd + 9, c.gen[i]);
-            wr64be(cmd + 17, hist.count && rc == EFS_OK ? hist.entries[hist.count - 1].epoch : 1);
+            wr64be(cmd + 17, 1);
             if(host_gc_propose(h, ig, cmd, 25)==EFS_OK)result.progress++;
             budget--;
             continue;
@@ -13769,7 +13913,10 @@ static struct trunc_pass_result host_gc_trunc_pass(struct efs_raft_host *h, uint
     /* The scan may have filled a page that this time slice could not finish.
      * Resume after the last VISITED inode, never past unattempted candidates.
      * Partial/BUSY inodes retain their durable marker and return on the wrap. */
-    if (visited < c.n && visited) {
+    /* A full callback page stops before the LSM supplies a work
+     * cursor. Even if every row deferred without spending a proposal,
+     * resume after the last visited key so later rows get a turn. */
+    if (visited && (visited < c.n || (scan_rc > 0 && !resume_len))) {
         memcpy(h->trunc_cursor[gi], prefix, sizeof(prefix));
         wr64be(h->trunc_cursor[gi] + 3, c.ino[visited - 1]);
         h->trunc_cursor_len[gi] = 11;
@@ -17893,7 +18040,9 @@ static void host_trunc_stamps_serve(struct efs_raft_host *h, uint8_t group, cons
 {
     uint64_t ino = clen == TRUNC_STAMPS_REQ_LEN ? rd64be(cmd + 1) : 0;
     uint64_t gen = ino ? rd64be(cmd + 9) : 0, lanes = ino ? rd64be(cmd + 17) : 0, target = ino ? rd64be(cmd + 25) : 0;
-    int bad = !lanes;
+    /* Match the sweep apply contract. A zero target would make even
+     * a lane with swept_epoch == 0 appear complete. */
+    int bad = !gen || !lanes || !target;
     for (uint8_t lane = 0; lane < EFS_META_LANES; lane++)
         if ((lanes >> lane & 1) && efs_raft_shard_group(efs_kv_lane_shard(ino, lane)) != group)
             bad = 1;
@@ -17911,7 +18060,7 @@ static void host_trunc_stamps_serve(struct efs_raft_host *h, uint8_t group, cons
     if (!host_trunc_stamps_unready(h, group, &before))
         rc = host_read_index(h, group, &hint);
     if (rc == EFS_OK) {
-        trunc_lanes_stamps(h->kv, ino, gen, lanes, target, st);
+        rc = trunc_lanes_stamps(h->kv, ino, gen, lanes, target, st);
         if (host_trunc_stamps_unready(h, group, &after) || after != before)
             rc = EFS_ERR_BUSY;
     }
