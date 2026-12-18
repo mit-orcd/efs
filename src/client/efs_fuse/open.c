@@ -1019,10 +1019,20 @@ void efs_pending_create_free(struct efs_pending_create *entry)
     pthread_cond_broadcast(&g_pending_create_slot);
     pthread_mutex_unlock(&g_pending_create_mu);free(entry);
 }
+/* Set by unmount's drop: an identity queued after it (a late settle) is dropped here, never left on the list. */
+static int g_pending_create_closed;
 void efs_pending_create_queue(struct efs_pending_create *entry)
 {
     entry->next=NULL;
     pthread_mutex_lock(&g_pending_create_mu);
+    if(g_pending_create_closed) {
+        pthread_mutex_unlock(&g_pending_create_mu);
+        fprintf(stderr,"k372: queued identity dropped at unmount: parent=%llu seq=%llu (the session revoke fences the members; the outcome is not probed)\n",
+            (unsigned long long)entry->request.wire.create.parent,(unsigned long long)entry->request.wire.q.id.seq);
+        efs_client_create_drop(&entry->request);
+        efs_pending_create_free(entry);
+        return;
+    }
     struct efs_pending_create **tail=&g_pending_creates;
     while(*tail)tail=&(*tail)->next;
     *tail=entry;
@@ -1087,9 +1097,12 @@ static int efs_pending_create_drain(void)
     pthread_mutex_unlock(&g_pending_create_mu);
     if(!entry)return count?EFS_ERR_BUSY:EFS_OK;
     uint64_t now=stats_now_ms();
-    if(efs_client_session_fenced()) { /* the session ended: nothing under it can apply (create.c session check) */
-        fprintf(stderr,"k372: queued identity dropped, session fenced: parent=%llu seq=%llu\n",
+    if(efs_client_session_fenced()) {
+        /* The latch is the mount's, set by a FENCED reply from any shard; this identity's shard may not be among
+         * them, so a create there can still apply. Dropped with the outcome unknown, as at unmount. */
+        fprintf(stderr,"k372: queued identity dropped, session fenced, outcome unknown: parent=%llu seq=%llu (the name may appear)\n",
             (unsigned long long)entry->request.wire.create.parent,(unsigned long long)entry->request.wire.q.id.seq);
+        efs_client_create_drop(&entry->request);
         efs_pending_create_free(entry);
         return EFS_ERR_BUSY;
     }
@@ -1097,10 +1110,19 @@ static int efs_pending_create_drain(void)
         efs_pending_create_queue(entry);
         return EFS_ERR_BUSY;
     }
+    /* One attempt per step: the abandon's window is the pace gap, so it cannot hold the pass; the pace starts
+     * from the time the attempt ended. */
+    int abandon=entry->request.abandon && !entry->request.complete;
+    uint64_t previous=efs_client_rpc_deadline_ms();
+    if(abandon) {
+        uint64_t gap=entry->backoff_ms?entry->backoff_ms:1;
+        efs_client_rpc_set_deadline_ms(stats_now_ms()+gap);
+    }
     int rc=efs_pending_create_step(entry);
+    efs_client_rpc_set_deadline_ms(previous);
     if(rc==EFS_OK)return EFS_ERR_BUSY;
-    if(entry->request.abandon && !entry->request.complete)
-        efs_pending_abandon_pace(entry,now);
+    if(abandon && !entry->request.complete)
+        efs_pending_abandon_pace(entry,stats_now_ms());
     efs_pending_create_queue(entry);
     return rc;
 }
@@ -1109,11 +1131,13 @@ void efs_pending_create_drop_all(void)
     pthread_mutex_lock(&g_pending_create_mu);
     struct efs_pending_create *entry=g_pending_creates;
     g_pending_creates=NULL;
+    g_pending_create_closed=1;
     pthread_mutex_unlock(&g_pending_create_mu);
     while(entry) {
         struct efs_pending_create *next=entry->next;
         fprintf(stderr,"k372: queued identity dropped at unmount: parent=%llu seq=%llu (the session revoke fences the members; the outcome is not probed)\n",
             (unsigned long long)entry->request.wire.create.parent,(unsigned long long)entry->request.wire.q.id.seq);
+        efs_client_create_drop(&entry->request);
         efs_pending_create_free(entry);
         entry=next;
     }

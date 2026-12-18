@@ -2110,7 +2110,11 @@ int efs_client_create_abandon(struct efs_client_create_request *r, uint64_t end_
         /* Every status without a verdict (BUSY, NOT_PRIMARY, ERROR) waits and sends again until the deadline:
          * the pause doubles from 1 ms to a 100 ms ceiling, so an error-answering member sees about 600 sends a minute. */
         if(t==EFS_OK && reply.known)break;
-        usleep(pause_us);
+        /* No pause starts at or after the bound: the last one is cut to the time left. */
+        uint64_t now=efs_wait_now_ms();
+        if(now>=end_ms)break;
+        uint64_t left_us=(end_ms-now)*1000u;
+        usleep(pause_us<left_us?pause_us:(unsigned)left_us);
         pause_us=pause_us>=50000?100000:pause_us*2;
     }
     if(reply.known && reply.sealed) {
@@ -2125,9 +2129,6 @@ int efs_client_create_abandon(struct efs_client_create_request *r, uint64_t end_
         fprintf(stderr,"k372: create verdict known: parent=%llu seq=%llu rc=%d\n",
             (unsigned long long)r->wire.create.parent,(unsigned long long)r->wire.q.id.seq,rc);
     }
-    if(rc==EFS_ERR_IO && !(reply.known && reply.sealed))
-        fprintf(stderr,"k372: create outcome unknown at the bound: parent=%llu seq=%llu (the outcome is unknown and the name may appear)\n",
-            (unsigned long long)r->wire.create.parent,(unsigned long long)r->wire.q.id.seq);
     efs_client_rpc_set_deadline_ms(previous);
     return rc;
 }
@@ -2137,6 +2138,12 @@ int efs_client_create_reset(struct efs_client_create_request *r)
     if(!r)return EFS_ERR_INVAL;
     if(r->active && !r->complete)return EFS_ERR_BUSY;
     memset(r,0,sizeof(*r));return EFS_OK;
+}
+/* Ends the identity's opid slot for a request that is dropped unresolved (the caller logs the outcome). */
+void efs_client_create_drop(struct efs_client_create_request *r)
+{
+    if(r->active && !r->complete)opid_end(r->slot);
+    memset(r,0,sizeof(*r));
 }
 int efs_client_create_cancel(struct efs_client_create_request *r)
 {

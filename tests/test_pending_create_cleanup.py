@@ -24,8 +24,10 @@ static int efs_open_release_pending(efs_ino_t ino){assert(ino==42);return releas
 static int recorded;static uint64_t now_ms,rpc_deadline;static unsigned waits,busy_left,net_left;static int net_rc;
 /* The slot wait runs on the real monotonic clock; each wait announces itself on a pipe while it holds the mutex. */
 static int waiting[2];static unsigned slot_waits;
+/* vclock: the K372 pacing unit runs on a virtual clock; every other unit reads the real monotonic one. */
+static int vclock;static uint64_t vnow;
 uint64_t stats_now_ms(void);
-uint64_t stats_now_ms(void){struct timespec ts;clock_gettime(CLOCK_MONOTONIC,&ts);return (uint64_t)ts.tv_sec*1000+(uint64_t)ts.tv_nsec/1000000;}
+uint64_t stats_now_ms(void){if(vclock)return vnow;struct timespec ts;clock_gettime(CLOCK_MONOTONIC,&ts);return (uint64_t)ts.tv_sec*1000+(uint64_t)ts.tv_nsec/1000000;}
 static void announce(void){slot_waits++;assert(write(waiting[1],"w",1)==1);}
 #ifdef __APPLE__
 static int test_wait(pthread_cond_t *c,pthread_mutex_t *m,const struct timespec *t){announce();return pthread_cond_timedwait_relative_np(c,m,t);}
@@ -49,7 +51,14 @@ code+=structs+s[a:b]+r'''
 int efs_client_create_cancel(struct efs_client_create_request *r){assert(!r->attempted);cancels++;memset(r,0,sizeof(*r));return EFS_OK;}
 int efs_client_create_reset(struct efs_client_create_request *r){assert(r->complete);memset(r,0,sizeof(*r));return EFS_OK;}
 static int abandons; /* K372 (b): every abandon the drain sends; the stub has no verdict */
-int efs_client_create_abandon(struct efs_client_create_request *r,uint64_t end_ms){(void)end_ms;(void)r;abandons++;return EFS_ERR_IO;}
+static uint64_t window_max; /* the longest window an attempt was given (end minus its start) */
+int efs_client_create_abandon(struct efs_client_create_request *r,uint64_t end_ms){
+ (void)r;abandons++;
+ if(vclock){uint64_t t=stats_now_ms();if(end_ms>t&&end_ms-t>window_max)window_max=end_ms-t;vnow+=50;} /* an error answer costs 50 ms */
+ return EFS_ERR_IO;
+}
+static int drops; /* identities dropped with their opid slot ended */
+void efs_client_create_drop(struct efs_client_create_request *r){drops++;memset(r,0,sizeof(*r));}
 static int g_fenced;
 int efs_client_session_fenced(void){return g_fenced;}
 int efs_client_create_resume(struct efs_client_create_request *r,int probe) {
@@ -148,6 +157,23 @@ int main(void) {
  /* K372 (b): an unanswered abandon is paced (gap 1 ms doubling to 1 s), the drain skips it until its gap ends,
   * a fenced session drops it, and unmount drops every queued identity without resuming or sealing it. */
  {
+  /* K372 (b) pacing: a member answers ERROR for five minutes. One attempt per step: the window is the pace gap (at most
+   * 1 s), and the pace starts when the attempt ends. About 57 sends a minute once ramped, one log line a minute. */
+  {
+   vclock=1;vnow=10000000;window_max=0;int sent=abandons;uint64_t t0=vnow;
+   struct efs_pending_create *p=unknown();p->request.abandon=1;
+   uint64_t lastlog=p->log_ms;unsigned logs=0,minute[5]={0,0,0,0,0};int last=abandons;
+   while(vnow<t0+300000) {
+    int r=efs_pending_create_drain();assert(r==EFS_ERR_IO||r==EFS_ERR_BUSY);
+    if(abandons!=last){unsigned i=(unsigned)((vnow-t0)/60000);if(i<5)minute[i]+=(unsigned)(abandons-last);last=abandons;}
+    if(p->log_ms!=lastlog){logs++;lastlog=p->log_ms;}
+    vnow+=1;
+   }
+   assert(window_max<=1000 && abandons-sent>=250);
+   for(unsigned i=1;i<5;i++)assert(minute[i]>=50&&minute[i]<=60); /* the ramp is over after the first minute */
+   assert(logs==5&&p->tries==(unsigned)(abandons-sent));
+   g_pending_creates=NULL;efs_pending_create_free(p);vclock=0;
+  }
   struct efs_pending_create *e=unknown();e->request.abandon=1;int before=abandons;
   assert(efs_pending_create_drain()==EFS_ERR_IO&&abandons==before+1);
   assert(e->tries==1&&e->backoff_ms==2&&e->not_before_ms>0&&g_pending_creates==e);
@@ -162,11 +188,14 @@ int main(void) {
   assert(e->tries==13&&e->log_ms==60000); /* one line for the first, none for the next minute's start until 60 s */
   efs_pending_abandon_pace(e,60000);assert(e->log_ms==120000);
   e->not_before_ms=0;
-  g_fenced=1;assert(efs_pending_create_drain()==EFS_ERR_BUSY&&!g_pending_create_count&&!g_pending_creates);
+  g_fenced=1;int dropped=drops;assert(efs_pending_create_drain()==EFS_ERR_BUSY&&!g_pending_create_count&&!g_pending_creates);
+  assert(drops==dropped+1); /* the fenced drop ends the identity's slot */
   g_fenced=0;
   unknown();unknown();assert(g_pending_create_count==2);
   efs_pending_create_drop_all();
-  assert(!g_pending_create_count&&!g_pending_creates&&abandons==before+1);
+  assert(!g_pending_create_count&&!g_pending_creates&&abandons==before+1&&drops==dropped+1+2);
+  /* a late settle after unmount: its identity is dropped at the queue, never left on the list */
+  unknown();assert(!g_pending_create_count&&!g_pending_creates&&drops==dropped+1+3);
   /* the drain never reached the queued identities again: no abandon after unmount */
   assert(!efs_pending_create_drain());
  }

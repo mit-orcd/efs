@@ -143,7 +143,13 @@ int efs_fuse_create_at(fuse_ino_t parent_ino, const char *name,
     /* The wait ended with the identity unresolved: seal it before the caller hears anything (K372 (b)). */
     if(create_rc==EFS_ERR_BUSY && pending_create->request.active && !pending_create->request.complete &&
        pending_create->request.attempted)
+    {
         create_rc=efs_client_create_abandon(&pending_create->request,bound);
+        /* The bound passed with no verdict: the name may still appear (L44). */
+        if(create_rc==EFS_ERR_IO && !pending_create->request.complete)
+            fprintf(stderr,"k372: create outcome unknown at the bound: parent=%llu seq=%llu (the outcome is unknown and the name may appear)\n",
+                (unsigned long long)parent.ino,(unsigned long long)pending_create->request.wire.q.id.seq);
+    }
     if(create_rc==EFS_OK && pending_create->request.complete) {
         ino=pending_create->request.inode.ino;
         if(created)*created=pending_create->request.inode;

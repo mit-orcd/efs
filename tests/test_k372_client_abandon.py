@@ -35,10 +35,14 @@ struct efs_client_create_request {
 };
 #define usleep fake_usleep
 static uint64_t now_ms, deadline_ms;
-static void fake_usleep(unsigned us) { now_ms += (us + 999) / 1000; }
+/* a pause that starts at or after pause_bound is a defect: counted, and the unit fails on it */
+static uint64_t pause_bound;
+static int pauses_after_bound;
+static void fake_usleep(unsigned us) { if (pause_bound && now_ms >= pause_bound) pauses_after_bound++; now_ms += (us + 999) / 1000; }
 static uint64_t efs_client_rpc_deadline_ms(void) { return deadline_ms; }
 static void efs_client_rpc_set_deadline_ms(uint64_t m) { deadline_ms = m; }
 static int efs_client_rpc_past_deadline(void) { return now_ms >= deadline_ms; }
+static uint64_t efs_wait_now_ms(void) { return now_ms; }
 static int opid_ends;
 static void opid_end(int slot) { (void)slot; opid_ends++; }
 /* scripted abandon replies: step i answers with script[i] (the last step repeats); cost is the time it takes */
@@ -129,13 +133,15 @@ static void test_c_busy_to_bound(void)
     struct efs_client_create_request r;
     int before = fails;
     reset_state(30000); fresh(&r);
+    pause_bound = 60000; pauses_after_bound = 0;
     script[0].known = 0; script[0].sealed = 0; nscript = 1;
     int rc = efs_client_create_abandon(&r, 60000);
     CHECK(rc == EFS_ERR_IO, "EIO at the bound");
     CHECK(r.complete == 0 && r.active == 1, "identity stays queued");
     CHECK(probe_calls == 0 && nonprobe_calls == 0, "no recreate");
     CHECK(opid_ends == 0, "slot kept while unresolved");
-    CHECK(now_ms >= 60000 && now_ms <= 60100, "stops at the bound (the last pause may run past it by at most 100 ms)");
+    CHECK(now_ms == 60000, "stops exactly at the bound: the last pause is cut to the time left");
+    CHECK(pauses_after_bound == 0, "no pause starts at or after the bound");
     CHECK(rpc_calls > 1 && last_start < 60000, "no exchange starts at or after the bound");
     printf("test_c_busy_to_bound: %s\n", fails == before ? "PASS" : "FAIL");
 }
@@ -153,7 +159,7 @@ static void test_d_absolute_bound(void)
     CHECK(rc == EFS_ERR_IO, "EIO at the absolute bound");
     CHECK(rpc_start[0] == 30000, "first exchange starts when the wait ended");
     CHECK(rpc_start[1] == 55001, "second exchange starts after the 1 ms backoff, with 5 s left");
-    CHECK(now_ms <= 60100, "no fresh 30 s after a slow exchange");
+    CHECK(now_ms <= 60000, "no fresh 30 s after a slow exchange");
     printf("test_d_absolute_bound: %s\n", fails == before ? "PASS" : "FAIL");
 }
 /* (e) an unknown outcome, then the drain: the drain never submits CREATE_RETAINED again; only abandons (and probes of
