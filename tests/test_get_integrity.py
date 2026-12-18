@@ -17,6 +17,7 @@ real files), absence and a dropped connection. Every case reads with no
 EFS_* setting: a read either returns the exact written bytes, decoded from
 verified fragments only, or fails with EFS_ERR_CHECKSUM.
 """
+from sanitize_env import libefs  # K416: the libefs.a this harness links
 from pathlib import Path
 import os
 import re
@@ -542,7 +543,7 @@ with tempfile.TemporaryDirectory(prefix='efs-get-integrity-', dir=os.environ.get
     binary = path.with_suffix('')
     subprocess.run(shlex.split(os.environ.get('CC', 'cc')) + cflags() + ['-std=gnu11', '-O1', '-Wall', '-Wextra', '-Werror',
                     '-pthread', '-I' + str(root / 'include'), '-I' + str(root / 'src/client'),
-                    str(path), str(root / 'libefs.a'), '-lm', '-ldl', '-libverbs', '-o', str(binary)],
+                    str(path), libefs(), '-lm', '-ldl', '-libverbs', '-o', str(binary)],
                    check=True)
     env = {k: v for k, v in os.environ.items() if not k.startswith('EFS_')}
     # Refusals log one line each (read.c); show them only on a failure.

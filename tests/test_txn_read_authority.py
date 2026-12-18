@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """A coordinator lookup cannot interpret failed fresh authority as absence."""
+from sanitize_env import libefs  # K416: the libefs.a this harness links
 from pathlib import Path
 import re,subprocess,tempfile
 import csrc
@@ -46,5 +47,5 @@ int main(void) {
 '''
 with tempfile.TemporaryDirectory(prefix='efs-txn-authority-') as work:
  p=Path(work)/'test.c';p.write_text(code)
- subprocess.run(['cc','-std=gnu11','-Wall','-Wextra','-Werror','-I'+str(root/'include'),str(p),str(root/'libefs.a'),'-pthread','-lm','-ldl','-o',str(p.with_suffix(''))],check=True)
+ subprocess.run(['cc','-std=gnu11','-Wall','-Wextra','-Werror','-I'+str(root/'include'),str(p),libefs(),'-pthread','-lm','-ldl','-o',str(p.with_suffix(''))],check=True)
  subprocess.run([str(p.with_suffix(''))],check=True)

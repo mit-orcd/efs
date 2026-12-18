@@ -23,6 +23,7 @@ the same first page and the 20 never retired. Checked:
 Also checks the retention/recovery-age _Static_assert exists. Not covered:
 a running Raft group or cluster (NOTRUN).
 """
+from sanitize_env import libefs  # K416: the libefs.a this harness links
 from pathlib import Path
 import os, re, shlex, subprocess, tempfile
 import csrc
@@ -518,5 +519,5 @@ with tempfile.TemporaryDirectory(prefix='efs-txn-decision-sweep-') as d:
     d = Path(d); cc = shlex.split(os.environ.get('CC', 'cc'))
     flags = ['-std=gnu11', '-Wall', '-Wextra', '-Werror', '-D_GNU_SOURCE', '-I'+str(root/'include'), '-I'+str(root/'src/common')]
     (d/'t.c').write_text(code)
-    subprocess.run(cc+flags+[str(d/'t.c'), str(root/'libefs.a'), '-pthread', '-lm', '-ldl', '-o', str(d/'t')], check=True)
+    subprocess.run(cc+flags+[str(d/'t.c'), libefs(), '-pthread', '-lm', '-ldl', '-o', str(d/'t')], check=True)
     subprocess.run([str(d/'t'), str(d)], check=True, timeout=120)

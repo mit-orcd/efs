@@ -5,6 +5,7 @@ CREATE construction, routing retry loop and status mapping are production code.
 The same loop stamps an O_APPEND reservation's remaining time on every send and
 flags the sends that follow a hint (K211).
 """
+from sanitize_env import libefs  # K416: the libefs.a this harness links
 from pathlib import Path
 import re, subprocess, tempfile
 root = Path(__file__).resolve().parents[1]
@@ -168,5 +169,5 @@ int main(void){
 '''
 with tempfile.TemporaryDirectory(prefix='efs-create-retry-') as d:
     p=Path(d)/'test.c';p.write_text(code)
-    subprocess.run(['cc','-std=gnu11', '-include', str(root/'tests/k171_wait_stubs.h'),'-Wall','-Wextra','-Werror','-I'+str(root/'include'),'-I'+str(root/'src/client'),str(p),str(root/'libefs.a'),'-pthread','-lm','-ldl','-libverbs','-o',str(p.with_suffix(''))],check=True)
+    subprocess.run(['cc','-std=gnu11', '-include', str(root/'tests/k171_wait_stubs.h'),'-Wall','-Wextra','-Werror','-I'+str(root/'include'),'-I'+str(root/'src/client'),str(p),libefs(),'-pthread','-lm','-ldl','-libverbs','-o',str(p.with_suffix(''))],check=True)
     subprocess.run([str(p.with_suffix(''))],check=True,timeout=10)

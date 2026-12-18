@@ -10,6 +10,7 @@ Usage: python3 tests/test_k389_held_slice.py [--mutant lift]   (lift: the retire
 Exit 0 pass, 1 fail, 2 setup (no fault libefs.a, or the source text moved)."""
 import os, re, subprocess, sys, tempfile
 from pathlib import Path
+from sanitize_env import libefs  # K416: the libefs.a this harness links
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = (ROOT / 'src/server/raft_host.c').read_text()
@@ -36,7 +37,7 @@ def main(argv):
     mutant = argv[argv.index('--mutant') + 1] if '--mutant' in argv else None
     if mutant not in (None, 'lift'):
         print('usage: --mutant lift'); return 2
-    lib = ROOT / 'libefs.a'
+    lib = Path(libefs())
     if not lib.exists():
         print('K389 held slice: SETUP: libefs.a missing; run make EFS_FAULTS=1 all'); return 2
     stubs_src = MAIN_C.read_text()

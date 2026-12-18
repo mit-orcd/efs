@@ -10,12 +10,13 @@ client's retry then killed the next one. Three members, one mount, the K13 probe
        the file keeps its size, so no other mount can see a new size over an unpublished chunk (K190).
 After each: all three members are alive and no log holds a fatal signal. Skipped (NOTRUN) without FUSE.
 """
+from sanitize_env import libefs  # K416: the libefs.a this harness links
 import os, shutil, socket, subprocess, sys, tempfile
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import k33_daemons as k  # noqa: E402
 
-for b in (k.EFSD, k.MGMT, k.FUSE, k.root / 'libefs.a'):
+for b in (k.EFSD, k.MGMT, k.FUSE, Path(libefs())):
     if not b.exists():
         sys.exit(f'{b} missing: run make first')
 if not k.fuse_ok():
@@ -57,7 +58,7 @@ c = k.Cluster(work, 'c', [1, 2, 3], env)
 try:
     helper = work / 'probe'
     subprocess.run(['cc', '-Wall', '-Wextra', '-Werror', f'-I{k.root}/include', str(k.root / 'tests/live/client_put_ticket.c'),
-                    str(k.root / 'libefs.a'), '-pthread', '-lm', '-ldl', '-libverbs', '-o', str(helper)], check=True)
+                    libefs(), '-pthread', '-lm', '-ldl', '-libverbs', '-o', str(helper)], check=True)
     c.start(1)
     c.start(2, join=1)
     c.start(3, join=1)

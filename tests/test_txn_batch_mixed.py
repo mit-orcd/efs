@@ -17,6 +17,7 @@ sliced from src/server/raft_host.c, run over the real metadata library and an in
   6. a PREPARE entry that applies after its ABORT RESOLVE leaves the guard and intents until a recovery
      RESOLVE (efs_txn_scan_pending finds them).
 Exit 1 when a check fails."""
+from sanitize_env import libefs  # K416: the libefs.a this harness links
 from pathlib import Path
 import os, shlex, subprocess, sys, tempfile
 root = Path(__file__).resolve().parents[1]
@@ -190,6 +191,6 @@ int main(void){
 with tempfile.TemporaryDirectory(prefix='efs-txn-batch-mixed-') as d:
     p = Path(d)/'t.c'; p.write_text(code)
     subprocess.run(shlex.split(os.environ.get('CC', 'cc')) + ['-std=gnu11', '-Wall', '-Wextra',
-                   '-Wno-unused-function', '-I' + str(root/'include'), str(p), str(root/'libefs.a'), '-pthread', '-lm', '-ldl',
+                   '-Wno-unused-function', '-I' + str(root/'include'), str(p), libefs(), '-pthread', '-lm', '-ldl',
                    '-o', str(p.with_suffix(''))], check=True)
     sys.exit(subprocess.run([str(p.with_suffix(''))]).returncode)

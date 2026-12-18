@@ -5,6 +5,7 @@ instead of the writer waiting, and a process death at each publication step lose
 
 Compiles the actual compactor with seams on segment finish, MANIFEST publication and old-log removal.
 """
+from sanitize_env import libefs  # K416: the libefs.a this harness links
 import os
 from pathlib import Path
 import shlex
@@ -299,7 +300,7 @@ with tempfile.TemporaryDirectory(prefix='efs-kv-flush-thread-') as td:
     lsm = d / 'lsm.o'
     subprocess.run(cc + flags + ['-I'+str(root/'deps/blake3'), '-Wno-format-truncation', '-Dkv_seg_open=seam_open', '-c', str(root/'src/kv/kv_lsm.c'),
                                  '-o', str(lsm)], check=True)
-    subprocess.run(cc + flags + [str(c), str(obj), str(lsm), str(root/'libefs.a'), '-lm', '-ldl', '-o', str(binary)], check=True)
+    subprocess.run(cc + flags + [str(c), str(obj), str(lsm), libefs(), '-lm', '-ldl', '-o', str(binary)], check=True)
     subprocess.run([str(binary), 'held', str(d/'held')], check=True, timeout=120)
     subprocess.run([str(binary), 'read3', str(d/'held')], check=True, timeout=60)
     for point in ('segment', 'before-manifest', 'after-manifest', 'after-drop'):

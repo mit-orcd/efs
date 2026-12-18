@@ -229,3 +229,34 @@ assert total <= GATE_BOUND_S, ('the budgets in tests/budgets.tsv add up to %.0f 
 print('make test-all recipe: %d commands (%d fast, %d long), docs gate kept out, %d unit binaries and %d Python tests all run '
       '(%d listed as not wired); budgets: %d rows, budgeted gate %.0f s of %.0f s at %d jobs PASS'
       % (len(cmds), len(fast), len(slow), len(bins), len(scripts) - len(NOT_WIRED), len(NOT_WIRED), len(budgets), total, GATE_BOUND_S, JOBS))
+
+# K416: every harness that links libefs.a goes through sanitize_env.libefs(), so test-fault-units can run it against the
+# fault build. A literal 'libefs.a' in a harness is a direct link the fault gate cannot switch: refused here. The skip
+# list of tests/test_fault_linked.py gives each harness the fault library cannot run, with its reason.
+FAULT_LINKED_MIN = 37          # the harnesses that link libefs.a at K416 (36 link sites in 36 files, plus K389's held slice)
+LIBEFS_LITERAL_OK = {
+    'tests/sanitize_env.py': 'defines libefs() and names the plain root/libefs.a as its default',
+    'tests/test_sanitizer_run.py': 'builds a fake buildtree of empty files named efsd, efs-fuse and libefs.a; links nothing',
+    'tests/test_make_test_recipe.py': 'this check',
+}
+literal = []
+linked = []
+for p in sorted((root / 'tests').glob('*.py')):
+    if p.name.startswith('.'):
+        continue                  # macOS AppleDouble copies (._*.py) are not tests
+    rel = p.relative_to(root).as_posix()
+    text = p.read_text(errors='replace')
+    if "'libefs.a'" in text and rel not in LIBEFS_LITERAL_OK:
+        literal.append(rel)
+    if re.search(r'^from sanitize_env import .*\blibefs\b', text, re.M) and re.search(r'(?<![\w.])libefs\(\)', text):
+        linked.append(rel)
+assert not literal, 'harnesses with a literal libefs.a path, use sanitize_env.libefs() (K416): %s' % literal
+assert len(linked) >= FAULT_LINKED_MIN, 'only %d harnesses link libefs.a through libefs(), at least %d expected (K416)' % (len(linked), FAULT_LINKED_MIN)
+fl = (root / 'tests/test_fault_linked.py').read_text()
+skip = ast.literal_eval(re.search(r'^SKIP = (\{.*?^\})', fl, re.S | re.M).group(1))
+no_reason = [k for k, v in skip.items() if not isinstance(v, str) or len(v.split()) < 4]
+assert not no_reason, 'skip entries in tests/test_fault_linked.py need a reason: %s' % no_reason
+not_linked = [k for k in skip if k not in linked]
+assert not not_linked, 'skip entries that do not link libefs.a: %s' % not_linked
+print('fault-linked recipe: %d harnesses link libefs.a through libefs(), none with a literal path, %d skipped on the fault build with reasons'
+      % (len(linked), len(skip)))

@@ -10,6 +10,7 @@ applied directly). PASS: A's set applies, the pin is gone and the shrink applies
 second RESOLVE of either verdict answers OK and changes nothing.
 Links libefs.a (make). Design: docs/status/2026-12/k335-design-20261211.md.
 """
+from sanitize_env import libefs  # K416: the libefs.a this harness links
 import os, subprocess, tempfile
 from pathlib import Path
 import csrc
@@ -202,6 +203,6 @@ with tempfile.TemporaryDirectory(prefix='efs-k335-') as d:
     p.write_text(code)
     exe = str(p.with_suffix(''))
     subprocess.run(['cc', '-std=gnu11', '-D_GNU_SOURCE', '-g', *os.environ.get('EFS_TEST_CFLAGS', '').split(), '-I' + str(root / 'include'), '-I' + str(root / 'tests'),
-                    '-I' + str(root / 'src/common'), str(p), str(root / 'libefs.a'), '-lpthread', '-lm', '-ldl',
+                    '-I' + str(root / 'src/common'), str(p), libefs(), '-lpthread', '-lm', '-ldl',
                     '-libverbs', '-o', exe], check=True)
     raise SystemExit(subprocess.run([exe]).returncode)

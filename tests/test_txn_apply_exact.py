@@ -27,6 +27,7 @@ Checked, through host_apply:
     would otherwise reclaim an expired tombstone; it stays.
 Not covered: a running Raft group or cluster (NOTRUN).
 """
+from sanitize_env import libefs  # K416: the libefs.a this harness links
 from pathlib import Path
 import os, re, shlex, subprocess, tempfile
 import csrc
@@ -66,7 +67,7 @@ code = '#define EFS_FAULTS 0\n#define HOST_APPLY_RC_RING 16\n#define HOST_APPLY_
 #include <pthread.h>
 #include <stdio.h>
 #include <stdarg.h>
-void efs_telemetry_log(int critical, const char *format, ...) {
+__attribute__((weak)) void efs_telemetry_log(int critical, const char *format, ...) {
     (void)critical; va_list ap; va_start(ap, format); vfprintf(stderr, format, ap); va_end(ap);
 }
 #include <stdlib.h>
@@ -277,5 +278,5 @@ with tempfile.TemporaryDirectory(prefix='efs-txn-apply-exact-') as d:
     d = Path(d); cc = shlex.split(os.environ.get('CC', 'cc'))
     flags = ['-std=gnu11', '-Wall', '-Wextra', '-Werror', '-D_GNU_SOURCE', '-I'+str(root/'include'), '-I'+str(root/'src/common')]
     (d/'t.c').write_text(code)
-    subprocess.run(cc+flags+[str(d/'t.c'), str(root/'libefs.a'), '-pthread', '-lm', '-ldl', '-o', str(d/'t')], check=True)
+    subprocess.run(cc+flags+[str(d/'t.c'), libefs(), '-pthread', '-lm', '-ldl', '-o', str(d/'t')], check=True)
     subprocess.run([str(d/'t'), str(d/'kv')], check=True, timeout=120)

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """A concurrent append during fsync cannot change another record's offsets."""
+from sanitize_env import libefs  # K416: the libefs.a this harness links
 from pathlib import Path
 import os,shlex,subprocess,sys,tempfile
 root=Path(__file__).resolve().parents[1]
@@ -54,13 +55,13 @@ cc=shlex.split(os.environ.get('CC','cc'))
 with tempfile.TemporaryDirectory(prefix='efs-append-offsets-') as td:
     p=Path(td);(p/'test.c').write_text(code)
     flags=['-std=gnu11','-Wall','-Wextra','-Werror','-I'+str(root/'include'),'-I'+str(root/'src/raft'),'-I'+str(root/'src/common')]
-    subprocess.run(cc+flags+[str(p/'test.c'),str(root/'libefs.a'),'-pthread','-lm','-ldl','-o',str(p/'test')],check=True)
+    subprocess.run(cc+flags+[str(p/'test.c'),libefs(),'-pthread','-lm','-ldl','-o',str(p/'test')],check=True)
     subprocess.run([str(p/'test'),str(p/'positive')],check=True,timeout=15)
     old=(root/'src/raft/raft_disk.c').read_text().replace('g->log[off].end_off = record_end','g->log[off].end_off = g->d->bytes').replace('g->log[off].payload_off=record_end-clen','g->log[off].payload_off=g->d->bytes-clen')
     assert old!=(root/'src/raft/raft_disk.c').read_text()
     (p/'old.c').write_text(old)
     subprocess.run(cc+flags+['-c',str(p/'old.c'),'-o',str(p/'old.o')],check=True)
-    subprocess.run(cc+flags+[str(p/'test.c'),str(p/'old.o'),str(root/'libefs.a'),'-pthread','-lm','-ldl','-o',str(p/'negative')],check=True)
+    subprocess.run(cc+flags+[str(p/'test.c'),str(p/'old.o'),libefs(),'-pthread','-lm','-ldl','-o',str(p/'negative')],check=True)
     r=subprocess.run([str(p/'negative'),str(p/'negative-store')],capture_output=True,timeout=15)
     assert r.returncode and b'end_off==first' in r.stderr,'late-offset negative did not fail the intended oracle'
     print('late post-fsync offset negative rejected PASS')

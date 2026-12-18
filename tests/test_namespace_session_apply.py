@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Actual apply dispatcher preserves REGISTER/ESTABLISH business verdicts."""
+from sanitize_env import libefs  # K416: the libefs.a this harness links
 import os,shlex,subprocess,tempfile
 from pathlib import Path
 import csrc
@@ -65,5 +66,5 @@ int main(void) {
 '''
 with tempfile.TemporaryDirectory(prefix='efs-session-apply-') as td:
  p=Path(td)/'test.c';p.write_text(code);binary=p.with_suffix('')
- subprocess.run(shlex.split(os.environ.get('CC','cc'))+['-std=gnu11','-Wall','-Wextra','-Werror','-I'+str(root/'include'),str(p),str(root/'libefs.a'),'-pthread','-lm','-ldl','-o',str(binary)],check=True)
+ subprocess.run(shlex.split(os.environ.get('CC','cc'))+['-std=gnu11','-Wall','-Wextra','-Werror','-I'+str(root/'include'),str(p),libefs(),'-pthread','-lm','-ldl','-o',str(binary)],check=True)
  subprocess.run([str(binary)],check=True,timeout=30)

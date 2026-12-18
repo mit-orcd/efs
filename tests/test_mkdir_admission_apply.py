@@ -2,6 +2,7 @@
 """Production co-commit decode/apply with real session, namespace and receipt KV.
 Linux libefs.a required. No daemon, mount, network or live fixture.
 """
+from sanitize_env import libefs  # K416: the libefs.a this harness links
 from pathlib import Path
 import os, shlex, subprocess, tempfile
 import csrc
@@ -249,5 +250,5 @@ int main(void) {
 '''
 with tempfile.TemporaryDirectory(prefix='efs-mkdir-admit-test-') as d:
     p=Path(d)/'t.c';p.write_text(code)
-    subprocess.run(shlex.split(os.environ.get('CC','cc'))+['-std=gnu11','-O1','-g','-Wall','-Wextra','-Werror','-D_GNU_SOURCE','-I'+str(root/'include'),'-I'+str(root/'tests'),str(p),str(root/'libefs.a'),'-pthread','-lm','-ldl','-Wl,--wrap=efs_meta_apply_mkdir_log_op','-o',str(p.with_suffix(''))],check=True)
+    subprocess.run(shlex.split(os.environ.get('CC','cc'))+['-std=gnu11','-O1','-g','-Wall','-Wextra','-Werror','-D_GNU_SOURCE','-I'+str(root/'include'),'-I'+str(root/'tests'),str(p),libefs(),'-pthread','-lm','-ldl','-Wl,--wrap=efs_meta_apply_mkdir_log_op','-o',str(p.with_suffix(''))],check=True)
     subprocess.run([str(p.with_suffix(''))],check=True,timeout=45)

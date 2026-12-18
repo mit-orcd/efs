@@ -19,6 +19,7 @@ Not covered here: the submit RPC's branches and forwarding, which all end
 in host_propose_impl (source shape only); a cluster run is W140's
 remaining gate.
 """
+from sanitize_env import libefs  # K416: the libefs.a this harness links
 from pathlib import Path
 import os, re, shlex, subprocess, tempfile
 import csrc
@@ -77,7 +78,7 @@ predicate = r'''
 #include <assert.h>
 #include <stdio.h>
 #include <stdarg.h>
-void efs_telemetry_log(int critical, const char *format, ...) {
+__attribute__((weak)) void efs_telemetry_log(int critical, const char *format, ...) {
     (void)critical; va_list ap; va_start(ap, format); vfprintf(stderr, format, ap); va_end(ap);
 }
 int main(void){
@@ -108,7 +109,7 @@ log = r'''
 #include <stdio.h>
 #include <stdarg.h>
 #include <stdlib.h>
-void efs_telemetry_log(int critical, const char *format, ...) {
+__attribute__((weak)) void efs_telemetry_log(int critical, const char *format, ...) {
     (void)critical; va_list ap; va_start(ap, format); vfprintf(stderr, format, ap); va_end(ap);
 }
 #include <string.h>
@@ -283,7 +284,7 @@ with tempfile.TemporaryDirectory(prefix='efs-submit-unknown-tag-') as d:
     subprocess.run(cc+flags+[str(d/'predicate.c'), '-o', str(d/'predicate')], check=True)
     subprocess.run([str(d/'predicate')], check=True, timeout=30)
     (d/'log.c').write_text(log)
-    subprocess.run(cc+flags+[str(d/'log.c'), str(root/'libefs.a'), '-pthread', '-lm', '-ldl', '-o', str(d/'log')], check=True)
+    subprocess.run(cc+flags+[str(d/'log.c'), libefs(), '-pthread', '-lm', '-ldl', '-o', str(d/'log')], check=True)
     run = subprocess.run([str(d/'log')], check=True, timeout=60, capture_output=True, text=True)
     print(run.stdout, end='')
     lines = [l for l in run.stderr.splitlines() if 'refused proposal tag=' in l]

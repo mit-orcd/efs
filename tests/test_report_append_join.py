@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Actual REPORT/append envelope, real ticket/metadata apply and cold recovery."""
+from sanitize_env import libefs  # K416: the libefs.a this harness links
 from pathlib import Path
 import re,subprocess,tempfile,os,shlex
 root=Path(__file__).resolve().parents[1]
@@ -109,5 +110,5 @@ int main(void){check(0,0);check(1,0);check(0,1);check(1,1);check(0,2);check(1,2)
 with tempfile.TemporaryDirectory(prefix='efs-report-append-') as d:
  p=Path(d)/'test.c';p.write_text(code)
  for faults in (0,1):
-  subprocess.run(shlex.split(os.environ.get('CC','cc'))+['-D_GNU_SOURCE',f'-DEFS_FAULTS={faults}','-std=gnu11','-O1','-g','-I'+str(root/'include'),'-I'+str(root/'tests'),str(p),str(root/'libefs.a'),'-pthread','-lm','-o',str(p.with_suffix(''))],check=True)
+  subprocess.run(shlex.split(os.environ.get('CC','cc'))+['-D_GNU_SOURCE',f'-DEFS_FAULTS={faults}','-std=gnu11','-O1','-g','-I'+str(root/'include'),'-I'+str(root/'tests'),str(p),libefs(),'-pthread','-lm','-o',str(p.with_suffix(''))],check=True)
   subprocess.run([str(p.with_suffix(''))],check=True,timeout=90)

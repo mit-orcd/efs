@@ -2130,9 +2130,10 @@ comma := ,
 K416_CPPFLAGS := $(INCLUDES) $(foreach f,$(filter -D%,$(CFLAGS)),$(if $(or $(findstring ",$(f)),$(findstring $(comma),$(f)),$(findstring EFS_FAULTS,$(f))),,$(f)))
 test-fault-units: export K416_CC := $(CC)
 test-fault-units: export K416_CPPFLAGS := $(K416_CPPFLAGS)
-test-fault-units: $(FAULT_UNITS_DIR)/test_raft tests/faults/efsd efs-mgmt
+test-fault-units: $(FAULT_UNITS_DIR)/test_raft tests/faults/efsd efs-mgmt efs-fuse $(FAULT_UNITS_LIB)
 	python3 tests/test_fault_units.py
 	python3 tests/test_startup_signal.py
+	python3 tests/test_fault_linked.py $(FAULT_UNITS_LIB)
 
 test-all: test test-long
 
