@@ -81,6 +81,8 @@ def main():
             got = (b.path / 'f.dat').read_bytes()
         except OSError as e:
             notes.append(f'B read failed: {e}')
+            if res.get('rc') == 'OK':
+                bad.append(f'fsync(2) returned 0 and the peer read fails ({e.strerror}): the mapping is not committed')
         if got is not None:
             state = 'new' if got[:4096] == NEW[:4096] else 'old' if got[:4096] == OLD[:4096] else 'other'
             print(f'5. B reads F: first 4 KiB are the {state} bytes', flush=True)
