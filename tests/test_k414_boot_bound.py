@@ -53,6 +53,7 @@ def run_mount(c, name, fg, stop_member_3):
         args.append('-f')   # after the mountpoint: efs-fuse parses options after it
     t0 = time.monotonic()
     stopped = False
+    still_running = False
     with open(logp, 'w') as lg:
         p = subprocess.Popen(args, stdout=lg, stderr=subprocess.STDOUT, env=c.env)
         try:
@@ -61,19 +62,26 @@ def run_mount(c, name, fg, stop_member_3):
                 time.sleep(1.0)
                 os.kill(c.procs[3].pid, signal.SIGSTOP)
                 stopped = True
-            rc = p.wait(timeout=BOUND_S + LOOK_S)
-            parent_s = time.monotonic() - t0
+            try:
+                rc = p.wait(timeout=BOUND_S + LOOK_S)
+                parent_s = time.monotonic() - t0
+            except subprocess.TimeoutExpired:
+                # Still running at the look: the start-up overshot the bound. Recorded, then cleaned up below.
+                rc, parent_s, still_running = None, float('inf'), True
             left = t0 + LOOK_S - time.monotonic()
-            if left > 0:
+            if left > 0 and not still_running:
                 time.sleep(left)
         finally:
             if stopped:
                 os.kill(c.procs[3].pid, signal.SIGCONT)
+            if p.poll() is None:
+                p.kill()
+                p.wait()
     mounted = mounted_at(mnt)
-    alive = efs_fuse_running(mnt)
+    alive = still_running or efs_fuse_running(mnt)
     if mounted:
         subprocess.run(['fusermount3', '-u', str(mnt)], capture_output=True)
-    if alive:
+    if alive and not still_running:
         subprocess.run(['pkill', '-KILL', '-f', str(mnt)], capture_output=True)
     text = logp.read_text(errors='replace')
     return dict(rc=rc, parent_s=parent_s, mounted=mounted, alive=alive, text=text)
