@@ -539,14 +539,14 @@ Historical October 22 legend (retained):
 | K413 | write() or fsync() returns ENOSPC after three placements were refused as full, while an untried member still has room | client placement; capacity | OPEN | no | [K413](k/K413.md) |
 | K414 | with one member that answered and then stalls, a background mount exits 1 after 30 s and a foreground mount waits 30 s per attempt | client start-up (metadata bootstrap status request) | OPEN | yes | [K414](k/K414.md) |
 | K415 | stat() of a file no other mount holds returns EIO after 30 s: the leader answers the mount's session registration BUSY at a 2 s cap, then applies it | server own-proposal wait (2 s cap) and the client's session registration re-send | OPEN | no | [K415](k/K415.md) |
-| K416 | Unit cases and harnesses that need a fault build (EFS_FAULTS) never run in any gate, so a fix's guard can be removed with every gate green | test infrastructure (gate recipe) | OPEN | yes | [K416](k/K416.md) |
+| K416 | Unit cases and harnesses that need a fault build (EFS_FAULTS) never run in any gate, so a fix's guard can be removed with every gate green | test infrastructure (gate recipe) | VERIFY | yes | [K416](k/K416.md) |
 | K417 | calls return their error later than the 30 s budget: stat() via the view path after 37-60 s, fsync() after 33.5-36.7 s | client call bounds (D64) | OPEN | yes | [K417](k/K417.md) |
 | K418 | a MANIFEST cut at a line boundary or with a damaged sequence number opens as a shorter list, and the member unlinks the omitted segment files | metadata store start-up (src/kv/kv_lsm.c), stored data | VERIFY | yes | [K418](k/K418.md) |
 | K419 | efs-bench in network mode is refused by every member: it sends BENCH_PUT without a connection declaration | tools (src/bench/efs_bench.c), protocol declaration gate | CLOSED | no | [K419](k/K419.md) |
 | K420 | the peer pool refuses a peer in cooldown before looking at connections already open to it | server forwarding, connection pool (src/common/peer_pool.c) | OPEN | no | [K420](k/K420.md) |
 | K421 | the client follows a NOT_PRIMARY hint with no pause, so two members naming each other loop at network speed | client routing (src/client/inode_rpc.c rpc_send_recv_shard) | OPEN | no | [K421](k/K421.md) |
 
-Current counts: 20 FIXED / 212 VERIFIED / 48 VERIFY / 11 CLOSED / 9 DECIDED / 121 OPEN (421 rows).
+Current counts: 20 FIXED / 212 VERIFIED / 49 VERIFY / 11 CLOSED / 9 DECIDED / 120 OPEN (421 rows).
 <!-- K-REGISTER:END -->
 
 
