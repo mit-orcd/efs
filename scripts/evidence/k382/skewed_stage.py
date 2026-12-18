@@ -12,7 +12,7 @@ ages the stage by the publication id's time (the publishing mount's clock, K382 
 Pass: both calls return with no errno inside the I/O bound (30 s, D64) and B reads its bytes back. Exit 0 pass, 1 a call returned an
 errno or ran past the bound, 2 setup (the park or the death did not happen: not a pass), 77 without FUSE.
 control: SKEW 0 (the same shape with a true clock), for comparison: its duration is printed."""
-import errno, importlib.util, os, signal, subprocess, sys, tempfile, threading, time
+import errno, importlib.util, os, re, signal, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / 'tests'))
@@ -84,6 +84,13 @@ def main():
         c.restart(1)
         c.wait_log(1, r'raft-host: up ', timeout=60)
         k.place_leaders(c, 1, groups=(0, 2), timeout=60)
+        # the operator fence of the dead owner's session (the L30 limit: its reservation blocks other mounts until fenced)
+        uuid = re.search(r'session uuid=([0-9a-f]+)', (c.dir / 'owner.log').read_text()).group(1)
+        rc, text = k.mgmt(c.env, 'raft-session', c.ep(1), 'fence', uuid)
+        res['fence_rc'] = rc
+        print(f'K382 fence {uuid}: rc={rc} {text.strip()[-120:]}', flush=True)
+        if rc != 0:
+            print('K382 SETUP: the operator fence failed; not a pass', flush=True); return 2
         t0 = time.monotonic()
         try:
             fb = os.open(b.path / name, os.O_RDWR)
