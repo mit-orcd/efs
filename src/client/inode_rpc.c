@@ -2080,6 +2080,12 @@ int efs_client_create_resume(struct efs_client_create_request *r,int probe_only)
     return create_request_revocation(r,create_request_rpc(r,0));
 }
 
+/* K372: the verdict line, for a probe that completed: rc is the create's result. Called only once per identity. */
+static void efs_k372_log_known(const struct efs_client_create_request *r,int rc)
+{
+    fprintf(stderr,"k372: create verdict known: parent=%llu seq=%llu rc=%d\n",
+        (unsigned long long)r->wire.create.parent,(unsigned long long)r->wire.q.id.seq,rc);
+}
 /* K372 (b): the identity's wait ended unresolved. Seal it at the owner (EFS_MSG_RETAINED_ABANDON) until a verdict
  * comes back or the deadline end_ms passes. EFS_K372_SEALED_RC (EIO): sealed for good, nothing was or will be created
  * under this identity; the mount log says "abandoned, not created". EFS_OK or a recorded verdict (EXIST, OVERFLOW): the
@@ -2126,8 +2132,8 @@ int efs_client_create_abandon(struct efs_client_create_request *r, uint64_t end_
         /* The receipt holds the create's verdict: probe it for the inode (OK) or the refusal. */
         (void)create_request_rpc(r,1);
         rc=r->complete?r->result:EFS_ERR_IO;
-        fprintf(stderr,"k372: create verdict known: parent=%llu seq=%llu rc=%d\n",
-            (unsigned long long)r->wire.create.parent,(unsigned long long)r->wire.q.id.seq,rc);
+        /* An unresolved probe is no verdict: the identity stays queued and paced, and nothing is logged as one. */
+        if(r->complete)efs_k372_log_known(r,rc);
     }
     efs_client_rpc_set_deadline_ms(previous);
     return rc;

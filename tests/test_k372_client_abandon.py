@@ -43,6 +43,9 @@ static uint64_t efs_client_rpc_deadline_ms(void) { return deadline_ms; }
 static void efs_client_rpc_set_deadline_ms(uint64_t m) { deadline_ms = m; }
 static int efs_client_rpc_past_deadline(void) { return now_ms >= deadline_ms; }
 static uint64_t efs_wait_now_ms(void) { return now_ms; }
+/* the verdict line: counted per call, and the production call site makes it only for a completed probe */
+static int verdict_logs;
+static void efs_k372_log_known(const struct efs_client_create_request *r, int rc) { (void)r; (void)rc; verdict_logs++; }
 static int opid_ends;
 static void opid_end(int slot) { (void)slot; opid_ends++; }
 /* scripted abandon replies: step i answers with script[i] (the last step repeats); cost is the time it takes */
@@ -120,12 +123,30 @@ static void test_b_known_not_sealed(void)
     int before = fails;
     reset_state(30000); fresh(&r);
     script[0].known = 1; script[0].sealed = 0; nscript = 1; probe_ok = 1;
+    int logs = verdict_logs;
     int rc = efs_client_create_abandon(&r, 60000);
+    CHECK(verdict_logs == logs + 1, "a completed probe logs one verdict line");
     CHECK(rc == EFS_OK, "probe gives OK");
     CHECK(r.complete == 1 && r.result == EFS_OK && r.inode.ino == 5, "inode taken from the receipt");
     CHECK(rpc_calls == 1, "one abandon exchange");
     CHECK(probe_calls == 1 && nonprobe_calls == 0, "the probe only; no second create sent");
     printf("test_b_known_not_sealed: %s\n", fails == before ? "PASS" : "FAIL");
+}
+/* (h) known, but the probe never completes: no verdict is logged, the identity stays queued (active, not complete),
+ * the exchange is not repeated here, and the result is EIO; the drain keeps it paced (pending harness) */
+static void test_h_known_probe_unresolved(void)
+{
+    struct efs_client_create_request r;
+    int before = fails;
+    reset_state(30000); fresh(&r);
+    script[0].known = 1; script[0].sealed = 0; nscript = 1; probe_ok = 0;
+    int logs = verdict_logs;
+    int rc = efs_client_create_abandon(&r, 60000);
+    CHECK(rc == EFS_ERR_IO, "no verdict: EIO");
+    CHECK(verdict_logs == logs, "no verdict line for an unresolved probe");
+    CHECK(r.complete == 0 && r.active == 1, "identity stays queued, not complete");
+    CHECK(rpc_calls == 1, "one exchange per call; the drain paces the next");
+    printf("test_h_known_probe_unresolved: %s\n", fails == before ? "PASS" : "FAIL");
 }
 /* (c) BUSY until the bound: EIO, identity stays queued (active, not complete), no recreate, the bound is not passed */
 static void test_c_busy_to_bound(void)
@@ -222,6 +243,7 @@ int main(void)
     test_b_known_not_sealed();
     test_c_busy_to_bound();
     test_d_absolute_bound();
+    test_h_known_probe_unresolved();
     if (fails) { fprintf(stderr, "%d failure(s)\n", fails); return 1; }
     printf("test_k372_client_abandon: OK\n");
     return 0;

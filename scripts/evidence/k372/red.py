@@ -114,7 +114,8 @@ def verdict_check(c, a, res):
     goes with a sealed verdict; a name seen present after a sealed verdict fails; absent with no verdict fails."""
     lines = a.text().splitlines()
     sealed = [l[:24] for l in lines if 'k372: create abandoned, not created' in l]
-    known = [l[:24] for l in lines if 'k372: create verdict known' in l]
+    # the known verdict counts only with the create's real result (rc=0), the line the probe completes with
+    known = [l[:24] for l in lines if 'k372: create verdict known' in l and l.rstrip().endswith('rc=0')]
     applied = sorted(l[:24] for i in IDS for l in c.log(i).splitlines() if 'opid-receipt: replay' in l and 'rc=0' in l)
     verdict = 'sealed' if sealed else 'known' if known else 'pending'
     res['verdict'] = verdict
