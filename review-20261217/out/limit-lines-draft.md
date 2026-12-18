@@ -8,7 +8,9 @@ Source for the rows marked "by source" is devel a15da70ac; cells marked "measure
 
 | ID | Limitation | Trigger | What the user sees | Reference |
 |---|---|---|---|---|
-| L30 | A dead appender is fenced by the operator only; no session expires by itself in alpha | A client is killed or powered off while it has a file open for append and its append report is parked, not yet stored | While the reservation stands, other mounts' `open`, `stat`, `read`, append and `truncate(path)` on that file return `EIO`, each after about 26 s. It stands until the operator fences the dead session (`efs-mgmt raft-session NODE:PORT fence UUID`, [user guide](../using/alpha-1.0-guide.md#a-dead-client-that-held-a-file-open-for-append-k129)) or the writer's own `ftruncate(fd, 0)` resolves it. The writer's own `ftruncate(fd, 0)` waits about 30 s and then returns `0`; afterwards other mounts see size `0` and `read()` returns 0 bytes | measured on efs1: `claude/cells-vm` `80a37a5c5`, case `lost-killed-ftruncate` (`tests/test_k188_held_append.py`, timings printed, not asserted); decided cell `lost-killed` in the same file. Figure 26 s is the existing L30 figure, not re-measured in these cells. [K129](../status/k/K129.md), [K155](../status/k/K155.md), [K194](../status/k/K194.md) |
+| L30 | A dead appender is fenced by the operator only; no session expires by itself in alpha | A client is killed or powered off while it has a file open for append and its append report is parked, not yet stored | While the dead client's reservation stands, other mounts' `open()`, `stat()`, `read()` and append (`O_APPEND` `write()`) on that file return `EIO`, and `truncate()` by path returns `EBUSY`. No call returns old or partial bytes. The reservation stands until the operator fences the dead session (`efs-mgmt raft-session NODE:PORT fence UUID`, [user guide](../using/alpha-1.0-guide.md#a-dead-client-that-held-a-file-open-for-append-k129)). After the fence, `stat()` shows the stored size, `read()` returns the stored bytes, and calls succeed again | cell `lost-killed`, `tests/test_k188_held_append.py` at `claude/cells-vm` `80a37a5c5`, measured on efs1: errnos asserted in the cell (`:507-511`, `:531-540`); the time each call took is printed, not asserted, and the figures are not in this draft yet (lane 1 to supply). [K129](../status/k/K129.md), [K155](../status/k/K155.md), [K194](../status/k/K194.md) |
+
+Left out of L30 on purpose: `ftruncate()` on a descriptor opened before the holder died. Not measured (lane 1 could not set it up: opening the other descriptor first stopped the REPORT from parking), and not traced here.
 
 ### D151 line (ID to assign; K329 silent holder)
 
@@ -31,3 +33,10 @@ fsync() can return `EIO` when a member that issued a transaction is gone and the
 ### P22 sentence (replaces "the times are owed")
 
 `utimensat()` with no quorum returns `EBUSY` when the last member answer was BUSY, otherwise `EIO`. `futimens()` is not in this sentence until a mounted cell confirms its errno.
+
+
+## For K194's page note (not user text)
+
+- Writer's own truncate, measured on efs1 (`claude/cells-vm` `80a37a5c5`, case `lost-killed-ftruncate`, `tests/test_k188_held_append.py`): with the writer's REPORT parked, `ftruncate(fd, 0)` on the writer's own descriptor blocks and returns 0 after about 30.79 s. Afterwards another mount's `stat()` shows size 0 and `read()` returns 0 bytes. So the writer's own truncate resolves the reservation.
+- Other mounts' calls while the reservation stands are the decided cell `lost-killed`: `open`, `stat`, `read` and append return `EIO`; `truncate(0)` returns `EBUSY`.
+- The `ftruncate()` arm on a descriptor opened before the holder died (the L30 case) is not measured. Lane 1 could not set it up.
