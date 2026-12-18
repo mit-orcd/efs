@@ -1,0 +1,154 @@
+#!/usr/bin/env python3
+"""R6 K383 cell: a mounted restart with packed segments on 4 or 6 members. A SIGKILL of one member must lead to a store
+recovery that ends (verified, not FAILED, not endless), and stripes written meanwhile must be whole (fsync() 0 means
+every fragment is stored, so the degraded counts return to zero and the bytes read back exact).
+
+Loopback members (tests/k33_daemons.py, the EFS_FAULTS build), mounts A on node 1 and B on node 2.
+  1. baseline: packed small files and a 1 MiB file are written through A and fsync()ed; recovery of every member is idle.
+  2. member 3 gets SIGKILL (no clean store close) and is restarted at once; during the restart a 4 MiB file is written
+     through A and fsync()ed. fsync()'s return is recorded (0 means all fragments).
+  3. recovery of member 3 is verified (`recovery: verified in N ms`) or the run fails naming the last recovery state
+     from `efs-mgmt sync-status`; no fixed sleep, the state is polled.
+  4. the degraded chunk and segment counts (`efs-mgmt status`) return to 0 within the stated limit; the three files read
+     back exact through A and B.
+  5. the owed second event: one dropped member connection more than 400 ms into a forwarded degraded check or mark. The
+     EFS_FAULTS build has no live hook for that (only the simulated cut in tests/test_k383_recovery_forward.py), so this
+     step is NOTRUN. A run with steps 1-4 passing is reported NOTRUN overall, never PASS.
+Exit 0 pass (not used until step 5 has a live hook), 1 fail, 77 NOTRUN.
+Run: EFS_STORE_ROOT=<run dir> python3 tests/test_r6_k383_mounted_restart.py --members 4"""
+import argparse, hashlib, os, re, signal, sys, tempfile, time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import k33_daemons as k  # noqa: E402
+
+RECOVERY_BASE_S = 120                 # multiplied by k.SLOW once, in the waits below
+DEGRADED_BASE_S = 180
+RECOVERY_S = RECOVERY_BASE_S * k.SLOW
+DEGRADED_S = DEGRADED_BASE_S * k.SLOW
+
+
+def payload(tag, size):
+    out, n = b'', 0
+    while len(out) < size:
+        out += hashlib.sha256(f'{tag}:{n}'.encode()).digest()
+        n += 1
+    return out[:size]
+
+
+def sync_state(c, i):
+    rc, out = k.mgmt(c.env, 'sync-status', c.ep(i))
+    m = re.search(r'^  recovery (\S+)(?: phase=(\S+))?', out, re.M)
+    r = re.search(r'^    reason: (.*)$', out, re.M)
+    return (m.group(1), m.group(2), r.group(1) if r else '') if m else (None, None, '')
+
+
+def degraded(c, i):
+    rc, out = k.mgmt(c.env, 'status', c.ep(i))
+    ch = re.search(r'^Degraded chunks: (\d+)', out, re.M)
+    sg = re.search(r'^Degraded segments: (\d+)', out, re.M)
+    cs = re.search(r'^Cluster state: (\S+)', out, re.M)
+    return (int(ch.group(1)) if ch else None, int(sg.group(1)) if sg else None, cs.group(1) if cs else None)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--members', type=int, choices=(4, 6), required=True)
+    args = ap.parse_args()
+    tag = f'K383 {args.members}-member mounted restart, packed segments'
+    if not k.fuse_ok():
+        print(f'{tag}: NOTRUN (no FUSE)'); return 77
+    work = Path(tempfile.mkdtemp(prefix='efs-r6-k383-', dir=os.environ.get('TMPDIR')))
+    env = {x: v for x, v in os.environ.items() if not x.startswith('EFS_FAULT_') and not x.startswith('EFS_TEST_')}
+    env.setdefault('EFS_TRANSPORT', 'tcp')
+    # small files are packed into segments (K36 settings), as in tests/test_k383c_recovery_hold.py
+    env.update(EFS_FAULT_PACK_MIN_AGE_MS='500', EFS_FAULT_PACK_INTERVAL_MS='200',
+               EFS_FAULT_PACK_COMPACT_IDLE_S='1000000',
+               EFS_FAULT_PACK_COMPACT_DAILY_START_MIN=str((time.gmtime().tm_hour * 60 + time.gmtime().tm_min
+                                                     + 720) % 1440))
+    ids = tuple(range(1, args.members + 1))
+    c = k.Cluster(work, 'c', ids, env)
+    bad, notes, mounts = [], [], []
+    try:
+        c.start(1)
+        for i in ids[1:]:
+            c.start(i, join=1)
+        for i in ids:
+            c.wait_log(i, rf'raft-host: formed: {args.members} members')
+        a = k.Mount(c, 1, 'a'); mounts.append(a)
+        b = k.Mount(c, 2, 'b'); mounts.append(b)
+
+        # 1. baseline
+        base = payload('base', 1024 * 1024)
+        (a.path / 'base.dat').write_bytes(base)
+        smalls = {}
+        for j in range(24):
+            name = f'small-{j}.dat'
+            smalls[name] = payload(name, (1, 300, 512, 4096, 5000, 9000, 12000, 16384)[j % 8])
+            (a.path / name).write_bytes(smalls[name])
+        os.sync()
+        time.sleep(4 * k.SLOW)            # packer minimum age and interval (no pass/fail depends on it)
+        base_deg = degraded(c, 1)
+        print(f'1. baseline: degraded chunks/segments/state {base_deg}', flush=True)
+        if base_deg[0] or base_deg[1]:
+            bad.append(f'1. baseline already degraded: {base_deg}')
+
+        # 2. SIGKILL member 3 and restart it at once; write a stripe-spanning file while it recovers
+        c.stop(3, sig=signal.SIGKILL)
+        c.restart(3)
+        during = payload('during', 4 * 1024 * 1024)
+        fe = 'OK'
+        fd = os.open(a.path / 'during.dat', os.O_RDWR | os.O_CREAT, 0o644)
+        try:
+            os.write(fd, during)
+            try:
+                os.fsync(fd)
+            except OSError as e:
+                fe = str(e)
+        finally:
+            os.close(fd)
+        print(f'2. during restart: fsync={fe}', flush=True)
+
+        # 3. recovery of member 3 verified (polled through the log, no fixed sleep)
+        try:
+            c.wait_log(3, r'recovery: verified in \d+ ms', timeout=RECOVERY_BASE_S)
+            print('3. recovery of node 3 verified', flush=True)
+        except AssertionError:
+            bad.append(f'3. recovery of node 3 not verified within {RECOVERY_S:.0f} s; last sync-status '
+                       f'{sync_state(c, 3)}')
+
+        # 4. degraded counts return to zero; bytes exact through A and B
+        end, n = time.time() + DEGRADED_S, (None, None, None)
+        while time.time() < end:
+            n = degraded(c, 1)
+            if n[0] == 0 and n[1] == 0:
+                break
+            time.sleep(1)
+        if not (n[0] == 0 and n[1] == 0):
+            bad.append(f'4. degraded chunks/segments still {n[:2]} {DEGRADED_S:.0f} s after restart (fsync={fe})')
+        else:
+            print(f'4. degraded counts back to zero (fsync={fe})', flush=True)
+        for name, want in (('base.dat', base), ('during.dat', during)):
+            if (a.path / name).read_bytes() != want:
+                bad.append(f'4. {name} not exact through A')
+            if (b.path / name).read_bytes() != want:
+                bad.append(f'4. {name} not exact through B')
+        if any((b.path / nm).read_bytes() != v for nm, v in smalls.items()):
+            bad.append('4. packed files not exact through B')
+        notes.append('5. second event (one dropped connection >400 ms into a forwarded check or mark): NOTRUN, '
+                     'no live hook in the EFS_FAULTS build')
+    finally:
+        for m in mounts:
+            m.close()
+        c.stop_all()
+    for n in notes:
+        print('note: ' + n, flush=True)
+    if bad:
+        print(f'{tag}: FAIL: ' + '; '.join(bad), flush=True)
+        return 1
+    print(f'{tag}: NOTRUN (steps 1-4 pass; step 5 has no live hook)', flush=True)
+    return 77
+
+
+if __name__ == '__main__':
+    sys.exit(main())
