@@ -55,7 +55,7 @@ def main():
                   f"fsync_ms={number(percentile(fsyncs,.50))}/{number(percentile(fsyncs,.95))}/{number(percentile(fsyncs,.99))}",
                   f"commits/GiB={median([commits(row) for row in arms])}",
                   f"degraded={sum(row['degraded_ack_log_count'] for row in arms)}")
-            if phase == "diag":
+            if phase.startswith("diag"):
                 for row in arms:
                     calls = sum(s["write_calls"] for s in row["samples"])
                     fields = row["diagnostic"] | {"commits": commits(row)}

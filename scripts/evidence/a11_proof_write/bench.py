@@ -12,7 +12,6 @@ import subprocess
 import threading
 import time
 
-SIZES = (4096, 16384, 65536, 102400, 131072, 1048576)
 GIB = 1 << 30
 
 
@@ -141,10 +140,10 @@ def snapshot(mgmt, endpoints, env):
 def arm(args, reader, env, size, writers, pair, flavor):
     tag = f"{args.transport}-{args.phase}-{size}-{writers}-{pair}-{flavor}"
     log = args.logs / f"{tag}.log"
-    build = f"{flavor}-diag" if args.phase == "diag" else flavor
+    build = f"{flavor}-diag" if args.phase.startswith("diag") else flavor
     binary = args.binaries / f"{args.prefix}-a11w-{build}" / "efs-fuse"
     env = env.copy()
-    if args.phase == "diag":
+    if args.phase.startswith("diag"):
         env["EFS_REPORT_DBG"] = "1"
         env["EFS_PUT_TICKET_DBG"] = "1"
         env["EFS_A11_PROOF_DIAG"] = "1"
@@ -165,7 +164,7 @@ def arm(args, reader, env, size, writers, pair, flavor):
     ):
         raise ValueError("no member RDMA data RX growth during RDMA arm")
     diagnostic = {}
-    if args.phase == "diag":
+    if args.phase.startswith("diag"):
         diagnostic = {
             "piece_completed_objects": len(set(re.findall(r"A11_PIECE ino=(\d+) chunk=(\d+)", text))),
             "early_flush_claims": text.count("A11_EARLY "),
@@ -191,7 +190,7 @@ def arm(args, reader, env, size, writers, pair, flavor):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("transport", choices=("tcp", "rdma"))
-    parser.add_argument("phase", choices=("first4", "priority", "decision", "diag"))
+    parser.add_argument("phase", choices=("first4", "priority", "first16", "decision", "diag", "diag16", "diag-decision"))
     parser.add_argument("prefix")
     parser.add_argument("binaries", type=Path)
     parser.add_argument("logs", type=Path)
@@ -204,15 +203,19 @@ def main():
     if args.transport == "rdma":
         env["EFS_RDMA_DEV"] = "mlx5_2"
     sizes_by_phase = {"first4": (4096,), "priority": (131072, 1048576),
-                      "decision": (16384, 65536, 102400), "diag": (4096,)}
+                      "first16": (16384,), "decision": (65536, 102400), "diag": (4096,),
+                      "diag16": (16384,), "diag-decision": (65536, 102400)}
     arms_by_phase = {
         "first4": ("plain", "k365", "gate16"),
         "priority": ("plain", "k365"),
+        "first16": ("plain", "k365", "gate16"),
         "decision": ("plain", "k365", "gate16"),
         "diag": ("plain", "k365", "gate16"),
+        "diag16": ("plain", "k365", "gate16"),
+        "diag-decision": ("plain", "k365", "gate16"),
     }
     sizes, arms = sizes_by_phase[args.phase], arms_by_phase[args.phase]
-    rounds = 5 if args.phase != "diag" else 1
+    rounds = 1 if args.phase.startswith("diag") else 5
     reader = args.binaries / f"{args.prefix}-a11w-plain" / "efs-fuse"
     with mounted(reader, args.endpoints, args.mounts / f"{args.phase}-reader",
                  args.logs / f"{args.phase}-reader.log", env) as peer:

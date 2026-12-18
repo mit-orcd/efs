@@ -36,22 +36,29 @@ def cell(rows):
     return result
 
 
-def format_table(rows):
-    print("| Transport | Phase | Request | Writers | Arm | Rounds | GiB/s median [min, max] | Paired vs plain | Beyond plain spread | fsync p50/p95/p99 ms | Commits/GiB median | Degraded ACK log count |")
-    print("| --- | --- | ---: | ---: | --- | ---: | ---: | ---: | --- | ---: | ---: | ---: |")
+def format_table(rows, diagnostics):
+    reports = {
+        (row["transport"], row["size"], row["writers"], row["flavor"]):
+            row["diagnostic"]["record_reports"]
+        for row in diagnostics
+    }
+    print("| Transport | Phase | Request | Writers | Arm | Rounds | GiB/s median [min, max] | Paired vs plain | Beyond plain spread | fsync p50/p95/p99 ms | Commits/GiB median | Diagnostic REPORTs/GiB | Degraded ACK log count |")
+    print("| --- | --- | ---: | ---: | --- | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: |")
     for tag, group in sorted(cell(rows).items()):
         plain = {row["pair"]: row["throughput_gib_s"] for row in group if row["flavor"] == "plain"}
         for flavor in ("plain", "k365", "gate16"):
             arms = [row for row in group if row["flavor"] == flavor]
             if arms:
                 labels = [tag[0], tag[1], str(tag[2]), str(tag[3]), flavor]
-                print("| " + " | ".join(labels + arm_columns(arms, plain)) + " |")
+                metrics = arm_columns(arms, plain)
+                metrics.insert(-1, str(reports.get((tag[0], tag[2], tag[3], flavor), "—")))
+                print("| " + " | ".join(labels + metrics) + " |")
 
 
 
 def gate_table(rows):
-    print("\n| Transport | Request | Writers | Plain median | K365 median [min, max] | Gate16 median | Gate vs K365 | Within K365 spread |")
-    print("| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |")
+    print("\n| Transport | Request | Writers | Plain median | K365 median [min, max] | Gate16 median | Gate vs K365 | Difference ≤ K365 spread | Inside K365 range |")
+    print("| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- |")
     for tag, group in sorted(cell(rows).items()):
         samples = {
             flavor: [row["throughput_gib_s"] for row in group if row["flavor"] == flavor]
@@ -65,11 +72,12 @@ def gate_table(rows):
         print(f"| {tag[0]} | {tag[2]} | {tag[3]} | {stock:.3f} | "
               f"{baseline:.3f} [{min(comparison):.3f}, {max(comparison):.3f}] | "
               f"{gate:.3f} | {100 * (gate / baseline - 1):+.1f}% | "
-              f"{'yes' if abs(gate - baseline) <= spread else 'no'} |")
+              f"{'yes' if abs(gate - baseline) <= spread else 'no'} | "
+              f"{'yes' if min(comparison) <= gate <= max(comparison) else 'no'} |")
 
 def diag_table(rows):
-    print("| Transport | Writers | Arm | Write calls | Piece-completed chunks | Early claims | Record REPORTs | REPORT records | Commits | PUT payload bytes |")
-    print("| --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
+    print("| Transport | Request | Writers | Arm | Write calls | Piece-completed chunks | Early claims | Record REPORTs | REPORT records | Commits | PUT payload bytes |")
+    print("| --- | ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
     for row in rows:
         diag = row["diagnostic"]
         members_before = row["before"]["members"]
@@ -77,7 +85,7 @@ def diag_table(rows):
         puts = sum(members_after[h]["put_chunk"]["bytes"] -
                    members_before[h]["put_chunk"]["bytes"] for h in members_before)
         print("| " + " | ".join(map(str, [
-            row["transport"], row["writers"], row["flavor"],
+            row["transport"], row["size"], row["writers"], row["flavor"],
             sum(s["write_calls"] for s in row["samples"]),
             diag["piece_completed_objects"], diag["early_flush_claims"],
             diag["record_reports"], diag["report_records"], commits(row), puts,
@@ -92,11 +100,12 @@ def main():
             for line in path.read_text().splitlines() if line.strip()]
     if any(row["writers"] != row["verified_files"] for row in rows):
         raise ValueError("unverified trial in supplied evidence")
-    format_table([row for row in rows if row["phase"] != "diag"])
+    diagnostics = [row for row in rows if row["phase"].startswith("diag")]
+    format_table([row for row in rows if not row["phase"].startswith("diag")], diagnostics)
     print()
-    if decisions := [row for row in rows if row["phase"] == "decision"]:
+    if decisions := [row for row in rows if row["phase"] in ("first16", "decision")]:
         gate_table(decisions)
-    if diagnostics := [row for row in rows if row["phase"] == "diag"]:
+    if diagnostics:
         diag_table(diagnostics)
 
 

@@ -46,8 +46,10 @@ findmnt -nM "$slot"
 test -w "$slot"
 test -z "$(find "$slot" -mindepth 1 -maxdepth 1 -print -quit)"
 test -z "$(ss -ltnH 'sport = :{port}')"
-mkdir {store}
 mkdir -p {logs} {PLAIN}
+test ! -e {logs}/owned-store
+mkdir {store}
+printf '%s\n' {store} > {logs}/owned-store
 src=$HOME/efs/src/{PREFIX}-a11w-plain/efsd
 if test -e {PLAIN}/efsd; then cmp "$src" {PLAIN}/efsd; else install "$src" {PLAIN}/efsd; fi
 sha256sum {PLAIN}/efsd
@@ -58,9 +60,11 @@ exit 1
 """)
 
 
-def stop_member(member, store, port, script_name):
+def stop_member(member, store, port, script_name, logs):
     member.run(f"""
 set -e
+test -r {logs}/owned-store || exit 0
+test "$(cat {logs}/owned-store)" = {store}
 if screen -ls | grep -q '[0-9][.]{script_name}[[:space:]]'; then screen -S {script_name} -X quit; fi
 for i in $(seq 1 30); do test -z "$(ss -ltnH 'sport = :{port}')" && break; sleep 1; done
 test -z "$(ss -ltnH 'sport = :{port}')"
@@ -152,7 +156,7 @@ fi
 """)
         with ThreadPoolExecutor() as pool:
             tasks = [
-                pool.submit(stop_member, member, store, port, server_screen)
+                pool.submit(stop_member, member, store, port, server_screen, logs)
                 for member in visited
             ]
             for task in tasks:
@@ -164,7 +168,7 @@ def main():
     ap.add_argument("wrapper")
     ap.add_argument("helper", type=Path)
     ap.add_argument("raw", type=Path)
-    ap.add_argument("group", choices=("first4", "decision", "rest"))
+    ap.add_argument("group", choices=("first4", "first16", "diag16", "decision", "rest"))
     ap.add_argument("transports", nargs="+", choices=("tcp", "rdma"))
     ap.add_argument("--attempt", type=int, default=2)
     args = ap.parse_args()
@@ -176,7 +180,8 @@ def main():
         with ThreadPoolExecutor() as pool:
             list(pool.map(lambda c: c.run("hostname", 220), [client, *members]))
         stage(client, args.raw)
-        phases = {"first4": ("first4", "diag"), "decision": ("decision",),
+        phases = {"first4": ("first4", "diag"), "first16": ("first16",),
+                  "diag16": ("diag16",), "decision": ("decision", "diag-decision"),
                   "rest": ("priority",)}[args.group]
         for transport in args.transports:
             matrix(client, members, args.raw, transport, phases, args.group, args.attempt)

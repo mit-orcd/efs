@@ -158,3 +158,74 @@ arms are separate scratch builds.
 Raw checkpoint evidence and the binary fingerprints are in
 `/Users/mike/Documents/Codex/2026-12-18/you-are-sol-frag-assigned-a11/work/a11_proof_write/raw`.
 The larger request sizes and fault cases are pending at this checkpoint.
+
+## 16 KiB Gate16 comparison
+
+Both transports completed 45 timing arms and nine separately instrumented
+arms. Second-mount byte verification passed for every arm and no degraded
+acknowledgements were logged. Gate16 beat plain by more than plain spread
+at all three writer counts on both transports. One-writer Gate16 median
+was 10.5% below exact K365 on TCP and 15.5% below on RDMA. Each difference
+was smaller than the corresponding full K365 spread, but both medians
+were below K365's observed minimum. Four- and eight-writer Gate16 medians
+fell inside the exact-K365 ranges on both transports.
+
+Sixteen KiB restored piece-completion claims in both variants. For example,
+the eight-writer diagnostic arms recorded 8,125 K365 and 8,010 Gate16
+claims per GiB on TCP, and 7,866 and 7,879 on RDMA. Each diagnostic
+arm made 65,536 POSIX writes per GiB. Timing and diagnostic fixtures were
+fresh, with the same hosts, transport, numbered slot, build family and
+coverage. REPORT counts are separately instrumented one-round observations,
+placed next to the timed commit medians. No throughput number comes from
+the instrumented arms.
+
+| Transport | Phase | Request | Writers | Arm | Rounds | GiB/s median [min, max] | Paired vs plain | Beyond plain spread | fsync p50/p95/p99 ms | Commits/GiB median | Diagnostic REPORTs/GiB | Degraded ACK log count |
+| --- | --- | ---: | ---: | --- | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: |
+| rdma | first16 | 16384 | 1 | plain | 5 | 0.162 [0.152, 0.170] | +0.0% | — | 890.08/1077.04/1077.04 | 1530 | 108 | 0 |
+| rdma | first16 | 16384 | 1 | k365 | 5 | 0.369 [0.340, 0.408] | +117.6% | gain | 13.80/58.41/58.41 | 5218 | 141 | 0 |
+| rdma | first16 | 16384 | 1 | gate16 | 5 | 0.312 [0.287, 0.441] | +93.2% | gain | 16.18/17.98/17.98 | 6126 | 156 | 0 |
+| rdma | first16 | 16384 | 4 | plain | 5 | 0.432 [0.428, 0.440] | +0.0% | — | 330.88/503.46/549.58 | 2664 | 123 | 0 |
+| rdma | first16 | 16384 | 4 | k365 | 5 | 0.671 [0.666, 0.687] | +54.4% | gain | 205.55/257.81/266.37 | 3194 | 105 | 0 |
+| rdma | first16 | 16384 | 4 | gate16 | 5 | 0.673 [0.657, 0.678] | +55.9% | gain | 159.46/247.66/289.00 | 3008 | 103 | 0 |
+| rdma | first16 | 16384 | 8 | plain | 5 | 0.512 [0.499, 0.526] | +0.0% | — | 243.86/416.28/453.65 | 3047 | 155 | 0 |
+| rdma | first16 | 16384 | 8 | k365 | 5 | 0.587 [0.573, 0.619] | +12.7% | gain | 104.72/245.01/340.23 | 3492 | 240 | 0 |
+| rdma | first16 | 16384 | 8 | gate16 | 5 | 0.596 [0.568, 0.682] | +16.4% | gain | 49.30/288.05/309.57 | 5397 | 241 | 0 |
+| tcp | first16 | 16384 | 1 | plain | 5 | 0.172 [0.168, 0.196] | +0.0% | — | 1077.54/1163.70/1163.70 | 1543 | 105 | 0 |
+| tcp | first16 | 16384 | 1 | k365 | 5 | 0.394 [0.372, 0.418] | +124.7% | gain | 16.11/22.81/22.81 | 4997 | 161 | 0 |
+| tcp | first16 | 16384 | 1 | gate16 | 5 | 0.353 [0.341, 0.372] | +105.1% | gain | 15.58/20.81/20.81 | 6160 | 185 | 0 |
+| tcp | first16 | 16384 | 4 | plain | 5 | 0.381 [0.375, 0.391] | +0.0% | — | 368.92/713.28/716.33 | 2395 | 113 | 0 |
+| tcp | first16 | 16384 | 4 | k365 | 5 | 0.620 [0.606, 0.637] | +62.1% | gain | 209.95/272.57/291.04 | 2506 | 137 | 0 |
+| tcp | first16 | 16384 | 4 | gate16 | 5 | 0.608 [0.603, 0.631] | +59.4% | gain | 195.01/257.54/280.12 | 2533 | 120 | 0 |
+| tcp | first16 | 16384 | 8 | plain | 5 | 0.447 [0.432, 0.451] | +0.0% | — | 269.61/513.00/528.18 | 2662 | 138 | 0 |
+| tcp | first16 | 16384 | 8 | k365 | 5 | 0.580 [0.535, 0.596] | +30.1% | gain | 196.60/311.51/449.48 | 3602 | 405 | 0 |
+| tcp | first16 | 16384 | 8 | gate16 | 5 | 0.590 [0.573, 0.600] | +32.7% | gain | 244.09/314.49/393.97 | 3513 | 347 | 0 |
+
+
+| Transport | Request | Writers | Plain median | K365 median [min, max] | Gate16 median | Gate vs K365 | Difference ≤ K365 spread | Inside K365 range |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- |
+| rdma | 16384 | 1 | 0.162 | 0.369 [0.340, 0.408] | 0.312 | -15.5% | yes | no |
+| rdma | 16384 | 4 | 0.432 | 0.671 [0.666, 0.687] | 0.673 | +0.3% | yes | yes |
+| rdma | 16384 | 8 | 0.512 | 0.587 [0.573, 0.619] | 0.596 | +1.6% | yes | yes |
+| tcp | 16384 | 1 | 0.172 | 0.394 [0.372, 0.418] | 0.353 | -10.5% | yes | no |
+| tcp | 16384 | 4 | 0.381 | 0.620 [0.606, 0.637] | 0.608 | -1.9% | yes | yes |
+| tcp | 16384 | 8 | 0.447 | 0.580 [0.535, 0.596] | 0.590 | +1.8% | yes | yes |
+| Transport | Request | Writers | Arm | Write calls | Piece-completed chunks | Early claims | Record REPORTs | REPORT records | Commits | PUT payload bytes |
+| --- | ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| tcp | 16384 | 1 | plain | 65536 | 8192 | 0 | 105 | 8192 | 1520 | 1610612736 |
+| tcp | 16384 | 1 | k365 | 65536 | 8192 | 8168 | 161 | 8194 | 5962 | 1614151680 |
+| tcp | 16384 | 1 | gate16 | 65536 | 8192 | 8160 | 185 | 8192 | 7093 | 1612578816 |
+| tcp | 16384 | 4 | plain | 65536 | 8192 | 0 | 113 | 8192 | 2244 | 1610612736 |
+| tcp | 16384 | 4 | k365 | 65536 | 8191 | 7921 | 137 | 8194 | 2474 | 1611005952 |
+| tcp | 16384 | 4 | gate16 | 65536 | 8191 | 7958 | 120 | 8193 | 2431 | 1611005952 |
+| tcp | 16384 | 8 | plain | 65536 | 8187 | 0 | 138 | 8202 | 2617 | 1612578816 |
+| tcp | 16384 | 8 | k365 | 65536 | 8192 | 8125 | 405 | 8195 | 4119 | 1611988992 |
+| tcp | 16384 | 8 | gate16 | 65536 | 8192 | 8010 | 347 | 8216 | 3943 | 1613365248 |
+| rdma | 16384 | 1 | plain | 65536 | 8192 | 0 | 108 | 8192 | 1547 | 1610612736 |
+| rdma | 16384 | 1 | k365 | 65536 | 8192 | 8136 | 141 | 8194 | 7053 | 1614938112 |
+| rdma | 16384 | 1 | gate16 | 65536 | 8192 | 8146 | 156 | 8192 | 9158 | 1616904192 |
+| rdma | 16384 | 4 | plain | 65536 | 8192 | 0 | 123 | 8192 | 3091 | 1610612736 |
+| rdma | 16384 | 4 | k365 | 65536 | 8192 | 7721 | 105 | 8192 | 3545 | 1610612736 |
+| rdma | 16384 | 4 | gate16 | 65536 | 8192 | 8035 | 103 | 8192 | 3197 | 1611005952 |
+| rdma | 16384 | 8 | plain | 65536 | 8185 | 0 | 155 | 8200 | 3307 | 1612185600 |
+| rdma | 16384 | 8 | k365 | 65536 | 8192 | 7866 | 240 | 8192 | 4251 | 1610612736 |
+| rdma | 16384 | 8 | gate16 | 65536 | 8191 | 7879 | 241 | 8196 | 3995 | 1611595776 |
