@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""K161: does open(d/t, 'wb') ever return ENOENT right after a successful os.mkdir(d) on the same mount?
+"""K161 guard (BUSY, not NOT_FOUND, after mkdir): does open(d/t, 'wb') ever return ENOENT right after a successful os.mkdir(d) on the same mount?
 
 Same cluster shape as scripts/evidence/k158/link_symlink_loop.py (EFS_FAULT_DIR_SPREAD_MIN=64, 3 loopback
 members, one mount). K161_WORKERS processes run K161_ROUNDS rounds each: mkdir d, then one operation that uses d at once. K161_OPS is
@@ -11,7 +11,7 @@ is kept when K161_KEEP=1 and its path printed. TMPDIR on the test host."""
 import json, os, subprocess, sys, tempfile, time
 from multiprocessing import get_context
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'tests'))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import k33_daemons as k  # noqa: E402
 
 WORKERS = int(os.environ.get('K161_WORKERS', '8'))
