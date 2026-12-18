@@ -726,7 +726,8 @@ static int manifest_load(struct kv_lsm *l)
     }
     l->next_seq = ns;
     /* K418: rows count and hash up to the end line; EOF without it, or a count or hash that differs, is refused. */
-    uint64_t rows = 0, h = MANIFEST_FNV_BASIS, want_rows = 0, want_hash = 0;
+    uint64_t rows = 0, h = MANIFEST_FNV_BASIS;
+    unsigned long long want_rows = 0, want_hash = 0;
     int ended = 0;
     while (fgets(line, sizeof(line), f)) {
         int level;
