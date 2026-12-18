@@ -101,6 +101,26 @@ Errno and bytes are given where the review notes give them. "Touches owned" list
 | 44 | 2dc64b124 2026-12-17 K379 count failed truncate scans in GC error counter | src/server/raft_host.c | Failed scans counted in the existing GC error counter. Counter only. | none | yes, raft_host.c | ASK |
 | 45 | 04f0e54d2 2026-12-17 K379 reject malformed truncate markers | src/server/raft_host.c | Malformed marker rejected while valid GC work continues. | k379-2 row 390: unvalidated; not stated if it changes src | yes, raft_host.c | ASK |
 
+## Follow-up answers (Dec 18, Mac only)
+
+**A. Caller effect, one sentence each**
+
+1. **protocol.h wire check (f42be3b51 and neighbours).** There is no wire check in these commits. f42be3b51 changes one comment in `include/efs/protocol.h`, and the astra file is identical to devel's. Devel already has the same logic as `b64542c29` (same subject, `trunc_scan_nonempty` present, `if (c.n || (!scan_rc && !h->trunc_scan_nonempty[gi]))` at `src/server/raft_host.c:13843`). So nothing is refused, and devel does not crash or send a wrong reply; the `trunc_pending` field is the reading the caller sees. f42be3b51 is therefore RULE-OUT, closed on devel by `b64542c29`.
+2. **cc57f7bdb (network.c).** A TCP dial whose connect or descriptor-flag restore finishes after the absolute deadline returns success with a connected descriptor (late); after this commit it closes the descriptor and returns -1 with errno ETIMEDOUT. Matching row: **none** (grep of `docs/status/k/*.md` and `docs/status/known-errors.md` for ETIMEDOUT, late success and late descriptor found no row about this); the commit's evidence is a simulated fixed-clock run.
+3. **e39a8519b (raft_host.c).** A caller sees no change: the commit adds a counter and a rate-limited log line where an unhosted coordinator's stage hint is refused, and makes no decision change. This is observability only. It is already on devel as `5f10a5fa2` (same subject; the stage-hint code in `src/server/raft_host.c` matches devel with zero differing lines). The defect the hint relates to is K381 (OPEN, blocks alpha: no), which this commit does not fix. e39a8519b is therefore RULE-OUT, closed on devel by `5f10a5fa2`.
+
+**B. Codex commit tests on devel `f46e5689a`** (Mac, `git archive` export, the commit's own test file run with `python3 -B`, no cluster)
+
+| Commit | Row | Test file (from the commit) | Devel result | Control: same test on its own commit tree |
+|---|---|---|---|---|
+| c8541beef | K34 | `tests/test_put_retry_budget.py` | FAIL: `Assertion failed: (PUT(&t)==EFS_OK && calls==3 && admits==prior+1 && held==3)`, t.c:744 | PASS (rc 0) |
+| 72590fd47 | K35 | `tests/test_put_retry_budget.py` | FAIL: same assertion, t.c:755 | PASS (rc 0) |
+| 1825c3cf2 | K282 | `tests/test_k_trunc_pick.py` | FAIL: `Assertion failed: (!trunc_sweep_due(7, extra, t + 2*SEC))`, test.c:158 | PASS (rc 0) |
+
+Reading: each test passes on its own commit and fails on devel. That fits "the behaviour the commit adds is not on devel". It does not separate that from a dependency on earlier astra commits the test needs; that check was not run. Note that K34 and K35 are VERIFIED on devel, so the two K34/K35 FAILs need the tech lead's read before any RULE-OUT is taken.
+
+**Also:** `docs/status/k/K372.md` line 30 records user ruling D144 (wave 924): an exhausted create wait returns EIO, not EBUSY. That supports 10442669c's EIO change; the row is still OPEN.
+
 ## Notes
 
 - Dependencies: 779cbef66 needs 2f1cc0f33. 050166956 and ad37f2608 need 779cbef66. cc57f7bdb needs 779cbef66 and ad37f2608 to land as one piece.
