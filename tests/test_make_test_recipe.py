@@ -17,6 +17,7 @@ pass silently.
 """
 # Python tests the recipe does not run, each with its reason.
 NOT_WIRED = {
+    'tests/test_k397_fsync_budget.py': 'K397 red cell (fsync() within one 30 s no-progress budget, sixcut fixture: six loopback members, member 1 restarted, members 2 and 3 accept-starved, one mount): a mounted run, about 5 min for four episodes, expected FAIL on devel until K397 is fixed; by hand: EFS_STORE_ROOT=<run>/store TMPDIR=<run>/tmp EFS_PUT_TICKET_DBG=1 python3 tests/test_k397_fsync_budget.py sixfsync',
     'tests/test_k414_boot_bound.py': 'K414 start-up bound cell, eight arms, three daemons and FUSE, EFS_FAULTS build, about 12 min: by hand, make -j4 all efsd tests/faults/efsd then EFS_STORE_ROOT=<run> TMPDIR=<run> python3 tests/test_k414_boot_bound.py',
     'tests/test_k414_held_status.py': 'K414 held-status cell, three daemons and FUSE, EFS_FAULTS build: by hand like test_k414_boot_bound.py',
     'tests/test_k414_unformed_status.py': 'K414 arm (b) unformed-export cell, three daemons and FUSE, EFS_FAULTS build: by hand like test_k414_boot_bound.py',
