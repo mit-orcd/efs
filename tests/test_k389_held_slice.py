@@ -56,9 +56,10 @@ def main(argv):
         src = Path(d) / 'slice_main.c'
         src.write_text(harness)
         exe = Path(d) / 'slice'
+        extra = os.environ.get('K389_SLICE_CFLAGS', '').split()   # e.g. -fsanitize=thread for a TSan libefs.a
         cc = ['cc', '-std=gnu11', '-Wall', '-Wextra', '-D_GNU_SOURCE', '-DEFS_FAULTS=1', '-I', str(ROOT / 'include'),
               '-I', str(ROOT / 'tests'), '-I', str(ROOT / 'src/common'), str(src), str(lib),
-              '-pthread', '-lm', '-ldl', '-libverbs', '-o', str(exe)]
+              '-pthread', '-lm', '-ldl', '-libverbs', '-o', str(exe)] + extra
         b = subprocess.run(cc, capture_output=True, text=True)
         if b.returncode:
             print('K389 held slice: SETUP: build failed\n' + b.stderr[-2000:]); return 2
