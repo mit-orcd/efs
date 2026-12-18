@@ -4906,6 +4906,34 @@ static void test_k389_term_change_refused(void)
     k389_free(&n, st);
 }
 
+/* K389 clamp (EFS_FAULTS): with the cap left on, a fresh append on the leader is clamped below the held index and does
+ * not commit; lifting the cap sends it (the pending index is raised at the lift). A no-op lift leaves it clamped. */
+static void test_k389_cap_clamps_until_lifted(void)
+{
+    struct net n = { .n = 3 };
+    struct efs_raft_store *st[3];
+    struct app app[3];
+    uint64_t ia = 0, iz = 0;
+    int lid;
+    uint8_t ch = 'H', cz = 'Z';
+    char msg[160];
+
+    k389_three(&n, st, app);
+    CHECK(elect(&n, 20) == 1, "elect");
+    lid = leader_id(&n);
+    CHECK(efs_raft_propose_local(n.r[lid], &ch, 1, &ia) == EFS_OK && ia >= 2, "held append at index 2 or more");
+    CHECK(efs_raft_fault_cap(n.r[lid], ia) == EFS_OK, "hold caps the ceiling");
+    CHECK(efs_raft_propose(n.r[lid], &cz, 1, &iz) == EFS_OK && iz > ia, "fresh append above the held index");
+    elect(&n, 8);
+    snprintf(msg, sizeof(msg), "fresh append %llu committed while the cap is on (commit %llu)",
+             (unsigned long long)iz, (unsigned long long)efs_raft_commit(n.r[lid]));
+    CHECK(efs_raft_commit(n.r[lid]) < iz, msg);
+    CHECK(efs_raft_fault_ceiling(n.r[lid], 0) == EFS_OK, "lift the cap");
+    elect(&n, 8);
+    CHECK(efs_raft_commit(n.r[lid]) >= iz, "fresh append commits once the cap is lifted");
+    k389_free(&n, st);
+}
+
 /* K389 retired release (EFS_FAULTS): the replica that took the hold is retired between propose and release. A retired
  * replica stays attached, so its cap is lifted (efs_raft_fault_ceiling 0) and it does not campaign; re-activated, a fresh
  * append commits. Without the lift the cap clamps every send and the fresh append never commits. */
@@ -5076,6 +5104,7 @@ int main(int argc, char **argv)
     RUN(test_k389_cap_index_one_refused);
     RUN(test_k389_release_after_step_down);
     RUN(test_k389_term_change_refused);
+    RUN(test_k389_cap_clamps_until_lifted);
     RUN(test_k389_retired_then_reactivated);
 #endif
     for (ack_window_fixture_mode=0;ack_window_fixture_mode<(g_list?1:2);ack_window_fixture_mode++) {
