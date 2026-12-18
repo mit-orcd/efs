@@ -249,7 +249,7 @@ Historical October 22 legend (retained):
 | K123 | TSan lane: packer moves none of the refused files after a member returns | test lane / packer after a member returns (TSan only) | VERIFIED | no | [K123](k/K123.md) |
 | K124 | TSan: unsynchronized retire counters (finisher against recovery thread) | data race on statistics counters (TSan lane) | VERIFIED | no | [K124](k/K124.md) |
 | K125 | fsync in a member outage is EIO although the missing slot was rebuilt | durability proof / fsync availability across member restarts | VERIFIED | yes | [K125](k/K125.md) |
-| K126 | An UNLINK or RENAME the caller gave up on is applied later | client, metadata / late execution after a failed retry | VERIFIED | yes | [K126](k/K126.md) |
+| K126 | An UNLINK or RENAME the caller gave up on is applied later | client, metadata / late execution after a failed retry | OPEN | yes | [K126](k/K126.md) |
 | K127 | A dirty member at the image's own index is not repaired by that image | server / Raft snapshot import, failed state | VERIFIED | no | [K127](k/K127.md) |
 | K128 | utimens on a file under write returns EIO and stalls the writer | metadata / transaction under concurrent publication | VERIFIED | yes | [K128](k/K128.md) |
 | K129 | An idle appender with its file open makes other clients' appends fail | client, metadata / append reservation across clients | CLOSED | no | [K129](k/K129.md) |
@@ -538,8 +538,9 @@ Historical October 22 legend (retained):
 | K412 | ftruncate() to the file's current size returns 0 but leaves st_mtime and st_ctime unchanged (Linux advances both) | client truncate; file times; member-stamped times (K376, times-fix) | OPEN | yes | [K412](k/K412.md) |
 | K413 | write() or fsync() returns ENOSPC after three placements were refused as full, while an untried member still has room | client placement; capacity | OPEN | no | [K413](k/K413.md) |
 | K414 | with one member that answered and then stalls, a background mount exits 1 after 30 s and a foreground mount waits 30 s per attempt | client start-up (metadata bootstrap status request) | OPEN | yes | [K414](k/K414.md) |
+| K415 | stat() of a file no other mount holds returns EIO after 30 s while the metadata leader's apply trails commit under load | client metadata barrier (delegation view ReadIndex read on the metadata leader) | OPEN | yes | [K415](k/K415.md) |
 
-Current counts: 20 FIXED / 213 VERIFIED / 46 VERIFY / 10 CLOSED / 9 DECIDED / 116 OPEN (414 rows).
+Current counts: 20 FIXED / 212 VERIFIED / 46 VERIFY / 10 CLOSED / 9 DECIDED / 118 OPEN (415 rows).
 <!-- K-REGISTER:END -->
 
 
