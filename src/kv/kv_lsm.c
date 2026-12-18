@@ -471,14 +471,17 @@ static int manifest_store(const char *dir, const struct manifest_snap *m)
     FILE *f;
     uint32_t i;
     uint64_t h = MANIFEST_FNV_BASIS;
+    char hdr[64];
 
     snprintf(path, sizeof(path), "%s/MANIFEST", dir);
     snprintf(tmp, sizeof(tmp), "%s/MANIFEST.tmp", dir);
     f = fopen(tmp, "wb");
     if (!f)
         return EFS_ERR_IO;
-    if (fprintf(f, "KVLSM2 %llu %u\n", (unsigned long long)m->next_seq, m->required) < 0)
+    snprintf(hdr, sizeof(hdr), "KVLSM2 %llu %u\n", (unsigned long long)m->next_seq, m->required);
+    if (fputs(hdr, f) < 0)
         goto fail;
+    h = manifest_fnv(h, hdr);
     for (i = 0; i < m->n_l0 + m->n_l1; i++) {
         snprintf(row, sizeof(row), "%d %llu\n", i < m->n_l0 ? 0 : 1, (unsigned long long)m->seq[i]);
         if (fputs(row, f) < 0)
@@ -698,6 +701,7 @@ static int manifest_load(struct kv_lsm *l)
     FILE *f;
     char line[128];
     unsigned long long ns = 0;
+    uint64_t h = MANIFEST_FNV_BASIS;
     int rc = EFS_OK;
 
     snprintf(path, sizeof(path), "%s/MANIFEST", l->dir);
@@ -722,11 +726,12 @@ static int manifest_load(struct kv_lsm *l)
         }
         snprintf(canonical,sizeof(canonical),"KVLSM2 %llu %u\n",ns,requirements);
         if(strcmp(line,canonical)){fclose(f);return EFS_ERR_PROTO;}
+        h = manifest_fnv(MANIFEST_FNV_BASIS, line); /* K418: the header is under the end-line hash */
         l->required_reader=l->durable_reader=requirements;
     }
     l->next_seq = ns;
     /* K418: rows count and hash up to the end line; EOF without it, or a count or hash that differs, is refused. */
-    uint64_t rows = 0, h = MANIFEST_FNV_BASIS;
+    uint64_t rows = 0;
     unsigned long long want_rows = 0, want_hash = 0;
     int ended = 0;
     while (fgets(line, sizeof(line), f)) {

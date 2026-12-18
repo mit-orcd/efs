@@ -284,7 +284,8 @@ static void segments_without_manifest_are_refused(void)
 /* K418: a MANIFEST cut at a line boundary reads as a clean end of file, and gc_orphans would unlink the
  * segments it omits. The end line (row count and hash) must match the rows, or the open is refused: every
  * segment keeps its size and the MANIFEST stays. */
-enum manifest_damage { CUT_AFTER_HEADER, CUT_AFTER_ROW, DROP_END, COUNT_OFF, HASH_OFF, SWAP_ROWS, ROW_AFTER_END };
+enum manifest_damage { CUT_AFTER_HEADER, CUT_AFTER_ROW, DROP_END, COUNT_OFF, HASH_OFF, SWAP_ROWS, ROW_AFTER_END,
+                       HEADER_NS_OFF };
 
 static size_t damage_manifest(const char *buf, size_t n, enum manifest_damage how, char *out, size_t cap)
 {
@@ -333,6 +334,15 @@ static size_t damage_manifest(const char *buf, size_t n, enum manifest_damage ho
         k = n;
         k += (size_t)snprintf(out + k, cap - k, "0 1\n");
         break;
+    case HEADER_NS_OFF: {
+        unsigned long long ns = 0;
+        unsigned req = 0;
+        assert(sscanf(buf, "KVLSM2 %llu %u", &ns, &req) == 2);
+        k = (size_t)snprintf(out, cap, "KVLSM2 %llu %u\n", ns + 1, req);
+        memcpy(out + k, hdr_end, n - (size_t)(hdr_end - buf));
+        k += n - (size_t)(hdr_end - buf);
+        break;
+    }
     }
     assert(k < cap);
     return k;
@@ -390,6 +400,7 @@ static void manifest_cut_cases(void)
     manifest_damaged("MANIFEST end line hash wrong: open refused", HASH_OFF);
     manifest_damaged("MANIFEST rows reordered under a valid end line: open refused", SWAP_ROWS);
     manifest_damaged("MANIFEST row after the end line: open refused", ROW_AFTER_END);
+    manifest_damaged("MANIFEST header namespace changed under a valid end line: open refused", HEADER_NS_OFF);
 }
 
 /* Controls that stay green: a directory with only MANIFEST.tmp (a MANIFEST write that never renamed) opens. */
