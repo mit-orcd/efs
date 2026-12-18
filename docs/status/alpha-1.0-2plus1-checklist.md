@@ -151,10 +151,10 @@ Historical October 22 legend (retained):
 | K25 | W135–W139, W141, W120, W150 test harness and reporting defects | test correctness | VERIFIED | no | [K025](k/K025.md) |
 | K26 | LeakSanitizer aborts on node9900/node9901; F1 needs a working leak check | environment | VERIFIED | no | [K026](k/K026.md) |
 | K27 | ior easy write on `d94ca85bf` is 710–863 MiB/s against 1,329 MiB/s on `08cc16af4`, same cluster, thr | regression, unattributed | CLOSED | no | [K027](k/K027.md) |
-| K28 | W151 the code caps a cluster at four nodes (`EFS_MAX_NODES`, `EFS_MD_RAFT_N`, voter sets, placement | implementation gap / scope | VERIFIED | yes | [K028](k/K028.md) |
+| K28 | clusters larger than four members (cap raised to 16) | implementation gap / scope | VERIFIED | yes | [K028](k/K028.md) |
 | K29 | Append path stalls near zero for minutes without a leader change | availability / performance | VERIFY | yes | [K029](k/K029.md) |
 | K30 | Intermittent `make test` failures on devel on amd (32 CPU; Oct 23, merged `9b38af915`, full suite 1, | test correctness | VERIFIED | no | [K030](k/K030.md) |
-| K31 | Devel RDMA clients lose larger replies | correctness / transport, alpha blocker | VERIFIED | yes | [K031](k/K031.md) |
+| K31 | RDMA clients lost larger replies when the mount session started before the daemon fork | correctness / transport, alpha blocker | VERIFY | yes | [K031](k/K031.md) |
 | K32 | ior easy write fell from ~1.3 GiB/s to ~0.36–0.5 GiB/s after the fourth wave; reads unchanged | performance regression (Stage 3 by D50) | DECIDED | no | [K032](k/K032.md) |
 | K33 | Simple startup and safe online node addition incomplete (W157) | scope / implementation gap, alpha blocker | VERIFY | yes | [K033](k/K033.md) |
 | K34 | Acknowledged files unreadable (EIO) while one member stops in order | single-loss availability, alpha blocker | VERIFIED | yes | [K034](k/K034.md) |
@@ -168,37 +168,37 @@ Historical October 22 legend (retained):
 | K42 | Clean unmount fails its session revoke with BUSY (append-reap-owed) | clean client stop (E2), alpha blocker | VERIFIED | yes | [K042](k/K042.md) |
 | K43 | write returns EBUSY and close EIO when one of six members is SIGKILLed | data path / availability with one member down | VERIFIED | yes | [K043](k/K043.md) |
 | K44 | Retired-seed MKFS answers BUSY after online addition (W167) | membership / management routing (K33), liveness | VERIFY | yes | [K044](k/K044.md) |
-| K45 | A follower that had installed a snapshot received a delayed AppendEntries whose previous index lay b | Raft safety / availability | VERIFIED | yes | [K045](k/K045.md) |
-| K46 | A replica with `raft-resync` requested could still win an election | Raft safety | VERIFIED | yes | [K046](k/K046.md) |
-| K47 | A packed read with one returned (down-marked) holder answering NET, one valid fragment and one absen | single-loss availability (packed files) | VERIFIED | yes | [K047](k/K047.md) |
+| K45 | a delayed AppendEntries below an installed snapshot fenced the follower's storage | Raft safety / availability | VERIFIED | yes | [K045](k/K045.md) |
+| K46 | a replica with raft-resync pending could still become leader | Raft safety | VERIFIED | yes | [K046](k/K046.md) |
+| K47 | a packed read with a returned holder, one valid fragment and one absent fragment returned EIO | single-loss availability (packed files) | VERIFIED | yes | [K047](k/K047.md) |
 | K48 | Healthy-quorum listing misses a name with one replica halted (W130) | directory enumeration / availability with one replica halted | VERIFIED | yes | [K048](k/K048.md) |
 | K49 | RDMA request dispatch uses misaligned casts and UBSan stops the daemon | RDMA request safety / availability | VERIFIED | yes | [K049](k/K049.md) |
 | K50 | RMDIR returns EBUSY after a fixed sixteen-attempt admission BUSY cap | namespace availability under pressure | VERIFIED | yes | [K050](k/K050.md) |
 | K51 | Task L | shutdown lifetime safety | VERIFIED | yes | [K051](k/K051.md) |
 | K52 | Task V | read-after-write correctness | DECIDED | no | [K052](k/K052.md) |
 | K53 | ORCD dd-profile full gate (fcstor007, `3769f44bb`) | quota admission correctness | CLOSED | yes | [K053](k/K053.md) |
-| K54 | Member-down clean unmount | clean stop with one member down | VERIFIED | yes | [K054](k/K054.md) |
-| K55 | Task AI real-RDMA full gate on fcstor015 | slow-member fsync availability / bounded durable marking | VERIFIED | yes | [K055](k/K055.md) |
+| K54 | a clean unmount failed at the session revoke while one member was down | clean stop with one member down | VERIFIED | yes | [K054](k/K054.md) |
+| K55 | (Task AI) fsync() returned EIO with one slow COMMIT although two fragments were durable | slow-member fsync availability / bounded durable marking | VERIFY | yes | [K055](k/K055.md) |
 | K56 | `make asan-check` fails five tests at startup (`env_removed`, `k36_recovery`, `k36_segment_recovery` | sanitizer tooling / startup | VERIFIED | no | [K056](k/K056.md) |
 | K57 | Task AY audit | upload completion / segment placement | VERIFIED | no | [K057](k/K057.md) |
 | K58 | Task AZ audit | durability / destructive action on unproven evidence | VERIFIED | no | [K058](k/K058.md) |
 | K59 | Task BA audit | deletion non-resurrection / packed storage | VERIFIED | no | [K059](k/K059.md) |
 | K60 | Task BA audit | quota accounting / recovery and reclaim | VERIFIED | no | [K060](k/K060.md) |
 | K61 | Task BA audit | deletion non-resurrection / ordinary objects | VERIFIED | no | [K061](k/K061.md) |
-| K62 | Task BB | client metadata / data visibility | VERIFIED | yes | [K062](k/K062.md) |
-| K63 | Task BB | client mutation authority | VERIFIED | yes | [K063](k/K063.md) |
-| K64 | Task BB | permission / namespace authority | VERIFIED | yes | [K064](k/K064.md) |
+| K62 | (Task BB) stale cached metadata hid a peer's chmod/chown/truncate and exposed discarded bytes after shrink and regrow | client metadata / data visibility | VERIFY | yes | [K062](k/K062.md) |
+| K63 | (Task BB) a same-value chmod/chown/truncate skipped the owner, and the cached type could refuse unlink/rmdir | client mutation authority | VERIFIED | yes | [K063](k/K063.md) |
+| K64 | (Task BB) access() was granted from a stale writable cached row | permission / namespace authority | VERIFIED | yes | [K064](k/K064.md) |
 | K65 | Task AN | storage PUT / correctness | VERIFIED | no | [K065](k/K065.md) |
-| K66 | Task EIO | append / correctness | VERIFIED | yes | [K066](k/K066.md) |
+| K66 | (Task EIO) an accepted O_APPEND write could fail after its reservation committed | append / correctness | VERIFIED | yes | [K066](k/K066.md) |
 | K67 | Task EIO | truncate / latency | VERIFIED | no | [K067](k/K067.md) |
 | K68 | Task EIO | read cache / performance | VERIFIED | no | [K068](k/K068.md) |
-| K69 | Task EIO | client OPEN / correctness | VERIFIED | yes | [K069](k/K069.md) |
-| K70 | Task EIO | client CREATE / correctness | VERIFIED | yes | [K070](k/K070.md) |
+| K69 | (Task EIO) close() returned EIO after open because the cached row could be evicted during OPEN | client OPEN / correctness | VERIFIED | yes | [K069](k/K069.md) |
+| K70 | (Task EIO) open(O_CREAT) that raced an existing file skipped the normal open path | client CREATE / correctness | VERIFIED | yes | [K070](k/K070.md) |
 | K71 | Task EIO | client lease cleanup / liveness | VERIFIED | no | [K071](k/K071.md) |
 | K72 | Task AE | availability / logging | VERIFIED | no | [K072](k/K072.md) |
 | K73 | Pre-existing reclaim-journal `rj.recovered` increment raced its status reader (TSan). | diagnostic counter data race | VERIFIED | no | [K073](k/K073.md) |
-| K74 | Task AO | directory visibility / correctness | VERIFIED | yes | [K074](k/K074.md) |
-| K75 | Task AO | metadata migration / availability | VERIFIED | yes | [K075](k/K075.md) |
+| K74 | (Task AO) readdir() missed a name during a committed cross-group directory migration | directory visibility / correctness | VERIFIED | yes | [K074](k/K074.md) |
+| K75 | (Task AO) migration planning and log apply forwarded to each other until the data pool was exhausted | metadata migration / availability | VERIFY | yes | [K075](k/K075.md) |
 | K76 | Task AO | metadata migration / correctness | VERIFIED | no | [K076](k/K076.md) |
 | K77 | Task AO | locks / correctness | VERIFIED | no | [K077](k/K077.md) |
 | K78 | Task AO | namespace admission / availability | VERIFIED | no | [K078](k/K078.md) |
@@ -480,7 +480,7 @@ Historical October 22 legend (retained):
 | K354 | every member rewrites its whole metadata group's image every 512 MiB of commands, whether or not any member needs it | Server metadata snapshots, cost growing with store size (source reading; scale derived, not measured in a cluster); alpha 1.1, storage engine and fragments (the user, Dec 13 (wave 532)) | OPEN | no | [K354](k/K354.md) |
 | K355 | a member deletes a fragment by opening it on every store root, so reclaim after overwrite or truncate slows as stores are added | Server reclaim, cost growing with store count (D113; source reading, not measured); alpha 1.1, storage engine and fragments (the user, Dec 13 (wave 532)) | OPEN | no | [K355](k/K355.md) |
 | K356 | reclaim deletes with a fixed four threads per member, and one file by one thread, whatever the store count or backlog, so more drives do not free space faster | Server reclaim, fixed rate per member (D113; source reading, not measured); alpha 1.1, storage engine and fragments (the user, Dec 13 (wave 532)) | OPEN | no | [K356](k/K356.md) |
-| K357 | all of a member's metadata sits on one store root, so a member with many drives keeps its key store, Raft log and snapshots on one | Server metadata placement, a cap per member (D113; source reading); alpha 1.3 (the user, Dec 13 (wave 532)) | OPEN | unstated | [K357](k/K357.md) |
+| K357 | all of a member's metadata sits on one store root, so a member with many drives keeps its key store, Raft log and snapshots on one | Server metadata placement, a cap per member (D113; source reading); alpha 1.3 (the user, Dec 13 (wave 532)) | OPEN | no | [K357](k/K357.md) |
 | K358 | degraded stripes are rebuilt one at a time by the group leader, so the time to full protection grows with data and not shorter with more members | Server rebuild, a serial cap (source reading; rate measured on one host in K36); alpha 1.1, storage engine and fragments (the user, Dec 13 (wave 532)) | OPEN | no | [K358](k/K358.md) |
 | K359 | statvfs() asks every member for its usage one after another, so df costs the sum of the members' replies | Client statfs, cost growing with member count (source reading); alpha 1.3 (the user, Dec 13 (wave 532)) | OPEN | no | [K359](k/K359.md) |
 | K360 | the metadata store writes most of its bytes merging small new files with each other: 689 GB written to store 20 GB of rows at 100M files | Server metadata store (kv_compact), write amplification growing with store size; alpha 1.1 (the user, Dec 13, D121; replaces "fixed now" of Dec 12) | OPEN | no | [K360](k/K360.md) |
@@ -535,7 +535,7 @@ Historical October 22 legend (retained):
 | K409 | with marks pending for a member that stays down, the rebuild scan reaches a returned member's marks only after up to M/1,024 seconds | Server rebuild, scan order (raft_host.c host_rebuild_pass/dg_one); related to K358 (rate) and K378 (retry on return) | OPEN | no | [K409](k/K409.md) |
 | K410 | utimensat() on a file under write can wait 76.7 s with no deadline and then return EBUSY (K128's forced worst case) | client, utimens beside a writer; wait without a deadline | OPEN | yes | [K410](k/K410.md) |
 
-Current counts: 20 FIXED / 223 VERIFIED / 29 VERIFY / 10 CLOSED / 9 DECIDED / 119 OPEN (410 rows).
+Current counts: 20 FIXED / 219 VERIFIED / 33 VERIFY / 10 CLOSED / 9 DECIDED / 119 OPEN (410 rows).
 <!-- K-REGISTER:END -->
 
 
