@@ -24,6 +24,7 @@ SRC = os.path.join(ROOT, "src", "client", "inode_rpc.c")
 
 PRELUDE = r"""
 #include "efs/protocol.h"
+#include "efs/busy_pace.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdint.h>
@@ -240,7 +241,7 @@ static void test_d_absolute_bound(void)
     int rc = efs_client_create_abandon(&r, 60000);
     CHECK(rc == EFS_ERR_IO, "EIO at the absolute bound");
     CHECK(rpc_start[0] == 30000, "first exchange starts when the wait ended");
-    CHECK(rpc_start[1] == 55001, "second exchange starts after the 1 ms backoff, with 5 s left");
+    CHECK(rpc_start[1] == 55050, "second exchange starts after the standard 50 ms pause, with 5 s left");
     CHECK(now_ms <= 60000, "no fresh 30 s after a slow exchange");
     printf("test_d_absolute_bound: %s\n", fails == before ? "PASS" : "FAIL");
 }
@@ -286,13 +287,14 @@ static void test_g_error_pacing(void)
     script[0].known = 0; script[0].sealed = 0; script[0].cost = 0; nscript = 1;
     CHECK(efs_client_create_abandon(&r, 60000) == EFS_ERR_IO, "no verdict in 60 s: EIO, identity stays queued");
     CHECK(r.abandon == 1 && r.complete == 0, "queued, not sealed");
-    static const uint64_t gap[7] = {1, 2, 4, 8, 16, 32, 64};
+    /* K372 ruling: the standard busy pace (EFS_BUSY_PACE_MS: 50 ms doubling to 800 ms), not a private curve */
+    static const uint64_t gap[7] = {50, 100, 200, 400, 800, 800, 800};
     for (int i = 0; i < 7 && i + 1 < rpc_calls && i + 1 < 64; i++)
-        CHECK(rpc_start[i + 1] - rpc_start[i] == gap[i], "doubling pause from 1 ms");
+        CHECK(rpc_start[i + 1] - rpc_start[i] == gap[i], "standard pause from 50 ms");
     for (int i = 7; i + 1 < rpc_calls && i + 1 < 64; i++)
-        CHECK(rpc_start[i + 1] - rpc_start[i] == 100, "pause capped at 100 ms");
-    CHECK(rpc_calls >= 590 && rpc_calls <= 620, "sends in 60 s stay bounded");
-    printf("test_g_error_pacing: sends in 60 s = %d (pauses 1..64 ms, then 100 ms)\n", rpc_calls);
+        CHECK(rpc_start[i + 1] - rpc_start[i] == 800, "pause capped at 800 ms");
+    CHECK(rpc_calls >= 70 && rpc_calls <= 85, "sends in 60 s stay bounded");
+    printf("test_g_error_pacing: sends in 60 s = %d (standard pause 50..800 ms)\n", rpc_calls);
     printf("test_g_error_pacing: %s\n", fails == before ? "PASS" : "FAIL");
 }
 static struct efs_client_create_request r_fence;
@@ -357,7 +359,9 @@ def main():
     reset = slice_text(text, None, "int efs_client_create_reset(")
     revocation = slice_text(text, None, "static int create_request_revocation(")
     resume = slice_text(text, None, "int efs_client_create_resume(")
-    src = PRELUDE + "\n" + revocation + "\n" + resume + "\n" + reset + "\n" + abandon + "\n" + MAIN
+    pause = slice_text(text, None, "static int rpc_writer_retry_pause(unsigned attempt)\n{")
+    pause_ext = slice_text(text, None, "int efs_client_retry_pause(unsigned attempt)")
+    src = PRELUDE + "\n" + pause + "\n" + pause_ext + "\n" + revocation + "\n" + resume + "\n" + reset + "\n" + abandon + "\n" + MAIN
     with tempfile.TemporaryDirectory() as d:
         c = os.path.join(d, "client_abandon.c")
         exe = os.path.join(d, "client_abandon")

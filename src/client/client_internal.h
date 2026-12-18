@@ -415,6 +415,8 @@ int efs_client_session_start(void);
 int efs_client_session_check(void);
 void efs_client_session_forget(uint32_t shard);
 void efs_client_session_fence(int rc);
+/* The standard retry pause (busy pace, ends at the rpc deadline) for retry loops outside inode_rpc.c. */
+int efs_client_retry_pause(unsigned attempt);
 int efs_client_session_fenced(void);
 /* D92: EFS_OK while this mount may use a cache right; asks the session's owner group at most once per D64 budget. */
 int efs_client_session_usable(void);

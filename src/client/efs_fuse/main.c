@@ -175,6 +175,9 @@ static void efs_fuse_destroy(void *userdata)
                 "wb-pending=%d)\n", retained, wb_left);
     efs_client_view_stop();
     int srv = efs_client_shutdown();
+    /* K372 ruling: queued creates are dropped only once the revoke fenced the members; otherwise the unmount is unclean. */
+    if (efs_pending_create_finish(srv == EFS_OK))
+        unmount_unclean("creates still unsealed at unmount");
     /* One statement of what is lost, and the exit status follows it: files the last REPORT left in the table,
      * metadata it did not publish, chunks the drain never PUT. A gave-up drain whose last REPORT stored the rest is
      * not a loss. */

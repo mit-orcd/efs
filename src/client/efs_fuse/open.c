@@ -13,6 +13,7 @@
 #include "../commands/source.h"
 #include "../progress.h"
 #include "../rw_span.h"
+#include "efs/busy_pace.h"
 
 static __thread struct efs_open_intr *t_intr; /* K228: the F_SETLKW this thread serves, if a signal may end it */
 
@@ -967,9 +968,11 @@ int efs_open_acquire_created(efs_ino_t ino, uint64_t generation,
 }
 
 #define EFS_PENDING_CREATES_MAX 128u
+#define EFS_PENDING_CREATE_BOUND_MS 30000u /* the ordinary create bound: each drain attempt, and unmount's drain */
 static pthread_mutex_t g_pending_create_mu=PTHREAD_MUTEX_INITIALIZER;
 static struct efs_pending_create *g_pending_creates;
 static unsigned g_pending_create_count;
+static int g_pending_full; /* the table-full log state: one line into and one out of full */
 static pthread_cond_t g_pending_create_slot; /* a slot was freed */
 static pthread_once_t g_pending_create_once=PTHREAD_ONCE_INIT;
 static void pending_create_slot_init(void)
@@ -983,8 +986,17 @@ static void pending_create_slot_init(void)
     if(rc)abort();
     pthread_condattr_destroy(&attr);
 }
-/* Waits for a slot until deadline (stats_now_ms clock). EFS_OK with *out,
- * EFS_ERR_BUSY when none was freed in time, EFS_ERR_NOMEM. */
+/* The oldest queued identity's age (queued identities only: in-flight ones are off the list). Lock held. */
+static uint64_t pending_oldest_age_locked(uint64_t now)
+{
+    uint64_t oldest=now;
+    for(struct efs_pending_create *e=g_pending_creates;e;e=e->next)
+        if(e->born_ms<oldest)oldest=e->born_ms;
+    return now-oldest;
+}
+/* Waits for a slot until deadline (stats_now_ms clock). EFS_OK with *out; EFS_ERR_IO while the table is full at the
+ * deadline (K372 ruling: a new create answers EIO, not BUSY, only while full; no identity is dropped for it);
+ * EFS_ERR_NOMEM. */
 int efs_pending_create_alloc(uint64_t deadline,struct efs_pending_create **out)
 {
     *out=NULL;
@@ -1007,8 +1019,16 @@ int efs_pending_create_alloc(uint64_t deadline,struct efs_pending_create **out)
         pthread_cond_timedwait(&g_pending_create_slot,&g_pending_create_mu,&ts);
 #endif
     }
-    int rc=g_pending_create_count==EFS_PENDING_CREATES_MAX?EFS_ERR_BUSY:EFS_OK;
-    if(rc==EFS_OK){g_pending_create_count++;*out=entry;}
+    int rc=g_pending_create_count==EFS_PENDING_CREATES_MAX?EFS_ERR_IO:EFS_OK;
+    if(rc==EFS_OK){
+        entry->born_ms=stats_now_ms();
+        g_pending_create_count++;*out=entry;
+        if(g_pending_create_count==EFS_PENDING_CREATES_MAX && !g_pending_full) {
+            g_pending_full=1;
+            fprintf(stderr,"k372: pending-create table full: count=%u oldest queued identity age_ms=%llu (new creates answer EIO until a slot frees)\n",
+                g_pending_create_count,(unsigned long long)pending_oldest_age_locked(stats_now_ms()));
+        }
+    }
     pthread_mutex_unlock(&g_pending_create_mu);
     if(rc!=EFS_OK)free(entry);
     return rc;
@@ -1016,10 +1036,15 @@ int efs_pending_create_alloc(uint64_t deadline,struct efs_pending_create **out)
 void efs_pending_create_free(struct efs_pending_create *entry)
 {
     pthread_mutex_lock(&g_pending_create_mu);g_pending_create_count--;
+    if(g_pending_full && g_pending_create_count<EFS_PENDING_CREATES_MAX) {
+        g_pending_full=0;
+        fprintf(stderr,"k372: pending-create table no longer full: count=%u oldest queued identity age_ms=%llu\n",
+            g_pending_create_count,(unsigned long long)pending_oldest_age_locked(stats_now_ms()));
+    }
     pthread_cond_broadcast(&g_pending_create_slot);
     pthread_mutex_unlock(&g_pending_create_mu);free(entry);
 }
-/* Set by unmount's drop: an identity queued after it (a late settle) is dropped here, never left on the list. */
+/* Set by efs_pending_create_finish once the session is fenced: an identity queued after it is dropped here, never left on the list. */
 static int g_pending_create_closed;
 void efs_pending_create_queue(struct efs_pending_create *entry)
 {
@@ -1075,16 +1100,14 @@ static int efs_pending_create_step(struct efs_pending_create *entry)
 pending:
     return rc==EFS_OK?EFS_ERR_BUSY:rc;
 }
-/* K372 (b) pacing: an unanswered abandon is retried after a gap that starts at 1 ms, doubles, and stops at 1 s.
- * One line a minute per identity says it is still unanswered. */
+/* K372 (b) pacing: an unanswered abandon waits the standard busy pace (EFS_BUSY_PACE_MS of its tries), then is sent
+ * again; each attempt has the ordinary create bound. One line a minute per identity says it is still unanswered. */
 static void efs_pending_abandon_pace(struct efs_pending_create *entry,uint64_t now)
 {
-    uint32_t gap=entry->backoff_ms?entry->backoff_ms:1;
     entry->tries++;
-    entry->not_before_ms=now+gap;
-    entry->backoff_ms=gap*2>1000?1000:gap*2;
+    entry->not_before_ms=now+EFS_BUSY_PACE_MS(entry->tries);
     if(now>=entry->log_ms) {
-        fprintf(stderr,"k372: abandon still unanswered: parent=%llu seq=%llu tries=%u (the identity keeps its slot until the member answers or the mount ends)\n",
+        fprintf(stderr,"k372: abandon still unanswered: parent=%llu seq=%llu tries=%u (the identity stays queued until a seal or the session fence)\n",
             (unsigned long long)entry->request.wire.create.parent,(unsigned long long)entry->request.wire.q.id.seq,entry->tries);
         entry->log_ms=now+60000;
     }
@@ -1111,14 +1134,10 @@ static int efs_pending_create_drain(void)
         efs_pending_create_queue(entry);
         return EFS_ERR_BUSY;
     }
-    /* One attempt per step: the abandon's window is the pace gap, so it cannot hold the pass; the pace starts
-     * from the time the attempt ended. */
+    /* One attempt per step, inside its own ordinary create bound; the pace starts from the time the attempt ended. */
     int abandon=entry->request.abandon && !entry->request.complete;
     uint64_t previous=efs_client_rpc_deadline_ms();
-    if(abandon) {
-        uint64_t gap=entry->backoff_ms?entry->backoff_ms:1;
-        efs_client_rpc_set_deadline_ms(stats_now_ms()+gap);
-    }
+    if(abandon)efs_client_rpc_set_deadline_ms(stats_now_ms()+EFS_PENDING_CREATE_BOUND_MS);
     int rc=efs_pending_create_step(entry);
     efs_client_rpc_set_deadline_ms(previous);
     if(rc==EFS_OK)return EFS_ERR_BUSY;
@@ -1134,21 +1153,41 @@ void efs_pending_create_reopen(void)
     g_pending_create_closed=0;
     pthread_mutex_unlock(&g_pending_create_mu);
 }
-void efs_pending_create_drop_all(void)
+/* K372 ruling: unmount drains the queued identities to one ordinary bound. Whatever stays unanswered stays queued for
+ * efs_pending_create_finish, which runs after the session revoke. */
+static void efs_pending_create_stop_drain(void)
+{
+    uint64_t previous=efs_client_rpc_deadline_ms();
+    uint64_t end=stats_now_ms()+EFS_PENDING_CREATE_BOUND_MS;
+    efs_client_rpc_set_deadline_ms(end);
+    for(unsigned pass=0;efs_pending_create_drain()!=EFS_OK;pass++)
+        if(efs_client_retry_pause(pass)!=EFS_OK)break; /* the bound passed */
+    efs_client_rpc_set_deadline_ms(previous);
+}
+/* Called after the session revoke at unmount. Fenced: no held create can apply on any touched shard, so the identities
+ * still queued are dropped with the outcome unknown (the name may appear, L44). Not fenced: they stay queued and the
+ * caller reports the unmount unclean. Returns the identities left queued. */
+unsigned efs_pending_create_finish(int fenced)
 {
     pthread_mutex_lock(&g_pending_create_mu);
+    if(!fenced) {
+        unsigned left=g_pending_create_count;
+        pthread_mutex_unlock(&g_pending_create_mu);
+        return left;
+    }
     struct efs_pending_create *entry=g_pending_creates;
     g_pending_creates=NULL;
     g_pending_create_closed=1;
     pthread_mutex_unlock(&g_pending_create_mu);
     while(entry) {
         struct efs_pending_create *next=entry->next;
-        fprintf(stderr,"k372: queued identity dropped at unmount: parent=%llu seq=%llu (the session revoke fences the members; the outcome is not probed)\n",
+        fprintf(stderr,"k372: queued identity dropped at unmount, session fenced, outcome unknown: parent=%llu seq=%llu (the name may appear)\n",
             (unsigned long long)entry->request.wire.create.parent,(unsigned long long)entry->request.wire.q.id.seq);
         efs_client_create_drop(&entry->request);
         efs_pending_create_free(entry);
         entry=next;
     }
+    return 0;
 }
 /* K192: mknod() opens no descriptor, so nothing adopts its pending token. It is
  * cleared here on the caller's deadline, as open(O_CREAT) adopts its own before
@@ -1292,7 +1331,7 @@ void efs_open_retry_stop(void)
     append_abandon_stop();
     efs_client_receipt_collector_stop();
     if(g_open_retry_started){pthread_join(g_open_retry_thread,NULL);g_open_retry_started=0;}
-    efs_pending_create_drop_all();
+    efs_pending_create_stop_drain();
     if(getenv("EFS_OPEN_RETRY_STATS"))
         fprintf(stderr,"efs-fuse: open-retry worker passes=%llu max_pass_ms=%llu retry_pass=%llu pin_expire=%llu publish_idle=%llu\n",
                 (unsigned long long)g_pass_n,(unsigned long long)g_pass_max_ms,(unsigned long long)g_duty_max_ms[0],

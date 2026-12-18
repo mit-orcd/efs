@@ -9,6 +9,7 @@ structs=csrc.hblock('efs_fuse','struct efs_pending_create {','\n};\n')
 code=r'''
 #include "client_internal.h"
 #include "efs/session.h"
+#include "efs/busy_pace.h"
 #include <assert.h>
 #include <stdlib.h>
 #include <string.h>
@@ -51,9 +52,11 @@ code+=structs+s[a:b]+r'''
 int efs_client_create_cancel(struct efs_client_create_request *r){assert(!r->attempted);cancels++;memset(r,0,sizeof(*r));return EFS_OK;}
 int efs_client_create_reset(struct efs_client_create_request *r){assert(r->complete);memset(r,0,sizeof(*r));return EFS_OK;}
 static int abandons; /* K372 (b): every abandon the drain sends; the stub has no verdict */
+static uint64_t answer_seq; static int answer_all; /* which identity a seal answers (0: none) */
 static uint64_t window_max; /* the longest window an attempt was given (end minus its start) */
 int efs_client_create_abandon(struct efs_client_create_request *r,uint64_t end_ms){
  abandons++;
+ if(answer_all||(answer_seq&&r->wire.q.id.seq==answer_seq)){r->complete=1;r->result=EFS_ERR_IO;r->revoked=1;return EFS_ERR_IO;} /* a seal */
  if(create_known){r->complete=1;r->result=create_rc;r->inode.ino=42;r->generation=99;return create_rc;} /* the seal reads the same verdict */
  if(vclock){uint64_t t=stats_now_ms();if(end_ms>t&&end_ms-t>window_max)window_max=end_ms-t;vnow+=50;} /* an error answer costs 50 ms */
  return EFS_ERR_IO;
@@ -85,7 +88,7 @@ int efs_client_lease_resume(struct efs_client_lease_request *r,int probe) {
 int efs_client_lease_reset(struct efs_client_lease_request *r){assert(!r->active || r->complete);memset(r,0,sizeof(*r));return EFS_OK;}
 static struct efs_pending_create *take(void) { /* no budget: a full table answers at once */
  struct efs_pending_create *entry=NULL;int rc=efs_pending_create_alloc(stats_now_ms(),&entry);
- assert(rc==EFS_OK?entry!=NULL:rc==EFS_ERR_BUSY&&!entry);return entry;
+ assert(rc==EFS_OK?entry!=NULL:rc==EFS_ERR_IO&&!entry);return entry;
 }
 struct waiter {uint64_t deadline;struct efs_pending_create *entry;int rc;};
 static void *wait_for_slot(void *arg){struct waiter *w=arg;w->rc=efs_pending_create_alloc(w->deadline,&w->entry);
@@ -94,6 +97,11 @@ static struct efs_pending_create *unknown(void) {
  struct efs_pending_create *entry=take();assert(entry);
  entry->request.active=1;entry->request.attempted=1;entry->request.wire.q.id.seq=3;
  efs_pending_create_queue(entry);return entry;
+}
+/* the standard pause on the virtual clock: it ends at the rpc deadline (the unmount drain's bound) */
+int efs_client_retry_pause(unsigned attempt){
+ if(stats_now_ms()>=efs_client_rpc_deadline_ms())return EFS_ERR_BUSY;
+ vnow+=EFS_BUSY_PACE_MS(attempt);return EFS_OK;
 }
 int main(void) {
  struct efs_pending_create *all[EFS_PENDING_CREATES_MAX];
@@ -111,7 +119,7 @@ int main(void) {
  /* and answers BUSY at its deadline, holding nothing */
  struct waiter late={.deadline=stats_now_ms()+20};
  wait_for_slot(&late);
- assert(late.rc==EFS_ERR_BUSY&&!late.entry&&stats_now_ms()>=late.deadline&&g_pending_create_count==EFS_PENDING_CREATES_MAX);
+ assert(late.rc==EFS_ERR_IO&&!late.entry&&stats_now_ms()>=late.deadline&&g_pending_create_count==EFS_PENDING_CREATES_MAX);
  assert(efs_pending_create_drain()==EFS_ERR_BUSY); /* local callers still own reserved entries */
  for(unsigned i=0;i<EFS_PENDING_CREATES_MAX;i++)efs_pending_create_queue(all[i]);
  for(unsigned i=0;i<EFS_PENDING_CREATES_MAX;i++)assert(efs_pending_create_drain()==EFS_ERR_BUSY);
@@ -180,8 +188,8 @@ int main(void) {
     if(p->log_ms!=lastlog){logs++;lastlog=p->log_ms;}
     vnow+=1;
    }
-   assert(window_max<=1000 && abandons-sent>=250);
-   for(unsigned i=1;i<5;i++)assert(minute[i]>=50&&minute[i]<=60); /* the ramp is over after the first minute */
+   assert(window_max==EFS_PENDING_CREATE_BOUND_MS && abandons-sent>=200);
+   for(unsigned i=1;i<5;i++)assert(minute[i]>=65&&minute[i]<=72); /* 50 ms an attempt plus the 800 ms pace, after the ramp */
    assert(logs==5&&p->tries==(unsigned)(abandons-sent));
    g_pending_creates=NULL;efs_pending_create_free(p);vclock=0;
   }
@@ -192,11 +200,11 @@ int main(void) {
    g_pending_creates=NULL;efs_pending_create_free(f);vclock=0;}
   struct efs_pending_create *e=unknown();e->request.abandon=1;int before=abandons;
   assert(efs_pending_create_drain()==EFS_ERR_IO&&abandons==before+1);
-  assert(e->tries==1&&e->backoff_ms==2&&e->not_before_ms>0&&g_pending_creates==e);
+  assert(e->tries==1&&e->not_before_ms>0&&g_pending_creates==e);
   e->not_before_ms=stats_now_ms()+600000;
   assert(efs_pending_create_drain()==EFS_ERR_BUSY&&abandons==before+1&&g_pending_creates==e); /* paced: not sent */
-  e->not_before_ms=0;e->backoff_ms=0;e->tries=0;e->log_ms=0;
-  static const uint32_t gaps[]={1,2,4,8,16,32,64,128,256,512,1000,1000,1000};
+  e->not_before_ms=0;e->tries=0;e->log_ms=0;
+  static const uint32_t gaps[]={100,200,400,800,800,800,800,800,800,800,800,800,800}; /* EFS_BUSY_PACE_MS of tries 1..13 */
   for(unsigned i=0;i<sizeof gaps/sizeof gaps[0];i++){
    uint64_t now=(uint64_t)i*1000;efs_pending_abandon_pace(e,now);
    assert(e->not_before_ms==now+gaps[i]);
@@ -208,9 +216,10 @@ int main(void) {
   assert(drops==dropped+1); /* the fenced drop ends the identity's slot */
   g_fenced=0;
   unknown();unknown();assert(g_pending_create_count==2);
-  efs_pending_create_drop_all();
-  assert(!g_pending_create_count&&!g_pending_creates&&abandons==before+1&&drops==dropped+1+2);
-  /* a late settle after unmount: its identity is dropped at the queue, never left on the list */
+  /* K372 ruling: a session not fenced keeps its queued identities (unmount reports unclean); a fenced one drops them */
+  assert(efs_pending_create_finish(0)==2&&g_pending_create_count==2&&g_pending_creates&&drops==dropped+1&&abandons==before+1);
+  assert(efs_pending_create_finish(1)==0&&!g_pending_create_count&&!g_pending_creates&&drops==dropped+1+2);
+  /* a late settle after the fence: its identity is dropped at the queue, never left on the list */
   unknown();assert(!g_pending_create_count&&!g_pending_creates&&drops==dropped+1+3);
   /* the drain never reached the queued identities again: no abandon after unmount */
   assert(!efs_pending_create_drain());
@@ -218,6 +227,43 @@ int main(void) {
   efs_pending_create_reopen();
   struct efs_pending_create *again=unknown();assert(g_pending_creates==again&&g_pending_create_count==1);
   g_pending_creates=NULL;efs_pending_create_free(again);
+ }
+
+ /* K372 ruling (fable): an identity is kept until a seal or the fence, never dropped for a slot. While the table is full a
+  * new create answers EIO (not BUSY); one seal frees a slot, the next create succeeds, and nothing was dropped. */
+ {
+  struct efs_pending_create *q[EFS_PENDING_CREATES_MAX],*extra=NULL;
+  int dropped0=drops;
+  vclock=1;vnow=40000000;answer_seq=0;answer_all=0;
+  for(unsigned i=0;i<EFS_PENDING_CREATES_MAX;i++) {
+   q[i]=take();assert(q[i]);
+   q[i]->request.active=1;q[i]->request.attempted=1;q[i]->request.abandon=1;q[i]->request.wire.q.id.seq=500+i;
+   efs_pending_create_queue(q[i]);
+  }
+  /* one member never answers: every abandon ends with no verdict, for minutes */
+  for(unsigned t=0;t<120;t++){vnow+=1000;(void)efs_pending_create_drain();}
+  assert(g_pending_create_count==EFS_PENDING_CREATES_MAX&&drops==dropped0);
+  assert(efs_pending_create_alloc(stats_now_ms(),&extra)==EFS_ERR_IO&&!extra); /* full: EIO, not BUSY */
+  /* one seal lands: its identity frees its slot; the next create succeeds; no identity was dropped */
+  answer_seq=500;
+  for(unsigned t=0;t<400&&g_pending_create_count==EFS_PENDING_CREATES_MAX;t++){vnow+=1000;(void)efs_pending_create_drain();}
+  assert(g_pending_create_count==EFS_PENDING_CREATES_MAX-1&&drops==dropped0);
+  assert(efs_pending_create_alloc(stats_now_ms(),&extra)==EFS_OK&&extra);
+  efs_pending_create_free(extra);
+  /* the rest end by seal, so the table is empty again for the cases below */
+  answer_all=1;
+  for(unsigned t=0;t<2000&&g_pending_creates;t++){vnow+=1000;(void)efs_pending_create_drain();}
+  assert(!g_pending_creates&&!g_pending_create_count&&drops==dropped0);
+  /* unmount's drain: no identity is dropped; the drain runs to one bound and the identity stays queued for finish */
+  {
+   struct efs_pending_create *s=unknown();s->request.abandon=1;answer_all=0;
+   vnow=60000000;window_max=0;rpc_deadline=0;int before=abandons;
+   efs_pending_create_stop_drain();
+   assert(vnow>=60000000+EFS_PENDING_CREATE_BOUND_MS&&vnow<60000000+EFS_PENDING_CREATE_BOUND_MS+EFS_BUSY_PACE_MS(4)*2);
+   assert(abandons>before&&g_pending_create_count==1&&g_pending_creates==s&&drops==dropped0);
+   g_pending_creates=NULL;efs_pending_create_free(s);
+  }
+  vclock=0;answer_all=0;answer_seq=0;
  }
  puts("FUSE pending CREATE cleanup: bounded admission, unattempted cancel, unknown proof retention, old-close barrier, immutable token retry and negative proof PASS");
 }

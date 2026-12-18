@@ -5,7 +5,7 @@ import os,shlex,subprocess,tempfile
 root=Path(__file__).resolve().parents[1];s=(root/'src/client/inode_rpc.c').read_text()
 a=s.index('static int opid_take_locked(');b=s.index('void efs_client_append_end(int slot)',a)
 c=s.index('static void opid_refresh_window_ack(');d=s.index('static void opid_retry_ack(',c)
-e=s.index('int efs_client_session_admit(');f=s.index('int efs_client_rpc_getattr(',e)
+e=s.index('int efs_client_session_admit(');h=s.index('static void efs_k372_log_known(',e);r=s.index('int efs_client_create_reset(',h);f=s.index('int efs_client_rpc_getattr(',e) # K372: the abandon exchange (and its log helper) is tested in test_k372_client_abandon.py
 code=r'''
 #include "client_internal.h"
 #include "efs/session.h"
@@ -21,11 +21,8 @@ static pthread_cond_t opid_cv=PTHREAD_COND_INITIALIZER;
 static pthread_cond_t opid_turn_cv=PTHREAD_COND_INITIALIZER;
 static int past_budget,probe_spends;
 int efs_client_rpc_past_deadline(void) {return past_budget;}
-void efs_client_session_fence(int rc) {(void)rc;} /* K372 claim 5: the abandon checks the latch; not reached here */
 int efs_client_session_fenced(void) {return 0;}
-uint64_t efs_wait_now_ms(void) {return 0;} /* K372 (b): the sliced abandon's pause clamp reads the wait clock */
 uint64_t efs_client_rpc_deadline_ms(void) {return 0;}
-void efs_client_rpc_set_deadline_ms(uint64_t d) {(void)d;} /* K372 (b): the sliced abandon exchange sets its bound; no deadline here */
 static void opid_seed_locked(void) {if(!g_client.opid_next){g_client.opid_uuid[0]=29;g_client.opid_epoch=7;g_client.opid_next=1;}}
 static int admits,submits,probes,admit_rc,transport_rc,stored,negative,bad_route,unknown_ok,unrouted_busy;
 static struct efs_opid identity;
@@ -58,7 +55,7 @@ static int rpc_send_recv_owner(efs_ino_t parent,uint8_t type,const void *body,ui
  if(stored&&!negative){reply->rpc.inode.ino=4217;reply->generation=1;}
  return EFS_OK;
 }
-'''+s[a:b]+s[c:d]+s[e:f]+r'''
+'''+s[a:b]+s[c:d]+s[e:h]+s[r:f]+r'''
 int main(void) {
  g_client.export_id=1;
  struct efs_client_create_request r={0};

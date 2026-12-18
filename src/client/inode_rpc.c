@@ -2114,7 +2114,7 @@ int efs_client_create_abandon(struct efs_client_create_request *r, uint64_t end_
     struct efs_msg_retained_abandon_reply reply;
     memset(&reply,0,sizeof(reply));
     int rc=EFS_ERR_IO;
-    unsigned pause_us=1000;
+    unsigned attempt=0;
     /* K372 claim 5: a fenced mount (the latch, set by any FENCED reply) or a FENCED reply ends the exchange at once. */
     while(!efs_client_rpc_past_deadline() && !efs_client_session_fenced()) {
         memset(&reply,0,sizeof(reply));
@@ -2124,15 +2124,10 @@ int efs_client_create_abandon(struct efs_client_create_request *r, uint64_t end_
             efs_client_session_fence(EFS_ERR_FENCED);
             break;
         }
-        /* Every status without a verdict (BUSY, NOT_PRIMARY, ERROR) waits and sends again until the deadline:
-         * the pause doubles from 1 ms to a 100 ms ceiling, so an error-answering member sees about 600 sends a minute. */
+        /* Every status without a verdict (BUSY, NOT_PRIMARY, ERROR) waits the standard pause and sends again until the
+         * deadline; the pause ends at the bound (rpc_writer_retry_pause). */
         if(t==EFS_OK && reply.known)break;
-        /* No pause starts at or after the bound: the last one is cut to the time left. */
-        uint64_t now=efs_wait_now_ms();
-        if(now>=end_ms)break;
-        uint64_t left_us=(end_ms-now)*1000u;
-        usleep(pause_us<left_us?pause_us:(unsigned)left_us);
-        pause_us=pause_us>=50000?100000:pause_us*2;
+        if(rpc_writer_retry_pause(attempt++)!=EFS_OK)break;
     }
     if(!reply.known && efs_client_session_fenced()) {
         efs_client_rpc_set_deadline_ms(previous);
@@ -2158,16 +2153,12 @@ int efs_client_create_abandon(struct efs_client_create_request *r, uint64_t end_
         /* D152 (wait and know): the receipt holds the verdict; repeat the probe, paced as the abandon is, until it resolves
          * to the inode (OK) or the refusal, the fence latch is set, or the bound passes. Unresolved at the bound: EIO, the
          * identity stays queued for the background settle (D145) and nothing is logged as a verdict. */
-        unsigned probe_pause_us=pause_us;
+        unsigned probe_attempt=0;
         for(;;) {
             if(efs_client_session_fenced())break; /* K372 fix 5: a fence that landed during the pause sends no probe */
             (void)create_request_rpc(r,1);
             if(r->complete || efs_client_session_fenced())break;
-            uint64_t now=efs_wait_now_ms();
-            if(now>=end_ms)break;
-            uint64_t left_us=(end_ms-now)*1000u;
-            usleep(probe_pause_us<left_us?probe_pause_us:(unsigned)left_us);
-            probe_pause_us=probe_pause_us>=50000?100000:probe_pause_us*2;
+            if(rpc_writer_retry_pause(probe_attempt++)!=EFS_OK)break;
         }
         rc=r->complete?r->result:(efs_client_session_fenced()?EFS_ERR_FENCED:EFS_ERR_IO);
         if(r->complete)efs_k372_log_known(r,rc);
@@ -2574,6 +2565,7 @@ int efs_client_rpc_writer_view(efs_ino_t ino, uint64_t gen, uint32_t ci,
     return EFS_ERR_BUSY;
 }
 
+/* The standard retry pause. Its clock is efs_wait_now_ms, so the unit harnesses drive it with their own clock. */
 static int rpc_writer_retry_pause(unsigned attempt)
 {
     unsigned delay = EFS_BUSY_PACE_MS(attempt) * 1000u;
@@ -2581,9 +2573,7 @@ static int rpc_writer_retry_pause(unsigned attempt)
     if (efs_client_rpc_past_deadline())
         return EFS_ERR_BUSY;
     if (deadline) {
-        struct timespec ts;
-        clock_gettime(CLOCK_MONOTONIC, &ts);
-        uint64_t now = (uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u;
+        uint64_t now = efs_wait_now_ms();
         if (now >= deadline)
             return EFS_ERR_BUSY;
         uint64_t remaining = deadline - now;
@@ -2592,6 +2582,12 @@ static int rpc_writer_retry_pause(unsigned attempt)
     }
     usleep(delay);
     return efs_client_rpc_past_deadline() ? EFS_ERR_BUSY : EFS_OK;
+}
+
+/* The same pause for the retry loops outside this file (the unmount drain). */
+int efs_client_retry_pause(unsigned attempt)
+{
+    return rpc_writer_retry_pause(attempt);
 }
 
 /* K106: one exchange of an identical raft command or delegation read whose caller re-sends the same body to another voter when
