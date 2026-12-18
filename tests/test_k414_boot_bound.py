@@ -46,6 +46,12 @@ def efs_fuse_running(mnt):
     return subprocess.run(['pgrep', '-f', str(mnt)], capture_output=True).returncode == 0
 
 
+def first_ts(text, pattern):
+    """The timestamp (ISO, sorts as text) of the first line matching pattern, or None."""
+    m = re.search(r'^(\S+Z) .*' + pattern, text, re.M)
+    return m[1] if m else None
+
+
 def wait_for(path, text, timeout_s):
     end = time.monotonic() + timeout_s
     while time.monotonic() < end:
@@ -127,6 +133,7 @@ def scenario(name, fg, members, stall):
     gates = {i: work / f'declare-gate-{i}' for i in members}
     fifos = {i: work / f'declare-fifo-{i}' for i in members}
     c = Cluster(work, tag, [1, 2, 3], env)
+    contacted = []
     try:
         for i in members:
             # Each member's hook is armed from its start; the gate file is written only just before the mount.
@@ -149,11 +156,18 @@ def scenario(name, fg, members, stall):
         if stall:
             # The mount's start-up loop asks only the members it discovered. Peers also reach the hook (raft
             # connections): their held declarations are not the mount's and are reported apart.
-            contacted = sorted({int(m) for m in re.findall(r'node id=(\d+) ', r['text'])})
+            contacted[:] = sorted({int(m) for m in re.findall(r'node id=(\d+) ', r['text'])})
             held = [i for i in members if 'holds declaration' in c.log(i)]
             print(f'K414 {tag}: members the mount contacted: {contacted}; holding a declaration: {held}')
             if not contacted or any('holds declaration' not in c.log(i) for i in contacted):
                 FAILS.append((tag, 'a member the mount contacted did not hold its start-up declaration'))
+            # The held declaration is the start-up loop's: after the mount's protocol check ('fetching metadata'),
+            # before the mount gives up ('no node reports'), and released by the cell (the held member logs it).
+            hold = first_ts(c.log(contacted[0]), 'holds declaration') if contacted else None
+            began = first_ts(r['text'], 'fetching metadata')
+            gave_up = first_ts(r['text'], 'no node reports')
+            if not (hold and began and hold >= began and (gave_up is None or gave_up >= hold)):
+                FAILS.append((tag, f'hold {hold} not between fetching metadata {began} and give-up {gave_up}'))
         check(tag, r)
     finally:
         for i in members:
@@ -162,6 +176,11 @@ def scenario(name, fg, members, stall):
                     os.close(os.open(fifos[i], os.O_WRONLY | os.O_NONBLOCK))
                 except OSError:
                     pass   # no reader yet: nothing to release
+        if stall and contacted:
+            try:
+                c.wait_log(contacted[0], r'released declaration', timeout=10)
+            except AssertionError:
+                FAILS.append((tag, 'the held member did not log the release of its declaration'))
         c.stop_all()
         print(f'K414 {tag} evidence:', work)
 

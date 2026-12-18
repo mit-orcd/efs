@@ -595,6 +595,8 @@ static long long g_boot_deadline_ms;
  * every read. A node that refuses is incompatible; one that does not
  * answer within 3 s is counted as down. At least one node must accept
  * and none may refuse. */
+static long long boot_now_ms(void);
+
 static int protocol_check(void)
 {
     uint32_t accepted = 0, refused = 0;
@@ -602,8 +604,13 @@ static int protocol_check(void)
         int fd = efs_connect_tcp(g_client.nodes[i].addr, g_client.nodes[i].port);
         if (fd < 0)
             continue;
-        efs_set_recv_timeout(fd, 3000);
-        efs_set_send_timeout(fd, 3000);
+        /* K414: a node gets 3 s, but never past the boot deadline. */
+        long long left = g_boot_deadline_ms - boot_now_ms();
+        int t = (int)(left < 3000 ? left : 3000);
+        if (t < 1)
+            t = 1;
+        efs_set_recv_timeout(fd, t);
+        efs_set_send_timeout(fd, t);
         int rc = efs_fd_declare(fd);
         close(fd);
         if (rc == EFS_OK) {
@@ -649,8 +656,12 @@ static int raft_bootstrap_metadata(void)
         long long now = boot_now_ms();
         if (now >= g_boot_deadline_ms)
             break;
-        if (now < next_ask)
-            usleep((useconds_t)(next_ask - now) * 1000);
+        if (now < next_ask) {
+            long long wait = next_ask - now;
+            if (wait > g_boot_deadline_ms - now)
+                wait = g_boot_deadline_ms - now;
+            usleep((useconds_t)wait * 1000);
+        }
         next_ask = boot_now_ms() + 100;
         for (uint32_t i = 0; i < g_client.node_count; i++) {
             if (g_boot_silent[i] || fd_of[i] >= 0)
@@ -661,6 +672,11 @@ static int raft_bootstrap_metadata(void)
             int fd = efs_connect_tcp(g_client.nodes[i].addr, g_client.nodes[i].port);
             if (fd < 0)
                 continue;
+            left = g_boot_deadline_ms - boot_now_ms();   /* the connect may have taken part of it */
+            if (left <= 0) {
+                close(fd);
+                break;
+            }
             efs_set_recv_timeout(fd, (int)left);
             efs_set_send_timeout(fd, (int)left);
             if (efs_fd_declare(fd) != EFS_OK ||                       /* W133: declared first */
@@ -714,7 +730,11 @@ static int raft_bootstrap_metadata(void)
                 fd_of[i] = -1;
             }
         } else {
-            usleep(100000); /* no member to wait for yet: tick */
+            long long wait = g_boot_deadline_ms - boot_now_ms();   /* no member to wait for yet: tick */
+            if (wait > 100)
+                wait = 100;
+            if (wait > 0)
+                usleep((useconds_t)wait * 1000);
         }
     }
     for (uint32_t i = 0; i < EFS_MAX_NODES; i++)
@@ -1192,7 +1212,8 @@ static int efs_fuse_main_mt(int argc, char *argv[], const char **nodes, uint32_t
         }
         if (child > 0) {
             close(pfd[1]);
-            int ok = efs_fuse_wait_ready(pfd[0], child, EFS_BOOT_BOUND_MS);
+            long long rem = g_boot_deadline_ms - boot_now_ms();   /* the child's deadline, set before the fork */
+            int ok = efs_fuse_wait_ready(pfd[0], child, rem > 0 ? (int)rem : 0);
             close(pfd[0]);
             /* One message per failure: a child that exits printed its own reason; only the spent
              * window (the child killed above) needs the parent's line. */
