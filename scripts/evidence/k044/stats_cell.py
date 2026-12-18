@@ -114,6 +114,13 @@ def run(arm, pair):
                                               f'--results {work}/{m.path.name}.tsv >/dev/null 2>&1; done'], start_new_session=True))
         time.sleep(10 if loaders else 1)
         rec.update(cell(arm, pair, mounts[0], work))
+        # The suite's own case, on the same mount after the sample: its verdict under the rule as committed.
+        tsv = work / 'suite.tsv'
+        sr = subprocess.run([sys.executable, SUITE, str(mounts[0].path), '--suite', 'extras', '--filter', 'virt_stats_readable',
+                             '--jobs', '1', '--timeout-s', '600', '--results', str(tsv)], capture_output=True, text=True, timeout=900)
+        line = next((l for l in tsv.read_text().splitlines() if l.startswith('virt_stats_readable')), '') if tsv.exists() else ''
+        f = line.split('\t')
+        rec.update(suite_rc=sr.returncode, suite_result=f[1] if len(f) > 1 else '?', suite_detail=(f[2] if len(f) > 2 else '')[:300])
         rec['run_dir'] = str(run_dir)
     except Exception as e:  # noqa: BLE001
         rec.update(result='HARNESS', detail=f'{type(e).__name__}: {e}'[:400])
