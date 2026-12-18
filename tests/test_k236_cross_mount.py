@@ -1605,7 +1605,9 @@ def quota_observation(cluster):
             failed.append(what)
             print(f'FAIL {what}: {err!r}', flush=True)
 
-    def refused(call, within=5):
+    def refused(call, within=8):
+        # within: K288's old wait path ends in EIO after 8 s (truncate) and 30 s (chmod); a call that took it fails on
+        # the errno, and one that came back ENOSPC but not before that deadline fails here.
         began = time.monotonic()
         try:
             got = call()
@@ -1772,6 +1774,9 @@ def quota_observation(cluster):
     assert (peer.path / 'k286').read_bytes() == stored + stored
     os.close(keep)
     os.close(grown)
+    for row in ('K287', 'K288'):  # acceptance cells (Codex 526, 527): one labelled verdict each
+        bad = [name for name in failed if row in name]
+        print(f'CELL {row} {"FAIL " + str(bad) if bad else "PASS"}', flush=True)
     assert not failed, f'{len(failed)} expectations failed: {failed}'
     print('PASS retained-quota-observation: reads work on every mount, stores say ENOSPC, exact recovery', flush=True)
 
