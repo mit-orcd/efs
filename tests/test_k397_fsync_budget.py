@@ -92,15 +92,29 @@ def k397_worst(ops, cur, since, now):
 
 
 def k397_watch(wr, since):
-    """K397: every fsync() still running at or after `since` returns within K397_BUDGET s; the result line gives the two
-    classes apart (started before the flags, after them)."""
-    end = time.monotonic() + K397_WATCH
+    """K397: every fsync() started at or after `since` returns within K397_BUDGET s, judged on its full duration. The window
+    is K397_WATCH s; a call still running at its end is waited for, not abandoned, until it has run past the budget (bounded:
+    the wait ends one budget after the window at the latest). The result line gives the two classes apart."""
+    start = time.monotonic()
+    end = start + K397_WATCH
+    hard = end + K397_BUDGET + 0.5
+    pending = None  # the fsync() calls still running at the window's end (start times): waited for
     while True:
         now = time.monotonic()
         pre, post = k397_worst(wr.ops, wr.cur, since, now)
-        if max(pre[0], post[0]) > K397_BUDGET or now >= end:
+        if max(pre[0], post[0]) > K397_BUDGET:
+            break
+        if now >= end and pending is None:
+            pending = {c[0] for c in wr.cur.values() if c and c[1] == 'fsync' and c[0] >= since}
+        if pending is not None:
+            pending &= {c[0] for c in wr.cur.values() if c and c[1] == 'fsync'}
+            if not pending or now >= hard:
+                break
+        if now >= hard:
             break
         time.sleep(0.5)
+    now = time.monotonic()
+    pre, post = k397_worst(wr.ops, wr.cur, since, now)
     print(f'K397 sixfsync: before the flags worst fsync() {pre[0]:.1f} s (started {pre[1]:+.1f} s, {pre[2]}); '
           f'after the flags worst {post[0]:.1f} s (started {post[1]:+.1f} s, {post[2]}); '
           f'budget {K397_BUDGET:.0f} s (one no-progress budget of 30 s)', flush=True)
@@ -132,10 +146,11 @@ def k397_selfcheck():
         c = reported([(now - 5, 2.0, 0, 'fsync')], {}, now)           # done before the flags: not the cell's call
     finally:
         K397_BUDGET, K397_WATCH = saved
-    f1, f2 = k397_virtual_cases()
-    ok = a and b and not c and f1 and f2
+    f1, f2, f3, f4 = k397_virtual_cases()
+    ok = a and b and not c and f1 and f2 and f3 and not f4
     print(f'K397 watch selfcheck: in flight before the flags {a}, after the flags {b}, done before {c}, '
-          f'70 s start for 40 s {f1}, started at 60 s, 40 s long, returns after the window {f2}: '
+          f'70 s start for 40 s {f1}, started at 60 s, 40 s long, returns after the window {f2}, '
+          f'a 32 s call {f3}, a 30.8 s call (silent, its EIO is the wr.lost check) {not f4}: '
           + ('PASS' if ok else 'FAIL (a call that outlives the watch window is not reported)'), flush=True)
     return ok
 
@@ -163,7 +178,7 @@ def k397_virtual_cases():
             Clock.t += sec
         time.sleep = sleep
         K397_BUDGET, K397_WATCH = 31.0, 90.0
-        for calls in ([(70.0, 40.0)], [(60.0, 40.0)]):
+        for calls in ([(70.0, 40.0)], [(60.0, 40.0)], [(60.0, 32.0)], [(60.0, 30.8)]):
             Clock.t = 0.0
             wr = Calls(calls)
             try:
@@ -174,7 +189,7 @@ def k397_virtual_cases():
     finally:
         time.monotonic, time.sleep = real_mono, real_sleep
         K397_BUDGET, K397_WATCH = saved
-    return results[0], results[1]
+    return results[0], results[1], results[2], results[3]
 
 
 if which == ['k397watch']:
