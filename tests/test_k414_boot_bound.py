@@ -195,40 +195,40 @@ for fg in (False, True):
     scenario('no-member', fg, members=(1, 2), stall=False)
 
 
-def hold_scenario(fg, kind, rtype):
-    """Arms (d) and (e): members 1 and 2 each hold their first request of type rtype (the daemon's
-    EFS_FAULT_HOLD_REQUEST_FILE, any body) until the cell releases it. The mount's bootstrap addresses are members 1
-    and 2. Arm (d), rtype LIST_NODES: discovery waits on each address's reply. Arm (e), rtype MEMBERSHIP_READ:
-    the membership view waits on each member's reply. Each address waits its own 30 s (60 s in all) unless the boot
-    bound ends it at 35 s with one message.
-
-    Green: address 1 times out at 30 s and address 2 is reached at 30 s (its request is held); the bound ends both
-    at 35 s. So member 2 holds in both builds: the expected holders are [1, 2] in both."""
+def hold_scenario(fg, kind, rtype, holders):
+    """Arms (d) and (e): each member in holders holds its first request of type rtype (the daemon's
+    EFS_FAULT_HOLD_REQUEST_FILE, any body) until the cell releases it. Arm (d), rtype LIST_NODES, holders (1, 2): the
+    mount's bootstrap addresses are members 1 and 2, and discovery waits on each reply; member 2 is reached at 30 s,
+    before the 35 s bound, so both builds hold on 1 and 2. Arm (e), rtype MEMBERSHIP_READ, holders (1, 2, 3): every
+    member in the node table holds the membership read; the view loop tries node 1, 3 and 2 in turn, and a member that
+    answers at once would end the stall (a run with only 1 and 2 held mounted via 3 at 30 s)."""
     tag = f'{kind}-{"fg" if fg else "bg"}'
     work = Path(tempfile.mkdtemp(prefix=f'efs-k414-{tag}-', dir=os.environ.get('TMPDIR')))
     env = {kk: v for kk, v in os.environ.items() if not kk.startswith('EFS_FAULT_')}
-    gates = {i: work / f'list-gate-{i}' for i in (1, 2)}
-    fifos = {i: work / f'list-fifo-{i}' for i in (1, 2)}
+    gates = {i: work / f'list-gate-{i}' for i in (1, 2, 3)}
+    fifos = {i: work / f'list-fifo-{i}' for i in (1, 2, 3)}
     c = Cluster(work, tag, [1, 2, 3], env)
+    def hold_env(i):
+        return {'EFS_FAULT_HOLD_REQUEST_FILE': str(gates[i])} if i in holders else None
     try:
         # Three members form, so a joined member answers declarations (an unformed joiner does not). Members 1 and 2
         # are the bootstrap addresses; member 3 is not one.
-        c.start(1, extra_env={'EFS_FAULT_HOLD_REQUEST_FILE': str(gates[1])}, quota='256M')
-        c.start(2, join=1, extra_env={'EFS_FAULT_HOLD_REQUEST_FILE': str(gates[2])}, quota='256M')
-        c.start(3, join=1, quota='256M')
+        c.start(1, extra_env=hold_env(1), quota='256M')
+        c.start(2, join=1, extra_env=hold_env(2), quota='256M')
+        c.start(3, join=1, extra_env=hold_env(3), quota='256M')
         for i in (1, 2, 3):
             c.wait_log(i, r'raft-host: formed: 3 members')
-        for i in (1, 2):
+        for i in holders:
             os.mkfifo(fifos[i])
             gates[i].write_text(f'{rtype} -1 0 {fifos[i]}\n')
         r = run_mount(c, tag, fg, nodes=[c.ep(1), c.ep(2)])
-        held = [i for i in (1, 2) if f'EFS_FAULT_HOLD_REQUEST_FILE holds type={rtype}' in c.log(i)]
+        held = [i for i in holders if f'EFS_FAULT_HOLD_REQUEST_FILE holds type={rtype}' in c.log(i)]
         print(f'K414 {tag}: members holding type {rtype}: {held}')
-        if held != [1, 2]:
-            FAILS.append((tag, f'a bootstrap address did not hold its type-{rtype} request'))
+        if held != list(holders):
+            FAILS.append((tag, f'members {list(holders)} did not all hold their type-{rtype} request'))
         check(tag, r)
     finally:
-        for i in (1, 2):
+        for i in holders:
             if fifos[i].exists():
                 try:
                     os.close(os.open(fifos[i], os.O_WRONLY | os.O_NONBLOCK))
@@ -239,9 +239,9 @@ def hold_scenario(fg, kind, rtype):
 
 
 for fg in (False, True):
-    hold_scenario(fg, 'discovery', LIST_NODES)
+    hold_scenario(fg, 'discovery', LIST_NODES, holders=(1, 2))
 for fg in (False, True):
-    hold_scenario(fg, 'view', MEMBERSHIP_READ)
+    hold_scenario(fg, 'view', MEMBERSHIP_READ, holders=(1, 2, 3))
 if FAILS:
     for f in FAILS:
         print('FAIL K414 start-up bound:', *f)
