@@ -1992,6 +1992,30 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+### D152 — K372: a file creation with no answer at 30 s waits up to about 30 s longer to learn its outcome (user, Dec 18)
+
+Relayed by fable. Question: "May a file creation with no answer at 30 s wait up to 30 s longer to learn its outcome?" Buttons: "Yes, wait and know" (the call asks the servers to abandon the creation and waits for that answer, up to about 30 s more in the worst case, then returns a definite result) / "No, EIO at 30 s". Answer: "Yes, wait and know".
+
+Effect: K372 has its code go (design page at 05d19b757, section 13). The extra wait is bounded, the bound named in the code and on the page, worst case about 60 s in total; no unbounded wait. Results: created (0 and a descriptor), abandoned for good (EIO, D144; the name never appears later), or bound reached without an answer (EIO, settled in the background, D145). mknod() as open() (D146). The member's own wait for the seal's commit without quorum is read and stated first.
+
+### D151 — K329 item f: another mount's stat() returns EIO while a live mount keeps bytes it could not store (user, Dec 18)
+
+Relayed by fable. Question: "When a live mount keeps bytes it could not store, what should stat() from another mount return?" Buttons: "EIO, as a limit" (as today: another mount's stat() waits about 30 s and returns EIO, each time, until the first mount stores or discards its bytes; one release-note line, no code) / "Stored size, at once". Answer: "EIO, as a limit".
+
+Effect: the K329 fix covers only the healthy-cluster case (the holder is flushing and making progress under load: stat() waits and returns the right size, no EIO while progress continues); a holder that makes no progress for the budget keeps today's EIO. A release-note line states it with figures from the forced-failure arm of the K329 cell. D98 is unchanged for the quota case (stored size).
+
+### D150 — D133 widened: a dead client blocks other clients' calls, reads and stat() included, on every file it had open and was using, until fenced (user, Dec 18)
+
+Relayed by fable. Question: "Accept for 1.0 that a dead client blocks even reads of files it was using, until fenced?" Facts given: a client that dies blocks other clients' calls, reads included, on every file it had open and was using (three or more uses grant exclusive rights; there is no read-only kind), EIO after about 30 s per call, until an operator fences it; everything works within 0.12 s of the fence; automatic fencing stays planned for 1.1 (K402). Answer: "Accept for 1.0".
+
+Effect: widens D133 to stat(), open() and read() and to a dead client that only read. L30 is widened with the three-part trigger and the measured figure (about 30 s per call; ftruncate() stated separately); the user guide section on a dead client gets the same breadth. K194's cell asserts it as decided. No design work on shared read rights or on expiry for 1.0.
+
+### D149 — sudo tc/netem allowed on the six VMs only, for K012's physical packet-loss arm (user, Dec 18)
+
+Relayed by fable. Question: "Allow sudo tc/netem on the six VMs only, to test real packet loss for K012?" Answer: "Yes, VMs only".
+
+Scope: efs1-3 and xefs1-3 only, for this one arm. The netem rule goes on the test's own interface and ports only (never the default route), is installed by the cell and removed on every exit path; the cell prints `tc qdisc show` and asserts the recorded state is restored. No package installs. Not on ORCD or bare-metal hosts, and not for any other row without a new question.
+
 ### D148 — WITHDRAWN: K363 (64-bit fragment hash) is built after 1.0, not before the candidate (user, Dec 17)
 
 Withdrawn Dec 17 (wave 969): the question rested on a false premise from the coordinator (wave 961 read K363's stale Owed line and did not check git). The 64-bit fragment checksums were already on devel, merged d94c7f1f4 on Dec 13 and gated on intel2; 1.0 ships with them. K363 is VERIFIED again and back in the plan. The user is told.
