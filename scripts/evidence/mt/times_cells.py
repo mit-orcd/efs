@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""MT: st_mtime cases of K374, K376, K377 on two mounts (RED on devel until the times fix; K382 is not in this file).
+"""Host-run driver (not in a make target): red on devel until the mtime fix lands, so wiring it would turn test-long red.
+MT: st_mtime cases of K374, K376, K377 on two mounts (RED on devel until the times fix; K382 is not in this file).
 
 Three loopback members (tests/k33_daemons.py), mounts A (member 1) and B (member 2). Each case prints `MT <row> PASS|FAIL ...`;
 the exit is 1 when any case failed, 77 without FUSE (NOTRUN is never a pass). The comparisons are to the host clock of this
@@ -17,7 +18,7 @@ K376  mount A runs with a process clock +1 h (LD_PRELOAD shim on clock_gettime/t
 """
 import os, subprocess, sys, tempfile, time
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'tests'))   # host-run driver: red on devel until the times fix lands (Dec 17)
 import k33_daemons as k  # noqa: E402
 
 SHIM = r'''

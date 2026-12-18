@@ -1817,6 +1817,8 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k171_halted_leader_abandon.py
 	python3 tests/test_k171_cap_removed.py slow
 	python3 tests/test_k171_close_slow_put.py
+	python3 tests/test_k363_rebuild_bad_source.py
+	python3 tests/test_k146_unlock_refused_window.py
 	EFS_B_PHASES=grow-a python3 tests/test_b_geometry.py
 	EFS_B_PHASES=grow-b python3 tests/test_b_geometry.py
 	EFS_B_PHASES=full python3 tests/test_b_geometry.py
