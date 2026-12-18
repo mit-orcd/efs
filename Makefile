@@ -309,6 +309,7 @@ test-report-pressure:
 	python3 tests/test_write_queue.py
 	python3 tests/test_conn_checkout_budget.py
 	python3 tests/test_k387_checkout_order.py
+	python3 tests/test_k398_foreign_majority.py
 	python3 tests/test_node_reprobe.py
 	python3 tests/test_node_probe_exchange.py
 	python3 tests/test_node_probe_exchange.py short_read

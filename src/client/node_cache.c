@@ -227,7 +227,8 @@ __attribute__((constructor)) static void view_cv_init(void)
 }
 
 /* K398: one member answering as another cluster is that member's trouble (a reused address): its connection is
- * refused and it counts as unreachable. A majority of the view answering so is a re-format: the mount is fenced. */
+ * refused and it counts as unreachable. Answers so from so many that the rest cannot make a majority (six to three:
+ * three) are a re-format: the mount is fenced. */
 static void member_declared(int idx, int rc) /* idx: the node table's slot */
 {
     static uint8_t foreign[EFS_MAX_NODES];
@@ -239,7 +240,7 @@ static void member_declared(int idx, int rc) /* idx: the node table's slot */
     uint32_t count = __atomic_load_n(&g_client.node_count, __ATOMIC_ACQUIRE), n = 0;
     for (uint32_t i = 0; i < count; i++)
         n += __atomic_load_n(&foreign[i], __ATOMIC_ACQUIRE);
-    if (n > count / 2)
+    if (n > (count - 1) / 2) /* the others cannot be a majority of the view: the old cluster cannot commit */
         efs_client_cluster_replaced(n, count);
 }
 
