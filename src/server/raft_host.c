@@ -22433,6 +22433,15 @@ static int host_abandon_seal(struct efs_raft_host *h,uint32_t shard,const struct
     return host_create_refuse(h,shard,q,EFS_ERR_STALE,hint);
 }
 
+/* The seal's verdict is the operation's verdict: a receipt already recorded (created, exists, or too large) answers
+ * for it, and only a seal applied now sets sealed. BUSY and NOT_PRIMARY are not verdicts: an error status, known 0. */
+static void host_abandon_map(int rc,int hint,struct efs_msg_retained_abandon_reply *out)
+{
+    if(rc==EFS_OK || rc==EFS_ERR_STALE || rc==EFS_ERR_EXIST || rc==EFS_ERR_OVERFLOW) {
+        out->known=1;out->sealed=rc==EFS_ERR_STALE;out->rpc.status=EFS_INODE_RPC_OK;
+    } else set_inode_rc(&out->rpc,rc,hint);
+}
+
 void server_raft_host_retained_abandon(const struct efs_msg_retained_abandon *request,
                                        struct efs_msg_retained_abandon_reply *out)
 {
@@ -22443,10 +22452,7 @@ void server_raft_host_retained_abandon(const struct efs_msg_retained_abandon *re
        !efs_opid_req_valid(&request->q) || !request->q.id.session_epoch || request->q.ack>=request->q.id.seq)return;
     if(!host_hosts(h,efs_raft_shard_group(request->shard))){set_inode_rc(&out->rpc,EFS_ERR_NOT_PRIMARY,-1);return;}
     rc=host_abandon_seal(h,request->shard,&request->q,&hint);
-    /* The seal's verdict is the operation's verdict: a receipt already recorded (created, or refused) answers for it. */
-    if(rc==EFS_OK || rc==EFS_ERR_STALE || rc==EFS_ERR_EXIST || rc==EFS_ERR_OVERFLOW) {
-        out->known=1;out->sealed=rc==EFS_ERR_STALE;out->rpc.status=EFS_INODE_RPC_OK;
-    } else set_inode_rc(&out->rpc,rc,hint);
+    host_abandon_map(rc,hint,out);
 }
 
 static int host_namespace_capacity(const char *phase, uint32_t used)

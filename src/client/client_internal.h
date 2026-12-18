@@ -484,6 +484,7 @@ int efs_client_create_begin(struct efs_client_create_request *,efs_ino_t,
 int efs_client_create_resume(struct efs_client_create_request *,int probe_only);
 int efs_client_create_reset(struct efs_client_create_request *);
 int efs_client_create_cancel(struct efs_client_create_request *);
+int efs_client_create_abandon(struct efs_client_create_request *,uint64_t end_ms);
 int efs_client_create_stage_open_result(const struct efs_client_create_request *);
 int efs_client_stage_is_open(efs_ino_t);
 /* Local capacity refusal is nonblocking and leaves the request inactive:

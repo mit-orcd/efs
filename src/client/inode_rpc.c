@@ -2078,6 +2078,41 @@ int efs_client_create_resume(struct efs_client_create_request *r,int probe_only)
     return create_request_revocation(r,create_request_rpc(r,0));
 }
 
+/* K372 (b): the identity's wait ended unresolved. Seal it at the owner (EFS_MSG_RETAINED_ABANDON) until a verdict
+ * comes back or the deadline end_ms passes. EFS_ERR_BUSY: sealed for good, nothing was or will be created under this
+ * identity (the caller may retry). EFS_OK or a recorded verdict (EXIST, OVERFLOW): the seal found the create applied or
+ * refused, and the receipt is probed for the result. EFS_ERR_IO: no verdict by end_ms, or the probe failed; the identity
+ * stays queued and is never created again. */
+int efs_client_create_abandon(struct efs_client_create_request *r, uint64_t end_ms)
+{
+    if(!r || !r->active || r->complete || !r->wire.routed)return EFS_ERR_IO;
+    uint64_t previous=efs_client_rpc_deadline_ms();
+    efs_client_rpc_set_deadline_ms(end_ms);
+    struct efs_msg_retained_abandon req;
+    memset(&req,0,sizeof(req));
+    req.kind=EFS_RETAINED_OP_CREATE;req.shard=r->wire.shard;req.q=r->wire.q;
+    struct efs_msg_retained_abandon_reply reply;
+    int rc=EFS_ERR_IO;
+    while(!efs_client_rpc_past_deadline()) {
+        memset(&reply,0,sizeof(reply));
+        int t=rpc_send_recv_owner(r->wire.create.parent,EFS_MSG_RETAINED_ABANDON,&req,sizeof(req),
+            EFS_MSG_RETAINED_ABANDON_REPLY,&reply,sizeof(reply));
+        /* BUSY and NOT_PRIMARY carry no verdict: send again until the deadline. */
+        if(t==EFS_OK && reply.known)break;
+        usleep(1000);
+    }
+    if(reply.known && reply.sealed) {
+        r->complete=1;r->result=EFS_ERR_BUSY;r->revoked=1;opid_end(r->slot);r->slot=-1;
+        rc=EFS_ERR_BUSY;
+    } else if(reply.known) {
+        /* The receipt holds the create's verdict: probe it for the inode (OK) or the refusal. */
+        (void)create_request_rpc(r,1);
+        rc=r->complete?r->result:EFS_ERR_IO;
+    }
+    efs_client_rpc_set_deadline_ms(previous);
+    return rc;
+}
+
 int efs_client_create_reset(struct efs_client_create_request *r)
 {
     if(!r)return EFS_ERR_INVAL;

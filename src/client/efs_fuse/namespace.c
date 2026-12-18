@@ -118,6 +118,8 @@ int efs_fuse_create_at(fuse_ino_t parent_ino, const char *name,
     efs_ino_t ino = 0;
     /* One budget for the slot, both identities and both waits: mknod arrives with no inherited deadline. */
     uint64_t previous=efs_client_rpc_deadline_ms(),end=stats_now_ms()+30000;
+    /* K372 (b): one absolute bound for this create, the abandon exchange included: 30 s wait, then the seal. */
+    uint64_t bound=stats_now_ms()+60000;
     if(previous && previous<end)end=previous;
     struct efs_pending_create *pending_create;
     int create_rc=efs_pending_create_alloc(end,&pending_create);
@@ -138,6 +140,10 @@ int efs_fuse_create_at(fuse_ino_t parent_ino, const char *name,
         (void)efs_client_create_reset(&pending_create->request);
     }
     efs_client_rpc_set_deadline_ms(previous);
+    /* The wait ended with the identity unresolved: seal it before the caller hears anything (K372 (b)). */
+    if(create_rc==EFS_ERR_BUSY && pending_create->request.active && !pending_create->request.complete &&
+       pending_create->request.attempted)
+        create_rc=efs_client_create_abandon(&pending_create->request,bound);
     if(create_rc==EFS_OK && pending_create->request.complete) {
         ino=pending_create->request.inode.ino;
         if(created)*created=pending_create->request.inode;
