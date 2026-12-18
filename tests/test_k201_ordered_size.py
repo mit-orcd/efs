@@ -37,9 +37,10 @@ table = ops[a:ops.index('static void epoch_seen_raise', a)].replace('static int 
 table += '\n'.join(fn(n, ops) for n in (
     'efs_client_published_note', 'efs_client_published_round', 'efs_client_published_raise', 'efs_client_published_cut',
     'efs_client_lost_note', 'efs_client_lost_byte',
-    'efs_client_published'))
+    'efs_client_published', 'efs_client_lost_clear_if'))
 a = src.index('struct size_owed {')
 product = src[a:src.index('static struct size_owed **report_owed_find', a)]
+product += 'static __thread efs_ino_t t_lost_defer[16];\nstatic __thread unsigned t_lost_defer_n;\n'
 a = src.index('struct cut_carried {')
 product += src[a:src.index('};', a) + 3] + fn('cut_carried_cmp')
 product += '\n'.join(fn(n) for n in (
@@ -47,7 +48,7 @@ product += '\n'.join(fn(n) for n in (
     'report_owed_keep', 'report_owed_claim', 'dcache_written_end', 'report_written_end', 'report_hold_file', 'dcache_unpublished_at',
     'dcache_unpublished_from', 'report_cut_files', 'report_size_hash', 'report_claim_sizes', 'efs_dcache_discard_dirty', 'efs_dcache_discards',
     'dcache_newer_dirt', 'dcache_forget_images', 'dcache_given_up_drop', 'shared_take_back_chunk', 'efs_dcache_taken_back_pending', 'dcache_identity_abandon',
-    'dcache_unpublished', 'report_drop_chunk', 'report_drop_rest', 'report_units_remark',
+    'dcache_unpublished', 'report_drop_chunk', 'report_drop_rest', 'report_lost_defer', 'report_units_remark',
     'unit_find', 'unit_chunk_state', 'unit_empty', 'unit_kill', 'report_cut_units', 'unit_retire_dead',
     # how a REPORT takes a dirty chunk's record, and what ends an older PUT's hold on the entry
     'dcache_keep_on_drop', 'dcache_pending_of', 'report_retry_without_identity', 'dcache_object_of', 'report_fill_owned',

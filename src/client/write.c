@@ -2077,9 +2077,33 @@ failed:
 /* A REPORT leaves its slot, its marks applied or put back. An ask for one of
  * its files that found the slot taken was dropped, so each is asked for here.
  * Before ds is freed. */
+/* K403 (b): the inodes whose lost byte a REPORT may end. Recorded while the REPORT still holds its publication slot,
+ * which the walk would count as queued; settled by report_release once the slot is released. A full list drops a
+ * name: the lost byte then waits for the next event for it, and an in-flight PUT's end is one. */
+static __thread efs_ino_t t_lost_defer[16];
+static __thread unsigned t_lost_defer_n;
+
+static void report_lost_defer(efs_ino_t ino)
+{
+    for (unsigned i = 0; i < t_lost_defer_n; i++)
+        if (t_lost_defer[i] == ino)
+            return;
+    if (t_lost_defer_n < sizeof(t_lost_defer) / sizeof(t_lost_defer[0]))
+        t_lost_defer[t_lost_defer_n++] = ino;
+}
+
+static void report_lost_settle_deferred(void)
+{
+    unsigned n = t_lost_defer_n;
+    t_lost_defer_n = 0;
+    for (unsigned i = 0; i < n; i++)
+        efs_dcache_lost_settle(t_lost_defer[i]);
+}
+
 static void report_release(int pub, efs_ino_t only_ino, const struct dirty_snap *ds)
 {
     pub_release(pub);
+    report_lost_settle_deferred();
     if (only_ino) {
         report_idle_ask(only_ino);
         return;
@@ -11528,6 +11552,7 @@ static uint32_t report_units_remark(const struct report_held *held, uint32_t nhe
                     "discarded; writeback error\n", (unsigned long long)ino,
                     (long long)efs_client_lost_byte(ino), chunks, (unsigned long long)bytes, kept);
         }
+        report_lost_defer(ino); /* K403 (b): settled after the REPORT's publication slot is released */
         chunks = kept = 0;
         bytes = 0;
         past = 0;
@@ -13687,5 +13712,58 @@ static int write_chunks_no_replicate(efs_ino_t ino, uint64_t offset, size_t size
         dcache_note_unreserved(ino, end);
 
     return EFS_OK;
+}
+
+/* K403 (b): may the lost byte of ino end? It may not while anything can still carry the refused bytes (the chunk
+ * holding the lost byte and every chunk past it). Checked in order, one lock at a time, nothing nested:
+ *  1. every table slot, under its shard lock: a dirty entry, an entry with snapshots (a PUT in flight), or one whose
+ *     bytes are unpublished (landed but not committed, or pinned): dcache_unpublished covers the last two;
+ *  2. the REPORT publication queue and the slots that hold a file's publication (pub_queue, pub_held), under dirty_mu;
+ *  3. the metadata flush queue (meta_flush_q), under meta_flush_mu.
+ * A later place that can hold refused records (a new queue, a replay list) is added here. Cost: one pass over the table
+ * per loss-event, off the hot path; measured on the page, not a budget. Returns 1 when something is left. */
+static int dcache_lost_refused_left(efs_ino_t ino, uint64_t lost)
+{
+    uint64_t cs = data_chunk_size();
+    uint32_t from = (uint32_t)(lost / cs); /* the chunk holding the lost byte is dropped whole */
+    dcache_ensure();
+    for (uint32_t s = 0; s < DCACHE_SLOTS; s++) {
+        int left = 0;
+        pthread_mutex_lock(dcache_mu(s));
+        for (struct dcache_ent *e = &g_dcache.e[s]; e && !left; e = e->next)
+            left = e->ino == ino && e->ci >= from && (e->dirty || e->snapshots || dcache_unpublished(e));
+        pthread_mutex_unlock(dcache_mu(s));
+        if (left)
+            return 1;
+    }
+    pthread_mutex_lock(&g_client.dirty_mu);
+    int queued = 0;
+    for (int i = 0; i < PUB_SLOTS && !queued; i++)
+        queued = pub_slot_holds(i, ino);
+    for (const struct pub_queued *q = pub_queue; q && !queued; q = q->next)
+        queued = q->ino == ino;
+    pthread_mutex_unlock(&g_client.dirty_mu);
+    if (queued)
+        return 1;
+    pthread_mutex_lock(&g_client.meta_flush_mu);
+    for (unsigned i = 0; i < g_client.meta_flush_qn && !queued; i++) {
+        unsigned k = (g_client.meta_flush_qh + i) % EFS_META_FLUSH_QLEN;
+        queued = g_client.meta_flush_q[k] == ino || g_client.meta_flush_q[k] == 0; /* 0: a whole-set REPORT */
+    }
+    pthread_mutex_unlock(&g_client.meta_flush_mu);
+    return queued;
+}
+
+/* K403 (b): ends the lost byte of ino once nothing can carry the refused bytes; an event (end of a REPORT, a drop, the
+ * fsync()/close() that delivers the error) calls it. When the walk finds something the cap stays, and the next event
+ * retries. The cap cannot stand forever: an in-flight PUT ends by its own bound (EFS_IO_TIMEOUT_MS, 30 s, the socket
+ * receive timer and the pipe deadline), and its end is an event. */
+void efs_dcache_lost_settle(efs_ino_t ino)
+{
+    uint64_t lost = efs_client_lost_byte(ino);
+    if (lost == UINT64_MAX || dcache_lost_refused_left(ino, lost))
+        return;
+    if (efs_client_lost_clear_if(ino, lost))
+        efs_wb_loss_cleared(ino);
 }
 

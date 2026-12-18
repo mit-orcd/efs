@@ -501,6 +501,22 @@ int efs_client_lost_note(efs_ino_t ino, uint64_t at, uint64_t end)
     return noted;
 }
 
+/* K403 (b): clears the lost byte the caller found and checked for refused copies, if it still stands; 1 when cleared.
+ * Only efs_dcache_lost_settle calls it, after its walk found nothing that can carry the refused bytes. */
+int efs_client_lost_clear_if(efs_ino_t ino, uint64_t lost)
+{
+    uint32_t b = (uint32_t)((ino * 0x9E3779B97F4A7C15ull) >> 48);
+    int cleared = 0;
+    pthread_mutex_lock(&g_epoch_mu[b & 63]);
+    struct epoch_seen *e = epoch_seen_find(b, ino);
+    if (e && e->lost == lost + 1) {
+        e->lost = 0;
+        cleared = 1;
+    }
+    pthread_mutex_unlock(&g_epoch_mu[b & 63]);
+    return cleared;
+}
+
 /* The published size; *lost the lowest given-up byte past it, UINT64_MAX none. */
 uint64_t efs_client_published(efs_ino_t ino, uint64_t *lost)
 {

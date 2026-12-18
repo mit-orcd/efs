@@ -87,12 +87,15 @@ try:
             give.write_text('2\n')
             assert os.pwrite(fd, y, 2 * BLK) == PAGE
             expect(cell, 'first fsync (the given-up chunk)', call(os.fsync, fd), 'EIO')
+            # K403 (b): the error ends once the refused bytes are dropped, the kept bytes are stored and each description
+            # got its EIO: fsync() then returns 0 within the bound, and a write() at the kept range works again.
             got = []
             for _ in range(60):
-                got.append(call(os.fsync, fd))
+                got.append(call(lambda: os.fsync(fd) or 0))
                 if got[-1] == 0: break
                 time.sleep(0.5)
-            expect(cell, 'fsync until the kept bytes are stored', got[-1], 0)
+            expect(cell, 'fsync after the loss ends (within the bound)', got[-1], 0)
+            expect(cell, 'write() after the error ends', call(lambda: os.pwrite(fd, y, PAGE) or PAGE), PAGE)  # PAGE: keeps the first page
             fresh = Mount(c, 3, 'fresh-below')
             fp = fresh.path / cell
             expect(cell, 'fresh mount: size stays at the published size', os.path.getsize(fp), 2 * BLK)
