@@ -14343,7 +14343,7 @@ static int dg_one(struct efs_raft_host *h, uint8_t group, struct efs_export *ex,
 }
 
 #define HOST_REBUILD_PER_PASS 256u
-static void host_rebuild_pass(struct efs_raft_host *h, uint8_t group, uint32_t anchor)
+static int host_rebuild_pass(struct efs_raft_host *h, uint8_t group, uint32_t anchor)
 {
     static struct dg_scan_ctx c; /* one GC thread */
     const uint64_t per_pass = HOST_REBUILD_PER_PASS;
@@ -14357,19 +14357,19 @@ static void host_rebuild_pass(struct efs_raft_host *h, uint8_t group, uint32_t a
 
     if (!nodes || efs_kv_key_degraded_prefix(anchor, prefix, &plen) != EFS_OK ||
         server_test_rebuild_sample_held())
-        return;
+        return 0;
     have = efs_meta_degraded_count_peek(anchor);
     if (have < 0) {
         uint64_t n = 0;
         efs_meta_degraded_count_begin(anchor);
         if (efs_kv_scan_prefix(h->kv, prefix, plen, dg_count_cb, &n) < 0)
-            return;
+            return 0;
         efs_meta_degraded_count_derived(anchor, n);
         have = efs_meta_degraded_count_peek(anchor);
     }
     if (have == 0) {
         g_dg_cur_len[gi] = 0;
-        return;
+        return 0;
     }
     g_dg_pass++; /* one fence probe per target per pass */
     pthread_mutex_lock(&h->s->lock);
@@ -14436,6 +14436,7 @@ out:
         server_export_put(h->s, ex);
     for (int i = 0; i < EFS_NUM_FRAGMENTS; i++)
         free(buf[i]);
+    return 0; /* K378 seam: the capped-pass result is not reported yet */
 }
 
 /* Task DJ: a status reply's W154 chunk-mark count for a group this node
