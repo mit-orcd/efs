@@ -70,6 +70,31 @@ int main(void)
     CHECK(!efs_apply_wait_expired(&w, 104, 1));
     CHECK(efs_apply_wait_expired(&w, 105, 1));
 
+    /* K372 step 1: the member's own wait for a seal (host_create_refuse -> host_propose_wait ->
+     * host_wait_applied_own, raft_host.c) uses the constants below, which mirror raft_host.c:
+     * HOST_READ_TRIES (80) x HOST_TICK_US (5000 us) = 400000 us per grant, and HOST_APPLY_WAIT_CAP_US (2 s) as the
+     * cap. Pinned: no progress answers BUSY at one grant; progress renews, but the whole wait never passes 2 s.
+     * The progress-only class (DELEG-mirror commands) keeps its 30 s cap and is pinned separately. */
+    {
+        const uint64_t seal_grant = 80ull * 5000ull, seal_cap = 2000000ull, progress_cap = 30000000ull;
+        uint64_t t, applied;
+        efs_apply_wait_start(&w, 0, 7, seal_grant, seal_cap);
+        CHECK(!efs_apply_wait_expired(&w, seal_grant - 1, 7));
+        CHECK(efs_apply_wait_expired(&w, seal_grant, 7));          /* no progress: BUSY at 400 ms */
+        efs_apply_wait_start(&w, 0, 0, seal_grant, seal_cap);
+        for (t = 0, applied = 0; !efs_apply_wait_expired(&w, t, applied) && t < 10 * seal_cap; ) {
+            t += 5000;
+            applied++;                                            /* progress every tick */
+        }
+        CHECK(t == seal_cap);                                     /* progress cannot pass the 2 s cap */
+        efs_apply_wait_start(&w, 0, 0, seal_grant, progress_cap);
+        for (t = 0, applied = 0; !efs_apply_wait_expired(&w, t, applied) && t < 10 * progress_cap; ) {
+            t += 5000;
+            applied++;
+        }
+        CHECK(t == progress_cap);                                 /* DELEG-mirror class: 30 s, not 2 s */
+    }
+
     if (fails) {
         fprintf(stderr, "test_apply_wait: %d FAIL\n", fails);
         return 1;
