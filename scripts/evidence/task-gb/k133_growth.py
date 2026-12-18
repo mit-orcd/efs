@@ -3,7 +3,15 @@
 4 writers on 2 mounts rewrite `chunks` whole chunks at offset 0 + fsync for SECONDS (3 members, 1 GiB quota each).
 Every 30 s: du -sm per member, per-member store breakdown (bytes and file counts by top-level directory), the
 efs-mgmt status/gc-status counters of each member. At the end of the writers: the same accounting once more, then both
-mounts unmount and the same sample every 30 s for 5 minutes. All numbers are printed as `key=value` lines."""
+mounts unmount and the same sample every 30 s for 5 minutes. All numbers are printed as `key=value` lines.
+
+Strict exit (Codex 501). Call: pwrite(fd, CS*chunks bytes, 0) + fsync() on a file shared by four writers on two mounts,
+close(). Condition: every writer overwrites the same range, so most uploads lose the race and leave abandoned fragment bodies.
+Required result (POSIX and Linux on xfs): pwrite() returns the full count, fsync() and close() return 0 -- a short write,
+any errno or a writer with zero completed rewrites fails the run (exit 1). Growth budget (explicit, per member, measured
+at every sample while the writers run and mounted): at most K133_PEAK_FILES fragment files under data/ (default 2000: devel measured 205 for 8 chunks in 60 s, the unfixed
+build thousands and rising); after the unmount tail data/ must be back to at most K133_IDLE_FILES (default chunks+4). Exit 0 only when no
+check failed; the budgets are bounds on counts of files, never on duration."""
 import os, re, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'tests'))
@@ -11,6 +19,11 @@ import k33_daemons as k  # noqa: E402
 CS = 128 * 1024
 secs = float(sys.argv[1]); nch = int(sys.argv[2]) if len(sys.argv) > 2 else 8
 tail = int(os.environ.get('K133_TAIL', '300'))
+PEAK_FILES = int(os.environ.get('K133_PEAK_FILES', 2000))
+IDLE_FILES = int(os.environ.get('K133_IDLE_FILES', nch + 4))
+peak = [0, 0, 0]
+last_files = [0, 0, 0]
+fails = []
 work = Path(tempfile.mkdtemp(prefix='k133-', dir=os.environ['TMPDIR']))
 env = {x: v for x, v in os.environ.items() if not x.startswith('EFS_FAULT_')}
 env['EFS_TRANSPORT'] = 'tcp'
@@ -66,6 +79,8 @@ def sample(tag):
     print(f'## {tag} du_mb={du()}', flush=True)
     for n in (1, 2, 3):
         lay = layout(n)
+        peak[n - 1] = max(peak[n - 1], lay.get('data', (0, 0))[1])
+        last_files[n - 1] = lay.get('data', (0, 0))[1]
         print(f'  n{n} layout ' + ' '.join(f'{t}={b}B/{f}f' for t, (b, f) in lay.items()), flush=True)
     for line in counters(1):
         print('  ' + line, flush=True)
@@ -85,7 +100,9 @@ try:
     def loop(w):
         while time.monotonic() < stop:
             try:
-                os.pwrite(fds[w], bytes([w + 1]) * (CS * nch), 0)
+                if os.pwrite(fds[w], bytes([w + 1]) * (CS * nch), 0) != CS * nch:
+                    res[w]['err']['short'] = res[w]['err'].get('short', 0) + 1
+                    continue
                 os.fsync(fds[w])
                 res[w]['ok'] += 1
             except OSError as e:
@@ -107,7 +124,11 @@ try:
     print(f'## writers done acked={[r["ok"] for r in res]} errors={[r["err"] for r in res]}', flush=True)
     for fd in fds:
         try: os.close(fd)
-        except OSError as e: print('close errno', e.errno)
+        except OSError as e: print('close errno', e.errno); fails.append(f'close() errno {e.errno}')
+    fails += [f'writer {w}: {r["err"]}' for w, r in enumerate(res) if r['err']]
+    fails += [f'writer {w} completed no rewrite' for w, r in enumerate(res) if not r['ok']]
+    if max(peak) > PEAK_FILES:
+        fails.append(f'growth: peak fragment files per member {peak} > {PEAK_FILES} while the mounts stayed open')
     sample('writers-done-mounted')
     for m in mounts:
         m.close()
@@ -115,9 +136,14 @@ try:
     for i in range(tail // 30):
         time.sleep(30)
         sample(f'unmounted +{time.monotonic() - t1:.0f}s')
+    if max(last_files) > IDLE_FILES:
+        fails.append(f'idle: fragment files per member {last_files} > {IDLE_FILES} after the {tail} s unmounted tail')
 finally:
     c.stop_all()
+    crashed = sys.exc_info()[0] is not None
+    print('K133 growth', 'FAIL (run aborted)' if crashed else 'FAIL ' + '; '.join(fails) if fails else f'PASS peak={peak} idle={last_files}', flush=True)
     if os.environ.get('K133_KEEP'):
         print('kept', work)
     else:
         subprocess.run(['rm', '-rf', str(work)])
+sys.exit(1 if fails else 0)
