@@ -12,12 +12,18 @@ Table rows contain pipe characters by necessity (table syntax); the 220-characte
 | L46 | A mount can exit with status 1 when a member answers the protocol declaration and then stalls during start-up | A member answers the declaration, then does not answer the membership or Raft status exchange within the ordinary 30 s receive timeout (Codex 590; `src/client/efs_fuse/main.c:590-643`, `719-734`, `1127-1145`). A member that does not answer the declaration is skipped at start-up (`main.c:608-611`) | The foreground mount may continue with a healthy member, or exit 1 with `Could not establish the single Raft export root` if bootstrap fails (`main.c:723-729`). The background launcher exits 1 when its 30 s ready wait is spent. Do: retry the mount when the member answers, or bring the member back. No start-up option to exclude a member was found in `main.c` | [K202](../status/k/K202.md) |
 | L47 | `fsync()` or `close()` on a full cluster can return `EIO` where `ENOSPC` is expected | The cluster is full and a flush fails before the members give their quota verdict. Only a quota verdict gives `ENOSPC`; any other flush failure gives `EIO` (Codex 590; `src/client/efs_fuse/write.c:1068-1074` for `fsync()`, `1138-1139` for `close()`) | The call returns `-1` with `EIO`. Bytes are kept and offered again on a later `fsync()` or `close()` unless the members refuse them for good (`src/client/write.c:4269-4280`, D86). Do: free space, then `fsync()` again. L41 covers the unreachable-server case; this line covers the other pre-verdict failures | [K176](../status/k/K176.md), L41 |
 
-## Clause to add to L35 (dead issuer)
+## Clause to add to L35 (dead issuer), with K148 wait check
 
-Add to the Trigger cell of L35, after its current text: "or an issuing member is gone and its transaction stays unresolved after leadership moves. A terminal BUSY then makes `fsync()` return `EIO`;
-the server's local wait is 80 times 5 ms (400 ms) with no caller bound (Codex 590; `src/server/raft_host.c:33558-33576`)". [K148](../status/k/K148.md).
+Add to the Trigger cell of L35, after its current text: "or an issuing member is gone and its transaction stays unresolved after leadership moves. A terminal BUSY then makes `fsync()` return `EIO`; the server stops waiting 400 ms after the request began, checked between steps, and a step already started can run past it" ([K148](../status/k/K148.md)).
 
-Note: the earlier draft said "at most 3 s per leader change". That figure is withdrawn; the 400 ms local wait replaces it.
+Source check (devel a15da70ac):
+- The 80 x 5 ms is `HOST_READ_TRIES` 80 and `HOST_TICK_US` 5000 (`src/server/read_proof_host.h:21-22`), 400 ms.
+- The REPORT wait loop's bound is `end`, set once on entry: `uint64_t end = now_us_() + (uint64_t)HOST_READ_TRIES * HOST_TICK_US;` (`src/server/raft_host.c:33554`, so 400 ms from entry). It is checked only at `raft_host.c:33568-33569` (`if (now_us_() >= end) return;`), and passed to `host_recover_dead_issuers(h, sh, end)` (`:33573`).
+- `host_recover_dead_issuers` checks `end` only before each record (`raft_host.c:30192-30193`); `host_txn_recover_one` (`:30194`) has no deadline of its own, so one started recovery can run past `end`.
+- The wait itself: the non-own apply wait has grant and cap both 400 ms (`raft_host.c:6676-6678`; `apply_wait.h:35-43` sets `cap_us` to the same value), so one wait is bounded at 400 ms absolute.
+- The rerun comment says the last rerun is a whole REPORT with its own wait up to `HOST_APPLY_WAIT_CAP_US` (`raft_host.c:33541-33542`; define at `:114`, 2 s). I did not trace that rerun's wait mode, so its bound is taken from the comment.
+
+So the bound is not "no caller bound". It is a 400 ms deadline from entry, checked between steps; started steps and the final rerun can exceed it. The earlier "80 x 5 ms with no caller bound" is corrected to this.
 
 ## Sentence for P22's owed times (utimensat without quorum)
 
