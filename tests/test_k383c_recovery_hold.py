@@ -21,7 +21,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import k33_daemons as k  # noqa: E402
 
 HOLD_SHOW_S = 60 * k.SLOW
-RECOVERY_S = 120 * k.SLOW
+RECOVERY_BASE_S = 120           # unscaled: wait_log and the loops below multiply by k.SLOW once each
+RECOVERY_S = RECOVERY_BASE_S * k.SLOW
 
 
 def payload(tag, size):
@@ -87,7 +88,10 @@ def main():
         (a.path / 'base.dat').write_bytes(base)
         os.sync()
         st = sync_state(c, 3)
-        print(f'1. baseline: node 3 recovery {st[0]}', flush=True)
+        # a member with no unclean stop prints no recovery line (state none)
+        if st[0] is not None or 'held' in st[2]:
+            bad.append(f'baseline: node 3 recovery is not idle before the kill: {st}')
+        print(f'1. baseline: node 3 recovery not held (sync-status {st})', flush=True)
 
         # 2. SIGKILL member 3, restart it with its recovery held
         hold.write_text('hold\n')
@@ -130,18 +134,19 @@ def main():
         notes.append(f'status on node 1 while node 3 is held: chunks={held[0]} segments={held[1]} state={held[2]}')
         if any((a.path / n).read_bytes() != v for n, v in smalls.items()):
             bad.append('packed files written while node 3 was held do not read back exact through A')
-        if (held[0] or 0) + (held[1] or 0) > 0:
-            st = sync_state(c, 3)
-            if st[0] != 'running':
-                bad.append(f'degraded while held but node 3 recovery is {st}')
-            if held[2] != 'DEGRADED':
-                bad.append(f'degraded while held but the status cluster state is {held[2]}')
+        if (held[0] or 0) + (held[1] or 0) == 0:
+            bad.append(f'no degraded chunk or segment seen while node 3 was held (status {held})')
+        st = sync_state(c, 3)
+        if st[0] != 'running':
+            bad.append(f'while held, node 3 recovery is {st}, not running')
+        if held[2] != 'DEGRADED':
+            bad.append(f'while held, the status cluster state is {held[2]}, not DEGRADED')
 
         # 5. release the hold; recovery verified and the stripes repaired within the stated time
         hold.unlink()
         t_rel = time.time()
         try:
-            c.wait_log(3, r'recovery: verified in \d+ ms', timeout=RECOVERY_S)
+            c.wait_log(3, r'recovery: verified in \d+ ms', timeout=RECOVERY_BASE_S)
         except AssertionError as e:
             bad.append(f'recovery did not verify within {RECOVERY_S:.0f} s after release')
         end, n = time.time() + RECOVERY_S, None

@@ -12,7 +12,9 @@ through member 2. POSIX terms and steps:
   5. B reads F. Verdict: if fsync(2) returned 0 and B reads the old 'o' bytes, fsync(2) returned 0 before the mapping was
      committed (a false 0: FAIL). If fsync(2) returned 0 and B reads the 'N' bytes, PASS. If fsync(2) failed, the bytes
      are not owed, and the cell records what B reads (PASS with that note).
-Exit 0 pass, 1 fail, 77 NOTRUN (no FUSE or no EFS_FAULTS client). Times are multiples of k.SLOW."""
+Exit 0 pass, 1 fail, 77 NOTRUN (no FUSE, or an efs-fuse without the EFS_FAULT_BG_REPORT_HOLD hook: src/client/write.c
+builds it only under EFS_FAULTS). Times are multiples of k.SLOW. The hook's presence is checked in the efs-fuse binary;
+no witness line is printed by the hold itself (write.c has none), so the hold's effect is not separately witnessed."""
 import os, signal, sys, tempfile, threading, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -24,9 +26,17 @@ NEW = b'N' * 4096 + b'o' * (CS - 4096)
 FSYNC_S = 60 * k.SLOW
 
 
+def hook_built():
+    """EFS_FAULT_BG_REPORT_HOLD is compiled into efs-fuse only under EFS_FAULTS (write.c); its name is in the binary then."""
+    return b'EFS_FAULT_BG_REPORT_HOLD' in k.FUSE.read_bytes()
+
+
 def main():
     if not k.fuse_ok():
         print('K384C report race: NOTRUN (no FUSE): not a pass'); return 77
+    if not hook_built():
+        print('K384C report race: NOTRUN (efs-fuse has no EFS_FAULT_BG_REPORT_HOLD: build with EFS_FAULTS=1): not a pass')
+        return 77
     work = Path(tempfile.mkdtemp(prefix='efs-k384c-', dir=os.environ.get('TMPDIR')))
     env = {x: v for x, v in os.environ.items() if not x.startswith('EFS_FAULT_') and not x.startswith('EFS_TEST_')}
     env.setdefault('EFS_TRANSPORT', 'tcp')

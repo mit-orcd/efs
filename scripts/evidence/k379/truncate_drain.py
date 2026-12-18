@@ -7,9 +7,10 @@ metadata groups). Arm `control`: group 0 leader on member 2, which hosts both gr
 Mount A on member 3 writes 8 MiB (64 chunks), fsync()s, then ftruncate(0) and fsync(). Fragment files (all stores, metadata
 excluded) are counted before the write and polled until they return to the pre-write count or BOUND_S passes.
 POSIX terms: ftruncate(2) and fsync(2) returned 0, so the old data is gone from the file; the stores must return the space
-within BOUND_S. Pass: control drains and split drains within BOUND_S. Fail (exit 1): split does not drain (the K379 defect),
-or the control does not drain (the cell is broken). Exit 77 without FUSE.
-Usage: truncate_drain.py [split|control] (no argument: both arms, split last)."""
+within BOUND_S. Pass: control drains and split drains within BOUND_S (exit 0, PASS). Exit 1: split does not drain (the K379
+defect). Exit 2: the cell is broken (control does not drain, or a step-down or placement fails outright). Exit 77: NOTRUN
+(no FUSE, or only one arm was run: a one-arm run is never a PASS).
+Usage: truncate_drain.py [split|control] (no argument: both arms, split last). Running one arm prints NOTRUN."""
 import errno, os, re, sys, tempfile, time
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
@@ -19,6 +20,10 @@ import k33_daemons as k  # noqa: E402
 BOUND_S = 60 * k.SLOW
 QUOTA = os.environ.get('K379_QUOTA', '6G')
 SIZE = int(os.environ.get('K379_MIB', '8')) << 20   # the K379 reproducer wrote about 98,000 fragments (about 4 GiB)
+
+
+class CellBroken(Exception):
+    """The cell could not run its arm (placement or write failed): exit 2, not an AssertionError traceback."""
 
 
 def place(c, group, target, timeout=30):
@@ -33,15 +38,17 @@ def place(c, group, target, timeout=30):
             return
         rc, out = k.mgmt(c.env, 'raft-step-down', c.ep(by_id[placement[group]]), str(group), str(wanted))
         if rc != 0:
-            assert re.search(r'\brc=-13\b', out), f'step-down group {group} to member {target}: {out.strip()[-300:]}'
-            assert time.monotonic() < stop, f'group {group}: transfer stayed BUSY: {out.strip()[-200:]}'
+            if not re.search(r'\brc=-13\b', out):
+                raise CellBroken(f'step-down group {group} to member {target}: {out.strip()[-300:]}')
+            if time.monotonic() >= stop:
+                raise CellBroken(f'group {group}: transfer stayed BUSY: {out.strip()[-200:]}')
             time.sleep(0.1)
             continue
         while time.monotonic() < stop:
             if c.leader_placement(1)[group] == wanted:
                 return
             time.sleep(0.1)
-        raise AssertionError(f'group {group} did not move to member {target}')
+        raise CellBroken(f'group {group} did not move to member {target}')
 
 
 def total(c):
@@ -111,10 +118,17 @@ def arm(name):
 def main(which):
     if not k.fuse_ok():
         print('K379C: NOTRUN (no FUSE): not a pass'); return 77
-    results = {w: arm(w) for w in which}
-    if not results.get('control', True):
+    if set(which) != {'split', 'control'}:
+        print('K379C: NOTRUN (one arm only): not a pass', flush=True); return 77
+    results = {}
+    try:
+        for w in which:
+            results[w] = arm(w)
+    except CellBroken as e:
+        print(f'K379C: cell broken, not a pass: {e}', flush=True); return 2
+    if not results['control']:
         print('K379C: control arm did not drain: the cell is broken, not a pass', flush=True); return 2
-    if not results.get('split', True):
+    if not results['split']:
         print('K379C FAIL: the split-leader truncate did not drain within the bound', flush=True); return 1
     print('K379C: PASS', flush=True)
     return 0
