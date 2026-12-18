@@ -1179,7 +1179,7 @@ try:
     (k15 / 'ssh').chmod(0o755)
     cl = dict(ssh=str(k15 / 'ssh'), source=str(root), nodes=[], mounts=[dict(host=h, path=str(k15 / 'mnt')) for h in 'ab'])
     (k15 / 'cluster.json').write_text(json.dumps(cl))
-    for extra, want, say in (([], 0, 'exact in 2 views'), (['--lost-reply'], 1, 'no reply was lost')):
+    for extra, want, say in (([], 0, 'exact in 2 views'), (['--lost-reply', '--cold'], 1, 'no reply was lost')):
         r = subprocess.run([sys.executable, str(root / 'scripts/evidence/task-gd/k15_append.py'), '--cluster',
                             str(k15 / 'cluster.json'), '--out', str(k15 / 'out'), '--source', str(root), '--records', '40', *extra],
                            capture_output=True, text=True, timeout=20)
