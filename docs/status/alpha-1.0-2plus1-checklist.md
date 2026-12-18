@@ -522,7 +522,7 @@ Historical October 22 legend (retained):
 | K396 | write(), fsync() or close() can return EIO although data of the file was acknowledged, or its own wait was granted, less than 30 s before: the no-progress clock of a call is not reset by progress it depends on | Client no-progress clock (D64); by source, not seen | OPEN | no | [K396](k/K396.md) |
 | K397 | fsync() does not return for minutes on a cluster with a working majority: the put-ticket admission is tried again up to 50 times after each try ended with no progress | Client no-progress rule (D64) on retry loops; member's leader lookup | OPEN | yes | [K397](k/K397.md) |
 | K398 | inode numbers are kept from reuse only by the allocator watermark; every create writes generation 1, so a watermark that ever goes back gives an old descriptor another file's data | Metadata inode allocation; identity of a file across its lifetime | OPEN | yes | [K398](k/K398.md) |
-| K399 | a raft leader whose followers cannot reach it stays leader and commits nothing; there is no check-quorum step-down | Metadata raft leadership; liveness of a group when links are one-way | OPEN | yes | [K399](k/K399.md) |
+| K399 | a raft leader whose followers cannot reach it stays leader and commits nothing; there is no check-quorum step-down | Metadata raft leadership; liveness of a group when links are one-way | VERIFY | yes | [K399](k/K399.md) |
 | K400 | several asynchronous direct-I/O requests in flight per thread, restored with a modelled order rule (alpha 1.2) | Client FUSE capability FUSE_CAP_ASYNC_DIO and the K388 order model; alpha 1.2 (the user, Dec 14, D129; D123) | OPEN | no | [K400](k/K400.md) |
 | K401 | random reads of 128 KiB or more start a sequential prefetch every time and fetch about 15 times the fragments they need (alpha 1.2) | Client read path, prefetch size trigger; alpha 1.2 (fable, Dec 14) | OPEN | no | [K401](k/K401.md) |
 | K402 | no session expires by itself: a killed or powered-off client blocks other clients until an operator fences it (alpha 1.2, automatic session expiry) | Server sessions and leases, fencing; alpha 1.2 (the user, Dec 14, D133) | OPEN | no | [K402](k/K402.md) |
@@ -537,7 +537,7 @@ Historical October 22 legend (retained):
 | K411 | efs-kv-bench's efsd-model phase fails efs_kv_lsm_view_pin with -13 (busy) in about half of the smoke runs, on devel and train 1 | metadata key-value store; view pin under contention; make test flake | OPEN | no | [K411](k/K411.md) |
 | K412 | ftruncate() to the file's current size returns 0 but leaves st_mtime and st_ctime unchanged (Linux advances both) | client truncate; file times; member-stamped times (K376, times-fix) | OPEN | yes | [K412](k/K412.md) |
 | K413 | write() or fsync() returns ENOSPC after three placements were refused as full, while an untried member still has room | client placement; capacity | OPEN | no | [K413](k/K413.md) |
-| K414 | with one member that answered and then stalls, a background mount exits 1 after 30 s and a foreground mount waits 30 s per attempt | client start-up (metadata bootstrap status request) | OPEN | yes | [K414](k/K414.md) |
+| K414 | with one member that answered and then stalls, a background mount exits 1 after 30 s and a foreground mount waits 30 s per attempt | client start-up (metadata bootstrap status request) | VERIFY | yes | [K414](k/K414.md) |
 | K415 | stat() of a file no other mount holds returns EIO after 30 s: the leader answers the mount's session registration BUSY at a 2 s cap, then applies it | server own-proposal wait (2 s cap) and the client's session registration re-send | OPEN | no | [K415](k/K415.md) |
 | K416 | Unit cases and harnesses that need a fault build (EFS_FAULTS) never run in any gate, so a fix's guard can be removed with every gate green | test infrastructure (gate recipe) | VERIFY | yes | [K416](k/K416.md) |
 | K417 | calls return their error later than the 30 s budget: stat() via the view path after 37-60 s, fsync() after 33.5-36.7 s | client call bounds (D64) | OPEN | yes | [K417](k/K417.md) |
@@ -546,7 +546,7 @@ Historical October 22 legend (retained):
 | K420 | the peer pool refuses a peer in cooldown before looking at connections already open to it | server forwarding, connection pool (src/common/peer_pool.c) | OPEN | no | [K420](k/K420.md) |
 | K421 | the client follows a NOT_PRIMARY hint with no pause, so two members naming each other loop at network speed | client routing (src/client/inode_rpc.c rpc_send_recv_shard) | OPEN | no | [K421](k/K421.md) |
 
-Current counts: 20 FIXED / 212 VERIFIED / 50 VERIFY / 11 CLOSED / 9 DECIDED / 119 OPEN (421 rows).
+Current counts: 20 FIXED / 212 VERIFIED / 52 VERIFY / 11 CLOSED / 9 DECIDED / 117 OPEN (421 rows).
 <!-- K-REGISTER:END -->
 
 
