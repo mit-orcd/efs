@@ -2018,6 +2018,42 @@ static void test_k399_duplicate_limit(void)
     free_n(&n, st, 3);
 }
 
+/* K399: a delayed reply from an older term is not contact, even from a voter at its current
+ * incarnation: a leader that hears only that reply steps down as if it heard nobody. */
+static void test_k399_old_term_not_contact(void)
+{
+    struct net n;
+    struct efs_raft_store *st[3];
+    struct app app[3];
+    struct efs_raft_cfg cfg;
+    boot_n(&n, st, app, &cfg, 3, 0x7);
+    CHECK(elect(&n, 40) == 1, "k399 old-term fixture elected");
+    int lid = leader_id(&n);
+    if (lid < 0) { free_n(&n, st, 3); return; }
+    int f = (lid + 1) % 3;
+    uint64_t cur = efs_raft_term(n.r[lid]);
+    CHECK(cur >= 1, "k399 old-term fixture has a term");
+    n.drop[lid] = 1;
+    for (int t = 0; t < 3000; t++) {
+        if (t % 2 == 0) {
+            struct efs_raft_msg m;
+            memset(&m, 0, sizeof(m));
+            m.type = EFS_RAFT_MSG_AE_REP;
+            m.from = f;
+            m.to = lid;
+            m.group = 0;
+            m.term = cur - 1; /* the old term */
+            m.boot_id = 1;
+            m.success = 1;
+            (void)efs_raft_recv(n.r[lid], &m);
+        }
+        (void)efs_raft_tick(n.r[lid]);
+    }
+    CHECK(efs_raft_role(n.r[lid]) != EFS_RAFT_LEADER,
+          "k399: an old-term reply does not keep the leader");
+    free_n(&n, st, 3);
+}
+
 static void test_k399_deaf_leader(void)
 {
     for (int both = 0; both < 2; both++) {
@@ -5220,6 +5256,7 @@ int main(int argc, char **argv)
         RUN(test_k399_nonvoter_reply_not_contact);
         RUN(test_k399_stale_incarnation_not_contact);
         RUN(test_k399_duplicate_limit);
+        RUN(test_k399_old_term_not_contact);
         RUN(test_resync_fences_elections);
         RUN(test_snapshot_rejects_delayed_compacted_prefix);
         RUN(test_read_probe_compacted_follower);

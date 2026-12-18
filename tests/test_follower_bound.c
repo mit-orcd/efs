@@ -479,15 +479,21 @@ static void test_tail_recovery(void)
     for (t = 0; t < 100; t++) {
         if (efs_raft_role(n.r[l]) != EFS_RAFT_LEADER) {
             if (stepped < 0) { stepped = t; term_at_step = efs_raft_term(n.r[l]); }
-            /* while no node leads, every proposal is refused */
+            /* while no node leads, the admission watermark holds on every node, every tick */
             if (leader_of(&n) < 0)
                 for (int i = 0; i < NR; i++) {
-                    uint8_t cmd[8] = {0x7a};
-                    uint64_t idx = 0;
-                    CHECK(efs_raft_propose(n.r[i], cmd, sizeof(cmd), &idx) != EFS_OK,
-                          "no admission while no node leads");
+                    CHECK(host_admission_held(n.r[i]), "admission held on every tick while no node leads");
                     checked++;
                 }
+            /* after the step-down its term moves only while an election is in progress: the followers
+             * campaign once the deaf leader's heartbeats stop, so the term is not frozen, but no term may
+             * change with no candidate or leader anywhere. Checked on every tick. */
+            int electing = 0;
+            for (int i = 0; i < NR; i++)
+                if (efs_raft_role(n.r[i]) == EFS_RAFT_CANDIDATE || efs_raft_role(n.r[i]) == EFS_RAFT_LEADER)
+                    electing = 1;
+            CHECK(efs_raft_term(n.r[l]) == term_at_step || electing,
+                  "the deaf leader's term moves only during an election");
         }
         tick_all(&n);
     }

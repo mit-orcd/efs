@@ -2010,6 +2010,8 @@ static void heard_stamp(struct efs_raft *r, const struct efs_raft_msg *in)
 {
     if (in->from < 0 || in->from >= EFS_RAFT_MAX_PEERS || !is_voter(r, in->from))
         return;
+    if (in->term != r->current_term)
+        return; /* a delayed reply from an older term proves nothing about now */
     if ((in->boot_id ? in->boot_id : 1) != r->peer_boot[in->from])
         return;
     r->peer_heard_tick[in->from] = r->ticks;
