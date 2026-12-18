@@ -22451,6 +22451,9 @@ void server_raft_host_retained_abandon(const struct efs_msg_retained_abandon *re
     if(!request || request->kind!=EFS_RETAINED_OP_CREATE || request->shard>EFS_KV_SHARD_MASK ||
        !efs_opid_req_valid(&request->q) || !request->q.id.session_epoch || request->q.ack>=request->q.id.seq)return;
     if(!host_hosts(h,efs_raft_shard_group(request->shard))){set_inode_rc(&out->rpc,EFS_ERR_NOT_PRIMARY,-1);return;}
+#if EFS_FAULTS
+    host_fault_hold_file("EFS_FAULT_ABANDON_HOLD_FILE"); /* K372 red: hold the seal so the drain runs unresolved */
+#endif
     rc=host_abandon_seal(h,request->shard,&request->q,&hint);
     host_abandon_map(rc,hint,out);
 }
