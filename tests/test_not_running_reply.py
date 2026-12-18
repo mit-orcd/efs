@@ -17,6 +17,7 @@ HOSTED = {  # request: (reply struct, status field)
     'INODE_READLINK': ('struct efs_msg_inode_readlink_reply', 'rpc.status'),
     'INODE_APPEND_HOLDERS': ('struct efs_msg_append_holders_reply', 'rpc.status'),
     'CREATE_RETAINED': ('struct efs_msg_create_retained_reply', 'rpc.status'),
+    'RETAINED_ABANDON': ('struct efs_msg_retained_abandon_reply', 'rpc.status'),  # K372 (b): the owner seals or answers NOT_PRIMARY
     'INODE_LOOKUP': ('struct efs_msg_inode_lookup_reply', 'rpc.status'),
     **{n: (I, 'status') for n in ('INODE_CREATE', 'INODE_GETATTR', 'INODE_UNLINK', 'INODE_RENAME_AT',
                                    'INODE_SETATTR', 'INODE_APPEND', 'INODE_LINK', 'INODE_HOLD',

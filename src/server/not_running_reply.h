@@ -24,6 +24,7 @@ static const struct not_running_entry not_running_table[] = {
     NR_INODE(EFS_MSG_INODE_READLINK, EFS_MSG_INODE_READLINK_REPLY, struct efs_msg_inode_readlink_reply, rpc.status),
     NR_INODE(EFS_MSG_INODE_APPEND_HOLDERS, EFS_MSG_INODE_APPEND_HOLDERS_REPLY, struct efs_msg_append_holders_reply, rpc.status),
     NR_INODE(EFS_MSG_CREATE_RETAINED, EFS_MSG_CREATE_RETAINED_REPLY, struct efs_msg_create_retained_reply, rpc.status),
+    NR_INODE(EFS_MSG_RETAINED_ABANDON, EFS_MSG_RETAINED_ABANDON_REPLY, struct efs_msg_retained_abandon_reply, rpc.status),
     NR_INODE(EFS_MSG_INODE_LOOKUP, EFS_MSG_INODE_LOOKUP_REPLY, struct efs_msg_inode_lookup_reply, rpc.status),
     NR_INODE(EFS_MSG_INODE_CREATE, EFS_MSG_INODE_CREATE_REPLY, struct efs_msg_inode_reply, status),
     NR_INODE(EFS_MSG_INODE_GETATTR, EFS_MSG_INODE_GETATTR_REPLY, struct efs_msg_inode_reply, status),
