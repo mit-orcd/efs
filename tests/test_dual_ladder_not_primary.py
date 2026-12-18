@@ -24,6 +24,9 @@ code = r'''
 static int past, nrecv, picked[8], npick, skips[8];
 static __thread uint64_t rpc_tl_sent;static __thread __attribute__((unused)) uint32_t rpc_tl_answer_nid, rpc_tl_answer_status; /* K237 */ static __thread unsigned rpc_tl_lost;
 static __thread efs_node_id_t rpc_tl_avoid __attribute__((unused));
+static efs_node_id_t g_last_ok[2] __attribute__((unused)); static void __attribute__((unused)) rpc_note_ok(uint8_t g, efs_node_id_t n){(void)g;(void)n;} enum { RPC_BUSY_MOVE_N = 3 };
+enum { EFS_RAFT_GROUP_SHARD = 0, EFS_RAFT_GROUP_SHARD2 = 2 };
+
 static struct efs_conn c1, c2;
 static int rpc_prof_enabled(void){return 0;}
 static unsigned long long rpc_prof_now_us(void){return 0;}

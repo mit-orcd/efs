@@ -24,6 +24,8 @@ ONCE = ONCE[:ONCE.index("\n}\n") + 3]
 PICK = src[src.index("static struct efs_conn *raft_voter_conn_skip(uint32_t shard,"):]
 PICK = PICK[:PICK.index("\n}\n") + 3]
 RETRY = src[src.index("static void rpc_retry_peer(uint32_t shard, efs_node_id_t nid,"):]
+NOTE = src[src.index("#define RPC_BUSY_MOVE_N 3"):]
+NOTE = NOTE[:NOTE.index("\n}\n", NOTE.index("static void rpc_note_ok(")) + 3]
 RETRY = RETRY[:RETRY.index("\n}\n") + 3]
 
 EXTRA = r'''#include "efs/metrics.h"
@@ -98,7 +100,7 @@ int main(void) {
 def main():
     tmp = tempfile.mkdtemp(prefix="k395shard-")
     c = os.path.join(tmp, "shard.c"); exe = os.path.join(tmp, "shard")
-    body = SHARD_PRE + D.PRE_STATE + PICK + RETRY + ONCE + POST
+    body = SHARD_PRE + NOTE + D.PRE_STATE + PICK + RETRY + ONCE + POST
     # the dual PRE's own raft_dual_voter_conn is not needed here; it is unused, the shard picker is cut instead
     with open(c, "w") as f:
         f.write(body)

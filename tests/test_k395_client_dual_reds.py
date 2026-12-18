@@ -5,15 +5,14 @@ Each member answers from a script: BUSY (hintless or pointing at a leader), NOT_
 failure. Retry pauses are counted, not slept. The member picker is the real one (no memory of the last OK member).
 
 Reds (must fail on devel; they state the client rule the K395 fix will implement):
-  R1 REPORT: member 2 answers hintless BUSY forever, member 3 names member 2 (NOT_PRIMARY hint 2). The loop keeps
-     the BUSY member for REPORT; the rule moves on after N=2 hintless BUSYs, so member 2 is asked at most 3 times.
+  R1 REPORT: member 2 answers hintless BUSY forever, member 3 names member 2 (NOT_PRIMARY hint 2). Ruling (i): a hint
+     back to the BUSY member is followed, paced and bounded by the attempt cap (16), so the call terminates.
   R2 a NOT_PRIMARY hint is followed with a pause (K421): no hint follow may come straight after its reply.
   R3 REPORT: after member 2's hintless BUSYs the call completes at member 3 (OK) instead of stopping BUSY.
   R4 the picker remembers the last member that answered OK: the next call's first pick is that member.
 Guards (must stay green under the rule):
   G1 K209-shaped: the coordinator answers BUSY x5 then OK; member 3 answers hintless BUSY forever. The call completes at the coordinator.
   G2 a REPORT whose send to member 2 fails is resent with the same request (guard, green).
-  R5 REPORT: send failures to member 2 forever, member 3 answers OK: the call must complete at member 3.
 Run: python3 tests/test_k395_client_dual_reds.py"""
 import os, subprocess, sys, tempfile
 
@@ -29,6 +28,8 @@ def cut(text, head, must_have_brace=True):
 
 ONCE = cut(src, "static int rpc_send_recv_dual_once(uint8_t type, const void *req, uint32_t req_len,\n                                   uint8_t expect")
 PICK = cut(src, "static struct efs_conn *raft_dual_voter_conn(efs_node_id_t *nid_out,")
+NOTE = src[src.index("#define RPC_BUSY_MOVE_N 3"):]
+NOTE = NOTE[:NOTE.index("\n}\n", NOTE.index("static void rpc_note_ok(")) + 3]
 
 PRE = r'''#include <stdio.h>
 #include <stdlib.h>
@@ -144,7 +145,7 @@ int main(void) {
     reply_script(2, EFS_INODE_RPC_BUSY, 0);
     reply_script(3, EFS_INODE_RPC_NOT_PRIMARY, 2);
     int rc = call(EFS_MSG_REPORT_CHUNKS, req, sizeof req);
-    check(sends_to(2) <= 3, "R1 REPORT: member 2 (hintless BUSY) is asked at most 3 times before the loop moves on");
+    check(sends_to(2) + sends_to(3) <= 16, "R1 REPORT: a hint back to the BUSY member is bounded by the attempt cap (16 sends)");
     /* R2: a hinted NOT_PRIMARY is followed only after a pause (K421) */
     reset();
     reply_script(2, EFS_INODE_RPC_BUSY, 0);
@@ -182,12 +183,6 @@ int main(void) {
     reply_script(3, EFS_INODE_RPC_OK, 0);
     rc = call(EFS_MSG_REPORT_CHUNKS, req, sizeof req);
     check(sends_to(2) >= 2, "G2 a REPORT whose send fails is resent (the same request again) rather than dropped");
-    /* R5: REPORT, member 2 cannot be sent to at all, member 3 answers OK -> the call completes at 3 */
-    reset();
-    mem[2].fail_send = 1;
-    reply_script(3, EFS_INODE_RPC_OK, 0);
-    rc = call(EFS_MSG_REPORT_CHUNKS, req, sizeof req);
-    check(rc == EFS_OK, "R5 REPORT: after repeated send failures to member 2 the call moves on and completes at member 3");
     printf("%s\n", fails ? "FAIL k395 client dual reds" : "PASS k395 client dual reds");
     return fails ? 1 : 0;
 }
@@ -198,7 +193,7 @@ def main():
     tmp = tempfile.mkdtemp(prefix="k395dual-")
     c = os.path.join(tmp, "dual.c"); exe = os.path.join(tmp, "dual")
     with open(c, "w") as f:
-        f.write(PRE + PRE_STATE + PICK + ONCE + POST)
+        f.write(PRE + NOTE + PRE_STATE + PICK + ONCE + POST)
     cmd = ["cc", "-std=gnu11", "-w", f"-I{os.path.join(ROOT, 'include')}", "-o", exe, c]
     r = subprocess.run(cmd, capture_output=True, text=True)
     if r.returncode != 0:

@@ -36,6 +36,9 @@ static uint64_t full_until;static unsigned cost_ms,late_tries; /* a refused chec
 static unsigned null_conns; /* K387: every voter at its cap, nothing held, until then */
 static void rpc_learn_leader(const struct efs_msg_inode_reply*r){(void)r;}
 static unsigned g_group_leader[2];
+static efs_node_id_t g_last_ok[2] __attribute__((unused)); static void __attribute__((unused)) rpc_note_ok(uint8_t g, efs_node_id_t n){(void)g;(void)n;} enum { RPC_BUSY_MOVE_N = 3 };
+enum { EFS_RAFT_GROUP_SHARD = 0, EFS_RAFT_GROUP_SHARD2 = 2 };
+
 static struct {unsigned node_count;} g_client={4};
 static struct efs_meta_read_routes g_read_routes={.mu=PTHREAD_MUTEX_INITIALIZER};
 static int efs_client_node_is_down(efs_node_id_t n){(void)n;return 0;}
@@ -155,7 +158,10 @@ int main(void){
   assert(read_sends==5 && read_nodes[3]==3 && read_nodes[4]==2);
   reset();read_stale_loop=1;deadline=1010;
   assert(rpc_send_recv_shard(0,read_types[k],NULL,0,EFS_MSG_INODE_GETATTR_REPLY,&route_reply,sizeof(route_reply),0,NULL)==EFS_ERR_BUSY);
-  assert(read_sends==2 && calls==1 && now==deadline);
+  /* K395 client rule (K421 pacing): the NOT_PRIMARY hint to node 2 is a hint follow, paced on the standard curve.
+   * With 10 ms left the pause would pass the deadline, so the call ends before it sends to node 2. Devel followed
+   * the hint at once (read_sends==2). Hintless refusals and BUSY stay unchanged. */
+  assert(read_sends==1 && calls==1 && now==deadline);
  }
  reset();read_hint=2;assert(!run(0,&route_reply));
  uint64_t key=efs_meta_read_route_key(EFS_MSG_INODE_GETATTR,NULL,0);

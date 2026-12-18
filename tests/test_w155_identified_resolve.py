@@ -72,6 +72,9 @@ static int rpc_send_recv_dual_once(uint8_t,const void*,uint32_t,uint8_t,void*,ui
 struct efs_conn {unsigned node;int have;struct efs_msg_inode_reply r;};static struct efs_conn conns[4];
 static void rpc_learn_leader(const struct efs_msg_inode_reply*r){(void)r;}
 static unsigned g_group_leader[2];
+static efs_node_id_t g_last_ok[2] __attribute__((unused)); static void __attribute__((unused)) rpc_note_ok(uint8_t g, efs_node_id_t n){(void)g;(void)n;} enum { RPC_BUSY_MOVE_N = 3 };
+enum { EFS_RAFT_GROUP_SHARD = 0, EFS_RAFT_GROUP_SHARD2 = 2 };
+
 static struct {unsigned node_count;} g_client={3};
 static struct efs_meta_read_routes g_read_routes={.mu=PTHREAD_MUTEX_INITIALIZER};
 static int up[4]={0,1,1,1};

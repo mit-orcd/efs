@@ -826,6 +826,20 @@ static efs_node_id_t rpc_leader_of(uint8_t group)
     return __atomic_load_n(&g_group_leader[gi], __ATOMIC_RELAXED);
 }
 
+/* K395 client rule: N consecutive hintless BUSY answers from one member move the call to another voter, which is
+ * then skipped for the rest of the call. The pacing is the standard BUSY curve. Per group (gi = group >> 1) the member
+ * that last gave a terminal answer is picked first when the leader cache does not name one. 0 = none yet. */
+#define RPC_BUSY_MOVE_N 3
+static efs_node_id_t g_last_ok[2];
+
+static void rpc_note_ok(uint8_t group, efs_node_id_t nid)
+{
+    unsigned gi = group >> 1;
+
+    if (gi < 2 && nid)
+        __atomic_store_n(&g_last_ok[gi], nid, __ATOMIC_RELAXED);
+}
+
 /* `nid` refused a request of `group` (NOT_PRIMARY, naming `hint` when it
  * knows the leader, else 0) or failed it: leadership moved or that member is
  * unwell. Drop every read route (they name the member that served a key, and
@@ -886,6 +900,15 @@ static struct efs_conn *raft_voter_conn_skip(uint32_t shard,
         struct efs_conn *conn = efs_client_conn_get(lead);
         if (conn) {
             *nid_out = lead;
+            return conn;
+        }
+    }
+    efs_node_id_t ok = __atomic_load_n(&g_last_ok[group >> 1], __ATOMIC_RELAXED);
+    if (ok && ok != skip && ok <= (efs_node_id_t)n && (voters & (1u << (ok - 1))) &&
+        !efs_client_node_is_down(ok)) {
+        struct efs_conn *conn = efs_client_conn_get(ok);
+        if (conn) {
+            *nid_out = ok;
             return conn;
         }
     }
@@ -961,6 +984,15 @@ static struct efs_conn *raft_dual_voter_conn(efs_node_id_t *nid_out,
     uint32_t dual = raft_group_voters(EFS_RAFT_GROUP_SHARD, n) &
                     raft_group_voters(EFS_RAFT_GROUP_SHARD2, n);
 
+    efs_node_id_t ok = g_last_ok[EFS_RAFT_GROUP_SHARD >> 1];
+    if (ok && ok != skip && ok <= (efs_node_id_t)n && (dual & (1u << (ok - 1))) &&
+        !efs_client_node_is_down(ok)) {
+        struct efs_conn *conn = efs_client_conn_get(ok);
+        if (conn) {
+            *nid_out = ok;
+            return conn;
+        }
+    }
     /* Try the excluded peer only after the other dual hosts. Checking out
      * its socket first can consume the whole RPC deadline on a failed peer
      * or a full pool before the healthy alternative is even attempted. */
@@ -1354,6 +1386,8 @@ static int rpc_send_recv_shard_once(uint32_t shard, uint8_t type, const void *re
     int stamped_append = type == EFS_MSG_INODE_APPEND &&
         req_len == sizeof(mutation.append) + EFS_APPEND_ACK_LEN;
     int hinted = 0; /* this call has followed a NOT_PRIMARY hint */
+    efs_node_id_t busy_nid = 0; /* K395: the member of the current hintless-BUSY run */
+    unsigned busy_run = 0;
     if (identified_create || stamped_append) { memcpy(create_retry,req,req_len);req=create_retry; }
     /* A caller deadline bounds transient admission/routing refusals. A
      * fixed attempt count can expire first while the quorum is progressing.
@@ -1540,6 +1574,21 @@ static int rpc_send_recv_shard_once(uint32_t shard, uint8_t type, const void *re
                 rpc_prof_add(type, t1 - t0, t2 - t1, t3 - t2, 0);
                 return EFS_OK;
             }
+            /* K395: N hintless BUSYs in a row from one member: the call skips it from here on. */
+            if (r->primary_id == 0) {
+                busy_run = nid == busy_nid ? busy_run + 1 : 1;
+                busy_nid = nid;
+                if (busy_run >= RPC_BUSY_MOVE_N) {
+                    busy_run = 0;
+                    busy_nid = 0;
+                    target = 0;
+                    skip = nid;
+                    rpc_forget_leader(efs_raft_shard_group(shard), nid, 0);
+                }
+            } else {
+                busy_run = 0;
+                busy_nid = 0;
+            }
             /* Extra-shard owner is still assembling pages after restart.
              * Same target — do not flip to another node. */
             unsigned long long sleep_start = rpc_prof_now_us();
@@ -1577,6 +1626,7 @@ static int rpc_send_recv_shard_once(uint32_t shard, uint8_t type, const void *re
             fprintf(stderr, "inode-rpc: slow-recv type=%u us=%llu\n",
                     type, t3 - t2);
         if (r->status != EFS_INODE_RPC_NOT_PRIMARY) {
+            rpc_note_ok(efs_raft_shard_group(shard), nid);
             rpc_note_slow_ok(type, attempt, saw_busy, r->status, t_start);
             efs_request_end_renew();
             return EFS_OK;
@@ -1625,6 +1675,8 @@ static int rpc_send_recv_shard_once(uint32_t shard, uint8_t type, const void *re
             goto exhausted;
         rpc_forget_leader(efs_raft_shard_group(shard), nid, r->primary_id);
         target = r->primary_id;
+        if (rpc_writer_retry_pause((unsigned)attempt) != EFS_OK)
+            goto exhausted;
     }
 exhausted:
     {
@@ -4694,6 +4746,8 @@ static int rpc_send_recv_dual_once(uint8_t type, const void *req, uint32_t req_l
     efs_node_id_t skip = rpc_tl_avoid;
     efs_node_id_t lost = 0; /* K497: the member of the last try, if its connection closed */
     int saw_busy = 0;
+    efs_node_id_t busy_nid = 0; /* K395: the member of the current hintless-BUSY run */
+    unsigned busy_run = 0;
     int deadline_bounded = efs_client_rpc_bounded();
     struct efs_wait w __attribute__((cleanup(efs_wait_done)));
     efs_wait_begin(&w);
@@ -4830,8 +4884,25 @@ static int rpc_send_recv_dual_once(uint8_t type, const void *req, uint32_t req_l
              * switching coordinators just adds redirects and receipt joins.
              * Keep it until a network failure or NOT_PRIMARY says otherwise.
              * Backoff, attempt cap and the caller's deadline are unchanged. */
-            target = type == EFS_MSG_REPORT_CHUNKS ? nid : 0;
-            skip = target ? 0 : nid;
+            if (r->primary_id == 0) {
+                busy_run = nid == busy_nid ? busy_run + 1 : 1;
+                busy_nid = nid;
+            } else {
+                busy_run = 0;
+                busy_nid = 0;
+            }
+            if (busy_run >= RPC_BUSY_MOVE_N) {
+                /* K395: N hintless BUSYs in a row: the call skips this member from here on. */
+                busy_run = 0;
+                busy_nid = 0;
+                target = 0;
+                skip = nid;
+            } else if (r->primary_id == 0 && type != EFS_MSG_REPORT_CHUNKS) {
+                target = 0; /* same member again until N */
+            } else {
+                target = type == EFS_MSG_REPORT_CHUNKS ? nid : 0;
+                skip = target ? 0 : nid;
+            }
             unsigned long long sleep_start = rpc_prof_now_us();
             if ((!deadline_bounded && attempt == 15) || rpc_writer_retry_pause((unsigned)attempt) != EFS_OK)
                 goto exhausted;
@@ -4859,6 +4930,8 @@ static int rpc_send_recv_dual_once(uint8_t type, const void *req, uint32_t req_l
         }
         if (r->status != EFS_INODE_RPC_NOT_PRIMARY) {
             rpc_prof_add(type, t1 - t0, t2 - t1, t3 - t2, 0);
+            rpc_note_ok(EFS_RAFT_GROUP_SHARD, nid);
+            rpc_note_ok(EFS_RAFT_GROUP_SHARD2, nid);
             rpc_note_slow_ok(type, attempt, saw_busy, r->status, t_start);
             efs_request_end_renew();
             return EFS_OK;
@@ -4878,6 +4951,8 @@ static int rpc_send_recv_dual_once(uint8_t type, const void *req, uint32_t req_l
         }
         rpc_prof_add(type, t1 - t0, t2 - t1, t3 - t2, 0);
         target = r->primary_id;
+        if (rpc_writer_retry_pause((unsigned)attempt) != EFS_OK)
+            goto exhausted;
     }
 exhausted:
     {
