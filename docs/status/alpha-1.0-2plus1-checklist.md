@@ -536,8 +536,9 @@ Historical October 22 legend (retained):
 | K410 | utimensat() on a file under write can wait 76.7 s with no deadline and then return EBUSY (K128's forced worst case) | client, utimens beside a writer; wait without a deadline | OPEN | no | [K410](k/K410.md) |
 | K411 | efs-kv-bench's efsd-model phase fails efs_kv_lsm_view_pin with -13 (busy) in about half of the smoke runs, on devel and train 1 | metadata key-value store; view pin under contention; make test flake | OPEN | no | [K411](k/K411.md) |
 | K412 | ftruncate() to the file's current size returns 0 but leaves st_mtime and st_ctime unchanged (Linux advances both) | client truncate; file times; member-stamped times (K376, times-fix) | OPEN | yes | [K412](k/K412.md) |
+| K413 | write() or fsync() returns ENOSPC after three placements were refused as full, while an untried member still has room | client placement; capacity | OPEN | no | [K413](k/K413.md) |
 
-Current counts: 20 FIXED / 218 VERIFIED / 40 VERIFY / 10 CLOSED / 9 DECIDED / 115 OPEN (412 rows).
+Current counts: 20 FIXED / 218 VERIFIED / 40 VERIFY / 10 CLOSED / 9 DECIDED / 116 OPEN (413 rows).
 <!-- K-REGISTER:END -->
 
 
