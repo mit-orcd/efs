@@ -8,7 +8,17 @@ one pwrite of a whole image of its own byte plus fsync. With ROTATE_SECONDS ever
 unmounted (the session is revoked) and mounted again. Every 30 s the bytes and files of each member's data/ are
 printed. At the end: one acknowledged write of a final image through a mount, then reads of it through the live mounts
 and fresh cold mounts on all three members must equal it, and `assert_replicas_identical` must hold. Prints
-`RESULT {json}`: acked rewrites, errors, samples, peak and final bytes per member. Exit 0 only when all checks hold."""
+`RESULT {json}`: acked rewrites, errors, samples, peak and final bytes per member.
+
+Strict exit (Codex 501; POSIX terms): pwrite() must return the full image length (a short count is not an
+acknowledgment; EFS: a wrong count fails the run); fsync() and close() must return 0; a writer that raises or stops
+making progress fails; every writer must complete at least one acknowledged rewrite. Byte cap: no member's sampled
+bytes (peak, final, and the post-write observation) may exceed K133_CAP_MB (default 128 MiB per member, the candidate
+cutoff for the 900-second shape: fixed samples peaked at 69-106 MB, devel at 9,127 MB; bytes, files kept for diagnosis).
+Observations: a sample needs every member's data/ to be readable; lstat ENOENT (reclaimed concurrently) is skipped,
+any other error (unavailable root, failed traversal) makes the observation invalid. Missing or invalid observations
+(no sample for a member, the pre-final-overwrite endpoint or the post-write observation) exit 2: INCONCLUSIVE, never a
+pass. Exit 0 only when all checks hold; 1 on any failed check."""
 import json, os, shutil, sys, tempfile, threading, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'tests'))
@@ -21,15 +31,30 @@ env['EFS_TRANSPORT'] = 'tcp'
 c = k.Cluster(work, 'c', (1, 2, 3), env)
 
 
-def store(n):
+CAP = int(os.environ.get('K133_CAP_MB', 128)) * 1024 * 1024
+INVALID = []   # observations that could not be taken: inconclusive
+
+
+def store(n, when):
+    """(bytes, files, valid) of member n's data/. ENOENT on a file is a concurrent reclaim; any other error invalidates."""
+    root = c.dir / f'n{n}' / 'data'
+    if not root.is_dir():
+        INVALID.append(f'{when}: n{n} data/ missing'); return 0, 0, False
     b = f = 0
-    for r, _d, fs in os.walk(c.dir / f'n{n}' / 'data'):
+    bad = []
+    def onerr(e):
+        bad.append(f'{e.filename}: {e.strerror}')
+    for r, _d, fs in os.walk(root, onerror=onerr):
         for x in fs:
             try:
                 b += os.lstat(os.path.join(r, x)).st_size; f += 1
-            except OSError:
+            except FileNotFoundError:
                 pass
-    return b, f
+            except OSError as e:
+                bad.append(f'{x}: {e.strerror}')
+    if bad:
+        INVALID.append(f'{when}: n{n} traversal: {bad[:3]}'); return b, f, False
+    return b, f, True
 
 
 ok = False
@@ -57,10 +82,17 @@ try:
             with lock:
                 busy[0] += 1
             try:
-                os.pwrite(fds[w], img, 0); os.fsync(fds[w]); res[w]['ok'] += 1
+                n = os.pwrite(fds[w], img, 0)
+                if n != len(img):
+                    res[w]['short'] = res[w].get('short', 0) + 1   # not an acknowledgment
+                    continue
+                os.fsync(fds[w]); res[w]['ok'] += 1
             except OSError as e:
                 res[w]['err'][e.errno] = res[w]['err'].get(e.errno, 0) + 1
                 time.sleep(0.05)
+            except Exception as e:   # a lost writer fails the run, never a silent end
+                res[w]['exc'] = repr(e)
+                return
             finally:
                 with lock:
                     busy[0] -= 1
@@ -72,7 +104,8 @@ try:
         el = time.monotonic() - t0
         if el >= nxt_s:
             nxt_s += 30
-            s = {'t': round(el), 'acked': sum(r['ok'] for r in res), 'store': [store(n) for n in (1, 2, 3)]}
+            s = {'t': round(el), 'acked': sum(r['ok'] for r in res),
+                 'store': [store(n, f't={round(el)}') for n in (1, 2, 3)]}
             samples.append(s); print('SAMPLE', json.dumps(s), flush=True)
         if rot and el >= nxt_r and time.monotonic() < stop - 10:
             gate.clear()
@@ -91,21 +124,45 @@ try:
     [t.join() for t in th]
     for fd in fds:
         os.close(fd)
-    final = [store(n) for n in (1, 2, 3)]
+    final = [store(n, 'pre-final-overwrite') for n in (1, 2, 3)]
     # The last acknowledged write: one image, then every view must equal it.
     img = bytes([0xA5]) * (CS * NCH)
-    fd = os.open(mounts[0].path / 'f', os.O_WRONLY); os.pwrite(fd, img, 0); os.fsync(fd); os.close(fd)
+    fd = os.open(mounts[0].path / 'f', os.O_WRONLY)
+    put = os.pwrite(fd, img, 0)
+    assert put == len(img), f'final write short: {put}'
+    os.fsync(fd); os.close(fd)
+    post = [store(n, 'post-write') for n in (1, 2, 3)]
     views = [(m.path / 'f').read_bytes() for m in mounts]
     for n in (1, 2, 3):
         m = k.Mount(c, n, f'cold{n}'); views.append((m.path / 'f').read_bytes()); m.close()
     reads_equal = all(v == img for v in views)
     k.assert_replicas_identical(c)
-    out = dict(secs=secs, rotate=rot, acked=sum(r['ok'] for r in res), acked_each=[r['ok'] for r in res],
-               errors=[r['err'] for r in res], remounts=gen[0] - 1, final_store=final,
-               peak_bytes=[max(s['store'][i][0] for s in samples) for i in range(3)], samples=samples,
+    peak = [max([s['store'][i][0] for s in samples] or [0]) for i in range(3)]
+    out = dict(secs=secs, rotate=rot, cap_bytes=CAP, acked=sum(r['ok'] for r in res), acked_each=[r['ok'] for r in res],
+               errors=[r['err'] for r in res], short=[r.get('short', 0) for r in res],
+               writer_exc=[r.get('exc') for r in res], remounts=gen[0] - 1, final_store=final, post_store=post,
+               peak_bytes=peak, samples=samples, invalid=INVALID,
                reads_equal=reads_equal, replicas_identical=True)
     print('RESULT', json.dumps(out), flush=True)
-    ok = reads_equal and not any(r['err'] for r in res)
+    failed = [f'writer {w} made no acknowledged rewrite' for w in range(4) if res[w]['ok'] == 0] + \
+             [f'writer {w}: {x}' for w, x in enumerate(r.get('exc') for r in res) if x] + \
+             [f'writer {w}: short pwrite {r["short"]}' for w, r in enumerate(res) if r.get('short')] + \
+             [f'writer {w}: errno {e}' for w, r in enumerate(res) for e in r['err']] + \
+             [f'member {n}: {b} bytes over the {CAP} cap' for n, b in enumerate(peak, 1) if b > CAP] + \
+             [f'member {n}: final {final[n-1][0]} / post {post[n-1][0]} bytes over the cap'
+              for n in (1, 2, 3) if max(final[n-1][0], post[n-1][0]) > CAP] + \
+             ([] if reads_equal else ['a read after the final write differs from the image'])
+    if failed:
+        print('K133 FAIL:', '; '.join(failed), flush=True)
+    if INVALID or any(not s['store'][i][2] for s in samples for i in range(3)) or not all(
+            x[2] for x in (final + post)) or not samples:
+        print('K133 INCONCLUSIVE: missing or invalid observation: ' + '; '.join(INVALID[:6] or ['no sample']), flush=True)
+        inconclusive = True
+    else:
+        inconclusive = False
+    ok = reads_equal and not failed and not inconclusive
+    if inconclusive:
+        ok = None
     for m in mounts:
         m.close()
 finally:
@@ -114,4 +171,4 @@ finally:
         shutil.rmtree(work, ignore_errors=True)
     else:
         print('kept', work)
-sys.exit(0 if ok else 1)
+sys.exit(0 if ok else (2 if ok is None else 1))
