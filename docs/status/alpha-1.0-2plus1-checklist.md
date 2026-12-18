@@ -543,8 +543,9 @@ Historical October 22 legend (retained):
 | K417 | calls return their error later than the 30 s budget: stat() via the view path after 37-60 s, fsync() after 33.5-36.7 s | client call bounds (D64) | OPEN | yes | [K417](k/K417.md) |
 | K418 | a MANIFEST cut at a line boundary or with a damaged sequence number opens as a shorter list, and the member unlinks the omitted segment files | metadata store start-up (src/kv/kv_lsm.c), stored data | VERIFY | yes | [K418](k/K418.md) |
 | K419 | efs-bench in network mode is refused by every member: it sends BENCH_PUT without a connection declaration | tools (src/bench/efs_bench.c), protocol declaration gate | CLOSED | no | [K419](k/K419.md) |
+| K420 | the peer pool refuses a peer in cooldown before looking at connections already open to it | server forwarding, connection pool (src/common/peer_pool.c) | OPEN | no | [K420](k/K420.md) |
 
-Current counts: 20 FIXED / 212 VERIFIED / 48 VERIFY / 11 CLOSED / 9 DECIDED / 119 OPEN (419 rows).
+Current counts: 20 FIXED / 212 VERIFIED / 48 VERIFY / 11 CLOSED / 9 DECIDED / 120 OPEN (420 rows).
 <!-- K-REGISTER:END -->
 
 
