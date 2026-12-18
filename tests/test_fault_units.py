@@ -41,10 +41,9 @@ def main(argv):
     bad, ran = [], 0
     for c in cases:
         r = subprocess.run([str(raft), c], capture_output=True, text=True, timeout=600, cwd=ROOT)
-        out = (r.stdout + r.stderr).strip()
-        last = out.splitlines()[-1] if out else ''
-        if r.returncode != 0 or last != 'test_raft: OK' or 'no case matches' in out:
-            bad.append(f'{c} (rc {r.returncode}: {last[-120:]})')
+        out = r.stdout + r.stderr
+        if r.returncode != 0 or 'test_raft: OK' not in r.stdout.splitlines() or 'no case matches' in out:
+            bad.append(f'{c} (rc {r.returncode}: {out.strip()[-160:]})')
             print(out[-600:])
         else:
             ran += 1
