@@ -109,6 +109,8 @@ def check(name, r):
         FAILS.append((name, 'parent waited 30 s, not the 35 s bound (one bound, one message)'))
     if not msg:
         FAILS.append((name, 'no start-up failure message in stderr'))
+    if sum(r['text'].count(m) for m in MESSAGES) != 1:
+        FAILS.append((name, 'want exactly one start-up failure message'))
 
 
 def scenario(name, stop_member_3, members=(1, 2, 3)):
