@@ -16,6 +16,8 @@ once per file, as report-stuck does). Cells, each on a file of its own with its 
 - put-fails-stop: as put-fails, but the held PUT is sent (released with a byte that lets it go) after two members
   are SIGSTOPped, so its stores never answer and the 30 s receive timer (EFS_IO_TIMEOUT_MS) ends it. The latch ends
   with the drop; the refused bytes never reach a fresh mount. SIGCONT afterwards. The measured time is printed.
+- kept (D131): as below-read; while kept the bytes are readable on this mount and every fsync() answers EIO until
+  they are stored, then 0 (the stored bytes read back on a fresh mount).
 - below-read: chunk 0 is dirty below the lost byte (chunk 2, given up): its bytes are kept, stored by their own REPORT
   and read back from a fresh mount; the given-up chunk never appears (the size stays at the published size).
 
@@ -33,7 +35,7 @@ work = Path(tempfile.mkdtemp(prefix='efs-k403c-', dir=os.environ.get('TMPDIR')))
 env = {n: v for n, v in os.environ.items() if not n.startswith('EFS_FAULT_')}
 c = Cluster(work, 'k403c', [1, 2, 3], env)
 failed = []
-CELLS = sys.argv[1:] or ('two-open', 'refused-discard', 'matched-discard', 'put-fails')
+CELLS = sys.argv[1:] or ('two-open', 'refused-discard', 'matched-discard', 'put-fails', 'kept')
 stopped = []  # members SIGSTOPped by put-fails-stop; SIGCONT in the finally
 
 
@@ -81,24 +83,35 @@ try:
     for n, cell in enumerate(CELLS):
         path = w.path / cell
         fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o644)
-        size = 2 * BLK if cell == 'below-read' else len(old)  # below-read: the give-up lies past the published size (K201)
+        size = 2 * BLK if cell in ('below-read', 'kept') else len(old)  # below-read: the give-up lies past the published size (K201)
         assert os.pwrite(fd, old[:size], 0) == size
         os.fsync(fd)
-        if cell == 'below-read':
+        if cell in ('below-read', 'kept'):
             # Chunk 0 is dirty below the lost byte (chunk 2, given up): kept, stored by its own REPORT, read back fresh.
             assert os.pwrite(fd, x, 0) == PAGE
             give.write_text('2\n')
             assert os.pwrite(fd, y, 2 * BLK) == PAGE
             expect(cell, 'first fsync (the given-up chunk)', call(os.fsync, fd), 'EIO')
+            if cell == 'kept':
+                # D131 kept: the bytes stay readable on this mount; every fsync() answers EIO until they are stored, then 0.
+                samples = []
+                for _ in range(60):
+                    expect(cell, 'kept bytes readable on this mount', os.pread(fd, PAGE, 0), x)
+                    samples.append(call(lambda: os.fsync(fd) or 0))
+                    if samples[-1] == 0: break
+                    time.sleep(0.5)
+                expect(cell, 'fsync answers EIO on every call until stored', samples[:-1], ['EIO'] * (len(samples) - 1))
+                expect(cell, 'fsync after the bytes are stored', samples[-1], 0)
             # K403 (b): the error ends once the refused bytes are dropped, the kept bytes are stored and each description
             # got its EIO: fsync() then returns 0 within the bound, and a write() at the kept range works again.
             got = []
-            for _ in range(60):
+            for _ in range(60 if cell == 'below-read' else 0):
                 got.append(call(lambda: os.fsync(fd) or 0))
                 if got[-1] == 0: break
                 time.sleep(0.5)
-            expect(cell, 'fsync after the loss ends (within the bound)', got[-1], 0)
-            expect(cell, 'write() after the error ends', call(lambda: os.pwrite(fd, y, PAGE) or PAGE), PAGE)  # PAGE: keeps the first page
+            if cell == 'below-read':
+                expect(cell, 'fsync after the loss ends (within the bound)', got[-1], 0)
+                expect(cell, 'write() after the error ends', call(lambda: os.pwrite(fd, y, PAGE) or PAGE), PAGE)  # PAGE: keeps the first page
             fresh = Mount(c, 3, 'fresh-below')
             fp = fresh.path / cell
             expect(cell, 'fresh mount: size stays at the published size', os.path.getsize(fp), 2 * BLK)
