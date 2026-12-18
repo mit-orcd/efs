@@ -158,7 +158,7 @@ def attempt(n):
         res = 'B' if got == want and linked and (MODE != 'rename' or (qs.exists() and qs.read_bytes() == b'S')) else 'A'
         what = {'B': '(late copy changed nothing)', 'A': '(late copy APPLIED: acknowledged data lost)'}[res]
         if MODE == 'unlink-link' and res == 'A':
-            what = '(late copy APPLIED: the name f was removed after unlink returned EBUSY; the bytes stay under g)'
+            what = '(name removed after a failed unlink and a later acknowledged write; data kept under the other link)'
         print(f'K121 {MODE}: RESULT {res} ' + what, flush=True)
     finally:
         try:
