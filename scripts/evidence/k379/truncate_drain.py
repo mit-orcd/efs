@@ -33,6 +33,7 @@ def place(c, group, target, timeout=30):
         cur = by_id[placement[group]]
         rc, out = k.mgmt(c.env, 'raft-step-down', c.ep(cur), str(group), str(wanted))
         if rc != 0:
+            print(f'step-down group {group} to member {target}: rc {rc} {out.strip()[-200:]}', flush=True)
             time.sleep(0.5)
 
 
