@@ -512,6 +512,35 @@ static void daemon_foreign_cluster(void)
     int st = 0;
     waitpid(pid, &st, 0);
 }
+/* A daemon of cluster 5 is answered by a member of cluster 7: the daemon refuses the reply as foreign. */
+static void daemon_reply_foreign(void)
+{
+    int sv[2];
+    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0, "socketpair");
+    pid_t pid = fork();
+    CHECK(pid >= 0, "fork");
+    if (pid == 0) { /* the dialling daemon of cluster 5 */
+        close(sv[1]);
+        efs_declare_member(5);
+        struct efs_conn *cli = efs_conn_wrap_tcp(sv[0], 0);
+        int rc = cli ? efs_conn_declare_server(cli) : EFS_ERR_INVAL;
+        _exit(rc == EFS_ERR_FOREIGN ? 0 : 3);
+    }
+    close(sv[0]);
+    struct efs_conn *srv = efs_conn_wrap_tcp(sv[1], 1);
+    CHECK(srv != NULL, "wrap");
+    uint8_t type = 0;
+    void *payload = NULL;
+    uint32_t len = 0;
+    CHECK(efs_conn_recv_msg(srv, &type, &payload, &len) == 0, "recv hello");
+    free(payload);
+    struct efs_msg_client_hello_reply rep = {EFS_OK, EFS_PROTOCOL_VERSION, 7};
+    CHECK(efs_conn_send_msg(srv, EFS_MSG_CLIENT_HELLO_REPLY, &rep, sizeof(rep)) == 0, "reply");
+    efs_conn_destroy(srv);
+    int st = 0;
+    waitpid(pid, &st, 0);
+    CHECK(WIFEXITED(st) && WEXITSTATUS(st) == 0, "a daemon of cluster 5 refuses a reply naming cluster 7 as foreign");
+}
 /* Protocol 25 sent a 16-byte hello and read an 8-byte reply: both sides refuse at once, neither waits. */
 static void test_protocol_25(void)
 {
@@ -559,6 +588,7 @@ static void test_cluster_identity(void)
     limited(0, 7, EFS_MSG_INODE_LOOKUP, EFS_GATE_DISPATCH);
     limited_after_formation();
     daemon_foreign_cluster();
+    daemon_reply_foreign();
     efs_declare_member(0);
     efs_declare_mounted(7);
     client_reads(EFS_OK, 7, EFS_OK);
