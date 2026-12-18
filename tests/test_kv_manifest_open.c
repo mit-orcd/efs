@@ -281,6 +281,61 @@ static void segments_without_manifest_are_refused(void)
     CHECK(!manifest_exists(), "no MANIFEST written");
 }
 
+/* Controls that stay green: a directory with only MANIFEST.tmp (a MANIFEST write that never renamed) opens. */
+static void control_only_temp_manifest_opens(void)
+{
+    struct efs_kv *kv;
+    char p[EFS_TEST_PATH + 64];
+    FILE *f;
+
+    g_case = "control: only MANIFEST.tmp opens";
+    new_dir();
+    snprintf(p, sizeof(p), "%s/MANIFEST.tmp", g_dir);
+    f = fopen(p, "wb");
+    assert(f);
+    assert(fputs("KVLSM2 0 0\n", f) >= 0);
+    assert(!fclose(f));
+    kv = open_store();
+    CHECK(kv != NULL, "MANIFEST.tmp alone opens");
+    if (kv)
+        efs_kv_lsm_close(kv);
+}
+
+/* Controls that stay green: with a valid MANIFEST, an orphan segment is still collected and the listed ones stay. */
+static void control_orphan_beside_manifest_is_collected(void)
+{
+    struct efs_kv *kv;
+    char src[EFS_TEST_PATH + 128], dst[EFS_TEST_PATH + 128];
+    char buf[4096];
+    size_t n;
+    FILE *in, *out;
+
+    g_case = "control: orphan segment beside a valid MANIFEST is collected";
+    build_store();
+    snapshot_segs();
+    snprintf(src, sizeof(src), "%s/%s", g_dir, g_segs[0].name);
+    snprintf(dst, sizeof(dst), "%s/seg-0-0000099999.sst", g_dir);
+    in = fopen(src, "rb");
+    out = fopen(dst, "wb");
+    assert(in && out);
+    while ((n = fread(buf, 1, sizeof(buf), in)) > 0)
+        assert(fwrite(buf, 1, n, out) == n);
+    fclose(in);
+    assert(!fclose(out));
+    kv = open_store();
+    CHECK(kv != NULL, "open with a valid MANIFEST");
+    if (kv) {
+        uint8_t v[64];
+        uint32_t len = sizeof(v);
+
+        CHECK(efs_kv_get(kv, (const uint8_t *)"k1_010", 6, v, &len) == EFS_OK && len == 6 &&
+              memcmp(v, "v1_010", 6) == 0, "listed data readable");
+        efs_kv_lsm_close(kv);
+    }
+    CHECK(access(dst, F_OK) != 0, "orphan segment collected");
+    CHECK(segs_intact(), "listed segments intact");
+}
+
 int main(void)
 {
     efs_test_path(g_root, sizeof(g_root), "efs-kv-manifest-open-XXXXXX");
@@ -289,6 +344,8 @@ int main(void)
     control_reopen();
     control_fresh();
     segments_without_manifest_are_refused();
+    control_only_temp_manifest_opens();
+    control_orphan_beside_manifest_is_collected();
     refused("EACCES on open (injected)", EACCES, 0);
     refused("EIO on open (injected)", EIO, 0);
     refused("ENFILE on open (injected)", ENFILE, 0);

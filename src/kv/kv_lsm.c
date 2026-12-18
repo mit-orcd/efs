@@ -642,6 +642,37 @@ int kv_l1_cmp(const void *a, const void *b)
     return kv_key_cmp(xk, xl, yk, yl);
 }
 
+/* K407 part 2: a missing MANIFEST with segment files present means the list was lost, not that the store is
+ * new. Count the segment files (the names gc_orphans() would collect). EFS_OK when there are none; otherwise
+ * refuse, and delete nothing. */
+static int manifest_lost_check(const char *dir)
+{
+    DIR *d = opendir(dir);
+    struct dirent *de;
+    unsigned n = 0;
+
+    if (!d)
+        return EFS_ERR_IO;
+    errno = 0;
+    while ((de = readdir(d))) {
+        int level = -1;
+        unsigned long long seq = 0;
+
+        if (sscanf(de->d_name, "seg-%d-%llu.sst", &level, &seq) == 2)
+            n++;
+    }
+    if (errno != 0) {
+        closedir(d);
+        return EFS_ERR_IO;
+    }
+    closedir(d);
+    if (n == 0)
+        return EFS_OK;
+    /* sync: startup, before the reporter exists */
+    fprintf(stderr, "kv-lsm: %s has %u segment file(s) and no MANIFEST; refusing, nothing deleted\n", dir, n);
+    return EFS_ERR_PROTO;
+}
+
 static int manifest_load(struct kv_lsm *l)
 {
     char path[KV_LSM_PATH_MAX + 32];
@@ -654,8 +685,8 @@ static int manifest_load(struct kv_lsm *l)
     snprintf(path, sizeof(path), "%s/MANIFEST", l->dir);
     f = fopen(path, "rb");
     if (!f)
-        /* Only a missing list means an empty store; any other failure would let gc_orphans unlink live segments. */
-        return errno == ENOENT ? EFS_OK : EFS_ERR_IO;
+        /* A missing list is an empty store only with no segment file; any other failure would let gc_orphans unlink live segments. */
+        return errno == ENOENT ? manifest_lost_check(l->dir) : EFS_ERR_IO;
     unsigned requirements=0;char extra;
     if (!fgets(line, sizeof(line), f)) {
         fclose(f);
