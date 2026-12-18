@@ -36,8 +36,8 @@ import k33_daemons as k  # noqa: E402
 root = Path(__file__).resolve().parents[1]
 HOLD_NODE, MOUNT_NODE = 3, 1
 MODE = sys.argv[1] if len(sys.argv) > 1 else 'unlink'
-assert MODE in ('unlink', 'rename', 'unlink-link'), MODE
-OP = 'rename' if MODE == 'rename' else 'unlink'   # unlink-link: the same unlink of a file that has a second hard link
+assert MODE in ('unlink', 'rename', 'unlink-link', 'unlink-solo'), MODE
+OP = 'rename' if MODE == 'rename' else 'unlink'   # unlink-link: the same unlink of a file that has a second hard link; unlink-solo: the same with nlink 1 (no link() step)
 SINGLE = len(sys.argv) > 2 and sys.argv[2] == 'single'   # K126 phase 1 (e): no member is stopped, only the first copy is held
 
 
