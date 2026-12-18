@@ -281,6 +281,57 @@ static void segments_without_manifest_are_refused(void)
     CHECK(!manifest_exists(), "no MANIFEST written");
 }
 
+/* K418: a MANIFEST cut at a line boundary reads as a clean end of file, and gc_orphans would unlink the
+ * segments it omits. Rewrites the store's real listing as the first `keep` bytes of itself. The open must be
+ * refused, every segment must keep its size, and the MANIFEST must stay. */
+static void manifest_cut_refused(const char *name, size_t keep)
+{
+    struct efs_kv *kv;
+    char p[EFS_TEST_PATH + 64];
+    char buf[4096];
+    FILE *f;
+    size_t n;
+
+    g_case = name;
+    build_store();
+    snapshot_segs();
+    snprintf(p, sizeof(p), "%s/MANIFEST", g_dir);
+    f = fopen(p, "rb");
+    assert(f);
+    n = fread(buf, 1, sizeof(buf), f);
+    assert(!fclose(f) && keep > 0 && keep <= n);
+    f = fopen(p, "wb");
+    assert(f);
+    assert(fwrite(buf, 1, keep, f) == keep);
+    assert(!fclose(f));
+    kv = open_store();
+    CHECK(kv == NULL, "open refused");
+    if (kv)
+        efs_kv_lsm_close(kv);
+    CHECK(segs_intact(), "every segment file still there, same size");
+    CHECK(manifest_exists(), "MANIFEST kept");
+}
+
+static void manifest_cut_cases(void)
+{
+    char p[EFS_TEST_PATH + 64];
+    char buf[4096];
+    FILE *f;
+    size_t hdr, row1;
+
+    /* Lengths of the header line and of header + first row, read from a store built the same way. */
+    build_store();
+    snprintf(p, sizeof(p), "%s/MANIFEST", g_dir);
+    f = fopen(p, "rb");
+    assert(f);
+    size_t n = fread(buf, 1, sizeof(buf), f);
+    assert(!fclose(f) && n > 0);
+    hdr = (size_t)(strchr(buf, '\n') - buf) + 1;
+    row1 = hdr + (size_t)(strchr(buf + hdr, '\n') - (buf + hdr)) + 1;
+    manifest_cut_refused("MANIFEST cut after the header: open refused, nothing deleted", hdr);
+    manifest_cut_refused("MANIFEST cut after the first row: open refused, nothing deleted", row1);
+}
+
 /* Controls that stay green: a directory with only MANIFEST.tmp (a MANIFEST write that never renamed) opens. */
 static void control_only_temp_manifest_opens(void)
 {
@@ -391,6 +442,7 @@ int main(void)
     refused("EMFILE on open (injected)", EMFILE, 0);
     refused("read error in the middle of MANIFEST", 0, 3);
     eacces_real();
+    manifest_cut_cases();
 
     if (failures) {
         fprintf(stderr, "test_kv_manifest_open: %d failure(s)\n", failures);
