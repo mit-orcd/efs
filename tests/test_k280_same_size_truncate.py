@@ -52,9 +52,13 @@ def same_size_times(mount):
             time.sleep(1.1)
             call()
             b = os.fstat(fd)
-            assert (b.st_mtime_ns > a.st_mtime_ns) == moves and (b.st_ctime_ns > a.st_ctime_ns) == moves, \
-                '%s: st_mtime %s, st_ctime %s, expected %s' % (name, a.st_mtime_ns != b.st_mtime_ns, a.st_ctime_ns != b.st_ctime_ns,
-                                                              'both advance' if moves else 'neither advances')
+            if moves:
+                ok = b.st_mtime_ns > a.st_mtime_ns and b.st_ctime_ns > a.st_ctime_ns
+            else:   # strictly no change: a time that moves BACKWARD is as wrong as one that advances (Codex 559)
+                ok = b.st_mtime_ns == a.st_mtime_ns and b.st_ctime_ns == a.st_ctime_ns
+            assert ok, '%s: st_mtime %d -> %d, st_ctime %d -> %d, expected %s' % (
+                name, a.st_mtime_ns, b.st_mtime_ns, a.st_ctime_ns, b.st_ctime_ns,
+                'both advance' if moves else 'both exactly unchanged')
     finally:
         os.close(fd)
 
@@ -134,7 +138,7 @@ def one(c, mount, drop, name, op):
 def main():
     if not k.fuse_ok():
         print('NOTRUN: needs FUSE (fusermount3 and /dev/fuse)')
-        return 0
+        return 77 if '--times' in sys.argv else 0   # --times: NOTRUN is exit 77, never a pass
     probe = '--probe' in sys.argv
     work = Path(tempfile.mkdtemp(prefix='efs-k280-', dir=os.environ.get('TMPDIR')))
     drop = work / 'drop-retire'
