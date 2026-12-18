@@ -17,7 +17,7 @@ step. Exit 0 pass, 1 fail, 77 NOTRUN (no FUSE, or the placement could not be set
 Run: EFS_STORE_ROOT=<run dir> python3 tests/test_r6_k379_space_returns.py --members 4 --arm bad
 The bound TRUNC_WAIT_S is a stated limit chosen for this cell (not measured): it is printed next to each measurement so a
 reader can judge it against the control arm."""
-import argparse, os, sys, tempfile, time
+import argparse, hashlib, os, sys, tempfile, time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -28,12 +28,11 @@ TRUNC_WAIT_S = 120 * k.SLOW        # stated limit, not a measurement (see docstr
 
 
 def payload(size):
-    out, n = b'', 0
-    import hashlib
-    while len(out) < size:
-        out += hashlib.sha256(f'r6-k379:{n}'.encode()).digest()
-        n += 1
-    return out[:size]
+    chunks, n, total = [], 0, 0
+    while total < size:
+        d = hashlib.sha256(f'r6-k379:{n}'.encode()).digest()
+        chunks.append(d); total += len(d); n += 1
+    return b''.join(chunks)[:size]
 
 
 def free_bytes(path):

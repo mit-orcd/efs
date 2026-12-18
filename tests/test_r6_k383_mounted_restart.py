@@ -29,11 +29,11 @@ DEGRADED_S = DEGRADED_BASE_S * k.SLOW
 
 
 def payload(tag, size):
-    out, n = b'', 0
-    while len(out) < size:
-        out += hashlib.sha256(f'{tag}:{n}'.encode()).digest()
-        n += 1
-    return out[:size]
+    chunks, n, total = [], 0, 0
+    while total < size:
+        d = hashlib.sha256(f'{tag}:{n}'.encode()).digest()
+        chunks.append(d); total += len(d); n += 1
+    return b''.join(chunks)[:size]
 
 
 def sync_state(c, i):
