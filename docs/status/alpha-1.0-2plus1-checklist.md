@@ -1564,6 +1564,7 @@ serve K rows on `9bb50fe79` and are rerun on the frozen candidate.
   target profile; containers remain disabled, expiry is policy-governed and
   qualified both off and on (D43, Oct 25). If any of those choices
   changes, amend this matrix before calling the run alpha acceptance.
+  **Dec 17 audit (Codex k420):** no item-specific evidence is cited; owed on the frozen candidate.
 - [ ] **A3** Specify supported node-count range. Qualify 3 nodes, 4 nodes and at
   least one concrete larger topology (minimum 5). Prerequisite: K28/W151, the
   code's four-node cap is raised (implemented, cap 16; see K28).
@@ -1594,6 +1595,7 @@ serve K rows on `9bb50fe79` and are rerun on the frozen candidate.
 - [ ] **A5** Record quota, disks, RDMA devices, mount options, clients, concurrency,
   deadlines, fixture counts/sizes and expected results for every topology.
   Fresh-format setup only when a format change requires it; no compatibility work.
+  **Dec 17 audit (Codex k420):** no item-specific evidence is cited; owed on the frozen candidate.
 
 ## A13. Simple startup and online growth (accepted Oct 23 amendment)
 
@@ -1722,7 +1724,7 @@ alternatives reduces both product complexity and the supported test matrix.
   the placement is a published limit (L34, with the figures above), and
   `qualify.py` records the measured share for each run of the 3, 5, 6 and 9
   member topologies (gate `leader-placement`, report only).
-- [ ] **A10 — Operational consistency.** Update launch/deployment scripts, portal
+- [x] **A10 — Operational consistency.** Update launch/deployment scripts, portal
   settings, help and generated settings listings with each removal. Stale launch
   configurations must be detected by validation rather than silently presented
   as effective settings. No new deployment should require a hidden toggle to
@@ -1736,6 +1738,7 @@ alternatives reduces both product complexity and the supported test matrix.
   no longer sets or forwards any removed setting; the names remain only in
   `test_start_mode.py`'s list of removed keys. Portal and gateway settings
   were not checked.
+  **Closed by [D60](decisions.md) question 8 (user, Nov 24)** on the Nov 9 read-only check; box ticked in the Dec 17 audit (Codex k420, checked by the coordinator).
 - [ ] **A11 — Reduced qualification matrix.** Publish the remaining supported
   configuration dimensions and rationale. Qualify the selected paths under the
   topology/profile gates below, including automatic-policy boundaries, load
@@ -1759,6 +1762,7 @@ alternatives reduces both product complexity and the supported test matrix.
   has formed and run the private four-host dry run (historical D3 FAIL; later
   Task X corrected D3 PASS, K52 DECIDED under K10/D40). A4
   acceptance remains open; no three-host RDMA topology is qualified by this run.
+  **Dec 17 audit:** the "TCP/RDMA × 3, 4, 5 distinct hosts" requirement above is superseded by D48 and [D60](decisions.md) question 1 (3, 6 and 9 members, each on one host with private ports), as A3 and A4 record; D60 question 10 calls for candidate rechecks of S2, S5, A8, A11 and A12.
 - [ ] **A12 — Closure.** Every A/B selector has either been removed with its
   alternative implementation or is an explicitly justified, reviewed support
   dimension under A8. No unexplained experimental, legacy or correctness-policy
@@ -2150,6 +2154,8 @@ facts for A6, not decisions.
 - [ ] **E5** Moved to Stage 3 as **P1**.
 
 ## P. Stage 3: performance
+
+**Dec 17 audit (Codex k450, checked by the coordinator):** every item of this section and of section F is unchecked; historical rehearsals and October loopback passes do not establish a pass on a frozen candidate. D68's memory trend stays NOTRUN by design and D122 defers the ior scaling.
 
 **Release scope, Dec 13 (wave 535, the user's scope decision delegated to fable):** the Stage 3 optimisation rounds move to alpha 1.3: P1 as the baseline for rounds, P2, P4, P3-A to P3-J, the ORCD tiny-file findings 3-5, W126 step 4, the W44/D26 follow-up and the client-side limiters. W124 and P3-K (cost only; the barrier keeps covering every acknowledged fragment) move to alpha 1.1 with the fragment store (alpha 1.2 until D123 swapped the two releases). Staying in alpha 1.0: the D50 ior easy write gate as a pass/fail check (with K27), the D48 scaling bar, W53 is decided (D120, Dec 13): W41 stays, the tail is a known limitation (L36), and its cause moves to alpha 1.3. Text below is kept as written.
 
