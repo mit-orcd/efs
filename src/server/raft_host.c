@@ -11383,7 +11383,7 @@ static int host_gc_propose(struct efs_raft_host *h, uint8_t group,
         return EFS_ERR_BUSY;
     int rc = host_bg_propose(h, group, cmd, clen, 1);
     if (rc != EFS_OK && !(rc == EFS_ERR_BUSY && (cmd[0] == EFS_MD_REQ_SWEEP_NEXT || cmd[0] == EFS_MD_CMD_CLOSE_STEP || cmd[0] == EFS_MD_CMD_LANE_SWEEP_MULTI ||
-                                                 cmd[0] == EFS_MD_CMD_PUT_TICKET_DRAIN))) {
+                                                 cmd[0] == EFS_MD_CMD_PUT_TICKET_DRAIN || cmd[0] == EFS_MD_CMD_TRUNC_SWEEP))) {
         uint64_t *counter = (cmd[0] == EFS_MD_REQ_SWEEP_NEXT || cmd[0] == EFS_MD_CMD_LANE_SWEEP_MULTI) ? &h->s->gc_sweep_errors :
                             (cmd[0] == EFS_MD_CMD_ORPHAN_REAP || cmd[0] == EFS_MD_CMD_CLOSE_STEP || cmd[0] == EFS_MD_CMD_REAP_MULTI) ? &h->s->gc_reap_errors :
                             &h->s->gc_ack_errors;
