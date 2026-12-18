@@ -1250,6 +1250,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 scripts/check_group_view_privacy.py
 	python3 scripts/check_group_view_privacy.py --self-test
 	python3 tests/test_tests_for.py
+	python3 tests/test_k018_trunc_sweep_busy.py
 	python3 tests/test_k015_append_verdict.py
 	python3 tests/test_k386_writer_verdict.py
 	python3 tests/test_seven_clients.py
