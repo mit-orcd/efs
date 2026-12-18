@@ -156,7 +156,10 @@ def attempt(n):
                   f'g nlink {qg.stat().st_nlink if qg.exists() else None}, f exists {exists}; f and g one inode with '
                   f'2 links and the bytes: {linked}', flush=True)
         res = 'B' if got == want and linked and (MODE != 'rename' or (qs.exists() and qs.read_bytes() == b'S')) else 'A'
-        print(f'K121 {MODE}: RESULT {res} ' + ('(late copy changed nothing)' if res == 'B' else '(late copy APPLIED: acknowledged data lost)'), flush=True)
+        what = {'B': '(late copy changed nothing)', 'A': '(late copy APPLIED: acknowledged data lost)'}[res]
+        if MODE == 'unlink-link' and res == 'A':
+            what = '(late copy APPLIED: the name f was removed after unlink returned EBUSY; the bytes stay under g)'
+        print(f'K121 {MODE}: RESULT {res} ' + what, flush=True)
     finally:
         try:
             fd = os.open(fifo, os.O_WRONLY | os.O_NONBLOCK)

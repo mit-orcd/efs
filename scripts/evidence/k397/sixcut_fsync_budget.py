@@ -12,12 +12,14 @@ This cell is the K106 `sixcut` scenario with one added assertion, made by readin
 check after its `wr.lost` assertion (the scenario's own file is another row's and stays untouched): every fsync() of the
 writers must have ended within 30 s (+5 s of scheduling slack, times the harness SLOW factor); a call that never returns is
 already a failure of the scenario (`wr.lost`, 120 s join). The 30 s is D64's budget, not a tuned bound.
-usage (built tree, Linux, TMPDIR and EFS_STORE_ROOT set): python3 tests/test_k397_fsync_budget.py
+usage (built tree, Linux, TMPDIR and EFS_STORE_ROOT set): python3 scripts/evidence/k397/sixcut_fsync_budget.py
+A host-run driver (long: sixcut runs up to four episodes of about a minute each), so it is not in a make target.
 Exit 0 only when the scenario passed with the check; the scenario's own failures (K395's hand-overs) also exit non-zero."""
 import sys
 from pathlib import Path
 
-src = Path(__file__).resolve().with_name('test_k106_accept_starved.py')
+TESTS = Path(__file__).resolve().parents[3] / 'tests'
+src = TESTS / 'test_k106_accept_starved.py'
 text = src.read_text()
 ANCHOR = "            if wr:\n                assert not wr.lost, f'write()/fsync()/close() failed: (start s, call, duration s, errno) {wr.lost}'\n"
 CHECK = ("            if wr and CUT:\n"
@@ -27,5 +29,5 @@ CHECK = ("            if wr and CUT:\n"
 if text.count(ANCHOR) != 1:
     sys.exit('K397 cell: the anchor in test_k106_accept_starved.py moved (%d matches): update this cell' % text.count(ANCHOR))
 sys.argv = [str(src), 'sixcut']
-sys.path.insert(0, str(src.parent))
+sys.path.insert(0, str(TESTS))
 exec(compile(text.replace(ANCHOR, ANCHOR + CHECK), str(src), 'exec'), {'__name__': '__main__', '__file__': str(src)})
