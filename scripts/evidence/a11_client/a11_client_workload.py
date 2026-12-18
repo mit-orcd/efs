@@ -27,6 +27,7 @@ def worker(stream, args, directory, ready):
     samples = []
     with path.open("x+b", buffering=0) as file:
         fd = file.fileno()
+        inode = os.fstat(fd).st_ino
         for block in range(args.blocks):
             if os.pwrite(fd, payload(stream, block, block_size, 0),
                          block * block_size) != block_size:
@@ -63,7 +64,7 @@ def worker(stream, args, directory, ready):
                         end = time.monotonic_ns()
                         if count != block_size:
                             raise OSError("short timed write")
-                samples.append((stream, block, start, end, count))
+                samples.append((stream, block, start, end, count, inode))
         os.close(direct_fd)
         os.fsync(fd)
 
@@ -94,7 +95,7 @@ def main():
         futures = [pool.submit(worker, stream, args, args.directory, ready)
                    for stream in range(args.streams)]
         writer = csv.writer(sys.stdout)
-        writer.writerow(("stream", "block", "start_ns", "end_ns", "returned_bytes"))
+        writer.writerow(("stream", "block", "start_ns", "end_ns", "returned_bytes", "inode"))
         for future in futures:
             writer.writerows(future.result())
 
