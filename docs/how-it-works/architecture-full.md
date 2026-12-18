@@ -2000,6 +2000,8 @@ Effect: K388's first-share ordering part (P.2) gets no code in 1.0. Two mounts, 
 
 Reopened, Dec 18 (fable): the user answered on a description that was wrong in three places. Lane 3's append cell (plain, two mounts, smoke N=3 per arm, 12 of 12 lost) shows acknowledged bytes lost on either side, not a mix; one 4 KiB extending write() is enough; locking each write does not help (holding a lock over the whole copy does). No limit text and no L id; the decision goes back to the user with the cell's results and the sizes of the options. claude/k388-p1-for-1.1 is kept intact.
 
+Dec 18 (wave 1059, fable): the limit was withdrawn before publication; nothing was published under D154. The user's new decision replaces it once the three reds (lane 3's 4 KiB and 128 KiB copiers, and the loss after fsync() returned 0) are on a mount. K388 for 1.0 is now the append-window fix (K388's row); the range layer moves to 1.1.
+
 ### D153 — K414: the mount fails if no member is ready within 35 s; no retry option in 1.0 (user, Dec 18)
 
 Relayed by fable. Question: "Should the mount get a retry option when no member is ready within 35 s?" Answer: "Not for 1.0".
