@@ -8,22 +8,23 @@ Table rows contain pipe characters by necessity (table syntax); the 220-characte
 
 | ID | Limitation | Trigger | What the user sees | Reference |
 |---|---|---|---|---|
-| L45 | An extending write past this mount's own unpublished append returns `EIO` on a blocking descriptor, or `EAGAIN` with `O_NONBLOCK` | This mount has appended to a file and not yet published the append, then a `write()` or `pwrite()` ends past the appended bytes. The write first tries to publish the append; a flush that stays BUSY or AGAIN, or the retry cap, fails the call (Codex 590; `src/client/efs_fuse/write.c:331-348`, `557-565`, `737-744`) | The call returns `-1` with `EIO` (blocking) or `EAGAIN` (nonblocking). There is no fixed deadline; the source gives none. Do: `fsync()` or `close()` the appending descriptor, then write past its end. The condition "an earlier `fsync()` or `close()` of that descriptor returned an error" leaves the append unpublished (by source; `src/client/write.c:11667-11685`) | [K273](../status/k/K273.md) |
-| L46 | A mount can exit with status 1 when a member answers the protocol declaration and then stalls during start-up | A member answers the declaration, then does not answer the membership or Raft status exchange within the ordinary 30 s receive timeout (Codex 590; `src/client/efs_fuse/main.c:590-643`, `719-734`, `1127-1145`). A member that does not answer the declaration is skipped at start-up (`main.c:608-611`) | The foreground mount may continue with a healthy member, or exit 1 with `Could not establish the single Raft export root` if bootstrap fails (`main.c:723-729`). The background launcher exits 1 when its 30 s ready wait is spent. Do: retry the mount when the member answers, or bring the member back. No start-up option to exclude a member was found in `main.c` | [K202](../status/k/K202.md) |
-| L47 | `fsync()` or `close()` on a full cluster can return `EIO` where `ENOSPC` is expected | The cluster is full and a flush fails before the members give their quota verdict. Only a quota verdict gives `ENOSPC`; any other flush failure gives `EIO` (Codex 590; `src/client/efs_fuse/write.c:1068-1074` for `fsync()`, `1138-1139` for `close()`) | The call returns `-1` with `EIO`. Bytes are kept and offered again on a later `fsync()` or `close()` unless the members refuse them for good (`src/client/write.c:4269-4280`, D86). Do: free space, then `fsync()` again. L41 covers the unreachable-server case; this line covers the other pre-verdict failures | [K176](../status/k/K176.md), L41 |
+| L45 | An extending write fails with `EIO` (blocking descriptor) or `EAGAIN` (with `O_NONBLOCK`) after an earlier `fsync()` or `close()` of an append on this mount failed | Only after a failed `fsync()` or `close()` of a file this mount appended to. The next `write()` or `pwrite()` that ends past the appended bytes first tries to publish the append, and fails if it cannot | The call returns `-1` with `EIO` or `EAGAIN` and does not write. It keeps failing until the append's bytes are stored. A later `fsync()` that succeeds lets the next write past the end clear the condition, once the append's chunk is stored. Reopening the file and closing it on this mount drops the condition, if that close returns without error (not traced). Do: `fsync()` the file again once the cause is gone. No fixed deadline | by source, not measured: `src/client/efs_fuse/write.c:331-348, 557-565, 737-744`; `src/client/write.c:11667-11685`, `2708-2715`. [K273](../status/k/K273.md) |
+| L46 | A mount exits with status 1 when a member answers the protocol declaration and then does not answer the start-up status request | The member answers the declaration, then stalls on the start-up status request. A member that does not answer the declaration at all is skipped and does not cause this | Two outcomes. If another member answers the status request with an export root, the mount goes on. If no member gives a root within the start-up attempts, the mount prints `Could not establish the single Raft export root` and exits 1. Each stalled attempt can wait 30 s per stalled member, so the exit can take far longer than 30 s. Do: retry the mount once the member answers, or bring the member back | by source, not measured: `src/client/efs_fuse/main.c:608-611, 626-627` (skip); `632-633` and `include/efs/common.h:77` (30 s); `645-649` (success on root); `624, 657-660` (attempts; no root); `723-729` (exit 1). Derived: 50 attempts x 30 s is about 25 min, not measured. [K202](../status/k/K202.md) |
+| L47 | `fsync()` or `close()` on a full cluster can return `EIO` where `ENOSPC` is expected | The cluster is full and a flush fails before the members give their quota verdict | The call returns `-1` with `EIO`, not `ENOSPC`. Bytes are kept and offered again on a later `fsync()` or `close()` unless the members refuse them for good. L41 covers the unreachable-server case; this line covers the other failures before the verdict | by source, not measured: `src/client/efs_fuse/write.c:1068-1074, 1138-1139`; `src/client/write.c:4269-4280` (D86). [K176](../status/k/K176.md), L41 |
 
-## Clause to add to L35 (dead issuer), with K148 wait check
+## Clause to add to L35 (dead issuer)
 
-Add to the Trigger cell of L35, after its current text: "or an issuing member is gone and its transaction stays unresolved after leadership moves. A terminal BUSY then makes `fsync()` return `EIO`; the server stops waiting 400 ms after the request began, checked between steps, and a step already started can run past it" ([K148](../status/k/K148.md)).
+Add to L35's Trigger cell, after its current text: "fsync() can return `EIO` when a member that issued a transaction is gone and the transaction is still unresolved after leadership moved; a retry can succeed once recovery completes ([K148](../status/k/K148.md))."
 
-Source check (devel a15da70ac):
-- The 80 x 5 ms is `HOST_READ_TRIES` 80 and `HOST_TICK_US` 5000 (`src/server/read_proof_host.h:21-22`), 400 ms.
-- The REPORT wait loop's bound is `end`, set once on entry: `uint64_t end = now_us_() + (uint64_t)HOST_READ_TRIES * HOST_TICK_US;` (`src/server/raft_host.c:33554`, so 400 ms from entry). It is checked only at `raft_host.c:33568-33569` (`if (now_us_() >= end) return;`), and passed to `host_recover_dead_issuers(h, sh, end)` (`:33573`).
-- `host_recover_dead_issuers` checks `end` only before each record (`raft_host.c:30192-30193`); `host_txn_recover_one` (`:30194`) has no deadline of its own, so one started recovery can run past `end`.
-- The wait itself: the non-own apply wait has grant and cap both 400 ms (`raft_host.c:6676-6678`; `apply_wait.h:35-43` sets `cap_us` to the same value), so one wait is bounded at 400 ms absolute.
-- The rerun comment says the last rerun is a whole REPORT with its own wait up to `HOST_APPLY_WAIT_CAP_US` (`raft_host.c:33541-33542`; define at `:114`, 2 s). I did not trace that rerun's wait mode, so its bound is taken from the comment.
+## For K148's page: the 400 ms mechanics
 
-So the bound is not "no caller bound". It is a 400 ms deadline from entry, checked between steps; started steps and the final rerun can exceed it. The earlier "80 x 5 ms with no caller bound" is corrected to this.
+By source, not measured (devel a15da70ac):
+- The bound is 80 x 5 ms: `HOST_READ_TRIES` 80 and `HOST_TICK_US` 5000 (`src/server/read_proof_host.h:21-22`), 400 ms.
+- The REPORT wait loop's bound is `end`, set once on entry: `uint64_t end = now_us_() + (uint64_t)HOST_READ_TRIES * HOST_TICK_US;` (`src/server/raft_host.c:33554`). It is checked at `raft_host.c:33568-33569` and passed to `host_recover_dead_issuers` (`:33573`).
+- `host_recover_dead_issuers` checks `end` only before each record (`raft_host.c:30192-30193`). `host_txn_recover_one` (`:30194`) has no deadline, so a recovery already started can run past `end`.
+- One wait: the non-own apply wait has grant and cap both 400 ms (`raft_host.c:6676-6678`; `src/server/apply_wait.h:35-43`).
+- The final rerun: the comment at `raft_host.c:33541-33542` says its wait is up to `HOST_APPLY_WAIT_CAP_US` (2 s, `:114`). This comes from the comment, not traced; its wait mode was not checked.
+- The earlier "no caller bound" wording is withdrawn.
 
 ## Sentence for P22's owed times (utimensat without quorum)
 
@@ -46,3 +47,15 @@ retry-safe (:133-140).
 
 Sentence for K042's page: "The storage-fence step gives up after 15 s of BUSY or NOT_PRIMARY (`session_revoke.c:39`); each metadata shard's cleanup gets its own 20 s budget (`session_revoke.h:84`,
 `session_revoke.c:122-125`), so a stop can fail at either phase."
+
+## Lane cell per new line
+
+- L45: `tests/test_k273_write_past_append.py` runs the mounted success path (a write past an unpublished append succeeds). The failing path needs a flush that fails after a failed `fsync()`. No existing hook for that was found in this pass.
+- L46: `EFS_FAULT_HOLD_REQUEST_FILE` (`src/server/handler.c:296-318`, fault builds only, `EFS_FAULTS`). Write `97 -1 0 <fifo>` to the gate file (97 is `EFS_MSG_RAFT_STATUS`, `include/efs/protocol.h:160`). The first status request on that member is then held until the fifo is opened. The hook fires once and holds only that request, not the declaration.
+- L47: `tests/test_k176_full_store.py` (mounted full-store run; budget row in `tests/budgets.tsv:199`). Its non-quota, pre-verdict leg was not identified.
+
+## Notes not in the table
+
+- The background launcher exit (30 s ready wait) is from Codex 590 and was not traced here.
+- An earlier note said the `efs-mgmt raft-status` command could not be found. It is named in the error text at `src/client/efs_fuse/main.c:726`; that note is withdrawn.
+- K146: no line (unchanged).
