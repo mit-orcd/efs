@@ -1,0 +1,178 @@
+#!/usr/bin/env python3
+"""python3 frozen_report.py <built tree> trial | red
+
+K389: bytes of a call that returned EIO and were discarded appear later, when a REPORT copy held at a member runs after
+the discard and the client's reject of the ticket has not committed yet.
+
+Three loopback members (the EFS_FAULTS efsd), a writer mount through member 1, a peer mount through member 3; groups 0
+and 2 led by member 2. File f holds 1 MiB OLD, stored. The writer then overwrites it with 1 MiB NEW and fsync()s:
+  1. member 1 holds the writer's REPORT frame before dispatch (EFS_FAULT_HOLD_REQUEST_FILE, type 67) and is stopped;
+  2. EFS_FAULT_REPORT_REFUSE_FILE ("<ino> 0") makes every member refuse chunk 0's record STALE at pack, so the client's
+     resend is refused each time until it gives the record up (report-stuck): fsync() returns EIO, the bytes are
+     discarded (report-drop);
+  3. (red only) member 2 holds the client's ticket settle (type 95, byte 1 = 42) before Raft;
+  4. (red only) the refuse gate goes, the id window (60 s) passes, member 1 continues and its held REPORT runs.
+trial: steps 1 and 2 only; prints the lines and the errno. On devel be599ac54 the trial's discard is not report-stuck but
+report-no-progress -> report-sync-fail rc=-14 -> report-refused-discard -> shared-take-back (K236), fsync() EIO. red: the peer's read: NEW bytes = the discarded bytes
+appeared (red on devel); OLD = the baseline stayed. Prints one JSON line `K389 frozen {...}`. Linux, FUSE, loopback.
+Build first: make efsd efs-fuse efs-mgmt tests/faults/efsd."""
+import json, os, re, signal, subprocess, sys, tempfile, time
+from pathlib import Path
+
+tree = Path(sys.argv[1]).resolve()
+mode = sys.argv[2]
+assert mode in ('trial', 'red')
+sys.path.insert(0, str(tree / 'tests'))
+import k33_daemons as k  # noqa: E402
+
+assert k.fuse_ok(), 'FUSE unavailable'
+IDS = (1, 2, 3)
+SIZE = 1 << 20
+REPORT_TYPE, MKFS_TYPE, SETTLE_TAG, WINDOW_S = 67, 95, 42, 65
+work = Path(tempfile.mkdtemp(prefix='efs-k389f-', dir=os.environ.get('TMPDIR')))
+env = {x: v for x, v in os.environ.items() if not x.startswith('EFS_FAULT_')}
+env.setdefault('EFS_TRANSPORT', 'tcp')
+refuse, gate_rep, gate_set = work / 'refuse', work / 'gate-report', work / 'gate-settle'
+fifo_rep, fifo_set = work / 'fifo-report', work / 'fifo-settle'
+env['EFS_FAULT_REPORT_REFUSE_FILE'] = str(refuse)
+out = {'mode': mode, 'work': str(work)}
+procs = []
+
+
+def step(what):
+    now = time.time()
+    print(f'step {time.strftime("%H:%M:%S", time.gmtime(now))}.{int(now % 1 * 1000):03d} {what}', file=sys.stderr, flush=True)
+
+
+CHILD = r'''
+import errno, json, os, sys, time
+path, new = sys.argv[1], sys.argv[2]
+body = open(new, 'rb').read()
+r = {}
+t = time.monotonic()
+fd = os.open(path, os.O_WRONLY)
+try:
+    r['write'] = os.pwrite(fd, body, 0)
+    os.fsync(fd)
+    r['fsync'] = 0
+except OSError as e:
+    r['errno'] = errno.errorcode.get(e.errno, e.errno)
+r['seconds'] = round(time.monotonic() - t, 3)
+try:
+    os.close(fd)
+except OSError as e:
+    r['close_errno'] = errno.errorcode.get(e.errno, e.errno)
+print(json.dumps(r))
+'''
+
+
+def read_all(path):
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        chunks = []
+        while True:
+            b = os.read(fd, 1 << 20)
+            if not b:
+                return b''.join(chunks)
+            chunks.append(b)
+    finally:
+        os.close(fd)
+
+
+def release(fifo):
+    step(f'release {fifo.name}')
+    fd = os.open(fifo, os.O_WRONLY)
+    os.close(fd)
+
+
+c = k.Cluster(work, 'c', IDS, env)
+try:
+    for i in IDS:
+        extra = {}
+        if i == 1:
+            extra['EFS_FAULT_HOLD_REQUEST_FILE'] = str(gate_rep)
+        if i == 2:
+            extra['EFS_FAULT_HOLD_REQUEST_FILE'] = str(gate_set)
+        c.start(i, join=None if i == 1 else 1, extra_env=extra)
+    c.wait_voters(IDS, lambda i, v: v == {0: (1, 7), 2: (1, 7)}, timeout=120)
+    k.place_leaders(c, 2)
+    a, b = k.Mount(c, 1, 'writer'), k.Mount(c, 3, 'peer')
+    old, new = k.payload('old', SIZE), k.payload('new', SIZE)
+    (work / 'new.bin').write_bytes(new)
+    with open(a.path / 'f', 'wb') as f:
+        f.write(old)
+        f.flush()
+        os.fsync(f.fileno())
+    assert read_all(b.path / 'f') == old, 'baseline not stored'
+    ino = os.stat(a.path / 'f').st_ino
+    out['ino'] = ino
+    time.sleep(3)  # the baseline's own ticket settles pass before the settle gate is armed
+    refuse.write_text(f'{ino} 0\n')
+    if mode == 'red':
+        os.mkfifo(fifo_rep)
+        os.mkfifo(fifo_set)
+        gate_rep.write_text(f'{REPORT_TYPE} -1 0 {fifo_rep}\n')
+        gate_set.write_text(f'{MKFS_TYPE} 1 {SETTLE_TAG} {fifo_set}\n')
+    step('start the overwriting call')
+    p = subprocess.Popen([sys.executable, '-c', CHILD, str(a.path / 'f'), str(work / 'new.bin')],
+                         stdout=subprocess.PIPE, text=True)
+    procs.append(p)
+    if mode == 'red':
+        c.wait_log(1, r'EFS_FAULT_HOLD_REQUEST_FILE holds type=%d' % REPORT_TYPE, timeout=60)
+        held_at = time.monotonic()
+        c.procs[1].send_signal(signal.SIGSTOP)
+        out['report_held'] = True
+    text, _ = p.communicate(timeout=240)
+    out['call'] = json.loads(text)
+    mt = a.text()
+    out['report_stuck'] = re.findall(r'[^\n]*report-stuck[^\n]*', mt)[:2]
+    out['report_drop'] = re.findall(r'[^\n]*report-drop[^\n]*', mt)[:2]
+    out['refused_discard'] = re.findall(r'[^\n]*(?:report-refused-discard|shared-take-back)[^\n]*', mt)[:3]
+    out['stale_lines'] = sum(len(re.findall('host-fault: report record', c.last_run(i))) for i in IDS)
+    if mode == 'red':
+        c.wait_log(2, r'EFS_FAULT_HOLD_REQUEST_FILE holds type=%d' % MKFS_TYPE, timeout=30)
+        out['settle_held'] = True
+        refuse.unlink()
+        wait = WINDOW_S - (time.monotonic() - held_at)
+        step(f'id window: {wait:.0f} s more')
+        time.sleep(max(0, wait))
+        c.procs[1].send_signal(signal.SIGCONT)
+        release(fifo_rep)
+        c.wait_log(1, r'EFS_FAULT_HOLD_REQUEST_FILE dispatched type=%d' % REPORT_TYPE, timeout=30)
+        time.sleep(5)  # the copy's run on the members has no log line that says it ended
+        got = read_all(b.path / 'f')
+        out['peer_len'] = len(got)
+        out['peer_is_new'] = got == new
+        out['peer_is_old'] = got == old
+        out['peer_new_bytes'] = sum(x == y for x, y in zip(got, new))
+        out['peer_old_bytes'] = sum(x == y for x, y in zip(got, old))
+        release(fifo_set)
+        time.sleep(3)
+        got = read_all(b.path / 'f')
+        out['peer_after_settle_is_new'] = got == new
+        out['peer_after_settle_is_old'] = got == old
+    out['verdict'] = ('TRIAL ' + ('EIO and report-stuck' if out['call'].get('errno') == 'EIO' and out['report_stuck']
+                                    else 'DID NOT DRIVE report-stuck (EIO via take-back)'
+                                    if out['call'].get('errno') == 'EIO' and out['refused_discard'] else
+                                    'DID NOT DRIVE a discard')) if mode == 'trial' else \
+        ('RED: the discarded bytes appeared' if out.get('peer_is_new') or out.get('peer_new_bytes', 0) else
+         'green: the baseline stayed')
+finally:
+    for p in procs:
+        if p.poll() is None:
+            p.kill()
+    print('K389 frozen ' + json.dumps(out), flush=True)
+    for i in IDS:
+        if i in c.procs and c.procs[i].poll() is None:
+            try:
+                c.procs[i].send_signal(signal.SIGCONT)
+            except OSError:
+                pass
+    for f in (fifo_rep, fifo_set):
+        if f.exists():
+            try:
+                fd = os.open(f, os.O_WRONLY | os.O_NONBLOCK)
+                os.close(fd)
+            except OSError:
+                pass
+    c.stop_all()
