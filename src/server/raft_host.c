@@ -13978,6 +13978,19 @@ static uint64_t g_dg_node_backoff_us[EFS_MAX_NODES + 1];
  * (0 = not); it is probed once per later pass before any fetch. */
 static uint64_t g_dg_pass, g_dg_node_defer[EFS_MAX_NODES + 1];
 
+/* K378, per group (GC thread only). g_dg_retry[gi][n]: the mark whose repair failed
+ * because node n could not be used (index 0: no node to wait for: a chunk row that
+ * would not read, a mark clear that was lost), tried first once n is usable again.
+ * g_dg_waited[gi][n]: a mark was passed over because n was unusable; when n is
+ * usable the scan restarts at the head, once per rotation (g_dg_rewound), so a
+ * member that comes and goes cannot hold the cursor at the head. */
+struct dg_slot {
+    uint8_t valid;
+    uint8_t key[DG_KEY_LEN];
+};
+static struct dg_slot g_dg_retry[HOST_NGROUPS][EFS_MAX_NODES + 1];
+static uint8_t g_dg_waited[HOST_NGROUPS][EFS_MAX_NODES + 1], g_dg_rewound[HOST_NGROUPS];
+
 /* Skip node id for twice the cost of the call that failed (started at t0,
  * at most DG_NODE_BACKOFF_US). Returns the skip in ms for the log. */
 static unsigned long long dg_skip(efs_node_id_t id, uint64_t t0)
@@ -14240,11 +14253,47 @@ static int dg_propose_clear(struct efs_raft_host *h, uint8_t group,
     return host_gc_propose(h, group, cmd, sizeof(cmd));
 }
 
-/* One mark. Returns 1 when a fragment was rebuilt or the mark retired. */
+static void dg_group_reset(int gi)
+{
+    memset(g_dg_retry[gi], 0, sizeof(g_dg_retry[gi]));
+    memset(g_dg_waited[gi], 0, sizeof(g_dg_waited[gi]));
+    g_dg_rewound[gi] = 0;
+    g_dg_cur_len[gi] = 0;
+}
+
+/* A mark was passed over because node n is not usable. A node outside 1..EFS_MAX_NODES
+ * or missing from the table (placement names a removed member) is no return to wait for. */
+static void dg_wait(int gi, const struct efs_node *n)
+{
+    if (n && n->id >= 1 && n->id <= EFS_MAX_NODES)
+        g_dg_waited[gi][n->id] = 1;
+}
+
+/* The repair of the mark at key failed on node id (0: on no node): try it first once usable. */
+static void dg_retry_set(int gi, efs_node_id_t id, const uint8_t *key)
+{
+    if (id > EFS_MAX_NODES)
+        return;
+    g_dg_retry[gi][id].valid = 1;
+    memcpy(g_dg_retry[gi][id].key, key, DG_KEY_LEN);
+}
+
+static int dg_usable(struct efs_raft_host *h, const struct efs_node *nodes, uint32_t count,
+                     efs_node_id_t id, uint64_t now)
+{
+    const struct efs_node *n = dg_node(nodes, count, id);
+
+    return n && (n->id == h->s->id || !n->down_until_ms) && g_dg_node_backoff_us[id] <= now &&
+           dg_ready(h, n);
+}
+
+/* One mark (its key, as the scan or a retry read it). Returns 1 when a fragment was
+ * rebuilt or the mark retired. */
 static int dg_one(struct efs_raft_host *h, uint8_t group, struct efs_export *ex,
-                  const struct efs_node *nodes, uint32_t count,
+                  const struct efs_node *nodes, uint32_t count, const uint8_t *key,
                   const struct efs_meta_degraded *d, uint8_t *buf[EFS_NUM_FRAGMENTS])
 {
+    int gi = gc_gi(group);
     uint32_t fi = (uint32_t)__builtin_ctz(d->missing_mask), a = (fi + 1) % EFS_NUM_FRAGMENTS,
              b = (fi + 2) % EFS_NUM_FRAGMENTS, la = EFS_MAX_CHUNK_SIZE / 2,
              lb = EFS_MAX_CHUNK_SIZE / 2;
@@ -14258,10 +14307,13 @@ static int dg_one(struct efs_raft_host *h, uint8_t group, struct efs_export *ex,
                 "(rc=%d); mark kept\n", (unsigned long long)d->ino, d->chunk_index,
                 (unsigned long long)d->object_gen, live);
         __atomic_fetch_add(&h->s->rebuild_failures, 1, __ATOMIC_RELAXED);
+        dg_retry_set(gi, 0, key);
         return 0;
     }
     if (!live) {
         rc = dg_propose_clear(h, group, d, 0);
+        if (rc != EFS_OK)
+            dg_retry_set(gi, 0, key);
         if (rc == EFS_OK) {
             __atomic_fetch_add(&h->s->rebuild_retired, 1, __ATOMIC_RELAXED);
             efs_telemetry_log(0, "raft-host: rebuild ino=%llu ci=%u gen=%llx: object superseded, "
@@ -14272,17 +14324,25 @@ static int dg_one(struct efs_raft_host *h, uint8_t group, struct efs_export *ex,
     }
     const struct efs_node *t = dg_node(nodes, count, d->nodes[fi]);
     if (!t || (t->id != h->s->id && t->down_until_ms) ||
-        g_dg_node_backoff_us[t->id] > now)
+        g_dg_node_backoff_us[t->id] > now) {
+        dg_wait(gi, t);
         return 0; /* still away: wait for the heartbeat to see it */
+    }
     for (uint32_t k = 1; k < EFS_NUM_FRAGMENTS; k++)
-        if (g_dg_node_backoff_us[d->nodes[(fi + k) % EFS_NUM_FRAGMENTS]] > now)
+        if (g_dg_node_backoff_us[d->nodes[(fi + k) % EFS_NUM_FRAGMENTS]] > now) {
+            dg_wait(gi, dg_node(nodes, count, d->nodes[(fi + k) % EFS_NUM_FRAGMENTS]));
             return 0;
-    if (!dg_ready(h, t))
+        }
+    if (!dg_ready(h, t)) {
+        dg_wait(gi, t);
         return 0;
+    }
     for (uint32_t k = 1; k < EFS_NUM_FRAGMENTS; k++) {
         const struct efs_node *sn = dg_node(nodes, count, d->nodes[(fi + k) % EFS_NUM_FRAGMENTS]);
-        if (sn && !dg_ready(h, sn))
+        if (sn && !dg_ready(h, sn)) {
+            dg_wait(gi, sn);
             return 0;
+        }
     }
     uint64_t t0 = now_us_();
     unsigned long long skip_ms = 0;
@@ -14299,10 +14359,15 @@ static int dg_one(struct efs_raft_host *h, uint8_t group, struct efs_export *ex,
             rc = EFS_ERR_CHECKSUM;
     }
     if (rc != EFS_OK) {
+        /* A checksum or length mismatch sets no retry: a returning node does not cure it
+         * (a stored fragment is bad), each retry costs two source GETs, and a bad fragment
+         * would be read every pass; it waits for the scan to come round (fail closed). */
         if (rc == EFS_ERR_NET || rc == EFS_ERR_IO) {
             skip_ms = dg_skip(d->nodes[a], t0);
             (void)dg_skip(d->nodes[b], t0);
             g_dg_node_defer[d->nodes[a]] = g_dg_node_defer[d->nodes[b]] = g_dg_pass;
+            dg_retry_set(gi, d->nodes[a], key);
+            dg_retry_set(gi, d->nodes[b], key);
         }
         __atomic_fetch_add(&h->s->rebuild_failures, 1, __ATOMIC_RELAXED);
         efs_telemetry_log(0, "raft-host: rebuild ino=%llu ci=%u gen=%llx fragment=%u: %s "
@@ -14317,6 +14382,7 @@ static int dg_one(struct efs_raft_host *h, uint8_t group, struct efs_export *ex,
     if (rc == EFS_ERR_FENCED) {
         /* Stored, not yet durable there: the mark waits until it commits. */
         g_dg_node_defer[d->nodes[fi]] = g_dg_pass;
+        dg_retry_set(gi, d->nodes[fi], key);
         efs_telemetry_log(0, "raft-host: rebuild ino=%llu ci=%u gen=%llx fragment=%u node=%u: "
                 "COMMIT refused (store fenced or failing); mark kept until it commits\n",
                 (unsigned long long)d->ino, d->chunk_index, (unsigned long long)d->object_gen,
@@ -14326,6 +14392,7 @@ static int dg_one(struct efs_raft_host *h, uint8_t group, struct efs_export *ex,
     if (rc != EFS_OK) {
         skip_ms = dg_skip(d->nodes[fi], t0);
         g_dg_node_defer[d->nodes[fi]] = g_dg_pass;
+        dg_retry_set(gi, d->nodes[fi], key);
         __atomic_fetch_add(&h->s->rebuild_failures, 1, __ATOMIC_RELAXED);
         efs_telemetry_log(0, "raft-host: rebuild ino=%llu ci=%u gen=%llx fragment=%u node=%u: "
                 "PUT failed (rc=%d); mark kept, node skipped %llu ms\n", (unsigned long long)d->ino,
@@ -14333,8 +14400,10 @@ static int dg_one(struct efs_raft_host *h, uint8_t group, struct efs_export *ex,
         return 0;
     }
     rc = dg_propose_clear(h, group, d, 1);
-    if (rc != EFS_OK)
+    if (rc != EFS_OK) {
+        dg_retry_set(gi, 0, key);
         return 0; /* the PUT is idempotent; the next pass retires it */
+    }
     __atomic_fetch_add(&h->s->rebuilt_fragments, 1, __ATOMIC_RELAXED);
     efs_telemetry_log(0, "raft-host: rebuilt ino=%llu ci=%u gen=%llx fragment=%u on node %u "
             "(from nodes %u,%u)\n", (unsigned long long)d->ino, d->chunk_index,
@@ -14343,6 +14412,64 @@ static int dg_one(struct efs_raft_host *h, uint8_t group, struct efs_export *ex,
 }
 
 #define HOST_REBUILD_PER_PASS 256u
+
+/* K378: before the scan, (1) the marks whose repair failed on a node that is usable again
+ * are tried now (read back from metadata: one cleared or retired meanwhile is gone), and
+ * (2) a node that is usable again after marks were passed over for it restarts the scan at
+ * the head, once per rotation. A retry counts toward done, not seen. */
+static void dg_restart(struct efs_raft_host *h, uint8_t group, int gi, struct efs_export *ex,
+                       const struct efs_node *nodes, uint32_t count,
+                       uint8_t *buf[EFS_NUM_FRAGMENTS], int *done)
+{
+    uint64_t now = now_us_();
+    uint8_t tried[EFS_MAX_NODES + 1][DG_KEY_LEN];
+    int nt = 0;
+
+    for (unsigned id = 0; id <= EFS_MAX_NODES; id++) {
+        struct dg_slot *sl = &g_dg_retry[gi][id];
+        uint8_t key[DG_KEY_LEN], val[EFS_META_DEGRADED_VAL];
+        uint32_t vl = sizeof(val);
+        struct efs_meta_degraded d;
+        int dup = 0, rc;
+
+        if (!sl->valid || (id && !dg_usable(h, nodes, count, (efs_node_id_t)id, now)))
+            continue;
+        if ((uint64_t)*done >= HOST_REBUILD_PER_PASS)
+            break;
+        memcpy(key, sl->key, DG_KEY_LEN);
+        sl->valid = 0;
+        for (int j = 0; j < nt; j++)
+            dup |= !memcmp(tried[j], key, DG_KEY_LEN);
+        if (dup)
+            continue; /* two source slots hold one mark */
+        rc = efs_kv_get(h->kv, key, DG_KEY_LEN, val, &vl);
+        if (rc == EFS_ERR_NOT_FOUND)
+            continue;
+        if (rc != EFS_OK) {
+            sl->valid = 1; /* unreadable: kept, tried next pass */
+            continue;
+        }
+        if (efs_meta_unpack_degraded(key, DG_KEY_LEN, val, vl, &d) != EFS_OK)
+            continue; /* the scan reports a malformed mark */
+        memcpy(tried[nt++], key, DG_KEY_LEN);
+        efs_telemetry_log(0, "raft-host: rebuild group=%u: retry ino=%llu ci=%u after node %u "
+                "usable\n", group, (unsigned long long)d.ino, d.chunk_index, id);
+        *done += dg_one(h, group, ex, nodes, count, key, &d, buf);
+    }
+    for (unsigned id = 1; id <= EFS_MAX_NODES; id++)
+        if (g_dg_waited[gi][id] && !g_dg_rewound[gi] &&
+            dg_usable(h, nodes, count, (efs_node_id_t)id, now)) {
+            efs_telemetry_log(0, "raft-host: rebuild group=%u: node %u usable again; scan "
+                    "restarted\n", group, id);
+            g_dg_cur_len[gi] = 0;
+            g_dg_rewound[gi] = 1;
+            memset(g_dg_waited[gi], 0, sizeof(g_dg_waited[gi]));
+            break;
+        }
+}
+
+/* Returns 1 when the pass stopped on its own caps (done, examined or time) with marks
+ * left: the caller does not idle a full second after that while it made progress. */
 static int host_rebuild_pass(struct efs_raft_host *h, uint8_t group, uint32_t anchor)
 {
     static struct dg_scan_ctx c; /* one GC thread */
@@ -14351,7 +14478,7 @@ static int host_rebuild_pass(struct efs_raft_host *h, uint8_t group, uint32_t an
     struct efs_export *ex = NULL;
     uint8_t prefix[3], *buf[EFS_NUM_FRAGMENTS] = {0};
     uint32_t plen = 0, count = 0;
-    int gi = gc_gi(group), done = 0, seen = 0, wrapped = 0;
+    int gi = gc_gi(group), done = 0, seen = 0, wrapped = 0, capped = 0;
     uint64_t t0 = now_us_();
     int64_t have;
 
@@ -14368,7 +14495,7 @@ static int host_rebuild_pass(struct efs_raft_host *h, uint8_t group, uint32_t an
         have = efs_meta_degraded_count_peek(anchor);
     }
     if (have == 0) {
-        g_dg_cur_len[gi] = 0;
+        dg_group_reset(gi);
         return 0;
     }
     g_dg_pass++; /* one fence probe per target per pass */
@@ -14382,6 +14509,7 @@ static int host_rebuild_pass(struct efs_raft_host *h, uint8_t group, uint32_t an
     ex = host_gc_export(h);
     if (!ex)
         goto out;
+    dg_restart(h, group, gi, ex, nodes, count, buf, &done);
     for (;;) {
         memset(&c, 0, sizeof(c));
         if (g_dg_cur_len[gi]) {
@@ -14395,6 +14523,8 @@ static int host_rebuild_pass(struct efs_raft_host *h, uint8_t group, uint32_t an
             if (g_dg_cur_len[gi] && !wrapped) {
                 g_dg_cur_len[gi] = 0;
                 wrapped = 1;
+                g_dg_rewound[gi] = 0; /* a rotation is over */
+                memset(g_dg_waited[gi], 0, sizeof(g_dg_waited[gi]));
                 continue;
             }
             /* An empty scan from the head: nothing is marked. A count that
@@ -14422,12 +14552,14 @@ static int host_rebuild_pass(struct efs_raft_host *h, uint8_t group, uint32_t an
                 __atomic_fetch_add(&h->s->rebuild_failures, 1, __ATOMIC_RELAXED);
                 continue;
             }
-            done += dg_one(h, group, ex, nodes, count, &d, buf);
+            done += dg_one(h, group, ex, nodes, count, c.keys[i], &d, buf);
         }
         if (i > 0) {
             memcpy(g_dg_cur[gi], c.keys[i - 1], DG_KEY_LEN);
             g_dg_cur_len[gi] = DG_KEY_LEN;
         }
+        if (i < c.n)
+            capped = 1;
         if (i < c.n || !c.full)
             break;
     }
@@ -14436,7 +14568,7 @@ out:
         server_export_put(h->s, ex);
     for (int i = 0; i < EFS_NUM_FRAGMENTS; i++)
         free(buf[i]);
-    return 0; /* K378 seam: the capped-pass result is not reported yet */
+    return capped;
 }
 
 /* Task DJ: a status reply's W154 chunk-mark count for a group this node
@@ -14773,7 +14905,9 @@ static void *host_gc_thread(void *arg)
          * (members delete asynchronously, after the pass). */
         uint64_t removed_before = __atomic_load_n(&h->s->gc_removed_fragments, __ATOMIC_RELAXED) +
                                   host_reap_completed;
-        int backlog_capped = 0;
+        int backlog_capped = 0, rebuild_capped = 0;
+        uint64_t rebuild_before = __atomic_load_n(&h->s->rebuilt_fragments, __ATOMIC_RELAXED) +
+                                  __atomic_load_n(&h->s->rebuild_retired, __ATOMIC_RELAXED);
         int expiry_progress=0,trunc_capped=0,orphan_full=0;
         unsigned trunc_progress=0;
 
@@ -14814,6 +14948,7 @@ static void *host_gc_thread(void *arg)
                                    __ATOMIC_RELAXED);
                 __atomic_fetch_and(&h->s->gc_sampled_mask, ~(1u << g), __ATOMIC_RELAXED);
                 server_segment_rebuild_reset(h->g[g].group);
+                dg_group_reset(gc_gi(h->g[g].group));
                 continue;
             }
             /* Group 0 owns the odd shards (anchor 1), group 2 the even
@@ -14844,7 +14979,7 @@ static void *host_gc_thread(void *arg)
                 __atomic_store_n(&h->s->gc_stage, 4, __ATOMIC_RELAXED);
                 backlog_capped |= host_gc_frag_pass(h, h->g[g].group, anchor);
                 host_pack_retire_pass(h, h->g[g].group, anchor);
-                host_rebuild_pass(h, h->g[g].group, anchor);
+                rebuild_capped |= host_rebuild_pass(h, h->g[g].group, anchor);
                 server_segment_rebuild_pass(h->s, h->g[g].group);
                 efs_kv_lsm_scan_stats(&a, 0);
                 sc_frag.scans += a.scans - b.scans;
@@ -14912,6 +15047,13 @@ static void *host_gc_thread(void *arg)
          * fairness floor; every loop still services fragments and snapshots. */
         unsigned trunc_idle=host_gc_backlog_idle(GC_BACKLOG_IDLE_MS,trunc_capped,0,trunc_progress);
         if(trunc_idle<idle_ms)idle_ms=trunc_idle;
+        /* K378: a rebuild pass that stopped on its caps and made progress runs again after the
+         * short idle, not after GC_LOOP_MS (a second per 256 marks); a pass that only passed
+         * over a down member's marks made no progress and still waits GC_LOOP_MS. */
+        unsigned rebuild_idle=host_gc_backlog_idle(GC_BACKLOG_IDLE_MS,rebuild_capped,rebuild_before,
+            __atomic_load_n(&h->s->rebuilt_fragments, __ATOMIC_RELAXED)+
+            __atomic_load_n(&h->s->rebuild_retired, __ATOMIC_RELAXED));
+        if(rebuild_idle<idle_ms)idle_ms=rebuild_idle;
         idle_ms = host_gc_expiry_idle(idle_ms, expiry_progress);
         if (orphan_full)
             idle_ms = 0;

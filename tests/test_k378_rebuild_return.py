@@ -93,10 +93,12 @@ static int efs_kv_get(struct efs_kv *kv, const uint8_t *key, uint32_t kl, uint8_
             memcpy(val, M[i].val, EFS_META_DEGRADED_VAL); *vl = EFS_META_DEGRADED_VAL; return EFS_OK; }
     return EFS_ERR_NOT_FOUND;
 }
+static int examined[MAXM];
 static int idx_of(const uint8_t *key) { return (int)((uint32_t)key[20] << 24 | key[21] << 16 | key[22] << 8 | key[23]); }
 static int efs_meta_unpack_degraded(const uint8_t *key, uint32_t kl, const uint8_t *val, uint32_t vl, struct efs_meta_degraded *d)
 {
     if (kl != 24 || vl != EFS_META_DEGRADED_VAL) return EFS_ERR_PROTO;
+    examined[idx_of(key)]++;
     memset(d, 0, sizeof(*d)); d->chunk_index = (uint32_t)idx_of(key); d->ino = 7; d->missing_mask = 1;
     for (int i = 0; i < 3; i++) d->nodes[i] = val[i];
     return EFS_OK;
@@ -141,7 +143,7 @@ static void setup(int n)
 {
     memset(&SV, 0, sizeof(SV)); memset(M, 0, sizeof(M)); NM = n;
     memset(get_calls, 0, sizeof(get_calls)); memset(put_calls, 0, sizeof(put_calls)); memset(clear_calls, 0, sizeof(clear_calls));
-    memset(g_dg_cur, 0, sizeof(g_dg_cur)); memset(g_dg_cur_len, 0, sizeof(g_dg_cur_len));
+    memset(examined, 0, sizeof(examined)); memset(g_dg_cur, 0, sizeof(g_dg_cur)); memset(g_dg_cur_len, 0, sizeof(g_dg_cur_len));
     memset(g_dg_node_backoff_us, 0, sizeof(g_dg_node_backoff_us)); memset(g_dg_node_defer, 0, sizeof(g_dg_node_defer));
     g_dg_pass = 0; first_fetch = -1; probes = 0; failures_seen = 0; live_zero_key = -1;
     get_fail_key = put_fail_key = clear_fail_key = -1; get_fail_left = put_fail_left = clear_fail_left = 0;
@@ -235,13 +237,14 @@ static int case8(void) /* a member that comes and goes: every mark is reached; o
     node_down(5, 1); node_down(3, 1);
     pass(); pass();               /* the cursor goes past the node 3 marks while it is down */
     CHECK(cursor() >= 1500);
-    int examined_ok = 0;
-    for (int p = 0; p < 16; p++) {
-        node_down(3, p % 2); g_now += 20000000ull; pass();
-        if (!examined_ok && cursor() == 2999) examined_ok = p + 1;
-        if (pending() == 1500) break;
-    }
-    printf("node 3 marks pending: %d\n", pending() - 1500);
+    memset(examined, 0, sizeof(examined));
+    for (int p = 0; p < 7; p++) { node_down(3, p % 2); g_now += 20000000ull; pass(); }
+    int missed = 0; for (int i = 0; i < 3000; i++) missed += examined[i] == 0;
+    printf("keys not examined in 7 passes of a flapping member: %d\n", missed);
+    CHECK(missed == 0);
+    /* the member stays: every mark waiting on it is repaired (a flapper in step with the passes is only reached while down) */
+    node_down(3, 0);
+    for (int p = 0; p < 12 && pending() > 1500; p++) { g_now += 20000000ull; pass(); }
     CHECK(pending() == 1500);
     return 0;
 }
