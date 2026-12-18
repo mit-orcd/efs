@@ -1640,7 +1640,7 @@ this document is the invariant they are measured against.
 *Source: `status/README.md` (headers demoted, nav stripped, links rebased to `docs/how-it-works/`).* **Authority: operational plan.**
 
 Use this landing page for routes. Exact source, build identity, failures and
-owed gates belong to the linked owner; dated checkpoints are not live inventories.
+owed gates belong to the linked owner; dated checkpoints are not live inventories. **Codex astra triage:** [src/include commits not in devel](../status/astra-src-table.md) — 45 commits, 1 LAND-CANDIDATE, 0 RULE-OUT, 44 ASK, for the tech lead's ruling. Nothing lands without a failing devel test.
 
 Repository artifact policy: [December cleanup audit](../../results/raw-artifact-cleanup-20261201.md) records removed raw captures and historical recovery paths; existing verdicts are unchanged.
 
