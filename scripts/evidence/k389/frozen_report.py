@@ -29,6 +29,7 @@ assert k.fuse_ok(), 'FUSE unavailable'
 IDS = (1, 2, 3)
 SIZE = 1 << 20
 REPORT_TYPE, MKFS_TYPE, SETTLE_TAG = 67, 95, 42
+SETTLE_WAIT_S = int(os.environ.get('K389_SETTLE_WAIT_S', 20))  # 0: skip the wait, so arm B releases inside 30 s
 WINDOW_S = int(os.environ.get('K389_WINDOW_S', 65))  # hold time of the REPORT copy
 work = Path(tempfile.mkdtemp(prefix='efs-k389f-', dir=os.environ.get('TMPDIR')))
 env = {x: v for x, v in os.environ.items() if not x.startswith('EFS_FAULT_')}
@@ -137,7 +138,7 @@ try:
         time.sleep(max(0, wait))
         c.procs[1].send_signal(signal.SIGCONT)
         try:  # does the client's settle reach the member at all before the REPORT copy runs?
-            c.wait_log(1, r'EFS_FAULT_HOLD_REQUEST_FILE holds type=%d' % MKFS_TYPE, timeout=20)
+            c.wait_log(1, r'EFS_FAULT_HOLD_REQUEST_FILE holds type=%d' % MKFS_TYPE, timeout=SETTLE_WAIT_S)
             out['settle_held'] = True
         except AssertionError:
             out['settle_held'] = False
