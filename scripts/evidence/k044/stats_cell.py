@@ -33,9 +33,21 @@ def query(argv):
     return rec
 
 
+def wait_first_publish(mount, limit_s=120):
+    """The mount's first catalog publish (the initial capture can be refused BUSY and retried about a second later,
+    raft_host.c initial retry). The write comes after it, so the arm measures the refresh period, not formation."""
+    t = time.monotonic()
+    while time.monotonic() - t < limit_s:
+        if query([str(mount.path / '.efs' / 'stats'), '--json']).get('rc') == 0:
+            return round(time.monotonic() - t, 2)
+        time.sleep(0.5)
+    raise RuntimeError(f'no catalog publish on {mount.path} within {limit_s} s')
+
+
 def cell(arm, pair, mount, work):
     d = mount.path / f'cell-{arm}-{pair}'
     d.mkdir()
+    first_wait_s = wait_first_publish(mount)
     write_iso = time.strftime('%Y-%m-%dT%H:%M:%S', time.gmtime()) + f'.{int(time.time() * 1000) % 1000:03d}Z'
     t0 = time.monotonic()
     with open(d / 'a', 'wb') as f:
@@ -87,7 +99,7 @@ def cell(arm, pair, mount, work):
         period = src['period_ms'] / 1000
         if suite_fail is None and r['t'] - changed > period + 2 * (build_seen + poll_seen):
             suite_fail = r['t']
-    return {'arm': arm, 'pair': pair, 'write_iso': write_iso, 'gen_at_write': gen_at_write,
+    return {'arm': arm, 'pair': pair, 'first_publish_wait_s': first_wait_s, 'write_iso': write_iso, 'gen_at_write': gen_at_write,
             'gen_last': rows_ok[-1]['gen'] if rows_ok else None,
             'advanced': adv is not None, 'advanced_s_after_write': adv, 'visible_s_after_write': visible,
             'suite_check_fail_s': suite_fail,
@@ -159,5 +171,5 @@ def run(arm, pair):
 if not k.fuse_ok():
     print('NOTRUN: FUSE unavailable'); sys.exit(2)
 for pair in range(start, end + 1):
-    for arm in ('idle', 'load'):
+    for arm in os.environ.get('EFS_CELL_ARMS', 'idle,load').split(','):
         run(arm, pair)
