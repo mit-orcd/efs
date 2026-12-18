@@ -224,12 +224,8 @@ answers `NOT_PRIMARY` right after the members join, repeat it.
 
 - `Cluster nodes (N):` every member with reachability (`up`/`DOWN`), used
   bytes, quota and roots;
-- `Usable (2+1 logical):` logical capacity for a cluster of at least three
-  members when every member is up and has capacity data,
-  `degraded` if any member is down, or `n/a` if information is insufficient. With valid
-  samples but [zero logical capacity](../../results/logical-capacity-zero.md),
-  utilization is undefined (`n/a`). The exact byte counts remain zero.
-  A full cluster with positive capacity still shows 100% utilization;
+- `Usable (2+1 logical):` the usable capacity with every member up, or
+  `degraded (2/3 nodes up)` while one is down;
 - `Cluster state:` `OK`, `DEGRADED` (a node down, or degraded chunks or
   segments not yet rebuilt), `FULL` (two or more nodes full) or
   `UNAVAILABLE` (fewer than two up), with the up and down counts;
@@ -247,20 +243,6 @@ answers `NOT_PRIMARY` right after the members join, repeat it.
 - `Metadata leader placement (self-reported):` which node leads which group
   and how many distinct nodes hold leaders (elections place them; D42);
 - `Node ADDR:PORT state: active` for the node asked.
-
-Under each member, `status` prints a [recovery sample](../../results/k383-status.md).
-`state=NONE` means the member reported no recovery. `state=RUNNING` and
-`state=FAILED` include the reason when available. `state=VERIFIED` describes
-the verifier's sampled state. Non-NONE reports include the reported store
-incarnation. `forward_failures` counts forwarding failures in this process
-and may remain positive after verification. A down member shows `skipped`.
-Connection or request failure shows `unavailable`, and a malformed response
-shows `invalid`. These diagnostics leave the exit status unchanged.
-
-Before relying on recovery, confirm member, process and store identity,
-check every root with `sync-status` and verify application I/O separately.
-Root and verifier samples can straddle fence clearance. A single report
-cannot prove that COMMIT will succeed or that the observations were atomic.
 
 `status` exits 0 only when every member is up; with a member `DOWN` it
 exits 1, so a script can use its exit status. `raft-status` shows each
@@ -383,23 +365,16 @@ can be run again.
 
 ### `df`
 
-`df /mnt/efs` and `efs-mgmt status` calculate logical total and free space
-separately. Each stripe needs two data fragments and one parity fragment
-on three distinct members. With exactly three members, double the smallest
-figure. Three 6 TiB members yield 12 TiB total. With 1, 3 and 5 TiB free
-respectively, they yield 2 TiB free.
-
-Filesystem total and available bytes are capped by quota and remaining
-quota per member. A missing or invalid sample falls back to quota and
-unused quota. `status` prints `Usable bytes` only when at least three members
-are listed and all are up with usable figures. Otherwise it reports
-`degraded` if any are down (for example, `degraded (2/3 nodes up)`) or `n/a`.
-
-`df` can retain an unreachable member’s last accepted figures until its ID
-leaves the mount’s list. If any listed member lacks both a valid sample and
-a quota, total and free both show zero. Unlink and truncate cleanup runs in
-the background. Even afterward, a second `df` can reuse old values because
-refreshes start at least five seconds apart and can fail.
+`df /mnt/efs` reports logical 2+1 capacity from cached member figures:
+each node's quota (or free capacity) through the 3-of-N placement bound,
+about two thirds of the sum on equal nodes. It is not raw disk space. Space
+freed by unlink and truncate returns after background cleanup, so `df`
+lags. `efs-mgmt status` prints the same model (`Usable (2+1 logical)`) with
+exact byte counts when all members answer. An unreachable member retains its
+last known figures in `df`; node loss alone does not subtract its capacity.
+Reachable members can still update usage. `df` is not an availability guarantee:
+`status` reports `Usable (2+1 logical): degraded (2/3 nodes up)` for that
+three-member example.
 
 ### Quotas
 
