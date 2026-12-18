@@ -90,10 +90,11 @@ def ahold(c):
 
 
 def release_text(c, path, text):
-    """Release every delivery held at path (one FIFO reader per held line), then drop the gate."""
+    """Release every delivery held at path: one FIFO writer open wakes all blocked readers at once, so the
+    writer opens once (after the readers are blocked) and writes one byte per held delivery, then the gate goes."""
     n = sum(c.log(i).count(text) for i in IDS)
     step(f'release {n} held at {path.name}')
-    for _ in range(n):
+    if n:
         end = time.time() + 30
         while True:
             try:
@@ -103,7 +104,7 @@ def release_text(c, path, text):
                 if e.errno != errno.ENXIO or time.time() > end:
                     raise
                 time.sleep(0.05)
-        os.write(fd, b'1')
+        os.write(fd, b'1' * n)
         os.close(fd)
     path.unlink(missing_ok=True)
 
