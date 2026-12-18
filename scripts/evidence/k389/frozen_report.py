@@ -31,6 +31,7 @@ SIZE = 1 << 20
 REPORT_TYPE, MKFS_TYPE = 67, 95
 SETTLE_TAG = int(os.environ.get('K389_SETTLE_TAG', 91))  # 91 = SETTLE_BATCH (K32: the streams of one group), 42 = single SETTLE
 HOLD_AT = int(os.environ.get('K389_HOLD_AT', 1))  # member that holds the REPORT copy; 2 = the lane primary (no SIGSTOP)
+RELEASE_ON = os.environ.get('K389_RELEASE_ON', 'window')  # 'window' (arms A, B) or 'takeback' (arm C)
 SETTLE_WAIT_S = int(os.environ.get('K389_SETTLE_WAIT_S', 20))  # 0: skip the wait, so arm B releases inside 30 s
 WINDOW_S = int(os.environ.get('K389_WINDOW_S', 65))  # hold time of the REPORT copy
 work = Path(tempfile.mkdtemp(prefix='efs-k389f-', dir=os.environ.get('TMPDIR')))
@@ -121,12 +122,27 @@ try:
     if mode == 'red':
         c.wait_log(HOLD_AT, r'EFS_FAULT_HOLD_REQUEST_FILE holds type=%d' % REPORT_TYPE, timeout=60)
         held_at = time.monotonic()
+        out['hold_at'] = time.time()
         # the REPORT hold unlinked the gate file: arm the settle hold at once, before the call fails, so the client's
         # ticket settle after the discard is held too (it used to slip through before this was armed)
         gate_rep.write_text(f'{MKFS_TYPE} 1 {SETTLE_TAG} {fifo_set}\n')
         if HOLD_AT == 1:
             c.procs[1].send_signal(signal.SIGSTOP)
         out['report_held'] = True
+    if mode == 'red' and RELEASE_ON == 'takeback':
+        import threading
+
+        def watch():  # arm C: release the held copy as soon as the writer logs its take-back line
+            t_end = time.monotonic() + 150
+            while time.monotonic() < t_end and 'shared-take-back' not in a.text() and p.poll() is None:
+                time.sleep(0.02)
+            out['takeback_seen_at'] = time.time() if 'shared-take-back' in a.text() else None
+            out['release_mono_from_hold'] = round(time.monotonic() - held_at, 3)
+            refuse.unlink(missing_ok=True)  # the copy must meet no test refusal: the gate goes before the release
+            out['refuse_removed_at'] = time.time()
+            out['release_at'] = time.time()
+            release(fifo_rep)
+        threading.Thread(target=watch, daemon=True).start()
     text, _ = p.communicate(timeout=240)
     out['call'] = json.loads(text)
     mt = a.text()
@@ -137,18 +153,21 @@ try:
     if mode == 'red':
         # the writer's own member (1) is stopped: the client's settle, if one is sent, waits in its socket. Its gate file
         # was unlinked when the REPORT hold fired; arm the settle hold there for the first settle after the continue.
-        refuse.unlink()
-        wait = WINDOW_S - (time.monotonic() - held_at)
-        step(f'id window: {wait:.0f} s more')
-        time.sleep(max(0, wait))
-        if HOLD_AT == 1:
-            c.procs[1].send_signal(signal.SIGCONT)
+        refuse.unlink(missing_ok=True)
+        if RELEASE_ON != 'takeback':
+            wait = WINDOW_S - (time.monotonic() - held_at)
+            step(f'id window: {wait:.0f} s more')
+            time.sleep(max(0, wait))
+            out['release_at'] = time.time()
+            if HOLD_AT == 1:
+                c.procs[1].send_signal(signal.SIGCONT)
         try:  # does the client's settle reach the member at all before the REPORT copy runs?
             c.wait_log(HOLD_AT, r'EFS_FAULT_HOLD_REQUEST_FILE holds type=%d' % MKFS_TYPE, timeout=SETTLE_WAIT_S)
             out['settle_held'] = True
         except AssertionError:
             out['settle_held'] = False
-        release(fifo_rep)
+        if RELEASE_ON != 'takeback':
+            release(fifo_rep)
         c.wait_log(HOLD_AT, r'EFS_FAULT_HOLD_REQUEST_FILE dispatched type=%d' % REPORT_TYPE, timeout=30)
         time.sleep(5)  # the copy's run on the members has no log line that says it ended
         got = read_all(b.path / 'f')
