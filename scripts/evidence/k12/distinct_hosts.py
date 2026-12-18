@@ -14,7 +14,7 @@ Three members on three hosts, the mount on a fourth. Arms (the row's Owed combin
   physical  real packet loss on the wire (docs/testing/k12-merge-20261202.md:151-153), no hook: sudo tc/netem on the mount's seed member
             (egress, TCP source port = the efsd port, destination = the client IP only; never the default route, so ssh and the tracker
             are untouched) drops --loss-pct % of the replies to the client while a plain create() runs, then the rule is removed.
-            ONLY on the six VMs efs1-3 / xefs1-3 (D149, wave 985), through onhost.sh holds; the arm refuses any other host before any sudo
+            ONLY on efs1 and efs2 (D149, wave 985, narrowed to efs1-2 for K012 on Dec 18: xefs2 carries Astra's client measurements), through onhost.sh holds; the arm refuses any other host before any sudo
             and is NOTRUN elsewhere (never in the default --arms). `tc qdisc show` of the interface is recorded before, printed after and
             must match; a mismatch, or a missing tc/netem, stops the arm and is reported at once. Same assertions: a descriptor, one
             file, second O_EXCL EEXIST, cold mount same inode/bytes. No packages installed.
@@ -94,13 +94,13 @@ def cold(got, tag, via):
     return why
 
 
-VMS = {'efs1', 'efs2', 'efs3', 'xefs1', 'xefs2', 'xefs3'}
+VMS = {'efs1', 'efs2'}  # D149 as narrowed for K012 (Dec 18): efs1-2 only, xefs1-3 keep Astra's client measurements
 
 
 class Netem:
     """Loss on one member's replies to the client on the VMs only; removed on every exit path; qdisc state compared before/after."""
     def __init__(self, host, client_ip, port, pct):
-        assert host in VMS, f'{host}: netem is allowed on efs1-3/xefs1-3 only (D149); physical-loss arm NOTRUN here'
+        assert host in VMS, f'{host}: netem is allowed on efs1-2 only (D149, narrowed for K012 Dec 18); physical-loss arm NOTRUN here'
         self.h, self.cip, self.port, self.pct, self.on, self.dev = host, client_ip, port, pct, False, None
         assert c.sh(host, 'command -v tc >/dev/null && sudo -n true && echo ok').strip() == 'ok', f'{host}: tc or passwordless sudo missing: stop, install nothing'
         self.dev = c.sh(host, f"ip -o route get {client_ip} | sed -n 's/.* dev \\([^ ]*\\).*/\\1/p'").strip()
