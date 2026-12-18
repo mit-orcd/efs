@@ -36,6 +36,27 @@ def ops(fd, path):
     }
 
 
+def same_size_times(mount):
+    """Times of a same-size truncate. Observed on xfs (intel/efs2, scripts/evidence/k280/times_probe.py, Dec 18):
+    ftruncate(fd, same) advances st_mtime and st_ctime; truncate(path, same) advances neither. Linux wins over POSIX here."""
+    path = mount.path / 'f-times'
+    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o644)
+    try:
+        assert os.pwrite(fd, k.payload('k280 times', 1 << 20), 0) == 1 << 20
+        os.fsync(fd)
+        for name, call, moves in (('ftruncate(fd, same size)', lambda: os.ftruncate(fd, 1 << 20), True),
+                                  ('truncate(path, same size)', lambda: os.truncate(path, 1 << 20), False)):
+            a = os.fstat(fd)
+            time.sleep(1.1)
+            call()
+            b = os.fstat(fd)
+            assert (b.st_mtime_ns > a.st_mtime_ns) == moves and (b.st_ctime_ns > a.st_ctime_ns) == moves, \
+                '%s: st_mtime %s, st_ctime %s, expected %s' % (name, a.st_mtime_ns != b.st_mtime_ns, a.st_ctime_ns != b.st_ctime_ns,
+                                                              'both advance' if moves else 'neither advances')
+    finally:
+        os.close(fd)
+
+
 def redrives(c):
     return sum(c.log(i).count('raft-host: txn-sweep ') + c.log(i).count('raft-host: txn-recover ') for i in (1, 2, 3))
 
@@ -128,6 +149,10 @@ def main():
         k.place_leaders(c, 2, groups=(2,), timeout=15)
         w = k.Mount(c, 1, 'writer')
         only = [x[7:] for x in sys.argv if x.startswith('--only=')]
+        if '--times' in sys.argv:  # K280 times: red until the same-size ftruncate(fd) stamps (a member clock, K376)
+            same_size_times(w)
+            print('K280 times PASS')
+            return 0
         names = tuple(only) or (('same', 'grow', 'chmod', 'utimens') if probe else ('same',))
         for op in names:
             took, err = one(c, w, drop, 'f-' + op, op)
