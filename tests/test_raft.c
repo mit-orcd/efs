@@ -2045,7 +2045,9 @@ static void test_k399_old_term_not_contact(void)
             m.term = cur - 1; /* the old term */
             m.boot_id = 1;
             m.success = 1;
-            (void)efs_raft_recv(n.r[lid], &m);
+            m.vote_granted = 1; /* a probe ACK: a stamp needs match <= known match */
+            m.match_index = 0;
+            (void)efs_raft_read_control(n.r[lid], &m); /* the stamp path: an old-term probe ACK */
         }
         (void)efs_raft_tick(n.r[lid]);
     }

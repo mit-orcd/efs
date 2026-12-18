@@ -476,29 +476,36 @@ static void test_tail_recovery(void)
     CHECK(l >= 0, "a leader is elected from uncommitted tails");
     if (l < 0) { shutdown_net(&n); return; }
     uint64_t term = efs_raft_term(n.r[l]);
-    for (t = 0; t < 100; t++) {
-        if (efs_raft_role(n.r[l]) != EFS_RAFT_LEADER) {
-            if (stepped < 0) { stepped = t; term_at_step = efs_raft_term(n.r[l]); }
-            /* while no node leads, the admission watermark holds on every node, every tick */
-            if (leader_of(&n) < 0)
-                for (int i = 0; i < NR; i++) {
-                    CHECK(host_admission_held(n.r[i]), "admission held on every tick while no node leads");
-                    checked++;
-                }
-            /* after the step-down its term moves only while an election is in progress: the followers
-             * campaign once the deaf leader's heartbeats stop, so the term is not frozen, but no term may
-             * change with no candidate or leader anywhere. Checked on every tick. */
-            int electing = 0;
-            for (int i = 0; i < NR; i++)
-                if (efs_raft_role(n.r[i]) == EFS_RAFT_CANDIDATE || efs_raft_role(n.r[i]) == EFS_RAFT_LEADER)
-                    electing = 1;
-            CHECK(efs_raft_term(n.r[l]) == term_at_step || electing,
-                  "the deaf leader's term moves only during an election");
-        }
-        tick_all(&n);
+    uint64_t prev_term[NR];
+    int prev_lead[NR], downs = 0;
+    for (int i = 0; i < NR; i++) {
+        prev_term[i] = efs_raft_term(n.r[i]);
+        prev_lead[i] = efs_raft_role(n.r[i]) == EFS_RAFT_LEADER;
     }
+    for (t = 0; t < 100; t++) {
+        /* while no node leads, the admission watermark holds on every node, every tick */
+        if (leader_of(&n) < 0)
+            for (int i = 0; i < NR; i++) {
+                CHECK(host_admission_held(n.r[i]), "admission held on every tick while no node leads");
+                checked++;
+            }
+        tick_all(&n);
+        /* every step-down in the phase, on every node: the stepping node keeps its term across the
+         * tick in which it stops leading. Elections by the followers may move other terms. */
+        for (int i = 0; i < NR; i++) {
+            int lead = efs_raft_role(n.r[i]) == EFS_RAFT_LEADER;
+            if (prev_lead[i] && !lead) {
+                downs++;
+                if (stepped < 0) { stepped = t; term_at_step = efs_raft_term(n.r[i]); }
+                CHECK(efs_raft_term(n.r[i]) == prev_term[i],
+                      "a step-down does not move the stepping node's term");
+            }
+            prev_lead[i] = lead;
+            prev_term[i] = efs_raft_term(n.r[i]);
+        }
+    }
+    CHECK(downs > 0, "the phase has a step-down to check");
     CHECK(stepped >= 0 && stepped <= 40, "the deaf leader steps down after the window");
-    CHECK(term_at_step == term, "the step-down does not move the term");
     CHECK(efs_raft_log_progress(n.r[l], &lp) == EFS_OK, "leader progress");
     CHECK(lp.capacity_stepdowns == 0 && lp.low_capacity == 0,
           "not a capacity step-down: the no-quorum path");
