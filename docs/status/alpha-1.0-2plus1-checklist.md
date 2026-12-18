@@ -537,7 +537,7 @@ Historical October 22 legend (retained):
 | K411 | efs-kv-bench's efsd-model phase fails efs_kv_lsm_view_pin with -13 (busy) in about half of the smoke runs, on devel and train 1 | metadata key-value store; view pin under contention; make test flake | OPEN | no | [K411](k/K411.md) |
 | K412 | ftruncate() to the file's current size returns 0 but leaves st_mtime and st_ctime unchanged (Linux advances both) | client truncate; file times; member-stamped times (K376, times-fix) | OPEN | yes | [K412](k/K412.md) |
 | K413 | write() or fsync() returns ENOSPC after three placements were refused as full, while an untried member still has room | client placement; capacity | OPEN | no | [K413](k/K413.md) |
-| K414 | a mount waits 30 s per start-up attempt on a member that answered and then stalls, and may exit 1 after about 25 minutes | client start-up (metadata bootstrap status request) | OPEN | yes | [K414](k/K414.md) |
+| K414 | with one member that answered and then stalls, a background mount exits 1 after 30 s and a foreground mount waits 30 s per attempt | client start-up (metadata bootstrap status request) | OPEN | yes | [K414](k/K414.md) |
 
 Current counts: 20 FIXED / 214 VERIFIED / 44 VERIFY / 10 CLOSED / 9 DECIDED / 117 OPEN (414 rows).
 <!-- K-REGISTER:END -->
