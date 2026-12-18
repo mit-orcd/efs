@@ -3155,6 +3155,18 @@ int efs_raft_fault_ceiling(struct efs_raft *r, uint64_t idx)
     send_ceiling_raise(r, pending);
     return EFS_OK;
 }
+
+/* K389 release: lift the cap first, whatever the outcome (a left-over cap clamps every later send). Then submit
+ * the held entry only if this node still leads in the term the entry was proposed in. */
+int efs_raft_fault_release(struct efs_raft *r, uint64_t held_ix, uint64_t held_term)
+{
+    if (!r)
+        return EFS_ERR_NOT_PRIMARY;
+    efs_raft_fault_ceiling(r, 0);
+    if (efs_raft_role(r) != EFS_RAFT_LEADER || efs_raft_term(r) != held_term)
+        return EFS_ERR_NOT_PRIMARY;
+    return efs_raft_submit(r, held_ix);
+}
 #endif
 
 int efs_raft_flush(struct efs_raft *r)

@@ -4792,6 +4792,118 @@ static int run_unmatched(void)
 /* The Raft mechanism behind the K389 route 3 hold (raft_host.c host_propose_impl): an entry appended with
  * efs_raft_propose_local is not sent and does not commit until efs_raft_submit covers it; heartbeats then commit it. */
 #if EFS_FAULTS
+/* K389 release units (EFS_FAULTS): a held entry at ia is proposed in term T, the leader is cut off and a
+ * higher term elects another node, then the old leader sees it and steps down. */
+static void k389_three(struct net *n, struct efs_raft_store *st[3], struct app app[3])
+{
+    struct efs_raft_cfg cfg;
+    int i;
+
+    memset(app, 0, sizeof(struct app) * 3);
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.n = 3;
+    cfg.send = send_now;
+    cfg.net = n;
+    cfg.apply = apply_cmd;
+    for (i = 0; i < 3; i++) {
+        st[i] = efs_raft_mem_create();
+        cfg.id = i;
+        cfg.store = st[i];
+        cfg.store_ctx = st[i];
+        cfg.election_ticks = (uint32_t)(4 + i * 4);
+        cfg.heartbeat_ticks = 1;
+        cfg.app = &app[i];
+        n->r[i] = test_raft_new(&cfg);
+    }
+}
+
+static void k389_free(struct net *n, struct efs_raft_store *st[3])
+{
+    int i;
+    for (i = 0; i < 3; i++) {
+        efs_raft_free(n->r[i]);
+        efs_raft_mem_free(st[i]);
+    }
+}
+
+/* Holds index ia on the leader, then cuts it off and elects another node. Returns the old leader's id. */
+static int k389_step_down(struct net *n, uint64_t *ia, uint64_t *term)
+{
+    uint8_t c0 = 'J', c = 'K';
+    uint64_t i0 = 0;
+    int lid, nid;
+
+    CHECK(elect(n, 20) == 1, "elect");
+    lid = leader_id(n);
+    CHECK(efs_raft_propose(n->r[lid], &c0, 1, &i0) == EFS_OK && i0 > 0, "committed append before the hold");
+    elect(n, 8);
+    CHECK(efs_raft_propose_local(n->r[lid], &c, 1, ia) == EFS_OK && *ia >= 2, "held append at index 2 or more");
+    *term = efs_raft_term(n->r[lid]);
+    CHECK(efs_raft_fault_cap(n->r[lid], *ia) == EFS_OK, "hold caps the ceiling");
+    n->drop[lid] = 1;
+    n->isolate[lid] = 1;
+    CHECK(elect(n, 30) == 1, "the other two elect a leader while the old one is cut off");
+    nid = leader_id(n);
+    CHECK(nid != -1 && nid != lid, "the new leader is not the cut-off node");
+    n->drop[lid] = 0;
+    n->isolate[lid] = 0;
+    elect(n, 4);
+    CHECK(efs_raft_role(n->r[lid]) != EFS_RAFT_LEADER, "old leader steps down on the higher term");
+    return lid;
+}
+
+/* (a) release after a step-down: refused at a follower, the cap is lifted, so after a re-election a fresh entry commits. */
+static void test_k389_release_after_step_down(void)
+{
+    struct net n = { .n = 3 };
+    struct efs_raft_store *st[3];
+    struct app app[3];
+    uint64_t ia = 0, term = 0, iz = 0;
+    int lid, nid;
+    uint8_t cz = 'Z';
+
+    k389_three(&n, st, app);
+    lid = k389_step_down(&n, &ia, &term);
+    CHECK(efs_raft_fault_release(n.r[lid], ia, term) == EFS_ERR_NOT_PRIMARY, "release at a follower is refused");
+    nid = leader_id(&n);
+    n.drop[nid] = 1;
+    n.isolate[nid] = 1;
+    CHECK(elect(&n, 30) == 1 && leader_id(&n) == lid, "old node is re-elected in a later term");
+    n.drop[nid] = 0;
+    n.isolate[nid] = 0;
+    CHECK(efs_raft_propose(n.r[lid], &cz, 1, &iz) == EFS_OK && iz > ia, "fresh append after re-election");
+    elect(&n, 8);
+    CHECK(efs_raft_commit(n.r[lid]) >= iz, "fresh append commits: the cap was lifted at release, not left to clamp sends");
+    k389_free(&n, st);
+}
+
+/* (b) a term change during the hold: a node re-elected in a later term is refused, and the cap is lifted. */
+static void test_k389_term_change_refused(void)
+{
+    struct net n = { .n = 3 };
+    struct efs_raft_store *st[3];
+    struct app app[3];
+    uint64_t ia = 0, term = 0, iz = 0;
+    int lid, nid;
+    uint8_t cz = 'Z';
+
+    k389_three(&n, st, app);
+    lid = k389_step_down(&n, &ia, &term);
+    nid = leader_id(&n);
+    n.drop[nid] = 1;
+    n.isolate[nid] = 1;
+    CHECK(elect(&n, 30) == 1 && leader_id(&n) == lid, "old node is leader again in a later term");
+    n.drop[nid] = 0;
+    n.isolate[nid] = 0;
+    CHECK(efs_raft_term(n.r[lid]) != term, "the re-election moved the term");
+    CHECK(efs_raft_role(n.r[lid]) == EFS_RAFT_LEADER, "still leader when the hold releases");
+    CHECK(efs_raft_fault_release(n.r[lid], ia, term) == EFS_ERR_NOT_PRIMARY, "release with the held term is refused after a term change");
+    CHECK(efs_raft_propose(n.r[lid], &cz, 1, &iz) == EFS_OK && iz > ia, "fresh append after the refused release");
+    elect(&n, 8);
+    CHECK(efs_raft_commit(n.r[lid]) >= iz, "fresh append commits: the refused release lifted the cap");
+    k389_free(&n, st);
+}
+
 /* K389 hold check at index 1 (EFS_FAULTS): efs_raft_fault_cap refuses held_ix <= 1 (the cap would be 0, which lifts
  * it), so the caller submits at once: the entry commits without any release, and no cap is left set. */
 static void test_k389_cap_index_one_refused(void)
@@ -4931,6 +5043,8 @@ int main(int argc, char **argv)
 #if EFS_FAULTS
     RUN(test_k389_ceiling_holds_second);
     RUN(test_k389_cap_index_one_refused);
+    RUN(test_k389_release_after_step_down);
+    RUN(test_k389_term_change_refused);
 #endif
     for (ack_window_fixture_mode=0;ack_window_fixture_mode<(g_list?1:2);ack_window_fixture_mode++) {
         RUN(test_wall_heartbeat_coarse_pump);

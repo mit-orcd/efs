@@ -7196,7 +7196,7 @@ static int host_propose_impl(struct efs_raft_host *h, uint8_t group,
         }
         if (efs_raft_role(r) == EFS_RAFT_LEADER) {
 #if EFS_FAULTS
-            uint64_t held_ix = 0;
+            uint64_t held_ix = 0, held_term = 0;
             int held = !solo && host_giveup_held(cmd, clen);
             if (held)
                 rc = efs_raft_propose_local(r, cmd, clen, &held_ix);
@@ -7213,18 +7213,15 @@ static int host_propose_impl(struct efs_raft_host *h, uint8_t group,
                 /* h->mu is released while held: heartbeats and replies keep running. Released, the entry is submitted. */
                 if (idx) *idx = held_ix;
                 /* efs_raft_fault_cap (above) set the ceiling below held_ix: other proposals cannot send or commit it. */
+                held_term = efs_raft_term(r);
                 fprintf(stderr, "k389-held type=%u index=%llu\n", (unsigned)cmd[0], (unsigned long long)held_ix);
                 pthread_mutex_unlock(&h->mu);
                 host_fault_hold_file("EFS_FAULT_RAFT_GIVEUP_FIFO");
                 pthread_mutex_lock(&h->mu);
                 fprintf(stderr, "k389-released type=%u index=%llu\n", (unsigned)cmd[0], (unsigned long long)held_ix);
                 r = host_group_retired(h, group) ? NULL : group_raft(h, group);
-                if (!r || efs_raft_role(r) != EFS_RAFT_LEADER) {
-                    rc = EFS_ERR_NOT_PRIMARY;
-                } else {
-                    efs_raft_fault_ceiling(r, 0);
-                    rc = efs_raft_submit(r, held_ix);
-                }
+                /* Lifts the cap on every path, then submits only if still leader in held_term (a step-down and re-election truncates held_ix). */
+                rc = efs_raft_fault_release(r, held_ix, held_term);
             }
 #endif
             if (rc == EFS_OK && term)
