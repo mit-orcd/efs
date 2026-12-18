@@ -1830,6 +1830,7 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k252_mounted.py
 	python3 tests/test_k249_close_slot_put.py
 	python3 tests/test_k135_refused_full_put.py
+	python3 tests/test_k383c_recovery_hold.py
 	EFS_B_PHASES=grow-a python3 tests/test_b_geometry.py
 	EFS_B_PHASES=grow-b python3 tests/test_b_geometry.py
 	EFS_B_PHASES=full python3 tests/test_b_geometry.py
