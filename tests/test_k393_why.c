@@ -10,19 +10,21 @@
 
 int main(void)
 {
-    assert(strcmp(efs_degraded_reason(-1), "no-spare") == 0);
+    assert(strcmp(efs_degraded_reason(-2), "unreachable") == 0 && "no re-place tried: a spare may exist");
+    assert(strcmp(efs_degraded_reason(-1), "no-spare") == 0 && "re-place found no spare");
     assert(strcmp(efs_degraded_reason(0), "none") == 0);
     assert(strcmp(efs_degraded_reason(1), "hard") == 0);
     assert(strcmp(efs_degraded_reason(2), "budget") == 0);
     assert(strcmp(efs_degraded_reason(3), "busy") == 0);
     assert(strcmp(efs_degraded_reason(4), "local") == 0 && "failed==4 must not log as none");
     assert(strcmp(efs_degraded_reason(5), "none") == 0 && "out of range keeps the old fallback");
-    assert(strcmp(efs_degraded_reason(-2), "none") == 0);
+    assert(strcmp(efs_degraded_reason(-3), "none") == 0);
     fprintf(stderr, "K393 why: failed==4 -> %s, failed==5 -> %s\n", efs_degraded_reason(4), efs_degraded_reason(5));
 
     efs_degraded_count(4); efs_degraded_count(4); efs_degraded_count(4);
     efs_degraded_count(2);
     efs_degraded_count(-1); efs_degraded_count(-1);
+    efs_degraded_count(-2);
     efs_degraded_count(9);
 
     FILE *f = tmpfile();
@@ -35,8 +37,8 @@ int main(void)
     char line[256] = "";
     assert(fgets(line, sizeof(line), f));
     fprintf(stderr, "%s", line);
-    assert(strcmp(line, "efs: degraded acknowledgements at unmount: no-spare=2 none=1 hard=0 "
-                        "budget=1 busy=0 local=3\n") == 0);
+    assert(strcmp(line, "efs: degraded acknowledgements at unmount: unreachable=1 no-spare=2 "
+                        "none=1 hard=0 budget=1 busy=0 local=3\n") == 0);
     fclose(f);
     puts("K393 why: failed==4 has its own reason and the totals print once at unmount PASS");
     return 0;

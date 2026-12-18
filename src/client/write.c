@@ -6309,6 +6309,7 @@ static int put_fragments_parallel_body(efs_ino_t ino, uint32_t chunk_index,
         rc = put_fragments_parallel_run(ticket, fragments, &quota_mask, ack_seq, ack_epoch,
                                         ack_pos, &away_mask, &own);
         efs_put_phase_end(run_phase,rc);
+        int away_why = -2; /* unreachable: no re-place was tried (placement limit or deadline) */
         if (rc == EFS_OK && away_mask && placement < EFS_NUM_FRAGMENTS - 1 &&
             !efs_client_rpc_past_deadline()) {
             /* K35: a member failed hard and the stripe was acknowledged on
@@ -6337,10 +6338,11 @@ static int put_fragments_parallel_body(efs_ino_t ino, uint32_t chunk_index,
                 memset(ticket, 0, sizeof(*ticket));
                 continue;
             }
+            away_why = -1; /* no spare: the re-place found none */
             memcpy(nodes, before, sizeof(before));
         }
         if (rc == EFS_OK && away_mask) /* stays on two fragments */
-            rc = degraded_record(ino, chunk_index, ticket->object, ticket->nodes, away_mask, -1);
+            rc = degraded_record(ino, chunk_index, ticket->object, ticket->nodes, away_mask, away_why);
         if (rc == EFS_OK) {
             /* K35: fsync proves this object from its acknowledgements. */
             struct efs_put_phase_token stripe_phase=efs_put_phase_begin(EFS_PP_STRIPE);
