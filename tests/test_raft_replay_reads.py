@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Real durable replay: bounded reads, boundary payloads and nondestructive EIO."""
+from sanitize_env import libefs  # K416: the libefs.a this harness links
 from pathlib import Path
 import hashlib,os,re,struct,subprocess,sys,tempfile,zlib
 if sys.platform!='linux':
@@ -45,7 +46,7 @@ for i in range(1,1025):
  blob.extend(struct.pack('>II',zlib.crc32(body),len(body))+body)
 with tempfile.TemporaryDirectory(prefix='efs-raft-replay-') as td:
  p=Path(td);(p/'test.c').write_text(driver);(p/'fault.c').write_text(fault)
- subprocess.run(['cc','-std=gnu11','-Wall','-Wextra','-Werror','-I'+str(root/'include'),str(p/'test.c'),str(root/'libefs.a'),'-pthread','-lm','-ldl','-o',str(p/'test')],check=True)
+ subprocess.run(['cc','-std=gnu11','-Wall','-Wextra','-Werror','-I'+str(root/'include'),str(p/'test.c'),libefs(),'-pthread','-lm','-ldl','-o',str(p/'test')],check=True)
  subprocess.run(['cc','-shared','-fPIC','-Wall','-Wextra','-Werror',str(p/'fault.c'),'-ldl','-o',str(p/'fault.so')],check=True)
  for label,extra in [('normal',{}),('eintr',{'EFS_TEST_REPLAY_EINTR':'1'}),('short',{'EFS_TEST_REPLAY_SHORT':'1'}),('io',{'EFS_TEST_REPLAY_FAIL':'2'})]:
   folder=p/label;folder.mkdir();log=folder/'raft.log';log.write_bytes(blob);before=hashlib.sha256(blob).digest()

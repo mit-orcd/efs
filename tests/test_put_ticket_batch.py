@@ -11,14 +11,13 @@ mask names exactly the retired tickets. Malformed frames (one ticket, too
 many, two sessions, a repeated sequence, unsorted settle) and a ticket of
 another group are refused before any proposal and by apply, which changes
 nothing then. A group this host does not serve is forwarded unchanged."""
+from sanitize_env import libefs  # K416: the libefs.a this harness links
 from pathlib import Path
 import os, shlex, subprocess, sys, tempfile
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from sanitize_env import cflags, timeout, wrap  # noqa: E402
 import csrc
 root = Path(__file__).resolve().parents[1]
-if not (root / 'libefs.a').exists():
-    sys.exit('build libefs.a first (make libefs.a)')
 s = csrc.module('raft_host')
 def fn(head):
     a = s.index(head)
@@ -218,6 +217,6 @@ with tempfile.TemporaryDirectory(prefix='efs-ticket-batch-') as d:
     p = Path(d) / 't.c'
     p.write_text(code)
     subprocess.run(shlex.split(os.environ.get('CC', 'cc')) + ['-std=gnu11', '-g', '-Wall', '-Wextra', '-Werror',
-                   *cflags(), '-I' + str(root / 'include'), str(p), str(root / 'libefs.a'), '-pthread', '-lm', '-ldl',
+                   *cflags(), '-I' + str(root / 'include'), str(p), libefs(), '-pthread', '-lm', '-ldl',
                    '-o', str(p.with_suffix(''))], check=True)
     subprocess.run(wrap() + [str(p.with_suffix(''))], check=True, timeout=timeout(30))

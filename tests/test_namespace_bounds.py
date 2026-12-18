@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Production ancestry walk: exact shared-shard guards and bounded rejection."""
+from sanitize_env import libefs  # K416: the libefs.a this harness links
 from pathlib import Path
 import subprocess,tempfile,re
 import csrc
@@ -109,6 +110,6 @@ int main(void) {
 '''
 with tempfile.TemporaryDirectory(prefix='efs-namespace-bound-') as d:
  p=Path(d)/'t.c';p.write_text(code)
- subprocess.run(['cc','-O2','-Wall','-Wextra','-Werror','-D_GNU_SOURCE','-I'+str(root/'include'),str(p),str(root/'libefs.a'),'-pthread','-lm','-ldl','-o',str(p.with_suffix(''))],check=True)
+ subprocess.run(['cc','-O2','-Wall','-Wextra','-Werror','-D_GNU_SOURCE','-I'+str(root/'include'),str(p),libefs(),'-pthread','-lm','-ldl','-o',str(p.with_suffix(''))],check=True)
  subprocess.run([str(p.with_suffix(''))],check=True,timeout=10)
 print('namespace: 65/144 same-shard guards, 145 OVERFLOW, deep observed cycle INVAL, ReadIndex IO, participant boundary, record ceiling PASS')

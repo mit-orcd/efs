@@ -13,7 +13,19 @@ the gate's tree is built with them (tests/sanitizer_check.sh).
     from sanitize_env import cflags, wrap
     subprocess.run(cc + cflags() + [...]); subprocess.run(wrap() + [exe])
 """
-import os, shlex
+import os, shlex, sys
+from pathlib import Path
+
+
+def libefs():
+    """The libefs.a a harness links (K416). EFS_TEST_LIBEFS names it when set, else the tree's plain root/libefs.a.
+    A set path that does not exist is an error, never a fallback. Prints the path it returns to stderr."""
+    env = os.environ.get('EFS_TEST_LIBEFS')
+    path = Path(env) if env else Path(__file__).resolve().parents[1] / 'libefs.a'
+    if not path.is_file():
+        sys.exit('libefs: %s does not exist (EFS_TEST_LIBEFS %s)' % (path, 'set' if env else 'unset: build make libefs.a'))
+    print('libefs: linking %s' % path, file=sys.stderr)
+    return str(path)
 
 
 def cflags():

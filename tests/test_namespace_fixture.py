@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Salted production placement must build the exact live namespace envelope."""
+from sanitize_env import libefs  # K416: the libefs.a this harness links
 from pathlib import Path
 import os,subprocess,tempfile,ast
 root=Path(__file__).resolve().parents[1]
@@ -16,7 +17,7 @@ def module_stores(nodes):
 assert not functions.intersection(module_stores(tree.body)),functions.intersection(module_stores(tree.body))
 with tempfile.TemporaryDirectory(prefix='efs-namespace-fixture-') as tmp:
     binary=Path(tmp)/'names'
-    subprocess.run(['cc','-Wall','-Wextra','-Werror','-I'+str(root/'include'),str(helper),str(root/'libefs.a'),'-pthread','-lm','-ldl','-libverbs','-o',str(binary)],check=True)
+    subprocess.run(['cc','-Wall','-Wextra','-Werror','-I'+str(root/'include'),str(helper),libefs(),'-pthread','-lm','-ldl','-libverbs','-o',str(binary)],check=True)
     for salt in (0,1,0xffffffffffffffff,0x123456789abcdef0,0xa55aa55a):
         used={1};parent=1
         for index in range(145):

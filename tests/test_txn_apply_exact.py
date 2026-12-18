@@ -3,6 +3,7 @@
 
 Compiles the production host_apply (with its incompatible-group state,
 apply scope and applied-index cursor) and the production apply_txn_cmd
+from sanitize_env import libefs  # K416: the libefs.a this harness links
 from src/server/raft_host.c over libefs.a and a real on-disk KV LSM. The
 dispatch stand-in forwards transaction tags to apply_txn_cmd, which is all
 host_apply_dispatch does for them.
@@ -277,5 +278,5 @@ with tempfile.TemporaryDirectory(prefix='efs-txn-apply-exact-') as d:
     d = Path(d); cc = shlex.split(os.environ.get('CC', 'cc'))
     flags = ['-std=gnu11', '-Wall', '-Wextra', '-Werror', '-D_GNU_SOURCE', '-I'+str(root/'include'), '-I'+str(root/'src/common')]
     (d/'t.c').write_text(code)
-    subprocess.run(cc+flags+[str(d/'t.c'), str(root/'libefs.a'), '-pthread', '-lm', '-ldl', '-o', str(d/'t')], check=True)
+    subprocess.run(cc+flags+[str(d/'t.c'), libefs(), '-pthread', '-lm', '-ldl', '-o', str(d/'t')], check=True)
     subprocess.run([str(d/'t'), str(d/'kv')], check=True, timeout=120)

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """A fresh-fold oracle must reject silent fallback in real dirty-path coverage."""
+from sanitize_env import libefs  # K416: the libefs.a this harness links
 from pathlib import Path
 import os
 import subprocess
@@ -28,7 +29,7 @@ with tempfile.TemporaryDirectory(prefix='efs-dirty-fallback-') as directory:
     command = [os.environ.get('CC', 'cc'), '-O1', '-g', '-std=gnu11',
                '-D_GNU_SOURCE', '-I'+str(root/'include'), '-I'+str(root/'src/meta'),
                '-I'+str(root/'src/common'), '-I'+str(root/'deps/blake3'), '-I'+str(root), '-I'+str(root/'tests'),
-               str(test), str(root/'libefs.a'), '-lpthread', '-lm', '-ldl', '-libverbs',
+               str(test), libefs(), '-lpthread', '-lm', '-ldl', '-libverbs',
                '-o', str(binary)]
     subprocess.run(command, check=True, capture_output=True)
     result = subprocess.run([str(binary)], env=dict(os.environ, TMPDIR=str(work)), capture_output=True, timeout=120)

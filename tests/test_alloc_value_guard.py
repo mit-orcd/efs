@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Execute the host allocator guard with equal values/different sidecars and races."""
+from sanitize_env import libefs  # K416: the libefs.a this harness links
 from pathlib import Path
 import os, shlex, subprocess, tempfile
 import csrc
@@ -61,7 +62,7 @@ int main(void)
 with tempfile.TemporaryDirectory(prefix='efs-alloc-value-') as directory:
     path = Path(directory) / 'gate.c'
     path.write_text(code)
-    subprocess.run(shlex.split(os.environ.get('CC', 'cc')) + ['-std=gnu11', '-Wall', '-Wextra', '-Werror', '-I' + str(root / 'include'), str(path), str(root / 'libefs.a'), '-pthread', '-lm', '-ldl', '-o', str(path.with_suffix(''))], check=True)
+    subprocess.run(shlex.split(os.environ.get('CC', 'cc')) + ['-std=gnu11', '-Wall', '-Wextra', '-Werror', '-I' + str(root / 'include'), str(path), libefs(), '-pthread', '-lm', '-ldl', '-o', str(path.with_suffix(''))], check=True)
     subprocess.run([str(path.with_suffix(''))], check=True, timeout=5)
 print('allocator guard: equal bytes/different versions, concurrent advance, absent key and malformed watermark PASS')
 

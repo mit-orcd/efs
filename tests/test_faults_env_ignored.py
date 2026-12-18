@@ -9,12 +9,11 @@ removed EFS_KV_COMPACT_DIE is refused, not ignored (A6,
 tests/test_env_removed.py).
 
 Usage: make libefs.a && python3 tests/test_faults_env_ignored.py"""
+from sanitize_env import libefs  # K416: the libefs.a this harness links
 from pathlib import Path
 import os, subprocess, sys, tempfile
 import csrc
 root = Path(__file__).resolve().parents[1]
-if not (root / 'libefs.a').exists():
-    sys.exit('build libefs.a first (make libefs.a)')
 for f, prog in (('src/server/efsd.c', 'efsd'), ('efs_fuse', 'efs-fuse')):
     s = csrc.module('efs_fuse') if f == 'efs_fuse' else (root / f).read_text()
     m = s[s.index('int main(int argc, char **argv)'):]
@@ -33,7 +32,7 @@ with tempfile.TemporaryDirectory(prefix='efs-faults-env-') as d:
     p.write_text(code)
     exe = str(p.with_suffix(''))
     subprocess.run(['cc', '-std=gnu11', '-Wall', '-Wextra', '-Werror', '-I' + str(root / 'include'),
-                    str(p), str(root / 'libefs.a'), '-pthread', '-lm', '-o', exe], check=True)
+                    str(p), libefs(), '-pthread', '-lm', '-o', exe], check=True)
     env = {k: v for k, v in os.environ.items() if not k.startswith(('EFS_FAULT', 'EFS_KV_'))}
     r = subprocess.run([exe], env=env, capture_output=True, text=True, check=True)
     assert r.stdout == 'n=0\n' and r.stderr == '', r

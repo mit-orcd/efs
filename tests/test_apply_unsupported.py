@@ -8,6 +8,7 @@ Decoder slices (DIR, TXN) and the dispatch fall-through are checked too.
 Not covered here: the Raft core retry loop and service refusal on a running
 host (proposal/read gates are checked by source shape only).
 """
+from sanitize_env import libefs  # K416: the libefs.a this harness links
 from pathlib import Path
 import os, re, shlex, subprocess, tempfile
 import csrc
@@ -351,10 +352,10 @@ with tempfile.TemporaryDirectory(prefix='efs-apply-unsupported-') as d:
     flags = ['-std=gnu11', '-Wall', '-Wextra', '-Werror', '-D_GNU_SOURCE', '-I'+str(root/'include'), '-I'+str(root/'src/common')]
     (d/'apply.c').write_text(code)
     (d/'fault.c').write_text('#include "../src/kv/kv_lsm_internal.h"\nvoid fail_batch(struct efs_kv *kv) { ((struct kv_lsm *)kv->ctx)->fail_next_batch=1; }\n')
-    subprocess.run(cc+flags+[str(d/'apply.c'), str(d/'fault.c'), str(root/'libefs.a'), '-pthread', '-lm', '-ldl', '-o', str(d/'apply')], check=True)
+    subprocess.run(cc+flags+[str(d/'apply.c'), str(d/'fault.c'), libefs(), '-pthread', '-lm', '-ldl', '-o', str(d/'apply')], check=True)
     subprocess.run([str(d/'apply'), str(d/'kv')], check=True, timeout=60)
     (d/'ns.c').write_text(nsprog)
-    subprocess.run(cc+flags+[str(d/'ns.c'), str(root/'libefs.a'), '-pthread', '-lm', '-ldl', '-o', str(d/'ns')], check=True)
+    subprocess.run(cc+flags+[str(d/'ns.c'), libefs(), '-pthread', '-lm', '-ldl', '-o', str(d/'ns')], check=True)
     subprocess.run([str(d/'ns')], check=True, timeout=60)
     (d/'dir.c').write_text(decoders)
     subprocess.run(cc+flags+[str(d/'dir.c'), '-o', str(d/'dir')], check=True)

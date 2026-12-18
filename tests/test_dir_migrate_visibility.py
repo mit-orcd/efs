@@ -10,6 +10,7 @@ Default expects all96 names at that cut and FAILS on the demonstrated defect.
 --expect-gap is a negative control: success means the95-name gap reproduced,
 not that the product passed. Never run this against a preserved store.
 """
+from sanitize_env import libefs  # K416: the libefs.a this harness links
 import argparse
 import os
 from pathlib import Path
@@ -112,7 +113,7 @@ with tempfile.TemporaryDirectory(prefix='efs-dir-migrate-gap-') as tmp:
     path.write_text(head + source[start:end] + tail)
     subprocess.run(shlex.split(os.environ.get('CC', 'cc')) +
                    ['-O2', '-DEXPECTED=' + ('95' if args.expect_gap else '96'),
-                    '-I' + str(root / 'include'), str(path), str(root / 'libefs.a'),
+                    '-I' + str(root / 'include'), str(path), libefs(),
                     '-pthread', '-lm', '-o', str(path.with_suffix(''))], check=True)
     subprocess.run([str(path.with_suffix(''))], check=True, timeout=30)
 print('REPRODUCED GAP (negative control)' if args.expect_gap else

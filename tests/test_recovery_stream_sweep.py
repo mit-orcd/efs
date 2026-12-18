@@ -2,6 +2,7 @@
 """K140: recovery (rv_ledgers, the actual function sliced from src/server/recovery.c) sweeps stream
 certificates and crashed-seal temporaries at startup, also on a member that has no meta/put-session
 directory. Deleting the call, or returning before it on ENOENT, leaves the planted files."""
+from sanitize_env import libefs  # K416: the libefs.a this harness links
 import os, shlex, shutil, subprocess, tempfile
 from pathlib import Path
 root = Path(__file__).resolve().parents[1]
@@ -46,6 +47,6 @@ int main(int argc,char **argv) {
 d = Path(tempfile.mkdtemp(prefix='efs-recovery-stream-'))
 p = d/'test.c'; p.write_text(code); store = d/'store'; store.mkdir()
 flags=['-std=gnu11','-D_GNU_SOURCE','-O1','-g','-I'+str(root/'include'),'-I'+str(root/'src/server'),'-I'+str(root/'src/common'),'-I'+str(root/'deps/blake3')]
-subprocess.run(shlex.split(os.environ.get('CC','cc'))+flags+[str(p),str(root/'libefs.a'),'-lpthread','-lm','-ldl','-o',str(d/'test')],check=True)
+subprocess.run(shlex.split(os.environ.get('CC','cc'))+flags+[str(p),libefs(),'-lpthread','-lm','-ldl','-o',str(d/'test')],check=True)
 subprocess.run([str(d/'test'),str(store)],check=True,timeout=30)
 shutil.rmtree(d)

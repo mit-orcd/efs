@@ -18,6 +18,7 @@ EFS_FAULT_LOCK_WAITERS_FILE ("n=<queued nodes>" and one line per node) on every 
            comes after the owner's unlock; after the unlock another owner takes the lock;
   leader   the leader changes while the request waits: the old leader's node goes, the resend queues once on the new
            leader (never once on each), and the grant happens once."""
+from sanitize_env import libefs  # K416: the libefs.a this harness links
 import os, re, select, subprocess, sys, tempfile, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -71,7 +72,7 @@ class Driver:
     def __init__(self, c, work, env):
         src = root / 'tests/k120_flock_resend.c'
         cmd = ['cc', '-O2', '-g', '-std=gnu11', '-D_GNU_SOURCE', '-I' + str(root / 'include'),
-               '-I' + str(root / 'src/client'), '-I' + str(root / 'src/common'), *os.environ.get('K120_CFLAGS', '').split(), str(src), str(root / 'libefs.a'),
+               '-I' + str(root / 'src/client'), '-I' + str(root / 'src/common'), *os.environ.get('K120_CFLAGS', '').split(), str(src), libefs(),
                '-lpthread', '-lm', '-ldl', '-libverbs', '-o', str(work / 'driver')]
         subprocess.run(cmd, check=True)
         self.p = subprocess.Popen([str(work / 'driver'), c.ep(1)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,

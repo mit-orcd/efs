@@ -23,12 +23,11 @@ Three storage members are modelled as in tests/test_put_orphan.c.
    reply, leadership lost mid-pass, a KV reopen, and the old leader's
    delayed DRAIN applied after the new leader finished (a no-op).
 """
+from sanitize_env import libefs  # K416: the libefs.a this harness links
 from pathlib import Path
 import os, shlex, subprocess, sys, tempfile
 import csrc
 root = Path(__file__).resolve().parents[1]
-if not (root / 'libefs.a').exists():
-    sys.exit('build libefs.a first (make libefs.a)')
 s = csrc.module('raft_host')
 def fn(head):
     a = s.index(head)
@@ -639,7 +638,7 @@ with tempfile.TemporaryDirectory(prefix='efs-put-drain-') as d:
     p.write_text(code)
     exe = p.with_suffix('')
     subprocess.run(shlex.split(os.environ.get('CC', 'cc')) + ['-std=gnu11', '-include', str(root/'tests/k171_wait_stubs.h'), '-Wall', '-Wextra', '-Werror',
-                   '-I' + str(root / 'include'), str(p), str(root / 'libefs.a'), '-pthread', '-lm', '-ldl', '-libverbs', '-o', str(exe)], check=True)
+                   '-I' + str(root / 'include'), str(p), libefs(), '-pthread', '-lm', '-ldl', '-libverbs', '-o', str(exe)], check=True)
     kv = Path(d) / 'kv'
     kv.mkdir()
     subprocess.run([str(exe), str(kv)], check=True, timeout=60)

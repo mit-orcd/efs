@@ -5,6 +5,7 @@ The compactor is held inside a merge (a seam on its segment iterator, which only
 calls the pump makes are timed: apply_room, apply_begin..apply_end, view_pin and a require_reader that has to
 raise a capability. A flush is also published while the merge is held, and the newer rows must win after it.
 """
+from sanitize_env import libefs  # K416: the libefs.a this harness links
 import os
 from pathlib import Path
 import shlex
@@ -158,7 +159,7 @@ with tempfile.TemporaryDirectory(prefix='efs-kv-compact-no-wait-') as td:
              '-I' + str(root / 'src/kv'), '-pthread', *extra]
     subprocess.run(cc + flags + ['-Dkv_seg_iter_open=seam_iter_open', '-c', str(root / 'src/kv/kv_compact.c'),
                                  '-o', str(obj)], check=True)
-    subprocess.run(cc + flags + [str(c), str(obj), str(root / 'libefs.a'), '-lm', '-ldl', '-o', str(binary)],
+    subprocess.run(cc + flags + [str(c), str(obj), libefs(), '-lm', '-ldl', '-o', str(binary)],
                    check=True)
     subprocess.run([str(binary), str(d / 'store')], check=True, timeout=60)
     subprocess.run([str(binary), str(d / 'killed'), 'die'], check=True, timeout=60)

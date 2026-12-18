@@ -33,12 +33,11 @@ on the publication path for U >= 4.
 
 Usage: make libefs.a && python3 tests/test_k32_entry_count.py
 """
+from sanitize_env import libefs  # K416: the libefs.a this harness links
 from pathlib import Path
 import os, shlex, subprocess, sys, tempfile
 import csrc
 root = Path(__file__).resolve().parents[1]
-if not (root / 'libefs.a').exists():
-    sys.exit('build libefs.a first (make libefs.a)')
 s = csrc.module('raft_host')
 def fn(head, src=None):
     src = src or s
@@ -695,7 +694,7 @@ def build_run(d, name, src, defs, args_list, libs):
         run.check_returncode()
         out += run.stdout.splitlines()
     return out
-lib = [str(root / 'libefs.a')]
+lib = [libefs()]
 rows = []
 with tempfile.TemporaryDirectory(prefix='k32-entry-count-') as d:
     rows += build_run(d, 'a_before', server.replace('@W77@', before), [], [['before']], lib)

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Execute MKDIR's actual apply-time reservation helper under hot allocations."""
+from sanitize_env import libefs  # K416: the libefs.a this harness links
 from pathlib import Path
 import os, shlex, subprocess, tempfile
 import csrc
@@ -51,7 +52,7 @@ int main(void){
 '''
 with tempfile.TemporaryDirectory(prefix='efs-mkdir-alloc-') as td:
  p=Path(td)/'test.c';p.write_text(code)
- subprocess.run(shlex.split(os.environ.get('CC','cc'))+['-std=gnu11','-Wall','-Wextra','-Werror','-I'+str(root/'include'),str(p),str(root/'libefs.a'),'-pthread','-lm','-ldl','-o',str(p.with_suffix(''))],check=True)
+ subprocess.run(shlex.split(os.environ.get('CC','cc'))+['-std=gnu11','-Wall','-Wextra','-Werror','-I'+str(root/'include'),str(p),libefs(),'-pthread','-lm','-ldl','-o',str(p.with_suffix(''))],check=True)
  subprocess.run([str(p.with_suffix(''))],check=True,timeout=5)
 # Handler transfers authority to COMMIT/finisher before an ambiguous result;
 # early construction errors retain cleanup ownership.

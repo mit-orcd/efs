@@ -6,6 +6,7 @@ successful finish uses the real segment writer. A failed finish consumes its
 writer and must publish nothing; abrupt exit then exercises WAL recovery.
 KV_FLUSH_SOURCE may select a serial control; it must fail the overlap check.
 """
+from sanitize_env import libefs  # K416: the libefs.a this harness links
 import os
 from pathlib import Path
 import shlex
@@ -94,7 +95,7 @@ with tempfile.TemporaryDirectory(prefix='efs-kv-finish-') as td:
     obj, binary = d / 'compact.o', d / 'test'
     flags = ['-std=c99', '-D_GNU_SOURCE', '-Wall', '-Wextra', '-Werror', '-I'+str(root/'include'), '-I'+str(root/'src/kv'), '-pthread', *extra]
     subprocess.run(cc + flags + ['-Dkv_seg_w_finish=controlled_finish', '-Dpthread_create=controlled_create', '-c', str(source), '-o', str(obj)], check=True)
-    subprocess.run(cc + flags + [str(c), str(obj), str(root/'libefs.a'), '-lm', '-ldl', '-o', str(binary)], check=True)
+    subprocess.run(cc + flags + [str(c), str(obj), libefs(), '-lm', '-ldl', '-o', str(binary)], check=True)
     for mode in ('good', 'fail', 'create-fail', 'single'):
         store = d / mode
         subprocess.run([str(binary), 'write-'+mode, str(store)], check=True, timeout=30)

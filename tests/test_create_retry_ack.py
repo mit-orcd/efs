@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """A CREATE retry frees completed receipts without changing its identity."""
+from sanitize_env import libefs  # K416: the libefs.a this harness links
 from pathlib import Path
 import re
 import subprocess
@@ -68,5 +69,5 @@ with tempfile.TemporaryDirectory(prefix='efs-create-ack-') as d:
     path=Path(d)/'test.c';path.write_text(code)
     subprocess.run(['cc','-std=gnu11', '-include', str(root/'src/client/progress.h'), '-include', str(root/'tests/k171_wait_stubs.h'),'-D_GNU_SOURCE','-Wall','-Wextra','-Werror','-pthread',
                     '-I'+str(root/'include'),'-I'+str(root/'src/client'),str(path),
-                    str(root/'libefs.a'),'-ldl','-lm','-libverbs','-o',str(path.with_suffix(''))],check=True)
+                    libefs(),'-ldl','-lm','-libverbs','-o',str(path.with_suffix(''))],check=True)
     subprocess.run([str(path.with_suffix(''))],check=True)

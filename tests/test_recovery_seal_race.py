@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Actual ledger sweep must not unlink a live, held certificate seal (Linux)."""
+from sanitize_env import libefs  # K416: the libefs.a this harness links
 import os
 from pathlib import Path
 import shlex
@@ -78,7 +79,7 @@ d = Path(tempfile.mkdtemp(prefix='efs-recovery-seal-'))
 p = d/'test.c';p.write_text(code);store=d/'store';store.mkdir()
 flags=['-std=gnu11','-D_GNU_SOURCE','-O1','-g','-I'+str(root/'include'),'-I'+str(root/'src/server'),'-I'+str(root/'src/common'),'-I'+str(root/'deps/blake3')]
 if os.environ.get('EFS_TEST_SANITIZE')=='1':flags+=['-fsanitize=address,undefined','-fno-omit-frame-pointer']
-subprocess.run(shlex.split(os.environ.get('CC','cc'))+flags+[str(p),str(root/'libefs.a'),'-lpthread','-lm','-ldl','-o',str(d/'test')],check=True)
+subprocess.run(shlex.split(os.environ.get('CC','cc'))+flags+[str(p),libefs(),'-lpthread','-lm','-ldl','-o',str(d/'test')],check=True)
 subprocess.run([str(d/'test'),str(store)],check=True,timeout=30)
 import shutil
 shutil.rmtree(d)

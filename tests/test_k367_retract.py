@@ -6,6 +6,7 @@ Nothing publishes between the event and the check, so only the retraction can em
 keeps followers from electing for up to HOST_UNRESPONSIVE_TICKS. The same cell is then built against mutants that skip
 a retraction and must fail on each. Needs libefs.a.
 """
+from sanitize_env import libefs  # K416: the libefs.a this harness links
 from pathlib import Path
 import os, re, shlex, subprocess, tempfile
 import csrc
@@ -147,7 +148,7 @@ with tempfile.TemporaryDirectory() as d:
         src.write_text(main_c)
         rc.write_text(raft_c)
         subprocess.run(shlex.split(os.environ.get('CC', 'cc')) + ['-std=gnu11', '-O1', '-g', '-pthread', f'-I{root}/include',
-                       f'-I{root}/src/raft', f'-I{root}/src/common'] + cflags() + [str(src), str(rc), str(root / 'libefs.a'),
+                       f'-I{root}/src/raft', f'-I{root}/src/common'] + cflags() + [str(src), str(rc), libefs(),
                        '-lm', '-ldl', '-o', str(exe)], check=True)
         return exe
 
