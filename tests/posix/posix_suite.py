@@ -2878,53 +2878,87 @@ def efs_query(argv, deadline):
         return None
 
 
+EFS_CATALOG_CAP_PERIODS = 5  # the stop for a catalog that reports no snapshot at all
+EFS_QUERY_DEFAULT_PERIOD_S = 60  # EFS_QUERY_REFRESH_MS default (docs/using/efs-commands.md), used only with no snapshot
+
+
 def efs_wait_content(argv, d, deadline, has_content):
     """Poll an .efs query, called right after the write it must show, until its
     snapshot has the content. The catalog's generation is the refresh signal:
     the next one may have captured the tree before the write, the one after
-    cannot have, so that one lacking the content fails the case. The time
-    ceiling is derived from the catalog's own period and measured build time,
-    and only ends a case whose catalog stops refreshing."""
+    cannot have, so that one lacking the content fails the case.
+
+    The catalog counts its attempts (build_seq at each start, build_done_seq
+    when each ends, success or failure). An attempt is running while the two
+    differ. Only these counters are compared, never a clock from the server, so
+    a clock step cannot fake a running build. The reader's clock is monotonic:
+    - a "quiet" clock starts at the write and restarts at every observed change
+      of build_done_seq (a publish or a failed attempt); no build may start
+      within one period plus poll of the quiet clock;
+    - a running build is timed from when the reader first sees it running; when
+      it ends and publishes, the publish fails if that is later than twice
+      (its build time as the catalog reports it + poll) after that first sight;
+    - a publish later than one period plus twice (its build + poll) after the
+      quiet clock fails ("published late for its own build");
+    - a catalog that reports no snapshot at all is stopped after five default
+      periods. A running build that never ends is bounded only by the case wall.
+    """
     global _CASE_NOTE
-    written = changed = time.monotonic()
+    written = time.monotonic()
     mount = os.path.abspath(d)
     while not os.path.ismount(mount):
         mount = os.path.dirname(mount)
     root_stats = [sys.executable, os.path.join(mount, ".efs", "stats"), "--json"]
-    first, latest = {}, {}  # publisher boot_id -> generation
-    build = poll = 0.0
+    quiet = written        # restarts at each observed change of build_done_seq
+    st = {}                # per boot: last counters, the counter at the last change (qseq), generations, first sight
+    poll = 0.0
     while True:
         started = time.monotonic()
         result = efs_query(argv, deadline)
-        if result is not None and has_content(result):
-            _CASE_NOTE = "write to visible %.1f s" % (time.monotonic() - written)
-            return
         # A directory not indexed yet carries no snapshot: read the root's.
         reply = result if result is not None else efs_query(root_stats, deadline)
         now = time.monotonic()
         poll = max(poll, now - started + .5)
-        if reply is not None:
+        if reply is None:
+            if now - written > EFS_CATALOG_CAP_PERIODS * EFS_QUERY_DEFAULT_PERIOD_S:
+                raise Fail("catalog reported no snapshot in %d periods" % EFS_CATALOG_CAP_PERIODS)
+        else:
             snap = reply["snapshot"]
             boot, generation = snap["boot_id"], snap["generation"]
             period = snap["refresh_ms"] / 1000
-            build = max(build, reply["build"]["total_ms"] / 1000)
-            allowance = 2 * (build + poll)  # two builds, and seeing each
-            if latest.get(boot) != generation:
-                latest[boot], changed = generation, now
-            why = "period %g s, allowance %.1f s, %.1f s after the write: %s" % (
-                period, allowance, now - written, result)
-            if generation >= first.setdefault(boot, generation) + 2:
+            seq, done = snap["build_seq"], snap["build_done_seq"]  # missing: KeyError, the case fails closed
+            why = "period %g s, %.1f s after the write: %s" % (period, now - written, result)
+            if boot not in st:  # first reply: a build already running is timed from this sight
+                st[boot] = dict(seq=seq, done=done, qseq=done, gen=generation, first=generation,
+                                since=now if seq != done else None)
+            s_ = st[boot]
+            if done != s_["done"]:  # an attempt ended: a publish or a failure
+                s_["done"] = done
+                if generation != s_["gen"]:  # a publish
+                    publish_build = reply["build"]["total_ms"] / 1000
+                    allowance = 2 * (publish_build + poll)
+                    if now - quiet > period + allowance:
+                        raise Fail("published late for its own build; " + why)
+                    if s_["since"] is not None and now - s_["since"] > allowance:
+                        raise Fail("running build took longer than twice its own build time; " + why)
+                    s_["gen"] = generation
+                quiet = now                  # a failed attempt counts as a change too
+                s_["qseq"], s_["since"] = done, None  # the counter at this change: a start means seq moved past it
+            s_["seq"] = seq
+            if seq != done and s_["since"] is None:  # running, first seen now
+                s_["since"] = now
+            if generation >= s_["first"] + 2 and not (result is not None and has_content(result)):
                 raise Fail("two catalog refreshes after the write, still missing; " + why)
-            if now - changed > period + allowance or now - written > 2 * period + allowance:
-                raise Fail("catalog did not advance; " + why)
+            if seq == s_["qseq"] and now - quiet > period + poll:  # no attempt since the last change
+                raise Fail("no build started within one period plus poll after the previous change; " + why)
+        if result is not None and has_content(result):
+            _CASE_NOTE = "write to visible %.1f s" % (time.monotonic() - written)
+            return
         if now + 1.5 >= deadline:
             raise Fail("content not published within the runner's wall: %s" % result)
         time.sleep(.5)
 
 
-# The runner needs a static wall per case before the catalog can be read; the
-# case's own ceiling is derived in efs_wait_content and binds first up to a
-# refresh period of about 4 minutes.
 EFS_QUERY_RUNNER_WALL_S = 600
 _CASE_NOTE = ""  # a passing case's measurement, for its result row
 

@@ -98,6 +98,20 @@ For `kind: "restore"`, `restore_ns` measures the current process's validated
 restore; the three build-phase fields are zero. Original build timings are not
 persisted or reconstructed.
 
+`snapshot.build_seq` counts the catalog build attempts started, and
+`snapshot.build_done_seq` is set to it when an attempt ends, whether it published
+or failed (`refresh_error` is then set). An attempt is running while the two
+differ; this is the only build state a reader should compare. Both change under
+a lock-free atomic, so a query never waits for a build or for another query.
+`snapshot.build_started_ns` is the start of the latest attempt on the server's
+realtime clock, for display only: it is not compared, so a clock step cannot make
+a build look running. Both counters and the clock are zero before the first
+attempt. The case suite (`efs_wait_content`) starts a quiet clock at the write and
+restarts it at every change of `build_done_seq`, failed attempts included: no build
+may start within one refresh period plus poll of that clock, and a running build is
+timed from when the reader first sees it running. A missing field is a refusal, not
+a default.
+
 
 Dates, sizes and filters use the published **server metadata snapshot**. They
 may lag ordinary writes; the status on stderr and JSON snapshot fields report
@@ -151,9 +165,11 @@ explicit refusal, or an older snapshot with freshness/error diagnostics.
 Do not count those as a fresh-query PASS or raise refresh budgets to hide a
 failed default-profile check. Cold-query acceptance (K044, Dec 13) passes a
 case only on content: it polls until the snapshot holds the case's own write
-and fails if two catalog generations pass without it, or if no generation
-change is seen within one refresh period plus the build allowance ("catalog did
-not advance"). The ceiling is derived from the catalog's `refresh_ms`, not a
+and fails if two catalog generations pass without it, or if a publish comes later
+than one refresh period plus `2 * (its own build time + poll)` after the previous
+change ("published late for its own build"). Before any publish there is no build
+to judge, so no generation within five refresh periods fails the case ("published
+nothing within 5 periods"). The period comes from the catalog's `refresh_ms`, not a
 constant, and each passing case records its write-to-visible time.
 
 Stored-row decoder failures fence the affected metadata replica (W130/W165).

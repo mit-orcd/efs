@@ -21,7 +21,7 @@ spec.loader.exec_module(commands)
 
 def envelope(op, paths=()):
     result = dict(version=1, operation=op, complete=True, expiry="unavailable",
-                  snapshot=dict(boot_id=1, generation=2, source_ns=1, built_ns=2,
+                  snapshot=dict(boot_id=1, generation=2, source_ns=1, built_ns=2, build_started_ns=1, build_seq=1, build_done_seq=1,
                                 applied_g0=3, applied_g2=4, term_g0=5, term_g2=6,
                                 refresh_error=0, refresh_n=256, refresh_ms=2000))
     if op == "stats":
