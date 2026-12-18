@@ -1917,6 +1917,100 @@ static void test_k399_stalled_pump_drains_first(void)
     free_n(&n, st, 3);
 }
 
+static void k399_reply_from(struct net *n, int lid, int from, int success, uint64_t boot)
+{
+    struct efs_raft_msg m;
+    memset(&m, 0, sizeof(m));
+    m.type = EFS_RAFT_MSG_AE_REP;
+    m.from = from;
+    m.to = lid;
+    m.group = 0;
+    m.term = efs_raft_term(n->r[lid]);
+    m.boot_id = boot;
+    m.success = success;
+    (void)efs_raft_recv(n->r[lid], &m);
+}
+
+/* K399: only a current voter's reply is contact. Node 3 is booted but not a voter; its replies
+ * alone must not keep the leader. */
+static void test_k399_nonvoter_reply_not_contact(void)
+{
+    struct net n;
+    struct efs_raft_store *st[4];
+    struct app app[4];
+    struct efs_raft_cfg cfg;
+    boot_n(&n, st, app, &cfg, 4, 0x7);
+    n.drop[3] = 1;
+    CHECK(elect(&n, 40) == 1, "k399 nonvoter fixture elected");
+    int lid = leader_id(&n);
+    if (lid < 0) { free_n(&n, st, 4); return; }
+    n.drop[3] = 0;
+    n.drop[lid] = 1;
+    for (int t = 0; t < 3000; t++) {
+        if (t % 2 == 0)
+            k399_reply_from(&n, lid, 3, 1, 1);
+        (void)efs_raft_tick(n.r[lid]);
+    }
+    CHECK(efs_raft_role(n.r[lid]) != EFS_RAFT_LEADER,
+          "k399: a non-voter's replies do not keep the leader");
+    free_n(&n, st, 4);
+}
+
+/* K399: a reply from a stale incarnation of a voter is not contact. The voter first announces boot 2,
+ * then only boot 1 replies arrive. */
+static void test_k399_stale_incarnation_not_contact(void)
+{
+    struct net n;
+    struct efs_raft_store *st[3];
+    struct app app[3];
+    struct efs_raft_cfg cfg;
+    boot_n(&n, st, app, &cfg, 3, 0x7);
+    CHECK(elect(&n, 40) == 1, "k399 incarnation fixture elected");
+    int lid = leader_id(&n);
+    if (lid < 0) { free_n(&n, st, 3); return; }
+    int f = (lid + 1) % 3;
+    n.drop[lid] = 1;
+    k399_reply_from(&n, lid, f, 1, 2); /* the new incarnation */
+    for (int t = 0; t < 3000; t++) {
+        if (t % 2 == 0)
+            k399_reply_from(&n, lid, f, 1, 1); /* the old incarnation, delayed */
+        (void)efs_raft_tick(n.r[lid]);
+    }
+    CHECK(efs_raft_role(n.r[lid]) != EFS_RAFT_LEADER,
+          "k399: a stale-incarnation reply does not keep the leader");
+    free_n(&n, st, 3);
+}
+
+/* K399 stated limit: a delayed same-term duplicate from a current voter counts as contact while the
+ * leader still leads, because no reply type carries a send-window echo. A duplicate arriving after
+ * the leader has stepped down cannot bring it back. */
+static void test_k399_duplicate_limit(void)
+{
+    struct net n;
+    struct efs_raft_store *st[3];
+    struct app app[3];
+    struct efs_raft_cfg cfg;
+    boot_n(&n, st, app, &cfg, 3, 0x7);
+    CHECK(elect(&n, 40) == 1, "k399 duplicate fixture elected");
+    int lid = leader_id(&n);
+    if (lid < 0) { free_n(&n, st, 3); return; }
+    uint32_t window = 2u * (uint32_t)(4 + lid * 4);
+    int f = (lid + 1) % 3;
+    n.drop[lid] = 1;
+    k399_reply_from(&n, lid, f, 1, 1); /* the one fresh reply */
+    int t = 0;
+    while (t < (int)window + 4 && efs_raft_role(n.r[lid]) == EFS_RAFT_LEADER) {
+        (void)efs_raft_tick(n.r[lid]);
+        t++;
+    }
+    CHECK(efs_raft_role(n.r[lid]) != EFS_RAFT_LEADER && t <= (int)window + 2,
+          "k399: a single reply steps the leader down within one window");
+    k399_reply_from(&n, lid, f, 1, 1); /* delayed duplicate after the window */
+    CHECK(efs_raft_role(n.r[lid]) != EFS_RAFT_LEADER,
+          "k399: a duplicate after the window does not restore the leader");
+    free_n(&n, st, 3);
+}
+
 static void test_k399_deaf_leader(void)
 {
     for (int both = 0; both < 2; both++) {
@@ -5032,6 +5126,9 @@ int main(int argc, char **argv)
         RUN(test_k399_window_edge);
         RUN(test_k399_joint_needs_both_sets);
         RUN(test_k399_stalled_pump_drains_first);
+        RUN(test_k399_nonvoter_reply_not_contact);
+        RUN(test_k399_stale_incarnation_not_contact);
+        RUN(test_k399_duplicate_limit);
         RUN(test_resync_fences_elections);
         RUN(test_snapshot_rejects_delayed_compacted_prefix);
         RUN(test_read_probe_compacted_follower);

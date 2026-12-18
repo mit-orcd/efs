@@ -1998,6 +1998,18 @@ static int on_ae_req(struct efs_raft *r, const struct efs_raft_msg *in)
     return send_msg(r, &m);
 }
 
+/* K399 contact: a reply counts only from a current voter (both sets in a joint change) at its
+ * current incarnation. Delayed duplicates are not rejected: no reply type echoes a send
+ * window, so a same-term duplicate from a current voter still counts (stated limit). */
+static void heard_stamp(struct efs_raft *r, const struct efs_raft_msg *in)
+{
+    if (in->from < 0 || in->from >= EFS_RAFT_MAX_PEERS || !is_voter(r, in->from))
+        return;
+    if ((in->boot_id ? in->boot_id : 1) != r->peer_boot[in->from])
+        return;
+    r->peer_heard_tick[in->from] = r->ticks;
+}
+
 static int on_ae_rep(struct efs_raft *r, const struct efs_raft_msg *in)
 {
     if (maybe_step_down(r, in->term) < 0) return EFS_ERR_IO;
@@ -2006,7 +2018,7 @@ static int on_ae_rep(struct efs_raft *r, const struct efs_raft_msg *in)
     if (in->from < 0 || in->from >= EFS_RAFT_MAX_PEERS)
         return EFS_OK;
     r->peer_reply_seq[in->from] = ++r->reply_seq;
-    r->peer_heard_tick[in->from] = r->ticks; /* refusals count: the link works */
+    heard_stamp(r, in); /* refusals count: the link works */
     /* A commit probe echoes vote_granted. Clearing inflight here would
      * forget an entry batch that is still unanswered. */
     if (!in->vote_granted) {
@@ -2442,7 +2454,7 @@ static int on_snap_rep(struct efs_raft *r, const struct efs_raft_msg *in)
         return EFS_OK;
     if (in->from < 0 || in->from >= EFS_RAFT_MAX_PEERS)
         return EFS_OK;
-    r->peer_heard_tick[in->from] = r->ticks;
+    heard_stamp(r, in);
     r->ae_inflight[in->from] = 0;
     if (!in->success) {
         if (getenv("EFS_RAFT_DBG"))
@@ -3703,7 +3715,7 @@ int efs_raft_read_control(struct efs_raft *r,const struct efs_raft_msg *in)
     int current=r->read_in_flight==1 && in->last_log_index==r->read_round &&
         r->read_cfg_old==r->log_old && r->read_cfg_new==r->log_new;
     if (!accounted && !current)return 0;
-    r->peer_heard_tick[in->from]=r->ticks;
+    heard_stamp(r, in);
     if (accounted) {
         r->peer_ack_bits|=1u<<in->from;
         r->peer_ack_tick[in->from]=r->ticks;
