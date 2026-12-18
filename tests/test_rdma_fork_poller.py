@@ -44,7 +44,8 @@ assert 'goto out;' in tail and 'return 1;' not in tail, 'session failure must ta
 # the serving process too, not just the session's completion-poller start.
 main = body(fuse, 'int main(int argc, char **argv)')
 assert 'efs_transport_startup(' not in main, 'launcher must not open the RDMA device'
-bootstrap = body(fuse, 'static int efs_fuse_bootstrap(const char **nodes, uint32_t node_count)')
+# K414: efs_fuse_bootstrap is a deadline wrapper; the transport startup is in its body.
+bootstrap = body(fuse, 'static int efs_fuse_bootstrap_body(const char **nodes, uint32_t node_count)')
 assert 'efs_transport_startup("efs-fuse")' in bootstrap
 boot_at = main_mt.index('efs_fuse_bootstrap(nodes, node_count)')
 assert main_mt.index('setsid();') < boot_at < sess_at
