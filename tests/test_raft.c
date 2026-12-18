@@ -1768,6 +1768,132 @@ static void tick_all(struct net *n, int ticks)
         for (int i = 0; i < n->n; i++) (void)efs_raft_tick(n->r[i]);
 }
 
+static void k399_reply(struct net *n, int lid, int from, int success)
+{
+    struct efs_raft_msg m;
+    memset(&m, 0, sizeof(m));
+    m.type = EFS_RAFT_MSG_AE_REP;
+    m.from = from;
+    m.to = lid;
+    m.group = 0;
+    m.term = efs_raft_term(n->r[lid]);
+    m.boot_id = 1;
+    m.success = success;
+    (void)efs_raft_recv(n->r[lid], &m);
+}
+
+/* K399: a refusal (the follower's log is behind) proves the link works, so it keeps the leader. */
+static void test_k399_refusal_counts_as_heard(void)
+{
+    struct net n;
+    struct efs_raft_store *st[3];
+    struct app app[3];
+    struct efs_raft_cfg cfg;
+    boot_n(&n, st, app, &cfg, 3, 0x7);
+    CHECK(elect(&n, 40) == 1, "k399 refusal fixture elected");
+    int lid = leader_id(&n);
+    if (lid < 0) { free_n(&n, st, 3); return; }
+    n.drop[lid] = 1;
+    for (int t = 0; t < 3000; t++) {
+        if (t % 50 == 0) {
+            k399_reply(&n, lid, (lid + 1) % 3, 0);
+            k399_reply(&n, lid, (lid + 2) % 3, 0);
+        }
+        (void)efs_raft_tick(n.r[lid]);
+    }
+    CHECK(efs_raft_role(n.r[lid]) == EFS_RAFT_LEADER, "k399: refusals keep a leader whose followers answer");
+    free_n(&n, st, 3);
+}
+
+/* K399: one follower heard every gap ticks. The leader keeps its role at a gap of 2*election_ticks
+ * and steps down at one more tick. */
+static void test_k399_window_edge(void)
+{
+    for (int pass = 0; pass < 2; pass++) {
+        struct net n;
+        struct efs_raft_store *st[3];
+        struct app app[3];
+        struct efs_raft_cfg cfg;
+        boot_n(&n, st, app, &cfg, 3, 0x7);
+        CHECK(elect(&n, 40) == 1, "k399 window fixture elected");
+        int lid = leader_id(&n);
+        if (lid < 0) { free_n(&n, st, 3); return; }
+        uint32_t et = (uint32_t)(4 + lid * 4);
+        uint32_t gap = 2u * et + (uint32_t)pass;
+        int stepped = 0;
+        n.drop[lid] = 1;
+        for (uint32_t t = 0; t < 20u * gap; t++) {
+            if (t % gap == 0)
+                k399_reply(&n, lid, (lid + 1) % 3, 1);
+            (void)efs_raft_tick(n.r[lid]);
+            if (efs_raft_role(n.r[lid]) != EFS_RAFT_LEADER) { stepped = 1; break; }
+        }
+        if (pass == 0)
+            CHECK(!stepped, "k399: a reply exactly 2*election_ticks old keeps the leader");
+        else
+            CHECK(stepped, "k399: a reply older than 2*election_ticks no longer keeps the leader");
+        free_n(&n, st, 3);
+    }
+}
+
+/* K399: during a joint change (3 -> 4) the leader needs a majority of both sets: old 2 of 3 and
+ * new 3 of 4. One follower heard is not enough; two followers heard are. */
+static void test_k399_joint_needs_both_sets(void)
+{
+    for (int two = 0; two < 2; two++) {
+        struct net n;
+        struct efs_raft_store *st[4];
+        struct app app[4];
+        struct efs_raft_cfg cfg;
+        boot_n(&n, st, app, &cfg, 4, 0x7);
+        n.drop[3] = 1;
+        CHECK(elect(&n, 40) == 1, "k399 joint fixture elected");
+        int lid = leader_id(&n);
+        if (lid < 0) { free_n(&n, st, 4); return; }
+        n.hold_ae_replies = 1; /* the joint entry cannot commit: no reply reaches the leader */
+        CHECK(efs_raft_change(n.r[lid], 0xf) == EFS_OK, "k399 joint change started");
+        n.drop[lid] = 1;
+        k399_reply(&n, lid, (lid + 1) % 3, 1);
+        if (two)
+            k399_reply(&n, lid, (lid + 2) % 3, 1);
+        for (int t = 0; t < 40; t++)
+            (void)efs_raft_tick(n.r[lid]);
+        if (two)
+            CHECK(efs_raft_role(n.r[lid]) == EFS_RAFT_LEADER,
+                  "k399 joint: a majority of both sets keeps the leader");
+        else
+            CHECK(efs_raft_role(n.r[lid]) != EFS_RAFT_LEADER,
+                  "k399 joint: a majority of the old set alone does not keep the leader");
+        free_n(&n, st, 4);
+    }
+}
+
+/* K399: a stalled pump. Ticks do not advance while it is stalled; the replies that queued
+ * meanwhile drain before the first tick after it, so the leader is kept. */
+static void test_k399_stalled_pump_drains_first(void)
+{
+    struct net n;
+    struct efs_raft_store *st[3];
+    struct app app[3];
+    struct efs_raft_cfg cfg;
+    boot_n(&n, st, app, &cfg, 3, 0x7);
+    CHECK(elect(&n, 40) == 1, "k399 stall fixture elected");
+    int lid = leader_id(&n);
+    if (lid < 0) { free_n(&n, st, 3); return; }
+    n.drop[lid] = 1;
+    uint32_t et = (uint32_t)(4 + lid * 4);
+    for (int w = 0; w < 10; w++) {
+        for (uint32_t t = 0; t < 2u * et; t++)
+            (void)efs_raft_tick(n.r[lid]);
+        /* stalled: no ticks; the replies sit in the inbox and drain before the next tick */
+        k399_reply(&n, lid, (lid + 1) % 3, 1);
+        (void)efs_raft_tick(n.r[lid]);
+        CHECK(efs_raft_role(n.r[lid]) == EFS_RAFT_LEADER, "k399 stall: drained replies keep the leader");
+        if (efs_raft_role(n.r[lid]) != EFS_RAFT_LEADER) break;
+    }
+    free_n(&n, st, 3);
+}
+
 static void test_k399_deaf_leader(void)
 {
     for (int both = 0; both < 2; both++) {
@@ -4879,6 +5005,10 @@ int main(int argc, char **argv)
         RUN(test_beat_probe);
         RUN(test_listener_starved);
         RUN(test_k399_deaf_leader);
+        RUN(test_k399_refusal_counts_as_heard);
+        RUN(test_k399_window_edge);
+        RUN(test_k399_joint_needs_both_sets);
+        RUN(test_k399_stalled_pump_drains_first);
         RUN(test_resync_fences_elections);
         RUN(test_snapshot_rejects_delayed_compacted_prefix);
         RUN(test_read_probe_compacted_follower);
