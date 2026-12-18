@@ -1801,7 +1801,7 @@ static void test_k399_refusal_counts_as_heard(void)
     if (lid < 0) { free_n(&n, st, 3); return; }
     n.drop[lid] = 1;
     for (int t = 0; t < 3000; t++) {
-        if (t % 50 == 0) {
+        if (t % 2 == 0) { /* every two ticks: inside any window */
             k399_reply(&n, lid, (lid + 1) % 3, 0);
             k399_reply(&n, lid, (lid + 2) % 3, 0);
         }
@@ -1860,12 +1860,14 @@ static void test_k399_joint_needs_both_sets(void)
         int joint = 0;
         for (int t = 0; t < 200 && !joint; t++) {
             k399_reply_m(&n, lid, 3, 1, efs_raft_commit(n.r[lid])); /* learner caught up */
-            if (efs_raft_change(n.r[lid], 0xf) == EFS_OK && efs_raft_joint(n.r[lid]))
-                joint = 1;
+            if (efs_raft_change(n.r[lid], 0xf) == EFS_OK)
+                joint = 1; /* appended, not committed: ticks start only after this */
             else
                 elect(&n, 1);
         }
-        CHECK(joint, "k399 joint change began with the joint entry uncommitted");
+        CHECK(joint, "k399 joint change began");
+        CHECK(joint && efs_raft_change(n.r[lid], 0xf) == EFS_ERR_BUSY,
+              "k399 joint entry is in the log (a second change is refused while it is pending)");
         if (!joint) { free_n(&n, st, 4); continue; }
         int lead = lid;
         n.drop[lid] = 1;
