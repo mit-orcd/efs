@@ -261,6 +261,26 @@ static void control_fresh(void)
     }
 }
 
+/* K407 part 2: segments listed by a MANIFEST that is then lost. The open must be refused, every segment must keep
+ * its size, and no new MANIFEST may be written. */
+static void segments_without_manifest_are_refused(void)
+{
+    struct efs_kv *kv;
+    char p[EFS_TEST_PATH + 64];
+
+    g_case = "segments and no MANIFEST: open refused, nothing deleted or written";
+    build_store();
+    snapshot_segs();
+    snprintf(p, sizeof(p), "%s/MANIFEST", g_dir);
+    assert(!unlink(p));
+    kv = open_store();
+    CHECK(kv == NULL, "open refused");
+    if (kv)
+        efs_kv_lsm_close(kv);
+    CHECK(segs_intact(), "every segment file still there, same size");
+    CHECK(!manifest_exists(), "no MANIFEST written");
+}
+
 int main(void)
 {
     efs_test_path(g_root, sizeof(g_root), "efs-kv-manifest-open-XXXXXX");
@@ -268,6 +288,7 @@ int main(void)
 
     control_reopen();
     control_fresh();
+    segments_without_manifest_are_refused();
     refused("EACCES on open (injected)", EACCES, 0);
     refused("EIO on open (injected)", EIO, 0);
     refused("ENFILE on open (injected)", ENFILE, 0);
