@@ -302,10 +302,10 @@ static void given_up_cases(void) {
     for(int direct=0;direct<2;direct++) {
         /* Route 1: an earlier PUT fails before it sends, after a newer write() was given up at byte 600. */
         reset();put_rc=EFS_ERR_IO;give_up_at=600;
+        /* The give-up landed while this PUT was in flight: on both paths a given-up chunk, so EIO is this flush's answer
+         * and the chunk goes when its PUT ends, never retried (D128, D86). */
         if(direct)assert(dcache_flush_slot_inner_budgeted(0,1,1)==EFS_ERR_IO);else pipe_one(EFS_ERR_IO);
-        check("given up: earlier PUT fails");assert(g_dcache.e[0].dirty);
-        put_rc=EFS_OK;want_end=0;flush_again(direct);check("given up: re-dirtied copy");
-        carried(600,CS,0);carried(550,600,'F');carried(500,504,'O');carried(20,24,'O');carried(24,500,0);assert(sent_end==600);
+        check("given up: earlier PUT fails");assert(!g_dcache.e[0].dirty&&given_up_drops==1);
         /* The same over a whole-chunk image, which a PUT would store without fetching a base. */
         reset();g_dcache.e[0].base_gen=EFS_CHUNK_BASE_UNCOND;g_dcache.e[0].nrange=0;g_dcache.e[0].wend=CS;
         memset(g_dcache.e[0].data+550,'F',150);lost_byte=600;want_end=0;flush_again(direct);
@@ -426,6 +426,10 @@ int main(int argc,char **argv) {
          * later. A chunk that was not given up keeps dirty (route 1 in given_up_cases, and the "fail" scenario). */
         reset();give_up_in_put=1;put_rc=EFS_ERR_IO;assert(dcache_flush_slot_inner_budgeted(0,1,1)==EFS_ERR_IO);
         check("given up, failed direct");assert(given_up_drops==1&&!g_dcache.e[0].dirty);
+        /* The same on the pipe path (K257 rolling flush): a give-up during its PUT, the PUT fails: EIO once, and the chunk
+         * goes when its PUT ends, never retried (D128, D86). */
+        reset();give_up_in_put=1;put_rc=EFS_ERR_IO;pipe_one(EFS_ERR_IO);
+        check("given up, failed pipe");assert(given_up_drops==1&&!g_dcache.e[0].dirty);
     } else if(!strcmp(sc,"fail")) {
         put_rc=EFS_ERR_IO;pipe_one(EFS_ERR_IO);check("fail pipe");
         assert(g_dcache.e[0].dirty);
