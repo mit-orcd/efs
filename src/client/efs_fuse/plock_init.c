@@ -817,7 +817,7 @@ int efs_fuse_wait_ready(int rfd, pid_t child, int timeout_ms)
     usleep(200000);
     kill(child, SIGKILL);
     waitpid(child, NULL, 0);
-    return -1;
+    return -2;
 }
 
 void efs_fuse_init(void *userdata, struct fuse_conn_info *conn)

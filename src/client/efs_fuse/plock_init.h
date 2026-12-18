@@ -24,8 +24,9 @@
  * the server lease RPC is BUSY/AGAIN; F_SETLKW blocks in the daemon on
  * the condition variable and retries the RPC instead (returning EAGAIN
  * made the kernel fail the syscall at once). Other RPC errors map through
- * efs_rc_to_errno. efs_fuse_wait_ready returns -1 when the child did not
- * signal within timeout_ms. */
+ * efs_rc_to_errno. efs_fuse_wait_ready returns 0 once the child signals,
+ * -1 when the child exits first (it has printed its own reason), and -2
+ * when timeout_ms passes first (the child is then killed and reaped). */
 
 #ifndef OFF_MAX
 #define OFF_MAX ((off_t)(((unsigned long long)1 << (sizeof(off_t) * 8 - 1)) - 1))

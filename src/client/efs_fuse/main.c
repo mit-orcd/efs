@@ -1192,19 +1192,13 @@ static int efs_fuse_main_mt(int argc, char *argv[], const char **nodes, uint32_t
         }
         if (child > 0) {
             close(pfd[1]);
-            struct timespec t0, t1;
-            clock_gettime(CLOCK_MONOTONIC, &t0);
             int ok = efs_fuse_wait_ready(pfd[0], child, EFS_BOOT_BOUND_MS);
-            clock_gettime(CLOCK_MONOTONIC, &t1);
             close(pfd[0]);
-            /* The wait fails alike for a dead child and for a spent window. */
-            long long waited_ms = (t1.tv_sec - t0.tv_sec) * 1000LL +
-                                  (t1.tv_nsec - t0.tv_nsec) / 1000000;
-            if (ok != 0)
-                fputs(waited_ms >= EFS_BOOT_BOUND_MS
-                          ? "ERROR: efs-fuse did not start serving within 35s\n"
-                          : "ERROR: efs-fuse exited before serving\n",
-                      stderr);
+            /* One message per failure: a child that exits printed its own reason; only the spent
+             * window (the child killed above) needs the parent's line. */
+            if (ok == -2)
+                fprintf(stderr, "ERROR: efs-fuse did not start serving within %ds\n",
+                        EFS_BOOT_BOUND_MS / 1000);
             /* Only the child bootstraps connections. Free the launcher's
              * heap-only export shell without running client shutdown. */
             efs_export_free(&g_client.export);
