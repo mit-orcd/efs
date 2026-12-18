@@ -12,6 +12,12 @@ without quorum, so the create cannot apply until the gate is released.
              peer is ENOENT and stays ENOENT for 20 s (control, green on devel).
   bound      open() returns an errno at its deadline; stat() from the peer is ENOENT (authoritative absence); then the
              gate is released and stat() is polled for 20 s. The name appearing is RED: discarded-as-EIO create applied.
+  drain      K372 (b) with the owner's seal held (EFS_FAULT_ABANDON_HOLD_FILE): the first abandon gets no verdict, so
+             open() returns EIO at the 60 s bound and the identity is queued. The mount is kept up for 40 s (the drain
+             runs): the CREATE hold count must not grow (no CREATE_RETAINED after the return) and the abandon hold count
+             must grow (the drain re-sends the abandon). Then the seal is released (the name stays absent), then the held
+             CREATE is released, which the seal refuses: name absent for 20 s. GREEN on this shape; devel is RED (the name
+             appears after release, with no abandon to seal it).
   sealed     as bound (K372 (b)): the abandon seals the identity at the owner, so the errno is EIO and the name never
              appears after the held create is released; a retry of the same open then succeeds with a fresh identity.
              GREEN = open EIO, peer ENOENT at return, name absent for 20 s after release, retry OK.
@@ -24,7 +30,7 @@ from pathlib import Path
 
 tree = Path(sys.argv[1]).resolve()
 arm = sys.argv[2]
-assert arm in ('bound', 'created', 'abandoned', 'sealed'), arm
+assert arm in ('bound', 'created', 'abandoned', 'sealed', 'drain'), arm
 sys.path.insert(0, str(tree / 'tests'))
 import k33_daemons as k  # noqa: E402
 
@@ -37,6 +43,10 @@ gate = work / 'gate-create'
 env = {x: v for x, v in os.environ.items() if not x.startswith('EFS_FAULT_')}
 env.setdefault('EFS_TRANSPORT', 'tcp')
 env[HOLD] = str(gate)
+ABANDON = 'EFS_FAULT_ABANDON_HOLD_FILE'
+gate2 = work / 'gate-abandon'
+if arm == 'drain':
+    env[ABANDON] = str(gate2)
 out = {'arm': arm, 'work': str(work), 'kernel': platform.release()}
 
 
@@ -66,6 +76,29 @@ def release(c):
         os.write(fd, b'1')
         os.close(fd)
     gate.unlink(missing_ok=True)  # later deliveries pass the hook
+
+
+def ahold(c):
+    return sum(c.log(i).count(f'host-fault: {ABANDON} held') for i in IDS)
+
+
+def release_text(c, path, text):
+    """Release every delivery held at path (one FIFO reader per held line), then drop the gate."""
+    n = sum(c.log(i).count(text) for i in IDS)
+    step(f'release {n} held at {path.name}')
+    for _ in range(n):
+        end = time.time() + 30
+        while True:
+            try:
+                fd = os.open(path, os.O_WRONLY | os.O_NONBLOCK)
+                break
+            except OSError as e:
+                if e.errno != errno.ENXIO or time.time() > end:
+                    raise
+                time.sleep(0.05)
+        os.write(fd, b'1')
+        os.close(fd)
+    path.unlink(missing_ok=True)
 
 
 def peer_stat(b, name):
@@ -99,6 +132,8 @@ try:
         res['open_seconds'] = round(time.monotonic() - t, 3)
 
     os.mkfifo(gate)
+    if arm == 'drain':
+        os.mkfifo(gate2)
     step('start the create')
     th = threading.Thread(target=attempt, daemon=True)
     th.start()
@@ -107,7 +142,31 @@ try:
         time.sleep(0.1)
     assert held(c) > 0, 'the create was never held'
     res['held_members'] = sorted({i for i in IDS if HELD in c.log(i)})
-    if arm == 'created':
+    if arm == 'drain':
+        th.join(240)
+        assert not th.is_alive(), 'the create did not return at the bound'
+        res['stat_after_return'] = peer_stat(b, name)
+        creates0, abandons0 = held(c), ahold(c)
+        step('drain window: 40 s with the seal held')
+        time.sleep(40)
+        res['creates_held_at_return'] = creates0
+        res['creates_held_after_window'] = held(c)
+        res['abandon_holds_at_return'] = abandons0
+        res['abandon_holds_after_window'] = ahold(c)
+        res['stat_after_window'] = peer_stat(b, name)
+        release_text(c, gate2, f'host-fault: {ABANDON} held')
+        time.sleep(10)
+        res['stat_after_seal'] = peer_stat(b, name)
+        release_text(c, gate, HELD)
+        t0 = time.monotonic()
+        res['late_appear_seconds'] = None
+        while time.monotonic() - t0 < 20:
+            if peer_stat(b, name) == 'present':
+                res['late_appear_seconds'] = round(time.monotonic() - t0, 3)
+                break
+            time.sleep(0.2)
+        res['stat_after_release'] = peer_stat(b, name)
+    elif arm == 'created':
         time.sleep(3)
         release(c)
         th.join(90)
@@ -147,6 +206,12 @@ if arm == 'created':
     red = res.get('open') != 'OK' or res.get('name_at_peer') != 'present'
 elif arm == 'abandoned':
     red = res.get('stat_after_20s') != 'ENOENT'
+elif arm == 'drain':
+    red = not (res.get('open') == 'EIO' and res.get('stat_after_return') == 'ENOENT' and
+               res.get('creates_held_after_window') == res.get('creates_held_at_return') and
+               res.get('abandon_holds_after_window', 0) > res.get('abandon_holds_at_return', 0) and
+               res.get('stat_after_window') == 'ENOENT' and res.get('stat_after_seal') == 'ENOENT' and
+               res.get('late_appear_seconds') is None and res.get('stat_after_release') == 'ENOENT')
 elif arm == 'sealed':
     red = not (res.get('open') == 'EIO' and res.get('stat_after_return') == 'ENOENT' and
                res.get('late_appear_seconds') is None and res.get('retry') == 'OK')
