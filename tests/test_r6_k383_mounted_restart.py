@@ -14,7 +14,9 @@ Loopback members (tests/k33_daemons.py, the EFS_FAULTS build), mounts A on node 
   5. the second event, live: node 4 gets SIGKILL and restarts with EFS_FAULT_FWD_DROP_FILE set (the K383 step-5 hook,
      commit bad438350 on claude/k383-hook). The hook drops one forwarded degraded check or recovery mark of that
      recovery after its reply was installed, more than 400 ms into the call. Node 4 does not host group 0, so its
-     checks are forwarded. Recovery verified, degraded counts zero, the files exact through A and B.
+     checks are forwarded. Node 4's fragment files are removed while it is down (fault injection: a SIGKILL alone
+     forwards nothing), so its recovery has missing fragments to check. Recovery verified, degraded counts zero,
+     the files exact through A and B.
 Exit 0 pass, 1 fail, 77 NOTRUN (no FUSE).
 Run: EFS_STORE_ROOT=<run dir> python3 tests/test_r6_k383_mounted_restart.py --members 4"""
 import argparse, hashlib, os, re, signal, sys, tempfile, time
@@ -142,6 +144,20 @@ def main():
         drop = work / 'fwd.drop'
         drop.write_text('1\n')
         c.stop(4, sig=signal.SIGKILL)
+        # A SIGKILL alone leaves node 4's written fragments in the page cache, and recovery forwards nothing for them
+        # (measured: refs checked=30 missing=0). To give recovery missing fragments whose checks are forwarded, the
+        # fragment files of node 4's store are removed while it is down (test-only fault injection, see the docstring).
+        removed = 0
+        for dp, dn, fn in os.walk(c.dir / 'n4'):
+            if '/mdraft/' in dp + '/' or '/meta/' in dp + '/':
+                continue
+            for f in fn:
+                if re.match(r'^\d+\.\d+\.\d+$', f):
+                    os.remove(os.path.join(dp, f))
+                    removed += 1
+        print(f'5w. removed {removed} fragment files from node 4 store while it was down', flush=True)
+        if removed == 0:
+            bad.append('5. no fragment file found in node 4 store to remove')
         # written while node 4 is down: its recovery must check and mark these fragments (the forwarded work)
         # Node 4 hosts only group 2, so its checks for group 0 (odd inode shards) are the forwarded ones: write files
         # until two odd-inode files exist (the inode numbers come from the mount, see tests/test_r6_k379_space_returns.py).
