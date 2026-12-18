@@ -37,7 +37,7 @@ static mode_t parent_mode,captured_mode;
 static uid_t captured_uid;
 static gid_t captured_gid;
 static struct {uint64_t export_id;} g_client={1};
-struct request {struct efs_inode inode;int complete,result,attempted,revoked;uint64_t generation;struct {struct {struct {uint64_t seq;} id;} q;} wire;};
+struct request {struct efs_inode inode;int complete,result,attempted,revoked,active;uint64_t generation;struct {struct {struct {uint64_t seq;} id;} q;} wire;};
 struct efs_pending_create {struct request request;};
 static int open_acquired,stage_rc,releases;
 static int check_dir_wx(const struct efs_inode *p){(void)p;return 0;}
@@ -55,6 +55,8 @@ static int efs_client_create_stage_open_result(struct request *r){(void)r;assert
 static int efs_fuse_release_ino(fuse_ino_t ino,struct fuse_file_info *fi){(void)fi;assert(ino==42);releases++;open_acquired=0;return 0;}
 static int efs_client_create_reset(struct request *r){(void)r;return EFS_OK;}
 static int efs_client_create_cancel(struct request *r){(void)r;return EFS_OK;}
+/* K372 (b): the abandon exchange; the cases here complete the create, so it is not reached (stub). */
+static int efs_client_create_abandon(struct request *r,uint64_t end){(void)r;(void)end;return EFS_ERR_IO;}
 static int efs_client_rpc_lookup(uint64_t ex,efs_ino_t p,const char*n,struct efs_inode*out){(void)ex;(void)p;(void)n;if(out){out->ino=42;out->mode=S_IFDIR|0755;}return lookup_rc;}
 static int __attribute__((unused)) efs_fuse_open_ino(fuse_ino_t ino,struct fuse_file_info *fi){assert(ino==42);fallback_opens++;fallback_flags=fi->flags;return fallback_rc;}
 static int efs_file_open(struct fuse_file_info *fi,efs_ino_t ino){(void)fi;(void)ino;return 0;}

@@ -21,6 +21,7 @@ static pthread_cond_t opid_cv=PTHREAD_COND_INITIALIZER;
 static pthread_cond_t opid_turn_cv=PTHREAD_COND_INITIALIZER;
 int efs_client_rpc_past_deadline(void) {return 0;}
 uint64_t efs_client_rpc_deadline_ms(void) {return 0;}
+void efs_client_rpc_set_deadline_ms(uint64_t d) {(void)d;} /* K372 (b): the sliced abandon exchange sets its bound; no deadline here */
 static void opid_seed_locked(void) {if(!g_client.opid_next){g_client.opid_uuid[0]=29;g_client.opid_epoch=7;g_client.opid_next=1;}}
 static int admits,submits,probes,admit_rc,transport_rc,stored,negative,bad_route,unknown_ok,unrouted_busy;
 static struct efs_opid identity;
