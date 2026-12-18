@@ -276,13 +276,18 @@ static void conn_wake_readers(void)
  * the exit record and the stderr lines are written by helper threads, the
  * exiting thread waits at most EFS_SHUTDOWN_REPORT_MS for them and then
  * calls _exit(3) whether or not they finished; a record that could not be
- * written in time reads as "unknown" to the stop script. Signal to exit is
- * therefore at most EFS_SHUTDOWN_TOTAL_MS + EFS_SHUTDOWN_REPORT_MS = 55 s
- * plus scheduling, 5 s inside the stop script's 60 s wait. (A thread in an
+ * written in time reads as "unknown" to the stop script. The report ends at
+ * EFS_SHUTDOWN_LIMIT_MS - EFS_SHUTDOWN_EXIT_MARGIN_MS after the stop signal
+ * (shutdown_report), so signal to exit is at most EFS_SHUTDOWN_LIMIT_MS = 55 s,
+ * inside the stop script's 60 s wait. (A thread in an
  * uninterruptible kernel wait still delays the kernel's process teardown;
  * no user-space bound can cover that.) */
 #define EFS_SHUTDOWN_TOTAL_MS 50000u
-#define EFS_SHUTDOWN_REPORT_MS 5000u
+#define EFS_SHUTDOWN_REPORT_MS 4000u
+#define EFS_SHUTDOWN_EXIT_MARGIN_MS 500u
+#define EFS_SHUTDOWN_LIMIT_MS 55000u
+_Static_assert(EFS_SHUTDOWN_TOTAL_MS + EFS_SHUTDOWN_REPORT_MS + EFS_SHUTDOWN_EXIT_MARGIN_MS <
+               EFS_SHUTDOWN_LIMIT_MS, "shutdown budgets plus exit margin must stay below the 55 s bound");
 #define EFS_SHUTDOWN_FORCED_RC 3
 #define EFS_SHUTDOWN_BARRIER_RC 4
 #define EFS_SHUTDOWN_EXIT_RECORD "log/efsd.exit"
@@ -561,7 +566,10 @@ static int shutdown_report(const struct efsd_server *s, const char *preface,
         started++;
     if (efsd_pthread_create_detached(shutdown_record_thread, NULL) == 0)
         started++;
-    const uint64_t end = shutdown_now_ms() + EFS_SHUTDOWN_REPORT_MS;
+    /* One end from the stop signal: the report never runs past LIMIT - MARGIN. */
+    const uint64_t left = elapsed_ms + EFS_SHUTDOWN_EXIT_MARGIN_MS < EFS_SHUTDOWN_LIMIT_MS
+                              ? EFS_SHUTDOWN_LIMIT_MS - EFS_SHUTDOWN_EXIT_MARGIN_MS - elapsed_ms : 0;
+    const uint64_t end = shutdown_now_ms() + (left < EFS_SHUTDOWN_REPORT_MS ? left : EFS_SHUTDOWN_REPORT_MS);
     while (__atomic_load_n(&g_report.done, __ATOMIC_ACQUIRE) < started &&
            shutdown_now_ms() < end)
         usleep(10 * 1000);
