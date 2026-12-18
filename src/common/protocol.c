@@ -870,9 +870,9 @@ static int declare_check(uint8_t type, const void *reply, uint32_t len)
      * even one that accepted us (a fail-open server must not be used). */
     return r->version == EFS_PROTOCOL_VERSION ? EFS_OK : EFS_ERR_PROTO;
 }
-static int conn_declare(struct efs_conn *c, uint64_t features)
+static int conn_declare(struct efs_conn *c, uint64_t features, uint64_t cluster)
 {
-    struct efs_msg_client_hello h = {{'E', 'F', 'S', 'P'}, EFS_PROTOCOL_VERSION, features, mounted()};
+    struct efs_msg_client_hello h = {{'E', 'F', 'S', 'P'}, EFS_PROTOCOL_VERSION, features, cluster};
     uint8_t type = 0;
     void *reply = NULL;
     uint32_t len = 0;
@@ -888,8 +888,8 @@ static int conn_declare(struct efs_conn *c, uint64_t features)
 }
 void efs_declare_admin(void) { __atomic_store_n(&declare_features, EFS_HELLO_F_ADMIN, __ATOMIC_RELEASE); }
 
-int efs_conn_declare(struct efs_conn *c) { return conn_declare(c, __atomic_load_n(&declare_features, __ATOMIC_ACQUIRE)); }
-int efs_conn_declare_server(struct efs_conn *c) { return conn_declare(c, EFS_HELLO_F_SERVER); }
+int efs_conn_declare(struct efs_conn *c) { return conn_declare(c, __atomic_load_n(&declare_features, __ATOMIC_ACQUIRE), mounted()); }
+int efs_conn_declare_server(struct efs_conn *c) { return conn_declare(c, EFS_HELLO_F_SERVER, __atomic_load_n(&member_cluster, __ATOMIC_ACQUIRE)); }
 int efs_fd_declare(int fd)
 {
     struct efs_msg_client_hello h = {{'E', 'F', 'S', 'P'}, EFS_PROTOCOL_VERSION, 0, mounted()};
