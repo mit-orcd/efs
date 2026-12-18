@@ -335,7 +335,8 @@ static int slot_handoff(struct writer_job *job, int nw, int *queued)
     int k;
 
     *queued = 0;
-    clock_gettime(CLOCK_REALTIME, &deadline);
+    /* Monotonic: a wall-clock step must not stretch or cut the 5 s wait. */
+    clock_gettime(CLOCK_MONOTONIC, &deadline);
     deadline.tv_sec += 5;
     for (k = 0; k < nw; k++) {
         struct writer_slot *sl = &g_slots[(start + k) % nw];
@@ -364,7 +365,12 @@ static int slot_handoff(struct writer_job *job, int nw, int *queued)
          * must not steal it before the signalled thread reacquires the mutex. */
         struct slot_waiter waiter = {.ino=job->ino,
             .export_id=job->ex ? job->ex->id : 0};
-        if (pthread_cond_init(&waiter.ready, NULL) != 0) {
+        pthread_condattr_t ca;
+        pthread_condattr_init(&ca);
+        pthread_condattr_setclock(&ca, CLOCK_MONOTONIC);
+        int irc = pthread_cond_init(&waiter.ready, &ca);
+        pthread_condattr_destroy(&ca);
+        if (irc != 0) {
             pthread_mutex_unlock(&sl->mu);
             return EFS_ERR_IO;
         }
