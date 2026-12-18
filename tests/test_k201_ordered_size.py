@@ -584,10 +584,18 @@ int main(void){
   begin(n[k]);efs_client_published_note(7,2,CS+100);
   {struct dcache_ent *e=landed(7,0,CS);static uint8_t body;e->data=&body;e->pin_held=1;e->dirty=k==0;e->snapshots=k==1;
    e->writer=k==2?&g_dcache:NULL;if(k==3){e->object_gen=200;e->object_seq=e->snap_seq=2;}}
-  efs_client_lost_note(7,2*CS,3*CS); /* a lost byte above chunk 0: its dirt is below the lost byte (D131) */
   dcache_identity_abandon(7,0,100,1);
-  CHECK(entry(7,0)&&entry(7,0)->data&&entry(7,0)->pin_held&&!invalid&&!reopened&&!snapdrops&&!resolved);
-  if(k==2)entry(7,0)->writer=NULL;}
+  /* No lost byte: all dirt present at the give-up is refused (D86, D128), so the dirty copy drops and ends its error;
+   * the clean-but-in-flight, owned and newer cases keep. The lost-byte case below keeps the part below the byte. */
+  if(k==0)CHECK((!entry(7,0)||!entry(7,0)->pin_held)&&invalid==1&&reopened==1&&snapdrops==1); /* pin released: the drop (data is the harness buffer) */
+  else CHECK(entry(7,0)&&entry(7,0)->data&&entry(7,0)->pin_held&&!invalid&&!reopened&&!snapdrops&&!resolved);
+  if(k==2&&entry(7,0))entry(7,0)->writer=NULL;}
+ /* With a lost byte above chunk 0 (D131): the dirty copy's dirt is below it, so it is kept and stored, not refused. */
+ begin("below-kept-dirty-lost-byte");efs_client_published_note(7,2,CS+100);
+ {struct dcache_ent *e=landed(7,0,CS);static uint8_t body;e->data=&body;e->pin_held=1;e->dirty=1;}
+ efs_client_lost_note(7,2*CS,3*CS);
+ dcache_identity_abandon(7,0,100,1);
+ CHECK(entry(7,0)&&entry(7,0)->data&&entry(7,0)->pin_held&&!invalid&&!reopened&&!snapdrops&&!resolved);
  /* K217: the PUT in flight at the give-up ends, and then the copies go, a stall's own error with them. Nothing is left
   * for a REPORT to name. */
  for(int k=0;k<2;k++){begin(k?"flying-ends-stalled":"flying-ends");kept()->stalled=k;

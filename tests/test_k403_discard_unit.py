@@ -20,6 +20,13 @@ _guard=_wbody.index('efs_wb_inode_stalled(ino)')
 _first_work=min([i for i in (_wbody.find('dcache_'),_wbody.find('efs_writer_state_'),_wbody.find('efs_client_unit_begin')) if i>=0]+[len(_wbody)])
 assert _guard < _first_work, 'the latch guard must come before any cache work in efs_client_write'
 assert 'return EFS_ERR_IO' in _wbody[_guard:_guard+80], 'the stalled guard must answer EIO'
+# K403 PUT bound (source pin, not a behaviour test): a given-up PUT that never answers ends by EFS_IO_TIMEOUT_MS (30 s,
+# include/efs/common.h). Direct: the member sockets carry SO_RCVTIMEO of it (node_cache.c). Pipe: the batch deadline is
+# now + EFS_IO_TIMEOUT_MS, capped by the caller's outer deadline (write.c, pipe PUT). The REPORT budget (write.c 3848,
+# 8 s) is not the PUT's bound.
+_nc=(Path(root)/'src/client/node_cache.c').read_text()
+assert _nc.count('efs_set_recv_timeout(fd, EFS_IO_TIMEOUT_MS);')>=2, 'member sockets must carry the 30 s receive timeout'
+assert 'deadline_ms = (int64_t)report_clock_ms() + EFS_IO_TIMEOUT_MS;' in w, 'pipe PUT deadline must be EFS_IO_TIMEOUT_MS'
 f=csrc.module('efs_fuse')
 def function(text,name):
     m=re.search(r'^(?:static )?[^\n;]*\b'+name+r'\([^;]+?\)\n\{',text,re.M)
