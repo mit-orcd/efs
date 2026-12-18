@@ -41,8 +41,10 @@ if set(which) - KNOWN:  # an unknown name ran nothing and printed PASS (K387 ses
     sys.exit(f'unknown scenario: {sorted(set(which) - KNOWN)}')
 if len(which) > 1 and set(which) & {'six', 'sixcut', 'sixcalls', 'sixfsync'}:
     sys.exit('six, sixcut, sixcalls and sixfsync must each run alone')
-# `sixfsync` (K397): the sixcut episode judged by fsync() alone. Every fsync() the mount starts after the flags go up, in flight
-# or done, returns within K397_BUDGET s (one D64 no-progress budget of 30 s plus 1 s), or the cell fails.
+# `sixfsync` (K397): the sixcut episode judged by fsync() alone. Every fsync() still running after the flags go up, in flight
+# or done, returns within K397_BUDGET s (one D64 no-progress budget of 30 s plus 1 s), or the cell fails. The judge's meaning
+# changed (K397, Dec 18): a call that started before the flags and is still running across them is timed from its own start
+# (D64 is per call); until now only calls that started after the flags were timed, so a 30.5 s call was missed (j1).
 FSYNC = which == ['sixfsync']
 K397_BUDGET = 31.0
 K397_WATCH = 90  # s: how long the watch runs after the flags go up when every fsync() returns in time
@@ -73,31 +75,37 @@ int accept(int s, struct sockaddr *a, socklen_t *l) {
 }
 '''
 def k397_worst(ops, cur, since, now):
-    """(seconds, start offset from the flags, label) of the slowest fsync() that was still running at or after `since`: a call
-    that started before the flags counts from its own start, the same as one that started after them."""
-    worst = (0.0, 0.0, 'none')
+    """The slowest fsync() still running at or after `since`, in two classes: (started before the flags, started at or
+    after them). Each is (seconds, start offset from the flags, label); a call counts from its own start."""
+    best = {True: (0.0, 0.0, 'none'), False: (0.0, 0.0, 'none')}
     for o in list(ops):
-        if o[3] == 'fsync' and o[0] + o[1] >= since and o[1] > worst[0]:
-            worst = (o[1], o[0] - since, 'done, errno %s' % o[2])
+        if o[3] == 'fsync' and o[0] + o[1] >= since:
+            pre = o[0] < since
+            if o[1] > best[pre][0]:
+                best[pre] = (o[1], o[0] - since, 'done, errno %s' % o[2])
     for c in list(cur.values()):
-        if c and c[1] == 'fsync' and now - c[0] > worst[0]:
-            worst = (now - c[0], c[0] - since, 'still in flight')
-    return worst
+        if c and c[1] == 'fsync':
+            pre = c[0] < since
+            if now - c[0] > best[pre][0]:
+                best[pre] = (now - c[0], c[0] - since, 'still in flight')
+    return best[True], best[False]
 
 
 def k397_watch(wr, since):
-    """K397: every fsync() running at or after `since` returns within K397_BUDGET s; in flight calls are timed too."""
+    """K397: every fsync() still running at or after `since` returns within K397_BUDGET s; the result line gives the two
+    classes apart (started before the flags, after them)."""
     end = time.monotonic() + K397_WATCH
     while True:
         now = time.monotonic()
-        worst = k397_worst(wr.ops, wr.cur, since, now)
-        if worst[0] > K397_BUDGET or now >= end:
+        pre, post = k397_worst(wr.ops, wr.cur, since, now)
+        if max(pre[0], post[0]) > K397_BUDGET or now >= end:
             break
         time.sleep(0.5)
-    print(f'K397 sixfsync: worst fsync() {worst[0]:.1f} s (started {worst[1]:+.1f} s after the flags, {worst[2]}); '
+    print(f'K397 sixfsync: before the flags worst fsync() {pre[0]:.1f} s (started {pre[1]:+.1f} s, {pre[2]}); '
+          f'after the flags worst {post[0]:.1f} s (started {post[1]:+.1f} s, {post[2]}); '
           f'budget {K397_BUDGET:.0f} s (one no-progress budget of 30 s)', flush=True)
+    worst = max(pre, post)
     assert worst[0] <= K397_BUDGET, f'FAIL K397: fsync() held {worst[0]:.1f} s ({worst[2]}), one no-progress budget is 30 s'
-
 
 
 def k397_selfcheck():
