@@ -2061,7 +2061,26 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_posix_phase_trace.py
 
 
-test-all: test test-long
+# K416: the fault-build units and harnesses. Its own fault libefs.a in FAULT_UNITS_DIR, never the plain $(LIB), so
+# a case behind EFS_FAULTS cannot be skipped silently. FAULT_UNITS_DIR and FAULT_UNITS_EXTRA (e.g. -fsanitize=thread,
+# with its own LDFLAGS and a separate dir) give the tsan run.
+FAULT_UNITS_DIR ?= tests/faults/units
+FAULT_UNITS_EXTRA ?=
+FAULT_UNITS_LIB = $(FAULT_UNITS_DIR)/libefs.a
+FAULT_UNITS_OBJS = $(patsubst %.o,$(FAULT_UNITS_DIR)/%.o,$(COMMON_OBJS))
+$(FAULT_UNITS_DIR)/%.o: %.c $(wildcard include/efs/*.h) .build_id.stamp
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -DEFS_FAULTS=1 $(FAULT_UNITS_EXTRA) $(INCLUDES) -c -o $@ $<
+$(FAULT_UNITS_LIB): $(FAULT_UNITS_OBJS)
+	ar rcs $@ $^
+$(FAULT_UNITS_DIR)/test_raft: tests/test_raft.c $(FAULT_UNITS_LIB)
+	$(CC) $(CFLAGS) -DEFS_FAULTS=1 $(FAULT_UNITS_EXTRA) $(INCLUDES) -o $@ $< $(FAULT_UNITS_LIB) $(LDFLAGS)
+.PHONY: test-fault-units
+test-fault-units: $(FAULT_UNITS_DIR)/test_raft tests/faults/efsd efs-mgmt
+	python3 tests/test_fault_units.py
+	python3 tests/test_startup_signal.py
+
+test-all: test test-long test-fault-units
 
 # FUSE passthrough that refuses O_DIRECT (test_direct_io_required.py, D42).
 tests/nodirect_fs: tests/nodirect_fs.c

@@ -4797,6 +4797,12 @@ static int run_unmatched(void)
 
 
 #if EFS_FAULTS
+/* A fault unit: the case exists only in a build with EFS_FAULTS=1, so tests/test_fault_units.py fails on a plain build. */
+static void test_fault_build_asserted(void)
+{
+    CHECK(EFS_FAULTS == 1, "the fault units are built with EFS_FAULTS=1");
+}
+
 /* K389 route 3 hook: EFS_FAULT_RAFT_GIVEUP_TYPE names the first byte of one proposal, held after its append and before it
  * is sent (uncommitted while held); EFS_FAULT_RAFT_GIVEUP_FIFO releases it. Held here by a helper thread that checks the
  * commit index while the proposer is blocked, then releases it; heartbeats then commit the entry. */
@@ -4880,6 +4886,7 @@ int main(int argc, char **argv)
 {
     run_init(argc, argv);
 #if EFS_FAULTS
+    RUN(test_fault_build_asserted);
     RUN(test_k389_hold_once);
 #endif
     for (ack_window_fixture_mode=0;ack_window_fixture_mode<(g_list?1:2);ack_window_fixture_mode++) {
