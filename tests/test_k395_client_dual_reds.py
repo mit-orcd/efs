@@ -11,8 +11,7 @@ Reds (must fail on devel; they state the client rule the K395 fix will implement
   R3 REPORT: after member 2's hintless BUSYs the call completes at member 3 (OK) instead of stopping BUSY.
   R4 the picker remembers the last member that answered OK: the next call's first pick is that member.
 Guards (must stay green under the rule):
-  G1 a legitimate coordinator BUSY (K209 wait, K386 contention, a stamp not yet there) that clears after 5 answers
-     still completes with OK, the same request bytes each time.
+  G1 K209-shaped: the coordinator answers BUSY x5 then OK; member 3 answers hintless BUSY forever. The call completes at the coordinator.
   G2 a REPORT whose send to member 2 fails is resent with the same request (guard, green).
   R5 REPORT: send failures to member 2 forever, member 3 answers OK: the call must complete at member 3.
 Run: python3 tests/test_k395_client_dual_reds.py"""
@@ -166,13 +165,16 @@ int main(void) {
     int before = nsends;
     call(EFS_MSG_INODE_UNLINK, req, sizeof req);
     check(nsends > before && sends_nid[before] == 3, "R4 the next call's first pick is the member that last answered OK");
-    /* G1: legitimate coordinator BUSY clears after 5 answers (K209 / K386 / stamp wait) -> OK */
+    /* G1 (K209-shaped): the coordinator (member 2) answers BUSY five times (a publish wait, contention, a stamp not yet
+     * there) and then OK; member 3 is a non-coordinator that answers hintless BUSY forever. With N=3 the loop moves to
+     * member 3 after three BUSYs, then back to member 2 once member 3 has used its three. The call completes at the
+     * coordinator, within the attempt cap. */
     reset();
     for (int i = 0; i < 5; i++) queue_reply(2, EFS_INODE_RPC_BUSY, 0);
     reply_script(2, EFS_INODE_RPC_OK, 0);
-    reply_script(3, EFS_INODE_RPC_OK, 0);
+    reply_script(3, EFS_INODE_RPC_BUSY, 0);
     rc = call(EFS_MSG_REPORT_CHUNKS, req, sizeof req);
-    check(rc == EFS_OK, "G1 a legitimate coordinator BUSY that clears still completes with OK");
+    check(rc == EFS_OK && sends_to(2) >= 5, "G1 K209-shaped: a coordinator BUSY x5 then OK still completes at the coordinator after a move to member 3");
     /* G2: a REPORT whose send to member 2 fails is resent (same request, same identity; the loop keeps its
      * member for a replay of the same-host receipt). Source: the send-failure branch of rpc_send_recv_dual_once. */
     reset();

@@ -9,7 +9,7 @@ Reds (must fail on devel; they state the client rule the K395 fix will implement
      N=2 hintless BUSYs: member 2 is asked at most 3 times, and the call completes at member 3.
   S2 K421 on the shard loop: member 2 hints 3 and member 3 hints 2 (NOT_PRIMARY). Each hint follow is paced.
 Guards (must stay green):
-  SG1 a legitimate BUSY (K209 / K386 / stamp wait) that clears after 5 answers still completes with OK.
+  SG1 K209-shaped: the leader answers BUSY x5 then OK; members 1 and 3 answer hintless BUSY forever.
   SG2 a send failure to the cached leader moves the read to another group-0 voter (node 1 or 3), which answers OK.
 Run: python3 tests/test_k395_client_shard_reds.py"""
 import os, subprocess, sys, tempfile
@@ -73,13 +73,16 @@ int main(void) {
     reply_script(3, EFS_INODE_RPC_NOT_PRIMARY, 2);
     call_shard(EFS_MSG_INODE_LOOKUP, req, sizeof req);
     check(hint_follow_unpaused == 0, "S2 a NOT_PRIMARY hint is followed with a pause on the shard loop (K421)");
-    /* SG1: legitimate BUSY from the cached leader clears after 5 answers -> OK */
+    /* SG1 (K209-shaped): the cached leader (member 2, the coordinator) answers BUSY five times then OK; members 1 and 3
+     * answer hintless BUSY forever. With N=3 the read leaves the leader after three BUSYs, cycles the other voters,
+     * and returns to the coordinator, which completes it. */
     reset(); cached_leader = 2;
     for (int i = 0; i < 5; i++) queue_reply(2, EFS_INODE_RPC_BUSY, 0);
     reply_script(2, EFS_INODE_RPC_OK, 0);
-    reply_script(3, EFS_INODE_RPC_OK, 0);
+    reply_script(1, EFS_INODE_RPC_BUSY, 0);
+    reply_script(3, EFS_INODE_RPC_BUSY, 0);
     rc = call_shard(EFS_MSG_INODE_LOOKUP, req, sizeof req);
-    check(rc == EFS_OK, "SG1 a legitimate BUSY that clears still completes with OK");
+    check(rc == EFS_OK && sends_to(2) >= 5, "SG1 K209-shaped: a coordinator BUSY x5 then OK completes the read at the coordinator after the others are tried");
     /* SG2: send to the cached leader fails; the read moves on to another group-0 voter and answers OK */
     reset(); cached_leader = 2;
     mem[2].fail_send = 1;
