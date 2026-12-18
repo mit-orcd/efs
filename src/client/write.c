@@ -401,6 +401,7 @@ static uint64_t dcache_object_seq_of(efs_ino_t ino, uint32_t ci);
 static int dcache_identity_abandon(efs_ino_t ino, uint32_t ci, uint64_t gen,
                                    uint64_t seq);
 static void dcache_given_up_drop(efs_ino_t ino, uint32_t ci, uint64_t gen, uint64_t seq);
+struct dcache_ent;
 static int dcache_newer_dirt(const struct dcache_ent *e);
 
 static int dcache_pending_of(efs_ino_t ino, uint32_t ci);
