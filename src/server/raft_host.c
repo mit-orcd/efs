@@ -7204,7 +7204,12 @@ static int host_propose_impl(struct efs_raft_host *h, uint8_t group,
 #endif
             rc = efs_raft_propose(r, cmd, clen, idx);
 #if EFS_FAULTS
-            if (held && rc == EFS_OK) {
+            if (held && rc == EFS_OK && held_ix <= 1) {
+                /* The cap is held_ix-1: index 1 would cap at 0, which lifts it. Refuse the hold; submit now. */
+                fprintf(stderr, "k389-hold-refused index=%llu (cap would be 0)\n", (unsigned long long)held_ix);
+                if (idx) *idx = held_ix;
+                rc = efs_raft_submit(r, held_ix);
+            } else if (held && rc == EFS_OK) {
                 /* h->mu is released while held: heartbeats and replies keep running. Released, the entry is submitted. */
                 if (idx) *idx = held_ix;
                 /* The send ceiling stays below held_ix while held: other proposals cannot send or commit it. */
