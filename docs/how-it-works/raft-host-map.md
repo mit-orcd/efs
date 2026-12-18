@@ -472,13 +472,13 @@ Tests: `tests/test_put_drain.py` `tests/test_k54_member_down_fence.py` `tests/te
 
 Does: W154/K35 rebuild: scans degraded marks the GC thread leader owns, fetches or reconstructs a fragment from the other members (`dg_get_fragment`), puts it on the target node (`dg_put_fragment`), probes a fenced node, and proposes the mark clear. A node that failed is skipped for twice the failed call's cost.
 
-State: `g_dg_cur[]`, `g_dg_node_backoff_us[]`, `g_dg_pass`, `g_dg_node_defer[]` (GC thread only); `h->s->lock` for the node table.
+State: `g_dg_cur[]`, `g_dg_node_backoff_us[]`, `g_dg_pass`, `g_dg_node_defer[]`, `g_dg_retry[][]`, `g_dg_waited[][]`, `g_dg_rewound[]` (GC thread only; K378: a failed repair is retried first once its node is usable, a returned node restarts the scan once per rotation); `h->s->lock` for the node table.
 
 Entry points: `server_raft_host_degraded_check` `server_raft_host_degraded_now`
 
-Functions: `degraded_clear_decode` `degraded_clear_encode` `degraded_mark_group` `server_raft_host_degraded_check` `host_degraded_check` `degraded_mark_cmd_group` `dg_skip` `dg_scan_cb` `dg_count_cb` `dg_conn_get` `dg_conn_release` `dg_node` `dg_get_fragment` `dg_put_fragment` `dg_commit_probe` `dg_ready` `dg_propose_clear` `dg_one` `host_rebuild_pass` `server_raft_host_degraded_now`
+Functions: `degraded_clear_decode` `degraded_clear_encode` `degraded_mark_group` `server_raft_host_degraded_check` `host_degraded_check` `degraded_mark_cmd_group` `dg_skip` `dg_scan_cb` `dg_count_cb` `dg_conn_get` `dg_conn_release` `dg_node` `dg_get_fragment` `dg_put_fragment` `dg_commit_probe` `dg_ready` `dg_propose_clear` `dg_group_reset` `dg_wait` `dg_retry_set` `dg_usable` `dg_one` `dg_restart` `host_rebuild_pass` `server_raft_host_degraded_now`
 
-Logs: `raft-host` lines from `dg_one`, `host_rebuild_pass`
+Logs: `raft-host` lines from `dg_one`, `dg_restart`, `host_rebuild_pass`
 
 Tests: `tests/test_k35_fsync_degraded.py` `tests/test_k35_placement.py` `tests/test_k37_segment_rebuild.py` `tests/test_put_upload_server.c`
 
