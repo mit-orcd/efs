@@ -2144,10 +2144,20 @@ int efs_client_create_abandon(struct efs_client_create_request *r, uint64_t end_
         fprintf(stderr,"k372: create abandoned, not created: parent=%llu seq=%llu (this name will not appear from this call; a retry starts clean)\n",
             (unsigned long long)r->wire.create.parent,(unsigned long long)r->wire.q.id.seq);
     } else if(reply.known) {
-        /* The receipt holds the create's verdict: probe it for the inode (OK) or the refusal. */
-        (void)create_request_rpc(r,1);
-        rc=r->complete?r->result:EFS_ERR_IO;
-        /* An unresolved probe is no verdict: the identity stays queued and paced, and nothing is logged as one. */
+        /* D152 (wait and know): the receipt holds the verdict; repeat the probe, paced as the abandon is, until it resolves
+         * to the inode (OK) or the refusal, the fence latch is set, or the bound passes. Unresolved at the bound: EIO, the
+         * identity stays queued for the background settle (D145) and nothing is logged as a verdict. */
+        unsigned probe_pause_us=pause_us;
+        for(;;) {
+            (void)create_request_rpc(r,1);
+            if(r->complete || efs_client_session_fenced())break;
+            uint64_t now=efs_wait_now_ms();
+            if(now>=end_ms)break;
+            uint64_t left_us=(end_ms-now)*1000u;
+            usleep(probe_pause_us<left_us?probe_pause_us:(unsigned)left_us);
+            probe_pause_us=probe_pause_us>=50000?100000:probe_pause_us*2;
+        }
+        rc=r->complete?r->result:(efs_client_session_fenced()?EFS_ERR_FENCED:EFS_ERR_IO);
         if(r->complete)efs_k372_log_known(r,rc);
     }
     efs_client_rpc_set_deadline_ms(previous);

@@ -73,6 +73,8 @@ static int rpc_send_recv_owner(efs_ino_t ino, uint8_t type, const void *req, uin
 }
 /* the probe: probe_ok answers with the create's inode (complete); otherwise it is unresolved */
 static int probe_ok, probe_calls, nonprobe_calls;
+/* D152: the first probe_fail_left probes answer a transient error (BUSY) before probe_ok takes effect */
+static int probe_fail_left;
 /* stubs for the sliced efs_client_create_resume and its revocation check (inode_rpc.c, not stubbed in the harness) */
 /* K372 claim 5: the mount-wide fence latch (inode_rpc.c efs_client_session_fence / _fenced) */
 static int g_fenced, fence_calls;
@@ -84,6 +86,7 @@ static void opid_refresh_ack(struct efs_opid_req *q) { (void)q; }
 static int create_request_rpc(struct efs_client_create_request *r, int probe)
 {
     if (probe) probe_calls++; else nonprobe_calls++;
+    if (probe && probe_fail_left > 0) { probe_fail_left--; return EFS_ERR_BUSY; }
     if (probe && probe_ok) { r->complete = 1; r->result = EFS_OK; r->inode.ino = 5; r->generation = 1; return EFS_OK; }
     return EFS_ERR_BUSY;
 }
@@ -95,7 +98,7 @@ static int fails;
 static void reset_state(uint64_t start)
 {
     now_ms = start; deadline_ms = 0; opid_ends = 0; rpc_calls = 0; probe_calls = 0; nonprobe_calls = 0;
-    probe_ok = 0; nscript = 0; memset(script, 0, sizeof(script));
+    probe_ok = 0; probe_fail_left = 0; nscript = 0; memset(script, 0, sizeof(script));
     g_fenced = 0; fence_calls = 0;
 }
 static void fresh(struct efs_client_create_request *r)
@@ -137,21 +140,34 @@ static void test_b_known_not_sealed(void)
     CHECK(probe_calls == 1 && nonprobe_calls == 0, "the probe only; no second create sent");
     printf("test_b_known_not_sealed: %s\n", fails == before ? "PASS" : "FAIL");
 }
-/* (h) known, but the probe never completes: no verdict is logged, the identity stays queued (active, not complete),
- * the exchange is not repeated here, and the result is EIO; the drain keeps it paced (pending harness) */
-static void test_h_known_probe_unresolved(void)
+/* (h) D152 (wait and know): a known, unsealed verdict keeps its probe repeating, paced as the abandon is, until the
+ * probe resolves or the bound is reached. One transient probe failure then OK returns 0 with the descriptor.
+ * A probe that never resolves returns EIO at the bound, within about 60 s, and the identity is left queued for the
+ * background settle (D145); no verdict line is logged for it. */
+static void test_h_probe_repeats_until_resolved(void)
 {
     struct efs_client_create_request r;
     int before = fails;
     reset_state(30000); fresh(&r);
-    script[0].known = 1; script[0].sealed = 0; nscript = 1; probe_ok = 0;
-    int logs = verdict_logs;
+    script[0].known = 1; script[0].sealed = 0; nscript = 1; probe_ok = 1; probe_fail_left = 1;
     int rc = efs_client_create_abandon(&r, 60000);
-    CHECK(rc == EFS_ERR_IO, "no verdict: EIO");
+    CHECK(rc == EFS_OK && r.complete == 1 && r.result == EFS_OK, "D152: one transient probe failure then OK returns 0");
+    CHECK(probe_calls == 2 && nonprobe_calls == 0, "D152: the probe repeats until resolved; no create is sent");
+    CHECK(rpc_calls == 1, "one abandon exchange; the probe repeats");
+    printf("test_h_probe_repeats_until_resolved: %s\n", fails == before ? "PASS" : "FAIL");
+
+    before = fails;
+    reset_state(30000); fresh(&r);
+    script[0].known = 1; script[0].sealed = 0; nscript = 1; probe_ok = 0; probe_fail_left = 0;
+    uint64_t t0 = now_ms;
+    int logs = verdict_logs;
+    rc = efs_client_create_abandon(&r, 90000);
+    CHECK(rc == EFS_ERR_IO, "D152: never resolves: EIO at the bound");
+    CHECK(now_ms - t0 <= 61000, "D152: never resolves: returns within about 60 s");
+    CHECK(probe_calls > 1, "D152: the probe repeated, not one attempt");
+    CHECK(r.complete == 0 && r.active == 1, "D152: identity left queued for the settle (D145)");
     CHECK(verdict_logs == logs, "no verdict line for an unresolved probe");
-    CHECK(r.complete == 0 && r.active == 1, "identity stays queued, not complete");
-    CHECK(rpc_calls == 1, "one exchange per call; the drain paces the next");
-    printf("test_h_known_probe_unresolved: %s\n", fails == before ? "PASS" : "FAIL");
+    printf("test_h_probe_repeats_until_resolved (unresolved): %s\n", fails == before ? "PASS" : "FAIL");
 }
 /* (c) BUSY until the bound: EIO, identity stays queued (active, not complete), no recreate, the bound is not passed */
 static void test_c_busy_to_bound(void)
@@ -266,7 +282,7 @@ int main(void)
     test_b_known_not_sealed();
     test_c_busy_to_bound();
     test_d_absolute_bound();
-    test_h_known_probe_unresolved();
+    test_h_probe_repeats_until_resolved();
     if (fails) { fprintf(stderr, "%d failure(s)\n", fails); return 1; }
     printf("test_k372_client_abandon: OK\n");
     return 0;
