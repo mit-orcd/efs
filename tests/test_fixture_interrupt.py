@@ -56,6 +56,7 @@ def proof(*said):
         c = object.__new__(k.Cluster)  # no daemon: only what stop_all() reads
         c.dir, c.ports, c.mount_logs, c.procs, c.held, c.notes = Path(d), dict.fromkeys(range(1, len(said) + 1)), [], {}, [], []
         c._wd_stop, c._cleanup_mounts = threading.Event(), lambda: None
+        c.unmount_failures = []
         for i, line in enumerate(said, 1):
             (c.dir / f'n{i}.log').write_text(line + '\n')
         os.environ['MEMBER_PROOF'], err = '1', io.StringIO()
@@ -83,6 +84,7 @@ def stop_order():
     c = object.__new__(k.Cluster)
     c.procs = {1: Member(1, hangs=True), 2: Member(2), 3: Member(3, code=0)}  # 3 has already exited
     c.held, c.notes, c._wd_stop, c._cleanup_mounts = [], [], threading.Event(), lambda: None
+    c.unmount_failures = []
     with tempfile.TemporaryDirectory() as d:
         c.dir, c.ports, c.mount_logs = Path(d), dict.fromkeys(c.procs), []
         # Synthetic members have no transport. Keep their proof separate from
