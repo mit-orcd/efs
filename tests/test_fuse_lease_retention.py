@@ -119,6 +119,7 @@ static _Thread_local uint64_t mock_deadline;
 uint64_t efs_client_rpc_deadline_ms(void){return mock_deadline;}
 void efs_client_rpc_set_deadline_ms(uint64_t deadline){mock_deadline=deadline;}
 static int efs_pending_create_drain(void){return EFS_OK;}
+void efs_pending_create_drop_all(void){} /* K372: efs_open_retry_stop drops the queued identities at stop */
 static uint64_t stats_now_ms(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (uint64_t)t.tv_sec*1000+t.tv_nsec/1000000;}
 int efs_client_rpc_past_deadline(void){return mock_deadline && stats_now_ms()>=mock_deadline;}
 '''+s[w:x]
