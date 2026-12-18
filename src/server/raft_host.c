@@ -22426,6 +22426,29 @@ void server_raft_host_create_retained(const struct efs_msg_create_retained *requ
     if(!out->known && rc!=EFS_ERR_AGAIN)out->rpc=submitted;
 }
 
+/* K372 (b): seal a retained operation's identity on its shard through the log, so its held CREATE can never apply.
+ * Waits through host_create_refuse until K415 lands host_wait_own_proposal; the switch is this one line. */
+static int host_abandon_seal(struct efs_raft_host *h,uint32_t shard,const struct efs_opid_req *q,int *hint)
+{
+    return host_create_refuse(h,shard,q,EFS_ERR_STALE,hint);
+}
+
+void server_raft_host_retained_abandon(const struct efs_msg_retained_abandon *request,
+                                       struct efs_msg_retained_abandon_reply *out)
+{
+    struct efs_raft_host *h=__atomic_load_n(&g_host,__ATOMIC_ACQUIRE);int hint=-1,rc;
+    memset(out,0,sizeof(*out));out->rpc.status=EFS_INODE_RPC_INVAL;
+    if(!h || !host_accepting(h)){set_inode_rc(&out->rpc,EFS_ERR_NOT_PRIMARY,-1);return;} /* stopping: not this member, no hint */
+    if(!request || request->kind!=EFS_RETAINED_OP_CREATE || request->shard>EFS_KV_SHARD_MASK ||
+       !efs_opid_req_valid(&request->q) || !request->q.id.session_epoch || request->q.ack>=request->q.id.seq)return;
+    if(!host_hosts(h,efs_raft_shard_group(request->shard))){set_inode_rc(&out->rpc,EFS_ERR_NOT_PRIMARY,-1);return;}
+    rc=host_abandon_seal(h,request->shard,&request->q,&hint);
+    /* The seal's verdict is the operation's verdict: a receipt already recorded (created, or refused) answers for it. */
+    if(rc==EFS_OK || rc==EFS_ERR_STALE || rc==EFS_ERR_EXIST || rc==EFS_ERR_OVERFLOW) {
+        out->known=1;out->sealed=rc==EFS_ERR_STALE;out->rpc.status=EFS_INODE_RPC_OK;
+    } else set_inode_rc(&out->rpc,rc,hint);
+}
+
 static int host_namespace_capacity(const char *phase, uint32_t used)
 {
     efs_telemetry_log(0, "raft-host: namespace-capacity phase=%s used=%u limit=%u "
