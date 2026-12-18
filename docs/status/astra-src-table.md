@@ -121,6 +121,27 @@ Reading: each test passes on its own commit and fails on devel. That fits "the b
 
 **Also:** `docs/status/k/K372.md` line 30 records user ruling D144 (wave 924): an exhausted create wait returns EIO, not EBUSY. That supports 10442669c's EIO change; the row is still OPEN.
 
+## Failing assertions: classification (Dec 18, Mac only)
+
+Method: each FAIL re-run on a devel export (`f46e5689a`) with one scratch copy of the test that prints the values before the failing assertion. Control: the same test on the commit's own tree. No src change, no host.
+
+**c8541beef (K34), t.c:744 and 72590fd47 (K35), t.c:755.** Same assertion text in both (the K35 file has it at line 359 of the Python source):
+
+`assert(PUT(&t)==EFS_OK && calls==3 && admits==prior+1 && held==3);`
+
+- POSIX: a write(2) through the PUT path returns full success (EFS_OK, bytes accepted) after three fragment attempts, with all three fragments acknowledged (`held` counts acknowledged fragments in the last recorded stripe).
+- Devel, measured: `rc=0 calls=2 held=2` (K34 and K35 alike). The PUT succeeds with 2 of 3 fragments acknowledged and never resends the third. Control on the commit tree: `rc=0 calls=3 held=3`.
+- Classification: **BEHAVIOUR.** The fake fragment sequence is: attempt 1, member 1 acks, members 2 and 3 fail locally (`failed=4`, NO_QUORUM); attempt 2, member 2 acks and member 3 still fails locally. Devel then returns EFS_OK. The resend decision that should catch this is `src/client/write.c:6143`: `if (failed[mi] == 3 && nodes[mi] != 0 && ...)`. It resends only for `failed == 3` (BUSY member). A member at `failed == 4` (local admission pressure) falls through, so two acks are accepted. The K34 comment above that line says two acks with a live third member must not be a degraded stripe. The astra commit extends the same test to `failed == 4` (`failed[mi] == 4 ||` in its tree), which is why it resends.
+- Smallest input I ran: 3 members; attempt 1: member 1 acks, members 2 and 3 return local failure; attempt 2: member 2 acks, member 3 returns local failure again. Devel: `EFS_OK`, 2 fragments. Expected per the K34 rule: resend member 3 and ack all three, or report BUSY. This is the sequence the harness drives; I did not prove it minimal.
+- Caveat for the ruling: whether local admission pressure (`failed == 4`) should be treated like BUSY (`failed == 3`) is a K387 question. K387 is OPEN, and its row is owned by the K393 session per the devel wave 1039 note. K34 is VERIFIED on devel for the `failed == 3` case only.
+
+**1825c3cf2 (K282), test.c:158.** Assertion: `assert(!trunc_sweep_due(7, extra, t + 2*SEC));` (Python source line 71).
+
+- POSIX: not a syscall. It is the truncate sweep scheduler's per-inode age check: `extra` is an epoch whose first sighting is at `t`, and the test expects it not to be due at exactly 2 s.
+- Devel, measured: probe slot 1 already holds `(ino 7, target 17982, first t)`, so `trunc_sweep_due` returns due (`now - first >= TRUNC_SWEEP_MIN_AGE_NS`, `src/server/raft_host.c:13601-13630`).
+- Classification: **HARNESS.** The test picks nine epochs that share home slot 4095 and expects them to fill one 8-slot window by linear probing, `(home + i) % TRUNC_AGE_SLOTS`. Devel probes with `(home + i * stride) % TRUNC_AGE_SLOTS` (`src/server/raft_host.c:13596` and `:13609`), so the nine epochs spread out and the saturation the test builds never happens. The commit's own tree (linear probe) passes. The stride change is `d656be348` (K379, odd stride), which sits later in the astra branch than `1825c3cf2`, so this test predates the probe layout devel uses. The failure says nothing about the "keep unfinished sweep targets" rule on devel.
+- Smallest input: none needed. The mismatch is the probe step.
+
 ## Notes
 
 - Dependencies: 779cbef66 needs 2f1cc0f33. 050166956 and ad37f2608 need 779cbef66. cc57f7bdb needs 779cbef66 and ad37f2608 to land as one piece.
