@@ -127,11 +127,19 @@ def k397_selfcheck():
         a = reported([], {0: (now - 0.5, 'fsync')}, now)              # started before the flags, in flight at them
         b = reported([], {0: (now, 'fsync')}, now - 0.5)              # started 0.5 s after the flags, in flight
         c = reported([(now - 5, 2.0, 0, 'fsync')], {}, now)           # done before the flags: not the cell's call
+        # K397 red (Dec 18): the window ends while a call is still in flight, so a call that starts late in the
+        # window and runs past the budget after it is never reported. Both must be reported (the window must
+        # wait for an fsync() that is still running, or for its age to pass the budget).
+        t = time.monotonic()
+        d = reported([], {0: (t + 4.2, 'fsync')}, t)                  # started 4.2 s into a 6 s window, still in flight
+        t = time.monotonic()
+        e = reported([], {0: (t + 5.5, 'fsync')}, t)                  # started 5.5 s into the window, still in flight at its end
     finally:
         K397_BUDGET, K397_WATCH = saved
-    ok = a and b and not c
-    print(f'K397 watch selfcheck: in flight before the flags {a}, after the flags {b}, done before {c}: '
-          + ('PASS' if ok else 'FAIL (a call in flight at the flags is not reported)'), flush=True)
+    ok = a and b and not c and d and e
+    print(f'K397 watch selfcheck: in flight before the flags {a}, after the flags {b}, done before {c}, '
+          f'started late in the window {d} and {e}: '
+          + ('PASS' if ok else 'FAIL (a call that outlives the watch window is not reported)'), flush=True)
     return ok
 
 
