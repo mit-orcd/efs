@@ -1,0 +1,107 @@
+#!/usr/bin/env python3
+"""K379C (host-run, not wired): after ftruncate() and fsync() return 0, the dropped fragments are deleted whichever member leads.
+
+From the root of a built tree (tests/faults/efsd, efs-fuse, efs-mgmt): python3 scripts/evidence/k379/truncate_drain.py
+Four loopback members (tests/k33_daemons.py). Arm `split`: group 0 leader on member 1 and group 2 leader on member 2 (the
+inode group's leader does not host both groups: the K379 condition). Arm `control`: both groups on member 1.
+Mount A on member 3 writes 8 MiB (64 chunks), fsync()s, then ftruncate(0) and fsync(). Fragment files (all stores, metadata
+excluded) are counted before the write and polled until they return to the pre-write count or BOUND_S passes.
+POSIX terms: ftruncate(2) and fsync(2) returned 0, so the old data is gone from the file; the stores must return the space
+within BOUND_S. Pass: control drains and split drains within BOUND_S. Fail (exit 1): split does not drain (the K379 defect),
+or the control does not drain (the cell is broken). Exit 77 without FUSE.
+Usage: truncate_drain.py [split|control] (no argument: both arms, split last)."""
+import errno, os, sys, tempfile, time
+from pathlib import Path
+ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT / 'tests'))
+import k33_daemons as k  # noqa: E402
+
+BOUND_S = 60 * k.SLOW
+SIZE = 8 << 20
+
+
+def place(c, group, target, timeout=30):
+    """Move one group's leader to member `target` (the operator transfer, as place_leaders does for both groups)."""
+    by_id = {c.node_id(i): i for i in c.ports}
+    wanted = c.node_id(target)
+    end = time.monotonic() + timeout * k.SLOW
+    while True:
+        placement = c.leader_placement(1)
+        if placement[group] == wanted:
+            return
+        assert time.monotonic() < end, f'group {group} leader did not move to member {target}: {placement}'
+        cur = by_id[placement[group]]
+        rc, out = k.mgmt(c.env, 'raft-step-down', c.ep(cur), str(group), str(wanted))
+        if rc != 0:
+            time.sleep(0.5)
+
+
+def total(c):
+    return sum(k.fragments(c.dir / f'n{i}') for i in (1, 2, 3, 4))
+
+
+def arm(name):
+    work = Path(tempfile.mkdtemp(prefix='efs-k379-', dir=os.environ.get('TMPDIR')))
+    env = {x: v for x, v in os.environ.items() if not x.startswith('EFS_FAULT_') and not x.startswith('EFS_TEST_')}
+    env['EFS_TRANSPORT'] = 'tcp'
+    c = k.Cluster(work, name, (1, 2, 3, 4), env)
+    m = None
+    try:
+        for i in (1, 2, 3, 4):
+            c.start(i, join=None if i == 1 else 1)
+        for i in (1, 2, 3, 4):
+            c.wait_log(i, r'raft-host: formed: 4 members')
+        c.wait_members([1, 2, 3, 4], 4)
+        if name == 'split':
+            place(c, 0, 1)
+            place(c, 2, 2)
+        else:
+            place(c, 0, 1)
+            place(c, 2, 1)
+        p = c.leader_placement(1)
+        print(f'{name}: leaders {p} (node ids; member 1 = {c.node_id(1)})', flush=True)
+        m = k.Mount(c, 3, 'a')
+        base = total(c)
+        path = m.path / 'f.dat'
+        fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
+        assert os.write(fd, b'k379' * (SIZE // 4)) == SIZE
+        os.fsync(fd)
+        grown = total(c)
+        os.ftruncate(fd, 0)
+        os.fsync(fd)
+        t0 = time.monotonic()
+        drained = None
+        while time.monotonic() - t0 < BOUND_S:
+            now = total(c)
+            if now <= base:
+                drained = time.monotonic() - t0
+                break
+            time.sleep(0.5)
+        os.close(fd)
+        left = total(c)
+        print(f'{name}: fragments before {base}, after write {grown}, after truncate {left}; '
+              f'drained in {drained:.1f} s' if drained is not None else
+              f'{name}: fragments before {base}, after write {grown}, after truncate {left}; NOT drained in {BOUND_S:.0f} s',
+              flush=True)
+        return drained is not None
+    finally:
+        if m:
+            m.close()
+        c.stop_all()
+
+
+def main(which):
+    if not k.fuse_ok():
+        print('K379C: NOTRUN (no FUSE): not a pass'); return 77
+    results = {w: arm(w) for w in which}
+    if not results.get('control', True):
+        print('K379C: control arm did not drain: the cell is broken, not a pass', flush=True); return 2
+    if not results.get('split', True):
+        print('K379C FAIL: the split-leader truncate did not drain within the bound', flush=True); return 1
+    print('K379C: PASS', flush=True)
+    return 0
+
+
+if __name__ == '__main__':
+    arg = sys.argv[1:] or ['control', 'split']
+    sys.exit(main(arg))
