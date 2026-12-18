@@ -236,7 +236,7 @@ Historical October 22 legend (retained):
 | K110 | fsync returns EIO after sequential SIGKILLs of members | durability proof / fsync availability across member restarts | VERIFIED | yes | [K110](k/K110.md) |
 | K111 | fsync stays EIO for good after a second kill inside a barrier window | durability proof / fsync availability across member restarts | VERIFIED | yes | [K111](k/K111.md) |
 | K112 | One of three RDMA stop loops refused 20 of 20 clean stops (20 s budget) | clean stop on a healthy cluster / transaction retry | VERIFIED | yes | [K112](k/K112.md) |
-| K113 | Snapshot rejoin never completes under sustained load (import restarts) | server / Raft snapshot rejoin under load | VERIFIED | yes | [K113](k/K113.md) |
+| K113 | Snapshot rejoin never completes under sustained load (import restarts) | server / Raft snapshot rejoin under load | VERIFY | yes | [K113](k/K113.md) |
 | K114 | Reply waits outside the K106 (a) cut still last the 30 s timeout | availability with one member unresponsive | VERIFIED | yes | [K114](k/K114.md) |
 | K115 | TCP receive ignores its receive timeout under an RPC deadline | client / transport bounds | VERIFIED | no | [K115](k/K115.md) |
 | K116 | After a restart older folded L0 values win over a newer flush | kv / LSM manifest order at load | VERIFIED | no | [K116](k/K116.md) |
@@ -533,9 +533,9 @@ Historical October 22 legend (retained):
 | K407 | a member that cannot open or read its metadata store's MANIFEST starts as an empty store and unlinks every segment file | metadata store start-up (src/kv/kv_lsm.c), stored data | OPEN | yes | [K407](k/K407.md) |
 | K408 | 24 timed waits build their deadline from CLOCK_REALTIME, so a wall-clock step shortens or lengthens them | member and client timed waits (pthread_cond_timedwait on default condition variables), timeouts | OPEN | no | [K408](k/K408.md) |
 | K409 | with marks pending for a member that stays down, the rebuild scan reaches a returned member's marks only after up to M/1,024 seconds | Server rebuild, scan order (raft_host.c host_rebuild_pass/dg_one); related to K358 (rate) and K378 (retry on return) | OPEN | no | [K409](k/K409.md) |
-| K410 | utimensat() on a file under write can wait 76.7 s with no deadline and then return EBUSY (K128's forced worst case) | client, utimens beside a writer; wait without a deadline | OPEN | yes | [K410](k/K410.md) |
+| K410 | utimensat() on a file under write can wait 76.7 s with no deadline and then return EBUSY (K128's forced worst case) | client, utimens beside a writer; wait without a deadline | OPEN | no | [K410](k/K410.md) |
 
-Current counts: 20 FIXED / 219 VERIFIED / 33 VERIFY / 10 CLOSED / 9 DECIDED / 119 OPEN (410 rows).
+Current counts: 20 FIXED / 218 VERIFIED / 34 VERIFY / 10 CLOSED / 9 DECIDED / 119 OPEN (410 rows).
 <!-- K-REGISTER:END -->
 
 

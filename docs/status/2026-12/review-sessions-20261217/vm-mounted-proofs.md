@@ -18,6 +18,8 @@ Nothing was created with sudo. After the runs the run, mount and log dirs and th
 | K335 | `mounted.py together pinned` | 3 | green 3/3, `0 RED []` | xefs2 | 11.4, 12.3, 12.6 s |
 | K338 | `tests/test_k338_hidden_write.py` | 3 | green 3/3 | xefs3 | 16.2, 16.4, 17.2 s |
 
+Caveat (Dec 17, wave 964, Codex 521): the K249 driver can report PASS on an error-only series and its one-byte case misses M and the size; the K249 line above is weaker evidence than it reads, and a stricter cell is owed ([K249](../../k/K249.md)).
+
 Candidate-group times to use (this hardware): K208 together/split about 4.5 min each; K171 23 s; K249 8 s; K220 5 s; K282 8 s; K335 12 s; K338 17 s; old K208 test 30 s.
 
 ## K208 older test: RED, reported to the tech lead
