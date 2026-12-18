@@ -56,7 +56,7 @@ def main(argv):
         else:
             hran += 1
     if bad:
-        print(f'K416 fault units: FAIL: {len(bad)} of {len(cases)} cases and {len(HARNESSES)} harnesses; ' + '; '.join(bad))
+        print(f'K416 fault units: FAIL: {ran} of {len(cases)} derived cases ran and reported OK; {hran} of {len(HARNESSES)} harnesses ran and passed; failed: ' + '; '.join(bad))
         return 1
     print(f'K416 fault units: PASS: {ran} of {len(cases)} derived cases ran and reported OK; {hran} of {len(HARNESSES)} harnesses ran and passed')
     return 0
