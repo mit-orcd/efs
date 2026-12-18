@@ -25,3 +25,13 @@ Confirmation status: utimensat errno confirmed from source (the handler `efs_fus
 ## Not written as lines
 
 - K146: no line (Owed until lane 3 has a cell).
+
+## L29 timers (question from fable on K042): two timers, not one number
+
+Source: devel a15da70ac.
+- 15 s: the storage-fence barrier. `efs_session_revoke` runs `efs_session_storage_barrier` at `src/common/session_revoke.c:496` (phase name at :495). That calls `sess_retry_until` (:32-55), which sets its own deadline at `session_revoke.c:39` (now + 15000 ms), clamped by any earlier caller deadline at :40, and repeats BUSY and NOT_PRIMARY with 100 ms pauses (:49-52). The header comment at `include/efs/session_revoke.h:85-86` says the same: "within 15 s". L29's "repeats only BUSY and NOT_PRIMARY for 15 s ... phase=storage-fence" matches this timer.
+- 20 s: the per-shard cleanup budget. `EFS_SESSION_CLEANUP_BUDGET_MS` is 20000 (`include/efs/session_revoke.h:84`). It bounds `efs_session_cleanup_bounded` (`src/common/session_revoke.c:97`, deadline at :122-125, clamped by the caller's deadline at :124). That function is called per shard from `sess_item_step` (:291, :293), after the storage fence. Its own BUSY and NOT_PRIMARY retries (:141-151) run until that 20 s deadline, but only for steps the server certifies as no-op retries (:133-140).
+
+The two timers apply to different phases, so L29 is not wrong for the phase it names. Its text omits the 20 s per-shard budget, which applies to shard cleanup after the fence passes.
+
+Sentence for K042's page: "The storage-fence step gives up after 15 s of BUSY or NOT_PRIMARY (`session_revoke.c:39`); each metadata shard's cleanup gets its own 20 s budget (`session_revoke.h:84`, `session_revoke.c:122-125`), so a stop can fail at either phase."
