@@ -155,23 +155,26 @@ int main(void) {
     slots[2].object_gen=300;slots[2].object_seq=70;slots[2].wend=4096;slots[2].dirty=0;slots[2].snapshots=0;
     slots[2].data=copy_body;
     assert(wb_error_record_add(42));
+    int forgot_before=images_forgot;
     kill_unit_flag=1;
     dcache_identity_abandon(42,2,300,70);
     kill_unit_flag=0;
-    assert(!(!efs_wb_inode_stalled(42) && slots[2].data!=NULL));
-    assert(images_forgot>0); /* the read cache's copies of the given-up chunk go with it (real: efs_rdcache_invalidate) */
+    /* D128: the dead copy is still cached, so the latch stays up and read() serves nothing: every call EIO. The copy and
+     * its read-cache images go at the next REPORT claim (report_drop_chunk), not here. */
+    assert(efs_wb_inode_stalled(42) && slots[2].data!=NULL);
+    assert(images_forgot==forgot_before);
     /* A noted give-up (a lost byte, K201): the description open at it sees one EIO, then success; the record is accounted (write.c dcache_identity_abandon). */
     struct fuse_file_info d3={0};
-    assert(!efs_file_open(&d3,42));
+    assert(!efs_file_open(&d3,43));
     lost_noted=1;
     prepare_cycle(3,1,80);
     slots[3].object_gen=400;slots[3].object_seq=80;slots[3].wend=4096;slots[3].dirty=0;slots[3].snapshots=0;
-    assert(wb_error_record_add(42));
-    dcache_identity_abandon(42,3,400,80);
+    assert(wb_error_record_add(43));
+    slots[3].ino=43;dcache_identity_abandon(43,3,400,80);
     lost_noted=0;
-    assert(efs_file_sync_error(&d3,42,0,EFS_OK)==EFS_ERR_IO);
-    assert(efs_file_sync_error(&d3,42,0,EFS_OK)==EFS_OK);
-    assert(!efs_wb_inode_stalled(42));
+    assert(efs_file_sync_error(&d3,43,0,EFS_OK)==EFS_ERR_IO);
+    assert(efs_file_sync_error(&d3,43,0,EFS_OK)==EFS_OK);
+    assert(!efs_wb_inode_stalled(43));
     efs_file_close(&d3);
     puts("K403 unit: below-size discard ends the error after one EIO PASS");
     return 0;

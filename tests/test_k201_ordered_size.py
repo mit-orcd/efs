@@ -376,7 +376,7 @@ int main(void){
   * the file's other records go on. The row of each member is forgotten and asked for again, cached (chunk 1) or not
   * (chunk 2). */
  begin("unit-below");efs_client_published_note(7,0,4*CS);landed(7,1,CS);landed(7,3,CS);span(1,2);
- discarded=0;dcache_identity_abandon(7,1,101,1);CHECK(efs_client_lost_byte(7)==UINT64_MAX&&!given_up&&discarded==1);
+ discarded=0;dcache_identity_abandon(7,1,101,1);CHECK(efs_client_lost_byte(7)==UINT64_MAX&&!given_up&&discarded==0); /* D128: the copy goes at the next claim, not here */
  {const uint32_t c[1]={3};shaped(&r,c,1);}
  CHECK(r.ir[0].size==4*CS&&carries(&r,3)&&dead(&r)==2);
  CHECK(!remark(&r)&&cached(7)==1&&entry(7,3)&&forgot==2&&reopened==1&&!spans()&&!g_unit_dead&&losses==1);
@@ -392,6 +392,7 @@ int main(void){
  {struct dcache_ent *e=landed(7,1,CS);static uint8_t body;e->data=&body;e->pin_held=1;e->stalled=1;}span(1,2);
  dcache_identity_abandon(7,1,101,1);
  CHECK(entry(7,1)&&entry(7,1)->stalled&&entry(7,1)->pin_held&&!resolved&&!reopened&&!invalid);
+ /* D128: the latch stays up while the dead copy is cached (K403 gap: the next REPORT claim does not yet end a stalled copy here). */
  /* A dead unit merged with a later write()'s: units 1-2 and 2-3 became 1-3. All three go, each with the writeback error
   * its writer's fsync() reports; the separate unit 5-6 is published. */
  begin("unit-merged");efs_client_published_note(7,0,8*CS);for(uint32_t ci=1;ci<=6;ci++)if(ci!=4)landed(7,ci,CS);

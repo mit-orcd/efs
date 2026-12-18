@@ -421,8 +421,11 @@ int main(int argc,char **argv) {
         reset();give_up_in_put=1;assert(dcache_flush_slot_inner_budgeted(0,1,1)==EFS_OK);check("given up direct");
         assert(given_up_drops==1&&!g_dcache.e[0].given_up_seq);
         /* A PUT that failed is dirtied again below the release: nothing goes. */
+        /* Given up (a give-up landed while this PUT was in flight, given_up_seq set) and the PUT failed: this flush answers
+         * EIO once, and the chunk goes when its PUT ends, never retried. D128 and D86 forbid storing the given-up bytes
+         * later. A chunk that was not given up keeps dirty (route 1 in given_up_cases, and the "fail" scenario). */
         reset();give_up_in_put=1;put_rc=EFS_ERR_IO;assert(dcache_flush_slot_inner_budgeted(0,1,1)==EFS_ERR_IO);
-        check("given up, failed direct");assert(!given_up_drops&&g_dcache.e[0].dirty);
+        check("given up, failed direct");assert(given_up_drops==1&&!g_dcache.e[0].dirty);
     } else if(!strcmp(sc,"fail")) {
         put_rc=EFS_ERR_IO;pipe_one(EFS_ERR_IO);check("fail pipe");
         assert(g_dcache.e[0].dirty);

@@ -10012,6 +10012,8 @@ static int dcache_flush_slot_inner_budgeted(uint32_t s, efs_ino_t only_ino, int 
             continue;
         }
         if (drop) { /* K217: it takes the slot's mutex itself, and the entry may go: walk on from the head */
+            if (prc != EFS_OK && rc == EFS_OK) /* the given-up chunk's PUT EIO is this flush's answer (D128) */
+                rc = prc;
             pthread_mutex_unlock(mu);
             pthread_mutex_unlock(io);
             efs_buf_free(copy, len);
@@ -12067,7 +12069,8 @@ static void dcache_given_up_drop(efs_ino_t ino, uint32_t ci, uint64_t gen, uint6
 /* A span that failed closed has its verdict: the slot stops naming it as
  * unpublished (no pin, no REPORT fallback, its unit can settle). The
  * inode's writeback error carries the loss. */
-/* Returns noted: 0 means it already ran the discard (dcache_given_up_drop), so a caller must not run it again. */
+/* Returns noted: 0 means the discard already ran (dcache_given_up_drop) or, for a dead unit, waits for the next REPORT
+ * claim (report_drop_chunk): a caller must not run it again. A dead copy stays cached and the latch stays up until then (D128). */
 static int dcache_identity_abandon(efs_ino_t ino, uint32_t ci, uint64_t gen,
                                    uint64_t seq)
 {
@@ -12099,8 +12102,6 @@ static int dcache_identity_abandon(efs_ino_t ino, uint32_t ci, uint64_t gen,
     if (noted)
         wb_error_given_up(ino);
     if (!noted && !dead) /* K201 discards a dead unit whole, at the next claim */
-        dcache_given_up_drop(ino, ci, gen, seq);
-    else if (!noted) /* a dead unit is never published: its given-up copy goes before the latch ends */
         dcache_given_up_drop(ino, ci, gen, seq);
     return noted;
 }
