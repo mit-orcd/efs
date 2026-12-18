@@ -29,6 +29,21 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+## D159 — K386: many writers rewriting one range get a slow tail; a stated limit in 1.0, the fix (arrival-order admission) in alpha 1.1 (user, Dec 18)
+
+Asked by fable in its session, verbatim: "Fix the many-writers slow tail in 1.0, or state it as a limit and fix it in 1.1?" The user's answer, verbatim: "Limit, fix in 1.1".
+
+Shown beside the question: the shape (N writers over 2 mounts, one file, each call one 1 MiB pwrite() at offset 0 then fsync(), 60 calls per writer, full overlap: a worst case); the intel2 plain figures per writer count (below); the cause measured as starvation (27 to 195 rounds per slow call, no long single wait, owner idle); option (a), arrival-order admission at the owner, at about 4 to 5 days (estimate), its uncontended cost unmeasured; the client-only rule dropped (no ticket in the STALE reply; commit order between mounts is decided at the owner); and the note that at 64 writers a call can take 46 s, which a program with its own timeout would see as a hang.
+
+| writers | typical call | worst call | calls over 30 s (3 runs) | errors |
+|---|---|---|---|---|
+| 8 | 0.35 s | 9.6-16 s | 0 | none |
+| 16 | 0.73 s | 13-16 s | 0 | none |
+| 32 | 1.5 s | 20-30 s | 0, 2, 0 | none |
+| 64 | 3.9-6.1 s | 29-46 s | 29, 30, 0 | none |
+
+Effect: K386 does not block alpha 1.0. Option (a) is alpha 1.1 performance work, by the user's explicit "1.1" (consistent with D157/D158: it is performance, not a deferred correctness fix). The cell's 8 s bound is not raised: the cell leaves the gate as the 1.1 red-before, with the figures above recorded, and a guard stays in the gate for what 1.0 promises in this shape: every call returns 0, replicas are identical, and the uncontended and 2-writer cases stay within their present bounds. A limits row and a release-note line in caller terms, with this table, go into the doc train.
+
 ## D158 — alpha 1.1 is the storage engine and fragment redesign plus the client speed work (user, Dec 18)
 
 Asked by fable in its session, verbatim: "What does alpha 1.1 contain?", with two readings: (1) the engine redesign plus the client speed changes, the fifteen engine-tied items staying with the engine in 1.1; (2) the client speed changes only, the engine and its items moving to 1.2. The user's answer, verbatim: "Engine plus client speed".
