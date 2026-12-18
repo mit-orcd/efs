@@ -544,8 +544,9 @@ Historical October 22 legend (retained):
 | K418 | a MANIFEST cut at a line boundary or with a damaged sequence number opens as a shorter list, and the member unlinks the omitted segment files | metadata store start-up (src/kv/kv_lsm.c), stored data | VERIFY | yes | [K418](k/K418.md) |
 | K419 | efs-bench in network mode is refused by every member: it sends BENCH_PUT without a connection declaration | tools (src/bench/efs_bench.c), protocol declaration gate | CLOSED | no | [K419](k/K419.md) |
 | K420 | the peer pool refuses a peer in cooldown before looking at connections already open to it | server forwarding, connection pool (src/common/peer_pool.c) | OPEN | no | [K420](k/K420.md) |
+| K421 | the client follows a NOT_PRIMARY hint with no pause, so two members naming each other loop at network speed | client routing (src/client/inode_rpc.c rpc_send_recv_shard) | OPEN | no | [K421](k/K421.md) |
 
-Current counts: 20 FIXED / 212 VERIFIED / 48 VERIFY / 11 CLOSED / 9 DECIDED / 120 OPEN (420 rows).
+Current counts: 20 FIXED / 212 VERIFIED / 48 VERIFY / 11 CLOSED / 9 DECIDED / 121 OPEN (421 rows).
 <!-- K-REGISTER:END -->
 
 
