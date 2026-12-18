@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """K166 gap cell (review-2447/568): after rmdir() returns 0, link() and symlink() under that name must not add an entry.
 
-From the root of a built tree (tests/faults/efsd, efs-fuse, make libfuse): python3 scripts/evidence/k166/after_rmdir.py
+From the root of a built tree (tests/faults/efsd, efs-fuse, make libfuse): python3 tests/test_k166_after_rmdir.py
 Three loopback members (tests/k33_daemons.py), one mount. Sequential, no hook, no race:
   mkdir d/B; rmdir d/B (must return 0); then link(d/src, d/B/x) and symlink('k166', d/B/y) must each fail ENOENT
   (the directory is gone; no entry is added under it); stat(d/B) must be ENOENT; d/B/x and d/B/y must not exist.
@@ -11,7 +11,7 @@ entry that appears, is a FAIL (exit 1). NOTRUN (no FUSE) exits 77, never a pass.
 Usage (the row's line is the assertion; a fail here is a finding for K166, not a test problem)."""
 import errno, os, subprocess, sys, tempfile
 from pathlib import Path
-ROOT = Path(__file__).resolve().parents[3]
+ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tests'))
 import k33_daemons as k  # noqa: E402
 
