@@ -2080,8 +2080,13 @@ $(FAULT_UNITS_DIR)/test_raft: tests/test_raft.c $(FAULT_UNITS_LIB)
 	$(CC) $(CFLAGS) -DEFS_FAULTS=1 $(FAULT_UNITS_EXTRA) $(INCLUDES) -MMD -MP -o $@ $< $(FAULT_UNITS_LIB) $(LDFLAGS)
 -include $(FAULT_UNITS_DIR)/test_raft.d
 .PHONY: test-fault-units
+# The runner has no defaults: the compiler and the build's include and -D flags (not EFS_FAULTS, which it sets itself).
+comma := ,
+# -D values with quotes (the build id, version and time strings) are left out: they do not change what test_raft.c
+# compiles to, and their quoting cannot pass through the recipe.
+K416_CPPFLAGS := $(INCLUDES) $(foreach f,$(filter -D%,$(CFLAGS)),$(if $(or $(findstring ",$(f)),$(findstring $(comma),$(f)),$(findstring EFS_FAULTS,$(f))),,$(f)))
 test-fault-units: $(FAULT_UNITS_DIR)/test_raft tests/faults/efsd efs-mgmt
-	python3 tests/test_fault_units.py
+	python3 tests/test_fault_units.py --cc=$(CC) --cppflags='$(K416_CPPFLAGS)'
 	python3 tests/test_startup_signal.py
 
 test-all: test test-long

@@ -7,7 +7,7 @@ The required cases are the test_* functions that cc -E produces with EFS_FAULTS 
 EFS_STORE_ROOT (the run's store directory, no fallback). Usage: test_fault_units.py [DIR] | --self-test; DIR holds the
 fault test_raft (default $FAULT_UNITS_DIR or tests/faults/units); K416_CC and K416_INCLUDES give the compiler and the
 include flags as the Makefile passes them."""
-import os, re, subprocess, sys, tempfile
+import argparse, os, re, shlex, subprocess, sys, tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -17,31 +17,31 @@ HARNESSES = ['tests/test_startup_signal.py']   # K291: fault daemons, no FUSE
 DEFS_RE = re.compile(r'\bvoid\s+(test_\w+)\s*\(void\)')
 
 
+class Fail(Exception):
+    """A setup or preprocessing failure: reported as one FAIL line naming the command."""
+
+
 def preprocessed(src, cpp, fault):
     """The compiler's own view of test_raft.c: `cc -E` with the build's include flags, EFS_FAULTS defined (fault) or
     left undefined (plain, as the Makefile builds it without EFS_FAULTS). Every #if form is decided by cc."""
     cmd = cpp + (['-DEFS_FAULTS=1'] if fault else []) + ['-E', '-P', str(src)]
-    r = subprocess.run(cmd, capture_output=True, text=True, timeout=120, cwd=ROOT)
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=120, cwd=ROOT)
+    except OSError as e:
+        raise Fail('cannot run %s: %s' % (' '.join(cmd[:1]), e))
     if r.returncode != 0:
-        raise RuntimeError('cc -E failed: ' + r.stderr[-400:])
+        raise Fail('preprocessing failed (rc %d): %s -E ... : %s' % (r.returncode, cpp[0], r.stderr.strip()[-300:]))
     return r.stdout
 
 
-def fault_cases(src_path, cpp=None):
+def fault_cases(src_path, cpp):
     """test_* functions in the fault preprocessing and absent from the plain one: the cases that need EFS_FAULTS."""
-    cpp = cpp or cpp_flags()
     fault = set(DEFS_RE.findall(preprocessed(src_path, cpp, True)))
     plain = set(DEFS_RE.findall(preprocessed(src_path, cpp, False)))
     return sorted(fault - plain)
 
 
-def cpp_flags():
-    cc = os.environ.get('K416_CC', 'gcc').split()
-    inc = os.environ.get('K416_INCLUDES', '-Iinclude -Isrc/common -Ideps/blake3').split()
-    return cc + inc
-
-
-def self_test():
+def self_test(cpp):
     """Lane 3's two forms plus the plain/ifdef/defined samples; each must classify as the compiler does."""
     src = """#if !EFS_FAULTS
 void test_p(void)
@@ -72,23 +72,39 @@ void test_g(void)
     with tempfile.TemporaryDirectory(prefix='k416-selftest-') as d:
         f = Path(d) / 'sample.c'
         f.write_text(src)
-        got = fault_cases(f)
+        got = fault_cases(f, cpp)
     want = ['test_a', 'test_c', 'test_d', 'test_f1', 'test_f2']
     assert got == want, 'self-test: got %s, want %s' % (got, want)
     return got
 
 
 def main(argv):
-    if argv == ['--self-test']:
-        print('K416 fault units self-test PASS: %s' % self_test()); return 0
-    self_test()
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument('dir', nargs='?', help='directory of the fault test_raft (default $FAULT_UNITS_DIR or tests/faults/units)')
+    p.add_argument('--cc', help='the C compiler, as the build uses it (Makefile: $(CC))')
+    p.add_argument('--cppflags', help='include and -D flags of the build (Makefile: $(K416_CPPFLAGS))')
+    p.add_argument('--self-test', action='store_true', help='check the classification on the samples and exit')
+    a = p.parse_args(argv)
+    if not a.cc or a.cppflags is None:
+        print('K416 fault units: FAIL: --cc and --cppflags are required (the Makefile passes them); no defaults')
+        return 1
+    cpp = [a.cc] + shlex.split(a.cppflags)
+    try:
+        if a.self_test:
+            print('K416 fault units self-test PASS: %s' % self_test(cpp)); return 0
+        self_test(cpp)
+    except Fail as e:
+        print('K416 fault units: FAIL: ' + str(e)); return 1
     if not os.environ.get('EFS_STORE_ROOT'):
         print('K416 fault units: FAIL: EFS_STORE_ROOT is not set (the run store directory; no fallback)'); return 1
-    d = Path(argv[0]) if argv else Path(os.environ.get('FAULT_UNITS_DIR', ROOT / 'tests/faults/units'))
+    d = Path(a.dir) if a.dir else Path(os.environ.get('FAULT_UNITS_DIR', ROOT / 'tests/faults/units'))
     raft = d / 'test_raft'
     if not raft.is_file():
         print(f'K416 fault units: FAIL: missing {raft}; run make test-fault-units'); return 1
-    cases = fault_cases(ROOT / 'tests/test_raft.c')
+    try:
+        cases = fault_cases(ROOT / 'tests/test_raft.c', cpp)
+    except Fail as e:
+        print('K416 fault units: FAIL: ' + str(e)); return 1
     if not cases:
         print('K416 fault units: FAIL: no #if EFS_FAULTS cases found in tests/test_raft.c'); return 1
     bad, ran = [], 0
