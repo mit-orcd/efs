@@ -1971,6 +1971,8 @@ test-long: all $(TEST_SPECIAL_BINS) test-fault-units
 	python3 tests/test_k231_open_unlinked.py hardlink-driver
 	python3 tests/test_k171_idle_kick.py
 	python3 tests/test_k128_utimens_writer.py
+	python3 tests/test_k128_writer_stall.py
+	python3 tests/test_k338_hidden_write.py
 	python3 tests/test_renamed_truncate_live.py
 	python3 tests/test_k206_namespace_live.py
 	python3 tests/test_k114_read_sites_live.py getchunks

@@ -198,7 +198,10 @@ def silent(a):
     for t in threads:
         t.join()
     logs = ''.join((c.dir / f'n{n}.log').read_text(errors='replace') for n in (1, 2, 3))
-    took = [int(x) for x in re.findall(r'host-fault: session ask group=0 rc=-?\d+ ms=(\d+)', logs)]
+    # The daemon's line (src/server/raft_host.c, "host-fault: session ask group=%u kind=%s sessions=%u bytes=%u rc=%d ms=%llu").
+    took = [int(x) for x in re.findall(r'host-fault: session ask group=0 kind=\w+ sessions=\d+ bytes=\d+ rc=-?\d+ ms=(\d+)', logs)]
+    # Zero matches is a failure, never a pass: a changed line format must not turn the silent arm into a non-judgement.
+    assert took, 'no answered session ask on group 0 in the member logs: the expected line never appeared (format change?)'
     held = logs.count('host-fault: EFS_FAULT_SESS_ASK_HOLD_FILE held')
     print(f'{held} questions held by the silent leader; {len(took)} asked, longest answered after '
           f'{max(took, default=0)} ms; {len(meanwhile)} of {SESSIONS} mounts stored meanwhile', flush=True)
