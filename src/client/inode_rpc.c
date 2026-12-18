@@ -5719,8 +5719,9 @@ void efs_client_receipt_collector_stop(void)
 #define EFS_CLIENT_REVOKE_PARALLEL 16u
 int efs_client_session_end(void)
 {
-    if (!__atomic_load_n(&g_client.session_started,__ATOMIC_ACQUIRE) ||
-        efs_client_session_fenced())
+    /* K372 ruling: the fence latch is set by any one shard's FENCED reply, which does not prove every touched shard was
+     * fenced. The revoke runs even when latched; only a session that never started has nothing to revoke. */
+    if (!__atomic_load_n(&g_client.session_started,__ATOMIC_ACQUIRE))
         return EFS_OK;
     struct efs_opid id;
     int rc=efs_client_publication_id(1,&id);
