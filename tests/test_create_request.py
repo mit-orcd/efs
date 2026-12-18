@@ -19,7 +19,8 @@ static void collect_idle_edge(void){}
 static pthread_mutex_t opid_mu=PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t opid_cv=PTHREAD_COND_INITIALIZER;
 static pthread_cond_t opid_turn_cv=PTHREAD_COND_INITIALIZER;
-int efs_client_rpc_past_deadline(void) {return 0;}
+static int past_budget,probe_spends;
+int efs_client_rpc_past_deadline(void) {return past_budget;}
 uint64_t efs_wait_now_ms(void) {return 0;} /* K372 (b): the sliced abandon's pause clamp reads the wait clock */
 uint64_t efs_client_rpc_deadline_ms(void) {return 0;}
 void efs_client_rpc_set_deadline_ms(uint64_t d) {(void)d;} /* K372 (b): the sliced abandon exchange sets its bound; no deadline here */
@@ -39,6 +40,8 @@ int efs_client_rpc_publication_session(uint32_t shard,const struct efs_opid *id)
  assert(shard==121 && !memcmp(id,&identity,sizeof(identity)));admits++;return admit_rc;
 }
 static int rpc_send_recv_owner(efs_ino_t parent,uint8_t type,const void *body,uint32_t bytes,uint8_t expect,void *out,uint32_t out_bytes) {
+ const struct efs_msg_create_retained *probe_req=body;
+ if(probe_req->probe&&probe_spends)past_budget=1; /* the probe uses up the wait budget */
  assert(parent==4097&&type==EFS_MSG_CREATE_RETAINED&&expect==EFS_MSG_CREATE_RETAINED_REPLY);
  assert(bytes==sizeof(struct efs_msg_create_retained)&&out_bytes==sizeof(struct efs_msg_create_retained_reply));
  const struct efs_msg_create_retained *r=body;
@@ -99,6 +102,15 @@ int main(void) {
  revoke_rc=0;revoke_proof=1;
  assert(efs_client_create_resume(&r,0)==EFS_ERR_STALE&&r.complete&&r.revoked&&r.slot==-1&&!r.attempted);
  assert(!efs_client_create_reset(&r));
+ /* K372 (b): the probe uses up the wait budget; the first CREATE must not be sent after it. */
+ probe_spends=1;stored=0;negative=0;admit_rc=0;
+ assert(!efs_client_create_begin(&r,4097,"new",S_IFREG|0600,11,12));identity=r.wire.q.id;
+ int late=submits;
+ int late_rc=efs_client_create_resume(&r,0);
+ assert(submits==late);
+ assert(late_rc==EFS_ERR_BUSY&&!r.attempted&&!r.complete&&r.slot>=0);
+ probe_spends=0;past_budget=0;
+ assert(!efs_client_create_cancel(&r)&&!g_client.opid_inflight[r.slot]);
  puts("retained CREATE: immutable body/identity, unrouted BUSY, pure probe, admission ambiguity, cancellation barrier, exact proof and pinned routing PASS");
 }
 '''

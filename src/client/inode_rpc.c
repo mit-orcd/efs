@@ -2018,6 +2018,13 @@ static int create_request_rpc(struct efs_client_create_request *r,int probe)
         env_opid_trace = getenv("EFS_OPID_TRACE") != NULL;
         __atomic_store_n(&env_opid_trace_s, env_opid_trace, __ATOMIC_RELEASE);
     }
+    /* K372 (b): the probe, admission and ACK refresh may have used up the wait budget. An
+     * identity never sent is released with BUSY (nothing reached the server); a sent one keeps
+     * its recovery owner. The check precedes attempted=1, so a refused first send stays unattempted. */
+    if(!probe) {
+        if(!r->attempted && efs_client_rpc_past_deadline())return EFS_ERR_BUSY;
+        r->attempted=1;
+    }
     struct efs_msg_create_retained request=r->wire;
     request.probe=probe;
     struct efs_msg_create_retained_reply reply={0};
@@ -2076,7 +2083,6 @@ int efs_client_create_resume(struct efs_client_create_request *r,int probe_only)
         r->admitted=1;
     }
     opid_refresh_ack(&r->wire.q);
-    r->attempted=1;
     return create_request_revocation(r,create_request_rpc(r,0));
 }
 
