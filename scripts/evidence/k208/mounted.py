@@ -6,7 +6,7 @@ Run from the root of a built tree (make, make tests/faults/efsd tests/faults/ful
 together: one member leads both metadata groups; split: members 1 and 2 lead one each. Every per-chunk cell runs on a
 chunk whose lane is in the inode's metadata group and on one whose lane is in the other (even and odd chunk index of
 the file: lane = index % 64; which parity is the inode's group depends on the inode, both always run).
-Cells: noncut held raced samelane storm1m cutting signal pinned history restart killed. Prints one "ok|RED cell ..." line each; exit 1 on RED.
+Cells: noncut held raced samelane storm1m stormfirst stormmixed large8m cutting signal pinned history restart killed. Prints one "ok|RED cell ..." line each; exit 1 on RED.
 Assertions are on errnos, bytes and counts of refused publication rounds, never on durations.
 """
 import ctypes, errno, hashlib, mmap, os, re, signal, sys, tempfile, threading, time, traceback
@@ -317,6 +317,54 @@ def cell_storm1m(w):
     print(f'  {n} truncates, {out["ok"]} writes of 1 MiB, {out["refused"]} refused rounds, errors {out["err"][:3]} {errs[:3]}', flush=True)
     check(not out['err'] and not errs and got == out['last'], 'no error, bytes read back')
     check(out['refused'] <= out['ok'] // 4, f'{out["refused"]} refused rounds for {out["ok"]} writes')
+    os.close(fd), os.close(other)
+
+
+def cell_storm_once(w, ci, published):
+    """The old test's 'storm first' (published=False: 1 MiB over chunks never written) and 'storm mixed' (one chunk of the
+    eight published first): ONE 1 MiB pwrite()+fsync() on A beside two seconds of far truncates on B that never reach it.
+    POSIX: every call returns its count or 0, the bytes read back on a third mount are the bytes written, st_size is B's;
+    the guard may refuse the publication at most once (the lane's first use), never repeatedly."""
+    name, fd, other = w.file()
+    base = ci * CS
+    if published:
+        os.pwrite(fd, data(name + '-pub', CS), base)
+        os.fsync(fd)
+    d, out = data(name + '-1m', MIB), {}
+
+    def during(stop):
+        since = len(w.a.text())
+        try:
+            out['count'] = os.pwrite(fd, d, base)
+            os.fsync(fd)
+        except OSError as e:
+            out['err'] = errno.errorcode[e.errno]
+        out['refused'] = w.refused(since)
+        stop.wait()
+    n, errs = storm(w, name, other, 2, far, during)
+    got, size = w.read(name, base, MIB)
+    print(f'  {n} truncates, write {out}, errors {errs[:3]}', flush=True)
+    check(out.get('count') == MIB and 'err' not in out and not errs, f'every call returned its count or 0: {out} {errs[:3]}')
+    check(got == d, 'the 1 MiB read back is the 1 MiB written')
+    check(TOP - 4096 * 200000 <= size <= TOP, f"st_size {size} is one of B's")
+    check(out['refused'] <= 1, f'{out["refused"]} refused rounds for one write')
+    os.close(fd), os.close(other)
+
+
+def cell_large8m(w):
+    """The old test's 'large': B shrinks once (to 4 KiB below the top, so it reaches nothing of A's), then A writes 8 MiB at
+    16 MiB. POSIX: pwrite() returns 8 MiB, fsync() and close() 0, a third mount reads the 8 MiB back, st_size stays B's."""
+    name, fd, other = w.file()
+    os.ftruncate(other, TOP - 4096)
+    d = data(name + '-8m', 8 * MIB)
+    since = len(w.a.text())
+    check(os.pwrite(fd, d, 16 * MIB) == 8 * MIB, 'pwrite() of 8 MiB returned its count')
+    os.fsync(fd)
+    got, size = w.read(name, 16 * MIB, 8 * MIB)
+    print(f'  8 MiB written, {w.refused(since)} refused rounds, size {size}', flush=True)
+    check(got == d, 'the 8 MiB read back are the bytes written')
+    check(size == TOP - 4096, f"st_size {size} is B's")
+    check(w.refused(since) <= 1, f'{w.refused(since)} refused rounds for one write after one shrink')
     os.close(fd), os.close(other)
 
 
@@ -635,6 +683,9 @@ try:
         run(f'restart chunk {ci}', cell_restart, w, ci)
         run(f'cutting chunk {ci}', cell_cutting, w, ci)
     run('storm1m', cell_storm1m, w)
+    run('stormfirst', cell_storm_once, w, 64, False)
+    run('stormmixed', cell_storm_once, w, 96, True)
+    run('large8m', cell_large8m, w)
     run('signal', cell_signal, w)
     for group in (0, 2):
         for move in (False, True):
