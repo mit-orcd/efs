@@ -1900,7 +1900,10 @@ static void test_k399_joint_needs_both_sets(void)
 
 /* K399: a stalled pump. Ticks do not advance while it is stalled; the replies that queued
  * meanwhile drain before the first tick after it, so the leader is kept. */
-static void test_k399_stalled_pump_drains_first(void)
+/* K399 window edge, drain order: a reply delivered just before the tick, after a
+ * gap of 2*election_ticks-1, keeps the leader. This does NOT test a stalled inbox:
+ * the harness has no queued inbox, so the stall case is untested (K399 page). */
+static void test_k399_reply_at_window_edge_before_tick(void)
 {
     struct net n;
     struct efs_raft_store *st[3];
@@ -1991,31 +1994,37 @@ static void test_k399_stale_incarnation_not_contact(void)
 /* K399 stated limit: a delayed same-term duplicate from a current voter counts as contact while the
  * leader still leads, because no reply type carries a send-window echo. A duplicate arriving after
  * the leader has stepped down cannot bring it back. */
+/* K399 duplicates: a same-term ACK repeated by a current voter while the leader still
+ * leads counts again (the stated limit: a delayed same-term duplicate inside the window
+ * refreshes contact). Without the duplicate the leader steps down by window+2. */
 static void test_k399_duplicate_limit(void)
 {
-    struct net n;
-    struct efs_raft_store *st[3];
-    struct app app[3];
-    struct efs_raft_cfg cfg;
-    boot_n(&n, st, app, &cfg, 3, 0x7);
-    CHECK(elect(&n, 40) == 1, "k399 duplicate fixture elected");
-    int lid = leader_id(&n);
-    if (lid < 0) { free_n(&n, st, 3); return; }
-    uint32_t window = 2u * (uint32_t)(4 + lid * 4);
-    int f = (lid + 1) % 3;
-    n.drop[lid] = 1;
-    k399_reply_from(&n, lid, f, 1, 1); /* the one fresh reply */
-    int t = 0;
-    while (t < (int)window + 4 && efs_raft_role(n.r[lid]) == EFS_RAFT_LEADER) {
-        (void)efs_raft_tick(n.r[lid]);
-        t++;
+    for (int dup = 0; dup < 2; dup++) {
+        struct net n;
+        struct efs_raft_store *st[3];
+        struct app app[3];
+        struct efs_raft_cfg cfg;
+        boot_n(&n, st, app, &cfg, 3, 0x7);
+        CHECK(elect(&n, 40) == 1, "k399 duplicate fixture elected");
+        int lid = leader_id(&n);
+        if (lid < 0) { free_n(&n, st, 3); return; }
+        uint32_t window = 2u * (uint32_t)(4 + lid * 4);
+        int f = (lid + 1) % 3;
+        n.drop[lid] = 1;
+        k399_reply_from(&n, lid, f, 1, 1); /* the fresh reply */
+        for (uint32_t t = 1; t <= window + 2; t++) {
+            if (dup && t == window - 1)
+                k399_reply_from(&n, lid, f, 1, 1); /* same-term duplicate while leading */
+            (void)efs_raft_tick(n.r[lid]);
+        }
+        if (dup)
+            CHECK(efs_raft_role(n.r[lid]) == EFS_RAFT_LEADER,
+                  "k399: a same-term duplicate from a current voter inside the window still counts");
+        else
+            CHECK(efs_raft_role(n.r[lid]) != EFS_RAFT_LEADER,
+                  "k399: a single reply steps the leader down within one window");
+        free_n(&n, st, 3);
     }
-    CHECK(efs_raft_role(n.r[lid]) != EFS_RAFT_LEADER && t <= (int)window + 2,
-          "k399: a single reply steps the leader down within one window");
-    k399_reply_from(&n, lid, f, 1, 1); /* delayed duplicate after the window */
-    CHECK(efs_raft_role(n.r[lid]) != EFS_RAFT_LEADER,
-          "k399: a duplicate after the window does not restore the leader");
-    free_n(&n, st, 3);
 }
 
 /* K399: a delayed reply from an older term is not contact, even from a voter at its current
@@ -5254,7 +5263,7 @@ int main(int argc, char **argv)
         RUN(test_k399_refusal_counts_as_heard);
         RUN(test_k399_window_edge);
         RUN(test_k399_joint_needs_both_sets);
-        RUN(test_k399_stalled_pump_drains_first);
+        RUN(test_k399_reply_at_window_edge_before_tick);
         RUN(test_k399_nonvoter_reply_not_contact);
         RUN(test_k399_stale_incarnation_not_contact);
         RUN(test_k399_duplicate_limit);
