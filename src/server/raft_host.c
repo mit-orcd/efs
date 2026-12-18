@@ -7015,6 +7015,17 @@ static int host_fault_resolve_held(uint8_t group, const uint8_t *cmd, uint32_t c
         fprintf(stderr, "host-fault: K208 %s held, group %u\n", decide ? "DECIDE" : "RESOLVE", group);
     return held;
 }
+/* K389 route 3 (test-only): the first command whose first byte is EFS_FAULT_RAFT_GIVEUP_TYPE (decimal) is appended without
+ * being sent and held outside h->mu until EFS_FAULT_RAFT_GIVEUP_FIFO yields a byte; the entry is uncommitted while held.
+ * Returns 1 once per process for the matching command. */
+static int host_giveup_held(const uint8_t *cmd, uint32_t clen)
+{
+    static int fired;
+    const char *want = getenv("EFS_FAULT_RAFT_GIVEUP_TYPE");
+    if (!want || !getenv("EFS_FAULT_RAFT_GIVEUP_FIFO") || !clen || cmd[0] != (uint8_t)strtoul(want, NULL, 10))
+        return 0;
+    return !__atomic_exchange_n(&fired, 1, __ATOMIC_SEQ_CST);
+}
 #endif
 
 static int host_propose_impl(struct efs_raft_host *h, uint8_t group,
@@ -7184,7 +7195,27 @@ static int host_propose_impl(struct efs_raft_host *h, uint8_t group,
             return rc;
         }
         if (efs_raft_role(r) == EFS_RAFT_LEADER) {
+#if EFS_FAULTS
+            uint64_t held_ix = 0;
+            int held = !solo && host_giveup_held(cmd, clen);
+            if (held)
+                rc = efs_raft_propose_local(r, cmd, clen, &held_ix);
+            else
+#endif
             rc = efs_raft_propose(r, cmd, clen, idx);
+#if EFS_FAULTS
+            if (held && rc == EFS_OK) {
+                /* h->mu is released while held: heartbeats and replies keep running. Released, the entry is submitted. */
+                if (idx) *idx = held_ix;
+                fprintf(stderr, "k389-held type=%u index=%llu\n", (unsigned)cmd[0], (unsigned long long)held_ix);
+                pthread_mutex_unlock(&h->mu);
+                host_fault_hold_file("EFS_FAULT_RAFT_GIVEUP_FIFO");
+                pthread_mutex_lock(&h->mu);
+                fprintf(stderr, "k389-released type=%u index=%llu\n", (unsigned)cmd[0], (unsigned long long)held_ix);
+                r = host_group_retired(h, group) ? NULL : group_raft(h, group);
+                rc = !r || efs_raft_role(r) != EFS_RAFT_LEADER ? EFS_ERR_NOT_PRIMARY : efs_raft_submit(r, held_ix);
+            }
+#endif
             if (rc == EFS_OK && term)
                 *term = efs_raft_term(r);
             /* No hold: append fsynced before propose returned. */

@@ -136,8 +136,8 @@ Found: 154 diagnostic keys in 372 (key, function) rows, 36 error codes; 452 `fpr
 | `k132-hashed-create` | `src/server/raft_host.c` | `host_hashed_create_txn` | `server/raft_host` |
 | `k136-retire` | `src/meta/meta_apply/readdir.c` | `rmdir_admitted` | `meta/meta_apply.readdir` |
 | `k250-head-move` | `src/client/write.c` | `dcache_drop_locked` | `client/write` |
-| `k389-held` | `src/raft/raft.c` | `efs_raft_propose` | `raft/raft` |
-| `k389-released` | `src/raft/raft.c` | `efs_raft_propose` | `raft/raft` |
+| `k389-held` | `src/server/raft_host.c` | `host_propose_impl` | `server/raft_host` |
+| `k389-released` | `src/server/raft_host.c` | `host_propose_impl` | `server/raft_host` |
 | `kv-bound` | `src/kv/kv_lsm.c` | `efs_kv_lsm_apply_room` | `kv/kv_lsm` |
 | `kv-compact` | `src/kv/kv_compact.c` | `kv_compact_locked` | `kv/kv_compact` |
 | `kv-compact` | `src/kv/kv_compact.c` | `kv_compactor_start` | `kv/kv_compact` |
