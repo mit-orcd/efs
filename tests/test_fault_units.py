@@ -5,8 +5,8 @@ The required cases are the test_* functions that cc -E produces with EFS_FAULTS 
 #if form (#if, #ifdef, #if defined, #else, #elif, #ifndef) is decided by the compiler. Each case runs alone
 (test_raft NAME) and must exit 0 with a stdout line "test_raft: OK". Harnesses are listed in HARNESSES. The target needs
 EFS_STORE_ROOT (the run's store directory, no fallback). Usage: test_fault_units.py [DIR] | --self-test; DIR holds the
-fault test_raft (default $FAULT_UNITS_DIR or tests/faults/units); K416_CC and K416_INCLUDES give the compiler and the
-include flags as the Makefile passes them."""
+fault test_raft (default $FAULT_UNITS_DIR or tests/faults/units). K416_CC and K416_CPPFLAGS (environment, set by the
+Makefile) give the compiler and the build's flags."""
 import argparse, os, re, shlex, subprocess, sys, tempfile
 from pathlib import Path
 
@@ -81,14 +81,13 @@ void test_g(void)
 def main(argv):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('dir', nargs='?', help='directory of the fault test_raft (default $FAULT_UNITS_DIR or tests/faults/units)')
-    p.add_argument('--cc', help='the C compiler, as the build uses it (Makefile: $(CC))')
-    p.add_argument('--cppflags', help='include and -D flags of the build (Makefile: $(K416_CPPFLAGS))')
     p.add_argument('--self-test', action='store_true', help='check the classification on the samples and exit')
     a = p.parse_args(argv)
-    if not a.cc or a.cppflags is None:
-        print('K416 fault units: FAIL: --cc and --cppflags are required (the Makefile passes them); no defaults')
+    cc, flags = os.environ.get('K416_CC', ''), os.environ.get('K416_CPPFLAGS')
+    if not cc.strip() or not (flags or '').strip():
+        print('K416 fault units: FAIL: K416_CC and K416_CPPFLAGS must be set in the environment (make test-fault-units sets them)')
         return 1
-    cpp = [a.cc] + shlex.split(a.cppflags)
+    cpp = [cc] + shlex.split(flags)
     try:
         if a.self_test:
             print('K416 fault units self-test PASS: %s' % self_test(cpp)); return 0
