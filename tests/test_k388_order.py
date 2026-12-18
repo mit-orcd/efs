@@ -2,7 +2,7 @@
 """K388: the kernel hands the mount one WRITE request of a call at a time, io_submit() included. The write turn's rule
 (a call's requests are contiguous and arrive in order) depends on it. Red with FUSE_CAP_ASYNC_DIO asked for, which the mount clears (D129).
 
-test_k388_order.py, from a tree with efsd, efs-mgmt and tests/faults/fullwait-client built. x86_64 (raw AIO syscalls).
+test_k388_order.py, from a tree with efsd, efs-mgmt and tests/faults/fullwait-client built. x86_64 or aarch64 (raw AIO syscalls).
 A 4 MiB write at 4 MiB is held in its first request (EFS_FAULT_U1_HOLD "write-request"); the requests the mount has
 been handed 2 s later are read from its log. O_DIRECT pwrite() is the control; io_submit() inside and past the end.
 """
@@ -11,6 +11,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import k33_daemons as k  # noqa: E402
+
+SETUP, SUBMIT, GETEVENTS = (0, 2, 4) if platform.machine() == 'aarch64' else (206, 209, 208)
 
 MIB = 1024 * 1024
 
@@ -35,7 +37,7 @@ def cell(A, ctx, control, fifo, name, aio, size):
     control.write_text(f'write-request 0 {fifo}\n')
     cb = Iocb(opcode=1, fd=fd, buf=ctypes.addressof(ref), nbytes=4 * MIB, offset=4 * MIB)
     ptr = (ctypes.POINTER(Iocb) * 1)(ctypes.pointer(cb))
-    t = threading.Thread(target=(lambda: libc.syscall(209, ctx, 1, ptr)) if aio else
+    t = threading.Thread(target=(lambda: libc.syscall(SUBMIT, ctx, 1, ptr)) if aio else
                          (lambda: os.pwrite(fd, buf, 4 * MIB)), daemon=True)
     t.start()
     end = time.monotonic() + 30
@@ -50,7 +52,7 @@ def cell(A, ctx, control, fifo, name, aio, size):
     t.join(60)
     if aio:
         ev = (ctypes.c_int64 * 4)()
-        assert libc.syscall(208, ctx, 1, 1, ev, None) == 1 and ev[2] == 4 * MIB, f'{name}: completion {ev[2]}'
+        assert libc.syscall(GETEVENTS, ctx, 1, 1, ev, None) == 1 and ev[2] == 4 * MIB, f'{name}: completion {ev[2]}'
     os.close(fd)
     return got
 
@@ -58,8 +60,8 @@ def cell(A, ctx, control, fifo, name, aio, size):
 def main():
     if sys.argv[1:]:
         sys.exit(f'test_k388_order.py takes no case name: {sys.argv[1:]}')
-    if not k.fuse_ok() or platform.machine() != 'x86_64':
-        print('NOTRUN: no FUSE, or not x86_64')
+    if not k.fuse_ok() or platform.machine() not in ('x86_64', 'aarch64'):
+        print('NOTRUN: no FUSE, or neither x86_64 nor aarch64')
         return 0
     work = Path(tempfile.mkdtemp(prefix='efs-k388o-')).resolve()
     env = {key: v for key, v in os.environ.items() if not key.startswith('EFS_FAULT_')}
@@ -79,7 +81,7 @@ def main():
         finally:
             k.FUSE = normal
         ctx = ctypes.c_ulong()
-        assert ctypes.CDLL(None).syscall(206, 8, ctypes.byref(ctx)) == 0
+        assert ctypes.CDLL(None).syscall(SETUP, 8, ctypes.byref(ctx)) == 0
         for name, aio, size in (('pwrite', False, 4 * MIB), ('aio-inside', True, 16 * MIB), ('aio-extending', True, 4 * MIB)):
             got = cell(A, ctx, control, fifo, name, aio, size)
             ok = got == [4]

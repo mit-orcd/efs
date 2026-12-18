@@ -128,9 +128,12 @@ Results as of 15 seconds ago; validated against this snapshot. Background refres
 Snapshot 17444155377256343:280; no refresh error recorded; expiry unavailable.
 ```
 
-A file written seconds ago is not in the snapshot yet (the catalog refreshes
-at most every `EFS_QUERY_REFRESH_MS`, 60 s by default), so `.efs/ls` on a
-fresh mount can show `0 results` while `ls` shows the file.
+A file written seconds ago is not in the snapshot yet: a catalog refresh
+starts at most every `EFS_QUERY_REFRESH_MS` (60 s by default) and is visible
+after its build, which took 6-7 ms on an idle cluster and up to 17 s under
+heavy disk load (seven mounts on one saturated disk, fcstor005, Dec 18). No
+maximum age is promised, so `.efs/ls` on a fresh mount can show `0 results`
+while `ls` shows the file.
 
 The first snapshot number identifies the server instance; the second is its
 published catalog generation. Freshness measures time since source metadata was
