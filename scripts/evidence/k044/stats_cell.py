@@ -25,6 +25,7 @@ def query(argv):
             j = json.loads(r.stdout)
             rec.update(boot=j['snapshot']['boot_id'], gen=j['snapshot']['generation'], period_ms=j['snapshot']['refresh_ms'],
                        start=j['snapshot'].get('build_started_ns'), built=j['snapshot'].get('built_ns'),
+                       seq=j['snapshot'].get('build_seq'), done_seq=j['snapshot'].get('build_done_seq'),
                        build_ms=j['build']['total_ms'], complete=j['complete'], files=j['stats']['tree_files'], bytes=j['stats']['tree_bytes'])
     except Exception as e:  # noqa: BLE001
         rec = {'rc': -1, 'err': type(e).__name__}
@@ -47,7 +48,7 @@ def cell(arm, pair, mount, work):
         rec = query([str(d / '.efs' / 'stats'), '--json'])
         if rec.get('rc') == 75 or rec.get('rc') != 0:
             root_rec = query([str(mount.path / '.efs' / 'stats'), '--json'])
-            rec['root'] = {x: root_rec.get(x) for x in ('rc', 'gen', 'boot', 'period_ms', 'build_ms', 'start', 'built')}
+            rec['root'] = {x: root_rec.get(x) for x in ('rc', 'gen', 'boot', 'period_ms', 'build_ms', 'start', 'built', 'seq', 'done_seq')}
             if root_rec.get('rc') == 0 and gen_at_write is None:
                 gen_at_write = root_rec['gen']
         else:
