@@ -96,8 +96,9 @@ try:
     assert len(segs) >= 2, f'need two segments on node 2, have {len(segs)}'
     ex, eio = read_all(c, 3, 'baseline')
     assert not eio and len(ex) == len(files), f'baseline: {eio}'
-    (S, S_p), (C, C_p) = sorted(segs.items())[:2]
-    n1_s = seg_files(c, 1)[S]
+    (S4, S_p), (C4, C_p) = sorted(segs.items())[:2]
+    S, C = S4[:3], C4[:3]   # a node holds a different fragment index of the same segment
+    n1_s = next(p for key, p in seg_files(c, 1).items() if key[:3] == S)
     good = n1_s.read_bytes()
     c.stop(2)
     S_p.unlink(); C_p.unlink()
@@ -115,11 +116,14 @@ try:
         assert time.time() < end, 'the control segment was not rebuilt\n' + logs(c)[-3000:]
         time.sleep(0.5)
     end = time.time() + 60
-    pat = r'segment-rebuild: g%d id=%016x gen=%x fragment \d+.*(?:unavailable|do not match|unrecoverable|mark kept)' % S[:3]
-    while not re.search(pat, logs(c)) and not re.search(r'g%d id=%016x gen=%x .*unrecoverable' % S[:3], logs(c)):
+    pat = r'segment-rebuild: g%d id=%016x gen=%x fragment \d+.*(?:unavailable|do not match|unrecoverable|mark kept)' % S
+    # the audit or rebuild names S: a source refused (mark kept, UNRECOVERABLE with its mask) or unavailable
+    pat_u = r'segment-rebuild: g%d id=%016x gen=%x (?:UNRECOVERABLE|fragment)' % S
+    while not re.search(pat_u, logs(c)):
         assert time.time() < end, 'no rebuild attempt on the damaged-source segment was observed\n' + logs(c)[-3000:]
         time.sleep(0.5)
-    assert not re.search(r'segment-rebuild: rebuilt g%d id=%016x gen=%x' % S[:3], logs(c)), 'S was rebuilt from a damaged source'
+    assert not re.search(r'segment-rebuild: rebuilt g%d id=%016x gen=%x' % S, logs(c)), 'S was rebuilt from a damaged source'
+    assert not re.search(r'segment-rebuild: rebuilt g%d id=%016x gen=%x fragment' % S, logs(c))
     assert not S_p.exists(), f'a fragment was promoted to {S_p} from a damaged source'
     ex, eio = read_all(c, 3, 'damaged source')
     assert eio, 'no file read EIO although only one of the two needed fragments of S verifies'
