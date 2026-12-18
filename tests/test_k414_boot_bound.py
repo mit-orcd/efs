@@ -149,7 +149,7 @@ def scenario(name, fg, members, stall):
         if stall:
             # The mount's start-up loop asks only the members it discovered. Peers also reach the hook (raft
             # connections): their held declarations are not the mount's and are reported apart.
-            contacted = sorted({int(m) for m in re.findall(r'^\s+node id=(\d+)', r['text'], re.M)})
+            contacted = sorted({int(m) for m in re.findall(r'node id=(\d+) ', r['text'])})
             held = [i for i in members if 'holds declaration' in c.log(i)]
             print(f'K414 {tag}: members the mount contacted: {contacted}; holding a declaration: {held}')
             if not contacted or any('holds declaration' not in c.log(i) for i in contacted):
