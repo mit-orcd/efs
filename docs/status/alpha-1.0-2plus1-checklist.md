@@ -128,7 +128,7 @@ Historical October 22 legend (retained):
 | K2 | Proposal RPC accepts metadata tags this build cannot apply | safety | VERIFIED | yes | [K002](k/K002.md) |
 | K3 | W132 `NODE_LEFT` from any connection drops a node | safety | VERIFIED | yes | [K003](k/K003.md) |
 | K4 | Client protocol declaration gate accepts undeclared clients | correctness | VERIFIED | yes | [K004](k/K004.md) |
-| K5 | Unregistered session identities bypass fencing | correctness | VERIFIED | yes | [K005](k/K005.md) |
+| K5 | Unregistered session identities bypass fencing | correctness | VERIFY | yes | [K005](k/K005.md) |
 | K6 | Metadata apply is not fail-closed (W127-W131) | correctness | VERIFIED | yes | [K006](k/K006.md) |
 | K7 | W83 transaction decision records are never retired | lifecycle / growth | VERIFIED | yes | [K007](k/K007.md) |
 | K8 | W148 modify-under-load returned wrong bytes, correct size, on a never-packed 3.6 MB file | data correctness | VERIFIED | yes | [K008](k/K008.md) |
@@ -165,13 +165,13 @@ Historical October 22 legend (retained):
 | K39 | write and fsync return EIO with one member down on a 4-member cluster | data path / availability with one member down, alpha blocker | VERIFIED | yes | [K039](k/K039.md) |
 | K40 | Two FUSE clients writing one shared file get EIO from unit BUSY (W162) | data path / publication unit ABORT, alpha blocker | VERIFIED | yes | [K040](k/K040.md) |
 | K41 | Packer writes a segment degraded to a member stopped 27 s earlier | single-loss durability of acknowledged small files, alpha blocker candidate | VERIFIED | yes | [K041](k/K041.md) |
-| K42 | Clean unmount fails its session revoke with BUSY (append-reap-owed) | clean client stop (E2), alpha blocker | VERIFIED | yes | [K042](k/K042.md) |
+| K42 | Clean unmount fails its session revoke with BUSY (append-reap-owed) | clean client stop (E2), alpha blocker | VERIFY | yes | [K042](k/K042.md) |
 | K43 | write returns EBUSY and close EIO when one of six members is SIGKILLed | data path / availability with one member down | VERIFIED | yes | [K043](k/K043.md) |
 | K44 | Retired-seed MKFS answers BUSY after online addition (W167) | membership / management routing (K33), liveness | VERIFY | yes | [K044](k/K044.md) |
 | K45 | a delayed AppendEntries below an installed snapshot fenced the follower's storage | Raft safety / availability | VERIFIED | yes | [K045](k/K045.md) |
 | K46 | a replica with raft-resync pending could still become leader | Raft safety | VERIFIED | yes | [K046](k/K046.md) |
 | K47 | a packed read with a returned holder, one valid fragment and one absent fragment returned EIO | single-loss availability (packed files) | VERIFIED | yes | [K047](k/K047.md) |
-| K48 | Healthy-quorum listing misses a name with one replica halted (W130) | directory enumeration / availability with one replica halted | VERIFIED | yes | [K048](k/K048.md) |
+| K48 | Healthy-quorum listing misses a name with one replica halted (W130) | directory enumeration / availability with one replica halted | VERIFY | yes | [K048](k/K048.md) |
 | K49 | RDMA request dispatch uses misaligned casts and UBSan stops the daemon | RDMA request safety / availability | VERIFIED | yes | [K049](k/K049.md) |
 | K50 | RMDIR returns EBUSY after a fixed sixteen-attempt admission BUSY cap | namespace availability under pressure | VERIFIED | yes | [K050](k/K050.md) |
 | K51 | Task L | shutdown lifetime safety | VERIFIED | yes | [K051](k/K051.md) |
@@ -229,7 +229,7 @@ Historical October 22 legend (retained):
 | K103 | Task FB (found while diagnosing K38, Nov 10) | performance / Raft read path | VERIFIED | no | [K103](k/K103.md) |
 | K104 | Wave 70 merge gate (Nov 10, node9900, `b4bafedae`) | availability with one member unresponsive | VERIFIED | no | [K104](k/K104.md) |
 | K105 | Packer read error on a fresh small file fails D4 (cause inferred) | packer / small-file read, possibly data availability | VERIFIED | no | [K105](k/K105.md) |
-| K106 | Request in flight to a halted member waits the 30 s transport timeout | availability with one member unresponsive | VERIFIED | yes | [K106](k/K106.md) |
+| K106 | Request in flight to a halted member waits the 30 s transport timeout | availability with one member unresponsive | VERIFY | yes | [K106](k/K106.md) |
 | K107 | Wave 72 merge (Nov 10, amd, TSan lane) | server / Raft host view, TSan lane | VERIFIED | no | [K107](k/K107.md) |
 | K108 | Snapshot import holds the whole key diff in memory (13.41 GiB peak) | server / resource bound | VERIFIED | yes | [K108](k/K108.md) |
 | K109 | A stalled member's storage-fence error fails every clean unmount | server, client / clean stop with one member slow | VERIFY | yes | [K109](k/K109.md) |
@@ -538,7 +538,7 @@ Historical October 22 legend (retained):
 | K412 | ftruncate() to the file's current size returns 0 but leaves st_mtime and st_ctime unchanged (Linux advances both) | client truncate; file times; member-stamped times (K376, times-fix) | OPEN | yes | [K412](k/K412.md) |
 | K413 | write() or fsync() returns ENOSPC after three placements were refused as full, while an untried member still has room | client placement; capacity | OPEN | no | [K413](k/K413.md) |
 
-Current counts: 20 FIXED / 218 VERIFIED / 41 VERIFY / 10 CLOSED / 9 DECIDED / 115 OPEN (413 rows).
+Current counts: 20 FIXED / 214 VERIFIED / 45 VERIFY / 10 CLOSED / 9 DECIDED / 115 OPEN (413 rows).
 <!-- K-REGISTER:END -->
 
 
