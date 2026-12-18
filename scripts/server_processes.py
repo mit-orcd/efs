@@ -159,11 +159,13 @@ def retire(pid,kind,value,expected=None,timeout=60):
             # A record left by an earlier incarnation must not speak for this one.
             record.unlink(missing_ok=True)
         print(f"Stopping owned {'perf' if kind=='perf' else 'efsd'} PID {pid} ({kind} {value})",flush=True)
+        t_signal=time.monotonic()
         try:signal.pidfd_send_signal(fd,signal.SIGINT if kind=='perf' else signal.SIGTERM)
         except ProcessLookupError:return None
         poll=select.poll();poll.register(fd,select.POLLIN)
         if not poll.poll(int(timeout*1000)):
             raise RuntimeError(f'efsd PID {pid} did not stop; retained, no SIGKILL attempted')
+        print(f'stop-interval {time.monotonic()-t_signal:.6f}',flush=True)
     finally:
         os.close(fd)
     if kind=='perf':
