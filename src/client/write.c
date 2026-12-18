@@ -401,6 +401,7 @@ static uint64_t dcache_object_seq_of(efs_ino_t ino, uint32_t ci);
 static int dcache_identity_abandon(efs_ino_t ino, uint32_t ci, uint64_t gen,
                                    uint64_t seq);
 static void dcache_given_up_drop(efs_ino_t ino, uint32_t ci, uint64_t gen, uint64_t seq);
+static int dcache_newer_dirt(const struct dcache_ent *e);
 
 static int dcache_pending_of(efs_ino_t ino, uint32_t ci);
 static int dcache_retire_rejected(efs_ino_t ino, uint32_t ci, uint64_t object, uint64_t seq);
@@ -6618,6 +6619,7 @@ struct dcache_ent {
     uint8_t room_noted; /* K171: this body's first acknowledged PUT has renewed the cache room queue */
     unsigned char taken_back; /* K236: a failed shared-mode write() discarded the chunk while a PUT of it ran: it goes at that PUT's end */
     uint64_t given_up_seq; /* K217: object_seq of a given-up copy that goes when the last PUT of the chunk ends */
+    uint64_t given_up_mut; /* K403: e->mutation + 1 when the give-up landed (0: none); dirt up to there is the given-up call's own */
     uint64_t object_file_generation;
     uint64_t object_publish_epoch;
     uint32_t object_publish_flags;
@@ -6873,7 +6875,7 @@ static int dcache_snapshot_done_locked(struct dcache_ent *e)
         return 2;
     }
     uint64_t seq = e->given_up_seq;
-    e->given_up_seq = 0;
+    e->given_up_seq = 0; /* the stamp (given_up_mut) stays: the drop decision reads it next */
     return seq && seq == e->object_seq && e->object_gen;
 }
 
@@ -9525,7 +9527,9 @@ static int dcache_flush_keep(efs_ino_t ino, uint32_t ci, uint8_t *copy,
             pthread_mutex_unlock(mu);
             return 1;
         }
-        if (e && e->ino == ino && e->ci == ci && e->data && !e->dirty) {
+        /* K403 (D128): a given-up copy is not re-dirtied: it goes when its PUT ends, never retried */
+        int given_up_copy = e && e->given_up_seq && e->given_up_seq == e->object_seq;
+        if (e && e->ino == ino && e->ci == ci && e->data && !e->dirty && !given_up_copy) {
             dcache_set_dirty(e, s);
             dcache_note_dirty_bytes((int64_t)len);
             DTRACE(e, "keep-putfail");
@@ -9995,7 +9999,7 @@ static int dcache_flush_slot_inner_budgeted(uint32_t s, efs_ino_t only_ino, int 
         /* A failed PUT of newer bytes is re-dirtied only below: no drop then. */
         int drop = dcache_snapshot_done_locked(held);
         if (drop != 2) /* K236: a chunk taken back goes whether its PUT landed or not */
-            drop = drop && (prc == EFS_OK || !held->dirty); /* K403: a given-up chunk with no newer bytes too */
+            drop = drop && (prc == EFS_OK || !dcache_newer_dirt(held)); /* K403: refused dirt goes; newer dirt is retried */
         uint64_t drop_gen = drop ? held->object_gen : 0, drop_seq = drop ? held->object_seq : 0;
         if (prc != EFS_OK && !retired) /* K249: the window closes before the re-mark below, both under io and mu */
             put_win_failed(ino, ci);
@@ -12037,16 +12041,36 @@ static void dcache_forget_images(efs_ino_t ino, uint32_t ci)
  * mount keeps showing bytes nobody publishes: the body, the read cache's image and the row naming the given-up object.
  * Nothing happens once newer bytes wait. With a PUT of the chunk in flight the entry is marked, and the PUT's end comes
  * back. Caller holds no cache lock. */
+/* K403 (D128): dirt is newer only if a write() after the give-up made it: the given-up call's own dirt is stamped at the
+ * give-up (given_up_mut). Caller holds the cache mutex. */
+static int dcache_newer_dirt(const struct dcache_ent *e)
+{
+    /* D131: bytes below the lost byte are kept and stored. A dirty chunk wholly below it holds none of the refused bytes. */
+    uint64_t lost = efs_client_lost_byte(e->ino);
+    if (e->dirty && lost != UINT64_MAX && lost >= (uint64_t)(e->ci + 1) * data_chunk_size())
+        return 1;
+    return e->dirty && (!e->given_up_mut || e->mutation + 1 != e->given_up_mut);
+}
+
 static void dcache_given_up_drop(efs_ino_t ino, uint32_t ci, uint64_t gen, uint64_t seq)
 {
     uint32_t s = dcache_slot(ino, ci);
     pthread_mutex_lock(dcache_mu(s));
     struct dcache_ent *e = dcache_find_meta(s, ino, ci);
     if (e) {
-        int newer = e->object_gen != gen || e->object_seq != seq || e->dirty || efs_writer_state_owned(e->writer);
+        /* K403: the EIO decision for this copy: stamp the dirt the given-up call left, and raise the latch in the same
+         * lock, so no write() lands between the two (efs_client_write refuses while the latch is up). */
+        int first = 0;
+        if (e->object_gen == gen && e->object_seq == seq && !e->given_up_mut) {
+            e->given_up_mut = e->mutation + 1;
+            first = 1;
+        }
+        int newer = e->object_gen != gen || e->object_seq != seq || dcache_newer_dirt(e) || efs_writer_state_owned(e->writer);
         if (!newer && e->snapshots)
             e->given_up_seq = seq;
         if (newer || e->snapshots) {
+            if (!newer && first) /* a PUT in flight: the latch stays up until its end drops the copy */
+                (void)wb_error_record_add(ino);
             pthread_mutex_unlock(dcache_mu(s));
             if (newer) /* the given-up bytes are not what waits; a PUT in flight comes back here when it ends */
                 wb_error_discarded(ino);
@@ -12056,6 +12080,7 @@ static void dcache_given_up_drop(efs_ino_t ino, uint32_t ci, uint64_t gen, uint6
             e->stalled = 0;
             wb_error_record_resolve(ino);
         }
+        e->given_up_mut = 0; /* K403: the copy goes now; no stamp is left on a later copy */
         dcache_pin_release(e);
     }
     pthread_mutex_unlock(dcache_mu(s));

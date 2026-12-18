@@ -46,12 +46,17 @@ product += '\n'.join(fn(n) for n in (
     'report_owed_find', 'report_owed_unlink', 'efs_client_append_reserved', 'efs_client_append_closed',
     'report_owed_keep', 'report_owed_claim', 'dcache_written_end', 'report_written_end', 'report_hold_file', 'dcache_unpublished_at',
     'dcache_unpublished_from', 'report_cut_files', 'report_size_hash', 'report_claim_sizes', 'efs_dcache_discard_dirty', 'efs_dcache_discards',
-    'dcache_forget_images', 'dcache_given_up_drop', 'shared_take_back_chunk', 'efs_dcache_taken_back_pending', 'dcache_identity_abandon',
+    'dcache_newer_dirt', 'dcache_forget_images', 'dcache_given_up_drop', 'shared_take_back_chunk', 'efs_dcache_taken_back_pending', 'dcache_identity_abandon',
     'dcache_unpublished', 'report_drop_chunk', 'report_drop_rest', 'report_units_remark',
     'unit_find', 'unit_chunk_state', 'unit_empty', 'unit_kill', 'report_cut_units', 'unit_retire_dead',
     # how a REPORT takes a dirty chunk's record, and what ends an older PUT's hold on the entry
     'dcache_keep_on_drop', 'dcache_pending_of', 'report_retry_without_identity', 'dcache_object_of', 'report_fill_owned',
     'dcache_snapshot_done_locked', 'dcache_snapshot_done', 'dcache_cut_at_lost'))
+# K403: the latch registry the give-up raises (write.c wb_error_*): its record, mutex and buckets
+a = src.index('struct wb_inode_error {')
+product = '\n#include "efs/wb_recovery.h"\n#define WB_ERROR_BUCKETS 256\n' + src[a:src.index('};', a) + 3] + '\n' + \
+    'static pthread_mutex_t g_wb_error_mu = PTHREAD_MUTEX_INITIALIZER;\nstatic struct wb_inode_error *g_wb_errors[WB_ERROR_BUCKETS];\n' + \
+    fn('wb_error_get') + '\n' + fn('wb_error_record_add') + '\n' + product
 cut_units = fn('report_cut_units')
 assert cut_units.count('realloc(*held') == 1
 product = product.replace(cut_units, cut_units.replace('realloc(*held', 'cut_realloc(*held'))
@@ -96,7 +101,7 @@ struct report_held {efs_ino_t ino; uint32_t ci; int gone;};
 struct unit_sent {efs_ino_t ino; uint32_t lo, hi; uint64_t version;};
 struct dcache_ent {efs_ino_t ino; uint32_t ci, len, wend, stored_end, snapshots; int dirty, pin_held, stalled; void *writer; uint8_t *data;
  uint8_t room_noted;
- uint64_t object_delegation_grant, object_gen, object_seq, snap_seq, committed_object, committed_seq, given_up_seq; unsigned char taken_back; struct dcache_ent *next;
+ uint64_t object_delegation_grant, object_gen, object_seq, snap_seq, committed_object, committed_seq, given_up_seq, given_up_mut; unsigned char taken_back; struct dcache_ent *next;
  efs_node_id_t object_nodes[EFS_NUM_FRAGMENTS]; uint8_t object_cks[EFS_NUM_FRAGMENTS][EFS_SUM_SIZE];
  uint32_t object_delta_off, object_delta_len, object_delta_base_n, object_publish_flags;
  uint64_t object_span_base_gen, object_delta_base_seq, object_publish_epoch;
@@ -579,6 +584,7 @@ int main(void){
   begin(n[k]);efs_client_published_note(7,2,CS+100);
   {struct dcache_ent *e=landed(7,0,CS);static uint8_t body;e->data=&body;e->pin_held=1;e->dirty=k==0;e->snapshots=k==1;
    e->writer=k==2?&g_dcache:NULL;if(k==3){e->object_gen=200;e->object_seq=e->snap_seq=2;}}
+  efs_client_lost_note(7,2*CS,3*CS); /* a lost byte above chunk 0: its dirt is below the lost byte (D131) */
   dcache_identity_abandon(7,0,100,1);
   CHECK(entry(7,0)&&entry(7,0)->data&&entry(7,0)->pin_held&&!invalid&&!reopened&&!snapdrops&&!resolved);
   if(k==2)entry(7,0)->writer=NULL;}
@@ -596,7 +602,8 @@ int main(void){
  for(int k=0;k<4;k++){const char *n[4]={"flying-redirtied","flying-owned","flying-newer-object","flying-taken"};begin(n[k]);
   struct dcache_ent *e=kept();if(k==2){e->snapshots=2;e->snap_seq=2;}
   dcache_identity_abandon(7,0,100,1);
-  if(k==0)e->dirty=1;else if(k==1)e->writer=&g_dcache;else if(k==2)landed_end(e,200,2,CS);else e->object_gen=0;
+  /* a write() after the give-up: its dirt is newer (the latch is up by then, so production cannot reach this state; pinned) */
+  if(k==0){e->dirty=1;e->mutation++;}else if(k==1)e->writer=&g_dcache;else if(k==2)landed_end(e,200,2,CS);else e->object_gen=0;
   while(e->snapshots)dcache_snapshot_done(7,0);
   CHECK(entry(7,0)&&entry(7,0)->data&&!invalid&&!reopened&&!snapdrops);
   e->dirty=0;e->writer=NULL;e->snapshots=1;dcache_snapshot_done(7,0);CHECK(entry(7,0)&&!invalid&&!reopened&&!snapdrops);}

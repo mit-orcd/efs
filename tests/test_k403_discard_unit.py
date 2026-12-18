@@ -8,6 +8,18 @@ import os,re,shlex,subprocess,tempfile
 import csrc
 root=Path(__file__).resolve().parents[1]
 w=Path(os.environ.get('WB_WRITE_SOURCE',root/'src/client/write.c')).read_text()
+# K403 (c): a write() adds no dirt while the latch is up. efs_client_write refuses first (write.c, the stalled check
+# before any cache work); this pins that guard as the first statement of the write entry (source pin, the cache is not
+# sliced here).
+def _write_entry_body(text):
+    m=re.search(r'^int efs_client_write\(efs_ino_t ino[^\n]*\n\{', text, re.M)
+    assert m, 'efs_client_write not found'
+    return text[m.end():text.index('\n}', m.end())]
+_wbody=_write_entry_body(w)
+_guard=_wbody.index('efs_wb_inode_stalled(ino)')
+_first_work=min([i for i in (_wbody.find('dcache_'),_wbody.find('efs_writer_state_'),_wbody.find('efs_client_unit_begin')) if i>=0]+[len(_wbody)])
+assert _guard < _first_work, 'the latch guard must come before any cache work in efs_client_write'
+assert 'return EFS_ERR_IO' in _wbody[_guard:_guard+80], 'the stalled guard must answer EIO'
 f=csrc.module('efs_fuse')
 def function(text,name):
     m=re.search(r'^(?:static )?[^\n;]*\b'+name+r'\([^;]+?\)\n\{',text,re.M)
@@ -115,7 +127,7 @@ static void dcache_drop_locked(efs_ino_t ino,uint32_t ci,int skip_dirty) {(void)
 static int images_forgot;
 static void dcache_forget_images(efs_ino_t ino,uint32_t ci) {(void)ino;(void)ci;images_forgot++;} /* real: efs_rdcache_invalidate */
 static void efs_client_map_opened(efs_ino_t ino) {(void)ino;}
-'''+function(w,'dcache_identity_abandon')+'\n'+function(w,'dcache_given_up_drop')+'\n'+function(w,'dcache_snapshot_done_locked')+r'''
+'''+function(w,'dcache_newer_dirt')+'\n'+function(w,'dcache_identity_abandon')+'\n'+function(w,'dcache_given_up_drop')+'\n'+function(w,'dcache_snapshot_done_locked')+r'''
 int main(void) {
     struct fuse_file_info d1={0};
     /* A description opens; a record is given up below the published size and its bytes are discarded. */
@@ -135,8 +147,7 @@ int main(void) {
     assert(!efs_file_open(&d2,42));
     prepare_cycle(1,1,60);
     slots[1].object_gen=200;slots[1].object_seq=60;slots[1].wend=4096;slots[1].dirty=0;slots[1].snapshots=1;slots[1].snap_seq=60;
-    assert(wb_error_record_add(42));
-    dcache_identity_abandon(42,1,200,60);
+    dcache_identity_abandon(42,1,200,60); /* the give-up raises the latch itself (K403: at the EIO decision) */
     pthread_mutex_lock(dcache_mu(1));
     int drop=dcache_snapshot_done_locked(&slots[1]);
     pthread_mutex_unlock(dcache_mu(1));
