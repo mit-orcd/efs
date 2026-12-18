@@ -1776,7 +1776,7 @@ k122-retained-cleanup-check: efsd efs-fuse efs-mgmt tests/faults/efsd tests/faul
 	python3 tests/test_k122_retained_cleanup.py
 	K122_RETAINED_CASE=free python3 tests/test_k122_retained.py
 
-test-long: all $(TEST_SPECIAL_BINS)
+test-long: all $(TEST_SPECIAL_BINS) test-fault-units
 	python3 tests/test_put_quota_reclaim.py
 	python3 tests/test_k176_full_store.py
 	python3 tests/test_k201_mounted.py
@@ -2080,7 +2080,7 @@ test-fault-units: $(FAULT_UNITS_DIR)/test_raft tests/faults/efsd efs-mgmt
 	python3 tests/test_fault_units.py
 	python3 tests/test_startup_signal.py
 
-test-all: test test-long test-fault-units
+test-all: test test-long
 
 # FUSE passthrough that refuses O_DIRECT (test_direct_io_required.py, D42).
 tests/nodirect_fs: tests/nodirect_fs.c
