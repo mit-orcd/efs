@@ -48,7 +48,10 @@ void efs_client_opid_wait_changed(uint64_t sig,unsigned ms){assert(ms==1&&sig+1=
 code+=structs+s[a:b]+r'''
 int efs_client_create_cancel(struct efs_client_create_request *r){assert(!r->attempted);cancels++;memset(r,0,sizeof(*r));return EFS_OK;}
 int efs_client_create_reset(struct efs_client_create_request *r){assert(r->complete);memset(r,0,sizeof(*r));return EFS_OK;}
-int efs_client_create_abandon(struct efs_client_create_request *r,uint64_t end_ms){(void)end_ms;(void)r;return EFS_ERR_IO;}
+static int abandons; /* K372 (b): every abandon the drain sends; the stub has no verdict */
+int efs_client_create_abandon(struct efs_client_create_request *r,uint64_t end_ms){(void)end_ms;(void)r;abandons++;return EFS_ERR_IO;}
+static int g_fenced;
+int efs_client_session_fenced(void){return g_fenced;}
 int efs_client_create_resume(struct efs_client_create_request *r,int probe) {
  assert(!probe&&r->wire.q.id.seq==3);
  assert(!pthread_mutex_trylock(&g_pending_create_mu));pthread_mutex_unlock(&g_pending_create_mu);
@@ -142,6 +145,31 @@ int main(void) {
  entry=OWNED();begins=0;efs_pending_create_settle(entry,now_ms); /* no budget left: owed to the retry pass */
  assert(!begins&&g_pending_creates==entry);
  assert(efs_pending_create_drain()==EFS_ERR_BUSY&&begins==1&&!g_pending_create_count);
+ /* K372 (b): an unanswered abandon is paced (gap 1 ms doubling to 1 s), the drain skips it until its gap ends,
+  * a fenced session drops it, and unmount drops every queued identity without resuming or sealing it. */
+ {
+  struct efs_pending_create *e=unknown();e->request.abandon=1;int before=abandons;
+  assert(efs_pending_create_drain()==EFS_ERR_IO&&abandons==before+1);
+  assert(e->tries==1&&e->backoff_ms==2&&e->not_before_ms>0&&g_pending_creates==e);
+  e->not_before_ms=stats_now_ms()+600000;
+  assert(efs_pending_create_drain()==EFS_ERR_BUSY&&abandons==before+1&&g_pending_creates==e); /* paced: not sent */
+  e->not_before_ms=0;e->backoff_ms=0;e->tries=0;e->log_ms=0;
+  static const uint32_t gaps[]={1,2,4,8,16,32,64,128,256,512,1000,1000,1000};
+  for(unsigned i=0;i<sizeof gaps/sizeof gaps[0];i++){
+   uint64_t now=(uint64_t)i*1000;efs_pending_abandon_pace(e,now);
+   assert(e->not_before_ms==now+gaps[i]);
+  }
+  assert(e->tries==13&&e->log_ms==60000); /* one line for the first, none for the next minute's start until 60 s */
+  efs_pending_abandon_pace(e,60000);assert(e->log_ms==120000);
+  e->not_before_ms=0;
+  g_fenced=1;assert(efs_pending_create_drain()==EFS_ERR_BUSY&&!g_pending_create_count&&!g_pending_creates);
+  g_fenced=0;
+  unknown();unknown();assert(g_pending_create_count==2);
+  efs_pending_create_drop_all();
+  assert(!g_pending_create_count&&!g_pending_creates&&abandons==before+1);
+  /* the drain never reached the queued identities again: no abandon after unmount */
+  assert(!efs_pending_create_drain());
+ }
  puts("FUSE pending CREATE cleanup: bounded admission, unattempted cancel, unknown proof retention, old-close barrier, immutable token retry and negative proof PASS");
 }
 '''

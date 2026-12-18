@@ -2102,13 +2102,16 @@ int efs_client_create_abandon(struct efs_client_create_request *r, uint64_t end_
     struct efs_msg_retained_abandon_reply reply;
     memset(&reply,0,sizeof(reply));
     int rc=EFS_ERR_IO;
+    unsigned pause_us=1000;
     while(!efs_client_rpc_past_deadline()) {
         memset(&reply,0,sizeof(reply));
         int t=rpc_send_recv_owner(r->wire.create.parent,EFS_MSG_RETAINED_ABANDON,&req,sizeof(req),
             EFS_MSG_RETAINED_ABANDON_REPLY,&reply,sizeof(reply));
-        /* BUSY and NOT_PRIMARY carry no verdict: send again until the deadline. */
+        /* Every status without a verdict (BUSY, NOT_PRIMARY, ERROR) waits and sends again until the deadline:
+         * the pause doubles from 1 ms to a 100 ms ceiling, so an error-answering member sees about 600 sends a minute. */
         if(t==EFS_OK && reply.known)break;
-        usleep(1000);
+        usleep(pause_us);
+        pause_us=pause_us>=50000?100000:pause_us*2;
     }
     if(reply.known && reply.sealed) {
         r->complete=1;r->result=EFS_K372_SEALED_RC;r->revoked=1;opid_end(r->slot);r->slot=-1;

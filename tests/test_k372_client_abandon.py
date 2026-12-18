@@ -6,6 +6,9 @@ bodies run. Stubs, checked against their source:
   rpc_send_recv_owner  inode_rpc.c 'static int rpc_send_recv_owner(' (one exchange; the stub scripts the reply)
   create_request_rpc   inode_rpc.c 'static int create_request_rpc(' (the probe; the stub records its probe argument)
   opid_end             inode_rpc.c 'static void opid_end(int slot)' (counted)
+  efs_client_rpc_identity_revoked  inode_rpc.c:2644 'int efs_client_rpc_identity_revoked(const struct efs_opid *id,int *revoked)'
+  efs_client_session_admit         inode_rpc.c:1956 'int efs_client_session_admit(uint32_t shard,const struct efs_opid *identity)'
+  opid_refresh_ack                 inode_rpc.c:710 'static void opid_refresh_ack(struct efs_opid_req *q)'
   efs_client_rpc_deadline_ms / _set_deadline_ms / _past_deadline  client_internal.h, the thread deadline
   usleep               unistd.h; the fake clock advances by the sleep
 The clock is virtual (ms), so every case is deterministic. Not exercised: efs_client_create_begin (opid
@@ -64,9 +67,9 @@ static int rpc_send_recv_owner(efs_ino_t ino, uint8_t type, const void *req, uin
 /* the probe: probe_ok answers with the create's inode (complete); otherwise it is unresolved */
 static int probe_ok, probe_calls, nonprobe_calls;
 /* stubs for the sliced efs_client_create_resume and its revocation check (inode_rpc.c, not stubbed in the harness) */
-static int efs_client_rpc_identity_revoked(const void *id, int *out) { (void)id; *out = 0; return EFS_OK; }
-static int efs_client_session_admit(uint32_t shard, const void *id) { (void)shard; (void)id; return EFS_OK; }
-static void opid_refresh_ack(const void *q) { (void)q; }
+static int efs_client_rpc_identity_revoked(const struct efs_opid *id, int *out) { (void)id; *out = 0; return EFS_OK; }
+static int efs_client_session_admit(uint32_t shard, const struct efs_opid *identity) { (void)shard; (void)identity; return EFS_OK; }
+static void opid_refresh_ack(struct efs_opid_req *q) { (void)q; }
 static int create_request_rpc(struct efs_client_create_request *r, int probe)
 {
     if (probe) probe_calls++; else nonprobe_calls++;
@@ -132,7 +135,7 @@ static void test_c_busy_to_bound(void)
     CHECK(r.complete == 0 && r.active == 1, "identity stays queued");
     CHECK(probe_calls == 0 && nonprobe_calls == 0, "no recreate");
     CHECK(opid_ends == 0, "slot kept while unresolved");
-    CHECK(now_ms >= 60000 && now_ms <= 60001, "stops at the bound");
+    CHECK(now_ms >= 60000 && now_ms <= 60100, "stops at the bound (the last pause may run past it by at most 100 ms)");
     CHECK(rpc_calls > 1 && last_start < 60000, "no exchange starts at or after the bound");
     printf("test_c_busy_to_bound: %s\n", fails == before ? "PASS" : "FAIL");
 }
@@ -150,7 +153,7 @@ static void test_d_absolute_bound(void)
     CHECK(rc == EFS_ERR_IO, "EIO at the absolute bound");
     CHECK(rpc_start[0] == 30000, "first exchange starts when the wait ended");
     CHECK(rpc_start[1] == 55001, "second exchange starts after the 1 ms backoff, with 5 s left");
-    CHECK(now_ms <= 60001, "no fresh 30 s after a slow exchange");
+    CHECK(now_ms <= 60100, "no fresh 30 s after a slow exchange");
     printf("test_d_absolute_bound: %s\n", fails == before ? "PASS" : "FAIL");
 }
 /* (e) an unknown outcome, then the drain: the drain never submits CREATE_RETAINED again; only abandons (and probes of
@@ -185,8 +188,28 @@ static void test_f_bound_on_entry(void)
     CHECK(r.complete == 0 && r.abandon == 1 && r.active == 1, "identity stays queued");
     printf("test_f_bound_on_entry: %s\n", fails == before ? "PASS" : "FAIL");
 }
+/* (g) an ERROR-answering member (no verdict, status ERROR) is sent to again with a pause that starts at 1 ms, doubles
+ * per non-verdict status and stops at 100 ms. The sends in 60 s are counted; the gaps are 1,2,4,8,16,32,64 ms, then 100 ms */
+static void test_g_error_pacing(void)
+{
+    struct efs_client_create_request r;
+    int before = fails;
+    reset_state(0); fresh(&r);
+    script[0].known = 0; script[0].sealed = 0; script[0].cost = 0; nscript = 1;
+    CHECK(efs_client_create_abandon(&r, 60000) == EFS_ERR_IO, "no verdict in 60 s: EIO, identity stays queued");
+    CHECK(r.abandon == 1 && r.complete == 0, "queued, not sealed");
+    static const uint64_t gap[7] = {1, 2, 4, 8, 16, 32, 64};
+    for (int i = 0; i < 7 && i + 1 < rpc_calls && i + 1 < 64; i++)
+        CHECK(rpc_start[i + 1] - rpc_start[i] == gap[i], "doubling pause from 1 ms");
+    for (int i = 7; i + 1 < rpc_calls && i + 1 < 64; i++)
+        CHECK(rpc_start[i + 1] - rpc_start[i] == 100, "pause capped at 100 ms");
+    CHECK(rpc_calls >= 590 && rpc_calls <= 620, "sends in 60 s stay bounded");
+    printf("test_g_error_pacing: sends in 60 s = %d (pauses 1..64 ms, then 100 ms)\n", rpc_calls);
+    printf("test_g_error_pacing: %s\n", fails == before ? "PASS" : "FAIL");
+}
 int main(void)
 {
+    test_g_error_pacing();
     test_e_drain_never_creates();
     test_f_bound_on_entry();
     test_a_sealed();

@@ -128,6 +128,9 @@ struct efs_pending_create {
     struct efs_client_create_request request;
     struct efs_client_lease_request cleanup;
     struct efs_pending_create *next;
+    /* K372 (b) pacing of an unanswered abandon: the drain skips the identity before not_before_ms. */
+    uint64_t not_before_ms, log_ms;
+    uint32_t backoff_ms, tries;
 };
 
 /* K226: one more visit the retry worker's pass makes (plock_init.c's owed releases); EFS_OK, or BUSY while owed. */
@@ -186,6 +189,8 @@ int efs_open_acquire_created(efs_ino_t ino, uint64_t generation,
 int efs_pending_create_alloc(uint64_t deadline,struct efs_pending_create **out);
 void efs_pending_create_free(struct efs_pending_create *entry);
 void efs_pending_create_queue(struct efs_pending_create *entry);
+/* Unmount: frees every queued identity without resuming or sealing it (the session revoke fences the members). */
+void efs_pending_create_drop_all(void);
 void efs_pending_create_settle(struct efs_pending_create *entry,uint64_t deadline);
 int efs_open_retry_pass(uint64_t deadline);
 void efs_open_retry_start(void);

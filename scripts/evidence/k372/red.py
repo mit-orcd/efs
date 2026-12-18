@@ -22,6 +22,13 @@ without quorum, so the create cannot apply until the gate is released.
              appears after the held create is released; a retry of the same open then succeeds with a fresh identity.
              GREEN = open EIO, peer ENOENT at return, name absent for 20 s after release, retry OK.
 
+  known      the cell for a held-proposed create that is released after EIO and before the abandon is answered: the
+             abandon is held (no verdict), open() returns EIO at the bound, the create hold is released, then the
+             abandon is released and answered known. Reports whether the name appears while open() already returned
+             EIO (CELL, not a pass or fail: the name appears, the errno was EIO, the drain completes quietly).
+  unmount    the cell for a queued identity at unmount: the abandon is held (identity queued), open() returns EIO, the
+             writer mount is unmounted (efs-fuse destroy drops the queue, then the session revoke fences the members),
+             then the create hold is released. GREEN = the name stays absent (FENCED at apply, session.c floor) for 20 s.
 Quorum is not removed: the hold is at delivery, before the proposal, so the create cannot apply just as with no quorum.
 Prints one line `K372 red {...}` with the kernel (uname -r) and exits 1 when the arm is red.
 Build first: make tests/faults/efsd efs-fuse efs-mgmt."""
@@ -30,7 +37,7 @@ from pathlib import Path
 
 tree = Path(sys.argv[1]).resolve()
 arm = sys.argv[2]
-assert arm in ('bound', 'created', 'abandoned', 'sealed', 'drain'), arm
+assert arm in ('bound', 'created', 'abandoned', 'sealed', 'drain', 'known', 'unmount'), arm
 sys.path.insert(0, str(tree / 'tests'))
 import k33_daemons as k  # noqa: E402
 
@@ -45,7 +52,7 @@ env.setdefault('EFS_TRANSPORT', 'tcp')
 env[HOLD] = str(gate)
 ABANDON = 'EFS_FAULT_ABANDON_HOLD_FILE'
 gate2 = work / 'gate-abandon'
-if arm == 'drain':
+if arm in ('drain', 'known', 'unmount'):
     env[ABANDON] = str(gate2)
 out = {'arm': arm, 'work': str(work), 'kernel': platform.release()}
 
@@ -132,7 +139,7 @@ try:
         res['open_seconds'] = round(time.monotonic() - t, 3)
 
     os.mkfifo(gate)
-    if arm == 'drain':
+    if arm in ('drain', 'known', 'unmount'):
         os.mkfifo(gate2)
     step('start the create')
     th = threading.Thread(target=attempt, daemon=True)
@@ -142,7 +149,39 @@ try:
         time.sleep(0.1)
     assert held(c) > 0, 'the create was never held'
     res['held_members'] = sorted({i for i in IDS if HELD in c.log(i)})
-    if arm == 'drain':
+    if arm == 'known':
+        th.join(240)
+        assert not th.is_alive(), 'the create did not return at the bound'
+        res['stat_after_return'] = peer_stat(b, name)
+        step('release the held create (the abandon is still unanswered)')
+        release_text(c, gate, HELD)
+        time.sleep(5)
+        res['stat_after_create_release'] = peer_stat(b, name)
+        res['abandon_holds_before_answer'] = ahold(c)
+        step('answer the abandon: release its hold')
+        release_text(c, gate2, f'host-fault: {ABANDON} held')
+        time.sleep(10)
+        res['stat_after_answer'] = peer_stat(b, name)
+        res['writer_log_known'] = 'k372: create outcome unknown at the bound' in a.text()
+    elif arm == 'unmount':
+        th.join(240)
+        assert not th.is_alive(), 'the create did not return at the bound'
+        res['stat_after_return'] = peer_stat(b, name)
+        step('unmount the writer mount (queue dropped, session revoked)')
+        a.close()
+        res['writer_log_dropped'] = 'k372: queued identity dropped at unmount' in a.text()
+        step('release the held create after the session ended')
+        release_text(c, gate, HELD)
+        t0 = time.monotonic()
+        res['late_appear_seconds'] = None
+        while time.monotonic() - t0 < 20:
+            if peer_stat(b, name) == 'present':
+                res['late_appear_seconds'] = round(time.monotonic() - t0, 3)
+                break
+            time.sleep(0.2)
+        res['stat_after_release'] = peer_stat(b, name)
+        release_text(c, gate2, f'host-fault: {ABANDON} held')
+    elif arm == 'drain':
         th.join(240)
         assert not th.is_alive(), 'the create did not return at the bound'
         res['stat_after_return'] = peer_stat(b, name)
@@ -206,6 +245,12 @@ if arm == 'created':
     red = res.get('open') != 'OK' or res.get('name_at_peer') != 'present'
 elif arm == 'abandoned':
     red = res.get('stat_after_20s') != 'ENOENT'
+elif arm == 'known':
+    red = False  # a cell: the name appears after the EIO when the create is released before the abandon is answered
+    res['cell'] = {'name_appears_after_eio': res.get('stat_after_create_release') == 'present',
+                   'errno': res.get('open')}
+elif arm == 'unmount':
+    red = res.get('late_appear_seconds') is not None
 elif arm == 'drain':
     red = not (res.get('open') == 'EIO' and res.get('stat_after_return') == 'ENOENT' and
                res.get('creates_held_after_window') == res.get('creates_held_at_return') and

@@ -1064,6 +1064,20 @@ static int efs_pending_create_step(struct efs_pending_create *entry)
 pending:
     return rc==EFS_OK?EFS_ERR_BUSY:rc;
 }
+/* K372 (b) pacing: an unanswered abandon is retried after a gap that starts at 1 ms, doubles, and stops at 1 s.
+ * One line a minute per identity says it is still unanswered. */
+static void efs_pending_abandon_pace(struct efs_pending_create *entry,uint64_t now)
+{
+    uint32_t gap=entry->backoff_ms?entry->backoff_ms:1;
+    entry->tries++;
+    entry->not_before_ms=now+gap;
+    entry->backoff_ms=gap*2>1000?1000:gap*2;
+    if(now>=entry->log_ms) {
+        fprintf(stderr,"k372: abandon still unanswered: parent=%llu seq=%llu tries=%u (the identity keeps its slot until the member answers or the mount ends)\n",
+            (unsigned long long)entry->request.wire.create.parent,(unsigned long long)entry->request.wire.q.id.seq,entry->tries);
+        entry->log_ms=now+60000;
+    }
+}
 static int efs_pending_create_drain(void)
 {
     pthread_mutex_lock(&g_pending_create_mu);
@@ -1072,10 +1086,37 @@ static int efs_pending_create_drain(void)
     unsigned count=g_pending_create_count;
     pthread_mutex_unlock(&g_pending_create_mu);
     if(!entry)return count?EFS_ERR_BUSY:EFS_OK;
+    uint64_t now=stats_now_ms();
+    if(efs_client_session_fenced()) { /* the session ended: nothing under it can apply (create.c session check) */
+        fprintf(stderr,"k372: queued identity dropped, session fenced: parent=%llu seq=%llu\n",
+            (unsigned long long)entry->request.wire.create.parent,(unsigned long long)entry->request.wire.q.id.seq);
+        efs_pending_create_free(entry);
+        return EFS_ERR_BUSY;
+    }
+    if(entry->not_before_ms>now) { /* paced: not yet */
+        efs_pending_create_queue(entry);
+        return EFS_ERR_BUSY;
+    }
     int rc=efs_pending_create_step(entry);
     if(rc==EFS_OK)return EFS_ERR_BUSY;
+    if(entry->request.abandon && !entry->request.complete)
+        efs_pending_abandon_pace(entry,now);
     efs_pending_create_queue(entry);
     return rc;
+}
+void efs_pending_create_drop_all(void)
+{
+    pthread_mutex_lock(&g_pending_create_mu);
+    struct efs_pending_create *entry=g_pending_creates;
+    g_pending_creates=NULL;
+    pthread_mutex_unlock(&g_pending_create_mu);
+    while(entry) {
+        struct efs_pending_create *next=entry->next;
+        fprintf(stderr,"k372: queued identity dropped at unmount: parent=%llu seq=%llu (the session revoke fences the members; the outcome is not probed)\n",
+            (unsigned long long)entry->request.wire.create.parent,(unsigned long long)entry->request.wire.q.id.seq);
+        efs_pending_create_free(entry);
+        entry=next;
+    }
 }
 /* K192: mknod() opens no descriptor, so nothing adopts its pending token. It is
  * cleared here on the caller's deadline, as open(O_CREAT) adopts its own before
@@ -1218,6 +1259,7 @@ void efs_open_retry_stop(void)
     append_abandon_stop();
     efs_client_receipt_collector_stop();
     if(g_open_retry_started){pthread_join(g_open_retry_thread,NULL);g_open_retry_started=0;}
+    efs_pending_create_drop_all();
     if(getenv("EFS_OPEN_RETRY_STATS"))
         fprintf(stderr,"efs-fuse: open-retry worker passes=%llu max_pass_ms=%llu retry_pass=%llu pin_expire=%llu publish_idle=%llu\n",
                 (unsigned long long)g_pass_n,(unsigned long long)g_pass_max_ms,(unsigned long long)g_duty_max_ms[0],
