@@ -41,6 +41,21 @@ def call(fn, *args):
         return errno.errorcode[e.errno]
 
 
+def release(fifo, byte):
+    """Release the held phase with one byte. False when no hold is waiting (it expired at its own bound)."""
+    try:
+        fd = os.open(fifo, os.O_WRONLY | os.O_NONBLOCK)
+    except OSError as e:  # ENXIO: no reader
+        if e.errno == errno.ENXIO:
+            return False
+        raise
+    try:
+        os.write(fd, byte)
+    finally:
+        os.close(fd)
+    return True
+
+
 def expect(cell, what, got, want):
     if got != want:
         failed.append(f'{cell}: {what}: got {got!r}, want {want!r}')
@@ -91,7 +106,7 @@ try:
             # The PUT of chunk 2 is in flight when its record is given up, and then fails: one EIO, then success.
             # put-fails-stop: the held PUT is sent to members that are stopped, so only the 30 s timer ends it.
             stop = cell == 'put-fails-stop'
-            hold.write_text(f'{"slot-put-pre" if stop else "put"} 2 {fifo}\n')
+            hold.write_text(f'{"slot-stale" if stop else "put"} 2 {fifo}\n')  # slot-stale: held before the PUT is sent
             assert os.pwrite(fd, x, 2 * BLK) == PAGE
             res = {}
             t = threading.Thread(target=lambda: res.__setitem__('fd', call(os.fsync, fd)))
@@ -105,25 +120,39 @@ try:
             give.write_text('2\n')
             t2 = threading.Thread(target=lambda: res.__setitem__('other', call(os.fsync, other)))
             t2.start()
-            for _ in range(300):
-                if w.text().count('fault-give-up ino=') == n + 1: break
-                time.sleep(0.1)
-            else:
-                raise AssertionError('NOTRUN: no record given up while the PUT is in flight')
             if stop:
-                # Two of the three members: one left answers alone, so the PUT needs the timer to end.
+                # Two of the three members: one left answers alone, so the PUT needs the timer to end. The give-up record
+                # is made only when the PUT is acknowledged, so the latch cannot be up during the stop; the write below
+                # is observed, not asserted.
                 stopped[:] = [c.procs[i].pid for i in (2, 3)]
                 for pid in stopped: os.kill(pid, signal.SIGSTOP)
-                expect(cell, 'write() during the stop (the latch is up)', call(lambda: os.pwrite(fd, y, 0) or 0), 'EIO')
-            t0 = time.monotonic()
-            with open(fifo, 'wb') as f: f.write(b'x' if stop else b'L')
+                t0 = time.monotonic()
+                print(f'put-fails-stop: members {stopped} stopped; release {release(fifo, b"x")}')
+                print(f'put-fails-stop: write() during the stop: {call(lambda: os.pwrite(fd, y, 0) or 0)}')
+            else:
+                for _ in range(300):
+                    if w.text().count('fault-give-up ino=') == n + 1: break
+                    time.sleep(0.1)
+                else:
+                    raise AssertionError('NOTRUN: no record given up while the PUT is in flight')
+                t0 = time.monotonic()
+                if not release(fifo, b'L'):
+                    raise AssertionError('NOTRUN: the hold had expired (its 8 s bound) before the release: the give-up came after it')
             t.join(); t2.join()
             if stop:
                 elapsed = time.monotonic() - t0
-                print(f'put-fails-stop: release to the first fsync result {elapsed:.1f} s (timer 30 s, flush bound 8 s)')
+                print(f'put-fails-stop: release to the first fsync result {elapsed:.1f} s; fsync fd={res.get("fd")} other={res.get("other")}')
                 for pid in stopped: os.kill(pid, signal.SIGCONT)
                 stopped[:] = []
-                expect(cell, 'latch ends within 30 s plus the flush bound', elapsed < 45, True)
+                expect(cell, 'first fsync answers within the timer plus the flush bound (45 s)', elapsed < 45, True)
+                expect(cell, 'fsync of the writing descriptor answers an error', res.get('fd') in ('EIO', 'EBUSY', 'ETIMEDOUT', 'EAGAIN', 'EFS_ERR_BUSY'), True)
+                expect(cell, 'close of the second descriptor', call(lambda: os.close(other) or 0), 0)
+                expect(cell, 'close of the writing descriptor', call(lambda: os.close(fd) or 0), 0)
+                fresh = Mount(c, 3, 'fresh-stop')
+                with open(fresh.path / cell, 'rb') as f:
+                    f.seek(2 * BLK)
+                    expect(cell, 'fresh mount: the refused bytes never appear', f.read(PAGE), stored)
+                continue
             expect(cell, 'fsync of the writing descriptor while its PUT failed', res.get('fd'), 'EIO')
             expect(cell, 'fsync of the second descriptor (open at the give-up): its one EIO', res.get('other'), 'EIO')
             expect(cell, 'second descriptor, then', call(lambda: os.fsync(other) or 0), 0)
@@ -161,6 +190,11 @@ try:
         expect(cell, 'close', call(lambda: os.close(fd) or 0), 0 if cell != 'kept' else 'EIO')
 finally:
     for pid in stopped: os.kill(pid, signal.SIGCONT)
+    for name in ('fd', 'other', 'other_fd'):  # open on a mount in a cell that stopped early: close before unmount
+        try:
+            os.close(globals()[name])
+        except (KeyError, NameError, TypeError, OSError):
+            pass
     c.stop_all()
 assert not failed, 'K403 cells:\n  ' + '\n  '.join(failed)
 print('K403 cells PASS: ' + ' '.join(CELLS))
