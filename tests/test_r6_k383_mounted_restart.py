@@ -11,10 +11,11 @@ Loopback members (tests/k33_daemons.py, the EFS_FAULTS build), mounts A on node 
      from `efs-mgmt sync-status`; no fixed sleep, the state is polled.
   4. the degraded chunk and segment counts (`efs-mgmt status`) return to 0 within the stated limit; the three files read
      back exact through A and B.
-  5. the owed second event: one dropped member connection more than 400 ms into a forwarded degraded check or mark. The
-     EFS_FAULTS build has no live hook for that (only the simulated cut in tests/test_k383_recovery_forward.py), so this
-     step is NOTRUN. A run with steps 1-4 passing is reported NOTRUN overall, never PASS.
-Exit 0 pass (not used until step 5 has a live hook), 1 fail, 77 NOTRUN.
+  5. the second event, live: node 4 gets SIGKILL and restarts with EFS_FAULT_FWD_DROP_FILE set (the K383 step-5 hook,
+     commit bad438350 on claude/k383-hook). The hook drops one forwarded degraded check or recovery mark of that
+     recovery after its reply was installed, more than 400 ms into the call. Node 4 does not host group 0, so its
+     checks are forwarded. Recovery verified, degraded counts zero, the files exact through A and B.
+Exit 0 pass, 1 fail, 77 NOTRUN (no FUSE).
 Run: EFS_STORE_ROOT=<run dir> python3 tests/test_r6_k383_mounted_restart.py --members 4"""
 import argparse, hashlib, os, re, signal, sys, tempfile, time
 from pathlib import Path
@@ -135,8 +136,36 @@ def main():
                 bad.append(f'4. {name} not exact through B')
         if any((b.path / nm).read_bytes() != v for nm, v in smalls.items()):
             bad.append('4. packed files not exact through B')
-        notes.append('5. second event (one dropped connection >400 ms into a forwarded check or mark): NOTRUN, '
-                     'no live hook in the EFS_FAULTS build')
+        # 5. the second event: one forwarded degraded check or mark of node 4's recovery loses its connection after its
+        #    reply was installed, more than 400 ms into the call (EFS_FAULT_FWD_DROP_FILE, the K383 step-5 hook,
+        #    commit bad438350 on claude/k383-hook). Node 4 does not host group 0, so its checks are forwarded.
+        drop = work / 'fwd.drop'
+        drop.write_text('1\n')
+        c.stop(4, sig=signal.SIGKILL)
+        c.restart(4, extra_env={'EFS_FAULT_FWD_DROP_FILE': str(drop)})
+        end = time.time() + RECOVERY_S
+        while drop.exists() and time.time() < end:
+            time.sleep(0.5)
+        if drop.exists():
+            bad.append('5. the hook did not fire: node 4 made no forwarded degraded check or mark')
+        else:
+            print('5a. one forwarded degraded check or mark lost its connection after its reply (hook fired)', flush=True)
+        try:
+            c.wait_log(4, r'recovery: verified in \d+ ms', timeout=RECOVERY_BASE_S)
+            print('5b. recovery of node 4 verified after the dropped forward', flush=True)
+        except AssertionError:
+            bad.append(f'5. recovery of node 4 not verified after the dropped forward; last sync-status {sync_state(c, 4)}')
+        end, n = time.time() + DEGRADED_S, (None, None, None)
+        while time.time() < end:
+            n = degraded(c, 1)
+            if n[0] == 0 and n[1] == 0:
+                break
+            time.sleep(1)
+        if not (n[0] == 0 and n[1] == 0):
+            bad.append(f'5. degraded chunks/segments still {n[:2]} {DEGRADED_S:.0f} s after the dropped forward')
+        for name, want in (('base.dat', base), ('during.dat', during)):
+            if (a.path / name).read_bytes() != want or (b.path / name).read_bytes() != want:
+                bad.append(f'5. {name} not exact after the dropped forward')
     finally:
         for m in mounts:
             m.close()
@@ -146,8 +175,8 @@ def main():
     if bad:
         print(f'{tag}: FAIL: ' + '; '.join(bad), flush=True)
         return 1
-    print(f'{tag}: NOTRUN (steps 1-4 pass; step 5 has no live hook)', flush=True)
-    return 77
+    print(f'{tag}: PASS', flush=True)
+    return 0
 
 
 if __name__ == '__main__':
