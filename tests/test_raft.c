@@ -4849,6 +4849,8 @@ static int k389_step_down(struct net *n, uint64_t *ia, uint64_t *term)
     n->isolate[lid] = 0;
     elect(n, 4);
     CHECK(efs_raft_role(n->r[lid]) != EFS_RAFT_LEADER, "old leader steps down on the higher term");
+    /* The new leader's entries replace the held one on the old node (its log now matches the third node's). */
+    elect(n, 8);
     return lid;
 }
 
