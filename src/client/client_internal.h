@@ -917,6 +917,7 @@ int efs_dcache_overlay(efs_ino_t ino, uint32_t ci, uint8_t *dst, uint32_t len);
 /* K217: moves whenever cached bytes are discarded; read it before an overlay whose image will be cached. */
 uint64_t efs_dcache_discards(void);
 int efs_dcache_flush_all(void);
+void efs_dcache_owed_teardown(void);
 int efs_dcache_drain_pending(void);
 int efs_dcache_flush_pressure_ino(efs_ino_t ino);
 uint64_t efs_dcache_puts_done(void); /* snapshots whose PUT succeeded, process-wide */

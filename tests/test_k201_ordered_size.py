@@ -65,6 +65,10 @@ static int pub_slot_holds(int i, efs_ino_t ino){(void)i;return g_pub_held_ino ==
 static struct { pthread_mutex_t dirty_mu, meta_flush_mu; unsigned meta_flush_qh, meta_flush_qn; efs_ino_t meta_flush_q[EFS_META_FLUSH_QLEN]; }
     g_client = {PTHREAD_MUTEX_INITIALIZER, PTHREAD_MUTEX_INITIALIZER, 0, 0, {0}};
 '''
+def counted(text, var):
+    head, brace, rest = text.partition('{\n')
+    assert brace
+    return head + brace + '    ' + var + '++;\n' + rest
 walk_text = fn('dcache_lost_refused_left')
 # the race unit: the hook runs after the dcache scan and before the queue scans, where a backward move can land
 marker = '    pthread_mutex_lock(&g_client.dirty_mu);\n    int queued = 0;'
@@ -75,7 +79,7 @@ product += walk_text + '\n' + fn('efs_dcache_lost_settle')
 a = src.index('struct wb_inode_error {')
 product = '\n#include "efs/wb_recovery.h"\n#define WB_ERROR_BUCKETS 256\n' + src[a:src.index('};', a) + 3] + '\n' + \
     'static pthread_mutex_t g_wb_error_mu = PTHREAD_MUTEX_INITIALIZER;\nstatic struct wb_inode_error *g_wb_errors[WB_ERROR_BUCKETS];\n' + \
-    fn('wb_error_get') + '\n' + fn('wb_error_record_add') + '\n' + fn('efs_wb_inode_stalled') + '\n' + product
+    fn('wb_error_get') + '\n' + fn('wb_error_retire') + '\n' + counted(fn('wb_error_record_resolve'), 'resolved') + '\n' + fn('wb_error_record_add') + '\n' + fn('efs_wb_inode_stalled') + '\n' + counted(fn('wb_error_record_lost'), 'losses') + '\n' + fn('dcache_owed_clear_locked') + '\n' + fn('dcache_owed_mark') + '\n' + product
 cut_units = fn('report_cut_units')
 assert cut_units.count('realloc(*held') == 1
 product = product.replace(cut_units, cut_units.replace('realloc(*held', 'cut_realloc(*held'))
@@ -118,7 +122,7 @@ code = r'''
 #define DCACHE_SHARDS 2u
 struct report_held {efs_ino_t ino; uint32_t ci; int gone;};
 struct unit_sent {efs_ino_t ino; uint32_t lo, hi; uint64_t version;};
-struct dcache_ent {efs_ino_t ino; uint32_t ci, len, wend, stored_end, snapshots; int dirty, pin_held, stalled; void *writer; uint8_t *data;
+struct dcache_ent {efs_ino_t ino; uint32_t ci, len, wend, stored_end, snapshots; int dirty, pin_held, stalled; uint8_t owed; void *writer; uint8_t *data;
  uint8_t room_noted;
  uint64_t object_delegation_grant, object_gen, object_seq, snap_seq, committed_object, committed_seq, given_up_seq, given_up_mut; unsigned char taken_back; struct dcache_ent *next;
  efs_node_id_t object_nodes[EFS_NUM_FRAGMENTS]; uint8_t object_cks[EFS_NUM_FRAGMENTS][EFS_SUM_SIZE];
@@ -163,10 +167,8 @@ static void report_cut_units(struct efs_chunk_rec *c,uint64_t *s,uint32_t *n,con
 static unsigned cleared,given_up,marks,losses,resolved,putids,forgot,invalid,reopened,g_taken_back;
 static void efs_wb_loss_cleared(efs_ino_t i){(void)i;__atomic_add_fetch(&cleared,1,__ATOMIC_RELAXED);}
 static void wb_error_given_up(efs_ino_t i){(void)i;given_up++;}
-static void wb_error_record_lost(efs_ino_t i){(void)i;losses++;}
 static int discarded; /* K403: given-up errors ended because the bytes are gone */
 static void wb_error_discarded(efs_ino_t i){(void)i;discarded++;}
-static void wb_error_record_resolve(efs_ino_t i){(void)i;resolved++;}
 static void efs_client_mark_chunk_dirty(efs_ino_t i,uint32_t ci){(void)i;(void)ci;marks++;}
 static void efs_client_mark_ino_dirty(efs_ino_t i){(void)i;}
 static void putid_drop(efs_ino_t i,uint32_t ci,uint64_t gen){(void)i;(void)ci;(void)gen;putids++;}
@@ -411,17 +413,6 @@ static unsigned inode_unresolved(efs_ino_t ino)
     pthread_mutex_unlock(&g_wb_error_mu);
     return n;
 }
-/* The give-up (report_fault_give_up, report-stuck, span-lost, PUT-time give-up): one record, and the description loss.
- * The record stands for the given-up copy until the copy is gone, so it is resolved at that drop, not before. */
-static void give_up_record(efs_ino_t ino)
-{
-    (void)wb_error_record_add(ino);
-    pthread_mutex_lock(&g_wb_error_mu);
-    struct wb_inode_error *r = wb_error_get(ino, 0);
-    if (r) efs_wb_error_lose(&r->state);
-    pthread_mutex_unlock(&g_wb_error_mu);
-}
-
 static void fault_record_case(int in_flight)
 {
     const efs_ino_t ino = in_flight ? 88 : 77; /* a fresh inode: the registry is shared by the cases above */
@@ -437,7 +428,6 @@ static void fault_record_case(int in_flight)
     uint64_t cursor = node->state.sequence;
     pthread_mutex_unlock(&g_wb_error_mu);
     unsigned peak = 0;
-    give_up_record(ino);                  /* the give-up: exactly one add */
     dcache_identity_abandon(ino, 2, 102, 1);
     putid_drop_snapshot(ino, 2, 102, 1);
     peak = inode_unresolved(ino) > peak ? inode_unresolved(ino) : peak;
@@ -466,6 +456,7 @@ static void fault_record_case(int in_flight)
 }
 
 int main(void){
+ (void)dcache_owed_mark; (void)dcache_owed_clear_locked; /* reached through the drop and the retire paths, not sliced here */
  for(int i=0;i<64;i++)pthread_mutex_init(&g_epoch_mu[i],NULL);
  for(uint32_t i=0;i<DCACHE_SHARDS;i++)pthread_mutex_init(&g_dcache.shard[i],NULL);
  struct round r={0};const uint32_t high[2]={1,2},one[1]={1},ends[2]={0,2},both[2]={0,1};
