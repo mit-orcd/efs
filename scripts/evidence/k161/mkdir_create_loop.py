@@ -11,7 +11,7 @@ is kept when K161_KEEP=1 and its path printed. TMPDIR on the test host."""
 import json, os, subprocess, sys, tempfile, time
 from multiprocessing import get_context
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'tests'))
 import k33_daemons as k  # noqa: E402
 
 WORKERS = int(os.environ.get('K161_WORKERS', '8'))
@@ -101,7 +101,7 @@ def main():
         load0 = os.getloadavg()[0]
         sp = None
         if os.environ.get('K161_SUITE'):
-            sp = subprocess.Popen([sys.executable, str(Path(__file__).resolve().parents[1] / 'tests/posix/posix_suite.py'),
+            sp = subprocess.Popen([sys.executable, str(Path(__file__).resolve().parents[3] / 'tests/posix/posix_suite.py'),
                                    str(m.path), '--suite', 'core', '--keep', '--tag', 'k161'],
                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
         with get_context('fork').Pool(WORKERS) as pool:
