@@ -2997,7 +2997,7 @@ static void report_fault_give_up(struct efs_chunk_rec *crecs, uint64_t *cseq, ui
         uint64_t seq = cseq[c];
         unlink(path);
         fprintf(stderr, "fault-give-up ino=%llu ci=%u\n", (unsigned long long)r.ino, ci);
-        (void)wb_error_record_add(r.ino);
+        wb_error_record_lost(r.ino); /* refused copy: one EIO per open description (D86); no unresolved record */
         dcache_identity_abandon(r.ino, ci, r.chunk_generation, seq);
         putid_drop_snapshot(r.ino, ci, r.chunk_generation, seq);
         if (c)
@@ -9608,8 +9608,7 @@ static int dcache_retire_gone(efs_ino_t ino, uint32_t ci, int rc)
         efs_client_rpc_getattr(g_client.export_id, ino, &ri) != EFS_ERR_NOT_FOUND)
         return 0;
     dcache_drop_locked(ino, ci, -1);
-    if (!efs_wb_inode_stalled(ino))
-        (void)wb_error_record_add(ino);
+    wb_error_record_lost(ino); /* refused bytes: one EIO per open description (D86); no unresolved record */
     fprintf(stderr, "dcache-inode-gone ino=%llu ci=%u: removed on the server; its "
             "unpublished bytes are dropped, writeback error recorded\n",
             (unsigned long long)ino, ci);
@@ -12535,7 +12534,7 @@ static int replay_span_without_body(efs_ino_t ino, uint32_t ci, int absent)
                     (unsigned long long)ino, ci, (unsigned long long)p.gen,
                     p.delta_off, p.delta_len, (unsigned long long)p.span_base_gen,
                     (unsigned long long)committed, rc);
-            (void)wb_error_record_add(ino);
+            wb_error_record_lost(ino); /* refused copy (D86): no unresolved record */
             dcache_identity_abandon(ino, ci, p.gen, p.seq);
             putid_drop_snapshot(ino, ci, p.gen, p.seq);
             efs_buf_free(img, len);

@@ -60,7 +60,7 @@ def block(start):
 
 
 REG = '\n'.join(['#define WB_ERROR_BUCKETS 256', block('struct wb_inode_error {'), block('struct efs_wb_description {'),
-    'static pthread_mutex_t g_wb_error_mu = PTHREAD_MUTEX_INITIALIZER;', 'static struct wb_inode_error *g_wb_errors[WB_ERROR_BUCKETS];'] + [function_if(n) for n in ['dcache_newer_dirt','wb_error_get','wb_error_retire','efs_wb_description_open','efs_wb_description_close','efs_wb_description_sync','efs_wb_inode_stalled','wb_error_record_add','wb_error_record_resolve','wb_error_discarded']])
+    'static pthread_mutex_t g_wb_error_mu = PTHREAD_MUTEX_INITIALIZER;', 'static struct wb_inode_error *g_wb_errors[WB_ERROR_BUCKETS];'] + [function_if(n) for n in ['dcache_newer_dirt','wb_error_get','wb_error_retire','efs_wb_description_open','efs_wb_description_close','efs_wb_description_sync','efs_wb_inode_stalled','wb_error_record_add','wb_error_record_lost','wb_error_record_resolve','wb_error_discarded']])
 
 
 source = r'''

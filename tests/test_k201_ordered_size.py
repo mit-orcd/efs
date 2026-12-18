@@ -419,11 +419,23 @@ static void fault_record_case(int in_flight)
     struct dcache_ent *e = landed(ino, 2, CS);
     if (in_flight) e->snapshots = 1, e->snap_seq = 1;
     CHECK(inode_unresolved(ino) == 0);
-    /* report_fault_give_up, write.c:2999-3001 */
-    (void)wb_error_record_add(ino);
+    /* an open description: its node, sampled at open (cursor = sequence 0) */
+    pthread_mutex_lock(&g_wb_error_mu);
+    struct wb_inode_error *node = wb_error_get(ino, 1);
+    node->descriptions = 1;               /* held by the open description: retire keeps the node */
+    uint64_t cursor = node->state.sequence;
+    pthread_mutex_unlock(&g_wb_error_mu);
+    /* report_fault_give_up, write.c:2999-3001, as changed: the refused copy records a loss, not an unresolved error */
+    pthread_mutex_lock(&g_wb_error_mu);                    /* the body of wb_error_record_lost (the harness's stub only counts) */
+    { struct wb_inode_error *r = wb_error_get(ino, 0); if (r) efs_wb_error_lose(&r->state); }
+    pthread_mutex_unlock(&g_wb_error_mu);
     dcache_identity_abandon(ino, 2, 102, 1);
     putid_drop_snapshot(ino, 2, 102, 1);
-    CHECK(inode_unresolved(ino) == 1);
+    CHECK(inode_unresolved(ino) == 0);
+    pthread_mutex_lock(&g_wb_error_mu);
+    CHECK(efs_wb_error_sync(&node->state, &cursor, 0) == 1);   /* the description's one EIO */
+    CHECK(efs_wb_error_sync(&node->state, &cursor, 0) == 0);   /* then 0 */
+    pthread_mutex_unlock(&g_wb_error_mu);
     /* the drop with kept = 0 (report_drop_chunk) */
     if (in_flight) {
         /* the PUT ends: dcache_snapshot_done -> dcache_given_up_drop (write.c:12116 adds a record when newer or in flight) */
