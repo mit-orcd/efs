@@ -142,6 +142,14 @@ def main():
         drop = work / 'fwd.drop'
         drop.write_text('1\n')
         c.stop(4, sig=signal.SIGKILL)
+        # written while node 4 is down: its recovery must check and mark these fragments (the forwarded work)
+        down4 = payload('down4', 2 * 1024 * 1024)
+        fd = os.open(a.path / 'down4.dat', os.O_RDWR | os.O_CREAT, 0o644)
+        try:
+            os.write(fd, down4)
+            os.fsync(fd)
+        finally:
+            os.close(fd)
         c.restart(4, extra_env={'EFS_FAULT_FWD_DROP_FILE': str(drop)})
         end = time.time() + RECOVERY_S
         while drop.exists() and time.time() < end:
@@ -163,7 +171,7 @@ def main():
             time.sleep(1)
         if not (n[0] == 0 and n[1] == 0):
             bad.append(f'5. degraded chunks/segments still {n[:2]} {DEGRADED_S:.0f} s after the dropped forward')
-        for name, want in (('base.dat', base), ('during.dat', during)):
+        for name, want in (('base.dat', base), ('during.dat', during), ('down4.dat', down4)):
             if (a.path / name).read_bytes() != want or (b.path / name).read_bytes() != want:
                 bad.append(f'5. {name} not exact after the dropped forward')
     finally:
