@@ -89,7 +89,7 @@ Left out of L30 on purpose: `ftruncate()` on a descriptor opened before the hold
 
 | ID | Limitation | Trigger | What the user sees | Reference |
 |---|---|---|---|---|
-| L-ID | Another mount's `stat()`, `open()` for reading, `write()`, append and `truncate()` on a file that a live mount still holds unstored bytes for return `EIO` | A live mount's flush makes no progress for the budget (about 30 s). A healthy cluster whose holder keeps flushing waits and returns the right size, with no `EIO` | `EIO` at 30.0 to 30.1 s on each call, until the holder stores or discards its bytes; one release-note line, no code | measured on amd, figures from the forced-failure arm of the K329 cell; decision D151 ([decisions](../status/decisions.md)); [K329](../status/k/K329.md) |
+| L-ID (HELD for K329) | Another mount's `stat()`, `open()` for reading, `write()`, append and `truncate()` on a file that a live mount still holds unstored bytes for return `EIO` | HELD: not for the release-note file yet. The trigger and the healthy-cluster clause are not true on devel: K329 waves 994 and 995 saw 1 `EIO` in 20 loaded runs with a healthy holder. Publish with K329's fix, worded from its green cell. Until then the row is the held draft text only: a live mount's flush makes no progress for the budget (about 30 s) | `EIO` at 30.0 to 30.1 s on each call, until the holder stores or discards its bytes; one release-note line, no code (held) | held for [K329](../status/k/K329.md) (fix and green cell pending). Figures: "measured on amd", forced-failure arm of the K329 cell; the run behind those figures is not named in this draft (the run ID was not given to me). Decision D151 ([decisions](../status/decisions.md)) |
 
 ### L45 (first route)
 
