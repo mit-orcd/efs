@@ -574,6 +574,9 @@ static struct fuse_loop_config *efs_fuse_worker_config(const struct fuse_cmdline
 
 static int efs_fuse_main_mt(int argc, char *argv[], const char **nodes, uint32_t node_count);
 
+/* Bounds one start-up probe (declaration and RAFT_STATUS poll): a silent member costs this long per attempt. */
+#define EFS_BOOT_PROBE_MS 3000
+
 /* Members that did not answer protocol_check; the Raft root poll skips them. */
 static uint8_t g_boot_silent[EFS_MAX_NODES];
 
@@ -594,8 +597,8 @@ static int protocol_check(void)
         int fd = efs_connect_tcp(g_client.nodes[i].addr, g_client.nodes[i].port);
         if (fd < 0)
             continue;
-        efs_set_recv_timeout(fd, 3000);
-        efs_set_send_timeout(fd, 3000);
+        efs_set_recv_timeout(fd, EFS_BOOT_PROBE_MS);
+        efs_set_send_timeout(fd, EFS_BOOT_PROBE_MS);
         int rc = efs_fd_declare(fd);
         close(fd);
         if (rc == EFS_OK) {
@@ -633,8 +636,8 @@ static int raft_bootstrap_metadata(void)
             if (fd < 0)
                 continue;
             /* K414: the status poll waits as long as the declaration does (protocol_check), not a full I/O timeout */
-            efs_set_recv_timeout(fd, 3000);
-            efs_set_send_timeout(fd, 3000);
+            efs_set_recv_timeout(fd, EFS_BOOT_PROBE_MS);
+            efs_set_send_timeout(fd, EFS_BOOT_PROBE_MS);
             if (efs_fd_declare(fd) != EFS_OK) { /* W133: declared first */
                 close(fd);
                 continue;
