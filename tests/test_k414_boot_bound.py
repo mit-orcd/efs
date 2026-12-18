@@ -4,8 +4,9 @@
 Three private daemons on loopback (tests/k33_daemons.py). The mount is started through member 1 with `efs-fuse`,
 background (no -f) then -f; each run uses a fresh cluster.
 
-Arm (c): every member answers the protocol check, then holds its next client declaration reply
-(EFS_FAULT_HOLD_DECLARE_FILE, EFS_FAULTS builds only, one gate file per member). Each gate is written 0.5 s after the
+Arm (c): the member discovery lists answers the protocol check, then holds its next client declaration reply
+(EFS_FAULT_HOLD_DECLARE_FILE, EFS_FAULTS builds only; discovery lists member 1 when the mount starts before the
+formation proposal, so on this fixture the held member is one). Each gate is written 0.5 s after the
 mount starts, when discovery and the protocol check are done; the next declaration is the start-up loop's, and it is
 never answered, so no member serves RAFT_STATUS. Oracle: exit 1 within 35 s
 plus 5 s. The cell reports how many members held a declaration.
@@ -125,7 +126,10 @@ def scenario(name, fg, members, stall):
         # members only once formation is proposed, so the mount starts right after that line.
         for i in [m for m in members if m != 1]:
             c.wait_log(1, r'membership: joining store .* at %s waits for formation' % re.escape(c.ep(i)))
-        if 3 in members:
+        if 3 in members and not stall:
+            # No-member: wait for the proposal so discovery lists every member. The arm case starts the mount before
+            # the proposal (formation completes about 0.6 s after it, which would make the export ready first); its
+            # discovery then lists member 1, the one member the cell can hold on this fixture.
             c.wait_log(1, r'formation proposed: 3 members')
         def arm():
             for i in members:
