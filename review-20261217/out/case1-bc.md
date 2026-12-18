@@ -101,3 +101,49 @@ Rule used: (1) wrong result on a healthy cluster without fault: VERIFY with cell
 ### K218
 - Invariant: With every member running, utimens() and futimens() return 0; a busy answer inside the cluster is waited out or repeated and never reaches the application as EBUSY, except the sustained contention
     parked as K410 (D67, blocks no).
+
+## E. Follow-ups (tech lead, Codex cross-check)
+
+### K176: L41 against the remainder (fsync EIO before the quota verdict)
+- L41 (docs/release-notes/alpha-1.0.md:75): fsync() or close() returns EIO because the servers cannot be reached; the bytes are kept and stored later (D131); unmount loss is K397.
+- Covered by L41: the EIO-from-fsync or close with bytes kept for a later store, when the servers are unreachable.
+- Uncovered (the only part to sort): an fsync() on a full cluster that returns EIO, not ENOSPC, because the flush exchange failed before the quota verdict (write.c:1068-1074, EIO for any rc other than QUOTA; close
+    at write.c:1138-1139).
+- L41 names no full cluster and no ENOSPC expectation, so this part stays uncovered by L41.
+- Three-way sort for that part only: (1) not a healthy-cluster wrong result, since it needs a failed exchange; (2) not an unproven reach, since the path is shown; (3) under a failure: limit candidate. Limit line as
+    in B (K176): call fsync() on a full cluster; condition: flush exchange fails before quota verdict; result: EIO at once.
+
+### K170: does the category wording name its call and condition?
+- Kind line (K170.md:5): "client, write admission under dcache pressure". It names a category and a condition (cache pressure), not a call set beyond write.
+- Summary (K170.md:9) names write, fsync, close, fallocate, utimensat and truncate for the wait, but not the errors.
+- Truncate ENOMEM appears only in Owed (K170.md:13): "The report inside truncate can still give ENOMEM", with no condition.
+- So the category wording does not name the truncate ENOMEM call or its condition. Only Owed names it. Covered by category alone: no.
+- Source for the truncate site: still not located at d86d58e98 (grep ENOMEM in src/client finds only getattr.c:465 near truncate). Cell owed as in C.
+
+### K218: which part K410 does not cover
+- K410 Invariant (K410.md:14) names utimensat() only; K218 names utimens() and futimens(). K410's POSIX terms (K410.md:19) mention futimens() but its Invariant does not.
+- K410 covers: sustained SETATTR contention on a file being written, 76.7 s then EBUSY, parked (D67, blocks no).
+- K410 does not cover: (a) the no-quorum case in the coordinator group, where the call returns an error and its first copy commit lands after quorum returns (K218 Owed; D53 at docs/status/decisions.md:610, not
+    built); (b) its Owed proposes EIO at the end of the wait, not EBUSY, after 1.0 (K410.md:15), so K410 does not bind the errno to EBUSY-free behaviour before alpha.
+- The no-quorum case is the (3) limit line in B (K218); the futimens() wording is a gap in K410's Invariant, not a new case.
+
+### C1 K147 (file:line for each claim)
+- Loop: src/client/write.c:6297. Per-placement refusal: write.c:6298 (quota_mask), 6356 (rc == EFS_ERR_QUOTA, placement check).
+- Cap: write.c:6356-6358 breaks when placement >= EFS_NUM_FRAGMENTS - 1; EFS_NUM_FRAGMENTS is 3 (include/efs/common.h:47), so the break fires at placement 2.
+- Spare search skipped on the break: reroute_untried_fragments is called at write.c:6364, after the break.
+- Spare filter: reroute_untried_fragments (write.c:5899) skips members with node_is_full (write.c:5906-5908); node_note_full sets PUT_FULL_MARK_MS, 10000 (write.c:5810, 5813-5817).
+- ENOSPC mapping: src/client/efs_fuse/write.c:463-466 (EFS_ERR_QUOTA gives -ENOSPC); the QUOTA return at write.c:6383-6384 is the BUSY-to-QUOTA rewrite.
+- Answer: yes, by source, only after a third refusal (placement 2) whose members were not marked full. Not run on a host.
+
+### C2 K156 (file:line for each claim)
+- Barrier entry: src/client/efs_fuse/lookup.c:304 (efs_metadata_begin) inside lookup_regular_barrier (lookup.c:288-330).
+- Error mapping: lookup.c:307-310 (BUSY or NOT_PRIMARY becomes NO_QUORUM); lookup.c:311-318 (directory row checks, -ESTALE or access).
+- EIO: lookup.c:319-320, "else if (!result) result = -EIO;" when directory.ino is 0 and no error.
+- Not checked: the server reply that could give OK with an empty directory row (efs_client_rpc_lookup_parent handler not located in src/server by grep for lookup_parent).
+- Answer: inference only; Owed line.
+
+### C3 K161 (file:line for each claim)
+- Intent read on the server: src/server/raft_host.c:25165-25167 (host_still_local: a directory just made is an intent until RESOLVE applies; NOT_FOUND falls back to host_get_dir_row).
+- Intent comment: raft_host.c:8770-8773 (plain getter answers NOT_FOUND for the intent; host_get_dir_row answers the row or refusal).
+- Client after CREATE: src/client/efs_fuse/ll_run.c:816-826 (created row fills the entry; else lookup_fill).
+- Not found: a create path that proceeds into a directory which then proves absent. Owed line.
