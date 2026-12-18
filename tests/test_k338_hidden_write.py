@@ -30,6 +30,8 @@ def main(pause_s):
     env['EFS_TRANSPORT'] = 'tcp'
     c = Cluster(work, 'c', [1, 2, 3], env)
     A = None
+    fa = fb = None
+    owner = job = None
     pool = ThreadPoolExecutor(2)
     try:
         c.start(1); c.start(2, join=1); c.start(3, join=1)
@@ -86,6 +88,17 @@ def main(pause_s):
     finally:
         if A is not None and A.p.poll() is None:
             os.kill(A.p.pid, signal.SIGCONT)
+        # The test's own descriptors keep the mounts busy: wait for the calls that use them, then close them
+        # before the stop unmounts (Mount.close() fails on a mount this process still holds).
+        for fut in (owner, job):
+            if fut is not None:
+                try:
+                    fut.result(timeout=60)
+                except Exception:
+                    pass
+        for fd in (fa, fb):
+            if fd is not None:
+                os.close(fd)
         pool.shutdown(wait=False)
         c.stop_all()
         import shutil
