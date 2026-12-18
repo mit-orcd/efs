@@ -325,6 +325,53 @@ def recovery(cluster, a, b):
         verify(a_fd, b'P' * PART)
 
 
+def silent_holder(cluster, a, b):
+    """K329 (D151): a holder that makes no progress keeps today's EIO, and the figures are recorded. Mount a holds
+    cache rights to five files (three writes each, none stored) and is stopped, not killed and not fenced. Mount b
+    then calls stat(), open(O_RDONLY) with a read, open(O_WRONLY), open(O_WRONLY|O_APPEND) with a write and
+    open(O_WRONLY|O_TRUNC), each on its own file, all at once. Every call must end with EIO inside two no-progress
+    budgets (none returns a size, a byte or an admission, none hangs); the K329-SILENT lines carry the result and
+    seconds of each, for the release note. This arm passes before and after the K329 fix: it is the limit."""
+    constants = (k.root / 'include/efs/common.h').read_text()
+    budget = int(re.search(r'#define EFS_IO_TIMEOUT_MS\s+(\d+)', constants)[1]) / 1000
+    flags = {'stat': None, 'open_read': os.O_RDONLY, 'open_write': os.O_WRONLY,
+             'open_append': os.O_WRONLY | os.O_APPEND, 'open_trunc': os.O_WRONLY | os.O_TRUNC}
+    with ExitStack() as stack, ThreadPoolExecutor(len(flags)) as pool:
+        for name in flags:
+            fd = os.open(a.path / name, os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600)
+            stack.callback(os.close, fd)
+            warm(fd)
+            for i in range(3):
+                assert os.pwrite(fd, b'd' * PART, i * PART) == PART
+
+        def call(name):
+            start, got = time.monotonic(), None
+            try:
+                if flags[name] is None:
+                    got = os.stat(b.path / name).st_size
+                else:
+                    fd = os.open(b.path / name, flags[name])
+                    try:
+                        got = len(os.pread(fd, PART, 0)) if name == 'open_read' else \
+                            os.write(fd, b'x' * PART) if name == 'open_append' else 'opened'
+                    finally:
+                        os.close(fd)
+            except OSError as exc:
+                got = errno.errorcode.get(exc.errno, exc.errno)
+            took = time.monotonic() - start
+            print(f'K329-SILENT call={name} result={got} seconds={took:.1f}', flush=True)
+            return name, got, took
+
+        stop(a)
+        try:
+            results = [pool.submit(call, name) for name in flags]
+            done = [r.result(timeout=budget * 4) for r in results]
+        finally:
+            a.p.send_signal(signal.SIGCONT)
+    for name, got, took in done:
+        assert got == 'EIO' and took < budget * 2, f'{name}: {got} after {took:.1f} s, not EIO inside {budget * 2:.0f} s'
+
+
 def fails_eio(call, *args):
     try:
         got = call(*args)
@@ -2176,6 +2223,7 @@ def main():
     mode.add_argument('--parked-open', action='store_true', help='an open() parked behind another call of its mount is woken, and can be interrupted')
     mode.add_argument('--own-barrier', action='store_true', help='a mount\'s own metadata change is not a lost cache right; a peer\'s need is')
     mode.add_argument('--idle-requests', action='store_true', help='count the requests of a mount that has nothing to do')
+    mode.add_argument('--silent-holder', action='store_true', help='K329 (D151): stat(), open(), read() and append of another mount beside a stopped holder of cache rights: EIO, with times')
     mode.add_argument('--recovery', action='store_true', help='exercise real no-progress waits and operator recovery')
     args = parser.parse_args()
     chosen = [action.dest for action in mode._group_actions if getattr(args, action.dest)]
@@ -2270,6 +2318,8 @@ def main():
                     cancel_regrant(cluster, *mounts)
                 elif name == 'recovery':
                     recovery(cluster, mounts[0], mounts[1])
+                elif name == 'silent_holder':
+                    silent_holder(cluster, mounts[0], mounts[1])
                 else:
                     exercise(*(mount.path for mount in mounts))
 
