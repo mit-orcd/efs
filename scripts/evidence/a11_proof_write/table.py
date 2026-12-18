@@ -1,0 +1,83 @@
+#!/usr/bin/env python3
+"""Render proof timing and diagnostic evidence as Markdown tables."""
+import argparse
+import json
+from pathlib import Path
+from statistics import median
+
+from reduce import commits, percentile
+
+
+def arm_columns(rows, plain):
+    values = [row["throughput_gib_s"] for row in rows]
+    fsync = [entry["fsync_ns"] / 1e6 for row in rows for entry in row["samples"]]
+    pairs = [row["throughput_gib_s"] / plain[row["pair"]] - 1 for row in rows
+             if row["pair"] in plain]
+    plain_values = list(plain.values())
+    verdict = "—"
+    if rows[0]["flavor"] != "plain" and plain_values:
+        effect = median(values) - median(plain_values)
+        spread = max(plain_values) - min(plain_values)
+        verdict = "gain" if effect > spread else "loss" if effect < -spread else "within spread"
+    return [
+        f"{len(rows)}", f"{median(values):.3f} [{min(values):.3f}, {max(values):.3f}]",
+        f"{100 * median(pairs):+.1f}%" if pairs else "—", verdict,
+        "/".join(f"{percentile(fsync, p):.2f}" for p in (.50, .95, .99)),
+        str(median(commits(row) for row in rows)),
+        str(sum(row["degraded_ack_log_count"] for row in rows)),
+    ]
+
+
+def cell(rows):
+    result = {}
+    for row in rows:
+        tag = (row["transport"], row["phase"], row["size"], row["writers"])
+        result.setdefault(tag, []).append(row)
+    return result
+
+
+def format_table(rows):
+    print("| Transport | Phase | Request | Writers | Arm | Rounds | GiB/s median [min, max] | Paired vs plain | Beyond plain spread | fsync p50/p95/p99 ms | Commits/GiB median | Degraded ACK log count |")
+    print("| --- | --- | ---: | ---: | --- | ---: | ---: | ---: | --- | ---: | ---: | ---: |")
+    for tag, group in sorted(cell(rows).items()):
+        plain = {row["pair"]: row["throughput_gib_s"] for row in group if row["flavor"] == "plain"}
+        for flavor in ("plain", "k365", "gate16"):
+            arms = [row for row in group if row["flavor"] == flavor]
+            if arms:
+                labels = [tag[0], tag[1], str(tag[2]), str(tag[3]), flavor]
+                print("| " + " | ".join(labels + arm_columns(arms, plain)) + " |")
+
+
+def diag_table(rows):
+    print("| Transport | Writers | Arm | Write calls | Piece-completed chunks | Early claims | Record REPORTs | REPORT records | Commits | PUT payload bytes |")
+    print("| --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
+    for row in rows:
+        diag = row["diagnostic"]
+        members_before = row["before"]["members"]
+        members_after = row["after"]["members"]
+        puts = sum(members_after[h]["put_chunk"]["bytes"] -
+                   members_before[h]["put_chunk"]["bytes"] for h in members_before)
+        print("| " + " | ".join(map(str, [
+            row["transport"], row["writers"], row["flavor"],
+            sum(s["write_calls"] for s in row["samples"]),
+            diag["piece_completed_objects"], diag["early_flush_claims"],
+            diag["record_reports"], diag["report_records"], commits(row), puts,
+        ])) + " |")
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("paths", nargs="+", type=Path)
+    args = ap.parse_args()
+    rows = [json.loads(line) for path in args.paths
+            for line in path.read_text().splitlines() if line.strip()]
+    if any(row["writers"] != row["verified_files"] for row in rows):
+        raise ValueError("unverified trial in supplied evidence")
+    format_table([row for row in rows if row["phase"] != "diag"])
+    print()
+    if diagnostics := [row for row in rows if row["phase"] == "diag"]:
+        diag_table(diagnostics)
+
+
+if __name__ == "__main__":
+    main()
