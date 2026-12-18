@@ -578,6 +578,13 @@ static int efs_fuse_main_mt(int argc, char *argv[], const char **nodes, uint32_t
 /* Members that did not answer protocol_check; the Raft root poll skips them. */
 static uint8_t g_boot_silent[EFS_MAX_NODES];
 
+/* K414: one start-up bound for the whole mount, 35 s from the start of efs_fuse_main_mt (before the fork).
+ * The background parent waits this long for the child's readiness byte; the child's protocol check, its
+ * RAFT_STATUS poll and each declaration all end by the same deadline. Devel bounded the poll by about 50 x N x 30 s
+ * and the parent by 30 s, so the two disagreed; this single 35 s bound replaces both. */
+#define EFS_BOOT_BOUND_MS 35000
+static long long g_boot_deadline_ms;
+
 /* Mount bootstrap. The Raft+KV host does not serve GET_META (there is no
  * serialized table), so a fetch path cannot work. The client already has the shard->group->voter mapping compiled in
  * (kv_key.h / raft.h), so all it needs from the cluster is confirmation that
@@ -631,26 +638,31 @@ static int raft_bootstrap_metadata(void)
 {
     /* K414: every non-silent member has at most one RAFT_STATUS outstanding. A member that answers "not ready" or
      * fails is re-asked on the next 100 ms tick; a member that does not answer keeps its socket in the poll set and
-     * is not re-asked. The overall deadline is 50 ticks of 100 ms plus one EFS_IO_TIMEOUT_MS (30 s) for a held member,
-     * as the old 50 attempts bounded it. A silent member (protocol_check) is never asked. */
-    const long long deadline = boot_now_ms() + 50 * 100 + EFS_IO_TIMEOUT_MS;
+     * is not re-asked. The whole loop ends at g_boot_deadline_ms (EFS_BOOT_BOUND_MS, 35 s from the start of the
+     * mount); a declaration gets only the time that remains, so a member that accepts TCP and never answers cannot
+     * hold a tick past that bound. A silent member (protocol_check) is never asked. */
     int fd_of[EFS_MAX_NODES];
     for (uint32_t i = 0; i < EFS_MAX_NODES; i++)
         fd_of[i] = -1;
     long long next_ask = 0;
     for (;;) {
         long long now = boot_now_ms();
+        if (now >= g_boot_deadline_ms)
+            break;
         if (now < next_ask)
             usleep((useconds_t)(next_ask - now) * 1000);
         next_ask = boot_now_ms() + 100;
         for (uint32_t i = 0; i < g_client.node_count; i++) {
             if (g_boot_silent[i] || fd_of[i] >= 0)
                 continue;
+            long long left = g_boot_deadline_ms - boot_now_ms();
+            if (left <= 0)
+                break;
             int fd = efs_connect_tcp(g_client.nodes[i].addr, g_client.nodes[i].port);
             if (fd < 0)
                 continue;
-            efs_set_recv_timeout(fd, EFS_IO_TIMEOUT_MS);
-            efs_set_send_timeout(fd, EFS_IO_TIMEOUT_MS);
+            efs_set_recv_timeout(fd, (int)left);
+            efs_set_send_timeout(fd, (int)left);
             if (efs_fd_declare(fd) != EFS_OK ||                       /* W133: declared first */
                 efs_send_msg(fd, EFS_MSG_RAFT_STATUS, NULL, 0) != 0) {
                 close(fd);
@@ -669,7 +681,7 @@ static int raft_bootstrap_metadata(void)
             pf[nf].revents = 0;
             idx[nf++] = i;
         }
-        long long left = deadline - boot_now_ms();
+        long long left = g_boot_deadline_ms - boot_now_ms();
         if (left <= 0)
             break;
         if (nf) {
@@ -1164,6 +1176,7 @@ static int efs_fuse_main_mt(int argc, char *argv[], const char **nodes, uint32_t
      * the session loop, and it redirects stdout/stderr to /dev/null so a
      * `>fuse.log` wrapper only captures pre-mount lines. Fork first, mount
      * only in the child, and hold the parent until FUSE_INIT. */
+    g_boot_deadline_ms = boot_now_ms() + EFS_BOOT_BOUND_MS;
     if (!opts.foreground) {
         int pfd[2];
         if (pipe(pfd) != 0) {
@@ -1181,15 +1194,15 @@ static int efs_fuse_main_mt(int argc, char *argv[], const char **nodes, uint32_t
             close(pfd[1]);
             struct timespec t0, t1;
             clock_gettime(CLOCK_MONOTONIC, &t0);
-            int ok = efs_fuse_wait_ready(pfd[0], child, 30000);
+            int ok = efs_fuse_wait_ready(pfd[0], child, EFS_BOOT_BOUND_MS);
             clock_gettime(CLOCK_MONOTONIC, &t1);
             close(pfd[0]);
             /* The wait fails alike for a dead child and for a spent window. */
             long long waited_ms = (t1.tv_sec - t0.tv_sec) * 1000LL +
                                   (t1.tv_nsec - t0.tv_nsec) / 1000000;
             if (ok != 0)
-                fputs(waited_ms >= 30000
-                          ? "ERROR: efs-fuse did not start serving within 30s\n"
+                fputs(waited_ms >= EFS_BOOT_BOUND_MS
+                          ? "ERROR: efs-fuse did not start serving within 35s\n"
                           : "ERROR: efs-fuse exited before serving\n",
                       stderr);
             /* Only the child bootstraps connections. Free the launcher's
