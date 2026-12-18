@@ -1992,6 +1992,12 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+### D160 — IO performance figures come from physical hosts only (user, Dec 18)
+
+Relayed by fable, typed by the user in its session, verbatim: "also, i think, IO performance tests need to be made on physical machines only".
+
+Effect: rates, latencies and time bounds measured for a design, a limit or a release note come from physical hosts (ORCD hosts, amd, intel1, intel2), by tracker checkout. VMs (efs1-3, xefs1-6, aefs1-6) stay for correctness cells, root POSIX tests and functional checks, including reproducing an errno. Applied now: K387's small-VM rerun reproduces an errno and stands; the figures for its limit sentence (connections per member, seconds at two of three) come from fcstor003, three rounds with the shipped cap. K386's figures (intel2) already comply. K412's before/after call time is taken on a physical host.
+
 ### D159 — K386: many writers rewriting one range get a slow tail; a stated limit in 1.0, the fix (arrival-order admission) in alpha 1.1 (user, Dec 18)
 
 Asked by fable in its session, verbatim: "Fix the many-writers slow tail in 1.0, or state it as a limit and fix it in 1.1?" The user's answer, verbatim: "Limit, fix in 1.1".
