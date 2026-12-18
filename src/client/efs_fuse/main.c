@@ -15,6 +15,7 @@
 #include "../stop_control.h"
 #include "../put_phase.h"
 #include <dlfcn.h>
+#include <poll.h>
 
 #ifdef EFS_TABLE_CHECK
 #include <sys/syscall.h>
@@ -574,9 +575,6 @@ static struct fuse_loop_config *efs_fuse_worker_config(const struct fuse_cmdline
 
 static int efs_fuse_main_mt(int argc, char *argv[], const char **nodes, uint32_t node_count);
 
-/* Bounds one start-up probe (declaration and RAFT_STATUS poll): a silent member costs this long per attempt. */
-#define EFS_BOOT_PROBE_MS 3000
-
 /* Members that did not answer protocol_check; the Raft root poll skips them. */
 static uint8_t g_boot_silent[EFS_MAX_NODES];
 
@@ -597,8 +595,8 @@ static int protocol_check(void)
         int fd = efs_connect_tcp(g_client.nodes[i].addr, g_client.nodes[i].port);
         if (fd < 0)
             continue;
-        efs_set_recv_timeout(fd, EFS_BOOT_PROBE_MS);
-        efs_set_send_timeout(fd, EFS_BOOT_PROBE_MS);
+        efs_set_recv_timeout(fd, 3000);
+        efs_set_send_timeout(fd, 3000);
         int rc = efs_fd_declare(fd);
         close(fd);
         if (rc == EFS_OK) {
@@ -624,49 +622,70 @@ static int protocol_check(void)
 
 static int raft_bootstrap_metadata(void)
 {
-    /* K414: a member that accepted the declaration and then did not answer this request is skipped by later
-     * attempts; when every member is skipped, all are retried (a recovering member still serves). */
-    uint8_t stalled[EFS_MAX_NODES] = {0};
-    for (int attempt = 0; attempt < 50; attempt++) {
+    /* K414: each round asks every non-silent member at once and takes the first answer that reports kv_has_root,
+     * under one EFS_IO_TIMEOUT_MS deadline. A held or slow member costs nothing while another is ready; a slow
+     * healthy member is waited for up to the deadline. A member that closes or errors is dropped for this round. */
+    for (int round = 0; round < 50; round++) {
+        struct pollfd pf[EFS_MAX_NODES];
+        uint32_t nf = 0;
         for (uint32_t i = 0; i < g_client.node_count; i++) {
-            if (g_boot_silent[i] || stalled[i])
+            if (g_boot_silent[i])
                 continue;
             int fd = efs_connect_tcp(g_client.nodes[i].addr,
                                      g_client.nodes[i].port);
             if (fd < 0)
                 continue;
-            /* K414: the status poll waits as long as the declaration does (protocol_check), not a full I/O timeout */
-            efs_set_recv_timeout(fd, EFS_BOOT_PROBE_MS);
-            efs_set_send_timeout(fd, EFS_BOOT_PROBE_MS);
-            if (efs_fd_declare(fd) != EFS_OK) { /* W133: declared first */
+            efs_set_recv_timeout(fd, EFS_IO_TIMEOUT_MS);
+            efs_set_send_timeout(fd, EFS_IO_TIMEOUT_MS);
+            if (efs_fd_declare(fd) != EFS_OK ||                       /* W133: declared first */
+                efs_send_msg(fd, EFS_MSG_RAFT_STATUS, NULL, 0) != 0) {
                 close(fd);
                 continue;
             }
-            uint8_t type = 0;
-            void *payload = NULL;
-            uint32_t plen = 0;
-            int io = efs_send_msg(fd, EFS_MSG_RAFT_STATUS, NULL, 0);
-            int rx = io == 0 ? efs_recv_msg(fd, &type, &payload, &plen) : EFS_ERR_NET;
-            if (rx == EFS_ERR_NET)   /* timed out or closed after the declaration: no answer */
-                stalled[i] = 1;
-            if (rx == 0 &&
-                type == EFS_MSG_RAFT_STATUS_REPLY &&
-                plen >= sizeof(struct efs_msg_raft_status_reply)) {
-                struct efs_msg_raft_status_reply *r = payload;
-                if (r->rc == EFS_OK && r->kv_has_root) {
-                    free(payload);
-                    close(fd);
-                    goto ready;
-                }
-            }
-            free(payload);
-            close(fd);
+            pf[nf].fd = fd;
+            pf[nf].events = POLLIN;
+            pf[nf].revents = 0;
+            nf++;
         }
-        uint32_t skipped = 0;
-        for (uint32_t i = 0; i < g_client.node_count; i++)
-            skipped += g_boot_silent[i] || stalled[i];
-        if (skipped >= g_client.node_count)
-            memset(stalled, 0, sizeof(stalled));
+        struct timespec t0;
+        clock_gettime(CLOCK_MONOTONIC, &t0);
+        long long deadline = (long long)t0.tv_sec * 1000 + t0.tv_nsec / 1000000 + EFS_IO_TIMEOUT_MS;
+        int found = 0;
+        while (nf > 0 && !found) {
+            struct timespec now;
+            clock_gettime(CLOCK_MONOTONIC, &now);
+            long long left = deadline - ((long long)now.tv_sec * 1000 + now.tv_nsec / 1000000);
+            if (left <= 0)
+                break;
+            int n = poll(pf, nf, (int)left);
+            if (n < 0 && errno == EINTR)
+                continue;
+            if (n <= 0)
+                break;
+            for (uint32_t k = 0; k < nf && !found; ) {
+                if (!pf[k].revents) {
+                    k++;
+                    continue;
+                }
+                uint8_t type = 0;
+                void *payload = NULL;
+                uint32_t plen = 0;
+                int rx = efs_recv_msg(pf[k].fd, &type, &payload, &plen);
+                if (rx == 0 && type == EFS_MSG_RAFT_STATUS_REPLY &&
+                    plen >= sizeof(struct efs_msg_raft_status_reply)) {
+                    struct efs_msg_raft_status_reply *r = payload;
+                    found = r->rc == EFS_OK && r->kv_has_root;
+                }
+                free(payload);
+                close(pf[k].fd);
+                pf[k] = pf[nf - 1];   /* answered, closed or errored: out for this round */
+                nf--;
+            }
+        }
+        for (uint32_t k = 0; k < nf; k++)
+            close(pf[k].fd);
+        if (found)
+            goto ready;
         usleep(100000); /* 100ms; mkfs/election may still be running */
     }
     fprintf(stderr,
