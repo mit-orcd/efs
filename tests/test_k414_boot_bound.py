@@ -46,6 +46,15 @@ def efs_fuse_running(mnt):
     return subprocess.run(['pgrep', '-f', str(mnt)], capture_output=True).returncode == 0
 
 
+def wait_for(path, text, timeout_s):
+    end = time.monotonic() + timeout_s
+    while time.monotonic() < end:
+        if path.exists() and text in path.read_text(errors='replace'):
+            return
+        time.sleep(0.05)   # a poll on the mount's own log, not a fixed wait
+    raise RuntimeError(f'{text!r} not printed by the mount within {timeout_s} s')
+
+
 def run_mount(c, name, fg, arm=None):
     mnt = c.mnt / name
     mnt.mkdir(parents=True)
@@ -59,7 +68,8 @@ def run_mount(c, name, fg, arm=None):
         p = subprocess.Popen(args, stdout=lg, stderr=subprocess.STDOUT, env=c.env)
         try:
             if arm:
-                time.sleep(0.5)   # discovery and the protocol check are done in milliseconds on loopback
+                # 'fetching metadata' is printed after the discovery and protocol check, before the start-up loop.
+                wait_for(logp, 'fetching metadata', 15)
                 arm()
             try:
                 rc = p.wait(timeout=BOUND_S + LOOK_S)
@@ -137,10 +147,13 @@ def scenario(name, fg, members, stall):
                 gates[i].write_text(f'1 {fifos[i]}\n')
         r = run_mount(c, tag, fg, arm=arm if stall else None)
         if stall:
+            # The mount's start-up loop asks only the members it discovered. Peers also reach the hook (raft
+            # connections): their held declarations are not the mount's and are reported apart.
+            contacted = sorted({int(m) for m in re.findall(r'^\s+node id=(\d+)', r['text'], re.M)})
             held = [i for i in members if 'holds declaration' in c.log(i)]
-            print(f'K414 {tag}: members holding a declaration reply: {held}')
-            if not held:
-                FAILS.append((tag, 'no member held a declaration; the stall did not happen'))
+            print(f'K414 {tag}: members the mount contacted: {contacted}; holding a declaration: {held}')
+            if not contacted or any('holds declaration' not in c.log(i) for i in contacted):
+                FAILS.append((tag, 'a member the mount contacted did not hold its start-up declaration'))
         check(tag, r)
     finally:
         for i in members:
