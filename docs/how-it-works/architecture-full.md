@@ -1992,6 +1992,14 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+### D155 — two mounts, an O_APPEND writer beside a positional writer at the end of file: a stated limit in 1.0, the fix (APPEND-4A) in alpha 1.1 (user, Dec 18)
+
+Relayed by fable. Question, verbatim: "Build the append fix for 1.0 (about one week), or move it to 1.1 and state the two-mount append limit for 1.0?" Answer, verbatim: "Move to 1.1".
+
+Shown beside the question: the wave 1071 table on plain devel ([K388](../status/k/K388.md)). Mount A appends with O_APPEND while mount B writes by position at or beyond A's end of file, same file, at the same time. One side's bytes are lost 20 of 20 after both fsync() calls returned 0: with 4 KiB writes and fsync() after each write, at the end or never; with 128 KiB writes; with one 64 MiB pwrite(); and with an fcntl() lock around each write. What works: two O_APPEND writers (0 of 1,000), the same writes one after the other with a 1 s gap (0 of 20), everything on one mount, and O_APPEND records up to 1 MiB, never torn. Also shown: lane 3's estimate for the fix (the reservation holder stored on the inode group, one shared admission rule at the pin PREPARE and the reserve, about ten tests, 20 to 30 hours plus gates, about a week).
+
+Effect: this class does not block alpha 1.0; it is published as a limit. Scope: two mounts, one writing with O_APPEND and one writing by position at or beyond the other's end of file, to the same file, concurrently. One side's bytes can be lost after its fsync() returned 0. Not covered, still blocking where their rows say so: anything on one mount; two appenders; serial use; torn large writes (class (b), its own row); and every other D74 case. D74 is narrowed by this one case, not replaced: strict order between two mounts' writes to one file still holds everywhere else. Not decided: whether a mount refuses or warns in the limited case; nothing beyond stating the limit. The limit's wording (limits page row and release-note line, in caller terms with the measured cases) goes to the user with the doc train. For 1.1: claude/append-4a (lane 3's test-only reds, the route list and the estimate) is the starting point; the cells on claude/k388-append-cell pin today's loss as the red-before; grok/append-4a stays grok's. The devel+4a table was not run.
+
 ### D154 — K388 P.2: overlapping writes from two mounts are a published limit in 1.0; the fix moves to alpha 1.1 (user, Dec 18)
 
 Relayed by fable. Question: "Overlapping writes from two mounts: fix in 1.0, or publish as a limit and fix in 1.1?" Answer: "Limit, fix in 1.1".
