@@ -530,7 +530,7 @@ Historical October 22 legend (retained):
 | K404 | when the device that owns a connection's address cannot do RDMA, the transport silently uses the first usable device, on another network than the one configured | Transport, RDMA device choice; alpha 1.2 (fable, Dec 14) | OPEN | no | [K404](k/K404.md) |
 | K405 | after an unclean stop a returning member checks every local fragment before repair can start, so the time to the first repair grows with the data on the member | Storage engine, member start-up; alpha 1.1 (fable, Dec 14) | OPEN | no | [K405](k/K405.md) |
 | K406 | open() with O_CREAT and without O_EXCL can return EEXIST when the existing name cannot be looked up in eight tries | client namespace, create path (efs_fuse/namespace.c) | OPEN | no | [K406](k/K406.md) |
-| K407 | a member that cannot open or read its metadata store's MANIFEST starts as an empty store and unlinks every segment file | metadata store start-up (src/kv/kv_lsm.c), stored data | VERIFY | yes | [K407](k/K407.md) |
+| K407 | a member that cannot open or read its metadata store's MANIFEST starts as an empty store and unlinks every segment file | metadata store start-up (src/kv/kv_lsm.c), stored data | VERIFIED | yes | [K407](k/K407.md) |
 | K408 | 24 timed waits build their deadline from CLOCK_REALTIME, so a wall-clock step shortens or lengthens them | member and client timed waits (pthread_cond_timedwait on default condition variables), timeouts | OPEN | no | [K408](k/K408.md) |
 | K409 | with marks pending for a member that stays down, the rebuild scan reaches a returned member's marks only after up to M/1,024 seconds | Server rebuild, scan order (raft_host.c host_rebuild_pass/dg_one); related to K358 (rate) and K378 (retry on return) | OPEN | no | [K409](k/K409.md) |
 | K410 | utimensat() on a file under write can wait 76.7 s with no deadline and then return EBUSY (K128's forced worst case) | client, utimens beside a writer; wait without a deadline | OPEN | no | [K410](k/K410.md) |
@@ -546,7 +546,7 @@ Historical October 22 legend (retained):
 | K420 | the peer pool refuses a peer in cooldown before looking at connections already open to it | server forwarding, connection pool (src/common/peer_pool.c) | OPEN | no | [K420](k/K420.md) |
 | K421 | the client follows a NOT_PRIMARY hint with no pause, so two members naming each other loop at network speed | client routing (src/client/inode_rpc.c rpc_send_recv_shard) | OPEN | no | [K421](k/K421.md) |
 
-Current counts: 20 FIXED / 212 VERIFIED / 52 VERIFY / 11 CLOSED / 9 DECIDED / 117 OPEN (421 rows).
+Current counts: 20 FIXED / 213 VERIFIED / 51 VERIFY / 11 CLOSED / 9 DECIDED / 117 OPEN (421 rows).
 <!-- K-REGISTER:END -->
 
 
