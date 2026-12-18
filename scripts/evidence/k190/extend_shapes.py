@@ -17,7 +17,13 @@ SHAPE (A's calls, each file 8 MiB):
             fsync(); B reads from the start of each pass (bytes are the same, so no zero may appear at all)
 Prints per shape: files, reads, reads with zeros, files with zeros, transients (ms: median, longest), stays, other wrong
 bytes, final read back of each file, longest pread().
-"""
+
+Strict exit (Codex 501). Call: pread(fd, size-off, off) on mount B of a file that mount A is extending (fstat size already
+published). Required result (POSIX and Linux on xfs: bytes below st_size that were written and fsync()ed by another client
+are the written bytes, never zeros, never fewer than st_size - off bytes): the first pread() whose bytes differ from what A wrote
+is FATAL even when the same range reads right 5 ms later (healed), the run stops after that file and exits 1; any
+errno on either side, a short pread() below st_size, a file wrong at the end, or fewer files than asked also exit 1.
+Exit 0 only when every read of every file matched at once."""
 import collections, errno, faulthandler, hashlib, os, shutil, sys, tempfile, threading, time
 from pathlib import Path
 
@@ -51,7 +57,25 @@ def writes(shape):
     return out
 
 
+def failures(n):
+    """The strict verdict on the counters: a healed read still counts (a transient is a wrong read that came right later)."""
+    return {k: v for k, v in n.items() if v and (k.startswith(('reader ', 'writer ')) or k in (
+        'files with zeros', 'reads with zeros', 'reads with other wrong bytes', 'stays (10 s)', 'files wrong at the end', 'short read'))}
+
+
+def selftest():
+    c = collections.Counter
+    assert not failures(c({'files': 100, 'reads': 5000, 'bytes read': 1}))
+    assert failures(c({'files': 100, 'files with zeros': 1, 'reads with zeros': 1}))            # healed 5 ms later: still FAIL
+    assert failures(c({'files': 100, 'reads with other wrong bytes': 1}))
+    assert failures(c({'files': 100, 'reader EIO': 1})) and failures(c({'writer ENOSPC': 2}))
+    assert failures(c({'files': 100, 'short read': 1})) and failures(c({'files wrong at the end': 1}))
+    print('selftest ok')
+
+
 def main():
+    if sys.argv[1] == '--selftest':
+        return selftest()
     shape = sys.argv[1]
     files = int(sys.argv[2]) if len(sys.argv) > 2 else 100
     assert shape in SHAPES, shape
@@ -98,6 +122,8 @@ def main():
                             if size > off:
                                 began = time.monotonic()
                                 got = os.pread(f.fileno(), size - off, off)
+                                if len(got) != size - off:
+                                    n['short read'] += 1
                                 longest[0] = max(longest[0], time.monotonic() - began)
                                 n['reads'] += 1
                                 bad = [i for i in range(0, len(got) - len(got) % BLOCK, BLOCK)
@@ -153,6 +179,8 @@ def main():
                 n['files wrong at the end'] += 1
             os.unlink(A.path / name)
             n['files'] += 1
+            if hit[0]:
+                break   # the first wrong bytes are fatal: no later file can make this run clean
     finally:
         heal.sort()
         print(f'extend_shapes {shape}: ' + ', '.join(f'{k} {v}' for k, v in sorted(n.items())), flush=True)
@@ -165,6 +193,11 @@ def main():
             m.close()
         c.stop_all()
         shutil.rmtree(work, ignore_errors=True)
+    wrong = failures(n)
+    if wrong or n['files'] != files:
+        print(f'extend_shapes {shape}: FAIL {wrong or ""} files {n["files"]} of {files}', flush=True)
+        sys.exit(1)
+    print(f'extend_shapes {shape}: PASS', flush=True)
 
 
 if __name__ == '__main__':
