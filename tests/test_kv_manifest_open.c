@@ -496,6 +496,115 @@ static void control_log_without_manifest_replays(void)
     }
 }
 
+static void write_manifest_bytes(const char *content, size_t len)
+{
+    char m[EFS_TEST_PATH + 64];
+    FILE *f;
+
+    snprintf(m, sizeof(m), "%s/MANIFEST", g_dir);
+    f = fopen(m, "wb");
+    assert(f != NULL);
+    if (len > 0)
+        assert(fwrite(content, 1, len, f) == len);
+    assert(fclose(f) == 0);
+}
+
+/* Case 2 (thread 613): MANIFEST replaced by a directory (EISDIR on Linux). */
+static void manifest_is_dir_refused(void)
+{
+    char m[EFS_TEST_PATH + 64];
+    struct efs_kv *kv;
+
+    g_case = "MANIFEST is a directory (EISDIR)";
+    build_store();
+    snapshot_segs();
+    snprintf(m, sizeof(m), "%s/MANIFEST", g_dir);
+    assert(unlink(m) == 0);
+    assert(mkdir(m, 0700) == 0);
+    kv = open_store();
+    CHECK(kv == NULL, "open refused when MANIFEST is a directory");
+    if (kv)
+        efs_kv_lsm_close(kv);
+    CHECK(segs_intact(), "every segment file still there, same size");
+    assert(rmdir(m) == 0);
+}
+
+/* Case 3 (thread 613): 0-byte MANIFEST and header without trailing newline. */
+static void manifest_empty_and_header_no_nl_refused(void)
+{
+    struct efs_kv *kv;
+
+    g_case = "0-byte MANIFEST";
+    build_store();
+    snapshot_segs();
+    write_manifest_bytes("", 0);
+    kv = open_store();
+    CHECK(kv == NULL, "open refused on 0-byte MANIFEST");
+    if (kv)
+        efs_kv_lsm_close(kv);
+    CHECK(segs_intact(), "every segment file still there, same size");
+
+    g_case = "MANIFEST header without trailing newline";
+    build_store();
+    snapshot_segs();
+    write_manifest_bytes("KVLSM2 5 14", 11);
+    kv = open_store();
+    CHECK(kv == NULL, "open refused on header without newline");
+    if (kv)
+        efs_kv_lsm_close(kv);
+    CHECK(segs_intact(), "every segment file still there, same size");
+}
+
+/* Case 4 (thread 613): wrong version prefix and unknown capability bit. */
+static void manifest_wrong_version_and_cap_refused(void)
+{
+    struct efs_kv *kv;
+
+    g_case = "MANIFEST wrong version (KVLSM1)";
+    build_store();
+    snapshot_segs();
+    write_manifest_bytes("KVLSM1 5 14\n", 12);
+    kv = open_store();
+    CHECK(kv == NULL, "open refused on KVLSM1");
+    if (kv)
+        efs_kv_lsm_close(kv);
+    CHECK(segs_intact(), "every segment file still there, same size");
+
+    g_case = "MANIFEST unknown capability bit (64)";
+    build_store();
+    snapshot_segs();
+    write_manifest_bytes("KVLSM2 5 64\n", 12);
+    kv = open_store();
+    CHECK(kv == NULL, "open refused on unknown capability bit");
+    if (kv)
+        efs_kv_lsm_close(kv);
+    CHECK(segs_intact(), "every segment file still there, same size");
+}
+
+/* Case 5 (thread 613): mid-row truncation ("0 ") after a valid header. */
+static void manifest_mid_row_cut_refused(void)
+{
+    char m[EFS_TEST_PATH + 64], hdr[128], buf[160];
+    FILE *f;
+    struct efs_kv *kv;
+
+    g_case = "MANIFEST mid-row cut (\"0 \")";
+    build_store();
+    snapshot_segs();
+    snprintf(m, sizeof(m), "%s/MANIFEST", g_dir);
+    f = fopen(m, "rb");
+    assert(f != NULL);
+    assert(fgets(hdr, sizeof(hdr), f) != NULL);
+    fclose(f);
+    snprintf(buf, sizeof(buf), "%s0 ", hdr);
+    write_manifest_bytes(buf, strlen(buf));
+    kv = open_store();
+    CHECK(kv == NULL, "open refused on mid-row cut");
+    if (kv)
+        efs_kv_lsm_close(kv);
+    CHECK(segs_intact(), "every segment file still there, same size");
+}
+
 int main(void)
 {
     efs_test_path(g_root, sizeof(g_root), "efs-kv-manifest-open-XXXXXX");
@@ -514,6 +623,10 @@ int main(void)
     refused("read error in the middle of MANIFEST", 0, 3);
     eacces_real();
     manifest_cut_cases();
+    manifest_is_dir_refused();
+    manifest_empty_and_header_no_nl_refused();
+    manifest_wrong_version_and_cap_refused();
+    manifest_mid_row_cut_refused();
 
     if (failures) {
         fprintf(stderr, "test_kv_manifest_open: %d failure(s)\n", failures);
