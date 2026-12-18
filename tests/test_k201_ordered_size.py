@@ -398,6 +398,47 @@ static void lost_race_case(void)
     CHECK(efs_client_lost_byte(7) == UINT64_MAX);                    /* the next event, nothing moved: clears */
 }
 
+/* K403: the unresolved record of a give-up whose kept set is empty. report_fault_give_up (EFS_FAULTS only, not sliced)
+ * does three things to the registry, at write.c:2999-3001: wb_error_record_add, dcache_identity_abandon, putid_drop_snapshot.
+ * They are repeated here in that order, then the drop (report_drop_chunk, kept = 0). The unit reads the inode's unresolved
+ * count after each step: a record that ends at 1 with nothing pending is the stuck error (see the page). */
+static unsigned inode_unresolved(efs_ino_t ino)
+{
+    unsigned n = 0;
+    pthread_mutex_lock(&g_wb_error_mu);
+    struct wb_inode_error *r = wb_error_get(ino, 0);
+    if (r) n = (unsigned)r->state.unresolved;
+    pthread_mutex_unlock(&g_wb_error_mu);
+    return n;
+}
+static void fault_record_case(int in_flight)
+{
+    const efs_ino_t ino = in_flight ? 88 : 77; /* a fresh inode: the registry is shared by the cases above */
+    begin(in_flight ? "give-up-with-put-in-flight" : "give-up-kept-empty");
+    CHECK(efs_client_lost_note(ino, 2 * CS, 3 * CS));        /* the lost byte: chunk 2 */
+    struct dcache_ent *e = landed(ino, 2, CS);
+    if (in_flight) e->snapshots = 1, e->snap_seq = 1;
+    CHECK(inode_unresolved(ino) == 0);
+    /* report_fault_give_up, write.c:2999-3001 */
+    (void)wb_error_record_add(ino);
+    dcache_identity_abandon(ino, 2, 102, 1);
+    putid_drop_snapshot(ino, 2, 102, 1);
+    CHECK(inode_unresolved(ino) == 1);
+    /* the drop with kept = 0 (report_drop_chunk) */
+    if (in_flight) {
+        /* the PUT ends: dcache_snapshot_done -> dcache_given_up_drop (write.c:12116 adds a record when newer or in flight) */
+        e->snapshots = 1; e->given_up_mut = 0;
+        dcache_given_up_drop(ino, 2, 102, 1);
+        CHECK(inode_unresolved(ino) == 2);                 /* the double record, if the drop path adds one */
+        e->snapshots = 0;
+    }
+    uint32_t chunks = 0, kept = 0; uint64_t bytes = 0;
+    (void)report_drop_chunk(ino, 2, 0, &chunks, &bytes, &kept);
+    CHECK(kept == 0);
+    CHECK(inode_unresolved(ino) == 0);                       /* RED: the record is never resolved */
+    printf("K403 fault-record %s: unresolved after the drop = %u\n", in_flight ? "in-flight" : "kept-empty", inode_unresolved(ino));
+}
+
 int main(void){
  for(int i=0;i<64;i++)pthread_mutex_init(&g_epoch_mu[i],NULL);
  for(uint32_t i=0;i<DCACHE_SHARDS;i++)pthread_mutex_init(&g_dcache.shard[i],NULL);
@@ -856,6 +897,8 @@ int main(void){
  CHECK(efs_dcache_taken_back_pending(7,3,4)); /* until the discard itself */
  CHECK(shared_take_back_chunk(7,3)==1&&!entry(7,3)&&putids==4&&!g_taken_back&&!efs_dcache_taken_back_pending(7,0,4));
  free(r.held);begin("end");
+ fault_record_case(0);
+ fault_record_case(1);
  lost_walk_red();
  if(failures){printf("K201 ordered size FAIL: %u checks\n",failures);return 1;}
  puts("K201 ordered size PASS: no claim past an accepted byte that is neither stored nor published");return 0;
