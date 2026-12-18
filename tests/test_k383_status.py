@@ -43,7 +43,7 @@ static int send_recv(int fd, uint8_t msg, const void *data, uint32_t n,
     *reply = r;
     *type = id == 3 ? EFS_MSG_SYNC_STATS : EFS_MSG_SYNC_STATS_REPLY;
     *len = sizeof(*r) - (id == 4);
-    r->recovery.state = id == 5 ? 99 : id >= 6 ? id - 6 : EFS_RECOVERY_VERIFIED;
+    r->recovery.state = id == 5 ? 99u : id >= 6 ? (unsigned)id - 6u : EFS_RECOVERY_VERIFIED;
     r->recovery.incarnation = 100 + id;
     r->recovery.forward_failures = 200 + id;
     if (id == 7 || id == 9) strcpy(r->recovery.reason, "waiting on peer");
