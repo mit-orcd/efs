@@ -17,6 +17,10 @@ pass silently.
 """
 # Python tests the recipe does not run, each with its reason.
 NOT_WIRED = {
+    'tests/test_k018_trunc_sweep_busy.py': 'K018 sliced unit (host_gc_propose BUSY exemption): red without the fix, green with it; run by hand: python3 tests/test_k018_trunc_sweep_busy.py; wired into make test with a budget row measured from eight copies (owed after the Dec 18 merge)',
+    'tests/test_k414_boot_bound.py': 'K414 start-up bound cell, eight arms, three daemons and FUSE, EFS_FAULTS build, about 12 min: by hand, make -j4 all efsd tests/faults/efsd then EFS_STORE_ROOT=<run> TMPDIR=<run> python3 tests/test_k414_boot_bound.py',
+    'tests/test_k414_held_status.py': 'K414 held-status cell, three daemons and FUSE, EFS_FAULTS build: by hand like test_k414_boot_bound.py',
+    'tests/test_k414_unformed_status.py': 'K414 arm (b) unformed-export cell, three daemons and FUSE, EFS_FAULTS build: by hand like test_k414_boot_bound.py',
     'tests/test_k389_held_slice.py': 'K389 host-path slice: the held branch of raft_host.c runs verbatim against the fault libefs.a (make EFS_FAULTS=1 all); run by hand: python3 tests/test_k389_held_slice.py (and --mutant lift must fail); not in test-all until a fault unit gate runs it',
     'tests/test_k384c_report_race.py': 'K384C: red (fsync returns 0, then the peer reads EIO, 3 of 3 on efs3 and 3 of 3 under TSan on amd); wired when K384 is fixed (K384 row, VERIFY)',
     'tests/test_k388_split.py': 'K388: red on devel (7 of 7 cases) until the write turn lands; it is wired with that change',

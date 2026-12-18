@@ -5,7 +5,7 @@ Generated page: any source change that adds, renames or moves a diagnostic key m
 
 Look a log key or `rc` up here, then `graphify explain <Component>`. Scanned: every `.c` and `.h` under `src/` and `include/`; the calls `fprintf(stderr, "...")` and `efs_telemetry_log(level, "...")` (the other `*log*` functions take no literal key or are not diagnostics). A key is the leading `word-word` token of the literal, followed by a space or `:`. Recurring failures have a route that says what the line proves: [failure routes](failure-routes.md).
 
-Found: 155 diagnostic keys in 375 (key, function) rows, 36 error codes; 452 `fprintf(stderr` calls carry no key and are not listed.
+Found: 155 diagnostic keys in 376 (key, function) rows, 36 error codes; 455 `fprintf(stderr` calls carry no key and are not listed.
 
 ## Error codes
 
@@ -83,6 +83,7 @@ Found: 155 diagnostic keys in 375 (key, function) rows, 36 error codes; 452 `fpr
 | `efs-fuse` | `src/client/efs_fuse/main.c` | `efs_fuse_parse_cmdline` | `client/efs_fuse.main` |
 | `efs-fuse` | `src/client/efs_fuse/main.c` | `efs_fuse_worker_config` | `client/efs_fuse.main` |
 | `efs-fuse` | `src/client/efs_fuse/main.c` | `main` | `client/efs_fuse.main` |
+| `efs-fuse` | `src/client/efs_fuse/main.c` | `protocol_check` | `client/efs_fuse.main` |
 | `efs-fuse` | `src/client/efs_fuse/main.c` | `raft_bootstrap_metadata` | `client/efs_fuse.main` |
 | `efs-fuse` | `src/client/efs_fuse/open.c` | `efs_open_retry_start` | `client/efs_fuse.open` |
 | `efs-fuse` | `src/client/efs_fuse/open.c` | `efs_open_retry_stop` | `client/efs_fuse.open` |
