@@ -1992,6 +1992,12 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+### D153 — K414: the mount fails if no member is ready within 35 s; no retry option in 1.0 (user, Dec 18)
+
+Relayed by fable. Question: "Should the mount get a retry option when no member is ready within 35 s?" Answer: "Not for 1.0".
+
+The published line for 1.0: `efs-fuse` (background or `-f`) exits 1 with one message when no member is ready within 35 s of start (K414, merged b2aec3e56). No retry option is built in 1.0; a retry option is a candidate on the alpha 1.1 list, not a commitment.
+
 ### D152 — K372: a file creation with no answer at 30 s waits up to about 30 s longer to learn its outcome (user, Dec 18)
 
 Relayed by fable. Question: "May a file creation with no answer at 30 s wait up to 30 s longer to learn its outcome?" Buttons: "Yes, wait and know" (the call asks the servers to abandon the creation and waits for that answer, up to about 30 s more in the worst case, then returns a definite result) / "No, EIO at 30 s". Answer: "Yes, wait and know".

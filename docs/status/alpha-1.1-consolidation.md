@@ -495,3 +495,7 @@ Broader metadata distribution, 2+2 protection, new removal/rebalancing features
 and new storage/transport backends are outside this consolidation scope. They
 remain in their existing roadmap/decision items. Alpha 1.1 prepares clearer
 extension points for them without implementing speculative compatibility layers.
+
+## Candidates from 1.0 decisions
+
+- K414 / [D153](decisions.md): a mount option to keep retrying start-up past the 35 s bound when no member is ready. A candidate, not a commitment.
