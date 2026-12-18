@@ -541,8 +541,9 @@ Historical October 22 legend (retained):
 | K415 | stat() of a file no other mount holds returns EIO after 30 s: the leader answers the mount's session registration BUSY at a 2 s cap, then applies it | server own-proposal wait (2 s cap) and the client's session registration re-send | OPEN | no | [K415](k/K415.md) |
 | K416 | Unit cases and harnesses that need a fault build (EFS_FAULTS) never run in any gate, so a fix's guard can be removed with every gate green | test infrastructure (gate recipe) | OPEN | yes | [K416](k/K416.md) |
 | K417 | calls return their error later than the 30 s budget: stat() via the view path after 37-60 s, fsync() after 33.5-36.7 s | client call bounds (D64) | OPEN | yes | [K417](k/K417.md) |
+| K418 | a MANIFEST cut at a line boundary or with a damaged sequence number opens as a shorter list, and the member unlinks the omitted segment files | metadata store start-up (src/kv/kv_lsm.c), stored data | OPEN | yes | [K418](k/K418.md) |
 
-Current counts: 20 FIXED / 212 VERIFIED / 48 VERIFY / 10 CLOSED / 9 DECIDED / 118 OPEN (417 rows).
+Current counts: 20 FIXED / 212 VERIFIED / 48 VERIFY / 10 CLOSED / 9 DECIDED / 119 OPEN (418 rows).
 <!-- K-REGISTER:END -->
 
 
