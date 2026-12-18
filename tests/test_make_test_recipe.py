@@ -242,8 +242,10 @@ LIBEFS_LITERAL_OK = {
 literal = []
 linked = []
 for p in sorted((root / 'tests').glob('*.py')):
+    if p.name.startswith('.'):
+        continue                  # macOS AppleDouble copies (._*.py) are not tests
     rel = p.relative_to(root).as_posix()
-    text = p.read_text()
+    text = p.read_text(errors='replace')
     if "'libefs.a'" in text and rel not in LIBEFS_LITERAL_OK:
         literal.append(rel)
     if re.search(r'^from sanitize_env import .*\blibefs\b', text, re.M) and re.search(r'(?<![\w.])libefs\(\)', text):

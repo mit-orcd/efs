@@ -17,7 +17,7 @@ SKIP = {
 
 def links_libefs(path):
     """True when the harness imports libefs from sanitize_env at module level and calls it (AST, not text)."""
-    tree = ast.parse(path.read_text(), str(path))
+    tree = ast.parse(path.read_text(errors='replace'), str(path))
     imported = any(isinstance(n, ast.ImportFrom) and n.module == 'sanitize_env' and any(a.name == 'libefs' for a in n.names)
                    for n in tree.body)
     called = any(isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == 'libefs' for n in ast.walk(tree))
@@ -25,7 +25,8 @@ def links_libefs(path):
 
 
 def linked_harnesses():
-    return [p.relative_to(ROOT).as_posix() for p in sorted((ROOT / 'tests').glob('*.py')) if links_libefs(p)]
+    return [p.relative_to(ROOT).as_posix() for p in sorted((ROOT / 'tests').glob('*.py'))
+            if not p.name.startswith('.') and links_libefs(p)]   # ._ files are macOS AppleDouble copies
 
 
 def main(argv):
