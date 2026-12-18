@@ -1992,6 +1992,20 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+### D157 — fixes deferred past alpha 1.0 go to alpha 1.2; alpha 1.1 is performance work (user, Dec 18)
+
+Relayed by fable, given with D156's answer, verbatim: "Limit, fix in 1.2 and btw, move fixes generally to 1.2 in 1.1 we will focus on performance".
+
+Effect: every correctness fix deferred past alpha 1.0 is planned for alpha 1.2, not 1.1. Alpha 1.1 holds performance work: client speed, fragment size and checksum cost (the A11 tasks, now grok's), K401 part A, K365, K269 and K270. Moved to 1.2 by this decision: D155 (APPEND-4A), the K388 range layer (P.1, P.2, option B), K402 automatic fencing (named in D150 and in L44), K417 tier ii, and every row whose disposition deferred a fix to 1.1. Decision texts keep the user's original words; where a quote says 1.1 for a fix, a line "moved to 1.2 by D157" is added instead of rewriting it.
+
+### D156 — K388 class (b): a write() split into several requests is not atomic between two mounts; a stated limit in 1.0, fix in alpha 1.2 (user, Dec 18)
+
+Relayed by fable. Question, verbatim: "State the torn-large-write case as a 1.0 limit, or have a 1.0 fix designed first?" Answer, verbatim: "Limit, fix in 1.2" (the same answer carries D157).
+
+Shown beside the question: O_APPEND records from two mounts of at most 1 MiB, 0 torn; of 1 MiB plus 4 KiB, torn in every trial (10 to 19 of 20 records), every fsync() returning 0. Overlapping positional writes from two mounts on plain devel: the segments shape 2 of 10; overwrite and unaligned 0 of 10. Torn means one write() does not land as one unit; no fsynced bytes are lost. No 1.0 design exists.
+
+Effect: two mounts writing the same file at the same time: a single write() or writev() that the kernel sends as more than one request (over 1 MiB, 1 MiB from an unaligned buffer, or many segments) is not guaranteed to land as one unit. Published as a limit in 1.0; fixed in alpha 1.2. With D155 nothing on K388 blocks alpha 1.0. L19's release-notes row gets its text from D155 and D156 in the doc train, with the wording shown to the user.
+
 ### D155 — two mounts, an O_APPEND writer beside a positional writer at the end of file: a stated limit in 1.0, the fix (APPEND-4A) in alpha 1.1 (user, Dec 18)
 
 Relayed by fable. Question, verbatim: "Build the append fix for 1.0 (about one week), or move it to 1.1 and state the two-mount append limit for 1.0?" Answer, verbatim: "Move to 1.1".
