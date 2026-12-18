@@ -44,7 +44,7 @@ K050	a	OT,OR	-	-	OT=dir-ops-busy+dir-ops-core;OR=dir-ops-busy+dir-ops-core+ao-re
 K054	b	G	test_k37_segment_rebuild,test_k54_member2_unmount,test_k54_member_down_fence	-	-	tcp	3	30
 K055	b	G	test_b6_unavailable	-	-	tcp	3	30
 K061	b	G	test_ba_upload_retire	-	-	tcp	3	30
-K062	b	G	test_client_metadata_authority	-	-	tcp	3	30
+K062	b	G	test_client_metadata_authority,test_map_fresh_open	-	-	tcp	3	30
 K063	b	G	test_client_metadata_authority	-	-	tcp	3	30
 K064	b	G	test_readdir_permission_authority	-	-	tcp	3	30
 K066	b	G	test_append_reservation_reply	-	-	tcp	3	30
@@ -182,7 +182,7 @@ K227	b	G	test_k227_partial_unlock_mounted	-	-	tcp	3	30
 K228	b	G	test_k228_setlkw_open	-	-	tcp	3	30
 K172	b	G	test_k171_cap_removed	-	-	tcp	3	30
 K221	b	G	test_k221_rename_unlinked_dest	-	-	tcp	3	30
-K171	b	G	test_k171_exit_overwrite	-	-	either	3	30
+K171	b	G	test_k171_ticket_wait	-	-	either	3	30
 K211	b	G	test_k211_append_beside	-	-	tcp	3	30
 K338	b	G	test_k190_cut	-	-	tcp	3	30
 K225	b	G	test_k225_patched_image	-	-	tcp	3	30
@@ -264,6 +264,7 @@ K376	a	MT	-	-	-	tcp	3	1
 K377	a	MT	-	-	-	tcp	3	1
 K382	a	MT	-	-	-	tcp	3	1
 K369	b	G	test_kv_flush_thread.py,test_kv_compact_no_wait.py,test_kv_wal_faults.py	-	-	tcp	3	30
+K385	b	G	test_put_retry_budget	-	-	tcp	3	30
 K386	a	G	test_k122_same_chunk.py multi8	-	-	tcp	3	30
 K387	a	K387C	-	-	-	tcp	3	1
 K388	a	K388C	-	-	-	tcp	3	1

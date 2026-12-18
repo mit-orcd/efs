@@ -1332,9 +1332,11 @@ class Aio:
         _fields_ = [('data', ctypes.c_uint64), ('obj', ctypes.c_uint64), ('res', ctypes.c_int64), ('res2', ctypes.c_int64)]
 
     def __init__(self):
-        assert platform.machine() == 'x86_64', 'system call numbers are x86-64'
+        assert platform.machine() in ('x86_64', 'aarch64'), 'system call numbers of these two only'
         self.libc = ctypes.CDLL(None, use_errno=True)
         self.libc.syscall.restype = ctypes.c_long
+        if platform.machine() == 'aarch64':
+            self.SETUP, self.DESTROY, self.GETEVENTS, self.SUBMIT = 0, 1, 4, 2
         self.context = ctypes.c_ulong(0)
         assert self.libc.syscall(self.SETUP, 8, ctypes.byref(self.context)) == 0, os.strerror(ctypes.get_errno())
         self.kept = []
@@ -1361,7 +1363,9 @@ class Aio:
         return {e.data: e.res for e in events}
 
 
-SYSCALL = {'pread': 17, 'pwrite': 18, 'close': 3, 'fsync': 74, 'ftruncate': 77, 'fallocate': 285}   # x86-64
+SYSCALL = ({'pread': 67, 'pwrite': 68, 'close': 57, 'fsync': 82, 'ftruncate': 46, 'fallocate': 47}
+           if platform.machine() == 'aarch64' else
+           {'pread': 17, 'pwrite': 18, 'close': 3, 'fsync': 74, 'ftruncate': 77, 'fallocate': 285})   # x86-64
 SECOND_PROCESS = ('import os,sys\nfd=os.open(sys.argv[1],os.O_WRONLY)\nprint(flush=True)\nsys.stdin.readline()\n'
                   'os.pwrite(fd,b"P"*4096,int(sys.argv[2]))')
 
@@ -1522,12 +1526,37 @@ def concurrent_shared_writes(cluster, work):
         # and either way nothing of the failed write is stored.
         extra = os.open(owner.path / 'pair', os.O_RDWR)
         beside('close', 'close', lambda: os.close(extra), 'FLUSH', False)
+        # K388: a publication has failed and its bytes are not discarded yet. A close() sent now (6.12 and later) must
+        # leave them alone; the shared-call list is what stops its REPORT sending them.
+        extra = os.open(owner.path / 'pair', os.O_RDWR)
+        fifo = work / 'take-back'
+        os.mkfifo(fifo)
+        discard = opened(fds, fifo, os.O_RDWR | os.O_NONBLOCK)
+        first, release, mark = held_write('beside-close-window', [(b'Y' * PART, 0)])
+        held = owner.text().count(f'u1-held phase=take-back ino={ino} ci=0\n')
+        control.write_text(f'take-back 0 {fifo} {ino}\n')
+        os.write(release, b'L')
+        deadline = time.monotonic() + 5
+        while owner.text().count(f'u1-held phase=take-back ino={ino} ci=0\n') == held:
+            assert time.monotonic() < deadline, 'the failed write did not reach its discard'
+            time.sleep(0.01)
+        closing = pool.submit(os.close, extra)
+        futures_wait([closing], timeout=1)
+        seen, returned = arrived(mark, 'FLUSH'), closing.done()
+        os.write(discard, b'G')
+        first.result(timeout=30)
+        closing.result(timeout=30)
+        assert aio.results(1)[0] == -errno.EIO
+        assert arrived(mark, 'FLUSH'), 'close-window: the request log never showed FLUSH'
+        stored()
+        round_done('close-window', f'round run: close() returned={returned} before the discard' if seen else
+                   'hold asserted: FLUSH reached the mount only after the write was answered')
         before = bytes(contents[:PART])
         read = beside('read', 'pread', lambda: os.pread(a, PART, 0), 'READ', False)
         assert read == before, 'a read() beside a failing write returned bytes of the failed write'
     assert not failures, failures
     print('PASS calls beside an unanswered io_submit() write that fails: nothing of it stored, nothing acknowledged'
-          ' lost; 25 pairs and 9 routes', flush=True)
+          ' lost; 25 pairs, 9 routes and close() before the discard', flush=True)
 
 
 def metadata_revision(cluster, work):

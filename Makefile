@@ -1249,6 +1249,12 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 scripts/check_group_view_privacy.py
 	python3 scripts/check_group_view_privacy.py --self-test
 	python3 tests/test_tests_for.py
+	python3 tests/test_k015_append_verdict.py
+	python3 tests/test_k386_writer_verdict.py
+	python3 tests/test_seven_clients.py
+	python3 tests/test_k392_verdict.py
+	python3 tests/test_k393_pool_submission.py
+	python3 tests/test_k395_sixcut_evidence.py
 	./tests/test_hardlink_alias
 	./tests/test_verification_matrix
 	./tests/test_conn_fd

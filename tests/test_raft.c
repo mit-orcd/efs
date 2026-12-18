@@ -3,6 +3,13 @@
 #include "efs/common.h"
 #include <stdio.h>
 #include <stdlib.h>
+#if EFS_FAULTS
+#include <fcntl.h>
+#include <pthread.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <unistd.h>
+#endif
 #include <string.h>
 
 static int failures = 0;
@@ -4836,9 +4843,93 @@ static int run_unmatched(void)
     return bad;
 }
 
+
+#if EFS_FAULTS
+/* K389 route 3 hook: EFS_FAULT_RAFT_GIVEUP_TYPE names the first byte of one proposal, held after its append and before it
+ * is sent (uncommitted while held); EFS_FAULT_RAFT_GIVEUP_FIFO releases it. Held here by a helper thread that checks the
+ * commit index while the proposer is blocked, then releases it; heartbeats then commit the entry. */
+struct k389_rel {
+    struct efs_raft *leader;
+    const uint64_t *idx;
+    const char *fifo;
+    uint64_t commit_while_held;
+};
+
+static void *k389_release(void *arg)
+{
+    struct k389_rel *rel = arg;
+    int fd = open(rel->fifo, O_WRONLY);      /* returns once the proposer opens the reader end */
+    rel->commit_while_held = efs_raft_commit(rel->leader);
+    if (fd >= 0) {
+        (void)!write(fd, "1", 1);
+        close(fd);
+    }
+    return NULL;
+}
+
+static void test_k389_hold_once(void)
+{
+    struct net n = { .n = 3 };
+    struct efs_raft_store *st[3];
+    struct app app[3];
+    struct efs_raft_cfg cfg;
+    struct k389_rel rel;
+    char fifo[64];
+    pthread_t th;
+    int i, lid;
+    uint8_t cmd = 'G';
+    uint64_t idx = 0, idx2 = 0;
+
+    memset(app, 0, sizeof(app));
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.n = 3;
+    cfg.send = send_now;
+    cfg.net = &n;
+    cfg.apply = apply_cmd;
+    for (i = 0; i < 3; i++) {
+        st[i] = efs_raft_mem_create();
+        cfg.id = i;
+        cfg.store = st[i];
+        cfg.store_ctx = st[i];
+        cfg.election_ticks = (uint32_t)(4 + i * 4);
+        cfg.heartbeat_ticks = 1;
+        cfg.app = &app[i];
+        n.r[i] = test_raft_new(&cfg);
+    }
+    CHECK(elect(&n, 20) == 1, "elect");
+    lid = leader_id(&n);
+    snprintf(fifo, sizeof(fifo), "/tmp/efs-k389-%ld.fifo", (long)getpid());
+    CHECK(mkfifo(fifo, 0600) == 0, "fifo");
+    rel.leader = n.r[lid];
+    rel.idx = &idx;
+    rel.fifo = fifo;
+    setenv("EFS_FAULT_RAFT_GIVEUP_TYPE", "71", 1); /* 'G' */
+    setenv("EFS_FAULT_RAFT_GIVEUP_FIFO", fifo, 1);
+    CHECK(pthread_create(&th, NULL, k389_release, &rel) == 0, "helper");
+    CHECK(efs_raft_propose(n.r[lid], &cmd, 1, &idx) == EFS_OK && idx > 0,
+          "the held proposal is appended and then proposed");
+    pthread_join(th, NULL);
+    CHECK(rel.commit_while_held < idx, "the held entry is not committed while held");
+    CHECK(efs_raft_propose(n.r[lid], &cmd, 1, &idx2) == EFS_OK && idx2 > idx,
+          "the same type proposes normally the second time");
+    elect(&n, 8); /* heartbeats replicate and commit */
+    CHECK(efs_raft_commit(n.r[lid]) >= idx2, "the held entry commits after the release");
+    unsetenv("EFS_FAULT_RAFT_GIVEUP_TYPE");
+    unsetenv("EFS_FAULT_RAFT_GIVEUP_FIFO");
+    unlink(fifo);
+    for (i = 0; i < 3; i++) {
+        efs_raft_free(n.r[i]);
+        efs_raft_mem_free(st[i]);
+    }
+}
+#endif
+
 int main(int argc, char **argv)
 {
     run_init(argc, argv);
+#if EFS_FAULTS
+    RUN(test_k389_hold_once);
+#endif
     for (ack_window_fixture_mode=0;ack_window_fixture_mode<(g_list?1:2);ack_window_fixture_mode++) {
         RUN(test_wall_heartbeat_coarse_pump);
         RUN(test_note_durable_without_apply);
