@@ -72,23 +72,33 @@ int accept(int s, struct sockaddr *a, socklen_t *l) {
     return real(s, a, l);
 }
 '''
+def k397_worst(ops, cur, since, now):
+    """(seconds, start offset from the flags, label) of the slowest fsync() that was still running at or after `since`: a call
+    that started before the flags counts from its own start, the same as one that started after them."""
+    worst = (0.0, 0.0, 'none')
+    for o in list(ops):
+        if o[3] == 'fsync' and o[0] + o[1] >= since and o[1] > worst[0]:
+            worst = (o[1], o[0] - since, 'done, errno %s' % o[2])
+    for c in list(cur.values()):
+        if c and c[1] == 'fsync' and now - c[0] > worst[0]:
+            worst = (now - c[0], c[0] - since, 'still in flight')
+    return worst
+
+
 def k397_watch(wr, since):
-    """K397: every fsync() the mount starts after `since` returns within K397_BUDGET s; in flight calls are timed too."""
-    worst, end = (0.0, 0.0, 'none'), time.monotonic() + K397_WATCH
-    while time.monotonic() < end:
+    """K397: every fsync() running at or after `since` returns within K397_BUDGET s; in flight calls are timed too."""
+    end = time.monotonic() + K397_WATCH
+    while True:
         now = time.monotonic()
-        for o in list(wr.ops):
-            if o[3] == 'fsync' and o[0] >= since and o[1] > worst[0]:
-                worst = (o[1], o[0] - since, 'done, errno %s' % o[2])
-        for c in list(wr.cur.values()):
-            if c and c[1] == 'fsync' and c[0] >= since and now - c[0] > worst[0]:
-                worst = (now - c[0], c[0] - since, 'still in flight')
-        if worst[0] > K397_BUDGET:
+        worst = k397_worst(wr.ops, wr.cur, since, now)
+        if worst[0] > K397_BUDGET or now >= end:
             break
         time.sleep(0.5)
-    print(f'K397 sixfsync: worst fsync() {worst[0]:.1f} s (started +{worst[1]:.1f} s after the flags, {worst[2]}); '
+    print(f'K397 sixfsync: worst fsync() {worst[0]:.1f} s (started {worst[1]:+.1f} s after the flags, {worst[2]}); '
           f'budget {K397_BUDGET:.0f} s (one no-progress budget of 30 s)', flush=True)
     assert worst[0] <= K397_BUDGET, f'FAIL K397: fsync() held {worst[0]:.1f} s ({worst[2]}), one no-progress budget is 30 s'
+
+
 
 def k397_selfcheck():
     """K397 watch, no cluster: a fake writer with one fsync() call. Each case says whether k397_watch must report it
