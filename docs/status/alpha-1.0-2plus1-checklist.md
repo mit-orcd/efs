@@ -253,7 +253,7 @@ Historical October 22 legend (retained):
 | K127 | A dirty member at the image's own index is not repaired by that image | server / Raft snapshot import, failed state | VERIFIED | no | [K127](k/K127.md) |
 | K128 | utimens on a file under write returns EIO and stalls the writer | metadata / transaction under concurrent publication | VERIFIED | yes | [K128](k/K128.md) |
 | K129 | An idle appender with its file open makes other clients' appends fail | client, metadata / append reservation across clients | CLOSED | no | [K129](k/K129.md) |
-| K130 | A whole-chunk rewrite after a small write of the chunk fails fsync | client, metadata / publication of a rewrite over a span | VERIFIED | yes | [K130](k/K130.md) |
+| K130 | A whole-chunk rewrite after a small write of the chunk fails fsync | client, metadata / publication of a rewrite over a span | VERIFY | yes | [K130](k/K130.md) |
 | K131 | open() fails ENOENT while another mount renames over the name | client, namespace / rename atomicity across mounts | VERIFIED | no | [K131](k/K131.md) |
 | K132 | A session's own append and REPORT transactions block each other | server, metadata / transaction intents on the session row | VERIFIED | yes | [K132](k/K132.md) |
 | K133 | Stores grow without bound while mounted clients rewrite one chunk | server, storage / collection of rejected and replaced objects | VERIFIED | yes | [K133](k/K133.md) |
@@ -293,7 +293,7 @@ Historical October 22 legend (retained):
 | K167 | A write to a file that another client renames over can return EIO | client or metadata, write against a rename over the same name on another mount | VERIFIED | no | [K167](k/K167.md) |
 | K168 | A NOT_PRIMARY hint can name a member that is down | server, leader hints with one member down | VERIFIED | no | [K168](k/K168.md) |
 | K169 | A finished `.efs` query can leak its server stream; new queries stall 8 to 24 s | client and server, `.efs` query export sessions under concurrent queries | VERIFIED | no | [K169](k/K169.md) |
-| K170 | A write under client cache pressure fails with ENOMEM instead of waiting | client, write admission under dcache pressure (16 parallel writers on one mount) | VERIFIED | yes | [K170](k/K170.md) |
+| K170 | A write under client cache pressure fails with ENOMEM instead of waiting | client, write admission under dcache pressure (16 parallel writers on one mount) | VERIFY | yes | [K170](k/K170.md) |
 | K171 | close() returns EIO after a PUT stays BUSY for the 8 s flush deadline (seen over RDMA) | client, put-ticket admission and the synchronous flush at close | VERIFIED | yes | [K171](k/K171.md) |
 | K172 | write() returns EAGAIN or a partial write when the store is slow | client, write admission deadline against a slow store (4 tasks per mount) | VERIFIED | yes | [K172](k/K172.md) |
 | K173 | The `d4-progress` drain passes or fails on a race between the index and idle pack compaction | live gate criterion (qualify `d4-progress`), with one unexplained packer figure | VERIFIED | yes | [K173](k/K173.md) |
@@ -328,7 +328,7 @@ Historical October 22 legend (retained):
 | K202 | With one member hung, a background mount fails after 30 s and a foreground mount takes 104 s | client start-up (discovery, bootstrap and view waits against a member that accepts connections and does not answer) | VERIFIED | yes | [K202](k/K202.md) |
 | K203 | A read returns another client's bytes over this client's own unflushed pwrite() | client read path, a read-cache hit against this client's unflushed data (two clients) | VERIFIED | yes | [K203](k/K203.md) |
 | K204 | ftruncate() returned EBUSY while a metadata group changed its leader | client, the errno of a truncate during a leader change (one client) | VERIFIED | yes | [K204](k/K204.md) |
-| K205 | write() returns EIO, EAGAIN or a short count after 30 s while one of three members is stopped | availability with one member unresponsive (client write path, one mount) | VERIFIED | yes | [K205](k/K205.md) |
+| K205 | write() returns EIO, EAGAIN or a short count after 30 s while one of three members is stopped | availability with one member unresponsive (client write path, one mount) | VERIFY | yes | [K205](k/K205.md) |
 | K206 | rename() or link() cuts unflushed write()s off an open file: fsync() returns 0 and the bytes are gone | client, namespace call against buffered writes (data loss, one mount with a second mount changing the name) | VERIFIED | yes | [K206](k/K206.md) |
 | K207 | open(O_TRUNC) beside a writer on the same mount lets cut bytes come back after an extend | client, truncate at open against writes in flight (one mount; shown by a second mount extending the file) | VERIFIED | yes | [K207](k/K207.md) |
 | K208 | write() blocks up to 30 s and returns EIO on a healthy cluster while another client shrinks the file again and again | client, a flush made stale by another client's truncate (two mounts, no fault) | FIXED | yes | [K208](k/K208.md) |
@@ -347,7 +347,7 @@ Historical October 22 legend (retained):
 | K221 | rename() onto a name that another mount unlinks during the call fails with ENOENT and leaves the source in place | server, rename against a concurrent unlink of its destination (wrong errno, the rename has no effect) | VERIFIED | yes | [K221](k/K221.md) |
 | K222 | fsync() after every small write() uploads the whole 128 KiB chunk again: 48 times the data for 4 KiB writes | client, write path cost of a durable small write (performance) | OPEN | no | [K222](k/K222.md) |
 | K223 | SIGTERM to efsd while another member is frozen ends as a forced stop, exit status 3 after 50 s, in about 1 stop of 30 | server, shutdown: a peer dial that the stop cannot cut (operator-visible; no data effect seen) | VERIFIED | no | [K223](k/K223.md) |
-| K224 | The client process efs-fuse died with SIGSEGV in a truncate (inode table read): every later call on the mount returns ENOTCONN | client, local inode table: a reader without the lock that covers a slab being freed or replaced (by the backtrace; not shown) | VERIFIED | yes | [K224](k/K224.md) |
+| K224 | The client process efs-fuse died with SIGSEGV in a truncate (inode table read): every later call on the mount returns ENOTCONN | client, local inode table: a reader without the lock that covers a slab being freed or replaced (by the backtrace; not shown) | VERIFY | yes | [K224](k/K224.md) |
 | K225 | fsync() returns 0 but a whole-chunk write() that was patched before it is not stored: older bytes or zeros come back | client, write cache: replay of a refused publication (stored data loss, one mount, healthy cluster) | VERIFIED | yes | [K225](k/K225.md) |
 | K226 | fcntl() record locks are not released when the holder closes the file, exits or is killed: another process waits in F_SETLKW without end | client and server, advisory record locks (POSIX lock release at close and at process end) | VERIFIED | yes | [K226](k/K226.md) |
 | K227 | fcntl(F_UNLCK) on part of a locked range returns 0 but frees nothing: the whole range stays locked | server, advisory record locks: no range splitting on a partial unlock | VERIFIED | yes | [K227](k/K227.md) |
@@ -537,7 +537,7 @@ Historical October 22 legend (retained):
 | K411 | efs-kv-bench's efsd-model phase fails efs_kv_lsm_view_pin with -13 (busy) in about half of the smoke runs, on devel and train 1 | metadata key-value store; view pin under contention; make test flake | OPEN | no | [K411](k/K411.md) |
 | K412 | ftruncate() to the file's current size returns 0 but leaves st_mtime and st_ctime unchanged (Linux advances both) | client truncate; file times; member-stamped times (K376, times-fix) | OPEN | yes | [K412](k/K412.md) |
 
-Current counts: 20 FIXED / 222 VERIFIED / 36 VERIFY / 10 CLOSED / 9 DECIDED / 115 OPEN (412 rows).
+Current counts: 20 FIXED / 218 VERIFIED / 40 VERIFY / 10 CLOSED / 9 DECIDED / 115 OPEN (412 rows).
 <!-- K-REGISTER:END -->
 
 
