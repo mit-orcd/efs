@@ -94,6 +94,8 @@ def main(argv):
         self_test(cpp)
     except Fail as e:
         print('K416 fault units: FAIL: ' + str(e)); return 1
+    except AssertionError as e:
+        print('K416 fault units: FAIL: ' + str(e)); return 1
     if not os.environ.get('EFS_STORE_ROOT'):
         print('K416 fault units: FAIL: EFS_STORE_ROOT is not set (the run store directory; no fallback)'); return 1
     d = Path(a.dir) if a.dir else Path(os.environ.get('FAULT_UNITS_DIR', ROOT / 'tests/faults/units'))

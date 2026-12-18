@@ -2084,7 +2084,8 @@ $(FAULT_UNITS_DIR)/test_raft: tests/test_raft.c $(FAULT_UNITS_LIB)
 # -D flags, not EFS_FAULTS (the runner sets it itself). Target-specific exports keep the recipe line constant.
 comma := ,
 # -D values with quotes (the build id, version and time strings) are left out: they do not change what test_raft.c
-# compiles to, and their quoting cannot pass through the recipe.
+# compiles to, and their quoting cannot pass through the recipe. The filter is by syntax: a future quoted define that
+# gates a test_* function must be added to this filter, or that case is dropped from the required set.
 K416_CPPFLAGS := $(INCLUDES) $(foreach f,$(filter -D%,$(CFLAGS)),$(if $(or $(findstring ",$(f)),$(findstring $(comma),$(f)),$(findstring EFS_FAULTS,$(f))),,$(f)))
 test-fault-units: export K416_CC := $(CC)
 test-fault-units: export K416_CPPFLAGS := $(K416_CPPFLAGS)
