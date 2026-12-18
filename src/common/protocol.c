@@ -858,10 +858,12 @@ static int declare_check(uint8_t type, const void *reply, uint32_t len)
         return EFS_ERR_PROTO;
     }
     uint64_t mine = mounted();
-    if (mine && r->cluster && r->cluster != mine) { /* before r->rc: a member that refuses us says who it is */
+    /* a daemon's own cluster is its member cluster: a reply naming another cluster is refused by it too */
+    uint64_t own = mine ? mine : __atomic_load_n(&member_cluster, __ATOMIC_ACQUIRE);
+    if (own && r->cluster && r->cluster != own) { /* before r->rc: a member that refuses us says who it is */
         if (__atomic_add_fetch(&logged, 1, __ATOMIC_RELAXED) <= 10)
-            efs_telemetry_log(0, "declaration: refused a member of cluster %016llx; mounted cluster %016llx\n",
-                              (unsigned long long)r->cluster, (unsigned long long)mine);
+            efs_telemetry_log(0, "declaration: refused a member of cluster %016llx; our cluster %016llx\n",
+                              (unsigned long long)r->cluster, (unsigned long long)own);
         return EFS_ERR_FOREIGN;
     }
     if (mine && !r->cluster && r->rc == EFS_OK) return EFS_ERR_UNFORMED;
