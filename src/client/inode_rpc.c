@@ -2,6 +2,7 @@
 #include "efs/metrics.h"
 #include "efs/settings.h"
 #include "client_internal.h"
+#include "degraded_reason.h"
 #include "efs/opid.h"
 #include "efs/request_receipt.h"
 #include "efs/protocol.h"
@@ -5650,6 +5651,7 @@ int efs_client_session_end(void)
             (unsigned long long)res.fence_ms,(unsigned long long)res.cleanup_ms,
             res.cleaned,res.probe_failed,
             rc==EFS_OK?"":" phase=",rc==EFS_OK?"":res.phase,stop);
+    efs_degraded_totals_report(stderr);
     if (rc!=EFS_OK)
         snprintf(g_session_end_reason,sizeof(g_session_end_reason),
                  "revoke rc=%d phase=%s shard=%u touched=%u%s%s%s%s",rc,res.phase,res.shard,
