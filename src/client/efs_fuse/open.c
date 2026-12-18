@@ -1049,7 +1049,8 @@ static int efs_pending_create_step(struct efs_pending_create *entry)
         (void)efs_client_create_cancel(request);
     } else {
         /* K372 (b): an identity whose wait ended unresolved is only sealed or probed, never submitted again. */
-        if(request->abandon) {
+        /* claim 2 (K372): a CREATE that was sent is never sent again; its identity is sealed or probed. */
+        if(request->abandon || request->attempted) {
             uint64_t end=efs_client_rpc_deadline_ms();
             if(!end)end=stats_now_ms()+60000;
             rc=efs_client_create_abandon(request,end);
