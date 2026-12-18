@@ -620,19 +620,33 @@ static int protocol_check(void)
     return EFS_OK;
 }
 
+static long long boot_now_ms(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
 static int raft_bootstrap_metadata(void)
 {
-    /* K414: each round asks every non-silent member at once and takes the first answer that reports kv_has_root,
-     * under one EFS_IO_TIMEOUT_MS deadline. A held or slow member costs nothing while another is ready; a slow
-     * healthy member is waited for up to the deadline. A member that closes or errors is dropped for this round. */
-    for (int round = 0; round < 50; round++) {
-        struct pollfd pf[EFS_MAX_NODES];
-        uint32_t nf = 0;
+    /* K414: every non-silent member has at most one RAFT_STATUS outstanding. A member that answers "not ready" or
+     * fails is re-asked on the next 100 ms tick; a member that does not answer keeps its socket in the poll set and
+     * is not re-asked. The overall deadline is 50 ticks of 100 ms plus one EFS_IO_TIMEOUT_MS (30 s) for a held member,
+     * as the old 50 attempts bounded it. A silent member (protocol_check) is never asked. */
+    const long long deadline = boot_now_ms() + 50 * 100 + EFS_IO_TIMEOUT_MS;
+    int fd_of[EFS_MAX_NODES];
+    for (uint32_t i = 0; i < EFS_MAX_NODES; i++)
+        fd_of[i] = -1;
+    long long next_ask = 0;
+    for (;;) {
+        long long now = boot_now_ms();
+        if (now < next_ask)
+            usleep((useconds_t)(next_ask - now) * 1000);
+        next_ask = boot_now_ms() + 100;
         for (uint32_t i = 0; i < g_client.node_count; i++) {
-            if (g_boot_silent[i])
+            if (g_boot_silent[i] || fd_of[i] >= 0)
                 continue;
-            int fd = efs_connect_tcp(g_client.nodes[i].addr,
-                                     g_client.nodes[i].port);
+            int fd = efs_connect_tcp(g_client.nodes[i].addr, g_client.nodes[i].port);
             if (fd < 0)
                 continue;
             efs_set_recv_timeout(fd, EFS_IO_TIMEOUT_MS);
@@ -642,52 +656,58 @@ static int raft_bootstrap_metadata(void)
                 close(fd);
                 continue;
             }
-            pf[nf].fd = fd;
+            fd_of[i] = fd;
+        }
+        struct pollfd pf[EFS_MAX_NODES];
+        uint32_t idx[EFS_MAX_NODES];
+        uint32_t nf = 0;
+        for (uint32_t i = 0; i < g_client.node_count; i++) {
+            if (fd_of[i] < 0)
+                continue;
+            pf[nf].fd = fd_of[i];
             pf[nf].events = POLLIN;
             pf[nf].revents = 0;
-            nf++;
+            idx[nf++] = i;
         }
-        struct timespec t0;
-        clock_gettime(CLOCK_MONOTONIC, &t0);
-        long long deadline = (long long)t0.tv_sec * 1000 + t0.tv_nsec / 1000000 + EFS_IO_TIMEOUT_MS;
-        int found = 0;
-        while (nf > 0 && !found) {
-            struct timespec now;
-            clock_gettime(CLOCK_MONOTONIC, &now);
-            long long left = deadline - ((long long)now.tv_sec * 1000 + now.tv_nsec / 1000000);
-            if (left <= 0)
+        long long left = deadline - boot_now_ms();
+        if (left <= 0)
+            break;
+        if (nf) {
+            int n = poll(pf, nf, (int)(left < 100 ? left : 100));
+            if (n < 0 && errno != EINTR)
                 break;
-            int n = poll(pf, nf, (int)left);
-            if (n < 0 && errno == EINTR)
-                continue;
-            if (n <= 0)
-                break;
-            for (uint32_t k = 0; k < nf && !found; ) {
-                if (!pf[k].revents) {
-                    k++;
+            for (uint32_t k = 0; n > 0 && k < nf; k++) {
+                if (!pf[k].revents)
                     continue;
-                }
+                uint32_t i = idx[k];
                 uint8_t type = 0;
                 void *payload = NULL;
                 uint32_t plen = 0;
-                int rx = efs_recv_msg(pf[k].fd, &type, &payload, &plen);
+                int rx = efs_recv_msg(fd_of[i], &type, &payload, &plen);
+                int found = 0;
                 if (rx == 0 && type == EFS_MSG_RAFT_STATUS_REPLY &&
                     plen >= sizeof(struct efs_msg_raft_status_reply)) {
                     struct efs_msg_raft_status_reply *r = payload;
                     found = r->rc == EFS_OK && r->kv_has_root;
                 }
                 free(payload);
-                close(pf[k].fd);
-                pf[k] = pf[nf - 1];   /* answered, closed or errored: out for this round */
-                nf--;
+                if (found) {
+                    for (uint32_t j = 0; j < g_client.node_count; j++)
+                        if (fd_of[j] >= 0)
+                            close(fd_of[j]);
+                    goto ready;
+                }
+                /* not ready, closed or errored: re-asked on the next tick */
+                close(fd_of[i]);
+                fd_of[i] = -1;
             }
+        } else {
+            usleep(100000); /* no member to wait for yet: tick */
         }
-        for (uint32_t k = 0; k < nf; k++)
-            close(pf[k].fd);
-        if (found)
-            goto ready;
-        usleep(100000); /* 100ms; mkfs/election may still be running */
     }
+    for (uint32_t i = 0; i < EFS_MAX_NODES; i++)
+        if (fd_of[i] >= 0)
+            close(fd_of[i]);
     fprintf(stderr,
             "efs-fuse: no node reports a Raft export "
             "(raft-status kv_has_root=0). Run 'efs-mgmt raft-mkfs' first.\n");
