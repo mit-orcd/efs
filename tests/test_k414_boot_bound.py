@@ -205,9 +205,13 @@ def discovery_scenario(fg):
     fifos = {i: work / f'list-fifo-{i}' for i in (1, 2)}
     c = Cluster(work, tag, [1, 2, 3], env)
     try:
+        # Three members form, so a joined member answers declarations (an unformed joiner does not). Members 1 and 2
+        # are the bootstrap addresses; member 3 is not one.
         c.start(1, extra_env={'EFS_FAULT_HOLD_REQUEST_FILE': str(gates[1])}, quota='256M')
         c.start(2, join=1, extra_env={'EFS_FAULT_HOLD_REQUEST_FILE': str(gates[2])}, quota='256M')
-        c.wait_log(1, r'membership: joining store .* at %s waits for formation' % re.escape(c.ep(2)))
+        c.start(3, join=1, quota='256M')
+        for i in (1, 2, 3):
+            c.wait_log(i, r'raft-host: formed: 3 members')
         for i in (1, 2):
             os.mkfifo(fifos[i])
             gates[i].write_text(f'{LIST_NODES} -1 0 {fifos[i]}\n')
