@@ -2115,10 +2115,15 @@ int efs_client_create_abandon(struct efs_client_create_request *r, uint64_t end_
     memset(&reply,0,sizeof(reply));
     int rc=EFS_ERR_IO;
     unsigned pause_us=1000;
-    while(!efs_client_rpc_past_deadline()) {
+    /* K372 claim 5: a fenced mount (the latch, set by any FENCED reply) or a FENCED reply ends the exchange at once. */
+    while(!efs_client_rpc_past_deadline() && !efs_client_session_fenced()) {
         memset(&reply,0,sizeof(reply));
         int t=rpc_send_recv_owner(r->wire.create.parent,EFS_MSG_RETAINED_ABANDON,&req,sizeof(req),
             EFS_MSG_RETAINED_ABANDON_REPLY,&reply,sizeof(reply));
+        if(t==EFS_OK && reply.rpc.status==EFS_INODE_RPC_FENCED) {
+            efs_client_session_fence(EFS_ERR_FENCED);
+            break;
+        }
         /* Every status without a verdict (BUSY, NOT_PRIMARY, ERROR) waits and sends again until the deadline:
          * the pause doubles from 1 ms to a 100 ms ceiling, so an error-answering member sees about 600 sends a minute. */
         if(t==EFS_OK && reply.known)break;
@@ -2128,6 +2133,10 @@ int efs_client_create_abandon(struct efs_client_create_request *r, uint64_t end_
         uint64_t left_us=(end_ms-now)*1000u;
         usleep(pause_us<left_us?pause_us:(unsigned)left_us);
         pause_us=pause_us>=50000?100000:pause_us*2;
+    }
+    if(!reply.known && efs_client_session_fenced()) {
+        efs_client_rpc_set_deadline_ms(previous);
+        return EFS_ERR_FENCED; /* no verdict: the identity stays unresolved and the drain drops it on the latch */
     }
     if(reply.known && reply.sealed) {
         r->complete=1;r->result=EFS_K372_SEALED_RC;r->revoked=1;opid_end(r->slot);r->slot=-1;

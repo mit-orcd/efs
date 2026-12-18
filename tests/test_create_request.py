@@ -21,6 +21,8 @@ static pthread_cond_t opid_cv=PTHREAD_COND_INITIALIZER;
 static pthread_cond_t opid_turn_cv=PTHREAD_COND_INITIALIZER;
 static int past_budget,probe_spends;
 int efs_client_rpc_past_deadline(void) {return past_budget;}
+void efs_client_session_fence(int rc) {(void)rc;} /* K372 claim 5: the abandon checks the latch; not reached here */
+int efs_client_session_fenced(void) {return 0;}
 uint64_t efs_wait_now_ms(void) {return 0;} /* K372 (b): the sliced abandon's pause clamp reads the wait clock */
 uint64_t efs_client_rpc_deadline_ms(void) {return 0;}
 void efs_client_rpc_set_deadline_ms(uint64_t d) {(void)d;} /* K372 (b): the sliced abandon exchange sets its bound; no deadline here */

@@ -49,7 +49,7 @@ static void efs_k372_log_known(const struct efs_client_create_request *r, int rc
 static int opid_ends;
 static void opid_end(int slot) { (void)slot; opid_ends++; }
 /* scripted abandon replies: step i answers with script[i] (the last step repeats); cost is the time it takes */
-static struct { int known, sealed; uint64_t cost; } script[8];
+static struct { int known, sealed, fenced; uint64_t cost; } script[8];
 static int nscript, rpc_calls;
 static uint64_t rpc_start[64], last_start;
 static int rpc_send_recv_owner(efs_ino_t ino, uint8_t type, const void *req, uint32_t req_len, uint8_t expect,
@@ -68,12 +68,16 @@ static int rpc_send_recv_owner(efs_ino_t ino, uint8_t type, const void *req, uin
     now_ms += script[i].cost;
     r->known = script[i].known;
     r->sealed = script[i].sealed;
-    r->rpc.status = script[i].known ? EFS_INODE_RPC_OK : EFS_INODE_RPC_ERROR;
+    r->rpc.status = script[i].fenced ? EFS_INODE_RPC_FENCED : script[i].known ? EFS_INODE_RPC_OK : EFS_INODE_RPC_ERROR;
     return EFS_OK;
 }
 /* the probe: probe_ok answers with the create's inode (complete); otherwise it is unresolved */
 static int probe_ok, probe_calls, nonprobe_calls;
 /* stubs for the sliced efs_client_create_resume and its revocation check (inode_rpc.c, not stubbed in the harness) */
+/* K372 claim 5: the mount-wide fence latch (inode_rpc.c efs_client_session_fence / _fenced) */
+static int g_fenced, fence_calls;
+static void efs_client_session_fence(int rc) { (void)rc; g_fenced = 1; fence_calls++; }
+static int efs_client_session_fenced(void) { return g_fenced; }
 static int efs_client_rpc_identity_revoked(const struct efs_opid *id, int *out) { (void)id; *out = 0; return EFS_OK; }
 static int efs_client_session_admit(uint32_t shard, const struct efs_opid *identity) { (void)shard; (void)identity; return EFS_OK; }
 static void opid_refresh_ack(struct efs_opid_req *q) { (void)q; }
@@ -92,6 +96,7 @@ static void reset_state(uint64_t start)
 {
     now_ms = start; deadline_ms = 0; opid_ends = 0; rpc_calls = 0; probe_calls = 0; nonprobe_calls = 0;
     probe_ok = 0; nscript = 0; memset(script, 0, sizeof(script));
+    g_fenced = 0; fence_calls = 0;
 }
 static void fresh(struct efs_client_create_request *r)
 {
@@ -234,8 +239,26 @@ static void test_g_error_pacing(void)
     printf("test_g_error_pacing: sends in 60 s = %d (pauses 1..64 ms, then 100 ms)\n", rpc_calls);
     printf("test_g_error_pacing: %s\n", fails == before ? "PASS" : "FAIL");
 }
+static struct efs_client_create_request r_fence;
+/* K372 claim 5: a fenced mount stops the abandon at once, with the fence's error; it does not spin to the bound */
+static void test_i_fenced_stops(void)
+{
+    int before = fails;
+    reset_state(30000); fresh(&r_fence);
+    script[0].fenced = 1; nscript = 1;
+    int rc = efs_client_create_abandon(&r_fence, 60000);
+    CHECK(rc == EFS_ERR_FENCED, "fenced reply: the fence's error");
+    CHECK(rpc_calls == 1 && fence_calls == 1, "fenced reply: one exchange, the latch set");
+    CHECK(now_ms < 30000 + 1000, "fenced reply: returns at once, not at the bound");
+    CHECK(r_fence.complete == 0, "fenced reply: no verdict, identity not complete");
+    reset_state(30000); fresh(&r_fence); g_fenced = 1;
+    rc = efs_client_create_abandon(&r_fence, 60000);
+    CHECK(rc == EFS_ERR_FENCED && rpc_calls == 0, "latch already set: no exchange sent");
+    printf("test_i_fenced_stops: %s\n", fails == before ? "PASS" : "FAIL");
+}
 int main(void)
 {
+    test_i_fenced_stops();
     test_g_error_pacing();
     test_e_drain_never_creates();
     test_f_bound_on_entry();
