@@ -9,10 +9,17 @@ once per file, as report-stuck does). Cells, each on a file of its own with its 
 - kept: the give-up leaves the bytes kept (-1 EIO on every descriptor of the mount until they are stored).
 - matched-discard: the given-up record's bytes are discarded by the mount's own discard (the record that matches the
   give-up); the next fsync() on the writing descriptor is 0 and read() returns the stored bytes.
+- put-fails: the PUT of chunk 2 is held in flight at the give-up, then fails (one EIO, then success).
+- put-fails-stop: as put-fails, but the held PUT is sent (released with a byte that lets it go) after two members
+  are SIGSTOPped, so its stores never answer and the 30 s receive timer (EFS_IO_TIMEOUT_MS) ends it. The latch ends
+  with the drop; the refused bytes never reach a fresh mount. SIGCONT afterwards. The measured time is printed.
+- below-read: chunk 0 is dirty below the lost byte (chunk 2, given up): its bytes are kept, stored by their own REPORT
+  and read back from a fresh mount; the given-up chunk never appears (the size stays at the published size).
 
-Usage: test_k403_cells.py [two-open|kept|matched-discard|put-fails ...]. Needs FUSE and the built tests/faults binaries.
+Usage: test_k403_cells.py [two-open|kept|matched-discard|put-fails|put-fails-stop|below-read ...]. Needs FUSE and the
+built tests/faults binaries.
 """
-import errno, os, sys, tempfile, threading, time
+import errno, os, signal, sys, tempfile, threading, time
 from pathlib import Path
 import k33_daemons as k
 from k33_daemons import Cluster, Mount, payload
@@ -24,6 +31,7 @@ env = {n: v for n, v in os.environ.items() if not n.startswith('EFS_FAULT_')}
 c = Cluster(work, 'k403c', [1, 2, 3], env)
 failed = []
 CELLS = sys.argv[1:] or ('two-open', 'kept', 'matched-discard', 'put-fails')
+stopped = []  # members SIGSTOPped by put-fails-stop; SIGCONT in the finally
 
 
 def call(fn, *args):
@@ -55,12 +63,35 @@ try:
     for n, cell in enumerate(CELLS):
         path = w.path / cell
         fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o644)
-        size = 2 * BLK if cell == 'kept' else len(old)  # kept: the give-up lies past the published size (K201)
+        size = 2 * BLK if cell in ('kept', 'below-read') else len(old)  # kept: the give-up lies past the published size (K201)
         assert os.pwrite(fd, old[:size], 0) == size
         os.fsync(fd)
-        if cell == 'put-fails':
+        if cell == 'below-read':
+            # Chunk 0 is dirty below the lost byte (chunk 2, given up): kept, stored by its own REPORT, read back fresh.
+            assert os.pwrite(fd, x, 0) == PAGE
+            give.write_text('2\n')
+            assert os.pwrite(fd, y, 2 * BLK) == PAGE
+            expect(cell, 'first fsync (the given-up chunk)', call(os.fsync, fd), 'EIO')
+            got = []
+            for _ in range(60):
+                got.append(call(os.fsync, fd))
+                if got[-1] == 0: break
+                time.sleep(0.5)
+            expect(cell, 'fsync until the kept bytes are stored', got[-1], 0)
+            fresh = Mount(c, 3, 'fresh-below')
+            fp = fresh.path / cell
+            expect(cell, 'fresh mount: size stays at the published size', os.path.getsize(fp), 2 * BLK)
+            with open(fp, 'rb') as f:
+                expect(cell, 'fresh mount: bytes below the lost byte', f.read(PAGE), x)
+                f.seek(2 * BLK)
+                expect(cell, 'fresh mount: nothing at or past the lost byte', f.read(PAGE), b'')
+            expect(cell, 'close', call(lambda: os.close(fd) or 0), 0)
+            continue
+        if cell in ('put-fails', 'put-fails-stop'):
             # The PUT of chunk 2 is in flight when its record is given up, and then fails: one EIO, then success.
-            hold.write_text(f'put 2 {fifo}\n')
+            # put-fails-stop: the held PUT is sent to members that are stopped, so only the 30 s timer ends it.
+            stop = cell == 'put-fails-stop'
+            hold.write_text(f'{"slot-put-pre" if stop else "put"} 2 {fifo}\n')
             assert os.pwrite(fd, x, 2 * BLK) == PAGE
             res = {}
             t = threading.Thread(target=lambda: res.__setitem__('fd', call(os.fsync, fd)))
@@ -79,14 +110,31 @@ try:
                 time.sleep(0.1)
             else:
                 raise AssertionError('NOTRUN: no record given up while the PUT is in flight')
-            with open(fifo, 'wb') as f: f.write(b'L')
+            if stop:
+                # Two of the three members: one left answers alone, so the PUT needs the timer to end.
+                stopped[:] = [c.procs[i].pid for i in (2, 3)]
+                for pid in stopped: os.kill(pid, signal.SIGSTOP)
+                expect(cell, 'write() during the stop (the latch is up)', call(lambda: os.pwrite(fd, y, 0) or 0), 'EIO')
+            t0 = time.monotonic()
+            with open(fifo, 'wb') as f: f.write(b'x' if stop else b'L')
             t.join(); t2.join()
+            if stop:
+                elapsed = time.monotonic() - t0
+                print(f'put-fails-stop: release to the first fsync result {elapsed:.1f} s (timer 30 s, flush bound 8 s)')
+                for pid in stopped: os.kill(pid, signal.SIGCONT)
+                stopped[:] = []
+                expect(cell, 'latch ends within 30 s plus the flush bound', elapsed < 45, True)
             expect(cell, 'fsync of the writing descriptor while its PUT failed', res.get('fd'), 'EIO')
             expect(cell, 'fsync of the second descriptor (open at the give-up): its one EIO', res.get('other'), 'EIO')
             expect(cell, 'second descriptor, then', call(lambda: os.fsync(other) or 0), 0)
             expect(cell, 'writing descriptor, after its one EIO', call(lambda: os.fsync(fd) or 0), 0)
             expect(cell, 'read of the stored bytes', call(os.pread, fd, PAGE, 2 * BLK), stored)
             expect(cell, 'close of the second descriptor', call(lambda: os.close(other) or 0), 0)
+            if stop:
+                fresh = Mount(c, 3, 'fresh-stop')
+                with open(fresh.path / cell, 'rb') as f:
+                    f.seek(2 * BLK)
+                    expect(cell, 'fresh mount: the refused bytes never appear', f.read(PAGE), stored)
         other_fd = os.open(path, os.O_RDONLY) if cell == 'two-open' else None
         give.write_text('2\n')
         os.pwrite(fd, x, 2 * BLK)
@@ -112,6 +160,7 @@ try:
             expect(cell, 'fsync after write', call(lambda: os.fsync(fd) or 0), 0)
         expect(cell, 'close', call(lambda: os.close(fd) or 0), 0 if cell != 'kept' else 'EIO')
 finally:
+    for pid in stopped: os.kill(pid, signal.SIGCONT)
     c.stop_all()
 assert not failed, 'K403 cells:\n  ' + '\n  '.join(failed)
-print('K403 cells: two descriptors at the give-up, kept bytes, matched discard PASS')
+print('K403 cells PASS: ' + ' '.join(CELLS))
