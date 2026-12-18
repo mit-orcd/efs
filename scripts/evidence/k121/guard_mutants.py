@@ -14,7 +14,7 @@ Exit 0 only when the control passed and every selected mutant was killed by asse
 skipped patterns, non-assertion failures and timeouts return 1.
 Build and test logs are retained under TMPDIR; a timeout is inconclusive, never a kill.
 usage: guard_mutants.py [--only NAME] [--daemon] | --selftest (no build: judges synthetic outcomes)"""
-import argparse, os, shutil, subprocess, sys, tempfile
+import argparse, os, re, shutil, subprocess, sys, tempfile
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[3]
@@ -191,9 +191,29 @@ def run(cmd, **kw):
     return subprocess.run(cmd, cwd=root, capture_output=True, text=True, **kw)
 
 
-def by_assertion(rc, out):
-    """A kill is the test's own assertion: rc 1 plus the C CHECK line or a Python AssertionError."""
-    return rc == 1 and ('\nFAIL ' in '\n' + out or 'AssertionError' in out)
+def function_range(path, name):
+    """(first, last) line of the C function `name` in path, or None."""
+    lines = (root / path).read_text().splitlines()
+    for a, line in enumerate(lines, 1):
+        if re.match(r'static \w+ %s\(' % re.escape(name), line):
+            for b in range(a, len(lines) + 1):
+                if lines[b - 1] == '}':
+                    return a, b
+    return None
+
+
+def by_assertion(rc, out, cmd):
+    """A kill is the NAMED test's own assertion (Codex 558): rc 1 plus either a C `FAIL file:line` inside the named case
+    function, or a Python AssertionError whose traceback passes through the named script. Another case's or a helper's
+    assertion is not a kill of this mutant."""
+    if rc != 1:
+        return False
+    if cmd[0].startswith('./tests/'):
+        rng = function_range(cmd[0][2:] + '.c', cmd[-1])
+        return bool(rng) and any(rng[0] <= int(ln) <= rng[1] for _f, ln in re.findall(r'^FAIL (\S+):(\d+):', out, re.M))
+    script = next((a for a in cmd if a.endswith('.py')), None)
+    return bool(script) and 'AssertionError' in out and ('File "' in out) and any(
+        fn.endswith(script) for fn in re.findall(r'File "([^"]+)"', out))
 
 
 def main():
@@ -203,11 +223,16 @@ def main():
     ap.add_argument('--selftest', action='store_true')
     a = ap.parse_args()
     if a.selftest:   # the verdict rule on outcomes the old runner called kills (nonzero rc of any kind)
-        assert by_assertion(1, 'x\nFAIL tests/t.c:9: msg\n')
-        assert by_assertion(1, 'Traceback\nAssertionError: (1, 2)\n')
+        MAc = ['./tests/test_meta_apply', 'test_k121_guard']
+        lo, hi = function_range('tests/test_meta_apply.c', 'test_k121_guard')
+        assert by_assertion(1, 'x\nFAIL tests/test_meta_apply.c:%d: msg\n' % lo, MAc)
+        assert not by_assertion(1, 'FAIL tests/test_meta_apply.c:%d: other case\n' % (hi + 1), MAc)   # another case
+        py = ['python3', 'tests/test_k121_fwd.py']
+        assert by_assertion(1, 'Traceback\n  File "/x/tests/test_k121_fwd.py", line 3\nAssertionError: (1, 2)\n', py)
+        assert not by_assertion(1, 'Traceback\n  File "/x/tests/test_other.py", line 3\nAssertionError: x\n', py)
         for rc, out in ((0, 'FAIL x'), (2, 'AssertionError'), (-11, 'FAIL x'), (139, ''), (1, 'Traceback\nKeyError: 3'),
-                        (1, 'refused: no FUSE'), (1, 'prefix FAIL not at line start')):
-            assert not by_assertion(rc, out), (rc, out)
+                        (1, 'refused: no FUSE')):
+            assert not by_assertion(rc, out, py) and not by_assertion(rc, out, MAc), (rc, out)
         print('selftest ok')
         return 0
     survived = 0
@@ -233,8 +258,8 @@ def main():
             return 1
         (logs / f'control{n}.test.log').write_text(r.stdout + r.stderr)
         print(f'control {" ".join(cmd)}: rc={r.returncode}', flush=True)
-        if r.returncode:
-            print('control failed on the clean tree: no mutant can be judged')
+        if r.returncode or re.search(r'NOTRUN|SKIP', r.stdout + r.stderr):
+            print('control failed or skipped on the clean tree: no mutant can be judged')
             return 1
     for name, path, old, new, (target, cmd), kill in MUTANTS + (DAEMON if a.daemon else []):
         if a.only and a.only != name:
@@ -259,7 +284,7 @@ def main():
                 rc = r.returncode
                 if rc == 0:
                     verdict = 'SURVIVED'
-                elif by_assertion(rc, r.stdout + r.stderr):
+                elif by_assertion(rc, r.stdout + r.stderr, cmd):
                     verdict = 'KILLED'
                 else:
                     verdict, rc = f'NOT A KILL (rc {rc} without the test\'s own assertion)', None

@@ -79,6 +79,8 @@ def sample(tag):
     print(f'## {tag} du_mb={du()}', flush=True)
     for n in (1, 2, 3):
         lay = layout(n)
+        if 'data' not in lay:
+            fails.append(f'member {n} has no data/ directory to count')
         peak[n - 1] = max(peak[n - 1], lay.get('data', (0, 0))[1])
         last_files[n - 1] = lay.get('data', (0, 0))[1]
         print(f'  n{n} layout ' + ' '.join(f'{t}={b}B/{f}f' for t, (b, f) in lay.items()), flush=True)
@@ -127,15 +129,16 @@ try:
         except OSError as e: print('close errno', e.errno); fails.append(f'close() errno {e.errno}')
     fails += [f'writer {w}: {r["err"]}' for w, r in enumerate(res) if r['err']]
     fails += [f'writer {w} completed no rewrite' for w, r in enumerate(res) if not r['ok']]
+    sample('writers-done-mounted')   # the last mounted sample comes BEFORE the peak verdict (Codex 558)
     if max(peak) > PEAK_FILES:
         fails.append(f'growth: peak fragment files per member {peak} > {PEAK_FILES} while the mounts stayed open')
-    sample('writers-done-mounted')
     for m in mounts:
         m.close()
     t1 = time.monotonic()
     for i in range(tail // 30):
         time.sleep(30)
         sample(f'unmounted +{time.monotonic() - t1:.0f}s')
+    sample('unmounted-final')   # a tail under 30 s has no periodic sample: the idle verdict always reads a fresh one
     if max(last_files) > IDLE_FILES:
         fails.append(f'idle: fragment files per member {last_files} > {IDLE_FILES} after the {tail} s unmounted tail')
 finally:
