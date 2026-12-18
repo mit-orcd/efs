@@ -34,6 +34,7 @@ def arm(name):
     c = Cluster(work, 'c', [1, 2, 3], env)
     A = None
     out = {}
+    fds = []
     try:
         for i in (1, 2, 3):
             c.start(i, join=None if i == 1 else 1)
@@ -48,6 +49,7 @@ def arm(name):
         B, C = Mount(c, 1, 'B'), Mount(c, 3, 'C')
         fa = os.open(A.path / 'f', os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
         fb = os.open(B.path / 'f', os.O_RDWR)
+        fds += [fa, fb]
         assert os.write(fa, b'z' * CS) == CS
         os.fsync(fa)
         marker.touch()
@@ -88,7 +90,7 @@ def arm(name):
             assert res['fsync'] == 0, f'resume arm: fsync returned {res["fsync"]}'
             assert os.pread(fb, CS, 3 * CS) == mine, 'resume arm: B does not read its own bytes back'
             assert observer() == mine, 'resume arm: C does not read B\'s bytes'
-            assert os.pread(os.open(C.path / 'f', os.O_RDONLY), REC, CS) == b'a' * REC, 'resume arm: A\'s record is not on C'
+            assert (C.path / 'f').read_bytes()[CS:CS + REC] == b'a' * REC, 'resume arm: A\'s record is not on C'
             deadline = time.time() + 60
             while 'n' not in owner and time.time() < deadline:
                 time.sleep(0.2)
@@ -115,6 +117,11 @@ def arm(name):
     finally:
         if A is not None and A.p.poll() is None:
             os.kill(A.p.pid, signal.SIGCONT)
+        for fd in fds:   # the test's own descriptors outside the mounts before the unmount (no lazy unmount)
+            try:
+                os.close(fd)
+            except OSError:
+                pass
         c.stop_all()
         shutil.rmtree(work, ignore_errors=True)
 
