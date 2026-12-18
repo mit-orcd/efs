@@ -17,6 +17,7 @@ sys.path.insert(0, str(ROOT / 'tests'))
 import k33_daemons as k  # noqa: E402
 
 BOUND_S = 60 * k.SLOW
+QUOTA = os.environ.get('K379_QUOTA', '6G')
 SIZE = int(os.environ.get('K379_MIB', '8')) << 20   # the K379 reproducer wrote about 98,000 fragments (about 4 GiB)
 
 
@@ -56,7 +57,7 @@ def arm(name):
     fd = None
     try:
         for i in (1, 2, 3, 4):
-            c.start(i, join=None if i == 1 else 1)
+            c.start(i, join=None if i == 1 else 1, quota=QUOTA)   # the default 1 GiB quota is below the 4 GiB file
         for i in (1, 2, 3, 4):
             c.wait_log(i, r'raft-host: formed: 4 members')
         c.wait_members([1, 2, 3, 4], 4)
