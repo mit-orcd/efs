@@ -17,6 +17,8 @@ Two events on the same publication (K283 group): `--step-down-mid` moves the ino
 call waits behind the first held entry; `--restart-before-retire` stops and starts member 1 (both groups' leader here)
 after the RESOLVEs, before any RETIRE, and prints how many `txn-sweep`/`txn-recover` re-drives the members then logged.
 PASS is the same: every call returns 0.
+`--times` (K412 case, RED until K412 is fixed; not run by the K280 group): a same-size ftruncate(fd) advances st_mtime and
+st_ctime and a same-size truncate(path) does not, as on xfs (see same_size_times).
 """
 import os, sys, tempfile, threading, time
 from pathlib import Path
