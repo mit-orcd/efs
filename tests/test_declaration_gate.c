@@ -469,6 +469,23 @@ static void limited(uint64_t features, uint64_t declared, uint8_t msg, int want)
     efs_conn_destroy(srv);
     close(sv[0]);
 }
+/* A connection declared before the member formed is still limited once it has: formation does not reach it. */
+static void limited_after_formation(void)
+{
+    int sv[2];
+    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0, "socketpair");
+    struct efs_conn *srv = efs_conn_wrap_tcp(sv[1], 1);
+    struct efs_msg_client_hello h = {{'E', 'F', 'S', 'P'}, EFS_PROTOCOL_VERSION, 0, 0};
+    struct efs_decl_gate g = {0};
+    efs_declare_member(0);
+    CHECK(srv && efs_send_msg(sv[0], EFS_MSG_CLIENT_HELLO, &h, sizeof(h)) == 0, "declare");
+    CHECK(serve_one(srv, &g, NULL) == EFS_GATE_ANSWERED, "accepted before formation");
+    efs_declare_member(7);
+    CHECK(efs_send_msg(sv[0], EFS_MSG_INODE_LOOKUP, NULL, 0) == 0, "request");
+    CHECK(serve_one(srv, &g, NULL) == EFS_GATE_REFUSE, "a connection declared before formation is refused after it");
+    efs_conn_destroy(srv);
+    close(sv[0]);
+}
 /* Protocol 25 sent a 16-byte hello and read an 8-byte reply: both sides refuse at once, neither waits. */
 static void test_protocol_25(void)
 {
@@ -514,6 +531,7 @@ static void test_cluster_identity(void)
     limited(EFS_HELLO_F_ADMIN, 0, EFS_MSG_INODE_LOOKUP, EFS_GATE_DISPATCH);
     limited(EFS_HELLO_F_SERVER, 0, EFS_MSG_INODE_LOOKUP, EFS_GATE_DISPATCH);
     limited(0, 7, EFS_MSG_INODE_LOOKUP, EFS_GATE_DISPATCH);
+    limited_after_formation();
     efs_declare_member(0);
     efs_declare_mounted(7);
     client_reads(EFS_OK, 7, EFS_OK);
