@@ -2,8 +2,8 @@
 """K379C (host-run, not wired): after ftruncate() and fsync() return 0, the dropped fragments are deleted whichever member leads.
 
 From the root of a built tree (tests/faults/efsd, efs-fuse, efs-mgmt): python3 scripts/evidence/k379/truncate_drain.py
-Four loopback members (tests/k33_daemons.py). Arm `split`: group 0 leader on member 1 and group 2 leader on member 2 (the
-inode group's leader does not host both groups: the K379 condition). Arm `control`: both groups on member 1.
+Four loopback members (tests/k33_daemons.py). Arm `split`: group 0 leader on member 1, which hosts only group 0 (the K379 condition: the leader does not host both
+metadata groups). Arm `control`: group 0 leader on member 2, which hosts both groups; group 2 leader on member 3.
 Mount A on member 3 writes 8 MiB (64 chunks), fsync()s, then ftruncate(0) and fsync(). Fragment files (all stores, metadata
 excluded) are counted before the write and polled until they return to the pre-write count or BOUND_S passes.
 POSIX terms: ftruncate(2) and fsync(2) returned 0, so the old data is gone from the file; the stores must return the space
@@ -59,12 +59,10 @@ def arm(name):
         for i in (1, 2, 3, 4):
             c.wait_log(i, r'raft-host: formed: 4 members')
         c.wait_members([1, 2, 3, 4], 4)
-        if name == 'split':
-            place(c, 0, 1)
-            place(c, 2, 2)
-        else:
-            place(c, 0, 1)
-            place(c, 2, 1)
+        # Four members: group 2 votes on {2,3,4} (member 1 has no group-2 replica, k33_daemons.voters_ok). split: group 0's
+        # leader is member 1, which hosts only group 0 (the K379 condition). control: group 0's leader is member 2, which hosts both.
+        place(c, 2, 3)
+        place(c, 0, 1 if name == 'split' else 2)
         p = c.leader_placement(1)
         print(f'{name}: leaders {p} (node ids; member 1 = {c.node_id(1)})', flush=True)
         m = k.Mount(c, 3, 'a')
