@@ -24,6 +24,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #define CHECK(cond, msg)                                                     \
@@ -486,6 +487,31 @@ static void limited_after_formation(void)
     efs_conn_destroy(srv);
     close(sv[0]);
 }
+/* A daemon of cluster 5 dialling a member of cluster 7 is refused as another cluster. Two processes: each has its own
+ * member cluster, as two daemons do. */
+static void daemon_foreign_cluster(void)
+{
+    int sv[2];
+    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0, "socketpair");
+    pid_t pid = fork();
+    CHECK(pid >= 0, "fork");
+    if (pid == 0) { /* the dialling daemon of cluster 5 */
+        close(sv[1]);
+        efs_declare_member(5);
+        struct efs_conn *cli = efs_conn_wrap_tcp(sv[0], 0);
+        int rc = cli ? efs_conn_declare_server(cli) : EFS_ERR_INVAL;
+        _exit(rc == EFS_OK ? 0 : 3);
+    }
+    close(sv[0]);
+    efs_declare_member(7);
+    struct efs_conn *srv = efs_conn_wrap_tcp(sv[1], 1);
+    struct efs_decl_gate g = {0};
+    CHECK(srv != NULL, "wrap");
+    CHECK(serve_one(srv, &g, NULL) == EFS_GATE_REFUSE, "a daemon of another cluster is refused by the member");
+    efs_conn_destroy(srv);
+    int st = 0;
+    waitpid(pid, &st, 0);
+}
 /* Protocol 25 sent a 16-byte hello and read an 8-byte reply: both sides refuse at once, neither waits. */
 static void test_protocol_25(void)
 {
@@ -532,6 +558,7 @@ static void test_cluster_identity(void)
     limited(EFS_HELLO_F_SERVER, 0, EFS_MSG_INODE_LOOKUP, EFS_GATE_DISPATCH);
     limited(0, 7, EFS_MSG_INODE_LOOKUP, EFS_GATE_DISPATCH);
     limited_after_formation();
+    daemon_foreign_cluster();
     efs_declare_member(0);
     efs_declare_mounted(7);
     client_reads(EFS_OK, 7, EFS_OK);
