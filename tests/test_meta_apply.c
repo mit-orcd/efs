@@ -10289,6 +10289,57 @@ static void test_k184_create_refusal(void)
     efs_kv_mem_free(kv);
 }
 
+/* K372 (b): what the abandon seal (host_create_refuse, STALE) applies to the identity's shard. Each case is one log
+ * entry of the seal or of the held CREATE, on a fresh store. */
+static void test_k372_abandon_seal(void)
+{
+    struct efs_meta_dentry d;
+    efs_ino_t want, ino = 0;
+    uint32_t sh;
+    struct efs_opid_req q;
+    struct efs_kv *kv;
+    /* (a) seal first: the held CREATE applies after it, is refused and creates nothing */
+    kv = efs_kv_mem_create();
+    CHECK(efs_meta_apply_init(kv, T0) == EFS_OK, "init k372 a");
+    session_everywhere(kv, 172);
+    sh = efs_kv_inode_shard(EFS_ROOT_INO);
+    want = (efs_ino_t)sh + (1u << EFS_KV_SHARD_BITS);
+    memset(&q, 0, sizeof(q));
+    q.id.client_uuid[15] = 172; q.id.session_epoch = 1; q.id.seq = 1;
+    CHECK(efs_meta_apply_create_refusal(kv, sh, &q, EFS_ERR_STALE) == EFS_ERR_STALE, "(a) seal applies STALE");
+    CHECK(efs_meta_apply_create_file_log_pending(kv, &g_at, EFS_ROOT_INO, S_IFREG | 0644, "held", want,
+          EFS_META_LAYOUT_LOCAL, &q, q.id.client_uuid, 1, &ino) == EFS_ERR_STALE, "(a) late CREATE refused");
+    CHECK(efs_meta_apply_lookup(kv, EFS_ROOT_INO, "held", &d) == EFS_ERR_NOT_FOUND, "(a) nothing created");
+    efs_kv_mem_free(kv);
+    /* (b) the CREATE applied first: the seal answers the recorded verdict, writes nothing, and the file exists */
+    kv = efs_kv_mem_create();
+    CHECK(efs_meta_apply_init(kv, T0) == EFS_OK, "init k372 b");
+    session_everywhere(kv, 172);
+    CHECK(efs_meta_apply_create_file_log_pending(kv, &g_at, EFS_ROOT_INO, S_IFREG | 0644, "made", want,
+          EFS_META_LAYOUT_LOCAL, &q, q.id.client_uuid, 1, &ino) == EFS_OK && ino, "(b) CREATE applies");
+    uint64_t writes = efs_kv_mem_batches(kv);
+    CHECK(efs_meta_apply_create_refusal(kv, sh, &q, EFS_ERR_STALE) == EFS_OK &&
+          efs_kv_mem_batches(kv) == writes, "(b) seal answers created, writes nothing");
+    CHECK(efs_meta_apply_lookup(kv, EFS_ROOT_INO, "made", &d) == EFS_OK, "(b) file exists");
+    efs_kv_mem_free(kv);
+    /* (c) a transaction of the identity still pending: the seal answers BUSY, is not recorded, and writes nothing */
+    kv = efs_kv_mem_create();
+    CHECK(efs_meta_apply_init(kv, T0) == EFS_OK, "init k372 c");
+    session_everywhere(kv, 172);
+    q.id.seq = 2;
+    struct efs_txid t = {{1, 2, 3}};
+    struct efs_txn_parts parts = {.n = 1, .shard = {sh}};
+    struct efs_opid_reply reply = {.seq = 2, .rc = EFS_OK, .ino = want};
+    uint8_t key[EFS_KV_KEY_MAX];
+    uint32_t kn = 0;
+    CHECK(efs_kv_key_opid(sh, q.id.client_uuid, 1, key, &kn) == EFS_OK &&
+          efs_txn_prepare_opid(kv, &t, &parts, key, kn, &q, &reply) == EFS_OK, "(c) pending transaction");
+    writes = efs_kv_mem_batches(kv);
+    CHECK(efs_meta_apply_create_refusal(kv, sh, &q, EFS_ERR_STALE) == EFS_ERR_BUSY &&
+          efs_kv_mem_batches(kv) == writes, "(c) seal is BUSY, writes nothing");
+    efs_kv_mem_free(kv);
+}
+
 static void test_k136_create_captured_parent(void)
 {
     struct efs_kv *a=efs_kv_mem_create(), *b=efs_kv_mem_create(), *snap=efs_kv_mem_create();
@@ -10747,6 +10798,7 @@ int main(int argc, char **argv)
     RUN(test_create_lookup_unlink);
     RUN(test_k136_create_captured_parent);
     RUN(test_k184_create_refusal);
+    RUN(test_k372_abandon_seal);
     RUN(test_k189_mkdir_moved_route);
     RUN(test_k189_name_intent_busy);
     RUN(test_k189_split_finish_waits);
