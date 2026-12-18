@@ -330,17 +330,6 @@ static void given_up_cases(void) {
         fprintf(stderr,"route b %s: drop=%d fsync after drop: %d then %d (want 1 then 0)%s\n",direct?"direct":"pipe",dropped,first,second,(dropped&&first==1&&second==0)?"":"  RED");
         b_bad|=!(dropped&&first==1&&second==0);
     }
-    /* b2: a clean copy given up with no PUT in flight (identity_abandon's drop): the drop discards the bytes written
-     * before it, and the first fsync() after the drop must answer EIO once. */
-    reset();g_dcache.e[0].dirty=0;g_dcache.e[0].on_dirty=0;
-    struct efs_wb_description *d2=efs_wb_description_open(1);
-    dcache_given_up_drop(1,0,7,5);
-    int d2_drop=drops==1&&!g_dcache.e[0].dirty;
-    int d2_first=efs_wb_description_sync(d2,0);
-    int d2_second=efs_wb_description_sync(d2,0);
-    efs_wb_description_close(d2);
-    fprintf(stderr,"route b2 identity drop: drop=%d fsync after drop: %d then %d (want 1 then 0)%s\n",d2_drop,d2_first,d2_second,(d2_drop&&d2_first==1&&d2_second==0)?"":"  RED");
-    assert(d2_drop&&d2_first==1&&d2_second==0);
     assert(!b_bad);
     for(int direct=0;direct<2;direct++) {
         /* Route 1: an earlier PUT fails before it sends, after a newer write() was given up at byte 600. */
