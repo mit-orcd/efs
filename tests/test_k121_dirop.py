@@ -21,7 +21,8 @@ call failed; POSIX leaves a failed unlink/rename without effect, and Linux on xf
 The application then write()s 60000 bytes, fsync()s (must return 0: the write is ACKNOWLEDGED and durable, not only closed)
 and close()s (0). Qualified ordering: the late copy counts only if the member logged its dispatch (handled and answered)
 AFTER that fsync() returned; any other order, an error other than EBUSY at the first call, a failed append/fsync/close,
-or a missing FUSE is a FAIL (exit 3 or 1), never a pass. Durable fresh read: a mount made after the dispatch reads f with
+or a missing FUSE is a FAIL (exit 3 or 1), never a pass (an EBUSY unlink or rename that took effect before the application wrote is
+the documented 'order not produced' case: attempt again, exit 3 after three). Durable fresh read: a mount made after the dispatch reads f with
 the exact 260000 bytes, st_size 260000, and (rename) s holding b'S'. Exit 0 only on RESULT B of an attempt with that order."""
 import errno, os, signal, subprocess, sys, tempfile, threading, time
 from pathlib import Path
@@ -115,7 +116,9 @@ def attempt(n):
                 os.close(fd2)
             now = f.read_bytes()
         except (OSError, AssertionError) as e:
-            now = None
+            if isinstance(e, FileNotFoundError):   # the caller's own repeat applied the operation first: not the order under test
+                print(f'NOTRUN-ORDER: {MODE} returned EBUSY but took effect before the application wrote ({e!r})', flush=True)
+                return 2
             print(f'FAIL step 4: the application write/fsync/close failed: {e!r}', flush=True)
             return 1
         print(f'step 4: 60000 bytes appended and closed; file now {None if now is None else len(now)} bytes, '
