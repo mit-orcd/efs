@@ -303,6 +303,27 @@ snapshot (the leader refuses it: `this node leads the group`), and
 `efs-mgmt status` shows where the leaders are (`Metadata leader
 placement`); elections alone place them (D42).
 
+### Checking member recovery
+
+`efs-mgmt status` makes a separate [recovery query](../../results/k383-status.md)
+for each reachable member. A down member shows `skipped`. A connection or
+request failure shows `unavailable`. An unexpected reply type, length or
+state shows `invalid`. All three leave recovery unknown. Only `state=NONE`
+means the member reported no recovery.
+
+`RUNNING`, `FAILED` and `VERIFIED` include the store incarnation. Check any
+reason shown. The `forward_failures` counter belongs to the running process
+and can stay positive after verification. It does not measure root durability.
+
+An exit code of zero from `status` or a single `VERIFIED` sample cannot
+confirm recovery. Match the member, process and store incarnation to the
+ones you expect. When recovery is required, confirm it reaches `VERIFIED`.
+Use `efs-mgmt sync-status` to confirm every expected root is present and
+clear of barrier errors and recovery fences. A root marked uncertain refuses
+COMMIT with `EIO`. Root and verifier readings can fall on opposite sides
+of fence clearance. Recheck any discrepancy and verify application reads
+and writes separately.
+
 ## Writer threads and direct I/O
 
 One writer pool is shared across all storage roots; each daemon defaults

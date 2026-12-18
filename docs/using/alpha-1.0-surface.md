@@ -72,12 +72,12 @@ build switch, no environment variable; findings F7 and F8 closed).
 
 | Command | Alpha | Reason |
 | --- | --- | --- |
-| `status` | in | Members, reachability, quota/usage, usable 2+1 capacity, cluster state, degraded chunks and packed segments, `Protection:`, abandoned uploads, build identity of every member, metadata leader placement; exits 1 with a member down |
+| `status` | in | Members, reachability, quota/usage, usable 2+1 capacity, cluster state, degraded chunks and packed segments, `Protection:`, abandoned uploads, build identity of every member, metadata leader placement and a [recovery sample per member](../operations/operations.md#checking-member-recovery). A down member gives exit 1. The recovery sample does not change the exit code |
 | `raft-status` | in | Per-group term, commit, applied, voters and follower bound |
 | `settings` | in | S4: effective settings of one node (`settings NODE:PORT`) or of a mounted client (`settings --mount MOUNTPOINT`); read-only (section below) |
 | `kvdigest` | out, test/diagnostic | Test and diagnostic command. Per-key-kind count and digest of one Raft group's rows on one member, read between applies; run it on every member to check that the replicas hold identical rows (`NODE:PORT GROUP [KIND [AFTER_KEY_HEX]]`; test helper `assert_replicas_identical`). It scans the whole key-value store under the host lock: never run it against a loaded production member |
 | `version`, `io-stats`, `gc-status` | in | Read-only diagnostics |
-| `sync-status` | in | Read-only durability state per root, and the phase and result of a verified recovery after an unclean stop (K36) |
+| `sync-status` | in | Read-only durability state for each root, plus the member’s recovery phase and result after an unclean stop (K36) |
 | `mkfs` / `raft-mkfs` | in | Optional: forms at once before automatic formation; afterwards a no-op |
 | `commands-policy` | in | `.efs` is in the alpha profile; the durable versioned mask |
 | `pack-compact` | in | Packing control: summary (`0`) or on-demand compaction of shared segments |
