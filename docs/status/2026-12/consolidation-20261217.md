@@ -101,6 +101,7 @@ Not ordered here: pieces C and D, K360's default and the MANIFEST format, which 
 - `claude/san-runner` does not land before alpha 1.0: train 1 carries the sanitizer entries in today's format. Bundle in `/Users/mike/git/efs-bundles/san-runner.bundle`; the runner can be reopened after alpha.
 - `claude/k393-k342-diag` and `claude/k367-gstamps` are still needed (section C).
 - Bundles live in `/Users/mike/git/efs-bundles/`, outside the repository.
+- Dec 18 (user: "Yes, all of it"): five branches deleted with their worktree folders, each kept as a verified bundle in `/Users/mike/git/efs-bundles/`: `agent/windows-five-permissions` (agent-windows-five-permissions-4cae68b76.bundle), `alpha-1.1` (alpha-1.1-2ae64ef9b.bundle, folder alpha11-hot-path-register), `raw-evidence` (raw-evidence-df6a5b3be.bundle, folder efs-raw-evidence), `devel-w123-recovery` (devel-w123-recovery-e56f8308f.bundle), `claude/k379-candidate-line` (claude-k379-candidate-line-2535b61de.bundle, see K379). `codex/astra-alpha-integration` is bundled too (codex-astra-alpha-integration-4103c2893.bundle, 443 commits) but stays while Codex's own worktree holds it.
 
 ## Session summaries (archived Dec 17)
 
