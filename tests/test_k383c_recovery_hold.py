@@ -147,7 +147,7 @@ def main():
         end, n = time.time() + RECOVERY_S, None
         while time.time() < end:
             n = degraded(c, 1)
-            if n[0] == 0 and n[1] == 0 and n[2] == 'OK':
+            if n[0] == 0 and n[1] == 0 and n[2] in ('OK', 'FULL'):
                 break
             time.sleep(1)
         if not (n[0] == 0 and n[1] == 0):
