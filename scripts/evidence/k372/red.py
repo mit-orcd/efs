@@ -109,6 +109,25 @@ def release_text(c, path, text):
     path.unlink(missing_ok=True)
 
 
+def verdict_check(c, a, res):
+    """Verdict against name, in log order: present goes with a known verdict that came after the apply; absent
+    goes with a sealed verdict; a name seen present after a sealed verdict fails; absent with no verdict fails."""
+    lines = a.text().splitlines()
+    sealed = [l[:24] for l in lines if 'k372: create abandoned, not created' in l]
+    known = [l[:24] for l in lines if 'k372: create verdict known' in l]
+    applied = sorted(l[:24] for i in IDS for l in c.log(i).splitlines() if 'opid-receipt: replay' in l and 'rc=0' in l)
+    verdict = 'sealed' if sealed else 'known' if known else 'pending'
+    res['verdict'] = verdict
+    res['verdict_line'] = (known or sealed or [None])[0]
+    res['apply_line'] = applied[0] if applied else None
+    ok = verdict != 'pending'
+    if res.get('stat_after_answer') == 'present':
+        ok = ok and verdict == 'known' and bool(applied) and known[0] > applied[0]
+    else:
+        ok = ok and verdict == 'sealed' and res.get('stat_after_answer') == 'ENOENT'
+    res['verdict_vs_name_ok'] = ok
+
+
 def peer_stat(b, name):
     try:
         os.stat(b.path / name)
@@ -164,6 +183,7 @@ try:
         time.sleep(10)
         res['stat_after_answer'] = peer_stat(b, name)
         res['writer_log_known'] = 'k372: create outcome unknown at the bound' in a.text()
+        verdict_check(c, a, res)
     elif arm == 'unmount':
         th.join(240)
         assert not th.is_alive(), 'the create did not return at the bound'

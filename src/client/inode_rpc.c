@@ -2122,6 +2122,8 @@ int efs_client_create_abandon(struct efs_client_create_request *r, uint64_t end_
         /* The receipt holds the create's verdict: probe it for the inode (OK) or the refusal. */
         (void)create_request_rpc(r,1);
         rc=r->complete?r->result:EFS_ERR_IO;
+        fprintf(stderr,"k372: create verdict known: parent=%llu seq=%llu rc=%d\n",
+            (unsigned long long)r->wire.create.parent,(unsigned long long)r->wire.q.id.seq,rc);
     }
     if(rc==EFS_ERR_IO && !(reply.known && reply.sealed))
         fprintf(stderr,"k372: create outcome unknown at the bound: parent=%llu seq=%llu (the outcome is unknown and the name may appear)\n",
