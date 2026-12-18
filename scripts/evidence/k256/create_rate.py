@@ -10,6 +10,7 @@ under /data1/efs/mounts (the mount points go there, AGENTS.md).
 With --attach LOGDIR the three members already run (on three hosts, three_hosts.sh): only placement, mount and load.
 """
 import json, os, statistics, sys, threading, time
+from fractions import Fraction
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'v1'))
 import common as h  # noqa: E402
@@ -39,14 +40,28 @@ def thread_cpu(pid):
     return out
 
 
-def worker(directory, until, done):
+def worker(directory, until, receipt):
     n = 0
-    while time.monotonic() < until:
-        fd = os.open(directory / f'f{n}', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
-        os.pwrite(fd, b'd' * 4096, 0)
-        os.close(fd)
-        n += 1
-    done.append(n)
+    try:
+        while time.monotonic_ns() < until:
+            fd = os.open(directory / f'f{n}', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+            try:
+                written = os.pwrite(fd, b'd' * 4096, 0)
+                if written != 4096:
+                    raise OSError(f'short pwrite: {written}/4096')
+            finally:
+                os.close(fd)
+            n += 1
+        if not n:
+            raise RuntimeError('no completed files')
+    except Exception as exc:
+        receipt['error'] = repr(exc)
+        if exc.__context__ is not None:
+            receipt['prior_error'] = repr(exc.__context__)
+    else:
+        receipt['ok'] = True
+    finally:
+        receipt['files'] = n
 
 
 def run(r, arm):
@@ -83,13 +98,28 @@ def run(r, arm):
         time.sleep(1)  # the mkdirs are not part of the load
         pids = {i: p.pid for i, p in c.procs.items()}  # none with --attach
         before = {i: thread_cpu(p) for i, p in pids.items()}
-        done, start = [], time.monotonic()
-        pool = [threading.Thread(target=worker, args=(d, start + a.seconds, done)) for d in dirs]
-        for t in pool:
-            t.start()
-        for t in pool:
-            t.join()
-        took = time.monotonic() - start
+        workers = [dict(id=i, ok=False, files=0) for i in range(len(dirs))]
+        duration = round(Fraction(str(a.seconds)) * 10**9)
+        if duration <= 0 or not workers:
+            raise ValueError('need positive duration and workers')
+        start = time.monotonic_ns()
+        pool = [threading.Thread(target=worker, args=(d, start + duration, receipt))
+                for d, receipt in zip(dirs, workers)]
+        # Finish earlier workers before mount cleanup if a later start fails.
+        started = 0
+        try:
+            for t in pool:
+                t.start()
+                started += 1
+        finally:
+            for i in range(started):
+                pool[i].join()
+        elapsed = time.monotonic_ns() - start
+        if elapsed < duration or not all(w['ok'] for w in workers):
+            raise RuntimeError('incomplete create load: ' + json.dumps(dict(
+                run=r, arm=arm, elapsed_ns=elapsed, workers=workers)))
+        rate = round(Fraction(sum(w['files'] for w in workers) * 10**9, elapsed))
+        took = round(Fraction(elapsed, 10**9), 2)
         cpu = {}
         for i, p in pids.items():
             used = {k: round(v - before[i].get(k, 0), 2) for k, v in thread_cpu(p).items()}
@@ -97,7 +127,10 @@ def run(r, arm):
                       'top': sorted(used.items(), key=lambda kv: -kv[1])[:5]}
         found = c.leader_placement(1)
         by_id = {c.node_id(i): i for i in (1, 2, 3)}
-        row.update(files_per_s=round(sum(done) / took), took=round(took, 2),
+        row.update(files_per_s=rate, took=int(took) if took.denominator == 1 else float(took),
+                   elapsed_ns=elapsed, workers=workers,
+                   load=dict(threads=a.threads, mounts=a.mounts,
+                             seconds=int(a.seconds) if float(a.seconds).is_integer() else a.seconds),
                    leaders=(by_id[found[0]], by_id[found[2]]), mount_members=on, cpu_s=cpu)
     finally:
         for m in mounts:

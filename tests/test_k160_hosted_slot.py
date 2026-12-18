@@ -2,7 +2,7 @@
 """K160: a request thread must not read a hosted slot's replica pointer before `hosted` publishes it.
 
 attach_replica stores `g->r` under the host mutex and then publishes it with a RELEASE store of `hosted`. host_hosts (and the two
-voter lookups in host_fwd_leader_pick / host_pick_peer) run on request threads without that mutex. This compiles the production text
+voter lookups in host_fwd_leader_pick / host_peer_hosts) run on request threads without that mutex. This compiles the production text
 of host_hosts, group_slot, host_group_incompatible and host_slot_raft with -fsanitize=thread, runs a reader over 256 slots while a
 second thread attaches them the way attach_replica does, and requires: the production text reports nothing; the pre-fix read
 (`s->r` bare, kept here as the mutant) is reported. A scoped source check requires that the lock-free functions read no slot `r` or `hosted` bare again."""
@@ -28,7 +28,8 @@ SLOT = r'(?:\b[sg]|\bdg|\bg2|\bh->g\[[^\]]+\])'
 BARE_R = re.compile(SLOT + r'\s*(?:->|\.)\s*r\b')
 BARE_HOSTED = re.compile(r'(?<!&)' + SLOT + r'\s*(?:->|\.)\s*hosted\b')
 LOCKFREE = ('static int host_hosts(', 'static struct efs_raft *group_raft(', 'static int host_fwd_leader_pick(',
-            'static int host_pick_peer(', 'static void host_stored_decode_error(', 'static int host_gc_expiry_groups(',
+            'static int host_peer_hosts(', 'static int host_pick_peer_from(', 'static int host_pick_peer(',
+            'static int host_pick_probe(', 'static void host_stored_decode_error(', 'static int host_gc_expiry_groups(',
             'static void *host_gc_thread(')
 for sig in LOCKFREE:
     body = fn(sig)
