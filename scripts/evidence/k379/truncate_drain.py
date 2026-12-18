@@ -17,7 +17,7 @@ sys.path.insert(0, str(ROOT / 'tests'))
 import k33_daemons as k  # noqa: E402
 
 BOUND_S = 60 * k.SLOW
-SIZE = 8 << 20
+SIZE = int(os.environ.get('K379_MIB', '8')) << 20   # the K379 reproducer wrote about 98,000 fragments (about 4 GiB)
 
 
 def place(c, group, target, timeout=30):
