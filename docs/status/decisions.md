@@ -29,7 +29,9 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
-## D148 — K363 (64-bit fragment hash) is built after 1.0, not before the candidate (user, Dec 17)
+## D148 — WITHDRAWN: K363 (64-bit fragment hash) is built after 1.0, not before the candidate (user, Dec 17)
+
+Withdrawn Dec 17 (wave 969): the question rested on a false premise from the coordinator (wave 961 read K363's stale Owed line and did not check git). The 64-bit fragment checksums were already on devel, merged d94c7f1f4 on Dec 13 and gated on intel2; 1.0 ships with them. K363 is VERIFIED again and back in the plan. The user is told.
 
 Relayed by fable. Question: "Build the 64-bit fragment checksum (K363) before the 1.0 candidate, or right after 1.0?" Buttons: "After 1.0" / "Before the candidate". Shown with it: K363 has no defect a program can see; each chunk's metadata stores three 256-bit checksums where 64 bits would do; it changes the storage format and the wire protocol to save metadata space; stores are not carried over between versions, so after 1.0 costs nothing in compatibility; before adds one more format change and its corruption tests to the candidate's path; the user said "built now" on Dec 12; fable recommended after 1.0. Answer: "After 1.0".
 

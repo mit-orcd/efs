@@ -253,6 +253,7 @@ K329	b	G	test_k329_resume,test_session_admission,test_namespace_authority,test_t
 K341	b	G	test_k341_read_round_start.py	-	-	tcp	3	30
 K300	a	OR	-	-	OR=k21-seven-clients	rdma	3	86
 K350	b	G	test_store_durability	-	-	tcp	3	30
+K363	b	G	test_frag_record,test_get_integrity,test_membership,test_sum_sizes	-	-	tcp	3	30
 K367	b	G	test_k367_beat.py,test_raft	-	-	tcp	3	30
 K373	a	SANA	-	-	-	tcp	0	15
 K374	a	MT	-	-	-	tcp	3	1
