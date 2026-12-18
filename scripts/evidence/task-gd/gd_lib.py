@@ -91,4 +91,4 @@ def finish(gate_dir, verdict, reason, doc):
     (d / 'plugin-result.json').write_text(json.dumps(dict(verdict=verdict, reason=reason, fixture=dict(
         (k, v) for k, v in doc.items() if k in ('summary',))), indent=1))
     print(f'{verdict}: {reason}')
-    sys.exit(0 if verdict == 'PASS' else 1)
+    sys.exit({'PASS': 0, 'NOTRUN': 77}.get(verdict, 1))
