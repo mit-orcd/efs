@@ -22,7 +22,7 @@ CASE = 'concurrent_creates_same_dir'
 # in docs/evidence/concurrent-create-provenance-20261122.md. Keep fail-closed.
 # 2026-11-29: re-pinned for link_of_symlink's failure message (K158).
 # Dec 18: efs_wait_content judging rule changed (K342); workload/watchdog/cleanup unchanged, reviewed by the coordinator.
-SUITE_SHA256 = '578fc0c5c9cff76e51acb1a1f6731460ff33254c009c57b3520a938ebd8b3978'
+SUITE_SHA256 = 'a3d4133c866e74e7cd7bee000e5a7645f1e497079beaca552c320ba803a963ef'
 OPS = ('open', 'buffered-write', 'context-exit', 'listdir')
 GUARD = 'if __name__ == "__main__":\n'
 BOOTSTRAP = '''if len(sys.argv) > 2 and sys.argv[1:3] == ["--worker", "concurrent_creates_same_dir"]:
