@@ -10,9 +10,9 @@ once per file, as report-stuck does). Cells, each on a file of its own with its 
 - matched-discard: the given-up record's bytes are discarded by the mount's own discard (the record that matches the
   give-up); the next fsync() on the writing descriptor is 0 and read() returns the stored bytes.
 
-Usage: test_k403_cells.py [two-open|kept|matched-discard ...]. Needs FUSE and the built tests/faults binaries.
+Usage: test_k403_cells.py [two-open|kept|matched-discard|put-fails ...]. Needs FUSE and the built tests/faults binaries.
 """
-import errno, os, sys, tempfile
+import errno, os, sys, tempfile, threading, time
 from pathlib import Path
 import k33_daemons as k
 from k33_daemons import Cluster, Mount, payload
@@ -23,7 +23,7 @@ work = Path(tempfile.mkdtemp(prefix='efs-k403c-', dir=os.environ.get('TMPDIR')))
 env = {n: v for n, v in os.environ.items() if not n.startswith('EFS_FAULT_')}
 c = Cluster(work, 'k403c', [1, 2, 3], env)
 failed = []
-CELLS = sys.argv[1:] or ('two-open', 'kept', 'matched-discard')
+CELLS = sys.argv[1:] or ('two-open', 'kept', 'matched-discard', 'put-fails')
 
 
 def call(fn, *args):
@@ -46,7 +46,9 @@ try:
     other = Mount(c, 2, 'other')
     give = work / 'giveup'
     k.FUSE = FAULT
-    w = Mount(c, 1, 'writer', env=dict(env, EFS_FAULT_GIVE_UP=str(give)))
+    hold, fifo = work / 'u1hold', work / 'u1fifo'
+    os.mkfifo(fifo)
+    w = Mount(c, 1, 'writer', env=dict(env, EFS_FAULT_GIVE_UP=str(give), EFS_FAULT_U1_HOLD=str(hold)))
     k.FUSE = plain
     old, x, y = payload('old', 4 * BLK), payload('x', PAGE), payload('y', PAGE)
     stored = old[2 * BLK:2 * BLK + PAGE]
@@ -56,6 +58,35 @@ try:
         size = 2 * BLK if cell == 'kept' else len(old)  # kept: the give-up lies past the published size (K201)
         assert os.pwrite(fd, old[:size], 0) == size
         os.fsync(fd)
+        if cell == 'put-fails':
+            # The PUT of chunk 2 is in flight when its record is given up, and then fails: one EIO, then success.
+            hold.write_text(f'put 2 {fifo}\n')
+            assert os.pwrite(fd, x, 2 * BLK) == PAGE
+            res = {}
+            t = threading.Thread(target=lambda: res.__setitem__('fd', call(os.fsync, fd)))
+            t.start()
+            for _ in range(300):
+                if Path(f'{fifo}.ready').exists(): break
+                time.sleep(0.1)
+            else:
+                raise AssertionError('NOTRUN: the PUT of chunk 2 was not held')
+            other = os.open(path, os.O_RDWR)
+            give.write_text('2\n')
+            t2 = threading.Thread(target=lambda: res.__setitem__('other', call(os.fsync, other)))
+            t2.start()
+            for _ in range(300):
+                if w.text().count('fault-give-up ino=') == n + 1: break
+                time.sleep(0.1)
+            else:
+                raise AssertionError('NOTRUN: no record given up while the PUT is in flight')
+            with open(fifo, 'wb') as f: f.write(b'L')
+            t.join(); t2.join()
+            expect(cell, 'fsync of the writing descriptor while its PUT failed', res.get('fd'), 'EIO')
+            expect(cell, 'fsync of the second descriptor (open at the give-up): its one EIO', res.get('other'), 'EIO')
+            expect(cell, 'second descriptor, then', call(lambda: os.fsync(other) or 0), 0)
+            expect(cell, 'writing descriptor, after its one EIO', call(lambda: os.fsync(fd) or 0), 0)
+            expect(cell, 'read of the stored bytes', call(os.pread, fd, PAGE, 2 * BLK), stored)
+            expect(cell, 'close of the second descriptor', call(lambda: os.close(other) or 0), 0)
         other_fd = os.open(path, os.O_RDONLY) if cell == 'two-open' else None
         give.write_text('2\n')
         os.pwrite(fd, x, 2 * BLK)

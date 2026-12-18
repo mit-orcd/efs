@@ -56,8 +56,8 @@ static void dcache_ensure(void) {}
 static struct dcache_ent *dcache_find_meta(uint32_t s,efs_ino_t ino,uint32_t ci) {
     return slots[s].ino==ino&&slots[s].ci==ci?&slots[s]:NULL;
 }
-static void dcache_pin_add(struct dcache_ent *e) {e->pin_held=1;}
-static void dcache_pin_release(struct dcache_ent *e) {if(!e->stalled)e->pin_held=0;}
+static void dcache_pin_add(struct dcache_ent *e) {if(e->pin_held||!e->ino)return;e->pin_held=1;}
+static void dcache_pin_release(struct dcache_ent *e) {if(!e->pin_held||e->stalled||e->snapshots)return;e->pin_held=0;}
 void efs_buf_free(void *p,uint32_t n) {(void)n;free(p);}
 void efs_buf_pressure_progress(void) {}
 void efs_buf_pressure_renew(void) {}
@@ -105,13 +105,15 @@ static unsigned k208_rounds(unsigned rounds,uint64_t rebased,uint64_t risen,int 
 }
 static pthread_mutex_t g_unit_mu=PTHREAD_MUTEX_INITIALIZER;
 static void dcache_given_up_drop(efs_ino_t ino, uint32_t ci, uint64_t gen, uint64_t seq);
-static uint32_t data_chunk_size(void) {return 1u<<20;}
-static int efs_client_lost_note(efs_ino_t ino,uint64_t at,uint64_t end) {(void)ino;(void)at;(void)end;return 0;}
+static uint32_t data_chunk_size(void) {return 128u*1024u;} /* EFS_DEFAULT_CHUNK_SIZE, as efs_client_chunk_size() gives */
+static int lost_noted;
+static int efs_client_lost_note(efs_ino_t ino,uint64_t at,uint64_t end) {(void)ino;(void)at;(void)end;return lost_noted;}
 static int kill_unit_flag;
 static int unit_kill(efs_ino_t ino,uint32_t ci,uint64_t *at,uint64_t *end) {(void)ino;(void)ci;(void)at;(void)end;return kill_unit_flag;}
 static void putid_drop_snapshot(efs_ino_t ino,uint32_t ci,uint64_t gen,uint64_t seq) {(void)ino;(void)ci;(void)gen;(void)seq;}
-static void dcache_drop_locked(efs_ino_t ino,uint32_t ci,int skip_dirty) {(void)skip_dirty;struct dcache_ent *e=&slots[ci%4];if(e->ino==ino&&e->ci==ci)e->data=NULL;}
-static void dcache_forget_images(efs_ino_t ino,uint32_t ci) {(void)ino;(void)ci;}
+static void dcache_drop_locked(efs_ino_t ino,uint32_t ci,int skip_dirty) {(void)skip_dirty;struct dcache_ent *e=&slots[ci%4];if(e->ino==ino&&e->ci==ci&&!e->stalled&&!e->snapshots&&!efs_writer_state_owned(e->writer))e->data=NULL;}
+static int images_forgot;
+static void dcache_forget_images(efs_ino_t ino,uint32_t ci) {(void)ino;(void)ci;images_forgot++;} /* real: efs_rdcache_invalidate */
 static void efs_client_map_opened(efs_ino_t ino) {(void)ino;}
 '''+function(w,'dcache_identity_abandon')+'\n'+function(w,'dcache_given_up_drop')+'\n'+function(w,'dcache_snapshot_done_locked')+r'''
 int main(void) {
@@ -157,6 +159,20 @@ int main(void) {
     dcache_identity_abandon(42,2,300,70);
     kill_unit_flag=0;
     assert(!(!efs_wb_inode_stalled(42) && slots[2].data!=NULL));
+    assert(images_forgot>0); /* the read cache's copies of the given-up chunk go with it (real: efs_rdcache_invalidate) */
+    /* A noted give-up (a lost byte, K201): the description open at it sees one EIO, then success; the record is accounted (write.c dcache_identity_abandon). */
+    struct fuse_file_info d3={0};
+    assert(!efs_file_open(&d3,42));
+    lost_noted=1;
+    prepare_cycle(3,1,80);
+    slots[3].object_gen=400;slots[3].object_seq=80;slots[3].wend=4096;slots[3].dirty=0;slots[3].snapshots=0;
+    assert(wb_error_record_add(42));
+    dcache_identity_abandon(42,3,400,80);
+    lost_noted=0;
+    assert(efs_file_sync_error(&d3,42,0,EFS_OK)==EFS_ERR_IO);
+    assert(efs_file_sync_error(&d3,42,0,EFS_OK)==EFS_OK);
+    assert(!efs_wb_inode_stalled(42));
+    efs_file_close(&d3);
     puts("K403 unit: below-size discard ends the error after one EIO PASS");
     return 0;
 }

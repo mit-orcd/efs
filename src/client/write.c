@@ -398,8 +398,8 @@ struct dirty_snap;
 static uint64_t report_snap_live(const struct dirty_snap *ds);
 static uint64_t dcache_written_end(efs_ino_t ino, uint32_t ci);
 static uint64_t dcache_object_seq_of(efs_ino_t ino, uint32_t ci);
-static void dcache_identity_abandon(efs_ino_t ino, uint32_t ci, uint64_t gen,
-                                    uint64_t seq);
+static int dcache_identity_abandon(efs_ino_t ino, uint32_t ci, uint64_t gen,
+                                   uint64_t seq);
 static void dcache_given_up_drop(efs_ino_t ino, uint32_t ci, uint64_t gen, uint64_t seq);
 
 static int dcache_pending_of(efs_ino_t ino, uint32_t ci);
@@ -12067,8 +12067,9 @@ static void dcache_given_up_drop(efs_ino_t ino, uint32_t ci, uint64_t gen, uint6
 /* A span that failed closed has its verdict: the slot stops naming it as
  * unpublished (no pin, no REPORT fallback, its unit can settle). The
  * inode's writeback error carries the loss. */
-static void dcache_identity_abandon(efs_ino_t ino, uint32_t ci, uint64_t gen,
-                                    uint64_t seq)
+/* Returns noted: 0 means it already ran the discard (dcache_given_up_drop), so a caller must not run it again. */
+static int dcache_identity_abandon(efs_ino_t ino, uint32_t ci, uint64_t gen,
+                                   uint64_t seq)
 {
     uint32_t s = dcache_slot(ino, ci);
     uint64_t base = (uint64_t)ci * data_chunk_size(), at = 0, end = 0; /* end 0: nothing is given up */
@@ -12101,6 +12102,7 @@ static void dcache_identity_abandon(efs_ino_t ino, uint32_t ci, uint64_t gen,
         dcache_given_up_drop(ino, ci, gen, seq);
     else if (!noted) /* a dead unit is never published: its given-up copy goes before the latch ends */
         dcache_given_up_drop(ino, ci, gen, seq);
+    return noted;
 }
 
 /* K201: a write() is seen whole or not at all, so a unit with a given-up chunk is dead: every member is discarded.
@@ -12201,10 +12203,10 @@ static int dcache_retire_rejected(efs_ino_t ino, uint32_t ci, uint64_t object, u
     pthread_mutex_unlock(dcache_mu(slot));
     if (!exact)
         return 0;
-    dcache_identity_abandon(ino, ci, object, seq);
     /* A normal give-up with a lost byte leaves the body pinned until the
      * next size claim. There is no subsequent size claim for this FileID. */
-    dcache_given_up_drop(ino, ci, object, seq);
+    if (dcache_identity_abandon(ino, ci, object, seq))
+        dcache_given_up_drop(ino, ci, object, seq); /* else identity_abandon already ran it: no second discard */
     unit_retire_dead(ino);
     pthread_mutex_lock(dcache_mu(slot));
     int removed = dcache_find_meta(slot, ino, ci) == NULL;
