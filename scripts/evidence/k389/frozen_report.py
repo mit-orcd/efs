@@ -28,7 +28,9 @@ import k33_daemons as k  # noqa: E402
 assert k.fuse_ok(), 'FUSE unavailable'
 IDS = (1, 2, 3)
 SIZE = 1 << 20
-REPORT_TYPE, MKFS_TYPE, SETTLE_TAG = 67, 95, 42
+REPORT_TYPE, MKFS_TYPE = 67, 95
+SETTLE_TAG = int(os.environ.get('K389_SETTLE_TAG', 91))  # 91 = SETTLE_BATCH (K32: the streams of one group), 42 = single SETTLE
+HOLD_AT = int(os.environ.get('K389_HOLD_AT', 1))  # member that holds the REPORT copy; 2 = the lane primary (no SIGSTOP)
 SETTLE_WAIT_S = int(os.environ.get('K389_SETTLE_WAIT_S', 20))  # 0: skip the wait, so arm B releases inside 30 s
 WINDOW_S = int(os.environ.get('K389_WINDOW_S', 65))  # hold time of the REPORT copy
 work = Path(tempfile.mkdtemp(prefix='efs-k389f-', dir=os.environ.get('TMPDIR')))
@@ -91,7 +93,7 @@ c = k.Cluster(work, 'c', IDS, env)
 try:
     for i in IDS:
         extra = {}
-        if i == 1:
+        if i == HOLD_AT:
             extra['EFS_FAULT_HOLD_REQUEST_FILE'] = str(gate_rep)
         c.start(i, join=None if i == 1 else 1, extra_env=extra)
     c.wait_voters(IDS, lambda i, v: v == {0: (1, 7), 2: (1, 7)}, timeout=120)
@@ -111,15 +113,19 @@ try:
     if mode == 'red':
         os.mkfifo(fifo_rep)
         os.mkfifo(fifo_set)
-        gate_rep.write_text(f'{REPORT_TYPE} -1 0 {fifo_rep}\n')
+        gate_rep.write_text(f'{REPORT_TYPE} 4 8 {fifo_rep}\n')  # count == 8: the REPORT with the chunk records; the first REPORT is size/mtime only (diag)
     step('start the overwriting call')
     p = subprocess.Popen([sys.executable, '-c', CHILD, str(a.path / 'f'), str(work / 'new.bin')],
                          stdout=subprocess.PIPE, text=True)
     procs.append(p)
     if mode == 'red':
-        c.wait_log(1, r'EFS_FAULT_HOLD_REQUEST_FILE holds type=%d' % REPORT_TYPE, timeout=60)
+        c.wait_log(HOLD_AT, r'EFS_FAULT_HOLD_REQUEST_FILE holds type=%d' % REPORT_TYPE, timeout=60)
         held_at = time.monotonic()
-        c.procs[1].send_signal(signal.SIGSTOP)
+        # the REPORT hold unlinked the gate file: arm the settle hold at once, before the call fails, so the client's
+        # ticket settle after the discard is held too (it used to slip through before this was armed)
+        gate_rep.write_text(f'{MKFS_TYPE} 1 {SETTLE_TAG} {fifo_set}\n')
+        if HOLD_AT == 1:
+            c.procs[1].send_signal(signal.SIGSTOP)
         out['report_held'] = True
     text, _ = p.communicate(timeout=240)
     out['call'] = json.loads(text)
@@ -131,19 +137,19 @@ try:
     if mode == 'red':
         # the writer's own member (1) is stopped: the client's settle, if one is sent, waits in its socket. Its gate file
         # was unlinked when the REPORT hold fired; arm the settle hold there for the first settle after the continue.
-        gate_rep.write_text(f'{MKFS_TYPE} 1 {SETTLE_TAG} {fifo_set}\n')
         refuse.unlink()
         wait = WINDOW_S - (time.monotonic() - held_at)
         step(f'id window: {wait:.0f} s more')
         time.sleep(max(0, wait))
-        c.procs[1].send_signal(signal.SIGCONT)
+        if HOLD_AT == 1:
+            c.procs[1].send_signal(signal.SIGCONT)
         try:  # does the client's settle reach the member at all before the REPORT copy runs?
-            c.wait_log(1, r'EFS_FAULT_HOLD_REQUEST_FILE holds type=%d' % MKFS_TYPE, timeout=SETTLE_WAIT_S)
+            c.wait_log(HOLD_AT, r'EFS_FAULT_HOLD_REQUEST_FILE holds type=%d' % MKFS_TYPE, timeout=SETTLE_WAIT_S)
             out['settle_held'] = True
         except AssertionError:
             out['settle_held'] = False
         release(fifo_rep)
-        c.wait_log(1, r'EFS_FAULT_HOLD_REQUEST_FILE dispatched type=%d' % REPORT_TYPE, timeout=30)
+        c.wait_log(HOLD_AT, r'EFS_FAULT_HOLD_REQUEST_FILE dispatched type=%d' % REPORT_TYPE, timeout=30)
         time.sleep(5)  # the copy's run on the members has no log line that says it ended
         got = read_all(b.path / 'f')
         out['peer_len'] = len(got)
