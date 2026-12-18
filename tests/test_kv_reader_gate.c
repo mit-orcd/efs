@@ -20,14 +20,28 @@ static void header(const char *dir,char out[128])
     char path[8192];snprintf(path,sizeof(path),"%s/MANIFEST",dir);
     FILE *f=fopen(path,"r");assert(f && fgets(out,128,f));assert(!fclose(f));
 }
+static unsigned long long fnv_bytes(unsigned long long h,const char *s,size_t n)
+{
+    for(size_t i=0;i<n;i++) h=(h^(unsigned char)s[i])*1099511628211ull;
+    return h;
+}
 static void replace_header(const char *dir,const char *first)
 {
-    /* Keep the segment list, swap only the version line. */
-    char path[8192],body[65536];snprintf(path,sizeof(path),"%s/MANIFEST",dir);
+    /* Keep the segment list, swap only the version line, and recompute the end line (K418: its hash covers the header). */
+    char path[8192],body[65536],rows[65536];snprintf(path,sizeof(path),"%s/MANIFEST",dir);
     FILE *f=fopen(path,"r");assert(f);
     char line[128];assert(fgets(line,sizeof(line),f));
     size_t n=fread(body,1,sizeof(body),f);assert(!fclose(f));
-    f=fopen(path,"w");assert(f && fputs(first,f)>=0 && fwrite(body,1,n,f)==n);assert(!fclose(f));
+    size_t m=0;unsigned long long nrows=0;
+    for(size_t p=0;p<n;){
+        size_t len=0;while(p+len<n && body[p+len]!='\n') len++;
+        len=p+len<n?len+1:len;
+        if(!(len>=4 && !memcmp(body+p,"END ",4))){memcpy(rows+m,body+p,len);m+=len;nrows++;}
+        p+=len;
+    }
+    unsigned long long h=fnv_bytes(1469598103934665603ull,first,strlen(first));
+    h=fnv_bytes(h,rows,m);
+    f=fopen(path,"w");assert(f && fputs(first,f)>=0 && fwrite(rows,1,m,f)==m && fprintf(f,"END %llu %016llx\n",nrows,h)>0);assert(!fclose(f));
 }
 static int cleanup(const char *path,const struct stat *st,int kind,struct FTW *f)
 {(void)st;(void)f;return kind==FTW_DP?rmdir(path):unlink(path);}

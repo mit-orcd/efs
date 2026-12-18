@@ -446,8 +446,18 @@ static void load_bulk(const char *dir, struct plan *pl, int threads)
     snprintf(path, sizeof(path), "%s/MANIFEST", dir);
     FILE *in = fopen(body, "r"), *out = fopen(tmp, "w");
     if (!in || !out) { perror("MANIFEST"); exit(1); }
-    fprintf(out, "KVLSM2 %" PRIu64 " %u\n", next_seq, EFS_KV_READER_SUPPORTED);
-    while (fgets(line, sizeof(line), in)) fputs(line, out);
+    /* K418 end line: row count and FNV-1a 64 over the header and row lines, as kv_lsm.c's manifest_store writes them. */
+    char hdr[64];
+    uint64_t mrows = 0, mh = 1469598103934665603ull;
+    snprintf(hdr, sizeof(hdr), "KVLSM2 %" PRIu64 " %u\n", next_seq, EFS_KV_READER_SUPPORTED);
+    fputs(hdr, out);
+    for (const char *c = hdr; *c; c++) mh = (mh ^ (uint8_t)*c) * 1099511628211ull;
+    while (fgets(line, sizeof(line), in)) {
+        fputs(line, out);
+        mrows++;
+        for (const char *c = line; *c; c++) mh = (mh ^ (uint8_t)*c) * 1099511628211ull;
+    }
+    fprintf(out, "END %" PRIu64 " %016" PRIx64 "\n", mrows, mh);
     fclose(in);
     if (fflush(out) || fsync(fileno(out)) || fclose(out) || rename(tmp, path)) { perror(path); exit(1); }
     unlink(body);

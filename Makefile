@@ -156,7 +156,9 @@ TEST_BINS = tests/test_buf_memory_limit tests/test_telemetry tests/test_rdma_seg
 TEST_SRCS += tests/test_k393_why.c
 TEST_BINS += tests/test_k393_why
 TEST_SRCS += tests/test_iostats_snapshot.c
+TEST_SRCS += tests/test_k393_clock_writer.c tests/test_k393_clock_peer.c
 TEST_BINS += tests/test_iostats_snapshot
+TEST_BINS += tests/test_k393_clock_writer tests/test_k393_clock_peer
 TEST_SRCS += tests/test_tcp_counts.c
 TEST_BINS += tests/test_tcp_counts
 TEST_SRCS += tests/test_tcp_recv_timeout.c
@@ -1094,6 +1096,8 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	./tests/test_store_gc unlimited
 	./tests/test_k340_first_write
 	./tests/test_k393_why
+	./tests/test_k393_clock_writer
+	./tests/test_k393_clock_peer
 	./tests/test_iostats_snapshot
 	python3 tests/test_metrics.py
 	python3 tests/test_metrics_e2e_report.py
@@ -1391,6 +1395,18 @@ tests/test_k393_why: tests/test_k393_why.c src/client/degraded_reason.c src/clie
 
 tests/test_iostats_snapshot: tests/test_iostats_snapshot.c src/server/iostats.c src/server/server_internal.h
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< src/server/iostats.c -lpthread
+
+tests/test_k393_clock_writer: tests/test_k393_clock_writer.c src/server/writer.c src/server/server_internal.h src/common/metrics.c
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< src/common/metrics.c -lpthread
+
+tests/test_k393_clock_peer: tests/test_k393_clock_peer.c src/server/peer_pool.c src/server/server_internal.h
+	$(CC) $(CFLAGS) $(INCLUDES) -Isrc/server -o $@ $< -lpthread
+
+tests/test_k393_clock_writer: tests/test_k393_clock_writer.c src/server/writer.c src/server/server_internal.h src/common/metrics.c
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< src/common/metrics.c -lpthread
+
+tests/test_k393_clock_peer: tests/test_k393_clock_peer.c src/server/peer_pool.c src/server/server_internal.h
+	$(CC) $(CFLAGS) $(INCLUDES) -Isrc/server -o $@ $< -lpthread
 
 tests/test_writer_routing: tests/test_writer_routing.c src/server/writer.c src/server/server_internal.h src/common/metrics.c
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< src/common/metrics.c -lpthread

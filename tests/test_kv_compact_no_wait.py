@@ -18,6 +18,7 @@ code = r'''
 #include "kv_lsm_internal.h"
 #include <assert.h>
 #include <stdio.h>
+#include <string.h>
 #include <unistd.h>
 #define HELD_MS 2000
 static int held, released;
@@ -65,6 +66,10 @@ static void verify(struct efs_kv *kv, uint64_t base) {
 }
 /* A store written with the numbered log alone (the bulk bench tool's, before it wrote every capability): the
  * raise still has to work, and must not wait either. A build without that header keeps its own. */
+static unsigned long long fnvb(unsigned long long h, const char *s, size_t n) {
+    for (size_t i = 0; i < n; i++) h = (h ^ (unsigned char)s[i]) * 1099511628211ull;
+    return h;
+}
 static void fewer_capabilities(const char *dir) {
     char path[4096], body[65536], first[128];
     snprintf(path, sizeof(path), "%s/MANIFEST", dir);
@@ -76,8 +81,22 @@ static void fewer_capabilities(const char *dir) {
     unsigned long long seq;
     unsigned req = 0;
     if (sscanf(first, "KVLSM2 %llu %u", &seq, &req) != 2) return;
+    /* K418: the end line hashes the header, so the rewrite keeps the rows and recomputes "END <rows> <hash>". */
+    char nh[128], rows[65536];
+    size_t m = 0;
+    unsigned long long nrows = 0, h = 1469598103934665603ull;
+    snprintf(nh, sizeof(nh), "KVLSM2 %llu 8\n", seq);
+    h = fnvb(h, nh, strlen(nh));
+    for (size_t p = 0; p < n;) {
+        size_t len = 0;
+        while (p + len < n && body[p + len] != '\n') len++;
+        len = p + len < n ? len + 1 : len;
+        if (!(len >= 4 && !memcmp(body + p, "END ", 4))) { memcpy(rows + m, body + p, len); m += len; nrows++; }
+        p += len;
+    }
+    h = fnvb(h, rows, m);
     f = fopen(path, "w");
-    assert(f && fprintf(f, "KVLSM2 %llu 8\n", seq) > 0 && fwrite(body, 1, n, f) == n && !fclose(f));
+    assert(f && fputs(nh, f) >= 0 && fwrite(rows, 1, m, f) == m && fprintf(f, "END %llu %016llx\n", nrows, h) > 0 && !fclose(f));
 }
 int main(int argc, char **argv) {
     assert(argc == 2 || argc == 3); /* argv[2]: "die" in the held window, or "read" what that left */

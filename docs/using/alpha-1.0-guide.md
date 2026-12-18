@@ -14,15 +14,11 @@ on a trusted network and read the [limitations](../release-notes/alpha-1.0.md).
 
 ## Supported topology
 
-- **Nodes:** at least 3, at most 16 storage nodes (`EFS_MAX_NODES`), each on
-  its **own host**. Several daemons on one host work and are used in tests,
-  but they are not independent failure domains and are not a supported
-  deployment. *Wording pending the user (run map question 1):* decision D48
-  (Nov 10) names the qualified sizes 3, 6 and 9 members, and the user's Nov 21
-  rule says a run needs no particular host. If A3 and A4 are reworded to
-  those, this bullet says: qualified sizes are 3, 6 and 9 members, one host
-  with private ports is enough for a run, and a production cluster still wants
-  one member per host. If A4 stays as written, this bullet stays as it is.
+- **Nodes:** at least 3, at most 16 storage nodes (`EFS_MAX_NODES`). Alpha 1.0 is
+  qualified at 3, 6 and 9 members ([D48](../status/decisions.md), [D60](../status/decisions.md) question 1);
+  a qualification run may place them on one host with private ports. A production
+  cluster still wants one member per host: several daemons on one host are not
+  independent failure domains.
 - **Protection:** 2+1 only. Every chunk is two data fragments and one
   parity fragment on three distinct nodes; one node can be lost. Four or
   more nodes add capacity and spread work; they do **not** add protection
