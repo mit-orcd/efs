@@ -29,6 +29,12 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+## D145 — Accepted for alpha 1.0: a file can appear after open() or mknod() returned EIO with no majority reachable (user, Dec 17)
+
+Relayed by fable. Question: "Accept for 1.0 that a file can appear after open() returned EIO with no majority reachable?" Shown with it: the file can appear later in two ways: (1) no majority of servers was reachable and a server that still holds the request carries it out when the majority returns; (2) the mount is unmounted before the servers have answered the client's cancellation; the unmount makes one last attempt, gives up and reports itself as not clean (exit status 1 and a log line naming the file). "Both have the same outcome, so one answer covers both." Answer: "Accept as limit".
+
+Scope (fable): only an attempted create whose call returned EIO with no member answering inside the bound, or whose cancellation was dropped at an unmount reported not clean. Not covered: a name appearing after EIO on a cluster whose members answer (that is K372 itself, still blocking until its fix lands), and bytes kept after EIO (D131, L41). Release-note line L44 applies once K372's fix (the cancellation answered by the member: receipt or seal, K372 design page) is in devel; K372's design section 9 stands with its condition that the not-clean unmount gives the same signal as L41's drain.
+
 ## D144 — An unanswered file creation returns EIO, not EBUSY (user, Dec 17)
 
 Relayed by fable. Question: "Should a file creation that gets no answer in 30 s return EIO instead of EBUSY?" Shown: open() with O_CREAT returns EIO instead of EBUSY when the existing 30 s wait (or the caller's deadline) runs out; a request not yet sent at that point is cancelled; no new limit, retry or timeout; K372 stays open and blocking because a request already sent can still create the file (wave 814 check: 3 of 13). Answer: "Yes, return EIO". Covers Codex commits 10442669c and 50aeb4d69, to land without their scripts/evidence/k372/retained.py hunks once claude/val-d is green on Linux (make -i test against devel, tsan); client only, no protocol number. Not covered: mknod() keeping EBUSY in the same situation (to the user after val-d's explanation), and the write-retry experiment (120c6795d plus the three lines of f70160513).
