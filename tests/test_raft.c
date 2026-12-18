@@ -4791,6 +4791,59 @@ static int run_unmatched(void)
 
 /* The Raft mechanism behind the K389 route 3 hold (raft_host.c host_propose_impl): an entry appended with
  * efs_raft_propose_local is not sent and does not commit until efs_raft_submit covers it; heartbeats then commit it. */
+#if EFS_FAULTS
+/* K389 hold cap (EFS_FAULTS): while the first entry is held, a second proposal submitted on the group must not send or
+ * commit it. The ceiling stays below the held index; releasing lifts it, and both commit in order. */
+static void test_k389_ceiling_holds_second(void)
+{
+    struct net n = { .n = 3 };
+    struct efs_raft_store *st[3];
+    struct app app[3];
+    struct efs_raft_cfg cfg;
+    int i, lid;
+    uint8_t ca = 'G', cb = 'H';
+    uint64_t ia = 0, ib = 0;
+    char msg[160];
+
+    memset(app, 0, sizeof(app));
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.n = 3;
+    cfg.send = send_now;
+    cfg.net = &n;
+    cfg.apply = apply_cmd;
+    for (i = 0; i < 3; i++) {
+        st[i] = efs_raft_mem_create();
+        cfg.id = i;
+        cfg.store = st[i];
+        cfg.store_ctx = st[i];
+        cfg.election_ticks = (uint32_t)(4 + i * 4);
+        cfg.heartbeat_ticks = 1;
+        cfg.app = &app[i];
+        n.r[i] = test_raft_new(&cfg);
+    }
+    CHECK(elect(&n, 20) == 1, "elect");
+    lid = leader_id(&n);
+    CHECK(efs_raft_propose_local(n.r[lid], &ca, 1, &ia) == EFS_OK && ia > 0, "first held append");
+    CHECK(efs_raft_fault_ceiling(n.r[lid], ia - 1) == EFS_OK, "cap below the held index");
+    CHECK(efs_raft_propose_local(n.r[lid], &cb, 1, &ib) == EFS_OK && ib == ia + 1, "second append");
+    CHECK(efs_raft_submit(n.r[lid], ib) == EFS_OK, "submit of the second while the first is held");
+    elect(&n, 8);
+    snprintf(msg, sizeof(msg), "held index %llu committed while held (commit %llu)",
+             (unsigned long long)ia, (unsigned long long)efs_raft_commit(n.r[lid]));
+    CHECK(efs_raft_commit(n.r[lid]) < ia, msg);
+    CHECK(efs_raft_fault_ceiling(n.r[lid], 0) == EFS_OK, "release lifts the cap");
+    CHECK(efs_raft_submit(n.r[lid], ia) == EFS_OK, "submit of the held entry");
+    elect(&n, 8);
+    CHECK(efs_raft_commit(n.r[lid]) >= ib, "both commit after release");
+    CHECK(app[lid].last == cb, "second applied last, after the first");
+    for (i = 0; i < 3; i++) {
+        efs_raft_free(n.r[i]);
+        efs_raft_mem_free(st[i]);
+    }
+}
+
+#endif
+
 static void test_propose_local_submit_commits(void)
 {
     struct net n = { .n = 3 };
@@ -4834,6 +4887,9 @@ int main(int argc, char **argv)
 {
     run_init(argc, argv);
     RUN(test_propose_local_submit_commits);
+#if EFS_FAULTS
+    RUN(test_k389_ceiling_holds_second);
+#endif
     for (ack_window_fixture_mode=0;ack_window_fixture_mode<(g_list?1:2);ack_window_fixture_mode++) {
         RUN(test_wall_heartbeat_coarse_pump);
         RUN(test_note_durable_without_apply);

@@ -162,6 +162,11 @@ struct efs_raft {
     int ae_capped;
     uint64_t send_idx;
     uint64_t durable_idx;
+#if EFS_FAULTS
+    /* K389 hold (test only): while nonzero, the send ceiling never rises above it;
+     * fault_pending is the highest index submitted above it, sent when the cap lifts. */
+    uint64_t fault_ceiling, fault_pending;
+#endif
 };
 
 
@@ -703,10 +708,23 @@ static int append_local(struct efs_raft *r, uint64_t term, const uint8_t *cmd,
  * follower whose stale tail sits at that index answers match = last_i.
  * try_commit then commits an entry that follower does not hold
  * (Sep 30, group 0 index 437638). */
+static void send_ceiling_raise(struct efs_raft *r, uint64_t ix)
+{
+#if EFS_FAULTS
+    if (r->fault_ceiling && ix > r->fault_ceiling) {
+        if (ix > r->fault_pending)
+            r->fault_pending = ix;
+        ix = r->fault_ceiling;
+    }
+#endif
+    if (ix > r->send_idx)
+        r->send_idx = ix;
+}
+
 static void send_idx_cover(struct efs_raft *r, uint64_t ix)
 {
-    if (r->ae_capped && ix > r->send_idx)
-        r->send_idx = ix;
+    if (r->ae_capped)
+        send_ceiling_raise(r, ix);
 }
 
 static void ae_inflight_set(struct efs_raft *r, int to, uint64_t ni,
@@ -3100,13 +3118,33 @@ int efs_raft_submit(struct efs_raft *r, uint64_t idx)
     if (r->role != EFS_RAFT_LEADER)
         return EFS_ERR_NOT_PRIMARY;
     efs_raft_arm_durable(r);
-    if (idx > r->send_idx)
-        r->send_idx = idx;
+    send_ceiling_raise(r, idx);
     /* Do not transmit here. The caller still holds the state-machine
      * lock, so a send now would be this one entry; the pump flushes
      * every index covered by send_idx in one batch. */
     return EFS_OK;
 }
+
+#if EFS_FAULTS
+int efs_raft_fault_ceiling(struct efs_raft *r, uint64_t idx)
+{
+    uint64_t pending;
+
+    if (!r)
+        return EFS_ERR_INVAL;
+    if (idx) {
+        r->fault_ceiling = idx;
+        if (r->send_idx > idx)
+            r->send_idx = idx;
+        return EFS_OK;
+    }
+    pending = r->fault_pending;
+    r->fault_ceiling = 0;
+    r->fault_pending = 0;
+    send_ceiling_raise(r, pending);
+    return EFS_OK;
+}
+#endif
 
 int efs_raft_flush(struct efs_raft *r)
 {

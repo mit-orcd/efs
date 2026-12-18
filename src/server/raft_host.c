@@ -7207,13 +7207,20 @@ static int host_propose_impl(struct efs_raft_host *h, uint8_t group,
             if (held && rc == EFS_OK) {
                 /* h->mu is released while held: heartbeats and replies keep running. Released, the entry is submitted. */
                 if (idx) *idx = held_ix;
+                /* The send ceiling stays below held_ix while held: other proposals cannot send or commit it. */
+                efs_raft_fault_ceiling(r, held_ix - 1);
                 fprintf(stderr, "k389-held type=%u index=%llu\n", (unsigned)cmd[0], (unsigned long long)held_ix);
                 pthread_mutex_unlock(&h->mu);
                 host_fault_hold_file("EFS_FAULT_RAFT_GIVEUP_FIFO");
                 pthread_mutex_lock(&h->mu);
                 fprintf(stderr, "k389-released type=%u index=%llu\n", (unsigned)cmd[0], (unsigned long long)held_ix);
                 r = host_group_retired(h, group) ? NULL : group_raft(h, group);
-                rc = !r || efs_raft_role(r) != EFS_RAFT_LEADER ? EFS_ERR_NOT_PRIMARY : efs_raft_submit(r, held_ix);
+                if (!r || efs_raft_role(r) != EFS_RAFT_LEADER) {
+                    rc = EFS_ERR_NOT_PRIMARY;
+                } else {
+                    efs_raft_fault_ceiling(r, 0);
+                    rc = efs_raft_submit(r, held_ix);
+                }
             }
 #endif
             if (rc == EFS_OK && term)
