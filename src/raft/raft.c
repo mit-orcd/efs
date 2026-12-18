@@ -5,11 +5,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include "efs/telemetry.h"
-#if EFS_FAULTS
-#include <errno.h>
-#include <fcntl.h>
-#include <unistd.h>
-#endif
 
 struct recv_replies {
     struct { int to, success, probe, busy, starved; uint64_t match, read; } reply[EFS_RAFT_RECV_MAX];
@@ -168,6 +163,11 @@ struct efs_raft {
     int ae_capped;
     uint64_t send_idx;
     uint64_t durable_idx;
+#if EFS_FAULTS
+    /* K389 hold (test only): while nonzero, the send ceiling never rises above it;
+     * fault_pending is the highest index submitted above it, sent when the cap lifts. */
+    uint64_t fault_ceiling, fault_pending;
+#endif
 };
 
 
@@ -721,10 +721,23 @@ static int append_local(struct efs_raft *r, uint64_t term, const uint8_t *cmd,
  * follower whose stale tail sits at that index answers match = last_i.
  * try_commit then commits an entry that follower does not hold
  * (Sep 30, group 0 index 437638). */
+static void send_ceiling_raise(struct efs_raft *r, uint64_t ix)
+{
+#if EFS_FAULTS
+    if (r->fault_ceiling && ix > r->fault_ceiling) {
+        if (ix > r->fault_pending)
+            r->fault_pending = ix;
+        ix = r->fault_ceiling;
+    }
+#endif
+    if (ix > r->send_idx)
+        r->send_idx = ix;
+}
+
 static void send_idx_cover(struct efs_raft *r, uint64_t ix)
 {
-    if (r->ae_capped && ix > r->send_idx)
-        r->send_idx = ix;
+    if (r->ae_capped)
+        send_ceiling_raise(r, ix);
 }
 
 static void ae_inflight_set(struct efs_raft *r, int to, uint64_t ni,
@@ -3091,26 +3104,6 @@ int efs_raft_propose(struct efs_raft *r, const uint8_t *cmd, uint32_t clen,
         return rc;
     if (index_out)
         *index_out = ix;
-#if EFS_FAULTS
-    /* K389 route 3: the first entry whose first byte is EFS_FAULT_RAFT_GIVEUP_TYPE (decimal) is held after its append and
-     * before it is sent, so it is uncommitted while held; the FIFO EFS_FAULT_RAFT_GIVEUP_FIFO releases it (one byte). Once. */
-    {
-        static int fired;
-        const char *want = getenv("EFS_FAULT_RAFT_GIVEUP_TYPE"), *gate = getenv("EFS_FAULT_RAFT_GIVEUP_FIFO");
-        if (want && gate && clen && cmd[0] == (uint8_t)strtoul(want, NULL, 10) &&
-            !__atomic_exchange_n(&fired, 1, __ATOMIC_SEQ_CST)) {
-            char b;
-            int fd;
-            fprintf(stderr, "k389-held type=%u index=%llu\n", (unsigned)cmd[0], (unsigned long long)ix);
-            while ((fd = open(gate, O_RDONLY)) < 0 && errno == EINTR) {}
-            if (fd >= 0) {
-                while (read(fd, &b, 1) < 0 && errno == EINTR) {}
-                close(fd);
-            }
-            fprintf(stderr, "k389-released type=%u index=%llu\n", (unsigned)cmd[0], (unsigned long long)ix);
-        }
-    }
-#endif
     /* This synchronous append is covered even while the current quorum is
      * solo. Later learners must receive its committed tail before promotion. */
     send_idx_cover(r, ix);
@@ -3166,13 +3159,56 @@ int efs_raft_submit(struct efs_raft *r, uint64_t idx)
     if (r->role != EFS_RAFT_LEADER)
         return EFS_ERR_NOT_PRIMARY;
     efs_raft_arm_durable(r);
-    if (idx > r->send_idx)
-        r->send_idx = idx;
+    send_ceiling_raise(r, idx);
     /* Do not transmit here. The caller still holds the state-machine
      * lock, so a send now would be this one entry; the pump flushes
      * every index covered by send_idx in one batch. */
     return EFS_OK;
 }
+
+#if EFS_FAULTS
+/* K389 hold check: a hold at held_ix caps the ceiling at held_ix-1. Index 1 would cap at 0, which lifts the cap, so
+ * it is refused (EFS_ERR_INVAL, nothing set); the caller submits instead. */
+int efs_raft_fault_cap(struct efs_raft *r, uint64_t held_ix)
+{
+    if (!r)
+        return EFS_ERR_INVAL;
+    if (held_ix <= 1)
+        return EFS_ERR_INVAL;
+    return efs_raft_fault_ceiling(r, held_ix - 1);
+}
+
+int efs_raft_fault_ceiling(struct efs_raft *r, uint64_t idx)
+{
+    uint64_t pending;
+
+    if (!r)
+        return EFS_ERR_INVAL;
+    if (idx) {
+        r->fault_ceiling = idx;
+        if (r->send_idx > idx)
+            r->send_idx = idx;
+        return EFS_OK;
+    }
+    pending = r->fault_pending;
+    r->fault_ceiling = 0;
+    r->fault_pending = 0;
+    send_ceiling_raise(r, pending);
+    return EFS_OK;
+}
+
+/* K389 release: lift the cap first, whatever the outcome (a left-over cap clamps every later send). Then submit
+ * the held entry only if this node still leads in the term the entry was proposed in. */
+int efs_raft_fault_release(struct efs_raft *r, uint64_t held_ix, uint64_t held_term)
+{
+    if (!r)
+        return EFS_ERR_NOT_PRIMARY;
+    efs_raft_fault_ceiling(r, 0);
+    if (efs_raft_role(r) != EFS_RAFT_LEADER || efs_raft_term(r) != held_term)
+        return EFS_ERR_NOT_PRIMARY;
+    return efs_raft_submit(r, held_ix);
+}
+#endif
 
 int efs_raft_flush(struct efs_raft *r)
 {

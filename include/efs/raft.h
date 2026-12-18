@@ -292,6 +292,14 @@ int efs_raft_propose_local(struct efs_raft *r, const uint8_t *cmd,
                            uint32_t clen, uint64_t *index_out);
 void efs_raft_arm_durable(struct efs_raft *r);
 int efs_raft_submit(struct efs_raft *r, uint64_t idx);
+#if EFS_FAULTS
+/* K389 hold (test only): cap the send ceiling at idx (0 lifts the cap). Caller holds the lock. */
+int efs_raft_fault_ceiling(struct efs_raft *r, uint64_t idx);
+/* K389 hold check: EFS_OK sets the cap at held_ix-1; EFS_ERR_INVAL (held_ix <= 1) sets nothing, the caller submits. */
+int efs_raft_fault_cap(struct efs_raft *r, uint64_t held_ix);
+/* K389 release: lift the cap, then submit held_ix only if r still leads in held_term; else EFS_ERR_NOT_PRIMARY. */
+int efs_raft_fault_release(struct efs_raft *r, uint64_t held_ix, uint64_t held_term);
+#endif
 /* Send every entry covered by efs_raft_submit, one batch per peer.
  * No empty heartbeat. Caller holds the lock. */
 int efs_raft_flush(struct efs_raft *r);

@@ -7015,6 +7015,17 @@ static int host_fault_resolve_held(uint8_t group, const uint8_t *cmd, uint32_t c
         fprintf(stderr, "host-fault: K208 %s held, group %u\n", decide ? "DECIDE" : "RESOLVE", group);
     return held;
 }
+/* K389 route 3 (test-only): the first command whose first byte is EFS_FAULT_RAFT_GIVEUP_TYPE (decimal) is appended without
+ * being sent and held outside h->mu until EFS_FAULT_RAFT_GIVEUP_FIFO yields a byte; the entry is uncommitted while held.
+ * Returns 1 once per process for the matching command. */
+static int host_giveup_held(const uint8_t *cmd, uint32_t clen)
+{
+    static int fired;
+    const char *want = getenv("EFS_FAULT_RAFT_GIVEUP_TYPE");
+    if (!want || !getenv("EFS_FAULT_RAFT_GIVEUP_FIFO") || !clen || cmd[0] != (uint8_t)strtoul(want, NULL, 10))
+        return 0;
+    return !__atomic_exchange_n(&fired, 1, __ATOMIC_SEQ_CST);
+}
 #endif
 
 static int host_propose_impl(struct efs_raft_host *h, uint8_t group,
@@ -7184,7 +7195,46 @@ static int host_propose_impl(struct efs_raft_host *h, uint8_t group,
             return rc;
         }
         if (efs_raft_role(r) == EFS_RAFT_LEADER) {
+#if EFS_FAULTS
+            uint64_t held_ix = 0, held_term = 0;
+            struct efs_raft *held_r = NULL;
+            int held = !solo && host_giveup_held(cmd, clen);
+            if (held)
+                rc = efs_raft_propose_local(r, cmd, clen, &held_ix);
+            else
+#endif
             rc = efs_raft_propose(r, cmd, clen, idx);
+#if EFS_FAULTS
+            if (held && rc == EFS_OK && efs_raft_fault_cap(r, held_ix) != EFS_OK) {
+                /* The cap would be 0 (held_ix 1), which lifts it: refuse the hold and submit now. */
+                fprintf(stderr, "k389-hold-refused index=%llu (cap would be 0)\n", (unsigned long long)held_ix);
+                if (idx) *idx = held_ix;
+                rc = efs_raft_submit(r, held_ix);
+            } else if (held && rc == EFS_OK) {
+                /* h->mu is released while held: heartbeats and replies keep running. Released, the entry is submitted. */
+                if (idx) *idx = held_ix;
+                /* efs_raft_fault_cap (above) set the ceiling below held_ix: other proposals cannot send or commit it. */
+                held_term = efs_raft_term(r);
+                held_r = r;
+                fprintf(stderr, "k389-held type=%u index=%llu\n", (unsigned)cmd[0], (unsigned long long)held_ix);
+                pthread_mutex_unlock(&h->mu);
+                host_fault_hold_file("EFS_FAULT_RAFT_GIVEUP_FIFO");
+                pthread_mutex_lock(&h->mu);
+                fprintf(stderr, "k389-released type=%u index=%llu\n", (unsigned)cmd[0], (unsigned long long)held_ix);
+                /* The replica that took the hold stays attached when retired (host_retire_check only sets the flag), so
+                 * its cap is lifted here whatever the flag says; a retired replica never submits. Detached: nothing to lift. */
+                r = group_raft(h, group);
+                if (r && r == held_r && host_group_retired(h, group)) {
+                    efs_raft_fault_ceiling(r, 0);
+                    rc = EFS_ERR_NOT_PRIMARY;
+                } else if (r && r == held_r) {
+                    /* Lifts the cap, then submits only if still leader in held_term (a step-down and re-election truncates held_ix). */
+                    rc = efs_raft_fault_release(r, held_ix, held_term);
+                } else {
+                    rc = EFS_ERR_NOT_PRIMARY;
+                }
+            }
+#endif
             if (rc == EFS_OK && term)
                 *term = efs_raft_term(r);
             /* No hold: append fsynced before propose returned. */
