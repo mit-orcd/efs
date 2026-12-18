@@ -15350,6 +15350,10 @@ static void *host_query_thread(void *ctx)
         if (!efs_query_refresh_due_reason(now,first_dirty,last_attempt,dirty,initial,failed,cut_retry,
                                    HOST_QUERY_N,host_query_interval_ms)) continue;
         last_attempt=now;
+        /* The start of this attempt, in the header a reader sees under query_lock: a build is running
+         * while build_started_ns is later than built_ns (both from now_ns()). Kept at publish below. */
+        pthread_rwlock_wrlock(&h->query_lock);h->query_view.build_started_ns=now_ns();
+        pthread_rwlock_unlock(&h->query_lock);
         struct efs_kv_lsm_snapshot *source=NULL;
         struct efs_server_query_view view={0};
         uint64_t revisions[4096],import_generation[HOST_NGROUPS];
@@ -15452,6 +15456,7 @@ static void *host_query_thread(void *ctx)
             view.build_ms=query_mono_ms()-now;
             view.generation=h->query_view.generation+1;
             view.lag_sample_ms=query_mono_ms();view.lag_sample_ns=now_ns();
+            view.build_started_ns=h->query_view.build_started_ns;
             h->query_view=view;
             struct efs_query_rollup root={0};
             int root_rc=efs_query_catalog_stats(candidate,EFS_ROOT_INO,&root);
@@ -15664,16 +15669,16 @@ static int query_command_begin(struct query_request *q)
 {
     const struct efs_server_query_view *v=q->view;
     const char *op=q->req->operation==EFS_QUERY_STATS ? "stats" : q->req->operation==EFS_QUERY_LS ? "ls" : "find";
-    char header[1024];
+    char header[2048];
     uint64_t pending_age=v->pending_since_ms && v->lag_sample_ms>=v->pending_since_ms ? v->lag_sample_ms-v->pending_since_ms : 0;
     unsigned interval_ms=__atomic_load_n(&host_query_interval_ms,__ATOMIC_RELAXED);
     int n=snprintf(header,sizeof(header),
         "{\"version\":1,\"operation\":\"%s\",\"complete\":true,\"expiry\":\"unavailable\","
-        "\"snapshot\":{\"boot_id\":%llu,\"generation\":%llu,\"source_ns\":%llu,\"built_ns\":%llu,"
+        "\"snapshot\":{\"boot_id\":%llu,\"generation\":%llu,\"source_ns\":%llu,\"built_ns\":%llu,\"build_started_ns\":%llu,"
         "\"applied_g0\":%llu,\"applied_g2\":%llu,\"term_g0\":%llu,\"term_g2\":%llu,"
         "\"refresh_error\":%d,\"refresh_n\":%d,\"refresh_ms\":%d,\"refresh_min_ms\":%d,\"pending_changes_at_least\":%llu,\"pending_age_ms_at_sample\":%llu,\"lag_sample_ns\":%llu,\"refresh_overdue\":%s},",
         op,(unsigned long long)v->boot_id,(unsigned long long)v->generation,
-        (unsigned long long)v->source_ns,(unsigned long long)v->built_ns,
+        (unsigned long long)v->source_ns,(unsigned long long)v->built_ns,(unsigned long long)v->build_started_ns,
         (unsigned long long)v->applied[0],(unsigned long long)v->applied[1],
         (unsigned long long)v->terms[0],(unsigned long long)v->terms[1],q->reply->refresh_error,
         HOST_QUERY_N,(int)interval_ms,(int)interval_ms,(unsigned long long)v->pending_changes,

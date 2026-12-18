@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The .efs query cases judge content; their ceiling comes from the catalog."""
+"""The .efs query cases judge content; their waits are judged by the catalog's own build timing."""
 import importlib.util,json,subprocess,tempfile,unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -9,8 +9,10 @@ suite=importlib.util.module_from_spec(spec);spec.loader.exec_module(suite)
 
 HIT=[{'path_hex':b'report.txt'.hex()}]
 
-def reply(generation,entries=(),boot_id=7,period=60,build_ms=40):
-    return {'snapshot':{'boot_id':boot_id,'generation':generation,'refresh_ms':period*1000},
+def reply(generation,entries=(),boot_id=7,period=60,build_ms=40,start=0.0,built=0.0):
+    """start and built are seconds on the test clock, as the server's build_started_ns and built_ns (ns)."""
+    return {'snapshot':{'boot_id':boot_id,'generation':generation,'refresh_ms':period*1000,
+                        'build_started_ns':int(start*1e9),'built_ns':int(built*1e9)},
             'build':{'total_ms':build_ms},'entries':list(entries)}
 
 class QueryCase(unittest.TestCase):
@@ -40,42 +42,70 @@ class QueryCase(unittest.TestCase):
         self.assertIn(message,str(failed.exception))
         return self.ended[0]
 
-    def test_second_refresh_is_judged_on_content_and_timed(self):
-        self.run_case(find=lambda t:reply(4) if t<50 else reply(5) if t<110 else reply(6,HIT))
+    def test_healthy_catalog_publishes_on_its_cadence(self):
+        # Each build runs 2 s and reports 2 s: starts at 60 s, publishes at 62 s; starts at 120 s, publishes the file at 122 s.
+        def healthy(t):
+            if t<60:return reply(4)
+            if t<62:return reply(4,start=60)
+            if t<120:return reply(5,start=60,built=62,build_ms=2000)
+            if t<122:return reply(5,start=120,built=62,build_ms=2000)
+            return reply(6,HIT,start=120,built=122,build_ms=2000)
+        self.run_case(find=healthy)
+        self.assertRegex(suite._CASE_NOTE,r'^write to visible 12[0-9]\.\d s$')
+
+    def test_no_build_start_fails_one_period_and_poll_after_the_write(self):
+        t=self.fails('no build started within one period plus poll',find=lambda t:reply(4))
+        self.assertTrue(60<t<63)
+
+    def test_period_is_the_catalogs_own(self):
+        self.assertLess(self.fails('no build started',find=lambda t:reply(4,period=2)),6)
+
+    def test_running_build_never_publishing_is_bounded_only_by_the_case_wall(self):
+        t=self.fails('runner',find=lambda t:reply(4,start=60 if t>=60 else 0),wall=300)
+        self.assertGreater(t,290)
+
+    def test_slow_publish_inside_its_own_allowance_passes(self):
+        # A 30 s build started at 60 s and published at 115 s: 55 s after its start, inside 2 * (30 s + poll).
+        self.run_case(find=lambda t:reply(4) if t<60 else reply(4,start=60) if t<115 else reply(5,HIT,start=60,built=115,build_ms=30000))
         self.assertRegex(suite._CASE_NOTE,r'^write to visible 11[0-9]\.\d s$')
 
-    def test_two_refreshes_without_the_file_fail_at_once(self):
-        t=self.fails('two catalog refreshes',find=lambda t:reply(4 if t<5 else 5 if t<9 else 6))
-        self.assertLess(t,11)
+    def test_publish_late_for_its_own_build_fails(self):
+        self.fails('published late for its own build',
+                   find=lambda t:reply(4) if t<60 else reply(4,start=60) if t<130 else reply(5,HIT,start=60,built=130,build_ms=1000))
 
-    def test_no_publish_fails_at_the_five_period_cap(self):
-        t=self.fails('published nothing within 5 periods',find=lambda t:reply(4))
+    def test_running_build_longer_than_twice_its_own_reported_time_fails(self):
+        # Reported as 1 s, but it started at 40 s and published at 62 s: the publish rule passes (62 s is inside 63 s), the start rule does not.
+        self.fails('running build took longer than twice its own build time',
+                   find=lambda t:reply(4) if t<40 else reply(4,start=40) if t<62 else reply(5,HIT,start=40,built=62,build_ms=1000))
+
+    def test_second_refresh_without_the_file_fails(self):
+        # Gen 5 publishes at 6 s and gen 6 at 62 s, both without the file: two refreshes after the write.
+        def stream(t):
+            if t<5:return reply(4)
+            if t<6:return reply(4,start=5)
+            if t<61:return reply(5,start=5,built=6)
+            if t<62:return reply(5,start=61,built=6)
+            return reply(6,start=61,built=62)
+        self.fails('two catalog refreshes',find=stream)
+
+    def test_unindexed_directory_is_judged_by_the_root_snapshot(self):
+        self.fails('two catalog refreshes',find=lambda t:None,
+                   stats=lambda t:reply(4 if t<5 else 5 if t<9 else 6,start=0 if t<5 else 5 if t<9 else 8,built=0 if t<5 else 6 if t<9 else 9))
+
+    def test_no_snapshot_at_all_stops_at_five_default_periods(self):
+        t=self.fails('reported no snapshot in 5 periods',find=lambda t:None)
         self.assertTrue(300<t<306)
 
-    def test_cap_follows_the_period(self):
-        self.assertLess(self.fails('published nothing within 5 periods',find=lambda t:reply(4,period=2)),12)
-
-    def test_publish_is_judged_by_its_own_build(self):
-        # A 30 s publish at 120 s is inside 60 s + 2 * (30 s + poll); at 130 s it is late for its own build.
-        self.run_case(find=lambda t:reply(4) if t<120 else reply(5,HIT,build_ms=30000))
-        self.assertRegex(suite._CASE_NOTE,r'^write to visible 12[0-9]\.\d s$')
-        self.fails('published late for its own build',find=lambda t:reply(4) if t<130 else reply(5,build_ms=30000))
-
-    def test_earlier_fast_builds_do_not_judge_a_slow_publish(self):
-        # The served snapshot was built in 10 ms; the publish after the write took 30 s and lands at 110 s,
-        # inside its own allowance (60 s + 2 * (30 s + poll)). The old rule judged it by the 10 ms build and failed at 62 s.
-        self.run_case(find=lambda t:reply(4,build_ms=10) if t<110 else reply(5,HIT,build_ms=30000))
-        self.assertRegex(suite._CASE_NOTE,r'^write to visible 11[0-9]\.\d s$')
+    def test_missing_build_start_fails_closed(self):
+        bad=lambda t:{'snapshot':{'boot_id':7,'generation':4,'refresh_ms':60000,'built_ns':0},'build':{'total_ms':1},'entries':[]}
+        with self.assertRaises(KeyError):
+            self.run_case(find=bad)
 
     def test_another_publisher_keeps_its_own_count(self):
         replies=iter([reply(4),reply(9,boot_id=8),reply(5,HIT)])
         self.run_case(find=lambda t:next(replies))
 
-    def test_unindexed_directory_is_judged_by_the_root_snapshot(self):
-        self.fails('two catalog refreshes',find=lambda t:None,
-                   stats=lambda t:reply(4 if t<5 else 5 if t<9 else 6))
-
-    def test_no_catalog_at_all_ends_at_the_runner_wall(self):
+    def test_no_catalog_reply_ends_at_the_runner_wall(self):
         self.assertLess(self.fails('runner',find=lambda t:None,wall=30),30)
 
     def test_other_command_failure_stays_hard(self):

@@ -2878,42 +2878,59 @@ def efs_query(argv, deadline):
         return None
 
 
-EFS_CATALOG_CAP_PERIODS = 5  # no publish after the write within five refresh periods fails the case
+EFS_CATALOG_CAP_PERIODS = 5  # the stop for a catalog that reports no snapshot at all
+EFS_QUERY_DEFAULT_PERIOD_S = 60  # EFS_QUERY_REFRESH_MS default (docs/using/efs-commands.md), used only with no snapshot
 
 
 def efs_wait_content(argv, d, deadline, has_content):
     """Poll an .efs query, called right after the write it must show, until its
     snapshot has the content. The catalog's generation is the refresh signal:
     the next one may have captured the tree before the write, the one after
-    cannot have, so that one lacking the content fails the case. A publish is
-    judged by its own build: the allowance for the wait it ends is 2 * (that
-    publish's build time + poll), so a build that is slow only under load is
-    not measured by an earlier, faster one. Before the first publish the wait
-    has no build to judge, so only the five-period cap can end it."""
+    cannot have, so that one lacking the content fails the case.
+
+    The catalog reports its own build start (build_started_ns; a build is running
+    while it is later than built_ns), so each judgement uses a build's own timing:
+    - no build starts within one period plus poll after the previous change
+      (the write, or the last publish) fails;
+    - a running build that publishes later than 2 * (its own reported build time
+      + poll) after its start fails, and so does a publish later than one period
+      plus 2 * (its build + poll) after the previous change;
+    - a catalog that reports no snapshot at all is stopped after five default
+      periods. A running build that never publishes is bounded only by the case
+      deadline (the runner's wall)."""
     global _CASE_NOTE
     written = changed = time.monotonic()
     mount = os.path.abspath(d)
     while not os.path.ismount(mount):
         mount = os.path.dirname(mount)
     root_stats = [sys.executable, os.path.join(mount, ".efs", "stats"), "--json"]
-    first, latest = {}, {}  # publisher boot_id -> generation at the write, latest seen
+    first, latest, start, started_at = {}, {}, {}, {}  # per boot: first generation, latest, build start, when seen
     poll = 0.0
     while True:
         started = time.monotonic()
         result = efs_query(argv, deadline)
-        if result is not None and has_content(result):
-            _CASE_NOTE = "write to visible %.1f s" % (time.monotonic() - written)
-            return
         # A directory not indexed yet carries no snapshot: read the root's.
         reply = result if result is not None else efs_query(root_stats, deadline)
         now = time.monotonic()
         poll = max(poll, now - started + .5)
-        if reply is not None:
+        # Every reply is judged, including one that already shows the content: a publish that carries the
+        # write must still meet its own build's allowance.
+        if reply is None:
+            if now - written > EFS_CATALOG_CAP_PERIODS * EFS_QUERY_DEFAULT_PERIOD_S:
+                raise Fail("catalog reported no snapshot in %d periods" % EFS_CATALOG_CAP_PERIODS)
+        else:
             snap = reply["snapshot"]
             boot, generation = snap["boot_id"], snap["generation"]
             period = snap["refresh_ms"] / 1000
+            build_start = snap["build_started_ns"]  # missing: KeyError, the case fails closed
             first.setdefault(boot, generation)
             latest.setdefault(boot, generation)
+            if boot not in start:  # a build already running at the write was seen at the write
+                start[boot] = build_start
+                if build_start > snap["built_ns"]:
+                    started_at[boot] = now
+            elif build_start != start[boot]:
+                start[boot], started_at[boot] = build_start, now
             why = "period %g s, %.1f s after the write: %s" % (period, now - written, result)
             if latest[boot] != generation:  # a publish
                 publish_build = reply["build"]["total_ms"] / 1000
@@ -2921,12 +2938,19 @@ def efs_wait_content(argv, d, deadline, has_content):
                 why = "period %g s, allowance %.1f s (publish build %.1f s), %.1f s after the write: %s" % (
                     period, allowance, publish_build, now - written, result)
                 if now - changed > period + allowance:
-                    raise Fail("catalog published late for its own build; " + why)
+                    raise Fail("published late for its own build; " + why)
+                seen = started_at.get(boot)
+                if seen is not None and seen >= changed and now - seen > allowance:
+                    raise Fail("running build took longer than twice its own build time; " + why)
                 latest[boot], changed = generation, now
-            if generation >= first[boot] + 2:
+            if generation >= first[boot] + 2 and not (result is not None and has_content(result)):
                 raise Fail("two catalog refreshes after the write, still missing; " + why)
-            if latest[boot] == first[boot] and now - written > EFS_CATALOG_CAP_PERIODS * period:
-                raise Fail("catalog published nothing within %d periods; %s" % (EFS_CATALOG_CAP_PERIODS, why))
+            seen = started_at.get(boot)
+            if (seen is None or seen < changed) and now - changed > period + poll:
+                raise Fail("no build started within one period plus poll after the previous change; " + why)
+        if result is not None and has_content(result):
+            _CASE_NOTE = "write to visible %.1f s" % (time.monotonic() - written)
+            return
         if now + 1.5 >= deadline:
             raise Fail("content not published within the runner's wall: %s" % result)
         time.sleep(.5)

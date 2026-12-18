@@ -614,7 +614,7 @@ int server_raft_host_inode_reaped(efs_ino_t ino, int *dead);
  * never retain pointers. Failed refresh preserves source/build watermarks. */
 struct efs_server_query_view {
     struct efs_query_catalog *catalog;
-    uint64_t boot_id,source_ns,built_ns,generation,applied[2],terms[2],pin_ms,build_ms;
+    uint64_t boot_id,source_ns,built_ns,build_started_ns,generation,applied[2],terms[2],pin_ms,build_ms;
     uint64_t pending_changes,pending_since_ms,lag_sample_ms,lag_sample_ns;
 };
 int server_raft_host_query_features_checked(uint32_t *mask);

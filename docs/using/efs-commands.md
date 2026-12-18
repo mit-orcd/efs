@@ -98,6 +98,15 @@ For `kind: "restore"`, `restore_ns` measures the current process's validated
 restore; the three build-phase fields are zero. Original build timings are not
 persisted or reconstructed.
 
+`snapshot.build_started_ns` is the start of the latest catalog build attempt, on
+the same clock as `snapshot.built_ns` (the latest publish). A build is running
+while `build_started_ns` is later than `built_ns`; a failed attempt leaves that
+state set until the next publish. Both are zero before the first attempt. The
+case suite (`efs_wait_content`) uses them: no attempt within one refresh period
+plus poll after the previous change fails, and a running build that publishes
+later than twice its own reported time plus poll fails. A missing field is a
+refusal, not a default.
+
 
 Dates, sizes and filters use the published **server metadata snapshot**. They
 may lag ordinary writes; the status on stderr and JSON snapshot fields report
