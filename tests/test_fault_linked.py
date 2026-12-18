@@ -52,7 +52,7 @@ def main(argv):
         if not ok:
             failed.append(name)
             print((r.stdout + r.stderr)[-1500:])
-    skipped = len(SKIP & set(names))
+    skipped = len(set(SKIP) & set(names))
     print('fault-linked: %d harnesses link libefs.a, %d skipped, %d run against %s, %d failed'
           % (len(names), skipped, len(names) - skipped, lib, len(failed)))
     if failed:
