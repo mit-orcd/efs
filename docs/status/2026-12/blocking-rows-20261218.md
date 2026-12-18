@@ -183,7 +183,7 @@ K378 Owed "The K342 rerun's member-log counts ... no separate series".
 - C: yes: K280's fix answers a same-size ftruncate() locally with no SETATTR; truncate_same_size_own (efs_fuse/namespace.c) returns early.
 - B: claude/k280 gone (merged 7a3c9702a); claude/times-fix gone. O: "K280 session (red); the fix after claude/times-fix lands".
 - N: "a barrier-free time-only record published with the next REPORT on times-fix's age mechanism ... after times-fix lands".
-- P: LIMIT: "ftruncate() or truncate() to the file's current size returns 0 and leaves st_mtime and st_ctime unchanged; POSIX marks them only if the size changes, Linux on xfs advances both" (coordinator's wording).
+- P: FIX or LIMIT, the user's choice: a deviation from POSIX Issue 7/8 (ftruncate() and truncate() mark both times on success, no size condition) and from Linux on xfs; corrected wave 1102, the earlier "POSIX-conformant" wording was wrong. Fix size on K412.
 
 ### Group D: a failed directory operation applied later (D152 class)
 Link: K126 Owners "The K372+K389 session after K372's fix (D152 class)"; K372 Owed "K126's unlink as the second caller after".
