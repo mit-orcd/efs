@@ -7,7 +7,7 @@ together: one member leads both metadata groups; split: members 1 and 2 lead one
 chunk whose lane is in the inode's metadata group and on one whose lane is in the other (even and odd chunk index of
 the file: lane = index % 64; which parity is the inode's group depends on the inode, both always run).
 Cells: noncut held raced samelane storm1m stormfirst stormmixed large8m cutting signal pinned history restart killed. Prints one "ok|RED cell ..." line each; exit 1 on RED.
-Assertions are on errnos, bytes and counts of refused publication rounds, never on durations.
+Assertions are on errnos, bytes, full counts and the I/O bound (D64); client replay rounds are recorded, not asserted.
 """
 import ctypes, errno, hashlib, mmap, os, re, signal, sys, tempfile, threading, time, traceback
 from pathlib import Path
