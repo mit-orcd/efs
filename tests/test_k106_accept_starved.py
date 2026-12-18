@@ -28,9 +28,26 @@ fsync() or close() error fails the scenario, in flight or not; an open() error i
 every call started after the last hand-over returns within BOUND s (the calls in flight while leadership moved are
 reported: they wait for the next election, longer when the new leader needs a connection) in one_healthy (in six they are reported only: the stripes also live on the starved members and wait for their hellos); with every voter starved no call needing
 a new connection can start, whoever leads, so that case is judged by the leaders, the hand-over count and the log lines. Usage:
-test_k106_accept_starved.py [scenario...] (no argument runs all but `six` and `calls`/`sixcalls`, which are their own commands). The gate runs `handover` alone (make test-long); the other scenarios are run by hand. Linux, cc for the shim."""
+test_k106_accept_starved.py [scenario...] (no arguments omit calls and all six-member scenarios).
+Run six, sixcut and sixcalls as singletons. The gate runs `handover` alone (make test-long); the other scenarios are run by hand. Linux, cc for the shim."""
 import os, re, resource, signal, socket, subprocess, sys, tempfile, threading, time
 from pathlib import Path
+
+which = sys.argv[1:] or ['handover', 'all_starved', 'two_starved', 'one_healthy', 'toggle', 'prlimit']
+KNOWN = {'handover', 'all_starved', 'two_starved', 'one_healthy', 'toggle', 'prlimit', 'six', 'sixcut', 'calls', 'sixcalls'}
+if set(which) - KNOWN:  # an unknown name ran nothing and printed PASS (K387 session, Dec 14)
+    sys.exit(f'unknown scenario: {sorted(set(which) - KNOWN)}')
+if len(which) > 1 and set(which) & {'six', 'sixcut', 'sixcalls'}:
+    sys.exit('six, sixcut and sixcalls must each run alone')
+# `sixcut` (K395): `six` with member 1 restarted first, so it holds no raft connection to member 2 when the flags go up and
+# member 2 never hears group 0's new leader. One such episode failed 12 to 14 of 16 runs (the rest: the mount marked member 2
+# down and went round it), so up to four episodes run; the first bad one fails the test.
+CUT = which == ['sixcut']
+which = ['six'] if CUT else which
+IDS = (1, 2, 3, 4, 5, 6) if which in (['six'], ['sixcalls']) else (1, 2, 3)
+which = which * 4 if CUT else which
+BOUND = 12  # s: two election timeouts and a redial; one call's own limit is 30 s
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import k33_daemons as k  # noqa: E402
 
@@ -55,18 +72,6 @@ for b in (k.EFSD, k.MGMT):
     if not b.exists():
         sys.exit(f'{b} missing: run make first')
 CALLS = int(os.environ.get('K106_CALLS_WINDOW', 30))  # `calls`: seconds every voter stays starved
-which = sys.argv[1:] or ['handover', 'all_starved', 'two_starved', 'one_healthy', 'toggle', 'prlimit']
-KNOWN = {'handover', 'all_starved', 'two_starved', 'one_healthy', 'toggle', 'prlimit', 'six', 'sixcut', 'calls', 'sixcalls'}
-if set(which) - KNOWN:  # an unknown name ran nothing and printed PASS (K387 session, Dec 14)
-    sys.exit(f'unknown scenario: {sorted(set(which) - KNOWN)}')
-# `sixcut` (K395): `six` with member 1 restarted first, so it holds no raft connection to member 2 when the flags go up and
-# member 2 never hears group 0's new leader. One such episode failed 12 to 14 of 16 runs (the rest: the mount marked member 2
-# down and went round it), so up to four episodes run; the first bad one fails the test.
-CUT = which == ['sixcut']
-which = ['six'] if CUT else which
-IDS = (1, 2, 3, 4, 5, 6) if which in (['six'], ['sixcalls']) else (1, 2, 3)
-which = which * 4 if CUT else which
-BOUND = 12  # s: two election timeouts and a redial; one call's own limit is 30 s
 
 work = Path(tempfile.mkdtemp(prefix='efs-k106-starved-', dir=os.environ.get('TMPDIR')))
 (work / 'noaccept.c').write_text(SHIM)
@@ -111,8 +116,8 @@ def handed(i=3):
 
 
 def wait(cond, what, timeout=20):
-    end = time.time() + timeout * k.SLOW
-    while time.time() < end:
+    end = time.monotonic() + timeout * k.SLOW
+    while time.monotonic() < end:
         v = cond()
         if v:
             return v
@@ -148,21 +153,25 @@ class Writers:
             path = f'{self.m.path}/{self.m.path.name}-w{t}-{n}'
             fd = None
             for name in ('open', 'write', 'fsync', 'close'):
-                t0 = time.time()
+                err = 0
+                t0 = time.monotonic()
                 try:
                     if name == 'open':
                         fd = os.open(path, os.O_CREAT | os.O_WRONLY | os.O_EXCL, 0o644)
                     elif name == 'write':
-                        os.write(fd, b'x' * 65536)
+                        # A retry would hide the failed single-call contract.
+                        payload = b'x' * 65536
+                        written = os.write(fd, payload)
+                        if written != len(payload):
+                            err = f'short write {written}/{len(payload)}'
                     elif name == 'fsync':
                         os.fsync(fd)
                     else:
                         c_fd, fd = fd, None
                         os.close(c_fd)
-                    err = 0
                 except OSError as e:
                     err = e.errno
-                self.ops.append((t0, time.time() - t0, err, name))
+                self.ops.append((t0, time.monotonic() - t0, err, name))
                 if err:
                     break
             if fd is not None:
@@ -180,6 +189,38 @@ class Writers:
         self.lost = [(round(o[0] - self.ops[0][0], 1), o[3], round(o[1], 1), o[2]) for o in self.ops if o[2] and o[3] != 'open']
         self.lost += [('never returned', t.name) for t in self.th if t.is_alive()]
         return len(late), len(self.errs), max((o[1] for o in late), default=0)
+
+
+def k395_label(argv, control, episode, episodes):
+    mode = 'sixcut-control' if argv == ['sixcut'] and control else ','.join(argv)
+    return (f'K395 mode={mode} argv={argv!r} K395_CONTROL={control!r} '
+            f'present={control is not None} truthy={bool(control)} episode={episode}/{episodes}')
+
+
+def k395_calls(wr):
+    if wr is None:
+        return 'no FUSE: calls not run'
+    ops = list(wr.ops)
+    unfinished = [item[1] for item in wr.lost if item[0] == 'never returned']
+    summary = {}
+    for name in ('open', 'write', 'fsync', 'close'):
+        times = [duration for _, duration, _, op in ops if op == name]
+        summary[name] = (len(times), max(times, default=None))
+    return f'all starts, completed (count, max_s)={summary} unfinished_threads={unfinished}'
+
+
+def k395_report(episode, episodes, control, initial, restarted, warm, restored, lead, hands, wr):
+    # END marks a complete diagnostic, not a pass. The legacy assertions still follow.
+    # A missing or partial line cannot qualify an episode.
+    try:
+        label = k395_label(sys.argv[1:], control, episode, episodes)
+        line = (f'{label} initial={initial!r} member1_restart_wait_returned={restarted} '
+                f'control_placement={warm!r} post_restart={restored!r} '
+                f'while_starved={lead!r} hand_overs={hands!r} {k395_calls(wr)} END\n')
+        if sys.stdout.write(line) == len(line):
+            sys.stdout.flush()
+    except Exception:
+        pass  # A diagnostic failure must not replace a scenario failure.
 
 
 def leaders_of(ids):
@@ -210,17 +251,17 @@ try:
     if len(IDS) > 3:
         c.wait_members(IDS, len(IDS), timeout=120)
     nid3 = c.node_id(3)
-    for s in which:
+    for episode, s in enumerate(which, 1):
         clear_all()
         wait(lambda: all(count(i, r'accept-starved: cleared') >= count(i, r'accept-starved: set') for i in IDS), 'quiet', 10)
-        k.place_leaders(c, 3)
+        initial = k.place_leaders(c, 3)
         h0, e0, c0 = total(r'leadership handed to member'), total(r'ended: stayed leader'), total(r'accept-starved: cleared')
         if s == 'handover':
-            t0 = time.time()
+            t0 = time.monotonic()
             flags[3].touch()
             poke(3, 3, True)
             wait(lambda: nid3 not in leaders().values(), 'the hand-over')
-            took = time.time() - t0
+            took = time.monotonic() - t0
             assert total(r'leadership handed to member') - h0 == 2, 'one hand-over per group'
             flags[3].unlink()  # nobody dials member 3 from here on
             wait(lambda: count(3, r'accept-starved: cleared') >= 1, 'the flag clearing without traffic', timeout=5)
@@ -238,13 +279,16 @@ try:
             reach = {'one_healthy': (3,), 'six': (1, 4)}.get(s)  # a member that can still answer status while the others are starved
             if s == 'one_healthy':
                 k.place_leaders(c, 2)
+            if s == 'six':
+                control = None if CUT else os.environ.get('K395_CONTROL')
+                warm = restored = lead = n_hand = None
             if CUT:
                 c.stop(1)
                 c.restart(1, extra_env=shimmed(1), quota='4G')
                 c.wait_members((1,), len(IDS), timeout=120)
-                if os.environ.get('K395_CONTROL'):  # the control: same restart, but member 1 has sent to member 2; must pass
-                    k.place_leaders(c, 1, groups=(0,))
-                k.place_leaders(c, 3)
+                if (control := os.environ.get('K395_CONTROL')):  # the control: same restart, but member 1 has sent to member 2; must pass
+                    warm = k.place_leaders(c, 1, groups=(0,))
+                restored = k.place_leaders(c, 3)
             if s == 'two_starved':
                 c.procs[1].send_signal(signal.SIGSTOP)
             # With every voter starved no call that needs a new connection can start, whoever leads: the calls are asserted only
@@ -252,7 +296,7 @@ try:
             wr = Writers(reach[0] if reach else 1) if (reach or s == 'all_starved') and k.fuse_ok() else None
             if wr:  # the mount holds its connections before anyone is starved: every writer thread has committed once
                 wait(lambda: wr.done() >= (40 if CUT else 2 * len(wr.th)), 'the writers committing before the flags')
-            stall = settled = time.time()
+            stall = settled = time.monotonic()
             try:
                 for i in ids:
                     flags[i].touch()
@@ -265,19 +309,19 @@ try:
                 # With every voter starved a call that needs a new connection waits for a flag to clear (as on devel), so the mount
                 # shows no progress there and the chain is judged by time alone.
                 prog = bool(wr) and s != 'all_starved'
-                last, mark, since, seen = -1, 0, time.time(), 0
+                last, mark, since, seen = -1, 0, time.monotonic(), 0
                 while True:
                     now = total(r'leadership handed to member')
                     if now != last:
-                        last, mark, since = now, wr.done() if prog else 0, time.time()
+                        last, mark, since = now, wr.done() if prog else 0, time.monotonic()
                     if prog and wr.done() != seen:  # the stall guard fires only when nothing moves: no hand-over and no commit
-                        seen, stall = wr.done(), time.time()
-                    if (wr.done() - mark >= 30) if prog else (time.time() - since >= 3 * k.SLOW):
+                        seen, stall = wr.done(), time.monotonic()
+                    if (wr.done() - mark >= 30) if prog else (time.monotonic() - since >= 3 * k.SLOW):
                         break
-                    assert time.time() - (stall if prog else since) < 60, 'hand-overs never settled'
+                    assert time.monotonic() - (stall if prog else since) < 60, 'hand-overs never settled'
                     time.sleep(0.05 if prog else 0.2)  # a polling step; the 3 s of no hand-over is the quiet the chain is judged by
                 n_hand = total(r'leadership handed to member') - h0
-                settled = time.time()
+                settled = time.monotonic()
                 if prog:  # an observation window: 100 calls started now meet the settled leaders
                     wait(lambda: len([o for o in list(wr.ops) if o[0] >= settled]) >= 100, 'calls after the leaders settled')
                 assert n_hand <= 2 * len(ids) * (len(ids) - 1) + (2 if s != 'all_starved' else 0), \
@@ -294,6 +338,8 @@ try:
                               f'{wr.lost}, open() {[(round(o[0] - wr.ops[0][0], 1), o[3], round(o[1], 1), o[2]) for o in wr.ops if o[2] and o[3] == "open"]}', flush=True)
                 clear_all()
                 wait(lambda: total(r'accept-starved: cleared') - c0 >= len(ids), 'the flags clearing', 10)
+                if s == 'six':
+                    k395_report(episode, len(which), control, initial, CUT, warm, restored, lead, n_hand, wr)
                 if s == 'two_starved':
                     c.procs[1].send_signal(signal.SIGCONT)
             if wr:
@@ -318,7 +364,7 @@ try:
             # Measurement for any build (no log lines needed): a mount with held connections writes while every voter is starved.
             wr = Writers(1)
             wait(lambda: wr.done() >= 2 * len(wr.th), 'the writers committing before the flags')
-            t_start = time.time()
+            t_start = time.monotonic()
             for i in ((2, 3) if s == 'sixcalls' else IDS):
                 flags[i].touch()
             for i in ((2, 3) if s == 'sixcalls' else IDS):
@@ -326,15 +372,15 @@ try:
             time.sleep(CALLS)  # a fixed time is the thing measured here: how long calls fare while every voter stays starved
             for i in ((2, 3) if s == 'sixcalls' else IDS):
                 flags[i].unlink(missing_ok=True)
-            end = time.time()
             nops, nerr, longest = wr.end(0)
             res = {}
             for o in wr.ops:
                 res.setdefault(o[3], []).append(o)
             summary = ' '.join(f'{n}:{len(v)}/{sum(1 for o in v if o[2])}err/max{max(o[1] for o in v):.1f}s' for n, v in res.items())
             who = 'members 2 and 3' if s == 'sixcalls' else 'every voter'
+            outcome = 'FAIL' if wr.lost else 'PASS'
             print(f'K106 accept starved: calls: {who} starved {CALLS} s (from +{t_start - wr.ops[0][0]:.0f} s of the writer): {nops} calls, {nerr} failed; '
-                  f'per call count/errors/longest {summary}; failures (start s, call, s, errno) {wr.errs}; calls longer than 2 s {wr.early or [(round(o[0] - wr.ops[0][0], 1), o[3], round(o[1], 1), o[2]) for o in wr.ops if o[1] > 2]} PASS', flush=True)
+                  f'per call count/errors/longest {summary}; failures (start s, call, s, errno) {wr.errs}; calls longer than 2 s {wr.early or [(round(o[0] - wr.ops[0][0], 1), o[3], round(o[1], 1), o[2]) for o in wr.ops if o[1] > 2]} {outcome}', flush=True)
             if os.environ.get('K106_CALLS_LINES'):
                 for i in ((2, 3) if s == 'sixcalls' else IDS):
                     for ln in c.log(i).splitlines():
@@ -354,8 +400,8 @@ try:
                         pass
             ts = [threading.Thread(target=dial) for _ in range(4)]
             [t.start() for t in ts]
-            end = time.time() + 5
-            while time.time() < end:
+            end = time.monotonic() + 5
+            while time.monotonic() < end:
                 flags[3].touch()
                 time.sleep(0.005)
                 flags[3].unlink(missing_ok=True)

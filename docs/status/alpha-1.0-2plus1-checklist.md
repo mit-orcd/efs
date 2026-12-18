@@ -249,7 +249,7 @@ Historical October 22 legend (retained):
 | K123 | TSan lane: packer moves none of the refused files after a member returns | test lane / packer after a member returns (TSan only) | VERIFIED | no | [K123](k/K123.md) |
 | K124 | TSan: unsynchronized retire counters (finisher against recovery thread) | data race on statistics counters (TSan lane) | VERIFIED | no | [K124](k/K124.md) |
 | K125 | fsync in a member outage is EIO although the missing slot was rebuilt | durability proof / fsync availability across member restarts | VERIFIED | yes | [K125](k/K125.md) |
-| K126 | An UNLINK or RENAME the caller gave up on is applied later | client, metadata / late execution after a failed retry | VERIFIED | yes | [K126](k/K126.md) |
+| K126 | An UNLINK or RENAME the caller gave up on is applied later | client, metadata / late execution after a failed retry | OPEN | yes | [K126](k/K126.md) |
 | K127 | A dirty member at the image's own index is not repaired by that image | server / Raft snapshot import, failed state | VERIFIED | no | [K127](k/K127.md) |
 | K128 | utimens on a file under write returns EIO and stalls the writer | metadata / transaction under concurrent publication | VERIFIED | yes | [K128](k/K128.md) |
 | K129 | An idle appender with its file open makes other clients' appends fail | client, metadata / append reservation across clients | CLOSED | no | [K129](k/K129.md) |
@@ -508,7 +508,7 @@ Historical October 22 legend (retained):
 | K382 | recovery ages a publication stage by the publishing mount's clock; a mount 20-30 s ahead can make another mount's fsync() return EIO | Server publication stage recovery: the age test reads the time from the publication id (the mount's wall clock); found on the K381 page | OPEN | yes | [K382](k/K382.md) |
 | K383 | a member whose store recovery never finishes (endless retry or FAILED) refuses COMMIT with no bound; stripes written meanwhile stay one fragment short while fsync() returns 0 | Server store recovery (`recovery.c` 416 retry, `rv_fail`; `store.c` 2019 `recovery_uncertain`); found on the K382 page, section 3 | VERIFY | yes | [K383](k/K383.md) |
 | K384 | fsync() or close() returns 0 while the file's chunk mapping is still in an uncommitted background REPORT; a client death then loses the bytes with no error | Client publication slot (`client/write.c` 1919 `dirty_snap_take_record`, 1364 slot, 418 `report_retry_without_identity`, 7265/7272 marks); found by the K374 session while sizing K382 commit 2 | VERIFY | yes | [K384](k/K384.md) |
-| K385 | after a member restart, a stripe with all three fragments acknowledged is recorded as degraded and rebuilt needlessly | Client data path after a member restart; found by the K369 session in the k36 series, forced on devel | OPEN | no | [K385](k/K385.md) |
+| K385 | after a member restart, a stripe with all three fragments acknowledged is recorded as degraded and rebuilt needlessly | Client data path after a member restart; found by the K369 session in the k36 series, forced on devel | VERIFY | no | [K385](k/K385.md) |
 | K386 | one write(), fsync() or close() in test_k122_same_chunk multi8 takes 10.9 to 13.4 s against its 8 s bound on devel | Client call latency under eight writers on one chunk; seen in the test-long room gate | OPEN | yes | [K386](k/K386.md) |
 | K387 | with members at their connection cap, mounts that were working get fsync() EIO and store writes two of three on a healthy cluster | Client connection pool against the member's connection cap; the client half of K106 | OPEN | yes | [K387](k/K387.md) |
 | K388 | a write() or writev() the kernel sends as more than one request is not atomic against another mount's O_APPEND write() or write past the end: bytes lost or records torn, every call returns success | Data content; client publication beside an open append reservation of another mount (K211's content case) | OPEN | yes | [K388](k/K388.md) |
@@ -539,7 +539,7 @@ Historical October 22 legend (retained):
 | K413 | write() or fsync() returns ENOSPC after three placements were refused as full, while an untried member still has room | client placement; capacity | OPEN | no | [K413](k/K413.md) |
 | K414 | with one member that answered and then stalls, a background mount exits 1 after 30 s and a foreground mount waits 30 s per attempt | client start-up (metadata bootstrap status request) | OPEN | yes | [K414](k/K414.md) |
 
-Current counts: 20 FIXED / 213 VERIFIED / 45 VERIFY / 10 CLOSED / 9 DECIDED / 117 OPEN (414 rows).
+Current counts: 20 FIXED / 212 VERIFIED / 46 VERIFY / 10 CLOSED / 9 DECIDED / 117 OPEN (414 rows).
 <!-- K-REGISTER:END -->
 
 

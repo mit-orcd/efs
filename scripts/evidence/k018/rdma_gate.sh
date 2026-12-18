@@ -13,7 +13,11 @@ SEED=${SEED:-18}; OPS=${OPS:-1500}
 SMALL=${SMALL:-1600}; SHARED=${SHARED:-4}; SHARED_MIB=${SHARED_MIB:-64}
 OWN=${OWN:-4}; OWN_MIB=${OWN_MIB:-72}; WRITE_MIB=${WRITE_MIB:-1280}   # WRITE_MIB: rewritten per writer, after the fill
 MIN_LIVE=${MIN_LIVE:-2147483648}
-ORCD=$(cd "$(git rev-parse --git-common-dir)/.." && pwd)/.claude/coord-scripts/orcd
+# Every host command goes through onhost.sh (refuses a host the session does not hold); the tag of the tagged trees is
+# the first 8 characters of EFS_SESSION_ID (run book "Paths"). Run from a clean worktree at the commit: efs-build.sh --suffix.
+ORCD=$(cd "$(dirname "$0")" && pwd)/onhost-orcd.sh
+: "${EFS_SESSION_ID:?EFS_SESSION_ID: the tracker session that holds the four hosts}"
+TAG=${EFS_SESSION_ID:0:8}; CT=$C-$TAG
 RD=/tmp/efs/runs/k018-$RUN        # per host: logs, pids; on the client also manifest and results (local disk)
 if [ -n "${DRY:-}" ]; then
   H=("$DRY" "$DRY" "$DRY"); CL=$DRY; IP=(127.0.0.1 127.0.0.1 127.0.0.1); PORT=(19500 19501 19502)
@@ -25,7 +29,7 @@ else
   for h in "${H[@]}"; do   # the tracker's IPoIB address
     IP+=("$(curl -sf "http://127.0.0.1:8765/api/q/login/$h" | python3 -c 'import json,sys;print(json.load(sys.stdin)["rdma_addr"])')")
   done
-  SRC=/tmp/efs/src/$C; BIN=/tmp/efs/bin/$C; ROWS=$BIN/k018_rows; MNT=/tmp/efs/mounts/k018-$RUN
+  SRC=/tmp/efs/src/$CT; BIN=/tmp/efs/bin/$CT; ROWS=$BIN/k018_rows; MNT=/tmp/efs/mounts/k018-$RUN
   STORE=("/data1/$SLOT/k018-$RUN" "/data1/$SLOT/k018-$RUN" "/data1/$SLOT/k018-$RUN")
   ENV="EFS_TRANSPORT=rdma EFS_RDMA_DEV=mlx5_2"; PROOF='transport rdma: rdma on mlx5_2'   # strict, no TCP fallback
 fi
@@ -68,7 +72,7 @@ build() {
   for h in "${H[@]}" "$CL"; do
     printf '%s\tA\t%s\torcd\t/tmp/efs/src\t/tmp/efs/bin\t-\t$HOME/efs/libfuse\n' "$h" "$b"
   done >"$t/scripts/build-groups.tsv"
-  GIT_DIR=$(git rev-parse --git-common-dir) EFS_ORCD=$ORCD sh "$t/scripts/efs-build.sh" "$C" "${H[@]}" "$CL"
+  EFS_ORCD=$ORCD sh "$t/scripts/efs-build.sh" --suffix "$TAG" "$PWD" "${H[@]}" "$CL"
   rm -f "$t/scripts/efs-build.sh" "$t/scripts/build-groups.tsv"; rmdir "$t/scripts" "$t"
   for h in "${H[@]}" "$CL"; do   # the checkers and b_checks.py, on every role
     git archive --format=tar.gz "$C" scripts include src deps | "$ORCD" "$h" "mkdir -p $SRC && tar -xzmf - -C $SRC"

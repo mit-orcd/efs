@@ -261,6 +261,119 @@ static void control_fresh(void)
     }
 }
 
+/* K407 part 2: segments listed by a MANIFEST that is then lost. The open must be refused, every segment must keep
+ * its size, and no new MANIFEST may be written. */
+static void segments_without_manifest_are_refused(void)
+{
+    struct efs_kv *kv;
+    char p[EFS_TEST_PATH + 64];
+
+    g_case = "segments and no MANIFEST: open refused, nothing deleted or written";
+    build_store();
+    snapshot_segs();
+    snprintf(p, sizeof(p), "%s/MANIFEST", g_dir);
+    assert(!unlink(p));
+    kv = open_store();
+    CHECK(kv == NULL, "open refused");
+    if (kv)
+        efs_kv_lsm_close(kv);
+    CHECK(segs_intact(), "every segment file still there, same size");
+    CHECK(!manifest_exists(), "no MANIFEST written");
+}
+
+/* Controls that stay green: a directory with only MANIFEST.tmp (a MANIFEST write that never renamed) opens. */
+static void control_only_temp_manifest_opens(void)
+{
+    struct efs_kv *kv;
+    char p[EFS_TEST_PATH + 64];
+    FILE *f;
+
+    g_case = "control: only MANIFEST.tmp opens";
+    new_dir();
+    snprintf(p, sizeof(p), "%s/MANIFEST.tmp", g_dir);
+    f = fopen(p, "wb");
+    assert(f);
+    assert(fputs("KVLSM2 0 0\n", f) >= 0);
+    assert(!fclose(f));
+    kv = open_store();
+    CHECK(kv != NULL, "MANIFEST.tmp alone opens");
+    if (kv)
+        efs_kv_lsm_close(kv);
+}
+
+/* Controls that stay green: with a valid MANIFEST, an orphan segment is still collected and the listed ones stay. */
+static void control_orphan_beside_manifest_is_collected(void)
+{
+    struct efs_kv *kv;
+    char src[EFS_TEST_PATH + 128], dst[EFS_TEST_PATH + 128];
+    char buf[4096];
+    size_t n;
+    FILE *in, *out;
+
+    g_case = "control: orphan segment beside a valid MANIFEST is collected";
+    build_store();
+    snapshot_segs();
+    snprintf(src, sizeof(src), "%s/%s", g_dir, g_segs[0].name);
+    snprintf(dst, sizeof(dst), "%s/seg-0-0000099999.sst", g_dir);
+    in = fopen(src, "rb");
+    out = fopen(dst, "wb");
+    assert(in && out);
+    while ((n = fread(buf, 1, sizeof(buf), in)) > 0)
+        assert(fwrite(buf, 1, n, out) == n);
+    fclose(in);
+    assert(!fclose(out));
+    kv = open_store();
+    CHECK(kv != NULL, "open with a valid MANIFEST");
+    if (kv) {
+        uint8_t v[64];
+        uint32_t len = sizeof(v);
+
+        CHECK(efs_kv_get(kv, (const uint8_t *)"k1_010", 6, v, &len) == EFS_OK && len == 6 &&
+              memcmp(v, "v1_010", 6) == 0, "listed data readable");
+        efs_kv_lsm_close(kv);
+    }
+    CHECK(access(dst, F_OK) != 0, "orphan segment collected");
+    CHECK(segs_intact(), "listed segments intact");
+}
+
+/* Controls that stay green: records in the log and no segment (nothing was flushed), MANIFEST lost. Nothing is lost:
+ * gc_orphans() does not touch a log file, and the reopen replays every record. */
+static void control_log_without_manifest_replays(void)
+{
+    struct efs_kv *kv;
+    char k[32], v[32], p[EFS_TEST_PATH + 64];
+    uint32_t l0 = 1, l1 = 1;
+
+    g_case = "control: log without a segment, MANIFEST lost: every record replays";
+    new_dir();
+    kv = open_store();
+    assert(kv);
+    for (int i = 0; i < 20; i++) {
+        snprintf(k, sizeof(k), "k%03d", i);
+        snprintf(v, sizeof(v), "v%03d", i);
+        assert(efs_kv_put(kv, (const uint8_t *)k, (uint32_t)strlen(k),
+                          (const uint8_t *)v, (uint32_t)strlen(v)) == EFS_OK);
+    }
+    CHECK(efs_kv_lsm_seg_count(kv, &l0, &l1) == EFS_OK && l0 == 0 && l1 == 0, "no segment before the close");
+    efs_kv_lsm_close(kv);
+    snprintf(p, sizeof(p), "%s/MANIFEST", g_dir);
+    CHECK(!unlink(p), "MANIFEST removed");
+    kv = open_store();
+    CHECK(kv != NULL, "open succeeds with a log and no MANIFEST");
+    if (kv) {
+        for (int i = 0; i < 20; i++) {
+            uint8_t got[64];
+            uint32_t len = sizeof(got);
+
+            snprintf(k, sizeof(k), "k%03d", i);
+            snprintf(v, sizeof(v), "v%03d", i);
+            CHECK(efs_kv_get(kv, (const uint8_t *)k, (uint32_t)strlen(k), got, &len) == EFS_OK &&
+                  len == strlen(v) && memcmp(got, v, len) == 0, "record replayed");
+        }
+        efs_kv_lsm_close(kv);
+    }
+}
+
 int main(void)
 {
     efs_test_path(g_root, sizeof(g_root), "efs-kv-manifest-open-XXXXXX");
@@ -268,6 +381,10 @@ int main(void)
 
     control_reopen();
     control_fresh();
+    segments_without_manifest_are_refused();
+    control_only_temp_manifest_opens();
+    control_orphan_beside_manifest_is_collected();
+    control_log_without_manifest_replays();
     refused("EACCES on open (injected)", EACCES, 0);
     refused("EIO on open (injected)", EIO, 0);
     refused("ENFILE on open (injected)", ENFILE, 0);

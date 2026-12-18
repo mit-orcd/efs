@@ -173,17 +173,18 @@ int main(int argc,char **argv){
  printf("K257 mode=%u owned=%u made=%u peak=%u PASS\n",mode,owned,made,peak);return 0;
 }
 '''
-with tempfile.TemporaryDirectory(prefix='efs-k257-') as d:
-    p = Path(d) / 't.c'
-    p.write_text(code)
-    exe = p.with_suffix('')
-    subprocess.run(shlex.split(os.environ.get('CC', 'cc')) + cflags() +
-                   ['-std=gnu11', '-pthread', '-Wall', '-Wextra', '-Werror', '-I' + str(root / 'include'),
-                    '-I' + str(root / 'src/client'), str(p), str(root / 'src/client/progress.c'), '-o', str(exe)],
-                   check=True)
-    for owned in ('1', '0'):
-        for mode in range(15):
-            mode = str(mode)
-            if mode == '9' and owned == '0':
-                continue
-            subprocess.run(wrap() + [str(exe), mode, owned], check=True, timeout=timeout(10))
+if __name__ == '__main__':
+    with tempfile.TemporaryDirectory(prefix='efs-k257-') as d:
+        p = Path(d) / 't.c'
+        p.write_text(code)
+        exe = p.with_suffix('')
+        subprocess.run(shlex.split(os.environ.get('CC', 'cc')) + cflags() +
+                       ['-std=gnu11', '-pthread', '-Wall', '-Wextra', '-Werror', '-I' + str(root / 'include'),
+                        '-I' + str(root / 'src/client'), str(p), str(root / 'src/client/progress.c'), '-o', str(exe)],
+                       check=True)
+        for owned in ('1', '0'):
+            for mode in range(15):
+                mode = str(mode)
+                if mode == '9' and owned == '0':
+                    continue
+                subprocess.run(wrap() + [str(exe), mode, owned], check=True, timeout=timeout(10))
