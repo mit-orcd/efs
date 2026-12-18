@@ -533,8 +533,9 @@ Historical October 22 legend (retained):
 | K407 | a member that cannot open or read its metadata store's MANIFEST starts as an empty store and unlinks every segment file | metadata store start-up (src/kv/kv_lsm.c), stored data | OPEN | yes | [K407](k/K407.md) |
 | K408 | 24 timed waits build their deadline from CLOCK_REALTIME, so a wall-clock step shortens or lengthens them | member and client timed waits (pthread_cond_timedwait on default condition variables), timeouts | OPEN | no | [K408](k/K408.md) |
 | K409 | with marks pending for a member that stays down, the rebuild scan reaches a returned member's marks only after up to M/1,024 seconds | Server rebuild, scan order (raft_host.c host_rebuild_pass/dg_one); related to K358 (rate) and K378 (retry on return) | OPEN | no | [K409](k/K409.md) |
+| K410 | utimensat() on a file under write can wait 76.7 s with no deadline and then return EBUSY (K128's forced worst case) | client, utimens beside a writer; wait without a deadline | OPEN | yes | [K410](k/K410.md) |
 
-Current counts: 20 FIXED / 229 VERIFIED / 29 VERIFY / 10 CLOSED / 9 DECIDED / 112 OPEN (409 rows).
+Current counts: 20 FIXED / 229 VERIFIED / 29 VERIFY / 10 CLOSED / 9 DECIDED / 113 OPEN (410 rows).
 <!-- K-REGISTER:END -->
 
 
