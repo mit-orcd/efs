@@ -540,8 +540,9 @@ Historical October 22 legend (retained):
 | K414 | with one member that answered and then stalls, a background mount exits 1 after 30 s and a foreground mount waits 30 s per attempt | client start-up (metadata bootstrap status request) | OPEN | yes | [K414](k/K414.md) |
 | K415 | stat() of a file no other mount holds returns EIO after 30 s: the leader answers the mount's session registration BUSY at a 2 s cap, then applies it | server own-proposal wait (2 s cap) and the client's session registration re-send | OPEN | no | [K415](k/K415.md) |
 | K416 | Unit cases and harnesses that need a fault build (EFS_FAULTS) never run in any gate, so a fix's guard can be removed with every gate green | test infrastructure (gate recipe) | OPEN | yes | [K416](k/K416.md) |
+| K417 | calls return their error later than the 30 s budget: stat() via the view path after 37-60 s, fsync() after 33.5-36.7 s | client call bounds (D64) | OPEN | yes | [K417](k/K417.md) |
 
-Current counts: 20 FIXED / 212 VERIFIED / 46 VERIFY / 10 CLOSED / 9 DECIDED / 119 OPEN (416 rows).
+Current counts: 20 FIXED / 212 VERIFIED / 46 VERIFY / 10 CLOSED / 9 DECIDED / 120 OPEN (417 rows).
 <!-- K-REGISTER:END -->
 
 
