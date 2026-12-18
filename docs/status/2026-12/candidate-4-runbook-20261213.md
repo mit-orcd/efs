@@ -45,9 +45,10 @@ No host runs two groups. Start each lane as one attempt per transport with `--sk
 
 | host | source | binaries, logs, scratch | store (`EFS_STORE_ROOT`) | mounts |
 | --- | --- | --- | --- | --- |
-| fcstor003-006 | `~/efs/src/<commit>` | `/tmp/efs/{bin,logs,runs}/...` | `/data1/NN`, one slot the run owns | `/tmp/efs/mounts/<run>/` (`EFS_MOUNT_ROOT=/tmp/efs/mounts`) |
+| fcstor003-006 | `~/efs/src/<commit>-<tag>` | `/tmp/efs/{bin,logs}/<commit>-<tag>`, `/tmp/efs/runs/...` | `/data1/NN`, one slot the run owns | `/tmp/efs/mounts/<run>/` (`EFS_MOUNT_ROOT=/tmp/efs/mounts`) |
 | amd | `/data1/efs/src/<commit>` | `/data1/efs/{bin,logs,runs}/...` | `/data1/efs/runs/<run>` | `/data1/efs/mounts/<run>/` |
 
+- **Shared ORCD home: tagged trees (fable, Dec 17).** On hosts with the shared ORCD home (fcstor003-015, and any host whose home is that NFS export) a session's source tree is `~/efs/src/<commit>-<tag>`, the tag being the session id of its tracker hold; the same for `/tmp/efs/bin/<commit>-<tag>` and `/tmp/efs/logs/<commit>-<tag>`. A session removes only trees carrying its own tag, by exact name; before removing it shows that no process has its working directory or an open file under the tree on every host it holds, and says that hosts it does not hold were not checked. Untagged trees under `~/efs/src` are removed only after asking the coordinator, who checks the tracker for a session still building from them. Why: on Dec 17 two sessions on two hosts, each with its own hold, built devel `46f4a5f09825` at the same untagged path, and one session's cleanup removed the other's tree during its gate.
 - The attempt `DIR` of the `qualify.py` groups (`Q6T`, `Q6R`, `Q3R`, `Q3T`, `Q9T`, `Q9R`) must be under `/data1/NN` or `/data1/efs/runs/<run>`: it refuses a `--work` elsewhere.
 - Login: `amd_efs`; ORCD only through the `orcd` wrapper.
 - libfuse 3.18.3 private: `scripts/deploy-libfuse.sh` on the host, then `scripts/efs-build.sh <commit> <host>...` with `EFS_SESSION_ID`. The `FAULTS` tree is a second `git archive` tree built with `EFS_FAULTS=1`: `efs-build.sh` makes none.
