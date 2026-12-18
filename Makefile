@@ -1822,6 +1822,7 @@ test-long: all $(TEST_SPECIAL_BINS)
 	python3 tests/test_k166_after_rmdir.py
 	python3 tests/test_k161_mkdir_create_loop.py
 	python3 tests/test_k252_mounted.py
+	python3 tests/test_k249_close_slot_put.py
 	EFS_B_PHASES=grow-a python3 tests/test_b_geometry.py
 	EFS_B_PHASES=grow-b python3 tests/test_b_geometry.py
 	EFS_B_PHASES=full python3 tests/test_b_geometry.py
