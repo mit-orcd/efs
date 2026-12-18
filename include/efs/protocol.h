@@ -281,6 +281,10 @@ enum efs_msg_type {
      * earlier incarnation (verify, then one barrier); layout below. */
     EFS_MSG_DATA_PROVE = 183,
     EFS_MSG_DATA_PROVE_REPLY = 184,
+    /* K372 (b), fable's ruling: one abandon message for a retained namespace operation (kind names it; create
+     * first, unlink (K126) later as a second kind). Layout below. Numbers 185/186 are placeholders until landing. */
+    EFS_MSG_RETAINED_ABANDON = 185,
+    EFS_MSG_RETAINED_ABANDON_REPLY = 186,
     /* K33 live client view: this node's committed membership record, for a
      * mounted client to install a later revision without a remount
      * (efs/member_view.h). No request payload; reply
@@ -1471,6 +1475,23 @@ struct efs_msg_create_retained_reply {
     uint32_t shard;
     uint8_t routed, known;
 };
+
+/* K372 (b): the client gives up on a retained operation it sent and asks the member to seal its identity. The identity
+ * is the operation's opid request q at shard (the same key host_create_refuse uses for CREATE). kind = EFS_RETAINED_OP_CREATE.
+ * Reply: sealed=1 means a durable verdict is committed through the log (applied, or refused for good: the held entry
+ * can never apply after it); known=1 means a receipt was found and rpc carries its verdict. Neither means no answer. */
+#define EFS_RETAINED_OP_CREATE 1
+struct efs_msg_retained_abandon {
+    uint8_t kind, pad[3];
+    uint32_t shard;
+    struct efs_opid_req q;
+};
+struct efs_msg_retained_abandon_reply {
+    struct efs_msg_inode_reply rpc;
+    uint8_t sealed, known;
+};
+/* Placeholder protocol number for the abandon exchange; the real EFS_PROTOCOL_VERSION is set at landing, after K388. */
+#define EFS_K372_PROTOCOL_PLACEHOLDER 28u
 
 /* One supported page layout. Byte and logical-key scan bounds are fixed,
  * including tombstones, filtered names and internal scan/proof retries. */
