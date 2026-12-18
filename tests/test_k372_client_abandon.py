@@ -3,7 +3,7 @@
 
 Both functions are sliced out by name and compiled with a stubbed RPC layer and a fake clock, so the real
 bodies run. Stubs, checked against their source:
-  rpc_send_recv_owner  inode_rpc.c 'static int rpc_send_recv_owner(' (one exchange; the stub scripts the reply)
+  rpc_send_recv_owner_avoid  inode_rpc.c 'static int rpc_send_recv_owner_avoid(' (one exchange; the stub scripts the reply)
   create_request_rpc   inode_rpc.c 'static int create_request_rpc(' (the probe; the stub records its probe argument)
   opid_end             inode_rpc.c 'static void opid_end(int slot)' (counted)
   efs_client_rpc_identity_revoked  inode_rpc.c:2644 'int efs_client_rpc_identity_revoked(const struct efs_opid *id,int *revoked)'
@@ -33,6 +33,7 @@ struct efs_client_create_request {
     struct efs_inode inode;
     uint64_t generation;
     int slot,active,attempted,admitted,complete,result,revoked,abandon;
+    uint64_t dead_voters;
 };
 #define usleep fake_usleep
 static uint64_t now_ms, deadline_ms;
@@ -56,10 +57,10 @@ static void opid_end(int slot) { (void)slot; opid_ends++; }
 static struct { int known, sealed, fenced, status; uint64_t cost, ino, gen; } script[8];
 static int nscript, rpc_calls;
 static uint64_t rpc_start[64], last_start;
-static int rpc_send_recv_owner(efs_ino_t ino, uint8_t type, const void *req, uint32_t req_len, uint8_t expect,
-                               void *reply, uint32_t reply_len)
+static int rpc_send_recv_owner_avoid(efs_ino_t ino, uint8_t type, const void *req, uint32_t req_len, uint8_t expect,
+                                     void *reply, uint32_t reply_len, uint64_t *dead)
 {
-    (void)ino; (void)req; (void)req_len;
+    (void)ino; (void)req; (void)req_len; (void)dead;
     if (type != EFS_MSG_RETAINED_ABANDON || expect != EFS_MSG_RETAINED_ABANDON_REPLY ||
         reply_len != sizeof(struct efs_msg_retained_abandon_reply))
         return EFS_ERR_PROTO;

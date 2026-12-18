@@ -471,6 +471,7 @@ struct efs_client_create_request {
     uint64_t generation;
     int slot,active,attempted,admitted,complete,result,revoked;
     int abandon; /* K372 (b): the abandon exchange has started; the identity is never submitted again */
+    uint64_t dead_voters; /* K372: voters (bit n-1 = node n) that did not answer this identity's abandon; carried across attempts */
 };
 /* Wait until an identity ends or max_ms passes (admission retry pacing). */
 void efs_client_opid_wait(unsigned max_ms);

@@ -889,6 +889,37 @@ static struct efs_conn *raft_voter_conn_skip(uint32_t shard,
     return rpc_primary_conn(nid_out);
 }
 
+/* raft_voter_conn_skip over the voters not in `dead` (bit n-1 = node n): the cached leader first when untried, then the
+ * first live untried voter. When every voter is dead, the plain pick decides. */
+static struct efs_conn *raft_voter_conn_avoid(uint32_t shard, efs_node_id_t *nid_out,
+                                              efs_node_id_t skip, uint64_t dead)
+{
+    uint8_t group = efs_raft_shard_group(shard);
+    int n = (int)__atomic_load_n(&g_client.node_count, __ATOMIC_ACQUIRE);
+    uint32_t voters = raft_group_voters(group, n);
+    efs_node_id_t lead = rpc_leader_of(group);
+
+    if (lead && lead != skip && lead <= (efs_node_id_t)n && (voters & (1u << (lead - 1))) &&
+        !(dead & (1ull << (lead - 1))) && !efs_client_node_is_down(lead)) {
+        struct efs_conn *conn = efs_client_conn_get(lead);
+        if (conn) {
+            *nid_out = lead;
+            return conn;
+        }
+    }
+    for (int rid = 0; rid < n && rid < EFS_RAFT_MAX_PEERS; rid++) {
+        efs_node_id_t id = (efs_node_id_t)(rid + 1);
+        if (!(voters & (1u << rid)) || id == skip || (dead & (1ull << rid)) || efs_client_node_is_down(id))
+            continue;
+        struct efs_conn *conn = efs_client_conn_get(id);
+        if (conn) {
+            *nid_out = id;
+            return conn;
+        }
+    }
+    return raft_voter_conn_skip(shard, nid_out, skip);
+}
+
 static struct efs_conn *raft_voter_conn(uint32_t shard,
                                         efs_node_id_t *nid_out)
 {
@@ -1219,7 +1250,7 @@ static int rpc_reply_wait_cut(uint8_t type, const void *req, uint32_t req_len)
 static int rpc_send_recv_shard_once(uint32_t shard, uint8_t type, const void *req,
                                     uint32_t req_len, uint8_t expect, void *reply,
                                     uint32_t reply_len, uint32_t copy_cap,
-                                    uint32_t *copied)
+                                    uint32_t *copied, uint64_t *dead)
 {
     rpc_tl_answer_nid = rpc_tl_answer_status = 0;
     rpc_tl_sent = 0;
@@ -1281,7 +1312,8 @@ static int rpc_send_recv_shard_once(uint32_t shard, uint8_t type, const void *re
             if (!conn)
                 conn = raft_voter_conn_skip(shard, &nid, skip);
         } else {
-            conn = raft_voter_conn_skip(shard, &nid, skip);
+            conn = dead ? raft_voter_conn_avoid(shard, &nid, skip, *dead)
+                        : raft_voter_conn_skip(shard, &nid, skip);
         }
         efs_metric_end(&pool_metric);
         unsigned long long t1 = prof ? rpc_prof_now_us() : 0;
@@ -1358,6 +1390,8 @@ static int rpc_send_recv_shard_once(uint32_t shard, uint8_t type, const void *re
             if (read_route && nid && nid <= 64)
                 failed_read_hints |= 1ull << (nid - 1);
             rpc_retry_peer(shard, nid, &target, &skip, 1);
+            if (dead && nid && nid <= 64)
+                *dead |= 1ull << (nid - 1); /* K372: a silent voter is not tried again while an untried one remains */
             if (deadline_bounded || attempt + 1 < 16) {
                 fprintf(stderr, "inode-rpc: retry type=%u attempt=%d why=recv rc=%d "
                         "nid=%u id=%s\n", type, attempt, rc, nid,
@@ -1570,7 +1604,7 @@ static int rpc_resolve_identified(int dual, uint32_t shard, uint8_t type,
         rc = dual ? rpc_send_recv_dual_once(type, req, req_len, expect, reply, reply_len,
                                             recv_ms)
                   : rpc_send_recv_shard_once(shard, type, req, req_len, expect, reply,
-                                             reply_len, copy_cap, copied);
+                                             reply_len, copy_cap, copied, NULL);
         lost += rpc_tl_lost;
         if (rc != EFS_ERR_BUSY && rc != EFS_ERR_NET)
             break;
@@ -1596,7 +1630,7 @@ static int rpc_send_recv_shard(uint32_t shard, uint8_t type, const void *req,
 {
     EFS_METRIC_SCOPE(EM_RPC);
     int rc = rpc_send_recv_shard_once(shard, type, req, req_len, expect, reply,
-                                      reply_len, copy_cap, copied);
+                                      reply_len, copy_cap, copied, NULL);
     return rpc_resolve_identified(0, shard, type, req, req_len, expect, reply, reply_len,
                                   copy_cap, copied, 0, rc);
 }
@@ -1609,6 +1643,17 @@ static int rpc_send_recv_owner(efs_ino_t ino, uint8_t type, const void *req,
     return rpc_send_recv_shard(efs_export_shard_of(ino, EFS_KV_SHARD_BITS),
                                type, req, req_len, expect, reply, reply_len,
                                0, NULL);
+}
+
+/* rpc_send_recv_owner for a caller that makes one exchange per attempt and carries its failed voters across them
+ * (K372 abandon: a silent owner must not be the first voter of every later attempt). The abandon type is not an
+ * identified request, so no same-identity resolve applies. */
+static int rpc_send_recv_owner_avoid(efs_ino_t ino, uint8_t type, const void *req,
+                                     uint32_t req_len, uint8_t expect, void *reply,
+                                     uint32_t reply_len, uint64_t *dead)
+{
+    return rpc_send_recv_shard_once(efs_export_shard_of(ino, EFS_KV_SHARD_BITS), type, req, req_len, expect,
+                                    reply, reply_len, 0, NULL, dead);
 }
 
 /* Client-admitted mutation (K5): admit the target shard for this mount's
@@ -2118,8 +2163,8 @@ int efs_client_create_abandon(struct efs_client_create_request *r, uint64_t end_
     /* K372 claim 5: a fenced mount (the latch, set by any FENCED reply) or a FENCED reply ends the exchange at once. */
     while(!efs_client_rpc_past_deadline() && !efs_client_session_fenced()) {
         memset(&reply,0,sizeof(reply));
-        int t=rpc_send_recv_owner(r->wire.create.parent,EFS_MSG_RETAINED_ABANDON,&req,sizeof(req),
-            EFS_MSG_RETAINED_ABANDON_REPLY,&reply,sizeof(reply));
+        int t=rpc_send_recv_owner_avoid(r->wire.create.parent,EFS_MSG_RETAINED_ABANDON,&req,sizeof(req),
+            EFS_MSG_RETAINED_ABANDON_REPLY,&reply,sizeof(reply),&r->dead_voters);
         if(t==EFS_OK && reply.rpc.status==EFS_INODE_RPC_FENCED) {
             efs_client_session_fence(EFS_ERR_FENCED);
             break;

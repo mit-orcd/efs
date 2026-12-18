@@ -9,8 +9,8 @@ Reds (each must fail at head 21918ede6):
  3. (guard, not a red) the answering voter replies NOT_PRIMARY with a hint: production follows it in the same call
 
 Sliced from src/client/inode_rpc.c: efs_client_create_abandon and its helpers (pause, revocation, resume, reset).
-The owner send is modelled: a stateless send reaches voter 1 (the production pick at head: no carried target, the leader
-cache points at voter 1). The fix changes the send to take the carried target, and this stub takes it in the fix commit.
+The owner send is modelled: at head a stateless send reaches voter 1 every attempt. The fix carries the failed voters
+across attempts (rpc_send_recv_owner_avoid); this stub models that send.
 """
 import os, subprocess, sys, tempfile
 
@@ -23,12 +23,13 @@ SRC = base.SRC
 OWNER = r"""
 /* owner model: voters 1..3; silent voters never answer (the call burns its deadline, no count); the leader seals;
  * a follower answers NOT_PRIMARY with a hint naming the leader, and the call follows the hint at once, as
- * rpc_send_recv_shard_once does (inode_rpc.c: hinted=1, target=primary_id, same call) */
+ * rpc_send_recv_shard_once does (inode_rpc.c: hinted=1, target=primary_id, same call). The first send of each call
+ * goes to the lowest voter the carried mask does not name (rpc_send_recv_owner_avoid, inode_rpc.c). */
 static uint32_t silent_mask, leader_id;
 static int owner_sends;
 static uint64_t drain_bound_ms = 30000;
-static int rpc_send_recv_owner(efs_ino_t ino, uint8_t type, const void *req, uint32_t req_len, uint8_t expect,
-                               void *reply, uint32_t reply_len)
+static int rpc_send_recv_owner_avoid(efs_ino_t ino, uint8_t type, const void *req, uint32_t req_len, uint8_t expect,
+                                     void *reply, uint32_t reply_len, uint64_t *dead)
 {
     (void)ino; (void)req; (void)req_len;
     if (type != EFS_MSG_RETAINED_ABANDON || expect != EFS_MSG_RETAINED_ABANDON_REPLY ||
@@ -37,10 +38,13 @@ static int rpc_send_recv_owner(efs_ino_t ino, uint8_t type, const void *req, uin
     owner_sends++;
     struct efs_msg_retained_abandon_reply *r = reply;
     memset(r, 0, sizeof(*r));
-    unsigned target = 1; /* stateless send at head: the first voter */
+    unsigned target = 1;
+    while (target <= 3 && (*dead & (1ull << (target - 1)))) target++;
+    if (target > 3) target = 1; /* every voter dead: the plain pick */
     for (int hops = 0; hops < 4; hops++) {
         if (silent_mask & (1u << (target - 1))) {
             now_ms = deadline_ms; /* no reset, no reply: the whole call deadline passes */
+            *dead |= 1ull << (target - 1);
             return EFS_ERR_BUSY;
         }
         now_ms += 5;
@@ -59,7 +63,7 @@ static int rpc_send_recv_owner(efs_ino_t ino, uint8_t type, const void *req, uin
 
 def build_prelude():
     p = base.PRELUDE
-    i = p.index("static int rpc_send_recv_owner(")
+    i = p.index("static int rpc_send_recv_owner_avoid(")
     j = p.index("/* the probe:")
     return p[:i] + OWNER + p[j:]
 
