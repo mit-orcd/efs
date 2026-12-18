@@ -392,7 +392,9 @@ int main(void){
  {struct dcache_ent *e=landed(7,1,CS);static uint8_t body;e->data=&body;e->pin_held=1;e->stalled=1;}span(1,2);
  dcache_identity_abandon(7,1,101,1);
  CHECK(entry(7,1)&&entry(7,1)->stalled&&entry(7,1)->pin_held&&!resolved&&!reopened&&!invalid);
- /* D128: the latch stays up while the dead copy is cached (K403 gap: the next REPORT claim does not yet end a stalled copy here). */
+ /* D128: the latch stays up while the dead copy is cached. The next REPORT claim cuts the dead member; its remark (the REPORT
+  * applied) drops the copy and ends its stalled error (report_units_remark -> report_drop_chunk). */
+ {const uint32_t c[1]={1};shaped(&r,c,1);CHECK(entry(7,1)&&!resolved);CHECK(!remark(&r)&&!entry(7,1)&&resolved==1&&reopened);}
  /* A dead unit merged with a later write()'s: units 1-2 and 2-3 became 1-3. All three go, each with the writeback error
   * its writer's fsync() reports; the separate unit 5-6 is published. */
  begin("unit-merged");efs_client_published_note(7,0,8*CS);for(uint32_t ci=1;ci<=6;ci++)if(ci!=4)landed(7,ci,CS);
