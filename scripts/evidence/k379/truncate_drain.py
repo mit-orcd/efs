@@ -53,6 +53,7 @@ def arm(name):
     env['EFS_TRANSPORT'] = 'tcp'
     c = k.Cluster(work, name, (1, 2, 3, 4), env)
     m = None
+    fd = None
     try:
         for i in (1, 2, 3, 4):
             c.start(i, join=None if i == 1 else 1)
@@ -71,7 +72,13 @@ def arm(name):
         p = c.leader_placement(1)
         print(f'{name}: file ino {ino} (group {group}), leaders {p} (node ids; member 1 = {c.node_id(1)})', flush=True)
         base = total(c)
-        assert os.write(fd, b'k379' * (SIZE // 4)) == SIZE
+        # one write() of 4 GiB returns short; write 16 MiB pieces until SIZE bytes are stored
+        piece = b'k379' * ((16 << 20) // 4)
+        done = 0
+        while done < SIZE:
+            n = os.write(fd, piece[:min(len(piece), SIZE - done)])
+            assert n > 0, 'write returned 0'
+            done += n
         os.fsync(fd)
         grown = total(c)
         os.ftruncate(fd, 0)
@@ -85,6 +92,7 @@ def arm(name):
                 break
             time.sleep(0.5)
         os.close(fd)
+        fd = None
         left = total(c)
         print(f'{name}: fragments before {base}, after write {grown}, after truncate {left}; '
               f'drained in {drained:.1f} s' if drained is not None else
@@ -92,6 +100,8 @@ def arm(name):
               flush=True)
         return drained is not None
     finally:
+        if fd is not None:
+            os.close(fd)
         if m:
             m.close()
         c.stop_all()
