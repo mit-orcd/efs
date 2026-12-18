@@ -532,8 +532,9 @@ Historical October 22 legend (retained):
 | K406 | open() with O_CREAT and without O_EXCL can return EEXIST when the existing name cannot be looked up in eight tries | client namespace, create path (efs_fuse/namespace.c) | OPEN | no | [K406](k/K406.md) |
 | K407 | a member that cannot open or read its metadata store's MANIFEST starts as an empty store and unlinks every segment file | metadata store start-up (src/kv/kv_lsm.c), stored data | OPEN | yes | [K407](k/K407.md) |
 | K408 | 24 timed waits build their deadline from CLOCK_REALTIME, so a wall-clock step shortens or lengthens them | member and client timed waits (pthread_cond_timedwait on default condition variables), timeouts | OPEN | no | [K408](k/K408.md) |
+| K409 | with marks pending for a member that stays down, the rebuild scan reaches a returned member's marks only after up to M/1,024 seconds | Server rebuild, scan order (raft_host.c host_rebuild_pass/dg_one); related to K358 (rate) and K378 (retry on return) | OPEN | no | [K409](k/K409.md) |
 
-Current counts: 20 FIXED / 230 VERIFIED / 28 VERIFY / 10 CLOSED / 9 DECIDED / 111 OPEN (408 rows).
+Current counts: 20 FIXED / 230 VERIFIED / 28 VERIFY / 10 CLOSED / 9 DECIDED / 112 OPEN (409 rows).
 <!-- K-REGISTER:END -->
 
 
