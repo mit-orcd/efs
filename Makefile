@@ -2063,18 +2063,22 @@ test-long: all $(TEST_SPECIAL_BINS) test-fault-units
 
 # K416: the fault-build units and harnesses. Its own fault libefs.a in FAULT_UNITS_DIR, never the plain $(LIB), so
 # a case behind EFS_FAULTS cannot be skipped silently. FAULT_UNITS_DIR and FAULT_UNITS_EXTRA (e.g. -fsanitize=thread,
-# with its own LDFLAGS and a separate dir) give the tsan run.
+# with its own LDFLAGS and a separate dir) give the tsan run. The target needs EFS_STORE_ROOT (the run's store
+# directory, per the store rules): tests/test_fault_units.py refuses to run without it.
 FAULT_UNITS_DIR ?= tests/faults/units
 FAULT_UNITS_EXTRA ?=
 FAULT_UNITS_LIB = $(FAULT_UNITS_DIR)/libefs.a
 FAULT_UNITS_OBJS = $(patsubst %.o,$(FAULT_UNITS_DIR)/%.o,$(COMMON_OBJS))
+# -MMD -MP: each object depends on every header it includes, private src/*.h too (kv_lsm_internal.h and so on).
 $(FAULT_UNITS_DIR)/%.o: %.c $(wildcard include/efs/*.h) .build_id.stamp
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) -DEFS_FAULTS=1 $(FAULT_UNITS_EXTRA) $(INCLUDES) -c -o $@ $<
+	$(CC) $(CFLAGS) -DEFS_FAULTS=1 $(FAULT_UNITS_EXTRA) $(INCLUDES) -MMD -MP -c -o $@ $<
+-include $(FAULT_UNITS_OBJS:.o=.d)
 $(FAULT_UNITS_LIB): $(FAULT_UNITS_OBJS)
 	ar rcs $@ $^
 $(FAULT_UNITS_DIR)/test_raft: tests/test_raft.c $(FAULT_UNITS_LIB)
-	$(CC) $(CFLAGS) -DEFS_FAULTS=1 $(FAULT_UNITS_EXTRA) $(INCLUDES) -o $@ $< $(FAULT_UNITS_LIB) $(LDFLAGS)
+	$(CC) $(CFLAGS) -DEFS_FAULTS=1 $(FAULT_UNITS_EXTRA) $(INCLUDES) -MMD -MP -o $@ $< $(FAULT_UNITS_LIB) $(LDFLAGS)
+-include $(FAULT_UNITS_DIR)/test_raft.d
 .PHONY: test-fault-units
 test-fault-units: $(FAULT_UNITS_DIR)/test_raft tests/faults/efsd efs-mgmt
 	python3 tests/test_fault_units.py
