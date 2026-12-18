@@ -22,6 +22,33 @@ Purpose: triage table for the tech lead. Read-only pass: no code changed, nothin
 
 Most ASK rows sit on `write.c` (owned by K388) or `raft_host.c` (owned), or lack a behavioural red on the parent. The tech lead must rule on the K393/K387 group as a whole, since several commits depend on each other (see Notes).
 
+## By K row
+
+State and blocks-alpha are read from `docs/status/k/<row>.md` on devel `f46e5689a`. "File owner" is from the brief's open-fix list. Sorted: RULE-OUT candidates first, then the rest by row.
+
+RULE-OUT candidates (row VERIFIED on devel; the devel commit that closed each is named). Each needs the tech lead's confirmation that the devel fix covers the astra commit.
+
+| K row | State | Blocks alpha | Astra commits (ASK) | Devel commit that closed it | File owner |
+|---|---|---|---|---|---|
+| K34 | VERIFIED | yes | c8541beef | row state set by ac0b30c31 (wave 382); code by 0392242be (K34 BUSY resend, K106 round 8) | write.c: K388 (open) |
+| K35 | VERIFIED | yes | 72590fd47 | row state set by ac0b30c31 (wave 382); code by c11b2f76d (K35 resend gates, K106 round 7) | write.c: K388 (open) |
+
+Other rows (not VERIFIED or CLOSED on devel, so no RULE-OUT):
+
+| K row | State | Blocks alpha | Astra commits (ASK) | File owner |
+|---|---|---|---|---|
+| K106 | VERIFY | yes | c6425c60b (write.c), d2601361e (protocol.c) | write.c: K388 (open); protocol.c: open fix (not named in brief) |
+| K282 | FIXED | yes | 1825c3cf2 (raft_host.c) | raft_host.c: open fix (not named in brief) |
+| K372 | OPEN | yes | 10442669c (namespace.c), 50aeb4d69 (inode_rpc.c) | K372 open fix (claude/k372-fix) |
+| K379 | VERIFY | yes | a8cdb1076 (namespace.c); a3197f4a8, d91e02e08, def959076, 55f22d7d8, d656be348, 4c13e2f57, babbf5c75, f42be3b51 (protocol.h, wire check), 8bb88be57, 2dc64b124, 04f0e54d2 (all raft_host.c) | namespace.c: K372 open fix; raft_host.c: open fix (not named) |
+| K384 | VERIFY | yes | f1edfef7a, 1c5a1fc88 (write.c) | write.c: K388 (open) |
+| K387 | OPEN | yes | 9930913d5, f988c50e4, 300c5d1aa (write.c, node_cache.c, network.c) | write.c: K388 (open); node_cache.c: K414 merged |
+| K393 | OPEN | yes | 287326a9d, 1051b2878, 2f1cc0f33, f30b867f2, 2f82fd187, e5f1ec81d, 710f565e2, 31507a904, 120c6795d, d0b093bd1, 285d84030, bcf57e801, 2f424a3a5, 6ee67adba (write.c); 050166956, 779cbef66 (network_internal.h, node_cache.c, network.c); ad37f2608 (network.c) | write.c: K388 (open); node_cache.c: K414 merged |
+| K397 | OPEN | yes | a3fe80cfe (raft_host.c) | raft_host.c: open fix (not named in brief) |
+| no K row in subject | n/a | n/a | cc57f7bdb (network.c; review group C2, K387/K393); e39a8519b (raft_host.c) | network.c: none; raft_host.c: open fix (not named) |
+
+Counts for the 44 ASK rows: K34 1, K35 1, K106 2, K282 1, K372 2, K379 12, K384 2, K387 3, K393 17, K397 1, no K row 2. Total 44. 0683d4508 (K379, mgmt) is the LAND-CANDIDATE and is not counted here.
+
 ## Table
 
 Errno and bytes are given where the review notes give them. "Touches owned" lists open-fix files only.
