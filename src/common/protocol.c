@@ -1012,7 +1012,7 @@ int efs_decl_gate_frame(struct efs_decl_gate *g, struct efs_conn *c, uint8_t typ
             rep.rc = EFS_OK;
             g->declared = 1;
             g->server = (h.features & EFS_HELLO_F_SERVER) != 0;
-            g->limited = member && !h.cluster && !(h.features & (EFS_HELLO_F_SERVER | EFS_HELLO_F_ADMIN));
+            g->limited = !h.cluster && !(h.features & (EFS_HELLO_F_SERVER | EFS_HELLO_F_ADMIN)); /* checked per request: formation later limits it too */
         }
         efs_conn_send_msg(c, EFS_MSG_CLIENT_HELLO_REPLY, &rep, sizeof(rep));
         if (ok)
@@ -1023,7 +1023,7 @@ int efs_decl_gate_frame(struct efs_decl_gate *g, struct efs_conn *c, uint8_t typ
         gate_refuse_log(foreign ? "declaration of another cluster, protocol" : "declaration of protocol", version);
         return EFS_GATE_REFUSE;
     }
-    if (g->limited && type != EFS_MSG_HEARTBEAT && type != EFS_MSG_LIST_NODES && type != EFS_MSG_MEMBERSHIP_READ &&
+    if (g->limited && __atomic_load_n(&member_cluster, __ATOMIC_ACQUIRE) && type != EFS_MSG_HEARTBEAT && type != EFS_MSG_LIST_NODES && type != EFS_MSG_MEMBERSHIP_READ &&
         type != EFS_MSG_RAFT_STATUS) {
         gate_refuse_log("message from a connection that named no cluster:", type);
         return EFS_GATE_REFUSE;
