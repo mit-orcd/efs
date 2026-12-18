@@ -2083,6 +2083,9 @@ int efs_client_create_resume(struct efs_client_create_request *r,int probe_only)
  * identity (the caller may retry). EFS_OK or a recorded verdict (EXIST, OVERFLOW): the seal found the create applied or
  * refused, and the receipt is probed for the result. EFS_ERR_IO: no verdict by end_ms, or the probe failed; the identity
  * stays queued and is never created again. */
+/* The errno of a sealed identity (open() of a name whose create was sealed for good). One constant: the value is
+ * under decision (POSIX open() lists no EBUSY; it may become EIO). */
+#define EFS_K372_SEALED_RC EFS_ERR_BUSY
 int efs_client_create_abandon(struct efs_client_create_request *r, uint64_t end_ms)
 {
     if(!r || !r->active || r->complete || !r->wire.routed)return EFS_ERR_IO;
@@ -2102,8 +2105,8 @@ int efs_client_create_abandon(struct efs_client_create_request *r, uint64_t end_
         usleep(1000);
     }
     if(reply.known && reply.sealed) {
-        r->complete=1;r->result=EFS_ERR_BUSY;r->revoked=1;opid_end(r->slot);r->slot=-1;
-        rc=EFS_ERR_BUSY;
+        r->complete=1;r->result=EFS_K372_SEALED_RC;r->revoked=1;opid_end(r->slot);r->slot=-1;
+        rc=EFS_K372_SEALED_RC;
     } else if(reply.known) {
         /* The receipt holds the create's verdict: probe it for the inode (OK) or the refusal. */
         (void)create_request_rpc(r,1);

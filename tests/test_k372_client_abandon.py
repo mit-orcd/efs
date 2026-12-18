@@ -1,0 +1,201 @@
+#!/usr/bin/env python3
+"""K372 (b) client units: efs_client_create_abandon and efs_client_create_reset from src/client/inode_rpc.c.
+
+Both functions are sliced out by name and compiled with a stubbed RPC layer and a fake clock, so the real
+bodies run. Stubs, checked against their source:
+  rpc_send_recv_owner  inode_rpc.c 'static int rpc_send_recv_owner(' (one exchange; the stub scripts the reply)
+  create_request_rpc   inode_rpc.c 'static int create_request_rpc(' (the probe; the stub records its probe argument)
+  opid_end             inode_rpc.c 'static void opid_end(int slot)' (counted)
+  efs_client_rpc_deadline_ms / _set_deadline_ms / _past_deadline  client_internal.h, the thread deadline
+  usleep               unistd.h; the fake clock advances by the sleep
+The clock is virtual (ms), so every case is deterministic. Not exercised: efs_client_create_begin (opid
+admission) and the FUSE caller; the app's fresh create is shown by efs_client_create_reset returning OK.
+"""
+import os
+import subprocess
+import sys
+import tempfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SRC = os.path.join(ROOT, "src", "client", "inode_rpc.c")
+
+PRELUDE = r"""
+#include "efs/protocol.h"
+#include <stdio.h>
+#include <string.h>
+#include <stdint.h>
+struct efs_client_create_request {
+    struct efs_msg_create_retained wire;
+    struct efs_inode inode;
+    uint64_t generation;
+    int slot,active,attempted,admitted,complete,result,revoked;
+};
+#define usleep fake_usleep
+static uint64_t now_ms, deadline_ms;
+static void fake_usleep(unsigned us) { now_ms += (us + 999) / 1000; }
+static uint64_t efs_client_rpc_deadline_ms(void) { return deadline_ms; }
+static void efs_client_rpc_set_deadline_ms(uint64_t m) { deadline_ms = m; }
+static int efs_client_rpc_past_deadline(void) { return now_ms >= deadline_ms; }
+static int opid_ends;
+static void opid_end(int slot) { (void)slot; opid_ends++; }
+/* scripted abandon replies: step i answers with script[i] (the last step repeats); cost is the time it takes */
+static struct { int known, sealed; uint64_t cost; } script[8];
+static int nscript, rpc_calls;
+static uint64_t rpc_start[64], last_start;
+static int rpc_send_recv_owner(efs_ino_t ino, uint8_t type, const void *req, uint32_t req_len, uint8_t expect,
+                               void *reply, uint32_t reply_len)
+{
+    (void)ino; (void)req; (void)req_len;
+    if (type != EFS_MSG_RETAINED_ABANDON || expect != EFS_MSG_RETAINED_ABANDON_REPLY ||
+        reply_len != sizeof(struct efs_msg_retained_abandon_reply))
+        return EFS_ERR_PROTO;
+    int i = rpc_calls < nscript ? rpc_calls : nscript - 1;
+    last_start = now_ms;
+    if (rpc_calls < 64) rpc_start[rpc_calls] = now_ms;
+    rpc_calls++;
+    struct efs_msg_retained_abandon_reply *r = reply;
+    memset(r, 0, sizeof(*r));
+    now_ms += script[i].cost;
+    r->known = script[i].known;
+    r->sealed = script[i].sealed;
+    r->rpc.status = script[i].known ? EFS_INODE_RPC_OK : EFS_INODE_RPC_ERROR;
+    return EFS_OK;
+}
+/* the probe: probe_ok answers with the create's inode (complete); otherwise it is unresolved */
+static int probe_ok, probe_calls, nonprobe_calls;
+static int create_request_rpc(struct efs_client_create_request *r, int probe)
+{
+    if (probe) probe_calls++; else nonprobe_calls++;
+    if (probe && probe_ok) { r->complete = 1; r->result = EFS_OK; r->inode.ino = 5; r->generation = 1; return EFS_OK; }
+    return EFS_ERR_BUSY;
+}
+"""
+
+MAIN = r"""
+static int fails;
+#define CHECK(c, m) do { if (!(c)) { fprintf(stderr, "FAIL %s: %s\n", __func__, m); fails++; } } while (0)
+static void reset_state(uint64_t start)
+{
+    now_ms = start; deadline_ms = 0; opid_ends = 0; rpc_calls = 0; probe_calls = 0; nonprobe_calls = 0;
+    probe_ok = 0; nscript = 0; memset(script, 0, sizeof(script));
+}
+static void fresh(struct efs_client_create_request *r)
+{
+    memset(r, 0, sizeof(*r));
+    r->active = 1; r->attempted = 1; r->admitted = 1; r->slot = 3;
+    r->wire.routed = 1; r->wire.shard = 7; r->wire.create.parent = 2;
+}
+/* (a) sealed: the errno is EFS_K372_SEALED_RC, the identity is complete and closed, its slot is freed, and the app's
+ * next create (a fresh identity, after efs_client_create_reset) is accepted */
+static void test_a_sealed(void)
+{
+    struct efs_client_create_request r;
+    reset_state(30000); fresh(&r);
+    script[0].known = 1; script[0].sealed = 1; nscript = 1;
+    int rc = efs_client_create_abandon(&r, 60000);
+    CHECK(rc == EFS_K372_SEALED_RC, "sealed errno");
+    CHECK(r.complete == 1 && r.result == EFS_K372_SEALED_RC && r.revoked == 1, "identity marked complete");
+    CHECK(r.slot == -1 && opid_ends == 1, "slot freed once");
+    CHECK(probe_calls == 0 && nonprobe_calls == 0, "no probe, no create on a seal");
+    CHECK(efs_client_create_reset(&r) == EFS_OK, "next create: the closed identity is reset");
+    CHECK(r.active == 0, "slot free for a fresh identity");
+    printf("test_a_sealed: %s\n", fails ? "FAIL" : "PASS");
+}
+/* (b) known, not sealed: one abandon, then the probe takes the receipt; the open succeeds with the inode; no create
+ * is sent a second time */
+static void test_b_known_not_sealed(void)
+{
+    struct efs_client_create_request r;
+    int before = fails;
+    reset_state(30000); fresh(&r);
+    script[0].known = 1; script[0].sealed = 0; nscript = 1; probe_ok = 1;
+    int rc = efs_client_create_abandon(&r, 60000);
+    CHECK(rc == EFS_OK, "probe gives OK");
+    CHECK(r.complete == 1 && r.result == EFS_OK && r.inode.ino == 5, "inode taken from the receipt");
+    CHECK(rpc_calls == 1, "one abandon exchange");
+    CHECK(probe_calls == 1 && nonprobe_calls == 0, "the probe only; no second create sent");
+    printf("test_b_known_not_sealed: %s\n", fails == before ? "PASS" : "FAIL");
+}
+/* (c) BUSY until the bound: EIO, identity stays queued (active, not complete), no recreate, the bound is not passed */
+static void test_c_busy_to_bound(void)
+{
+    struct efs_client_create_request r;
+    int before = fails;
+    reset_state(30000); fresh(&r);
+    script[0].known = 0; script[0].sealed = 0; nscript = 1;
+    int rc = efs_client_create_abandon(&r, 60000);
+    CHECK(rc == EFS_ERR_IO, "EIO at the bound");
+    CHECK(r.complete == 0 && r.active == 1, "identity stays queued");
+    CHECK(probe_calls == 0 && nonprobe_calls == 0, "no recreate");
+    CHECK(opid_ends == 0, "slot kept while unresolved");
+    CHECK(now_ms >= 60000 && now_ms <= 60001, "stops at the bound");
+    CHECK(rpc_calls > 1 && last_start < 60000, "no exchange starts at or after the bound");
+    printf("test_c_busy_to_bound: %s\n", fails == before ? "PASS" : "FAIL");
+}
+/* (d) the bound is absolute: a slow first exchange (25 s, taken from a wait that began at 30 s) leaves 5 s, not a
+ * fresh 30 s: the second exchange starts at 55.001 s (after a 1 ms backoff) and nothing starts after 60 s */
+static void test_d_absolute_bound(void)
+{
+    struct efs_client_create_request r;
+    int before = fails;
+    reset_state(30000); fresh(&r);
+    script[0].known = 0; script[0].sealed = 0; script[0].cost = 25000;
+    script[1].known = 0; script[1].sealed = 0; script[1].cost = 0;
+    nscript = 2;
+    int rc = efs_client_create_abandon(&r, 60000);
+    CHECK(rc == EFS_ERR_IO, "EIO at the absolute bound");
+    CHECK(rpc_start[0] == 30000, "first exchange starts when the wait ended");
+    CHECK(rpc_start[1] == 55001, "second exchange starts after the 1 ms backoff, with 5 s left");
+    CHECK(now_ms <= 60001, "no fresh 30 s after a slow exchange");
+    printf("test_d_absolute_bound: %s\n", fails == before ? "PASS" : "FAIL");
+}
+int main(void)
+{
+    test_a_sealed();
+    test_b_known_not_sealed();
+    test_c_busy_to_bound();
+    test_d_absolute_bound();
+    if (fails) { fprintf(stderr, "%d failure(s)\n", fails); return 1; }
+    printf("test_k372_client_abandon: OK\n");
+    return 0;
+}
+"""
+
+
+def slice_text(text, start, header):
+    """From the start marker (or the header line when start is None) to the matching close brace of the function."""
+    i = text.index(header)
+    if start is not None:
+        i = text.index(start)
+    depth, seen = 0, False
+    for j in range(text.index(header), len(text)):
+        c = text[j]
+        if c == "{":
+            depth += 1
+            seen = True
+        elif c == "}":
+            depth -= 1
+            if seen and depth == 0:
+                return text[i:j + 1]
+    raise SystemExit("slice: unbalanced braces for " + header)
+
+
+def main():
+    with open(SRC, encoding="utf-8") as f:
+        text = f.read()
+    abandon = slice_text(text, "#define EFS_K372_SEALED_RC", "int efs_client_create_abandon(")
+    reset = slice_text(text, None, "int efs_client_create_reset(")
+    src = PRELUDE + "\n" + reset + "\n" + abandon + "\n" + MAIN
+    with tempfile.TemporaryDirectory() as d:
+        c = os.path.join(d, "client_abandon.c")
+        exe = os.path.join(d, "client_abandon")
+        with open(c, "w") as f:
+            f.write(src)
+        subprocess.run(["cc", "-std=c99", "-Wall", "-Werror", "-Wno-unused-function",
+                        "-I", os.path.join(ROOT, "include"), "-I", os.path.join(ROOT, "src", "common"),
+                        "-o", exe, c], check=True)
+        return subprocess.run([exe]).returncode
+
+
+if __name__ == "__main__":
+    sys.exit(main())
