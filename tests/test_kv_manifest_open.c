@@ -282,15 +282,69 @@ static void segments_without_manifest_are_refused(void)
 }
 
 /* K418: a MANIFEST cut at a line boundary reads as a clean end of file, and gc_orphans would unlink the
- * segments it omits. Rewrites the store's real listing as the first `keep` bytes of itself. The open must be
- * refused, every segment must keep its size, and the MANIFEST must stay. */
-static void manifest_cut_refused(const char *name, size_t keep)
+ * segments it omits. The end line (row count and hash) must match the rows, or the open is refused: every
+ * segment keeps its size and the MANIFEST stays. */
+enum manifest_damage { CUT_AFTER_HEADER, CUT_AFTER_ROW, DROP_END, COUNT_OFF, HASH_OFF, SWAP_ROWS, ROW_AFTER_END };
+
+static size_t damage_manifest(const char *buf, size_t n, enum manifest_damage how, char *out, size_t cap)
+{
+    const char *hdr_end = (const char *)memchr(buf, '\n', n) + 1;
+    const char *row1_end = (const char *)memchr(hdr_end, '\n', (size_t)(buf + n - hdr_end)) + 1;
+    const char *end = strstr(buf, "END ");
+    unsigned rows = 0;
+    unsigned long long hash = 0;
+    size_t k = 0;
+
+    assert(end && sscanf(end, "END %u %llx", &rows, &hash) == 2);
+    switch (how) {
+    case CUT_AFTER_HEADER:
+        k = (size_t)(hdr_end - buf);
+        memcpy(out, buf, k);
+        break;
+    case CUT_AFTER_ROW:
+        k = (size_t)(row1_end - buf);
+        memcpy(out, buf, k);
+        break;
+    case DROP_END:
+        k = (size_t)(end - buf);
+        memcpy(out, buf, k);
+        break;
+    case COUNT_OFF:
+    case HASH_OFF:
+        k = (size_t)(end - buf);
+        memcpy(out, buf, k);
+        k += (size_t)snprintf(out + k, cap - k, "END %u %016llx\n", how == COUNT_OFF ? rows + 1 : rows,
+                              how == HASH_OFF ? hash ^ 1ull : hash);
+        break;
+    case SWAP_ROWS: {
+        size_t r1 = (size_t)(row1_end - hdr_end), r2 = (size_t)(end - row1_end);
+        memcpy(out, buf, (size_t)(hdr_end - buf));
+        k = (size_t)(hdr_end - buf);
+        memcpy(out + k, row1_end, r2);
+        k += r2;
+        memcpy(out + k, hdr_end, r1);
+        k += r1;
+        memcpy(out + k, end, n - (size_t)(end - buf));
+        k += n - (size_t)(end - buf);
+        break;
+    }
+    case ROW_AFTER_END:
+        memcpy(out, buf, n);
+        k = n;
+        k += (size_t)snprintf(out + k, cap - k, "0 1\n");
+        break;
+    }
+    assert(k < cap);
+    return k;
+}
+
+static void manifest_damaged(const char *name, enum manifest_damage how)
 {
     struct efs_kv *kv;
     char p[EFS_TEST_PATH + 64];
-    char buf[4096];
+    char buf[4096], out[4096];
     FILE *f;
-    size_t n;
+    size_t n, m;
 
     g_case = name;
     build_store();
@@ -298,11 +352,11 @@ static void manifest_cut_refused(const char *name, size_t keep)
     snprintf(p, sizeof(p), "%s/MANIFEST", g_dir);
     f = fopen(p, "rb");
     assert(f);
-    n = fread(buf, 1, sizeof(buf), f);
-    assert(!fclose(f) && keep > 0 && keep <= n);
+    n = fread(buf, 1, sizeof(buf) - 1, f);
+    assert(!fclose(f) && n > 0 && n < sizeof(buf) - 64);
+    m = damage_manifest(buf, n, how, out, sizeof(out));
     f = fopen(p, "wb");
-    assert(f);
-    assert(fwrite(buf, 1, keep, f) == keep);
+    assert(f && fwrite(out, 1, m, f) == m);
     assert(!fclose(f));
     kv = open_store();
     CHECK(kv == NULL, "open refused");
@@ -312,24 +366,30 @@ static void manifest_cut_refused(const char *name, size_t keep)
     CHECK(manifest_exists(), "MANIFEST kept");
 }
 
+static void manifest_intact_opens(void)
+{
+    struct efs_kv *kv;
+
+    g_case = "control: intact MANIFEST with its end line opens";
+    build_store();
+    snapshot_segs();
+    kv = open_store();
+    CHECK(kv != NULL, "intact MANIFEST opens");
+    if (kv)
+        efs_kv_lsm_close(kv);
+    CHECK(segs_intact(), "every segment file still there, same size");
+}
+
 static void manifest_cut_cases(void)
 {
-    char p[EFS_TEST_PATH + 64];
-    char buf[4096];
-    FILE *f;
-    size_t hdr, row1;
-
-    /* Lengths of the header line and of header + first row, read from a store built the same way. */
-    build_store();
-    snprintf(p, sizeof(p), "%s/MANIFEST", g_dir);
-    f = fopen(p, "rb");
-    assert(f);
-    size_t n = fread(buf, 1, sizeof(buf), f);
-    assert(!fclose(f) && n > 0);
-    hdr = (size_t)(strchr(buf, '\n') - buf) + 1;
-    row1 = hdr + (size_t)(strchr(buf + hdr, '\n') - (buf + hdr)) + 1;
-    manifest_cut_refused("MANIFEST cut after the header: open refused, nothing deleted", hdr);
-    manifest_cut_refused("MANIFEST cut after the first row: open refused, nothing deleted", row1);
+    manifest_intact_opens();
+    manifest_damaged("MANIFEST cut after the header: open refused, nothing deleted", CUT_AFTER_HEADER);
+    manifest_damaged("MANIFEST cut after the first row: open refused, nothing deleted", CUT_AFTER_ROW);
+    manifest_damaged("MANIFEST without its end line: open refused, nothing deleted", DROP_END);
+    manifest_damaged("MANIFEST end line counts one row too many: open refused", COUNT_OFF);
+    manifest_damaged("MANIFEST end line hash wrong: open refused", HASH_OFF);
+    manifest_damaged("MANIFEST rows reordered under a valid end line: open refused", SWAP_ROWS);
+    manifest_damaged("MANIFEST row after the end line: open refused", ROW_AFTER_END);
 }
 
 /* Controls that stay green: a directory with only MANIFEST.tmp (a MANIFEST write that never renamed) opens. */
