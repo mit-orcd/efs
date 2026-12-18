@@ -168,6 +168,7 @@ def arm(args, reader, env, size, writers, pair, flavor):
         diagnostic = {
             "piece_completed_objects": len(set(re.findall(r"A11_PIECE ino=(\d+) chunk=(\d+)", text))),
             "early_flush_claims": text.count("A11_EARLY "),
+            "qualified_chunks": len(set(re.findall(r"A11_QUAL ino=(\d+) chunk=(\d+)", text))),
             "record_reports": text.count("A11_REPORT "),
             "report_records": sum(map(int, re.findall(r"A11_REPORT records=(\d+)", text))),
             "report_wire_bytes": sum(map(int, re.findall(r"A11_REPORT records=\d+ bytes=(\d+)", text))),
@@ -190,7 +191,7 @@ def arm(args, reader, env, size, writers, pair, flavor):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("transport", choices=("tcp", "rdma"))
-    parser.add_argument("phase", choices=("first4", "priority", "first16", "decision", "diag", "diag16", "diag-decision"))
+    parser.add_argument("phase", choices=("first4", "priority", "first16", "decision", "diag", "diag16", "diag-decision", "largest", "diag-largest"))
     parser.add_argument("prefix")
     parser.add_argument("binaries", type=Path)
     parser.add_argument("logs", type=Path)
@@ -204,7 +205,9 @@ def main():
         env["EFS_RDMA_DEV"] = "mlx5_2"
     sizes_by_phase = {"first4": (4096,), "priority": (131072, 1048576),
                       "first16": (16384,), "decision": (65536, 102400), "diag": (4096,),
-                      "diag16": (16384,), "diag-decision": (65536, 102400)}
+                      "diag16": (16384,), "diag-decision": (65536, 102400),
+                      "largest": (4096, 16384, 65536, 102400),
+                      "diag-largest": (4096, 16384, 65536, 102400)}
     arms_by_phase = {
         "first4": ("plain", "k365", "gate16"),
         "priority": ("plain", "k365"),
@@ -213,14 +216,17 @@ def main():
         "diag": ("plain", "k365", "gate16"),
         "diag16": ("plain", "k365", "gate16"),
         "diag-decision": ("plain", "k365", "gate16"),
+        "largest": ("plain", "largest"),
+        "diag-largest": ("plain", "largest"),
     }
     sizes, arms = sizes_by_phase[args.phase], arms_by_phase[args.phase]
     rounds = 1 if args.phase.startswith("diag") else 5
+    worker_counts = (1,) if args.phase in ("largest", "diag-largest") else (1, 4, 8)
     reader = args.binaries / f"{args.prefix}-a11w-plain" / "efs-fuse"
     with mounted(reader, args.endpoints, args.mounts / f"{args.phase}-reader",
                  args.logs / f"{args.phase}-reader.log", env) as peer:
         for size in sizes:
-            for writers in (1, 4, 8):
+            for writers in worker_counts:
                 for pair in range(1, rounds + 1):
                     order = arms if pair % 2 else arms[::-1]
                     for flavor in order:

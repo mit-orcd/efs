@@ -1,8 +1,9 @@
 # A11-PROOF-WRITE · K365 on real members
 
-Scope: live comparison of plain devel with the exact historical K365 early
-writeback patch and one Gate16 test-only scheduling cut. These were isolated
-measurement builds. No merge, push, product defaults, or ior.
+The live comparison uses plain devel, the exact historical K365 early
+writeback patch, Gate16 and a largest-piece scheduling variant. The
+two size rules were isolated measurement builds. No merge, push,
+product defaults or ior were involved.
 
 ## Build and fixture
 
@@ -407,3 +408,184 @@ The private refusal marker is armed before writes and its consumption
 is verified from member logs. All functional mounts and stores were torn
 down. Fault cases were run over TCP. RDMA fault repetitions, which were
 separate from the requested healthy transport comparison, were not run.
+
+## Uncapped stopped-member counts
+
+Each TCP arm wrote 402,653,184 bytes in 64 KiB requests on fcstor004
+with plain members fcstor011–013 and base
+`7255fc82bc37651d458c1828ab8c6a61180e27d8`. The writer paused at
+1 MiB. The patched arms had an observed early claim before fcstor013
+stopped, and plain used the same pause boundary. Each trial had a fresh
+`/data1/09` store on every member and one run per arm. The only added
+measurement in the writer was an atomic increment at entry to the
+existing degraded ACK logger and a process-exit total. All fsyncs
+succeeded. A separate plain mount verified every byte while fcstor013
+remained stopped.
+
+| Writer | Uncapped degraded ACKs | Final management degraded chunks | Physical two-fragment stripes |
+| --- | ---: | ---: | ---: |
+| Plain | 3072 | 3072 | 3072 |
+| Exact K365 | 3064 | 3072 | 3064 |
+| Gate16 | 3064 | 3072 | 3064 |
+
+The physical census matched authoritative live chunk-map roles and
+generations to the actual fragments on all three slots with the fcstor013 daemon
+still down. Exactly the eight stripes in the 1 MiB prefix had a third
+fragment on that member's disk for both candidates. The management
+count describes degraded protection with the member unavailable.
+The earlier 2,930 and 124 lower bounds came from the separate, capped log runs.
+The first uncapped plain attempt also verified the bytes and emitted
+3072 ACKs, but its management observer timed out. The table uses the
+fresh three-arm run with both management and physical evidence.
+
+Raw files under `work/a11_proof_write/raw/` match
+`*-stopped-member-uncapped-census*`. Reproduce the scratch builds with
+`followup-build.sh`, then use `fault_live.py ORCD_WRAPPER HELPER RAW --uncapped`.
+
+## Largest contributing piece
+
+This scratch variant changes the two K365 completion predicates to use a
+flag for the maximum inserted piece across the current dirty range's
+lifetime. It resets when the range list is empty, and a piece of at least
+16 KiB sets it on insertion. This preserves eligibility across a short
+finishing piece. A qualifying piece can also leave the range eligible
+across later small writes or overwrites that replace its bytes. The
+uniform sequential tests do not exercise mixed request sizes, overlapping
+writes or requalification after retries.
+
+TCP only, one writer on fcstor004 with plain fcstor011–013 members, fresh
+slot 09. Every size had five alternating matched pairs against unchanged
+plain, 1 GiB per arm, full second-mount verification, and a separate
+single instrumented pair. Rates include the final fsync and close.
+Earlier exact K365 results share the pinned base, topology and workload,
+and came from their own matched rounds. The cross-campaign comparison is
+descriptive. Largest-piece source SHA-256
+`330d98194e0e984b1027e13909c6af56b8726d44db6cf18b61e6560fbba3b937`.
+The uninstrumented writer SHA-256 is
+`55829de6cfb8ac078aa50e5f49aa612d03042c24f77ad51b84c6d71b557892f4`.
+
+| Transport | Phase | Request | Writers | Arm | Rounds | GiB/s median [min, max] | Paired vs plain | Beyond plain spread | fsync p50/p95/p99 ms | Commits/GiB median | Diagnostic REPORTs/GiB | Degraded ACK log count |
+| --- | --- | ---: | ---: | --- | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: |
+| tcp | largest | 4096 | 1 | plain | 5 | 0.186 [0.184, 0.193] | +0.0% | — | 144.98/269.25/269.25 | 1767 | 163 | 0 |
+| tcp | largest | 4096 | 1 | largest | 5 | 0.188 [0.185, 0.193] | +0.7% | within spread | 165.96/272.55/272.55 | 1765 | 163 | 0 |
+| tcp | largest | 16384 | 1 | plain | 5 | 0.203 [0.196, 0.206] | +0.0% | — | 978.61/1002.12/1002.12 | 1513 | 104 | 0 |
+| tcp | largest | 16384 | 1 | largest | 5 | 0.432 [0.413, 0.451] | +112.6% | gain | 11.88/18.37/18.37 | 5465 | 146 | 0 |
+| tcp | largest | 65536 | 1 | plain | 5 | 0.203 [0.202, 0.207] | +0.0% | — | 993.60/1011.24/1011.24 | 1501 | 103 | 0 |
+| tcp | largest | 65536 | 1 | largest | 5 | 0.627 [0.613, 0.637] | +208.1% | gain | 191.70/205.87/205.87 | 1639 | 22 | 0 |
+| tcp | largest | 102400 | 1 | plain | 5 | 0.200 [0.198, 0.206] | +0.0% | — | 1002.71/1016.41/1016.41 | 1606 | 99 | 0 |
+| tcp | largest | 102400 | 1 | largest | 5 | 0.622 [0.599, 0.644] | +207.9% | gain | 198.37/267.93/267.93 | 1624 | 18 | 0 |
+
+| Transport | Request | Writers | Arm | Write calls | Piece-completed chunks | Early claims | Largest-rule qualifications | Record REPORTs | REPORT records | Commits | PUT payload bytes |
+| --- | ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| tcp | 4096 | 1 | plain | 262144 | 8192 | 0 | 0 | 163 | 8192 | 1777 | 1610612736 |
+| tcp | 4096 | 1 | largest | 262144 | 8192 | 0 | 0 | 163 | 8192 | 1761 | 1610612736 |
+| tcp | 16384 | 1 | plain | 65536 | 8192 | 0 | 0 | 104 | 8192 | 1517 | 1610612736 |
+| tcp | 16384 | 1 | largest | 65536 | 8192 | 8162 | 8192 | 146 | 8192 | 5454 | 1614348288 |
+| tcp | 65536 | 1 | plain | 16384 | 8192 | 0 | 0 | 103 | 8192 | 1520 | 1610612736 |
+| tcp | 65536 | 1 | largest | 16384 | 8192 | 8192 | 8192 | 22 | 8192 | 1590 | 1610612736 |
+| tcp | 102400 | 1 | plain | 10486 | 8192 | 0 | 0 | 99 | 8192 | 1606 | 1610612736 |
+| tcp | 102400 | 1 | largest | 10486 | 8192 | 8190 | 8192 | 18 | 8192 | 1596 | 1610612736 |
+
+| Request KiB | Largest-piece median | Earlier K365 median [min, max] | Median difference |
+| ---: | ---: | ---: | ---: |
+| 4 | 0.188 | 0.175 [0.170, 0.199] | +7.7% |
+| 16 | 0.432 | 0.394 [0.372, 0.418] | +9.6% |
+| 64 | 0.627 | 0.634 [0.606, 0.641] | -1.1% |
+| 100 | 0.622 | 0.637 [0.619, 0.651] | -2.4% |
+
+The 4 KiB rate and commit count returned to the plain range, with
+zero qualified chunks and the same 163 record-bearing REPORTs per GiB.
+At 16, 64 and 100 KiB all 8,192 chunks qualified. At 100 KiB the median
+0.622 GiB/s fell inside exact K365's earlier 0.619–0.651 range. Gate16's
+earlier 0.530 GiB/s fell below that range. At 16 KiB the variant still
+increased commits and REPORT count over plain. All 40 timed and eight
+diagnostic arms verified exactly. The raw inputs are
+`work/a11_proof_write/raw/tcp-largest-*.jsonl`; run `live.py ... largest tcp`
+after the private follow-up build, then `check_matrix.py RAW largest`
+and `check_matrix.py RAW diag-largest`.
+
+## Product-only diff size
+
+The counts are against pinned devel `7255fc82bc37651d458c1828ab8c6a61180e27d8`
+and exclude diagnostic instrumentation and evidence scripts.
+
+| Scratch variant | Product files | Added lines | Removed lines |
+| --- | ---: | ---: | ---: |
+| Exact K365 | 1 | 35 | 6 |
+| Gate16 | 1 | 35 | 6 |
+| Largest piece | 1 | 38 | 6 |
+
+All three affect only `src/client/write.c`. Generate the plain file
+with `git show 7255fc82bc37651d458c1828ab8c6a61180e27d8:src/client/write.c`.
+In a scratch checkout at that commit, apply the archived `k365.diff`
+identified above. For Gate16, apply the two predicate substitutions in
+`scripts/evidence/a11_proof_write/build-min.sh`. For the largest-piece
+version, start from exact K365 and run `variants.py largest` from the
+scratch checkout root. Compare the plain file with each resulting file
+using `git diff --no-index --numstat`. The Gate16 SHA-256 is
+`2fff819ae074119b2d51c545ce6d73078f9ab7af4182a422f927695d85b93730`;
+the locally reproduced largest-piece file matched the measured build
+source SHA-256 above.
+
+## Remaining size-rule evidence
+
+Gate16 has TCP and RDMA evidence at one, four and eight writers and
+four fault-case comparisons across the two early-writeback candidates.
+The largest-piece rule has one-writer TCP evidence. Its four- and
+eight-writer behavior, RDMA behavior, and functional fault outcomes
+remain unmeasured. The requested mixed-size follow-up would write a
+1 MiB prefix with 100 KiB requests, then 1 GiB with 4 KiB requests, and
+compare the 4 KiB portion with plain. A qualification bit belongs to
+the dirty range entry, so this follow-up must measure the small-write
+phase directly. The completed fixtures are torn down by the controller
+and were released for #617 without setting up another fixture.
+
+## 128 KiB and 1 MiB controls
+
+The final controls used uninstrumented plain and exact K365 client
+builds on base `7255fc82bc37651d458c1828ab8c6a61180e27d8`, with one,
+four and eight concurrent writers. Five alternating pairs per cell
+wrote 1 GiB per arm through fcstor004 to plain fcstor011–013. TCP used
+fresh `/data1/09` stores and RDMA used fresh `/data1/10` stores with
+`mlx5_2`. Every arm used one fsync per file and was fully verified
+from the separate plain mount. Commits report whole-cluster deltas.
+Record-bearing REPORT diagnostics focused on 4/16/64/100 KiB and were
+outside these two control sizes.
+| Transport | Phase | Request | Writers | Arm | Rounds | GiB/s median [min, max] | Paired vs plain | Beyond plain spread | fsync p50/p95/p99 ms | Commits/GiB median | Diagnostic REPORTs/GiB | Degraded ACK log count |
+| --- | --- | ---: | ---: | --- | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: |
+| rdma | priority | 131072 | 1 | plain | 5 | 0.681 [0.659, 0.738] | +0.0% | — | 24.15/138.60/138.60 | 2933 | — | 0 |
+| rdma | priority | 131072 | 1 | k365 | 5 | 0.676 [0.665, 0.722] | -2.0% | within spread | 45.63/159.53/159.53 | 2962 | — | 0 |
+| rdma | priority | 131072 | 4 | plain | 5 | 0.715 [0.680, 0.730] | +0.0% | — | 211.70/342.33/365.36 | 3306 | — | 0 |
+| rdma | priority | 131072 | 4 | k365 | 5 | 0.695 [0.648, 0.704] | -1.6% | within spread | 132.88/291.55/446.51 | 3414 | — | 0 |
+| rdma | priority | 131072 | 8 | plain | 5 | 0.700 [0.543, 0.712] | +0.0% | — | 215.14/355.49/431.99 | 3645 | — | 0 |
+| rdma | priority | 131072 | 8 | k365 | 5 | 0.693 [0.546, 0.709] | -1.7% | within spread | 225.69/340.45/421.61 | 3605 | — | 0 |
+| rdma | priority | 1048576 | 1 | plain | 5 | 0.539 [0.483, 0.549] | +0.0% | — | 212.55/270.83/270.83 | 3353 | — | 0 |
+| rdma | priority | 1048576 | 1 | k365 | 5 | 0.701 [0.685, 0.719] | +30.1% | gain | 165.99/202.06/202.06 | 2656 | — | 0 |
+| rdma | priority | 1048576 | 4 | plain | 5 | 0.672 [0.671, 0.691] | +0.0% | — | 236.48/290.34/386.60 | 3217 | — | 0 |
+| rdma | priority | 1048576 | 4 | k365 | 5 | 0.707 [0.695, 0.723] | +4.1% | gain | 167.30/321.16/376.83 | 2977 | — | 0 |
+| rdma | priority | 1048576 | 8 | plain | 5 | 0.700 [0.646, 0.722] | +0.0% | — | 199.23/339.33/417.36 | 3401 | — | 0 |
+| rdma | priority | 1048576 | 8 | k365 | 5 | 0.679 [0.541, 0.707] | -3.1% | within spread | 233.30/394.33/493.16 | 3303 | — | 0 |
+| tcp | priority | 131072 | 1 | plain | 5 | 0.675 [0.644, 0.703] | +0.0% | — | 134.16/207.82/207.82 | 2048 | — | 0 |
+| tcp | priority | 131072 | 1 | k365 | 5 | 0.647 [0.630, 0.677] | -1.4% | within spread | 117.14/157.12/157.12 | 2067 | — | 0 |
+| tcp | priority | 131072 | 4 | plain | 5 | 0.655 [0.633, 0.667] | +0.0% | — | 199.41/332.55/345.51 | 2408 | — | 0 |
+| tcp | priority | 131072 | 4 | k365 | 5 | 0.658 [0.631, 0.671] | -1.0% | within spread | 174.82/387.48/406.05 | 2420 | — | 0 |
+| tcp | priority | 131072 | 8 | plain | 5 | 0.631 [0.570, 0.649] | +0.0% | — | 254.42/441.57/459.04 | 2775 | — | 0 |
+| tcp | priority | 131072 | 8 | k365 | 5 | 0.641 [0.623, 0.654] | +2.4% | within spread | 270.67/382.57/389.20 | 2697 | — | 0 |
+| tcp | priority | 1048576 | 1 | plain | 5 | 0.552 [0.538, 0.561] | +0.0% | — | 201.64/217.19/217.19 | 2539 | — | 0 |
+| tcp | priority | 1048576 | 1 | k365 | 5 | 0.653 [0.635, 0.679] | +18.2% | gain | 130.44/241.52/241.52 | 1913 | — | 0 |
+| tcp | priority | 1048576 | 4 | plain | 5 | 0.633 [0.604, 0.655] | +0.0% | — | 210.53/374.72/420.65 | 2396 | — | 0 |
+| tcp | priority | 1048576 | 4 | k365 | 5 | 0.648 [0.626, 0.662] | +4.1% | within spread | 208.05/362.11/374.85 | 2205 | — | 0 |
+| tcp | priority | 1048576 | 8 | plain | 5 | 0.632 [0.606, 0.649] | +0.0% | — | 220.28/400.42/421.44 | 2747 | — | 0 |
+| tcp | priority | 1048576 | 8 | k365 | 5 | 0.629 [0.524, 0.670] | -0.8% | within spread | 250.56/408.71/506.28 | 2586 | — | 0 |
+
+At 128 KiB all six K365 median effects were within the corresponding
+plain spread. At 1 MiB the paired median gains exceeded the plain spread
+with one writer on TCP (+18.2%) and one and four writers on RDMA
+(+30.1% and +4.1%). The remaining 1 MiB cells were within plain spread.
+All 120 arms and 520 file verifications passed. Raw results are
+`work/a11_proof_write/raw/{tcp,rdma}-rest-priority.jsonl`.
+
+Both control fixtures tore down successfully. Named releases for
+fcstor004, fcstor011, fcstor012 and fcstor013 were confirmed, and
+the tracker showed zero remaining holds for the session.
+Release evidence is `work/a11_proof_write/raw/final-releases.json`.

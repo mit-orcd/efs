@@ -37,8 +37,13 @@ def cell(rows):
 
 
 def format_table(rows, diagnostics):
+    phase_for_diagnostic = {
+        "diag": "first4", "diag16": "first16", "diag-decision": "decision",
+        "diag-largest": "largest",
+    }
     reports = {
-        (row["transport"], row["size"], row["writers"], row["flavor"]):
+        (row["transport"], phase_for_diagnostic[row["phase"]],
+         row["size"], row["writers"], row["flavor"]):
             row["diagnostic"]["record_reports"]
         for row in diagnostics
     }
@@ -46,12 +51,12 @@ def format_table(rows, diagnostics):
     print("| --- | --- | ---: | ---: | --- | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: |")
     for tag, group in sorted(cell(rows).items()):
         plain = {row["pair"]: row["throughput_gib_s"] for row in group if row["flavor"] == "plain"}
-        for flavor in ("plain", "k365", "gate16"):
+        for flavor in ("plain", "k365", "gate16", "largest"):
             arms = [row for row in group if row["flavor"] == flavor]
             if arms:
                 labels = [tag[0], tag[1], str(tag[2]), str(tag[3]), flavor]
                 metrics = arm_columns(arms, plain)
-                metrics.insert(-1, str(reports.get((tag[0], tag[2], tag[3], flavor), "—")))
+                metrics.insert(-1, str(reports.get((*tag, flavor), "—")))
                 print("| " + " | ".join(labels + metrics) + " |")
 
 
@@ -76,8 +81,8 @@ def gate_table(rows):
               f"{'yes' if min(comparison) <= gate <= max(comparison) else 'no'} |")
 
 def diag_table(rows):
-    print("| Transport | Request | Writers | Arm | Write calls | Piece-completed chunks | Early claims | Record REPORTs | REPORT records | Commits | PUT payload bytes |")
-    print("| --- | ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
+    print("| Transport | Request | Writers | Arm | Write calls | Piece-completed chunks | Early claims | Largest-rule qualifications | Record REPORTs | REPORT records | Commits | PUT payload bytes |")
+    print("| --- | ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
     for row in rows:
         diag = row["diagnostic"]
         members_before = row["before"]["members"]
@@ -87,7 +92,7 @@ def diag_table(rows):
         print("| " + " | ".join(map(str, [
             row["transport"], row["size"], row["writers"], row["flavor"],
             sum(s["write_calls"] for s in row["samples"]),
-            diag["piece_completed_objects"], diag["early_flush_claims"],
+            diag["piece_completed_objects"], diag["early_flush_claims"], diag.get("qualified_chunks", "—"),
             diag["record_reports"], diag["report_records"], commits(row), puts,
         ])) + " |")
 

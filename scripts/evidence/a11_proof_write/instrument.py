@@ -13,7 +13,7 @@ def replace_once(path, old, new, count=1):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("flavor", choices=("plain", "k365", "gate16"))
+    ap.add_argument("flavor", choices=("plain", "k365", "gate16", "largest"))
     args = ap.parse_args()
     write = Path("src/client/write.c")
     rpc = Path("src/client/inode_rpc.c")
@@ -24,6 +24,11 @@ def main():
             "            e->rlen[0] == e->len && len < e->len)\n"
             '            fprintf(stderr, "A11_PIECE ino=%llu chunk=%u piece=%u\\n",\n'
             "                    (unsigned long long)e->ino, e->ci, len);\n" + target)
+    if args.flavor == "largest":
+        target = "        int completed = e->has_16k_piece && !was_complete && dcache_complete_range(e);"
+        replace_once(write, target, target + "\n"
+            '        if (completed) fprintf(stderr, "A11_QUAL ino=%llu chunk=%u\\n",\n'
+            "                               (unsigned long long)e->ino, e->ci);", 2)
     if args.flavor != "plain":
         target = "                        e->reclaim_claimed = 1;"
         replace_once(write, target,

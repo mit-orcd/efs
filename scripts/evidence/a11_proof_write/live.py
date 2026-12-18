@@ -70,7 +70,8 @@ for i in $(seq 1 30); do test -z "$(ss -ltnH 'sport = :{port}')" && break; sleep
 test -z "$(ss -ltnH 'sport = :{port}')"
 if test -e {store}; then
     test "$(realpath {store})" = {store}
-    rm -rf -- {store}
+    "$HOME/bin/edelete" --force --delete {store}
+    test ! -e {store}
 fi
 """)
 
@@ -168,7 +169,7 @@ def main():
     ap.add_argument("wrapper")
     ap.add_argument("helper", type=Path)
     ap.add_argument("raw", type=Path)
-    ap.add_argument("group", choices=("first4", "first16", "diag16", "decision", "rest"))
+    ap.add_argument("group", choices=("first4", "first16", "diag16", "decision", "rest", "largest"))
     ap.add_argument("transports", nargs="+", choices=("tcp", "rdma"))
     ap.add_argument("--attempt", type=int, default=2)
     args = ap.parse_args()
@@ -182,7 +183,7 @@ def main():
         stage(client, args.raw)
         phases = {"first4": ("first4", "diag"), "first16": ("first16",),
                   "diag16": ("diag16",), "decision": ("decision", "diag-decision"),
-                  "rest": ("priority",)}[args.group]
+                  "rest": ("priority",), "largest": ("largest", "diag-largest")}[args.group]
         for transport in args.transports:
             matrix(client, members, args.raw, transport, phases, args.group, args.attempt)
     finally:

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise published K365 on disposable TCP fault fixtures."""
 import argparse
+import json
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import runpy
@@ -24,11 +25,34 @@ sha256sum {BIN}/{PREFIX}-a11w-fault/efsd
     (raw / "fault-build.sha256").write_text(text + "\n")
 
 
-def scenario(client, members, raw, flavor, case):
+
+def stage_followup(client, raw):
+    source = Path(__file__).parent
+    for name in ("fault_client.py", "followup-build.sh", "variants.py", "instrument.py", "protection_census.py"):
+        send(client, source / name, f"{ROOT}/{name}")
+    text = client.run(f"""
+set -e
+if ! test -e {ROOT}/followup-build.rc; then
+    screen -dmS a11_proof_write_followup_build bash {ROOT}/followup-build.sh
+fi
+for i in $(seq 1 360); do test -s {ROOT}/followup-build.rc && break; sleep 1; done
+if test "$(cat {ROOT}/followup-build.rc)" != 0; then tail -80 {ROOT}/followup-build.log; exit 1; fi
+tail -6 {ROOT}/followup-build.log
+""", timeout=410)
+    (raw / "followup-build.sha256").write_text(text + "\n")
+
+def scenario(client, members, raw, flavor, case, uncapped=False):
     refuse = case == "failed-publication"
     port = (24715 if refuse else 24716) + (2 if flavor == "gate16" else 0)
     slot = "09"
-    tag = f"a11_proof_write_{flavor}_{case}"
+    if uncapped:
+        port = 24719 + ("plain", "k365", "gate16").index(flavor)
+    label = f"{flavor}-{case}" + ("-uncapped" if uncapped else "")
+    if uncapped:
+        label += "-census"
+    category = "uncapped" if uncapped else "diag"
+    trace = "A11_PIECE" if flavor == "plain" else "A11_EARLY"
+    tag = "a11_proof_write_" + label
     eps = [f"10.1.223.{i}:{port}" for i in (65, 66, 67)]
     store = f"/data1/{slot}/{tag}"
     logs = f"{ROOT}/{tag}"
@@ -81,7 +105,7 @@ for i in $(seq 1 30); do
     sleep 1
 done
 test "$formed" = yes
-screen -dmS a11_proof_fault_writer bash -c 'exec {BIN}/{PREFIX}-a11w-{flavor}-diag/efs-fuse {" ".join(eps)} {mounts}/writer -f > {logs}/writer.log 2>&1'
+screen -dmS a11_proof_fault_writer bash -c 'exec {BIN}/{PREFIX}-a11w-{flavor}-{category}/efs-fuse {" ".join(eps)} {mounts}/writer -f > {logs}/writer.log 2>&1'
 for i in $(seq 1 35); do mountpoint -q {mounts}/writer && break; sleep 1; done
 mountpoint -q {mounts}/writer
 screen -dmS a11_proof_fault_work bash -c 'timeout 180 python3 {ROOT}/fault_client.py {mounts}/writer {logs} {case} write > {logs}/write.log 2>&1; echo $? > {logs}/write.rc'
@@ -97,7 +121,7 @@ cat {logs}/inode
         client.run(f"""
 set -e
 touch {logs}/armed
-for i in $(seq 1 20); do test -f {logs}/pause && grep -q 'A11_EARLY ino={inode} ' {logs}/writer.log && exit 0; sleep 1; done
+for i in $(seq 1 20); do test -f {logs}/pause && grep -q '{trace} ino={inode} ' {logs}/writer.log && exit 0; sleep 1; done
 tail -30 {logs}/writer.log
 exit 1
 """)
@@ -137,7 +161,51 @@ grep -c 'degraded acknowledgement, fragment' {logs}/writer.log || true
             raise ValueError("no confirmed injected REPORT refusal")
         if not refuse and int(observed.splitlines()[-1]) == 0:
             raise ValueError("no degraded acknowledgements observed while member was down")
-        (raw / f"{flavor}-{case}.log").write_text("\n".join([outcome, observed, *refused]) + "\n")
+        if uncapped:
+            counts = client.run(f"""
+set -e
+for i in $(seq 1 30); do
+    if grep -q 'A11_DEGRADED_TOTAL ' {logs}/writer.log; then break; fi
+    sleep 1
+done
+grep 'A11_DEGRADED_TOTAL ' {logs}/writer.log
+EFS_TRANSPORT=tcp timeout 20 {PLAIN}/efs-mgmt status {eps[0]} || true
+""", timeout=70)
+            if counts.count("A11_DEGRADED_TOTAL ") != 1:
+                raise RuntimeError("expected one uncapped degraded acknowledgement counter")
+            observed += "\n" + counts
+            (raw / f"{label}-status.log").write_text(observed + "\n")
+            objects = json.loads(client.run(
+                f"python3 {ROOT}/protection_census.py {PLAIN}/efs-mgmt {inode} 3072 {' '.join(survivors)}",
+                timeout=160,
+            ))
+            ranks = [f"{int(inode):020d}"[i:i + 4] for i in range(0, 20, 4)]
+            directory = "/".join(ranks)
+            paths = {}
+            for rank, member in enumerate(members, 1):
+                root = f"{store}/data/exports/1/{directory}"
+                files = member.run(f"if test -d {root}; then find {root} -type f -printf '%f\\n'; fi")
+                paths[rank] = set(files.splitlines())
+            missing_stripes = missing_chunks = 0
+            for ci, stripe_objects in objects.items():
+                chunk_missing = False
+                for generation, nodes in stripe_objects:
+                    if len(set(nodes)) != 3 or set(nodes) != {1, 2, 3}:
+                        raise ValueError(f"unexpected role-placement mapping {ci}: {nodes}")
+                    missing = sum(f"{ci}.{role}.{generation}" not in paths[rank]
+                                  for role, rank in enumerate(nodes))
+                    if missing > 1:
+                        raise ValueError(f"multiple absent fragments for {ci}/{generation}")
+                    missing_stripes += bool(missing)
+                    chunk_missing |= bool(missing)
+                missing_chunks += chunk_missing
+            evidence = {
+                "objects": objects, "files": {rank: sorted(items) for rank, items in paths.items()},
+                "degraded_object_stripes": missing_stripes, "degraded_logical_chunks": missing_chunks,
+            }
+            (raw / f"{label}-physical.json").write_text(json.dumps(evidence))
+            observed += f"\nEND_PHYSICAL {missing_stripes} stripes / {missing_chunks} chunks"
+        (raw / f"{label}.log").write_text("\n".join([outcome, observed, *refused]) + "\n")
     finally:
         client.run(f"""
 set -e
@@ -161,6 +229,7 @@ def main():
     ap.add_argument("wrapper")
     ap.add_argument("helper", type=Path)
     ap.add_argument("raw", type=Path)
+    ap.add_argument("--uncapped", action="store_true")
     args = ap.parse_args()
     args.raw.mkdir(exist_ok=True)
     connection = runpy.run_path(str(args.helper))["Connection"]
@@ -169,10 +238,15 @@ def main():
     try:
         with ThreadPoolExecutor() as pool:
             list(pool.map(lambda c: c.run("hostname", 220), [client, *members]))
-        stage(client, args.raw)
-        for flavor in ("k365", "gate16"):
-            for case in ("failed-publication", "stopped-member"):
-                scenario(client, members, args.raw, flavor, case)
+        if args.uncapped:
+            stage_followup(client, args.raw)
+            for flavor in ("plain", "k365", "gate16"):
+                scenario(client, members, args.raw, flavor, "stopped-member", uncapped=True)
+        else:
+            stage(client, args.raw)
+            for flavor in ("k365", "gate16"):
+                for case in ("failed-publication", "stopped-member"):
+                    scenario(client, members, args.raw, flavor, case)
     finally:
         for c in [client, *members]:
             c.close()
