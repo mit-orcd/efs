@@ -58,8 +58,9 @@ def run_mount(c, name, fg, stop_member_3):
         p = subprocess.Popen(args, stdout=lg, stderr=subprocess.STDOUT, env=c.env)
         try:
             if stop_member_3:
-                # Protocol check (about 3 s at most per member) finishes in well under a second on loopback.
-                time.sleep(1.0)
+                # Protocol check and discovery finish within milliseconds on loopback; member 3 is stopped before
+                # formation can complete on its promise, so it is in the start-up loop and never answers.
+                time.sleep(0.3)
                 os.kill(c.procs[3].pid, signal.SIGSTOP)
                 stopped = True
             try:
@@ -125,9 +126,12 @@ def scenario(name, stop_member_3, members=(1, 2, 3)):
             c.start(2, join=1)
             if 3 in members:
                 c.start(3, join=1)
-            # Three joined members form by themselves (about 2 s); two never form, so no export exists.
+            # Three joined members form by themselves; two never form, so no export exists. Discovery lists the
+            # members only once formation is proposed, so the mount starts right after that line.
             for i in [m for m in members if m != 1]:
                 c.wait_log(1, r'membership: joining store .* at %s waits for formation' % re.escape(c.ep(i)))
+            if 3 in members:
+                c.wait_log(1, r'formation proposed: 3 members')
             r = run_mount(c, tag, fg, stop_member_3)
             if stop_member_3 and 'did not answer the protocol' in r['text']:
                 FAILS.append((tag, 'member 3 was not answered at protocol check; the stall did not reach the loop'))
