@@ -40,6 +40,7 @@ static int rpc_send_recv_owner(efs_ino_t parent,uint8_t type,const void *body,
  int rc=rpc_fault_create_reply(type,body,len,expected,payload,plen);
  return rc ? EFS_ERR_NET : EFS_OK;
 }
+int efs_client_rpc_past_deadline(void){return 0;} /* K372: the first-send gate; this harness has no wait budget */
 '''+function('create_request_rpc')+r'''
 int main(void){
  struct efs_client_create_request r={0};
