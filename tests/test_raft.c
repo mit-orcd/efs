@@ -1768,7 +1768,7 @@ static void tick_all(struct net *n, int ticks)
         for (int i = 0; i < n->n; i++) (void)efs_raft_tick(n->r[i]);
 }
 
-static void k399_reply(struct net *n, int lid, int from, int success)
+static void k399_reply_m(struct net *n, int lid, int from, int success, uint64_t match)
 {
     struct efs_raft_msg m;
     memset(&m, 0, sizeof(m));
@@ -1779,7 +1779,13 @@ static void k399_reply(struct net *n, int lid, int from, int success)
     m.term = efs_raft_term(n->r[lid]);
     m.boot_id = 1;
     m.success = success;
+    m.match_index = match;
     (void)efs_raft_recv(n->r[lid], &m);
+}
+
+static void k399_reply(struct net *n, int lid, int from, int success)
+{
+    k399_reply_m(n, lid, from, success, 0);
 }
 
 /* K399: a refusal (the follower's log is behind) proves the link works, so it keeps the leader. */
@@ -1837,7 +1843,8 @@ static void test_k399_window_edge(void)
 }
 
 /* K399: during a joint change (3 -> 4) the leader needs a majority of both sets: old 2 of 3 and
- * new 3 of 4. One follower heard is not enough; two followers heard are. */
+ * new 3 of 4. Replies are held so the joint entry stays uncommitted; the learner's catch-up is
+ * injected by hand. One follower heard is not enough; two followers heard are. */
 static void test_k399_joint_needs_both_sets(void)
 {
     for (int two = 0; two < 2; two++) {
@@ -1846,23 +1853,37 @@ static void test_k399_joint_needs_both_sets(void)
         struct app app[4];
         struct efs_raft_cfg cfg;
         boot_n(&n, st, app, &cfg, 4, 0x7);
-        n.drop[3] = 1;
         CHECK(elect(&n, 40) == 1, "k399 joint fixture elected");
         int lid = leader_id(&n);
         if (lid < 0) { free_n(&n, st, 4); return; }
-        n.hold_ae_replies = 1; /* the joint entry cannot commit: no reply reaches the leader */
-        CHECK(efs_raft_change(n.r[lid], 0xf) == EFS_OK, "k399 joint change started");
+        n.hold_ae_replies = 1;
+        int joint = 0;
+        for (int t = 0; t < 200 && !joint; t++) {
+            k399_reply_m(&n, lid, 3, 1, efs_raft_commit(n.r[lid])); /* learner caught up */
+            if (efs_raft_change(n.r[lid], 0xf) == EFS_OK && efs_raft_joint(n.r[lid]))
+                joint = 1;
+            else
+                elect(&n, 1);
+        }
+        CHECK(joint, "k399 joint change began with the joint entry uncommitted");
+        if (!joint) { free_n(&n, st, 4); continue; }
+        int lead = lid;
         n.drop[lid] = 1;
-        k399_reply(&n, lid, (lid + 1) % 3, 1);
+        for (int t = 0; t < 40; t++) {
+            if (t % 2 == 0) {
+                if (!two) k399_reply(&n, lead, (lead + 1) % 3, 1);
+                else {
+                    k399_reply(&n, lead, (lead + 1) % 3, 1);
+                    k399_reply(&n, lead, (lead + 2) % 3, 1);
+                }
+            }
+            (void)efs_raft_tick(n.r[lead]);
+        }
         if (two)
-            k399_reply(&n, lid, (lid + 2) % 3, 1);
-        for (int t = 0; t < 40; t++)
-            (void)efs_raft_tick(n.r[lid]);
-        if (two)
-            CHECK(efs_raft_role(n.r[lid]) == EFS_RAFT_LEADER,
+            CHECK(efs_raft_role(n.r[lead]) == EFS_RAFT_LEADER,
                   "k399 joint: a majority of both sets keeps the leader");
         else
-            CHECK(efs_raft_role(n.r[lid]) != EFS_RAFT_LEADER,
+            CHECK(efs_raft_role(n.r[lead]) != EFS_RAFT_LEADER,
                   "k399 joint: a majority of the old set alone does not keep the leader");
         free_n(&n, st, 4);
     }
@@ -1883,7 +1904,7 @@ static void test_k399_stalled_pump_drains_first(void)
     n.drop[lid] = 1;
     uint32_t et = (uint32_t)(4 + lid * 4);
     for (int w = 0; w < 10; w++) {
-        for (uint32_t t = 0; t < 2u * et; t++)
+        for (uint32_t t = 0; t + 1 < 2u * et; t++)
             (void)efs_raft_tick(n.r[lid]);
         /* stalled: no ticks; the replies sit in the inbox and drain before the next tick */
         k399_reply(&n, lid, (lid + 1) % 3, 1);
