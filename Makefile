@@ -1637,7 +1637,8 @@ tests/faults/test_kv_compact_crash: tests/faults/test_kv_compact_crash.c src/kv/
 # ./efsd never carries them. Named efsd: the stop script only signals an efsd.
 FAULT_SERVER_OBJS = $(patsubst src/server/%.c,tests/faults/server/%.o,$(SERVER_SRCS))
 FAULT_KV_OBJS = tests/faults/kv/kv_lsm.o tests/faults/kv/kv_compact.o
-FAULT_RAFT_OBJS = tests/faults/raft/raft_disk.o
+# K389: raft_host.c (fault build) calls efs_raft_fault_cap/ceiling, which exist only in a fault-built raft.c.
+FAULT_RAFT_OBJS = tests/faults/raft/raft.o tests/faults/raft/raft_disk.o
 # A8: dir_layout.c reads EFS_FAULT_DIR_SPREAD_MIN only with the gate on.
 FAULT_META_OBJS = $(patsubst src/meta/%.c,tests/faults/meta/%.o,$(META_APPLY_SRCS) src/meta/dir_layout.c)
 tests/faults/server/%.o: src/server/%.c src/server/server_internal.h $(wildcard src/server/*.h) $(wildcard include/efs/*.h) .build_id.stamp
