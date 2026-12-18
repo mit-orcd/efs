@@ -4906,6 +4906,35 @@ static void test_k389_term_change_refused(void)
     k389_free(&n, st);
 }
 
+/* K389 retired release (EFS_FAULTS): the replica that took the hold is retired between propose and release. A retired
+ * replica stays attached, so its cap is lifted (efs_raft_fault_ceiling 0) and it does not campaign; re-activated, a fresh
+ * append commits. Without the lift the cap clamps every send and the fresh append never commits. */
+static void test_k389_retired_then_reactivated(void)
+{
+    struct net n = { .n = 3 };
+    struct efs_raft_store *st[3];
+    struct app app[3];
+    uint64_t ia = 0, term = 0, iz = 0;
+    int lid, nid;
+    uint8_t cz = 'Z';
+
+    k389_three(&n, st, app);
+    lid = k389_step_down(&n, &ia, &term);
+    efs_raft_allow_campaign(n.r[lid], 0);          /* retired: host_retire_check */
+    CHECK(efs_raft_fault_ceiling(n.r[lid], 0) == EFS_OK, "retired release lifts the cap");
+    efs_raft_allow_campaign(n.r[lid], 1);          /* re-activated */
+    nid = leader_id(&n);
+    n.drop[nid] = 1;
+    n.isolate[nid] = 1;
+    CHECK(elect(&n, 30) == 1 && leader_id(&n) == lid, "re-activated node is elected again");
+    n.drop[nid] = 0;
+    n.isolate[nid] = 0;
+    CHECK(efs_raft_propose(n.r[lid], &cz, 1, &iz) == EFS_OK && iz > ia, "fresh append after re-activation");
+    elect(&n, 8);
+    CHECK(efs_raft_commit(n.r[lid]) >= iz, "fresh append commits: the retired release lifted the cap");
+    k389_free(&n, st);
+}
+
 /* K389 hold check at index 1 (EFS_FAULTS): efs_raft_fault_cap refuses held_ix <= 1 (the cap would be 0, which lifts
  * it), so the caller submits at once: the entry commits without any release, and no cap is left set. */
 static void test_k389_cap_index_one_refused(void)
@@ -5047,6 +5076,7 @@ int main(int argc, char **argv)
     RUN(test_k389_cap_index_one_refused);
     RUN(test_k389_release_after_step_down);
     RUN(test_k389_term_change_refused);
+    RUN(test_k389_retired_then_reactivated);
 #endif
     for (ack_window_fixture_mode=0;ack_window_fixture_mode<(g_list?1:2);ack_window_fixture_mode++) {
         RUN(test_wall_heartbeat_coarse_pump);
