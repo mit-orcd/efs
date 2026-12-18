@@ -69,6 +69,12 @@ class QueryCase(unittest.TestCase):
                                   (1e9,dict(generation=5,seq=2,done=2,build_ms=2000,entries=HIT))))
         self.assertRegex(suite._CASE_NOTE,r'^write to visible 12[0-9]\.\d s$')
 
+    def test_refused_attempt_then_nothing_fails_at_period_plus_poll(self):
+        # The attempt starts and is refused within one sample (seq and done move together), then the catalog never builds again.
+        t=self.fails('no build started within one period plus poll',
+                     find=stream((60,dict(generation=4)),(1e9,dict(generation=4,seq=1,done=1))))
+        self.assertTrue(120<t<124)
+
     def test_failed_attempt_that_never_restarts_fails(self):
         t=self.fails('no build started within one period plus poll',
                      find=stream((60,dict(generation=4)),(62,dict(generation=4,seq=1)),(1e9,dict(generation=4,seq=1,done=1))))

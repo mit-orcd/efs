@@ -2910,7 +2910,7 @@ def efs_wait_content(argv, d, deadline, has_content):
         mount = os.path.dirname(mount)
     root_stats = [sys.executable, os.path.join(mount, ".efs", "stats"), "--json"]
     quiet = written        # restarts at each observed change of build_done_seq
-    st = {}                # per boot: last counters, generation, first/latest generation, started flag, first sight
+    st = {}                # per boot: last counters, the counter at the last change (qseq), generations, first sight
     poll = 0.0
     while True:
         started = time.monotonic()
@@ -2929,7 +2929,7 @@ def efs_wait_content(argv, d, deadline, has_content):
             seq, done = snap["build_seq"], snap["build_done_seq"]  # missing: KeyError, the case fails closed
             why = "period %g s, %.1f s after the write: %s" % (period, now - written, result)
             if boot not in st:  # first reply: a build already running is timed from this sight
-                st[boot] = dict(seq=seq, done=done, gen=generation, first=generation, started=seq != done,
+                st[boot] = dict(seq=seq, done=done, qseq=done, gen=generation, first=generation,
                                 since=now if seq != done else None)
             s_ = st[boot]
             if done != s_["done"]:  # an attempt ended: a publish or a failure
@@ -2943,15 +2943,13 @@ def efs_wait_content(argv, d, deadline, has_content):
                         raise Fail("running build took longer than twice its own build time; " + why)
                     s_["gen"] = generation
                 quiet = now                  # a failed attempt counts as a change too
-                s_["started"], s_["since"] = False, None
-            if seq != s_["seq"]:  # attempts started since the last reply
-                s_["seq"] = seq
-                s_["started"] = True
+                s_["qseq"], s_["since"] = done, None  # the counter at this change: a start means seq moved past it
+            s_["seq"] = seq
             if seq != done and s_["since"] is None:  # running, first seen now
                 s_["since"] = now
             if generation >= s_["first"] + 2 and not (result is not None and has_content(result)):
                 raise Fail("two catalog refreshes after the write, still missing; " + why)
-            if not s_["started"] and now - quiet > period + poll:
+            if seq == s_["qseq"] and now - quiet > period + poll:  # no attempt since the last change
                 raise Fail("no build started within one period plus poll after the previous change; " + why)
         if result is not None and has_content(result):
             _CASE_NOTE = "write to visible %.1f s" % (time.monotonic() - written)
@@ -2992,8 +2990,6 @@ def virt_stats_readable(d):
 
 @extra
 @budget(EFS_QUERY_RUNNER_WALL_S)
-
-
 def virt_find_query(d):
     deadline = efs_case_deadline()
     wr(os.path.join(d, "report.txt"), b"x")
