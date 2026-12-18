@@ -41,6 +41,7 @@ table += '\n'.join(fn(n, ops) for n in (
 a = src.index('struct size_owed {')
 product = src[a:src.index('static struct size_owed **report_owed_find', a)]
 product += 'static __thread efs_ino_t t_lost_defer[16];\nstatic __thread unsigned t_lost_defer_n;\n'
+product += 'static uint64_t g_lost_scan_gen;\n' + fn('lost_scan_moved') + '\nstatic void (*g_scan_hook)(void);\n'
 a = src.index('struct cut_carried {')
 product += src[a:src.index('};', a) + 3] + fn('cut_carried_cmp')
 product += '\n'.join(fn(n) for n in (
@@ -59,11 +60,17 @@ product += '''
 #define EFS_META_FLUSH_QLEN 64
 struct pub_queued {struct pub_queued *next; efs_ino_t ino;};
 static struct pub_queued *pub_queue;
-static int pub_slot_holds(int i, efs_ino_t ino){(void)i;(void)ino;return 0;}
+static efs_ino_t g_pub_held_ino;
+static int pub_slot_holds(int i, efs_ino_t ino){(void)i;return g_pub_held_ino == ino;}
 static struct { pthread_mutex_t dirty_mu, meta_flush_mu; unsigned meta_flush_qh, meta_flush_qn; efs_ino_t meta_flush_q[EFS_META_FLUSH_QLEN]; }
     g_client = {PTHREAD_MUTEX_INITIALIZER, PTHREAD_MUTEX_INITIALIZER, 0, 0, {0}};
 '''
-product += '\n'.join(fn(n) for n in ('dcache_lost_refused_left', 'efs_dcache_lost_settle'))
+walk_text = fn('dcache_lost_refused_left')
+# the race unit: the hook runs after the dcache scan and before the queue scans, where a backward move can land
+marker = '    pthread_mutex_lock(&g_client.dirty_mu);\n    int queued = 0;'
+assert walk_text.count(marker) == 1
+walk_text = walk_text.replace(marker, '    if (g_scan_hook) g_scan_hook();\n' + marker)
+product += walk_text + '\n' + fn('efs_dcache_lost_settle')
 # K403: the latch registry the give-up raises (write.c wb_error_*): its record, mutex and buckets
 a = src.index('struct wb_inode_error {')
 product = '\n#include "efs/wb_recovery.h"\n#define WB_ERROR_BUCKETS 256\n' + src[a:src.index('};', a) + 3] + '\n' + \
@@ -127,7 +134,8 @@ static struct dcache_ent *dcache_find_meta(uint32_t s,efs_ino_t ino,uint32_t ci)
  return NULL;}
 static uint64_t data_chunk_size(void){return CS;}
 static int efs_writer_state_owned(const void *w){return w!=NULL;}
-static void dcache_ensure(void){}
+static unsigned g_dcache_ensure_n;
+static void dcache_ensure(void){g_dcache_ensure_n++;}
 static void dcache_log_discard(const struct dcache_ent *e,const char *c){(void)e;(void)c;}
 static void dcache_note_dirty_bytes(int64_t d){(void)d;}
 static void dcache_dirty_unlink(struct dcache_ent *e,uint32_t s){(void)e;(void)s;}
@@ -320,6 +328,16 @@ static void lost_order_cases(void)
     efs_dcache_lost_settle(7);
     CHECK(efs_client_lost_byte(7) == UINT64_MAX);
 
+    begin("walk-not-entered-without-lost-byte");
+    {
+        unsigned before = g_dcache_ensure_n;
+        CHECK(efs_client_lost_byte(9) == UINT64_MAX);
+        e = stray_in_flight(9, 2, CS); e->snapshots = 1;             /* a refused copy, but no lost byte */
+        efs_dcache_lost_settle(9);
+        CHECK(g_dcache_ensure_n == before);                          /* the walk is not entered */
+        e->snapshots = 0;
+    }
+
     begin("order-kept-dirt-below-does-not-hold");
     CHECK(efs_client_lost_note(7, CS, 2 * CS));
     e = stray_in_flight(7, 0, CS); e->snapshots = 0; e->dirty = 1;   /* chunk 0 dirty, wholly below the lost byte */
@@ -327,6 +345,7 @@ static void lost_order_cases(void)
     CHECK(efs_client_lost_byte(7) == UINT64_MAX);
 }
 
+static void lost_race_case(void);
 static void lost_walk_red(void)
 {
     const uint64_t cs = CS;
@@ -347,6 +366,36 @@ static void lost_walk_red(void)
     CHECK(efs_client_lost_byte(7) == UINT64_MAX);
     CHECK(__atomic_load_n(&cleared, __ATOMIC_RELAXED) == before + 1);
     lost_order_cases();
+    lost_race_case();
+}
+
+/* K403 (b) race: a REPORT's remark puts a refused chunk back into the dcache after the dcache scan has passed, and the
+ * publication slot is gone before the queue scan. Without the generation check the walk clears; with it, it skips. */
+static struct dcache_ent *g_race_e;
+static void race_hook(void)
+{
+    g_scan_hook = NULL;
+    g_pub_held_ino = 0;                  /* the REPORT's slot is released ... */
+    g_race_e->dirty = 1;                 /* ... and its remark puts the refused chunk back into the dcache */
+    lost_scan_moved();                   /* the production remark and release both bump the generation */
+}
+static void lost_race_case(void)
+{
+    begin("lost-walk-backward-move-during-scan");
+    CHECK(efs_client_lost_note(7, CS, 2 * CS));
+    uint64_t lost = efs_client_lost_byte(7);
+    CHECK(lost == CS);
+    g_race_e = stray_in_flight(7, 5, CS); g_race_e->snapshots = 0;   /* linked in the dcache; the scan below is past it */
+    g_race_e->next = NULL;                                           /* out of the table: at the dcache scan it is not there */
+    struct dcache_ent *held = g_race_e; (void)held;
+    g_pub_held_ino = 7;                                              /* a REPORT holds the file, with the chunk */
+    g_scan_hook = race_hook;
+    efs_dcache_lost_settle(7);
+    CHECK(efs_client_lost_byte(7) == lost);                          /* skipped: the move was seen by the generation */
+    g_pub_held_ino = 0;
+    g_race_e->dirty = 0;
+    efs_dcache_lost_settle(7);
+    CHECK(efs_client_lost_byte(7) == UINT64_MAX);                    /* the next event, nothing moved: clears */
 }
 
 int main(void){

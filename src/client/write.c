@@ -1098,6 +1098,15 @@ struct pub_slot {
     uint64_t files; /* whole-set REPORT: the files in its snapshot (K190 piece C: the unmount counts what is not stored) */
 };
 /* On the stack of a caller waiting for an inode's publication. */
+/* K403 (b): every move of work between the dcache, the publication queue (pub_queue, the slots), the metadata flush
+ * ring, and a REPORT's remark back into the dcache bumps this. The lost-byte walk reads it before and after its scans;
+ * a change means a move may have been missed, so the walk skips and the next event retries. */
+static uint64_t g_lost_scan_gen;
+static void lost_scan_moved(void)
+{
+    __atomic_add_fetch(&g_lost_scan_gen, 1, __ATOMIC_SEQ_CST);
+}
+
 struct pub_queued {
     struct pub_queued *next;
     efs_ino_t ino;
@@ -1208,6 +1217,7 @@ static int pub_take_locked(efs_ino_t ino, uint64_t *keys, uint64_t mask)
         if (pub_slots[i].used)
             continue;
         pub_slots[i].used = 1;
+        lost_scan_moved();
         pub_slots[i].ino = ino;
         pub_slots[i].keys = keys;
         pub_slots[i].mask = mask;
@@ -1332,6 +1342,7 @@ static void pub_free_locked(int slot)
     if (pub_retrying && pub_slot_holds(slot, pub_retrying))
         pub_retrying = 0;
     pub_moved_locked(slot);
+    lost_scan_moved();
     pub_unfollow_locked(slot);
     pub_slots[slot] = (struct pub_slot){0};
     efs_cv_broadcast(&pub_cv);
@@ -1468,6 +1479,7 @@ static int pub_get_locked(efs_ino_t ino, int report, uint64_t end_ms)
             while (*at)
                 at = &(*at)->next;
             *at = &me;
+            lost_scan_moved();
             listed = 1;
         }
         if (slot == PUB_FULL) {
@@ -1496,6 +1508,7 @@ static int pub_get_locked(efs_ino_t ino, int report, uint64_t end_ms)
         while (*at != &me)
             at = &(*at)->next;
         *at = me.next;
+        lost_scan_moved();
         /* Those behind may go now; only a served caller renews them. */
         uint64_t now = efs_wait_now_ms();
         for (struct pub_queued *q = me.next; got >= 0 && q; q = q->next)
@@ -4619,6 +4632,7 @@ static void meta_flush_queue(efs_ino_t ino, unsigned delay_ms)
         g_client.meta_flush_q[k] = ino;
         g_client.meta_flush_qn++;
     }
+    lost_scan_moved();
     pthread_cond_signal(&g_client.meta_flush_cv);
     pthread_mutex_unlock(&g_client.meta_flush_mu);
 }
@@ -4674,6 +4688,7 @@ static void *meta_flush_main(void *arg)
         g_client.meta_flush_qh = (g_client.meta_flush_qh + 1) %
                                  EFS_META_FLUSH_QLEN;
         g_client.meta_flush_qn--;
+        lost_scan_moved();
         pthread_mutex_unlock(&g_client.meta_flush_mu);
         /* Phase 2b: background flush reports dirty state via RPC. */
 #if EFS_FAULTS
@@ -4711,6 +4726,7 @@ void efs_client_enable_meta_batch(uint32_t every_n_ops)
         pthread_condattr_destroy(&attr);
         g_client.meta_flush_qh = 0;
         g_client.meta_flush_qn = 0;
+        lost_scan_moved();
         g_client.meta_flush_stop = 0;
         g_client.meta_flush_n = 0;
         for (int i = 0; i < EFS_META_FLUSH_POOL; i++) {
@@ -11530,6 +11546,7 @@ static void report_units_published(const struct unit_sent *sent, uint32_t nsent)
  * count marked again. Outside the snapshot lock, inside the REPORT's publication of the file. */
 static uint32_t report_units_remark(const struct report_held *held, uint32_t nheld)
 {
+    lost_scan_moved(); /* K403 (b): a remark puts a chunk back into the dcache */
     uint32_t left = 0, chunks = 0, kept = 0;
     uint64_t bytes = 0;
     int past = 0;
@@ -13724,6 +13741,7 @@ static int write_chunks_no_replicate(efs_ino_t ino, uint64_t offset, size_t size
  * per loss-event, off the hot path; measured on the page, not a budget. Returns 1 when something is left. */
 static int dcache_lost_refused_left(efs_ino_t ino, uint64_t lost)
 {
+    uint64_t gen0 = __atomic_load_n(&g_lost_scan_gen, __ATOMIC_SEQ_CST);
     uint64_t cs = data_chunk_size();
     uint32_t from = (uint32_t)(lost / cs); /* the chunk holding the lost byte is dropped whole */
     dcache_ensure();
@@ -13751,7 +13769,8 @@ static int dcache_lost_refused_left(efs_ino_t ino, uint64_t lost)
         queued = g_client.meta_flush_q[k] == ino || g_client.meta_flush_q[k] == 0; /* 0: a whole-set REPORT */
     }
     pthread_mutex_unlock(&g_client.meta_flush_mu);
-    return queued;
+    /* a move during the scans may have hidden an entry from every scan so far: skip, the next event retries */
+    return queued || __atomic_load_n(&g_lost_scan_gen, __ATOMIC_SEQ_CST) != gen0;
 }
 
 /* K403 (b): ends the lost byte of ino once nothing can carry the refused bytes; an event (end of a REPORT, a drop, the
