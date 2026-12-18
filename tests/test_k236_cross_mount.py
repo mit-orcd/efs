@@ -2136,6 +2136,8 @@ def fence_receipt(cluster, mount, other, restart=False):
 # Modes that make test-long does not run, each with its reason (tests/test_make_test_recipe.py checks that every mode
 # is either in the Makefile or here).
 NOT_WIRED_MODES = {
+    '--silent-holder': 'K329 red arm (D151): a holder that makes no progress keeps EIO; the times are recorded, not judged, and '
+                       'the mode is run by hand in the cells-k329 train: python3 tests/test_k236_cross_mount.py --silent-holder (EFS_STORE_ROOT and TMPDIR set)',
     '--fenced-resume-late': 'waits out the 30 s bound; the gate has no room (1750 of 1750 s). Run with the k05-partition '
                             'qualification',
     '--cancel-regrant': 'passes with the cancel removed (three mutants, Dec 5, amd): the offer then ends at the '
