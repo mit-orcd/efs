@@ -42,15 +42,25 @@ SCENARIOS = ['ok', 'fail', 'retired', 'drain', 'nomem', 'fetch', 'fetch_retired'
 
 
 def function(name):
-    m = re.search(r'^static [^\n;]*\b' + name + r'\([^;]+?\)\n\{', write, re.M)
+    m = re.search(r'^(?:static )?[^\n;]*\b' + name + r'\([^;]+?\)\n\{', write, re.M)
     if not m:
         raise RuntimeError(name)
     return write[m.start():write.index('\n}', m.end()) + 2]
 
 
+def function_if(name):
+    try:
+        return function(name)
+    except RuntimeError:
+        return ''  # not in this source (devel has no K403 discard)
+
 def block(start):
     a = write.index(start)
     return write[a:write.index('\n};', a) + 3]
+
+
+REG = '\n'.join(['#define WB_ERROR_BUCKETS 256', block('struct wb_inode_error {'), block('struct efs_wb_description {'),
+    'static pthread_mutex_t g_wb_error_mu = PTHREAD_MUTEX_INITIALIZER;', 'static struct wb_inode_error *g_wb_errors[WB_ERROR_BUCKETS];'] + [function_if(n) for n in ['wb_error_get','wb_error_retire','efs_wb_description_open','efs_wb_description_close','efs_wb_description_sync','efs_wb_inode_stalled','wb_error_record_add','wb_error_record_resolve','wb_error_discarded']])
 
 
 source = r'''
@@ -78,7 +88,7 @@ static struct { struct dcache_ent e[1]; pthread_mutex_t shard[1]; struct dcache_
 static pthread_mutex_t io=PTHREAD_MUTEX_INITIALIZER;
 /* counted wrappers around the real put_window.c */
 static unsigned opens, closes;
-static unsigned releases, retire_checks, drops, wb_errors;
+static unsigned releases, retire_checks, drops;
 static int expect_completion, expect_dirty, expect_retired;
 static unsigned release_before;
 struct efs_client g_client;
@@ -117,7 +127,7 @@ static void t_close(efs_ino_t i, uint32_t ci) {
     if (expect_completion) {
         assert(releases == ++release_before);
         if (expect_dirty) assert(g_dcache.e[0].dirty);
-        if (expect_retired) assert(drops && wb_errors);
+        if (expect_retired) assert(drops && efs_wb_inode_stalled(1));
     }
     closes++; put_win_close(i, ci);
 }
@@ -161,13 +171,14 @@ static void dcache_snapshot_done(efs_ino_t ino,uint32_t ci) { (void)dcache_snaps
 /* K217: a newer object of the chunk given up while this flush's PUT ran; its copies go after the PUT, with no cache
  * lock held. */
 static int give_up_in_put, body_gone;
-static unsigned given_up_drops;
+static unsigned drops;
 static int shared_take_back_chunk(efs_ino_t ino,uint32_t ci) { (void)ino;(void)ci;abort(); } /* K236: no entry here is taken back */
-static void dcache_given_up_drop(efs_ino_t ino,uint32_t ci,uint64_t gen,uint64_t seq) {
-    assert(ino==1&&!ci&&gen==9&&seq==g_dcache.e[0].object_seq&&!g_dcache.e[0].snapshots);
-    assert(!pthread_mutex_trylock(&io)&&!pthread_mutex_trylock(MU));
-    pthread_mutex_unlock(MU);pthread_mutex_unlock(&io);given_up_drops++;
-}
+static void putid_drop_snapshot(efs_ino_t ino,uint32_t ci,uint64_t gen,uint64_t seq) { (void)ino;(void)ci;(void)gen;(void)seq; }
+static void dcache_forget_images(efs_ino_t ino,uint32_t ci) { (void)ino;(void)ci; }
+void efs_client_map_opened(efs_ino_t ino) { (void)ino; }
+static void dcache_drop_locked(efs_ino_t ino,uint32_t ci,int mode);
+''' + REG + r'''
+''' + function('dcache_given_up_drop') + r'''
 static void dcache_drop_locked(efs_ino_t ino,uint32_t ci,int mode);
 /* EFS_FAULTS: U1's hold after the detached take; fault_hold_rc fails it. */
 static int fault_hold_rc;
@@ -182,8 +193,6 @@ int efs_client_rpc_getattr(uint32_t ex,efs_ino_t ino,struct efs_inode *out) {
     return gone?EFS_ERR_NOT_FOUND:EFS_OK;
 }
 static void dcache_drop_locked(efs_ino_t ino,uint32_t ci,int mode) { (void)mode;(void)ino;(void)ci;drops++;g_dcache.e[0].dirty=0; }
-int efs_wb_inode_stalled(efs_ino_t ino) { (void)ino;return wb_errors!=0; }
-static int wb_error_record_add(efs_ino_t ino) { (void)ino;wb_errors++;return 0; }
 void *efs_buf_alloc(uint32_t n) { return ++allocs==alloc_fail_at?NULL:malloc(n); }
 void *efs_buf_alloc_result(uint32_t n,int *rc){void *p=efs_buf_alloc(n);*rc=p?EFS_OK:EFS_ERR_NOMEM;return p;}
 void efs_buf_free(void *p,uint32_t n) { (void)n;releases++;free(p); }
@@ -201,9 +210,15 @@ uint64_t efs_client_lost_byte(efs_ino_t ino) { (void)ino;return lost_byte; }
 static uint32_t want_end=504,sent_end,nputs,give_up_at; /* want_end 0: only recorded */
 static uint8_t sent[CS];
 /* A newer write() of [550,700), accepted and given up from `at` on: its bytes and range stay in the entry. */
+static int inflight_write_rc; /* what efs_client_write answers a write() during the give-up's PUT (write.c efs_client_write) */
+static int clean_in_put; /* b: no newer write() during the PUT, so the copy is clean when the give-up lands */
 static void failed_write(uint32_t at) {
     struct dcache_ent *e=&g_dcache.e[0];memset(e->data+550,'F',150);
+    if(clean_in_put)e->dirty=0;
     e->roff[e->nrange]=550;e->rlen[e->nrange]=150;e->nrange++;e->wend=700;lost_byte=at;
+    /* the give-up lands while this PUT is in flight: the real decision (write.c dcache_given_up_drop) runs on it */
+    dcache_given_up_drop(1,0,e->object_gen,e->object_seq);
+    inflight_write_rc=efs_wb_inode_stalled(1)?EFS_ERR_IO:EFS_OK;
 }
 void efs_buf_drain_enter(void) {}
 void efs_buf_drain_leave(void) {}
@@ -215,7 +230,7 @@ static int dcache_put_now_budgeted(efs_ino_t ino,uint32_t ci,const uint8_t *body
     if(give_up_at){failed_write(give_up_at);give_up_at=0;}
     if(body_gone){struct dcache_ent *e=&g_dcache.e[0];free(e->data);e->data=NULL;e->len=0;
         e->have_base=0;e->nrange=0;e->dirty=0;e->on_dirty=0;body_gone=0;}
-    if(give_up_in_put){struct dcache_ent *e=&g_dcache.e[0];e->object_gen=9;e->object_seq=e->given_up_seq=++e->snap_seq;}
+    if(give_up_in_put){struct dcache_ent *e=&g_dcache.e[0];e->object_gen=9;e->object_seq=++e->snap_seq;dcache_given_up_drop(1,0,9,e->object_seq);}
     return put_rc;
 }
 static int put_pool_run(struct chunk_put_job *jobs,uint32_t batch) {
@@ -251,13 +266,13 @@ static void reset(void) {
     g_client.meta_flush_started=1;
     struct dcache_ent *e=&g_dcache.e[0];free(e->data);
     *e=(struct dcache_ent){.ino=1,.ci=0,.len=CS,.have_base=1,.dirty=1,.on_dirty=1,
-      .pin_held=1,.base_gen=7,.object_gen=7,.nrange=2,.wend=504};
+      .pin_held=1,.base_gen=7,.object_gen=7,.object_seq=5,.nrange=2,.wend=504};
     e->data=malloc(CS);assert(e->data);memset(e->data,'O',CS);
     e->roff[0]=20;e->rlen[0]=4;e->roff[1]=500;e->rlen[1]=4;
     fetch_error=no_row=put_rc=job0_rc=gone=alloc_fail_at=allocs=concurrent_dirty=open_fails=0;dirty_bytes=CS;
     g_dcache.dirty_head[0]=e;failed_calls=expect_failed=fault_hold_rc=0;
-    releases=retire_checks=drops=wb_errors=0;
-    give_up_in_put=0;given_up_drops=0;body_gone=0;
+    releases=retire_checks=drops=0;memset(g_wb_errors,0,sizeof g_wb_errors);
+    give_up_in_put=0;body_gone=0;
     expect_completion=expect_dirty=expect_retired=0;
     lost_byte=UINT64_MAX;want_end=504;nputs=give_up_at=0;
 }
@@ -299,13 +314,53 @@ static void flush_again(int direct) { /* the next flush of the entry as it now i
     else pipe_one(0);
 }
 static void given_up_cases(void) {
+    /* b: the earlier writes' bytes went out in a PUT that failed, no newer write() came, and the copy was given up in
+     * flight: the drop discards them. No caller is told (the EIO went to the flush), so the first fsync() after the drop
+     * must answer EIO once (D86). */
+    int b_bad=0;
+    for(int direct=0;direct<2;direct++) {
+        reset();clean_in_put=1;put_rc=EFS_ERR_IO;give_up_at=600;
+        struct efs_wb_description *d=efs_wb_description_open(1);
+        if(direct)assert(dcache_flush_slot_inner_budgeted(0,1,1)==EFS_ERR_IO);else pipe_one(EFS_ERR_IO);
+        clean_in_put=0;
+        int dropped=drops==1&&!g_dcache.e[0].dirty;
+        int first=efs_wb_description_sync(d,0);
+        int second=efs_wb_description_sync(d,0);
+        efs_wb_description_close(d);
+        fprintf(stderr,"route b %s: drop=%d fsync after drop: %d then %d (want 1 then 0)%s\n",direct?"direct":"pipe",dropped,first,second,(dropped&&first==1&&second==0)?"":"  RED");
+        b_bad|=!(dropped&&first==1&&second==0);
+    }
+    /* b2: a clean copy given up with no PUT in flight (identity_abandon's drop): the drop discards the bytes written
+     * before it, and the first fsync() after the drop must answer EIO once. */
+    reset();g_dcache.e[0].dirty=0;g_dcache.e[0].on_dirty=0;
+    struct efs_wb_description *d2=efs_wb_description_open(1);
+    dcache_given_up_drop(1,0,7,5);
+    int d2_drop=drops==1&&!g_dcache.e[0].dirty;
+    int d2_first=efs_wb_description_sync(d2,0);
+    int d2_second=efs_wb_description_sync(d2,0);
+    efs_wb_description_close(d2);
+    fprintf(stderr,"route b2 identity drop: drop=%d fsync after drop: %d then %d (want 1 then 0)%s\n",d2_drop,d2_first,d2_second,(d2_drop&&d2_first==1&&d2_second==0)?"":"  RED");
+    assert(d2_drop&&d2_first==1&&d2_second==0);
+    assert(!b_bad);
     for(int direct=0;direct<2;direct++) {
         /* Route 1: an earlier PUT fails before it sends, after a newer write() was given up at byte 600. */
         reset();put_rc=EFS_ERR_IO;give_up_at=600;
+        /* The earlier write() returned 0 and its caller was told nothing: the fsync() after the drop must answer EIO once. */
+        struct efs_wb_description *d=efs_wb_description_open(1);
         /* The give-up landed while this PUT was in flight: on both paths a given-up chunk, so EIO is this flush's answer
          * and the chunk goes when its PUT ends, never retried (D128, D86). */
         if(direct)assert(dcache_flush_slot_inner_budgeted(0,1,1)==EFS_ERR_IO);else pipe_one(EFS_ERR_IO);
-        check("given up: earlier PUT fails");assert(!g_dcache.e[0].dirty&&given_up_drops==1);
+        /* Reds, each its own flag: (a) a write() after the give-up and before the drop gets EIO (efs_client_write checks
+         * efs_wb_inode_stalled first); (b) the first fsync() after the drop returns EIO once; (c) the route 1 drop. */
+        int a_ok = inflight_write_rc==EFS_ERR_IO;
+        int c_ok = !g_dcache.e[0].dirty&&drops==1;
+        int b_first = efs_wb_description_sync(d,0);
+        int b_second = efs_wb_description_sync(d,0);
+        int b_ok = b_first==1&&b_second==0;
+        efs_wb_description_close(d);
+        fprintf(stderr,"route1 %s: a(write during PUT gets EIO)=%s c(drop)=%s b(fsync after drop: %d then %d)=%s\n",
+                direct?"direct":"pipe",a_ok?"ok":"RED",c_ok?"ok":"RED",b_first,b_second,b_ok?"ok":"RED");
+        assert(a_ok&&c_ok&&b_ok);
         /* The same over a whole-chunk image, which a PUT would store without fetching a base. */
         reset();g_dcache.e[0].base_gen=EFS_CHUNK_BASE_UNCOND;g_dcache.e[0].nrange=0;g_dcache.e[0].wend=CS;
         memset(g_dcache.e[0].data+550,'F',150);lost_byte=600;want_end=0;flush_again(direct);
@@ -417,19 +472,19 @@ int main(int argc,char **argv) {
         pipe_one(0);check("ok pipe");
         assert(!g_dcache.e[0].dirty&&g_dcache.e[0].pin_held);
         reset();assert(dcache_flush_slot_inner_budgeted(0,1,1)==EFS_OK);check("ok direct");
-        assert(!given_up_drops);
+        assert(!drops);
         reset();give_up_in_put=1;assert(dcache_flush_slot_inner_budgeted(0,1,1)==EFS_OK);check("given up direct");
-        assert(given_up_drops==1&&!g_dcache.e[0].given_up_seq);
+        assert(drops==1&&!g_dcache.e[0].given_up_seq);
         /* A PUT that failed is dirtied again below the release: nothing goes. */
         /* Given up (a give-up landed while this PUT was in flight, given_up_seq set) and the PUT failed: this flush answers
          * EIO once, and the chunk goes when its PUT ends, never retried. D128 and D86 forbid storing the given-up bytes
          * later. A chunk that was not given up keeps dirty (route 1 in given_up_cases, and the "fail" scenario). */
         reset();give_up_in_put=1;put_rc=EFS_ERR_IO;assert(dcache_flush_slot_inner_budgeted(0,1,1)==EFS_ERR_IO);
-        check("given up, failed direct");assert(given_up_drops==1&&!g_dcache.e[0].dirty);
+        check("given up, failed direct");assert(drops==1&&!g_dcache.e[0].dirty);
         /* The same on the pipe path (K257 rolling flush): a give-up during its PUT, the PUT fails: EIO once, and the chunk
          * goes when its PUT ends, never retried (D128, D86). */
         reset();give_up_in_put=1;put_rc=EFS_ERR_IO;pipe_one(EFS_ERR_IO);
-        check("given up, failed pipe");assert(given_up_drops==1&&!g_dcache.e[0].dirty);
+        check("given up, failed pipe");assert(drops==1&&!g_dcache.e[0].dirty);
     } else if(!strcmp(sc,"fail")) {
         put_rc=EFS_ERR_IO;pipe_one(EFS_ERR_IO);check("fail pipe");
         assert(g_dcache.e[0].dirty);
@@ -487,7 +542,7 @@ int main(int argc,char **argv) {
         for(int i=0;i<3;i++)assert(steal_add(&p,&added)==EFS_OK&&added);
         release_before=releases;expect_completion=1;
         assert(flush_pipe_drain(&p)==EFS_ERR_BUSY);
-        assert(retire_checks==1&&drops==1&&wb_errors==1);
+        assert(retire_checks==1&&drops==1&&efs_wb_inode_stalled(1));
         assert(g_dcache.e[0].dirty&&p.n==0);
         for(int i=0;i<3;i++)assert(p.copies[i]==NULL);
         expect_completion=0;check("mixed retirement and failure");
@@ -500,7 +555,7 @@ int main(int argc,char **argv) {
         int errors[]={EFS_ERR_STALE,EFS_ERR_NOT_FOUND,EFS_ERR_QUOTA};
         for(unsigned i=0;i<3;i++) {
             reset();put_rc=errors[i];pipe_one(errors[i]);
-            assert(retire_checks==1&&!drops&&!wb_errors);
+            assert(retire_checks==1&&!drops&&!efs_wb_inode_stalled(1));
             assert(g_dcache.e[0].dirty&&dirty_bytes==CS);
             check("existing inode retry");
         }
