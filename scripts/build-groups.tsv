@@ -24,6 +24,9 @@ intel2	B	intel1	intel2_efs	/data1/efs/src	/data1/efs/bin	-	/data1/efs/libfuse
 xefs1	C	xefs1	xefs1	/data1/efs/src	/data1/efs/bin	-	/data1/efs/libfuse
 xefs2	C	xefs1	xefs2	/data1/efs/src	/data1/efs/bin	-	/data1/efs/libfuse
 xefs3	C	xefs1	xefs3	/data1/efs/src	/data1/efs/bin	-	/data1/efs/libfuse
+xefs4	C	xefs1	xefs4	/data1/efs/src	/data1/efs/bin	-	/data1/efs/libfuse
+xefs5	C	xefs1	xefs5	/data1/efs/src	/data1/efs/bin	-	/data1/efs/libfuse
+xefs6	C	xefs1	xefs6	/data1/efs/src	/data1/efs/bin	-	/data1/efs/libfuse
 efs1	D	efs1	efs1	/data1/efs/src	/data1/efs/bin	-	/data1/efs/libfuse
 efs2	D	efs1	efs2	/data1/efs/src	/data1/efs/bin	-	/data1/efs/libfuse
 efs3	D	efs1	efs3	/data1/efs/src	/data1/efs/bin	-	/data1/efs/libfuse
