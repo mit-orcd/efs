@@ -918,10 +918,11 @@ static void gate_refuse_log(const char *what, unsigned detail)
 }
 
 #if EFS_FAULTS
-/* K414 (test only): EFS_FAULT_HOLD_DECLARE_FILE names a file holding "<n> <fifo path>". While the file exists,
- * the n-th client declaration this daemon reads is held before its reply is sent, until the test opens the fifo
- * for writing (a blocking open and read: no timer), so this member answers the earlier declarations and then
- * accepts without answering. Fires once (the file is unlinked when it holds). */
+/* K414 (test only): EFS_FAULT_HOLD_DECLARE_FILE names a file holding "<n> <fifo path>". Counting starts when the
+ * file is seen: the n-th client declaration this daemon reads from then on is held before its reply is sent, until
+ * the test opens the fifo for writing (a blocking open and read: no timer). Fires once (the file is unlinked when
+ * it holds). The test writes "1 <fifo>" after the mount has started, so the held declaration is the start-up loop's,
+ * not discovery's or the protocol check's. */
 static unsigned g_declare_seen;
 
 static void efs_fault_hold_declare(void)

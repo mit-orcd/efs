@@ -5,8 +5,9 @@ Three private daemons on loopback (tests/k33_daemons.py). The mount is started t
 background (no -f) then -f; each run uses a fresh cluster.
 
 Arm (c): every member answers the protocol check, then holds its next client declaration reply
-(EFS_FAULT_HOLD_DECLARE_FILE, EFS_FAULTS builds only, one gate file per member, written just before the mount). The
-start-up loop's declaration then never gets an answer, so no member serves RAFT_STATUS. Oracle: exit 1 within 35 s
+(EFS_FAULT_HOLD_DECLARE_FILE, EFS_FAULTS builds only, one gate file per member). Each gate is written 0.5 s after the
+mount starts, when discovery and the protocol check are done; the next declaration is the start-up loop's, and it is
+never answered, so no member serves RAFT_STATUS. Oracle: exit 1 within 35 s
 plus 5 s. The cell reports how many members held a declaration.
 
 No member ready: members 1 and 2 only, so no export exists; every member reports kv_has_root=0.
@@ -44,7 +45,7 @@ def efs_fuse_running(mnt):
     return subprocess.run(['pgrep', '-f', str(mnt)], capture_output=True).returncode == 0
 
 
-def run_mount(c, name, fg):
+def run_mount(c, name, fg, arm=None):
     mnt = c.mnt / name
     mnt.mkdir(parents=True)
     logp = c.dir / f'{name}.log'
@@ -56,6 +57,9 @@ def run_mount(c, name, fg):
     with open(logp, 'w') as lg:
         p = subprocess.Popen(args, stdout=lg, stderr=subprocess.STDOUT, env=c.env)
         try:
+            if arm:
+                time.sleep(0.5)   # discovery and the protocol check are done in milliseconds on loopback
+                arm()
             try:
                 rc = p.wait(timeout=BOUND_S + LOOK_S)
                 parent_s = time.monotonic() - t0
@@ -123,12 +127,11 @@ def scenario(name, fg, members, stall):
             c.wait_log(1, r'membership: joining store .* at %s waits for formation' % re.escape(c.ep(i)))
         if 3 in members:
             c.wait_log(1, r'formation proposed: 3 members')
-        if stall:
+        def arm():
             for i in members:
                 os.mkfifo(fifos[i])
-                # The first declaration each member reads is the protocol check; the second is held.
-                gates[i].write_text(f'2 {fifos[i]}\n')
-        r = run_mount(c, tag, fg)
+                gates[i].write_text(f'1 {fifos[i]}\n')
+        r = run_mount(c, tag, fg, arm=arm if stall else None)
         if stall:
             held = [i for i in members if 'holds declaration' in c.log(i)]
             print(f'K414 {tag}: members holding a declaration reply: {held}')
