@@ -138,7 +138,7 @@ def scenario(name, fg, members, stall):
         for i in members:
             # Each member's hook is armed from its start; the gate file is written only just before the mount.
             extra = {'EFS_FAULT_HOLD_DECLARE_FILE': str(gates[i])} if stall else None
-            c.start(i, join=None if i == 1 else 1, extra_env=extra)
+            c.start(i, join=None if i == 1 else 1, extra_env=extra, quota='256M')   # the 1 GiB default can exceed a host's safe maximum
         # Three joined members form by themselves; two never form, so no export exists. Discovery lists the
         # members only once formation is proposed, so the mount starts right after that line.
         for i in [m for m in members if m != 1]:
