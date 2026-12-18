@@ -82,7 +82,8 @@ for body, name in ((forced, 'shutdown_forced'), (report, 'shutdown_report'),
         assert call not in body.replace('snprintf(', '').replace('vsnprintf(', ''), (name, call)
 assert 'efsd_pthread_create_detached(shutdown_record_thread, NULL)' in report
 assert 'efsd_pthread_create_detached(shutdown_line_thread, NULL)' in report
-assert 'const uint64_t end = shutdown_now_ms() + EFS_SHUTDOWN_REPORT_MS;' in report
+assert 'const uint64_t end = shutdown_now_ms() + (left < EFS_SHUTDOWN_REPORT_MS ? left : EFS_SHUTDOWN_REPORT_MS);' in report
+assert 'EFS_SHUTDOWN_LIMIT_MS - EFS_SHUTDOWN_EXIT_MARGIN_MS - elapsed_ms' in report  # one end from the stop signal
 assert 'shutdown_now_ms() < end)' in report
 record_park = fn(efsd, 'static void shutdown_fault_record_park(const char *step)')
 assert record_park.index('#if EFS_FAULTS') < record_park.index('EFS_FAULT_SHUTDOWN_RECORD_PARK') < record_park.index('#else')
