@@ -9621,7 +9621,10 @@ static int dcache_flush_keep(efs_ino_t ino, uint32_t ci, uint8_t *copy,
  * re-dirtying it for every later pass, and report the loss once through the
  * writeback error that fsync/close return. Any other rc, and a STALE or
  * NOT_FOUND for an inode that still exists, keep the existing retry handling.
- * Returns 1 when retired. Takes no cache locks. */
+ * Returns 1 when retired. Takes no cache locks.
+ * Snapshots held by the caller are never re-sent after this: 9659 (dcache_flush_complete) and 10044 (the slot flush's
+ * retired branch) free their copy right after the call, and 9986 (the merge fetch, before any PUT) frees its copy too.
+ * The drop below takes the entry and its body, so no later flush can pick the same bytes up. */
 static int dcache_retire_gone(efs_ino_t ino, uint32_t ci, int rc)
 {
     struct efs_inode ri;
