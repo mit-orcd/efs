@@ -15,7 +15,8 @@ The slot flush is reached by the inline help of a write() to another file (G) pa
      Then release M; fsync's return code, then N's byte read through a second mount.
 fsync() 0 with N's old byte on the second mount is the false 0 (devel plus the hook); with the fix fsync stores N.
 Requires an EFS_FAULTS=1 build (make EFS_FAULTS=1 all tests/faults/efsd), Linux FUSE. Exit 77 = NOTRUN,
-1 = a false 0 seen, 0 = every reached iteration honest. Usage: --work --out [--iterations K] [--build-root]
+1 = a false 0 seen, 0 = every reached iteration honest. Usage: --work --out [--iterations K] [--call fsync|close] [--build-root]
+--call close: the standalone close(2) path runs the same parked flush (K249 row: close path and all upload paths).
 """
 import argparse
 import hashlib
@@ -55,7 +56,7 @@ def low_slot_ci(ino):
     return next(ci for ci in range(1, 1 << 24) if dcache_slot(ino, ci) < 8)
 
 
-def iteration(c, i, reader, env, events, fifos):
+def iteration(c, i, reader, env, events, fifos, call='fsync'):
     m = k.Mount(c, 1, f'w{i}', env=env)
     hold = Path(env['EFS_FAULT_U1_HOLD'])
     fd = gfd = None
@@ -106,9 +107,12 @@ def iteration(c, i, reader, env, events, fifos):
         hold.write_text(f'take {mci} {f2} {ino}\n')
         res = {}
 
-        def do_fsync():
+        def do_fsync():   # --call close: the same flush through close(2) (the standalone close path)
             try:
-                os.fsync(fd)
+                if call == 'close':
+                    os.close(fd)
+                else:
+                    os.fsync(fd)
                 res['rc'] = 0
             except OSError as e:
                 res['rc'] = -e.errno
@@ -143,7 +147,10 @@ def iteration(c, i, reader, env, events, fifos):
             os.write(x, b'R')  # a parked hold ends now, not after its 8 s
         for x in (fd, gfd):
             if x is not None:
-                os.close(x)
+                try:
+                    os.close(x)
+                except OSError:    # fd already closed by the close arm
+                    pass
         m.close()
 
 
@@ -154,6 +161,7 @@ def main():
     ap.add_argument('--build-root', type=Path, default=ROOT, help='built EFS_FAULTS=1 tree')
     ap.add_argument('--source-id', help='commit of a git-archive build tree (recorded, not checked)')
     ap.add_argument('--iterations', type=int, default=10)
+    ap.add_argument('--call', choices=('fsync', 'close'), default='fsync', help='the flush under test: fsync(2) or close(2)')
     a = ap.parse_args()
     build = a.build_root.resolve()
     k.EFSD, k.FUSE, k.MGMT = build / 'tests/faults/efsd', build / 'efs-fuse', build / 'efs-mgmt'
@@ -188,7 +196,7 @@ def main():
         reader = k.Mount(c, 2, 'reader')
         events = Events(c.dir)
         for i in range(a.iterations):
-            r = iteration(c, i, reader, mountenv, events, fifos)
+            r = iteration(c, i, reader, mountenv, events, fifos, a.call)
             for x in fifos:
                 os.close(x)
             fifos.clear()

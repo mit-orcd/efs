@@ -1830,6 +1830,15 @@ test-long: all $(TEST_SPECIAL_BINS) test-fault-units
 	python3 tests/test_k191_failed_append.py
 	python3 tests/test_k171_halted_leader_abandon.py
 	python3 tests/test_k171_cap_removed.py slow
+	python3 tests/test_k171_close_slow_put.py
+	python3 tests/test_k363_rebuild_bad_source.py
+	python3 tests/test_k146_unlock_refused_window.py
+	python3 tests/test_k166_after_rmdir.py
+	python3 scripts/evidence/k161/mkdir_create_loop.py
+	python3 tests/test_k252_mounted.py
+	python3 tests/test_k249_close_slot_put.py
+	python3 tests/test_k135_refused_full_put.py
+	python3 tests/test_k383c_recovery_hold.py
 	EFS_B_PHASES=grow-a python3 tests/test_b_geometry.py
 	EFS_B_PHASES=grow-b python3 tests/test_b_geometry.py
 	EFS_B_PHASES=full python3 tests/test_b_geometry.py

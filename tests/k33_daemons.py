@@ -162,6 +162,7 @@ class Cluster:
         self.expected = set() # nodes whose death the test arranged (expect_exit)
         self.dead = None      # message once the watchdog saw an unexpected death
         self.notes = []       # what stop_all had to clean up
+        self.unmount_failures = []   # Mount.close() refusals: stop_all fails the run
         self._wd = None
         self._wd_stop = threading.Event()
 
@@ -213,7 +214,11 @@ class Cluster:
 
     def _cleanup_mounts(self):
         for m in list(self.mounts):
-            m.close()
+            try:
+                m.close()
+            except AssertionError as e:   # keep stopping the others; stop_all raises at the end
+                print(f'[harness] {e}', file=sys.stderr, flush=True)
+                self.unmount_failures.append(str(e))
 
     def ep(self, i):
         return f'{self.hosts.get(i, HOST)}:{self.ports[i]}'
@@ -371,6 +376,9 @@ class Cluster:
                 said = sorted(set(re.findall(r'(?:efsd|efs-fuse): transport .*', text)))
                 lines = [f'MEMBER-TRANSPORT {f.name} {x}' for x in said] or [f'MEMBER-TRANSPORT-NONE {f.name}']
                 print('\n'.join(lines), file=sys.stderr, flush=True)
+        if self.unmount_failures:
+            failed, self.unmount_failures = self.unmount_failures, []
+            raise AssertionError('; '.join(failed))
 
     def _report(self):
         for n in self.notes:
@@ -635,21 +643,43 @@ class Mount:
         self.c.notes.append(f'{self.path}: {why} (efs-fuse exit {self.p.returncode}, users '
                             f'{users or "none"}): lazy unmount, now {"MOUNTED" if self.mounted() else "gone"}')
 
+    def holders(self):
+        """`fuser -m` pids with their /proc/<pid>/cmdline, for the failure text."""
+        try:
+            out = subprocess.run([tool('fuser'), '-m', str(self.path)], capture_output=True, text=True,
+                                 timeout=10, **NO_COPY).stdout.split()
+        except (OSError, subprocess.TimeoutExpired):
+            return ['fuser failed']
+        named = []
+        for pid in out:
+            pid = ''.join(c for c in pid if c.isdigit())
+            try:
+                cmd = Path(f'/proc/{pid}/cmdline').read_bytes().replace(b'\0', b' ').decode(errors='replace').strip()
+            except OSError:
+                cmd = '(gone)'
+            named.append(f'pid {pid}: {cmd}')
+        return named or ['no user pid found by fuser -m']
+
     def close(self):
         self.closing = True
+        failed = None
         busy = subprocess.run([tool('fusermount3'), '-u', str(self.path)], capture_output=True, **NO_COPY).returncode
         if busy and self.mounted():
-            self.lazy('fusermount3 -u failed')   # busy or dead efs-fuse: do not wait 30 s for a clean exit
+            # no lazy unmount (D-ruling): name who holds it, then fail once efs-fuse is stopped
+            failed = f'{self.path}: fusermount3 -u failed and the path is still mounted; users: {"; ".join(self.holders())}'
         try:
             self.p.wait(timeout=(5 if busy else 30) * SLOW)
         except subprocess.TimeoutExpired:
             self.p.kill()
             self.p.wait()
-        if self.mounted():
-            self.lazy('still mounted after efs-fuse ended')
+        if self.mounted() and not failed:
+            failed = (f'{self.path}: still mounted after efs-fuse ended (exit {self.p.returncode}); '
+                      f'users: {"; ".join(self.holders())}')
         if self in self.c.mounts:
             self.c.mounts.remove(self)
         self.log.close()
+        if failed:
+            raise AssertionError('UNMOUNT FAILED: ' + failed)
 
 
 def give_up_held(m):

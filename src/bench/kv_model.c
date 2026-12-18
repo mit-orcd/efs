@@ -179,7 +179,13 @@ static void *gc_main(void *arg)
         pthread_mutex_unlock(&GC.mu);
         uint64_t t = mono_ns();
         if (!v) { /* back to back: pin here */
-            OK(efs_kv_lsm_view_pin(KV, &v));
+            int prc = efs_kv_lsm_view_pin(KV, &v);
+            if (prc == EFS_ERR_BUSY) { /* the last memtable is still being written (as host_maybe_snapshot): pin on the next turn, no sleep */
+                v = NULL;
+                pthread_mutex_lock(&GC.mu);
+                continue;
+            }
+            OK(prc);
             group = (int)(exports % 2) * 2;
         }
         snprintf(out, sizeof(out), "%s.model.g%d", PATH, group);

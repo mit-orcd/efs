@@ -118,8 +118,8 @@ def main():
         if not b.exists():
             sys.exit(f'{b} missing: run make first')
     if not k.fuse_ok():
-        print('K171 close slow PUT: NOTRUN (no /dev/fuse, fusermount3 or efs-fuse)')
-        return
+        print('K171 close slow PUT: NOTRUN (no /dev/fuse, fusermount3 or efs-fuse): not a pass, exit 77')
+        sys.exit(77)
     work = Path(tempfile.mkdtemp(prefix='efs-k171-', dir=os.environ.get('TMPDIR')))
     env = {x: v for x, v in os.environ.items() if not x.startswith('EFS_FAULT_')}
     env['EFS_TRANSPORT'] = 'tcp'

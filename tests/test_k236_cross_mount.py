@@ -1790,6 +1790,7 @@ def quota_observation(cluster):
         done.set()
         thread.join()
     expect('K287 steady reader saw no error', lambda: same(errors[:3], []))
+    expect('K287 steady reader completed at least one read', lambda: same(reads[0] >= 1, True))   # zero reads proved nothing (Codex 556)
     print(f'steady reader: {reads[0]} reads, {len(errors)} errors', flush=True)
     # The same owner can now drain its original dirty data. Reopening the
     # peer must return all those bytes, not a zero-filled durable prefix.

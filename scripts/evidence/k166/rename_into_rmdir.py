@@ -13,7 +13,19 @@ is established (x created and unlinked) and B is emptied.
   3. the hold is released.
 Prints `K166 {json}` and a verdict. DEFECT (exit 1): the rename returned 0 and the rmdir returned 0 (stat(B) ENOENT, x unreachable).
 Exit 0: no defect (the rmdir was refused). Exit 2: setup failure (no pair found, a hold never held, or the rename did not return while parked).
-The fault build logs `k166: rename same=.. ssh=.. dsh=.. s_lane=.. d_lane=.. two_dseq=..` (printed under `trace`)."""
+The fault build logs `k166: rename same=.. ssh=.. dsh=.. s_lane=.. d_lane=.. two_dseq=..` (printed under `trace`).
+
+Strict exit (Codex 501), POSIX terms. Calls: rmdir(B) on mount 2 parked after its emptiness check; rename(A/x, B/x) on mount 1.
+POSIX and Linux on xfs serialise them: rename wins -> rename() 0, rmdir() ENOTEMPTY, stat(B) 0, x only in B; rmdir wins ->
+rmdir() 0, rename() ENOENT, stat(B) ENOENT, x still in A with its bytes. Exit 0 ONLY for one of those two outcomes; any other
+errno or pair (EIO, EBUSY, ESTALE, both 0, both refused), x lost or in both places, or a hung call exits 1; a setup that
+did not produce the order exits 2 and is never a pass.
+
+Cases (argv[1], default rename; Codex review-2466/578): the same parked rmdir(B) against an entry added in B's already-used lane by
+create (open O_CREAT), link (link(A/x, B/x), hard link), symlink or mkdir (subdirectory), and `control` with no add. POSIX and Linux on xfs:
+add first -> the add returns 0, rmdir() ENOTEMPTY, the new entry remains accessible (right type, bytes or target; the link is A/x's inode);
+rmdir first -> the add ENOENT, rmdir() 0, stat(B) ENOENT (the link source A/x intact); control -> rmdir() 0, stat(B) ENOENT.
+Only `rename` needs the same-lane-shard pair; the other cases use two directories."""
 import errno, json, os, re, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'tests'))
@@ -40,10 +52,37 @@ def release(gate):
         fd = os.open(gate, os.O_RDWR | os.O_NONBLOCK); gate.unlink(); os.close(fd)
 
 
+CASES = ('rename', 'create', 'link', 'symlink', 'mkdir', 'control')
+
+
+def add_entry(case, A, B, x):
+    if case == 'rename': os.rename(A / x, B / x)
+    elif case == 'create': os.close(os.open(B / x, os.O_CREAT | os.O_WRONLY | os.O_EXCL, 0o644))
+    elif case == 'link': os.link(A / x, B / x)
+    elif case == 'symlink': os.symlink('k166', B / x)
+    elif case == 'mkdir': os.mkdir(B / x)
+
+
+def entry_ok(case, A, B, x):
+    """The added entry is reachable in B with the right type and content."""
+    try:
+        if case == 'rename': return (B / x).read_bytes() == b'k166' and not (A / x).exists()
+        if case == 'create': return (B / x).is_file() and (B / x).stat().st_size == 0
+        if case == 'link': return (B / x).read_bytes() == b'k166' and os.path.samestat(os.stat(A / x), os.stat(B / x))
+        if case == 'symlink': return os.readlink(B / x) == 'k166'
+        if case == 'mkdir': return (B / x).is_dir()
+    except OSError:
+        return False
+    return False
+
+
 def main():
+    case = sys.argv[1] if len(sys.argv) > 1 else 'rename'
+    if case not in CASES:
+        print(f'usage: rename_into_rmdir.py [{"|".join(CASES)}]'); return 2
     k.FUSE = k.root / 'tests/faults/symlink-replay-client'
     if not k.fuse_ok():
-        print('NOTRUN: needs FUSE and tests/faults/symlink-replay-client'); return 0
+        print('NOTRUN: needs FUSE and tests/faults/symlink-replay-client: not a pass'); return 2
     work = Path(tempfile.mkdtemp(prefix='efs-k166-', dir=os.environ.get('TMPDIR')))
     rg = work / 'empty.fifo'
     env = {x: v for x, v in os.environ.items() if not x.startswith(('EFS_FAULT_', 'EFS_TEST_'))}
@@ -65,10 +104,10 @@ def main():
         k.place_leaders(c, 1, groups=(0, 2), timeout=15)
         m, rm = k.Mount(c, 1, 'rename'), k.Mount(c, 2, 'remove')
         dirs = []
-        for i in range(NDIRS):
+        for i in range(NDIRS if case == 'rename' else 2):
             d = m.path / f'd{i}'; d.mkdir(); dirs.append((d, d.stat().st_ino))
-        pick = None
-        for a, ia in dirs:
+        pick = (dirs[0][0], dirs[1][0], lane('x0')) if case != 'rename' else None
+        for a, ia in (dirs if case == 'rename' else ()):
             for b, ib in dirs:
                 if a == b:
                     continue
@@ -77,6 +116,7 @@ def main():
                         pick = (a, b, ln); break
                 if pick: break
             if pick: break
+        out['case'] = case
         out['inos'] = [ia for _, ia in dirs][:12]
         assert pick, 'no directory pair with equal lane shards in %d directories' % NDIRS
         A, B, ln = pick
@@ -85,7 +125,7 @@ def main():
         for d in (A, B):
             for i in range(16):
                 (d / f'seed{i}').write_bytes(b'x')
-        (A / x).write_bytes(b'k166')
+        (A / x).write_bytes(b'k166')  # the rename and link source; the other cases leave it unused
         (B / x).write_bytes(b'y'); (B / x).unlink()  # B's lane ln is established
         for ch in B.iterdir():
             ch.unlink()
@@ -98,9 +138,10 @@ def main():
         until('the rmdir parked after its emptiness check', lambda: f'host-fault: {RH} held' in logs())
         res = {}
         def ren():
-            try: os.rename(A / x, B / x); res['rename'] = 0
+            try: add_entry(case, A, B, x); res['rename'] = 0
             except OSError as e: res['rename'] = errno.errorcode.get(e.errno, e.errno)
-        tn = threading.Thread(target=ren, daemon=True); tn.start(); tn.join(timeout=8)
+        tn = threading.Thread(target=(lambda: res.update(rename='none')) if case == 'control' else ren, daemon=True)
+        tn.start(); tn.join(timeout=8)
         out['rename_returned_while_parked'] = not tn.is_alive()
         release(rg)
         tr.join(30); tn.join(30)
@@ -111,18 +152,27 @@ def main():
         if out['stat_B'] == 'ok':
             out['b_mtime_after'] = B.stat().st_mtime_ns
             out['b_mtime_moved'] = out['b_mtime_after'] != out['b_mtime_before']
-            out['x_in_B'] = (B / x).exists(); out['x_in_A'] = (A / x).exists()
+            out['x_in_B'] = os.path.lexists(B / x); out['x_in_A'] = os.path.lexists(A / x)
         else:
             try: (A / x).stat(); out['x_in_A'] = True
             except OSError: out['x_in_A'] = False
         out['trace'] = [l.strip() for l in logs().splitlines() if 'k166:' in l][-3:]
         out['load'] = os.getloadavg()[0]
         defect = out['rename'] == 0 and out.get('rmdir') == 0
+        rename_won = out['rename'] == 0 and out.get('rmdir') == 'ENOTEMPTY' and out['stat_B'] == 'ok' \
+            and out.get('x_in_B') is True and entry_ok(case, A, B, x) and (case in ('create', 'link', 'symlink', 'mkdir') or out.get('x_in_A') is False)
+        rmdir_won = out['rename'] == 'ENOENT' and out.get('rmdir') == 0 and out['stat_B'] == 'ENOENT' \
+            and (case in ('create', 'symlink', 'mkdir') or (out.get('x_in_A') is True and (A / x).read_bytes() == b'k166'))
+        if case == 'control':
+            rename_won = False
+            rmdir_won = out['rename'] == 'none' and out.get('rmdir') == 0 and out['stat_B'] == 'ENOENT'
+        out['serialised'] = 'rename-first' if rename_won else 'rmdir-first' if rmdir_won else 'NEITHER'
+        defect = defect or (out['threads_done'] and not (rename_won or rmdir_won))
         t = re.search(r'k166: rename same=(\d+) ssh=(\d+) dsh=(\d+) s_lane=(\d+) d_lane=(\d+)', ' '.join(out['trace']))
-        shard = bool(t) and t.group(1) == '0' and t.group(2) == t.group(3) and t.group(4) == t.group(5)  # two directories on one lane shard
+        shard = case != 'rename' or (bool(t) and t.group(1) == '0' and t.group(2) == t.group(3) and t.group(4) == t.group(5))  # two directories on one lane shard
         out['shard_condition_held'] = shard
         if not shard: print('K166 SETUP: the rename trace does not show same=0, ssh==dsh and s_lane==d_lane; not a test of K166')
-        rc = (1 if defect else 0) if shard and out['rename_returned_while_parked'] and out['threads_done'] else 2
+        rc = (1 if defect else 0) if shard and (case != 'rename' or out['rename_returned_while_parked']) and out['threads_done'] else 2
         print('K166 ' + json.dumps(out), flush=True)
         print('K166 ' + ('DEFECT' if defect else 'no defect in this run'), flush=True)
         m.close(); rm.close()

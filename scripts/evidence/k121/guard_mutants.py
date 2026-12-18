@@ -5,10 +5,16 @@ Run inside a source tree that builds (Linux): `python3 scripts/evidence/k121/gua
 Each mutant edits one source file, rebuilds what its test needs, runs the named test and expects it to FAIL; the file is
 restored afterwards from a copy taken at the start. Unit mutants use tests/test_meta_apply and tests/test_txn (a few
 seconds each); --daemon adds the daemon-level mutants (a rebuild of efsd and a test of about 15 s each).
-Exit 0 when every selected mutant was killed; build failures, survivors and timeouts return 1.
+Strict exit (Codex 501), POSIX-free: this is a source-level guard, its "calls" are the tests' own assertions.
+A clean control comes first: on the unmutated tree every distinct test command of the selected mutants must exit 0,
+else the run returns 1 before any mutant (a test that fails clean kills every mutant for free).
+A mutant is KILLED only when its named test exits 1 AND prints its own assertion (C tests "FAIL file:line: msg",
+Python tests "AssertionError"); a signal, a timeout, a traceback of another kind, a refusal or exit 2 is NOT a kill.
+Exit 0 only when the control passed and every selected mutant was killed by assertion; build failures, survivors,
+skipped patterns, non-assertion failures and timeouts return 1.
 Build and test logs are retained under TMPDIR; a timeout is inconclusive, never a kill.
-usage: guard_mutants.py [--only NAME] [--daemon]"""
-import argparse, os, shutil, subprocess, sys, tempfile
+usage: guard_mutants.py [--only NAME] [--daemon] | --selftest (no build: judges synthetic outcomes)"""
+import argparse, os, re, shutil, subprocess, sys, tempfile
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[3]
@@ -185,14 +191,76 @@ def run(cmd, **kw):
     return subprocess.run(cmd, cwd=root, capture_output=True, text=True, **kw)
 
 
+def function_range(path, name):
+    """(first, last) line of the C function `name` in path, or None."""
+    lines = (root / path).read_text().splitlines()
+    for a, line in enumerate(lines, 1):
+        if re.match(r'static \w+ %s\(' % re.escape(name), line):
+            for b in range(a, len(lines) + 1):
+                if lines[b - 1] == '}':
+                    return a, b
+    return None
+
+
+def by_assertion(rc, out, cmd):
+    """A kill is the NAMED test's own assertion (Codex 558): rc 1 plus either a C `FAIL file:line` inside the named case
+    function, or a Python AssertionError whose traceback passes through the named script. Another case's or a helper's
+    assertion is not a kill of this mutant."""
+    if rc != 1:
+        return False
+    if cmd[0].startswith('./tests/'):
+        rng = function_range(cmd[0][2:] + '.c', cmd[-1])
+        return bool(rng) and any(rng[0] <= int(ln) <= rng[1] for _f, ln in re.findall(r'^FAIL (\S+):(\d+):', out, re.M))
+    script = next((a for a in cmd if a.endswith('.py')), None)
+    return bool(script) and 'AssertionError' in out and ('File "' in out) and any(
+        fn.endswith(script) for fn in re.findall(r'File "([^"]+)"', out))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--only')
     ap.add_argument('--daemon', action='store_true')
+    ap.add_argument('--selftest', action='store_true')
     a = ap.parse_args()
+    if a.selftest:   # the verdict rule on outcomes the old runner called kills (nonzero rc of any kind)
+        MAc = ['./tests/test_meta_apply', 'test_k121_guard']
+        lo, hi = function_range('tests/test_meta_apply.c', 'test_k121_guard')
+        assert by_assertion(1, 'x\nFAIL tests/test_meta_apply.c:%d: msg\n' % lo, MAc)
+        assert not by_assertion(1, 'FAIL tests/test_meta_apply.c:%d: other case\n' % (hi + 1), MAc)   # another case
+        py = ['python3', 'tests/test_k121_fwd.py']
+        assert by_assertion(1, 'Traceback\n  File "/x/tests/test_k121_fwd.py", line 3\nAssertionError: (1, 2)\n', py)
+        assert not by_assertion(1, 'Traceback\n  File "/x/tests/test_other.py", line 3\nAssertionError: x\n', py)
+        for rc, out in ((0, 'FAIL x'), (2, 'AssertionError'), (-11, 'FAIL x'), (139, ''), (1, 'Traceback\nKeyError: 3'),
+                        (1, 'refused: no FUSE')):
+            assert not by_assertion(rc, out, py) and not by_assertion(rc, out, MAc), (rc, out)
+        print('selftest ok')
+        return 0
     survived = 0
     logs = Path(tempfile.mkdtemp(prefix="k121-mutants-", dir=os.environ.get("TMPDIR")))
     print(f"retained logs: {logs}", flush=True)
+    chosen = [m for m in MUTANTS + (DAEMON if a.daemon else []) if not a.only or a.only == m[0]]
+    if not chosen:
+        print(f'no mutant named {a.only!r}')
+        return 1
+    controls = {}
+    for _, _, _, _, tc, _ in chosen:
+        controls.setdefault((tc[0], tuple(tc[1])), tc)
+    for n, (target, cmd) in enumerate(controls.values()):
+        b = run(['make', '-j8', target])
+        (logs / f'control{n}.build.log').write_text(b.stdout + b.stderr)
+        if b.returncode:
+            print(f'CONTROL BUILD FAILED for {target}\n{b.stderr[-600:]}')
+            return 1
+        try:
+            r = run(cmd, timeout=300)
+        except subprocess.TimeoutExpired:
+            print(f'CONTROL TIMEOUT: {" ".join(cmd)}')
+            return 1
+        (logs / f'control{n}.test.log').write_text(r.stdout + r.stderr)
+        print(f'control {" ".join(cmd)}: rc={r.returncode}', flush=True)
+        if r.returncode or re.search(r'NOTRUN|SKIP', r.stdout + r.stderr):
+            print('control failed or skipped on the clean tree: no mutant can be judged')
+            return 1
     for name, path, old, new, (target, cmd), kill in MUTANTS + (DAEMON if a.daemon else []):
         if a.only and a.only != name:
             continue
@@ -214,7 +282,12 @@ def main():
                 r = run(cmd, timeout=300)
                 (logs / (name + '.test.log')).write_text(r.stdout + r.stderr)
                 rc = r.returncode
-                verdict = 'KILLED' if rc else 'SURVIVED'
+                if rc == 0:
+                    verdict = 'SURVIVED'
+                elif by_assertion(rc, r.stdout + r.stderr, cmd):
+                    verdict = 'KILLED'
+                else:
+                    verdict, rc = f'NOT A KILL (rc {rc} without the test\'s own assertion)', None
             except subprocess.TimeoutExpired as e:
                 def decoded(v):
                     return v.decode(errors='replace') if isinstance(v, bytes) else (v or '')

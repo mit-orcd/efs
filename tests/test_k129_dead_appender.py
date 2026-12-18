@@ -46,6 +46,7 @@ def main():
     env = {k: v for k, v in os.environ.items() if not k.startswith('EFS_FAULT_')}
     env['EFS_TRANSPORT'] = 'tcp'
     c = Cluster(work, 'c', [1, 2, 3], env)
+    fda = None
     try:
         c.start(1); c.start(2, join=1); c.start(3, join=1)
         for i in (1, 2, 3):
@@ -74,6 +75,11 @@ def main():
             os.write(fda, body('A', i))
         a.closing = True
         a.p.kill(); a.p.wait()
+        dead_fd, fda = fda, None   # the dead appender's own descriptor would keep its mount busy (Mount.close() refuses it)
+        try:
+            os.close(dead_fd)      # ENOTCONN on a dead FUSE mount: the descriptor is gone either way
+        except OSError:
+            pass
         try:  # the runbook's check for a dead client: its mount point answers ENOTCONN
             os.stat(a.path)
             raise AssertionError('A is killed but its mount point still answers')
@@ -140,6 +146,11 @@ def main():
         print(f'k129 dead appender: PASS (open refused in {open_wait:.1f} s, append refused in {write_wait:.1f} s; after the fence B appended in {time.time() - t:.2f} s)')
         return 0
     finally:
+        if fda is not None:
+            try:
+                os.close(fda)
+            except OSError:
+                pass
         c.stop_all()
         import shutil
         shutil.rmtree(work, ignore_errors=True)

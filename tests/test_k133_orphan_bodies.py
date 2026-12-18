@@ -115,7 +115,10 @@ try:
         data = bytes([w + 1]) * CS
         while time.monotonic() < stop:
             try:
-                assert os.pwrite(fds[w], data, 0) == CS
+                n = os.pwrite(fds[w], data, 0)
+                if n != CS:   # a short count must fail the cell, not end this writer silently
+                    bad.append((w, f'short pwrite {n} != {CS}'))
+                    return
                 os.fsync(fds[w])
                 done[w] += 1
             except OSError as e:

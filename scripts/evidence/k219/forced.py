@@ -18,10 +18,24 @@ Nothing is asked of member 1 while it is parked: a leader transfer or a raft-sta
 A run whose park lasted 5 s or more also meets the 5 s transaction scan: its line says so. Printed per run: what each
 fsync() returned and after how long, the bytes read back through a fresh mount, the recoveries the members logged and
 member 1's lines for the refused transaction, and mount A's report- and efs_rc lines; after an errno in
-append, A appends the record once more and the file is read again. Exit 0 when every run reached its end; an errno is a result, not a
-failure of the script.
+append, A appends the record once more and the file is read again.
+
+Strict exit (Codex 500/501). Calls: A write() of 4096 bytes (append) or pwrite() of 16 MiB (plain), fsync(), close();
+B pwrite() of 4096 at 32 MiB, fsync(), close(); then a fresh mount reads the file whole. A member that stalls between the
+PREPAREs and the DECIDE of a transaction must not change what the callers were told: POSIX (and Linux on xfs) returns the
+full count, fsync() 0 and close() 0, and the file holds each acknowledged byte exactly once: append = 32 seed records plus A's
+record once = 135,168 bytes (scan and hold; stop and control add B's 4 KiB at 32 MiB: 33,558,528 bytes) with the earlier
+131,072 bytes unchanged and A's record x1; plain = A's 16 MiB exact. Every
+run is judged and the script exits 1 when any run did not reach its end OR had a bad outcome: an errno on A's or B's
+fsync() or on a close(), a short count, a size other than the expected one, A's record absent or present twice,
+earlier records changed, B's bytes absent, or (scan and hold) no recovery ABORT logged by any member inside the
+park window (the case's premise: NOTRUN counts as a failure here, never a pass). The ABORT is matched by shard and coord
+as the member logs them: the park line does not name the transaction id, so the same-transaction correlation is by the
+recovery line of a non-parked member after the park began (a transaction id on the park line is owed by the code). The
+1 MiB short write needs a reservation injection and is not asked of this driver. The retry that follows an errno in append
+is printed as before and never makes the run pass: the errno itself already failed the run.
 """
-import collections, errno, os, re, shutil, signal, sys, tempfile, threading, time
+import collections, errno, os, re, shutil, signal, sys, tempfile, threading, time, traceback
 from pathlib import Path
 
 ROOT = Path.cwd()
@@ -48,6 +62,8 @@ def call(out, fn):
             out.append(('0', time.monotonic() - start))
         except OSError as e:
             out.append((errno.errorcode.get(e.errno, str(e.errno)), time.monotonic() - start))
+        except AssertionError as e:   # a short count is a bad outcome, reported as such
+            out.append(('SHORT', time.monotonic() - start))
     t = threading.Thread(target=body, daemon=True)
     t.start()
     return t
@@ -114,22 +130,23 @@ def one(n, stop_s):
         parked_at = time.monotonic()
         body_b = b'B' * REC
         alone = case in ('scan', 'hold')  # no second call
-        if not alone:
-            assert os.pwrite(fb, body_b, FAR) == REC
         marks = {i: len(c.log(i)) for i in (1, 2, 3)}
         seen = len(a.text())
         stop_at = time.monotonic()
         if case in ('stop', 'scan'):
             os.kill(c.procs[1].pid, signal.SIGSTOP)
             stopped = c.procs[1].pid
-        tb = call(rb, lambda: os.fsync(fb)) if not alone else None
+        def write_b():   # on a thread: on devel B's pwrite waits for the parked publication (this thread must still end the park)
+            assert os.pwrite(fb, body_b, FAR) == REC, 'short pwrite'
+            os.fsync(fb)
+        tb = call(rb, write_b) if not alone else None
         time.sleep(max(0.0, stop_s - (time.monotonic() - stop_at)))  # the forced stall's length, the case's parameter
         if stopped:
             os.kill(stopped, signal.SIGCONT)
             stopped = None
         note = ''
         if alone:
-            who = (2, 3) if case == 'scan' else (1, 2, 3)
+            who = (1, 2, 3)   # scan: the 5 s scan of the parked member's own recovery or of a new leader (devel: member 1 itself, no election)
             note = 'no recovery ABORT seen on member %s' % ' or '.join(map(str, who))
             while time.monotonic() < parked_at + 13:
                 if any(re.search(r'txn-recover [^\n]*-> ABORT', c.log(i)[marks[i]:]) for i in who):
@@ -145,10 +162,12 @@ def one(n, stop_s):
             if t:
                 t.join(timeout=120)
                 assert not t.is_alive(), mount + ' fsync() still running after 120 s'
+        problems = []
         for f in (fa, fb):
             try:
                 os.close(f)
             except OSError as e:
+                problems.append('close() %s' % errno.errorcode.get(e.errno, e.errno))
                 print('  run %d: close() %s' % (n, errno.errorcode.get(e.errno, e.errno)), flush=True)
         r = Mount(c, 3, 'mntR')  # a mount that has cached nothing
         mounts.append(r)
@@ -174,6 +193,21 @@ def one(n, stop_s):
                second, len(data), a_back, b_back), flush=True)
         if note:
             print('        %s' % note, flush=True)
+        if ra[0][0] != '0':
+            problems.append('A fsync() returned %s' % ra[0][0])
+        if tb is not None and rb[0][0] != '0':
+            problems.append('B fsync() returned %s' % rb[0][0])
+        if shape == 'append':
+            want_len = 33 * REC if alone else FAR + REC   # B's pwrite at 32 MiB extends the file in stop and control
+            if len(data) != want_len or data.count(body_a) != 1 or data[:33 * REC] != head + body_a:
+                problems.append('file %d bytes (want %d), A record x%d (want 1), first 33 records %s' % (
+                    len(data), want_len, data.count(body_a), 'exact' if data[:33 * REC] == head + body_a else 'DIFFER'))
+        elif data[:BIG] != body_a:
+            problems.append('A bytes differ')
+        if not alone and data[FAR:FAR + REC] != body_b:
+            problems.append('B bytes absent')
+        if alone and not note.startswith('recovery ABORT seen'):
+            problems.append('premise not produced: ' + note)
         print('        recoveries logged: %s' % (recov or 'none'), flush=True)
         print('        member 1: %s' % ((why + fail) or 'no refused report line'), flush=True)
         said = a.text()[seen:]
@@ -197,6 +231,8 @@ def one(n, stop_s):
             data = (s.path / name).read_bytes()
             print('        A writes the record again: %s; size %d, A record x%d' %
                   (rr[0][0], len(data), data.count(body_a)), flush=True)
+        if problems:
+            raise AssertionError('BAD OUTCOME: ' + '; '.join(problems))
     finally:
         if stopped:
             os.kill(stopped, signal.SIGCONT)
@@ -218,5 +254,6 @@ for n in range(first, first + runs):
     except Exception as e:  # the run did not reach its end: say so and go on
         bad += 1
         print('run %2d NOT COMPLETED: %s' % (n, str(e)[:600]), flush=True)
+        traceback.print_exc(limit=-3)
 print('%s %s: %d of %d runs reached their end' % (shape, case, runs - bad, runs))
 sys.exit(1 if bad else 0)

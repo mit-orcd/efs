@@ -6,8 +6,8 @@ Run from the root of a built tree (make, make tests/faults/efsd tests/faults/ful
 together: one member leads both metadata groups; split: members 1 and 2 lead one each. Every per-chunk cell runs on a
 chunk whose lane is in the inode's metadata group and on one whose lane is in the other (even and odd chunk index of
 the file: lane = index % 64; which parity is the inode's group depends on the inode, both always run).
-Cells: noncut held raced samelane storm1m cutting signal pinned history restart killed. Prints one "ok|RED cell ..." line each; exit 1 on RED.
-Assertions are on errnos, bytes and counts of refused publication rounds, never on durations.
+Cells: noncut held raced samelane storm1m stormfirst stormmixed large8m cutting signal pinned history restart killed. Prints one "ok|RED cell ..." line each; exit 1 on RED.
+Assertions are on errnos, bytes, full counts and the I/O bound (D64); client replay rounds are recorded, not asserted.
 """
 import ctypes, errno, hashlib, mmap, os, re, signal, sys, tempfile, threading, time, traceback
 from pathlib import Path
@@ -24,6 +24,7 @@ CS, MIB, TOP = 1 << 17, 1 << 20, 1 << 30
 STORM_S = float(os.environ.get('K208_STORM_S', 8))
 CUT_STORM_S = float(os.environ.get('K208_CUT_STORM_S', 40))  # past the 30 s at which devel's fsync() returned EIO
 reds = []
+OPEN = []   # descriptors a cell opened through Wall.file(); run() closes what a failed cell left
 
 
 def data(tag, n):
@@ -60,6 +61,7 @@ class World:
         os.ftruncate(fd, size)
         os.fsync(fd)
         other = os.open(self.b.path / name, os.O_RDWR)
+        OPEN.extend(((fd, str(self.a.path)), (other, str(self.b.path))))
         return name, fd, other
 
     def read(self, name, off, n):
@@ -96,6 +98,16 @@ def writes(w, name, fd, ci, stop, out, size=CS):
 
 def new_out():
     return {'ok': 0, 'err': [], 'refused': 0, 'last': None, 'sent': set()}
+
+
+IO_BOUND = 30 * k.SLOW   # D64: a call that waits longer than this has failed the I/O budget
+
+
+def replay_lines(text):
+    """The client's report-stale replay rounds in a log slice: count, summed replay_ms, largest pull_ms."""
+    rows = re.findall(r'report-stale: .*?pull_ms=(\d+) replay_ms=(\d+)', text)
+    return {'rounds': len(rows), 'replay_ms': sum(int(r) for _, r in rows),
+            'pull_ms_max': max([int(p) for p, _ in rows] or [0])}
 
 
 def storm(w, name, other, seconds, shrink, during=None):
@@ -317,6 +329,67 @@ def cell_storm1m(w):
     print(f'  {n} truncates, {out["ok"]} writes of 1 MiB, {out["refused"]} refused rounds, errors {out["err"][:3]} {errs[:3]}', flush=True)
     check(not out['err'] and not errs and got == out['last'], 'no error, bytes read back')
     check(out['refused'] <= out['ok'] // 4, f'{out["refused"]} refused rounds for {out["ok"]} writes')
+    os.close(fd), os.close(other)
+
+
+def cell_storm_once(w, ci, published):
+    """The old test's 'storm first' (published=False: 1 MiB over chunks never written) and 'storm mixed' (one chunk of the
+    eight published first): ONE 1 MiB pwrite()+fsync() on A beside two seconds of far truncates on B that never reach it.
+    POSIX: pwrite() returns the full count, fsync() returns 0 (no errno), each call returns inside the I/O bound (D64,
+    30 s), the bytes read back on a third mount are the bytes written, st_size is B's. The client's internal replay
+    rounds (report-stale lines in mount A's log) are recorded, not asserted: a replay is internal and costs time only
+    (Fable's ruling, Dec 17; the earlier limit of one round was the test author's, not the row's, and is removed)."""
+    name, fd, other = w.file()
+    base = ci * CS
+    if published:
+        os.pwrite(fd, data(name + '-pub', CS), base)
+        os.fsync(fd)
+    d, out = data(name + '-1m', MIB), {}
+
+    def during(stop):
+        since = len(w.a.text())
+        try:
+            t = time.monotonic()
+            out['count'] = os.pwrite(fd, d, base)
+            out['pwrite_s'] = time.monotonic() - t
+            t = time.monotonic()
+            os.fsync(fd)
+            out['fsync_ret'] = 0   # os.fsync() returns None; reaching here is its return 0 (no OSError)
+            out['fsync_s'] = time.monotonic() - t
+        except OSError as e:
+            out['err'] = errno.errorcode[e.errno]
+        out['replays'] = replay_lines(w.a.text()[since:])
+        stop.wait()
+    n, errs = storm(w, name, other, 2, far, during)
+    got, size = w.read(name, base, MIB)
+    rep_ = out['replays']
+    print(f'  {n} truncates, pwrite {out.get("count")} in {out.get("pwrite_s", -1):.3f} s, fsync {out.get("fsync_ret")} '
+          f'in {out.get("fsync_s", -1):.3f} s, replay rounds {rep_["rounds"]} replay_ms {rep_["replay_ms"]} '
+          f'pull_ms max {rep_["pull_ms_max"]}, errors {errs[:3]}', flush=True)
+    check('err' not in out and not errs, f'no errno from pwrite() or fsync(): {out} {errs[:3]}')
+    check(out.get('count') == MIB and out.get('fsync_ret') == 0,
+          f'pwrite() returned the full count and fsync() returned 0: {out.get("count")}, {out.get("fsync_ret")}')
+    check(out.get('pwrite_s', 1e9) < IO_BOUND and out.get('fsync_s', 1e9) < IO_BOUND,
+          f'each call returned inside the I/O bound {IO_BOUND} s: pwrite {out.get("pwrite_s")}, fsync {out.get("fsync_s")}')
+    check(got == d, 'the 1 MiB read back is the 1 MiB written')
+    check(TOP - 4096 * 200000 <= size <= TOP, f"st_size {size} is one of B's")
+    os.close(fd), os.close(other)
+
+
+def cell_large8m(w):
+    """The old test's 'large': B shrinks once (to 4 KiB below the top, so it reaches nothing of A's), then A writes 8 MiB at
+    16 MiB. POSIX: pwrite() returns 8 MiB, fsync() and close() 0, a third mount reads the 8 MiB back, st_size stays B's."""
+    name, fd, other = w.file()
+    os.ftruncate(other, TOP - 4096)
+    d = data(name + '-8m', 8 * MIB)
+    since = len(w.a.text())
+    check(os.pwrite(fd, d, 16 * MIB) == 8 * MIB, 'pwrite() of 8 MiB returned its count')
+    os.fsync(fd)
+    got, size = w.read(name, 16 * MIB, 8 * MIB)
+    print(f'  8 MiB written, {w.refused(since)} refused rounds, size {size}', flush=True)
+    check(got == d, 'the 8 MiB read back are the bytes written')
+    check(size == TOP - 4096, f"st_size {size} is B's")
+    check(w.refused(since) <= 1, f'{w.refused(since)} refused rounds for one write after one shrink')
     os.close(fd), os.close(other)
 
 
@@ -601,6 +674,7 @@ def run(label, f, *a):
     if ONLY and label.split()[0] not in ONLY:
         return
     print(f'-- {PLACE} {label}', flush=True)
+    OPEN.clear()
     try:
         f(*a)
         print(f'ok {PLACE} {label}', flush=True)
@@ -608,6 +682,13 @@ def run(label, f, *a):
         traceback.print_exc()
         reds.append(label)
         print(f'RED {PLACE} {label}: {e}', flush=True)
+    finally:   # a failed check() skips the cell's own os.close: the mounts could not unmount (Mount.close() names this pid)
+        for d, where in OPEN:
+            try:
+                if os.readlink(f'/proc/self/fd/{d}').startswith(where):
+                    os.close(d)
+            except OSError:
+                pass
 
 
 work = Path(tempfile.mkdtemp(prefix='efs-k208m-', dir=os.environ.get('TMPDIR')))
@@ -635,6 +716,9 @@ try:
         run(f'restart chunk {ci}', cell_restart, w, ci)
         run(f'cutting chunk {ci}', cell_cutting, w, ci)
     run('storm1m', cell_storm1m, w)
+    run('stormfirst', cell_storm_once, w, 64, False)
+    run('stormmixed', cell_storm_once, w, 96, True)
+    run('large8m', cell_large8m, w)
     run('signal', cell_signal, w)
     for group in (0, 2):
         for move in (False, True):
