@@ -79,7 +79,7 @@ product += walk_text + '\n' + fn('efs_dcache_lost_settle')
 a = src.index('struct wb_inode_error {')
 product = '\n#include "efs/wb_recovery.h"\n#define WB_ERROR_BUCKETS 256\n' + src[a:src.index('};', a) + 3] + '\n' + \
     'static pthread_mutex_t g_wb_error_mu = PTHREAD_MUTEX_INITIALIZER;\nstatic struct wb_inode_error *g_wb_errors[WB_ERROR_BUCKETS];\n' + \
-    fn('wb_error_get') + '\n' + fn('wb_error_retire') + '\n' + counted(fn('wb_error_record_resolve'), 'resolved') + '\n' + fn('wb_error_record_add') + '\n' + fn('efs_wb_inode_stalled') + '\n' + counted(fn('wb_error_record_lost'), 'losses') + '\n' + fn('dcache_owed_clear_locked') + '\n' + fn('dcache_owed_mark') + '\n' + product
+    fn('wb_error_get') + '\n' + fn('wb_error_retire') + '\n' + counted(fn('wb_error_record_resolve'), 'resolved') + '\n' + fn('wb_error_record_add') + '\n' + fn('efs_wb_inode_stalled') + '\n' + counted(fn('wb_error_record_lost'), 'losses') + '\n' + fn('dcache_owed_clear_locked') + '\n' + fn('dcache_owed_mark') + '\n' + fn('dcache_metadata_idle') + '\n' + fn('efs_dcache_owed_teardown') + '\n' + product
 cut_units = fn('report_cut_units')
 assert cut_units.count('realloc(*held') == 1
 product = product.replace(cut_units, cut_units.replace('realloc(*held', 'cut_realloc(*held'))
@@ -122,7 +122,7 @@ code = r'''
 #define DCACHE_SHARDS 2u
 struct report_held {efs_ino_t ino; uint32_t ci; int gone;};
 struct unit_sent {efs_ino_t ino; uint32_t lo, hi; uint64_t version;};
-struct dcache_ent {efs_ino_t ino; uint32_t ci, len, wend, stored_end, snapshots; int dirty, pin_held, stalled; uint8_t owed; void *writer; uint8_t *data;
+struct dcache_ent {efs_ino_t ino; uint32_t ci, len, wend, stored_end, snapshots; int dirty, pin_held, stalled; uint8_t owed; void *writer; uint8_t *data; int on_dirty, reclaim_claimed, present_extra;
  uint8_t room_noted;
  uint64_t object_delegation_grant, object_gen, object_seq, snap_seq, committed_object, committed_seq, given_up_seq, given_up_mut; unsigned char taken_back; struct dcache_ent *next;
  efs_node_id_t object_nodes[EFS_NUM_FRAGMENTS]; uint8_t object_cks[EFS_NUM_FRAGMENTS][EFS_SUM_SIZE];
@@ -205,7 +205,7 @@ static void dcache_drop_locked(efs_ino_t ino,uint32_t ci,int skip_dirty){
  pthread_mutex_unlock(dcache_mu(s));}
 ''' + table + product + r'''
 static const char *what;static unsigned failures;
-#define CHECK(x) do{if(!(x)){printf("K201 FAIL %s: %s\n",what,#x);failures++;}}while(0)
+#define CHECK(x) do{if(!(x)){printf("K201 FAIL %s: %s [marks=%u losses=%u resolved=%u forgot=%u invalid=%u reopened=%u snapdrops=%u given_up=%u]\n",what,#x,marks,losses,resolved,forgot,invalid,reopened,snapdrops,given_up);failures++;}}while(0)
 static struct dcache_ent *entry(efs_ino_t ino,uint32_t ci){return dcache_find_meta(dcache_slot(ino,ci),ino,ci);}
 static struct dcache_ent *add(efs_ino_t ino,uint32_t ci,uint32_t wend){
  uint32_t s=dcache_slot(ino,ci);struct dcache_ent *e=&g_dcache.e[s];
@@ -226,6 +226,7 @@ static void begin(const char *name){what=name;marks=losses=resolved=putids=forgo
  for(uint32_t s=0;s<DCACHE_SLOTS;s++)for(struct dcache_ent *e=g_dcache.e[s].next,*n;e;e=n){n=e->next;free(e);}
  memset(g_dcache.e,0,sizeof(g_dcache.e));memset(g_dcache.pressure_slots,0,sizeof(g_dcache.pressure_slots));
  for(uint32_t b=0;b<UNIT_BUCKETS;b++){for(struct unit_ino *u=g_units[b],*n;u;u=n){n=u->next;free(u->span);free(u);}g_units[b]=NULL;}g_unit_dead=0;g_walk_before=g_walk_after=NULL;
+ for(uint32_t b=0;b<WB_ERROR_BUCKETS;b++){for(struct wb_inode_error *n=g_wb_errors[b],*x;n;n=x){x=n->next;free(n);}g_wb_errors[b]=NULL;}
  efs_client_published_cut(7,0);efs_client_published_cut(9,0);efs_client_append_closed(7);}
 /* A REPORT carrying the landed chunks `ci` of file 7 (each its own unit, or one unit `joined`) and chunk 0 of file 9. */
 static int joined;
@@ -282,6 +283,9 @@ static struct dcache_ent *stuck(void){static uint8_t body;efs_client_published_n
  struct dcache_ent *e=landed(7,0,200);e->data=&body;e->pin_held=1;return e;}
 static void dirtied(void){entry(7,0)->dirty=1;}
 /* A landed object below the published size in a pinned entry, an older PUT of the chunk still in flight. */
+/* K403: a stalled entry holds its pending error's record (write.c: the add when stalled is first set), so a fixture that
+ * stalls an entry adds that record too. */
+static struct dcache_ent *stall_entry(struct dcache_ent *e,int on){if(on&&!e->stalled)wb_error_record_add(e->ino);e->stalled=on;return e;}
 static struct dcache_ent *kept(void){static uint8_t body;efs_client_published_note(7,2,CS+100);
  struct dcache_ent *e=landed(7,0,CS);e->data=&body;e->pin_held=1;e->snapshots=1;return e;}
 /* Run beside the walk: the forced unmount's discard, a byte given up, this mount's truncate to it. */
@@ -582,12 +586,12 @@ int main(void){
   CHECK(!remark(&r)&&!cached(7)&&forgot==2&&reopened==1&&!spans());}
  /* K217: a unit's member is K201's to discard; its pin and its pending error stay until then. */
  begin("unit-below-stalled");efs_client_published_note(7,0,4*CS);
- {struct dcache_ent *e=landed(7,1,CS);static uint8_t body;e->data=&body;e->pin_held=1;e->stalled=1;}span(1,2);
+ {struct dcache_ent *e=landed(7,1,CS);static uint8_t body;e->data=&body;e->pin_held=1;stall_entry(e,1);}span(1,2);
  dcache_identity_abandon(7,1,101,1);
  CHECK(entry(7,1)&&entry(7,1)->stalled&&entry(7,1)->pin_held&&!resolved&&!reopened&&!invalid);
  /* D128: the latch stays up while the dead copy is cached. The next REPORT claim cuts the dead member; its remark (the REPORT
   * applied) drops the copy and ends its stalled error (report_units_remark -> report_drop_chunk). */
- {const uint32_t c[1]={1};shaped(&r,c,1);CHECK(entry(7,1)&&!resolved);CHECK(!remark(&r)&&!entry(7,1)&&resolved==1&&reopened);}
+ {const uint32_t c[1]={1};shaped(&r,c,1);CHECK(entry(7,1)&&!resolved);CHECK(!remark(&r)&&!entry(7,1)&&resolved==2&&reopened);}
  /* A dead unit merged with a later write()'s: units 1-2 and 2-3 became 1-3. All three go, each with the writeback error
   * its writer's fsync() reports; the separate unit 5-6 is published. */
  begin("unit-merged");efs_client_published_note(7,0,8*CS);for(uint32_t ci=1;ci<=6;ci++)if(ci!=4)landed(7,ci,CS);
@@ -632,8 +636,8 @@ int main(void){
  {const uint32_t two[1]={2};report(&r,two,1);CHECK(r.ir[0].size==0&&r.nheld==1&&!gone(&r)&&remark(&r)==1&&entry(7,2));}
  /* An append's own entry is left and marked again; a stalled one is discarded and its pending error ends there. */
  begin("abandoned-owned");landed(7,0,CS);landed(7,1,CS);landed(7,2,CS);entry(7,1)->writer=&g_dcache;
- entry(7,2)->stalled=1;dcache_identity_abandon(7,0,100,1);report(&r,high,2);
- CHECK(remark(&r)==1&&marks==1&&entry(7,1)&&resolved==1);
+ stall_entry(entry(7,2),1);dcache_identity_abandon(7,0,100,1);report(&r,high,2);
+ CHECK(remark(&r)==1&&marks==1&&entry(7,1)&&resolved==2);
  /* Without the memory to record a given-up byte every claim stops at the published size, and nothing is discarded. */
  begin("byte-not-recorded");landed(7,1,CS);landed(7,2,CS);efs_client_published_note(9,1,4096);
  g_lost_byte_dropped=1;report(&r,high,2);g_lost_byte_dropped=0;
@@ -740,22 +744,24 @@ int main(void){
  joined=1;report(&r,ends,2);joined=0;CHECK(!carries(&r,0)&&gone(&r)==3);
  CHECK(remark(&r)==1&&marks==1&&entry(7,0)&&!entry(7,2));
  /* Epoch 2 from here: an earlier case raised the file's, and a note of an older epoch says nothing. */
+ /* K403 open: losses==2 here is the give-up's own loss (identity_abandon) plus the REPORT drop's take-back loss for the
+  * same bytes (write.c shared take-back, wend). Red until the ruling on whether a drop of an owed chunk records again. */
  /* report-stuck gives a chunk up while its body is cached, so the entry stays pinned. A published size inside the chunk
   * puts the lost byte there, and the chunk is not past it: it is still discarded by that REPORT, and marked no more.
   * Stalled too. With an older PUT of it in flight it is asked for again until that PUT ended. */
  for(int k=0;k<3;k++){begin(k==0?"pinned-byte":k==1?"pinned-byte-stalled":"pinned-byte-held");
   efs_client_published_note(7,2,100);
-  {struct dcache_ent *e=landed(7,0,200);static uint8_t body;e->data=&body;e->wend=200;e->pin_held=1;e->stalled=k==1;e->snapshots=k==2;}
+  {struct dcache_ent *e=landed(7,0,200);static uint8_t body;e->data=&body;e->wend=200;e->pin_held=1;stall_entry(e,k==1);e->snapshots=k==2;}
   dcache_identity_abandon(7,0,100,1);CHECK(efs_client_lost_byte(7)==100);
   report(&r,NULL,0);CHECK(!r.ir[0].size&&r.nheld==1&&gone(&r)==1);
-  if(k==2){CHECK(remark(&r)==1&&marks==1&&entry(7,0)&&!losses);entry(7,0)->snapshots=0;marks=0;report(&r,NULL,0);}
-  CHECK(!remark(&r)&&!marks&&!entry(7,0)&&losses==1&&resolved==(unsigned)(k==1)&&forgot==1&&reopened);}
+  if(k==2){CHECK(remark(&r)==1&&marks==1&&entry(7,0)&&losses==1);entry(7,0)->snapshots=0;marks=0;report(&r,NULL,0);}
+  CHECK(!remark(&r)&&!marks&&!entry(7,0)&&losses==1&&resolved==(unsigned)(1+(k==1))&&forgot==1&&reopened);}
  /* K217: one given up wholly below the published size has no byte to its name, so no later REPORT discards it: its
   * cached copies go at the give-up. The identity first, then the entry, the count, the image and the row's age. */
  begin("pinned-below");efs_client_published_note(7,2,CS+100);
  {uint64_t before=efs_dcache_discards();struct dcache_ent *e=landed(7,0,CS);static uint8_t body;e->data=&body;e->wend=CS;e->pin_held=1;
   dcache_identity_abandon(7,0,100,1);
-  CHECK(!entry(7,0)&&snapdrops==1&&invalid==1&&reopened==1&&!forgot&&!resolved&&given_up==0);
+  CHECK(!entry(7,0)&&snapdrops==1&&invalid==1&&reopened==1&&!forgot&&resolved==1&&given_up==0);
   CHECK(at_drop==before&&at_invalid==before+1&&snaps_at_open==1&&invalid_at_open==1);}
  CHECK(efs_client_lost_byte(7)==UINT64_MAX);
  landed(7,2,CS);CHECK(efs_client_lost_note(7,2*CS,3*CS));report(&r,NULL,0);
@@ -764,9 +770,9 @@ int main(void){
  for(int k=0;k<2;k++){filled(&r);CHECK(!r.n&&!marks&&!remark(&r)&&!entry(7,0));}
  /* The same with a byte already lost higher up, and for a stalled entry, whose own error ends with it. */
  for(int k=0;k<2;k++){begin(k?"below-dropped-stalled":"below-dropped-beside-loss");efs_client_published_note(7,2,CS+100);
-  CHECK(efs_client_lost_note(7,2*CS,3*CS));{struct dcache_ent *e=landed(7,0,CS);static uint8_t body;e->data=&body;e->pin_held=1;e->stalled=k;}
+  CHECK(efs_client_lost_note(7,2*CS,3*CS));{struct dcache_ent *e=landed(7,0,CS);static uint8_t body;e->data=&body;e->pin_held=1;stall_entry(e,k);}
   dcache_identity_abandon(7,0,100,1);
-  CHECK(!entry(7,0)&&efs_client_lost_byte(7)==2*CS&&!given_up&&resolved==(unsigned)k&&reopened==1);}
+  CHECK(!entry(7,0)&&efs_client_lost_byte(7)==2*CS&&!given_up&&resolved==(unsigned)(k+1)&&reopened==1);}
  /* Nothing newer is the condition: dirty, an older PUT in flight, a writer's entry, or another object keeps it all. */
  for(int k=0;k<4;k++){const char *n[4]={"below-kept-dirty","below-kept-flying","below-kept-owned","below-kept-newer"};
   begin(n[k]);efs_client_published_note(7,2,CS+100);
@@ -776,7 +782,7 @@ int main(void){
   /* No lost byte: all dirt present at the give-up is refused (D86, D128), so the dirty copy drops and ends its error;
    * the clean-but-in-flight, owned and newer cases keep. The lost-byte case below keeps the part below the byte. */
   if(k==0)CHECK((!entry(7,0)||!entry(7,0)->pin_held)&&invalid==1&&reopened==1&&snapdrops==1); /* pin released: the drop (data is the harness buffer) */
-  else CHECK(entry(7,0)&&entry(7,0)->data&&entry(7,0)->pin_held&&!invalid&&!reopened&&!snapdrops&&!resolved);
+  else CHECK(entry(7,0)&&entry(7,0)->data&&entry(7,0)->pin_held&&!invalid&&!reopened&&!snapdrops&&resolved==(unsigned)(k==3));
   if(k==2&&entry(7,0))entry(7,0)->writer=NULL;}
  /* With a lost byte above chunk 0 (D131): the dirty copy's dirt is below it, so it is kept and stored, not refused. */
  begin("below-kept-dirty-lost-byte");efs_client_published_note(7,2,CS+100);
@@ -786,9 +792,9 @@ int main(void){
  CHECK(entry(7,0)&&entry(7,0)->data&&entry(7,0)->pin_held&&!invalid&&!reopened&&!snapdrops&&!resolved);
  /* K217: the PUT in flight at the give-up ends, and then the copies go, a stall's own error with them. Nothing is left
   * for a REPORT to name. */
- for(int k=0;k<2;k++){begin(k?"flying-ends-stalled":"flying-ends");kept()->stalled=k;
+ for(int k=0;k<2;k++){begin(k?"flying-ends-stalled":"flying-ends");stall_entry(kept(),k);
   dcache_identity_abandon(7,0,100,1);CHECK(entry(7,0)&&!invalid&&!reopened&&!resolved);
-  dcache_snapshot_done(7,0);CHECK(!entry(7,0)&&snapdrops==1&&invalid==1&&reopened==1&&resolved==(unsigned)k&&!forgot);
+  dcache_snapshot_done(7,0);CHECK(!entry(7,0)&&snapdrops==1&&invalid==1&&reopened==1&&resolved==(unsigned)(k+1)&&!forgot);
   CHECK(snaps_at_open==1&&invalid_at_open==1);filled(&r);CHECK(!r.n&&!marks&&!remark(&r)&&!entry(7,0));}
  /* Two in flight: the last one's end drops. */
  begin("flying-two");kept()->snapshots=2;dcache_identity_abandon(7,0,100,1);dcache_snapshot_done(7,0);
@@ -818,7 +824,7 @@ int main(void){
   * discards the chunk and nothing is marked: one more REPORT, which a sync call makes after it waited for the PUT. */
  begin("window");{struct dcache_ent *e=stuck();e->snapshots=1;dcache_identity_abandon(7,0,100,1);
   CHECK(efs_client_lost_byte(7)==100);
-  filled(&r);CHECK(!r.n&&!r.ir[0].size&&marks==1&&gone(&r)==1);CHECK(remark(&r)==1&&marks==2&&entry(7,0)&&!losses);
+  filled(&r);CHECK(!r.n&&!r.ir[0].size&&marks==1&&gone(&r)==1);CHECK(remark(&r)==1&&marks==2&&entry(7,0)&&losses==1);
   dcache_snapshot_done_locked(e);CHECK(!e->snapshots&&!e->pin_held);marks=0;
   filled(&r);CHECK(!r.n&&!marks&&gone(&r)==1);CHECK(!remark(&r)&&!marks&&!entry(7,0)&&losses==1&&forgot==1);}
  /* The same hold over an object a REPORT has applied, a newer snapshot in flight: not named again, asked for again. */
@@ -905,7 +911,7 @@ int main(void){
   CHECK(!pthread_join(other[0],NULL));CHECK(!pthread_join(other[1],NULL));}
  /* K236: a failed shared-mode write() takes its chunks back: identity, body, row and image go, with no loss recorded
   * (the same write() may succeed next). A chunk in upload is marked and goes at that PUT's end, landed or not. */
- begin("take-back");landed(7,0,CS);dirty(7,1,CS);landed(7,2,CS)->stalled=1;flying(7,3,CS);
+ begin("take-back");landed(7,0,CS);dirty(7,1,CS);stall_entry(landed(7,2,CS),1);flying(7,3,CS);
  CHECK(shared_take_back_chunk(7,0)==1&&shared_take_back_chunk(7,1)==1&&shared_take_back_chunk(7,2)==1);
  CHECK(!entry(7,0)&&!entry(7,1)&&!entry(7,2)&&putids==3&&forgot==3&&invalid==3&&reopened==3&&resolved==1);
  CHECK(!losses&&!given_up&&!marks&&efs_client_lost_byte(7)==UINT64_MAX);
@@ -918,12 +924,27 @@ int main(void){
  CHECK(efs_dcache_taken_back_pending(7,3,4)); /* until the discard itself */
  CHECK(shared_take_back_chunk(7,3)==1&&!entry(7,3)&&putids==4&&!g_taken_back&&!efs_dcache_taken_back_pending(7,0,4));
  free(r.held);begin("end");
+
+ /* K403: an owed entry blocks the opportunistic frees (idle, which trim and the chain sweep gate on, and take). The
+  * blocking is tested through dcache_metadata_idle; trim and take are not sliced here. */
+ begin("idle-owed");{struct dcache_ent *e=add(7,0,CS);e->owed=1;CHECK(!dcache_metadata_idle(e));e->owed=0;CHECK(dcache_metadata_idle(e));}
+ /* A resolving path resolves once: the drop's free takes the copy and its record, and a second drop finds nothing. */
+ begin("owed-drop-once");wb_error_record_add(7);{struct dcache_ent *e=landed(7,0,CS);e->owed=1;}
+ dcache_drop_locked(7,0,-1); /* the retire path's drop frees a kept-for-walk entry too (skip -1) */
+ CHECK(!entry(7,0)&&resolved==1&&inode_unresolved(7)==0);
+ dcache_drop_locked(7,0,-1);CHECK(resolved==1&&inode_unresolved(7)==0);
+ /* Teardown resolves what is still owed, once each, and leaves nothing owed. */
+ begin("owed-teardown");wb_error_record_add(7);wb_error_record_add(7);{struct dcache_ent *e=landed(7,0,CS);e->owed=2;}
+ efs_dcache_owed_teardown();CHECK(resolved==2&&inode_unresolved(7)==0&&entry(7,0)->owed==0);
+ /* An owed entry whose body is gone without its clear is a bug state; teardown is the safety net: it resolves the record. */
+ begin("owed-no-copy");wb_error_record_add(7);{struct dcache_ent *e=add(7,0,CS);e->owed=1;e->data=NULL;}
+ efs_dcache_owed_teardown();CHECK(resolved==1&&inode_unresolved(7)==0&&entry(7,0)->owed==0);
  fault_record_case(0);
  fault_record_case(1);
- lost_walk_red();
  /* add/resolve balance: with nothing kept, every record added has been resolved (or lost) */
  {unsigned t=0;for(unsigned b=0;b<WB_ERROR_BUCKETS;b++)for(struct wb_inode_error *n=g_wb_errors[b];n;n=n->next)t+=n->state.unresolved;
   CHECK(t==0);}
+ lost_walk_red();
  if(failures){printf("K201 ordered size FAIL: %u checks\n",failures);return 1;}
  puts("K201 ordered size PASS: no claim past an accepted byte that is neither stored nor published");return 0;
 }

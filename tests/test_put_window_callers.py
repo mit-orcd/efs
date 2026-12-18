@@ -60,7 +60,7 @@ def block(start):
 
 
 REG = '\n'.join(['#define WB_ERROR_BUCKETS 256', block('struct wb_inode_error {'), block('struct efs_wb_description {'),
-    'static pthread_mutex_t g_wb_error_mu = PTHREAD_MUTEX_INITIALIZER;', 'static struct wb_inode_error *g_wb_errors[WB_ERROR_BUCKETS];'] + [function_if(n) for n in ['dcache_newer_dirt','wb_error_get','wb_error_retire','efs_wb_description_open','efs_wb_description_close','efs_wb_description_sync','efs_wb_inode_stalled','wb_error_record_add','wb_error_record_lost','wb_error_record_resolve','wb_error_discarded']])
+    'static pthread_mutex_t g_wb_error_mu = PTHREAD_MUTEX_INITIALIZER;', 'static struct wb_inode_error *g_wb_errors[WB_ERROR_BUCKETS];'] + [function_if(n) for n in ['dcache_newer_dirt','wb_error_get','wb_error_retire','efs_wb_description_open','efs_wb_description_close','efs_wb_description_sync','efs_wb_inode_stalled','wb_error_record_add','wb_error_record_lost','wb_error_record_resolve','wb_error_discarded','dcache_owed_mark']])
 
 
 source = r'''
@@ -178,6 +178,7 @@ static void dcache_forget_images(efs_ino_t ino,uint32_t ci) { (void)ino;(void)ci
 void efs_client_map_opened(efs_ino_t ino) { (void)ino; }
 static void dcache_drop_locked(efs_ino_t ino,uint32_t ci,int mode);
 ''' + REG + r'''
+static void give_up_landed(uint64_t gen,uint64_t seq);
 ''' + function('dcache_given_up_drop') + '\n' + function('dcache_snapshot_done') + r'''
 static void dcache_drop_locked(efs_ino_t ino,uint32_t ci,int mode);
 /* EFS_FAULTS: U1's hold after the detached take; fault_hold_rc fails it. */
@@ -217,8 +218,13 @@ static void failed_write(uint32_t at) {
     if(clean_in_put)e->dirty=0;
     e->roff[e->nrange]=550;e->rlen[e->nrange]=150;e->nrange++;e->wend=700;lost_byte=at;
     /* the give-up lands while this PUT is in flight: the real decision (write.c dcache_given_up_drop) runs on it */
-    dcache_given_up_drop(1,0,e->object_gen,e->object_seq);
+    give_up_landed(e->object_gen,e->object_seq);
     inflight_write_rc=efs_wb_inode_stalled(1)?EFS_ERR_IO:EFS_OK;
+}
+static void give_up_landed(uint64_t gen,uint64_t seq) {
+    /* K403: the give-up's own steps, as dcache_identity_abandon runs them (write.c): the record and its loss, the copy marked owed,
+     * then the discard decision. */
+    wb_error_record_add(1);wb_error_record_lost(1);dcache_owed_mark(1,0);dcache_given_up_drop(1,0,gen,seq);
 }
 void efs_buf_drain_enter(void) {}
 void efs_buf_drain_leave(void) {}
@@ -230,14 +236,14 @@ static int dcache_put_now_budgeted(efs_ino_t ino,uint32_t ci,const uint8_t *body
     if(give_up_at){failed_write(give_up_at);give_up_at=0;}
     if(body_gone){struct dcache_ent *e=&g_dcache.e[0];free(e->data);e->data=NULL;e->len=0;
         e->have_base=0;e->nrange=0;e->dirty=0;e->on_dirty=0;body_gone=0;}
-    if(give_up_in_put){struct dcache_ent *e=&g_dcache.e[0];e->object_gen=9;e->object_seq=++e->snap_seq;dcache_given_up_drop(1,0,9,e->object_seq);}
+    if(give_up_in_put){struct dcache_ent *e=&g_dcache.e[0];e->object_gen=9;e->object_seq=++e->snap_seq;give_up_landed(9,e->object_seq);}
     return put_rc;
 }
 static int put_pool_run(struct chunk_put_job *jobs,uint32_t batch) {
     for(uint32_t i=0;i<batch;i++){assert(!want_end||jobs[i].flush_end==want_end);probe_open(jobs[i].flush_seq);nputs++;sent_end=jobs[i].flush_end;
         memcpy(sent,jobs[i].flush_buf,jobs[i].flush_len);}
     if(give_up_at){failed_write(give_up_at);give_up_at=0;}
-    if(give_up_in_put){struct dcache_ent *e=&g_dcache.e[0];e->object_gen=9;e->object_seq=++e->snap_seq;dcache_given_up_drop(1,0,9,e->object_seq);give_up_in_put=0;}
+    if(give_up_in_put){struct dcache_ent *e=&g_dcache.e[0];e->object_gen=9;e->object_seq=++e->snap_seq;give_up_landed(9,e->object_seq);give_up_in_put=0;}
     for(uint32_t i=0;i<batch;i++)jobs[i].rc=(i==0&&job0_rc)?job0_rc:put_rc;
     return EFS_OK;
 }
