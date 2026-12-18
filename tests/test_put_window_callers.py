@@ -600,6 +600,10 @@ int main(int argc,char **argv) {
     } else {
         fprintf(stderr,"unknown scenario '%s'\n",sc);return 2;
     }
+    if(!g_dcache.e[0].dirty){ /* add/resolve balance: nothing kept, so no record stands unresolved */
+        unsigned t=0;for(unsigned b=0;b<WB_ERROR_BUCKETS;b++)for(struct wb_inode_error *n=g_wb_errors[b];n;n=n->next)t+=n->state.unresolved;
+        if(t){fprintf(stderr,"put window balance: %u unresolved with nothing kept\n",t);return 1;}
+    }
     free(g_dcache.e[0].data);
     printf("put window callers: %s PASS\n",sc);
     return 0;

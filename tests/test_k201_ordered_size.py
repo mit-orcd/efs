@@ -912,6 +912,9 @@ int main(void){
  fault_record_case(0);
  fault_record_case(1);
  lost_walk_red();
+ /* add/resolve balance: with nothing kept, every record added has been resolved (or lost) */
+ {unsigned t=0;for(unsigned b=0;b<WB_ERROR_BUCKETS;b++)for(struct wb_inode_error *n=g_wb_errors[b];n;n=n->next)t+=n->state.unresolved;
+  CHECK(t==0);}
  if(failures){printf("K201 ordered size FAIL: %u checks\n",failures);return 1;}
  puts("K201 ordered size PASS: no claim past an accepted byte that is neither stored nor published");return 0;
 }
