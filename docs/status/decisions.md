@@ -29,6 +29,12 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+## D146 — mknod() returns EIO, like open(), when its creation gets no answer in time (user, Dec 17)
+
+Relayed by fable. Question: "Should mknod() return EIO like open() when its creation gets no answer in time?" Shown with it: when the user ruled D144 for open(O_CREAT), mknod() was left out and still returns EBUSY in the same situation; with the K372 design nothing is created in the sealed case; fable's recommendation EIO, a one-line change. Answer: "Yes, return EIO".
+
+Closes D144's open item (mknod()). With K372's code: a sealed create returns EIO; no answer inside the bound returns EIO with the cancellation queued (D145, L44); an applied create returns success; one unit case for each of the three.
+
 ## D145 — Accepted for alpha 1.0: a file can appear after open() or mknod() returned EIO with no majority reachable (user, Dec 17)
 
 Relayed by fable. Question: "Accept for 1.0 that a file can appear after open() returned EIO with no majority reachable?" Shown with it: the file can appear later in two ways: (1) no majority of servers was reachable and a server that still holds the request carries it out when the majority returns; (2) the mount is unmounted before the servers have answered the client's cancellation; the unmount makes one last attempt, gives up and reports itself as not clean (exit status 1 and a log line naming the file). "Both have the same outcome, so one answer covers both." Answer: "Accept as limit".
