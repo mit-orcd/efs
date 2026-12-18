@@ -917,10 +917,46 @@ static void gate_refuse_log(const char *what, unsigned detail)
                 what, detail, EFS_PROTOCOL_VERSION, (unsigned long long)n);
 }
 
+#if EFS_FAULTS
+/* K414 (test only): EFS_FAULT_HOLD_DECLARE_FILE names a file holding "<n> <fifo path>". Counting starts when the
+ * file is seen: the n-th client declaration this daemon reads from then on is held before its reply is sent, until
+ * the test opens the fifo for writing (a blocking open and read: no timer). Fires once (the file is unlinked when
+ * it holds). The test writes "1 <fifo>" after the mount has started, so the held declaration is the start-up loop's,
+ * not discovery's or the protocol check's. */
+static unsigned g_declare_seen;
+
+static void efs_fault_hold_declare(void)
+{
+    const char *gate = getenv("EFS_FAULT_HOLD_DECLARE_FILE");
+    FILE *gf = gate ? fopen(gate, "r") : NULL;
+    if (!gf)
+        return;
+    unsigned n = 0;
+    char fifo[512];
+    int ok = fscanf(gf, "%u %511s", &n, fifo) == 2;
+    fclose(gf);
+    if (!ok || __atomic_add_fetch(&g_declare_seen, 1, __ATOMIC_RELAXED) != n || unlink(gate) != 0)
+        return;
+    char b;
+    int fd;
+    /* sync: test-only fault hook */
+    fprintf(stderr, "protocol: EFS_FAULT_HOLD_DECLARE_FILE holds declaration %u\n", n);
+    while ((fd = open(fifo, O_RDONLY)) < 0 && errno == EINTR) {}
+    if (fd >= 0) {
+        while (read(fd, &b, 1) < 0 && errno == EINTR) {}
+        close(fd);
+    }
+    fprintf(stderr, "protocol: EFS_FAULT_HOLD_DECLARE_FILE released declaration %u\n", n);
+}
+#endif
+
 int efs_decl_gate_frame(struct efs_decl_gate *g, struct efs_conn *c, uint8_t type,
                         const void *payload, uint32_t len)
 {
     if (type == EFS_MSG_CLIENT_HELLO) {
+#if EFS_FAULTS
+        efs_fault_hold_declare();
+#endif
         /* Always answered, so a mismatched client learns the served version;
          * a refused declaration still closes the connection. */
         struct efs_msg_client_hello_reply rep = {EFS_ERR_PROTO, EFS_PROTOCOL_VERSION};
