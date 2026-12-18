@@ -655,9 +655,6 @@ static int raft_bootstrap_metadata(void)
     int fd_of[EFS_MAX_NODES];
     for (uint32_t i = 0; i < EFS_MAX_NODES; i++)
         fd_of[i] = -1;
-    /* Every wait of the loop, the declaration's reply included, ends at the deadline. SO_RCVTIMEO alone let a held
-     * reply run past it (EINTR restarts the wait): measured 1.6 s to 3.1 s over. Cleared on both exits. */
-    efs_net_set_deadline_ms((uint64_t)g_boot_deadline_ms);
     long long next_ask = 0;
     for (;;) {
         long long now = boot_now_ms();
@@ -747,14 +744,12 @@ static int raft_bootstrap_metadata(void)
     for (uint32_t i = 0; i < EFS_MAX_NODES; i++)
         if (fd_of[i] >= 0)
             close(fd_of[i]);
-    efs_net_set_deadline_ms(0);
     fprintf(stderr,
             "efs-fuse: no node reports a Raft export "
             "(raft-status kv_has_root=0). Run 'efs-mgmt raft-mkfs' first.\n");
     return EFS_ERR_NOT_FOUND;
 
 ready:
-    efs_net_set_deadline_ms(0);
     efs_client_table_lock();
     pthread_mutex_lock(&g_client.idx_mu);
     /* main() already ran efs_export_init on this struct; re-initialising
@@ -802,6 +797,8 @@ static int efs_fuse_bootstrap_body(const char **nodes, uint32_t node_count)
         uint16_t port = 0;
         int discovered = 0;
         for (uint32_t i = 0; i < node_count; i++) {
+            if (g_boot_deadline_ms - boot_now_ms() <= 0)
+                break;   /* the boot bound has passed: no further address */
             if (parse_addr(nodes[i], host, sizeof(host), &port) != 0)
                 continue;
             if (efs_client_discover_nodes(&g_client, host, port) == 0) {

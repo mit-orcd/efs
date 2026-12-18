@@ -32,8 +32,10 @@ BOUND_S = 35.0    # the one start-up bound (EFS_BOOT_BOUND_MS)
 MARGIN_S = 5.0    # the oracle's margin over the bound
 LOOK_S = 45.0     # look again this long after start: a child that outlives its parent is visible here
 MESSAGES = ('no node reports a Raft export', 'did not start serving within 35s', 'exited before serving',
-            'Could not discover cluster', 'no node answered the protocol check')
-LIST_NODES = 12   # EFS_MSG_LIST_NODES (include/efs/protocol.h)
+            'Could not discover cluster', 'no node answered the protocol check',
+            'no member returned the committed membership record')
+LIST_NODES = 12           # EFS_MSG_LIST_NODES (include/efs/protocol.h)
+MEMBERSHIP_READ = 245     # EFS_MSG_MEMBERSHIP_READ (include/efs/protocol.h)
 FAILS = []
 
 
@@ -193,12 +195,16 @@ for fg in (False, True):
     scenario('no-member', fg, members=(1, 2), stall=False)
 
 
-def discovery_scenario(fg):
-    """Arm (d): the mount's bootstrap addresses are members 1 and 2. Each holds its first LIST_NODES request (the
-    daemon's EFS_FAULT_HOLD_REQUEST_FILE, type 12, any body) until the cell releases it, so discovery waits on each
-    address's reply. Bounded by the boot deadline, the mount gives up at 35 s with one message; without the bound each
-    address waits its own 30 s (60 s in all)."""
-    tag = f'discovery-{"fg" if fg else "bg"}'
+def hold_scenario(fg, kind, rtype):
+    """Arms (d) and (e): members 1 and 2 each hold their first request of type rtype (the daemon's
+    EFS_FAULT_HOLD_REQUEST_FILE, any body) until the cell releases it. The mount's bootstrap addresses are members 1
+    and 2. Arm (d), rtype LIST_NODES: discovery waits on each address's reply. Arm (e), rtype MEMBERSHIP_READ:
+    the membership view waits on each member's reply. Each address waits its own 30 s (60 s in all) unless the boot
+    bound ends it at 35 s with one message.
+
+    Green: address 1 times out at 30 s and address 2 is reached at 30 s (its request is held); the bound ends both
+    at 35 s. So member 2 holds in both builds: the expected holders are [1, 2] in both."""
+    tag = f'{kind}-{"fg" if fg else "bg"}'
     work = Path(tempfile.mkdtemp(prefix=f'efs-k414-{tag}-', dir=os.environ.get('TMPDIR')))
     env = {kk: v for kk, v in os.environ.items() if not kk.startswith('EFS_FAULT_')}
     gates = {i: work / f'list-gate-{i}' for i in (1, 2)}
@@ -214,12 +220,12 @@ def discovery_scenario(fg):
             c.wait_log(i, r'raft-host: formed: 3 members')
         for i in (1, 2):
             os.mkfifo(fifos[i])
-            gates[i].write_text(f'{LIST_NODES} -1 0 {fifos[i]}\n')
+            gates[i].write_text(f'{rtype} -1 0 {fifos[i]}\n')
         r = run_mount(c, tag, fg, nodes=[c.ep(1), c.ep(2)])
-        held = [i for i in (1, 2) if 'EFS_FAULT_HOLD_REQUEST_FILE holds type=12' in c.log(i)]
-        print(f'K414 {tag}: members holding LIST_NODES: {held}')
+        held = [i for i in (1, 2) if f'EFS_FAULT_HOLD_REQUEST_FILE holds type={rtype}' in c.log(i)]
+        print(f'K414 {tag}: members holding type {rtype}: {held}')
         if held != [1, 2]:
-            FAILS.append((tag, 'a bootstrap address did not hold its LIST_NODES request'))
+            FAILS.append((tag, f'a bootstrap address did not hold its type-{rtype} request'))
         check(tag, r)
     finally:
         for i in (1, 2):
@@ -233,7 +239,9 @@ def discovery_scenario(fg):
 
 
 for fg in (False, True):
-    discovery_scenario(fg)
+    hold_scenario(fg, 'discovery', LIST_NODES)
+for fg in (False, True):
+    hold_scenario(fg, 'view', MEMBERSHIP_READ)
 if FAILS:
     for f in FAILS:
         print('FAIL K414 start-up bound:', *f)

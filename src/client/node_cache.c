@@ -283,6 +283,9 @@ int efs_client_view_mount(void)
     char err[256] = "";
     int last = EFS_ERR_NET;
     for (int attempt = 0; attempt < 40; attempt++) {
+        /* K414: under the boot bound, no attempt starts past it (the caller's deadline is set on the thread). */
+        if (efs_net_deadline_ms() && efs_net_remaining_ms(INT_MAX) == 0)
+            break;
         uint32_t n = __atomic_load_n(&g_client.node_count, __ATOMIC_ACQUIRE);
         for (uint32_t i = 0; i < n; i++) {
             struct efs_membership m;
@@ -328,7 +331,10 @@ int efs_client_view_mount(void)
                    g_client.nodes[i].id);
             return EFS_OK;
         }
-        usleep(250000);
+        int pause = efs_net_deadline_ms() ? efs_net_remaining_ms(250) : 250;
+        if (pause <= 0)
+            break;
+        usleep((useconds_t)pause * 1000);
     }
     fprintf(stderr, "membership view: no member returned the committed membership record "
             "(rc=%d)\n", last);
