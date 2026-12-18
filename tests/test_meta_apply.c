@@ -10670,9 +10670,44 @@ static void test_k379_truncate_identity(void)
     efs_kv_mem_free(kv);
 }
 
+
+#if EFS_FAULTS
+/* K019 hook: EFS_FAULT_LANE_SWEEP_FAIL_INO refuses the first lane-sweep apply of that inode with EIO before any scan.
+ * The refused sweep removes nothing (the chunk is still present); the retry, the same call, sweeps it. */
+static void test_k019_sweep_refusal(void)
+{
+    struct efs_kv *kv = efs_kv_mem_create();
+    efs_ino_t ino = 0;
+    struct efs_meta_row r;
+    uint64_t gen = 0;
+    char val[32];
+
+    CHECK(kv != NULL, "kv");
+    CHECK(efs_meta_apply_init(kv, T0) == EFS_OK, "init");
+    CHECK(efs_meta_apply_create_file(kv, &g_at, EFS_ROOT_INO, S_IFREG | 0644,
+                                     "k019", &ino) == EFS_OK && ino, "create");
+    pub(kv, ino, 0, EFS_MIN_CHUNK_SIZE, 0xA1, 0, T0 + 1, "pub0");
+    CHECK(efs_meta_apply_get_inode(kv, ino, &r) == EFS_OK, "row");
+    gen = r.generation;
+    CHECK(efs_meta_apply_unlink(kv, EFS_ROOT_INO, "k019", T0 + 2) == EFS_OK, "unlink");
+    snprintf(val, sizeof(val), "%llu", (unsigned long long)ino);
+    setenv("EFS_FAULT_LANE_SWEEP_FAIL_INO", val, 1);
+    CHECK(efs_meta_apply_lane_sweep(kv, ino, gen, 0) == EFS_ERR_IO,
+          "refused sweep answers EIO");
+    CHECK(chunk_present(kv, ino, gen, 0) == 1, "refused sweep removed nothing");
+    CHECK(efs_meta_apply_lane_sweep(kv, ino, gen, 0) == EFS_OK,
+          "retry sweeps");
+    CHECK(chunk_present(kv, ino, gen, 0) == 0, "retry removed the chunk");
+    unsetenv("EFS_FAULT_LANE_SWEEP_FAIL_INO");
+}
+#endif
+
 int main(int argc, char **argv)
 {
     run_init(argc, argv);
+#if EFS_FAULTS
+    RUN(test_k019_sweep_refusal);
+#endif
     RUN(test_k379_truncate_identity);
     RUN(test_k165_ino_fold_exact);
     RUN(test_k269_stat_cache);

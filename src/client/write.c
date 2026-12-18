@@ -7165,6 +7165,13 @@ static int dcache_put_now_budgeted(efs_ino_t ino, uint32_t ci, const uint8_t *ch
     efs_node_id_t nodes[EFS_NUM_FRAGMENTS];
     efs_place_fragments(g_client.nodes, g_client.node_count, ino, ci, nodes);
     struct efs_put_ticket ticket;
+#if EFS_FAULTS
+    /* K250: a slot PUT held before any fragment is stored (U1 phase "slot-put-pre"); released with L it is refused, storing nothing. */
+    if (t_slot_put && u1_fault_hold("slot-put-pre", ino, ci) == EFS_ERR_IO) {
+        efs_buf_free(parity, frag_len);
+        return EFS_ERR_IO;
+    }
+#endif
     efs_put_snap_order = snap_seq; /* K122: the order of these bytes, for the apply's same-session guard */
     int rc = efs_client_put_fragments_parallel(ino, ci, nodes, cfrags, frag_len,
                                                checksums, span ? delta_off : 0,
@@ -8212,6 +8219,10 @@ static void dcache_drop_locked(efs_ino_t ino, uint32_t ci, int skip_dirty)
         efs_writer_state_free(head->writer);
         efs_buf_free(head->data, head->len);
         if (head->next) {
+#if EFS_FAULTS
+            /* K250 witness: the head is dropped and the node behind it moves into the slot head. */
+            fprintf(stderr, "k250-head-move ino=%llu ci=%u\n", (unsigned long long)ino, (unsigned)ci);
+#endif
             struct dcache_ent *n = head->next;
             /* n's pin (if any) travels with the copy into the head slot;
              * head's own pin was released above. The copy must not
@@ -9934,10 +9945,15 @@ static int dcache_flush_slot_inner_budgeted(uint32_t s, efs_ino_t only_ino, int 
 #if EFS_FAULTS
         t_slot_put = 1;
 #endif
+#if EFS_FAULTS
+        /* K251: the slot PUT held before it is sent (U1 phase "slot-stale"); released with L it answers a retryable STALE and stores nothing. */
+        int prc = u1_fault_hold("slot-stale", ino, ci) == EFS_ERR_IO ? EFS_ERR_STALE
+                  : dcache_put_now(ino, ci, copy, len, slot_bg, seq, send, doff, dlen,
+                                   merge_have_obs ? &merge_obs : NULL);
+        t_slot_put = 0;
+#else
         int prc = dcache_put_now(ino, ci, copy, len, slot_bg, seq, send, doff,
                                  dlen, merge_have_obs ? &merge_obs : NULL);
-#if EFS_FAULTS
-        t_slot_put = 0;
 #endif
         if (prc != EFS_OK && dcache_snapshot_committed_after(ino, ci, seq))
             prc = EFS_OK;

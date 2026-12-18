@@ -5,6 +5,10 @@
 #include "rows.h"
 #include "xattr.h"
 #include "gc.h"
+#if EFS_FAULTS
+#include <stdio.h>
+#include <stdlib.h>
+#endif
 
 int packed_retirement_commit(struct efs_kv *kv, efs_ino_t ino,
     uint64_t gen, struct packed_retirement *retirement,
@@ -173,6 +177,18 @@ int efs_meta_apply_lane_sweep(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
 
     if (!kv || ino == 0 || lane >= EFS_META_LANES)
         return EFS_ERR_INVAL;
+#if EFS_FAULTS
+    /* K019: the lane sweep of inode EFS_FAULT_LANE_SWEEP_FAIL_INO is refused once with EIO before any scan; nothing is removed. */
+    {
+        static int fired;
+        const char *want = getenv("EFS_FAULT_LANE_SWEEP_FAIL_INO");
+        if (want && strtoull(want, NULL, 10) == (unsigned long long)ino &&
+            !__atomic_exchange_n(&fired, 1, __ATOMIC_SEQ_CST)) {
+            fprintf(stderr, "k019-lane-sweep-refused ino=%llu lane=%u\n", (unsigned long long)ino, (unsigned)lane);
+            return EFS_ERR_IO;
+        }
+    }
+#endif
     lsh = efs_kv_lane_shard(ino, lane);
     rc = efs_kv_key_chunk(lsh, ino, gen, lane, 0, pref, &plen);
     if (rc == EFS_OK)
