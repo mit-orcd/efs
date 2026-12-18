@@ -376,12 +376,13 @@ static void test_capacity_leadership(void)
 }
 
 
-/* The host's admission watermark (host_admit): new work is refused while
- * the whole unapplied tail, committed or not, is at 3/4 of the cap. */
+/* The host's admission watermark (host_admit): new work is refused while the whole
+ * unapplied tail, committed or not, is at 3/4 of the cap. Returns 1 held, 0 not held,
+ * -1 when the query itself fails (callers CHECK == 1). */
 static int host_admission_held(struct efs_raft *r)
 {
     struct efs_raft_log_progress lp;
-    if (efs_raft_log_progress(r, &lp) != EFS_OK) return 1;
+    if (efs_raft_log_progress(r, &lp) != EFS_OK) return -1;
     return lp.max_unapplied && lp.unapplied >= lp.max_unapplied / 4u * 3u;
 }
 
@@ -486,7 +487,7 @@ static void test_tail_recovery(void)
         /* while no node leads, the admission watermark holds on every node, every tick */
         if (leader_of(&n) < 0)
             for (int i = 0; i < NR; i++) {
-                CHECK(host_admission_held(n.r[i]), "admission held on every tick while no node leads");
+                CHECK(host_admission_held(n.r[i]) == 1, "admission held on every tick while no node leads");
                 checked++;
             }
         tick_all(&n);
@@ -510,7 +511,7 @@ static void test_tail_recovery(void)
     CHECK(lp.capacity_stepdowns == 0 && lp.low_capacity == 0,
           "not a capacity step-down: the no-quorum path");
     CHECK(checked > 0, "some refused proposals were checked while no node led");
-    CHECK(host_admission_held(n.r[l]), "admission held while the tail is uncommitted");
+    CHECK(host_admission_held(n.r[l]) == 1, "admission held while the tail is uncommitted");
     for (int i = 0; i < NR; i++)
         CHECK(efs_raft_applied(n.r[i]) == 0, "no uncommitted entry applied");
     /* Phase 2: replies flow; a leader commits the tail with its no-op. */

@@ -1898,8 +1898,6 @@ static void test_k399_joint_needs_both_sets(void)
     }
 }
 
-/* K399: a stalled pump. Ticks do not advance while it is stalled; the replies that queued
- * meanwhile drain before the first tick after it, so the leader is kept. */
 /* K399 window edge, drain order: a reply delivered just before the tick, after a
  * gap of 2*election_ticks-1, keeps the leader. This does NOT test a stalled inbox:
  * the harness has no queued inbox, so the stall case is untested (K399 page). */
@@ -1910,7 +1908,7 @@ static void test_k399_reply_at_window_edge_before_tick(void)
     struct app app[3];
     struct efs_raft_cfg cfg;
     boot_n(&n, st, app, &cfg, 3, 0x7);
-    CHECK(elect(&n, 40) == 1, "k399 stall fixture elected");
+    CHECK(elect(&n, 40) == 1, "k399 window-edge fixture elected");
     int lid = leader_id(&n);
     if (lid < 0) { free_n(&n, st, 3); return; }
     n.drop[lid] = 1;
@@ -1918,10 +1916,10 @@ static void test_k399_reply_at_window_edge_before_tick(void)
     for (int w = 0; w < 10; w++) {
         for (uint32_t t = 0; t + 1 < 2u * et; t++)
             (void)efs_raft_tick(n.r[lid]);
-        /* stalled: no ticks; the replies sit in the inbox and drain before the next tick */
+        /* delivery is synchronous here: the reply is applied at once, before the next tick */
         k399_reply(&n, lid, (lid + 1) % 3, 1);
         (void)efs_raft_tick(n.r[lid]);
-        CHECK(efs_raft_role(n.r[lid]) == EFS_RAFT_LEADER, "k399 stall: drained replies keep the leader");
+        CHECK(efs_raft_role(n.r[lid]) == EFS_RAFT_LEADER, "k399 window edge: a reply just before the tick keeps the leader");
         if (efs_raft_role(n.r[lid]) != EFS_RAFT_LEADER) break;
     }
     free_n(&n, st, 3);
@@ -2035,14 +2033,47 @@ static void test_k399_old_term_not_contact(void)
     struct efs_raft_store *st[3];
     struct app app[3];
     struct efs_raft_cfg cfg;
-    boot_n(&n, st, app, &cfg, 3, 0x7);
+    /* Two voters, nodes 0 and 1; node 2 is a non-voter. starved_peers_known returns 0
+     * while any live voter has not answered since the flag went up, and it skips
+     * non-voters (raft.c:3063). With a third live voter silent, the probe could not
+     * flip the result, so the third node is kept out of the voter set. */
+    boot_n(&n, st, app, &cfg, 3, 0x3);
     CHECK(elect(&n, 40) == 1, "k399 old-term fixture elected");
     int lid = leader_id(&n);
     if (lid < 0) { free_n(&n, st, 3); return; }
-    int f = (lid + 1) % 3;
+    /* the sender must be a voter, or the probe is dropped and the checks pass vacuously */
+    CHECK(lid == 0 || lid == 1, "k399 old-term: the leader is a voter");
+    int f = lid == 0 ? 1 : 0;
     uint64_t cur = efs_raft_term(n.r[lid]);
     CHECK(cur >= 1, "k399 old-term fixture has a term");
     n.drop[lid] = 1;
+    /* Before any tick: a stale-term probe must not move the ack state or the read round.
+     * starved_peers_known reads peer_ack_bits/peer_ack_tick/peer_reply_seq; read_pending
+     * and read_ready read read_in_flight (a quorum would turn 1 into 2 and show in
+     * read_ready). This cell does not separately check read_acks. */
+    efs_raft_set_listener_starved(n.r[lid], 0);
+    efs_raft_set_listener_starved(n.r[lid], 1); /* a fresh transition snapshots starved_seq */
+    int starved0 = efs_raft_starved_peers_known(n.r[lid]);
+    CHECK(efs_raft_read_begin(n.r[lid]) == EFS_OK, "k399 old-term: a read round begins");
+    CHECK(efs_raft_read_pending(n.r[lid]) == 1, "k399 old-term: the round is in flight");
+    int ready0 = efs_raft_read_ready(n.r[lid]);
+    struct efs_raft_msg stale;
+    memset(&stale, 0, sizeof(stale));
+    stale.type = EFS_RAFT_MSG_AE_REP;
+    stale.from = f;
+    stale.to = lid;
+    stale.group = 0;
+    stale.term = cur - 1;
+    stale.boot_id = 1;
+    stale.success = 1;
+    stale.vote_granted = 1;
+    stale.match_index = 0;
+    stale.last_log_index = efs_raft_read_round(n.r[lid]);
+    (void)efs_raft_read_control(n.r[lid], &stale);
+    CHECK(efs_raft_starved_peers_known(n.r[lid]) == starved0,
+          "k399 old-term: a stale-term reply does not change peer_ack_bits");
+    CHECK(efs_raft_read_pending(n.r[lid]) == 1 && efs_raft_read_ready(n.r[lid]) == ready0,
+          "k399 old-term: a stale-term reply does not change read_in_flight");
     for (int t = 0; t < 3000; t++) {
         if (t % 2 == 0) {
             struct efs_raft_msg m;
