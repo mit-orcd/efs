@@ -180,6 +180,19 @@ static int case2(void) /* a failed PUT is retried within one pass */
     if (M[100].present) { int n = 2; while (M[100].present && n < 30) { g_now += 20000000ull; pass(); n++; } printf("FAIL key 100 still pending after pass 2; cleared after %d passes\n", n); return 1; }
     return 0;
 }
+static int case3(void) /* control, fix side: a capped pass with progress reports capped and the idle it asks for is 20 ms.
+ * Not a red: devel's seam is a constant 0; the loop-level decision is not observed here (its red is open). */
+{
+    setup(3000); for (int i = 0; i < 3000; i++) place(i, 2, 1, 4);
+    uint64_t before = SV.rebuilt_fragments + SV.rebuild_retired;
+    int capped = pass();
+    uint64_t after = SV.rebuilt_fragments + SV.rebuild_retired;
+    printf("rebuilt %llu capped %d\n", (unsigned long long)(after - before), capped);
+    CHECK(after - before == 256);
+    CHECK(capped == 1);
+    CHECK(host_gc_backlog_idle(GC_BACKLOG_IDLE_MS, capped, before, after) == 20);
+    return 0;
+}
 static int case4(void) /* a failed clear after the PUT is retried within one pass, no wrap */
 {
     fix600(); clear_fail_key = 100; clear_fail_left = 1;
@@ -267,13 +280,13 @@ int main(int argc, char **argv)
 {
     int c = argc > 1 ? atoi(argv[1]) : 0;
     switch (c) {
-    case 1: return case1(); case 2: return case2(); case 4: return case4(); case 5: return case5();
+    case 1: return case1(); case 2: return case2(); case 3: return case3(); case 4: return case4(); case 5: return case5();
     case 6: return case6(); case 7: return case7(); case 8: return case8(); case 9: return case4b(); case 10: return case8b();
     }
     return 2;
 }
 """
-names = {1: 'red 1 return, cursor mid-range', 2: 'red 2 failed PUT retried within one pass',
+names = {1: 'red 1 return, cursor mid-range', 2: 'red 2 failed PUT retried within one pass', 3: 'control 3 capped pass reports capped; idle 20 ms (fix side)',
          4: 'red 4 failed clear (post-PUT) retried',
          9: 'red 4b failed clear (retire branch) retried', 5: 'control 5 no marks, no work',
          6: 'control 6 source slots dedupe, cleared mark dropped', 7: 'control 7 checksum/proto wait the rotation',
@@ -285,7 +298,7 @@ with tempfile.TemporaryDirectory() as d:
     subprocess.run(shlex.split(os.environ.get('CC', 'cc')) + ['-std=gnu11', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function',
                    '-Wno-unused-variable', '-pthread', '-I' + str(Path(csrc.root) / 'include'), str(p), '-o', str(exe)], check=True)
     bad = []
-    for c in (1, 2, 4, 9, 5, 6, 7, 8, 10):
+    for c in (1, 2, 4, 9, 3, 5, 6, 7, 8, 10):
         r = subprocess.run([str(exe), str(c)], capture_output=True, text=True)
         out = (r.stdout + r.stderr).strip().replace('\n', ' | ')
         print(('ok   ' if r.returncode == 0 else 'FAIL ') + names[c] + ('  [' + out + ']' if out else ''))
