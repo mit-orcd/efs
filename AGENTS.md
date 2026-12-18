@@ -29,8 +29,10 @@ subdirectory for all EFS daemon backing stores. Before starting any daemon,
 check that the data volume is mounted at the expected location and that both
 the volume path and the assigned store path exist and are writable by the
 daemon's user. If either path is missing or unwritable, stop the run and report
-the exact path. Do not create a missing backing-store path or fall back to
-`/tmp`, NFS scratch, a home directory, or any other directory.
+the exact path. Never create a missing data volume or numbered slot, and never
+fall back to `/tmp`, NFS scratch, a home directory, or any other directory.
+The one thing a run creates is its own run directory under a verified, mounted
+volume, as listed under "Store locations" below (tracker rule MKDIR, D114).
 
 On ORCD, use `~/orcd/scratch/efs/` for results, temporary files, raw evidence,
 analysis, source code, build outputs, and binaries. This NFS directory must
@@ -72,7 +74,9 @@ private clusters, benchmarks and test fixtures. Before mounting,
 verify the designated data volume is mounted, create the mount directory there
 if needed, and check the resolved path that the client or harness will use.
 If the directory cannot be created or used, stop before mounting and tell the
-user the host, exact path and error. Never substitute scratch, home or `/tmp`.
+user the host, exact path and error. Never substitute scratch, home or any
+path other than the host's `mount_root`; `/tmp/efs/mounts/<run>` is allowed
+only where it is the tracker's `mount_root` (fcstor003 to fcstor006).
 
 ## Evidence and reproducibility
 
