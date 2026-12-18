@@ -100,6 +100,16 @@ def new_out():
     return {'ok': 0, 'err': [], 'refused': 0, 'last': None, 'sent': set()}
 
 
+IO_BOUND = 30 * k.SLOW   # D64: a call that waits longer than this has failed the I/O budget
+
+
+def replay_lines(text):
+    """The client's report-stale replay rounds in a log slice: count, summed replay_ms, largest pull_ms."""
+    rows = re.findall(r'report-stale: .*?pull_ms=(\d+) replay_ms=(\d+)', text)
+    return {'rounds': len(rows), 'replay_ms': sum(int(r) for _, r in rows),
+            'pull_ms_max': max([int(p) for p, _ in rows] or [0])}
+
+
 def storm(w, name, other, seconds, shrink, during=None):
     """B runs shrink(other, i) back to back while during(stop) runs on this thread's helper."""
     stop, errs, count = threading.Event(), [], [0]
@@ -325,8 +335,10 @@ def cell_storm1m(w):
 def cell_storm_once(w, ci, published):
     """The old test's 'storm first' (published=False: 1 MiB over chunks never written) and 'storm mixed' (one chunk of the
     eight published first): ONE 1 MiB pwrite()+fsync() on A beside two seconds of far truncates on B that never reach it.
-    POSIX: every call returns its count or 0, the bytes read back on a third mount are the bytes written, st_size is B's;
-    the guard may refuse the publication at most once (the lane's first use), never repeatedly."""
+    POSIX: pwrite() returns the full count, fsync() returns 0 (no errno), each call returns inside the I/O bound (D64,
+    30 s), the bytes read back on a third mount are the bytes written, st_size is B's. The client's internal replay
+    rounds (report-stale lines in mount A's log) are recorded, not asserted: a replay is internal and costs time only
+    (Fable's ruling, Dec 17; the earlier limit of one round was the test author's, not the row's, and is removed)."""
     name, fd, other = w.file()
     base = ci * CS
     if published:
@@ -337,19 +349,29 @@ def cell_storm_once(w, ci, published):
     def during(stop):
         since = len(w.a.text())
         try:
+            t = time.monotonic()
             out['count'] = os.pwrite(fd, d, base)
-            os.fsync(fd)
+            out['pwrite_s'] = time.monotonic() - t
+            t = time.monotonic()
+            out['fsync_ret'] = os.fsync(fd)
+            out['fsync_s'] = time.monotonic() - t
         except OSError as e:
             out['err'] = errno.errorcode[e.errno]
-        out['refused'] = w.refused(since)
+        out['replays'] = replay_lines(w.a.text()[since:])
         stop.wait()
     n, errs = storm(w, name, other, 2, far, during)
     got, size = w.read(name, base, MIB)
-    print(f'  {n} truncates, write {out}, errors {errs[:3]}', flush=True)
-    check(out.get('count') == MIB and 'err' not in out and not errs, f'every call returned its count or 0: {out} {errs[:3]}')
+    rep_ = out['replays']
+    print(f'  {n} truncates, pwrite {out.get("count")} in {out.get("pwrite_s", -1):.3f} s, fsync {out.get("fsync_ret")} '
+          f'in {out.get("fsync_s", -1):.3f} s, replay rounds {rep_["rounds"]} replay_ms {rep_["replay_ms"]} '
+          f'pull_ms max {rep_["pull_ms_max"]}, errors {errs[:3]}', flush=True)
+    check('err' not in out and not errs, f'no errno from pwrite() or fsync(): {out} {errs[:3]}')
+    check(out.get('count') == MIB and out.get('fsync_ret') == 0,
+          f'pwrite() returned the full count and fsync() returned 0: {out.get("count")}, {out.get("fsync_ret")}')
+    check(out.get('pwrite_s', 1e9) < IO_BOUND and out.get('fsync_s', 1e9) < IO_BOUND,
+          f'each call returned inside the I/O bound {IO_BOUND} s: pwrite {out.get("pwrite_s")}, fsync {out.get("fsync_s")}')
     check(got == d, 'the 1 MiB read back is the 1 MiB written')
     check(TOP - 4096 * 200000 <= size <= TOP, f"st_size {size} is one of B's")
-    check(out['refused'] <= 1, f'{out["refused"]} refused rounds for one write')
     os.close(fd), os.close(other)
 
 
