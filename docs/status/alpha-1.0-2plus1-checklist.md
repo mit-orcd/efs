@@ -396,7 +396,7 @@ Historical October 22 legend (retained):
 | K270 | Receiving and decoding read fragments costs client CPU | Alpha 1.2 performance investigation, client read CPU | OPEN | no | [K270](k/K270.md) |
 | K271 | Slow streaming writes overlap server publication and sync activity | Alpha 1.3 (moved Dec 13); was Alpha 1.1 performance investigation, server publication and durability | OPEN | no | [K271](k/K271.md) |
 | K272 | An O_APPEND write() on a second descriptor makes the file hold only the appended bytes | client, POSIX: data loss after a successful write() and fsync() on one mount (O_APPEND beside another descriptor) | VERIFIED | yes | [K272](k/K272.md) |
-| K273 | An extending pwrite() after an unpublished O_APPEND write() makes a later append or fsync() fail with EIO after about 122 s, or lose bytes | client and metadata, POSIX: append beside an extending pwrite() on one mount (the reverse order of K272) | VERIFIED | yes | [K273](k/K273.md) |
+| K273 | An extending pwrite() after an unpublished O_APPEND write() makes a later append or fsync() fail with EIO after about 122 s, or lose bytes | client and metadata, POSIX: append beside an extending pwrite() on one mount (the reverse order of K272) | VERIFY | yes | [K273](k/K273.md) |
 | K274 | A chunk rewritten completely in two or more pieces before its flush reads the old chunk from the members | Alpha 1.2 blocker (D95), client write path performance (read before a full overwrite) | VERIFIED | no | [K274](k/K274.md) |
 | K275 | Same-directory rename() spends milliseconds waiting for the mutation reply | Alpha 1.3 (moved Dec 13); was Alpha 1.1 performance investigation — Distributed namespace mutation latency | OPEN | no | [K275](k/K275.md) |
 | K276 | Resolving a metadata transaction scans unrelated rows on its shard | Alpha 1.3 (moved Dec 13); was Alpha 1.1 performance investigation — Replicated metadata apply CPU | OPEN | no | [K276](k/K276.md) |
@@ -537,8 +537,9 @@ Historical October 22 legend (retained):
 | K411 | efs-kv-bench's efsd-model phase fails efs_kv_lsm_view_pin with -13 (busy) in about half of the smoke runs, on devel and train 1 | metadata key-value store; view pin under contention; make test flake | OPEN | no | [K411](k/K411.md) |
 | K412 | ftruncate() to the file's current size returns 0 but leaves st_mtime and st_ctime unchanged (Linux advances both) | client truncate; file times; member-stamped times (K376, times-fix) | OPEN | yes | [K412](k/K412.md) |
 | K413 | write() or fsync() returns ENOSPC after three placements were refused as full, while an untried member still has room | client placement; capacity | OPEN | no | [K413](k/K413.md) |
+| K414 | with one member that answered and then stalls, a background mount exits 1 after 30 s and a foreground mount waits 30 s per attempt | client start-up (metadata bootstrap status request) | OPEN | yes | [K414](k/K414.md) |
 
-Current counts: 20 FIXED / 214 VERIFIED / 45 VERIFY / 10 CLOSED / 9 DECIDED / 115 OPEN (413 rows).
+Current counts: 20 FIXED / 213 VERIFIED / 46 VERIFY / 10 CLOSED / 9 DECIDED / 116 OPEN (414 rows).
 <!-- K-REGISTER:END -->
 
 

@@ -5,7 +5,7 @@ Generated page: any source change that adds, renames or moves a diagnostic key m
 
 Look a log key or `rc` up here, then `graphify explain <Component>`. Scanned: every `.c` and `.h` under `src/` and `include/`; the calls `fprintf(stderr, "...")` and `efs_telemetry_log(level, "...")` (the other `*log*` functions take no literal key or are not diagnostics). A key is the leading `word-word` token of the literal, followed by a space or `:`. Recurring failures have a route that says what the line proves: [failure routes](failure-routes.md).
 
-Found: 148 diagnostic keys in 367 (key, function) rows, 36 error codes; 452 `fprintf(stderr` calls carry no key and are not listed.
+Found: 154 diagnostic keys in 373 (key, function) rows, 36 error codes; 452 `fprintf(stderr` calls carry no key and are not listed.
 
 ## Error codes
 
@@ -132,6 +132,12 @@ Found: 148 diagnostic keys in 367 (key, function) rows, 36 error codes; 452 `fpr
 | `inode-rpc` | `src/client/inode_rpc.c` | `rpc_resolve_identified` | `client/inode_rpc` |
 | `inode-rpc` | `src/client/inode_rpc.c` | `rpc_send_recv_dual_once` | `client/inode_rpc` |
 | `inode-rpc` | `src/client/inode_rpc.c` | `rpc_send_recv_shard_once` | `client/inode_rpc` |
+| `k019-lane-sweep-refused` | `src/meta/meta_apply/sweep.c` | `efs_meta_apply_lane_sweep` | `meta/meta_apply.sweep` |
+| `k132-hashed-create` | `src/server/raft_host.c` | `host_hashed_create_txn` | `server/raft_host` |
+| `k136-retire` | `src/meta/meta_apply/readdir.c` | `rmdir_admitted` | `meta/meta_apply.readdir` |
+| `k250-head-move` | `src/client/write.c` | `dcache_drop_locked` | `client/write` |
+| `k389-held` | `src/raft/raft.c` | `efs_raft_propose` | `raft/raft` |
+| `k389-released` | `src/raft/raft.c` | `efs_raft_propose` | `raft/raft` |
 | `kv-bound` | `src/kv/kv_lsm.c` | `efs_kv_lsm_apply_room` | `kv/kv_lsm` |
 | `kv-compact` | `src/kv/kv_compact.c` | `kv_compact_locked` | `kv/kv_compact` |
 | `kv-compact` | `src/kv/kv_compact.c` | `kv_compactor_start` | `kv/kv_compact` |
