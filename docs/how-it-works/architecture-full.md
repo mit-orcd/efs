@@ -1992,6 +1992,12 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+### D154 — K388 P.2: overlapping writes from two mounts are a published limit in 1.0; the fix moves to alpha 1.1 (user, Dec 18)
+
+Relayed by fable. Question: "Overlapping writes from two mounts: fix in 1.0, or publish as a limit and fix in 1.1?" Answer: "Limit, fix in 1.1".
+
+Effect: K388's first-share ordering part (P.2) gets no code in 1.0. Two mounts, mount A's pwrite() of a range still in progress when mount B's pwrite() of bytes inside that range returns 0: the file can end up matching neither serial order of the two writes, where Linux/xfs on one machine serializes them. K388 for 1.0 is the built server and client halves through P.1, the probe-reply wait given a deadline, admission kept closed on a nonzero probe rc at unmount (if a shipped path reaches it), and the two original reds (38e73e7fa, db731b4e2) green on a mount. A limit with its own L id and a release-notes row is published once the K388 session has said whether O_APPEND writes from two mounts are affected; if they are, fable takes it back to the user before publishing, because that changes the limit for ordinary programs. The 1.1 fix is option B (reply dispatcher with a deadline plus a deferred completion in the recall watcher; option A ruled out, a write's turn can wait seconds), after K329 (a)+(b), with its wait budget from K417's outcome, under the conditions on K388's row (wave 1048).
+
 ### D153 — K414: the mount fails if no member is ready within 35 s; no retry option in 1.0 (user, Dec 18)
 
 Relayed by fable. Question: "Should the mount get a retry option when no member is ready within 35 s?" Answer: "Not for 1.0".

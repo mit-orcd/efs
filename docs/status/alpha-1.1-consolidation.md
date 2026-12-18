@@ -498,4 +498,5 @@ extension points for them without implementing speculative compatibility layers.
 
 ## Candidates from 1.0 decisions
 
+- K388 P.2 / [D154](decisions.md): first-share ordering of overlapping writes from two mounts, by option B (reply dispatcher with a deadline, deferred completion in the recall watcher, quiesce() bounded by the per-call budget). A commitment for 1.1. Depends on K329 (a)+(b) landing first and on K417's outcome for the wait budget; conditions on K388's row (wave 1048).
 - K414 / [D153](decisions.md): a mount option to keep retrying start-up past the 35 s bound when no member is ready. A candidate, not a commitment.
