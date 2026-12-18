@@ -535,8 +535,9 @@ Historical October 22 legend (retained):
 | K409 | with marks pending for a member that stays down, the rebuild scan reaches a returned member's marks only after up to M/1,024 seconds | Server rebuild, scan order (raft_host.c host_rebuild_pass/dg_one); related to K358 (rate) and K378 (retry on return) | OPEN | no | [K409](k/K409.md) |
 | K410 | utimensat() on a file under write can wait 76.7 s with no deadline and then return EBUSY (K128's forced worst case) | client, utimens beside a writer; wait without a deadline | OPEN | no | [K410](k/K410.md) |
 | K411 | efs-kv-bench's efsd-model phase fails efs_kv_lsm_view_pin with -13 (busy) in about half of the smoke runs, on devel and train 1 | metadata key-value store; view pin under contention; make test flake | OPEN | yes | [K411](k/K411.md) |
+| K412 | ftruncate() to the file's current size returns 0 but leaves st_mtime and st_ctime unchanged (Linux advances both) | client truncate; file times; member-stamped times (K376, times-fix) | OPEN | yes | [K412](k/K412.md) |
 
-Current counts: 20 FIXED / 224 VERIFIED / 34 VERIFY / 10 CLOSED / 9 DECIDED / 114 OPEN (411 rows).
+Current counts: 20 FIXED / 224 VERIFIED / 34 VERIFY / 10 CLOSED / 9 DECIDED / 115 OPEN (412 rows).
 <!-- K-REGISTER:END -->
 
 
