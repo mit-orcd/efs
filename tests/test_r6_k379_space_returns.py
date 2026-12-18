@@ -44,7 +44,10 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--members', type=int, choices=(4, 6), required=True)
     ap.add_argument('--arm', choices=('bad', 'control'), required=True)
+    ap.add_argument('--wait-s', type=float, default=TRUNC_WAIT_S,
+                    help='stated limit in seconds for step 4 (default: TRUNC_WAIT_S)')
     args = ap.parse_args()
+    wait_s = args.wait_s * k.SLOW
     tag = f'K379 {args.members} members, arm {args.arm}'
     if not k.fuse_ok():
         print(f'{tag}: NOTRUN (no FUSE)'); return 77
@@ -99,14 +102,14 @@ def main():
         # 4. poll statvfs (no fixed sleep) until the dropped data's space is back
         target = free_written + int(0.9 * FILE_BYTES)
         seen = free_bytes(a.path)
-        end = t0 + TRUNC_WAIT_S
+        end = t0 + wait_s
         while seen < target and time.monotonic() < end:
             time.sleep(0.2)
             seen = free_bytes(a.path)
         took = time.monotonic() - t0
         if seen < target:
-            bad.append(f'4. space did not return within {TRUNC_WAIT_S:.0f} s: free {seen}, wanted >= {target}')
-        print(f'4. statvfs f_bfree back to {seen} after {took:.2f} s (stated limit {TRUNC_WAIT_S:.0f} s, {args.arm} arm)',
+            bad.append(f'4. space did not return within {wait_s:.0f} s: free {seen}, wanted >= {target}')
+        print(f'4. statvfs f_bfree back to {seen} after {took:.2f} s (stated limit {wait_s:.0f} s, {args.arm} arm)',
               flush=True)
 
         # 5. identity: the same inode, size 0 through A, placement unchanged
