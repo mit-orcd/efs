@@ -53,6 +53,17 @@ product += '\n'.join(fn(n) for n in (
     # how a REPORT takes a dirty chunk's record, and what ends an older PUT's hold on the entry
     'dcache_keep_on_drop', 'dcache_pending_of', 'report_retry_without_identity', 'dcache_object_of', 'report_fill_owned',
     'dcache_snapshot_done_locked', 'dcache_snapshot_done', 'dcache_cut_at_lost'))
+# K403 (b): the walk's queues. The publication slots and the metadata flush ring are stubbed: a case sets them directly
+product += '''
+#define PUB_SLOTS 64
+#define EFS_META_FLUSH_QLEN 64
+struct pub_queued {struct pub_queued *next; efs_ino_t ino;};
+static struct pub_queued *pub_queue;
+static int pub_slot_holds(int i, efs_ino_t ino){(void)i;(void)ino;return 0;}
+static struct { pthread_mutex_t dirty_mu, meta_flush_mu; unsigned meta_flush_qh, meta_flush_qn; efs_ino_t meta_flush_q[EFS_META_FLUSH_QLEN]; }
+    g_client = {PTHREAD_MUTEX_INITIALIZER, PTHREAD_MUTEX_INITIALIZER, 0, 0, {0}};
+'''
+product += '\n'.join(fn(n) for n in ('dcache_lost_refused_left', 'efs_dcache_lost_settle'))
 # K403: the latch registry the give-up raises (write.c wb_error_*): its record, mutex and buckets
 a = src.index('struct wb_inode_error {')
 product = '\n#include "efs/wb_recovery.h"\n#define WB_ERROR_BUCKETS 256\n' + src[a:src.index('};', a) + 3] + '\n' + \
@@ -273,6 +284,71 @@ static void *discards(void *arg){
  for(int k=0;k<2000;k++){uint32_t s=dcache_slot(7,1);pthread_mutex_lock(dcache_mu(s));
   dcache_find_meta(s,7,1)->dirty=1;pthread_mutex_unlock(dcache_mu(s));efs_dcache_discard_dirty("unit");}
  return arg;}
+/* K403 (b) red: a chunk past the first DCACHE_SHARDS indexes, with a PUT in flight, not dirty, and outside the pressure set.
+ * dcache_unpublished_from misses it (it scans only those indexes and the pressure set), so the old check clears the
+ * lost byte; the walk keeps it until the entry is gone. */
+static struct dcache_ent *stray_in_flight(efs_ino_t ino, uint32_t ci, uint32_t n)
+{
+    uint32_t s = dcache_slot(ino, ci); /* linked without a pressure bit: the case's point */
+    struct dcache_ent *e = calloc(1, sizeof(*e));
+    assert(e);
+    e->ino = ino; e->ci = ci; e->wend = n; e->snapshots = 1; e->snap_seq = 1;
+    e->next = g_dcache.e[s].next; g_dcache.e[s].next = e;
+    return e;
+}
+
+/* K403 (b) order: the lost byte stays while a refused copy at or past it is in flight or dirty, and clears when the
+ * last one is gone. Kept dirt below the lost byte is not a refused copy: the walk does not hold the clear for it. */
+static void lost_order_cases(void)
+{
+    begin("order-refused-put-in-flight-stays");
+    CHECK(efs_client_lost_note(7, CS, 2 * CS));
+    uint64_t lost = efs_client_lost_byte(7);
+    struct dcache_ent *e = stray_in_flight(7, 2, CS);     /* a refused PUT at chunk 2, past the lost byte */
+    efs_dcache_lost_settle(7);
+    CHECK(efs_client_lost_byte(7) == lost);
+    e->snapshots = 0;                                      /* the PUT ends */
+    efs_dcache_lost_settle(7);
+    CHECK(efs_client_lost_byte(7) == UINT64_MAX);
+
+    begin("order-refused-copy-dirty-stays");
+    CHECK(efs_client_lost_note(7, CS, 2 * CS));
+    e = stray_in_flight(7, 3, CS); e->snapshots = 0; e->dirty = 1;   /* dirty at or past the lost byte */
+    efs_dcache_lost_settle(7);
+    CHECK(efs_client_lost_byte(7) != UINT64_MAX);
+    e->dirty = 0;
+    efs_dcache_lost_settle(7);
+    CHECK(efs_client_lost_byte(7) == UINT64_MAX);
+
+    begin("order-kept-dirt-below-does-not-hold");
+    CHECK(efs_client_lost_note(7, CS, 2 * CS));
+    e = stray_in_flight(7, 0, CS); e->snapshots = 0; e->dirty = 1;   /* chunk 0 dirty, wholly below the lost byte */
+    efs_dcache_lost_settle(7);
+    CHECK(efs_client_lost_byte(7) == UINT64_MAX);
+}
+
+static void lost_walk_red(void)
+{
+    const uint64_t cs = CS;
+    begin("lost-walk-entry-missed-by-unpublished-from");
+    CHECK(efs_client_lost_note(7, CS, 2 * CS));          /* lost byte CS: chunk 1 */
+    uint64_t lost = efs_client_lost_byte(7);
+    CHECK(lost == CS);
+    unsigned before = __atomic_load_n(&cleared, __ATOMIC_RELAXED);
+    struct dcache_ent *e = stray_in_flight(7, 80, CS);    /* chunk 80 >= 64 indexes past chunk 1, outside pressure */
+    /* the old check: no entry in its scan, so it reports nothing unpublished and the cap would clear */
+    CHECK(dcache_unpublished_from(7, lost, 200 * cs, NULL, 0) == UINT64_MAX);
+    efs_dcache_lost_settle(7);
+    CHECK(efs_client_lost_byte(7) == lost);               /* the walk keeps the cap */
+    CHECK(__atomic_load_n(&cleared, __ATOMIC_RELAXED) == before);
+    /* the entry ends (its PUT returns): the next event clears the lost byte */
+    e->snapshots = 0;
+    efs_dcache_lost_settle(7);
+    CHECK(efs_client_lost_byte(7) == UINT64_MAX);
+    CHECK(__atomic_load_n(&cleared, __ATOMIC_RELAXED) == before + 1);
+    lost_order_cases();
+}
+
 int main(void){
  for(int i=0;i<64;i++)pthread_mutex_init(&g_epoch_mu[i],NULL);
  for(uint32_t i=0;i<DCACHE_SHARDS;i++)pthread_mutex_init(&g_dcache.shard[i],NULL);
@@ -731,6 +807,7 @@ int main(void){
  CHECK(efs_dcache_taken_back_pending(7,3,4)); /* until the discard itself */
  CHECK(shared_take_back_chunk(7,3)==1&&!entry(7,3)&&putids==4&&!g_taken_back&&!efs_dcache_taken_back_pending(7,0,4));
  free(r.held);begin("end");
+ lost_walk_red();
  if(failures){printf("K201 ordered size FAIL: %u checks\n",failures);return 1;}
  puts("K201 ordered size PASS: no claim past an accepted byte that is neither stored nor published");return 0;
 }
