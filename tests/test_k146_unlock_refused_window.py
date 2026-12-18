@@ -12,7 +12,9 @@ POSIX terms: close(fd) returns 0 when the fd is released; flock(2) says the lock
 description is closed, so B's LOCK_EX|LOCK_NB fails with EWOULDBLOCK (EAGAIN) until then, and must succeed after. A FUSE release
 result is not returned to close(2) by Linux, so the cell asserts close returns normally and that the refusal happened (the daemon
 logs it). Exit 0: the lock reached B within the bound. 1: B never got it, or got it after the bound. 3 (NOTRUN): no FUSE or the
-flock client is not built. The raw timing is printed as `K146 cell: B acquired after X s`."""
+flock client is not built. The raw timing is printed as `K146 cell: B acquired after X s`.
+Guard, not a red: on the Dec 17 runs (nuc, 3 solo and 8 copies) B took the lock within 0.00-0.05 s in 1-2 tries, so this cell did
+NOT reach the 30 s window wait the row describes (the drain on B's first acquire released it). The 30 s is only the upper bound."""
 import errno, fcntl, os, sys, tempfile, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))

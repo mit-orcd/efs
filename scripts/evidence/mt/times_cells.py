@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Host-run driver (not in a make target): red on devel until the mtime fix lands, so wiring it would turn test-long red.
 MT: st_mtime cases of K374, K376, K377 on two mounts (RED on devel until the times fix; K382 is not in this file).
+Devel results (nuc, Dec 17, one run each, rc 1): K374 FAIL: A's fstat st_mtime moved 1.111 s with no write (A's own read-only fstat).
+K377 FAIL: utimensat to 2030 then write(): st_mtime 1893456000 is not now (+95,881,535 s). K376 FAIL: ftruncate() on a mount whose
+process clock is +1 h: st_mtime and st_ctime +3600 s from now.
 
 Three loopback members (tests/k33_daemons.py), mounts A (member 1) and B (member 2). Each case prints `MT <row> PASS|FAIL ...`;
 the exit is 1 when any case failed, 77 without FUSE (NOTRUN is never a pass). The comparisons are to the host clock of this
