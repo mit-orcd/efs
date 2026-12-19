@@ -65,8 +65,10 @@ mounting at the same time. and we don't need to run the candidate release testin
 all the time. only if we think everything of a version has been achieved, one gate
 for it all".
 
-1. Worker: the fix and its regression test, red on the old code and green on the change.
-2. Worker: the four POSIX suites on a mini cluster, about 2 minutes; result on the board.
+1. The machine that implements the fix: the fix and its regression test, red on the old
+   code and green on the change, then `make test` (the fast unit tests).
+2. Worker, on a mini cluster host: `make test-long` (the slow unit tests, which start
+   their own small clusters), then the four POSIX suites; result on the board.
 3. Two standing testers, at the same time: 3a on the TCP medium cluster, 3b on the
    RDMA medium cluster. Each deploys the commit, mounts from `fstor007`, runs the POSIX
    suites and the regression test, and posts the result in the same thread. Both mount
@@ -88,7 +90,8 @@ The user's rule (Dec 19, 2026): "you need to come up with a plan, that makes tes
 code change fast, our posix suites have broad coverage, the regression test for the
 specific fix."
 
-A change is tested by three steps, and nothing else holds it:
+A change is tested by these steps, with `make test` after step 2 and `make test-long`
+before step 3 (see The chain), and nothing else holds it:
 
 | step | what | time |
 | --- | --- | --- |
@@ -118,12 +121,13 @@ What this does not cover: the POSIX suites run on a healthy cluster. A fix in a 
 with a member down, a crash or a recovery is covered only by its own regression
 test.
 
-Decided Dec 19, 2026 (user: "No, only at the gate", to the question whether the
-19-minute unit tests still run for every change before a merge): the unit gate `G`
-(`make test-all`, 1,116 s), the sanitizer lists and the thread-sanitizer run before a
-landing in threaded code run at the release gate only, once per version. A break
-they would have caught shows up there and is traced back among that version's
-changes.
+Decided Dec 19, 2026. The user first answered "No, only at the gate" to whether the
+unit tests run for every change, then, on learning that they need no standing
+cluster, set this instead: "make test is run by the machine that implements the fix
+(1) make test-long is run by machine worker (2), then posix suites are run". So the
+unit tests stay per change, split over steps 1 and 2 of the chain. The sanitizer
+lists and the thread-sanitizer run are at the release gate only (fable's reading of
+the first answer; he did not name them again).
 
 ## Alpha
 
@@ -259,8 +263,8 @@ until their rows have a real cell.
    runs over TCP and RDMA. `Q3R` and `OR` are in. Open: whether the short TCP-only
    fix cells need an RDMA form.
 4. Are the beta and production tiers as proposed?
-5. Decided Dec 19, 2026 (user: "No, only at the gate"): the unit gate and the sanitizer
-   runs leave the per-change path and run at the release gate.
+5. Decided Dec 19, 2026: `make test` in step 1, `make test-long` in step 2, the
+   sanitizer runs at the release gate (see Testing one code change).
 6. Two clusters: groups each on one node as today, or cells with members on separate
    nodes (not built)?
 
