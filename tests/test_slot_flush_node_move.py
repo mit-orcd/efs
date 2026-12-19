@@ -152,6 +152,8 @@ uint64_t efs_client_lost_byte(efs_ino_t ino) { (void)ino; return UINT64_MAX; }
 static unsigned wb_errors;
 int efs_wb_inode_stalled(efs_ino_t ino) { (void)ino; return wb_errors != 0; }
 static int wb_error_record_add(efs_ino_t ino) { (void)ino; wb_errors++; return 0; }
+static void wb_error_record_resolve(efs_ino_t ino) { (void)ino; if (wb_errors) wb_errors--; } /* K403: the counter's unresolved */
+static void wb_error_record_lost(efs_ino_t ino) { (void)ino; } /* K403: this harness does not model the lost byte */
 static void dcache_given_up_drop(efs_ino_t ino, uint32_t ci, uint64_t gen, uint64_t seq) { (void)ino; (void)ci; (void)gen; (void)seq; abort(); }
 static int shared_take_back_chunk(efs_ino_t ino, uint32_t ci) { (void)ino; (void)ci; abort(); } /* K236: no entry here is taken back */
 static int merged; /* moved_landed_merged: N is a partial write; its base is generation 8 */
@@ -248,7 +250,7 @@ int efs_client_rpc_getattr(uint32_t ex, efs_ino_t ino, struct efs_inode *out)
         newer_commit(); /* after the unlocked committed test, before the relock */
     return EFS_OK;
 }
-''' + function('dcache_keep_on_drop') + function('dcache_drop_locked') + \
+''' + function('dcache_newer_dirt') + function('dcache_owed_clear_locked') + function('dcache_owed_mark') + function('dcache_keep_on_drop') + function('dcache_drop_locked') + \
         (function('dcache_chain_has') if 'dcache_chain_has(' in write else '') + \
     function('dcache_snapshot_done_locked') + function('dcache_snapshot_committed_after') + \
     function('dcache_retire_gone') + function('dcache_cut_at_lost') + function('dcache_full_overwrite') + \
