@@ -95,15 +95,15 @@ def main():
         time.sleep(4 * k.SLOW)            # packer minimum age and interval (no pass/fail depends on it)
         base_deg = degraded(c, 1)
         print(f'1. baseline: degraded chunks/segments/state {base_deg}', flush=True)
-        # 1a. the small files are in packed segments. The packer counts files_packed on the member that leads a
-        # group (the packer's own counter, not the fragmentation summary, which refreshes on a timer and reads
-        # segments=0 at this point). Every small file must be packed: the sum over the members is all 24.
+        # 1a. the small files are in packed segments. The packer's files_packed counter (not the fragmentation
+        # summary, which refreshes on a timer and reads segments=0 here) is the same on every member (each
+        # reports the group's count), so the largest value must cover all the small files.
         pk = {i: k.mgmt(c.env, 'pack-compact', c.ep(i), '0')[1] for i in ids}
         packed = {i: sum(int(x) for x in re.findall(r'files_packed=(\d+)', o)) for i, o in pk.items()}
         segs = {i: sum(int(x) for x in re.findall(r'segments=(\d+)', o)) for i, o in pk.items()}
         print(f'1a. files packed per member: {packed} (summary segments {segs})', flush=True)
-        if sum(packed.values()) < len(smalls):
-            bad.append(f'1a. small files not packed after the baseline ({sum(packed.values())} of {len(smalls)}): {pk}')
+        if max(packed.values()) < len(smalls):
+            bad.append(f'1a. small files not packed after the baseline ({max(packed.values())} of {len(smalls)}): {pk}')
         # the full status output, logged as a run artifact (step 1)
         art = work / 'status-step1.txt'
         art.write_text(k.mgmt(c.env, 'status', c.ep(1))[1])
