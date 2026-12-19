@@ -8,9 +8,9 @@ table or a run book was changed for this page.
 
 A release candidate today runs every group in
 [`scripts/candidate_groups.tsv`](../../scripts/candidate_groups.tsv): 69 rows, of which
-12 are placeholders that are not run. The 51 groups with a measured time took
-89,981 s (25.0 h) of test time in candidate 4 when added up, and six more have no
-measured time. That is a production bar, applied to an alpha.
+13 are placeholders (a command that prints a line and exits 1). The 51 groups with a
+measured time took 89,981 s (25.0 h) of test time in candidate 4 when added up, and
+five more have no measured time. That is a production bar, applied to an alpha.
 
 The user's rule for alpha (Dec 19, 2026):
 
@@ -79,9 +79,9 @@ Their time on their own was never measured.
 | `E3` | catch-up with 3 and 5 members | 456 s |
 | `K111` | second-kill rounds, 3 and 5 members | 367 s |
 | `OT` | the live tests of single rows, repeated, over TCP. Only qualifier (with its RDMA twin `OR`) of 13 rows: K001, K006, K035, K036, K037, K039, K041, K048, K050, K102, K110, K112, K148 | 2,042 s |
-| `K379C` `K383C` `K392C` `K407C` `IN` `Hh` | newer cells, never timed; ceilings 300, 300, 600, 60, 600 and 3,600 s | not measured |
+| `K379C` `K383C` `K392C` `IN` `Hh` | newer cells, never timed; ceilings 300, 300, 600, 600 and 3,600 s | not measured |
 
-Sum of sections 1 to 3 without the untimed six: 11,326 s (3.1 h).
+Sum of sections 1 to 3 without the untimed five: 11,326 s (3.1 h).
 
 ### Open for alpha: long groups that are a row's only test
 
@@ -138,9 +138,9 @@ hosts as the normal case, and an upgrade test.
 
 ## What can be removed
 
-The 12 placeholder rows (`MT`, `K372C`, `K384C`, `K387C`, `K388C`, `K389C`, `K393C`,
-`K395C`, `K397C`, `K398C`, `K399C`, `K403C`) stand for rows moved to 1.2 or never
-built. They fail by design and are skipped. They can be deleted from the group table
+The 13 placeholder rows (`MT`, `K372C`, `K384C`, `K387C`, `K388C`, `K389C`, `K393C`,
+`K395C`, `K397C`, `K398C`, `K399C`, `K403C`, `K407C`) stand for rows moved to 1.2 or
+never built. They fail by design and are skipped. They can be deleted from the group table
 until their rows have a real cell.
 
 ## Open decisions
@@ -154,7 +154,8 @@ until their rows have a real cell.
 
 ## Where the figures come from
 
-- Groups, transports and ceilings: [`scripts/candidate_groups.tsv`](../../scripts/candidate_groups.tsv).
+- Groups, transports, ceilings and commands: [`scripts/candidate_groups.tsv`](../../scripts/candidate_groups.tsv).
+  Where this page and that table disagree, the table is what runs.
 - Run times: candidate 4's measured wall per group, as tabled in the candidate 5 run
   book (branch `claude/candidate-5-runbook`, commit `9a9d1e82f`; not on devel). `SIR`
   took 6,966 s there and about twice that in candidate 3.
