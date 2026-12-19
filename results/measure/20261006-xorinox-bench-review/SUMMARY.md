@@ -79,4 +79,4 @@ Passing buffered rates measure warm page cache, not NVMe.
 ## Evidence index
 
 - `REVIEW.md` (936de0f368be20f2) — the full review (findings, harness changes, handoff)
-- Reviewed raw run: `logs/efs-bench-20261006T222653.471481Z` (outside this run dir)
+- Reviewed raw run: `logs/efs-bench-20261006T222653.471481Z` (raw run removed Dec 19 with the ignored logs/ directory, user's yes; this page is the record) (outside this run dir)
