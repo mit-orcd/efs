@@ -21,8 +21,14 @@ class Intr(Exception):
     pass
 
 
+WAITING = [False]
+SIG_T = [None]
+
+
 def on_sigint(signum, frame):
-    raise Intr('SIGINT')
+    SIG_T[0] = time.monotonic()
+    if WAITING[0]:  # raise only inside the blocked flock: otherwise PEP 475 would retry the call
+        raise Intr('SIGINT')
 
 
 def main():
@@ -77,18 +83,24 @@ def main():
         th.start()
         t_wait = time.monotonic()
         result = 'granted'
+        WAITING[0] = True
         try:
             fcntl.flock(fb, fcntl.LOCK_EX)
         except Intr:
+            WAITING[0] = False
             result = 'EINTR (SIGINT handler)'
         except OSError as e:
+            WAITING[0] = False
             result = 'errno %s (%s)' % (e.errno, os.strerror(e.errno))
+        WAITING[0] = False
         t_ret = time.monotonic() - t0
+        print('arm %d: flock returned %s at +%.2f s; SIGINT handler ran at %s' % (
+            arm, result, t_ret, ('+%.2f s' % (SIG_T[0] - t0)) if SIG_T[0] else 'never'), flush=True)
         th.join()
         print('arm %d: waiter %s at +%.2f s; wait began +%.2f s; SIGSTOP +%.2f s; event +%.2f s; resume +%.1f s' % (
             arm, result, t_ret, t_wait - t0, ev['stop'], ev['t'], RESUME), flush=True)
-        if arm == 3 and result.startswith('EINTR'):
-            print('arm 3: SIGINT to return %.2f s' % (t_ret - ev['t']), flush=True)
+        if arm == 3 and SIG_T[0]:
+            print('arm 3: SIGINT to return %.2f s' % (t_ret - (SIG_T[0] - t0)), flush=True)
         if arm == 1 or arm == 2:
             print('arm %d: after the event, grant to return %.2f s' % (arm, t_ret - ev['t']), flush=True)
         # the release is not lost: a fresh descriptor on B gets the lock once the waiter's own descriptor closes
@@ -107,7 +119,7 @@ def main():
                 pass
         ok = (arm == 1 or arm == 2) and result == 'granted' and t_ret < RESUME + 1
         if arm == 3:
-            ok = result.startswith('EINTR') and (t_ret - ev['t']) < 15
+            ok = result.startswith('EINTR') and SIG_T[0] is not None and (t_ret - (SIG_T[0] - t0)) < 15
         print('K106 guard arm %d %s' % (arm, 'PASS' if ok else 'FAIL'), flush=True)
         return 0 if ok else 1
     finally:
