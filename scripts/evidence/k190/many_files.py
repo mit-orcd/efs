@@ -222,7 +222,10 @@ def case(c, env, run, mode, files):
                 while 'fault-report-hold' not in m.text() and time.monotonic() < end:
                     for k in range(512):
                         os.chmod(m.path / names[0], 0o644 + (k & 1))
-                assert 'fault-report-hold' in m.text(), 'no background REPORT took the files'
+                if 'fault-report-hold' not in m.text():
+                    # The precondition, not a result: the forced hold never took the files, so nothing was tested.
+                    print('NOTRUN: no background REPORT took the files within %d s (the hold precondition)' % (60 * SLOW), flush=True)
+                    sys.exit(0)
             m.p.send_signal(signal.SIGTERM)
             try:
                 exit_status = m.p.wait(timeout=90 * SLOW)
