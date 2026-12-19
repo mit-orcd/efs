@@ -119,6 +119,7 @@ static uint64_t up_at; /* member 1 comes back then */
 static int up[4]={0,1,1,1};
 static int fake_sleep(unsigned us){now+=us/1000;if(up_at&&now>=up_at){up[1]=1;up_at=0;}return 0;}
 #define clock_gettime fake_clock
+static uint64_t efs_wait_now_ms(void){struct timespec ts;clock_gettime(CLOCK_MONOTONIC,&ts);return (uint64_t)ts.tv_sec*1000u+(uint64_t)ts.tv_nsec/1000000u;} /* K372: the injectable clock, through this harness's clock */
 #define usleep fake_sleep
 uint64_t efs_client_rpc_deadline_ms(void){return deadline;}
 static void efs_client_rpc_set_deadline_ms(uint64_t d){deadline=d;}
@@ -159,7 +160,7 @@ static int stale_retryable(uint8_t t){return t!=EFS_MSG_REPORT_CHUNKS;}
 static int stale_to_caller(uint8_t t){(void)t;return 0;}
 static int stale_names_other(efs_node_id_t h, efs_node_id_t n){(void)h;(void)n;return 0;}
 static void opid_retry_ack(void *p,uint32_t n){(void)p;(void)n;}
-static int rpc_send_recv_shard_once(uint32_t s,uint8_t t,const void *q,uint32_t l,uint8_t e,void *r,uint32_t rl,uint32_t c,uint32_t *cp){(void)s;(void)t;(void)q;(void)l;(void)e;(void)r;(void)rl;(void)c;(void)cp;assert(0);return 0;}
+static int rpc_send_recv_shard_once(uint32_t s,uint8_t t,const void *q,uint32_t l,uint8_t e,void *r,uint32_t rl,uint32_t c,uint32_t *cp,uint64_t *dd){(void)dd;(void)s;(void)t;(void)q;(void)l;(void)e;(void)r;(void)rl;(void)c;(void)cp;assert(0);return 0;}
 static __thread uint64_t rpc_tl_sent;static __thread __attribute__((unused)) uint32_t rpc_tl_answer_nid, rpc_tl_answer_status; /* K237 */
 static __thread unsigned rpc_tl_lost;
 static __thread efs_node_id_t rpc_tl_avoid __attribute__((unused));

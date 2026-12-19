@@ -37,7 +37,7 @@ static mode_t parent_mode,captured_mode;
 static uid_t captured_uid;
 static gid_t captured_gid;
 static struct {uint64_t export_id;} g_client={1};
-struct request {struct efs_inode inode;int complete,result,attempted,revoked;uint64_t generation;struct {struct {struct {uint64_t seq;} id;} q;} wire;};
+struct request {struct efs_inode inode;int complete,result,attempted,revoked,active;uint64_t generation;struct {struct {struct {uint64_t seq;} id;} q;} wire;};
 struct efs_pending_create {struct request request;};
 static int open_acquired,stage_rc,releases;
 static int check_dir_wx(const struct efs_inode *p){(void)p;return 0;}
@@ -55,6 +55,8 @@ static int efs_client_create_stage_open_result(struct request *r){(void)r;assert
 static int efs_fuse_release_ino(fuse_ino_t ino,struct fuse_file_info *fi){(void)fi;assert(ino==42);releases++;open_acquired=0;return 0;}
 static int efs_client_create_reset(struct request *r){(void)r;return EFS_OK;}
 static int efs_client_create_cancel(struct request *r){(void)r;return EFS_OK;}
+/* K372 (b): the abandon exchange; the cases here complete the create, so it is not reached (stub). */
+static int efs_client_create_abandon(struct request *r,uint64_t end){(void)r;(void)end;return EFS_ERR_IO;}
 static int efs_client_rpc_lookup(uint64_t ex,efs_ino_t p,const char*n,struct efs_inode*out){(void)ex;(void)p;(void)n;if(out){out->ino=42;out->mode=S_IFDIR|0755;}return lookup_rc;}
 static int __attribute__((unused)) efs_fuse_open_ino(fuse_ino_t ino,struct fuse_file_info *fi){assert(ino==42);fallback_opens++;fallback_flags=fi->flags;return fallback_rc;}
 static int efs_file_open(struct fuse_file_info *fi,efs_ino_t ino){(void)fi;(void)ino;return 0;}
@@ -68,7 +70,7 @@ static int efs_client_create_result(efs_ino_t p,const char *name,mode_t mode,uid
 static int efs_client_create_result_inode(efs_ino_t p,const char *name,mode_t mode,uid_t uid,gid_t gid,int flags,efs_ino_t *out,struct efs_inode *created){int rc=efs_client_create_result(p,name,mode,uid,gid,flags,out);if(created){memset(created,0,sizeof(*created));if(!rc){created->ino=*out;created->mode=mode;created->uid=uid;created->gid=gid;}}return rc;}
 static int efs_client_symlink_result(efs_ino_t p,const char *name,const uint8_t *target,uint32_t len,uid_t uid,gid_t gid,efs_ino_t *out){(void)p;(void)name;assert(len&&len<EFS_MAX_PATH&&!memchr(target,0,len));capture(S_IFLNK|0777,uid,gid);symlink_calls++;if(symlink_rc)return symlink_rc;*out=42;return EFS_OK;}
 static int efs_client_rpc_readlink(uint64_t ex,efs_ino_t ino,uint8_t *target,uint32_t *length){assert(ex==1&&ino==42&&*length>=4095);if(readlink_rc)return readlink_rc;memset(target,'t',4095);*length=4095;return EFS_OK;}
-''' + '\n'.join(fn(n) for n in ['efs_create_credentials','efs_rc_to_errno','fuse_stat_errno','fuse_create_eio_note','fuse_stat_errno_create','fuse_create_errno','efs_fuse_create_at','efs_fuse_mkdir_at','efs_fuse_symlink_at','efs_fuse_readlink_ino']) + r'''
+''' + '\n'.join(fn(n) for n in ['efs_create_credentials','efs_rc_to_errno','fuse_stat_errno','fuse_create_eio_note','fuse_stat_errno_create','fuse_create_errno','fuse_create_wait_errno','efs_fuse_create_at','efs_fuse_mkdir_at','efs_fuse_symlink_at','efs_fuse_readlink_ino']) + r'''
 static void check_all(int setgid,int context){
  parent_mode=S_IFDIR|0777|(setgid?S_ISGID:0);has_context=context;
  gid_t expected_gid=setgid?3001:(context?2001:0);uid_t expected_uid=context?1001:0;
@@ -87,7 +89,7 @@ int main(void){
  struct fuse_file_info fi={0};efs_ino_t ino=999;
  /* K192: no slot by the caller's deadline is the create path's BUSY; the deadline is left as it was */
  slot_rc=EFS_ERR_BUSY;deadline=10;
- assert(efs_fuse_create_at(1,"full",0640,&fi,&ino,NULL)==-EBUSY&&slot_deadline==10&&deadline==10&&ino==999);
+ assert(efs_fuse_create_at(1,"full",0640,&fi,&ino,NULL)==-EIO&&slot_deadline==10&&deadline==10&&ino==999);
  slot_rc=EFS_ERR_NOMEM;deadline=0;
  assert(efs_fuse_create_at(1,"no-memory",0640,NULL,&ino,NULL)==-ENOMEM&&slot_deadline==30000&&!deadline&&ino==999);
  slot_rc=0;

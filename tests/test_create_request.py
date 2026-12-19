@@ -5,7 +5,7 @@ import os,shlex,subprocess,tempfile
 root=Path(__file__).resolve().parents[1];s=(root/'src/client/inode_rpc.c').read_text()
 a=s.index('static int opid_take_locked(');b=s.index('void efs_client_append_end(int slot)',a)
 c=s.index('static void opid_refresh_window_ack(');d=s.index('static void opid_retry_ack(',c)
-e=s.index('int efs_client_session_admit(');f=s.index('int efs_client_rpc_getattr(',e)
+e=s.index('int efs_client_session_admit(');h=s.index('static void efs_k372_log_known(',e);r=s.index('int efs_client_create_reset(',h);f=s.index('int efs_client_rpc_getattr(',e) # K372: the abandon exchange (and its log helper) is tested in test_k372_client_abandon.py
 code=r'''
 #include "client_internal.h"
 #include "efs/session.h"
@@ -19,7 +19,9 @@ static void collect_idle_edge(void){}
 static pthread_mutex_t opid_mu=PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t opid_cv=PTHREAD_COND_INITIALIZER;
 static pthread_cond_t opid_turn_cv=PTHREAD_COND_INITIALIZER;
-int efs_client_rpc_past_deadline(void) {return 0;}
+static int past_budget,probe_spends;
+int efs_client_rpc_past_deadline(void) {return past_budget;}
+int efs_client_session_fenced(void) {return 0;}
 uint64_t efs_client_rpc_deadline_ms(void) {return 0;}
 static void opid_seed_locked(void) {if(!g_client.opid_next){g_client.opid_uuid[0]=29;g_client.opid_epoch=7;g_client.opid_next=1;}}
 static int admits,submits,probes,admit_rc,transport_rc,stored,negative,bad_route,unknown_ok,unrouted_busy;
@@ -37,6 +39,8 @@ int efs_client_rpc_publication_session(uint32_t shard,const struct efs_opid *id)
  assert(shard==121 && !memcmp(id,&identity,sizeof(identity)));admits++;return admit_rc;
 }
 static int rpc_send_recv_owner(efs_ino_t parent,uint8_t type,const void *body,uint32_t bytes,uint8_t expect,void *out,uint32_t out_bytes) {
+ const struct efs_msg_create_retained *probe_req=body;
+ if(probe_req->probe&&probe_spends)past_budget=1; /* the probe uses up the wait budget */
  assert(parent==4097&&type==EFS_MSG_CREATE_RETAINED&&expect==EFS_MSG_CREATE_RETAINED_REPLY);
  assert(bytes==sizeof(struct efs_msg_create_retained)&&out_bytes==sizeof(struct efs_msg_create_retained_reply));
  const struct efs_msg_create_retained *r=body;
@@ -51,7 +55,7 @@ static int rpc_send_recv_owner(efs_ino_t parent,uint8_t type,const void *body,ui
  if(stored&&!negative){reply->rpc.inode.ino=4217;reply->generation=1;}
  return EFS_OK;
 }
-'''+s[a:b]+s[c:d]+s[e:f]+r'''
+'''+s[a:b]+s[c:d]+s[e:h]+s[r:f]+r'''
 int main(void) {
  g_client.export_id=1;
  struct efs_client_create_request r={0};
@@ -97,6 +101,15 @@ int main(void) {
  revoke_rc=0;revoke_proof=1;
  assert(efs_client_create_resume(&r,0)==EFS_ERR_STALE&&r.complete&&r.revoked&&r.slot==-1&&!r.attempted);
  assert(!efs_client_create_reset(&r));
+ /* K372 (b): the probe uses up the wait budget; the first CREATE must not be sent after it. */
+ probe_spends=1;stored=0;negative=0;admit_rc=0;
+ assert(!efs_client_create_begin(&r,4097,"new",S_IFREG|0600,11,12));identity=r.wire.q.id;
+ int late=submits;
+ int late_rc=efs_client_create_resume(&r,0);
+ assert(submits==late);
+ assert(late_rc==EFS_ERR_BUSY&&!r.attempted&&!r.complete&&r.slot>=0);
+ probe_spends=0;past_budget=0;
+ assert(!efs_client_create_cancel(&r)&&!g_client.opid_inflight[r.slot]);
  puts("retained CREATE: immutable body/identity, unrouted BUSY, pure probe, admission ambiguity, cancellation barrier, exact proof and pinned routing PASS");
 }
 '''

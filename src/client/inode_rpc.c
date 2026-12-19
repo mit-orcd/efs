@@ -889,6 +889,37 @@ static struct efs_conn *raft_voter_conn_skip(uint32_t shard,
     return rpc_primary_conn(nid_out);
 }
 
+/* raft_voter_conn_skip over the voters not in `dead` (bit n-1 = node n): the cached leader first when untried, then the
+ * first live untried voter. When every voter is dead, the plain pick decides. */
+static struct efs_conn *raft_voter_conn_avoid(uint32_t shard, efs_node_id_t *nid_out,
+                                              efs_node_id_t skip, uint64_t dead)
+{
+    uint8_t group = efs_raft_shard_group(shard);
+    int n = (int)__atomic_load_n(&g_client.node_count, __ATOMIC_ACQUIRE);
+    uint32_t voters = raft_group_voters(group, n);
+    efs_node_id_t lead = rpc_leader_of(group);
+
+    if (lead && lead != skip && lead <= (efs_node_id_t)n && (voters & (1u << (lead - 1))) &&
+        !(dead & (1ull << (lead - 1))) && !efs_client_node_is_down(lead)) {
+        struct efs_conn *conn = efs_client_conn_get(lead);
+        if (conn) {
+            *nid_out = lead;
+            return conn;
+        }
+    }
+    for (int rid = 0; rid < n && rid < EFS_RAFT_MAX_PEERS; rid++) {
+        efs_node_id_t id = (efs_node_id_t)(rid + 1);
+        if (!(voters & (1u << rid)) || id == skip || (dead & (1ull << rid)) || efs_client_node_is_down(id))
+            continue;
+        struct efs_conn *conn = efs_client_conn_get(id);
+        if (conn) {
+            *nid_out = id;
+            return conn;
+        }
+    }
+    return raft_voter_conn_skip(shard, nid_out, skip);
+}
+
 static struct efs_conn *raft_voter_conn(uint32_t shard,
                                         efs_node_id_t *nid_out)
 {
@@ -1219,7 +1250,7 @@ static int rpc_reply_wait_cut(uint8_t type, const void *req, uint32_t req_len)
 static int rpc_send_recv_shard_once(uint32_t shard, uint8_t type, const void *req,
                                     uint32_t req_len, uint8_t expect, void *reply,
                                     uint32_t reply_len, uint32_t copy_cap,
-                                    uint32_t *copied)
+                                    uint32_t *copied, uint64_t *dead)
 {
     rpc_tl_answer_nid = rpc_tl_answer_status = 0;
     rpc_tl_sent = 0;
@@ -1281,7 +1312,8 @@ static int rpc_send_recv_shard_once(uint32_t shard, uint8_t type, const void *re
             if (!conn)
                 conn = raft_voter_conn_skip(shard, &nid, skip);
         } else {
-            conn = raft_voter_conn_skip(shard, &nid, skip);
+            conn = dead ? raft_voter_conn_avoid(shard, &nid, skip, *dead)
+                        : raft_voter_conn_skip(shard, &nid, skip);
         }
         efs_metric_end(&pool_metric);
         unsigned long long t1 = prof ? rpc_prof_now_us() : 0;
@@ -1358,6 +1390,8 @@ static int rpc_send_recv_shard_once(uint32_t shard, uint8_t type, const void *re
             if (read_route && nid && nid <= 64)
                 failed_read_hints |= 1ull << (nid - 1);
             rpc_retry_peer(shard, nid, &target, &skip, 1);
+            if (dead && nid && nid <= 64)
+                *dead |= 1ull << (nid - 1); /* K372: a silent voter is not tried again while an untried one remains */
             if (deadline_bounded || attempt + 1 < 16) {
                 fprintf(stderr, "inode-rpc: retry type=%u attempt=%d why=recv rc=%d "
                         "nid=%u id=%s\n", type, attempt, rc, nid,
@@ -1570,7 +1604,7 @@ static int rpc_resolve_identified(int dual, uint32_t shard, uint8_t type,
         rc = dual ? rpc_send_recv_dual_once(type, req, req_len, expect, reply, reply_len,
                                             recv_ms)
                   : rpc_send_recv_shard_once(shard, type, req, req_len, expect, reply,
-                                             reply_len, copy_cap, copied);
+                                             reply_len, copy_cap, copied, NULL);
         lost += rpc_tl_lost;
         if (rc != EFS_ERR_BUSY && rc != EFS_ERR_NET)
             break;
@@ -1596,7 +1630,7 @@ static int rpc_send_recv_shard(uint32_t shard, uint8_t type, const void *req,
 {
     EFS_METRIC_SCOPE(EM_RPC);
     int rc = rpc_send_recv_shard_once(shard, type, req, req_len, expect, reply,
-                                      reply_len, copy_cap, copied);
+                                      reply_len, copy_cap, copied, NULL);
     return rpc_resolve_identified(0, shard, type, req, req_len, expect, reply, reply_len,
                                   copy_cap, copied, 0, rc);
 }
@@ -1609,6 +1643,17 @@ static int rpc_send_recv_owner(efs_ino_t ino, uint8_t type, const void *req,
     return rpc_send_recv_shard(efs_export_shard_of(ino, EFS_KV_SHARD_BITS),
                                type, req, req_len, expect, reply, reply_len,
                                0, NULL);
+}
+
+/* rpc_send_recv_owner for a caller that makes one exchange per attempt and carries its failed voters across them
+ * (K372 abandon: a silent owner must not be the first voter of every later attempt). The abandon type is not an
+ * identified request, so no same-identity resolve applies. */
+static int rpc_send_recv_owner_avoid(efs_ino_t ino, uint8_t type, const void *req,
+                                     uint32_t req_len, uint8_t expect, void *reply,
+                                     uint32_t reply_len, uint64_t *dead)
+{
+    return rpc_send_recv_shard_once(efs_export_shard_of(ino, EFS_KV_SHARD_BITS), type, req, req_len, expect,
+                                    reply, reply_len, 0, NULL, dead);
 }
 
 /* Client-admitted mutation (K5): admit the target shard for this mount's
@@ -2018,6 +2063,13 @@ static int create_request_rpc(struct efs_client_create_request *r,int probe)
         env_opid_trace = getenv("EFS_OPID_TRACE") != NULL;
         __atomic_store_n(&env_opid_trace_s, env_opid_trace, __ATOMIC_RELEASE);
     }
+    /* K372 (b): the probe, admission and ACK refresh may have used up the wait budget. An
+     * identity never sent is released with BUSY (nothing reached the server); a sent one keeps
+     * its recovery owner. The check precedes attempted=1, so a refused first send stays unattempted. */
+    if(!probe) {
+        if(!r->attempted && efs_client_rpc_past_deadline())return EFS_ERR_BUSY;
+        r->attempted=1;
+    }
     struct efs_msg_create_retained request=r->wire;
     request.probe=probe;
     struct efs_msg_create_retained_reply reply={0};
@@ -2064,6 +2116,8 @@ int efs_client_create_resume(struct efs_client_create_request *r,int probe_only)
     if(r->complete)return r->result;
     int rc=create_request_rpc(r,1);
     if(r->complete || probe_only || rc!=EFS_ERR_BUSY)return create_request_revocation(r,rc);
+    /* K372 (b): an identity whose wait ended unresolved is sealed or probed by the abandon exchange, never submitted. */
+    if(r->abandon)return EFS_ERR_BUSY;
     /* The parent read-index may be BUSY before the server can resolve the
      * dentry shard. This is a valid unresolved probe, not malformed proof.
      * Retain the identity and let the caller retry without submitting. */
@@ -2074,8 +2128,88 @@ int efs_client_create_resume(struct efs_client_create_request *r,int probe_only)
         r->admitted=1;
     }
     opid_refresh_ack(&r->wire.q);
-    r->attempted=1;
     return create_request_revocation(r,create_request_rpc(r,0));
+}
+
+/* K372: the verdict line, for a probe that completed: rc is the create's result. Called only once per identity. */
+static void efs_k372_log_known(const struct efs_client_create_request *r,int rc)
+{
+    fprintf(stderr,"k372: create verdict known: parent=%llu seq=%llu rc=%d\n",
+        (unsigned long long)r->wire.create.parent,(unsigned long long)r->wire.q.id.seq,rc);
+}
+/* K372 (b): the identity's wait ended unresolved. Seal it at the owner (EFS_MSG_RETAINED_ABANDON) until a verdict
+ * comes back or the deadline end_ms passes. EFS_K372_SEALED_RC (EIO): sealed for good, nothing was or will be created
+ * under this identity; the mount log says "abandoned, not created". EFS_OK or a recorded verdict (EXIST, OVERFLOW): the
+ * seal found the create applied or refused, and the receipt is probed for the result. EFS_ERR_IO: no verdict by end_ms,
+ * or the probe failed; the mount log says the outcome is unknown and the name may appear. From the first call on,
+ * r->abandon is set and efs_client_create_resume never submits CREATE_RETAINED for this identity again: a later drain
+ * (efs_pending_create_step) re-sends the abandon until a verdict, so the client never creates after it reported EIO. */
+/* The errno of a sealed identity: one constant (fable, D146/D152: EIO is the class's errno; the difference is in the log). */
+#define EFS_K372_SEALED_RC EFS_ERR_IO
+int efs_client_create_abandon(struct efs_client_create_request *r, uint64_t end_ms)
+{
+    if(!r || !r->active || r->complete || !r->wire.routed)return EFS_ERR_IO;
+    r->abandon=1;
+    uint64_t previous=efs_client_rpc_deadline_ms();
+    efs_client_rpc_set_deadline_ms(end_ms);
+    struct efs_msg_retained_abandon req;
+    memset(&req,0,sizeof(req));
+    req.kind=EFS_RETAINED_OP_CREATE;req.shard=r->wire.shard;req.q=r->wire.q;
+    /* Zeroed up front: the loop may not run when end_ms has passed on entry. */
+    struct efs_msg_retained_abandon_reply reply;
+    memset(&reply,0,sizeof(reply));
+    int rc=EFS_ERR_IO;
+    unsigned attempt=0;
+    /* K372 claim 5: a fenced mount (the latch, set by any FENCED reply) or a FENCED reply ends the exchange at once. */
+    while(!efs_client_rpc_past_deadline() && !efs_client_session_fenced()) {
+        memset(&reply,0,sizeof(reply));
+        int t=rpc_send_recv_owner_avoid(r->wire.create.parent,EFS_MSG_RETAINED_ABANDON,&req,sizeof(req),
+            EFS_MSG_RETAINED_ABANDON_REPLY,&reply,sizeof(reply),&r->dead_voters);
+        if(t==EFS_OK && reply.rpc.status==EFS_INODE_RPC_FENCED) {
+            efs_client_session_fence(EFS_ERR_FENCED);
+            break;
+        }
+        /* Every status without a verdict (BUSY, NOT_PRIMARY, ERROR) waits the standard pause and sends again until the
+         * deadline; the pause ends at the bound (rpc_writer_retry_pause). */
+        if(t==EFS_OK && reply.known)break;
+        if(rpc_writer_retry_pause(attempt++)!=EFS_OK)break;
+    }
+    if(!reply.known && efs_client_session_fenced()) {
+        efs_client_rpc_set_deadline_ms(previous);
+        return EFS_ERR_FENCED; /* no verdict: the identity stays unresolved and the drain drops it on the latch */
+    }
+    if(reply.known && reply.sealed) {
+        r->complete=1;r->result=EFS_K372_SEALED_RC;r->revoked=1;opid_end(r->slot);r->slot=-1;
+        rc=EFS_K372_SEALED_RC;
+        fprintf(stderr,"k372: create abandoned, not created: parent=%llu seq=%llu (this name will not appear from this call; a retry starts clean)\n",
+            (unsigned long long)r->wire.create.parent,(unsigned long long)r->wire.q.id.seq);
+    } else if(reply.known && reply.rpc.status==EFS_INODE_RPC_OK && reply.rpc.inode.ino && reply.generation) {
+        /* K372 fix 1b: the seal answered a receipt that created the name; it carries the inode, so no probe is needed */
+        r->inode=reply.rpc.inode;r->generation=reply.generation;
+        r->complete=1;r->result=EFS_OK;opid_end(r->slot);r->slot=-1;
+        rc=EFS_OK;
+        efs_k372_log_known(r,rc);
+    } else if(reply.known && reply.rpc.status==EFS_INODE_RPC_EXIST) {
+        /* K372 fix 1b: the receipt says the name existed before this create: the verdict is EXIST, no probe */
+        r->complete=1;r->result=EFS_ERR_EXIST;opid_end(r->slot);r->slot=-1;
+        rc=EFS_ERR_EXIST;
+        efs_k372_log_known(r,rc);
+    } else if(reply.known) {
+        /* D152 (wait and know): the receipt holds the verdict; repeat the probe, paced as the abandon is, until it resolves
+         * to the inode (OK) or the refusal, the fence latch is set, or the bound passes. Unresolved at the bound: EIO, the
+         * identity stays queued for the background settle (D145) and nothing is logged as a verdict. */
+        unsigned probe_attempt=0;
+        for(;;) {
+            if(efs_client_session_fenced())break; /* K372 fix 5: a fence that landed during the pause sends no probe */
+            (void)create_request_rpc(r,1);
+            if(r->complete || efs_client_session_fenced())break;
+            if(rpc_writer_retry_pause(probe_attempt++)!=EFS_OK)break;
+        }
+        rc=r->complete?r->result:(efs_client_session_fenced()?EFS_ERR_FENCED:EFS_ERR_IO);
+        if(r->complete)efs_k372_log_known(r,rc);
+    }
+    efs_client_rpc_set_deadline_ms(previous);
+    return rc;
 }
 
 int efs_client_create_reset(struct efs_client_create_request *r)
@@ -2083,6 +2217,12 @@ int efs_client_create_reset(struct efs_client_create_request *r)
     if(!r)return EFS_ERR_INVAL;
     if(r->active && !r->complete)return EFS_ERR_BUSY;
     memset(r,0,sizeof(*r));return EFS_OK;
+}
+/* Ends the identity's opid slot for a request that is dropped unresolved (the caller logs the outcome). */
+void efs_client_create_drop(struct efs_client_create_request *r)
+{
+    if(r->active && !r->complete)opid_end(r->slot);
+    memset(r,0,sizeof(*r));
 }
 int efs_client_create_cancel(struct efs_client_create_request *r)
 {
@@ -2470,6 +2610,7 @@ int efs_client_rpc_writer_view(efs_ino_t ino, uint64_t gen, uint32_t ci,
     return EFS_ERR_BUSY;
 }
 
+/* The standard retry pause. Its clock is efs_wait_now_ms, so the unit harnesses drive it with their own clock. */
 static int rpc_writer_retry_pause(unsigned attempt)
 {
     unsigned delay = EFS_BUSY_PACE_MS(attempt) * 1000u;
@@ -2477,9 +2618,7 @@ static int rpc_writer_retry_pause(unsigned attempt)
     if (efs_client_rpc_past_deadline())
         return EFS_ERR_BUSY;
     if (deadline) {
-        struct timespec ts;
-        clock_gettime(CLOCK_MONOTONIC, &ts);
-        uint64_t now = (uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u;
+        uint64_t now = efs_wait_now_ms();
         if (now >= deadline)
             return EFS_ERR_BUSY;
         uint64_t remaining = deadline - now;
@@ -2488,6 +2627,12 @@ static int rpc_writer_retry_pause(unsigned attempt)
     }
     usleep(delay);
     return efs_client_rpc_past_deadline() ? EFS_ERR_BUSY : EFS_OK;
+}
+
+/* The same pause for the retry loops outside this file (the unmount drain). */
+int efs_client_retry_pause(unsigned attempt)
+{
+    return rpc_writer_retry_pause(attempt);
 }
 
 /* K106: one exchange of an identical raft command or delegation read whose caller re-sends the same body to another voter when
@@ -5426,7 +5571,7 @@ static void session_revoke_progress(void *ctx,const char *stage,uint32_t done,ui
                           2ull*total);
 }
 
-static char g_session_end_reason[192];
+static char g_session_end_reason[320];
 
 const char *efs_client_session_end_reason(void)
 {
@@ -5619,8 +5764,9 @@ void efs_client_receipt_collector_stop(void)
 #define EFS_CLIENT_REVOKE_PARALLEL 16u
 int efs_client_session_end(void)
 {
-    if (!__atomic_load_n(&g_client.session_started,__ATOMIC_ACQUIRE) ||
-        efs_client_session_fenced())
+    /* K372 ruling: the fence latch is set by any one shard's FENCED reply, which does not prove every touched shard was
+     * fenced. The revoke runs even when latched; only a session that never started has nothing to revoke. */
+    if (!__atomic_load_n(&g_client.session_started,__ATOMIC_ACQUIRE))
         return EFS_OK;
     struct efs_opid id;
     int rc=efs_client_publication_id(1,&id);
@@ -5657,5 +5803,14 @@ int efs_client_session_end(void)
                  "revoke rc=%d phase=%s shard=%u touched=%u%s%s%s%s",rc,res.phase,res.shard,
                  res.ntouch,*stop?" reason=":"",*stop?res.reason:"",
                  *stop&&*res.waited?" waited=":"",*stop?res.waited:"");
+    if (rc!=EFS_OK) {
+        /* K372 ruling (a): an unclean unmount names the fence the operator must run (the L41 drain's wording). */
+        char hex[2*EFS_OPID_UUID_LEN+1];
+        for (unsigned i=0;i<EFS_OPID_UUID_LEN;i++)
+            snprintf(hex+2*i,3,"%02x",id.client_uuid[i]);
+        size_t at=strlen(g_session_end_reason);
+        snprintf(g_session_end_reason+at,sizeof(g_session_end_reason)-at,
+                 "; the name may appear until the operator fences: efs-mgmt raft-session NODE:PORT fence %s (NODE:PORT: any live member)",hex);
+    }
     return rc;
 }

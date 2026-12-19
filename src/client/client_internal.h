@@ -415,6 +415,8 @@ int efs_client_session_start(void);
 int efs_client_session_check(void);
 void efs_client_session_forget(uint32_t shard);
 void efs_client_session_fence(int rc);
+/* The standard retry pause (busy pace, ends at the rpc deadline) for retry loops outside inode_rpc.c. */
+int efs_client_retry_pause(unsigned attempt);
 int efs_client_session_fenced(void);
 /* D92: EFS_OK while this mount may use a cache right; asks the session's owner group at most once per D64 budget. */
 int efs_client_session_usable(void);
@@ -468,6 +470,8 @@ struct efs_client_create_request {
     struct efs_inode inode;
     uint64_t generation;
     int slot,active,attempted,admitted,complete,result,revoked;
+    int abandon; /* K372 (b): the abandon exchange has started; the identity is never submitted again */
+    uint64_t dead_voters; /* K372: voters (bit n-1 = node n) that did not answer this identity's abandon; carried across attempts */
 };
 /* Wait until an identity ends or max_ms passes (admission retry pacing). */
 void efs_client_opid_wait(unsigned max_ms);
@@ -484,6 +488,8 @@ int efs_client_create_begin(struct efs_client_create_request *,efs_ino_t,
 int efs_client_create_resume(struct efs_client_create_request *,int probe_only);
 int efs_client_create_reset(struct efs_client_create_request *);
 int efs_client_create_cancel(struct efs_client_create_request *);
+int efs_client_create_abandon(struct efs_client_create_request *,uint64_t end_ms);
+void efs_client_create_drop(struct efs_client_create_request *);
 int efs_client_create_stage_open_result(const struct efs_client_create_request *);
 int efs_client_stage_is_open(efs_ino_t);
 /* Local capacity refusal is nonblocking and leaves the request inactive:

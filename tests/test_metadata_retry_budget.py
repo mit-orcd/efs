@@ -43,6 +43,8 @@ static int fake_sleep(unsigned us){now+=us/1000;sleeps++;return 0;}
 static void test_free(void*p){if(p)freed++;free(p);}
 #define free test_free
 #define clock_gettime fake_clock
+static uint64_t efs_wait_now_ms(void){struct timespec ts;clock_gettime(CLOCK_MONOTONIC,&ts);return (uint64_t)ts.tv_sec*1000u+(uint64_t)ts.tv_nsec/1000000u;} /* K372: the injectable clock, through this harness's clock */
+#define raft_voter_conn_avoid(sh,nid,skip,dead) raft_voter_conn_skip((sh),(nid),(skip)) /* K372: the carried-mask picker; this unit has no mask */
 #define usleep fake_sleep
 static struct efs_conn *efs_client_conn_get(efs_node_id_t n){if(failover==3 && n==2){routing_sends++;return NULL;}connection.node=n;return &connection;}
 static struct efs_conn *raft_voter_conn_skip(uint32_t s,efs_node_id_t*n,efs_node_id_t skip){(void)s;*n=read_stale_loop?(skip==1?3:1):(failover&&skip==2)?3:1;connection.node=*n;return &connection;}

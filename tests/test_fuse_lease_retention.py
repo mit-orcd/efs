@@ -119,6 +119,8 @@ static _Thread_local uint64_t mock_deadline;
 uint64_t efs_client_rpc_deadline_ms(void){return mock_deadline;}
 void efs_client_rpc_set_deadline_ms(uint64_t deadline){mock_deadline=deadline;}
 static int efs_pending_create_drain(void){return EFS_OK;}
+static void efs_pending_create_stop_drain(void){} /* K372 ruling: efs_open_retry_stop drains to its bound (not under test here) */
+void efs_pending_create_reopen(void){} /* K372 fix 7: efs_open_retry_start reopens the latch */
 static uint64_t stats_now_ms(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (uint64_t)t.tv_sec*1000+t.tv_nsec/1000000;}
 int efs_client_rpc_past_deadline(void){return mock_deadline && stats_now_ms()>=mock_deadline;}
 '''+s[w:x]

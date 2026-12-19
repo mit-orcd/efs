@@ -281,6 +281,11 @@ enum efs_msg_type {
      * earlier incarnation (verify, then one barrier); layout below. */
     EFS_MSG_DATA_PROVE = 183,
     EFS_MSG_DATA_PROVE_REPLY = 184,
+    /* K372 (b), fable's ruling: one abandon message for a retained namespace operation (kind names it; create
+     * first, unlink (K126) later as a second kind). Layout below. 185/186 are taken by K372; the times-fix bundle and
+     * claude/k398-fence-2 use no number in 185..186. */
+    EFS_MSG_RETAINED_ABANDON = 185,
+    EFS_MSG_RETAINED_ABANDON_REPLY = 186,
     /* K33 live client view: this node's committed membership record, for a
      * mounted client to install a later revision without a remount
      * (efs/member_view.h). No request payload; reply
@@ -485,7 +490,7 @@ struct efs_msg_pack_compact_reply {
  * 13 = a lock request carries the mount's request order, a lock record stores it (K226);
  * 14 = explicit termination attestation for a fenced UUID and epoch (K236);
  * 24 = the writer-view reply's fence history carries complete_from (K208). */
-#define EFS_PROTOCOL_VERSION 25u /* K363: fragment checksums are 8 bytes */
+#define EFS_PROTOCOL_VERSION 26u /* K363: fragment checksums are 8 bytes; K372: retained abandon (185/186); shared with times-fix and K398 */
 /* features bit: the declaring end is a daemon (peer_pool.c); a client declares 0. */
 #define EFS_HELLO_F_SERVER 1ull
 struct efs_msg_client_hello { uint8_t magic[4]; uint32_t version; uint64_t features; };
@@ -1470,6 +1475,22 @@ struct efs_msg_create_retained_reply {
     uint64_t generation;
     uint32_t shard;
     uint8_t routed, known;
+};
+
+/* K372 (b): the client gives up on a retained operation it sent and asks the member to seal its identity. The identity
+ * is the operation's opid request q at shard (the same key host_create_refuse uses for CREATE). kind = EFS_RETAINED_OP_CREATE.
+ * Reply: sealed=1 means a durable verdict is committed through the log (applied, or refused for good: the held entry
+ * can never apply after it); known=1 means a receipt was found and rpc carries its verdict. Neither means no answer. */
+#define EFS_RETAINED_OP_CREATE 1
+struct efs_msg_retained_abandon {
+    uint8_t kind, routed, pad[2]; /* routed: forwarded once by a member that lacks the child's group */
+    uint32_t shard;
+    struct efs_opid_req q;
+};
+struct efs_msg_retained_abandon_reply {
+    struct efs_msg_inode_reply rpc;
+    uint64_t generation; /* K372 fix 1b: a receipt's FileID generation, with the inode (rpc.inode) when known and created */
+    uint8_t sealed, known;
 };
 
 /* One supported page layout. Byte and logical-key scan bounds are fixed,

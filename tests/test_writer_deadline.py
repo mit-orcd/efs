@@ -19,6 +19,7 @@ static int fake_clock(int id,struct timespec *ts) {
 }
 static int fake_sleep(unsigned us) { slept+=us;now+=us/1000;return 0; }
 #define clock_gettime fake_clock
+static uint64_t efs_wait_now_ms(void){struct timespec ts;clock_gettime(CLOCK_MONOTONIC,&ts);return (uint64_t)ts.tv_sec*1000u+(uint64_t)ts.tv_nsec/1000000u;} /* K372: the injectable clock, through this harness's clock */
 #define usleep fake_sleep
 ''' + function + r'''
 int main(void) {

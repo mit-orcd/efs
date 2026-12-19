@@ -22426,6 +22426,80 @@ void server_raft_host_create_retained(const struct efs_msg_create_retained *requ
     if(!out->known && rc!=EFS_ERR_AGAIN)out->rpc=submitted;
 }
 
+/* K372 (b): seal a retained operation's identity on its shard through the log, so its held CREATE can never apply.
+ * Waits through host_create_refuse until K415 lands host_wait_own_proposal; the switch is this one line. */
+static int host_abandon_seal(struct efs_raft_host *h,uint32_t shard,const struct efs_opid_req *q,int *hint)
+{
+    int rc=host_create_refuse(h,shard,q,EFS_ERR_STALE,hint);
+    /* K372: the member's record that the seal was applied (rc is the apply's verdict); the red driver orders a held create after it */
+    efs_telemetry_printf(h->telemetry,"k372: seal applied shard=%u rc=%d\n",(unsigned)shard,rc);
+    return rc;
+}
+
+/* The seal's verdict is the operation's verdict: a receipt already recorded (created, exists, or too large) answers
+ * for it, and only a seal applied now sets sealed. BUSY and NOT_PRIMARY are not verdicts: an error status, known 0. */
+static void host_abandon_map(int rc,int hint,struct efs_msg_retained_abandon_reply *out)
+{
+    if(rc==EFS_OK || rc==EFS_ERR_STALE || rc==EFS_ERR_EXIST || rc==EFS_ERR_OVERFLOW) {
+        out->known=1;out->sealed=rc==EFS_ERR_STALE;out->rpc.status=EFS_INODE_RPC_OK;
+    } else set_inode_rc(&out->rpc,rc,hint);
+}
+
+/* K372 claim 1: an abandon this member cannot answer goes to a peer that hosts the child's group. One hop only: a
+ * forwarded request (routed=1) is answered NOT_PRIMARY by any member that lacks the group, so it cannot chain. Each
+ * hosting peer is asked once (K372 fix 6). */
+static void host_retained_abandon_forward(struct efs_raft_host *h,const struct efs_msg_retained_abandon *request,
+                                          struct efs_msg_retained_abandon_reply *out,uint8_t group)
+{
+    struct efs_msg_retained_abandon fwd=*request;
+    int n=__atomic_load_n(&h->n,__ATOMIC_ACQUIRE);
+    out->rpc.status=EFS_INODE_RPC_NOT_PRIMARY;
+    if(request->routed)return;
+    fwd.routed=1;
+    /* K372 fix 6: every member that hosts the group, once, in id order: a refusal moves on, never back */
+    for(int peer=0;peer<n;peer++) {
+        if(peer==h->raft_id || !host_peer_hosts(h,peer,&group,1))continue;
+        if(host_inode_rpc_peer(h,peer,EFS_MSG_RETAINED_ABANDON,&fwd,sizeof(fwd),
+                EFS_MSG_RETAINED_ABANDON_REPLY,out,sizeof(*out))==0 &&
+           out->rpc.status!=EFS_INODE_RPC_NOT_PRIMARY)return;
+        memset(out,0,sizeof(*out));out->rpc.status=EFS_INODE_RPC_NOT_PRIMARY;
+    }
+}
+/* K372 fix 1b: a known seal answers its receipt, so the client needs no probe. The receipt's inode and generation go in
+   the reply: a created name answers OK with its inode, an existing one EXIST. Nothing is read when the seal was applied now. */
+static void host_abandon_receipt(struct efs_raft_host *h,const struct efs_msg_retained_abandon *request,
+                                 struct efs_msg_retained_abandon_reply *out)
+{
+    struct efs_opid_reply receipt;
+    if(host_opid_replay(h,request->shard,&request->q,&receipt)<=0)return;
+    host_opid_reply_ino(h,0,"",&receipt,0,&out->rpc);
+    if(out->rpc.status==EFS_INODE_RPC_OK && receipt.rc==EFS_OK && receipt.ino) {
+        struct efs_meta_row row;
+        out->generation=1;
+        if(efs_meta_apply_get_inode(h->kv,receipt.ino,&row)==EFS_OK)out->generation=row.generation;
+    }
+}
+void server_raft_host_retained_abandon(const struct efs_msg_retained_abandon *request,
+                                       struct efs_msg_retained_abandon_reply *out)
+{
+    struct efs_raft_host *h=__atomic_load_n(&g_host,__ATOMIC_ACQUIRE);int hint=-1,rc;
+    memset(out,0,sizeof(*out));out->rpc.status=EFS_INODE_RPC_INVAL;
+    if(!h || !host_accepting(h)){set_inode_rc(&out->rpc,EFS_ERR_NOT_PRIMARY,-1);return;} /* stopping: not this member, no hint */
+    if(!request || request->kind!=EFS_RETAINED_OP_CREATE || request->shard>EFS_KV_SHARD_MASK ||
+       !efs_opid_req_valid(&request->q) || !request->q.id.session_epoch || request->q.ack>=request->q.id.seq)return;
+    if(!host_hosts(h,efs_raft_shard_group(request->shard))) {
+        /* K372 claim 1: the owner of the parent need not host the child's group; forward it as CREATE does (one hop). */
+        host_retained_abandon_forward(h,request,out,efs_raft_shard_group(request->shard));
+        return;
+    }
+#if EFS_FAULTS
+    host_fault_hold_file("EFS_FAULT_ABANDON_HOLD_FILE"); /* K372 red: hold the seal so the drain runs unresolved */
+#endif
+    rc=host_abandon_seal(h,request->shard,&request->q,&hint);
+    host_abandon_map(rc,hint,out);
+    if(out->known && !out->sealed)host_abandon_receipt(h,request,out);
+}
+
 static int host_namespace_capacity(const char *phase, uint32_t used)
 {
     efs_telemetry_log(0, "raft-host: namespace-capacity phase=%s used=%u limit=%u "

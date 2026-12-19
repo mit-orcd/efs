@@ -213,6 +213,10 @@ int efs_client_lease_reset(struct efs_client_lease_request *r)
 int efs_client_create_cancel(struct efs_client_create_request *r) { (void)r; return EFS_OK; }
 int efs_client_create_reset(struct efs_client_create_request *r) { (void)r; return EFS_OK; }
 int efs_client_create_resume(struct efs_client_create_request *r, int probe) { (void)r; (void)probe; return EFS_OK; }
+int efs_client_create_abandon(struct efs_client_create_request *r, uint64_t end_ms) { (void)r; (void)end_ms; return EFS_ERR_IO; }
+void efs_client_create_drop(struct efs_client_create_request *r) { (void)r; }
+int efs_client_session_fenced(void) { return 0; } /* the drain's fenced check (open.c) */
+int efs_client_retry_pause(unsigned attempt) { (void)attempt; return EFS_ERR_IO; } /* the drain's pause (open.c): the bound passed */
 int efs_client_rpc_getchunks_fileid(efs_export_id_t ex, efs_ino_t ino, uint64_t gen, uint32_t start,
                                     struct efs_chunk_rec *recs, uint32_t *count, uint64_t *out)
 {

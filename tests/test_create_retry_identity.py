@@ -17,6 +17,9 @@ def function(name):
 code = r'''
 #include "efs/metrics.h"
 #include "efs/protocol.h"
+#include <time.h>
+static __attribute__((unused)) uint64_t efs_wait_now_ms(void){struct timespec ts;clock_gettime(CLOCK_MONOTONIC,&ts);return (uint64_t)ts.tv_sec*1000u+(uint64_t)ts.tv_nsec/1000000u;} /* K372: the injectable clock, through this harness's clock */
+#define raft_voter_conn_avoid(sh,nid,skip,dead) raft_voter_conn_skip((sh),(nid),(skip)) /* K372: the carried-mask picker; this unit has no mask */
 static void vic_mut(uint64_t i) __attribute__((unused));static void vic_mut(uint64_t i){(void)i;}
 static void vic_note(const struct efs_inode *n) __attribute__((unused));static void vic_note(const struct efs_inode *n){(void)n;}
 static __attribute__((unused)) void efs_setting_u64(const char *n, unsigned long long v) { (void)n; (void)v; }
@@ -107,7 +110,7 @@ static void efs_client_rpc_set_deadline_ms(uint64_t d){(void)d;}
 '''
 code += '\n'.join(function(n) for n in ['rpc_status_to_efs','stale_retryable','stale_names_other','stale_to_caller','opid_suffix','rpc_forget_leader','rpc_retry_peer','rpc_type_mutates','rpc_identified','rpc_req_ident','rpc_resolve_ms','rpc_send_recv_shard_once'])
 code += r'''
-static int rpc_send_recv_dual_once(uint8_t type,const void *req,uint32_t len,uint8_t expect,void *reply,uint32_t size,int unused){(void)unused;return rpc_send_recv_shard_once(1,type,req,len,expect,reply,size,0,NULL);}
+static int rpc_send_recv_dual_once(uint8_t type,const void *req,uint32_t len,uint8_t expect,void *reply,uint32_t size,int unused){(void)unused;return rpc_send_recv_shard_once(1,type,req,len,expect,reply,size,0,NULL,NULL);}
 '''
 code += '\n'.join(function(n) for n in ['rpc_resolve_identified','rpc_send_recv_shard','rpc_send_recv_owner'])
 code += r'''
@@ -149,7 +152,7 @@ int main(void){
   struct timespec ts;clock_gettime(CLOCK_MONOTONIC,&ts);
   deadline_ms=(uint64_t)ts.tv_sec*1000u+(uint64_t)ts.tv_nsec/1000000u+30000;
   sends=appends=0;struct efs_msg_inode_reply r;active=1;
-  assert(rpc_send_recv_shard_once(1,EFS_MSG_INODE_APPEND,packet,sizeof(packet),EFS_MSG_INODE_APPEND_REPLY,&r,sizeof(r),0,NULL)==EFS_OK);
+  assert(rpc_send_recv_shard_once(1,EFS_MSG_INODE_APPEND,packet,sizeof(packet),EFS_MSG_INODE_APPEND_REPLY,&r,sizeof(r),0,NULL,NULL)==EFS_OK);
   assert(appends==want[run].sends&&stamped[0]>25000&&stamped[0]<=30000);
   for(unsigned i=0;i<appends;i++)assert(flagged[i]==want[run].flags[i]);
   for(unsigned i=1;i<appends;i++)assert(stamped[i]<=stamped[i-1]-1000&&stamped[i]>stamped[i-1]-5000);
@@ -160,7 +163,7 @@ int main(void){
   unsigned char packet[APPEND_LEN];memset(packet,0,sizeof(packet));
   ((struct efs_msg_inode_append*)packet)->remaining_ms=77;
   deadline_ms=past;mode=9;sends=appends=0;struct efs_msg_inode_reply r;
-  assert(rpc_send_recv_shard_once(1,EFS_MSG_INODE_APPEND,packet,sizeof(packet),EFS_MSG_INODE_APPEND_REPLY,&r,sizeof(r),0,NULL)==EFS_OK);
+  assert(rpc_send_recv_shard_once(1,EFS_MSG_INODE_APPEND,packet,sizeof(packet),EFS_MSG_INODE_APPEND_REPLY,&r,sizeof(r),0,NULL,NULL)==EFS_OK);
   assert(appends==1&&stamped[0]==0&&flagged[0]==0);
  }
  deadline_ms=0;active=0;

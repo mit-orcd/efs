@@ -17,6 +17,10 @@ int efs_meta_apply_create_refusal(struct efs_kv *kv,uint32_t shard,
     struct efs_opid_reply reply;int rc=efs_meta_apply_opid_probe(kv,shard,&q->id,&reply);
     if(rc<0)return rc;
     if(rc)return reply.rc;
+    /* efs_session_accept refuses with FENCED or UNREGISTERED (session.c efs_session_accept_floor), never STALE, so a
+     * refused seal returns an error and writes nothing; the host maps it to an error status, not to sealed. The held
+     * CREATE runs the same check (create_file_batch, lease_uuid) for the same uuid and epoch on the shard it applies on,
+     * and the check only tightens (reject_below and established only rise), so that CREATE can never apply after it. */
     rc=efs_session_accept(kv,shard,q->id.client_uuid,q->id.session_epoch);
     if(rc!=EFS_OK)return rc;
     uint8_t k[EFS_KV_KEY_MAX],v[EFS_OPID_VAL_MAX];struct efs_kv_item item;

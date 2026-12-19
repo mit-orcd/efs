@@ -350,6 +350,7 @@ PLAIN_OK = {
     'server_raft_host_inode_reaped': (1, 'NOT_FOUND is followed by the explicit intent probe (efs_txn_key_busy) in the next lines'),
     'host_lookup_plan_group': (1, 'a routing hint only; the lookup itself runs through the resolving reader'),
     'host_retained_create_proof': (1, 'reads the row of an already created receipt (receipt.ino); absence is a plain miss of the proof'),
+    'host_abandon_receipt': (1, 'K372 fix 1b: reads the row of the receipt a known seal answered (receipt.ino); absence leaves the reply without an inode and the client probes'),
     'host_dir_migrate_txn': (1, 'migration of an existing directory under the spread pass; the row exists before the pass names it'),
     'host_dir_migrate': (1, 'same: an existing directory; absence means the migration is moot'),
     'host_dir_spread_pass': (2, 'same: scans existing SPLITTING directories; absence skips, and after FINISH a failed read notes the directory again'),
