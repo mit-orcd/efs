@@ -68,8 +68,12 @@ for it all".
 1. The machine that implements the fix: the fix and its regression test, red on the old
    code and green on the change, then `make test` (the fast unit tests). For threaded code also the
    thread-sanitizer entries of the touched files.
-2. Worker, on a mini cluster host: `make test-long` (the slow unit tests, which start
-   their own small clusters), then the four POSIX suites; result on the board.
+2. Worker: `make test-long` (the slow unit tests, which start their own small
+   clusters), then the four POSIX suites on the standing cluster `orcd-mini-chain` on
+   node9900 and node9901 (user: "lets also add a standing cluster to worker (2) for
+   testing node9900/node9901", and "New one beside it": a new cluster beside the live
+   `orcd-mini`, which stays untouched; stores under `/data1/efs/runs/chain-mini/`).
+   Result on the board.
 3. Two standing testers, at the same time: 3a on the TCP medium cluster, 3b on the
    RDMA medium cluster. Each deploys the commit, mounts from `fstor007`, runs the POSIX
    suites and the regression test, and posts the result in the same thread. Both mount
