@@ -1992,6 +1992,31 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+### D166 — Packed containers move to alpha 1.3; 1.1 keeps one file per fragment, payload only, header in the file name, 4 KiB lengths (user, Dec 19)
+
+Amends D124 and narrows D161. Relayed by fable, typed by the user in its session, verbatim:
+- "i have a feeling i want to push this container stuff to alpha 1.3 and in 1.1 first fix the fragments as they are and optimize"; asked to confirm: "yes, i think i didn't think wel about the d124, lets move containers to 1.3".
+- "that also means for 1.1 we are going to store the header data in the file name".
+- "a file of 65kib becomes a fragments of 64kib and 4kib / a file of 31kib becomes a fragment of 32kib / a file of 38kib becomes fragments of 32kib and 8kib / etc... it's simply 64kib is the largest fragment"; on 2^n sizes or any 4 KiB multiple: "ok, multiples of 4kib, tell the tech lead".
+- On the split rule: "i take your approach then optimixed for less write amp".
+
+Effect:
+1. Packed fragment containers (D124, the container part of K351) move to alpha 1.3, beside io_uring. D124's "build packed containers directly" no longer holds for 1.1.
+2. The 1.1 layout is option 1 of Dec 13 (K351, wave 529). No record page: the file is the payload only (65,536 B for a full fragment). Identity and the 8-byte payload checksum go in the file name. A new version is a new name. An old-layout store is refused at start-up (no compatibility).
+3. Fragment lengths: the bytes a fragment needs, rounded up to 4 KiB; 64 KiB is the largest of 16 lengths. The true length is in the file name or comes from metadata. An all-zero fragment is not stored (K422). The parity fragment is as long as the longest data fragment of its chunk.
+4. Split rule, the mix. The wording "optimised for less write amp" is the user's; mapping it to the mix is fable's reading, and the user may correct it.
+   - A chunk of up to 64 KiB is one data fragment plus an identical parity copy, on two members: one read from one member, twice the rounded length.
+   - A chunk above 64 KiB and up to 128 KiB splits evenly over the two data fragments, each rounded up to 4 KiB, with parity of the same length: 68 KiB is 36+36+36 = 108 KiB.
+   - Full 128 KiB chunks stay 64+64+64.
+5. Space over three members, by this rule: 31 KiB file 64 KiB (today 204 KiB); 38 KiB 80 KiB; 65 KiB 64+4+64 = 132 KiB; 68 KiB 108 KiB; 128 KiB 192 KiB.
+6. Cost to state in the design note: with an even split the split point depends on the chunk's length, so a chunk that grows past 64 KiB, or within 64 to 128 KiB, is rewritten under a new name. That cost applies to append-heavy files.
+7. 1.1 also keeps from D161: the smaller checksum, dd with 1 MiB blocks close to the drive, and the speed work Grok measured (K339 one writer, K424 readers, small-file round trips and syncs, the PUT admission lock).
+8. The 1.1 design work is the design note's seven open points: callers that know generation and checksum, short fragments, the dropped bound digest, crash points, packed segments, old-layout refusal, and measurement with the real sync calls. Power loss, scrub and a real efsd were not measured for this layout.
+9. Owed before the design is final (K350): on node9900 (32 KiB stripe unit) and node9901 (16 KiB), fill a store with mixed 4 KiB-multiple lengths and count stranded free extents. If stranding shows, round up to the stripe unit on that host.
+10. Open with the user, not decided: whether the 2^32-items-per-node proof in 1.1 covers metadata items only. With one file per fragment, the data side cannot reach 2^32 items per node cheaply.
+
+Rows: K351 (split), K350, K422.
+
 ### D165 — Grok's defects get K rows and 1.0 release-note lines; fixes go to 1.2 (user, Dec 19)
 
 Relayed by fable, typed by the user in its session, verbatim: "ah yes, if grok has more defects, we need \"K\" if not exist yet and mention them in release notes of 1.0. the fixing goes to 1.2".
