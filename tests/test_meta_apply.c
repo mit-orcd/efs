@@ -9535,6 +9535,7 @@ static void test_k372_seal_before_late_create(void)
           "K372: a late CREATE is refused with the sealed verdict");
     CHECK(efs_meta_apply_lookup(kv,EFS_ROOT_INO,"k372-sealed",&d)==EFS_ERR_NOT_FOUND,
           "K372: the name is absent after the caller's EIO");
+    printf("K372 seal (sealed opid): late CREATE refused with the sealed verdict, name absent\n");
     /* boundary: a different opid for the same name is an ordinary create; only the sealed opid is refused */
     q.id.seq=2;
     CHECK(efs_meta_apply_create_file_log_pending(kv,&g_at,EFS_ROOT_INO,S_IFREG|0644,"k372-sealed",want,
@@ -9542,6 +9543,7 @@ static void test_k372_seal_before_late_create(void)
           "K372 boundary: a different opid for the sealed name is an ordinary create");
     CHECK(efs_meta_apply_lookup(kv,EFS_ROOT_INO,"k372-sealed",&d)==EFS_OK,
           "K372 boundary: the ordinary create's name is present");
+    printf("K372 boundary (different opid, same name, after the seal): ordinary create applied, name present\n");
     /* mutant: no seal reaches the log; the same late CREATE on a fresh store */
     struct efs_kv *mk=efs_kv_mem_create();
     CHECK(efs_meta_apply_init(mk,T0)==EFS_OK,"init k372 mutant");
@@ -9556,6 +9558,8 @@ static void test_k372_seal_before_late_create(void)
         return;
     }
     CHECK(rc==EFS_OK && mino,"K372 mutant: the unsealed late CREATE applies and the name appears");
+    printf("K372 seal mutant (seal row never applied; harness-only: the refusal call is not made): "
+           "name appears = RED (create rc %d)\n", rc);
 }
 
 static void run_init(int argc, char **argv)
