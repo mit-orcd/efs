@@ -259,7 +259,7 @@ Historical October 22 legend (retained):
 | K133 | Stores grow without bound while mounted clients rewrite one chunk | server, storage / collection of rejected and replaced objects | VERIFIED | yes | [K133](k/K133.md) |
 | K134 | A writer is starved beside a continuous utimens loop on its file | client, metadata / fairness between a publication and a metadata transaction | VERIFIED | no | [K134](k/K134.md) |
 | K135 | A refused full-chunk PUT leaves its cache entry clean, never retried | client, data safety / write-back cache | VERIFIED | yes | [K135](k/K135.md) |
-| K136 | An apply reads the other Raft group: members diverge at one index | server, metadata / replicated state machine determinism | VERIFIED | yes | [K136](k/K136.md) |
+| K136 | An apply reads the other Raft group: members diverge at one index | server, metadata / replicated state machine determinism | VERIFY | yes | [K136](k/K136.md) |
 | K137 | Two mounts appending to shared files stall and fail with EIO | client, metadata / append reservation between two sessions | VERIFIED | yes | [K137](k/K137.md) |
 | K138 | Unlink or rmdir racing the start of a directory split returns EIO once | server, metadata / directory split | VERIFIED | no | [K138](k/K138.md) |
 | K139 | A member deletes a fragment for any well-formed ticket from any peer | server, storage / trust of orphan delete requests | VERIFIED | yes | [K139](k/K139.md) |
@@ -357,7 +357,7 @@ Historical October 22 legend (retained):
 | K231 | open() with O_CREAT and O_TRUNC returns EIO on one mount while it renames over two names and other threads open and write them: the member refuses the mount's metadata reports | client and server, metadata report after rename beside open and write on one mount (errno on a healthy cluster) | VERIFIED | yes | [K231](k/K231.md) |
 | K232 | On a mount made within about 1 s of a new cluster's formation the first fsync() of a new file takes 0.8 or 1.6 s: the client paces its retries while one metadata group has no leader, and pauses before following a leader hint | client, session commands: paced retries on "not the leader" (time; no errno) | VERIFIED | no | [K232](k/K232.md) |
 | K233 | `raft-session fence` exits 0 while leases or append reservations of the killed session's earlier epoch remain: another mount's O_APPEND write() keeps failing until a per-shard command | operator tool, session revoke: a later fence does not resume a failed cleanup (operator-visible; a per-shard command ends it) | VERIFIED | no | [K233](k/K233.md) |
-| K234 | An orderly unmount can return before files written without fsync() are stored: on the next mount they are short or missing, with no error | client, unmount drain (stored data loss, one mount, healthy cluster) | VERIFIED | yes | [K234](k/K234.md) |
+| K234 | An orderly unmount can return before files written without fsync() are stored: on the next mount they are short or missing, with no error | client, unmount drain (stored data loss, one mount, healthy cluster) | VERIFY | yes | [K234](k/K234.md) |
 | K235 | A lock taken with fcntl(F_OFD_SETLK) is not released when its open file description is closed: other processes stay refused | client, open file description locks: release at close (one mount and two mounts) | VERIFIED | yes | [K235](k/K235.md) |
 | K236 | A pwrite() that one mount has not flushed is stored over another mount's later, fsync()ed write to the same chunk; a write() is not seen by another mount until fsync(), close() or memory pressure | client, write cache across mounts: order and visibility of write() between two mounts (wrong data stored on a healthy cluster) | FIXED | yes | [K236](k/K236.md) |
 | K237 | fsync() returns -1 within tens of milliseconds on a healthy cluster while another mount rewrites the same file: the mount gives a REPORT up at its retry stage after one busy answer | client, metadata REPORT retry loop: a busy answer returned to the caller without a wait (errno on a healthy cluster, seen once) | VERIFIED | yes | [K237](k/K237.md) |
@@ -546,7 +546,7 @@ Historical October 22 legend (retained):
 | K420 | the peer pool refuses a peer in cooldown before looking at connections already open to it | server forwarding, connection pool (src/common/peer_pool.c) | OPEN | no | [K420](k/K420.md) |
 | K421 | the client follows a NOT_PRIMARY hint with no pause, so two members naming each other loop at network speed | client routing (src/client/inode_rpc.c rpc_send_recv_shard) | OPEN | no | [K421](k/K421.md) |
 
-Current counts: 20 FIXED / 214 VERIFIED / 50 VERIFY / 11 CLOSED / 9 DECIDED / 117 OPEN (421 rows).
+Current counts: 20 FIXED / 212 VERIFIED / 52 VERIFY / 11 CLOSED / 9 DECIDED / 117 OPEN (421 rows).
 <!-- K-REGISTER:END -->
 
 
