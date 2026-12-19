@@ -66,6 +66,12 @@ def release(fifo, byte):
     return True
 
 
+def closefd(name):
+    """Close the descriptor the global NAME holds, then clear the name so the finally block cannot close a reused number."""
+    os.close(globals()[name])
+    globals()[name] = None
+    return 0
+
 def expect(cell, what, got, want):
     if got != want:
         failed.append(f'{cell}: {what}: got {got!r}, want {want!r}')
@@ -100,7 +106,7 @@ try:
             assert os.pwrite(fd, x, 2 * BLK) == PAGE
             if cell == 'unseen-reported':
                 give.write_text('2\n')
-            closed = call(lambda: os.close(fd) or 0)
+            closed = call(lambda: closefd('fd') or 0)
             print(f'{cell}: close of the writer (no fsync) returned {closed}')
             if cell == 'unseen':
                 expect(cell, 'close of the writer before any loss', closed, 0)
@@ -161,7 +167,7 @@ try:
                 expect(cell, 'fresh mount: bytes below the lost byte', f.read(PAGE), x)
                 f.seek(2 * BLK)
                 expect(cell, 'fresh mount: nothing at or past the lost byte', f.read(PAGE), b'')
-            expect(cell, 'close', call(lambda: os.close(fd) or 0), 0)
+            expect(cell, 'close', call(lambda: closefd('fd') or 0), 0)
             continue
         if cell in ('put-fails', 'put-fails-stop'):
             # The PUT of chunk 2 is in flight when its record is given up, and then fails: one EIO, then success.
@@ -209,8 +215,8 @@ try:
                 stopped[:] = []
                 expect(cell, 'first fsync answers within the timer plus the flush bound (45 s)', elapsed < 45, True)
                 expect(cell, 'fsync of the writing descriptor answers an error', res.get('fd') in ('EIO', 'EBUSY', 'ETIMEDOUT', 'EAGAIN', 'EFS_ERR_BUSY'), True)
-                expect(cell, 'close of the second descriptor', call(lambda: os.close(other) or 0), 0)
-                expect(cell, 'close of the writing descriptor', call(lambda: os.close(fd) or 0), 0)
+                expect(cell, 'close of the second descriptor', call(lambda: closefd('other') or 0), 0)
+                expect(cell, 'close of the writing descriptor', call(lambda: closefd('fd') or 0), 0)
                 fresh = Mount(c, 3, 'fresh-stop')
                 with open(fresh.path / cell, 'rb') as f:
                     f.seek(2 * BLK)
@@ -221,10 +227,10 @@ try:
             expect(cell, 'second descriptor, then', call(lambda: os.fsync(other) or 0), 0)
             expect(cell, 'writing descriptor, after its one EIO', call(lambda: os.fsync(fd) or 0), 0)
             expect(cell, 'read of the stored bytes', call(os.pread, fd, PAGE, 2 * BLK), stored)
-            expect(cell, 'close of the second descriptor', call(lambda: os.close(other) or 0), 0)
+            expect(cell, 'close of the second descriptor', call(lambda: closefd('other') or 0), 0)
             expect(cell, 'write after', call(lambda: os.pwrite(fd, y, 0) or 0), PAGE)
             expect(cell, 'fsync after write', call(lambda: os.fsync(fd) or 0), 0)
-            expect(cell, 'close', call(lambda: os.close(fd) or 0), 0)
+            expect(cell, 'close', call(lambda: closefd('fd') or 0), 0)
             continue
         other_fd = os.open(path, os.O_RDONLY) if cell == 'two-open' else None
         give.write_text('2\n')
@@ -236,7 +242,7 @@ try:
             expect(cell, 'second descriptor, then', call(lambda: os.fsync(other_fd) or 0), 0)
             expect(cell, 'first descriptor, then', call(lambda: os.fsync(fd) or 0), 0)
             expect(cell, 'read on the second descriptor', call(os.pread, other_fd, PAGE, 2 * BLK), stored)
-            expect(cell, 'close of the second descriptor', call(lambda: os.close(other_fd) or 0), 0)
+            expect(cell, 'close of the second descriptor', call(lambda: closefd('other_fd') or 0), 0)
         elif cell in ('refused-discard', 'probe-120'):
             # D86: the refused copy is discarded; each open description gets its one EIO (the writing one above), then 0.
             again = os.open(path, os.O_RDWR)  # a separate description, opened after the give-up
@@ -254,14 +260,18 @@ try:
             expect(cell, 'read after the matched discard', call(os.pread, fd, PAGE, 2 * BLK), stored)
         expect(cell, 'write after', call(lambda: os.pwrite(fd, y, 0) or 0), PAGE)
         expect(cell, 'fsync after write', call(lambda: os.fsync(fd) or 0), 0)
-        expect(cell, 'close', call(lambda: os.close(fd) or 0), 0)
+        expect(cell, 'close', call(lambda: closefd('fd') or 0), 0)
 finally:
     for pid in stopped: os.kill(pid, signal.SIGCONT)
-    for name in ('fd', 'other', 'other_fd'):  # open on a mount in a cell that stopped early: close before unmount
+    for name in ('fd', 'other', 'other_fd'):  # a descriptor still open (its cell stopped early): close before unmount
         try:
-            os.close(globals()[name])
-        except (KeyError, NameError, TypeError, OSError):
+            fdv = globals().get(name)
+            if isinstance(fdv, int):
+                os.close(fdv)
+                globals()[name] = None
+        except OSError:
             pass
+    print('K403 cells failed so far: ' + repr(failed))
     c.stop_all()
 assert not failed, 'K403 cells:\n  ' + '\n  '.join(failed)
 print('K403 cells PASS: ' + ' '.join(CELLS))
