@@ -83,6 +83,8 @@ void efs_session_revoke_report(FILE *f, const char *pfx, const uint8_t u[EFS_OPI
 static uint64_t rpc_deadline;
 uint64_t efs_client_rpc_deadline_ms(void) { return rpc_deadline; }
 void efs_client_rpc_set_deadline_ms(uint64_t m) { rpc_deadline = m; }
+/* efs_client_session_end also prints the degraded totals (degraded_reason.c, devel 828344273); the stub prints nothing. */
+void efs_degraded_totals_report(FILE *f) { (void)f; }
 static char g_session_end_reason[192];
 #define EFS_CLIENT_REVOKE_PARALLEL 16u
 ''' + latch + '\n' + endfn + r'''
