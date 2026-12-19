@@ -12198,16 +12198,20 @@ static int dcache_identity_abandon(efs_ino_t ino, uint32_t ci, uint64_t gen,
     if (!e) /* nothing says how far its bytes reached: the whole chunk */
         end = base + data_chunk_size();
     int marked = 0;
-    if (e && e->data && e->object_gen == gen && e->object_seq == seq) {
+    if (e && e->object_gen == gen && e->object_seq == seq) {
         /* K201: given up. Unless newer bytes of the chunk will publish it, no claim passes it until a truncate. */
-        if (e->wend && !e->dirty && !(e->snapshots && e->snap_seq > seq))
+        if (e->data && e->wend && !e->dirty && !(e->snapshots && e->snap_seq > seq))
             end = base + e->wend;
         e->committed_object = gen;
         e->committed_seq = seq;
-        e->owed++; /* the copy stays until it goes: resolved there */
-        marked = 1;
-        if (!e->dirty && !e->data && e->pin_held)
+        if (e->data) {
+            e->owed++; /* the copy stays until it goes: resolved there */
+            marked = 1;
+        } else if (!e->dirty && e->pin_held) {
+            /* K38 lost case: no copy is kept, so nothing is owed and the mark commits as devel does (its unpublished
+             * identity would otherwise block the later calls). */
             dcache_pin_release(e);
+        }
     }
     if (end)
         noted = efs_client_lost_note(ino, base, end);
