@@ -55,6 +55,33 @@ Using the medium clusters as clusters, with members on their nodes and a mount f
 What works now with the same run time: the two sides on the four mount-capable
 hosts, TCP on fcstor003 and fcstor004, RDMA on fcstor005 and fcstor006.
 
+## The chain, agreed Dec 19, 2026
+
+The user's words: "the tech lead keeps two ordc medium clusters running one tcp and
+one rdma. workers fix problems run the fast posix suite on smaller clusters (mini)
+and then they move up in the chain to standing workers the tcp and rdma tester", and
+on the chart: "yes this looks good and 3a and 3b do not block by using fstor007 for
+mounting at the same time. and we don't need to run the candidate release testing
+all the time. only if we think everything of a version has been achieved, one gate
+for it all".
+
+1. Worker: the fix and its regression test, red on the old code and green on the change.
+2. Worker: the four POSIX suites on a mini cluster, about 2 minutes; result on the board.
+3. Two standing testers, at the same time: 3a on the TCP medium cluster, 3b on the
+   RDMA medium cluster. Each deploys the commit, mounts from `fstor007`, runs the POSIX
+   suites and the regression test, and posts the result in the same thread. Both mount
+   from `fstor007` at once; neither waits for the other. The tech lead keeps both
+   clusters running.
+4. Fable reviews. 5. The user says yes. 6. The tech lead merges into devel.
+7. Release gate, once per version: only when everything planned for the version is
+   merged, the alpha set runs once, TCP and RDMA at the same time. No candidate runs
+   in between.
+
+A failure at any step goes back to the worker in the same board thread. The chart is
+in the EFS tracker at `/ui/board/test-chain.svg`. Not built yet: tests that run
+against a standing cluster with members on separate nodes (step 3); until then step
+3 runs on fcstor003/004 (TCP) and fcstor005/006 (RDMA).
+
 ## Testing one code change
 
 The user's rule (Dec 19, 2026): "you need to come up with a plan, that makes testing of
