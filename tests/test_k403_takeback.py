@@ -97,8 +97,9 @@ try:
     os.close(bfd)
     print(f'K403 take-back: second mount read -> len={len(remote) if remote is not None else None} '
           f'errno={er} matches={which(remote)}', flush=True)
-    os.close(fd1)
-    os.close(fd2)
+    c1, ec1 = errno_of(lambda: os.close(fd1))
+    c2, ec2 = errno_of(lambda: os.close(fd2))
+    print(f'K403 take-back: close fd1 -> errno={ec1}, close fd2 -> errno={ec2}', flush=True)
     if holder is not None:
         os.close(holder)
     intact = local == one or local == two
