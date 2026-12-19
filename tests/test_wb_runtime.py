@@ -63,7 +63,7 @@ static void dcache_img_to_rdcache(efs_ino_t ino,uint32_t ci,uint8_t *p,uint32_t 
 /* K208: the newest epoch a reply showed this mount; 0 = none. */
 static uint64_t shown;static int shown_rc;
 static int efs_client_epoch_seen(efs_ino_t ino,uint64_t *e) {assert(ino==42);*e=shown;return shown_rc;}
-'''+function((root/'src/client/writer_state.c').read_text(),'efs_writer_state_report')+'\n'+function(w,'dcache_cycle_sent')+'\n'+function(w,'dcache_cycle_epoch')+'\n'+function(w,'dcache_cycle_verdict')+'\n'+function(w,'dcache_note_committed')+r'''
+'''+function((root/'src/client/writer_state.c').read_text(),'efs_writer_state_report')+'\n'+function(w,'dcache_owed_clear_locked')+'\n'+function(w,'dcache_cycle_sent')+'\n'+function(w,'dcache_cycle_epoch')+'\n'+function(w,'dcache_cycle_verdict')+'\n'+function(w,'dcache_note_committed')+r'''
 #include <fcntl.h>
 struct fuse_file_info {uint64_t fh;int flags;};
 '''+handles+r'''

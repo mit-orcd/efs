@@ -167,6 +167,8 @@ static int dcache_cycle_verdict(efs_ino_t ino,uint32_t ci,const struct efs_chunk
 static uint64_t dcache_base_gen_of(efs_ino_t ino,uint32_t ci,uint64_t fb)
 {return slot.ino==ino&&slot.ci==ci?slot.base_gen:fb;}
 static int wb_error_record_add(efs_ino_t ino){assert(ino==INO);wb_errors++;return 1;}
+static unsigned wb_lost_records;
+static void wb_error_record_lost(efs_ino_t ino){assert(ino==INO);wb_lost_records++;}
 static int dcache_replay_stale_ex_budgeted(efs_ino_t ino, uint32_t ci, int absent);
 static int replay_fan_run(struct stale_pair *rp,uint64_t n)
 {int error=EFS_OK;for(uint64_t i=0;i<n;i++){int rc=dcache_replay_stale_ex_budgeted(rp[i].ino,rp[i].ci,rp[i].absent);
@@ -195,7 +197,7 @@ static int dcache_put_now(efs_ino_t ino,uint32_t ci,const uint8_t *chunk,uint32_
 }
 ''' + '\n'.join(fn(n) for n in ['putid_hash','putid_find','putid_rehash','putid_insert_slot']) + '\n' + \
     fn('putid_note') + fn('rec_ticket') + fn('putid_fill') + fn('putid_drop_snapshot') + \
-    fn('dcache_unpublished') + fn('dcache_object_of') + fn('report_fill_owned') + \
+    fn('dcache_unpublished') + fn('dcache_newer_dirt') + fn('dcache_owed_clear_locked') + fn('dcache_object_of') + fn('report_fill_owned') + \
     fn('chunk_obs_has_live_spans') + fn('chunk_obs_masked') + fn('stale_pair_cmp') + \
     (fn('stale_sent_cmp') if SENT else '') + \
     fn('replay_unheard', True) + \

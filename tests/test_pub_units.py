@@ -54,7 +54,7 @@ static __attribute__((unused)) void report_drop_rest(efs_ino_t i, uint32_t *n, u
 { (void)i; (void)n; (void)b; (void)k; assert(0); }
 void efs_client_map_opened(efs_ino_t i) { (void)i; }
 uint64_t efs_client_lost_byte(efs_ino_t i) { (void)i; return UINT64_MAX; }
-''' + unit_block.gate(s) + block + r'''
+''' + unit_block.k403_lost_defs(s) + unit_block.gate(s) + block + r'''
 static struct efs_unit_writer writers[8];
 #define BEGIN(n, off, len) efs_client_unit_begin(7, off, len, &writers[n])
 #define END(n, off, len) efs_client_unit_end(7, off, len, &writers[n])

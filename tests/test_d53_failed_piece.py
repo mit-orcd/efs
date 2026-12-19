@@ -59,7 +59,7 @@ code = r'''
 #define DTRACE(...) ((void)0)
 #define CS 4096u
 ''' + block('struct chunk_put_job') + r'''
-struct dcache_ent { efs_ino_t ino; uint32_t ci; uint8_t *data; int dirty; int committed_object; uint64_t committed_seq; };
+struct dcache_ent { efs_ino_t ino; uint32_t ci; uint8_t *data; int dirty; int committed_object; uint64_t committed_seq; uint64_t object_seq, object_gen, given_up_seq; uint32_t snapshots; uint8_t owed, taken_back; };
 static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
 static uint8_t body[CS], old[CS];
 static struct dcache_ent ent = { .ino = 7, .ci = 0, .data = body };
