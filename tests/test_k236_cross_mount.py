@@ -2138,7 +2138,7 @@ def fence_receipt(cluster, mount, other, restart=False):
 NOT_WIRED_MODES = {
     '--silent-holder': 'K329 red arm (D151): a holder that makes no progress keeps EIO; the times are recorded, not judged, and '
                        'the mode is run by hand in the cells-k329 train: python3 tests/test_k236_cross_mount.py --silent-holder (EFS_STORE_ROOT and TMPDIR set)',
-    '--fenced-resume-late': 'waits out the 30 s bound; the gate has no room (1750 of 1750 s). Run with the k05-partition '
+    '--fenced-resume-late': 'waits out the 30 s bound; the test-long total is 1679 of 1750 s at 8 jobs on devel, 71 s of room (measured Dec 18 by test_make_test_recipe). Run with the k05-partition '
                             'qualification',
     '--cancel-regrant': 'passes with the cancel removed (three mutants, Dec 5, amd): the offer then ends at the '
                         'acknowledgement or by the recall, with the same bytes; the lead unwired it until a mutant '
@@ -2151,7 +2151,7 @@ NOT_WIRED_MODES = {
     '--quota-observation': '24 of 24 at eight copies on amd (Dec 5) in 34.9 to 37.4 s; with the K284 case (a reader on '
                            'the second mount reads the stored bytes beside an owner whose flush was refused) one copy '
                            'ran 41.9 s on amd (Dec 9; red on devel `0e4f0958b`: the peer open fails EIO). A 60 s row at '
-                           'two slots does not fit the budgeted gate (1750 of 1750 s); candidate live group, the lead rules. The K285 to K288 '
+                           'two slots does not fit the budgeted gate (1679 of 1750 s measured Dec 18: 71 s of room, the cost of that row not measured); candidate live group, the lead rules. The K285 to K288 '
                            'cases (Dec 9) are in this mode too, red on devel `08c36f6aa`',
 }
 
