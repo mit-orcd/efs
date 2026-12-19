@@ -22,8 +22,8 @@ The user's rule for alpha (Dec 19, 2026):
 
 | tier | what it has to show | set | test time, one after another |
 | --- | --- | --- | --- |
-| alpha | POSIX behaviour holds, and every fix that is counted for the release has its own test green | unit gate, POSIX suites, fix tests | 3.1 h measured, plus the open items below |
-| beta (proposal) | the same on RDMA and on a larger cluster, one long run, memory and thread checkers | alpha, plus the groups in the beta table | 14.4 h |
+| alpha | POSIX behaviour holds over TCP and over RDMA, and every fix that is counted for the release has its own test green | unit gate, POSIX suites and fix tests, on both transports where an RDMA form exists | 5.6 h measured, plus the open items below |
+| beta (proposal) | the same on a larger cluster, plus one long run | alpha, plus the groups in the beta table | 16.3 h |
 | production (proposal) | endurance on both transports, fuzzing, all cluster sizes | every group | 25.0 h, plus what is not built yet |
 
 Test time is the sum of the groups' run times in candidate 4 (24- and 32-core hosts).
@@ -84,7 +84,23 @@ Their time on their own was never measured.
 `Hi` (the `ior` hard cases 8:2, among the 31 short groups) is the test of K018 and K038
 that runs. `Hh`, K018's 36-rank case, is owed in 1.2 and is not in the 1.0 run.
 
-Sum of sections 1 to 3 without the untimed four: 11,326 s (3.1 h).
+Sum of sections 1 to 3 without the untimed four: 11,326 s (3.1 h) over TCP.
+
+### 4. The same over RDMA
+
+The user's rule (Dec 19, 2026): "for alpha tests these run over rcp and rdma", read
+as TCP and RDMA.
+
+| group | what | time |
+| --- | --- | --- |
+| `Q3R` | `Q3T` over RDMA: the four POSIX gates and the cell's other gates | 5,027 s |
+| `OR` | `OT` over RDMA; K112 is an RDMA defect and has its real test here | 3,845 s |
+
+Sum of sections 1 to 4: 20,198 s (5.6 h).
+
+Gap: the short fix cells of section 3 and the unit gate exist over TCP only in the
+group table. No RDMA form of them is built, and this page does not invent one.
+`SIR` is `SIT` over RDMA (6,966 s) and follows whatever is decided for `SIT` below.
 
 ### Open for alpha: long groups that are a row's only test
 
@@ -99,7 +115,7 @@ candidate.
 | `Hg` | 3,651 s | K017 (stale replay convergence) | a shorter run, if the row's criterion allows it |
 | `SANA` `SANT` | 815 s and 1,018 s | K049 (misaligned casts under UBSan), K084 (the sanitizer lists exist and pass) | nothing; they are the test |
 
-With all three kept, alpha is 25,162 s (7.0 h) of test time.
+With all three kept, and `SIR` beside `SIT`, alpha is 41,000 s (11.4 h) of test time.
 
 ### Not in alpha
 
@@ -108,14 +124,11 @@ With all three kept, alpha is 25,162 s (7.0 h) of test time.
 | `SK` | 14,600 s | 4-hour endurance soak | K015, K029, K043: also `OT` |
 | `SR` | 14,614 s | the same soak over RDMA | none alone |
 | `DC` | 7,237 s | 2 hours of decoder fuzzing | K002: also `Q` |
-| `SIR` | 6,966 s | `SIT` over RDMA | the `SIT` rows, over RDMA |
-| `OR` | 3,845 s | `OT` over RDMA | the `OT` rows, over RDMA; K112 is an RDMA defect and has only its TCP half in `OT` |
-| `Q3R` | 5,027 s | `Q3T` over RDMA | K016: also `Q3T` |
 | `Q6T` `Q6R` | 3,147 s and 3,260 s | the qualification cell on 6 members | K157: also `G` |
 | `Q9T` `Q9R` | 2,997 s and 3,126 s | the qualification cell on 9 members | none alone |
 
-Consequence to decide: with this set alpha has no run over RDMA at all. If one is
-wanted, `Q3R` (5,027 s) carries the POSIX suites over RDMA.
+The 6- and 9-member cells and the soak stay out on both transports.
+
 
 ## Beta (proposal)
 
@@ -123,16 +136,14 @@ Alpha with its three open groups kept, plus:
 
 | group | time | what it adds |
 | --- | --- | --- |
-| `Q3R` | 5,027 s | POSIX suites and qualification over RDMA |
-| `OR` | 3,845 s | the single-row live tests over RDMA |
 | `Q6T` | 3,147 s | a 6-member cluster |
 | `SK` | 14,600 s | one 4-hour soak, over TCP |
 
-Sum: 51,781 s (14.4 h) of test time; about 4.1 h on four or more hosts, set by the soak.
+Sum: 58,747 s (16.3 h) of test time; about 4.1 h on four or more hosts, set by the soak.
 
 ## Production (proposal)
 
-Every group that is not a placeholder: beta plus `SR`, `SIR`, `DC`, `Q6R`, `Q9T`,
+Every group that is not a placeholder: beta plus `SR`, `DC`, `Q6R`, `Q9T`,
 `Q9R`. Sum of the measured groups: 89,981 s (25.0 h).
 
 Not built yet, and needed before a production claim: a power-loss test (the soak
@@ -153,7 +164,9 @@ until their rows have a real cell.
    finish as information only, and none is waited for or rerun.
 2. `SIT`, `Hg` and the sanitizer lists: keep, cut down, or accept the earlier
    verification of their rows?
-3. One RDMA run in alpha (`Q3R`), or none?
+3. Decided Dec 19, 2026 (user: "for alpha tests these run over rcp and rdma"): alpha
+   runs over TCP and RDMA. `Q3R` and `OR` are in. Open: whether the short TCP-only
+   fix cells need an RDMA form.
 4. Are the beta and production tiers as proposed?
 
 ## Where the figures come from
