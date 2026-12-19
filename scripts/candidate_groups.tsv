@@ -11,8 +11,8 @@
 # Run order is the order of this file: shortest wall_min first, longest last, so a group that breaks early is seen early. Hh and Hi (unmeasured, 3,600 s ceiling) sit after the groups under 25 min so a hang costs the least.
 group	transport	members	wall_min	timeout_s	ceiling_src	proof	command	copy_s	copy
 MT	tcp	3	1	60	placeholder (fable, Dec 13): fails until the cases land	-	echo 'K374/K376/K377/K382 cases not landed'; exit 1
-K379C	tcp	3	1	60	placeholder (fable, Dec 13): fails until the cases land	-	echo 'K379 space-returns cases not landed'; exit 1
-K383C	tcp	3	1	60	placeholder (fable, Dec 13): fails until the cases land	-	echo 'K383 recovery-forward cases not landed'; exit 1
+K379C	tcp	6	2	300	xefs1 e9eb7f0b7 runs, Dec 18, 35 s / 19 s, build not counted	-	cd {FAULTS} && make -j16 EFS_FAULTS=1 efs-fuse efs-mgmt tests/faults/efsd && mkdir -p {DIR}/k379 && for m in 4 6; do for a in bad control; do EFS_STORE_ROOT={DIR}/k379 TMPDIR={DIR}/k379 python3 tests/test_r6_k379_space_returns.py --members $m --arm $a || exit $?; done; done
+K383C	tcp	6	2	300	xefs1 e9eb7f0b7 runs, Dec 18, 35 s / 19 s, build not counted	-	cd {FAULTS} && make -j16 EFS_FAULTS=1 efs-fuse efs-mgmt tests/faults/efsd && mkdir -p {DIR}/k383 && for m in 4 6; do EFS_STORE_ROOT={DIR}/k383 TMPDIR={DIR}/k383 python3 tests/test_r6_k383_mounted_restart.py --members $m || exit $?; done
 K384C	tcp	3	1	60	placeholder (fable, Dec 13): fails until the cases land	-	echo 'K384 fsync-after-background-REPORT cases not landed'; exit 1
 K387C	tcp	3	1	60	placeholder (fable, Dec 13): fails until the cases land	-	echo 'K387 connection-cap cases not landed'; exit 1
 K388C	tcp	3	1	60	placeholder (fable, Dec 13): fails until the content case is green and in G	-	echo 'K388 content case not green'; exit 1
