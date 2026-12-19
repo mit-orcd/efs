@@ -84,7 +84,18 @@ for it all".
    merged, the alpha set runs once, TCP and RDMA at the same time. No candidate runs
    in between.
 
-A failure at any step goes back to the worker in the same board thread. The chart is
+When a test finds an issue (user, Dec 19, 2026: "the test runnners report found issues
+to tech lead. and finish the testing. tech lead kicks of new worker to fix the found
+issues and coordinates with fable wuestions"):
+
+- A. The test runner reports the issue to the tech lead: test, first error line,
+  commit, run directory. It then finishes the rest of its testing. It fixes nothing.
+- B. The tech lead records the issue and starts a new worker to fix it. Open questions
+  go to fable, who rules or asks the user.
+- C. The new worker fixes the issue and enters the chain at step 1 like any other
+  change. Its regression test is the test that found the issue.
+
+The chart is
 in the EFS tracker at `/ui/board/test-chain.svg`. Not built yet: tests that run
 against a standing cluster with members on separate nodes (step 3); until then step
 3 runs on fcstor003/004 (TCP) and fcstor005/006 (RDMA).
