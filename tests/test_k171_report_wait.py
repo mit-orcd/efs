@@ -114,7 +114,7 @@ static int observe_take(struct dirty_snap *ds, struct ino_dirty *r) {
     return rc;
 }
 #define dirty_snap_take_record observe_take
-'''+function('dirty_snap_free')+function('report_release')+function('dirty_snap_save_locked')+function('pub_wait_end_ms')+function('write_accept_begin')+function('write_accept_end')+function('report_applied')+''.join(
+'''+'static __thread efs_ino_t t_lost_defer[16];\nstatic __thread unsigned t_lost_defer_n;\nvoid efs_dcache_lost_settle(efs_ino_t ino){(void)ino;} /* K403: the settle is not this harness subject */\n'+function('report_lost_defer')+function('report_lost_settle_deferred')+function('dirty_snap_free')+function('report_release')+function('dirty_snap_save_locked')+function('pub_wait_end_ms')+function('write_accept_begin')+function('write_accept_end')+function('report_applied')+''.join(
     function(n) for n in ('pack_dirty_chunk', 'idirty_get', 'efs_client_mark_ino_dirty',
                           'efs_client_mark_chunk_dirty', 'dirty_snap_remark_locked'))+r'''
 #undef dirty_snap_take_record
