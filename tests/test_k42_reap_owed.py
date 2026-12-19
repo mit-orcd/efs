@@ -67,7 +67,7 @@ def main():
             h.close()
         c.held = []
         c.ports = {i: a.port_base + i for i in ids}
-    failed = done = 0
+    failed = done = named = 0
     try:
         c.start(1)
         for i in ids[1:]:
@@ -91,6 +91,8 @@ def main():
             ok = rc == 0 and f.get('rc') == '0'
             done += 1
             failed += not ok
+            # K42 reason assert: a failing round must name append-reap-owed (the row's red); the summary counts those
+            named += not ok and f.get('reason') == 'append-reap-owed'
             print(f'round={run} node={node} exit={rc} revoke_rc={f.get("rc", "?")} '
                   f'revoke_ms={f.get("ms", "?")} cleanup_ms={f.get("cleanup_ms", "?")} '
                   f'touched={f.get("touched", "?")} cleaned={f.get("cleaned", "?")} '
@@ -99,7 +101,7 @@ def main():
                 print(f'  {rev[-1] if rev else m.logp.read_text(errors="replace")[-800:]}', flush=True)
     finally:
         c.stop_all()
-        print(f'{"PASS" if done and not failed else "FAIL"} {done - failed}/{done}', flush=True)
+        print(f'{"PASS" if done and not failed else "FAIL"} {done - failed}/{done}, reason append-reap-owed on {named} failing round(s)', flush=True)
         if a.keep or failed:
             print(f'kept {work}', flush=True)
         else:
