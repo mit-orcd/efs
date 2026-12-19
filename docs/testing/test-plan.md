@@ -100,6 +100,30 @@ in the EFS tracker at `/ui/board/test-chain.svg`. Not built yet: tests that run
 against a standing cluster with members on separate nodes (step 3); until then step
 3 runs on fcstor003/004 (TCP) and fcstor005/006 (RDMA).
 
+## Trial: finishing alpha 1.0 by this plan
+
+The user (Dec 19, 2026): "lets try to finish alpha 1.0 using the test plan. commit and
+work with tech lead to schedule more alpha 1.0 work. test is a test of the test plan.
+lets see if it works."
+
+Schedule:
+
+1. Candidate 5 (commit `3ecc1c370`) finishes; every failure in the alpha set is placed
+   as a test fault, a host fault or a product defect.
+2. Each failure that 1.0 needs fixed gets a worker (issue flow A, B, C) and goes
+   through the chain. Until the standing clusters run, step 2 uses the POSIX gates on
+   a private 3-member cluster on a mini host, and step 3 uses fcstor003/004 (TCP) and
+   fcstor005/006 (RDMA).
+3. `orcd-mini-chain` on node9900 and node9901 is stood up first, since both nodes are
+   free; the two medium clusters follow when Grok's two workers have released them.
+4. When the fixes are merged, the release gate runs once on the new head: the alpha
+   set, TCP and RDMA at the same time.
+5. Release step, on the user's yes.
+
+The trial is judged from a log the tech lead keeps, one line per change and step:
+who ran it, seconds, result, and where the chain did not fit. The log is
+`docs/testing/chain-trial-log.md`, opened with the first change.
+
 ## Testing one code change
 
 The user's rule (Dec 19, 2026): "you need to come up with a plan, that makes testing of
