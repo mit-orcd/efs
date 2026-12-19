@@ -95,6 +95,17 @@ def main():
         time.sleep(4 * k.SLOW)            # packer minimum age and interval (no pass/fail depends on it)
         base_deg = degraded(c, 1)
         print(f'1. baseline: degraded chunks/segments/state {base_deg}', flush=True)
+        # 1a. the small files are in packed segments: pack-compact's summary reports segments=N per member that
+        # leads a group (N = the node's packed segments). The sum over the members must be positive.
+        pk = {i: k.mgmt(c.env, 'pack-compact', c.ep(i), '0')[1] for i in ids}
+        segs = {i: sum(int(x) for x in re.findall(r'segments=(\d+)', o)) for i, o in pk.items()}
+        print(f'1a. packed segments per member: {segs}', flush=True)
+        if sum(segs.values()) == 0:
+            bad.append(f'1a. small files not in packed segments after the baseline: {pk}')
+        # the full status output, logged as a run artifact (step 1)
+        art = work / 'status-step1.txt'
+        art.write_text(k.mgmt(c.env, 'status', c.ep(1))[1])
+        print(f'1b. efs-mgmt status artifact: {art}', flush=True)
         if base_deg[0] or base_deg[1]:
             bad.append(f'1. baseline already degraded: {base_deg}')
 
@@ -129,6 +140,8 @@ def main():
             if n[0] == 0 and n[1] == 0:
                 break
             time.sleep(1)
+        (work / 'status-step4.txt').write_text(k.mgmt(c.env, 'status', c.ep(1))[1])
+        print(f'4a. efs-mgmt status artifact: {work / "status-step4.txt"}', flush=True)
         if not (n[0] == 0 and n[1] == 0):
             bad.append(f'4. degraded chunks/segments still {n[:2]} {DEGRADED_S:.0f} s after restart (fsync={fe})')
         else:
