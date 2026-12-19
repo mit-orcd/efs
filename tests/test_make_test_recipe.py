@@ -38,6 +38,8 @@ NOT_WIRED = {
     'tests/test_k274_skip_flush_read.py': 'K274: run by test_writer_fence_merge.py (make test), the budget total being full at 1750 of 1750 s; also tsan, asan and leak',
     'tests/test_k272_append_second_fd.py': 'K272 mounted case by hand or as candidate group K272: the test-long total is full at 1750 of 1750 s; test_append_prepared.py and test_append_stage_order.py hold the red-before in make test',
     'tests/test_k280_same_size_truncate.py': 'candidate live group K280 (gate pool full)',
+    'tests/test_r6_k379_space_returns.py': 'K379 mounted cell (4 and 6 members, 35 s on xefs1): candidate group K379C runs it, the test-long total being full',
+    'tests/test_r6_k383_mounted_restart.py': 'K383 mounted cell (needs the EFS_FAULTS forward-drop hook, 13 to 16 s on xefs1): candidate group K383C runs it, the test-long total being full',
     'tests/test_k289_first_mount.py': 'K289 mounted case (8 s on amd): candidate group K289 runs it, the test-long total being full at 1750 of 1750 s',
     'tests/test_symlink_unlink_after_rename.py': 'K293 mounted case: candidate group K293 runs it, the test-long total being full at 1750 of 1750 s; test_meta_apply (the K293 cases beside W36) holds the red-before in make test',
     'tests/test_k273_write_past_append.py': 'K273 mounted case by hand or as candidate group K273: the test-long total is full at 1750 of 1750 s; test_append_prepared.py holds the red-before in make test',
