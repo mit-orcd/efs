@@ -9515,6 +9515,49 @@ static int g_argc, g_list;
 static char **g_argv;
 static char *g_used;
 
+/* K372 (half 2): the name cannot appear after the caller's EIO. The seal row is the only layer that refuses a late
+ * CREATE: efs_session_accept (create.c:173) only reads, so an established session passes it, and the CREATE then
+ * misses or hits the replay probe (create.c:179). The mutant never applies the seal (the effect of skipping its
+ * opid_item at create.c:33-34: the refusal call is simply not made). If the name stays absent without the seal,
+ * another layer holds, and the case reports NOTRUN instead of a pass. */
+static void test_k372_seal_before_late_create(void)
+{
+    struct efs_kv *kv=efs_kv_mem_create();
+    CHECK(efs_meta_apply_init(kv,T0)==EFS_OK,"init k372");
+    session_everywhere(kv,172);
+    uint32_t sh=efs_kv_inode_shard(EFS_ROOT_INO);
+    struct efs_opid_req q={.id={.client_uuid={[15]=172},.session_epoch=1,.seq=1}};
+    efs_ino_t want=(efs_ino_t)sh+(1u<<EFS_KV_SHARD_BITS), ino=0;
+    struct efs_meta_dentry d;
+    CHECK(efs_meta_apply_create_refusal(kv,sh,&q,EFS_ERR_STALE)==EFS_ERR_STALE,"K372: seal");
+    CHECK(efs_meta_apply_create_file_log_pending(kv,&g_at,EFS_ROOT_INO,S_IFREG|0644,"k372-sealed",want,
+          EFS_META_LAYOUT_LOCAL,&q,q.id.client_uuid,1,&ino)==EFS_ERR_STALE && !ino,
+          "K372: a late CREATE is refused with the sealed verdict");
+    CHECK(efs_meta_apply_lookup(kv,EFS_ROOT_INO,"k372-sealed",&d)==EFS_ERR_NOT_FOUND,
+          "K372: the name is absent after the caller's EIO");
+    /* boundary: a different opid for the same name is an ordinary create; only the sealed opid is refused */
+    q.id.seq=2;
+    CHECK(efs_meta_apply_create_file_log_pending(kv,&g_at,EFS_ROOT_INO,S_IFREG|0644,"k372-sealed",want,
+          EFS_META_LAYOUT_LOCAL,&q,q.id.client_uuid,1,&ino)==EFS_OK && ino,
+          "K372 boundary: a different opid for the sealed name is an ordinary create");
+    CHECK(efs_meta_apply_lookup(kv,EFS_ROOT_INO,"k372-sealed",&d)==EFS_OK,
+          "K372 boundary: the ordinary create's name is present");
+    /* mutant: no seal reaches the log; the same late CREATE on a fresh store */
+    struct efs_kv *mk=efs_kv_mem_create();
+    CHECK(efs_meta_apply_init(mk,T0)==EFS_OK,"init k372 mutant");
+    session_everywhere(mk,173);
+    struct efs_opid_req mq={.id={.client_uuid={[15]=173},.session_epoch=1,.seq=1}};
+    efs_ino_t mino=0;
+    int rc=efs_meta_apply_create_file_log_pending(mk,&g_at,EFS_ROOT_INO,S_IFREG|0644,"k372-sealed",want,
+          EFS_META_LAYOUT_LOCAL,&mq,mq.id.client_uuid,1,&mino);
+    if (efs_meta_apply_lookup(mk,EFS_ROOT_INO,"k372-sealed",&d)!=EFS_OK) {
+        fprintf(stderr,"NOTRUN: K372 seal layer: without the seal the late CREATE (rc %d) leaves the name absent; "
+                "the layer that held is not the seal row (session accept or a replay row from another path)\n",rc);
+        return;
+    }
+    CHECK(rc==EFS_OK && mino,"K372 mutant: the unsealed late CREATE applies and the name appears");
+}
+
 static void run_init(int argc, char **argv)
 {
     g_argc = argc;
@@ -10798,6 +10841,7 @@ int main(int argc, char **argv)
     RUN(test_create_lookup_unlink);
     RUN(test_k136_create_captured_parent);
     RUN(test_k184_create_refusal);
+    RUN(test_k372_seal_before_late_create);
     RUN(test_k372_abandon_seal);
     RUN(test_k189_mkdir_moved_route);
     RUN(test_k189_name_intent_busy);
