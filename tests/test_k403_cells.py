@@ -38,7 +38,7 @@ work = Path(tempfile.mkdtemp(prefix='efs-k403c-', dir=os.environ.get('TMPDIR')))
 env = {n: v for n, v in os.environ.items() if not n.startswith('EFS_FAULT_')}
 c = Cluster(work, 'k403c', [1, 2, 3], env)
 failed = []
-CELLS = sys.argv[1:] or ('two-open', 'refused-discard', 'matched-discard', 'put-fails', 'kept', 'unseen')
+CELLS = sys.argv[1:] or ('two-open', 'refused-discard', 'matched-discard', 'put-fails', 'kept', 'unseen', 'unseen-reported')
 stopped = []  # members SIGSTOPped by put-fails-stop; SIGCONT in the finally
 
 
@@ -90,22 +90,38 @@ try:
         size = 2 * BLK if cell in ('below-read', 'kept') else len(old)  # below-read: the give-up lies past the published size (K201)
         assert os.pwrite(fd, old[:size], 0) == size
         os.fsync(fd)
-        if cell == 'unseen':
-            # Linux rule (ruled): the writer closes without fsync; a description opened after the give-up gets EIO once.
+        if cell in ('unseen', 'unseen-reported'):
+            # Linux rule (ruled): a description opened after a loss that no description has reported gets EIO once.
+            # unseen: the writer closes first (close returns 0: nothing is lost yet), the give-up comes after, from the
+            # background REPORT; a new open's first fsync gets EIO once. unseen-reported: the give-up lands inside the
+            # writer's close, which returns EIO (the loss was reported), so a later open gets 0.
             assert os.pwrite(fd, x, 2 * BLK) == PAGE
-            give.write_text('2\n')
+            if cell == 'unseen-reported':
+                give.write_text('2\n')
             closed = call(lambda: os.close(fd) or 0)
-            print(f'unseen: close of the writer (no fsync) returned {closed}')
+            print(f'{cell}: close of the writer (no fsync) returned {closed}')
+            if cell == 'unseen':
+                expect(cell, 'close of the writer before any loss', closed, 0)
+                # The loss comes after the close: the next REPORT of chunk 2 (the new description's own fsync below) gives it up.
+                give.write_text('2\n')
+                new = os.open(path, os.O_RDWR)
+                first = call(lambda: os.fsync(new) or 0)
+                if w.text().count('fault-give-up ino=') != n + 1:
+                    # close() ran the REPORT itself and stored chunk 2, so no loss came after it: the unseen branch is not reached.
+                    raise AssertionError('NOTRUN: no loss after the writer closed: close() stored chunk 2 (its REPORT ran inside close); the give-up cannot be placed after close with the current triggers')
+                expect(cell, 'fsync of a new description after an unseen give-up: its one EIO', first, 'EIO')
+                expect(cell, 'then 0 on the new description', call(lambda: os.fsync(new) or 0), 0)
+                expect(cell, 'read returns the stored bytes', call(os.pread, new, PAGE, 2 * BLK), stored)
+                expect(cell, 'close of the new description', call(lambda: os.close(new) or 0), 0)
+                continue
             for _ in range(300):
                 if w.text().count('fault-give-up ino=') == n + 1: break
                 time.sleep(0.1)
             else:
-                raise AssertionError('NOTRUN: no record given up after the writer closed')
+                raise AssertionError(f'NOTRUN: no record given up after the writer closed ({cell})')
             new = os.open(path, os.O_RDWR)
-            # Ruled rule: a later description gets EIO once only if no description has reported the error yet. A close that
-            # returned EIO already reported it, so the new description then gets 0 (the loss was told, once).
             want = 0 if closed == 'EIO' else 'EIO'
-            expect(cell, 'fsync of a new description after an unseen give-up', call(lambda: os.fsync(new) or 0), want)
+            expect(cell, 'fsync of a new description after the give-up', call(lambda: os.fsync(new) or 0), want)
             expect(cell, 'then 0 on the new description', call(lambda: os.fsync(new) or 0), 0)
             expect(cell, 'read returns the stored bytes', call(os.pread, new, PAGE, 2 * BLK), stored)
             expect(cell, 'close of the new description', call(lambda: os.close(new) or 0), 0)
