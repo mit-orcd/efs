@@ -16,6 +16,9 @@ once per file, as report-stuck does). Cells, each on a file of its own with its 
 - put-fails-stop: as put-fails, but the held PUT is sent (released with a byte that lets it go) after two members
   are SIGSTOPped, so its stores never answer and the 30 s receive timer (EFS_IO_TIMEOUT_MS) ends it. The latch ends
   with the drop; the refused bytes never reach a fresh mount. SIGCONT afterwards. The measured time is printed.
+- unseen (Linux rule, ruled): the writer gives up its bytes and closes without fsync. If its close() returned EIO the loss
+  was reported and the later description gets 0; if close returned 0 the later description gets EIO once. The close result
+  is printed. (The give-up here lands inside close, so the close-returns-0 branch is not reached yet: needs the give-up after close.)
 - kept (D131): as below-read; while kept the bytes are readable on this mount and every fsync() answers EIO until
   they are stored, then 0 (the stored bytes read back on a fresh mount).
 - below-read: chunk 0 is dirty below the lost byte (chunk 2, given up): its bytes are kept, stored by their own REPORT
@@ -35,7 +38,7 @@ work = Path(tempfile.mkdtemp(prefix='efs-k403c-', dir=os.environ.get('TMPDIR')))
 env = {n: v for n, v in os.environ.items() if not n.startswith('EFS_FAULT_')}
 c = Cluster(work, 'k403c', [1, 2, 3], env)
 failed = []
-CELLS = sys.argv[1:] or ('two-open', 'refused-discard', 'matched-discard', 'put-fails', 'kept')
+CELLS = sys.argv[1:] or ('two-open', 'refused-discard', 'matched-discard', 'put-fails', 'kept', 'unseen')
 stopped = []  # members SIGSTOPped by put-fails-stop; SIGCONT in the finally
 
 
@@ -52,6 +55,7 @@ def release(fifo, byte):
         fd = os.open(fifo, os.O_WRONLY | os.O_NONBLOCK)
     except OSError as e:  # ENXIO: no reader
         if e.errno == errno.ENXIO:
+            print(f'release: no reader on {fifo} (exists={os.path.exists(fifo)})')
             return False
         raise
     try:
@@ -86,6 +90,26 @@ try:
         size = 2 * BLK if cell in ('below-read', 'kept') else len(old)  # below-read: the give-up lies past the published size (K201)
         assert os.pwrite(fd, old[:size], 0) == size
         os.fsync(fd)
+        if cell == 'unseen':
+            # Linux rule (ruled): the writer closes without fsync; a description opened after the give-up gets EIO once.
+            assert os.pwrite(fd, x, 2 * BLK) == PAGE
+            give.write_text('2\n')
+            closed = call(lambda: os.close(fd) or 0)
+            print(f'unseen: close of the writer (no fsync) returned {closed}')
+            for _ in range(300):
+                if w.text().count('fault-give-up ino=') == n + 1: break
+                time.sleep(0.1)
+            else:
+                raise AssertionError('NOTRUN: no record given up after the writer closed')
+            new = os.open(path, os.O_RDWR)
+            # Ruled rule: a later description gets EIO once only if no description has reported the error yet. A close that
+            # returned EIO already reported it, so the new description then gets 0 (the loss was told, once).
+            want = 0 if closed == 'EIO' else 'EIO'
+            expect(cell, 'fsync of a new description after an unseen give-up', call(lambda: os.fsync(new) or 0), want)
+            expect(cell, 'then 0 on the new description', call(lambda: os.fsync(new) or 0), 0)
+            expect(cell, 'read returns the stored bytes', call(os.pread, new, PAGE, 2 * BLK), stored)
+            expect(cell, 'close of the new description', call(lambda: os.close(new) or 0), 0)
+            continue
         if cell in ('below-read', 'kept'):
             # Chunk 0 is dirty below the lost byte (chunk 2, given up): kept, stored by its own REPORT, read back fresh.
             assert os.pwrite(fd, x, 0) == PAGE
@@ -125,16 +149,18 @@ try:
             # The PUT of chunk 2 is in flight when its record is given up, and then fails: one EIO, then success.
             # put-fails-stop: the held PUT is sent to members that are stopped, so only the 30 s timer ends it.
             stop = cell == 'put-fails-stop'
-            hold.write_text(f'{"slot-stale" if stop else "put"} 2 {fifo}\n')  # slot-stale: held before the PUT is sent
+            hold.write_text(f'{"put-pre" if stop else "put"} 2 {fifo}\n')  # put-pre: held before any fragment is sent
             assert os.pwrite(fd, x, 2 * BLK) == PAGE
             res = {}
             t = threading.Thread(target=lambda: res.__setitem__('fd', call(os.fsync, fd)))
             t.start()
+            tready = time.monotonic()
             for _ in range(300):
                 if Path(f'{fifo}.ready').exists(): break
                 time.sleep(0.1)
             else:
                 raise AssertionError('NOTRUN: the PUT of chunk 2 was not held')
+            print(f'{cell}: ready seen after {time.monotonic() - tready:.2f} s')
             other = os.open(path, os.O_RDWR)
             give.write_text('2\n')
             t2 = threading.Thread(target=lambda: res.__setitem__('other', call(os.fsync, other)))
