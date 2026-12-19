@@ -545,8 +545,11 @@ Historical October 22 legend (retained):
 | K419 | efs-bench in network mode is refused by every member: it sends BENCH_PUT without a connection declaration | tools (src/bench/efs_bench.c), protocol declaration gate | CLOSED | no | [K419](k/K419.md) |
 | K420 | the peer pool refuses a peer in cooldown before looking at connections already open to it | server forwarding, connection pool (src/common/peer_pool.c) | OPEN | no | [K420](k/K420.md) |
 | K421 | the client follows a NOT_PRIMARY hint with no pause, so two members naming each other loop at network speed | client routing (src/client/inode_rpc.c rpc_send_recv_shard) | OPEN | no | [K421](k/K421.md) |
+| K422 | a file of 16 KiB + 1 B to 64 KiB takes three 69,632 B fragment files, 3.19 to 12.7 times its size; the second data fragment is all zeros | data layout, small files above the packing threshold | OPEN | no | [K422](k/K422.md) |
+| K423 | a burst of small files takes up to 26 times its settled space until the packer catches up, so write() or close() can meet ENOSPC or a quota that the settled data would fit | space accounting, small-file packing lag | OPEN | no | [K423](k/K423.md) |
+| K424 | eight readers are slower on eight files than on one shared file: 0.767 GiB/s in one directory, 1.165 in eight, against 1.409 GiB/s on one file (RDMA, 64 KiB reads) | client read path, many files | OPEN | no | [K424](k/K424.md) |
 
-Current counts: 20 FIXED / 212 VERIFIED / 53 VERIFY / 11 CLOSED / 9 DECIDED / 116 OPEN (421 rows).
+Current counts: 20 FIXED / 212 VERIFIED / 53 VERIFY / 11 CLOSED / 9 DECIDED / 119 OPEN (424 rows).
 <!-- K-REGISTER:END -->
 
 

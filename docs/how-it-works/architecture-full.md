@@ -1992,6 +1992,12 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+### D165 — Grok's defects get K rows and 1.0 release-note lines; fixes go to 1.2 (user, Dec 19)
+
+Relayed by fable, typed by the user in its session, verbatim: "ah yes, if grok has more defects, we need \"K\" if not exist yet and mention them in release notes of 1.0. the fixing goes to 1.2".
+
+Effect: every defect Grok's workers measured gets a K row, or its figure on an existing row, with Blocks alpha no and target 1.2 (D164). Each gets one sentence in the 1.0 release-note draft, with its conditions (host, members, transport, repetitions). Wave 1177: K422, K423 and K424 opened; figures added to K339 and K263; K106's F_SETLKW line was already there (wave 1169).
+
 ### D164 — Rows not in work move to alpha 1.2; new findings go to 1.2; documented as limits (user, Dec 18)
 
 Relayed by fable, typed by the user in its session, verbatim: "i need you to move stuff that's not currently worked on into 1.2, you decide where critical enough to be fixed for 1.0. after all alpha is alpha. we can document issues. as long as we know about the issues" and "and new findings go to 1.2".
