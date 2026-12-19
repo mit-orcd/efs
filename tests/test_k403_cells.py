@@ -38,7 +38,8 @@ work = Path(tempfile.mkdtemp(prefix='efs-k403c-', dir=os.environ.get('TMPDIR')))
 env = {n: v for n, v in os.environ.items() if not n.startswith('EFS_FAULT_')}
 c = Cluster(work, 'k403c', [1, 2, 3], env)
 failed = []
-CELLS = sys.argv[1:] or ('two-open', 'refused-discard', 'matched-discard', 'put-fails', 'kept', 'unseen', 'unseen-reported')
+# 'unseen' is run by name only: no cell reaches it (close() stores the bytes before it returns 0), so it stays NOTRUN.
+CELLS = sys.argv[1:] or ('two-open', 'refused-discard', 'matched-discard', 'put-fails', 'kept', 'unseen-reported')
 stopped = []  # members SIGSTOPped by put-fails-stop; SIGCONT in the finally
 
 
@@ -90,6 +91,7 @@ try:
         size = 2 * BLK if cell in ('below-read', 'kept') else len(old)  # below-read: the give-up lies past the published size (K201)
         assert os.pwrite(fd, old[:size], 0) == size
         os.fsync(fd)
+        # no cell reaches the 'unseen' branch: close() stores the bytes before it returns 0, so no give-up follows (kept as defence)
         if cell in ('unseen', 'unseen-reported'):
             # Linux rule (ruled): a description opened after a loss that no description has reported gets EIO once.
             # unseen: the writer closes first (close returns 0: nothing is lost yet), the give-up comes after, from the
