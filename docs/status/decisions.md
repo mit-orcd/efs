@@ -35,6 +35,10 @@ Relayed by fable, typed by the user in its session, verbatim: "ah yes, if grok h
 
 Effect: every defect Grok's workers measured gets a K row, or its figure on an existing row, with Blocks alpha no and target 1.2 (D164). Each gets one sentence in the 1.0 release-note draft, with its conditions (host, members, transport, repetitions). Wave 1177: K422, K423 and K424 opened; figures added to K339 and K263; K106's F_SETLKW line was already there (wave 1169).
 
+Kept outside Git (wave 1181, the user: "make sure we don't loose any of this"):
+- Grok's evidence: /Users/mike/git/efs-bundles/grok-evidence-20261219/. It holds board threads #600-#652 with full history, the K339 dcache_patch evidence, Mac text results and fcstor004 result files; README.md and SHA256SUMS are inside.
+- The side sessions' hand-back notes: /Users/mike/git/efs-bundles/side-session-notes-20261219/.
+
 ## D164 — Rows not in work move to alpha 1.2; new findings go to 1.2; documented as limits (user, Dec 18)
 
 Relayed by fable, typed by the user in its session, verbatim: "i need you to move stuff that's not currently worked on into 1.2, you decide where critical enough to be fixed for 1.0. after all alpha is alpha. we can document issues. as long as we know about the issues" and "and new findings go to 1.2".
