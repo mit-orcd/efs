@@ -1984,6 +1984,7 @@ test-long: all $(TEST_SPECIAL_BINS) test-fault-units
 	python3 tests/test_k133_orphan_bodies.py
 	python3 tests/test_k150_live_collect.py
 	python3 tests/test_k42_reap_owed.py
+	python3 tests/test_k062_shrink_regrow.py
 	python3 tests/test_k54_member_down_fence.py
 	python3 tests/test_k54_member2_unmount.py
 	python3 tests/test_k168_hint_down.py
