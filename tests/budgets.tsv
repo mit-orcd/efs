@@ -384,6 +384,14 @@ python3 tests/test_put_identity.py	30	1	fast suite, 30 s ceiling	test	client/ino
 python3 tests/test_create_request.py	30	1	fast suite, 30 s ceiling	test	client/inode_rpc,sim	Execute retained CREATE across admission/reply ambiguity and route changes
 python3 tests/test_retained_create_authority.py	30	1	fast suite, 30 s ceiling	test	server/raft_host,kv,meta/meta_apply	Retained CREATE proof uses fresh quorum or its own settled exact entry
 python3 tests/test_pending_create_cleanup.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.open	Execute FUSE abandoned CREATE cleanup with ambiguous proof and lease edges
+python3 tests/test_k372_abandon_forward.py	30	1	fast suite, 30 s ceiling	test	client/inode_rpc	K372: retained abandon is forwarded to the owner; stub harness, fast
+python3 tests/test_k372_abandon_map.py	30	1	fast suite, 30 s ceiling	test	client/inode_rpc	K372: abandon map entries; stub harness, fast
+python3 tests/test_k372_abandon_receipt.py	30	1	fast suite, 30 s ceiling	test	client/inode_rpc	K372: abandon receipt is sealed before the name can appear; fast
+python3 tests/test_k372_client_abandon.py	30	1	fast suite, 30 s ceiling	test	client/inode_rpc	K372: client abandon loop with dead-voter mask; fast
+python3 tests/test_k372_create_wait_errno.py	30	1	fast suite, 30 s ceiling	test	client/inode_rpc	K372: create wait errno for each attempt outcome; fast
+python3 tests/test_k372_owner_pick.py	30	1	fast suite, 30 s ceiling	test	client/inode_rpc	K372: owner pick bypasses a dead owner; fast
+python3 tests/test_k372_session_end.py	30	1	fast suite, 30 s ceiling	test	client/inode_rpc	K372: unclean unmount reason names the operator fence; fast
+python3 tests/test_k372_silent_owner.py	30	1	fast suite, 30 s ceiling	test	client/inode_rpc	K372: silent owner, seal within the attempt bound; guard and red; fast
 python3 tests/test_open_retry_fairness.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.open	A blocked lease admission must leave time for the CREATE owning its slot
 python3 tests/test_write_acceptance_gate.py	30	1	fast suite, 30 s ceiling	test	client/write,client/progress	Run actual write acceptance and REPORT exclusion through an early reclaim
 python3 tests/test_mount_identity_rpc.py	30	1	fast suite, 30 s ceiling	test	client/inode_rpc	Actual HOLD/lock RPCs share a full UUID and admit the session (K5)

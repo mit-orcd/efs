@@ -924,6 +924,14 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_create_request.py
 	python3 tests/test_retained_create_authority.py
 	python3 tests/test_pending_create_cleanup.py
+	python3 tests/test_k372_abandon_forward.py
+	python3 tests/test_k372_abandon_map.py
+	python3 tests/test_k372_abandon_receipt.py
+	python3 tests/test_k372_client_abandon.py
+	python3 tests/test_k372_create_wait_errno.py
+	python3 tests/test_k372_owner_pick.py
+	python3 tests/test_k372_session_end.py
+	python3 tests/test_k372_silent_owner.py
 	python3 tests/test_open_retry_fairness.py
 	python3 tests/test_write_acceptance_gate.py
 	python3 tests/test_write_gate_refusal.py
