@@ -87,11 +87,16 @@ try:
     local, el = errno_of(lambda: os.pread(fd1, CHUNK, 0))
     print(f'K403 take-back: fd1 pread on this mount -> len={len(local) if local is not None else None} '
           f'errno={el} st_size={size1}', flush=True)
+    which = lambda x: 'one' if x == one else ('two' if x == two else ('none' if x is None else 'other'))
+    local2, el2 = errno_of(lambda: os.pread(fd2, CHUNK, 0))
+    print(f'K403 take-back: fd2 pread on this mount -> len={len(local2) if local2 is not None else None} '
+          f'errno={el2} matches={which(local2)}', flush=True)
+    print(f'K403 take-back: fd1 pread matches={which(local)}', flush=True)
     bfd = os.open(b.path / name, os.O_RDONLY)
     remote, er = errno_of(lambda: os.read(bfd, CHUNK))
     os.close(bfd)
     print(f'K403 take-back: second mount read -> len={len(remote) if remote is not None else None} '
-          f'errno={er}', flush=True)
+          f'errno={er} matches={which(remote)}', flush=True)
     os.close(fd1)
     os.close(fd2)
     if holder is not None:
