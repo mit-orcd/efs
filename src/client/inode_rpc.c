@@ -984,7 +984,7 @@ static struct efs_conn *raft_dual_voter_conn(efs_node_id_t *nid_out,
     uint32_t dual = raft_group_voters(EFS_RAFT_GROUP_SHARD, n) &
                     raft_group_voters(EFS_RAFT_GROUP_SHARD2, n);
 
-    efs_node_id_t ok = g_last_ok[EFS_RAFT_GROUP_SHARD >> 1];
+    efs_node_id_t ok = __atomic_load_n(&g_last_ok[EFS_RAFT_GROUP_SHARD >> 1], __ATOMIC_RELAXED);
     if (ok && ok != skip && ok <= (efs_node_id_t)n && (dual & (1u << (ok - 1))) &&
         !efs_client_node_is_down(ok)) {
         struct efs_conn *conn = efs_client_conn_get(ok);
