@@ -185,6 +185,8 @@ static uint32_t data_chunk_size(void)
     return efs_client_chunk_size();
 }
 
+/* Lock order (K403): dcache_mu(s) -> g_wb_error_mu -> g_epoch_mu (efs_client_lost_byte, from wb_loss_settle).
+ * Never take dcache_mu, or call a dcache function, while holding g_wb_error_mu. g_epoch_mu is a leaf. */
 static pthread_mutex_t g_wb_error_mu = PTHREAD_MUTEX_INITIALIZER;
 static struct wb_inode_error *g_wb_errors[WB_ERROR_BUCKETS];
 
@@ -7077,6 +7079,7 @@ static uint32_t dcache_slot(efs_ino_t ino, uint32_t ci)
     return efs_ino_lock_slot(key, DCACHE_SLOTS);
 }
 
+/* Lock order (K403): a shard lock is taken before g_wb_error_mu, never after; see the note at g_wb_error_mu. */
 static pthread_mutex_t *dcache_mu(uint32_t slot)
 {
     dcache_ensure();
