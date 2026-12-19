@@ -29,7 +29,7 @@ static void efs_degraded_totals_report(FILE *f) { (void)f; }
 static int efs_client_publication_id(uint64_t seq, struct efs_opid *out) { (void)seq; memset(out, 0, sizeof(*out)); return EFS_OK; }
 static int session_revoke_submit(void *ctx, const uint8_t *p, uint32_t n, struct efs_msg_raft_mkfs_reply *o) { (void)ctx; (void)p; (void)n; (void)o; return EFS_OK; }
 static void session_revoke_progress(void *ctx, const char *stage, uint32_t done, uint32_t total) { (void)ctx; (void)stage; (void)done; (void)total; }
-void efs_session_revoke_report(FILE *f, const char *p, const uint8_t *u, const struct efs_session_revoke_result *r) { (void)f; (void)p; (void)u; (void)r; }
+void efs_session_revoke_report(FILE *f, const char *p, const uint8_t u[16], const struct efs_session_revoke_result *r) { (void)f; (void)p; (void)u; (void)r; }
 int efs_client_session_fenced(void) { return __atomic_load_n(&g_client.session_fenced, __ATOMIC_ACQUIRE); }
 #define EFS_CLIENT_REVOKE_PARALLEL 16u
 /* the revoke: one stub outcome per case. An unreachable touched shard ends it with an error, as the fence stage does. */
