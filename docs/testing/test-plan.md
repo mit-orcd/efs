@@ -118,11 +118,12 @@ What this does not cover: the POSIX suites run on a healthy cluster. A fix in a 
 with a member down, a crash or a recovery is covered only by its own regression
 test.
 
-Moved out of the per-change path to the candidate run (proposal, was the tech lead's
-and fable's rule, not the user's): the unit gate `G` (`make test-all`, 1,116 s), the
-sanitizer lists, and the thread-sanitizer run before a landing in threaded code.
-The candidate then finds what they would have found, later and for several changes
-at once.
+Decided Dec 19, 2026 (user: "No, only at the gate", to the question whether the
+19-minute unit tests still run for every change before a merge): the unit gate `G`
+(`make test-all`, 1,116 s), the sanitizer lists and the thread-sanitizer run before a
+landing in threaded code run at the release gate only, once per version. A break
+they would have caught shows up there and is traced back among that version's
+changes.
 
 ## Alpha
 
@@ -258,8 +259,8 @@ until their rows have a real cell.
    runs over TCP and RDMA. `Q3R` and `OR` are in. Open: whether the short TCP-only
    fix cells need an RDMA form.
 4. Are the beta and production tiers as proposed?
-5. Per change: do the unit gate and the sanitizer runs leave the per-change path as
-   proposed, or does a part stay (for example `make test`, the fast unit tests only)?
+5. Decided Dec 19, 2026 (user: "No, only at the gate"): the unit gate and the sanitizer
+   runs leave the per-change path and run at the release gate.
 6. Two clusters: groups each on one node as today, or cells with members on separate
    nodes (not built)?
 
