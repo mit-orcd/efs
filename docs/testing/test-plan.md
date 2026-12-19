@@ -79,9 +79,12 @@ Their time on their own was never measured.
 | `E3` | catch-up with 3 and 5 members | 456 s |
 | `K111` | second-kill rounds, 3 and 5 members | 367 s |
 | `OT` | the live tests of single rows, repeated, over TCP. Only qualifier (with its RDMA twin `OR`) of 13 rows: K001, K006, K035, K036, K037, K039, K041, K048, K050, K102, K110, K112, K148 | 2,042 s |
-| `K379C` `K383C` `K392C` `IN` `Hh` | newer cells, never timed; ceilings 300, 300, 600, 600 and 3,600 s | not measured |
+| `K379C` `K383C` `K392C` `IN` | newer cells, never timed; ceilings 300, 300, 600 and 600 s | not measured |
 
-Sum of sections 1 to 3 without the untimed five: 11,326 s (3.1 h).
+`Hi` (the `ior` hard cases 8:2, among the 31 short groups) is the test of K018 and K038
+that runs. `Hh`, K018's 36-rank case, is owed in 1.2 and is not in the 1.0 run.
+
+Sum of sections 1 to 3 without the untimed four: 11,326 s (3.1 h).
 
 ### Open for alpha: long groups that are a row's only test
 
