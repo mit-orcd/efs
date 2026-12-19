@@ -66,7 +66,8 @@ all the time. only if we think everything of a version has been achieved, one ga
 for it all".
 
 1. The machine that implements the fix: the fix and its regression test, red on the old
-   code and green on the change, then `make test` (the fast unit tests).
+   code and green on the change, then `make test` (the fast unit tests). For threaded code also the
+   thread-sanitizer entries of the touched files.
 2. Worker, on a mini cluster host: `make test-long` (the slow unit tests, which start
    their own small clusters), then the four POSIX suites; result on the board.
 3. Two standing testers, at the same time: 3a on the TCP medium cluster, 3b on the
@@ -125,9 +126,11 @@ Decided Dec 19, 2026. The user first answered "No, only at the gate" to whether 
 unit tests run for every change, then, on learning that they need no standing
 cluster, set this instead: "make test is run by the machine that implements the fix
 (1) make test-long is run by machine worker (2), then posix suites are run". So the
-unit tests stay per change, split over steps 1 and 2 of the chain. The sanitizer
-lists and the thread-sanitizer run are at the release gate only (fable's reading of
-the first answer; he did not name them again).
+unit tests stay per change, split over steps 1 and 2 of the chain. The full
+sanitizer lists are at the release gate only. One exception, decided the same day
+(user: "Yes, add it", to the tech lead's proposal after K397): a change to threaded
+code also runs, in step 1, the thread-sanitizer entries for the files it touched
+(`EFS_SAN_ONLY` selects them), on a host that has the thread sanitizer.
 
 ## Alpha
 
