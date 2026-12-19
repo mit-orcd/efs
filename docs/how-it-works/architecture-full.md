@@ -2012,6 +2012,11 @@ Fable's test, applied by the coordinator (wave 1148) to the 77 rows with Blocks 
 - Reverses D163 (times-fix in 1.0: K374, K376, K377, K382 and K412) and D128 (no limit for late bytes after EIO: K389). Fable tells the user both explicitly; the user can put either back.
 - New findings go to 1.2, documented: K403's path map (the double count, the false EIO after a REPORT drop, lost_note hiding a committed chunk, wend==0 at forced unmount), the b6 quota overshoot, the wider silent-zero search, and the W155 cell. The take-back cell and the cross-mount unlink cell both ran green (K403, wave 1147).
 - The release-note sentences are drafted for the user to read before they are published.
+- Confirmed Dec 18 (wave 1163): the user, relayed verbatim by fable after reading the 35 moved rows, said "now, we keep trying to ship 1.0 with known defects". D164 stands.
+  - Nothing new is pulled into 1.0 on the coordinator's or fable's own motion.
+  - The 1.0 list is closed: K387's one-line fix; K403's latch; K395's rule, if devel is no better in the fcstor003 episodes; lane 3's repaired tests; lane 5's K031, K055 and K383; the eight silent-loss tests wired into the candidate run; then the candidate run.
+  - K106's uninterruptible flock() is in 1.2, with its release-note sentence.
+
 
 ### D163 — times-fix lands in alpha 1.0 for K374, K376, K377 and K382; K412 fixed separately (user, Dec 18)
 
