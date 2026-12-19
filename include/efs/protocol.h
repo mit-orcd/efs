@@ -282,7 +282,8 @@ enum efs_msg_type {
     EFS_MSG_DATA_PROVE = 183,
     EFS_MSG_DATA_PROVE_REPLY = 184,
     /* K372 (b), fable's ruling: one abandon message for a retained namespace operation (kind names it; create
-     * first, unlink (K126) later as a second kind). Layout below. Numbers 185/186 are placeholders until landing. */
+     * first, unlink (K126) later as a second kind). Layout below. 185/186 are taken by K372; the times-fix bundle and
+     * claude/k398-fence-2 use no number in 185..186. */
     EFS_MSG_RETAINED_ABANDON = 185,
     EFS_MSG_RETAINED_ABANDON_REPLY = 186,
     /* K33 live client view: this node's committed membership record, for a
@@ -489,7 +490,7 @@ struct efs_msg_pack_compact_reply {
  * 13 = a lock request carries the mount's request order, a lock record stores it (K226);
  * 14 = explicit termination attestation for a fenced UUID and epoch (K236);
  * 24 = the writer-view reply's fence history carries complete_from (K208). */
-#define EFS_PROTOCOL_VERSION 25u /* K363: fragment checksums are 8 bytes */
+#define EFS_PROTOCOL_VERSION 26u /* K363: fragment checksums are 8 bytes; K372: retained abandon (185/186); shared with times-fix and K398 */
 /* features bit: the declaring end is a daemon (peer_pool.c); a client declares 0. */
 #define EFS_HELLO_F_SERVER 1ull
 struct efs_msg_client_hello { uint8_t magic[4]; uint32_t version; uint64_t features; };
