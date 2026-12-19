@@ -29,6 +29,27 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+## D164 — Rows not in work move to alpha 1.2; new findings go to 1.2; documented as limits (user, Dec 18)
+
+Relayed by fable, typed by the user in its session, verbatim: "i need you to move stuff that's not currently worked on into 1.2, you decide where critical enough to be fixed for 1.0. after all alpha is alpha. we can document issues. as long as we know about the issues" and "and new findings go to 1.2".
+
+Fable's test, applied by the coordinator (wave 1148) to the 77 rows with Blocks alpha yes that were not VERIFIED. A row keeps 1.0 only if (a) a call returns success while bytes or names are lost or wrong and no sentence can protect the user, or (b) it is in work now and close. Honest errors (EIO, EBUSY, a late return), speed, and forced-only or load-only rows go to 1.2, with a sentence in the release notes.
+
+- Stay in 1.0, in work:
+  - K372: the mutation red and the merge request.
+  - K395: the client rule.
+  - K403: the latch fix as it stands on claude/k403-latch-2, after tsan and asan. The once-per-description change and the path map's findings go to 1.2.
+  - K387, cut to one cause: a member's EFS_ERR_IO at PREPARE or flush is not final, and is resolved or retried inside the 30 s budget. The rest goes to 1.2, and K387 becomes Blocks alpha no once that change is in.
+  - The in-work cells: K205 (the loaded run), K106 (the lock guards), K062 and K042 (lane 1); K234, K136 and K329 (lane 3, with K395's session); K031 and K055 (lane 5); K383's owed assert.
+  - Rows owed only the candidate run stay as they are.
+  - Silent-loss rows whose cell exists are wired into the candidate run, with nothing new written: K018, K136, K234, K236, K297, K338, K384 and K418.
+- Moved to 1.2 (Blocks alpha no, State unchanged, Owed prefixed "Alpha 1.2 (D164)"):
+  - 16 open rows: K126, K213, K300, K342, K347, K349, K374, K376, K377, K378, K382, K389, K397, K398, K412 and K417.
+  - 19 verify rows whose owed cell or run is not in work: K005, K012, K015, K020, K048, K075, K109, K113, K122, K130, K170, K217, K220, K224, K273, K341, K367, K369 and K393. These go on the release-note list "Fixed, verification of the stated case owed in 1.2", never as a pass.
+- Reverses D163 (times-fix in 1.0: K374, K376, K377, K382 and K412) and D128 (no limit for late bytes after EIO: K389). Fable tells the user both explicitly; the user can put either back.
+- New findings go to 1.2, documented: K403's path map (the double count, the false EIO after a REPORT drop, lost_note hiding a committed chunk, wend==0 at forced unmount), the b6 quota overshoot, the wider silent-zero search, and the W155 cell. The take-back cell and the cross-mount unlink cell both ran green (K403, wave 1147).
+- The release-note sentences are drafted for the user to read before they are published.
+
 ## D163 — times-fix lands in alpha 1.0 for K374, K376, K377 and K382; K412 fixed separately (user, Dec 18)
 
 Relayed by fable, typed by the user in its session, verbatim. Fable's question: "Do you want that change landed in alpha 1.0, or these four items stated as limits with the fix in 1.2?", with the recommendation "I recommend landing it. These defects need no fault, only two mounts or a clock that is off, and they affect make, rsync and backups." The user: "yes 1.0: I recommend landing it. These defects need no fault, only two mounts or a clock that is off, and they affect make, rsync and backups."
