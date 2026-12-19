@@ -145,8 +145,9 @@ until their rows have a real cell.
 
 ## Open decisions
 
-1. Does the alpha set apply to candidate 5, which is running the full set today, or
-   from 1.1 on?
+1. Decided Dec 19, 2026 (user: "Apply to candidate 5"): the alpha set applies to
+   candidate 5. 1.0 is judged on it; the groups outside it that were already running
+   finish as information only, and none is waited for or rerun.
 2. `SIT`, `Hg` and the sanitizer lists: keep, cut down, or accept the earlier
    verification of their rows?
 3. One RDMA run in alpha (`Q3R`), or none?
