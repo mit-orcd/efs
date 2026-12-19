@@ -66,6 +66,7 @@ NOT_WIRED = {
     'tests/test_tsan_tsd_destructor.py': 'K343: builds a TSan program and needs libtsan; run only by the tsan_tsd_destructor entry of tests/sanitizer_check.sh (the gate host has no sanitizer runtime on the Mac)',
     'tests/test_soak.py': 'Task D 15-minute accelerated endurance run; its own gate (make test-soak), outside the W160 15-minute test-all target',
     'tests/test_k205_item_fsync.py': 'K205 Item fsync guard (two writers, 1 MiB pwrite then fsync, one member stopped 40 s, count-bounded): run by hand; a guard, not a gate: it did not go red on the parent 442c86344 (see K205 row)',
+    'tests/test_k106_flock_guards.py': 'K106 flock guards (three arms: release, holder kill, SIGINT): run by hand; arm 3 is an expected FAIL on devel (SIGINT does not interrupt a blocked flock; EAGAIN or EINTR only after about 250 s), so it is not in any gate',
 }
 from pathlib import Path
 import os, re, subprocess
