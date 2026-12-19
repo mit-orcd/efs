@@ -7232,6 +7232,13 @@ static int dcache_put_now_budgeted(efs_ino_t ino, uint32_t ci, const uint8_t *ch
         return EFS_ERR_IO;
     }
 #endif
+#if EFS_FAULTS
+    /* K403 test hold (U1 phase "put-pre"): a PUT of this chunk held before any fragment is sent; released with L it is refused. */
+    if (u1_fault_hold("put-pre", ino, ci) == EFS_ERR_IO) {
+        efs_buf_free(parity, frag_len);
+        return EFS_ERR_IO;
+    }
+#endif
     efs_put_snap_order = snap_seq; /* K122: the order of these bytes, for the apply's same-session guard */
     int rc = efs_client_put_fragments_parallel(ino, ci, nodes, cfrags, frag_len,
                                                checksums, span ? delta_off : 0,
