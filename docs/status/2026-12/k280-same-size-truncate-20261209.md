@@ -47,7 +47,7 @@ The counts include the sweeper's and finisher's drives and retries beside the ca
 64"; the assertion `K280_MAX_ENTRIES=n` (off by default) bounds them for a future batched fix. Chmod, utimens and a
 growing truncate wait behind the same change barrier (the mount's own SURRENDER blocked by the pin's serial drive); chmod
 and utimens give up at the 30 s bound of their RPC, truncate at 8 s. They are **not fixed here**: the cure is the member
-finishing the pin faster (batched re-drive, design `design-k280-redrive-batch-20261209.md` of the fable-questions notes),
+finishing the pin faster (batched re-drive, design `/Users/mike/git/efs-bundles/root-notes-20261219/design-k280-redrive-batch-20261209.md` (outside Git) of the fable-questions notes),
 its own row. With a 600 ms hold these times show "waits behind the drive", not a measured real-world duration.
 
 ## Environment and reproduction
