@@ -42,11 +42,18 @@ names them `orcd-medium1` (4 nodes) and `orcd-medium2` (3 nodes), client `fstor0
 | TCP | sections 1 to 3, with `SIT`, `Hg`, `SANA`, `SANT` | 25,162 s (7.0 h) | `SIT`, 8,352 s (2.3 h) |
 | RDMA | `Q3R`, `OR`, with `SIR` | 15,838 s (4.4 h) | `SIR`, 6,966 s (1.9 h) |
 
-With each side's groups spread over its cluster's nodes, an alpha run takes about as
-long as its longest group: 2.3 h, or 84 min (`Q3R`) without `SIT` and `SIR`. Today
-every group starts its own members on the one host it runs on, so a cluster's nodes
-serve as separate hosts for groups, as in candidate 5. Tests with members on separate
-nodes are not built.
+With each side's groups spread over its hosts, an alpha run takes about as long as
+its longest group: 2.3 h, or 84 min (`Q3R`) without `SIT` and `SIR`.
+
+What stands in the way of the two medium clusters today (tech lead, from the
+tracker): `orcd-medium1` is fcstor007 to 010 and `orcd-medium2` is fcstor011 to 013,
+and those nodes are servers only, with no mounts allowed. Every group starts its own
+members and its mount on the one host it runs on, so none can run there as it is.
+Using the medium clusters as clusters, with members on their nodes and a mount from
+`fstor007`, needs cells with members on separate nodes. They are not built.
+
+What works now with the same run time: the two sides on the four mount-capable
+hosts, TCP on fcstor003 and fcstor004, RDMA on fcstor005 and fcstor006.
 
 ## Testing one code change
 
