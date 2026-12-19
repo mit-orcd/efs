@@ -31,6 +31,23 @@ Groups run side by side on several hosts, so a run takes as long as its longest 
 the two 4-hour soaks set that for production and beta. Hosts with 8 cores are slower
 and were not measured.
 
+### Alpha runs on two clusters side by side
+
+The user's rule (Dec 19, 2026): "this can be run in parallel on two clusters, tcp and
+rdma, there are two clusters on orcd medium that support all of that". The tracker
+names them `orcd-medium1` (4 nodes) and `orcd-medium2` (3 nodes), client `fstor007`.
+
+| side | groups | test time | longest group |
+| --- | --- | --- | --- |
+| TCP | sections 1 to 3, with `SIT`, `Hg`, `SANA`, `SANT` | 25,162 s (7.0 h) | `SIT`, 8,352 s (2.3 h) |
+| RDMA | `Q3R`, `OR`, with `SIR` | 15,838 s (4.4 h) | `SIR`, 6,966 s (1.9 h) |
+
+With each side's groups spread over its cluster's nodes, an alpha run takes about as
+long as its longest group: 2.3 h, or 84 min (`Q3R`) without `SIT` and `SIR`. Today
+every group starts its own members on the one host it runs on, so a cluster's nodes
+serve as separate hosts for groups, as in candidate 5. Tests with members on separate
+nodes are not built.
+
 On every change, before any tier: the unit gate (`make test-all`, group `G`) and the
 test of the fix at hand.
 
