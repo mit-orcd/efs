@@ -5937,6 +5937,25 @@ static int host_reply_wait(struct efs_conn *pc, const char *host, uint16_t port,
     }
 }
 
+#ifdef EFS_FAULTS
+/* K383 step 5 (test-only, EFS_FAULTS builds): EFS_FAULT_FWD_DROP_FILE names a file. The first forwarded degraded check or
+ * recovery mark made while the file exists takes it away and then loses its connection after its reply was installed,
+ * once more than 400 ms have passed since the call began: one drop per arming. */
+static int host_fwd_drop_arm(const uint8_t *cmd, uint32_t clen, uint64_t t0_us)
+{
+    const char *file = getenv("EFS_FAULT_FWD_DROP_FILE");
+
+    if (!file || !clen || (cmd[0] != EFS_MD_REQ_DEGRADED_CHECK && cmd[0] != EFS_MD_CMD_RECOVERY_MARK))
+        return 0;
+    if (unlink(file) != 0)
+        return 0;
+    while (efs_iostats_now_us() - t0_us <= 400000u) {
+        struct timespec ts = {0, 2000000};
+        nanosleep(&ts, NULL);
+    }
+    return 1;
+}
+#endif
 static int host_rpc_submit(struct efs_raft_host *h, int rid, uint8_t group,
                            const uint8_t *cmd, uint32_t clen,
                            struct efs_msg_raft_mkfs_reply *rep, int io_ms)
@@ -5953,6 +5972,9 @@ static int host_rpc_submit(struct efs_raft_host *h, int rid, uint8_t group,
     uint32_t rlen = 0;
     int rc = EFS_OK;
     int old_recv_ms=0;
+#ifdef EFS_FAULTS
+    uint64_t fwd_t0 = efs_iostats_now_us();
+#endif
 
     if (f)
         f->lw.cut = 0; /* an earlier copy's cut says nothing about this one */
@@ -6035,6 +6057,10 @@ static int host_rpc_submit(struct efs_raft_host *h, int rid, uint8_t group,
     /* Disarmed before the conn leaves this call: a publish must not shut a pooled conn's next user. */
     if (f)
         host_leader_wait_disarm(&f->lw);
+#ifdef EFS_FAULTS
+    if (!bad && host_fwd_drop_arm(cmd, clen, fwd_t0))
+        bad = 1;
+#endif
     if (bad) {
         free(reply);
         server_peer_conn_drop(host, port, pc);
