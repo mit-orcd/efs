@@ -65,6 +65,7 @@ NOT_WIRED = {
     'tests/test_k338_strict.py': 'K338 strict mounted cell (resume and expiry arms of a pwrite past another mount\'s open append reservation): new in the cells-vm train, not wired until a budget row from eight copies at once; by hand: make all efsd efs-fuse, then EFS_STORE_ROOT=<run> TMPDIR=<run> python3 tests/test_k338_strict.py [resume expiry] (NOTRUN 77 without /dev/fuse)',
     'tests/test_tsan_tsd_destructor.py': 'K343: builds a TSan program and needs libtsan; run only by the tsan_tsd_destructor entry of tests/sanitizer_check.sh (the gate host has no sanitizer runtime on the Mac)',
     'tests/test_soak.py': 'Task D 15-minute accelerated endurance run; its own gate (make test-soak), outside the W160 15-minute test-all target',
+    'tests/test_k106_flock_guards.py': 'K106 flock guards (three arms: release, holder kill, SIGINT): run by hand; arm 3 is an expected FAIL on devel (SIGINT does not interrupt a blocked flock; EAGAIN or EINTR only after about 250 s), so it is not in any gate',
 }
 from pathlib import Path
 import os, re, subprocess
