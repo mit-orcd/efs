@@ -278,7 +278,7 @@ State: `g_wb_errors[]` and every `wb_inode_error` under `g_wb_error_mu`.
 
 Entry points: `efs_wb_description_open`, `efs_wb_description_close`, `efs_wb_description_sync`, `efs_wb_inode_stalled`.
 
-Functions: `wb_error_get` `wb_error_retire` `efs_wb_description_open` `efs_wb_description_close` `efs_wb_description_sync` `efs_wb_inode_stalled` `wb_error_record_add` `wb_error_record_lost` `wb_error_given_up` `wb_error_discarded` `efs_wb_loss_cleared` `wb_loss_settle` `wb_error_record_resolve`
+Functions: `wb_error_get` `wb_error_retire` `efs_wb_description_open` `efs_wb_description_close` `efs_wb_description_sync` `efs_wb_inode_stalled` `wb_error_record_add` `wb_error_record_lost` `wb_error_given_up` `wb_error_discarded` `efs_wb_loss_cleared` `wb_loss_settle` `wb_error_record_resolve` `dcache_owed_mark` `dcache_owed_clear_locked` `efs_dcache_owed_teardown` `dcache_lost_refused_left` `efs_dcache_lost_settle` `lost_scan_moved` `report_lost_defer` `report_lost_settle_deferred` `dcache_newer_dirt`
 
 Logs: none of its own.
 
