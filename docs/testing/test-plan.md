@@ -48,8 +48,47 @@ every group starts its own members on the one host it runs on, so a cluster's no
 serve as separate hosts for groups, as in candidate 5. Tests with members on separate
 nodes are not built.
 
-On every change, before any tier: the unit gate (`make test-all`, group `G`) and the
-test of the fix at hand.
+## Testing one code change
+
+The user's rule (Dec 19, 2026): "you need to come up with a plan, that makes testing of
+code change fast, our posix suites have broad coverage, the regression test for the
+specific fix."
+
+A change is tested by three steps, and nothing else holds it:
+
+| step | what | time |
+| --- | --- | --- |
+| 1 | the regression test of the fix, run once on the base commit: it must fail there | the test's own time |
+| 2 | the same test on the change: it must pass | the test's own time |
+| 3 | the four POSIX suites on a 3-member cluster, over TCP and over RDMA at the same time on two hosts | 111 s measured over RDMA |
+
+Step 3's figure is from candidate 5 on fcstor006 (24 cores), commit `3ecc1c370`:
+`posix-core` 22.5 s (218 of 218 cases), `posix-extras` 39.5 s, `posix-2client` 34.9 s,
+`posix-durability` 14.5 s. Build, cluster start and the two version checks come on
+top and were not timed apart; the TCP figures were not read.
+
+```
+# TCP, any allowed host
+python3 scripts/qualify.py run --matrix scripts/qualify_matrix.json --topology loopback-3 \
+    --candidate SHA --work DIR/w --out DIR/o \
+    --gates posix-core,posix-extras,posix-2client,posix-durability
+# RDMA, a host with an RDMA device: the same line plus
+    --rdma-dev DEV --rdma-ip IP
+```
+
+Rules that stay: step 1 is what makes the test a test of this fix, so it is not
+skipped. A step that reports NOTRUN has not passed. A change without a behaviour to
+test (a comment, a document) needs step 3 only if it touches source.
+
+What this does not cover: the POSIX suites run on a healthy cluster. A fix in a path
+with a member down, a crash or a recovery is covered only by its own regression
+test.
+
+Moved out of the per-change path to the candidate run (proposal, was the tech lead's
+and fable's rule, not the user's): the unit gate `G` (`make test-all`, 1,116 s), the
+sanitizer lists, and the thread-sanitizer run before a landing in threaded code.
+The candidate then finds what they would have found, later and for several changes
+at once.
 
 ## Alpha
 
@@ -85,7 +124,7 @@ python3 scripts/qualify.py run --matrix scripts/qualify_matrix.json --topology l
     --gates posix-core,posix-extras,posix-2client,posix-durability
 ```
 
-Their time on their own was never measured.
+Over RDMA they took 111 s together in candidate 5 (see Testing one code change).
 
 ### 3. Tests that qualify a fix
 
@@ -185,6 +224,10 @@ until their rows have a real cell.
    runs over TCP and RDMA. `Q3R` and `OR` are in. Open: whether the short TCP-only
    fix cells need an RDMA form.
 4. Are the beta and production tiers as proposed?
+5. Per change: do the unit gate and the sanitizer runs leave the per-change path as
+   proposed, or does a part stay (for example `make test`, the fast unit tests only)?
+6. Two clusters: groups each on one node as today, or cells with members on separate
+   nodes (not built)?
 
 ## Where the figures come from
 
