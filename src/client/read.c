@@ -2760,7 +2760,7 @@ static int read_round_check(efs_ino_t ino, uint64_t size_epoch, uint32_t ci0,
  * range inside it holds file bytes while the epoch stands, whichever of GETATTR and GETCHUNKS the servers answer
  * first. A range reaching past it does not: a size newer than the mappings would read a peer's append as zeros.
  * An open (the map fence) forgets the entry. */
-#define READ_KNOWN_SLOTS 64u
+#define READ_KNOWN_SLOTS 1024u
 static struct read_known {
     efs_ino_t ino;
     uint64_t opened, generation, epoch, size, revision;
