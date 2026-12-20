@@ -171,6 +171,14 @@ sockets_inside() {  # sockets_inside LO HI PORT...: 0 only when every port is in
 space_ok() {  # space_ok AVAIL_KIB NEED_KIB
   [ "$1" -ge "$2" ]
 }
+bin_ok() {  # bin_ok DIR COMMIT BRANCH: the binaries present and executable; both versions carry the commit and the branch
+  for f in efsd efs-fuse efs-mgmt; do [ -x "$1/$f" ] || { echo "bin dir $1: $f missing or not executable"; return 1; }; done
+  for f in efsd efs-fuse; do
+    v=$(cd "$1" && ./$f --version 2>/dev/null | grep -F -- "$2" | grep -F -- "(branch $3," | head -n 1)
+    [ -n "$v" ] || { echo "bin dir $1: $f --version does not carry $2 and branch $3"; return 1; }
+    echo "bin dir reused: $v"
+  done
+}
 wait_member() {
   off=$(cat "$LOG/off-$ID.txt"); t=0
   while [ "$t" -lt 300 ]; do
@@ -312,8 +320,16 @@ BODY
   return 0
 }
 
-build_host() {  # archive into the host's source tree, build there, copy binaries and scripts to the bin dir
+build_host() {  # reuse an existing bin dir as it is; otherwise archive, build, copy binaries and scripts
   H=$1; SRCDIR=$(path_for "$H" source_dir "$RUN"); BINDIR=$(path_for "$H" bin_dir "$RUN")
+  set +e
+  rscript "$H" "CL=$CL" "C=$C" "C12=$C12" <<'BODY'
+if [ -e "$BIN" ]; then bin_ok "$BIN" "$C" "standing-$CL-$C12" || exit 7; exit 0; fi
+exit 13
+BODY
+  rc=$?; set -e
+  [ "$rc" = 0 ] && { echo "$H: bin dir reused, no rebuild"; return 0; }
+  [ "$rc" = 13 ] || die "bin dir check refused on $H (rc $rc)"
   git -C "$REPO" archive --format=tar "$C" | "$ORCD" "$H" "mkdir -p \"$SRCDIR\" && tar -xf - -C \"$SRCDIR\"" \
     || die "archive upload failed on $H"
   rscript "$H" "CL=$CL" "C=$C" "C12=$C12" "FUSEV=$LIBFUSE" <<'BODY'
@@ -321,12 +337,7 @@ set -eu
 cd "$SRC"
 export EFS_GIT_ID=$C EFS_GIT_DESCRIBE=$C EFS_GIT_BRANCH=standing-$CL-$C12
 make -j8 efsd efs-fuse efs-mgmt LIBFUSE_VERSION=$FUSEV > build.log 2>&1 || { tail -n 40 build.log; exit 6; }
-if [ -e "$BIN" ]; then
-  for f in efsd efs-fuse efs-mgmt; do cmp -s "$f" "$BIN/$f" || { echo "bin dir $BIN exists and $f differs: refuse"; exit 7; }; done
-  echo "bin dir $BIN exists and is identical: reused"
-else
-  mkdir -p "$BIN"; cp efsd efs-fuse efs-mgmt "$BIN/"; cp -R scripts "$BIN/scripts"; echo "bin dir $BIN created"
-fi
+mkdir -p "$BIN"; cp efsd efs-fuse efs-mgmt "$BIN/"; cp -R scripts "$BIN/scripts"; echo "bin dir $BIN created"
 cd "$BIN" && ./efsd --version
 ldd "$BIN/efs-fuse" | grep libfuse3
 BODY
@@ -559,6 +570,14 @@ selfcheck() {
   expect 0 "rdma proof: startup on the device and an up line" bash -c "eval \"\$(source '$0' --lib; printf '%s' \"\$LIB\")\"; proof_transport '$stub/log-rdma' 0 rdma mlx5_0"
   expect 1 "rdma proof refused without an up line" bash -c "eval \"\$(source '$0' --lib; printf '%s' \"\$LIB\")\"; proof_transport '$stub/log-rdma-noup' 0 rdma mlx5_0"
   expect 1 "rdma proof refused on another device" bash -c "eval \"\$(source '$0' --lib; printf '%s' \"\$LIB\")\"; proof_transport '$stub/log-rdma' 0 rdma mlx5_2"
+  mkdir -p "$stub/bin"
+  for f in efsd efs-fuse; do printf '#!/bin/bash\necho "%s abc123def456789 (branch standing-medium1-abc123def456, built X on h)"\n' "$f" > "$stub/bin/$f"; chmod +x "$stub/bin/$f"; done
+  printf '#!/bin/bash\n' > "$stub/bin/efs-mgmt"; chmod +x "$stub/bin/efs-mgmt"
+  expect 0 "bin dir with all binaries and the commit is reused" bash -c "eval \"\$(source '$0' --lib; printf '%s' \"\$LIB\")\"; bin_ok '$stub/bin' abc123def456789 standing-medium1-abc123def456"
+  expect 1 "a missing binary refuses the reuse" bash -c "eval \"\$(source '$0' --lib; printf '%s' \"\$LIB\")\"; mv '$stub/bin/efs-mgmt' '$stub/bin/efs-mgmt.x'; bin_ok '$stub/bin' abc123def456789 standing-medium1-abc123def456; r=\$?; mv '$stub/bin/efs-mgmt.x' '$stub/bin/efs-mgmt'; exit \$r"
+  expect 1 "another branch refuses the reuse" bash -c "eval \"\$(source '$0' --lib; printf '%s' \"\$LIB\")\"; bin_ok '$stub/bin' abc123def456789 standing-medium2-abc123def456"
+  expect 1 "another commit refuses the reuse" bash -c "eval \"\$(source '$0' --lib; printf '%s' \"\$LIB\")\"; bin_ok '$stub/bin' fff999000111222 standing-medium1-abc123def456"
+  rm -f "$stub/bin"/efsd "$stub/bin"/efs-fuse "$stub/bin"/efs-mgmt "$stub/bin"/efs-mgmt.x; rmdir "$stub/bin"
   rm -f "$stub"/busy "$stub"/clear "$stub"/res-*.tsv "$stub"/log-*; rm -rf "$stub/medium1.lock" "$stub"/g[0-9]*; rmdir "$stub" 2>/dev/null || true
   echo "selfcheck: $fails failure(s)"
   [ "$fails" = 0 ]
