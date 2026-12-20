@@ -198,6 +198,15 @@ In the Nov 24 mapping of rows to runs
 ([candidate run plan](../status/2026-11/candidate-run-plan-20261124.md)), `G` is the
 only qualifier of 73 of the 133 rows.
 
+How `G` runs at the release gate (fable's rulings, Dec 19, after two clean baselines on devel):
+
+- One command, one build: `make -j16 all efsd && EFS_TEST_JOBS=8 EFS_TEST_TARGET=test-all bash scripts/make_test_summary.sh`, a plain build (no `EFS_FAULTS`), in a private tagged tree built only on the host that runs it, with `TMPDIR` and the stores on a local disk.
+- The verdict of record comes from one host of the class the budgets and bounds were measured on: node9900 or amd, whichever the tracker gives. A line over its bound there is a finding.
+- `G` also runs once per release on an fcstor host (no AVX-512). There, only lines that are not timing bounds or budgets count; timing lines are listed, not judged. On fcstor003 with eight jobs, both baselines had 42 `OVERBUDGET` rows and call latencies up to 1.7 times their bound.
+- A `NOTRUN` line is rerun once, alone, at the end. The rerun counts; a `NOTRUN` is never a pass.
+- `test_k211_turn_content` is red by design in 1.0 ([K388](../status/k/K388.md), release-note L19).
+- Baselines: devel `3b35d22c6` and `d003d9533` on fcstor003 (Dec 19), 13 and 14 FAIL lines, each with a bin. The last 8-job `G` with 0 FAIL found is Nov 10 at `696dbad58` (599 commands), so `G` has likely never been green at its current size.
+
 ### 2. POSIX suites
 
 The POSIX suites are not a group of their own. They are four gates inside the
