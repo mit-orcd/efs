@@ -379,7 +379,7 @@ Historical October 22 legend (retained):
 | K253 | utimensat() by a caller who is not the file's owner succeeds: explicit times are stored, and a touch needs no write permission | client, POSIX permissions: the mount did not authorize time changes (it does not use `default_permissions`, so the kernel checks nothing) | VERIFIED | yes | [K253](k/K253.md) |
 | K254 | The mount has never run over the FUSE io_uring transport: a test for alpha 1.2 (user, D82, D115) | Alpha 1.3 (D115; moved by the user, Dec 13 (wave 532)), gate owed, client transport: `efs-fuse` over the io_uring transport of libfuse 3.18 (no defect known) | DECIDED | no | [K254](k/K254.md) |
 | K255 | close() of a new small file blocks about 26 s at a full member quota | server and client, space admission at a full quota under a fast small-file create load (packer pause, client wait on a full member) | FIXED | yes | [K255](k/K255.md) |
-| K256 | Create rate about halves when one member leads both metadata groups | server, performance: placement of the two metadata groups' leaders after a new cluster's elections (speed; no errno, no long call) | VERIFY | yes | [K256](k/K256.md) |
+| K256 | Create rate about halves when one member leads both metadata groups | server, performance: placement of the two metadata groups' leaders after a new cluster's elections (speed; no errno, no long call) | VERIFIED | yes | [K256](k/K256.md) |
 | K257 | fsync()/close() wait for the slowest upload before the next batch | Alpha 1.1, client speed (D158, D161); client write/publication performance and qualification | OPEN | no | [K257](k/K257.md) |
 | K258 | fsync()/close() scan other files' dirty chunks | Alpha 1.3 (moved Dec 13); was Alpha 1.1 blocker; client write/publication performance and qualification | OPEN | no | [K258](k/K258.md) |
 | K259 | One file's fsync() preparation can delay another file's cached I/O | Alpha 1.3 (moved Dec 13); was Alpha 1.1 blocker; client write/publication performance and qualification | OPEN | no | [K259](k/K259.md) |
@@ -539,7 +539,7 @@ Historical October 22 legend (retained):
 | K413 | write() or fsync() returns ENOSPC after three placements were refused as full, while an untried member still has room | client placement; capacity | OPEN | no | [K413](k/K413.md) |
 | K414 | with one member that answered and then stalls, a background mount exits 1 after 30 s and a foreground mount waits 30 s per attempt | client start-up (metadata bootstrap status request) | VERIFIED | yes | [K414](k/K414.md) |
 | K415 | stat() of a file no other mount holds returns EIO after 30 s: the leader answers the mount's session registration BUSY at a 2 s cap, then applies it | server own-proposal wait (2 s cap) and the client's session registration re-send | OPEN | no | [K415](k/K415.md) |
-| K416 | Unit cases and harnesses that need a fault build (EFS_FAULTS) never run in any gate, so a fix's guard can be removed with every gate green | test infrastructure (gate recipe) | VERIFY | yes | [K416](k/K416.md) |
+| K416 | Unit cases and harnesses that need a fault build (EFS_FAULTS) never run in any gate, so a fix's guard can be removed with every gate green | test infrastructure (gate recipe) | VERIFIED | yes | [K416](k/K416.md) |
 | K417 | calls return their error later than the 30 s budget: stat() via the view path after 37-60 s, fsync() after 33.5-36.7 s | client call bounds (D64) | OPEN | no | [K417](k/K417.md) |
 | K418 | a MANIFEST cut at a line boundary or with a damaged sequence number opens as a shorter list, and the member unlinks the omitted segment files | metadata store start-up (src/kv/kv_lsm.c), stored data | VERIFY | yes | [K418](k/K418.md) |
 | K419 | efs-bench in network mode is refused by every member: it sends BENCH_PUT without a connection declaration | tools (src/bench/efs_bench.c), protocol declaration gate | CLOSED | no | [K419](k/K419.md) |
@@ -558,7 +558,7 @@ Historical October 22 legend (retained):
 | K432 | efs-fuse refuses to mount with 'cannot establish safe-stop control channel' when $TMPDIR is too long for its control socket path | client mount start, stop-control endpoint | OPEN | no | [K432](k/K432.md) |
 | K433 | make_test_summary.sh cannot pass test-long's fault-unit lines: it runs make -n lines outside make, so test-fault-units' exports and prerequisites are lost | test runner (G part 1) | OPEN | no | [K433](k/K433.md) |
 
-Current counts: 20 FIXED / 217 VERIFIED / 48 VERIFY / 12 CLOSED / 9 DECIDED / 127 OPEN (433 rows).
+Current counts: 20 FIXED / 219 VERIFIED / 46 VERIFY / 12 CLOSED / 9 DECIDED / 127 OPEN (433 rows).
 <!-- K-REGISTER:END -->
 
 
