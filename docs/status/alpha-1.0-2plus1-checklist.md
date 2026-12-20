@@ -553,8 +553,9 @@ Historical October 22 legend (retained):
 | K427 | unlink(), rmdir(), rename(), mkdir() and the first stat() of a file, and read() during a copy, sometimes take one heartbeat (about 50 ms) instead of about 1 ms | metadata and read latency, commit propagation | OPEN | no | [K427](k/K427.md) |
 | K428 | a write ticket the server admitted stays "putting" for good when the client loses the admit answer: 8 to 12 tickets per 4 lost answers outstanding at unmount, never settled | put ticket ledger, client admit path | OPEN | no | [K428](k/K428.md) |
 | K429 | after a permanent admit failure the mounted client retries the failed flush without end and without pause, about 1,260 times a second; the caller is told EIO correctly | client flush retry, put admission | OPEN | no | [K429](k/K429.md) |
+| K430 | test_bench_cli fails on a slow disk: its 50 ms data window must hold more than one read | test, timing assumption | OPEN | no | [K430](k/K430.md) |
 
-Current counts: 20 FIXED / 212 VERIFIED / 53 VERIFY / 11 CLOSED / 9 DECIDED / 124 OPEN (429 rows).
+Current counts: 20 FIXED / 212 VERIFIED / 53 VERIFY / 11 CLOSED / 9 DECIDED / 125 OPEN (430 rows).
 <!-- K-REGISTER:END -->
 
 
