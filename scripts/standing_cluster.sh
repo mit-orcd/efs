@@ -22,7 +22,7 @@ die() { echo "standing: $*" >&2; exit 1; }
 
 # conf CLUSTER: fixed values of one cluster. Arrays are per member, index 0 = member 1.
 conf() {
-  CL=$1
+  CL=$1; NEIGHBOURS_OK=0   # 1: print foreign entries beside the store instead of refusing
   case "$CL" in
     mini-chain)  # three daemons on node9901 (RDMA), client node9900; shares /data1 with live orcd-mini
       RUN=chain-mini; TRACKER_NAME=orcd-mini-chain; TRANSPORT=rdma
@@ -34,10 +34,10 @@ conf() {
     medium1)     # RDMA, members fcstor007-009 (one efsd each), mounts from fstor007 (client only)
       RUN=medium1; TRACKER_NAME=orcd-medium1; TRANSPORT=rdma
       MEMBERS="fcstor007 fcstor008 fcstor009"; PORTS="18200 18200 18200"
-      STORES="/data1/02/m1 /data1/02/m1 /data1/02/m1"
+      STORES="/data1/14/m1 /data1/14/m1 /data1/14/m1"   # slot 14: approved (free, no open files, no Grok data)
       WIPE_RE='^/data1/[0-9][0-9]/m1$'; WIPE_HOSTS="fcstor007 fcstor008 fcstor009"
       CLIENT=fstor007; MOUNT_NAMES="medium1 medium1-2"
-      QUOTA_GIB=100; RANGE_LO=18200; RANGE_HI=18209 ;;
+      QUOTA_GIB=100; RANGE_LO=18200; RANGE_HI=18209; NEIGHBOURS_OK=1 ;;
     medium2)     # TCP, members fcstor011-013, mounts from fstor007 (client only)
       RUN=medium2; TRACKER_NAME=orcd-medium2; TRANSPORT=tcp
       MEMBERS="fcstor011 fcstor012 fcstor013"; PORTS="18300 18300 18300"
@@ -100,12 +100,12 @@ tracker_state() {
 host_field() { curl -s "$TRACKER/api/host?name=$1" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d[0].get(sys.argv[1]) or "")' "$2"; }
 tracker_patch() {  # PATCH must answer 200
   code=$(curl -s -o /dev/null -w '%{http_code}' -X PATCH "$TRACKER/api/cluster/$TRACKER_NAME" -H 'Content-Type: application/json' -d "$1")
-  [ "$code" = 200 ] || die "tracker PATCH $1 answered HTTP $code"
+  [ "$code" = 200 ] || { echo "tracker PATCH $1 answered HTTP $code"; return 1; }
 }
 # set_state up|down: PATCH the row, then read it back and insist on it
 set_state() {
   tracker_patch "{\"state\": \"$1\"}"
-  got=$(tracker_state); [ "$got" = "$1" ] || die "tracker reads state '$got' after PATCH $1"
+  got=$(tracker_state); [ "$got" = "$1" ] || { echo "tracker reads state '$got' after PATCH $1"; return 1; }
   echo "tracker state $1 (read back)"
 }
 hold_cluster() {  # POST /api/checkout as a cluster; the tracker decides
@@ -303,11 +303,11 @@ pre_member() {  # pre_member INDEX: host name, port free, our store or a new one
   i=$1; H=${M_HOST[$i]}; P=${M_PORT[$i]}; S=${M_STORE[$i]}
   parent=$(dirname "$S"); allowed=$(basename -a "${M_STORE[@]}" | sort -u | tr '\n' ' ')
   need=$(( $(members_on "$H") * QUOTA_GIB + SPARE_GIB ))
-  st=$(rscript "$H" "CL=$CL" "PORT=$P" "STORE=$S" "PARENT=$parent" "ALLOWED=$allowed" "EXPECT_HOST=$H" "NEED_GIB=$need" <<'BODY'
+  st=$(rscript "$H" "CL=$CL" "PORT=$P" "STORE=$S" "PARENT=$parent" "ALLOWED=$allowed" "EXPECT_HOST=$H" "NEED_GIB=$need" "NEIGHBOURS_OK=$NEIGHBOURS_OK" <<'BODY'
 [ "$(hostname -s)" = "$EXPECT_HOST" ] || { echo "wrong host $(hostname -s)"; exit 5; }
 ss -ltn | awk '{print $4}' | grep -q ":$PORT\$" && { echo "port $PORT busy"; exit 3; }
 [ -n "$(store_pid "$STORE")" ] && kill -0 "$(store_pid "$STORE")" 2>/dev/null && { echo "member running: stop first"; exit 3; }
-if [ -d "$PARENT" ]; then for e in $(ls -A "$PARENT"); do [[ " $ALLOWED " == *" $e "* ]] || { echo "foreign entry $PARENT/$e"; exit 10; }; done; fi
+if [ -d "$PARENT" ]; then for e in $(ls -A "$PARENT"); do [[ " $ALLOWED " == *" $e "* ]] || { [ "$NEIGHBOURS_OK" = 1 ] && echo "neighbour $PARENT/$e (left alone)" || { echo "foreign entry $PARENT/$e"; exit 10; }; }; done; fi
 d=$STORE; while [ ! -d "$d" ]; do d=$(dirname "$d"); done
 read -r avail pct < <(df -Pk "$d" | awk 'NR==2{print $4, 100-$5}')
 echo "df $d: $pct% free ($avail KiB)"
@@ -374,7 +374,7 @@ BODY
     i=$((i+1))
   done
   mkdir -p "$STATE"; echo "$C12" > "$STATE/$CL.commit"
-  tracker_patch "{\"build_commit\": \"$C12\", \"transport\": \"$TRANSPORT\"}"
+  tracker_patch "{\"build_commit\": \"$C12\", \"transport\": \"$TRANSPORT\"}" || die "tracker row not updated"
   echo "DEPLOY $CL $C12 ok (not started); bin dirs above are kept, list them in every report"
 }
 
@@ -386,38 +386,43 @@ set_hosts() {  # sets SEED, ENDPOINTS, ID-independent addresses for this run
   while [ "$i" -lt "${#M_HOST[@]}" ]; do ENDPOINTS="$ENDPOINTS $(host_field "${M_HOST[$i]}" tcp_addr):${M_PORT[$i]}"; i=$((i+1)); done
 }
 
+fail_up() {  # fail_up MSG: after a launch, say how many members are still running
+  echo "standing: $1"
+  [ "${started:-0}" -gt 0 ] && echo "members left running: $started of ${#M_HOST[@]}"
+  exit 1
+}
 start() {
   read_commit; lock; set_hosts
-  SECS=$(date +%s)
+  SECS=$(date +%s); started=0
   i=0   # launch every member before waiting: raft needs quorum to come up
   while [ "$i" -lt "${#M_HOST[@]}" ]; do
     H=${M_HOST[$i]}
     rscript "$H" "CL=$CL" "ID=$((i+1))" "ADDR=$(host_field "$H" tcp_addr)" "PORT=${M_PORT[$i]}" "STORE=${M_STORE[$i]}" \
-      "SEED=$SEED" "TRANSPORT=$TRANSPORT" "DEV=$(host_field "$H" rdma_dev)" "QUOTA=${QUOTA_GIB}G" <<'BODY' || die "launch refused for member $((i+1)) on $H"
+      "SEED=$SEED" "TRANSPORT=$TRANSPORT" "DEV=$(host_field "$H" rdma_dev)" "QUOTA=${QUOTA_GIB}G" <<'BODY' || fail_up "launch refused for member $((i+1)) on $H"
 start_member
 BODY
-    i=$((i+1))
+    started=$((started+1)); i=$((i+1))
   done
   i=0
   while [ "$i" -lt "${#M_HOST[@]}" ]; do
     H=${M_HOST[$i]}
-    rscript "$H" "CL=$CL" "ID=$((i+1))" "STORE=${M_STORE[$i]}" <<'BODY' || die "member $((i+1)) on $H did not start"
+    rscript "$H" "CL=$CL" "ID=$((i+1))" "STORE=${M_STORE[$i]}" <<'BODY' || fail_up "member $((i+1)) on $H did not start"
 wait_member
 BODY
     i=$((i+1))
   done
-  rscript "${M_HOST[0]}" "CL=$CL" "SEED=$SEED" "STORE=${M_STORE[0]}" <<'BODY' || die "format failed"
+  rscript "${M_HOST[0]}" "CL=$CL" "SEED=$SEED" "STORE=${M_STORE[0]}" <<'BODY' || fail_up "format failed"
 mkfs_seed
 BODY
-  rscript "${M_HOST[0]}" "CL=$CL" "ENDPOINTS=$ENDPOINTS" <<'BODY' || die "no leader"
+  rscript "${M_HOST[0]}" "CL=$CL" "ENDPOINTS=$ENDPOINTS" <<'BODY' || fail_up "no leader"
 leader_wait
 BODY
   for m in $(mounts_of "$CLIENT"); do
-    rscript "$CLIENT" "CL=$CL" "SEED=$SEED" "TRANSPORT=$TRANSPORT" "CDEV=$(host_field "$CLIENT" rdma_dev)" "MNTP=$m" <<'BODY' || die "mount $m refused"
+    rscript "$CLIENT" "CL=$CL" "SEED=$SEED" "TRANSPORT=$TRANSPORT" "CDEV=$(host_field "$CLIENT" rdma_dev)" "MNTP=$m" <<'BODY' || fail_up "mount $m refused"
 mnt_up "$MNTP"
 BODY
   done
-  set_state up
+  set_state up || fail_up "tracker row not up"
   echo "START $CL $C12 ok in $(( $(date +%s) - SECS )) s"
 }
 
@@ -465,7 +470,7 @@ BODY
 stop_member
 BODY
   done
-  set_state down
+  set_state down || die "tracker row not down"
   echo "STOP $CL ok (holds kept; release with: standing_cluster.sh $CL release)"
 }
 
@@ -574,6 +579,10 @@ selfcheck() {
   for f in efsd efs-fuse; do printf '#!/bin/bash\necho "%s abc123def456789 (branch standing-medium1-abc123def456, built X on h)"\n' "$f" > "$stub/bin/$f"; chmod +x "$stub/bin/$f"; done
   printf '#!/bin/bash\n' > "$stub/bin/efs-mgmt"; chmod +x "$stub/bin/efs-mgmt"
   expect 0 "bin dir with all binaries and the commit is reused" bash -c "eval \"\$(source '$0' --lib; printf '%s' \"\$LIB\")\"; bin_ok '$stub/bin' abc123def456789 standing-medium1-abc123def456"
+  expect 0 "start failure after a launch names the members left running" bash -c "source '$0' --lib; started=2; M_HOST=(a b c); fail_up boom | tail -n 1 | grep -qx 'members left running: 2 of 3'"
+  expect 0 "start failure before any launch prints no members line" bash -c "source '$0' --lib; started=0; M_HOST=(a b c); ! fail_up boom | grep -q members"
+  expect 0 "medium1 slot /data1/14/m1 is wipe-allowed and neighbours are not refused" bash -c "source '$0' --lib; conf medium1; wipe_ok fcstor008 /data1/14/m1 && [ \"\$NEIGHBOURS_OK\" = 1 ]"
+  expect 1 "mini-chain keeps refusing foreign entries" bash -c "source '$0' --lib; conf mini-chain; [ \"\$NEIGHBOURS_OK\" = 1 ]"
   expect 1 "a missing binary refuses the reuse" bash -c "eval \"\$(source '$0' --lib; printf '%s' \"\$LIB\")\"; mv '$stub/bin/efs-mgmt' '$stub/bin/efs-mgmt.x'; bin_ok '$stub/bin' abc123def456789 standing-medium1-abc123def456; r=\$?; mv '$stub/bin/efs-mgmt.x' '$stub/bin/efs-mgmt'; exit \$r"
   expect 1 "another branch refuses the reuse" bash -c "eval \"\$(source '$0' --lib; printf '%s' \"\$LIB\")\"; bin_ok '$stub/bin' abc123def456789 standing-medium2-abc123def456"
   expect 1 "another commit refuses the reuse" bash -c "eval \"\$(source '$0' --lib; printf '%s' \"\$LIB\")\"; bin_ok '$stub/bin' fff999000111222 standing-medium1-abc123def456"
