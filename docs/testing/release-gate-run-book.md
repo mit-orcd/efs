@@ -39,7 +39,10 @@ Before each lane starts:
 - **TMPDIR and mount dirs:** on local disk under `/data1/efs/runs/<run>` (fcstor: local `/data1/NN` or `/tmp/efs`), never NFS and never tmpfs.
 - **Ports:** none of 17430-17435 or 27432/27433. ORCD hosts take no ports in 17000-17999.
 - **Mounts:** only on fcstor003-006, fstor007, efs1-3, xefs1-6 and aefs1-6. fcstor007-015 run servers only. fcstor005 is out: it has nine dead FUSE mounts.
-- **Stores:** on deploy, the standing yes allows wiping only `/data1/NN/m1` (fcstor007-009) and `/data1/NN/m2` (fcstor011-013). The mini-chain store waits for the user.
+- **Stores:** on deploy only, the standing yeses allow wiping exactly these paths, nothing else. Check each path before removing it, and print each removal.
+  - `/data1/NN/m1` on fcstor007-009 and `/data1/NN/m2` on fcstor011-013 (user, Dec 19: "Yes, those only").
+  - `/data1/efs/runs/chain-mini/n1`, `/data1/efs/runs/chain-mini/n2` and `/data1/efs/runs/chain-mini/n3` on node9901 (user, Dec 20, relayed by fable: "yes, wipe those three on each deploy").
+  - Not covered: anything else under `/data1/efs` on node9901 or node9900. The LIVE-DATA1 paths n1 to n4, `mnt`, `orcd-mini-mnt` and the releases stay untouched, as do source trees, logs and mounts.
 
 ## 4. The run
 
