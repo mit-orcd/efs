@@ -2141,6 +2141,11 @@ test-fault-units: $(FAULT_UNITS_DIR)/test_raft tests/faults/efsd efs-mgmt efs-fu
 	python3 tests/test_startup_signal.py
 	python3 tests/test_fault_linked.py $(FAULT_UNITS_LIB)
 
+# Everything the fault-build tests (G part 2) need, in one command and in a tree of their own.
+.PHONY: fault-gate-bins
+fault-gate-bins:
+	$(MAKE) EFS_FAULTS=1 all tests/faults/efsd tests/faults/fullwait-client $(FAULT_UNITS_LIB) $(FAULT_UNITS_DIR)/test_raft
+
 test-all: test test-long
 
 # FUSE passthrough that refuses O_DIRECT (test_direct_io_required.py, D42).
