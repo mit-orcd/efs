@@ -153,3 +153,17 @@ For each row: (a) is the fix on devel; (b) does a test in G, test-long or the PO
 ## 6. Kept paths and removal
 
 Every lane lists its kept run dirs, trees and logs in its hand-back. Nothing is removed during the gate; removal waits for the user's yes on the removal sheet.
+
+## Live runs (Dec 20, gate d6c2a095ec2a), for pick-up after a disconnect
+
+No lane stops a long run in progress on its own reading (fable, Dec 20, wave 1225): it reports the exact log line to the tech lead and keeps the run going. Stop at once only for a run writing where it must not (a live path, another agent's store, a full disk) or a second copy of a running step. Proof is judged when a command ends: during the run in the members' and mount's own logs in the store dir (`<store>/<case>-*/n*.log`, `mnt-*.log`), after it in the per-label log's MEMBER-TRANSPORT lines. After a drop: do not restart anything; read the rc files, check by pid and log, and report.
+
+| Lane | Host | Screen | Script, log, rc | Run dir |
+|---|---|---|---|---|
+| RDMA-1 SIR | node9901 | gate-rdma1-sir4 (started 18:43:27Z) | /data1/efs/runs/gate-d6c2a095ec2a-sir-ctl/sir4.sh, sir4.log, sir4.log.rc | /data1/efs/runs/gate-d6c2a095ec2a-sir4 (TMPDIR /data1/efs/runs/sir4t, store /data1/efs/runs/gate-d6c2a095ec2a-store) |
+| fcstor004 SIT | fcstor004 | gate-f004-sit4 (SIT started 18:18Z) | /tmp/efs/runs/gate-d6c2a095ec2a-f004/sit4.sh, sit4.log, sit4.log.rc | /data1/01/gate-d6c2a095ec2a-sit (EFS_MOUNT_ROOT /tmp/efs/mounts/sit, TMPDIR /data1/01/sitt) |
+| RDMA-3 | fcstor003 | gate-rdma3-seq2 | /tmp/efs/runs/gate-d6c2a095ec2a-rdma3/seq.sh, seq.log, seq.log.rc, seq.progress | /data1/14/gate-d6c2a095ec2a-rdma3 and -q69t |
+| TCP tcp2 | fcstor006 | gate-tcp-tcp2 | /tmp/efs/runs/gate-d6c2a095ec2a-tcp2/tcp2.sh, tcp2.log, tcp2.log.rc | /data1/13/gate-d6c2a095ec2a-tcp2 (EFS_MOUNT_ROOT /tmp/efs/mounts/tcp2, TMPDIR /data1/13/tcp2t); k236 case log k236-csw.log there |
+| G | node9900 | identity rerun: screen not yet confirmed | /data1/efs/runs/gate-d6c2a095ec2a-g/logs/ | /data1/efs/runs/gate-d6c2a095ec2a-g |
+| RDMA-2 | fstor007 | not yet confirmed | | /data1/efs/runs/gate-d6c2a095ec2a-rdma2 |
+| SANT (done, PASS 136/136) | xefs2 | ended | /data1/efs/runs/gate-d6c2a095ec2a-sant/logs/SANT.log | /data1/efs/runs/gate-d6c2a095ec2a-sant |
