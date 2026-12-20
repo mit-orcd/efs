@@ -52,6 +52,7 @@ Before each lane starts:
 - **Run, store, TMPDIR and mount dirs** (corrected Dec 20, wave 1216; the first TCP attempt failed IN, E3 and SC on this):
   - tests/store_root.py accepts a store only under `/data1/efs/runs/<run>` or `/data1/NN`.
   - On fcstor, `--dir`, `EFS_STORE_ROOT` and `TMPDIR` go under a free local `/data1/NN` slot, with `EFS_MOUNT_ROOT=/tmp/efs/mounts/<run>`. Never `/tmp/efs/runs` there.
+  - Keep TMPDIR short: efs-fuse binds `$TMPDIR/efs-control-<16 hex>.sock` (src/client/stop_control.h:93), a Unix socket path holds 107 bytes, and candidate_run nests `efs-x6-<label>-XXXXXX` (label up to 24 bytes) under `mount_path(TMPDIR)`. So `mount_path(TMPDIR)` is at most 34 bytes: node99xx `TMPDIR=/data1/efs/runs/<lane>t`; fcstor `EFS_MOUNT_ROOT=/tmp/efs/mounts/<lane>` and `TMPDIR=/data1/NN/<lane>t`. The smoke asserts it: `python3 -c "import sys; sys.path.insert(0,'tests'); import store_root,os; b=str(store_root.mount_path(os.environ['TMPDIR'])); print(len(b), b); assert len(b)<=34"`. SIR2 (node9901, Dec 20) failed every mount with 'cannot establish safe-stop control channel' on a 112-byte path (wave 1219).
   - Elsewhere, use `/data1/efs/runs/<run>`.
   - Never NFS, never tmpfs.
 - **Ports:** never 17430-17435 or 27432/27433. ORCD hosts take no ports in 17000-17999.
