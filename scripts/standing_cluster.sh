@@ -98,8 +98,15 @@ tracker_state() {
   curl -s "$TRACKER/api/cluster?name=$TRACKER_NAME" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d[0]["state"] if d else "none")'
 }
 host_field() { curl -s "$TRACKER/api/host?name=$1" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d[0].get(sys.argv[1]) or "")' "$2"; }
-tracker_patch() {
-  curl -s -X PATCH "$TRACKER/api/cluster/$TRACKER_NAME" -H 'Content-Type: application/json' -d "$1"; echo
+tracker_patch() {  # PATCH must answer 200
+  code=$(curl -s -o /dev/null -w '%{http_code}' -X PATCH "$TRACKER/api/cluster/$TRACKER_NAME" -H 'Content-Type: application/json' -d "$1")
+  [ "$code" = 200 ] || die "tracker PATCH $1 answered HTTP $code"
+}
+# set_state up|down: PATCH the row, then read it back and insist on it
+set_state() {
+  tracker_patch "{\"state\": \"$1\"}"
+  got=$(tracker_state); [ "$got" = "$1" ] || die "tracker reads state '$got' after PATCH $1"
+  echo "tracker state $1 (read back)"
 }
 hold_cluster() {  # POST /api/checkout as a cluster; the tracker decides
   body=$(python3 -c 'import json,sys; print(json.dumps({"session_id":sys.argv[1],"agent":"claude","title":"standing "+sys.argv[2],"purpose":sys.argv[3],"cluster":sys.argv[2],"transport":sys.argv[4]}))' "$SESSION" "$TRACKER_NAME" "$1" "$TRANSPORT")
@@ -197,6 +204,8 @@ leader_wait() {
 mnt_up() {  # mnt_up PATH: client.sh of this bin dir
   mounted_at "$1" && { echo "mount $1 already up; stop first"; return 1; }
   mkdir -p "$1"
+  mlog="$(dirname "$1")/efs-fuse-$(basename "$1").log"
+  touch "$mlog"; wc -l < "$mlog" > "$LOG/mnt-off-$(basename "$1").txt"
   export EFS_TRANSPORT="$TRANSPORT"; [ "$TRANSPORT" = rdma ] && export EFS_RDMA_DEV="$CDEV"
   "$BIN/scripts/client.sh" "$SEED" "$1" >>"$LOG/client.log" 2>&1 || { echo "client.sh failed for $1"; tail -n 20 "$LOG/client.log"; return 1; }
   t=0
@@ -221,17 +230,39 @@ run_gate() {
   for m in $need; do mounted_at "$m" || { printf '%s\tNOTRUN\trc=-\t0s\tmount %s not up before the gate\n' "$n" "$m" >>"$GO/summary.tsv"; ABORT=1; return 0; }; done
   s=$(date +%s); "$@" >"$GO/$n.log" 2>&1; rc=$?; e=$(date +%s)
   for m in $need; do mounted_at "$m" || { printf '%s\tNOTRUN\trc=%s\t%ss\tmount %s lost during the gate\n' "$n" "$rc" "$((e-s))" "$m" >>"$GO/summary.tsv"; ABORT=1; return 0; }; done
-  v=PASS; [ "$rc" -eq 0 ] || v=FAIL
   tl=$(tally_file "$res")
+  p=${tl%/*}; t=${tl#*/}
+  # PASS: rc 0, and when a results file is named, every row PASS with a total above 0
+  v=FAIL
+  if [ "$rc" -eq 0 ]; then
+    if [ "$res" = - ]; then v=PASS
+    elif [ "$t" -gt 0 ] && [ "$p" = "$t" ]; then v=PASS; fi
+  fi
   first=$(grep -m1 -E 'Error|FAIL|Traceback|assert' "$GO/$n.log" | cut -c1-160)
   printf '%s\t%s\trc=%s\t%ss\t%s\t%s\n' "$n" "$v" "$rc" "$((e-s))" "$tl" "$first" >>"$GO/summary.tsv"
+  case "$n" in durability-remount*) [ "$v" = PASS ] || ABORT=1 ;; esac
 }
-# tally_file FILE: passed/total rows of a results TSV ('-' when none).
+# tally_file FILE: "passed/total" of a results TSV (header test<TAB>result<TAB>detail; PASS, FAIL, SKIP).
 tally_file() {
   [ -f "$1" ] || { echo "-"; return 0; }
-  awk -F'\t' 'NR==1 { for (i=1;i<=NF;i++) if ($i ~ /^(status|result|verdict|outcome)$/) c=i; next }
+  awk -F'\t' 'NR==1 { for (i=1;i<=NF;i++) if ($i=="result") c=i; next }
     NF>0 { t++; if (c && $c=="PASS") p++ }
     END { printf "%d/%d", p+0, t+0 }' "$1"
+}
+# proof_transport FILE OFFSET WANT DEV: proof from the lines written since this start only.
+proof_transport() {
+  new=$(tail -n +$(( $2 + 1 )) "$1" 2>/dev/null)
+  up=$(printf '%s\n' "$new" | grep -c 'RDMA transport up' || true)
+  if [ "$3" = rdma ]; then
+    s=$(printf '%s\n' "$new" | grep -F "transport rdma: rdma on $4" | tail -n 1)
+    u=$(printf '%s\n' "$new" | grep -F "RDMA transport up" | grep -F " on $4 " | tail -n 1)
+    [ -n "$s" ] && [ -n "$u" ] || { echo "UNPROVEN rdma on $4: startup [${s:-none}] up [${u:-none}]"; return 1; }
+    echo "proof rdma: $s"; echo "proof rdma: $u"
+  else
+    s=$(printf '%s\n' "$new" | grep -F "transport tcp (EFS_TRANSPORT=tcp)" | tail -n 1)
+    [ -n "$s" ] && [ "$up" -eq 0 ] || { echo "UNPROVEN tcp: startup [${s:-none}] rdma-up lines $up"; return 1; }
+    echo "proof tcp: $s; no RDMA transport up since this start"
+  fi
 }
 LIB_EOF
 
@@ -246,7 +277,8 @@ BODY
 ) || die "version read failed on $H"
     vers="$vers$(printf '%s\n' "$out" | sed "s/^/$H|/")"$'\n'
   done
-  printf '%s' "$vers" | sed '/^$/d' | same_build "$C12" || die "build ids differ or do not carry $C12"
+  # only the efsd and efs-fuse version lines count; efs-fuse also prints a libfuse line
+  printf '%s' "$vers" | sed '/^$/d' | grep -E '\|efs(d|-fuse) ' | same_build "$C12" || die "build ids differ or do not carry $C12"
   echo "build id ok: all members and client on $C12"
 }
 
@@ -268,7 +300,9 @@ pre_member() {  # pre_member INDEX: host name, port free, our store or a new one
 ss -ltn | awk '{print $4}' | grep -q ":$PORT\$" && { echo "port $PORT busy"; exit 3; }
 [ -n "$(store_pid "$STORE")" ] && kill -0 "$(store_pid "$STORE")" 2>/dev/null && { echo "member running: stop first"; exit 3; }
 if [ -d "$PARENT" ]; then for e in $(ls -A "$PARENT"); do [[ " $ALLOWED " == *" $e "* ]] || { echo "foreign entry $PARENT/$e"; exit 10; }; done; fi
-avail=$(df -Pk /data1 | awk 'NR==2{print $4}')
+d=$STORE; while [ ! -d "$d" ]; do d=$(dirname "$d"); done
+read -r avail pct < <(df -Pk "$d" | awk 'NR==2{print $4, 100-$5}')
+echo "df $d: $pct% free ($avail KiB)"
 space_ok "$avail" $((NEED_GIB * 1048576)) || { echo "free space $avail KiB under $NEED_GIB GiB needed"; exit 11; }
 if [ -e "$STORE" ]; then echo exists; else echo absent; fi
 BODY
@@ -287,8 +321,12 @@ set -eu
 cd "$SRC"
 export EFS_GIT_ID=$C EFS_GIT_DESCRIBE=$C EFS_GIT_BRANCH=standing-$CL-$C12
 make -j8 efsd efs-fuse efs-mgmt LIBFUSE_VERSION=$FUSEV > build.log 2>&1 || { tail -n 40 build.log; exit 6; }
-[ ! -e "$BIN" ] || { echo "bin dir $BIN exists: a new commit is needed"; exit 7; }
-mkdir -p "$BIN"; cp efsd efs-fuse efs-mgmt "$BIN/"; cp -R scripts "$BIN/scripts"
+if [ -e "$BIN" ]; then
+  for f in efsd efs-fuse efs-mgmt; do cmp -s "$f" "$BIN/$f" || { echo "bin dir $BIN exists and $f differs: refuse"; exit 7; }; done
+  echo "bin dir $BIN exists and is identical: reused"
+else
+  mkdir -p "$BIN"; cp efsd efs-fuse efs-mgmt "$BIN/"; cp -R scripts "$BIN/scripts"; echo "bin dir $BIN created"
+fi
 cd "$BIN" && ./efsd --version
 ldd "$BIN/efs-fuse" | grep libfuse3
 BODY
@@ -368,7 +406,7 @@ BODY
 mnt_up "$MNTP"
 BODY
   done
-  tracker_patch '{"state": "up"}' >/dev/null
+  set_state up
   echo "START $CL $C12 ok in $(( $(date +%s) - SECS )) s"
 }
 
@@ -377,27 +415,25 @@ check() {  # every line is proof: build, transport, sockets, libfuse, mounts
   i=0
   while [ "$i" -lt "${#M_HOST[@]}" ]; do
     H=${M_HOST[$i]}
-    rscript "$H" "CL=$CL" "ID=$((i+1))" "STORE=${M_STORE[$i]}" "PORT=${M_PORT[$i]}" "RLO=$RANGE_LO" "RHI=$RANGE_HI" "EXPECT=$TRANSPORT" <<'BODY' || { echo "FAIL member $((i+1)) $H"; bad=1; }
+    rscript "$H" "CL=$CL" "ID=$((i+1))" "STORE=${M_STORE[$i]}" "PORT=${M_PORT[$i]}" "RLO=$RANGE_LO" "RHI=$RANGE_HI" "EXPECT=$TRANSPORT" "DEV=$(host_field "$H" rdma_dev)" <<'BODY' || { echo "FAIL member $((i+1)) $H"; bad=1; }
 p=$(store_pid "$STORE")
 kill -0 "$p" 2>/dev/null || { echo "FAIL member $ID not running"; exit 1; }
 cmp -s "/proc/$p/exe" "$BIN/efsd" || { echo "FAIL member $ID is not the bin copy"; exit 1; }
 socks=$(sockets_of "$p")
 sockets_inside "$RLO" "$RHI" $socks || { echo "FAIL member $ID sockets [$socks] outside $RLO-$RHI: stop it"; exit 1; }
 echo "ok member $ID pid $p sockets [$socks] build $("$BIN/efsd" --version | sed 's/, built .*$//')"
-tl=$(tail -n 400 "$STORE/log/efsd.log" | grep -i -E 'rdma|tcp' | tail -n 1)
-case "$tl" in *"$EXPECT"*) echo "proof transport $EXPECT: $tl";; *) echo "UNPROVEN transport on member $ID (want $EXPECT): $tl"; exit 1;; esac
+proof_transport "$STORE/log/efsd.log" "$(cat "$LOG/off-$ID.txt")" "$EXPECT" "$DEV" || exit 1
 BODY
     i=$((i+1))
   done
   for m in $(mounts_of "$CLIENT"); do
-    rscript "$CLIENT" "CL=$CL" "MNTP=$m" "EXPECT=$TRANSPORT" <<'BODY' || { echo "FAIL mount $m"; bad=1; }
+    rscript "$CLIENT" "CL=$CL" "MNTP=$m" "EXPECT=$TRANSPORT" "CDEV=$(host_field "$CLIENT" rdma_dev)" <<'BODY' || { echo "FAIL mount $m"; bad=1; }
 mounted_at "$MNTP" || { echo "FAIL mount $MNTP not up"; exit 1; }
 p=$(awk -v m="$MNTP" 'index($0,m) && /efs-fuse/ {print $1}' <(ps -eo pid=,args=) | head -n 1)
 [ -n "$p" ] && cmp -s "/proc/$p/exe" "$BIN/efs-fuse" || { echo "FAIL mount $MNTP runs another build"; exit 1; }
 echo "ok mount $MNTP pid $p"
 echo "ldd: $(ldd "$BIN/efs-fuse" | grep libfuse3)"
-tl=$(tail -n 200 "$(dirname "$MNTP")/efs-fuse-$(basename "$MNTP").log" 2>/dev/null | grep -i -E 'rdma|tcp' | tail -n 1)
-case "$tl" in *"$EXPECT"*) echo "proof transport $EXPECT: $tl";; *) echo "UNPROVEN transport on $MNTP (want $EXPECT): $tl"; exit 1;; esac
+proof_transport "$(dirname "$MNTP")/efs-fuse-$(basename "$MNTP").log" "$(cat "$LOG/mnt-off-$(basename "$MNTP").txt")" "$EXPECT" "$CDEV" || exit 1
 BODY
   done
   ver_check || bad=1
@@ -418,13 +454,16 @@ BODY
 stop_member
 BODY
   done
-  tracker_patch '{"state": "down"}' >/dev/null
+  set_state down
   echo "STOP $CL ok (holds kept; release with: standing_cluster.sh $CL release)"
 }
 
 gates() {  # starts the four POSIX gates as one detached job on the client; poll with gates-status
   read_commit; set_hosts
   [ "$(tracker_state)" = up ] || die "$TRACKER_NAME is not up: start it first"
+  rscript "$CLIENT" "CL=$CL" <<'BODY' >/dev/null || die "a gates job is alive on $CLIENT: refuse"
+if [ -f "$LOG/gates.pid" ] && kill -0 "$(cat "$LOG/gates.pid")" 2>/dev/null; then exit 3; fi
+BODY
   M1=$(path_for "$CLIENT" mount_root "$(echo "$MOUNT_NAMES" | awk '{print $1}')")
   M2=$(path_for "$CLIENT" mount_root "$(echo "$MOUNT_NAMES" | awk '{print $2}')")
   TAG="$C12-standing-$CL"
@@ -433,6 +472,7 @@ gates() {  # starts the four POSIX gates as one detached job on the client; poll
       "CDEV=$(host_field "$CLIENT" rdma_dev)" "ENDPOINTS=$ENDPOINTS"
     printf '%s\n' "$LIB"
     cat <<'BODY'
+if [ -f "$LOG/gates.pid" ] && kill -0 "$(cat "$LOG/gates.pid")" 2>/dev/null; then echo "gates job $(cat "$LOG/gates.pid") alive: refuse"; exit 3; fi
 GO="$LOG/gates"; mkdir -p "$GO"; : > "$GO/summary.tsv"; ABORT=0
 echo "$$" > "$LOG/gates.pid"
 bld=$("$BIN/efs-fuse" --version | sed 's/, built .*$//')
@@ -442,7 +482,8 @@ run_gate posix-core "$GO/core.tsv" "$M1" python3 tests/posix/posix_suite.py "$M1
 run_gate posix-extras "$GO/extras.tsv" "$M1" python3 tests/posix/posix_extras.py "$M1" --results "$GO/extras.tsv" --jobs 4 --timeout-s 150
 run_gate posix-2client "$GO/2client.tsv" "$M1 $M2" python3 tests/posix/posix_2client.py --local "$M1" "$M2" --results "$GO/2client.tsv"
 run_gate durability-prepare "$GO/persist-prepare.tsv" "$M1" python3 tests/posix/posix_persist.py "$M1" --tag "$TAG" --phase prepare --results "$GO/persist-prepare.tsv"
-run_gate durability-remount - "" mnt_down "$M1" && run_gate durability-remount2 - "" mnt_up "$M1"
+run_gate durability-remount - "" mnt_down "$M1"
+run_gate durability-remount2 - "" mnt_up "$M1"
 run_gate durability-verify "$GO/persist-verify.tsv" "$M1" python3 tests/posix/posix_persist.py "$M1" --tag "$TAG" --phase verify --results "$GO/persist-verify.tsv"
 echo ALL-DONE >> "$GO/summary.tsv"; rm -f "$LOG/gates.pid"
 BODY
@@ -502,7 +543,23 @@ selfcheck() {
   expect 1 "forbidden socket 1981 refused" bash -c "eval \"\$(source '$0' --lib; printf '%s' \"\$LIB\")\"; sockets_inside 1900 2000 1981"
   expect 0 "free space above need passes" bash -c "eval \"\$(source '$0' --lib; printf '%s' \"\$LIB\")\"; space_ok 200 100"
   expect 1 "free space below need refuses" bash -c "eval \"\$(source '$0' --lib; printf '%s' \"\$LIB\")\"; space_ok 99 100"
-  rm -f "$stub/busy" "$stub/clear"; rm -rf "$stub/medium1.lock" "$stub/g1" "$stub/g2" "$stub/g3"; rmdir "$stub" 2>/dev/null || true
+  printf 'test\tresult\tdetail\na\tPASS\t\nb\tSKIP\tno rdma\n' > "$stub/res-skip.tsv"
+  printf 'test\tresult\tdetail\n' > "$stub/res-empty.tsv"
+  printf 'test\tresult\tdetail\na\tPASS\t\nb\tPASS\t\n' > "$stub/res-pass.tsv"
+  expect_out "^1/2$" "a SKIP row keeps the tally below total" bash -c "eval \"\$(source '$0' --lib; printf '%s' \"\$LIB\")\"; tally_file '$stub/res-skip.tsv'"
+  expect_out "^0/0$" "an empty results file tallies 0/0" bash -c "eval \"\$(source '$0' --lib; printf '%s' \"\$LIB\")\"; tally_file '$stub/res-empty.tsv'"
+  expect 0 "a results file with all PASS passes the gate" bash -c "eval \"\$(source '$0' --lib; printf '%s' \"\$LIB\")\"; MOUNTS_FILE='$stub/busy'; GO='$stub/g4'; mkdir -p \"\$GO\"; : > \"\$GO/summary.tsv\"; ABORT=0; run_gate t '$stub/res-pass.tsv' '' true; grep -q '	PASS	' \"\$GO/summary.tsv\""
+  expect 0 "an empty results file fails the gate" bash -c "eval \"\$(source '$0' --lib; printf '%s' \"\$LIB\")\"; MOUNTS_FILE='$stub/busy'; GO='$stub/g5'; mkdir -p \"\$GO\"; : > \"\$GO/summary.tsv\"; ABORT=0; run_gate t '$stub/res-empty.tsv' '' true; grep -q '	FAIL	' \"\$GO/summary.tsv\""
+  expect 0 "a failed remount sets ABORT" bash -c "eval \"\$(source '$0' --lib; printf '%s' \"\$LIB\")\"; MOUNTS_FILE='$stub/busy'; GO='$stub/g6'; mkdir -p \"\$GO\"; : > \"\$GO/summary.tsv\"; ABORT=0; run_gate durability-remount - '' false; [ \"\$ABORT\" = 1 ]"
+  printf 'x: transport tcp (EFS_TRANSPORT=tcp)\n' > "$stub/log-tcp"
+  printf 'x: transport rdma: rdma on mlx5_0 (TCP carries setup)\nefs: RDMA transport up segmented-v1 on mlx5_0 qpn=7\n' > "$stub/log-rdma"
+  printf 'x: transport rdma: rdma on mlx5_0 (TCP carries setup)\n' > "$stub/log-rdma-noup"
+  expect 0 "tcp proof: startup line, no RDMA up" bash -c "eval \"\$(source '$0' --lib; printf '%s' \"\$LIB\")\"; proof_transport '$stub/log-tcp' 0 tcp mlx5_0"
+  expect 1 "tcp proof refused when an RDMA up line is present" bash -c "eval \"\$(source '$0' --lib; printf '%s' \"\$LIB\")\"; proof_transport '$stub/log-rdma' 0 tcp mlx5_0"
+  expect 0 "rdma proof: startup on the device and an up line" bash -c "eval \"\$(source '$0' --lib; printf '%s' \"\$LIB\")\"; proof_transport '$stub/log-rdma' 0 rdma mlx5_0"
+  expect 1 "rdma proof refused without an up line" bash -c "eval \"\$(source '$0' --lib; printf '%s' \"\$LIB\")\"; proof_transport '$stub/log-rdma-noup' 0 rdma mlx5_0"
+  expect 1 "rdma proof refused on another device" bash -c "eval \"\$(source '$0' --lib; printf '%s' \"\$LIB\")\"; proof_transport '$stub/log-rdma' 0 rdma mlx5_2"
+  rm -f "$stub"/busy "$stub"/clear "$stub"/res-*.tsv "$stub"/log-*; rm -rf "$stub/medium1.lock" "$stub"/g[0-9]*; rmdir "$stub" 2>/dev/null || true
   echo "selfcheck: $fails failure(s)"
   [ "$fails" = 0 ]
 }
