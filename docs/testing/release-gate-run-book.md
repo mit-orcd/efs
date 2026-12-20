@@ -6,7 +6,7 @@ Fable reviewed this page at 01b5229ca (Dec 20) and accepted it with rulings; the
 
 - Release head: devel `418124748274`. Its `src/` is byte-identical to `d003d9533405`, the commit the three standing clusters passed on. The differences are the Makefile (BLAKE3 ISA flags, `fault-gate-bins`), tests and docs, so the gate builds `418124748` itself.
 - Freeze, by fable's ruling of Dec 20: no change to `src/`, `Makefile` or `tests/` lands on devel until the gate has a verdict. Docs waves may continue. The one planned exception is K372's plan line (5d, item 1), a `scripts/` change on the user's merge yes. If anything lands on devel outside `docs/`, the head moves and this page names the new head.
-- Builds (`src/`, `Makefile`, `tests/`) come from `418124748274`. The gate scripts (`scripts/`, including candidate_plan.tsv) come from the devel commit that merges claude/k372-plan-line at 64dde9b3e, named here once merged; that merge changes no file the builds use.
+- Builds (`src/`, `Makefile`, `tests/`) come from `418124748274`. The gate scripts (`scripts/`, including candidate_plan.tsv) come from devel `d6c2a095e`, the merge of claude/k372-plan-line at 64dde9b3e (user: "Yes, merge and start", Dec 20); `git diff 418124748 d6c2a095e -- src Makefile tests` is empty. Every lane uses one tree at `d6c2a095e` for both: its src/, Makefile and tests/ equal the release head's.
 - Every run prints `git rev-parse HEAD` from its own tree and checks it against the release head before it starts (the gate script carries the commit).
 
 ## 2. Scope: the alpha set (52 groups)
