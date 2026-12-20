@@ -211,7 +211,7 @@ leader_wait() {
 }
 mnt_up() {  # mnt_up PATH: client.sh of this bin dir
   mounted_at "$1" && { echo "mount $1 already up; stop first"; return 1; }
-  mkdir -p "$1"
+  mkdir -p "$1" "$LOG"
   mlog="$(dirname "$1")/efs-fuse-$(basename "$1").log"
   touch "$mlog"; wc -l < "$mlog" > "$LOG/mnt-off-$(basename "$1").txt"
   export EFS_TRANSPORT="$TRANSPORT"; [ "$TRANSPORT" = rdma ] && export EFS_RDMA_DEV="$CDEV"
