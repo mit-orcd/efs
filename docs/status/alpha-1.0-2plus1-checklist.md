@@ -555,8 +555,9 @@ Historical October 22 legend (retained):
 | K429 | after a permanent admit failure the mounted client retries the failed flush without end and without pause (about 1,260 times a second with a fault hook); the caller is told EIO correctly | client flush retry, put admission | OPEN | no | [K429](k/K429.md) |
 | K430 | test_bench_cli fails on a slow disk: its 50 ms data window must hold more than one read | test, timing assumption | OPEN | no | [K430](k/K430.md) |
 | K431 | after its session is fenced, a mount cannot be stopped with client.sh stop or --force-discard; only SIGTERM to efs-fuse ends it | client teardown and the stop tool, after an operator fence | OPEN | no | [K431](k/K431.md) |
+| K432 | efs-fuse refuses to mount with 'cannot establish safe-stop control channel' when $TMPDIR is too long for its control socket path | client mount start, stop-control endpoint | OPEN | no | [K432](k/K432.md) |
 
-Current counts: 20 FIXED / 213 VERIFIED / 52 VERIFY / 12 CLOSED / 9 DECIDED / 125 OPEN (431 rows).
+Current counts: 20 FIXED / 213 VERIFIED / 52 VERIFY / 12 CLOSED / 9 DECIDED / 126 OPEN (432 rows).
 <!-- K-REGISTER:END -->
 
 
