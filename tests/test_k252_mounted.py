@@ -18,7 +18,8 @@ upload still refused is -1; with it allowed fsync() is 0 and the other mount rea
 
 Limits: the refusal hook selects the ordinary write callback (main.c), not write_buf, so only the first-piece
 -1 form is mounted, not the short count.
-Needs `make EFS_FAULTS=1` binaries, tests/faults/fullwait-client and FUSE. NOTRUN without FUSE.
+Needs `make EFS_FAULTS=1` binaries, tests/faults/fullwait-client and FUSE. NOTRUN without FUSE; exit 77 NOTRUN on
+a plain build.
 """
 import errno, os, re, sys, tempfile, time
 from pathlib import Path
@@ -28,6 +29,10 @@ from k33_daemons import Cluster, Mount, fuse_ok, mgmt, payload
 if not fuse_ok():
     print('K252 mounted: NOTRUN (FUSE unavailable)')
     raise SystemExit(0)
+if b'EFS_FAULT_U1_PATCH_REFUSE' not in k33_daemons.FUSE.read_bytes():
+    print('K252 mounted: NOTRUN (plain build: efs-fuse has no EFS_FAULT_U1_PATCH_REFUSE hook; needs make EFS_FAULTS=1); '
+          'not a pass')
+    raise SystemExit(77)
 CS = 128 * 1024
 AT, N = 512, 4096
 OLD, NEW = b'o' * N, b'P' * N
