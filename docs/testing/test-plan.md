@@ -164,6 +164,14 @@ directory is on NFS. Candidate 5 showed why: three hosts built in one shared tre
 and a run with its mounts on the NFS home left nine mounts that could not be
 unmounted.
 
+A skipped test is neither a pass nor a fail. A suite passes only when no test fails,
+at least one passes, and every skip is on a named list with its expected reason; any
+other skip fails the suite. The list has one entry: the extras test
+`mmap_write_read`, because a shared writable `mmap()` returns `ENODEV` on every
+EFS mount (release-note line L11). First step 2 run on the standing cluster
+`orcd-mini-chain` (Dec 19, RDMA, about 80 s): core 218 of 218, two clients 72 of
+72, durability 27 of 27 before and after a remount, extras 5 of 6 with that one skip.
+
 What this does not cover: the POSIX suites run on a healthy cluster. A fix in a path
 with a member down, a crash or a recovery is covered only by its own regression
 test.
