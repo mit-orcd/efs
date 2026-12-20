@@ -152,7 +152,7 @@ Historical October 22 legend (retained):
 | K26 | LeakSanitizer aborts on node9900/node9901; F1 needs a working leak check | environment | VERIFIED | no | [K026](k/K026.md) |
 | K27 | ior easy write on `d94ca85bf` is 710–863 MiB/s against 1,329 MiB/s on `08cc16af4`, same cluster, thr | regression, unattributed | CLOSED | no | [K027](k/K027.md) |
 | K28 | clusters larger than four members (cap raised to 16) | implementation gap / scope | VERIFIED | yes | [K028](k/K028.md) |
-| K29 | Append path stalls near zero for minutes without a leader change | availability / performance | VERIFY | yes | [K029](k/K029.md) |
+| K29 | Append path stalls near zero for minutes without a leader change | availability / performance | VERIFY | no | [K029](k/K029.md) |
 | K30 | Intermittent `make test` failures on devel on amd (32 CPU; Oct 23, merged `9b38af915`, full suite 1, | test correctness | VERIFIED | no | [K030](k/K030.md) |
 | K31 | RDMA clients lost larger replies when the mount session started before the daemon fork | correctness / transport, alpha blocker | VERIFY | yes | [K031](k/K031.md) |
 | K32 | ior easy write fell from ~1.3 GiB/s to ~0.36–0.5 GiB/s after the fourth wave; reads unchanged | performance regression (Stage 3 by D50) | DECIDED | no | [K032](k/K032.md) |
@@ -306,7 +306,7 @@ Historical October 22 legend (retained):
 | K180 | A pack admission reported failed but committed stays pending until the leader changes | server, pack ledger | VERIFIED | no | [K180](k/K180.md) |
 | K181 | Pack compaction copies sources in part, so dead bytes rise before they fall | server, pack compaction (space during compaction) | VERIFIED | no | [K181](k/K181.md) |
 | K182 | Five functions exceed their stack-frame limits when built with gcc 15.2 | build, stack frame sizes across compilers | VERIFIED | no | [K182](k/K182.md) |
-| K183 | The 4 hour endurance soak fails its memory plateau rule (18 of 97 windows) | endurance soak, member memory over time (rule or leak not separated) | VERIFY | yes | [K183](k/K183.md) |
+| K183 | The 4 hour endurance soak fails its memory plateau rule (18 of 97 windows) | endurance soak, member memory over time (rule or leak not separated) | VERIFY | no | [K183](k/K183.md) |
 | K184 | A create answered STALE is not retried and reaches the application as EIO | client, create under concurrent directory changes | VERIFIED | yes | [K184](k/K184.md) |
 | K185 | A read that races another client's truncate returns the old length with zeros past the new end | client, read path against a concurrent truncate or shrink from another mount | VERIFIED | yes | [K185](k/K185.md) |
 | K186 | One read() split into several requests returns old data cut short while another client truncates the file | client, read path: one application read against a concurrent truncate, shrink or rewrite from another mount | DECIDED | no | [K186](k/K186.md) |
@@ -321,7 +321,7 @@ Historical October 22 legend (retained):
 | K195 | A client with unflushed data reads a file's old length after another client truncated it | client, read path of a client that holds unpublished data for the file (two clients) | VERIFIED | no | [K195](k/K195.md) |
 | K196 | A metadata group stops applying under 32 concurrent appenders on one mount | server, metadata transaction commit (one mount, three members on one host) | VERIFIED | yes | [K196](k/K196.md) |
 | K197 | A background efs-fuse mount over software RDMA fails at once | client start-up over RDMA (the RDMA device is opened before the process forks) | VERIFIED | no | [K197](k/K197.md) |
-| K198 | The client process efs-fuse grows to about 480 MiB under steady load; what bounds it is not known | client memory (one mount under a create, write, fsync, rename, read, unlink loop) | VERIFY | yes | [K198](k/K198.md) |
+| K198 | The client process efs-fuse grows to about 480 MiB under steady load; what bounds it is not known | client memory (one mount under a create, write, fsync, rename, read, unlink loop) | VERIFY | no | [K198](k/K198.md) |
 | K199 | A committed entry that cannot be applied is retried silently for ever | server, apply of a committed log entry (fail-closed rule) | VERIFIED | yes | [K199](k/K199.md) |
 | K200 | An earlier buffered write() replaces another client's later, fsynced pwrite() of the same bytes | client write buffering, two clients writing one byte range without a lock | CLOSED | no | [K200](k/K200.md) |
 | K201 | After a forced unmount of a full mount, bytes write() accepted read back as zeros with no error | client, the file size a flush publishes (a size claim past bytes that are not stored yet) | VERIFIED | yes | [K201](k/K201.md) |
