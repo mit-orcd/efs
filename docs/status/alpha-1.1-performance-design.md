@@ -1,6 +1,6 @@
 # Alpha 1.1 design — client I/O, storage and metadata
 
-**Design review · 20 December 2026 · Astra**
+**Design review · 20 December 2026 · Astra** · reviewed by Fable the same day (the split rule and the B v3 patch below)
 
 [Architecture and exit checklist](alpha-1.1-consolidation.md) · [Decisions D158–D166](decisions.md) · [Test plan](../testing/test-plan.md)
 
@@ -275,12 +275,27 @@ covers the longer data fragment. Through 64 KiB, store one data fragment
 and its parity copy on different members. A full 128 KiB chunk stays
 64 + 64 + 64 KiB. Containers and io_uring are deferred to 1.3.
 
-**Decision needed from Fable and Mike.** D166 describes an even split above
-64 KiB but also gives 65 KiB as 64 + 4 + 64 = 132 KiB. An even split rounded
-to 4 KiB gives 36 + 36 + 36 = 108 KiB. Choose the split rule and record
-boundary vectors for 64 KiB, 64 KiB + 1 byte, 65, 68 and 128 KiB. Measure
-the cost of moving the split as a file grows. Do not infer the encoding
-from either example alone.
+**Split rule (Fable, Dec 20).** D166's two texts disagreed: item 4 gives an
+even split above 64 KiB, and item 5 listed 65 KiB as 64 + 4 + 64 = 132 KiB.
+Item 5's 65 KiB line is an error of Fable's when it wrote the decision down:
+it is the result of the first proposal (fill 64 KiB, then the rest), not of
+the rule Mike chose ("i take your approach then optimixed for less write
+amp"). Item 4 is the rule. Mapping Mike's words to the even split is Fable's
+reading, as D166 says, and Mike may correct it. Stored bytes over three
+members, for the design's test vectors:
+
+| Chunk length | Fragments (data, data, parity) | Stored |
+| --- | --- | ---: |
+| 64 KiB | 64, none, 64 (parity is a copy) | 128 KiB |
+| 64 KiB + 1 byte | 36 + 36 + 36 | 108 KiB |
+| 65 KiB | 36 + 36 + 36 | 108 KiB |
+| 68 KiB | 36 + 36 + 36 | 108 KiB |
+| 128 KiB | 64 + 64 + 64 | 192 KiB |
+
+A chunk one byte over 64 KiB stores less than a chunk of exactly 64 KiB.
+That follows from the rule and is not a defect. Still to measure: the cost
+of the rewrite under a new name when a chunk grows past 64 KiB or within
+64 to 128 KiB (D166 item 6).
 
 [Space study](http://127.0.0.1:8765/ui/board/650) found three 69,632-byte
 files for a 64 KiB payload. [K422](k/K422.md) derives the 3.19–12.7× range
@@ -356,7 +371,11 @@ of future retention.
   from that parent. The four changed files under `src/client` are
   `client_internal.h`, `efs_fuse/delegation.c`, `read.c` and `write.c`.
   Preserve all four. The reconstructed patch against A applied byte for
-  byte (SHA-256 prefix `bd267ec49847861e`, unbuilt).
+  byte (SHA-256 prefix `bd267ec49847861e`, unbuilt). Fable keeps a copy as
+  `review-20261217/out/grok-keep/candb-v3-on-candA-6d994567e.patch` and
+  checked it: applied to the four base files it gives files identical to
+  those in `src-candb-v3` (Dec 20). `candb-v2.diff` there is whole;
+  `candb.diff` was not checked.
 - The old A11 bundle alone does not identify the
   isolated six-line arm. Use `~/grok2-w2/arm-b-kick-on-a.diff` on the saved
   largest-piece tree and the builds in reply 3412.
