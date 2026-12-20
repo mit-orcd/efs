@@ -148,9 +148,11 @@ top and were not timed apart; the TCP figures were not read.
 # TCP, any allowed host
 python3 scripts/qualify.py run --matrix scripts/qualify_matrix.json --topology loopback-3 \
     --candidate SHA --work DIR/w --out DIR/o \
-    --gates posix-core,posix-extras,posix-2client,posix-durability
+    --gates identity,posix-core,posix-extras,posix-2client,posix-durability
 # RDMA, a host with an RDMA device: the same line plus
     --rdma-dev DEV --rdma-ip IP
+# The identity gate comes first: without it the driver has no starting build identity
+# and the run's verdict is NOTRUN even when all four suites pass.
 ```
 
 Rules that stay: step 1 is what makes the test a test of this fix, so it is not
@@ -232,7 +234,7 @@ or `Q3T` for 16 rows). The four POSIX gates alone can be run with
 ```
 python3 scripts/qualify.py run --matrix scripts/qualify_matrix.json --topology loopback-3 \
     --candidate SHA --work DIR/w --out DIR/o \
-    --gates posix-core,posix-extras,posix-2client,posix-durability
+    --gates identity,posix-core,posix-extras,posix-2client,posix-durability
 ```
 
 Over RDMA they took 111 s together in candidate 5 (see Testing one code change).
