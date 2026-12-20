@@ -45,7 +45,7 @@ The tracker alone decides hosts. Every chain starts with `.claude/coord-scripts/
 
 Before each lane starts:
 
-- **Tree:** a private tree per host, made with `git archive`: `/data1/efs/src/d6c2a095ec2a-<tag>`, or `~/efs/src/d6c2a095ec2a-<tag>` on fcstor. Never one tree shared by several hosts. Archive trees set `EFS_GIT_ID=d6c2a095ec2a` (K249 refuses without it).
+- **Tree:** a private tree per host, made with `git archive`: `/data1/efs/src/d6c2a095ec2a-<tag>`, or `~/efs/src/d6c2a095ec2a-<tag>` on fcstor. Never one tree shared by several hosts. Archive trees have no .git, so every build exports `EFS_GIT_ID=d6c2a095ec2a EFS_GIT_DESCRIBE=d6c2a095ec2a EFS_GIT_BRANCH=devel` (Makefile:10-22). Without EFS_GIT_DESCRIBE the binaries report "(no git metadata, branch unknown)" and candidate_run refuses the tree (scripts/qualify.py candidate_mismatch). K249 refuses a tree without EFS_GIT_ID. A tree built without them needs `make clean` first. Check that `./efsd --version` prints `efsd d6c2a095ec2a (branch devel, ...)` before any run (added Dec 20, wave 1217, after RDMA-1 stopped on it).
 - **libfuse:** `make libfuse LIBFUSE_VERSION=3.18.3`, the private build. Never the system libfuse.
 - **Builds:** the plain build is `make -j16 LIBFUSE_VERSION=3.18.3 all $(sed -n 's/^TEST_SPECIAL_BINS = //p' Makefile)`. Groups that run from {SRC} need the test helpers (tests/faults/efsd and the rest), which otherwise only make test builds; SC failed on their absence. The fault tree (`{FAULTS}`) is built separately with `make -j16 LIBFUSE_VERSION=3.18.3 fault-gate-bins`, alone: the target refuses other goals.
 - **Disk:** free space must be at least the 20% reserve plus the largest group quota times the job count. Check and print it before G.
