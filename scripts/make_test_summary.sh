@@ -7,7 +7,8 @@
 # committed.
 #
 # Exit status (K25/R1): 0 only when every command ran and passed;
-#   1  a command failed or timed out, or the build failed or ran nothing;
+#   1  a command failed or timed out, or the build failed or ran nothing
+#      (a command that exits 77 is NOTRUN, its last output line the reason);
 #   2  usage error (no Makefile);
 #   3  INCOMPLETE: every command passed but at least one printed a NOTRUN or
 #      SKIP line (no RDMA device, no valgrind, no fuse3; W139) that is not a
@@ -209,7 +210,10 @@ def one(i,c,tmp=None):
     rc,out=run(c,env); head=c.split("\n")[0][:150]
     with lock:
         times.append((i,time.time()-started,rc,head))
-        if rc:
+        if rc==77:    # the command says it could not run: neither a pass nor a failure
+            last=(out.strip().splitlines() or ["exit 77"])[-1].strip()[:200]
+            notrun.append((i,head,last))
+        elif rc:
             log="tmp/fail-%d.log"%i
             with open(log,"w") as f: f.write("$ %s\n# exit %d\n%s"%(c,rc,out))
             last=(out.strip().splitlines() or [""])[-1].strip()[:200]

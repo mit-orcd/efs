@@ -207,6 +207,16 @@ try:
     head(s[0], 2, 0, 1, 'INCOMPLETE')
     assert s[1] == "NOTRUN\t1\techo 'NOTRUN: no RDMA device'\tNOTRUN: no RDMA device", s
 
+    # Exit 77 is NOTRUN with the last output line as its reason, never PASS or FAIL.
+    rc, s, d = run("true\necho first; echo 'K252: plain build'; exit 77\n"); dirs.append(d)
+    assert rc == 3, (rc, s)
+    head(s[0], 2, 0, 1, 'INCOMPLETE')
+    assert s[1:] == ["NOTRUN\t1\techo first; echo 'K252: plain build'; exit 77\tK252: plain build"], s
+    rc, s, d = run("exit 77\nexit 1\n"); dirs.append(d)
+    assert rc == 1, (rc, s)
+    head(s[0], 2, 1, 1, 'FAIL')
+    assert s[2] == 'NOTRUN\t0\texit 77\texit 77', s
+
     # Only known host limits: COMPLETE, exit 0, counted HOSTLIMIT, marked in a fifth column.
     rc, s, d = run("true\necho 'NOTRUN: valgrind missing'\n"); dirs.append(d)
     assert rc == 0, rc
