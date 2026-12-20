@@ -185,7 +185,7 @@ Historical October 22 legend (retained):
 | K59 | Task BA audit | deletion non-resurrection / packed storage | VERIFIED | no | [K059](k/K059.md) |
 | K60 | Task BA audit | quota accounting / recovery and reclaim | VERIFIED | no | [K060](k/K060.md) |
 | K61 | Task BA audit | deletion non-resurrection / ordinary objects | VERIFIED | no | [K061](k/K061.md) |
-| K62 | (Task BB) stale cached metadata hid a peer's chmod/chown/truncate and exposed discarded bytes after shrink and regrow | client metadata / data visibility | VERIFY | yes | [K062](k/K062.md) |
+| K62 | (Task BB) stale cached metadata hid a peer's chmod/chown/truncate and exposed discarded bytes after shrink and regrow | client metadata / data visibility | VERIFIED | yes | [K062](k/K062.md) |
 | K63 | (Task BB) a same-value chmod/chown/truncate skipped the owner, and the cached type could refuse unlink/rmdir | client mutation authority | VERIFIED | yes | [K063](k/K063.md) |
 | K64 | (Task BB) access() was granted from a stale writable cached row | permission / namespace authority | VERIFIED | yes | [K064](k/K064.md) |
 | K65 | Task AN | storage PUT / correctness | VERIFIED | no | [K065](k/K065.md) |
@@ -357,7 +357,7 @@ Historical October 22 legend (retained):
 | K231 | open() with O_CREAT and O_TRUNC returns EIO on one mount while it renames over two names and other threads open and write them: the member refuses the mount's metadata reports | client and server, metadata report after rename beside open and write on one mount (errno on a healthy cluster) | VERIFIED | yes | [K231](k/K231.md) |
 | K232 | On a mount made within about 1 s of a new cluster's formation the first fsync() of a new file takes 0.8 or 1.6 s: the client paces its retries while one metadata group has no leader, and pauses before following a leader hint | client, session commands: paced retries on "not the leader" (time; no errno) | VERIFIED | no | [K232](k/K232.md) |
 | K233 | `raft-session fence` exits 0 while leases or append reservations of the killed session's earlier epoch remain: another mount's O_APPEND write() keeps failing until a per-shard command | operator tool, session revoke: a later fence does not resume a failed cleanup (operator-visible; a per-shard command ends it) | VERIFIED | no | [K233](k/K233.md) |
-| K234 | An orderly unmount can return before files written without fsync() are stored: on the next mount they are short or missing, with no error | client, unmount drain (stored data loss, one mount, healthy cluster) | VERIFY | yes | [K234](k/K234.md) |
+| K234 | An orderly unmount can return before files written without fsync() are stored: on the next mount they are short or missing, with no error | client, unmount drain (stored data loss, one mount, healthy cluster) | VERIFIED | yes | [K234](k/K234.md) |
 | K235 | A lock taken with fcntl(F_OFD_SETLK) is not released when its open file description is closed: other processes stay refused | client, open file description locks: release at close (one mount and two mounts) | VERIFIED | yes | [K235](k/K235.md) |
 | K236 | A pwrite() that one mount has not flushed is stored over another mount's later, fsync()ed write to the same chunk; a write() is not seen by another mount until fsync(), close() or memory pressure | client, write cache across mounts: order and visibility of write() between two mounts (wrong data stored on a healthy cluster) | FIXED | yes | [K236](k/K236.md) |
 | K237 | fsync() returns -1 within tens of milliseconds on a healthy cluster while another mount rewrites the same file: the mount gives a REPORT up at its retry stage after one busy answer | client, metadata REPORT retry loop: a busy answer returned to the caller without a wait (errno on a healthy cluster, seen once) | VERIFIED | yes | [K237](k/K237.md) |
@@ -558,7 +558,7 @@ Historical October 22 legend (retained):
 | K432 | efs-fuse refuses to mount with 'cannot establish safe-stop control channel' when $TMPDIR is too long for its control socket path | client mount start, stop-control endpoint | OPEN | no | [K432](k/K432.md) |
 | K433 | make_test_summary.sh cannot pass test-long's fault-unit lines: it runs make -n lines outside make, so test-fault-units' exports and prerequisites are lost | test runner (G part 1) | OPEN | no | [K433](k/K433.md) |
 
-Current counts: 20 FIXED / 213 VERIFIED / 52 VERIFY / 12 CLOSED / 9 DECIDED / 127 OPEN (433 rows).
+Current counts: 20 FIXED / 215 VERIFIED / 50 VERIFY / 12 CLOSED / 9 DECIDED / 127 OPEN (433 rows).
 <!-- K-REGISTER:END -->
 
 
