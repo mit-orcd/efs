@@ -64,7 +64,7 @@ def run(work, upload, quota):
     base.setdefault('EFS_TRANSPORT', 'tcp')
     env = dict(base, EFS_FAULT_DEST_FILE=str(dest), EFS_FAULT_PACK_MIN_AGE_MS='600000')
     c = Cluster(work, upload, [1, 2, 3], env)
-    bad = []
+    bad, fds = [], {}   # fds: what the test holds open on the mounts
     try:
         c.start(1, quota=quota); c.start(2, join=1, quota=quota); c.start(3, join=1, quota=quota)
         for i in (1, 2, 3):
@@ -83,7 +83,6 @@ def run(work, upload, quota):
             cases += [('osync-job', 'armed'), ('odsync-direct', 'armed')]
         sync_flag = {'osync-job': os.O_SYNC, 'odsync-direct': os.O_DSYNC}
         mount_of = lambda mode: direct if mode == 'odsync-direct' else a
-        fds = {}
         for mode, flush in cases:
             name = f'{mode}-{flush}'
             if mode == 'shared':    # stored by the other mount: this mount's first calls get no cache rights
@@ -141,6 +140,7 @@ def run(work, upload, quota):
                 closed = call(os.close, fd)[1]
             else:
                 flushed = closed = call(os.close, fd)[1]
+            del fds[name]
             reopen = view(m.path / name)
             peer = view(b.path / name)
             lines = m.text()[mark:]
@@ -163,6 +163,8 @@ def run(work, upload, quota):
                 break       # one case per fill: the file that made room is gone
         return bad
     finally:
+        for fd in fds.values():   # a failed assert leaves them open, and stop_all() unmounts
+            call(os.close, fd)
         c.stop_all()
         for p in sorted(c.dir.glob('*.log')):
             print(f'log: {p}')
