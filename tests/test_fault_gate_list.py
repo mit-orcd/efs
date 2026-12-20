@@ -2,8 +2,8 @@
 """G part 2's list: the fault-build tests, derived (docs/testing/test-plan.md, "1. Unit gate").
 
 A test is on it when its file states the EFS_FAULTS=1 requirement and tests/budgets.tsv has a line for it, plus
-the K416 lines; NOT_WIRED (test_make_test_recipe.py) and EXCLUDED are left out. Fails when a file states the
-requirement and is neither on the list nor excluded with a reason.
+the K416 lines and the PART2 marks of test_make_test_recipe.py; its other NOT_WIRED entries and EXCLUDED are left
+out. Fails when a file states the requirement and is neither on the list nor excluded with a reason.
 `--list` prints the commands only, one per line, for the gate."""
 import ast, re, sys
 from pathlib import Path
@@ -34,28 +34,31 @@ EXCLUDED = {
 }
 
 
-def not_wired():
+def recipe(name):
     for node in ast.parse((root / 'tests/test_make_test_recipe.py').read_text()).body:
-        if isinstance(node, ast.Assign) and getattr(node.targets[0], 'id', '') == 'NOT_WIRED':
+        if isinstance(node, ast.Assign) and getattr(node.targets[0], 'id', '') == name:
             return ast.literal_eval(node.value)
-    raise AssertionError('test_make_test_recipe.py has no NOT_WIRED')
+    raise AssertionError(f'test_make_test_recipe.py has no {name}')
 
 
 def derive():
     """(commands, excluded {file: reason}, files that state the requirement and are neither)."""
     rows = [f[0].strip() for f in (l.split('\t') for l in (root / 'tests/budgets.tsv').read_text().splitlines())
             if len(f) >= 7 and not f[0].startswith('#') and f[0] != 'command']
-    skip = dict(not_wired(), **EXCLUDED)
+    marked = recipe('PART2')
+    skip = dict({k: v for k, v in recipe('NOT_WIRED').items() if k not in marked}, **EXCLUDED)
     commands, excluded, unaccounted = [], {}, []
     for path in sorted(p for p in (root / 'tests').rglob('*') if p.suffix in ('.py', '.sh', '.c')):
         name = path.relative_to(root).as_posix()
-        if name not in K416 and not STATES.search(path.read_text(errors='replace')):
+        if name not in K416 and name not in marked and not STATES.search(path.read_text(errors='replace')):
             continue
         if name in skip:
             excluded[name] = skip[name]
             continue
         binary = './' + name[:-2]
         mine = [c for c in rows if name in c.split() or (path.suffix == '.c' and binary in c.split())]
+        if not mine and name in marked:    # not in test-long, so no budgets.tsv line
+            mine = [f'python3 {name}']
         commands += mine
         if not mine:
             unaccounted.append(name)

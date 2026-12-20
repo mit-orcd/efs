@@ -65,6 +65,11 @@ NOT_WIRED = {
     'tests/test_k205_item_fsync.py': 'K205 Item fsync guard (two writers, 1 MiB pwrite then fsync, one member stopped 40 s, count-bounded): run by hand; a guard, not a gate: it did not go red on the parent 442c86344 (see K205 row)',
     'tests/test_k106_flock_guards.py': 'K106 flock guards (three arms: release, holder kill, SIGINT): run by hand; arm 3 is an expected FAIL on devel (SIGINT does not interrupt a blocked flock; EAGAIN or EINTR only after about 250 s), so it is not in any gate',
 }
+# NOT_WIRED entries left out of test-long only for its room: G part 2 runs them (tests/test_fault_gate_list.py). Set by hand.
+PART2 = {
+    'tests/test_k268_stop_forward.py', 'tests/test_k296_rights_holder.py', 'tests/test_k338_strict.py',
+    'tests/test_k274_two_mounts.py', 'tests/test_k274_lazy_two_mounts.py',
+}
 from pathlib import Path
 import os, re, subprocess
 root = Path(__file__).resolve().parents[1]
@@ -109,6 +114,7 @@ assert not set(cross_reasons) - set(cross_modes), 'NOT_WIRED_MODES names no mode
 assert not unrun, 'Python tests never run by `make test-all` and not listed with a reason (W139): %s' % unrun
 stale = sorted(s for s in NOT_WIRED if s in tokens or not (root / s).exists())
 assert not stale, 'NOT_WIRED entries that are wired or gone: %s' % stale
+assert PART2 <= set(NOT_WIRED), 'PART2 names no NOT_WIRED entry: %s' % (PART2 - set(NOT_WIRED))
 
 assert 'code-graph-check:' in makefile and '\tpython3 tests/test_code_graph.py' in makefile
 
