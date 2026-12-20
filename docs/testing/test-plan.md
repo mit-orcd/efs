@@ -157,6 +157,13 @@ Rules that stay: step 1 is what makes the test a test of this fix, so it is not
 skipped. A step that reports NOTRUN has not passed. A change without a behaviour to
 test (a comment, a document) needs step 3 only if it touches source.
 
+Every run builds in its own tree, one host per tree, and keeps its scratch files and
+mounts on a local disk: under /tmp/efs/mounts on the fcstor hosts and
+/data1/efs/mounts elsewhere. A runner refuses to start when its scratch or mount
+directory is on NFS. Candidate 5 showed why: three hosts built in one shared tree,
+and a run with its mounts on the NFS home left nine mounts that could not be
+unmounted.
+
 What this does not cover: the POSIX suites run on a healthy cluster. A fix in a path
 with a member down, a crash or a recovery is covered only by its own regression
 test.
