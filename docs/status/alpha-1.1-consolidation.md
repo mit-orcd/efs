@@ -9,6 +9,13 @@ performance result. No product binary, cluster or release was changed.
 [Distributed roadmap](2026-10/distributed-cluster-roadmap-20261022.md) ·
 [Release placement ladder D38](decisions.md#d38--metadata-placement-ladder-across-the-alpha-releases-accepted-oct-22)
 
+## December 20 performance design
+
+[Client I/O, storage and metadata](alpha-1.1-performance-design.md) brings together
+Grok’s measurements, Fable’s candidate rulings and the D166 layout decision.
+It identifies the unresolved copy regression, the fragment split question
+and the qualification still owed on the release tree.
+
 ## December 6 proposal: compact span payloads
 
 [Proposed A11-G gate and release summary](alpha-1.1-compact-span-gate.md) adds

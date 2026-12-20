@@ -26,6 +26,7 @@ EFS is pre-alpha; use disposable data and read the
 - [Testing](how-it-works/testing.md) and [verification](how-it-works/verification.md) — checks, fault tests and measurement.
 - [Binaries on test hosts](how-it-works/build-on-hosts.md) — build a commit once per host group and copy it.
 - [Architecture](how-it-works/architecture.md) — accepted design and links to protocol details; includes targets beyond alpha 1.0.
+- [Alpha 1.1 performance design](status/alpha-1.1-performance-design.md) — client I/O, fragment layout, metadata scale and candidate evidence.
 - [Current-design performance investigation](status/current-design-performance.md) — general dirty-cache and durability improvements; review before code, no Alpha 1.1 features.
 - [I/O amplification proposal](how-it-works/io-amplification-proposal.md) — unimplemented design options, durable-log placement and workload tradeoffs.
 - [Current work](status/README.md) and [handoff](status/in-flight.md) — selected tasks, defects and owed gates.
