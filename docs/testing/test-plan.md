@@ -124,6 +124,42 @@ The trial is judged from a log the tech lead keeps, one line per change and step
 who ran it, seconds, result, and where the chain did not fit. The log is
 `docs/testing/chain-trial-log.md`, opened with the first change.
 
+### What the first release gate showed (Dec 20, 2026)
+
+The per-change chain worked on its first change. The release gate did not run as
+written: its recipe had never been run end to end, and five faults of the recipe
+surfaced in the first hours, each costing a lane a restart:
+
+- run directories under `/tmp`, where the tests refuse to place stores;
+- test binaries that only `make test` builds were missing from a plain build;
+- binaries built from an archive tree reported no commit, and the gate tool refuses them;
+- long directory names pushed the client's control socket path past the limit of a
+  Unix socket path (the product side of this is K432);
+- the gate tool runs every group that shares a plan line with a named group, so lanes
+  ran other lanes' groups, four times.
+
+Two more findings: the unit gate, run through `scripts/make_test_summary.sh`, could
+not pass three fault-build tests since Dec 18 (K433) and nobody had seen it; and
+instructions sent to lane sessions as messages arrived after the lane had acted.
+
+Three changes for the next version's gate, decided by the user on Dec 20, 2026
+("add those three changes to the test plan and commit"):
+
+1. **One script per lane, kept in the repository.** The script does the build with
+   the commit set, the checks (version line, store path, test binaries, path length)
+   and the lane's groups in order, each with its own log and result file. It runs in
+   a `screen` on the host, so it does not depend on a session or on the connection.
+   The gate is not assembled from messages.
+2. **A dry run of the whole gate first.** Before the gate of record, every lane runs
+   its script on a short set of its own kind of groups, on its own host and paths,
+   to a pass. A lane whose dry run fails does not start.
+3. **The runner and the plan coupling are fixed first.** `make_test_summary.sh` runs
+   the fault-build tests the way `make` does (K433), and one command per lane runs
+   exactly the groups it names. Until then a lane names every group it skips.
+
+None of the three is built yet. Until they are, the run book
+`docs/testing/release-gate-run-book.md` is the recipe, with its corrections.
+
 ## Testing one code change
 
 The user's rule (Dec 19, 2026): "you need to come up with a plan, that makes testing of
@@ -173,6 +209,8 @@ other skip fails the suite. The list has one entry: the extras test
 EFS mount (release-note line L11). First step 2 run on the standing cluster
 `orcd-mini-chain` (Dec 19, RDMA, about 80 s): core 218 of 218, two clients 72 of
 72, durability 27 of 27 before and after a remount, extras 5 of 6 with that one skip.
+The two medium clusters gave the same four results at the same commit
+(`d003d9533405`, Dec 20): `orcd-medium1` over RDMA and `orcd-medium2` over TCP.
 
 What this does not cover: the POSIX suites run on a healthy cluster. A fix in a path
 with a member down, a crash or a recovery is covered only by its own regression
