@@ -6,7 +6,7 @@ Fable reviewed this page at 01b5229ca (Dec 20) and accepted it with rulings; the
 
 - Release head: devel `418124748274`. Its `src/` is byte-identical to `d003d9533405`, the commit the three standing clusters passed on. The differences are the Makefile (BLAKE3 ISA flags, `fault-gate-bins`), tests and docs, so the gate builds `418124748` itself.
 - Freeze, by fable's ruling of Dec 20: no change to `src/`, `Makefile` or `tests/` lands on devel until the gate has a verdict. Docs waves may continue. The one planned exception is K372's plan line (5d, item 1), a `scripts/` change on the user's merge yes. If anything lands on devel outside `docs/`, the head moves and this page names the new head.
-- Builds (`src/`, `Makefile`, `tests/`) come from `418124748274`. The gate scripts (`scripts/`, including candidate_plan.tsv) come from devel `d6c2a095e`, the merge of claude/k372-plan-line at 64dde9b3e (user: "Yes, merge and start", Dec 20); `git diff 418124748 d6c2a095e -- src Makefile tests` is empty. Every lane uses one tree at `d6c2a095e` for both: its src/, Makefile and tests/ equal the release head's.
+- Builds (`src/`, `Makefile`, `tests/`) come from `418124748274`. The gate scripts (`scripts/`, including candidate_plan.tsv) come from devel `d6c2a095e`, the merge of claude/k372-plan-line at 64dde9b3e (user: "Yes, merge and start", Dec 20); `git diff 418124748 d6c2a095e -- src Makefile tests` is empty. Every lane uses one tree at `d6c2a095e` for both, and the gate's identity (tree names, EFS_GIT_ID, --sha) is `d6c2a095e`: its src/, Makefile and tests/ equal the release head's, so the build is the release head's build.
 - Every run prints `git rev-parse HEAD` from its own tree and checks it against the release head before it starts (the gate script carries the commit).
 
 ## 2. Scope: the alpha set (52 groups)
@@ -45,7 +45,7 @@ The tracker alone decides hosts. Every chain starts with `.claude/coord-scripts/
 
 Before each lane starts:
 
-- **Tree:** a private tree per host, made with `git archive`: `/data1/efs/src/418124748274-<tag>`, or `~/efs/src/418124748274-<tag>` on fcstor. Never one tree shared by several hosts. Archive trees set `EFS_GIT_ID=418124748274` (K249 refuses without it).
+- **Tree:** a private tree per host, made with `git archive`: `/data1/efs/src/d6c2a095ec2a-<tag>`, or `~/efs/src/d6c2a095ec2a-<tag>` on fcstor. Never one tree shared by several hosts. Archive trees set `EFS_GIT_ID=d6c2a095ec2a` (K249 refuses without it).
 - **libfuse:** `make libfuse LIBFUSE_VERSION=3.18.3`, the private build. Never the system libfuse.
 - **Builds:** the plain build is `make -j16 LIBFUSE_VERSION=3.18.3`. The fault tree (`{FAULTS}`) is built separately with `make -j16 LIBFUSE_VERSION=3.18.3 fault-gate-bins`, alone: the target refuses other goals.
 - **Disk:** free space must be at least the 20% reserve plus the largest group quota times the job count. Check and print it before G.
@@ -68,7 +68,7 @@ Before each lane starts:
 2. **G part 2, on node9900, after the K106 solo runs:** on the fault tree, run the derived list: the fault tests that state `EFS_FAULTS=1` and have a budgets.tsv line, minus NOT_WIRED, plus the hand-marked part-2 entries (K268, K296, K338 and the K274 pair; k384c stays out).
    - A part-1 NOTRUN is accepted only for a test that is PASS in part 2. Any other NOTRUN is rerun alone.
 3. **G part 1 once more on fcstor004 (no AVX-512):** the same command.
-4. **The other groups:** `python3 scripts/candidate_run.py --src <tree> --faults <fault tree> --sha 418124748274 --dir <new dir> --transport tcp|rdma --groups <the lane's groups> [--rdma-dev mlx5_N --rdma-ip <ip>] --make-test <G dir>`.
+4. **The other groups:** `python3 scripts/candidate_run.py --src <tree> --faults <fault tree> --sha d6c2a095ec2a1e48b3d21adad6650cb052bd5742 --dir <new dir> --transport tcp|rdma --groups <the lane's groups> [--rdma-dev mlx5_N --rdma-ip <ip>] --make-test <G dir>`.
    - One `--dir` per attempt, outside Git. A second attempt is a new dir.
 5. **SANT (tsan lane):** keep the mount log and the store of any red `k106_accept_starved` run. Read the store back through a fresh mount against the test's acknowledged-bytes record. No repetition batch.
 6. **Combine:** `python3 scripts/candidate_run.py --combine <every dir>`.
