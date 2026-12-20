@@ -27,6 +27,8 @@ The user's scope (Dec 19): the POSIX suites plus the tests that qualify a fix. S
 
 ## 3. Hosts and preconditions
 
+Host precondition, ptrace: `test_k236_cross_mount.py --concurrent-shared-writes` reads `/proc/<tid>/syscall`, which needs `/proc/sys/kernel/yama/ptrace_scope` at most 1 for a non-root user. node9900 has 2, so the case cannot pass there (EPERM, bin 2); it is run alone on a host with 0 or 1 (fcstor006 has 0) on the identity build, and ptrace_scope is printed beside its PASS (fable, Dec 20, wave 1222).
+
 The tracker alone decides hosts. Every chain starts with `.claude/coord-scripts/checkout.sh <session> <title> <purpose> <host> &&`. A refused hold stops the chain; then take another free host of the same kind, and never wait.
 
 | Lane | Host (tracker row) | Groups, in order | Notes |
