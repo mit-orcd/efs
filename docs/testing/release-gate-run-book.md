@@ -83,7 +83,7 @@ Before each lane starts:
    - The only named SKIP in the POSIX suites is posix-extras `mmap_write_read` (ENODEV, L11).
 7. **Triage of every red:** bin 1 (test fault), bin 2 (host fault, shown green on the same commit elsewhere) or bin 3 (product defect: K row, release-note line, fix in 1.2). Search the register first.
    - A finding from a fault build names its hook and the line where the hook fires (trial log 16).
-8. **Standing clusters (3a TCP, 3b RDMA):** after G, and after the lanes have released fstor007, node9900 and node9901, redeploy medium2 (TCP) and medium1 or mini-chain (RDMA) at the release head. Run `--gates identity,posix-core,posix-extras,posix-2client,posix-durability`.
+8. **Standing clusters (3a TCP, 3b RDMA):** after G, and after the lanes have released fstor007, node9900 and node9901, redeploy medium2 (TCP) and medium1 or mini-chain (RDMA) at the release head. Run `--gates identity,posix-core,posix-extras,posix-2client,posix-durability`. Rows that close on step 8 (fable, Dec 20, wave 1234): K18 closes on medium1's RDMA POSIX pass (fcstor007-009 with client fstor007) as the distinct-host RDMA reading, with Hi and OR from the gate.
    - Keep one log per step and run; the driver's log collision is trial log 15.
 9. **Report to fable:**
    - the combined table;
