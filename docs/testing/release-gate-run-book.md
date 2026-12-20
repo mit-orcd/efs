@@ -47,9 +47,13 @@ Before each lane starts:
 
 - **Tree:** a private tree per host, made with `git archive`: `/data1/efs/src/d6c2a095ec2a-<tag>`, or `~/efs/src/d6c2a095ec2a-<tag>` on fcstor. Never one tree shared by several hosts. Archive trees set `EFS_GIT_ID=d6c2a095ec2a` (K249 refuses without it).
 - **libfuse:** `make libfuse LIBFUSE_VERSION=3.18.3`, the private build. Never the system libfuse.
-- **Builds:** the plain build is `make -j16 LIBFUSE_VERSION=3.18.3`. The fault tree (`{FAULTS}`) is built separately with `make -j16 LIBFUSE_VERSION=3.18.3 fault-gate-bins`, alone: the target refuses other goals.
+- **Builds:** the plain build is `make -j16 LIBFUSE_VERSION=3.18.3 all $(sed -n 's/^TEST_SPECIAL_BINS = //p' Makefile)`. Groups that run from {SRC} need the test helpers (tests/faults/efsd and the rest), which otherwise only make test builds; SC failed on their absence. The fault tree (`{FAULTS}`) is built separately with `make -j16 LIBFUSE_VERSION=3.18.3 fault-gate-bins`, alone: the target refuses other goals.
 - **Disk:** free space must be at least the 20% reserve plus the largest group quota times the job count. Check and print it before G.
-- **TMPDIR and mount dirs:** on local disk under `/data1/efs/runs/<run>` (on fcstor: local `/data1/NN` or `/tmp/efs`). Never NFS, never tmpfs.
+- **Run, store, TMPDIR and mount dirs** (corrected Dec 20, wave 1216; the first TCP attempt failed IN, E3 and SC on this):
+  - tests/store_root.py accepts a store only under `/data1/efs/runs/<run>` or `/data1/NN`.
+  - On fcstor, `--dir`, `EFS_STORE_ROOT` and `TMPDIR` go under a free local `/data1/NN` slot, with `EFS_MOUNT_ROOT=/tmp/efs/mounts/<run>`. Never `/tmp/efs/runs` there.
+  - Elsewhere, use `/data1/efs/runs/<run>`.
+  - Never NFS, never tmpfs.
 - **Ports:** never 17430-17435 or 27432/27433. ORCD hosts take no ports in 17000-17999.
 - **Mounts:** only on fcstor003-006, fstor007, efs1-3, xefs1-6 and aefs1-6. fcstor007-015 run servers only. fcstor005 is out: it has nine dead FUSE mounts.
 - **Stores:** on deploy only, the standing yeses allow wiping exactly these paths and nothing else. Check each path before removing it, and print each removal.
@@ -68,7 +72,7 @@ Before each lane starts:
 2. **G part 2, on node9900, after the K106 solo runs:** on the fault tree, run the derived list: the fault tests that state `EFS_FAULTS=1` and have a budgets.tsv line, minus NOT_WIRED, plus the hand-marked part-2 entries (K268, K296, K338 and the K274 pair; k384c stays out).
    - A part-1 NOTRUN is accepted only for a test that is PASS in part 2. Any other NOTRUN is rerun alone.
 3. **G part 1 once more on fcstor004 (no AVX-512):** the same command.
-4. **The other groups:** `python3 scripts/candidate_run.py --src <tree> --faults <fault tree> --sha d6c2a095ec2a1e48b3d21adad6650cb052bd5742 --dir <new dir> --transport tcp|rdma --groups <the lane's groups> [--rdma-dev mlx5_N --rdma-ip <ip>] --make-test <G dir>`.
+4. **The other groups** (note: candidate_run also runs every group that shares a plan row with `--groups`, so some groups run in more than one lane; any FAIL in a combined attempt counts): `python3 scripts/candidate_run.py --src <tree> --faults <fault tree> --sha d6c2a095ec2a1e48b3d21adad6650cb052bd5742 --dir <new dir> --transport tcp|rdma --groups <the lane's groups> [--rdma-dev mlx5_N --rdma-ip <ip>] --make-test <G dir>`.
    - One `--dir` per attempt, outside Git. A second attempt is a new dir.
 5. **SANT (tsan lane):** keep the mount log and the store of any red `k106_accept_starved` run. Read the store back through a fresh mount against the test's acknowledged-bytes record. No repetition batch.
 6. **Combine:** `python3 scripts/candidate_run.py --combine <every dir>`.
