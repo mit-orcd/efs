@@ -2008,7 +2008,7 @@ Effect:
    - A chunk of up to 64 KiB is one data fragment plus an identical parity copy, on two members: one read from one member, twice the rounded length.
    - A chunk above 64 KiB and up to 128 KiB splits evenly over the two data fragments, each rounded up to 4 KiB, with parity of the same length: 68 KiB is 36+36+36 = 108 KiB.
    - Full 128 KiB chunks stay 64+64+64.
-5. Space over three members, by this rule: 31 KiB file 64 KiB (today 204 KiB); 38 KiB 80 KiB; 65 KiB 64+4+64 = 132 KiB; 68 KiB 108 KiB; 128 KiB 192 KiB.
+5. Space over three members, by this rule: 31 KiB file 64 KiB (today 204 KiB); 38 KiB 80 KiB; 65 KiB 36+36+36 = 108 KiB; 68 KiB 108 KiB; 128 KiB 192 KiB. (Corrected Dec 20, wave 1235: the earlier '65 KiB 64+4+64 = 132 KiB' was the first proposal's result, not item 4's even split above 64 KiB; fable's error when relaying the decision. Boundary vectors: 64 KiB 128; 64 KiB + 1 B, 65 and 68 KiB 108; 128 KiB 192, as on alpha-1.1-performance-design.md.)
 6. Cost to state in the design note: with an even split the split point depends on the chunk's length, so a chunk that grows past 64 KiB, or within 64 to 128 KiB, is rewritten under a new name. That cost applies to append-heavy files.
 7. 1.1 also keeps from D161: the smaller checksum, dd with 1 MiB blocks close to the drive, and the speed work Grok measured (K339 one writer, K424 readers, small-file round trips and syncs, the PUT admission lock).
 8. The 1.1 design work is the design note's seven open points: callers that know generation and checksum, short fragments, the dropped bound digest, crash points, packed segments, old-layout refusal, and measurement with the real sync calls. Power loss, scrub and a real efsd were not measured for this layout.
