@@ -165,5 +165,5 @@ No lane stops a long run in progress on its own reading (fable, Dec 20, wave 122
 | RDMA-3 | fcstor003 | gate-rdma3-seq2 | /tmp/efs/runs/gate-d6c2a095ec2a-rdma3/seq.sh, seq.log, seq.log.rc, seq.progress | /data1/14/gate-d6c2a095ec2a-rdma3 and -q69t |
 | TCP tcp2 | fcstor006 | gate-tcp-tcp2 | /tmp/efs/runs/gate-d6c2a095ec2a-tcp2/tcp2.sh, tcp2.log, tcp2.log.rc | /data1/13/gate-d6c2a095ec2a-tcp2 (EFS_MOUNT_ROOT /tmp/efs/mounts/tcp2, TMPDIR /data1/13/tcp2t); k236 case log k236-csw.log there |
 | G | node9900 | identity rerun: screen not yet confirmed | /data1/efs/runs/gate-d6c2a095ec2a-g/logs/ | /data1/efs/runs/gate-d6c2a095ec2a-g |
-| RDMA-2 | fstor007 | not yet confirmed | | /data1/efs/runs/gate-d6c2a095ec2a-rdma2 |
+| RDMA-2 | fstor007 | gate-rdma2-run (started 18:49:29Z) | /data1/efs/runs/r2-logs/lane2.sh, lane2.log, lane2.log.rc | /data1/efs/runs/gate-d6c2a095ec2a-rdma2 (OR,Q3R; store -rdma2-store; TMPDIR /data1/efs/runs/r2t), then /data1/efs/runs/gate-d6c2a095ec2a-short (36 short TCP groups) |
 | SANT (done, PASS 136/136) | xefs2 | ended | /data1/efs/runs/gate-d6c2a095ec2a-sant/logs/SANT.log | /data1/efs/runs/gate-d6c2a095ec2a-sant |
