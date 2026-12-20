@@ -552,7 +552,7 @@ Historical October 22 legend (retained):
 | K426 | posix_fallocate() past the room claimed by another mount returned 0 on devel where ENOSPC was expected (test_b6_room_claimant, once) | space accounting, cross-mount room claims | OPEN | no | [K426](k/K426.md) |
 | K427 | unlink(), rmdir(), rename(), mkdir() and the first stat() of a file, and read() during a copy, sometimes take one heartbeat (about 50 ms) instead of about 1 ms | metadata and read latency, commit propagation | OPEN | no | [K427](k/K427.md) |
 | K428 | a write ticket the server admitted stays "putting" for good when the client loses the admit answer: 8 to 12 tickets per 4 lost answers outstanding at unmount, never settled | put ticket ledger, client admit path | CLOSED | no | [K428](k/K428.md) |
-| K429 | after a permanent admit failure the mounted client retries the failed flush without end and without pause, about 1,260 times a second; the caller is told EIO correctly | client flush retry, put admission | OPEN | no | [K429](k/K429.md) |
+| K429 | after a permanent admit failure the mounted client retries the failed flush without end and without pause (about 1,260 times a second with a fault hook); the caller is told EIO correctly | client flush retry, put admission | OPEN | no | [K429](k/K429.md) |
 | K430 | test_bench_cli fails on a slow disk: its 50 ms data window must hold more than one read | test, timing assumption | OPEN | no | [K430](k/K430.md) |
 | K431 | after its session is fenced, a mount cannot be stopped with client.sh stop or --force-discard; only SIGTERM to efs-fuse ends it | client teardown and the stop tool, after an operator fence | OPEN | no | [K431](k/K431.md) |
 
