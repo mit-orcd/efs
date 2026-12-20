@@ -504,10 +504,11 @@ run_gate durability-verify "$GO/persist-verify.tsv" "$M1" python3 tests/posix/po
 echo ALL-DONE >> "$GO/summary.tsv"; rm -f "$LOG/gates.pid"
 BODY
   } > "$script"
-  printf '%s\n' "$(cat "$script")" | "$ORCD" "$CLIENT" "mkdir -p /tmp/efs/logs/standing-$CL && cat > /tmp/efs/logs/standing-$CL.gates.sh" \
+  GLOG=$(path_for "$CLIENT" log_dir "$RUN")   # the wrapper lives in the run's log dir, never /tmp/efs
+  printf '%s\n' "$(cat "$script")" | "$ORCD" "$CLIENT" "mkdir -p \"$GLOG\" && cat > \"$GLOG/gates.sh\"" \
     || die "could not write the gates job on $CLIENT"
   rm -f "$script"
-  "$ORCD" "$CLIENT" "setsid nohup bash /tmp/efs/logs/standing-$CL.gates.sh >/tmp/efs/logs/standing-$CL.gates.out 2>&1 </dev/null & echo started" \
+  "$ORCD" "$CLIENT" "setsid nohup bash \"$GLOG/gates.sh\" >\"$GLOG/gates.out\" 2>&1 </dev/null & echo started" \
     || die "gates job did not start on $CLIENT"
   echo "GATES $CL $C12 started on $CLIENT; poll with: standing_cluster.sh $CL gates-status"
 }
