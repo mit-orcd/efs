@@ -14,6 +14,7 @@ REPO=$(cd "$(dirname "$0")/.." && pwd)
 ORCD=/Users/mike/git/efs/.claude/coord-scripts/orcd
 CHECKOUT=/Users/mike/git/efs/.claude/coord-scripts/checkout.sh
 TRACKER=http://127.0.0.1:8765
+SKIP_LIST=""   # a SKIP is neither pass nor fail: it must be listed here as "test|reason prefix"
 STATE=${STANDING_STATE:-$HOME/.standing-cluster}
 LIBFUSE=3.18.3
 SPARE_GIB=50
@@ -238,13 +239,13 @@ run_gate() {
   for m in $need; do mounted_at "$m" || { printf '%s\tNOTRUN\trc=-\t0s\tmount %s not up before the gate\n' "$n" "$m" >>"$GO/summary.tsv"; ABORT=1; return 0; }; done
   s=$(date +%s); "$@" >"$GO/$n.log" 2>&1; rc=$?; e=$(date +%s)
   for m in $need; do mounted_at "$m" || { printf '%s\tNOTRUN\trc=%s\t%ss\tmount %s lost during the gate\n' "$n" "$rc" "$((e-s))" "$m" >>"$GO/summary.tsv"; ABORT=1; return 0; }; done
-  tl=$(tally_file "$res")
-  p=${tl%/*}; t=${tl#*/}
-  # PASS: rc 0, and when a results file is named, every row PASS with a total above 0
-  v=FAIL
-  if [ "$rc" -eq 0 ]; then
-    if [ "$res" = - ]; then v=PASS
-    elif [ "$t" -gt 0 ] && [ "$p" = "$t" ]; then v=PASS; fi
+  # PASS: rc 0, no FAIL row, at least one PASS, and every SKIP row on SKIP_LIST (gate_verdict)
+  if [ "$res" = - ]; then tl=-; v=$([ "$rc" -eq 0 ] && echo PASS || echo FAIL)
+  else
+    tl=$([ -f "$res" ] && gate_verdict "$res" || echo "no results file")
+    v=${tl%% *}; tl=${tl#* }
+    [ "$rc" -eq 0 ] || v=FAIL
+    [ -f "$res" ] || v=FAIL
   fi
   first=$(grep -m1 -E 'Error|FAIL|Traceback|assert' "$GO/$n.log" | cut -c1-160)
   printf '%s\t%s\trc=%s\t%ss\t%s\t%s\n' "$n" "$v" "$rc" "$((e-s))" "$tl" "$first" >>"$GO/summary.tsv"
@@ -257,6 +258,21 @@ tally_file() {
     !h { for (i=1;i<=NF;i++) if ($i=="result") c=i; h=1; next }
     NF>0 { t++; if (c && $c=="PASS") p++ }
     END { printf "%d/%d", p+0, t+0 }' "$1"
+}
+# gate_verdict FILE: "PASS|FAIL p/t skip N (unlisted U)". SKIP_LIST holds lines "test|reason prefix".
+gate_verdict() {
+  awk -F'\t' -v list="$SKIP_LIST" '
+    BEGIN { m = split(list, L, "\n") }
+    /^#/ { next }
+    !h { for (i=1;i<=NF;i++) if ($i=="result") c=i; h=1; next }
+    NF>0 { t++; r=$c
+      if (r=="PASS") p++
+      else if (r=="SKIP") { s++; ok=0
+        for (k=1;k<=m;k++) { split(L[k], kv, "|"); if (kv[1]==$1 && index($(c+1), kv[2])==1) ok=1 }
+        if (!ok) u++ }
+      else f++ }
+    END { v = (f==0 && p>0 && u==0 && h) ? "PASS" : "FAIL"
+      printf "%s %d/%d skip %d (unlisted %d)\n", v, p+0, t+0, s+0, u+0 }' "$1"
 }
 # proof_transport FILE OFFSET WANT DEV: proof from the lines written since this start only.
 proof_transport() {
@@ -490,13 +506,13 @@ BODY
   TAG="$C12-standing-$CL"
   script=$(mktemp)
   { hdr "$CLIENT" "CL=$CL" "C12=$C12" "TRANSPORT=$TRANSPORT" "SEED=$SEED" "M1=$M1" "M2=$M2" "TAG=$TAG" \
-      "CDEV=$(host_field "$CLIENT" rdma_dev)" "ENDPOINTS=$ENDPOINTS"
+      "CDEV=$(host_field "$CLIENT" rdma_dev)" "ENDPOINTS=$ENDPOINTS" "SKIP_LIST=$SKIP_LIST"
     printf '%s\n' "$LIB"
     cat <<'BODY'
 if [ -f "$LOG/gates.pid" ] && kill -0 "$(cat "$LOG/gates.pid")" 2>/dev/null; then echo "gates job $(cat "$LOG/gates.pid") alive: refuse"; exit 3; fi
 GO="$LOG/gates"; mkdir -p "$GO"; : > "$GO/summary.tsv"; ABORT=0
 echo "$$" > "$LOG/gates.pid"
-bld=$("$BIN/efs-fuse" --version | sed 's/, built .*$//')
+bld=$("$BIN/efs-fuse" --version | head -n 1 | sed 's/, built .*$//')
 printf '# commit %s cluster %s transport %s build %s\n' "$C12" "$CL" "$TRANSPORT" "$bld" > "$GO/summary.tsv"
 cd "$SRC"
 run_gate posix-core "$GO/core.tsv" "$M1" python3 tests/posix/posix_suite.py "$M1" --results "$GO/core.tsv" --jobs 4 --timeout-s 30 --suite core
@@ -504,6 +520,7 @@ run_gate posix-extras "$GO/extras.tsv" "$M1" python3 tests/posix/posix_extras.py
 run_gate posix-2client "$GO/2client.tsv" "$M1 $M2" python3 tests/posix/posix_2client.py --local "$M1" "$M2" --results "$GO/2client.tsv"
 run_gate durability-prepare "$GO/persist-prepare.tsv" "$M1" python3 tests/posix/posix_persist.py "$M1" --tag "$TAG" --phase prepare --results "$GO/persist-prepare.tsv"
 run_gate durability-remount - "" mnt_down "$M1"
+printf '# mount dir %s while down: %s entries\n' "$M1" "$(ls -A "$M1" | wc -l)" >> "$GO/summary.tsv"
 run_gate durability-remount2 - "" mnt_up "$M1"
 run_gate durability-verify "$GO/persist-verify.tsv" "$M1" python3 tests/posix/posix_persist.py "$M1" --tag "$TAG" --phase verify --results "$GO/persist-verify.tsv"
 echo ALL-DONE >> "$GO/summary.tsv"; rm -f "$LOG/gates.pid"
@@ -571,6 +588,10 @@ selfcheck() {
   printf 'test\tresult\tdetail\n' > "$stub/res-empty.tsv"
   printf 'test\tresult\tdetail\na\tPASS\t\nb\tPASS\t\n' > "$stub/res-pass.tsv"
   expect_out "^1/2$" "a SKIP row keeps the tally below total" bash -c "eval \"\$(source '$0' --lib; printf '%s' \"\$LIB\")\"; tally_file '$stub/res-skip.tsv'"
+  expect_out "^FAIL 1/2 skip 1 [(]unlisted 1[)]$" "an unlisted SKIP fails the gate" bash -c "eval \"\$(source '$0' --lib; printf '%s' \"\$LIB\")\"; SKIP_LIST=\"\"; gate_verdict '$stub/res-skip.tsv'"
+  expect_out "^PASS 1/2 skip 1 [(]unlisted 0[)]$" "a listed SKIP keeps the gate PASS" bash -c "eval \"\$(source '$0' --lib; printf '%s' \"\$LIB\")\"; SKIP_LIST=\"b|no rdma\"; gate_verdict '$stub/res-skip.tsv'"
+  expect_out "^PASS 2/2 skip 0 [(]unlisted 0[)]$" "all PASS rows pass the gate" bash -c "eval \"\$(source '$0' --lib; printf '%s' \"\$LIB\")\"; SKIP_LIST=\"\"; gate_verdict '$stub/res-pass.tsv'"
+  expect_out "^FAIL 0/0 skip 0 [(]unlisted 0[)]$" "a header-only file fails the gate" bash -c "eval \"\$(source '$0' --lib; printf '%s' \"\$LIB\")\"; SKIP_LIST=\"\"; gate_verdict '$stub/res-empty.tsv'"
   expect_out "^2/2$" "comment lines before the header do not count" bash -c "eval \"\$(source '$0' --lib; printf '%s' \"\$LIB\")\"; tally_file '$stub/res-comment.tsv'"
   expect_out "^0/0$" "an empty results file tallies 0/0" bash -c "eval \"\$(source '$0' --lib; printf '%s' \"\$LIB\")\"; tally_file '$stub/res-empty.tsv'"
   expect 0 "a results file with all PASS passes the gate" bash -c "eval \"\$(source '$0' --lib; printf '%s' \"\$LIB\")\"; MOUNTS_FILE='$stub/busy'; GO='$stub/g4'; mkdir -p \"\$GO\"; : > \"\$GO/summary.tsv\"; ABORT=0; run_gate t '$stub/res-pass.tsv' '' true; grep -q '	PASS	' \"\$GO/summary.tsv\""
