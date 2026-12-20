@@ -229,7 +229,7 @@ Historical October 22 legend (retained):
 | K103 | Task FB (found while diagnosing K38, Nov 10) | performance / Raft read path | VERIFIED | no | [K103](k/K103.md) |
 | K104 | Wave 70 merge gate (Nov 10, node9900, `b4bafedae`) | availability with one member unresponsive | VERIFIED | no | [K104](k/K104.md) |
 | K105 | Packer read error on a fresh small file fails D4 (cause inferred) | packer / small-file read, possibly data availability | VERIFIED | no | [K105](k/K105.md) |
-| K106 | Request in flight to a halted member waits the 30 s transport timeout | availability with one member unresponsive | VERIFY | yes | [K106](k/K106.md) |
+| K106 | Request in flight to a halted member waits the 30 s transport timeout | availability with one member unresponsive | VERIFIED | yes | [K106](k/K106.md) |
 | K107 | Wave 72 merge (Nov 10, amd, TSan lane) | server / Raft host view, TSan lane | VERIFIED | no | [K107](k/K107.md) |
 | K108 | Snapshot import holds the whole key diff in memory (13.41 GiB peak) | server / resource bound | VERIFIED | yes | [K108](k/K108.md) |
 | K109 | A stalled member's storage-fence error fails every clean unmount | server, client / clean stop with one member slow | VERIFY | no | [K109](k/K109.md) |
@@ -558,7 +558,7 @@ Historical October 22 legend (retained):
 | K432 | efs-fuse refuses to mount with 'cannot establish safe-stop control channel' when $TMPDIR is too long for its control socket path | client mount start, stop-control endpoint | OPEN | no | [K432](k/K432.md) |
 | K433 | make_test_summary.sh cannot pass test-long's fault-unit lines: it runs make -n lines outside make, so test-fault-units' exports and prerequisites are lost | test runner (G part 1) | OPEN | no | [K433](k/K433.md) |
 
-Current counts: 20 FIXED / 216 VERIFIED / 49 VERIFY / 12 CLOSED / 9 DECIDED / 127 OPEN (433 rows).
+Current counts: 20 FIXED / 217 VERIFIED / 48 VERIFY / 12 CLOSED / 9 DECIDED / 127 OPEN (433 rows).
 <!-- K-REGISTER:END -->
 
 
