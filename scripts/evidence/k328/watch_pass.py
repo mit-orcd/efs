@@ -15,6 +15,7 @@ code = r'''
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <efs/common.h>
 #include <efs/meta_apply.h>
 #include <efs/protocol.h>
@@ -27,7 +28,8 @@ static struct {
     struct efsd_server *s;
     struct efs_meta_degraded *marks;
     uint32_t nmarks, capmarks;
-    struct { uint64_t rebuilt, superseded, rebuild_waiting, marked, already_marked, unrecoverable; } st;
+    uint64_t forward_logged_ms;
+    struct { uint64_t rebuilt, superseded, rebuild_waiting, marked, already_marked, unrecoverable, forward_failures; } st;
 } rv = {.mu = PTHREAD_MUTEX_INITIALIZER};
 /* check_rc: is the watched mark there (NOT_FOUND: retired). local_rc: the
  * store's proof of the copy. mark_rc: the leader's answer to a new mark (OK
@@ -47,7 +49,8 @@ static int server_put_sync_void_all(const char *why) { (void)why; abort(); } /* 
 static int server_recovery_fragment_check(struct efsd_server *s, efs_export_id_t e, efs_ino_t i, uint32_t ci,
         uint32_t fi, uint64_t g, const uint8_t *x, struct server_recovery_files *c)
 { (void)s; (void)e; (void)i; (void)ci; (void)fi; (void)g; (void)x; (void)c; return local_rc; }
-''' + cut('#define RV_ADD', '\n\n') + '\n' + cut('static int rv_transient(int rc)', '\nstatic int rv_fail') \
+''' + cut('#define RV_ADD', '\n\n') + '\n' + cut('#define RV_FORWARD_LOG_MS', '\n') + '\n' \
+    + cut('static uint64_t rv_now_ms(void)', '\n}\n') + '\n}\n' + cut('static int rv_transient(int rc)', '\nstatic int rv_fail') \
     + cut('static int rv_grow(', '\n}\n') + '\n}\n' \
     + cut('static int rv_note_mark(', '\n/* Is this store\'s fragment') \
     + cut('static void rv_watch_pass(void)', '\n/* One pass over the segment marks') + r'''
