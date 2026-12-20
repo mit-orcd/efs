@@ -14,7 +14,10 @@ REPO=$(cd "$(dirname "$0")/.." && pwd)
 ORCD=/Users/mike/git/efs/.claude/coord-scripts/orcd
 CHECKOUT=/Users/mike/git/efs/.claude/coord-scripts/checkout.sh
 TRACKER=http://127.0.0.1:8765
-SKIP_LIST=""   # a SKIP is neither pass nor fail: it must be listed here as "test|reason prefix"
+# a SKIP is neither pass nor fail: it must be listed here as "test|reason prefix".
+# mmap_write_read: a shared writable mmap is refused with ENODEV on every efs-fuse mount
+# (FOPEN_DIRECT_IO on every regular open, src/client/efs_fuse/open.c). A stated 1.0 limit.
+SKIP_LIST="mmap_write_read|mmap unsupported: [Errno 19]"
 STATE=${STANDING_STATE:-$HOME/.standing-cluster}
 LIBFUSE=3.18.3
 SPARE_GIB=50
