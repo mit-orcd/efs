@@ -253,7 +253,8 @@ run_gate() {
 # tally_file FILE: "passed/total" of a results TSV (header test<TAB>result<TAB>detail; PASS, FAIL, SKIP).
 tally_file() {
   [ -f "$1" ] || { echo "-"; return 0; }
-  awk -F'\t' 'NR==1 { for (i=1;i<=NF;i++) if ($i=="result") c=i; next }
+  awk -F'\t' '/^#/ { next }   # suite comment lines come before the test<TAB>result<TAB>detail header
+    !h { for (i=1;i<=NF;i++) if ($i=="result") c=i; h=1; next }
     NF>0 { t++; if (c && $c=="PASS") p++ }
     END { printf "%d/%d", p+0, t+0 }' "$1"
 }
@@ -566,9 +567,11 @@ selfcheck() {
   expect 0 "free space above need passes" bash -c "eval \"\$(source '$0' --lib; printf '%s' \"\$LIB\")\"; space_ok 200 100"
   expect 1 "free space below need refuses" bash -c "eval \"\$(source '$0' --lib; printf '%s' \"\$LIB\")\"; space_ok 99 100"
   printf 'test\tresult\tdetail\na\tPASS\t\nb\tSKIP\tno rdma\n' > "$stub/res-skip.tsv"
+  printf '# suite=core\n# select\tx\ntest\tresult\tdetail\na\tPASS\t\nb\tPASS\t\n' > "$stub/res-comment.tsv"
   printf 'test\tresult\tdetail\n' > "$stub/res-empty.tsv"
   printf 'test\tresult\tdetail\na\tPASS\t\nb\tPASS\t\n' > "$stub/res-pass.tsv"
   expect_out "^1/2$" "a SKIP row keeps the tally below total" bash -c "eval \"\$(source '$0' --lib; printf '%s' \"\$LIB\")\"; tally_file '$stub/res-skip.tsv'"
+  expect_out "^2/2$" "comment lines before the header do not count" bash -c "eval \"\$(source '$0' --lib; printf '%s' \"\$LIB\")\"; tally_file '$stub/res-comment.tsv'"
   expect_out "^0/0$" "an empty results file tallies 0/0" bash -c "eval \"\$(source '$0' --lib; printf '%s' \"\$LIB\")\"; tally_file '$stub/res-empty.tsv'"
   expect 0 "a results file with all PASS passes the gate" bash -c "eval \"\$(source '$0' --lib; printf '%s' \"\$LIB\")\"; MOUNTS_FILE='$stub/busy'; GO='$stub/g4'; mkdir -p \"\$GO\"; : > \"\$GO/summary.tsv\"; ABORT=0; run_gate t '$stub/res-pass.tsv' '' true; grep -q '	PASS	' \"\$GO/summary.tsv\""
   expect 0 "an empty results file fails the gate" bash -c "eval \"\$(source '$0' --lib; printf '%s' \"\$LIB\")\"; MOUNTS_FILE='$stub/busy'; GO='$stub/g5'; mkdir -p \"\$GO\"; : > \"\$GO/summary.tsv\"; ABORT=0; run_gate t '$stub/res-empty.tsv' '' true; grep -q '	FAIL	' \"\$GO/summary.tsv\""
