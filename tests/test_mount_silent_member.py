@@ -28,6 +28,9 @@ BOUND = 25.0 * SLOW
 FAIL_BOUND = 80.0 * SLOW
 WATCH = 150.0 * SLOW  # how long a start is watched, so a slow one is timed and not only refused
 WAITED = 'did not start serving within 30s'
+# K414: one message per start-up failure (test_k414_boot_bound.py's list)
+STARTUP = ('no node reports a Raft export', 'did not start serving within', 'Could not discover cluster',
+           'no node answered the protocol check', 'no member returned the committed membership record')
 ALL = [f'{how}-{n}' for n in (1, 2, 3) for how in ('background', 'foreground')] + \
       ['two-silent-background', 'two-silent-foreground', 'early-exit']
 
@@ -134,7 +137,7 @@ def early_exit(work, env):
                        f'{"Could not discover cluster" in out}, claims a 30 s wait={WAITED in out}')
             print(verdict, flush=True)
             good = rc == 1 and 'Could not discover cluster' in out and WAITED not in out and \
-                'exited before serving' in out
+                sum(out.count(m) for m in STARTUP) == 1
             return None if good else f'{verdict}\n{out[-3000:]}'
         finally:
             stop_mount(p, mnt, text)

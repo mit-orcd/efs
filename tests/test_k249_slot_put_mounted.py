@@ -154,6 +154,18 @@ def iteration(c, i, reader, env, events, fifos, call='fsync'):
         m.close()
 
 
+def source_id(build, given):
+    """The commit the identity record names; refuses rather than record an unknown one."""
+    if given:
+        return given
+    if (build / '.git').exists():
+        return subprocess.check_output(['git', '-C', str(build), 'rev-parse', 'HEAD'], text=True).strip()
+    got = os.environ.get('EFS_GIT_ID', '')
+    if got and got != 'unknown':    # the Makefile's own placeholder is no id
+        return got
+    sys.exit(f'K249: REFUSED: no commit id: {build} has no .git; set EFS_GIT_ID or pass --source-id')
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--work', type=Path, required=True, help='fresh owned efs-K249-* tree directly under TMPDIR')
@@ -173,10 +185,10 @@ def main():
         ap.error('--work must be a fresh efs-K249-* tree directly under TMPDIR')
     if out == ROOT or ROOT in out.parents or out == work or work in out.parents:
         ap.error('--out must be external to Git and the fixture')
+    source = source_id(build, a.source_id)
     work.mkdir(exist_ok=False)
     out.mkdir(parents=True, exist_ok=False)
-    identity = {'source': a.source_id or subprocess.check_output(['git', '-C', str(build), 'rev-parse', 'HEAD'],
-                                                                 text=True).strip(),
+    identity = {'source': source,
                 'argv': sys.argv, 'work': str(work),
                 'binaries': {str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in (k.EFSD, k.FUSE, k.MGMT)},
                 'write_sha256': hashlib.sha256((build / 'src/client/write.c').read_bytes()).hexdigest(),

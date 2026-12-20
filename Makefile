@@ -997,6 +997,8 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_gc_preferred_placement.py
 	python3 tests/test_k121_log_counts.py
 	python3 tests/test_k33_log_generations.py
+	python3 tests/test_k33_janitor.py
+	python3 tests/test_fault_gate_list.py
 	python3 tests/test_soak_driver.py
 	python3 tests/test_memory_rule.py
 	python3 tests/test_d39_parallel.py
@@ -1544,22 +1546,16 @@ clean:
 	rm -f tests/test_data_commit tests/test_data_commit_index tests/measure/*_smoke tests/measure/bench_query_disk_scale tests/measure/bench_query_disk_concurrent
 	rm -f .build_id.stamp
 
-$(BLAKE3_DIR)/blake3_sse2.o: $(BLAKE3_DIR)/blake3_sse2.c
-	$(CC) $(CFLAGS) $(INCLUDES) -msse2 -c -o $@ $<
-
-$(BLAKE3_DIR)/blake3_sse41.o: $(BLAKE3_DIR)/blake3_sse41.c
-	$(CC) $(CFLAGS) $(INCLUDES) -msse4.1 -c -o $@ $<
-
-$(BLAKE3_DIR)/blake3_avx2.o: $(BLAKE3_DIR)/blake3_avx2.c
-	$(CC) $(CFLAGS) $(INCLUDES) -mavx2 -maes -c -o $@ $<
-
-$(BLAKE3_DIR)/blake3_avx512.o: $(BLAKE3_DIR)/blake3_avx512.c
-	$(CC) $(CFLAGS) $(INCLUDES) -mavx512f -mavx512vl -c -o $@ $<
+# Pattern-specific, so every build of these files gets its ISA flag: deps/blake3/ and the K416 fault-unit copy.
+%blake3_sse2.o: ISA_FLAGS = -msse2
+%blake3_sse41.o: ISA_FLAGS = -msse4.1
+%blake3_avx2.o: ISA_FLAGS = -mavx2 -maes
+%blake3_avx512.o: ISA_FLAGS = -mavx512f -mavx512vl
 
 src/client/bufpool.o: src/client/buf_memory_limit.h
 
 %.o: %.c
-	$(CC) $(CFLAGS) $(INCLUDES) -c -o $@ $<
+	$(CC) $(CFLAGS) $(INCLUDES) $(ISA_FLAGS) -c -o $@ $<
 
 tests/test_bench_latency: tests/test_bench_latency.c src/bench/latency.h
 	$(CC) $(CFLAGS) -o $@ $<
@@ -2125,7 +2121,7 @@ FAULT_UNITS_OBJS = $(patsubst %.o,$(FAULT_UNITS_DIR)/%.o,$(COMMON_OBJS))
 # -MMD -MP: each object depends on every header it includes, private src/*.h too (kv_lsm_internal.h and so on).
 $(FAULT_UNITS_DIR)/%.o: %.c $(wildcard include/efs/*.h) .build_id.stamp
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) -DEFS_FAULTS=1 $(FAULT_UNITS_EXTRA) $(INCLUDES) -MMD -MP -c -o $@ $<
+	$(CC) $(CFLAGS) -DEFS_FAULTS=1 $(FAULT_UNITS_EXTRA) $(INCLUDES) $(ISA_FLAGS) -MMD -MP -c -o $@ $<
 -include $(FAULT_UNITS_OBJS:.o=.d)
 $(FAULT_UNITS_LIB): $(FAULT_UNITS_OBJS)
 	ar rcs $@ $^
@@ -2146,6 +2142,16 @@ test-fault-units: $(FAULT_UNITS_DIR)/test_raft tests/faults/efsd efs-mgmt efs-fu
 	python3 tests/test_fault_units.py
 	python3 tests/test_startup_signal.py
 	python3 tests/test_fault_linked.py $(FAULT_UNITS_LIB)
+
+# Everything the fault-build tests (G part 2) need, in one command and in a tree of their own.
+ifneq ($(filter fault-gate-bins,$(MAKECMDGOALS)),)
+ifneq ($(filter-out fault-gate-bins,$(MAKECMDGOALS)),)
+$(error fault-gate-bins runs alone: it builds `all` again in a second make, and two makes writing one tree truncate each other's files)
+endif
+endif
+.PHONY: fault-gate-bins
+fault-gate-bins:
+	$(MAKE) EFS_FAULTS=1 all tests/faults/efsd tests/faults/fullwait-client $(FAULT_UNITS_LIB) $(FAULT_UNITS_DIR)/test_raft
 
 test-all: test test-long
 

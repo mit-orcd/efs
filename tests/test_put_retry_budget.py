@@ -17,6 +17,8 @@ code=r'''
 #include "put_phase.h"
 #include "progress.h"
 #include "put_full.h" /* K176: PUT_FULL_ASK_MS */
+#include "degraded_reason.h"
+void efs_degraded_count(int failed){(void)failed;} /* unmount totals: not modeled */
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>

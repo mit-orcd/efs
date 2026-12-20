@@ -37,18 +37,24 @@ def tool(name):
 # is told each daemon, mount process and mount point as it is made; when the test's end of its pipe closes, however
 # the test ended, it kills those processes by pidfd and unmounts what is still mounted.
 JANITOR = r'''
-import os, signal, subprocess, sys
+import os, select, signal, subprocess, sys
 print(flush=True)   # in its own session now: a kill of the test's process group no longer reaches it
-procs, mounts = [], []
+procs, mounts, exited = {}, [], select.poll()
 for line in sys.stdin:
     kind, value = line.rstrip('\n').split(' ', 1)
     if kind == 'mount':
         mounts.append(value)
         continue
+    for fd, _ in exited.poll(0):   # a pidfd of an exited process: close it, a run guards thousands
+        exited.unregister(fd)
+        os.close(fd)
+        del procs[fd]
     try:
-        procs.append(os.pidfd_open(int(value)))
+        fd = os.pidfd_open(int(value))
     except ProcessLookupError:
-        pass
+        continue
+    procs[fd] = None
+    exited.register(fd, select.POLLIN)
 for fd in procs:
     try:
         signal.pidfd_send_signal(fd, signal.SIGKILL)
@@ -65,7 +71,7 @@ def guard(kind, value):
     global _janitor
     if _janitor is None:
         _janitor = subprocess.Popen([tool('setsid'), sys.executable, '-c', JANITOR, tool('fusermount3')],
-                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE,   # stderr: the test's own log
                                     text=True, **NO_COPY)
         _janitor.stdout.readline()   # until setsid has run, killing the test's group kills the janitor too
     _janitor.stdin.write(f'{kind} {value}\n')
