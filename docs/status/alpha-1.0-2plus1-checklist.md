@@ -495,7 +495,7 @@ Historical October 22 legend (retained):
 | K369 | the metadata store's memtable flush runs on the pump thread under the host mutex, so every proposer of the group waits for it (up to 0.3 s at 4 MiB, 0.5 s at 64 MiB) | Server metadata store (kv flush) on the raft host's apply path; blocks alpha 1.0 (wave 519); gate for K360 step 1 | VERIFY | no | [K369](k/K369.md) |
 | K370 | fsync() returns EIO for data that is stored, because the client's report lookup is skipped once the send has used the whole 30 s | Client publication (report resolve after a slow send); found under K342; alpha 1.3 (the user, Dec 13) | OPEN | no | [K370](k/K370.md) |
 | K371 | a metadata leader under memory pressure steps down and no member campaigns: the group has no leader for 35-46 s | Server Raft leadership under store back-pressure; blocks alpha 1.0 only if the K342 rerun shows memory pressure without an injected fault; found by the K369 forced storm (Dec 13); alpha 1.1 with the storage engine's overload behaviour unless the rerun makes it a 1.0 blocker | OPEN | no | [K371](k/K371.md) |
-| K372 | open(O_CREAT/O_EXCL) returns EBUSY after 30 s and the file may appear later | Client errno mapping for a create refused under store back-pressure; blocks alpha 1.0 with K371 if the rerun shows it; found by the K369 forced storm (Dec 13); alpha 1.0 if the mapping is a one-line change | VERIFY | yes | [K372](k/K372.md) |
+| K372 | open(O_CREAT/O_EXCL) returns EBUSY after 30 s and the file may appear later | Client errno mapping for a create refused under store back-pressure; blocks alpha 1.0 with K371 if the rerun shows it; found by the K369 forced storm (Dec 13); alpha 1.0 if the mapping is a one-line change | VERIFIED | yes | [K372](k/K372.md) |
 | K373 | efs_meta_apply_epoch_fence writes a 66th batch item into a 65-entry stack array (simulator and unit tests only) | Server metadata apply, memory safety; reached only by the simulator and unit tests, not by efsd; found by ASan on the K369 branch's KV unit set (Dec 13), present on devel | VERIFY | no | [K373](k/K373.md) |
 | K374 | st_mtime of a file written on one mount moves to the time another mount first looks at it, with no write in between | Client write path, file times; found by the partial-chunk visibility probe on xefs2, devel 5cf6f7df4 (Dec 13) | OPEN | no | [K374](k/K374.md) |
 | K375 | unlink() retried with the file's current identity after a stale refusal returns EIO once in test_k126_victim (K363 head, intel2) | Server namespace, unlink retry; seen once under test-long load | OPEN | no | [K375](k/K375.md) |
@@ -558,7 +558,7 @@ Historical October 22 legend (retained):
 | K432 | efs-fuse refuses to mount with 'cannot establish safe-stop control channel' when $TMPDIR is too long for its control socket path | client mount start, stop-control endpoint | OPEN | no | [K432](k/K432.md) |
 | K433 | make_test_summary.sh cannot pass test-long's fault-unit lines: it runs make -n lines outside make, so test-fault-units' exports and prerequisites are lost | test runner (G part 1) | OPEN | no | [K433](k/K433.md) |
 
-Current counts: 20 FIXED / 215 VERIFIED / 50 VERIFY / 12 CLOSED / 9 DECIDED / 127 OPEN (433 rows).
+Current counts: 20 FIXED / 216 VERIFIED / 49 VERIFY / 12 CLOSED / 9 DECIDED / 127 OPEN (433 rows).
 <!-- K-REGISTER:END -->
 
 
