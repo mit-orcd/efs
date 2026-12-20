@@ -21,6 +21,7 @@ def main():
     env = {k: v for k, v in os.environ.items() if not k.startswith('EFS_FAULT_')}
     env['EFS_TRANSPORT'] = 'tcp'
     c = Cluster(work, 'c', [1, 2, 3], env)
+    fd = None
     try:
         c.start(1); c.start(2, join=1); c.start(3, join=1)
         for i in (1, 2, 3):
@@ -81,6 +82,11 @@ def main():
         print(f'after the fence: stat() {size}; {after.strip()}', flush=True)
         assert f'owner uuid={dead} ' not in after or 'fenced=1' in after, after
     finally:
+        if fd is not None:   # an open file keeps A's dead mount busy, and stop_all() unmounts it
+            try:
+                os.close(fd)
+            except OSError:
+                pass   # A is dead: close() answers ENOTCONN and the file is closed
         c.stop_all()
     print('K296 rights holder: the query names the dead owner, fencing it frees stat(): PASS')
     return 0
