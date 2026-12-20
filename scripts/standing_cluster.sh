@@ -303,11 +303,14 @@ pre_member() {  # pre_member INDEX: host name, port free, our store or a new one
   i=$1; H=${M_HOST[$i]}; P=${M_PORT[$i]}; S=${M_STORE[$i]}
   parent=$(dirname "$S"); allowed=$(basename -a "${M_STORE[@]}" | sort -u | tr '\n' ' ')
   need=$(( $(members_on "$H") * QUOTA_GIB + SPARE_GIB ))
-  st=$(rscript "$H" "CL=$CL" "PORT=$P" "STORE=$S" "PARENT=$parent" "ALLOWED=$allowed" "EXPECT_HOST=$H" "NEED_GIB=$need" "NEIGHBOURS_OK=$NEIGHBOURS_OK" <<'BODY'
+  st=$(rscript "$H" "CL=$CL" "PORT=$P" "STORE=$S" "PARENT=$parent" "ALLOWED=$allowed" "EXPECT_HOST=$H" "NEED_GIB=$need" "NEIGHBOURS_OK=$NEIGHBOURS_OK" "LOGDIR=$(path_for "$H" log_dir "$RUN")" <<'BODY'
 [ "$(hostname -s)" = "$EXPECT_HOST" ] || { echo "wrong host $(hostname -s)"; exit 5; }
 ss -ltn | awk '{print $4}' | grep -q ":$PORT\$" && { echo "port $PORT busy"; exit 3; }
 [ -n "$(store_pid "$STORE")" ] && kill -0 "$(store_pid "$STORE")" 2>/dev/null && { echo "member running: stop first"; exit 3; }
-if [ -d "$PARENT" ]; then for e in $(ls -A "$PARENT"); do [[ " $ALLOWED " == *" $e "* ]] || { [ "$NEIGHBOURS_OK" = 1 ] && echo "neighbour $PARENT/$e (left alone)" || { echo "foreign entry $PARENT/$e"; exit 10; }; }; done; fi
+nb=""; n=0; mkdir -p "$LOGDIR"; : > "$LOGDIR/neighbours.txt"
+if [ -d "$PARENT" ]; then for e in $(ls -A "$PARENT"); do [[ " $ALLOWED " == *" $e "* ]] && continue; n=$((n+1)); echo "$e" >> "$LOGDIR/neighbours.txt"; [ "$n" -le 5 ] && nb="$nb $e"; done; fi
+[ "$n" -eq 0 ] || [ "$NEIGHBOURS_OK" = 1 ] || { echo "foreign entries beside $STORE: $n (refused)"; exit 10; }
+echo "neighbours beside $STORE: $n in $PARENT, first five:$nb; full list $LOGDIR/neighbours.txt"
 d=$STORE; while [ ! -d "$d" ]; do d=$(dirname "$d"); done
 read -r avail pct < <(df -Pk "$d" | awk 'NR==2{print $4, 100-$5}')
 echo "df $d: $pct% free ($avail KiB)"
@@ -315,6 +318,7 @@ space_ok "$avail" $((NEED_GIB * 1048576)) || { echo "free space $avail KiB under
 if [ -e "$STORE" ]; then echo exists; else echo absent; fi
 BODY
 ) || die "preflight refused for member $((i+1)) on $H"
+  printf '%s\n' "$st" | sed '$d'
   echo "member $((i+1)) $H port $P free, space ok: $(printf '%s\n' "$st" | tail -n 1)"
   [ "$(printf '%s\n' "$st" | tail -n 1)" = exists ] && { wipe_ok "$H" "$S" || die "store $S on $H exists and is not the allowed path"; }
   return 0
@@ -514,6 +518,7 @@ BODY
 }
 
 gates_status() {
+  read_commit
   rscript "$CLIENT" "CL=$CL" <<'BODY'
 cat "$LOG/gates/summary.tsv" 2>/dev/null || echo "no gates summary yet"
 BODY
