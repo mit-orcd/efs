@@ -2144,6 +2144,11 @@ test-fault-units: $(FAULT_UNITS_DIR)/test_raft tests/faults/efsd efs-mgmt efs-fu
 	python3 tests/test_fault_linked.py $(FAULT_UNITS_LIB)
 
 # Everything the fault-build tests (G part 2) need, in one command and in a tree of their own.
+ifneq ($(filter fault-gate-bins,$(MAKECMDGOALS)),)
+ifneq ($(filter-out fault-gate-bins,$(MAKECMDGOALS)),)
+$(error fault-gate-bins runs alone: it builds `all` again in a second make, and two makes writing one tree truncate each other's files)
+endif
+endif
 .PHONY: fault-gate-bins
 fault-gate-bins:
 	$(MAKE) EFS_FAULTS=1 all tests/faults/efsd tests/faults/fullwait-client $(FAULT_UNITS_LIB) $(FAULT_UNITS_DIR)/test_raft

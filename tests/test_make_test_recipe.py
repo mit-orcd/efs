@@ -116,6 +116,15 @@ stale = sorted(s for s in NOT_WIRED if s in tokens or not (root / s).exists())
 assert not stale, 'NOT_WIRED entries that are wired or gone: %s' % stale
 assert PART2 <= set(NOT_WIRED), 'PART2 names no NOT_WIRED entry: %s' % (PART2 - set(NOT_WIRED))
 
+# fault-gate-bins builds `all` in a second make, so it refuses other goals (node9900: a truncated link).
+def gate_bins(*goals):
+    return subprocess.run(['make', '-n', *goals], cwd=root, env=env, capture_output=True, text=True)
+both_goals = gate_bins('all', 'fault-gate-bins')
+assert both_goals.returncode and 'fault-gate-bins runs alone' in both_goals.stderr, \
+    'make accepted `all fault-gate-bins`: rc %d %s' % (both_goals.returncode, both_goals.stderr[-300:])
+alone = gate_bins('fault-gate-bins')
+assert alone.returncode == 0, alone.stderr[-600:]
+
 assert 'code-graph-check:' in makefile and '\tpython3 tests/test_code_graph.py' in makefile
 
 # These separate lifecycle gates remain mandatory and executable. Listing
