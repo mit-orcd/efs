@@ -561,8 +561,9 @@ Historical October 22 legend (retained):
 | K435 | a storage member keeps one small seal file for every client session ever fenced or closed, and never removes it | storage member, session seal files, space and start-up work | OPEN | no | [K435](k/K435.md) |
 | K436 | EFS_RAFT_OBS prints rtt_avg as if it were a round trip; it is the time of a whole batch divided by its frames | diagnostics, Raft sender statistics | OPEN | no | [K436](k/K436.md) |
 | K437 | test_bench_cli --smoke fails on Linux: a failing fsync stops efs-bench at store open, before the BENCH_FAIL line the test expects | test, benchmark failure report | FIXED | no | [K437](k/K437.md) |
+| K438 | a chunk retained under put quota backpressure is dropped: close() and unmount report nothing, the bytes are in no store and no line names them (1 round in 263) | client write path, data loss without an error | OPEN | no | [K438](k/K438.md) |
 
-Current counts: 14 FIXED / 240 VERIFIED / 34 VERIFY / 12 CLOSED / 9 DECIDED / 128 OPEN (437 rows).
+Current counts: 14 FIXED / 240 VERIFIED / 34 VERIFY / 12 CLOSED / 9 DECIDED / 129 OPEN (438 rows).
 <!-- K-REGISTER:END -->
 
 

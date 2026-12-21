@@ -1,6 +1,6 @@
 # Alpha 1.2 checklist
 
-The 76 entries cover fixes, verification, limits with follow-up and completed obligations assigned to Alpha 1.2 by the latest decision or K-row disposition.
+The 77 entries cover fixes, verification, limits with follow-up and completed obligations assigned to Alpha 1.2 by the latest decision or K-row disposition.
 
 ## Fix open
 
@@ -112,3 +112,4 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K434](k/K434.md) | FIXED | no | Fable, Dec 21 | A red run of the tool on a cluster, then read the reply with its real structure. |
 | [K436](k/K436.md) | OPEN | no | Fable, Dec 21 | Print the batch time and the frames per batch under names that say so, with a red case first. Needed before any 1.4 transport comparison. |
 | [K437](k/K437.md) | FIXED | no | Fable, Dec 21 | Every refused fault in efs-bench prints its BENCH_FAIL line, or the test reads the exit code alone; red case first. |
+| [K438](k/K438.md) | OPEN | no | Fable, Dec 21 | Silent loss: the source path that drops a retained chunk, a direct red on devel, then a fix in write.c sequenced with A11-T1. Required before 1.2. |
