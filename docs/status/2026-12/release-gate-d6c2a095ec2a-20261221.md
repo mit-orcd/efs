@@ -106,9 +106,8 @@ items, K283C's trigger, and the traceback of `test_k236_cross_mount`.
 - fstor007, fcstor003, fcstor004 and fcstor006: no gate run directory. Fable removed them on Dec 21 on the user's word,
   34 exact paths; the raw logs behind the rows that cite them no longer exist. Lists and logs:
   `~/orcd/scratch/efs/rm-gate2-20261221-fstor007/`, and `/tmp/efs/logs/rm-gate2-20261221-<host>/` on the fcstor hosts.
-- xefs2: gate-d6c2a095ec2a-sant.
-- Step 8, both clusters stopped cleanly and released: stores `/data1/14/m1` on fcstor007 to 009 and `/data1/03/m2` on
-  fcstor011 to 013; bin dirs `/tmp/efs/bin/d6c2a095ec2a-standing-medium1-<host>` and `-medium2-<host>` there; on fstor007
-  `/data1/efs/bin/d6c2a095ec2a-standing-medium1-fstor007` and `-medium2-fstor007`; logs under `/tmp/efs/logs/d6c2a095ec2a/`
-  and, on fstor007, `/data1/efs/logs/d6c2a095ec2a/`.
-- The build trees under each host's source root.
+- The gate commit's source trees and the step 8 stores, binaries and logs of medium1 and medium2: removed by fable on
+  Dec 21 on the user's word, 44 exact paths on eleven hosts. Both clusters need a full deploy before their next use. Lists
+  and logs: `~/orcd/scratch/efs/rm-gate3-20261221-<host>/` on node9900, node9901 and fstor007,
+  `/tmp/efs/logs/rm-gate3-20261221-<host>/` on the fcstor hosts.
+- Still there: on xefs2, the run directory gate-d6c2a095ec2a-sant and its two source trees; the host did not answer.
