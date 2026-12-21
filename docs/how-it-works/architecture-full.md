@@ -1993,6 +1993,18 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+### D175 — Hosts are shared by activity: only performance, profiling and fill work needs a host alone (user, Dec 21)
+
+Relayed by fable. The user's words, typed in fable's session: "unless we are doing performance related work, or profiling, cluster work and compile, or tsan and things like that, this can all go in parallel even if the hosts are already used. ... it's important that agents don't disturb work, that's actually working with a running cluster. but if one agent has a cluster going to find a bug, another agent can still compile stuff on a box that's having the cluster mounted" and "maybe the efs tracker needs to have a small list of purposes for which an agent is fetching a host. i can guide what activities can go in parallel and what not".
+
+Effect:
+
+- The tracker keeps a list of activities that the user edits at `/ui/activity`. Today performance, profiling and fill need the host alone; cluster, build, sanitizer and inspect may share it.
+- A checkout names its activity. A checkout without one holds the host alone, as before. One that needs the host alone is refused while anyone holds it.
+- On a shared host an agent uses its own run directory and ports only. It never cleans, stops, unmounts or redeploys what it did not start.
+- A named cluster still has one holder. Rates and latencies still come only from hosts held alone (D160).
+- `.claude/coord-scripts/checkout.sh` takes the activity as an optional fifth argument.
+
 ### D174 — Alpha 1.1 to 1.4 are buckets of scope; client and metadata work run in parallel (user, Dec 21)
 
 Relayed by fable. The user's words, typed in fable's session: "i like to do two things in parallel and i understand logically with move from alpha 1.0 -> 1.4, but at the moment for me these are just buckets. i want in parallel optimize the fuse client and metadata database."
