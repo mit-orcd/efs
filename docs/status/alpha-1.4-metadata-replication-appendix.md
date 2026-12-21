@@ -34,8 +34,9 @@ EFS_TRANSPORT=tcp ./efs-bench "$seed" --meta --export "$export_name" \
    `bench_release`. Time the extra stat refresh and lease release separately.
    Compare names, attributes, permissions and errors after restart. Account
    for kernel caching and extra RPCs even when the logical trace matches.
-2. **Remove the data dependency on the server.** In a test-only launcher at
-   [`efsd.c`](../../src/server/efsd.c) startup, keep the real declaration,
+2. **Remove the data dependency on the server.** This is the `--metadata-only`
+   start mode of [D173](decisions.md), as its [brief](../../review-20261217/out/a14-metadata-only-brief.md)
+   defines it. At [`efsd.c`](../../src/server/efsd.c) startup, keep the real declaration,
    membership store, discovery, export, session and request handling. Start
    `server_raft_host_start` with dedicated metadata storage. Preserve metadata
    transaction recovery, fencing, cleanup and membership progress. Trace quota
@@ -180,8 +181,8 @@ Review each step separately. Apply the [proposal’s stop rules](alpha-1.4-metad
 
 | Step and current caller | Contract and observation | Test and way back |
 |---|---|---|
-| 1. Trace `run_meta_phase`, `host_sender`, `drain_inbox` and `try_commit` | Extend [`EFS_BATCH_OBS=1`](../../src/common/batch_obs.c) with sampled correlation. Measure parent contention, dispatch, queue, flush, quorum, apply and tracing cost. Keep wire and disk formats stable. | Compare identical traces with counters on and off. Disable sampling. |
-| 2. Isolate `meta_worker` and `server_raft_host_start` | Use the [isolation fixture](#isolation-fixture). Preserve identity, recovery and committed state. Count attempted fragment calls. | Extend [bench CLI](../../tests/test_bench_cli.py), [session](../../tests/test_namespace_session.c) and restart cases. Remove the test launcher to return to full members. |
+| 1. Trace `run_meta_phase`, `host_sender`, `drain_inbox` and `try_commit` | Extend [`EFS_BATCH_OBS=1`](../../src/common/batch_obs.c) with sampled correlation; it has no wire samples for log entries today. Measure parent contention, dispatch, queue, flush, quorum, apply and tracing cost. Keep wire and disk formats stable. | Compare identical traces with counters on and off. Disable sampling. |
+| 2. Isolate `meta_worker` and `server_raft_host_start` | Use the [isolation fixture](#isolation-fixture). Preserve identity, recovery and committed state. Count attempted fragment calls. | Extend [bench CLI](../../tests/test_bench_cli.py), [session](../../tests/test_namespace_session.c) and restart cases. Start without `--metadata-only`, on fresh stores, to return to full members. |
 | 3. Establish controls around `efs_raft_propose` | Measure echo, raw durable commit, real metadata, mounted metadata and full EFS separately. Record depth, entries per flush and the critical path. Set the threshold here. | Extend [transport bench](../../tests/perf/tcp_rdma/xprt_bench.c), [Raft](../../tests/test_raft.c) and [store](../../tests/test_raft_store.c). Replay on unmodified TCP. |
 | 4. Narrow the choice at `host_sender` and `server_peer_conn_new` | First wrap connection selection and retirement on TCP. Preserve codec bytes, priority, ownership, deadlines and response checks. | Compare encoded frames and committed histories. Run [deadline](../../tests/test_peer_pool_deadline.py) and [ACK window](../../tests/test_raft_ack_window.py) cases. Revert the wrapper independently. |
 | 5. Select AppendEntries at `host_sender_pick` and send time | Negotiate per peer. Measure actual channel by message type, refusals, reconnects and lag. Keep the existing receiver and persistence checks. | Extend [RDMA transport](../../tests/test_rdma_xprt.c), [message](../../tests/test_rdma_message.c) and [segmentation](../../tests/test_rdma_segmented.c) cases. Disable selection and reconnect on TCP. |

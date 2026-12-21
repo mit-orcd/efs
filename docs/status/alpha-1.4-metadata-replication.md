@@ -15,6 +15,47 @@ pool. The experiment is restated as separating groups or control frames on it; s
 peer connection actually save? EFS already carries metadata and Raft traffic
 over RDMA on upgraded connections. Keep TCP as the control and rollback path.
 
+## Measure first: the five layers
+
+**Benchmarks and profiling come before any transport experiment.** Steps 4 to 7 do not start until layers 2 and 3
+below exist and have figures from physical hosts. Dedicated connections and doorbell batching wait for them.
+
+| Layer | Tool | State |
+|---|---|---|
+| 1. Metadata database, one member | [`efs-kv-bench`](../../src/bench/efs_kv_bench.c); `--model efsd` runs one applier, its log sync thread, the export thread and readers, and prints p50, p99 and p99.9 | Ready. No network and no Raft, so it does not differ by transport |
+| 2. Durable replicated Raft, real followers | none; [`efs-bench --bench meta`](../../src/bench/bench_local.c) measures one local log only | Missing (M4) |
+| 3. Metadata-only cluster | [`efs-bench --meta`](../../src/client/efs_bench.c) against members started with `--metadata-only` ([brief](../../review-20261217/out/a14-metadata-only-brief.md)) | Partial (M2, M3; the start mode is in work) |
+| 4. Metadata through FUSE | the same operations on a mount | Partial (M6) |
+| 5. Complete file system | the existing workload suites | Available |
+
+A transport change is judged by the layer 2 figures, not by layer 5 rates.
+
+Run layers 2 to 5 over TCP and over RDMA. Vary concurrency, directory distribution, database size and store placement.
+[`xprt_bench`](../../tests/perf/tcp_rdma/xprt_bench.c) gives the bare transport beside them.
+
+### What the existing counters can and cannot say
+
+| Switch | Use it for | Do not use it for |
+|---|---|---|
+| `EFS_WRITE_PROF=1` | which phase of a write holds the time | exact percentiles: each is its bucket's upper bound, up to twice the true value. Phases overlap and do not add up |
+| `EFS_READ_PROF=1` | sums per step of lookup and getattr | tails: it prints sums per 1,000 calls |
+| `EFS_BATCH_OBS=1` | batching, log syncs, follower work | the round trip of log entries: its wire samples cover read-control frames only |
+| `EFS_RAFT_OBS=1` | elections, drops, queue depth | replication latency: `rtt_avg` is a batch's elapsed time divided by its frames, up to eight ([K436](k/K436.md)) |
+| `--perf`, `--strace` on `efsd` | CPU and system calls | timing comparisons while attached |
+
+### Tooling work, in order
+
+| Task | What it adds | Files |
+|---|---|---|
+| M1 | `rtt_avg` replaced by a batch time and a frames-per-batch count, each named for what it is ([K436](k/K436.md)) | `src/server/raft_host.c` |
+| M2 | latency per operation in `efs-bench --meta` (p50, p95, p99, p99.9, maximum), and names from a given seed instead of the process ID, so that a run can repeat its directory and shard placement. The exit code and the failure count stay as they are | `src/client/efs_bench.c` |
+| M3 | a fixed arrival rate, with latency counted from the planned start of each operation, then a sweep to saturation; more than 64 operations outstanding | `src/client/efs_bench.c` |
+| M4 | the durable replicated Raft benchmark of layer 2: three members, the production log and sender, no namespace | new benchmark; [appendix, item 4](alpha-1.4-metadata-replication-appendix.md#isolation-fixture) |
+| M5 | one trace ID from client request through proposal, durable quorum and apply to the reply, sampled, with its own cost measured ([K303](k/K303.md)) | client, wire, server |
+| M6 | one driver that runs the same operations on a mount and without one, and compares names, attributes and errors before it compares rates | new script |
+
+M1 and the server part of M5 touch `raft_host.c`, so they follow the metadata-only work or are done by its worker.
+
 ## 1. Test the parent lock hypothesis
 
 [Grok’s Alpha 1.1 small-file measurements](alpha-1.1-performance-design.md#small-files-and-namespace-operations)
@@ -63,6 +104,8 @@ latency at equal load or durable operations/s at equal p99. If the attainable
 gain cannot clear that bar, stop and address the measured bottleneck.
 
 ## 4–7. Proceed only if the evidence warrants it
+
+Prerequisite: figures from [layers 2 and 3](#measure-first-the-five-layers).
 
 4. Introduce connection selection behind the existing TCP sender. Preserve
    the wire format, priority, backpressure and deadlines.
