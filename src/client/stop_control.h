@@ -315,8 +315,13 @@ static void *efs_stop_server(void *unused)
 static int efs_stop_start(const char *mount,int (*drain)(uint64_t,int))
 {
     struct sockaddr_un addr={.sun_family=AF_UNIX};
-    if(efs_stop_path(mount,addr.sun_path,sizeof(addr.sun_path)))
+    if(efs_stop_path(mount,addr.sun_path,sizeof(addr.sun_path))) {
+        char full[PATH_MAX];
+        if(efs_stop_path(mount,full,sizeof(full))==0)
+            fprintf(stderr,"efs-fuse: control socket path %s is %zu bytes, the limit is %zu (sun_path); shorten $TMPDIR by %zu bytes\n",
+                    full,strlen(full),sizeof(addr.sun_path)-1,strlen(full)-(sizeof(addr.sun_path)-1));
         return -1;
+    }
     int fd=efs_stop_socket();
     if(fd<0)
         return -1;
