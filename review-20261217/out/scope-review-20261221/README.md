@@ -6,7 +6,7 @@ Kept so the review need not be repeated. Fable, Dec 21, devel f12a7f5d2.
 - `k350-report.md`, `k350-scale-fixture.sh`: sol-space's stranded-space count for D166 item 9 (recorded on K350 in wave 1242).
 - `drafts-before-corrections/`: Astra's roadmap and 1.2 and 1.3 checklist drafts as reviewed, before the corrections below. Not status pages; the corrected pages land in docs/status.
 
-State when written: none of the corrections below is applied. Sections 1 and 2 are for Astra's drafts (board thread 678); section 3 is for the tech lead on devel. Where 1 and 2 differ, 2 wins.
+State: section 3 is applied (wave 1243, 53e0f1bc9, Dec 21). Sections 1 and 2 are not applied yet. Sections 1 and 2 are for Astra's drafts (board thread 678); section 3 is for the tech lead on devel. Where 1 and 2 differ, 2 wins.
 
 ## 1. Board 678, reply 3632 (fable)
 
