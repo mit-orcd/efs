@@ -33,6 +33,8 @@ implementation order and the proposed performance bounds require design review.
 
 ## K257–K259 write-publication blockers
 
+**Superseded in part (wave 1239, fable's review of Astra's 1.1-1.4 scope feedback, Dec 21):** K258, K259 and K260 are alpha 1.3 since wave 535 (D89 and D95 carry that note); K257 stays 1.1; K261 and K274 are not 1.1 exit items. The text below is kept as history.
+
 Under [D89](decisions.md#d89--three-write-publication-improvements-block-alpha-11-user-dec-7),
 these three current-design improvements **block Alpha 1.1**, independently of the proposed compact-span
 feature. They do not add Alpha 1.0 blockers or authorize a product change in this
@@ -238,7 +240,7 @@ progress and simple operation. File splitting and reduced line counts alone do
 not establish success.
 
 Sequence: alpha 1.0 acceptance → alpha 1.1 consolidation and requalification →
-alpha 2.0, then 3.0 and 4.0 under D38. This adds an intermediate release; it does
+alpha 1.2, 1.3 and 1.4 → alpha 2.0, then 3.0 and 4.0 under D38 (wave 1239, fable's review of Astra's 1.1-1.4 scope feedback, Dec 21). This adds an intermediate release; it does
 not redefine that ladder. Retain 2+1 data on 3, 4 and >4 nodes, the alpha 1.0
 metadata placement/protection contract, simple startup and supported node addition,
 and the alpha 1.0 feature/support matrix as actually released. No central service,
@@ -457,16 +459,16 @@ mixed-build running cluster is required.
 
 ## Alpha 1.1 exit checklist
 
-- [ ] User-blocking K257, K258 and K259 meet their implementation, safety,
+- [ ] User-blocking K257 (K258 and K259 are 1.3 since wave 535, (wave 1239, fable's review of Astra's 1.1-1.4 scope feedback, Dec 21)) meets its implementation, safety,
   before/after and independent-review gates on the final integrated source.
   Each remains OPEN until its evidence is accepted; explicit scope decisions
   are required for any deferral. These are separate from compact-span A11-G.
 
-- [ ] [K260](k/K260.md), [K261](k/K261.md) and [K274](k/K274.md), moved here by
+- [ ] ~~[K260](k/K260.md), [K261](k/K261.md) and [K274](k/K274.md)~~ not 1.1 exit items: K260 is 1.3 since wave 535, K261 and K274 are not 1.1 exit items (wave 1239, fable's review of Astra's 1.1-1.4 scope feedback, Dec 21). Were moved here by
   [D95](decisions.md#d95--k260-k261-and-k274-move-to-alpha-11-user-dec-9): each shows a write-speed gain beyond the
   spread with its red-before, or gets a recorded scope decision.
 
-- [ ] Automatic fencing of a silent session (design at tag `archive/k129-auto-fence`), the fix
+- [ ] ~~Automatic fencing of a silent session~~: alpha 1.2 by D157 ([K402](k/K402.md) says so) (wave 1239, fable's review of Astra's 1.1-1.4 scope feedback, Dec 21). Was: automatic fencing of a silent session (design at tag `archive/k129-auto-fence`), the fix
   [D103](decisions.md#d103--k294-is-the-published-limit-p25-kept-d102-withdrawn-automatic-fencing-goes-to-alpha-11-delegated-by-the-user-to-fable-questions-dec-10) defers for [K294](k/K294.md), P25 and [K129](k/K129.md): built, or a recorded scope decision.
 
 - [ ] Proposed A11-G compact-span work has an explicit scope decision and, if
@@ -507,6 +509,6 @@ extension points for them without implementing speculative compatibility layers.
 
 - K256 measurement (fable, Dec 20, wave 1233): create rate by metadata-leader placement over RDMA, without other runs on the hosts; physical hosts only, both leaders and the mount's member recorded per run. Not a gate test; the fix is VERIFIED on test_raft at d6c2a095ec2a.
 - K106 / K401: hedge reads to the other fragments before the 5 s mark a stopped member gets, so a read() does not pause about 5 s once when one of three members stops answering without closing its connections. Starting data: Astra's K401 run, about 4.9 s (instrumented build on devel eb34b7428), 2.4 s with the K401 hint. A candidate, not a commitment.
-- K388 range layer (claude/k388-1.0, 6f51890cf; bundle efs-bundles/k388-1.0-6f51890cf.bundle, branch kept): moved from 1.0 by fable's ruling (wave 1059). It lands with P.1 and P.2 as one feature, after these review findings are resolved (answers on claude/k388-design-20261217, 769e0df34). Claim 2 is a design defect to resolve first: a publication applied in the lane group is validated against inode-group state, with nothing ordering the two, so replicas and replay can disagree. Claims to fix first: 1 (a second TAKE fails PROTO, inode_rpc.c:2569), 3 (STATUS/RETIRE with nspan), 4 (a span read before the length check; branch only), 5 (range keys never purged), 6 (release_asked releases i+1 times), 7 (a process-wide sequence), 9 (overflow in efs_publication_file_span), 10 (nspan 0 skips the range check). Claim 8 (SESS_RANGE group check) is unverified. The client write path must call it, which is not on the branch; about 12 working days to a merge request was estimated in 1.0 terms.
-- K388 P.2 / [D154](decisions.md): first-share ordering of overlapping writes from two mounts, by option B (reply dispatcher with a deadline, deferred completion in the recall watcher, quiesce() bounded by the per-call budget). A commitment for 1.1. Depends on K329 (a)+(b) landing first and on K417's outcome for the wait budget; conditions on K388's row (wave 1048).
+- (alpha 1.2 by D157, (wave 1239, fable's review of Astra's 1.1-1.4 scope feedback, Dec 21)) K388 range layer (claude/k388-1.0, 6f51890cf; bundle efs-bundles/k388-1.0-6f51890cf.bundle, branch kept): moved from 1.0 by fable's ruling (wave 1059). It lands with P.1 and P.2 as one feature, after these review findings are resolved (answers on claude/k388-design-20261217, 769e0df34). Claim 2 is a design defect to resolve first: a publication applied in the lane group is validated against inode-group state, with nothing ordering the two, so replicas and replay can disagree. Claims to fix first: 1 (a second TAKE fails PROTO, inode_rpc.c:2569), 3 (STATUS/RETIRE with nspan), 4 (a span read before the length check; branch only), 5 (range keys never purged), 6 (release_asked releases i+1 times), 7 (a process-wide sequence), 9 (overflow in efs_publication_file_span), 10 (nspan 0 skips the range check). Claim 8 (SESS_RANGE group check) is unverified. The client write path must call it, which is not on the branch; about 12 working days to a merge request was estimated in 1.0 terms.
+- (alpha 1.2 by D157, (wave 1239, fable's review of Astra's 1.1-1.4 scope feedback, Dec 21)) K388 P.2 / [D154](decisions.md): first-share ordering of overlapping writes from two mounts, by option B (reply dispatcher with a deadline, deferred completion in the recall watcher, quiesce() bounded by the per-call budget). A commitment for 1.1. Depends on K329 (a)+(b) landing first and on K417's outcome for the wait budget; conditions on K388's row (wave 1048).
 - K414 / [D153](decisions.md): a mount option to keep retrying start-up past the 35 s bound when no member is ready. A candidate, not a commitment.

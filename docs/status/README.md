@@ -31,8 +31,7 @@ waits and durability-path investigation authorized; findings require review befo
 product changes. No database-specific optimization or Alpha 1.1 features. New runtime
 and implementation gates NOTRUN; historical evidence and durability preserved.
 
-[K260 dirty-cache insertion](k/K260.md) and [K261 PUT ticket admission](k/K261.md)
-remain open Alpha 1.1 blockers under [D95](decisions.md#d95--k260-k261-and-k274-move-to-alpha-11-user-dec-9).
+[K260 dirty-cache insertion](k/K260.md) (alpha 1.3 since wave 535) and [K261 PUT ticket admission](k/K261.md) (not a 1.1 exit item) (wave 1239, fable's review of Astra's 1.1-1.4 scope feedback, Dec 21); were Alpha 1.1 blockers under [D95](decisions.md#d95--k260-k261-and-k274-move-to-alpha-11-user-dec-9).
 [K274](k/K274.md) is fixed on devel by `d7548d0e6`. Its [Dec 9 gate](2026-12/k274-gate-20261209.md)
 compared `09bb6f909` with `6288972af` and passed the exercised cases. Shared `mmap`/`msync`, the
 lazy entry meeting `O_APPEND`, and the ENOSPC byte rule were not run. [K284](k/K284.md)
@@ -47,8 +46,7 @@ tracks the read error after a refused flush and remains an Alpha 1.0 blocker und
 [compact-span gate proposal and summary](alpha-1.1-compact-span-gate.md).
 Proposal only: product implementation and runtime qualification remain NOTRUN.
 This Alpha 1.1 proposal does not change Alpha 1.0 release verdicts.
-User-directed **Alpha 1.1 blockers**, all OPEN: [K257 rolling uploads](k/K257.md),
-[K258 per-inode dirty discovery](k/K258.md), and [K259 shorter snapshot locks](k/K259.md).
+User-directed **Alpha 1.1 blocker**, OPEN: [K257 rolling uploads](k/K257.md); [K258 per-inode dirty discovery](k/K258.md) and [K259 shorter snapshot locks](k/K259.md) are alpha 1.3 since wave 535 (wave 1239, fable's review of Astra's 1.1-1.4 scope feedback, Dec 21).
 Their pages contain implementation instructions and mandatory evidence gates:
 shared measurement first, coding held for K236/K171/K252 Alpha 1.0 integration (D89).
 D88 bench ownership and baseline requirements are included; measurement owner unassigned.
