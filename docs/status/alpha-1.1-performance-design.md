@@ -306,7 +306,9 @@ and time to drain, not just the final footprint. The original cells ran once.
 
 Before freezing [K351](k/K351.md), compare mixed lengths on node9900 and
 node9901 with 32 and 16 KiB stripe units respectively. Count stranded extents
-and test stripe rounding if needed ([K350](k/K350.md)). Include real file and
+and test stripe rounding if needed ([K350](k/K350.md)): done, D166 item 9 closed in wave 1242:
+4 KiB lengths kept, no stripe rounding on either host; still owed, a near-full run on a private
+store in the 1.1 layout qualification. Include real file and
 directory syncs. Specify how readers learn length, generation and checksum,
 how scrub detects a wrong name or short write, how packed segments are handled
 and how crash recovery reclaims superseded files. Exercise power loss and
