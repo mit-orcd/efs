@@ -527,7 +527,7 @@ Historical October 22 legend (retained):
 | K401 | random reads of 128 KiB or more start a sequential prefetch every time and fetch about 15 times the fragments they need (alpha 1.2) | Client read path, prefetch size trigger; part A alpha 1.1 (D157, D158), the rest alpha 1.2 | OPEN | no | [K401](k/K401.md) |
 | K402 | no session expires by itself: a killed or powered-off client blocks other clients until an operator fences it (alpha 1.2, automatic session expiry) | Server sessions and leases, fencing; alpha 1.2 (the user, Dec 14, D133) | OPEN | no | [K402](k/K402.md) |
 | K403 | after one fsync() or close() returned EIO for bytes the servers refused, every later write() and fsync() on that file from that mount returns EIO until the file system is mounted again | client, write-back error state after a give-up | OPEN | no | [K403](k/K403.md) |
-| K404 | when the device that owns a connection's address cannot do RDMA, the transport silently uses the first usable device, on another network than the one configured | Transport, RDMA device choice; alpha 1.2 (fable, Dec 14) | OPEN | no | [K404](k/K404.md) |
+| K404 | when the device that owns a connection's address cannot do RDMA, the transport silently uses the first usable device, on another network than the one configured | Transport, RDMA device choice; alpha 1.2 (fable, Dec 14) | FIXED | no | [K404](k/K404.md) |
 | K405 | after an unclean stop a returning member checks every local fragment before repair can start, so the time to the first repair grows with the data on the member | Storage engine, member start-up; alpha 1.1 (fable, Dec 14) | OPEN | no | [K405](k/K405.md) |
 | K406 | open() with O_CREAT and without O_EXCL can return EEXIST when the existing name cannot be looked up in eight tries | client namespace, create path (efs_fuse/namespace.c) | OPEN | no | [K406](k/K406.md) |
 | K407 | a member that cannot open or read its metadata store's MANIFEST starts as an empty store and unlinks every segment file | metadata store start-up (src/kv/kv_lsm.c), stored data | VERIFIED | yes | [K407](k/K407.md) |
@@ -557,12 +557,12 @@ Historical October 22 legend (retained):
 | K431 | after its session is fenced, a mount cannot be stopped with client.sh stop or --force-discard; only SIGTERM to efs-fuse ends it | client teardown and the stop tool, after an operator fence | OPEN | no | [K431](k/K431.md) |
 | K432 | efs-fuse refuses to mount with 'cannot establish safe-stop control channel' when $TMPDIR is too long for its control socket path | client mount start, stop-control endpoint | OPEN | no | [K432](k/K432.md) |
 | K433 | make_test_summary.sh cannot pass test-long's fault-unit lines: it runs make -n lines outside make, so test-fault-units' exports and prerequisites are lost | test runner (G part 1) | OPEN | no | [K433](k/K433.md) |
-| K434 | metadata_route_smoke aborts on its first LOOKUP reply: it expects the size of a smaller reply structure | test tool, wire structure size | OPEN | no | [K434](k/K434.md) |
+| K434 | metadata_route_smoke aborts on its first LOOKUP reply: it expects the size of a smaller reply structure | test tool, wire structure size | FIXED | no | [K434](k/K434.md) |
 | K435 | a storage member keeps one small seal file for every client session ever fenced or closed, and never removes it | storage member, session seal files, space and start-up work | OPEN | no | [K435](k/K435.md) |
 | K436 | EFS_RAFT_OBS prints rtt_avg as if it were a round trip; it is the time of a whole batch divided by its frames | diagnostics, Raft sender statistics | OPEN | no | [K436](k/K436.md) |
-| K437 | test_bench_cli --smoke fails on Linux: a failing fsync stops efs-bench at store open, before the BENCH_FAIL line the test expects | test, benchmark failure report | OPEN | no | [K437](k/K437.md) |
+| K437 | test_bench_cli --smoke fails on Linux: a failing fsync stops efs-bench at store open, before the BENCH_FAIL line the test expects | test, benchmark failure report | FIXED | no | [K437](k/K437.md) |
 
-Current counts: 11 FIXED / 240 VERIFIED / 34 VERIFY / 12 CLOSED / 9 DECIDED / 131 OPEN (437 rows).
+Current counts: 14 FIXED / 240 VERIFIED / 34 VERIFY / 12 CLOSED / 9 DECIDED / 128 OPEN (437 rows).
 <!-- K-REGISTER:END -->
 
 
