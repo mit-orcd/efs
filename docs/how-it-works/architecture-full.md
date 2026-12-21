@@ -1993,6 +1993,18 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+### D174 — Alpha 1.1 to 1.4 are buckets of scope; client and metadata work run in parallel (user, Dec 21)
+
+Relayed by fable. The user's words, typed in fable's session: "i like to do two things in parallel and i understand logically with move from alpha 1.0 -> 1.4, but at the moment for me these are just buckets. i want in parallel optimize the fuse client and metadata database."
+
+Effect:
+
+- The releases 1.1 to 1.4 group scope; they are not a sequence. Metadata work is not held back because its bucket is 1.4.
+- Two tracks run at once: the FUSE client and data path (today's 1.1 items), and the metadata database (today's 1.4 items, starting with the standalone start of D173).
+- This answers the [roadmap](../status/release-roadmap.md)'s question whether engine work must finish before client speed work: neither waits for the other.
+
+Not decided: which release number either track's code lands under. Landings still need the user's yes, one at a time.
+
 ### D173 — The metadata cluster is to be startable without FUSE and fragment storage, with the code organized that way (user, Dec 21)
 
 Relayed by fable. The user's words, typed in fable's session: "you know i like to be able to start the metadata database cluster without the fuse and fragment storage, i believe if we are able to run it isiolated and even organize the oe this way, its going to be much ewasier to improve" (fable reads "oe" as "code").

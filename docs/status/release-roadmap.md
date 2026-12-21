@@ -1,5 +1,8 @@
 # Alpha release roadmap
 
+**The releases below are buckets of scope, not a sequence ([D174](decisions.md)).** Two tracks proceed in parallel: the
+FUSE client with its data path, and the metadata database. Neither waits for the other.
+
 | Release | Purpose | Governing decisions | Page | State |
 |---|---|---|---|---|
 | Alpha 1.0 | 2+1 on 3 to 16 servers | [D170](decisions.md) | [Release notes](../release-notes/alpha-1.0.md) · [Gate report](2026-12/release-gate-d6c2a095ec2a-20261221.md) | Released Dec 21, 2026 at d6c2a095ec2a |
@@ -33,5 +36,5 @@
 | Decision | Needed for |
 |---|---|
 | Is the 2^32-items-per-node target metadata-only in 1.1? | D166 item 10 and the scale gate. |
-| Does engine work need to finish before client speed work within 1.1? | D123 ordering under the amended scope in D158. |
+| Does engine work need to finish before client speed work within 1.1? | D123 ordering under the amended scope in D158. **Answered: no ordering, [D174](decisions.md).** |
 | Set the transport decision threshold after the 1.4 baseline. | K275/K279 joined trace and K357 log-placement evidence. |
