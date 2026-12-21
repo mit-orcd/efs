@@ -78,6 +78,9 @@ def cell_k425(c, rounds, env):
     fails, olds = [], []
     p = start(c, mnt, env)
     assert up(p, mnt), p.stdout.read()
+    data = os.urandom(1 << 20)           # written and closed through the first mount, read back through each next one
+    with open(mnt / 'data', 'wb') as f:
+        f.write(data)
     for i in range(rounds):
         assert subprocess.run([k.tool('fusermount3'), '-u', str(mnt)], **k.NO_COPY).returncode == 0
         olds.append(p)                      # not waited for: the next mount follows umount at once
@@ -92,10 +95,12 @@ def cell_k425(c, rounds, env):
                 o.wait()
             p = start(c, mnt, env)          # a clean start for the next round
             assert up(p, mnt)
+        elif (mnt / 'data').read_bytes() != data:
+            fails.append(f'DATA round {i}: bytes read back through the new mount differ')
     unmount(p, mnt)
     for o in olds:
         o.wait(timeout=30 * k.SLOW)
-    print(f'K425: {len(fails)} failed mounts in {rounds} umount-then-mount rounds')
+    print(f'K425: {len(fails)} failures in {rounds} umount-then-mount rounds (mounts and data read-back)')
     return fails
 
 
