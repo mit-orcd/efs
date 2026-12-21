@@ -85,6 +85,11 @@ items, K283C's trigger, and the traceback of `test_k236_cross_mount`.
   k3c, k3c-store, r2-logs.
 - node9900, `/data1/efs/runs/`: gate-d6c2a095ec2a-g, -gdir, -gdir2.
 - node9901, `/data1/efs/runs/`: gate-d6c2a095ec2a-sir, -sir2, -sir3, -sir4, -sir-ctl, -sir-smoke, -sir-smoke2, -store.
-- fcstor006, `/data1/13/`: gate-d6c2a095ec2a-tcp2, -tcp2-smoke, tcp2t. fcstor003, `/data1/14/`: gate-d6c2a095ec2a-q69t,
-  -rdma3. fcstor004, `/data1/01/`: gate-d6c2a095ec2a-sit, -sit-smoke, sitt. xefs2: gate-d6c2a095ec2a-sant.
+- fcstor006, `/data1/13/`: gate-d6c2a095ec2a-tcp, -tcp2, -tcp2-smoke, -tcp2-store, -tcp2-sbs-store, tcp2t; `/tmp/efs/runs/`:
+  -tcp, -tcp2, -tcp-tmp.
+- fcstor003, `/data1/14/`: gate-d6c2a095ec2a-q69t, -q69t-store, -q69t-tmp, -rdma3, -rdma3-store, -rdma3-tmp;
+  `/tmp/efs/runs/`: -rdma3.
+- fcstor004, `/data1/01/`: gate-d6c2a095ec2a-f004g (no group finished there), -sit, -sit-smoke, -sit-store, -sit-tmp, sitt;
+  `/tmp/efs/runs/`: -f004, -f004g, -sit.
+- xefs2: gate-d6c2a095ec2a-sant.
 - The build trees under each host's source root, and the step 8 stores and bin dirs.
