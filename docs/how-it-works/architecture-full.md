@@ -1990,6 +1990,18 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+### D167 — Metadata replication investigation in alpha 1.4
+
+Dec 20, 2026 · Mike’s release decision, recorded by Astra.
+
+Confirmed by the user in fable's session on Dec 21: "Yes, D167 is mine". Committed in wave 1240 on the user's yes in the tech lead's session.
+
+Move the [metadata isolation and Raft replication investigation](../status/alpha-1.4-metadata-replication.md)
+to Alpha 1.4. The proposal calls for measuring the bottleneck before deciding
+whether to build a dedicated AppendEntries connection. Transport selection,
+performance thresholds and any change to the default remain open. The Alpha 1.3
+schedule for packed containers (D166) and [FUSE io_uring](../status/k/K254.md) is unchanged.
+
 ### D166 — Packed containers move to alpha 1.3; 1.1 keeps one file per fragment, payload only, header in the file name, 4 KiB lengths (user, Dec 19)
 
 Amends D124 and narrows D161. Relayed by fable, typed by the user in its session, verbatim:
