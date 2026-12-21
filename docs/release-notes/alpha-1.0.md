@@ -3,7 +3,6 @@
 **Released Dec 21, 2026 at commit `d6c2a095ec2a` (tag `v1.0.0-alpha`), on the user's yes.** Use disposable data
 on a trusted network. The [gate report](../status/2026-12/release-gate-d6c2a095ec2a-20261221.md) gives the results, and its section 5 lists the exceptions the release
 accepts: two test groups are FAIL as groups with every red line placed, and some cases did not run.
-Rows marked *proposed* describe how the release behaves; whether they stay is still to be decided.
 Limitations re-audited Nov 24 at devel `f6704c81d` against the decided K rows
 and decisions D40 to D57 ([page](../status/2026-11/stage2-documents-20261124.md)).
 
@@ -59,10 +58,10 @@ cluster expiry policy is off until an operator turns it on (L20).
 | L9 | Linux FUSE client only | NFS re-export, macOS | Not supported; the `EFS_FUSE_EXPORT` switch is removed (D42) | W152 (user, Oct 22) |
 | L10 | Read after fork (K10/W121) | A process forks while another of its threads has a read in flight on EFS, on a kernel without the FUSE direct-I/O page-pinning fix (upstream `738adade96b2`; the diagnosis host ran RHEL 9 `5.14.0-687.39.1.el9_8`) | The read succeeds but the caller's buffer keeps its previous bytes; a reread is correct. No EFS workaround in alpha; `posix_spawn` instead of `fork` avoids it | D40, [diagnosis](../status/2026-10/orcd-w121-fork-read-20261016.md), [K52 controlled reproduction and fork-free test launcher](../status/2026-10/k52-immediate-readback-20261028.md); application fork/read limitation remains |
 | L11 | Shared mmap not supported (by design: the client opens every regular file with direct I/O) | `mmap(MAP_SHARED)` of an EFS file | `mmap()` returns -1 with `ENODEV`; `MAP_PRIVATE` works, and its changes stay private as POSIX says. On a local file system such as xfs the shared mapping works. The POSIX extras suite skips `mmap_write_read` for this reason, its one named skip | W104, D165 |
-| L12 | `renameat2` flags not supported, *proposed* | `RENAME_EXCHANGE`, `RENAME_WHITEOUT`, `RENAME_NOREPLACE` onto a free name | `EOPNOTSUPP`, nothing renamed (`RENAME_NOREPLACE` onto an existing name gets `EEXIST`) | [POSIX P3](../using/alpha-1.0-posix.md#known-deviations) |
-| L13 | `fallocate` limited, *proposed* | Any mode but 0 or `KEEP_SIZE` inside the file | `EOPNOTSUPP`; mode 0 extends with a hole and reserves no space | POSIX P4 |
-| L14 | Extended attributes in `user.` only, *proposed* | ACLs, SELinux labels, `trusted.*` | `EOPNOTSUPP` | POSIX P5 |
-| L15 | Special files, *proposed* | `mknod` of a FIFO, socket or device | `EPERM` | POSIX P6 |
+| L12 | `renameat2` flags not supported | `RENAME_EXCHANGE`, `RENAME_WHITEOUT`, `RENAME_NOREPLACE` onto a free name | `EOPNOTSUPP`, nothing renamed (`RENAME_NOREPLACE` onto an existing name gets `EEXIST`) | [POSIX P3](../using/alpha-1.0-posix.md#known-deviations) |
+| L13 | `fallocate` limited | Any mode but 0 or `KEEP_SIZE` inside the file | `EOPNOTSUPP`; mode 0 extends with a hole and reserves no space | POSIX P4 |
+| L14 | Extended attributes in `user.` only | ACLs, SELinux labels, `trusted.*` | `EOPNOTSUPP` | POSIX P5 |
+| L15 | Special files | `mknod` of a FIFO, socket or device | `EPERM` | POSIX P6 |
 | L16 | Unpublished writes die with the client, however long ago `write()` returned | The client process or host dies before the writes are closed, synced or drained; a partial chunk of a new file is sent only at `fsync()`, `close()` or when another mount looks | Those writes are lost (60 s after `write()` measured; Linux local filesystems write back within about 30 s). Another mount that looks sees the bytes, so this is not a visibility limit; an orderly `client.sh stop` drains or refuses | D28, [POSIX P10](../using/alpha-1.0-posix.md#known-deviations) |
 | L17 | Bounded namespace operations | An operation with more than 144 metadata participants | Refused at once, atomically | D32 |
 | L18 | `df` and `du` are logical | Any | `df` uses cached member capacity and usage, retaining an unreachable member's last figures; it can lag cleanup and is not an availability guarantee. `du` counts server-side chunks | D17, POSIX P8–P9 |
