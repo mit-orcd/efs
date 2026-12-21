@@ -40,13 +40,17 @@ session authority for a client = shard hash(client_uuid) & 0xFFF
   harmless, never accepted as authoritative). A leader answers from locally
   established session authority (below) — never from a cache it merely hopes
   is fresh, and never from a clock.
-  **Data targets do not fence sessions.** A fenced client can still PUT an
-  immutable candidate fragment — harmlessly: the target stores an orphan,
-  and the metadata authority rejects its publication, so it never becomes
-  visible (exactly P3, and exactly the "targets are dumb" model of
-  [the data protocol](data.md)). Synchronously validating session authority
-  on every data target would put an RPC/cache-coherence problem on the
-  fastest path for zero correctness benefit.
+  **Storage members are sealed before the shards fence.** A storage member
+  refuses a PUT from a session epoch below the floor it has sealed. Before a
+  metadata shard's floor moves, the fence asks every storage member to seal
+  the new floor: the member lets a PUT already in progress finish, then
+  writes a synced certificate that survives a restart. The round needs a
+  strict majority of the members and no explicit refusal; otherwise the fence
+  does not complete. A member that was not reached can still store a PUT of
+  the old session. That fragment is an orphan: the metadata authority rejects
+  its publication, so it never becomes visible (P3). The check reads the
+  member's own certificate, so a PUT needs no extra RPC
+  ([K54](../../status/k/K054.md), [K109](../../status/k/K109.md)).
 - **The failure detector and the authority are separate roles:** heartbeat
   loss / connection death only decides *when* a session replacement may be
   **attempted**; **consensus decides *which* session is authoritative** —

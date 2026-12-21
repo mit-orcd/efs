@@ -557,8 +557,9 @@ Historical October 22 legend (retained):
 | K431 | after its session is fenced, a mount cannot be stopped with client.sh stop or --force-discard; only SIGTERM to efs-fuse ends it | client teardown and the stop tool, after an operator fence | OPEN | no | [K431](k/K431.md) |
 | K432 | efs-fuse refuses to mount with 'cannot establish safe-stop control channel' when $TMPDIR is too long for its control socket path | client mount start, stop-control endpoint | OPEN | no | [K432](k/K432.md) |
 | K433 | make_test_summary.sh cannot pass test-long's fault-unit lines: it runs make -n lines outside make, so test-fault-units' exports and prerequisites are lost | test runner (G part 1) | OPEN | no | [K433](k/K433.md) |
+| K434 | metadata_route_smoke aborts on its first LOOKUP reply: it expects the size of a smaller reply structure | test tool, wire structure size | OPEN | no | [K434](k/K434.md) |
 
-Current counts: 11 FIXED / 240 VERIFIED / 34 VERIFY / 12 CLOSED / 9 DECIDED / 127 OPEN (433 rows).
+Current counts: 11 FIXED / 240 VERIFIED / 34 VERIFY / 12 CLOSED / 9 DECIDED / 128 OPEN (434 rows).
 <!-- K-REGISTER:END -->
 
 

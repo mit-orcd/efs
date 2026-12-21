@@ -6,6 +6,11 @@ Mike scheduled the investigation for Alpha 1.4. The dedicated AppendEntries
 connection remains a proposal. Implementation, measurements and qualification
 for this experiment are **NOTRUN**.
 
+**Premise corrected (Dec 21, fable):** the Raft sender already has a private connection per peer, outside the peer
+pool. The experiment is restated as separating groups or control frames on it; see the
+[source analysis](../../review-20261217/out/a14-source-analysis.md) and
+[fable's review](../../review-20261217/out/a14-session-fencing-review.md).
+
 **First question.** When creates slow down, how much time could a faster
 peer connection actually save? EFS already carries metadata and Raft traffic
 over RDMA on upgraded connections. Keep TCP as the control and rollback path.

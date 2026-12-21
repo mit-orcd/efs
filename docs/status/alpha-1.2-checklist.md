@@ -1,6 +1,6 @@
 # Alpha 1.2 checklist
 
-The 72 entries cover fixes, verification, limits with follow-up and completed obligations assigned to Alpha 1.2 by the latest decision or K-row disposition.
+The 73 entries cover fixes, verification, limits with follow-up and completed obligations assigned to Alpha 1.2 by the latest decision or K-row disposition.
 
 ## Fix open
 
@@ -108,3 +108,4 @@ The 72 entries cover fixes, verification, limits with follow-up and completed ob
 |---|---|---|---|---|
 | [K430](k/K430.md) | OPEN | no | K-row Owed (D164) | Use an operation bound for the timing-sensitive test, with a red-before on a slowed disk and a verdict on the G reference host. |
 | [K433](k/K433.md) | OPEN | no | K-row Owed (D164) | Fix G part 1 group selection and fault builds in the test runner after the gate freeze, using the original G part 1 failure as the red-before. Investigate why two-way sanitizer execution gives little speedup. |
+| [K434](k/K434.md) | OPEN | no | Fable, Dec 21 | A red run of the tool on a cluster, then read the reply with its real structure. |
