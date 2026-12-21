@@ -384,17 +384,21 @@ deploy() {  # deploy COMMIT
     H=${M_HOST[$i]}; S=${M_STORE[$i]}
     rscript "$H" "CL=$CL" "STORE=$S" "WIPE_RE=$WIPE_RE" "EXPECT_HOST=$H" "PORT=${M_PORT[$i]}" <<'BODY'
 [ "$(hostname -s)" = "$EXPECT_HOST" ] || { echo "refuse: host is $(hostname -s)"; exit 5; }
+PATH="$HOME/bin:$PATH"  # edelete lives in ~/bin; the non-interactive ORCD PATH lacks it
 if [ -e "$STORE" ]; then
   [ -n "$WIPE_RE" ] && [[ "$STORE" =~ $WIPE_RE ]] || { echo "refuse to wipe $STORE"; exit 7; }
   ss -ltn | awk '{print $4}' | grep -q ":$PORT\$" && { echo "refuse: port $PORT busy"; exit 3; }
   if [ -n "$(find /proc -maxdepth 3 -path '/proc/[0-9]*/fd/*' -lname "$STORE/*" 2>/dev/null | head -n 1)" ]; then echo "refuse: a process holds files under $STORE"; exit 12; fi
-  command -v edelete >/dev/null || { echo "refuse: edelete missing on $(hostname -s)"; exit 8; }
+  E=$(command -v edelete); echo "edelete: $E"
+  [ "$E" = /home/erbmi1/bin/edelete ] || { echo "refuse: edelete is '$E' on $(hostname -s)"; exit 8; }
+  ls -ld "$STORE"
   echo "removing $STORE ($(du -sh "$STORE" | cut -f1)):"
   edelete --force --delete "$STORE" || exit 9
   echo "removed $STORE"
 fi
 mkdir -p "$STORE"; echo "store ready: $STORE"
 BODY
+    [ -n "${WIPE_FIRST_ONLY:-}" ] && { echo "WIPE_FIRST_ONLY: stopped after member 1 ($H $S); release the holds and rerun without it"; exit 0; }
     i=$((i+1))
   done
   mkdir -p "$STATE"; echo "$C12" > "$STATE/$CL.commit"
