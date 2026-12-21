@@ -1,0 +1,51 @@
+--- src-candb/src/client/read.c	2026-12-19 07:56:22
++++ src-candb-v2/src/client/read.c	2026-12-19 10:29:26
+@@ -2603,6 +2603,18 @@
+  * since the last view, no peer can have changed the file, and every local change, open or answered recall moves
+  * the stamp. So reuse the last view and the mappings it proved instead of a GETATTR per read. The row comes from
+  * the local cache and must still show the view's generation, epoch, revision and size. 1: *row filled. */
++/* #3383: B reuse count and read_open_view count, printed at exit. */
++static unsigned long long r1b_reads, r1b_reuses;
++static void r1b_report(void)
++{
++    fprintf(stderr, "R1B-COUNT reuses=%llu reads=%llu\n", r1b_reuses, r1b_reads);
++}
++static pthread_once_t r1b_once = PTHREAD_ONCE_INIT;
++static void r1b_register(void)
++{
++    atexit(r1b_report);
++}
++
+ static int read_view_rights(efs_ino_t ino, uint64_t off, size_t size, struct efs_inode *row)
+ {
+     int (*holds)(efs_ino_t) = __atomic_load_n(&efs_client_read_holds_rights, __ATOMIC_ACQUIRE);
+@@ -2628,9 +2640,13 @@
+     int have = efs_export_get_inode(&g_client.export, ino, row) == 0;
+     pthread_mutex_unlock(&g_client.idx_mu);
+     efs_client_unlock_dir(ino);
+-    if (!have || row->generation != k.generation || row->content_epoch != k.epoch ||
+-        row->revision != k.revision || row->size != k.size)
++    /* #3383: the cached export row is a locally made row: generation is 0 there (K126, metadata.h) and revision is
++     * not kept by adopt_rpc_inode (ops.c), so compare the row's epoch and size, and give the caller the view's
++     * generation and revision, which the GETATTR reply proved. */
++    if (!have || row->content_epoch != k.epoch || row->size != k.size)
+         return 0;
++    row->generation = k.generation;
++    row->revision = k.revision;
+     /* Checked again after the row: a fence that landed meanwhile sends this read the ordinary way. */
+     return k.opened == efs_client_map_open_stamp(ino) && holds(ino);
+ }
+@@ -2642,8 +2658,12 @@
+                           struct efs_inode *row, int *leased)
+ {
+     *leased = 0;
+-    if (read_view_rights(ino, off, size, row))
++    pthread_once(&r1b_once, r1b_register);
++    __atomic_add_fetch(&r1b_reads, 1, __ATOMIC_RELAXED);
++    if (read_view_rights(ino, off, size, row)) {
++        __atomic_add_fetch(&r1b_reuses, 1, __ATOMIC_RELAXED);
+         return EFS_OK;
++    }
+     if (read_view_paired(ino, off, size, row))
+         return EFS_OK;
+     uint64_t opened = efs_client_map_open_stamp(ino);

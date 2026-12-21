@@ -1,0 +1,334 @@
+diff --git a/Makefile b/Makefile
+index c734f5577..ea31d7276 100644
+--- a/Makefile
++++ b/Makefile
+@@ -2252,3 +2252,7 @@ test-enomem-contracts-local:
+ .PHONY: test-enomem-diagnostic-local
+ test-enomem-diagnostic-local:
+ 	@set -e; for test in scripts/evidence/enomem-admission/test_*.py; do python3 "$$test"; python3 -O "$$test"; done
++
++# grok-7 #653 W1d scratch: resend-case entry test
++tests/test_w1d_resend_slot: tests/test_w1d_resend_slot.c src/server/put_upload.c src/server/put_fence.c src/server/store.c src/server/store_nvme.c src/server/writer.c src/server/thread.c src/server/reclaim.c src/server/segment_store.c src/server/server_internal.h $(LIB)
++	$(CC) $(CFLAGS) $(INCLUDES) -I. -DW1D_TEST_STALL -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< $(LIB) $(LDFLAGS) -lpthread
+diff --git a/src/server/put_fence.c b/src/server/put_fence.c
+index 7b76aa28e..0a2f4cee5 100644
+--- a/src/server/put_fence.c
++++ b/src/server/put_fence.c
+@@ -11,7 +11,12 @@
+ 
+ #define PUT_SESSION_STRIPES 64u
+ #define PUT_SESSION_CERT_BYTES 56u
+-static pthread_mutex_t put_session_mu[PUT_SESSION_STRIPES];
++/* grok-7 #653 W1d scratch candidate: per-stripe reader/writer lock. A guarded PUT takes the
++ * shared hold, so PUTs of one uuid run together; every seal, fence, sweep and floor read
++ * takes the exclusive hold, so a seal still waits for in-flight PUTs of its uuid and a PUT
++ * that starts after a seal sees it. Base behaviour: pthread_mutex_t (one holder). */
++static pthread_rwlock_t put_session_mu[PUT_SESSION_STRIPES];
++#define STRIPE_T pthread_rwlock_t
+ /* Certificates this process has written or found and then synced with
+  * their parent directories, per stripe, under its mutex. A repeated seal
+  * at or below such a floor is already durable: every FENCE_LOC of a revoke
+@@ -51,10 +56,10 @@ static void sealed_note(unsigned stripe,const char *path,const uint8_t uuid[16],
+ static pthread_once_t put_session_once=PTHREAD_ONCE_INIT;
+ static void put_session_init(void)
+ {
+-    for(unsigned i=0;i<PUT_SESSION_STRIPES;i++)pthread_mutex_init(&put_session_mu[i],NULL);
++    for(unsigned i=0;i<PUT_SESSION_STRIPES;i++)pthread_rwlock_init(&put_session_mu[i],NULL);
+ }
+ static int storage_fence_path(struct efsd_server *s,const uint8_t uuid[16],
+-                             char path[EFS_MAX_PATH+80],pthread_mutex_t **mu)
++                             char path[EFS_MAX_PATH+80],STRIPE_T **mu)
+ {
+     if(!s || !uuid || !s->storage_path_count || !s->storage_paths[0][0])return EFS_ERR_INVAL;
+     unsigned nonzero=0,hash=0;char hex[33];
+@@ -83,15 +88,15 @@ int server_put_session_recover_tmp(struct efsd_server *s,const char *name)
+         }
+         uuid[i]=(uint8_t)value;
+     }
+-    char path[EFS_MAX_PATH+80],tmp[EFS_MAX_PATH+320];pthread_mutex_t *mu;
++    char path[EFS_MAX_PATH+80],tmp[EFS_MAX_PATH+320];STRIPE_T *mu;
+     int rc=storage_fence_path(s,uuid,path,&mu);if(rc!=EFS_OK)return rc;
+     int n=snprintf(tmp,sizeof(tmp),"%s%s",path,name+32);
+     if(n<0 || (size_t)n>=sizeof(tmp))return EFS_ERR_INVAL;
+-    pthread_mutex_lock(mu);
++    pthread_rwlock_wrlock(mu);
+     /* A live seal has now renamed or discarded its temporary. ENOENT is
+      * normal; never remove the published certificate or weaken its floor. */
+     rc=unlink(tmp)==0 || errno==ENOENT?EFS_OK:EFS_ERR_IO;
+-    pthread_mutex_unlock(mu);return rc;
++    pthread_rwlock_unlock(mu);return rc;
+ }
+ static int storage_fence_read(const char *path,const uint8_t uuid[16],uint32_t *floor)
+ {
+@@ -161,16 +166,16 @@ static int storage_fence_begin(struct efsd_server *s,const uint8_t uuid[16],
+                              uint32_t epoch,struct efs_put_storage_guard *guard)
+ {
+     if(!epoch || !guard || guard->locked)return EFS_ERR_INVAL;
+-    char path[EFS_MAX_PATH+80];pthread_mutex_t *mu;
++    char path[EFS_MAX_PATH+80];STRIPE_T *mu;
+     int rc=storage_fence_path(s,uuid,path,&mu);if(rc!=EFS_OK)return rc;
+-    pthread_mutex_lock(mu);uint32_t floor=0;rc=storage_fence_read(path,uuid,&floor);
++    pthread_rwlock_rdlock(mu);uint32_t floor=0;rc=storage_fence_read(path,uuid,&floor);
+     if(rc==EFS_OK && epoch<floor)rc=EFS_ERR_STALE;
+-    if(rc==EFS_OK)guard->locked=mu;else pthread_mutex_unlock(mu);
++    if(rc==EFS_OK)guard->locked=mu;else pthread_rwlock_unlock(mu);
+     return rc;
+ }
+ void server_put_session_end(struct efs_put_storage_guard *guard)
+ {
+-    if(guard && guard->locked){pthread_mutex_t *mu=guard->locked;guard->locked=NULL;pthread_mutex_unlock(mu);}
++    if(guard && guard->locked){STRIPE_T *mu=guard->locked;guard->locked=NULL;pthread_rwlock_unlock(mu);}
+ }
+ /* The session certificate may have been renamed but its directories not yet
+  * synced (failed sync, kill): act on its floor only after they are, once per
+@@ -282,14 +287,14 @@ void server_put_stream_sweep_all(struct efsd_server *s)
+         uint8_t uuid[16];unsigned ok=strlen(e->d_name)>33 && e->d_name[32]=='.',b;
+         for(unsigned i=0;ok && i<16;i++){ok=sscanf(e->d_name+2*i,"%2x",&b)==1;uuid[i]=(uint8_t)b;}
+         if(!ok)continue;
+-        char path[EFS_MAX_PATH+80];pthread_mutex_t *mu;uint32_t floor=0;
++        char path[EFS_MAX_PATH+80];STRIPE_T *mu;uint32_t floor=0;
+         if(storage_fence_path(s,uuid,path,&mu)!=EFS_OK)continue;
+-        pthread_mutex_lock(mu);
++        pthread_rwlock_wrlock(mu);
+         /* a damaged session certificate keeps its streams: fail closed */
+         int rc=storage_fence_read(path,uuid,&floor);
+         if(rc==EFS_OK)rc=session_floor_durable((unsigned)(mu-put_session_mu),path,uuid,floor);
+         if(rc==EFS_OK)removed|=stream_sweep_entry(dir,e->d_name,floor);
+-        pthread_mutex_unlock(mu);
++        pthread_rwlock_unlock(mu);
+     }
+     closedir(d);
+     if(removed)put_session_sync_dir(dir,0);
+@@ -297,12 +302,12 @@ void server_put_stream_sweep_all(struct efsd_server *s)
+ static int storage_fence_seal(struct efsd_server *s,const uint8_t uuid[16],uint32_t floor)
+ {
+     if(!floor)return EFS_ERR_INVAL;
+-    char path[EFS_MAX_PATH+80];pthread_mutex_t *mu;
++    char path[EFS_MAX_PATH+80];STRIPE_T *mu;
+     int rc=storage_fence_path(s,uuid,path,&mu);if(rc!=EFS_OK)return rc;
+     unsigned stripe=(unsigned)(mu-put_session_mu);
+-    pthread_mutex_lock(mu);uint32_t old=0;rc=storage_fence_read(path,uuid,&old);
++    pthread_rwlock_wrlock(mu);uint32_t old=0;rc=storage_fence_read(path,uuid,&old);
+     if(rc==EFS_OK && floor<=old && sealed_durable(stripe,path,uuid,floor)) {
+-        pthread_mutex_unlock(mu);return EFS_OK;
++        pthread_rwlock_unlock(mu);return EFS_OK;
+     }
+     if(rc==EFS_OK && floor>old){
+         uint8_t b[PUT_SESSION_CERT_BYTES]={0};memcpy(b,"EPF1",4);memcpy(b+4,uuid,16);
+@@ -314,7 +319,7 @@ static int storage_fence_seal(struct efsd_server *s,const uint8_t uuid[16],uint3
+     /* The file was fsynced before its rename, or read back from disk; with
+      * its parents synced, the larger floor is durable. */
+     if(rc==EFS_OK){sealed_note(stripe,path,uuid,floor>old?floor:old);stream_sweep_uuid(s,uuid,floor>old?floor:old);}
+-    pthread_mutex_unlock(mu);return rc;
++    pthread_rwlock_unlock(mu);return rc;
+ }
+ 
+ int server_put_session_begin(struct efsd_server *s,const uint8_t uuid[16],uint32_t epoch,
+@@ -324,10 +329,10 @@ int server_put_session_fence(struct efsd_server *s,const uint8_t uuid[16],uint32
+ {return storage_fence_seal(s,uuid,floor);}
+ int server_put_session_floor(struct efsd_server *s,const uint8_t uuid[16],uint32_t *floor)
+ {
+-    char path[EFS_MAX_PATH+80];pthread_mutex_t *mu;
++    char path[EFS_MAX_PATH+80];STRIPE_T *mu;
+     if(!floor)return EFS_ERR_INVAL;
+     *floor=0;int rc=storage_fence_path(s,uuid,path,&mu);if(rc!=EFS_OK)return rc;
+-    pthread_mutex_lock(mu);rc=storage_fence_read(path,uuid,floor);pthread_mutex_unlock(mu);
++    pthread_rwlock_wrlock(mu);rc=storage_fence_read(path,uuid,floor);pthread_rwlock_unlock(mu);
+     return rc;
+ }
+ 
+@@ -342,7 +347,7 @@ int server_put_session_floor(struct efsd_server *s,const uint8_t uuid[16],uint32
+  * Removed once the session floor passes the epoch (stream_sweep_uuid, K140). */
+ #define PUT_STREAM_CERT_BYTES 68u
+ static int stream_floor_path(struct efsd_server *s,const uint8_t uuid[16],uint32_t epoch,uint32_t shard,
+-                             char path[EFS_MAX_PATH+80],pthread_mutex_t **mu)
++                             char path[EFS_MAX_PATH+80],STRIPE_T **mu)
+ {
+     char base[EFS_MAX_PATH+80];int rc=storage_fence_path(s,uuid,base,mu);if(rc!=EFS_OK)return rc;
+     char hex[33];for(unsigned i=0;i<16;i++)snprintf(hex+2*i,3,"%02x",uuid[i]);
+@@ -381,7 +386,7 @@ int server_put_stream_begin(struct efsd_server *s,const uint8_t uuid[16],uint32_
+                             uint64_t seq,struct efs_put_storage_guard *guard)
+ {
+     int rc=storage_fence_begin(s,uuid,epoch,guard);if(rc!=EFS_OK)return rc;
+-    char path[EFS_MAX_PATH+80];pthread_mutex_t *mu;uint64_t floor=0;
++    char path[EFS_MAX_PATH+80];STRIPE_T *mu;uint64_t floor=0;
+     rc=stream_floor_path(s,uuid,epoch,shard,path,&mu);
+     if(rc==EFS_OK)rc=stream_floor_read(path,uuid,epoch,shard,&floor);
+     if(rc==EFS_OK && seq<=floor)rc=EFS_ERR_STALE;
+@@ -391,32 +396,32 @@ int server_put_stream_begin(struct efsd_server *s,const uint8_t uuid[16],uint32_
+ int server_put_stream_seal(struct efsd_server *s,const uint8_t uuid[16],uint32_t epoch,uint32_t shard,uint64_t seq)
+ {
+     if(!epoch || !seq)return EFS_ERR_INVAL;
+-    char path[EFS_MAX_PATH+80];pthread_mutex_t *mu;
++    char path[EFS_MAX_PATH+80];STRIPE_T *mu;
+     int rc=stream_floor_path(s,uuid,epoch,shard,path,&mu);if(rc!=EFS_OK)return rc;
+     unsigned stripe=(unsigned)(mu-put_session_mu);
+     /* An epoch below the durable session floor is refused by the session gate
+      * for every seq: no certificate is needed, and writing one would leak it. */
+-    char spath[EFS_MAX_PATH+80];pthread_mutex_t *smu;uint32_t sfloor=0;
++    char spath[EFS_MAX_PATH+80];STRIPE_T *smu;uint32_t sfloor=0;
+     rc=storage_fence_path(s,uuid,spath,&smu);if(rc!=EFS_OK || smu!=mu)return EFS_ERR_INVAL;
+-    pthread_mutex_lock(mu);uint64_t old=0;rc=storage_fence_read(spath,uuid,&sfloor);
++    pthread_rwlock_wrlock(mu);uint64_t old=0;rc=storage_fence_read(spath,uuid,&sfloor);
+     if(rc==EFS_OK && epoch<sfloor)rc=session_floor_durable((unsigned)(mu-put_session_mu),spath,uuid,sfloor);
+-    if(rc==EFS_OK && epoch<sfloor){pthread_mutex_unlock(mu);return EFS_OK;}
+-    if(rc!=EFS_OK){pthread_mutex_unlock(mu);return rc;}
++    if(rc==EFS_OK && epoch<sfloor){pthread_rwlock_unlock(mu);return EFS_OK;}
++    if(rc!=EFS_OK){pthread_rwlock_unlock(mu);return rc;}
+     if(rc==EFS_OK)rc=stream_floor_read(path,uuid,epoch,shard,&old);
+-    if(rc==EFS_OK && seq<=old && sealed_durable(stripe,path,uuid,seq)){pthread_mutex_unlock(mu);return EFS_OK;}
++    if(rc==EFS_OK && seq<=old && sealed_durable(stripe,path,uuid,seq)){pthread_rwlock_unlock(mu);return EFS_OK;}
+     if(rc==EFS_OK && seq>old){
+         uint8_t b[PUT_STREAM_CERT_BYTES];stream_cert_fill(b,uuid,epoch,shard,seq);
+         rc=fence_write(path,b,sizeof(b));
+     }
+     if(rc==EFS_OK)rc=put_session_sync_parents(path);
+     if(rc==EFS_OK)sealed_note(stripe,path,uuid,seq>old?seq:old);
+-    pthread_mutex_unlock(mu);return rc;
++    pthread_rwlock_unlock(mu);return rc;
+ }
+ int server_put_stream_floor(struct efsd_server *s,const uint8_t uuid[16],uint32_t epoch,uint32_t shard,uint64_t *floor)
+ {
+-    char path[EFS_MAX_PATH+80];pthread_mutex_t *mu;
++    char path[EFS_MAX_PATH+80];STRIPE_T *mu;
+     if(!floor)return EFS_ERR_INVAL;
+     *floor=0;int rc=stream_floor_path(s,uuid,epoch,shard,path,&mu);if(rc!=EFS_OK)return rc;
+-    pthread_mutex_lock(mu);rc=stream_floor_read(path,uuid,epoch,shard,floor);pthread_mutex_unlock(mu);
++    pthread_rwlock_wrlock(mu);rc=stream_floor_read(path,uuid,epoch,shard,floor);pthread_rwlock_unlock(mu);
+     return rc;
+ }
+diff --git a/src/server/put_upload.c b/src/server/put_upload.c
+index 103d386fa..fe4da38b6 100644
+--- a/src/server/put_upload.c
++++ b/src/server/put_upload.c
+@@ -15,6 +15,24 @@
+ #include <unistd.h>
+ #include "efs/telemetry.h"
+ 
++/* grok-7 #653 W1d scratch candidate: same-slot lock (store_nvme.c:10-13). With the stripe
++ * rwlock held shared, a resent copy of one fragment can overlap its first copy. This lock
++ * covers one slot (export, ino, ci, fi, object generation) from before the first-write proof
++ * and the root walk through the end of the store, so the second copy finds the first. */
++#define PUT_SLOT_LOCKS 4096u
++static pthread_mutex_t put_slot_mu[PUT_SLOT_LOCKS];
++static pthread_once_t put_slot_once=PTHREAD_ONCE_INIT;
++static void put_slot_init(void){for(unsigned i=0;i<PUT_SLOT_LOCKS;i++)pthread_mutex_init(&put_slot_mu[i],NULL);}
++static pthread_mutex_t *put_slot_lock(const struct efs_frag_id *f)
++{
++    uint64_t h=14695981039346656037ull;
++    const uint64_t v[]={f->export_id,f->ino,f->chunk_index,f->fragment_index,f->chunk_generation};
++    for(unsigned i=0;i<5;i++){h^=v[i];h*=1099511628211ull;}
++    pthread_once(&put_slot_once,put_slot_init);
++    pthread_mutex_t *mu=&put_slot_mu[h&(PUT_SLOT_LOCKS-1)];
++    pthread_mutex_lock(mu);return mu;
++}
++
+ /* The one data PUT path (K13): every fragment names an ADMITTED ticket.
+  * Ticket authority is read before taking the local write guard. Holding the
+  * guard over a metadata RPC can deadlock a Raft apply waiting to seal it.
+@@ -166,7 +184,9 @@ static int put_upload(struct efsd_server *s,const uint8_t *body,uint32_t bytes,
+             .shard=efs_kv_lane_shard(ticket.ino,ticket.ci%EFS_META_LANES),.seq=ticket.id.seq};
+         memcpy(stream.uuid,ticket.id.client_uuid,16);
+         efs_tls_put_first_ctx=&stream;
++        pthread_mutex_t *slot=put_slot_lock(&fid);
+         rc=efs_store_put(&store,&fid,data,ticket.fragment_len,ticket.checksums[fi]);
++        pthread_mutex_unlock(slot);
+         efs_tls_put_first_ctx=NULL;
+         efs_tls_retire_mark=EFS_RETIRE_MARK_NONE;
+         efs_tls_path_hint=-1;
+diff --git a/src/server/writer.c b/src/server/writer.c
+index acccb723c..72fc4e279 100644
+--- a/src/server/writer.c
++++ b/src/server/writer.c
+@@ -182,6 +182,9 @@ static uint32_t pick_write_path(struct writer_job *job, int existing)
+ 
+ static int run_job(struct writer_job *job)
+ {
++#ifdef W1D_TEST_STALL
++    extern void w1d_test_stall(void); w1d_test_stall(); /* scratch test hook, test build only */
++#endif
+     EFS_METRIC_SCOPE(EM_WRITER_RUN);
+     int rc = EFS_OK;
+     if (job->measure) job->started_us = efs_iostats_now_us();
+diff --git a/tests/test_put_orphan_server.c b/tests/test_put_orphan_server.c
+index 95c14b30a..92f8e55bf 100644
+--- a/tests/test_put_orphan_server.c
++++ b/tests/test_put_orphan_server.c
+@@ -184,7 +184,7 @@ int main(void)
+     assert(server_put_orphan_delete(&server, two, sizeof(two), &br) == EFS_OK);
+     assert(proof_calls == 1 && br.item_rc[0] == EFS_ERR_STALE && br.item_rc[1] == EFS_OK && deletes == 1);
+     char cert[EFS_MAX_PATH + 80];
+-    pthread_mutex_t *mu;
++    pthread_rwlock_t *mu;
+     assert(!stream_floor_path(&server, expected.id.client_uuid, 3, sh, cert, &mu));
+     assert(!unlink(cert));
+     *strrchr(cert, '/') = 0;
+diff --git a/tests/test_put_seq_floor.c b/tests/test_put_seq_floor.c
+index 5aca7321d..9108e69e9 100644
+--- a/tests/test_put_seq_floor.c
++++ b/tests/test_put_seq_floor.c
+@@ -98,7 +98,7 @@ int main(int argc,char **argv)
+     before=sync_calls;assert(!server_put_stream_seal(&server,uuid,EP,SH,want+1));
+     assert(sync_calls-before>=5&&floor_of(&server)==want+1);
+     /* A corrupt certificate refuses (fail closed) and is not replaced by a lower floor. */
+-    char path[EFS_MAX_PATH+80];pthread_mutex_t *m;
++    char path[EFS_MAX_PATH+80];pthread_rwlock_t *m;
+     assert(!stream_floor_path(&server,uuid,EP,SH,path,&m));
+     int fd=open(path,O_WRONLY);assert(fd>=0);uint8_t bad=255;assert(pwrite(fd,&bad,1,30)==1&&!close(fd));
+     assert(put(&server,1000)==EFS_ERR_IO&&server_put_stream_seal(&server,uuid,EP,SH,30)==EFS_ERR_IO);
+diff --git a/tests/test_put_storage_fence.c b/tests/test_put_storage_fence.c
+index 23b144880..ebb085f4f 100644
+--- a/tests/test_put_storage_fence.c
++++ b/tests/test_put_storage_fence.c
+@@ -33,7 +33,7 @@ int main(void)
+     pthread_t thread;assert(!pthread_create(&thread,NULL,fencer,NULL));
+     pthread_mutex_lock(&progress_mu);while(!started)pthread_cond_wait(&progress_cv,&progress_mu);assert(!finished);pthread_mutex_unlock(&progress_mu);
+     /* A fence cannot seal while the old write owns the guard. */
+-    char path[EFS_MAX_PATH+80];pthread_mutex_t *mu;uint32_t floor=99;
++    char path[EFS_MAX_PATH+80];pthread_rwlock_t *mu;uint32_t floor=99;
+     assert(!storage_fence_path(&server,uuid,path,&mu));assert(!storage_fence_read(path,uuid,&floor)&&!floor);
+     server_put_session_end(&guard);server_put_session_end(&guard);assert(!pthread_join(thread,NULL));assert(finished&&!fence_rc);
+     assert(server_put_session_begin(&server,uuid,1,&guard)==EFS_ERR_STALE&&!guard.locked);
+diff --git a/tests/test_put_stream_sweep.c b/tests/test_put_stream_sweep.c
+index 5b99228a2..8c04b6020 100644
+--- a/tests/test_put_stream_sweep.c
++++ b/tests/test_put_stream_sweep.c
+@@ -77,7 +77,7 @@ int main(void)
+     /* d: crash after the session certificate, before the sweep. */
+     seal_all(W,1,2);plant_tmp(W,2);
+     uint8_t c[PUT_SESSION_CERT_BYTES]={0};memcpy(c,"EPF1",4);memcpy(c+4,W,16);c[23]=2;efs_hash(c,24,c+24);
+-    char path[EFS_MAX_PATH+80];pthread_mutex_t *m;assert(!storage_fence_path(&server,W,path,&m));
++    char path[EFS_MAX_PATH+80];pthread_rwlock_t *m;assert(!storage_fence_path(&server,W,path,&m));
+     assert(!fence_write(path,c,sizeof(c)));
+     hex(W,h);assert(count(h)==5);
+     server_put_stream_sweep_all(&server);
+diff --git a/tests/test_put_upload_server.c b/tests/test_put_upload_server.c
+index 0594d6d68..395a7b693 100644
+--- a/tests/test_put_upload_server.c
++++ b/tests/test_put_upload_server.c
+@@ -42,7 +42,7 @@ static int store(void *ctx,const struct efs_frag_id *id,const uint8_t *data,uint
+  assert(ctx==&server&&id->ino==expected.ino&&id->chunk_generation==expected.object&&id->inode_generation==(rebuild_mode?0u:7u));
+  assert(id->fragment_index==0&&bytes==expected.fragment_len&&data[0]==91&&sum[0]==expected.checksums[0][0]);
+  /* K133: a ticketed store runs under the uuid stripe mutex the seal takes. */
+- if(!rebuild_mode){char gp[EFS_MAX_PATH+80];pthread_mutex_t *gm;assert(!storage_fence_path(&server,expected.id.client_uuid,gp,&gm));assert(pthread_mutex_trylock(gm)==EBUSY);}
++ if(!rebuild_mode){char gp[EFS_MAX_PATH+80];pthread_rwlock_t *gm;assert(!storage_fence_path(&server,expected.id.client_uuid,gp,&gm));assert(pthread_rwlock_trywrlock(gm)==EBUSY);}
+  assert(efs_tls_path_hint==-1 && efs_tls_retire_mark==17);stores++;efs_tls_path_used=1;if(stopping==2)stopping=1;return store_rc;
+ }
+ void efs_store_nvme_bind(struct efs_store *st,struct efs_nvme_store *ctx,struct efsd_server *s,struct efs_export *ex)
+@@ -91,7 +91,7 @@ int main(void)
+  assert(!server_put_upload(&server,frame,bytes,&path)&&stores==5);
+  race_seal=1;assert(server_put_upload(&server,frame,bytes,&path)==EFS_ERR_STALE&&stores==5&&!export_refs);race_seal=0;
+  assert(server_put_upload(&server,frame,bytes,&path)==EFS_ERR_STALE&&stores==5);
+- {char sc[EFS_MAX_PATH+80];pthread_mutex_t *sm;assert(!stream_floor_path(&server,expected.id.client_uuid,2,efs_kv_lane_shard(expected.ino,0),sc,&sm));assert(!unlink(sc));*strrchr(sc,'/')=0;assert(!rmdir(sc));}
++ {char sc[EFS_MAX_PATH+80];pthread_rwlock_t *sm;assert(!stream_floor_path(&server,expected.id.client_uuid,2,efs_kv_lane_shard(expected.ino,0),sc,&sm));assert(!unlink(sc));*strrchr(sc,'/')=0;assert(!rmdir(sc));}
+  /* W154 rebuild of fragment 0 on node 1: the mark, not a ticket, decides. */
+  rebuild_mode=1;stores=0;
+  struct efs_meta_degraded mark={.ino=expected.ino,.inode_gen=7,.object_gen=expected.object,.chunk_index=0,.lane=0,.missing_mask=1};
+@@ -113,6 +113,6 @@ int main(void)
+  assert(server_rebuild_put(&server,rf,rb,&path)==EFS_ERR_INVAL&&mark_checks==3);
+  mark.missing_mask=1;server_degraded_mark_encode(rf+4,&mark);efs_put_upload_wr32(rf,2);
+  assert(server_rebuild_put(&server,rf,rb,&path)==EFS_ERR_INVAL);
+- free(rf);free(frame);char cert[EFS_MAX_PATH+80];pthread_mutex_t *mu;assert(!storage_fence_path(&server,expected.id.client_uuid,cert,&mu));assert(!unlink(cert));*strrchr(cert,'/')=0;assert(!rmdir(cert));*strrchr(cert,'/')=0;assert(!rmdir(cert));assert(!rmdir(root));
++ free(rf);free(frame);char cert[EFS_MAX_PATH+80];pthread_rwlock_t *mu;assert(!storage_fence_path(&server,expected.id.client_uuid,cert,&mu));assert(!unlink(cert));*strrchr(cert,'/')=0;assert(!rmdir(cert));*strrchr(cert,'/')=0;assert(!rmdir(cert));assert(!rmdir(root));
+  puts("ticketed PUT receiver: exact frame/checksum, ADMITTED-only authority without a per-fragment lane view, IO retention, exact retry, revoke-before-store floor and no acknowledgement while stopping (K34) PASS; rebuild PUT authorized only by the exact degraded mark PASS");
+ }
