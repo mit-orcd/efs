@@ -328,8 +328,8 @@ counts and sampled contents after recovery. Four billion falls short of 2³².
 
 D164–D165 direct newly measured defects to the 1.0 limitations and 1.2 fixes.
 D166 explicitly includes reader performance and the zero-fragment layout in
-1.1 design. Reconcile the older labels on K422 and K424 before scheduling
-fixes. This page changes no verdict or release assignment.
+1.1 design. The labels on K422 and K424 were reconciled in wave 1239: both are
+1.1 (D166), with what 1.1 does not fix carried to 1.2 by name. This page changes no verdict or release assignment.
 
 | Row | What a user can observe, and what the evidence supports |
 | --- | --- |

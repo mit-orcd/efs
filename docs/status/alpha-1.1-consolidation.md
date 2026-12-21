@@ -18,6 +18,8 @@ and the qualification still owed on the release tree.
 
 ## December 6 proposal: compact span payloads
 
+**Status (wave 1243, fable's review of Astra's second scope review, Dec 21): A11-G is not in 1.1 by D169 (b); reconsidered with packed containers in 1.3 if the 1.1 layout leaves space or write amplification open. The proposal below is kept as history.**
+
 [Proposed A11-G gate and release summary](alpha-1.1-compact-span-gate.md) adds
 compact physical payloads for existing immutable spans to the Alpha 1.1 plan.
 It preserves 128 KiB logical chunks, 2+1 protection and fsync durability; it
@@ -176,8 +178,8 @@ Implementation procedure for the assigned agent:
    guides and applicable K171/K249 ownership contracts. Do not implement an
    already-landed optimization or infer runtime order from an absent graph edge.
 2. Work on one K at a time in an isolated branch. All three touch `write.c`;
-   coordinate ownership instead of editing it concurrently. Recommended sequence:
-   K258 discovery, K257 rolling pipeline, K259 snapshot locks; rebase and rerun
+   coordinate ownership instead of editing it concurrently. Sequence (wave 1243, fable's review of Astra's second scope review, Dec 21):
+   K257 rolling pipeline in 1.1; K258 discovery and K259 snapshot locks follow in 1.3 (D89, kept by D169); rebase and rerun
    affected gates after each integration. Keep independent baseline evidence.
 3. After step 0 and source-work review, retain a baseline summary and write the ownership/lock/budget
    contract and deterministic failing performance oracle specified in the row.
@@ -191,7 +193,7 @@ Implementation procedure for the assigned agent:
    parallelism, idle-first dispatch, per-inode locks and clean-file fast paths
    are already present. Do not remove the second flush pass without preserving
    its exact concurrent-write entry obligations. These are local changes to the
-   existing design, not authorization to start A11-G or broad consolidation.
+   existing design, not authorization to start A11-G (not in 1.1 by D169 (b); reconsidered with packed containers in 1.3 if the 1.1 layout leaves space or write amplification open) or broad consolidation.
 5. Add a committed standalone ordinary-file reproducer using explicit
    `pwrite`/`fsync`/`close`/reopen/readback, controlled concurrency and seeded byte
    patterns. Cover single 4 KiB write+fsync; sequential multi-chunk writes;
@@ -462,7 +464,7 @@ mixed-build running cluster is required.
 - [ ] User-blocking K257 (K258 and K259 are 1.3 since wave 535, (wave 1239, fable's review of Astra's 1.1-1.4 scope feedback, Dec 21)) meets its implementation, safety,
   before/after and independent-review gates on the final integrated source.
   Each remains OPEN until its evidence is accepted; explicit scope decisions
-  are required for any deferral. These are separate from compact-span A11-G.
+  are required for any deferral. These are separate from compact-span A11-G, which is not in 1.1 by D169 (b); reconsidered with packed containers in 1.3 if the 1.1 layout leaves space or write amplification open (wave 1243, fable's review of Astra's second scope review, Dec 21).
 
 - [ ] [K260](k/K260.md), measured first (D169, wave 1241): a write-speed gain beyond the spread with its red-before, or a recorded scope decision. ~~[K261](k/K261.md) and [K274](k/K274.md)~~ are not 1.1 exit items (wave 1239, fable's review of Astra's 1.1-1.4 scope feedback, Dec 21). Were moved here by
   [D95](decisions.md#d95--k260-k261-and-k274-move-to-alpha-11-user-dec-9): each shows a write-speed gain beyond the
@@ -471,7 +473,7 @@ mixed-build running cluster is required.
 - [ ] ~~Automatic fencing of a silent session~~: alpha 1.2 by D157 ([K402](k/K402.md) says so) (wave 1239, fable's review of Astra's 1.1-1.4 scope feedback, Dec 21). Was: automatic fencing of a silent session (design at tag `archive/k129-auto-fence`), the fix
   [D103](decisions.md#d103--k294-is-the-published-limit-p25-kept-d102-withdrawn-automatic-fencing-goes-to-alpha-11-delegated-by-the-user-to-fable-questions-dec-10) defers for [K294](k/K294.md), P25 and [K129](k/K129.md): built, or a recorded scope decision.
 
-- [ ] Proposed A11-G compact-span work has an explicit scope decision and, if
+- [ ] ~~Proposed A11-G compact-span work~~: not in 1.1 by D169 (b); reconsidered with packed containers in 1.3 if the 1.1 layout leaves space or write amplification open (wave 1243, fable's review of Astra's second scope review, Dec 21). Was: proposed A11-G compact-span work has an explicit scope decision and, if
   included, satisfies its [G0–G6 gates](alpha-1.1-compact-span-gate.md). Deferral
   requires a recorded release-scope decision; it is not a PASS or waiver of A11-A–F.
 - [ ] A11-A through A11-F complete, with every listed lifecycle and authority
@@ -510,5 +512,5 @@ extension points for them without implementing speculative compatibility layers.
 - K256 measurement (fable, Dec 20, wave 1233): create rate by metadata-leader placement over RDMA, without other runs on the hosts; physical hosts only, both leaders and the mount's member recorded per run. Not a gate test; the fix is VERIFIED on test_raft at d6c2a095ec2a.
 - K106 / K401: hedge reads to the other fragments before the 5 s mark a stopped member gets, so a read() does not pause about 5 s once when one of three members stops answering without closing its connections. Starting data: Astra's K401 run, about 4.9 s (instrumented build on devel eb34b7428), 2.4 s with the K401 hint. A candidate, not a commitment.
 - (alpha 1.2 by D157, (wave 1239, fable's review of Astra's 1.1-1.4 scope feedback, Dec 21)) K388 range layer (claude/k388-1.0, 6f51890cf; bundle efs-bundles/k388-1.0-6f51890cf.bundle, branch kept): moved from 1.0 by fable's ruling (wave 1059). It lands with P.1 and P.2 as one feature, after these review findings are resolved (answers on claude/k388-design-20261217, 769e0df34). Claim 2 is a design defect to resolve first: a publication applied in the lane group is validated against inode-group state, with nothing ordering the two, so replicas and replay can disagree. Claims to fix first: 1 (a second TAKE fails PROTO, inode_rpc.c:2569), 3 (STATUS/RETIRE with nspan), 4 (a span read before the length check; branch only), 5 (range keys never purged), 6 (release_asked releases i+1 times), 7 (a process-wide sequence), 9 (overflow in efs_publication_file_span), 10 (nspan 0 skips the range check). Claim 8 (SESS_RANGE group check) is unverified. The client write path must call it, which is not on the branch; about 12 working days to a merge request was estimated in 1.0 terms.
-- (alpha 1.2 by D157, (wave 1239, fable's review of Astra's 1.1-1.4 scope feedback, Dec 21)) K388 P.2 / [D154](decisions.md): first-share ordering of overlapping writes from two mounts, by option B (reply dispatcher with a deadline, deferred completion in the recall watcher, quiesce() bounded by the per-call budget). A commitment for 1.1. Depends on K329 (a)+(b) landing first and on K417's outcome for the wait budget; conditions on K388's row (wave 1048).
+- (alpha 1.2 by D157, (wave 1239, fable's review of Astra's 1.1-1.4 scope feedback, Dec 21)) K388 P.2 / [D154](decisions.md): first-share ordering of overlapping writes from two mounts, by option B (reply dispatcher with a deadline, deferred completion in the recall watcher, quiesce() bounded by the per-call budget). A commitment for 1.2. Depends on K329 (a)+(b) landing first and on K417's outcome for the wait budget; conditions on K388's row (wave 1048).
 - K414 / [D153](decisions.md): a mount option to keep retrying start-up past the 35 s bound when no member is ready. A candidate, not a commitment.

@@ -60,7 +60,11 @@ gain cannot clear that bar, stop and address the measured bottleneck.
    heartbeats, populated AppendEntries and their semantic replies consistently.
    Keep clients, elections and snapshot transfer fixed across the comparison.
 6. Change inline sends, pool size, batching, pipeline depth and polling one
-   at a time. Report the cost in CPU and the slow voter’s backlog.
+   at a time. Report the cost in CPU and the slow voter’s backlog. One optional
+   experiment: doorbell batching (several work requests per `ibv_post_send`,
+   `src/common/rdma.c:1554`; receives are reposted singly at line 748), run only
+   if the baseline shows a per-post cost. The 1.3 trace IDs ([K303](k/K303.md)) must
+   also be made without FUSE, for the isolated metadata tests (wave 1243, fable's review of Astra's second scope review, Dec 21).
 7. Require the [failure tests](alpha-1.4-metadata-replication-appendix.md#failure-tests), mounted regressions and a
    demonstrated return to TCP on the same stores. Compare the result with
    the existing RDMA path before recommending any default change.
