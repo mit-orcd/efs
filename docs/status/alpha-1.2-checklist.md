@@ -64,7 +64,7 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K383](k/K383.md) | VERIFIED | yes | K-row Owed / review #3649 | VERIFIED for the 1.0 check. In 1.2, observe live `efs-mgmt status` during the mounted four- and six-member restarts with K379. |
 | [K393](k/K393.md) | VERIFY | no | D164 | Which deadline (constant, value, where set); for a sample of the 2,025 single-attempt cases, how long the third member took to answer that PUT and where. No deadline is raised as a fix. |
 | [K397](k/K397.md) | OPEN | no | D164 | K395's cause (this row's EIO); the retry figures for the title's minutes; the overshoot past 30 s goes to K417. |
-| [K399](k/K399.md) | VERIFY | no | D164 | the user's merge yes for claude/k399-check-quorum f3aaaafa0; the mounted face (no hook yet) and the effect on K367 after. |
+| [K399](k/K399.md) | VERIFY | no | D164 | the mounted face (no hook yet) and the effect on K367 after. |
 | [K426](k/K426.md) | OPEN | no | D164 | rerun test_b6_room_claimant alone in a loop on one host to get the rate; trace which claim succeeded and whether the bytes fit. |
 | [K427](k/K427.md) | OPEN | no | D164 | the path K89's fix does not cover, or a regression; per-call samples, and leader placement held the same between TCP and RDMA. |
 
