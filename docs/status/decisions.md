@@ -29,16 +29,24 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
-## D172 — The 1.4 metadata-only test cluster skips storage fencing under a format-time marker (user, Dec 21)
+## D173 — The metadata cluster is to be startable without FUSE and fragment storage, with the code organized that way (user, Dec 21)
+
+Relayed by fable. The user's words, typed in fable's session: "you know i like to be able to start the metadata database cluster without the fuse and fragment storage, i believe if we are able to run it isiolated and even organize the oe this way, its going to be much ewasier to improve" (fable reads "oe" as "code").
+
+Effect: starting only the metadata cluster is a supported way to run it, not a test-only path, and the code structure follows the same line. [D172](#d172--the-metadata-only-cluster-skips-storage-fencing-under-a-format-time-marker-user-dec-21)'s fencing choice stands and fits.
+
+Not decided: which release takes the code reorganization, and whether a cluster that holds file data ever runs with separate metadata members. No implementation is started; fable queued Astra a source-only study (A14-SEAM) of the calls between metadata code and fragment storage, a narrow interface and the order of steps.
+
+## D172 — The metadata-only cluster skips storage fencing under a format-time marker (user, Dec 21)
 
 Relayed by fable. Question: "For the 1.4 test cluster, take my smaller change instead of Astra's redesigned fencing?" The user's answer, typed in fable's session: "Smaller change".
 
 What it means ([fable's review](../../review-20261217/out/a14-session-fencing-review.md), section A):
 
-- A marker written at format time says "this store never holds file data". It is checked at start and at join: a normal `efsd` refuses a marked store, and the test cluster refuses a normal one.
+- A marker written at format time says "this store never holds file data". It is checked at start and at join: a normal `efsd` refuses a marked store, and a metadata-only member refuses a normal one.
 - With the marker, `server_put_session_fence` and `host_storage_fence_members` succeed without doing anything.
 - `cluster_nodes.bin` moves to the member's control directory. File-data requests are refused at dispatch and at the local calls.
-- `BEGIN`, `FENCE_LOC`, `ACK`, `FINISH` and the existing coordinator stay unchanged. This is a test-only start path, not an operator mode.
+- `BEGIN`, `FENCE_LOC`, `ACK`, `FINISH` and the existing coordinator stay unchanged. The start path is more than a test fixture: see D173.
 
 Not decided: [Astra's owner-driven barrier](../../review-20261217/out/a14-session-fencing.md), an input to [K402](k/K402.md)'s design; RDMA for fence traffic; a fencing journal.
 

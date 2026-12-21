@@ -38,13 +38,14 @@ that time depends on replication.
 ## 2. Isolate the metadata subsystem
 
 Use [`efs-bench --meta`](../../src/client/efs_bench.c) without `--size`.
-It already runs without FUSE. Add a test-only server startup path that runs
-the production metadata handlers, sessions, Raft, synchronous log, database,
+It already runs without FUSE. Add a way to start the metadata cluster alone,
+without FUSE and fragment storage, with the code organized along the same line
+([D173](decisions.md)). It runs the production metadata handlers, sessions, Raft, synchronous log, database,
 snapshots and recovery without fragment servers or erasure coding. Fail the
 test on any attempted fragment I/O. Replay the same trace through a mount
 and verify results after cold restart. [Fixture design and command](alpha-1.4-metadata-replication-appendix.md#isolation-fixture)
 
-Session fencing in this fixture is decided: [D172](decisions.md) skips the
+Session fencing in the metadata-only cluster is decided: [D172](decisions.md) skips the
 storage round under a format-time marker and leaves the rest of the
 revocation unchanged.
 
