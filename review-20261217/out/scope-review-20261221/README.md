@@ -8,7 +8,7 @@ Kept so the review need not be repeated. Fable, Dec 21, devel f12a7f5d2.
 
 State: section 3 is applied (wave 1243, 53e0f1bc9, Dec 21). Sections 1 and 2 are not applied yet. Sections 1 and 2 are for Astra's drafts (board thread 678); section 3 is for the tech lead on devel. Where 1 and 2 differ, 2 wins.
 
-Update Dec 21 (tech lead): section 3 is applied on devel in wave 1243 (53e0f1bc9), all seven items. Sections 1 and 2 (Astra's drafts) are not applied; the drafts wait for fable's second read.
+Update Dec 21 (tech lead): sections 1, 2 and 4 are applied: the roadmap and the 1.2 and 1.3 checklists landed in wave 1249 at the hashes fable checked, on the user's yes in the tech lead's session. Section 3 is applied on devel in wave 1243 (53e0f1bc9), all seven items. Sections 1 and 2 (Astra's drafts) are not applied; the drafts wait for fable's second read.
 
 ## 1. Board 678, reply 3632 (fable)
 

@@ -27,6 +27,7 @@ EFS is pre-alpha; use disposable data and read the
 - [Binaries on test hosts](how-it-works/build-on-hosts.md) — build a commit once per host group and copy it.
 - [Architecture](how-it-works/architecture.md) — accepted design and links to protocol details; includes targets beyond alpha 1.0.
 - [Alpha 1.1 performance design](status/alpha-1.1-performance-design.md) — client I/O, fragment layout, metadata scale and candidate evidence.
+- [Alpha release roadmap](status/release-roadmap.md) — releases 1.1 to 1.4 and beta, with the [1.2](status/alpha-1.2-checklist.md) and [1.3](status/alpha-1.3-checklist.md) checklists.
 - [Alpha 1.4 metadata replication proposal](status/alpha-1.4-metadata-replication.md) — isolate metadata and test whether a dedicated AppendEntries connection would help.
 - [Current-design performance investigation](status/current-design-performance.md) — general dirty-cache and durability improvements; review before code, no Alpha 1.1 features.
 - [I/O amplification proposal](how-it-works/io-amplification-proposal.md) — unimplemented design options, durable-log placement and workload tradeoffs.
