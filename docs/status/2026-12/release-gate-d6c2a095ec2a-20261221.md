@@ -50,7 +50,10 @@ k22-leader-admission). K22 and K108 block and are VERIFIED; K109 and K113 do not
 
 | Attempt | Cause |
 | --- | --- |
-| Q3R, Q6R, Q9R (fstor007); Q3T, Q6T, Q9T third copies (fstor007) | mount path too long: `efs-fuse` refuses ([K432](../k/K432.md)) in k269-getattr-reuse |
+| Q3R, Q6R, Q9R (fstor007) | mount path too long: `efs-fuse` refuses ([K432](../k/K432.md)) in k269-getattr-reuse |
+| Q6T third copy (fstor007) | the same refusal in k269-getattr-reuse; also d4-progress and its cascade, see below |
+| Q3T third copy (fstor007) | the same refusal; k269-getattr-reuse is its only failing gate |
+| Q9T third copy (fstor007) | the same refusal; k269-getattr-reuse is its only failing gate |
 | OR and OT (fcstor003) | the same refusal |
 | SIR attempt 1 (node9901) | EFS_STORE_ROOT not set, 0 s |
 | SIR attempt 2 (node9901) | K432, 14 s |
@@ -60,6 +63,10 @@ k22-leader-admission). K22 and K108 block and are VERIFIED; K109 and K113 do not
 
 The third Q6T copy also missed d4-progress's drain bound: load from another user of the host ([K147](../k/K147.md),
 known errors). Its later failures are a harness cascade (K433).
+
+The Q3T and Q9T failures were found when this table was built, after fable's ruling on Q6T, and fable then ruled them
+excluded whole on the same ground. They show the k269 refusal without a d4-progress failure before it, and no cascade
+followed: every later gate passed in both.
 
 ## 4. NOTRUN
 
@@ -92,4 +99,8 @@ items, K283C's trigger, and the traceback of `test_k236_cross_mount`.
 - fcstor004, `/data1/01/`: gate-d6c2a095ec2a-f004g (no group finished there), -sit, -sit-smoke, -sit-store, -sit-tmp, sitt;
   `/tmp/efs/runs/`: -f004, -f004g, -sit.
 - xefs2: gate-d6c2a095ec2a-sant.
-- The build trees under each host's source root, and the step 8 stores and bin dirs.
+- Step 8, both clusters stopped cleanly and released: stores `/data1/14/m1` on fcstor007 to 009 and `/data1/03/m2` on
+  fcstor011 to 013; bin dirs `/tmp/efs/bin/d6c2a095ec2a-standing-medium1-<host>` and `-medium2-<host>` there; on fstor007
+  `/data1/efs/bin/d6c2a095ec2a-standing-medium1-fstor007` and `-medium2-fstor007`; logs under `/tmp/efs/logs/d6c2a095ec2a/`
+  and, on fstor007, `/data1/efs/logs/d6c2a095ec2a/`.
+- The build trees under each host's source root.
