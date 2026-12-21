@@ -560,8 +560,9 @@ Historical October 22 legend (retained):
 | K434 | metadata_route_smoke aborts on its first LOOKUP reply: it expects the size of a smaller reply structure | test tool, wire structure size | OPEN | no | [K434](k/K434.md) |
 | K435 | a storage member keeps one small seal file for every client session ever fenced or closed, and never removes it | storage member, session seal files, space and start-up work | OPEN | no | [K435](k/K435.md) |
 | K436 | EFS_RAFT_OBS prints rtt_avg as if it were a round trip; it is the time of a whole batch divided by its frames | diagnostics, Raft sender statistics | OPEN | no | [K436](k/K436.md) |
+| K437 | test_bench_cli --smoke fails on Linux: a failing fsync stops efs-bench at store open, before the BENCH_FAIL line the test expects | test, benchmark failure report | OPEN | no | [K437](k/K437.md) |
 
-Current counts: 11 FIXED / 240 VERIFIED / 34 VERIFY / 12 CLOSED / 9 DECIDED / 130 OPEN (436 rows).
+Current counts: 11 FIXED / 240 VERIFIED / 34 VERIFY / 12 CLOSED / 9 DECIDED / 131 OPEN (437 rows).
 <!-- K-REGISTER:END -->
 
 
