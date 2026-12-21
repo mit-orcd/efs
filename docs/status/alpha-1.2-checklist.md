@@ -1,6 +1,6 @@
 # Alpha 1.2 checklist
 
-The 73 entries cover fixes, verification, limits with follow-up and completed obligations assigned to Alpha 1.2 by the latest decision or K-row disposition.
+The 74 entries cover fixes, verification, limits with follow-up and completed obligations assigned to Alpha 1.2 by the latest decision or K-row disposition.
 
 ## Fix open
 
@@ -26,6 +26,7 @@ The 73 entries cover fixes, verification, limits with follow-up and completed ob
 | [K423](k/K423.md) | OPEN | no | D164 | pack on arrival or pace small creates to the packer; the ENOSPC case shown on a mount; conditions per figure. |
 | [K425](k/K425.md) | OPEN | no | D164 | a reproducer (umount, then mount at once, in a loop) and the fix, either in efs_stop_start or by umount waiting for the exit. |
 | [K429](k/K429.md) | OPEN | no | D164 | bounded, paced retry with a cell counting retries per second under a permanent admit failure (red-before on base). |
+| [K435](k/K435.md) | OPEN | no | Fable, Dec 21 | seal files counted after many mounts, then removed under a proof that no late PUT of the session can arrive. |
 
 ## Verification owed
 
