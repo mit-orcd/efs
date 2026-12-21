@@ -422,9 +422,12 @@ int kv_seg_open(const char *path, struct kv_seg **out)
     }
     s->fd = open(path, O_RDONLY);
     if (s->fd < 0) {
+        /* K353: only ENOENT is absence; out of descriptors is not a missing segment. */
+        int e = errno;
         free(s->path);
         free(s);
-        return EFS_ERR_NOT_FOUND;
+        return e == ENOENT ? EFS_ERR_NOT_FOUND : e == EMFILE ? EFS_ERR_BUSY
+             : e == ENFILE ? EFS_ERR_NOMEM : EFS_ERR_IO;
     }
     fsz = lseek(s->fd, 0, SEEK_END);
     if (fsz < (off_t)KV_LSM_FOOTER_LEN) {
