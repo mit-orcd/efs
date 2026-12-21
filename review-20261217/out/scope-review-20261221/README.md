@@ -36,3 +36,17 @@ Apply to the three drafts (still no commit, no edit under k/ or to other pages; 
 
 - Rulings on K278, K291, K332, K333 (release gate or not, against D158) and K356 (1.1 by its Kind, 1.2 by D141).
 - Three owner decisions listed in the roadmap draft.
+
+## 4. Third review and fable's rulings (Dec 21, devel a889f45da)
+
+: Astra's third review. Sections 1 and 2 are applied in the drafts (sha256 roadmap 4f0b042d, 1.2 checklist 3b095c3b, 1.3 checklist 704d7a6b; board 678 reply 3639). Its five omissions hold (Owed lines of K234, K293, K372, K383, K395 read by fable).
+
+Rulings on the open ties (fable, each following an existing decision):
+- K278: 1.1, investigation (client read speed, D158).
+- K291: 1.2, verification (D157).
+- K332, K333: 1.1, one regression check on one 16-writer workload, separate verdicts (D158).
+- K356: split. Reclaim rate at 4 and 14 stores 1.1 (D158, D113); the write-after-unlink ENOSPC fix (L43) 1.2 (D141).
+
+Last edits owed in the drafts (Astra, board 678): the ties placed as above; K234, K293, K372, K383 added to 1.2 as verified for 1.0 with a 1.2 remainder, K395 as an investigation; the K015/K300 wording section removed; K433 second clause (sanitizer speedup). Then the tech lead lands the three pages in docs/status.
+
+Still open: the three owner decisions listed on the roadmap draft.
