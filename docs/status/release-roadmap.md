@@ -2,6 +2,7 @@
 
 | Release | Purpose | Governing decisions | Page | State |
 |---|---|---|---|---|
+| Alpha 1.0 | 2+1 on 3 to 16 servers | [D170](decisions.md) | [Release notes](../release-notes/alpha-1.0.md) · [Gate report](2026-12/release-gate-d6c2a095ec2a-20261221.md) | Released Dec 21, 2026 at d6c2a095ec2a |
 | Alpha 1.1 | Consolidation and requalification, storage engine, payload-only fragments with file-name headers, and client throughput work, including K260 measured first. D169 excludes A11-G compact span payloads from 1.1. | [D123, D157–D162, D166, D169](decisions.md) | [Consolidation](alpha-1.1-consolidation.md) · [Performance design](alpha-1.1-performance-design.md) | Design and qualification open |
 | Alpha 1.2 | Close deferred correctness fixes and verification, including published 1.0 limits | [D95, D123, D129, D154–D158, D164–D166](decisions.md) | [Checklist](alpha-1.2-checklist.md) | Review draft |
 | Alpha 1.3 | Packed fragment containers, FUSE io_uring qualification, observability and deferred performance investigations | [D89, D95, D110, D115, D118, D124, D166, D169](decisions.md) | [Checklist](alpha-1.3-checklist.md) | Review draft |

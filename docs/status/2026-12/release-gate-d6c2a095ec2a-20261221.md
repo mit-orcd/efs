@@ -5,7 +5,9 @@ d6c2a095ec2a1e48b3d21adad6650cb052bd5742; every counted binary prints that commi
 
 **Reading:** of the 143 rows that block alpha, 142 are VERIFIED and one, [K53](../k/K053.md), is CLOSED; none is open. No group in the set is left with an open product
 failure that blocks alpha. The unit gate (G) and the address-sanitizer group (SANA) are FAIL as groups; each red line
-is placed below. The verdict is not given here: it is fable's review and the user's yes.
+is placed below. **Verdict: accepted.** Fable's review
+found nothing that blocks, and the user answered "Yes, release 1.0" on Dec 21 with section 5's points shown
+([D170](../decisions.md)).
 
 ## 1. G first: FAIL on every host
 

@@ -1,10 +1,10 @@
-# Alpha 1.0 — POSIX subset (draft)
+# Alpha 1.0 — POSIX subset
 
 EFS provides a Linux FUSE mount. This page lists its filesystem operations,
 known deviations and the tests used to check them. A supported operation is
 not a claim that every failure or concurrency case is qualified.
 
-Alpha 1.0 is still in development. Read the
+Alpha 1.0 was released on Dec 21, 2026. Read the
 [release limitations](../release-notes/alpha-1.0.md) before using it.
 
 [Alpha guide](alpha-1.0-guide.md) · [Supported surface](alpha-1.0-surface.md) ·
@@ -196,7 +196,7 @@ writes on a healthy cluster. K38/K40 responsive-pressure fixes are merged
 (waves 9 and 19); K43 still records writer BUSY after coordinator SIGKILL,
 K48 an unexplained 95/96 listing after a replica halt, and W166 retains its
 stalled-follower/production-window gates. Later passes do not close those
-failures. See [release blockers](../release-notes/alpha-1.0.md#open-items-that-are-not-yet-limitations).
+failures. See [open defects](../release-notes/alpha-1.0.md#open-defects-and-known-errors).
 
 Also fixed in November and waiting for their run on the frozen candidate (VERIFY, not gaps): K159 (an open that meets a second replacement of the name returned `ESTALE`, about 0.6 per 1,000 renames), K161 (a create right after a successful `mkdir` of its parent), K164 and K166 (a create or rename into a hashed directory racing its `rmdir`), K156 (a `LOOKUP` of an existing directory returning `EIO`).
 

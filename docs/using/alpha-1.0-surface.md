@@ -1,6 +1,6 @@
-# Alpha 1.0 — supported surface and effective settings (draft)
+# Alpha 1.0 — supported surface and effective settings
 
-This reference lists the commands and settings intended for alpha 1.0.
+This reference lists the commands and settings of alpha 1.0.
 **In** means part of the release scope, not that qualification is complete;
 **out** means unsupported in alpha. An unsupported command may still exist in the binaries.
 

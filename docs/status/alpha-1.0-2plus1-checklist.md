@@ -1,9 +1,9 @@
 # Phase 1 — alpha 1.0: finish 2+1 on 3, 4 and larger clusters
 
-**User-directed release scope, October 22, 2026. Status: OPEN; no release
-candidate or topology acceptance recorded by this checklist.**
+**User-directed release scope, October 22, 2026. Status: RELEASED
+Dec 21, 2026 at d6c2a095ec2a ([D170](decisions.md), [gate report](2026-12/release-gate-d6c2a095ec2a-20261221.md)).**
 
-**Current state (Nov 12 documentation review, devel `01b5591dc`):** OPEN.
+**State at the Nov 12 documentation review (devel `01b5591dc`), kept as history:** OPEN.
 The former candidate `9bb50fe79` is superseded; scoped results remain tied to
 the source that ran. Use the generated K register below for current states
 and blocking flags, and the [acceptance matrix](stage1-acceptance-matrix-20261030.md)

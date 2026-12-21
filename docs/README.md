@@ -2,7 +2,7 @@
 
 Start with the [quick start](using/quickstart.md) to try EFS on one Linux
 machine, or the [user guide](using/alpha-1.0-guide.md) to operate a cluster.
-EFS is pre-alpha; use disposable data and read the
+EFS alpha 1.0 is an early release; use disposable data and read the
 [limitations](release-notes/alpha-1.0.md).
 
 ## Use EFS

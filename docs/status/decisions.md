@@ -29,6 +29,14 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+## D170 — Alpha 1.0 released at d6c2a095ec2a (user, Dec 21)
+
+The tech lead asked in the release session: "Release alpha 1.0 at d6c2a095ec2a, accepting K38 and the listed exceptions?" The user typed: "Yes, release 1.0".
+
+Shown with the question: K38 needs the user's own acceptance; G and SANA are FAIL as groups, with the red lines explained; Q3R, Q6R and Q9R rest on one valid attempt each; K283C, `rdma_memcheck` under valgrind and `test_fault_gate_list` did not run; OR counts as a pass with one 3.4 s report against 3.0 s; the published limits and known errors. The full list is section 5 of the [gate report](2026-12/release-gate-d6c2a095ec2a-20261221.md).
+
+Effect: the [release notes](../release-notes/alpha-1.0.md) are final and the tested commit is tagged `v1.0.0-alpha`, in the local repository only. Nothing is pushed. Not covered by this yes: a push, removal of run directories, and the merge of claude/standing-cluster-driver.
+
 ## D169 — Delegated scope decisions: K260 to alpha 1.1 measured first; A11-G not in 1.1; grok-keep in git (fable under the user's delegation, Dec 21)
 
 The user's words, typed in fable's session on Dec 21: "make changes and decide oin my behalf as you think it is most logical, comnit". Fable's decisions under it, each the user's to overturn:
