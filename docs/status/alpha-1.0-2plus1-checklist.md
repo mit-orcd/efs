@@ -144,7 +144,7 @@ Historical October 22 legend (retained):
 | K18 | Fold/GC data loss (W54, W38): distinct-host RDMA gate not run | correctness | VERIFY | yes | [K018](k/K018.md) |
 | K19 | GC final drain and lost-ledger reconciliation (W61, W62, W63) | reclaim correctness | VERIFIED | yes | [K019](k/K019.md) |
 | K20 | Capacity reporting wrong on any node count; silent protection debt (W42) | correctness | VERIFY | no | [K020](k/K020.md) |
-| K21 | Concurrent RDMA failures and blocked clean stop (W119, W65) | correctness / liveness | VERIFY | yes | [K021](k/K021.md) |
+| K21 | Concurrent RDMA failures and blocked clean stop (W119, W65) | correctness / liveness | VERIFIED | yes | [K021](k/K021.md) |
 | K22 | Raft follower memory and lag are not bounded (W23) | resource bound | VERIFIED | yes | [K022](k/K022.md) |
 | K23 | W71 hardware power-loss gate; W74 automatic repair; W123 crash recovery | durability scope | DECIDED | no | [K023](k/K023.md) |
 | K24 | W149 `EFS_KV_COMPACT_DIE` exits the daemon in normal builds | build hygiene / safety | VERIFIED | yes | [K024](k/K024.md) |
@@ -406,7 +406,7 @@ Historical October 22 legend (retained):
 | K280 | ftruncate() to the size the file already has returns EIO after 8 s under load | client, truncate path (efs_fuse_truncate_ino deadline); application-visible errno on a call that changes nothing | VERIFIED | yes | [K280](k/K280.md) |
 | K281 | A stale fragment copy that passes the member's record check hides a good copy in another root | member fragment read (src/server/store.c root scan); needs a duplicate fragment file | OPEN | no | [K281](k/K281.md) |
 | K282 | Repeated shrinking ftruncate() between appends returns EBUSY after 8 s and the file keeps its size | member truncate history (32 entries) and its sweep; application-visible errno, one mount; needs a loaded host (not reproduced on an idle one) | VERIFIED | yes | [K282](k/K282.md) |
-| K283 | Metadata calls fail with EIO behind an unresolved publication when commits are slow | member SURRENDER handler drives a publication's RESOLVEs serially; several drivers repeat them; application-visible errno | FIXED | yes | [K283](k/K283.md) |
+| K283 | Metadata calls fail with EIO behind an unresolved publication when commits are slow | member SURRENDER handler drives a publication's RESOLVEs serially; several drivers repeat them; application-visible errno | VERIFIED | yes | [K283](k/K283.md) |
 | K284 | After a flush refused with ENOSPC, another mount's read() of the file fails with EIO, also after space is freed | client read of a file with a refused flush on another mount; application-visible errno | VERIFIED | yes | [K284](k/K284.md) |
 | K285 | open() returns EIO while a mount holds bytes whose flush was refused with ENOSPC | client open of a file with retained refused bytes; application-visible errno | VERIFIED | yes | [K285](k/K285.md) |
 | K286 | stat() on another mount reports a size that read() does not return for a file whose first flush was refused | client attributes served from a refused owner's rights row; size without bytes | VERIFIED | yes | [K286](k/K286.md) |
@@ -558,7 +558,7 @@ Historical October 22 legend (retained):
 | K432 | efs-fuse refuses to mount with 'cannot establish safe-stop control channel' when $TMPDIR is too long for its control socket path | client mount start, stop-control endpoint | OPEN | no | [K432](k/K432.md) |
 | K433 | make_test_summary.sh cannot pass test-long's fault-unit lines: it runs make -n lines outside make, so test-fault-units' exports and prerequisites are lost | test runner (G part 1) | OPEN | no | [K433](k/K433.md) |
 
-Current counts: 12 FIXED / 237 VERIFIED / 36 VERIFY / 12 CLOSED / 9 DECIDED / 127 OPEN (433 rows).
+Current counts: 11 FIXED / 239 VERIFIED / 35 VERIFY / 12 CLOSED / 9 DECIDED / 127 OPEN (433 rows).
 <!-- K-REGISTER:END -->
 
 
