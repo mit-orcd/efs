@@ -1215,8 +1215,9 @@ bump (I16), reclaimed on a bounded window rather than kept per operation.
 
 **Storage members are sealed first** — before a shard's floor moves, a strict
 majority of the storage members durably seal the new floor and refuse later
-PUTs of the old session. A PUT that still lands on an unreached member is a
-harmless orphan, because publication is exclusively metadata-controlled (P3). Fencing a
+PUTs of the old session. An unreached member learns of the fence when
+it checks a PUT's ticket with the metadata group. A PUT confirmed just before
+that is a harmless orphan, because publication is exclusively metadata-controlled (P3). Fencing a
 partitioned-but-alive client is an availability sacrifice, never a safety
 one; the session epoch is the fencing token.
 
@@ -12735,10 +12736,13 @@ session authority for a client = shard hash(client_uuid) & 0xFFF
   the new floor: the member lets a PUT already in progress finish, then
   writes a synced certificate that survives a restart. The round needs a
   strict majority of the members and no explicit refusal; otherwise the fence
-  does not complete. A member that was not reached can still store a PUT of
-  the old session. That fragment is an orphan: the metadata authority rejects
-  its publication, so it never becomes visible (P3). The check reads the
-  member's own certificate, so a PUT needs no extra RPC
+  does not complete. Before it stores a fragment, a member also asks the
+  metadata group that owns the PUT's ticket whether the ticket is still
+  admitted; a member the round did not reach learns of the fence from that
+  answer and seals the epoch itself. It can still store a PUT whose ticket
+  was confirmed before that group fenced. Such a fragment is an orphan: the
+  metadata authority rejects its publication, so it never becomes visible
+  (P3). The session check itself only reads the member's own certificate
   ([K54](../status/k/K054.md), [K109](../status/k/K109.md)).
 - **The failure detector and the authority are separate roles:** heartbeat
   loss / connection death only decides *when* a session replacement may be

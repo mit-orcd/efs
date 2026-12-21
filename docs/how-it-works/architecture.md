@@ -1185,8 +1185,9 @@ bump (I16), reclaimed on a bounded window rather than kept per operation.
 
 **Storage members are sealed first** — before a shard's floor moves, a strict
 majority of the storage members durably seal the new floor and refuse later
-PUTs of the old session. A PUT that still lands on an unreached member is a
-harmless orphan, because publication is exclusively metadata-controlled (P3). Fencing a
+PUTs of the old session. An unreached member learns of the fence when
+it checks a PUT's ticket with the metadata group. A PUT confirmed just before
+that is a harmless orphan, because publication is exclusively metadata-controlled (P3). Fencing a
 partitioned-but-alive client is an availability sacrifice, never a safety
 one; the session epoch is the fencing token.
 
