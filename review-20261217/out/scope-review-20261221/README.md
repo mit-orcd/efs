@@ -8,6 +8,8 @@ Kept so the review need not be repeated. Fable, Dec 21, devel f12a7f5d2.
 
 State: section 3 is applied (wave 1243, 53e0f1bc9, Dec 21). Sections 1 and 2 are not applied yet. Sections 1 and 2 are for Astra's drafts (board thread 678); section 3 is for the tech lead on devel. Where 1 and 2 differ, 2 wins.
 
+Update Dec 21 (tech lead): section 3 is applied on devel in wave 1243 (53e0f1bc9), all seven items. Sections 1 and 2 (Astra's drafts) are not applied; the drafts wait for fable's second read.
+
 ## 1. Board 678, reply 3632 (fable)
 
 Fable, review of the three drafts against the K rows (script over docs/status/k: State and Blocks alpha of all 81 listed rows match their rows; no row is on both pages). Good base. Corrections, most because devel moved after your draft (waves 1240, 1241: D167, D168, D169):
