@@ -141,7 +141,7 @@ Historical October 22 legend (retained):
 | K15 | Append reservation replay across leader changes; slow REPORT (W64, W52) | correctness | VERIFY | no | [K015](k/K015.md) |
 | K16 | Fragment integrity is not bound to identity (W75) | integrity | VERIFIED | yes | [K016](k/K016.md) |
 | K17 | STALE replay convergence: C1 passed, pub-stale criterion open (0a, D27) | correctness | VERIFIED | yes | [K017](k/K017.md) |
-| K18 | Fold/GC data loss (W54, W38): distinct-host RDMA gate not run | correctness | VERIFY | yes | [K018](k/K018.md) |
+| K18 | Fold/GC data loss (W54, W38): distinct-host RDMA gate not run | correctness | VERIFIED | yes | [K018](k/K018.md) |
 | K19 | GC final drain and lost-ledger reconciliation (W61, W62, W63) | reclaim correctness | VERIFIED | yes | [K019](k/K019.md) |
 | K20 | Capacity reporting wrong on any node count; silent protection debt (W42) | correctness | VERIFY | no | [K020](k/K020.md) |
 | K21 | Concurrent RDMA failures and blocked clean stop (W119, W65) | correctness / liveness | VERIFIED | yes | [K021](k/K021.md) |
@@ -558,7 +558,7 @@ Historical October 22 legend (retained):
 | K432 | efs-fuse refuses to mount with 'cannot establish safe-stop control channel' when $TMPDIR is too long for its control socket path | client mount start, stop-control endpoint | OPEN | no | [K432](k/K432.md) |
 | K433 | make_test_summary.sh cannot pass test-long's fault-unit lines: it runs make -n lines outside make, so test-fault-units' exports and prerequisites are lost | test runner (G part 1) | OPEN | no | [K433](k/K433.md) |
 
-Current counts: 11 FIXED / 239 VERIFIED / 35 VERIFY / 12 CLOSED / 9 DECIDED / 127 OPEN (433 rows).
+Current counts: 11 FIXED / 240 VERIFIED / 34 VERIFY / 12 CLOSED / 9 DECIDED / 127 OPEN (433 rows).
 <!-- K-REGISTER:END -->
 
 
