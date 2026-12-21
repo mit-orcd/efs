@@ -2038,7 +2038,7 @@ Effect:
 6. Cost to state in the design note: with an even split the split point depends on the chunk's length, so a chunk that grows past 64 KiB, or within 64 to 128 KiB, is rewritten under a new name. That cost applies to append-heavy files.
 7. 1.1 also keeps from D161: the smaller checksum, dd with 1 MiB blocks close to the drive, and the speed work Grok measured (K339 one writer, K424 readers, small-file round trips and syncs, the PUT admission lock).
 8. The 1.1 design work is the design note's seven open points: callers that know generation and checksum, short fragments, the dropped bound digest, crash points, packed segments, old-layout refusal, and measurement with the real sync calls. Power loss, scrub and a real efsd were not measured for this layout.
-9. Owed before the design is final (K350): on node9900 (32 KiB stripe unit) and node9901 (16 KiB), fill a store with mixed 4 KiB-multiple lengths and count stranded free extents. If stranding shows, round up to the stripe unit on that host.
+9. Owed before the design is final (K350): on node9900 (32 KiB stripe unit) and node9901 (16 KiB), fill a store with mixed 4 KiB-multiple lengths and count stranded free extents. If stranding shows, round up to the stripe unit on that host. Done Dec 21 (wave 1242, [K350](../status/k/K350.md)): stranding not shown, rounding cost more padding on both hosts; 1.1 keeps 4 KiB lengths with no rounding (fable's ruling, the user's to overturn).
 10. Open with the user, not decided: whether the 2^32-items-per-node proof in 1.1 covers metadata items only. With one file per fragment, the data side cannot reach 2^32 items per node cheaply.
 
 Rows: K351 (split), K350, K422.
