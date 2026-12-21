@@ -101,8 +101,10 @@ items, K283C's trigger, and the traceback of `test_k236_cross_mount`.
 
 - fstor007, `/data1/efs/runs/`: gate-d6c2a095ec2a-rdma2, -rdma2-smoke, -rdma2-smoke2, -rdma2-store, -short, -orsolo;
   k3c, k3c-store, r2-logs.
-- node9900, `/data1/efs/runs/`: gate-d6c2a095ec2a-g, -gdir, -gdir2.
-- node9901, `/data1/efs/runs/`: gate-d6c2a095ec2a-sir, -sir2, -sir3, -sir4, -sir-ctl, -sir-smoke, -sir-smoke2, -store.
+- node9900 and node9901: nothing. On the user's yes (Dec 21, after the release) the three gate directories on node9900, the
+  ten on node9901 and `chain-mini` on node9901 were removed from `/data1/efs/runs/`; rows and pages that cite them keep
+  their figures, but the raw logs no longer exist. The removal's lists and logs are in
+  `~/orcd/scratch/efs/rm-gate-20261221-<host>/`.
 - fcstor006, `/data1/13/`: gate-d6c2a095ec2a-tcp, -tcp2, -tcp2-smoke, -tcp2-store, -tcp2-sbs-store, tcp2t; `/tmp/efs/runs/`:
   -tcp, -tcp2, -tcp-tmp.
 - fcstor003, `/data1/14/`: gate-d6c2a095ec2a-q69t, -q69t-store, -q69t-tmp, -rdma3, -rdma3-store, -rdma3-tmp;
