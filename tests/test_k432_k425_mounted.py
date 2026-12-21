@@ -107,11 +107,12 @@ def main(args):
     work = Path(tempfile.mkdtemp(prefix='k432-', dir=os.environ.get('TMPDIR')))
     env = {n: v for n, v in os.environ.items() if not n.startswith('EFS_FAULT_')}
     env.setdefault('EFS_TRANSPORT', 'tcp')
-    c = k.Cluster(work, 'c', [1], env)
+    c = k.Cluster(work, 'c', [1, 2, 3], env)
     bad = []
     try:
-        c.start(1, quota='1G')
-        c.wait_members((1,), 1, timeout=120)
+        for i in (1, 2, 3):
+            c.start(i, join=None if i == 1 else 1, quota='256M')
+        c.wait_members((1, 2, 3), 3, timeout=120)
         if which == 'k432':
             bad = cell_k432(c, work, env)
         else:
