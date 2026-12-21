@@ -156,7 +156,7 @@ Historical October 22 legend (retained):
 | K30 | Intermittent `make test` failures on devel on amd (32 CPU; Oct 23, merged `9b38af915`, full suite 1, | test correctness | VERIFIED | no | [K030](k/K030.md) |
 | K31 | RDMA clients lost larger replies when the mount session started before the daemon fork | correctness / transport, alpha blocker | VERIFY | no | [K031](k/K031.md) |
 | K32 | ior easy write fell from ~1.3 GiB/s to ~0.36–0.5 GiB/s after the fourth wave; reads unchanged | performance regression (Stage 3 by D50) | DECIDED | no | [K032](k/K032.md) |
-| K33 | Simple startup and safe online node addition incomplete (W157) | scope / implementation gap, alpha blocker | VERIFY | yes | [K033](k/K033.md) |
+| K33 | Simple startup and safe online node addition incomplete (W157) | scope / implementation gap, alpha blocker | VERIFIED | yes | [K033](k/K033.md) |
 | K34 | Acknowledged files unreadable (EIO) while one member stops in order | single-loss availability, alpha blocker | VERIFIED | yes | [K034](k/K034.md) |
 | K35 | fsync returns EIO while any storage member is down (F22) | availability / durability contract, alpha blocker | VERIFIED | yes | [K035](k/K035.md) |
 | K36 | Store stays recovery uncertain after an unclean stop; fsync EIO (F23) | durability / availability, alpha blocker | VERIFIED | no | [K036](k/K036.md) |
@@ -167,7 +167,7 @@ Historical October 22 legend (retained):
 | K41 | Packer writes a segment degraded to a member stopped 27 s earlier | single-loss durability of acknowledged small files, alpha blocker candidate | VERIFIED | yes | [K041](k/K041.md) |
 | K42 | Clean unmount fails its session revoke with BUSY (append-reap-owed) | clean client stop (E2), alpha blocker | VERIFY | no | [K042](k/K042.md) |
 | K43 | write returns EBUSY and close EIO when one of six members is SIGKILLed | data path / availability with one member down | VERIFIED | yes | [K043](k/K043.md) |
-| K44 | Retired-seed MKFS answers BUSY after online addition (W167) | membership / management routing (K33), liveness | VERIFY | yes | [K044](k/K044.md) |
+| K44 | Retired-seed MKFS answers BUSY after online addition (W167) | membership / management routing (K33), liveness | VERIFIED | yes | [K044](k/K044.md) |
 | K45 | a delayed AppendEntries below an installed snapshot fenced the follower's storage | Raft safety / availability | VERIFIED | yes | [K045](k/K045.md) |
 | K46 | a replica with raft-resync pending could still become leader | Raft safety | VERIFIED | yes | [K046](k/K046.md) |
 | K47 | a packed read with a returned holder, one valid fragment and one absent fragment returned EIO | single-loss availability (packed files) | VERIFIED | yes | [K047](k/K047.md) |
@@ -558,7 +558,7 @@ Historical October 22 legend (retained):
 | K432 | efs-fuse refuses to mount with 'cannot establish safe-stop control channel' when $TMPDIR is too long for its control socket path | client mount start, stop-control endpoint | OPEN | no | [K432](k/K432.md) |
 | K433 | make_test_summary.sh cannot pass test-long's fault-unit lines: it runs make -n lines outside make, so test-fault-units' exports and prerequisites are lost | test runner (G part 1) | OPEN | no | [K433](k/K433.md) |
 
-Current counts: 17 FIXED / 227 VERIFIED / 41 VERIFY / 12 CLOSED / 9 DECIDED / 127 OPEN (433 rows).
+Current counts: 17 FIXED / 229 VERIFIED / 39 VERIFY / 12 CLOSED / 9 DECIDED / 127 OPEN (433 rows).
 <!-- K-REGISTER:END -->
 
 
