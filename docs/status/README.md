@@ -31,7 +31,7 @@ waits and durability-path investigation authorized; findings require review befo
 product changes. No database-specific optimization or Alpha 1.1 features. New runtime
 and implementation gates NOTRUN; historical evidence and durability preserved.
 
-[K260 dirty-cache insertion](k/K260.md) (alpha 1.3 since wave 535) and [K261 PUT ticket admission](k/K261.md) (not a 1.1 exit item) (wave 1239, fable's review of Astra's 1.1-1.4 scope feedback, Dec 21); were Alpha 1.1 blockers under [D95](decisions.md#d95--k260-k261-and-k274-move-to-alpha-11-user-dec-9).
+[K260 dirty-cache insertion](k/K260.md) (alpha 1.1, measured first, D169) and [K261 PUT ticket admission](k/K261.md) (not a 1.1 exit item) (wave 1239, fable's review of Astra's 1.1-1.4 scope feedback, Dec 21); were Alpha 1.1 blockers under [D95](decisions.md#d95--k260-k261-and-k274-move-to-alpha-11-user-dec-9).
 [K274](k/K274.md) is fixed on devel by `d7548d0e6`. Its [Dec 9 gate](2026-12/k274-gate-20261209.md)
 compared `09bb6f909` with `6288972af` and passed the exercised cases. Shared `mmap`/`msync`, the
 lazy entry meeting `O_APPEND`, and the ENOSPC byte rule were not run. [K284](k/K284.md)

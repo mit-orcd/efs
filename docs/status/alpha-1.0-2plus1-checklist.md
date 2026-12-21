@@ -383,7 +383,7 @@ Historical October 22 legend (retained):
 | K257 | fsync()/close() wait for the slowest upload before the next batch | Alpha 1.1, client speed (D158, D161); client write/publication performance and qualification | OPEN | no | [K257](k/K257.md) |
 | K258 | fsync()/close() scan other files' dirty chunks | Alpha 1.3 (moved Dec 13); was Alpha 1.1 blocker; client write/publication performance and qualification | OPEN | no | [K258](k/K258.md) |
 | K259 | One file's fsync() preparation can delay another file's cached I/O | Alpha 1.3 (moved Dec 13); was Alpha 1.1 blocker; client write/publication performance and qualification | OPEN | no | [K259](k/K259.md) |
-| K260 | Dirty-cache insertion stalls sequential FUSE writes | Alpha 1.3 (moved Dec 13); was Alpha 1.1 blocker (D95), foreground client write latency | OPEN | no | [K260](k/K260.md) |
+| K260 | Dirty-cache insertion stalls sequential FUSE writes | Alpha 1.1, measured first (D169, Dec 21); was 1.3 (Dec 13) and before that a 1.1 blocker (D95), foreground client write latency | OPEN | no | [K260](k/K260.md) |
 | K261 | PUT ticket admission dominates the write drain | Alpha 1.1 (D95), done, client PUT admission throughput | FIXED | no | [K261](k/K261.md) |
 | K262 | A read on the writer's own mount can return part of a concurrent multi-chunk write | client, read and write atomicity on one mount (two processes, one file) | VERIFIED | yes | [K262](k/K262.md) |
 | K263 | Serial inode and layout validation limits one sequential reader | Alpha 1.1, client speed (D158, D161) read performance, single-stream latency | OPEN | no | [K263](k/K263.md) |

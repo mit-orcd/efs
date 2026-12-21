@@ -1670,7 +1670,7 @@ waits and durability-path investigation authorized; findings require review befo
 product changes. No database-specific optimization or Alpha 1.1 features. New runtime
 and implementation gates NOTRUN; historical evidence and durability preserved.
 
-[K260 dirty-cache insertion](../status/k/K260.md) (alpha 1.3 since wave 535) and [K261 PUT ticket admission](../status/k/K261.md) (not a 1.1 exit item) (wave 1239, fable's review of Astra's 1.1-1.4 scope feedback, Dec 21); were Alpha 1.1 blockers under [D95](#d95--k260-k261-and-k274-move-to-alpha-11-user-dec-9).
+[K260 dirty-cache insertion](../status/k/K260.md) (alpha 1.1, measured first, D169) and [K261 PUT ticket admission](../status/k/K261.md) (not a 1.1 exit item) (wave 1239, fable's review of Astra's 1.1-1.4 scope feedback, Dec 21); were Alpha 1.1 blockers under [D95](#d95--k260-k261-and-k274-move-to-alpha-11-user-dec-9).
 [K274](../status/k/K274.md) is fixed on devel by `d7548d0e6`. Its [Dec 9 gate](../status/2026-12/k274-gate-20261209.md)
 compared `09bb6f909` with `6288972af` and passed the exercised cases. Shared `mmap`/`msync`, the
 lazy entry meeting `O_APPEND`, and the ENOSPC byte rule were not run. [K284](../status/k/K284.md)
@@ -1989,6 +1989,22 @@ The user limits this release to TCP/direct I/O/files and defers containers and
 repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
+
+### D169 — Delegated scope decisions: K260 to alpha 1.1 measured first; A11-G not in 1.1; grok-keep in git (fable under the user's delegation, Dec 21)
+
+The user's words, typed in fable's session on Dec 21: "make changes and decide oin my behalf as you think it is most logical, comnit". Fable's decisions under it, each the user's to overturn:
+
+- (a) [K260](../status/k/K260.md) (sequential write() stalls in the dirty cache) moves from alpha 1.3 to alpha 1.1, measured first. D158 and D161 make 1.1 the client speed release with dd near the drive's rate as its target; K260 is on that path, and Grok's early-upload measurement (board #647) is on the same code. [K258](../status/k/K258.md) and [K259](../status/k/K259.md) stay 1.3: one file's fsync() delaying another file is not on 1.1's target.
+- (b) A11-G, compact span payloads ([gate page](../status/alpha-1.1-compact-span-gate.md)), is not in alpha 1.1. D166's layout (4 KiB-multiple lengths, zero fragments not stored) covers the same space goal with a smaller format change. It is reconsidered with packed containers in 1.3 if the 1.1 layout leaves space or write amplification open.
+- (c) The grok-keep folder (review-20261217/out/grok-keep) is in git (30332d169, on the user's "commit").
+
+Recorded by the tech lead in wave 1241.
+
+### D168 — Very long tests gate beta, not alpha (user, Dec 21)
+
+The user's words, typed in fable's session on Dec 21: "in generalt, very long testing, we will do them to gate reaching beta, including days long ior".
+
+Effect (fable): soaks, repetition batches, fuzzing and long ior runs gate the step to beta and no alpha release. Hh ([K018](../status/k/K018.md)'s 36-rank ior case) moves from "owed in 1.2" to the beta gate. It narrows D122's "ior runs wait until 1.1 and 1.2 are implemented": the short group Hi stays in alpha gates. Rows whose Owed line names a soak or Hh for after alpha or 1.2 (K018, K183, K198, K29, K255's natural-stall run) say "beta gate" instead; the SK and SR readings of the 1.0 gate stay as readings. The [test plan](../testing/test-plan.md)'s Beta section carries it. Recorded by the tech lead in wave 1241.
 
 ### D167 — Metadata replication investigation in alpha 1.4
 

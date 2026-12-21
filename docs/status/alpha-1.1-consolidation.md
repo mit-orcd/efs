@@ -33,7 +33,7 @@ implementation order and the proposed performance bounds require design review.
 
 ## K257–K259 write-publication blockers
 
-**Superseded in part (wave 1239, fable's review of Astra's 1.1-1.4 scope feedback, Dec 21):** K258, K259 and K260 are alpha 1.3 since wave 535 (D89 and D95 carry that note); K257 stays 1.1; K261 and K274 are not 1.1 exit items. The text below is kept as history.
+**Superseded in part (wave 1239, fable's review of Astra's 1.1-1.4 scope feedback, Dec 21):** K258 and K259 are alpha 1.3 since wave 535 (D89 and D95 carry that note); K260 is alpha 1.1, measured first (D169, wave 1241); K257 stays 1.1; K261 and K274 are not 1.1 exit items. The text below is kept as history.
 
 Under [D89](decisions.md#d89--three-write-publication-improvements-block-alpha-11-user-dec-7),
 these three current-design improvements **block Alpha 1.1**, independently of the proposed compact-span
@@ -464,7 +464,7 @@ mixed-build running cluster is required.
   Each remains OPEN until its evidence is accepted; explicit scope decisions
   are required for any deferral. These are separate from compact-span A11-G.
 
-- [ ] ~~[K260](k/K260.md), [K261](k/K261.md) and [K274](k/K274.md)~~ not 1.1 exit items: K260 is 1.3 since wave 535, K261 and K274 are not 1.1 exit items (wave 1239, fable's review of Astra's 1.1-1.4 scope feedback, Dec 21). Were moved here by
+- [ ] [K260](k/K260.md), measured first (D169, wave 1241): a write-speed gain beyond the spread with its red-before, or a recorded scope decision. ~~[K261](k/K261.md) and [K274](k/K274.md)~~ are not 1.1 exit items (wave 1239, fable's review of Astra's 1.1-1.4 scope feedback, Dec 21). Were moved here by
   [D95](decisions.md#d95--k260-k261-and-k274-move-to-alpha-11-user-dec-9): each shows a write-speed gain beyond the
   spread with its red-before, or gets a recorded scope decision.
 
