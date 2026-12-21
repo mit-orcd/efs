@@ -818,6 +818,15 @@ static void lat_report(const char *tag, struct lat_vec *lv, uint64_t ops,
     fflush(stdout);
 }
 
+/* A store that will not open is a failed run: one BENCH_FAIL line, like the phases. */
+static int meta_open_fail(const char *store, const char *path, int err)
+{
+    printf("BENCH_FAIL kind=meta phase=open store=%s errno=%d (%s) path=%s\n",
+           store, err, strerror(err), path);
+    fflush(stdout);
+    return 1;
+}
+
 static int run_meta_bench(struct efsd_server *s, double time_sec, int ceiling)
 {
     char root[EFS_MAX_PATH];
@@ -857,8 +866,9 @@ static int run_meta_bench(struct efsd_server *s, double time_sec, int ceiling)
     struct efs_kv_lsm_cfg cfg={EFS_KV_LSM_SYNC,0,0,0};
     struct efs_kv *kv = efs_kv_lsm_open(kvdir, &cfg);
     if (!kv) {
+        int err = errno;
         fprintf(stderr, "bench: kv open %s failed\n", kvdir);
-        return 1;
+        return meta_open_fail("kv", kvdir, err);
     }
     uint64_t ops = 0, errors = 0, total_errors = 0;
     double t0 = now_sec();
@@ -931,8 +941,9 @@ static int run_meta_bench(struct efsd_server *s, double time_sec, int ceiling)
     /* Raft log: appends that fsync at QD 1, then batches behind one fsync. */
     struct efs_raft_disk *rd = efs_raft_disk_open(raftdir, EFS_RAFT_DISK_SYNC);
     if (!rd) {
+        int err = errno;
         fprintf(stderr, "bench: raft disk open %s failed\n", raftdir);
-        return 1;
+        return meta_open_fail("raft", raftdir, err);
     }
     struct efs_raft_store *rst = efs_raft_disk_group(rd, 0);
     if (!rst) {
