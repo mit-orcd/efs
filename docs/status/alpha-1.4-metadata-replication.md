@@ -44,6 +44,10 @@ snapshots and recovery without fragment servers or erasure coding. Fail the
 test on any attempted fragment I/O. Replay the same trace through a mount
 and verify results after cold restart. [Fixture design and command](alpha-1.4-metadata-replication-appendix.md#isolation-fixture)
 
+Session fencing in this fixture is decided: [D172](decisions.md) skips the
+storage round under a format-time marker and leaves the rest of the
+revocation unchanged.
+
 ## 3. Set the decision rule from the baseline
 
 Compare transport echo, raw durable Raft, replicated metadata, mounted

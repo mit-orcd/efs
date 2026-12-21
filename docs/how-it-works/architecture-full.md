@@ -1993,6 +1993,19 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+### D172 — The 1.4 metadata-only test cluster skips storage fencing under a format-time marker (user, Dec 21)
+
+Relayed by fable. Question: "For the 1.4 test cluster, take my smaller change instead of Astra's redesigned fencing?" The user's answer, typed in fable's session: "Smaller change".
+
+What it means ([fable's review](../../review-20261217/out/a14-session-fencing-review.md), section A):
+
+- A marker written at format time says "this store never holds file data". It is checked at start and at join: a normal `efsd` refuses a marked store, and the test cluster refuses a normal one.
+- With the marker, `server_put_session_fence` and `host_storage_fence_members` succeed without doing anything.
+- `cluster_nodes.bin` moves to the member's control directory. File-data requests are refused at dispatch and at the local calls.
+- `BEGIN`, `FENCE_LOC`, `ACK`, `FINISH` and the existing coordinator stay unchanged. This is a test-only start path, not an operator mode.
+
+Not decided: [Astra's owner-driven barrier](../../review-20261217/out/a14-session-fencing.md), an input to [K402](../status/k/K402.md)'s design; RDMA for fence traffic; a fencing journal.
+
 ### D171 — L12 to L15 are accepted alpha 1.0 limits (user, Dec 21)
 
 Relayed by fable. Question: "Accept the four limits still marked "proposed" in the release notes (L12 to L15) as they are?" The user's answer, typed in fable's session: "Accept all four".
