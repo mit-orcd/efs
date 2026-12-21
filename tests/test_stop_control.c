@@ -266,9 +266,9 @@ int main(void)
     strcpy(later.sun_path,name);
     int fresh=socket(AF_UNIX,SOCK_STREAM,0);
     assert(fresh>=0 && !bind(fresh,(struct sockaddr *)&later,sizeof(later)) && !listen(fresh,1));
-    struct stat before,after;assert(!lstat(name,&before));
+    struct stat nb,na;assert(!lstat(name,&nb));
     efs_stop_finish();efs_stop_exit(0,NULL);
-    assert(!lstat(name,&after) && before.st_ino==after.st_ino);
+    assert(!lstat(name,&na) && nb.st_ino==na.st_ino);
     close(fresh);unlink(name);
     rmdir(mount);
     /* Path derivation: $TMPDIR (trailing '/' dropped), else /tmp; an
