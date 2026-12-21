@@ -289,7 +289,7 @@ Over RDMA they took 111 s together in candidate 5 (see Testing one code change).
 | `K379C` `K383C` `K392C` `IN` | newer cells, never timed; ceilings 300, 300, 600 and 600 s | not measured |
 
 `Hi` (the `ior` hard cases 8:2, among the 31 short groups) is the test of K018 and K038
-that runs. `Hh`, K018's 36-rank case, is owed in 1.2 and is not in the 1.0 run.
+that runs. `Hh`, K018's 36-rank case, is not in the 1.0 run; it gates beta (user, Dec 21; see Beta).
 
 Sum of sections 1 to 3 without the untimed four: 11,326 s (3.1 h) over TCP.
 
@@ -338,6 +338,14 @@ The 6- and 9-member cells and the soak stay out on both transports.
 
 
 ## Beta (proposal)
+
+Decided by the user on Dec 21, 2026: "in generalt, very long testing, we will do
+them to gate reaching beta, including days long ior". So every very long test gates
+the step to beta and no alpha release: the soaks, repetition batches, fuzzing, and
+the long ior runs, including `Hh`, K018's 36-rank case (D122 held it until 1.1 and
+1.2 are implemented; it now belongs to the beta gate, not to the 1.2 gate). Alpha
+gates keep the short ior group `Hi`. The table below is the earlier proposal and
+is not yet extended with the ior runs and their times.
 
 Alpha with its three open groups kept, plus:
 
