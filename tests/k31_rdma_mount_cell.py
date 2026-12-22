@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """K31 gated RDMA mount cell: stat(), mkdir() and a 1 MiB write() with exact read-back.
 
-Runs against mounts that are already serving (the caller mounts with client.sh
-without -f, so efs-fuse forks as in the K31 defect). Every step is a plain
-syscall on the mount; a failure reports the step, errno and the byte count.
+Mount mode: the cell does not mount. The caller mounts each path with
+scripts/client.sh WITHOUT -f, so efs-fuse daemonizes and forks (the K31 defect
+path: the mount command returns while the forked daemon keeps serving). Running
+the cell against a -f (foreground) mount does not exercise that path. Every step
+is a plain syscall on the mount; a failure reports the step, errno and the byte
+count.
 
 Usage: k31_rdma_mount_cell.py MOUNT [MOUNT2] [--run-tag TAG]
   MOUNT2, if given, reads the payload back through a second mount.
