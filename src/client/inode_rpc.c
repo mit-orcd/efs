@@ -5289,7 +5289,7 @@ int efs_client_rpc_query_snapshot_v4_at(const struct efs_msg_query_snapshot_v4 *
  * EFS_MSG_RAFT_MKFS to a voter of the payload's group, NOT_PRIMARY redirects,
  * BUSY repeated only where efs_session_busy_retry_ok allows. A transport
  * failure moves on to another voter (every ladder step is idempotent). */
-static int session_revoke_submit_once(void *ctx,const uint8_t *payload,uint32_t plen,
+static int session_revoke_submit(void *ctx,const uint8_t *payload,uint32_t plen,
                                       struct efs_msg_raft_mkfs_reply *out)
 {
     (void)ctx;
@@ -5528,8 +5528,6 @@ int efs_client_delegation_read_attrs(efs_ino_t ino, uint64_t gen, const struct e
     return EFS_OK;
 }
 
-static int session_revoke_submit(void *ctx,const uint8_t *payload,uint32_t plen,
-                                 struct efs_msg_raft_mkfs_reply *out);
 static int delegation_submit(efs_ino_t ino, uint64_t gen, const struct efs_opid *id,
                              unsigned action, uint64_t expected, uint64_t detail,
                              uint64_t mtime, uint32_t nsec)
@@ -5576,10 +5574,10 @@ int efs_client_delegation_report_quota(efs_ino_t ino, uint64_t gen, const struct
 static int g_session_ending;
 static int g_end_wait_reason;
 
-static int session_revoke_submit(void *ctx,const uint8_t *payload,uint32_t plen,
-                                 struct efs_msg_raft_mkfs_reply *out)
+static int session_revoke_submit_noted(void *ctx,const uint8_t *payload,uint32_t plen,
+                                       struct efs_msg_raft_mkfs_reply *out)
 {
-    int rc=session_revoke_submit_once(ctx,payload,plen,out);
+    int rc=session_revoke_submit(ctx,payload,plen,out);
     if (!__atomic_load_n(&g_session_ending,__ATOMIC_ACQUIRE))
         return rc;
     int now=rc==EFS_OK?0:rc==EFS_ERR_NOT_PRIMARY||rc==EFS_ERR_NO_QUORUM||rc==EFS_ERR_UNFORMED?1:
@@ -5811,7 +5809,7 @@ int efs_client_session_end(void)
     }
     uint64_t saved=efs_client_rpc_deadline_ms();
     efs_client_rpc_set_deadline_ms(0);
-    const struct efs_session_rpc rpc={NULL,session_revoke_submit,EFS_CLIENT_REVOKE_PARALLEL,
+    const struct efs_session_rpc rpc={NULL,session_revoke_submit_noted,EFS_CLIENT_REVOKE_PARALLEL,
                                       session_revoke_progress};
     struct efs_session_revoke_result res;
     __atomic_store_n(&g_session_ending,1,__ATOMIC_RELEASE);
