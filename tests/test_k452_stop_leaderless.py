@@ -1,30 +1,43 @@
 #!/usr/bin/env python3
 """K452: `efs-fuse --stop` and `client.sh stop` reach a mount whose members are leaderless.
 
-Three members, one mount on member 1; members 2 and 3 are stopped, so member 1 has no leader. Each stop command is
-run with a bound (BOUND_S) and its time to return is measured: the stop request is delivered to the mount's control
-socket when the command returns (rc 0, the mount's log shows the stop) inside the bound. Red: a command still
-running at the bound (the stat of the mount waits for the leader). Reports each command's time; NOTRUN (77) without
-FUSE or as root. The cell's own mount is ended with SIGTERM."""
-import os, re, signal, subprocess, sys, tempfile, time
+Three members, one mount on member 1; members 2 and 3 are stopped, so member 1 has no leader. One stop command per run.
+`direct`: `efs-fuse --stop` returns 0 inside BOUND_S. `script`: `client.sh stop` unmounts inside BOUND_S (the request
+reached the mount; /proc/mounts is read, nothing calls into the mount), then follows the client to its end, which
+without a leader is the session end's own bound: it returns inside RETURN_S, with the revoke reason if it fails.
+Red: the mount is never unmounted (a stat of it in client.sh waits for the leader). NOTRUN (77) without FUSE or as
+root. The cell's own mount is ended with SIGTERM."""
+import os, signal, subprocess, sys, tempfile, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import k33_daemons as k  # noqa: E402
 
-BOUND_S = 10
+BOUND_S = 5     # the stop request reaches the mount and it leaves /proc/mounts
+RETURN_S = 60   # client.sh then follows the client to its end (the session end gives up after its own 15 s without a leader)
 ROOT = Path(__file__).resolve().parent.parent
 
 
-def timed(cmd, env, cwd):
+def timed(cmd, env, cwd, mount=None):
+    """rc (None: killed at RETURN_S), seconds to return, seconds until `mount` left /proc/mounts (None: it did not), output."""
+    out = tempfile.TemporaryFile('w+')
     t0 = time.monotonic()
-    p = subprocess.Popen(cmd, env=env, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, **k.NO_COPY)
-    try:
-        out, _ = p.communicate(timeout=BOUND_S * k.SLOW)
-        return p.returncode, time.monotonic() - t0, out
-    except subprocess.TimeoutExpired:
+    p = subprocess.Popen(cmd, env=env, cwd=cwd, stdout=out, stderr=subprocess.STDOUT, **k.NO_COPY)
+    gone = None
+    while time.monotonic() - t0 < RETURN_S * k.SLOW:
+        if mount is not None and gone is None and not mount.mounted():   # /proc/mounts: no call into the mount
+            gone = time.monotonic() - t0
+        if p.poll() is not None:
+            break
+        time.sleep(0.05)
+    secs = time.monotonic() - t0
+    if p.poll() is None:
         p.kill()
-        out, _ = p.communicate()
-        return None, time.monotonic() - t0, out
+        p.wait()
+        rc = None
+    else:
+        rc = p.returncode
+    out.seek(0)
+    return rc, secs, gone, out.read()
 
 
 def main():
@@ -50,26 +63,30 @@ def main():
                   ('realpath -m', ['realpath', '-m', str(a.path)], None),
                   ('mountpoint -q', ['mountpoint', '-q', str(a.path)], None)]
         for name, cmd, cwd in (probes if 'probes' in sys.argv else ()):   # optional: a killed probe can stay stuck on the mount
-            rc, secs, out = timed(cmd, c.env, cwd)
+            rc, secs, _, out = timed(cmd, c.env, cwd)
             print(f'REC probe {name}: rc {rc} in {secs:.1f} s', flush=True)
         # one stop command per run (a delivered stop detaches the mount): `direct` or `script`, and with `linkparent` the mount named through a symlinked parent
         which = sys.argv[1] if len(sys.argv) > 1 else 'direct'
         stop_path = a.path
-        if 'linkparent' in sys.argv:   # the mount named through a symlinked parent directory
+        if 'linkparent' in sys.argv:
             (work / 'lnk').symlink_to(a.path.parent)
             stop_path = work / 'lnk' / a.path.name
-        name, cmd, cwd = (('efs-fuse --stop', [str(k.FUSE), '--stop', str(stop_path)], None) if which == 'direct' else
-                          ('client.sh stop', ['bash', '-x', 'scripts/client.sh', 'stop', str(stop_path)], ROOT))
-        rc, secs, out = timed(cmd, c.env, cwd)
-        print(f'REC {name}: rc {rc} in {secs:.1f} s (bound {BOUND_S * k.SLOW:.0f} s)', flush=True)
-        if rc != 0:
-            print('REC last trace lines:\n' + '\n'.join(out.strip().splitlines()[-12:]), flush=True)
-        if rc is None:
-            bad.append(f'{name} did not return inside {BOUND_S * k.SLOW:.0f} s: the stop request did not reach the mount')
-        elif rc != 0:
-            bad.append(f'{name} returned {rc}: {out.strip()[-300:]}')
-        elif secs > 5:
-            bad.append(f'{name} took {secs:.1f} s: it waited for something (efs-fuse --stop takes ~0 s)')
+        script = which == 'script'
+        name, cmd, cwd = (('client.sh stop', ['bash', 'scripts/client.sh', 'stop', str(stop_path)], ROOT) if script else
+                          ('efs-fuse --stop', [str(k.FUSE), '--stop', str(stop_path)], None))
+        rc, secs, gone, out = timed(cmd, c.env, cwd, a if script else None)
+        print(f'REC {name}: rc {rc} in {secs:.1f} s; mount left /proc/mounts after {gone if gone is None else round(gone, 1)} s', flush=True)
+        for line in out.strip().splitlines()[-4:]:
+            print('REC out', line[:300], flush=True)
+        if script:
+            if gone is None or gone > BOUND_S * k.SLOW:
+                bad.append(f'{name}: the mount was not unmounted inside {BOUND_S * k.SLOW:.0f} s: the stop request did not reach it')
+            if rc is None:
+                bad.append(f'{name} did not return inside {RETURN_S * k.SLOW:.0f} s')
+            elif rc != 0 and 'revoke rc=' not in out:
+                bad.append(f'{name} returned {rc} without the revoke reason')
+        elif rc != 0 or secs > BOUND_S * k.SLOW:
+            bad.append(f'{name} returned {rc} in {secs:.1f} s')
         a.p.send_signal(signal.SIGTERM)
         for i in (2, 3):
             c.start(i)
