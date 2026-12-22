@@ -49,19 +49,21 @@ def main():
         probes = [('python os.path.realpath', [sys.executable, '-c', 'import os,sys;os.path.realpath(sys.argv[1])', str(a.path)], None),
                   ('realpath -m', ['realpath', '-m', str(a.path)], None),
                   ('mountpoint -q', ['mountpoint', '-q', str(a.path)], None)]
-        for name, cmd, cwd in probes:
+        for name, cmd, cwd in (probes if 'probes' in sys.argv else ()):   # optional: a killed probe can stay stuck on the mount
             rc, secs, out = timed(cmd, c.env, cwd)
             print(f'REC probe {name}: rc {rc} in {secs:.1f} s', flush=True)
         # one stop command per run (a delivered stop detaches the mount): `direct` or `script`, and with `linkparent` the mount named through a symlinked parent
         which = sys.argv[1] if len(sys.argv) > 1 else 'direct'
         stop_path = a.path
-        if len(sys.argv) > 2 and sys.argv[2] == 'linkparent':   # the mount named through a symlinked parent directory
+        if 'linkparent' in sys.argv:   # the mount named through a symlinked parent directory
             (work / 'lnk').symlink_to(a.path.parent)
             stop_path = work / 'lnk' / a.path.name
         name, cmd, cwd = (('efs-fuse --stop', [str(k.FUSE), '--stop', str(stop_path)], None) if which == 'direct' else
-                          ('client.sh stop', ['bash', 'scripts/client.sh', 'stop', str(stop_path)], ROOT))
+                          ('client.sh stop', ['bash', '-x', 'scripts/client.sh', 'stop', str(stop_path)], ROOT))
         rc, secs, out = timed(cmd, c.env, cwd)
         print(f'REC {name}: rc {rc} in {secs:.1f} s (bound {BOUND_S * k.SLOW:.0f} s)', flush=True)
+        if rc != 0:
+            print('REC last trace lines:\n' + '\n'.join(out.strip().splitlines()[-12:]), flush=True)
         if rc is None:
             bad.append(f'{name} did not return inside {BOUND_S * k.SLOW:.0f} s: the stop request did not reach the mount')
         elif rc != 0:
