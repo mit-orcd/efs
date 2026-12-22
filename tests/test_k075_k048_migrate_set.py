@@ -45,6 +45,21 @@ def check(want, where):
         checks += 1
 
 
+def pages(c, node, ino):
+    """The member's own paged view (efs-mgmt raft-readdir): (names, [lane-stream cursors visited])."""
+    cookie, names, srcs = [], [], []
+    for _ in range(64):
+        rc, out = mgmt(env, 'raft-readdir', c.ep(node), str(ino), *cookie)
+        m = re.search(r'status=(\d+) count=(\d+) src=(\d+) done=(\d+) cookie=(\S*) names=(\S*)', out)
+        assert rc == 0 and m and m[1] == '0', out
+        names += [x for x in m[6].split(',') if x]
+        srcs.append(int(m[3]))
+        if m[4] == '1':
+            return names, srcs
+        cookie = [m[3], m[5]]
+    raise AssertionError('raft-readdir never finished')
+
+
 def lane(name):
     h = 2166136261
     for b in name.encode():
@@ -82,7 +97,14 @@ try:
         for k, name in enumerate(names[:64]):
             create(name)
         check(want, where)
+        owner = c.leader_placement(1)[group]
+        n0, s0 = pages(c, owner, ino)
+        assert sorted(n0) == sorted(want), 'member view before begin'
         rc, out = command('begin'); assert rc == 0, out
+        check(want, where)
+        # No fsync: a listing served from before begin would miss it.
+        fd = os.open(a / where / 'unsynced', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+        want['unsynced'] = os.fstat(fd).st_ino; os.close(fd)
         check(want, where)
         for name in names[64:]:
             create(name); check(want, where)
@@ -94,9 +116,17 @@ try:
                 break
             moved += 1; assert moved < 4 * NAMES, 'migrate never finished'
             check(want, where)
+        assert moved >= 1, 'no migration happened'
         rc, out = command('finish'); assert rc == 0, out
         check(want, where)
-        print(f'K075/K048 round {rnd}: ino={ino} group={group} names={len(want)} migrate_steps={moved} lanes={len({lane(n) for n in want})}', flush=True)
+        n1, s1 = pages(c, owner, ino)
+        assert sorted(n1) == sorted(want), 'member view after finish'
+        # Route: names whose hashed dentry shard is in the other group than the directory's.
+        gsh = lambda ln: ((ino & 0xFFF) + ln * (2 * (((ino * 2654435761) & 0xFFFFFFFF) & 0x7FF) + 1)) & 0xFFF
+        crossing = sorted(n for n in want if (0 if gsh(lane(n)) & 1 else 2) != group)
+        assert crossing, 'no name routes to the other group'
+        assert s1 != s0, f'lane streams unchanged by migration: {s0} -> {s1}'
+        print(f'K075/K048 round {rnd}: ino={ino} group={group} names={len(want)} migrate_steps={moved} cross_group_names={len(crossing)} readdir_next_src {s0} -> {s1}', flush=True)
     passed = True
     print(f'K075/K048 PASS: {ROUNDS} rounds, {checks} exact readdir+stat comparisons on two mounts', flush=True)
 finally:
