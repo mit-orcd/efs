@@ -12134,7 +12134,7 @@ static int dcache_identity_abandon(efs_ino_t ino, uint32_t ci, uint64_t gen,
     if (!e) /* nothing says how far its bytes reached: the whole chunk */
         end = base + data_chunk_size();
     if (e && e->object_gen == gen && e->object_seq == seq) {
-        /* K201: given up. Unless newer bytes of the chunk will publish it, no claim passes it until a truncate. */
+        /* K201: given up. Unless newer bytes of the chunk will publish it, no claim passes it until the byte ends. */
         if (e->wend && !e->dirty && !(e->snapshots && e->snap_seq > seq))
             end = base + e->wend;
         e->committed_object = gen;
