@@ -77,6 +77,8 @@ against `~/grok2-w2/base-1cbc9efb6`.
    Resume exactly once, propagate the saved result and never send on refusal.
    W2's estimate of 3.6–4.4 ms for PUT alone is not a prediction of total service time.
 
+Admission entries per MiB, and the options to reduce them, are [K445](k/K445.md).
+
 ### T1 — park the job while the ticket is outstanding
 
 [Thread 658](http://127.0.0.1:8765/ui/board/658), replies 3483–3503.

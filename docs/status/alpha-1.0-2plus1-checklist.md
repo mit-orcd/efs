@@ -568,8 +568,9 @@ Historical October 22 legend (retained):
 | K442 | CLOSED, not a defect: a mount killed by the test fixture during a leaderless unmount wait left its session active (D150/K402) | client, unmount, session | CLOSED | no | [K442](k/K442.md) |
 | K443 | near a full backing file system statfs() (df) reports the quota's remainder as free while fsync() and close() return ENOSPC | client, statfs, capacity | OPEN | no | [K443](k/K443.md) |
 | K444 | an unmount waiting for a metadata leader prints nothing: an operator cannot tell a wait from a hang | client, unmount, diagnostics | OPEN | no | [K444](k/K444.md) |
+| K445 | sequential write throughput tracks the metadata journal: about 3.6 durable put-ticket admissions per MiB at about 2 per log entry; one mount 530 to 620 MiB/s on three drives, writers adding almost nothing | client and server, sequential write throughput, ticket admission; alpha 1.1 | OPEN | no | [K445](k/K445.md) |
 
-Current counts: 19 FIXED / 241 VERIFIED / 33 VERIFY / 15 CLOSED / 9 DECIDED / 127 OPEN (444 rows).
+Current counts: 19 FIXED / 241 VERIFIED / 33 VERIFY / 15 CLOSED / 9 DECIDED / 128 OPEN (445 rows).
 <!-- K-REGISTER:END -->
 
 

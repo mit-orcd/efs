@@ -56,6 +56,8 @@ Run layers 2 to 5 over TCP and over RDMA. Vary concurrency, directory distributi
 
 M1 and the server part of M5 touch `raft_host.c`, so they follow the metadata-only work or are done by its worker.
 
+The client's write rate shares this journal's sync limit: see [K445](k/K445.md) (about 84% of journal entries are put-ticket admissions; the metadata-only benchmark shows the same 2,500 to 2,800 device flushes per second).
+
 ## 1. Test the parent lock hypothesis
 
 [Grok’s Alpha 1.1 small-file measurements](alpha-1.1-performance-design.md#small-files-and-namespace-operations)
