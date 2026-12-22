@@ -2003,7 +2003,7 @@ fable's reading, marked as such:
 - The figures in section 6 of the [metadata database design](../status/2026-12/metadata-database-design-20261222.md) stay planning targets, not gates.
 - No metadata performance fix is chosen from runs on an empty store. [K360](../status/k/K360.md), [K368](../status/k/K368.md), [K362](../status/k/K362.md) and [K463](../status/k/K463.md) wait for the filled store. [K352](../status/k/K352.md) does not wait: it is a correctness limit on the way to a full store.
 - Defects keep their order; D173 takes the place after [K456](../status/k/K456.md).
-- The tracing overhead figures for 1.3 were not part of the answer; they stay planning figures.
+- Tracing overhead for alpha 1.3 (K302 to K308): the user answered later the same day, at the approvals desk: "it's a goal". So at most 1% slower with the totals always on, and at most 3% with 1 call in 100 traced, are goals, not gates.
 
 ### D183 — Astra finds evidence and measures; code changes go to the tech lead (user, Dec 22)
 
