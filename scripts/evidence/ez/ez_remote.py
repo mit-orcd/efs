@@ -7,7 +7,7 @@ RemoteCluster  k33_daemons.Cluster whose members run on other hosts: start()
              spawns through the member's agent, logs are written by the agent
              into a shared-home directory and read from there.
 """
-import json, os, re, subprocess, sys, threading, time
+import errno, json, os, re, subprocess, sys, threading, time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -17,12 +17,12 @@ import k33_daemons as K  # noqa: E402
 
 def _nfs_read_json(path, tries=50):
     """state.json is rewritten by the agent while the controller reads it over NFS: a stale handle
-    (errno 116) only means the name changed under the reader, so open it again."""
+    (errno ESTALE) only means the name changed under the reader, so open it again."""
     for n in range(tries):
         try:
             return json.loads(path.read_text())
         except OSError as e:
-            if e.errno != 116 or n == tries - 1:
+            if e.errno != errno.ESTALE or n == tries - 1:
                 raise
 
 
