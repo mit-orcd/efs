@@ -17,7 +17,7 @@ members up) breaks the invariant of K130 (a write must not get EIO on a healthy 
 On a mismatch with fsync() 0 the inode's metadata (raft-getattr, raft-getchunks) is printed before any loss claim.
 K130_ROUNDS (default 1) rounds per mode (reading the leaders with member 2 halted costs about 32 s: status probes the halted member). Skipped (NOTRUN) without FUSE.
 """
-import datetime, errno, json, os, re, signal, subprocess, sys, tempfile, threading, time
+import atexit, datetime, errno, json, os, re, signal, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 import k33_daemons
 from k33_daemons import Cluster, Mount, fuse_ok, payload, place_leaders, SLOW
@@ -34,8 +34,11 @@ ROUNDS = int(os.environ.get('K130_ROUNDS', '1'))
 SIGTERM, SHELL, STRACE = '--sigterm' in sys.argv, '--shell' in sys.argv, '--strace' in sys.argv
 STACKS = '--stacks' in sys.argv or SHELL or STRACE
 DIAG = '--stacks' in sys.argv
+# --rdonly: no leader change; a process started before the hold opens the held file O_RDONLY and closes it during the hold (its close() must not wait for
+# another descriptor's REPORT: PASS < 100 ms).
+RDONLY = '--rdonly' in sys.argv
 SCREEN_ENV = dict(os.environ, SCREENDIR=os.environ.get('K130_SCREENDIR', '/tmp/k431-screen'))
-MODES = ('term',) if SIGTERM else ('stepdown',) if STACKS else ('stepdown', 'stop')
+MODES = ('rdonly',) if RDONLY else ('term',) if SIGTERM else ('stepdown',) if STACKS else ('stepdown', 'stop')
 work = Path(tempfile.mkdtemp(prefix='efs-k130l-', dir=os.environ.get('TMPDIR')))
 env = {k: v for k, v in os.environ.items() if not k.startswith(('EFS_FAULT_', 'EFS_TEST_'))}
 c = Cluster(work, 'k130l', [1, 2, 3], env)
@@ -51,6 +54,12 @@ _HELPER = ('import json,subprocess,sys\n'
            '    print(json.dumps([p.returncode,p.stdout+p.stderr]),flush=True)\n')
 _helper = subprocess.Popen([sys.executable, '-c', _HELPER], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, close_fds=True)
 _helper_mu = threading.Lock()
+_RO = ('import json,os,sys,time\n'
+       'for l in sys.stdin:\n'
+       '    t0=time.monotonic(); fd=os.open(l.strip(),os.O_RDONLY); t1=time.monotonic(); os.close(fd); t2=time.monotonic()\n'
+       '    print(json.dumps([t1-t0,t2-t1]),flush=True)\n')
+_ro = subprocess.Popen([sys.executable, '-c', _RO], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, close_fds=True)
+atexit.register(_ro.stdin.close)
 import atexit; atexit.register(_helper.stdin.close)
 
 
@@ -113,6 +122,7 @@ def round_(a, b, mode, k):
     name = f'{mode}-{k}'
     fd = os.open(a.path / name, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o644)
     stopped = False
+    ro = None
     try:
         for _ in range(3):  # the mount keeps writes back only once it asked to, at its third use (K236)
             os.pread(fd, 1, 0)
@@ -169,6 +179,12 @@ def round_(a, b, mode, k):
                 time.sleep(0.02)
             print(f'K130 {name}: at {time.time():.3f} (epoch) the shell step-down {"finished" if (work / "sd.done").exists() else "is still running"}:\n'
                   + (work / 'sd.res').read_text(), flush=True)
+        elif mode == 'rdonly':  # process B (the helper, started before any mount) opens and closes the held file read-only
+            _ro.stdin.write(f'{a.path / name}\n')
+            _ro.stdin.flush()
+            ro = json.loads(_ro.stdout.readline())
+            led, moving = 'unchanged', []
+            print(f'K130 {name}: read-only open {ro[0] * 1000:.1f} ms, close {ro[1] * 1000:.1f} ms during the held REPORT', flush=True)
         else:
             led, moving = change_leaders(mode)
         if STRACE:
@@ -252,7 +268,7 @@ def round_(a, b, mode, k):
             got_close = e.errno
         fd = -1
         log = a.text()[mark:]
-        assert STACKS or re.search(rf'u1-released phase=reply ino={ino} ci=0 rc=0\n', log), (name, 'hold not released by the test')
+        assert STACKS or RDONLY or re.search(rf'u1-released phase=reply ino={ino} ci=0 rc=0\n', log), (name, 'hold not released by the test')
         stale = re.findall(r'report-stale: .*', log)
         rc = res['fsync']
         got = (b.path / name).read_bytes()
@@ -261,9 +277,9 @@ def round_(a, b, mode, k):
         if mode == 'term':
             print(f'K130 {name}: report-stale lines: {stale}', flush=True)
             once = True  # recorded, not asserted: a draining leader may add rounds
-        ok = rc == 0 and got_close == 0 and got == last and once
+        ok = rc == 0 and got_close == 0 and got == last and once and (ro is None or ro[1] < 0.1)
         flag = '' if once else ' NOT exactly one with replayed=1'
-        note = '' if mode in ('stop', 'term') else ' (step-down done in ms during the hold, before the pull)'
+        note = '' if mode in ('stop', 'term', 'rdonly') else ' (step-down done in ms during the hold, before the pull)'
         print(f'K130 {name}: leaders after {led}, fsync {word} after {res["s"]:.2f} s, close {got_close}, read-back through B '
               f'{"exact" if got == last else "DIFFERS (%d bytes)" % len(got)}, {len(stale)} report-stale line(s){flag}{note}', flush=True)
         if not ok:
