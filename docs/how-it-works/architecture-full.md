@@ -1993,6 +1993,12 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+### D178 — 2^32 items per node is a metadata-only target in alpha 1.1 (user, Dec 22)
+
+Through the approvals desk (session "Approvals: what waits on Mike"), relayed by fable. Asked "Is 2^32 items per node a metadata-only target in 1.1?" (D166 item 10), the user typed, verbatim: "yes: Is 2^32 items per node a metadata-only target in 1.1?"
+
+Effect (fable's reading, marked as such): the scale target is measured in 1.1 on the metadata database alone (the standalone metadata cluster of D173, no FUSE client, no fragment stores); it adds no data-path obligation to 1.1. No run is owed now; the measurement plan belongs to the metadata track after the standalone start and the M2/M3 benchmark figures. Narrows D161.
+
 ### D177 — ORCD home for small things; everything else on ORCD scratch (user, Dec 21)
 
 Relayed by fable. The user's words, typed in fable's session: "for smallish amounts we use ~/efs/ for everything else ~/orcd/scratch/efs/"
