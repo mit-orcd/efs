@@ -195,7 +195,7 @@ static int unseen(void) {
     lost_noted=1;standing=0;
     lose_one(48);
     lost_noted=0;standing=UINT64_MAX;
-    efs_wb_loss_cleared(48);
+    wb_loss_ended(48);
     assert(!efs_file_open(&i,48));
     bad+=said("opened after an unreported loss that ended",sync_of(&i,48),EFS_ERR_IO);
     bad+=said("then 0",sync_of(&i,48),EFS_OK);

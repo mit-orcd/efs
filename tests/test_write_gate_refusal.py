@@ -83,6 +83,9 @@ static int dcache_try_patch_run(efs_ino_t ino,uint64_t pos,uint32_t len,const ui
 }
 '''
 code=pre+client[client.index('#define PUB_SLOTS'):client.index('/* ---- end of the publication slots ---- */')]
+code+='''static int efs_wb_inode_stalled(efs_ino_t i){(void)i;return mode>=13;} /* K459: modes 13, 14 */
+static void write_accept_end(int slot);
+'''
 for name in ('pub_wait_end_ms','write_accept_begin','write_accept_end','efs_dcache_store_full_owned','efs_dcache_try_patch'):
     code+=fn(client,name)
 code+=fn(fuse,'efs_fuse_write_store')+fn(fuse,'efs_fuse_write_buf_store')
@@ -90,10 +93,10 @@ code+=r'''
 int main(int argc,char **argv){
     assert(argc==2);mode=atoi(argv[1]);
     for(unsigned i=0;i<sizeof(payload);i++)payload[i]=(unsigned char)(i+1);
-    size_t size=mode==5?10:mode==6?26:mode==8||mode==9||mode==12?37:32;
-    off_t offset=mode==5?1:0;struct fuse_bufvec input=FUSE_BUFVEC_INIT(size);
+    size_t size=mode==5||mode==14?10:mode==6?26:mode==8||mode==9||mode==12?37:32;
+    off_t offset=mode==5||mode==14?1:0;struct fuse_bufvec input=FUSE_BUFVEC_INIT(size);
     if(mode==10)clock_ms=deadline;
-    int rc=mode==10||mode==11?efs_fuse_write_store(NULL,(const char *)payload,size,offset,42):
+    int rc=mode==10||mode==11||mode==13?efs_fuse_write_store(NULL,(const char *)payload,size,offset,42):
         efs_fuse_write_buf_store(&input,size,offset,42);
     int live=0;for(int i=0;i<PUB_SLOTS;i++)live+=pub_slots[i].used;
     assert(live==0&&allocs==frees);
@@ -104,6 +107,7 @@ int main(int argc,char **argv){
     if(mode==3)assert(rc==-EIO&&accepted==0&&stores==1&&patches==1&&clock_ms<deadline);
     if(mode==4)assert(rc==-EIO&&accepted==0&&stores==0&&patches==0&&clock_ms==deadline);
     if(mode==12)assert(rc==32&&accepted==32&&wbs==1);
+    if(mode>=13)assert(rc==-EIO&&accepted==0&&wbs==0&&!stores&&!patches);
     assert(logical_size==(accepted?(size_t)offset+accepted:0));
     assert(memcmp(retained+offset,payload,accepted)==0);
     for(size_t i=(size_t)offset+accepted;i<sizeof(retained);i++)assert(retained[i]==0);
@@ -118,11 +122,11 @@ with tempfile.TemporaryDirectory(prefix='efs-write-gate-') as tmp:
     cc=shlex.split(os.environ.get('CC','cc'))+['-std=gnu11','-Wall','-Wextra','-Werror','-Wno-unused-function','-pthread','-I'+str(root/'include'),
         '-I'+str(root/'src/client'),'-DEFS_WAIT_HOOKS']+cflags()+[str(p),str(root/'src/client/progress.c'),'-o',str(binary)]
     p.write_text(code);subprocess.run(cc,check=True)
-    for mode in range(13):
+    for mode in range(15):
         subprocess.run(wrap()+[str(binary),str(mode)],check=True,capture_output=True,text=True,timeout=timeout(5))
     # Restore the lossy wrappers: the exact no-acceptance oracle must reject it.
     old=code.replace('if (slot < 0)\n        return slot;','if (slot < 0)\n        return -1;')
     assert old!=code;p.write_text(old);subprocess.run(cc,check=True)
     failed=subprocess.run(wrap()+[str(binary),'1'],capture_output=True,text=True,timeout=timeout(5))
     assert failed.returncode!=0 and 'rc==-EAGAIN' in failed.stderr,failed.stderr
-print('write gate refusal: 13 production-path controls, exact prefixes/bytes/EOF, real errors; lossy-wrapper negative control rejected PASS')
+print('write gate refusal: 15 production-path controls, exact prefixes/bytes/EOF, real errors; lossy-wrapper negative control rejected PASS')

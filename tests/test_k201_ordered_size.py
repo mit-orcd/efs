@@ -34,6 +34,7 @@ def fn(name, text=src):
 
 a = ops.index('#define EPOCH_BUCKETS')
 table = ops[a:ops.index('static void epoch_seen_raise', a)].replace('static int g_epoch_seen_lost;', 'static int g_epoch_seen_lost __attribute__((unused));')
+table = 'static int g_any_lost;\n' + table
 table += '\n'.join(fn(n, ops) for n in (
     'efs_client_published_note', 'efs_client_published_round', 'efs_client_published_raise', 'efs_client_published_cut',
     'efs_client_lost_note', 'efs_client_lost_byte',

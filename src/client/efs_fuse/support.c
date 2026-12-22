@@ -787,14 +787,52 @@ void ll_inval_inode(fuse_ino_t ino, off_t off, off_t len)
     ll_inval_push(it);
 }
 
+/* K459: a cut file's invalidation. Never dropped: it waits on its own list, one entry a file, beside the ring. */
+struct ll_cut {
+    struct ll_cut *next;
+    fuse_ino_t ino;
+    off_t from;
+};
+static struct ll_cut *g_cuts; /* under g_inval.mu */
+
+int ll_inval_cut(efs_ino_t ino, uint64_t size)
+{
+    int rc = 0;
+    pthread_mutex_lock(&g_inval.mu);
+    struct ll_cut *c = g_cuts;
+    while (c && c->ino != ino)
+        c = c->next;
+    if (c) {
+        if ((off_t)size < c->from)
+            c->from = (off_t)size;
+    } else if (g_inval.run && (c = malloc(sizeof(*c)))) {
+        *c = (struct ll_cut){g_cuts, ino, (off_t)size};
+        g_cuts = c;
+        pthread_cond_signal(&g_inval.cv);
+    } else {
+        rc = -1; /* no sender or no memory: the lost byte stays */
+    }
+    pthread_mutex_unlock(&g_inval.mu);
+    return rc;
+}
+
 static void *ll_inval_thread(void *arg)
 {
     (void)arg;
     for (;;) {
         struct ll_inval_item it;
         pthread_mutex_lock(&g_inval.mu);
-        while (g_inval.run && g_inval.n == 0)
+        while (g_inval.run && g_inval.n == 0 && !g_cuts)
             pthread_cond_wait(&g_inval.cv, &g_inval.mu);
+        struct ll_cut *cut = g_cuts;
+        if (cut) {
+            g_cuts = cut->next;
+            pthread_mutex_unlock(&g_inval.mu);
+            if (g_fuse_se) /* len 0 from an offset: every page at and after it */
+                (void)fuse_lowlevel_notify_inval_inode(g_fuse_se, cut->ino, cut->from, 0);
+            free(cut);
+            continue;
+        }
         if (g_inval.n == 0) {
             pthread_mutex_unlock(&g_inval.mu);
             break;

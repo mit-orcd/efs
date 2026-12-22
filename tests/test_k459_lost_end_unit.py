@@ -30,7 +30,7 @@ static void report_size_cut(efs_ino_t i, uint64_t to) { (void)i; cut_to = to; sa
 static int hook(efs_ino_t i, uint64_t from) { (void)i; assert(from == cut_to); say('k'); return hook_rc; }
 int (*efs_client_size_cut_hook)(efs_ino_t, uint64_t) = hook;
 int efs_client_lost_clear_if(efs_ino_t i, uint64_t l) { (void)i; assert(l == lost); say('c'); return 1; }
-void efs_wb_loss_cleared(efs_ino_t i) { (void)i; say('w'); }
+static void wb_loss_ended(efs_ino_t i) { (void)i; say('w'); }
 ''' + fn + r'''
 static const char *run(uint64_t at, uint64_t pub, int wr, int acc, int rest, int fail)
 {

@@ -2,6 +2,7 @@
 #include "efs/metrics.h"
 #include "efs/settings.h"
 #include "client_internal.h"
+#include "rw_span.h"
 #include "degraded_reason.h"
 #include "put_window.h"
 #include "put_phase.h"
@@ -357,6 +358,17 @@ void efs_wb_loss_cleared(efs_ino_t ino)
     pthread_mutex_unlock(&g_wb_error_mu);
 }
 
+/* K459: the REPORT ended the byte itself: a loss no call has reported outlives it, also with no descriptor open. */
+static void wb_loss_ended(efs_ino_t ino)
+{
+    pthread_mutex_lock(&g_wb_error_mu);
+    struct wb_inode_error *n = wb_error_get(ino, 0);
+    if (n && n->given_up && n->state.seen < n->state.lost)
+        n->state.unreported = 1;
+    pthread_mutex_unlock(&g_wb_error_mu);
+    efs_wb_loss_cleared(ino);
+}
+
 static void wb_error_record_resolve(efs_ino_t ino)
 {
     pthread_mutex_lock(&g_wb_error_mu);
@@ -442,7 +454,8 @@ static int unit_kill(efs_ino_t ino, uint32_t ci, uint64_t *at, uint64_t *end);
 static void report_cut_units(struct efs_chunk_rec *crecs, uint64_t *cseq, uint32_t *pcn,
                              const struct efs_ino_size_rec *irecs, uint32_t in,
                              struct report_held **held, uint32_t *nheld);
-static void report_drop_rest(efs_ino_t ino, uint32_t *chunks, uint64_t *bytes, uint32_t *kept);
+static uint32_t report_drop_rest(efs_ino_t ino, uint32_t *chunks, uint64_t *bytes, uint32_t *kept);
+static void report_lost_ends(efs_ino_t only_ino, const struct dirty_snap *ds);
 static int shared_take_back_chunk(efs_ino_t ino, uint32_t ci);
 /* K236: entries marked taken_back, so that a write looks for one only while there is one. */
 static unsigned g_taken_back;
@@ -1539,14 +1552,24 @@ static uint64_t pub_wait_end_ms(void)
     return outer && outer < end ? outer : end;
 }
 
-/* Slot index on success; -EAGAIN means no body was accepted by this gate. */
+static void write_accept_end(int slot);
+
+/* Slot index on success; -EAGAIN or -EIO means no body was accepted by this gate. */
 static int write_accept_begin(efs_ino_t ino)
 {
     uint64_t end = pub_wait_end_ms();
     pthread_mutex_lock(&g_client.dirty_mu);
     int slot = pub_get_locked(ino, 0, end);
     pthread_mutex_unlock(&g_client.dirty_mu);
-    return slot >= 0 ? slot : -EAGAIN;
+    if (slot < 0)
+        return -EAGAIN;
+    /* K459: the REPORT waited for may have given a write up: refused here, so no byte lands behind a lost byte that
+     * is about to end. */
+    if (efs_wb_inode_stalled(ino)) {
+        write_accept_end(slot);
+        return -EIO;
+    }
+    return slot;
 }
 
 static void write_accept_end(int slot)
@@ -3832,6 +3855,7 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
         free(irecs);
         free(usent);
         nuheld = report_units_remark(uheld, nuheld);
+        report_lost_ends(only_ino, &ds);
         report_release(pub, only_ino, &ds);
         free(uheld);
         dirty_snap_free(&ds);
@@ -4270,6 +4294,7 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
     if (retired_removed || rc == EFS_OK || rc == EFS_ERR_AGAIN) {
         /* The owner now has these sizes: stop reporting them as
          * in-flight. */
+        report_lost_ends(only_ino, &ds);
         report_release(pub, only_ino, &ds);
         dirty_snap_free(&ds);
         /* Applied records: what was marked meanwhile can go. Held units wait
@@ -4287,6 +4312,7 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
          * read clean in between (the evictor would drop a row with
          * unpublished chunks). The slot's alias of ds.ino_keys is
          * dropped before the snapshot is freed. */
+        report_lost_ends(only_ino, &ds);
         report_snapshot_lock(only_ino);
         dirty_snap_remark_locked(&ds);
         report_release(pub, only_ino, &ds);
@@ -12370,22 +12396,31 @@ void efs_dcache_take_back(efs_ino_t ino, uint32_t first, uint32_t end)
 /* The entries past the byte that this REPORT never carried (not put yet): listed by a walk of the cache, then each
  * discarded as above. One with a PUT in flight goes with the REPORT its landing asks for. Without memory for the list
  * they stay until the file's next REPORT. Then the dead units with nothing left are retired. */
-static void report_drop_rest(efs_ino_t ino, uint32_t *chunks, uint64_t *bytes, uint32_t *kept)
+static uint32_t report_drop_rest(efs_ino_t ino, uint32_t *chunks, uint64_t *bytes, uint32_t *kept)
 {
     uint64_t lost = efs_client_lost_byte(ino), cs = data_chunk_size();
-    uint32_t *ci = NULL, n = 0, room = 0;
+    uint32_t *ci = NULL, n = 0, room = 0, left = 0, was_kept = *kept;
     for (uint32_t sh = 0; lost != UINT64_MAX && sh < DCACHE_SHARDS; ++sh) {
         pthread_mutex_lock(&g_dcache.shard[sh]);
         for (uint32_t w = 0; w < DCACHE_SLOTS / DCACHE_SHARDS / 64; ++w) {
             for (uint64_t bits = g_dcache.pressure_slots[sh][w]; bits; bits &= bits - 1) {
                 uint32_t s = (w * 64 + (unsigned)__builtin_ctzll(bits)) * DCACHE_SHARDS + sh;
                 for (struct dcache_ent *e = &g_dcache.e[s]; e; e = e->next) {
-                    if (e->ino != ino || !e->wend || (uint64_t)e->ci * cs < lost || e->snapshots)
+                    /* From the chunk that holds the byte on. */
+                    if (e->ino != ino || ((uint64_t)e->ci + 1) * cs <= lost)
+                        continue;
+                    if (e->snapshots) {
+                        left++;
+                        continue;
+                    }
+                    if (!e->wend && !e->dirty)
                         continue;
                     if (n == room) {
                         uint32_t *grown = realloc(ci, (size_t)(room + 64) * 2 * sizeof(*ci));
-                        if (!grown)
+                        if (!grown) {
+                            left++;
                             continue;
+                        }
                         ci = grown;
                         room = (room + 64) * 2;
                     }
@@ -12396,9 +12431,70 @@ static void report_drop_rest(efs_ino_t ino, uint32_t *chunks, uint64_t *bytes, u
         pthread_mutex_unlock(&g_dcache.shard[sh]);
     }
     for (uint32_t k = 0; k < n; k++)
-        (void)report_drop_chunk(ino, ci[k], 0, chunks, bytes, kept);
+        left += !report_drop_chunk(ino, ci[k], 0, chunks, bytes, kept);
     free(ci);
     unit_retire_dead(ino);
+    return left + (*kept - was_kept);
+}
+
+/* K459: 1 while a write() is inside an accept slot of ino (a whole-set REPORT does not wait for those). */
+static int pub_accepting(efs_ino_t ino)
+{
+    int inside = 0;
+    pthread_mutex_lock(&g_client.dirty_mu);
+    for (int i = 0; i < PUB_SLOTS && !inside; i++)
+        inside = pub_slots[i].used && pub_slots[i].ino == ino && pub_slots[i].acceptors;
+    pthread_mutex_unlock(&g_client.dirty_mu);
+    return inside;
+}
+
+/* K459: the file ends at `size` at the latest here; never raised. */
+static void report_size_cut(efs_ino_t ino, uint64_t size)
+{
+    efs_client_lock_dir(ino);
+    pthread_mutex_lock(&g_client.idx_mu);
+    struct efs_inode cur;
+    if (efs_export_get_inode(&g_client.export, ino, &cur) == 0 && cur.size > size)
+        efs_export_set_size_norollup(&g_client.export, ino, size);
+    pthread_mutex_unlock(&g_client.idx_mu);
+    efs_client_unlock_dir(ino);
+}
+
+int (*efs_client_size_cut_hook)(efs_ino_t, uint64_t);
+
+/* K459: the lost byte of ino ends once nothing this mount holds can carry the refused bytes: no write() of the file
+ * running, and the walk left nothing past the byte. Called inside the REPORT's publication of the file; when it
+ * cannot end here, the next REPORT of the file tries again. The EIO each description is owed was recorded at the
+ * give-up, before anything here. */
+static void report_lost_end(efs_ino_t ino)
+{
+    uint64_t lost = efs_client_lost_byte(ino);
+    if (lost == UINT64_MAX || efs_rw_writing(ino) || pub_accepting(ino))
+        return;
+    uint32_t chunks = 0, kept = 0;
+    uint64_t bytes = 0;
+    if (report_drop_rest(ino, &chunks, &bytes, &kept))
+        return;
+    uint64_t again, size = efs_client_published(ino, &again);
+    if (lost > size)
+        size = lost;
+    report_size_cut(ino, size);
+    if (efs_client_size_cut_hook && efs_client_size_cut_hook(ino, size))
+        return;
+    if (efs_client_lost_clear_if(ino, lost))
+        wb_loss_ended(ino);
+}
+
+static void report_lost_ends(efs_ino_t only_ino, const struct dirty_snap *ds)
+{
+    if (!efs_client_any_lost())
+        return;
+    if (only_ino)
+        report_lost_end(only_ino);
+    else
+        for (uint64_t i = 0; ds->held_keys && i <= ds->held_mask; i++)
+            if (ds->held_keys[i])
+                report_lost_end(ds->held_keys[i]);
 }
 
 /* K38: STALE replay of a chunk whose dcache body is gone. Its putid can
@@ -13568,7 +13664,7 @@ int efs_client_write(efs_ino_t ino, uint64_t offset, size_t size, const char *bu
     int slot = write_accept_begin(ino);
     if (slot < 0) {
         efs_client_report_unreserve();
-        return EFS_ERR_BUSY;
+        return slot == -EIO ? EFS_ERR_IO : EFS_ERR_BUSY;
     }
     rc = client_write_run(ino, offset, size, buf);
     write_accept_end(slot);
@@ -13602,7 +13698,7 @@ int efs_client_write_no_replicate(efs_ino_t ino, uint64_t offset, size_t size, c
      * like everything else. */
     int slot = write_accept_begin(ino);
     if (slot < 0)
-        return EFS_ERR_BUSY;
+        return slot == -EIO ? EFS_ERR_IO : EFS_ERR_BUSY;
     int rc = write_chunks_no_replicate(ino, offset, size, buf);
     write_accept_end(slot);
     return rc;

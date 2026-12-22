@@ -27,6 +27,8 @@ static int dirty_set_has(uint64_t *keys,uint64_t mask,efs_ino_t ino){return keys
 static void *idirty_find(efs_ino_t ino){(void)ino;return NULL;} /* the slots' missed asks: no flush pool here */
 static void meta_flush_queue(efs_ino_t ino,unsigned delay){(void)ino;(void)delay;}
 static void meta_flush_enqueue(efs_ino_t ino){assert(ino==42);published++;server_size=logical_size;}
+static int efs_wb_inode_stalled(efs_ino_t i){(void)i;return 0;}
+static void write_accept_end(int slot);
 '''+s[s.index('#define PUB_SLOTS'):s.index('/* ---- end of the publication slots ---- */')]+'\n'+function('pub_wait_end_ms')+'\n'+function('write_accept_begin')+'\n'+function('write_accept_end')+r'''
 static uint32_t data_chunk_size(void){return 131072;}
 static int efs_write_extent_valid(uint64_t off,uint32_t len,uint32_t cs){return cs&&len&&off<=UINT64_MAX-len?0:-1;}

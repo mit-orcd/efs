@@ -90,6 +90,7 @@ void efs_create_credentials(const struct efs_inode *parent, mode_t *mode,
                                    uid_t *uid, gid_t *gid);
 void ll_inval_entry(fuse_ino_t parent, const char *name);
 void ll_inval_inode(fuse_ino_t ino, off_t off, off_t len);
+int ll_inval_cut(efs_ino_t ino, uint64_t size);
 int ll_inval_start(void);
 void ll_inval_stop(void);
 int virtual_access(efs_ino_t ino);

@@ -210,6 +210,7 @@ static int dcache_note_committed(efs_ino_t i,uint32_t c,uint64_t b,uint64_t g,ui
 static void report_units_published(struct unit_sent *u,uint32_t n){(void)u;(void)n;}
 static uint32_t report_units_remark(struct report_held *h,uint32_t n){(void)h;return n;}
 static __attribute__((unused)) void pub_release(int p){(void)p;releases++;}
+static void report_lost_ends(efs_ino_t i,const struct dirty_snap *d){(void)i;(void)d;}
 static __attribute__((unused)) void report_release(int p,efs_ino_t i,const struct dirty_snap *d){(void)p;(void)i;(void)d;releases++;}
 static __attribute__((unused)) int pub_wanted(int p){(void)p;return marked || (wanted_from && sends>=wanted_from);}
 static void dirty_snap_free(struct dirty_snap *d){(void)d;freed++;}

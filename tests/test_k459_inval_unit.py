@@ -14,6 +14,9 @@ def function(name):
 
 
 has_cut = bool(function('ll_inval_cut'))
+cuts = re.search(r'^struct ll_cut \{.*?^static struct ll_cut \*g_cuts;[^\n]*\n', s, re.M | re.S)
+if cuts:
+    block += cuts.group(0)
 code = r'''
 #include <assert.h>
 #include <pthread.h>
@@ -24,6 +27,7 @@ code = r'''
 #include <sys/types.h>
 #define EFS_MAX_NAME 256
 typedef uint64_t fuse_ino_t;
+typedef uint64_t efs_ino_t;
 static void *g_fuse_se = &g_fuse_se;
 static int virt_kind(fuse_ino_t i) { (void)i; return 0; }
 static int seen[2];
