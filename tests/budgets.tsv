@@ -971,6 +971,7 @@ python3 tests/test_symlink_read_rpc.py	30	1	fast suite, 30 s ceiling	test	server
 python3 tests/test_mkdir_admission_apply.py	60	1	fast suite, 60 s ceiling	test	server/raft_host.session,server/raft_host	MKDIR co-commit authority, real namespace receipts and cold atomic rollback
 python3 tests/test_pressure_contention.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.append	Held pressure stripe does not starve alternative reclaim; deadlines and real errors remain honest
 python3 tests/test_pressure_wait_budget.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.write,client/progress	Late pressure reclaim uses inherited deadline and real buffer credits without early refusal
+python3 tests/test_k396_wait_clock.py	30	1	fast suite, 30 s ceiling	test	client/bufpool,client/progress	K396: a room grant is the waiting call's progress; no grant, no renewal; publish-ack case known red
 python3 tests/test_soak_deep_phase_only.py	30	1	fast suite, 30 s ceiling	test	harness	Opt-in bounded phase-only coverage, worker join, verdicts and owned cancellation
 python3 tests/test_soak_lock_failure_attribution.py	30	1	fast suite, 30 s ceiling	test	harness	Soak workload distinguishes lock acquisition from unlock failures
 python3 tests/test_append_lock_attribution.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.append,client/progress	Distinguish expired-before-lock budget from real cross-inode append stripe collision

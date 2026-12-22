@@ -1,8 +1,9 @@
 /* K396 unit: D64 clock of a call's wait, on the real progress.c and bufpool.c.
  * Built with -DEFS_WAIT_HOOKS: the clock (efs_wait_now_ms) and the one blocking
  * sleep (efs_wait_sleep) are stubs here; everything else is the source.
- * Run with argv[1] = "i" (room wait, then upload wait) or "ii" (publish wait,
- * acks on the file from another thread). Exit 0 = invariant holds (green),
+ * Run with argv[1] = "i" (room wait, then upload wait), "control" (no grant, no
+ * ack: the wait still ends) or "ii" (publish wait, acks on the file from another
+ * thread). Exit 0 = invariant holds (green),
  * 1 = the wait ends before D64 allows (red), 2 = harness error. */
 #include <errno.h>
 #include <pthread.h>
@@ -137,11 +138,52 @@ static int case_ii(void)
     return fake_ms >= 30000 && fake_ms < 55000 && rc == EFS_ERR_BUSY ? 1 : 0;
 }
 
+/* ---- control (D64's other direction): woken every 5 s with no room and no ack.
+ * The room wait ends at its own start + 30 s, and a later wait still starts from
+ * that stall. A renewal at the wake instead of the grant would go red here. */
+static void wake_no_room(void)
+{
+    pthread_mutex_lock(&g_bp_mu);
+    if (grant_for) grant_for->changed = 1;
+    pthread_mutex_unlock(&g_bp_mu);
+}
+
+static int case_control(void)
+{
+    struct efs_wait_scope s;
+    efs_wait_scope_enter(&s, 0);
+    fake_ms = 1000;
+    pthread_once(&g_bp_once, buf_init);
+    g_live = g_hard;
+    struct efs_buf_pressure_waiter wa;
+    efs_buf_pressure_begin(&wa);
+    efs_buf_pressure_need(1u << 20, 0);
+    for (int i = 0; i < 12; i++) script[i] = (struct ev){ (uint64_t)(6000 + 5000 * i), wake_no_room };
+    nev = 12; next_ev = 0;
+    grant_for = &wa;
+    int rc = EFS_OK;
+    while (rc == EFS_OK && fake_ms < 90000) {
+        efs_buf_pressure_reset();
+        if (efs_buf_reserve_request(1u << 20, 0) != EFS_ERR_BUSY) return 2;
+        rc = efs_buf_pressure_wait(0);
+    }
+    uint64_t ended = fake_ms;
+    efs_buf_pressure_end(&wa);
+    struct efs_wait up;
+    efs_wait_begin(&up);
+    uint64_t until = efs_wait_until(&up, NULL);
+    efs_wait_scope_leave(&s);
+    printf("K396 control: room wait ended at %llu ms rc=%d; next wait ends at %llu ms (both 31000 expected)\n",
+           (unsigned long long)ended, rc, (unsigned long long)until);
+    return rc == EFS_ERR_BUSY && ended == 31000 && until == 31000 ? 0 : 1;
+}
+
 int main(int argc, char **argv)
 {
     if (argc != 2) return 2;
-    int r = !strcmp(argv[1], "i") ? case_i() : !strcmp(argv[1], "ii") ? case_ii() : 2;
-    if (r == 0) printf("K396 %s: green (wait extends for progress)\n", argv[1]);
+    int r = !strcmp(argv[1], "i") ? case_i() : !strcmp(argv[1], "ii") ? case_ii() :
+            !strcmp(argv[1], "control") ? case_control() : 2;
+    if (r == 0) printf("K396 %s: green\n", argv[1]);
     else if (r == 1) printf("K396 %s: red (wait ends before D64 allows)\n", argv[1]);
     return r;
 }
