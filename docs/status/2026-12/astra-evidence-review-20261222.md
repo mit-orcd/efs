@@ -117,3 +117,10 @@ Pages read after the first revision, all without a run unless said. Paths are un
 | `k454-handover.md` (`fa3ee4f8`), `k456-handover.md` (`b81e4d80`) | hand-over pages, passed to the tech lead; no result of their own. |
 
 Not checked in this revision: the line numbers of the metadata page's entry inventory and of the eleven studies beyond the two commits named; no archive opened; no run repeated.
+
+## Scripts (tracker 675)
+
+Astra's scripts behind this page, committed as they were used; paths and run names inside belong to those runs. Not run again when they were committed.
+
+- [`scripts/evidence/d166/a11-fragment-directory-bench.py`](../../../scripts/evidence/d166/a11-fragment-directory-bench.py)
+- [`scripts/evidence/m2/m2-fixed-count-cohort.py`](../../../scripts/evidence/m2/m2-fixed-count-cohort.py)
