@@ -563,7 +563,7 @@ Historical October 22 legend (retained):
 | K437 | test_bench_cli --smoke fails on Linux: a failing fsync stops efs-bench at store open, before the BENCH_FAIL line the test expects | test, benchmark failure report | FIXED | no | [K437](k/K437.md) |
 | K438 | a chunk retained under put quota backpressure is dropped: close() and unmount report nothing, the bytes are in no store and no line names them (1 round in 263) | client write path, data loss without an error | CLOSED | no | [K438](k/K438.md) |
 | K439 | write() can return EBUSY when it overlaps a write unit being discarded after a give-up | client, errno | OPEN | no | [K439](k/K439.md) |
-| K440 | unmount waits up to 100 ms for the open-retry worker's sleep before the mount process exits | client, latency | OPEN | no | [K440](k/K440.md) |
+| K440 | unmount waits up to 100 ms for the open-retry worker's sleep before the mount process exits | client, latency | FIXED | no | [K440](k/K440.md) |
 | K441 | close() of a read-only descriptor waits for an in-flight fsync() of the same file on the same mount (the kernel's fuse_flush takes the inode lock) | client, latency | CLOSED | no | [K441](k/K441.md) |
 | K442 | CLOSED, not a defect: a mount killed by the test fixture during a leaderless unmount wait left its session active (D150/K402) | client, unmount, session | CLOSED | no | [K442](k/K442.md) |
 | K443 | near a full backing file system statfs() (df) reports the quota's remainder as free while fsync() and close() return ENOSPC | client, statfs, capacity | OPEN | no | [K443](k/K443.md) |
@@ -574,7 +574,7 @@ Historical October 22 legend (retained):
 | K448 | four test-long cells run about three times their budget rows on fcstor hosts, on devel and branches alike | tests, gate timing | OPEN | no | [K448](k/K448.md) |
 | K449 | with one member hung but connected, the first call per mount that reaches it takes about 5 s (5.0-6.1 s); a killed member costs only the election (about 1.3 s) | client, connection admission, latency | OPEN | no | [K449](k/K449.md) |
 
-Current counts: 24 FIXED / 242 VERIFIED / 32 VERIFY / 15 CLOSED / 9 DECIDED / 127 OPEN (449 rows).
+Current counts: 25 FIXED / 242 VERIFIED / 32 VERIFY / 15 CLOSED / 9 DECIDED / 126 OPEN (449 rows).
 <!-- K-REGISTER:END -->
 
 
