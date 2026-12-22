@@ -181,3 +181,19 @@ Product `0bbe6bd53` with `tests/posix/` from this branch; efs1 (Fedora 42 aarch6
 **Lookup memo, second user** (`tests/posix/memo_two_users.py`, 100 rounds each, root changes on mount A, uid 65533 asks on mount B): after `chmod(d, 0700)` returned, `stat(d)` gave the old mode 0755 in 50; after `chown(d, root)` returned, the old owner in 38. `listdir`, `access`, `stat` of a child, `open` and create were refused in every round: stale attributes, no stale grant. The same cell with the memo off was run only with one user (section 5 cell, 0 of 400 stale).
 
 Commands, as `admin` on efs1 in the built tree (`make EFS_FUSE_PREFIX=/data1/efs/libfuse/3.18.3 efsd efs-fuse efs-mgmt tests/faults/efsd`; `cc -o identity_probe tests/posix/identity_probe.c`): the driver starts the cluster and runs `sudo python3 tests/posix/posix_root.py <mnt-a> identity_probe --tag T --evidence DIR --peer <mnt-b>`, then `sudo python3 tests/posix/memo_two_users.py <mnt-a> <mnt-b>`; XFS: the same `posix_root.py` with `--xfs-control` on a `nosuid,nodev` bind mount of a root-owned directory. Raw logs: efs1 `/data1/efs/runs/k450-cells`.
+
+## Cost of the /proc reads (Dec 22, without root)
+
+No root on a physical host, so: a process in `unshare -U -r` holds every capability and its own uid is mapped; its `open()` of its own mode-0000 file is refused by the mode bits and then granted after `caller_capable` reads `status`, `uid_map` and `gid_map`, the path root takes on another user's 0600 file. Source 245f7eae2 (devel eaeed0a4a for arm C), client fcstor005, three members on fcstor004 (leader remote, TCP), one cluster, arms alternating, 1,000 files, five rounds; times are per call, `open()` includes `close()`.
+
+| Arm | `open()` median (range), us | `stat()` median (range), us | `/proc` reads per `open()` / per `stat()` |
+|---|---|---|---|
+| A: branch, mode 0000 | 2467 (2444..2496) | 177 (174..184) | 3 / 0 |
+| B: branch, mode 0600 | 2521 (2470..2573) | 176 (175..193) | 0 / 0 |
+| C: devel, B's files | 2478 (2404..2535) | 174 (173..185) | 0 / 0 |
+| D (extra): branch, 0600 files in a mode-0000 directory | 2430 (2390..2507) | 207 (206..216) | 3 / 3 |
+
+- One check (the three files) by itself: 25.5 us (20,000 calls, `readcost.c`), about 1% of an `open()`. A minus B is inside the range of the runs.
+- `stat()` of a file needs no check of its own. When the lookup needs the capability (D) it costs 31 us more, 18% of a remote-leader `stat()`.
+- Reproduce: `scripts/evidence/k450/userns_cost.sh BINDIR SEED MNTBASE OUTDIR` on the client of a running cluster (BINDIR/head and BINDIR/base hold the two `efs-fuse`).
+
