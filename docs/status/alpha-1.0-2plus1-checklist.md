@@ -387,7 +387,7 @@ Historical October 22 legend (retained):
 | K261 | PUT ticket admission dominates the write drain | Alpha 1.1 (D95), done, client PUT admission throughput | FIXED | no | [K261](k/K261.md) |
 | K262 | A read on the writer's own mount can return part of a concurrent multi-chunk write | client, read and write atomicity on one mount (two processes, one file) | VERIFIED | yes | [K262](k/K262.md) |
 | K263 | Serial inode and layout validation limits one sequential reader | Alpha 1.1, client speed (D158, D161) read performance, single-stream latency | OPEN | no | [K263](k/K263.md) |
-| K264 | Aligned readers collide in the same decoded-cache buckets | Alpha 1.1, client speed (D158, D161) read performance, decoded-cache placement | OPEN | no | [K264](k/K264.md) |
+| K264 | Aligned readers collide in the same decoded-cache buckets | Alpha 1.1, client speed (D158, D161) read performance, decoded-cache placement | CLOSED | no | [K264](k/K264.md) |
 | K265 | Demand chunk fetches take longer as a single client fills up | Alpha 1.3 (moved Dec 13); was Alpha 1.0 Stage 3 read performance, demand-fetch latency | OPEN | no | [K265](k/K265.md) |
 | K266 | Cached FUSE read replies still copy into kernel pages | Alpha 1.3 (moved Dec 13); was Alpha 1.0 Stage 3 read performance, client reply CPU | OPEN | no | [K266](k/K266.md) |
 | K267 | Verified fragment reads consume server CPU | Alpha 1.1, engine and fragment (D158, D161) read performance, server fragment I/O and verification | OPEN | no | [K267](k/K267.md) |
@@ -588,8 +588,12 @@ Historical October 22 legend (retained):
 | K462 | new files of one directory use only some of a member's drives (one of 4, 7 of 14) until those are 64 MiB ahead | storage engine, choice of the drive for a new fragment | OPEN | no | [K462](k/K462.md) |
 | K463 | the metadata store's block cache has no bound for the whole store, only one per segment | metadata store, memory | OPEN | no | [K463](k/K463.md) |
 | K464 | the degraded total printed at unmount leaves out the chunks that fsync() marked, so it can say 0 while data is on two of three members | client diagnostics, unmount line | OPEN | no | [K464](k/K464.md) |
+| K465 | open() returns EIO after 16 tries of the name lookup while the metadata group only answers BUSY; the end is a number of tries, not 30 s without progress | client, metadata read retries | OPEN | no | [K465](k/K465.md) |
+| K466 | on slow drives the client's RELEASE of a file ends with EIO about 52 s after the last flush; whether bytes are missing after close() returned 0 is not known | client, giving cache rights back at the last close | OPEN | unstated | [K466](k/K466.md) |
+| K467 | a change of mode and owner that arrives as one request is stored as two changes; a kill or an error between them leaves only the first | client and metadata, attribute changes | OPEN | no | [K467](k/K467.md) |
+| K468 | a member that receives the last part of a metadata image answers nothing in any group while it runs fsync() on the whole file: 4.8 s at 3.49 GB | Raft snapshot import | OPEN | no | [K468](k/K468.md) |
 
-Current counts: 35 FIXED / 249 VERIFIED / 27 VERIFY / 16 CLOSED / 9 DECIDED / 128 OPEN (464 rows).
+Current counts: 35 FIXED / 249 VERIFIED / 27 VERIFY / 17 CLOSED / 9 DECIDED / 131 OPEN (468 rows).
 <!-- K-REGISTER:END -->
 
 
