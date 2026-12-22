@@ -267,14 +267,18 @@ int efs_wb_inode_stalled(efs_ino_t ino)
     return stalled;
 }
 
-static int wb_error_record_add(efs_ino_t ino)
+/* The record's sequence; 0: no memory for the node, nothing is recorded. */
+static uint64_t wb_error_record_add(efs_ino_t ino)
 {
     pthread_mutex_lock(&g_wb_error_mu);
     struct wb_inode_error *n = wb_error_get(ino, 1);
-    if (n)
+    uint64_t at = 0;
+    if (n) {
         efs_wb_error_add(&n->state);
+        at = n->state.sequence;
+    }
     pthread_mutex_unlock(&g_wb_error_mu);
-    return n != NULL;
+    return at;
 }
 
 /* A range refused by the cache is dropped. The writing fd gets the error from
@@ -292,13 +296,14 @@ static void wb_error_record_lost(efs_ino_t ino)
 }
 
 /* K403: a give-up below the published size keeps nothing and leaves no lost byte, so the record its site added is
- * turned into one EIO per description open now, or opened before anyone is told. One hold: no fsync samples between. */
-static void wb_error_record_discarded(efs_ino_t ino)
+ * turned into one EIO per description open now, or opened before anyone is told. `at` is what the add returned: an
+ * fsync() between the two has already told its description. */
+static void wb_error_record_discarded(efs_ino_t ino, uint64_t at)
 {
     pthread_mutex_lock(&g_wb_error_mu);
     struct wb_inode_error *n = wb_error_get(ino, 0);
     if (n) {
-        efs_wb_error_discard(&n->state);
+        efs_wb_error_discard(&n->state, at);
         wb_error_retire(n); /* may free n */
     }
     pthread_mutex_unlock(&g_wb_error_mu);
@@ -2969,9 +2974,9 @@ static void report_fault_give_up(struct efs_chunk_rec *crecs, uint64_t *cseq, ui
         uint64_t seq = cseq[c];
         unlink(path);
         fprintf(stderr, "fault-give-up ino=%llu ci=%u\n", (unsigned long long)r.ino, ci);
-        int owed = wb_error_record_add(r.ino);
+        uint64_t owed = wb_error_record_add(r.ino);
         if (!dcache_identity_abandon(r.ino, ci, r.chunk_generation, seq) && owed)
-            wb_error_record_discarded(r.ino);
+            wb_error_record_discarded(r.ino, owed);
         putid_drop_snapshot(r.ino, ci, r.chunk_generation, seq);
         if (c)
             crecs[c - 1].publish_flags &= ~(uint32_t)EFS_CHUNK_REC_F_UNIT_NEXT;
@@ -4065,10 +4070,10 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
                             (unsigned long long)crecs[cn].base_gen,
                             (unsigned long long)ce.generation, crecs[cn].delta_off,
                             crecs[cn].delta_len, stuck->stale);
-                    int owed = wb_error_record_add(crecs[cn].ino);
+                    uint64_t owed = wb_error_record_add(crecs[cn].ino);
                     if (!dcache_identity_abandon(crecs[cn].ino, crecs[cn].chunk_index,
                                                  crecs[cn].chunk_generation, cseq[cn]) && owed)
-                        wb_error_record_discarded(crecs[cn].ino);
+                        wb_error_record_discarded(crecs[cn].ino, owed);
                     putid_drop_snapshot(crecs[cn].ino, crecs[cn].chunk_index,
                                         crecs[cn].chunk_generation, cseq[cn]);
                     ds.chunk_inos[i] = 0;
@@ -12474,9 +12479,9 @@ static int replay_span_without_body(efs_ino_t ino, uint32_t ci, int absent)
                     (unsigned long long)ino, ci, (unsigned long long)p.gen,
                     p.delta_off, p.delta_len, (unsigned long long)p.span_base_gen,
                     (unsigned long long)committed, rc);
-            int owed = wb_error_record_add(ino);
+            uint64_t owed = wb_error_record_add(ino);
             if (!dcache_identity_abandon(ino, ci, p.gen, p.seq) && owed)
-                wb_error_record_discarded(ino);
+                wb_error_record_discarded(ino, owed);
             putid_drop_snapshot(ino, ci, p.gen, p.seq);
             efs_buf_free(img, len);
             return EFS_OK;

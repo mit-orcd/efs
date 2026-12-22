@@ -12,6 +12,7 @@ struct efs_wb_error_state {
     uint64_t unresolved;
     uint64_t lost; /* sequence of the newest bytes discarded for good */
     int unreported; /* a discard no call has returned EIO for yet (errseq SEEN) */
+    uint64_t seen;  /* the highest sequence any sync has sampled */
 };
 
 /* What a description opened now samples: below a loss nobody was told of, so its first sync returns it. */
@@ -41,12 +42,18 @@ static inline int efs_wb_error_resolve(struct efs_wb_error_state *s)
     return 1;
 }
 
-/* A record's bytes are discarded: its unresolved count ends, and the loss is owed to someone until a sync says so. */
-static inline void efs_wb_error_discard(struct efs_wb_error_state *s)
+/* The bytes of the record added at sequence `at` are discarded: its unresolved count ends. A sync that ran since the
+ * add has returned this loss, so nobody who saw it is told again. Told to nobody, it is a new event owed to someone,
+ * those who opened after the add included. */
+static inline void efs_wb_error_discard(struct efs_wb_error_state *s, uint64_t at)
 {
-    efs_wb_error_lose(s);
+    if (s->seen < at) {
+        efs_wb_error_lose(s);
+        s->unreported = 1;
+    } else if (s->lost < at) {
+        s->lost = at;
+    }
     (void)efs_wb_error_resolve(s);
-    s->unreported = 1;
 }
 
 /* Nonzero means EIO. Successful recovery in this sync samples the sequence;
@@ -57,7 +64,7 @@ static inline int efs_wb_error_sync(struct efs_wb_error_state *s,
     int error = s->unresolved || *cursor < s->lost || (!recovered_here && *cursor != s->sequence);
     if (*cursor < s->lost)
         s->unreported = 0;
-    *cursor = s->sequence;
+    *cursor = s->seen = s->sequence;
     return error;
 }
 
