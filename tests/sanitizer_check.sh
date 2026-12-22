@@ -284,6 +284,8 @@ k190_split_live|tests/test_k190_split.py split-live
 k190_split_stale|tests/test_k190_split.py stale-live
 # K79: SIGTERM with stderr a full pipe exits rc 0 within the stop bound.
 stop_blocked_stderr|tests/test_stop_blocked_stderr.py
+# K446: fenced mount refuses every session-owned mutation and latches (the refused call sets the fenced latch).
+k005_fence|tests/test_k005_fenced_mutations.py
 LEOF
 }
 

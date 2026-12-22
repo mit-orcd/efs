@@ -28,7 +28,7 @@
 # serial runner creates and removes one by default. Set it explicitly to
 # enable reuse in a parallel run, or leave it empty to disable reuse.
 # EFS_TEST_TARGET picks the make target (default test-all, the full code gate;
-# test is the fast unit subset, test-long the slow one).
+# test is the fast unit subset, test-long the slow one, test-slow the cells of 95 s or more split off it).
 # EFS_TEST_JOBS (default 1) runs that many test commands at once, each with
 # its own TMPDIR; commands matching EXCLUSIVE below (real processes, shutdown,
 # RDMA, timing, sanitizers, build introspection) still run alone, after the
@@ -65,7 +65,7 @@ make -j"${EFS_BUILD_JOBS:-$(nproc)}" FUSE_LIBS="$FL" test-bins > build.log 2>&1 
 # The commands below run outside make, so test-fault-units' prerequisites and
 # its target-specific exports (K416_CC, K416_CPPFLAGS) are read from the
 # Makefile here and applied to every command (K433).
-case "${EFS_TEST_TARGET:-test-all}" in test-all|test-long|test-fault-units)
+case "${EFS_TEST_TARGET:-test-all}" in test-all|test-long|test-slow|test-fault-units)
     mkvar() { make -s -f Makefile -f - "print-$1" 2>/dev/null <<'EOM'
 print-%: ; @echo '$($*)'
 EOM

@@ -42,8 +42,7 @@ NOT_WIRED = {
     'tests/test_r6_k379_space_returns.py': 'K379 mounted cell (4 and 6 members, 35 s on xefs1): candidate group K379C runs it, the test-long total being full',
     'tests/test_r6_k383_mounted_restart.py': 'K383 mounted cell (needs the EFS_FAULTS forward-drop hook, 13 to 16 s on xefs1): candidate group K383C runs it, the test-long total being full',
     'tests/test_k289_first_mount.py': 'K289 mounted case (8 s on amd): candidate group K289 runs it, the test-long total is 1679 of 1750 s at 8 jobs on devel, 71 s of room (measured Dec 18 by test_make_test_recipe)',
-    'tests/test_k005_read_stale.py': 'waits for the test-long split; about 110 s alone (netns cut, 2 x 2 reads of 16 s, one 35 s pause); needs unshare -rnm',
-    'tests/test_k005_fenced_mutations.py': 'waits for the test-long split; 85 s at eight copies measured Dec 22 (fcstor005)',
+    'tests/test_k005_read_stale.py': 'by hand, needs a mount namespace: it runs under unshare -rnm, and a private mount namespace on a shared gate host pins other tests\' FUSE mounts until it exits (about 110 s alone: netns cut, 2 x 2 reads of 16 s, one 35 s pause)',
     'tests/test_symlink_unlink_after_rename.py': 'K293 mounted case: candidate group K293 runs it, the test-long total is 1679 of 1750 s at 8 jobs on devel, 71 s of room (measured Dec 18 by test_make_test_recipe); test_meta_apply (the K293 cases beside W36) holds the red-before in make test',
     'tests/test_k273_write_past_append.py': 'K273 mounted case by hand or as candidate group K273: the test-long total is 1679 of 1750 s at 8 jobs on devel, 71 s of room (measured Dec 18 by test_make_test_recipe); test_append_prepared.py holds the red-before in make test',
     'tests/test_k262_same_mount.py': 'K262 mounted case by hand: the test-long total is 1679 of 1750 s at 8 jobs on devel, 71 s of room (measured Dec 18 by test_make_test_recipe), and k14 phase 9, which it runs, is in the qualification gate k14-torn-read; the span harness test_k262_rw_span.py runs in make test, tsan and asan',
@@ -67,7 +66,6 @@ NOT_WIRED = {
     'tests/test_soak.py': 'Task D 15-minute accelerated endurance run; its own gate (make test-soak), outside the W160 15-minute test-all target',
     'tests/test_k205_item_fsync.py': 'K205 Item fsync guard (two writers, 1 MiB pwrite then fsync, one member stopped 40 s, count-bounded): run by hand; a guard, not a gate: it did not go red on the parent 442c86344 (see K205 row)',
     'tests/test_k441_readonly_close.py': 'by hand: reproducer of POSIX page P50 (K441, stated limit): a read-only close() on the writer\'s mount waits for the held REPORT (kernel fuse_flush behind fuse_fsync\'s inode lock); red on devel by design, K441_ROUNDS and K441_HOLD_S set the run',
-    'tests/test_k441_stop_close.py': 'waits for the test-long split (K441 stop-time close() cell: 11 rounds, 12.7 to 14.8 s at 8 copies, a 20 s row once wired; by hand: python3 tests/test_k441_stop_close.py with EFS_STORE_ROOT and TMPDIR under the run directory)',
     'tests/test_k106_flock_guards.py': 'K106 flock guards (three arms: release, holder kill, SIGINT): run by hand; arm 3 is an expected FAIL on devel (SIGINT does not interrupt a blocked flock; EAGAIN or EINTR only after about 250 s), so it is not in any gate',
 }
 # NOT_WIRED entries left out of test-long only for its room: G part 2 runs them (tests/test_fault_gate_list.py). Set by hand.
@@ -85,11 +83,19 @@ def dry(target):
     out = subprocess.run(['make', '-n', target], cwd=root, env=env, capture_output=True, text=True, check=True).stdout
     return [l for l in out.splitlines() if l.strip() and not l.startswith(('make', '#'))]
 cmds = dry('test-all')
-fast, slow = dry('test'), dry('test-long')
+fast, slow, slowest = dry('test'), dry('test-long'), dry('test-slow')
+# test-slow, like test-long, has test-fault-units as a prerequisite; make runs it once, so its commands count with test-long only.
+prereq = set(dry('test-fault-units'))
+slowest = [c for c in slowest if c not in prereq]
 # the private-libfuse build (D84) is a prerequisite of both, not a test command
 runs = lambda c: not c.startswith('LIBFUSE_') and (c.startswith(('python3 ', './tests/')) or c.split(' ', 1)[0].count('='))
-both = sorted(set(c for c in fast if runs(c)) & set(c for c in slow if runs(c)))
-assert not both, 'commands in both `make test` and `make test-long`: %s' % both
+both = sorted((set(c for c in fast if runs(c)) & set(c for c in slow if runs(c))) | (set(c for c in slow if runs(c)) & set(c for c in slowest if runs(c)))
+              | (set(c for c in fast if runs(c)) & set(c for c in slowest if runs(c))))
+assert not both, 'commands in more than one of `make test`, `make test-long`, `make test-slow`: %s' % both
+# K-split: `make test-all` runs test-slow, so a cell moved there never leaves the gate; test and test-long never run it.
+assert 'test-all: test test-long test-slow' in (root / 'Makefile').read_text(), 'make test-all must run test-slow'
+assert set(c for c in slowest if runs(c)) <= set(c for c in cmds if runs(c)), 'make test-all does not run every make test-slow command'
+assert not set(c for c in slowest if runs(c)) & (set(c for c in fast if runs(c)) | set(c for c in slow if runs(c))), 'test or test-long runs a test-slow command'
 assert len(cmds) > 100, 'make -n test-all printed %d commands' % len(cmds)
 
 docs = [c for c in cmds if 'check-architecture' in c or 'docs-check' in c]
@@ -169,6 +175,8 @@ GATE_BOUND_S = 1750         # Oct 31 (wave 45, user decision): raised from GATE_
                             # re-measured every row from three 8-job gates each on amd and node9900 (docs/status/2026-10/budget-remeasure-20261030.md):
                             # the measured table sums to about 1740 s, 50 s of it from three EXCLUSIVE rows that add in series.
 JOBS = 8
+SLOW_TARGET_S = 600         # the pool schedule of the sixteen test-slow rows at 8 jobs (585 s), rounded up to 100 s
+SLOW_BOUND_S = SLOW_TARGET_S * BUDGET_MARGIN
 FAST_DEFAULT_S = 0.75       # modeled seconds of a command that has no test-long row; each still has its own row's
                             # OVERBUDGET check. Dec 1: 735 pooled ones took 436 and 467 s of medians (node9900, fstor007) and
                             # 514 and 548 s of slowest runs since wave 150, against 551 s modeled
@@ -190,7 +198,7 @@ for line in (root / 'tests/budgets.tsv').read_text().splitlines():
     cmd, budget, slots, reason = f[0].strip(), float(f[1]), int(f[2]), f[3].strip()
     target, subsystem, purpose = f[4].strip(), f[5].strip(), f[6].strip()
     assert cmd not in catalogue, 'tests/budgets.tsv: %s twice' % cmd
-    assert target in ('test', 'test-long'), 'tests/budgets.tsv: target of %s is %r, want test or test-long' % (cmd, target)
+    assert target in ('test', 'test-long', 'test-slow'), 'tests/budgets.tsv: target of %s is %r, want test, test-long or test-slow' % (cmd, target)
     assert subsystem and purpose, 'tests/budgets.tsv: %s needs a subsystem and a purpose' % cmd
     tags = subsystem.split(',')
     assert all(tags) and len(set(tags)) == len(tags) and ' ' not in subsystem, \
@@ -199,57 +207,67 @@ for line in (root / 'tests/budgets.tsv').read_text().splitlines():
     assert budget <= COMMAND_BOUND_S or reason, \
         'tests/budgets.tsv: %s is budgeted %g s, above %d s, with no reason' % (cmd, budget, COMMAND_BOUND_S)
     catalogue[cmd] = target
-    # `test` rows carry placeholders (5 s, 1 slot): only test-long budgets are modeled.
-    if target == 'test-long':
+    # `test` rows carry placeholders (5 s, 1 slot): only test-long and test-slow budgets are modeled.
+    if target in ('test-long', 'test-slow'):
         budgets[cmd] = (budget, slots, reason)
-for tgt, recipe in (('test', fast), ('test-long', slow)):
+for tgt, recipe in (('test', fast), ('test-long', slow), ('test-slow', slowest)):
     cmds_of = [c.strip() for c in recipe if modeled_runs(c)]
     missing = [c for c in cmds_of if c not in catalogue]
     assert not missing, 'make %s commands without a row in tests/budgets.tsv: %s' % (tgt, missing)
     wrong = [c for c in cmds_of if catalogue[c] != tgt]
     assert not wrong, 'tests/budgets.tsv rows whose target disagrees with the `make %s` recipe they are in: %s' % (tgt, wrong)
-gone = sorted(c for c in catalogue if c not in set(x.strip() for x in fast + slow))
-assert not gone, 'tests/budgets.tsv rows for commands neither `make test` nor `make test-long` runs: %s' % gone
+gone = sorted(c for c in catalogue if c not in set(x.strip() for x in fast + slow + slowest))
+assert not gone, 'tests/budgets.tsv rows for commands none of `make test`, `make test-long`, `make test-slow` runs: %s' % gone
 
 runner = (root / 'scripts/make_test_summary.sh').read_text()
 def pattern(name):
     body = re.search(r'^' + name + r'=re\.compile\((.*?)\)\n', runner, re.S | re.M).group(1)
     return re.compile(''.join(re.findall(r'"([^"]*)"', body)))
 exclusive, lane, beside = pattern('EXCLUSIVE'), pattern('LANE'), pattern('BESIDE')
-# The exclusive phase: commands alone in series, then two series side by side.
-pool, alone, side = [], 0.0, {'lane': 0.0, 'beside': 0.0}
-for c in [c.strip() for c in cmds if modeled_runs(c)]:
-    budget, slots = budgets.get(c, (FAST_DEFAULT_S, 1))[:2]
-    slots = min(slots, JOBS)
-    if exclusive.search(c):
-        if lane.search(c): side['lane'] += budget
-        elif beside.search(c): side['beside'] += budget
-        else: alone += budget
-    else:
-        pool.append((budget, slots))
-# The runner's pool: most slots first, then the largest budget; the first
-# pending command whose slots fit starts, else the schedule waits for a finish.
-import heapq
-pending = sorted(pool, key=lambda b: (-b[1], -b[0]))
-running, free, now = [], JOBS, 0.0     # running: (end, slots)
-while pending:
-    k = next((k for k, b in enumerate(pending) if b[1] <= free), None)
-    if k is None:
-        now, got = heapq.heappop(running)
-        free += got
-        continue
-    budget, slots = pending.pop(k)
-    heapq.heappush(running, (now + budget, slots))
-    free -= slots
-makespan = max(end for end, _ in running) if running else 0.0
+def model(recipe):
+    """Budgeted seconds of a recipe at JOBS: (pool makespan, exclusive alone, lane, beside, total)."""
+    pool, alone, side = [], 0.0, {'lane': 0.0, 'beside': 0.0}
+    # The exclusive phase: commands alone in series, then two series side by side.
+    for c in [c.strip() for c in recipe if modeled_runs(c)]:
+        budget, slots = budgets.get(c, (FAST_DEFAULT_S, 1))[:2]
+        slots = min(slots, JOBS)
+        if exclusive.search(c):
+            if lane.search(c): side['lane'] += budget
+            elif beside.search(c): side['beside'] += budget
+            else: alone += budget
+        else:
+            pool.append((budget, slots))
+    # The runner's pool: most slots first, then the largest budget; the first
+    # pending command whose slots fit starts, else the schedule waits for a finish.
+    import heapq
+    pending = sorted(pool, key=lambda b: (-b[1], -b[0]))
+    running, free, now = [], JOBS, 0.0     # running: (end, slots)
+    while pending:
+        k = next((k for k, b in enumerate(pending) if b[1] <= free), None)
+        if k is None:
+            now, got = heapq.heappop(running)
+            free += got
+            continue
+        budget, slots = pending.pop(k)
+        heapq.heappush(running, (now + budget, slots))
+        free -= slots
+    makespan = max(end for end, _ in running) if running else 0.0
+    return makespan, alone, side, makespan + alone + max(side.values())
+makespan, alone, side, total = model(fast + slow)
 assert side['lane'] and side['beside'], 'the runner names a second lane that no command takes: %s' % side
-total = makespan + alone + max(side.values())
 assert total <= GATE_BOUND_S, ('the budgets in tests/budgets.tsv add up to %.0f s at %d jobs (pool %.0f s + alone %.0f s + the longer lane), '
                                'above the %.0f s gate bound (%d s target x %.2f budget margin): make the test faster or split it, and record why if a budget must grow'
                                % (total, JOBS, makespan, alone, GATE_BOUND_S, GATE_TARGET_S, BUDGET_MARGIN))
-print('make test-all recipe: %d commands (%d fast, %d long), docs gate kept out, %d unit binaries and %d Python tests all run '
-      '(%d listed as not wired); budgets: %d rows, budgeted gate %.0f s of %.0f s at %d jobs PASS'
-      % (len(cmds), len(fast), len(slow), len(bins), len(scripts) - len(NOT_WIRED), len(NOT_WIRED), len(budgets), total, GATE_BOUND_S, JOBS))
+# make test-slow: the cells split off test-long (95 s or more at eight copies at once). Its own bound is the pool schedule of
+# the moved rows at 8 jobs, times the same 1.5 budget margin as test-long's; it runs in test-all and the nightly sweep only.
+slow_makespan, slow_alone, slow_side, slow_total = model(slowest)
+assert not slow_alone and not any(slow_side.values()), 'test-slow holds an exclusive command: %s' % [c for c in slowest if exclusive.search(c)]
+assert slow_total <= SLOW_BOUND_S, ('the test-slow budgets add up to %.0f s at %d jobs, above its %.0f s bound (%.0f s target x %.2f margin)'
+                                    % (slow_total, JOBS, SLOW_BOUND_S, SLOW_TARGET_S, BUDGET_MARGIN))
+print('make test-all recipe: %d commands (%d fast, %d long, %d slow), docs gate kept out, %d unit binaries and %d Python tests all run '
+      '(%d listed as not wired); budgets: %d rows, test+test-long budgeted gate %.0f s of %.0f s (room %.0f s) at %d jobs, test-slow %.0f s of %.0f s (room %.0f s) PASS'
+      % (len(cmds), len(fast), len(slow), len(slowest), len(bins), len(scripts) - len(NOT_WIRED), len(NOT_WIRED), len(budgets), total, GATE_BOUND_S,
+         GATE_BOUND_S - total, JOBS, slow_total, SLOW_BOUND_S, SLOW_BOUND_S - slow_total))
 
 # K416: every harness that links libefs.a goes through sanitize_env.libefs(), so test-fault-units can run it against the
 # fault build. A literal 'libefs.a' in a harness is a direct link the fault gate cannot switch: refused here. The skip

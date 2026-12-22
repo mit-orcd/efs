@@ -1843,13 +1843,11 @@ test-long: all $(TEST_SPECIAL_BINS) test-fault-units
 	python3 tests/test_shutdown_blocked_io.py
 	python3 tests/test_w153_formation.py
 	python3 tests/test_mkfs_salt_race.py
-	python3 tests/test_k33_growth.py
 	python3 tests/test_k33_autoid.py
 	python3 tests/test_k33_client_view.py
 	python3 tests/test_k33_interrupt.py
 	python3 tests/test_k33_join_retry.py
 	python3 tests/test_k33_payload.py
-	python3 tests/test_k35_fsync_degraded.py
 	python3 tests/test_k37_segment_rebuild.py
 	python3 tests/test_k41_packer_placement.py
 	python3 tests/test_k38_protection_now.py
@@ -1910,6 +1908,8 @@ test-long: all $(TEST_SPECIAL_BINS) test-fault-units
 	python3 tests/test_k432_k425_mounted.py k432
 	python3 tests/test_k431_fenced_stop.py
 	python3 tests/test_k432_k425_mounted.py k425 50
+	python3 tests/test_k432_k425_mounted.py lazy
+	python3 tests/test_k432_k425_mounted.py race 20
 	python3 tests/test_k237_again_wait.py
 	python3 tests/test_k236_cross_mount.py --members 6 --fence-receipt
 	python3 tests/test_k236_cross_mount.py --failed-shared-write
@@ -1962,7 +1962,6 @@ test-long: all $(TEST_SPECIAL_BINS) test-fault-units
 	python3 tests/test_k121_fwd.py
 	python3 tests/test_k121_pin_recovery.py
 	python3 tests/test_k121_dup_entry.py
-	python3 tests/test_k121_late_entry.py
 	python3 tests/test_k121_unlink_link.py
 	python3 tests/test_k121_decision_rows.py
 	python3 tests/test_k121_client_refresh.py
@@ -1993,6 +1992,8 @@ test-long: all $(TEST_SPECIAL_BINS) test-fault-units
 	python3 tests/test_k130_rewrite_after_span.py
 	python3 tests/test_k130_leader_change.py
 	python3 tests/test_k441_lock_release.py
+	python3 tests/test_k441_stop_close.py
+	python3 tests/test_k005_fenced_mutations.py
 	python3 tests/test_k225_patched_image.py
 	python3 tests/test_k133_orphan_bodies.py
 	python3 tests/test_k150_live_collect.py
@@ -2012,29 +2013,19 @@ test-long: all $(TEST_SPECIAL_BINS) test-fault-units
 	python3 tests/test_k209_late_prepare.py
 	python3 tests/test_k109_stalled_member_unmount.py
 	python3 tests/test_k106_accept_starved.py handover
-	python3 tests/test_mount_silent_member.py
-	python3 tests/test_k38_shared_chunk_pressure.py
 	python3 tests/test_k38_shared_chunk_pressure.py --clients 1 --writers 48
 	python3 tests/test_stop_progress.py
 	python3 tests/test_operator_workflows.py
 	python3 tests/test_member_limit.py
 	EFS_B6_MODES=down python3 tests/test_b6_unavailable.py
 	EFS_B6_MODES=refuse python3 tests/test_b6_unavailable.py
-	EFS_B6_MODES=slow python3 tests/test_b6_unavailable.py
 	EFS_B6_MODES=full python3 tests/test_b6_unavailable.py
-	python3 tests/test_d4_progress.py
-	python3 tests/test_pump_logging.py
 	python3 tests/test_stop_blocked_stderr.py
-	python3 tests/test_d4_plateau.py
 	python3 tests/test_pack_dup_candidate.py
 	python3 tests/test_pub_unit_forward_abort.py
 	python3 tests/test_k152_double_stale.py
 	python3 tests/test_k43_coordinator_kill.py
 	python3 tests/test_k136_utimens_lanes.py
-	python3 tests/test_k136_replica_digest.py
-	python3 tests/test_e3_catchup.py 3
-	python3 tests/test_e3_catchup.py 4
-	python3 tests/test_e3_catchup.py 5
 	python3 tests/test_k136_removed_parent.py
 	python3 tests/test_k138_split_admission.py
 	python3 tests/test_k154_foreign_retry.py cross unlink
@@ -2052,7 +2043,6 @@ test-long: all $(TEST_SPECIAL_BINS) test-fault-units
 	python3 tests/test_conn_idle_reap.py
 	python3 tests/test_report_stepdown.py
 	python3 tests/test_k148_dead_coordinator.py
-	python3 tests/test_w159_apply_wait.py
 	python3 tests/test_dir_ops_busy.py
 	python3 tests/test_query_first_catalog.py
 	python3 tests/test_client_processes.py
@@ -2064,7 +2054,6 @@ test-long: all $(TEST_SPECIAL_BINS) test-fault-units
 	python3 tests/test_k110_barrier_history.py
 	python3 tests/test_expiry_policy_live.py
 	python3 tests/test_settings_listing.py
-	python3 tests/posix/posix_expiry.py --private
 	python3 tests/test_k36_segment_recovery.py
 	./tests/test_reclaim
 	./tests/test_ba_delete_accounting
@@ -2074,7 +2063,6 @@ test-long: all $(TEST_SPECIAL_BINS) test-fault-units
 	python3 tests/test_opid_admission.py
 	EFS_QUERY_DELTA_DIRS=1 ./tests/test_query_delta
 	python3 tests/test_raft_ack_window.py
-	python3 tests/test_k22_snapshot_import.py
 	python3 tests/test_k22_leader_admission.py
 	python3 tests/test_w130_dir_fault.py
 	python3 tests/test_k48_readdir.py
@@ -2127,6 +2115,27 @@ test-long: all $(TEST_SPECIAL_BINS) test-fault-units
 	python3 tests/test_posix_phase_trace.py
 
 
+
+# make test-slow: the test-long cells that take 95 s or more at eight copies at once, split off so test-long keeps its
+# 1,750 s bound. Not part of `make test` or `make test-long`; `make test-all` runs all three, so nothing leaves the gate.
+.PHONY: test-slow
+test-slow: all $(TEST_SPECIAL_BINS) test-fault-units
+	python3 tests/test_k33_growth.py
+	python3 tests/test_k35_fsync_degraded.py
+	python3 tests/test_k121_late_entry.py
+	python3 tests/test_mount_silent_member.py
+	python3 tests/test_k38_shared_chunk_pressure.py
+	EFS_B6_MODES=slow python3 tests/test_b6_unavailable.py
+	python3 tests/test_d4_progress.py
+	python3 tests/test_pump_logging.py
+	python3 tests/test_d4_plateau.py
+	python3 tests/test_k136_replica_digest.py
+	python3 tests/test_e3_catchup.py 3
+	python3 tests/test_e3_catchup.py 4
+	python3 tests/test_e3_catchup.py 5
+	python3 tests/test_w159_apply_wait.py
+	python3 tests/posix/posix_expiry.py --private
+	python3 tests/test_k22_snapshot_import.py
 # K416: the fault-build units and harnesses. Its own fault libefs.a in FAULT_UNITS_DIR, never the plain $(LIB), so
 # a case behind EFS_FAULTS cannot be skipped silently. FAULT_UNITS_DIR and FAULT_UNITS_EXTRA (e.g. -fsanitize=thread,
 # with its own LDFLAGS and a separate dir) give the tsan run. The target needs EFS_STORE_ROOT (the run's store
@@ -2170,7 +2179,7 @@ endif
 fault-gate-bins:
 	$(MAKE) EFS_FAULTS=1 all tests/faults/efsd tests/faults/fullwait-client $(FAULT_UNITS_LIB) $(FAULT_UNITS_DIR)/test_raft
 
-test-all: test test-long
+test-all: test test-long test-slow
 
 # FUSE passthrough that refuses O_DIRECT (test_direct_io_required.py, D42).
 tests/nodirect_fs: tests/nodirect_fs.c
