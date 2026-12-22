@@ -775,6 +775,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_posix_sparse_seek_boundary.py
 	python3 tests/test_posix_low_cache_driver.py
 	python3 tests/test_rename_flags.py
+	python3 tests/test_k293_rename_cells.py
 	python3 tests/test_attribute_authority_errno.py
 	python3 tests/test_read_errno.py
 	python3 tests/test_opendir_authority_errno.py
