@@ -186,10 +186,10 @@ TEST_BINS += tests/test_retained_namespace_audit
 TEST_BINS += tests/test_kv_reader_gate
 TEST_SRCS += tests/test_append_interleave.c
 TEST_BINS += tests/test_append_interleave
-TEST_SRCS += tests/test_crc32.c tests/test_kv_seg_stdio.c tests/test_kv_compact_manifest_view.c tests/test_kv_snap_import.c tests/test_kv_manifest_order.c tests/test_kv_fold_reopen.c tests/test_kv_manifest_open.c
+TEST_SRCS += tests/test_crc32.c tests/test_kv_seg_stdio.c tests/test_kv_compact_manifest_view.c tests/test_kv_snap_import.c tests/test_kv_manifest_order.c tests/test_kv_fold_reopen.c tests/test_kv_manifest_open.c tests/test_kv_seg_open_errno.c
 TEST_SRCS += tests/test_wb_interface.c tests/test_open_interface.c tests/test_find_res_interface.c tests/test_put_window_interface.c tests/test_group_view.c tests/test_read_proof.c tests/test_append_queue.c
 TEST_BINS += tests/test_wb_interface tests/test_open_interface tests/test_find_res_interface tests/test_put_window_interface tests/test_group_view tests/test_read_proof tests/test_append_queue
-TEST_BINS += tests/test_crc32 tests/test_kv_seg_stdio tests/test_kv_compact_manifest_view tests/test_kv_snap_import tests/test_kv_manifest_order tests/test_kv_fold_reopen tests/test_kv_manifest_open
+TEST_BINS += tests/test_crc32 tests/test_kv_seg_stdio tests/test_kv_compact_manifest_view tests/test_kv_snap_import tests/test_kv_manifest_order tests/test_kv_fold_reopen tests/test_kv_manifest_open tests/test_kv_seg_open_errno
 TEST_BINS += tests/test_snap_import_host tests/test_snap_import_pump
 TEST_BINS += tests/test_k176_full_verdict
 
@@ -1252,6 +1252,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	./tests/test_kv_compact_manifest_view
 	./tests/test_kv_manifest_order
 	./tests/test_kv_manifest_open
+	./tests/test_kv_seg_open_errno
 	./tests/test_kv_fold_reopen
 	./tests/test_pack_validate_once
 	./tests/test_kv_reader_gate
@@ -1650,6 +1651,9 @@ src/meta/query_catalog.o src/meta/query_disk.o tests/test_query_disk_io: src/met
 tests/test_kv_manifest_open: tests/test_kv_manifest_open.c src/kv/kv_lsm.c src/kv/kv_lsm_internal.h $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< $(LIB) $(LDFLAGS)
 
+tests/test_kv_seg_open_errno: tests/test_kv_seg_open_errno.c src/kv/kv_lsm_internal.h $(LIB)
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< $(LIB) $(LDFLAGS)
+
 tests/test_kv_reader_gate: tests/test_kv_reader_gate.c src/kv/kv_lsm.c src/kv/kv_lsm_internal.h $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< $(LIB) $(LDFLAGS)
 
@@ -1902,6 +1906,7 @@ test-long: all $(TEST_SPECIAL_BINS) test-fault-units
 	python3 tests/test_k227_partial_unlock_mounted.py
 	python3 tests/test_k392_mounted.py
 	python3 tests/test_k432_k425_mounted.py k432
+	python3 tests/test_k431_fenced_stop.py
 	python3 tests/test_k237_again_wait.py
 	python3 tests/test_k236_cross_mount.py --members 6 --fence-receipt
 	python3 tests/test_k236_cross_mount.py --failed-shared-write
@@ -1983,6 +1988,7 @@ test-long: all $(TEST_SPECIAL_BINS) test-fault-units
 	K106_EXPECT_VERDICTS=2 python3 tests/test_k106_inflight_live.py report
 	K106_EXPECT_VERDICTS=2 python3 tests/test_k106_inflight_live.py reportrewrite
 	python3 tests/test_k130_rewrite_after_span.py
+	python3 tests/test_k130_leader_change.py
 	python3 tests/test_k225_patched_image.py
 	python3 tests/test_k133_orphan_bodies.py
 	python3 tests/test_k150_live_collect.py
@@ -2068,6 +2074,7 @@ test-long: all $(TEST_SPECIAL_BINS) test-fault-units
 	python3 tests/test_k22_leader_admission.py
 	python3 tests/test_w130_dir_fault.py
 	python3 tests/test_k48_readdir.py
+	python3 tests/test_k075_k048_migrate_set.py
 	python3 tests/test_ao_readdir_live.py
 	python3 tests/test_w166_authority.py
 	python3 tests/test_k96_status_slots_live.py

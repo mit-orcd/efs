@@ -159,6 +159,8 @@ static void acquisition_errors(void)
     __atomic_store_n(&g_stop.quiesce,0,__ATOMIC_RELEASE);hook_destroy(&h);
 }
 static int mode, released, calls, forced;
+static int ended;
+static void end_client(void){__atomic_add_fetch(&ended,1,__ATOMIC_RELEASE);}
 static int drain(uint64_t deadline,int force)
 {
     assert(deadline);
@@ -180,6 +182,7 @@ int main(void)
     assert(!efs_stop_path("/tmp/nonexistent/../efs-target/",first,sizeof(first)));
     assert(!efs_stop_path("/tmp/./efs-target",second,sizeof(second)));
     assert(!strcmp(first,second));
+    efs_stop_exit_callback=end_client;
     assert(!efs_stop_start(mount,drain));
     struct stat st;assert(!stat(g_stop.path,&st));
     assert((st.st_mode&0777)==0600);
@@ -212,7 +215,10 @@ int main(void)
     __atomic_store_n(&mode,0,__ATOMIC_RELEASE);
     assert(!efs_stop_client(mount,"DRAIN\n"));
     assert(!efs_stop_client(mount,"RESUME\n"));
+    assert(!__atomic_load_n(&ended,__ATOMIC_ACQUIRE)); /* DRAIN never ends the client */
     assert(!efs_stop_client(mount,"FORCE\n"));assert(forced==1);
+    while(!__atomic_load_n(&ended,__ATOMIC_ACQUIRE))usleep(1000); /* K431: answered OK, then the client ends itself, once */
+    assert(__atomic_load_n(&ended,__ATOMIC_ACQUIRE)==1);
     assert(!efs_stop_mutation_enter());
     assert(!efs_stop_client(mount,"RESUME\n"));
     /* Returning the FUSE callback does not finish a parked admission. */

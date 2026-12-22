@@ -9,7 +9,7 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K126](k/K126.md) | OPEN | no | D164 | The guard for any nlink; unlink waits for a definite outcome (D152) instead of EBUSY at 38 s; rename, link, rmdir, mkdir checked, one cell per uncovered call. |
 | [K213](k/K213.md) | OPEN | no | D164 | Fix the K122 case or pass its focused regression on the candidate host. Keep the repetition batch in the D168 beta gate and the other four cases parked under D67. |
 | [K342](k/K342.md) | OPEN | no | D164 | Fix REPORT waits and fsync failures, then pass one focused regression cell covering the batched-wait bound and the L35/K370 EIO boundary. D168 carries the 36-run series to beta. |
-| [K353](k/K353.md) | OPEN | no | D158 | Preserve EMFILE/ENFILE on startup and exercise the mapping under a low descriptor limit. |
+| [K353](k/K353.md) | FIXED | no | D158 | Preserve EMFILE/ENFILE on startup and exercise the mapping under a low descriptor limit. |
 | [K374](k/K374.md) | OPEN | no | D164 | Review conditions a–e, then land B plus write age with the red-before case, ASan and a named plan line. |
 | [K376](k/K376.md) | OPEN | no | D164 | Folded into K374's fix (fable): send 0 so the member stamps its own clock; red-before with a faked process clock, no host clock change; a plan line when its cases exist. |
 | [K377](k/K377.md) | OPEN | no | D164 | Before code: where the max rule came from (decision id or none) and where the member keeps when an explicit time was set; then in K374's fix, with the XFS comparison script. |
@@ -24,7 +24,7 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K412](k/K412.md) | OPEN | no | D164 | the red; then a barrier-free time-only record published with the next REPORT on times-fix's age mechanism (age 0 = member's now), after times-fix lands; a client-clock stamp is not a fix (K376). |
 | [K417](k/K417.md) | OPEN | no | D164 | the caller map naming the wait for each tier; no fix before that. |
 | [K423](k/K423.md) | OPEN | no | D164 | pack on arrival or pace small creates to the packer; the ENOSPC case shown on a mount; conditions per figure. |
-| [K425](k/K425.md) | FIXED | no | D164 | a reproducer (umount, then mount at once, in a loop) and the fix, either in efs_stop_start or by umount waiting for the exit. |
+| [K425](k/K425.md) | OPEN | no | D164 | a reproducer (umount, then mount at once, in a loop) and the fix, either in efs_stop_start or by umount waiting for the exit. |
 | [K429](k/K429.md) | OPEN | no | D164 | bounded, paced retry with a cell counting retries per second under a permanent admit failure (red-before on base). |
 | [K435](k/K435.md) | OPEN | no | Fable, Dec 21 | seal files counted after many mounts, then removed under a proof that no late PUT of the session can arrive. |
 
@@ -61,7 +61,7 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K369](k/K369.md) | VERIFY | no | D164 | the K342 rerun with K367; merged-head lists, storms and `make asan-check` are done. |
 | [K372](k/K372.md) | VERIFIED | yes | K-row Owed / review #3649 | VERIFIED for the 1.0 check. In 1.2, check the receive deadline for a silent member and whether a leader change ends the wait. Cover the remaining L44 create outcome alongside K106 and K205. |
 | [K378](k/K378.md) | OPEN | no | D164 | The K342 rerun's member-log counts (degraded acks, rebuild PUT failures, time to rebuilt, fsync() EIO on a degraded file); no separate series (fable). |
-| [K383](k/K383.md) | VERIFIED | yes | K-row Owed / review #3649 | VERIFIED for the 1.0 check. In 1.2, observe live `efs-mgmt status` during the mounted four- and six-member restarts with K379. |
+| [K383](k/K383.md) | VERIFIED | no | K-row Owed / review #3649 | VERIFIED for the 1.0 check. In 1.2, observe live `efs-mgmt status` during the mounted four- and six-member restarts with K379. |
 | [K393](k/K393.md) | VERIFY | no | D164 | Which deadline (constant, value, where set); for a sample of the 2,025 single-attempt cases, how long the third member took to answer that PUT and where. No deadline is raised as a fix. |
 | [K397](k/K397.md) | OPEN | no | D164 | K395's cause (this row's EIO); the retry figures for the title's minutes; the overshoot past 30 s goes to K417. |
 | [K399](k/K399.md) | VERIFY | no | D164 | the mounted face (no hook yet) and the effect on K367 after. |
@@ -100,7 +100,7 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K136](k/K136.md) | VERIFY | no | Wave 1211 | Collect retired-lane markers and retire lanes when rename replaces a HASHED directory. Carries an Alpha 1.0 release-note line. |
 | [K205](k/K205.md) | VERIFY | no | Wave 1211 | Cover blocking write() with one of three members stopped, checking errno and short count. Carries an Alpha 1.0 release-note line. |
 | [K329](k/K329.md) | VERIFY | no | Wave 1211 | Find and fix the stat() EIO or EBUSY path beside an open writer under load, then pass the mounted regression. Carries an Alpha 1.0 release-note line. |
-| [K431](k/K431.md) | OPEN | no | K-row Owed (D164) | Reproduce fencing with unstored writes followed by stop --force-discard, then fix the teardown stall. |
+| [K431](k/K431.md) | FIXED | no | K-row Owed (D164) | Reproduce fencing with unstored writes followed by stop --force-discard, then fix the teardown stall. |
 | [K432](k/K432.md) | FIXED | no | K-row Owed (D164) | Measure the adjacent working and failing TMPDIR lengths for the stop-control endpoint, then fix mount startup. |
 
 ## Test reliability

@@ -25,7 +25,7 @@ static struct {
     pthread_rwlock_t gate;
     pthread_t server, worker;
     int listener, started, worker_started, prepared;
-    int quit, quiesce, done, result, detached;
+    int quit, quiesce, done, result, detached, forced;
     pthread_mutex_t control_mu;
     unsigned pending_opens; /* OPEN/CREATE admitted before quiesce and handed to another thread */
     uint64_t deadline;
@@ -49,6 +49,9 @@ static struct {
 /* S4/W122: set by efs-fuse; answers "SETTINGS" with the effective-settings
  * page (read-only, no quiesce). */
 static size_t (*efs_stop_settings_text)(char *buf,size_t size);
+/* K431: set by efs-fuse. Run once, after a FORCE (--force-discard) drain succeeded and was answered OK: the client
+ * ends itself, so a stop does not wait for a file descriptor held on a lazily unmounted mount. Never run for DRAIN. */
+static void (*efs_stop_exit_callback)(void);
 static uint64_t efs_stop_now(void)
 {
     struct timespec ts;
@@ -100,6 +103,11 @@ static int efs_stop_path(const char *mount, char *out, size_t len)
  * every shard), then done (rc=0) or failed (rc and reason). A new
  * (phase, step) is progress; the stop tooling waits while it advances.
  * Writes within one phase are kept to ten a second. */
+/* K431: a --force-discard drain succeeded: the operator accepted the loss of what is unstored. */
+static int efs_stop_force_discarded(void)
+{
+    return __atomic_load_n(&g_stop.forced,__ATOMIC_ACQUIRE);
+}
 static void efs_stop_status(const char *phase,uint64_t step,uint64_t total,
                             int rc,const char *reason)
 {
@@ -243,6 +251,7 @@ static int efs_stop_prepare(int force)
         }
     }
     if(result==0) {
+        if(force)__atomic_store_n(&g_stop.forced,1,__ATOMIC_RELEASE);
         g_stop.prepared=1;
         return 0; /* keep mutations quiesced through unmount */
     }
@@ -297,7 +306,10 @@ static void *efs_stop_server(void *unused)
                           strcmp(command,"FORCE\n")==0)) {
             int force=strcmp(command,"FORCE\n")==0;
             __atomic_store_n(&g_stop.requested,1,__ATOMIC_RELEASE);
-            efs_stop_reply(fd,efs_stop_prepare(force)==0?"OK\n":"BUSY\n");
+            int prepared=efs_stop_prepare(force)==0;
+            efs_stop_reply(fd,prepared?"OK\n":"BUSY\n");
+            if(prepared && force && efs_stop_exit_callback)
+                efs_stop_exit_callback();
         } else if(n>0 && strcmp(command,"SETTINGS\n")==0 && efs_stop_settings_text) {
             char page[8192];
             efs_stop_settings_text(page,sizeof(page));

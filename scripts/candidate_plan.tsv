@@ -284,6 +284,7 @@ K414	c	-	-	-	-	tcp	0	0
 K404	c	-	-	-	-	rdma	0	0
 K434	c	-	-	-	-	tcp	0	0
 K437	c	-	-	-	-	tcp	0	0
-K425	c	-	-	-	-	tcp	0	0
 K426	c	-	-	-	-	tcp	0	0
 K432	c	-	-	-	-	tcp	0	0
+K353	c	-	-	-	-	tcp	0	0
+K431	c	-	-	-	-	tcp	0	0

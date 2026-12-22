@@ -61,12 +61,21 @@ def main():
         run('efs-bench', '127.0.0.1:1', '--bench', 'meta', '--storage', root, ok=False)
         run('efs-bench', '--bench', 'data', '--storage', root, '--bench', 'meta', ok=False)
         assert list(pathlib.Path(root).iterdir()) == [sentinel]
+    assert '--ops N' in run('efs-bench', '--bench', 'data', '--help')
     with tempfile.TemporaryDirectory(prefix='efs-bench-window-') as root:
-        out = run('efs-bench', '--bench', 'data', '--storage', root, '--time', '.05',
-                  '--writers', '0', '--qd', '1', '--window', '1', '--skip-ceiling')
-        rows = [dict(re.findall(r'(\w+)=([^\s]+)', line))
-                for line in out.splitlines() if line.startswith('BENCH_OK ')]
-        assert len(rows) == 2 and all(int(row['ops']) > 1 and row['errors'] == '0' for row in rows), out
+        for invalid_ops in [('--ops', '0'), ('--ops', '-2'), ('--ops', '2x'),
+                            ('--ops', '4294967296'), ('--ops', '2', '--time', '.05')]:
+            run('efs-bench', '--bench', 'data', '--storage', root, *invalid_ops, ok=False)
+        run('efs-bench', '--bench', 'meta', '--meta-storage', root, '--ops', '2', ok=False)
+        assert not list(pathlib.Path(root).iterdir())
+    for qd, ops in [('1', '2'), ('2', '3'), ('2', '1')]:
+        with tempfile.TemporaryDirectory(prefix='efs-bench-window-') as root:
+            out = run('efs-bench', '--bench', 'data', '--storage', root, '--ops', ops,
+                      '--writers', '0', '--qd', qd, '--window', '1', '--skip-ceiling')
+            rows = [dict(re.findall(r'(\w+)=([^\s]+)', line))
+                    for line in out.splitlines() if line.startswith('BENCH_OK ')]
+            assert [row['rw'] for row in rows] == ['write', 'read'], out
+            assert all(row['ops'] == ops and row['errors'] == '0' for row in rows), out
     for kind in ['io', 'io-blake3']:
         for rw in ['read', 'write']:
             with tempfile.TemporaryDirectory(prefix='efs-raw-io-') as root:

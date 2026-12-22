@@ -29,6 +29,17 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+## D177 — ORCD home for small things; everything else on ORCD scratch (user, Dec 21)
+
+Relayed by fable. The user's words, typed in fable's session: "for smallish amounts we use ~/efs/ for everything else ~/orcd/scratch/efs/"
+
+Effect (amends D114's "source and compiling" row for fcstor):
+
+- The ORCD home (`~`, nfs001, about 1,125k files hard limit per user) holds small things only, under `~/efs/`.
+- Source trees, build trees, reference trees and other large data go under `~/orcd/scratch/efs/` (a symlink to /orcd/scratch/orcd/001/erbmi1, served by fstor004.ib). It is mounted on node9900 and fstor007; not on fcstor003 or fcstor011.
+- On fcstor hosts, until the user says where large things go there, trees stay inside the run's own `/data1/NN/<run>/`.
+- The reference tree of devel 901f874c5af7 is at `~/orcd/scratch/efs/src/901f874c5af7-ref` (read-only, with MANIFEST; copy it, check with `md5sum -c MANIFEST`, then apply the patch).
+
 ## D176 — Hosts are tagged good for I/O; efs1-3 take only work light on I/O (user, Dec 21)
 
 Relayed by fable. The user's words, typed in fable's session, answering the full VM disks: "across fstor007, node9900, node9901 and fcstor003-015 there must be a different node available, use efs1-3 only for stuff thats not io heavy (volume and thriughput), maybe something to tag also to efs tracker hosts, whch are good for io or not".
