@@ -126,7 +126,8 @@ try:
                 return res[0]
             assert os.pwrite(fd, x, x_at) == PAGE
             give.write_text(f'{y_at // BLK}\n')
-            assert os.pwrite(fd, y, y_at) == PAGE
+            g = os.open(path, os.O_RDWR)  # the description that writes the bytes that will be cut
+            assert os.pwrite(g, y, y_at) == PAGE
             first = fsync_failing_put() if cell == 'kept-fails' else call(os.fsync, fd)
             expect(cell, 'first fsync (the given-up chunk)', first, 'EIO')
             for _ in range(100):  # with the failed PUT the give-up can come from a REPORT just after the fsync() returned
@@ -137,27 +138,33 @@ try:
                 for i in range(5):
                     expect(cell, f'fsync {i + 2} while the kept bytes cannot be stored', fsync_failing_put(), 'EIO')
                     expect(cell, f'kept bytes readable after fsync {i + 2}', call(os.pread, fd, PAGE, x_at), x)
-            got = []
-            for _ in range(20):
-                got.append(call(lambda: os.fsync(fd) or 0))
-                if got[-1] == 0: break
-                time.sleep(0.5)
-            expect(cell, 'fsync after the kept bytes can be stored (within 10 s)', got[-1], 0)
-            expect(cell, 'fstat() on the open descriptor after the error', os.fstat(fd).st_size, cut)
-            expect(cell, 'read of the given-up range on that descriptor', call(os.pread, fd, PAGE, y_at), b'')
+            expect(cell, 'close() of the description that wrote the refused bytes', call(lambda: os.close(g) or 0), 'EIO')
+            expect(cell, 'the next fsync()', call(lambda: os.fsync(fd) or 0), 0)
+            # The size: cut to max(published, lost) and only ever lowered, so between the kept bytes and that.
+            size = os.fstat(fd).st_size
+            fresh = Mount(c, 3, f'fresh-{cell}')
+            fp = fresh.path / cell
+            expect(cell, f'st_size {size} between the end of the kept bytes and the lost byte', x_at + PAGE <= size <= cut or size == cut, True)
+            if cell == 'kept-size':
+                expect(cell, 'st_size', size, cut)
+            expect(cell, 'st_size on a second mount', os.path.getsize(fp), size)
+            expect(cell, 'read of the refused range on this mount', call(os.pread, fd, PAGE, y_at), b'')
+            with open(fp, 'rb') as f:
+                f.seek(y_at)
+                expect(cell, 'read of the refused range on the second mount', f.read(PAGE), b'')
             expect(cell, 'kept bytes on that descriptor', call(os.pread, fd, PAGE, x_at), x)
             expect(cell, 'one byte written below the lost byte', call(os.pwrite, fd, b'z', one_at), 1)
             expect(cell, 'fsync of it', call(lambda: os.fsync(fd) or 0), 0)
-            fresh = Mount(c, 3, f'fresh-{cell}')
-            fp = fresh.path / cell
-            expect(cell, 'fresh mount: size', os.path.getsize(fp), cut)
+            expect(cell, 'second mount: the byte below leaves the size', os.path.getsize(fp), size)
             with open(fp, 'rb') as f:
                 f.seek(x_at)
-                expect(cell, 'fresh mount: kept bytes', f.read(PAGE), x)
+                expect(cell, 'second mount: kept bytes', f.read(PAGE), x)
                 f.seek(one_at)
-                expect(cell, 'fresh mount: the one byte', f.read(1), b'z')
-                f.seek(y_at)
-                expect(cell, 'fresh mount: the given-up range', f.read(PAGE), b'')
+                expect(cell, 'second mount: the one byte', f.read(1), b'z')
+            a = os.open(path, os.O_WRONLY | os.O_APPEND)
+            expect(cell, 'O_APPEND write after the error', call(os.write, a, b'a'), 1)
+            expect(cell, 'it lands at the new end', (call(lambda: os.fsync(a) or 0), os.path.getsize(path)), (0, size + 1))
+            os.close(a)
             expect(cell, 'close', call(lambda: closefd('fd') or 0), 0)
             continue
         size = 2 * BLK if cell in ('below-read', 'kept') else len(old)  # below-read: the give-up lies past the published size (K201)
