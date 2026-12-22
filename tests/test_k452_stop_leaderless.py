@@ -52,10 +52,14 @@ def main():
         for name, cmd, cwd in probes:
             rc, secs, out = timed(cmd, c.env, cwd)
             print(f'REC probe {name}: rc {rc} in {secs:.1f} s', flush=True)
-        # one stop command per run (a delivered stop detaches the mount): `direct` or `script`
+        # one stop command per run (a delivered stop detaches the mount): `direct` or `script`, and with `linkparent` the mount named through a symlinked parent
         which = sys.argv[1] if len(sys.argv) > 1 else 'direct'
-        name, cmd, cwd = (('efs-fuse --stop', [str(k.FUSE), '--stop', str(a.path)], None) if which == 'direct' else
-                          ('client.sh stop', ['bash', 'scripts/client.sh', 'stop', str(a.path)], ROOT))
+        stop_path = a.path
+        if len(sys.argv) > 2 and sys.argv[2] == 'linkparent':   # the mount named through a symlinked parent directory
+            (work / 'lnk').symlink_to(a.path.parent)
+            stop_path = work / 'lnk' / a.path.name
+        name, cmd, cwd = (('efs-fuse --stop', [str(k.FUSE), '--stop', str(stop_path)], None) if which == 'direct' else
+                          ('client.sh stop', ['bash', 'scripts/client.sh', 'stop', str(stop_path)], ROOT))
         rc, secs, out = timed(cmd, c.env, cwd)
         print(f'REC {name}: rc {rc} in {secs:.1f} s (bound {BOUND_S * k.SLOW:.0f} s)', flush=True)
         if rc is None:

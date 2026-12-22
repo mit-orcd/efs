@@ -213,11 +213,16 @@ start_strace() {
 cd "$(dirname "$0")/.."
 
 # True if kernel still has this path mounted (works even when stat → ENOTCONN).
+# K452: the mount path without a FUSE call. Symlinks are resolved in the parent directory only (as efs-fuse resolves the
+# mount point at start); a symlink as the last component is not followed: that lstat would be a getattr of the mount.
+mount_path_nofuse() {
+    python3 -c 'import os,sys;d,b=os.path.split(os.path.normpath(os.path.abspath(sys.argv[1])));print(os.path.join(os.path.realpath(d),b))' "$1" 2>/dev/null || echo "$1"
+}
 is_listed_mount() {
     local mnt=$1
     # K452: lexical only (as efs-fuse --stop): realpath/stat of a mount whose members have no leader waits for one.
     local abs
-    abs=$(python3 -c 'import os,sys;print(os.path.normpath(os.path.abspath(sys.argv[1])))' "$mnt" 2>/dev/null || echo "$mnt")
+    abs=$(mount_path_nofuse "$mnt")
     awk -v m="$abs" -v m2="$mnt" '
         BEGIN { found = 0 }
         {
@@ -238,7 +243,8 @@ cmd_stop() {
         echo "Usage: $0 stop [--force-discard] <mount-path>" >&2
         exit 1
     fi
-    local mnt=$1
+    local mnt
+    mnt=$(mount_path_nofuse "$1")
 
     # A process still using the mount (open file, cwd or root) would lose it:
     # between two writes there may be nothing pending, so the drain below
@@ -249,7 +255,7 @@ cmd_stop() {
         local users
         users=$(python3 - "$mnt" <<'PY'
 import os, sys
-mnt = os.path.normpath(os.path.abspath(sys.argv[1]))  # K452: no stat of the mount
+mnt = sys.argv[1]  # K452: already resolved without a FUSE call (mount_path_nofuse)
 found = []
 for pid in os.listdir('/proc'):
     if not pid.isdigit() or int(pid) == os.getpid():
