@@ -74,10 +74,12 @@ print(json.dumps(r))
 '''
 class NotRun(Exception):pass
 
-CAP_BITS={'fowner':3,'fsetid':4}
-def actor(uid,op,path,*args,gid=None,groups=(),caps=(),userns=False):
+CAP_BITS={'chown':0,'dac_override':1,'dac_read_search':2,'fowner':3,'fsetid':4}
+def actor(uid,op,path,*args,gid=None,groups=(),caps=(),userns=False,without=(),ns_users=None,ns_groups=None):
     """caps: ambient capabilities the non-root actor keeps (K450). userns: run it as root
-    of its own unprivileged user namespace, with every capability there."""
+    of its own unprivileged user namespace, with every capability there.
+    without: uid 0 with these capabilities dropped. ns_users/ns_groups (caller is root): run it as the root
+    of a user namespace whose ids 0, 1, ... are these, in order."""
     gid=uid if gid is None else gid
     def drop():os.setgroups(list(groups));os.setgid(gid);os.setuid(uid)
     cmd=[sys.executable,'-c',CHILD,op,str(path),*[str(x) for x in args]]
@@ -86,10 +88,23 @@ def actor(uid,op,path,*args,gid=None,groups=(),caps=(),userns=False):
         cmd=['setpriv','--reuid',str(uid),'--regid',str(gid),'--clear-groups',
              '--inh-caps',names,'--ambient-caps',names,*cmd]
     if userns:cmd=['unshare','--user','--map-root-user',*cmd]
+    if without:
+        drop=None;names=','.join('-'+c for c in without)
+        cmd=['setpriv','--bounding-set',names,'--inh-caps',names,*cmd]
+    if ns_users:
+        drop=None
+        maps=[f'--map-users={i}:{u}:1' for i,u in enumerate(ns_users)]+[f'--map-groups={i}:{g}:1' for i,g in enumerate(ns_groups or ns_users)]
+        cmd=['unshare','--user',*maps,'--setuid','0','--setgid','0',*cmd]
     p=subprocess.run(cmd,preexec_fn=drop,capture_output=True,text=True,timeout=10)
     assert p.returncode==0,p.stderr
     r=json.loads(p.stdout)
     if os.environ.get('EFS_POSIX_ACTOR_TRACE')=='1': print(p.stdout.strip(),flush=True)
+    if without:
+        assert r.get('uids')==[0]*3 and not any(int(r['caps']['CapEff'],16)>>CAP_BITS[c]&1 for c in without),r
+        return r
+    if ns_users:
+        assert r.get('uids')==[0]*3,r
+        return r
     if userns:
         assert r.get('uids')==[0]*3 and int(r['caps']['CapEff'],16)>>CAP_BITS['fowner']&1,r
         return r

@@ -238,6 +238,54 @@ def fowner_chmod_setgid(d, args):
 
 
 @case
+def root_without_fowner_refused(d, args):
+    p = owned(d / 'foreign', A, 0o644)
+    denied(actor(0, 'chmod', p, '600', without=('fowner',)), errno.EPERM)
+    deny_timestamp(0, 'utime', p, errno.EPERM, *EXPLICIT, without=('fowner',))
+    assert stat.S_IMODE(p.stat().st_mode) == 0o644
+
+
+@case
+def root_without_dac_refused(d, args):
+    p = owned(d / 'foreign', A, 0o600)
+    denied(actor(0, 'read', p, without=('dac_override', 'dac_read_search')), errno.EACCES)
+    ok(actor(0, 'read', p))
+
+
+@case
+def root_without_chown_refused(d, args):
+    p = owned(d / 'foreign', A, 0o644)
+    denied(actor(0, 'chown', p, str(B), str(B), without=('chown',)), errno.EPERM)
+    assert p.stat().st_uid == A
+
+
+@case
+def userns_root_on_mapped_and_unmapped(d, args):
+    """capable_wrt_inode_uidgid: a namespace's capability counts for inodes whose ids are mapped there."""
+    d.chmod(0o755)
+    mapped = owned(d / 'mapped', A, 0o600)
+    unmapped = owned(d / 'unmapped', C, 0o600)
+    ns = dict(ns_users=(B, A))
+    ok(actor(0, 'read', mapped, **ns))
+    ok(actor(0, 'chmod', mapped, '640', **ns))
+    assert stat.S_IMODE(mapped.stat().st_mode) == 0o640
+    denied(actor(0, 'read', unmapped, **ns), errno.EACCES)
+    denied(actor(0, 'chmod', unmapped, '640', **ns), errno.EPERM)
+
+
+@case
+def userns_root_uid_mapped_gid_not(d, args):
+    """inode_owner_or_capable asks for the uid only; capable_wrt_inode_uidgid for both ids."""
+    d.chmod(0o755)
+    p = d / 'halfmapped'
+    owned(p, A, 0o600)
+    os.chown(p, A, C)
+    ns = dict(ns_users=(B, A))
+    denied(actor(0, 'read', p, **ns), errno.EACCES)
+    ok(actor(0, 'chmod', p, '600', **ns))
+
+
+@case
 def userns_capabilities_refused(d, args):
     """Full capabilities in an unprivileged user namespace grant nothing on another user's file."""
     p = timestamp_file(d, 0o644)
