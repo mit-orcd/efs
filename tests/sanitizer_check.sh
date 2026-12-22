@@ -23,7 +23,7 @@
 # Environment:
 #   EFS_SAN_ONLY      space-separated names to run (default: whole list)
 #   EFS_SAN_LIST      file with "name|command" lines replacing the list,
-#                     run in place without a build (tests/test_sanitizer_gate.py)
+#                     run in place without a build, EFS_SAN_BUILD refused (tests/test_sanitizer_gate.py)
 #   EFS_SAN_BUILD     an existing tree already built with this mode's flags
 #                     (skips the copy and build; for reruns)
 #   EFS_SAN_TIMEOUT   per-entry timeout in seconds (default 3600)
@@ -476,6 +476,10 @@ stop_blocked_stderr|tests/test_stop_blocked_stderr.py
 LEOF
 }
 
+if [ -n "${EFS_SAN_LIST:-}" ] && [ -n "${EFS_SAN_BUILD:-}" ]; then
+    echo "EFS_SAN_LIST and EFS_SAN_BUILD are both set: the list runs in place, so EFS_SAN_BUILD would be ignored; unset one" >&2
+    exit 2
+fi
 if [ -n "${EFS_SAN_LIST:-}" ]; then
     LIST="$(cat "$EFS_SAN_LIST")" || exit 2
     RUNDIR="$HERE"
