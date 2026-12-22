@@ -15,7 +15,7 @@ exits 1 and only SIGTERM ends the client. `--record` prints the REC lines and ex
 before the stops (the control that always passed). `--no-writer` leaves out the second descriptor that writes through the abort,
 so the FUSE loop is idle when the stop is sent (same assertions as the default run). `--unfenced` skips the fence and the
 in-flight writer: the forced stop must end within the bound, print "force-discard REPORT", and the client must be gone; its exit
-code is printed (REC) and asserted to be UNFENCED_RC. NOTRUN is 77."""
+code is printed (REC) and asserted to be UNFENCED_RC, and a remount must read the 4 MiB back byte for byte. NOTRUN is 77."""
 import errno, os, re, shutil, signal, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -57,8 +57,11 @@ def main():
         m.wait_log(r'session uuid=[0-9a-f]{32}')
         uuid = re.search(r'session uuid=([0-9a-f]{32})', m.text()).group(1)
         fd = os.open(m.path / 'f', os.O_WRONLY | os.O_CREAT, 0o644)
+        written = b''
         for _ in range(4):
-            assert os.write(fd, os.urandom(1 << 20)) == 1 << 20
+            chunk = os.urandom(1 << 20)
+            assert os.write(fd, chunk) == 1 << 20
+            written += chunk
         f2 = None if NO_WRITER or UNFENCED else os.open(m.path / 'g', os.O_WRONLY | os.O_CREAT, 0o644)   # the in-flight writer's descriptor, opened before the fence
         if not NO_FENCE and not UNFENCED:
             rc, out, t = run([str(k.MGMT), 'raft-session', c.ep(1), 'fence', uuid], 120)
@@ -129,6 +132,16 @@ def main():
                 bad.append('the client pid is still running')
             if rc != UNFENCED_RC:
                 bad.append(f'unfenced forced stop exit code {rc}, expected {UNFENCED_RC}')
+            # nothing was discarded: a new mount reads the 4 MiB back byte for byte
+            m2 = k.Mount(c, 1, 'm2')
+            try:
+                got = (m2.path / 'f').read_bytes()
+            except OSError as e:
+                got = f'read failed: {e}'
+            same = got == written
+            print(f'REC remount read-back: {len(got)} bytes, identical to what was written: {same}', flush=True)
+            if not same:
+                bad.append('the unfenced force-discard lost data: the remounted file differs from what was written')
         elif not RECORD and not CLOSE_FIRST and not NO_FENCE:
             if rc != 0 or not isinstance(t, float) or t > BOUND_S:
                 bad.append(f'forced stop: rc {rc}, {t:.1f}s (bound {BOUND_S} s)')
