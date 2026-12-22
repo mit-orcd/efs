@@ -564,12 +564,12 @@ Historical October 22 legend (retained):
 | K438 | a chunk retained under put quota backpressure is dropped: close() and unmount report nothing, the bytes are in no store and no line names them (1 round in 263) | client write path, data loss without an error | CLOSED | no | [K438](k/K438.md) |
 | K439 | write() can return EBUSY when it overlaps a write unit being discarded after a give-up | client, errno | OPEN | no | [K439](k/K439.md) |
 | K440 | unmount waits up to 100 ms for the open-retry worker's sleep before the mount process exits | client, latency | OPEN | no | [K440](k/K440.md) |
-| K441 | close() of a read-only descriptor waits for an in-flight fsync() of the same file on the same mount (the kernel's fuse_flush takes the inode lock) | client, latency | OPEN | no | [K441](k/K441.md) |
+| K441 | close() of a read-only descriptor waits for an in-flight fsync() of the same file on the same mount (the kernel's fuse_flush takes the inode lock) | client, latency | CLOSED | no | [K441](k/K441.md) |
 | K442 | CLOSED, not a defect: a mount killed by the test fixture during a leaderless unmount wait left its session active (D150/K402) | client, unmount, session | CLOSED | no | [K442](k/K442.md) |
 | K443 | near a full backing file system statfs() (df) reports the quota's remainder as free while fsync() and close() return ENOSPC | client, statfs, capacity | OPEN | no | [K443](k/K443.md) |
 | K444 | an unmount waiting for a metadata leader prints nothing: an operator cannot tell a wait from a hang | client, unmount, diagnostics | OPEN | no | [K444](k/K444.md) |
 
-Current counts: 19 FIXED / 241 VERIFIED / 33 VERIFY / 14 CLOSED / 9 DECIDED / 128 OPEN (444 rows).
+Current counts: 19 FIXED / 241 VERIFIED / 33 VERIFY / 15 CLOSED / 9 DECIDED / 127 OPEN (444 rows).
 <!-- K-REGISTER:END -->
 
 
