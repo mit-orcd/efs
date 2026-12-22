@@ -55,6 +55,7 @@
  * by EFS_FAULTS builds, which the daemon tests use. */
 #include "efs/settings.h"
 #include "server_internal.h"
+#include "pack_band.h"
 #include "efs/placement.h"
 #include "efs/fault_exit.h"
 #include "efs/checksum.h"

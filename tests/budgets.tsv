@@ -605,6 +605,7 @@ python3 tests/test_rdma_handler_alignment.py	30	1	fast suite, 30 s ceiling	test	
 python3 tests/test_rdma_handoff.py	30	1	fast suite, 30 s ceiling	test	common/rdma	Production receive repost and provider CQ copy share one handoff lock
 python3 tests/test_rdma_registry_probe.py	30	1	fast suite, 30 s ceiling	test	common/rdma	Task AI RDMA registry collector guardrails
 python3 tests/test_heartbeat_shutdown.py	30	1	fast suite, 30 s ceiling	test	server/cluster,server/efsd	Interrupt the real heartbeat wait, but join in-flight work before host free
+python3 tests/test_k423_band.py	30	1	fast suite, 30 s ceiling	test	server/cluster,server/packer	K423: the usage band the heartbeat announces: 5% steps from 50 to 80% of the quota, up and down
 python3 tests/test_wb_worker_budget.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.writeback,client/progress	Production WB worker must inherit budgets and finish ownership on expiry
 python3 tests/test_wb_drain_budget.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.writeback,client/progress	Production global/per-inode drains retain errors and pending ownership on expiry; K171: a scoped drain of an inode waits the jobs there at entry, as long as one leaves or advances
 python3 tests/test_append_flush_budget.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.append	Actual append flush refuses expired work even when its stripe is free

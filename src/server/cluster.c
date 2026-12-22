@@ -3,6 +3,7 @@
 #include "efs/protocol.h"
 #include "efs/network.h"
 #include "server_internal.h"
+#include "pack_band.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -663,7 +664,7 @@ static void *heartbeat_thread(void *arg)
     }
 
     uint64_t gc_log_ms = 0, trim_ms = hb_now_ms();
-    int used_band = 0; /* K423: 0 under 50% of the quota, 1 from 50%, 2 from 80%; a restart above 50% sends once */
+    int used_band = 0; /* K423: the last announced band (pack_band.h); a restart above 50% sends once */
     while (__atomic_load_n(&s->running, __ATOMIC_ACQUIRE)) {
         if (!heartbeat_wait(s))
             break;
@@ -680,9 +681,9 @@ static void *heartbeat_thread(void *arg)
 
         /* K423: a peer's `used` in this table is set only by HELLO, so the pack leader (packer.c pk_used_frac) never
          * saw a full member and K147's age shrink never fired. Announce the local `used` to every peer, as a
-         * relayed HELLO (no receiver re-relays), when it crosses the packer's two quota fractions (EFS_PACK_SPACE_*_PCT) in either direction. */
-        int band = !lquota ? 0 : lused * 100 >= lquota * EFS_PACK_SPACE_FULL_PCT ? 2
-                 : lused * 100 >= lquota * EFS_PACK_SPACE_START_PCT ? 1 : 0;
+         * relayed HELLO (no receiver re-relays), when its band (pack_band.h: 5% steps from 50% to 80% of the quota, so the packer's linear age shrink stays
+         * gradual for a remote member) changes, in either direction: at most seven HELLOs over a fill. */
+        int band = efs_pack_used_band(lused, lquota);
         if (band != used_band) {
             efs_telemetry_log(0, "heartbeat: used %llu of quota %llu, band %d -> %d: HELLO to the peers\n",
                     (unsigned long long)lused, (unsigned long long)lquota, used_band, band);

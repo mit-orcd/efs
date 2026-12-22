@@ -376,6 +376,7 @@ test-report-pressure:
 	python3 tests/test_rdma_handoff.py
 	python3 tests/test_rdma_registry_probe.py
 	python3 tests/test_heartbeat_shutdown.py
+	python3 tests/test_k423_band.py
 	python3 tests/test_wb_worker_budget.py
 	python3 tests/test_wb_drain_budget.py
 	python3 tests/test_append_flush_budget.py

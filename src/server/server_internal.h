@@ -463,11 +463,6 @@ void server_usage_flush_dirty(struct efsd_server *s);
 void server_format_storage_paths(const struct efsd_server *s, char *buf, size_t buflen);
 
 /* Pointer to this process's row in s->nodes (matched by s->id), or NULL. */
-/* K147/K423: the quota fractions (percent) at which the packer starts shrinking its minimum file age and at
- * which it is 0 (packer.c), and at which a member announces its `used` to its peers (cluster.c heartbeat).
- * One definition, so the packer and the announcement cannot drift apart. */
-#define EFS_PACK_SPACE_START_PCT 50
-#define EFS_PACK_SPACE_FULL_PCT  80
 struct efs_node *server_local_node(struct efsd_server *s);
 
 /* Update (or append) this process's row from s->addr/port/quota/storage.
