@@ -71,21 +71,21 @@ def cell_k432(c, work, env):
         p = start(c, mnt, dict(env, TMPDIR=str(tmp)))
         ok = up(p, mnt)
         if ok:
-            out = unmount(p, mnt)
+            text = unmount(p, mnt)
         else:
             if p.poll() is None:
                 p.kill()
             p.wait()
-            out = out(p)
+            text = out(p)
         want_ok = length <= LIMIT - SUFFIX
         if ok != want_ok:
-            bad.append(f'TMPDIR {length} bytes: mounted={ok}, want {want_ok}\n{out[-1500:]}')
+            bad.append(f'TMPDIR {length} bytes: mounted={ok}, want {want_ok}\n{text[-1500:]}')
         elif not ok:
             sock = f'{tmp}/efs-control-'
             n = length + SUFFIX
-            if p.returncode == 0 or sock not in out or str(n) not in out or str(LIMIT) not in out:
+            if p.returncode == 0 or sock not in text or str(n) not in text or str(LIMIT) not in text:
                 bad.append(f'TMPDIR {length} bytes: refusal must exit non-zero naming the path ({sock}...), its length '
-                           f'{n} and the limit {LIMIT}; got rc {p.returncode}:\n{out[-1500:]}')
+                           f'{n} and the limit {LIMIT}; got rc {p.returncode}:\n{text[-1500:]}')
         print(f'TMPDIR {length} bytes (socket path {length + SUFFIX}): mounted={ok}', flush=True)
     return bad
 
