@@ -165,7 +165,7 @@ Recorded by the tech lead in wave 1241.
 
 The user's words, typed in fable's session on Dec 21: "in generalt, very long testing, we will do them to gate reaching beta, including days long ior".
 
-Effect (fable): soaks, repetition batches, fuzzing and long ior runs gate the step to beta and no alpha release. Hh ([K018](k/K018.md)'s 36-rank ior case) moves from "owed in 1.2" to the beta gate. It narrows D122's "ior runs wait until 1.1 and 1.2 are implemented": the short group Hi stays in alpha gates. Rows whose Owed line names a soak or Hh for after alpha or 1.2 (K018, K183, K198, K29, K255's natural-stall run) say "beta gate" instead; the SK and SR readings of the 1.0 gate stay as readings. The [test plan](../testing/test-plan.md)'s Beta section carries it. Recorded by the tech lead in wave 1241.
+Effect (fable): soaks, repetition batches, fuzzing and long ior runs gate the step to beta and no alpha release. Hh ([K018](k/K018.md)'s 36-rank ior case) moves from "owed in 1.2" to the beta gate. It narrows D122's "ior runs wait until 1.1 and 1.2 are implemented": the short group Hi stays in alpha gates. Rows whose Owed line names a soak or Hh for after alpha or 1.2 (K018, K183, K198, K29, K255's natural-stall run) say "beta gate" instead; the SK and SR readings of the 1.0 gate stay as readings. Added Dec 22 (wave 1379, fable): [K113](k/K113.md)'s snapshot import at the 512 MiB window on distinct hosts over RDMA, hours per transport. The [test plan](../testing/test-plan.md)'s Beta section carries it. Recorded by the tech lead in wave 1241.
 
 ## D167 — Metadata replication investigation in alpha 1.4
 
