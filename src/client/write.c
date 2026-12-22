@@ -208,7 +208,7 @@ static struct wb_inode_error *wb_error_get(efs_ino_t ino, int create)
 
 static void wb_error_retire(struct wb_inode_error *n)
 {
-    if (n->descriptions || n->state.unresolved)
+    if (n->descriptions || n->state.unresolved || n->state.unreported)
         return;
     struct wb_inode_error **p = &g_wb_errors[n->ino % WB_ERROR_BUCKETS];
     while (*p != n)
@@ -226,7 +226,7 @@ struct efs_wb_description *efs_wb_description_open(efs_ino_t ino)
     d->inode = wb_error_get(ino, 1);
     if (d->inode) {
         ++d->inode->descriptions;
-        d->cursor = d->inode->state.sequence;
+        d->cursor = efs_wb_error_sample(&d->inode->state);
     }
     pthread_mutex_unlock(&g_wb_error_mu);
     if (!d->inode) {
@@ -288,6 +288,31 @@ static void wb_error_record_lost(efs_ino_t ino)
     struct wb_inode_error *n = wb_error_get(ino, 0);
     if (n)
         efs_wb_error_lose(&n->state);
+    pthread_mutex_unlock(&g_wb_error_mu);
+}
+
+/* K403: a give-up below the published size keeps nothing and leaves no lost byte, so the record its site added is
+ * turned into one EIO per description open now, or opened before anyone is told. One hold: no fsync samples between. */
+static void wb_error_record_discarded(efs_ino_t ino)
+{
+    pthread_mutex_lock(&g_wb_error_mu);
+    struct wb_inode_error *n = wb_error_get(ino, 0);
+    if (n) {
+        efs_wb_error_discard(&n->state);
+        wb_error_retire(n); /* may free n */
+    }
+    pthread_mutex_unlock(&g_wb_error_mu);
+}
+
+/* The file is deleted: nobody can open it, so an unreported loss has no one left to go to. */
+void efs_wb_error_forget(efs_ino_t ino)
+{
+    pthread_mutex_lock(&g_wb_error_mu);
+    struct wb_inode_error *n = wb_error_get(ino, 0);
+    if (n) {
+        n->state.unreported = 0;
+        wb_error_retire(n);
+    }
     pthread_mutex_unlock(&g_wb_error_mu);
 }
 
@@ -384,8 +409,8 @@ struct dirty_snap;
 static uint64_t report_snap_live(const struct dirty_snap *ds);
 static uint64_t dcache_written_end(efs_ino_t ino, uint32_t ci);
 static uint64_t dcache_object_seq_of(efs_ino_t ino, uint32_t ci);
-static void dcache_identity_abandon(efs_ino_t ino, uint32_t ci, uint64_t gen,
-                                    uint64_t seq);
+static int dcache_identity_abandon(efs_ino_t ino, uint32_t ci, uint64_t gen,
+                                   uint64_t seq);
 static void dcache_given_up_drop(efs_ino_t ino, uint32_t ci, uint64_t gen, uint64_t seq);
 
 static int dcache_pending_of(efs_ino_t ino, uint32_t ci);
@@ -2944,8 +2969,9 @@ static void report_fault_give_up(struct efs_chunk_rec *crecs, uint64_t *cseq, ui
         uint64_t seq = cseq[c];
         unlink(path);
         fprintf(stderr, "fault-give-up ino=%llu ci=%u\n", (unsigned long long)r.ino, ci);
-        (void)wb_error_record_add(r.ino);
-        dcache_identity_abandon(r.ino, ci, r.chunk_generation, seq);
+        int owed = wb_error_record_add(r.ino);
+        if (!dcache_identity_abandon(r.ino, ci, r.chunk_generation, seq) && owed)
+            wb_error_record_discarded(r.ino);
         putid_drop_snapshot(r.ino, ci, r.chunk_generation, seq);
         if (c)
             crecs[c - 1].publish_flags &= ~(uint32_t)EFS_CHUNK_REC_F_UNIT_NEXT;
@@ -4039,9 +4065,10 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
                             (unsigned long long)crecs[cn].base_gen,
                             (unsigned long long)ce.generation, crecs[cn].delta_off,
                             crecs[cn].delta_len, stuck->stale);
-                    (void)wb_error_record_add(crecs[cn].ino);
-                    dcache_identity_abandon(crecs[cn].ino, crecs[cn].chunk_index,
-                                            crecs[cn].chunk_generation, cseq[cn]);
+                    int owed = wb_error_record_add(crecs[cn].ino);
+                    if (!dcache_identity_abandon(crecs[cn].ino, crecs[cn].chunk_index,
+                                                 crecs[cn].chunk_generation, cseq[cn]) && owed)
+                        wb_error_record_discarded(crecs[cn].ino);
                     putid_drop_snapshot(crecs[cn].ino, crecs[cn].chunk_index,
                                         crecs[cn].chunk_generation, cseq[cn]);
                     ds.chunk_inos[i] = 0;
@@ -12050,8 +12077,9 @@ static void dcache_given_up_drop(efs_ino_t ino, uint32_t ci, uint64_t gen, uint6
 /* A span that failed closed has its verdict: the slot stops naming it as
  * unpublished (no pin, no REPORT fallback, its unit can settle). The
  * inode's writeback error carries the loss. */
-static void dcache_identity_abandon(efs_ino_t ino, uint32_t ci, uint64_t gen,
-                                    uint64_t seq)
+/* Returns noted: 1 when a lost byte past the published size now stands for the give-up (a truncate settles it). */
+static int dcache_identity_abandon(efs_ino_t ino, uint32_t ci, uint64_t gen,
+                                   uint64_t seq)
 {
     uint32_t s = dcache_slot(ino, ci);
     uint64_t base = (uint64_t)ci * data_chunk_size(), at = 0, end = 0; /* end 0: nothing is given up */
@@ -12082,6 +12110,7 @@ static void dcache_identity_abandon(efs_ino_t ino, uint32_t ci, uint64_t gen,
         wb_error_given_up(ino);
     if (!noted && !dead) /* K201 discards a dead unit whole, at the next claim */
         dcache_given_up_drop(ino, ci, gen, seq);
+    return noted;
 }
 
 /* K201: a write() is seen whole or not at all, so a unit with a given-up chunk is dead: every member is discarded.
@@ -12182,7 +12211,7 @@ static int dcache_retire_rejected(efs_ino_t ino, uint32_t ci, uint64_t object, u
     pthread_mutex_unlock(dcache_mu(slot));
     if (!exact)
         return 0;
-    dcache_identity_abandon(ino, ci, object, seq);
+    (void)dcache_identity_abandon(ino, ci, object, seq); /* a deleted file: nothing to tell */
     /* A normal give-up with a lost byte leaves the body pinned until the
      * next size claim. There is no subsequent size claim for this FileID. */
     dcache_given_up_drop(ino, ci, object, seq);
@@ -12445,8 +12474,9 @@ static int replay_span_without_body(efs_ino_t ino, uint32_t ci, int absent)
                     (unsigned long long)ino, ci, (unsigned long long)p.gen,
                     p.delta_off, p.delta_len, (unsigned long long)p.span_base_gen,
                     (unsigned long long)committed, rc);
-            (void)wb_error_record_add(ino);
-            dcache_identity_abandon(ino, ci, p.gen, p.seq);
+            int owed = wb_error_record_add(ino);
+            if (!dcache_identity_abandon(ino, ci, p.gen, p.seq) && owed)
+                wb_error_record_discarded(ino);
             putid_drop_snapshot(ino, ci, p.gen, p.seq);
             efs_buf_free(img, len);
             return EFS_OK;

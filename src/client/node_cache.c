@@ -289,6 +289,9 @@ int efs_client_view_mount(void)
         uint32_t n = __atomic_load_n(&g_client.node_count, __ATOMIC_ACQUIRE);
         for (uint32_t i = 0; i < n; i++) {
             struct efs_membership m;
+            /* K449: a member marked at the protocol check is asked only if no other one gives the record. */
+            if (attempt == 0 && efs_client_node_is_down(g_client.nodes[i].id))
+                continue;
             int fd = efs_connect_tcp(g_client.nodes[i].addr, g_client.nodes[i].port);
             if (fd < 0)
                 continue;
@@ -681,6 +684,20 @@ static int node_mark_silent_locked(int idx, int64_t now, int *dials, int *waits)
             *waits += node_cut_slot_locked(idx, s, g_client.conn[idx][s]->fd);
     node_probe_maybe_start(idx, now);
     return newly;
+}
+
+/* K449: the mount's protocol check gave this member a whole declaration bound on an open socket: the one silent
+ * verdict every later dial uses. The probe clears it when the member answers. */
+void efs_client_node_mark_mute(efs_node_id_t node_id)
+{
+    int idx = node_index_for_id(node_id), dials = 0, waits = 0;
+    if (idx < 0)
+        return;
+    pthread_mutex_lock(&g_client.conn_lock[idx]);
+    g_client.node_mute[idx] = 1;
+    node_mark_silent_locked(idx, monotonic_ms(), &dials, &waits);
+    pthread_mutex_unlock(&g_client.conn_lock[idx]);
+    fprintf(stderr, "node-dial-silent: node=%u marked down at mount\n", node_id);
 }
 
 enum { NODE_EX_FAILED = 0, NODE_EX_ANSWERED = 1, NODE_EX_SILENT = 2 };

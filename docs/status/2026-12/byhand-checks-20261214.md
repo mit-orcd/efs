@@ -1126,3 +1126,76 @@ or `-k398san` should be matched against this time. `/data1/09` was empty afterwa
 each, `devel` `eda933d1e`, all the same: at the stop `stat()` of a file with and without unwritten bytes,
 `open()`+`read()` and a second `write()` all succeed, and so do `fsync()`, `close()` and the second mount's read after.
 No error. An earlier pass on the server-only `fcstor012` is not evidence (D117).
+### K403: why the error was "unresolved", and the change (branch `claude/k403-latch`; no mounted run yet)
+### K403: why the error was "unresolved", and the change (branch `claude/k403-latch`)
+
+**Why it exists.** `unresolved` is D27's sticky state (user, Oct 2): a stalled record keeps its dirty bytes, every
+`fsync()`/`close()` answers `EIO` while it does, and only its publication ends that. `publish-stalled` still does exactly
+that. K38's `report-stuck` and `report-span-lost` (commit `48c78447a`) took the same counter but **abandon** the record:
+nothing is retained, so nothing can ever publish it and lower the count. K201 later gave one way out, for a lost byte
+past the published size (a truncate).
+
+**The change.** All three give-ups (hook, `report-stuck`, `report-span-lost`: the route of cell 3b) pass
+`dcache_identity_abandon`. With no lost byte, the error now ends once the chunk's copies are gone: at once in
+`dcache_given_up_drop`, when the PUT in flight ends, at once when newer bytes wait (they are what publishes) or when the
+unit is dead (the claim drops every member before anything is sent). It leaves `EIO` once on each description open then
+(`efs_wb_error_lose`), as after D86's discard. Only this give-up's own count is lowered; a D27 stalled record keeps the
+file failing (`tests/test_wb_runtime.py`). A lost byte past the published size keeps K201's behaviour: `EIO` until a
+truncate. A give-up in a background report with no description open tells nobody: the `close()` that left the bytes had
+already answered `EIO`. `dcache_retire_rejected` passes the same function for a deleted, closed file, where no
+description exists.
+
+Run so far (Mac): the sliced harnesses `test_k201_ordered_size`, `test_k38_stale_span_replay`, `test_k38_report_bound`,
+`test_wb_runtime` and eight others pass. Owed: `tests/test_k403_write_latch.py` red on `devel` and green here; the K190,
+K382, K217 and K201 mounted cells; ASan and TSan; `make -i test` against `devel`; a `tests/budgets.tsv` row for the new
+test, from a measured run.
+
+**Mounted runs (Dec 14, `fcstor005`, TCP, loopback, three members; `devel` `eda933d1e` against the branch,
+`4dc24dd6f`).** `tests/test_k403_write_latch.py`: red on `devel` 3 of 3 (31 failed checks each: the retried `fsync()`
+and every later `write()`, `fsync()`, `close()` are `EIO` in all five cells), green on the branch 3 of 3. The full gates
+on that head are under "K403: gates" below. An earlier pass on `fcstor012` is not evidence: that host is server-only
+and may not mount (D114, D117).
+
+**Past the published size** (`... past`, printed, no assert), 3 runs each, the same on `devel` and on the branch: after
+the first `fsync()` `EIO`, `stat()` gives the published size 262144, and in all three cells (write at that size; the same
+through `O_APPEND`; a write leaving a gap) `write()`, `fsync()` and `close()` return `EIO` and the size stays.
+
+Logs (`fcstor005`, with the arm (a) runs): `byhand-k403-k397-fcstor005-cells-20261214.tar.gz`, sha256
+`d9cb0f2a80bd84605094f7669f16add24ba8f1efcbd33028b00cfe6d597a829b`.
+
+### `stat()` at the first moment of a one-member stop (arm (a), `fcstor005`)
+
+`scripts/evidence/k397/more_facts.py moment-a3` (group 2's leader stopped 20 s) and `moment-a4` (a follower), 3 runs
+each, `devel` `eda933d1e`, all the same: at the stop `stat()` of a file with and without unwritten bytes,
+`open()`+`read()` and a second `write()` all succeed, and so do `fsync()`, `close()` and the second mount's read after.
+No error. An earlier pass on the server-only `fcstor012` is not evidence (D117).
+
+The answers to
+`stat()`, `write()`, `open()` and `read()` took 0.0 s, so they came from the mount's own state; what reached the members
+during the stop is the write-back at the `close()` of the reading descriptor, which in two `moment-a3` runs took 5.0 s
+and succeeded.
+
+### Removal by name pattern on `fcstor005` (Dec 14, 16:12Z)
+
+One removal used patterns (`/data1/09/byhand-*`, `/tmp/efs/runs/byhand-*`, `/tmp/efs/mounts/byhand-*`,
+`~/efs/src/*-tsan`, `~/efs/src/*-k398san`) and did not list first; its output shows only what was left. `~/efs/src` is one
+shared ORCD home. By this session's command log these existed and matched, all made by it: `/data1/09/byhand-tsan`,
+`/tmp/efs/runs/byhand-tsan`, `/tmp/efs/mounts/byhand-tsan`, `~/efs/src/0db1e28cd-tsan`, `~/efs/src/6d7c9ff3d-tsan`,
+`~/efs/src/b4c9aedb9389-k398san`. The log cannot show that nothing else matched: a missing tree whose name ends in `-tsan`
+or `-k398san` should be matched against this time. `/data1/09` was empty afterwards.
+
+### K403: gates (Dec 14, `fcstor005`, head `4dc24dd6f`; NOT green)
+
+`make -i test`: 0 ignored, as on `devel` `eda933d1e`. `asan-check`: 144 run, 0 failed. `tsan-check`: 133 run, 1 failed
+(`tsan_tsd_destructor` NOTRUN, the known entry). `make -i test-long`: 4 ignored (no `devel` `test-long` run beside it):
+
+- `test_k201_mounted.py dropped`: the `below` round pinned the old sticky `EIO`. Updated in `ec71de2e4`, after this head;
+  by name it is green 3 of 3 on the branch and red on `devel`.
+- `test_k217_dropped_read.py` `before`: expects `write()` to answer `EIO` after a given-up record below the size, and
+  `EIO` on a later descriptor's `write()`, `fsync()`, `close()`. That is the behaviour this change removes. NOT updated:
+  K403 cannot land until it is, and its later asserts have not run.
+- `test_k211_turn_content.py` `past`: known on `devel` (K388).
+- `test_make_test_recipe.py`: `test_k403_write_latch.py` has no `tests/budgets.tsv` row. Owed.
+
+Logs: `byhand-k403-gates-4dc24dd6f-20261214.tar.gz`, sha256
+`b9882753aa0831f4452c53b7a186f2e3e73bc9ccc312cac5982cfae649280755`.
