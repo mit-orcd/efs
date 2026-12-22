@@ -5,7 +5,9 @@ import os,subprocess,tempfile
 root=Path(__file__).resolve().parents[1]
 with tempfile.TemporaryDirectory(prefix='efs-client-stop-') as directory:
     task=Path(directory);(task/'scripts').mkdir();(task/'bin').mkdir()
-    (task/'scripts/client.sh').write_text((root/'scripts/client.sh').read_text())
+    # K452: the script reads the mount table only (no mountpoint(1): that call waits on a leaderless mount).
+    sh=(root/'scripts/client.sh').read_text();assert ' /proc/mounts' in sh
+    (task/'scripts/client.sh').write_text(sh.replace(' /proc/mounts',' "$STOP_MOUNTS"'))
     # `has` prints the proven controller (PID STARTTIME); retire gets it back.
     (task/'scripts/client_processes.py').write_text("import os,sys\nprint('PROCESS:'+' '.join(sys.argv[1:]),file=open(os.environ['STOP_LOG'],'a'))\nrc=int(os.environ.get('RETIRE_RC','0')) if sys.argv[1]=='retire' else int(os.environ.get('PROCESS_RC','1'))\nretired=os.environ['STOP_LOG']+'.retired'\nif sys.argv[1]=='retire' and rc==0: open(retired,'w').close()\nif sys.argv[1]=='has' and os.path.exists(retired): rc=int(os.environ.get('REMAIN_RC','1'))\nif sys.argv[1]=='has' and rc==0: print('4242 77')\nsys.exit(rc)\n")
     scripts={
@@ -14,20 +16,17 @@ echo "CONTROL:$*" >> "$STOP_LOG"
 [ "$1" = --resume ] && exit 0
 exit "${CONTROL_RC:-0}"
 ''',
-      'mountpoint':'''#!/bin/bash
-[ "$(cat "$STOP_STATE")" = 1 ]
-''',
       'fusermount3':'''#!/bin/bash
 echo "UNMOUNT:$*" >> "$STOP_LOG"
 [ "${FAIL_UNMOUNT:-0}" = 1 ] && exit 1
 [ "${FAIL_NORMAL:-0}" = 1 ] && [ "$1" = -u ] && exit 1
-echo 0 > "$STOP_STATE"
+echo 0 > "$STOP_STATE"; : > "$STOP_MOUNTS"
 ''',
       'umount':'''#!/bin/bash
 echo "UMOUNT:$*" >> "$STOP_LOG"
 [ "${FAIL_UNMOUNT:-0}" = 1 ] && exit 1
 [ "${FAIL_NORMAL:-0}" = 1 ] && [ "$1" != -l ] && exit 1
-echo 0 > "$STOP_STATE"
+echo 0 > "$STOP_STATE"; : > "$STOP_MOUNTS"
 ''',
     }
     for name,text in scripts.items():
@@ -35,12 +34,23 @@ echo 0 > "$STOP_STATE"
         p.write_text(text);p.chmod(0o755)
     def run(force=False,mount='/efs-test-mount',**settings):
         (task/'log.retired').unlink(missing_ok=True)
-        state=task/'state';log=task/'log';state.write_text(str(settings.pop('MOUNTED',1))+'\n');log.write_text('')
-        env=dict(os.environ,PATH=str(task/'bin')+':'+os.environ['PATH'],STOP_STATE=str(state),STOP_LOG=str(log),**{k:str(v) for k,v in settings.items()})
+        state=task/'state';log=task/'log';mounted=settings.pop('MOUNTED',1);listed=settings.pop('LISTED',mount);state.write_text(str(mounted)+'\n');log.write_text('')
+        # As the kernel writes it: a space in the mount point is \040.
+        (task/'mounts').write_text('efs '+listed.replace(' ','\\040')+' fuse.efs rw 0 0\n' if mounted else '')
+        env=dict(os.environ,PATH=str(task/'bin')+':'+os.environ['PATH'],STOP_STATE=str(state),STOP_LOG=str(log),STOP_MOUNTS=str(task/'mounts'),**{k:str(v) for k,v in settings.items()})
         r=subprocess.run(['bash',str(task/'scripts/client.sh'),'stop']+(['--force-discard'] if force else [])+[mount],env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
         run.output = r.stdout + r.stderr
         return r.returncode,log.read_text(),state.read_text().strip()
     rc,log,state=run();assert rc==0 and state=='0' and 'CONTROL:--stop /efs-test-mount\n' in log
+    rc,log,state=run(mount='/efs test mount');assert rc==0 and state=='0' and 'UNMOUNT:-u /efs test mount\n' in log
+    # K452: links to the mounted path (absolute, then relative through it) stop and unmount the target; a loop fails.
+    target=os.path.join(os.path.realpath(task),'real mnt')
+    (task/'link').symlink_to(target);(task/'link2').symlink_to('link');(task/'loop').symlink_to('loop')
+    for name in ('link','link2'):
+        rc,log,state=run(mount=str(task/name),LISTED=target)
+        assert rc==0 and state=='0' and f'CONTROL:--stop {target}\n' in log and f'UNMOUNT:-u {target}\n' in log,(log,run.output)
+    rc,log,state=run(mount=str(task/'loop'),LISTED=target)
+    assert rc!=0 and 'UNMOUNT:' not in log and 'symbolic links' in run.output,(rc,run.output)
     for failure in (1,3):
         rc,log,state=run(CONTROL_RC=failure)
         assert rc!=0 and state=='1' and 'UNMOUNT:' not in log and 'UMOUNT:' not in log
