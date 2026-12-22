@@ -34,6 +34,7 @@
  * (row absent with durable history) before writes are re-admitted. */
 #include "server_internal.h"
 #include "efs/checksum.h"
+#include "efs/storage_capacity.h"
 #include "efs/pack_mapping.h"
 #include <dirent.h>
 #include <errno.h>
@@ -68,7 +69,6 @@
 #define RJ_DELETERS 4
 #define RJ_DELETE_BATCH 64u
 #define RJ_CHECKPOINT_BATCH RJ_CAP /* two syncfs per checkpoint: take everything pending */
-#define RJ_JOURNAL_MIN (256ull << 20) /* physical floor kept for journal/checkpoints */
 
 struct rj_rec {
     uint8_t kind; /* EFS_RECLAIM_INODE, _SEGMENT or _SUPERSEDED */
@@ -872,7 +872,7 @@ static void *bg_main(void *arg)
 /* Runtime floor per filesystem: never let reclaim lag fill it. Startup quota
  * planning keeps its own 20% reserve (storage_capacity.h); this floor is
  * smaller so a filesystem already past 80% (orcd-mini /data1) can still run,
- * and it keeps RJ_JOURNAL_MIN for journal segments and bitmap checkpoints. */
+ * and it keeps the journal reserve (storage_capacity.h) for journal segments and bitmap checkpoints. */
 static uint64_t disk_freed_total(struct efsd_server *s)
 {
     return __atomic_load_n(&s->gc_removed_payload_bytes, __ATOMIC_RELAXED) +
@@ -911,12 +911,6 @@ int server_full_answer(struct efsd_server *s, int rc, struct efs_put_full *full)
     full->reclaimed = (1ull << 62) + freed;
     return EFS_ERR_QUOTA;
 }
-static uint64_t phys_floor(uint64_t total)
-{
-    uint64_t floor = total / 20;
-    if (floor < (1ull << 30)) floor = 1ull << 30;
-    return floor + RJ_JOURNAL_MIN;
-}
 void server_phys_sample(struct efsd_server *s)
 {
     if (!s) return;
@@ -937,7 +931,7 @@ void server_phys_sample(struct efsd_server *s)
         if (j == nfs) {
             uint64_t unit = fs.f_frsize ? fs.f_frsize : fs.f_bsize;
             uint64_t total = (uint64_t)fs.f_blocks * unit, avail = (uint64_t)fs.f_bavail * unit;
-            uint64_t floor = phys_floor(total);
+            uint64_t floor = efs_storage_phys_floor(total);
             dev[nfs] = st.st_dev;
             usable[nfs++] = avail > floor ? avail - floor : 0;
         }

@@ -83,6 +83,16 @@ static inline int efs_storage_safe_quota(
     return efs_storage_safe_quota_detail(paths, usage, count, maximum, NULL, NULL);
 }
 
+/* K443: physical reserve the write admission guard keeps back on a
+ * filesystem (server_phys_sample): 5% or 1 GiB, plus 256 MiB for journal
+ * segments and bitmap checkpoints. STATUS and statfs must not offer it. */
+static inline uint64_t efs_storage_phys_floor(uint64_t total)
+{
+    uint64_t floor = total / 20;
+    if (floor < (1ull << 30)) floor = 1ull << 30;
+    return floor + (256ull << 20);
+}
+
 /* Count a filesystem once even when several roots share it. Failure leaves
  * capacity unknown; never advertise partially inventoried storage. */
 static inline int efs_storage_capacity(
@@ -106,6 +116,8 @@ static inline int efs_storage_capacity(
             fs.f_bavail > UINT64_MAX / unit) return -1;
         uint64_t c = (uint64_t)fs.f_blocks * unit;
         uint64_t a = (uint64_t)fs.f_bavail * unit;
+        uint64_t floor = efs_storage_phys_floor(c);
+        if (a > floor) a -= floor; else a = 0; /* what the guard would admit */
         if (total > UINT64_MAX - c || free_bytes > UINT64_MAX - a) return -1;
         total += c; free_bytes += a;
     }
