@@ -13,7 +13,9 @@ once per file, as report-stuck does). Cells, each on a file of its own with its 
   give-up: 0"). The one EIO of a description open at the give-up is the two-open cell.
 - matched-discard: the given-up record's bytes are discarded by the mount's own discard (the record that matches the
   give-up); the next fsync() on the writing descriptor is 0 and read() returns the stored bytes.
-- put-fails: the PUT of chunk 2 is held in flight at the give-up, then fails (one EIO, then success).
+- put-fails: the PUT of chunk 2 is held in flight at the give-up, then fails. Two events, two answers (fable, Dec 22):
+  the writer gets EIO for the failed attempt while the bytes were held, EIO for their loss, then 0 and the file is
+  usable; at most one EIO per event. The second descriptor, open at the give-up, gets the loss EIO once.
 - put-fails-stop: as put-fails, but the held PUT is sent (released with a byte that lets it go) after two members
   are SIGSTOPped, so its stores never answer and the 30 s receive timer (EFS_IO_TIMEOUT_MS) ends it. The latch ends
   with the drop; the refused bytes never reach a fresh mount. SIGCONT afterwards. The measured time is printed.
@@ -226,7 +228,8 @@ try:
             expect(cell, 'fsync of the writing descriptor while its PUT failed', res.get('fd'), 'EIO')
             expect(cell, 'fsync of the second descriptor (open at the give-up): its one EIO', res.get('other'), 'EIO')
             expect(cell, 'second descriptor, then', call(lambda: os.fsync(other) or 0), 0)
-            expect(cell, 'writing descriptor, after its one EIO', call(lambda: os.fsync(fd) or 0), 0)
+            expect(cell, 'writing descriptor, the loss of the held bytes: its EIO', call(os.fsync, fd), 'EIO')
+            expect(cell, 'writing descriptor, then', call(lambda: os.fsync(fd) or 0), 0)
             expect(cell, 'read of the stored bytes', call(os.pread, fd, PAGE, 2 * BLK), stored)
             expect(cell, 'close of the second descriptor', call(lambda: closefd('other') or 0), 0)
             expect(cell, 'write after', call(lambda: os.pwrite(fd, y, 0) or 0), PAGE)
