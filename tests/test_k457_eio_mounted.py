@@ -5,7 +5,7 @@ some files, so its start-up inventory reads every root). FILES new files are wri
   every write()/fsync() returns 0, every file reads back, the mount marks no member down, and each member with a bad root
   holds a new fragment of every file on its three healthy roots.
 Run: python3 tests/test_k457_eio_mounted.py [b|c]   (NOTRUN 77 without FUSE, a compiler or as root)"""
-import os, subprocess, sys, tempfile, time
+import os, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
 import k33_daemons as k
 
@@ -102,15 +102,16 @@ def main():
         print('NOTRUN: needs Linux FUSE and a non-root user')
         return 77
     rc = 0
-    d = tempfile.mkdtemp(prefix='k457-')   # kept: the logs and roots are the evidence of a failing run
+    d = tempfile.mkdtemp(prefix='k457-')   # kept on failure: its logs are the evidence
     print(f'REC work {d}', flush=True)
-    if True:
-        shim = Path(d) / 'k457_eio_shim.so'
-        subprocess.check_call([os.environ.get('CC', 'cc'), '-shared', '-fPIC', '-O1', '-o', str(shim),
-                               str(Path(__file__).resolve().parent / 'k457_eio_shim.c'), '-ldl'])
-        for cell, bad_members in (('b', (2,)), ('c', (1, 2))):
-            if len(sys.argv) < 2 or cell in sys.argv[1:]:
-                rc |= run(cell, bad_members, Path(d), shim)
+    shim = Path(d) / 'k457_eio_shim.so'
+    subprocess.check_call([os.environ.get('CC', 'cc'), '-shared', '-fPIC', '-O1', '-o', str(shim),
+                           str(Path(__file__).resolve().parent / 'k457_eio_shim.c'), '-ldl'])
+    for cell, bad_members in (('b', (2,)), ('c', (1, 2))):
+        if len(sys.argv) < 2 or cell in sys.argv[1:]:
+            rc |= run(cell, bad_members, Path(d), shim)
+    if not rc:
+        shutil.rmtree(d, ignore_errors=True)
     return rc
 
 
