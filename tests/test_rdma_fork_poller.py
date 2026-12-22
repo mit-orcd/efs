@@ -37,7 +37,7 @@ assert main_mt.index('setsid();') < sess_at, 'session start must follow setsid()
 # ... and before the FUSE session is created, so a failure exits before FUSE_INIT.
 assert sess_at < main_mt.index('fuse_session_new'), 'session start must precede fuse_session_new'
 # The failure path leaves through the cleanup label, never returns from the middle.
-tail = main_mt[sess_at:sess_at + 400]
+tail = main_mt[sess_at:main_mt.index('\n    }\n', sess_at)]  # the call and its failure block
 assert 'goto out;' in tail and 'return 1;' not in tail, 'session failure must take the cleanup path'
 
 # K197: transport/device initialization and bootstrap connections belong to
