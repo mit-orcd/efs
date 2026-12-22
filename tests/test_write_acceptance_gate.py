@@ -65,6 +65,18 @@ int main(void){
  pthread_mutex_unlock(&g_client.dirty_mu);outer=report_clock_ms()+5;
  assert(write_accept_begin(42)<0);outer=0;
  for(int i=0;i<PUB_SLOTS;i++)pub_slots[slots[i]]=(struct pub_slot){0};
+ /* K459: what ending a lost byte inside a REPORT may rely on. A file's own REPORT keeps a new write() out. */
+ pthread_mutex_lock(&g_client.dirty_mu);int own=pub_get_locked(42,1,0);pthread_mutex_unlock(&g_client.dirty_mu);
+ assert(own>=0);outer=report_clock_ms()+5;assert(write_accept_begin(42)<0);outer=0;
+ pthread_mutex_lock(&g_client.dirty_mu);pub_free_locked(own);pthread_mutex_unlock(&g_client.dirty_mu);
+ /* A whole-set REPORT does not: it starts beside a write() already inside, and a second write() still joins that one. */
+ uint64_t key=42;int inside=write_accept_begin(42);assert(inside>=0);
+ pthread_mutex_lock(&g_client.dirty_mu);int set=pub_get_locked(0,1,0);assert(set>=0);pub_slots[set].keys=&key;
+ pthread_mutex_unlock(&g_client.dirty_mu);
+ int joined=write_accept_begin(42);assert(joined==inside&&pub_slots[inside].acceptors==2);
+ write_accept_end(joined);write_accept_end(inside);
+ outer=report_clock_ms()+5;assert(write_accept_begin(42)<0);outer=0; /* once none is inside, the set keeps them out */
+ pthread_mutex_lock(&g_client.dirty_mu);pub_free_locked(set);pthread_mutex_unlock(&g_client.dirty_mu);
  puts("write acceptance: early reclaim excludes REPORT until exact EOF, shared writers, partial failure and bounded admission PASS");
 }
 '''

@@ -46,7 +46,7 @@ c = Cluster(work, 'k403c', [1, 2, 3], env)
 failed = []
 # 'unseen' is run by name only: no cell reaches it (close() stores the bytes before it returns 0), so it stays NOTRUN.
 ROUNDS = int(os.environ.get('K403_RACE_ROUNDS', '40'))
-CELLS = sys.argv[1:] or ('two-open', 'refused-discard', 'matched-discard', 'put-fails', 'unseen-reported')  # kept, below-read: K459, red, by name
+CELLS = sys.argv[1:] or ('two-open', 'refused-discard', 'matched-discard', 'put-fails', 'unseen-reported')  # kept, below-read, kept-size, kept-past, kept-fails: K459, red, by name
 stopped = []  # members SIGSTOPped by put-fails-stop; SIGCONT in the finally
 
 
@@ -94,13 +94,59 @@ try:
     k.FUSE = FAULT
     hold, fifo = work / 'u1hold', work / 'u1fifo'
     os.mkfifo(fifo)
-    w = Mount(c, 1, 'writer', env=dict(env, EFS_FAULT_GIVE_UP=str(give), EFS_FAULT_U1_HOLD=str(hold)))
+    withhold = work / 'withhold'  # K459: "WITHHOLD ino:ci" keeps that record out of every REPORT (the store that keeps failing)
+    w = Mount(c, 1, 'writer', env=dict(env, EFS_FAULT_GIVE_UP=str(give), EFS_FAULT_U1_HOLD=str(hold),
+                                       EFS_FAULT_REPORT_FILE=str(withhold)))
     k.FUSE = plain
     old, x, y = payload('old', 4 * BLK), payload('x', PAGE), payload('y', PAGE)
     stored = old[2 * BLK:2 * BLK + PAGE]
     for n, cell in enumerate(CELLS):
         path = w.path / cell
         fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o644)
+        if cell in ('kept-size', 'kept-past', 'kept-fails'):
+            # K459. base is stored, x is kept (accepted, not yet stored), y lies past the published size and is given up
+            # (lost byte = the start of its chunk). The file then ends at max(published, lost byte): cut.
+            base_end, x_at, y_at = (BLK, 2 * BLK, 4 * BLK) if cell == 'kept-past' else (2 * BLK, 0, 2 * BLK)
+            cut, one_at = y_at, PAGE  # kept-past: x lies between the published size and the lost byte
+            assert os.pwrite(fd, old[:base_end], 0) == base_end
+            os.fsync(fd)
+            if cell == 'kept-fails':
+                withhold.write_text(f'WITHHOLD {os.fstat(fd).st_ino}:0\n')
+            assert os.pwrite(fd, x, x_at) == PAGE
+            give.write_text(f'{y_at // BLK}\n')
+            assert os.pwrite(fd, y, y_at) == PAGE
+            expect(cell, 'first fsync (the given-up chunk)', call(os.fsync, fd), 'EIO')
+            assert w.text().count('fault-give-up ino=') == n + 1, 'NOTRUN: no record given up'
+            if cell == 'kept-fails':
+                for i in range(5):
+                    expect(cell, f'fsync {i + 2} while the kept bytes cannot be stored', call(lambda: os.fsync(fd) or 0), 'EIO')
+                peek = Mount(c, 3, 'peek-fails')
+                with open(peek.path / cell, 'rb') as f:
+                    assert f.read(PAGE) == old[:PAGE], 'NOTRUN: x was published: the store did not fail'
+                withhold.write_text('OFF\n')
+            got = []
+            for _ in range(20):
+                got.append(call(lambda: os.fsync(fd) or 0))
+                if got[-1] == 0: break
+                time.sleep(0.5)
+            expect(cell, 'fsync after the kept bytes can be stored (within 10 s)', got[-1], 0)
+            expect(cell, 'fstat() on the open descriptor after the error', os.fstat(fd).st_size, cut)
+            expect(cell, 'read of the given-up range on that descriptor', call(os.pread, fd, PAGE, y_at), b'')
+            expect(cell, 'kept bytes on that descriptor', call(os.pread, fd, PAGE, x_at), x)
+            expect(cell, 'one byte written below the lost byte', call(os.pwrite, fd, b'z', one_at), 1)
+            expect(cell, 'fsync of it', call(lambda: os.fsync(fd) or 0), 0)
+            fresh = Mount(c, 3, f'fresh-{cell}')
+            fp = fresh.path / cell
+            expect(cell, 'fresh mount: size', os.path.getsize(fp), cut)
+            with open(fp, 'rb') as f:
+                f.seek(x_at)
+                expect(cell, 'fresh mount: kept bytes', f.read(PAGE), x)
+                f.seek(one_at)
+                expect(cell, 'fresh mount: the one byte', f.read(1), b'z')
+                f.seek(y_at)
+                expect(cell, 'fresh mount: the given-up range', f.read(PAGE), b'')
+            expect(cell, 'close', call(lambda: closefd('fd') or 0), 0)
+            continue
         size = 2 * BLK if cell in ('below-read', 'kept') else len(old)  # below-read: the give-up lies past the published size (K201)
         assert os.pwrite(fd, old[:size], 0) == size
         os.fsync(fd)
