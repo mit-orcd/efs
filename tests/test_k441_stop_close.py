@@ -8,8 +8,8 @@ write()s 4 MiB with no fsync and keeps the file open; `client.sh stop --force-di
 later (D steps through the stop's window); the stop ends; a new mount reads the file. Recorded per round: D, close()'s result,
 the stop's exit code, whether the client log has a data-loss line ("UNMOUNT DATA LOSS" or a force-discard REPORT with
 pending > 0), and the read-back.
-RED only if the bytes are gone (short or different read-back) and nothing said so: close() returned 0, stop rc 0 and no loss line.
-Not red: bytes stored; or the loss reported (non-zero exit or a loss line). K441_STEP_MS (default 25), K441_ROUNDS (default 11).
+The invariant (asserted, no timing): close() returns 0 or ENOTCONN; afterwards the read-back is identical, or the stop exited
+non-zero and the client log has a loss line. Anything else is RED. K441_STEP_MS (default 25), K441_ROUNDS (default 11).
 NOTRUN without FUSE.
 """
 import errno, os, re, subprocess, sys, tempfile, threading, time
@@ -71,11 +71,13 @@ try:
             got = f'read failed: {e}'.encode()
         gone = got != written
         rc = res['stop'][0]
-        red = gone and ce == 0 and rc == 0 and not loss
+        # the invariant: close() returns 0 or ENOTCONN; then the bytes are stored, or the stop said so (non-zero exit and a loss line)
+        said = rc != 0 and loss
+        red = ce not in (0, errno.ENOTCONN) or (gone and not said)
         rows.append((d, ce, rc, loss, gone))
         print(f'K441 stop-close D={d * 1000:.0f} ms: close() {errno.errorcode.get(ce, ce) if ce else 0} after {cl * 1000:.0f} ms, stop rc {rc} in {res["stop"][1]:.1f} s, '
               f'loss line {loss}, read-back {"IDENTICAL" if not gone else "SHORT/DIFFERENT (%d bytes)" % len(got)}'
-              + ('  <- RED: bytes gone, nothing said' if red else ''), flush=True)
+              + ('  <- RED' if red else ''), flush=True)
         if red:
             bad.append(d)
     assert not bad, f'K441 stop-time close: RED at D={bad}'
