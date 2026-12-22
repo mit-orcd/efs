@@ -179,7 +179,10 @@ def run_overwrite(cell, work, shim):
                 f.unlink(missing_ok=True)
         m.close()
         failed = [e for e in errs.values() if e]
-        print(f'REC {cell}: overwrite+fsync errors={len(failed)}/{len(errs)} {failed[:2]}; '
+        hits = sum((c.dir / f'n{i}.log').read_text(errors='replace').count('k457-shim: EIO') for i in bad_members)
+        if not hits:
+            bad.append('no probe met the failing root, the cell drove nothing')
+        print(f'REC {cell}: overwrite+fsync errors={len(failed)}/{len(errs)} {failed[:2]}; injected EIOs={hits}; '
               f'member 2 stored the new fragment on another root for {moved}', flush=True)
         if cell == 'd' and (failed or moved != len(old)):
             bad.append(f'{len(failed)} errors, {moved} of {len(old)} moved off the bad root')
