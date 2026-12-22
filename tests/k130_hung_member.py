@@ -37,10 +37,11 @@ c = Cluster(work, 'k130h', [1, 2, 3], env)
 
 
 def _cont():
-    try:
-        os.kill(c.procs[VICTIM].pid, signal.SIGCONT)
-    except (OSError, KeyError):
-        pass
+    for p in list(c.procs.values()):  # every member: a read-back arm stops others too
+        try:
+            os.kill(p.pid, signal.SIGCONT)
+        except OSError:
+            pass
 
 
 atexit.register(_cont)
@@ -261,6 +262,87 @@ def recover(a, how, seconds):
             print(f'K130H recover-{how}: member {i} log: no rebuild line after the return', flush=True)
 
 
+def read_all(m, files):
+    """Read every file through mount m and compare: [(name, ok, errno, ms)]."""
+    out = []
+    for name, want in files.items():
+        t = time.perf_counter()
+        e, ok = 0, False
+        try:
+            fd = os.open(m.path / name, os.O_RDONLY)
+            try:
+                ok = os.pread(fd, 8192, 0) == want
+            finally:
+                os.close(fd)
+        except OSError as x:
+            e = x.errno
+        out.append((name, ok, e, (time.perf_counter() - t) * 1000))
+    return out
+
+
+def readback(a, how):
+    """The files written while member VICTIM was away (30) and the first create after its return (1), read from fresh mounts with
+    one other member stopped, so that the returned member's fragment is needed. K130H_RB_WAIT s are slept before the reads (the
+    packer moves loose fragments older than 60 s into segments)."""
+    d = a.path / f'rb-{how}'
+    d.mkdir()
+    victim = c.procs[VICTIM].pid
+    files = {}
+
+    def mk(name):
+        p = d / name
+        fd = os.open(p, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o644)
+        try:
+            data = payload(f'rb-{how}-{name}', 4096)
+            os.write(fd, data)
+            os.fsync(fd)
+            files[f'rb-{how}/{name}'] = data
+            return os.fstat(fd).st_ino
+        finally:
+            os.close(fd)
+    if how == 'cont':
+        os.kill(victim, signal.SIGSTOP)
+    else:
+        c.expect_exit(VICTIM)
+        os.kill(victim, signal.SIGKILL)
+        c.wait_exit(VICTIM, timeout=30)
+    leaders_off(VICTIM)
+    inos = [mk(f'h{k}') for k in range(30)]
+    t_w = time.monotonic()
+    if how == 'cont':
+        os.kill(victim, signal.SIGCONT)
+    else:
+        c.restart(VICTIM)
+        c.wait_members([1, 2, 3], 3)
+    t_ret = time.monotonic()
+    inos.append(mk('u0'))
+    end = time.monotonic() + 30
+    while frags_on(VICTIM, inos) < len(inos) and time.monotonic() < end:
+        time.sleep(0.1)
+    print(f'K130H readback-{how}: {len(files)} files written (30 while away, 1 right after the return); fragment files on member {VICTIM}: '
+          f'{frags_on(VICTIM, inos)} of {len(inos)} after {time.monotonic() - t_ret:.1f} s', flush=True)
+    time.sleep(float(os.environ.get('K130H_RB_WAIT', '0')))
+    print(f'K130H readback-{how}: the reads start {time.monotonic() - t_w:.0f} s after the 30 files were written '
+          f'(packer min_age 60 s: {"after" if time.monotonic() - t_w > 60 else "before"}); fragment files on member {VICTIM} now {frags_on(VICTIM, inos)} of {len(inos)}', flush=True)
+    arms = [('all up', None, 1), ('member 3 stopped', 3, 1), ('member 1 stopped', 1, 3)]
+    for label, stop, entry in arms:
+        if stop:
+            os.kill(c.procs[stop].pid, signal.SIGSTOP)
+        t = time.monotonic()
+        m = Mount(c, entry, f'mnt-rb{how[0]}{stop or 0}')
+        t_mount = time.monotonic() - t
+        res = read_all(m, files)
+        ms = sorted(r[3] for r in res)
+        errs = sorted({errno.errorcode[r[2]] for r in res if r[2]})
+        bad = [r[0] for r in res if not r[1]]
+        print(f'K130H readback-{how} [{label}, fresh mount on member {entry}, mount up in {t_mount:.1f} s]: {sum(r[1] for r in res)} of {len(res)} byte-exact; '
+              f'errno {errs or "none"}; read ms min {ms[0]:.1f} p50 {ms[len(ms) // 2]:.1f} max {ms[-1]:.1f}; wall {sum(ms) / 1000:.1f} s'
+              + (f'; NOT EXACT: {bad[:5]}' if bad else ''), flush=True)
+        if stop:
+            os.kill(c.procs[stop].pid, signal.SIGCONT)
+            time.sleep(3)
+
+
 def phase(name, a, tag):
     d = a.path / f'{tag}'
     t_phase = time.monotonic()
@@ -341,6 +423,8 @@ try:
             if not os.environ.get('K130H_NOWAIT'):
                 leaders_off(VICTIM)
             soak(a, int(os.environ.get('K130H_SOAK_S', '300')))
+        elif ph in ('readback', 'readbackk'):
+            readback(a, 'cont' if ph == 'readback' else 'restart')
         elif ph in ('recover', 'recoverk'):
             recover(a, 'cont' if ph == 'recover' else 'restart', int(os.environ.get('K130H_SOAK_S', '300')))
         elif ph == 'hung2':  # the member is still hung; the mounts' memory of it (EFS_NODE_DOWN_MS, 30 s) has run out
