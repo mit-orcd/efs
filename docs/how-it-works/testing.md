@@ -313,6 +313,9 @@ when some argument is a substring of its name, in the file's order
 `test_publish_stale_then_retry`). An argument that matches no case exits 2,
 so a misspelling is not a silent pass. `test_wb_interface`, `test_open_interface` and `test_find_res_interface` take the same arguments.
 
+An fcstor005-class store (about 3,800 `fdatasync`/s, no gain from more writers) is not a valid host for
+`test-long` at eight copies ([K448](../status/k/K448.md)).
+
 Every `test-long` command has a row in `tests/budgets.tsv` (W160): the
 seconds it may take at `EFS_TEST_JOBS=8` on an 8-CPU host, the pool slots
 it occupies and, above the per-command bound, why. Slots weigh disk use,

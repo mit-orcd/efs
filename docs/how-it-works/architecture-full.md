@@ -1993,6 +1993,45 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+### D182 — A session cleans only its own earlier runs on a host; anything else needs the owner's approval by exact path (user, Dec 22)
+
+Through the approvals desk, relayed by fable. To item 12 the user typed, verbatim: "12: yes", and added: "an agent should clean their own run, sharing a host doesn't mean sharing a run".
+
+Tracker rule CLEAN-IN now reads: "After check-out, clean nothing that is not your own: remove only stores, mounts, logs and binaries that this same session created in an earlier run on this host. Remove nothing at release; keep and reuse source trees. Anything else is removed only on the owner's approval by exact path."
+
+Effect: it replaces "clean earlier runs" in briefs and gate templates, and the next holder no longer removes another commit's stage directories.
+
+### D181 — A branch is deleted once the code, evidence or decisions it holds are committed on devel (user, Dec 22)
+
+Through the approvals desk, relayed by fable. On item 8, groups A to E (48 unmerged branches, list in `review-20261217/out/unmerged-branches-20261222.md`), the user typed, verbatim: "we delete when evidence or code or decisions related are commited to git", and to the desk's restatement: "yes, that is the general rule".
+
+Effect: no per-branch question to the user. Until its content is on devel, a branch stays. Fable's application, marked as fable's: the branch that served a row goes in the same wave that closes the row or records its finding; a branch whose content is not on devel is never deleted to tidy up; branches of Astra, Grok, Codex and the two the user named (lucid-raman, tracker-style) are not covered. The 8F yes (17 named branches) stands as given.
+
+### D180 — EFS follows POSIX strictly, except where Linux implements a feature less strictly; P23 is not a limit (user, Dec 22)
+
+Through the approvals desk, relayed by fable. To item 10 (P23 of the [POSIX page](../using/alpha-1.0-posix.md), "Limitation (proposed)") the user typed, verbatim: "10: if posix is stricter than linux, then we design how linux has implemented it", and then: "efs is strictly posix compliant unless linux has implemented the related feature weaker, does that make sense?"
+
+The rule in fable's words, marked as fable's until the user confirms the wording: EFS follows POSIX strictly; where Linux implements a feature less strictly than POSIX, EFS follows Linux. It never applies in the other direction: EFS being laxer or stricter than Linux is a defect.
+
+Effect: P23 is not accepted as a limit; its two gaps are defects [K450](../status/k/K450.md) (CAP_FOWNER) and [K451](../status/k/K451.md) (export-root times), 1.2, not blocking.
+
+### D179 — The six files reserved for Astra's four stopped workers are released (user, Dec 22)
+
+Through the approvals desk, relayed by fable. Asked "Release the files reserved by the four stopped workers (src/client/write.c, client_internal.h, put_ticket_owner.c, src/server/handler.c, metadata_reply.h, src/server/raft_host.c)?", the user typed, verbatim: "9: yes".
+
+Unchanged: the four workers stay stopped; their checkouts are not touched; none of their uncommitted work is taken or merged.
+
+Ownership (fable's ruling, one owner per file at a time):
+
+- `src/client/write.c`, `src/client/client_internal.h`, `src/client/put_ticket_owner.c`: the tech lead's, first for K403 (branch claude/k403-latch-2), then K439 and the pwrite -14 case of K446, in one fixer session; Astra's 1.1 client work (K445 admission, payload-only fragment files) codes on them only after K403 lands. K213 and the times fixes do not start in them yet.
+- `src/server/handler.c`, `src/common/metadata_reply.h`, `src/server/raft_host.c`: Astra's metadata track (standalone metadata start). The tech lead's rows that need them (K126, K342, K436) wait; private never-landed diagnostics in them stay allowed.
+
+### D178 — 2^32 items per node is a metadata-only target in alpha 1.1 (user, Dec 22)
+
+Through the approvals desk (session "Approvals: what waits on Mike"), relayed by fable. Asked "Is 2^32 items per node a metadata-only target in 1.1?" (D166 item 10), the user typed, verbatim: "yes: Is 2^32 items per node a metadata-only target in 1.1?"
+
+Effect (fable's reading, marked as such): the scale target is measured in 1.1 on the metadata database alone (the standalone metadata cluster of D173, no FUSE client, no fragment stores); it adds no data-path obligation to 1.1. No run is owed now; the measurement plan belongs to the metadata track after the standalone start and the M2/M3 benchmark figures. Narrows D161.
+
 ### D177 — ORCD home for small things; everything else on ORCD scratch (user, Dec 21)
 
 Relayed by fable. The user's words, typed in fable's session: "for smallish amounts we use ~/efs/ for everything else ~/orcd/scratch/efs/"
@@ -2090,7 +2129,7 @@ Recorded by the tech lead in wave 1241.
 
 The user's words, typed in fable's session on Dec 21: "in generalt, very long testing, we will do them to gate reaching beta, including days long ior".
 
-Effect (fable): soaks, repetition batches, fuzzing and long ior runs gate the step to beta and no alpha release. Hh ([K018](../status/k/K018.md)'s 36-rank ior case) moves from "owed in 1.2" to the beta gate. It narrows D122's "ior runs wait until 1.1 and 1.2 are implemented": the short group Hi stays in alpha gates. Rows whose Owed line names a soak or Hh for after alpha or 1.2 (K018, K183, K198, K29, K255's natural-stall run) say "beta gate" instead; the SK and SR readings of the 1.0 gate stay as readings. The [test plan](../testing/test-plan.md)'s Beta section carries it. Recorded by the tech lead in wave 1241.
+Effect (fable): soaks, repetition batches, fuzzing and long ior runs gate the step to beta and no alpha release. Hh ([K018](../status/k/K018.md)'s 36-rank ior case) moves from "owed in 1.2" to the beta gate. It narrows D122's "ior runs wait until 1.1 and 1.2 are implemented": the short group Hi stays in alpha gates. Rows whose Owed line names a soak or Hh for after alpha or 1.2 (K018, K183, K198, K29, K255's natural-stall run) say "beta gate" instead; the SK and SR readings of the 1.0 gate stay as readings. Added Dec 22 (wave 1379, fable): [K113](../status/k/K113.md)'s snapshot import at the 512 MiB window on distinct hosts over RDMA, hours per transport. The [test plan](../testing/test-plan.md)'s Beta section carries it. Recorded by the tech lead in wave 1241.
 
 ### D167 — Metadata replication investigation in alpha 1.4
 

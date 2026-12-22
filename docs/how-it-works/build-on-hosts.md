@@ -38,9 +38,9 @@ host out with; a host held by another session is refused, and so is a tracker
 that does not answer (`--no-tracker` skips both).
 
 **Stage directory.** Copies inside the fcstor group go through
-`~/efs/bin-stage/<commit>/` on the shared home. D114 does not list it; like
-other per-commit directories, the next holder may remove the stage directories
-of other commits (CLEAN-IN).
+`~/efs/bin-stage/<commit>/` on the shared home. D114 does not list it. A session
+removes only the stage directories it made itself; any other goes on its
+owner's approval by exact path (CLEAN-IN, D182).
 
 **libfuse.** The build host needs the pinned libfuse in its libfuse root
 (`scripts/deploy-libfuse.sh`, page `libfuse.md` of the libfuse branch); otherwise the script
