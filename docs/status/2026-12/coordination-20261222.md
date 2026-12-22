@@ -15,6 +15,11 @@
 - Cause in the script: `checkout.sh` takes the session id from the caller's first argument and did not check it.
 - Change (tech lead, Dec 22): `checkout.sh` now stops with exit 2 before it calls the tracker when the id is a placeholder, or is a `local_` id that is not the calling session's own (`CLAUDE_CODE_HOST_SESSION_ID`). Checked against a stub: placeholder and foreign id refused, own short and full id and a plain label accepted. A plain label is not checked, and a direct call to the tracker's release address is not covered.
 
+## Seven holds taken to probe for a free host
+
+- What: test-k234 checked out fcstor003, 005, 006, 011, 012, 013 and fstor007 while looking for hosts for K113, and released all seven at once. It reported this itself. Whether any command ran on them is asked, not yet answered.
+- Rule restated: read the tracker to see what is free; check out only the host about to be used.
+
 ## Pushed
 
 - devel pushed to origin on the user's yes: c089a79b6..7e7cbf3dd (fast-forward, 217 commits), after the A14 raft bench brief (a5247cf56) and the standing_cluster.sh driver merge (7e7cbf3dd).
