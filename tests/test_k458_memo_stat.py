@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """K458 mounted cell: after a change made on mount A has returned, what does stat() on mount B still show from before it?
-Each round B looks the object up (priming the 50 ms lookup memo of efs-fuse), A changes it, B asks. The same user
-on both mounts. A red is any old answer. Control: the same cell with LOOKUP_MEMO_US 0 in
-src/client/efs_fuse/getattr.c (rebuild efs-fuse) must report no old answer. chown() of the owner runs only as root
+Each round B looks the object up, A changes it, B asks. The same user on both mounts. A red is any old answer:
+the 50 ms lookup memo of efs-fuse gave them on directories until K458 removed it. chown() of the owner runs only as root
 (NOTRUN otherwise); the group needs root or a second group. Env: K458_ROUNDS (100)."""
 import collections
 import os
@@ -101,7 +100,7 @@ def main():
             for label, target, change, attr in rows:
                 got = collections.Counter()
                 for i in range(1, ROUNDS + 1):
-                    # d/f looks up d and then f: d's row is left unused in the memo.
+                    # d/f looks up d and then f: the order that left d's row unused in the removed memo.
                     os.stat(db / 'f')
                     change(i)
                     seen = getattr(ask(target), attr)
