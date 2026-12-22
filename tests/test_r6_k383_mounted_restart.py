@@ -19,6 +19,10 @@ Loopback members (tests/k33_daemons.py, the EFS_FAULTS build), mounts A on node 
      drops one forwarded degraded check or recovery mark of that recovery after its reply was installed, more than
      400 ms into the call. Green: recovery verified, degraded counts zero, files exact through A and B. The 5r lines
      give what a read of each affected file returns through A and B after the recovery outcome.
+The status samples (status-samples.tsv, one `efs-mgmt status` per member each second) cannot see sub-second states:
+step 5's kill-to-restart window of node 4 is shorter than one sample, so a run may show no node down at all (the 6-member
+sample set does not). `efs-mgmt status` exits 1 when any node is down (cmd_status, src/mgmt/efs_mgmt.c: down_nodes),
+and also on a refused connection; a sample with full status text and rc 1 is a node-down view, not a refused call.
 Exit 0 pass, 1 fail, 77 NOTRUN (no FUSE).
 Run: EFS_STORE_ROOT=<run dir> python3 tests/test_r6_k383_mounted_restart.py --members 4"""
 import argparse, hashlib, os, re, signal, subprocess, sys, tempfile, threading, time
