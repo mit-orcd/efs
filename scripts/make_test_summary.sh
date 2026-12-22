@@ -70,8 +70,11 @@ case "${EFS_TEST_TARGET:-test-all}" in test-all|test-long|test-fault-units)
 print-%: ; @echo '$($*)'
 EOM
     }
-    FU=$(mkvar FAULT_UNITS_DIR); export K416_CC=$(mkvar CC) K416_CPPFLAGS=$(mkvar K416_CPPFLAGS)
-    { [ -n "$FU" ] && [ -n "$K416_CC" ] && make -j"${EFS_BUILD_JOBS:-$(nproc)}" FUSE_LIBS="$FL" "$FU/test_raft" "$FU/libefs.a" tests/faults/efsd efs-mgmt efs-fuse >> build.log 2>&1; } || echo "BUILD FAILED" > build.failed ;;
+    FU=$(mkvar FAULT_UNITS_DIR)  # empty: this Makefile has no fault units, nothing to build or export
+    if [ -n "$FU" ]; then
+        export K416_CC=$(mkvar CC) K416_CPPFLAGS=$(mkvar K416_CPPFLAGS)
+        { [ -n "$K416_CC" ] && make -j"${EFS_BUILD_JOBS:-$(nproc)}" FUSE_LIBS="$FL" "$FU/test_raft" "$FU/libefs.a" tests/faults/efsd efs-mgmt efs-fuse >> build.log 2>&1; } || echo "BUILD FAILED" > build.failed
+    fi ;;
 esac
 export EFS_BUILD_SECONDS=$(( $(date +%s) - build_start ))
 if [ ! -e build.failed ]; then
