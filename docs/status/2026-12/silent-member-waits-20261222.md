@@ -201,3 +201,37 @@ Accepted as a design note, not as a go to build.
 - Scope if B is built: the wait is in `efs_client_conn_get`, not in the pickers. `raft_voter_conn_skip` (`inode_rpc.c:853-890`) and `raft_voter_conn_avoid` have the same shape as the dual picker, so B is one helper that both use.
 - Conditions if B is built: never two `conn_lock` held at once, the helper thread counted at shutdown, cell C green under tsan before it lands.
 - Section D: one diagnostic line in a private build names the thread that starts the 5 s dial, not merged. Read `efs_client_view_poll_ms` (`node_cache.c:203`) and what `efs_fuse/main.c` starts after the serving line first.
+
+## 8. Design note: a member at its connection cap is busy, not down (K387, Dec 22)
+
+Not built. `src/client/node_cache.c` only. Line numbers are devel `c84e018b8`.
+
+**In POSIX terms.** A member at its connection cap accepts a new socket and closes it. Today four such dials mark it down for 30 s; with two members marked, `put_fragments()` counts fewer than two live ones and `fsync()` returns `EIO` on a healthy cluster. After the change the mark is not set; the call waits for a connection inside its own bound.
+
+**The class.** A dial is *refused by a live member* when all hold: the TCP connect succeeded; `efs_conn_declare` returned `EFS_ERR_NET`; the dial was not cut and is not silent; and `recv(fd, MSG_PEEK | MSG_DONTWAIT)`, taken before the connection is destroyed, does not return `EAGAIN` (the peer ended the stream). `ECONNREFUSED`, a timeout (socket still open, `EAGAIN`) and a local failure are as today. A reply that is not a good hello (`EFS_ERR_PROTO`) is as today.
+
+- `errno` is not read. `efs_recv_all` leaves it stale after a clean end of stream, and a reset's error is consumed by the failed `recv`, so from `node_cache.c` the two cannot be told apart. They count the same; the log line says "closed or reset". If the line must say which, it takes one assignment in `efs_recv_all` (`src/common/network.c`), outside the file named for this fix.
+
+**What a refused dial does.** No streak count and no down mark. It sets `node_noaccept` (K106's state): a slot that holds a connection is preferred, so with a full pool a caller queues for a slot, as today.
+
+**A mount that holds no connection to the member** (today: `free_slot = empty`, dial, and `NULL` back at once on refusal).
+
+- The checkout does not return. It releases the slot and waits on `conn_cv` in the existing 50 ms slices until `admission_end` (the 5 s admission bound or the caller's earlier deadline).
+- One waiter per `EFS_NODE_PROBE_MS` (1 s) dials, using `node_probe_after_ms` as the gate, and keeps the connection it gets. No new number, no new field. Without the gate, 12 mounts with 8 writers would offer a capped member more dials than its accept loop takes (10 ms sleep per refusal), and the backlog would turn refusals into timeouts, which are counted.
+- A dial that ends in `ECONNREFUSED` or a timeout clears `node_noaccept`, so a member that died while full is counted and marked at today's pace, not one dial a second.
+- At the bound the checkout returns `NULL`, uncounted, as the pool-full timeout does today.
+
+**Two of three.** Never at once: a fragment gets no connection only after the whole checkout bound. Then `put_fragments()` behaves as for a full pool: the member is not marked, so it counts as live; with two of three acknowledged the write is recorded degraded and rebuilt; with fewer it retries on its own pauses (100, 200, 400 ms) and returns after the fourth attempt. `write.c` is not changed.
+
+**A dead member.** A process that exits closes its sockets; at most one dial can see that as "refused by a live member", and the next gets `ECONNREFUSED` and counts. A stopped one stays in the silent path (K106, K449).
+
+**Open for the ruling.**
+
+1. Is the 5 s checkout bound "the budget's rule" for going to two of three, or must a refused member be waited for up to the operation's own no-progress budget?
+2. A mount with no connection can lose every race for a free slot to mounts that hold 14 to 62 (wave 1402). The design gives it five or so tries per checkout, not a share. A share needs the member (a reserve or a queue in `efsd.c`): not in this change.
+3. Not covered: a new mount's discovery and view reads dial once per address outside this pool, so a mount against full members still fails at start.
+
+**Proofs.** Red first: cap 128, 12 mounts with 8 writers (`tests/k387_cap_cell.py`): no `fsync()` error, and no "marked down" line for a member that closed a connection in the last second; the stock cap is the control. Unit, in `tests/test_node_waiter_cut.py`: a peer that accepts then closes, and one that accepts then resets (no mark after more than four dials, checkout returns at its bound, one dial a second); a refused port marks after four, as today; a member that dies while the state is set is marked without the 1 s pacing.
+
+**Not shown.** The hunter's traced build used RDMA to one member; the 1.1 s between the mark and `fsync()`'s return is not explained and this note does not address it.
+
