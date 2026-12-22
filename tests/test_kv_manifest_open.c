@@ -10,6 +10,8 @@
 #include <assert.h>
 #include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -38,6 +40,28 @@ static FILE *fault_fopen(const char *path, const char *mode);
 static char *fault_fgets(char *s, int n, FILE *f);
 static int fault_ferror(FILE *f);
 
+/* K353: segment opens fail with an injected errno (kv_seg.c is compiled into this unit; its symbols replace the library's). */
+static int f_seg_errno;
+static int fault_open(const char *path, int flags, ...)
+{
+    size_t n = strlen(path);
+    mode_t m = 0;
+
+    if (f_seg_errno && flags == O_RDONLY && n > 4 && strcmp(path + n - 4, ".sst") == 0) {
+        errno = f_seg_errno;
+        return -1;
+    }
+    if (flags & O_CREAT) {
+        va_list ap;
+        va_start(ap, flags);
+        m = (mode_t)va_arg(ap, int);
+        va_end(ap);
+    }
+    return open(path, flags, m);
+}
+#define open fault_open
+#include "../src/kv/kv_seg.c"
+#undef open
 #define fopen fault_fopen
 #define fgets fault_fgets
 #define ferror fault_ferror
@@ -203,6 +227,39 @@ static void refused(const char *name, int open_errno, int read_at)
     f_open_errno = 0;
     f_read_at = 0;
     f_read_err = 0;
+    check_refused(kv);
+}
+
+/* K353: a segment the MANIFEST lists cannot be opened (EMFILE, ENFILE, EIO-class): the member refuses to start
+ * and says which errno; it never starts with fewer segments, and deletes no file. */
+static void seg_open_refused(const char *name, int e, const char *text)
+{
+    char logp[EFS_TEST_PATH + 16], buf[4096] = "";
+    struct efs_kv *kv;
+    int saved, lf;
+    FILE *f;
+
+    g_case = name;
+    build_store();
+    snapshot_segs();
+    snprintf(logp, sizeof(logp), "%s/stderr.log", g_root);
+    lf = open(logp, O_CREAT | O_TRUNC | O_WRONLY, 0600);
+    assert(lf >= 0);
+    fflush(stderr);
+    saved = dup(2);
+    dup2(lf, 2);
+    f_seg_errno = e;
+    kv = open_store();
+    f_seg_errno = 0;
+    fflush(stderr);
+    dup2(saved, 2);
+    close(saved);
+    close(lf);
+    f = fopen(logp, "r");
+    assert(f);
+    buf[fread(buf, 1, sizeof(buf) - 1, f)] = 0;
+    fclose(f);
+    CHECK(strstr(buf, text) != NULL, "the refusal names the errno");
     check_refused(kv);
 }
 
@@ -622,6 +679,8 @@ int main(void)
     refused("EMFILE on open (injected)", EMFILE, 0);
     refused("read error in the middle of MANIFEST", 0, 3);
     eacces_real();
+    seg_open_refused("segment open EMFILE", EMFILE, "Too many open files (errno 24)");
+    seg_open_refused("segment open ENFILE", ENFILE, "errno 23");
     manifest_cut_cases();
     manifest_is_dir_refused();
     manifest_empty_and_header_no_nl_refused();
