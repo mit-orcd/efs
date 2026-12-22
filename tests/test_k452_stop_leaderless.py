@@ -74,6 +74,7 @@ def main():
         script = which == 'script'
         name, cmd, cwd = (('client.sh stop', ['bash', 'scripts/client.sh', 'stop', str(stop_path)], ROOT) if script else
                           ('efs-fuse --stop', [str(k.FUSE), '--stop', str(stop_path)], None))
+        started = time.monotonic()
         rc, secs, gone, out = timed(cmd, c.env, cwd, a if script else None)
         print(f'REC {name}: rc {rc} in {secs:.1f} s; mount left /proc/mounts after {gone if gone is None else round(gone, 1)} s', flush=True)
         for line in out.strip().splitlines()[-4:]:
@@ -87,6 +88,15 @@ def main():
                 bad.append(f'{name} returned {rc} without the revoke reason')
         elif rc != 0 or secs > BOUND_S * k.SLOW:
             bad.append(f'{name} returned {rc} in {secs:.1f} s')
+        # the client's own end, from the start of the stop command: client.sh waits for it; after efs-fuse --stop the
+        # operator unmounts (fusermount3 -u, no call that needs a leader) and the process ends.
+        if rc == 0 and not script:
+            subprocess.run(['fusermount3', '-u', str(a.path)], timeout=BOUND_S * k.SLOW, **k.NO_COPY)
+        try:
+            a.p.wait(timeout=0.1 if rc is None else RETURN_S * k.SLOW)
+            print(f'REC {name}: efs-fuse ended {time.monotonic() - started:.1f} s after the stop command started (exit {a.p.returncode})', flush=True)
+        except subprocess.TimeoutExpired:
+            print(f'REC {name}: efs-fuse still running {time.monotonic() - started:.1f} s after the stop command started', flush=True)
         a.p.send_signal(signal.SIGTERM)
         for i in (2, 3):
             c.start(i)
