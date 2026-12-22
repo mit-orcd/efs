@@ -960,6 +960,17 @@ static int wants_io_uring(int argc, char **argv)
  * whether the linked write path has hooks (tests/faults/fullwait-client does). */
 void efs_fault_write_hold(efs_ino_t ino, uint32_t mib) __attribute__((weak));
 #endif
+/* K431: --force-discard has drained; end the FUSE loop. fuse_session_exit() sets the exit flag and posts mt_finish
+ * (libfuse 3.18.3 lib/fuse_lowlevel.c:4511-4515), which wakes the main thread's sem_wait (lib/fuse_loop_mt.c:405-406);
+ * it pthread_cancel()s every worker (:411-413), and a worker blocked in read() on /dev/fuse is cancellable there
+ * (:142-144), while one inside a request has cancellation disabled (:145) and finishes it first. */
+static void efs_control_end(void)
+{
+    struct fuse_session *se = g_fuse_se;
+    if (se)
+        fuse_session_exit(se);
+}
+
 int main(int argc, char **argv)
 {
     /* Before transport, client pools or FUSE start any worker threads. */
@@ -1366,6 +1377,7 @@ static int efs_fuse_main_mt(int argc, char *argv[], const char **nodes, uint32_t
     }
 
     efs_stop_settings_text = client_settings_text;
+    efs_stop_exit_callback = efs_control_end;
     if (efs_stop_start(opts.mountpoint, efs_control_drain) != 0) {
         fprintf(stderr, "efs-fuse: cannot establish safe-stop control channel\n");
         fuse_loop_cfg_destroy(config);

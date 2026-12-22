@@ -49,6 +49,9 @@ static struct {
 /* S4/W122: set by efs-fuse; answers "SETTINGS" with the effective-settings
  * page (read-only, no quiesce). */
 static size_t (*efs_stop_settings_text)(char *buf,size_t size);
+/* K431: set by efs-fuse. Run once, after a FORCE (--force-discard) drain succeeded and was answered OK: the client
+ * ends itself, so a stop does not wait for a file descriptor held on a lazily unmounted mount. Never run for DRAIN. */
+static void (*efs_stop_exit_callback)(void);
 static uint64_t efs_stop_now(void)
 {
     struct timespec ts;
@@ -297,7 +300,10 @@ static void *efs_stop_server(void *unused)
                           strcmp(command,"FORCE\n")==0)) {
             int force=strcmp(command,"FORCE\n")==0;
             __atomic_store_n(&g_stop.requested,1,__ATOMIC_RELEASE);
-            efs_stop_reply(fd,efs_stop_prepare(force)==0?"OK\n":"BUSY\n");
+            int prepared=efs_stop_prepare(force)==0;
+            efs_stop_reply(fd,prepared?"OK\n":"BUSY\n");
+            if(prepared && force && efs_stop_exit_callback)
+                efs_stop_exit_callback();
         } else if(n>0 && strcmp(command,"SETTINGS\n")==0 && efs_stop_settings_text) {
             char page[8192];
             efs_stop_settings_text(page,sizeof(page));

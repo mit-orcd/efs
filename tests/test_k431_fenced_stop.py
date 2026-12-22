@@ -1,22 +1,25 @@
 #!/usr/bin/env python3
-"""K431 mounted cell: a mount whose session an operator fenced, with a writer holding unstored bytes, is stopped by
-`client.sh stop --force-discard` (the documented route).
+"""K431 mounted cell: a mount whose session an operator fenced, with a writer idle but holding an open file with unstored
+bytes, is stopped by `client.sh stop --force-discard` (the documented route).
 
 POSIX/ops terms. Three private members, one mount, a writer that write()s 4 MiB and keeps the file open (no fsync, no
-close). `efs-mgmt raft-session fence <uuid>` fences the mount's session. Then `scripts/client.sh stop MNT` and
-`scripts/client.sh stop --force-discard MNT` run from the tree. Required: the forced stop exits 0 within BOUND_S, prints
-"force-discard" data-loss lines, and no efs-fuse of that mount is left; the stop, never a signal, ends the client.
-Red on devel (Grok, K431): the forced stop prints "client stop stalled ... no progress for 30 s in phase draining step 1;
-client remains alive", exits 1, and only SIGTERM ends the client.
-The cell records for each command its output, exit code and wall time (printed as REC lines); `--record` prints them and
-exits 0 whatever they are. Exits strict otherwise; NOTRUN is 77."""
-import os, re, signal, subprocess, sys, tempfile, time
+close, then idle). `efs-mgmt raft-session fence <uuid>` fences the mount's session. `scripts/client.sh stop MNT` is refused
+(rc 1, "in use by"). `scripts/client.sh stop --force-discard MNT` must exit 0 within BOUND_S = 10 s (the 30 s no-progress line
+stays the failure report); the client log must carry both data-loss lines ("force-discard REPORT" and "mount session fenced;
+the unstored writes are discarded"), the revoke must return rc 0, the client pid must be gone, a write() on the still open fd
+must return ENOTCONN, and once the fd is closed the mount point is no longer a fuse mount.
+Recorded, not asserted: what a write in flight at the abort returns (a thread writes 4 KiB in a loop through the stop) and
+what close() returns.
+Red on devel (Grok, K431; here with the fd open): the forced stop prints "client stop stalled ... no progress for 30 s",
+exits 1 and only SIGTERM ends the client. `--record` prints the REC lines and exits 0; `--close-first` closes the writer
+before the stops (the control that always passed). NOTRUN is 77."""
+import errno, os, re, shutil, signal, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import k33_daemons as k
 
 ROOT = Path(__file__).resolve().parents[1]
-BOUND_S = 60
+BOUND_S = 10
 RECORD = '--record' in sys.argv
 CLOSE_FIRST = '--close-first' in sys.argv
 
@@ -51,7 +54,7 @@ def main():
             assert os.write(fd, os.urandom(1 << 20)) == 1 << 20
         rc, out, t = run([str(k.MGMT), 'raft-session', c.ep(1), 'fence', uuid], 120)
         print(f'REC fence rc={rc} {t:.1f}s\n{out.strip()[-400:]}', flush=True)
-        if CLOSE_FIRST:    # the writer's close() returns EIO on a fenced session; it holds the mount no longer
+        if CLOSE_FIRST:    # control: the writer's close() returns what a fenced session gives it
             try:
                 os.close(fd)
                 print('REC close() returned 0', flush=True)
@@ -60,13 +63,61 @@ def main():
             fd = None
         rc, out, t = run(['scripts/client.sh', 'stop', str(m.path)], 120)
         print(f'REC stop rc={rc} {t:.1f}s\n{out.strip()[-600:]}', flush=True)
+        if not RECORD and not CLOSE_FIRST and (rc != 1 or 'in use by' not in out):
+            bad.append(f'plain stop with the file open must be refused (rc 1, in use by): rc {rc}')
+        seen, stopping = [], threading.Event()
+        def in_flight():       # a second descriptor, writing through the abort; the first stays idle
+            f2 = os.open(m.path / 'g', os.O_WRONLY | os.O_CREAT, 0o644)
+            try:
+                while not stopping.is_set():
+                    os.write(f2, b'x' * 4096)
+            except OSError as e:
+                seen.append(errno.errorcode.get(e.errno, e.errno))
+            finally:
+                try: os.close(f2)
+                except OSError as e: seen.append('close:' + str(errno.errorcode.get(e.errno, e.errno)))
+        th = threading.Thread(target=in_flight, daemon=True)
+        th.start()
         rc, out, t = run(['scripts/client.sh', 'stop', '--force-discard', str(m.path)], 180)
+        stopping.set(); th.join(30)
         print(f'REC stop --force-discard rc={rc} {t:.1f}s\n{out.strip()[-900:]}', flush=True)
+        print(f'REC write in flight at the abort: {seen or "no error seen"}', flush=True)
+        try:
+            m.p.wait(timeout=15)
+        except subprocess.TimeoutExpired:
+            pass
         alive = m.p.poll() is None
+        log = m.text()
         print(f'REC efs-fuse pid {m.p.pid} {"still running" if alive else "exited rc " + str(m.p.returncode)}', flush=True)
-        if not RECORD:
-            if rc != 0 or t > BOUND_S or 'force-discard' not in out or alive:
-                bad.append(f'forced stop: rc {rc}, {t:.1f}s (bound {BOUND_S}), data-loss line {"force-discard" in out}, client alive {alive}')
+        after = None
+        if fd is not None:
+            try:
+                os.write(fd, b'y')
+                after = 0
+            except OSError as e:
+                after = e.errno
+            print(f'REC write() after the client ended: {errno.errorcode.get(after, after)}', flush=True)
+            try:
+                os.close(fd)
+                print('REC close() returned 0', flush=True)
+            except OSError as e:
+                print(f'REC close() failed errno {e.errno} ({errno.errorcode.get(e.errno, e.errno)})', flush=True)
+            fd = None
+        mounted = m.mounted()
+        if not RECORD and not CLOSE_FIRST:
+            if rc != 0 or not isinstance(t, float) or t > BOUND_S:
+                bad.append(f'forced stop: rc {rc}, {t:.1f}s (bound {BOUND_S} s)')
+            for line in ('force-discard REPORT', 'mount session fenced; the unstored writes are discarded'):
+                if line not in log:
+                    bad.append(f'client log lacks "{line}"')
+            if not re.search(r'session revoked at unmount: .* rc=0 ', log):
+                bad.append('the revoke did not return rc 0')
+            if alive:
+                bad.append('the client pid is still running')
+            if after != errno.ENOTCONN:
+                bad.append(f'write() after the client ended returned {errno.errorcode.get(after, after)}, want ENOTCONN')
+            if mounted:
+                bad.append('the mount point is still a fuse mount after the writer closed')
         if alive:
             m.p.send_signal(signal.SIGTERM)   # the workaround, only to end this fixture
             try:
@@ -84,7 +135,10 @@ def main():
         c.stop_all()
     for b in bad:
         print('FAIL', b)
-    print('kept', work)
+    if bad:
+        print('kept', work)
+    else:
+        shutil.rmtree(work, ignore_errors=True)
     return 1 if bad else 0
 
 
