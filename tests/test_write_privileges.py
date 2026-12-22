@@ -116,8 +116,6 @@ static int __attribute__((unused)) efs_client_stat_refresh(fuse_ino_t i,struct e
 static int efs_client_chmod(fuse_ino_t i,mode_t m){assert(i==42&&(truncating||watched)&&efs_client_metadata_seq);chmods++;if(!chmod_rc)row.mode=m;return chmod_rc;}
 static int fuse_stat_errno(int r){return r==EFS_ERR_NOT_FOUND?-ENOENT:r==EFS_ERR_BUSY?-EBUSY:-EIO;}
 static int efs_rc_to_errno(int r){return r==EFS_ERR_NOT_FOUND?-ENOENT:r==EFS_ERR_BUSY?-EBUSY:r==EFS_ERR_AGAIN?-EAGAIN:r?-EIO:0;}
-static void lookup_memo_mutation_begin(void){}
-static void lookup_memo_mutation_end(void){}
 static void fuse_reply_err(fuse_req_t r,int e){(void)r;reply=-e;}
 static void fuse_reply_write(fuse_req_t r,size_t n){(void)r;reply=(int)n;}
 static size_t __attribute__((unused)) fuse_buf_size(struct fuse_bufvec*v){return v->size;}

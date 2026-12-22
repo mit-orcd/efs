@@ -5,7 +5,7 @@
  * helpers it calls from other files are link-time definitions here:
  * efs_client_write_no_replicate (a gate the test opens), the thread-local
  * RPC deadline, wb_lock_budget (open.c's trylock-until-deadline rule),
- * fuse_chunk_size, stats_now_ms, the lookup-memo hooks and efs_strerror.
+ * fuse_chunk_size, stats_now_ms and efs_strerror.
  *
  * Cases: drains and pending before the pool starts; start, stop and
  * restart; the sticky error set by a failed PUT, kept by another inode's
@@ -32,7 +32,7 @@ static pthread_mutex_t gate_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t gate_cv = PTHREAD_COND_INITIALIZER;
 static efs_ino_t block_ino, fail_ino;
 static int gate_open, gate_rc, entered;
-static unsigned put_calls, memo_begin, memo_end;
+static unsigned put_calls;
 
 /* Fail the pthread_create call numbered fail_at (1-based) once armed. */
 int __real_pthread_create(pthread_t *, const pthread_attr_t *,
@@ -79,8 +79,6 @@ int wb_lock_budget(pthread_mutex_t *mu)
     }
 }
 uint32_t fuse_chunk_size(void) { return 131072; }
-void lookup_memo_mutation_begin(void) { __atomic_add_fetch(&memo_begin, 1, __ATOMIC_RELAXED); }
-void lookup_memo_mutation_end(void) { __atomic_add_fetch(&memo_end, 1, __ATOMIC_RELAXED); }
 const char *efs_strerror(int rc) { (void)rc; return "error"; }
 
 static uint64_t seen_absolute; /* of the last job's wait scope */
@@ -357,11 +355,6 @@ static void test_scope_end(void)
     efs_wb_stop();
 }
 
-static void test_memo_balance(void)
-{
-    assert(memo_begin == put_calls && memo_end == put_calls);
-}
-
 int main(int argc, char **argv)
 {
     run_init(argc, argv);
@@ -373,7 +366,6 @@ int main(int argc, char **argv)
     RUN(test_failed_start);
     RUN(test_drains_race_stop);
     RUN(test_scope_end);
-    RUN(test_memo_balance);
     if (g_list)
         return 0;
     if (run_unmatched())

@@ -1,4 +1,4 @@
-/* efs-fuse: lookup memo, getattr and readdir collection. */
+/* efs-fuse: getattr and readdir collection. */
 #include "fuse_internal.h"
 #include "delegation.h"
 #include "getattr.h"
@@ -8,158 +8,11 @@
 #include "release.h"
 #include "../commands/source.h"
 
-/* LOOKUP already returns a full row; with attr_timeout=0 the kernel
- * GETATTRs the same ino on another FUSE worker immediately after.
- * One-shot, 50 ms: consume the row, then the next getattr RPCs. Local
- * mutations invalidate the small cache and suppress it while in flight.
- * A LOOKUP captures the mutation serial before fetching its row, so an
- * older RPC reply cannot reinsert a pre-mutation row afterwards (0j). */
-#define LOOKUP_MEMO_N 32
-#define LOOKUP_MEMO_US 50000ull
-
-struct lookup_memo {
-    efs_ino_t ino;
-    struct efs_inode row;
-    uint64_t us;
-};
-
-static pthread_mutex_t g_lookup_memo_mu = PTHREAD_MUTEX_INITIALIZER;
-static struct lookup_memo g_lookup_memo[LOOKUP_MEMO_N];
-static unsigned g_lookup_memo_i;
-static uint64_t g_lookup_memo_serial = 1;
-static unsigned g_lookup_memo_active;
-__thread uint64_t t_lookup_memo_serial;
-__thread struct efs_inode t_getattr_row;
-__thread efs_ino_t t_getattr_ino;
-
 uint64_t fuse_now_us(void)
 {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (uint64_t)ts.tv_sec * 1000000ull + (uint64_t)ts.tv_nsec / 1000ull;
-}
-
-uint64_t lookup_memo_start(void)
-{
-    uint64_t serial;
-    pthread_mutex_lock(&g_lookup_memo_mu);
-    serial = g_lookup_memo_active ? 0 : g_lookup_memo_serial;
-    pthread_mutex_unlock(&g_lookup_memo_mu);
-    return serial;
-}
-
-/* Clear all 32 slots: namespace operations can mutate a replaced inode and
- * both parents, whose identities are not all available at request entry.
- * Do not hold this mutex across I/O. Overlapping/failed mutations are safe:
- * each request balances begin/end, and neither edge permits an old reply. */
-void lookup_memo_mutation_begin(void)
-{
-    pthread_mutex_lock(&g_lookup_memo_mu);
-    ++g_lookup_memo_serial;
-    ++g_lookup_memo_active;
-    for (unsigned i = 0; i < LOOKUP_MEMO_N; ++i)
-        g_lookup_memo[i].ino = 0;
-    pthread_mutex_unlock(&g_lookup_memo_mu);
-}
-
-void lookup_memo_mutation_end(void)
-{
-    pthread_mutex_lock(&g_lookup_memo_mu);
-    ++g_lookup_memo_serial;
-    --g_lookup_memo_active;
-    for (unsigned i = 0; i < LOOKUP_MEMO_N; ++i)
-        g_lookup_memo[i].ino = 0;
-    pthread_mutex_unlock(&g_lookup_memo_mu);
-}
-
-static void lookup_memo_observe(unsigned reason);
-
-void lookup_memo_put(const struct efs_inode *row)
-{
-    unsigned i;
-
-    if (!row || !row->ino)
-        return;
-    pthread_mutex_lock(&g_lookup_memo_mu);
-    if (!t_lookup_memo_serial || g_lookup_memo_active ||
-        t_lookup_memo_serial != g_lookup_memo_serial) {
-        unsigned reason = g_lookup_memo_active ? 5 : 6;
-        pthread_mutex_unlock(&g_lookup_memo_mu);
-        lookup_memo_observe(reason);
-        return;
-    }
-    i = g_lookup_memo_i++ % LOOKUP_MEMO_N;
-    g_lookup_memo[i].ino = row->ino;
-    g_lookup_memo[i].row = *row;
-    g_lookup_memo[i].us = fuse_now_us();
-    pthread_mutex_unlock(&g_lookup_memo_mu);
-    lookup_memo_observe(4);
-}
-
-/* Diagnostic counters only; one line per1024 memo attempts. They never
- * change cache lifetime, mutation fencing, RPC or quorum decisions. */
-static void lookup_memo_observe(unsigned reason)
-{
-    static int env_rpc_prof = -1; /* W143: read once, per-op path; any thread may be first */
-    if (__atomic_load_n(&env_rpc_prof, __ATOMIC_ACQUIRE) < 0)
-        __atomic_store_n(&env_rpc_prof, getenv("EFS_RPC_PROF") != NULL, __ATOMIC_RELEASE);
-    static uint64_t counts[7], total;
-    if (!__atomic_load_n(&env_rpc_prof, __ATOMIC_RELAXED))
-        return;
-    __atomic_add_fetch(&counts[reason], 1, __ATOMIC_RELAXED);
-    if (reason >= 4)
-        return;
-    uint64_t n = __atomic_add_fetch(&total, 1, __ATOMIC_RELAXED);
-    if (!(n % 1024))
-        fprintf(stderr, "MEMO-PROF attempts=%llu hit=%llu active=%llu expired=%llu missing=%llu put_stored=%llu put_active=%llu put_fenced=%llu\n",
-                (unsigned long long)n,
-                (unsigned long long)__atomic_load_n(&counts[0], __ATOMIC_RELAXED),
-                (unsigned long long)__atomic_load_n(&counts[1], __ATOMIC_RELAXED),
-                (unsigned long long)__atomic_load_n(&counts[2], __ATOMIC_RELAXED),
-                (unsigned long long)__atomic_load_n(&counts[3], __ATOMIC_RELAXED),
-                (unsigned long long)__atomic_load_n(&counts[4], __ATOMIC_RELAXED),
-                (unsigned long long)__atomic_load_n(&counts[5], __ATOMIC_RELAXED),
-                (unsigned long long)__atomic_load_n(&counts[6], __ATOMIC_RELAXED));
-}
-
-static int lookup_memo_take(efs_ino_t ino, struct efs_inode *out)
-{
-    uint64_t now;
-    int i;
-    unsigned reason = 3;
-
-    if (!ino || !out)
-        return 0;
-    now = fuse_now_us();
-    pthread_mutex_lock(&g_lookup_memo_mu);
-    if (g_lookup_memo_active) {
-        pthread_mutex_unlock(&g_lookup_memo_mu);
-        lookup_memo_observe(1);
-        return 0;
-    }
-    for (i = 0; i < LOOKUP_MEMO_N; i++) {
-        if (g_lookup_memo[i].ino == ino)
-            reason = 2;
-        if (g_lookup_memo[i].ino == ino &&
-            now - g_lookup_memo[i].us < LOOKUP_MEMO_US) {
-            *out = g_lookup_memo[i].row;
-            g_lookup_memo[i].ino = 0;
-            pthread_mutex_unlock(&g_lookup_memo_mu);
-            lookup_memo_observe(0);
-            return 1;
-        }
-    }
-    pthread_mutex_unlock(&g_lookup_memo_mu);
-    lookup_memo_observe(reason);
-    return 0;
-}
-
-static void getattr_note_row(const struct efs_inode *row)
-{
-    if (!row || !row->ino)
-        return;
-    t_getattr_row = *row;
-    t_getattr_ino = row->ino;
 }
 
 /* SETATTR already holds the regular file's mutation barrier through commit.
@@ -172,7 +25,6 @@ int efs_fuse_getattr_paused(const struct efs_metadata_barrier *barrier, struct s
         return fuse_stat_errno(rc);
     if (row.ino != barrier->ino || row.generation != barrier->generation)
         return -ESTALE;
-    getattr_note_row(&row);
     fill_stat_from_inode(stbuf, &row);
     return 0;
 }
@@ -269,11 +121,6 @@ int efs_fuse_getattr_ino(fuse_ino_t ino, struct stat *stbuf,
     }
 
     struct efs_inode row;
-    if (lookup_memo_take(ino, &row) && !S_ISREG(row.mode)) {
-        getattr_note_row(&row);
-        fill_stat_from_inode(stbuf, &row);
-        return 0;
-    }
     struct efs_inode raw;
     rc = efs_client_rpc_getattr(g_client.export_id, ino, &raw);
     if (rc != EFS_OK)
@@ -300,7 +147,6 @@ int efs_fuse_getattr_ino(fuse_ino_t ino, struct stat *stbuf,
             break;
         }
     }
-    getattr_note_row(&row);
     fill_stat_from_inode(stbuf, &row);
     return 0;
 }
