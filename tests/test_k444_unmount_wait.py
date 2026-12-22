@@ -1,0 +1,77 @@
+#!/usr/bin/env python3
+"""K444: an unmount that waits for a metadata leader says so (D64: the wait itself is unchanged).
+
+Three members, one mount on member 1 with a file written and fsynced (the session has touched shards, so the session end has a revoke to run). Members 2 and 3 are stopped, so member 1 is a
+voter with no leader. The mount is stopped (SIGTERM to efs-fuse, which runs the FUSE destroy: the drain, then the session end).
+While the members are down the mount log must show a line naming what the unmount waits for
+('efs-fuse: unmount: waiting for ...'), and the wait itself is not changed here (the session end's own bound, D64). Then the
+members restart and the file stored before the stop is whole on a second mount. Red on a build without the
+lines: the log carries only 'finishing after unmount'.
+NOTRUN (77) without FUSE or as root."""
+import os, re, signal, subprocess, sys, tempfile, time
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import k33_daemons as k  # noqa: E402
+
+FROZEN_S = 40   # how long the members stay down: the drain's own attempts run on their no-progress budget (D64), not a fixed end
+
+
+def main():
+    if os.getuid() == 0 or not k.fuse_ok():
+        print('NOTRUN: needs FUSE as non-root')
+        return 77
+    work = Path(tempfile.mkdtemp(prefix='k444-', dir=os.environ.get('TMPDIR')))
+    env = {n: v for n, v in os.environ.items() if not n.startswith('EFS_FAULT_')}
+    env.setdefault('EFS_TRANSPORT', 'tcp')
+    c = k.Cluster(work, 'c', [1, 2, 3], env)
+    bad = []
+    try:
+        for i in (1, 2, 3):
+            c.start(i, join=None if i == 1 else 1)
+        c.wait_members((1, 2, 3), 3, timeout=120)
+        a = k.Mount(c, 1, 'a')
+        a.wait_log(r'session uuid=[0-9a-f]{32}')
+        data = os.urandom(1 << 20)
+        f = a.path / 'f'
+        fd = os.open(f, os.O_CREAT | os.O_WRONLY, 0o644)
+        os.write(fd, data)
+        os.fsync(fd)   # stored before the freeze: no dirty page for the kernel's unmount to flush through a leaderless cluster
+        os.close(fd)
+        for i in (2, 3):
+            c.stop(i)   # member 1 alone: a voter with no majority, so no leader
+        t0 = time.monotonic()
+        a.p.send_signal(signal.SIGTERM)   # as the K234 run stopped its mount; --stop first stats the mount, which waits for the leader too
+        pat = r'efs-fuse: unmount: (?:session end )?waiting for .*$'
+        end = time.monotonic() + FROZEN_S * k.SLOW
+        while time.monotonic() < end and a.p.poll() is None and not re.search(pat, a.text(), re.M):
+            time.sleep(0.2)
+        alive = a.p.poll() is None
+        lines = re.findall(pat, a.text(), re.M)
+        print(f'REC {time.monotonic() - t0:.1f} s after the stop, members down: efs-fuse alive {alive}; wait lines {len(lines)}', flush=True)
+        for l in lines:
+            print('REC', l, flush=True)
+        if not lines:
+            bad.append('no "unmount: waiting for" line while the unmount waited for a leader')
+        for i in (2, 3):
+            c.start(i)   # same store, same endpoint
+        try:
+            a.p.wait(timeout=300 * k.SLOW)
+        except subprocess.TimeoutExpired:
+            bad.append('the unmount did not end after the members continued')
+        print(f'REC exit {a.p.returncode}', flush=True)   # recorded: the session end gives up after its own 15 s bound (unclean), not asserted
+        c.wait_members((1, 2, 3), 3, timeout=120)
+        b = k.Mount(c, 2, 'b')
+        if (b.path / 'f').read_bytes() != data:
+            bad.append('the file is not whole on a second mount')
+        b.close()
+        a.close()
+    finally:
+        c.stop_all()
+    for b_ in bad:
+        print('FAIL', b_)
+    print('PASS' if not bad else 'FAIL')
+    return 1 if bad else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

@@ -1023,9 +1023,10 @@ dial: ;
                         whole = silent && !cut && !waited;
                         static int warned;
                         if (!cut && __sync_fetch_and_add(&warned, 1) < 5)
-                            fprintf(stderr, "efs-fuse: node %u refused or did not answer the "
-                                    "protocol %u declaration (rc=%d): incompatible server\n",
-                                    node_id, EFS_PROTOCOL_VERSION, drc);
+                            fprintf(stderr, "efs-fuse: node %u %s the protocol %u declaration (rc=%d)%s\n",
+                                    node_id, drc == EFS_ERR_NET ? "did not answer" : "refused", EFS_PROTOCOL_VERSION, drc,
+                                    drc == EFS_ERR_PROTO ? ": incompatible server" :
+                                    drc == EFS_ERR_NET ? " (older daemon or down)" : "");
                         efs_conn_destroy(nc);
                         nc = NULL;
                     }

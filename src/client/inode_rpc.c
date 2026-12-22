@@ -5289,8 +5289,8 @@ int efs_client_rpc_query_snapshot_v4_at(const struct efs_msg_query_snapshot_v4 *
  * EFS_MSG_RAFT_MKFS to a voter of the payload's group, NOT_PRIMARY redirects,
  * BUSY repeated only where efs_session_busy_retry_ok allows. A transport
  * failure moves on to another voter (every ladder step is idempotent). */
-static int session_revoke_submit(void *ctx,const uint8_t *payload,uint32_t plen,
-                                 struct efs_msg_raft_mkfs_reply *out)
+static int session_revoke_submit_once(void *ctx,const uint8_t *payload,uint32_t plen,
+                                      struct efs_msg_raft_mkfs_reply *out)
 {
     (void)ctx;
     /* Any shard of the group routes to its voters; its anchor will do. */
@@ -5528,6 +5528,8 @@ int efs_client_delegation_read_attrs(efs_ino_t ino, uint64_t gen, const struct e
     return EFS_OK;
 }
 
+static int session_revoke_submit(void *ctx,const uint8_t *payload,uint32_t plen,
+                                 struct efs_msg_raft_mkfs_reply *out);
 static int delegation_submit(efs_ino_t ino, uint64_t gen, const struct efs_opid *id,
                              unsigned action, uint64_t expected, uint64_t detail,
                              uint64_t mtime, uint32_t nsec)
@@ -5566,6 +5568,33 @@ int efs_client_delegation_report_quota(efs_ino_t ino, uint64_t gen, const struct
 {
     return delegation_submit(ino, gen, id, EFS_DELEG_QUOTA_ATTRS, expected, row->size,
                              row->mtime, row->mtime_nsec);
+}
+
+/* K444 (D64: the wait itself is unchanged): the session end waits on the members with no bound. It says what it waits for
+ * once when the wait starts and once on each change of the reason; no timer line. Workers run in parallel: the reason is
+ * swapped atomically, so a change is said once. */
+static int g_session_ending;
+static int g_end_wait_reason;
+
+static int session_revoke_submit(void *ctx,const uint8_t *payload,uint32_t plen,
+                                 struct efs_msg_raft_mkfs_reply *out)
+{
+    int rc=session_revoke_submit_once(ctx,payload,plen,out);
+    if (!__atomic_load_n(&g_session_ending,__ATOMIC_ACQUIRE))
+        return rc;
+    int now=rc==EFS_OK?0:rc==EFS_ERR_NOT_PRIMARY||rc==EFS_ERR_NO_QUORUM||rc==EFS_ERR_UNFORMED?1:
+            rc==EFS_ERR_NET?2:rc==EFS_ERR_BUSY?3:0;
+    if (rc!=EFS_OK && !now)
+        return rc; /* a verdict, not a wait */
+    if (__atomic_exchange_n(&g_end_wait_reason,now,__ATOMIC_ACQ_REL)==now)
+        return rc;
+    static const char *const what[]={NULL,"a metadata leader (none elected)","a metadata leader (no member answered)",
+                                     "a metadata leader (busy, or not yet elected)"};
+    if (now)
+        fprintf(stderr,"efs-fuse: unmount: session end waiting for %s (rc=%d)\n",what[now],rc);
+    else
+        fprintf(stderr,"efs-fuse: unmount: session end: the members answered\n");
+    return rc;
 }
 
 /* Revoke progress for the stop tooling: the fence stage, then cleanup. */
@@ -5785,7 +5814,9 @@ int efs_client_session_end(void)
     const struct efs_session_rpc rpc={NULL,session_revoke_submit,EFS_CLIENT_REVOKE_PARALLEL,
                                       session_revoke_progress};
     struct efs_session_revoke_result res;
+    __atomic_store_n(&g_session_ending,1,__ATOMIC_RELEASE);
     rc=efs_session_revoke(&rpc,id.client_uuid,&res);
+    __atomic_store_n(&g_session_ending,0,__ATOMIC_RELEASE);
     efs_client_rpc_set_deadline_ms(saved);
     /* Latch: nothing may run under the revoked epoch from here on. */
     __atomic_store_n(&g_client.session_fenced,1,__ATOMIC_RELEASE);
