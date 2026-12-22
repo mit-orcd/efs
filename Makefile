@@ -376,6 +376,7 @@ test-report-pressure:
 	python3 tests/test_rdma_handoff.py
 	python3 tests/test_rdma_registry_probe.py
 	python3 tests/test_heartbeat_shutdown.py
+	python3 tests/test_k423_band.py
 	python3 tests/test_wb_worker_budget.py
 	python3 tests/test_wb_drain_budget.py
 	python3 tests/test_append_flush_budget.py
@@ -1823,6 +1824,7 @@ k122-retained-cleanup-check: efsd efs-fuse efs-mgmt tests/faults/efsd tests/faul
 test-long: all $(TEST_SPECIAL_BINS) test-fault-units
 	python3 tests/test_put_quota_reclaim.py
 	python3 tests/test_k176_full_store.py
+	python3 tests/test_k423_burst_space.py
 	python3 tests/test_k201_mounted.py
 	python3 tests/test_k201_mounted.py dropped
 	python3 tests/test_k218_utimens_concurrent.py

@@ -55,6 +55,7 @@
  * by EFS_FAULTS builds, which the daemon tests use. */
 #include "efs/settings.h"
 #include "server_internal.h"
+#include "pack_band.h"
 #include "efs/placement.h"
 #include "efs/fault_exit.h"
 #include "efs/checksum.h"
@@ -2126,8 +2127,8 @@ int server_packer_start(struct efsd_server *s)
     pk.busy_rate = 50;
     pk.busy_commits = 100;
     pk.unpacked_start = 64ull << 30;
-    pk.space_start = 0.50;
-    pk.space_full = 0.80;
+    pk.space_start = EFS_PACK_SPACE_START_PCT / 100.0;
+    pk.space_full = EFS_PACK_SPACE_FULL_PCT / 100.0;
     pk.compact_idle_ns = idle_s * 1000000000ull;
     /* An output segment is at most 128 KiB (often only ~15 files of
      * ~8 KiB): 8 per idle minute left thousands of holed segments after an
