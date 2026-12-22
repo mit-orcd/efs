@@ -231,10 +231,10 @@ int main(void)
     assert(!efs_stop_client(mount,"DRAIN\n"));
     efs_stop_detach();
     saved=__atomic_load_n(&calls,__ATOMIC_RELAXED);
-    assert(!access(g_stop.path,F_OK));
-    assert(efs_stop_client(mount,"DRAIN\n")==1);
-    assert(efs_stop_client(mount,"FORCE\n")==1);
-    assert(efs_stop_client(mount,"RESUME\n")==1);
+    assert(access(g_stop.path,F_OK)!=0); /* K425: the name is free once the loop has ended */
+    assert(efs_stop_client(mount,"DRAIN\n")==3);
+    assert(efs_stop_client(mount,"FORCE\n")==3);
+    assert(efs_stop_client(mount,"RESUME\n")==3);
     assert(saved==__atomic_load_n(&calls,__ATOMIC_RELAXED));
     efs_stop_finish();
     assert(access(g_stop.path,F_OK)!=0);
@@ -250,13 +250,26 @@ int main(void)
         assert(!efs_stop_start(mount,drain));
         assert(!access(record,F_OK) && !access(g_stop.path,F_OK));
         efs_stop_detach();
-        assert(efs_stop_client(mount,"DRAIN\n")==1);
-        assert(efs_stop_client(mount,"FORCE\n")==1);
+        assert(efs_stop_client(mount,"DRAIN\n")==3);
+        assert(efs_stop_client(mount,"FORCE\n")==3);
         assert(!__atomic_load_n(&g_stop.requested,__ATOMIC_ACQUIRE));
         efs_stop_finish();
         efs_stop_exit(rc,rc ? "unclean" : NULL);
         assert(access(record,F_OK)!=0 && access(g_stop.path,F_OK)!=0);
     }
+    /* K425: a mount started after our unmount owns the name; our finish must not remove it. */
+    assert(!efs_stop_start(mount,drain));
+    char name[sizeof(g_stop.path)];strcpy(name,g_stop.path);
+    efs_stop_detach();
+    assert(access(name,F_OK)!=0);
+    struct sockaddr_un later={.sun_family=AF_UNIX};
+    strcpy(later.sun_path,name);
+    int fresh=socket(AF_UNIX,SOCK_STREAM,0);
+    assert(fresh>=0 && !bind(fresh,(struct sockaddr *)&later,sizeof(later)) && !listen(fresh,1));
+    struct stat nb,na;assert(!lstat(name,&nb));
+    efs_stop_finish();efs_stop_exit(0,NULL);
+    assert(!lstat(name,&na) && nb.st_ino==na.st_ino);
+    close(fresh);unlink(name);
     rmdir(mount);
     /* Path derivation: $TMPDIR (trailing '/' dropped), else /tmp; an
      * endpoint that does not fit sun_path is refused, never truncated. */

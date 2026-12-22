@@ -31,6 +31,7 @@ static struct {
     uint64_t deadline;
     int (*drain)(uint64_t, int);
     char path[sizeof(((struct sockaddr_un *)0)->sun_path)];
+    dev_t path_dev;ino_t path_ino; /* the bound socket: a path is ours to remove only while it names this */
     /* Stop record (A11 finding 1): the endpoint path with ".stop" for
      * ".sock". It outlives the endpoint, which remains reachable until
      * unmount flushes, settles and revokes have ended. efs_stop_exit()
@@ -312,11 +313,26 @@ static void *efs_stop_server(void *unused)
     }
     return NULL;
 }
+/* Remove the endpoint name only while it still names the socket this process bound:
+ * a mount started after our unmount may have bound a new socket at the same path. */
+static void efs_stop_unlink_owned(void)
+{
+    struct stat st;
+    if(g_stop.path[0] && lstat(g_stop.path,&st)==0 && S_ISSOCK(st.st_mode) &&
+       st.st_dev==g_stop.path_dev && st.st_ino==g_stop.path_ino)
+        unlink(g_stop.path);
+    g_stop.path[0]=0;
+}
 static int efs_stop_start(const char *mount,int (*drain)(uint64_t,int))
 {
     struct sockaddr_un addr={.sun_family=AF_UNIX};
-    if(efs_stop_path(mount,addr.sun_path,sizeof(addr.sun_path)))
+    if(efs_stop_path(mount,addr.sun_path,sizeof(addr.sun_path))) {
+        char full[PATH_MAX];
+        if(efs_stop_path(mount,full,sizeof(full))==0)
+            fprintf(stderr,"efs-fuse: control socket path %s is %zu bytes, the limit is %zu (sun_path); shorten $TMPDIR by %zu bytes\n",
+                    full,strlen(full),sizeof(addr.sun_path)-1,strlen(full)-(sizeof(addr.sun_path)-1));
         return -1;
+    }
     int fd=efs_stop_socket();
     if(fd<0)
         return -1;
@@ -335,6 +351,8 @@ static int efs_stop_start(const char *mount,int (*drain)(uint64_t,int))
         close(fd);unlink(addr.sun_path);return -1;
     }
     strcpy(g_stop.path,addr.sun_path);
+    if(lstat(addr.sun_path,&st)==0)
+        g_stop.path_dev=st.st_dev,g_stop.path_ino=st.st_ino;
     pthread_mutex_lock(&g_stop.status_mu);
     strcpy(g_stop.status,addr.sun_path);
     strcpy(g_stop.status+strlen(g_stop.status)-5,".stop");
@@ -365,6 +383,16 @@ static inline void efs_stop_detach(void)
         pthread_join(g_stop.worker,NULL);
         g_stop.worker_started=0;
     }
+    /* The FUSE loop has ended: a new mount of this mount point may start now. Free the
+     * names it will bind (K425); teardown continues on the open listener. */
+    pthread_mutex_lock(&g_stop.status_mu);
+    if(!__atomic_load_n(&g_stop.requested,__ATOMIC_ACQUIRE)) {
+        unlink(g_stop.status);
+        g_stop.status[0]=0;
+    }
+    pthread_mutex_unlock(&g_stop.status_mu);
+    efs_stop_unlink_owned(); /* last: the new mount binds only after this name is free */
+    fprintf(stderr,"efs-fuse: pid %ld finishing after unmount; control socket released\n",(long)getpid());
 }
 static void efs_stop_finish(void)
 {
@@ -376,7 +404,7 @@ static void efs_stop_finish(void)
         pthread_join(g_stop.worker,NULL);
         g_stop.worker_started=0;
     }
-    close(g_stop.listener);unlink(g_stop.path);
+    close(g_stop.listener);efs_stop_unlink_owned();
     g_stop.listener=-1;g_stop.started=0;
 }
 /* The stop record's last word at process exit: "done" (rc 0) or "failed"
