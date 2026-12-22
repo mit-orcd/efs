@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """K444: an unmount that waits for a metadata leader says so (D64: the wait itself is unchanged).
 
-Three members, one mount on member 1 with a file written and fsynced (the session has touched shards, so the session end has a revoke to run). Members 2 and 3 are stopped, so member 1 is a
+Three members, one mount on member 1 with a file stored through an earlier mount (the session has touched shards, so the session end has a revoke to run). Members 2 and 3 are stopped, so member 1 is a
 voter with no leader. The mount is stopped (SIGTERM to efs-fuse, which runs the FUSE destroy: the drain, then the session end).
 While the members are down the mount log must show a line naming what the unmount waits for
 ('efs-fuse: unmount: waiting for ...'), and the wait itself is not changed here (the session end's own bound, D64). Then the
@@ -29,14 +29,19 @@ def main():
         for i in (1, 2, 3):
             c.start(i, join=None if i == 1 else 1)
         c.wait_members((1, 2, 3), 3, timeout=120)
+        # The file goes in through a first mount that is unmounted before the cell starts: a close() still giving its rights
+        # back when the members stop is a second, silent wait (ll_release, 34 s in one run) before the destroy, and the
+        # cell is about the destroy.
+        w = k.Mount(c, 1, 'w')
+        data = os.urandom(1 << 20)
+        fd = os.open(w.path / 'f', os.O_CREAT | os.O_WRONLY, 0o644)
+        os.write(fd, data)
+        os.fsync(fd)
+        os.close(fd)
+        w.close()
         a = k.Mount(c, 1, 'a')
         a.wait_log(r'session uuid=[0-9a-f]{32}')
-        data = os.urandom(1 << 20)
-        f = a.path / 'f'
-        fd = os.open(f, os.O_CREAT | os.O_WRONLY, 0o644)
-        os.write(fd, data)
-        os.fsync(fd)   # stored before the freeze: no dirty page for the kernel's unmount to flush through a leaderless cluster
-        os.close(fd)
+        assert (a.path / 'f').stat().st_size == len(data)
         for i in (2, 3):
             c.stop(i)   # member 1 alone: a voter with no majority, so no leader
         t0 = time.monotonic()
