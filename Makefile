@@ -2069,6 +2069,7 @@ test-long: all $(TEST_SPECIAL_BINS) test-fault-units
 	python3 tests/test_k22_leader_admission.py
 	python3 tests/test_w130_dir_fault.py
 	python3 tests/test_k48_readdir.py
+	python3 tests/test_k075_k048_migrate_set.py
 	python3 tests/test_ao_readdir_live.py
 	python3 tests/test_w166_authority.py
 	python3 tests/test_k96_status_slots_live.py
