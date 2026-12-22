@@ -2890,7 +2890,8 @@ static void *shard_io_thread(void *arg)
                 memset(buffers->tail + EFS_FRAG_RECORD_BYTES, 0,
                        4096 - EFS_FRAG_RECORD_BYTES);
                 static int once_zc;
-                if (!once_zc && __sync_bool_compare_and_swap(&once_zc, 0, 1))
+                if (!__atomic_load_n(&once_zc, __ATOMIC_RELAXED) &&
+                __sync_bool_compare_and_swap(&once_zc, 0, 1))
                     efs_telemetry_log(0, "store: put O_DIRECT zero-copy "
                             "(payload+record writev) len=%u\n", a->len);
                 struct iovec iov[2] = {
