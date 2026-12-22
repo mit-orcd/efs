@@ -45,7 +45,8 @@
  * fragment lies at or before its last barrier (client data_commit.c, K110).
  * The history is offered only while recovery has dropped, or found missing
  * without a degraded mark, no file it covered (server_recovery_drop,
- * server_put_sync_void_all); an error a client saw stays one.
+ * server_put_sync_void_all; a deleted file's fragment does not count, K299);
+ * an error a client saw stays one.
  * A transient obstacle (no leader yet, a peer unreachable) is retried and
  * shown as the reason; a failed verification leaves the store fenced with
  * that reason until restart. Every step is idempotent, so a crash during
@@ -476,6 +477,10 @@ static int rv_note_mark(const struct efs_meta_degraded *d)
     return rc;
 }
 
+/* K299: set once a void of this boot succeeded; there is no history left to keep (the ring is filled only at
+ * attach). Recovery thread only. */
+static int rv_history_voided;
+
 /* The stripe of a fragment this store does not hold: an identical mark
  * already there, or write one. Retries a transient verdict. */
 static int rv_mark(const struct efs_meta_degraded *d, int void_history)
@@ -495,10 +500,25 @@ static int rv_mark(const struct efs_meta_degraded *d, int void_history)
              * before the mark, so a crash right after cannot keep it. A slot
              * marked at publication (never acknowledged here) is no loss and
              * took the branch above. */
-            if (void_history &&
-                server_put_sync_void_all("a published fragment is missing without a mark") != EFS_OK)
-                return rv_fail("degraded mark ino=%llu ci=%u: barrier history not written",
-                               (unsigned long long)d->ino, d->chunk_index);
+            /* K299: the one case that keeps the history is a file proven deleted (its inode row is gone, by this
+             * call's own ReadIndex), so no form of its fragments is needed. Every doubt voids: the inode lives
+             * (packed or overwritten fragment), no leader, any error, or a member that does not host the inode's
+             * group (EFS_ERR_INVAL), so on 6 and 9 members the history is still lost for those inodes. */
+            if (void_history && !rv_history_voided) {
+                int dead = 0;
+                int arc = server_raft_host_inode_reaped(d->ino, &dead);
+                if (arc == EFS_OK && dead) {
+                    RV_ADD(superseded, 1);
+                    return 0;
+                }
+                efs_telemetry_log(0, "recovery: ino=%llu ci=%u: unmarked missing fragment, file not proven "
+                        "deleted (%s); voiding\n", (unsigned long long)d->ino, d->chunk_index,
+                        arc == EFS_OK ? "inode lives" : efs_strerror(arc));
+                if (server_put_sync_void_all("a published fragment is missing without a mark") != EFS_OK)
+                    return rv_fail("degraded mark ino=%llu ci=%u: barrier history not written",
+                                   (unsigned long long)d->ino, d->chunk_index);
+                rv_history_voided = 1;
+            }
             rc = server_raft_host_recovery_mark(d);
         }
         if (rc == EFS_OK) {

@@ -45,3 +45,11 @@
 - Wave 1425: efs4's root disk was repaired on the user's word in that session (damaged image kept) and the machine ran; the user then chose a fresh install (typed to the coordinator, Dec 22). The repaired image is kept under another name, the two data volumes are not touched.
 
 - Removed on node9901 on the user's yes (Dec 22): the four paths of release gate part 2, `/home/erbmi1/orcd/scratch/efs/gp2-708-sol-drive`, `/data1/efs/runs/gp2-708`, `/data1/efs/mounts/gp2-708`, `/data1/efs/logs/45738e44f047-sol-drive/gp2-708`, about 9.5 GB. Checked first: no process, open file or mount used them. Their summary is on devel (merge 1b9b31785).
+
+## K310: 52 old paths, approved by the user (wave 1479)
+
+The user approved the permanent deletion in the tech lead's session, once the corrected evidence page (b3c3ef995) was on devel; it landed in wave 1476. List: 52 exact paths, 605.1 GiB. Each path is checked again right before its removal: owner, no link, no mount, no process.
+
+- fcstor004: 10 of 10 removed, 69,698,211,840 bytes, none skipped.
+- fcstor003 (41 paths): waits, the host is held alone for a K264 speed measurement.
+- Shared ORCD home (1 source tree): unused on 12 hosts; waits for the same check on fcstor013, which refuses sessions at the moment.

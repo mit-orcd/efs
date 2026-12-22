@@ -422,7 +422,7 @@ Historical October 22 legend (retained):
 | K296 | No server-side way to find the session that holds a file's cache rights | operations, mgmt / the operator fence of a dead mount under P25 (K236, K294) | FIXED | no | [K296](k/K296.md) |
 | K297 | Reclaim removes a chunk or a packed segment while a recovery proof guards it | server, store: reclaim against recovery (reported by another agent, Codex; not yet reproduced on this workstream) | VERIFIED | yes | [K297](k/K297.md) |
 | K298 | ftruncate() returned EBUSY within 0.9 s across a clean leader stop in the soak | client, the errno of a truncate during a leader change (two mounts; candidate 3 soak SK) | VERIFIED | yes | [K298](k/K298.md) |
-| K299 | Recovery forgets every root's barrier history when a published fragment is unlinked during its metadata phase | server, recovery against a concurrent unlink (found by fable's K297 session) | OPEN | no | [K299](k/K299.md) |
+| K299 | Recovery forgets every root's barrier history when a published fragment is unlinked during its metadata phase | server, recovery against a concurrent unlink (found by fable's K297 session) | FIXED | no | [K299](k/K299.md) |
 | K300 | Directory tests stall past their limits on one of seven RDMA mounts | client or server, liveness of create/unlink and mkdir/rmdir under seven concurrent mounts over RDMA (candidate 3 group OR) | OPEN | no | [K300](k/K300.md) |
 | K301 | a path call on a file this mount closed within about 13 ms waits a 20 ms retry (chmod, utimensat, rename, unlink: 33-44 ms against about 9) | Metadata latency after the mount's own close() (blocks alpha by D107) | VERIFIED | yes | [K301](k/K301.md) |
 | K302 | no count of calls, time, RPCs and commits per kind of system call | Alpha 1.3 observability (D110; moved by the user, Dec 13 (wave 532)): always-on totals per kind of call | OPEN | no | [K302](k/K302.md) |
@@ -559,7 +559,7 @@ Historical October 22 legend (retained):
 | K433 | make_test_summary.sh cannot pass test-long's fault-unit lines: it runs make -n lines outside make, so test-fault-units' exports and prerequisites are lost | test runner (G part 1) | FIXED | no | [K433](k/K433.md) |
 | K434 | metadata_route_smoke aborts on its first LOOKUP reply: it expects the size of a smaller reply structure | test tool, wire structure size | FIXED | no | [K434](k/K434.md) |
 | K435 | a storage member keeps one small seal file for every client session ever fenced or closed, and never removes it | storage member, session seal files, space and start-up work | OPEN | no | [K435](k/K435.md) |
-| K436 | EFS_RAFT_OBS prints rtt_avg as if it were a round trip; it is the time of a whole batch divided by its frames | diagnostics, Raft sender statistics | OPEN | no | [K436](k/K436.md) |
+| K436 | EFS_RAFT_OBS prints rtt_avg as if it were a round trip; it is the time of a whole batch divided by its frames | diagnostics, Raft sender statistics | FIXED | no | [K436](k/K436.md) |
 | K437 | test_bench_cli --smoke fails on Linux: a failing fsync stops efs-bench at store open, before the BENCH_FAIL line the test expects | test, benchmark failure report | FIXED | no | [K437](k/K437.md) |
 | K438 | a chunk retained under put quota backpressure is dropped: close() and unmount report nothing, the bytes are in no store and no line names them (1 round in 263) | client write path, data loss without an error | CLOSED | no | [K438](k/K438.md) |
 | K439 | write() can return EBUSY when it overlaps a write unit being discarded after a give-up | client, errno | OPEN | no | [K439](k/K439.md) |
@@ -580,7 +580,7 @@ Historical October 22 legend (retained):
 | K454 | rmdir() of a hashed directory leaves its 64 lane rows and its inode number in the metadata store for good; a rename() that replaces one does not retire its lanes | metadata leak | OPEN | no | [K454](k/K454.md) |
 | K455 | listing the mount's top directory does not check read permission on it; Linux returns -1 EACCES | client, permissions, POSIX | OPEN | no | [K455](k/K455.md) |
 | K456 | a leader starts a snapshot transfer again from its first part whenever it takes a newer image, so a member that fell behind may never catch up under load | Raft snapshot transfer | OPEN | no | [K456](k/K456.md) |
-| K457 | a member that cannot look at one of its store roots takes the fragment for absent, so a PUT can create a second copy on another root | member fragment write (src/server/store.c root lookup) | OPEN | no | [K457](k/K457.md) |
+| K457 | a member that cannot look at one of its store roots takes the fragment for absent, so a PUT can create a second copy on another root | member fragment write (src/server/store.c root lookup) | FIXED | no | [K457](k/K457.md) |
 | K458 | stat() on one mount can return the old mode for up to 50 ms after another mount's chmod() returned | client attribute memo (src/client/efs_fuse/getattr.c) | OPEN | no | [K458](k/K458.md) |
 | K459 | after a give-up past the published size of a growing file, fsync() goes on returning EIO after the kept bytes were stored | client, write-back error state after a give-up | OPEN | no | [K459](k/K459.md) |
 | K460 | one mount keeps 14 to 62 connections to each member, so 66 to 290 mounts fill a member's 4,096 | client connection pool (src/client/node_cache.c) | OPEN | no | [K460](k/K460.md) |
@@ -588,7 +588,7 @@ Historical October 22 legend (retained):
 | K462 | new files of one directory use only some of a member's drives (one of 4, 7 of 14) until those are 64 MiB ahead | storage engine, choice of the drive for a new fragment | OPEN | no | [K462](k/K462.md) |
 | K463 | the metadata store's block cache has no bound for the whole store, only one per segment | metadata store, memory | OPEN | no | [K463](k/K463.md) |
 
-Current counts: 32 FIXED / 249 VERIFIED / 27 VERIFY / 16 CLOSED / 9 DECIDED / 130 OPEN (463 rows).
+Current counts: 35 FIXED / 249 VERIFIED / 27 VERIFY / 16 CLOSED / 9 DECIDED / 127 OPEN (463 rows).
 <!-- K-REGISTER:END -->
 
 

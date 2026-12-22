@@ -39,6 +39,8 @@ __thread int efs_tls_write_known_zero;
 __thread int efs_tls_write_root = -1;
 __thread int efs_tls_path_hint = -1;
 __thread int efs_tls_first_write_proof;
+/* K457: the roots the last fragment lookup on this thread could not probe; placement leaves them out. */
+__thread uint32_t efs_tls_unreadable_roots;
 __thread const struct efs_put_first_ctx *efs_tls_put_first_ctx;
 __thread int efs_tls_path_used = -1;
 
@@ -145,7 +147,7 @@ int server_default_writer_threads(void)
 /* existing is the root already holding this fragment, or -1.
  * The caller probes before taking g_pool.lock: the probe used to
  * run under that lock and every PUT waited on six directory walks. */
-static uint32_t pick_write_path(struct writer_job *job, int existing)
+static uint32_t pick_write_path(struct writer_job *job, int existing, uint32_t unreadable)
 {
     uint32_t n = (uint32_t)g_pool.npaths;
     if (n <= 1)
@@ -163,7 +165,7 @@ static uint32_t pick_write_path(struct writer_job *job, int existing)
                                             __ATOMIC_RELAXED) *
                        (4ull << 20) +
                    __atomic_load_n(&g_pool.assigned_bytes[i], __ATOMIC_RELAXED);
-        if (score[i] < best_score)
+        if (!(unreadable >> i & 1) && score[i] < best_score)
             best_score = score[i];
     }
     /* 64 MiB band: empty add-storage roots all qualify; full 01-04 do not. */
@@ -171,7 +173,7 @@ static uint32_t pick_write_path(struct writer_job *job, int existing)
     uint32_t cand[EFS_MAX_STORAGE_PATHS];
     uint32_t nc = 0;
     for (uint32_t i = 0; i < n; i++) {
-        if (score[i] <= best_score + slack)
+        if (!(unreadable >> i & 1) && score[i] <= best_score + slack)
             cand[nc++] = i;
     }
     if (nc <= 1)
@@ -189,6 +191,15 @@ static int run_job(struct writer_job *job)
     int saved_root = efs_tls_write_root;
     uint64_t saved_gen = efs_tls_chunk_gen;
     uint64_t saved_mark = efs_tls_retire_mark;
+    if (efs_tls_write_root < 0) {
+        int held = server_find_fragment_root(job->s, job->ex, job->ino,
+                                             job->chunk_index,
+                                             job->fragment_index);
+        uint32_t n = (uint32_t)g_pool.npaths;
+        if (held < 0 && n > 1 && efs_tls_unreadable_roots == (1u << n) - 1)
+            return EFS_ERR_IO; /* K457: no root could be looked at */
+        efs_tls_write_root = (int)pick_write_path(job, held, held < 0 ? efs_tls_unreadable_roots : 0);
+    }
     if (job->op == WRITER_OP_FRAGMENT_WITH_SUM && job->checksum &&
         job->data_len > 0) {
         uint8_t zero_ck[EFS_SUM_SIZE];
@@ -198,11 +209,6 @@ static int run_job(struct writer_job *job)
     } else {
         efs_tls_write_known_zero = 0;
     }
-    if (efs_tls_write_root < 0)
-        efs_tls_write_root = (int)pick_write_path(
-            job, server_find_fragment_root(job->s, job->ex, job->ino,
-                                           job->chunk_index,
-                                           job->fragment_index));
     efs_tls_chunk_gen = job->chunk_generation;
     efs_tls_retire_mark = job->retire_mark;
 
@@ -416,11 +422,17 @@ static int submit_and_wait_inner(struct writer_job *job)
     if (g_pool.nwriters <= 0 || tls_in_writer || g_pool.npaths <= 0)
         return run_job(job);
 
-    if (g_pool.npaths > 1)
+    uint32_t unreadable = 0;
+    if (g_pool.npaths > 1) {
         existing = server_find_fragment_root(job->s, job->ex, job->ino,
                                              job->chunk_index,
                                              job->fragment_index);
-    pi = pick_write_path(job, existing);
+        if (existing < 0)
+            unreadable = efs_tls_unreadable_roots;
+        if (unreadable == (1u << g_pool.npaths) - 1)
+            return EFS_ERR_IO; /* K457: no root could be looked at */
+    }
+    pi = pick_write_path(job, existing, unreadable);
     if (pi >= (uint32_t)g_pool.npaths)
         pi = 0;
     job->path_index = pi;

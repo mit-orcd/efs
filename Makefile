@@ -695,6 +695,8 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_raft_log_entries.py
 	python3 tests/test_env_inventory.py
 	python3 tests/test_destructive_guards.py
+	python3 tests/test_k436_sender_obs.py
+	python3 tests/test_k378_rebuild_reply.py
 	python3 tests/test_build_libfuse.py
 	python3 tests/test_efs_build.py
 	python3 scripts/gen_settings.py --check
@@ -848,6 +850,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_host_read_deadline.py
 	python3 tests/test_peer_pool_deadline.py
 	python3 tests/test_k420_pool_cooldown.py
+	python3 tests/test_k457_eio_unit.py
 	python3 tests/test_lookup_group_plan.py
 	python3 tests/test_lookup_path_authority.py
 	python3 tests/test_read_control_host.py
@@ -1830,6 +1833,7 @@ test-long: all $(TEST_SPECIAL_BINS) test-fault-units
 	python3 tests/test_put_quota_reclaim.py
 	python3 tests/test_k176_full_store.py
 	python3 tests/test_k423_burst_space.py
+	python3 tests/test_k457_eio_mounted.py
 	python3 tests/test_k201_mounted.py
 	python3 tests/test_k201_mounted.py dropped
 	python3 tests/test_k218_utimens_concurrent.py
@@ -1914,6 +1918,7 @@ test-long: all $(TEST_SPECIAL_BINS) test-fault-units
 	python3 tests/test_k392_mounted.py
 	python3 tests/test_k432_k425_mounted.py k432
 	python3 tests/test_k431_fenced_stop.py
+	python3 tests/test_k299_recovery_void.py
 	python3 tests/test_k452_stop_leaderless.py
 	python3 tests/test_k432_k425_mounted.py k425 50
 	python3 tests/test_k432_k425_mounted.py lazy
