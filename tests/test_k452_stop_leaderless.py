@@ -115,6 +115,12 @@ def main():
             bad.append(f'(c) efs-fuse exited after {f(direct)} s, over the deadline {bound:.0f} s + healthy exit {healthy:.3f} s')
         if rc == 0:
             bad.append('client.sh stop exited 0 although the session end gave up')
+        # K453: the mount log names the session and the fence command the operator runs, once.
+        uuid = re.search(r'session uuid=([0-9a-f]{32})', b.text()).group(1)
+        said = [l for l in b.text().splitlines()
+                if 'session end gave up' in l and re.search(r'raft-session \S+ fence ' + uuid, l)]
+        if len(said) != 1:
+            bad.append(f'{len(said)} "session end gave up" lines name the fence command for {uuid}, want 1')
 
         for i in (2, 3):
             c.start(i)
