@@ -228,6 +228,7 @@ def recover(a, how, seconds):
             m = Mount(c, 1, f'mnt{"c" if k == 5 else "d"}')
             ci = [create_ino(m.path / f'c{k}-{j}', j) for j in range(5)]
             extra.append((k, m, ci))
+            print(f'K130H recover-{how}: second mount at +{k} s: fragment files on member {VICTIM} right after its 5 creates {frags_on(VICTIM, ci)} of 5; after 1 s {(time.sleep(1), frags_on(VICTIM, ci))[1]}; after 3 s {(time.sleep(2), frags_on(VICTIM, ci))[1]}', flush=True)
         if k in marks:
             marks[k] = (frags_on(VICTIM, hung), frags_on(VICTIM, inos))
     deg = degraded_inos(a)
