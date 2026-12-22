@@ -114,13 +114,57 @@ Which ids must be mapped, per the kernel (v6.19, read Dec 22):
 
 **`/proc` not readable** (`hidepid`, caller in a PID namespace the mount cannot see, caller gone): today's answer, which is yes for uid 0 and no for everyone else. So in those cases root with dropped capabilities stays granted, as today. This gap stays on the K450 row.
 
-**Cost.** Granted by the ordinary rule: nothing. Refused: up to three small reads (`status`, `uid_map`, `gid_map`), no member request. Root acting on another user's object takes the same reads on each such check, although the call succeeds. A root `write()` to a set-ID file now makes one attribute read (the uid-0 shortcut that skipped it is gone). `stat()`, `open()` and create of one's own objects: unchanged, no extra GETATTR.
+**`access()` (ruled Dec 22).** Linux checks `access()` with the real uid and, for a non-root one, without effective capabilities; `chdir()` and `chroot()` keep them. All arrive as one FUSE ACCESS request, and the last two always ask `X_OK` alone on a directory. So for a non-root uid the request asks no capability when the mask has `R_OK` or `W_OK` or the object is not a directory, and asks it for `X_OK` alone on a directory. Two differences from Linux stay, both for a non-root caller holding `CAP_DAC_OVERRIDE` or `CAP_DAC_READ_SEARCH`: `access(dir, X_OK)` returns 0 where Linux returns -1 `EACCES` (also for a path that leads through such a directory), and `faccessat(AT_EACCESS)` on a file returns -1 `EACCES` where Linux returns 0.
+
+**Cost.** Granted by the ordinary rule: nothing. Refused: up to three small reads (`status`, `uid_map`, `gid_map`), no member request. uid 0 asks `CAP_FOWNER` (times) and `CAP_FSETID` (set-ID) before any attribute request, so it pays `/proc` reads and no request. Measured as root on efs1, three members on one host, `EFS_RPC_PROF` counts per call, devel 6740aa5aa and the branch identical: `utimensat()` on own and another's file 4 requests (2 GETATTR); `chmod()` 5 (3 GETATTR); `write()` with or without a set-ID bit 0 GETATTR.
+
+**Staleness.** Mount B changes a mode, then mount A calls `open`, `stat`, `create`, `listdir` (directory 000/755, and a file for `open`), with a create loop running on A: 4,500 calls in each build, 0 granted or refused the old way. Source risk not reproduced: `lookup_memo_take` (getattr.c, 50 ms, `LOOKUP_MEMO_US`) can answer a directory GETATTR from an earlier lookup's row, and another mount's `chmod()` does not clear it; a permission GETATTR would use it, today's checks fetch fresh. Group change: NOTRUN, the owner's result depends on owner bits alone. Owner change: NOTRUN (needs root); owner, group and mode come from one inode row in one reply (`fill_stat_from_inode`).
+
+**Timing with a remote leader: NOTRUN.** No mount host was free for a performance hold. RDMA: NOTRUN (fstor007 held). So section 2's cost figures are loopback only.
+
+
+## 6. Ruling and the `/proc` helper (Dec 22; built)
+
+`default_permissions` is **rejected as it stands**: it shows `ENOENT` across a `rename()` (section 5), which today's mount does not, and costs 3 to 12 GETATTRs per call. It stays a later option with two conditions: GETATTR without a handle answers `ESTALE` for a gone inode, and the GETATTR count comes down. No timing run.
+
+**One function**, `caller_capable(cap, uid, gid)` (support.c), asked **only when the ordinary owner/group/other rule is about to refuse** (or, for set-ID, about to clear bits). Every `uid == 0` test goes away as a grant of its own:
+
+| Site | Ordinary rule, then capability |
+|---|---|
+| `check_access` (support.c:926) | mode bits; `CAP_DAC_OVERRIDE` (execute needs an execute bit or a directory), `CAP_DAC_READ_SEARCH` (read, and search of a directory) |
+| `check_sticky` (:952) | owner of entry or directory; `CAP_FOWNER` |
+| `check_chown_perm` (:1027) | owner changing to own group; `CAP_CHOWN` |
+| `check_utimens_perm` (lookup.c:475) | owner, or touch with write permission; `CAP_FOWNER` |
+| chmod owner test (namespace.c:560) | owner; `CAP_FOWNER` |
+| set-ID clearing (namespace.c:583, :622), `mode_only` (lookup.c:497) | clear; `CAP_FSETID` keeps the bits |
+
+`caller_capable` answers yes only if all hold: `ctx->pid > 0`; `/proc/<pid>/status` (`ctx->pid` is a thread id) shows fourth `Uid` and `Gid` fields equal to `ctx->uid` and `ctx->gid` and `CapEff` has the bit; and the inode's ids are mapped in the caller's user namespace (`/proc/<pid>/uid_map`, `gid_map`). The fsuid condition refuses a server thread that asks for another user (nfsd reports its own credentials in `status`).
+
+Which ids must be mapped, per the kernel (v6.19, read Dec 22):
+
+| Call | Capability | Kernel function | Mapped in the caller's namespace |
+|---|---|---|---|
+| permission check | `CAP_DAC_OVERRIDE`, `CAP_DAC_READ_SEARCH` | `generic_permission` (fs/namei.c) -> `capable_wrt_inode_uidgid` (kernel/capability.c) | uid and gid |
+| unlink, rmdir, rename in a sticky directory | `CAP_FOWNER` | `__check_sticky` (fs/namei.c) -> `capable_wrt_inode_uidgid` | uid and gid |
+| chown, chgrp | `CAP_CHOWN` | `chown_ok`, `chgrp_ok` (fs/attr.c) -> `capable_wrt_inode_uidgid` | uid and gid (current ids) |
+| chmod, utimensat of another's file | `CAP_FOWNER` | `inode_owner_or_capable` (fs/inode.c) | uid only |
+| chmod keeping S_ISGID | `CAP_FSETID` | `in_group_or_capable` -> `capable_wrt_inode_uidgid` | uid and gid |
+| write/truncate keeping set-ID | `CAP_FSETID` | `setattr_should_drop_suidgid` -> `capable` | the initial namespace: identity map |
+
+**`/proc` not readable** (`hidepid`, caller in a PID namespace the mount cannot see, caller gone): today's answer, which is yes for uid 0 and no for everyone else. So in those cases root with dropped capabilities stays granted, as today. This gap stays on the K450 row.
+
+**Cost.** Granted by the ordinary rule: nothing. Refused: up to three small reads (`status`, `uid_map`, `gid_map`), no member request. Root acting on another user's object takes the same reads on each such check, although the call succeeds. `stat()`, `open()` and create of one's own objects: unchanged, no extra GETATTR.
 
 **Staleness.** Capabilities are read at the check, nothing is cached. Mode and owner come from the same fetch as today. A thread id is not reused while its caller sleeps in the call; after `SIGKILL` it could be, and only a task that passes the uid/gid match would be read.
 
 **Cells.** `posix_root.py` (mounted, as root) and `tests/test_k450_capable.py` (unit, a fake `/proc`: a different fsuid, id ranges, unreadable `/proc`, pid 0). `/proc` with `hidepid` and a caller in another PID namespace were not run mounted.
 
-**Result (efs1, built from the branch).** `posix_root.py`: EFS 67 PASS, 1 FAIL (`export_root_list_requires_read`, [K455](../k/K455.md)), 4 SKIP, 1 NOTRUN; XFS 68 PASS, 0 FAIL. Before the change EFS failed 9 K450 cases. `posix_identity.py` passed. `make -i test` on fcstor006: no difference from devel except `test_destructive_guards.py` (Python 3.9, fixed on devel after the branch's base; passes merged).
+**Result (efs1, built from the branch).** `posix_root.py`: EFS 70 PASS, 2 XFAIL (the two differences above), 0 FAIL, 4 SKIP, 1 NOTRUN, with [K455](../k/K455.md)'s cell passing; XFS 72 PASS, 0 FAIL. `posix_identity.py` passed. Run: `posix_root.py` with `--peer` a second mount of a three-member cluster, as root; the XFS control with `--xfs-control` on a `nosuid,nodev` bind mount.
+
+**Proposed text for the pages (not applied).**
+
+- [POSIX page](../../using/alpha-1.0-posix.md) P23, when this lands: "The mount checks permissions itself and reads the calling thread's capabilities from `/proc`. By a process that is not uid 0 and holds `CAP_DAC_OVERRIDE` or `CAP_DAC_READ_SEARCH`, `access(dir, X_OK)` on a directory it may not search returns 0 (Linux: -1 `EACCES`), and `faccessat(AT_EACCESS)` on a file it may only reach by the capability returns -1 `EACCES` (Linux: 0). Where the mount cannot read `/proc/<pid>` (hidepid, a caller in another PID namespace), uid 0 keeps every permission and no other capability counts."
+- [Release notes](../../release-notes/alpha-1.0.md), in place of the K450 and K451 lines: "A non-root holder of `CAP_DAC_OVERRIDE` or `CAP_DAC_READ_SEARCH` gets 0 from `access(dir, X_OK)` where Linux returns `EACCES`, and `EACCES` from `faccessat(AT_EACCESS)` on a file where Linux returns 0. To be fixed in 1.2."
 
 ## 7. Mounted cells as root (Dec 22, efs1)
 
