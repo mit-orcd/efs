@@ -526,10 +526,10 @@ Historical October 22 legend (retained):
 | K400 | several asynchronous direct-I/O requests in flight per thread, restored with a modelled order rule (alpha 1.2) | Client FUSE capability FUSE_CAP_ASYNC_DIO and the K388 order model; alpha 1.2 (the user, Dec 14, D129; D123) | OPEN | no | [K400](k/K400.md) |
 | K401 | random reads of 128 KiB or more start a sequential prefetch every time and fetch about 15 times the fragments they need (alpha 1.2) | Client read path, prefetch size trigger; part A alpha 1.1 (D157, D158), the rest alpha 1.2 | OPEN | no | [K401](k/K401.md) |
 | K402 | no session expires by itself: a killed or powered-off client blocks other clients until an operator fences it (alpha 1.2, automatic session expiry) | Server sessions and leases, fencing; alpha 1.2 (the user, Dec 14, D133) | OPEN | no | [K402](k/K402.md) |
-| K403 | after one fsync() or close() returned EIO for bytes the servers refused, every later write() and fsync() on that file from that mount returns EIO until the file system is mounted again (the give-up below the published size; a growing file is K459) | client, write-back error state after a give-up | OPEN | no | [K403](k/K403.md) |
+| K403 | after one fsync() or close() returned EIO for bytes the servers refused, every later write() and fsync() on that file from that mount returns EIO until the file system is mounted again (the give-up below the published size; a growing file is K459) | client, write-back error state after a give-up | FIXED | no | [K403](k/K403.md) |
 | K404 | when the device that owns a connection's address cannot do RDMA, the transport silently uses the first usable device, on another network than the one configured | Transport, RDMA device choice; alpha 1.2 (fable, Dec 14) | FIXED | no | [K404](k/K404.md) |
 | K405 | after an unclean stop a returning member checks every local fragment before repair can start, so the time to the first repair grows with the data on the member | Storage engine, member start-up; alpha 1.1 (fable, Dec 14) | OPEN | no | [K405](k/K405.md) |
-| K406 | open() with O_CREAT and without O_EXCL can return EEXIST when the existing name cannot be looked up in eight tries | client namespace, create path (efs_fuse/namespace.c) | OPEN | no | [K406](k/K406.md) |
+| K406 | open() with O_CREAT and without O_EXCL can return EEXIST when the existing name cannot be looked up in eight tries | client namespace, create path (efs_fuse/namespace.c) | FIXED | no | [K406](k/K406.md) |
 | K407 | a member that cannot open or read its metadata store's MANIFEST starts as an empty store and unlinks every segment file | metadata store start-up (src/kv/kv_lsm.c), stored data | VERIFIED | yes | [K407](k/K407.md) |
 | K408 | 24 timed waits build their deadline from CLOCK_REALTIME, so a wall-clock step shortens or lengthens them | member and client timed waits (pthread_cond_timedwait on default condition variables), timeouts | OPEN | no | [K408](k/K408.md) |
 | K409 | with marks pending for a member that stays down, the rebuild scan reaches a returned member's marks only after up to M/1,024 seconds | Server rebuild, scan order (raft_host.c host_rebuild_pass/dg_one); related to K358 (rate) and K378 (retry on return) | OPEN | no | [K409](k/K409.md) |
@@ -575,7 +575,7 @@ Historical October 22 legend (retained):
 | K449 | with one member hung but connected, the first call per mount that reaches it takes about 5 s (5.0-6.1 s); a killed member costs only the election (about 1.3 s) | client, connection admission, latency | OPEN | no | [K449](k/K449.md) |
 | K450 | a process that is not UID 0 but holds CAP_FOWNER gets EPERM from utimensat() with explicit times and from chmod() on a file it does not own; Linux returns 0 | client, permissions, POSIX | OPEN | no | [K450](k/K450.md) |
 | K451 | any user may set the times of the mount's top directory to now without write permission on it; Linux returns -1 EACCES | client, permissions, POSIX | OPEN | no | [K451](k/K451.md) |
-| K452 | client.sh stop does not reach the mount when the members have no metadata leader (efs-fuse --stop itself does) | client, stop control | OPEN | no | [K452](k/K452.md) |
+| K452 | client.sh stop does not reach the mount when the members have no metadata leader (efs-fuse --stop itself does) | client, stop control | FIXED | no | [K452](k/K452.md) |
 | K453 | when the session end gives up at unmount, the mount prints no line naming the session uuid and the fence command | client, unmount, operator output | FIXED | no | [K453](k/K453.md) |
 | K454 | rmdir() of a hashed directory leaves its 64 lane rows and its inode number in the metadata store for good; a rename() that replaces one does not retire its lanes | metadata leak | OPEN | no | [K454](k/K454.md) |
 | K455 | listing the mount's top directory does not check read permission on it; Linux returns -1 EACCES | client, permissions, POSIX | OPEN | no | [K455](k/K455.md) |
@@ -587,7 +587,7 @@ Historical October 22 legend (retained):
 | K461 | a new leader without a file for its snapshot point can prepare a full image again and again while writes go on, and send none | Raft snapshot export | OPEN | no | [K461](k/K461.md) |
 | K462 | new files of one directory use only some of a member's drives (one of 4, 7 of 14) until those are 64 MiB ahead | storage engine, choice of the drive for a new fragment | OPEN | no | [K462](k/K462.md) |
 
-Current counts: 30 FIXED / 248 VERIFIED / 27 VERIFY / 16 CLOSED / 9 DECIDED / 132 OPEN (462 rows).
+Current counts: 33 FIXED / 248 VERIFIED / 27 VERIFY / 16 CLOSED / 9 DECIDED / 129 OPEN (462 rows).
 <!-- K-REGISTER:END -->
 
 
