@@ -14250,10 +14250,12 @@ static int dg_put_fragment(struct efs_raft_host *h, struct efs_export *ex,
         return EFS_ERR_NET;
     }
     uint64_t epoch = 0;
-    rc = type == EFS_MSG_REBUILD_PUT_REPLY && rlen == EFS_PUT_REPLY_LEN &&
-         ((uint8_t *)reply)[0] == EFS_PUT_CHUNK_OK ? EFS_OK : EFS_ERR_IO;
-    if (rc == EFS_OK)
-        epoch = efs_put_epoch_read((uint8_t *)reply + 2);
+    rc = type == EFS_MSG_REBUILD_PUT_REPLY
+        ? efs_put_reply_decode(EFS_MSG_PUT_CHUNK_REPLY, reply, rlen,
+                               NULL, &epoch, NULL)
+        : EFS_ERR_IO;
+    if (rc == EFS_ERR_PROTO)
+        rc = EFS_ERR_IO;
     free(reply);
     reply = NULL;
     /* PUT acknowledgement is asynchronous (durable on COMMIT): the mark
