@@ -252,3 +252,15 @@ Amendment, `node_cache.c` only: while `node_noaccept` is set, the two flushes cl
 
 So the earliest error is at about 30 s, and it needs both checkouts to take their whole bound. An attempt whose checkouts return early would break the sum: under the amendment in 1 the second full member must therefore always wait.
 
+### 8.2 Ruling (fable, Dec 22), as relayed by the tech lead
+
+Accepted with the change of 8.1 item 1, all in `node_cache.c`:
+
+- The 5 s checkout bound is waited once. While the state holds, a later checkout for that member returns at once and uncounted, and one probe a second goes on. Writes go to two of three meanwhile.
+- With two members in that state every call waits, so `EIO` comes only at the 30 s budget.
+- Visible: one log line when the state begins, one when it ends, and a count of the stripes written degraded for this reason.
+- Release note: "A mount that cannot connect to a full member writes with reduced redundancy until it can."
+- `network.c` is not changed; "closed or reset" in the log line is enough.
+
+**Left open without the flush change.** `write.c:6109` and `write.c:6199` still call `efs_client_conn_invalidate_node()`, which closes every idle connection to the member; that change is in `write.c` and waits for K403. Until it lands, one failed send or reply, or a resend, can take a mount from several connections to a full member down to those busy at that moment, and it cannot reopen them: it then writes two of three for as long as the member stays full. The cell measures connections held per member and mount before and after.
+
