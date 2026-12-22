@@ -26,6 +26,7 @@
 #include "efs/query_filters.h"
 #include "efs/publication.h"
 #include "efs/put_ticket.h"
+#include "efs/put_upload.h"
 #include "efs/put_orphan.h"
 #include "efs/meta_cmd.h"
 #include "efs/dir_layout.h"
