@@ -8,6 +8,33 @@
 - Result discarded: Xrdma1 is not evidence; the confirming run was repeated on fcstor006 under a granted hold (Xrdma3, [K427](../k/K427.md)).
 - Rule restated to the worker: every run chain starts `.claude/coord-scripts/checkout.sh ... && run`; a refused hold stops the chain.
 
+## Checkout with another session's id on fstor007
+
+- What: hunt-k075-k048's first `checkout.sh` call for its K378 work gave the tech lead's session id instead of its own. It then released the hold under that id, which was a stale one of the tech lead's, and took the host again within a minute. No run was disturbed. It reported this itself.
+- Second checkout slip of the day, by a second session (the first is above).
+- Cause in the script: `checkout.sh` takes the session id from the caller's first argument and did not check it.
+- Change (tech lead, Dec 22): `checkout.sh` now stops with exit 2 before it calls the tracker when the id is a placeholder, or is a `local_` id that is not the calling session's own (`CLAUDE_CODE_HOST_SESSION_ID`). Checked against a stub: placeholder and foreign id refused, own short and full id and a plain label accepted. A plain label is not checked, and a direct call to the tracker's release address is not covered.
+
+## Seven holds taken to probe for a free host
+
+- What: test-k234 checked out fcstor003, 005, 006, 011, 012, 013 and fstor007 while looking for hosts for K113, and released all seven at once. It reported this itself. Whether any command ran on them is asked, not yet answered.
+- Rule restated: read the tracker to see what is free; check out only the host about to be used.
+
+## Mode change on efs1
+
+- What: a setup command of fix-k423 ran chmod 755 on `/data1/efs` and `/data1/efs/runs` on efs1. The first failed (root owns it). `runs` shows mode 755; its mode before was not recorded, so whether it changed is not known.
+
+## Merges on the user's yes (five branches)
+
+- claude/fix-k443 36bacb774, claude/k42-cleanup-retry-cases c66bb4859, claude/verify-five-merged a2faee8b7, claude/k448-recipe-count 9ed0663bf, claude/k347-busy-paths 264165a40: devel 5081b61e2 to 997f84d73. Not pushed.
+
 ## Pushed
 
 - devel pushed to origin on the user's yes: c089a79b6..7e7cbf3dd (fast-forward, 217 commits), after the A14 raft bench brief (a5247cf56) and the standing_cluster.sh driver merge (7e7cbf3dd).
+
+## Removals on the user's yes
+
+- ORCD home, `~/efs/src` (NFS, shared by the fcstor hosts; run from fcstor011 under an inspect hold), list `review-20261217/out/orcd-home-trees-20261221.tsv` (68 entries): 11 removed with edelete, 1.2 GB in all (3ecc1c370-tri; 5313b23f403b-, 6b35feacb728- and b228a57c34ce-k430-01a29a26; 5efa5bbaa585-, 65d80c3478ad- and 6d6392005b98-sol-space; 65d80c3478ad-sol-roadmap-pinned; c089a79b639a- and d56afb17e74d-sol-drive; c4d498d4c6f6-sol-drive-echo); 54 were already gone; 3 skipped: d003d9533405-standing-medium1-fcstor007, -fcstor008 and -fcstor009, which may be the standing cluster's source (not checked on those hosts).
+- efs1: `/data1/efs/src/k234-net` (364 MB) removed by the tech lead with edelete (rc 0) after checking for processes, mounts and links into it; test-k234 had asked for the user's yes in its own chat and did not remove it. /data1 went from 84% to 82% used. The eight runs `/data1/efs/runs/k234-net-r1` to `r8` and the two build logs stay.
+- Not done: the run directories of item 6 (no exact list yet), the fcstor005 mounts and the xefs2/xefs3 parts of item 7.
+- Wave 1395: ORCD scratch is back on fcstor003-009 and fcstor011-013 (D177 updated). The three trees skipped earlier (d003d9533405-standing-medium1-fcstor007, -fcstor008, -fcstor009) are no longer in `~/efs/src`, seen from fcstor011, node9900 and node9901; this session did not remove them, and who did is not known. The release-note limits (18 rows, 00c95c2aa) are with fable for reading.

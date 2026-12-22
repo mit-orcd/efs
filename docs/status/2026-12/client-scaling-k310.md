@@ -127,3 +127,86 @@ internal waits unresolved. All three A2 roots logged async data-fragment
 epochs of 200 ms or 256 MiB, with a barrier also requested by DATA_COMMIT.
 Data-fragment PUTs on those roots do not sync each fragment before ACK.
 Tracker #682 records both evidence sets.
+
+
+### Metadata sync and REPORT sampling
+
+In two five-second stock traces on fcstor003, Raft journal and KV WAL
+`fdatasync` accounted for 99.4% and 96.3% of traced member sync calls at
+one and four writers. Each stream showed at most one sync outstanding
+and the source allows prefix batching. The traces showed zero individual
+data-fragment file syncs. One extra root `syncfs` in the four-writer trace
+had an unconfirmed trigger. The device flush count lacks a syscall join.
+
+On fcstor004, a separate stock build of the same commit used
+`EFS_RPC_PROF=1`, three XFS drives, three TCP loopback members and one FUSE
+mount. Each writer wrote 4 GiB, then fsynced and closed. Each cell ran
+once and passed a full-file second-mount readback. REPORT figures come
+from 6.031 s and 24.141 s of internally bracketed profiler samples.
+
+| Writers | Full-cell MiB/s | Sampled REPORTs | REPORT/s | Mean reply wait, µs | Mean receive-wait occupancy | Logical MiB per REPORT |
+|---|---:|---:|---:|---:|---:|---:|
+| 1 | 554.72 | 347 | 57.54 | 3,406.4 | 0.196 | 9.59 |
+| 4 | 619.10 | 2,089 | 86.53 | 5,141.2 | 0.445 | 7.18 |
+
+At four writers, REPORT frequency and mean reply wait rose by about 50%
+and logical bytes per REPORT fell by about a quarter. The samples leave
+the location of the remaining wait open. Occupancy measures average
+receive wait over elapsed time. Byte ratios count completed writes in the
+same interval. All-RPC checkout totals were 3,885 and 43,886 µs, with 3
+and 60 checkouts of at least 100 µs. The pool has 64 lazy slots per
+member, and checkout attribution by REPORT or destination is unavailable.
+Tracker #682 retains the traces and matched-window evidence.
+
+### Journal coverage and admission density
+
+Step D used stock `98ab8e02cc78` with one FUSE mount, three TCP loopback
+members on separate XFS drives on fcstor004, and both leaders on member 0.
+One and four writers each wrote 4 GiB in 1 MiB sequential writes, timed
+through fsync and close. One 4 GiB file per cell passed second-mount
+comparison. Full-cell rates were 551.78 and 617.26 MiB/s, with leader
+log densities of 4.227 and 4.348 entries/MiB.
+
+At four writers, the matched 15 s shared-journal window covered 39,851
+entries and 21,165 successful syncs (1,411.03/s). It averaged 1.883 entries
+per sync, with exactly one entry in 54.72% of syncs. Admission accounted
+for 33,316 entries (83.6%). Dividing sync rate times entries/sync by the
+one-writer density predicts 628.48 MiB/s versus 620.28 measured in that
+window. The model is consistent with the measured rate and does not
+establish causation. The one-writer cell had no interior journal dumps.
+The stock samples cannot split opcode counts by group or identify submitters.
+
+Step E inferred approximately 2.2 tickets per admission entry from eight
+128 KiB chunks per logical MiB and 3.581 admission entries/MiB in Step D.
+The estimate assumes aligned work without retries or window-boundary
+effects. It is distinct from entries per journal sync.
+
+Step F's 128 KiB versus 1 MiB versus 8 MiB comparison is **NOTRUN**.
+Both private override builds stopped at the 128 KiB parity-reserve static
+assertion in `src/client/bufpool.c:65`. No timed control or variant ran.
+
+### Admission design options
+
+| Step G option | Ideal admission entries/MiB, sequential / separate 8 KiB files |
+|---|---:|
+| Pack consecutive chunks of one inode in each group (four tickets/entry) | 2 / 128 |
+| Time sender drains to the next journal round (four eligible tickets/entry) | 2 / 32 |
+| Batch across clients at the member (eight eligible tickets/entry) | 1 / 16 |
+
+Consecutive chunks alternate groups, so an aligned eight-chunk run needs
+two group-local entries. Every option must preserve exact grants and
+per-ticket recovery after partial PUT, lost replies, or session revocation.
+
+Step H used the same stock base on fcstor003, three separate XFS drives,
+TCP loopback and both leaders on member 0. Alternating stock and diagnostic
+cells ran once per arm, at 8 GiB for one writer and 4 GiB/writer for four.
+Second-mount comparison covered every file. Stock/diagnostic MiB/s was
+533.61/526.94 and 602.45/602.91. Observed penalties were +1.25% and −0.08%.
+
+At one/four writers, 65.1%/72.1% of unique tickets overlapped a journal sync.
+Only 20.2%/23.2% met the same-group, same-session and round criteria. Observed
+width was 2.05/1.99 tickets per entry. The optimistic option 2 ceiling was
+2.70/2.72 under the 32-ticket cap. These results do not establish achievable
+sender packing, latency or throughput gains. The owner and tech lead still
+need to choose the design. The remaining throughput limit and the causal
+effect of chunk size remain undetermined. Tracker #682 records Steps D–H.

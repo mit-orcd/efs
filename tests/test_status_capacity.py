@@ -30,7 +30,7 @@ static int device(const char *path, struct stat *st) {
 static int sample(const char *path, struct statvfs *fs) {
     (void)path;
     if (blocks < 0) return -1;
-    *fs = (struct statvfs){.f_frsize=4096, .f_blocks=blocks, .f_bavail=blocks/2};
+    *fs = (struct statvfs){.f_frsize=4096, .f_blocks=blocks, .f_bavail=blocks/2 + (blocks > 0 ? (1280ul << 20) / 4096 : 0)}; /* + the guard reserve (K443) */;
     return 0;
 }
 #define stat(path,out) device(path,out)

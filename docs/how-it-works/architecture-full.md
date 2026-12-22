@@ -1993,6 +1993,14 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+### D182 — A session cleans only its own earlier runs on a host; anything else needs the owner's approval by exact path (user, Dec 22)
+
+Through the approvals desk, relayed by fable. To item 12 the user typed, verbatim: "12: yes", and added: "an agent should clean their own run, sharing a host doesn't mean sharing a run".
+
+Tracker rule CLEAN-IN now reads: "After check-out, clean nothing that is not your own: remove only stores, mounts, logs and binaries that this same session created in an earlier run on this host. Remove nothing at release; keep and reuse source trees. Anything else is removed only on the owner's approval by exact path."
+
+Effect: it replaces "clean earlier runs" in briefs and gate templates, and the next holder no longer removes another commit's stage directories.
+
 ### D181 — A branch is deleted once the code, evidence or decisions it holds are committed on devel (user, Dec 22)
 
 Through the approvals desk, relayed by fable. On item 8, groups A to E (48 unmerged branches, list in `review-20261217/out/unmerged-branches-20261222.md`), the user typed, verbatim: "we delete when evidence or code or decisions related are commited to git", and to the desk's restatement: "yes, that is the general rule".
@@ -2031,8 +2039,8 @@ Relayed by fable. The user's words, typed in fable's session: "for smallish amou
 Effect (amends D114's "source and compiling" row for fcstor):
 
 - The ORCD home (`~`, nfs001, about 1,125k files hard limit per user) holds small things only, under `~/efs/`.
-- Source trees, build trees, reference trees and other large data go under `~/orcd/scratch/efs/` (a symlink to /orcd/scratch/orcd/001/erbmi1, served by fstor004.ib). It is mounted on node9900 and fstor007; not on fcstor003 or fcstor011.
-- On fcstor hosts, until the user says where large things go there, trees stay inside the run's own `/data1/NN/<run>/`.
+- Source trees, build trees, reference trees and other large data go under `~/orcd/scratch/efs/` (a symlink to /orcd/scratch/orcd/001/erbmi1, served by fstor004.ib). It is mounted on node9900 and fstor007 and, since Dec 22, on fcstor003-009 and fcstor011-013 (checked on each; NFS over RDMA). The user's words, Dec 22, relayed: "fcstor003-013 again have access to ~/orcd/scratch/efs that should answer a lot of questions".
+- On fcstor hosts the same rule holds since Dec 22: trees, archives and large logs go under `~/orcd/scratch/efs/`, in a directory tagged with the session. Stores and mounts do not move there, and no timing is taken through it (a shared NFS file system).
 - The reference tree of devel 901f874c5af7 is at `~/orcd/scratch/efs/src/901f874c5af7-ref` (read-only, with MANIFEST; copy it, check with `md5sum -c MANIFEST`, then apply the patch).
 
 ### D176 — Hosts are tagged good for I/O; efs1-3 take only work light on I/O (user, Dec 21)
@@ -2121,7 +2129,7 @@ Recorded by the tech lead in wave 1241.
 
 The user's words, typed in fable's session on Dec 21: "in generalt, very long testing, we will do them to gate reaching beta, including days long ior".
 
-Effect (fable): soaks, repetition batches, fuzzing and long ior runs gate the step to beta and no alpha release. Hh ([K018](../status/k/K018.md)'s 36-rank ior case) moves from "owed in 1.2" to the beta gate. It narrows D122's "ior runs wait until 1.1 and 1.2 are implemented": the short group Hi stays in alpha gates. Rows whose Owed line names a soak or Hh for after alpha or 1.2 (K018, K183, K198, K29, K255's natural-stall run) say "beta gate" instead; the SK and SR readings of the 1.0 gate stay as readings. The [test plan](../testing/test-plan.md)'s Beta section carries it. Recorded by the tech lead in wave 1241.
+Effect (fable): soaks, repetition batches, fuzzing and long ior runs gate the step to beta and no alpha release. Hh ([K018](../status/k/K018.md)'s 36-rank ior case) moves from "owed in 1.2" to the beta gate. It narrows D122's "ior runs wait until 1.1 and 1.2 are implemented": the short group Hi stays in alpha gates. Rows whose Owed line names a soak or Hh for after alpha or 1.2 (K018, K183, K198, K29, K255's natural-stall run) say "beta gate" instead; the SK and SR readings of the 1.0 gate stay as readings. Added Dec 22 (wave 1379, fable): [K113](../status/k/K113.md)'s snapshot import at the 512 MiB window on distinct hosts over RDMA, hours per transport. The [test plan](../testing/test-plan.md)'s Beta section carries it. Recorded by the tech lead in wave 1241.
 
 ### D167 — Metadata replication investigation in alpha 1.4
 

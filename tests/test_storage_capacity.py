@@ -64,6 +64,15 @@ int main(int argc,char **argv){
  assert(efs_storage_safe_quota(roots,usage,2,&q2));
  mock=1;
  usage[1]=UINT64_MAX;assert(efs_storage_safe_quota(roots,usage,2,&q2));
+ /* K443: offered free space excludes the guard's reserve (5% + 256 MiB of
+  * a 100 GiB filesystem), so it never exceeds what a write is admitted. */
+ mock=1;strcpy(roots[1],roots[0]);
+ assert(!efs_storage_capacity(roots,2,0,0,&c2,&a2)&&c2==100*g&&a2==60*g-5*g-(UINT64_C(256)<<20));
+ assert(!efs_storage_capacity(roots,2,50*g,0,&c2,&a2)&&a2==50*g);
+ mock=2;assert(!efs_storage_capacity(roots,1,0,0,&c2,&a2)&&a2==15*g-(UINT64_C(256)<<20));
+ mock=1;strcpy(roots[1],"/capacity-other-device");
+ assert(!efs_storage_capacity(roots,2,0,0,&c2,&a2)&&c2==200*g&&a2==(60+40)*g-10*g-(UINT64_C(512)<<20));
+ strcpy(roots[1],roots[0]);
  mock=0;
  assert(!efs_storage_capacity(roots,2,1024,1000,&c2,&a2));assert(c2==1024&&a2<=24);
  assert(!efs_storage_capacity(roots,2,1024,2048,&c2,&a2));assert(a2==0);
