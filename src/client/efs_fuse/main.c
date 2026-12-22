@@ -77,9 +77,9 @@ static void drain_wait_say(int *last, int drc, int mrc)
     if (now == *last)
         return;
     if (now)
-        fprintf(stderr, "efs-fuse: unmount: waiting for %s (data rc=%d, metadata rc=%d)\n", what[now], drc, mrc);
+        fprintf(stderr, "efs-fuse: unmount: drain waiting for %s (data rc=%d, metadata rc=%d)\n", what[now], drc, mrc);
     else
-        fprintf(stderr, "efs-fuse: unmount: the members answered; draining\n");
+        fprintf(stderr, "efs-fuse: unmount: drain: the members answered; draining\n");
     *last = now;
 }
 
