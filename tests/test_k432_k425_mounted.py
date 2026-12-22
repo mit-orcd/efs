@@ -84,12 +84,19 @@ def cell_k425(c, rounds, env):
     for i in range(rounds):
         assert subprocess.run([k.tool('fusermount3'), '-u', str(mnt)], **k.NO_COPY).returncode == 0
         olds.append(p)                      # not waited for: the next mount follows umount at once
+        t_new = time.time()
         p = start(c, mnt, env)
         if not up(p, mnt):
             if p.poll() is None:
                 p.kill()
             p.wait()
-            fails.append(f'round {i}: {p.stdout.read().decode(errors="replace")[-300:]}')
+            old = olds[-1]
+            old_alive = old.poll() is None
+            old.wait()
+            fails.append(f'round {i}: new mount started at {t_new:.3f}, rc {p.returncode}, old pid {old.pid} '
+                         f'{"still running" if old_alive else "already exited"} when the new mount gave up '
+                         f'(old exited by {time.time():.3f}); new: {p.stdout.read().decode(errors="replace")[-300:]} '
+                         f'old: {old.stdout.read().decode(errors="replace")[-300:]}')
             p = None
             for o in olds:
                 o.wait()
