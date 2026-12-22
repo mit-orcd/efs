@@ -5,7 +5,7 @@ servers into one filesystem that applications access through a FUSE mount.
 Data is spread across the servers, with two data fragments and one parity
 fragment per chunk (2+1 erasure coding).
 
-**Pre-alpha: use disposable data on a trusted network.** Alpha 1.0 targets
+**Alpha 1.0: use disposable data on a trusted network.** It supports
 3 to 16 servers over TCP or RDMA. Larger clusters add capacity, not protection
 against two simultaneous node losses. Power-loss durability is not yet
 qualified, and daemon ports have no authentication.

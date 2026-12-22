@@ -2,6 +2,7 @@
 #include "delegation.h"
 #include "fuse_internal.h"
 #include "open.h"
+#include "open_retry_wait.h"
 #include "lookup.h"
 #include "support.h"
 #include "find_res.h"
@@ -1217,6 +1218,12 @@ void efs_pending_create_settle(struct efs_pending_create *entry,uint64_t deadlin
  * unmount. Retry oldest ownership first, with bounded per-pass RPC time. */
 static pthread_t g_open_retry_thread;
 static int g_open_retry_running, g_open_retry_started;
+/* K440: the worker waits for its next pass on this condition, so a stop ends the wait at once (a 100 ms usleep held
+ * efs_open_retry_stop's join, and with it unmount and exit, for up to 100 ms). */
+static pthread_mutex_t g_open_retry_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t g_open_retry_cv;
+static pthread_once_t g_open_retry_once = PTHREAD_ONCE_INIT;
+static void open_retry_cv_once(void) { efs_open_retry_cv_init(&g_open_retry_cv); }
 /* EFS_OPEN_RETRY_STATS=1: the longest pass of the worker (every duty but the sleep), printed at stop. K150
  * review: the receipt collector runs in its own thread, so a group without a leader must not show here. */
 static uint64_t g_pass_max_ms, g_pass_n, g_duty_max_ms[3];
@@ -1305,12 +1312,13 @@ static void *efs_open_retry_worker(void *unused)
         else if (g_append_due_ms && g_append_due_ms - d3 < delay_ms)
             delay_ms = g_append_due_ms - d3;
         if (delay_ms)
-            usleep(delay_ms * 1000);
+            efs_open_retry_pause(&g_open_retry_mu, &g_open_retry_cv, delay_ms, &g_open_retry_running);
     }
     return NULL;
 }
 void efs_open_retry_start(void)
 {
+    pthread_once(&g_open_retry_once, open_retry_cv_once);
     efs_pending_create_reopen();
     __atomic_store_n(&g_open_retry_running,1,__ATOMIC_RELEASE);
     efs_client_receipt_collector_start();
@@ -1327,7 +1335,10 @@ int efs_open_retry_running(void)
 }
 void efs_open_retry_stop(void)
 {
+    pthread_mutex_lock(&g_open_retry_mu);
     __atomic_store_n(&g_open_retry_running,0,__ATOMIC_RELEASE);
+    pthread_cond_broadcast(&g_open_retry_cv);
+    pthread_mutex_unlock(&g_open_retry_mu);
     append_abandon_stop();
     efs_client_receipt_collector_stop();
     if(g_open_retry_started){pthread_join(g_open_retry_thread,NULL);g_open_retry_started=0;}

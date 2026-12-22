@@ -3,6 +3,7 @@
 #include "efs/protocol.h"
 #include "efs/network.h"
 #include "server_internal.h"
+#include "pack_band.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -13,14 +14,10 @@
 #include <arpa/inet.h>
 #include "efs/fault_exit.h"
 
-int server_join_cluster(struct efsd_server *s, const char *peer_host, uint16_t peer_port)
+/* This member's HELLO: identity, endpoint, quota and the local `used` (one build for the join
+ * and for K423's usage announcement). */
+static void hello_build(struct efsd_server *s, struct efs_msg_hello *hp)
 {
-    struct efs_conn *pc = server_peer_conn_get(peer_host, peer_port);
-    if (!pc) {
-        efs_telemetry_log(0, "Cannot connect to peer %s:%u\n", peer_host, peer_port);
-        return -1;
-    }
-
     struct efs_msg_hello h;
     memset(&h, 0, sizeof(h));
     h.version = EFS_VERSION_PACK;
@@ -41,9 +38,22 @@ int server_join_cluster(struct efsd_server *s, const char *peer_host, uint16_t p
     /* K33 (M2): this store's token, its cluster and whether it is formed;
      * K93: one read under the member store's lock, used below. */
     int formed;
-    uint64_t token = server_member_identity(&h.cluster, &formed);
-    h.token = token;
+    h.token = server_member_identity(&h.cluster, &formed);
     h.flags = formed ? EFS_HELLO_F_FORMED : 0;
+    *hp = h;
+}
+
+int server_join_cluster(struct efsd_server *s, const char *peer_host, uint16_t peer_port)
+{
+    struct efs_conn *pc = server_peer_conn_get(peer_host, peer_port);
+    if (!pc) {
+        efs_telemetry_log(0, "Cannot connect to peer %s:%u\n", peer_host, peer_port);
+        return -1;
+    }
+
+    struct efs_msg_hello h;
+    hello_build(s, &h);
+    uint64_t token = h.token;
 
     if (efs_conn_send_msg(pc, EFS_MSG_HELLO, &h, sizeof(h)) != 0) {
         efs_telemetry_log(0, "Failed to send HELLO to peer %s:%u\n", peer_host, peer_port);
@@ -654,6 +664,7 @@ static void *heartbeat_thread(void *arg)
     }
 
     uint64_t gc_log_ms = 0, trim_ms = hb_now_ms();
+    int used_band = 0; /* K423: the last announced band (pack_band.h); a restart above 50% sends once */
     while (__atomic_load_n(&s->running, __ATOMIC_ACQUIRE)) {
         if (!heartbeat_wait(s))
             break;
@@ -664,7 +675,23 @@ static void *heartbeat_thread(void *arg)
             node_count = EFS_MAX_NODES;
         memcpy(nodes, s->nodes, sizeof(struct efs_node) * node_count);
         efs_node_id_t self = s->id;
+        struct efs_node *ln = server_local_node(s);
+        uint64_t lused = ln ? ln->used : 0, lquota = ln ? ln->quota : 0;
         pthread_mutex_unlock(&s->lock);
+
+        /* K423: a peer's `used` in this table is set only by HELLO, so the pack leader (packer.c pk_used_frac) never
+         * saw a full member and K147's age shrink never fired. Announce the local `used` to every peer, as a
+         * relayed HELLO (no receiver re-relays), when its band (pack_band.h: 5% steps from 50% to 80% of the quota, so the packer's linear age shrink stays
+         * gradual for a remote member) changes, in either direction: at most seven HELLOs over a fill. */
+        int band = efs_pack_used_band(lused, lquota);
+        if (band != used_band) {
+            efs_telemetry_log(0, "heartbeat: used %llu of quota %llu, band %d -> %d: HELLO to the peers\n",
+                    (unsigned long long)lused, (unsigned long long)lquota, used_band, band);
+            used_band = band;
+            struct efs_msg_hello hello;
+            hello_build(s, &hello);
+            server_gossip_membership(s, &hello);
+        }
 
         uint64_t now = hb_now_ms();
         if (now - gc_log_ms >= 15000) {

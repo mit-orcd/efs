@@ -32,6 +32,7 @@ uint64_t efs_client_map_clock(void){return 1;}
 void efs_client_map_install(efs_ino_t i,const struct efs_chunk_rec *r,uint32_t n,uint64_t u){(void)i;(void)r;(void)n;(void)u;}
 void efs_client_prefetch_open(efs_ino_t i,uint64_t s){(void)i;(void)s;}
 #include "efs/session.h"
+#include "efs_fuse/open_retry_wait.h"
 struct efs_client g_client;
 struct fuse_file_info {int flags;};
 static int efs_fuse_release_ino(efs_ino_t ino,struct fuse_file_info *fi);

@@ -1,0 +1,11 @@
+Common subdirectories: src-candb-v2/src/bench and src-candb-v3/src/bench
+Common subdirectories: src-candb-v2/src/client and src-candb-v3/src/client
+Common subdirectories: src-candb-v2/src/common and src-candb-v3/src/common
+Common subdirectories: src-candb-v2/src/data and src-candb-v3/src/data
+Common subdirectories: src-candb-v2/src/kv and src-candb-v3/src/kv
+Common subdirectories: src-candb-v2/src/meta and src-candb-v3/src/meta
+Common subdirectories: src-candb-v2/src/mgmt and src-candb-v3/src/mgmt
+Common subdirectories: src-candb-v2/src/raft and src-candb-v3/src/raft
+Common subdirectories: src-candb-v2/src/server and src-candb-v3/src/server
+Common subdirectories: src-candb-v2/src/sim and src-candb-v3/src/sim
+Common subdirectories: src-candb-v2/src/wire and src-candb-v3/src/wire

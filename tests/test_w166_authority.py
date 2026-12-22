@@ -132,7 +132,9 @@ try:
     for name, want in confirmed.items():
         assert (fresh.path / name).read_bytes() == want, f'{name}: fresh-reader mismatch'
     log = (c.dir / 'writer.log').read_text(errors='replace')
-    assert 'degraded acknowledgement' not in log, 'live BUSY member treated as down'
+    # the per-stripe line, or a nonzero count in the unmount totals line (which always prints)
+    assert not re.search(r'degraded acknowledgement, fragment|degraded acknowledgements at unmount:.*=[1-9]', log), \
+        'live BUSY member treated as down'
     assert 'report-loop' not in log or failures, 'REPORT budget exhausted despite successful close'
 finally:
     park.unlink(missing_ok=True)

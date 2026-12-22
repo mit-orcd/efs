@@ -9686,7 +9686,7 @@ static void host_obs_roles_report(struct efs_raft_host *h, const struct host_rol
     static const char *roles[] = { "FOLLOWER", "CANDIDATE", "LEADER", "?" };
     for (int i = 0; i < n; i++) {
         const struct host_role_ev *e = &ev[i];
-        efs_telemetry_printf(h->telemetry,
+        efs_telemetry_event(h->telemetry,
                 "raft-obs: g%u term %llu->%llu role %s->%s leader=%d "
                 "commit=%llu applied=%llu t=%llums\n",
                 e->group, (unsigned long long)e->term0, (unsigned long long)e->term1,
@@ -16622,16 +16622,38 @@ void server_raft_host_stop(void)
  * The core requires a known current-term leader and matching durable prefix;
  * no commit, apply, storage promise or membership change occurs here. */
 /* K367, under h->inbox_mu: 1 if this header-only commit probe or probe reply with no read context is already queued
- * (same type, group, flags, sender, term and boot: the first 28 bytes), so it can be discarded. A member whose pump is
- * inside a long pass receives one per 50 ms per group and peer, and a full inbox drops whatever comes next. */
+ * (same type, group, flags, sender, term and boot: the first 28 bytes), so the inbox keeps one slot per group and peer.
+ * K427: the slot must hold the strongest frame. A later probe that proves a longer prefix (prev_index) or a higher
+ * leader_commit replaces the queued one in place; a weaker or equal one is dropped; two frames that each prove
+ * something the other does not (or differ in any other field) both stay queued. Replacing cannot lose a higher
+ * leader_commit or newer prev (the survivor is >= in every progress field) and cannot reorder: it keeps the older
+ * frame's position, and a probe's effect (commit capped at prev, never lowered) is monotone, so processing the stronger
+ * frame there equals processing both in arrival order. Before this a second-acker probe (prev=E, commit=E) was
+ * dropped for the queued capped one (prev=E-1) and the follower learned E 50 ms later from the heartbeat. */
 static int host_inbox_coalesce(struct efs_raft_host *h, const uint8_t *p, uint32_t n)
 {
     if (n != EFS_WIRE_RAFT_HDR_LEN || (p[0] != EFS_RAFT_MSG_AE_REQ && p[0] != EFS_RAFT_MSG_AE_REP) || p[2] != 1 ||
         efs_raft_frame_rd64(p + 28))
         return 0;
-    for (int i = 0; i < h->inbox_n; i++)
-        if (h->inbox[i].len == n && !memcmp(h->inbox[i].buf, p, 28) && !efs_raft_frame_rd64(h->inbox[i].buf + 28))
+    for (int i = 0; i < h->inbox_n; i++) {
+        uint8_t *q = h->inbox[i].buf;
+        if (h->inbox[i].len != n || memcmp(q, p, 28) || efs_raft_frame_rd64(q + 28))
+            continue;
+        if (memcmp(q + 36, p + 36, 8) || memcmp(q + 76, p + 76, 4))
+            continue; /* not the same kind of probe */
+        uint64_t qi = efs_raft_frame_rd64(q + 44), pi = efs_raft_frame_rd64(p + 44);
+        uint64_t qc = efs_raft_frame_rd64(q + 60), pc = efs_raft_frame_rd64(p + 60);
+        uint64_t qm = efs_raft_frame_rd64(q + 68), pm = efs_raft_frame_rd64(p + 68);
+        int same_term = qi != pi || !memcmp(q + 52, p + 52, 8);
+        if (!same_term)
+            continue;
+        if (pi >= qi && pc >= qc && pm >= qm) { /* the new frame covers the queued one */
+            memcpy(q + 44, p + 44, 36);
             return 1;
+        }
+        if (qi >= pi && qc >= pc && qm >= pm)   /* the queued frame covers the new one */
+            return 1;
+    }
     return 0;
 }
 

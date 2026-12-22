@@ -1,14 +1,14 @@
-# Alpha 1.0 — install, configure and operate (draft)
+# Alpha 1.0 — install, configure and operate
 
 This guide covers installing and operating EFS: a Linux filesystem with 2+1
 erasure coding on 3 to 16 storage servers. For a first local demo, use the
 [quick start](quickstart.md).
 
-**Pre-alpha:** alpha 1.0 is not released or qualified yet. Use disposable data
+**Alpha 1.0** was released on Dec 21, 2026. Use disposable data
 on a trusted network and read the [limitations](../release-notes/alpha-1.0.md).
 
 [Supported surface](alpha-1.0-surface.md) · [POSIX subset](alpha-1.0-posix.md) ·
-[Release notes draft](../release-notes/alpha-1.0.md) ·
+[Release notes](../release-notes/alpha-1.0.md) ·
 [Operations reference](../operations/operations.md) ·
 [`.efs` commands](efs-commands.md)
 
@@ -288,6 +288,7 @@ with `shard=N reason=...`. This does not bypass the storage fence
 below. A failed revoke is resumed by `efs-mgmt raft-session fence`. `client.sh stop --force-discard
 /mnt/efs` (or `efs-fuse --stop /mnt/efs --force-discard`) detaches and
 **loses** the unresolved writes; use it only when that loss is accepted.
+`efs-fuse --stop` finds the mount through a control socket under `$TMPDIR`, so run it with the same `TMPDIR` the mount was started with; otherwise it returns 3 ('stop control refused or unavailable') without reaching the mount.
 Signals and a plain `umount` bypass the drain.
 
 **`efs-fuse` does not end by itself while its file system is mounted**, except by crashing (an `abort()` on a broken
@@ -540,7 +541,7 @@ Current defects and owed candidate gates are maintained in the
 [K register](../status/alpha-1.0-2plus1-checklist.md#k-stage-1-known-defects-in-the-alpha-scope),
 not as a second status list in this guide.
 A later successful read or retry never changes an earlier failed operation
-to PASS. See the [release blockers](../release-notes/alpha-1.0.md#open-items-that-are-not-yet-limitations).
+to PASS. See the [open defects](../release-notes/alpha-1.0.md#open-defects-and-known-errors).
 
 | Event | What happens | What the user sees |
 | --- | --- | --- |

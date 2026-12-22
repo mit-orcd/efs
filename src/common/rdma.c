@@ -476,6 +476,21 @@ static void ip_dev_remember(uint32_t ip, struct efs_rdma_dev *dev)
     pthread_mutex_unlock(&g_dev_lock);
 }
 
+/* Says once per local IP (the caller caches the answer) that the device in use
+ * is not the one owning the address (K404). */
+static struct efs_rdma_dev *dev_fallback(uint32_t ip, const char *why, const char *own)
+{
+    struct efs_rdma_dev *r = dev_probe_first();
+    if (r) {
+        char a[INET_ADDRSTRLEN];
+        inet_ntop(AF_INET, &ip, a, sizeof(a));
+        /* sync: once per local address, from the resolver */
+        fprintf(stderr, "rdma: local address %s uses device %s, the first usable device: %s%s%s\n",
+                a, r->name, why, own ? ": " : "", own ? own : "");
+    }
+    return r;
+}
+
 /* The uncached resolution: interface for the IP, HCA behind the interface. */
 static struct efs_rdma_dev *dev_for_ip_resolve(uint32_t ip)
 {
@@ -491,8 +506,9 @@ static struct efs_rdma_dev *dev_for_ip_resolve(uint32_t ip)
         /* TCP NIC mapped to a RoCE/down port (lid=0). Fall through to a
          * native-IB HCA on the same host — fcstor Ethernet is mlx5_0,
          * IPoIB data is mlx5_2. */
+        return dev_fallback(ip, "its own device cannot do RDMA", devname);
     }
-    return dev_probe_first();
+    return dev_fallback(ip, "no RDMA device behind the address", NULL);
 }
 
 /* Pick the HCA that carries this TCP conn's local address. */

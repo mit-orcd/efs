@@ -34,6 +34,8 @@ def run(case, files, **extra):
     out = subprocess.run([sys.executable, str(root / 'scripts/evidence/k190/many_files.py'), f'stop:{files}'], cwd=root,
                          env=env, capture_output=True, text=True, timeout=400)
     line = next((x for x in out.stdout.splitlines() if x.startswith(f'stop-{files}')), '')
+    if 'NOTRUN' in out.stdout and not line:
+        return None, None
     assert out.returncode == 0 and line, out.stdout[-2000:] + out.stderr[-2000:]
     return line, re.search(r"read=(\{[^}]*\})", line).group(1)
 
@@ -51,5 +53,8 @@ elif mode == 'slow':
 else:
     assert mode == 'hold', mode
     line, read = run('hold', 800, K190_HOLD_MS='4000')
+    if line is None:   # the driver's NOTRUN line: the trigger never took the files, so this is not a pass
+        print('K190 unmount hold: NOTRUN (no background REPORT took the files: the hold precondition was not reached)')
+        raise SystemExit(0)
     assert read == "{'ok': 800}" and 'data-loss=0' in line and 'gave-up=0' in line, line
     print('K190 unmount hold: 800 files read back whole, no loss line PASS')

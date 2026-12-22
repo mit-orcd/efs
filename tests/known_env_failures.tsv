@@ -1,6 +1,9 @@
 # host (fnmatch)	test	reason. scripts/test_compare.py prints a match as KNOWN, never drops it.
-xefs*	test_k160_hosted_slot	no ThreadSanitizer runtime on the VM (package libtsan not installed, Dec 13)
-xefs[23]	test_host_outbox	no ASan/UBSan runtime on the VM (libasan, libubsan not installed): the sanitizer probe does not link
-xefs[23]	test_kv_key_prefix	no ASan/UBSan runtime on the VM (libasan, libubsan not installed): the sanitizer probe does not link
-xefs[23]	test_readindex_pair	no ASan/UBSan runtime on the VM (libasan, libubsan not installed): the sanitizer probe does not link
-xefs[23]	test_rdma_handler_alignment	no UBSan runtime on the VM (libubsan not installed): the -fsanitize=undefined harness does not link
+# Narrowed Dec 18 to xefs3 only: xefs2 has libtsan, libasan and libubsan (its five rows PASS). Probed xefs3 Dec 18:
+# no sanitizer runtime, every -fsanitize link fails. Run by the cells-strict session on xefs3 at its next checkout; the
+# vm-debug-tools install on xefs3 waits on the user's word, and when it lands these rows must be removed (test_compare then fails on a pass).
+xefs3	test_k160_hosted_slot	no ThreadSanitizer runtime on the VM (package libtsan not installed, Dec 13)
+xefs3	test_host_outbox	no ASan/UBSan runtime on the VM (libasan, libubsan not installed): the sanitizer probe does not link
+xefs3	test_kv_key_prefix	no ASan/UBSan runtime on the VM (libasan, libubsan not installed): the sanitizer probe does not link
+xefs3	test_readindex_pair	no ASan/UBSan runtime on the VM (libasan, libubsan not installed): the sanitizer probe does not link
+xefs3	test_rdma_handler_alignment	no UBSan runtime on the VM (libubsan not installed): the -fsanitize=undefined harness does not link

@@ -25,7 +25,11 @@ force-discard explicitly accepts loss and is not a routine deployment workaround
 Use finite timeouts appropriate to the expected command duration. A timeout is
 a failed gate, not a pass or permission to retry indefinitely. Long fcstor tests
 belong in a detached job on a cluster node, with an identifiable run name, output
-log and exit status; keep the login-node launch short. Existing legacy helpers
+log and exit status; keep the login-node launch short. Ending a `screen` sends SIGHUP to
+what it started: members that must outlive a step get their own screen, and a
+step's screen is ended only after its members were stopped in the documented
+order. A member killed this way stops uncleanly, and its next start reports
+recovery uncertain. Existing legacy helpers
 are external to this repository and can be selected through the test scripts'
 SSH configuration. Removing repository `.cursor` does not install or remove
 those helpers.

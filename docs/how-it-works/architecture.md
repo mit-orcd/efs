@@ -1183,8 +1183,11 @@ safety trade, and not a real loss, since a shard that cannot establish
 authority cannot commit for the old client either. Dedup records survive the
 bump (I16), reclaimed on a bounded window rather than kept per operation.
 
-**Data targets do not fence sessions** — an orphan fragment PUT is harmless
-because publication is exclusively metadata-controlled (P3). Fencing a
+**Storage members are sealed first** — before a shard's floor moves, a strict
+majority of the storage members durably seal the new floor and refuse later
+PUTs of the old session. An unreached member learns of the fence when
+it checks a PUT's ticket with the metadata group. A PUT confirmed just before
+that is a harmless orphan, because publication is exclusively metadata-controlled (P3). Fencing a
 partitioned-but-alive client is an availability sacrifice, never a safety
 one; the session epoch is the fencing token.
 

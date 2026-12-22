@@ -1,6 +1,6 @@
 # Xorinox benchmark review — 2026-10-06
 
-Evidence: `logs/efs-bench-20261006T222653.471481Z`, commit
+Evidence: `logs/efs-bench-20261006T222653.471481Z` (raw run removed Dec 19 with the ignored logs/ directory, user's yes; this page is the record), commit
 `023685d839443ab73a30c1218c3644bd886e622b`, binary SHA256
 `f5186c9ed9d6f6ba856ea57efa3d558d82fd81d26e99a5bfc8872aedb9774b26`.
 Host: Ryzen 9 7940HS, 8 cores/16 hardware threads; local XFS NVMe.

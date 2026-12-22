@@ -107,6 +107,37 @@ def raft_status(i):
         r'group (\d+) hosted=1 role=(\w+) leader=-?\d+ term=(\d+) .*?low_capacity=(\d+)', out)}
 
 
+def peer_match(ep, g, p):
+    """The leader's match index for peer p of group g (raft-status at the leader), or None."""
+    rc, out = k.mgmt(c.env, 'raft-status', ep)
+    assert rc == 0, out
+    blk = re.search(r'group %d hosted=1 role=LEADER.*?(?=\n  group |\Z)' % g, out, re.S)
+    m = blk and re.search(r'\n    peer %d next=\d+ match=(\d+)' % p, blk.group(0))
+    return int(m.group(1)) if m else None
+
+
+def step_down(g, ep, target):
+    """raft-step-down, retried only on the refusal 'not caught up' (rc -13) and only while the target's match index
+    advances between tries; each try waits for the next index change, not a timer. The same message covers a frozen
+    group: no advance fails with the indexes."""
+    seen = []
+    while True:
+        rc, out = k.mgmt(c.env, 'raft-step-down', ep, str(g), target)
+        if rc == 0:
+            if seen:
+                print(f'K106 step-down group {g}: {len(seen) + 1} tries, target match index {seen}', flush=True)
+            return
+        assert 'rc=-13' in out and 'not caught up' in out, out
+        p = int(re.search(r'target=(\d+)', out).group(1))
+        m = peer_match(ep, g, p)
+        assert m is not None and (not seen or m > seen[-1]), f'target match index did not advance: {seen + [m]}\n{out}'
+        seen.append(m)
+        try:
+            wait(lambda: peer_match(ep, g, p) != m, f'group {g} target {p} match index to move from {m}')
+        except AssertionError as e:
+            raise AssertionError(f'target match index stayed at {seen} (frozen or stalled)\n{out}') from e
+
+
 def count(i, pat):
     return len(re.findall(pat, c.last_run(i)))
 
@@ -270,8 +301,7 @@ try:
             assert count(3, r'accept-starved ended') == 0, 'it handed over: no "stayed leader" line'
             by = {c.node_id(i): i for i in c.ports}
             for g in (0, 2):
-                rc, out = k.mgmt(c.env, 'raft-step-down', c.ep(by[leaders()[g]]), str(g), str(nid3))
-                assert rc == 0, out
+                step_down(g, c.ep(by[leaders()[g]]), str(nid3))
             wait(lambda: set(leaders().values()) == {nid3}, 'member 3 leading again with no restart')
             print(f'K106 accept starved: handed over in {took:.1f} s, cleared without traffic, led again PASS', flush=True)
         elif s in ('all_starved', 'two_starved', 'one_healthy', 'six'):

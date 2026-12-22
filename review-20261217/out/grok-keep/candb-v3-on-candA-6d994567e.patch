@@ -1,0 +1,180 @@
+--- a/src/client/client_internal.h
++++ b/src/client/client_internal.h
+@@ -776,6 +776,8 @@
+ int efs_client_report_dirty(int sync);
+ int efs_client_report_dirty_ino(efs_ino_t only_ino, int sync);
+ extern __thread void (*efs_client_recall_progress)(efs_ino_t);
++/* Candidate B (#655): set by efs-fuse; 1 while this mount holds the file's exclusive cache rights, not blocked. */
++extern int (*efs_client_read_holds_rights)(efs_ino_t ino);
+ struct efs_drain_wait { int started; uint64_t last_ms, min_files, min_data, files; };
+ int efs_client_drain_wait(struct efs_drain_wait *st, uint64_t data_left, int failed, uint64_t budget_ms,
+                           uint64_t retry_ms);
+--- a/src/client/efs_fuse/delegation.c
++++ b/src/client/efs_fuse/delegation.c
+@@ -23,6 +23,7 @@
+     struct efs_unknown_report failed_flush;
+     struct open_drain_wait *open_drains; /* local opens awaiting this grant, under mu */
+     int exclusive, blocked, retain, scheduled, closed_unknown;
++    unsigned rights_lost; /* Candidate B v3 (#3416): peer recalls of the cache rights answered or seen on this file */
+     /* K285/K287 (D98): this mount's last drain was refused for room, so its rights and bytes are all still here and
+      * it serves reads from them. Written under transition and mu, by answer() and set_mode(); it stays set while a
+      * retry runs. */
+@@ -197,6 +198,8 @@
+     pthread_mutex_lock(&mu);
+     if (!exclusive || blocked || !retain)
+         f->flush_cookie = 0;
++    if (f->exclusive && !exclusive && !f->own_loss)
++        f->rights_lost++; /* #3416: exclusive rights lost to a peer, seen on a later view */
+     if (!exclusive && !retain && f->retain) {
+         if (f->own_loss && f->grant == f->own_grant) {
+             f->own_loss = 2; /* not a loss: the next data operation asks */
+@@ -393,6 +396,8 @@
+         *waiting = 2; /* read the state again: that opens admission */
+         return EFS_OK;
+     }
++    if (recall) /* #3416: a peer's recall was answered: views proved under this grant are stale (mu held) */
++        f->rights_lost++;
+     /* Pin the file across a lost ACK reply. A future recall still has a
+      * local gate to drain even if the originating open has returned error. */
+     f->retain = 1;
+@@ -857,6 +862,24 @@
+     /* K397: a grant the other group may not know is never used; its publication would be refused for good.
+      * NOT_FOUND stays, so the bytes of a removed file are let go; anything else is EIO to the program. */
+     return rc == EFS_OK || rc == EFS_ERR_NOT_FOUND ? rc : EFS_ERR_BUSY;
++}
++
++/* Candidate B (#655): 1 while this mount holds the file's exclusive cache rights and is not blocked by a recall
++ * or barrier. The read holds its delegation reference from efs_delegation_enter to _leave, so a recall that
++ * arrives meanwhile waits in quiesce() for this read before it gives the rights back. */
++/* #3416: returns 0 when the rights are not held now, else 1 + the number of peer recalls answered or seen, so a
++ * view proved under an earlier grant is not reused after the rights came back. */
++static int read_holds_rights(efs_ino_t ino)
++{
++    int held = 0;
++    pthread_mutex_lock(&mu);
++    for (struct efs_file_delegation *f = files[ino % DELEG_BUCKETS]; f; f = f->next)
++        if (f->ino == ino && f->exclusive && !f->blocked && f->retain) {
++            held = 1 + (int)(f->rights_lost & 0x3fffffff);
++            break;
++        }
++    pthread_mutex_unlock(&mu);
++    return held;
+ }
+ 
+ int efs_delegation_attach(efs_ino_t ino, uint64_t gen, struct fuse_file_info *fi, int created)
+@@ -873,6 +896,7 @@
+     f->flush_cookie = 0;
+     f->closed_unknown = 0;
+     f->handles++;
++    __atomic_store_n(&efs_client_read_holds_rights, read_holds_rights, __ATOMIC_RELEASE); /* Candidate B */
+     pthread_mutex_unlock(&mu);
+     int rc = EFS_ERR_IO;
+     if (ok && created) {
+--- a/src/client/read.c
++++ b/src/client/read.c
+@@ -2452,6 +2452,7 @@
+     uint64_t opened, generation, epoch, size, revision;
+     uint32_t ahead; /* 1 + the chunk group last asked ahead under this view */
+     int moved;      /* the last view found a new revision: send both again, or a writer makes every read serial */
++    int rights;     /* #3416: read_holds_rights() when this view was proved (0: not held then) */
+ } read_known[READ_KNOWN_SLOTS];
+ /* K263 (c): a pull's mappings share one snapshot id. They stay current while GETATTR returns the (generation, epoch,
+  * revision) this client had received before it sent that pull: every publication moves revision (K121, the lane
+@@ -2469,11 +2470,14 @@
+ 
+ static void read_known_note(efs_ino_t ino, uint64_t opened, const struct efs_inode *row)
+ {
++    /* #3416: sample the rights before read_known_mu (no lock nesting) */
++    int (*rights_now)(efs_ino_t) = __atomic_load_n(&efs_client_read_holds_rights, __ATOMIC_ACQUIRE);
++    int rights = rights_now ? rights_now(ino) : 0;
+     pthread_mutex_lock(&read_known_mu);
+     struct read_known *k = read_known_slot(ino);
+     uint32_t ahead = k->ino == ino && k->opened == opened && k->generation == row->generation &&
+                      k->epoch == row->content_epoch && k->revision == row->revision ? k->ahead : 0;
+-    *k = (struct read_known){ino, opened, row->generation, row->content_epoch, row->size, row->revision, ahead, 0};
++    *k = (struct read_known){ino, opened, row->generation, row->content_epoch, row->size, row->revision, ahead, 0, rights};
+     pthread_mutex_unlock(&read_known_mu);
+ }
+ 
+@@ -2597,6 +2601,58 @@
+         }
+     }
+     return ok;
++}
++
++/* Candidate B (#655): while this mount holds the file's exclusive cache rights and the open stamp is unchanged
++ * since the last view, no peer can have changed the file, and every local change, open or answered recall moves
++ * the stamp. So reuse the last view and the mappings it proved instead of a GETATTR per read. The row comes from
++ * the local cache and must still show the view's generation, epoch, revision and size. 1: *row filled. */
++/* #3383: B reuse count and read_open_view count, printed at exit. */
++static unsigned long long r1b_reads, r1b_reuses;
++static void r1b_report(void)
++{
++    fprintf(stderr, "R1B-COUNT reuses=%llu reads=%llu\n", r1b_reuses, r1b_reads);
++}
++static pthread_once_t r1b_once = PTHREAD_ONCE_INIT;
++static void r1b_register(void)
++{
++    atexit(r1b_report);
++}
++
++static int read_view_rights(efs_ino_t ino, uint64_t off, size_t size, struct efs_inode *row)
++{
++    int (*holds)(efs_ino_t) = __atomic_load_n(&efs_client_read_holds_rights, __ATOMIC_ACQUIRE);
++    if (!holds || !size || ino == efs_client_strict_ino)
++        return 0;
++    uint32_t cs = data_chunk_size();
++    pthread_mutex_lock(&read_known_mu);
++    struct read_known k = *read_known_slot(ino);
++    pthread_mutex_unlock(&read_known_mu);
++    if (k.ino != ino || k.moved || off + size > k.size || k.opened != efs_client_map_open_stamp(ino) ||
++        efs_client_ino_has_unpublished_data(ino))
++        return 0;
++    uint32_t ci0 = (uint32_t)(off / cs), ci1 = (uint32_t)((off + size - 1) / cs) + 1;
++    if (ci0 / EFS_CHUNK_GROUP_SIZE != (ci1 - 1) / EFS_CHUNK_GROUP_SIZE || !read_held(ino, ci0, ci1, off + size, &k))
++        return 0;
++    uint64_t seen;
++    if (efs_client_epoch_seen(ino, &seen) == EFS_OK && seen > k.epoch)
++        return 0;
++    if (!holds(ino) || holds(ino) != k.rights) /* #3416: held now, and the same grant as when the view was proved */
++        return 0;
++    efs_client_lock_dir(ino);
++    pthread_mutex_lock(&g_client.idx_mu);
++    int have = efs_export_get_inode(&g_client.export, ino, row) == 0;
++    pthread_mutex_unlock(&g_client.idx_mu);
++    efs_client_unlock_dir(ino);
++    /* #3383: the cached export row is a locally made row: generation is 0 there (K126, metadata.h) and revision is
++     * not kept by adopt_rpc_inode (ops.c), so compare the row's epoch and size, and give the caller the view's
++     * generation and revision, which the GETATTR reply proved. */
++    if (!have || row->content_epoch != k.epoch || row->size != k.size)
++        return 0;
++    row->generation = k.generation;
++    row->revision = k.revision;
++    /* Checked again after the row: a fence that landed meanwhile sends this read the ordinary way. */
++    return k.opened == efs_client_map_open_stamp(ino) && holds(ino) && holds(ino) == k.rights;
+ }
+ 
+ /* Refresh just the requested committed mappings. Read bodies can still
+@@ -2606,6 +2662,12 @@
+                           struct efs_inode *row, int *leased)
+ {
+     *leased = 0;
++    pthread_once(&r1b_once, r1b_register);
++    __atomic_add_fetch(&r1b_reads, 1, __ATOMIC_RELAXED);
++    if (read_view_rights(ino, off, size, row)) {
++        __atomic_add_fetch(&r1b_reuses, 1, __ATOMIC_RELAXED);
++        return EFS_OK;
++    }
+     if (read_view_paired(ino, off, size, row))
+         return EFS_OK;
+     uint64_t opened = efs_client_map_open_stamp(ino);
+--- a/src/client/write.c
++++ b/src/client/write.c
+@@ -3173,6 +3173,7 @@
+  * applies once, so the renewals end. Nothing else renews that wait: not a
+  * replay's PUT acknowledgement, not a host view another writer moved. */
+ __thread void (*efs_client_recall_progress)(efs_ino_t);
++int (*efs_client_read_holds_rights)(efs_ino_t ino); /* Candidate B (#655) */
+ __thread const struct efs_unknown_report *efs_reclaimed_report;
+ /* D86: the last run ended on the members' final refusal (the same records refused twice against the same state). */
+ static __thread int t_report_refused;

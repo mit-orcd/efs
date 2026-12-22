@@ -1,5 +1,7 @@
 # Alpha 1.1 — compact span payload gate proposal
 
+**Status (D169, Dec 21): not in 1.1; reconsidered with packed containers in 1.3 if the 1.1 layout leaves space or write amplification open.**
+
 **December 6, 2026. Status: PROPOSED / OPEN. Implementation and runtime
 qualification: NOTRUN.** Documentation only; no product change, build, deployment,
 benchmark or failure-evidence cleanup is authorized by this page.

@@ -113,7 +113,7 @@ def six(work, env):
 def once(work, env):
     """One round; None when one member leads both groups (nothing would be forwarded)."""
     c = Cluster(work, 'c', (1, 2, 3), env)
-    lost = worker = None
+    lost = worker = fd = None
     threads, mounts, out = [], [], {}
     try:
         for n in (1, 2, 3):
@@ -160,10 +160,19 @@ def once(work, env):
         if lost:
             lost.kill()   # SIGTERM stays pending on a stopped process
             lost.wait()
-        for m in mounts:   # a blocked fsync() ends only with its mount
-            m.p.kill()
         for t in threads:
-            t.join(30)
+            t.join(5)
+        for m, t in zip(mounts, threads):   # fsync() is on the first mount, stat() on the second
+            if t.is_alive():   # a blocked call ends only with its mount
+                m.closing = True
+                m.p.kill()
+                m.p.wait()
+                t.join(30)
+        if fd is not None:   # an open file keeps the mount busy, and stop_all() unmounts it
+            try:
+                os.close(fd)
+            except OSError:
+                pass   # killed mount (ENOTCONN) or no quorum left for the flush
         if worker is not None:
             os.close(worker)
         c.stop_all()

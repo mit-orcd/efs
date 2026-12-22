@@ -17,7 +17,9 @@
 #define OUTPUT_BYTES 65536
 /* Routine daemon lines (K79) share the mailbox with the periodic records, so
  * it holds a burst of them; every drop is still counted. */
-#define SLOTS 32
+#define SLOTS 48
+/* K447: slots only event records may take; lines and periodic records still see 32. */
+#define EVENT_RESERVE 16
 #define LINE_BYTES 2048
 /* After stop, pending records get this long on a sink that accepts them; a
  * sink that stays blocked never holds the stop longer. */
@@ -193,14 +195,18 @@ fail_fd: close(r->fd); free(r); return NULL;
 /* BLOCK: routine lines from many threads (efs_telemetry_log) wait for the
  * mailbox lock, which no thread holds across I/O or a wait: only a copy in
  * or out. The pump's periodic records and printf lines keep the trylock and
- * never wait. */
-static void enqueue(struct efs_telemetry *r, unsigned kind, const void *data, size_t n, int block)
+ * never wait. Event records (K447, efs_telemetry_event: role and term changes) take the lock blocking too, and may
+ * use the EVENT_RESERVE slots that lines and periodic records leave free, so a mailbox flooded with lines still
+ * takes them; no producer ever waits for room or for the sink. Every site that holds mu (report, flush, stop,
+ * enqueue) only copies or reads counters: nothing sleeps or writes under it (pthread_cond_wait releases it). */
+static void enqueue(struct efs_telemetry *r, unsigned kind, const void *data, size_t n, int block, int event)
 {
     if (!r) return;
     if (n > EFS_TELEMETRY_BYTES || (block ? pthread_mutex_lock(&r->mu) : pthread_mutex_trylock(&r->mu))) {
         __atomic_add_fetch(&r->overflow, 1, __ATOMIC_RELAXED);
         return;
     }
+    int cap = event ? SLOTS : SLOTS - EVENT_RESERVE;
     /* Periodic records replace only an older periodic record, never an event.
      * FIFO order of distinct records and synchronous critical events stays. */
     unsigned pos = (r->head + (unsigned)r->pending) % SLOTS;
@@ -209,9 +215,9 @@ static void enqueue(struct efs_telemetry *r, unsigned kind, const void *data, si
         unsigned old = (r->head+(unsigned)i) % SLOTS;
         if (!r->queue[old].kind) { pos=old; replace=1; break; }
     }
-    if (replace || r->pending == SLOTS)
+    if (replace || r->pending >= cap)
         __atomic_add_fetch(&r->overflow, 1, __ATOMIC_RELAXED);
-    if (!replace && r->pending == SLOTS) {
+    if (!replace && r->pending >= cap) {
         pthread_mutex_unlock(&r->mu);
         return;
     }
@@ -225,7 +231,7 @@ static void enqueue(struct efs_telemetry *r, unsigned kind, const void *data, si
 
 void efs_telemetry_submit(struct efs_telemetry *r, const void *data, size_t n)
 {
-    enqueue(r, 0, data, n, 0);
+    enqueue(r, 0, data, n, 0, 0);
 }
 
 void efs_telemetry_printf(struct efs_telemetry *r, const char *format, ...)
@@ -240,7 +246,25 @@ void efs_telemetry_printf(struct efs_telemetry *r, const char *format, ...)
         __atomic_add_fetch(&r->overflow, 1, __ATOMIC_RELAXED);
         return;
     }
-    enqueue(r, 1, line, (size_t)n+1, 0);
+    enqueue(r, 1, line, (size_t)n+1, 0, 0);
+}
+
+/* K447: a rare event record (a role or term change) is never dropped for a busy mailbox lock (it takes the lock
+ * blocking: held only for a copy) nor for a mailbox full of lines (it has EVENT_RESERVE slots of its own). It
+ * never waits for room or the sink; only a full reserve drops it, counted in the overflow line. */
+void efs_telemetry_event(struct efs_telemetry *r, const char *format, ...)
+{
+    if (!r) return;
+    char line[LINE_BYTES];
+    va_list ap;
+    va_start(ap, format);
+    int n = vsnprintf(line, sizeof(line), format, ap);
+    va_end(ap);
+    if (n < 0 || (size_t)n >= sizeof(line)) {
+        __atomic_add_fetch(&r->overflow, 1, __ATOMIC_RELAXED);
+        return;
+    }
+    enqueue(r, 1, line, (size_t)n+1, 1, 1);
 }
 
 void efs_telemetry_log(int critical, const char *format, ...)
@@ -258,7 +282,7 @@ void efs_telemetry_log(int critical, const char *format, ...)
         if (n < 0 || (size_t)n >= sizeof(line))
             __atomic_add_fetch(&bound->overflow, 1, __ATOMIC_RELAXED);
         else
-            enqueue(bound, 1, line, (size_t)n+1, 1);
+            enqueue(bound, 1, line, (size_t)n+1, 1, 0);
         pthread_rwlock_unlock(&binding_mu);
     }
     va_end(ap);

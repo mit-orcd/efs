@@ -171,6 +171,8 @@ TEST_BINS += tests/test_membership
 TEST_SRCS += tests/test_member_view.c
 TEST_BINS += tests/test_member_view
 TEST_SRCS += tests/test_directory_sync_group.c
+TEST_SRCS += tests/test_fragment_layout.c
+TEST_BINS += tests/test_fragment_layout
 TEST_SRCS += tests/test_b_geometry.c tests/test_frag_record.c tests/test_small_segment.c tests/test_packed_segment.c tests/test_pack_ledger.c tests/test_pack_ledger_recovery.c tests/test_pack_switch.c tests/test_pack_candidate_alive.c tests/test_packed_reader.c tests/test_pack_validate_once.c tests/test_segment_reply.c tests/test_child_vec_index.c tests/test_sum_sizes.c
 TEST_BINS += tests/test_b_geometry tests/test_frag_record tests/test_small_segment tests/test_packed_segment tests/test_pack_ledger tests/test_pack_ledger_recovery tests/test_pack_switch tests/test_pack_candidate_alive tests/test_packed_reader tests/test_pack_validate_once tests/test_segment_reply tests/test_child_vec_index tests/test_sum_sizes
 TEST_BINS += tests/test_directory_sync_group
@@ -184,10 +186,10 @@ TEST_BINS += tests/test_retained_namespace_audit
 TEST_BINS += tests/test_kv_reader_gate
 TEST_SRCS += tests/test_append_interleave.c
 TEST_BINS += tests/test_append_interleave
-TEST_SRCS += tests/test_crc32.c tests/test_kv_seg_stdio.c tests/test_kv_compact_manifest_view.c tests/test_kv_snap_import.c tests/test_kv_manifest_order.c tests/test_kv_fold_reopen.c tests/test_kv_manifest_open.c
+TEST_SRCS += tests/test_crc32.c tests/test_kv_seg_stdio.c tests/test_kv_compact_manifest_view.c tests/test_kv_snap_import.c tests/test_kv_manifest_order.c tests/test_kv_fold_reopen.c tests/test_kv_manifest_open.c tests/test_kv_seg_open_errno.c
 TEST_SRCS += tests/test_wb_interface.c tests/test_open_interface.c tests/test_find_res_interface.c tests/test_put_window_interface.c tests/test_group_view.c tests/test_read_proof.c tests/test_append_queue.c
 TEST_BINS += tests/test_wb_interface tests/test_open_interface tests/test_find_res_interface tests/test_put_window_interface tests/test_group_view tests/test_read_proof tests/test_append_queue
-TEST_BINS += tests/test_crc32 tests/test_kv_seg_stdio tests/test_kv_compact_manifest_view tests/test_kv_snap_import tests/test_kv_manifest_order tests/test_kv_fold_reopen tests/test_kv_manifest_open
+TEST_BINS += tests/test_crc32 tests/test_kv_seg_stdio tests/test_kv_compact_manifest_view tests/test_kv_snap_import tests/test_kv_manifest_order tests/test_kv_fold_reopen tests/test_kv_manifest_open tests/test_kv_seg_open_errno
 TEST_BINS += tests/test_snap_import_host tests/test_snap_import_pump
 TEST_BINS += tests/test_k176_full_verdict
 
@@ -374,6 +376,7 @@ test-report-pressure:
 	python3 tests/test_rdma_handoff.py
 	python3 tests/test_rdma_registry_probe.py
 	python3 tests/test_heartbeat_shutdown.py
+	python3 tests/test_k423_band.py
 	python3 tests/test_wb_worker_budget.py
 	python3 tests/test_wb_drain_budget.py
 	python3 tests/test_append_flush_budget.py
@@ -776,6 +779,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_posix_sparse_seek_boundary.py
 	python3 tests/test_posix_low_cache_driver.py
 	python3 tests/test_rename_flags.py
+	python3 tests/test_k293_rename_cells.py
 	python3 tests/test_attribute_authority_errno.py
 	python3 tests/test_read_errno.py
 	python3 tests/test_opendir_authority_errno.py
@@ -998,6 +1002,8 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_gc_preferred_placement.py
 	python3 tests/test_k121_log_counts.py
 	python3 tests/test_k33_log_generations.py
+	python3 tests/test_k33_janitor.py
+	python3 tests/test_fault_gate_list.py
 	python3 tests/test_soak_driver.py
 	python3 tests/test_memory_rule.py
 	python3 tests/test_d39_parallel.py
@@ -1229,6 +1235,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	./tests/test_session
 	./tests/test_erasure
 	./tests/test_frag_record
+	./tests/test_fragment_layout
 	./tests/test_sum_sizes
 	./tests/test_small_segment
 	./tests/test_packed_segment
@@ -1247,6 +1254,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	./tests/test_kv_compact_manifest_view
 	./tests/test_kv_manifest_order
 	./tests/test_kv_manifest_open
+	./tests/test_kv_seg_open_errno
 	./tests/test_kv_fold_reopen
 	./tests/test_pack_validate_once
 	./tests/test_kv_reader_gate
@@ -1545,22 +1553,16 @@ clean:
 	rm -f tests/test_data_commit tests/test_data_commit_index tests/measure/*_smoke tests/measure/bench_query_disk_scale tests/measure/bench_query_disk_concurrent
 	rm -f .build_id.stamp
 
-$(BLAKE3_DIR)/blake3_sse2.o: $(BLAKE3_DIR)/blake3_sse2.c
-	$(CC) $(CFLAGS) $(INCLUDES) -msse2 -c -o $@ $<
-
-$(BLAKE3_DIR)/blake3_sse41.o: $(BLAKE3_DIR)/blake3_sse41.c
-	$(CC) $(CFLAGS) $(INCLUDES) -msse4.1 -c -o $@ $<
-
-$(BLAKE3_DIR)/blake3_avx2.o: $(BLAKE3_DIR)/blake3_avx2.c
-	$(CC) $(CFLAGS) $(INCLUDES) -mavx2 -maes -c -o $@ $<
-
-$(BLAKE3_DIR)/blake3_avx512.o: $(BLAKE3_DIR)/blake3_avx512.c
-	$(CC) $(CFLAGS) $(INCLUDES) -mavx512f -mavx512vl -c -o $@ $<
+# Pattern-specific, so every build of these files gets its ISA flag: deps/blake3/ and the K416 fault-unit copy.
+%blake3_sse2.o: ISA_FLAGS = -msse2
+%blake3_sse41.o: ISA_FLAGS = -msse4.1
+%blake3_avx2.o: ISA_FLAGS = -mavx2 -maes
+%blake3_avx512.o: ISA_FLAGS = -mavx512f -mavx512vl
 
 src/client/bufpool.o: src/client/buf_memory_limit.h
 
 %.o: %.c
-	$(CC) $(CFLAGS) $(INCLUDES) -c -o $@ $<
+	$(CC) $(CFLAGS) $(INCLUDES) $(ISA_FLAGS) -c -o $@ $<
 
 tests/test_bench_latency: tests/test_bench_latency.c src/bench/latency.h
 	$(CC) $(CFLAGS) -o $@ $<
@@ -1649,6 +1651,9 @@ src/meta/query_catalog.o src/meta/query_disk.o tests/test_query_disk_io: src/met
 
 # K407: includes src/kv/kv_lsm.c so its MANIFEST stdio calls can be redirected; links the rest from $(LIB).
 tests/test_kv_manifest_open: tests/test_kv_manifest_open.c src/kv/kv_lsm.c src/kv/kv_lsm_internal.h $(LIB)
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< $(LIB) $(LDFLAGS)
+
+tests/test_kv_seg_open_errno: tests/test_kv_seg_open_errno.c src/kv/kv_lsm_internal.h $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< $(LIB) $(LDFLAGS)
 
 tests/test_kv_reader_gate: tests/test_kv_reader_gate.c src/kv/kv_lsm.c src/kv/kv_lsm_internal.h $(LIB)
@@ -1820,6 +1825,7 @@ k122-retained-cleanup-check: efsd efs-fuse efs-mgmt tests/faults/efsd tests/faul
 test-long: all $(TEST_SPECIAL_BINS) test-fault-units
 	python3 tests/test_put_quota_reclaim.py
 	python3 tests/test_k176_full_store.py
+	python3 tests/test_k423_burst_space.py
 	python3 tests/test_k201_mounted.py
 	python3 tests/test_k201_mounted.py dropped
 	python3 tests/test_k218_utimens_concurrent.py
@@ -1840,13 +1846,11 @@ test-long: all $(TEST_SPECIAL_BINS) test-fault-units
 	python3 tests/test_shutdown_blocked_io.py
 	python3 tests/test_w153_formation.py
 	python3 tests/test_mkfs_salt_race.py
-	python3 tests/test_k33_growth.py
 	python3 tests/test_k33_autoid.py
 	python3 tests/test_k33_client_view.py
 	python3 tests/test_k33_interrupt.py
 	python3 tests/test_k33_join_retry.py
 	python3 tests/test_k33_payload.py
-	python3 tests/test_k35_fsync_degraded.py
 	python3 tests/test_k37_segment_rebuild.py
 	python3 tests/test_k41_packer_placement.py
 	python3 tests/test_k38_protection_now.py
@@ -1904,6 +1908,11 @@ test-long: all $(TEST_SPECIAL_BINS) test-fault-units
 	python3 tests/test_k228_setlkw_open.py
 	python3 tests/test_k227_partial_unlock_mounted.py
 	python3 tests/test_k392_mounted.py
+	python3 tests/test_k432_k425_mounted.py k432
+	python3 tests/test_k431_fenced_stop.py
+	python3 tests/test_k432_k425_mounted.py k425 50
+	python3 tests/test_k432_k425_mounted.py lazy
+	python3 tests/test_k432_k425_mounted.py race 20
 	python3 tests/test_k237_again_wait.py
 	python3 tests/test_k236_cross_mount.py --members 6 --fence-receipt
 	python3 tests/test_k236_cross_mount.py --failed-shared-write
@@ -1956,7 +1965,6 @@ test-long: all $(TEST_SPECIAL_BINS) test-fault-units
 	python3 tests/test_k121_fwd.py
 	python3 tests/test_k121_pin_recovery.py
 	python3 tests/test_k121_dup_entry.py
-	python3 tests/test_k121_late_entry.py
 	python3 tests/test_k121_unlink_link.py
 	python3 tests/test_k121_decision_rows.py
 	python3 tests/test_k121_client_refresh.py
@@ -1974,6 +1982,8 @@ test-long: all $(TEST_SPECIAL_BINS) test-fault-units
 	python3 tests/test_k231_open_unlinked.py hardlink-driver
 	python3 tests/test_k171_idle_kick.py
 	python3 tests/test_k128_utimens_writer.py
+	python3 tests/test_k128_writer_stall.py
+	python3 tests/test_k338_hidden_write.py
 	python3 tests/test_renamed_truncate_live.py
 	python3 tests/test_k206_namespace_live.py
 	python3 tests/test_k114_read_sites_live.py getchunks
@@ -1983,6 +1993,10 @@ test-long: all $(TEST_SPECIAL_BINS) test-fault-units
 	K106_EXPECT_VERDICTS=2 python3 tests/test_k106_inflight_live.py report
 	K106_EXPECT_VERDICTS=2 python3 tests/test_k106_inflight_live.py reportrewrite
 	python3 tests/test_k130_rewrite_after_span.py
+	python3 tests/test_k130_leader_change.py
+	python3 tests/test_k441_lock_release.py
+	python3 tests/test_k441_stop_close.py
+	python3 tests/test_k005_fenced_mutations.py
 	python3 tests/test_k225_patched_image.py
 	python3 tests/test_k133_orphan_bodies.py
 	python3 tests/test_k150_live_collect.py
@@ -1994,6 +2008,7 @@ test-long: all $(TEST_SPECIAL_BINS) test-fault-units
 	python3 tests/test_k205_forward_cut.py
 	python3 tests/test_k205_prepare_stopped.py
 	python3 tests/test_k205_utimens_stopped.py
+	python3 tests/test_k205_write_stopped.py
 	python3 tests/test_k204_pin_finish.py
 	python3 tests/test_k211_append_beside.py
 	python3 tests/test_k211_turn_content.py
@@ -2001,29 +2016,19 @@ test-long: all $(TEST_SPECIAL_BINS) test-fault-units
 	python3 tests/test_k209_late_prepare.py
 	python3 tests/test_k109_stalled_member_unmount.py
 	python3 tests/test_k106_accept_starved.py handover
-	python3 tests/test_mount_silent_member.py
-	python3 tests/test_k38_shared_chunk_pressure.py
 	python3 tests/test_k38_shared_chunk_pressure.py --clients 1 --writers 48
 	python3 tests/test_stop_progress.py
 	python3 tests/test_operator_workflows.py
 	python3 tests/test_member_limit.py
 	EFS_B6_MODES=down python3 tests/test_b6_unavailable.py
 	EFS_B6_MODES=refuse python3 tests/test_b6_unavailable.py
-	EFS_B6_MODES=slow python3 tests/test_b6_unavailable.py
 	EFS_B6_MODES=full python3 tests/test_b6_unavailable.py
-	python3 tests/test_d4_progress.py
-	python3 tests/test_pump_logging.py
 	python3 tests/test_stop_blocked_stderr.py
-	python3 tests/test_d4_plateau.py
 	python3 tests/test_pack_dup_candidate.py
 	python3 tests/test_pub_unit_forward_abort.py
 	python3 tests/test_k152_double_stale.py
 	python3 tests/test_k43_coordinator_kill.py
 	python3 tests/test_k136_utimens_lanes.py
-	python3 tests/test_k136_replica_digest.py
-	python3 tests/test_e3_catchup.py 3
-	python3 tests/test_e3_catchup.py 4
-	python3 tests/test_e3_catchup.py 5
 	python3 tests/test_k136_removed_parent.py
 	python3 tests/test_k138_split_admission.py
 	python3 tests/test_k154_foreign_retry.py cross unlink
@@ -2041,7 +2046,6 @@ test-long: all $(TEST_SPECIAL_BINS) test-fault-units
 	python3 tests/test_conn_idle_reap.py
 	python3 tests/test_report_stepdown.py
 	python3 tests/test_k148_dead_coordinator.py
-	python3 tests/test_w159_apply_wait.py
 	python3 tests/test_dir_ops_busy.py
 	python3 tests/test_query_first_catalog.py
 	python3 tests/test_client_processes.py
@@ -2053,7 +2057,6 @@ test-long: all $(TEST_SPECIAL_BINS) test-fault-units
 	python3 tests/test_k110_barrier_history.py
 	python3 tests/test_expiry_policy_live.py
 	python3 tests/test_settings_listing.py
-	python3 tests/posix/posix_expiry.py --private
 	python3 tests/test_k36_segment_recovery.py
 	./tests/test_reclaim
 	./tests/test_ba_delete_accounting
@@ -2063,10 +2066,10 @@ test-long: all $(TEST_SPECIAL_BINS) test-fault-units
 	python3 tests/test_opid_admission.py
 	EFS_QUERY_DELTA_DIRS=1 ./tests/test_query_delta
 	python3 tests/test_raft_ack_window.py
-	python3 tests/test_k22_snapshot_import.py
 	python3 tests/test_k22_leader_admission.py
 	python3 tests/test_w130_dir_fault.py
 	python3 tests/test_k48_readdir.py
+	python3 tests/test_k075_k048_migrate_set.py
 	python3 tests/test_ao_readdir_live.py
 	python3 tests/test_w166_authority.py
 	python3 tests/test_k96_status_slots_live.py
@@ -2115,6 +2118,27 @@ test-long: all $(TEST_SPECIAL_BINS) test-fault-units
 	python3 tests/test_posix_phase_trace.py
 
 
+
+# make test-slow: the test-long cells that take 95 s or more at eight copies at once, split off so test-long keeps its
+# 1,750 s bound. Not part of `make test` or `make test-long`; `make test-all` runs all three, so nothing leaves the gate.
+.PHONY: test-slow
+test-slow: all $(TEST_SPECIAL_BINS) test-fault-units
+	python3 tests/test_k33_growth.py
+	python3 tests/test_k35_fsync_degraded.py
+	python3 tests/test_k121_late_entry.py
+	python3 tests/test_mount_silent_member.py
+	python3 tests/test_k38_shared_chunk_pressure.py
+	EFS_B6_MODES=slow python3 tests/test_b6_unavailable.py
+	python3 tests/test_d4_progress.py
+	python3 tests/test_pump_logging.py
+	python3 tests/test_d4_plateau.py
+	python3 tests/test_k136_replica_digest.py
+	python3 tests/test_e3_catchup.py 3
+	python3 tests/test_e3_catchup.py 4
+	python3 tests/test_e3_catchup.py 5
+	python3 tests/test_w159_apply_wait.py
+	python3 tests/posix/posix_expiry.py --private
+	python3 tests/test_k22_snapshot_import.py
 # K416: the fault-build units and harnesses. Its own fault libefs.a in FAULT_UNITS_DIR, never the plain $(LIB), so
 # a case behind EFS_FAULTS cannot be skipped silently. FAULT_UNITS_DIR and FAULT_UNITS_EXTRA (e.g. -fsanitize=thread,
 # with its own LDFLAGS and a separate dir) give the tsan run. The target needs EFS_STORE_ROOT (the run's store
@@ -2126,7 +2150,7 @@ FAULT_UNITS_OBJS = $(patsubst %.o,$(FAULT_UNITS_DIR)/%.o,$(COMMON_OBJS))
 # -MMD -MP: each object depends on every header it includes, private src/*.h too (kv_lsm_internal.h and so on).
 $(FAULT_UNITS_DIR)/%.o: %.c $(wildcard include/efs/*.h) .build_id.stamp
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) -DEFS_FAULTS=1 $(FAULT_UNITS_EXTRA) $(INCLUDES) -MMD -MP -c -o $@ $<
+	$(CC) $(CFLAGS) -DEFS_FAULTS=1 $(FAULT_UNITS_EXTRA) $(INCLUDES) $(ISA_FLAGS) -MMD -MP -c -o $@ $<
 -include $(FAULT_UNITS_OBJS:.o=.d)
 $(FAULT_UNITS_LIB): $(FAULT_UNITS_OBJS)
 	ar rcs $@ $^
@@ -2148,7 +2172,17 @@ test-fault-units: $(FAULT_UNITS_DIR)/test_raft tests/faults/efsd efs-mgmt efs-fu
 	python3 tests/test_startup_signal.py
 	python3 tests/test_fault_linked.py $(FAULT_UNITS_LIB)
 
-test-all: test test-long
+# Everything the fault-build tests (G part 2) need, in one command and in a tree of their own.
+ifneq ($(filter fault-gate-bins,$(MAKECMDGOALS)),)
+ifneq ($(filter-out fault-gate-bins,$(MAKECMDGOALS)),)
+$(error fault-gate-bins runs alone: it builds `all` again in a second make, and two makes writing one tree truncate each other's files)
+endif
+endif
+.PHONY: fault-gate-bins
+fault-gate-bins:
+	$(MAKE) EFS_FAULTS=1 all tests/faults/efsd tests/faults/fullwait-client $(FAULT_UNITS_LIB) $(FAULT_UNITS_DIR)/test_raft
+
+test-all: test test-long test-slow
 
 # FUSE passthrough that refuses O_DIRECT (test_direct_io_required.py, D42).
 tests/nodirect_fs: tests/nodirect_fs.c
@@ -2168,6 +2202,9 @@ tests/measure/kv_block_hash_smoke: tests/measure/kv_block_hash_smoke.c $(LIB)
 src/server/store.o src/bench/store.o tests/test_store_durability tests/test_verification_matrix: src/server/directory_sync_group.h
 src/server/storage_roots.o src/bench/storage_roots.o tests/test_store_durability tests/test_verification_matrix: src/server/storage_stripe.h
 # W125 packed segment format, codec and lifetime ledger.
+tests/test_fragment_layout: tests/test_fragment_layout.c src/common/fragment_layout.c include/efs/fragment_layout.h
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $(filter %.c,$^) $(LDFLAGS)
+
 tests/test_small_segment: tests/test_small_segment.c src/data/erasure.c include/efs/erasure.h
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ tests/test_small_segment.c src/data/erasure.c
 src/common/frag_record.o src/common/packed_segment.o src/common/pack_ledger.o src/meta/pack_mapping.o: include/efs/byteorder.h

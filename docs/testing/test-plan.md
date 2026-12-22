@@ -1,0 +1,402 @@
+# Test plan: alpha, beta, production
+
+Written Dec 19, 2026. Status: the alpha rule is the user's. The beta and production
+tiers are a proposal and wait for his decision. Nothing in the driver, the group
+table or a run book was changed for this page.
+
+## Why this page exists
+
+A release candidate today runs every group in
+[`scripts/candidate_groups.tsv`](../../scripts/candidate_groups.tsv): 69 rows, of which
+13 are placeholders (a command that prints a line and exits 1). The 51 groups with a
+measured time took 89,981 s (25.0 h) of test time in candidate 4 when added up, and
+five more have no measured time. That is a production bar, applied to an alpha.
+
+The user's rule for alpha (Dec 19, 2026):
+
+> i think we have way too many tests, these are like production grade tests
+>
+> for alpha i think we have the posix suites and tests that specifically qualify a fix
+
+## The three tiers
+
+| tier | what it has to show | set | test time, one after another |
+| --- | --- | --- | --- |
+| alpha | POSIX behaviour holds over TCP and over RDMA, and every fix that is counted for the release has its own test green | unit gate, POSIX suites and fix tests, on both transports where an RDMA form exists | 5.6 h measured, plus the open items below |
+| beta (proposal) | the same on a larger cluster, plus one long run | alpha, plus the groups in the beta table | 16.3 h |
+| production (proposal) | endurance on both transports, fuzzing, all cluster sizes | every group | 25.0 h, plus what is not built yet |
+
+Test time is the sum of the groups' run times in candidate 4 (24- and 32-core hosts).
+Groups run side by side on several hosts, so a run takes as long as its longest lane:
+the two 4-hour soaks set that for production and beta. Hosts with 8 cores are slower
+and were not measured.
+
+### Alpha runs on two clusters side by side
+
+The user's rule (Dec 19, 2026): "this can be run in parallel on two clusters, tcp and
+rdma, there are two clusters on orcd medium that support all of that". The tracker
+names them `orcd-medium1` (4 nodes) and `orcd-medium2` (3 nodes), client `fstor007`.
+
+| side | groups | test time | longest group |
+| --- | --- | --- | --- |
+| TCP | sections 1 to 3, with `SIT`, `Hg`, `SANA`, `SANT` | 25,162 s (7.0 h) | `SIT`, 8,352 s (2.3 h) |
+| RDMA | `Q3R`, `OR`, with `SIR` | 15,838 s (4.4 h) | `SIR`, 6,966 s (1.9 h) |
+
+With each side's groups spread over its hosts, an alpha run takes about as long as
+its longest group: 2.3 h, or 84 min (`Q3R`) without `SIT` and `SIR`.
+
+What stands in the way of the two medium clusters today (tech lead, from the
+tracker): `orcd-medium1` is fcstor007 to 010 and `orcd-medium2` is fcstor011 to 013,
+and those nodes are servers only, with no mounts allowed. Every group starts its own
+members and its mount on the one host it runs on, so none can run there as it is.
+Using the medium clusters as clusters, with members on their nodes and a mount from
+`fstor007`, needs cells with members on separate nodes. They are not built.
+
+What works now with the same run time: the two sides on the four mount-capable
+hosts, TCP on fcstor003 and fcstor004, RDMA on fcstor005 and fcstor006.
+
+## The chain, agreed Dec 19, 2026
+
+The user's words: "the tech lead keeps two ordc medium clusters running one tcp and
+one rdma. workers fix problems run the fast posix suite on smaller clusters (mini)
+and then they move up in the chain to standing workers the tcp and rdma tester", and
+on the chart: "yes this looks good and 3a and 3b do not block by using fstor007 for
+mounting at the same time. and we don't need to run the candidate release testing
+all the time. only if we think everything of a version has been achieved, one gate
+for it all".
+
+1. The machine that implements the fix: the fix and its regression test, red on the old
+   code and green on the change, then `make test` (the fast unit tests). For threaded code also the
+   thread-sanitizer entries of the touched files.
+2. Worker: `make test-long` (the slow unit tests, which start their own small
+   clusters), then the four POSIX suites on the standing cluster `orcd-mini-chain` on
+   node9900 and node9901 (user: "lets also add a standing cluster to worker (2) for
+   testing node9900/node9901", and "New one beside it": a new cluster beside the live
+   `orcd-mini`, which stays untouched; stores under `/data1/efs/runs/chain-mini/`).
+   Result on the board.
+3. Two standing testers, at the same time: 3a on the TCP medium cluster, 3b on the
+   RDMA medium cluster. Each deploys the commit, mounts from `fstor007`, runs the POSIX
+   suites and the regression test, and posts the result in the same thread. Both mount
+   from `fstor007` at once; neither waits for the other. The tech lead keeps both
+   clusters running.
+4. Fable reviews. 5. The user says yes. 6. The tech lead merges into devel.
+7. Release gate, once per version: only when everything planned for the version is
+   merged, the alpha set runs once, TCP and RDMA at the same time. No candidate runs
+   in between.
+
+When a test finds an issue (user, Dec 19, 2026: "the test runnners report found issues
+to tech lead. and finish the testing. tech lead kicks of new worker to fix the found
+issues and coordinates with fable wuestions"):
+
+- A. The test runner reports the issue to the tech lead: test, first error line,
+  commit, run directory. It then finishes the rest of its testing. It fixes nothing.
+- B. The tech lead records the issue and starts a new worker to fix it. Open questions
+  go to fable, who rules or asks the user.
+- C. The new worker fixes the issue and enters the chain at step 1 like any other
+  change. Its regression test is the test that found the issue.
+
+The chart is
+in the EFS tracker at `/ui/board/test-chain.svg`. Not built yet: tests that run
+against a standing cluster with members on separate nodes (step 3); until then step
+3 runs on fcstor003/004 (TCP) and fcstor005/006 (RDMA).
+
+## Trial: finishing alpha 1.0 by this plan
+
+The user (Dec 19, 2026): "lets try to finish alpha 1.0 using the test plan. commit and
+work with tech lead to schedule more alpha 1.0 work. test is a test of the test plan.
+lets see if it works."
+
+Schedule:
+
+1. Candidate 5 (commit `3ecc1c370`) finishes; every failure in the alpha set is placed
+   as a test fault, a host fault or a product defect.
+2. Each failure that 1.0 needs fixed gets a worker (issue flow A, B, C) and goes
+   through the chain. Until the standing clusters run, step 2 uses the POSIX gates on
+   a private 3-member cluster on a mini host, and step 3 uses fcstor003/004 (TCP) and
+   fcstor005/006 (RDMA).
+3. `orcd-mini-chain` on node9900 and node9901 is stood up first, since both nodes are
+   free; the two medium clusters follow when Grok's two workers have released them.
+4. When the fixes are merged, the release gate runs once on the new head: the alpha
+   set, TCP and RDMA at the same time.
+5. Release step, on the user's yes.
+
+The trial is judged from a log the tech lead keeps, one line per change and step:
+who ran it, seconds, result, and where the chain did not fit. The log is
+`docs/testing/chain-trial-log.md`, opened with the first change.
+
+### What the first release gate showed (Dec 20, 2026)
+
+The per-change chain worked on its first change. The release gate did not run as
+written: its recipe had never been run end to end, and five faults of the recipe
+surfaced in the first hours, each costing a lane a restart:
+
+- run directories under `/tmp`, where the tests refuse to place stores;
+- test binaries that only `make test` builds were missing from a plain build;
+- binaries built from an archive tree reported no commit, and the gate tool refuses them;
+- long directory names pushed the client's control socket path past the limit of a
+  Unix socket path (the product side of this is K432);
+- the gate tool runs every group that shares a plan line with a named group, so lanes
+  ran other lanes' groups, four times.
+
+Two more findings: the unit gate, run through `scripts/make_test_summary.sh`, could
+not pass three fault-build tests since Dec 18 (K433) and nobody had seen it; and
+instructions sent to lane sessions as messages arrived after the lane had acted.
+
+Three changes for the next version's gate, decided by the user on Dec 20, 2026
+("add those three changes to the test plan and commit"):
+
+1. **One script per lane, kept in the repository.** The script does the build with
+   the commit set, the checks (version line, store path, test binaries, path length)
+   and the lane's groups in order, each with its own log and result file. It runs in
+   a `screen` on the host, so it does not depend on a session or on the connection.
+   The gate is not assembled from messages.
+2. **A dry run of the whole gate first.** Before the gate of record, every lane runs
+   its script on a short set of its own kind of groups, on its own host and paths,
+   to a pass. A lane whose dry run fails does not start.
+3. **The runner and the plan coupling are fixed first.** `make_test_summary.sh` runs
+   the fault-build tests the way `make` does (K433), and one command per lane runs
+   exactly the groups it names. Until then a lane names every group it skips.
+
+None of the three is built yet. Until they are, the run book
+`docs/testing/release-gate-run-book.md` is the recipe, with its corrections.
+
+## Testing one code change
+
+The user's rule (Dec 19, 2026): "you need to come up with a plan, that makes testing of
+code change fast, our posix suites have broad coverage, the regression test for the
+specific fix."
+
+A change is tested by these steps, with `make test` after step 2 and `make test-long`
+before step 3 (see The chain), and nothing else holds it:
+
+| step | what | time |
+| --- | --- | --- |
+| 1 | the regression test of the fix, run once on the base commit: it must fail there | the test's own time |
+| 2 | the same test on the change: it must pass | the test's own time |
+| 3 | the four POSIX suites on a 3-member cluster, over TCP and over RDMA at the same time on two hosts | 111 s measured over RDMA |
+
+Step 3's figure is from candidate 5 on fcstor006 (24 cores), commit `3ecc1c370`:
+`posix-core` 22.5 s (218 of 218 cases), `posix-extras` 39.5 s, `posix-2client` 34.9 s,
+`posix-durability` 14.5 s. Build, cluster start and the two version checks come on
+top and were not timed apart; the TCP figures were not read.
+
+```
+# TCP, any allowed host
+python3 scripts/qualify.py run --matrix scripts/qualify_matrix.json --topology loopback-3 \
+    --candidate SHA --work DIR/w --out DIR/o \
+    --gates identity,posix-core,posix-extras,posix-2client,posix-durability
+# RDMA, a host with an RDMA device: the same line plus
+    --rdma-dev DEV --rdma-ip IP
+# The identity gate comes first: without it the driver has no starting build identity
+# and the run's verdict is NOTRUN even when all four suites pass.
+```
+
+Rules that stay: step 1 is what makes the test a test of this fix, so it is not
+skipped. A step that reports NOTRUN has not passed. A change without a behaviour to
+test (a comment, a document) needs step 3 only if it touches source.
+
+Every run builds in its own tree, one host per tree, and keeps its scratch files and
+mounts on a local disk: under /tmp/efs/mounts on the fcstor hosts and
+/data1/efs/mounts elsewhere. A runner refuses to start when its scratch or mount
+directory is on NFS. Candidate 5 showed why: three hosts built in one shared tree,
+and a run with its mounts on the NFS home left nine mounts that could not be
+unmounted.
+
+A skipped test is neither a pass nor a fail. A suite passes only when no test fails,
+at least one passes, and every skip is on a named list with its expected reason; any
+other skip fails the suite. The list has one entry: the extras test
+`mmap_write_read`, because a shared writable `mmap()` returns `ENODEV` on every
+EFS mount (release-note line L11). First step 2 run on the standing cluster
+`orcd-mini-chain` (Dec 19, RDMA, about 80 s): core 218 of 218, two clients 72 of
+72, durability 27 of 27 before and after a remount, extras 5 of 6 with that one skip.
+The two medium clusters gave the same four results at the same commit
+(`d003d9533405`, Dec 20): `orcd-medium1` over RDMA and `orcd-medium2` over TCP.
+
+What this does not cover: the POSIX suites run on a healthy cluster. A fix in a path
+with a member down, a crash or a recovery is covered only by its own regression
+test.
+
+Decided Dec 19, 2026. The user first answered "No, only at the gate" to whether the
+unit tests run for every change, then, on learning that they need no standing
+cluster, set this instead: "make test is run by the machine that implements the fix
+(1) make test-long is run by machine worker (2), then posix suites are run". So the
+unit tests stay per change, split over steps 1 and 2 of the chain. The full
+sanitizer lists are at the release gate only. One exception, decided the same day
+(user: "Yes, add it", to the tech lead's proposal after K397): a change to threaded
+code also runs, in step 1, the thread-sanitizer entries for the files it touched
+(`EFS_SAN_ONLY` selects them), on a host that has the thread sanitizer.
+
+## Alpha
+
+### 1. Unit gate
+
+| group | what | time |
+| --- | --- | --- |
+| `G` | `make test-all`: about 1,160 commands listed in [`tests/budgets.tsv`](../../tests/budgets.tsv) | 1,116 s |
+
+In the Nov 24 mapping of rows to runs
+([candidate run plan](../status/2026-11/candidate-run-plan-20261124.md)), `G` is the
+only qualifier of 73 of the 133 rows.
+
+How `G` runs at the release gate (fable's rulings, Dec 19, after two clean baselines on devel):
+
+- One command, one build: `make -j16 all efsd && EFS_TEST_JOBS=8 EFS_TEST_TARGET=test-all bash scripts/make_test_summary.sh`, a plain build (no `EFS_FAULTS`), in a private tagged tree built only on the host that runs it, with `TMPDIR` and the stores on a local disk.
+- The verdict of record comes from one host of the class the budgets and bounds were measured on: node9900 or amd, whichever the tracker gives. A line over its bound there is a finding.
+- `G` also runs once per release on an fcstor host (no AVX-512). There, only lines that are not timing bounds or budgets count; timing lines are listed, not judged. On fcstor003 with eight jobs, both baselines had 42 `OVERBUDGET` rows and call latencies up to 1.7 times their bound.
+- `G` has two parts on the host of record ([K416](../status/k/K416.md)'s invariant: every case that proves a fix runs in the gate).
+  - Part 1 is the plain build above.
+  - Part 2 is a separate `EFS_FAULTS=1` tree (`make EFS_FAULTS=1 all tests/faults/efsd`) that runs only the tests that need it, never the whole `test-all`: a fault tree running everything gave 51 failures that mean nothing.
+  - Part 2's list is derived, not written by hand: every test whose file states it needs an `EFS_FAULTS=1` build (26 files on Dec 19), plus the K416 lines of `tests/budgets.tsv` (`test_fault_units`, `test_startup_signal`, `test_fault_linked`). A check beside `tests/test_make_test_recipe.py` keeps the list complete; until it exists, the list is generated by grep at gate time and printed in the verdict.
+- `NOTRUN` (exit 77): in part 1 it is accepted only for a test on part 2's list that is PASS in part 2 of the same gate; any other `NOTRUN` fails `G`. In part 2 a `NOTRUN` fails. Any other `NOTRUN` is rerun once, alone, at the end; the rerun counts and must say why the trigger was missed. A `NOTRUN` is never a pass.
+- Example: `test_k249_close_slot_put` is `NOTRUN` on every plain build (its order comes from a fault hold in efs-fuse) and PASS on a fault build (amd, `60c2aa753`, Dec 19).
+- Before the gate, part 2 runs once as a dry run on amd on the current head; each red line gets its bin, and the run gives part 2's time.
+- `test_k211_turn_content` is red by design in 1.0 ([K388](../status/k/K388.md), release-note L19).
+- Baselines: devel `3b35d22c6` and `d003d9533` on fcstor003 (Dec 19), 13 and 14 FAIL lines, each with a bin. The last 8-job `G` with 0 FAIL found is Nov 10 at `696dbad58` (599 commands), so `G` has likely never been green at its current size.
+
+### 2. POSIX suites
+
+The POSIX suites are not a group of their own. They are four gates inside the
+qualification cell: `posix-core` and `posix-extras`
+([`tests/posix/posix_suite.py`](../../tests/posix/posix_suite.py),
+[`posix_extras.py`](../../tests/posix/posix_extras.py)), `posix-2client`
+([`posix_2client.py`](../../tests/posix/posix_2client.py)) and `posix-durability`
+([`posix_persist.py`](../../tests/posix/posix_persist.py)).
+
+| group | what | time |
+| --- | --- | --- |
+| `Q3T` | the whole qualification cell on 3 members over TCP: the four POSIX gates and the cell's other gates | 4,577 s |
+
+`Q3T` is kept whole because its other gates qualify rows too (the mapping names `Q`
+or `Q3T` for 16 rows). The four POSIX gates alone can be run with
+
+```
+python3 scripts/qualify.py run --matrix scripts/qualify_matrix.json --topology loopback-3 \
+    --candidate SHA --work DIR/w --out DIR/o \
+    --gates identity,posix-core,posix-extras,posix-2client,posix-durability
+```
+
+Over RDMA they took 111 s together in candidate 5 (see Testing one code change).
+
+### 3. Tests that qualify a fix
+
+| groups | what | time |
+| --- | --- | --- |
+| 31 short groups: `Ha` `Hb` `Hc` `Hd` `He` `Hi` `K125` `K236` `K252` `K255` `K268` `K272` `K273` `K280` `K283` `K283C` `K284` `K289` `K291` `K293` `K293C` `K296` `K297` `K298` `K330` `LF` `ML` `PN` `RH` `RN` `SC` | one row's cell or one short harness each | 1,761 s together |
+| `K106` | 30 runs of the halt-and-fsync live test | 1,007 s |
+| `E3` | catch-up with 3 and 5 members | 456 s |
+| `K111` | second-kill rounds, 3 and 5 members | 367 s |
+| `OT` | the live tests of single rows, repeated, over TCP. Only qualifier (with its RDMA twin `OR`) of 13 rows: K001, K006, K035, K036, K037, K039, K041, K048, K050, K102, K110, K112, K148 | 2,042 s |
+| `K379C` `K383C` `K392C` `IN` | newer cells, never timed; ceilings 300, 300, 600 and 600 s | not measured |
+
+`Hi` (the `ior` hard cases 8:2, among the 31 short groups) is the test of K018 and K038
+that runs. `Hh`, K018's 36-rank case, is not in the 1.0 run; it gates beta (user, Dec 21; see Beta).
+
+Sum of sections 1 to 3 without the untimed four: 11,326 s (3.1 h) over TCP.
+
+### 4. The same over RDMA
+
+The user's rule (Dec 19, 2026): "for alpha tests these run over rcp and rdma", read
+as TCP and RDMA.
+
+| group | what | time |
+| --- | --- | --- |
+| `Q3R` | `Q3T` over RDMA: the four POSIX gates and the cell's other gates | 5,027 s |
+| `OR` | `OT` over RDMA; K112 is an RDMA defect and has its real test here | 3,845 s |
+
+Sum of sections 1 to 4: 20,198 s (5.6 h).
+
+Gap: the short fix cells of section 3 and the unit gate exist over TCP only in the
+group table. No RDMA form of them is built, and this page does not invent one.
+`SIR` is `SIT` over RDMA (6,966 s) and follows whatever is decided for `SIT` below.
+
+### Open for alpha: long groups that are a row's only test
+
+By the rule these belong to alpha, because a fix is qualified by nothing else. They
+are listed apart because of their length. The user decides for each one: keep it,
+cut it down to the rows' own commands, or accept the rows as verified in an earlier
+candidate.
+
+| group | time | rows it alone qualifies | what could replace the whole group |
+| --- | --- | --- | --- |
+| `SIT` | 8,352 s | K022, K108, K109, K113 (snapshot import and rejoin, stalled member) | the commands of these four rows out of the list, not the whole list |
+| `Hg` | 3,651 s | K017 (stale replay convergence) | a shorter run, if the row's criterion allows it |
+| `SANA` `SANT` | 815 s and 1,018 s | K049 (misaligned casts under UBSan), K084 (the sanitizer lists exist and pass) | nothing; they are the test |
+
+With all three kept, and `SIR` beside `SIT`, alpha is 41,000 s (11.4 h) of test time.
+
+### Not in alpha
+
+| group | time | why it is outside | rows that name it, and their other test |
+| --- | --- | --- | --- |
+| `SK` | 14,600 s | 4-hour endurance soak | K015, K029, K043: also `OT` |
+| `SR` | 14,614 s | the same soak over RDMA | none alone |
+| `DC` | 7,237 s | 2 hours of decoder fuzzing | K002: also `Q` |
+| `Q6T` `Q6R` | 3,147 s and 3,260 s | the qualification cell on 6 members | K157: also `G` |
+| `Q9T` `Q9R` | 2,997 s and 3,126 s | the qualification cell on 9 members | none alone |
+
+The 6- and 9-member cells and the soak stay out on both transports.
+
+
+## Beta (proposal)
+
+Decided by the user on Dec 21, 2026: "in generalt, very long testing, we will do
+them to gate reaching beta, including days long ior". So every very long test gates
+the step to beta and no alpha release: the soaks, repetition batches, fuzzing, and
+the long ior runs, including `Hh`, K018's 36-rank case (D122 held it until 1.1 and
+1.2 are implemented; it now belongs to the beta gate, not to the 1.2 gate). Alpha
+gates keep the short ior group `Hi`. The table below is the earlier proposal and
+is not yet extended with the ior runs and their times.
+
+Alpha with its three open groups kept, plus:
+
+| group | time | what it adds |
+| --- | --- | --- |
+| `Q6T` | 3,147 s | a 6-member cluster |
+| `SK` | 14,600 s | one 4-hour soak, over TCP |
+
+Sum: 58,747 s (16.3 h) of test time; about 4.1 h on four or more hosts, set by the soak.
+
+## Production (proposal)
+
+Every group that is not a placeholder: beta plus `SR`, `DC`, `Q6R`, `Q9T`,
+`Q9R`. Sum of the measured groups: 89,981 s (25.0 h).
+
+Not built yet, and needed before a production claim: a power-loss test (the soak
+kills processes, which keeps the kernel's cache), a run with members on separate
+hosts as the normal case, and an upgrade test.
+
+## What can be removed
+
+The 13 placeholder rows (`MT`, `K372C`, `K384C`, `K387C`, `K388C`, `K389C`, `K393C`,
+`K395C`, `K397C`, `K398C`, `K399C`, `K403C`, `K407C`) stand for rows moved to 1.2 or
+never built. They fail by design and are skipped. They can be deleted from the group table
+until their rows have a real cell.
+
+## Open decisions
+
+1. Decided Dec 19, 2026 (user: "Apply to candidate 5"): the alpha set applies to
+   candidate 5. 1.0 is judged on it; the groups outside it that were already running
+   finish as information only, and none is waited for or rerun.
+2. `SIT`, `Hg` and the sanitizer lists: keep, cut down, or accept the earlier
+   verification of their rows?
+3. Decided Dec 19, 2026 (user: "for alpha tests these run over rcp and rdma"): alpha
+   runs over TCP and RDMA. `Q3R` and `OR` are in. Open: whether the short TCP-only
+   fix cells need an RDMA form.
+4. Are the beta and production tiers as proposed?
+5. Decided Dec 19, 2026: `make test` in step 1, `make test-long` in step 2, the
+   sanitizer runs at the release gate (see Testing one code change).
+6. Two clusters: groups each on one node as today, or cells with members on separate
+   nodes (not built)?
+
+## Where the figures come from
+
+- Groups, transports, ceilings and commands: [`scripts/candidate_groups.tsv`](../../scripts/candidate_groups.tsv).
+  Where this page and that table disagree, the table is what runs.
+- Run times: candidate 4's measured wall per group, as tabled in the candidate 5 run
+  book (branch `claude/candidate-5-runbook`, commit `9a9d1e82f`; not on devel). `SIR`
+  took 6,966 s there and about twice that in candidate 3.
+- Rows per group: the table in the
+  [candidate run plan of Nov 24](../status/2026-11/candidate-run-plan-20261124.md)
+  (133 rows). Rows opened after that date are not in it; their cells are the `K...`
+  groups above.
+- Counts and sums on this page were computed by script from those two tables.

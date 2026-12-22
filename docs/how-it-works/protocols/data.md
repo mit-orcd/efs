@@ -1051,7 +1051,9 @@ larger of two linear ramps:
 
 - unpacked candidate bytes, estimated as backlog × 64 KiB, from 64 GiB to
   128 GiB;
-- the highest member quota usage, from 50% to 80%.
+- the highest member quota usage, from 50% to 80%. Today a peer's usage in
+  each member's node table is set only when that peer joins (HELLO), so in
+  practice this is the pack leader's own usage (K423).
 
 The busy rate is `floor + (idle − floor) × pressure`. The backlog is
 counted every 30 s. A pass reads its segments' files on 16 threads and

@@ -215,6 +215,8 @@ k171_buffer_admission|tests/test_k171_buffer_admission.py
 replay_fan_budget|tests/test_replay_fan_budget.py
 heartbeat_shutdown|tests/test_heartbeat_shutdown.py
 startup_signal|tests/test_startup_signal.py
+# K423: the heartbeat thread's usage HELLO under a real quota crossing (mounted burst, three members).
+k423_burst_space|tests/test_k423_burst_space.py
 # E2 parallel revoke, W155 receipt table, K32 ticket batches on the TSan libefs.a.
 revoke_parallel|tests/test_session_revoke_parallel.py
 receipt_table|tests/test_w155_receipt_table.py
@@ -282,6 +284,8 @@ k190_split_live|tests/test_k190_split.py split-live
 k190_split_stale|tests/test_k190_split.py stale-live
 # K79: SIGTERM with stderr a full pipe exits rc 0 within the stop bound.
 stop_blocked_stderr|tests/test_stop_blocked_stderr.py
+# K446: fenced mount refuses every session-owned mutation and latches (the refused call sets the fenced latch).
+k005_fence|tests/test_k005_fenced_mutations.py
 LEOF
 }
 
@@ -417,6 +421,7 @@ flush_foreign_put_fail|tests/test_flush_foreign_put_fail.py
 flush_foreign_put_fail_stall|tests/test_flush_foreign_put_fail.py I J
 flush_foreign_put_fail_own|tests/test_flush_foreign_put_fail.py own
 frag_record|tests/test_frag_record
+fragment_layout|tests/test_fragment_layout
 small_segment|tests/test_small_segment
 packed_segment|tests/test_packed_segment
 packed_reader|tests/test_packed_reader

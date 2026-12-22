@@ -41,8 +41,16 @@ static char g_unclean_reason[192];
 static char g_drain_gave_up[256]; /* K190 piece C: why the unmount drain gave up, said after the last REPORT */
 static uint64_t g_drain_chunks_left; /* chunks the drain gave up on, never PUT; the shutdown does not put them */
 
+static int g_unclean_other; /* K431: an unclean reason other than the two a force-discard of a fenced session accepts: the unsettled put tickets and the unstored data it names */
+
+static int g_unclean_lost; /* K431: the accepted reasons that name unstored writes */
+
 static void unmount_unclean(const char *reason)
 {
+    if (reason && (!strncmp(reason, "put settle rc=", 14) || !strcmp(reason, "data not stored at unmount")))
+        g_unclean_lost = 1;
+    if (!reason || (strncmp(reason, "put settle rc=", 14) && strcmp(reason, "data not stored at unmount")))
+        g_unclean_other = 1;
     if (!g_unmount_unclean && reason && *reason)
         snprintf(g_unclean_reason, sizeof(g_unclean_reason), "%s", reason);
     g_unmount_unclean = 1;
@@ -159,8 +167,14 @@ static void efs_fuse_destroy(void *userdata)
      * after its ordinary quiesce, remaining publication and pin checks. */
     if ((!g_unmount_unclean || discarded_on_unmount) &&
         !g_drain_gave_up[0] && !efs_client_session_fenced() &&
-        efs_delegation_surrender_all() != EFS_OK)
+        efs_delegation_surrender_all() != EFS_OK) {
+        /* K431: an idle fenced mount learns of the fence only from this first RPC. Re-read it: a force-discarded
+         * fenced session cannot surrender, and that is part of what the operator asked for. */
+        int other = g_unclean_other;
         unmount_unclean("file delegation surrender incomplete");
+        if (efs_stop_force_discarded() && efs_client_session_fenced())
+            g_unclean_other = other;
+    }
     find_res_clear();
     efs_open_retry_stop();
     /* Diagnostic only, not unclean: efs_wb_stop finished those jobs (their
@@ -335,10 +349,12 @@ static void ll_write_buf(fuse_req_t req, fuse_ino_t ino, struct fuse_bufvec *buf
 static void ll_flush(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi)
 {
     if (!efs_stop_mutation_enter()) {
-        /* A stopping client refuses new mutations. A descriptor opened read-only has nothing to flush: close()
-         * returns 0. A writable one may hold bytes this refusal leaves unstored: EIO (close() has no EBUSY;
-         * ENOTCONN is a socket error, not listed for a regular file). */
-        fuse_reply_err(req, fi && (fi->flags & O_ACCMODE) == O_RDONLY ? 0 : EIO);
+        /* A stopping client refuses new mutations: close() returns 0 for every descriptor here. FUSE_FLUSH carries no open
+         * flags (libfuse _do_flush leaves fi->flags 0), so the access mode cannot be told apart at this point. It is safe:
+         * the stop itself drains the unstored bytes first and reports a drain that fails (non-zero exit, UNMOUNT DATA
+         * LOSS or the force-discard REPORT line: K431, K234), and a close() after the client has ended is ENOTCONN
+         * (tests/test_k441_stop_close.py). */
+        fuse_reply_err(req, 0);
         return;
     }
     ll_flush_run(req, ino, fi);
@@ -955,6 +971,22 @@ static int wants_io_uring(int argc, char **argv)
     return 0;
 }
 
+#if !EFS_FAULTS
+/* write.c defines this only when it was built with EFS_FAULTS: a weak reference tells this plain main.o
+ * whether the linked write path has hooks (tests/faults/fullwait-client does). */
+void efs_fault_write_hold(efs_ino_t ino, uint32_t mib) __attribute__((weak));
+#endif
+/* K431: --force-discard has drained; end the FUSE loop. fuse_session_exit() sets the exit flag and posts mt_finish
+ * (libfuse 3.18.3 lib/fuse_lowlevel.c:4511-4515), which wakes the main thread's sem_wait (lib/fuse_loop_mt.c:405-406);
+ * it pthread_cancel()s every worker (:411-413), and a worker blocked in read() on /dev/fuse is cancellable there
+ * (:142-144), while one inside a request has cancellation disabled (:145) and finishes it first. */
+static void efs_control_end(void)
+{
+    struct fuse_session *se = g_fuse_se;
+    if (se)
+        fuse_session_exit(se);
+}
+
 int main(int argc, char **argv)
 {
     /* Before transport, client pools or FUSE start any worker threads. */
@@ -980,7 +1012,8 @@ int main(int argc, char **argv)
         }
     }
 #if !EFS_FAULTS
-    efs_faults_env_ignored("efs-fuse");
+    if (!efs_fault_write_hold)
+        efs_faults_env_ignored("efs-fuse");
 #endif
     if (argc >= 3 && (strcmp(argv[1], "--stop") == 0 ||
                       strcmp(argv[1], "--resume") == 0)) {
@@ -1136,6 +1169,16 @@ int main(int argc, char **argv)
     efs_client_set_stop_observer(efs_stop_phase);
     if (efs_client_shutdown() != EFS_OK)
         unmount_unclean(efs_client_shutdown_reason());
+    /* K431: --force-discard on a fenced session. The put tickets it still holds can never settle, and the operator asked
+     * for their loss (the "force-discard" and "unstored writes are discarded" lines above name it): that is the requested
+     * outcome, exit 0 (the unstored data is named by the UNMOUNT DATA LOSS line). A failed revoke, a flush error or any other unclean reason still ends with exit 1. */
+    if (!ret && g_unmount_unclean && !g_unclean_other && efs_stop_force_discarded() &&
+        efs_client_session_fenced() && !efs_client_session_end_reason()[0]) {
+        fprintf(stderr, g_unclean_lost ?
+                "efs-fuse: --force-discard: the unsettled writes are discarded as asked; exit 0\n" :
+                "efs-fuse: --force-discard: nothing was left unstored; the fenced session is closed as asked; exit 0\n");
+        g_unmount_unclean = 0;
+    }
     if (!ret && g_unmount_unclean) {
         fprintf(stderr, "efs-fuse: unmount did not complete cleanly; exit 1\n");
         ret = 1;
@@ -1360,6 +1403,7 @@ static int efs_fuse_main_mt(int argc, char *argv[], const char **nodes, uint32_t
     }
 
     efs_stop_settings_text = client_settings_text;
+    efs_stop_exit_callback = efs_control_end;
     if (efs_stop_start(opts.mountpoint, efs_control_drain) != 0) {
         fprintf(stderr, "efs-fuse: cannot establish safe-stop control channel\n");
         fuse_loop_cfg_destroy(config);

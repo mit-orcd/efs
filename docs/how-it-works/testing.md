@@ -230,7 +230,8 @@ The code tests come in two groups, so that the everyday suite stays fast:
 | --- | --- | --- | --- |
 | `make test` | Fast, CPU-bound unit tests; each command well under a second | about 45 s | Every edit |
 | `make test-long` | Tests that wait on real deadlines, start daemons or processes, inject faults, or carry heavy workloads (1 s or more each) | target 1,100 s at `EFS_TEST_JOBS=8` (W160/D44) | Before merging and in gates |
-| `make test-all` | Both | target 1,100 s at `EFS_TEST_JOBS=8` | Gates, release checks, `make check` |
+| `make test-slow` | The `test-long` cells that take 95 s or more at eight copies at once (16 commands: e3_catchup 3/4/5, k136_replica_digest, k121_late_entry, b6 slow, d4_progress, d4_plateau, pump_logging, mount_silent_member, k33_growth, k22_snapshot_import, k35_fsync_degraded, w159_apply_wait, posix_expiry --private, k38 no-args) | budgeted 585 s of a 900 s bound at `EFS_TEST_JOBS=8` | Only through `test-all` and the nightly sweep, never `test` or `test-long` |
+| `make test-all` | All three | `test` plus `test-long` stay under 1,750 s; `test-slow` adds its own bound | Gates, release checks, `make check` |
 
 A new test goes into `test` only if it is CPU-bound and finishes in well
 under a second; anything slower goes into `test-long`.
@@ -248,7 +249,7 @@ log with no test in it is an error (exit 2). Tests in one make log only are
 listed as ADDED or REMOVED and explain the difference in counts; it exits 1 when
 counts differ without names, or when HEAD lacks BASE's last test (a cut log).
 `scripts/make_test_summary.sh` runs `test-all` by default; set
-`EFS_TEST_TARGET=test` or `test-long` to run one group. It writes
+`EFS_TEST_TARGET=test`, `test-long` or `test-slow` to run one group. It writes
 `timings.tsv`, slowest first, to keep the split honest. With
 `EFS_TEST_JOBS=8` it runs tests in a bounded pool, each with its own
 `TMPDIR`. Tests that use real processes, shutdown, RDMA, timing,
@@ -311,6 +312,9 @@ when some argument is a substring of its name, in the file's order
 (`./tests/test_meta_apply test_publish` runs `test_publish` and
 `test_publish_stale_then_retry`). An argument that matches no case exits 2,
 so a misspelling is not a silent pass. `test_wb_interface`, `test_open_interface` and `test_find_res_interface` take the same arguments.
+
+An fcstor005-class store (about 3,800 `fdatasync`/s, no gain from more writers) is not a valid host for
+`test-long` at eight copies ([K448](../status/k/K448.md)).
 
 Every `test-long` command has a row in `tests/budgets.tsv` (W160): the
 seconds it may take at `EFS_TEST_JOBS=8` on an 8-CPU host, the pool slots

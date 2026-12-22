@@ -21,8 +21,9 @@ static struct efs_inode lookup(int fd,efs_ino_t parent,const char *name)
     assert(!efs_send_msg(fd,EFS_MSG_INODE_LOOKUP,&q,sizeof(q)));
     uint8_t type;void *buf=NULL;uint32_t len=0;
     assert(!efs_recv_msg(fd,&type,&buf,&len));
-    assert(type==EFS_MSG_INODE_LOOKUP_REPLY && len==sizeof(struct efs_msg_inode_reply));
-    struct efs_msg_inode_reply *r=buf;
+    assert(type==EFS_MSG_INODE_LOOKUP_REPLY && len==sizeof(struct efs_msg_inode_lookup_reply));
+    struct efs_msg_inode_lookup_reply *lr=buf;assert(lr->parent_state<=EFS_LOOKUP_PARENT_ABSENT);
+    struct efs_msg_inode_reply *r=&lr->rpc;
     last_status=r->status;last_hint=r->primary_id;
     if(r->status!=EFS_INODE_RPC_OK){free(buf);return (struct efs_inode){0};}
     struct efs_inode row=r->inode;free(buf);return row;

@@ -395,6 +395,8 @@ struct bench_slot {
     uint32_t window; /* per-slot resident fragment bound; zero is append-only */
     int reading;
     double deadline;
+    bool count_limited;
+    uint32_t attempt_limit;
     uint32_t ci_base;
     uint32_t written;     /* chunks this slot has stored (across rounds) */
     uint32_t read_seq;
@@ -485,7 +487,8 @@ static void *slot_main(void *arg)
         pthread_cond_wait(&sl->release_cv, &sl->release_mu);
     pthread_mutex_unlock(&sl->release_mu);
     sl->start_us = efs_iostats_now_us();
-    while (now_sec() < sl->deadline) {
+    while (sl->count_limited ? sl->ops + sl->errors < sl->attempt_limit
+                             : now_sec() < sl->deadline) {
         uint32_t ci;
         if (sl->reading) {
             if (sl->written == 0)
@@ -509,9 +512,10 @@ static void *slot_main(void *arg)
     return NULL;
 }
 
-/* One ladder round: qd threads, each on its own slot, for time_sec. */
+/* One write or read phase at a single path count and queue depth. */
 static uint64_t run_round(struct bench_slot *slots, int reading, int npaths,
-                      int qd, double time_sec, uint32_t frag_len, int writer_stats)
+                      int qd, double time_sec, uint32_t phase_ops, uint32_t frag_len,
+                      int writer_stats)
 {
     pthread_t tids[BENCH_MAX_SLOTS];
     struct round_start start = { .mu = PTHREAD_MUTEX_INITIALIZER,
@@ -527,6 +531,8 @@ static uint64_t run_round(struct bench_slot *slots, int reading, int npaths,
         pthread_mutex_init(&slots[i].release_mu, NULL);
         pthread_cond_init(&slots[i].release_cv, NULL);
         slots[i].reading = reading;
+        slots[i].count_limited = phase_ops != 0;
+        slots[i].attempt_limit = phase_ops / qd + ((uint32_t)i < phase_ops % qd);
         slots[i].ops = 0;
         memset(slots[i].root_ops, 0, sizeof(slots[i].root_ops));
         slots[i].errors = 0;
@@ -536,6 +542,10 @@ static uint64_t run_round(struct bench_slot *slots, int reading, int npaths,
     efs_iostats_snapshot(&io0);
     int nds0 = ds_read(ds0);
     for (int i = 0; i < qd; i++) {
+        if (phase_ops && !slots[i].attempt_limit) {
+            tids[i] = 0;
+            continue;
+        }
         if (pthread_create(&tids[i], NULL, slot_main, &slots[i]) != 0) {
             slots[i].errors++;
             tids[i] = 0;
@@ -556,6 +566,8 @@ static uint64_t run_round(struct bench_slot *slots, int reading, int npaths,
     for (int i = 0; i < qd; i++) {
         pthread_mutex_lock(&slots[i].release_mu);
         slots[i].deadline = deadline;
+        if (!profiling)
+            slots[i].attempt_limit = 0;
         slots[i].release_us = release_us;
         slots[i].released = 1;
         pthread_cond_signal(&slots[i].release_cv);
@@ -588,7 +600,7 @@ static uint64_t run_round(struct bench_slot *slots, int reading, int npaths,
         ops += slots[i].ops;
         errors += slots[i].errors;
         samples += slots[i].lat.n;
-        if (!slots[i].ops) idle++;
+        if (!slots[i].ops && (!phase_ops || (uint32_t)i < phase_ops)) idle++;
         if (tids[i] && slots[i].start_us - release_us > max_start)
             max_start = slots[i].start_us - release_us;
     }
@@ -665,7 +677,9 @@ static void bench_export_tree_rm(struct efsd_server *s)
     }
 }
 
-static int run_data_bench(struct efsd_server *s, double time_sec, int qd, int ceiling, uint32_t window, const char *rw, int full_paths, int writer_stats)
+static int run_data_bench(struct efsd_server *s, double time_sec, uint32_t phase_ops,
+                          int qd, int ceiling, uint32_t window, const char *rw,
+                          int full_paths, int writer_stats)
 {
     uint32_t npaths_total = s->storage_path_count;
     if (npaths_total == 0 || npaths_total > EFS_MAX_STORAGE_PATHS) {
@@ -718,9 +732,13 @@ static int run_data_bench(struct efsd_server *s, double time_sec, int qd, int ce
     }
     uint32_t frag_len = server_frag_len(ex, (efs_ino_t)0xBEEF0000u);
 
-    printf("bench data paths=1..%u time_s=%.3f writers=%d direct_io=on sync=%s "
+    printf("bench data paths=1..%u ", npaths_total);
+    if (phase_ops)
+        printf("ops_per_phase=%u ", phase_ops);
+    else
+        printf("time_s=%.3f ", time_sec);
+    printf("writers=%d direct_io=on sync=%s "
            "frag_bytes=%u selected_qd=%d window_per_slot=%u (0=append-only)\n",
-           npaths_total, time_sec,
            s->nwriters, s->bench_sync ? "on" : "off", frag_len, qd, window);
     fflush(stdout);
 
@@ -776,11 +794,11 @@ static int run_data_bench(struct efsd_server *s, double time_sec, int qd, int ce
         if (strcmp(rw, "read"))
             for (int q = first_q; q <= last_q; q++)
                 errors += run_round(slots, 0, (int)np, qd ? qd : bench_qds[q],
-                                    time_sec, frag_len, writer_stats);
+                                    time_sec, phase_ops, frag_len, writer_stats);
         if (strcmp(rw, "write"))
             for (int q = first_q; q <= last_q; q++)
                 errors += run_round(slots, 1, (int)np, qd ? qd : bench_qds[q],
-                                    time_sec, frag_len, writer_stats);
+                                    time_sec, phase_ops, frag_len, writer_stats);
 path_done:
         server_writer_pool_stop(s);
         /* Bound scratch use: next path count rewrites from empty. */
@@ -816,6 +834,15 @@ static void lat_report(const char *tag, struct lat_vec *lv, uint64_t ops,
            (double)ops * op_bytes / (1 << 20) / wall,
            (unsigned long long)errors);
     fflush(stdout);
+}
+
+/* A store that will not open is a failed run: one BENCH_FAIL line, like the phases. */
+static int meta_open_fail(const char *store, const char *path, int err)
+{
+    printf("BENCH_FAIL kind=meta phase=open store=%s errno=%d (%s) path=%s\n",
+           store, err, strerror(err), path);
+    fflush(stdout);
+    return 1;
 }
 
 static int run_meta_bench(struct efsd_server *s, double time_sec, int ceiling)
@@ -857,8 +884,9 @@ static int run_meta_bench(struct efsd_server *s, double time_sec, int ceiling)
     struct efs_kv_lsm_cfg cfg={EFS_KV_LSM_SYNC,0,0,0};
     struct efs_kv *kv = efs_kv_lsm_open(kvdir, &cfg);
     if (!kv) {
+        int err = errno;
         fprintf(stderr, "bench: kv open %s failed\n", kvdir);
-        return 1;
+        return meta_open_fail("kv", kvdir, err);
     }
     uint64_t ops = 0, errors = 0, total_errors = 0;
     double t0 = now_sec();
@@ -931,8 +959,9 @@ static int run_meta_bench(struct efsd_server *s, double time_sec, int ceiling)
     /* Raft log: appends that fsync at QD 1, then batches behind one fsync. */
     struct efs_raft_disk *rd = efs_raft_disk_open(raftdir, EFS_RAFT_DISK_SYNC);
     if (!rd) {
+        int err = errno;
         fprintf(stderr, "bench: raft disk open %s failed\n", raftdir);
-        return 1;
+        return meta_open_fail("raft", raftdir, err);
     }
     struct efs_raft_store *rst = efs_raft_disk_group(rd, 0);
     if (!rst) {
@@ -1045,7 +1074,8 @@ static int run_meta_bench(struct efsd_server *s, double time_sec, int ceiling)
 }
 
 static int run_local_bench(struct efsd_server *s, const char *kind,
-                           double time_sec, int qd, int ceiling, uint32_t window, const char *rw, int full_paths, int writer_stats)
+                           double time_sec, uint32_t phase_ops, int qd, int ceiling,
+                           uint32_t window, const char *rw, int full_paths, int writer_stats)
 {
     if (!s || !kind || time_sec <= 0.0) {
         fprintf(stderr, "bench: invalid args (kind data|meta, --time > 0)\n");
@@ -1072,7 +1102,7 @@ static int run_local_bench(struct efsd_server *s, const char *kind,
 
     int rc;
     if (strcmp(kind, "data") == 0)
-        rc = run_data_bench(s, time_sec, qd, ceiling, window, rw, full_paths, writer_stats);
+        rc = run_data_bench(s, time_sec, phase_ops, qd, ceiling, window, rw, full_paths, writer_stats);
     else if (strcmp(kind, "meta") == 0)
         rc = run_meta_bench(s, time_sec, ceiling);
     else {
@@ -1088,9 +1118,11 @@ static int run_local_bench(struct efsd_server *s, const char *kind,
     return rc;
 }
 
-static void local_usage(const char *prog)
+static void local_usage(FILE *out, const char *prog)
 {
-    efs_cli_help(stderr,prog,"data");
+    efs_cli_help(out, prog, "data");
+    fputs("  --ops N               Data operation attempts per phase and queue depth; "
+          "omit --time.\n", out);
 }
 
 static int local_storage_arg(struct efsd_server *s, const char *arg)
@@ -1110,20 +1142,37 @@ static int local_storage_arg(struct efsd_server *s, const char *arg)
     return s->storage_path_count == before ? -1 : 0;
 }
 
+/* Writes carry their chunk index or overwrite count across the depth ladder. */
+static bool data_ops_fit(uint32_t ops, int qd, uint32_t window, const char *rw)
+{
+    if (!ops || !strcmp(rw, "read"))
+        return true;
+    uint64_t writes = 0;
+    if (qd) {
+        writes = ops / qd + (ops % qd != 0);
+    } else {
+        for (int i = 0; i < BENCH_NQDS; i++)
+            writes += ops / bench_qds[i] + (ops % bench_qds[i] != 0);
+    }
+    return window ? writes <= UINT32_MAX - window : writes <= BENCH_CI_SPAN;
+}
+
 int efs_bench_local_main(int argc, char **argv)
 {
-    if (efs_help_requested(argc,argv)) { efs_cli_help(stdout,argv[0],"data");return 0; }
+    if (efs_help_requested(argc, argv)) { local_usage(stdout, argv[0]); return 0; }
     struct efsd_server s = {0};
     s.nwriters = -1;
     s.listen_fd = -1;
     const char *kind = NULL;
     double duration = 10.0;
+    bool have_time = false;
+    uint32_t phase_ops = 0;
     int qd = 0, ceiling = 1, full_paths = 0, writer_stats = 0;
     const char *rw = "both", *write_mode = NULL;
     uint32_t window = 0;
     for (int i = 1; i < argc; i++) {
         const char *opt = argv[i];
-        if (!strcmp(opt, "--help")) { local_usage(argv[0]); return 0; }
+        if (!strcmp(opt, "--help")) { local_usage(stderr, argv[0]); return 0; }
         if (!strcmp(opt, "--sync")) { s.bench_sync = 1; continue; }
         if (!strcmp(opt, "--writer-stats")) { writer_stats = 1; continue; }
         if (!strcmp(opt, "--full-paths")) { full_paths = 1; continue; }
@@ -1151,9 +1200,17 @@ int efs_bench_local_main(int argc, char **argv)
             if (!*value || strlen(value) >= sizeof(s.meta_storage)) goto invalid;
             strcpy(s.meta_storage, value);
         } else if (!strcmp(opt, "--time")) {
+            have_time = true;
             errno = 0; duration = strtod(value, &end);
             if (errno || end == value || *end || !isfinite(duration) || duration <= 0)
                 goto invalid;
+        } else if (!strcmp(opt, "--ops")) {
+            errno = 0;
+            unsigned long n = strtoul(value, &end, 10);
+            if (errno || value[0] < '0' || value[0] > '9' || *end ||
+                n < 1 || n > UINT32_MAX)
+                goto invalid;
+            phase_ops = (uint32_t)n;
         } else if (!strcmp(opt, "--window")) {
             errno = 0; unsigned long n = strtoul(value, &end, 10);
             if (errno || end == value || *end || n < 1 || n > BENCH_CI_SPAN || *value == '-')
@@ -1171,6 +1228,8 @@ int efs_bench_local_main(int argc, char **argv)
             s.nwriters = (int)n;
         } else goto invalid;
     }
+    if (phase_ops && (!kind || strcmp(kind, "data") || have_time ||
+                      !data_ops_fit(phase_ops, qd, window, rw))) goto invalid;
     if ((write_mode && ((strcmp(kind ? kind : "", "data") != 0) ||
         (!strcmp(write_mode, "overwrite") && !window) ||
         (!strcmp(write_mode, "create") && window))) ||
@@ -1180,12 +1239,12 @@ int efs_bench_local_main(int argc, char **argv)
         (!strcmp(kind, "data") || !s.meta_storage[0]))) goto invalid;
     pthread_mutex_init(&s.lock, NULL);
     pthread_cond_init(&s.export_idle_cv, NULL);
-    int rc = run_local_bench(&s, kind, duration, qd, ceiling, window, rw, full_paths, writer_stats);
+    int rc = run_local_bench(&s, kind, duration, phase_ops, qd, ceiling, window, rw, full_paths, writer_stats);
     pthread_cond_destroy(&s.export_idle_cv);
     pthread_mutex_destroy(&s.lock);
     return rc;
 invalid:
     fprintf(stderr, "Invalid local benchmark arguments\n");
-    local_usage(argv[0]);
+    local_usage(stderr, argv[0]);
     return 1;
 }

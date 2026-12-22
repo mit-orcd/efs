@@ -146,9 +146,10 @@ for text in ('', 'gate started\n', 'TOTAL 0 FAIL 1 NOTRUN 0 STATUS FAIL (build f
     assert rc == 2 and 'did not pass' not in out, (text, out)
 # the seeded file parses and names tests that exist
 root = Path(__file__).resolve().parents[1]
-for test, why in T.known_rows(root / 'tests/known_env_failures.tsv', 'xefs2'):
+for test, why in T.known_rows(root / 'tests/known_env_failures.tsv', 'xefs3'):
     assert (root / 'tests' / f'{test}.py').exists() and why, test
-assert len(T.known_rows(root / 'tests/known_env_failures.tsv', 'xefs2')) == 5
-# xefs1 has the ASan/UBSan runtimes: a failure of those tests there is real
-assert [t for t, _ in T.known_rows(root / 'tests/known_env_failures.tsv', 'xefs1')] == ['test_k160_hosted_slot']
+assert len(T.known_rows(root / 'tests/known_env_failures.tsv', 'xefs3')) == 5
+# xefs1 and xefs2 have the sanitizer runtimes (Dec 18 probe): a failure of those tests there is real
+assert T.known_rows(root / 'tests/known_env_failures.tsv', 'xefs1') == []
+assert T.known_rows(root / 'tests/known_env_failures.tsv', 'xefs2') == []
 print('test_compare: every kind, expected FAIL lines, difference, known, test counts and summary.txt PASS')

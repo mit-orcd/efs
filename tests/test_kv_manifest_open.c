@@ -10,6 +10,8 @@
 #include <assert.h>
 #include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -38,6 +40,28 @@ static FILE *fault_fopen(const char *path, const char *mode);
 static char *fault_fgets(char *s, int n, FILE *f);
 static int fault_ferror(FILE *f);
 
+/* K353: segment opens fail with an injected errno (kv_seg.c is compiled into this unit; its symbols replace the library's). */
+static int f_seg_errno;
+static int fault_open(const char *path, int flags, ...)
+{
+    size_t n = strlen(path);
+    mode_t m = 0;
+
+    if (f_seg_errno && flags == O_RDONLY && n > 4 && strcmp(path + n - 4, ".sst") == 0) {
+        errno = f_seg_errno;
+        return -1;
+    }
+    if (flags & O_CREAT) {
+        va_list ap;
+        va_start(ap, flags);
+        m = (mode_t)va_arg(ap, int);
+        va_end(ap);
+    }
+    return open(path, flags, m);
+}
+#define open fault_open
+#include "../src/kv/kv_seg.c"
+#undef open
 #define fopen fault_fopen
 #define fgets fault_fgets
 #define ferror fault_ferror
@@ -203,6 +227,39 @@ static void refused(const char *name, int open_errno, int read_at)
     f_open_errno = 0;
     f_read_at = 0;
     f_read_err = 0;
+    check_refused(kv);
+}
+
+/* K353: a segment the MANIFEST lists cannot be opened (EMFILE, ENFILE, EIO-class): the member refuses to start
+ * and says which errno; it never starts with fewer segments, and deletes no file. */
+static void seg_open_refused(const char *name, int e, const char *text)
+{
+    char logp[EFS_TEST_PATH + 16], buf[4096] = "";
+    struct efs_kv *kv;
+    int saved, lf;
+    FILE *f;
+
+    g_case = name;
+    build_store();
+    snapshot_segs();
+    snprintf(logp, sizeof(logp), "%s/stderr.log", g_root);
+    lf = open(logp, O_CREAT | O_TRUNC | O_WRONLY, 0600);
+    assert(lf >= 0);
+    fflush(stderr);
+    saved = dup(2);
+    dup2(lf, 2);
+    f_seg_errno = e;
+    kv = open_store();
+    f_seg_errno = 0;
+    fflush(stderr);
+    dup2(saved, 2);
+    close(saved);
+    close(lf);
+    f = fopen(logp, "r");
+    assert(f);
+    buf[fread(buf, 1, sizeof(buf) - 1, f)] = 0;
+    fclose(f);
+    CHECK(strstr(buf, text) != NULL, "the refusal names the errno");
     check_refused(kv);
 }
 
@@ -496,6 +553,115 @@ static void control_log_without_manifest_replays(void)
     }
 }
 
+static void write_manifest_bytes(const char *content, size_t len)
+{
+    char m[EFS_TEST_PATH + 64];
+    FILE *f;
+
+    snprintf(m, sizeof(m), "%s/MANIFEST", g_dir);
+    f = fopen(m, "wb");
+    assert(f != NULL);
+    if (len > 0)
+        assert(fwrite(content, 1, len, f) == len);
+    assert(fclose(f) == 0);
+}
+
+/* Case 2 (thread 613): MANIFEST replaced by a directory (EISDIR on Linux). */
+static void manifest_is_dir_refused(void)
+{
+    char m[EFS_TEST_PATH + 64];
+    struct efs_kv *kv;
+
+    g_case = "MANIFEST is a directory (EISDIR)";
+    build_store();
+    snapshot_segs();
+    snprintf(m, sizeof(m), "%s/MANIFEST", g_dir);
+    assert(unlink(m) == 0);
+    assert(mkdir(m, 0700) == 0);
+    kv = open_store();
+    CHECK(kv == NULL, "open refused when MANIFEST is a directory");
+    if (kv)
+        efs_kv_lsm_close(kv);
+    CHECK(segs_intact(), "every segment file still there, same size");
+    assert(rmdir(m) == 0);
+}
+
+/* Case 3 (thread 613): 0-byte MANIFEST and header without trailing newline. */
+static void manifest_empty_and_header_no_nl_refused(void)
+{
+    struct efs_kv *kv;
+
+    g_case = "0-byte MANIFEST";
+    build_store();
+    snapshot_segs();
+    write_manifest_bytes("", 0);
+    kv = open_store();
+    CHECK(kv == NULL, "open refused on 0-byte MANIFEST");
+    if (kv)
+        efs_kv_lsm_close(kv);
+    CHECK(segs_intact(), "every segment file still there, same size");
+
+    g_case = "MANIFEST header without trailing newline";
+    build_store();
+    snapshot_segs();
+    write_manifest_bytes("KVLSM2 5 14", 11);
+    kv = open_store();
+    CHECK(kv == NULL, "open refused on header without newline");
+    if (kv)
+        efs_kv_lsm_close(kv);
+    CHECK(segs_intact(), "every segment file still there, same size");
+}
+
+/* Case 4 (thread 613): wrong version prefix and unknown capability bit. */
+static void manifest_wrong_version_and_cap_refused(void)
+{
+    struct efs_kv *kv;
+
+    g_case = "MANIFEST wrong version (KVLSM1)";
+    build_store();
+    snapshot_segs();
+    write_manifest_bytes("KVLSM1 5 14\n", 12);
+    kv = open_store();
+    CHECK(kv == NULL, "open refused on KVLSM1");
+    if (kv)
+        efs_kv_lsm_close(kv);
+    CHECK(segs_intact(), "every segment file still there, same size");
+
+    g_case = "MANIFEST unknown capability bit (64)";
+    build_store();
+    snapshot_segs();
+    write_manifest_bytes("KVLSM2 5 64\n", 12);
+    kv = open_store();
+    CHECK(kv == NULL, "open refused on unknown capability bit");
+    if (kv)
+        efs_kv_lsm_close(kv);
+    CHECK(segs_intact(), "every segment file still there, same size");
+}
+
+/* Case 5 (thread 613): mid-row truncation ("0 ") after a valid header. */
+static void manifest_mid_row_cut_refused(void)
+{
+    char m[EFS_TEST_PATH + 64], hdr[128], buf[160];
+    FILE *f;
+    struct efs_kv *kv;
+
+    g_case = "MANIFEST mid-row cut (\"0 \")";
+    build_store();
+    snapshot_segs();
+    snprintf(m, sizeof(m), "%s/MANIFEST", g_dir);
+    f = fopen(m, "rb");
+    assert(f != NULL);
+    assert(fgets(hdr, sizeof(hdr), f) != NULL);
+    fclose(f);
+    snprintf(buf, sizeof(buf), "%s0 ", hdr);
+    write_manifest_bytes(buf, strlen(buf));
+    kv = open_store();
+    CHECK(kv == NULL, "open refused on mid-row cut");
+    if (kv)
+        efs_kv_lsm_close(kv);
+    CHECK(segs_intact(), "every segment file still there, same size");
+}
+
 int main(void)
 {
     efs_test_path(g_root, sizeof(g_root), "efs-kv-manifest-open-XXXXXX");
@@ -513,7 +679,13 @@ int main(void)
     refused("EMFILE on open (injected)", EMFILE, 0);
     refused("read error in the middle of MANIFEST", 0, 3);
     eacces_real();
+    seg_open_refused("segment open EMFILE", EMFILE, "Too many open files (errno 24)");
+    seg_open_refused("segment open ENFILE", ENFILE, "errno 23");
     manifest_cut_cases();
+    manifest_is_dir_refused();
+    manifest_empty_and_header_no_nl_refused();
+    manifest_wrong_version_and_cap_refused();
+    manifest_mid_row_cut_refused();
 
     if (failures) {
         fprintf(stderr, "test_kv_manifest_open: %d failure(s)\n", failures);

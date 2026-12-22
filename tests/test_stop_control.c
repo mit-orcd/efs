@@ -14,6 +14,7 @@ static int test_unlock(pthread_rwlock_t *gate);
 #undef pthread_rwlock_unlock
 #include <assert.h>
 #include <signal.h>
+#include <sys/file.h>
 #include "test_tmpdir.h"
 
 struct admission_hook {
@@ -159,6 +160,8 @@ static void acquisition_errors(void)
     __atomic_store_n(&g_stop.quiesce,0,__ATOMIC_RELEASE);hook_destroy(&h);
 }
 static int mode, released, calls, forced;
+static int ended;
+static void end_client(void){__atomic_add_fetch(&ended,1,__ATOMIC_RELEASE);}
 static int drain(uint64_t deadline,int force)
 {
     assert(deadline);
@@ -180,6 +183,7 @@ int main(void)
     assert(!efs_stop_path("/tmp/nonexistent/../efs-target/",first,sizeof(first)));
     assert(!efs_stop_path("/tmp/./efs-target",second,sizeof(second)));
     assert(!strcmp(first,second));
+    efs_stop_exit_callback=end_client;
     assert(!efs_stop_start(mount,drain));
     struct stat st;assert(!stat(g_stop.path,&st));
     assert((st.st_mode&0777)==0600);
@@ -212,7 +216,10 @@ int main(void)
     __atomic_store_n(&mode,0,__ATOMIC_RELEASE);
     assert(!efs_stop_client(mount,"DRAIN\n"));
     assert(!efs_stop_client(mount,"RESUME\n"));
+    assert(!__atomic_load_n(&ended,__ATOMIC_ACQUIRE)); /* DRAIN never ends the client */
     assert(!efs_stop_client(mount,"FORCE\n"));assert(forced==1);
+    while(!__atomic_load_n(&ended,__ATOMIC_ACQUIRE))usleep(1000); /* K431: answered OK, then the client ends itself, once */
+    assert(__atomic_load_n(&ended,__ATOMIC_ACQUIRE)==1);
     assert(!efs_stop_mutation_enter());
     assert(!efs_stop_client(mount,"RESUME\n"));
     /* Returning the FUSE callback does not finish a parked admission. */
@@ -231,10 +238,10 @@ int main(void)
     assert(!efs_stop_client(mount,"DRAIN\n"));
     efs_stop_detach();
     saved=__atomic_load_n(&calls,__ATOMIC_RELAXED);
-    assert(!access(g_stop.path,F_OK));
-    assert(efs_stop_client(mount,"DRAIN\n")==1);
-    assert(efs_stop_client(mount,"FORCE\n")==1);
-    assert(efs_stop_client(mount,"RESUME\n")==1);
+    assert(access(g_stop.path,F_OK)!=0); /* K425: the name is free once the loop has ended */
+    assert(efs_stop_client(mount,"DRAIN\n")==3);
+    assert(efs_stop_client(mount,"FORCE\n")==3);
+    assert(efs_stop_client(mount,"RESUME\n")==3);
     assert(saved==__atomic_load_n(&calls,__ATOMIC_RELAXED));
     efs_stop_finish();
     assert(access(g_stop.path,F_OK)!=0);
@@ -250,13 +257,70 @@ int main(void)
         assert(!efs_stop_start(mount,drain));
         assert(!access(record,F_OK) && !access(g_stop.path,F_OK));
         efs_stop_detach();
-        assert(efs_stop_client(mount,"DRAIN\n")==1);
-        assert(efs_stop_client(mount,"FORCE\n")==1);
+        assert(efs_stop_client(mount,"DRAIN\n")==3);
+        assert(efs_stop_client(mount,"FORCE\n")==3);
         assert(!__atomic_load_n(&g_stop.requested,__ATOMIC_ACQUIRE));
         efs_stop_finish();
         efs_stop_exit(rc,rc ? "unclean" : NULL);
         assert(access(record,F_OK)!=0 && access(g_stop.path,F_OK)!=0);
     }
+    /* K425: a mount started after our unmount owns the name; our finish must not remove it. */
+    assert(!efs_stop_start(mount,drain));
+    char name[sizeof(g_stop.path)];strcpy(name,g_stop.path);
+    efs_stop_detach();
+    assert(access(name,F_OK)!=0);
+    struct sockaddr_un later={.sun_family=AF_UNIX};
+    strcpy(later.sun_path,name);
+    int fresh=socket(AF_UNIX,SOCK_STREAM,0);
+    assert(fresh>=0 && !bind(fresh,(struct sockaddr *)&later,sizeof(later)) && !listen(fresh,1));
+    struct stat nb,na;assert(!lstat(name,&nb));
+    efs_stop_finish();efs_stop_exit(0,NULL);
+    assert(!lstat(name,&na) && nb.st_ino==na.st_ino);
+    close(fresh);unlink(name);
+    /* K425 O3: HOLD parks a connection (no reply, nothing closed) up to the cap; the
+     * fifth is refused at once; a hung-up waiter is reaped before the count; finish
+     * does not wait for parked connections and leaves them open. */
+    assert(!efs_stop_start(mount,drain));
+    struct sockaddr_un sa={.sun_family=AF_UNIX};strcpy(sa.sun_path,g_stop.path);
+    char lockname[sizeof(sa.sun_path)];strcpy(lockname,sa.sun_path);strcpy(lockname+strlen(lockname)-5,".lock");
+    int held[EFS_STOP_PARK+1];
+    for(int i=0;i<EFS_STOP_PARK;i++) {
+        held[i]=socket(AF_UNIX,SOCK_STREAM,0);
+        assert(held[i]>=0 && !connect(held[i],(struct sockaddr *)&sa,sizeof(sa)) && send(held[i],"HOLD\n",5,0)==5);
+    }
+    int extra=socket(AF_UNIX,SOCK_STREAM,0);
+    assert(!connect(extra,(struct sockaddr *)&sa,sizeof(sa)) && send(extra,"HOLD\n",5,0)==5);
+    char buf[16]={0};assert(recv(extra,buf,sizeof(buf)-1,0)>0 && !strcmp(buf,"BUSY\n"));
+    close(extra);
+    for(int i=0;i<EFS_STOP_PARK;i++) {struct pollfd q={.fd=held[i],.events=POLLIN};assert(poll(&q,1,50)==0);}
+    close(held[0]);
+    extra=socket(AF_UNIX,SOCK_STREAM,0);
+    assert(!connect(extra,(struct sockaddr *)&sa,sizeof(sa)) && send(extra,"HOLD\n",5,0)==5);
+    {struct pollfd q={.fd=extra,.events=POLLIN};assert(poll(&q,1,200)==0);}
+    /* a start against a serving name waits out the 1 s bound, refuses, and leaves it serving */
+    {int lk=open(lockname,O_RDWR|O_CREAT,0600);assert(lk>=0 && !flock(lk,LOCK_EX));
+     char said[512]=""; fflush(stderr); int keep=dup(2); FILE *cap=tmpfile(); assert(cap && keep>=0 && dup2(fileno(cap),2)>=0);
+     assert(efs_stop_start(mount,drain)==-1); /* another start holds the lock: refused at once */
+     fflush(stderr); dup2(keep,2); close(keep); rewind(cap); assert(fgets(said,sizeof(said),cap)); fclose(cap);
+     assert(strstr(said,"another efs-fuse is starting"));
+     close(lk);}
+    /* a lock that cannot be opened says why (strerror), not "starting": the lock path is a directory */
+    {char said[512]=""; unlink(lockname); assert(!mkdir(lockname,0700)); fflush(stderr); int keep=dup(2); FILE *cap=tmpfile();
+     assert(cap && keep>=0 && dup2(fileno(cap),2)>=0);
+     assert(efs_stop_start(mount,drain)==-1);
+     fflush(stderr); dup2(keep,2); close(keep); rewind(cap); assert(fgets(said,sizeof(said),cap)); fclose(cap);
+     assert(!strstr(said,"starting") && strstr(said,"cannot open the start lock") && strstr(said,strerror(EISDIR)));
+     assert(!rmdir(lockname));}
+    /* --stop without the mount's $TMPDIR: the message names the socket path it tried, rc 3 */
+    {char said[512]="",other[PATH_MAX]; snprintf(other,sizeof(other),"%s-other",mount);
+     char want[sizeof(((struct sockaddr_un *)0)->sun_path)]; assert(!efs_stop_path(other,want,sizeof(want)));
+     fflush(stderr); int keep=dup(2); FILE *cap=tmpfile(); assert(cap && keep>=0 && dup2(fileno(cap),2)>=0);
+     assert(efs_stop_client(other,"DRAIN\n")==3);
+     fflush(stderr); dup2(keep,2); close(keep); rewind(cap); assert(fgets(said,sizeof(said),cap)); fclose(cap);
+     assert(strstr(said,want) && strstr(said,"cannot reach the control socket"));}
+    efs_stop_detach();efs_stop_finish();efs_stop_exit(0,NULL);
+    for(int i=1;i<EFS_STOP_PARK;i++) {struct pollfd q={.fd=held[i],.events=POLLIN};assert(poll(&q,1,50)==0);close(held[i]);}
+    close(extra);
     rmdir(mount);
     /* Path derivation: $TMPDIR (trailing '/' dropped), else /tmp; an
      * endpoint that does not fit sun_path is refused, never truncated. */

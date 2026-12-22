@@ -5,7 +5,7 @@ Generated page: any source change that adds, renames or moves a diagnostic key m
 
 Look a log key or `rc` up here, then `graphify explain <Component>`. Scanned: every `.c` and `.h` under `src/` and `include/`; the calls `fprintf(stderr, "...")` and `efs_telemetry_log(level, "...")` (the other `*log*` functions take no literal key or are not diagnostics). A key is the leading `word-word` token of the literal, followed by a space or `:`. Recurring failures have a route that says what the line proves: [failure routes](failure-routes.md).
 
-Found: 155 diagnostic keys in 376 (key, function) rows, 36 error codes; 465 `fprintf(stderr` calls carry no key and are not listed.
+Found: 156 diagnostic keys in 380 (key, function) rows, 36 error codes; 466 `fprintf(stderr` calls carry no key and are not listed.
 
 ## Error codes
 
@@ -95,6 +95,9 @@ Found: 155 diagnostic keys in 376 (key, function) rows, 36 error codes; 465 `fpr
 | `efs-fuse` | `src/client/inode_rpc.c` | `efs_client_receipt_collector_start` | `client/inode_rpc` |
 | `efs-fuse` | `src/client/node_cache.c` | `efs_client_conn_get` | `client/node_cache` |
 | `efs-fuse` | `src/client/stage_evict.c` | `stage_evict_main` | `client/stage_evict` |
+| `efs-fuse` | `src/client/stop_control.h` | `efs_stop_client` | `client/stop_control` |
+| `efs-fuse` | `src/client/stop_control.h` | `efs_stop_detach` | `client/stop_control` |
+| `efs-fuse` | `src/client/stop_control.h` | `efs_stop_start` | `client/stop_control` |
 | `efs-mgmt` | `src/mgmt/efs_mgmt.c` | `cmd_settings` | `mgmt/efs_mgmt` |
 | `efs-mgmt` | `src/mgmt/efs_mgmt.c` | `main` | `mgmt/efs_mgmt` |
 | `efs-mgmt` | `src/mgmt/efs_mgmt.c` | `mgmt_identify` | `mgmt/efs_mgmt` |
@@ -153,6 +156,7 @@ Found: 155 diagnostic keys in 376 (key, function) rows, 36 error codes; 465 `fpr
 | `kv-lsm` | `src/kv/kv_lsm.c` | `manifest_load` | `kv/kv_lsm` |
 | `kv-lsm` | `src/kv/kv_lsm.c` | `manifest_lost_check` | `kv/kv_lsm` |
 | `kv-lsm` | `src/kv/kv_lsm_internal.h` | `lsm_lock` | `kv/kv_lsm_internal` |
+| `kv-seg` | `src/kv/kv_seg.c` | `kv_seg_open` | `kv/kv_seg` |
 | `kv-snap` | `src/kv/kv_snap.c` | `import_barrier_item` | `kv/kv_snap` |
 | `lookup-reply` | `src/client/efs_fuse/lookup.c` | `lookup_reply_barrier` | `client/efs_fuse.lookup` |
 | `mtime-pin` | `src/client/write.c` | `efs_client_mtime_pin` | `client/write` |

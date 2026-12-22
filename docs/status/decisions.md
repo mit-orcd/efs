@@ -29,6 +29,191 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+## D182 — A session cleans only its own earlier runs on a host; anything else needs the owner's approval by exact path (user, Dec 22)
+
+Through the approvals desk, relayed by fable. To item 12 the user typed, verbatim: "12: yes", and added: "an agent should clean their own run, sharing a host doesn't mean sharing a run".
+
+Tracker rule CLEAN-IN now reads: "After check-out, clean nothing that is not your own: remove only stores, mounts, logs and binaries that this same session created in an earlier run on this host. Remove nothing at release; keep and reuse source trees. Anything else is removed only on the owner's approval by exact path."
+
+Effect: it replaces "clean earlier runs" in briefs and gate templates, and the next holder no longer removes another commit's stage directories.
+
+## D181 — A branch is deleted once the code, evidence or decisions it holds are committed on devel (user, Dec 22)
+
+Through the approvals desk, relayed by fable. On item 8, groups A to E (48 unmerged branches, list in `review-20261217/out/unmerged-branches-20261222.md`), the user typed, verbatim: "we delete when evidence or code or decisions related are commited to git", and to the desk's restatement: "yes, that is the general rule".
+
+Effect: no per-branch question to the user. Until its content is on devel, a branch stays. Fable's application, marked as fable's: the branch that served a row goes in the same wave that closes the row or records its finding; a branch whose content is not on devel is never deleted to tidy up; branches of Astra, Grok, Codex and the two the user named (lucid-raman, tracker-style) are not covered. The 8F yes (17 named branches) stands as given.
+
+## D180 — EFS follows POSIX strictly, except where Linux implements a feature less strictly; P23 is not a limit (user, Dec 22)
+
+Through the approvals desk, relayed by fable. To item 10 (P23 of the [POSIX page](../using/alpha-1.0-posix.md), "Limitation (proposed)") the user typed, verbatim: "10: if posix is stricter than linux, then we design how linux has implemented it", and then: "efs is strictly posix compliant unless linux has implemented the related feature weaker, does that make sense?"
+
+The rule in fable's words, marked as fable's until the user confirms the wording: EFS follows POSIX strictly; where Linux implements a feature less strictly than POSIX, EFS follows Linux. It never applies in the other direction: EFS being laxer or stricter than Linux is a defect.
+
+Effect: P23 is not accepted as a limit; its two gaps are defects [K450](k/K450.md) (CAP_FOWNER) and [K451](k/K451.md) (export-root times), 1.2, not blocking.
+
+## D179 — The six files reserved for Astra's four stopped workers are released (user, Dec 22)
+
+Through the approvals desk, relayed by fable. Asked "Release the files reserved by the four stopped workers (src/client/write.c, client_internal.h, put_ticket_owner.c, src/server/handler.c, metadata_reply.h, src/server/raft_host.c)?", the user typed, verbatim: "9: yes".
+
+Unchanged: the four workers stay stopped; their checkouts are not touched; none of their uncommitted work is taken or merged.
+
+Ownership (fable's ruling, one owner per file at a time):
+
+- `src/client/write.c`, `src/client/client_internal.h`, `src/client/put_ticket_owner.c`: the tech lead's, first for K403 (branch claude/k403-latch-2), then K439 and the pwrite -14 case of K446, in one fixer session; Astra's 1.1 client work (K445 admission, payload-only fragment files) codes on them only after K403 lands. K213 and the times fixes do not start in them yet.
+- `src/server/handler.c`, `src/common/metadata_reply.h`, `src/server/raft_host.c`: Astra's metadata track (standalone metadata start). The tech lead's rows that need them (K126, K342, K436) wait; private never-landed diagnostics in them stay allowed.
+
+## D178 — 2^32 items per node is a metadata-only target in alpha 1.1 (user, Dec 22)
+
+Through the approvals desk (session "Approvals: what waits on Mike"), relayed by fable. Asked "Is 2^32 items per node a metadata-only target in 1.1?" (D166 item 10), the user typed, verbatim: "yes: Is 2^32 items per node a metadata-only target in 1.1?"
+
+Effect (fable's reading, marked as such): the scale target is measured in 1.1 on the metadata database alone (the standalone metadata cluster of D173, no FUSE client, no fragment stores); it adds no data-path obligation to 1.1. No run is owed now; the measurement plan belongs to the metadata track after the standalone start and the M2/M3 benchmark figures. Narrows D161.
+
+## D177 — ORCD home for small things; everything else on ORCD scratch (user, Dec 21)
+
+Relayed by fable. The user's words, typed in fable's session: "for smallish amounts we use ~/efs/ for everything else ~/orcd/scratch/efs/"
+
+Effect (amends D114's "source and compiling" row for fcstor):
+
+- The ORCD home (`~`, nfs001, about 1,125k files hard limit per user) holds small things only, under `~/efs/`.
+- Source trees, build trees, reference trees and other large data go under `~/orcd/scratch/efs/` (a symlink to /orcd/scratch/orcd/001/erbmi1, served by fstor004.ib). It is mounted on node9900 and fstor007; not on fcstor003 or fcstor011.
+- On fcstor hosts, until the user says where large things go there, trees stay inside the run's own `/data1/NN/<run>/`.
+- The reference tree of devel 901f874c5af7 is at `~/orcd/scratch/efs/src/901f874c5af7-ref` (read-only, with MANIFEST; copy it, check with `md5sum -c MANIFEST`, then apply the patch).
+
+## D176 — Hosts are tagged good for I/O; efs1-3 take only work light on I/O (user, Dec 21)
+
+Relayed by fable. The user's words, typed in fable's session, answering the full VM disks: "across fstor007, node9900, node9901 and fcstor003-015 there must be a different node available, use efs1-3 only for stuff thats not io heavy (volume and thriughput), maybe something to tag also to efs tracker hosts, whch are good for io or not".
+
+Effect:
+
+- The tracker gives each host `io`: 1 for fstor007, node9900, node9901, fcstor003-015, amd, intel1 and intel2; 0 for efs1-3, xefs1-6, aefs1-6, nuc, xorinox and windows. `GET /api/free?io=1` lists only I/O hosts.
+- The activities performance and fill are marked I/O and are refused on a host with `io` 0.
+- Work that writes volume (store fills, many-mount loops, mount loops with data, large source builds kept around) goes to an I/O host, shared by activity (D175).
+- efs1-3 keep light work: netem cases with small stores, errno cells, sanitizer builds that fit. Freeing their disks is not asked for now; removal there still needs the user's yes by path.
+
+## D175 — Hosts are shared by activity: only performance, profiling and fill work needs a host alone (user, Dec 21)
+
+Relayed by fable. The user's words, typed in fable's session: "unless we are doing performance related work, or profiling, cluster work and compile, or tsan and things like that, this can all go in parallel even if the hosts are already used. ... it's important that agents don't disturb work, that's actually working with a running cluster. but if one agent has a cluster going to find a bug, another agent can still compile stuff on a box that's having the cluster mounted" and "maybe the efs tracker needs to have a small list of purposes for which an agent is fetching a host. i can guide what activities can go in parallel and what not".
+
+Effect:
+
+- The tracker keeps a list of activities that the user edits at `/ui/activity`. Today performance, profiling and fill need the host alone; cluster, build, sanitizer and inspect may share it.
+- A checkout names its activity. A checkout without one holds the host alone, as before. One that needs the host alone is refused while anyone holds it.
+- On a shared host an agent uses its own run directory and ports only. It never cleans, stops, unmounts or redeploys what it did not start.
+- A named cluster still has one holder. Rates and latencies still come only from hosts held alone (D160).
+- `.claude/coord-scripts/checkout.sh` takes the activity as an optional fifth argument.
+
+## D174 — Alpha 1.1 to 1.4 are buckets of scope; client and metadata work run in parallel (user, Dec 21)
+
+Relayed by fable. The user's words, typed in fable's session: "i like to do two things in parallel and i understand logically with move from alpha 1.0 -> 1.4, but at the moment for me these are just buckets. i want in parallel optimize the fuse client and metadata database."
+
+Effect:
+
+- The releases 1.1 to 1.4 group scope; they are not a sequence. Metadata work is not held back because its bucket is 1.4.
+- Two tracks run at once: the FUSE client and data path (today's 1.1 items), and the metadata database (today's 1.4 items, starting with the standalone start of D173).
+- This answers the [roadmap](release-roadmap.md)'s question whether engine work must finish before client speed work: neither waits for the other.
+
+Not decided: which release number either track's code lands under. Landings still need the user's yes, one at a time.
+
+## D173 — The metadata cluster is to be startable without FUSE and fragment storage, with the code organized that way (user, Dec 21)
+
+Relayed by fable. The user's words, typed in fable's session: "you know i like to be able to start the metadata database cluster without the fuse and fragment storage, i believe if we are able to run it isiolated and even organize the oe this way, its going to be much ewasier to improve" (fable reads "oe" as "code").
+
+Effect: starting only the metadata cluster is a supported way to run it, not a test-only path, and the code structure follows the same line. [D172](#d172--the-metadata-only-cluster-skips-storage-fencing-under-a-format-time-marker-user-dec-21)'s fencing choice stands and fits.
+
+Not decided: which release takes the code reorganization, and whether a cluster that holds file data ever runs with separate metadata members. No implementation is started; fable queued Astra a source-only study (A14-SEAM) of the calls between metadata code and fragment storage, a narrow interface and the order of steps.
+
+## D172 — The metadata-only cluster skips storage fencing under a format-time marker (user, Dec 21)
+
+Relayed by fable. Question: "For the 1.4 test cluster, take my smaller change instead of Astra's redesigned fencing?" The user's answer, typed in fable's session: "Smaller change".
+
+What it means ([fable's review](../../review-20261217/out/a14-session-fencing-review.md), section A):
+
+- A marker written at format time says "this store never holds file data". It is checked at start and at join: a normal `efsd` refuses a marked store, and a metadata-only member refuses a normal one.
+- With the marker, `server_put_session_fence` and `host_storage_fence_members` succeed without doing anything.
+- `cluster_nodes.bin` moves to the member's control directory. File-data requests are refused at dispatch and at the local calls.
+- `BEGIN`, `FENCE_LOC`, `ACK`, `FINISH` and the existing coordinator stay unchanged. The start path is more than a test fixture: see D173.
+
+Not decided: [Astra's owner-driven barrier](../../review-20261217/out/a14-session-fencing.md), an input to [K402](k/K402.md)'s design; RDMA for fence traffic; a fencing journal.
+
+## D171 — L12 to L15 are accepted alpha 1.0 limits (user, Dec 21)
+
+Relayed by fable. Question: "Accept the four limits still marked "proposed" in the release notes (L12 to L15) as they are?" The user's answer, typed in fable's session: "Accept all four".
+
+The four, as the release behaves: L12 `renameat2` flags are not supported; L13 `fallocate` supports only mode 0 and `FALLOC_FL_KEEP_SIZE` inside the file; L14 extended attributes exist only in `user.`; L15 `mknod` of a FIFO, socket or device fails with `EPERM`. They are P3 to P6 on the [POSIX page](../using/alpha-1.0-posix.md#known-deviations). No release is named for lifting any of them. Documents only; the tag does not move.
+
+## D170 — Alpha 1.0 released at d6c2a095ec2a (user, Dec 21)
+
+The tech lead asked in the release session: "Release alpha 1.0 at d6c2a095ec2a, accepting K38 and the listed exceptions?" The user typed: "Yes, release 1.0".
+
+Shown with the question: K38 needs the user's own acceptance; G and SANA are FAIL as groups, with the red lines explained; Q3R, Q6R and Q9R rest on one valid attempt each; K283C, `rdma_memcheck` under valgrind and `test_fault_gate_list` did not run; OR counts as a pass with one 3.4 s report against 3.0 s; the published limits and known errors. The full list is section 5 of the [gate report](2026-12/release-gate-d6c2a095ec2a-20261221.md).
+
+Effect: the [release notes](../release-notes/alpha-1.0.md) are final and the tested commit is tagged `v1.0.0-alpha`, at first in the local repository only. Not covered by this yes: a push, removal of run directories, and the merge of claude/standing-cluster-driver.
+
+Pushes to origin, Dec 21: fable pushed the tag `v1.0.0-alpha` on the user's "yes, push", typed in fable's session; origin shows it on d6c2a095ec2a. Devel was pushed at 7a8871e31 from this checkout at 11:30 -0500, not by the tech lead or fable; who pushed it is not recorded.
+
+## D169 — Delegated scope decisions: K260 to alpha 1.1 measured first; A11-G not in 1.1; grok-keep in git (fable under the user's delegation, Dec 21)
+
+The user's words, typed in fable's session on Dec 21: "make changes and decide oin my behalf as you think it is most logical, comnit". Fable's decisions under it, each the user's to overturn:
+
+- (a) [K260](k/K260.md) (sequential write() stalls in the dirty cache) moves from alpha 1.3 to alpha 1.1, measured first. D158 and D161 make 1.1 the client speed release with dd near the drive's rate as its target; K260 is on that path, and Grok's early-upload measurement (board #647) is on the same code. [K258](k/K258.md) and [K259](k/K259.md) stay 1.3: one file's fsync() delaying another file is not on 1.1's target.
+- (b) A11-G, compact span payloads ([gate page](alpha-1.1-compact-span-gate.md)), is not in alpha 1.1. D166's layout (4 KiB-multiple lengths, zero fragments not stored) covers the same space goal with a smaller format change. It is reconsidered with packed containers in 1.3 if the 1.1 layout leaves space or write amplification open.
+- (c) The grok-keep folder (review-20261217/out/grok-keep) is in git (30332d169, on the user's "commit").
+
+Recorded by the tech lead in wave 1241.
+
+## D168 — Very long tests gate beta, not alpha (user, Dec 21)
+
+The user's words, typed in fable's session on Dec 21: "in generalt, very long testing, we will do them to gate reaching beta, including days long ior".
+
+Effect (fable): soaks, repetition batches, fuzzing and long ior runs gate the step to beta and no alpha release. Hh ([K018](k/K018.md)'s 36-rank ior case) moves from "owed in 1.2" to the beta gate. It narrows D122's "ior runs wait until 1.1 and 1.2 are implemented": the short group Hi stays in alpha gates. Rows whose Owed line names a soak or Hh for after alpha or 1.2 (K018, K183, K198, K29, K255's natural-stall run) say "beta gate" instead; the SK and SR readings of the 1.0 gate stay as readings. Added Dec 22 (wave 1379, fable): [K113](k/K113.md)'s snapshot import at the 512 MiB window on distinct hosts over RDMA, hours per transport. The [test plan](../testing/test-plan.md)'s Beta section carries it. Recorded by the tech lead in wave 1241.
+
+## D167 — Metadata replication investigation in alpha 1.4
+
+Dec 20, 2026 · Mike’s release decision, recorded by Astra.
+
+Confirmed by the user in fable's session on Dec 21: "Yes, D167 is mine". Committed in wave 1240 on the user's yes in the tech lead's session.
+
+Move the [metadata isolation and Raft replication investigation](alpha-1.4-metadata-replication.md)
+to Alpha 1.4. The proposal calls for measuring the bottleneck before deciding
+whether to build a dedicated AppendEntries connection. Transport selection,
+performance thresholds and any change to the default remain open. The Alpha 1.3
+schedule for packed containers (D166) and [FUSE io_uring](k/K254.md) is unchanged.
+
+## D166 — Packed containers move to alpha 1.3; 1.1 keeps one file per fragment, payload only, header in the file name, 4 KiB lengths (user, Dec 19)
+
+Amends D124 and narrows D161. Relayed by fable, typed by the user in its session, verbatim:
+- "i have a feeling i want to push this container stuff to alpha 1.3 and in 1.1 first fix the fragments as they are and optimize"; asked to confirm: "yes, i think i didn't think wel about the d124, lets move containers to 1.3".
+- "that also means for 1.1 we are going to store the header data in the file name".
+- "a file of 65kib becomes a fragments of 64kib and 4kib / a file of 31kib becomes a fragment of 32kib / a file of 38kib becomes fragments of 32kib and 8kib / etc... it's simply 64kib is the largest fragment"; on 2^n sizes or any 4 KiB multiple: "ok, multiples of 4kib, tell the tech lead".
+- On the split rule: "i take your approach then optimixed for less write amp".
+
+Effect:
+1. Packed fragment containers (D124, the container part of K351) move to alpha 1.3, beside io_uring. D124's "build packed containers directly" no longer holds for 1.1.
+2. The 1.1 layout is option 1 of Dec 13 (K351, wave 529). No record page: the file is the payload only (65,536 B for a full fragment). Identity and the 8-byte payload checksum go in the file name. A new version is a new name. An old-layout store is refused at start-up (no compatibility).
+3. Fragment lengths: the bytes a fragment needs, rounded up to 4 KiB; 64 KiB is the largest of 16 lengths. The true length is in the file name or comes from metadata. An all-zero fragment is not stored (K422). The parity fragment is as long as the longest data fragment of its chunk.
+4. Split rule, the mix. The wording "optimised for less write amp" is the user's; mapping it to the mix is fable's reading, and the user may correct it.
+   - A chunk of up to 64 KiB is one data fragment plus an identical parity copy, on two members: one read from one member, twice the rounded length.
+   - A chunk above 64 KiB and up to 128 KiB splits evenly over the two data fragments, each rounded up to 4 KiB, with parity of the same length: 68 KiB is 36+36+36 = 108 KiB.
+   - Full 128 KiB chunks stay 64+64+64.
+5. Space over three members, by this rule: 31 KiB file 64 KiB (today 204 KiB); 38 KiB 80 KiB; 65 KiB 36+36+36 = 108 KiB; 68 KiB 108 KiB; 128 KiB 192 KiB. (Corrected Dec 20, wave 1235: the earlier '65 KiB 64+4+64 = 132 KiB' was the first proposal's result, not item 4's even split above 64 KiB; fable's error when relaying the decision. Boundary vectors: 64 KiB 128; 64 KiB + 1 B, 65 and 68 KiB 108; 128 KiB 192, as on alpha-1.1-performance-design.md.)
+6. Cost to state in the design note: with an even split the split point depends on the chunk's length, so a chunk that grows past 64 KiB, or within 64 to 128 KiB, is rewritten under a new name. That cost applies to append-heavy files.
+7. 1.1 also keeps from D161: the smaller checksum, dd with 1 MiB blocks close to the drive, and the speed work Grok measured (K339 one writer, K424 readers, small-file round trips and syncs, the PUT admission lock).
+8. The 1.1 design work is the design note's seven open points: callers that know generation and checksum, short fragments, the dropped bound digest, crash points, packed segments, old-layout refusal, and measurement with the real sync calls. Power loss, scrub and a real efsd were not measured for this layout.
+9. Owed before the design is final (K350): on node9900 (32 KiB stripe unit) and node9901 (16 KiB), fill a store with mixed 4 KiB-multiple lengths and count stranded free extents. If stranding shows, round up to the stripe unit on that host. Done Dec 21 (wave 1242, [K350](k/K350.md)): stranding not shown, rounding cost more padding on both hosts; 1.1 keeps 4 KiB lengths with no rounding (fable's ruling, the user's to overturn).
+10. Open with the user, not decided: whether the 2^32-items-per-node proof in 1.1 covers metadata items only. With one file per fragment, the data side cannot reach 2^32 items per node cheaply.
+
+Rows: K351 (split), K350, K422.
+
+## D165 — Grok's defects get K rows and 1.0 release-note lines; fixes go to 1.2 (user, Dec 19)
+
+Relayed by fable, typed by the user in its session, verbatim: "ah yes, if grok has more defects, we need \"K\" if not exist yet and mention them in release notes of 1.0. the fixing goes to 1.2".
+
+Effect: every defect Grok's workers measured gets a K row, or its figure on an existing row, with Blocks alpha no and target 1.2 (D164). Each gets one sentence in the 1.0 release-note draft, with its conditions (host, members, transport, repetitions). Wave 1177: K422, K423 and K424 opened; figures added to K339 and K263; K106's F_SETLKW line was already there (wave 1169).
+
+Kept outside Git (wave 1181, the user: "make sure we don't loose any of this"):
+- Grok's evidence: /Users/mike/git/efs-bundles/grok-evidence-20261219/. It holds board threads #600-#652 with full history, the K339 dcache_patch evidence, Mac text results and fcstor004 result files; README.md and SHA256SUMS are inside.
+- The side sessions' hand-back notes: /Users/mike/git/efs-bundles/side-session-notes-20261219/.
+
 ## D164 — Rows not in work move to alpha 1.2; new findings go to 1.2; documented as limits (user, Dec 18)
 
 Relayed by fable, typed by the user in its session, verbatim: "i need you to move stuff that's not currently worked on into 1.2, you decide where critical enough to be fixed for 1.0. after all alpha is alpha. we can document issues. as long as we know about the issues" and "and new findings go to 1.2".
