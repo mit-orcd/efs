@@ -17,7 +17,7 @@ members up) breaks the invariant of K130 (a write must not get EIO on a healthy 
 On a mismatch with fsync() 0 the inode's metadata (raft-getattr, raft-getchunks) is printed before any loss claim.
 K130_ROUNDS (default 1) rounds per mode (reading the leaders with member 2 halted costs about 32 s: status probes the halted member). Skipped (NOTRUN) without FUSE.
 """
-import errno, os, re, signal, sys, tempfile, threading, time
+import datetime, errno, os, re, signal, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 import k33_daemons
 from k33_daemons import Cluster, Mount, fuse_ok, mgmt, payload, place_leaders, SLOW
@@ -27,6 +27,10 @@ if not fuse_ok():
     raise SystemExit(0)
 CS, SMALL = 128 * 1024, 4096
 ROUNDS = int(os.environ.get('K130_ROUNDS', '1'))
+# Owed arms (K130): --sigterm: the leader gets SIGTERM instead of SIGSTOP (K130_ROUNDS rounds, member 2 restarted each round);
+# --stacks: one step-down round in which the held step-down's wait is looked at: the stacks of member 2's threads and of the mount.
+SIGTERM, STACKS = '--sigterm' in sys.argv, '--stacks' in sys.argv
+MODES = ('term',) if SIGTERM else ('stepdown',) if STACKS else ('stepdown', 'stop')
 work = Path(tempfile.mkdtemp(prefix='efs-k130l-', dir=os.environ.get('TMPDIR')))
 env = {k: v for k, v in os.environ.items() if not k.startswith(('EFS_FAULT_', 'EFS_TEST_'))}
 c = Cluster(work, 'k130l', [1, 2, 3], env)
@@ -52,16 +56,26 @@ def change_leaders(mode):
     """stop: member 2 is halted. stepdown: the transfers start in threads and the caller joins them (group 0's transfer
     waits for the held REPORT's in-flight request, up to the hold's 8 s). Either way the caller releases the held answer
     at once, so the pull goes out while the leaders move."""
+    if mode == 'term':
+        c.expect_exit(2)
+        os.kill(c.procs[2].pid, signal.SIGTERM)  # an orderly stop: it drains, relinquishing leadership first
+        return None, []
     if mode == 'stop':
         os.kill(c.procs[2].pid, signal.SIGSTOP)  # an election takes longer than the hold's 8 s: release at once
         return None, []
 
     def step(g):
         end = time.monotonic() + 30 * SLOW
+        tries, t_in = 0, time.monotonic()
         while True:
             rc, out = mgmt(c.env, 'raft-step-down', c.ep(2), str(g), str(c.node_id(1)))
             if rc == 0 or 'rc=-13' not in out or time.monotonic() > end:  # BUSY: target not caught up yet, as in place_leaders
+                if tries:
+                    print(f'K130 raft-step-down group {g}: {tries} BUSY answer(s) before the end, first at +{first - t_in:.2f} s: {first_out.strip()}; last {time.monotonic() - t_in:.2f} s', flush=True)
                 break
+            tries += 1
+            if tries == 1:
+                first, first_out = time.monotonic(), out
             time.sleep(.1)
         assert rc == 0, out
     ts = [threading.Thread(target=step, args=(g,)) for g in (0, 2)]
@@ -108,6 +122,59 @@ def round_(a, b, mode, k):
             time.sleep(0.01)
         stopped = mode == 'stop'
         led, moving = change_leaders(mode)
+        if STACKS:  # the step-down waits (8 s) behind the hold: look at the daemon and the mount while it does
+            for m in moving:
+                m.join(1.5)
+            print(f'K130 {name}: now {datetime.datetime.utcnow().isoformat()}Z', flush=True)
+            print(f'K130 {name}: step-down calls still waiting after 1.5 s: {[m.is_alive() for m in moving]}', flush=True)
+            import faulthandler
+            print(f'K130 {name}: Python stacks of this test process:', flush=True)
+            faulthandler.dump_traceback(file=sys.stdout, all_threads=True)
+            sys.stdout.flush()
+            port = c.ep(2).rsplit(':', 1)[1]
+            for cmd in (['ss', '-ltn', f'sport = :{port}'], ['ss', '-tn', f'( sport = :{port} or dport = :{port} )']):
+                p = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+                print(f'K130 {name}: {" ".join(cmd)}:\n{p.stdout}', flush=True)
+            ps = subprocess.run(['ps', '-u', str(os.getuid()), '-o', 'pid,etime,stat,wchan:24,args'], capture_output=True, text=True).stdout
+            kids = subprocess.run(['ps', '--ppid', str(os.getpid()), '-o', 'pid,ppid,etime,stat,wchan:24,args'], capture_output=True, text=True).stdout
+            pipes = {}
+            for fdn in os.listdir('/proc/self/fd'):
+                try:
+                    lk = os.readlink(f'/proc/self/fd/{fdn}')
+                except OSError:
+                    continue
+                if lk.startswith('pipe:'):
+                    pipes[lk] = fdn
+            holders = []
+            for pid_ in filter(str.isdigit, os.listdir('/proc')):
+                try:
+                    for fdn in os.listdir(f'/proc/{pid_}/fd'):
+                        lk = os.readlink(f'/proc/{pid_}/fd/{fdn}')
+                        if lk in pipes and int(pid_) != os.getpid():
+                            holders.append(f'{lk} held by pid {pid_} fd {fdn}: {open(f"/proc/{pid_}/cmdline").read().replace(chr(0), " ")[:100]}')
+                except OSError:
+                    continue
+            print(f'K130 {name}: pipes of the test process {sorted(pipes)}; other holders:\n' + '\n'.join(holders), flush=True)
+            newest = subprocess.run('ps -eo pid,ppid,user,etime,stat,wchan:24,args --sort=start_time | tail -14', shell=True, capture_output=True, text=True).stdout
+            print(f'K130 {name}: the newest processes on the host:\n{newest}', flush=True)
+            print(f'K130 {name}: children of the test process:\n{kids}', flush=True)
+            print(f'K130 {name}: processes naming efs-mgmt:\n' + '\n'.join(l for l in ps.splitlines() if 'efs-mgmt' in l and 'ps -u' not in l), flush=True)
+            mg = [l.split()[0] for l in ps.splitlines() if 'efs-mgmt raft-step-down' in l and f':{port} ' in l]
+            for who, pid in [(f'efs-mgmt step-down client {m}', m) for m in mg] + [('member 2 (the leader)', c.procs[2].pid), ('mount A', a.p.pid)]:
+                for tool in (['gdb', '-batch', '-p', str(pid), '-ex', 'thread apply all bt'], ['pstack', str(pid)]):
+                    try:
+                        p = subprocess.run(tool, capture_output=True, text=True, timeout=60)
+                    except (OSError, subprocess.TimeoutExpired) as e:
+                        print(f'K130 STACKS {who} {tool[0]}: {e}', flush=True)
+                        continue
+                    if p.stdout.count('#0'):
+                        print(f'K130 STACKS {who} pid {pid} via {tool[0]}:\n{p.stdout}', flush=True)
+                        break
+                    print(f'K130 STACKS {who} {tool[0]} gave nothing: {p.stderr[-300:]}', flush=True)
+            rc_, out_ = mgmt(c.env, 'status', c.ep(1))
+            print(f'K130 {name}: status while the step-down waits:\n{out_}', flush=True)
+        if STACKS:
+            print(f'K130 {name}: releasing the hold at {datetime.datetime.utcnow().isoformat()}Z', flush=True)
         os.write(rel, b'R')  # the pull goes out while the leaders move
         t.join()
         if stopped:
@@ -118,6 +185,11 @@ def round_(a, b, mode, k):
             stopped = False
         for m in moving:
             m.join()
+        if mode == 'term':  # SIGTERM drains the daemon; it is restarted from its store for the next round
+            c.wait_exit(2, timeout=60)
+            led = leaders_off(2)
+            c.restart(2)
+            c.wait_members([1, 2, 3], 3)
         led = led or leaders_off(2)
         got_close = None
         try:
@@ -127,15 +199,18 @@ def round_(a, b, mode, k):
             got_close = e.errno
         fd = -1
         log = a.text()[mark:]
-        assert re.search(rf'u1-released phase=reply ino={ino} ci=0 rc=0\n', log), (name, 'hold not released by the test')
+        assert STACKS or re.search(rf'u1-released phase=reply ino={ino} ci=0 rc=0\n', log), (name, 'hold not released by the test')
         stale = re.findall(r'report-stale: .*', log)
         rc = res['fsync']
         got = (b.path / name).read_bytes()
         word = 'OK' if rc == 0 else errno.errorcode[rc]
         once = len(stale) == 1 and 'replayed=1 ' in stale[0]  # the row's point: the first REPORT of the rewrite is refused and replayed
+        if mode == 'term':
+            print(f'K130 {name}: report-stale lines: {stale}', flush=True)
+            once = True  # recorded, not asserted: a draining leader may add rounds
         ok = rc == 0 and got_close == 0 and got == last and once
         flag = '' if once else ' NOT exactly one with replayed=1'
-        note = '' if mode == 'stop' else ' (step-down completes after the hold; no leader change during the pull)'
+        note = '' if mode in ('stop', 'term') else ' (step-down completes after the hold; no leader change during the pull)'
         print(f'K130 {name}: leaders after {led}, fsync {word} after {res["s"]:.2f} s, close {got_close}, read-back through B '
               f'{"exact" if got == last else "DIFFERS (%d bytes)" % len(got)}, {len(stale)} report-stale line(s){flag}{note}', flush=True)
         if not ok:
@@ -165,12 +240,15 @@ try:
     finally:
         k33_daemons.FUSE = normal
     b = Mount(c, 3, 'mntb')
-    for mode in ('stepdown', 'stop'):
+    for mode in MODES:
         for k in range(ROUNDS):
             round_(a, b, mode, k)
     assert not bad, f'K130 leader change: RED in {bad}'
-    print(f'K130 leader change during the REPORT pull, {ROUNDS} stop rounds (leader halted during the pull) and {ROUNDS} stepdown rounds '
-          f'(step-down completes after the hold; no leader change during the pull): PASS ({time.time() - t0:.1f} s)')
+    if len(MODES) == 1:
+        print(f'K130 leader change, arm {MODES[0]}, {ROUNDS} rounds: PASS ({time.time() - t0:.1f} s)')
+    else:
+        print(f'K130 leader change during the REPORT pull, {ROUNDS} stop rounds (leader halted during the pull) and {ROUNDS} stepdown rounds '
+              f'(step-down completes after the hold; no leader change during the pull): PASS ({time.time() - t0:.1f} s)')
 finally:
     if 2 in c.procs:
         try:
@@ -178,7 +256,7 @@ finally:
         except OSError:
             pass
     c.stop_all()
-    if sys.exc_info()[0] is not None:
+    if sys.exc_info()[0] is not None or STACKS:
         print('kept', work)
     else:
         import shutil
