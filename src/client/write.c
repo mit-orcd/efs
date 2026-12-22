@@ -296,6 +296,17 @@ static void wb_error_record_lost(efs_ino_t ino)
     pthread_mutex_unlock(&g_wb_error_mu);
 }
 
+/* K459: what a REPORT discards behind a standing give-up is that give-up's loss, recorded then: no second EIO for it.
+ * Nothing was accepted since, write() being refused while the record stands. */
+static void wb_error_record_dropped(efs_ino_t ino)
+{
+    pthread_mutex_lock(&g_wb_error_mu);
+    struct wb_inode_error *n = wb_error_get(ino, 0);
+    if (n && !n->given_up)
+        efs_wb_error_lose(&n->state);
+    pthread_mutex_unlock(&g_wb_error_mu);
+}
+
 /* K403: a give-up below the published size keeps nothing and leaves no lost byte, so the record its site added is
  * turned into one EIO per description open now, or opened before anyone is told. `at` is what the add returned: an
  * fsync() between the two has already told its description. */
@@ -12286,7 +12297,7 @@ static int report_drop_chunk(efs_ino_t ino, uint32_t ci, int dead, uint32_t *chu
     if (!past && (!had || held || busy))
         return !(held || busy); /* bytes below the lost one wait for their own REPORT */
     if (wend) /* told before they go: no fsync() in between answers success */
-        wb_error_record_lost(ino);
+        wb_error_record_dropped(ino);
     if (had)
         dcache_drop_locked(ino, ci, 0);
     putid_drop(ino, ci, 0);

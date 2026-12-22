@@ -56,6 +56,10 @@ product += '\n'.join(fn(n) for n in (
 cut_units = fn('report_cut_units')
 assert cut_units.count('realloc(*held') == 1
 product = product.replace(cut_units, cut_units.replace('realloc(*held', 'cut_realloc(*held'))
+rest = fn('report_drop_rest')  # K459: its list can fail
+assert rest.count('realloc(ci,') == 1
+product = 'static int rest_nomem;\nstatic void *rest_realloc(void *p,size_t n){return rest_nomem?NULL:realloc(p,n);}\n' + \
+    product.replace(rest, rest.replace('realloc(ci,', 'rest_realloc(ci,'))
 # Hooks around the cut's walk of the cache, for what happens beside a REPORT between its reads of the lost byte.
 walk = fn('report_cut_files')
 assert product.count(walk) == 1
@@ -139,7 +143,7 @@ static void report_cut_units(struct efs_chunk_rec *c,uint64_t *s,uint32_t *n,con
 static unsigned cleared,given_up,marks,losses,resolved,putids,forgot,invalid,reopened,g_taken_back;
 static void efs_wb_loss_cleared(efs_ino_t i){(void)i;__atomic_add_fetch(&cleared,1,__ATOMIC_RELAXED);}
 static void wb_error_given_up(efs_ino_t i){(void)i;given_up++;}
-static void wb_error_record_lost(efs_ino_t i){(void)i;losses++;}
+static void wb_error_record_dropped(efs_ino_t i){(void)i;losses++;}
 static void wb_error_record_resolve(efs_ino_t i){(void)i;resolved++;}
 static void efs_client_mark_chunk_dirty(efs_ino_t i,uint32_t ci){(void)i;(void)ci;marks++;}
 static void efs_client_mark_ino_dirty(efs_ino_t i){(void)i;}
@@ -638,6 +642,13 @@ int main(void){
  /* A unit around a chunk whose object is published, its entry still pinned: nothing of it is awaited. */
  begin("unit-published-pinned");{struct dcache_ent *e=landed(7,1,CS);e->committed_object=101;e->committed_seq=1;e->pin_held=1;
   landed(7,2,CS);span(1,2);const uint32_t c[1]={2};shaped(&r,c,1);CHECK(carries(&r,2)&&!r.nheld);}
+ /* K459: what report_drop_rest leaves past the byte is counted, so the byte is not ended over it: an entry with a PUT
+  * in flight, and one the walk had no memory to list. The byte then stands until a truncate to it. */
+ for(int k=0;k<2;k++){begin(k?"rest-left-nomem":"rest-left-flying");efs_client_published_note(7,2,100);
+  {struct dcache_ent *e=landed(7,2,CS);e->snapshots=!k;rest_nomem=k;CHECK(efs_client_lost_note(7,2*CS,3*CS));
+   uint32_t c=0,kp=0;uint64_t b=0;CHECK(report_drop_rest(7,&c,&b,&kp)&&entry(7,2)&&efs_client_lost_byte(7)==2*CS);
+   e->snapshots=0;rest_nomem=0;c=kp=0;CHECK(!report_drop_rest(7,&c,&b,&kp)&&!entry(7,2));}
+  efs_client_published_cut(7,2*CS);CHECK(efs_client_lost_byte(7)==UINT64_MAX);}
  /* A pinned entry with no object at all is not a published one: kept at the byte's chunk, and asked for again. */
  begin("pinned-no-object");efs_client_published_note(7,2,100);{struct dcache_ent *e=add(7,0,200);e->pin_held=1;}
  CHECK(efs_client_lost_note(7,100,200));filled(&r);CHECK(!r.n&&marks==1&&gone(&r)==1);
