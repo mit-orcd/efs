@@ -112,3 +112,4 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K434](k/K434.md) | FIXED | no | Fable, Dec 21 | A red run of the tool on a cluster, then read the reply with its real structure. |
 | [K436](k/K436.md) | OPEN | no | Fable, Dec 21 | Print the batch time and the frames per batch under names that say so, with a red case first. Needed before any 1.4 transport comparison. |
 | [K437](k/K437.md) | FIXED | no | Fable, Dec 21 | Every refused fault in efs-bench prints its BENCH_FAIL line, or the test reads the exit code alone; red case first. |
+| [K439](k/K439.md) | OPEN | no | Fable, Dec 22 | write() never returns EBUSY on a regular file: wait for the unit's discard, EIO with a line at the progress bound; on K403's branch |

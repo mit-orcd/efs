@@ -562,8 +562,9 @@ Historical October 22 legend (retained):
 | K436 | EFS_RAFT_OBS prints rtt_avg as if it were a round trip; it is the time of a whole batch divided by its frames | diagnostics, Raft sender statistics | OPEN | no | [K436](k/K436.md) |
 | K437 | test_bench_cli --smoke fails on Linux: a failing fsync stops efs-bench at store open, before the BENCH_FAIL line the test expects | test, benchmark failure report | FIXED | no | [K437](k/K437.md) |
 | K438 | a chunk retained under put quota backpressure is dropped: close() and unmount report nothing, the bytes are in no store and no line names them (1 round in 263) | client write path, data loss without an error | CLOSED | no | [K438](k/K438.md) |
+| K439 | write() can return EBUSY when it overlaps a write unit being discarded after a give-up | client, errno | OPEN | no | [K439](k/K439.md) |
 
-Current counts: 19 FIXED / 240 VERIFIED / 34 VERIFY / 13 CLOSED / 9 DECIDED / 123 OPEN (438 rows).
+Current counts: 19 FIXED / 240 VERIFIED / 34 VERIFY / 13 CLOSED / 9 DECIDED / 124 OPEN (439 rows).
 <!-- K-REGISTER:END -->
 
 
