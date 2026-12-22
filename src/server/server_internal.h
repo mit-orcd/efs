@@ -15,6 +15,18 @@
 /* Soft cap on concurrent accept/handler threads. Excess sockets are closed
  * immediately so one connection storm cannot exhaust RLIMIT_NOFILE. */
 #define EFS_SERVER_MAX_CONNS 4096
+/* K395: connections whose declaration carries EFS_HELLO_F_SERVER have their own allowance, sized by the members, so a
+ * member at its connection cap still takes another member's. It never takes one of the ordinary places above. */
+#define EFS_MEMBER_CONNS_PER_PEER 40
+#define EFS_MEMBER_WAIT_PER_PEER  2
+#define EFS_MEMBER_CONNS_MAX      (EFS_MEMBER_CONNS_PER_PEER * (EFS_MAX_NODES - 1))
+#define EFS_MEMBER_WAIT_MAX       (EFS_MEMBER_WAIT_PER_PEER * (EFS_MAX_NODES - 1))
+/* A peer silent this long is down (cluster.c's heartbeats; a member connection's first request). */
+#define EFS_HB_DOWN_MS            30000
+/* handler.c: efsd.c installs the hook (a test that links handler.c alone has none). The hook charges this handler's
+ * connection to the member allowance if there is room; the flag says it is charged. */
+extern void (*server_member_declared_hook)(void);
+extern __thread int efs_tls_conn_member;
 
 /* Persistent server→server pool (meta/migrate/heartbeat/status). TCP plus
  * RDMA upgrade when a usable IB HCA exists. */
