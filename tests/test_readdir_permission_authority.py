@@ -7,7 +7,10 @@ root=Path(__file__).resolve().parents[1]
 s=csrc.module('efs_fuse')
 m=re.search(r'(?:static )?int efs_fuse_readdir_ino\([^;]+?\n\{',s)
 a=m.start();b=s.index('\n}',a)+2
-c=re.search(r'(?:static )?int check_access\([^;]+?\n\{',s).start();d=s.index('\n}',c)+2
+ca_at=re.search(r'(?:static )?int check_access\([^;]+?\n\{',s).start();d=s.index('\n}',ca_at)+2
+c=re.search(r'^int check_mode\([^;]+?\)\n\{',s,re.M).start()
+ac_at=s.index('static int access_capable(')
+ac=s[ac_at:s.index('\n}\n',ac_at)+3]
 code=r'''
 #include "efs/metadata.h"
 #include "efs/protocol.h"
@@ -35,7 +38,14 @@ static int virtual_access(efs_ino_t ino){(void)ino;return 0;}
 static const struct fuse_ctx *ll_ctx(void){return &context;}
 static int fuse_stat_errno(int rc){return rc==EFS_ERR_BUSY?-EBUSY:-EIO;}
 static int caller_in_group(gid_t gid){return gid==context.gid;}
-'''+s[c:d]+r'''
+#define CAP_CHOWN 0
+#define CAP_DAC_OVERRIDE 1
+#define CAP_DAC_READ_SEARCH 2
+#define CAP_FOWNER 3
+#define CAP_FSETID 4
+/* K450: stands for /proc; here uid 0 has every capability (tests/test_k450_capable.py runs the real one). */
+static int __attribute__((unused)) caller_capable(int c,long long u,long long g){(void)c;(void)u;(void)g;return context.uid==0;}
+'''+ac+s[c:d]+r'''
 static int efs_client_stat_ino(efs_ino_t ino,struct efs_inode *p) __attribute__((unused));
 static int efs_client_stat_ino(efs_ino_t ino,struct efs_inode *p){(void)ino;local_calls++;*p=stale;return 0;}
 static int efs_client_stat_refresh(efs_ino_t ino,struct efs_inode *p) __attribute__((unused));
@@ -52,7 +62,8 @@ int main(void){struct readdir_collect_arg col={0};struct efs_inode row;
  reset();fresh.mode=S_IFDIR|0400;stale.mode=S_IFDIR|0300;assert(!efs_fuse_readdir_ino(99,&col,&row));assert(fresh_calls==1&&lists==1&&row.mode==fresh.mode);
  reset();fresh.mode=S_IFDIR|0400;empty_pages=3;assert(!efs_fuse_readdir_ino(99,&col,&row)&&lists==4);
  reset();context.uid=0;assert(!efs_fuse_readdir_ino(99,&col,&row)&&lists==1);
- reset();fresh.ino=EFS_ROOT_INO;assert(!efs_fuse_readdir_ino(EFS_ROOT_INO,&col,&row)&&lists==1);
+ reset();fresh.ino=EFS_ROOT_INO;assert(efs_fuse_readdir_ino(EFS_ROOT_INO,&col,&row)==-EACCES&&!lists); /* K455 */
+ reset();fresh.ino=EFS_ROOT_INO;fresh.mode=S_IFDIR|0400;assert(!efs_fuse_readdir_ino(EFS_ROOT_INO,&col,&row)&&lists==1);
  reset();result=EFS_ERR_BUSY;assert(efs_fuse_readdir_ino(99,&col,&row)==-EBUSY&&!lists);
  reset();result=EFS_ERR_ACCES;assert(efs_fuse_readdir_ino(99,&col,&row)==-EACCES&&!lists);
  reset();fresh.mode=S_IFREG|0400;assert(efs_fuse_readdir_ino(99,&col,&row)==-ENOTDIR&&!lists);

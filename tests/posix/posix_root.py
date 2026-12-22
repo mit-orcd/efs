@@ -10,6 +10,7 @@ import signal
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 import traceback
 
@@ -21,6 +22,24 @@ OMIT = NOW - 1
 EXPLICIT = (946684800_000000000, 946684801_000000000)
 PAYLOAD = b'identity fixture'
 CASE_SECONDS = 15
+
+
+class ExpectedFail(Exception):
+    """A recorded difference from Linux, seen as recorded. Seeing Linux's answer instead is a FAIL."""
+
+
+def on_efs(path):
+    lines = [line.split() for line in Path('/proc/self/mounts').read_text().splitlines()]
+    inside = [f for f in lines if os.path.commonpath([f[1], str(path)]) == f[1]]
+    return max(inside, key=lambda f: len(f[1]))[2].startswith('fuse')
+
+
+def differs(path, result, linux, efs):
+    if not on_efs(path):
+        assert result['errno'] == linux, result
+        return
+    assert result['errno'] == efs, ('the recorded difference from Linux is gone or changed', result)
+    raise ExpectedFail(f'errno {efs} where Linux gives {linux}')
 
 
 def case(fn):
@@ -204,6 +223,157 @@ def check_touch(uid, operation, path, *times, **creds):
                for key in ('atime', 'mtime')), (start, after, end)
 
 
+# K450 (D180): CAP_FOWNER passes chmod() and utimensat() on another user's file, as on Linux.
+@case
+def fowner_chmod_foreign(d, args):
+    p = timestamp_file(d, 0o644)
+    ok(actor(B, 'chmod', p, '600', caps=('fowner',)))
+    expect(snapshot(p), uid=A, mode=0o600)
+
+
+@case
+def fowner_explicit_times_foreign(d, args):
+    p = timestamp_file(d, 0o644)
+    ok(actor(B, 'utime', p, *EXPLICIT, caps=('fowner',)))
+    expect(snapshot(p), atime=EXPLICIT[0], mtime=EXPLICIT[1])
+    ok(actor(B, 'utimensat', p, OMIT, NOW, caps=('fowner',)))
+
+
+@case
+def fowner_touch_unwritable(d, args):
+    p = timestamp_file(d, 0o644)
+    check_touch(B, 'utimensat_null', p, caps=('fowner',))
+
+
+@case
+def fowner_chmod_setgid(d, args):
+    """CAP_FOWNER alone does not keep S_ISGID for a non-member; CAP_FSETID does."""
+    p = timestamp_file(d, 0o644)
+    os.chown(p, A, C)
+    ok(actor(B, 'chmod', p, '2755', caps=('fowner',)))
+    expect(snapshot(p), mode=0o755)
+    ok(actor(B, 'chmod', p, '2755', caps=('fowner', 'fsetid')))
+    expect(snapshot(p), mode=0o2755)
+
+
+@case
+def root_without_fowner_refused(d, args):
+    p = owned(d / 'foreign', A, 0o644)
+    denied(actor(0, 'chmod', p, '600', without=('fowner',)), errno.EPERM)
+    deny_timestamp(0, 'utime', p, errno.EPERM, *EXPLICIT, without=('fowner',))
+    assert stat.S_IMODE(p.stat().st_mode) == 0o644
+
+
+@case
+def root_without_dac_refused(d, args):
+    p = owned(d / 'foreign', A, 0o600)
+    denied(actor(0, 'read', p, without=('dac_override', 'dac_read_search')), errno.EACCES)
+    ok(actor(0, 'read', p))
+
+
+@case
+def root_without_chown_refused(d, args):
+    p = owned(d / 'foreign', A, 0o644)
+    denied(actor(0, 'chown', p, str(B), str(B), without=('chown',)), errno.EPERM)
+    assert p.stat().st_uid == A
+
+
+@case
+def userns_root_on_mapped_and_unmapped(d, args):
+    """capable_wrt_inode_uidgid: a namespace's capability counts for inodes whose ids are mapped there."""
+    d.chmod(0o755)
+    mapped = owned(d / 'mapped', A, 0o600)
+    unmapped = owned(d / 'unmapped', C, 0o600)
+    ns = dict(ns_users=(B, A))
+    ok(actor(0, 'read', mapped, **ns))
+    ok(actor(0, 'chmod', mapped, '640', **ns))
+    assert stat.S_IMODE(mapped.stat().st_mode) == 0o640
+    denied(actor(0, 'read', unmapped, **ns), errno.EACCES)
+    denied(actor(0, 'chmod', unmapped, '640', **ns), errno.EPERM)
+
+
+@case
+def userns_root_uid_mapped_gid_not(d, args):
+    """inode_owner_or_capable asks for the uid only; capable_wrt_inode_uidgid for both ids."""
+    d.chmod(0o755)
+    p = d / 'halfmapped'
+    owned(p, A, 0o600)
+    os.chown(p, A, C)
+    ns = dict(ns_users=(B, A))
+    denied(actor(0, 'read', p, **ns), errno.EACCES)
+    ok(actor(0, 'chmod', p, '600', **ns))
+
+
+@case
+def access_ignores_capability(d, args):
+    """access() judges a non-root real uid by the mode bits; open() and chdir() by the capabilities too."""
+    d.chmod(0o755)
+    p = owned(d / 'foreign', A, 0o600)
+    locked = d / 'locked'
+    locked.mkdir()
+    os.chown(locked, A, A)
+    locked.chmod(0o700)
+    cap = dict(caps=('dac_override',))
+    for mask in (os.R_OK, os.W_OK):
+        denied(actor(B, 'access', p, mask, **cap), errno.EACCES)
+    ok(actor(B, 'read', p, **cap))
+    ok(actor(B, 'chdir', locked, **cap))
+
+
+@case
+def access_in_set_uid_root_program(d, args):
+    """What access() is for: a set-uid-root program asks whether its caller may read a root-owned file."""
+    d.chmod(0o755)
+    p = owned(d / 'rootfile', 0, 0o600)
+    code = ('import ctypes,os,sys\n'
+            'libc=ctypes.CDLL(None,use_errno=True)\n'
+            'r=libc.access(os.fsencode(sys.argv[1]),os.R_OK)\n'
+            'print(os.getuid(),os.geteuid(),ctypes.get_errno() if r else 0,len(open(sys.argv[1],"rb").read()))\n')
+    # Beside the helper binary: outside the mount, on a local file system, and not /tmp (nosuid on many hosts).
+    with tempfile.TemporaryDirectory(prefix='k450-suid-', dir=args.helper.parent) as local:
+        assert not os.statvfs(local).f_flag & os.ST_NOSUID, f'{local} is mounted nosuid'
+        os.chown(local, B, B)     # 0700 and B's: no other local user can run the set-uid program while it exists
+        program = Path(local) / 'python'
+        program.write_bytes(Path(sys.executable).resolve().read_bytes())
+        program.chmod(0o4755)
+        r = subprocess.run([str(program), '-I', '-c', code, str(p)], capture_output=True, text=True, timeout=8,
+                           preexec_fn=lambda: (os.setgroups([]), os.setgid(B), os.setuid(B)))
+        assert r.returncode == 0, r.stderr
+        assert list(map(int, r.stdout.split())) == [B, 0, errno.EACCES, len(PAYLOAD)], r.stdout
+
+
+@case
+def access_search_by_capability_differs(d, args):
+    """K450 remainder: the ACCESS request for X_OK alone on a directory is also what chdir() sends."""
+    d.chmod(0o755)
+    locked = d / 'locked'
+    locked.mkdir()
+    os.chown(locked, A, A)
+    locked.chmod(0o700)
+    for name in ('dac_override', 'dac_read_search'):
+        result = actor(B, 'access', locked, os.X_OK, caps=(name,))
+        assert result['errno'] == (0 if on_efs(d) else errno.EACCES), (name, result)
+    differs(d, result, errno.EACCES, 0)
+
+
+@case
+def eaccess_by_capability_differs(d, args):
+    """K450 remainder: the request does not say AT_EACCESS, so the capability is not asked."""
+    d.chmod(0o755)
+    p = owned(d / 'foreign', A, 0o600)
+    differs(d, actor(B, 'eaccess', p, os.R_OK, caps=('dac_override',)), 0, errno.EACCES)
+
+
+@case
+def userns_capabilities_refused(d, args):
+    """Full capabilities in an unprivileged user namespace grant nothing on another user's file."""
+    p = timestamp_file(d, 0o644)
+    before = snapshot(p)
+    denied(actor(B, 'chmod', p, '600', userns=True), errno.EPERM)
+    deny_timestamp(B, 'utime', p, errno.EPERM, *EXPLICIT, userns=True)
+    assert snapshot(p) == before
+
+
 @case
 def timestamp_nonowner_explicit_same(d, args):
     p = timestamp_file(d)
@@ -299,6 +469,22 @@ def timestamp_export_root_readonly(d, args):
     finally:
         os.chown(admin, original.st_uid, original.st_gid)
         admin.chmod(stat.S_IMODE(original.st_mode))
+
+
+@case
+def export_root_list_requires_read(d, args):
+    """K455: opendir()/readdir() on the mount's top directory need read permission there."""
+    root = args.mount
+    admin = args.peer or root
+    original = stat.S_IMODE(root.stat().st_mode)
+    try:
+        admin.chmod(0o755)
+        ok(actor(B, 'listdir', root))
+        for mode in (0o711, 0o700):
+            admin.chmod(mode)
+            denied(actor(B, 'listdir', root), errno.EACCES)
+    finally:
+        admin.chmod(original)
 
 
 @case
@@ -625,6 +811,8 @@ def worker(name, args, base, result):
         row = dict(result='PASS', detail='')
     except NotRun as exc:
         row = dict(result='SKIP', detail=str(exc))
+    except ExpectedFail as exc:
+        row = dict(result='XFAIL', detail=str(exc))
     except Exception as exc:
         traceback.print_exc()
         row = dict(result='FAIL', detail=f'{type(exc).__name__}: {exc}')
@@ -740,7 +928,7 @@ def main():
         by_name['remounted_client_metadata']['detail'] = 'requires independent EFS peer and remount'
     report['complete'] = all(row['detail'] != 'pending' for row in report['rows'])
     report['counts'] = {status: sum(row['result'] == status for row in report['rows'])
-                        for status in ('PASS', 'FAIL', 'SKIP', 'NOTRUN')}
+                        for status in ('PASS', 'FAIL', 'XFAIL', 'SKIP', 'NOTRUN')}
     atomic_json(summary, report)
     print(json.dumps(report['counts']), flush=True)
     return int(report['preflight']['result'] != 'PASS' or report['counts']['FAIL'] > 0)
