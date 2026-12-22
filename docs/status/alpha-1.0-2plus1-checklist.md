@@ -585,7 +585,7 @@ Historical October 22 legend (retained):
 | K459 | after a give-up past the published size of a growing file, fsync() goes on returning EIO after the kept bytes were stored | client, write-back error state after a give-up | OPEN | no | [K459](k/K459.md) |
 | K460 | one mount keeps 14 to 62 connections to each member, so 66 to 290 mounts fill a member's 4,096 | client connection pool (src/client/node_cache.c) | OPEN | no | [K460](k/K460.md) |
 | K461 | a new leader without a file for its snapshot point can prepare a full image again and again while writes go on, and send none | Raft snapshot export | OPEN | no | [K461](k/K461.md) |
-| K462 | the first fragments of all new files in one directory go to the same drive of a member until it is 64 MiB ahead | storage engine, choice of the drive for a new fragment | OPEN | no | [K462](k/K462.md) |
+| K462 | new files of one directory use only some of a member's drives (one of 4, 7 of 14) until those are 64 MiB ahead | storage engine, choice of the drive for a new fragment | OPEN | no | [K462](k/K462.md) |
 
 Current counts: 30 FIXED / 248 VERIFIED / 27 VERIFY / 16 CLOSED / 9 DECIDED / 132 OPEN (462 rows).
 <!-- K-REGISTER:END -->
