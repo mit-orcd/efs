@@ -25,7 +25,7 @@ static struct {
     pthread_rwlock_t gate;
     pthread_t server, worker;
     int listener, started, worker_started, prepared;
-    int quit, quiesce, done, result, detached;
+    int quit, quiesce, done, result, detached, forced;
     pthread_mutex_t control_mu;
     unsigned pending_opens; /* OPEN/CREATE admitted before quiesce and handed to another thread */
     uint64_t deadline;
@@ -103,6 +103,11 @@ static int efs_stop_path(const char *mount, char *out, size_t len)
  * every shard), then done (rc=0) or failed (rc and reason). A new
  * (phase, step) is progress; the stop tooling waits while it advances.
  * Writes within one phase are kept to ten a second. */
+/* K431: a --force-discard drain succeeded: the operator accepted the loss of what is unstored. */
+static int efs_stop_force_discarded(void)
+{
+    return __atomic_load_n(&g_stop.forced,__ATOMIC_ACQUIRE);
+}
 static void efs_stop_status(const char *phase,uint64_t step,uint64_t total,
                             int rc,const char *reason)
 {
@@ -246,6 +251,7 @@ static int efs_stop_prepare(int force)
         }
     }
     if(result==0) {
+        if(force)__atomic_store_n(&g_stop.forced,1,__ATOMIC_RELEASE);
         g_stop.prepared=1;
         return 0; /* keep mutations quiesced through unmount */
     }

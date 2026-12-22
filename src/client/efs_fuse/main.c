@@ -41,8 +41,12 @@ static char g_unclean_reason[192];
 static char g_drain_gave_up[256]; /* K190 piece C: why the unmount drain gave up, said after the last REPORT */
 static uint64_t g_drain_chunks_left; /* chunks the drain gave up on, never PUT; the shutdown does not put them */
 
+static int g_unclean_other; /* K431: an unclean reason other than the settle that a fenced session cannot complete */
+
 static void unmount_unclean(const char *reason)
 {
+    if (!reason || strncmp(reason, "put settle rc=", 14))
+        g_unclean_other = 1;
     if (!g_unmount_unclean && reason && *reason)
         snprintf(g_unclean_reason, sizeof(g_unclean_reason), "%s", reason);
     g_unmount_unclean = 1;
@@ -1153,6 +1157,14 @@ int main(int argc, char **argv)
     efs_client_set_stop_observer(efs_stop_phase);
     if (efs_client_shutdown() != EFS_OK)
         unmount_unclean(efs_client_shutdown_reason());
+    /* K431: --force-discard on a fenced session. The put tickets it still holds can never settle, and the operator asked
+     * for their loss (the "force-discard" and "unstored writes are discarded" lines above name it): that is the requested
+     * outcome, exit 0. A failed revoke, a flush error or any other unclean reason still ends with exit 1. */
+    if (!ret && g_unmount_unclean && !g_unclean_other && efs_stop_force_discarded() &&
+        efs_client_session_fenced() && !efs_client_session_end_reason()[0]) {
+        fprintf(stderr, "efs-fuse: --force-discard: the unsettled writes are discarded as asked; exit 0\n");
+        g_unmount_unclean = 0;
+    }
     if (!ret && g_unmount_unclean) {
         fprintf(stderr, "efs-fuse: unmount did not complete cleanly; exit 1\n");
         ret = 1;
