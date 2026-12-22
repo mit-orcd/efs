@@ -1106,7 +1106,10 @@ static void fresh_generation_write_only_append(void)
 
 #ifndef __APPLE__
 /* K440 (+K393 clock): the retry worker's pause is an elapsed 100 ms wait however the wall clock is stepped, and a
- * stop broadcast ends a long pause at once. */
+ * stop broadcast ends a long pause at once.
+ * Proves: the condition variable is made on CLOCK_MONOTONIC, and the deadline arithmetic gives a ~100 ms wait when
+ * a fake CLOCK_REALTIME is stepped +-600 s after its first sample. Cannot prove: behaviour under a real clock step
+ * (forbidden on hosts); the 600 s is a fake clock, not a real-clock test. */
 static pthread_mutex_t k440_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t k440_cv;
 static int k440_running = 1;
