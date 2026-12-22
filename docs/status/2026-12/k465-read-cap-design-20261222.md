@@ -24,14 +24,26 @@ when the caller has no bound: the end is the start of the call plus `EFS_WAIT_B_
 - From the 16th try on a `NOT_PRIMARY` hint is paused on too, as `GETCHUNKS` does. Without it two members naming each
   other spin at network speed for 30 s (K421). Unit: 53 sends in 30.4 s.
 
-## A cluster that is down
+## One bound for busy, silent and refused: the price, measured
 
-| | before (stubbed, send fails at once) | after |
+Fable accepted one 30 s bound for the three states **on the condition that `unlink()` already waits about 30 s on
+devel. The mounted run shows it does not**, so this choice is open again.
+
+All three members stopped cleanly (`SIGTERM`, exit 0), node9900, two rounds with identical times:
+
+| call | devel `2174d9052` | branch `2a4df1566` |
 |---|---|---|
-| `stat()`, `open()` | `EIO` after 9.55 s | `EIO` after 30.35 s |
+| `stat()`, `open()`, `unlink()` of a name the mount has looked up | `EIO` 19.10 s | `EIO` 60.71 s |
+| `mkdir()` of a new name; `stat()` after the failed one | `EIO` 9.55 s | `EIO` 30.35 s |
+| `kill -9` 5 s into a `stat()`: the process ends after | 4.55 s more | 25.35 s more |
 
-With members that accept and stay silent each try costs its transport timeout, so both times are longer: before, 16
-tries; after, the try that crosses 30 s is the last (stubbed 4 s a try: 31.15 s, 7 sends). Not measured on a mount.
+Each syscall on a known name pays the bound twice. Inferred from the times and Linux FUSE (no per-request trace):
+with `entry_timeout=0` a failed revalidating `LOOKUP` invalidates the dentry and the kernel sends a second one.
+`unlink()` and `mkdir()` end in the lookup and never reach their own 30 s deadline.
+
+Units, one per state (`tests/test_k465_read_cap.py`, one call, not one syscall): all busy ("BUSY for ever") ends at
+30.35 s with `BUSY` (`getattr`: `NO_QUORUM`); all refused at 30.35 s and all silent (4 s a try) at 31.15 s with `NET`.
+The program gets `EIO` for each. On the old source: busy and refused 9.55 s, silent 73.55 s.
 
 ## Calls that keep the cap
 
@@ -42,7 +54,9 @@ differently.
 | call | why it keeps the cap | a program sees |
 |---|---|---|
 | `XATTR` set and remove | mutation with an operation identity; its resolve path is separate | `EIO` at about 17 s (the handlers set no deadline) |
-| `HOLD`, `FLOCK` | write hold and lock state; a lock wait has its own rules | `EIO` at about 17 s where no deadline is set; callers not all traced |
+| `FLOCK` from `F_GETLK`, `F_SETLK`, `F_SETLKW`, `F_UNLCK` and `flock()` | writes or reads lock state; a lock wait has its own rules | the handlers set no deadline: the send gives up after 16 tries (about 17 s when answered `BUSY`); `flock(LOCK_NB)` also asks again for up to 30 s when the identity window is full |
+| `FLOCK` from the release at `close()` | | not the cap: 30 s deadline (`plock_release`) |
+| `HOLD` | | `efs_client_rpc_hold()` has no caller |
 | `UNLINK`, `LINK` | mutation | not the cap: the client sets `EFS_IO_TIMEOUT_MS` (30 s) when there is none |
 | `RENAME_AT` | mutation | not the cap: 8 s deadline and 8 tries of its own |
 | `CREATE`, `MKDIR`, `RMDIR` | mutation | not the cap: 30 s deadline |
