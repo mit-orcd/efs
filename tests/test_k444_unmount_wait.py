@@ -4,7 +4,8 @@
 Three members, one mount on member 1 with a file stored through an earlier mount (the session has touched shards, so the session end has a revoke to run). Members 2 and 3 are stopped, so member 1 is a
 voter with no leader. The mount is stopped (SIGTERM to efs-fuse, which runs the FUSE destroy: the drain, then the session end).
 While the members are down the mount log must show a line naming what the unmount waits for
-('efs-fuse: unmount: waiting for ...'), and the wait itself is not changed here (the session end's own bound, D64). Then the
+('efs-fuse: unmount: drain waiting for ...' or '... session end waiting for ...'), and when the session end gives up,
+one line naming the session uuid and the fence command (K453, K442), and the wait itself is not changed here (the session end's own bound, D64). Then the
 members restart and the file stored before the stop is whole on a second mount. Red on a build without the
 lines: the log carries only 'finishing after unmount'.
 NOTRUN (77) without FUSE or as root."""
@@ -45,7 +46,7 @@ def main():
         for i in (2, 3):
             c.stop(i)   # member 1 alone: a voter with no majority, so no leader
         t0 = time.monotonic()
-        a.p.send_signal(signal.SIGTERM)   # as the K234 run stopped its mount; --stop first stats the mount, which waits for the leader too
+        a.p.send_signal(signal.SIGTERM)   # as the K234 run stopped its mount; scripts/client.sh stop stats the mount first and that stat waits for the leader too (K452)
         pat = r'efs-fuse: unmount: (?:drain|session end) waiting for .*$'   # the line names which of the two waits runs
         end = time.monotonic() + FROZEN_S * k.SLOW
         while time.monotonic() < end and a.p.poll() is None and not re.search(pat, a.text(), re.M):
