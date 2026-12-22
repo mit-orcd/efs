@@ -29,6 +29,17 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+## D179 — The six files reserved for Astra's four stopped workers are released (user, Dec 22)
+
+Through the approvals desk, relayed by fable. Asked "Release the files reserved by the four stopped workers (src/client/write.c, client_internal.h, put_ticket_owner.c, src/server/handler.c, metadata_reply.h, src/server/raft_host.c)?", the user typed, verbatim: "9: yes".
+
+Unchanged: the four workers stay stopped; their checkouts are not touched; none of their uncommitted work is taken or merged.
+
+Ownership (fable's ruling, one owner per file at a time):
+
+- `src/client/write.c`, `src/client/client_internal.h`, `src/client/put_ticket_owner.c`: the tech lead's, first for K403 (branch claude/k403-latch-2), then K439 and the pwrite -14 case of K446, in one fixer session; Astra's 1.1 client work (K445 admission, payload-only fragment files) codes on them only after K403 lands. K213 and the times fixes do not start in them yet.
+- `src/server/handler.c`, `src/common/metadata_reply.h`, `src/server/raft_host.c`: Astra's metadata track (standalone metadata start). The tech lead's rows that need them (K126, K342, K436) wait; private never-landed diagnostics in them stay allowed.
+
 ## D178 — 2^32 items per node is a metadata-only target in alpha 1.1 (user, Dec 22)
 
 Through the approvals desk (session "Approvals: what waits on Mike"), relayed by fable. Asked "Is 2^32 items per node a metadata-only target in 1.1?" (D166 item 10), the user typed, verbatim: "yes: Is 2^32 items per node a metadata-only target in 1.1?"
