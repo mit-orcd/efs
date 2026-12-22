@@ -679,6 +679,8 @@ int main(void)
     refused("EMFILE on open (injected)", EMFILE, 0);
     refused("read error in the middle of MANIFEST", 0, 3);
     eacces_real();
+    seg_open_refused("segment open EMFILE", EMFILE, "Too many open files (errno 24)");
+    seg_open_refused("segment open ENFILE", ENFILE, "errno 23");
     manifest_cut_cases();
     manifest_is_dir_refused();
     manifest_empty_and_header_no_nl_refused();
