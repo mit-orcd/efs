@@ -1,0 +1,77 @@
+# K465: a metadata read ends by time, not after 16 tries (design, Dec 22)
+
+Approved by fable with option (a) for the queue. Source lines are a574ff1fb's.
+
+## Defect
+
+`rpc_send_recv_shard_once` gave up after 16 attempts when the caller had no thread deadline and no wait scope. In a
+stubbed fake-clock unit that is 9.55 s of `BUSY`, also when the answer would have come at 20 s; `open()` and `stat()`
+then return `EIO`. On a mount one try can take up to 400 ms in the server plus 50..800 ms of client pause, so the 16
+tries took 16 to 18.5 s in the kept run.
+
+## Change
+
+`LOOKUP`, `LOOKUP_PATH`, `GETATTR`, `READLINK`, `XATTR` get and list, and `GETCHUNKS` enter a wait scope of their own
+when the caller has no bound: the end is the start of the call plus `EFS_WAIT_B_MS` (30 s). No new constant.
+
+**The end is fixed and never renewed, by design.** A metadata read has no intermediate state: `BUSY`, a lost reply and
+`NOT_PRIMARY` are not progress, and the answer ends the call.
+
+- The result code is what the 16 tries gave: `BUSY` answered, `NET` with nobody reached, `NOT_PRIMARY`.
+- A caller with a thread deadline or an outer scope is unchanged. A `read()` whose `GETCHUNKS` runs inside its own
+  budget keeps that end and gets no second 30 s.
+- A wait scope does not bound a connection checkout or a reply wait: both read only the thread deadline.
+- From the 16th try on a `NOT_PRIMARY` hint is paused on too, as `GETCHUNKS` does. Without it two members naming each
+  other spin at network speed for 30 s (K421). Unit: 53 sends in 30.4 s.
+
+## A cluster that is down
+
+| | before (stubbed, send fails at once) | after |
+|---|---|---|
+| `stat()`, `open()` | `EIO` after 9.55 s | `EIO` after 30.35 s |
+
+With members that accept and stay silent each try costs its transport timeout, so both times are longer: before, 16
+tries; after, the try that crosses 30 s is the last (stubbed 4 s a try: 31.15 s, 7 sends). Not measured on a mount.
+
+## Calls that keep the cap
+
+Open on the row. The cap applies only to a caller with no thread deadline and no wait scope. Fable's condition listed
+six calls as `EIO` at about 17 s; three of them have a deadline of their own (`src/client/ops.c`), so they end
+differently.
+
+| call | why it keeps the cap | a program sees |
+|---|---|---|
+| `XATTR` set and remove | mutation with an operation identity; its resolve path is separate | `EIO` at about 17 s (the handlers set no deadline) |
+| `HOLD`, `FLOCK` | write hold and lock state; a lock wait has its own rules | `EIO` at about 17 s where no deadline is set; callers not all traced |
+| `UNLINK`, `LINK` | mutation | not the cap: the client sets `EFS_IO_TIMEOUT_MS` (30 s) when there is none |
+| `RENAME_AT` | mutation | not the cap: 8 s deadline and 8 tries of its own |
+| `CREATE`, `MKDIR`, `RMDIR` | mutation | not the cap: 30 s deadline |
+| `APPEND_HOLDERS` | a read, but its one caller sets a 1 s deadline (`EFS_APPEND_HOLDER_MS`) | not the cap |
+| writer view, lane writer view, lane bootstrap, delegation query | own loops of 8 tries | not traced |
+| dual send (`CREATE` without a parent route, `REPORT_CHUNKS`) | own loop of 16 | not the cap: under a deadline or scope |
+
+The list of unbounded read callers in FUSE was found by grep, not traced call by call. Internal reads with no
+deadline (not a program's call) now also wait up to 30 s.
+
+## Behind one directory
+
+With a 30 s end each, N calls waiting one behind another can take N x 30 s, worse than the 88 s seen for five opens.
+Accepted (option a). Why they queued: kernel directory lock: not verified.
+
+## SIGKILL (lands with K410's second commit, after K459)
+
+The lookup and getattr handlers take `fuse_kill_watch()` in a `follow_only` scope. The loop's own scope is not
+`follow_only` and shares the record, so `efs_wait_over()` ends on the kill. No signal check in `inode_rpc.c`.
+
+## Why `BUSY` for 16 s: not established
+
+A lookup gets `BUSY` when no read proof is had within 400 ms (forwarded ReadIndex expired, coalesced waiter, leader's
+round not confirmed, or a replaced lookup, `raft_host.c`). In the kept run `c-53v_to0w` member 2 sat at its connection
+cap while members 1 and 3 led; the answering member was not logged. A rerun on devel and on
+`claude/fix-k395-allowance` with the answering member and the reason printed is to settle it.
+
+## Unit
+
+`tests/test_k465_read_cap.py`: the real send loops and `progress.c`, stubbed wire, fake clock. On the old source 14
+cases fail; bounded callers pass on both. It does not show `read()`'s own budget at `GETCHUNKS` with a real reader,
+nor anything on a mount.
