@@ -567,7 +567,7 @@ Historical October 22 legend (retained):
 | K441 | close() of a read-only descriptor waits for an in-flight fsync() of the same file on the same mount (the kernel's fuse_flush takes the inode lock) | client, latency | CLOSED | no | [K441](k/K441.md) |
 | K442 | CLOSED, not a defect: a mount killed by the test fixture during a leaderless unmount wait left its session active (D150/K402) | client, unmount, session | CLOSED | no | [K442](k/K442.md) |
 | K443 | near a full backing file system statfs() (df) reports the quota's remainder as free while fsync() and close() return ENOSPC | client, statfs, capacity | FIXED | no | [K443](k/K443.md) |
-| K444 | an unmount waiting for a metadata leader prints nothing: an operator cannot tell a wait from a hang | client, unmount, diagnostics | OPEN | no | [K444](k/K444.md) |
+| K444 | an unmount waiting for a metadata leader prints nothing: an operator cannot tell a wait from a hang | client, unmount, diagnostics | FIXED | no | [K444](k/K444.md) |
 | K445 | sequential write throughput tracks the metadata journal: about 3.6 durable put-ticket admissions per MiB at about 2 per log entry; one mount 530 to 620 MiB/s on three drives, writers adding almost nothing | client and server, sequential write throughput, ticket admission; alpha 1.1 | OPEN | no | [K445](k/K445.md) |
 | K446 | read() on a mount that knows it is fenced still returns data (the other mount's current bytes) instead of EIO, on descriptors opened before the fence | client, fencing, read path | FIXED | no | [K446](k/K446.md) |
 | K447 | role and term change records can be dropped by the telemetry queue (trylock, full queue), leaving a member's log without them | server, telemetry, diagnostics | FIXED | no | [K447](k/K447.md) |
@@ -576,14 +576,14 @@ Historical October 22 legend (retained):
 | K450 | a process that is not UID 0 but holds CAP_FOWNER gets EPERM from utimensat() with explicit times and from chmod() on a file it does not own; Linux returns 0 | client, permissions, POSIX | OPEN | no | [K450](k/K450.md) |
 | K451 | any user may set the times of the mount's top directory to now without write permission on it; Linux returns -1 EACCES | client, permissions, POSIX | OPEN | no | [K451](k/K451.md) |
 | K452 | client.sh stop does not reach the mount when the members have no metadata leader (efs-fuse --stop itself does) | client, stop control | OPEN | no | [K452](k/K452.md) |
-| K453 | when the session end gives up at unmount, the mount prints no line naming the session uuid and the fence command | client, unmount, operator output | OPEN | no | [K453](k/K453.md) |
+| K453 | when the session end gives up at unmount, the mount prints no line naming the session uuid and the fence command | client, unmount, operator output | FIXED | no | [K453](k/K453.md) |
 | K454 | rmdir() of a hashed directory leaves its 64 lane rows and its inode number in the metadata store for good; a rename() that replaces one does not retire its lanes | metadata leak | OPEN | no | [K454](k/K454.md) |
 | K455 | listing the mount's top directory does not check read permission on it; Linux returns -1 EACCES | client, permissions, POSIX | OPEN | no | [K455](k/K455.md) |
 | K456 | a leader starts a snapshot transfer again from its first part whenever it takes a newer image, so a member that fell behind may never catch up under load | Raft snapshot transfer | OPEN | no | [K456](k/K456.md) |
 | K457 | a member that cannot look at one of its store roots takes the fragment for absent, so a PUT can create a second copy on another root | member fragment write (src/server/store.c root lookup) | OPEN | no | [K457](k/K457.md) |
 | K458 | stat() on one mount can return the old mode for up to 50 ms after another mount's chmod() returned | client attribute memo (src/client/efs_fuse/getattr.c) | OPEN | no | [K458](k/K458.md) |
 
-Current counts: 27 FIXED / 245 VERIFIED / 30 VERIFY / 16 CLOSED / 9 DECIDED / 131 OPEN (458 rows).
+Current counts: 29 FIXED / 245 VERIFIED / 30 VERIFY / 16 CLOSED / 9 DECIDED / 129 OPEN (458 rows).
 <!-- K-REGISTER:END -->
 
 
