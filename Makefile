@@ -850,6 +850,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_host_read_deadline.py
 	python3 tests/test_peer_pool_deadline.py
 	python3 tests/test_k420_pool_cooldown.py
+	python3 tests/test_k457_eio_unit.py
 	python3 tests/test_lookup_group_plan.py
 	python3 tests/test_lookup_path_authority.py
 	python3 tests/test_read_control_host.py
@@ -1831,6 +1832,7 @@ test-long: all $(TEST_SPECIAL_BINS) test-fault-units
 	python3 tests/test_put_quota_reclaim.py
 	python3 tests/test_k176_full_store.py
 	python3 tests/test_k423_burst_space.py
+	python3 tests/test_k457_eio_mounted.py
 	python3 tests/test_k201_mounted.py
 	python3 tests/test_k201_mounted.py dropped
 	python3 tests/test_k218_utimens_concurrent.py
