@@ -8,7 +8,7 @@ Purpose: run the existing cell of five 1.2 checklist rows on a private cluster, 
 |---|---|---|
 | K12 | historical trigger unisolated; all four cell combinations already run (wave 1002 and netem arm) | needs more: trigger isolation |
 | K15 | lost-reply mode on distinct hosts, cold-remount read, W52 A/B | needs more: cells not written |
-| K20 | lane 2 capacity cell, 3 to 8 members, status/df equal the 3-of-N bound | needs more: no cell |
+| K20 | lane 2 capacity cell, 3 to 8 members, status/df equal the 3-of-N bound | needs more: no cell when classified; certified-BUSY arm added below |
 | K42 | a shard held BUSY through the 20 s budget, exit code and reason | needs more: no cell |
 | K48 | none beyond K075's lane reading (cell merged wave 1294, green wave 1296) | plain cell (run) |
 | K109 | S2 method gate with clean unmounts during the stall at production caps, distinct hosts | needs more: S2 gate |
@@ -62,3 +62,13 @@ One harness gap, not a result: the first K217 `k201_window_tail` run exited 1 in
 ## Reproduction
 
 `make -j24 all tests/faults/efsd tests/faults/fullwait-client tests/live/k201_committed_read`, then on a held host `scripts/evidence/v5/run_cases.sh <tree> /data1/efs/runs/<run> tcp` (and `rdma` with WANT="K113 K205"), in a screen. Raw logs stay on fstor007 under `/data1/efs/runs/v5-tcp`, `v5-tcp2`, `v5-rdma`, `v5-k136x4b`; summary.tsv in each lists rc and seconds.
+
+## K42 owed cell (added)
+
+`tests/test_k42_busy_budget.py` (NOT_WIRED): one shard's append cleanup held certified BUSY (`EFS_FAULT_APPEND_HOLD_FILE`, `cleanup <shard>`, no `src/` change) through the whole budget on three healthy members. fcstor005, devel `3c0131a3c`, TCP loopback, EFS_FAULTS members: PASS 5 of 5 (no run kept its work dir, which a failure does). Three logs survive (`run.log`, `run2.log`, `run3.log`): two earlier runs wrote into `run.log` and were overwritten by a quoting error in my launch line, and `done` holds a literal 0, not an exit status. Unmount exit 1, revoke `rc=-13 phase=cleanup shard=1 reason=append-open-by-other-session refused=1 unfinished=0`, `cleanup_ms` 20036 to 20040; a new mount reads both appends back and unmounts with `rc=0`. Run dir `/data1/07/v5-k42-busy`, mounts under `/tmp/efs/mounts/v5-k42-busy/`. About 45 s a run.
+
+Not covered: only the certified refusal (the hook always answers `WAIT_OPEN`), so the end-of-budget reason (`session_revoke.c:115-118`, `:168-169`). An uncertified BUSY, which ends the step at once with the wait reason cleared (`:154`), is not exercised; the row's Dec 18 note calls its reachability unproven, and no existing hook produces it. The Owed line is not discharged for that arm.
+
+## K205 on a second host
+
+fcstor005, same tree, the five K205 cases PASS on TCP and on hardware RDMA (`mlx5_2`, member logs name it), 5 to 9 s each. Run dirs `/data1/07/v5-k205-tcp2` and `v5-k205-rdma`, mounts under `/tmp/efs/mounts/<run>`. An earlier TCP run (`v5-k205-tcp`, also 5 of 5) put its mount points under the store volume because `EFS_MOUNT_ROOT` was unset; it is not counted.
