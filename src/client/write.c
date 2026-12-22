@@ -12415,30 +12415,28 @@ static uint32_t report_drop_rest(efs_ino_t ino, uint32_t *chunks, uint64_t *byte
     uint32_t *ci = NULL, n = 0, room = 0, left = 0, was_kept = *kept;
     for (uint32_t sh = 0; lost != UINT64_MAX && sh < DCACHE_SHARDS; ++sh) {
         pthread_mutex_lock(&g_dcache.shard[sh]);
-        for (uint32_t w = 0; w < DCACHE_SLOTS / DCACHE_SHARDS / 64; ++w) {
-            for (uint64_t bits = g_dcache.pressure_slots[sh][w]; bits; bits &= bits - 1) {
-                uint32_t s = (w * 64 + (unsigned)__builtin_ctzll(bits)) * DCACHE_SHARDS + sh;
-                for (struct dcache_ent *e = &g_dcache.e[s]; e; e = e->next) {
-                    /* From the chunk that holds the byte on. */
-                    if (e->ino != ino || ((uint64_t)e->ci + 1) * cs <= lost)
-                        continue;
-                    if (e->snapshots) {
+        /* Every slot: pressure_slots drops a clean entry whose pin was released, and its body must go too. */
+        for (uint32_t s = sh; s < DCACHE_SLOTS; s += DCACHE_SHARDS) {
+            for (struct dcache_ent *e = &g_dcache.e[s]; e; e = e->next) {
+                /* From the chunk that holds the byte on. */
+                if (e->ino != ino || ((uint64_t)e->ci + 1) * cs <= lost)
+                    continue;
+                if (e->snapshots) {
+                    left++;
+                    continue;
+                }
+                if (!e->wend && !e->dirty)
+                    continue;
+                if (n == room) {
+                    uint32_t *grown = realloc(ci, (size_t)(room + 64) * 2 * sizeof(*ci));
+                    if (!grown) {
                         left++;
                         continue;
                     }
-                    if (!e->wend && !e->dirty)
-                        continue;
-                    if (n == room) {
-                        uint32_t *grown = realloc(ci, (size_t)(room + 64) * 2 * sizeof(*ci));
-                        if (!grown) {
-                            left++;
-                            continue;
-                        }
-                        ci = grown;
-                        room = (room + 64) * 2;
-                    }
-                    ci[n++] = e->ci;
+                    ci = grown;
+                    room = (room + 64) * 2;
                 }
+                ci[n++] = e->ci;
             }
         }
         pthread_mutex_unlock(&g_dcache.shard[sh]);

@@ -657,6 +657,12 @@ int main(void){
   {struct dcache_ent *e=landed(7,2,CS);if(k)e->dirty=1;else{e->committed_object=e->object_gen;e->committed_seq=e->object_seq;}
    CHECK(efs_client_lost_note(7,2*CS,3*CS));uint32_t c=0,kp=0;uint64_t b=0;
    CHECK(report_drop_chunk(7,2,0,&c,&b,&kp)&&!entry(7,2)&&losses==1&&dropped==!k);}}
+ /* K459: a given-up copy whose pin was released is no longer in the bitmap the other walks read; its body still goes
+  * before the byte ends. */
+ begin("rest-unpinned");efs_client_published_note(7,2,100);
+ {struct dcache_ent *e=landed(7,2,CS);static uint8_t body;e->data=&body;e->committed_object=e->object_gen;e->committed_seq=e->object_seq;
+  CHECK(efs_client_lost_note(7,2*CS,3*CS));memset(g_dcache.pressure_slots,0,sizeof(g_dcache.pressure_slots));
+  uint32_t c=0,kp=0;uint64_t b=0;CHECK(!report_drop_rest(7,&c,&b,&kp)&&!entry(7,2));}
  /* A pinned entry with no object at all is not a published one: kept at the byte's chunk, and asked for again. */
  begin("pinned-no-object");efs_client_published_note(7,2,100);{struct dcache_ent *e=add(7,0,200);e->pin_held=1;}
  CHECK(efs_client_lost_note(7,100,200));filled(&r);CHECK(!r.n&&marks==1&&gone(&r)==1);
