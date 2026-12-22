@@ -8,7 +8,9 @@ The cap is the product's own: declared client connections are held until the dae
   E  a first request no member sends, on a member-pool connection, logs one line with its type (logged only, for now);
   F  the member pool is bounded (40 for one peer): the next member dial is closed, and one freed place takes it;
   G  member connections made under the cap take no ordinary place: the cap is reached at the same client count;
-  H  after every close, the same counts are reached again.
+  H  after every close, the same counts are reached again;
+  I  a member-pool connection that declares and then asks nothing is closed after the heartbeat silence bound, 30 s
+     (TCP; after an RDMA upgrade no such bound applies).
 Needs EFS_STORE_ROOT and a descriptor limit of 5,000. Run: python3 tests/test_k395_member_allowance.py"""
 import os, resource, socket, struct, subprocess, sys, tempfile, time
 from pathlib import Path
@@ -166,6 +168,19 @@ def main():
         check((len(clients), len(again)) == (cap, POOL), f'H after all closes: {len(clients)} and {len(again)}')
         close(again)
         close(clients)
+        quiet = dial(addr, True)
+        check(quiet is not None, 'I a member declares')
+        if quiet:
+            quiet.settimeout(45)
+            t0 = time.monotonic()
+            try:
+                eof = quiet.recv(1) == b''
+            except ConnectionResetError:
+                eof = True
+            except OSError:
+                eof = False
+            took = time.monotonic() - t0
+            check(eof and 28 <= took <= 35, f'I the silent member connection is closed at 30 s ({took:.1f} s)')
     finally:
         c.stop_all()
     print(f'{"FAIL" if fails else "PASS"} k395 member allowance', flush=True)

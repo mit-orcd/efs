@@ -1797,11 +1797,12 @@ int main(int argc, char **argv)
     g_member_server = &server;
     server_member_declared_hook = member_declared;
     {
-        /* What the member allowance needs: the ordinary places, and per peer both the connections accepted from it
-         * and the pool's own to it (80), plus the listener; store files and margin come on top. A warning only. */
+        /* What the member allowance needs: the ordinary places, and per peer the connections accepted from it, the
+         * pool's own to it and its waiting places, plus the listener; store files come on top. A warning only. */
         struct rlimit rl;
-        unsigned long long now_need = EFS_SERVER_MAX_CONNS + 1 + 80ull * (member_peers()),
-                           full_need = EFS_SERVER_MAX_CONNS + 1 + 80ull * (EFS_MAX_NODES - 1);
+        unsigned long long per_peer = 2 * EFS_MEMBER_CONNS_PER_PEER + EFS_MEMBER_WAIT_PER_PEER,
+                           now_need = EFS_SERVER_MAX_CONNS + 1 + per_peer * member_peers(),
+                           full_need = EFS_SERVER_MAX_CONNS + 1 + per_peer * (EFS_MAX_NODES - 1);
         if (getrlimit(RLIMIT_NOFILE, &rl) == 0 && rl.rlim_cur < full_need)
             efs_telemetry_log(0, "member-pool: descriptor limit %llu; needed %llu for the members now, %llu for %d "
                               "(store files not counted)\n",
