@@ -33,16 +33,26 @@ def run(cell, bad_members, work, shim):
         return dict(LD_PRELOAD=str(shim), EFS_EIO_ARM=str(arm[i]))
 
     try:
-        for i in (1, 2, 3):
+        def start(i, join=None):
             spec = ','.join(map(str, roots[i]))   # efsd takes several roots comma-separated
             Path(spec).mkdir(parents=True, exist_ok=True)   # start() mkdirs the argument as one path
-            c.start(i, join=None if i == 1 else 1, store=spec,
-                    extra_env=eio(i) if i in bad_members else None)
+            c.start(i, join=join, store=spec, extra_env=eio(i) if i in bad_members else None)
+
+        for i in (1, 2, 3):
+            start(i, join=None if i == 1 else 1)
         c.wait_members((1, 2, 3), 3, timeout=120)
         m = k.Mount(c, 1, 'a')
         for n in range(20):
             (m.path / f'old{n}').write_bytes(os.urandom(128 * 1024))
         os.sync()
+        m.close()
+        # Restart the members that will get a bad root: on roots that were all new at its start a member skips the lookup
+        # for a stream's first write (store_nvme.c), and the cell is about the lookup.
+        for i in bad_members:
+            c.stop(i)
+            start(i)
+            c.wait_members((1, 2, 3), 3, timeout=120)
+        m = k.Mount(c, 1, 'b')
         # Fail the root this member's new fragments go to: the one that took most of the files above. The pick is a
         # hash, so a fixed choice could miss it and pass on a build that has the defect.
         for i in bad_members:
