@@ -93,10 +93,14 @@ The lookup and getattr handlers take `fuse_kill_watch()` in a `follow_only` scop
 
 ## Why `BUSY` for 16 s: not established
 
-A lookup gets `BUSY` when no read proof is had within 400 ms (forwarded ReadIndex expired, coalesced waiter, leader's
-round not confirmed, or a replaced lookup, `raft_host.c`). In the kept run `c-53v_to0w` member 2 sat at its connection
-cap while members 1 and 3 led; the answering member was not logged. A rerun on devel and on
-`claude/fix-k395-allowance` with the answering member and the reason printed is to settle it.
+The rerun did not reproduce the failure. fstor007, cap 128, 12 mounts with 8 writers, TCP, three members on one
+host, private builds with prints at each server `BUSY` exit and at the client, `EFS_READ_PROF=1`, five alternating
+rounds of `e7def35f3` (the allowance branch's base), `87343b548` (`claude/fix-k395-allowance`) and devel `2174d9052`:
+no `open()` failed in 15 cells, no lookup was answered `BUSY`, no `attempt-cap` line. The only `BUSY` prints were 15
+of `read_proof.c:196` (the coalesced waiter's timeout), none for a lookup. `fsync()` `EIO` was seen in all three trees
+(cells with any: 4 of 5, 2 of 5, 3 of 5). So the run says nothing about whether
+[K395](../k/K395.md)'s change removes the 16 s, and they stay unexplained. The earlier reading stands as source only:
+no read proof within 400 ms.
 
 ## Unit
 
