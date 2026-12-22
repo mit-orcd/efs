@@ -31,6 +31,7 @@ struct fuse_file_info {int flags;};
 static struct fuse_ctx creator={1001,2001};
 static int has_context=1;
 static int symlink_rc, symlink_calls, readlink_rc;
+static int exist_first, creates;
 static int create_rc, lookup_rc=EFS_OK, fallback_opens, fallback_rc, fallback_flags;
 static const struct fuse_ctx *ll_ctx(void){return has_context?&creator:NULL;}
 static mode_t parent_mode,captured_mode;
@@ -49,7 +50,7 @@ static void efs_pending_create_queue(struct efs_pending_create *p){free(p);}
 static int settles;static uint64_t settle_deadline;static void efs_pending_create_settle(struct efs_pending_create *p,uint64_t d){settles++;settle_deadline=d;free(p);}
 static void capture(mode_t mode,uid_t uid,gid_t gid){captured_mode=mode;captured_uid=uid;captured_gid=gid;}
 static uint64_t deadline;static uint64_t stats_now_ms(void){return 0;}static uint64_t efs_client_rpc_deadline_ms(void){return deadline;}static void efs_client_rpc_set_deadline_ms(uint64_t d){deadline=d;}
-static int efs_fuse_create_begin_wait(struct request *r,efs_ino_t p,const char *name,mode_t mode,uid_t uid,gid_t gid){(void)p;(void)name;assert(deadline==30000);capture(mode,uid,gid);open_acquired=0;r->complete=1;r->result=create_rc;r->generation=1;r->inode.ino=42;return create_rc;}
+static int efs_fuse_create_begin_wait(struct request *r,efs_ino_t p,const char *name,mode_t mode,uid_t uid,gid_t gid){(void)p;(void)name;assert(deadline==30000);capture(mode,uid,gid);open_acquired=0;int rc=create_rc;if(exist_first){exist_first--;rc=EFS_ERR_EXIST;}creates++;r->complete=1;r->result=rc;r->generation=1;r->inode.ino=42;return rc;}
 static int efs_fuse_create_resume_wait(struct request *r){(void)r;return EFS_OK;}
 static int efs_client_create_stage_open_result(struct request *r){(void)r;assert(open_acquired);return stage_rc;}
 static int efs_fuse_release_ino(fuse_ino_t ino,struct fuse_file_info *fi){(void)fi;assert(ino==42);releases++;open_acquired=0;return 0;}
@@ -136,6 +137,19 @@ int main(void){
  assert(ino==999 && !created.ino && fallback_opens==2);
  fi.flags|=O_EXCL;fallback_rc=0;
  assert(efs_fuse_create_at(1,"exclusive",0640,&fi,&ino,&created)==-EEXIST && fallback_opens==2);
+ /* K406: EXIST, then the name is gone at the lookup: create again, never EEXIST without O_EXCL. */
+ fi.flags=O_CREAT|O_WRONLY;create_rc=EFS_OK;lookup_rc=EFS_ERR_NOT_FOUND;exist_first=1;creates=0;ino=999;
+ assert(!efs_fuse_create_at(1,"gone",0640,&fi,&ino,&created));
+ assert(creates==2 && ino==42 && created.ino==42 && fallback_opens==2);
+ /* A lookup that fails for another reason keeps its own errno. */
+ lookup_rc=EFS_ERR_BUSY;exist_first=1;creates=0;ino=999;
+ assert(efs_fuse_create_at(1,"refused",0640,&fi,&ino,&created)==-EBUSY && creates==1 && ino==999);
+ /* O_EXCL and mknod keep EEXIST. */
+ lookup_rc=EFS_ERR_NOT_FOUND;create_rc=EFS_ERR_EXIST;creates=0;
+ assert(efs_fuse_create_at(1,"node",0640,NULL,&ino,NULL)==-EEXIST && creates==1);
+ fi.flags|=O_EXCL;
+ assert(efs_fuse_create_at(1,"excl",0640,&fi,&ino,&created)==-EEXIST && creates==2);
+ lookup_rc=EFS_OK;
  create_rc=EFS_ERR_BUSY;
  assert(efs_fuse_mkdir_at(1,"raced",0755,&ino,NULL)==-EBUSY && ino==999);
  create_rc=EFS_ERR_QUOTA;

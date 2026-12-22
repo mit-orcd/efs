@@ -129,7 +129,9 @@ int efs_fuse_create_at(fuse_ino_t parent_ino, const char *name,
     uint64_t bound=stats_now_ms()+60000;
     if(previous && previous<end)end=previous;
     struct efs_pending_create *pending_create;
-    int create_rc=efs_pending_create_alloc(end,&pending_create);
+    int create_rc;
+again: /* K406: the name answered EXIST and was gone at the lookup: a new create, the same budget. */
+    create_rc=efs_pending_create_alloc(end,&pending_create);
     if(create_rc!=EFS_OK) {
         fprintf(stderr,"create %s failed (no pending-create slot efs_rc=%d)\n",name,create_rc);
         return fuse_create_wait_errno(create_rc,parent.ino,name);
@@ -161,7 +163,9 @@ int efs_fuse_create_at(fuse_ino_t parent_ino, const char *name,
         ino=pending_create->request.inode.ino;
         if(created)*created=pending_create->request.inode;
     } else if(create_rc==EFS_OK)create_rc=EFS_ERR_BUSY;
+    int refused=0; /* K406: the server's EXIST verdict; this identity is settled below */
     if(create_rc!=EFS_OK) {
+        refused=pending_create->request.complete && pending_create->request.result==EFS_ERR_EXIST;
         if(pending_create->request.complete && pending_create->request.result!=EFS_OK) {
             (void)efs_client_create_reset(&pending_create->request);
             efs_pending_create_free(pending_create);
@@ -178,15 +182,19 @@ int efs_fuse_create_at(fuse_ino_t parent_ino, const char *name,
         int e = fuse_create_wait_errno(create_rc, parent.ino, name);
         if (e == -EEXIST && fi && !(fi->flags & O_EXCL)) {
             struct efs_inode exist;
-            int found = 0;
-            for (int t = 0; t < 8 && !found; t++) {
-                if (efs_client_rpc_lookup(g_client.export_id, parent.ino,
-                                          name, &exist) == EFS_OK)
-                    found = 1;
-                else if (t < 7)
+            int lrc = EFS_OK;
+            for (int t = 0; t < 8; t++) {
+                lrc = efs_client_rpc_lookup(g_client.export_id, parent.ino,
+                                            name, &exist);
+                /* Unlinked in between: POSIX creates it then (O_CREAT, no O_EXCL). */
+                if (lrc == EFS_ERR_NOT_FOUND && refused)
+                    goto again;
+                if (lrc == EFS_OK)
+                    break;
+                if (t < 7)
                     usleep(1000u << t);
             }
-            if (found) {
+            if (lrc == EFS_OK) {
                 /* This is an OPEN, not a newly created row. Reuse its
                  * staged-row pin, access checks, truncate and lease handoff;
                  * FileID acquisition alone does not stage a missing inode. */
@@ -200,9 +208,8 @@ int efs_fuse_create_at(fuse_ino_t parent_ino, const char *name,
                     *out_ino = exist.ino;
                 return 0;
             } else {
-                if (e != -EEXIST)
-                    fprintf(stderr, "create %s failed (%s efs_rc=%d)\n", name,
-                            e == -EIO ? "EIO" : "err", create_rc);
+                e = fuse_stat_errno(lrc); /* the lookup's own failure, never EEXIST */
+                fprintf(stderr, "create %s failed (lookup after EXIST efs_rc=%d)\n", name, lrc);
                 return e;
             }
         } else {
