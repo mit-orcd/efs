@@ -296,8 +296,8 @@ static void wb_error_record_lost(efs_ino_t ino)
     pthread_mutex_unlock(&g_wb_error_mu);
 }
 
-/* K459: what a REPORT discards behind a standing give-up is that give-up's loss, recorded then: no second EIO for it.
- * Nothing was accepted since, write() being refused while the record stands. */
+/* K459: the discard of a given-up copy while its give-up stands is that loss, recorded then: no second EIO for it.
+ * Bytes a write() staged after the give-up are not that copy (wb_error_record_lost). */
 static void wb_error_record_dropped(efs_ino_t ino)
 {
     pthread_mutex_lock(&g_wb_error_mu);
@@ -12296,8 +12296,10 @@ static int report_drop_chunk(efs_ino_t ino, uint32_t ci, int dead, uint32_t *chu
         return 0;
     if (!past && (!had || held || busy))
         return !(held || busy); /* bytes below the lost one wait for their own REPORT */
-    if (wend) /* told before they go: no fsync() in between answers success */
+    if (wend && settled) /* the given-up copy itself */
         wb_error_record_dropped(ino);
+    else if (wend) /* told before they go: no fsync() in between answers success */
+        wb_error_record_lost(ino);
     if (had)
         dcache_drop_locked(ino, ci, 0);
     putid_drop(ino, ci, 0);

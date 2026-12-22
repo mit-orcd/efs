@@ -46,7 +46,7 @@ c = Cluster(work, 'k403c', [1, 2, 3], env)
 failed = []
 # 'unseen' is run by name only: no cell reaches it (close() stores the bytes before it returns 0), so it stays NOTRUN.
 ROUNDS = int(os.environ.get('K403_RACE_ROUNDS', '40'))
-CELLS = sys.argv[1:] or ('two-open', 'refused-discard', 'matched-discard', 'put-fails', 'unseen-reported')  # kept, below-read, kept-size, kept-past, kept-fails: K459, red, by name
+CELLS = sys.argv[1:] or ('two-open', 'refused-discard', 'matched-discard', 'put-fails', 'unseen-reported')  # kept, below-read, kept-size, kept-past, kept-fails, kept-mid: K459, by name
 stopped = []  # members SIGSTOPped by put-fails-stop; SIGCONT in the finally
 
 
@@ -170,6 +170,11 @@ try:
             if cell == 'kept-mid':  # a byte past the cut: the gap must be zeros, never a refused byte
                 expect(cell, 'one byte past the cut', call(os.pwrite, fd, b'q', 3 * BLK), 1)
                 expect(cell, 'fsync of it', call(lambda: os.fsync(fd) or 0), 0)
+                head_of = old[2 * BLK:cut]  # the published bytes of the given-up chunk
+                expect(cell, 'its published bytes stay on this mount', call(os.pread, fd, len(head_of), 2 * BLK), head_of)
+                with open(fp, 'rb') as f:
+                    f.seek(2 * BLK)
+                    expect(cell, 'its published bytes stay on the second mount', f.read(len(head_of)), head_of)
                 gap = 3 * BLK - (cut + 1)  # cut + 1: the appender's byte
                 expect(cell, 'the gap on this mount is zeros', call(os.pread, fd, gap, cut + 1), b'\0' * gap)
                 with open(fp, 'rb') as f:

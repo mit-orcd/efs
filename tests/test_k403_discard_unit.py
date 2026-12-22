@@ -9,7 +9,7 @@ import csrc
 root=Path(__file__).resolve().parents[1]
 w=Path(os.environ.get('WB_WRITE_SOURCE',root/'src/client/write.c')).read_text()
 # K459: the record report_drop_chunk makes for what it discards.
-DROP=re.search(r'if \(wend\)[^\n]*\n\s+(wb_error_record_\w+)\(ino\);', w).group(1)
+DROP=re.search(r'if \(wend(?: && settled)?\)[^\n]*\n\s+(wb_error_record_\w+)\(ino\);', w).group(1) # the given-up copy's
 HELPER='wb_error_record_discarded(' in w # devel has none: its sites only add, and the unseen cells below show what it returns
 if HELPER: assert len(re.findall(r'(?:int|uint64_t) owed = wb_error_record_add\([^;]+;\s+if \(!dcache_identity_abandon\([^;]+?&& owed\)\s+wb_error_record_discarded\(', w))==3, 'the three give-up sites must be add, abandon, helper'
 # K403 (c): a write() adds no dirt while the latch is up. efs_client_write refuses first (write.c, the stalled check
