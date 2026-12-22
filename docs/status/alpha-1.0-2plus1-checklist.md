@@ -253,7 +253,7 @@ Historical October 22 legend (retained):
 | K127 | A dirty member at the image's own index is not repaired by that image | server / Raft snapshot import, failed state | VERIFIED | no | [K127](k/K127.md) |
 | K128 | utimens on a file under write returns EIO and stalls the writer | metadata / transaction under concurrent publication | VERIFIED | yes | [K128](k/K128.md) |
 | K129 | An idle appender with its file open makes other clients' appends fail | client, metadata / append reservation across clients | CLOSED | no | [K129](k/K129.md) |
-| K130 | A whole-chunk rewrite after a small write of the chunk fails fsync | client, metadata / publication of a rewrite over a span | VERIFY | no | [K130](k/K130.md) |
+| K130 | A whole-chunk rewrite after a small write of the chunk fails fsync | client, metadata / publication of a rewrite over a span | VERIFIED | no | [K130](k/K130.md) |
 | K131 | open() fails ENOENT while another mount renames over the name | client, namespace / rename atomicity across mounts | VERIFIED | no | [K131](k/K131.md) |
 | K132 | A session's own append and REPORT transactions block each other | server, metadata / transaction intents on the session row | VERIFIED | yes | [K132](k/K132.md) |
 | K133 | Stores grow without bound while mounted clients rewrite one chunk | server, storage / collection of rejected and replaced objects | VERIFIED | yes | [K133](k/K133.md) |
@@ -572,7 +572,7 @@ Historical October 22 legend (retained):
 | K446 | read() on a mount that knows it is fenced still returns data (the other mount's current bytes) instead of EIO, on descriptors opened before the fence | client, fencing, read path | FIXED | no | [K446](k/K446.md) |
 | K447 | role and term change records can be dropped by the telemetry queue (trylock, full queue), leaving a member's log without them | server, telemetry, diagnostics | OPEN | no | [K447](k/K447.md) |
 
-Current counts: 24 FIXED / 241 VERIFIED / 33 VERIFY / 15 CLOSED / 9 DECIDED / 125 OPEN (447 rows).
+Current counts: 24 FIXED / 242 VERIFIED / 32 VERIFY / 15 CLOSED / 9 DECIDED / 125 OPEN (447 rows).
 <!-- K-REGISTER:END -->
 
 
