@@ -8,7 +8,8 @@ Three fault-build members (which host every metadata group) and one mount; node 
   needed   fragments of live files are removed while node 3 is down, and recovery crashes right after its first mark:
            the void line precedes the crash line, so the history was forgotten durably before the mark.
   count    the same removal, recovery runs through: one question, one void, every fragment marked.
-  packed   small files are packed while the proof is held: their inodes live, so the history is voided as before.
+  packed   small files are packed while the proof is held and their old chunk files removed: their inodes live, so
+           the history is voided as before.
   unhosted six members, the deleted sequence on member 6: a member that does not host the inode's group still voids,
            as on devel. Printed only, never a failure: the behaviour is unchanged.
 Every case prints fsync() and read() of a live file after recovery.
@@ -122,7 +123,12 @@ def run(case, work, so, bad):
                 deadset = {p for p, n in owner.items() if n != keep}
                 wait(f'node {v} reclaimed the deleted files', lambda: not (deadset & frags(c, v)))
             else:
-                wait('node 3 reclaimed the packed chunks', lambda: not ((set(owner) - {target}) & frags(c, v)))
+                # The switched-out chunk files are reclaimed only later, so the test removes them once packed.
+                wait('node 3 holds a packed segment', lambda: any(
+                    f for _, _, f in os.walk(c.dir / f'n{v}' / 'data' / 'segments')))
+                time.sleep(2)  # the switch commits after the segment's PUTs
+                for p in set(owner) - {target}:
+                    Path(p).unlink(missing_ok=True)
             (shim / 'read-release').touch()
 
         if case == 'needed':
