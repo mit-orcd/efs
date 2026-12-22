@@ -36,7 +36,7 @@ static char g_mountpoint[EFS_MAX_PATH] = "/";
  * efs-fuse then exits 1, never reporting a clean completion (D42). The
  * first reason goes into the stop record. */
 static int g_unmount_unclean;
-static char g_unclean_reason[192];
+static char g_unclean_reason[384]; /* K453: the session end reason is up to 320 bytes and its tail is the fence command */
 
 static char g_drain_gave_up[256]; /* K190 piece C: why the unmount drain gave up, said after the last REPORT */
 static uint64_t g_drain_chunks_left; /* chunks the drain gave up on, never PUT; the shutdown does not put them */
@@ -54,6 +54,33 @@ static void unmount_unclean(const char *reason)
     if (!g_unmount_unclean && reason && *reason)
         snprintf(g_unclean_reason, sizeof(g_unclean_reason), "%s", reason);
     g_unmount_unclean = 1;
+}
+
+/* K444 (D64: the wait itself is unchanged): what the unmount drain is waiting for, said once when the wait starts and
+ * once on each change of the reason; no timer line. 0 = not waiting. */
+static int drain_wait_reason(int rc)
+{
+    switch (rc) {
+    case EFS_OK: return 0;
+    case EFS_ERR_NOT_PRIMARY: case EFS_ERR_NO_QUORUM: case EFS_ERR_UNFORMED: return 1;
+    case EFS_ERR_NET: return 2;
+    case EFS_ERR_BUSY: return 3;
+    default: return 4;
+    }
+}
+
+static void drain_wait_say(int *last, int drc, int mrc)
+{
+    static const char *const what[] = {NULL, "a metadata leader (none elected)", "a metadata leader (no member answered)",
+                                       "a metadata leader (busy: rebuilding or not yet elected)", "the members"};
+    int now = drain_wait_reason(drc != EFS_OK ? drc : mrc);
+    if (now == *last)
+        return;
+    if (now)
+        fprintf(stderr, "efs-fuse: unmount: drain waiting for %s (data rc=%d, metadata rc=%d)\n", what[now], drc, mrc);
+    else
+        fprintf(stderr, "efs-fuse: unmount: drain: the members answered; draining\n");
+    *last = now;
 }
 
 static void efs_fuse_destroy(void *userdata)
@@ -105,6 +132,7 @@ static void efs_fuse_destroy(void *userdata)
         const uint64_t drain_ms = 30000, retry_ms = 200;
         struct efs_drain_wait dw = {0};
         uint64_t data_left = 0;
+        int said = 0;
         int drc, mrc;
         for (uint64_t attempt = 1;; attempt++) {
             efs_stop_phase("draining", attempt, 0);
@@ -131,6 +159,7 @@ static void efs_fuse_destroy(void *userdata)
                 drc = mrc = EFS_OK;
                 break;
             }
+            drain_wait_say(&said, drc, mrc);
             data_left = efs_dcache_pending_records(NULL);
             int w = efs_client_drain_wait(&dw, data_left, drc != EFS_OK || mrc != EFS_OK, drain_ms, retry_ms);
             if (w == EFS_OK) {
