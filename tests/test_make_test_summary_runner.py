@@ -42,7 +42,7 @@ def head(line, total, fail, notrun, status):
     assert line.startswith(want), (line, want)
 
 
-def check_private_fuse_layout(layout, loads=None):
+def check_private_fuse_layout(layout, loads=None, fu=False):
     """Run the real shell entry point with observable make/pkg-config tools.
     The mocked build's efs-fuse reports libfuse `loads` (default: the pin)."""
     pin=(root/'scripts/deps/libfuse.version').read_text().strip()
@@ -54,9 +54,19 @@ def check_private_fuse_layout(layout, loads=None):
         (d/'scripts/deps').mkdir(); (d/'scripts/deps/libfuse.version').write_text(pin+'\n')
         (d/'efs-fuse').write_text('#!/bin/sh\necho efs-fuse\necho "libfuse %s"\n' % (loads or pin)); (d/'efs-fuse').chmod(0o700)
         (d/'bin/pkg-config').write_text('#!'+sys.executable+'\nimport os\nprint("-L"+os.path.dirname(os.environ.get("PKG_CONFIG_PATH","/system/pkgconfig"))+" -lfuse3")\n')
-        (d/'bin/make').write_text('#!'+sys.executable+'\nimport os,sys,json\nwith open("make-calls.jsonl","a") as f: f.write(json.dumps(dict(args=sys.argv[1:],pkg=os.environ.get("PKG_CONFIG_PATH"),ld=os.environ.get("LD_LIBRARY_PATH")))+"\\n")\nif "-n" in sys.argv: print("true")\n')
+        # The mock logs every call. A print-VAR call (the runner reads Makefile variables that way) answers a fault-unit
+        # tree when MOCK_FU is set, else nothing (a Makefile without fault units); `make -n` prints one command, which with
+        # MOCK_FU checks that the K416 exports reached the command.
+        (d/'bin/make').write_text('#!'+sys.executable+'\n'
+            'import os,sys,json\n'
+            'a=sys.argv[1:]\n'
+            'with open("make-calls.jsonl","a") as f: f.write(json.dumps(dict(args=a,pkg=os.environ.get("PKG_CONFIG_PATH"),ld=os.environ.get("LD_LIBRARY_PATH")))+"\\n")\n'
+            'v=[x for x in a if x.startswith("print-")]\n'
+            'if v:\n'
+            '    if os.environ.get("MOCK_FU"): print({"print-FAULT_UNITS_DIR":"tests/faults/units","print-CC":"mockcc","print-K416_CPPFLAGS":"-Iinclude"}[v[0]])\n'
+            'elif "-n" in a: print(\'test "$K416_CC" = mockcc && test "$K416_CPPFLAGS" = -Iinclude\' if os.environ.get("MOCK_FU") else "true")\n')
         for tool in (d/'bin').iterdir(): tool.chmod(0o700)
-        env=dict(os.environ,PATH=str(d/'bin')+os.pathsep+os.environ['PATH'], EFS_FUSE_PREFIX=str(prefix),EFS_BUILD_JOBS='2',EFS_TEST_JOBS='1',TMPDIR=str(d/'tmp'))
+        env=dict(os.environ,PATH=str(d/'bin')+os.pathsep+os.environ['PATH'], EFS_FUSE_PREFIX=str(prefix),EFS_BUILD_JOBS='2',EFS_TEST_JOBS='1',TMPDIR=str(d/'tmp'),**({'MOCK_FU':'1'} if fu else {}))
         env.pop('PKG_CONFIG_PATH',None);env.pop('LD_LIBRARY_PATH',None)
         r=subprocess.run(['bash',str(script)],env=env,capture_output=True,text=True,timeout=20)
         if loads:
@@ -66,7 +76,9 @@ def check_private_fuse_layout(layout, loads=None):
         assert r.returncode==0,(layout,r.stdout,r.stderr)
         assert 'efs-fuse loads libfuse %s (pin %s' % (pin,pin) in (d/'libfuse.log').read_text()
         rows=[json.loads(x) for x in (d/'make-calls.jsonl').read_text().splitlines()]
-        assert len(rows)==2,rows
+        rows=[r for r in rows if not any(x.startswith('print-') for x in r['args'])]  # Makefile-variable reads, not builds
+        assert len(rows)==(3 if fu else 2),rows
+        if fu: assert any('tests/faults/units/test_raft' in x for x in rows[1]['args']),rows
         for row in rows:
             assert row['pkg']==str(lib/'pkgconfig') and row['ld']==str(lib),(layout,row)
             flags=next(x for x in row['args'] if x.startswith('FUSE_LIBS='))
@@ -135,6 +147,7 @@ check_store_scratch()
 check_private_fuse_layout('lib64')
 check_private_fuse_layout('lib')
 check_private_fuse_layout('lib', loads='3.18.2')
+check_private_fuse_layout('lib64', fu=True)  # the fault-unit block builds and exports; the command sees K416_CC
 
 dirs = []
 try:
