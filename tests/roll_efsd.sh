@@ -1,5 +1,6 @@
 #!/bin/bash
-# roll_efsd.sh [node...]      default: 1 2 3 4   (fcstor003..006)
+# roll_efsd.sh [node...]      nodes are required: 1 2 3 4 = fcstor003..006
+# Needs EFS_EXCLUSIVE_HOSTS naming every host it acts on (tests/exclusive_hosts.sh).
 # roll_efsd.sh --all          build all four, STOP all four, START all four
 #
 # Prefer tests/cluster.sh for a stop or a start. It calls this script's
@@ -27,7 +28,7 @@ ALL=0; [ "${1:-}" = "--all" ] && { ALL=1; shift; }
 # all four are up. Refuses if any /data1/0*/efs on fcstor003 has content.
 FRESH=0; [ "${1:-}" = "--fresh" ] && { FRESH=1; shift; }
 [ $FRESH = 1 ] && [ $ALL = 0 ] && { echo "--fresh needs --all"; exit 1; }
-NODES=("$@"); [ ${#NODES[@]} -gt 0 ] || NODES=(1 2 3 4)
+NODES=("$@")
 # Environment for the efsd process, e.g. EFSD_ENV='EFS_TRANSPORT=tcp'
 # (peer pool + raft AE over TCP instead of the ungated RDMA upgrade).
 # EFSD_ARGS is extra argv, e.g. EFSD_ARGS=--perf. With --perf the
@@ -49,6 +50,11 @@ esac
 STORAGE=/data1/01/efs,/data1/02/efs,/data1/03/efs,/data1/04/efs,/data1/05/efs,/data1/06/efs
 host_of() { echo "fcstor00$(( $1 + 2 ))"; }
 addr_of() { echo "172.16.223.$(( $1 + 56 ))"; }
+# No default host list: name the nodes, and every host they map to must be exclusive.
+[ ${#NODES[@]} -gt 0 ] || { echo "roll_efsd.sh: no default hosts; pass node numbers (1 2 3 4 = fcstor003..006)" >&2; exit 2; }
+. "$(dirname "$0")/exclusive_hosts.sh"
+_roll_hosts=(); for _n in "${NODES[@]}"; do _roll_hosts+=("$(host_of "$_n")"); done
+require_exclusive "${_roll_hosts[@]}"
 
 ssh_() { local t=$1 h=$2; shift 2; EFS_SSH_TIMEOUT=$t "$S" "$h.ib" "$@" 2>&1 | grep -v '^Identity added'; }
 
