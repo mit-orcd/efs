@@ -602,7 +602,7 @@ static void fuse_call_interrupted(fuse_req_t req, void *rec)
 }
 
 /* Inside the call's wait scope, no lock held: the callback may run here. */
-static void fuse_interrupt_watch(void)
+void fuse_interrupt_watch(void)
 {
     if (t_req) {
         fuse_req_interrupt_func(t_req, fuse_call_interrupted, efs_wait_record());
@@ -611,7 +611,7 @@ static void fuse_interrupt_watch(void)
 }
 
 /* Before that scope is left: unregistering waits out a running callback. */
-static int fuse_interrupt_end(int rc)
+int fuse_interrupt_end(int rc)
 {
     if (t_req) {
         fuse_req_interrupt_func(t_req, NULL, NULL);

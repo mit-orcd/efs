@@ -244,10 +244,18 @@ int main(void)
     return 0;
 }
 '''
+# K410: the handler's kill watch, a no-op here (test_k410_setattr_busy.py runs the real one).
+WATCH = r'''
+struct efs_wait_scope { int follow_only; };
+static void efs_wait_scope_enter(struct efs_wait_scope *s, uint64_t a) { (void)s; (void)a; }
+static void efs_wait_scope_leave(struct efs_wait_scope *s) { (void)s; }
+static void fuse_interrupt_watch(void) { }
+static int fuse_interrupt_end(int rc) { return rc; }
+'''
 def run(f, ca=CA):
     d = tempfile.mkdtemp()
     try:
-        c = Path(d) / 'a.c'; c.write_text(PRE + ca + paused + f + MAIN)
+        c = Path(d) / 'a.c'; c.write_text(PRE + WATCH + ca + paused + f + MAIN)
         r = subprocess.run(['cc', '-I'+str(Path(__file__).resolve().parents[1]/'include'),
                             '-I'+str(Path(__file__).resolve().parents[1]/'src/client'), '-o', d + '/a', str(c)], capture_output=True, text=True)
         if r.returncode: raise RuntimeError(r.stderr)
