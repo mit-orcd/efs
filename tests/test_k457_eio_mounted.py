@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """K457 cells b and c: members with four store roots each; after a restart, one root of one member (b) or of two members
-(c) answers access(), open() and mkdir() with EIO (tests/k457_eio_shim.c, armed once the member is up, so its start-up
-inventory reads every root). FILES new files are written and fsynced through a mount on member 1.
+(c) answers access(), open() and mkdir() with EIO (tests/k457_eio_shim.c, armed once the member is up and has stored
+some files, so its start-up inventory reads every root). FILES new files are written and fsynced through a mount on member 1.
   every write()/fsync() returns 0, every file reads back, the mount marks no member down, and each member with a bad root
   holds a new fragment of every file on its three healthy roots.
 Run: python3 tests/test_k457_eio_mounted.py [b|c]   (NOTRUN 77 without FUSE, a compiler or as root)"""
@@ -25,11 +25,12 @@ def run(cell, bad_members, work, shim):
     for i in (1, 2, 3):
         for r in roots[i]:
             r.mkdir(parents=True)
-    arm = c.dir / 'eio-armed'
+    arm = {i: c.dir / f'eio{i}' for i in bad_members}
+    badroot = {}
     bad = []
 
     def eio(i):
-        return dict(LD_PRELOAD=str(shim), EFS_EIO_ROOT=str(roots[i][1]), EFS_EIO_ARM=str(arm))
+        return dict(LD_PRELOAD=str(shim), EFS_EIO_ARM=str(arm[i]))
 
     try:
         for i in (1, 2, 3):
@@ -42,7 +43,12 @@ def run(cell, bad_members, work, shim):
         for n in range(20):
             (m.path / f'old{n}').write_bytes(os.urandom(128 * 1024))
         os.sync()
-        arm.touch()
+        # Fail the root this member's new fragments go to: the one that took most of the files above. The pick is a
+        # hash, so a fixed choice could miss it and pass on a build that has the defect.
+        for i in bad_members:
+            badroot[i] = max(range(ROOTS), key=lambda x: frags(roots[i][x]))
+            arm[i].write_text(str(roots[i][badroot[i]]))
+        print(f'REC {cell}: failing root per member {badroot}', flush=True)
         before = {i: [frags(r) for r in roots[i]] for i in (1, 2, 3)}
         errors, data = [], {}
         for n in range(FILES):
@@ -68,9 +74,10 @@ def run(cell, bad_members, work, shim):
         if down:
             bad.append('the mount marked a member down')
         for i in bad_members:
-            if sum(gained[i][x] for x in range(ROOTS) if x != 1) < FILES:
+            if sum(gained[i][x] for x in range(ROOTS) if x != badroot[i]) < FILES:
                 bad.append(f'member {i}: {sum(gained[i])} of {FILES} new fragments on its healthy roots')
-        arm.unlink()
+        for f in arm.values():
+            f.unlink()
         m.close()
     finally:
         c.stop_all()
@@ -85,7 +92,9 @@ def main():
         print('NOTRUN: needs Linux FUSE and a non-root user')
         return 77
     rc = 0
-    with tempfile.TemporaryDirectory(prefix='k457-') as d:
+    d = tempfile.mkdtemp(prefix='k457-')   # kept: the logs and roots are the evidence of a failing run
+    print(f'REC work {d}', flush=True)
+    if True:
         shim = Path(d) / 'k457_eio_shim.so'
         subprocess.check_call([os.environ.get('CC', 'cc'), '-shared', '-fPIC', '-O1', '-o', str(shim),
                                str(Path(__file__).resolve().parent / 'k457_eio_shim.c'), '-ldl'])

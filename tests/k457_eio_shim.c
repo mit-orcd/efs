@@ -1,10 +1,11 @@
-/* K457 cells: LD_PRELOAD shim for efsd. While the file $EFS_EIO_ARM exists, access(), open() and mkdir() of a path
- * under $EFS_EIO_ROOT fail with EIO, as on a store root whose file system errors. Everything else passes through. */
+/* K457 cells: LD_PRELOAD shim for efsd. While the file $EFS_EIO_ARM holds a directory, access(), open() and mkdir()
+ * of a path under it fail with EIO, as on a store root whose file system errors. Everything else passes through. */
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <stdarg.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -13,10 +14,23 @@
 
 static int failing(const char *path)
 {
-    const char *root = getenv("EFS_EIO_ROOT"), *arm = getenv("EFS_EIO_ARM");
-    if (!root || !arm || !path || strncmp(path, root, strlen(root)) || path[strlen(root)] != '/')
+    const char *arm = getenv("EFS_EIO_ARM");
+    char root[4096];
+    if (!arm || !path)
         return 0;
-    return syscall(SYS_faccessat, AT_FDCWD, arm, F_OK) == 0;
+    /* The arm file holds the failing root's path. Raw syscalls: open() below is this shim's own. */
+    int fd = syscall(SYS_openat, AT_FDCWD, arm, O_RDONLY);
+    if (fd < 0)
+        return 0;
+    ssize_t n = syscall(SYS_read, fd, root, sizeof(root) - 1);
+    syscall(SYS_close, fd);
+    if (n <= 0)
+        return 0;
+    root[n] = '\0';
+    if (strncmp(path, root, (size_t)n) || path[n] != '/')
+        return 0;
+    dprintf(2, "k457-shim: EIO %s\n", path);   /* the daemon's log shows which calls met the bad root */
+    return 1;
 }
 
 int access(const char *path, int mode)
