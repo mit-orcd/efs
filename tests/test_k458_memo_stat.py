@@ -2,8 +2,8 @@
 """K458 mounted cell: after a change made on mount A has returned, what does stat() on mount B still show from before it?
 Each round B looks the object up (priming the 50 ms lookup memo of efs-fuse), A changes it, B asks. The same user
 on both mounts. A red is any old answer. Control: the same cell with LOOKUP_MEMO_US 0 in
-src/client/efs_fuse/getattr.c (rebuild efs-fuse) must report no old answer. chown() of the owner needs root: NOTRUN;
-the group is changed instead when the user has a second group. Env: K458_ROUNDS (100)."""
+src/client/efs_fuse/getattr.c (rebuild efs-fuse) must report no old answer. chown() of the owner runs only as root
+(NOTRUN otherwise); the group needs root or a second group. Env: K458_ROUNDS (100)."""
 import collections
 import os
 import stat
@@ -31,7 +31,8 @@ def main():
         da, db = a.path / 'd', b.path / 'd'
         da.mkdir()
         (da / 'f').write_bytes(b'x')
-        groups = sorted(set(os.getgroups()) - {os.getgid()})
+        root = os.geteuid() == 0
+        groups = [1234] if root else sorted(set(os.getgroups()) - {os.getgid()})
         n = [0]
 
         def fresh_name():
@@ -79,7 +80,11 @@ def main():
                      ('chown(file) gid', 'f', lambda i: os.chown(da / 'f', -1, groups[0] if i % 2 else os.getgid()), 'st_gid')]
         else:
             print('K458 chown gid: NOTRUN (the user has one group)')
-        print('K458 chown uid: NOTRUN (needs root)')
+        if root:
+            rows += [('chown(dir) uid', '', lambda i: os.chown(da, 1234 if i % 2 else 0, -1), 'st_uid'),
+                     ('chown(file) uid', 'f', lambda i: os.chown(da / 'f', 1234 if i % 2 else 0, -1), 'st_uid')]
+        else:
+            print('K458 chown uid: NOTRUN (needs root)')
         askers = [('stat(path)', path_stat)]
         if hasattr(os, 'O_PATH'):
             askers.append(('open(O_PATH)+fstat', opath_fstat))
