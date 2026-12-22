@@ -43,3 +43,5 @@
 - Wave 1411: claude/guard-destructive-scripts aed560fc2 merged as 0bbe6bd53 on the user's yes, not pushed. The cluster scripts in tests/ refuse to run unless EFS_EXCLUSIVE_HOSTS names every host they act on.
 - Wave 1425: the 13 paths on fcstor004 that waited for the host are removed on the same yes (64.1 GiB). The list is finished: 197 of 197 exact paths, 1,029.5 GiB, none skipped or failed.
 - Wave 1425: efs4's root disk was repaired on the user's word in that session (damaged image kept) and the machine ran; the user then chose a fresh install (typed to the coordinator, Dec 22). The repaired image is kept under another name, the two data volumes are not touched.
+
+- Removed on node9901 on the user's yes (Dec 22): the four paths of release gate part 2, `/home/erbmi1/orcd/scratch/efs/gp2-708-sol-drive`, `/data1/efs/runs/gp2-708`, `/data1/efs/mounts/gp2-708`, `/data1/efs/logs/45738e44f047-sol-drive/gp2-708`, about 9.5 GB. Checked first: no process, open file or mount used them. Their summary is on devel (merge 1b9b31785).
