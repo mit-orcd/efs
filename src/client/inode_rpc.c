@@ -5845,6 +5845,8 @@ int efs_client_session_end(void)
         size_t at=strlen(g_session_end_reason);
         snprintf(g_session_end_reason+at,sizeof(g_session_end_reason)-at,
                  "; the name may appear until the operator fences: efs-mgmt raft-session NODE:PORT fence %s (NODE:PORT: any live member)",hex);
+        /* K453 (K442's invariant): the mount log names the session and the command once; before, only the stop record had it. */
+        fprintf(stderr,"efs-fuse: unmount: session end gave up: %s\n",g_session_end_reason);
     }
     return rc;
 }

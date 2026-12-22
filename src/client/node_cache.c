@@ -1326,7 +1326,7 @@ void efs_client_conn_await_reply(efs_node_id_t node_id, struct efs_conn *conn)
     pthread_mutex_unlock(&g_client.conn_lock[idx]);
 }
 
-static char g_shutdown_reason[192];
+static char g_shutdown_reason[384]; /* K453: holds the 320-byte session end reason with the operator's fence command */
 
 const char *efs_client_shutdown_reason(void)
 {

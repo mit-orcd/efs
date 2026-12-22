@@ -36,7 +36,7 @@ static char g_mountpoint[EFS_MAX_PATH] = "/";
  * efs-fuse then exits 1, never reporting a clean completion (D42). The
  * first reason goes into the stop record. */
 static int g_unmount_unclean;
-static char g_unclean_reason[192];
+static char g_unclean_reason[384]; /* K453: the session end reason is up to 320 bytes and its tail is the fence command */
 
 static char g_drain_gave_up[256]; /* K190 piece C: why the unmount drain gave up, said after the last REPORT */
 static uint64_t g_drain_chunks_left; /* chunks the drain gave up on, never PUT; the shutdown does not put them */
