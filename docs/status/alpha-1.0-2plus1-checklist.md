@@ -586,8 +586,9 @@ Historical October 22 legend (retained):
 | K460 | one mount keeps 14 to 62 connections to each member, so 66 to 290 mounts fill a member's 4,096 | client connection pool (src/client/node_cache.c) | OPEN | no | [K460](k/K460.md) |
 | K461 | a new leader without a file for its snapshot point can prepare a full image again and again while writes go on, and send none | Raft snapshot export | OPEN | no | [K461](k/K461.md) |
 | K462 | new files of one directory use only some of a member's drives (one of 4, 7 of 14) until those are 64 MiB ahead | storage engine, choice of the drive for a new fragment | OPEN | no | [K462](k/K462.md) |
+| K463 | the metadata store's block cache has no bound for the whole store, only one per segment | metadata store, memory | OPEN | no | [K463](k/K463.md) |
 
-Current counts: 33 FIXED / 248 VERIFIED / 27 VERIFY / 16 CLOSED / 9 DECIDED / 129 OPEN (462 rows).
+Current counts: 33 FIXED / 248 VERIFIED / 27 VERIFY / 16 CLOSED / 9 DECIDED / 130 OPEN (463 rows).
 <!-- K-REGISTER:END -->
 
 
