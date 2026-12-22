@@ -45,18 +45,23 @@ def main():
         (a.path / 'f2').write_bytes(b'x')
         for i in (2, 3):
             c.stop(i)
-        for name, cmd, cwd in (('efs-fuse --stop', [str(k.FUSE), '--stop', str(a.path)], None),
-                               ('client.sh stop', ['bash', 'scripts/client.sh', 'stop', str(a.path)], ROOT)):
-            if a.p.poll() is not None:
-                break
+        # what client.sh stop does to the mount before it sends the stop (each alone, nothing is stopped yet)
+        probes = [('python os.path.realpath', [sys.executable, '-c', 'import os,sys;os.path.realpath(sys.argv[1])', str(a.path)], None),
+                  ('realpath -m', ['realpath', '-m', str(a.path)], None),
+                  ('mountpoint -q', ['mountpoint', '-q', str(a.path)], None)]
+        for name, cmd, cwd in probes:
             rc, secs, out = timed(cmd, c.env, cwd)
-            print(f'REC {name}: rc {rc} in {secs:.1f} s (bound {BOUND_S * k.SLOW:.0f} s)', flush=True)
-            if rc is None:
-                bad.append(f'{name} did not return inside {BOUND_S * k.SLOW:.0f} s: the stop request did not reach the mount')
-            elif rc != 0:
-                bad.append(f'{name} returned {rc}: {out.strip()[-300:]}')
-            if rc is None:
-                break
+            print(f'REC probe {name}: rc {rc} in {secs:.1f} s', flush=True)
+        # one stop command per run (a delivered stop detaches the mount): `direct` or `script`
+        which = sys.argv[1] if len(sys.argv) > 1 else 'direct'
+        name, cmd, cwd = (('efs-fuse --stop', [str(k.FUSE), '--stop', str(a.path)], None) if which == 'direct' else
+                          ('client.sh stop', ['bash', 'scripts/client.sh', 'stop', str(a.path)], ROOT))
+        rc, secs, out = timed(cmd, c.env, cwd)
+        print(f'REC {name}: rc {rc} in {secs:.1f} s (bound {BOUND_S * k.SLOW:.0f} s)', flush=True)
+        if rc is None:
+            bad.append(f'{name} did not return inside {BOUND_S * k.SLOW:.0f} s: the stop request did not reach the mount')
+        elif rc != 0:
+            bad.append(f'{name} returned {rc}: {out.strip()[-300:]}')
         a.p.send_signal(signal.SIGTERM)
         for i in (2, 3):
             c.start(i)
