@@ -1363,8 +1363,13 @@ static int efs_fuse_main_mt(int argc, char *argv[], const char **nodes, uint32_t
     }
     int session_rc = efs_client_session_start();
     if (session_rc != EFS_OK) {
-        fprintf(stderr, "Could not establish the mount session (%s).\n",
-                efs_strerror(session_rc));
+        fprintf(stderr, "Could not establish the mount session (%s).", efs_strerror(session_rc));
+        /* K449: name the members that gave no answer; the errno alone tells a user nothing to do. */
+        for (uint32_t i = 0; i < g_client.node_count; i++)
+            if (g_boot_silent[i])
+                fprintf(stderr, " No answer from node %u (%s:%u).", g_client.nodes[i].id,
+                        g_client.nodes[i].addr, g_client.nodes[i].port);
+        fputc('\n', stderr);
         fflush(stderr);
         ret = 1;
         goto out;
