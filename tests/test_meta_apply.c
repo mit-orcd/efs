@@ -9555,11 +9555,15 @@ static void test_k372_seal_before_late_create(void)
     if (efs_meta_apply_lookup(mk,EFS_ROOT_INO,"k372-sealed",&d)!=EFS_OK) {
         fprintf(stderr,"NOTRUN: K372 seal layer: without the seal the late CREATE (rc %d) leaves the name absent; "
                 "the layer that held is not the seal row (session accept or a replay row from another path)\n",rc);
+        efs_kv_mem_free(mk);
+        efs_kv_mem_free(kv);
         return;
     }
     CHECK(rc==EFS_OK && mino,"K372 mutant: the unsealed late CREATE applies and the name appears");
     printf("K372 seal mutant (seal row never applied; harness-only: the refusal call is not made): "
            "name appears = RED (create rc %d)\n", rc);
+    efs_kv_mem_free(mk);
+    efs_kv_mem_free(kv);
 }
 
 static void run_init(int argc, char **argv)
