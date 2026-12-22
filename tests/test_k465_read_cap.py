@@ -53,7 +53,7 @@ code = r'''
 static __attribute__((unused)) void efs_setting_u64(const char *n, unsigned long long v) { (void)n; (void)v; }
 static uint64_t now = 5000, deadline;
 /* What the wire does: BUSY until answer_at (0: never). */
-static struct { uint64_t answer_at; int down, ping_pong; unsigned send_ms; } w;
+static struct { uint64_t answer_at; int down, ping_pong, refused; unsigned send_ms; } w;
 static unsigned sends;
 
 static uint8_t last_type;
@@ -78,10 +78,10 @@ static struct { unsigned node_count; } g_client = { 3 };
 static struct efs_meta_read_routes g_read_routes = { .mu = PTHREAD_MUTEX_INITIALIZER };
 static int efs_client_node_is_down(efs_node_id_t n) { (void)n; return 0; }
 static uint64_t checkout_deadline; /* what a connection checkout inside the loop was bounded by */
-static struct efs_conn *efs_client_conn_get(efs_node_id_t n) { connection.node = n; checkout_deadline = deadline; return &connection; }
+static struct efs_conn *efs_client_conn_get(efs_node_id_t n) { connection.node = n; checkout_deadline = deadline; sends += w.refused; return w.refused ? NULL : &connection; }
 static efs_node_id_t getattr_route(efs_export_id_t e, efs_ino_t i) { (void)e; (void)i; return 0; }
 static struct efs_conn *raft_voter_conn_skip(uint32_t s, efs_node_id_t *n, efs_node_id_t skip)
-{ (void)s; *n = skip == 1 ? 2 : 1; connection.node = *n; checkout_deadline = deadline; return &connection; }
+{ (void)s; *n = skip == 1 ? 2 : 1; connection.node = *n; checkout_deadline = deadline; sends += w.refused; return w.refused ? NULL : &connection; }
 #define raft_voter_conn_avoid(sh, nid, skip, dead) raft_voter_conn_skip((sh), (nid), (skip))
 static void efs_client_conn_drop(efs_node_id_t n, struct efs_conn *c) { (void)n; (void)c; }
 static void efs_client_conn_release(efs_node_id_t n, struct efs_conn *c) { (void)n; (void)c; }
@@ -211,7 +211,7 @@ static void expect(const char *name, int (*call)(void), int want, uint64_t min_m
     fflush(stdout);
 }
 #define B ((uint64_t)EFS_WAIT_B_MS)
-static void reset(uint64_t answer_after) { w.down = w.ping_pong = w.send_ms = 0; checkout_deadline = 0; w.answer_at = answer_after ? now + answer_after : 0; sends = 0; }
+static void reset(uint64_t answer_after) { w.down = w.ping_pong = w.refused = w.send_ms = 0; checkout_deadline = 0; w.answer_at = answer_after ? now + answer_after : 0; sends = 0; }
 int main(void)
 {
     static const struct { const char *name; int (*call)(void); int gave_up; } k[] = {
@@ -252,6 +252,18 @@ int main(void)
     expect("lookup: cluster silent", lookup_call, EFS_ERR_NET, B, B + 4800);
     reset(0); w.down = 1; w.send_ms = 4000;
     expect("getchunks: cluster silent", chunks_call, EFS_ERR_NET, B, B + 4800);
+    /* The three states a caller can meet, each call: all refused (no connection; "sends" counts the refusals), all
+     * silent (above and here), all busy (the "BUSY for ever" cases). */
+    reset(0); w.refused = 1;
+    expect("lookup: all refused", lookup_call, EFS_ERR_NET, B, B + 800);
+    reset(0); w.refused = 1;
+    expect("getattr: all refused", getattr_call, EFS_ERR_NET, B, B + 800);
+    reset(0); w.refused = 1;
+    expect("getxattr: all refused", getxattr_call, EFS_ERR_NET, B, B + 800);
+    reset(0); w.refused = 1;
+    expect("getchunks: all refused", chunks_call, EFS_ERR_NET, B, B + 800);
+    reset(0); w.down = 1; w.send_ms = 4000;
+    expect("getattr: all silent", getattr_call, EFS_ERR_NET, B, B + 4800);
     /* Two members naming each other: 15 hints followed at once, then a pause before each (K421). */
     reset(0); w.ping_pong = 1;
     expect("getattr: two members naming each other", getattr_call, EFS_ERR_NO_QUORUM, B, B + 800);
