@@ -819,6 +819,7 @@ void efs_client_stage_evict_ino(efs_ino_t ino)
 {
     if (!ino)
         return;
+    int deleted = 0;
     efs_client_table_lock();
     pthread_mutex_lock(&g_client.idx_mu);
     struct efs_inode cur;
@@ -830,7 +831,10 @@ void efs_client_stage_evict_ino(efs_ino_t ino)
         pthread_mutex_lock(&g_lru_mu);
         lru_remove_locked(ino);
         pthread_mutex_unlock(&g_lru_mu);
+        deleted = 1;
     }
     pthread_mutex_unlock(&g_client.idx_mu);
     efs_client_table_unlock();
+    if (deleted)
+        efs_wb_error_forget(ino);
 }

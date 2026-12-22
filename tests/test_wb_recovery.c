@@ -35,6 +35,16 @@ int main(void)
     uint64_t d4 = e.sequence;
     assert(!efs_wb_error_sync(&e, &d4, 0)); /* opened after: nothing to tell */
 
+    /* A discard nobody was told of: an open now samples below it; one report ends that. */
+    efs_wb_error_add(&e);
+    efs_wb_error_discard(&e);
+    uint64_t u1 = efs_wb_error_sample(&e), u2 = efs_wb_error_sample(&e);
+    assert(efs_wb_error_sync(&e, &u1, 0));
+    assert(!efs_wb_error_sync(&e, &u1, 0));
+    assert(efs_wb_error_sync(&e, &u2, 0));
+    uint64_t late = efs_wb_error_sample(&e);
+    assert(!efs_wb_error_sync(&e, &late, 0));
+
     struct efs_wb_cycle_state c = {0};
     for (int i = 0; i < 7; ++i)
         assert(!efs_wb_cycle_complete(&c, 10, 20, 30, 2));

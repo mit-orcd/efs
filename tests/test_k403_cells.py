@@ -101,6 +101,31 @@ try:
         assert os.pwrite(fd, old[:size], 0) == size
         os.fsync(fd)
         # no cell reaches the 'unseen' branch: close() stores the bytes before it returns 0, so no give-up follows (kept as defence)
+        if cell == 'unseen-open':
+            # The loss comes while the writer is open and has made no call: another file's fsync() runs the REPORT.
+            # Each description opened before anyone is told gets one EIO; one opened afterwards gets 0.
+            assert os.pwrite(fd, x, 2 * BLK) == PAGE
+            give.write_text('2\n')
+            trig = os.open(w.path / 'trigger', os.O_RDWR | os.O_CREAT, 0o644)
+            assert os.pwrite(trig, x, 0) == PAGE
+            os.fsync(trig)
+            for _ in range(100):
+                if w.text().count('fault-give-up ino=') == n + 1: break
+                time.sleep(0.1)
+            else:
+                raise AssertionError('NOTRUN: no REPORT gave the record up while the writer had made no call')
+            os.close(trig)
+            new = os.open(path, os.O_RDWR)
+            expect(cell, 'fsync of a description opened before anyone was told', call(lambda: os.fsync(new) or 0), 'EIO')
+            expect(cell, 'then 0', call(lambda: os.fsync(new) or 0), 0)
+            expect(cell, 'fsync of the description open at the loss', call(lambda: os.fsync(fd) or 0), 'EIO')
+            expect(cell, 'then 0 on it', call(lambda: os.fsync(fd) or 0), 0)
+            later = os.open(path, os.O_RDWR)
+            expect(cell, 'a description opened after the report', call(lambda: os.fsync(later) or 0), 0)
+            expect(cell, 'read returns the stored bytes', call(os.pread, later, PAGE, 2 * BLK), stored)
+            os.close(later); os.close(new)
+            expect(cell, 'close', call(lambda: closefd('fd') or 0), 0)
+            continue
         if cell in ('unseen', 'unseen-reported'):
             # Linux rule (ruled): a description opened after a loss that no description has reported gets EIO once.
             # unseen: the writer closes first (close returns 0: nothing is lost yet), the give-up comes after, from the

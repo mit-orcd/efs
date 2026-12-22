@@ -8,7 +8,8 @@ import os,re,shlex,subprocess,tempfile
 import csrc
 root=Path(__file__).resolve().parents[1]
 w=Path(os.environ.get('WB_WRITE_SOURCE',root/'src/client/write.c')).read_text()
-assert len(re.findall(r'int owed = wb_error_record_add\([^;]+;\s+if \(!dcache_identity_abandon\([^;]+?&& owed\)\s+wb_error_record_discarded\(', w))==3, 'the three give-up sites must be add, abandon, helper'
+HELPER='wb_error_record_discarded(' in w # devel has none: its sites only add, and the unseen cells below show what it returns
+if HELPER: assert len(re.findall(r'int owed = wb_error_record_add\([^;]+;\s+if \(!dcache_identity_abandon\([^;]+?&& owed\)\s+wb_error_record_discarded\(', w))==3, 'the three give-up sites must be add, abandon, helper'
 # K403 (c): a write() adds no dirt while the latch is up. efs_client_write refuses first (write.c, the stalled check
 # before any cache work); this pins that guard as the first statement of the write entry (source pin, the cache is not
 # sliced here).
@@ -138,9 +139,53 @@ static void efs_client_map_opened(efs_ino_t ino) {(void)ino;}
 /* The body of the three give-up sites (pinned above). */
 static void give_up(efs_ino_t ino,uint32_t ci,uint64_t gen,uint64_t seq) {
     int owed=wb_error_record_add(ino);
+#if HAS_HELPER
     if(!dcache_identity_abandon(ino,ci,gen,seq)&&owed) wb_error_record_discarded(ino);
+#else
+    (void)dcache_identity_abandon(ino,ci,gen,seq);(void)owed;
+#endif
+}
+static int sync_of(struct fuse_file_info *d,efs_ino_t ino) {return efs_file_sync_error(d,ino,0,EFS_OK);}
+static int said(const char *what,int got,int want) {
+    if(got!=want) fprintf(stderr,"unseen: %s: got %d, want %d\n",what,got,want);
+    return got!=want;
+}
+static void lose_one(efs_ino_t ino) {
+    prepare_cycle(0,1,90);
+    slots[0].ino=ino;slots[0].object_gen=500;slots[0].object_seq=90;slots[0].wend=4096;slots[0].dirty=0;slots[0].snapshots=0;
+    give_up(ino,0,500,90);
+}
+/* A loss nobody has been told of goes to every description opened before the first report, once each (errseq SEEN). */
+static int unseen(void) {
+    struct fuse_file_info a={0},b={0},c={0},d={0},e={0};
+    int bad=0;
+    lose_one(44); /* nothing open */
+    assert(!efs_file_open(&a,44)&&!efs_file_open(&b,44));
+    bad+=said("first fsync of a description opened after an unreported loss",sync_of(&a,44),EFS_ERR_IO);
+    bad+=said("its second fsync",sync_of(&a,44),EFS_OK);
+    bad+=said("a second description opened before the report",sync_of(&b,44),EFS_ERR_IO);
+    bad+=said("its second fsync",sync_of(&b,44),EFS_OK);
+    assert(!efs_file_open(&c,44));
+    bad+=said("opened after the report",sync_of(&c,44),EFS_OK);
+    efs_file_close(&a);efs_file_close(&b);efs_file_close(&c);
+    bad+=said("node freed once reported",g_wb_errors[44%WB_ERROR_BUCKETS]!=NULL,0);
+    assert(!efs_file_open(&d,45));
+    lose_one(45); /* d has made no call yet */
+    assert(!efs_file_open(&e,45));
+    bad+=said("new open while the open description was not told",sync_of(&e,45),EFS_ERR_IO);
+    bad+=said("the description open at the loss",sync_of(&d,45),EFS_ERR_IO);
+    bad+=said("then 0",sync_of(&d,45),EFS_OK);
+    efs_file_close(&d);efs_file_close(&e);
+#if HAS_FORGET
+    lose_one(46);
+    bad+=said("node kept while unreported",g_wb_errors[46%WB_ERROR_BUCKETS]!=NULL,1);
+    efs_wb_error_forget(46); /* the file is deleted */
+    bad+=said("node freed with the file",g_wb_errors[46%WB_ERROR_BUCKETS]!=NULL,0);
+#endif
+    return bad;
 }
 int main(void) {
+    if(unseen()) return 1;
     struct fuse_file_info d1={0};
     /* A description opens; a record is given up below the published size and its bytes are discarded. */
     assert(!efs_file_open(&d1,42));
@@ -192,6 +237,6 @@ source=source.replace('#include <stdint.h>','#include <stdint.h>\n#include <errn
 with tempfile.TemporaryDirectory(prefix='efs-wb-runtime-') as directory:
     path=Path(directory)/'test.c';path.write_text(source)
     command=shlex.split(os.environ.get('CC','cc'))+['-std=gnu11','-O1','-g','-Wall','-Wextra','-Werror','-pthread','-I'+str(root/'include')]
-    command+=shlex.split(os.environ.get('WB_RUNTIME_CFLAGS',''))
+    command+=['-DHAS_HELPER=%d'%HELPER,'-DHAS_FORGET=%d'%('efs_wb_error_forget(' in w),'-Wno-unused-function']+shlex.split(os.environ.get('WB_RUNTIME_CFLAGS',''))
     subprocess.run(command+[str(path),'-o',str(path.with_suffix(''))],check=True)
     subprocess.run([str(path.with_suffix(''))],check=True)

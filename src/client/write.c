@@ -208,7 +208,7 @@ static struct wb_inode_error *wb_error_get(efs_ino_t ino, int create)
 
 static void wb_error_retire(struct wb_inode_error *n)
 {
-    if (n->descriptions || n->state.unresolved)
+    if (n->descriptions || n->state.unresolved || n->state.unreported)
         return;
     struct wb_inode_error **p = &g_wb_errors[n->ino % WB_ERROR_BUCKETS];
     while (*p != n)
@@ -226,7 +226,7 @@ struct efs_wb_description *efs_wb_description_open(efs_ino_t ino)
     d->inode = wb_error_get(ino, 1);
     if (d->inode) {
         ++d->inode->descriptions;
-        d->cursor = d->inode->state.sequence;
+        d->cursor = efs_wb_error_sample(&d->inode->state);
     }
     pthread_mutex_unlock(&g_wb_error_mu);
     if (!d->inode) {
@@ -292,15 +292,26 @@ static void wb_error_record_lost(efs_ino_t ino)
 }
 
 /* K403: a give-up below the published size keeps nothing and leaves no lost byte, so the record its site added is
- * turned into one EIO per description open now. One hold: no fsync samples between the two. */
+ * turned into one EIO per description open now, or opened before anyone is told. One hold: no fsync samples between. */
 static void wb_error_record_discarded(efs_ino_t ino)
 {
     pthread_mutex_lock(&g_wb_error_mu);
     struct wb_inode_error *n = wb_error_get(ino, 0);
     if (n) {
-        efs_wb_error_lose(&n->state);
-        (void)efs_wb_error_resolve(&n->state);
+        efs_wb_error_discard(&n->state);
         wb_error_retire(n); /* may free n */
+    }
+    pthread_mutex_unlock(&g_wb_error_mu);
+}
+
+/* The file is deleted: nobody can open it, so an unreported loss has no one left to go to. */
+void efs_wb_error_forget(efs_ino_t ino)
+{
+    pthread_mutex_lock(&g_wb_error_mu);
+    struct wb_inode_error *n = wb_error_get(ino, 0);
+    if (n) {
+        n->state.unreported = 0;
+        wb_error_retire(n);
     }
     pthread_mutex_unlock(&g_wb_error_mu);
 }
