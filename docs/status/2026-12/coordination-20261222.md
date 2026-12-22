@@ -20,6 +20,14 @@
 - What: test-k234 checked out fcstor003, 005, 006, 011, 012, 013 and fstor007 while looking for hosts for K113, and released all seven at once. It reported this itself. Whether any command ran on them is asked, not yet answered.
 - Rule restated: read the tracker to see what is free; check out only the host about to be used.
 
+## Mode change on efs1
+
+- What: a setup command of fix-k423 ran chmod 755 on `/data1/efs` and `/data1/efs/runs` on efs1. The first failed (root owns it). `runs` shows mode 755; its mode before was not recorded, so whether it changed is not known.
+
+## Merges on the user's yes (five branches)
+
+- claude/fix-k443 36bacb774, claude/k42-cleanup-retry-cases c66bb4859, claude/verify-five-merged a2faee8b7, claude/k448-recipe-count 9ed0663bf, claude/k347-busy-paths 264165a40: devel 5081b61e2 to 997f84d73. Not pushed.
+
 ## Pushed
 
 - devel pushed to origin on the user's yes: c089a79b6..7e7cbf3dd (fast-forward, 217 commits), after the A14 raft bench brief (a5247cf56) and the standing_cluster.sh driver merge (7e7cbf3dd).
