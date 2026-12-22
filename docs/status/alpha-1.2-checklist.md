@@ -141,3 +141,4 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K466](k/K466.md) | OPEN | unstated | fable, Dec 22 | RELEASE ends with EIO on slow drives; first show whether bytes are missing, by a read-back of known bytes. |
 | [K467](k/K467.md) | OPEN | no | fable, Dec 22 | A mode and owner change in one request is stored as two; make it one entry on the member. |
 | [K468](k/K468.md) | OPEN | no | fable, Dec 22 | A member is silent while it flushes a received image; move the flush to the import thread. |
+| [K469](k/K469.md) | OPEN | no | fable, Dec 22 | A snapshot image has no checksum over its rows; a checksum per chunk, checked before install. |
