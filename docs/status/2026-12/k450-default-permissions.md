@@ -108,3 +108,19 @@ LOOKUP counts are the same in both. Not every GETATTR need be a member RPC (the 
 **Staleness.** Capabilities are read at the check, nothing is cached. Mode and owner come from the same fetch as today. A thread id is not reused while its caller sleeps in the call; after `SIGKILL` it could be, and only a task that passes the uid/gid match would be read.
 
 **Cells.** `posix_root.py` five K450 cases, sticky directory and dropped-capability root (need a VM with space), user-namespace root refused (mounted), a different fsuid refused (unit, with a fake `/proc` text), `/proc` unreadable (unit).
+
+## 7. Mounted cells as root (Dec 22, efs1)
+
+Product `0bbe6bd53` with `tests/posix/` from this branch; efs1 (Fedora 42 aarch64, kernel 6.19.14, libfuse 3.18.3), three members on one volume over loopback TCP, `--quota 256M`, two mounts made by root with `-oallow_other`, `default_permissions` off. Verdicts: **K451 PASS; K450 and K455 FAIL (red, as expected); stale `stat()` FAIL.**
+
+| Cells | XFS control | EFS |
+|---|---|---|
+| `posix_root.py` (with `--peer`) | 63 PASS, 0 FAIL, 3 SKIP, 2 NOTRUN | 58 PASS, 5 FAIL, 4 SKIP (POSIX ACLs), 1 NOTRUN (needs remount) |
+| K451 `timestamp_export_root_readonly` | PASS | PASS |
+| K450 four `fowner_*` cases | PASS | FAIL: `EPERM`/`EACCES` with `CAP_FOWNER` |
+| K450 `userns_capabilities_refused`, sticky directories | PASS | PASS |
+| K455 `export_root_list_requires_read` | PASS | FAIL: `listdir()` succeeds, errno 0 |
+
+**Lookup memo, second user** (`tests/posix/memo_two_users.py`, 100 rounds each, root changes on mount A, uid 65533 asks on mount B): after `chmod(d, 0700)` returned, `stat(d)` gave the old mode 0755 in 50; after `chown(d, root)` returned, the old owner in 38. `listdir`, `access`, `stat` of a child, `open` and create were refused in every round: stale attributes, no stale grant. The same cell with the memo off was run only with one user (section 5 cell, 0 of 400 stale).
+
+Commands, as `admin` on efs1 in the built tree (`make EFS_FUSE_PREFIX=/data1/efs/libfuse/3.18.3 efsd efs-fuse efs-mgmt tests/faults/efsd`; `cc -o identity_probe tests/posix/identity_probe.c`): the driver starts the cluster and runs `sudo python3 tests/posix/posix_root.py <mnt-a> identity_probe --tag T --evidence DIR --peer <mnt-b>`, then `sudo python3 tests/posix/memo_two_users.py <mnt-a> <mnt-b>`; XFS: the same `posix_root.py` with `--xfs-control` on a `nosuid,nodev` bind mount of a root-owned directory. Raw logs: efs1 `/data1/efs/runs/k450-cells`.
