@@ -98,6 +98,7 @@ int query_credentials(struct efs_msg_query_snapshot *q);
 int find_dir_fill_stat(const struct efs_inode *parent, struct stat *stbuf);
 int caller_in_inode_group(gid_t gid);
 int caller_capable(int cap, long long uid, long long gid);
+int check_mode(const struct efs_inode *ino, uid_t uid, gid_t gid, int mask);
 int check_access(const struct efs_inode *ino, uid_t uid, gid_t gid,
                         int mask);
 int check_sticky(const struct efs_inode *dir, const struct efs_inode *victim);

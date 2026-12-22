@@ -551,6 +551,9 @@ int fuse_kill_privileges(fuse_ino_t ino)
     const struct fuse_ctx *ctx = ll_ctx();
     if (virt_kind(ino) || !ctx)
         return 0;
+    /* uid 0 that may keep the bits costs no request; CAP_FSETID needs no row. */
+    if (!ctx->uid && caller_capable(CAP_FSETID, -1, -1))
+        return 0;
     /* Only DAC fields are consumed; keep writer epoch/hint state intact. */
     struct efs_inode row;
     int rc = efs_client_rpc_getattr_permissions(g_client.export_id, (efs_ino_t)ino, &row);
@@ -560,7 +563,7 @@ int fuse_kill_privileges(fuse_ino_t ino)
     if (row.mode & S_IXGRP)
         mode &= ~S_ISGID;
     /* setattr_should_drop_suidgid(), fs/attr.c: capable(CAP_FSETID) keeps the bits. */
-    if (mode == row.mode || caller_capable(CAP_FSETID, -1, -1))
+    if (mode == row.mode || (ctx->uid && caller_capable(CAP_FSETID, -1, -1)))
         return 0;
     if (efs_client_metadata_seq) /* truncate and fallocate hold the barrier */
         return efs_rc_to_errno(efs_client_chmod(row.ino, mode));

@@ -10,6 +10,7 @@ import signal
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 import traceback
 
@@ -21,6 +22,24 @@ OMIT = NOW - 1
 EXPLICIT = (946684800_000000000, 946684801_000000000)
 PAYLOAD = b'identity fixture'
 CASE_SECONDS = 15
+
+
+class ExpectedFail(Exception):
+    """A recorded difference from Linux, seen as recorded. Seeing Linux's answer instead is a FAIL."""
+
+
+def on_efs(path):
+    lines = [line.split() for line in Path('/proc/self/mounts').read_text().splitlines()]
+    inside = [f for f in lines if os.path.commonpath([f[1], str(path)]) == f[1]]
+    return max(inside, key=lambda f: len(f[1]))[2].startswith('fuse')
+
+
+def differs(path, result, linux, efs):
+    if not on_efs(path):
+        assert result['errno'] == linux, result
+        return
+    assert result['errno'] == efs, ('the recorded difference from Linux is gone or changed', result)
+    raise ExpectedFail(f'errno {efs} where Linux gives {linux}')
 
 
 def case(fn):
@@ -283,6 +302,65 @@ def userns_root_uid_mapped_gid_not(d, args):
     ns = dict(ns_users=(B, A))
     denied(actor(0, 'read', p, **ns), errno.EACCES)
     ok(actor(0, 'chmod', p, '600', **ns))
+
+
+@case
+def access_ignores_capability(d, args):
+    """access() judges a non-root real uid by the mode bits; open() and chdir() by the capabilities too."""
+    d.chmod(0o755)
+    p = owned(d / 'foreign', A, 0o600)
+    locked = d / 'locked'
+    locked.mkdir()
+    os.chown(locked, A, A)
+    locked.chmod(0o700)
+    cap = dict(caps=('dac_override',))
+    for mask in (os.R_OK, os.W_OK):
+        denied(actor(B, 'access', p, mask, **cap), errno.EACCES)
+    ok(actor(B, 'read', p, **cap))
+    ok(actor(B, 'chdir', locked, **cap))
+
+
+@case
+def access_in_set_uid_root_program(d, args):
+    """What access() is for: a set-uid-root program asks whether its caller may read a root-owned file."""
+    d.chmod(0o755)
+    p = owned(d / 'rootfile', 0, 0o600)
+    code = ('import ctypes,os,sys\n'
+            'libc=ctypes.CDLL(None,use_errno=True)\n'
+            'r=libc.access(os.fsencode(sys.argv[1]),os.R_OK)\n'
+            'print(os.getuid(),os.geteuid(),ctypes.get_errno() if r else 0,len(open(sys.argv[1],"rb").read()))\n')
+    with tempfile.TemporaryDirectory(prefix='k450-suid-', dir=os.environ.get('TMPDIR')) as local:
+        os.chmod(local, 0o755)
+        program = Path(local) / 'python'
+        program.write_bytes(Path(sys.executable).resolve().read_bytes())
+        program.chmod(0o4755)
+        r = subprocess.run([str(program), '-I', '-c', code, str(p)], capture_output=True, text=True, timeout=8,
+                           preexec_fn=lambda: (os.setgroups([]), os.setgid(B), os.setuid(B)))
+        assert r.returncode == 0, r.stderr
+        assert list(map(int, r.stdout.split())) == [B, 0, errno.EACCES, len(PAYLOAD)], r.stdout
+
+
+@case
+def access_search_by_capability_differs(d, args):
+    """K450 remainder: the ACCESS request for X_OK alone on a directory is also what chdir() sends."""
+    d.chmod(0o755)
+    locked = d / 'locked'
+    locked.mkdir()
+    os.chown(locked, A, A)
+    locked.chmod(0o700)
+    for name in ('dac_override', 'dac_read_search'):
+        result = actor(B, 'access', locked, os.X_OK, caps=(name,))
+        if on_efs(d):
+            assert result['errno'] == 0, ('the recorded difference from Linux is gone or changed', result)
+    differs(d, result, errno.EACCES, 0)
+
+
+@case
+def eaccess_by_capability_differs(d, args):
+    """K450 remainder: the request does not say AT_EACCESS, so the capability is not asked."""
+    d.chmod(0o755)
+    p = owned(d / 'foreign', A, 0o600)
+    differs(d, actor(B, 'eaccess', p, os.R_OK, caps=('dac_override',)), 0, errno.EACCES)
 
 
 @case
@@ -732,6 +810,8 @@ def worker(name, args, base, result):
         row = dict(result='PASS', detail='')
     except NotRun as exc:
         row = dict(result='SKIP', detail=str(exc))
+    except ExpectedFail as exc:
+        row = dict(result='XFAIL', detail=str(exc))
     except Exception as exc:
         traceback.print_exc()
         row = dict(result='FAIL', detail=f'{type(exc).__name__}: {exc}')
@@ -847,7 +927,7 @@ def main():
         by_name['remounted_client_metadata']['detail'] = 'requires independent EFS peer and remount'
     report['complete'] = all(row['detail'] != 'pending' for row in report['rows'])
     report['counts'] = {status: sum(row['result'] == status for row in report['rows'])
-                        for status in ('PASS', 'FAIL', 'SKIP', 'NOTRUN')}
+                        for status in ('PASS', 'FAIL', 'XFAIL', 'SKIP', 'NOTRUN')}
     atomic_json(summary, report)
     print(json.dumps(report['counts']), flush=True)
     return int(report['preflight']['result'] != 'PASS' or report['counts']['FAIL'] > 0)

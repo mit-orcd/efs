@@ -20,7 +20,7 @@ fn = s[a:s.index('\n}\n', b) + 3]
 start = s.index('int efs_fuse_getattr_paused(')
 paused = s[start:s.index('\n}\n', start) + 3]
 c0 = s.index('\nint check_access(const struct efs_inode *ino, uid_t uid, gid_t gid,\n') + 1  # the definition, not the prototype
-CA = s[c0:s.index('\n}\n', c0) + 3]
+CA = s[s.index('\nint check_mode(const struct efs_inode') + 1:s.index('\n}\n', c0) + 3]
 ac_at=s.index('static int access_capable(')
 ac=s[ac_at:s.index('\n}\n',ac_at)+3]
 CA = ac + CA
@@ -47,7 +47,8 @@ static const struct fuse_ctx *ll_ctx(void){return &context;}
 #define CAP_FOWNER 3
 #define CAP_FSETID 4
 /* K450: stands for /proc; here uid 0 has every capability (tests/test_k450_capable.py runs the real one). */
-static int __attribute__((unused)) caller_capable(int c,long long u,long long g){(void)c;(void)u;(void)g;return context.uid==0;}
+static int capable; /* a non-root caller holding the capability */
+static int __attribute__((unused)) caller_capable(int c,long long u,long long g){(void)c;(void)u;(void)g;return context.uid==0||capable;}
 #define FUSE_SET_ATTR_MODE 1
 #define FUSE_SET_ATTR_UID 2
 #define FUSE_SET_ATTR_GID 4
@@ -189,6 +190,9 @@ int main(void)
     r_getattr = EFS_OK;
     context.uid = 0;
     assert(go(A | M, 0, 0, 0, 0, 0) == 0);                      /* root: CAP_FOWNER */
+    context.uid = 300; capable = 1;
+    assert(go(A | M, 0, 0, 0, 0, 0) == 0);                      /* CAP_FOWNER without uid 0 */
+    capable = 0;
     context.uid = 200;
     assert(go(A | M, 0, 0, 0, 0, 0) == 0);                      /* the owner, mode 0644 */
     held.mode = 0100400;

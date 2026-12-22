@@ -85,7 +85,8 @@ static const struct fuse_ctx *ll_ctx(void){assert(t_req);return &ctx;}
 #define CAP_FOWNER 3
 #define CAP_FSETID 4
 /* K450: stands for /proc; here uid 0 has every capability (tests/test_k450_capable.py runs the real one). */
-static int __attribute__((unused)) caller_capable(int c,long long u,long long g){(void)c;(void)u;(void)g;return ctx.uid==0;}
+static int capable; /* a non-root caller holding the capability */
+static int __attribute__((unused)) caller_capable(int c,long long u,long long g){(void)c;(void)u;(void)g;return ctx.uid==0||capable;}
 static struct efs_inode row;
 static fuse_ino_t requested_ino=42;
 static int __attribute__((unused)) virt_kind(fuse_ino_t i){return i==99;}
@@ -129,7 +130,7 @@ static int efs_fuse_write_run(const char*p,const char*b,size_t n,off_t o,struct 
  (void)p;(void)b;assert(scoped);writes++;
  if(!f || !f->fh || (f->flags&O_ACCMODE)==O_RDONLY)return -EBADF;
  if(o<0)return -EINVAL;
- if(n && ctx.uid && requested_ino==42){assert(!(row.mode&S_ISUID));if(row.mode&S_IXGRP)assert(!(row.mode&S_ISGID));}
+ if(n && ctx.uid && !capable && requested_ino==42){assert(!(row.mode&S_ISUID));if(row.mode&S_IXGRP)assert(!(row.mode&S_ISGID));}
  return (int)n;
 }
 static int efs_fuse_write_buf_run(const char*p,struct fuse_bufvec*v,off_t o,struct fuse_file_info*f){return efs_fuse_write_run(p,"x",v->size,o,f);}
@@ -189,7 +190,8 @@ int main(void){
   reset(06755);hold(S_IFREG|06755);go(vector,3,0,&f);assert(asks==2 && chmods==1);
   hold(row.mode);go(vector,3,0,&f);assert(reply==3 && asks==2 && chmods==1 && writes==2);
   /* CAP_FSETID (uid 0 here) with a held bit: one attribute read, no chmod, the bit stays (K450). */
-  reset(06755);hold(S_IFREG|06755);ctx.uid=0;go(vector,3,0,&f);assert(reply==3 && writes==1 && asks==1 && !chmods && (row.mode&07777)==06755);
+  reset(06755);hold(S_IFREG|06755);ctx.uid=0;go(vector,3,0,&f);assert(reply==3 && writes==1 && asks==0 && !chmods && (row.mode&07777)==06755);
+  reset(06755);hold(S_IFREG|06755);capable=1;go(vector,3,0,&f);assert(reply==3 && asks==1 && !chmods && (row.mode&07777)==06755);capable=0;
   /* Unknown: no row, or a row without a mode. */
   reset(06755);go(vector,3,0,&f);assert(reply==3 && asks==2 && chmods==1);
   reset(06755);hold(0);go(vector,3,0,&f);assert(reply==3 && asks==2 && chmods==1);
@@ -232,7 +234,8 @@ mutants=[('dirty EOF adoption',body.replace('efs_client_rpc_getattr_permissions(
  ('truncate bypass',body.replace('int prc = fuse_kill_privileges(ino);','int prc = 0;')),
  ('truncate premature publication',body.replace('int prc = fuse_kill_privileges(ino);','int prc = (efs_append_flush_report("truncate", (efs_ino_t)ino), fuse_kill_privileges(ino));')),
  ('truncate budget extended',body.replace('deadline = start + 8000','deadline = start + 8001')),
- ('CAP_FSETID ignored',body.replace(' || caller_capable(CAP_FSETID, -1, -1)','')),
+ ('CAP_FSETID ignored',body.replace(' || (ctx->uid && caller_capable(CAP_FSETID, -1, -1))','')),
+ ('uid 0 asks the row first',body.replace('!ctx->uid && caller_capable','0 && caller_capable')),
  ('zero stripped',body.replace('if (!size || off < 0', '(void)size; if (off < 0')),
  ('held row ignored',body.replace('!(held.mode & (S_ISUID | S_ISGID)))','0)')),
  ('held SUID skipped',body.replace('!(held.mode & (S_ISUID | S_ISGID)))','!(held.mode & S_ISGID))')),

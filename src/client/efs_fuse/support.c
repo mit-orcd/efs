@@ -998,7 +998,8 @@ static int access_capable(const struct efs_inode *ino, int mask)
     return caller_capable(CAP_DAC_OVERRIDE, ino->uid, ino->gid);
 }
 
-int check_access(const struct efs_inode *ino, uid_t uid, gid_t gid,
+/* The mode bits alone: what access() asks for a non-root real uid (K450). */
+int check_mode(const struct efs_inode *ino, uid_t uid, gid_t gid,
                         int mask)
 {
     uint32_t perm;
@@ -1010,8 +1011,14 @@ int check_access(const struct efs_inode *ino, uid_t uid, gid_t gid,
         perm = ino->mode & 7;               /* other */
     if (((mask & R_OK) && !(perm & 4)) || ((mask & W_OK) && !(perm & 2)) ||
         ((mask & X_OK) && !(perm & 1)))
-        return access_capable(ino, mask) ? 0 : -EACCES;
+        return -EACCES;
     return 0;
+}
+
+int check_access(const struct efs_inode *ino, uid_t uid, gid_t gid,
+                        int mask)
+{
+    return !check_mode(ino, uid, gid, mask) || access_capable(ino, mask) ? 0 : -EACCES;
 }
 
 /* A sticky directory protects both the removed source and a rename victim. */

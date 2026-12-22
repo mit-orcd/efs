@@ -7,7 +7,8 @@ root=Path(__file__).resolve().parents[1]
 s=csrc.module('efs_fuse')
 m=re.search(r'(?:static )?int efs_fuse_readdir_ino\([^;]+?\n\{',s)
 a=m.start();b=s.index('\n}',a)+2
-c=re.search(r'(?:static )?int check_access\([^;]+?\n\{',s).start();d=s.index('\n}',c)+2
+ca_at=re.search(r'(?:static )?int check_access\([^;]+?\n\{',s).start();d=s.index('\n}',ca_at)+2
+c=re.search(r'^int check_mode\([^;]+?\)\n\{',s,re.M).start()
 ac_at=s.index('static int access_capable(')
 ac=s[ac_at:s.index('\n}\n',ac_at)+3]
 code=r'''

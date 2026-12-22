@@ -24,6 +24,10 @@ try:
   try:r['written']=os.write(fd,b'')
   finally:os.close(fd)
  elif op=='listdir':r['names']=os.listdir(p)
+ elif op=='chdir':os.chdir(p)
+ elif op in ('access','eaccess'):
+  libc=ctypes.CDLL(None,use_errno=True)
+  if libc.faccessat(-100,os.fsencode(p),int(args[0]),0x200 if op=='eaccess' else 0):raise OSError(ctypes.get_errno(),op,p)
  elif op=='unlink':os.unlink(p)
  elif op=='rmdir':os.rmdir(p)
  elif op=='truncate':os.truncate(p,0)

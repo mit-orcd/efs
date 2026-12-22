@@ -475,6 +475,9 @@ static int check_utimens_perm(fuse_ino_t ino, int to_set)
     const struct fuse_ctx *ctx = ll_ctx();
     if (virt_kind(ino) || !ctx)
         return 0;
+    /* uid 0 of the initial namespace: every id is mapped there, so no row is needed. */
+    if (!ctx->uid && caller_capable(CAP_FOWNER, -1, -1))
+        return 0;
     struct efs_inode row;
     int rc = efs_client_rpc_getattr_permissions(g_client.export_id, (efs_ino_t)ino, &row);
     if (rc != EFS_OK)
