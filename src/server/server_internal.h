@@ -18,7 +18,9 @@
 /* K395: connections whose declaration carries EFS_HELLO_F_SERVER have their own allowance, sized by the members, so a
  * member at its connection cap still takes another member's. It never takes one of the ordinary places above. */
 #define EFS_MEMBER_CONNS_PER_PEER 40
-#define EFS_MEMBER_WAIT_PER_PEER  2
+/* A silent connection holds a waiting place for MEMBER_WAIT_MS, so the places must outlast a burst of them: the K395
+ * refill cell dials 64 at once at five peers, and with 2 per peer a member's dials were mostly refused. */
+#define EFS_MEMBER_WAIT_PER_PEER  16
 #define EFS_MEMBER_CONNS_MAX      (EFS_MEMBER_CONNS_PER_PEER * (EFS_MAX_NODES - 1))
 #define EFS_MEMBER_WAIT_MAX       (EFS_MEMBER_WAIT_PER_PEER * (EFS_MAX_NODES - 1))
 /* A peer silent this long is down (cluster.c's heartbeats; a member connection's first request). */
