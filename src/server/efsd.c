@@ -192,7 +192,7 @@ static int parse_host_port(const char *str, char *host, size_t host_len, uint16_
 /* Live handler threads (accept path). Used to cap concurrent conns. */
 static volatile int g_live_conns;
 /* K395: how many of them are charged to the member allowance, and the allowance for the members there are. An
- * ordinary connection is one of the others. Under g_member_lock. */
+ * ordinary connection is one of the others. Atomic; g_member_lock only makes check-and-charge one step. */
 static volatile int g_member_conns;
 static pthread_mutex_t g_member_lock = PTHREAD_MUTEX_INITIALIZER;
 static struct efsd_server *g_member_server;
@@ -205,22 +205,20 @@ static unsigned member_peers(void)
 }
 static int ordinary_conns(void)
 {
-    return __sync_add_and_fetch(&g_live_conns, 0) - __sync_add_and_fetch(&g_member_conns, 0);
+    return __atomic_load_n(&g_live_conns, __ATOMIC_SEQ_CST) - __atomic_load_n(&g_member_conns, __ATOMIC_SEQ_CST);
 }
 static int member_charge(void)
 {
     pthread_mutex_lock(&g_member_lock);
-    int ok = g_member_conns < (int)(member_peers() * EFS_MEMBER_CONNS_PER_PEER);
+    int ok = __atomic_load_n(&g_member_conns, __ATOMIC_SEQ_CST) < (int)(member_peers() * EFS_MEMBER_CONNS_PER_PEER);
     if (ok)
-        g_member_conns++;
+        __atomic_add_fetch(&g_member_conns, 1, __ATOMIC_SEQ_CST);
     pthread_mutex_unlock(&g_member_lock);
     return ok;
 }
 static void member_release(void)
 {
-    pthread_mutex_lock(&g_member_lock);
-    g_member_conns--;
-    pthread_mutex_unlock(&g_member_lock);
+    __atomic_sub_fetch(&g_member_conns, 1, __ATOMIC_SEQ_CST);
 }
 /* handler.c: this connection declared the member bit under the ordinary cap. With no room it stays ordinary. */
 static void member_declared(void)

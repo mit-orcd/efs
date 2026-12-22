@@ -15,7 +15,7 @@ from pathlib import Path
 import k33_daemons as k
 
 HEARTBEAT, HEARTBEAT_ACK, LIST_NODES, CLIENT_HELLO, CLIENT_HELLO_REPLY = 0, 1, 12, 165, 166
-VERSION = 26
+VERSION = 26   # EFS_PROTOCOL_VERSION
 POOL = 40
 fails = 0
 
@@ -107,6 +107,7 @@ def main():
     c = k.Cluster(work, 'k395a', (1,), env)
     try:
         c.start(1)
+        c.wait_log(1, r'listening on')
         host, port = c.ep(1).rsplit(':', 1)
         addr = (host, int(port))
         clients = fill(addr)
