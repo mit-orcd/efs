@@ -7,8 +7,13 @@ K432 (default, or `k432`): efs-fuse binds $TMPDIR/efs-control-<16 hex>.sock (34 
 (not only "cannot establish safe-stop control channel").
 K425 (`k425 [rounds]`): a loop of mount, `fusermount3 -u` returning 0, and a mount of the same mount point at once, while
 the previous efs-fuse may still be exiting. Every mount must come up; the number of failures is printed.
+K425 prints, per round, how long the new mount waited for the old process's control connection to close (the line
+"previous efs-fuse ... ended after N ms") and the maximum.
+`lazy`: after `fusermount3 -uz` with a file still open, a start on the same mount point is refused (non-zero, naming the
+socket and the old pid, no takeover) and the old efs-fuse is left serving. `race [rounds]`: two starts on one mount point
+after an unmount; exactly one mounts, the other refuses.
 Exits strict: any failure is 1; NOTRUN is 77."""
-import os, shutil, subprocess, sys, tempfile, time
+import os, re, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import k33_daemons as k
@@ -17,9 +22,22 @@ LIMIT = 107  # sun_path 108 with its NUL
 SUFFIX = len('/efs-control-') + 16 + len('.sock')
 
 
+LOGS = []
+
+
 def start(c, path, env):
-    return subprocess.Popen([str(k.FUSE), c.ep(1), str(path), '-f', '-ofsname=none,subtype=efs-fuse'],
-                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, **k.NO_COPY)
+    log = tempfile.TemporaryFile()
+    LOGS.append(log)
+    p = subprocess.Popen([str(k.FUSE), c.ep(1), str(path), '-f', '-ofsname=none,subtype=efs-fuse'],
+                         stdout=log, stderr=subprocess.STDOUT, env=env, **k.NO_COPY)
+    p.log = log
+    return p
+
+
+def out(p):
+    p.log.flush()
+    p.log.seek(0)
+    return p.log.read().decode(errors='replace')
 
 
 def up(p, path, secs=30):
@@ -35,7 +53,7 @@ def unmount(p, path):
         p.wait(timeout=30 * k.SLOW)
     except subprocess.TimeoutExpired:
         p.kill(); p.wait()
-    return p.stdout.read().decode(errors='replace')
+    return out(p)
 
 
 def cell_k432(c, work, env):
@@ -53,21 +71,21 @@ def cell_k432(c, work, env):
         p = start(c, mnt, dict(env, TMPDIR=str(tmp)))
         ok = up(p, mnt)
         if ok:
-            out = unmount(p, mnt)
+            text = unmount(p, mnt)
         else:
             if p.poll() is None:
                 p.kill()
             p.wait()
-            out = p.stdout.read().decode(errors='replace')
+            text = out(p)
         want_ok = length <= LIMIT - SUFFIX
         if ok != want_ok:
-            bad.append(f'TMPDIR {length} bytes: mounted={ok}, want {want_ok}\n{out[-1500:]}')
+            bad.append(f'TMPDIR {length} bytes: mounted={ok}, want {want_ok}\n{text[-1500:]}')
         elif not ok:
             sock = f'{tmp}/efs-control-'
             n = length + SUFFIX
-            if p.returncode == 0 or sock not in out or str(n) not in out or str(LIMIT) not in out:
+            if p.returncode == 0 or sock not in text or str(n) not in text or str(LIMIT) not in text:
                 bad.append(f'TMPDIR {length} bytes: refusal must exit non-zero naming the path ({sock}...), its length '
-                           f'{n} and the limit {LIMIT}; got rc {p.returncode}:\n{out[-1500:]}')
+                           f'{n} and the limit {LIMIT}; got rc {p.returncode}:\n{text[-1500:]}')
         print(f'TMPDIR {length} bytes (socket path {length + SUFFIX}): mounted={ok}', flush=True)
     return bad
 
@@ -75,9 +93,9 @@ def cell_k432(c, work, env):
 def cell_k425(c, rounds, env):
     mnt = c.mnt / 'loop'
     mnt.mkdir(parents=True)
-    fails, olds = [], []
+    fails, olds, waits = [], [], []
     p = start(c, mnt, env)
-    assert up(p, mnt), p.stdout.read()
+    assert up(p, mnt), out(p)
     data = os.urandom(1 << 20)           # written and closed through the first mount, read back through each next one
     with open(mnt / 'data', 'wb') as f:
         f.write(data)
@@ -95,20 +113,113 @@ def cell_k425(c, rounds, env):
             old.wait()
             fails.append(f'round {i}: new mount started at {t_new:.3f}, rc {p.returncode}, old pid {old.pid} '
                          f'{"still running" if old_alive else "already exited"} when the new mount gave up '
-                         f'(old exited by {time.time():.3f}); new: {p.stdout.read().decode(errors="replace")[-300:]} '
-                         f'old: {old.stdout.read().decode(errors="replace")[-300:]}')
+                         f'(old exited by {time.time():.3f}); new: {out(p)[-300:]} '
+                         f'old: {out(old)[-300:]}')
             p = None
             for o in olds:
                 o.wait()
             p = start(c, mnt, env)          # a clean start for the next round
             assert up(p, mnt)
-        elif (mnt / 'data').read_bytes() != data:
-            fails.append(f'DATA round {i}: bytes read back through the new mount differ')
+        else:
+            m = re.search(r'ended after (\d+) ms', out(p))
+            waits.append(int(m.group(1)) if m else 0)   # 0: the old process had already gone
+            if (mnt / 'data').read_bytes() != data:
+                fails.append(f'DATA round {i}: bytes read back through the new mount differ')
     unmount(p, mnt)
     for o in olds:
         o.wait(timeout=30 * k.SLOW)
-    print(f'K425: {len(fails)} failures in {rounds} umount-then-mount rounds (mounts and data read-back)')
+    print(f'K425: {len(fails)} failures in {rounds} umount-then-mount rounds (mounts and data read-back); '
+          f'new mount waited for the old close in {sum(1 for w in waits if w)} rounds, max {max(waits or [0])} ms, '
+          f'all waits (ms) {sorted(waits)[-10:]} (largest ten)')
     return fails
+
+
+def cell_lazy(c, env):
+    """A lazily unmounted efs-fuse keeps serving its open file: a start on the same mount point must refuse, naming
+    the socket and the old pid, and leave the old process untouched."""
+    mnt = c.mnt / 'lazy'
+    mnt.mkdir(parents=True)
+    old = start(c, mnt, env)
+    assert up(old, mnt), out(old)
+    held = open(mnt / 'held', 'wb')
+    held.write(b'x' * 4096)
+    held.flush()
+    assert subprocess.run([k.tool('fusermount3'), '-uz', str(mnt)], **k.NO_COPY).returncode == 0
+    bad = []
+    t0 = time.time()
+    new = start(c, mnt, env)
+    try:
+        new.wait(timeout=30 * k.SLOW)
+    except subprocess.TimeoutExpired:
+        new.kill()
+        new.wait()
+        bad.append('the start on a lazily unmounted mount point did not end')
+    took = time.time() - t0
+    text = out(new)
+    if new.returncode in (0, None) or os.path.ismount(mnt):
+        bad.append(f'start was not refused: rc {new.returncode}\n{text[-600:]}')
+    if f'pid {old.pid} ' not in text or 'efs-control-' not in text or 'still serving' not in text:
+        bad.append(f'refusal must name the socket and old pid {old.pid}:\n{text[-600:]}')
+    if old.poll() is not None:
+        bad.append(f'the old efs-fuse was disturbed: exited rc {old.returncode}')
+    else:
+        try:
+            held.write(b'y' * 4096)         # the old process still serves its open file
+            held.flush()
+        except OSError as e:
+            bad.append(f'old process no longer serves its open file: {e}')
+    print(f'lazy: new start refused rc {new.returncode} after {took:.2f} s; old pid {old.pid} '
+          f'{"still serving" if old.poll() is None else "gone"}', flush=True)
+    try:
+        held.close()
+    except OSError:
+        pass
+    try:
+        old.wait(timeout=30 * k.SLOW)   # the last close ends the lazily detached connection and the old process
+    except subprocess.TimeoutExpired:
+        bad.append('the old efs-fuse did not end after its last file was closed')
+        old.kill()
+        old.wait()
+    return bad
+
+
+def cell_race(c, rounds, env):
+    """Two starts on one mount point after an unmount: exactly one mounts, the other refuses."""
+    mnt = c.mnt / 'race'
+    mnt.mkdir(parents=True)
+    bad, reasons = [], {}
+    p = start(c, mnt, env)
+    assert up(p, mnt), out(p)
+    for i in range(rounds):
+        assert subprocess.run([k.tool('fusermount3'), '-u', str(mnt)], **k.NO_COPY).returncode == 0
+        a, b = start(c, mnt, env), start(c, mnt, env)
+        end = time.time() + 30 * k.SLOW
+        while time.time() < end and not os.path.ismount(mnt) and (a.poll() is None or b.poll() is None):
+            time.sleep(0.05)
+        end = time.time() + 30 * k.SLOW        # the loser refuses once its 1 s wait ends
+        while time.time() < end and a.poll() is None and b.poll() is None:
+            time.sleep(0.05)
+        alive = [q for q in (a, b) if q.poll() is None]
+        dead = [q for q in (a, b) if q.poll() is not None]
+        if len(alive) != 1 or len(dead) != 1 or not os.path.ismount(mnt) or dead[0].returncode == 0:
+            bad.append(f'round {i}: want one mounted and one refused: alive {[q.pid for q in alive]}, dead rc '
+                       f'{[q.returncode for q in dead]}\na: {out(a)[-300:]}\nb: {out(b)[-300:]}')
+            print('FAIL', bad[-1], flush=True)
+            for q in alive:
+                q.kill()
+                q.wait()
+            p = start(c, mnt, env)
+            assert up(p, mnt)
+            continue
+        text = out(dead[0])
+        why = next((w for w in ('another efs-fuse is starting', 'still serving', 'Permission denied', 'in use') if w in text), None)
+        reasons[why] = reasons.get(why, 0) + 1
+        if why is None:
+            bad.append(f'round {i}: the refused start did not say why:\n{text[-300:]}')
+        p = alive[0]
+    unmount(p, mnt)
+    print(f'race: {len(bad)} failures in {rounds} rounds; why the loser refused: {reasons}')
+    return bad
 
 
 def main(args):
@@ -127,6 +238,10 @@ def main(args):
         c.wait_members((1, 2, 3), 3, timeout=120)
         if which == 'k432':
             bad = cell_k432(c, work, env)
+        elif which == 'lazy':
+            bad = cell_lazy(c, env)
+        elif which == 'race':
+            bad = cell_race(c, int(args[1]) if len(args) > 1 else 20, env)
         else:
             bad = cell_k425(c, int(args[1]) if len(args) > 1 else 50, env)
     finally:

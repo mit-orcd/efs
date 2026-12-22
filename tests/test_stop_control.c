@@ -14,6 +14,7 @@ static int test_unlock(pthread_rwlock_t *gate);
 #undef pthread_rwlock_unlock
 #include <assert.h>
 #include <signal.h>
+#include <sys/file.h>
 #include "test_tmpdir.h"
 
 struct admission_hook {
@@ -276,6 +277,33 @@ int main(void)
     efs_stop_finish();efs_stop_exit(0,NULL);
     assert(!lstat(name,&na) && nb.st_ino==na.st_ino);
     close(fresh);unlink(name);
+    /* K425 O3: HOLD parks a connection (no reply, nothing closed) up to the cap; the
+     * fifth is refused at once; a hung-up waiter is reaped before the count; finish
+     * does not wait for parked connections and leaves them open. */
+    assert(!efs_stop_start(mount,drain));
+    struct sockaddr_un sa={.sun_family=AF_UNIX};strcpy(sa.sun_path,g_stop.path);
+    char lockname[sizeof(sa.sun_path)];strcpy(lockname,sa.sun_path);strcpy(lockname+strlen(lockname)-5,".lock");
+    int held[EFS_STOP_PARK+1];
+    for(int i=0;i<EFS_STOP_PARK;i++) {
+        held[i]=socket(AF_UNIX,SOCK_STREAM,0);
+        assert(held[i]>=0 && !connect(held[i],(struct sockaddr *)&sa,sizeof(sa)) && send(held[i],"HOLD\n",5,0)==5);
+    }
+    int extra=socket(AF_UNIX,SOCK_STREAM,0);
+    assert(!connect(extra,(struct sockaddr *)&sa,sizeof(sa)) && send(extra,"HOLD\n",5,0)==5);
+    char buf[16]={0};assert(recv(extra,buf,sizeof(buf)-1,0)>0 && !strcmp(buf,"BUSY\n"));
+    close(extra);
+    for(int i=0;i<EFS_STOP_PARK;i++) {struct pollfd q={.fd=held[i],.events=POLLIN};assert(poll(&q,1,50)==0);}
+    close(held[0]);
+    extra=socket(AF_UNIX,SOCK_STREAM,0);
+    assert(!connect(extra,(struct sockaddr *)&sa,sizeof(sa)) && send(extra,"HOLD\n",5,0)==5);
+    {struct pollfd q={.fd=extra,.events=POLLIN};assert(poll(&q,1,200)==0);}
+    /* a start against a serving name waits out the 1 s bound, refuses, and leaves it serving */
+    {int lk=open(lockname,O_RDWR|O_CREAT,0600);assert(lk>=0 && !flock(lk,LOCK_EX));
+     assert(efs_stop_start(mount,drain)==-1); /* another start holds the lock: refused at once */
+     close(lk);}
+    efs_stop_detach();efs_stop_finish();efs_stop_exit(0,NULL);
+    for(int i=1;i<EFS_STOP_PARK;i++) {struct pollfd q={.fd=held[i],.events=POLLIN};assert(poll(&q,1,50)==0);close(held[i]);}
+    close(extra);
     rmdir(mount);
     /* Path derivation: $TMPDIR (trailing '/' dropped), else /tmp; an
      * endpoint that does not fit sun_path is refused, never truncated. */
