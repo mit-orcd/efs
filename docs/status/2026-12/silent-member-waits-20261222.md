@@ -235,3 +235,20 @@ Not built. `src/client/node_cache.c` only. Line numbers are devel `c84e018b8`.
 
 **Not shown.** The hunter's traced build used RDMA to one member; the 1.1 s between the mark and `fsync()`'s return is not explained and this note does not address it.
 
+### 8.1 Three checks from the source (devel `b72e27821`; read, not run)
+
+**1. One full member, a mount with no connection to it: the design as written is too slow.** `put_fragments_parallel_once` takes the checkouts one after another and sends after them (`write.c:5389`); a missing fragment with two acknowledgements is resent once when the member is not marked (`write.c:6104-6110`). So a chunk waits 5 s twice, about 10 s, and holds its other two connections meanwhile. Today the four refusals mark the member in milliseconds and every chunk for 30 s goes two-of-three at no wait.
+
+Amendment (the tech lead's proposal, fits the file): the first caller waits the full bound and sets `node_noaccept` to 2 ("a bound was spent"; no new field). While it is 2, a checkout with no held connection returns `NULL` at once and uncounted, except the one dial per `EFS_NODE_PROBE_MS`; a chunk then costs its first 5 s once per mount and nothing after. If another member is also in that state, the checkout waits the full bound, because returning at once would leave one acknowledgement. An answered hello sets it to 0, as today. The price is the same as today's mark: writes are degraded while the state holds.
+
+**2. Yes, the pool flush can drop connections the mount cannot get back.** `efs_client_conn_invalidate_node` closes every idle connection to the member (`node_cache.c:1160-1177`). It runs before the resend (`write.c:6109`) and after a hard failure (`write.c:6199`), both for any member not marked down. `efs_client_conn_drop` does the same flush after one failed connection (`node_cache.c:1201-1221`; `write.c`'s reply path and `read.c` call it). The idle reap closes a connection unused for 30 s (`node_cache.c:151, 154-167`). After a plain refused checkout there is usually nothing idle to lose, but one failed send or reply on one connection closes the rest.
+
+Amendment, `node_cache.c` only: while `node_noaccept` is set, the two flushes close only the connection that failed, and the reap leaves one. A restarted member's stale connections then fail one at a time and are dropped; its answered probe clears the state and the flush works as before.
+
+**3. Two full members: no error before 30 s, by the sum; not run.** A mount holding no connection to either spends 5 s on each per attempt, gets the one healthy acknowledgement and `EFS_ERR_NO_QUORUM` (`write.c:5804-5805`), neither member marked, so `live` is 3.
+
+- Outside a wait scope the PUT sets its own 30 s deadline (`write.c:6267-6268`), which also ends each checkout: attempt 1 ends at 10 s, attempt 2 at 20.1 s, attempt 3 is cut at 30 s and returns `EFS_ERR_BUSY`.
+- In a wait scope: four attempts of 10 s plus pauses of 100, 200 and 400 ms (`write.c:6238-6246`), about 40.7 s; `own_wait_expired` is renewed by the one acknowledgement at about 10 s, so it does not end it sooner.
+
+So the earliest error is at about 30 s, and it needs both checkouts to take their whole bound. An attempt whose checkouts return early would break the sum: under the amendment in 1 the second full member must therefore always wait.
+
