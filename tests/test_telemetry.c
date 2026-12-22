@@ -247,7 +247,7 @@ int main(void)
     assert(dup2(unsupported,2)==2);
     assert(!efs_telemetry_start(render));
     dup2(saved,2); close(saved); close(unsupported);
-    events_contended(); events_full();
+    events_full(); events_contended();
     regular(); flushed(); blocked(1, 0); blocked(0, 0); blocked(1, 1); blocked(0, 1);
     puts("telemetry: bounded concurrent producers, overflow recovery, critical fd flags, file offsets, flush and blocked stop PASS");
     return 0;
