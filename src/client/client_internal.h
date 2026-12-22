@@ -872,6 +872,7 @@ void efs_client_published_cut(efs_ino_t ino, uint64_t size);
 int efs_client_lost_note(efs_ino_t ino, uint64_t at, uint64_t end);
 uint64_t efs_client_lost_byte(efs_ino_t ino);
 void efs_wb_loss_cleared(efs_ino_t ino);
+void efs_wb_error_forget(efs_ino_t ino); /* K403: the file is deleted */
 uint64_t efs_client_published(efs_ino_t ino, uint64_t *lost);
 /* This client's own unreported PUT is the staging entry for (ino, ci). */
 int efs_client_putid_owns(efs_ino_t ino, uint32_t ci, uint64_t gen);
@@ -1113,6 +1114,7 @@ void efs_client_node_note_fail(efs_node_id_t node_id);
 void efs_client_node_note_reply(efs_node_id_t node_id);
 /* True while the peer is in the short connect-skip cooldown. */
 int efs_client_node_is_down(efs_node_id_t node_id);
+void efs_client_node_mark_mute(efs_node_id_t node_id);
 /* K106: per-operation (thread-local) mark of a member whose declaration was silent for the whole bound. */
 void efs_client_op_silent_mark(efs_node_id_t node_id);
 int efs_client_op_silent(efs_node_id_t node_id);

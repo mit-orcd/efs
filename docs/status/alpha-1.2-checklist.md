@@ -19,7 +19,7 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K398](k/K398.md) | OPEN | no | D164 | where the watermark lives, every writer of it, and whether each can bring it back lower (see Item); architecture.md corrected. |
 | [K400](k/K400.md) | OPEN | no | D129 | a model case for several requests in flight per file, then the capability back on, with the price cells as the measure. |
 | [K401](k/K401.md) | OPEN | no | D158 (part A in 1.1) | part A in 1.1 (D157, D158), the rest in 1.2: the trigger by source (maybe_prefetch and the size test, beside K265's streak rule); a member-side count on a real cluster. |
-| [K403](k/K403.md) | OPEN | no | D164 | Fix the stuck write-back error and pass both failed mounted cases, refused-discard and put-fails. Close the once-per-description and path-map findings, including lost_note, REPORT-drop EIO, double counting and forced-unmount wend==0. |
+| [K403](k/K403.md) | FIXED | no | D164 | Fix the stuck write-back error and pass both failed mounted cases, refused-discard and put-fails. Close the once-per-description and path-map findings, including lost_note, REPORT-drop EIO, double counting and forced-unmount wend==0. |
 | [K404](k/K404.md) | FIXED | no | Dec 14 row placement | Log the selected RDMA device and fallback in member and mount logs. |
 | [K412](k/K412.md) | OPEN | no | D164 | the red; then a barrier-free time-only record published with the next REPORT on times-fix's age mechanism (age 0 = member's now), after times-fix lands; a client-clock stamp is not a fix (K376). |
 | [K417](k/K417.md) | OPEN | no | D164 | the caller map naming the wait for each tier; no fix before that. |
@@ -97,7 +97,7 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 
 | Row | State | Blocks alpha | Release basis | Close when |
 |---|---|---|---|---|
-| [K136](k/K136.md) | VERIFY | no | Wave 1211 | test_k136_replica_digest.py green on current devel with 4 runs at once; the leak moved to K454. |
+| [K136](k/K136.md) | VERIFIED | no | Wave 1211 | done: test_k136_replica_digest.py with four runs at once, test_k136_removed_parent.py red on the control and green on devel; the leak is K454 |
 | [K205](k/K205.md) | VERIFY | no | Wave 1211 | Cover blocking write() with one of three members stopped, checking errno and short count. Carries an Alpha 1.0 release-note line. |
 | [K329](k/K329.md) | VERIFY | no | Wave 1211 | Find and fix the stat() EIO or EBUSY path beside an open writer under load, then pass the mounted regression. Carries an Alpha 1.0 release-note line. |
 | [K431](k/K431.md) | FIXED | no | K-row Owed (D164) | Reproduce fencing with unstored writes followed by stop --force-discard, then fix the teardown stall. |
@@ -124,7 +124,7 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K449](k/K449.md) | OPEN | no | Fable, Dec 22 | a call meeting a hung but connected member learns within about an election time, not 5 s |
 | [K450](k/K450.md) | OPEN | no | User, Dec 22 (D180) | a caller with CAP_FOWNER gets Linux's result from utimensat() and chmod() |
 | [K451](k/K451.md) | OPEN | no | User, Dec 22 (D180) | touch of the mount's top directory needs write permission or ownership |
-| [K452](k/K452.md) | OPEN | no | Fable, Dec 22 | client.sh stop reaches the mount with no metadata leader |
+| [K452](k/K452.md) | FIXED | no | Fable, Dec 22 | client.sh stop reaches the mount with no metadata leader |
 | [K453](k/K453.md) | FIXED | no | Fable, Dec 22 | a give-up at unmount prints the session uuid and the fence command |
 | [K454](k/K454.md) | OPEN | no | Fable, Dec 22 | no row or inode number of a removed directory stays in the metadata store; metadata track |
 | [K455](k/K455.md) | OPEN | no | D180; fable, Dec 22 | listing the mount's top directory needs read permission on it |
@@ -133,3 +133,5 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K458](k/K458.md) | OPEN | no | coordinator, Dec 22 | stat() can show the old mode for 50 ms after another mount's chmod(); red on devel |
 | [K459](k/K459.md) | OPEN | no | fable, Dec 22 | fsync() keeps returning EIO on a growing file after its kept bytes were stored; red cells kept, below-read |
 | [K460](k/K460.md) | OPEN | no | fable, Dec 22 | a mount keeps up to 62 connections per member; bounded by use, idle ones returned (1.1) |
+| [K461](k/K461.md) | OPEN | no | fable, Dec 22 | a new leader may prepare full images again and again and send none; red unit owed |
+| [K462](k/K462.md) | OPEN | no | fable, Dec 22 | new small files of one directory use one of 4 or 7 of 14 drives per member (1.1) |

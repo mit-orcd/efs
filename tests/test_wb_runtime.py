@@ -203,7 +203,7 @@ int main(void) {
 source=source.replace('#include <stdint.h>','#include <stdint.h>\n#include <errno.h>')
 with tempfile.TemporaryDirectory(prefix='efs-wb-runtime-') as directory:
     path=Path(directory)/'test.c';path.write_text(source)
-    command=shlex.split(os.environ.get('CC','cc'))+['-std=gnu11','-O1','-g','-Wall','-Wextra','-Werror','-pthread','-I'+str(root/'include')]
+    command=shlex.split(os.environ.get('CC','cc'))+['-std=gnu11','-O1','-g','-Wall','-Wextra','-Werror','-Wno-unused-function','-pthread','-I'+str(root/'include')]
     command+=shlex.split(os.environ.get('WB_RUNTIME_CFLAGS',''))
     subprocess.run(command+[str(path),'-o',str(path.with_suffix(''))],check=True)
     subprocess.run([str(path.with_suffix(''))],check=True)

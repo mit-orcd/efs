@@ -519,6 +519,7 @@ test-stop-control:
 
 test-wb-runtime:
 	python3 tests/test_wb_runtime.py
+	python3 tests/test_k403_discard_unit.py
 	python3 tests/test_wb_fault.py
 	python3 tests/test_stale_recovery.py
 	python3 tests/test_replay_fan_budget.py
@@ -846,6 +847,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_read_retry_budget.py
 	python3 tests/test_host_read_deadline.py
 	python3 tests/test_peer_pool_deadline.py
+	python3 tests/test_k420_pool_cooldown.py
 	python3 tests/test_lookup_group_plan.py
 	python3 tests/test_lookup_path_authority.py
 	python3 tests/test_read_control_host.py
@@ -1004,6 +1006,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_k33_log_generations.py
 	python3 tests/test_k33_janitor.py
 	python3 tests/test_fault_gate_list.py
+	python3 tests/test_run_fault_gate.py
 	python3 tests/test_soak_driver.py
 	python3 tests/test_memory_rule.py
 	python3 tests/test_d39_parallel.py
@@ -1830,6 +1833,8 @@ test-long: all $(TEST_SPECIAL_BINS) test-fault-units
 	python3 tests/test_k201_mounted.py dropped
 	python3 tests/test_k218_utimens_concurrent.py
 	python3 tests/test_k201_mounted.py window tail
+	python3 tests/test_k403_write_latch.py
+	python3 tests/test_k403_cells.py
 	python3 tests/test_k190_unmount_hold.py
 	python3 tests/test_k190_size_past_refused.py killed-units killed-single killed-sparse inside-units inside-single extend-units shrunk-single resend-units resend-single over-units over-single shared
 	python3 tests/test_k190_size_past_refused.py dead-single
@@ -1909,6 +1914,7 @@ test-long: all $(TEST_SPECIAL_BINS) test-fault-units
 	python3 tests/test_k432_k425_mounted.py k432
 	python3 tests/test_k431_fenced_stop.py
 	python3 tests/test_k299_recovery_void.py
+	python3 tests/test_k452_stop_leaderless.py
 	python3 tests/test_k432_k425_mounted.py k425 50
 	python3 tests/test_k432_k425_mounted.py lazy
 	python3 tests/test_k432_k425_mounted.py race 20
