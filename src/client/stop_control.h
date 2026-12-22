@@ -39,6 +39,7 @@ static struct {
     uint64_t deadline;
     int (*drain)(uint64_t, int);
     char path[sizeof(((struct sockaddr_un *)0)->sun_path)];
+    int wake[2]; /* finish writes one byte: the server thread leaves poll() at once */
     int parked[EFS_STOP_PARK], nparked; /* server thread only; closed by process exit */
     dev_t path_dev;ino_t path_ino; /* the bound socket: a path is ours to remove only while it names this */
     /* Stop record (A11 finding 1): the endpoint path with ".stop" for
@@ -296,8 +297,8 @@ static void *efs_stop_server(void *unused)
     (void)unused;
     while(!__atomic_load_n(&g_stop.quit,__ATOMIC_ACQUIRE)) {
         efs_stop_reap();
-        struct pollfd p={.fd=g_stop.listener,.events=POLLIN};
-        if(poll(&p,1,100)<=0)
+        struct pollfd p[2]={{.fd=g_stop.listener,.events=POLLIN},{.fd=g_stop.wake[0],.events=POLLIN}};
+        if(poll(p,2,-1)<=0 || p[1].revents || !(p[0].revents&POLLIN))
             continue;
         int fd=accept(g_stop.listener,NULL,NULL);
         if(fd<0)
@@ -425,7 +426,7 @@ static int efs_stop_start(const char *mount,int (*drain)(uint64_t,int))
                 if(getsockopt(probe,SOL_SOCKET,SO_PEERCRED,&cred,&len)==0)pid=(long)cred.pid;
 #endif
                 fprintf(stderr,"efs-fuse: control socket %s of pid %ld is still serving after %llu ms; "
-                        "the old mount is not ended (lazy unmount or hung?); stop it with efs-fuse --stop, then retry\n",
+                        "the old client was still finishing (or is a lazily unmounted or hung mount); the mount may be retried, or stop that client with efs-fuse --stop first\n",
                         addr.sun_path,pid,(unsigned long long)(efs_stop_now()-t0));
             }
         }
@@ -449,12 +450,17 @@ static int efs_stop_start(const char *mount,int (*drain)(uint64_t,int))
     g_stop.status_phase[0]=0;
     pthread_mutex_unlock(&g_stop.status_mu);
     efs_stop_phase("serving",0,0);
+    if(pipe(g_stop.wake)!=0) {
+        close(fd);unlink(addr.sun_path);return -1;
+    }
+    (void)fcntl(g_stop.wake[0],F_SETFD,FD_CLOEXEC);(void)fcntl(g_stop.wake[1],F_SETFD,FD_CLOEXEC);
     g_stop.listener=fd;g_stop.drain=drain;g_stop.detached=0;
     __atomic_store_n(&g_stop.quiesce,0,__ATOMIC_RELEASE);
     __atomic_store_n(&g_stop.quit,0,__ATOMIC_RELEASE);
     __atomic_store_n(&g_stop.requested,0,__ATOMIC_RELEASE);
     if(pthread_create(&g_stop.server,NULL,efs_stop_server,NULL)!=0) {
-        close(fd);unlink(addr.sun_path);g_stop.listener=-1;return -1;
+        close(fd);unlink(addr.sun_path);g_stop.listener=-1;
+        close(g_stop.wake[0]);close(g_stop.wake[1]);return -1;
     }
     g_stop.started=1;
     return 0;
@@ -489,7 +495,9 @@ static void efs_stop_finish(void)
     if(!g_stop.started)
         return;
     __atomic_store_n(&g_stop.quit,1,__ATOMIC_RELEASE);
+    (void)!write(g_stop.wake[1],"x",1);
     pthread_join(g_stop.server,NULL);
+    close(g_stop.wake[0]);close(g_stop.wake[1]);
     if(g_stop.worker_started) {
         pthread_join(g_stop.worker,NULL);
         g_stop.worker_started=0;
