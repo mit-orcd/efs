@@ -35,14 +35,6 @@ static __thread uint64_t scope;
 int efs_net_remaining_ms(int cap){return budget_ms < cap ? budget_ms : cap;}
 uint64_t efs_net_deadline_ms(void){return scope;}
 void efs_net_set_deadline_ms(uint64_t v){scope=v;}
-static void host_deadline_us(struct timespec *t, long us)
-{
-    clock_gettime(CLOCK_REALTIME, t);
-    t->tv_sec += us / 1000000;
-    t->tv_nsec += (us % 1000000) * 1000;
-    if (t->tv_nsec >= 1000000000L) { t->tv_sec++; t->tv_nsec -= 1000000000L; }
-}
-
 static int host_remote_cmd(struct efs_raft_host *, uint8_t, const uint8_t *, uint32_t,
                            struct efs_msg_raft_mkfs_reply *, int);
 

@@ -10,6 +10,7 @@ a=s.index('struct host_ri_coal {' if legacy else 'struct host_ri_wait {');b=s.in
 code=r'''
 #define _GNU_SOURCE
 #include "efs/protocol.h"
+#include "efs/condclock.h"
 #include <pthread.h>
 #include <stdint.h>
 #include <string.h>
@@ -44,7 +45,7 @@ static int delayed_wait(pthread_cond_t*cv,pthread_mutex_t*mu,const struct timesp
 #undef pthread_cond_timedwait
 struct result {uint64_t index;int rc,hint,id;};
 static void *reader(void*arg){
- struct result*r=arg;who=r->id;struct read_proof rp={0};struct timespec end;clock_gettime(CLOCK_REALTIME,&end);end.tv_sec+=5;
+ struct result*r=arg;who=r->id;struct read_proof rp={0};struct timespec end;efs_cond_deadline_us(&end,5000000);
  r->rc=host_remote_read_index(&rp,0,1,&end,&r->index,&r->hint);
  if(who==3){pthread_mutex_lock(&test_mu);d_done=1;pthread_cond_broadcast(&test_cv);pthread_mutex_unlock(&test_mu);}return NULL;
 }

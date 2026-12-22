@@ -38,8 +38,8 @@
 #undef pthread_cond_wait
 #undef pthread_cond_timedwait
 /* K408: what a wait lasts once the wall clock moved by k408_step_ms (no real clock moves). */
-static long long k408_step_ms, k408_waited_ms;
 #ifndef __APPLE__
+static long long k408_step_ms, k408_waited_ms;
 #undef pthread_cond_init
 #undef pthread_condattr_setclock
 #include "k408_fake_clock.h"
