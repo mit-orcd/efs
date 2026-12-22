@@ -17,6 +17,12 @@
 # The only cluster is 19810 on /data1. Also removes leftover
 # /tmp/efs-raft-scratch (retired 19820 scratch).
 #
+# Usage: wipe_cluster.sh RUN
+#   RUN names this run's trash: each step 3 moves storage to /data1/NN/RUN/_delete and step 4
+#   reclaims only /data1/*/RUN/_delete. RUN is letters, digits, '.', '_' or '-' (no '/', no '*'),
+#   and not efs, m1 or m2 (reserved).
+#   Needs EFS_EXCLUSIVE_HOSTS naming every client and server (tests/exclusive_hosts.sh).
+#
 # Run from the login node. Does not mkfs or restart — do that after.
 set -eu
 SSH="${EFS_SSH:-$HOME/.cursor/skills/efs-test-ssh/scripts/efs-ssh.sh}"
@@ -24,6 +30,11 @@ CLIENTS=(fcstor003.ib fcstor004.ib fcstor005.ib fcstor006.ib \
          fcstor007.ib fcstor008.ib fcstor009.ib fcstor010.ib \
          fcstor011.ib fcstor012.ib fcstor013.ib fcstor014.ib fcstor015.ib)
 SERVERS=(fcstor003.ib fcstor004.ib fcstor005.ib fcstor006.ib)
+RUN=${1:-}
+[[ $RUN =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { echo "refused: run name '$RUN' must be letters, digits, . _ or - (no '/' or '*')" >&2; exit 2; }
+case $RUN in efs|m1|m2) echo "refused: run name '$RUN' is reserved (efs: step 3 would move /data1/NN/efs into itself; m1, m2: standing cluster stores)" >&2; exit 2;; esac
+. "$(dirname "$0")/exclusive_hosts.sh"
+require_exclusive "${CLIENTS[@]}" "${SERVERS[@]}"
 
 say() { echo "[wipe] $*"; }
 
@@ -120,10 +131,10 @@ say "3/5 move storage aside (instant rename) + recreate empty dirs"
 # open fds point into the moved tree. The actual reclaim is deferred to a
 # detached background edelete (step 4) so the wipe returns in milliseconds.
 for h in "${SERVERS[@]}"; do
-    ( ssh_to 15 "$h" 'for d in 01 02 03 04 05 06; do
+    ( ssh_to 15 "$h" "RUN=$RUN; "'for d in 01 02 03 04 05 06; do
         if [ -d /data1/$d/efs ]; then
-            mkdir -p /data1/$d/_delete
-            mv /data1/$d/efs "/data1/$d/_delete/efs.$(date +%s%N).$$"
+            mkdir -p /data1/$d/$RUN/_delete
+            mv /data1/$d/efs "/data1/$d/$RUN/_delete/efs.$(date +%s%N).$$"
         fi
         mkdir -p /data1/$d/efs
     done
@@ -135,7 +146,7 @@ say "4/5 background edelete of _delete dirs (detached, survives ssh)"
 # setsid + </dev/null + & detaches so the ssh session returns immediately and
 # the edelete keeps running after we disconnect. Globs all 6 data dirs at once.
 for h in "${SERVERS[@]}"; do
-    ( ssh_to 10 "$h" "setsid bash -c 'for old in /data1/*/_delete/*; do [ -e \"\$old\" ] && ~/bin/edelete --delete --force \"\$old\"; done' </dev/null >/tmp/efs-edelete.log 2>&1 & echo BG-DELETE" ) &
+    ( ssh_to 10 "$h" "setsid bash -c 'for old in /data1/*/$RUN/_delete/*; do [ -e \"\$old\" ] && ~/bin/edelete --delete --force \"\$old\"; done' </dev/null >/tmp/efs-edelete.log 2>&1 & echo BG-DELETE" ) &
 done
 wait
 

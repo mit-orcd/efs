@@ -34,7 +34,7 @@ start_efsd() { # host node-id addr [join]  (K33: node-id is only a label; the cl
 }
 
 say "1/4 wipe"
-bash "$(dirname "$0")/wipe_cluster.sh" || exit 1
+bash "$(dirname "$0")/wipe_cluster.sh" "${EFS_WIPE_RUN:-clean-cluster}" || exit 1
 
 if [ "$DEPLOY" = 1 ]; then
     say "2/4 rsync+build efsd on 4 servers (parallel)"
