@@ -111,6 +111,14 @@ def round_(a, b, mode, k):
                           f'{k33_daemons.MGMT} raft-step-down {c.ep(2)} 0 {c.node_id(1)} > {work}/sd.res 2>&1\n'
                           f'echo "rc=$? start=$s end=$(date +%s.%N)" >> {work}/sd.res\necho done > {work}/sd.done\n')
             subprocess.run(['screen', '-dmS', 'k130sd', 'bash', str(sd)], env=SCREEN_ENV, check=True)
+        # strace attaches before the hold: the first spawn during the hold is what it must see
+        if STRACE:
+            subprocess.run(['screen', '-dmS', 'k130strace', 'strace', '-f', '-tt', '-T', '-e', 'trace=process,file,close,close_range', '-p', str(os.getpid()),
+                            '-o', str(work / 'strace.txt')], env=SCREEN_ENV, check=True)
+            end_ = time.monotonic() + 5
+            while not (work / 'strace.txt').exists():
+                assert time.monotonic() < end_, 'strace did not attach'
+                time.sleep(0.02)
         (work / 'hold').write_text(f'reply 0 {fifo} {ino}\n')
         mark = len(a.text())
         assert os.pwrite(fd, last, 0) == CS
@@ -132,13 +140,6 @@ def round_(a, b, mode, k):
             assert time.monotonic() < end, (name, 'the rewrite REPORT was not held', a.text()[-3000:])
             time.sleep(0.01)
         stopped = mode == 'stop'
-        if STRACE:
-            subprocess.run(['screen', '-dmS', 'k130strace', 'strace', '-f', '-tt', '-e', 'trace=process,file', '-p', str(os.getpid()),
-                            '-o', str(work / 'strace.txt')], env=SCREEN_ENV, check=True)
-            end_ = time.monotonic() + 5
-            while not (work / 'strace.txt').exists():
-                assert time.monotonic() < end_, 'strace did not attach'
-                time.sleep(0.02)
         if SHELL:  # the waiting script was started before the hold (see below): only touching 'go' is done while the REPORT is held
             print(f'K130 {name}: the REPORT is held since {time.time():.3f} (epoch); go', flush=True)
             (work / 'go').write_text('go')
@@ -256,7 +257,7 @@ def round_(a, b, mode, k):
         if fd >= 0:
             os.close(fd)
     if STRACE:  # the strace this test started, by its exact pid
-        for pid_ in subprocess.run(['pgrep', '-f', f'^strace -f -tt -e trace=process,file -p {os.getpid()} '], capture_output=True, text=True).stdout.split():
+        for pid_ in subprocess.run(['pgrep', '-f', f'^strace -f -tt -T -e trace=process,file,close,close_range -p {os.getpid()} '], capture_output=True, text=True).stdout.split():
             os.kill(int(pid_), signal.SIGTERM)
     place_leaders(c, 2)  # member 2 is the leader again for the next round
 
