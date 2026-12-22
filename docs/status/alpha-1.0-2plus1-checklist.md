@@ -259,7 +259,7 @@ Historical October 22 legend (retained):
 | K133 | Stores grow without bound while mounted clients rewrite one chunk | server, storage / collection of rejected and replaced objects | VERIFIED | yes | [K133](k/K133.md) |
 | K134 | A writer is starved beside a continuous utimens loop on its file | client, metadata / fairness between a publication and a metadata transaction | VERIFIED | no | [K134](k/K134.md) |
 | K135 | A refused full-chunk PUT leaves its cache entry clean, never retried | client, data safety / write-back cache | VERIFIED | yes | [K135](k/K135.md) |
-| K136 | An apply reads the other Raft group: members diverge at one index | server, metadata / replicated state machine determinism | VERIFY | no | [K136](k/K136.md) |
+| K136 | An apply reads the other Raft group: members diverge at one index | server, metadata / replicated state machine determinism | VERIFIED | no | [K136](k/K136.md) |
 | K137 | Two mounts appending to shared files stall and fail with EIO | client, metadata / append reservation between two sessions | VERIFIED | yes | [K137](k/K137.md) |
 | K138 | Unlink or rmdir racing the start of a directory split returns EIO once | server, metadata / directory split | VERIFIED | no | [K138](k/K138.md) |
 | K139 | A member deletes a fragment for any well-formed ticket from any peer | server, storage / trust of orphan delete requests | VERIFIED | yes | [K139](k/K139.md) |
@@ -585,7 +585,7 @@ Historical October 22 legend (retained):
 | K459 | after a give-up past the published size of a growing file, fsync() goes on returning EIO after the kept bytes were stored | client, write-back error state after a give-up | OPEN | no | [K459](k/K459.md) |
 | K460 | one mount keeps 14 to 62 connections to each member, so 66 to 290 mounts fill a member's 4,096 | client connection pool (src/client/node_cache.c) | OPEN | no | [K460](k/K460.md) |
 
-Current counts: 30 FIXED / 247 VERIFIED / 28 VERIFY / 16 CLOSED / 9 DECIDED / 130 OPEN (460 rows).
+Current counts: 30 FIXED / 248 VERIFIED / 27 VERIFY / 16 CLOSED / 9 DECIDED / 130 OPEN (460 rows).
 <!-- K-REGISTER:END -->
 
 

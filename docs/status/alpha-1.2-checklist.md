@@ -97,7 +97,7 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 
 | Row | State | Blocks alpha | Release basis | Close when |
 |---|---|---|---|---|
-| [K136](k/K136.md) | VERIFY | no | Wave 1211 | test_k136_replica_digest.py green on current devel with 4 runs at once; the leak moved to K454. |
+| [K136](k/K136.md) | VERIFIED | no | Wave 1211 | done: test_k136_replica_digest.py with four runs at once, test_k136_removed_parent.py red on the control and green on devel; the leak is K454 |
 | [K205](k/K205.md) | VERIFY | no | Wave 1211 | Cover blocking write() with one of three members stopped, checking errno and short count. Carries an Alpha 1.0 release-note line. |
 | [K329](k/K329.md) | VERIFY | no | Wave 1211 | Find and fix the stat() EIO or EBUSY path beside an open writer under load, then pass the mounted regression. Carries an Alpha 1.0 release-note line. |
 | [K431](k/K431.md) | FIXED | no | K-row Owed (D164) | Reproduce fencing with unstored writes followed by stop --force-discard, then fix the teardown stall. |
