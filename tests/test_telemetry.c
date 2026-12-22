@@ -167,7 +167,7 @@ static void events_contended(void)
     struct efs_telemetry *r = efs_telemetry_start(render); assert(r);
     pthread_t th[4];
     for (int i = 0; i < 4; i++) assert(!pthread_create(&th[i], NULL, noise, r));
-    for (int i = 0; i < 200; i++) { K447_EMIT(r, "raft-obs: g0 term %d->%d\n", i, i+1); if (i % 20 == 0) usleep(1000); }
+    for (int i = 0; i < 200; i++) { K447_EMIT(r, "raft-obs: g0 term %d->%d\n", i, i+1); if (i % 8 == 7) usleep(1000); }
     for (int i = 0; i < 4; i++) pthread_join(th[i], NULL);
     efs_telemetry_flush();
     efs_telemetry_stop(r);
@@ -193,8 +193,9 @@ static void *drainer(void *arg)
     }
     return NULL;
 }
-/* (b) a sink blocked while the mailbox fills with routine lines: the event waits for room and arrives once the sink
- * is read again; the overflow count of the dropped routine lines is printed. */
+/* (b) a sink blocked while printf lines flood the mailbox to its line capacity: 10 event records are taken at once
+ * (no wait: each submit is timed), and once the sink is read again all 10 print, in order, with the overflow line. */
+#define NEVENTS 10
 static void events_full(void)
 {
     int fds[2], saved = dup(2);
@@ -206,22 +207,36 @@ static void events_full(void)
     assert(fcntl(fds[1], F_SETFL, fl & ~O_NONBLOCK) == 0);
     assert(dup2(fds[1], 2) == 2);
     struct efs_telemetry *r = efs_telemetry_start(render); assert(r);
-    for (int i = 0; i < 100; i++) efs_telemetry_log(0, "routine=%d\n", i);   /* 32 slots: the rest is counted */
-    struct drain d = { fds[0], 300000, calloc(1, 1048576), 0, 0 };
+    for (int i = 0; i < 100; i++) efs_telemetry_printf(r, "routine=%d\n", i);   /* the line capacity is 32: the rest is counted */
+    double slowest = 0;
+    for (int i = 0; i < NEVENTS; i++) {
+        double t0 = now();
+        K447_EMIT(r, "raft-obs: g0 term %d->%d\n", i, i+1);
+        if (now() - t0 > slowest) slowest = now() - t0;
+    }
+    struct drain d = { fds[0], 0, calloc(1, 1048576), 0, 0 };
     pthread_t t; assert(!pthread_create(&t, NULL, drainer, &d));
-    K447_EMIT(r, "raft-obs: g0 term %d->%d\n", 0, 1);                       /* the mailbox is full: waits <= 1 s */
     efs_telemetry_flush();
-    usleep(200000);
+    usleep(300000);
     __atomic_store_n(&d.stop, 1, __ATOMIC_RELEASE);
     pthread_join(t, NULL);
     efs_telemetry_stop(r);
     dup2(saved, 2); close(saved); close(fds[0]); close(fds[1]);
     d.buf[d.used] = 0;
-    int seen = count_events(d.buf, 1), lost = strstr(d.buf, "telemetry: overflow=") != NULL;
-    printf("K447 full mailbox: event record %s, overflow line %s\n", seen ? "present" : "MISSING", lost ? "printed" : "not printed");
+    int seen = count_events(d.buf, NEVENTS), ordered = 1;
+    const char *last = d.buf;
+    for (int i = 0; i < NEVENTS && ordered; i++) {
+        char l[48]; snprintf(l, sizeof(l), "raft-obs: g0 term %d->%d\n", i, i+1);
+        const char *p = strstr(last, l);
+        if (!p) ordered = 0; else last = p;
+    }
+    int lost = strstr(d.buf, "telemetry: overflow=") != NULL;
+    printf("K447 full mailbox: %d of %d event records present%s, overflow line %s, slowest submit %.6f s\n", seen, NEVENTS,
+           ordered ? " in order" : " (MISSING or out of order)", lost ? "printed" : "not printed", slowest);
     fflush(stdout);
     free(d.buf);
-    assert(seen == 1);
+    assert(slowest < 1);
+    assert(seen == NEVENTS && ordered);
     assert(lost);
 }
 int main(void)

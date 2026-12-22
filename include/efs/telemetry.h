@@ -13,8 +13,9 @@ struct efs_telemetry *efs_telemetry_start(efs_telemetry_render render);
 void efs_telemetry_submit(struct efs_telemetry *, const void *, size_t);
 void efs_telemetry_printf(struct efs_telemetry *, const char *, ...)
     __attribute__((format(printf, 2, 3)));
-/* K447: rare event records (role and term changes): never dropped for a busy mailbox lock or a full mailbox; the
- * caller waits (the lock is held only for a copy, a full mailbox for at most 1 s of a blocked sink). Not for hot paths. */
+/* K447: rare event records (role and term changes): never dropped for a busy mailbox lock or a mailbox full of
+ * lines (16 slots are kept for them); the caller never waits for room or the sink. Only a full reserve drops one,
+ * counted in the overflow line. Not for hot paths: it takes the mailbox lock blocking (held only for a copy). */
 void efs_telemetry_event(struct efs_telemetry *, const char *, ...)
     __attribute__((format(printf, 2, 3)));
 /* Routine daemon lines (K79: drop-in for fprintf(stderr, ...), formatted on the
