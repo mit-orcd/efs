@@ -24,14 +24,14 @@ static int lookup_is(struct efs_kv *kv, const char *name, efs_ino_t want)
 
 static int mode_is(struct efs_kv *kv, efs_ino_t ino, uint32_t want)
 {
-    struct efs_meta_stat st;
-    return efs_meta_apply_getattr(kv, ino, NULL, NULL, &st) == EFS_OK && (st.mode & 07777) == want;
+    struct efs_meta_row row;
+    return efs_meta_apply_get_parent_row(kv, ino, &row) == EFS_OK && (row.mode & 07777) == want;
 }
 
 static int mtime_is(struct efs_kv *kv, efs_ino_t ino, uint64_t want)
 {
-    struct efs_meta_stat st;
-    return efs_meta_apply_getattr(kv, ino, NULL, NULL, &st) == EFS_OK && st.mtime == want;
+    struct efs_meta_row row;
+    return efs_meta_apply_get_parent_row(kv, ino, &row) == EFS_OK && row.base_mtime == want;
 }
 
 static void req_for(struct efs_opid_req *q, uint8_t who, uint64_t seq, uint64_t ack)
@@ -58,13 +58,21 @@ int main(void)
     CHECK(!efs_session_establish(kv, 1, a.id.client_uuid, 1), "session establish");
     CHECK(!efs_meta_apply_create_file_log_op(kv, &at, 1, S_IFREG | 0644, "f", 0, -1, &a, &f), "create f");
     CHECK(!efs_meta_apply_mkdir(kv, &at, 1, S_IFDIR | 0755, "d", &d), "mkdir d");
+    {
+        /* control: the registered identity's own chmod applies, so the mode check can see a change */
+        struct efs_meta_setattr sa = {.mask = EFS_META_SET_MODE, .mode = 0640};
+        req_for(&a, 127, 2, 1);
+        sa.request = a;
+        CHECK(efs_meta_apply_setattr(kv, f, 2, &sa) == EFS_OK, "control chmod by registered identity");
+        CHECK(mode_is(kv, f, 0640), "control chmod did not change the mode: the check is blind");
+    }
     req_for(&b, 128, 1, 0); /* UNREGISTERED: no session row anywhere */
 
     /* --- UNREGISTERED identity: each refused with nothing changed --- */
     {
         struct efs_meta_setattr sa = {.mask = EFS_META_SET_MODE, .mode = 0600, .request = b};
         CHECK(efs_meta_apply_setattr(kv, f, 2, &sa) == EFS_ERR_UNREGISTERED, "setattr by unregistered");
-        CHECK(mode_is(kv, f, 0644), "setattr by unregistered changed the mode");
+        CHECK(mode_is(kv, f, 0640), "setattr by unregistered changed the mode");
     }
     {
         struct efs_meta_utimens u = {.mask = EFS_META_SET_MTIME, .mtime = 12345, .request = b};
@@ -83,7 +91,7 @@ int main(void)
     {
         struct efs_meta_setattr sa = {.mask = EFS_META_SET_MODE, .mode = 0600, .request = a};
         CHECK(efs_meta_apply_setattr(kv, f, 3, &sa) == EFS_ERR_FENCED, "setattr on fenced epoch");
-        CHECK(mode_is(kv, f, 0644), "setattr on fenced epoch changed the mode");
+        CHECK(mode_is(kv, f, 0640), "setattr on fenced epoch changed the mode");
     }
     {
         struct efs_meta_utimens u = {.mask = EFS_META_SET_MTIME, .mtime = 12345, .request = a};
