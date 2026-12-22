@@ -204,6 +204,49 @@ def check_touch(uid, operation, path, *times, **creds):
                for key in ('atime', 'mtime')), (start, after, end)
 
 
+# K450 (D180): CAP_FOWNER passes chmod() and utimensat() on another user's file, as on Linux.
+@case
+def fowner_chmod_foreign(d, args):
+    p = timestamp_file(d, 0o644)
+    ok(actor(B, 'chmod', p, '600', caps=('fowner',)))
+    expect(snapshot(p), uid=A, mode=0o600)
+
+
+@case
+def fowner_explicit_times_foreign(d, args):
+    p = timestamp_file(d, 0o644)
+    ok(actor(B, 'utime', p, *EXPLICIT, caps=('fowner',)))
+    expect(snapshot(p), atime=EXPLICIT[0], mtime=EXPLICIT[1])
+    ok(actor(B, 'utimensat', p, OMIT, NOW, caps=('fowner',)))
+
+
+@case
+def fowner_touch_unwritable(d, args):
+    p = timestamp_file(d, 0o644)
+    check_touch(B, 'utimensat_null', p, caps=('fowner',))
+
+
+@case
+def fowner_chmod_setgid(d, args):
+    """CAP_FOWNER alone does not keep S_ISGID for a non-member; CAP_FSETID does."""
+    p = timestamp_file(d, 0o644)
+    os.chown(p, A, C)
+    ok(actor(B, 'chmod', p, '2755', caps=('fowner',)))
+    expect(snapshot(p), mode=0o755)
+    ok(actor(B, 'chmod', p, '2755', caps=('fowner', 'fsetid')))
+    expect(snapshot(p), mode=0o2755)
+
+
+@case
+def userns_capabilities_refused(d, args):
+    """Full capabilities in an unprivileged user namespace grant nothing on another user's file."""
+    p = timestamp_file(d, 0o644)
+    before = snapshot(p)
+    denied(actor(B, 'chmod', p, '600', userns=True), errno.EPERM)
+    deny_timestamp(B, 'utime', p, errno.EPERM, *EXPLICIT, userns=True)
+    assert snapshot(p) == before
+
+
 @case
 def timestamp_nonowner_explicit_same(d, args):
     p = timestamp_file(d)

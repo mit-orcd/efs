@@ -73,15 +73,27 @@ print(json.dumps(r))
 '''
 class NotRun(Exception):pass
 
-def actor(uid,op,path,*args,gid=None,groups=()):
+CAP_BITS={'fowner':3,'fsetid':4}
+def actor(uid,op,path,*args,gid=None,groups=(),caps=(),userns=False):
+    """caps: ambient capabilities the non-root actor keeps (K450). userns: run it as root
+    of its own unprivileged user namespace, with every capability there."""
     gid=uid if gid is None else gid
     def drop():os.setgroups(list(groups));os.setgid(gid);os.setuid(uid)
-    p=subprocess.run([sys.executable,'-c',CHILD,op,str(path),*[str(x) for x in args]],preexec_fn=drop,capture_output=True,text=True,timeout=10)
+    cmd=[sys.executable,'-c',CHILD,op,str(path),*[str(x) for x in args]]
+    if caps:
+        drop=None;names=','.join('+'+c for c in caps)
+        cmd=['setpriv','--reuid',str(uid),'--regid',str(gid),'--clear-groups',
+             '--inh-caps',names,'--ambient-caps',names,*cmd]
+    if userns:cmd=['unshare','--user','--map-root-user',*cmd]
+    p=subprocess.run(cmd,preexec_fn=drop,capture_output=True,text=True,timeout=10)
     assert p.returncode==0,p.stderr
     r=json.loads(p.stdout)
     if os.environ.get('EFS_POSIX_ACTOR_TRACE')=='1': print(p.stdout.strip(),flush=True)
+    if userns:
+        assert r.get('uids')==[0]*3 and int(r['caps']['CapEff'],16)>>CAP_BITS['fowner']&1,r
+        return r
     assert r.get('uids')==[uid]*3 and r.get('gids')==[gid]*3 and sorted(r['groups'])==sorted(groups),r
-    if uid: assert all(int(r['caps'][k],16)==0 for k in ('CapEff','CapPrm','CapAmb')),r
+    if uid: assert all(int(r['caps'][k],16)==sum(1<<CAP_BITS[c] for c in caps) for k in ('CapEff','CapPrm','CapAmb')),r
     return r
 
 def ok(r):assert r['errno']==0,r;return r
