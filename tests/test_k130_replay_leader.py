@@ -15,7 +15,8 @@ PASS: (fsync() 0 and close() 0 and the read-back is exactly the rewrite) or an E
 silently: the bytes are then not claimed). RED: fsync() and close() both 0 and the read-back differs (a silent loss), any other errno,
 or the interleaving was not forced (either hold not reached, a step-down not done).
 K130_ROUNDS (default 5) rounds. K130_HOLD_BUDGET_S (default 6) bounds the wait for the leaders inside the PUT hold (the hold's hard limit is 8 s).
-The transport is the run's: EFS_TRANSPORT=rdma EFS_RDMA_DEV=<dev> over hardware RDMA, TCP otherwise. Skipped (NOTRUN) without FUSE.
+The transport is the run's: EFS_TRANSPORT=tcp, or rdma with EFS_RDMA_DEV=<dev> (hardware); unset is auto, which takes RDMA where the host has it
+(MEMBER_PROOF=1 prints each daemon's transport line). Skipped (NOTRUN) without FUSE.
 By hand: python3 tests/test_k130_replay_leader.py (EFS_STORE_ROOT and TMPDIR under the run directory).
 """
 import atexit, errno, json, os, re, subprocess, sys, tempfile, threading, time
@@ -187,7 +188,7 @@ try:
     for k in range(ROUNDS):
         round_(a, b, k)
     assert not bad, f'K130 replay leader change: RED in {bad}'
-    print(f'K130 replay leader change ({k33_daemons.run_transport(env)}), {ROUNDS} rounds: PASS ({time.time() - t0:.1f} s)')
+    print(f'K130 replay leader change ({env.get('EFS_TRANSPORT') or 'auto'}), {ROUNDS} rounds: PASS ({time.time() - t0:.1f} s)')
 finally:
     c.stop_all()
     if sys.exc_info()[0] is not None:
