@@ -17,8 +17,6 @@ pass silently.
 """
 # Python tests the recipe does not run, each with its reason.
 NOT_WIRED = {
-    'tests/test_k457_eio_unit.py': 'K457 red on devel; wired into make test with the fix',
-    'tests/test_k457_eio_mounted.py': 'K457 red on devel (about 10 min, four restarts); placed with the fix',
     'tests/test_k42_busy_budget.py': 'K42 owed cell (one shard append cleanup held BUSY through the 20 s budget): three daemons and FUSE, EFS_FAULTS build, about 45 s; to be placed by budget later, by hand: make -j4 all tests/faults/efsd then EFS_STORE_ROOT=<run> TMPDIR=<run>/tmp python3 tests/test_k42_busy_budget.py',
     'tests/k31_rdma_mount_cell.py': 'needs hardware RDMA on two hosts; run by hand in the release gate RDMA step with the k05 groups: mount-mode forking (client.sh without -f) on two mounts, then python3 tests/k31_rdma_mount_cell.py MOUNT MOUNT2 --run-tag TAG',
     'tests/test_k001_mounted_forced_stop.py': 'K001 mounted cell (SIGTERM to efsd exit within 55 s, forced stop reported rc 3, the load and the stores intact; arm --reporter-blocked for the report bound): needs EFS_FAULTS daemons and a FUSE mount, about 1-2 min per run; run by hand on a mount host: python3 tests/test_k001_mounted_forced_stop.py [--reporter-blocked]',
