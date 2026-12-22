@@ -21,7 +21,7 @@ Loopback members (tests/k33_daemons.py, the EFS_FAULTS build), mounts A on node 
      give what a read of each affected file returns through A and B after the recovery outcome.
 Exit 0 pass, 1 fail, 77 NOTRUN (no FUSE).
 Run: EFS_STORE_ROOT=<run dir> python3 tests/test_r6_k383_mounted_restart.py --members 4"""
-import argparse, hashlib, os, re, signal, sys, tempfile, time
+import argparse, hashlib, os, re, signal, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -56,6 +56,22 @@ def degraded(c, i):
     return (int(ch.group(1)) if ch else None, int(sg.group(1)) if sg else None, cs.group(1) if cs else None)
 
 
+def sample_status(c, ids, path, done):
+    # observation only (no effect on the run): `efs-mgmt status` of every member once a second, from formation to the
+    # end, one line per member: wall time, call duration, member, rc, output joined by ' | '
+    with open(path, 'w') as f:
+        while not done.is_set():
+            t0 = time.time()
+            for i in ids:
+                try:
+                    rc, out = k.mgmt(c.env, 'status', c.ep(i))
+                except subprocess.TimeoutExpired:
+                    rc, out = 'TIMEOUT', ''
+                f.write(f'{t0:.3f}\t{time.time() - t0:.3f}\t{i}\t{rc}\t{" | ".join(out.splitlines())}\n')
+            f.flush()
+            done.wait(max(0.0, 1.0 - (time.time() - t0)))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--members', type=int, choices=(4, 6), required=True)
@@ -74,12 +90,15 @@ def main():
     ids = tuple(range(1, args.members + 1))
     c = k.Cluster(work, 'c', ids, env)
     bad, notes, mounts = [], [], []
+    done, sampler = threading.Event(), None
     try:
         c.start(1)
         for i in ids[1:]:
             c.start(i, join=1)
         for i in ids:
             c.wait_log(i, rf'raft-host: formed: {args.members} members')
+        sampler = threading.Thread(target=sample_status, args=(c, ids, work / 'status-samples.tsv', done))
+        sampler.start()
         a = k.Mount(c, 1, 'a'); mounts.append(a)
         b = k.Mount(c, 2, 'b'); mounts.append(b)
 
@@ -230,6 +249,9 @@ def main():
             if (a.path / name).read_bytes() != want or (b.path / name).read_bytes() != want:
                 bad.append(f'5. {name} not exact after the dropped forward')
     finally:
+        done.set()
+        if sampler:
+            sampler.join()
         for m in mounts:
             m.close()
         c.stop_all()
@@ -238,7 +260,7 @@ def main():
     if bad:
         print(f'{tag}: FAIL: ' + '; '.join(bad), flush=True)
         return 1
-    print(f'{tag}: PASS', flush=True)
+    print(f'{tag}: PASS (status samples: {work / "status-samples.tsv"})', flush=True)
     return 0
 
 
