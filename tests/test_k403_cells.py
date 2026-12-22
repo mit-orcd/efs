@@ -104,6 +104,8 @@ try:
         if cell == 'unseen-open':
             # The loss comes while the writer is open and has made no call: another file's fsync() runs the REPORT.
             # Each description opened before anyone is told gets one EIO; one opened afterwards gets 0.
+            # NOTRUN on devel and the branch (Dec 22): another file's fsync() does not send this file's records. The state is
+            # reached only by the unit cell (test_k403_discard_unit, unseen section).
             assert os.pwrite(fd, x, 2 * BLK) == PAGE
             give.write_text('2\n')
             trig = os.open(w.path / 'trigger', os.O_RDWR | os.O_CREAT, 0o644)
