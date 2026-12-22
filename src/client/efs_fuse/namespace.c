@@ -130,7 +130,9 @@ int efs_fuse_create_at(fuse_ino_t parent_ino, const char *name,
     if(previous && previous<end)end=previous;
     struct efs_pending_create *pending_create;
     int create_rc;
-again: /* K406: the name answered EXIST and was gone at the lookup: a new create, the same budget. */
+    unsigned gone=0; /* K406 rounds: EXIST, then not found */
+again: /* K406: the name answered EXIST and was gone at the lookup: a new create, the same budget. The first is
+        * immediate; repeats pause 1 to 64 ms, and a name the lookup never finds ends EIO at the budget. */
     create_rc=efs_pending_create_alloc(end,&pending_create);
     if(create_rc!=EFS_OK) {
         fprintf(stderr,"create %s failed (no pending-create slot efs_rc=%d)\n",name,create_rc);
@@ -187,8 +189,18 @@ again: /* K406: the name answered EXIST and was gone at the lookup: a new create
                 lrc = efs_client_rpc_lookup(g_client.export_id, parent.ino,
                                             name, &exist);
                 /* Unlinked in between: POSIX creates it then (O_CREAT, no O_EXCL). */
-                if (lrc == EFS_ERR_NOT_FOUND && refused)
+                if (lrc == EFS_ERR_NOT_FOUND && refused) {
+                    unsigned pause = gone ? 1000u << (gone < 7 ? gone - 1 : 6) : 0;
+                    if (stats_now_ms() + pause / 1000 >= end) {
+                        fprintf(stderr, "create %s failed (EIO): the server reports a name the lookup does not find: parent=%llu rounds=%u\n",
+                                name, (unsigned long long)parent.ino, gone + 1);
+                        return -EIO;
+                    }
+                    if (pause)
+                        usleep(pause);
+                    gone++;
                     goto again;
+                }
                 if (lrc == EFS_OK)
                     break;
                 if (t < 7)

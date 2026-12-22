@@ -49,8 +49,11 @@ static void efs_pending_create_free(struct efs_pending_create *p){free(p);}
 static void efs_pending_create_queue(struct efs_pending_create *p){free(p);}
 static int settles;static uint64_t settle_deadline;static void efs_pending_create_settle(struct efs_pending_create *p,uint64_t d){settles++;settle_deadline=d;free(p);}
 static void capture(mode_t mode,uid_t uid,gid_t gid){captured_mode=mode;captured_uid=uid;captured_gid=gid;}
-static uint64_t deadline;static uint64_t stats_now_ms(void){return 0;}static uint64_t efs_client_rpc_deadline_ms(void){return deadline;}static void efs_client_rpc_set_deadline_ms(uint64_t d){deadline=d;}
-static int efs_fuse_create_begin_wait(struct request *r,efs_ino_t p,const char *name,mode_t mode,uid_t uid,gid_t gid){(void)p;(void)name;assert(deadline==30000);capture(mode,uid,gid);open_acquired=0;int rc=create_rc;if(exist_first){exist_first--;rc=EFS_ERR_EXIST;}creates++;r->complete=1;r->result=rc;r->generation=1;r->inode.ino=42;return rc;}
+static uint64_t deadline,clock_ms;static unsigned pauses,pause_max,pause_first;static uint64_t stats_now_ms(void){return clock_ms;}
+static int fake_usleep(unsigned us){if(!pauses)pause_first=us;pauses++;if(us>pause_max)pause_max=us;clock_ms+=us/1000;return 0;}
+#define usleep fake_usleep
+static uint64_t efs_client_rpc_deadline_ms(void){return deadline;}static void efs_client_rpc_set_deadline_ms(uint64_t d){deadline=d;}
+static int efs_fuse_create_begin_wait(struct request *r,efs_ino_t p,const char *name,mode_t mode,uid_t uid,gid_t gid){(void)p;(void)name;assert(deadline==30000);capture(mode,uid,gid);open_acquired=0;int rc=create_rc;if(exist_first){exist_first--;rc=EFS_ERR_EXIST;}creates++;assert(creates<2000);r->complete=1;r->result=rc;r->generation=1;r->inode.ino=42;return rc;}
 static int efs_fuse_create_resume_wait(struct request *r){(void)r;return EFS_OK;}
 static int efs_client_create_stage_open_result(struct request *r){(void)r;assert(open_acquired);return stage_rc;}
 static int efs_fuse_release_ino(fuse_ino_t ino,struct fuse_file_info *fi){(void)fi;assert(ino==42);releases++;open_acquired=0;return 0;}
@@ -144,12 +147,18 @@ int main(void){
  /* A lookup that fails for another reason keeps its own errno. */
  lookup_rc=EFS_ERR_BUSY;exist_first=1;creates=0;ino=999;
  assert(efs_fuse_create_at(1,"refused",0640,&fi,&ino,&created)==-EBUSY && creates==1 && ino==999);
+ clock_ms=0;
  /* O_EXCL and mknod keep EEXIST. */
  lookup_rc=EFS_ERR_NOT_FOUND;create_rc=EFS_ERR_EXIST;creates=0;
  assert(efs_fuse_create_at(1,"node",0640,NULL,&ino,NULL)==-EEXIST && creates==1);
  fi.flags|=O_EXCL;
  assert(efs_fuse_create_at(1,"excl",0640,&fi,&ino,&created)==-EEXIST && creates==2);
- lookup_rc=EFS_OK;
+ /* A name the server calls existing and no lookup finds: the first new create is immediate, later rounds
+  * pause 1 to 64 ms, and the 30 s budget ends EIO. */
+ fi.flags=O_CREAT|O_WRONLY;lookup_rc=EFS_ERR_NOT_FOUND;create_rc=EFS_ERR_EXIST;creates=pauses=0;clock_ms=0;ino=999;
+ assert(efs_fuse_create_at(1,"ghost",0640,&fi,&ino,&created)==-EIO && ino==999);
+ assert(pause_first==1000 && pause_max==64000 && pauses+2==(unsigned)creates && creates<500);
+ clock_ms=0;lookup_rc=EFS_OK;
  create_rc=EFS_ERR_BUSY;
  assert(efs_fuse_mkdir_at(1,"raced",0755,&ino,NULL)==-EBUSY && ino==999);
  create_rc=EFS_ERR_QUOTA;
