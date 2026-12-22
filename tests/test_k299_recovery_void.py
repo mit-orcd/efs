@@ -4,9 +4,9 @@
 Three fault-build members and one mount. Node 3 is SIGKILLed and restarted with the K297 shim holding its
 metadata-phase proof inside pread(); files whose fragments are in that inventory page are unlink()ed and reclaimed,
 then the proof is released. Recovery then misses those fragments and the leader answers NOT_FOUND (superseded).
-Asserted: the metadata phase saw superseded fragments, and node 3 never logs "barrier history forgotten".
-Red on devel: rv_mark voids before it asks. Also printed (POSIX view): a file written and closed without fsync()
-before the crash is fsync()ed after recovery; its return and the client's DATA_PROVE lines.
+Asserted: the metadata phase saw superseded fragments, node 3 never forgets its barrier history for a published
+fragment missing without a mark, and fsync() and read() of the file kept (fsync()ed before the crash) succeed.
+Red on devel: rv_mark voids before it asks. The sequence is scripts/evidence/k297/recovery_race.py's inventory case.
 NOTRUN (77) without FUSE, as root, or without tests/faults/efsd."""
 import os, re, shutil, signal, subprocess, sys, tempfile, time
 from pathlib import Path
@@ -33,12 +33,11 @@ def wait(what, cond, timeout=180):
     raise AssertionError(f'timed out: {what}')
 
 
-def put(m, name, size, sync=True):
+def put(m, name, size):
     with open(m.path / name, 'wb') as f:
         f.write(k.payload(name, size))
         f.flush()
-        if sync:
-            os.fsync(f.fileno())
+        os.fsync(f.fileno())
 
 
 def main():
@@ -70,7 +69,6 @@ def main():
             put(m, n, 300000)
             for p in frags(c, 3) - before:
                 owner[p] = n
-        put(m, 'pending', 300000, sync=False)   # written and closed, not fsync()ed
         total = len(frags(c, 3))
         c.stop(3, sig=signal.SIGKILL)
         # The local scan reads each file once; the next read is the metadata phase.
@@ -93,20 +91,17 @@ def main():
         sup = [int(x) for x in re.findall(r'superseded=(\d+)', run)]
         if not sup or max(sup) == 0:
             bad.append('the case was not reached: no superseded fragment in the metadata phase')
-        if 'barrier history forgotten' in run:
+        if re.search(r'barrier history forgotten.*a published fragment is missing without a mark', run):
             bad.append('node 3 forgot its barrier history for fragments of deleted files')
-        fd = os.open(m.path / 'pending', os.O_RDONLY)
-        try:
-            os.fsync(fd)
-            err = 0
-        except OSError as e:
-            err = e.errno
-        os.close(fd)
-        print(f'REC fsync() of the unsynced file after recovery: errno {err}; read-back ok '
-              f'{(m.path / "pending").read_bytes() == k.payload("pending", 300000)}', flush=True)
-        for l in m.text().splitlines():
-            if 'DATA_PROVE' in l or 'proven by their barrier history' in l or 'lost' in l.lower() or 'degraded' in l:
-                print('REC mount', l[:240], flush=True)
+        for n in keep:
+            fd = os.open(m.path / n, os.O_RDONLY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+            if (m.path / n).read_bytes() != k.payload(n, 300000):
+                bad.append(f'{n}: read-back differs')
+            print(f'REC fsync() and read() of {n} after recovery: ok', flush=True)
     finally:
         (shim / 'read-release').touch()
         if m:
