@@ -44,6 +44,9 @@ lookup_c = (root / 'src/client/efs_fuse/lookup.c').read_text()
 # The FUSE side of chmod/chown/utimens: the real kill watch and the real handler, over a stubbed apply.
 handler = [fn(write_c, p) for p in ('static void fuse_call_interrupted(', '\nvoid fuse_interrupt_watch(',
                                     '\nint fuse_interrupt_end(')]
+handler += [fn(write_c, p) for p in ('static void fuse_call_killed(', '\nvoid fuse_kill_watch(') if p in write_c]
+# The wait of the report that utimensat() and fsync() flush through (K208).
+handler += [fn((root / 'src/client/write.c').read_text(), 'static void report_waits_on_epoch(')]
 handler += [fn(lookup_c, 'static int fuse_setattr_held(')]
 
 code = r'''
@@ -214,9 +217,34 @@ static int efs_metadata_begin(struct efs_metadata_barrier *b, struct efs_inode *
 { (void)r; (void)x; b->id.seq = 9; return EFS_OK; }
 static int efs_metadata_end(struct efs_metadata_barrier *b)
 { (void)b; ends++; ends_under_scope += efs_wait_current() != NULL; return EFS_OK; }
+static void report_waits_on_epoch(struct efs_wait *applied, efs_ino_t ino);
+/* A flush whose report finds the epoch raised on every round, until published_at, in its own scope as
+ * efs_append_flush_report takes one. */
+static uint64_t published_at;
+static int flush_dirty(void)
+{
+    struct efs_wait applied;
+    int rc = EFS_OK;
+    struct efs_wait_scope own;
+    efs_wait_scope_enter(&own, efs_client_rpc_deadline_ms());
+    efs_wait_begin(&applied);
+    while (now < published_at) {
+        if (efs_wait_over(&applied)) { rc = EFS_ERR_BUSY; break; }
+        report_waits_on_epoch(&applied, 42);
+        fake_sleep(100000);
+    }
+    efs_wait_done(&applied);
+    efs_wait_scope_leave(&own);
+    return rc;
+}
 static int fuse_setattr_apply(fuse_ino_t ino, struct stat_stub *attr, int to_set, struct fuse_file_info *fi)
 {
-    (void)attr; (void)to_set; (void)fi;
+    (void)attr; (void)fi;
+    if (to_set & FUSE_SET_ATTR_MTIME) {
+        int rc = flush_dirty();
+        if (rc)
+            return efs_rc_to_errno(rc);
+    }
     return efs_rc_to_errno(efs_client_rpc_setattr(1, ino, EFS_SETATTR_MODE, 0600, 0, 0, 0, 0, 0, 0, 0, NULL, NULL));
 }
 static int efs_fuse_getattr_paused(struct efs_metadata_barrier *b, struct stat_stub *s)
@@ -234,15 +262,33 @@ static void reset(void)
     sends = probes = packets_differ = 0;
     intr_at = 0;
     sigkill = delivered = 0;
+    published_at = 0;
 }
-/* One chmod() through the FUSE handler. */
-static void chmod_call(const char *name, int want_errno, uint64_t min_ms, uint64_t max_ms)
+/* fsync()'s shape: its scope, the watch, the flush. */
+static void fsync_call(const char *name, int want_errno, uint64_t min_ms, uint64_t max_ms)
+{
+    uint64_t began = now;
+    struct efs_wait_scope scope;
+    t_req = &one_req;
+    efs_wait_scope_enter(&scope, 0);
+    fuse_interrupt_watch();
+    int err = fuse_interrupt_end(efs_rc_to_errno(flush_dirty()));
+    efs_wait_scope_leave(&scope);
+    t_req = NULL;
+    took = now - began;
+    int ok = err == want_errno && took >= min_ms && took <= max_ms;
+    failed += !ok;
+    printf("%s %s: errno=%s ms=%llu\n", ok ? "ok  " : "FAIL", name, err == -EINTR ? "EINTR" : !err ? "0" : "other",
+           (unsigned long long)took);
+}
+/* One chmod() or utimensat() through the FUSE handler. */
+static void attr_call(int to_set, const char *name, int want_errno, uint64_t min_ms, uint64_t max_ms)
 {
     uint64_t began = now;
     struct stat_stub attr, reply;
     ends = ends_under_scope = 0;
     t_req = &one_req;
-    int err = fuse_setattr_held(42, &attr, FUSE_SET_ATTR_MODE, NULL, &reply);
+    int err = fuse_setattr_held(42, &attr, to_set, NULL, &reply);
     t_req = NULL;
     took = now - began;
     int ok = err == want_errno && took >= min_ms && took <= max_ms && !packets_differ &&
@@ -294,16 +340,23 @@ int main(void)
     failed += probes != 0;
     efs_wait_scope_leave(&scope);
     reset();
-    chmod_call("chmod(): refused for ever, file still", -EIO, B, B + 1000);
+    attr_call(FUSE_SET_ATTR_MODE, "chmod(): refused for ever, file still", -EIO, B, B + 1000);
     failed += !probes;
     reset(); w.moving = 1; w.accept_at = now + 3 * B;
-    chmod_call("chmod(): file moves for 90 s, then accepted", 0, 3 * B, 3 * B + 1000);
+    attr_call(FUSE_SET_ATTR_MODE, "chmod(): file moves for 90 s, then accepted", 0, 3 * B, 3 * B + 1000);
     reset(); w.moving = 1; intr_at = now + 10000; sigkill = 1;
-    chmod_call("SIGKILL while the file moves for ever", -EINTR, 10000, 10000 + 800);
+    attr_call(FUSE_SET_ATTR_MODE, "SIGKILL while the file moves for ever", -EINTR, 10000, 10000 + 800);
     reset(); w.moving = 1; w.accept_at = now + 3 * B; intr_at = now + 10000;
-    chmod_call("another signal while the file moves", 0, 3 * B, 3 * B + 1000);
+    attr_call(FUSE_SET_ATTR_MODE, "another signal while the file moves", 0, 3 * B, 3 * B + 1000);
     reset(); intr_at = now + 10000;
-    chmod_call("another signal, refused for ever", -EIO, B, B + 1000);
+    attr_call(FUSE_SET_ATTR_MODE, "another signal, refused for ever", -EIO, B, B + 1000);
+    reset(); published_at = now + 40000; intr_at = now + 10000; w.ok_after = 0; w.accept_at = now;
+    attr_call(FUSE_SET_ATTR_MTIME, "utimensat(): another signal during its flush", 0, 40000, 41000);
+    reset(); published_at = now + 40000; intr_at = now + 10000; sigkill = 1;
+    attr_call(FUSE_SET_ATTR_MTIME, "utimensat(): SIGKILL during its flush", -EINTR, 10000, 10800);
+    failed += sends != 0;
+    reset(); published_at = now + 40000; intr_at = now + 10000;
+    fsync_call("fsync(): another signal in the same wait", -EINTR, 10000, 10800);
     if (failed) {
         printf("K410 SETATTR wait: %d FAILED\n", failed);
         return 1;
