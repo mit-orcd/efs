@@ -127,3 +127,4 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K452](k/K452.md) | OPEN | no | Fable, Dec 22 | client.sh stop reaches the mount with no metadata leader |
 | [K453](k/K453.md) | OPEN | no | Fable, Dec 22 | a give-up at unmount prints the session uuid and the fence command |
 | [K454](k/K454.md) | OPEN | no | Fable, Dec 22 | no row or inode number of a removed directory stays in the metadata store; metadata track |
+| [K455](k/K455.md) | OPEN | no | D180; fable, Dec 22 | listing the mount's top directory needs read permission on it |
