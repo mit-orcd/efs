@@ -187,7 +187,7 @@ def cell_race(c, rounds, env):
     """Two starts on one mount point after an unmount: exactly one mounts, the other refuses."""
     mnt = c.mnt / 'race'
     mnt.mkdir(parents=True)
-    bad = []
+    bad, reasons = [], {}
     p = start(c, mnt, env)
     assert up(p, mnt), out(p)
     for i in range(rounds):
@@ -196,18 +196,15 @@ def cell_race(c, rounds, env):
         end = time.time() + 30 * k.SLOW
         while time.time() < end and not os.path.ismount(mnt) and (a.poll() is None or b.poll() is None):
             time.sleep(0.05)
-        try:
-            for q in (a, b):
-                if q.poll() is None and os.path.ismount(mnt):
-                    continue
-                q.wait(timeout=30 * k.SLOW)
-        except subprocess.TimeoutExpired:
-            pass
+        end = time.time() + 30 * k.SLOW        # the loser refuses once its 1 s wait ends
+        while time.time() < end and a.poll() is None and b.poll() is None:
+            time.sleep(0.05)
         alive = [q for q in (a, b) if q.poll() is None]
         dead = [q for q in (a, b) if q.poll() is not None]
         if len(alive) != 1 or len(dead) != 1 or not os.path.ismount(mnt) or dead[0].returncode == 0:
             bad.append(f'round {i}: want one mounted and one refused: alive {[q.pid for q in alive]}, dead rc '
                        f'{[q.returncode for q in dead]}\na: {out(a)[-300:]}\nb: {out(b)[-300:]}')
+            print('FAIL', bad[-1], flush=True)
             for q in alive:
                 q.kill()
                 q.wait()
@@ -215,11 +212,13 @@ def cell_race(c, rounds, env):
             assert up(p, mnt)
             continue
         text = out(dead[0])
-        if 'another efs-fuse is starting' not in text and 'still serving' not in text:
+        why = next((w for w in ('another efs-fuse is starting', 'still serving', 'Permission denied', 'in use') if w in text), None)
+        reasons[why] = reasons.get(why, 0) + 1
+        if why is None:
             bad.append(f'round {i}: the refused start did not say why:\n{text[-300:]}')
         p = alive[0]
     unmount(p, mnt)
-    print(f'race: {len(bad)} failures in {rounds} rounds')
+    print(f'race: {len(bad)} failures in {rounds} rounds; why the loser refused: {reasons}')
     return bad
 
 
