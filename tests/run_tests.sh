@@ -64,7 +64,7 @@ fi
 # host, and any host argument (tests/exclusive_hosts.sh).
 . "$REPO/tests/exclusive_hosts.sh"
 require_exclusive "${DEFAULT_HOSTS[@]}" "${NVME_HOSTS[@]}" "$XFS_HOST"
-for _a in "$@"; do case $_a in *.ib) require_exclusive "$_a" ;; esac; done
+for _a in "$@"; do case $_a in fcstor*|fstor*|node*) require_exclusive "$_a" ;; esac; done
 RUN_ID=$(date -u +%Y%m%d-%H%M%S)
 POSIX_SSH_SEC=${POSIX_SSH_SEC:-400}
 POSIX2_STEP_SEC=${POSIX2_STEP_SEC:-45}

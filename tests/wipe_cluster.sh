@@ -19,7 +19,8 @@
 #
 # Usage: wipe_cluster.sh RUN
 #   RUN names this run's trash: each step 3 moves storage to /data1/NN/RUN/_delete and step 4
-#   reclaims only /data1/*/RUN/_delete. RUN is letters, digits, '.', '_' or '-' (no '/', no '*').
+#   reclaims only /data1/*/RUN/_delete. RUN is letters, digits, '.', '_' or '-' (no '/', no '*'),
+#   and not efs, m1 or m2 (reserved).
 #   Needs EFS_EXCLUSIVE_HOSTS naming every client and server (tests/exclusive_hosts.sh).
 #
 # Run from the login node. Does not mkfs or restart — do that after.
@@ -31,6 +32,7 @@ CLIENTS=(fcstor003.ib fcstor004.ib fcstor005.ib fcstor006.ib \
 SERVERS=(fcstor003.ib fcstor004.ib fcstor005.ib fcstor006.ib)
 RUN=${1:-}
 [[ $RUN =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { echo "refused: run name '$RUN' must be letters, digits, . _ or - (no '/' or '*')" >&2; exit 2; }
+case $RUN in efs|m1|m2) echo "refused: run name '$RUN' is reserved (efs: step 3 would move /data1/NN/efs into itself; m1, m2: standing cluster stores)" >&2; exit 2;; esac
 . "$(dirname "$0")/exclusive_hosts.sh"
 require_exclusive "${CLIENTS[@]}" "${SERVERS[@]}"
 

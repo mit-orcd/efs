@@ -3,8 +3,13 @@
 
 Mac only, no host. Every script runs with stub ssh, rsync, pkill, killall,
 fusermount3, edelete and a recording EFS_SSH on PATH, and with HOME set to an
-empty temp dir, so a missing guard cannot reach a real host. Each case must
-exit 2 and record no call. Cases: no variable; a list missing one host.
+empty temp dir, so a missing guard cannot reach a real host. Each refusal case
+must exit 2 and record no call. Cases: no variable; a list missing one host;
+reserved run names. One accept case sources the helper alone (no script runs).
+
+  python3 tests/test_destructive_guards.py               # wired: refusals + accept
+  python3 tests/test_destructive_guards.py --old-tree DIR # red-before: every refusal
+      case must FAIL against the unguarded scripts in DIR (exit 0 only if all do)
 """
 import os
 import stat
@@ -39,7 +44,7 @@ def make_stubs(d: Path, log: Path) -> None:
 
 
 def run(script: str, args: list[str], exclusive: str | None, stubdir: Path,
-        log: Path, home: Path) -> subprocess.CompletedProcess:
+        log: Path, home: Path, root: Path = ROOT) -> subprocess.CompletedProcess:
     env = {
         "PATH": f"{stubdir}:/usr/bin:/bin",
         "HOME": str(home),
@@ -47,9 +52,15 @@ def run(script: str, args: list[str], exclusive: str | None, stubdir: Path,
     }
     if exclusive is not None:
         env["EFS_EXCLUSIVE_HOSTS"] = exclusive
-    cmd = ["bash", str(ROOT / script), *args]
-    return subprocess.run(cmd, env=env, capture_output=True, text=True,
-                          timeout=60, cwd=str(home))
+    cmd = ["bash", str(root / script), *args]
+    try:
+        return subprocess.run(cmd, env=env, capture_output=True, text=True,
+                              timeout=60, cwd=str(home))
+    except subprocess.TimeoutExpired as e:
+        # an unguarded script can sit in a wait loop on the stub ssh: that is "not refused"
+        out = e.stdout.decode() if isinstance(e.stdout, bytes) else (e.stdout or "")
+        err = e.stderr.decode() if isinstance(e.stderr, bytes) else (e.stderr or "")
+        return subprocess.CompletedProcess(cmd, 124, out, err + "TIMEOUT: ran past the guard point")
 
 
 def cases():
@@ -69,11 +80,29 @@ def cases():
     yield "wipe run name star", "tests/wipe_cluster.sh", ["*"], None
     yield "wipe no variable", "tests/wipe_cluster.sh", ["runx"], None
     yield "wipe list missing fcstor015", "tests/wipe_cluster.sh", ["runx"], partial_wipe
+    yield "run_tests host arg not listed", "tests/run_tests.sh", ["posix", "fstor099"], " ".join(RUN_TESTS_FULL)
+    yield "wipe run name efs", "tests/wipe_cluster.sh", ["efs"], " ".join(WIPE_FULL)
+    yield "wipe run name m1", "tests/wipe_cluster.sh", ["m1"], " ".join(WIPE_FULL)
+    yield "wipe run name m2", "tests/wipe_cluster.sh", ["m2"], " ".join(WIPE_FULL)
     yield "run_fs_matrix no variable", "tests/perf/tcp_rdma/run_fs_matrix.sh", [], None
     yield "run_fs_matrix list missing writer", "tests/perf/tcp_rdma/run_fs_matrix.sh", [], "fcstor007.ib"
 
 
+def accept_helper(base: Path) -> bool:
+    """Helper alone: full list (bare and .ib names mixed), rc 0. No script runs."""
+    env = {"PATH": "/usr/bin:/bin", "HOME": str(base),
+           "EFS_EXCLUSIVE_HOSTS": "fcstor003 fcstor004.ib fcstor005 fcstor006.ib"}
+    cmd = ["bash", "-c", f". '{ROOT / 'tests/exclusive_hosts.sh'}'; "
+           "require_exclusive fcstor003.ib fcstor004 fcstor005.ib fcstor006 && echo ACCEPTED"]
+    r = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=30)
+    ok = r.returncode == 0 and "ACCEPTED" in r.stdout
+    print("PASS" if ok else "FAIL", "helper accepts full list", f"rc={r.returncode}")
+    return ok
+
+
 def main() -> int:
+    old_tree = Path(sys.argv[2]).resolve() if len(sys.argv) == 3 and sys.argv[1] == "--old-tree" else None
+    root = old_tree or ROOT
     failures = []
     with tempfile.TemporaryDirectory(prefix="guard-selftest-") as td:
         base = Path(td)
@@ -87,13 +116,26 @@ def main() -> int:
             n += 1
             if log.exists():
                 log.unlink()
-            r = run(script, args, excl, stubdir, log, home)
+            r = run(script, args, excl, stubdir, log, home, root)
             calls = log.read_text() if log.exists() else ""
-            ok = r.returncode == 2 and not calls.strip()
-            if not ok:
+            refused = r.returncode == 2 and not calls.strip()
+            if old_tree:
+                # red-before: the unguarded script must NOT refuse as the guarded one does
+                if refused:
+                    failures.append(f"{label}: already refuses (rc=2, no calls) in old tree")
+                print("FAIL" if refused else "RED ", label, f"rc={r.returncode}", f"calls={len(calls.splitlines())}",
+                      r.stderr.strip().splitlines()[-1:] or [""])
+                continue
+            if not refused:
                 failures.append(f"{label}: rc={r.returncode} calls={calls!r} err={r.stderr.strip()!r}")
-            print(("PASS" if ok else "FAIL"), label, f"rc={r.returncode}", r.stderr.strip().splitlines()[-1:] or [""])
-        print(f"{n - len(failures)}/{n} guard cases refused with exit 2 and no calls")
+            print(("PASS" if refused else "FAIL"), label, f"rc={r.returncode}", r.stderr.strip().splitlines()[-1:] or [""])
+        if old_tree:
+            print(f"{n - len(failures)}/{n} cases red against the old tree (each must fail)")
+            return 0 if not failures else 1
+        accepted = accept_helper(base)
+        if not accepted:
+            failures.append("helper: full list not accepted")
+        print(f"{n - len(failures)}/{n} guard cases refused with exit 2 and no calls; helper accept {'ok' if accepted else 'FAILED'}")
     for f in failures:
         print("FAIL", f, file=sys.stderr)
     return 1 if failures else 0
