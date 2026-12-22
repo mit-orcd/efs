@@ -41,6 +41,8 @@ NOT_WIRED = {
     'tests/test_r6_k379_space_returns.py': 'K379 mounted cell (4 and 6 members, 35 s on xefs1): candidate group K379C runs it, the test-long total being full',
     'tests/test_r6_k383_mounted_restart.py': 'K383 mounted cell (needs the EFS_FAULTS forward-drop hook, 13 to 16 s on xefs1): candidate group K383C runs it, the test-long total being full',
     'tests/test_k289_first_mount.py': 'K289 mounted case (8 s on amd): candidate group K289 runs it, the test-long total is 1679 of 1750 s at 8 jobs on devel, 71 s of room (measured Dec 18 by test_make_test_recipe)',
+    'tests/test_k005_read_stale.py': 'waits for the test-long split; about 110 s alone (netns cut, 2 x 2 reads of 16 s, one 35 s pause); needs unshare -rnm',
+    'tests/test_k005_fenced_mutations.py': 'waits for the test-long split; 85 s at eight copies measured Dec 22 (fcstor005)',
     'tests/test_symlink_unlink_after_rename.py': 'K293 mounted case: candidate group K293 runs it, the test-long total is 1679 of 1750 s at 8 jobs on devel, 71 s of room (measured Dec 18 by test_make_test_recipe); test_meta_apply (the K293 cases beside W36) holds the red-before in make test',
     'tests/test_k273_write_past_append.py': 'K273 mounted case by hand or as candidate group K273: the test-long total is 1679 of 1750 s at 8 jobs on devel, 71 s of room (measured Dec 18 by test_make_test_recipe); test_append_prepared.py holds the red-before in make test',
     'tests/test_k262_same_mount.py': 'K262 mounted case by hand: the test-long total is 1679 of 1750 s at 8 jobs on devel, 71 s of room (measured Dec 18 by test_make_test_recipe), and k14 phase 9, which it runs, is in the qualification gate k14-torn-read; the span harness test_k262_rw_span.py runs in make test, tsan and asan',
