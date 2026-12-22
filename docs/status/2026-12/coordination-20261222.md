@@ -72,3 +72,5 @@ What is not on devel, and where it goes:
 - T1, first part with a test file (thread 694): input for T1 when `write.c` is free.
 - The metadata-only phases and GETCHUNKS patches (thread 692), the M4 checkpoint `5699fb121` and the M2 checkout `eb916bf7e`: input for the metadata optimization, which comes after the full store (D184).
 - The A11-COPY trace: its trace is not valid on a mixed layout; not used.
+
+Copies made by fable (wave 1490), nine files in `review-20261217/in/`, every bundle verified, hashes equal to Astra's list where it has them: T1 `5bc44fb7b` and its later test file; the metadata-only phases `20144bd11`, the later test file and two patches; M4 `5699fb121`; M2 `eb916bf7e` and `6b35feacb`, the second probably the build of the running matrix.
