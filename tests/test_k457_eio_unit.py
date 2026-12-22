@@ -6,6 +6,8 @@ fragment write are stubs. Four roots; the bad one is the least loaded, so placem
      second PUT within the interval adds none.
   B  every root answers EIO: the PUT fails with the I/O error.
   C  healthy roots, the fragment on root 2: written there again (guard).
+  D  root 1 bad, the fragment on root 2: found and written there.
+  E  access() calls per PUT on healthy roots: 4 for a new fragment, 3 for one on root 2, as before the fix.
 Both submit paths (the writer pool's and the inline one) are driven.
 Run: python3 tests/test_k457_eio_unit.py"""
 import os, subprocess, sys, tempfile
@@ -14,8 +16,10 @@ from sanitize_env import cflags, wrap
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 store = open(os.path.join(ROOT, "src", "server", "store.c")).read()
-a = store.index("int server_find_fragment_root(struct efsd_server *s")
-FIND = store[a:store.index("\n}\n", a) + 3]
+a = store.find("/* K457: only ENOENT says a root")   # absent on a build without the fix: the cells are red there
+if a < 0:
+    a = store.index("int server_find_fragment_root(struct efsd_server *s")
+FIND = store[a:store.index("\n}\n", store.index("int server_find_fragment_root(struct efsd_server *s", a)) + 3]
 
 C = r'''#include <stdarg.h>
 #include <stdio.h>
@@ -35,9 +39,9 @@ void efs_telemetry_log(int level, const char *fmt, ...) {
     if (nlines < 64) vsnprintf(lines[nlines++], sizeof lines[0], fmt, ap);
     va_end(ap);
 }
-static unsigned bad_mask, have_mask; static int wrote_root;
+static unsigned bad_mask, have_mask; static int wrote_root, access_calls;
 static int k_access(const char *p, int m) {
-    unsigned r = 0; (void)m;
+    unsigned r = 0; (void)m; access_calls++;
     sscanf(p, "/k457/r%u/", &r);
     if (bad_mask >> r & 1) { errno = EIO; return -1; }
     if (have_mask >> r & 1) return 0;
@@ -99,6 +103,14 @@ int main(void) {
         rc = one_put(pool, 0, 1u << 2);                   /* C */
         snprintf(m, sizeof m, "C %s: healthy, fragment on r2: written there (rc=%d root=%d)", how, rc, wrote_root);
         check(rc == EFS_OK && wrote_root == 2, m);
+        rc = one_put(pool, 1u << 1, 1u << 2);             /* D */
+        snprintf(m, sizeof m, "D %s: r1 bad, fragment on r2: found and written there (rc=%d root=%d)", how, rc, wrote_root);
+        check(rc == EFS_OK && wrote_root == 2, m);
+        access_calls = 0; one_put(pool, 0, 0);            /* E: the healthy path probes no more than before */
+        int fresh = access_calls;
+        access_calls = 0; one_put(pool, 0, 1u << 2);
+        snprintf(m, sizeof m, "E %s: access() per PUT, healthy: new fragment %d (4 roots), on r2 %d", how, fresh, access_calls);
+        check(fresh == 4 && access_calls == 3, m);
     }
     printf("%s\n", fails ? "FAIL k457 unit" : "PASS k457 unit");
     return fails ? 1 : 0;
