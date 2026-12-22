@@ -27,6 +27,7 @@ static int fake_close(int fd){assert(fd==77);__atomic_fetch_add(&closed,1,__ATOM
 #define EFS_NODE_PROBE_MS 1000
 static void node_probe_maybe_start(int idx, int64_t now);
 #define EFS_NODE_DOWN_MS 30000
+static int node_refused[EFS_MAX_NODES];static uint32_t probe_verdicts[EFS_MAX_NODES]; /* K387 */
 #define EFS_NODE_ADMISSION_MS 5000
 static int64_t monotonic_ms(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (int64_t)t.tv_sec*1000+t.tv_nsec/1000000;}
 int node_index_for_id(efs_node_id_t id){(void)id;return 0;}

@@ -463,15 +463,18 @@ static int packed_short(efs_ino_t ino, const struct efs_chunk_entry *ce,
  * only by this client's down-mark (a 30 s cooldown from an earlier stop),
  * although the member is back. Reprobe each down-marked placement member: a
  * member not last seen mute is probed here with one real exchange (an answered
- * protocol declaration clears the mark); a mute one returns 0 at once and its
- * background probe is kicked. 1 when one came back, so the caller reads again
- * instead of failing on a single live fragment. */
+ * protocol declaration clears the mark); a mute one is waited for until its
+ * background probe's next verdict (K449). 1 when one came back, so the caller
+ * reads again instead of failing on a single live fragment. */
 static int read_reprobe_down(const efs_node_id_t nodes[EFS_NUM_FRAGMENTS])
 {
     int back = 0;
     for (int i = 0; i < EFS_NUM_FRAGMENTS; i++)
         if (nodes[i] && efs_client_node_is_down(nodes[i]) && efs_client_node_reprobe(nodes[i]))
             back = 1;
+    if (!back && !efs_client_rpc_past_deadline() &&
+        efs_client_nodes_wait_answer(nodes, EFS_NUM_FRAGMENTS, NULL) > 0)
+        back = 1;
     return back;
 }
 
@@ -524,6 +527,7 @@ static int efs_client_decode_placed_chunk_attempts(efs_ino_t ino, uint32_t chunk
          * its stale down-mark. Re-probe recorded holders once for either
          * short-read status, under the same caller deadline (K36). */
         int recovered=0;
+        efs_node_id_t short_of[EFS_NUM_FRAGMENTS] = {0};
         if ((prc == EFS_ERR_NET || prc == EFS_ERR_NOT_FOUND) &&
             !efs_client_rpc_past_deadline()) {
             for (unsigned i=0;i<EFS_NUM_FRAGMENTS && !efs_client_rpc_past_deadline();i++) {
@@ -532,10 +536,14 @@ static int efs_client_decode_placed_chunk_attempts(efs_ino_t ino, uint32_t chunk
                  * the down-mark since fetch skipped it. That is also a
                  * reason to retry, not proof that the first read tried it. */
                 efs_node_id_t node=ce.fragment_nodes[i];
+                short_of[i]=node;
                 if (node && (!efs_client_node_is_down(node) || efs_client_node_reprobe(node)))
                     recovered=1;
             }
         }
+        /* K449: a holder that is only silent: its probe's next verdict first */
+        if (!recovered && efs_client_nodes_wait_answer(short_of, EFS_NUM_FRAGMENTS, NULL) > 0)
+            recovered=1;
         if (recovered) {
             pctx = (struct packed_fetch_ctx){.group = ce.packed.publication_group};
             prc = efs_packed_read_base_scratch(&ce.packed, ce.fragment_nodes,
