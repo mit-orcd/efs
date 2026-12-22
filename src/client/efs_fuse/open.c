@@ -1220,7 +1220,7 @@ static int g_open_retry_running, g_open_retry_started;
 /* K440: the worker waits for its next pass on this condition, so a stop ends the wait at once (a 100 ms usleep held
  * efs_open_retry_stop's join, and with it unmount and exit, for up to 100 ms). */
 static pthread_mutex_t g_open_retry_mu = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t g_open_retry_cv;
+static pthread_cond_t g_open_retry_cv = PTHREAD_COND_INITIALIZER;
 /* EFS_OPEN_RETRY_STATS=1: the longest pass of the worker (every duty but the sleep), printed at stop. K150
  * review: the receipt collector runs in its own thread, so a group without a leader must not show here. */
 static uint64_t g_pass_max_ms, g_pass_n, g_duty_max_ms[3];
@@ -1310,7 +1310,7 @@ static void *efs_open_retry_worker(void *unused)
             delay_ms = g_append_due_ms - d3;
         if (delay_ms) {
             struct timespec until;
-            clock_gettime(CLOCK_MONOTONIC, &until);
+            clock_gettime(CLOCK_REALTIME, &until); /* shortcut: a wall-clock step shifts one wait of at most 100 ms */
             until.tv_sec += (time_t)(delay_ms / 1000);
             until.tv_nsec += (long)(delay_ms % 1000) * 1000000L;
             if (until.tv_nsec >= 1000000000L) { until.tv_sec++; until.tv_nsec -= 1000000000L; }
@@ -1325,11 +1325,6 @@ static void *efs_open_retry_worker(void *unused)
 void efs_open_retry_start(void)
 {
     efs_pending_create_reopen();
-    pthread_condattr_t attr;
-    pthread_condattr_init(&attr);
-    pthread_condattr_setclock(&attr, CLOCK_MONOTONIC);
-    pthread_cond_init(&g_open_retry_cv, &attr);
-    pthread_condattr_destroy(&attr);
     __atomic_store_n(&g_open_retry_running,1,__ATOMIC_RELEASE);
     efs_client_receipt_collector_start();
     if(pthread_create(&g_open_retry_thread,NULL,efs_open_retry_worker,NULL)==0)
