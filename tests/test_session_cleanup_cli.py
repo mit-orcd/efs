@@ -87,6 +87,13 @@ static int sess_rpc(const struct efs_session_rpc *rpc,const uint8_t *p,uint32_t 
  if(mode==26 && calls<13) {r->salt=EFS_MD_SESSION_CLEANUP_WAIT_LOCKED;return r->rc=EFS_ERR_BUSY;}
  if(mode==1)return r->rc=EFS_ERR_IO; /* ambiguous submission: do not reselect */
  if(mode==2)return r->rc=EFS_ERR_BUSY; /* active or incomplete global barrier */
+ /* Reply fields efs_session_cleanup_retry_ok reads (include/efs/session_revoke.h:57-62): rc, index, term, salt.
+    index and term are zero (memset above) in every certified or uncertified BUSY here. */
+ if(mode==33){r->salt=EFS_MD_SESSION_CLEANUP_RETRY_SALT;return r->rc=EFS_ERR_BUSY;} /* certified lease wait, forever */
+ if(mode==34){ /* certified lease wait once, then a transport error with the budget spent */
+   if(calls==1){r->salt=EFS_MD_SESSION_CLEANUP_RETRY_SALT;return r->rc=EFS_ERR_BUSY;}
+   tick=20;return r->rc=EFS_ERR_NET;
+ }
  r->salt=mode==19?EFS_MD_SESSION_APPEND_RETRY_SALT:mode==3?2:mode==4?0:((mode==6 || mode==10 || mode==14 || (mode>=20 && mode<=23) || mode==26)?calls==16:calls==4)?1:0;
  if(mode==5)tick=30;
  return r->rc=EFS_OK;
@@ -178,7 +185,22 @@ int main(void) {
    assert(rc==(mode==30?EFS_ERR_IO:mode==32?EFS_ERR_PROTO:EFS_ERR_NET));
    assert(calls==(mode==29?1:mode==31?3:2) && !reason && !deadline && !efs_session_cleanup_retry_ok(&r,1));
  }
- /* K205: with once a certified refusal is the answer and keeps its reason; NOT_PRIMARY still repeats. */
+ /* Case 1: an uncertified BUSY is the step's answer after one call, with no wait reason, even when the
+ * caller's reason holds a stale value (both phases). */
+for(append_mode=0;append_mode<2;append_mode++) for(mode=11;mode<=13;mode++) {
+   calls=waits=0;tick=0;deadline=0;reason=99;
+   assert(CLEANUP(&rpc,uuid,1,7,append_mode,&r,&reason)==EFS_ERR_BUSY && calls==1 && !waits && !deadline && !reason);
+}
+/* Case 2: a certified BUSY that never clears is retried until the budget (calls grow to 20 at 1 s each) and
+ * returns BUSY with its reason, in the append phase (mode 24) and the lease phase (mode 33). */
+append_mode=1;mode=24;calls=waits=0;tick=0;deadline=0;reason=0;
+assert(CLEANUP(&rpc,uuid,1,7,append_mode,&r,&reason)==EFS_ERR_BUSY && calls==20 && waits==20 && !deadline && reason==EFS_MD_SESSION_APPEND_WAIT_OPEN);
+append_mode=0;mode=33;calls=waits=0;tick=0;deadline=0;reason=0;
+assert(CLEANUP(&rpc,uuid,1,7,append_mode,&r,&reason)==EFS_ERR_BUSY && calls==20 && waits==20 && !deadline && reason==EFS_MD_SESSION_CLEANUP_RETRY_SALT);
+/* Case 3: a certified BUSY, then EFS_ERR_NET with the budget spent: BUSY (never OK), reason kept, rc NET in reply. */
+append_mode=0;mode=34;calls=waits=0;tick=0;deadline=0;reason=0;
+assert(CLEANUP(&rpc,uuid,1,7,append_mode,&r,&reason)==EFS_ERR_BUSY && calls==2 && waits==1 && !deadline && reason==EFS_MD_SESSION_CLEANUP_RETRY_SALT && r.rc==EFS_ERR_NET);
+/* K205: with once a certified refusal is the answer and keeps its reason; NOT_PRIMARY still repeats. */
  once=1;
  for(mode=20;mode<=24;mode+=4) {
    calls=waits=0;tick=0;deadline=0;reason=0;append_mode=1;
