@@ -1,6 +1,10 @@
-# K396: D64 clock units for the two source cases (devel 0ccae8d46)
+# K396: D64 clock units for the two source cases
 
-Purpose: K396 (open, blocks alpha: no). Unit only, no mount, no fix. Verdict: **RED for both cases**, so each unit is a reproducer for the row's source claim. Run: `python3 tests/test_k396_wait_clock.py` (exit 1 = red). Not for merge.
+Purpose: K396 (open, blocks alpha: no). Unit only, no mount. Run: `python3 tests/test_k396_wait_clock.py`.
+
+**Now:** case i is fixed and **GREEN** (`efs_buf_reserve_request` stamps the grantee's record, `src/client/bufpool.c`); control **GREEN** (woken with no room and no ack, the wait still ends at 30 s); case ii is **still RED**, the test expects that and fails if it turns green. Not fixed by source reading: the `fsync()`/`close()` room wait (`src/client/efs_fuse/append.c:290`, request `UINT64_MAX`) gets its room as a scratch allocation, which stamps nothing.
+
+The sections below record the reproducers as first run, red on devel 0ccae8d46, before the fix.
 
 ## Invariant (D64, as the row states it)
 
@@ -53,6 +57,6 @@ Real functions used, not stubbed: everything in progress.c (wait scopes, `efs_wa
 - Single thread, fake clock. Nothing here shows a timing on a host; no EIO is reproduced.
 - The row's Owed list asks for the same-clock check on a mount. This page does not supply it.
 
-## Proposed row text (K396, for the tech lead)
+## Row text proposed before the fix
 
 K396: Source reproducers red on devel 0ccae8d46: (i) a room wait granted at 21 s carries its stall into the upload wait (`tests/test_k396_wait_clock.py` case i: upload wait ends at 31 s, D64 needs 51 s); (ii) a publish wait on a silent holder ends at 30 s with acks on the file at 5-25 s (case ii). Neither is seen on a mount. Fix is out of this row's scope; the row stays open as a defect with these two reproducers.
