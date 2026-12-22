@@ -198,7 +198,14 @@ static pthread_mutex_t g_member_lock = PTHREAD_MUTEX_INITIALIZER;
 static struct efsd_server *g_member_server;
 static unsigned member_peers(void)
 {
-    unsigned n = g_member_server ? __atomic_load_n(&g_member_server->node_count, __ATOMIC_RELAXED) : 1;
+    static unsigned seen = 1;
+    /* node_count is written under s->lock. Never wait for it here (the accept loop calls this): when it is taken, the
+     * last count read will do. */
+    if (g_member_server && !pthread_mutex_trylock(&g_member_server->lock)) {
+        __atomic_store_n(&seen, g_member_server->node_count, __ATOMIC_RELAXED);
+        pthread_mutex_unlock(&g_member_server->lock);
+    }
+    unsigned n = __atomic_load_n(&seen, __ATOMIC_RELAXED);
     if (n > EFS_MAX_NODES)
         n = EFS_MAX_NODES;
     return n > 1 ? n - 1 : 1; /* a store not yet formed still takes one peer's worth */
@@ -816,6 +823,12 @@ static int wait_expire(void)
     for (unsigned i = g_nwait; i-- > 0;) {
         uint64_t due = g_wait[i].since_ms + MEMBER_WAIT_MS;
         if (now >= due) {
+            /* A declaration already here counts, however late the accept loop is to look. */
+            uint8_t frame[DECL_FRAME_BYTES];
+            if (recv(g_wait[i].fd, frame, sizeof(frame), MSG_PEEK | MSG_DONTWAIT) == DECL_FRAME_BYTES) {
+                wait_ready(i);
+                continue;
+            }
             close(g_wait[i].fd);
             wait_drop(i);
             accept_starved_set(STARVED_CAP, "connection cap");
@@ -1790,7 +1803,7 @@ int main(int argc, char **argv)
         unsigned long long now_need = EFS_SERVER_MAX_CONNS + 1 + 80ull * (member_peers()),
                            full_need = EFS_SERVER_MAX_CONNS + 1 + 80ull * (EFS_MAX_NODES - 1);
         if (getrlimit(RLIMIT_NOFILE, &rl) == 0 && rl.rlim_cur < full_need)
-            efs_telemetry_log(0, "member-pool: descriptor limit %llu is below %llu for the members now, %llu for %d "
+            efs_telemetry_log(0, "member-pool: descriptor limit %llu; needed %llu for the members now, %llu for %d "
                               "(store files not counted)\n",
                               (unsigned long long)rl.rlim_cur, now_need, full_need, EFS_MAX_NODES);
     }

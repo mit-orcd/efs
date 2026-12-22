@@ -373,6 +373,11 @@ class Cluster:
         self.held = []
         self._wd_stop.set()
         self._report()
+        # K395: a request type a member sent that efsd does not list; the test deletes these logs, so say it here.
+        for f in (self.dir / f'n{i}.log' for i in self.ports):
+            if f.exists():
+                for x in re.findall(r'member-pool: unlisted .*', f.read_text(errors='replace')):
+                    print(f'[harness] {f.name}: {x}', file=sys.stderr, flush=True)
         # run_cmds.sh sets MEMBER_PROOF: the test deletes the work directory, so every member's and mount's own transport
         # lines go to its output first (the proof an rdma batch repetition is judged by).
         if os.environ.get('MEMBER_PROOF'):
