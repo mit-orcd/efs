@@ -97,7 +97,7 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 
 | Row | State | Blocks alpha | Release basis | Close when |
 |---|---|---|---|---|
-| [K136](k/K136.md) | VERIFY | no | Wave 1211 | test_k136_replica_digest.py green on current devel with 4 runs at once; the leak moved to K454. |
+| [K136](k/K136.md) | VERIFIED | no | Wave 1211 | done: test_k136_replica_digest.py with four runs at once, test_k136_removed_parent.py red on the control and green on devel; the leak is K454 |
 | [K205](k/K205.md) | VERIFY | no | Wave 1211 | Cover blocking write() with one of three members stopped, checking errno and short count. Carries an Alpha 1.0 release-note line. |
 | [K329](k/K329.md) | VERIFY | no | Wave 1211 | Find and fix the stat() EIO or EBUSY path beside an open writer under load, then pass the mounted regression. Carries an Alpha 1.0 release-note line. |
 | [K431](k/K431.md) | FIXED | no | K-row Owed (D164) | Reproduce fencing with unstored writes followed by stop --force-discard, then fix the teardown stall. |
@@ -117,7 +117,7 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K441](k/K441.md) | CLOSED | no | Fable, Dec 22 | stated limit (P50): NOFLUSH would keep record locks after close(), red 5 of 5 |
 | [K442](k/K442.md) | CLOSED | no | Fable, Dec 22 | not a defect: the fixture killed the client mid-unmount; D150/K402 |
 | [K443](k/K443.md) | FIXED | no | Fable, Dec 22 | mounted run near a full backing file system (K350 case B): f_bavail near 0 when fsync() returns ENOSPC |
-| [K444](k/K444.md) | OPEN | no | Fable, Dec 22 | an unmount that waits prints what it waits for when the wait starts and on each change |
+| [K444](k/K444.md) | FIXED | no | Fable, Dec 22 | an unmount that waits prints what it waits for when the wait starts and on each change |
 | [K446](k/K446.md) | FIXED | no | Fable, Dec 22 | a fenced mount's read() returns EIO, also on a descriptor opened before the fence (D92) |
 | [K447](k/K447.md) | FIXED | no | Fable, Dec 22 | role and term change records are never dropped by the telemetry queue |
 | [K448](k/K448.md) | CLOSED | no | Fable, Dec 22 | four test-long cells fit their rows on every gate host, or the host's sync floor is in the row text |
@@ -125,9 +125,13 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K450](k/K450.md) | OPEN | no | User, Dec 22 (D180) | a caller with CAP_FOWNER gets Linux's result from utimensat() and chmod() |
 | [K451](k/K451.md) | OPEN | no | User, Dec 22 (D180) | touch of the mount's top directory needs write permission or ownership |
 | [K452](k/K452.md) | OPEN | no | Fable, Dec 22 | client.sh stop reaches the mount with no metadata leader |
-| [K453](k/K453.md) | OPEN | no | Fable, Dec 22 | a give-up at unmount prints the session uuid and the fence command |
+| [K453](k/K453.md) | FIXED | no | Fable, Dec 22 | a give-up at unmount prints the session uuid and the fence command |
 | [K454](k/K454.md) | OPEN | no | Fable, Dec 22 | no row or inode number of a removed directory stays in the metadata store; metadata track |
 | [K455](k/K455.md) | OPEN | no | D180; fable, Dec 22 | listing the mount's top directory needs read permission on it |
 | [K456](k/K456.md) | OPEN | no | fable, Dec 22 | a snapshot transfer starts again whenever the leader takes a newer image |
 | [K457](k/K457.md) | OPEN | no | fable, Dec 22 | a failed look at a store root is taken for absent; a PUT can write a second copy |
 | [K458](k/K458.md) | OPEN | no | coordinator, Dec 22 | stat() can show the old mode for 50 ms after another mount's chmod(); red on devel |
+| [K459](k/K459.md) | OPEN | no | fable, Dec 22 | fsync() keeps returning EIO on a growing file after its kept bytes were stored; red cells kept, below-read |
+| [K460](k/K460.md) | OPEN | no | fable, Dec 22 | a mount keeps up to 62 connections per member; bounded by use, idle ones returned (1.1) |
+| [K461](k/K461.md) | OPEN | no | fable, Dec 22 | a new leader may prepare full images again and again and send none; red unit owed |
+| [K462](k/K462.md) | OPEN | no | fable, Dec 22 | new small files of one directory use one of 4 or 7 of 14 drives per member (1.1) |
