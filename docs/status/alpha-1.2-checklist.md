@@ -60,7 +60,7 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K367](k/K367.md) | VERIFY | no | D164 | Qualify the fixed head with a focused natural-election cell that checks errno. The repetition series gates beta under D168. |
 | [K369](k/K369.md) | VERIFY | no | D164 | the K342 rerun with K367; merged-head lists, storms and `make asan-check` are done. |
 | [K372](k/K372.md) | VERIFIED | yes | K-row Owed / review #3649 | VERIFIED for the 1.0 check. In 1.2, check the receive deadline for a silent member and whether a leader change ends the wait. Cover the remaining L44 create outcome alongside K106 and K205. |
-| [K378](k/K378.md) | OPEN | no | D164 | The K342 rerun's member-log counts (degraded acks, rebuild PUT failures, time to rebuilt, fsync() EIO on a degraded file); no separate series (fable). |
+| [K378](k/K378.md) | OPEN | no | D164 | A deterministic near-quota red cell: the spare is placed elsewhere on four members, visible debt on three; a design note for b and c, then code on fable's order; a goes with K436. |
 | [K383](k/K383.md) | VERIFIED | no | K-row Owed / review #3649 | VERIFIED for the 1.0 check. In 1.2, observe live `efs-mgmt status` during the mounted four- and six-member restarts with K379. |
 | [K393](k/K393.md) | VERIFY | no | D164 | Which deadline (constant, value, where set); for a sample of the 2,025 single-attempt cases, how long the third member took to answer that PUT and where. No deadline is raised as a fix. |
 | [K397](k/K397.md) | OPEN | no | D164 | K395's cause (this row's EIO); the retry figures for the title's minutes; the overshoot past 30 s goes to K417. |
@@ -120,7 +120,7 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K444](k/K444.md) | OPEN | no | Fable, Dec 22 | an unmount that waits prints what it waits for when the wait starts and on each change |
 | [K446](k/K446.md) | FIXED | no | Fable, Dec 22 | a fenced mount's read() returns EIO, also on a descriptor opened before the fence (D92) |
 | [K447](k/K447.md) | FIXED | no | Fable, Dec 22 | role and term change records are never dropped by the telemetry queue |
-| [K448](k/K448.md) | OPEN | no | Fable, Dec 22 | four test-long cells fit their rows on every gate host, or the host's sync floor is in the row text |
+| [K448](k/K448.md) | CLOSED | no | Fable, Dec 22 | four test-long cells fit their rows on every gate host, or the host's sync floor is in the row text |
 | [K449](k/K449.md) | OPEN | no | Fable, Dec 22 | a call meeting a hung but connected member learns within about an election time, not 5 s |
 | [K450](k/K450.md) | OPEN | no | User, Dec 22 (D180) | a caller with CAP_FOWNER gets Linux's result from utimensat() and chmod() |
 | [K451](k/K451.md) | OPEN | no | User, Dec 22 (D180) | touch of the mount's top directory needs write permission or ownership |
