@@ -84,11 +84,11 @@ LOOKUP counts are the same in both. Not every GETATTR need be a member RPC (the 
 **Timing with a remote leader: NOTRUN.** No mount host was free for a performance hold. RDMA: NOTRUN (fstor007 held). So section 2's cost figures are loopback only.
 
 
-## 6. Ruling and the `/proc` helper design (Dec 22, no code yet)
+## 6. Ruling and the `/proc` helper (Dec 22; built)
 
 `default_permissions` is **rejected as it stands**: it shows `ENOENT` across a `rename()` (section 5), which today's mount does not, and costs 3 to 12 GETATTRs per call. It stays a later option with two conditions: GETATTR without a handle answers `ESTALE` for a gone inode, and the GETATTR count comes down. No timing run.
 
-**One function**, `caller_capable(cap)`, asked **only when the ordinary owner/group/other rule is about to refuse** (or, for set-ID, about to clear bits). Every `uid == 0` test goes away as a grant of its own:
+**One function**, `caller_capable(cap, uid, gid)` (support.c), asked **only when the ordinary owner/group/other rule is about to refuse** (or, for set-ID, about to clear bits). Every `uid == 0` test goes away as a grant of its own:
 
 | Site | Ordinary rule, then capability |
 |---|---|
@@ -99,15 +99,28 @@ LOOKUP counts are the same in both. Not every GETATTR need be a member RPC (the 
 | chmod owner test (namespace.c:560) | owner; `CAP_FOWNER` |
 | set-ID clearing (namespace.c:583, :622), `mode_only` (lookup.c:497) | clear; `CAP_FSETID` keeps the bits |
 
-`caller_capable` answers yes only if all hold: `ctx->pid != 0`; `/proc/<pid>/status` (`ctx->pid` is a thread id) shows fourth `Uid` and `Gid` fields equal to `ctx->uid` and `ctx->gid` and `CapEff` has the bit; `/proc/<pid>/uid_map` is the whole identity map (a user namespace's root gets nothing). The fsuid condition refuses a server thread that asks for another user (nfsd reports its own credentials in `status`).
+`caller_capable` answers yes only if all hold: `ctx->pid > 0`; `/proc/<pid>/status` (`ctx->pid` is a thread id) shows fourth `Uid` and `Gid` fields equal to `ctx->uid` and `ctx->gid` and `CapEff` has the bit; and the inode's ids are mapped in the caller's user namespace (`/proc/<pid>/uid_map`, `gid_map`). The fsuid condition refuses a server thread that asks for another user (nfsd reports its own credentials in `status`).
 
-**`/proc` not readable** (`hidepid`, caller in a PID namespace the mount cannot see, caller gone): today's answer, which is yes for uid 0 and no for everyone else. So in those cases root with dropped capabilities stays granted, as today.
+Which ids must be mapped, per the kernel (v6.19, read Dec 22):
 
-**Cost.** Granted by the ordinary rule: nothing. Refused: two small reads (`status`, `uid_map`), no member request. Root acting on another user's object takes the same two reads on each such check, although the call succeeds. `stat()`, `open()` and create of one's own objects: unchanged, no extra GETATTR.
+| Call | Capability | Kernel function | Mapped in the caller's namespace |
+|---|---|---|---|
+| permission check | `CAP_DAC_OVERRIDE`, `CAP_DAC_READ_SEARCH` | `generic_permission` (fs/namei.c) -> `capable_wrt_inode_uidgid` (kernel/capability.c) | uid and gid |
+| unlink, rmdir, rename in a sticky directory | `CAP_FOWNER` | `__check_sticky` (fs/namei.c) -> `capable_wrt_inode_uidgid` | uid and gid |
+| chown, chgrp | `CAP_CHOWN` | `chown_ok`, `chgrp_ok` (fs/attr.c) -> `capable_wrt_inode_uidgid` | uid and gid (current ids) |
+| chmod, utimensat of another's file | `CAP_FOWNER` | `inode_owner_or_capable` (fs/inode.c) | uid only |
+| chmod keeping S_ISGID | `CAP_FSETID` | `in_group_or_capable` -> `capable_wrt_inode_uidgid` | uid and gid |
+| write/truncate keeping set-ID | `CAP_FSETID` | `setattr_should_drop_suidgid` -> `capable` | the initial namespace: identity map |
+
+**`/proc` not readable** (`hidepid`, caller in a PID namespace the mount cannot see, caller gone): today's answer, which is yes for uid 0 and no for everyone else. So in those cases root with dropped capabilities stays granted, as today. This gap stays on the K450 row.
+
+**Cost.** Granted by the ordinary rule: nothing. Refused: up to three small reads (`status`, `uid_map`, `gid_map`), no member request. Root acting on another user's object takes the same reads on each such check, although the call succeeds. A root `write()` to a set-ID file now makes one attribute read (the uid-0 shortcut that skipped it is gone). `stat()`, `open()` and create of one's own objects: unchanged, no extra GETATTR.
 
 **Staleness.** Capabilities are read at the check, nothing is cached. Mode and owner come from the same fetch as today. A thread id is not reused while its caller sleeps in the call; after `SIGKILL` it could be, and only a task that passes the uid/gid match would be read.
 
-**Cells.** `posix_root.py` five K450 cases, sticky directory and dropped-capability root (need a VM with space), user-namespace root refused (mounted), a different fsuid refused (unit, with a fake `/proc` text), `/proc` unreadable (unit).
+**Cells.** `posix_root.py` (mounted, as root) and `tests/test_k450_capable.py` (unit, a fake `/proc`: a different fsuid, id ranges, unreadable `/proc`, pid 0). `/proc` with `hidepid` and a caller in another PID namespace were not run mounted.
+
+**Result (efs1, built from the branch).** `posix_root.py`: EFS 67 PASS, 1 FAIL (`export_root_list_requires_read`, [K455](../k/K455.md)), 4 SKIP, 1 NOTRUN; XFS 68 PASS, 0 FAIL. Before the change EFS failed 9 K450 cases. `posix_identity.py` passed. `make -i test` on fcstor006: no difference from devel except `test_destructive_guards.py` (Python 3.9, fixed on devel after the branch's base; passes merged).
 
 ## 7. Mounted cells as root (Dec 22, efs1)
 
