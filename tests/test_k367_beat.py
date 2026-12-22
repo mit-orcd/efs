@@ -106,8 +106,23 @@ static void inbox_cell(void)
     while (h.inbox_n < HOST_INBOX_MAX)
         assert(deliver(full, sizeof(full)));
     frame(p, EFS_RAFT_MSG_AE_REQ, 1, 1, 1, 5, 0);
-    p[67] = 9;                             /* a newer commit: the queued frame stays as it was */
-    assert(host_inbox_coalesce(&h, p, sizeof(p)) && !h.inbox[0].buf[67]);
+    p[67] = 9;                             /* a newer commit */
+    assert(host_inbox_coalesce(&h, p, sizeof(p)) && h.inbox[0].buf[67] == 9);   /* K427: the slot holds the newer commit */
+    h.inbox[0].buf[67] = 0;
+    {   /* K427: second-acker probe (prev=E, commit=E) must not be dropped for the queued capped one (prev=E-1, commit=E) */
+        uint8_t q[EFS_WIRE_RAFT_HDR_LEN];
+        frame(q, EFS_RAFT_MSG_AE_REQ, 1, 1, 1, 5, 0);
+        q[51] = 4; q[67] = 5; memcpy(h.inbox[0].buf, q, sizeof(q));
+        q[51] = 5;
+        assert(host_inbox_coalesce(&h, q, sizeof(q)) && h.inbox[0].buf[51] == 5 && h.inbox[0].buf[67] == 5);
+        q[51] = 3;                                              /* weaker prefix: dropped, queued frame stays */
+        assert(host_inbox_coalesce(&h, q, sizeof(q)) && h.inbox[0].buf[51] == 5);
+        q[51] = 6; q[67] = 4;                                   /* longer prefix, lower commit: both must stay queued */
+        assert(!host_inbox_coalesce(&h, q, sizeof(q)) && h.inbox[0].buf[51] == 5 && h.inbox[0].buf[67] == 5);
+        frame(q, EFS_RAFT_MSG_AE_REQ, 1, 1, 1, 5, 0);
+        memcpy(h.inbox[0].buf, q, sizeof(q));
+        p[67] = 0;
+    }
     for (int i = 4; i < HOST_INBOX_MAX; i++)
         assert(!memcmp(h.inbox[i].buf, full, sizeof(full)));
     assert(!host_inbox_coalesce(&h, full, sizeof(full)));          /* a real reply is never merged */
