@@ -164,7 +164,7 @@ try:
             a = os.open(path, os.O_WRONLY | os.O_APPEND)
             expect(cell, 'O_APPEND write after the error', call(os.write, a, b'a'), 1)
             expect(cell, 'it lands at the new end', (call(lambda: os.fsync(a) or 0), os.path.getsize(path)), (0, size + 1))
-            os.close(a)
+            expect(cell, 'close of the appender', call(lambda: os.close(a) or 0), 0)
             expect(cell, 'close', call(lambda: closefd('fd') or 0), 0)
             continue
         size = 2 * BLK if cell in ('below-read', 'kept') else len(old)  # below-read: the give-up lies past the published size (K201)
