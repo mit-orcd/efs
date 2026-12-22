@@ -17,7 +17,9 @@ root = Path(__file__).resolve().parents[1]
 for f, prog in (('src/server/efsd.c', 'efsd'), ('efs_fuse', 'efs-fuse')):
     s = csrc.module('efs_fuse') if f == 'efs_fuse' else (root / f).read_text()
     m = s[s.index('int main(int argc, char **argv)'):]
-    assert '#if !EFS_FAULTS\n    efs_faults_env_ignored("%s");\n#endif' % prog in m, f
+    # efs-fuse: a plain main.o linked with an EFS_FAULTS write path (tests/faults/fullwait-client) has hooks (K431 item 1)
+    call = 'if (!efs_fault_write_hold)\n        efs_faults_env_ignored("efs-fuse");' if prog == 'efs-fuse' else 'efs_faults_env_ignored("%s");' % prog
+    assert '#if !EFS_FAULTS\n    %s\n#endif' % call in m, f
 k = (root / 'src/kv/kv_compact.c').read_text()
 a, b = k.index('#if EFS_FAULTS'), k.index('#else\n#define compact_maybe_die()')
 assert 'getenv("EFS_FAULT_COMPACT_DIE")' in k[a:b]
