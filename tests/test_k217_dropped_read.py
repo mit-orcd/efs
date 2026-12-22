@@ -92,14 +92,14 @@ try:
         assert ran == 'EIO' and 'fault-give-up' in w.text(), f'{how}: SETUP: fsync() {ran}, no record given up'
 
         reads(fd, stored, x, f'{how}: writing descriptor')
-        assert result(os.pwrite, fd, x, 3 * BLK) == 'EIO', f'{how}: write() on the writing descriptor'
+        assert result(os.pwrite, fd, x, 3 * BLK) == 'OK', f'{how}: write() on the writing descriptor after its one EIO'
         new = os.open(path, os.O_RDWR)
         reads(new, stored, x, f'{how}: descriptor opened afterwards')
         assert os.fstat(new).st_size == 4 * BLK, f'{how}: size {os.fstat(new).st_size}'
         got = [result(os.pwrite, new, x, 0), result(os.fsync, new), result(os.close, new)]
-        assert got == ['EIO'] * 3, f'{how}: write(), fsync(), close() on a descriptor opened afterwards: {got}'
+        assert got == ['OK'] * 3, f'{how}: write(), fsync(), close() on a descriptor opened afterwards: {got}'
         got = [result(os.close, fd), result(os.close, os.open(path, os.O_RDONLY))]
-        assert got == ['EIO'] * 2, f'{how}: close() of the writing and of a later read-only descriptor: {got}'
+        assert got == ['OK'] * 2, f'{how}: close() of the writing and of a later read-only descriptor: {got}'
         side = os.open(w.path / (how + '-side'), os.O_WRONLY | os.O_CREAT, 0o644)
         stored_write(side, x, 0)
         os.close(side)
@@ -111,9 +111,9 @@ try:
         os.close(peer)
         late = os.open(path, os.O_RDONLY)
         reads(late, over + stored[PAGE:], x, f"{how}: writer's mount after the other mount's fsync()")
-        assert result(os.close, late) == 'EIO', f'{how}: close() after the other mount wrote'
+        assert result(os.close, late) == 'OK', f'{how}: close() after the other mount wrote'
         w.close()
-        print(f'K217 {how}: stored bytes read, errno unchanged', flush=True)
+        print(f'K217 {how}: stored bytes read, later descriptors succeed', flush=True)
     print('K217 read after a given-up write PASS')
 finally:
     c.stop_all()
