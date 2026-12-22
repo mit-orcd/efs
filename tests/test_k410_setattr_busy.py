@@ -12,7 +12,7 @@ refused PREPARE reaches the client as BUSY (STALE once inside
 host_regular_mtime, then BUSY). No daemon or mount.
 """
 from pathlib import Path
-import os, shlex, subprocess, sys, tempfile
+import os, re, shlex, subprocess, sys, tempfile
 from sanitize_env import cflags, wrap
 
 root = Path(__file__).resolve().parents[1]
@@ -28,7 +28,8 @@ def fn(src, prefix, last=False):
 parts = [fn(rpc, 'static int rpc_writer_retry_pause(', True)]
 parts += [fn(rpc, p) for p in (
     'static void rpc_forget_leader(', 'static void rpc_retry_peer(')]
-parts += ['static __thread uint64_t rpc_tl_busy_end;\n']
+# The send loop's per-thread BUSY settings, as the source declares them.
+parts += re.findall(r'^static __thread \w+ rpc_tl_busy\w*;.*\n', rpc, re.M)
 parts += [fn(rpc, p) for p in (
     'static void rpc_busy_answered(', 'static int rpc_type_mutates(',
     'static int rpc_identified(', 'static const char *rpc_req_ident(',
