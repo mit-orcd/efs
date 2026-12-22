@@ -9,7 +9,7 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K126](k/K126.md) | OPEN | no | D164 | The guard for any nlink; unlink waits for a definite outcome (D152) instead of EBUSY at 38 s; rename, link, rmdir, mkdir checked, one cell per uncovered call. |
 | [K213](k/K213.md) | OPEN | no | D164 | Fix the K122 case or pass its focused regression on the candidate host. Keep the repetition batch in the D168 beta gate and the other four cases parked under D67. |
 | [K342](k/K342.md) | OPEN | no | D164 | Fix REPORT waits and fsync failures, then pass one focused regression cell covering the batched-wait bound and the L35/K370 EIO boundary. D168 carries the 36-run series to beta. |
-| [K353](k/K353.md) | OPEN | no | D158 | Preserve EMFILE/ENFILE on startup and exercise the mapping under a low descriptor limit. |
+| [K353](k/K353.md) | FIXED | no | D158 | Preserve EMFILE/ENFILE on startup and exercise the mapping under a low descriptor limit. |
 | [K374](k/K374.md) | OPEN | no | D164 | Review conditions a–e, then land B plus write age with the red-before case, ASan and a named plan line. |
 | [K376](k/K376.md) | OPEN | no | D164 | Folded into K374's fix (fable): send 0 so the member stamps its own clock; red-before with a faked process clock, no host clock change; a plan line when its cases exist. |
 | [K377](k/K377.md) | OPEN | no | D164 | Before code: where the max rule came from (decision id or none) and where the member keeps when an explicit time was set; then in K374's fix, with the XFS comparison script. |
@@ -100,7 +100,7 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K136](k/K136.md) | VERIFY | no | Wave 1211 | Collect retired-lane markers and retire lanes when rename replaces a HASHED directory. Carries an Alpha 1.0 release-note line. |
 | [K205](k/K205.md) | VERIFY | no | Wave 1211 | Cover blocking write() with one of three members stopped, checking errno and short count. Carries an Alpha 1.0 release-note line. |
 | [K329](k/K329.md) | VERIFY | no | Wave 1211 | Find and fix the stat() EIO or EBUSY path beside an open writer under load, then pass the mounted regression. Carries an Alpha 1.0 release-note line. |
-| [K431](k/K431.md) | OPEN | no | K-row Owed (D164) | Reproduce fencing with unstored writes followed by stop --force-discard, then fix the teardown stall. |
+| [K431](k/K431.md) | FIXED | no | K-row Owed (D164) | Reproduce fencing with unstored writes followed by stop --force-discard, then fix the teardown stall. |
 | [K432](k/K432.md) | FIXED | no | K-row Owed (D164) | Measure the adjacent working and failing TMPDIR lengths for the stop-control endpoint, then fix mount startup. |
 
 ## Test reliability
