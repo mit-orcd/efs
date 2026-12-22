@@ -1,4 +1,4 @@
-/* K457 cells: LD_PRELOAD shim for efsd. While the file $EFS_EIO_ARM holds a directory, access(), open() and mkdir()
+/* K457 cells: LD_PRELOAD shim for efsd. While the file $EFS_EIO_ARM holds directories (one per line), access(), open() and mkdir()
  * of a path under it fail with EIO, as on a store root whose file system errors. Everything else passes through. */
 #define _GNU_SOURCE
 #include <dlfcn.h>
@@ -27,10 +27,16 @@ static int failing(const char *path)
     if (n <= 0)
         return 0;
     root[n] = '\0';
-    if (strncmp(path, root, (size_t)n) || path[n] != '/')
-        return 0;
-    dprintf(2, "k457-shim: EIO %s\n", path);   /* the daemon's log shows which calls met the bad root */
-    return 1;
+    for (char *line = root; line && *line;) {   /* one failing directory per line */
+        char *end = strchr(line, '\n');
+        size_t len = end ? (size_t)(end - line) : strlen(line);
+        if (len && !strncmp(path, line, len) && path[len] == '/') {
+            dprintf(2, "k457-shim: EIO %s\n", path);   /* the daemon's log shows which calls met the bad root */
+            return 1;
+        }
+        line = end ? end + 1 : NULL;
+    }
+    return 0;
 }
 
 int access(const char *path, int mode)
