@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """K299: recovery keeps a root's barrier history when the only fragments it misses belong to deleted files.
 
-Three fault-build members and one mount; node 3 is SIGKILLed and restarted. Cases (argv, default all):
+Three fault-build members (which host every metadata group) and one mount; node 3 is SIGKILLed and restarted. Cases (argv, default all):
   deleted  the K297 shim holds the metadata-phase proof inside pread(); files of that inventory page are unlink()ed and
            reclaimed, then released. Asserted: superseded fragments, no void. Red on devel (rv_mark voids first).
            The sequence is scripts/evidence/k297/recovery_race.py's inventory case.
@@ -9,6 +9,8 @@ Three fault-build members and one mount; node 3 is SIGKILLed and restarted. Case
            the void line precedes the crash line, so the history was forgotten durably before the mark.
   count    the same removal, recovery runs through: one question, one void, every fragment marked.
   packed   small files are packed while the proof is held: their inodes live, so the history is voided as before.
+  unhosted six members, the deleted sequence on member 6: a member that does not host the inode's group still voids,
+           as on devel. Printed only, never a failure: the behaviour is unchanged.
 Every case prints fsync() and read() of a live file after recovery.
 NOTRUN (77) without FUSE, as root, or without tests/faults/efsd."""
 import os, re, shutil, signal, subprocess, sys, tempfile, time
@@ -72,7 +74,8 @@ def run(case, work, so, bad):
     env = {n: v for n, v in os.environ.items() if not n.startswith('EFS_FAULT_')}
     env.update(EFS_FAULT_PACK_INTERVAL_MS='200', EFS_FAULT_PACK_COMPACT_IDLE_S='1000000',
                EFS_FAULT_PACK_MIN_AGE_MS='15000' if case == 'packed' else '1000000000')
-    c = k.Cluster(work, case, [1, 2, 3], env)
+    v = 6 if case == 'unhosted' else 3  # the member that is killed and recovers
+    c = k.Cluster(work, case, list(range(1, v + 1)), env)
     shim = work / f'shim-{case}'
     shim.mkdir()
     hooked = dict(LD_PRELOAD=str(so), K297_DIR=str(shim))
@@ -84,52 +87,55 @@ def run(case, work, so, bad):
         c.start(3, join=1)
         for i in (1, 2, 3):
             c.wait_log(i, r'raft-host: formed: 3 members')
+        for i in range(4, v + 1):
+            c.start(i, join=1)
+            c.wait_log(i, rf'raft-host: up raft_id={i - 1} n={i} formed', timeout=60)
         m = k.Mount(c, 1, f'mnt-{case}')
         size = 3000 if case == 'packed' else 300000
-        names = [f'f{n}' for n in range(8)]
+        names = [f'f{n}' for n in range(16 if v == 6 else 8)]
         owner = {}
         for n in names:
-            before = frags(c, 3)
+            before = frags(c, v)
             put(m, n, size)
-            for p in frags(c, 3) - before:
+            for p in frags(c, v) - before:
                 owner[p] = n
-        total = len(frags(c, 3))
-        c.stop(3, sig=signal.SIGKILL)
+        total = len(frags(c, v))
+        c.stop(v, sig=signal.SIGKILL)
         keep = names[0]
         if case in ('needed', 'count'):
             gone = sorted(owner)
             assert gone, 'node 3 holds no fragment'
             for p in gone:
                 os.unlink(p)
-            c.restart(3, extra_env={'EFS_FAULT_CRASH': 'recovery-marked'} if case == 'needed' else {})
+            c.restart(v, extra_env={'EFS_FAULT_CRASH': 'recovery-marked'} if case == 'needed' else {})
         else:
             # The local scan reads each file once; the next read is the metadata phase.
             (shim / 'read-match').write_text(f'{total} /data/exports/\n')
-            c.restart(3, extra_env=hooked)
+            c.restart(v, extra_env=hooked)
             target = wait('metadata proof held', held)
-            assert 'recovery: phase metadata' in c.last_run(3)
+            assert 'recovery: phase metadata' in c.last_run(v)
             keep = owner.get(target, names[0])
-            if case == 'deleted':
+            if case in ('deleted', 'unhosted'):
                 for n in names:
                     if n != keep:
                         os.unlink(m.path / n)
                 deadset = {p for p, n in owner.items() if n != keep}
-                wait('node 3 reclaimed the deleted files', lambda: not (deadset & frags(c, 3)))
+                wait(f'node {v} reclaimed the deleted files', lambda: not (deadset & frags(c, v)))
             else:
-                wait('node 3 reclaimed the packed chunks', lambda: not ((set(owner) - {target}) & frags(c, 3)))
+                wait('node 3 reclaimed the packed chunks', lambda: not ((set(owner) - {target}) & frags(c, v)))
             (shim / 'read-release').touch()
 
         if case == 'needed':
-            c.wait_log(3, r'fault: injected crash at recovery-marked', timeout=120)
-            log = c.last_run(3)
+            c.wait_log(v, r'fault: injected crash at recovery-marked', timeout=120)
+            log = c.last_run(v)
             check(log, case, bad)
             v = re.search(VOID, log)
             if not v or v.start() > log.index('fault: injected crash at recovery-marked'):
                 bad.append('needed: no durable void before the first mark')
-            c.stop(3, sig=signal.SIGKILL)
-            c.restart(3)
-        c.wait_log(3, r'recovery: verified in \d+ ms|recovery: FAILED', timeout=120)
-        log = c.last_run(3)
+            c.stop(v, sig=signal.SIGKILL)
+            c.restart(v)
+        c.wait_log(v, r'recovery: verified in \d+ ms|recovery: FAILED', timeout=120)
+        log = c.last_run(v)
         n = check(log, case, bad)
         voids, asks = len(re.findall(VOID, log)), len(re.findall(ASK, log))
         print(f'REC {case} superseded={n["superseded"]} marked={n["marked"]} void-lines={voids} question-lines={asks}',
@@ -142,6 +148,11 @@ def run(case, work, so, bad):
         elif case == 'count':
             if n['marked'] != len(gone) or len(gone) < 2 or voids != 1 or asks != 1:
                 bad.append(f'count: {len(gone)} removed, marked={n["marked"]} voids={voids} questions={asks}')
+        elif case == 'unhosted':
+            hit = re.search(ASK + r' \(invalid argument\)', log, re.I)
+            print('REC unhosted: ' + (f'member {v} does not host the inode\'s group: history voided, as on devel (unchanged '
+                  'behaviour, not a failure)' if hit and voids else 'not reached: every inode asked about was hosted here'),
+                  flush=True)
         elif case == 'packed':
             if not voids:
                 bad.append('packed: a live file\'s packed fragment did not void the history')
@@ -162,7 +173,7 @@ def main():
     subprocess.run(['gcc', '-O2', '-Wall', '-shared', '-fPIC', '-o', str(so), str(ROOT / 'scripts/evidence/k297/shim.c'),
                     '-ldl', '-pthread'], check=True)
     bad = []
-    for case in sys.argv[1:] or ['deleted', 'needed', 'count', 'packed']:
+    for case in sys.argv[1:] or ['deleted', 'needed', 'count', 'packed', 'unhosted']:
         run(case, work, so, bad)
     for msg in bad:
         print('FAIL', msg)
