@@ -57,3 +57,18 @@ The user approved the permanent deletion in the tech lead's session, once the co
 ## Sanitizer baseline (Astra, wave 1486)
 
 `tests/sanitizer_check.sh` unchanged at `0082648bb`, building its own tree. ASan on fcstor006: 149 of 149 PASS in 979 s. TSan on node9901: 137 PASS, `tsan_tsd_destructor` NOTRUN, 1,235 s. `session_latch` counts only once its repair (`61a341d26`) is on devel. This is the before-figure for the next full sweep.
+
+## Astra's hand-over (wave 1488, D185)
+
+Received from fable: kept host paths, every checkout and ref, and the hashes of the local outputs (outside Git, `review-20261217/in/astra-handover/`). Nothing on a host is removed; a list with exact paths goes to the user later, after a look at which paths still exist. One run is still going: the M2 matrix on fcstor009, whose stores `/data1/{12,13,14}/m2-sol-meta-4227` stay.
+
+What is not on devel, and where it goes:
+
+- The D173 bundle `9bde99eae`: the metadata session's input.
+- The K456 bundle `d263e377b`: the input of `claude/fix-k456`, reviewed there.
+- The measurement scripts: `claude/astra-scripts-675` at `d242cf857`, waiting for the user's yes.
+- The sanitizer sweep tool `0082648bb` (+235/-57 lines): not taken. The baseline of today ran with the existing `tests/sanitizer_check.sh`; the bundle is kept.
+- The K457 bundle `50039ce8f`: superseded by the merged fix.
+- T1, first part with a test file (thread 694): input for T1 when `write.c` is free.
+- The metadata-only phases and GETCHUNKS patches (thread 692), the M4 checkpoint `5699fb121` and the M2 checkout `eb916bf7e`: input for the metadata optimization, which comes after the full store (D184).
+- The A11-COPY trace: its trace is not valid on a mixed layout; not used.
