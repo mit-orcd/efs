@@ -90,14 +90,14 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | Row | State | Blocks alpha | Release basis | Close when |
 |---|---|---|---|---|
 | [K031](k/K031.md) | VERIFY | no | Wave 1211 | Gate an RDMA mount that daemonizes and checks stat(), mkdir(), write() and read-back. |
-| [K042](k/K042.md) | VERIFY | no | Wave 1211 | Hold a shard BUSY through the 20 s budget on a healthy quorum and assert exit code and reason. |
+| [K042](k/K042.md) | VERIFIED | no | Wave 1211 | done: unit cases in test_session_cleanup_cli.py and the mounted busy cell |
 | [K055](k/K055.md) | VERIFIED | no | Wave 1211 | Run the slow-member fsync regression cell over real RDMA. |
 
 ## Product
 
 | Row | State | Blocks alpha | Release basis | Close when |
 |---|---|---|---|---|
-| [K136](k/K136.md) | VERIFY | no | Wave 1211 | Collect retired-lane markers and retire lanes when rename replaces a HASHED directory. Carries an Alpha 1.0 release-note line. |
+| [K136](k/K136.md) | VERIFY | no | Wave 1211 | test_k136_replica_digest.py green on current devel with 4 runs at once; the leak moved to K454. |
 | [K205](k/K205.md) | VERIFY | no | Wave 1211 | Cover blocking write() with one of three members stopped, checking errno and short count. Carries an Alpha 1.0 release-note line. |
 | [K329](k/K329.md) | VERIFY | no | Wave 1211 | Find and fix the stat() EIO or EBUSY path beside an open writer under load, then pass the mounted regression. Carries an Alpha 1.0 release-note line. |
 | [K431](k/K431.md) | FIXED | no | K-row Owed (D164) | Reproduce fencing with unstored writes followed by stop --force-discard, then fix the teardown stall. |
@@ -116,7 +116,7 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K440](k/K440.md) | FIXED | no | Fable, Dec 22 | unmount does not wait on the open-retry worker's 100 ms sleep: wake on append due or stop |
 | [K441](k/K441.md) | CLOSED | no | Fable, Dec 22 | stated limit (P50): NOFLUSH would keep record locks after close(), red 5 of 5 |
 | [K442](k/K442.md) | CLOSED | no | Fable, Dec 22 | not a defect: the fixture killed the client mid-unmount; D150/K402 |
-| [K443](k/K443.md) | OPEN | no | Fable, Dec 22 | statfs's f_bavail never exceeds what fsync() can store: the backing guard taken into account |
+| [K443](k/K443.md) | FIXED | no | Fable, Dec 22 | mounted run near a full backing file system (K350 case B): f_bavail near 0 when fsync() returns ENOSPC |
 | [K444](k/K444.md) | OPEN | no | Fable, Dec 22 | an unmount that waits prints what it waits for when the wait starts and on each change |
 | [K446](k/K446.md) | FIXED | no | Fable, Dec 22 | a fenced mount's read() returns EIO, also on a descriptor opened before the fence (D92) |
 | [K447](k/K447.md) | FIXED | no | Fable, Dec 22 | role and term change records are never dropped by the telemetry queue |
@@ -126,3 +126,5 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K451](k/K451.md) | OPEN | no | User, Dec 22 (D180) | touch of the mount's top directory needs write permission or ownership |
 | [K452](k/K452.md) | OPEN | no | Fable, Dec 22 | client.sh stop reaches the mount with no metadata leader |
 | [K453](k/K453.md) | OPEN | no | Fable, Dec 22 | a give-up at unmount prints the session uuid and the fence command |
+| [K454](k/K454.md) | OPEN | no | Fable, Dec 22 | no row or inode number of a removed directory stays in the metadata store; metadata track |
+| [K455](k/K455.md) | OPEN | no | D180; fable, Dec 22 | listing the mount's top directory needs read permission on it |
