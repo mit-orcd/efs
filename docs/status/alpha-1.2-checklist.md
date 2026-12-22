@@ -138,3 +138,4 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K463](k/K463.md) | OPEN | no | fable, Dec 22 | a bound for the metadata block cache of the whole store; alpha 1.4, measurement first |
 | [K464](k/K464.md) | OPEN | no | fable, Dec 22 | The unmount total also counts the chunks fsync() marks; red unit first. |
 | [K465](k/K465.md) | OPEN | no | fable, Dec 22 | A name lookup answered BUSY ends by time without progress, not after 16 tries; red unit first. |
+| [K466](k/K466.md) | OPEN | unstated | fable, Dec 22 | RELEASE ends with EIO on slow drives; first show whether bytes are missing, by a read-back of known bytes. |
