@@ -51,5 +51,5 @@
 The user approved the permanent deletion in the tech lead's session, once the corrected evidence page (b3c3ef995) was on devel; it landed in wave 1476. List: 52 exact paths, 605.1 GiB. Each path is checked again right before its removal: owner, no link, no mount, no process.
 
 - fcstor004: 10 of 10 removed, 69,698,211,840 bytes, none skipped.
-- fcstor003 (41 paths): waits, the host is held alone for a K264 speed measurement.
+- fcstor003: 41 of 41 removed, 579,972,526,080 bytes, none skipped; started by itself after the K264 measurement gave the host back. A second look found none of the 41 paths.
 - Shared ORCD home (1 source tree): unused on 12 hosts; waits for the same check on fcstor013, which refuses sessions at the moment.
