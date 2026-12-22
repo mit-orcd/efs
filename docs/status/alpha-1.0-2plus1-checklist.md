@@ -548,14 +548,14 @@ Historical October 22 legend (retained):
 | K422 | a file of 16 KiB + 1 B to 64 KiB takes three 69,632 B fragment files, 3.19 to 12.7 times its size; the second data fragment is all zeros | data layout, small files above the packing threshold | OPEN | no | [K422](k/K422.md) |
 | K423 | a burst of small files takes up to 26 times its settled space until the packer catches up, so write() or close() can meet ENOSPC or a quota that the settled data would fit | space accounting, small-file packing lag | OPEN | no | [K423](k/K423.md) |
 | K424 | eight readers are slower on eight files than on one shared file: 0.764 GiB/s in one directory, 1.155 in eight, against 1.404 GiB/s on one file (RDMA, 64 KiB reads) | client read path, many files | OPEN | no | [K424](k/K424.md) |
-| K425 | a mount started right after umount of the same mount point returned can fail with 'cannot establish safe-stop control channel' while the old efs-fuse is still exiting | client mount lifecycle | OPEN | no | [K425](k/K425.md) |
-| K426 | posix_fallocate() past the room claimed by another mount returned 0 on devel where ENOSPC was expected (test_b6_room_claimant, once) | space accounting, cross-mount room claims | OPEN | no | [K426](k/K426.md) |
+| K425 | a mount started right after umount of the same mount point returned can fail with 'cannot establish safe-stop control channel' while the old efs-fuse is still exiting | client mount lifecycle | FIXED | no | [K425](k/K425.md) |
+| K426 | posix_fallocate() past the room claimed by another mount returned 0 on devel where ENOSPC was expected (test_b6_room_claimant, once) | space accounting, cross-mount room claims | FIXED | no | [K426](k/K426.md) |
 | K427 | unlink(), rmdir(), rename(), mkdir() and the first stat() of a file, and read() during a copy, sometimes take one heartbeat (about 50 ms) instead of about 1 ms | metadata and read latency, commit propagation | OPEN | no | [K427](k/K427.md) |
 | K428 | a write ticket the server admitted stays "putting" for good when the client loses the admit answer: 8 to 12 tickets per 4 lost answers outstanding at unmount, never settled | put ticket ledger, client admit path | CLOSED | no | [K428](k/K428.md) |
 | K429 | after a permanent admit failure the mounted client retries the failed flush without end and without pause (about 1,260 times a second with a fault hook); the caller is told EIO correctly | client flush retry, put admission | OPEN | no | [K429](k/K429.md) |
 | K430 | test_bench_cli fails on a slow disk: its 50 ms data window must hold more than one read | test, timing assumption | OPEN | no | [K430](k/K430.md) |
 | K431 | after its session is fenced, a mount cannot be stopped with client.sh stop or --force-discard; only SIGTERM to efs-fuse ends it | client teardown and the stop tool, after an operator fence | OPEN | no | [K431](k/K431.md) |
-| K432 | efs-fuse refuses to mount with 'cannot establish safe-stop control channel' when $TMPDIR is too long for its control socket path | client mount start, stop-control endpoint | OPEN | no | [K432](k/K432.md) |
+| K432 | efs-fuse refuses to mount with 'cannot establish safe-stop control channel' when $TMPDIR is too long for its control socket path | client mount start, stop-control endpoint | FIXED | no | [K432](k/K432.md) |
 | K433 | make_test_summary.sh cannot pass test-long's fault-unit lines: it runs make -n lines outside make, so test-fault-units' exports and prerequisites are lost | test runner (G part 1) | OPEN | no | [K433](k/K433.md) |
 | K434 | metadata_route_smoke aborts on its first LOOKUP reply: it expects the size of a smaller reply structure | test tool, wire structure size | FIXED | no | [K434](k/K434.md) |
 | K435 | a storage member keeps one small seal file for every client session ever fenced or closed, and never removes it | storage member, session seal files, space and start-up work | OPEN | no | [K435](k/K435.md) |
@@ -563,7 +563,7 @@ Historical October 22 legend (retained):
 | K437 | test_bench_cli --smoke fails on Linux: a failing fsync stops efs-bench at store open, before the BENCH_FAIL line the test expects | test, benchmark failure report | FIXED | no | [K437](k/K437.md) |
 | K438 | a chunk retained under put quota backpressure is dropped: close() and unmount report nothing, the bytes are in no store and no line names them (1 round in 263) | client write path, data loss without an error | CLOSED | no | [K438](k/K438.md) |
 
-Current counts: 14 FIXED / 240 VERIFIED / 34 VERIFY / 13 CLOSED / 9 DECIDED / 128 OPEN (438 rows).
+Current counts: 17 FIXED / 240 VERIFIED / 34 VERIFY / 13 CLOSED / 9 DECIDED / 125 OPEN (438 rows).
 <!-- K-REGISTER:END -->
 
 

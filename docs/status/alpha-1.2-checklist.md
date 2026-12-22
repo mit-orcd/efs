@@ -24,7 +24,7 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K412](k/K412.md) | OPEN | no | D164 | the red; then a barrier-free time-only record published with the next REPORT on times-fix's age mechanism (age 0 = member's now), after times-fix lands; a client-clock stamp is not a fix (K376). |
 | [K417](k/K417.md) | OPEN | no | D164 | the caller map naming the wait for each tier; no fix before that. |
 | [K423](k/K423.md) | OPEN | no | D164 | pack on arrival or pace small creates to the packer; the ENOSPC case shown on a mount; conditions per figure. |
-| [K425](k/K425.md) | OPEN | no | D164 | a reproducer (umount, then mount at once, in a loop) and the fix, either in efs_stop_start or by umount waiting for the exit. |
+| [K425](k/K425.md) | FIXED | no | D164 | a reproducer (umount, then mount at once, in a loop) and the fix, either in efs_stop_start or by umount waiting for the exit. |
 | [K429](k/K429.md) | OPEN | no | D164 | bounded, paced retry with a cell counting retries per second under a permanent admit failure (red-before on base). |
 | [K435](k/K435.md) | OPEN | no | Fable, Dec 21 | seal files counted after many mounts, then removed under a proof that no late PUT of the session can arrive. |
 
@@ -65,7 +65,7 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K393](k/K393.md) | VERIFY | no | D164 | Which deadline (constant, value, where set); for a sample of the 2,025 single-attempt cases, how long the third member took to answer that PUT and where. No deadline is raised as a fix. |
 | [K397](k/K397.md) | OPEN | no | D164 | K395's cause (this row's EIO); the retry figures for the title's minutes; the overshoot past 30 s goes to K417. |
 | [K399](k/K399.md) | VERIFY | no | D164 | the mounted face (no hook yet) and the effect on K367 after. |
-| [K426](k/K426.md) | OPEN | no | D164 | rerun test_b6_room_claimant alone in a loop on one host to get the rate; trace which claim succeeded and whether the bytes fit. |
+| [K426](k/K426.md) | FIXED | no | D164 | rerun test_b6_room_claimant alone in a loop on one host to get the rate; trace which claim succeeded and whether the bytes fit. |
 | [K427](k/K427.md) | OPEN | no | D164 | the path K89's fix does not cover, or a regression; per-call samples, and leader placement held the same between TCP and RDMA. |
 
 ## Limits documented in 1.0 and follow-up
@@ -101,7 +101,7 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K205](k/K205.md) | VERIFY | no | Wave 1211 | Cover blocking write() with one of three members stopped, checking errno and short count. Carries an Alpha 1.0 release-note line. |
 | [K329](k/K329.md) | VERIFY | no | Wave 1211 | Find and fix the stat() EIO or EBUSY path beside an open writer under load, then pass the mounted regression. Carries an Alpha 1.0 release-note line. |
 | [K431](k/K431.md) | OPEN | no | K-row Owed (D164) | Reproduce fencing with unstored writes followed by stop --force-discard, then fix the teardown stall. |
-| [K432](k/K432.md) | OPEN | no | K-row Owed (D164) | Measure the adjacent working and failing TMPDIR lengths for the stop-control endpoint, then fix mount startup. |
+| [K432](k/K432.md) | FIXED | no | K-row Owed (D164) | Measure the adjacent working and failing TMPDIR lengths for the stop-control endpoint, then fix mount startup. |
 
 ## Test reliability
 
