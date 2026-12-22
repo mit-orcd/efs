@@ -99,6 +99,12 @@ static int efs_fuse_create_resume_wait(struct efs_client_create_request *request
     return rc;
 }
 
+static void k406_unfound_log(const char *name, efs_ino_t parent, unsigned rounds)
+{
+    fprintf(stderr, "create %s failed (EIO): the server reports a name the lookup does not find: parent=%llu rounds=%u\n",
+            name, (unsigned long long)parent, rounds);
+}
+
 int efs_fuse_create_at(fuse_ino_t parent_ino, const char *name,
                               mode_t mode, struct fuse_file_info *fi,
                               efs_ino_t *out_ino, struct efs_inode *created)
@@ -136,6 +142,7 @@ again: /* K406: the name answered EXIST and was gone at the lookup: a new create
     create_rc=efs_pending_create_alloc(end,&pending_create);
     if(create_rc!=EFS_OK) {
         fprintf(stderr,"create %s failed (no pending-create slot efs_rc=%d)\n",name,create_rc);
+        if(gone)k406_unfound_log(name,parent.ino,gone);
         return fuse_create_wait_errno(create_rc,parent.ino,name);
     }
     efs_client_rpc_set_deadline_ms(end);
@@ -182,6 +189,8 @@ again: /* K406: the name answered EXIST and was gone at the lookup: a new create
     }
     if (create_rc != EFS_OK) {
         int e = fuse_create_wait_errno(create_rc, parent.ino, name);
+        if (gone && e == -EIO)
+            k406_unfound_log(name, parent.ino, gone);
         if (e == -EEXIST && fi && !(fi->flags & O_EXCL)) {
             struct efs_inode exist;
             int lrc = EFS_OK;
@@ -192,14 +201,18 @@ again: /* K406: the name answered EXIST and was gone at the lookup: a new create
                 if (lrc == EFS_ERR_NOT_FOUND && refused) {
                     unsigned pause = gone ? 1000u << (gone < 7 ? gone - 1 : 6) : 0;
                     if (stats_now_ms() + pause / 1000 >= end) {
-                        fprintf(stderr, "create %s failed (EIO): the server reports a name the lookup does not find: parent=%llu rounds=%u\n",
-                                name, (unsigned long long)parent.ino, gone + 1);
+                        k406_unfound_log(name, parent.ino, gone + 1);
                         return -EIO;
                     }
                     if (pause)
                         usleep(pause);
                     gone++;
                     goto again;
+                }
+                /* EXIST the server did not record: that create's outcome is unknown, so no new one. */
+                if (lrc == EFS_ERR_NOT_FOUND) {
+                    k406_unfound_log(name, parent.ino, gone + 1);
+                    return -EIO;
                 }
                 if (lrc == EFS_OK)
                     break;
