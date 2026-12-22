@@ -131,3 +131,5 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K456](k/K456.md) | OPEN | no | fable, Dec 22 | a snapshot transfer starts again whenever the leader takes a newer image |
 | [K457](k/K457.md) | OPEN | no | fable, Dec 22 | a failed look at a store root is taken for absent; a PUT can write a second copy |
 | [K458](k/K458.md) | OPEN | no | coordinator, Dec 22 | stat() can show the old mode for 50 ms after another mount's chmod(); red on devel |
+| [K459](k/K459.md) | OPEN | no | fable, Dec 22 | fsync() keeps returning EIO on a growing file after its kept bytes were stored; red cells kept, below-read |
+| [K460](k/K460.md) | OPEN | no | fable, Dec 22 | a mount keeps up to 62 connections per member; bounded by use, idle ones returned (1.1) |
