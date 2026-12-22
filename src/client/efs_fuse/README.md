@@ -18,7 +18,7 @@ Symptom → file → tests (`python3 scripts/tests_for.py client/efs_fuse.<file>
 
 | Symptom or change | File | Header | Holds | Tests |
 |---|---|---|---|---|
-| Crash handler, stats text, feature flags, virtual inodes, invalidation thread, the `.find` directory, query credentials, DAC and permission helpers | `support.c` | `support.h` | `t_req`, `g_fuse_se` | `.support` (8) |
+| Crash handler, stats text, feature flags, virtual inodes, invalidation thread, the `.find` directory, query credentials, DAC and permission helpers | `support.c` | `support.h` | `t_req`, `g_fuse_se` | `.support` (9) |
 | `.find/<term>` query results: fetch, per-caller match, LOOKUP intern, OPEN copy, GETATTR size, slots, the 64 MiB budget, the fetch limit, unmount clear | `find_res.c` | `find_res.h`: `find_res_intern`, `find_res_open`, `find_query_fill_stat`, `find_query_read`, `find_res_clear` | the result table (`static`, private with its mutex and byte count; slots are never handed out) | `.find_res` (3; `tests/test_find_res_interface.c` links the real `find_res.c`) |
 | LOOKUP memo, GETATTR row cache, READDIR collection | `getattr.c` | `getattr.h` | `t_lookup_memo_serial`, `t_getattr_row`, `t_getattr_ino`, `struct efs_dirh` | `.getattr` (3) |
 | OPEN / CREATE references, lease acquire, retry fairness, BUSY, READ; retained last closes and their background drain | `open.c` | `open.h`: `efs_open_acquire_*`, `efs_close_note`, `efs_open_release_pending`, `efs_open_retry_pass`, `efs_client_ino_is_open`, `efs_open_retained`, `efs_open_append_*` | the open-ref table (`static`, private with its mutex; rows are never handed out), `struct efs_pending_create` | `.open` (19; `tests/test_open_interface.c` links the real `open.c`) |
@@ -86,7 +86,7 @@ stop-control standalone compile, and the selected K236 cross-mount cases.
 
 ## Tests
 
-- `python3 scripts/tests_for.py client/efs_fuse` lists all 142 rows; the dotted
+- `python3 scripts/tests_for.py client/efs_fuse` lists all 143 rows; the dotted
   forms above select one file's rows (add `--run` after `make all`).
 - Contract → case maps (Task EU): one row per operation or invariant the
   owner's header states, the case that proves it and the command that runs
