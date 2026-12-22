@@ -40,6 +40,9 @@ CLIENTS=(fcstor003 fcstor004 fcstor005 fcstor006 fcstor007 fcstor008 \
          fcstor015)
 
 say() { echo "[cluster] $*"; }
+# Needs EFS_EXCLUSIVE_HOSTS naming every server and client it acts on (1.2 tooling).
+. "$ROOT/tests/exclusive_hosts.sh"
+require_exclusive "${SERVERS[@]}" "${CLIENTS[@]}"
 
 usage() {
     echo "usage: $0 stop|start|restart [--clients] [--perf] [--strace] [--fresh]" >&2
@@ -168,7 +171,7 @@ start_servers() {
     local fresh=""
     [ "$WANT_FRESH" = 1 ] && fresh="--fresh"
     EFSD_ENV='EFS_TRANSPORT=rdma EFS_RAFT_OBS=1' \
-        EFSD_ARGS="$args" bash tests/roll_efsd.sh --all $fresh || return 1
+        EFSD_ARGS="$args" bash tests/roll_efsd.sh --all $fresh 1 2 3 4 || return 1
     # The recorder starts after listen, so the count inside roll can
     # still be 0. Check once roll has returned.
     dir=$(mktemp -d)

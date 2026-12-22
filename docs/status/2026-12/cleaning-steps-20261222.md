@@ -55,3 +55,5 @@ These scripts date from before hosts were shared. Do not run them on a shared ho
 Rows 1 to 3 remove by a value an environment variable can change, and nothing in the script checks it. Of these, `W23_STORE` can point at another run's data; `EFS_K205B_RM` and `EFS_RUN_RM` choose the program that removes the script's own `work`. Rows 5 to 9 kill or remove by fixed name on hosts that other runs share. Row 6 deletes every run's `_delete` trees by design, which is a deliberate wipe but not scoped to one run.
 
 Not verified: the `scripts/evidence/d25/*` and `k256` `$R`/`$S`/`$W` values; most of `scripts/evidence/` beyond the rows listed.
+
+- Stop by recorded pid is the lasting form of the kill steps above (pkill/killall by name or argv substring is the stopgap); a 1.2 tooling item.

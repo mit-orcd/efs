@@ -180,6 +180,11 @@ def main():
     if not sys.platform.startswith('linux') or not k.fuse_ok():
         print('NOTRUN: Linux FUSE and a fault-enabled client are required')
         return 77
+    # The hold hook (src/client/write.c, #if EFS_FAULTS) is absent from a plain efs-fuse: every iteration would wait its 6 s for a
+    # hold that never comes and end 'notreached-take'. Say so before the cluster starts.
+    if b'EFS_FAULT_U1_HOLD' not in k.FUSE.read_bytes():
+        print('NOTRUN: needs EFS_FAULTS build (efs-fuse has no EFS_FAULT_U1_HOLD hook); make fault-gate-bins')
+        return 77
     work, out = a.work.resolve(), a.out.resolve()
     if work.parent != Path(tempfile.gettempdir()).resolve() or not work.name.startswith('efs-K249-'):
         ap.error('--work must be a fresh efs-K249-* tree directly under TMPDIR')
