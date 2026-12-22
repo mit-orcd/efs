@@ -13,6 +13,10 @@ struct efs_telemetry *efs_telemetry_start(efs_telemetry_render render);
 void efs_telemetry_submit(struct efs_telemetry *, const void *, size_t);
 void efs_telemetry_printf(struct efs_telemetry *, const char *, ...)
     __attribute__((format(printf, 2, 3)));
+/* K447: rare event records (role and term changes): never dropped for a busy mailbox lock or a full mailbox; the
+ * caller waits (the lock is held only for a copy, a full mailbox for at most 1 s of a blocked sink). Not for hot paths. */
+void efs_telemetry_event(struct efs_telemetry *, const char *, ...)
+    __attribute__((format(printf, 2, 3)));
 /* Routine daemon lines (K79: drop-in for fprintf(stderr, ...), formatted on the
  * calling thread, written by the reporter) share the active host reporter.
  * Critical events and processes without a reporter (startup before the host

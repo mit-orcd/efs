@@ -22,6 +22,8 @@
 /* After stop, pending records get this long on a sink that accepts them; a
  * sink that stays blocked never holds the stop longer. */
 #define DRAIN_NS 200000000ull
+/* K447: an event record waits at most this long for a free slot (a sink blocked for longer drops it, counted). */
+#define EVENT_ROOM_NS 1000000000ull
 struct telemetry_item {
     unsigned kind;
     size_t bytes;
@@ -30,6 +32,7 @@ struct telemetry_item {
 struct efs_telemetry {
     pthread_mutex_t mu;
     pthread_cond_t cv;
+    pthread_cond_t room; /* K447: the reporter took a record out; an event record waits on it for a free slot */
     pthread_t tid;
     int fd, stop, pending, inflight, timestamps, socket_sink;
     uint64_t deadline_ns;
@@ -136,6 +139,7 @@ static void *report(void *arg)
         r->head = (r->head+1) % SLOTS;
         r->pending--;
         r->inflight = 1;
+        pthread_cond_signal(&r->room);
         pthread_mutex_unlock(&r->mu);
         FILE *f = fmemopen(output, sizeof(output), "w");
         if (!f) { __atomic_add_fetch(&r->errors, 1, __ATOMIC_RELAXED); goto done; }
@@ -180,11 +184,13 @@ struct efs_telemetry *efs_telemetry_start(efs_telemetry_render render)
     r->render = render;
     if (pthread_mutex_init(&r->mu, NULL)) goto fail_fd;
     if (pthread_cond_init(&r->cv, NULL)) goto fail_mu;
-    if (pthread_create(&r->tid, NULL, report, r)) goto fail_cv;
+    if (pthread_cond_init(&r->room, NULL)) goto fail_cv;
+    if (pthread_create(&r->tid, NULL, report, r)) goto fail_room;
     pthread_rwlock_wrlock(&binding_mu);
     if (!bound) bound = r;
     pthread_rwlock_unlock(&binding_mu);
     return r;
+fail_room: pthread_cond_destroy(&r->room);
 fail_cv: pthread_cond_destroy(&r->cv);
 fail_mu: pthread_mutex_destroy(&r->mu);
 fail_fd: close(r->fd); free(r); return NULL;
@@ -193,13 +199,23 @@ fail_fd: close(r->fd); free(r); return NULL;
 /* BLOCK: routine lines from many threads (efs_telemetry_log) wait for the
  * mailbox lock, which no thread holds across I/O or a wait: only a copy in
  * or out. The pump's periodic records and printf lines keep the trylock and
- * never wait. */
+ * never wait. block 2 (K447, events: efs_telemetry_event) also waits, at most EVENT_ROOM_NS, for a free slot
+ * instead of dropping on a full mailbox. */
 static void enqueue(struct efs_telemetry *r, unsigned kind, const void *data, size_t n, int block)
 {
     if (!r) return;
     if (n > EFS_TELEMETRY_BYTES || (block ? pthread_mutex_lock(&r->mu) : pthread_mutex_trylock(&r->mu))) {
         __atomic_add_fetch(&r->overflow, 1, __ATOMIC_RELAXED);
         return;
+    }
+    if (block == 2 && r->pending == SLOTS) {
+        struct timespec until;
+        clock_gettime(CLOCK_REALTIME, &until);
+        until.tv_nsec += (long)(EVENT_ROOM_NS % 1000000000ull);
+        until.tv_sec += (time_t)(EVENT_ROOM_NS / 1000000000ull) + until.tv_nsec / 1000000000L;
+        until.tv_nsec %= 1000000000L;
+        while (r->pending == SLOTS && !stopping(r) &&
+               pthread_cond_timedwait(&r->room, &r->mu, &until) != ETIMEDOUT) {}
     }
     /* Periodic records replace only an older periodic record, never an event.
      * FIFO order of distinct records and synchronous critical events stays. */
@@ -241,6 +257,24 @@ void efs_telemetry_printf(struct efs_telemetry *r, const char *format, ...)
         return;
     }
     enqueue(r, 1, line, (size_t)n+1, 0);
+}
+
+/* K447: a rare event record (a role or term change) is never dropped for a busy lock or a full mailbox: it waits
+ * for the lock (held only for a copy) and, when the mailbox is full, for the reporter to take a record out. Only a
+ * sink blocked for longer than EVENT_ROOM_NS, or a stopping reporter, drops it, counted in the overflow line. */
+void efs_telemetry_event(struct efs_telemetry *r, const char *format, ...)
+{
+    if (!r) return;
+    char line[LINE_BYTES];
+    va_list ap;
+    va_start(ap, format);
+    int n = vsnprintf(line, sizeof(line), format, ap);
+    va_end(ap);
+    if (n < 0 || (size_t)n >= sizeof(line)) {
+        __atomic_add_fetch(&r->overflow, 1, __ATOMIC_RELAXED);
+        return;
+    }
+    enqueue(r, 1, line, (size_t)n+1, 2);
 }
 
 void efs_telemetry_log(int critical, const char *format, ...)
@@ -293,9 +327,11 @@ void efs_telemetry_stop(struct efs_telemetry *r)
     __atomic_store_n(&r->deadline_ns, mono_ns() + DRAIN_NS, __ATOMIC_RELEASE);
     __atomic_store_n(&r->stop, 1, __ATOMIC_RELEASE);
     pthread_cond_signal(&r->cv);
+    pthread_cond_broadcast(&r->room);
     pthread_mutex_unlock(&r->mu);
     pthread_join(r->tid, NULL);
     close(r->fd);
+    pthread_cond_destroy(&r->room);
     pthread_cond_destroy(&r->cv);
     pthread_mutex_destroy(&r->mu);
     free(r);

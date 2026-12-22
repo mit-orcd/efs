@@ -140,6 +140,88 @@ static void flushed(void)
     assert(seen == 24);
     efs_telemetry_flush();   /* unbound: returns at once */
 }
+/* K447: a rare event record (a role or term change) is never dropped. EMIT is efs_telemetry_event; built with
+ * -DK447_EMIT=efs_telemetry_printf (the call the raft host made) the same cases are red: records missing. */
+#ifndef K447_EMIT
+#define K447_EMIT efs_telemetry_event
+#endif
+static void *noise(void *arg)
+{
+    struct efs_telemetry *r = arg; (void)r;
+    for (int i = 0; i < 3000; i++) efs_telemetry_log(0, "noise=%d\n", i);
+    return NULL;
+}
+static int count_events(const char *text, int n)
+{
+    int seen = 0;
+    for (int i = 0; i < n; i++) { char l[48]; snprintf(l, sizeof(l), "raft-obs: g0 term %d->%d\n", i, i+1); seen += !!strstr(text, l); }
+    return seen;
+}
+/* (a) the mailbox is busy under four threads' lines (lock contention and a full queue): all 200 events arrive. */
+static void events_contended(void)
+{
+    FILE *f = tmpfile(); assert(f);
+    int saved = dup(2);
+    fflush(stderr);
+    dup2(fileno(f), 2);
+    struct efs_telemetry *r = efs_telemetry_start(render); assert(r);
+    pthread_t th[4];
+    for (int i = 0; i < 4; i++) assert(!pthread_create(&th[i], NULL, noise, r));
+    for (int i = 0; i < 200; i++) { K447_EMIT(r, "raft-obs: g0 term %d->%d\n", i, i+1); if (i % 20 == 0) usleep(1000); }
+    for (int i = 0; i < 4; i++) pthread_join(th[i], NULL);
+    efs_telemetry_flush();
+    efs_telemetry_stop(r);
+    fflush(stderr);
+    long size = lseek(fileno(f), 0, SEEK_END);
+    char *text = calloc(1, (size_t)size + 1); assert(text);
+    assert(pread(fileno(f), text, (size_t)size, 0) == size);
+    int seen = count_events(text, 200);
+    dup2(saved, 2); close(saved); fclose(f);
+    printf("K447 contended: %d of 200 event records on the sink%s\n", seen, strstr(text, "telemetry: overflow=") ? " (overflow line printed)" : "");
+    free(text);
+    assert(seen == 200);
+}
+struct drain { int fd; long after_us; char *buf; size_t used; int stop; };
+static void *drainer(void *arg)
+{
+    struct drain *d = arg;
+    usleep((useconds_t)d->after_us);
+    while (!__atomic_load_n(&d->stop, __ATOMIC_ACQUIRE)) {
+        ssize_t n = read(d->fd, d->buf + d->used, 1048576 - 1 - d->used);
+        if (n > 0) d->used += (size_t)n; else usleep(1000);
+    }
+    return NULL;
+}
+/* (b) a sink blocked while the mailbox fills with routine lines: the event waits for room and arrives once the sink
+ * is read again; the overflow count of the dropped routine lines is printed. */
+static void events_full(void)
+{
+    int fds[2], saved = dup(2);
+    assert(pipe2(fds, O_CLOEXEC|O_NONBLOCK) == 0);
+    assert(fcntl(fds[1], F_SETPIPE_SZ, 4096) == 4096);
+    char fill[4096]; memset(fill, 'X', sizeof(fill));
+    while (write(fds[1], fill, sizeof(fill)) > 0) {}
+    int fl = fcntl(fds[1], F_GETFL);
+    assert(fcntl(fds[1], F_SETFL, fl & ~O_NONBLOCK) == 0);
+    assert(dup2(fds[1], 2) == 2);
+    struct efs_telemetry *r = efs_telemetry_start(render); assert(r);
+    for (int i = 0; i < 100; i++) efs_telemetry_log(0, "routine=%d\n", i);   /* 32 slots: the rest is counted */
+    struct drain d = { fds[0], 300000, calloc(1, 1048576), 0, 0 };
+    pthread_t t; assert(!pthread_create(&t, NULL, drainer, &d));
+    K447_EMIT(r, "raft-obs: g0 term %d->%d\n", 0, 1);                       /* the mailbox is full: waits <= 1 s */
+    efs_telemetry_flush();
+    usleep(200000);
+    __atomic_store_n(&d.stop, 1, __ATOMIC_RELEASE);
+    pthread_join(t, NULL);
+    efs_telemetry_stop(r);
+    dup2(saved, 2); close(saved); close(fds[0]); close(fds[1]);
+    d.buf[d.used] = 0;
+    int seen = count_events(d.buf, 1), lost = strstr(d.buf, "telemetry: overflow=") != NULL;
+    printf("K447 full mailbox: event record %s, overflow line %s\n", seen ? "present" : "MISSING", lost ? "printed" : "not printed");
+    free(d.buf);
+    assert(seen == 1);
+    assert(lost);
+}
 int main(void)
 {
     setenv("EFS_LOG_TS","0",1);
@@ -148,6 +230,7 @@ int main(void)
     assert(dup2(unsupported,2)==2);
     assert(!efs_telemetry_start(render));
     dup2(saved,2); close(saved); close(unsupported);
+    events_contended(); events_full();
     regular(); flushed(); blocked(1, 0); blocked(0, 0); blocked(1, 1); blocked(0, 1);
     puts("telemetry: bounded concurrent producers, overflow recovery, critical fd flags, file offsets, flush and blocked stop PASS");
     return 0;
