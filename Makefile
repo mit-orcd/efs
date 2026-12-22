@@ -760,6 +760,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_create_credentials.py
 	python3 tests/test_permission_groups.py
 	python3 tests/test_chown_permissions.py
+	python3 tests/test_k450_capable.py
 	python3 tests/test_readdir_collection.py
 	python3 tests/test_readdir_source_cursor.py
 	python3 tests/test_readdir_migration_race.py

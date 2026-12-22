@@ -8,6 +8,8 @@ s=csrc.module('efs_fuse')
 m=re.search(r'(?:static )?int efs_fuse_readdir_ino\([^;]+?\n\{',s)
 a=m.start();b=s.index('\n}',a)+2
 c=re.search(r'(?:static )?int check_access\([^;]+?\n\{',s).start();d=s.index('\n}',c)+2
+ac_at=s.index('static int access_capable(')
+ac=s[ac_at:s.index('\n}\n',ac_at)+3]
 code=r'''
 #include "efs/metadata.h"
 #include "efs/protocol.h"
@@ -35,7 +37,14 @@ static int virtual_access(efs_ino_t ino){(void)ino;return 0;}
 static const struct fuse_ctx *ll_ctx(void){return &context;}
 static int fuse_stat_errno(int rc){return rc==EFS_ERR_BUSY?-EBUSY:-EIO;}
 static int caller_in_group(gid_t gid){return gid==context.gid;}
-'''+s[c:d]+r'''
+#define CAP_CHOWN 0
+#define CAP_DAC_OVERRIDE 1
+#define CAP_DAC_READ_SEARCH 2
+#define CAP_FOWNER 3
+#define CAP_FSETID 4
+/* K450: stands for /proc; here uid 0 has every capability (tests/test_k450_capable.py runs the real one). */
+static int __attribute__((unused)) caller_capable(int c,long long u,long long g){(void)c;(void)u;(void)g;return context.uid==0;}
+'''+ac+s[c:d]+r'''
 static int efs_client_stat_ino(efs_ino_t ino,struct efs_inode *p) __attribute__((unused));
 static int efs_client_stat_ino(efs_ino_t ino,struct efs_inode *p){(void)ino;local_calls++;*p=stale;return 0;}
 static int efs_client_stat_refresh(efs_ino_t ino,struct efs_inode *p) __attribute__((unused));

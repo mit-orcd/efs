@@ -920,15 +920,87 @@ int caller_in_inode_group(gid_t gid)
     return !ctx || caller_in_group(gid);
 }
 
+/* 1: id (of the initial user namespace) is mapped by this uid_map/gid_map; with id == -1, the map is the initial
+ * namespace's own. 0: it is not. -1: unreadable. */
+static int proc_id_mapped(pid_t pid, const char *map, long long id)
+{
+    char path[64], line[128];
+    snprintf(path, sizeof(path), "/proc/%ld/%s", (long)pid, map);
+    FILE *f = fopen(path, "r");
+    if (!f)
+        return -1;
+    int found = 0;
+    while (!found && fgets(line, sizeof(line), f)) {
+        unsigned long long inside, outside, count;
+        if (sscanf(line, "%llu %llu %llu", &inside, &outside, &count) != 3)
+            continue;
+        if (id < 0)
+            found = !inside && !outside && count == 4294967295ull;
+        else
+            found = (unsigned long long)id >= outside && (unsigned long long)id - outside < count;
+    }
+    fclose(f);
+    return found;
+}
+
+/* K450: may the caller do what the owner/group/other rule refused? Linux asks the calling thread's effective
+ * capability, for an inode whose ids are mapped in the thread's user namespace (capable_wrt_inode_uidgid,
+ * kernel/capability.c). uid or gid -1: that id is not asked (inode_owner_or_capable, fs/inode.c, asks the uid
+ * only). Both -1: capable(), the initial namespace. The status ids must be the request's, so a server thread
+ * acting for another user (nfsd) gets nothing. Where /proc cannot show it (pid 0: a PID namespace the mount
+ * cannot see; hidepid; the caller gone) the mount's older answer stands: uid 0. */
+int caller_capable(int cap, long long uid, long long gid)
+{
+    const struct fuse_ctx *ctx = ll_ctx();
+    if (!ctx)
+        return 0;
+    if (ctx->pid <= 0)
+        return ctx->uid == 0;
+    char path[64], line[256];
+    snprintf(path, sizeof(path), "/proc/%ld/status", (long)ctx->pid);
+    FILE *f = fopen(path, "r");
+    if (!f)
+        return ctx->uid == 0;
+    unsigned long long caps = 0, fsuid = 0, fsgid = 0, skip;
+    int have = 0;
+    while (fgets(line, sizeof(line), f)) {
+        if (sscanf(line, "Uid: %llu %llu %llu %llu", &skip, &skip, &skip, &fsuid) == 4)
+            have |= 1;
+        else if (sscanf(line, "Gid: %llu %llu %llu %llu", &skip, &skip, &skip, &fsgid) == 4)
+            have |= 2;
+        else if (sscanf(line, "CapEff: %llx", &caps) == 1)
+            have |= 4;
+    }
+    fclose(f);
+    if (have != 7)
+        return ctx->uid == 0;
+    if (fsuid != ctx->uid || fsgid != ctx->gid || !(caps >> cap & 1))
+        return 0;
+    int mapped = 1;
+    if (uid < 0 && gid < 0)
+        mapped = proc_id_mapped(ctx->pid, "uid_map", -1);
+    if (mapped > 0 && uid >= 0)
+        mapped = proc_id_mapped(ctx->pid, "uid_map", uid);
+    if (mapped > 0 && gid >= 0)
+        mapped = proc_id_mapped(ctx->pid, "gid_map", gid);
+    return mapped < 0 ? ctx->uid == 0 : mapped;
+}
+
+/* generic_permission(), fs/namei.c: what CAP_DAC_READ_SEARCH and CAP_DAC_OVERRIDE add to the mode bits. */
+static int access_capable(const struct efs_inode *ino, int mask)
+{
+    int dir = efs_mode_is_dir(ino->mode);
+    if ((dir ? !(mask & W_OK) : mask == R_OK) &&
+        caller_capable(CAP_DAC_READ_SEARCH, ino->uid, ino->gid))
+        return 1;
+    if (!dir && (mask & X_OK) && !(ino->mode & (S_IXUSR | S_IXGRP | S_IXOTH)))
+        return 0;
+    return caller_capable(CAP_DAC_OVERRIDE, ino->uid, ino->gid);
+}
+
 int check_access(const struct efs_inode *ino, uid_t uid, gid_t gid,
                         int mask)
 {
-    if (uid == 0) {
-        if ((mask & X_OK) && !efs_mode_is_dir(ino->mode) &&
-            !(ino->mode & (S_IXUSR | S_IXGRP | S_IXOTH)))
-            return -EACCES;
-        return 0;
-    }
     uint32_t perm;
     if (uid == ino->uid)
         perm = (ino->mode >> 6) & 7;        /* owner */
@@ -936,12 +1008,9 @@ int check_access(const struct efs_inode *ino, uid_t uid, gid_t gid,
         perm = (ino->mode >> 3) & 7;        /* group */
     else
         perm = ino->mode & 7;               /* other */
-    if ((mask & R_OK) && !(perm & 4))
-        return -EACCES;
-    if ((mask & W_OK) && !(perm & 2))
-        return -EACCES;
-    if ((mask & X_OK) && !(perm & 1))
-        return -EACCES;
+    if (((mask & R_OK) && !(perm & 4)) || ((mask & W_OK) && !(perm & 2)) ||
+        ((mask & X_OK) && !(perm & 1)))
+        return access_capable(ino, mask) ? 0 : -EACCES;
     return 0;
 }
 
@@ -949,10 +1018,11 @@ int check_access(const struct efs_inode *ino, uid_t uid, gid_t gid,
 int check_sticky(const struct efs_inode *dir, const struct efs_inode *victim)
 {
     const struct fuse_ctx *ctx = ll_ctx();
-    if (!(dir->mode & S_ISVTX) || !ctx || ctx->uid == 0 ||
+    if (!(dir->mode & S_ISVTX) || !ctx ||
         ctx->uid == dir->uid || ctx->uid == victim->uid)
         return 0;
-    return -EPERM;
+    /* __check_sticky(), fs/namei.c */
+    return caller_capable(CAP_FOWNER, victim->uid, victim->gid) ? 0 : -EPERM;
 }
 
 int check_sticky_name(const struct efs_inode *dir, const char *name,
@@ -1024,21 +1094,15 @@ void fill_stat_from_inode(struct stat *stbuf, const struct efs_inode *ino)
 int check_chown_perm(const struct efs_inode *ino, uid_t uid, gid_t gid)
 {
     const struct fuse_ctx *ctx = ll_ctx();
-    if (!ctx || ctx->uid == 0)
+    if (!ctx)
         return 0;
     /* Even an unchanged-owner request requires ownership: a successful
      * chown can update ctime and is not an authorization-free no-op. */
-    if (ctx->uid != ino->uid)
-        return -EPERM;
-    if (uid != (uid_t)-1 && uid != ino->uid)
-        return -EPERM;
-    if (gid != (gid_t)-1 && gid != ino->gid) {
-        if (ctx->uid != ino->uid)
-            return -EPERM;
-        if (!caller_in_group(gid))
-            return -EPERM;
-    }
-    return 0;
+    if (ctx->uid == ino->uid && (uid == (uid_t)-1 || uid == ino->uid) &&
+        (gid == (gid_t)-1 || gid == ino->gid || caller_in_group(gid)))
+        return 0;
+    /* chown_ok()/chgrp_ok(), fs/attr.c */
+    return caller_capable(CAP_CHOWN, ino->uid, ino->gid) ? 0 : -EPERM;
 }
 
 int file_chunk_present(efs_ino_t ino, uint32_t ci)
