@@ -553,7 +553,7 @@ Historical October 22 legend (retained):
 | K427 | unlink(), rmdir(), rename(), mkdir() and the first stat() of a file, and read() during a copy, sometimes take one heartbeat (about 50 ms) instead of about 1 ms | metadata and read latency, commit propagation | OPEN | no | [K427](k/K427.md) |
 | K428 | a write ticket the server admitted stays "putting" for good when the client loses the admit answer: 8 to 12 tickets per 4 lost answers outstanding at unmount, never settled | put ticket ledger, client admit path | CLOSED | no | [K428](k/K428.md) |
 | K429 | after a permanent admit failure the mounted client retries the failed flush without end and without pause (about 1,260 times a second with a fault hook); the caller is told EIO correctly | client flush retry, put admission | OPEN | no | [K429](k/K429.md) |
-| K430 | test_bench_cli fails on a slow disk: its 50 ms data window must hold more than one read | test, timing assumption | OPEN | no | [K430](k/K430.md) |
+| K430 | test_bench_cli fails on a slow disk: its 50 ms data window must hold more than one read | test, timing assumption | FIXED | no | [K430](k/K430.md) |
 | K431 | after its session is fenced, a mount cannot be stopped with client.sh stop or --force-discard; only SIGTERM to efs-fuse ends it | client teardown and the stop tool, after an operator fence | FIXED | no | [K431](k/K431.md) |
 | K432 | efs-fuse refuses to mount with 'cannot establish safe-stop control channel' when $TMPDIR is too long for its control socket path | client mount start, stop-control endpoint | FIXED | no | [K432](k/K432.md) |
 | K433 | make_test_summary.sh cannot pass test-long's fault-unit lines: it runs make -n lines outside make, so test-fault-units' exports and prerequisites are lost | test runner (G part 1) | OPEN | no | [K433](k/K433.md) |
@@ -563,7 +563,7 @@ Historical October 22 legend (retained):
 | K437 | test_bench_cli --smoke fails on Linux: a failing fsync stops efs-bench at store open, before the BENCH_FAIL line the test expects | test, benchmark failure report | FIXED | no | [K437](k/K437.md) |
 | K438 | a chunk retained under put quota backpressure is dropped: close() and unmount report nothing, the bytes are in no store and no line names them (1 round in 263) | client write path, data loss without an error | CLOSED | no | [K438](k/K438.md) |
 
-Current counts: 18 FIXED / 240 VERIFIED / 34 VERIFY / 13 CLOSED / 9 DECIDED / 124 OPEN (438 rows).
+Current counts: 19 FIXED / 240 VERIFIED / 34 VERIFY / 13 CLOSED / 9 DECIDED / 123 OPEN (438 rows).
 <!-- K-REGISTER:END -->
 
 

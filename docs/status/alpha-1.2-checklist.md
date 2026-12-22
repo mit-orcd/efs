@@ -107,7 +107,7 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 
 | Row | State | Blocks alpha | Release basis | Close when |
 |---|---|---|---|---|
-| [K430](k/K430.md) | OPEN | no | K-row Owed (D164) | Use an operation bound for the timing-sensitive test, with a red-before on a slowed disk and a verdict on the G reference host. |
+| [K430](k/K430.md) | FIXED | no | K-row Owed (D164) | Use an operation bound for the timing-sensitive test, with a red-before on a slowed disk and a verdict on the G reference host. |
 | [K433](k/K433.md) | OPEN | no | K-row Owed (D164) | Fix G part 1 group selection and fault builds in the test runner after the gate freeze, using the original G part 1 failure as the red-before. Investigate why two-way sanitizer execution gives little speedup. |
 | [K434](k/K434.md) | FIXED | no | Fable, Dec 21 | A red run of the tool on a cluster, then read the reply with its real structure. |
 | [K436](k/K436.md) | OPEN | no | Fable, Dec 21 | Print the batch time and the frames per batch under names that say so, with a red case first. Needed before any 1.4 transport comparison. |
