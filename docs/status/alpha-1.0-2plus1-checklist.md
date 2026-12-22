@@ -571,8 +571,9 @@ Historical October 22 legend (retained):
 | K445 | sequential write throughput tracks the metadata journal: about 3.6 durable put-ticket admissions per MiB at about 2 per log entry; one mount 530 to 620 MiB/s on three drives, writers adding almost nothing | client and server, sequential write throughput, ticket admission; alpha 1.1 | OPEN | no | [K445](k/K445.md) |
 | K446 | read() on a mount that knows it is fenced still returns data (the other mount's current bytes) instead of EIO, on descriptors opened before the fence | client, fencing, read path | FIXED | no | [K446](k/K446.md) |
 | K447 | role and term change records can be dropped by the telemetry queue (trylock, full queue), leaving a member's log without them | server, telemetry, diagnostics | OPEN | no | [K447](k/K447.md) |
+| K448 | four test-long cells run about three times their budget rows on fcstor hosts, on devel and branches alike | tests, gate timing | OPEN | no | [K448](k/K448.md) |
 
-Current counts: 24 FIXED / 242 VERIFIED / 32 VERIFY / 15 CLOSED / 9 DECIDED / 125 OPEN (447 rows).
+Current counts: 24 FIXED / 242 VERIFIED / 32 VERIFY / 15 CLOSED / 9 DECIDED / 126 OPEN (448 rows).
 <!-- K-REGISTER:END -->
 
 
