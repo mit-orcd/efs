@@ -20,6 +20,14 @@
 - What: test-k234 checked out fcstor003, 005, 006, 011, 012, 013 and fstor007 while looking for hosts for K113, and released all seven at once. It reported this itself. Whether any command ran on them is asked, not yet answered.
 - Rule restated: read the tracker to see what is free; check out only the host about to be used.
 
+## Mode change on efs1
+
+- What: a setup command of fix-k423 ran chmod 755 on `/data1/efs` and `/data1/efs/runs` on efs1. The first failed (root owns it). `runs` shows mode 755; its mode before was not recorded, so whether it changed is not known.
+
+## Merges on the user's yes (five branches)
+
+- claude/fix-k443 36bacb774, claude/k42-cleanup-retry-cases c66bb4859, claude/verify-five-merged a2faee8b7, claude/k448-recipe-count 9ed0663bf, claude/k347-busy-paths 264165a40: devel 5081b61e2 to 997f84d73. Not pushed.
+
 ## Pushed
 
 - devel pushed to origin on the user's yes: c089a79b6..7e7cbf3dd (fast-forward, 217 commits), after the A14 raft bench brief (a5247cf56) and the standing_cluster.sh driver merge (7e7cbf3dd).
@@ -29,3 +37,7 @@
 - ORCD home, `~/efs/src` (NFS, shared by the fcstor hosts; run from fcstor011 under an inspect hold), list `review-20261217/out/orcd-home-trees-20261221.tsv` (68 entries): 11 removed with edelete, 1.2 GB in all (3ecc1c370-tri; 5313b23f403b-, 6b35feacb728- and b228a57c34ce-k430-01a29a26; 5efa5bbaa585-, 65d80c3478ad- and 6d6392005b98-sol-space; 65d80c3478ad-sol-roadmap-pinned; c089a79b639a- and d56afb17e74d-sol-drive; c4d498d4c6f6-sol-drive-echo); 54 were already gone; 3 skipped: d003d9533405-standing-medium1-fcstor007, -fcstor008 and -fcstor009, which may be the standing cluster's source (not checked on those hosts).
 - efs1: `/data1/efs/src/k234-net` (364 MB) removed by the tech lead with edelete (rc 0) after checking for processes, mounts and links into it; test-k234 had asked for the user's yes in its own chat and did not remove it. /data1 went from 84% to 82% used. The eight runs `/data1/efs/runs/k234-net-r1` to `r8` and the two build logs stay.
 - Not done: the run directories of item 6 (no exact list yet), the fcstor005 mounts and the xefs2/xefs3 parts of item 7.
+- Wave 1395: ORCD scratch is back on fcstor003-009 and fcstor011-013 (D177 updated). The three trees skipped earlier (d003d9533405-standing-medium1-fcstor007, -fcstor008, -fcstor009) are no longer in `~/efs/src`, seen from fcstor011, node9900 and node9901; this session did not remove them, and who did is not known. The release-note limits (18 rows, 00c95c2aa) are with fable for reading.
+- Removed on the user's yes (typed to the coordinator, Dec 22): on efs1 eight directories under `/data1/efs` with edelete, all gone, `/data1` from 84% to 75% used: `src/3c0131a3c-k449p`, `src/3c0131a3c-k449f`, `runs/k449`, `src/e0b0b5a40-k234`, `src/0f31e2fc1-k432`, `src/0fedfb93b-k432`, `src/b22bf4761-k432`, `src/b46c53308-k432`. Each was checked first: no mount, no open file, no process.
+- Removed on the same yes: 184 of the 197 exact paths of `review-20261217/out/retained-4460-remove-6b.tsv` (sha256 c34b86df6e89; tracker #675), 965.4 GiB allocated: fcstor003 14 (292.9 GiB), fcstor006 11 (292.9 GiB), fcstor007 11 (292.9 GiB), fcstor008 2 (64.8 GiB), fcstor011 40 (1.1 GiB), fcstor012 39 (1.1 GiB), fcstor013 39 (1.1 GiB), fstor007 27 (0.0 GiB), node9900 1 (18.4 GiB). Every path was checked again just before (owner, no link, not mounted, no open file); nothing was skipped and nothing failed. The log paths stay. fcstor004's 13 paths wait: that host is held alone for a performance run.
+- Wave 1411: claude/guard-destructive-scripts aed560fc2 merged as 0bbe6bd53 on the user's yes, not pushed. The cluster scripts in tests/ refuse to run unless EFS_EXCLUSIVE_HOSTS names every host they act on.

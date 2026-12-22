@@ -2039,8 +2039,8 @@ Relayed by fable. The user's words, typed in fable's session: "for smallish amou
 Effect (amends D114's "source and compiling" row for fcstor):
 
 - The ORCD home (`~`, nfs001, about 1,125k files hard limit per user) holds small things only, under `~/efs/`.
-- Source trees, build trees, reference trees and other large data go under `~/orcd/scratch/efs/` (a symlink to /orcd/scratch/orcd/001/erbmi1, served by fstor004.ib). It is mounted on node9900 and fstor007; not on fcstor003 or fcstor011.
-- On fcstor hosts, until the user says where large things go there, trees stay inside the run's own `/data1/NN/<run>/`.
+- Source trees, build trees, reference trees and other large data go under `~/orcd/scratch/efs/` (a symlink to /orcd/scratch/orcd/001/erbmi1, served by fstor004.ib). It is mounted on node9900 and fstor007 and, since Dec 22, on fcstor003-009 and fcstor011-013 (checked on each; NFS over RDMA). The user's words, Dec 22, relayed: "fcstor003-013 again have access to ~/orcd/scratch/efs that should answer a lot of questions".
+- On fcstor hosts the same rule holds since Dec 22: trees, archives and large logs go under `~/orcd/scratch/efs/`, in a directory tagged with the session. Stores and mounts do not move there, and no timing is taken through it (a shared NFS file system).
 - The reference tree of devel 901f874c5af7 is at `~/orcd/scratch/efs/src/901f874c5af7-ref` (read-only, with MANIFEST; copy it, check with `md5sum -c MANIFEST`, then apply the patch).
 
 ### D176 — Hosts are tagged good for I/O; efs1-3 take only work light on I/O (user, Dec 21)

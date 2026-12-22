@@ -48,10 +48,6 @@ SSH="${EFS_SSH:-$HOME/.cursor/skills/efs-test-ssh/scripts/efs-ssh.sh}"
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 # Expiry owns a local fault/restart fixture; bypass remote baseline orchestration
 # and automatic raw-result commits.
-if [ "${1:-}" = posix ] && [ "${2:-}" = expiry ]; then
-    shift 2
-    exec python3 "$REPO/tests/posix/posix_suite.py" "$@" --suite expiry
-fi
 RESULTS="$REPO/results"
 XFS_HOST=${XFS_HOST:-node9901.ib}
 XFS_DIR=${XFS_DIR:-/data1/efs}
@@ -59,6 +55,16 @@ EFS_MNT=${EFS_MNT:-/tmp/efs-mount}
 DEFAULT_HOSTS=(fcstor007.ib fcstor008.ib fcstor009.ib fcstor010.ib \
                fcstor011.ib fcstor012.ib fcstor013.ib fcstor014.ib fcstor015.ib)
 NVME_HOSTS=(fcstor003.ib fcstor004.ib fcstor005.ib fcstor006.ib)
+# posix expiry is local (no ssh to any host), so it runs before the guard below.
+if [ "${1:-}" = posix ] && [ "${2:-}" = expiry ]; then
+    shift 2
+    exec python3 "$REPO/tests/posix/posix_suite.py" "$@" --suite expiry
+fi
+# Needs EFS_EXCLUSIVE_HOSTS naming every host this script may act on: the default and NVMe lists, the XFS
+# host, and any host argument (tests/exclusive_hosts.sh).
+. "$REPO/tests/exclusive_hosts.sh"
+require_exclusive "${DEFAULT_HOSTS[@]}" "${NVME_HOSTS[@]}" "$XFS_HOST"
+for _a in "$@"; do case $_a in fcstor*|fstor*|node*) require_exclusive "$_a" ;; esac; done
 RUN_ID=$(date -u +%Y%m%d-%H%M%S)
 POSIX_SSH_SEC=${POSIX_SSH_SEC:-400}
 POSIX2_STEP_SEC=${POSIX2_STEP_SEC:-45}

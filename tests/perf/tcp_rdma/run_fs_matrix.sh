@@ -18,6 +18,14 @@ WORK=/tmp/efs-bench-priv
 MNT=/tmp/efs-bench-mnt
 OUT=${1:-$HOME/git/efs/results/measure/$(date -u +%Y%m%d-%H%M)-fs-private}
 REPEATS=${EFS_FS_REPEATS:-5}
+# Needs EFS_EXCLUSIVE_HOSTS naming both hosts (tests/exclusive_hosts.sh).
+. "$(dirname "$0")/../../exclusive_hosts.sh"
+require_exclusive "$SRV" "$WRITER"
+# Each run builds in its own tagged tree under the host's ~/efs/src (D114), never /tmp/efs.
+# $HOME stays literal: each remote shell expands it. EFS_FS_SKIP_BUILD=1 needs EFS_FS_SRC, a tree already there.
+TAG=$(git -C "$HOME/git/efs" rev-parse --short=12 HEAD 2>/dev/null || echo nogit)-$$-$(date +%s)
+if [ "${EFS_FS_SKIP_BUILD:-0}" = 1 ]; then SRC=${EFS_FS_SRC:?EFS_FS_SKIP_BUILD needs EFS_FS_SRC}; REMOVE_SRC=0
+else SRC='$HOME/efs/src/fsmatrix-'"$TAG"; REMOVE_SRC=1; fi
 
 on() {
     local to=$1 host=$2
@@ -52,7 +60,13 @@ cleanup() {
     kill_private "$SRV" || true
     kill_private "$WRITER" || true
 }
-trap cleanup EXIT
+# Removes only the tree this run built (its unique tag); never the shared /tmp/efs.
+remove_build() {
+    [ "$REMOVE_SRC" = 1 ] || return 0
+    on 60 "$SRV" "rm -rf $SRC" || true
+    [ "$WRITER" = "$SRV" ] || on 60 "$WRITER" "rm -rf $SRC" || true
+}
+trap 'cleanup; remove_build' EXIT
 
 mkdir -p "$OUT"
 echo "OUT=$OUT"
@@ -60,7 +74,7 @@ echo "OUT=$OUT"
 # Build on the nodes. make clean drops a stale object from another ISA.
 build_one() {
     local host=$1 bins=$2
-    on 180 "$host" "rm -rf /tmp/efs && mkdir -p /tmp/efs && rsync -a --delete --exclude='/mnt/' --exclude='*.log' --exclude='/results/' \"\$HOME/git/efs/\" /tmp/efs/ && cd /tmp/efs && make clean >/dev/null && make -j\"\$(nproc)\" $bins && fstype=\$(findmnt -n -o FSTYPE /tmp || echo missing) && echo BUILD_OK host=\$(hostname -s) fstype=\$fstype"
+    on 180 "$host" "rm -rf $SRC && mkdir -p $SRC && rsync -a --delete --exclude='/mnt/' --exclude='*.log' --exclude='/results/' \"\$HOME/git/efs/\" $SRC/ && cd $SRC && make clean >/dev/null && make -j\"\$(nproc)\" $bins && fstype=\$(findmnt -n -o FSTYPE /tmp || echo missing) && echo BUILD_OK host=\$(hostname -s) fstype=\$fstype"
 }
 
 echo "building"
@@ -91,7 +105,7 @@ start_servers() {
         if [ "$joined" != 1 ] && [ "$id" != 1 ]; then
             join="--join ${ADDR}:${PORT}"
         fi
-        on 20 "$SRV" "cd /tmp/efs && EFS_TRANSPORT=$xport setsid -f ./efsd --node-id $id --addr $ADDR --port $port --storage $WORK/s$id --quota 40G $DIO $join >$WORK/s$id.log 2>&1 </dev/null && echo started_id=$id"
+        on 20 "$SRV" "cd $SRC && EFS_TRANSPORT=$xport setsid -f ./efsd --node-id $id --addr $ADDR --port $port --storage $WORK/s$id --quota 40G $DIO $join >$WORK/s$id.log 2>&1 </dev/null && echo started_id=$id"
     done
     local id
     for id in 1 2 3; do
@@ -114,13 +128,13 @@ start_servers() {
 wait_leader() {
     local i
     for i in $(seq 1 40); do
-        if on 15 "$SRV" "cd /tmp/efs && ./efs-mgmt raft-status ${ADDR}:${PORT}" | grep -q 'role=LEADER'; then
+        if on 15 "$SRV" "cd $SRC && ./efs-mgmt raft-status ${ADDR}:${PORT}" | grep -q 'role=LEADER'; then
             return 0
         fi
         sleep 0.3
     done
     echo "no raft leader"
-    on 15 "$SRV" "cd /tmp/efs && ./efs-mgmt raft-status ${ADDR}:${PORT}" || true
+    on 15 "$SRV" "cd $SRC && ./efs-mgmt raft-status ${ADDR}:${PORT}" || true
     exit 1
 }
 
@@ -129,7 +143,7 @@ start_servers tcp 0
 sleep 0.5
 mk=1
 for _ in $(seq 1 20); do
-    if on 20 "$SRV" "cd /tmp/efs && ./efs-mgmt raft-mkfs ${ADDR}:${PORT}"; then
+    if on 20 "$SRV" "cd $SRC && ./efs-mgmt raft-mkfs ${ADDR}:${PORT}"; then
         mk=0
         break
     fi
@@ -144,7 +158,7 @@ wait_leader
 
 mount_one() {
     local host=$1 xport=$2
-    on 20 "$host" "mkdir -p $MNT $WORK; rm -f $WORK/fuse.log; cd /tmp/efs && EFS_TRANSPORT=$xport setsid -f ./efs-fuse ${ADDR}:${PORT} $MNT >$WORK/fuse.log 2>&1 </dev/null && echo mounted"
+    on 20 "$host" "mkdir -p $MNT $WORK; rm -f $WORK/fuse.log; cd $SRC && EFS_TRANSPORT=$xport setsid -f ./efs-fuse ${ADDR}:${PORT} $MNT >$WORK/fuse.log 2>&1 </dev/null && echo mounted"
     local i ok=0
     for i in $(seq 1 50); do
         if on 15 "$host" "findmnt -n -o FSTYPE $MNT | grep -qx fuse.efs-fuse && stat $MNT >/dev/null"; then

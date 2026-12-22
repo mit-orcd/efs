@@ -17,6 +17,7 @@ pass silently.
 """
 # Python tests the recipe does not run, each with its reason.
 NOT_WIRED = {
+    'tests/test_k42_busy_budget.py': 'K42 owed cell (one shard append cleanup held BUSY through the 20 s budget): three daemons and FUSE, EFS_FAULTS build, about 45 s; to be placed by budget later, by hand: make -j4 all tests/faults/efsd then EFS_STORE_ROOT=<run> TMPDIR=<run>/tmp python3 tests/test_k42_busy_budget.py',
     'tests/k31_rdma_mount_cell.py': 'needs hardware RDMA on two hosts; run by hand in the release gate RDMA step with the k05 groups: mount-mode forking (client.sh without -f) on two mounts, then python3 tests/k31_rdma_mount_cell.py MOUNT MOUNT2 --run-tag TAG',
     'tests/test_k001_mounted_forced_stop.py': 'K001 mounted cell (SIGTERM to efsd exit within 55 s, forced stop reported rc 3, the load and the stores intact; arm --reporter-blocked for the report bound): needs EFS_FAULTS daemons and a FUSE mount, about 1-2 min per run; run by hand on a mount host: python3 tests/test_k001_mounted_forced_stop.py [--reporter-blocked]',
     'tests/test_k397_fsync_budget.py': 'K397 red cell (fsync() within one 30 s no-progress budget, sixcut fixture: six loopback members, member 1 restarted, members 2 and 3 accept-starved, one mount): a mounted run, about 5 min for four episodes, expected FAIL on devel until K397 is fixed; by hand: EFS_STORE_ROOT=<run>/store TMPDIR=<run>/tmp EFS_PUT_TICKET_DBG=1 python3 tests/test_k397_fsync_budget.py sixfsync',
@@ -43,6 +44,7 @@ NOT_WIRED = {
     'tests/test_r6_k383_mounted_restart.py': 'K383 mounted cell (needs the EFS_FAULTS forward-drop hook, 13 to 16 s on xefs1): candidate group K383C runs it, the test-long total being full',
     'tests/test_k289_first_mount.py': 'K289 mounted case (8 s on amd): candidate group K289 runs it, the test-long total is 1679 of 1750 s at 8 jobs on devel, 71 s of room (measured Dec 18 by test_make_test_recipe)',
     'tests/test_k005_read_stale.py': 'by hand, needs a mount namespace: it runs under unshare -rnm, and a private mount namespace on a shared gate host pins other tests\' FUSE mounts until it exits (about 110 s alone: netns cut, 2 x 2 reads of 16 s, one 35 s pause)',
+    'tests/test_k444_unmount_wait.py': 'K444 mounted cell, not wired yet: 19, 19, 18, 19 and 20 s alone on fcstor003 (5 runs, Dec 22; cluster start, members stopped, the 15 s give-up of the session end, restart); needs a budgets row and a test-long line',
     'tests/test_symlink_unlink_after_rename.py': 'K293 mounted case: candidate group K293 runs it, the test-long total is 1679 of 1750 s at 8 jobs on devel, 71 s of room (measured Dec 18 by test_make_test_recipe); test_meta_apply (the K293 cases beside W36) holds the red-before in make test',
     'tests/test_k273_write_past_append.py': 'K273 mounted case by hand or as candidate group K273: the test-long total is 1679 of 1750 s at 8 jobs on devel, 71 s of room (measured Dec 18 by test_make_test_recipe); test_append_prepared.py holds the red-before in make test',
     'tests/test_k262_same_mount.py': 'K262 mounted case by hand: the test-long total is 1679 of 1750 s at 8 jobs on devel, 71 s of room (measured Dec 18 by test_make_test_recipe), and k14 phase 9, which it runs, is in the qualification gate k14-torn-read; the span harness test_k262_rw_span.py runs in make test, tsan and asan',
@@ -97,7 +99,7 @@ assert not both, 'commands in more than one of `make test`, `make test-long`, `m
 assert 'test-all: test test-long test-slow' in (root / 'Makefile').read_text(), 'make test-all must run test-slow'
 assert set(c for c in slowest if runs(c)) <= set(c for c in cmds if runs(c)), 'make test-all does not run every make test-slow command'
 assert not set(c for c in slowest if runs(c)) & (set(c for c in fast if runs(c)) | set(c for c in slow if runs(c))), 'test or test-long runs a test-slow command'
-assert len(cmds) > 100, 'make -n test-all printed %d commands' % len(cmds)
+assert sum(map(runs, cmds)) > 100, 'make -n test-all printed %d test commands' % sum(map(runs, cmds))
 
 docs = [c for c in cmds if 'check-architecture' in c or 'docs-check' in c]
 assert not docs, 'the docs gate is inside the test recipe (W135): %s' % docs
@@ -265,9 +267,9 @@ slow_makespan, slow_alone, slow_side, slow_total = model(slowest)
 assert not slow_alone and not any(slow_side.values()), 'test-slow holds an exclusive command: %s' % [c for c in slowest if exclusive.search(c)]
 assert slow_total <= SLOW_BOUND_S, ('the test-slow budgets add up to %.0f s at %d jobs, above its %.0f s bound (%.0f s target x %.2f margin)'
                                     % (slow_total, JOBS, SLOW_BOUND_S, SLOW_TARGET_S, BUDGET_MARGIN))
-print('make test-all recipe: %d commands (%d fast, %d long, %d slow), docs gate kept out, %d unit binaries and %d Python tests all run '
+print('make test-all recipe: %d test commands (%d fast, %d long, %d slow), docs gate kept out, %d unit binaries and %d Python tests all run '
       '(%d listed as not wired); budgets: %d rows, test+test-long budgeted gate %.0f s of %.0f s (room %.0f s) at %d jobs, test-slow %.0f s of %.0f s (room %.0f s) PASS'
-      % (len(cmds), len(fast), len(slow), len(slowest), len(bins), len(scripts) - len(NOT_WIRED), len(NOT_WIRED), len(budgets), total, GATE_BOUND_S,
+      % (sum(map(runs, cmds)), sum(map(runs, fast)), sum(map(runs, slow)), sum(map(runs, slowest)), len(bins), len(scripts) - len(NOT_WIRED), len(NOT_WIRED), len(budgets), total, GATE_BOUND_S,
          GATE_BOUND_S - total, JOBS, slow_total, SLOW_BOUND_S, SLOW_BOUND_S - slow_total))
 
 # K416: every harness that links libefs.a goes through sanitize_env.libefs(), so test-fault-units can run it against the
