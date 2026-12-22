@@ -9,6 +9,8 @@ with the child's own error. Cases (arguments; default all, one cluster):
   background-N, foreground-N    member N (1, 2 or 3) is silent
   two-silent-background,
   two-silent-foreground         members 1 and 2 are silent
+  resumed-3                     member 3 is silent at mount and resumed once the mount serves: the mark set at mount
+                                must clear, and a write+fsync() and a read then use member 3, inside the 30 s down time
   early-exit                    no cluster at the endpoint: the background command fails at once with the child's own
                                 error and must not say that it waited 30 s
 
@@ -18,10 +20,12 @@ import os, re, shutil, signal, socket, subprocess, sys, tempfile, time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from k33_daemons import Cluster, EFSD, MGMT, FUSE, SLOW, fuse_ok, place_leaders  # noqa: E402
+from k33_daemons import Cluster, EFSD, MGMT, FUSE, SLOW, fuse_ok, payload, place_leaders  # noqa: E402
 
-# One silent member: it costs one 3 s declaration wait (discovery's or protocol_check's), and every later step uses
-# that verdict (K449; before it, the view waited 3 s and session start 5 s more).
+# One silent member: protocol_check's 3 s declaration wait, and for member 1 (the first endpoint) discovery's 3 s
+# before it: discovery runs before the node table and is not shared. 3.1 s for members 2 and 3, 6.0-6.1 s for member 1.
+# Every later step uses protocol_check's verdict (K449; before it, the view waited 3 s and session start 5 s more, so
+# member 1 took 14.1 s): 8 s holds the two waits and fails if either later one returns.
 BOUND = 8.0 * SLOW
 # Two silent members: there is no quorum, so the mount fails with an error (19 s measured, K449).
 FAIL_BOUND = 80.0 * SLOW
@@ -31,7 +35,7 @@ WAITED = 'did not start serving within 30s'
 STARTUP = ('no node reports a Raft export', 'did not start serving within', 'Could not discover cluster',
            'no node answered the protocol check', 'no member returned the committed membership record')
 ALL = [f'{how}-{n}' for n in (1, 2, 3) for how in ('background', 'foreground')] + \
-      ['two-silent-background', 'two-silent-foreground', 'early-exit']
+      ['resumed-3', 'two-silent-background', 'two-silent-foreground', 'early-exit']
 
 
 def mounted(path):
@@ -123,6 +127,66 @@ def silent_case(c, work, case, env):
             stop_mount(p, mnt, text)
 
 
+def has_fragment(c, node, ino):
+    g = f'{ino:020d}'
+    d = c.dir / f'n{node}' / 'data/exports/1' / '/'.join(g[i:i + 4] for i in range(0, 20, 4)) / '0'
+    return d.is_dir() and any(d.iterdir())
+
+
+def resumed_case(c, work, case, env):
+    place_leaders(c, 1)
+    want = payload(case, 256 * 1024)
+    p = None
+    try:
+        # written and unmounted before the stop, so the mount under test holds no page of it
+        p, mnt, text = start(work, case + '-pre', [c.ep(1)], env, True)
+        wait_serving(p, mnt, text)
+        with open(mnt / 'old', 'wb') as f:
+            f.write(want)
+            f.flush()
+            os.fsync(f.fileno())
+        stop_mount(p, mnt, text)
+        c.procs[3].send_signal(signal.SIGSTOP)
+        p, mnt, text = start(work, case, [c.ep(i) for i in (1, 2, 3)], env, True)
+        wait_serving(p, mnt, text)
+        marked = 'node-dial-silent: node=3 marked down at mount' in text()
+        c.procs[3].send_signal(signal.SIGCONT)
+        t0 = time.monotonic()
+        used, n = None, 0
+        while used is None and time.monotonic() - t0 < 20 * SLOW:
+            with open(mnt / f'new{n}', 'wb') as f:
+                f.write(want[:4096])
+                f.flush()
+                os.fsync(f.fileno())
+                ino = os.fstat(f.fileno()).st_ino
+            if has_fragment(c, 3, ino):
+                used = time.monotonic() - t0
+            else:
+                time.sleep(0.1)
+            n += 1
+        c.procs[2].send_signal(signal.SIGSTOP)  # 2+1: without member 2 the read needs member 3's fragment
+        exact = (mnt / 'old').read_bytes() == want
+        done = time.monotonic() - t0
+        verdict = (f'{case}: marked at mount={marked}, first fsync()ed file with a fragment on member 3 '
+                   f'{"never" if used is None else f"{used:.1f} s"} after SIGCONT ({n} files), read without member 2 '
+                   f'exact={exact}, done {done:.1f} s after SIGCONT')
+        print(verdict, flush=True)
+        good = marked and used is not None and used <= BOUND and exact and done < 25.0
+        return None if good else f'{verdict}\n{text()[-6000:]}'
+    finally:
+        for i in (2, 3):
+            c.procs[i].send_signal(signal.SIGCONT)
+        if p:
+            stop_mount(p, mnt, text)
+
+
+def wait_serving(p, mnt, text):
+    end = time.monotonic() + WATCH
+    while not (mounted(mnt) and 'fuse serving' in text()):
+        assert p.poll() is None and time.monotonic() < end, f'{mnt.name}: mount did not come up\n{text()[-3000:]}'
+        time.sleep(0.05)
+
+
 def early_exit(work, env):
     with socket.socket() as s:      # bound, not listening: every connect is refused
         s.bind(('127.0.0.1', 0))
@@ -165,7 +229,10 @@ def main():
                 c.wait_log(i, r'raft-host: formed: 3 members')
             assert [c.node_id(i) for i in (1, 2, 3)] == [1, 2, 3], 'SETUP: the endpoints are not in node order'
         for case in cases:
-            b = early_exit(work, env) if case == 'early-exit' else silent_case(c, work, case, env)
+            if case == 'early-exit':
+                b = early_exit(work, env)
+            else:
+                b = (resumed_case if case.startswith('resumed-') else silent_case)(c, work, case, env)
             if b:
                 bad.append(b)
     finally:
