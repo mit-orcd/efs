@@ -162,6 +162,104 @@ def soak(a, seconds):
     loglines(a, log0, t_wall0, 120)
 
 
+def create_ino(p, k):
+    fd = os.open(p, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o644)
+    try:
+        os.write(fd, payload(str(p), 4096))
+        os.fsync(fd)
+        return os.fstat(fd).st_ino
+    finally:
+        os.close(fd)
+
+
+def frags_on(node, inos):
+    """How many of these inodes have a fragment file for chunk 0 in node `node`'s store."""
+    n = 0
+    for ino in inos:
+        g = f'{ino:020d}'
+        d = c.dir / f'n{node}' / 'data/exports/1' / '/'.join(g[i:i + 4] for i in range(0, 20, 4)) / '0'
+        n += bool(d.is_dir() and any(d.iterdir()))
+    return n
+
+
+def degraded_inos(a):
+    return {int(m) for m in re.findall(r'put_fragments ino=(\d+) chunk=\d+ gen=\S+ nodes=\S+: degraded acknowledgement', a.text())}
+
+
+def recover(a, how, seconds):
+    """Durability after the member is back: how = cont (SIGSTOP then SIGCONT) or restart (SIGKILL then a new daemon from its store)."""
+    from k130_order import epoch
+    d = a.path / f'rec-{how}'
+    d.mkdir()
+    victim = c.procs[VICTIM].pid
+    if how == 'cont':
+        os.kill(victim, signal.SIGSTOP)
+    else:
+        c.expect_exit(VICTIM)
+        os.kill(victim, signal.SIGKILL)
+        c.wait_exit(VICTIM, timeout=30)
+    print(f'K130H recover-{how}: leaders while the member is away: {leaders_off(VICTIM)} (node ids; member {VICTIM} is node {c.node_id(VICTIM)})', flush=True)
+    hung = [create_ino(d / f'h{k}', k) for k in range(30)]  # written while the member is gone: degraded
+    n_hung_deg = len(degraded_inos(a) & set(hung))
+    pre = frags_on(VICTIM, hung)
+    print(f'K130H recover-{how}: 30 files written while the member was {"hung" if how == "cont" else "killed"}: {n_hung_deg} logged degraded, '
+          f'{pre} have a fragment file on member {VICTIM} before the return', flush=True)
+    log0 = len(a.text())
+    t_wall0 = time.time()
+    if how == 'cont':
+        os.kill(victim, signal.SIGCONT)
+    else:
+        c.restart(VICTIM)
+        c.wait_members([1, 2, 3], 3)
+    t_ret = time.time() - t_wall0
+    print(f'K130H recover-{how}: member back (signal sent / daemon up) after {t_ret:.2f} s', flush=True)
+    t0 = time.monotonic()
+    rows, inos, extra = [], [], []
+    marks = {k: None for k in (1, 2, 5, 10, 30, 60, 120, seconds - 1) if k < seconds}
+    for k in range(seconds):
+        wait = t0 + k - time.monotonic()
+        if wait > 0:
+            time.sleep(wait)
+        t = time.perf_counter()
+        ino = create_ino(d / f'u{k}', k)
+        rows.append((k, (time.perf_counter() - t) * 1000))
+        inos.append(ino)
+        if k == 5 or k == seconds - 1:  # a second mount started after the return: its first creates
+            m = Mount(c, 1, f'mnt{"c" if k == 5 else "d"}')
+            ci = [create_ino(m.path / f'c{k}-{j}', j) for j in range(5)]
+            extra.append((k, m, ci))
+        if k in marks:
+            marks[k] = (frags_on(VICTIM, hung), frags_on(VICTIM, inos))
+    deg = degraded_inos(a)
+    seq = ''.join('D' if i in deg else 'F' for i in inos)
+    first_full = next((k for k in range(seconds) if 'D' not in seq[k:]), None)
+    last_deg = max((k for k in range(seconds) if seq[k] == 'D'), default=None)
+    print(f'K130H recover-{how}: per second after the return (D degraded ack, F all fragments acknowledged): {seq}', flush=True)
+    print(f'K130H recover-{how}: {seq.count("D")} degraded of {seconds}; last degraded create at second {last_deg}; every create from second {first_full} on is full; '
+          f'create ms min {min(r[1] for r in rows):.1f} p50 {sorted(r[1] for r in rows)[seconds // 2]:.1f} max {max(r[1] for r in rows):.1f}', flush=True)
+    for i in inos[:3]:
+        ln = [l for l in a.text().splitlines() if f'put_fragments ino={i} ' in l]
+        print(f'K130H recover-{how}: create of ino {i} (second {inos.index(i)}): ' + (ln[0][25:230] if ln else 'no degraded line'), flush=True)
+    for k, (h, u) in sorted((k, v) for k, v in marks.items() if v):
+        print(f'K130H recover-{how}: +{k} s: fragment files on member {VICTIM}: {h} of 30 degraded-while-away files, {u} of {k + 1} files created since the return', flush=True)
+    for k, m, ci in extra:
+        md = {int(x) for x in re.findall(r'put_fragments ino=(\d+) chunk=\d+ gen=\S+ nodes=\S+: degraded acknowledgement', m.text())}
+        print(f'K130H recover-{how}: second mount started at +{k} s: first 5 creates degraded {[i in md for i in ci]}, fragment files on member {VICTIM} {frags_on(VICTIM, ci)} of 5', flush=True)
+    lines = []
+    for line in a.text()[log0:].splitlines():
+        if 'put_fragments' not in line and 'u1-' not in line:
+            t = epoch(line)
+            lines.append(f'  +{t - t_wall0:7.2f} s {line[25:].strip()[:200]}' if t else f'  {line[:200]}')
+    print(f'K130H recover-{how}: mount A log lines after the return other than put_fragments ({len(lines)}):\n' + '\n'.join(lines[:60]), flush=True)
+    for i in (1, 2, 3):
+        f = c.dir / f'n{i}.log'
+        ls = [l for l in f.read_text(errors='replace').splitlines() if re.search(r'rebuilt ino=|rebuild', l) and (epoch(l) or 0) >= t_wall0]
+        if ls:
+            print(f'K130H recover-{how}: member {i} log: {len(ls)} rebuild line(s), first +{epoch(ls[0]) - t_wall0:.1f} s, last +{epoch(ls[-1]) - t_wall0:.1f} s: {ls[0][25:200]}', flush=True)
+        else:
+            print(f'K130H recover-{how}: member {i} log: no rebuild line after the return', flush=True)
+
+
 def phase(name, a, tag):
     d = a.path / f'{tag}'
     t_phase = time.monotonic()
@@ -242,6 +340,8 @@ try:
             if not os.environ.get('K130H_NOWAIT'):
                 leaders_off(VICTIM)
             soak(a, int(os.environ.get('K130H_SOAK_S', '300')))
+        elif ph in ('recover', 'recoverk'):
+            recover(a, 'cont' if ph == 'recover' else 'restart', int(os.environ.get('K130H_SOAK_S', '300')))
         elif ph == 'hung2':  # the member is still hung; the mounts' memory of it (EFS_NODE_DOWN_MS, 30 s) has run out
             time.sleep(35 * SLOW)
             phase('hung2', a, 'hung2')
