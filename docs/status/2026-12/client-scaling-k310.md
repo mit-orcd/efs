@@ -210,3 +210,12 @@ width was 2.05/1.99 tickets per entry. The optimistic option 2 ceiling was
 sender packing, latency or throughput gains. The owner and tech lead still
 need to choose the design. The remaining throughput limit and the causal
 effect of chunk size remain undetermined. Tracker #682 records Steps D–H.
+
+## Scripts (tracker 675)
+
+Astra's scripts behind this page, committed as they were used; paths and run names inside belong to those runs. Not run again when they were committed.
+
+- [`scripts/evidence/k310/k310-fixed-duration-reducer.py`](../../../scripts/evidence/k310/k310-fixed-duration-reducer.py)
+- [`scripts/evidence/k310/k310-fixed-duration-workload.py`](../../../scripts/evidence/k310/k310-fixed-duration-workload.py)
+- [`scripts/evidence/k310/k310-observer-workload.py`](../../../scripts/evidence/k310/k310-observer-workload.py)
+- [`scripts/evidence/k310/k310-step-c-rpc-window.py`](../../../scripts/evidence/k310/k310-step-c-rpc-window.py)
