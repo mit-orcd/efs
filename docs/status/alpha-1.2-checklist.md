@@ -124,3 +124,4 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K449](k/K449.md) | OPEN | no | Fable, Dec 22 | a call meeting a hung but connected member learns within about an election time, not 5 s |
 | [K450](k/K450.md) | OPEN | no | User, Dec 22 (D180) | a caller with CAP_FOWNER gets Linux's result from utimensat() and chmod() |
 | [K451](k/K451.md) | OPEN | no | User, Dec 22 (D180) | touch of the mount's top directory needs write permission or ownership |
+| [K452](k/K452.md) | OPEN | no | Fable, Dec 22 | efs-fuse --stop reaches the mount with no metadata leader |

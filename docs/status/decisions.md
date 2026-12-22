@@ -29,6 +29,12 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+## D181 — A branch is deleted once the code, evidence or decisions it holds are committed on devel (user, Dec 22)
+
+Through the approvals desk, relayed by fable. On item 8, groups A to E (48 unmerged branches, list in `review-20261217/out/unmerged-branches-20261222.md`), the user typed, verbatim: "we delete when evidence or code or decisions related are commited to git", and to the desk's restatement: "yes, that is the general rule".
+
+Effect: no per-branch question to the user. Until its content is on devel, a branch stays. Fable's application, marked as fable's: the branch that served a row goes in the same wave that closes the row or records its finding; a branch whose content is not on devel is never deleted to tidy up; branches of Astra, Grok, Codex and the two the user named (lucid-raman, tracker-style) are not covered. The 8F yes (17 named branches) stands as given.
+
 ## D180 — EFS follows POSIX strictly, except where Linux implements a feature less strictly; P23 is not a limit (user, Dec 22)
 
 Through the approvals desk, relayed by fable. To item 10 (P23 of the [POSIX page](../using/alpha-1.0-posix.md), "Limitation (proposed)") the user typed, verbatim: "10: if posix is stricter than linux, then we design how linux has implemented it", and then: "efs is strictly posix compliant unless linux has implemented the related feature weaker, does that make sense?"

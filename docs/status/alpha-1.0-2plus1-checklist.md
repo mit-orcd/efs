@@ -575,8 +575,9 @@ Historical October 22 legend (retained):
 | K449 | with one member hung but connected, the first call per mount that reaches it takes about 5 s (5.0-6.1 s); a killed member costs only the election (about 1.3 s) | client, connection admission, latency | OPEN | no | [K449](k/K449.md) |
 | K450 | a process that is not UID 0 but holds CAP_FOWNER gets EPERM from utimensat() with explicit times and from chmod() on a file it does not own; Linux returns 0 | client, permissions, POSIX | OPEN | no | [K450](k/K450.md) |
 | K451 | any user may set the times of the mount's top directory to now without write permission on it; Linux returns -1 EACCES | client, permissions, POSIX | OPEN | no | [K451](k/K451.md) |
+| K452 | efs-fuse --stop does not reach the mount when the members have no metadata leader | client, stop control | OPEN | no | [K452](k/K452.md) |
 
-Current counts: 26 FIXED / 242 VERIFIED / 32 VERIFY / 15 CLOSED / 9 DECIDED / 127 OPEN (451 rows).
+Current counts: 26 FIXED / 242 VERIFIED / 32 VERIFY / 15 CLOSED / 9 DECIDED / 128 OPEN (452 rows).
 <!-- K-REGISTER:END -->
 
 
