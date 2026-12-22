@@ -7,6 +7,8 @@ and compiled with stubs for the network layer. Cases A-E; A is the red-before on
 """
 import os, subprocess, sys, tempfile
 
+from sanitize_env import cflags, wrap
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = os.path.join(ROOT, "src", "server", "peer_pool.c")
 src = open(SRC).read()
@@ -90,14 +92,14 @@ int main(void) {{
 
 
 def main():
-    d = tempfile.mkdtemp(prefix="k420-")
-    c = os.path.join(d, "unit.c")
-    exe = os.path.join(d, "unit")
-    with open(c, "w") as f:
-        f.write(out)
-    subprocess.check_call(["cc", "-std=gnu11", "-Wall", "-Wno-unused-function", "-o", exe, c, "-lpthread"])
-    rc = subprocess.call([exe])
-    sys.exit(rc)
+    with tempfile.TemporaryDirectory(prefix="k420-") as d:
+        c = os.path.join(d, "unit.c")
+        exe = os.path.join(d, "unit")
+        with open(c, "w") as f:
+            f.write(out)
+        subprocess.check_call([os.environ.get("CC", "cc"), "-std=gnu11", "-Wall", "-Wno-unused-function"] + cflags() +
+                              ["-o", exe, c, "-lpthread"])
+        sys.exit(subprocess.call(wrap() + [exe]))
 
 if __name__ == "__main__":
     main()
