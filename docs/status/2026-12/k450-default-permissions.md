@@ -54,3 +54,32 @@ Dead code after that: `check_access` for `access`/`open`/`opendir`/truncate, `ch
 ## Not tried
 
 Anything needing root: other users, `allow_other`, capabilities, sticky directories, user namespaces, NFS export. efs1-3 lack free space for a member today.
+
+## 5. Remote members, and the K131/K167 cells (Dec 22)
+
+Option-on build: the option added to `main.c`'s `-o` string, not committed. Both builds from devel `c48baea0b`, alternated.
+
+**K131/K167**, fcstor006, loopback, two rounds: `test_k131_rename_open`, the write variant, `unlink_open.py`, `truncate_estale_live.py` and `held_capture_open.py` (fault builds) pass with the same errno results in both builds. A wider script of by-path calls against a mount renaming over the name (40 s) shows `ENOENT` on plain devel already for `stat`, `chmod`, `utimensat`, `chown`, `access`, `opendir`. Two cases appear **only with the option**, in both rounds:
+
+| Call on the mount not renaming | Plain | Option on |
+|---|---|---|
+| `open(O_RDONLY)` | 0, 0 | 10, 7 `ENOENT` |
+| `truncate()` | 0, 0 | 5, 7 `ENOENT` |
+
+Path: the kernel's permission GETATTR of the replaced inode answers `ENOENT`, where OPEN and the truncate answer `ESTALE` and the kernel walks again. A fix would answer `ESTALE` for a gone inode in GETATTR without a handle.
+
+**GETATTR requests per call** (members and leaders on fcstor007, mount on fcstor006; libfuse `-d`, 10 calls):
+
+| Call | Plain | Option on |
+|---|---|---|
+| `stat()` depth 1 / 5 / 10 | 1 / 1 / 1 | 3 / 7 / 12 |
+| `open()`+`close()` | 0 | 3 |
+| create, 5 deep | 0 | 9 |
+| `readdir()` of 1,000 | 1 | 4 |
+
+LOOKUP counts are the same in both. Not every GETATTR need be a member RPC (the lookup memo answers some directory rows).
+
+**Staleness.** Mount B changes a mode, then mount A calls `open`, `stat`, `create`, `listdir` (directory 000/755, and a file for `open`), with a create loop running on A: 4,500 calls in each build, 0 granted or refused the old way. Source risk not reproduced: `lookup_memo_take` (getattr.c, 50 ms, `LOOKUP_MEMO_US`) can answer a directory GETATTR from an earlier lookup's row, and another mount's `chmod()` does not clear it; a permission GETATTR would use it, today's checks fetch fresh. Group change: NOTRUN, the owner's result depends on owner bits alone. Owner change: NOTRUN (needs root); owner, group and mode come from one inode row in one reply (`fill_stat_from_inode`).
+
+**Timing with a remote leader: NOTRUN.** No mount host was free for a performance hold. RDMA: NOTRUN (fstor007 held). So section 2's cost figures are loopback only.
+
