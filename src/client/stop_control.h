@@ -393,7 +393,11 @@ static int efs_stop_start(const char *mount,int (*drain)(uint64_t,int))
     strcpy(lockpath+strlen(lockpath)-5,".lock");
     int lockfd=open(lockpath,O_RDWR|O_CREAT|O_CLOEXEC|O_NOFOLLOW,0600);
     if(lockfd<0 || flock(lockfd,LOCK_EX|LOCK_NB)!=0) {
-        fprintf(stderr,"efs-fuse: another efs-fuse is starting on %s (lock %s); retry\n",mount,lockpath);
+        int err=errno;
+        if(lockfd>=0 && err==EWOULDBLOCK)
+            fprintf(stderr,"efs-fuse: another efs-fuse is starting on %s (lock %s); retry\n",mount,lockpath);
+        else
+            fprintf(stderr,"efs-fuse: cannot %s the start lock %s: %s\n",lockfd<0 ? "open" : "take",lockpath,strerror(err));
         if(lockfd>=0)close(lockfd);
         return -1;
     }
@@ -544,12 +548,18 @@ static inline int efs_stop_settings(const char *mount,char *out,size_t size)
 static int efs_stop_client(const char *mount,const char *command)
 {
     struct sockaddr_un addr={.sun_family=AF_UNIX};
-    if(efs_stop_path(mount,addr.sun_path,sizeof(addr.sun_path)))
+    if(efs_stop_path(mount,addr.sun_path,sizeof(addr.sun_path))) {
+        fprintf(stderr,"efs-fuse: control socket path for %s does not fit sun_path (check $TMPDIR)\n",mount);
         return 3;
+    }
     int fd=efs_stop_socket();
     if(fd<0)
         return 3;
-    if(connect(fd,(struct sockaddr *)&addr,sizeof(addr))!=0) {close(fd);return 3;}
+    if(connect(fd,(struct sockaddr *)&addr,sizeof(addr))!=0) {
+        fprintf(stderr,"efs-fuse: cannot reach the control socket %s: %s (a mount made with another $TMPDIR has its socket there)\n",
+                addr.sun_path,strerror(errno));
+        close(fd);return 3;
+    }
     efs_stop_reply(fd,command);
     struct pollfd p={.fd=fd,.events=POLLIN};
     char reply[16]={0};
