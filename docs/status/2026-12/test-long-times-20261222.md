@@ -24,3 +24,12 @@
 - **k38, no arguments:** 186.1 s now (8 of 8 pass) and 218.0 s at aeee88448 (Dec 7, where all 8 copies failed the older test's 'no client ran under dcache pressure'); the `--clients 1 --writers 48` line is 51.4 s now and 48.5 s then. No regression: the no-argument line's 20 s row came from gate maxima (w60-65), never from eight copies at once. It needs its own row fitted from eight copies; at about 186 s it joins the proposed `test-slow` list (16 cells). Until that target exists the row stays and the gate reports it OVERBUDGET.
 - **w159:** the time follows leader placement in every copy: with different leaders for the two metadata groups 60.4-61.3 s (4 copies); with one member leading both 96.9-102.7 s (4 copies). Its 70 s row holds only with split leaders. This is [K256](../k/K256.md)'s effect, not w159's.
 - **pump_logging:** 8 of 8 pass on the second round (91-130 s). The earlier red copy failed `test_pump_logging.py:63` ('no role-change evidence') because n2's log had no role or term record, only prevote lines; the test reads the whole log after the run, so it did not look early. Whether n2 legitimately logged nothing or missed a record is being read from source.
+
+## Running a paired make test-all on a gate host (Dec 22)
+
+The K427 paired gate on fcstor006 (devel ccf934ed7 against the fix, D F F D) carried nine failing lines in every run that never tested the code. Both causes are setup, not the tree:
+
+- **AppleDouble files:** trees packed with macOS `tar` carried 7,604 `._*` files; six tests that read `tests/*.c` (`test_apply_unsupported`, `test_cli_docs`, `test_node_left_refused`, `test_publication_writeback`, `test_rdma_trace`, `test_tmpdir_hygiene`) die with UnicodeDecodeError at byte 0xa3. Pack trees with `git archive` or `COPYFILE_DISABLE=1 tar`.
+- **Fault units not built:** `test_fault_units`, `test_fault_linked` and a gcc -O3 compile line fail when `K416_CC` and `K416_CPPFLAGS` are unset; `scripts/make_test_summary.sh` does not export them. After `make test-bins`, export them from the Makefile (`K416_CC` = `CC`, `K416_CPPFLAGS`) and build `$(FAULT_UNITS_DIR)/test_raft` and `libefs.a`, as the K433 gate script did.
+
+With both, all nine are green on devel and on the fix (four alternated runs). The 37 to 41 OVERBUDGET lines in those runs come from the shared pool at 8 jobs.
