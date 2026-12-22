@@ -107,3 +107,97 @@ The member side (why the refuser has no leader view for 60 s) is K395's own open
 3. A bounded caller's expiry (read 2 s, any deadline under 5 s) is deliberately not a verdict (node_cache.c:1061-1065). Section 2.2 is about whether that stays so.
 
 Not covered: RDMA connection upgrade waits (node_cache.c:1042-1054), the membership poll thread's own timeouts, the stop-control path, and the K417 tier (i) (56-60 s) which this reading does not explain.
+
+## 5. Log read (D): what set the down mark after the four 2 s reads
+
+Kept run `/data1/efs/runs/k130h-w1/k130h-soqjb096/mnt-rbc3.log` (fstor007, TCP, member 3 stopped, fresh mount on member 1, sequential `read_all`, tests/k130_hung_member.py:268-283, :330-340). The lines up to the mark:
+
+```
+15:38:09.873Z efs-fuse: ... starting export=default
+15:38:12.877Z node 127.0.0.1:60657 did not answer the protocol 26 declaration (older daemon or down)     <- protocol_check, 3 s
+15:38:12.884Z fuse serving
+15:38:14.992Z efs-fuse: node 3 refused or did not answer the protocol 26 declaration (rc=-6): incompatible server
+15:38:16.999Z ... same line
+15:38:19.004Z ... same line
+15:38:20.885Z ... same line
+15:38:20.885Z node-dial-silent: node=3 marked down, other dials ended=1 waits ended=0
+```
+
+Same shape in two other kept runs: `k130h-x1/k130h-8emy5srg/mnt-rbc3.log` (serving 15:41:17.252Z, mark 15:41:25.256Z) and `k130h-w2/k130h-nutnrq1u/mnt-rbr3.log` (serving 15:38:47.819Z, mark 15:38:55.825Z). The mark is at "fuse serving" + 8.00-8.01 s in all three.
+
+The code path, from the print itself: `node-dial-silent` is printed only at node_cache.c:1091 and only when `newly || waits` is non-zero. `newly` is set only by `node_mark_silent_locked` (node_cache.c:1074), which is called only on the `whole` branch (:1072-1074); the streak branch (:1075-1086, the four-failures rule) leaves `newly` at 0 and prints nothing. So the mark is not the four failures counting up. `whole = silent && !cut && !waited` (:1023), and `silent` needs `!caller_bound` (:1021-1022): the dial that marked had **no caller deadline under the 5 s admission bound**, so it ran the whole `EFS_NODE_ADMISSION_MS` (node_cache.c:41, :883-887) and its declaration stayed unanswered to its end. Counting back 5.000 s from 15:38:20.885 gives a start at about 15:38:15.885, which is serving + 3.00 s (+3.00 s and +3.00 s in the other two runs). The "other dials ended=1" is a second dial of the same member, cut by the mark (`node_cut_slot_locked`, :1087-1090 and :668-690); it printed no line of its own (a cut dial does not, :1024-1028).
+
+What the three earlier lines (14.992, 16.999, 19.004) are: the read's own dials, each cut by the read's 2 s deadline (`read_frag_timeout_ms`, read.c:107, :406, :1027); `caller_bound` is true for them, `silent` is false, they are not `whole`, and `now < admission_end` fails when they end, so they do not count toward the streak either (:1078). The 20.885 line is the whole-bound dial's own "incompatible server" print, not a fourth read.
+
+Not named by the log: **which thread started the 5 s dial at serving + 3.00 s**. It dials member 3 through `efs_client_conn_get` with no thread deadline. The mount log has no line for it, and the three runs agree to 6 ms on the offset, so it is a timer, not a read. Candidates in the client are the threads that start after the mount is up; I did not find the 3 s timer in a read of `src/client/*.c` (a grep for 3000 and `sleep(3)` found none outside the receive timeouts). To name it, one diagnostic line at the dial's start (caller thread name or the call site's return address, at node_cache.c:883) in a private build would do. So the 2 s reads do not mark member 3; a third-party 5 s dial does, 8 s after the mount comes up.
+
+## 6. Design note B (K449 section 2.1): a second dial after 1 s, in `raft_dual_voter_conn`
+
+No code was written. Read at devel `3cd93b615`; `inode_rpc.c` and `node_cache.c` are free, `write.c` is not (K403) and is not touched.
+
+### 6.1 The change
+
+`raft_dual_voter_conn` (inode_rpc.c:945-959) takes the first live dual voter in id order and calls `efs_client_conn_get(id)`, which returns only after the dial's whole bound (node_cache.c:883-1090). With the first voter hung, that is 5 s. The proposal: when that dial has been unanswered for `EFS_NODE_PROBE_MS` (1000 ms, node_cache.c:38, the interval `efs_client_conn_await_reply` already uses for a reply wait, :1232-1318), start one dial to the next live voter. The first dial keeps running to its own verdict: at 5 s it still marks the member down exactly as today (`whole`, :1023-1074). No constant changes.
+
+The hedge races **connections, never requests.** Whichever dial returns a declared connection first is the one the caller then sends the request on (inode_rpc.c:4567, `efs_conn_send_msg`). The other dial's connection, if it ever answers, is released to its pool with nothing sent on it (`efs_client_conn_release`, as at inode_rpc.c:4633 for a used one). The request is therefore written to exactly one socket by the hedge.
+
+Shape that keeps the first dial's verdict: the first `efs_client_conn_get` runs in a short helper thread (the pattern is `node_probe_run`, node_cache.c:799-831, with its `node_probe_inflight` and `node_probes_stop` join at shutdown, :833-846); the caller waits on a condition with a 1 s timeout, then dials the second voter on the caller's own thread (a live voter's declaration takes milliseconds) and takes the first conn ready. The helper is only needed when the pool has no ready connection (a pooled connection returns from `conn_get` at once, :893-955): the steady state, and K449's 3.5 ms second call, are untouched. The alternative with no thread (slice the declaration wait in 1 s polls on the caller's thread) cannot keep the first dial running while the request is sent on the second voter, so it would lose the 5 s mark and every later call would pay the extra 1 s; I rule it out.
+
+Scope to decide: `raft_voter_conn_skip(shard)` (inode_rpc.c:853, via `raft_voter_conn` :923, the picker for single-shard calls such as the stat of a new name) was not read; K449's mount B first call was such a stat. The same helper would serve it.
+
+### 6.2 When both answer: which wins, and why no mutation is submitted twice
+
+- **Which wins:** the first dial to return a declared connection; a tie goes to the first voter in id order (the call tries it first, so it is the one already holding a result). Everything after the choice is today's code: the request, retries and the identity stay with the chosen member.
+- **No second submission by the hedge:** the loser's connection carries no request (above). So there is no "both answer" for a mutation: only one voter receives it.
+- **The retry path that can already send one identity to two members, which the hedge does not add to:** a lost reply or a refusal re-sends the same bytes to another voter (`target = 0; skip = nid`, inode_rpc.c:4571-4580, :4601-4613, :4661). That is covered by the existing identity and dedup:
+  - **Identity:** an identified directory mutation (CREATE, UNLINK, LINK, RENAME_AT) carries an op-id suffix of client uuid, session epoch and sequence (`rpc_identified`, inode_rpc.c:101-111; the strings at :126-132; allocated by `opid_begin` :513, `opid_take_locked` :450). The retry copies the request once (`create_retry`, :4538-4546, :4548) and only refreshes the acknowledged-sequence field before each attempt (`opid_retry_ack`, :715-723); the identity itself is immutable (comment :710-714).
+  - **Dedup at the member before the apply:** `host_opid_replay` (raft_host.c:21768-21802) probes the durable window (`efs_meta_apply_opid_probe`, include/efs/meta_apply.h:849), and for a transaction that has committed its dentry but not yet its receipt it checks the pending receipt key (:21776-21794); a hit answers the original reply and logs `opid-receipt: replay` (:21800).
+  - **Dedup at the apply:** the create apply probes the same window again inside the apply (src/meta/meta_apply/create.c:179, with the receipt written in the same batch, :212, :361), so two copies that both pass the leader's check are applied once (README I16, src/meta/meta_apply/README.md:126).
+  - **Resolve:** a lost-reply identified op that ran out of budget is re-sent under a fresh bound before the caller sees an error (`rpc_resolve_identified`, inode_rpc.c:1545-1580, :1591).
+- **Not identified:** a type without an op-id suffix has no receipt; today it is already retried only where the code treats it as safe to repeat, and the hedge changes none of that because it sends nothing twice.
+
+### 6.3 What the second dial costs
+
+| Item | Cost | Where |
+|---|---|---|
+| Connections | one more TCP connection plus a declaration to the second voter, once, only when the first dial is still unanswered at 1 s; if it answers it is used and stays pooled, reaped idle after `EFS_CLIENT_CONN_IDLE_MS` 30 s | node_cache.c:151, :893-955 |
+| Admission slots | one pool slot of the second voter (`conn_busy[idx][s]`, held for the dial; a pool is at most `pool_size()` slots, node_cache.c:81-89) and one of the first voter's for the helper's whole dial (as today: the caller held it) | node_cache.c:960-1100 |
+| The first voter | still dialled to its verdict: the same one connection for at most 5 s, then marked down 30 s | node_cache.c:1021-1090 |
+| The second voter's listener | one more accept. Under accept starvation (K106 accept-starved) that is one more connection into a starved queue: the hedge fires only on a dial already silent for 1 s, once per call | tests/test_k106_accept_starved.py |
+| A caller that queues for a pool slot (`waited`) | does not take part in the first dial's mark (`whole` needs `!waited`, :1023); unchanged | |
+| RDMA | the second dial pays the upgrade (`efs_rdma_client_upgrade`, node_cache.c:1042-1054) like any dial | |
+
+### 6.4 tsan-relevant state the race touches
+
+| State | Guard today | What the hedge adds |
+|---|---|---|
+| `g_client.conn[idx][s]`, `conn_busy`, `conn_dial_fd`, `conn_wait`, `node_mute`, `node_noaccept`, `node_down_until_ms`, `node_fail_streak` | `conn_lock[idx]`, per node, plus `conn_cv[idx]` | two threads now dial **different** nodes, so different locks; the first dial's verdict and the second's connection are never under one lock at once. Needs a check that no path takes `conn_lock[A]` then `conn_lock[B]` (the mark code `node_cut_slot_locked` holds one) |
+| the handoff between helper and caller (the ready conn, which dial finished, a "caller already chose" flag) | new: one mutex and condition in a small struct, ordering: helper sets result and signals under it; the caller reads under it; a helper that finishes after the choice releases its conn itself | the one new race: a conn arriving after the choice must go back to the pool, not leak or be double-owned |
+| `efs_client_rpc_deadline_ms`, `efs_net_deadline_ms`, `efs_wait` scope | thread-local | the helper has no deadline, so its `caller_bound` is false and it runs the whole 5 s and marks (what the design wants); the caller's deadline must not be copied into the helper |
+| `op_silent[]`, `op_silent_n` | thread-local (node_cache.c:578-579) | a helper's mark lands in the helper's copy: lost for the caller; irrelevant to a metadata RPC (PUT-only) |
+| `rpc_tl_*` (sent, lost, answer) | thread-local | untouched: the helper only dials |
+| shutdown | `node_probes_stop` joins probe threads (:833-846) | the helper must be counted the same way, or unmount frees locks it uses |
+
+### 6.5 The red-first cell
+
+Cell A (red on devel, green with the change), on a private three-member cluster through the tests/k130_hung_member.py harness (by hand, ORCD/fstor007, TCP): SIGSTOP the member that `raft_dual_voter_conn` tries first; fresh mount on another member; one `mkdir` of a new name as the mount's first call. Expected: red = the call returns after 5.0-6.1 s (K449's figures); green = it returns within about 1.1-1.5 s (1 s plus one live dial); the first call's name exists exactly once; the members' logs show no `opid-receipt: replay` for it (the hedge never submitted twice); and the mount log still shows `node-dial-silent: node=<stopped> marked down` at 5 s (the first dial's verdict kept); the second call is milliseconds.
+
+Cell B (both answer): stop the first voter for 1.2 s and resume it so both dials can answer; repeat the `mkdir`. Expected: it succeeds once, no EEXIST, one apply (`readdir` shows one entry), the loser's connection is back in its pool (a following call to that member does not dial), no `opid-receipt: replay` or exactly one only if the reply was lost (then `opid-receipt: replay` proves the existing dedup).
+
+Cell C (tsan, deterministic): a unit harness slicing `efs_client_conn_get` and the hedge helper against a fake listener that accepts and never answers the declaration (the SIGSTOP kernel behaviour) and a live one; loop the choice 10,000 times with the second voter answering at random microsecond offsets around the 1 s point (shortened by a test hook like `efs_client_view_poll_ms`, node_cache.c:203) under `EFS_TEST_TSAN=1`; the handoff and the conn release are the entry to run.
+
+### 6.6 What this does not change, and what I did not read
+
+- The 5 s bound, `EFS_NODE_DOWN_MS`, the 2 s read bound, the 3 s start-up waits (section 2.3 is a separate change).
+- Not read: `raft_voter_conn_skip` and its shard variant; the server's accept path and per-connection cost; how often the first dual voter in id order is a hung one in real clusters (K449 measured a stopped member 2).
+- Nothing was run: no cell exists yet, and the numbers in 6.5 are the expectation from K449's figures plus the 1 s constant, not a measurement.
+
+## 7. Ruling on sections 5 and 6 (fable, Dec 22)
+
+Accepted as a design note, not as a go to build.
+
+- Order: piece A first (one shared silent verdict per process). After it, the mount's own protocol check leaves the down mark, so the first call does not dial the silent member; B then helps only for a member that goes silent after the mount is up.
+- After A: rerun K449's shape, then measure that remaining case (member stopped after the mount, first metadata call and first read). B is decided on that figure; no B code before.
+- Scope if B is built: the wait is in `efs_client_conn_get`, not in the pickers. `raft_voter_conn_skip` (`inode_rpc.c:853-890`) and `raft_voter_conn_avoid` have the same shape as the dual picker, so B is one helper that both use.
+- Conditions if B is built: never two `conn_lock` held at once, the helper thread counted at shutdown, cell C green under tsan before it lands.
+- Section D: one diagnostic line in a private build names the thread that starts the 5 s dial, not merged. Read `efs_client_view_poll_ms` (`node_cache.c:203`) and what `efs_fuse/main.c` starts after the serving line first.
