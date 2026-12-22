@@ -4071,7 +4071,7 @@ int efs_client_rpc_setattr(efs_export_id_t export_id, efs_ino_t ino,
              * probe only, it writes no cached state. The resends are paced; this is not an event wait. */
             struct efs_wait_scope scope;
             struct efs_wait w;
-            struct efs_inode seen, row;
+            struct efs_inode seen = {0}, row;
             int have = 0;
             efs_wait_scope_enter(&scope, 0);
             efs_wait_begin(&w);
