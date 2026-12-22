@@ -8,11 +8,16 @@ the leader of both groups; 3 is a follower) is stopped by its exact pid, the ele
   stat-new   stat() of a name that does not exist (a lookup: ENOENT)
   mkdir      mkdir() of a new name
   create     open(O_CREAT|O_EXCL) + write 4 KiB + fsync() + close() of a new file
+  rewrite    open + pwrite() of a whole 128 KiB chunk + fsync() of one of 4 files (the K130 REPORT / apply path)
+  dirsync    mkdir() + fsync() of the directory     rename / chmod / unlink  of the files `create` made
+  B-stat-A-new / B-create / B-mkdir  mount A creates (fsync()ed) or mkdirs in a directory, then mount B (member 3) stats the new name / creates /
+             mkdirs in the same directory: the timed call is B's (the cross-mount hand-off of the directory)
+  read-pre   open + pread() of a whole 128 KiB chunk written before the stop (pages dropped), a fresh file per call
   stat-old   stat() of an existing file          open-old  open(O_RDONLY) + read 4 KiB + close() of an existing file
 Printed per kind: min / p50 / p90 / max (ms), the calls over 4 s with their index and start offset (the mount's own pacing shows in
 the offsets: once, every Nth, or every call), the errnos, and the mount log's `node-dial-silent` and `inode-rpc: retry` counts of
 the phase. Phases: up (control, nobody stopped), hung, cont (SIGCONT), killed (SIGKILL, the member is gone).
-K130H_PHASES=up,hung,cont,killed to choose. An atexit SIGCONT covers the victim. Skipped (NOTRUN) without FUSE.
+K130H_PHASES=up,hung,hung2,cont,killed to choose (hung2: 35 s later, still hung). K130H_NOWAIT=1: the hung phase starts at once, without waiting for the elections. An atexit SIGCONT covers the victim. Skipped (NOTRUN) without FUSE.
 """
 import atexit, errno, os, re, signal, statistics, subprocess, sys, tempfile, time
 from pathlib import Path
@@ -82,23 +87,77 @@ def _open_old(p):
         os.close(fd)
 
 
+def _rewrite(p, i):  # a whole-chunk rewrite and fsync: the REPORT / apply path of the K130 cells
+    fd = os.open(p, os.O_RDWR | os.O_CREAT, 0o644)
+    try:
+        os.pwrite(fd, payload(f'{p}{i}', 128 * 1024), 0)
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def _dirsync(d, i):
+    os.mkdir(d / f'ds{i}')
+    fd = os.open(d, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def _read_pre(p):  # a whole 128 KiB chunk written before the member was hung, its pages dropped
+    fd = os.open(p, os.O_RDONLY)
+    try:
+        os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
+        assert len(os.pread(fd, 128 * 1024, 0)) == 128 * 1024
+    finally:
+        os.close(fd)
+
+
+def make_pre(a):
+    for ph in PHASES:
+        (a.path / f'pre-{ph}').mkdir()
+        for i in range(N):
+            fd = os.open(a.path / f'pre-{ph}' / f'p{i}', os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o644)
+            os.pwrite(fd, payload(f'pre{ph}{i}', 128 * 1024), 0)
+            os.fsync(fd)
+            os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
+            os.close(fd)
+
+
 def phase(name, a, tag):
     d = a.path / f'{tag}'
-    d.mkdir()
-    old = d / 'old'
-    old.write_bytes(payload('old' + tag, 4096))
-    log0 = len(a.text())
     t_phase = time.monotonic()
+    m_ms, m_e = timed(d.mkdir)  # the phase's first calls are timed too: they are where a stall shows first
+    db = b.path / tag  # the same directory through mount B (member 3)
+    old = d / 'old'
+    w_ms, w_e = timed(lambda: old.write_bytes(payload('old' + tag, 4096)))
+    print(f'K130H {tag} first calls of the phase: mkdir {m_ms:.1f} ms (errno {m_e}), create+write+close {w_ms:.1f} ms (errno {w_e}), '
+          f'{time.monotonic() - t_phase:.1f} s after the phase began', flush=True)
+    log0 = len(a.text())
     ops = {
         'stat-new': lambda i: os.stat(d / f'nx{i}'),
         'mkdir': lambda i: os.mkdir(d / f'dir{i}'),
         'create': lambda i: _create(d / f'f{i}', i),
+        'rewrite': lambda i: _rewrite(d / f'rw{i % 4}', i),
+        'dirsync': lambda i: _dirsync(d, i),
+        'rename': lambda i: os.rename(d / f'f{i}', d / f'g{i}'),
+        'chmod': lambda i: os.chmod(d / f'g{i}', 0o600),
+        'unlink': lambda i: os.unlink(d / f'g{i}'),
+        # cross-mount: A touches the directory (its create is fsync()ed), B's call on the same directory is the timed one
+        'B-stat-A-new': (lambda i: _create(d / f'xa{i}', i), lambda i: os.stat(db / f'xa{i}')),
+        'B-create': (lambda i: os.mkdir(d / f'xd{i}'), lambda i: _create(db / f'xd{i}/xb', i)),
+        'B-mkdir': (lambda i: _create(d / f'xe{i}', i), lambda i: os.mkdir(db / f'xf{i}')),
+        'read-pre': lambda i: _read_pre(a.path / f'pre-{tag}' / f'p{i}'),
         'stat-old': lambda i: os.stat(old),
         'open-old': lambda i: _open_old(old),
     }
     for kind, fn in ops.items():
+        prep, fn = fn if isinstance(fn, tuple) else (None, fn)
         rows = []
-        for i in range(N if kind in ('stat-new', 'mkdir', 'create') else max(20, N // 5)):
+        for i in range(N if kind in ('stat-new', 'mkdir', 'create', 'rewrite', 'dirsync', 'rename', 'chmod', 'unlink', 'B-stat-A-new', 'B-create', 'B-mkdir', 'read-pre') else max(20, N // 5)):
+            if prep:
+                prep(i)  # untimed: the other mount's step
             t0 = time.monotonic() - t_phase
             ms, e = timed(lambda: fn(i))
             rows.append((ms, e, i, t0))
@@ -124,6 +183,8 @@ try:
     c.wait_members([1, 2, 3], 3)
     place_leaders(c, VICTIM)
     a = Mount(c, 1, 'mnta')
+    b = Mount(c, 3, 'mntb')
+    make_pre(a)
     for k in range(3):
         (a.path / f'warm{k}').write_bytes(payload('warm', 4096))
     for ph in PHASES:
@@ -132,8 +193,14 @@ try:
         elif ph == 'hung':
             os.kill(c.procs[VICTIM].pid, signal.SIGSTOP)
             t = time.monotonic()
-            print(f'K130H member {VICTIM} (pid {c.procs[VICTIM].pid}) stopped; leaders now {leaders_off(VICTIM)} after {time.monotonic() - t:.1f} s', flush=True)
+            if os.environ.get('K130H_NOWAIT'):  # the calls start at once, while the election is still to come
+                print(f'K130H member {VICTIM} (pid {c.procs[VICTIM].pid}) stopped; the calls start at once', flush=True)
+            else:
+                print(f'K130H member {VICTIM} (pid {c.procs[VICTIM].pid}) stopped; leaders now {leaders_off(VICTIM)} after {time.monotonic() - t:.1f} s', flush=True)
             phase('hung', a, 'hung')
+        elif ph == 'hung2':  # the member is still hung; the mounts' memory of it (EFS_NODE_DOWN_MS, 30 s) has run out
+            time.sleep(35 * SLOW)
+            phase('hung2', a, 'hung2')
         elif ph == 'cont':
             os.kill(c.procs[VICTIM].pid, signal.SIGCONT)
             time.sleep(3 * SLOW)
@@ -143,7 +210,10 @@ try:
             os.kill(c.procs[VICTIM].pid, signal.SIGKILL)
             c.wait_exit(VICTIM, timeout=30)
             t = time.monotonic()
-            print(f'K130H member {VICTIM} killed; leaders now {leaders_off(VICTIM)} after {time.monotonic() - t:.1f} s', flush=True)
+            if os.environ.get('K130H_NOWAIT'):
+                print(f'K130H member {VICTIM} killed; the calls start at once', flush=True)
+            else:
+                print(f'K130H member {VICTIM} killed; leaders now {leaders_off(VICTIM)} after {time.monotonic() - t:.1f} s', flush=True)
             phase('killed', a, 'killed')
     print('K130H done')
 finally:
