@@ -534,7 +534,7 @@ Historical October 22 legend (retained):
 | K408 | 24 timed waits build their deadline from CLOCK_REALTIME, so a wall-clock step shortens or lengthens them | member and client timed waits (pthread_cond_timedwait on default condition variables), timeouts | OPEN | no | [K408](k/K408.md) |
 | K409 | with marks pending for a member that stays down, the rebuild scan reaches a returned member's marks only after up to M/1,024 seconds | Server rebuild, scan order (raft_host.c host_rebuild_pass/dg_one); related to K358 (rate) and K378 (retry on return) | OPEN | no | [K409](k/K409.md) |
 | K410 | utimensat() on a file under write can wait 76.7 s with no deadline and then return EBUSY (K128's forced worst case) | client, utimens beside a writer; wait without a deadline | OPEN | no | [K410](k/K410.md) |
-| K411 | efs-kv-bench's efsd-model phase fails efs_kv_lsm_view_pin with -13 (busy) in about half of the smoke runs, on devel and train 1 | metadata key-value store; view pin under contention; make test flake | OPEN | no | [K411](k/K411.md) |
+| K411 | efs-kv-bench's efsd-model phase fails efs_kv_lsm_view_pin with -13 (busy) in about half of the smoke runs, on devel and train 1 | metadata key-value store; view pin under contention; make test flake | VERIFY | no | [K411](k/K411.md) |
 | K412 | ftruncate() to the file's current size returns 0 but leaves st_mtime and st_ctime unchanged (Linux advances both) | client truncate; file times; member-stamped times (K376, times-fix) | OPEN | no | [K412](k/K412.md) |
 | K413 | write() or fsync() returns ENOSPC after three placements were refused as full, while an untried member still has room | client placement; capacity | OPEN | no | [K413](k/K413.md) |
 | K414 | with one member that answered and then stalls, a background mount exits 1 after 30 s and a foreground mount waits 30 s per attempt | client start-up (metadata bootstrap status request) | VERIFIED | yes | [K414](k/K414.md) |
@@ -583,7 +583,7 @@ Historical October 22 legend (retained):
 | K457 | a member that cannot look at one of its store roots takes the fragment for absent, so a PUT can create a second copy on another root | member fragment write (src/server/store.c root lookup) | OPEN | no | [K457](k/K457.md) |
 | K458 | stat() on one mount can return the old mode for up to 50 ms after another mount's chmod() returned | client attribute memo (src/client/efs_fuse/getattr.c) | OPEN | no | [K458](k/K458.md) |
 
-Current counts: 27 FIXED / 245 VERIFIED / 29 VERIFY / 16 CLOSED / 9 DECIDED / 132 OPEN (458 rows).
+Current counts: 27 FIXED / 245 VERIFIED / 30 VERIFY / 16 CLOSED / 9 DECIDED / 131 OPEN (458 rows).
 <!-- K-REGISTER:END -->
 
 
