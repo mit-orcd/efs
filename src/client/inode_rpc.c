@@ -1266,6 +1266,21 @@ static int rpc_send_recv_shard_once(uint32_t shard, uint8_t type, const void *re
     int prof = rpc_prof_enabled();
     int saw_busy = 0;
     int deadline_bounded = efs_client_rpc_bounded();
+    /* K465: a metadata read of a caller with no end of its own gets a fixed one, one no-progress budget (D64) after it
+     * began. Nothing renews it: a read has no intermediate state, only its answer is progress. Declared before w, so
+     * the scope is left after the wait. */
+    struct efs_wait_scope own __attribute__((cleanup(efs_wait_scope_leave))) = {0};
+    const int own_end = !deadline_bounded &&
+        (type == EFS_MSG_INODE_LOOKUP || type == EFS_MSG_INODE_LOOKUP_PATH || type == EFS_MSG_INODE_GETATTR ||
+         type == EFS_MSG_INODE_READLINK ||
+         (type == EFS_MSG_XATTR && req_len >= sizeof(struct efs_msg_xattr) &&
+          (((const struct efs_msg_xattr *)req)->op == EFS_XATTR_GET ||
+           ((const struct efs_msg_xattr *)req)->op == EFS_XATTR_LIST)));
+    if (own_end) {
+        efs_wait_scope_enter(&own, efs_wait_now_ms() + EFS_WAIT_B_MS);
+        deadline_bounded = 1;
+    }
+    int unheard = 0; /* the last attempt got no reply */
     struct efs_wait w __attribute__((cleanup(efs_wait_done)));
     efs_wait_begin(&w);
     int attempt = 0, tried = 0;
@@ -1334,6 +1349,7 @@ static int rpc_send_recv_shard_once(uint32_t shard, uint8_t type, const void *re
         int metric_send_rc = conn ? efs_conn_send_msg(conn, type, req, req_len) : -1;
         efs_metric_end(&send_metric);
         if (!conn || metric_send_rc != 0) {
+            unheard = 1;
             if (conn)
                 efs_client_conn_drop(nid, conn);
             if (read_route && nid && nid <= 64 &&
@@ -1387,6 +1403,7 @@ static int rpc_send_recv_shard_once(uint32_t shard, uint8_t type, const void *re
             char ident[64];
             free(payload);
             rpc_tl_lost++;
+            unheard = 1;
             efs_client_conn_drop(nid, conn);
             if (read_route && nid && nid <= 64)
                 failed_read_hints |= 1ull << (nid - 1);
@@ -1403,6 +1420,7 @@ static int rpc_send_recv_shard_once(uint32_t shard, uint8_t type, const void *re
             }
             return EFS_ERR_NET;
         }
+        unheard = 0;
         efs_client_conn_release(nid, conn);
         efs_client_node_note_ok(nid);
         if (efs_client_rpc_past_deadline()) {
@@ -1550,6 +1568,9 @@ static int rpc_send_recv_shard_once(uint32_t shard, uint8_t type, const void *re
             continue;
         }
         hinted = 1;
+        /* As GETCHUNKS does: past the 16 attempts a hint is paused on too, two members naming each other (K421). */
+        if (deadline_bounded && attempt >= 15 && rpc_writer_retry_pause((unsigned)attempt) != EFS_OK)
+            goto exhausted;
         rpc_forget_leader(efs_raft_shard_group(shard), nid, r->primary_id);
         target = r->primary_id;
     }
@@ -1565,6 +1586,8 @@ exhausted:
                 last_status, (rpc_prof_now_us() - t_start) / 1000ull,
                 (unsigned long long)efs_client_rpc_deadline_ms(),
                 rpc_req_ident(type, req, req_len, ident, sizeof(ident)));
+        if (own_end) /* the codes the 16 attempts gave */
+            return unheard ? EFS_ERR_NET : saw_busy ? EFS_ERR_BUSY : EFS_ERR_NOT_PRIMARY;
         return saw_busy || expired || stalled ? EFS_ERR_BUSY : EFS_ERR_NOT_PRIMARY;
     }
 }
@@ -3764,14 +3787,20 @@ int efs_client_rpc_getchunks_fileid(efs_export_id_t export_id, efs_ino_t ino,
     struct efs_msg_inode_getchunks_reply *r = NULL;
     void *payload = NULL;
     efs_node_id_t target = 0, skip = 0;
-    /* K171: a data wait asks until it ends (its scope); any other caller
-     * keeps the 16 attempts, with or without a deadline. */
+    /* K171: a data wait asks until it ends (its scope); a caller with a deadline
+     * only keeps the 16 attempts. K465: one with no end of its own gets the
+     * fixed one, as the other metadata reads do. */
+    struct efs_wait_scope own __attribute__((cleanup(efs_wait_scope_leave))) = {0};
+    const int own_end = !efs_client_rpc_bounded();
+    if (own_end)
+        efs_wait_scope_enter(&own, efs_wait_now_ms() + EFS_WAIT_B_MS);
+    int unheard = 0; /* the last attempt got no reply */
     const int scoped = efs_wait_current() && efs_client_rpc_bounded();
     struct efs_wait w __attribute__((cleanup(efs_wait_done)));
     efs_wait_begin(&w);
     for (unsigned attempt = 0; scoped || attempt < 16; attempt++) {
         if (efs_wait_over(&w))
-            return EFS_ERR_BUSY;
+            return own_end && unheard ? EFS_ERR_NET : EFS_ERR_BUSY;
         const int last = !scoped && attempt == 15;
         efs_node_id_t nid = 0;
         int prof = rpc_prof_enabled();
@@ -3796,6 +3825,7 @@ int efs_client_rpc_getchunks_fileid(efs_export_id_t export_id, efs_ino_t ino,
              * Drop a dead leader hint and choose a different live voter;
              * preserve FileID, range, outputs and the original deadline. */
             skip = nid; target = 0;
+            unheard = 1;
             if (last) return EFS_ERR_NET;
             if (!routed && rpc_writer_retry_pause(attempt) != EFS_OK)
                 return EFS_ERR_BUSY;
@@ -3815,6 +3845,7 @@ int efs_client_rpc_getchunks_fileid(efs_export_id_t export_id, efs_ino_t ino,
             efs_client_conn_drop(nid, conn);
             payload = NULL;
             skip = nid; target = 0;
+            unheard = 1;
             if (last) return EFS_ERR_NET;
             if (!routed && rpc_writer_retry_pause(attempt) != EFS_OK)
                 return EFS_ERR_BUSY;
@@ -3833,6 +3864,7 @@ int efs_client_rpc_getchunks_fileid(efs_export_id_t export_id, efs_ino_t ino,
             return EFS_ERR_PROTO;
         }
         r = payload;
+        unheard = 0;
         if (r->status == EFS_INODE_RPC_NOT_PRIMARY) {
             efs_node_id_t hint = r->primary_id;
             target = hint && hint != nid ? hint : 0;

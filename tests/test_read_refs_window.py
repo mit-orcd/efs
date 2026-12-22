@@ -607,6 +607,9 @@ static unsigned long long rpc_prof_now_us(void) { return 0; }
 static void rpc_prof_add(int t, unsigned long long a, unsigned long long b, unsigned long long c, unsigned long long d)
 { (void)t; (void)a; (void)b; (void)c; (void)d; }
 static int rpc_writer_retry_pause(unsigned a) { (void)a; pauses++; return EFS_OK; }
+uint64_t efs_wait_now_ms(void) { return 0; } /* K465: the loop's own end; test_k465_read_cap.py drives the real one */
+void efs_wait_scope_enter(struct efs_wait_scope *s, uint64_t end) { (void)s; (void)end; }
+void efs_wait_scope_leave(struct efs_wait_scope *s) { (void)s; }
 /* As the real one: a changed leader note drops every route. */
 static efs_node_id_t noted_leader;
 static void rpc_learn_leader(const struct efs_msg_inode_reply *a)

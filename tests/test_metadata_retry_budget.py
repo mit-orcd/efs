@@ -43,6 +43,8 @@ static int fake_sleep(unsigned us){now+=us/1000;sleeps++;return 0;}
 static void test_free(void*p){if(p)freed++;free(p);}
 #define free test_free
 #define clock_gettime fake_clock
+#undef fake_end_passed
+#define fake_end_passed() (fake_end && efs_wait_now_ms() >= fake_end) /* K465 */
 static uint64_t efs_wait_now_ms(void){struct timespec ts;clock_gettime(CLOCK_MONOTONIC,&ts);return (uint64_t)ts.tv_sec*1000u+(uint64_t)ts.tv_nsec/1000000u;} /* K372: the injectable clock, through this harness's clock */
 #define raft_voter_conn_avoid(sh,nid,skip,dead) raft_voter_conn_skip((sh),(nid),(skip)) /* K372: the carried-mask picker; this unit has no mask */
 #define usleep fake_sleep
@@ -88,7 +90,8 @@ int main(void){
   assert(rc==((mode==1||mode==4)?EFS_ERR_BUSY:EFS_OK));
   assert(lreply.parent_state==((mode==1||mode==2)?EFS_LOOKUP_PARENT_PRESENT:EFS_LOOKUP_PARENT_NONE));
   if(mode==1||mode==2)assert(lreply.parent.uid==123);
-  assert(calls==((mode==1||mode==4)?16u:2u)&&freed==calls);
+  if(mode==1||mode==4)assert(calls>16u&&now>=31000&&freed==calls); /* K465: B, not 16 tries */
+  else assert(calls==2u&&freed==calls);
  }
  for(int delta=-1;delta<=1;delta+=2){reset();lookup_case=1;lookup_size_delta=delta;
   assert(rpc_send_recv_shard(0,EFS_MSG_INODE_LOOKUP,&lreq,sizeof(lreq),EFS_MSG_INODE_LOOKUP_REPLY,&lreply,sizeof(lreply),0,NULL)==EFS_ERR_PROTO&&calls==1&&freed==1);
@@ -138,7 +141,7 @@ int main(void){
  reset();fail_send=1;deadline=1010;assert(run(d,&r)==EFS_ERR_BUSY&&!calls&&drops==1&&sleeps==1);
  reset();deadline=1010;expire_recv=1;memset(&r,0x5a,sizeof(r));struct efs_msg_inode_reply before=r;assert(run(d,&r)==EFS_ERR_BUSY&&freed==1&&!memcmp(&r,&before,sizeof(r)));
  reset();stale_hint=1;assert(!run(d,&r)&&calls==2&&freed==2);
- reset();reply_status=EFS_INODE_RPC_BUSY;assert(run(d,&r)==EFS_ERR_BUSY&&calls==16&&freed==16&&sleeps==15);
+ reset();reply_status=EFS_INODE_RPC_BUSY;assert(run(d,&r)==EFS_ERR_BUSY&&freed==calls&&(d?calls==16&&sleeps==15:calls>16&&now>=31000)); /* K465: the shard send ends at B */
  /* K171: in a wait scope with no thread deadline both ladders pass the 16
   * attempts and end on lack of progress. */
  reset();fake_scope=1;reply_status=EFS_INODE_RPC_BUSY;fake_stall=21;assert(run(d,&r)==EFS_ERR_BUSY&&calls==20);
