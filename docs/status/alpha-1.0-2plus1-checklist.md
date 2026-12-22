@@ -548,7 +548,7 @@ Historical October 22 legend (retained):
 | K422 | a file of 16 KiB + 1 B to 64 KiB takes three 69,632 B fragment files, 3.19 to 12.7 times its size; the second data fragment is all zeros | data layout, small files above the packing threshold | OPEN | no | [K422](k/K422.md) |
 | K423 | a burst of small files takes up to 26 times its settled space until the packer catches up, so write() or close() can meet ENOSPC or a quota that the settled data would fit | space accounting, small-file packing lag | OPEN | no | [K423](k/K423.md) |
 | K424 | eight readers are slower on eight files than on one shared file: 0.764 GiB/s in one directory, 1.155 in eight, against 1.404 GiB/s on one file (RDMA, 64 KiB reads) | client read path, many files | OPEN | no | [K424](k/K424.md) |
-| K425 | a mount started right after umount of the same mount point returned can fail with 'cannot establish safe-stop control channel' while the old efs-fuse is still exiting | client mount lifecycle | FIXED | no | [K425](k/K425.md) |
+| K425 | a mount started right after umount of the same mount point returned can fail with 'cannot establish safe-stop control channel' while the old efs-fuse is still exiting | client mount lifecycle | OPEN | no | [K425](k/K425.md) |
 | K426 | posix_fallocate() past the room claimed by another mount returned 0 on devel where ENOSPC was expected (test_b6_room_claimant, once) | space accounting, cross-mount room claims | FIXED | no | [K426](k/K426.md) |
 | K427 | unlink(), rmdir(), rename(), mkdir() and the first stat() of a file, and read() during a copy, sometimes take one heartbeat (about 50 ms) instead of about 1 ms | metadata and read latency, commit propagation | OPEN | no | [K427](k/K427.md) |
 | K428 | a write ticket the server admitted stays "putting" for good when the client loses the admit answer: 8 to 12 tickets per 4 lost answers outstanding at unmount, never settled | put ticket ledger, client admit path | CLOSED | no | [K428](k/K428.md) |
@@ -563,7 +563,7 @@ Historical October 22 legend (retained):
 | K437 | test_bench_cli --smoke fails on Linux: a failing fsync stops efs-bench at store open, before the BENCH_FAIL line the test expects | test, benchmark failure report | FIXED | no | [K437](k/K437.md) |
 | K438 | a chunk retained under put quota backpressure is dropped: close() and unmount report nothing, the bytes are in no store and no line names them (1 round in 263) | client write path, data loss without an error | CLOSED | no | [K438](k/K438.md) |
 
-Current counts: 17 FIXED / 240 VERIFIED / 34 VERIFY / 13 CLOSED / 9 DECIDED / 125 OPEN (438 rows).
+Current counts: 16 FIXED / 240 VERIFIED / 34 VERIFY / 13 CLOSED / 9 DECIDED / 126 OPEN (438 rows).
 <!-- K-REGISTER:END -->
 
 
