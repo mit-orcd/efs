@@ -36,14 +36,6 @@ def used():
     return int(m[1])
 
 
-def view1():
-    """Node 3's used/quota in percent as node 1's node table shows it (efs-mgmt status): what the pack leader sees."""
-    rc, text = mgmt(env, 'status', c.ep(1))
-    m = re.search(r'node 3: .*?\(([\d.]+)%\)', text)
-    assert rc == 0 and m, text
-    return float(m[1])
-
-
 try:
     c.start(1); c.start(2, join=1); c.start(3, join=1, quota=str(QUOTA >> 20) + 'M')
     for i in (1, 2, 3):
@@ -51,7 +43,7 @@ try:
     # The packer runs on group 0's leader and reads peers' `used` from its own node table: node 1 leads, node 3 is full.
     place_leaders(c, int(os.environ.get('K423_LEADER', '1')), groups=(0,))
     a = Mount(c, 1, 'mnt-a')
-    base, t0, curve, views, written, err = used(), time.monotonic(), [], [], 0, None
+    base, t0, curve, written, err = used(), time.monotonic(), [], 0, None
     for n in range(BURST):
         name = f'f-{n}'
         fd = os.open(a.path / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
@@ -66,7 +58,6 @@ try:
         written = n + 1
         if written % SAMPLE == 0:
             curve.append((round(time.monotonic() - t0, 1), written, used() - base))
-            views.append(view1())
     burst_end = used() - base
     rc, named = give_up_held(a)
     fbytes = written * SIZE
@@ -86,7 +77,6 @@ try:
     print(f'K423 curve (s, files, used bytes on node 3, ratio to file bytes): '
           + ', '.join(f'({t}, {f}, {u}, {ratio(u)}x)' for t, f, u in curve))
     print(f'K423 drain (s, used): {drain}')
-    print(f'K423 node 1 view of node 3 used/quota % at each sample: {views}')
     print(f'K423: files written {written}/{BURST} ({fbytes} B), refusal {err} '
           f'({errno.errorcode.get(err[2]) if err else None} from {err[3] if err else None}), burst-end used {burst_end}, peak {peak} '
           f'({ratio(peak)}x), settled {settled} ({ratio(settled)}x), quota {QUOTA}, unmount exit {rc}')
@@ -97,6 +87,10 @@ try:
     for i in (1, 2, 3):
         for line in re.findall(r'^.*packer: .*$', c.last_run(i), re.M)[:60]:
             print(f'K423 n{i}: {line[:400]}')
+    # The leader's own view of the fullest member (packer.c pk_used_frac, `used_pct` in its pass lines): K423's cause
+    # is that it saw only its own usage, so this stayed near 1 while node 3 was full.
+    seen = [float(x) for x in re.findall(r'packer: group=0 .* used_pct=([\d.]+)', c.last_run(1))]
+    print(f'K423 node 1 packer used_pct over its passes: max {max(seen, default=None)} of {len(seen)}')
     if err:
         assert err[2] in (errno.ENOSPC, errno.EDQUOT), err
         assert base + settled < QUOTA, f'real full: settled {base + settled} B does not fit {QUOTA} B'
@@ -105,6 +99,7 @@ try:
             assert (b.path / f'f-{n}').read_bytes() == payload(f'f-{n}', SIZE), f'f-{n}'
         raise AssertionError(f'RED: {err[3]}() returned {errno.errorcode[err[2]]} at file '
                              f'{err[0]} ({fbytes} B), settled {base + settled} B fits the {QUOTA} B quota; peak {peak} B')
+    assert max(seen, default=0) >= 50, f'the pack leader never saw node 3 above 50%: {seen}'
     print(f'K423 burst space: {written} files, no refusal, peak {ratio(peak)}x settled: PASS')
 finally:
     c.stop_all()
