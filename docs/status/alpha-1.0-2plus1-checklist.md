@@ -178,7 +178,7 @@ Historical October 22 legend (retained):
 | K52 | Task V | read-after-write correctness | DECIDED | no | [K052](k/K052.md) |
 | K53 | ORCD dd-profile full gate (fcstor007, `3769f44bb`) | quota admission correctness | CLOSED | yes | [K053](k/K053.md) |
 | K54 | a clean unmount failed at the session revoke while one member was down | clean stop with one member down | VERIFIED | yes | [K054](k/K054.md) |
-| K55 | (Task AI) fsync() returned EIO with one slow COMMIT although two fragments were durable | slow-member fsync availability / bounded durable marking | VERIFY | no | [K055](k/K055.md) |
+| K55 | (Task AI) fsync() returned EIO with one slow COMMIT although two fragments were durable | slow-member fsync availability / bounded durable marking | VERIFIED | no | [K055](k/K055.md) |
 | K56 | `make asan-check` fails five tests at startup (`env_removed`, `k36_recovery`, `k36_segment_recovery` | sanitizer tooling / startup | VERIFIED | no | [K056](k/K056.md) |
 | K57 | Task AY audit | upload completion / segment placement | VERIFIED | no | [K057](k/K057.md) |
 | K58 | Task AZ audit | durability / destructive action on unproven evidence | VERIFIED | no | [K058](k/K058.md) |
@@ -564,7 +564,7 @@ Historical October 22 legend (retained):
 | K438 | a chunk retained under put quota backpressure is dropped: close() and unmount report nothing, the bytes are in no store and no line names them (1 round in 263) | client write path, data loss without an error | CLOSED | no | [K438](k/K438.md) |
 | K439 | write() can return EBUSY when it overlaps a write unit being discarded after a give-up | client, errno | OPEN | no | [K439](k/K439.md) |
 
-Current counts: 19 FIXED / 240 VERIFIED / 34 VERIFY / 13 CLOSED / 9 DECIDED / 124 OPEN (439 rows).
+Current counts: 19 FIXED / 241 VERIFIED / 33 VERIFY / 13 CLOSED / 9 DECIDED / 124 OPEN (439 rows).
 <!-- K-REGISTER:END -->
 
 

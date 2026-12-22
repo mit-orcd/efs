@@ -91,7 +91,7 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 |---|---|---|---|---|
 | [K031](k/K031.md) | VERIFY | no | Wave 1211 | Gate an RDMA mount that daemonizes and checks stat(), mkdir(), write() and read-back. |
 | [K042](k/K042.md) | VERIFY | no | Wave 1211 | Hold a shard BUSY through the 20 s budget on a healthy quorum and assert exit code and reason. |
-| [K055](k/K055.md) | VERIFY | no | Wave 1211 | Run the slow-member fsync regression cell over real RDMA. |
+| [K055](k/K055.md) | VERIFIED | no | Wave 1211 | Run the slow-member fsync regression cell over real RDMA. |
 
 ## Product
 
