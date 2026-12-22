@@ -417,6 +417,7 @@ flush_foreign_put_fail|tests/test_flush_foreign_put_fail.py
 flush_foreign_put_fail_stall|tests/test_flush_foreign_put_fail.py I J
 flush_foreign_put_fail_own|tests/test_flush_foreign_put_fail.py own
 frag_record|tests/test_frag_record
+fragment_layout|tests/test_fragment_layout
 small_segment|tests/test_small_segment
 packed_segment|tests/test_packed_segment
 packed_reader|tests/test_packed_reader

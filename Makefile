@@ -171,6 +171,8 @@ TEST_BINS += tests/test_membership
 TEST_SRCS += tests/test_member_view.c
 TEST_BINS += tests/test_member_view
 TEST_SRCS += tests/test_directory_sync_group.c
+TEST_SRCS += tests/test_fragment_layout.c
+TEST_BINS += tests/test_fragment_layout
 TEST_SRCS += tests/test_b_geometry.c tests/test_frag_record.c tests/test_small_segment.c tests/test_packed_segment.c tests/test_pack_ledger.c tests/test_pack_ledger_recovery.c tests/test_pack_switch.c tests/test_pack_candidate_alive.c tests/test_packed_reader.c tests/test_pack_validate_once.c tests/test_segment_reply.c tests/test_child_vec_index.c tests/test_sum_sizes.c
 TEST_BINS += tests/test_b_geometry tests/test_frag_record tests/test_small_segment tests/test_packed_segment tests/test_pack_ledger tests/test_pack_ledger_recovery tests/test_pack_switch tests/test_pack_candidate_alive tests/test_packed_reader tests/test_pack_validate_once tests/test_segment_reply tests/test_child_vec_index tests/test_sum_sizes
 TEST_BINS += tests/test_directory_sync_group
@@ -1231,6 +1233,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	./tests/test_session
 	./tests/test_erasure
 	./tests/test_frag_record
+	./tests/test_fragment_layout
 	./tests/test_sum_sizes
 	./tests/test_small_segment
 	./tests/test_packed_segment
@@ -2176,6 +2179,9 @@ tests/measure/kv_block_hash_smoke: tests/measure/kv_block_hash_smoke.c $(LIB)
 src/server/store.o src/bench/store.o tests/test_store_durability tests/test_verification_matrix: src/server/directory_sync_group.h
 src/server/storage_roots.o src/bench/storage_roots.o tests/test_store_durability tests/test_verification_matrix: src/server/storage_stripe.h
 # W125 packed segment format, codec and lifetime ledger.
+tests/test_fragment_layout: tests/test_fragment_layout.c src/common/fragment_layout.c include/efs/fragment_layout.h
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $(filter %.c,$^) $(LDFLAGS)
+
 tests/test_small_segment: tests/test_small_segment.c src/data/erasure.c include/efs/erasure.h
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ tests/test_small_segment.c src/data/erasure.c
 src/common/frag_record.o src/common/packed_segment.o src/common/pack_ledger.o src/meta/pack_mapping.o: include/efs/byteorder.h
