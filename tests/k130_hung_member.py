@@ -125,6 +125,43 @@ def make_pre(a):
             os.close(fd)
 
 
+PAT = re.compile(r'dial|admission|silent|marked down|probe|protocol|retry|slow-ok|node [0-9]+|membership|put-ticket')
+
+
+def loglines(a, log0, t_wall0, limit=60):
+    """The mount's log lines of the phase that name a dial, probe, down mark or retry, with their offset from the phase start."""
+    from k130_order import epoch
+    out = []
+    for line in a.text()[log0:].splitlines():
+        if PAT.search(line) and 'u1-' not in line:
+            t = epoch(line)
+            out.append(f'  +{t - t_wall0:7.2f} s {line[25:].strip()[:200]}' if t else f'  {line[:200]}')
+    print(f'K130H mount log lines naming dial/probe/down/retry ({len(out)}):\n' + '\n'.join(out[:limit]), flush=True)
+
+
+def soak(a, seconds):
+    """One call per second for `seconds` s against the hung member, rotating stat-new / mkdir / small create+fsync, each timed."""
+    d = a.path / 'soak'
+    d.mkdir()
+    log0, t_wall0, t0 = len(a.text()), time.time(), time.monotonic()
+    rows = []
+    for k in range(seconds):
+        wait = t0 + k - time.monotonic()
+        if wait > 0:
+            time.sleep(wait)
+        kind = ('stat-new', 'mkdir', 'create')[k % 3]
+        fn = {'stat-new': lambda: os.stat(d / f'n{k}'), 'mkdir': lambda: os.mkdir(d / f'd{k}'), 'create': lambda: _create(d / f'f{k}', k)}[kind]
+        ms, e = timed(fn)
+        rows.append((k, kind, ms, e))
+    for kind in ('stat-new', 'mkdir', 'create'):
+        v = sorted(r[2] for r in rows if r[1] == kind)
+        print(f'K130H soak {kind:8s} n={len(v)} min {v[0]:.2f} p50 {v[len(v) // 2]:.2f} p90 {v[int(len(v) * .9)]:.2f} max {v[-1]:.1f} ms', flush=True)
+    slow = [r for r in rows if r[2] >= 100]
+    print(f'K130H soak {seconds} s, {len(rows)} calls, {len(slow)} over 100 ms, {sum(1 for r in rows if r[2] >= SLOWMS)} over {SLOWMS} ms: '
+          + '; '.join(f'+{r[0]} s {r[1]} {r[2]:.0f} ms errno {r[3]}' for r in slow), flush=True)
+    loglines(a, log0, t_wall0, 120)
+
+
 def phase(name, a, tag):
     d = a.path / f'{tag}'
     t_phase = time.monotonic()
@@ -134,7 +171,7 @@ def phase(name, a, tag):
     w_ms, w_e = timed(lambda: old.write_bytes(payload('old' + tag, 4096)))
     print(f'K130H {tag} first calls of the phase: mkdir {m_ms:.1f} ms (errno {m_e}), create+write+close {w_ms:.1f} ms (errno {w_e}), '
           f'{time.monotonic() - t_phase:.1f} s after the phase began', flush=True)
-    log0 = len(a.text())
+    log0, t_wall0 = len(a.text()), time.time()
     ops = {
         'stat-new': lambda i: os.stat(d / f'nx{i}'),
         'mkdir': lambda i: os.mkdir(d / f'dir{i}'),
@@ -172,6 +209,8 @@ def phase(name, a, tag):
               f'{len(slow)} call(s) >= {SLOWMS} ms at index/offset(s) {[(r[2], round(r[3], 1)) for r in slow][:12]}'
               f' (slow ms {[round(r[0]) for r in slow][:12]}); errno {errs or "none"}', flush=True)
     log = a.text()[log0:]
+    if os.environ.get('K130H_LOGLINES'):
+        loglines(a, log0, t_wall0)
     print(f'K130H {tag}: mount log of the phase: node-dial-silent {len(re.findall("node-dial-silent", log))}, inode-rpc retry '
           f'{len(re.findall("inode-rpc: retry", log))}, put-ticket lost {len(re.findall("put-ticket: lost", log))}; wall {time.monotonic() - t_phase:.1f} s', flush=True)
 
@@ -198,6 +237,11 @@ try:
             else:
                 print(f'K130H member {VICTIM} (pid {c.procs[VICTIM].pid}) stopped; leaders now {leaders_off(VICTIM)} after {time.monotonic() - t:.1f} s', flush=True)
             phase('hung', a, 'hung')
+        elif ph == 'soak':  # a long run against the hung member (after the stop and, unless K130H_NOWAIT, the elections)
+            os.kill(c.procs[VICTIM].pid, signal.SIGSTOP)
+            if not os.environ.get('K130H_NOWAIT'):
+                leaders_off(VICTIM)
+            soak(a, int(os.environ.get('K130H_SOAK_S', '300')))
         elif ph == 'hung2':  # the member is still hung; the mounts' memory of it (EFS_NODE_DOWN_MS, 30 s) has run out
             time.sleep(35 * SLOW)
             phase('hung2', a, 'hung2')
