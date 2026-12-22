@@ -491,8 +491,7 @@ static int efs_fuse_readdir_ino(fuse_ino_t ino, struct readdir_collect_arg *col,
         return -ENOTDIR;
     {
         const struct fuse_ctx *ctx = ll_ctx();
-        if (parent.ino != EFS_ROOT_INO && ctx &&
-            check_access(&parent, ctx->uid, ctx->gid, R_OK) != 0)
+        if (ctx && check_access(&parent, ctx->uid, ctx->gid, R_OK) != 0)
             return -EACCES;
     }
     if (self_out)

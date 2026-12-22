@@ -62,7 +62,8 @@ int main(void){struct readdir_collect_arg col={0};struct efs_inode row;
  reset();fresh.mode=S_IFDIR|0400;stale.mode=S_IFDIR|0300;assert(!efs_fuse_readdir_ino(99,&col,&row));assert(fresh_calls==1&&lists==1&&row.mode==fresh.mode);
  reset();fresh.mode=S_IFDIR|0400;empty_pages=3;assert(!efs_fuse_readdir_ino(99,&col,&row)&&lists==4);
  reset();context.uid=0;assert(!efs_fuse_readdir_ino(99,&col,&row)&&lists==1);
- reset();fresh.ino=EFS_ROOT_INO;assert(!efs_fuse_readdir_ino(EFS_ROOT_INO,&col,&row)&&lists==1);
+ reset();fresh.ino=EFS_ROOT_INO;assert(efs_fuse_readdir_ino(EFS_ROOT_INO,&col,&row)==-EACCES&&!lists); /* K455 */
+ reset();fresh.ino=EFS_ROOT_INO;fresh.mode=S_IFDIR|0400;assert(!efs_fuse_readdir_ino(EFS_ROOT_INO,&col,&row)&&lists==1);
  reset();result=EFS_ERR_BUSY;assert(efs_fuse_readdir_ino(99,&col,&row)==-EBUSY&&!lists);
  reset();result=EFS_ERR_ACCES;assert(efs_fuse_readdir_ino(99,&col,&row)==-EACCES&&!lists);
  reset();fresh.mode=S_IFREG|0400;assert(efs_fuse_readdir_ino(99,&col,&row)==-ENOTDIR&&!lists);

@@ -868,14 +868,10 @@ int find_dir_fill_stat(const struct efs_inode *parent, struct stat *stbuf)
 }
 
 
-/* POSIX permission check: does the caller (uid/gid) have the requested access
- * (mask: R_OK/W_OK/X_OK) to a file with the given mode/uid/gid? Root (uid 0)
- * bypasses DAC except execute access to a nondirectory with no execute bits.
- * We enforce this in the FUSE client (not via the default_permissions
- * mount opt) because that option would also gate the export root, which is
- * owned by root — making the whole mount read-only for unprivileged users.
- * The export root (EFS_ROOT_INO) is therefore also skipped by the dir-wx /
- * search helpers below; every other inode is checked. */
+/* POSIX permission check: may the caller (uid/gid) have the requested access (R_OK/W_OK/X_OK) to an inode
+ * with this mode/uid/gid? The mode bits, then the calling thread's capabilities. Enforced here and not by the
+ * default_permissions mount option (the K450 design page says why). Every directory is checked, the export
+ * root included. */
 static int caller_in_group(gid_t gid)
 {
     const struct fuse_ctx *ctx = ll_ctx();
