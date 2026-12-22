@@ -22,6 +22,9 @@ once per file, as report-stuck does). Cells, each on a file of its own with its 
 - unseen (Linux rule, ruled): the writer gives up its bytes and closes without fsync. If its close() returned EIO the loss
   was reported and the later description gets 0; if close returned 0 the later description gets EIO once. The close result
   is printed. (The give-up here lands inside close, so the close-returns-0 branch is not reached yet: needs the give-up after close.)
+- read-race (D128, by name): a reader and a second fsync() thread run while the writer's fsync() discards a 3-chunk
+  write(); no read() begun after any EIO may differ from the stored bytes. K403_RACE_ROUNDS files (40). A run that passes
+  shows only that no round hit the window.
 - kept (D131): as below-read; while kept the bytes are readable on this mount and every fsync() answers EIO until
   they are stored, then 0 (the stored bytes read back on a fresh mount).
 - below-read: chunk 0 is dirty below the lost byte (chunk 2, given up): its bytes are kept, stored by their own REPORT
@@ -42,7 +45,8 @@ env = {n: v for n, v in os.environ.items() if not n.startswith('EFS_FAULT_')}
 c = Cluster(work, 'k403c', [1, 2, 3], env)
 failed = []
 # 'unseen' is run by name only: no cell reaches it (close() stores the bytes before it returns 0), so it stays NOTRUN.
-CELLS = sys.argv[1:] or ('two-open', 'refused-discard', 'matched-discard', 'put-fails', 'kept', 'unseen-reported')
+ROUNDS = int(os.environ.get('K403_RACE_ROUNDS', '40'))
+CELLS = sys.argv[1:] or ('two-open', 'refused-discard', 'matched-discard', 'put-fails', 'unseen-reported')  # kept, below-read: K459, red, by name
 stopped = []  # members SIGSTOPped by put-fails-stop; SIGCONT in the finally
 
 
@@ -101,6 +105,54 @@ try:
         assert os.pwrite(fd, old[:size], 0) == size
         os.fsync(fd)
         # no cell reaches the 'unseen' branch: close() stores the bytes before it returns 0, so no give-up follows (kept as defence)
+        if cell == 'read-race':
+            # D128: once any call has returned EIO for a discarded write(), no read() sees its bytes. A second descriptor
+            # reads the range and a third calls fsync() while the writer's fsync() runs the give-up of a 3-chunk write().
+            early = 0
+            for r in range(ROUNDS):
+                p = w.path / f'rr{r}'
+                f = os.open(p, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o644)
+                base, new = payload('rrb', 6 * BLK), payload('rrn', 3 * BLK)
+                want = base[2 * BLK:5 * BLK]
+                assert os.pwrite(f, base, 0) == len(base)
+                os.fsync(f)
+                assert os.pwrite(f, new, 2 * BLK) == len(new)
+                rd, sy = os.open(p, os.O_RDONLY), os.open(p, os.O_RDWR)
+                told, stop, bad, reads = threading.Event(), threading.Event(), [], [0]
+
+                def reader():
+                    while not stop.is_set():
+                        after = told.is_set()
+                        got = call(os.pread, rd, 3 * BLK, 2 * BLK)
+                        if after:
+                            reads[0] += 1
+                            if got != want:
+                                bad.append(got if isinstance(got, str) else
+                                           [i for i in range(3) if got[i * BLK:(i + 1) * BLK] != want[i * BLK:(i + 1) * BLK]])
+
+                def syncer():
+                    while not stop.is_set():
+                        if call(os.fsync, sy) == 'EIO':
+                            told.set()
+
+                threads = [threading.Thread(target=reader), threading.Thread(target=syncer)]
+                before = w.text().count('fault-give-up ino=')
+                give.write_text('3\n')
+                for t in threads: t.start()
+                res = call(os.fsync, f)
+                if told.is_set(): early += 1
+                if res == 'EIO': told.set()
+                time.sleep(0.05)
+                stop.set()
+                for t in threads: t.join()
+                for d in (f, rd, sy): call(os.close, d)
+                if w.text().count('fault-give-up ino=') != before + 1 or not told.is_set():
+                    raise AssertionError(f'NOTRUN: round {r}: no give-up or no EIO')
+                expect(cell, f'round {r}: reads begun after an EIO that were not the stored bytes ({reads[0]} reads)', bad[:3], [])
+                if bad: break
+            print(f'read-race: {ROUNDS} rounds, the second descriptor got its EIO before the writer returned in {early}')
+            closefd('fd')
+            continue
         if cell == 'unseen-open':
             # The loss comes while the writer is open and has made no call: another file's fsync() runs the REPORT.
             # Each description opened before anyone is told gets one EIO; one opened afterwards gets 0.
