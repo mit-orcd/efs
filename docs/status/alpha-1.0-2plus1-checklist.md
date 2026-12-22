@@ -569,8 +569,10 @@ Historical October 22 legend (retained):
 | K443 | near a full backing file system statfs() (df) reports the quota's remainder as free while fsync() and close() return ENOSPC | client, statfs, capacity | OPEN | no | [K443](k/K443.md) |
 | K444 | an unmount waiting for a metadata leader prints nothing: an operator cannot tell a wait from a hang | client, unmount, diagnostics | OPEN | no | [K444](k/K444.md) |
 | K445 | sequential write throughput tracks the metadata journal: about 3.6 durable put-ticket admissions per MiB at about 2 per log entry; one mount 530 to 620 MiB/s on three drives, writers adding almost nothing | client and server, sequential write throughput, ticket admission; alpha 1.1 | OPEN | no | [K445](k/K445.md) |
+| K446 | read() on a mount that knows it is fenced still returns data (the other mount's current bytes) instead of EIO, on descriptors opened before the fence | client, fencing, read path | OPEN | no | [K446](k/K446.md) |
+| K447 | role and term change records can be dropped by the telemetry queue (trylock, full queue), leaving a member's log without them | server, telemetry, diagnostics | OPEN | no | [K447](k/K447.md) |
 
-Current counts: 19 FIXED / 241 VERIFIED / 33 VERIFY / 15 CLOSED / 9 DECIDED / 128 OPEN (445 rows).
+Current counts: 19 FIXED / 241 VERIFIED / 33 VERIFY / 15 CLOSED / 9 DECIDED / 130 OPEN (447 rows).
 <!-- K-REGISTER:END -->
 
 
