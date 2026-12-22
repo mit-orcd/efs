@@ -130,3 +130,4 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K455](k/K455.md) | OPEN | no | D180; fable, Dec 22 | listing the mount's top directory needs read permission on it |
 | [K456](k/K456.md) | OPEN | no | fable, Dec 22 | a snapshot transfer starts again whenever the leader takes a newer image |
 | [K457](k/K457.md) | OPEN | no | fable, Dec 22 | a failed look at a store root is taken for absent; a PUT can write a second copy |
+| [K458](k/K458.md) | OPEN | no | coordinator, Dec 22 | stat() can show the old mode for 50 ms after another mount's chmod(); red on devel |

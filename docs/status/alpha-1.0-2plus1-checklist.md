@@ -581,8 +581,9 @@ Historical October 22 legend (retained):
 | K455 | listing the mount's top directory does not check read permission on it; Linux returns -1 EACCES | client, permissions, POSIX | OPEN | no | [K455](k/K455.md) |
 | K456 | a leader starts a snapshot transfer again from its first part whenever it takes a newer image, so a member that fell behind may never catch up under load | Raft snapshot transfer | OPEN | no | [K456](k/K456.md) |
 | K457 | a member that cannot look at one of its store roots takes the fragment for absent, so a PUT can create a second copy on another root | member fragment write (src/server/store.c root lookup) | OPEN | no | [K457](k/K457.md) |
+| K458 | stat() on one mount can return the old mode for up to 50 ms after another mount's chmod() returned | client attribute memo (src/client/efs_fuse/getattr.c) | OPEN | no | [K458](k/K458.md) |
 
-Current counts: 27 FIXED / 245 VERIFIED / 29 VERIFY / 16 CLOSED / 9 DECIDED / 131 OPEN (457 rows).
+Current counts: 27 FIXED / 245 VERIFIED / 29 VERIFY / 16 CLOSED / 9 DECIDED / 132 OPEN (458 rows).
 <!-- K-REGISTER:END -->
 
 
