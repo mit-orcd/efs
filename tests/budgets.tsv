@@ -320,6 +320,7 @@ python3 tests/test_readindex_remote_pair.py	30	1	fast suite, 30 s ceiling	test	s
 python3 tests/test_read_retry_budget.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.read_index	#include "efs/protocol.h" #include "efs/meta_cmd.h" #include "efs/network.h" #include <assert.h> #include
 python3 tests/test_host_read_deadline.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.read_index	Execute actual read scope and forwarded RPC with controlled transport waits
 python3 tests/test_peer_pool_deadline.py	30	1	fast suite, 30 s ceiling	test	common/network	Production pool checkout honors the caller budget without borrowing slots
+python3 tests/test_k420_pool_cooldown.py	30	1	fast suite, 30 s ceiling	test	server/peer_pool	K420: the down-cooldown gates new dials only; an idle open peer connection is used, a closed one dropped with no dial
 python3 tests/test_lookup_group_plan.py	30	1	fast suite, 30 s ceiling	test	server/raft_host	Unfenced hint bytes schedule groups only
 python3 tests/test_lookup_path_authority.py	30	1	fast suite, 30 s ceiling	test	server/raft_host	A batched path fences each encountered group once within that RPC
 python3 tests/test_read_control_host.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.read_index	Quorum notes may bypass tail I/O
