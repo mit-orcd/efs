@@ -7,9 +7,10 @@ fsync() (a span), then the rewrite: pwrite() of the whole chunk and fsync() in a
 rewrite's first REPORT after its answer (STALE: the whole-chunk image does not name the span) and before the pull
 (tests/faults/fullwait-client, EFS_FAULT_U1_HOLD phase `reply`, the rewrite's inode only). While it is held the leaders of
 both groups change:
-  stepdown  efs-mgmt raft-step-down of groups 0 and 2 from member 2 to member 1
-  stop      SIGSTOP of member 2's own pid (SIGCONT after fsync() returned)
-then the hold is released and the pull goes to a new leader. fsync()'s result is recorded (0 or errno); the file is then
+  stepdown  efs-mgmt raft-step-down of groups 0 and 2 from member 2 to member 1 (group 0's transfer waits for the held
+            request, so on devel it ends right after the release: the pull itself runs before the leader moves)
+  stop      SIGSTOP of member 2's own pid (SIGCONT after fsync() returned); the pull meets a halted leader and an election
+the hold is released at once after the change starts. fsync()'s result is recorded (0 or errno); the file is then
 read through mount B and compared with what was written.
 POSIX: fsync() returning 0 means the new bytes are durable and visible; an errno on a healthy majority (two of three
 members up) breaks the invariant of K130 (a write must not get EIO on a healthy cluster) and fails the cell too.
@@ -48,13 +49,20 @@ def leaders_off(old, timeout=30):
 
 
 def change_leaders(mode):
+    """stop: member 2 is halted. stepdown: the transfers start in threads and the caller joins them (group 0's transfer
+    waits for the held REPORT's in-flight request, up to the hold's 8 s). Either way the caller releases the held answer
+    at once, so the pull goes out while the leaders move."""
     if mode == 'stop':
-        os.kill(c.procs[2].pid, signal.SIGSTOP)
-    else:
-        for g in (0, 2):
-            rc, out = mgmt(c.env, 'raft-step-down', c.ep(2), str(g), str(c.node_id(1)))
-            assert rc == 0, out
-    return leaders_off(2)
+        os.kill(c.procs[2].pid, signal.SIGSTOP)  # an election takes longer than the hold's 8 s: release at once
+        return None, []
+
+    def step(g):
+        rc, out = mgmt(c.env, 'raft-step-down', c.ep(2), str(g), str(c.node_id(1)))
+        assert rc == 0, out
+    ts = [threading.Thread(target=step, args=(g,)) for g in (0, 2)]
+    for t in ts:
+        t.start()
+    return None, ts
 
 
 def round_(a, b, mode, k):
@@ -79,11 +87,13 @@ def round_(a, b, mode, k):
         res = {}
 
         def sync():
+            t = time.monotonic()
             try:
                 os.fsync(fd)
                 res['fsync'] = 0
             except OSError as e:
                 res['fsync'] = e.errno
+            res['s'] = time.monotonic() - t
         t = threading.Thread(target=sync)
         t.start()
         ready = Path(f'{fifo}.ready')
@@ -92,12 +102,15 @@ def round_(a, b, mode, k):
             assert time.monotonic() < end, (name, 'the rewrite REPORT was not held', a.text()[-3000:])
             time.sleep(0.01)
         stopped = mode == 'stop'
-        led = change_leaders(mode)
-        os.write(rel, b'R')
+        led, moving = change_leaders(mode)
+        os.write(rel, b'R')  # the pull goes out while the leaders move
         t.join()
         if stopped:
-            os.kill(c.procs[2].pid, signal.SIGCONT)
+            os.kill(c.procs[2].pid, signal.SIGCONT)  # fsync() has its result; the old leader returns as a follower
             stopped = False
+        for m in moving:
+            m.join()
+        led = led or leaders_off(2)
         got_close = None
         try:
             os.close(fd)
@@ -112,7 +125,7 @@ def round_(a, b, mode, k):
         got = (b.path / name).read_bytes()
         word = 'OK' if rc == 0 else errno.errorcode[rc]
         ok = rc == 0 and got_close == 0 and got == last
-        print(f'K130 {name}: leaders after {led}, fsync {word}, close {got_close}, read-back through B '
+        print(f'K130 {name}: leaders after {led}, fsync {word} after {res["s"]:.2f} s, close {got_close}, read-back through B '
               f'{"exact" if got == last else "DIFFERS (%d bytes)" % len(got)}, {len(stale)} report-stale line(s)', flush=True)
         if not ok:
             bad.append(name)
