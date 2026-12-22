@@ -36,6 +36,14 @@ def used():
     return int(m[1])
 
 
+def view1():
+    """Node 3's used/quota in percent as node 1's node table shows it (efs-mgmt status): what the pack leader sees."""
+    rc, text = mgmt(env, 'status', c.ep(1))
+    m = re.search(r'node 3: .*?\(([\d.]+)%\)', text)
+    assert rc == 0 and m, text
+    return float(m[1])
+
+
 try:
     c.start(1); c.start(2, join=1); c.start(3, join=1, quota=str(QUOTA >> 20) + 'M')
     for i in (1, 2, 3):
@@ -43,7 +51,7 @@ try:
     # The packer runs on group 0's leader and reads peers' `used` from its own node table: node 1 leads, node 3 is full.
     place_leaders(c, int(os.environ.get('K423_LEADER', '1')), groups=(0,))
     a = Mount(c, 1, 'mnt-a')
-    base, t0, curve, written, err = used(), time.monotonic(), [], 0, None
+    base, t0, curve, views, written, err = used(), time.monotonic(), [], [], 0, None
     for n in range(BURST):
         name = f'f-{n}'
         fd = os.open(a.path / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
@@ -58,6 +66,7 @@ try:
         written = n + 1
         if written % SAMPLE == 0:
             curve.append((round(time.monotonic() - t0, 1), written, used() - base))
+            views.append(view1())
     burst_end = used() - base
     rc, named = give_up_held(a)
     fbytes = written * SIZE
@@ -77,6 +86,7 @@ try:
     print(f'K423 curve (s, files, used bytes on node 3, ratio to file bytes): '
           + ', '.join(f'({t}, {f}, {u}, {ratio(u)}x)' for t, f, u in curve))
     print(f'K423 drain (s, used): {drain}')
+    print(f'K423 node 1 view of node 3 used/quota % at each sample: {views}')
     print(f'K423: files written {written}/{BURST} ({fbytes} B), refusal {err} '
           f'({errno.errorcode.get(err[2]) if err else None} from {err[3] if err else None}), burst-end used {burst_end}, peak {peak} '
           f'({ratio(peak)}x), settled {settled} ({ratio(settled)}x), quota {QUOTA}, unmount exit {rc}')
