@@ -546,7 +546,7 @@ Historical October 22 legend (retained):
 | K420 | the peer pool refuses a peer in cooldown before looking at connections already open to it | server forwarding, connection pool (src/common/peer_pool.c) | OPEN | no | [K420](k/K420.md) |
 | K421 | the client follows a NOT_PRIMARY hint with no pause, so two members naming each other loop at network speed | client routing (src/client/inode_rpc.c rpc_send_recv_shard) | OPEN | no | [K421](k/K421.md) |
 | K422 | a file of 16 KiB + 1 B to 64 KiB takes three 69,632 B fragment files, 3.19 to 12.7 times its size; the second data fragment is all zeros | data layout, small files above the packing threshold | OPEN | no | [K422](k/K422.md) |
-| K423 | a burst of small files takes up to 26 times its settled space until the packer catches up, so write() or close() can meet ENOSPC or a quota that the settled data would fit | space accounting, small-file packing lag | OPEN | no | [K423](k/K423.md) |
+| K423 | a burst of small files takes up to 26 times its settled space until the packer catches up, so write() or close() can meet ENOSPC or a quota that the settled data would fit | space accounting, small-file packing lag | FIXED | no | [K423](k/K423.md) |
 | K424 | eight readers are slower on eight files than on one shared file: 0.764 GiB/s in one directory, 1.155 in eight, against 1.404 GiB/s on one file (RDMA, 64 KiB reads) | client read path, many files | OPEN | no | [K424](k/K424.md) |
 | K425 | a mount started right after umount of the same mount point returned can fail with 'cannot establish safe-stop control channel' while the old efs-fuse is still exiting | client mount lifecycle | FIXED | no | [K425](k/K425.md) |
 | K426 | posix_fallocate() past the room claimed by another mount returned 0 on devel where ENOSPC was expected (test_b6_room_claimant, once) | space accounting, cross-mount room claims | FIXED | no | [K426](k/K426.md) |
@@ -572,7 +572,7 @@ Historical October 22 legend (retained):
 | K446 | read() on a mount that knows it is fenced still returns data (the other mount's current bytes) instead of EIO, on descriptors opened before the fence | client, fencing, read path | FIXED | no | [K446](k/K446.md) |
 | K447 | role and term change records can be dropped by the telemetry queue (trylock, full queue), leaving a member's log without them | server, telemetry, diagnostics | OPEN | no | [K447](k/K447.md) |
 
-Current counts: 23 FIXED / 241 VERIFIED / 33 VERIFY / 15 CLOSED / 9 DECIDED / 126 OPEN (447 rows).
+Current counts: 24 FIXED / 241 VERIFIED / 33 VERIFY / 15 CLOSED / 9 DECIDED / 125 OPEN (447 rows).
 <!-- K-REGISTER:END -->
 
 
