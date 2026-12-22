@@ -136,7 +136,6 @@ Unless a row says otherwise, the fix is planned for alpha 1.2.
 | L76 | On a loaded cluster, `stat()` of a file that another mount has open for writing can return -1 `EIO` or `EBUSY` after tens of seconds, although all servers are healthy. Repeat the call. Fixed in 1.2. | [K329](../status/k/K329.md) |
 | L77 | Sequential `dd` with 1 MiB blocks, 8 GiB, three members on fcstor: write 480 to 680 MiB/s and read about 1,750 MiB/s over TCP or 2,400 to 2,480 MiB/s over RDMA, against 3,238 MiB/s write and 3,014 MiB/s read for one drive behind a member. Closing this gap is the 1.1 performance target. | [K339](../status/k/K339.md), [K263](../status/k/K263.md) (D161) |
 | L78 | Each storage server keeps one small file for every client session that has ended, and never removes it, so a store that has served very many mounts holds many such files and reads them when it recovers. No data is affected. Found by reading the source after the release; not measured. | [K435](../status/k/K435.md) |
-| L79 | If a mount is stopped while the network to the servers is slow or lossy, its session can stay active; other mounts then get `EIO` from `stat()` and `open()` on the files it used until `efs-mgmt raft-session fence <uuid>`. No data is lost. | [K442](../status/k/K442.md) |
 | L80 | Near a full backing file system, `df` can show free space while `fsync()` and `close()` return `ENOSPC`. `write()` still returns its count; no data that `fsync()` confirmed is lost. | [K443](../status/k/K443.md) |
 
 ## Fixed, with the stated case still to be verified in 1.2
