@@ -8,6 +8,13 @@
 - Result discarded: Xrdma1 is not evidence; the confirming run was repeated on fcstor006 under a granted hold (Xrdma3, [K427](../k/K427.md)).
 - Rule restated to the worker: every run chain starts `.claude/coord-scripts/checkout.sh ... && run`; a refused hold stops the chain.
 
+## Checkout with another session's id on fstor007
+
+- What: hunt-k075-k048's first `checkout.sh` call for its K378 work gave the tech lead's session id instead of its own. It then released the hold under that id, which was a stale one of the tech lead's, and took the host again within a minute. No run was disturbed. It reported this itself.
+- Second checkout slip of the day, by a second session (the first is above).
+- Cause in the script: `checkout.sh` takes the session id from the caller's first argument and did not check it.
+- Change (tech lead, Dec 22): `checkout.sh` now stops with exit 2 before it calls the tracker when the id is a placeholder, or is a `local_` id that is not the calling session's own (`CLAUDE_CODE_HOST_SESSION_ID`). Checked against a stub: placeholder and foreign id refused, own short and full id and a plain label accepted. A plain label is not checked, and a direct call to the tracker's release address is not covered.
+
 ## Pushed
 
 - devel pushed to origin on the user's yes: c089a79b6..7e7cbf3dd (fast-forward, 217 commits), after the A14 raft bench brief (a5247cf56) and the standing_cluster.sh driver merge (7e7cbf3dd).

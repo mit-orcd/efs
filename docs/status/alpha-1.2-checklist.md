@@ -60,7 +60,7 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K367](k/K367.md) | VERIFY | no | D164 | Qualify the fixed head with a focused natural-election cell that checks errno. The repetition series gates beta under D168. |
 | [K369](k/K369.md) | VERIFY | no | D164 | the K342 rerun with K367; merged-head lists, storms and `make asan-check` are done. |
 | [K372](k/K372.md) | VERIFIED | yes | K-row Owed / review #3649 | VERIFIED for the 1.0 check. In 1.2, check the receive deadline for a silent member and whether a leader change ends the wait. Cover the remaining L44 create outcome alongside K106 and K205. |
-| [K378](k/K378.md) | OPEN | no | D164 | The K342 rerun's member-log counts (degraded acks, rebuild PUT failures, time to rebuilt, fsync() EIO on a degraded file); no separate series (fable). |
+| [K378](k/K378.md) | OPEN | no | D164 | A deterministic near-quota red cell: the spare is placed elsewhere on four members, visible debt on three; a design note for b and c, then code on fable's order; a goes with K436. |
 | [K383](k/K383.md) | VERIFIED | no | K-row Owed / review #3649 | VERIFIED for the 1.0 check. In 1.2, observe live `efs-mgmt status` during the mounted four- and six-member restarts with K379. |
 | [K393](k/K393.md) | VERIFY | no | D164 | Which deadline (constant, value, where set); for a sample of the 2,025 single-attempt cases, how long the third member took to answer that PUT and where. No deadline is raised as a fix. |
 | [K397](k/K397.md) | OPEN | no | D164 | K395's cause (this row's EIO); the retry figures for the title's minutes; the overshoot past 30 s goes to K417. |
