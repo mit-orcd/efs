@@ -160,6 +160,8 @@ static struct { pthread_mutex_t mu; uint64_t forward_logged_ms; struct rv_seg *s
 #define efs_telemetry_log(...) ((void)0)
 #define server_fault_crash_point(p) ((void)0)
 static int server_put_sync_void_all(const char *w) { (void)w; return EFS_OK; }
+static int rv_history_voided; /* K299: unused here, every mark below passes void_history 0 */
+static int server_raft_host_inode_reaped(efs_ino_t i, int *d) { (void)i; *d = 0; return EFS_OK; }
 static int rv_wait(unsigned ms)
 {
     event('W');

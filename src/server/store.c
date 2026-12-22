@@ -444,6 +444,25 @@ static void fragment_path_at(struct efsd_server *s, uint32_t root_idx,
         path_append_frag(path + n, chunk_index, fragment_index);
 }
 
+/* K457: only ENOENT says a root does not hold the fragment. Any other errno leaves that root out of this PUT's
+ * placement, with one line per root and 10 s. */
+static void root_probe_failed(struct efsd_server *s, uint32_t ri, int err)
+{
+    static uint64_t said_ms[EFS_MAX_STORAGE_PATHS];
+    if (err == ENOENT)
+        return;
+    efs_tls_unreadable_roots |= 1u << ri;
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    uint64_t now = (uint64_t)ts.tv_sec * 1000 + (uint64_t)ts.tv_nsec / 1000000;
+    uint64_t last = __atomic_load_n(&said_ms[ri], __ATOMIC_RELAXED);
+    if (last && now - last < 10000)
+        return;
+    if (__atomic_compare_exchange_n(&said_ms[ri], &last, now, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED))
+        efs_telemetry_log(0, "store: cannot probe storage root %s: %s (errno=%d); new fragments go to the other roots\n",
+                          s->storage_paths[ri], strerror(err), err);
+}
+
 int server_find_fragment_root(struct efsd_server *s, struct efs_export *ex,
                               efs_ino_t ino, uint32_t chunk_index,
                               uint32_t fragment_index)
@@ -456,6 +475,7 @@ int server_find_fragment_root(struct efsd_server *s, struct efs_export *ex,
     /* First write of this fragment generation. The name cannot collide,
      * so the access() walk is pure overhead. The writer picks the
      * least-queued root when this returns "not found". */
+    efs_tls_unreadable_roots = 0;
     if (hint == EFS_PATH_HINT_SKIP || efs_tls_first_write_proof)
         return -1;
 
@@ -472,6 +492,7 @@ int server_find_fragment_root(struct efsd_server *s, struct efs_export *ex,
                          fragment_index, path, sizeof(path));
         if (access(path, F_OK) == 0)
             return hint;
+        root_probe_failed(s, (uint32_t)hint, errno);
     }
     for (ri = 0; ri < n; ri++) {
         if ((int)ri == hint)
@@ -480,6 +501,7 @@ int server_find_fragment_root(struct efsd_server *s, struct efs_export *ex,
                          sizeof(path));
         if (access(path, F_OK) == 0)
             return (int)ri;
+        root_probe_failed(s, ri, errno);
     }
     return -1;
 }

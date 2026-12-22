@@ -26,6 +26,7 @@
 #include "efs/query_filters.h"
 #include "efs/publication.h"
 #include "efs/put_ticket.h"
+#include "efs/put_upload.h"
 #include "efs/put_orphan.h"
 #include "efs/meta_cmd.h"
 #include "efs/dir_layout.h"
@@ -232,7 +233,8 @@ struct host_outbox {
     uint64_t st_sent;     /* delivered + ACKed */
     uint64_t st_fail;     /* send/ACK failures (conn dropped) */
     uint32_t st_hi;       /* high-water queue depth */
-    uint64_t st_rtt_us;   /* cumulative send->ACK latency */
+    uint64_t st_rtt_us;   /* cumulative latency of batches with an ACK */
+    uint64_t st_batches;  /* batches with at least one ACK */
     uint64_t st_get_us;   /* cumulative peer_conn_get wait */
     uint64_t st_get_max_us;
 };
@@ -1574,8 +1576,10 @@ static void *host_sender(void *arg)
             free(bufs[i]);
         if (obs) {
             __atomic_add_fetch(&tx->st_sent, (uint64_t)acked, __ATOMIC_RELAXED);
-            if (acked)
+            if (acked) {
                 __atomic_add_fetch(&tx->st_rtt_us, now_us_() - t1, __ATOMIC_RELAXED);
+                __atomic_add_fetch(&tx->st_batches, 1, __ATOMIC_RELAXED);
+            }
         }
     }
 }
@@ -9609,6 +9613,7 @@ struct host_tx_obs {
     uint64_t st_get_us;
     uint32_t st_hi;
     uint64_t st_rtt_us;
+    uint64_t st_batches;
     uint64_t st_sent;
 };
 struct host_periodic {
@@ -9707,15 +9712,16 @@ static void host_obs_render(FILE *out, const struct host_periodic *h)
         any = 1;
         fprintf(out,
                 "raft-obs: tx->%d enq=%llu drop=%llu sent=%llu fail=%llu "
-                "hi=%u rtt_avg=%lluus get_avg=%lluus get_max=%llums\n",
+                "hi=%u batch_avg=%lluus frames_per_batch=%.2f get_avg=%lluus get_max=%llums\n",
                 tx->peer,
                 (unsigned long long)tx->st_enq,
                 (unsigned long long)tx->st_drop,
                 (unsigned long long)tx->st_sent,
                 (unsigned long long)tx->st_fail,
                 tx->st_hi,
-                tx->st_sent ? (unsigned long long)(tx->st_rtt_us / tx->st_sent)
-                            : 0ull,
+                tx->st_batches ? (unsigned long long)(tx->st_rtt_us / tx->st_batches)
+                               : 0ull,
+                tx->st_batches ? (double)tx->st_sent / tx->st_batches : 0.0,
                 tx->st_sent + tx->st_fail
                     ? (unsigned long long)(tx->st_get_us /
                                            (tx->st_sent + tx->st_fail))
@@ -9841,6 +9847,7 @@ static void host_periodic_capture(struct efs_raft_host *h, struct host_periodic 
         out->tx[i].st_get_us = __atomic_load_n(&h->tx[i].st_get_us, __ATOMIC_RELAXED);
         out->tx[i].st_hi = __atomic_load_n(&h->tx[i].st_hi, __ATOMIC_RELAXED);
         out->tx[i].st_rtt_us = __atomic_load_n(&h->tx[i].st_rtt_us, __ATOMIC_RELAXED);
+        out->tx[i].st_batches = __atomic_load_n(&h->tx[i].st_batches, __ATOMIC_RELAXED);
         out->tx[i].st_sent = __atomic_load_n(&h->tx[i].st_sent, __ATOMIC_RELAXED);
     }
     pthread_mutex_unlock(&h->outbox_mu);
@@ -14244,10 +14251,12 @@ static int dg_put_fragment(struct efs_raft_host *h, struct efs_export *ex,
         return EFS_ERR_NET;
     }
     uint64_t epoch = 0;
-    rc = type == EFS_MSG_REBUILD_PUT_REPLY && rlen == EFS_PUT_REPLY_LEN &&
-         ((uint8_t *)reply)[0] == EFS_PUT_CHUNK_OK ? EFS_OK : EFS_ERR_IO;
-    if (rc == EFS_OK)
-        epoch = efs_put_epoch_read((uint8_t *)reply + 2);
+    rc = type == EFS_MSG_REBUILD_PUT_REPLY
+        ? efs_put_reply_decode(EFS_MSG_PUT_CHUNK_REPLY, reply, rlen,
+                               NULL, &epoch, NULL)
+        : EFS_ERR_IO;
+    if (rc == EFS_ERR_PROTO)
+        rc = EFS_ERR_IO;
     free(reply);
     reply = NULL;
     /* PUT acknowledgement is asynchronous (durable on COMMIT): the mark

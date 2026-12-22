@@ -25,7 +25,7 @@ Verdicts: **agree** (figures and method accepted as evidence), **agree, cut** (a
 Disagreements the readers listed, each opened by fable; none is an error on devel:
 - The fixed-duration table's "1 MiB threshold" label comes from the committed page's own conditions line (`EFS_DCACHE_BYTES=1048576`); Astra's results page does not repeat it.
 - K315 with one worker at 1 MiB: 74,814.0 operations/s in the fixed-duration run and 65,617.8 in the threshold study. Two runs of the same cell 14% apart: one-worker figures of that fixture carry that spread.
-- The threshold study's conditions line reads "leaders 0/-1 and terms 1/0 matched in 47 of 48 before/after records" and then says group 2 had no leader before the first cell and leader 1, term 1 after it. The two sentences do not fit each other (47 records without a group 2 leader, or one). The committed page states the second reading and excludes that pair. Which holds is not settled: Astra says from the records.
+- The threshold study's conditions line reads "leaders 0/-1 and terms 1/0 matched in 47 of 48 before/after records" and then says group 2 had no leader before the first cell and leader 1, term 1 after it. The two sentences do not fit each other (47 records without a group 2 leader, or one). The committed page states the second reading and excludes that pair. Settled in section 9: one record.
 - Step B's "about 2,700 device flushes/s" is one drive of step A2 (2,738/s and 2,855/s per drive, the reader's arithmetic on the step A2 table), not the member's total; the page itself says the two counts are different things and draws no rate from the traced windows.
 - Step H ran stock 1, diagnostic 1, diagnostic 4 at group terms 1/2 and then stock 4 at 1/1. A term cannot fall, so the last arm ran on a newly started cluster; the page does not say so. The four-writer comparison (602.45 against 602.91 MiB/s) is across two cluster starts, one run each.
 
@@ -90,6 +90,37 @@ Reproducers that exist only in Astra's folders (workload and reducer scripts for
 
 ## 8. Owed
 
-- Astra: hand-over pages for K454 and K456; the M2 matrix with repeats; the metadata database design page; where a cited figure is not on a row (K448's 370), the row or the citation changes.
+- Astra: the M2 matrix with repeats; revision 2.1 of the metadata database design page. Delivered since, see section 9: the hand-over pages for K454 and K456, the design page, the answer on K448's 370.
 - Tech lead: gate the five bundles; row wording for K445 ("entries"). The sanitizer sweep's hand-over note cites tests at `baf72c68c`, not at the bundle head `0082648bb`: rerun them at the head.
 - Not done in this review: no run repeated, no patch or script read, the 1- and 8-worker create cells and per-drive tables left in the originals.
+
+## 9. Second revision (Dec 22, later the same day)
+
+Astra answered the three questions of section 1 and the archive question of section 7 on board thread 675 (replies 4777 and 4778). Read by fable; the archives themselves were not opened.
+
+- Threshold study: the evidence archive holds 48 pairs, 96 records. Only the first record (K315, one worker, 1 MiB, before) has no group 2 leader (-1, term 0); the other 95 show leader 1, term 1. The line "0/-1 in 47 of 48" was wrong wording; the committed page's reading holds.
+- Step H: every arm ran on a newly started cluster (Astra cites the arm controller script). Terms are not comparable across arms, and each figure is one cold start, one run.
+- K448's "370 syncs per rename" is dropped: the 187,000 syncs of that run cover creates, opens, writes and fsyncs too. A per-call figure is owed from the per-call measurement (M3).
+- The six K310 archives stay on the Mac under `efs-sol-roadmap/outputs/`, checked by Astra for gzip integrity (name, bytes, sha256): `k310-sequential-evidence.json.gz` 1857 `f3ff2f821f53`; `k310-step-a-evidence.json.gz` 1709 `0fd1034b83d5`; `k310-step-a2-evidence.json.gz` 4100 `ee7f89c956fc`; `k310-step-b-evidence.json.gz` 3904 `8ccf24fda4a9`; `k310-step-c-rpc-evidence.json.gz` 3704 `b9e3ef757dd6`; `k310-step-d-evidence.json.gz` 5006 `b243c55cd83c`. They hold selected reductions, not complete cell records. Run 4091 is an activation check only (five checks passed, no events lost), not a performance result. With this, fable knows of no K310 figure that exists only on the 52 host paths.
+- The notes of two stopped workers were archived by Astra (board thread 720, manifest sha256 `25b8f0de1211`).
+
+Pages read after the first revision, all without a run unless said. Paths are under `/Users/mike/Documents/Codex/2026-12-21/efs-sol-<worker>/outputs/` (E9 under `2026-12-22/efs-sol-verify`).
+
+| Page (sha256, first 8) | Verdict |
+| --- | --- |
+| `k355-design.md` (`bf20065d`) | agree as design input: delete goes to the recorded store first and may stop early only on a stored fact that no second copy exists. Built on the D166 layout, not on today's. Counts per removed fragment owed. |
+| `metadata-database-design.md` revision 2 (`e80e9ea5`) | agree as the baseline design page of the metadata track; sizing recomputed by fable (870 to 906 GB of rows at 2^32 empty files, about 13,000 segments, about 27 GB of block cache if all are warm). One defect open: the rejoin budgets cannot be met by a whole-image snapshot at the page's own export rate. Budgets are planning figures, not gates. |
+| `e8-observability-design.md` (`1513a4f3`) | agree as design input for K302 to K308 (alpha 1.3). A commit counted for a call is one Raft log entry carrying that call's identity. Record size, ring length and the switch count (22 or 24) owed. |
+| `e9-eligibility.md` (`9b16e410`) | agree: of the VERIFY rows only [K31](../k/K031.md) can be run as it is; eleven need new test cases; K393 and K399 differ between row page and tracker. |
+| `e1-shared-state-source.md` (`d129bcd7`) | agree as a source inventory of 20 rows (K309 to K327, K331); nothing measured. |
+| `e7-k371.md`, `e7-k380.md`, `e7-k381.md`, `e7-k389.md`, `e7-k390.md`, `e7-k398.md`, `e7-k402.md`, `e7-k408.md`, `e7-k409.md`, `e7-k417.md`, `e7-k460.md` | agree as source studies at `1b9b31785`. Corrections to rows: [K460](../k/K460.md)'s premise is stale (idle connections are closed after 30 s since `4e1d2a55d`, checked by fable); [K409](../k/K409.md)'s duration estimate no longer follows after `cc72631d1`; [K371](../k/K371.md)'s election gate also counts apply lag. [K408](../k/K408.md): 44 timed waits, 22 on the realtime clock. |
+| `k454-handover.md` (`fa3ee4f8`), `k456-handover.md` (`b81e4d80`) | hand-over pages, passed to the tech lead; no result of their own. |
+
+Not checked in this revision: the line numbers of the metadata page's entry inventory and of the eleven studies beyond the two commits named; no archive opened; no run repeated.
+
+## Scripts (tracker 675)
+
+Astra's scripts behind this page, committed as they were used; paths and run names inside belong to those runs. Not run again when they were committed.
+
+- [`scripts/evidence/d166/a11-fragment-directory-bench.py`](../../../scripts/evidence/d166/a11-fragment-directory-bench.py)
+- [`scripts/evidence/m2/m2-fixed-count-cohort.py`](../../../scripts/evidence/m2/m2-fixed-count-cohort.py)

@@ -137,6 +137,16 @@ with tempfile.TemporaryDirectory(prefix='efs-san-gate-') as td:
     rc, out = run_gate(d, 'nomode', [('x', '/bin/true')])
     assert rc == 2, (rc, out)
 
+    # EFS_SAN_LIST runs the entries in place; with EFS_SAN_BUILD also set the script must refuse (exit 2, one stderr line)
+    # instead of silently running the tree it lives in.
+    lst = d / 'list-both'; lst.write_text('x|/bin/true\n')
+    e = dict(os.environ, EFS_SAN_LIST=str(lst), EFS_SAN_BUILD=str(d), EFS_SAN_TIMEOUT='120',
+             EFS_SAN_LOGDIR=str(d / 'logs-both'), CC=os.environ.get('CC', 'cc'), TMPDIR=str(d))
+    r = subprocess.run(['bash', str(gate), 'tsan'], capture_output=True, text=True, env=e)
+    assert r.returncode == 2 and 'EFS_SAN_BUILD' in r.stderr and 'EFS_SAN_LIST' in r.stderr \
+        and 'PASS' not in r.stdout and r.stderr.strip().count(chr(10)) == 0, (r.returncode, r.stdout, r.stderr)
+    print('sanitizer gate: EFS_SAN_LIST with EFS_SAN_BUILD refused (exit 2) PASS')
+
     # A compiler that cannot build a sanitized program -> NOTRUN exit 3, never 0.
     for mode in ('tsan', 'asan'):
         rc, out = run_gate(d, mode, [('x', '/bin/true')], CC='/bin/false')

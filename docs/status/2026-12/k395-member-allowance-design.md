@@ -77,3 +77,7 @@ raft_host.c:10325, `int starved = !stopping && server_accept_starved();`, would 
 
 - Mounted: from hunt-k075-k048 (refills freed slots in both arms).
 - Unit, mine: one real efsd built with a small `EFS_SERVER_MAX_CONNS` (needs an `#ifndef` at server_internal.h:17). Fill it with declared client connections, then: a dial with the bit and a heartbeat is served (red on devel: closed); the same without the bit is closed; a silent dial is closed after the deadline and does not delay a member dial behind it; a bit-setting dial whose first request is a client type is closed with one line; pool full is refused; all counts return to zero after the connections close.
+
+## As built
+
+Waiting places are 16 per peer, not 2: the refill cell refused most of a member's dials with 2 (figures on [K395](../k/K395.md)).

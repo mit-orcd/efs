@@ -249,6 +249,7 @@ K344	a	G,OT,IN	test_data_commit,test_store_durability	-	OT=sigkill-8k	tcp	3	73
 K343	c	-	-	-	-	tcp	0	0
 K340	b	G	test_k340_first_write,test_store_durability	-	-	tcp	3	30
 K256	b	G	test_raft	-	-	tcp	3	30
+K299	c	-	-	-	-	tcp	0	0
 K329	b	G	test_k329_resume,test_session_admission,test_namespace_authority,test_ticket_status_pair,test_apply_wait	-	-	tcp	3	30
 K341	b	G	test_k341_read_round_start.py	-	-	tcp	3	30
 K300	a	OR	-	-	OR=k21-seven-clients	rdma	3	86
@@ -297,9 +298,11 @@ K433	c	-	-	-	-	tcp	0	0
 K446	c	-	-	-	-	tcp	0	0
 K427	c	-	-	-	-	tcp	0	0
 K423	c	-	-	-	-	tcp	0	0
+K436	c	-	-	-	-	tcp	0	0
 K443	c	-	-	-	-	tcp	0	0
 K440	c	-	-	-	-	tcp	0	0
 K444	c	-	-	-	-	tcp	0	0
 K447	c	-	-	-	-	tcp	0	0
 K452	c	-	-	-	-	tcp	0	0
 K453	c	-	-	-	-	tcp	0	0
+K457	c	-	-	-	-	tcp	0	0

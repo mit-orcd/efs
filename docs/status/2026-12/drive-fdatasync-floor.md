@@ -76,3 +76,9 @@ screened preflight, study and final logs and exit codes remain under
 `/tmp/efs/logs/k339-drive-sync-4230-01a29967`. The full measurement report
 has SHA-256
 `7b1fbcacb746f2cb89f289696fa720be6ff2a21cbbbc077c5b36f472977ca313`.
+
+## Scripts (tracker 675)
+
+Astra's scripts behind this page, committed as they were used; paths and run names inside belong to those runs. Not run again when they were committed.
+
+- [`scripts/evidence/k339/k339-drive-fdatasync.py`](../../../scripts/evidence/k339/k339-drive-fdatasync.py)

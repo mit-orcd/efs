@@ -22,6 +22,9 @@ b = s.index('/* REGISTER/ESTABLISH refuse', a)
 latch = s[a:b]
 e0 = s.index('int efs_client_session_end(void)')
 endfn = s[e0:s.index('\n}\n', e0) + 3]
+# K444: efs_client_session_end submits through this wrapper; the real one, on the stub submit below.
+n0 = s.index('static int g_session_ending;')
+noted = s[n0:s.index('\n}\n', n0) + 3]
 # Production must not touch either latch with a plain access: every use is
 # the operand of an __atomic builtin.
 for field in ('started', 'fenced'):
@@ -87,7 +90,7 @@ void efs_client_rpc_set_deadline_ms(uint64_t m) { rpc_deadline = m; }
 void efs_degraded_totals_report(FILE *f) { (void)f; }
 static char g_session_end_reason[192];
 #define EFS_CLIENT_REVOKE_PARALLEL 16u
-''' + latch + '\n' + endfn + r'''
+''' + latch + '\n' + noted + '\n' + endfn + r'''
 #ifndef ROUNDS
 #define ROUNDS 200
 #endif

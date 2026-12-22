@@ -79,7 +79,7 @@ without a usable device; `auto` logs the transport it uses.
 | `EFS_FLOCK_DBG=1` | client POSIX-lock debug |
 | `EFS_GC_DBG=1` | **server:** log every GC frag/reap pass (otherwise only passes over 5 ms print a `gc-pass` line) |
 | `EFS_FAULT_GC_DISABLE=1` | **server, test only:** no GC reaper; `EFS_FAULTS=1` builds only (`tests/faults/efsd`; was `EFS_GC_DISABLE`) |
-| `EFS_RAFT_OBS=1` | **server:** `raft-obs` observability lines (incl. `pub_p50`/`pub_max`) |
+| `EFS_RAFT_OBS=1` | **server:** `raft-obs` observability lines (incl. `pub_p50`/`pub_max`). Sender `batch_avg` is mean elapsed time of batches with an ACK, and `frames_per_batch` is mean acknowledged frames per such batch. These describe sender batches, separate from durable commit latency. |
 | `EFS_PERF_DIR` | recorder directory for `server.sh` / `client.sh` wrappers (default under `~/orcd/scratch/efs/perf`) |
 | `EFS_PERF_PATH` / `EFS_STRACE_PATH` | output paths for recorders started by the binaries themselves |
 | `EFS_STRACE_EXPR` | strace syscall filter |
