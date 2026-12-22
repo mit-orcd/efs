@@ -1993,6 +1993,14 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+### D182 — A session cleans only its own earlier runs on a host; anything else needs the owner's approval by exact path (user, Dec 22)
+
+Through the approvals desk, relayed by fable. To item 12 the user typed, verbatim: "12: yes", and added: "an agent should clean their own run, sharing a host doesn't mean sharing a run".
+
+Tracker rule CLEAN-IN now reads: "After check-out, clean nothing that is not your own: remove only stores, mounts, logs and binaries that this same session created in an earlier run on this host. Remove nothing at release; keep and reuse source trees. Anything else is removed only on the owner's approval by exact path."
+
+Effect: it replaces "clean earlier runs" in briefs and gate templates, and the next holder no longer removes another commit's stage directories.
+
 ### D181 — A branch is deleted once the code, evidence or decisions it holds are committed on devel (user, Dec 22)
 
 Through the approvals desk, relayed by fable. On item 8, groups A to E (48 unmerged branches, list in `review-20261217/out/unmerged-branches-20261222.md`), the user typed, verbatim: "we delete when evidence or code or decisions related are commited to git", and to the desk's restatement: "yes, that is the general rule".
