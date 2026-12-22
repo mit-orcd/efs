@@ -66,6 +66,7 @@ NOT_WIRED = {
     'tests/test_soak.py': 'Task D 15-minute accelerated endurance run; its own gate (make test-soak), outside the W160 15-minute test-all target',
     'tests/test_k205_item_fsync.py': 'K205 Item fsync guard (two writers, 1 MiB pwrite then fsync, one member stopped 40 s, count-bounded): run by hand; a guard, not a gate: it did not go red on the parent 442c86344 (see K205 row)',
     'tests/test_k441_readonly_close.py': 'by hand: reproducer of POSIX page P50 (K441, stated limit): a read-only close() on the writer\'s mount waits for the held REPORT (kernel fuse_flush behind fuse_fsync\'s inode lock); red on devel by design, K441_ROUNDS and K441_HOLD_S set the run',
+    'tests/test_k130_replay_leader.py': 'K130 owed line 2 (leader change between the first REPORT pull and the replay PUT): by hand, TCP and hardware RDMA; the test-long split places cells',
     'tests/test_k106_flock_guards.py': 'K106 flock guards (three arms: release, holder kill, SIGINT): run by hand; arm 3 is an expected FAIL on devel (SIGINT does not interrupt a blocked flock; EAGAIN or EINTR only after about 250 s), so it is not in any gate',
 }
 # NOT_WIRED entries left out of test-long only for its room: G part 2 runs them (tests/test_fault_gate_list.py). Set by hand.
