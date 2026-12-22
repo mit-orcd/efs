@@ -41,12 +41,14 @@ int __wrap_efs_kv_import_open(struct efs_kv *kv, uint8_t group, const char *in,
 
 /* The pass must take h->mu (the lock every raft apply runs under) after it
  * blocks applies and before it flushes and exports the local store. */
-static struct efs_raft_host *watch_host;
-static int watch_locks;
+/* Read by the KV threads' lock wrapper while the test thread sets it: atomic. */
+static _Atomic(struct efs_raft_host *) watch_host;
+static _Atomic int watch_locks;
 int __real_pthread_mutex_lock(pthread_mutex_t *);
 int __wrap_pthread_mutex_lock(pthread_mutex_t *m)
 {
-    if (watch_host && m == &watch_host->mu)
+    struct efs_raft_host *h = watch_host; /* one load: the test thread may clear it */
+    if (h && m == &h->mu)
         watch_locks++;
     return __real_pthread_mutex_lock(m);
 }
@@ -56,7 +58,7 @@ int __wrap_efs_kv_lsm_flush(struct efs_kv *kv)
 {
     if (flush_fail_rc)
         return flush_fail_rc;
-    if (watch_host)
+    if (watch_host) /* reads only: the check itself is not a race */
         CHECK(watch_locks > 0, "the pass waits out a running apply (h->mu) before its export");
     return __real_efs_kv_lsm_flush(kv);
 }
