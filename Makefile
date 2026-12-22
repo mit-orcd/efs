@@ -1989,6 +1989,7 @@ test-long: all $(TEST_SPECIAL_BINS) test-fault-units
 	python3 tests/test_k205_forward_cut.py
 	python3 tests/test_k205_prepare_stopped.py
 	python3 tests/test_k205_utimens_stopped.py
+	python3 tests/test_k205_write_stopped.py
 	python3 tests/test_k204_pin_finish.py
 	python3 tests/test_k211_append_beside.py
 	python3 tests/test_k211_turn_content.py
