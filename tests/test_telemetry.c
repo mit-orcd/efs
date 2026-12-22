@@ -178,6 +178,7 @@ static void events_contended(void)
     int seen = count_events(text, 200);
     dup2(saved, 2); close(saved); fclose(f);
     printf("K447 contended: %d of 200 event records on the sink%s\n", seen, strstr(text, "telemetry: overflow=") ? " (overflow line printed)" : "");
+    fflush(stdout);
     free(text);
     assert(seen == 200);
 }
@@ -218,6 +219,7 @@ static void events_full(void)
     d.buf[d.used] = 0;
     int seen = count_events(d.buf, 1), lost = strstr(d.buf, "telemetry: overflow=") != NULL;
     printf("K447 full mailbox: event record %s, overflow line %s\n", seen ? "present" : "MISSING", lost ? "printed" : "not printed");
+    fflush(stdout);
     free(d.buf);
     assert(seen == 1);
     assert(lost);
