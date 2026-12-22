@@ -169,6 +169,8 @@ These fixes are in 1.0, but the case each row states has not been shown on a tes
 - [K213](../status/k/K213.md): five tests that failed once or a few times under load, with no error returned to an application.
 - [K15](../status/k/K015.md): after a lost reply to an append, one internal report took 3383 ms against a 3.0 s test bound under load; within the bound in the runs made alone. No data was lost or reordered.
 - [K147](../status/k/K147.md): small-file packing was about 25 s from done when a 450 s test bound ended, under another user's load on the host. No errors, and packing kept progressing.
+- [K450](../status/k/K450.md): a process that is not UID 0 but holds `CAP_FOWNER` gets `EPERM` from `utimensat()` with explicit times and from `chmod()` on a file it does not own; Linux allows both. To be fixed in 1.2.
+- [K451](../status/k/K451.md): any user may `touch` the mount's top directory without write permission on it; Linux returns `EACCES`. To be fixed in 1.2.
 
 The [K register](../status/alpha-1.0-2plus1-checklist.md#k-stage-1-known-defects-in-the-alpha-scope) holds each
 defect's state, cause and reproducer, and [known errors](../status/known-errors.md) the rare ones. A later successful

@@ -573,8 +573,10 @@ Historical October 22 legend (retained):
 | K447 | role and term change records can be dropped by the telemetry queue (trylock, full queue), leaving a member's log without them | server, telemetry, diagnostics | FIXED | no | [K447](k/K447.md) |
 | K448 | four test-long cells run about three times their budget rows on fcstor hosts, on devel and branches alike | tests, gate timing | OPEN | no | [K448](k/K448.md) |
 | K449 | with one member hung but connected, the first call per mount that reaches it takes about 5 s (5.0-6.1 s); a killed member costs only the election (about 1.3 s) | client, connection admission, latency | OPEN | no | [K449](k/K449.md) |
+| K450 | a process that is not UID 0 but holds CAP_FOWNER gets EPERM from utimensat() with explicit times and from chmod() on a file it does not own; Linux returns 0 | client, permissions, POSIX | OPEN | no | [K450](k/K450.md) |
+| K451 | any user may set the times of the mount's top directory to now without write permission on it; Linux returns -1 EACCES | client, permissions, POSIX | OPEN | no | [K451](k/K451.md) |
 
-Current counts: 26 FIXED / 242 VERIFIED / 32 VERIFY / 15 CLOSED / 9 DECIDED / 125 OPEN (449 rows).
+Current counts: 26 FIXED / 242 VERIFIED / 32 VERIFY / 15 CLOSED / 9 DECIDED / 127 OPEN (451 rows).
 <!-- K-REGISTER:END -->
 
 

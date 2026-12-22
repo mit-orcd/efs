@@ -1993,6 +1993,14 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+### D180 — EFS follows POSIX strictly, except where Linux implements a feature less strictly; P23 is not a limit (user, Dec 22)
+
+Through the approvals desk, relayed by fable. To item 10 (P23 of the [POSIX page](../using/alpha-1.0-posix.md), "Limitation (proposed)") the user typed, verbatim: "10: if posix is stricter than linux, then we design how linux has implemented it", and then: "efs is strictly posix compliant unless linux has implemented the related feature weaker, does that make sense?"
+
+The rule in fable's words, marked as fable's until the user confirms the wording: EFS follows POSIX strictly; where Linux implements a feature less strictly than POSIX, EFS follows Linux. It never applies in the other direction: EFS being laxer or stricter than Linux is a defect.
+
+Effect: P23 is not accepted as a limit; its two gaps are defects [K450](../status/k/K450.md) (CAP_FOWNER) and [K451](../status/k/K451.md) (export-root times), 1.2, not blocking.
+
 ### D179 — The six files reserved for Astra's four stopped workers are released (user, Dec 22)
 
 Through the approvals desk, relayed by fable. Asked "Release the files reserved by the four stopped workers (src/client/write.c, client_internal.h, put_ticket_owner.c, src/server/handler.c, metadata_reply.h, src/server/raft_host.c)?", the user typed, verbatim: "9: yes".
