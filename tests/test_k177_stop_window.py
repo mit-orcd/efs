@@ -95,9 +95,8 @@ except (RuntimeError, OSError) as exc:
 
 MOCKS = {
     'efs-fuse': '#!/bin/bash\n[ "$1" = --resume ] && exit 0\nexit "$CONTROL_RC"\n',
-    'bin/mountpoint': '#!/bin/bash\n[ ! -e "$UNMOUNTED" ]\n',
     # As the kernel unmount does to the client: its loop ends, it closes /dev/fuse.
-    'bin/fusermount3': '#!/bin/bash\necho -n unmount > "$CUE"\nread -r line < "$ACK"\n: > "$UNMOUNTED"\n',
+    'bin/fusermount3': '#!/bin/bash\necho -n unmount > "$CUE"\nread -r line < "$ACK"\n: > "$STOP_MOUNTS"\n',
 }
 
 
@@ -106,7 +105,10 @@ def case(release_at, detached=False):
         task = Path(directory)
         (task/'scripts').mkdir()
         (task/'bin').mkdir()
-        shutil.copy(root/'scripts/client.sh', task/'scripts/client.sh')
+        # K452: the script reads the mount table only, so the mock is the table (fusermount3 empties it).
+        sh = (root/'scripts/client.sh').read_text()
+        assert ' /proc/mounts' in sh
+        (task/'scripts/client.sh').write_text(sh.replace(' /proc/mounts', ' "$STOP_MOUNTS"'))
         (task/'scripts/client_processes.py').write_text(SHIM)
         for name, text in MOCKS.items():
             (task/name).write_text(text)
@@ -115,10 +117,11 @@ def case(release_at, detached=False):
         cue, ack = str(task/'cue'), str(task/'ack')
         os.mkfifo(cue)
         os.mkfifo(ack)
+        (task/'mounts').write_text(f'efs {mount} fuse.efs rw 0 0\n')
         endpoint, record = m.endpoint(mount), m.stop_record_path(mount)
         env = dict(os.environ, PATH=str(task/'bin') + ':' + os.environ['PATH'],
                    REAL_TOOL=str(root/'scripts/client_processes.py'), CUE=cue, ACK=ack,
-                   UNMOUNTED=str(task/'unmounted'), RELEASED=str(task/'released'),
+                   STOP_MOUNTS=str(task/'mounts'), RELEASED=str(task/'released'),
                    RELEASE_AT=release_at, CONTROL_RC='1' if detached else '0')
         daemon = subprocess.Popen([sys.executable, '-c', DAEMON, mount, endpoint, record, cue, ack],
                                   stdout=subprocess.PIPE, text=True)
