@@ -83,8 +83,14 @@ int main(void) {
     return 0;
 }
 '''
-    c = Path(d) / 't.c'
-    c.write_text(code)
-    subprocess.run([os.environ.get('CC', 'cc'), '-std=gnu11', '-D_GNU_SOURCE', '-Wall', '-Wextra', '-Werror', str(c), '-o', d + '/t'], check=True)
-    subprocess.run([d + '/t'], check=True)
+    def run(source):
+        c = Path(d) / 't.c'
+        c.write_text(source)
+        subprocess.run([os.environ.get('CC', 'cc'), '-std=gnu11', '-D_GNU_SOURCE', '-Wall', '-Wextra', '-Werror', str(c), '-o', d + '/t'], check=True)
+        return subprocess.run([d + '/t'], stderr=subprocess.DEVNULL).returncode
+
+    assert run(code) == 0, 'the capability rule'
+    check = 'return mapped < 0 ? ctx->uid == 0 : mapped;'
+    assert code.count(check) == 1
+    assert run(code.replace(check, '(void)mapped; return 1;')) != 0, 'mutant survived: no id-map check'
 print('K450 capability rule: request ids, CapEff, uid and gid maps, unreadable /proc PASS')

@@ -375,6 +375,27 @@ def userns_capabilities_refused(d, args):
 
 
 @case
+def userns_user_acts_only_on_own_files(d, args):
+    """`unshare -U -r` by an unprivileged user: every capability inside, a map of one id (0 -> the user)."""
+    d.chmod(0o755)
+    other, own = owned(d / 'other', A, 0o600), owned(d / 'own', B, 0o600)
+    sticky = d / 'sticky'
+    sticky.mkdir()
+    sticky.chmod(0o1777)
+    theirs, mine = owned(sticky / 'theirs', A, 0o644), owned(sticky / 'mine', B, 0o644)
+    ns = dict(userns=True)
+    denied(actor(B, 'read', other, **ns))
+    denied(actor(B, 'chmod', other, '644', **ns))
+    denied(actor(B, 'chown', other, '0', '0', **ns))
+    denied(actor(B, 'unlink', theirs, **ns))
+    ok(actor(B, 'read', own, **ns))
+    ok(actor(B, 'chmod', own, '640', **ns))
+    ok(actor(B, 'chown', own, '0', '0', **ns))
+    ok(actor(B, 'unlink', mine, **ns))
+    assert (other.stat().st_uid, stat.S_IMODE(other.stat().st_mode), theirs.exists()) == (A, 0o600, True)
+
+
+@case
 def timestamp_nonowner_explicit_same(d, args):
     p = timestamp_file(d)
     deny_timestamp(B, 'utime', p, errno.EPERM, *EXPLICIT)
