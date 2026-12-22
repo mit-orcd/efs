@@ -113,3 +113,5 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K436](k/K436.md) | OPEN | no | Fable, Dec 21 | Print the batch time and the frames per batch under names that say so, with a red case first. Needed before any 1.4 transport comparison. |
 | [K437](k/K437.md) | FIXED | no | Fable, Dec 21 | Every refused fault in efs-bench prints its BENCH_FAIL line, or the test reads the exit code alone; red case first. |
 | [K439](k/K439.md) | OPEN | no | Fable, Dec 22 | write() never returns EBUSY on a regular file: wait for the unit's discard, EIO with a line at the progress bound; on K403's branch |
+| [K440](k/K440.md) | OPEN | no | Fable, Dec 22 | unmount does not wait on the open-retry worker's 100 ms sleep: wake on append due or stop |
+| [K441](k/K441.md) | OPEN | no | Fable, Dec 22 | close() of a read-only descriptor returns at once: no wait for another descriptor's REPORT |

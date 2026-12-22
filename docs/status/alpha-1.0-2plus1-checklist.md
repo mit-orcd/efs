@@ -563,8 +563,10 @@ Historical October 22 legend (retained):
 | K437 | test_bench_cli --smoke fails on Linux: a failing fsync stops efs-bench at store open, before the BENCH_FAIL line the test expects | test, benchmark failure report | FIXED | no | [K437](k/K437.md) |
 | K438 | a chunk retained under put quota backpressure is dropped: close() and unmount report nothing, the bytes are in no store and no line names them (1 round in 263) | client write path, data loss without an error | CLOSED | no | [K438](k/K438.md) |
 | K439 | write() can return EBUSY when it overlaps a write unit being discarded after a give-up | client, errno | OPEN | no | [K439](k/K439.md) |
+| K440 | unmount waits up to 100 ms for the open-retry worker's sleep before the mount process exits | client, latency | OPEN | no | [K440](k/K440.md) |
+| K441 | close() of a read-only descriptor waits for another descriptor's pending publication of the file | client, latency | OPEN | no | [K441](k/K441.md) |
 
-Current counts: 19 FIXED / 241 VERIFIED / 33 VERIFY / 13 CLOSED / 9 DECIDED / 124 OPEN (439 rows).
+Current counts: 19 FIXED / 241 VERIFIED / 33 VERIFY / 13 CLOSED / 9 DECIDED / 126 OPEN (441 rows).
 <!-- K-REGISTER:END -->
 
 
