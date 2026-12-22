@@ -22,6 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 BOUND_S = 10
 RECORD = '--record' in sys.argv
 CLOSE_FIRST = '--close-first' in sys.argv
+NO_FENCE = '--no-fence' in sys.argv      # record-only: the force stop of a live session, writes in flight
 
 
 def run(argv, secs):
@@ -52,8 +53,10 @@ def main():
         fd = os.open(m.path / 'f', os.O_WRONLY | os.O_CREAT, 0o644)
         for _ in range(4):
             assert os.write(fd, os.urandom(1 << 20)) == 1 << 20
-        rc, out, t = run([str(k.MGMT), 'raft-session', c.ep(1), 'fence', uuid], 120)
-        print(f'REC fence rc={rc} {t:.1f}s\n{out.strip()[-400:]}', flush=True)
+        f2 = os.open(m.path / 'g', os.O_WRONLY | os.O_CREAT, 0o644)   # the in-flight writer's descriptor, opened before the fence
+        if not NO_FENCE:
+            rc, out, t = run([str(k.MGMT), 'raft-session', c.ep(1), 'fence', uuid], 120)
+            print(f'REC fence rc={rc} {t:.1f}s\n{out.strip()[-400:]}', flush=True)
         if CLOSE_FIRST:    # control: the writer's close() returns what a fenced session gives it
             try:
                 os.close(fd)
@@ -63,11 +66,10 @@ def main():
             fd = None
         rc, out, t = run(['scripts/client.sh', 'stop', str(m.path)], 120)
         print(f'REC stop rc={rc} {t:.1f}s\n{out.strip()[-600:]}', flush=True)
-        if not RECORD and not CLOSE_FIRST and (rc != 1 or 'in use by' not in out):
+        if not RECORD and not CLOSE_FIRST and not NO_FENCE and (rc != 1 or 'in use by' not in out):
             bad.append(f'plain stop with the file open must be refused (rc 1, in use by): rc {rc}')
         seen, stopping = [], threading.Event()
         def in_flight():       # a second descriptor, writing through the abort; the first stays idle
-            f2 = os.open(m.path / 'g', os.O_WRONLY | os.O_CREAT, 0o644)
             try:
                 while not stopping.is_set():
                     os.write(f2, b'x' * 4096)
@@ -104,7 +106,7 @@ def main():
                 print(f'REC close() failed errno {e.errno} ({errno.errorcode.get(e.errno, e.errno)})', flush=True)
             fd = None
         mounted = m.mounted()
-        if not RECORD and not CLOSE_FIRST:
+        if not RECORD and not CLOSE_FIRST and not NO_FENCE:
             if rc != 0 or not isinstance(t, float) or t > BOUND_S:
                 bad.append(f'forced stop: rc {rc}, {t:.1f}s (bound {BOUND_S} s)')
             for line in ('force-discard REPORT', 'mount session fenced; the unstored writes are discarded'):
