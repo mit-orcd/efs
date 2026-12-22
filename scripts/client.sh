@@ -235,6 +235,23 @@ is_listed_mount() {
     ' /proc/mounts 2>/dev/null
 }
 
+# K452: the mount point the argument names. A symlink to a mount is not in the mount table itself; follow it with
+# readlink(), which makes no FUSE call on a path that is not a mount point. A loop ends with a failure.
+resolve_mount_arg() {
+    local p target n
+    p=$(mount_path_nofuse "$1")
+    for n in $(seq 40); do
+        if is_listed_mount "$p" || ! target=$(readlink -- "$p"); then
+            printf '%s\n' "$p"
+            return 0
+        fi
+        case $target in /*) ;; *) target=$(dirname -- "$p")/$target ;; esac
+        p=$(mount_path_nofuse "$target")
+    done
+    echo "ERROR: too many levels of symbolic links: $1" >&2
+    return 1
+}
+
 cmd_stop() {
     local force=0
     if [ "${1:-}" = "--force-discard" ]; then
@@ -246,7 +263,7 @@ cmd_stop() {
         exit 1
     fi
     local mnt
-    mnt=$(mount_path_nofuse "$1")
+    mnt=$(resolve_mount_arg "$1") || exit 1
 
     # A process still using the mount (open file, cwd or root) would lose it:
     # between two writes there may be nothing pending, so the drain below

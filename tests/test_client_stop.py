@@ -34,15 +34,23 @@ echo 0 > "$STOP_STATE"; : > "$STOP_MOUNTS"
         p.write_text(text);p.chmod(0o755)
     def run(force=False,mount='/efs-test-mount',**settings):
         (task/'log.retired').unlink(missing_ok=True)
-        state=task/'state';log=task/'log';mounted=settings.pop('MOUNTED',1);state.write_text(str(mounted)+'\n');log.write_text('')
+        state=task/'state';log=task/'log';mounted=settings.pop('MOUNTED',1);listed=settings.pop('LISTED',mount);state.write_text(str(mounted)+'\n');log.write_text('')
         # As the kernel writes it: a space in the mount point is \040.
-        (task/'mounts').write_text('efs '+mount.replace(' ','\\040')+' fuse.efs rw 0 0\n' if mounted else '')
+        (task/'mounts').write_text('efs '+listed.replace(' ','\\040')+' fuse.efs rw 0 0\n' if mounted else '')
         env=dict(os.environ,PATH=str(task/'bin')+':'+os.environ['PATH'],STOP_STATE=str(state),STOP_LOG=str(log),STOP_MOUNTS=str(task/'mounts'),**{k:str(v) for k,v in settings.items()})
         r=subprocess.run(['bash',str(task/'scripts/client.sh'),'stop']+(['--force-discard'] if force else [])+[mount],env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
         run.output = r.stdout + r.stderr
         return r.returncode,log.read_text(),state.read_text().strip()
     rc,log,state=run();assert rc==0 and state=='0' and 'CONTROL:--stop /efs-test-mount\n' in log
     rc,log,state=run(mount='/efs test mount');assert rc==0 and state=='0' and 'UNMOUNT:-u /efs test mount\n' in log
+    # K452: links to the mounted path (absolute, then relative through it) stop and unmount the target; a loop fails.
+    target=os.path.join(os.path.realpath(task),'real mnt')
+    (task/'link').symlink_to(target);(task/'link2').symlink_to('link');(task/'loop').symlink_to('loop')
+    for name in ('link','link2'):
+        rc,log,state=run(mount=str(task/name),LISTED=target)
+        assert rc==0 and state=='0' and f'CONTROL:--stop {target}\n' in log and f'UNMOUNT:-u {target}\n' in log,(log,run.output)
+    rc,log,state=run(mount=str(task/'loop'),LISTED=target)
+    assert rc!=0 and 'UNMOUNT:' not in log and 'symbolic links' in run.output,(rc,run.output)
     for failure in (1,3):
         rc,log,state=run(CONTROL_RC=failure)
         assert rc!=0 and state=='1' and 'UNMOUNT:' not in log and 'UMOUNT:' not in log
