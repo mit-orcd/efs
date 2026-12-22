@@ -272,13 +272,13 @@ Tests: `tests/test_meta_flush_batch.py` `tests/test_flock_description_release.py
 
 ## Write-back error state
 
-Does: Records a write-back error for an inode when its bytes could not be published (`wb_error_record_add`, from `report-stuck`, `dcache-inode-gone`, `publish-stalled`, `report-span-lost`); the error is reported once per open file description (`efs_wb_description_sync`) and cleared when a later publish succeeds (`wb_error_record_resolve`) or, for a record given up behind a recorded lost byte (`wb_error_given_up`), when this mount truncates to that byte or below (`efs_wb_loss_cleared`; K201); a record given up with no lost byte ends as soon as its copies are gone and leaves one EIO per description (`wb_error_discarded`; K403). This is where a `close()` or `fsync()` gets its EIO.
+Does: Records a write-back error for an inode when its bytes could not be published (`wb_error_record_add`, from `report-stuck`, `dcache-inode-gone`, `publish-stalled`, `report-span-lost`); the error is reported once per open file description (`efs_wb_description_sync`) and cleared when a later publish succeeds (`wb_error_record_resolve`) or, for a record given up behind a recorded lost byte (`wb_error_given_up`), when this mount truncates to that byte or below (`efs_wb_loss_cleared`; K201). This is where a `close()` or `fsync()` gets its EIO.
 
 State: `g_wb_errors[]` and every `wb_inode_error` under `g_wb_error_mu`.
 
 Entry points: `efs_wb_description_open`, `efs_wb_description_close`, `efs_wb_description_sync`, `efs_wb_inode_stalled`.
 
-Functions: `wb_error_get` `wb_error_retire` `efs_wb_description_open` `efs_wb_description_close` `efs_wb_description_sync` `efs_wb_inode_stalled` `wb_error_record_add` `wb_error_record_lost` `wb_error_given_up` `wb_error_discarded` `efs_wb_loss_cleared` `wb_loss_settle` `wb_error_record_resolve` `dcache_owed_mark` `dcache_owed_clear_locked` `efs_dcache_owed_teardown` `dcache_lost_refused_left` `efs_dcache_lost_settle` `lost_scan_moved` `report_lost_defer` `report_lost_settle_deferred` `dcache_newer_dirt`
+Functions: `wb_error_get` `wb_error_retire` `efs_wb_description_open` `efs_wb_description_close` `efs_wb_description_sync` `efs_wb_inode_stalled` `wb_error_record_add` `wb_error_record_lost` `wb_error_record_discarded` `wb_error_given_up` `efs_wb_loss_cleared` `wb_loss_settle` `wb_error_record_resolve`
 
 Logs: none of its own.
 

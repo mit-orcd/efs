@@ -146,8 +146,7 @@ assert note < stale.index('report_replay_snapshot(&ds, only_ino, crecs, cseq, cn
 assert 'int rc=stale_repull_replay(ds,only_ino,crecs,cseq,cn);' in fn('report_replay_snapshot')
 rebuild = stale[stale.index('report_rec_stuck(streaks, nstreaks, &crecs[cn], ce.generation)'):]
 rebuild = rebuild[:rebuild.index('cn++;')]
-# K403: the give-up's one add is inside dcache_identity_abandon (no separate add here)
-for need in ('report-stuck ino=', 'dcache_identity_abandon(',
+for need in ('report-stuck ino=', 'wb_error_record_add(crecs[cn].ino)', 'dcache_identity_abandon(',
              'putid_drop_snapshot(', 'ds.chunk_inos[i] = 0;', 'continue;'):
     assert need in rebuild, need
 assert 'free(streaks);' in loop

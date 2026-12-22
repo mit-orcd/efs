@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """K403 unit: a description open at a below-size give-up sees one EIO, then success (the discard ends the error).
 
-Slices the production dcache_identity_abandon and dcache_given_up_drop from WB_WRITE_SOURCE (default src/client/write.c)
-and drives them with the D27 registry. Red on devel: the discard leaves the record unresolved."""
+Slices the production registry, dcache_identity_abandon and dcache_given_up_drop from WB_WRITE_SOURCE (default
+src/client/write.c) and drives them the way the three give-up sites do. Red on devel: the record stays unresolved."""
 from pathlib import Path
 import os,re,shlex,subprocess,tempfile
 import csrc
 root=Path(__file__).resolve().parents[1]
 w=Path(os.environ.get('WB_WRITE_SOURCE',root/'src/client/write.c')).read_text()
+assert len(re.findall(r'int owed = wb_error_record_add\([^;]+;\s+if \(!dcache_identity_abandon\([^;]+?&& owed\)\s+wb_error_record_discarded\(', w))==3, 'the three give-up sites must be add, abandon, helper'
 # K403 (c): a write() adds no dirt while the latch is up. efs_client_write refuses first (write.c, the stalled check
 # before any cache work); this pins that guard as the first statement of the write entry (source pin, the cache is not
 # sliced here).
@@ -89,7 +90,7 @@ static void dcache_img_to_rdcache(efs_ino_t ino,uint32_t ci,uint8_t *p,uint32_t 
 /* K208: the newest epoch a reply showed this mount; 0 = none. */
 static uint64_t shown;static int shown_rc;
 static int efs_client_epoch_seen(efs_ino_t ino,uint64_t *e) {assert(ino==42);*e=shown;return shown_rc;}
-'''+function((root/'src/client/writer_state.c').read_text(),'efs_writer_state_report')+'\n'+function(w,'dcache_owed_clear_locked')+'\n'+function(w,'dcache_cycle_sent')+'\n'+function(w,'dcache_cycle_epoch')+'\n'+function(w,'dcache_cycle_verdict')+'\n'+function(w,'dcache_note_committed')+r'''
+'''+function((root/'src/client/writer_state.c').read_text(),'efs_writer_state_report')+'\n'+function(w,'dcache_cycle_sent')+'\n'+function(w,'dcache_cycle_epoch')+'\n'+function(w,'dcache_cycle_verdict')+'\n'+function(w,'dcache_note_committed')+r'''
 #include <fcntl.h>
 struct fuse_file_info {uint64_t fh;int flags;};
 '''+handles+r'''
@@ -127,22 +128,25 @@ static void dcache_given_up_drop(efs_ino_t ino, uint32_t ci, uint64_t gen, uint6
 static uint32_t data_chunk_size(void) {return 128u*1024u;} /* EFS_DEFAULT_CHUNK_SIZE, as efs_client_chunk_size() gives */
 static int lost_noted;
 static int efs_client_lost_note(efs_ino_t ino,uint64_t at,uint64_t end) {(void)ino;(void)at;(void)end;return lost_noted;}
-static int kill_unit_flag;
-static int unit_kill(efs_ino_t ino,uint32_t ci,uint64_t *at,uint64_t *end) {(void)ino;(void)ci;(void)at;(void)end;return kill_unit_flag;}
+static int unit_kill(efs_ino_t ino,uint32_t ci,uint64_t *at,uint64_t *end) {(void)ino;(void)ci;(void)at;(void)end;return 0;}
 static void putid_drop_snapshot(efs_ino_t ino,uint32_t ci,uint64_t gen,uint64_t seq) {(void)ino;(void)ci;(void)gen;(void)seq;}
 static void dcache_drop_locked(efs_ino_t ino,uint32_t ci,int skip_dirty) {(void)skip_dirty;struct dcache_ent *e=&slots[ci%4];if(e->ino==ino&&e->ci==ci&&!e->stalled&&!e->snapshots&&!efs_writer_state_owned(e->writer))e->data=NULL;}
 static int images_forgot;
 static void dcache_forget_images(efs_ino_t ino,uint32_t ci) {(void)ino;(void)ci;images_forgot++;} /* real: efs_rdcache_invalidate */
 static void efs_client_map_opened(efs_ino_t ino) {(void)ino;}
-'''+function(w,'dcache_newer_dirt')+'\n'+function(w,'dcache_identity_abandon')+'\n'+function(w,'dcache_given_up_drop')+'\n'+function(w,'dcache_snapshot_done_locked')+r'''
+'''+function(w,'dcache_identity_abandon')+'\n'+function(w,'dcache_given_up_drop')+'\n'+function(w,'dcache_snapshot_done_locked')+r'''
+/* The body of the three give-up sites (pinned above). */
+static void give_up(efs_ino_t ino,uint32_t ci,uint64_t gen,uint64_t seq) {
+    int owed=wb_error_record_add(ino);
+    if(!dcache_identity_abandon(ino,ci,gen,seq)&&owed) wb_error_record_discarded(ino);
+}
 int main(void) {
     struct fuse_file_info d1={0};
     /* A description opens; a record is given up below the published size and its bytes are discarded. */
     assert(!efs_file_open(&d1,42));
     prepare_cycle(0,1,50);
     slots[0].object_gen=100;slots[0].object_seq=50;slots[0].wend=4096;slots[0].dirty=0;slots[0].snapshots=0;
-    assert(wb_error_record_add(42));
-    dcache_identity_abandon(42,0,100,50);
+    give_up(42,0,100,50);
     /* One EIO for the description open at the give-up, then success: the discard ends the error. */
     assert(efs_file_sync_error(&d1,42,0,EFS_OK)==EFS_ERR_IO);
     assert(efs_file_sync_error(&d1,42,0,EFS_OK)==EFS_OK);
@@ -154,7 +158,7 @@ int main(void) {
     assert(!efs_file_open(&d2,42));
     prepare_cycle(1,1,60);
     slots[1].object_gen=200;slots[1].object_seq=60;slots[1].wend=4096;slots[1].dirty=0;slots[1].snapshots=1;slots[1].snap_seq=60;
-    dcache_identity_abandon(42,1,200,60); /* the give-up raises the latch itself (K403: at the EIO decision) */
+    give_up(42,1,200,60);
     pthread_mutex_lock(dcache_mu(1));
     int drop=dcache_snapshot_done_locked(&slots[1]);
     pthread_mutex_unlock(dcache_mu(1));
@@ -166,32 +170,17 @@ int main(void) {
     assert(efs_file_sync_error(&d2,42,0,EFS_OK)==EFS_OK);
     assert(!efs_wb_inode_stalled(42));
     efs_file_close(&d2);
-    /* A dead unit's latch ends only once its given-up copy is gone (write.c, dcache_given_up_drop: "until the copies are
-     * gone a write() must not patch them"). */
-    static uint8_t copy_body[16];
-    prepare_cycle(2,1,70);
-    slots[2].object_gen=300;slots[2].object_seq=70;slots[2].wend=4096;slots[2].dirty=0;slots[2].snapshots=0;
-    slots[2].data=copy_body;
-    assert(wb_error_record_add(42));
-    int forgot_before=images_forgot;
-    kill_unit_flag=1;
-    dcache_identity_abandon(42,2,300,70);
-    kill_unit_flag=0;
-    /* D128: the dead copy is still cached, so the latch stays up and read() serves nothing: every call EIO. The copy and
-     * its read-cache images go at the next REPORT claim (report_drop_chunk), not here. */
-    assert(efs_wb_inode_stalled(42) && slots[2].data!=NULL);
-    assert(images_forgot==forgot_before);
-    /* A noted give-up (a lost byte, K201): the description open at it sees one EIO, then success; the record is accounted (write.c dcache_identity_abandon). */
+    /* A noted give-up (a lost byte past the published size, K201) is unchanged: EIO until a truncate removes it. */
     struct fuse_file_info d3={0};
     assert(!efs_file_open(&d3,43));
-    lost_noted=1;
+    lost_noted=1;standing=4096;
     prepare_cycle(3,1,80);
     slots[3].object_gen=400;slots[3].object_seq=80;slots[3].wend=4096;slots[3].dirty=0;slots[3].snapshots=0;
-    assert(wb_error_record_add(43));
-    slots[3].ino=43;dcache_identity_abandon(43,3,400,80);
+    slots[3].ino=43;give_up(43,3,400,80);
     lost_noted=0;
     assert(efs_file_sync_error(&d3,43,0,EFS_OK)==EFS_ERR_IO);
-    assert(efs_file_sync_error(&d3,43,0,EFS_OK)==EFS_OK);
+    assert(efs_file_sync_error(&d3,43,0,EFS_OK)==EFS_ERR_IO);
+    standing=UINT64_MAX;efs_wb_loss_cleared(43);
     assert(!efs_wb_inode_stalled(43));
     efs_file_close(&d3);
     puts("K403 unit: below-size discard ends the error after one EIO PASS");

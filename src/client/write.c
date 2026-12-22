@@ -185,8 +185,6 @@ static uint32_t data_chunk_size(void)
     return efs_client_chunk_size();
 }
 
-/* Lock order (K403): dcache_mu(s) -> g_wb_error_mu -> g_epoch_mu (efs_client_lost_byte, from wb_loss_settle).
- * Never take dcache_mu, or call a dcache function, while holding g_wb_error_mu. g_epoch_mu is a leaf. */
 static pthread_mutex_t g_wb_error_mu = PTHREAD_MUTEX_INITIALIZER;
 static struct wb_inode_error *g_wb_errors[WB_ERROR_BUCKETS];
 
@@ -293,6 +291,20 @@ static void wb_error_record_lost(efs_ino_t ino)
     pthread_mutex_unlock(&g_wb_error_mu);
 }
 
+/* K403: a give-up below the published size keeps nothing and leaves no lost byte, so the record its site added is
+ * turned into one EIO per description open now. One hold: no fsync samples between the two. */
+static void wb_error_record_discarded(efs_ino_t ino)
+{
+    pthread_mutex_lock(&g_wb_error_mu);
+    struct wb_inode_error *n = wb_error_get(ino, 0);
+    if (n) {
+        efs_wb_error_lose(&n->state);
+        (void)efs_wb_error_resolve(&n->state);
+        wb_error_retire(n); /* may free n */
+    }
+    pthread_mutex_unlock(&g_wb_error_mu);
+}
+
 /* Ends the given-up errors once no lost byte stands: a truncate removed it, possibly before the error was counted
  * here; a byte noted since keeps them for the next truncate. Caller holds g_wb_error_mu; n may be freed. */
 static void wb_loss_settle(efs_ino_t ino, struct wb_inode_error *n)
@@ -326,20 +338,6 @@ void efs_wb_loss_cleared(efs_ino_t ino)
     struct wb_inode_error *n = wb_error_get(ino, 0);
     if (n)
         wb_loss_settle(ino, n);
-    pthread_mutex_unlock(&g_wb_error_mu);
-}
-
-/* K403: a given-up record's bytes are gone: its unresolved error ends and one EIO stays for each open description that
- * has not seen it, as after D86's discard. A lost byte still standing (given_up, K201) keeps its count. */
-static void wb_error_discarded(efs_ino_t ino)
-{
-    pthread_mutex_lock(&g_wb_error_mu);
-    struct wb_inode_error *n = wb_error_get(ino, 0);
-    if (n && n->state.unresolved > n->given_up) {
-        (void)efs_wb_error_resolve(&n->state);
-        efs_wb_error_lose(&n->state);
-        wb_error_retire(n);
-    }
     pthread_mutex_unlock(&g_wb_error_mu);
 }
 
@@ -403,8 +401,6 @@ static uint64_t dcache_object_seq_of(efs_ino_t ino, uint32_t ci);
 static int dcache_identity_abandon(efs_ino_t ino, uint32_t ci, uint64_t gen,
                                    uint64_t seq);
 static void dcache_given_up_drop(efs_ino_t ino, uint32_t ci, uint64_t gen, uint64_t seq);
-struct dcache_ent;
-static int dcache_newer_dirt(const struct dcache_ent *e);
 
 static int dcache_pending_of(efs_ino_t ino, uint32_t ci);
 static int dcache_retire_rejected(efs_ino_t ino, uint32_t ci, uint64_t object, uint64_t seq);
@@ -1100,15 +1096,6 @@ struct pub_slot {
     uint64_t files; /* whole-set REPORT: the files in its snapshot (K190 piece C: the unmount counts what is not stored) */
 };
 /* On the stack of a caller waiting for an inode's publication. */
-/* K403 (b): every move of work between the dcache, the publication queue (pub_queue, the slots), the metadata flush
- * ring, and a REPORT's remark back into the dcache bumps this. The lost-byte walk reads it before and after its scans;
- * a change means a move may have been missed, so the walk skips and the next event retries. */
-static uint64_t g_lost_scan_gen;
-static void lost_scan_moved(void)
-{
-    __atomic_add_fetch(&g_lost_scan_gen, 1, __ATOMIC_SEQ_CST);
-}
-
 struct pub_queued {
     struct pub_queued *next;
     efs_ino_t ino;
@@ -1219,7 +1206,6 @@ static int pub_take_locked(efs_ino_t ino, uint64_t *keys, uint64_t mask)
         if (pub_slots[i].used)
             continue;
         pub_slots[i].used = 1;
-        lost_scan_moved();
         pub_slots[i].ino = ino;
         pub_slots[i].keys = keys;
         pub_slots[i].mask = mask;
@@ -1344,7 +1330,6 @@ static void pub_free_locked(int slot)
     if (pub_retrying && pub_slot_holds(slot, pub_retrying))
         pub_retrying = 0;
     pub_moved_locked(slot);
-    lost_scan_moved();
     pub_unfollow_locked(slot);
     pub_slots[slot] = (struct pub_slot){0};
     efs_cv_broadcast(&pub_cv);
@@ -1481,7 +1466,6 @@ static int pub_get_locked(efs_ino_t ino, int report, uint64_t end_ms)
             while (*at)
                 at = &(*at)->next;
             *at = &me;
-            lost_scan_moved();
             listed = 1;
         }
         if (slot == PUB_FULL) {
@@ -1510,7 +1494,6 @@ static int pub_get_locked(efs_ino_t ino, int report, uint64_t end_ms)
         while (*at != &me)
             at = &(*at)->next;
         *at = me.next;
-        lost_scan_moved();
         /* Those behind may go now; only a served caller renews them. */
         uint64_t now = efs_wait_now_ms();
         for (struct pub_queued *q = me.next; got >= 0 && q; q = q->next)
@@ -2092,33 +2075,9 @@ failed:
 /* A REPORT leaves its slot, its marks applied or put back. An ask for one of
  * its files that found the slot taken was dropped, so each is asked for here.
  * Before ds is freed. */
-/* K403 (b): the inodes whose lost byte a REPORT may end. Recorded while the REPORT still holds its publication slot,
- * which the walk would count as queued; settled by report_release once the slot is released. A full list drops a
- * name: the lost byte then waits for the next event for it, and an in-flight PUT's end is one. */
-static __thread efs_ino_t t_lost_defer[16];
-static __thread unsigned t_lost_defer_n;
-
-static void report_lost_defer(efs_ino_t ino)
-{
-    for (unsigned i = 0; i < t_lost_defer_n; i++)
-        if (t_lost_defer[i] == ino)
-            return;
-    if (t_lost_defer_n < sizeof(t_lost_defer) / sizeof(t_lost_defer[0]))
-        t_lost_defer[t_lost_defer_n++] = ino;
-}
-
-static void report_lost_settle_deferred(void)
-{
-    unsigned n = t_lost_defer_n;
-    t_lost_defer_n = 0;
-    for (unsigned i = 0; i < n; i++)
-        efs_dcache_lost_settle(t_lost_defer[i]);
-}
-
 static void report_release(int pub, efs_ino_t only_ino, const struct dirty_snap *ds)
 {
     pub_release(pub);
-    report_lost_settle_deferred();
     if (only_ino) {
         report_idle_ask(only_ino);
         return;
@@ -2999,7 +2958,9 @@ static void report_fault_give_up(struct efs_chunk_rec *crecs, uint64_t *cseq, ui
         uint64_t seq = cseq[c];
         unlink(path);
         fprintf(stderr, "fault-give-up ino=%llu ci=%u\n", (unsigned long long)r.ino, ci);
-        dcache_identity_abandon(r.ino, ci, r.chunk_generation, seq); /* adds the give-up's record */
+        int owed = wb_error_record_add(r.ino);
+        if (!dcache_identity_abandon(r.ino, ci, r.chunk_generation, seq) && owed)
+            wb_error_record_discarded(r.ino);
         putid_drop_snapshot(r.ino, ci, r.chunk_generation, seq);
         if (c)
             crecs[c - 1].publish_flags &= ~(uint32_t)EFS_CHUNK_REC_F_UNIT_NEXT;
@@ -4093,8 +4054,10 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
                             (unsigned long long)crecs[cn].base_gen,
                             (unsigned long long)ce.generation, crecs[cn].delta_off,
                             crecs[cn].delta_len, stuck->stale);
-                    dcache_identity_abandon(crecs[cn].ino, crecs[cn].chunk_index,
-                                            crecs[cn].chunk_generation, cseq[cn]);
+                    int owed = wb_error_record_add(crecs[cn].ino);
+                    if (!dcache_identity_abandon(crecs[cn].ino, crecs[cn].chunk_index,
+                                                 crecs[cn].chunk_generation, cseq[cn]) && owed)
+                        wb_error_record_discarded(crecs[cn].ino);
                     putid_drop_snapshot(crecs[cn].ino, crecs[cn].chunk_index,
                                         crecs[cn].chunk_generation, cseq[cn]);
                     ds.chunk_inos[i] = 0;
@@ -4632,7 +4595,6 @@ static void meta_flush_queue(efs_ino_t ino, unsigned delay_ms)
         g_client.meta_flush_q[k] = ino;
         g_client.meta_flush_qn++;
     }
-    lost_scan_moved();
     pthread_cond_signal(&g_client.meta_flush_cv);
     pthread_mutex_unlock(&g_client.meta_flush_mu);
 }
@@ -4688,7 +4650,6 @@ static void *meta_flush_main(void *arg)
         g_client.meta_flush_qh = (g_client.meta_flush_qh + 1) %
                                  EFS_META_FLUSH_QLEN;
         g_client.meta_flush_qn--;
-        lost_scan_moved();
         pthread_mutex_unlock(&g_client.meta_flush_mu);
         /* Phase 2b: background flush reports dirty state via RPC. */
 #if EFS_FAULTS
@@ -4726,7 +4687,6 @@ void efs_client_enable_meta_batch(uint32_t every_n_ops)
         pthread_condattr_destroy(&attr);
         g_client.meta_flush_qh = 0;
         g_client.meta_flush_qn = 0;
-        lost_scan_moved();
         g_client.meta_flush_stop = 0;
         g_client.meta_flush_n = 0;
         for (int i = 0; i < EFS_META_FLUSH_POOL; i++) {
@@ -6594,9 +6554,6 @@ struct dcache_ent {
      * clean→dirty transition, cleared when the slot's data is published
      * or dropped). Guards against double-count on re-dirty. */
     int pin_held;
-    /* K403 owed mark: wb records that stand for this entry's refused copy. Set at the give-up (under the slot lock),
-     * resolved once per count when the entry's copy is gone (every free or recycle path clears it). */
-    uint8_t owed;
     uint8_t nrange;
     uint32_t roff[DCACHE_NR];
     uint32_t rlen[DCACHE_NR];
@@ -6663,7 +6620,6 @@ struct dcache_ent {
     uint8_t room_noted; /* K171: this body's first acknowledged PUT has renewed the cache room queue */
     unsigned char taken_back; /* K236: a failed shared-mode write() discarded the chunk while a PUT of it ran: it goes at that PUT's end */
     uint64_t given_up_seq; /* K217: object_seq of a given-up copy that goes when the last PUT of the chunk ends */
-    uint64_t given_up_mut; /* K403: e->mutation + 1 when the give-up landed (0: none); dirt up to there is the given-up call's own */
     uint64_t object_file_generation;
     uint64_t object_publish_epoch;
     uint32_t object_publish_flags;
@@ -6919,7 +6875,7 @@ static int dcache_snapshot_done_locked(struct dcache_ent *e)
         return 2;
     }
     uint64_t seq = e->given_up_seq;
-    e->given_up_seq = 0; /* the stamp (given_up_mut) stays: the drop decision reads it next */
+    e->given_up_seq = 0;
     return seq && seq == e->object_seq && e->object_gen;
 }
 
@@ -7079,7 +7035,6 @@ static uint32_t dcache_slot(efs_ino_t ino, uint32_t ci)
     return efs_ino_lock_slot(key, DCACHE_SLOTS);
 }
 
-/* Lock order (K403): a shard lock is taken before g_wb_error_mu, never after; see the note at g_wb_error_mu. */
 static pthread_mutex_t *dcache_mu(uint32_t slot)
 {
     dcache_ensure();
@@ -7231,13 +7186,6 @@ static int dcache_put_now_budgeted(efs_ino_t ino, uint32_t ci, const uint8_t *ch
 #if EFS_FAULTS
     /* K250: a slot PUT held before any fragment is stored (U1 phase "slot-put-pre"); released with L it is refused, storing nothing. */
     if (t_slot_put && u1_fault_hold("slot-put-pre", ino, ci) == EFS_ERR_IO) {
-        efs_buf_free(parity, frag_len);
-        return EFS_ERR_IO;
-    }
-#endif
-#if EFS_FAULTS
-    /* K403 test hold (U1 phase "put-pre"): a PUT of this chunk held before any fragment is sent; released with L it is refused. */
-    if (u1_fault_hold("put-pre", ino, ci) == EFS_ERR_IO) {
         efs_buf_free(parity, frag_len);
         return EFS_ERR_IO;
     }
@@ -7474,28 +7422,9 @@ static struct dcache_ent *dcache_find(uint32_t s, efs_ino_t ino, uint32_t ci)
  * body-less node may also be reused after its own snapshot's REPORT has
  * committed; pending publication identities are never reused. Caller holds
  * the slot's dcache_mu; unlocked work re-finds by identity and sequence. */
-static void dcache_owed_clear_locked(struct dcache_ent *e)
-{
-    while (e->owed) {
-        e->owed--;
-        wb_error_record_resolve(e->ino);
-    }
-}
-
-/* The give-up's record stands for the entry's copy: resolved when that copy goes, or now when there is none. */
-static void dcache_owed_mark(efs_ino_t ino, uint32_t ci)
-{
-    uint32_t s = dcache_slot(ino, ci);
-    pthread_mutex_lock(dcache_mu(s));
-    struct dcache_ent *e = dcache_find_meta(s, ino, ci);
-    if (e && e->data) e->owed++;
-    else wb_error_record_resolve(ino);
-    pthread_mutex_unlock(dcache_mu(s));
-}
-
 static int dcache_metadata_idle(const struct dcache_ent *e)
 {
-    return !efs_writer_state_owned(e->writer) && !e->stalled && !e->owed && !e->snapshots && !e->dirty && !e->data && !e->pin_held && !e->on_dirty &&
+    return !efs_writer_state_owned(e->writer) && !e->stalled && !e->snapshots && !e->dirty && !e->data && !e->pin_held && !e->on_dirty &&
             !e->reclaim_claimed && !e->present_extra && (!e->ino || !e->object_gen ||
              (e->committed_object == e->object_gen &&
               e->committed_seq == e->object_seq));
@@ -8305,7 +8234,6 @@ static void dcache_drop_locked(efs_ino_t ino, uint32_t ci, int skip_dirty)
             head->snapshots = 0; /* confirmed removed inode: no copy may publish */
         dcache_pin_release(head);
         dcache_dirty_unlink(head, s);
-        dcache_owed_clear_locked(head);
         efs_writer_state_free(head->writer);
         efs_buf_free(head->data, head->len);
         if (head->next) {
@@ -8353,7 +8281,6 @@ static void dcache_drop_locked(efs_ino_t ino, uint32_t ci, int skip_dirty)
             dcache_pin_release(e);
             dcache_dirty_unlink(e, s);
             prev->next = e->next;
-            dcache_owed_clear_locked(e);
             efs_writer_state_free(e->writer);
             efs_buf_free(e->data, e->len);
             efs_buf_metadata_free(e, sizeof(*e));
@@ -8853,8 +8780,8 @@ static int dcache_patch_sparse(efs_ino_t ino, uint32_t ci, uint32_t off,
 static int dcache_take(struct dcache_ent *e, efs_ino_t ino, uint32_t ci,
                        uint8_t *chunk, uint32_t chunk_size)
 {
-    if (efs_writer_state_owned(e->writer) || e->owed)
-        return EFS_ERR_BUSY; /* K403: an owed copy is recycled only by its drop */
+    if (efs_writer_state_owned(e->writer))
+        return EFS_ERR_BUSY;
     efs_writer_state_free(e->writer);
     e->writer = NULL;
     int was_dirty = e->dirty && e->data;
@@ -9600,9 +9527,7 @@ static int dcache_flush_keep(efs_ino_t ino, uint32_t ci, uint8_t *copy,
             pthread_mutex_unlock(mu);
             return 1;
         }
-        /* K403 (D128): a given-up copy is not re-dirtied: it goes when its PUT ends, never retried */
-        int given_up_copy = e && e->given_up_seq && e->given_up_seq == e->object_seq;
-        if (e && e->ino == ino && e->ci == ci && e->data && !e->dirty && !given_up_copy) {
+        if (e && e->ino == ino && e->ci == ci && e->data && !e->dirty) {
             dcache_set_dirty(e, s);
             dcache_note_dirty_bytes((int64_t)len);
             DTRACE(e, "keep-putfail");
@@ -9631,10 +9556,7 @@ static int dcache_flush_keep(efs_ino_t ino, uint32_t ci, uint8_t *copy,
  * re-dirtying it for every later pass, and report the loss once through the
  * writeback error that fsync/close return. Any other rc, and a STALE or
  * NOT_FOUND for an inode that still exists, keep the existing retry handling.
- * Returns 1 when retired. Takes no cache locks.
- * Snapshots held by the caller are never re-sent after this: 9659 (dcache_flush_complete) and 10044 (the slot flush's
- * retired branch) free their copy right after the call, and 9986 (the merge fetch, before any PUT) frees its copy too.
- * The drop below takes the entry and its body, so no later flush can pick the same bytes up. */
+ * Returns 1 when retired. Takes no cache locks. */
 static int dcache_retire_gone(efs_ino_t ino, uint32_t ci, int rc)
 {
     struct efs_inode ri;
@@ -9642,10 +9564,9 @@ static int dcache_retire_gone(efs_ino_t ino, uint32_t ci, int rc)
     if ((rc != EFS_ERR_NOT_FOUND && rc != EFS_ERR_STALE && rc != EFS_ERR_QUOTA) ||
         efs_client_rpc_getattr(g_client.export_id, ino, &ri) != EFS_ERR_NOT_FOUND)
         return 0;
-    (void)wb_error_record_add(ino); /* K403: the record stands for the copy until it goes */
-    dcache_owed_mark(ino, ci);
     dcache_drop_locked(ino, ci, -1);
-    wb_error_record_lost(ino); /* refused bytes: one EIO per open description (D86); no unresolved record */
+    if (!efs_wb_inode_stalled(ino))
+        (void)wb_error_record_add(ino);
     fprintf(stderr, "dcache-inode-gone ino=%llu ci=%u: removed on the server; its "
             "unpublished bytes are dropped, writeback error recorded\n",
             (unsigned long long)ino, ci);
@@ -10076,7 +9997,7 @@ static int dcache_flush_slot_inner_budgeted(uint32_t s, efs_ino_t only_ino, int 
         /* A failed PUT of newer bytes is re-dirtied only below: no drop then. */
         int drop = dcache_snapshot_done_locked(held);
         if (drop != 2) /* K236: a chunk taken back goes whether its PUT landed or not */
-            drop = drop && (prc == EFS_OK || !dcache_newer_dirt(held)); /* K403: refused dirt goes; newer dirt is retried */
+            drop = drop && prc == EFS_OK;
         uint64_t drop_gen = drop ? held->object_gen : 0, drop_seq = drop ? held->object_seq : 0;
         if (prc != EFS_OK && !retired) /* K249: the window closes before the re-mark below, both under io and mu */
             put_win_failed(ino, ci);
@@ -10093,8 +10014,6 @@ static int dcache_flush_slot_inner_budgeted(uint32_t s, efs_ino_t only_ino, int 
             continue;
         }
         if (drop) { /* K217: it takes the slot's mutex itself, and the entry may go: walk on from the head */
-            if (prc != EFS_OK && rc == EFS_OK) /* the given-up chunk's PUT EIO is this flush's answer (D128) */
-                rc = prc;
             pthread_mutex_unlock(mu);
             pthread_mutex_unlock(io);
             efs_buf_free(copy, len);
@@ -10685,17 +10604,6 @@ void efs_dcache_discard_dirty(const char *cause)
 int efs_dcache_flush_all(void)
 {
     return dcache_flush_all_slots();
-}
-
-/* Unmount: the copies go with the mount. Every owed record stands for a copy that is gone now. */
-void efs_dcache_owed_teardown(void)
-{
-    for (uint32_t s = 0; s < DCACHE_SLOTS; s++) {
-        pthread_mutex_lock(dcache_mu(s));
-        for (struct dcache_ent *e = &g_dcache.e[s]; e; e = e->next)
-            dcache_owed_clear_locked(e);
-        pthread_mutex_unlock(dcache_mu(s));
-    }
 }
 
 static uint64_t dcache_base_gen_of(efs_ino_t ino, uint32_t ci, uint64_t fallback)
@@ -11593,7 +11501,6 @@ static void report_units_published(const struct unit_sent *sent, uint32_t nsent)
  * count marked again. Outside the snapshot lock, inside the REPORT's publication of the file. */
 static uint32_t report_units_remark(const struct report_held *held, uint32_t nheld)
 {
-    lost_scan_moved(); /* K403 (b): a remark puts a chunk back into the dcache */
     uint32_t left = 0, chunks = 0, kept = 0;
     uint64_t bytes = 0;
     int past = 0;
@@ -11616,7 +11523,6 @@ static uint32_t report_units_remark(const struct report_held *held, uint32_t nhe
                     "discarded; writeback error\n", (unsigned long long)ino,
                     (long long)efs_client_lost_byte(ino), chunks, (unsigned long long)bytes, kept);
         }
-        report_lost_defer(ino); /* K403 (b): settled after the REPORT's publication slot is released */
         chunks = kept = 0;
         bytes = 0;
         past = 0;
@@ -11983,7 +11889,6 @@ static int dcache_note_committed(efs_ino_t ino, uint32_t ci, uint64_t gen,
                 /* A committed span or full overwrite's local image is not a read-cache base.
                  * It is reconstructible from the published span chain;
                  * release only after THIS object's REPORT verdict. */
-                dcache_owed_clear_locked(e); /* the body goes: the copy is gone */
                 efs_buf_free(e->data, e->len);
                 e->data = NULL;
                 e->len = 0;
@@ -12132,41 +12037,23 @@ static void dcache_forget_images(efs_ino_t ino, uint32_t ci)
  * mount keeps showing bytes nobody publishes: the body, the read cache's image and the row naming the given-up object.
  * Nothing happens once newer bytes wait. With a PUT of the chunk in flight the entry is marked, and the PUT's end comes
  * back. Caller holds no cache lock. */
-/* K403 (D128): dirt is newer only if a write() after the give-up made it: the given-up call's own dirt is stamped at the
- * give-up (given_up_mut). Caller holds the cache mutex. */
-static int dcache_newer_dirt(const struct dcache_ent *e)
-{
-    /* D131: bytes below the lost byte are kept and stored. A dirty chunk wholly below it holds none of the refused bytes. */
-    uint64_t lost = efs_client_lost_byte(e->ino);
-    if (e->dirty && lost != UINT64_MAX && lost >= (uint64_t)(e->ci + 1) * data_chunk_size())
-        return 1;
-    return e->dirty && (!e->given_up_mut || e->mutation + 1 != e->given_up_mut);
-}
-
 static void dcache_given_up_drop(efs_ino_t ino, uint32_t ci, uint64_t gen, uint64_t seq)
 {
     uint32_t s = dcache_slot(ino, ci);
     pthread_mutex_lock(dcache_mu(s));
     struct dcache_ent *e = dcache_find_meta(s, ino, ci);
     if (e) {
-        /* K403: the EIO decision for this copy: stamp the dirt the given-up call left, and raise the latch in the same
-         * lock, so no write() lands between the two (efs_client_write refuses while the latch is up). */
-        if (e->object_gen == gen && e->object_seq == seq && !e->given_up_mut)
-            e->given_up_mut = e->mutation + 1;
-        int newer = e->object_gen != gen || e->object_seq != seq || dcache_newer_dirt(e) || efs_writer_state_owned(e->writer);
+        int newer = e->object_gen != gen || e->object_seq != seq || e->dirty || efs_writer_state_owned(e->writer);
         if (!newer && e->snapshots)
             e->given_up_seq = seq;
         if (newer || e->snapshots) {
             pthread_mutex_unlock(dcache_mu(s));
-            if (newer) /* the given-up bytes are not what waits; a PUT in flight comes back here when it ends */
-                wb_error_discarded(ino);
             return;
         }
         if (e->stalled) { /* its pending error ends with the entry; the caller recorded the loss */
             e->stalled = 0;
             wb_error_record_resolve(ino);
         }
-        e->given_up_mut = 0; /* K403: the copy goes now; no stamp is left on a later copy */
         dcache_pin_release(e);
     }
     pthread_mutex_unlock(dcache_mu(s));
@@ -12174,14 +12061,12 @@ static void dcache_given_up_drop(efs_ino_t ino, uint32_t ci, uint64_t gen, uint6
     dcache_drop_locked(ino, ci, 1);         /* keeps it if a write() got in meanwhile */
     dcache_forget_images(ino, ci);
     efs_client_map_opened(ino);             /* the next read() asks for the row again */
-    wb_error_discarded(ino); /* only now: until the copies are gone a write() must not patch them */
 }
 
 /* A span that failed closed has its verdict: the slot stops naming it as
  * unpublished (no pin, no REPORT fallback, its unit can settle). The
  * inode's writeback error carries the loss. */
-/* Returns noted: 0 means the discard already ran (dcache_given_up_drop) or, for a dead unit, waits for the next REPORT
- * claim (report_drop_chunk): a caller must not run it again. A dead copy stays cached and the latch stays up until then (D128). */
+/* Returns noted: 1 when a lost byte past the published size now stands for the give-up (a truncate settles it). */
 static int dcache_identity_abandon(efs_ino_t ino, uint32_t ci, uint64_t gen,
                                    uint64_t seq)
 {
@@ -12192,26 +12077,17 @@ static int dcache_identity_abandon(efs_ino_t ino, uint32_t ci, uint64_t gen,
 
     pthread_mutex_lock(&g_unit_mu);
     pthread_mutex_lock(dcache_mu(s));
-    (void)wb_error_record_add(ino); /* K403: the one record of this give-up */
-    wb_error_record_lost(ino);      /* and the per-description EIO */
     e = dcache_find_meta(s, ino, ci);
     if (!e) /* nothing says how far its bytes reached: the whole chunk */
         end = base + data_chunk_size();
-    int marked = 0;
     if (e && e->object_gen == gen && e->object_seq == seq) {
         /* K201: given up. Unless newer bytes of the chunk will publish it, no claim passes it until a truncate. */
         if (e->wend && !e->dirty && !(e->snapshots && e->snap_seq > seq))
             end = base + e->wend;
         e->committed_object = gen;
         e->committed_seq = seq;
-        if (e->data) {
-            e->owed++; /* the copy stays until it goes: resolved there */
-            marked = 1;
-        } else if (!e->dirty && e->pin_held) {
-            /* K38 lost case: no copy is kept, so nothing is owed and the mark commits as devel does (its unpublished
-             * identity would otherwise block the later calls). */
+        if (!e->dirty && !e->data && e->pin_held)
             dcache_pin_release(e);
-        }
     }
     if (end)
         noted = efs_client_lost_note(ino, base, end);
@@ -12219,8 +12095,6 @@ static int dcache_identity_abandon(efs_ino_t ino, uint32_t ci, uint64_t gen,
     if (end && (dead = unit_kill(ino, ci, &at, &end))) /* and a unit goes from its first byte */
         noted |= efs_client_lost_note(ino, at, end);
     pthread_mutex_unlock(&g_unit_mu);
-    if (!marked) /* no copy of this give-up is kept: the record stands for no bytes */
-        wb_error_record_resolve(ino);
     if (noted)
         wb_error_given_up(ino);
     if (!noted && !dead) /* K201 discards a dead unit whole, at the next claim */
@@ -12326,10 +12200,10 @@ static int dcache_retire_rejected(efs_ino_t ino, uint32_t ci, uint64_t object, u
     pthread_mutex_unlock(dcache_mu(slot));
     if (!exact)
         return 0;
+    (void)dcache_identity_abandon(ino, ci, object, seq); /* a deleted file: nothing to tell */
     /* A normal give-up with a lost byte leaves the body pinned until the
      * next size claim. There is no subsequent size claim for this FileID. */
-    if (dcache_identity_abandon(ino, ci, object, seq))
-        dcache_given_up_drop(ino, ci, object, seq); /* else identity_abandon already ran it: no second discard */
+    dcache_given_up_drop(ino, ci, object, seq);
     unit_retire_dead(ino);
     pthread_mutex_lock(dcache_mu(slot));
     int removed = dcache_find_meta(slot, ino, ci) == NULL;
@@ -12352,7 +12226,6 @@ static int report_drop_chunk(efs_ino_t ino, uint32_t ci, int dead, uint32_t *chu
     pthread_mutex_lock(dcache_mu(s));
     struct dcache_ent *e = dcache_find_meta(s, ino, ci);
     int had = e != NULL, held = e && (efs_writer_state_owned(e->writer) || e->snapshots);
-    int owed = e && e->owed; /* K403: the give-up recorded this chunk's loss already: the drop is its resolve, not a loss */
     /* K201: a given-up chunk with the byte inside it is not past the byte. Its cached body keeps it pinned, or it was
      * stalled, with nothing left to publish (nothing newer, its object committed or given up): discarded here too. */
     int settled = e && !e->dirty && e->object_gen && e->committed_object == e->object_gen &&
@@ -12370,7 +12243,7 @@ static int report_drop_chunk(efs_ino_t ino, uint32_t ci, int dead, uint32_t *chu
         return 0;
     if (!past && (!had || held || busy))
         return !(held || busy); /* bytes below the lost one wait for their own REPORT */
-    if (wend && !owed) /* told before they go: no fsync() in between answers success */
+    if (wend) /* told before they go: no fsync() in between answers success */
         wb_error_record_lost(ino);
     if (had)
         dcache_drop_locked(ino, ci, 0);
@@ -12590,7 +12463,9 @@ static int replay_span_without_body(efs_ino_t ino, uint32_t ci, int absent)
                     (unsigned long long)ino, ci, (unsigned long long)p.gen,
                     p.delta_off, p.delta_len, (unsigned long long)p.span_base_gen,
                     (unsigned long long)committed, rc);
-            dcache_identity_abandon(ino, ci, p.gen, p.seq); /* adds the give-up's record */
+            int owed = wb_error_record_add(ino);
+            if (!dcache_identity_abandon(ino, ci, p.gen, p.seq) && owed)
+                wb_error_record_discarded(ino);
             putid_drop_snapshot(ino, ci, p.gen, p.seq);
             efs_buf_free(img, len);
             return EFS_OK;
@@ -13783,60 +13658,5 @@ static int write_chunks_no_replicate(efs_ino_t ino, uint64_t offset, size_t size
         dcache_note_unreserved(ino, end);
 
     return EFS_OK;
-}
-
-/* K403 (b): may the lost byte of ino end? It may not while anything can still carry the refused bytes (the chunk
- * holding the lost byte and every chunk past it). Checked in order, one lock at a time, nothing nested:
- *  1. every table slot, under its shard lock: a dirty entry, an entry with snapshots (a PUT in flight), or one whose
- *     bytes are unpublished (landed but not committed, or pinned): dcache_unpublished covers the last two;
- *  2. the REPORT publication queue and the slots that hold a file's publication (pub_queue, pub_held), under dirty_mu;
- *  3. the metadata flush queue (meta_flush_q), under meta_flush_mu.
- * A later place that can hold refused records (a new queue, a replay list) is added here. Cost: one pass over the table
- * per loss-event, off the hot path; measured on the page, not a budget. Returns 1 when something is left. */
-static int dcache_lost_refused_left(efs_ino_t ino, uint64_t lost)
-{
-    uint64_t gen0 = __atomic_load_n(&g_lost_scan_gen, __ATOMIC_SEQ_CST);
-    uint64_t cs = data_chunk_size();
-    uint32_t from = (uint32_t)(lost / cs); /* the chunk holding the lost byte is dropped whole */
-    dcache_ensure();
-    for (uint32_t s = 0; s < DCACHE_SLOTS; s++) {
-        int left = 0;
-        pthread_mutex_lock(dcache_mu(s));
-        for (struct dcache_ent *e = &g_dcache.e[s]; e && !left; e = e->next)
-            left = e->ino == ino && e->ci >= from && (e->owed || e->dirty || e->snapshots || dcache_unpublished(e));
-        pthread_mutex_unlock(dcache_mu(s));
-        if (left)
-            return 1;
-    }
-    pthread_mutex_lock(&g_client.dirty_mu);
-    int queued = 0;
-    for (int i = 0; i < PUB_SLOTS && !queued; i++)
-        queued = pub_slot_holds(i, ino);
-    for (const struct pub_queued *q = pub_queue; q && !queued; q = q->next)
-        queued = q->ino == ino;
-    pthread_mutex_unlock(&g_client.dirty_mu);
-    if (queued)
-        return 1;
-    pthread_mutex_lock(&g_client.meta_flush_mu);
-    for (unsigned i = 0; i < g_client.meta_flush_qn && !queued; i++) {
-        unsigned k = (g_client.meta_flush_qh + i) % EFS_META_FLUSH_QLEN;
-        queued = g_client.meta_flush_q[k] == ino || g_client.meta_flush_q[k] == 0; /* 0: a whole-set REPORT */
-    }
-    pthread_mutex_unlock(&g_client.meta_flush_mu);
-    /* a move during the scans may have hidden an entry from every scan so far: skip, the next event retries */
-    return queued || __atomic_load_n(&g_lost_scan_gen, __ATOMIC_SEQ_CST) != gen0;
-}
-
-/* K403 (b): ends the lost byte of ino once nothing can carry the refused bytes; an event (end of a REPORT, a drop, the
- * fsync()/close() that delivers the error) calls it. When the walk finds something the cap stays, and the next event
- * retries. The cap cannot stand forever: an in-flight PUT ends by its own bound (EFS_IO_TIMEOUT_MS, 30 s, the socket
- * receive timer and the pipe deadline), and its end is an event. */
-void efs_dcache_lost_settle(efs_ino_t ino)
-{
-    uint64_t lost = efs_client_lost_byte(ino);
-    if (lost == UINT64_MAX || dcache_lost_refused_left(ino, lost))
-        return;
-    if (efs_client_lost_clear_if(ino, lost))
-        efs_wb_loss_cleared(ino);
 }
 

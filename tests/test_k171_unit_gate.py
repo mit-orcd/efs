@@ -18,12 +18,6 @@ root = Path(__file__).resolve().parents[1]
 w = Path(os.environ.get('K171_WRITE_SOURCE', root / 'src/client/write.c')).read_text()
 
 
-def fn_any(name):
-    m = re.search(r'^(?:static )?(?:int|void) ' + name + r'\([^;]+?\)\n\{', w, re.M)
-    assert m, name
-    return w[m.start():w.index('\n}', m.end()) + 2] + '\n'
-
-
 def function(name):
     m = re.search(r'^(?:static )?int ' + name + r'\([^;]+?\)\n\{', w, re.M)
     assert m, name
@@ -95,7 +89,7 @@ int efs_client_fetch_published_chunk_obs(efs_ino_t i, uint32_t c, uint8_t *b, ui
     fetch_steps = fetch_rec ? __atomic_load_n(&fetch_rec->step_end_ms, __ATOMIC_ACQUIRE) : 0;
     return EFS_OK;
 }
-''' + w[w.index('/* K171: read.c\'s own waits'):w.index('static int dcache_load_and_patch(')] + function('dcache_fetch_merge_base') + 'static uint64_t g_lost_scan_gen;\n' + fn_any('lost_scan_moved') + 'static __thread efs_ino_t t_lost_defer[16];\nstatic __thread unsigned t_lost_defer_n;\n' + fn_any('report_lost_defer') + 'void efs_dcache_lost_settle(efs_ino_t ino){(void)ino;} /* K403: the settle is not this harness subject */\n' + fn_any('report_lost_settle_deferred') + r'''
+''' + w[w.index('/* K171: read.c\'s own waits'):w.index('static int dcache_load_and_patch(')] + function('dcache_fetch_merge_base') + r'''
 ''' + unit_block.gate(w) + unit_block.block(w) + function('own_wait_expired') + r'''
 static void (*flush_hook)(int);
 static int runs, flushes;

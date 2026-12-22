@@ -107,7 +107,7 @@ static int dcache_put_now(efs_ino_t ino,uint32_t ci,const uint8_t *body,uint32_t
 static void dcache_install_image(struct dcache_ent *e,uint8_t *body,uint32_t len,uint64_t seq) {
     (void)seq;memcpy(e->data,body,len);installs++;
 }
-''' + '\n' + 'static uint32_t data_chunk_size(void) { return CS; }\n' + function('dcache_newer_dirt') + '\n' + function('dcache_full_overwrite') + '\n'
+''' + '\n' + function('dcache_full_overwrite') + '\n'
 if 'static int dcache_fetch_merge_base(' in write:
     source += 'static __attribute__((unused)) int export_chunk_copy(efs_ino_t i, uint32_t c, struct efs_chunk_entry *o) { (void)i; (void)c; (void)o; assert(0); return -1; } static __attribute__((unused)) int dcache_trace_on(void) { return 0; }\n' # K274: no chunk here is covered by its own range
     source += function('dcache_fetch_merge_base') + '\n'

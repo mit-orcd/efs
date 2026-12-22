@@ -871,8 +871,6 @@ void efs_client_published_raise(efs_ino_t ino, uint64_t size);
 void efs_client_published_cut(efs_ino_t ino, uint64_t size);
 int efs_client_lost_note(efs_ino_t ino, uint64_t at, uint64_t end);
 uint64_t efs_client_lost_byte(efs_ino_t ino);
-int efs_client_lost_clear_if(efs_ino_t ino, uint64_t lost);
-void efs_dcache_lost_settle(efs_ino_t ino);
 void efs_wb_loss_cleared(efs_ino_t ino);
 uint64_t efs_client_published(efs_ino_t ino, uint64_t *lost);
 /* This client's own unreported PUT is the staging entry for (ino, ci). */
@@ -917,7 +915,6 @@ int efs_dcache_overlay(efs_ino_t ino, uint32_t ci, uint8_t *dst, uint32_t len);
 /* K217: moves whenever cached bytes are discarded; read it before an overlay whose image will be cached. */
 uint64_t efs_dcache_discards(void);
 int efs_dcache_flush_all(void);
-void efs_dcache_owed_teardown(void);
 int efs_dcache_drain_pending(void);
 int efs_dcache_flush_pressure_ino(efs_ino_t ino);
 uint64_t efs_dcache_puts_done(void); /* snapshots whose PUT succeeded, process-wide */

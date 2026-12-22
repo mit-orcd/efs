@@ -33,7 +33,6 @@ def swap(text, old, new):
 
 
 code = k38['code'].split('static void reset(void)')[0]
-code = swap(code, 'static void wb_error_record_resolve(efs_ino_t ino){(void)ino;}\n', '') # K403: the real resolve, sliced below
 code = swap(code, 'void *efs_buf_alloc(uint32_t len){return malloc(len);}\nvoid efs_buf_free(void *p,uint32_t len){(void)len;free(p);}\n'
             'void *efs_buf_alloc_result(uint32_t len,int *rc){void *p=malloc(len);*rc=p?EFS_OK:EFS_ERR_NOMEM;return p;}\n', r'''
 static int fail_malloc;
@@ -64,9 +63,6 @@ a = code.index('static int replay_fan_run(struct stale_pair *rp,uint64_t n)\n{in
 b = code.index('static uint64_t report_mono_ms', a)
 stub = code[a:b]
 code = (code[:a] + 'static int dcache_replay_stale_ex(efs_ino_t ino,uint32_t ci,int absent);\n' +
-        '#define WB_ERROR_BUCKETS 256\n' + block('struct wb_inode_error {', '\n};') + '\n' +
-        'static pthread_mutex_t g_wb_error_mu = PTHREAD_MUTEX_INITIALIZER;\nstatic struct wb_inode_error *g_wb_errors[WB_ERROR_BUCKETS];\n' +
-        fn('wb_error_get') + fn('wb_error_retire') + fn('wb_error_record_lost') + fn('wb_error_record_resolve') + fn('dcache_newer_dirt') + fn('dcache_owed_clear_locked') +  # K403: real slices, before first use
         'static __thread struct efs_progress *t_bg_report;\n' +
         fn('own_wait_expired') + '\n' +
         block('struct replay_fan {', '\n};') + '\n' + fn('replay_fan_thread') + '\n' + fn('replay_fan_run') + '\n' + code[b:])

@@ -13,11 +13,3 @@ def gate(s):
     a = s.index('/* While up, unit_begin refuses')
     end = 'static __thread __attribute__((unused)) int t_shape_capped; /* K190 piece C: the last shape held a whole file for the cap */\n'
     return rows + s[a:s.index(end, a) + len(end)]
-
-def k403_lost_defs(s):
-    """K403 (b) helpers the publication block calls from outside it: the scan-generation bump and the deferred lost-byte names."""
-    a = s.index('/* K403 (b): every move of work')
-    b = s.index('struct pub_queued {', a)
-    c = s.index('/* K403 (b): the inodes whose lost byte')
-    d = s.index('static void report_release(', c)
-    return s[a:b] + s[c:d]

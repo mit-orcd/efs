@@ -192,7 +192,8 @@ static __attribute__((unused)) uint64_t dcache_unpublished_from(efs_ino_t i,uint
  const struct cut_carried *car,uint32_t n){(void)i;(void)from;(void)upto;(void)car;(void)n;return UINT64_MAX;}
 static __attribute__((unused)) void efs_client_published_raise(efs_ino_t i,uint64_t size){(void)i;(void)size;}
 static int wb_error_record_add(efs_ino_t i){(void)i;assert(0);return 0;}
-static void dcache_identity_abandon(efs_ino_t i,uint32_t c,uint64_t g,uint64_t s){(void)i;(void)c;(void)g;(void)s;assert(0);}
+static int dcache_identity_abandon(efs_ino_t i,uint32_t c,uint64_t g,uint64_t s){(void)i;(void)c;(void)g;(void)s;assert(0);return 0;}
+static void wb_error_record_discarded(efs_ino_t i){(void)i;assert(0);}
 static void putid_drop_snapshot(efs_ino_t i,uint32_t c,uint64_t g,uint64_t s){(void)i;(void)c;(void)g;(void)s;drops++;}
 static int report_units_shape(struct efs_chunk_rec *r,uint64_t *s,uint32_t *cn,struct unit_sent **u,uint32_t *un,struct report_held **h,uint32_t *hn){
  (void)r;(void)s;(void)cn;(void)u;(void)un;(void)h;(void)hn;return EFS_OK;

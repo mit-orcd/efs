@@ -1353,7 +1353,6 @@ int efs_client_shutdown(void)
      * connections. A failure is reported, never a clean completion. */
     efs_client_stop_phase("settling", 0, 0);
     int settle_rc = efs_client_put_settle();
-    efs_dcache_owed_teardown(); /* K403: the copies go with the mount; their records settle here */
     efs_client_stop_phase("revoking", 0, 0);
     int revoke_rc = efs_client_session_end();
     if (flush_rc != EFS_OK || settle_rc != EFS_OK || revoke_rc != EFS_OK) {

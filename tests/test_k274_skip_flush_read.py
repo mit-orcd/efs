@@ -133,7 +133,7 @@ static int dcache_put_now(efs_ino_t i, uint32_t c, const uint8_t *p, uint32_t n,
     if (reads == 0) assert(!off && !len); /* a covered chunk is a whole image, never a span */
     check_put(p, bg, off, len, obs); return EFS_OK;
 }
-''' + fn(s, 'dcache_newer_dirt') + '\n' + ''.join(fn(s, n) + '\n' for n in ('dcache_full_overwrite', 'dcache_fetch_merge_base', 'span_of',
+''' + ''.join(fn(s, n) + '\n' for n in ('dcache_full_overwrite', 'dcache_fetch_merge_base', 'span_of',
                                          'dcache_cut_at_lost', 'dcache_steal_dirty_budgeted',
                                          'dcache_flush_slot_inner_budgeted')) + r'''
 static void dcache_ensure(void) {}
