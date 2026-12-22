@@ -22,5 +22,5 @@
 ## Removals on the user's yes
 
 - ORCD home, `~/efs/src` (NFS, shared by the fcstor hosts; run from fcstor011 under an inspect hold), list `review-20261217/out/orcd-home-trees-20261221.tsv` (68 entries): 11 removed with edelete, 1.2 GB in all (3ecc1c370-tri; 5313b23f403b-, 6b35feacb728- and b228a57c34ce-k430-01a29a26; 5efa5bbaa585-, 65d80c3478ad- and 6d6392005b98-sol-space; 65d80c3478ad-sol-roadmap-pinned; c089a79b639a- and d56afb17e74d-sol-drive; c4d498d4c6f6-sol-drive-echo); 54 were already gone; 3 skipped: d003d9533405-standing-medium1-fcstor007, -fcstor008 and -fcstor009, which may be the standing cluster's source (not checked on those hosts).
-- efs1: `/data1/efs/src/k234-net` (364 MB) handed to test-k234 to remove; the eight runs `/data1/efs/runs/k234-net-r1` to `r8` and the two build logs stay.
+- efs1: `/data1/efs/src/k234-net` (364 MB) removed by the tech lead with edelete (rc 0) after checking for processes, mounts and links into it; test-k234 had asked for the user's yes in its own chat and did not remove it. /data1 went from 84% to 82% used. The eight runs `/data1/efs/runs/k234-net-r1` to `r8` and the two build logs stay.
 - Not done: the run directories of item 6 (no exact list yet), the fcstor005 mounts and the xefs2/xefs3 parts of item 7.

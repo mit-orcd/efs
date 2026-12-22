@@ -328,7 +328,7 @@ Historical October 22 legend (retained):
 | K202 | With one member hung, a background mount fails after 30 s and a foreground mount takes 104 s | client start-up (discovery, bootstrap and view waits against a member that accepts connections and does not answer) | VERIFIED | yes | [K202](k/K202.md) |
 | K203 | A read returns another client's bytes over this client's own unflushed pwrite() | client read path, a read-cache hit against this client's unflushed data (two clients) | VERIFIED | yes | [K203](k/K203.md) |
 | K204 | ftruncate() returned EBUSY while a metadata group changed its leader | client, the errno of a truncate during a leader change (one client) | VERIFIED | yes | [K204](k/K204.md) |
-| K205 | write() returns EIO, EAGAIN or a short count after 30 s while one of three members is stopped | availability with one member unresponsive (client write path, one mount) | VERIFY | no | [K205](k/K205.md) |
+| K205 | write() returns EIO, EAGAIN or a short count after 30 s while one of three members is stopped | availability with one member unresponsive (client write path, one mount) | VERIFIED | no | [K205](k/K205.md) |
 | K206 | rename() or link() cuts unflushed write()s off an open file: fsync() returns 0 and the bytes are gone | client, namespace call against buffered writes (data loss, one mount with a second mount changing the name) | VERIFIED | yes | [K206](k/K206.md) |
 | K207 | open(O_TRUNC) beside a writer on the same mount lets cut bytes come back after an extend | client, truncate at open against writes in flight (one mount; shown by a second mount extending the file) | VERIFIED | yes | [K207](k/K207.md) |
 | K208 | write() blocks up to 30 s and returns EIO on a healthy cluster while another client shrinks the file again and again | client, a flush made stale by another client's truncate (two mounts, no fault) | VERIFIED | yes | [K208](k/K208.md) |
@@ -578,7 +578,7 @@ Historical October 22 legend (retained):
 | K452 | client.sh stop does not reach the mount when the members have no metadata leader (efs-fuse --stop itself does) | client, stop control | OPEN | no | [K452](k/K452.md) |
 | K453 | when the session end gives up at unmount, the mount prints no line naming the session uuid and the fence command | client, unmount, operator output | OPEN | no | [K453](k/K453.md) |
 
-Current counts: 26 FIXED / 243 VERIFIED / 31 VERIFY / 16 CLOSED / 9 DECIDED / 128 OPEN (453 rows).
+Current counts: 26 FIXED / 244 VERIFIED / 30 VERIFY / 16 CLOSED / 9 DECIDED / 128 OPEN (453 rows).
 <!-- K-REGISTER:END -->
 
 
