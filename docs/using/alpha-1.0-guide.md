@@ -288,6 +288,7 @@ with `shard=N reason=...`. This does not bypass the storage fence
 below. A failed revoke is resumed by `efs-mgmt raft-session fence`. `client.sh stop --force-discard
 /mnt/efs` (or `efs-fuse --stop /mnt/efs --force-discard`) detaches and
 **loses** the unresolved writes; use it only when that loss is accepted.
+`efs-fuse --stop` finds the mount through a control socket under `$TMPDIR`, so run it with the same `TMPDIR` the mount was started with; otherwise it returns 3 ('stop control refused or unavailable') without reaching the mount.
 Signals and a plain `umount` bypass the drain.
 
 **`efs-fuse` does not end by itself while its file system is mounted**, except by crashing (an `abort()` on a broken
