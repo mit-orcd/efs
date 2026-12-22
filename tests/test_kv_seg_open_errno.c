@@ -2,6 +2,8 @@
  * EMFILE (process out of descriptors) must not look like a missing segment. */
 #include "../src/kv/kv_lsm_internal.h"
 #include "test_tmpdir.h"
+#include <stdarg.h>
+#include <sys/stat.h>
 #include <assert.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -10,6 +12,27 @@
 #include <string.h>
 #include <sys/resource.h>
 #include <unistd.h>
+
+static int inject_errno; /* nonzero: the next read-only open() fails with it */
+static int fault_open(const char *path, int flags, ...)
+{
+    if (inject_errno && flags == O_RDONLY) {
+        errno = inject_errno;
+        inject_errno = 0;
+        return -1;
+    }
+    mode_t m = 0;
+    if (flags & O_CREAT) {
+        va_list ap;
+        va_start(ap, flags);
+        m = (mode_t)va_arg(ap, int);
+        va_end(ap);
+    }
+    return open(path, flags, m);
+}
+#define open fault_open
+#include "../src/kv/kv_seg.c"
+#undef open
 
 int main(void)
 {
@@ -46,6 +69,15 @@ int main(void)
     assert(!setrlimit(RLIMIT_NOFILE, &old));
     assert(rc != EFS_ERR_NOT_FOUND && rc != EFS_OK && !s);
     assert(rc == EFS_ERR_BUSY);
+    /* Injected errnos (no system-wide exhaustion): each keeps its own code, never NOT_FOUND. */
+    inject_errno = EMFILE;
+    assert(kv_seg_open(path, &s) == EFS_ERR_BUSY && !s);
+    inject_errno = ENFILE;
+    assert(kv_seg_open(path, &s) == EFS_ERR_NOMEM && !s);
+    inject_errno = EACCES;
+    assert(kv_seg_open(path, &s) == EFS_ERR_IO && !s);
+    inject_errno = ENOENT;
+    assert(kv_seg_open(path, &s) == EFS_ERR_NOT_FOUND && !s);
     assert(!kv_seg_open(path, &s));      /* descriptors back: opens fine */
     kv_seg_close(s);
     unlink(path);

@@ -424,6 +424,8 @@ int kv_seg_open(const char *path, struct kv_seg **out)
     if (s->fd < 0) {
         /* K353: only ENOENT is absence; out of descriptors is not a missing segment. */
         int e = errno;
+        if (e != ENOENT) /* sync: names the errno for the store refusal and for a compaction that later retries */
+            fprintf(stderr, "kv-seg: cannot open segment %s: %s (errno %d); not treated as absent\n", path, strerror(e), e);
         free(s->path);
         free(s);
         return e == ENOENT ? EFS_ERR_NOT_FOUND : e == EMFILE ? EFS_ERR_BUSY
