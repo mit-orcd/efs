@@ -159,19 +159,23 @@ def resumed_case(c, work, case, env):
                 f.flush()
                 os.fsync(f.fileno())
                 ino = os.fstat(f.fileno()).st_ino
-            if has_fragment(c, 3, ino):
+            # sent by this mount, not rebuilt later by the leader: no degraded acknowledgement for the file
+            if has_fragment(c, 3, ino) and not re.search(rf'put_fragments ino={ino} .*degraded acknowledgement', text()):
                 used = time.monotonic() - t0
             else:
                 time.sleep(0.1)
             n += 1
         c.procs[2].send_signal(signal.SIGSTOP)  # 2+1: without member 2 the read needs member 3's fragment
-        exact = (mnt / 'old').read_bytes() == want
+        try:
+            exact = (mnt / 'old').read_bytes() == want
+        except OSError as e:
+            exact = e.strerror
         done = time.monotonic() - t0
         verdict = (f'{case}: marked at mount={marked}, first fsync()ed file with a fragment on member 3 '
                    f'{"never" if used is None else f"{used:.1f} s"} after SIGCONT ({n} files), read without member 2 '
                    f'exact={exact}, done {done:.1f} s after SIGCONT')
         print(verdict, flush=True)
-        good = marked and used is not None and used <= BOUND and exact and done < 25.0
+        good = marked and used is not None and used <= BOUND and exact is True and done < 25.0
         return None if good else f'{verdict}\n{text()[-6000:]}'
     finally:
         for i in (2, 3):
