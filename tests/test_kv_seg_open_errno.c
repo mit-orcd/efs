@@ -34,6 +34,37 @@ static int fault_open(const char *path, int flags, ...)
 #include "../src/kv/kv_seg.c"
 #undef open
 
+/* Runs n opens that fail with e and returns how many "kv-seg:" lines they printed on stderr. */
+static int log_lines(const char *path, int e, int n)
+{
+    char tmp[EFS_TEST_PATH], buf[8192] = "";
+    struct kv_seg *x = NULL;
+    int lf, saved, cnt = 0;
+    FILE *f;
+
+    efs_test_path(tmp, sizeof(tmp), "efs-seg-log-XXXXXX");
+    lf = efs_test_mkstemp(tmp);
+    assert(lf >= 0);
+    fflush(stderr);
+    saved = dup(2);
+    dup2(lf, 2);
+    while (n--) {
+        inject_errno = e;
+        (void)kv_seg_open(path, &x);
+    }
+    fflush(stderr);
+    dup2(saved, 2);
+    close(saved);
+    close(lf);
+    f = fopen(tmp, "r");
+    buf[fread(buf, 1, sizeof(buf) - 1, f)] = 0;
+    fclose(f);
+    unlink(tmp);
+    for (const char *p = buf; (p = strstr(p, "kv-seg:")); p++)
+        cnt++;
+    return cnt;
+}
+
 int main(void)
 {
     char path[EFS_TEST_PATH], miss[EFS_TEST_PATH + 8];
@@ -78,7 +109,12 @@ int main(void)
     assert(kv_seg_open(path, &s) == EFS_ERR_IO && !s);
     inject_errno = ENOENT;
     assert(kv_seg_open(path, &s) == EFS_ERR_NOT_FOUND && !s);
+    /* One line per state change: repeated EMFILE prints once, a success re-arms it. */
+    assert(log_lines(path, EMFILE, 5) == 1);
     assert(!kv_seg_open(path, &s));      /* descriptors back: opens fine */
+    kv_seg_close(s);
+    assert(log_lines(path, EMFILE, 5) == 1);
+    assert(!kv_seg_open(path, &s));
     kv_seg_close(s);
     unlink(path);
     puts("kv_seg_open errno mapping PASS");

@@ -397,6 +397,9 @@ static void seg_free_idx(struct kv_seg *s)
     s->nblocks = 0;
 }
 
+/* errno of the last logged open failure, 0 once an open succeeds: one line per state change, not per retry. */
+static int seg_open_failed_errno;
+
 int kv_seg_open(const char *path, struct kv_seg **out)
 {
     struct kv_seg *s;
@@ -424,13 +427,15 @@ int kv_seg_open(const char *path, struct kv_seg **out)
     if (s->fd < 0) {
         /* K353: only ENOENT is absence; out of descriptors is not a missing segment. */
         int e = errno;
-        if (e != ENOENT) /* sync: names the errno for the store refusal and for a compaction that later retries */
+        if (e != ENOENT && __atomic_exchange_n(&seg_open_failed_errno, e, __ATOMIC_RELAXED) != e) /* sync: names the errno */
             fprintf(stderr, "kv-seg: cannot open segment %s: %s (errno %d); not treated as absent\n", path, strerror(e), e);
         free(s->path);
         free(s);
         return e == ENOENT ? EFS_ERR_NOT_FOUND : e == EMFILE ? EFS_ERR_BUSY
              : e == ENFILE ? EFS_ERR_NOMEM : EFS_ERR_IO;
     }
+    if (__atomic_load_n(&seg_open_failed_errno, __ATOMIC_RELAXED))
+        __atomic_store_n(&seg_open_failed_errno, 0, __ATOMIC_RELAXED);
     fsz = lseek(s->fd, 0, SEEK_END);
     if (fsz < (off_t)KV_LSM_FOOTER_LEN) {
         rc = EFS_ERR_PROTO;
