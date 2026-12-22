@@ -332,7 +332,7 @@ def access_in_set_uid_root_program(d, args):
     # Beside the helper binary: outside the mount, on a local file system, and not /tmp (nosuid on many hosts).
     with tempfile.TemporaryDirectory(prefix='k450-suid-', dir=args.helper.parent) as local:
         assert not os.statvfs(local).f_flag & os.ST_NOSUID, f'{local} is mounted nosuid'
-        os.chmod(local, 0o755)
+        os.chown(local, B, B)     # 0700 and B's: no other local user can run the set-uid program while it exists
         program = Path(local) / 'python'
         program.write_bytes(Path(sys.executable).resolve().read_bytes())
         program.chmod(0o4755)
@@ -352,8 +352,7 @@ def access_search_by_capability_differs(d, args):
     locked.chmod(0o700)
     for name in ('dac_override', 'dac_read_search'):
         result = actor(B, 'access', locked, os.X_OK, caps=(name,))
-        if on_efs(d):
-            assert result['errno'] == 0, ('the recorded difference from Linux is gone or changed', result)
+        assert result['errno'] == (0 if on_efs(d) else errno.EACCES), (name, result)
     differs(d, result, errno.EACCES, 0)
 
 

@@ -189,7 +189,7 @@ int main(void){
   /* After the clear the held row has no bit (that half: test_client_metadata_authority): the next write() skips. */
   reset(06755);hold(S_IFREG|06755);go(vector,3,0,&f);assert(asks==2 && chmods==1);
   hold(row.mode);go(vector,3,0,&f);assert(reply==3 && asks==2 && chmods==1 && writes==2);
-  /* CAP_FSETID (uid 0 here) with a held bit: one attribute read, no chmod, the bit stays (K450). */
+  /* CAP_FSETID with a held bit: uid 0 asks no request, another uid one attribute read; the bit stays (K450). */
   reset(06755);hold(S_IFREG|06755);ctx.uid=0;go(vector,3,0,&f);assert(reply==3 && writes==1 && asks==0 && !chmods && (row.mode&07777)==06755);
   reset(06755);hold(S_IFREG|06755);capable=1;go(vector,3,0,&f);assert(reply==3 && asks==1 && !chmods && (row.mode&07777)==06755);capable=0;
   /* Unknown: no row, or a row without a mode. */
