@@ -167,3 +167,7 @@ No lane stops a long run in progress on its own reading (fable, Dec 20, wave 122
 | G | node9900 | gateG-fold (candidate_run --groups G --make-test, identity build 19:09Z; then make test-fault-units, K106 solos x3, G part 2) | /data1/efs/runs/gate-d6c2a095ec2a-g/logs/ | /data1/efs/runs/gate-d6c2a095ec2a-gdir (trees /data1/efs/src/d6c2a095ec2a-g and -g-faults) |
 | RDMA-2 | fstor007 | gate-rdma2-run (started 18:49:29Z) | /data1/efs/runs/r2-logs/lane2.sh, lane2.log, lane2.log.rc | /data1/efs/runs/gate-d6c2a095ec2a-rdma2 (OR,Q3R; store -rdma2-store; TMPDIR /data1/efs/runs/r2t), then /data1/efs/runs/gate-d6c2a095ec2a-short (36 short TCP groups) |
 | SANT (done, PASS 136/136) | xefs2 | ended | /data1/efs/runs/gate-d6c2a095ec2a-sant/logs/SANT.log | /data1/efs/runs/gate-d6c2a095ec2a-sant |
+
+## Before a merge question: new Python tests
+
+The test hosts run Python 3.9. Run each new or changed Python test itself with a 3.9 interpreter (on the Mac `/usr/bin/python3`). `py_compile` is not enough: `str | None` in a signature compiles and fails only when the module runs. `from __future__ import annotations` makes such signatures safe.

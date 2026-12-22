@@ -1993,6 +1993,14 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+### D183 — Astra finds evidence and measures; code changes go to the tech lead (user, Dec 22)
+
+The user, Dec 22, to fable, passed on to the coordinator: "i changed my mind, i want astra to continue finding evidence and do measurements or graphify analysis, but code changes, pass them on to tech lead."
+
+- Astra's sessions deliver source studies, reproductions, measurements and designs; a red is delivered as a described case. Code they already have is handed over as branches or bundles with a note each: K456, D173's checkpoints, gate part 2, the sanitizer sweep; K457's is reference only.
+- The metadata files Astra had reserved (D179) pass to the tech lead's sessions with the hand-over.
+- fable's sorted list of all open rows by next step: [k-sort-20261222](../status/2026-12/k-sort-20261222.md).
+
 ### D182 — A session cleans only its own earlier runs on a host; anything else needs the owner's approval by exact path (user, Dec 22)
 
 Through the approvals desk, relayed by fable. To item 12 the user typed, verbatim: "12: yes", and added: "an agent should clean their own run, sharing a host doesn't mean sharing a run".
