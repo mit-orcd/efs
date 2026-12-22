@@ -31,7 +31,7 @@ struct fuse_file_info {int flags;};
 static struct fuse_ctx creator={1001,2001};
 static int has_context=1;
 static int symlink_rc, symlink_calls, readlink_rc;
-static int exist_first, creates, unrecorded;static unsigned round_ms;
+static int exist_first, creates, unrecorded, unseen;static unsigned round_ms;
 static int create_rc, lookup_rc=EFS_OK, fallback_opens, fallback_rc, fallback_flags;
 static const struct fuse_ctx *ll_ctx(void){return has_context?&creator:NULL;}
 static mode_t parent_mode,captured_mode;
@@ -61,7 +61,7 @@ static int efs_client_create_reset(struct request *r){(void)r;return EFS_OK;}
 static int efs_client_create_cancel(struct request *r){(void)r;return EFS_OK;}
 /* K372 (b): the abandon exchange; the cases here complete the create, so it is not reached (stub). */
 static int efs_client_create_abandon(struct request *r,uint64_t end){(void)r;(void)end;return EFS_ERR_IO;}
-static int efs_client_rpc_lookup(uint64_t ex,efs_ino_t p,const char*n,struct efs_inode*out){(void)ex;(void)p;(void)n;if(out){out->ino=42;out->mode=S_IFDIR|0755;}return lookup_rc;}
+static int efs_client_rpc_lookup(uint64_t ex,efs_ino_t p,const char*n,struct efs_inode*out){(void)ex;(void)p;(void)n;if(unseen){unseen--;return EFS_ERR_NOT_FOUND;}if(out){out->ino=42;out->mode=S_IFDIR|0755;}return lookup_rc;}
 static int __attribute__((unused)) efs_fuse_open_ino(fuse_ino_t ino,struct fuse_file_info *fi){assert(ino==42);fallback_opens++;fallback_flags=fi->flags;return fallback_rc;}
 static int efs_file_open(struct fuse_file_info *fi,efs_ino_t ino){(void)fi;(void)ino;return 0;}
 static void efs_file_close(struct fuse_file_info *fi){(void)fi;}
@@ -162,8 +162,12 @@ int main(void){
  clock_ms=0;round_ms=20000;creates=0;
  assert(efs_fuse_create_at(1,"slow-ghost",0640,&fi,&ino,&created)==-EIO && creates<=3);round_ms=0;
  /* EXIST without a recorded verdict and no such name: unknown outcome, one create, never ENOENT or EEXIST. */
- clock_ms=0;unrecorded=1;creates=0;
- assert(efs_fuse_create_at(1,"unproven",0640,&fi,&ino,&created)==-EIO && creates==1);unrecorded=0;
+ clock_ms=0;unrecorded=1;creates=pauses=0;
+ assert(efs_fuse_create_at(1,"unproven",0640,&fi,&ino,&created)==-EIO && creates==1 && pauses==7);
+ /* ... and one that becomes visible within those pauses is opened. */
+ lookup_rc=EFS_OK;unseen=3;creates=pauses=0;clock_ms=0;{int opens=fallback_opens;
+ assert(!efs_fuse_create_at(1,"own-late",0640,&fi,&ino,&created)&&creates==1&&pauses==3&&fallback_opens==opens+1);}
+ unrecorded=0;ino=999;created.ino=0;
  clock_ms=0;lookup_rc=EFS_OK;
  create_rc=EFS_ERR_BUSY;
  assert(efs_fuse_mkdir_at(1,"raced",0755,&ino,NULL)==-EBUSY && ino==999);

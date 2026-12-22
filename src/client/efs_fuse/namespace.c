@@ -209,11 +209,8 @@ again: /* K406: the name answered EXIST and was gone at the lookup: a new create
                     gone++;
                     goto again;
                 }
-                /* EXIST the server did not record: that create's outcome is unknown, so no new one. */
-                if (lrc == EFS_ERR_NOT_FOUND) {
-                    k406_unfound_log(name, parent.ino, gone + 1);
-                    return -EIO;
-                }
+                /* An EXIST the server did not record never creates again: that create's outcome is unknown.
+                 * The name may still become visible, so it gets the pauses below. */
                 if (lrc == EFS_OK)
                     break;
                 if (t < 7)
@@ -232,6 +229,9 @@ again: /* K406: the name answered EXIST and was gone at the lookup: a new create
                 if (out_ino)
                     *out_ino = exist.ino;
                 return 0;
+            } else if (lrc == EFS_ERR_NOT_FOUND) {
+                k406_unfound_log(name, parent.ino, gone + 1); /* unrecorded EXIST, name never seen */
+                return -EIO;
             } else {
                 e = fuse_stat_errno(lrc); /* the lookup's own failure, never EEXIST */
                 fprintf(stderr, "create %s failed (lookup after EXIST efs_rc=%d)\n", name, lrc);
