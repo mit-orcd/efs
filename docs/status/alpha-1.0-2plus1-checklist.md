@@ -171,7 +171,7 @@ Historical October 22 legend (retained):
 | K45 | a delayed AppendEntries below an installed snapshot fenced the follower's storage | Raft safety / availability | VERIFIED | yes | [K045](k/K045.md) |
 | K46 | a replica with raft-resync pending could still become leader | Raft safety | VERIFIED | yes | [K046](k/K046.md) |
 | K47 | a packed read with a returned holder, one valid fragment and one absent fragment returned EIO | single-loss availability (packed files) | VERIFIED | yes | [K047](k/K047.md) |
-| K48 | Healthy-quorum listing misses a name with one replica halted (W130) | directory enumeration / availability with one replica halted | VERIFY | no | [K048](k/K048.md) |
+| K48 | Healthy-quorum listing misses a name with one replica halted (W130) | directory enumeration / availability with one replica halted | VERIFIED | no | [K048](k/K048.md) |
 | K49 | RDMA request dispatch uses misaligned casts and UBSan stops the daemon | RDMA request safety / availability | VERIFIED | yes | [K049](k/K049.md) |
 | K50 | RMDIR returns EBUSY after a fixed sixteen-attempt admission BUSY cap | namespace availability under pressure | VERIFIED | yes | [K050](k/K050.md) |
 | K51 | Task L | shutdown lifetime safety | VERIFIED | yes | [K051](k/K051.md) |
@@ -578,7 +578,7 @@ Historical October 22 legend (retained):
 | K452 | client.sh stop does not reach the mount when the members have no metadata leader (efs-fuse --stop itself does) | client, stop control | OPEN | no | [K452](k/K452.md) |
 | K453 | when the session end gives up at unmount, the mount prints no line naming the session uuid and the fence command | client, unmount, operator output | OPEN | no | [K453](k/K453.md) |
 
-Current counts: 26 FIXED / 242 VERIFIED / 32 VERIFY / 15 CLOSED / 9 DECIDED / 129 OPEN (453 rows).
+Current counts: 26 FIXED / 243 VERIFIED / 31 VERIFY / 15 CLOSED / 9 DECIDED / 129 OPEN (453 rows).
 <!-- K-REGISTER:END -->
 
 
