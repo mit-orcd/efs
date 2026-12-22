@@ -349,10 +349,12 @@ static void ll_write_buf(fuse_req_t req, fuse_ino_t ino, struct fuse_bufvec *buf
 static void ll_flush(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi)
 {
     if (!efs_stop_mutation_enter()) {
-        /* A stopping client refuses new mutations. A descriptor opened read-only has nothing to flush: close()
-         * returns 0. A writable one may hold bytes this refusal leaves unstored: EIO (close() has no EBUSY;
-         * ENOTCONN is a socket error, not listed for a regular file). */
-        fuse_reply_err(req, fi && (fi->flags & O_ACCMODE) == O_RDONLY ? 0 : EIO);
+        /* A stopping client refuses new mutations: close() returns 0 for every descriptor here. FUSE_FLUSH carries no open
+         * flags (libfuse _do_flush leaves fi->flags 0), so the access mode cannot be told apart at this point. It is safe:
+         * the stop itself drains the unstored bytes first and reports a drain that fails (non-zero exit, UNMOUNT DATA
+         * LOSS or the force-discard REPORT line: K431, K234), and a close() after the client has ended is ENOTCONN
+         * (tests/test_k441_stop_close.py). */
+        fuse_reply_err(req, 0);
         return;
     }
     ll_flush_run(req, ino, fi);
