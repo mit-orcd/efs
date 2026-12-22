@@ -215,11 +215,9 @@ cd "$(dirname "$0")/.."
 # True if kernel still has this path mounted (works even when stat → ENOTCONN).
 is_listed_mount() {
     local mnt=$1
-    # Canonicalize for /proc/mounts compare when possible; fall back to literal.
-    local abs=$mnt
-    if command -v realpath >/dev/null 2>&1; then
-        abs=$(realpath -m "$mnt" 2>/dev/null || echo "$mnt")
-    fi
+    # K452: lexical only (as efs-fuse --stop): realpath/stat of a mount whose members have no leader waits for one.
+    local abs
+    abs=$(python3 -c 'import os,sys;print(os.path.normpath(os.path.abspath(sys.argv[1])))' "$mnt" 2>/dev/null || echo "$mnt")
     awk -v m="$abs" -v m2="$mnt" '
         BEGIN { found = 0 }
         {
@@ -251,7 +249,7 @@ cmd_stop() {
         local users
         users=$(python3 - "$mnt" <<'PY'
 import os, sys
-mnt = os.path.realpath(sys.argv[1])
+mnt = os.path.normpath(os.path.abspath(sys.argv[1]))  # K452: no stat of the mount
 found = []
 for pid in os.listdir('/proc'):
     if not pid.isdigit() or int(pid) == os.getpid():
@@ -290,7 +288,7 @@ PY
     # Do not trust [ -e ] / [ -d ]: a dead FUSE mount returns ENOTCONN and
     # those tests look like "does not exist" even though /proc/mounts lists it.
     local listed=0
-    if is_listed_mount "$mnt" || mountpoint -q "$mnt" 2>/dev/null; then
+    if is_listed_mount "$mnt"; then  # K452: no mountpoint -q here (it stats the mount)
         listed=1
     fi
 
