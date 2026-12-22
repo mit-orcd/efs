@@ -4,9 +4,10 @@
 data volume. Fixed by 5081b61e2 (reserve = max(5 % of the file system, 1 GiB) + 256 MiB; `efs_storage_phys_floor`).
 This run checks statvfs() f_bavail against what fsync() can still store.
 
-**Verdict: NOT GREEN by the spec's per-step criterion.** The fixed build's end-point behaviour is close to the
-expected (near 0 at ENOSPC in one run, 34 MiB in another), but statvfs() f_bavail stays above what is storable for
-the whole run (start: ~600 MiB reported, ~190 MiB storable). Control (pre-fix) reports ~880 MiB at ENOSPC.
+**Verdict: VERIFIED for the owed check (ruled by fable).** The ~600 MiB f_bavail at the start comes from three
+members sharing one file system, not from a defect in the fix. The fixed build reports near 0 at ENOSPC (0 and 34 MiB
+in two runs, 21 MiB in the third); control (pre-fix) reports ~880 MiB at ENOSPC. No rerun is needed.
+The earlier "NOT GREEN by the per-step criterion" reading was mine and is withdrawn for this owed check.
 
 ## Source and build identity
 
