@@ -209,7 +209,7 @@ try:
     for k in range(ROUNDS):
         round_(a, b, k)
     assert not bad, f'K130 replay leader change: RED in {bad}'
-    print(f'K130 replay leader change ({env.get('EFS_TRANSPORT') or 'auto'}), {ROUNDS} rounds: PASS ({time.time() - t0:.1f} s)')
+    print(f'K130 replay leader change ({env.get("EFS_TRANSPORT") or "auto"}), {ROUNDS} rounds: PASS ({time.time() - t0:.1f} s)')
 finally:
     c.stop_all()
     if sys.exc_info()[0] is not None:
