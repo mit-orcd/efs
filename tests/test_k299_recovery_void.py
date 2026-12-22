@@ -129,8 +129,8 @@ def run(case, work, so, bad):
             c.wait_log(v, r'fault: injected crash at recovery-marked', timeout=120)
             log = c.last_run(v)
             check(log, case, bad)
-            v = re.search(VOID, log)
-            if not v or v.start() > log.index('fault: injected crash at recovery-marked'):
+            first = re.search(VOID, log)
+            if not first or first.start() > log.index('fault: injected crash at recovery-marked'):
                 bad.append('needed: no durable void before the first mark')
             c.stop(v, sig=signal.SIGKILL)
             c.restart(v)
