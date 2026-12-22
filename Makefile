@@ -283,7 +283,7 @@ BLAKE3_OBJS = $(BLAKE3_DIR)/blake3.o \
 
 .PHONY: all clean tests test check leak-check test-client-memory docs-check blake3-bench FORCE
 
-.PHONY: test-fence-read test-fence-view test-lookup-memo test-fold-observation test-create-errors test-report-pressure
+.PHONY: test-fence-read test-fence-view test-lookup-walk test-fold-observation test-create-errors test-report-pressure
 test-report-pressure:
 	python3 tests/test_report_pressure.py
 	python3 tests/test_k171_report_wait.py
@@ -467,8 +467,7 @@ test-fold-observation:
 	python3 tests/test_truncate_capture.py
 	python3 tests/test_span_selection.py
 
-test-lookup-memo:
-	python3 tests/test_lookup_memo.py
+test-lookup-walk:
 	python3 tests/test_bench_lookup_walk.py
 
 tests/test_fence_view: tests/test_fence_view.c include/efs/fence_view.h
@@ -1014,7 +1013,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	$(MAKE) test-wb-recovery
 	$(MAKE) test-wb-runtime
 	$(MAKE) test-stop-control
-	$(MAKE) test-lookup-memo
+	$(MAKE) test-lookup-walk
 	$(MAKE) test-fold-observation
 	$(MAKE) test-create-errors
 	$(MAKE) test-report-pressure

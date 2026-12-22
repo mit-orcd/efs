@@ -330,8 +330,6 @@ typedef void *fuse_req_t;
 #define FALLOC_FL_KEEP_SIZE 1
 #endif
 static fuse_req_t t_req;static int replied;static uint64_t ll_t0;
-static void lookup_memo_mutation_begin(void){}
-static void lookup_memo_mutation_end(void){}
 static void fuse_reply_err(fuse_req_t r,int e){(void)r;replied=e;}
 int efs_client_stat_refresh(efs_ino_t i,struct efs_inode *r){r->ino=i;r->mode=0100644;r->size=1u<<30;return EFS_OK;}
 int efs_metadata_local(struct efs_metadata_barrier *b,const struct efs_inode *row){(void)b;(void)row;return EFS_OK;}
