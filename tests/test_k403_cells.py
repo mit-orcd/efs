@@ -94,9 +94,7 @@ try:
     k.FUSE = FAULT
     hold, fifo = work / 'u1hold', work / 'u1fifo'
     os.mkfifo(fifo)
-    withhold = work / 'withhold'  # K459: "WITHHOLD ino:ci" keeps that record out of every REPORT (the store that keeps failing)
-    w = Mount(c, 1, 'writer', env=dict(env, EFS_FAULT_GIVE_UP=str(give), EFS_FAULT_U1_HOLD=str(hold),
-                                       EFS_FAULT_REPORT_FILE=str(withhold)))
+    w = Mount(c, 1, 'writer', env=dict(env, EFS_FAULT_GIVE_UP=str(give), EFS_FAULT_U1_HOLD=str(hold)))
     k.FUSE = plain
     old, x, y = payload('old', 4 * BLK), payload('x', PAGE), payload('y', PAGE)
     stored = old[2 * BLK:2 * BLK + PAGE]
@@ -110,20 +108,35 @@ try:
             cut, one_at = y_at, PAGE  # kept-past: x lies between the published size and the lost byte
             assert os.pwrite(fd, old[:base_end], 0) == base_end
             os.fsync(fd)
-            if cell == 'kept-fails':
-                withhold.write_text(f'WITHHOLD {os.fstat(fd).st_ino}:0\n')
+            def fsync_failing_put():
+                # K459 (c): the PUT of chunk 0 (x) is held and then failed, once per call: the store keeps failing.
+                ready = Path(f'{fifo}.ready')
+                ready.unlink(missing_ok=True)
+                hold.write_text(f'put 0 {fifo} {os.fstat(fd).st_ino}\n')
+                res = []
+                t = threading.Thread(target=lambda: res.append(call(lambda: os.fsync(fd) or 0)))
+                t.start()
+                for _ in range(100):
+                    if ready.exists(): break
+                    time.sleep(0.1)
+                if not ready.exists() or not release(fifo, b'L'):
+                    t.join()
+                    raise AssertionError(f'NOTRUN: no PUT of chunk 0 was failed (fsync answered {res})')
+                t.join()
+                return res[0]
             assert os.pwrite(fd, x, x_at) == PAGE
             give.write_text(f'{y_at // BLK}\n')
             assert os.pwrite(fd, y, y_at) == PAGE
-            expect(cell, 'first fsync (the given-up chunk)', call(os.fsync, fd), 'EIO')
+            first = fsync_failing_put() if cell == 'kept-fails' else call(os.fsync, fd)
+            expect(cell, 'first fsync (the given-up chunk)', first, 'EIO')
+            for _ in range(100):  # with the failed PUT the give-up can come from a REPORT just after the fsync() returned
+                if w.text().count('fault-give-up ino=') == n + 1: break
+                time.sleep(0.1)
             assert w.text().count('fault-give-up ino=') == n + 1, 'NOTRUN: no record given up'
             if cell == 'kept-fails':
                 for i in range(5):
-                    expect(cell, f'fsync {i + 2} while the kept bytes cannot be stored', call(lambda: os.fsync(fd) or 0), 'EIO')
-                peek = Mount(c, 3, 'peek-fails')
-                with open(peek.path / cell, 'rb') as f:
-                    assert f.read(PAGE) == old[:PAGE], 'NOTRUN: x was published: the store did not fail'
-                withhold.write_text('OFF\n')
+                    expect(cell, f'fsync {i + 2} while the kept bytes cannot be stored', fsync_failing_put(), 'EIO')
+                    expect(cell, f'kept bytes readable after fsync {i + 2}', call(os.pread, fd, PAGE, x_at), x)
             got = []
             for _ in range(20):
                 got.append(call(lambda: os.fsync(fd) or 0))
