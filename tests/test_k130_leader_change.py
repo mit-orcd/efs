@@ -29,7 +29,12 @@ CS, SMALL = 128 * 1024, 4096
 ROUNDS = int(os.environ.get('K130_ROUNDS', '1'))
 # Owed arms (K130): --sigterm: the leader gets SIGTERM instead of SIGSTOP (K130_ROUNDS rounds, member 2 restarted each round);
 # --stacks: one step-down round in which the held step-down's wait is looked at: the stacks of member 2's threads and of the mount.
-SIGTERM, STACKS = '--sigterm' in sys.argv, '--stacks' in sys.argv
+# --shell: the held step-down is run by a plain shell script in its own screen (cwd /, timed with date) instead of the test's
+# threads; --strace: the test's threads run it as usual while strace -f follows the test process (file: work/strace.txt).
+SIGTERM, SHELL, STRACE = '--sigterm' in sys.argv, '--shell' in sys.argv, '--strace' in sys.argv
+STACKS = '--stacks' in sys.argv or SHELL or STRACE
+DIAG = '--stacks' in sys.argv
+SCREEN_ENV = dict(os.environ, SCREENDIR=os.environ.get('K130_SCREENDIR', '/tmp/k431-screen'))
 MODES = ('term',) if SIGTERM else ('stepdown',) if STACKS else ('stepdown', 'stop')
 work = Path(tempfile.mkdtemp(prefix='efs-k130l-', dir=os.environ.get('TMPDIR')))
 env = {k: v for k, v in os.environ.items() if not k.startswith(('EFS_FAULT_', 'EFS_TEST_'))}
@@ -100,6 +105,12 @@ def round_(a, b, mode, k):
         fifo = work / f'{name}.release'
         os.mkfifo(fifo)
         rel = os.open(fifo, os.O_RDWR | os.O_NONBLOCK)
+        if SHELL:  # a plain shell in its own screen, cwd /, started while nothing is held; it waits for the file 'go'
+            sd = work / 'sd.sh'
+            sd.write_text(f'cd /\nwhile [ ! -e {work}/go ]; do sleep 0.02; done\ns=$(date +%s.%N)\n'
+                          f'{k33_daemons.MGMT} raft-step-down {c.ep(2)} 0 {c.node_id(1)} > {work}/sd.res 2>&1\n'
+                          f'echo "rc=$? start=$s end=$(date +%s.%N)" >> {work}/sd.res\necho done > {work}/sd.done\n')
+            subprocess.run(['screen', '-dmS', 'k130sd', 'bash', str(sd)], env=SCREEN_ENV, check=True)
         (work / 'hold').write_text(f'reply 0 {fifo} {ino}\n')
         mark = len(a.text())
         assert os.pwrite(fd, last, 0) == CS
@@ -121,8 +132,29 @@ def round_(a, b, mode, k):
             assert time.monotonic() < end, (name, 'the rewrite REPORT was not held', a.text()[-3000:])
             time.sleep(0.01)
         stopped = mode == 'stop'
-        led, moving = change_leaders(mode)
-        if STACKS:  # the step-down waits (8 s) behind the hold: look at the daemon and the mount while it does
+        if STRACE:
+            subprocess.run(['screen', '-dmS', 'k130strace', 'strace', '-f', '-tt', '-e', 'trace=process,file', '-p', str(os.getpid()),
+                            '-o', str(work / 'strace.txt')], env=SCREEN_ENV, check=True)
+            end_ = time.monotonic() + 5
+            while not (work / 'strace.txt').exists():
+                assert time.monotonic() < end_, 'strace did not attach'
+                time.sleep(0.02)
+        if SHELL:  # the waiting script was started before the hold (see below): only touching 'go' is done while the REPORT is held
+            print(f'K130 {name}: the REPORT is held since {time.time():.3f} (epoch); go', flush=True)
+            (work / 'go').write_text('go')
+            led, moving = None, []
+            end_ = time.monotonic() + 12
+            while not (work / 'sd.done').exists() and time.monotonic() < end_:
+                time.sleep(0.02)
+            print(f'K130 {name}: at {time.time():.3f} (epoch) the shell step-down {"finished" if (work / "sd.done").exists() else "is still running"}:\n'
+                  + (work / 'sd.res').read_text(), flush=True)
+        else:
+            led, moving = change_leaders(mode)
+        if STRACE:
+            for m in moving:
+                m.join(3)
+            print(f'K130 {name}: step-down calls after 3 s: {[m.is_alive() for m in moving]}', flush=True)
+        if DIAG:  # the step-down waits (8 s) behind the hold: look at the daemon and the mount while it does
             for m in moving:
                 m.join(1.5)
             print(f'K130 {name}: now {datetime.datetime.utcnow().isoformat()}Z', flush=True)
@@ -223,6 +255,9 @@ def round_(a, b, mode, k):
             os.kill(c.procs[2].pid, signal.SIGCONT)
         if fd >= 0:
             os.close(fd)
+    if STRACE:  # the strace this test started, by its exact pid
+        for pid_ in subprocess.run(['pgrep', '-f', f'^strace -f -tt -e trace=process,file -p {os.getpid()} '], capture_output=True, text=True).stdout.split():
+            os.kill(int(pid_), signal.SIGTERM)
     place_leaders(c, 2)  # member 2 is the leader again for the next round
 
 
