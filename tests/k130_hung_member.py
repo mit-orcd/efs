@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""K130 measurement (not a gate): what a mount's calls cost while one member is hung but connected (SIGSTOP), after it is back
+"""K130 measurement, BY HAND, not a gate and not in any make target (python3 tests/k130_hung_member.py with EFS_STORE_ROOT and TMPDIR under the run
+directory; EFS_TRANSPORT=tcp; minutes per phase, e.g. 300 s for soak/recover). Findings: K449.
+
+K130 measurement (not a gate): what a mount's calls cost while one member is hung but connected (SIGSTOP), after it is back
 (SIGCONT), and while it is gone (SIGKILL: refused connects, the control).
 
 Three members, one mount on member 1 (made while all are up, so it holds connections to the victim). K130H_VICTIM (default 2,
