@@ -20,6 +20,7 @@ K130_ROUNDS (default 1) rounds per mode (reading the leaders with member 2 halte
 import atexit, datetime, errno, json, os, re, signal, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 import k33_daemons
+import k130_order
 from k33_daemons import Cluster, Mount, fuse_ok, payload, place_leaders, SLOW
 
 if not fuse_ok():
@@ -165,6 +166,7 @@ def round_(a, b, mode, k):
             except OSError as e:
                 res['fsync'] = e.errno
             res['s'] = time.monotonic() - t
+            res['end'] = time.time()
         t = threading.Thread(target=sync)
         t.start()
         ready = Path(f'{fifo}.ready')
@@ -193,7 +195,9 @@ def round_(a, b, mode, k):
             ro = [0, max(r[1] for r in ros), max(r[2] for r in ros)]
             led, moving = 'unchanged', []
         else:
+            t_change = time.time()
             led, moving = change_leaders(mode)
+            t_sent = time.time()
         if STRACE:
             for m in moving:
                 m.join(3)
@@ -261,6 +265,7 @@ def round_(a, b, mode, k):
             stopped = False
         for m in moving:
             m.join()
+        t_end = time.time()
         if mode == 'term':  # SIGTERM drains the daemon; it is restarted from its store for the next round
             c.wait_exit(2, timeout=60)
             led = leaders_off(2)
@@ -284,11 +289,21 @@ def round_(a, b, mode, k):
         if mode == 'term':
             print(f'K130 {name}: report-stale lines: {stale}', flush=True)
             once = True  # recorded, not asserted: a draining leader may add rounds
+        order = ''
+        if mode in ('stepdown', 'stop') and not (STACKS or RDONLY):
+            h = k130_order.holds(log, ino)
+            rc_ = k130_order.receipts(c, ino, t_change)
+            inside = 'released_reply' in h and t_change - .002 <= h['released_reply'] and (rc_[0][0] if rc_ else res['end']) >= t_change
+            order = (f' ORDER: change issued {h.get("released_reply", 0) - t_change:.3f} s before the pull was released, change finished '
+                     f'{t_end - h.get("released_reply", 0):+.3f} s after the release, apply {((rc_[0][0] if rc_ else res["end"]) - t_change):+.3f} s after the change '
+                     f'({rc_[0][1] + " receipt attempts=" + str(rc_[0][2]) if rc_ else "no receipt line, fsync() returned"}), {"change before the pull" if inside else "NOT FORCED"}')
+            if not inside:
+                rc = rc or -1
         ok = rc == 0 and got_close == 0 and got == last and once and (ro is None or ro[1] < 0.1)
         flag = '' if once else ' NOT exactly one with replayed=1'
         note = '' if mode in ('stop', 'term', 'rdonly') else ' (step-down done in ms during the hold, before the pull)'
         print(f'K130 {name}: leaders after {led}, fsync {word} after {res["s"]:.2f} s, close {got_close}, read-back through B '
-              f'{"exact" if got == last else "DIFFERS (%d bytes)" % len(got)}, {len(stale)} report-stale line(s){flag}{note}', flush=True)
+              f'{"exact" if got == last else "DIFFERS (%d bytes)" % len(got)}, {len(stale)} report-stale line(s){flag}{note}{order}', flush=True)
         if not ok:
             bad.append(name)
             if rc == 0 and got != last:  # data-loss claim: read the inode's metadata first

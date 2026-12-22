@@ -25,6 +25,7 @@ By hand: python3 tests/test_k130_replay_leader.py (EFS_STORE_ROOT and TMPDIR und
 import atexit, errno, json, os, re, signal, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 import k33_daemons
+import k130_order
 from k33_daemons import Cluster, Mount, fuse_ok, payload, place_leaders, SLOW
 
 if not fuse_ok():
@@ -77,9 +78,11 @@ def leaders(timeout=30):
     while time.monotonic() < end:
         rc, out = mgmt(c.env, 'status', c.ep(1))
         led = {}
+        leaders.terms = terms = {}
         for nid, rest in re.findall(r'^\s+node (\d+): leads (.*)$', out, re.M):
-            for g in re.findall(r'group (\d+) \(term \d+\)', rest):
+            for g, tm in re.findall(r'group (\d+) \(term (\d+)\)', rest):
                 led[int(g)] = int(nid)
+                terms[int(g)] = int(tm)
         if 0 in led and 2 in led:
             return led
         time.sleep(0.1)
@@ -115,6 +118,7 @@ def round_(a, b, k):
             except OSError as e:
                 res['fsync'] = e.errno
             res['s'] = time.monotonic() - t
+            res['end'] = time.time()
         t = threading.Thread(target=sync)
         t.start()
         for ready, what in ((Path(f'{f1}.ready'), 'the rewrite REPORT'),):
@@ -124,6 +128,8 @@ def round_(a, b, k):
                 time.sleep(0.01)
         (work / 'hold').write_text(f'put 0 {f2} {ino}\n')  # the first hold's file went at its match: arm the replay's PUT
         led0 = leaders()
+        term0 = dict(leaders.terms)
+        t_rewrite = time.time() - 5
         os.write(r1, b'R')  # the pull runs, the replay starts, its PUT is held
         ready2 = Path(f'{f2}.ready')
         end = time.monotonic() + 5
@@ -142,6 +148,7 @@ def round_(a, b, k):
                     steps[g] = (rc, out.strip(), time.monotonic() - t_hold)
                     return
                 time.sleep(.1)
+        t_change = time.time()
         if held and MODE == 'stop':
             os.kill(c.procs[2].pid, signal.SIGSTOP)
         ts = [threading.Thread(target=step, args=(g,)) for g in (0, 2)] if held and MODE != 'stop' else []
@@ -149,6 +156,7 @@ def round_(a, b, k):
             x.start()
         for x in ts:
             x.join()
+        t_changed = time.time()  # both step-downs returned (stop: the signal is sent)
         led1 = leaders(8) if held and MODE != 'stop' else led0
         moved = MODE == 'stop' or (bool(led1) and all(led1.get(g) == c.node_id(1) for g in (0, 2)))
         t_rel = time.monotonic()
@@ -156,7 +164,11 @@ def round_(a, b, k):
         t.join()
         if MODE == 'stop':
             os.kill(c.procs[2].pid, signal.SIGCONT)  # fsync() has its result; the old leader returns as a follower
-            led1 = leaders()
+            for _ in range(100):  # member 2 is back as a follower: the leaders read through member 1 are the new ones
+                led1 = leaders()
+                if led1 and all(led1[g] != c.node_id(2) for g in (0, 2)):
+                    break
+                time.sleep(.1)
         t_cl = time.monotonic()
         try:
             os.close(fd)
@@ -172,10 +184,24 @@ def round_(a, b, k):
         word = 'OK' if rc == 0 else errno.errorcode[rc]
         cw = '0' if got_close == 0 else errno.errorcode[got_close]
         told = rc == errno.EIO or got_close == errno.EIO
-        forced = held and moved and (MODE == 'stop' or (all(s[0] == 0 for s in steps.values()) and len(steps) == 2))
+        h = k130_order.holds(log, ino)
+        rcpt = k130_order.receipts(c, ino, t_change)
+        term1 = dict(leaders.terms)
+        # the order, asserted: the pull is seen (reply released, the replay's PUT reached) -> the change -> the PUT released ->
+        # the apply received after the change, with both groups' terms raised and neither led by member 2 any more
+        # the apply's time: its report-receipt line when the member logged one (it does for a retried apply), else fsync()'s return
+        apply_t = rcpt[0][0] if rcpt else res['end']
+        order = (all(k in h for k in ('released_reply', 'held_put', 'released_put')) and h['released_reply'] <= h['held_put'] + .001 <= t_change + .001
+                 and t_changed <= h['released_put'] + .05 and apply_t >= t_changed - .05
+                 and all(term1.get(g, 0) > term0.get(g, 0) for g in (0, 2)) and all(led1.get(g) != c.node_id(2) for g in (0, 2)))
+        forced = held and moved and order and (MODE == 'stop' or (all(s[0] == 0 for s in steps.values()) and len(steps) == 2))
         exact = got == last
         silent = rc == 0 and got_close == 0 and not exact
         ok = forced and not silent and (told or (rc == 0 and got_close == 0 and exact))
+        if h:
+            print(f'K130 {name} ORDER [{MODE}]: pull released {h.get("released_reply", 0) - t_change:+.3f} s, replay PUT reached {h.get("held_put", 0) - t_change:+.3f} s, '
+                  f'change {0:+.3f} s (sent) .. {t_changed - t_change:+.3f} s (done), PUT released {h.get("released_put", 0) - t_change:+.3f} s, '
+                  f'apply {apply_t - t_change:+.3f} s ({rcpt[0][1] + " receipt attempts=" + str(rcpt[0][2]) if rcpt else "no receipt line, fsync() returned"}), terms {term0} -> {term1}, order {"OK" if order else "NOT FORCED"}', flush=True)
         print(f'K130 {name}: replay PUT held {held} ({t_rel - t_hold:.2f} s), step-downs {[(g, s[0], round(s[2], 2)) for g, s in sorted(steps.items())]}, '
               f'leaders {led0} -> {led1}, [{MODE}] fsync {word} after {res["s"]:.2f} s, close {cw} after {close_s * 1000:.1f} ms, read-back through B '
               f'{"exact" if exact else "DIFFERS (%d bytes)" % len(got)}, {len(stale)} report-stale line(s) {stale}'
@@ -212,7 +238,7 @@ try:
     print(f'K130 replay leader change ({env.get("EFS_TRANSPORT") or "auto"}), {ROUNDS} rounds: PASS ({time.time() - t0:.1f} s)')
 finally:
     c.stop_all()
-    if sys.exc_info()[0] is not None:
+    if sys.exc_info()[0] is not None or os.environ.get('K130_KEEP'):
         print('kept', work)
     else:
         import shutil
