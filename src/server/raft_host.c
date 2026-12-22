@@ -9686,7 +9686,7 @@ static void host_obs_roles_report(struct efs_raft_host *h, const struct host_rol
     static const char *roles[] = { "FOLLOWER", "CANDIDATE", "LEADER", "?" };
     for (int i = 0; i < n; i++) {
         const struct host_role_ev *e = &ev[i];
-        efs_telemetry_printf(h->telemetry,
+        efs_telemetry_event(h->telemetry,
                 "raft-obs: g%u term %llu->%llu role %s->%s leader=%d "
                 "commit=%llu applied=%llu t=%llums\n",
                 e->group, (unsigned long long)e->term0, (unsigned long long)e->term1,
