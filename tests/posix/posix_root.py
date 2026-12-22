@@ -329,7 +329,9 @@ def access_in_set_uid_root_program(d, args):
             'libc=ctypes.CDLL(None,use_errno=True)\n'
             'r=libc.access(os.fsencode(sys.argv[1]),os.R_OK)\n'
             'print(os.getuid(),os.geteuid(),ctypes.get_errno() if r else 0,len(open(sys.argv[1],"rb").read()))\n')
-    with tempfile.TemporaryDirectory(prefix='k450-suid-', dir=os.environ.get('TMPDIR')) as local:
+    # Beside the helper binary: outside the mount, on a local file system, and not /tmp (nosuid on many hosts).
+    with tempfile.TemporaryDirectory(prefix='k450-suid-', dir=args.helper.parent) as local:
+        assert not os.statvfs(local).f_flag & os.ST_NOSUID, f'{local} is mounted nosuid'
         os.chmod(local, 0o755)
         program = Path(local) / 'python'
         program.write_bytes(Path(sys.executable).resolve().read_bytes())
