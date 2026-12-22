@@ -518,7 +518,7 @@ Historical October 22 legend (retained):
 | K392 | write() by the owner returns EIO, and every later write() on that descriptor, after the same mount set set-ID bits on the open file (chmod or fchmod); nothing is stored and the bits stay set | Client and member setattr; set-ID clearing on the owner's write | VERIFIED | yes | [K392](k/K392.md) |
 | K393 | chunks are acknowledged with two of three copies on a healthy cluster under load: the third PUT's deadline passes with no member stopped | Client fragment upload; redundancy on a healthy cluster (D113, D64) | VERIFY | no | [K393](k/K393.md) |
 | K394 | fsync() returned EBUSY after 64 s for a 300 MiB file whose data was stored (seven-mount suite, once; corrected from EIO) | Client fsync wait; seen once in the K342 diag series | CLOSED | no | [K394](k/K394.md) |
-| K395 | with one of six members starved, fsync() returns EIO after 32-33 s and open() EIO after 30-35 s; the starved member answers BUSY to forwarded REPORTs (one episode with no BUSY at all) | Server leadership hand-over under accept starvation; test-observed only | OPEN | no | [K395](k/K395.md) |
+| K395 | a member that restarts while another member is at its connection cap cannot connect to it; if it then becomes leader, the full member is without a leader for 22 to 29 s and open() can return EIO | member connection cap and leadership (src/server/efsd.c accept path) | OPEN | no | [K395](k/K395.md) |
 | K396 | write(), fsync() or close() can return EIO although data of the file was acknowledged, or its own wait was granted, less than 30 s before: the no-progress clock of a call is not reset by progress it depends on | Client no-progress clock (D64); by source, not seen | OPEN | no | [K396](k/K396.md) |
 | K397 | fsync() does not return for minutes on a cluster with a working majority: the put-ticket admission is tried again up to 50 times after each try ended with no progress | Client no-progress rule (D64) on retry loops; member's leader lookup | OPEN | no | [K397](k/K397.md) |
 | K398 | inode numbers are kept from reuse only by the allocator watermark; every create writes generation 1, so a watermark that ever goes back gives an old descriptor another file's data | Metadata inode allocation; identity of a file across its lifetime | OPEN | no | [K398](k/K398.md) |
@@ -534,7 +534,7 @@ Historical October 22 legend (retained):
 | K408 | 24 timed waits build their deadline from CLOCK_REALTIME, so a wall-clock step shortens or lengthens them | member and client timed waits (pthread_cond_timedwait on default condition variables), timeouts | OPEN | no | [K408](k/K408.md) |
 | K409 | with marks pending for a member that stays down, the rebuild scan reaches a returned member's marks only after up to M/1,024 seconds | Server rebuild, scan order (raft_host.c host_rebuild_pass/dg_one); related to K358 (rate) and K378 (retry on return) | OPEN | no | [K409](k/K409.md) |
 | K410 | utimensat() on a file under write can wait 76.7 s with no deadline and then return EBUSY (K128's forced worst case) | client, utimens beside a writer; wait without a deadline | OPEN | no | [K410](k/K410.md) |
-| K411 | efs-kv-bench's efsd-model phase fails efs_kv_lsm_view_pin with -13 (busy) in about half of the smoke runs, on devel and train 1 | metadata key-value store; view pin under contention; make test flake | OPEN | no | [K411](k/K411.md) |
+| K411 | efs-kv-bench's efsd-model phase fails efs_kv_lsm_view_pin with -13 (busy) in about half of the smoke runs, on devel and train 1 | metadata key-value store; view pin under contention; make test flake | VERIFY | no | [K411](k/K411.md) |
 | K412 | ftruncate() to the file's current size returns 0 but leaves st_mtime and st_ctime unchanged (Linux advances both) | client truncate; file times; member-stamped times (K376, times-fix) | OPEN | no | [K412](k/K412.md) |
 | K413 | write() or fsync() returns ENOSPC after three placements were refused as full, while an untried member still has room | client placement; capacity | OPEN | no | [K413](k/K413.md) |
 | K414 | with one member that answered and then stalls, a background mount exits 1 after 30 s and a foreground mount waits 30 s per attempt | client start-up (metadata bootstrap status request) | VERIFIED | yes | [K414](k/K414.md) |
@@ -567,7 +567,7 @@ Historical October 22 legend (retained):
 | K441 | close() of a read-only descriptor waits for an in-flight fsync() of the same file on the same mount (the kernel's fuse_flush takes the inode lock) | client, latency | CLOSED | no | [K441](k/K441.md) |
 | K442 | CLOSED, not a defect: a mount killed by the test fixture during a leaderless unmount wait left its session active (D150/K402) | client, unmount, session | CLOSED | no | [K442](k/K442.md) |
 | K443 | near a full backing file system statfs() (df) reports the quota's remainder as free while fsync() and close() return ENOSPC | client, statfs, capacity | FIXED | no | [K443](k/K443.md) |
-| K444 | an unmount waiting for a metadata leader prints nothing: an operator cannot tell a wait from a hang | client, unmount, diagnostics | OPEN | no | [K444](k/K444.md) |
+| K444 | an unmount waiting for a metadata leader prints nothing: an operator cannot tell a wait from a hang | client, unmount, diagnostics | FIXED | no | [K444](k/K444.md) |
 | K445 | sequential write throughput tracks the metadata journal: about 3.6 durable put-ticket admissions per MiB at about 2 per log entry; one mount 530 to 620 MiB/s on three drives, writers adding almost nothing | client and server, sequential write throughput, ticket admission; alpha 1.1 | OPEN | no | [K445](k/K445.md) |
 | K446 | read() on a mount that knows it is fenced still returns data (the other mount's current bytes) instead of EIO, on descriptors opened before the fence | client, fencing, read path | FIXED | no | [K446](k/K446.md) |
 | K447 | role and term change records can be dropped by the telemetry queue (trylock, full queue), leaving a member's log without them | server, telemetry, diagnostics | FIXED | no | [K447](k/K447.md) |
@@ -576,11 +576,14 @@ Historical October 22 legend (retained):
 | K450 | a process that is not UID 0 but holds CAP_FOWNER gets EPERM from utimensat() with explicit times and from chmod() on a file it does not own; Linux returns 0 | client, permissions, POSIX | OPEN | no | [K450](k/K450.md) |
 | K451 | any user may set the times of the mount's top directory to now without write permission on it; Linux returns -1 EACCES | client, permissions, POSIX | OPEN | no | [K451](k/K451.md) |
 | K452 | client.sh stop does not reach the mount when the members have no metadata leader (efs-fuse --stop itself does) | client, stop control | OPEN | no | [K452](k/K452.md) |
-| K453 | when the session end gives up at unmount, the mount prints no line naming the session uuid and the fence command | client, unmount, operator output | OPEN | no | [K453](k/K453.md) |
+| K453 | when the session end gives up at unmount, the mount prints no line naming the session uuid and the fence command | client, unmount, operator output | FIXED | no | [K453](k/K453.md) |
 | K454 | rmdir() of a hashed directory leaves its 64 lane rows and its inode number in the metadata store for good; a rename() that replaces one does not retire its lanes | metadata leak | OPEN | no | [K454](k/K454.md) |
 | K455 | listing the mount's top directory does not check read permission on it; Linux returns -1 EACCES | client, permissions, POSIX | OPEN | no | [K455](k/K455.md) |
+| K456 | a leader starts a snapshot transfer again from its first part whenever it takes a newer image, so a member that fell behind may never catch up under load | Raft snapshot transfer | OPEN | no | [K456](k/K456.md) |
+| K457 | a member that cannot look at one of its store roots takes the fragment for absent, so a PUT can create a second copy on another root | member fragment write (src/server/store.c root lookup) | OPEN | no | [K457](k/K457.md) |
+| K458 | stat() on one mount can return the old mode for up to 50 ms after another mount's chmod() returned | client attribute memo (src/client/efs_fuse/getattr.c) | OPEN | no | [K458](k/K458.md) |
 
-Current counts: 27 FIXED / 245 VERIFIED / 29 VERIFY / 16 CLOSED / 9 DECIDED / 129 OPEN (455 rows).
+Current counts: 29 FIXED / 245 VERIFIED / 30 VERIFY / 16 CLOSED / 9 DECIDED / 129 OPEN (458 rows).
 <!-- K-REGISTER:END -->
 
 
