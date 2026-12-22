@@ -7,9 +7,10 @@ once per file, as report-stuck does). Cells, each on a file of its own with its 
 - two-open: two descriptors are open when the record is given up. Each gets its one EIO from its own first fsync(),
   then 0; the stored bytes are read on both.
 - probe-120: refused-discard, then fsync() samples every 10 s for 120 s: each answers 0.
-- refused-discard (D86): the give-up's refused bytes are discarded, and nothing keeps them. Each open description gets
-  its one EIO, then 0; a read returns the stored bytes, never the refused ones. The second descriptor is opened after the
-  give-up: if it gets no EIO that is a finding (the expectation is not changed).
+- refused-discard (D86): the give-up's refused bytes are discarded, and nothing keeps them. The writing description gets
+  its one EIO, then 0; a read returns the stored bytes, never the refused ones. A second description opened after the
+  writer's fsync() has reported the EIO gets 0 (the Linux column, K403.md table, fable wave 964: "opened after the
+  give-up: 0"). The one EIO of a description open at the give-up is the two-open cell.
 - matched-discard: the given-up record's bytes are discarded by the mount's own discard (the record that matches the
   give-up); the next fsync() on the writing descriptor is 0 and read() returns the stored bytes.
 - put-fails: the PUT of chunk 2 is held in flight at the give-up, then fails (one EIO, then success).
@@ -244,10 +245,9 @@ try:
             expect(cell, 'read on the second descriptor', call(os.pread, other_fd, PAGE, 2 * BLK), stored)
             expect(cell, 'close of the second descriptor', call(lambda: closefd('other_fd') or 0), 0)
         elif cell in ('refused-discard', 'probe-120'):
-            # D86: the refused copy is discarded; each open description gets its one EIO (the writing one above), then 0.
+            # D86: the refused copy is discarded; the writer got its one EIO above; a later open gets 0 (K403.md, wave 964).
             again = os.open(path, os.O_RDWR)  # a separate description, opened after the give-up
-            expect(cell, 'fsync on the second descriptor: its one EIO', call(os.fsync, again), 'EIO')
-            expect(cell, 'second descriptor, then', call(lambda: os.fsync(again) or 0), 0)
+            expect(cell, 'fsync on a descriptor opened after the reported EIO', call(lambda: os.fsync(again) or 0), 0)
             expect(cell, 'writing descriptor, then', call(lambda: os.fsync(fd) or 0), 0)
             expect(cell, 'read returns the stored bytes, not the refused ones', call(os.pread, fd, PAGE, 2 * BLK), stored)
             expect(cell, 'close of the second descriptor', call(lambda: os.close(again) or 0), 0)
