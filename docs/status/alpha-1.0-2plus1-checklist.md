@@ -565,8 +565,9 @@ Historical October 22 legend (retained):
 | K439 | write() can return EBUSY when it overlaps a write unit being discarded after a give-up | client, errno | OPEN | no | [K439](k/K439.md) |
 | K440 | unmount waits up to 100 ms for the open-retry worker's sleep before the mount process exits | client, latency | OPEN | no | [K440](k/K440.md) |
 | K441 | close() of a read-only descriptor waits for another descriptor's pending publication of the file | client, latency | OPEN | no | [K441](k/K441.md) |
+| K442 | an orderly unmount over a slow network exits without ending its session: other mounts' stat() returns EIO after 30 s per call until an operator fences it | client, unmount, session | OPEN | yes | [K442](k/K442.md) |
 
-Current counts: 19 FIXED / 241 VERIFIED / 33 VERIFY / 13 CLOSED / 9 DECIDED / 126 OPEN (441 rows).
+Current counts: 19 FIXED / 241 VERIFIED / 33 VERIFY / 13 CLOSED / 9 DECIDED / 127 OPEN (442 rows).
 <!-- K-REGISTER:END -->
 
 

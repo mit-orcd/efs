@@ -115,3 +115,4 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K439](k/K439.md) | OPEN | no | Fable, Dec 22 | write() never returns EBUSY on a regular file: wait for the unit's discard, EIO with a line at the progress bound; on K403's branch |
 | [K440](k/K440.md) | OPEN | no | Fable, Dec 22 | unmount does not wait on the open-retry worker's 100 ms sleep: wake on append due or stop |
 | [K441](k/K441.md) | OPEN | no | Fable, Dec 22 | close() of a read-only descriptor returns at once: no wait for another descriptor's REPORT |
+| [K442](k/K442.md) | OPEN | yes | Fable, Dec 22 | an orderly unmount ends its session before exit, or exits non-zero naming the session and the fence command |
