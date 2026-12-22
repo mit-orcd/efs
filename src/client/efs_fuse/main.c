@@ -955,6 +955,11 @@ static int wants_io_uring(int argc, char **argv)
     return 0;
 }
 
+#if !EFS_FAULTS
+/* write.c defines this only when it was built with EFS_FAULTS: a weak reference tells this plain main.o
+ * whether the linked write path has hooks (tests/faults/fullwait-client does). */
+void efs_fault_write_hold(efs_ino_t ino, uint32_t mib) __attribute__((weak));
+#endif
 int main(int argc, char **argv)
 {
     /* Before transport, client pools or FUSE start any worker threads. */
@@ -980,7 +985,8 @@ int main(int argc, char **argv)
         }
     }
 #if !EFS_FAULTS
-    efs_faults_env_ignored("efs-fuse");
+    if (!efs_fault_write_hold)
+        efs_faults_env_ignored("efs-fuse");
 #endif
     if (argc >= 3 && (strcmp(argv[1], "--stop") == 0 ||
                       strcmp(argv[1], "--resume") == 0)) {
