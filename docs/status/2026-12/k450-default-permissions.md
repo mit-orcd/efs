@@ -195,5 +195,5 @@ No root on a physical host, so: a process in `unshare -U -r` holds every capabil
 
 - One check (the three files) by itself: 25.5 us (20,000 calls, `readcost.c`), about 1% of an `open()`. A minus B is inside the range of the runs.
 - `stat()` of a file needs no check of its own. When the lookup needs the capability (D) it costs 31 us more, 18% of a remote-leader `stat()`.
-- Reproduce: `scripts/evidence/k450/userns_cost.sh BINDIR SEED MNTBASE OUTDIR` on the client of a running cluster (BINDIR/head and BINDIR/base hold the two `efs-fuse`).
+- Reproduce: `scripts/evidence/k450/userns_cost.sh BINDIR SEED MNTBASE OUTDIR` on the client of a running cluster (BINDIR/head and BINDIR/base hold the two `efs-fuse`); it runs `scripts/evidence/k450/userns_cost.py` and `scripts/evidence/k450/readcost.c`.
 
