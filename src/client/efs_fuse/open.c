@@ -2,6 +2,7 @@
 #include "delegation.h"
 #include "fuse_internal.h"
 #include "open.h"
+#include "open_retry_wait.h"
 #include "lookup.h"
 #include "support.h"
 #include "find_res.h"
@@ -1220,7 +1221,9 @@ static int g_open_retry_running, g_open_retry_started;
 /* K440: the worker waits for its next pass on this condition, so a stop ends the wait at once (a 100 ms usleep held
  * efs_open_retry_stop's join, and with it unmount and exit, for up to 100 ms). */
 static pthread_mutex_t g_open_retry_mu = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t g_open_retry_cv = PTHREAD_COND_INITIALIZER;
+static pthread_cond_t g_open_retry_cv;
+static pthread_once_t g_open_retry_once = PTHREAD_ONCE_INIT;
+static void open_retry_cv_once(void) { efs_open_retry_cv_init(&g_open_retry_cv); }
 /* EFS_OPEN_RETRY_STATS=1: the longest pass of the worker (every duty but the sleep), printed at stop. K150
  * review: the receipt collector runs in its own thread, so a group without a leader must not show here. */
 static uint64_t g_pass_max_ms, g_pass_n, g_duty_max_ms[3];
@@ -1308,22 +1311,14 @@ static void *efs_open_retry_worker(void *unused)
             delay_ms = 0;
         else if (g_append_due_ms && g_append_due_ms - d3 < delay_ms)
             delay_ms = g_append_due_ms - d3;
-        if (delay_ms) {
-            struct timespec until;
-            clock_gettime(CLOCK_REALTIME, &until); /* shortcut: a wall-clock step shifts one wait of at most 100 ms */
-            until.tv_sec += (time_t)(delay_ms / 1000);
-            until.tv_nsec += (long)(delay_ms % 1000) * 1000000L;
-            if (until.tv_nsec >= 1000000000L) { until.tv_sec++; until.tv_nsec -= 1000000000L; }
-            pthread_mutex_lock(&g_open_retry_mu);
-            if (__atomic_load_n(&g_open_retry_running,__ATOMIC_ACQUIRE))
-                (void)pthread_cond_timedwait(&g_open_retry_cv, &g_open_retry_mu, &until);
-            pthread_mutex_unlock(&g_open_retry_mu);
-        }
+        if (delay_ms)
+            efs_open_retry_pause(&g_open_retry_mu, &g_open_retry_cv, delay_ms, &g_open_retry_running);
     }
     return NULL;
 }
 void efs_open_retry_start(void)
 {
+    pthread_once(&g_open_retry_once, open_retry_cv_once);
     efs_pending_create_reopen();
     __atomic_store_n(&g_open_retry_running,1,__ATOMIC_RELEASE);
     efs_client_receipt_collector_start();

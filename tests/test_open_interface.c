@@ -30,6 +30,38 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifndef __APPLE__ /* K440/K393: the pause helper under a fake clock; Linux only (condition clock) */
+#include <time.h>
+#include <pthread.h>
+static long long k440_step_ms, k440_step_next; /* wall-clock step, CLOCK_REALTIME only; the next one lands after its first sample */
+static clockid_t k440_cv_clock = CLOCK_REALTIME;
+static int k440_fake_wait;
+static long long k440_last_wait_ms = -1;
+static int k440_clock_gettime(clockid_t id, struct timespec *ts)
+{
+    int rc = clock_gettime(id, ts);
+    if (id == CLOCK_REALTIME) {
+        ts->tv_sec += k440_step_ms / 1000;
+        k440_step_ms += k440_step_next; k440_step_next = 0;
+    }
+    return rc;
+}
+static int k440_setclock(pthread_condattr_t *a, clockid_t id) { k440_cv_clock = id; return pthread_condattr_setclock(a, id); }
+static int k440_timedwait(pthread_cond_t *cv, pthread_mutex_t *mu, const struct timespec *abs)
+{
+    if (!k440_fake_wait) return pthread_cond_timedwait(cv, mu, abs);
+    struct timespec now; k440_clock_gettime(k440_cv_clock, &now); /* the wait the deadline is on its clock */
+    k440_last_wait_ms = ((long long)abs->tv_sec - now.tv_sec) * 1000 + (abs->tv_nsec - now.tv_nsec) / 1000000;
+    return 0;
+}
+#define clock_gettime k440_clock_gettime
+#define pthread_cond_timedwait k440_timedwait
+#define pthread_condattr_setclock k440_setclock
+#include "efs_fuse/open_retry_wait.h"
+#undef clock_gettime
+#undef pthread_cond_timedwait
+#undef pthread_condattr_setclock
+#endif
 
 void efs_delegation_abandon(efs_ino_t ino, uint64_t gen) { (void)ino; (void)gen; }
 
@@ -1072,6 +1104,42 @@ static void fresh_generation_write_only_append(void)
     assert(stage_pins==stage_unpins && !efs_open_retained());
 }
 
+#ifndef __APPLE__
+/* K440 (+K393 clock): the retry worker's pause is an elapsed 100 ms wait however the wall clock is stepped, and a
+ * stop broadcast ends a long pause at once. */
+static pthread_mutex_t k440_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t k440_cv;
+static int k440_running = 1;
+static void *k440_pauser(void *unused)
+{
+    (void)unused;
+    efs_open_retry_pause(&k440_mu, &k440_cv, 5000, &k440_running);
+    return NULL;
+}
+static long long k440_now_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000LL + t.tv_nsec / 1000000; }
+static void open_retry_pause_clock(void)
+{
+    efs_open_retry_cv_init(&k440_cv);
+    assert(k440_cv_clock == CLOCK_MONOTONIC);
+    k440_fake_wait = 1;
+    for (long long step = -600000; step <= 600000; step += 600000) {
+        k440_step_ms = 0; k440_step_next = step; k440_last_wait_ms = -1;
+        efs_open_retry_pause(&k440_mu, &k440_cv, 100, &k440_running);
+        fprintf(stderr, "K440: wall clock stepped %lld s: pause %lld ms\n", step / 1000, k440_last_wait_ms);
+        assert(k440_last_wait_ms > 90 && k440_last_wait_ms <= 100);
+    }
+    k440_fake_wait = 0; k440_step_ms = 0; k440_step_next = 0;
+    pthread_t t; long long t0 = k440_now_ms();
+    assert(!pthread_create(&t, NULL, k440_pauser, NULL));
+    usleep(20000);
+    pthread_mutex_lock(&k440_mu); __atomic_store_n(&k440_running, 0, __ATOMIC_RELEASE);
+    pthread_cond_broadcast(&k440_cv); pthread_mutex_unlock(&k440_mu);
+    pthread_join(t, NULL);
+    fprintf(stderr, "K440: a 5000 ms pause ended %lld ms after start by the stop broadcast\n", k440_now_ms() - t0);
+    assert(k440_now_ms() - t0 < 500);
+}
+#endif
+
 int main(int argc, char **argv)
 {
     run_init(argc, argv);
@@ -1097,6 +1165,9 @@ int main(int argc, char **argv)
     RUN(fuse_lease_retention_combined);
     RUN(test_concurrent_churn);
     RUN(fresh_generation_write_only_append);
+#ifndef __APPLE__
+    RUN(open_retry_pause_clock);
+#endif
     if (g_list)
         return 0;
     if (run_unmatched())
