@@ -53,3 +53,7 @@ The user approved the permanent deletion in the tech lead's session, once the co
 - fcstor004: 10 of 10 removed, 69,698,211,840 bytes, none skipped.
 - fcstor003: 41 of 41 removed, 579,972,526,080 bytes, none skipped; started by itself after the K264 measurement gave the host back. A second look found none of the 41 paths.
 - Shared ORCD home (1 source tree): unused on 12 hosts; waits for the same check on fcstor013, which refuses sessions at the moment.
+
+## Sanitizer baseline (Astra, wave 1486)
+
+`tests/sanitizer_check.sh` unchanged at `0082648bb`, building its own tree. ASan on fcstor006: 149 of 149 PASS in 979 s. TSan on node9901: 137 PASS, `tsan_tsd_destructor` NOTRUN, 1,235 s. `session_latch` counts only once its repair (`61a341d26`) is on devel. This is the before-figure for the next full sweep.

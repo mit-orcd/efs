@@ -387,7 +387,7 @@ Historical October 22 legend (retained):
 | K261 | PUT ticket admission dominates the write drain | Alpha 1.1 (D95), done, client PUT admission throughput | FIXED | no | [K261](k/K261.md) |
 | K262 | A read on the writer's own mount can return part of a concurrent multi-chunk write | client, read and write atomicity on one mount (two processes, one file) | VERIFIED | yes | [K262](k/K262.md) |
 | K263 | Serial inode and layout validation limits one sequential reader | Alpha 1.1, client speed (D158, D161) read performance, single-stream latency | OPEN | no | [K263](k/K263.md) |
-| K264 | Aligned readers collide in the same decoded-cache buckets | Alpha 1.1, client speed (D158, D161) read performance, decoded-cache placement | OPEN | no | [K264](k/K264.md) |
+| K264 | Aligned readers collide in the same decoded-cache buckets | Alpha 1.1, client speed (D158, D161) read performance, decoded-cache placement | CLOSED | no | [K264](k/K264.md) |
 | K265 | Demand chunk fetches take longer as a single client fills up | Alpha 1.3 (moved Dec 13); was Alpha 1.0 Stage 3 read performance, demand-fetch latency | OPEN | no | [K265](k/K265.md) |
 | K266 | Cached FUSE read replies still copy into kernel pages | Alpha 1.3 (moved Dec 13); was Alpha 1.0 Stage 3 read performance, client reply CPU | OPEN | no | [K266](k/K266.md) |
 | K267 | Verified fragment reads consume server CPU | Alpha 1.1, engine and fragment (D158, D161) read performance, server fragment I/O and verification | OPEN | no | [K267](k/K267.md) |
@@ -590,7 +590,7 @@ Historical October 22 legend (retained):
 | K464 | the degraded total printed at unmount leaves out the chunks that fsync() marked, so it can say 0 while data is on two of three members | client diagnostics, unmount line | OPEN | no | [K464](k/K464.md) |
 | K465 | open() returns EIO after 16 tries of the name lookup while the metadata group only answers BUSY; the end is a number of tries, not 30 s without progress | client, metadata read retries | OPEN | no | [K465](k/K465.md) |
 
-Current counts: 35 FIXED / 249 VERIFIED / 27 VERIFY / 16 CLOSED / 9 DECIDED / 129 OPEN (465 rows).
+Current counts: 35 FIXED / 249 VERIFIED / 27 VERIFY / 17 CLOSED / 9 DECIDED / 128 OPEN (465 rows).
 <!-- K-REGISTER:END -->
 
 
