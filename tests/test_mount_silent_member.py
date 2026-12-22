@@ -20,11 +20,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from k33_daemons import Cluster, EFSD, MGMT, FUSE, SLOW, fuse_ok, place_leaders  # noqa: E402
 
-# One silent member: discovery, protocol_check and the view each give it at most the 3 s declaration wait, and session
-# start has two 5 s waits. Any 30 s wait left in the path exceeds this, and so does the parent's 30 s window.
-BOUND = 25.0 * SLOW
-# Two silent members: three steps pay both declaration waits (18 s), then session start gives up without a quorum after
-# about 47 s. In the background the launcher's 30 s window ends first.
+# One silent member: it costs one 3 s declaration wait (discovery's or protocol_check's), and every later step uses
+# that verdict (K449; before it, the view waited 3 s and session start 5 s more).
+BOUND = 8.0 * SLOW
+# Two silent members: there is no quorum, so the mount fails with an error (19 s measured, K449).
 FAIL_BOUND = 80.0 * SLOW
 WATCH = 150.0 * SLOW  # how long a start is watched, so a slow one is timed and not only refused
 WAITED = 'did not start serving within 30s'

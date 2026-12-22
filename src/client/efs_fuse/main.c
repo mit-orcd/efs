@@ -664,6 +664,10 @@ static int protocol_check(void)
         efs_set_recv_timeout(fd, t);
         efs_set_send_timeout(fd, t);
         int rc = efs_fd_declare(fd);
+        /* K449: silent is "still connected and nothing sent" after the whole 3 s; a closed or reset socket is not. */
+        char byte;
+        int mute = rc == EFS_ERR_NET && t == 3000 && recv(fd, &byte, 1, MSG_PEEK | MSG_DONTWAIT) < 0 &&
+                   (errno == EAGAIN || errno == EWOULDBLOCK);
         close(fd);
         if (rc == EFS_OK) {
             accepted++;
@@ -673,6 +677,8 @@ static int protocol_check(void)
                     g_client.nodes[i].port, EFS_PROTOCOL_VERSION, rc);
         } else {
             g_boot_silent[i] = 1;
+            if (mute)
+                efs_client_node_mark_mute(g_client.nodes[i].id);
             fprintf(stderr, "node %s:%u did not answer the protocol %u declaration "
                     "(older daemon or down)\n", g_client.nodes[i].addr,
                     g_client.nodes[i].port, EFS_PROTOCOL_VERSION);
