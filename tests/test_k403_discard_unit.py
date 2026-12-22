@@ -190,6 +190,16 @@ static int unseen(void) {
     assert(!efs_file_open(&h,47));
     bad+=said("opened after the discard",sync_of(&h,47),EFS_OK);
     efs_file_close(&f);efs_file_close(&g);efs_file_close(&h);
+    /* K459: past the published size, nobody told and nobody open; the byte then ends. The loss is still one EIO. */
+    struct fuse_file_info i={0};
+    lost_noted=1;standing=0;
+    lose_one(48);
+    lost_noted=0;standing=UINT64_MAX;
+    efs_wb_loss_cleared(48);
+    assert(!efs_file_open(&i,48));
+    bad+=said("opened after an unreported loss that ended",sync_of(&i,48),EFS_ERR_IO);
+    bad+=said("then 0",sync_of(&i,48),EFS_OK);
+    efs_file_close(&i);
 #if HAS_FORGET
     lose_one(46);
     bad+=said("node kept while unreported",g_wb_errors[46%WB_ERROR_BUCKETS]!=NULL,1);

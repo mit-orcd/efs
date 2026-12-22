@@ -101,11 +101,13 @@ try:
     for n, cell in enumerate(CELLS):
         path = w.path / cell
         fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o644)
-        if cell in ('kept-size', 'kept-past', 'kept-fails'):
+        if cell in ('kept-size', 'kept-past', 'kept-fails', 'kept-mid'):
             # K459. base is stored, x is kept (accepted, not yet stored), y lies past the published size and is given up
             # (lost byte = the start of its chunk). The file then ends at max(published, lost byte): cut.
             base_end, x_at, y_at = (BLK, 2 * BLK, 4 * BLK) if cell == 'kept-past' else (2 * BLK, 0, 2 * BLK)
             cut, one_at = y_at, PAGE  # kept-past: x lies between the published size and the lost byte
+            if cell == 'kept-mid':  # the lost byte lies inside a chunk: the published size is not chunk-aligned
+                base_end, y_at, cut = 2 * BLK + 100, 2 * BLK + 200, 2 * BLK + 100
             assert os.pwrite(fd, old[:base_end], 0) == base_end
             os.fsync(fd)
             def fsync_failing_put():
@@ -165,6 +167,14 @@ try:
             expect(cell, 'O_APPEND write after the error', call(os.write, a, b'a'), 1)
             expect(cell, 'it lands at the new end', (call(lambda: os.fsync(a) or 0), os.path.getsize(path)), (0, size + 1))
             expect(cell, 'close of the appender', call(lambda: os.close(a) or 0), 0)
+            if cell == 'kept-mid':  # a byte past the cut: the gap must be zeros, never a refused byte
+                expect(cell, 'one byte past the cut', call(os.pwrite, fd, b'q', 3 * BLK), 1)
+                expect(cell, 'fsync of it', call(lambda: os.fsync(fd) or 0), 0)
+                gap = 3 * BLK - (cut + 1)  # cut + 1: the appender's byte
+                expect(cell, 'the gap on this mount is zeros', call(os.pread, fd, gap, cut + 1), b'\0' * gap)
+                with open(fp, 'rb') as f:
+                    f.seek(cut + 1)
+                    expect(cell, 'the gap on the second mount is zeros', f.read(gap), b'\0' * gap)
             expect(cell, 'close', call(lambda: closefd('fd') or 0), 0)
             continue
         size = 2 * BLK if cell in ('below-read', 'kept') else len(old)  # below-read: the give-up lies past the published size (K201)
