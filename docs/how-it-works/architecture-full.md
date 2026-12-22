@@ -1993,6 +1993,17 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+### D176 — Hosts are tagged good for I/O; efs1-3 take only work light on I/O (user, Dec 21)
+
+Relayed by fable. The user's words, typed in fable's session, answering the full VM disks: "across fstor007, node9900, node9901 and fcstor003-015 there must be a different node available, use efs1-3 only for stuff thats not io heavy (volume and thriughput), maybe something to tag also to efs tracker hosts, whch are good for io or not".
+
+Effect:
+
+- The tracker gives each host `io`: 1 for fstor007, node9900, node9901, fcstor003-015, amd, intel1 and intel2; 0 for efs1-3, xefs1-6, aefs1-6, nuc, xorinox and windows. `GET /api/free?io=1` lists only I/O hosts.
+- The activities performance and fill are marked I/O and are refused on a host with `io` 0.
+- Work that writes volume (store fills, many-mount loops, mount loops with data, large source builds kept around) goes to an I/O host, shared by activity (D175).
+- efs1-3 keep light work: netem cases with small stores, errno cells, sanitizer builds that fit. Freeing their disks is not asked for now; removal there still needs the user's yes by path.
+
 ### D175 — Hosts are shared by activity: only performance, profiling and fill work needs a host alone (user, Dec 21)
 
 Relayed by fable. The user's words, typed in fable's session: "unless we are doing performance related work, or profiling, cluster work and compile, or tsan and things like that, this can all go in parallel even if the hosts are already used. ... it's important that agents don't disturb work, that's actually working with a running cluster. but if one agent has a cluster going to find a bug, another agent can still compile stuff on a box that's having the cluster mounted" and "maybe the efs tracker needs to have a small list of purposes for which an agent is fetching a host. i can guide what activities can go in parallel and what not".
