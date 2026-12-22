@@ -12,7 +12,10 @@ Recorded, not asserted: what a write in flight at the abort returns (a thread wr
 what close() returns.
 Red on devel (Grok, K431; here with the fd open): the forced stop prints "client stop stalled ... no progress for 30 s",
 exits 1 and only SIGTERM ends the client. `--record` prints the REC lines and exits 0; `--close-first` closes the writer
-before the stops (the control that always passed). NOTRUN is 77."""
+before the stops (the control that always passed). `--no-writer` leaves out the second descriptor that writes through the abort,
+so the FUSE loop is idle when the stop is sent (same assertions as the default run). `--unfenced` skips the fence and the
+in-flight writer: the forced stop must end within the bound, print "force-discard REPORT", and the client must be gone; its exit
+code is printed (REC) and asserted to be UNFENCED_RC. NOTRUN is 77."""
 import errno, os, re, shutil, signal, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -20,9 +23,12 @@ import k33_daemons as k
 
 ROOT = Path(__file__).resolve().parents[1]
 BOUND_S = 10
+UNFENCED_RC = 0   # recorded: no fence, unstored data, force-discard
 RECORD = '--record' in sys.argv
 CLOSE_FIRST = '--close-first' in sys.argv
 NO_FENCE = '--no-fence' in sys.argv      # record-only: the force stop of a live session, writes in flight
+NO_WRITER = '--no-writer' in sys.argv    # asserted: no request in flight when the stop is sent (the idle wake)
+UNFENCED = '--unfenced' in sys.argv      # asserted: a live, unfenced session with unstored data, then --force-discard
 
 
 def run(argv, secs):
@@ -53,8 +59,8 @@ def main():
         fd = os.open(m.path / 'f', os.O_WRONLY | os.O_CREAT, 0o644)
         for _ in range(4):
             assert os.write(fd, os.urandom(1 << 20)) == 1 << 20
-        f2 = os.open(m.path / 'g', os.O_WRONLY | os.O_CREAT, 0o644)   # the in-flight writer's descriptor, opened before the fence
-        if not NO_FENCE:
+        f2 = None if NO_WRITER or UNFENCED else os.open(m.path / 'g', os.O_WRONLY | os.O_CREAT, 0o644)   # the in-flight writer's descriptor, opened before the fence
+        if not NO_FENCE and not UNFENCED:
             rc, out, t = run([str(k.MGMT), 'raft-session', c.ep(1), 'fence', uuid], 120)
             print(f'REC fence rc={rc} {t:.1f}s\n{out.strip()[-400:]}', flush=True)
         if CLOSE_FIRST:    # control: the writer's close() returns what a fenced session gives it
@@ -66,7 +72,7 @@ def main():
             fd = None
         rc, out, t = run(['scripts/client.sh', 'stop', str(m.path)], 120)
         print(f'REC stop rc={rc} {t:.1f}s\n{out.strip()[-600:]}', flush=True)
-        if not RECORD and not CLOSE_FIRST and not NO_FENCE and (rc != 1 or 'in use by' not in out):
+        if not RECORD and not CLOSE_FIRST and not NO_FENCE and not UNFENCED and (rc != 1 or 'in use by' not in out):
             bad.append(f'plain stop with the file open must be refused (rc 1, in use by): rc {rc}')
         seen, stopping = [], threading.Event()
         def in_flight():       # a second descriptor, writing through the abort; the first stays idle
@@ -79,9 +85,12 @@ def main():
                 try: os.close(f2)
                 except OSError as e: seen.append('close:' + str(errno.errorcode.get(e.errno, e.errno)))
         th = threading.Thread(target=in_flight, daemon=True)
-        th.start()
+        if f2 is not None:
+            th.start()
         rc, out, t = run(['scripts/client.sh', 'stop', '--force-discard', str(m.path)], 180)
-        stopping.set(); th.join(30)
+        stopping.set()
+        if f2 is not None:
+            th.join(30)
         print(f'REC stop --force-discard rc={rc} {t:.1f}s\n{out.strip()[-900:]}', flush=True)
         print(f'REC write in flight at the abort: {seen or "no error seen"}', flush=True)
         try:
@@ -106,10 +115,27 @@ def main():
                 print(f'REC close() failed errno {e.errno} ({errno.errorcode.get(e.errno, e.errno)})', flush=True)
             fd = None
         mounted = m.mounted()
-        if not RECORD and not CLOSE_FIRST and not NO_FENCE:
+        rep_m = re.search(r'force-discard REPORT pending=(\d+) inflight=(\d+)', log)
+        print('REC table: case=%s client.sh rc=%s efs-fuse rc=%s report=%s data-loss-line=%s' % (
+            'unfenced-with-data' if UNFENCED else 'fenced-idle' if NO_WRITER else 'fenced-with-writer',
+            rc, m.p.returncode, rep_m.group(0) if rep_m else None, 'UNMOUNT DATA LOSS' in log), flush=True)
+        if UNFENCED:
+            print(f'REC unfenced force-discard: rc={rc} in {t:.1f}s', flush=True)
+            if not isinstance(t, float) or t > BOUND_S:
+                bad.append(f'unfenced forced stop: rc {rc}, {t:.1f}s (bound {BOUND_S} s)')
+            if 'force-discard REPORT' not in log:
+                bad.append('client log lacks "force-discard REPORT"')
+            if alive:
+                bad.append('the client pid is still running')
+            if rc != UNFENCED_RC:
+                bad.append(f'unfenced forced stop exit code {rc}, expected {UNFENCED_RC}')
+        elif not RECORD and not CLOSE_FIRST and not NO_FENCE:
             if rc != 0 or not isinstance(t, float) or t > BOUND_S:
                 bad.append(f'forced stop: rc {rc}, {t:.1f}s (bound {BOUND_S} s)')
-            for line in ('force-discard REPORT', 'mount session fenced; the unstored writes are discarded'):
+            if NO_WRITER:       # idle: nothing pending, nothing lost, and no loss line to require
+                if 'UNMOUNT DATA LOSS' in log or not (rep_m and rep_m.group(1) == '0'):
+                    bad.append('idle forced stop: want REPORT pending=0 and no UNMOUNT DATA LOSS line')
+            for line in (('force-discard REPORT',) if NO_WRITER else ('force-discard REPORT', 'mount session fenced; the unstored writes are discarded')):
                 if line not in log:
                     bad.append(f'client log lacks "{line}"')
             if not re.search(r'session revoked at unmount: .* rc=0 ', log):

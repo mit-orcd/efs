@@ -43,8 +43,12 @@ static uint64_t g_drain_chunks_left; /* chunks the drain gave up on, never PUT; 
 
 static int g_unclean_other; /* K431: an unclean reason other than the two a force-discard of a fenced session accepts: the unsettled put tickets and the unstored data it names */
 
+static int g_unclean_lost; /* K431: the accepted reasons that name unstored writes */
+
 static void unmount_unclean(const char *reason)
 {
+    if (reason && (!strncmp(reason, "put settle rc=", 14) || !strcmp(reason, "data not stored at unmount")))
+        g_unclean_lost = 1;
     if (!reason || (strncmp(reason, "put settle rc=", 14) && strcmp(reason, "data not stored at unmount")))
         g_unclean_other = 1;
     if (!g_unmount_unclean && reason && *reason)
@@ -163,8 +167,14 @@ static void efs_fuse_destroy(void *userdata)
      * after its ordinary quiesce, remaining publication and pin checks. */
     if ((!g_unmount_unclean || discarded_on_unmount) &&
         !g_drain_gave_up[0] && !efs_client_session_fenced() &&
-        efs_delegation_surrender_all() != EFS_OK)
+        efs_delegation_surrender_all() != EFS_OK) {
+        /* K431: an idle fenced mount learns of the fence only from this first RPC. Re-read it: a force-discarded
+         * fenced session cannot surrender, and that is part of what the operator asked for. */
+        int other = g_unclean_other;
         unmount_unclean("file delegation surrender incomplete");
+        if (efs_stop_force_discarded() && efs_client_session_fenced())
+            g_unclean_other = other;
+    }
     find_res_clear();
     efs_open_retry_stop();
     /* Diagnostic only, not unclean: efs_wb_stop finished those jobs (their
@@ -1162,7 +1172,9 @@ int main(int argc, char **argv)
      * outcome, exit 0 (the unstored data is named by the UNMOUNT DATA LOSS line). A failed revoke, a flush error or any other unclean reason still ends with exit 1. */
     if (!ret && g_unmount_unclean && !g_unclean_other && efs_stop_force_discarded() &&
         efs_client_session_fenced() && !efs_client_session_end_reason()[0]) {
-        fprintf(stderr, "efs-fuse: --force-discard: the unsettled writes are discarded as asked; exit 0\n");
+        fprintf(stderr, g_unclean_lost ?
+                "efs-fuse: --force-discard: the unsettled writes are discarded as asked; exit 0\n" :
+                "efs-fuse: --force-discard: nothing was left unstored; the fenced session is closed as asked; exit 0\n");
         g_unmount_unclean = 0;
     }
     if (!ret && g_unmount_unclean) {
