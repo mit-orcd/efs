@@ -5290,7 +5290,7 @@ int efs_client_rpc_query_snapshot_v4_at(const struct efs_msg_query_snapshot_v4 *
  * BUSY repeated only where efs_session_busy_retry_ok allows. A transport
  * failure moves on to another voter (every ladder step is idempotent). */
 static int session_revoke_submit(void *ctx,const uint8_t *payload,uint32_t plen,
-                                      struct efs_msg_raft_mkfs_reply *out)
+                                 struct efs_msg_raft_mkfs_reply *out)
 {
     (void)ctx;
     /* Any shard of the group routes to its voters; its anchor will do. */
@@ -5587,7 +5587,7 @@ static int session_revoke_submit_noted(void *ctx,const uint8_t *payload,uint32_t
     if (__atomic_exchange_n(&g_end_wait_reason,now,__ATOMIC_ACQ_REL)==now)
         return rc;
     static const char *const what[]={NULL,"a metadata leader (none elected)","a metadata leader (no member answered)",
-                                     "a metadata leader (busy, or not yet elected)"};
+                                     "a metadata leader (busy: rebuilding or not yet elected)"};
     if (now)
         fprintf(stderr,"efs-fuse: unmount: session end waiting for %s (rc=%d)\n",what[now],rc);
     else

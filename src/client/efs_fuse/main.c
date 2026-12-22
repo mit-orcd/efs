@@ -72,7 +72,7 @@ static int drain_wait_reason(int rc)
 static void drain_wait_say(int *last, int drc, int mrc)
 {
     static const char *const what[] = {NULL, "a metadata leader (none elected)", "a metadata leader (no member answered)",
-                                       "a metadata leader (busy, or a shard rebuilding)", "the members"};
+                                       "a metadata leader (busy: rebuilding or not yet elected)", "the members"};
     int now = drain_wait_reason(drc != EFS_OK ? drc : mrc);
     if (now == *last)
         return;
