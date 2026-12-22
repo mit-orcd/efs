@@ -9,6 +9,7 @@
 #include <fcntl.h>
 #include <pthread.h>
 #include <poll.h>
+#include <sys/file.h>
 #include <stdint.h>
 #include <errno.h>
 #include <unistd.h>
@@ -21,6 +22,13 @@
 #ifndef EFS_STOP_MS
 #define EFS_STOP_MS 60000u
 #endif
+/* HOLD connections a serving process parks for starts waiting on it (K425). */
+#define EFS_STOP_PARK 4
+#ifdef MSG_NOSIGNAL
+#define EFS_STOP_NOSIG MSG_NOSIGNAL
+#else
+#define EFS_STOP_NOSIG 0
+#endif
 static struct {
     pthread_rwlock_t gate;
     pthread_t server, worker;
@@ -31,6 +39,7 @@ static struct {
     uint64_t deadline;
     int (*drain)(uint64_t, int);
     char path[sizeof(((struct sockaddr_un *)0)->sun_path)];
+    int parked[EFS_STOP_PARK], nparked; /* server thread only; closed by process exit */
     dev_t path_dev;ino_t path_ino; /* the bound socket: a path is ours to remove only while it names this */
     /* Stop record (A11 finding 1): the endpoint path with ".stop" for
      * ".sock". It outlives the endpoint, which remains reachable until
@@ -267,10 +276,26 @@ static void efs_stop_resume(void)
     }
     __atomic_store_n(&g_stop.quiesce,0,__ATOMIC_RELEASE);
 }
+/* Close parked HOLD connections whose waiter hung up (or sent anything). */
+static void efs_stop_reap(void)
+{
+    struct pollfd p[EFS_STOP_PARK];
+    int n=g_stop.nparked,k=0;
+    for(int i=0;i<n;i++)
+        p[i]=(struct pollfd){.fd=g_stop.parked[i],.events=POLLIN};
+    if(n==0 || poll(p,(nfds_t)n,0)<=0)
+        return;
+    for(int i=0;i<n;i++) {
+        if(p[i].revents)close(g_stop.parked[i]);
+        else g_stop.parked[k++]=g_stop.parked[i];
+    }
+    g_stop.nparked=k;
+}
 static void *efs_stop_server(void *unused)
 {
     (void)unused;
     while(!__atomic_load_n(&g_stop.quit,__ATOMIC_ACQUIRE)) {
+        efs_stop_reap();
         struct pollfd p={.fd=g_stop.listener,.events=POLLIN};
         if(poll(&p,1,100)<=0)
             continue;
@@ -296,6 +321,21 @@ static void *efs_stop_server(void *unused)
                 break;
         }
         n=(ssize_t)used;
+        /* HOLD (a start waiting for this process to end): keep the connection open and
+         * never write or close it; the kernel closes it when the process exits. It is
+         * answered in every phase and takes no lock, so it cannot delay teardown. The
+         * socket is 0600: only this mount's owner can park. */
+        if(n>0 && strcmp(command,"HOLD\n")==0) {
+            efs_stop_reap();
+            if(g_stop.nparked<EFS_STOP_PARK) {
+                (void)fcntl(fd,F_SETFD,FD_CLOEXEC);
+                g_stop.parked[g_stop.nparked++]=fd;
+                continue;
+            }
+            efs_stop_reply(fd,"BUSY\n");
+            close(fd);
+            continue;
+        }
         pthread_mutex_lock(&g_stop.control_mu);
         if(g_stop.detached) {
             efs_stop_reply(fd,"BUSY\n");
@@ -345,23 +385,61 @@ static int efs_stop_start(const char *mount,int (*drain)(uint64_t,int))
                     full,strlen(full),sizeof(addr.sun_path)-1,strlen(full)-(sizeof(addr.sun_path)-1));
         return -1;
     }
-    int fd=efs_stop_socket();
-    if(fd<0)
+    /* One start per name: the lock is taken before connecting and held until bound or
+     * refused (never unlinked; a leftover <name>.lock beside the socket is harmless). */
+    char lockpath[sizeof(addr.sun_path)];
+    strcpy(lockpath,addr.sun_path);
+    strcpy(lockpath+strlen(lockpath)-5,".lock");
+    int lockfd=open(lockpath,O_RDWR|O_CREAT|O_CLOEXEC|O_NOFOLLOW,0600);
+    if(lockfd<0 || flock(lockfd,LOCK_EX|LOCK_NB)!=0) {
+        fprintf(stderr,"efs-fuse: another efs-fuse is starting on %s (lock %s); retry\n",mount,lockpath);
+        if(lockfd>=0)close(lockfd);
         return -1;
+    }
+    int fd=efs_stop_socket();
+    if(fd<0) {close(lockfd);return -1;}
     struct stat st;
     if(lstat(addr.sun_path,&st)==0) {
         int probe=efs_stop_socket();
         int active=probe<0 || connect(probe,(struct sockaddr *)&addr,sizeof(addr))==0;
+        if(active && probe>=0) {
+            /* A process serves the name. After an unmount it is about to end: park on it
+             * and wait for the close that its exit brings, bounded by the 1 s control timeout. */
+            uint64_t t0=efs_stop_now();
+            char reply[16];
+            ssize_t n=send(probe,"HOLD\n",5,EFS_STOP_NOSIG)==5 ? recv(probe,reply,sizeof(reply)-1,0) : -1;
+            if(n==0 || (n<0 && errno==ECONNRESET)) {
+                fprintf(stderr,"efs-fuse: previous efs-fuse on %s ended after %llu ms; taking its control socket\n",
+                        mount,(unsigned long long)(efs_stop_now()-t0));
+                active=0;
+            } else if(n>0) {
+                reply[n]=0;
+                fprintf(stderr,strncmp(reply,"INVALID",7)==0 ?
+                        "efs-fuse: the efs-fuse serving %s (socket %s) is older and cannot be waited for; stop it first\n" :
+                        "efs-fuse: too many starts are waiting on the efs-fuse serving %s (socket %s); retry\n",
+                        mount,addr.sun_path);
+            } else {
+                long pid=-1;
+#ifdef SO_PEERCRED
+                struct ucred cred;socklen_t len=sizeof(cred);
+                if(getsockopt(probe,SOL_SOCKET,SO_PEERCRED,&cred,&len)==0)pid=(long)cred.pid;
+#endif
+                fprintf(stderr,"efs-fuse: control socket %s of pid %ld is still serving after %llu ms; "
+                        "the old mount is not ended (lazy unmount or hung?); stop it with efs-fuse --stop, then retry\n",
+                        addr.sun_path,pid,(unsigned long long)(efs_stop_now()-t0));
+            }
+        }
         if(probe>=0)close(probe);
         if(active || !S_ISSOCK(st.st_mode) || st.st_uid!=geteuid()) {
-            close(fd);return -1;
+            close(fd);close(lockfd);return -1;
         }
-        if(unlink(addr.sun_path)!=0) {close(fd);return -1;}
+        if(unlink(addr.sun_path)!=0 && errno!=ENOENT) {close(fd);close(lockfd);return -1;}
     }
-    if(bind(fd,(struct sockaddr *)&addr,sizeof(addr))!=0) {close(fd);return -1;}
+    if(bind(fd,(struct sockaddr *)&addr,sizeof(addr))!=0) {close(fd);close(lockfd);return -1;}
     if(chmod(addr.sun_path,0600)!=0 || listen(fd,4)!=0) {
-        close(fd);unlink(addr.sun_path);return -1;
+        close(fd);unlink(addr.sun_path);close(lockfd);return -1;
     }
+    close(lockfd); /* bound and listening: the next start finds a live name */
     strcpy(g_stop.path,addr.sun_path);
     if(lstat(addr.sun_path,&st)==0)
         g_stop.path_dev=st.st_dev,g_stop.path_ino=st.st_ino;
