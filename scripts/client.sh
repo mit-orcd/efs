@@ -223,11 +223,13 @@ is_listed_mount() {
     # K452: lexical only (as efs-fuse --stop): realpath/stat of a mount whose members have no leader waits for one.
     local abs
     abs=$(mount_path_nofuse "$mnt")
-    awk -v m="$abs" -v m2="$mnt" '
+    # /proc/mounts writes space, tab, newline and backslash as \040 \011 \012 \134.
+    m="$abs" m2="$mnt" awk '
         BEGIN { found = 0 }
         {
-            # /proc/mounts escapes spaces as \040, etc.; compare raw for our paths.
-            if ($2 == m || $2 == m2) found = 1
+            p = $2
+            gsub(/\\040/, " ", p); gsub(/\\011/, "\t", p); gsub(/\\012/, "\n", p); gsub(/\\134/, "\\", p)
+            if (p == ENVIRON["m"] || p == ENVIRON["m2"]) found = 1
         }
         END { exit found ? 0 : 1 }
     ' /proc/mounts 2>/dev/null
