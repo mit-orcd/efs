@@ -8,6 +8,13 @@ the cell against a -f (foreground) mount does not exercise that path. Every step
 is a plain syscall on the mount; a failure reports the step, errno and the byte
 count.
 
+By-hand run (generic; <dev> is the RDMA device, <member-a>/<member-b> the
+member addresses, <mnt-a>/<mnt-b> two mount paths):
+  EFS_TRANSPORT=rdma EFS_RDMA_DEV=<dev> scripts/client.sh <member-a>:<port> <mnt-a>
+  EFS_TRANSPORT=rdma EFS_RDMA_DEV=<dev> scripts/client.sh <member-b>:<port> <mnt-b>
+  python3 tests/k31_rdma_mount_cell.py <mnt-a> <mnt-b> --run-tag TAG
+  Stop each mount with: efs-fuse --stop <mnt>, then fusermount3 -u <mnt>.
+
 Usage: k31_rdma_mount_cell.py MOUNT [MOUNT2] [--run-tag TAG]
   MOUNT2, if given, reads the payload back through a second mount.
 Exit 0 PASS (one JSON line), 1 FAIL (one JSON line with the failing step).
