@@ -2,7 +2,7 @@
 """K423: a burst of small files that fits a member's quota once settled must not meet ENOSPC.
 
 Three private daemons, node 3 at 64 MiB, default packer (no fault hooks). One mount writes up to
-BURST 4 KiB files (create, write, close, no fsync: the shape of Grok's board #650 burst, 16 MiB of
+BURST 4 KiB files (create, write, close, no fsync: the shape of Grok's board #650 burst, 6 MiB of
 file data) and stops at the first ENOSPC or EDQUOT from write() or close(). Node 3's `data_usage_bytes`
 (efs-mgmt gc-status) is sampled every SAMPLE files: the curve of used bytes against file bytes.
 After the burst the mount gives its held chunk up, and the test waits until the ledger has stopped
@@ -21,7 +21,7 @@ if not fuse_ok():
     print('K423 burst space: NOTRUN (FUSE unavailable)')
     raise SystemExit(0)
 QUOTA = 64 << 20
-SIZE, BURST, SAMPLE = 4096, 4096, 128    # 16 MiB of file data, a quarter of the quota
+SIZE, BURST, SAMPLE = 4096, 1536, 128    # 6 MiB of file data, under an eighth of the quota; devel refuses at file 1024
 STABLE, DRAIN_MAX = 30, 900              # ledger flat for 30 s ends the drain; the bound only ends a hung run
 print('K423 commit:', os.environ.get('K423_COMMIT', 'unset'))   # a git-archive tree has no .git: the runner names the commit
 work = Path(tempfile.mkdtemp(prefix='efs-k423-', dir=os.environ.get('TMPDIR')))

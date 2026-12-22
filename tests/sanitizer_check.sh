@@ -215,6 +215,8 @@ k171_buffer_admission|tests/test_k171_buffer_admission.py
 replay_fan_budget|tests/test_replay_fan_budget.py
 heartbeat_shutdown|tests/test_heartbeat_shutdown.py
 startup_signal|tests/test_startup_signal.py
+# K423: the heartbeat thread's usage HELLO under a real quota crossing (mounted burst, three members).
+k423_burst_space|tests/test_k423_burst_space.py
 # E2 parallel revoke, W155 receipt table, K32 ticket batches on the TSan libefs.a.
 revoke_parallel|tests/test_session_revoke_parallel.py
 receipt_table|tests/test_w155_receipt_table.py
