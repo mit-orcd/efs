@@ -14,12 +14,15 @@ Recorded per round: fsync() and close() return and wall time, the leaders before
 PASS: (fsync() 0 and close() 0 and the read-back is exactly the rewrite) or an EIO from fsync() or close() (told, nothing lost
 silently: the bytes are then not claimed). RED: fsync() and close() both 0 and the read-back differs (a silent loss), any other errno,
 or the interleaving was not forced (either hold not reached, a step-down not done).
+K130_MODE=stop (default stepdown): instead of the step-down, member 2 (the leader of both groups) gets SIGSTOP by its exact pid while the
+replay's PUT is held, the PUT is released so its apply meets a stalled leader, and SIGCONT follows once fsync() has its result (atexit
+SIGCONT too); the time to fsync()'s answer is the recorded figure.
 K130_ROUNDS (default 5) rounds. K130_HOLD_BUDGET_S (default 6) bounds the wait for the leaders inside the PUT hold (the hold's hard limit is 8 s).
 The transport is the run's: EFS_TRANSPORT=tcp, or rdma with EFS_RDMA_DEV=<dev> (hardware); unset is auto, which takes RDMA where the host has it
 (MEMBER_PROOF=1 prints each daemon's transport line). Skipped (NOTRUN) without FUSE.
 By hand: python3 tests/test_k130_replay_leader.py (EFS_STORE_ROOT and TMPDIR under the run directory).
 """
-import atexit, errno, json, os, re, subprocess, sys, tempfile, threading, time
+import atexit, errno, json, os, re, signal, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 import k33_daemons
 from k33_daemons import Cluster, Mount, fuse_ok, payload, place_leaders, SLOW
@@ -30,10 +33,23 @@ if not fuse_ok():
 CS, SMALL = 128 * 1024, 4096
 ROUNDS = int(os.environ.get('K130_ROUNDS', '5'))
 BUDGET = float(os.environ.get('K130_HOLD_BUDGET_S', '6'))
+MODE = os.environ.get('K130_MODE', 'stepdown')
 work = Path(tempfile.mkdtemp(prefix='efs-k130r-', dir=os.environ.get('TMPDIR')))
 env = {k: v for k, v in os.environ.items() if not k.startswith(('EFS_FAULT_', 'EFS_TEST_'))}
 c = Cluster(work, 'k130r', [1, 2, 3], env)
 bad = []
+
+
+def _cont():
+    for p in c.procs.values():
+        if p is c.procs.get(2):
+            try:
+                os.kill(p.pid, signal.SIGCONT)
+            except OSError:
+                pass
+
+
+atexit.register(_cont)
 
 # efs-mgmt runs from a helper started before any mount is open (a spawn from this process while its descriptor on the held file
 # is open waits for the kernel's FUSE_FLUSH behind the held REPORT: the harness, not the member; see test_k130_leader_change.py).
@@ -126,16 +142,21 @@ def round_(a, b, k):
                     steps[g] = (rc, out.strip(), time.monotonic() - t_hold)
                     return
                 time.sleep(.1)
-        ts = [threading.Thread(target=step, args=(g,)) for g in (0, 2)] if held else []
+        if held and MODE == 'stop':
+            os.kill(c.procs[2].pid, signal.SIGSTOP)
+        ts = [threading.Thread(target=step, args=(g,)) for g in (0, 2)] if held and MODE != 'stop' else []
         for x in ts:
             x.start()
         for x in ts:
             x.join()
-        led1 = leaders(8) if held else led0
-        moved = bool(led1) and all(led1.get(g) == c.node_id(1) for g in (0, 2))
+        led1 = leaders(8) if held and MODE != 'stop' else led0
+        moved = MODE == 'stop' or (bool(led1) and all(led1.get(g) == c.node_id(1) for g in (0, 2)))
         t_rel = time.monotonic()
         os.write(r2, b'R')  # the replay's apply goes to the new leader
         t.join()
+        if MODE == 'stop':
+            os.kill(c.procs[2].pid, signal.SIGCONT)  # fsync() has its result; the old leader returns as a follower
+            led1 = leaders()
         t_cl = time.monotonic()
         try:
             os.close(fd)
@@ -151,12 +172,12 @@ def round_(a, b, k):
         word = 'OK' if rc == 0 else errno.errorcode[rc]
         cw = '0' if got_close == 0 else errno.errorcode[got_close]
         told = rc == errno.EIO or got_close == errno.EIO
-        forced = held and moved and all(s[0] == 0 for s in steps.values()) and len(steps) == 2
+        forced = held and moved and (MODE == 'stop' or (all(s[0] == 0 for s in steps.values()) and len(steps) == 2))
         exact = got == last
         silent = rc == 0 and got_close == 0 and not exact
         ok = forced and not silent and (told or (rc == 0 and got_close == 0 and exact))
         print(f'K130 {name}: replay PUT held {held} ({t_rel - t_hold:.2f} s), step-downs {[(g, s[0], round(s[2], 2)) for g, s in sorted(steps.items())]}, '
-              f'leaders {led0} -> {led1}, fsync {word} after {res["s"]:.2f} s, close {cw} after {close_s * 1000:.1f} ms, read-back through B '
+              f'leaders {led0} -> {led1}, [{MODE}] fsync {word} after {res["s"]:.2f} s, close {cw} after {close_s * 1000:.1f} ms, read-back through B '
               f'{"exact" if exact else "DIFFERS (%d bytes)" % len(got)}, {len(stale)} report-stale line(s) {stale}'
               + ('' if ok else ('  <-- SILENT LOSS' if silent else '  <-- RED')), flush=True)
         if not ok:
