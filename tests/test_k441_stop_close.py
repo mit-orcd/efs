@@ -8,8 +8,15 @@ write()s 4 MiB with no fsync and keeps the file open; `client.sh stop --force-di
 later (D steps through the stop's window); the stop ends; a new mount reads the file. Recorded per round: D, close()'s result,
 the stop's exit code, whether the client log has a data-loss line ("UNMOUNT DATA LOSS" or a force-discard REPORT with
 pending > 0), and the read-back.
-The invariant (asserted, no timing): close() returns 0 or ENOTCONN; afterwards the read-back is identical, or the stop exited
-non-zero and the client log has a loss line. Anything else is RED. K441_STEP_MS (default 25), K441_ROUNDS (default 11).
+The invariant (asserted, no timing): close() returns 0, ENOTCONN or ECONNABORTED; afterwards the read-back is identical, or the
+stop exited non-zero and the client log has a loss line. Anything else is RED.
+The two errnos come from the kernel's FUSE connection teardown (upstream v5.14 fs/fuse/dev.c; the hosts' RHEL 5.14.0-687 backport
+observed, not read). fuse_abort_conn (dev.c:2110) clears fc->connected (:2121) and ends the requests of the connection with
+-ECONNABORTED: the one being read or written by the server (fpq->io, :2133), the ones in flight (fpq->processing, spliced at
+:2147) and the queued ones (fiq->pending, spliced at :2160); end_requests (:2065-2075) sets the error (:2070) and completes
+them. A close()'s FUSE_FLUSH caught by the abort therefore returns ECONNABORTED (3 to 5 of 1,584 rounds, devel and branch
+alike). A request made after the abort finds the connection gone and fails -ENOTCONN: fuse_get_req (:122, !fc->connected),
+__fuse_request_send (:422, !fiq->connected), fuse_simple_background (:578). Neither errno is in close(2)'s list; no data effect. K441_STEP_MS (default 25), K441_ROUNDS (default 11).
 NOTRUN without FUSE.
 """
 import errno, os, re, subprocess, sys, tempfile, threading, time
@@ -73,7 +80,7 @@ try:
         rc = res['stop'][0]
         # the invariant: close() returns 0 or ENOTCONN; then the bytes are stored, or the stop said so (non-zero exit and a loss line)
         said = rc != 0 and loss
-        red = ce not in (0, errno.ENOTCONN) or (gone and not said)
+        red = ce not in (0, errno.ENOTCONN, errno.ECONNABORTED) or (gone and not said)
         rows.append((d, ce, rc, loss, gone))
         print(f'K441 stop-close D={d * 1000:.0f} ms: close() {errno.errorcode.get(ce, ce) if ce else 0} after {cl * 1000:.0f} ms, stop rc {rc} in {res["stop"][1]:.1f} s, '
               f'loss line {loss}, read-back {"IDENTICAL" if not gone else "SHORT/DIFFERENT (%d bytes)" % len(got)}'

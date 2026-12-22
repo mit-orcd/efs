@@ -1990,6 +1990,7 @@ test-long: all $(TEST_SPECIAL_BINS) test-fault-units
 	python3 tests/test_k130_rewrite_after_span.py
 	python3 tests/test_k130_leader_change.py
 	python3 tests/test_k441_lock_release.py
+	python3 tests/test_k441_stop_close.py
 	python3 tests/test_k225_patched_image.py
 	python3 tests/test_k133_orphan_bodies.py
 	python3 tests/test_k150_live_collect.py
