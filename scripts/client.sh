@@ -213,21 +213,43 @@ start_strace() {
 cd "$(dirname "$0")/.."
 
 # True if kernel still has this path mounted (works even when stat → ENOTCONN).
+# K452: the mount path without a FUSE call. Symlinks are resolved in the parent directory only (as efs-fuse resolves the
+# mount point at start); a symlink as the last component is not followed: that lstat would be a getattr of the mount.
+mount_path_nofuse() {
+    python3 -c 'import os,sys;d,b=os.path.split(os.path.normpath(os.path.abspath(sys.argv[1])));print(os.path.join(os.path.realpath(d),b))' "$1" 2>/dev/null || echo "$1"
+}
 is_listed_mount() {
     local mnt=$1
-    # Canonicalize for /proc/mounts compare when possible; fall back to literal.
-    local abs=$mnt
-    if command -v realpath >/dev/null 2>&1; then
-        abs=$(realpath -m "$mnt" 2>/dev/null || echo "$mnt")
-    fi
-    awk -v m="$abs" -v m2="$mnt" '
+    # K452: lexical only (as efs-fuse --stop): realpath/stat of a mount whose members have no leader waits for one.
+    local abs
+    abs=$(mount_path_nofuse "$mnt")
+    # /proc/mounts writes space, tab, newline and backslash as \040 \011 \012 \134.
+    m="$abs" m2="$mnt" awk '
         BEGIN { found = 0 }
         {
-            # /proc/mounts escapes spaces as \040, etc.; compare raw for our paths.
-            if ($2 == m || $2 == m2) found = 1
+            p = $2
+            gsub(/\\040/, " ", p); gsub(/\\011/, "\t", p); gsub(/\\012/, "\n", p); gsub(/\\134/, "\\", p)
+            if (p == ENVIRON["m"] || p == ENVIRON["m2"]) found = 1
         }
         END { exit found ? 0 : 1 }
     ' /proc/mounts 2>/dev/null
+}
+
+# K452: the mount point the argument names. A symlink to a mount is not in the mount table itself; follow it with
+# readlink(), which makes no FUSE call on a path that is not a mount point. A loop ends with a failure.
+resolve_mount_arg() {
+    local p target n
+    p=$(mount_path_nofuse "$1")
+    for n in $(seq 40); do
+        if is_listed_mount "$p" || ! target=$(readlink -- "$p"); then
+            printf '%s\n' "$p"
+            return 0
+        fi
+        case $target in /*) ;; *) target=$(dirname -- "$p")/$target ;; esac
+        p=$(mount_path_nofuse "$target")
+    done
+    echo "ERROR: too many levels of symbolic links: $1" >&2
+    return 1
 }
 
 cmd_stop() {
@@ -240,7 +262,8 @@ cmd_stop() {
         echo "Usage: $0 stop [--force-discard] <mount-path>" >&2
         exit 1
     fi
-    local mnt=$1
+    local mnt
+    mnt=$(resolve_mount_arg "$1") || exit 1
 
     # A process still using the mount (open file, cwd or root) would lose it:
     # between two writes there may be nothing pending, so the drain below
@@ -251,7 +274,7 @@ cmd_stop() {
         local users
         users=$(python3 - "$mnt" <<'PY'
 import os, sys
-mnt = os.path.realpath(sys.argv[1])
+mnt = sys.argv[1]  # K452: already resolved without a FUSE call (mount_path_nofuse)
 found = []
 for pid in os.listdir('/proc'):
     if not pid.isdigit() or int(pid) == os.getpid():
@@ -290,7 +313,7 @@ PY
     # Do not trust [ -e ] / [ -d ]: a dead FUSE mount returns ENOTCONN and
     # those tests look like "does not exist" even though /proc/mounts lists it.
     local listed=0
-    if is_listed_mount "$mnt" || mountpoint -q "$mnt" 2>/dev/null; then
+    if is_listed_mount "$mnt"; then  # K452: no mountpoint -q here (it stats the mount)
         listed=1
     fi
 
@@ -335,7 +358,7 @@ PY
         fusermount3 -u "$mnt" 2>/dev/null || umount "$mnt" 2>/dev/null || true
     fi
 
-    if is_listed_mount "$mnt" || mountpoint -q "$mnt" 2>/dev/null; then
+    if is_listed_mount "$mnt"; then  # K452: /proc/mounts only; no call that touches the mount
         ./efs-fuse --resume "$mnt" || true
         echo "ERROR: still mounted: $mnt" >&2
         echo "Stop did not detach; mutation admission resumed. Use stop --force-discard only to accept loss." >&2

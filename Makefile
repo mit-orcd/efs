@@ -1910,6 +1910,7 @@ test-long: all $(TEST_SPECIAL_BINS) test-fault-units
 	python3 tests/test_k392_mounted.py
 	python3 tests/test_k432_k425_mounted.py k432
 	python3 tests/test_k431_fenced_stop.py
+	python3 tests/test_k452_stop_leaderless.py
 	python3 tests/test_k432_k425_mounted.py k425 50
 	python3 tests/test_k432_k425_mounted.py lazy
 	python3 tests/test_k432_k425_mounted.py race 20
