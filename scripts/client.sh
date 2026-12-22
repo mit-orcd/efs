@@ -339,7 +339,7 @@ PY
         fusermount3 -u "$mnt" 2>/dev/null || umount "$mnt" 2>/dev/null || true
     fi
 
-    if is_listed_mount "$mnt" || mountpoint -q "$mnt" 2>/dev/null; then
+    if is_listed_mount "$mnt"; then  # K452: /proc/mounts only; no call that touches the mount
         ./efs-fuse --resume "$mnt" || true
         echo "ERROR: still mounted: $mnt" >&2
         echo "Stop did not detach; mutation admission resumed. Use stop --force-discard only to accept loss." >&2

@@ -66,6 +66,8 @@ def main():
             bad.append(f'{name} did not return inside {BOUND_S * k.SLOW:.0f} s: the stop request did not reach the mount')
         elif rc != 0:
             bad.append(f'{name} returned {rc}: {out.strip()[-300:]}')
+        elif secs > 5:
+            bad.append(f'{name} took {secs:.1f} s: it waited for something (efs-fuse --stop takes ~0 s)')
         a.p.send_signal(signal.SIGTERM)
         for i in (2, 3):
             c.start(i)
