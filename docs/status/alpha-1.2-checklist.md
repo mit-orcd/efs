@@ -23,8 +23,8 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K404](k/K404.md) | FIXED | no | Dec 14 row placement | Log the selected RDMA device and fallback in member and mount logs. |
 | [K412](k/K412.md) | OPEN | no | D164 | the red; then a barrier-free time-only record published with the next REPORT on times-fix's age mechanism (age 0 = member's now), after times-fix lands; a client-clock stamp is not a fix (K376). |
 | [K417](k/K417.md) | OPEN | no | D164 | the caller map naming the wait for each tier; no fix before that. |
-| [K423](k/K423.md) | OPEN | no | D164 | pack on arrival or pace small creates to the packer; the ENOSPC case shown on a mount; conditions per figure. |
-| [K425](k/K425.md) | OPEN | no | D164 | a reproducer (umount, then mount at once, in a loop) and the fix, either in efs_stop_start or by umount waiting for the exit. |
+| [K423](k/K423.md) | FIXED | no | D164 | pack on arrival or pace small creates to the packer; the ENOSPC case shown on a mount; conditions per figure. |
+| [K425](k/K425.md) | FIXED | no | D164 | a reproducer (umount, then mount at once, in a loop) and the fix, either in efs_stop_start or by umount waiting for the exit. |
 | [K429](k/K429.md) | OPEN | no | D164 | bounded, paced retry with a cell counting retries per second under a permanent admit failure (red-before on base). |
 | [K435](k/K435.md) | OPEN | no | Fable, Dec 21 | seal files counted after many mounts, then removed under a proof that no late PUT of the session can arrive. |
 
@@ -43,7 +43,7 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K109](k/K109.md) | VERIFY | no | D164 | The S2 method gate with clean unmounts during the stall at production caps; distinct hosts (the fix ran on xorinox with three private members on loopback). |
 | [K113](k/K113.md) | VERIFY | no | D164 | 512 MiB snapshot window, distinct hosts, RDMA; whether a member converges while the leader moves to newer images (a late ack for an older one is dropped); FAIL: K119. |
 | [K122](k/K122.md) | VERIFY | no | D164 | Check sticky g_wb.err and refusal visibility in a mounted test and identify the multi8 writer wait. Carries an Alpha 1.0 release-note line. |
-| [K130](k/K130.md) | VERIFY | no | D164 | Mounted cell owed (reachability unproven): a leader change during the first REPORT pull. The first REPORT of a rewrite should carry the right base (fsync 5.3 ms against 2.0 ms). |
+| [K130](k/K130.md) | VERIFIED | no | D164 | Mounted cell owed (reachability unproven): a leader change during the first REPORT pull. The first REPORT of a rewrite should carry the right base (fsync 5.3 ms against 2.0 ms). |
 | [K170](k/K170.md) | VERIFY | no | D164 | Truncate ENOMEM site not located at d86d58e98: the cell first locates it or drops the claim. Candidate run, ior shape. At the deadline write() EAGAIN, fsync()/close() EIO. NUL bytes: K191. |
 | [K217](k/K217.md) | VERIFY | no | D164 | the give-up is hook-forced (real stuck flush not provoked); a given-up multi-chunk set and a revoked delegation (K236) need own cases. K201: failed bytes below size. |
 | [K220](k/K220.md) | VERIFY | no | D164 | 4 KiB by 8 processes: non-root 0.942 of uid 0, the held-mode read takes `idx_mu` per write(); decide after K224 changes that lock. A mount by real root. Limit: a root remount removing nosuid. |
@@ -66,7 +66,7 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K397](k/K397.md) | OPEN | no | D164 | K395's cause (this row's EIO); the retry figures for the title's minutes; the overshoot past 30 s goes to K417. |
 | [K399](k/K399.md) | VERIFY | no | D164 | the mounted face (no hook yet) and the effect on K367 after. |
 | [K426](k/K426.md) | FIXED | no | D164 | rerun test_b6_room_claimant alone in a loop on one host to get the rate; trace which claim succeeded and whether the bytes fit. |
-| [K427](k/K427.md) | OPEN | no | D164 | the path K89's fix does not cover, or a regression; per-call samples, and leader placement held the same between TCP and RDMA. |
+| [K427](k/K427.md) | FIXED | no | D164 | the path K89's fix does not cover, or a regression; per-call samples, and leader placement held the same between TCP and RDMA. |
 
 ## Limits documented in 1.0 and follow-up
 
@@ -108,17 +108,17 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | Row | State | Blocks alpha | Release basis | Close when |
 |---|---|---|---|---|
 | [K430](k/K430.md) | FIXED | no | K-row Owed (D164) | Use an operation bound for the timing-sensitive test, with a red-before on a slowed disk and a verdict on the G reference host. |
-| [K433](k/K433.md) | OPEN | no | K-row Owed (D164) | Fix G part 1 group selection and fault builds in the test runner after the gate freeze, using the original G part 1 failure as the red-before. Investigate why two-way sanitizer execution gives little speedup. |
+| [K433](k/K433.md) | FIXED | no | K-row Owed (D164) | Fix G part 1 group selection and fault builds in the test runner after the gate freeze, using the original G part 1 failure as the red-before. Investigate why two-way sanitizer execution gives little speedup. |
 | [K434](k/K434.md) | FIXED | no | Fable, Dec 21 | A red run of the tool on a cluster, then read the reply with its real structure. |
 | [K436](k/K436.md) | OPEN | no | Fable, Dec 21 | Print the batch time and the frames per batch under names that say so, with a red case first. Needed before any 1.4 transport comparison. |
 | [K437](k/K437.md) | FIXED | no | Fable, Dec 21 | Every refused fault in efs-bench prints its BENCH_FAIL line, or the test reads the exit code alone; red case first. |
 | [K439](k/K439.md) | OPEN | no | Fable, Dec 22 | write() never returns EBUSY on a regular file: wait for the unit's discard, EIO with a line at the progress bound; on K403's branch |
-| [K440](k/K440.md) | OPEN | no | Fable, Dec 22 | unmount does not wait on the open-retry worker's 100 ms sleep: wake on append due or stop |
+| [K440](k/K440.md) | FIXED | no | Fable, Dec 22 | unmount does not wait on the open-retry worker's 100 ms sleep: wake on append due or stop |
 | [K441](k/K441.md) | CLOSED | no | Fable, Dec 22 | stated limit (P50): NOFLUSH would keep record locks after close(), red 5 of 5 |
 | [K442](k/K442.md) | CLOSED | no | Fable, Dec 22 | not a defect: the fixture killed the client mid-unmount; D150/K402 |
 | [K443](k/K443.md) | OPEN | no | Fable, Dec 22 | statfs's f_bavail never exceeds what fsync() can store: the backing guard taken into account |
 | [K444](k/K444.md) | OPEN | no | Fable, Dec 22 | an unmount that waits prints what it waits for when the wait starts and on each change |
-| [K446](k/K446.md) | OPEN | no | Fable, Dec 22 | a fenced mount's read() returns EIO, also on a descriptor opened before the fence (D92) |
-| [K447](k/K447.md) | OPEN | no | Fable, Dec 22 | role and term change records are never dropped by the telemetry queue |
+| [K446](k/K446.md) | FIXED | no | Fable, Dec 22 | a fenced mount's read() returns EIO, also on a descriptor opened before the fence (D92) |
+| [K447](k/K447.md) | FIXED | no | Fable, Dec 22 | role and term change records are never dropped by the telemetry queue |
 | [K448](k/K448.md) | OPEN | no | Fable, Dec 22 | four test-long cells fit their rows on every gate host, or the host's sync floor is in the row text |
 | [K449](k/K449.md) | OPEN | no | Fable, Dec 22 | a call meeting a hung but connected member learns within about an election time, not 5 s |
