@@ -559,6 +559,9 @@ to PASS. See the [open defects](../release-notes/alpha-1.0.md#open-defects-and-k
 | A packed segment loses two fragments | No rebuild source is left; the segment is reported, never healed | `Protection: LOST: U packed segments lost two or more fragments`, `Degraded segments: … unrecoverable=U`; the files in it read `EIO` until they are rewritten or removed, which retires the mark |
 | Sudden power loss | Not qualified (W71, deferred); the restart is unclean as above | Unknown durability; then as above |
 
+While a metadata group does not answer, `open()` and `stat()` return `EIO` after about 30 s (before K465: after 10 to
+18 s).
+
 There is no automatic repair beyond rebuild on return, no indication of
 degraded state on the mount itself (only in `status` and the client log), no
 two-loss protection on any cluster size, and a stripe that `fsync` left on two

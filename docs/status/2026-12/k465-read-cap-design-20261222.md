@@ -53,6 +53,20 @@ differently.
 The list of unbounded read callers in FUSE was found by grep, not traced call by call. Internal reads with no
 deadline (not a program's call) now also wait up to 30 s.
 
+## Internal reads that now wait up to 30 s (from source)
+
+Every caller of the changed reads outside `inode_rpc.c` was listed, and checked for a deadline or scope and for what
+it holds. No session or lease thread calls one. Read workers run under their read's deadline; rename, unlink and link
+under their own; a synchronous REPORT under its 8 s. Two paths have no deadline and are waited for:
+
+| path | held or blocked | who waits |
+|---|---|---|
+| background REPORT (`write.c`, `!sync`), the repair `getattr` for a chunk record with no staged row | the file's REPORT publication slot; the snapshot locks are already dropped | `fsync()` and `close()` of that file, each within its own bound; unmount, which joins the thread |
+| dcache reclaim thread, `dcache_retire_gone()` after a PUT failed `NOT_FOUND`, `STALE` or `QUOTA` | no cache lock; the one reclaim thread is busy | work that needs reclaimed buffers |
+
+Both waited up to about 17 s before; the bound is longer, the shape is the same. Both need a group that does not
+answer at the same moment. Not reproduced.
+
 ## Behind one directory
 
 With a 30 s end each, N calls waiting one behind another can take N x 30 s, worse than the 88 s seen for five opens.
