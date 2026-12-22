@@ -46,7 +46,7 @@ def main():
             c.stop(i)   # member 1 alone: a voter with no majority, so no leader
         t0 = time.monotonic()
         a.p.send_signal(signal.SIGTERM)   # as the K234 run stopped its mount; --stop first stats the mount, which waits for the leader too
-        pat = r'efs-fuse: unmount: (?:session end )?waiting for .*$'
+        pat = r'efs-fuse: unmount: (?:drain|session end) waiting for .*$'   # the line names which of the two waits runs
         end = time.monotonic() + FROZEN_S * k.SLOW
         while time.monotonic() < end and a.p.poll() is None and not re.search(pat, a.text(), re.M):
             time.sleep(0.2)
@@ -57,13 +57,24 @@ def main():
             print('REC', l, flush=True)
         if not lines:
             bad.append('no "unmount: waiting for" line while the unmount waited for a leader')
+        # K442's invariant on the path where the session end gives up after its own 15 s (rc=-15) with the members still down:
+        # the mount exits non-zero and prints one line naming the session uuid and the fence command the operator runs.
+        uuid = re.search(r'session uuid=([0-9a-f]{32})', a.text()).group(1)
+        try:
+            a.p.wait(timeout=60 * k.SLOW)
+        except subprocess.TimeoutExpired:
+            bad.append('the unmount did not give up within 60 s with the members down')
+        print(f'REC exit {a.p.returncode} with the members still down', flush=True)
+        opline = [l for l in a.text().splitlines() if uuid in l and re.search(r'raft-session \S+ fence ' + uuid, l)]
+        print(f'REC operator line(s) naming the uuid and the fence command: {len(opline)}', flush=True)
+        for l in opline:
+            print('REC', l[:400], flush=True)
+        if a.p.returncode in (0, None):
+            bad.append(f'exit {a.p.returncode} after a session end that gave up: want non-zero (K442)')
+        if len(opline) != 1:
+            bad.append(f'{len(opline)} lines name the session uuid and the fence command, want 1 (K442)')
         for i in (2, 3):
             c.start(i)   # same store, same endpoint
-        try:
-            a.p.wait(timeout=300 * k.SLOW)
-        except subprocess.TimeoutExpired:
-            bad.append('the unmount did not end after the members continued')
-        print(f'REC exit {a.p.returncode}', flush=True)   # recorded: the session end gives up after its own 15 s bound (unclean), not asserted
         c.wait_members((1, 2, 3), 3, timeout=120)
         b = k.Mount(c, 2, 'b')
         if (b.path / 'f').read_bytes() != data:
