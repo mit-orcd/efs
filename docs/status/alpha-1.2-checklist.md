@@ -136,3 +136,4 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K461](k/K461.md) | OPEN | no | fable, Dec 22 | a new leader may prepare full images again and again and send none; red unit owed |
 | [K462](k/K462.md) | OPEN | no | fable, Dec 22 | new small files of one directory use one of 4 or 7 of 14 drives per member (1.1) |
 | [K463](k/K463.md) | OPEN | no | fable, Dec 22 | a bound for the metadata block cache of the whole store; alpha 1.4, measurement first |
+| [K464](k/K464.md) | OPEN | no | fable, Dec 22 | The unmount total also counts the chunks fsync() marks; red unit first. |
