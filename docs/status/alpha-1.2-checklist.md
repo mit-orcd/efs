@@ -116,3 +116,4 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K440](k/K440.md) | OPEN | no | Fable, Dec 22 | unmount does not wait on the open-retry worker's 100 ms sleep: wake on append due or stop |
 | [K441](k/K441.md) | OPEN | no | Fable, Dec 22 | close() of a read-only descriptor returns at once: no wait for another descriptor's REPORT |
 | [K442](k/K442.md) | OPEN | yes | Fable, Dec 22 | an orderly unmount ends its session before exit, or exits non-zero naming the session and the fence command |
+| [K443](k/K443.md) | OPEN | no | Fable, Dec 22 | statfs's f_bavail never exceeds what fsync() can store: the backing guard taken into account |

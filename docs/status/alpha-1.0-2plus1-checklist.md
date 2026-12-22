@@ -566,8 +566,9 @@ Historical October 22 legend (retained):
 | K440 | unmount waits up to 100 ms for the open-retry worker's sleep before the mount process exits | client, latency | OPEN | no | [K440](k/K440.md) |
 | K441 | close() of a read-only descriptor waits for another descriptor's pending publication of the file | client, latency | OPEN | no | [K441](k/K441.md) |
 | K442 | an orderly unmount over a slow network exits without ending its session: other mounts' stat() returns EIO after 30 s per call until an operator fences it | client, unmount, session | OPEN | yes | [K442](k/K442.md) |
+| K443 | near a full backing file system statfs() (df) reports the quota's remainder as free while fsync() and close() return ENOSPC | client, statfs, capacity | OPEN | no | [K443](k/K443.md) |
 
-Current counts: 19 FIXED / 241 VERIFIED / 33 VERIFY / 13 CLOSED / 9 DECIDED / 127 OPEN (442 rows).
+Current counts: 19 FIXED / 241 VERIFIED / 33 VERIFY / 13 CLOSED / 9 DECIDED / 128 OPEN (443 rows).
 <!-- K-REGISTER:END -->
 
 
