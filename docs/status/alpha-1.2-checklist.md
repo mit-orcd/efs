@@ -133,3 +133,5 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K458](k/K458.md) | OPEN | no | coordinator, Dec 22 | stat() can show the old mode for 50 ms after another mount's chmod(); red on devel |
 | [K459](k/K459.md) | OPEN | no | fable, Dec 22 | fsync() keeps returning EIO on a growing file after its kept bytes were stored; red cells kept, below-read |
 | [K460](k/K460.md) | OPEN | no | fable, Dec 22 | a mount keeps up to 62 connections per member; bounded by use, idle ones returned (1.1) |
+| [K461](k/K461.md) | OPEN | no | fable, Dec 22 | a new leader may prepare full images again and again and send none; red unit owed |
+| [K462](k/K462.md) | OPEN | no | fable, Dec 22 | small new files of one directory land on one drive per member (1.1) |

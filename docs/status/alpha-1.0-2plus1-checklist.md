@@ -568,7 +568,7 @@ Historical October 22 legend (retained):
 | K442 | CLOSED, not a defect: a mount killed by the test fixture during a leaderless unmount wait left its session active (D150/K402) | client, unmount, session | CLOSED | no | [K442](k/K442.md) |
 | K443 | near a full backing file system statfs() (df) reports the quota's remainder as free while fsync() and close() return ENOSPC | client, statfs, capacity | FIXED | no | [K443](k/K443.md) |
 | K444 | an unmount waiting for a metadata leader prints nothing: an operator cannot tell a wait from a hang | client, unmount, diagnostics | FIXED | no | [K444](k/K444.md) |
-| K445 | sequential write throughput tracks the metadata journal: about 3.6 durable put-ticket admissions per MiB at about 2 per log entry; one mount 530 to 620 MiB/s on three drives, writers adding almost nothing | client and server, sequential write throughput, ticket admission; alpha 1.1 | OPEN | no | [K445](k/K445.md) |
+| K445 | sequential write throughput tracks the metadata journal: about 3.6 durable put-ticket admission log entries per MiB at about 2 per log entry; one mount 530 to 620 MiB/s on three drives, writers adding almost nothing | client and server, sequential write throughput, ticket admission; alpha 1.1 | OPEN | no | [K445](k/K445.md) |
 | K446 | read() on a mount that knows it is fenced still returns data (the other mount's current bytes) instead of EIO, on descriptors opened before the fence | client, fencing, read path | FIXED | no | [K446](k/K446.md) |
 | K447 | role and term change records can be dropped by the telemetry queue (trylock, full queue), leaving a member's log without them | server, telemetry, diagnostics | FIXED | no | [K447](k/K447.md) |
 | K448 | four test-long cells run about three times their budget rows on fcstor hosts, on devel and branches alike | tests, gate timing | CLOSED | no | [K448](k/K448.md) |
@@ -584,8 +584,10 @@ Historical October 22 legend (retained):
 | K458 | stat() on one mount can return the old mode for up to 50 ms after another mount's chmod() returned | client attribute memo (src/client/efs_fuse/getattr.c) | OPEN | no | [K458](k/K458.md) |
 | K459 | after a give-up past the published size of a growing file, fsync() goes on returning EIO after the kept bytes were stored | client, write-back error state after a give-up | OPEN | no | [K459](k/K459.md) |
 | K460 | one mount keeps 14 to 62 connections to each member, so 66 to 290 mounts fill a member's 4,096 | client connection pool (src/client/node_cache.c) | OPEN | no | [K460](k/K460.md) |
+| K461 | a new leader without a file for its snapshot point can prepare a full image again and again while writes go on, and send none | Raft snapshot export | OPEN | no | [K461](k/K461.md) |
+| K462 | the first fragments of all new files in one directory go to the same drive of a member until it is 64 MiB ahead | storage engine, choice of the drive for a new fragment | OPEN | no | [K462](k/K462.md) |
 
-Current counts: 30 FIXED / 248 VERIFIED / 27 VERIFY / 16 CLOSED / 9 DECIDED / 130 OPEN (460 rows).
+Current counts: 30 FIXED / 248 VERIFIED / 27 VERIFY / 16 CLOSED / 9 DECIDED / 132 OPEN (462 rows).
 <!-- K-REGISTER:END -->
 
 
