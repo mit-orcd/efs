@@ -29,6 +29,18 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+## D184 — The metadata database runs by itself first, then it is filled, then optimized (user, Dec 22)
+
+The user, Dec 22, to fable, passed on to the coordinator, on whether the 2^32 planning figures become gates: "i think we first need to extract the database so it can run by itself and then we can optimized it that includes checking wehtehr it can handle 2^32 elements. in fact, optimzing it and profiling we should do when it's really full".
+
+fable's reading, marked as such:
+
+- Order of the metadata track: the standalone start (D173), then filling the store up to 2^32 items per node (D178), then profiling and optimizing the full store.
+- The figures in section 6 of the [metadata database design](2026-12/metadata-database-design-20261222.md) stay planning targets, not gates.
+- No metadata performance fix is chosen from runs on an empty store. [K360](k/K360.md), [K368](k/K368.md), [K362](k/K362.md) and [K463](k/K463.md) wait for the filled store. [K352](k/K352.md) does not wait: it is a correctness limit on the way to a full store.
+- Defects keep their order; D173 takes the place after [K456](k/K456.md).
+- The tracing overhead figures for 1.3 were not part of the answer; they stay planning figures.
+
 ## D183 — Astra finds evidence and measures; code changes go to the tech lead (user, Dec 22)
 
 The user, Dec 22, to fable, passed on to the coordinator: "i changed my mind, i want astra to continue finding evidence and do measurements or graphify analysis, but code changes, pass them on to tech lead."
