@@ -680,8 +680,9 @@ static void *heartbeat_thread(void *arg)
 
         /* K423: a peer's `used` in this table is set only by HELLO, so the pack leader (packer.c pk_used_frac) never
          * saw a full member and K147's age shrink never fired. Announce the local `used` to every peer, as a
-         * relayed HELLO (no receiver re-relays), when it crosses 50% or 80% of the quota in either direction. */
-        int band = !lquota ? 0 : lused * 10 >= lquota * 8 ? 2 : lused * 2 >= lquota ? 1 : 0;
+         * relayed HELLO (no receiver re-relays), when it crosses the packer's two quota fractions (EFS_PACK_SPACE_*_PCT) in either direction. */
+        int band = !lquota ? 0 : lused * 100 >= lquota * EFS_PACK_SPACE_FULL_PCT ? 2
+                 : lused * 100 >= lquota * EFS_PACK_SPACE_START_PCT ? 1 : 0;
         if (band != used_band) {
             efs_telemetry_log(0, "heartbeat: used %llu of quota %llu, band %d -> %d: HELLO to the peers\n",
                     (unsigned long long)lused, (unsigned long long)lquota, used_band, band);
