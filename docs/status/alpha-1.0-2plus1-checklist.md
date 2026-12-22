@@ -259,7 +259,7 @@ Historical October 22 legend (retained):
 | K133 | Stores grow without bound while mounted clients rewrite one chunk | server, storage / collection of rejected and replaced objects | VERIFIED | yes | [K133](k/K133.md) |
 | K134 | A writer is starved beside a continuous utimens loop on its file | client, metadata / fairness between a publication and a metadata transaction | VERIFIED | no | [K134](k/K134.md) |
 | K135 | A refused full-chunk PUT leaves its cache entry clean, never retried | client, data safety / write-back cache | VERIFIED | yes | [K135](k/K135.md) |
-| K136 | An apply reads the other Raft group: members diverge at one index | server, metadata / replicated state machine determinism | VERIFY | no | [K136](k/K136.md) |
+| K136 | An apply reads the other Raft group: members diverge at one index | server, metadata / replicated state machine determinism | VERIFIED | no | [K136](k/K136.md) |
 | K137 | Two mounts appending to shared files stall and fail with EIO | client, metadata / append reservation between two sessions | VERIFIED | yes | [K137](k/K137.md) |
 | K138 | Unlink or rmdir racing the start of a directory split returns EIO once | server, metadata / directory split | VERIFIED | no | [K138](k/K138.md) |
 | K139 | A member deletes a fragment for any well-formed ticket from any peer | server, storage / trust of orphan delete requests | VERIFIED | yes | [K139](k/K139.md) |
@@ -496,7 +496,7 @@ Historical October 22 legend (retained):
 | K370 | fsync() returns EIO for data that is stored, because the client's report lookup is skipped once the send has used the whole 30 s | Client publication (report resolve after a slow send); found under K342; alpha 1.3 (the user, Dec 13) | OPEN | no | [K370](k/K370.md) |
 | K371 | a metadata leader under memory pressure steps down and no member campaigns: the group has no leader for 35-46 s | Server Raft leadership under store back-pressure; blocks alpha 1.0 only if the K342 rerun shows memory pressure without an injected fault; found by the K369 forced storm (Dec 13); alpha 1.1 with the storage engine's overload behaviour unless the rerun makes it a 1.0 blocker | OPEN | no | [K371](k/K371.md) |
 | K372 | open(O_CREAT/O_EXCL) returns EBUSY after 30 s and the file may appear later | Client errno mapping for a create refused under store back-pressure; blocks alpha 1.0 with K371 if the rerun shows it; found by the K369 forced storm (Dec 13); alpha 1.0 if the mapping is a one-line change | VERIFIED | yes | [K372](k/K372.md) |
-| K373 | efs_meta_apply_epoch_fence writes a 66th batch item into a 65-entry stack array (simulator and unit tests only) | Server metadata apply, memory safety; reached only by the simulator and unit tests, not by efsd; found by ASan on the K369 branch's KV unit set (Dec 13), present on devel | VERIFY | no | [K373](k/K373.md) |
+| K373 | efs_meta_apply_epoch_fence writes a 66th batch item into a 65-entry stack array (simulator and unit tests only) | Server metadata apply, memory safety; reached only by the simulator and unit tests, not by efsd; found by ASan on the K369 branch's KV unit set (Dec 13), present on devel | VERIFIED | no | [K373](k/K373.md) |
 | K374 | st_mtime of a file written on one mount moves to the time another mount first looks at it, with no write in between | Client write path, file times; found by the partial-chunk visibility probe on xefs2, devel 5cf6f7df4 (Dec 13) | OPEN | no | [K374](k/K374.md) |
 | K375 | unlink() retried with the file's current identity after a stale refusal returns EIO once in test_k126_victim (K363 head, intel2) | Server namespace, unlink retry; seen once under test-long load | OPEN | no | [K375](k/K375.md) |
 | K376 | truncate() stores the client's wall clock as st_mtime, so a client whose clock runs ahead makes later writes leave st_mtime unchanged | Client setattr and member apply, file times; from source by the K374 session (Dec 13), not run | OPEN | no | [K376](k/K376.md) |
@@ -543,7 +543,7 @@ Historical October 22 legend (retained):
 | K417 | calls return their error later than the 30 s budget: stat() via the view path after 37-60 s, fsync() after 33.5-36.7 s | client call bounds (D64) | OPEN | no | [K417](k/K417.md) |
 | K418 | a MANIFEST cut at a line boundary or with a damaged sequence number opens as a shorter list, and the member unlinks the omitted segment files | metadata store start-up (src/kv/kv_lsm.c), stored data | VERIFIED | yes | [K418](k/K418.md) |
 | K419 | efs-bench in network mode is refused by every member: it sends BENCH_PUT without a connection declaration | tools (src/bench/efs_bench.c), protocol declaration gate | CLOSED | no | [K419](k/K419.md) |
-| K420 | the peer pool refuses a peer in cooldown before looking at connections already open to it | server forwarding, connection pool (src/common/peer_pool.c) | OPEN | no | [K420](k/K420.md) |
+| K420 | the peer pool refuses a peer in cooldown before looking at connections already open to it | server forwarding, connection pool (src/common/peer_pool.c) | FIXED | no | [K420](k/K420.md) |
 | K421 | the client follows a NOT_PRIMARY hint with no pause, so two members naming each other loop at network speed | client routing (src/client/inode_rpc.c rpc_send_recv_shard) | OPEN | no | [K421](k/K421.md) |
 | K422 | a file of 16 KiB + 1 B to 64 KiB takes three 69,632 B fragment files, 3.19 to 12.7 times its size; the second data fragment is all zeros | data layout, small files above the packing threshold | OPEN | no | [K422](k/K422.md) |
 | K423 | a burst of small files takes up to 26 times its settled space until the packer catches up, so write() or close() can meet ENOSPC or a quota that the settled data would fit | space accounting, small-file packing lag | FIXED | no | [K423](k/K423.md) |
@@ -568,7 +568,7 @@ Historical October 22 legend (retained):
 | K442 | CLOSED, not a defect: a mount killed by the test fixture during a leaderless unmount wait left its session active (D150/K402) | client, unmount, session | CLOSED | no | [K442](k/K442.md) |
 | K443 | near a full backing file system statfs() (df) reports the quota's remainder as free while fsync() and close() return ENOSPC | client, statfs, capacity | FIXED | no | [K443](k/K443.md) |
 | K444 | an unmount waiting for a metadata leader prints nothing: an operator cannot tell a wait from a hang | client, unmount, diagnostics | FIXED | no | [K444](k/K444.md) |
-| K445 | sequential write throughput tracks the metadata journal: about 3.6 durable put-ticket admissions per MiB at about 2 per log entry; one mount 530 to 620 MiB/s on three drives, writers adding almost nothing | client and server, sequential write throughput, ticket admission; alpha 1.1 | OPEN | no | [K445](k/K445.md) |
+| K445 | sequential write throughput tracks the metadata journal: about 3.6 durable put-ticket admission log entries per MiB at about 2 per log entry; one mount 530 to 620 MiB/s on three drives, writers adding almost nothing | client and server, sequential write throughput, ticket admission; alpha 1.1 | OPEN | no | [K445](k/K445.md) |
 | K446 | read() on a mount that knows it is fenced still returns data (the other mount's current bytes) instead of EIO, on descriptors opened before the fence | client, fencing, read path | FIXED | no | [K446](k/K446.md) |
 | K447 | role and term change records can be dropped by the telemetry queue (trylock, full queue), leaving a member's log without them | server, telemetry, diagnostics | FIXED | no | [K447](k/K447.md) |
 | K448 | four test-long cells run about three times their budget rows on fcstor hosts, on devel and branches alike | tests, gate timing | CLOSED | no | [K448](k/K448.md) |
@@ -584,8 +584,10 @@ Historical October 22 legend (retained):
 | K458 | stat() on one mount can return the old mode for up to 50 ms after another mount's chmod() returned | client attribute memo (src/client/efs_fuse/getattr.c) | OPEN | no | [K458](k/K458.md) |
 | K459 | after a give-up past the published size of a growing file, fsync() goes on returning EIO after the kept bytes were stored | client, write-back error state after a give-up | OPEN | no | [K459](k/K459.md) |
 | K460 | one mount keeps 14 to 62 connections to each member, so 66 to 290 mounts fill a member's 4,096 | client connection pool (src/client/node_cache.c) | OPEN | no | [K460](k/K460.md) |
+| K461 | a new leader without a file for its snapshot point can prepare a full image again and again while writes go on, and send none | Raft snapshot export | OPEN | no | [K461](k/K461.md) |
+| K462 | new files of one directory use only some of a member's drives (one of 4, 7 of 14) until those are 64 MiB ahead | storage engine, choice of the drive for a new fragment | OPEN | no | [K462](k/K462.md) |
 
-Current counts: 29 FIXED / 246 VERIFIED / 29 VERIFY / 16 CLOSED / 9 DECIDED / 131 OPEN (460 rows).
+Current counts: 30 FIXED / 248 VERIFIED / 27 VERIFY / 16 CLOSED / 9 DECIDED / 132 OPEN (462 rows).
 <!-- K-REGISTER:END -->
 
 
