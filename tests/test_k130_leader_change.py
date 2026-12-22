@@ -17,10 +17,10 @@ members up) breaks the invariant of K130 (a write must not get EIO on a healthy 
 On a mismatch with fsync() 0 the inode's metadata (raft-getattr, raft-getchunks) is printed before any loss claim.
 K130_ROUNDS (default 1) rounds per mode (reading the leaders with member 2 halted costs about 32 s: status probes the halted member). Skipped (NOTRUN) without FUSE.
 """
-import datetime, errno, os, re, signal, subprocess, sys, tempfile, threading, time
+import datetime, errno, json, os, re, signal, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 import k33_daemons
-from k33_daemons import Cluster, Mount, fuse_ok, mgmt, payload, place_leaders, SLOW
+from k33_daemons import Cluster, Mount, fuse_ok, payload, place_leaders, SLOW
 
 if not fuse_ok():
     print('K130 leader change during the REPORT pull: NOTRUN (FUSE unavailable)')
@@ -40,6 +40,26 @@ work = Path(tempfile.mkdtemp(prefix='efs-k130l-', dir=os.environ.get('TMPDIR')))
 env = {k: v for k, v in os.environ.items() if not k.startswith(('EFS_FAULT_', 'EFS_TEST_'))}
 c = Cluster(work, 'k130l', [1, 2, 3], env)
 bad = []
+
+# efs-mgmt runs from a helper started now, before any mount is open. A process this test spawned while its own descriptor on
+# the held file was open closed that descriptor at exec, a non-last close: FUSE_FLUSH, which queues behind the held REPORT on the
+# inode's append stripe (src/client/efs_fuse/append.c:220), so the spawn waited the whole hold (8 s) for the harness, not the member.
+_HELPER = ('import json,subprocess,sys\n'
+           'for l in sys.stdin:\n'
+           '    a,e=json.loads(l)\n'
+           '    p=subprocess.run(a,capture_output=True,text=True,env=e,timeout=60)\n'
+           '    print(json.dumps([p.returncode,p.stdout+p.stderr]),flush=True)\n')
+_helper = subprocess.Popen([sys.executable, '-c', _HELPER], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, close_fds=True)
+_helper_mu = threading.Lock()
+import atexit; atexit.register(_helper.stdin.close)
+
+
+def mgmt(env, *args):
+    with _helper_mu:
+        _helper.stdin.write(json.dumps([[str(k33_daemons.MGMT), *args], env]) + '\n')
+        _helper.stdin.flush()
+        rc, out = json.loads(_helper.stdout.readline())
+    return rc, out
 
 
 def leaders_off(old, timeout=30):
@@ -243,7 +263,7 @@ def round_(a, b, mode, k):
             once = True  # recorded, not asserted: a draining leader may add rounds
         ok = rc == 0 and got_close == 0 and got == last and once
         flag = '' if once else ' NOT exactly one with replayed=1'
-        note = '' if mode in ('stop', 'term') else ' (step-down completes after the hold; no leader change during the pull)'
+        note = '' if mode in ('stop', 'term') else ' (step-down done in ms during the hold, before the pull)'
         print(f'K130 {name}: leaders after {led}, fsync {word} after {res["s"]:.2f} s, close {got_close}, read-back through B '
               f'{"exact" if got == last else "DIFFERS (%d bytes)" % len(got)}, {len(stale)} report-stale line(s){flag}{note}', flush=True)
         if not ok:
@@ -284,7 +304,7 @@ try:
         print(f'K130 leader change, arm {MODES[0]}, {ROUNDS} rounds: PASS ({time.time() - t0:.1f} s)')
     else:
         print(f'K130 leader change during the REPORT pull, {ROUNDS} stop rounds (leader halted during the pull) and {ROUNDS} stepdown rounds '
-              f'(step-down completes after the hold; no leader change during the pull): PASS ({time.time() - t0:.1f} s)')
+              f'(step-down done in ms during the hold, before the pull): PASS ({time.time() - t0:.1f} s)')
 finally:
     if 2 in c.procs:
         try:
