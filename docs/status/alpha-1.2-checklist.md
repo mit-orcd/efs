@@ -121,3 +121,4 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K446](k/K446.md) | OPEN | no | Fable, Dec 22 | a fenced mount's read() returns EIO, also on a descriptor opened before the fence (D92) |
 | [K447](k/K447.md) | OPEN | no | Fable, Dec 22 | role and term change records are never dropped by the telemetry queue |
 | [K448](k/K448.md) | OPEN | no | Fable, Dec 22 | four test-long cells fit their rows on every gate host, or the host's sync floor is in the row text |
+| [K449](k/K449.md) | OPEN | no | Fable, Dec 22 | a call meeting a hung but connected member learns within about an election time, not 5 s |

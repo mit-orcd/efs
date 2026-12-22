@@ -572,8 +572,9 @@ Historical October 22 legend (retained):
 | K446 | read() on a mount that knows it is fenced still returns data (the other mount's current bytes) instead of EIO, on descriptors opened before the fence | client, fencing, read path | FIXED | no | [K446](k/K446.md) |
 | K447 | role and term change records can be dropped by the telemetry queue (trylock, full queue), leaving a member's log without them | server, telemetry, diagnostics | OPEN | no | [K447](k/K447.md) |
 | K448 | four test-long cells run about three times their budget rows on fcstor hosts, on devel and branches alike | tests, gate timing | OPEN | no | [K448](k/K448.md) |
+| K449 | with one member hung but connected, the first call per mount that reaches it takes about 5 s (5.0-6.1 s); a killed member costs only the election (about 1.3 s) | client, connection admission, latency | OPEN | no | [K449](k/K449.md) |
 
-Current counts: 24 FIXED / 242 VERIFIED / 32 VERIFY / 15 CLOSED / 9 DECIDED / 126 OPEN (448 rows).
+Current counts: 24 FIXED / 242 VERIFIED / 32 VERIFY / 15 CLOSED / 9 DECIDED / 127 OPEN (449 rows).
 <!-- K-REGISTER:END -->
 
 
