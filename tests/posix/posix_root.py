@@ -345,6 +345,22 @@ def timestamp_export_root_readonly(d, args):
 
 
 @case
+def export_root_list_requires_read(d, args):
+    """K455: opendir()/readdir() on the mount's top directory need read permission there."""
+    root = args.mount
+    admin = args.peer or root
+    original = stat.S_IMODE(root.stat().st_mode)
+    try:
+        admin.chmod(0o755)
+        ok(actor(B, 'listdir', root))
+        for mode in (0o711, 0o700):
+            admin.chmod(mode)
+            denied(actor(B, 'listdir', root), errno.EACCES)
+    finally:
+        admin.chmod(original)
+
+
+@case
 def timestamp_export_root_writable(d, args):
     root = args.mount
     original = stat.S_IMODE(root.stat().st_mode)

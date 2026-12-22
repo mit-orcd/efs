@@ -23,6 +23,7 @@ try:
   fd=os.open(p,os.O_WRONLY|os.O_APPEND)
   try:r['written']=os.write(fd,b'')
   finally:os.close(fd)
+ elif op=='listdir':r['names']=os.listdir(p)
  elif op=='unlink':os.unlink(p)
  elif op=='rmdir':os.rmdir(p)
  elif op=='truncate':os.truncate(p,0)
