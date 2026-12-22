@@ -588,8 +588,9 @@ Historical October 22 legend (retained):
 | K462 | new files of one directory use only some of a member's drives (one of 4, 7 of 14) until those are 64 MiB ahead | storage engine, choice of the drive for a new fragment | OPEN | no | [K462](k/K462.md) |
 | K463 | the metadata store's block cache has no bound for the whole store, only one per segment | metadata store, memory | OPEN | no | [K463](k/K463.md) |
 | K464 | the degraded total printed at unmount leaves out the chunks that fsync() marked, so it can say 0 while data is on two of three members | client diagnostics, unmount line | OPEN | no | [K464](k/K464.md) |
+| K465 | open() returns EIO after 16 tries of the name lookup while the metadata group only answers BUSY; the end is a number of tries, not 30 s without progress | client, metadata read retries | OPEN | no | [K465](k/K465.md) |
 
-Current counts: 35 FIXED / 249 VERIFIED / 27 VERIFY / 16 CLOSED / 9 DECIDED / 128 OPEN (464 rows).
+Current counts: 35 FIXED / 249 VERIFIED / 27 VERIFY / 16 CLOSED / 9 DECIDED / 129 OPEN (465 rows).
 <!-- K-REGISTER:END -->
 
 
