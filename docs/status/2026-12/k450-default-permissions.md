@@ -83,3 +83,28 @@ LOOKUP counts are the same in both. Not every GETATTR need be a member RPC (the 
 
 **Timing with a remote leader: NOTRUN.** No mount host was free for a performance hold. RDMA: NOTRUN (fstor007 held). So section 2's cost figures are loopback only.
 
+
+## 6. Ruling and the `/proc` helper design (Dec 22, no code yet)
+
+`default_permissions` is **rejected as it stands**: it shows `ENOENT` across a `rename()` (section 5), which today's mount does not, and costs 3 to 12 GETATTRs per call. It stays a later option with two conditions: GETATTR without a handle answers `ESTALE` for a gone inode, and the GETATTR count comes down. No timing run.
+
+**One function**, `caller_capable(cap)`, asked **only when the ordinary owner/group/other rule is about to refuse** (or, for set-ID, about to clear bits). Every `uid == 0` test goes away as a grant of its own:
+
+| Site | Ordinary rule, then capability |
+|---|---|
+| `check_access` (support.c:926) | mode bits; `CAP_DAC_OVERRIDE` (execute needs an execute bit or a directory), `CAP_DAC_READ_SEARCH` (read, and search of a directory) |
+| `check_sticky` (:952) | owner of entry or directory; `CAP_FOWNER` |
+| `check_chown_perm` (:1027) | owner changing to own group; `CAP_CHOWN` |
+| `check_utimens_perm` (lookup.c:475) | owner, or touch with write permission; `CAP_FOWNER` |
+| chmod owner test (namespace.c:560) | owner; `CAP_FOWNER` |
+| set-ID clearing (namespace.c:583, :622), `mode_only` (lookup.c:497) | clear; `CAP_FSETID` keeps the bits |
+
+`caller_capable` answers yes only if all hold: `ctx->pid != 0`; `/proc/<pid>/status` (`ctx->pid` is a thread id) shows fourth `Uid` and `Gid` fields equal to `ctx->uid` and `ctx->gid` and `CapEff` has the bit; `/proc/<pid>/uid_map` is the whole identity map (a user namespace's root gets nothing). The fsuid condition refuses a server thread that asks for another user (nfsd reports its own credentials in `status`).
+
+**`/proc` not readable** (`hidepid`, caller in a PID namespace the mount cannot see, caller gone): today's answer, which is yes for uid 0 and no for everyone else. So in those cases root with dropped capabilities stays granted, as today.
+
+**Cost.** Granted by the ordinary rule: nothing. Refused: two small reads (`status`, `uid_map`), no member request. Root acting on another user's object takes the same two reads on each such check, although the call succeeds. `stat()`, `open()` and create of one's own objects: unchanged, no extra GETATTR.
+
+**Staleness.** Capabilities are read at the check, nothing is cached. Mode and owner come from the same fetch as today. A thread id is not reused while its caller sleeps in the call; after `SIGKILL` it could be, and only a task that passes the uid/gid match would be read.
+
+**Cells.** `posix_root.py` five K450 cases, sticky directory and dropped-capability root (need a VM with space), user-namespace root refused (mounted), a different fsuid refused (unit, with a fake `/proc` text), `/proc` unreadable (unit).
