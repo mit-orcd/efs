@@ -4,14 +4,13 @@ removing its control socket.
 
 The real client.sh and client_processes.py run against a stand-in daemon (name
 efs-fuse, /dev/fuse, a control socket, a stop record) that stops in that window
-until the test lets it go. efs-fuse --stop, mountpoint and fusermount3 are
+until the test lets it go. efs-fuse --stop, the mount table and fusermount3 are
 mocks. No step is timed: the daemon moves on a FIFO cue, and its exit is awaited
 on a pidfd.
 """
 import importlib.util
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 import tempfile
