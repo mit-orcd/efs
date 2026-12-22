@@ -98,7 +98,7 @@ assert not both, 'commands in more than one of `make test`, `make test-long`, `m
 assert 'test-all: test test-long test-slow' in (root / 'Makefile').read_text(), 'make test-all must run test-slow'
 assert set(c for c in slowest if runs(c)) <= set(c for c in cmds if runs(c)), 'make test-all does not run every make test-slow command'
 assert not set(c for c in slowest if runs(c)) & (set(c for c in fast if runs(c)) | set(c for c in slow if runs(c))), 'test or test-long runs a test-slow command'
-assert len(cmds) > 100, 'make -n test-all printed %d commands' % len(cmds)
+assert sum(map(runs, cmds)) > 100, 'make -n test-all printed %d test commands' % sum(map(runs, cmds))
 
 docs = [c for c in cmds if 'check-architecture' in c or 'docs-check' in c]
 assert not docs, 'the docs gate is inside the test recipe (W135): %s' % docs
@@ -266,9 +266,9 @@ slow_makespan, slow_alone, slow_side, slow_total = model(slowest)
 assert not slow_alone and not any(slow_side.values()), 'test-slow holds an exclusive command: %s' % [c for c in slowest if exclusive.search(c)]
 assert slow_total <= SLOW_BOUND_S, ('the test-slow budgets add up to %.0f s at %d jobs, above its %.0f s bound (%.0f s target x %.2f margin)'
                                     % (slow_total, JOBS, SLOW_BOUND_S, SLOW_TARGET_S, BUDGET_MARGIN))
-print('make test-all recipe: %d commands (%d fast, %d long, %d slow), docs gate kept out, %d unit binaries and %d Python tests all run '
+print('make test-all recipe: %d test commands (%d fast, %d long, %d slow), docs gate kept out, %d unit binaries and %d Python tests all run '
       '(%d listed as not wired); budgets: %d rows, test+test-long budgeted gate %.0f s of %.0f s (room %.0f s) at %d jobs, test-slow %.0f s of %.0f s (room %.0f s) PASS'
-      % (len(cmds), len(fast), len(slow), len(slowest), len(bins), len(scripts) - len(NOT_WIRED), len(NOT_WIRED), len(budgets), total, GATE_BOUND_S,
+      % (sum(map(runs, cmds)), sum(map(runs, fast)), sum(map(runs, slow)), sum(map(runs, slowest)), len(bins), len(scripts) - len(NOT_WIRED), len(NOT_WIRED), len(budgets), total, GATE_BOUND_S,
          GATE_BOUND_S - total, JOBS, slow_total, SLOW_BOUND_S, SLOW_BOUND_S - slow_total))
 
 # K416: every harness that links libefs.a goes through sanitize_env.libefs(), so test-fault-units can run it against the
