@@ -67,8 +67,10 @@ def main():
             SIZE, res['n'], res['err'], res['sec'], 'before' if res['before_resume'] else 'after'), flush=True)
         ok = res['n'] == SIZE
         for what, f in (('fsync', lambda: os.fsync(fd)), ('close', lambda: os.close(fd))):
+            t = time.monotonic()
             try:
                 f()
+                print('%s() returned 0 after %.2f s' % (what, time.monotonic() - t), flush=True)
             except OSError as e:
                 ok = False
                 print('%s() returned errno %d' % (what, e.errno), flush=True)
