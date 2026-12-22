@@ -417,8 +417,9 @@ try:
     assert bad == 0, f'{bad} files missing or corrupted'
     print(f'[k22snap] {len(written)} files read back byte-exact through node 3')
     print('[k22snap] PASS')
+    caught_txt = f'{caught_at - installed_at:.0f} s' if caught_at else 'not within the bound (figure)'
     notes.append(f'stop->floor: {seen}; resume->install {installed_at - t_resume:.0f} s; '
-                 f'install->caught {caught_at - installed_at:.0f} s; rss peak {peak_rss} KiB '
+                 f'install->caught {caught_txt}; rss peak {peak_rss} KiB '
                  f'(warm {warm_rss} KiB); files {len(written)}')
 except Exception as e:
     print('[k22snap] FAIL:', e)
