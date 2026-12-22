@@ -11,6 +11,8 @@ reserved run names. One accept case sources the helper alone (no script runs).
   python3 tests/test_destructive_guards.py --old-tree DIR # red-before: every refusal
       case must FAIL against the unguarded scripts in DIR (exit 0 only if all do)
 """
+from __future__ import annotations  # test hosts run Python 3.9
+
 import os
 import stat
 import subprocess

@@ -5568,6 +5568,33 @@ int efs_client_delegation_report_quota(efs_ino_t ino, uint64_t gen, const struct
                              row->mtime, row->mtime_nsec);
 }
 
+/* K444 (D64: the wait itself is unchanged): the session end waits on the members with no bound. It says what it waits for
+ * once when the wait starts and once on each change of the reason; no timer line. Workers run in parallel: the reason is
+ * swapped atomically, so a change is said once. */
+static int g_session_ending;
+static int g_end_wait_reason;
+
+static int session_revoke_submit_noted(void *ctx,const uint8_t *payload,uint32_t plen,
+                                       struct efs_msg_raft_mkfs_reply *out)
+{
+    int rc=session_revoke_submit(ctx,payload,plen,out);
+    if (!__atomic_load_n(&g_session_ending,__ATOMIC_ACQUIRE))
+        return rc;
+    int now=rc==EFS_OK?0:rc==EFS_ERR_NOT_PRIMARY||rc==EFS_ERR_NO_QUORUM||rc==EFS_ERR_UNFORMED?1:
+            rc==EFS_ERR_NET?2:rc==EFS_ERR_BUSY?3:0;
+    if (rc!=EFS_OK && !now)
+        return rc; /* a verdict, not a wait */
+    if (__atomic_exchange_n(&g_end_wait_reason,now,__ATOMIC_ACQ_REL)==now)
+        return rc;
+    static const char *const what[]={NULL,"a metadata leader (none elected)","a metadata leader (no member answered)",
+                                     "a metadata leader (busy: rebuilding or not yet elected)"};
+    if (now)
+        fprintf(stderr,"efs-fuse: unmount: session end waiting for %s (rc=%d)\n",what[now],rc);
+    else
+        fprintf(stderr,"efs-fuse: unmount: session end: the members answered\n");
+    return rc;
+}
+
 /* Revoke progress for the stop tooling: the fence stage, then cleanup. */
 static void session_revoke_progress(void *ctx,const char *stage,uint32_t done,uint32_t total)
 {
@@ -5782,10 +5809,12 @@ int efs_client_session_end(void)
     }
     uint64_t saved=efs_client_rpc_deadline_ms();
     efs_client_rpc_set_deadline_ms(0);
-    const struct efs_session_rpc rpc={NULL,session_revoke_submit,EFS_CLIENT_REVOKE_PARALLEL,
+    const struct efs_session_rpc rpc={NULL,session_revoke_submit_noted,EFS_CLIENT_REVOKE_PARALLEL,
                                       session_revoke_progress};
     struct efs_session_revoke_result res;
+    __atomic_store_n(&g_session_ending,1,__ATOMIC_RELEASE);
     rc=efs_session_revoke(&rpc,id.client_uuid,&res);
+    __atomic_store_n(&g_session_ending,0,__ATOMIC_RELEASE);
     efs_client_rpc_set_deadline_ms(saved);
     /* Latch: nothing may run under the revoked epoch from here on. */
     __atomic_store_n(&g_client.session_fenced,1,__ATOMIC_RELEASE);
@@ -5816,6 +5845,8 @@ int efs_client_session_end(void)
         size_t at=strlen(g_session_end_reason);
         snprintf(g_session_end_reason+at,sizeof(g_session_end_reason)-at,
                  "; the name may appear until the operator fences: efs-mgmt raft-session NODE:PORT fence %s (NODE:PORT: any live member)",hex);
+        /* K453 (K442's invariant): the mount log names the session and the command once; before, only the stop record had it. */
+        fprintf(stderr,"efs-fuse: unmount: session end gave up: %s\n",g_session_end_reason);
     }
     return rc;
 }
