@@ -49,7 +49,8 @@ def main():
     # one file, 1 GiB in 1 MiB write() calls, then fsync and close
     buf = b"\xa5" * (1 << 20); fd = os.open(top + "/big", os.O_CREAT | os.O_WRONLY, 0o644)
     ms = []; t_all = time.perf_counter()
-    for i in range(a.gib * 1024): ms.append(timed(os.write, fd, buf))
+    wstart = time.time(); wall = []   # epoch s of each write's start: align slow writes with REPORT waits (K260 page 6070c441a)
+    for i in range(a.gib * 1024): wall.append(time.time()); ms.append(timed(os.write, fd, buf))
     fs = timed(os.fsync, fd); cl = timed(os.close, fd); dt = time.perf_counter() - t_all
     rec("write_1MiB", ms)
     os.unlink(top + "/big"); os.rmdir(top)
@@ -57,7 +58,7 @@ def main():
         for k, v in res.items():
             f.write(json.dumps(dict(label=a.label, kind=k, **stats(v), ms=v)) + "\n")
         f.write(json.dumps(dict(label=a.label, kind="write_total", fsync_ms=fs, close_ms=cl,
-                                MiBps=a.gib * 1024 / dt, slow_idx=slow, wall_end=time.time())) + "\n")
+                                MiBps=a.gib * 1024 / dt, slow_idx=slow, write_wall_start=wall, wall_end=time.time())) + "\n")
     print(a.label, {k: (round(stats(v)["median_ms"], 3), round(stats(v)["p99_ms"], 3)) for k, v in res.items()},
           "MiB/s=%.0f" % (a.gib * 1024 / dt))
 
