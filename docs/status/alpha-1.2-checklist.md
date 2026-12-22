@@ -97,7 +97,7 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 
 | Row | State | Blocks alpha | Release basis | Close when |
 |---|---|---|---|---|
-| [K136](k/K136.md) | VERIFY | no | Wave 1211 | Collect retired-lane markers and retire lanes when rename replaces a HASHED directory. Carries an Alpha 1.0 release-note line. |
+| [K136](k/K136.md) | VERIFY | no | Wave 1211 | test_k136_replica_digest.py green on current devel with 4 runs at once; the leak moved to K454. |
 | [K205](k/K205.md) | VERIFY | no | Wave 1211 | Cover blocking write() with one of three members stopped, checking errno and short count. Carries an Alpha 1.0 release-note line. |
 | [K329](k/K329.md) | VERIFY | no | Wave 1211 | Find and fix the stat() EIO or EBUSY path beside an open writer under load, then pass the mounted regression. Carries an Alpha 1.0 release-note line. |
 | [K431](k/K431.md) | FIXED | no | K-row Owed (D164) | Reproduce fencing with unstored writes followed by stop --force-discard, then fix the teardown stall. |
@@ -126,3 +126,4 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K451](k/K451.md) | OPEN | no | User, Dec 22 (D180) | touch of the mount's top directory needs write permission or ownership |
 | [K452](k/K452.md) | OPEN | no | Fable, Dec 22 | client.sh stop reaches the mount with no metadata leader |
 | [K453](k/K453.md) | OPEN | no | Fable, Dec 22 | a give-up at unmount prints the session uuid and the fence command |
+| [K454](k/K454.md) | OPEN | no | Fable, Dec 22 | no row or inode number of a removed directory stays in the metadata store; metadata track |

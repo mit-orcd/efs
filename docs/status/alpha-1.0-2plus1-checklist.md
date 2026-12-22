@@ -577,8 +577,9 @@ Historical October 22 legend (retained):
 | K451 | any user may set the times of the mount's top directory to now without write permission on it; Linux returns -1 EACCES | client, permissions, POSIX | OPEN | no | [K451](k/K451.md) |
 | K452 | client.sh stop does not reach the mount when the members have no metadata leader (efs-fuse --stop itself does) | client, stop control | OPEN | no | [K452](k/K452.md) |
 | K453 | when the session end gives up at unmount, the mount prints no line naming the session uuid and the fence command | client, unmount, operator output | OPEN | no | [K453](k/K453.md) |
+| K454 | rmdir() of a hashed directory leaves its 64 lane rows and its inode number in the metadata store for good; a rename() that replaces one does not retire its lanes | metadata leak | OPEN | no | [K454](k/K454.md) |
 
-Current counts: 26 FIXED / 244 VERIFIED / 30 VERIFY / 16 CLOSED / 9 DECIDED / 128 OPEN (453 rows).
+Current counts: 26 FIXED / 244 VERIFIED / 30 VERIFY / 16 CLOSED / 9 DECIDED / 129 OPEN (454 rows).
 <!-- K-REGISTER:END -->
 
 
