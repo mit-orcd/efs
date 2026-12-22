@@ -12,10 +12,9 @@ the fence (no name made, none removed or renamed, same mode, owner, size, link c
 the syscalls.
 write() and pwrite() are recorded apart from fsync() (REC lines): a fenced mount refuses at write() (EIO); fsync() then has nothing
 pending and returns 0; close() of every fenced descriptor returns 0 (asserted), since no deferred write error is left.
-`read-fenced` is not a mutation: after one refused chmod (the mount now knows it is fenced) and an overwrite plus fsync of the range by
-the other mount, read() on a descriptor opened before the fence (cached, and O_DIRECT) must return EIO (D92, K236 Dec 8 addendum).
-It does not: it returns bytes (REC lines say whether the old or the new ones). That is printed as XFAIL K5-read, not counted as a
-failure; an EIO there is an XPASS and fails the cell so the mark is removed. Locks: after `flock-held` / `setlk-held` fence the mount
+After each refused call (K446, D92) the other mount overwrites a range and syncs, and read() on a descriptor opened before the fence
+(cached, and O_DIRECT) must return EIO: the refused call must have told the mount it is fenced. `healthy-recover`: a healthy mount B recovers
+the fenced mount's file (chmod, open, read succeed) and B itself must not latch. Locks: after `flock-held` / `setlk-held` fence the mount
 that holds a lock, the other mount's blocking lock on that file is granted and the delay since the fence is printed.
 UNREGISTERED is not driven by a syscall here: a mount that gets it drops its session cache, re-establishes and resends
 (src/client/inode_rpc.c:1660-1675). It is covered below the mount, by units that put an unregistered epoch into the apply
@@ -34,7 +33,7 @@ import k33_daemons as k  # noqa: E402
 ROOT = Path(__file__).resolve().parents[1]
 ONLY = sys.argv[sys.argv.index('--only') + 1].split(',') if '--only' in sys.argv else None
 CASES = ('create', 'mkdir', 'mknod', 'symlink', 'link', 'unlink', 'rmdir', 'rename', 'chmod', 'chown', 'utimensat', 'truncate',
-         'ftruncate', 'posix_fallocate', 'setxattr', 'removexattr', 'pwrite+fsync', 'flock', 'fcntl-setlk', 'append', 'flock-held', 'setlk-held', 'read-fenced')
+         'ftruncate', 'posix_fallocate', 'setxattr', 'removexattr', 'pwrite+fsync', 'flock', 'fcntl-setlk', 'append', 'flock-held', 'setlk-held', 'chmod-dir', 'healthy-recover')
 MISSING = ('mk', 'mkn', 'sl', 'hl', 'cr', 'ren2')   # names that must not exist afterwards
 NOFENCE = '--no-fence' in sys.argv   # control: nothing is fenced, every syscall must return 0
 CLOSE_WANT = 'ok'   # recorded on fcstor005 at 8bbecf97a: write() is refused at the call, so no deferred error is left for close()
@@ -114,6 +113,8 @@ def main():
             for n in MISSING:   # negative lookups before the fence
                 code(os.lstat, d / n)
             old = os.pread(fd['ro'], 4096, 0)   # the cached copy a later read could return
+            if name == 'healthy-recover':   # unflushed bytes of this mount, then the fence: a healthy peer must recover the file
+                os.pwrite(fd['w'], b'Q' * 4096, 0)
             before = snap(d)
             assert len(before) > 12, before
             if not NOFENCE:
@@ -150,23 +151,24 @@ def main():
                 'flock': lambda: fcntl.flock(fd['lk'], fcntl.LOCK_EX | fcntl.LOCK_NB),
                 'fcntl-setlk': lambda: fcntl.lockf(fd['lk'], fcntl.LOCK_EX | fcntl.LOCK_NB),
                 'append': lambda: write_then_fsync(fd['ap'], None),
-                'read-fenced': lambda: os.chmod(d / 'attr', 0o600),   # the refusal that tells the mount it is fenced
+                'chmod-dir': lambda: os.chmod(d / 'rm', 0o700),   # a directory: no delegation barrier on this path
+                'healthy-recover': lambda: None,
                 'flock-held': lambda: fcntl.flock(fd['l2'], fcntl.LOCK_EX | fcntl.LOCK_NB),
                 'setlk-held': lambda: fcntl.lockf(fd['l2'], fcntl.LOCK_EX | fcntl.LOCK_NB),
             }[name]
             got = code(fn)
             print(f'REC {name}: {got}; client latched fenced: {bool(re.search(r"session [0-9a-f]+ epoch [0-9]+ fenced", a.text()))}', flush=True)
-            want = 'ok' if NOFENCE else WANT
+            want = 'ok' if NOFENCE or name == 'healthy-recover' else WANT
             if got != want :
                 bad.append(f'{name}: returned {got}, want {want} (ok = the fenced epoch was accepted)')
                 print('FAIL', bad[-1], flush=True)
             cm = k.Mount(c, 1 + (n_case + 1) % 3, f'c{n_case}')   # a new session, on another member
             after = snap(cm.path / f'd{n_case}')
-            for key in [] if NOFENCE else sorted(set(before) | set(after)):
+            for key in [] if NOFENCE or name == 'healthy-recover' else sorted(set(before) | set(after)):
                 if before.get(key) != after.get(key):
                     bad.append(f'{name}: new mount sees {key}: before {before.get(key)}, after {after.get(key)}')
                     print('FAIL', bad[-1], flush=True)
-            if name == 'read-fenced' and not NOFENCE:
+            if not NOFENCE and not name.endswith('-held') and name != 'healthy-recover':
                 # K5/D92 (Dec 8): once the mount knows it is fenced, read() returns EIO, also on a descriptor opened before the fence.
                 # The other mount overwrites the range and syncs; the fenced mount must not serve its old bytes or the new ones.
                 fo = os.open(cm.path / f'd{n_case}' / 'ro', os.O_WRONLY)
@@ -184,12 +186,19 @@ def main():
                         res = 'bytes ' + ('OLD' if data == old else 'NEW' if data == b'N' * 4096 else 'other')
                     except OSError as e:
                         res = errno.errorcode.get(e.errno, str(e.errno))
-                    print(f'REC read-fenced {variant}: {res}', flush=True)
-                    if res == 'EIO':
-                        bad.append(f'XPASS K5-read ({variant}): read() on the fenced mount now returns EIO; remove its XFAIL mark')
+                    print(f'REC {name} read {variant}: {res}', flush=True)
+                    if res != 'EIO':   # K446: D92, the refused call of this kind must have told the mount it is fenced
+                        bad.append(f'{name}: read() ({variant}) after the refused call returned {res}, want EIO (D92)')
                         print('FAIL', bad[-1], flush=True)
-                    else:
-                        print(f'XFAIL K5-read ({variant}): want EIO (D92, K236 Dec 8 addendum), got {res}', flush=True)
+            if name == 'healthy-recover':   # B recovers fenced A's file: it succeeds, and B itself is not fenced (K446: latch only for the sender)
+                rb = code(os.chmod, cm.path / f'd{n_case}' / 'w', 0o600)
+                rd_ = code(lambda: os.close(os.open(cm.path / f'd{n_case}' / 'w', os.O_RDONLY)))
+                rr = code(lambda: (lambda f: (os.pread(f, 4096, 0), os.close(f)))(os.open(cm.path / f'd{n_case}' / 'src', os.O_RDONLY)))
+                lat = bool(re.search(r'session [0-9a-f]+ epoch [0-9]+ fenced', cm.text()))
+                print(f'REC {name}: B chmod {rb}, open {rd_}, read {rr}; B latched fenced: {lat}', flush=True)
+                if rb != 'ok' or rd_ != 'ok' or rr != 'ok' or lat:
+                    bad.append(f'{name}: healthy mount B: chmod {rb}, open {rd_}, read {rr}, latched {lat}; want ok, ok, ok, False')
+                    print('FAIL', bad[-1], flush=True)
             if name.endswith('-held') and not NOFENCE:   # the fenced mount's lock must be grantable from the other mount, and how soon
                 lockfn = fcntl.flock if name == 'flock-held' else fcntl.lockf
                 f2 = os.open(cm.path / f'd{n_case}' / 'lk', os.O_RDWR)

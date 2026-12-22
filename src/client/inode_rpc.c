@@ -5547,7 +5547,12 @@ static int delegation_submit(efs_ino_t ino, uint64_t gen, const struct efs_opid 
     efs_store_be64(p + 56, detail);
     efs_store_be64(p + 64, mtime);
     efs_store_be32(p + 72, nsec);
-    return session_revoke_submit(NULL, p, sizeof(p), &r);
+    int rc = session_revoke_submit(NULL, p, sizeof(p), &r);
+    /* K446: the server judges the sender's own session on every delegate command (efs_session_accept), so FENCED
+     * here is this mount's fence. Every refused setattr-family call and every refused put passes this return. */
+    if (rc == EFS_ERR_FENCED)
+        efs_client_session_fence(rc);
+    return rc;
 }
 
 int efs_client_delegation_apply(efs_ino_t ino, uint64_t gen, const struct efs_opid *id,
