@@ -56,8 +56,11 @@ _helper = subprocess.Popen([sys.executable, '-c', _HELPER], stdin=subprocess.PIP
 _helper_mu = threading.Lock()
 _RO = ('import json,os,sys,time\n'
        'for l in sys.stdin:\n'
-       '    t0=time.monotonic(); fd=os.open(l.strip(),os.O_RDONLY); t1=time.monotonic(); os.close(fd); t2=time.monotonic()\n'
-       '    print(json.dumps([t1-t0,t2-t1]),flush=True)\n')
+       '    t0=time.monotonic(); fd=os.open(l.strip(),os.O_RDONLY); t1=time.monotonic(); ce=0\n'
+       '    try: os.close(fd)\n'
+       '    except OSError as e: ce=e.errno\n'
+       '    t2=time.monotonic()\n'
+       '    print(json.dumps([t1-t0,t2-t1,ce]),flush=True)\n')
 _ro = subprocess.Popen([sys.executable, '-c', _RO], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, close_fds=True)
 atexit.register(_ro.stdin.close)
 import atexit; atexit.register(_helper.stdin.close)
@@ -180,11 +183,15 @@ def round_(a, b, mode, k):
             print(f'K130 {name}: at {time.time():.3f} (epoch) the shell step-down {"finished" if (work / "sd.done").exists() else "is still running"}:\n'
                   + (work / 'sd.res').read_text(), flush=True)
         elif mode == 'rdonly':  # process B (the helper, started before any mount) opens and closes the held file read-only
-            _ro.stdin.write(f'{a.path / name}\n')
-            _ro.stdin.flush()
-            ro = json.loads(_ro.stdout.readline())
+            ros = []
+            for where, mnt in (('same mount', a), ('other mount', b)):
+                _ro.stdin.write(f'{mnt.path / name}\n')
+                _ro.stdin.flush()
+                ros.append(json.loads(_ro.stdout.readline()))
+                print(f'K130 {name}: read-only open on the {where}: {ros[-1][0] * 1000:.1f} ms, close {ros[-1][1] * 1000:.1f} ms, close() returned '
+                      f'{"0" if not ros[-1][2] else errno.errorcode[ros[-1][2]]} (during the held REPORT)', flush=True)
+            ro = [0, max(r[1] for r in ros), max(r[2] for r in ros)]
             led, moving = 'unchanged', []
-            print(f'K130 {name}: read-only open {ro[0] * 1000:.1f} ms, close {ro[1] * 1000:.1f} ms during the held REPORT', flush=True)
         else:
             led, moving = change_leaders(mode)
         if STRACE:
