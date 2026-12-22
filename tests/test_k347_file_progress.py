@@ -52,7 +52,7 @@ struct fuse_ctx { int pid; };
 static const struct fuse_ctx *fuse_req_ctx(fuse_req_t r){static const struct fuse_ctx c={1};(void)r;return &c;}
 static void fuse_req_interrupt_func(fuse_req_t r,void (*f)(fuse_req_t,void *),void *d){(void)r;(void)f;(void)d;}
 static int sigkill_pending(int tid){(void)tid;return 1;}
-''' + fn(fuse, 'static void fuse_call_interrupted(') + fn(fuse, '\nvoid fuse_interrupt_watch(void)') \
+''' + fn(fuse, 'static void fuse_call_interrupted(') + fn(fuse, 'static void fuse_interrupt_watch(void)') \
   + fn(fuse, '\nint fuse_interrupt_end(') + r'''
 /* A PUT reply. */
 

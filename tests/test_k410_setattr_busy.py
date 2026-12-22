@@ -42,7 +42,7 @@ parts += [fn(namespace, '\nint efs_rc_to_errno(')]
 write_c = (root / 'src/client/efs_fuse/write.c').read_text()
 lookup_c = (root / 'src/client/efs_fuse/lookup.c').read_text()
 # The FUSE side of chmod/chown/utimens: the real kill watch and the real handler, over a stubbed apply.
-handler = [fn(write_c, p) for p in ('static void fuse_call_interrupted(', '\nvoid fuse_interrupt_watch(',
+handler = [fn(write_c, p) for p in ('static void fuse_call_interrupted(', 'static void fuse_interrupt_watch(',
                                     '\nint fuse_interrupt_end(')]
 handler += [fn(write_c, p) for p in ('static void fuse_call_killed(', '\nvoid fuse_kill_watch(') if p in write_c]
 # The wait of the report that utimensat() and fsync() flush through (K208).

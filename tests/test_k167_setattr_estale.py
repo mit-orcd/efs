@@ -249,7 +249,7 @@ WATCH = r'''
 struct efs_wait_scope { int follow_only; };
 static void efs_wait_scope_enter(struct efs_wait_scope *s, uint64_t a) { (void)s; (void)a; }
 static void efs_wait_scope_leave(struct efs_wait_scope *s) { (void)s; }
-static void fuse_interrupt_watch(void) { }
+static void fuse_kill_watch(void) { }
 static int fuse_interrupt_end(int rc) { return rc; }
 '''
 def run(f, ca=CA):
