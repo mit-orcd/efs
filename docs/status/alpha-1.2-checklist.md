@@ -117,7 +117,7 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K441](k/K441.md) | CLOSED | no | Fable, Dec 22 | stated limit (P50): NOFLUSH would keep record locks after close(), red 5 of 5 |
 | [K442](k/K442.md) | CLOSED | no | Fable, Dec 22 | not a defect: the fixture killed the client mid-unmount; D150/K402 |
 | [K443](k/K443.md) | FIXED | no | Fable, Dec 22 | mounted run near a full backing file system (K350 case B): f_bavail near 0 when fsync() returns ENOSPC |
-| [K444](k/K444.md) | OPEN | no | Fable, Dec 22 | an unmount that waits prints what it waits for when the wait starts and on each change |
+| [K444](k/K444.md) | FIXED | no | Fable, Dec 22 | an unmount that waits prints what it waits for when the wait starts and on each change |
 | [K446](k/K446.md) | FIXED | no | Fable, Dec 22 | a fenced mount's read() returns EIO, also on a descriptor opened before the fence (D92) |
 | [K447](k/K447.md) | FIXED | no | Fable, Dec 22 | role and term change records are never dropped by the telemetry queue |
 | [K448](k/K448.md) | CLOSED | no | Fable, Dec 22 | four test-long cells fit their rows on every gate host, or the host's sync floor is in the row text |
@@ -125,9 +125,11 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K450](k/K450.md) | OPEN | no | User, Dec 22 (D180) | a caller with CAP_FOWNER gets Linux's result from utimensat() and chmod() |
 | [K451](k/K451.md) | OPEN | no | User, Dec 22 (D180) | touch of the mount's top directory needs write permission or ownership |
 | [K452](k/K452.md) | OPEN | no | Fable, Dec 22 | client.sh stop reaches the mount with no metadata leader |
-| [K453](k/K453.md) | OPEN | no | Fable, Dec 22 | a give-up at unmount prints the session uuid and the fence command |
+| [K453](k/K453.md) | FIXED | no | Fable, Dec 22 | a give-up at unmount prints the session uuid and the fence command |
 | [K454](k/K454.md) | OPEN | no | Fable, Dec 22 | no row or inode number of a removed directory stays in the metadata store; metadata track |
 | [K455](k/K455.md) | OPEN | no | D180; fable, Dec 22 | listing the mount's top directory needs read permission on it |
 | [K456](k/K456.md) | OPEN | no | fable, Dec 22 | a snapshot transfer starts again whenever the leader takes a newer image |
 | [K457](k/K457.md) | OPEN | no | fable, Dec 22 | a failed look at a store root is taken for absent; a PUT can write a second copy |
 | [K458](k/K458.md) | OPEN | no | coordinator, Dec 22 | stat() can show the old mode for 50 ms after another mount's chmod(); red on devel |
+| [K459](k/K459.md) | OPEN | no | fable, Dec 22 | fsync() keeps returning EIO on a growing file after its kept bytes were stored; red cells kept, below-read |
+| [K460](k/K460.md) | OPEN | no | fable, Dec 22 | a mount keeps up to 62 connections per member; bounded by use, idle ones returned (1.1) |
