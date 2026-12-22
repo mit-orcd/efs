@@ -299,8 +299,25 @@ int main(void)
     {struct pollfd q={.fd=extra,.events=POLLIN};assert(poll(&q,1,200)==0);}
     /* a start against a serving name waits out the 1 s bound, refuses, and leaves it serving */
     {int lk=open(lockname,O_RDWR|O_CREAT,0600);assert(lk>=0 && !flock(lk,LOCK_EX));
+     char said[512]=""; fflush(stderr); int keep=dup(2); FILE *cap=tmpfile(); assert(cap && keep>=0 && dup2(fileno(cap),2)>=0);
      assert(efs_stop_start(mount,drain)==-1); /* another start holds the lock: refused at once */
+     fflush(stderr); dup2(keep,2); close(keep); rewind(cap); assert(fgets(said,sizeof(said),cap)); fclose(cap);
+     assert(strstr(said,"another efs-fuse is starting"));
      close(lk);}
+    /* a lock that cannot be opened says why (strerror), not "starting": the lock path is a directory */
+    {char said[512]=""; unlink(lockname); assert(!mkdir(lockname,0700)); fflush(stderr); int keep=dup(2); FILE *cap=tmpfile();
+     assert(cap && keep>=0 && dup2(fileno(cap),2)>=0);
+     assert(efs_stop_start(mount,drain)==-1);
+     fflush(stderr); dup2(keep,2); close(keep); rewind(cap); assert(fgets(said,sizeof(said),cap)); fclose(cap);
+     assert(!strstr(said,"starting") && strstr(said,"cannot open the start lock") && strstr(said,strerror(EISDIR)));
+     assert(!rmdir(lockname));}
+    /* --stop without the mount's $TMPDIR: the message names the socket path it tried, rc 3 */
+    {char said[512]="",other[PATH_MAX]; snprintf(other,sizeof(other),"%s-other",mount);
+     char want[sizeof(((struct sockaddr_un *)0)->sun_path)]; assert(!efs_stop_path(other,want,sizeof(want)));
+     fflush(stderr); int keep=dup(2); FILE *cap=tmpfile(); assert(cap && keep>=0 && dup2(fileno(cap),2)>=0);
+     assert(efs_stop_client(other,"DRAIN\n")==3);
+     fflush(stderr); dup2(keep,2); close(keep); rewind(cap); assert(fgets(said,sizeof(said),cap)); fclose(cap);
+     assert(strstr(said,want) && strstr(said,"cannot reach the control socket"));}
     efs_stop_detach();efs_stop_finish();efs_stop_exit(0,NULL);
     for(int i=1;i<EFS_STOP_PARK;i++) {struct pollfd q={.fd=held[i],.events=POLLIN};assert(poll(&q,1,50)==0);close(held[i]);}
     close(extra);
