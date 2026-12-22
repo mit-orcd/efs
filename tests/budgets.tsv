@@ -233,6 +233,8 @@ python3 tests/test_k37_events.py	30	1	fast suite, 30 s ceiling	test	harness	K37 
 python3 tests/test_raft_log_entries.py	30	1	fast suite, 30 s ceiling	test	harness	W140 oracle regression: legitimate background entries may advance indexes
 python3 tests/test_env_inventory.py	30	1	fast suite, 30 s ceiling	test	common/settings	A6: every EFS_* setting the product reads has an inventory row
 python3 tests/test_destructive_guards.py	30	1	fast suite, 30 s ceiling	test	common	guard: the five destructive cluster scripts exit 2 with no call unless EFS_EXCLUSIVE_HOSTS names every host
+python3 tests/test_k436_sender_obs.py	30	1	fast suite, 30 s ceiling	test	server/raft_host	K436: the sender's batch time and frames per batch, from the real renderer
+python3 tests/test_k378_rebuild_reply.py	30	1	fast suite, 30 s ceiling	test	server/raft_host	K378 a: the leader keeps the member's reply code for a rebuild PUT
 python3 tests/test_build_libfuse.py	30	1	fast suite, 30 s ceiling	test	harness	D84: make libfuse refuses a version below 3.18.0, an unpinned or wrong tarball and a table tag on another commit; picks the latest 3.18.x release; a good prefix is a no-op
 python3 tests/test_efs_build.py	30	1	fast suite, 30 s ceiling	test	harness	D116: efs-build.sh dry run (ssh and tracker stubbed): one build per host group, copies checked by --version lines, refusals for a missing libfuse and a host held by another session
 python3 scripts/gen_settings.py --check	30	1	fast suite, 30 s ceiling	test	common/settings	W171 2c: settings.c rows and settings.h counts equal what docs/how-it-works/settings.md generates
