@@ -645,6 +645,8 @@ static long long g_boot_deadline_ms;
  * and none may refuse. */
 static long long boot_now_ms(void);
 
+#define EFS_BOOT_DECLARE_MS 3000 /* protocol_check's full declaration bound per node */
+
 static int protocol_check(void)
 {
     uint32_t accepted = 0, refused = 0;
@@ -656,14 +658,19 @@ static int protocol_check(void)
         int fd = efs_connect_tcp(g_client.nodes[i].addr, g_client.nodes[i].port);
         if (fd < 0)
             continue;
-        /* K414: a node gets 3 s, but never past the boot deadline. */
+        /* K414: a node gets EFS_BOOT_DECLARE_MS, but never past the boot deadline. */
         long long left = g_boot_deadline_ms - boot_now_ms();
-        int t = (int)(left < 3000 ? left : 3000);
+        int t = (int)(left < EFS_BOOT_DECLARE_MS ? left : EFS_BOOT_DECLARE_MS);
         if (t < 1)
             t = 1;
         efs_set_recv_timeout(fd, t);
         efs_set_send_timeout(fd, t);
         int rc = efs_fd_declare(fd);
+        /* K449: only a full-bound try marks: still connected and nothing sent after all of EFS_BOOT_DECLARE_MS.
+         * A closed or reset socket is not marked (K387). */
+        char byte;
+        int mute = rc == EFS_ERR_NET && t == EFS_BOOT_DECLARE_MS &&
+                   recv(fd, &byte, 1, MSG_PEEK | MSG_DONTWAIT) < 0 && (errno == EAGAIN || errno == EWOULDBLOCK);
         close(fd);
         if (rc == EFS_OK) {
             accepted++;
@@ -673,6 +680,8 @@ static int protocol_check(void)
                     g_client.nodes[i].port, EFS_PROTOCOL_VERSION, rc);
         } else {
             g_boot_silent[i] = 1;
+            if (mute)
+                efs_client_node_mark_mute(g_client.nodes[i].id);
             fprintf(stderr, "node %s:%u did not answer the protocol %u declaration "
                     "(older daemon or down)\n", g_client.nodes[i].addr,
                     g_client.nodes[i].port, EFS_PROTOCOL_VERSION);
@@ -1354,8 +1363,13 @@ static int efs_fuse_main_mt(int argc, char *argv[], const char **nodes, uint32_t
     }
     int session_rc = efs_client_session_start();
     if (session_rc != EFS_OK) {
-        fprintf(stderr, "Could not establish the mount session (%s).\n",
-                efs_strerror(session_rc));
+        fprintf(stderr, "Could not establish the mount session (%s).", efs_strerror(session_rc));
+        /* K449: name the members that gave no answer; the errno alone tells a user nothing to do. */
+        for (uint32_t i = 0; i < g_client.node_count; i++)
+            if (g_boot_silent[i])
+                fprintf(stderr, " No answer from node %u (%s:%u).", g_client.nodes[i].id,
+                        g_client.nodes[i].addr, g_client.nodes[i].port);
+        fputc('\n', stderr);
         fflush(stderr);
         ret = 1;
         goto out;

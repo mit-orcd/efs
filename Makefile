@@ -1006,6 +1006,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_k33_log_generations.py
 	python3 tests/test_k33_janitor.py
 	python3 tests/test_fault_gate_list.py
+	python3 tests/test_run_fault_gate.py
 	python3 tests/test_soak_driver.py
 	python3 tests/test_memory_rule.py
 	python3 tests/test_d39_parallel.py
@@ -1912,6 +1913,7 @@ test-long: all $(TEST_SPECIAL_BINS) test-fault-units
 	python3 tests/test_k392_mounted.py
 	python3 tests/test_k432_k425_mounted.py k432
 	python3 tests/test_k431_fenced_stop.py
+	python3 tests/test_k452_stop_leaderless.py
 	python3 tests/test_k432_k425_mounted.py k425 50
 	python3 tests/test_k432_k425_mounted.py lazy
 	python3 tests/test_k432_k425_mounted.py race 20

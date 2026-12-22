@@ -1114,6 +1114,7 @@ void efs_client_node_note_fail(efs_node_id_t node_id);
 void efs_client_node_note_reply(efs_node_id_t node_id);
 /* True while the peer is in the short connect-skip cooldown. */
 int efs_client_node_is_down(efs_node_id_t node_id);
+void efs_client_node_mark_mute(efs_node_id_t node_id);
 /* K106: per-operation (thread-local) mark of a member whose declaration was silent for the whole bound. */
 void efs_client_op_silent_mark(efs_node_id_t node_id);
 int efs_client_op_silent(efs_node_id_t node_id);
