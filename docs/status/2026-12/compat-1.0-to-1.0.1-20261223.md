@@ -175,22 +175,16 @@ NOTRUN on that head, all four (2 to 4 were rehearsed on devel over TCP on one ho
 4. **A 1.0 server among 1.0.1 members** (full stop, two members changed, the third started with 1.0). Pass: each side refuses the other; the two
    1.0.1 members go on serving `write()` and `fsync()`; the third, then started with 1.0.1, catches up to the same `kvdigest`.
 
-For 2 to 4 each refusal is at the declaration, the first message of a connection. Where to look, from the source (not run). The second line exists only on
-`claude/k398-fence-3`, not yet on devel. No server line names the peer's address today; [K398](../k/K398.md) adds the address and the advice by which side is older before 1.0.1 is cut:
-
-| Refusing side | Line | Numbers |
-|---|---|---|
-| any server, 1.0 or 1.0.1, in its log | `handler: refused declaration of protocol N; this daemon serves only after a protocol M declaration` | both |
-| 1.0.1 as the dialling side, mount or server | `declaration: refused a member of protocol N; this binary speaks M` | both |
-| 1.0 mount, on its stderr | `refused protocol 26`, then "upgrade the daemons before this client" | **26 only, and wrong advice here**: the released binary cannot be changed, so in 2 the server's log is the proof and the 1.0.1 notes should name the message |
+For 2 to 4 each refusal is at the declaration, the first message of a connection. **The texts first written here (wave
+1780, from the source) were wrong for the mounts**; the printed ones are under
+[What an operator sees](#what-an-operator-sees-word-for-word).
 
 "Nothing written" for 2 and 3: the commit index and `kvdigest` of both groups on every member, and the list of files under `data/`, are the same before and
 after ten refused mounts on an idle cluster. For 4: the 1.0 member's applied index does not move and its `data/` gets no file. Its raft term or vote may
 change by its own campaigns; report that, it is no message accepted from another build.
 
-The rehearsal below contradicts two things above: a released 1.0 mount on 1.0.1 servers prints no `refused protocol 26`
-line, and no dialling side logs `declaration: refused a member` on devel. `cell.py` now has the steps for 2 to 4; it still
-has one address for all members and sets `EFS_TRANSPORT=tcp`, so 1 needs more.
+`cell.py` now has the steps for 2 to 4; it still has one address for all members and sets `EFS_TRANSPORT=tcp`, so 1
+needs more.
 
 ## Rehearsal of the refusals and of the take-over, devel `5b909410181d` (Dec 23)
 
@@ -261,14 +255,47 @@ Could not rejoin any of the 2 persisted peer(s)
 Cannot connect to peer 10.1.223.58:23602
 ```
 
-### Against the texts of wave 1780 and the table above
+### What an operator sees, word for word
 
-| Expected | Today |
-|---|---|
-| the 1.0.1 server's line names both numbers and the peer's address | both numbers, **no address** ([K398](../k/K398.md) adds it) |
-| a 1.0.1 mount on a 1.0 server names the member, both numbers and which side to upgrade | **names nothing** about the version (case (b)) |
-| a released 1.0 mount prints its own number and advises to upgrade the servers | **prints neither** (case (a)); the 1.0.1 notes should quote the discovery line. By source it prints the "refused protocol 26" lines only when the first member answering discovery is still 1.0 (mixed cluster; not run) |
-| the dialling side logs `declaration: refused a member of protocol N` | no such line on devel |
+These replace the wave-1780 texts (this page's earlier version and the 1.0.1 entry in `decisions.md`). Ruled (tech lead
+and fable, Dec 23): the refusal meets the gate (exit 1, nothing written); the missing reason at the mount is a 1.2 row
+(K523); the 1.0.1 notes quote the mount's line and say that the server's log has the reason. Timestamps, paths and pid
+differ from run to run; `build=` and the build date are the rehearsal's.
+
+**A released 1.0 mount on 1.0.1 servers**, `scripts/client.sh`, exit 1:
+
+```
+Stop with: ./scripts/client.sh stop /tmp/efs/mounts/compat-a5dcbd9c/sh
+Logging efs-fuse to /home/erbmi1/orcd/scratch/efs/compat-a5dcbd9c/fuse-ra-sh.log
+ERROR: efs-fuse failed rc=1 (see /home/erbmi1/orcd/scratch/efs/compat-a5dcbd9c/fuse-ra-sh.log)
+2026-12-23T21:21:55.247Z efs-fuse d6c2a095ec2a (branch compat101, built 2026-12-23T21:14:59Z on fcstor004), build=d6c2a095ec2a: starting export=default mount=/tmp/efs/mounts/compat-a5dcbd9c/sh
+2026-12-23T21:21:55.248Z efs-fuse daemon pid=394512
+2026-12-23T21:21:55.248Z efs-fuse: transport tcp (EFS_TRANSPORT=tcp)
+2026-12-23T21:21:55.248Z Could not discover cluster from any bootstrap node
+```
+
+**A 1.0.1 mount (devel `5b909410181d`) on 1.0 servers**, `scripts/client.sh`, exit 1:
+
+```
+Stop with: ./scripts/client.sh stop /tmp/efs/mounts/compat-a5dcbd9c/sh
+Logging efs-fuse to /home/erbmi1/orcd/scratch/efs/compat-a5dcbd9c/fuse-rb-sh.log
+ERROR: efs-fuse failed rc=1 (see /home/erbmi1/orcd/scratch/efs/compat-a5dcbd9c/fuse-rb-sh.log)
+2026-12-23T21:23:03.117Z efs-fuse 5b909410181d (branch compat101, built 2026-12-23T21:14:59Z on fcstor004), build=5b909410181d: starting export=default mount=/tmp/efs/mounts/compat-a5dcbd9c/sh
+2026-12-23T21:23:03.117Z efs-fuse daemon pid=395493
+2026-12-23T21:23:03.117Z efs-fuse: transport tcp (EFS_TRANSPORT=tcp)
+2026-12-23T21:23:03.117Z Could not discover cluster from any bootstrap node
+```
+
+**The reason, in the first server's log** (`<storage>/log/efsd.log`), for the first ten refusals and then every 1000th:
+
+```
+handler: refused declaration of protocol 26; this daemon serves only after a protocol 27 declaration; closing (1 so far)
+```
+
+On 1.0 servers the same line has 27 and 26 exchanged. It does not name the peer's address.
+
+By source, not run: a released 1.0 mount prints `refused protocol 26` only when the member that answers its discovery is
+still 1.0 (a mixed cluster); and no dialling side on devel logs `declaration: refused a member of protocol N`.
 
 ### Nothing written
 
