@@ -284,7 +284,48 @@ static void reported(void) {
     }
     server_gen = 7;
 }
+/* A whole write() this mount gave up (its REPORT refused it) is not "still on its way": read() must not serve the body over
+ * another mount's span. noted: the write() also reached past the published size, so the entry stays for the settle. */
+static void peer_row(const char *what, int noted_, int put_out, int stalled, int ours) {
+    fresh(1, 'o', 7);
+    static uint8_t whole[CS], got[CS];
+    memset(whole, 'A', CS);
+    assert(dcache_patch_full(7, 0, whole, CS) == 0);
+    cas = 1;
+    flush(1);
+    cas = 0;
+    struct dcache_ent *e = dcache_find(dcache_slot(7, 0), 7, 0);
+    assert(e->pin_held && !e->dirty);
+    if (put_out != 2)
+        landed(600);
+    e->snapshots = put_out != 0;
+    if (stalled)
+        e->stalled = 1;
+    else if (put_out != 2) {
+        noted = noted_;
+        assert(dcache_identity_abandon(7, 0, 600, e->object_seq) == noted_); /* production: the give-up */
+    }
+    pulls = 1;
+    row_spans = 1;
+    memset(got, 'r', CS); /* what the row with the other mount's span gives */
+    int served = efs_dcache_copy(7, 0, 0, got, CS) == 0;
+    if (!served)
+        served = efs_dcache_overlay(7, 0, got, CS);
+    if (ours ? !served || got[0] != 'A' : served) {
+        printf("FAIL %s: read() %s\n", what, served ? "serves the given-up image over the other mount's row" :
+                                                      "does not serve this mount's pending image");
+        bad = 1;
+    }
+    e->snapshots = 0, e->stalled = 0, e->given_up_seq = 0;
+}
 int main(int argc, char **argv) {
+    if (argc > 1 && !strcmp(argv[1], "given-up")) {
+        peer_row("given up past the published size", 1, 0, 0, 0);
+        peer_row("given up, another PUT of the chunk out", 0, 1, 0, 0);
+        peer_row("control: publish stalled, body kept and retried", 0, 0, 1, 1);
+        peer_row("control: first PUT still out", 0, 2, 0, 1);
+        return bad;
+    }
     if (argc > 1 && !strcmp(argv[1], "serve")) {
         reported();
         serve("whole write, old row without spans", 0, 0);
@@ -364,13 +405,30 @@ int main(int argc, char **argv) {
 '''
 
 
+GIVE_UP_STUBS = r'''
+static pthread_mutex_t g_unit_mu = PTHREAD_MUTEX_INITIALIZER;
+static int noted;
+int efs_client_lost_note(efs_ino_t i, uint64_t at, uint64_t end) { (void)i; (void)at; (void)end; return noted; }
+static int unit_kill(efs_ino_t i, uint32_t c, uint64_t *at, uint64_t *end) { (void)i; (void)c; (void)at; (void)end; return 0; }
+static void wb_error_given_up(efs_ino_t i) { (void)i; }
+static void putid_drop_snapshot(efs_ino_t i, uint32_t c, uint64_t g, uint64_t q) { (void)i; (void)c; (void)g; (void)q; assert(0); }
+static void dcache_drop_locked(efs_ino_t i, uint32_t c, int k) { (void)i; (void)c; (void)k; assert(0); }
+static void dcache_forget_images(efs_ino_t i, uint32_t c) { (void)i; (void)c; assert(0); }
+static void efs_client_map_opened(efs_ino_t i) { (void)i; assert(0); }
+'''
+
 base_program = ns['program']
 
 
 def program(source):
     text = base_program(source)
     text = text[:text.index('/* The members\' check of a REPORT')]
-    for old, new in (("reads++; memset(b, 'B', n)", 'reads++; memset(b, fetch_fill, n)'),
+    for old, new in (('static void dcache_given_up_drop(efs_ino_t i, uint32_t c, uint64_t g, uint64_t q) { (void)i; (void)c; (void)g; (void)q; assert(0); }',
+                      'static void dcache_given_up_drop(efs_ino_t ino, uint32_t ci, uint64_t gen, uint64_t seq);'),
+                     ('static void dcache_pin_add(struct dcache_ent *e) { (void)e; }', 'static void dcache_pin_add(struct dcache_ent *e) { e->pin_held = 1; }'),
+                     ('static void dcache_pin_release(struct dcache_ent *e) { (void)e; }',
+                      'static void dcache_pin_release(struct dcache_ent *e) { if (!e->stalled && !e->snapshots) e->pin_held = 0; }'),
+                     ("reads++; memset(b, 'B', n)", 'reads++; memset(b, fetch_fill, n)'),
                      ('if (cas) { assert(!off && !len); sent_bg', 'if (cas) { sent_off = off; sent_len = len; sent_bg'),
                      ('memcpy(sent, p, CS); return EFS_OK; }',
                       'memcpy(sent, p, CS); if (during_put) { void (*f)(void) = during_put; during_put = 0; f(); } return EFS_OK; }'),
@@ -396,6 +454,7 @@ def program(source):
     slices += ''.join(ext(n) for n in ('dcache_range_covered', 'dcache_unpublished',
                                        'dcache_image_current') + (('dcache_look',) if 'dcache_look(' in source else ()) +
                       ('efs_dcache_copy', 'efs_dcache_overlay'))
+    slices += GIVE_UP_STUBS + ext('dcache_given_up_drop') + ext('dcache_identity_abandon')
     stub = ('static void dcache_account_extra(efs_ino_t i, uint32_t c) { (void)i; (void)c; }\n'
             'static int dcache_store_owned_locked(efs_ino_t i, uint32_t c, uint8_t *b, uint32_t n, const void *in)\n'
             '{ (void)i; (void)c; (void)b; (void)n; (void)in; assert(0); return -1; } /* the entry is always kept here */\n')
@@ -424,10 +483,13 @@ with tempfile.TemporaryDirectory(prefix='efs-k485-') as d:
         assert ns['run'](write.replace(*OVERLAY), Path(d), 'mutant3', quiet=True), 'mutant not caught: lazy piece lost'
     pieces = subprocess.run([exe, 'pieces'], capture_output=True, text=True, timeout=60)
     served = subprocess.run([exe, 'serve'], capture_output=True, text=True, timeout=60)
+    given_up = subprocess.run([exe, 'given-up'], capture_output=True, text=True, timeout=60)
 print('K485 unreported base PASS: A and B kept over an old base at both flush sites; mutant red')
 print('K474 40 pieces on a body without a base: %s' % ('PASS' if pieces.returncode == 0 else
                                                       'FAIL (rc=%d)\n%s%s' % (pieces.returncode, pieces.stdout, pieces.stderr[-600:])))
 print('K485 read() of an unreported whole write: %s' % ('PASS' if served.returncode == 0 else
                                                         'FAIL (rc=%d)\n%s%s' % (served.returncode, served.stdout,
                                                                                 served.stderr[-600:])))
-sys.exit(pieces.returncode != 0 or served.returncode != 0)
+print('K485 given-up image and another mount\'s span: %s' % ('PASS' if given_up.returncode == 0 else
+      'FAIL (rc=%d)\n%s%s' % (given_up.returncode, given_up.stdout, given_up.stderr[-600:])))
+sys.exit(pieces.returncode != 0 or served.returncode != 0 or given_up.returncode != 0)
