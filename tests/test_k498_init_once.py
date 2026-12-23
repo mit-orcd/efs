@@ -6,6 +6,7 @@ Red before: a plain start on an empty directory comes up as the seed of a new cl
 
 Needs the built tests/faults/efsd and efs-mgmt; EFS_STORE_ROOT set.
 """
+import hashlib
 import os, re, shutil, signal, socket, struct, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
