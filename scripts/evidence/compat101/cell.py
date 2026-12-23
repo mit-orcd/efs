@@ -641,6 +641,7 @@ def m_hello(i):
     base = os.path.dirname(RUN)
     assert os.path.ismount(base) and os.access(base, os.W_OK), '%s is not a writable data slot' % base
     with socket.socket() as k:
+        k.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)          # a just stopped member's port; a listener still refuses
         k.bind((ADDRS[i], PORTS[i]))                       # the member's address is this host's and its port is free
     for ver in (OLD, NEW):
         assert sh(ver, './efsd', '--help')[0] not in (126, 127), '%s efsd does not start here' % ver
