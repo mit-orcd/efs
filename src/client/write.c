@@ -474,6 +474,7 @@ struct report_held {
     efs_ino_t ino;
     uint32_t ci;
     int gone; /* K201: discarded, not marked again: 1 past a given-up byte, 2 a member of a dead unit */
+    int first; /* K201: its unit's first cut: counted as discarded with or without a cache entry */
 };
 static int report_units_shape(struct efs_chunk_rec *crecs, uint64_t *cseq, uint32_t *pcn,
                               struct unit_sent **sent, uint32_t *nsent,
@@ -2860,7 +2861,7 @@ static int report_hold_file(efs_ino_t ino, uint64_t from, struct efs_chunk_rec *
     *held = grown;
     for (uint32_t c = 0; c < cn; c++) {
         if (crecs[c].ino == ino && crecs[c].chunk_index >= from) {
-            grown[(*nheld)++] = (struct report_held){ino, crecs[c].chunk_index, 0};
+            grown[(*nheld)++] = (struct report_held){ino, crecs[c].chunk_index, 0, 0};
             continue;
         }
         crecs[out] = crecs[c];
@@ -2945,7 +2946,7 @@ static uint32_t report_cut_files(struct efs_chunk_rec *crecs, uint64_t *cseq, ui
             struct report_held *grown = realloc(*held, ((size_t)*nheld + 1) * sizeof(*grown));
             if (grown) {
                 *held = grown;
-                grown[(*nheld)++] = (struct report_held){ino, (uint32_t)(cut / cs), 0};
+                grown[(*nheld)++] = (struct report_held){ino, (uint32_t)(cut / cs), 0, 0};
             }
             for (uint32_t h = first; h < *nheld; h++)
                 (*held)[h].gone = 1;
@@ -11017,6 +11018,7 @@ struct unit_span {
     uint32_t lo, hi, writers;
     uint64_t version;
     uint32_t dead; /* K201: a chunk of it was given up: no REPORT carries it, every member is discarded */
+    uint32_t cut; /* a REPORT has listed its members to discard: they were counted then */
 };
 struct unit_ino {
     struct unit_ino *next;
@@ -11284,7 +11286,7 @@ int efs_client_unit_begin(efs_ino_t ino, uint64_t offset, uint64_t len,
         u->span = ns;
         u->cap = nc;
     }
-    u->span[u->n++] = (struct unit_span){lo, hi, writers, ++g_unit_version, 0};
+    u->span[u->n++] = (struct unit_span){lo, hi, writers, ++g_unit_version, 0, 0};
     writer->ino = ino;
     writer->seq = ++g_unit_writer_seq;
     writer->rec = efs_wait_record();
@@ -11597,7 +11599,7 @@ static int report_units_shape(struct efs_chunk_rec *crecs, uint64_t *cseq, uint3
                 break;
             }
             *held = nh;
-            nh[(*nheld)++] = (struct report_held){crecs[i].ino, crecs[i].chunk_index, 0};
+            nh[(*nheld)++] = (struct report_held){crecs[i].ino, crecs[i].chunk_index, 0, 0};
         }
     }
     if (rc != EFS_OK) {
@@ -11662,7 +11664,7 @@ static uint32_t report_units_remark(const struct report_held *held, uint32_t nhe
     for (uint32_t i = 0; i < nheld; i++) {
         efs_ino_t ino = held[i].ino;
         past |= held[i].gone;
-        if (!held[i].gone || !report_drop_chunk(ino, held[i].ci, held[i].gone == 2, &chunks, &bytes, &kept)) {
+        if (!held[i].gone || !report_drop_chunk(ino, held[i].ci, (held[i].gone == 2) + held[i].first, &chunks, &bytes, &kept)) {
             efs_client_mark_chunk_dirty(ino, held[i].ci);
             efs_client_mark_ino_dirty(ino);
             left++;
@@ -11928,7 +11930,7 @@ void efs_client_append_stage_commit(struct efs_append_stage *p, uint64_t offset,
     uint32_t lo, hi;
     if (p->unit->n || !p->unit->append_prepared) abort();
     if (unit_range(offset, p->size, &lo, &hi))
-        p->unit->span[p->unit->n++] = (struct unit_span){lo, hi, 0, ++g_unit_version, 0};
+        p->unit->span[p->unit->n++] = (struct unit_span){lo, hi, 0, ++g_unit_version, 0, 0};
     pthread_mutex_unlock(&g_unit_mu);
     efs_client_append_staged(p->ino, offset + p->size);
     /* Reflect the authoritative reservation, including a peer truncate.
@@ -12320,12 +12322,16 @@ static void report_cut_units(struct efs_chunk_rec *crecs, uint64_t *cseq, uint32
             if (!grown)
                 continue; /* held entries stay, to be marked again; the unit stays dead */
             *held = grown;
+            int first = !sp->cut; /* a rebuild of this REPORT keeps what its earlier build said */
+            sp->cut = 1;
             for (uint32_t h = 0; h < *nheld; h++)
                 if (grown[h].ino != ino || grown[h].ci < sp->lo || grown[h].ci > sp->hi)
                     grown[kept++] = grown[h];
+                else
+                    first |= grown[h].first;
             *nheld = kept;
             for (uint32_t ci = sp->lo; ci <= sp->hi; ci++)
-                grown[(*nheld)++] = (struct report_held){ino, ci, 2};
+                grown[(*nheld)++] = (struct report_held){ino, ci, 2, first};
         }
     }
     pthread_mutex_unlock(&g_unit_mu);
@@ -12374,7 +12380,8 @@ static int dcache_retire_rejected(efs_ino_t ino, uint32_t ci, uint64_t object, u
  * member; of the chunk that holds the byte in its middle only a copy with nothing left to publish. A read then takes the
  * servers' row. 0: left as it is, to be marked again (neither holds any more, an append owns the entry, a PUT of it
  * is in flight, or it lies below the byte with something left to publish). *chunks,
- * *bytes: entries discarded and their written extent; *kept: entries still cached afterwards. */
+ * *bytes: entries discarded and their written extent; *kept: entries still cached afterwards. dead 2 (a unit member at
+ * its first cut) counts the chunk though it had no entry. */
 static int report_drop_chunk(efs_ino_t ino, uint32_t ci, int dead, uint32_t *chunks, uint64_t *bytes, uint32_t *kept)
 {
     uint64_t lost = efs_client_lost_byte(ino), cs = data_chunk_size();
@@ -12414,7 +12421,7 @@ static int report_drop_chunk(efs_ino_t ino, uint32_t ci, int dead, uint32_t *chu
     pthread_mutex_lock(dcache_mu(s));
     int still = dcache_find_meta(s, ino, ci) != NULL;
     pthread_mutex_unlock(dcache_mu(s));
-    *chunks += had && !still;
+    *chunks += (had || dead == 2) && !still;
     *bytes += had && !still ? wend : 0;
     *kept += still;
     return 1;

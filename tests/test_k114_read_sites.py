@@ -41,13 +41,13 @@ if case=='report':
        'efs_client_rpc_writer_view','efs_client_rpc_lane_writer_view','efs_client_rpc_publication','efs_client_rpc_getattr_recv']
  assert sorted(found)==sorted(want),(found,want)
  # who may send a raw-cut exchange (K106 round 4): the helper's callers, the callers of session_command_reply, the
- # session sub-commands, and the only two senders of RAFT_MKFS. session_revoke_submit stays RAW: its BEGIN must never be
- # cut and repeated (a late BEGIN after FINISH raises the epoch again, src/meta/session.c).
+ # session sub-commands, and the only two senders of RAFT_MKFS. session_revoke_submit cuts a DELEGATE only (K488: judged
+ # by the revision it names); its BEGIN and the rest of the ladder stay RAW: a BEGIN must never be cut and repeated (a late BEGIN after FINISH raises the epoch again, src/meta/session.c).
  def callers(pat):
   return sorted({re.findall(r'^[A-Za-z_][\w \*]*?\b(\w+)\([^;{]*?\)\s*\{',body[:m.start()],flags=re.M|re.S)[-1] for m in re.finditer(pat,body)})
  got=callers(r'(?<!int )\brpc_mkfs_exchange\(')
  assert got==sorted(['rpc_put_ticket','session_command_reply','efs_client_rpc_degraded_mark','delegation_query',
-                     'efs_client_delegation_unpark']),('helper callers',got)   # K236 W2: ends this mount's own waits at a member; repeating it changes nothing
+                     'efs_client_delegation_unpark','session_revoke_submit']),('helper callers',got)   # K236 W2: ends this mount's own waits at a member; repeating it changes nothing
  got=callers(r'(?<!int )\bsession_command_reply\(')
  assert got==sorted(['session_owner_view','efs_client_rpc_identity_revoked','efs_client_rpc_lease_edge','publication_session_command']),('session_command_reply callers',got)
  got=callers(r'(?<!int )\bpublication_session_command\(')
@@ -58,7 +58,7 @@ if case=='report':
  got=callers(r'\bEFS_MSG_RAFT_MKFS\b')
  assert got==sorted(['rpc_mkfs_exchange','session_revoke_submit']),('RAFT_MKFS senders',got)
  sr=cut(body,'static int session_revoke_submit(','\n}\n')
- assert 'rpc_mkfs_exchange' not in sr and 'efs_client_conn_await_reply' not in sr and 'efs_conn_send_msg(conn,EFS_MSG_RAFT_MKFS' in sr,'session_revoke_submit must stay raw'
+ assert 'payload[2]==EFS_MD_SESS_DELEGATE ?\n            rpc_mkfs_exchange(' in sr and sr.count('rpc_mkfs_exchange')==1 and 'efs_client_conn_await_reply' not in sr and 'efs_conn_send_msg(conn,EFS_MSG_RAFT_MKFS' in sr,'only DELEGATE may be cut'
 CC=shlex.split(os.environ.get('CC','cc'))
 
 def build2(code):

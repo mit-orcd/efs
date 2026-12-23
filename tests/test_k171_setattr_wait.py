@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """K171: the resends of one SETATTR share one wait. In a wait scope (the
-set-ID removal a write() makes) they end for lack of progress; without a scope
-(chmod, chown, utimens, truncate) they stay as before.
+set-ID removal a write() makes) they end for lack of progress; under a thread
+deadline alone (truncate) they stay as before. A caller with neither (chmod,
+chown, utimens) resends while the file moves: test_k410_setattr_busy.py.
 
 The real efs_client_rpc_setattr of inode_rpc.c over the real progress.c with a
 stepped clock; the send is a stub that, like the real one, begins a wait of its
@@ -65,6 +66,10 @@ static int rpc_send_recv_admitted(uint32_t shard, const struct efs_opid *id, uin
     return m.rc;
 }
 static void vic_mut(efs_ino_t i) { (void)i; }
+static __thread int rpc_tl_busy_to_caller;
+static int efs_client_rpc_getattr_permissions(efs_export_id_t e, efs_ino_t i, struct efs_inode *o)
+{ (void)e; (void)i; (void)o; abort(); } /* K410's probe: no caller here is unbounded */
+static int rpc_writer_retry_pause(unsigned attempt) { (void)attempt; abort(); }
 static void vic_note(const struct efs_inode *i) { (void)i; }
 static int opid_begin(struct efs_opid_req *q) { memset(q, 0, sizeof(*q)); return 0; }
 static void opid_refresh_ack(struct efs_opid_req *q) { (void)q; }
@@ -84,8 +89,8 @@ static int chmod_once(void)
     return efs_client_rpc_setattr(1, 42, EFS_SETATTR_MODE, 0644, 0, 0, 0, 0, 0, 0, 0, NULL, NULL);
 }
 #define TOOK (now_ms - began)
-/* Eight sends, the same pauses, the last answer: without a scope nothing here
- * ends the loop early, however long the sends take. */
+/* Eight sends, the same pauses, the last answer: under a far thread deadline and
+ * no scope nothing here ends the loop early, however long the sends take. */
 static void eight_as_before(void)
 {
     static const unsigned want[7] = { 4000, 8000, 16000, 32000, 32000, 32000, 32000 };
@@ -100,18 +105,20 @@ static void eight_as_before(void)
 }
 int main(void)
 {
+    deadline = UINT64_MAX;
     eight_as_before();
     /* A thread deadline (ftruncate) still ends it, at the same point. */
     memset(&m, 0, sizeof(m)); m.cost = 3 * B / 10; m.rc = EFS_ERR_NET;
     deadline = now_ms + B;
     assert(chmod_once() == EFS_ERR_NET && sends == 4);
-    deadline = 0;
     struct efs_wait_scope scope;
+    deadline = UINT64_MAX;
     efs_wait_scope_enter(&scope, 0);
     scope.follow_only = 1;
     eight_as_before();
     efs_wait_scope_leave(&scope);
-    puts("K171 setattr: eight sends as before without a scope PASS");
+    deadline = 0;
+    puts("K171 setattr: eight sends as before under a thread deadline without a scope PASS");
     fflush(stdout);
     /* A silent member: one B, not eight. */
     efs_wait_scope_enter(&scope, 0);

@@ -29,6 +29,24 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+## D191 (Dec 23, 2026): an early 1.0.1 with the fixes of the 1.0 defects
+
+The user, typed in the coordinator's session: "Yes: 1.0 defect fixes: an early 1.0.1". It is cut from devel once the points of
+[the page of Dec 23](2026-12/alpha-1.0-warning-fixes-20261223.md) are on it and does not wait for the rest of 1.2. The coordinator's working
+rule, recommended by fable too and not part of the user's words: 1.0.1 opens a cluster made by 1.0. So C1b (D166), D173 and
+[K506](k/K506.md), which refuse a 1.0 store, land after the cut. Whether devel opens a 1.0 cluster is being tested.
+
+## D190 (Dec 23, 2026): the 1.0 warning is not published; the defects are fixed
+
+The user, relayed by fable: "we dont publish this, tech lead needs to start a session to fix it". The text for the release page v1.0.0-alpha
+stays in the repository's release notes only. Points, rows and what each lacks: [the page of Dec 23](2026-12/alpha-1.0-warning-fixes-20261223.md).
+
+## D189 (Dec 23, 2026): a defect that shows as a rate is VERIFIED only on a count
+
+fable, after [K262](k/K262.md) was found violated in 13 of 60 runs although VERIFIED on 0 of 6: a row whose defect shows only in a part of the runs is VERIFIED only on a count that would have shown the old rate with 95 % certainty, and the row states that count. In a merge gate such a test is compared with the base, not passed or ignored: same host, alternating, 30 runs each, the count on the row. The VERIFIED blocking rows of this kind are being listed with their run counts.
+
+fable, the same day: a unit counts in place of the series when (a) it forces the interleaving in the production function, and a stub holds what production holds there; (b) it is red on the commit before the fix and green after, both shown; (c) the row says "mechanism M proven by unit U; the symptom's rate was X before, N clean runs after". The unit closes the mechanism, not the symptom: such a row is "VERIFIED (mechanism)". A row with neither owes its count, with the number of runs. Only a failure reopens a row.
+
 ## D188 (Dec 22, 2026): small unsaved changes are written out after about 30 seconds, as Linux does
 
 The user, typed in the coordinator's session as the answer to "Should EFS save small unsaved changes after about 30 seconds, as Linux does?": "Yes, like Linux". This changes the behaviour described under D28: a mount writes dirty data out by time as well, not only on `fsync()`, `close()`, a complete part, memory shortage or another mount's look. What D28 guarantees stays: only a successful `fsync()` protects a write against the death of the client. Row [K477](k/K477.md), 1.2, behind the [K474](k/K474.md) fix.
@@ -283,6 +301,8 @@ Fable's test, applied by the coordinator (wave 1148) to the 77 rows with Blocks 
   - The 1.0 list is closed: K387's one-line fix; K403's latch; K395's rule, if devel is no better in the fcstor003 episodes; lane 3's repaired tests; lane 5's K031, K055 and K383; the eight silent-loss tests wired into the candidate run; then the candidate run.
   - K106's uninterruptible flock() is in 1.2, with its release-note sentence.
 
+
+Correction (Dec 23, wave 1697): for K398 the reason "no code written" was wrong; claude/k398-fence-2 had most of the fix since Dec 18. The move to 1.2 stands.
 
 ## D163 — times-fix lands in alpha 1.0 for K374, K376, K377 and K382; K412 fixed separately (user, Dec 18)
 
