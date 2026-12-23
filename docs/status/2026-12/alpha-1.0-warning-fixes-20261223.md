@@ -15,3 +15,10 @@ and what each still lacks. State of devel f25fe1cf6.
 
 Order on devel: K474, K500, K501, K485's first cause, K497, K485's second cause, K473, K387. K398, K475 and `--init-cluster` change
 the server and go beside it. [K508](../k/K508.md) (zeros after a given-up write) is not in the warning; it is rated after a mounted run.
+
+## The release (open, the user's decision)
+
+Asked: an early 1.0.1 with these fixes, or 1.2. Recommended by the coordinator and by fable: 1.0.1, able to open a cluster made by 1.0.
+The version numbers defined in the source (protocol 26, usage and node files 2) are the same on d6c2a095ec2a and on devel c922ef1b6;
+that devel opens a 1.0 store has not been tested. C1b, [D173's](../decisions.md) standalone start and [K506](../k/K506.md) would each
+refuse a 1.0 store, so they would land after 1.0.1 is cut.
