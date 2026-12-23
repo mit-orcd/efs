@@ -116,6 +116,25 @@ static int conditional_no_record(const char *name) {
     free(copy);
     return !ok;
 }
+/* The other order: the other mount's write() and fsync() land after this mount fetched its base and before it stores.
+ * The store carries the fetched generation as its condition, and the member (the PUT stub) refuses it. */
+static int late_peer(const char *name) {
+    whole(1);
+    struct dcache_ent *e = &g_dcache.e[0];
+    dcache_own_drop(e);
+    e->base_gen = 77; e->whole_seq = 0; e->dirty = 1;
+    fetch_fails = 0; late_write = 1; sent_n = 0;
+    lost = 600;
+    uint8_t *copy; uint64_t bg;
+    if (take(&copy, &bg) != 1) { printf("FAIL %s: nothing to store\n", name); return 1; }
+    late_write = 0;
+    int rc = dcache_put_now(7, 0, copy, CS, bg, 1, 600, 0, 0, NULL);
+    int ok = bg == 7 && server_gen == 8 && rc == EFS_ERR_STALE && !sent_n;
+    printf("%s %s: condition %llu, stored row %llu, PUT rc=%d, stored=%d\n", ok ? "ok  " : "FAIL", name,
+           (unsigned long long)bg, (unsigned long long)server_gen, rc, sent_n);
+    free(copy);
+    return !ok;
+}
 static int no_record(const char *name) {
     whole(1);
     lost = 600; own_refused = 1;
@@ -136,6 +155,7 @@ int main(void) {
     bad |= put_back("failed upload put back, then cut at 600");
     bad |= refused("cut, base cannot be fetched: nothing goes out, still unsaved");
     bad |= conditional_no_record("cut, conditional base and no record: compare, stored bytes");
+    bad |= late_peer("cut, conditional base and no record, the other fsync() after the base read: refused");
     bad |= no_record("cut, no memory for the range record: nothing goes out, EIO recorded");
     return bad;
 }
@@ -145,12 +165,18 @@ int main(void) {
 def program(src):
     text = base_program(src)
     text = text[:text.index('int main(void) {')]
-    stubs = 'static int fetch_fails;\n'
+    stubs = 'static int fetch_fails, late_write;\n'
     a = text.index('uint64_t efs_client_lost_byte(')
     text = text[:a] + stubs + text[a:]
     old = "(void)i; (void)c; reads++; memset(b, 'B', n);"
     assert text.count(old) == 1
     text = text.replace(old, "(void)i; (void)c; reads++; if (fetch_fails) return EFS_ERR_IO; memset(b, 'B', n);")
+    old = "row(o); *h = 1; return EFS_OK;"
+    assert text.count(old) == 1
+    text = text.replace(old, "row(o); *h = 1; if (late_write) server_gen++; return EFS_OK;")
+    old = "memcpy(sent, p, CS); sent_bg = bg; sent_n++; return EFS_OK;"
+    assert text.count(old) == 1
+    text = text.replace(old, "if (bg != EFS_CHUNK_BASE_UNCOND && bg != server_gen) return EFS_ERR_STALE; " + old)
     a = text.index('static void dcache_ensure(void) {}')
     return text[:a] + ns['fn'](src, 'dcache_patch_full') + '\n' + ns['fn'](src, 'dcache_flush_keep') + '\n' + text[a:] + CASES
 
