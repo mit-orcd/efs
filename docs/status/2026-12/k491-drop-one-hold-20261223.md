@@ -62,3 +62,7 @@ already taken, and the conditions for dropping are the same.
 Lands directly after K508, as `claude/k491-landing` (`claude/k508-landing` 725779400, devel f9ce11a62, this branch).
 Counts are in the hand-over. Only as extra evidence: the join with `claude/k501-on-k508` 9fc7c8775 at `e8f2f083a` ran
 `make -i test` with 0 ignored.
+
+Budget row for `tests/test_k491_discard_gap.py`: eight copies at once on fcstor005 (GCC 11.5.0, 24 CPUs, load 6 to 7),
+three rounds, 24 of 24 exit 0, 0.631 to 0.638 s each. 0.638 s times 1.25, rounded up to 5 s: 5 s.
+`tests/test_make_test_recipe.py` is in `make test-long` only, so the `make -i test` runs did not include it.
