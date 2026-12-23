@@ -1,5 +1,4 @@
 #include "efs/raft.h"
-#include "efs/protocol.h" /* EFS_RAFT_SILENT_TICKS */
 #include "efs/batch_obs.h"
 #include "efs/wire.h"
 #include <stdio.h>
@@ -2078,9 +2077,6 @@ static int on_ae_rep(struct efs_raft *r, const struct efs_raft_msg *in)
         } else {
             r->peer_busy_until[in->from] = 0;
         }
-        /* K475: one that answered nothing for this long was silent, not slow: its progress window starts again */
-        if (r->ticks - r->peer_ack_tick[in->from] >= EFS_RAFT_SILENT_TICKS)
-            r->peer_lag_tick[in->from] = r->ticks;
         r->peer_ack_bits |= 1u << in->from;
         r->peer_ack_tick[in->from] = r->ticks;
         r->peer_starved_until[in->from] = in->starved ? r->ticks + 2u * (uint64_t)r->heartbeat_ticks : 0;
@@ -2786,8 +2782,12 @@ int efs_raft_recv(struct efs_raft *r, const struct efs_raft_msg *msg)
     boot = msg->boot_id ? msg->boot_id : 1;
     if (r->peer_boot[msg->from] && boot < r->peer_boot[msg->from])
         return EFS_OK;
-    if (boot > r->peer_boot[msg->from])
+    if (boot > r->peer_boot[msg->from]) {
         r->peer_boot[msg->from] = boot;
+        /* K475: a restarted member has had no time to show progress. Not on a late reply: one that stores nothing
+         * answers only status's reads, however far apart. */
+        r->peer_lag_tick[msg->from] = r->ticks;
+    }
     switch (msg->type) {
     case EFS_RAFT_MSG_VOTE_REQ:
         return on_vote_req(r, msg);
