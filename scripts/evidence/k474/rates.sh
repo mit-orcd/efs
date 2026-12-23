@@ -1,4 +1,4 @@
-# usage: [ROUNDS=..] [SIZES=..] bash rates.sh STORE_ROOT ARM=SRC...   (every tree is built here, on this host; the arm
+# usage: [ROUNDS=..] [SIZES=..] [MODES=..] [NEW_AT=MIB] bash rates.sh STORE_ROOT ARM=SRC...   (every tree is built here, on this host; the arm
 # order is reversed every other round)
 # prints RATE lines under "== arm size round" headers; summarise with rates_sum.py
 set -eo pipefail
@@ -15,7 +15,8 @@ done
 for r in $(seq ${ROUNDS:-5}); do for mib in ${SIZES:-64 96 112 128 144 192}; do
   [ $((r % 2)) = 1 ] && order="$arms" || order="$back"
   for arm in $order; do
-  m="rand1 rand512 rand4k"; [ $mib = 64 ] && m="$m seq1m seqnew4k many4k"
+  m=${MODES:-rand1 rand512 rand4k}; [ $mib = 64 ] && m="$m seq1m seqnew4k many4k"
+  [ "$mib" = "${NEW_AT:-}" ] && m="$m seqnew4k"
   echo "== $arm $mib r$r load=$(cut -d' ' -f1 /proc/loadavg)"
   K474_MIB=$mib timeout 900 python3 $here/rates.py $(eval echo \$T_$arm) $m 2>&1 | grep -E "^RATE|^DIAG|Error|assert" || echo FAILED
 done; done; done

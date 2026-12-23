@@ -14,6 +14,7 @@ k33_daemons.EFSD = tree / 'efsd'  # the plain daemon, not the fault build the te
 
 SECS, MB = 20, 1 << 20
 SIZE = int(os.environ.get('K474_MIB', '64')) * MB
+NEW = int(os.environ.get('K474_NEW_MIB', '1024')) * MB  # seqnew4k: 262,144 writes
 RAND = {'rand1': 1, 'rand512': 512, 'rand4k': 4096}
 
 
@@ -49,8 +50,8 @@ def one(c, k, mode):
     fd = os.open(b.path / name, os.O_WRONLY | (os.O_CREAT if new else 0), 0o644)
     buf, r, n = b'r' * bs, random.Random(474), 0
     t0 = time.monotonic()
-    while time.monotonic() - t0 < SECS and (not new or n * bs < SIZE):
-        off = r.randrange(SIZE // bs) * bs if mode in RAND else n * bs % SIZE
+    while time.monotonic() - t0 < SECS and (not new or n * bs < NEW):
+        off = r.randrange(SIZE // bs) * bs if mode in RAND else (n * bs if new else n * bs % SIZE)
         assert os.pwrite(fd, buf, off) == bs
         n += 1
     t = time.monotonic() - t0
