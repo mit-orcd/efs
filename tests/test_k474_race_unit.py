@@ -55,6 +55,9 @@ static void drop(void) { uint8_t *img; uint32_t len;
     assert(dcache_body_to_rdcache(&g_dcache.e[0], &img, &len) == 1); free(img); }
 static void other_writer(void) { write_at(100, 50, 'C'); flush_commit(); drop(); }
 static void lazy_flushes(void) { flush_commit(); drop(); }
+static uint32_t stale_read(uint32_t off, uint32_t len) {
+    uint8_t got[CS]; if (efs_dcache_copy(7, 0, off, got, len) != 0) return 0; /* not served from the entry */
+    uint32_t bad = 0; for (uint32_t k = 0; k < len; k++) bad += got[k] != want[off + k]; return bad; }
 static uint32_t verdict(const char *name, uint32_t pieces) {
     struct dcache_ent *e = &g_dcache.e[0];
     int uncond = e->base_gen == EFS_CHUNK_BASE_UNCOND;
@@ -69,10 +72,12 @@ static void more(uint32_t n, uint32_t base) { for (uint32_t k = 0; k < n; k++) w
 int main(void) {
     uint32_t bad = 0;
     (void)flush; (void)counts; (void)put;
-    for (uint32_t n = 8; n <= 40; n += 32) {
-        fresh(); in_read = other_writer; write_at(3000, 3, 'x'); more(n, 8000);
+    for (uint32_t i = 0, n; i < 3; i++) {
+        n = (uint32_t[]){8, 31, 40}[i]; /* 9, 32 and 41 ranges */
+        fresh(); in_read = other_writer; write_at(3000, 3, 'x'); assert(!in_read); more(n, 8000);
+        if (i == 0) printf("read() of the other write's 50 bytes before the flush: %u wrong\n", stale_read(100, 50));
         bad += verdict("commit-in-read", n + 1);
-        fresh(); write_at(0, CS / 2, 'h'); in_read = lazy_flushes; write_at(CS / 2 + 100, 3, 'x'); more(n, CS / 2 + 2000);
+        fresh(); write_at(0, CS / 2, 'h'); in_read = lazy_flushes; write_at(CS / 2 + 100, 3, 'x'); assert(!in_read); more(n, CS / 2 + 2000);
         bad += verdict("lazy-commit-in-read", n + 1);
         fresh(); no_local = 1; write_at(3000, 3, 'x'); take(); more(n, 8000);
         { uint8_t *s = snap; uint32_t l = snap_len; uint64_t q = snap_seq_no;
