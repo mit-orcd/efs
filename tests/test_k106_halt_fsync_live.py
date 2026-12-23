@@ -127,6 +127,7 @@ def main():
         slow = max(ops, key=lambda o: o[3])
         print(f'K106 halt fsync: {len(ops)} ops, {len(errs)} errors, longest {slow[1]} {slow[3]} s '
               f'(stop at +{t_stop - (end - BASE - HOLD - TAIL):.1f} s), work {work}', flush=True)
+        print(f'  slowest: thread={slow[0]} op={slow[1]} start=+{slow[2] - t_stop:.2f} s after the stop, {slow[2] - t_stop - HOLD:+.2f} s against the resume, dur={slow[3]} s errno={slow[4]}', flush=True)
         for o in errs[:10]:
             print(f'  error thread={o[0]} op={o[1]} start=+{o[2] - t_stop:.2f} s after the stop dur={o[3]} s errno={o[4]}')
         log = m.text()
