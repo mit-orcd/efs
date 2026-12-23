@@ -780,6 +780,21 @@ int efs_client_fetch_published_chunk_obs(efs_ino_t ino, uint32_t ci,
                                          struct efs_chunk_entry *obs,
                                          int *have_obs)
 {
+    struct efs_chunk_entry mine;
+    int row = buf && len && len == data_chunk_size() ? efs_client_row_refresh(ino, ci, &mine) : 0;
+    if (row < 0)
+        return row; /* K485: never the row from before this mount's commit */
+    if (row) {
+        if (obs) {
+            memset(obs, 0, sizeof(*obs));
+            if (row == 1) *obs = mine;
+        }
+        if (have_obs) *have_obs = row == 1;
+        if (row == 1)
+            return fetch_mapping(ino, ci, buf, len, &mine, 1);
+        memset(buf, 0, len);
+        return EFS_OK;
+    }
     int rc = fetch_published_once(ino, ci, buf, len, obs, have_obs);
 
     if (rc == EFS_OK || rc == EFS_ERR_INVAL || rc == EFS_ERR_NOMEM)
@@ -1760,24 +1775,34 @@ static int get_exact(struct chunk_get_job *job, uint32_t chunk_size)
     return rc;
 }
 
-static void *chunk_get_worker(void *arg)
+/* K485: the set-aside bytes first, then what the entry holds now: newer bytes win. */
+static int chunk_overlay(struct chunk_get_job *job, const uint8_t *aside, uint32_t chunk_size)
 {
-    struct chunk_get_job *job = arg;
-    uint32_t chunk_size = data_chunk_size();
+    efs_dcache_aside_paint(aside, job->chunk, chunk_size);
+    return efs_dcache_overlay(job->ino, job->ci, job->chunk, chunk_size);
+}
+
+static void chunk_get_local(struct chunk_get_job *job, const uint8_t *aside, uint32_t chunk_size)
+{
     int acq;
-    if (job->attr) {
-        job->rc = efs_client_rpc_getattr(g_client.export_id, job->ino, job->attr);
-        return NULL;
-    }
-    if (job->map) {
-        job->rc = get_exact(job, chunk_size);
-        return NULL;
-    }
     /* Same-mount read of a chunk this client still holds. efs_dcache_copy
      * serves a current image and refuses one the map does not name. */
     if (efs_dcache_copy(job->ino, job->ci, 0, job->chunk, chunk_size) == 0) {
         job->rc = EFS_OK;
-        return NULL;
+        return;
+    }
+    /* K485: after the set-aside bytes: the pull takes its number here. */
+    struct efs_chunk_entry mine;
+    int row = efs_client_row_refresh(job->ino, job->ci, &mine);
+    if (row) {
+        job->rc = row < 0 ? row : EFS_OK;
+        if (row == 2)
+            memset(job->chunk, 0, chunk_size);
+        else if (row == 1)
+            job->rc = fetch_mapping(job->ino, job->ci, job->chunk, chunk_size, &mine, 1);
+        if (job->rc == EFS_OK)
+            chunk_overlay(job, aside, chunk_size);
+        return;
     }
     struct efs_chunk_entry cached_view = {0};
     pthread_mutex_lock(&g_client.idx_mu);
@@ -1789,7 +1814,7 @@ static void *chunk_get_worker(void *arg)
     acq = rdcache_acquire(job->ino, job->ci, job->chunk, chunk_size, &published);
     if (acq < 0) {
         job->rc = acq;
-        return NULL;
+        return;
     }
     if (acq == 0) {
         /* An image a writer stored, or one with this mount's own bytes in
@@ -1806,8 +1831,8 @@ static void *chunk_get_worker(void *arg)
                                               chunk_size, &cached_view);
         if (job->rc == EFS_OK) {
             /* Own unpublished bytes last, as after a fetch: a peer's span painted over them hid them. */
-            efs_dcache_overlay(job->ino, job->ci, job->chunk, chunk_size);
-            return NULL;
+            chunk_overlay(job, aside, chunk_size);
+            return;
         }
         /* A span this map names is gone (folded and reaped): the cached
          * base is stale too. Drop it and fetch against a fresh row. */
@@ -1846,11 +1871,11 @@ static void *chunk_get_worker(void *arg)
                     (unsigned long long)total);
         }
         memset(job->chunk, 0, chunk_size);
-        efs_dcache_overlay(job->ino, job->ci, job->chunk, chunk_size);
+        chunk_overlay(job, aside, chunk_size);
         job->rc = EFS_OK;
         if (acq == 1)
             rdcache_cancel(job->ino, job->ci);
-        return NULL;
+        return;
     }
     /* fetch covers a generation-0 base (first spans hang off an empty
      * row) and paints every span. decode_placed_chunk would fail that
@@ -1862,7 +1887,7 @@ static void *chunk_get_worker(void *arg)
     uint64_t observed_key = have_observed ? efs_chunk_read_key(&observed) : 0;
     if (job->rc == EFS_OK) {
         uint64_t discards = efs_dcache_discards(); /* K217: read before the overlay */
-        int whole = !efs_dcache_overlay(job->ino, job->ci, job->chunk, chunk_size) && observed_key;
+        int whole = !chunk_overlay(job, aside, chunk_size) && !aside && observed_key;
         if (job->cacheable && have_observed && job->owned) {
             /* Prefetch: the buffer becomes the cache way, no copy. */
             if (rdcache_put_inner(job->ino, job->ci, job->chunk,
@@ -1882,6 +1907,25 @@ static void *chunk_get_worker(void *arg)
     }
     if (acq == 1)
         rdcache_cancel(job->ino, job->ci);
+}
+
+static void *chunk_get_worker(void *arg)
+{
+    struct chunk_get_job *job = arg;
+    uint32_t chunk_size = data_chunk_size();
+    if (job->attr) {
+        job->rc = efs_client_rpc_getattr(g_client.export_id, job->ino, job->attr);
+        return NULL;
+    }
+    if (job->map) {
+        job->rc = get_exact(job, chunk_size);
+        return NULL;
+    }
+    uint8_t *aside;
+    job->rc = efs_dcache_own_aside(job->ino, job->ci, chunk_size, &aside);
+    if (job->rc == EFS_OK)
+        chunk_get_local(job, aside, chunk_size);
+    free(aside);
     return NULL;
 }
 
@@ -2680,7 +2724,7 @@ int efs_client_read_refs(efs_ino_t ino, uint64_t offset, size_t size,
             break;
         pthread_mutex_lock(&g_client.idx_mu);
         spans = efs_export_get_chunk(&g_client.export, ino, ci, &sce) != 0 ||
-                sce.ndelta > 0;
+                sce.ndelta > 0 || sce.pull_first;
         pthread_mutex_unlock(&g_client.idx_mu);
         if (spans)
             break;
@@ -2850,7 +2894,7 @@ static int client_read_run(efs_ino_t ino, uint64_t offset, size_t size, char *bu
 
             pthread_mutex_lock(&g_client.idx_mu);
             spans = efs_export_get_chunk(&g_client.export, ino, ci, &sce) == 0
-                    && sce.ndelta > 0;
+                    && (sce.ndelta > 0 || sce.pull_first);
             pthread_mutex_unlock(&g_client.idx_mu);
             if (!spans &&
                 efs_rdcache_copy(ino, ci, off, (uint8_t *)buf,

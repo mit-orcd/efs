@@ -3694,6 +3694,24 @@ int efs_export_set_chunk_view(struct efs_export *ex, efs_ino_t ino,
     return EFS_OK;
 }
 
+int efs_export_set_chunk_own(struct efs_export *ex, efs_ino_t ino, uint32_t ci, uint64_t own_seq, int pull_first)
+{
+    uint64_t pos;
+    if (!ex)
+        return EFS_ERR_INVAL;
+    if (export_is_sharded_root(ex)) {
+        struct efs_export *tab = chunk_tab_peek(ex, ino, ci);
+        if (tab && tab != ex)
+            return efs_export_set_chunk_own(tab, ino, ci, own_seq, pull_first);
+    }
+    if (chunk_idx_get(ex, ino, ci, &pos) != 0)
+        return EFS_ERR_NOT_FOUND;
+    if (own_seq)
+        ex->chunks[pos].own_seq = own_seq;
+    ex->chunks[pos].pull_first = (uint8_t)pull_first;
+    return EFS_OK;
+}
+
 int efs_export_set_chunk_snap(struct efs_export *ex, efs_ino_t ino,
                               uint32_t ci, uint64_t snap)
 {

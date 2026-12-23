@@ -47,6 +47,10 @@ struct efs_chunk_entry {
     /* W77: client-local id of the GETCHUNKS snapshot this mapping came from;
      * 0 = not a server snapshot (a local write, or a new base). */
     uint64_t map_snap;
+    /* K485: client-local, not stored. A reply asked before own_seq is older than this mount's commit of the chunk and
+     * is not installed; pull_first: no newer reply has been installed since that commit. */
+    uint64_t own_seq;
+    uint8_t pull_first;
 };
 
 /* A late fetch retains the identity it captured. Include every byte/view
@@ -535,6 +539,8 @@ int efs_export_set_chunk_packed(struct efs_export *, efs_ino_t, uint32_t, const 
 int efs_export_set_chunk_view(struct efs_export *ex, efs_ino_t ino,
                                uint32_t ci, const struct efs_fence_view *view);
 /* W77: stamp the mapping's GETCHUNKS snapshot id (efs_chunk_entry.map_snap). */
+/* K485: own_seq 0 keeps the row's. EFS_ERR_NOT_FOUND: no row. */
+int efs_export_set_chunk_own(struct efs_export *ex, efs_ino_t ino, uint32_t ci, uint64_t own_seq, int pull_first);
 int efs_export_set_chunk_snap(struct efs_export *ex, efs_ino_t ino,
                               uint32_t ci, uint64_t snap);
 int efs_export_set_chunk_deltas(struct efs_export *ex, efs_ino_t ino,

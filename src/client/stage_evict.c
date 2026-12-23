@@ -828,6 +828,7 @@ void efs_client_stage_evict_ino(efs_ino_t ino)
         !efs_dcache_ino_pinned(ino) && !efs_client_stage_is_open(ino) &&
         !stage_op_pinned(ino) && !stage_ino_has_plock(ino)) {
         efs_export_forget_ino(&g_client.export, ino);
+        efs_client_row_floor_raise(ino); /* K485 */
         pthread_mutex_lock(&g_lru_mu);
         lru_remove_locked(ino);
         pthread_mutex_unlock(&g_lru_mu);

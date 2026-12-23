@@ -791,12 +791,12 @@ static int efs_open_acquire_fileid_run(efs_ino_t ino, uint64_t create_generation
              * replies, 64 chunk rows read under the metadata leader's KV
              * lock per open; Oct 16 Intel profile). */
             struct efs_chunk_rec *recs = malloc(sizeof(*recs));
-            uint64_t pulled = efs_client_map_clock();
+            uint64_t pulled = efs_client_map_clock(), seq = efs_client_seq_next();
             count = 1;
             rc = efs_client_rpc_getchunks_fileid(g_client.export_id, ino, 0, 0,
                                                recs, &count, &generation);
             if (rc == EFS_OK && recs && count)
-                efs_client_map_install(ino, recs, count, pulled);
+                efs_client_map_install(ino, recs, count, pulled, seq);
             free(recs);
             if (rc == EFS_OK && t_open_read_size)
                 efs_client_prefetch_open(ino, t_open_read_size);

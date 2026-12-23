@@ -1,0 +1,269 @@
+#!/usr/bin/env python3
+"""K485, second cause: a row that left the server before this mount's own commit is applied over it, and a read()
+begun after the write() returned fetches the old object.
+
+Production: pull_chunks_range() and apply_chunk_recs() (ops.c), dcache_note_committed() and the K485 cache harness
+(write.c), chunk_get_worker() (read.c), the row table (metadata.c). Model: the members, whose bytes are named by the
+row's generation (7 'o', 600 'A', 700 'B', 900 'C'). "Late" is a hook inside the request or the data fetch.
+
+As in production and stubbed here: a PUT's landing writes the new object into the local row (put_row()).
+
+RED until the second cause is fixed; the two control-* cases pass.
+
+usage: test_k485_late_row.py [case]   (all without an argument)
+"""
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+root = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(root / 'tests'))
+from sanitize_env import cflags, wrap  # noqa: E402
+
+ns = {'__file__': str(root / 'tests/test_k485_unreported_base.py'), '__name__': 'k485'}
+exec((root / 'tests/test_k485_unreported_base.py').read_text().split('\nFORGET = ')[0], ns)
+write = ns['write']
+ops = (root / 'src/client/ops.c').read_text()
+read = (root / 'src/client/read.c').read_text()
+
+
+def cut(s, head, end='\n}\n'):
+    a = s.index('\n' + head) + 1
+    return s[a:s.index(end, a) + len(end)]
+
+
+def program():
+    text = ns['program'](write)
+    text = text[:text.index('int main(int argc')]
+    old = 'static struct { int meta_flush_started; } g_client;'
+    assert text.count(old) == 1
+    text = text.replace(old, 'static struct { int meta_flush_started; pthread_mutex_t idx_mu; struct efs_export export;\n'
+                             '    efs_export_id_t export_id; } g_client = { .idx_mu = PTHREAD_MUTEX_INITIALIZER };')
+    # the row and the members' bytes are the real table's, not the cache harness's fixed row
+    a = cut(text, 'static int export_chunk_copy(')
+    text = text.replace(a, '''static int export_chunk_copy(efs_ino_t i, uint32_t c, struct efs_chunk_entry *o) {
+    return efs_export_get_chunk(&g_client.export, i, c, o) == EFS_OK ? 0 : -1;
+}
+''')
+    a = cut(text, 'static int efs_client_fetch_published_chunk_obs(')
+    text = text.replace(a, '''static void (*during_fetch)(void);
+static uint8_t bytes_of(uint64_t g) { return g == 7 ? 'o' : g == 600 ? 'A' : g == 700 ? 'B' : g == 900 ? 'C' : '?'; }
+static int efs_client_fetch_published_chunk_obs(efs_ino_t i, uint32_t c, uint8_t *b, uint32_t n,
+                                                struct efs_chunk_entry *o, int *h) {
+    assert(export_chunk_copy(i, c, o) == 0);
+    *h = 1;
+    memset(b, bytes_of(o->generation), n);
+    if (during_fetch) { void (*f)(void) = during_fetch; during_fetch = 0; f(); }
+    return EFS_OK;
+}
+''')
+    stubs = r'''
+static uint64_t reply_gen;
+static int reply_spans;
+static void (*during_rpc)(void);
+struct efs_map_tag { int none; };
+static void efs_client_read_tag(efs_ino_t i, struct efs_map_tag *t) { (void)i; (void)t; }
+static void efs_client_read_tagged(const struct efs_map_tag *t, uint64_t snap) { (void)t; (void)snap; }
+static int efs_client_rpc_past_deadline(void) { return 0; }
+static void efs_client_lock_dir(efs_ino_t i) { (void)i; }
+static void efs_client_unlock_dir(efs_ino_t i) { (void)i; }
+static void efs_client_stage_touch(efs_ino_t i) { (void)i; }
+static int efs_client_putid_owns(efs_ino_t i, uint32_t c, uint64_t g) { (void)i; (void)c; (void)g; return 0; }
+static uint64_t map_fresh_now_us(void) { return 1; }
+static void map_fresh_mark(efs_ino_t i, uint32_t a, uint32_t b, uint64_t us) { (void)i; (void)a; (void)b; (void)us; }
+static void efs_dcache_yield_extra(efs_ino_t i, uint32_t c) { (void)i; (void)c; }
+/* GETCHUNKS: the reply is what the members held when the request arrived; the hook runs before it is applied. */
+static int efs_client_rpc_getchunks(efs_export_id_t e, efs_ino_t i, uint32_t ci, struct efs_chunk_rec *r, uint32_t *n) {
+    (void)e;
+    memset(r, 0, sizeof(*r));
+    r->ino = i, r->chunk_index = ci, r->chunk_generation = reply_gen;
+    if (reply_spans) {
+        r->delta_base_n = 1, r->delta_base_seq = 11;
+        r->deltas[0].generation = 8, r->deltas[0].off = 4096, r->deltas[0].len = 4096;
+    }
+    r->read_view.chunk_size = CS;
+    r->read_view.count = 1 + (uint32_t)(reply_spans != 0);
+    r->read_view.parts[0].len = CS;
+    r->read_view.parts[1].off = r->read_view.parts[1].len = 4096;
+    *n = 1;
+    if (during_rpc) { void (*f)(void) = during_rpc; during_rpc = 0; f(); }
+    return EFS_OK;
+}
+'''
+    ops_part = cut(ops, 'int efs_client_set_chunk(') + 'static uint64_t g_map_snap;\n' + ''.join(cut(ops, h) for h in (
+        'static uint64_t map_snap_next(', 'static int chunk_rec_same_read(', 'static int chunk_rec_valid(',
+        'static uint64_t apply_chunk_recs(', 'static void map_snapshot(', 'static void map_drop_absent(')) + \
+        cut(ops, 'struct pull_absent {', '\n};\n') + ''.join(cut(ops, h) for h in (
+            'static void pull_absent_mark(', 'static uint32_t pull_group_end(', 'static int pull_chunks_range('))
+    reader = r'''
+static int rdcache_acquire(efs_ino_t i, uint32_t c, uint8_t *b, uint32_t n, uint64_t *p) {
+    (void)i; (void)c; (void)b; (void)n; (void)p; return 1; /* a miss, this reader fills it */
+}
+static uint64_t rdcache_map_gen(efs_ino_t i, uint32_t c) { (void)i; (void)c; return 0; }
+static void rdcache_cancel(efs_ino_t i, uint32_t c) { (void)i; (void)c; }
+static int rdcache_put_inner(efs_ino_t i, uint32_t c, const uint8_t *s, uint32_t n, int owned, uint64_t k, int pub) {
+    (void)i; (void)c; (void)s; (void)n; (void)owned; (void)k; (void)pub; return 0;
+}
+static int overlay_chunk_deltas_ce(efs_ino_t i, uint32_t c, uint8_t *b, uint32_t n, const struct efs_chunk_entry *e) {
+    (void)i; (void)c; (void)b; (void)n; (void)e; return EFS_OK;
+}
+static uint64_t efs_dcache_discards(void) { return 0; }
+struct get_batch;
+''' + cut(read, 'struct chunk_get_job {', '\n};\n') + r'''
+static int get_exact(struct chunk_get_job *j, uint32_t n) { (void)j; (void)n; assert(0); return -1; }
+static int efs_client_rpc_getattr(efs_export_id_t e, efs_ino_t i, struct efs_inode *r) { (void)e; (void)i; (void)r; return -1; }
+''' + cut(read, 'static void *chunk_get_worker(')
+    main = r'''
+static uint8_t out[CS];
+static void put_row(uint64_t g) { /* dcache_put_now_budgeted(): the landed object goes into the local row */
+    static const efs_node_id_t nodes[EFS_NUM_FRAGMENTS];
+    static const uint8_t sums[EFS_NUM_FRAGMENTS][EFS_SUM_SIZE];
+    assert(efs_client_set_chunk(&g_client.export, 7, 0, nodes, sums) == 0);
+    assert(efs_export_set_chunk_gen(&g_client.export, 7, 0, g) == 0);
+    assert(efs_export_set_chunk_deltas(&g_client.export, 7, 0, NULL, 0, 0) == 0);
+    landed(g);
+    ent->body_gen = g; /* as the landing labels the body */
+}
+static void pull(uint64_t g) { reply_gen = g; assert(pull_chunks_range(7, 0, 1, NULL) == EFS_OK); }
+static uint64_t row_gen(void) { struct efs_chunk_entry e; assert(export_chunk_copy(7, 0, &e) == 0); return e.generation; }
+static uint64_t object, object_seq;
+static void commit(void) {
+    assert(dcache_note_committed(7, 0, object, object, object_seq) == 1);
+    if (!reply_spans)
+        reply_gen = object; /* the members answer a request sent from now on with the committed row */
+}
+static void reader(void) {
+    struct chunk_get_job j = { .ino = 7, .ci = 0, .have_ce = 1, .chunk = out };
+    chunk_get_worker(&j);
+    assert(j.rc == EFS_OK);
+}
+/* write() of the whole chunk, its flush and its PUT's landing as object g; REPORT unanswered */
+static void written(uint8_t fill, uint64_t g) {
+    static uint8_t whole[CS];
+    memset(whole, fill, CS);
+    if (!ent->data) /* the body went with the commit: write() takes a new one */
+        ent->data = calloc(1, CS), ent->len = CS;
+    assert(dcache_patch_full(7, 0, whole, CS) == 0);
+    cas = 1;
+    flush(1);
+    cas = 0;
+    put_row(g);
+    object = g, object_seq = ent->object_seq;
+}
+static void start(void) {
+    fresh(0, 0, 0);
+    ent->have_base = 0;
+    free(ent->data), ent->data = NULL, ent->len = 0;
+    pulls = 1; /* the flush's own row pull is the cache harness's stub */
+    pull(7);
+    fresh(1, 'o', 7);
+}
+static int expect(const char *what, uint32_t off, uint32_t len, uint8_t v) {
+    for (uint32_t k = off; k < off + len; k++)
+        if (out[k] != v) {
+            printf("  FAIL %s: byte %u is '%c', want '%c' (row %llu)\n", what, k, out[k] ? out[k] : '0', v,
+                   (unsigned long long)row_gen());
+            return 1;
+        }
+    return 0;
+}
+static void second_write_and_commit(void) {
+    written('B', 700);
+    commit();
+}
+static void commit_and_trim(void) {
+    commit();
+    free(ent->data);
+    memset(ent, 0, sizeof(*ent)); /* efs_dcache_trim_metadata(): the node holds nothing of this chunk any more */
+}
+int main(int argc, char **argv) {
+    const char *t = argv[1];
+    efs_export_init(&g_client.export, 1, "t");
+    start();
+    if (!strcmp(t, "before-answer")) { /* the order traced on a mount: the old row is applied, then the answer */
+        written('A', 600);
+        pull(7);
+        commit();
+        reader();
+        return expect(t, 0, CS, 'A');
+    }
+    if (!strcmp(t, "late-reply")) { /* asked before the commit, applied after it */
+        written('A', 600);
+        during_rpc = commit;
+        pull(7);
+        reader();
+        return expect(t, 0, CS, 'A');
+    }
+    if (!strcmp(t, "two-commits")) { /* asked between two commits, applied after the second */
+        written('A', 600);
+        commit();
+        during_rpc = second_write_and_commit;
+        pull(600);
+        reader();
+        return expect(t, 0, CS, 'B');
+    }
+    if (!strcmp(t, "trimmed")) { /* the entry is gone by the time the old reply is applied */
+        written('A', 600);
+        during_rpc = commit_and_trim;
+        pull(7);
+        reader();
+        return expect(t, 0, CS, 'A');
+    }
+    if (!strcmp(t, "commit-in-fetch")) { /* own 4 KiB over a row with a delta; its commit lands during the data fetch */
+        uint64_t *none = NULL;
+        struct dcache_init loaded = { .have_base = 1, .base_gen = 7, .own = &none };
+        dcache_apply_init(ent, &loaded);
+        app_write(0, 4096, 'P');
+        object = 600, object_seq = dcache_seq_next(ent);
+        ent->object_gen = object, ent->object_seq = object_seq, ent->object_span_base_gen = 7;
+        ent->dirty = 0;
+        reply_spans = 1;
+        pull(7);
+        during_fetch = commit;
+        reader();
+        return expect(t, 0, 4096, 'P');
+    }
+    if (!strcmp(t, "control-unreported")) { /* no commit yet: the entry still serves over the late old row */
+        written('A', 600);
+        pull(7);
+        reader();
+        return expect(t, 0, CS, 'A');
+    }
+    if (!strcmp(t, "control-newer")) { /* asked after the commit: another mount's newer row is taken */
+        written('A', 600);
+        commit();
+        pull(900);
+        reader();
+        return expect(t, 0, CS, 'C');
+    }
+    return 2;
+}
+'''
+    return text + stubs + ops_part + reader + main
+
+
+CASES = ['before-answer', 'late-reply', 'two-commits', 'trimmed', 'commit-in-fetch', 'control-unreported',
+         'control-newer']
+
+with tempfile.TemporaryDirectory(prefix='efs-k485-row-') as d:
+    d = Path(d)
+    (d / 'test.c').write_text('#include <time.h>\n' + program())
+    # metadata.c and the row apply name symbols the unit never reaches
+    (d / 'glue.c').write_text('#include <stdint.h>\n#include <stdlib.h>\n'
+                              'uint64_t efs_setting_u64() { return 0; }\nvoid efs_telemetry_log() {}\n'
+                              'int efs_pack_ref_encode() { abort(); }\nint efs_pack_ref_decode() { abort(); }\n')
+    exe = str(d / 'test')
+    subprocess.run(['cc'] + cflags() + ['-std=gnu11', '-D_GNU_SOURCE', '-Wall', '-Wno-unused-function', '-Werror=implicit',
+                    '-pthread', '-I' + str(root / 'include'), '-I' + str(root / 'src/common'), str(d / 'test.c'),
+                    str(d / 'glue.c'), str(root / 'src/meta/metadata.c'), str(root / 'src/common/common.c'), '-o', exe],
+                   check=True)
+    bad = 0
+    for case in sys.argv[1:] or CASES:
+        r = subprocess.run(wrap() + [exe, case], capture_output=True, text=True, timeout=60)
+        print('\n'.join(x for x in r.stdout.splitlines() if 'span PUT' not in x))
+        if r.returncode not in (0, 1):
+            print(r.stderr[-800:])
+        print('K485 late row %s: %s' % (case, 'PASS' if r.returncode == 0 else 'FAIL (rc=%d)' % r.returncode))
+        bad |= r.returncode != 0
+sys.exit(bad)
