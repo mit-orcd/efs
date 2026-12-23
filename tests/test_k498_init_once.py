@@ -6,6 +6,7 @@ Red before: a plain start on an empty directory comes up as the seed of a new cl
 
 Needs the built tests/faults/efsd and efs-mgmt; EFS_STORE_ROOT set.
 """
+import fcntl
 import hashlib
 import os, re, shutil, signal, socket, struct, subprocess, sys, tempfile, threading, time
 from pathlib import Path
@@ -125,6 +126,55 @@ try:
     refused('a store of a 1.0 seed, plain start at another port', run(c.ep(1), ten), 'is node 1 at 127.0.0.1:18111',
             'cluster 1c1f232398438619', 'a member keeps its endpoint')
     refused('a store of a 1.0 seed, --init-cluster', init(ten), 'already has a member identity')
+
+    # 1.0.1 with metadata apart: a formed 1.0 member (tests/fixtures/k498-10-member, v1.0.0-alpha, member 1 of three
+    # at 127.0.0.1:18112) starts; with a drive missing exactly one refusal speaks, K498's when the identity is the
+    # missing part, K494's when only the storage is
+    meta, root = fresh('member-meta'), fresh('member-root')
+    fixture = Path(__file__).resolve().parent / 'fixtures' / 'k498-10-member'
+    (meta / 'mdraft').mkdir()
+    for n in ('identity.bin', 'boot.bin'):
+        shutil.copy(fixture / n, meta / 'mdraft' / n)
+    shutil.copy(fixture / 'efs-engine', root / '.efs-engine')
+    argv = [str(k.EFSD), '127.0.0.1:18112', str(root), '--meta-storage', str(meta), '--writers', '2',
+            '--discovery-port', '0']
+    # the store records its endpoint, so the port is fixed: one copy at a time on a host (a lock on /dev/null writes
+    # nothing and holds across trees)
+    turn = open(os.devnull)
+    fcntl.flock(turn, fcntl.LOCK_EX)
+    with open(work / 'member.log', 'w') as log:
+        p = subprocess.Popen(argv, env=env, stdout=log, stderr=subprocess.STDOUT)
+    try:
+        due = time.monotonic() + 60
+        while 'listening on ' not in (said := (work / 'member.log').read_text()):
+            assert p.poll() is None and time.monotonic() < due, f'1.0 member did not start: {said[-1500:]}'
+            time.sleep(0.2)
+    finally:
+        p.terminate()
+        p.wait(60)
+    assert '(3 committed members)' in said and 'no member identity' not in said, said[-1500:]
+    print('K498: a formed 1.0 member with --meta-storage starts PASS')
+
+    def one(name, data, ident, word, other):
+        for d, there in ((root, data), (meta, ident)):
+            if not there:
+                d.rename(d.with_name(d.name + '.away'))
+                d.mkdir()
+        p = subprocess.run(argv, env=env, capture_output=True, text=True, timeout=60)
+        for d, there in ((root, data), (meta, ident)):
+            if not there:
+                shutil.rmtree(d)
+                d.with_name(d.name + '.away').rename(d)
+        assert p.returncode == 1 and word in p.stderr and other not in p.stderr, f'{name}: {p.stderr[-1500:]}'
+        return p.stderr
+
+    k494, k498 = 'no storage directory has a root marker', 'no member identity'
+    one('storage drive missing', False, True, k494, k498)
+    one('metadata drive missing', True, False, k498, k494)
+    both = one('both missing', False, False, k498, k494)
+    assert f'mounted at {meta} and at {root}.' in both, both[-1500:]
+    turn.close()
+    print('K498/K494: one refusal for each missing drive, naming it PASS')
 
     refused('--join-with-member-down without --join', run(c.ep(1), d, '--join-with-member-down'),
             'goes with --join', keep=d, before=[])

@@ -4,6 +4,8 @@
 EFS_OLD_DIR names a built checkout of v1.0.0-alpha. Three members: the old daemons form and fill, stop, the tree's
 daemons start on the same stores with the plain start the old launchers use. Run from the repository root:
 EFS_OLD_DIR=... python3 scripts/evidence/k498/open_10_store.py
+EFS_META_APART=1 keeps each member's metadata apart (--meta-storage). EFS_FIXTURE_OUT=DIR also saves what 1.0 wrote on
+member 1 (identity, boot record, root marker), with member 1 at 127.0.0.1:18112, for tests/fixtures/k498-10-member.
 """
 import hashlib, os, sys, tempfile, time
 from pathlib import Path
@@ -15,6 +17,15 @@ new = k.EFSD, k.FUSE, k.MGMT
 env = {key: val for key, val in os.environ.items() if not key.startswith(('EFS_FAULT_', 'EFS_OLD_'))}
 work = Path(tempfile.mkdtemp(prefix='efs-k498-10-', dir=os.environ.get('TMPDIR'))).resolve()
 c = k.Cluster(work, 'ten', [1, 2, 3], env)
+META = os.environ.get('EFS_META_APART') == '1'
+ARGS = {i: ('--meta-storage', str(c.dir / f'meta{i}')) if META else () for i in (1, 2, 3)}
+FIXTURE = os.environ.get('EFS_FIXTURE_OUT')
+if FIXTURE:
+    c.ports[1] = 18112
+
+
+def mdraft(i):
+    return c.dir / (f'meta{i}' if META else f'n{i}') / 'mdraft'
 sums = {}
 
 
@@ -35,14 +46,14 @@ def exact(mnt):
 
 
 def identities():
-    return {i: (c.dir / f'n{i}' / 'mdraft' / 'identity.bin').read_bytes() for i in (1, 2, 3)}
+    return {i: (mdraft(i) / 'identity.bin').read_bytes() for i in (1, 2, 3)}
 
 
 try:
     k.EFSD, k.FUSE, k.MGMT = old / 'efsd', old / 'efs-fuse', old / 'efs-mgmt'
-    c.start(1, init=False)
-    c.start(2, join=1)
-    c.start(3, join=1)
+    c.start(1, init=False, args=ARGS[1])
+    c.start(2, join=1, args=ARGS[2])
+    c.start(3, join=1, args=ARGS[3])
     c.wait_members([1, 2, 3], 3)
     due = time.monotonic() + 60
     while (got := k.mgmt(env, 'raft-mkfs', c.ep(1)))[0] != 0:
@@ -55,11 +66,16 @@ try:
     for i in (3, 2, 1):
         c.stop(i)
     before = identities()
+    if FIXTURE:
+        out = Path(FIXTURE)
+        out.mkdir(parents=True)
+        for f in (mdraft(1) / 'identity.bin', mdraft(1) / 'boot.bin', c.dir / 'n1' / '.efs-engine'):
+            (out / f.name.lstrip('.')).write_bytes(f.read_bytes())
 
     k.EFSD, k.FUSE, k.MGMT = new
-    c.start(1, init=False)             # the plain start: no --init-cluster, as an upgraded seed
-    c.start(2, join=1)
-    c.start(3, join=1)
+    c.start(1, init=False, args=ARGS[1])  # the plain start: no --init-cluster, as an upgraded seed
+    c.start(2, join=1, args=ARGS[2])
+    c.start(3, join=1, args=ARGS[3])
     c.wait_members([1, 2, 3], 3)
     m = k.Mount(c, 1, 'new')
     print('the tree on the 1.0 stores:', exact(m.path), flush=True)
