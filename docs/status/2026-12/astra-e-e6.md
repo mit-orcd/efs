@@ -1,0 +1,52 @@
+# Astra E6 · Everyday tools
+
+Measured on `fstor007` on December 23, 2026, using the stock E0 cluster over TCP
+(`10.1.223.66:23840`, `:23841`, `:23842`; handoff #780, reply #5409).
+The client used the existing build at `/home/erbmi1/efs/src/f3ef950d96c3-astra`.
+The source input was a Git tar archive of
+`f3ef950d96c3d615e9942f61d5509883f5839c8d`, SHA-256
+`1194dedf1405fc978e0acb3be064eb1b0c27faf7ce81bc3aeaf2eca0dd4d653a`.
+
+Commands ran once per filesystem, local first, with `LC_ALL=C`. Times are
+elapsed seconds on shared hosts. Result cells give the process exit status
+and elapsed time. A command-line diagnostic is recorded where available.
+Relative operands resolve inside each test root unless noted. Git commands
+ran in `src` with matching identity and dates. `make all` ran in a fresh
+`build` extraction with `MAKEFLAGS=-j4`. Sort read the same deterministic
+1 GiB input on each filesystem and used a 64 MiB buffer with `sort-tmp`
+inside the test root. The run used Python 3.9.25.
+
+| Check | Exact call | EFS result | Local result | Comparison |
+| --- | --- | --- | --- | --- |
+| Extract source archive | `tar xf /data1/efs/runs/astra-e-e6/source.tar -C src` | 0, 98.743 s | 0, 0.319 s | Same. Extracted tree diff returned 0 (excluding the later fixture .git). |
+| Archive the extracted source | `tar cf roundtrip.tar -C src .` | 0, 26.082 s | 0, 0.169 s | Same extracted contents (diff 0). Different raw tar SHA-256. |
+| Copy the source tree | `cp -a src copy` | 0, 127.288 s | 0, 0.622 s | Same. Copy tree diff returned 0. |
+| First sync | `rsync -a --itemize-changes src/ sync/` | 0, 188.035 s | 0, 0.622 s | Same. Both reported 8,025 items, and the final sync tree diff returned 0. |
+| Second sync | `rsync -a --itemize-changes src/ sync/` | 0, 8.337 s | 0, 0.117 s | Same. Zero itemized changes on both; final sync tree diff returned 0. |
+| Initialize a repository | `git init -q -b main` | 0, 0.270 s | 0, 0.011 s | Same. Both initialized main and produced the same commit in the subsequent checks. |
+| Stage the source | `git add -f -- .` | 0, 117.929 s | 0, 2.078 s | Same staged tree ID, `8e954dcdbe37bda486e08f780c336bbb9f5697af`. |
+| Commit staged source | `git commit -qm 'E6 fixture'` | 0, 16.347 s | 0, 0.168 s | Same commit ID, `fc9f39f7bd8efc965cec39685d91e5dd547d962d`. |
+| Read worktree status | `git status --porcelain=v1` | 0, 1.424 s | 0, 0.018 s | Same. Both porcelain outputs were empty. |
+| Build the EFS source | `make all` | 0, 81.373 s | 0, 46.568 s | Same exit status. SHA-256 differed for all four checked binaries. Compile logs show separately generated build timestamps. |
+| Create virtual environment | `python3 -m venv venv` | 0, 25.009 s | 0, 2.077 s | Same exit status. Tree diff returned 1 and showed absolute environment paths and binary bytecode differences. |
+| Create and read 100,000 SQLite rows | `sqlite3 test.db 'CREATE TABLE sample(n INTEGER PRIMARY KEY); WITH RECURSIVE s(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM s WHERE n<100000) INSERT INTO sample SELECT n FROM s; SELECT n FROM sample ORDER BY n;'` | NOTRUN (sqlite3 executable absent from PATH) | NOTRUN (sqlite3 executable absent from PATH) | No comparison. |
+| Sort 1 GiB | `sort -S 64M -T sort-tmp sort-input -o sorted` | 0, 67.475 s | 0, 15.266 s | Same input SHA-256 and same sorted output SHA-256. |
+| Write and sync 32 MiB | `dd if=/dev/zero of=dd-output bs=1M count=32 conv=fsync` | 0, 0.118 s | 0, 0.068 s | Same. Both wrote 33,554,432 bytes and output SHA-256 matched. |
+
+The sorted output SHA-256 was
+`0b886891a09e9b207d8cc4cd822e851e26c7fe56da621bd68673b01c4d3a8dca`.
+The synced write output SHA-256 was
+`83ee47245398adee79bd9c0a8bc57b821e92aba10f5f9ade8a5d1fae4d8c4302`.
+Tree comparisons used `diff -r --no-dereference` and covered paths, regular
+file contents, and symlink targets. The two round-trip archives were
+extracted into separate local directories before comparison.
+
+Retained paths on `fstor007`
+
+- EFS data under `/e6/`, accessed during the run through
+  `/data1/efs/mounts/astra-e-e6/e6`.
+- Local data at `/data1/efs/runs/astra-e-e6/local`. The parent run directory
+  also holds `source.tar`, the sort fixture, and both round-trip extractions.
+- Runner, `results.jsonl` (per-call status, time, and full checksums), command
+  output, tree diffs, and mount logs at `~/orcd/scratch/efs/astra-e-e6`.
+- Client temporary directory at `~/efs/astra-e-e6-tmp`.
