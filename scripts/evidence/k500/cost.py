@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """One mount rewrites 4 KiB pieces of the same eight 128 KiB parts, fsync() after each round; prints the mount's PUTs and
-replays (cost_count.py). THREADS threads each own every THREADS-th piece; values are checked from a second mount.
+replays (cost_count.py). THREADS threads each own every THREADS-th piece; COST_FSYNC_EVERY and COST_ROUNDS change the shape; values are checked from a second mount.
 usage: cost.py THREADS   (built tree: make all tests/faults/efsd; EFS_STORE_ROOT and TMPDIR set)"""
 import mmap, os, random, re, sys, tempfile, threading
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[3]
 SLOT, SLOTS, ROUNDS = 4096, 8 * 32, int(os.environ.get('COST_ROUNDS', '100'))
+EVERY = int(os.environ.get('COST_FSYNC_EVERY', '8'))  # 0: no fsync(), only the close()
 
 
 def value(rnd, s):
@@ -39,7 +40,7 @@ def main(threads):
                     rng.shuffle(mine)
                     for n, s in enumerate(mine):
                         os.pwrite(fd, value(rnd, s), s * SLOT)
-                        if n % 8 == 7 or n == len(mine) - 1:
+                        if EVERY and (n % EVERY == EVERY - 1 or n == len(mine) - 1):
                             os.fsync(fd)
                             syncs.append(1)
                 os.close(fd)

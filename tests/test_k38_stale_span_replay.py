@@ -77,6 +77,7 @@ static struct efs_chunk_entry row;
 static efs_node_id_t nodes[3]={1,2,3};
 static uint8_t cks[3][EFS_SUM_SIZE];
 static unsigned settled, fetches, overlays, nput, wb_errors, commits;
+static int put_fail; /* the next PUT stores nothing */
 static int fetch_rc, overlay_rc;
 static uint64_t put_bg, put_seq, next_object=0x1000, seqctr=10;
 static uint32_t put_off, put_len, put_end;
@@ -186,6 +187,7 @@ static int dcache_put_now(efs_ino_t ino,uint32_t ci,const uint8_t *chunk,uint32_
                           uint64_t seq,uint32_t end,uint32_t doff,uint32_t dlen,const struct efs_chunk_entry *obs)
 {
  if(shown_by_put){shown=shown_by_put;}
+ if(put_fail){nput++;put_bg=bg;return EFS_ERR_NET;}
  put_end=end;assert(len==LEN);nput++;put_bg=bg;put_seq=seq;put_off=doff;put_len=dlen;memcpy(put_img,chunk,len);
  uint64_t object=++next_object;
  struct efs_put_ticket t={.object=object,.id={.seq=object},.inode_gen=1,.fragment_len=LEN/2,.member_mask=7};
@@ -218,7 +220,7 @@ static void reset(void)
  memset(&slot,0,sizeof(slot));memset(&row,0,sizeof(row));
  row.generation=NEW_BASE;memcpy(row.fragment_nodes,nodes,sizeof(nodes));
  settled=fetches=overlays=nput=wb_errors=commits=0;fetch_rc=overlay_rc=0;put_bg=put_seq=0;
- real_commit=ticket_rc=rejects=pub_rc=0;stored=pub_obj=0;
+ real_commit=ticket_rc=rejects=pub_rc=0;stored=pub_obj=0;put_fail=0;
 }
 /* Span A's PUT (snapshot 5) on base c289 lands. */
 static void land_span_a(void)
@@ -385,10 +387,46 @@ int main(void)
     assert(put_img[i]==(own?(i>=550&&i<600?'F':'B'):all?0:'P'));
    }
    assert(put_end==600&&put_bg==NEW_BASE);
+   /* K500: the record of the cut image goes on that PUT's base, whatever the entry says by then */
+   struct efs_chunk_rec r={.ino=INO,.chunk_index=CI,.base_gen=999};uint64_t rs=0;
+   assert(report_fill_owned(INO,CI,&r,&rs,nodes)&&r.base_gen==NEW_BASE);
   }
   free(slot.data);
  }
  lost_byte=UINT64_MAX;
+ /* K500, one mount's own chain: object 1 and, before its REPORT is answered, object 2 are PUT on one base. 1's answer
+  * moves the entry's base; 2's record keeps its PUT's base, is refused and replayed. b: another mount's row lies on
+  * top by then. fail: the replay's PUT fails, and no record takes the fetched row as its base. */
+ for(int b=0;b<2;b++)for(int fail=0;fail<2;fail++){
+  struct efs_chunk_rec r;reset();real_commit=1;row.generation=OLD_BASE;
+  slot.ino=INO;slot.ci=CI;slot.len=LEN;slot.data=calloc(1,LEN);slot.have_base=1;slot.base_gen=OLD_BASE;
+  memset(slot.data,'X',100);own_add(&slot,0,100);slot.wend=100;
+  uint64_t s1=dcache_seq_next(&slot);
+  assert(dcache_put_now(INO,CI,slot.data,LEN,OLD_BASE,s1,LEN,0,0,NULL)==EFS_OK);
+  uint64_t first=slot.object_gen;
+  memset((uint8_t *)slot.data+200,'Y',100);own_add(&slot,200,100);slot.wend=300;
+  uint64_t s2=dcache_seq_next(&slot);
+  assert(dcache_put_now(INO,CI,slot.data,LEN,OLD_BASE,s2,LEN,0,0,NULL)==EFS_OK);
+  (void)real_note_committed(INO,CI,first,first,s1);
+  assert(slot.base_gen==first);
+  row.generation=b?NEW_BASE:first;
+  uint64_t seq=send(&r);
+  if(r.base_gen!=OLD_BASE){fprintf(stderr,"K500 own chain b=%d: object 2, PUT on the old row, sent with base %llx\n",b,(unsigned long long)r.base_gen);exit(1);}
+  put_fail=fail;
+  int rc=stale(&r,seq);
+  assert(nput==1&&put_bg==row.generation);
+  if(fail){
+   assert(rc!=EFS_OK);
+   struct efs_chunk_rec x={.ino=INO,.chunk_index=CI,.base_gen=slot.base_gen};uint64_t xs=0;
+   assert(!report_fill_owned(INO,CI,&x,&xs,nodes)||x.base_gen==OLD_BASE);
+  }else{
+   assert(rc==EFS_OK);
+   for(uint32_t i=200;i<300;i++)assert(put_img[i]=='Y');
+   assert(put_img[500]=='P'); /* the fetched row's bytes outside this mount's own */
+   (void)send(&r);assert(r.base_gen==row.generation&&r.chunk_generation==next_object);
+  }
+  free(slot.data);
+ }
  /* K225, through the real write(), patch and commit paths. A 4-byte span's PUT (snapshot s1) is not yet committed; a
   * whole write() 'C' follows. 0: patched, 1: patched after the span's REPORT is accepted, 2: not patched,
   * 3: the whole write()'s own snapshot is committed while the patch waits,
