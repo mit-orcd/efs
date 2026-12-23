@@ -84,7 +84,6 @@ static struct efs_conn *raft_voter_conn_skip(uint32_t s, efs_node_id_t *n, efs_n
 { (void)s; *n = skip == 1 ? 2 : 1; connection.node = *n; checkout_deadline = deadline; sends += w.refused; return w.refused ? NULL : &connection; }
 #define raft_voter_conn_avoid(sh, nid, skip, dead) raft_voter_conn_skip((sh), (nid), (skip))
 static void efs_client_conn_drop(efs_node_id_t n, struct efs_conn *c) { (void)n; (void)c; }
-#define efs_client_conn_given_up(n, c) 0 /* no kill here */
 static void efs_client_conn_release(efs_node_id_t n, struct efs_conn *c) { (void)n; (void)c; }
 static void efs_client_conn_await_reply(efs_node_id_t n, struct efs_conn *c) { (void)n; (void)c; }
 static void efs_client_node_note_ok(efs_node_id_t n) { (void)n; }

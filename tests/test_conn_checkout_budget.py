@@ -21,8 +21,6 @@ code=r'''
 #include <sys/socket.h>
 struct efs_client g_client;
 static uint64_t deadline;static int64_t advance;static int late,destroyed,wrap_failure,connect_errno,closed;
-int efs_wait_watched(void) {return 0;} /* K465: nobody kills here: test_node_waiter_cut.py killed_* */
-int efs_wait_cancelled(void) {return 0;}
 static struct efs_conn connection;
 static int64_t real_ms(void) {struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (int64_t)t.tv_sec*1000+t.tv_nsec/1000000;}
 static int64_t monotonic_ms(void) {return real_ms()+__atomic_load_n(&advance,__ATOMIC_RELAXED);}

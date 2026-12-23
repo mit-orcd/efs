@@ -112,10 +112,8 @@ static struct efs_conn *efs_client_conn_get(efs_node_id_t n) { connection.node =
 static struct efs_conn *raft_voter_conn_skip(uint32_t s, efs_node_id_t *n, efs_node_id_t skip)
 { (void)s; (void)skip; *n = 1; return &connection; }
 #define raft_voter_conn_avoid(sh, nid, skip, dead) raft_voter_conn_skip((sh), (nid), (skip))
-static unsigned pool_drops, one_drops, cut_recv;
+static unsigned pool_drops, cut_recv;
 static void efs_client_conn_drop(efs_node_id_t n, struct efs_conn *c) { (void)n; (void)c; pool_drops++; }
-static __attribute__((unused)) void efs_client_conn_drop_one(efs_node_id_t n, struct efs_conn *c) { (void)n; (void)c; one_drops++; }
-''' + fn((root / 'src/client/node_cache.c').read_text(), 'int efs_client_conn_given_up(') + r'''
 static void efs_client_conn_release(efs_node_id_t n, struct efs_conn *c) { (void)n; (void)c; }
 static void efs_client_conn_await_reply(efs_node_id_t n, struct efs_conn *c) { (void)n; (void)c; }
 static void efs_client_node_note_ok(efs_node_id_t n) { (void)n; }
@@ -150,7 +148,7 @@ int efs_conn_recv_msg(struct efs_conn *c, uint8_t *t, void **p, uint32_t *n)
 {
     (void)c;
     signals();
-    if (cut_recv) { now += 5500; signals(); return -1; } /* K465: efs_client_conn_await_reply gave the conn up */
+    if (cut_recv) { now += 5500; signals(); return -1; } /* K106 cut the reply wait */
     if (w.silent_at && now >= w.silent_at && last_type == EFS_MSG_INODE_GETATTR) {
         now += deadline && deadline < now + 30000 ? (deadline > now ? deadline - now : 0) : 30000;
         return -1;
@@ -338,16 +336,16 @@ static void stat_end(const char *name, uint64_t caller, int want_errno, uint64_t
            (unsigned long long)took, deadline == had);
     deadline = 0;
 }
-/* K465: the kill comes while the request waits for a reply: the conn alone is given up, nothing else is tried. */
+/* K465: killed while it waits for a silent member: after K106 ends that wait nobody else is asked. */
 static void stat_cut(void)
 {
-    reset(); intr_at = now + 5000; sigkill = 1; cut_recv = 1; pool_drops = one_drops = 0; replied = -1;
+    reset(); intr_at = now + 5000; sigkill = 1; cut_recv = 1; pool_drops = 0; replied = -1;
     ll_getattr(&one_req, 42, NULL);
     cut_recv = 0;
-    int ok = one_drops == 1 && !pool_drops && probes == 1;
+    int ok = pool_drops == 1 && probes == 1;
     failed += !ok;
-    printf("%s SIGKILL during a reply wait: one-conn drops=%u pool drops=%u sends=%u\n", ok ? "ok  " : "FAIL",
-           one_drops, pool_drops, probes);
+    printf("%s SIGKILL during a reply wait K106 ends: drops=%u sends=%u\n", ok ? "ok  " : "FAIL",
+           pool_drops, probes);
 }
 /* K465: inside a request's work, after a signal: only a kill is "past the deadline" and "interrupted". */
 static void killed_checks(int kill)

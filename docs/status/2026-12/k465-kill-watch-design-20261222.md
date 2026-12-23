@@ -73,13 +73,16 @@ process ends 0.55 s later; `stat()` with a handled `SIGUSR1` 5 s in: `EIO` at it
 silent member (a reply wait is not woken, up to 30 s), a `BUSY` answer on a mount (`NOTRUN`), a kill after a mutation
 was sent (the members were stopped before the calls).
 
-## Reply turns (built)
+## Reply turns (built, then removed)
 
-While a watch is set, `efs_client_conn_await_reply()` polls in turns of at most 1 s and ends on a pending `SIGKILL`; the
-one connection with the unread reply is given up, the member's pool and leader route stay, and no exchange or mark is
-added (`tests/test_k465_reply_turns.py`, TCP and RDMA shapes). Open, not changed: `connect()` to a host that drops
-packets (2 s) and the probe's own exchange inside the wait keep their bounds. `SIGQUIT` and `SIGABRT` do not end these
-waits, as in Linux's killable waits (from the kernel source, not measured). Silent members on a mount: `NOTRUN`.
+The wait for a reply ended on a pending `SIGKILL` and gave up that one connection (`4ded72c64` to `6c2f89c3d1cc`). It
+added something only where the member answers `K106`'s exchange, that is, a healthy or busy member, and there it did
+harm: each cut cost a new connection, a full member leaves dials unanswered, and writes were acknowledged with a copy
+missing (3,691, 3,232 and 2,795 in the kill cell at a member at its cap, base 0). Removed (tech lead and fable, Dec
+23). A killed caller now waits for its reply as on base. With a silent member `K106` ends every waiting connection,
+the killed caller's too (about 6 s), and the request then asks nobody else (`01702a52f`, `13753cce1`, `5cfd0449e`).
+Not covered: a member that answers the exchange but not this request holds a killed caller to the connection's
+receive timeout, 30 s (`EFS_IO_TIMEOUT_MS`), as on base.
 
 ## Signals on a waiting call, measured (`78f1f53bc`, node9900, three members, one run each)
 

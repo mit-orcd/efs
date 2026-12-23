@@ -547,11 +547,6 @@ static uint64_t file_stored_ms(efs_ino_t ino)
     return ms;
 }
 
-int efs_wait_watched(void)
-{
-    return t_scope && t_scope->rec->killable;
-}
-
 void efs_wait_killable(int on)
 {
     if (t_scope)
