@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """K507: one member of three whose KV store cannot read a block (loopback, real efsd).
 
-Files are created until node 3 has written segments. Node 3 is stopped, the data blocks of its segments are
-overwritten (index and footer stay, so the store still opens), and it is started again. Removing the old files
-makes every member read their rows. Node 3 must halt the group, say so in raft-status, and nothing else may
+Files are created until node 3 has written segments. The data blocks of its segments are overwritten (index and
+footer stay, so the store still opens): with node 3 stopped and then started again, so it meets the damage while
+starting, or with K507_LIVE=1 under the running node 3, so it meets it while applying. Removing the old files makes
+every member read their rows. Node 3 must halt the group, say so in raft-status, and nothing else may
 change: the other two serve every call and hold the same keys.
 """
 import os, re, struct, sys, tempfile, time
@@ -16,6 +17,7 @@ for b in (EFSD, MGMT):
     if not b.exists():
         sys.exit(f'{b} missing: run make first')
 FILES = int(os.environ.get('K507_FILES', '30000'))
+LIVE = os.environ.get('K507_LIVE') == '1'
 
 work = Path(tempfile.mkdtemp(prefix='efs-k507-', dir=os.environ.get('TMPDIR')))
 env = dict(os.environ)
@@ -44,7 +46,8 @@ try:
     assert segments, f'node 3 wrote no segment after {n} files'
     print(f'[k507] {n} files; node 3 has {len(segments)} segments')
 
-    c.stop(3)
+    if not LIVE:
+        c.stop(3)
     damaged = 0
     for s in sorted((c.dir / 'n3').rglob('*.sst')):
         with open(s, 'r+b') as f:
@@ -60,7 +63,8 @@ try:
             f.write(b'\xff' * (index_at - first_len))
             damaged += index_at - first_len
     print(f'[k507] {damaged} data bytes overwritten on node 3')
-    c.restart(3)
+    if not LIVE:
+        c.restart(3)
 
     for i in range(n):
         os.unlink(d / f'f{i:06d}')      # every call must succeed: two members decide it
