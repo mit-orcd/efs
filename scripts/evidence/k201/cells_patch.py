@@ -1,4 +1,5 @@
-# scratch only, applied after k201trace.py: force one chunk's state at the drop of the otrunc round
+# scratch only, applied after trace_patch.py (argument 'assert': keep the test's own checks): force one chunk's state at the drop of the otrunc round
+import sys
 def sub(p, a, b):
     s = open(p).read()
     assert s.count(a) == 1, (p, a, s.count(a))
@@ -67,6 +68,21 @@ sub(w, "        if (!held[i].gone || !report_drop_chunk(", '''        if (!strcm
         else if (!held[i].gone || !report_drop_chunk(''')
 
 t = 'tests/test_k201_mounted.py'
+if sys.argv[1:] == ['assert']:  # the forced state under the test's own checks: the otrunc round only, no cell report
+    sub(t, "    for how in ('ftruncate', 'otrunc', 'unlink', 'rename', 'below') if 'dropped' in CASES else ():\n",
+           "    for how in ('otrunc',) if 'dropped' in CASES else ():\n")
+    sub(t, "        w = fault_writer(f'w-{how}', EFS_FAULT_GIVE_UP=str(give))\n",
+           """        arm = work / 'k201.arm'
+        arm.write_text(os.environ['K201_CELL'] + '\\n')
+        w = fault_writer(f'w-{how}', EFS_FAULT_GIVE_UP=str(give), EFS_FAULT_K201=str(arm))
+""")
+    sub(t, "        ran = result(os.close if how == 'otrunc' else os.fsync, first)\n",
+           """        ran = result(os.close if how == 'otrunc' else os.fsync, first)
+        if arm.read_text().startswith('pin'):
+            Path(f'{arm}.go').touch()
+            time.sleep(0.5)
+""")
+    raise SystemExit(0)
 sub(t, "    for how in ('ftruncate', 'otrunc', 'unlink', 'rename', 'below') if 'dropped' in CASES else ():\n",
        "    for how in ('otrunc',) if 'dropped' in CASES else ():\n")
 sub(t, "        w = fault_writer(f'w-{how}', EFS_FAULT_GIVE_UP=str(give))\n",
