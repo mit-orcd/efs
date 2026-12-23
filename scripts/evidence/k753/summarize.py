@@ -43,7 +43,7 @@ def summarize(series_log):
             for line in window.splitlines():
                 if b"admitted-read-timeout " in line or b"publication-read-timeout " in line:
                     read_timeouts[path.name] += 1
-                    print(series_log.stem, path.name, line.decode(errors="replace"))
+                    print(series_log.parent.name, path.name, line.decode(errors="replace"))
 
     counts = Counter(group for group, _ in leaders)
     print(series_log.parent.name, "bounded member logs", bounded, "of 3", "leader acquisitions by group",

@@ -12,10 +12,11 @@ import time
 BOARD = "http://127.0.0.1:8765"
 COORD = Path("/Users/mike/git/efs/.claude/coord-scripts")
 HEAD, COUNT = sys.argv[1], int(sys.argv[2])
+FIRST = int(sys.argv[3]) if len(sys.argv) > 3 else 1
 SESSION = os.environ["CODEX_THREAD_ID"]
 TAG = f"{HEAD[:12]}-sol-raft-753-01a2a398"
 CLIENT = "fcstor004"
-SERVERS = ("fcstor013", "fcstor014", "fcstor015")
+SERVERS = ("fcstor005", "fcstor010", "fcstor011")
 BASE = f'$HOME/orcd/scratch/efs/{TAG}'
 SCRIPT = f'{BASE}/source/scripts/evidence/k753/series.sh'
 
@@ -84,7 +85,8 @@ def one_trial(number, endpoints):
         for i, (server, endpoint) in enumerate(zip(SERVERS, endpoints), 1):
             invoke(server, "member-start", run, i, seed, endpoint, placement)
             started.append((i, server, endpoint))
-            until(server, f'grep -m1 -F "raft-host: up " "{BASE}/{run}/nodes/n{i}.log" 2>/dev/null || true', 30)
+            if i == 1:
+                until(server, f'grep -m1 -F "raft-host: up " "{BASE}/{run}/nodes/n{i}.log" 2>/dev/null || true', 30)
         invoke(CLIENT, "client-start", run, 0, seed, ",".join(endpoints), placement)
         client_active = True
         status = until(CLIENT, f'if test -f "{BASE}/{run}/client.rc"; then cat "{BASE}/{run}/client.rc"; fi', 910)
@@ -127,7 +129,7 @@ def main():
             capacity(host, addr, host == CLIENT)
         endpoints = [f"{addresses[host]}:{24530 + i}" for i, host in enumerate(SERVERS, 1)]
         print(f"head={HEAD} client={CLIENT} servers={endpoints}", flush=True)
-        for number in range(1, COUNT + 1):
+        for number in range(FIRST, FIRST + COUNT):
             status = one_trial(number, endpoints)
             if status:
                 return status

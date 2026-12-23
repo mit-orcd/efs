@@ -26,6 +26,7 @@ class AttachedCluster(k33_daemons.Cluster):
         self.hosts = {i: endpoint.rsplit(":", 1)[0] for i, endpoint in enumerate(endpoints, 1)}
         self.ports = {i: int(endpoint.rsplit(":", 1)[1]) for i, endpoint in enumerate(endpoints, 1)}
         assert len(self.ports) == 3
+        self.procs = {}
         self.mounts = []
         self.mount_logs = []
         self.notes = []
