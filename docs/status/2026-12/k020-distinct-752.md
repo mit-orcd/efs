@@ -1,0 +1,89 @@
+# K20 on distinct ORCD hosts, Dec 23
+
+[Task 752](http://127.0.0.1:8765/ui/board/752) · [K020](../k/K020.md)
+
+**FAIL on exhaustion.** The 33rd file reached `fsync()`, which returned
+−1 with EIO (5). The cell expects ENOSPC (28) from `write()` or
+`fsync()`. The first 32 files each returned 1,048,576 bytes from
+`write()`, then succeeded at sync and close. The failing file's write
+count was not captured. Durability of that file is unknown.
+
+## Measured capacity
+
+TCP with one client on fcstor003 and distinct servers on fcstor007,
+fcstor008 and fcstor009. The grow phase added fcstor012. Each had a
+1 GiB quota. All live members reported the expected 3-of-N bound.
+The mounted `statvfs()` total matched that bound rounded down to 512 bytes.
+
+| Members | Status bytes on every member | Mounted bytes | Result |
+| --- | ---: | ---: | --- |
+| 3 | 2147483648 | 2147483648 | PASS |
+| 4 | 2863311530 | 2863311360 | PASS |
+
+B1–B5 passed the exercised checks. Persisted inventory and cost, spread
+over every member and the generic driver's membership and exhaustion
+subchecks were NOTRUN. The distinct-host cell checked the addition itself.
+Grow unmounted normally. All four daemons exited 0. Five through eight
+members were NOTRUN. Four eligible servers were used. The fifth named
+host had refused forwarding during K31 preflight.
+
+## Full member and teardown
+
+A fresh three-member fixture used 1 GiB, 1 GiB and 16 MiB quotas.
+Initial capacity was 33,554,432 bytes. The mounted total matched.
+After the EIO the harness stopped before repeat exhaustion, debt counters,
+adding a fourth member, placement checks or fresh-mount readback.
+Those checks remain NOTRUN. This result alone cannot establish silent debt.
+
+Measured lines from the driver and client logs
+
+```text
+fill-31 [1048576, 0, '']
+fill-32 [-1, 5, 'fsync']
+put quota backpressure ino=135169 ci=0 ticket=257: retaining object and ACKs within existing retry budget
+dcache-flush-fail ino=135169 stage=put rc=-11
+efs-fuse: stop control refused or unavailable (1); mount retained
+```
+
+Normal stop refused unresolved writes. The inherited close sequence
+subsequently stopped the three members (each rc 0). At the post-run check
+fcstor003 still had PID 1879412 serving /tmp/efs/mounts/k20-752-f1/mnt.
+The server holds were released. The client grant remains pending disposition
+in #752. No forced or lazy unmount and no deletion. Before another run,
+the harness should retain servers if client drain fails.
+
+## Reproduction and evidence
+
+Test branch astra/verify-k020-752, harness 4ea94a66f derived from
+8797b1087. Grow preceded the full-phase write diagnostics and separate
+close error label. Stock build on fcstor009 at 712c7a35cfe112896aabe65bbf9f5656c7868ca0
+with `make -j2 efsd efs-mgmt efs-fuse`. Launch heads
+99da6945ed5be01166b1a3f7702fa30291607438 and
+93f4f3e256d25a5dc32e205fac393dd56e3173bd differed only under docs.
+The build log records the commit. The archive build embeds an unknown ID.
+
+These are historical arguments. Reusing the retained paths is unsafe.
+
+```sh
+src=/home/erbmi1/orcd/scratch/efs/712c7a35cfe1-astra752
+# phase/run/port were grow k20-752-g1 21521 and full k20-752-f1 21522
+python3 -B scripts/evidence/k20/distinct_hosts.py \
+  --ssh "$HOME/git/efs/.claude/coord-scripts/orcd" --src "$src" --bin "$src" \
+  --run "$run" --phase "$phase" --out "$dest" --client fcstor003 \
+  --member fcstor007=10.1.223.61 --member fcstor008=10.1.223.62 \
+  --member fcstor009=10.1.223.63 --member fcstor012=10.1.223.66 \
+  --store-root /data1/12 --port "$port" --transport tcp
+```
+
+Stores under /data1/12/k20-752-g1 on all four servers and
+/data1/12/k20-752-f1 on the first three. Corresponding run names under
+/tmp/efs/logs/712c7a35cfe1-astra752 on participating hosts and
+/tmp/efs/mounts on fcstor003. Build socket directory
+/home/erbmi1/efs/screen-712c7a35cfe1-astra752.
+Local records under /Users/mike/Documents/Codex/2026-12-18/read-the-efs-tracker-check-for/outputs
+
+```text
+09957ba579155b18b3c17cb5929797e64e1ea9501824cfce86f7438f35f1591b  k20-752-g1/result.json
+c2ac6259f5038de03617fed1759fedcd3b96661ccdd03ad7152ef888606486ea  k20-752-f1/result.json
+64b6468db7d60bb5ccb7abcd5f63f8234894b63f4304e015f5917de31f740662  k20-752-client/receipt.tgz
+```
