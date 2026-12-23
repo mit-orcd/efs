@@ -645,8 +645,9 @@ Historical October 22 legend (retained):
 | K519 | a server that runs but has no room for another connection is listed as DOWN, and a new mount calls it an older daemon or down | operator status and mount message | OPEN | no | [K519](k/K519.md) |
 | K520 | with 16 processes of one mount waiting in flock(), the next blocking flock() fails with EAGAIN at once, even on a free lock | client lock waits; healthy cluster | OPEN | no | [K520](k/K520.md) |
 | K521 | 4 KiB random write() from one process runs at 7.09 MiB/s and costs the mount 132 CPU seconds per GiB | performance; client CPU | OPEN | no | [K521](k/K521.md) |
+| K522 | rewinddir() on an open directory gives the first listing again: names removed since are still returned | client; directory listing | OPEN | no | [K522](k/K522.md) |
 
-Current counts: 54 FIXED / 254 VERIFIED / 22 VERIFY / 17 CLOSED / 9 DECIDED / 165 OPEN (521 rows).
+Current counts: 54 FIXED / 254 VERIFIED / 22 VERIFY / 17 CLOSED / 9 DECIDED / 166 OPEN (522 rows).
 <!-- K-REGISTER:END -->
 
 

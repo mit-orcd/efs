@@ -203,4 +203,5 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K519](k/K519.md) | OPEN | no | fable, Dec 22 | a server at its connection limit is listed as DOWN |
 | [K520](k/K520.md) | OPEN | no | fable, Dec 22 | the 17th waiting flock() of a mount fails with EAGAIN |
 | [K521](k/K521.md) | OPEN | no | fable, Dec 22 | 4 KiB random writes cost the mount 21 times the CPU of sequential ones |
+| [K522](k/K522.md) | OPEN | no | fable, Dec 22 | rewinddir() returns names already removed |
 | [K262](k/K262.md) | OPEN | yes | fable, Dec 23 | A read() beside writes of the same mount returns two versions in some runs; reopened. |
