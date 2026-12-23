@@ -19,6 +19,14 @@ static int fenced;
 void efs_client_cluster_replaced(uint32_t f, uint32_t m){(void)f;(void)m;fenced=1;}
 ''' + fn + r'''
 int main(void){
+    /* an address that answers as ours again loses its mark: a later, other foreign member is one again, not two */
+    for (int k = 0; k < EFS_MAX_NODES; k++) member_declared(k, EFS_OK);
+    fenced = 0;
+    g_client.node_count = 3;
+    member_declared(0, EFS_ERR_FOREIGN);
+    member_declared(0, EFS_OK);
+    member_declared(1, EFS_ERR_FOREIGN);
+    if (fenced) { puts("FAIL the mark of a member that answers as ours again did not clear"); return 1; }
     static const struct { uint32_t members, foreign; int fence; } t[] = {
         {3,1,0}, {3,2,1}, {4,1,0}, {4,2,1}, {5,2,0}, {5,3,1}, {6,2,0}, {6,3,1}, {6,6,1}, {1,1,1},
     };
