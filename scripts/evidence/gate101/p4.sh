@@ -1,0 +1,16 @@
+#!/bin/bash
+# Part 4 of the 1.0.1 gate: POSIX suites, three members, TCP (Q3T). Host fcstor003 (ORCD, mounts).
+# About 79 min (the dry run's 4,746 s). --small: the qualify gate identity only.
+. "$(dirname "$0")/common.sh"
+body() {
+    make -j16 all efsd efs-fuse efs-mgmt > $D/build.log 2>&1 || return 1
+    local only=""
+    [ "$SMALL" = 1 ] && only="--gates identity"
+    local rc=0
+    python3 scripts/qualify.py run --matrix scripts/qualify_matrix.json --topology loopback-3 --candidate $C \
+        --work $STORE/q3t/w --out $D/q3t/o $only > $D/qualify.out 2>&1 || rc=$?
+    tail -1 $D/qualify.out
+    [ $rc -eq 3 ] && echo "qualify returned NOTRUN: see $D/qualify.out" > $D/notrun.txt
+    return $rc
+}
+gate_main p4 fcstor003 cluster 79 "1.0.1 gate part 4: POSIX suites, three members, TCP (Q3T)" body "$@"
