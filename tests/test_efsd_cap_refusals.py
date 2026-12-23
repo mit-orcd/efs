@@ -6,7 +6,9 @@ One efsd, its cap (EFS_SERVER_MAX_CONNS) filled with idle connections. Then:
            accept loop answered at most 100 a second, and a new mount behind 350 dials heard nothing for 3.5 s);
   freed    one held connection is closed: the next dial is accepted (not closed) within BOUND_S;
   idle     nobody dials for 2 s: the accept loop's thread uses no CPU to speak of;
-  log      the accept-starved lines are one per change of state, not one per refusal.
+  log      300 refusals are one accept-starved line, not one each;
+  churn    places freed and taken again a hundred times in about a second: at most one line a second, the next one
+           with the number of changes not printed.
 Linux (the thread's CPU time is read from /proc). Needs a descriptor limit above the cap."""
 import os, re, resource, socket, sys, tempfile, time
 from pathlib import Path
@@ -57,6 +59,14 @@ def main():
         def starved_lines():
             return log.read_text(errors='replace').count('accept-starved:')
         try:
+            end = time.monotonic() + 30 * SLOW
+            while True:   # start() returns before the listener is up
+                try:
+                    socket.create_connection(addr, timeout=10).close()
+                    break
+                except ConnectionError:
+                    assert time.monotonic() < end, 'the member never listened'
+                    time.sleep(0.05)
             while len(held) < CAP + 1:   # until one is refused
                 held.append(socket.create_connection(addr, timeout=10))
                 if len(held) % 512 == 0 or len(held) >= CAP:
@@ -95,6 +105,24 @@ def main():
 
             lines = starved_lines() - before
             check(lines <= 4, f'log: {lines} accept-starved lines for {QUEUED} refusals')
+
+            time.sleep(1.1)
+            before, t0, changes = starved_lines(), time.monotonic(), 0
+            for _ in range(100):
+                held.pop(0).close()
+                time.sleep(0.005)
+                s = socket.create_connection(addr, timeout=10)   # takes the freed place: cleared
+                held.append(s)
+                over = socket.create_connection(addr, timeout=10)   # refused: set again
+                changes += 2 * closed(over, BOUND_S)
+                over.close()
+            span = time.monotonic() - t0
+            time.sleep(2)   # a change held back is printed once the second is over
+            lines = starved_lines() - before
+            text = log.read_text(errors='replace')
+            unprinted = sum(map(int, re.findall(r'(\d+) changes not printed', text)))
+            check(changes >= 100 and lines <= int(span) + 2 and unprinted >= changes // 2,
+                  f'churn: about {changes} changes in {span:.2f} s: {lines} lines, {unprinted} changes counted as not printed')
         finally:
             for s in held + queue:
                 s.close()
