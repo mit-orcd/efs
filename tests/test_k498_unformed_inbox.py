@@ -15,7 +15,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from k33_daemons import Cluster, EFSD, HOST, mgmt  # noqa: E402
 
-PROTOCOL = 26  # EFS_PROTOCOL_VERSION
+PROTOCOL = 27  # EFS_PROTOCOL_VERSION
 CLIENT_HELLO, RAFT, VOTE_REQ, PREVOTE_REQ = 165, 93, 1, 8
 DROPPED = 'takes no raft message'
 VOTED = re.compile(r'raft: group=\d+ (pre)?vote (granted|refused)')
@@ -91,6 +91,7 @@ try:
         c.stop(i)
     (c.dir / 'n1').rename(c.dir / 'n1.aside')
 
+    c.init_cluster(1, c.dir / 'n1')  # K498: since the one-time step, an emptied server is a seed only by this mistake
     c.start(1)                       # the empty seed first
     c.start(2, join=1)
     c.start(3, join=1)

@@ -189,10 +189,10 @@ TEST_BINS += tests/test_kv_reader_gate
 TEST_BINS += tests/test_k005_unregistered_units
 TEST_SRCS += tests/test_append_interleave.c
 TEST_BINS += tests/test_append_interleave
-TEST_SRCS += tests/test_crc32.c tests/test_kv_seg_stdio.c tests/test_kv_compact_manifest_view.c tests/test_kv_snap_import.c tests/test_kv_manifest_order.c tests/test_kv_fold_reopen.c tests/test_kv_manifest_open.c tests/test_kv_seg_open_errno.c
+TEST_SRCS += tests/test_crc32.c tests/test_kv_seg_stdio.c tests/test_kv_compact_manifest_view.c tests/test_kv_snap_import.c tests/test_kv_manifest_order.c tests/test_kv_fold_reopen.c tests/test_kv_manifest_open.c tests/test_kv_seg_open_errno.c tests/test_k503_export_memory.c tests/test_k503_merge.c
 TEST_SRCS += tests/test_wb_interface.c tests/test_open_interface.c tests/test_find_res_interface.c tests/test_put_window_interface.c tests/test_group_view.c tests/test_read_proof.c tests/test_append_queue.c
 TEST_BINS += tests/test_wb_interface tests/test_open_interface tests/test_find_res_interface tests/test_put_window_interface tests/test_group_view tests/test_read_proof tests/test_append_queue
-TEST_BINS += tests/test_crc32 tests/test_kv_seg_stdio tests/test_kv_compact_manifest_view tests/test_kv_snap_import tests/test_kv_manifest_order tests/test_kv_fold_reopen tests/test_kv_manifest_open tests/test_kv_seg_open_errno
+TEST_BINS += tests/test_crc32 tests/test_kv_seg_stdio tests/test_kv_compact_manifest_view tests/test_kv_snap_import tests/test_kv_manifest_order tests/test_kv_fold_reopen tests/test_kv_manifest_open tests/test_kv_seg_open_errno tests/test_k503_export_memory tests/test_k503_merge
 TEST_BINS += tests/test_snap_import_host tests/test_snap_import_pump
 TEST_BINS += tests/test_k176_full_verdict
 
@@ -533,6 +533,8 @@ test-wb-runtime:
 	python3 tests/test_k474_nomem_unit.py
 	python3 tests/test_k474_bound_unit.py
 	python3 tests/test_k485_unreported_base.py
+	python3 tests/test_k500_base_label.py
+	python3 tests/test_k500_stuck_whole.py
 	python3 tests/test_k459_late_write_unit.py
 	python3 tests/test_k459_lost_end_unit.py
 	python3 tests/test_k459_inval_unit.py
@@ -736,6 +738,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_k381_stage_hint_unhosted.py
 	python3 tests/test_graph_community_labels.py
 	python3 tests/test_leader_placement.py
+	python3 tests/test_k475_silent.py
 	python3 tests/csrc.py
 	python3 tests/test_env_removed.py
 	python3 tests/test_cli_surface.py
@@ -1283,6 +1286,8 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	./tests/test_kv_manifest_order
 	./tests/test_kv_manifest_open
 	./tests/test_kv_seg_open_errno
+	./tests/test_k503_export_memory
+	./tests/test_k503_merge
 	./tests/test_kv_fold_reopen
 	./tests/test_pack_validate_once
 	./tests/test_kv_reader_gate
@@ -1687,6 +1692,14 @@ src/meta/query_catalog.o src/meta/query_disk.o tests/test_query_disk_io: src/met
 tests/test_kv_manifest_open: tests/test_kv_manifest_open.c src/kv/kv_lsm.c src/kv/kv_lsm_internal.h $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< $(LIB) $(LDFLAGS)
 
+tests/test_k503_merge: tests/test_k503_merge.c $(LIB)
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< $(LIB) $(LDFLAGS)
+
+# K503: counts every allocation of one image export; includes src/kv/kv_lsm.c to build the view.
+tests/test_k503_export_memory: override LDFLAGS += -Wl,--wrap=malloc -Wl,--wrap=calloc -Wl,--wrap=realloc -Wl,--wrap=strdup -Wl,--wrap=free
+tests/test_k503_export_memory: tests/test_k503_export_memory.c src/kv/kv_lsm.c src/kv/kv_lsm_internal.h $(LIB)
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< $(LIB) $(LDFLAGS)
+
 tests/test_kv_seg_open_errno: tests/test_kv_seg_open_errno.c src/kv/kv_lsm_internal.h $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< $(LIB) $(LDFLAGS)
 
@@ -1857,7 +1870,8 @@ k122-retained-cleanup-check: efsd efs-fuse efs-mgmt tests/faults/efsd tests/faul
 	python3 tests/test_k122_retained_cleanup.py
 	K122_RETAINED_CASE=free python3 tests/test_k122_retained.py
 
-test-long: all $(TEST_SPECIAL_BINS) test-fault-units
+test-long: all $(TEST_SPECIAL_BINS) test-fault-units tests/test_k503_export_memory
+	./tests/test_k503_export_memory late
 	python3 tests/test_put_quota_reclaim.py
 	python3 tests/test_k176_full_store.py
 	python3 tests/test_k423_burst_space.py
@@ -1884,6 +1898,7 @@ test-long: all $(TEST_SPECIAL_BINS) test-fault-units
 	python3 tests/test_w153_formation.py
 	python3 tests/test_mkfs_salt_race.py
 	python3 tests/test_k498_unformed_inbox.py
+	python3 tests/test_k498_init_once.py
 	python3 tests/test_k33_autoid.py
 	python3 tests/test_k33_client_view.py
 	python3 tests/test_k33_interrupt.py
@@ -1997,6 +2012,7 @@ test-long: all $(TEST_SPECIAL_BINS) test-fault-units
 	python3 tests/test_k122_same_chunk.py 4k-same
 	python3 tests/test_k122_same_chunk.py 4k-disjoint
 	python3 tests/test_k122_same_chunk.py multi8
+	python3 tests/test_k122_same_chunk.py multi8-1w
 	python3 tests/test_k122_same_chunk.py multi2
 	python3 tests/test_k121_late_truncate.py slow
 	python3 tests/test_k121_late_truncate.py fenced
@@ -2096,6 +2112,7 @@ test-long: all $(TEST_SPECIAL_BINS) test-fault-units
 	python3 tests/test_read_proof_shutdown.py
 	python3 tests/test_k36_recovery.py
 	python3 tests/test_k110_barrier_history.py
+	python3 tests/test_k494_empty_roots.py
 	python3 tests/test_expiry_policy_live.py
 	python3 tests/test_settings_listing.py
 	python3 tests/test_k36_segment_recovery.py

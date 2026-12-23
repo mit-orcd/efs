@@ -500,6 +500,8 @@ def start(prefer_single_host=False):
         if i and i not in joined:
             cmd=[a.server_binary or source/'efsd','--join',f'127.0.0.1:{a.port}','--listen',ep,store];joined.add(i)
         else:
+            if not os.path.exists(os.path.join(str(store).split(',')[0],'mdraft','identity.bin')):  # once per cluster
+                subprocess.run([str(a.server_binary or source/'efsd'),'--init-cluster',ep,str(store)],check=True)
             cmd=[a.server_binary or source/'efsd',ep,store]
         cmd += ['--discovery-port','0']
         if a.fixture_quota != '0':
@@ -658,10 +660,10 @@ def recv_exact(sock,n):
         body+=part
     return body
 
-HELLO=struct.pack('>IB',17,165)+b'EFSP'+struct.pack('=IQ',26,0)  # CLIENT_HELLO, EFS_PROTOCOL_VERSION 24
+HELLO=struct.pack('>IB',17,165)+b'EFSP'+struct.pack('=IQ',27,0)  # CLIENT_HELLO, EFS_PROTOCOL_VERSION 24
 def declare(sock):
     sock.sendall(HELLO);n=struct.unpack('>I',recv_exact(sock,4))[0];reply=recv_exact(sock,n)
-    assert n==9 and reply[0]==166 and struct.unpack('=iI',reply[1:])==(0,26),('declaration refused',reply)
+    assert n==9 and reply[0]==166 and struct.unpack('=iI',reply[1:])==(0,27),('declaration refused',reply)
 
 def put_reply(node,body):
     with socket.create_connection(('127.0.0.1',a.port+node),timeout=5) as sock:

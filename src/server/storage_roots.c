@@ -196,6 +196,15 @@ static int marker_read(const char *root,uint8_t page[128])
     if(rc||memcmp(page,"EFSENG01",8)||memcmp(page+96,h,32))return EFS_ERR_IO;
     return EFS_OK;
 }
+/* K494: does none of the configured storage directories carry a marker? A directory that does not exist has none;
+ * an unreadable or damaged marker is not "none" (server_storage_roots_init refuses it). */
+int server_storage_roots_unmarked(const struct efsd_server *s)
+{
+    uint8_t page[128];
+    for(uint32_t i=0;i<s->storage_path_count;i++)
+        if(marker_read(s->storage_paths[i],page)!=EFS_ERR_NOT_FOUND) return 0;
+    return 1;
+}
 int server_storage_root_mode(const char *root)
 {
     uint8_t page[128]={0};

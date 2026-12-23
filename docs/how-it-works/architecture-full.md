@@ -1993,6 +1993,18 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+### D197 (Dec 23, 2026): Astra does discovery and measurement for future features, no verify work
+
+The user, typed in fable's session and passed on by fable: "make sure astra has handed over the verify work. it seems its always running into these safety issues. find for astra lots more discovery and measurement work for future features, that aren't already under development". It replaces [D193](#d193-dec-23-2026-astra-does-verify-work-again-and-only-that). All open verify work is with the coordinator's sessions. Astra gets nine tasks from fable (stock devel, no source change, no defect work): the io_uring inventory, ior by member count, the cost of one file per fragment, mdtest on a mount, the same shapes on other file systems, TCP beside RDMA, the client's cost per mount, where the code assumes three fragments, and tracing formats. Its performance holds come after the landing gates of 1.0.1.
+
+### D196 (Dec 23, 2026): K508 is fixed in 1.0.1
+
+The user, typed in the coordinator's session: "Yes, fix in 1.0.1", to the question whether [K508](../status/k/K508.md) (zeros over another mount's saved bytes) is fixed in 1.0.1 instead of 1.2. It replaces [D194](#d194-dec-23-2026-k508-moves-to-12). The new facts: it happens on plain builds with a really full disk and a stalled server while a mount is stopped, on the released 1.0 too, and the bytes cannot be recovered. The fix has two parts: nothing is put back or stored after the stop's discard, and a cut whole image never goes out unconditionally. It lands after [K500](../status/k/K500.md) and before [K501](../status/k/K501.md), which builds on it. 1.0.1 is not cut without it.
+
+### D195 (Dec 23, 2026): a save asks a busy server once more, then accepts two copies
+
+The user, typed in the coordinator's session: "yes & yes", the second yes to the question whether a save should ask a busy server once more and then accept two copies until the third is rebuilt ([K509](../status/k/K509.md), form C). It holds where one server acknowledged, one answers BUSY, one does not answer and another is free. The busy server is asked again on the same ticket; on a second BUSY its slot moves to the free one. If the second question gets no answer the call ends in EIO as today. 1.2.
+
 ### D194 (Dec 23, 2026): K508 moves to 1.2
 
 The user, typed in the coordinator's session: "yes, move to 1.2", after the coordinator's report that [K508](../status/k/K508.md) (zeros over another mount's bytes after a given-up write) looks unlikely in normal use. It no longer holds 1.0.1; it stays a defect to be fixed. Two source questions are still being answered; if one shows a real event that leads there, it is put to the user again before 1.0.1 is cut. The second is a yes by source (wave 1782): [K501](../status/k/K501.md)'s planned give-up would lead there as designed. K501 does not land without the proof that it does not; the user is asked whether K508 stays in 1.2 on that condition.
@@ -2001,7 +2013,7 @@ The user, typed in the coordinator's session: "yes, move to 1.2", after the coor
 
 The user, typed in fable's session and passed on by fable: "yes, verify work for astra, astra is started, it will pick up the work once it's in the efs tracker. lets make sure, we aren't blocking testing by blocking 4 nodes for medium orcd clusters, that we may not need at this moment", then "maybe the tracker needs some fine tuning around hosts... medium clusters we only need sometimes". It lifts [D185](#d185--astra-is-wound-down-the-tech-lead-builds-the-client-improvements-and-extracts-the-metadata-database-user-dec-22) for verify work; the client and metadata work stays with the tech lead.
 
-Terms, by fable and the coordinator: devel as it is, no source change, one page per row on a branch, the state of a row is set by the coordinator, no exclusive hold on a host the 1.0.1 lists use. The queue: [K20](../status/k/K020.md); [K341](../status/k/K341.md), [K367](../status/k/K367.md) and [K369](../status/k/K369.md) by one series; [K5](../status/k/K005.md); [K224](../status/k/K224.md); the wiring of [K31](../status/k/K031.md)'s cell into a suite.
+Terms, by fable and the coordinator: devel as it is, no source change, one page per row on a branch, the state of a row is set by the coordinator, no exclusive hold on a host the 1.0.1 lists use. Amended Dec 23 (wave 1811): the user, typed in fable's session and passed on by fable: "migrate over to tech lead since astra is saftey blocked". The tasks whose workers were stopped ([K5](../status/k/K005.md), [K224](../status/k/K224.md) and the slow-leader comparison of [K341](../status/k/K341.md)) are done by the coordinator's sessions; Astra's running lanes stay. The queue: [K20](../status/k/K020.md); [K341](../status/k/K341.md), [K367](../status/k/K367.md) and [K369](../status/k/K369.md) by one series; [K5](../status/k/K005.md); [K224](../status/k/K224.md); the wiring of [K31](../status/k/K031.md)'s cell into a suite.
 
 ### D192 (Dec 23, 2026): the metadata rows are regrouped into 1.4 and a new 1.5
 

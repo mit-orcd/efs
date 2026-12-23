@@ -5,7 +5,7 @@ Generated page: any source change that adds, renames or moves a diagnostic key m
 
 Look a log key or `rc` up here, then `graphify explain <Component>`. Scanned: every `.c` and `.h` under `src/` and `include/`; the calls `fprintf(stderr, "...")` and `efs_telemetry_log(level, "...")` (the other `*log*` functions take no literal key or are not diagnostics). A key is the leading `word-word` token of the literal, followed by a space or `:`. Recurring failures have a route that says what the line proves: [failure routes](failure-routes.md).
 
-Found: 156 diagnostic keys in 386 (key, function) rows, 36 error codes; 468 `fprintf(stderr` calls carry no key and are not listed.
+Found: 157 diagnostic keys in 390 (key, function) rows, 36 error codes; 489 `fprintf(stderr` calls carry no key and are not listed.
 
 ## Error codes
 
@@ -148,9 +148,12 @@ Found: 156 diagnostic keys in 386 (key, function) rows, 36 error codes; 468 `fpr
 | `k389-hold-refused` | `src/server/raft_host.c` | `host_propose_impl` | `server/raft_host` |
 | `k389-released` | `src/server/raft_host.c` | `host_propose_impl` | `server/raft_host` |
 | `kv-bound` | `src/kv/kv_lsm.c` | `efs_kv_lsm_apply_room` | `kv/kv_lsm` |
+| `kv-compact` | `src/kv/kv_compact.c` | `cm_failed` | `kv/kv_compact` |
 | `kv-compact` | `src/kv/kv_compact.c` | `kv_compact_locked` | `kv/kv_compact` |
 | `kv-compact` | `src/kv/kv_compact.c` | `kv_compactor_start` | `kv/kv_compact` |
 | `kv-compact` | `src/kv/kv_compact.c` | `kv_maybe_flush_locked` | `kv/kv_compact` |
+| `kv-export` | `src/kv/kv_lsm.c` | `vx_open` | `kv/kv_lsm` |
+| `kv-export` | `src/kv/kv_lsm.c` | `vx_pull` | `kv/kv_lsm` |
 | `kv-fault` | `src/kv/kv_compact.c` | `compactor_main` | `kv/kv_compact` |
 | `kv-fault` | `src/kv/kv_lsm.c` | `efs_kv_lsm_open` | `kv/kv_lsm` |
 | `kv-flush` | `src/kv/kv_compact.c` | `flush_one` | `kv/kv_compact` |
@@ -324,6 +327,7 @@ Found: 156 diagnostic keys in 386 (key, function) rows, 36 error codes; 468 `fpr
 | `raft-host` | `src/server/raft_host.c` | `host_retire_send` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_seed_propose` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_session_append_step` | `server/raft_host` |
+| `raft-host` | `src/server/raft_host.c` | `host_silent_log` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_stage_hint_coord` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_stop_leading` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_tag_refused` | `server/raft_host` |
