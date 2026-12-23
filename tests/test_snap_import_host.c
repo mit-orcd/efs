@@ -301,7 +301,7 @@ int __wrap_fsync(int fd)
     return __real_fsync(fd);
 }
 
-static void test_led_group_keeps_its_leader(void)
+__attribute__((unused)) static void test_led_group_keeps_its_leader(void)
 {
     struct efs_raft_store *st[3];
     struct efs_raft_cfg cfg = {.n = 3, .send = peer_send, .apply = peer_apply, .heartbeat_ticks = 20};
@@ -350,7 +350,9 @@ int main(void)
     test_failed_importer_is_discarded();
     test_last_batch_durable_under_hold();
     test_cancel_during_open_clears_block();
+#ifndef main /* the pump test includes this file and wraps the raft calls a real group needs */
     test_led_group_keeps_its_leader();
+#endif
     printf("PASS snapshot import host path: failed importer discarded, last batch durable, cancel clears the block\n");
     return 0;
 }
