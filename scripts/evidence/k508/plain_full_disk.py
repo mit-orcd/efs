@@ -9,7 +9,8 @@ the stopped member gets SIGCONT. A fresh mount reads f: zero bytes in chunk 1 ar
 
 State reached: A logs force-discard of f chunk 1 and, after it, keep-putfail (no fix) or stop-refused (the fix) of the
 same chunk: the older upload failed after the discard. Each DELAY is one try. The last line counts tries, reached and
-wrong; exit 1 when any try is wrong, 77 (NOTRUN) when none reached the state or a wait timed out, 0 otherwise. K508_ROOM=stop|delete|before; K508_AFTER=s: with delete, the ballast goes s after the line. usage: plain_full_disk.py BUILD RUN HOST DELAY...   (no EFS_FAULT_* in the environment)
+wrong. A try whose write() fails before the SIGTERM (no quorum) is not counted as reached: neither pass nor fail,
+though zeros in it still count as wrong. Exit 1 when any try is wrong, 77 (NOTRUN) when none reached the state or a wait timed out, 0 otherwise. K508_ROOM=stop|delete|before; K508_AFTER=s: with delete, the ballast goes s after the line. usage: plain_full_disk.py BUILD RUN HOST DELAY...   (no EFS_FAULT_* in the environment)
 Creates /data1/efs/{runs,mounts}/RUN and /data2/efs/k443/RUN; removes only the ballast."""
 import os
 import signal
@@ -73,7 +74,7 @@ def unmount(p, m):
     p.wait(timeout=120)
 
 
-reached = wrong = 0
+reached = wrong = uncounted = 0
 try:
     for i, (ep, st) in enumerate(zip(eps, stores)):
         st.mkdir()
@@ -109,9 +110,13 @@ try:
             os.close(fd)
             time.sleep(3)  # the member samples statvfs(); a stale sample accepts the older upload
             step('disk full (ballast written 3 s ago)')
-            r1 = os.pwrite(f, b'1' * CS, CS)
-            r2 = os.pwrite(x, b'x' * 200, 0)
-            r3 = os.pwrite(f, b'2' * 200, CS + 600)
+            r1 = r2 = r3 = None
+            try:  # both conditions precede these: with no quorum for one, the try is not the cell's state
+                r1 = os.pwrite(f, b'1' * CS, CS)
+                r2 = os.pwrite(x, b'x' * 200, 0)
+                r3 = os.pwrite(f, b'2' * 200, CS + 600)
+            except OSError as e:
+                step(f'try {t}: NOT COUNTED, no quorum at the write: {e.strerror}')
             time.sleep(0.3)
             t0 = time.time()
             a.send_signal(signal.SIGTERM)
@@ -167,6 +172,9 @@ try:
         print(f'try={t} delay={delay} stopped=n{s + 1} leaders={sorted(i + 1 for i in leaders)} '
               f'pwrite={first},{bn},{r1},{r2},{r3} exit={rc} took_s={took:.1f} discarded={disc is not None} '
               f'state={state} size={len(data)} got={got}', flush=True)
+        counted = r3 is not None
+        uncounted += not counted
+        state = state and counted
         reached += state
         if part.count(0) or len(data) != 2 * CS:
             wrong += 1
@@ -187,5 +195,5 @@ finally:
     b = full / 'n2' / 'k508-ballast'
     if b.exists():
         b.unlink()
-print(f'K508 plain: tries={len(delays)} reached={reached} wrong={wrong}', flush=True)
+print(f'K508 plain: tries={len(delays)} reached={reached} wrong={wrong} not_counted={uncounted}', flush=True)
 sys.exit(1 if wrong else 77 if not reached else 0)
