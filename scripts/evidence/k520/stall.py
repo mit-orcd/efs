@@ -8,7 +8,8 @@ stat, open, read, write, fsync, close, and unlock of a lock it holds on another 
 then the holder unlocks x. A call that has not returned after BOUND is 'hung'; the case ends by killing this run's own
 efs-fuse of w. One JSON line per case. Call times are seconds after the probes were told to go.
 Last, per round: with 0 or 1 process waiting, another takes and releases a free lock 40 times ('span').
-First, per round: 15 or 16 wait in flock(), and the holder's LOCK_UN and close() are recorded ('unlock_case').
+First, per round, the holder's LOCK_UN, close() and exit with 16, 17 or 20 waiting in flock(), and with one waiter
+after 15 locks of a free file ('unlock_case').
 """
 import argparse, json, os, signal, subprocess, sys, tempfile, threading, time
 from pathlib import Path
@@ -238,12 +239,15 @@ for line in sys.stdin:
 '''
 
 
-def unlock(c, w_name, h, n, where, form='unlock'):
-    """n processes of w wait in flock() for x; its holder (on w or on h) then unlocks, three times, then closes;
-    with form 'close' it only closes, with 'exit' it is only killed."""
+def unlock(c, w_name, h, n, where, form='unlock', window=False):
+    """n processes of w wait in flock() for x, whose holder is on w or on h; then the holder calls LOCK_UN ('unlock'),
+    only closes ('close') or is only killed ('exit'). Reports what the call returned, how long it took, and how long
+    until one waiter had the lock. window: one process waits (n is 1) and another first takes and releases a free file
+    15 times, which uses up the mount's 16 wait numbers."""
     m = k.Mount(c, 1, w_name)
-    x = m.path / f'{w_name}-x'
-    x.write_bytes(b'0' * 4096)
+    x, y = m.path / f'{w_name}-x', m.path / f'{w_name}-y'
+    for path in (x, y):
+        path.write_bytes(b'0' * 4096)
     holder = subprocess.Popen([sys.executable, '-c', HOLDER, str((h if where == 'other' else m.path) / x.name)],
                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
     lines = []
@@ -251,16 +255,16 @@ def unlock(c, w_name, h, n, where, form='unlock'):
                      daemon=True).start()
     ws = []
 
-    def tell(cmd, bound=BOUND):
-        have = len(lines)
-        holder.stdin.write(cmd + '\n'); holder.stdin.flush()
-        end = time.monotonic() + bound
-        while len(lines) == have and time.monotonic() < end:
-            time.sleep(0.01)
-        return lines[have] if len(lines) > have else 'hung'
-
     def got():
         return sum(bool(a.line('done')) and a.line('done')[1] == 'done 0' for a in ws)
+
+    def granted_after(t0):
+        while time.monotonic() - t0 < BOUND:
+            for a in ws:
+                if a.line('done') and a.line('done')[1] == 'done 0':
+                    return round(a.line('done')[0] - t0, 3)
+            time.sleep(0.005)
+        return 'no grant'
     try:
         time.sleep(2)
         assert lines == ['held']
@@ -268,20 +272,26 @@ def unlock(c, w_name, h, n, where, form='unlock'):
         for a in ws:
             assert a.wait('ready', 30)
         time.sleep(3)
-        res = {'unlock_case': n, 'holder': where, 'refused': sum(bool(a.line('done')) for a in ws)}
-        res['form'], res['unlock_calls'] = form, []
-        for _ in range(3 if form == 'unlock' else 0):
-            res['unlock_calls'].append(tell('un'))
-            time.sleep(2)
-            if res['unlock_calls'][-1] == 'unlock errno 0':
-                break
-        res['granted_after_unlock_calls'] = got()
-        res['close'] = tell('close') if form != 'exit' else '-'
-        time.sleep(BOUND)
-        res['granted_10s_after_close'] = got()
-        holder.kill(); holder.wait(10)
-        time.sleep(BOUND)
-        res['granted_10s_after_holder_exit'] = got()
+        refused = [a.line('done')[1] for a in ws if a.line('done')]
+        res = {'unlock_case': n, 'holder': where, 'form': form, 'window': window, 'refused': len(refused),
+               'refused_with': sorted(set(refused))}
+        if window:
+            p = subprocess.run([sys.executable, '-c', LOOP, 'flock', str(y), '15'], capture_output=True, text=True,
+                               timeout=BOUND)
+            res['free_locks_beside'] = p.stdout.split('\n')[-2]
+        t0 = time.monotonic()
+        if form == 'exit':
+            holder.kill(); holder.wait(BOUND)
+            res['call'], res['call_s'] = 'exit', round(time.monotonic() - t0, 3)
+        else:
+            have = len(lines)
+            holder.stdin.write(('un' if form == 'unlock' else 'close') + '\n'); holder.stdin.flush()
+            while len(lines) == have and time.monotonic() - t0 < BOUND:
+                time.sleep(0.005)
+            res['call'] = lines[have] if len(lines) > have else 'hung'
+            res['call_s'] = round(time.monotonic() - t0, 3)
+        res['waiter_granted_s'] = granted_after(t0)
+        res['granted'] = got()
     finally:
         m.p.kill(); m.p.wait(30)
         subprocess.run(['fusermount3', '-uz', str(m.path)], capture_output=True)
@@ -313,10 +323,12 @@ def main():
         cases = [] if a.span_only else [('fcntl', n, where) for n in (33, 127, 128, 140) for where in ('other', 'same')]
         cases += [] if a.span_only else [('flock', 140, where) for where in ('other', 'same')]
         for rnd in range(1, a.rounds + 1):
-            for i, (n, where) in enumerate((n, where) for n in (15, 16) for where in ('other', 'same')):
-                print(json.dumps({**unlock(c, f'u{rnd}-{i}', h, n, where), 'round': rnd}), flush=True)
-            for i, form in enumerate(('close', 'exit')):
-                print(json.dumps({**unlock(c, f'v{rnd}-{i}', h, 16, 'same', form), 'round': rnd}), flush=True)
+            forms = ('unlock', 'close', 'exit')
+            cases_u = [(n, 'same', f, False) for n in (16, 17, 20) for f in forms]
+            cases_u += [(1, 'same', f, True) for f in forms]
+            cases_u += [(n, where, 'unlock', False) for n, where in ((15, 'same'), (16, 'other'))]
+            for i, (n, where, form, window) in enumerate(cases_u):
+                print(json.dumps({**unlock(c, f'u{rnd}-{i}', h, n, where, form, window), 'round': rnd}), flush=True)
             if a.unlock_only:
                 continue
             for i, (kind, n, where) in enumerate(cases):

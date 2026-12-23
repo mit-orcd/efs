@@ -78,6 +78,10 @@ def main():
                     subprocess.run(['fusermount3', '-uz', str(m.path)], capture_output=True)
                     print(json.dumps({'t': t, 'efs_fuse': 'killed'}), flush=True)
             results = [a.line('done')[1] for a in actors if a.line('done')]
+            first = sorted(a.line('done')[0] for a in actors if a.line('done') and a.line('done')[1] == 'done 0')
+            if mode == 'wait' and first:
+                print(json.dumps({'lock_freed_itself_after_s': round(first[0] - t0)}), flush=True)
+                break
             if len(results) != seen_returns:
                 seen_returns = len(results)
                 print(json.dumps({'t': t, 'waiters_returned': {x: results.count(x) for x in set(results)}}), flush=True)
@@ -87,7 +91,7 @@ def main():
             if state is True:
                 print(json.dumps({'t': round(time.monotonic() - t0), 'free_from_h': True}), flush=True)
                 break
-            time.sleep(5)
+            time.sleep(1 if mode == 'wait' else 5)
         else:
             print(json.dumps({'t': 330, 'free_from_h': False}), flush=True)
     finally:
