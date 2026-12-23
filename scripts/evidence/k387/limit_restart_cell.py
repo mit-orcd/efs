@@ -120,20 +120,22 @@ def main():
             procs.append(p)
             p.start()
         time.sleep(15)
+
+        def per_mount():   # connections to the restarted member, by mount index
+            got = {}
+            for pid, d in held(c)[0].items():
+                m_ = re.search(rb'/w(\d+)-', (Path('/proc') / str(pid) / 'cmdline').read_bytes())
+                if m_:
+                    got[int(m_.group(1))] = d.get(port, 0)
+            return [got.get(i, 0) for i in range(MOUNTS)]
+        before = per_mount()
         stop_at = time.time()
         c.stop(3)
         c.restart(3)
         up_at = time.time()
         samples = []   # (seconds since the member is back, connections to it per mount, by mount index)
         while time.time() < up_at + 90:
-            per, _ = held(c)
-            by_mount = {}
-            for pid, d in per.items():
-                cmd = (Path('/proc') / str(pid) / 'cmdline').read_bytes()
-                m_ = re.search(rb'/w(\d+)-', cmd)
-                if m_:
-                    by_mount[int(m_.group(1))] = d.get(port, 0)
-            samples.append((round(time.time() - up_at, 2), [by_mount.get(i, 0) for i in range(MOUNTS)]))
+            samples.append((round(time.time() - up_at, 2), per_mount()))
             time.sleep(0.5)
         (OUT / 'samples.json').write_text(json.dumps(samples))
         stop.set()
@@ -149,6 +151,7 @@ def main():
             none_s.append(round(sum(1 for _, v in samples if v[i] == 0) * (90 / len(samples)), 1))
         done = [o for f in OUT.glob('ops-*.json') for o in json.loads(f.read_text())]
         print('RL CELL', json.dumps({'arm': ARM, 'round': ROUND, 'member_down_s': round(up_at - stop_at, 1),
+              'connections_to_it_before_per_mount': before, 'connections_to_it_at_end_per_mount': samples[-1][1],
               'two_of_three_writes_after_member_back_per_mount': deg, 'all_degraded_lines_per_mount': total,
               'seconds_of_90_without_a_connection_to_it_per_mount': none_s,
               'seconds_from_member_back_to_first_connection_per_mount': [next((t for t, v in samples if v[i] > 0), None) for i in range(MOUNTS)],
