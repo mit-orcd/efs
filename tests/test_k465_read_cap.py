@@ -12,6 +12,7 @@ import os, re, shlex, subprocess, sys, tempfile
 from sanitize_env import cflags, wrap
 
 root = Path(__file__).resolve().parents[1]
+append = (root / 'src/client/efs_fuse/append.c').read_text()
 rpc = Path(os.environ.get('EFS_INODE_RPC_SOURCE', root / 'src/client/inode_rpc.c')).read_text()
 
 
@@ -19,6 +20,21 @@ def fn(src, prefix, last=False):
     a = src.rindex(prefix) if last else src.index(prefix)
     return src[a:src.index('\n}', a) + 2] + '\n'
 
+
+flush_part = r'''
+static int flush_carries, flush_rc;
+struct efs_buf_pressure_waiter { int x; };
+__attribute__((unused)) static int efs_ino_has_unpublished(efs_ino_t ino) { (void)ino; return flush_carries; }
+static int append_flush_room_run(const char *c, efs_ino_t ino, uint64_t prev, struct efs_buf_pressure_waiter *w)
+{ (void)c; (void)ino; (void)prev; (void)w; return flush_rc; }
+static uint64_t efs_client_put_refused(void) { return 0; }
+static int efs_client_session_fenced(void) { return 0; }
+static int efs_client_put_cluster_full(void) { return 0; }
+static int efs_client_put_full_since(uint64_t n) { (void)n; return 0; }
+static int put_win_own_scope(int own) { return own; }
+static void put_win_own_restore(void *p) { (void)p; }
+static void efs_buf_pressure_end(void *p) { (void)p; }
+''' + fn(append, 'int efs_append_flush_report(')
 
 parts = [fn(rpc, 'static int rpc_writer_retry_pause(', True)]
 parts += [fn(rpc, p) for p in (
@@ -212,6 +228,7 @@ static void expect(const char *name, int (*call)(void), int want, uint64_t min_m
 }
 #define B ((uint64_t)EFS_WAIT_B_MS)
 static void reset(uint64_t answer_after) { w.down = w.ping_pong = w.refused = w.send_ms = 0; checkout_deadline = 0; w.answer_at = answer_after ? now + answer_after : 0; sends = 0; }
+''' + flush_part + r'''
 int main(void)
 {
     static const struct { const char *name; int (*call)(void); int gave_up; } k[] = {
@@ -278,6 +295,25 @@ int main(void)
     reset(0);
     expect("request: then BUSY for ever ends one budget after the last completed call", getattr_call,
            EFS_ERR_NO_QUORUM, B, B + 800);
+    efs_request_end_leave(&q);
+    /* A flush inside the request: one that stored data and succeeded is progress, a failed one is not (open(O_TRUNC)). */
+    efs_request_end_enter(&q);
+    flush_carries = 1; flush_rc = EFS_OK; now += 40000;
+    efs_append_flush_report("truncate", 1);
+    reset(1000);
+    expect("flush: 40 s of data stored, then a call answered after 1 s", getattr_call, EFS_OK, 1000, 1800);
+    efs_request_end_leave(&q);
+    efs_request_end_enter(&q);
+    flush_rc = EFS_ERR_IO; now += 40000;
+    efs_append_flush_report("truncate", 1);
+    reset(1000);
+    expect("flush: failed after 40 s, the request's end stands", getattr_call, EFS_ERR_NO_QUORUM, 0, 0);
+    efs_request_end_leave(&q);
+    efs_request_end_enter(&q);
+    flush_carries = 0; flush_rc = EFS_OK; now += 40000;
+    efs_append_flush_report("truncate", 1);
+    reset(1000);
+    expect("flush: nothing to store, the request's end stands", getattr_call, EFS_ERR_NO_QUORUM, 0, 0);
     efs_request_end_leave(&q);
     if (failed) {
         printf("K465 metadata read BUSY: %d FAILED\n", failed);
