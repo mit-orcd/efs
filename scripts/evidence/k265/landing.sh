@@ -17,10 +17,10 @@ build)
         flags=$(grep -m1 -E '^gcc .* src/client/read\.c$' $t/build.log | sed "s/ -DEFS_BUILD_TIME=[^ ]*//;s/ -c -o .*//")
         echo "commit=$c efs-fuse=$(sha256sum $t/efs-fuse | cut -c1-16) flags=$flags" | tee $t/build.id
     done
-    cc -O2 -Wall -Wextra -pthread -o $S/$3-k265s/lanes3 $S/$3-k265s/scripts/evidence/k265/lanes3.c
+    cc -O2 -Wall -Wextra -pthread -o $S/$3-${SUF:-k265s}/lanes3 $S/$3-${SUF:-k265s}/scripts/evidence/k265/lanes3.c
     ;;
 start)
-    run=$2 D=$S/$3-k265s
+    run=$2 D=$S/$3-${SUF:-k265s}
     ip=$(ip -4 -o addr show ibs1f0 | awk '{sub("/.*","",$4); print $4}')
     stores=
     for n in 02 03 04 05 06 07; do
@@ -40,7 +40,7 @@ stop)
     echo "efsd of $2 still running" >&2; exit 1
     ;;
 client)
-    run=$2 D=$S/$3-k265s H=$S/$4-k265s SEED=$5 MEMBERS=$6
+    run=$2 D=$S/$3-${SUF:-k265s} H=$S/$4-${SUF:-k265s} SEED=$5 MEMBERS=$6
     OUT=$H/${OUTNAME:-speed}; M=/tmp/efs/mounts/$run; G16=$((16 << 30)); CLK=$(getconf CLK_TCK)
     mkdir -p $OUT $M
     findmnt -rn $M && { echo "$M already mounted" >&2; exit 1; }

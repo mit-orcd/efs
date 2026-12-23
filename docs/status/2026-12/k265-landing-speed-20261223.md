@@ -64,3 +64,22 @@ fcstor007 was deleted before this run.
   built). That minute is in the three-round run, not the ten (13:34 to 13:41Z). Its members started at 13:21:15Z; arms
   carry no time stamps, but counting back from the last arm (13:28:39Z) puts that minute in the setup (mkfs, writing the
   16 GiB file) and at most the first 32-reader pair (round 1). That pair (7.31, 9.08) is level with rounds 2 and 3.
+
+## Rebased; random and mixed cells (rule written Dec 23, before the run)
+
+The fix is rebased on devel f25fe1cf6 (claude/fix-k265-rebased, no conflict; code commits 6a9401d91 test, 2647a0740 fix).
+**Checked with git:** between the speed base 01879b30ac39 and f25fe1cf6, src/client/read.c changed by one commit,
+a0a741ca8 (K449: a read() waits for a silent member's verdict, 11 lines added, 3 removed, in the fragment decode path).
+The sequential runs above were made without it on either side; no new sequential speed run.
+
+Cells, devel f25fe1cf6 against the rebased fix (scripts/evidence/k265/cells.sh, load program K401's
+scripts/evidence/k401/cells.c from claude/k401-random-prefetch with a block size for its random mode):
+random pread() cold over the 16 GiB file, 128 KiB and 4 KiB, 8 and 32 readers; random re-reads of a hot file of 64 MiB
+(half the read cache of about 1,024 bodies of 128 KiB), same sizes and readers; and on one mount 16 sequential 1 MiB
+readers beside 16 random 128 KiB readers of the hot file. 15 s an arm, fresh mount, client held alone.
+
+**Rule:** three alternating rounds; a cell that is slower beyond devel's spread gets ten; slower = median below devel's
+by more than devel's spread (highest minus lowest). In the mixed cell each of the two rates is judged.
+
+Beside each rate: fragment GETs per GiB, and read-cache lookups counted by a temporary patch in both builds
+(scripts/evidence/k265/count_cache.py): a read's own look (hit, miss) and a fetch job's look (hit, miss).
