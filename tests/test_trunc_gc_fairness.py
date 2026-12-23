@@ -305,6 +305,9 @@ def cursor_program(code):
     return (code[:code.index('static int scan(')].replace('#define ROWS (TRUNC_SCAN_INODES+1)',
                                                          '#define ROWS 8192u')
             + lower + extract(lsm, 'struct scan_work_bound {') + ';\n'
+            # no apply scope here, where apply_read_failed returns the code unchanged (kv_lsm.c)
+            + 'static int apply_read_failed(struct kv_lsm *l,int rc,const uint8_t *k,uint32_t n)'
+              '{(void)l;(void)k;(void)n;return rc;}\n'
             + extract(lsm, 'static int merge_scan(') + '\n'
             + extract(lsm, 'int efs_kv_lsm_scan_work(') + '\n'
             + extract(s, 'static int host_gc_scan_work(') + '\n'

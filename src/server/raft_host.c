@@ -4522,8 +4522,6 @@ static int host_apply(void *app, uint64_t index, uint64_t term,
     if (rc == EFS_ERR_IO || rc == EFS_ERR_NOMEM || rc == EFS_ERR_UNSUPPORTED || rc == EFS_ERR_TXN_FULL ||
         rc == EFS_ERR_TXN_VALUE)
         ret = rc;
-    if (ret == EFS_OK && scope_rc == EFS_OK)
-        host_note_verdict(rc, cmd, clen);
     /* Finish the atomic apply scope before publishing its verdict. */
     if (scope_rc!=EFS_OK) ret=rc=scope_rc;
     if (scope_rc==EFS_OK) {
@@ -4569,6 +4567,8 @@ static int host_apply(void *app, uint64_t index, uint64_t term,
         host_mark_incompatible(g, index, term, cmd, clen);
         return ret;
     }
+    if (ret == EFS_OK)
+        host_note_verdict(rc, cmd, clen);
     efs_arc_store(&g->arc[index & HOST_APPLY_RC_MASK], index, term, rc,
                   h->apply_extra, apply_us);
     return ret;
