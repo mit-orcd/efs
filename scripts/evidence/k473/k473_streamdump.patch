@@ -1,0 +1,363 @@
+diff --git a/src/client/put_ticket_owner.c b/src/client/put_ticket_owner.c
+index c9f848e..bd7451c 100644
+--- a/src/client/put_ticket_owner.c
++++ b/src/client/put_ticket_owner.c
+@@ -35,7 +35,11 @@ struct ledger_entry {
+     uint8_t done;
+     uint8_t sent; /* an ADMIT may have reached a server */
+     uint8_t gone; /* retired: the slot stays until the array is compacted */
++    uint64_t born_ms; /* K473 private */
++    uint8_t how, landed, site; /* K473 private: done by 1 failed release, 2 put_done, 3 sweep */
+ };
++__thread uint8_t k473_site; /* set before a failed release */
++static uint64_t k473_taken[9]; /* K473 private: tickets taken with ci % 64 == 0..7, and the rest */
+ /* On the stack of an admission refused while its lane-shard stream may be full. */
+ struct stream_wait {
+     struct stream_wait *next;
+@@ -307,6 +311,8 @@ static int ledger_add(efs_ino_t ino, uint32_t ci, uint64_t gen,
+     memset(e, 0, sizeof(*e));
+     e->ticket = *out;
+     e->putting = 1;
++    e->born_ms = efs_wait_now_ms();
++    k473_taken[ci % 64 < 8 ? ci % 64 : 8]++;
+     uint64_t *bucket = object_bucket(out->object);
+     e->same_next = *bucket;
+     *bucket = out->id.seq;
+@@ -562,6 +568,53 @@ static int operation_stalled_out(void)
+     return efs_wait_over(&w);
+ }
+ 
++void k473_where(efs_ino_t ino, uint32_t ci, uint64_t object, char *out, size_t n);
++/* K473 private: the stream that refused a waiter for 30 s. At most four prints. */
++static void k473_dump(const struct efs_put_ticket *mine, uint64_t wait_end, uint64_t waited_ms, unsigned renewals, int rc)
++{
++    static unsigned prints;
++    struct ledger_entry head[4];
++    uint32_t how[4] = {0}, landed = 0, site[8] = {0};
++    uint32_t shard = ticket_shard(mine), n = 0, sent = 0, done = 0, putting = 0, k = 0, done_behind = 0;
++    if (__atomic_fetch_add(&prints, 1, __ATOMIC_RELAXED) >= 4) return;
++    pthread_mutex_lock(&g_ledger.mu);
++    for (uint32_t i = g_ledger.head; i < g_ledger.end; i++) {
++        struct ledger_entry *e = &g_ledger.e[i];
++        if (e->gone || ticket_shard(&e->ticket) != shard) continue;
++        n++; sent += e->sent; done += e->done; putting += e->putting;
++        if (k && e->done) done_behind++;
++        if (e->done) { how[e->how & 3]++; landed += e->landed; if (e->how == 1) site[e->site & 7]++; }
++        if (k < 3) head[k++] = *e;
++        else if (e->done) { head[3] = *e; k = 4; }
++    }
++    fprintf(stderr, "k473-stream shard=%u live=%u sent=%u done=%u done_behind_oldest=%u putting=%u outstanding_all=%u "
++            "taken_lane0_7=%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu rest=%llu\n", shard, n, sent, done, done_behind, putting,
++            g_ledger.n, (unsigned long long)k473_taken[0], (unsigned long long)k473_taken[1],
++            (unsigned long long)k473_taken[2], (unsigned long long)k473_taken[3], (unsigned long long)k473_taken[4],
++            (unsigned long long)k473_taken[5], (unsigned long long)k473_taken[6], (unsigned long long)k473_taken[7],
++            (unsigned long long)k473_taken[8]);
++    fprintf(stderr, "k473-site other=%u superseded=%u put_failed=%u no_chain=%u meta_room=%u moved=%u\n",
++            site[0], site[1], site[2], site[3], site[4], site[5]);
++    fprintf(stderr, "k473-done failed=%u put_done=%u swept=%u landed=%u\n", how[1], how[2], how[3], landed);
++    pthread_mutex_unlock(&g_ledger.mu);
++    fprintf(stderr, "k473-waiter seq=%llu ino=%llu ci=%u waited_ms=%llu renewals=%u rc=%d own_deadline_in_ms=%lld scope=%d rpc_deadline=%llu\n",
++            (unsigned long long)mine->id.seq, (unsigned long long)mine->ino, mine->ci, (unsigned long long)waited_ms,
++            renewals, rc, wait_end ? (long long)(wait_end - efs_wait_now_ms()) : -1LL, !!efs_wait_current(),
++            (unsigned long long)efs_client_rpc_deadline_ms());
++    for (uint32_t i = 0; i < k; i++) {
++        char where[160];
++        struct efs_put_ticket *t = &head[i].ticket;
++        int ref = efs_client_put_referenced(t->ino, t->ci, t->object), held = efs_client_put_held(t->ino, t->ci, t->object);
++        k473_where(t->ino, t->ci, t->object, where, sizeof(where));
++        fprintf(stderr, "k473-%s seq=%llu ino=%llu ci=%u object=%llu age_ms=%llu putting=%u sent=%u done=%u referenced=%d held=%d "
++                "closes_stream=%s how=%u landed=%u order=%llu %s\n", i == 3 ? "last" : i ? "next" : "oldest", (unsigned long long)t->id.seq, (unsigned long long)t->ino, t->ci,
++                (unsigned long long)t->object, (unsigned long long)(efs_wait_now_ms() - head[i].born_ms), head[i].putting,
++                head[i].sent, head[i].done, ref, held,
++                head[i].putting ? "putting" : head[i].done && held ? "held" : !head[i].done && ref ? "referenced" : "none",
++                head[i].how, head[i].landed, (unsigned long long)t->order, where);
++    }
++}
++
+ int efs_client_put_admit(efs_ino_t ino, uint32_t ci,
+                          const efs_node_id_t nodes[EFS_NUM_FRAGMENTS],
+                          const uint8_t checksums[EFS_NUM_FRAGMENTS][EFS_SUM_SIZE],
+@@ -592,6 +645,8 @@ int efs_client_put_admit(efs_ino_t ino, uint32_t ci,
+     struct efs_wait wait;
+     uint64_t wait_end = 0;
+     int enlisted = 0;
++    uint64_t k473_began = 0;
++    unsigned k473_renewals = 0;
+     /* tries counts the retries no event of this mount leads to. */
+     for (unsigned tries = 0; rc == EFS_OK;) {
+         rc = efs_client_rpc_put_ticket(out, 0, &state);
+@@ -611,11 +666,14 @@ int efs_client_put_admit(efs_ino_t ino, uint32_t ci,
+             wait_end = admit_wait_end();
+             stream_enlist(&full);
+             enlisted = 1;
++            k473_began = efs_wait_now_ms();
+             efs_client_put_settle_kick();
+             /* One more try now sees a retirement from before the listing. */
+         } else {
+             int waited = stream_wait(&full, &wait, wait_end);
+-            if (waited != EFS_OK) { rc = waited; break; }
++            if (waited != EFS_OK) { k473_dump(out, wait_end, efs_wait_now_ms() - k473_began, k473_renewals, waited); rc = waited; break; }
++            k473_renewals++;
++            if (efs_wait_now_ms() - k473_began > 30000u) { k473_dump(out, wait_end, efs_wait_now_ms() - k473_began, k473_renewals, 0); k473_began = efs_wait_now_ms(); }
+         }
+         rc = EFS_OK;
+     }
+@@ -642,7 +700,9 @@ void efs_client_put_release(uint64_t seq, int landed)
+         if (ledger_remove(e)) efs_line_wake(&g_ledger.room);
+     } else if (e) {
+         e->putting = 0;
+-        if (!landed) e->done = 1;
++        if (landed) e->landed = 1;
++        if (!landed) { if (!e->done) { e->how = 1; e->site = k473_site; } e->done = 1; }
++    k473_site = 0;
+     }
+     int kick = e && settle_wanted();
+     pthread_mutex_unlock(&g_ledger.mu);
+@@ -660,6 +720,7 @@ void efs_client_put_done(efs_ino_t ino, uint32_t ci, uint64_t object)
+         if (e->ticket.object == object && e->ticket.ino == ino && e->ticket.ci == ci &&
+             !e->putting) {
+             kick |= !e->done && settle_wanted();
++            if (!e->done) e->how = 2;
+             e->done = 1;
+         }
+         seq = e->same_next;
+@@ -880,6 +941,15 @@ int efs_client_put_verdict(efs_ino_t ino, uint32_t ci, uint64_t object, uint64_t
+     return state == EFS_PUT_TICKET_PUBLISHED;
+ }
+ 
++#include <stdio.h>
++#include <time.h>
++static int k473_say(void) /* private print: 10 lines a second */
++{
++    static long sec; static int n;
++    long now = (long)time(NULL);
++    if (now != sec) { sec = now; n = 0; }
++    return n++ < 10;
++}
+ /* One stream, one SETTLE (*state = leading retired count). */
+ static int settle_stream(const struct settle_batch *sb, int *progress)
+ {
+@@ -890,6 +960,9 @@ static int settle_stream(const struct settle_batch *sb, int *progress)
+     if (ticket_debug())
+         fprintf(stderr, "put-ticket settle shard=%u n=%u first=%llu retired=%u rc=%d\n",
+                 sb->shard, n, (unsigned long long)t[0].id.seq, retired, rc);
++    if ((rc != EFS_OK || !retired) && k473_say())
++        fprintf(stderr, "k473-settle0 shard=%u first=%llu n=%u rc=%d batch=0\n",
++                sb->shard, (unsigned long long)t[0].id.seq, n, rc);
+     if (rc == EFS_OK && retired && settle_forget(t, n, retired, 1))
+         *progress = 1;
+     return rc;
+@@ -911,6 +984,13 @@ static int settle_streams(const uint32_t *k, uint32_t nk, int *progress)
+     if (ticket_debug())
+         fprintf(stderr, "put-ticket settle batch streams=%u n=%u mask=%#x rc=%d\n",
+                 nk, n, mask, rc);
++    for (uint32_t i = 0, at = 0; i < nk; i++) {
++        uint32_t c = g_pass[k[i]].n, bits = (c >= 32 ? UINT32_MAX : (1u << c) - 1u) << at;
++        if (c && (rc != EFS_OK || !(mask & bits)) && k473_say())
++            fprintf(stderr, "k473-settle0 shard=%u first=%llu n=%u rc=%d batch=%u\n",
++                    ticket_shard(&t[at]), (unsigned long long)t[at].id.seq, c, rc, nk);
++        at += c;
++    }
+     if (rc == EFS_OK && mask && settle_forget(t, n, mask, 0))
+         *progress = 1;
+     return rc;
+@@ -950,7 +1030,7 @@ static int settle_pass(int *progress)
+         if (!done && !putting && !efs_client_put_referenced(t.ino, t.ci, t.object)) {
+             pthread_mutex_lock(&g_ledger.mu);
+             struct ledger_entry *e = ledger_find(t.id.seq);
+-            if (e && !e->putting) e->done = done = 1;
++            if (e && !e->putting) { if (!e->done) e->how = 3; e->done = done = 1; }
+             pthread_mutex_unlock(&g_ledger.mu);
+         }
+         if (!done) { g_pass[k].closed = 1; continue; }
+diff --git a/src/client/write.c b/src/client/write.c
+index d62ca3a..42f02aa 100644
+--- a/src/client/write.c
++++ b/src/client/write.c
+@@ -6357,6 +6357,7 @@ static int put_fragments_parallel_run(const struct efs_put_ticket *ticket,
+     return rc == EFS_OK ? EFS_ERR_BUSY : rc;
+ }
+ 
++extern __thread uint8_t k473_site; /* K473 private */
+ /* The one data PUT (K13). Placement is final before admission: an admitted
+  * ticket names its nodes and the object name derives from its sequence. On
+  * EFS_OK the ticket is admitted and every retry used it; the caller records
+@@ -6438,6 +6439,7 @@ static int put_fragments_parallel_body(efs_ino_t ino, uint32_t chunk_index,
+                 if ((away_mask & (1u << i)) && nodes[i] == before[i])
+                     moved = 0;
+             if (moved) {
++                k473_site = 5;
+                 efs_client_put_release(ticket->id.seq, 0);
+                 fprintf(stderr, "put_fragments ino=%llu chunk=%u: member(s) %u,%u,%u "
+                         "unreachable (mask %x); placing again on %u,%u,%u\n",
+@@ -6464,6 +6466,7 @@ static int put_fragments_parallel_body(efs_ino_t ino, uint32_t chunk_index,
+             }
+             efs_client_degraded_drop(ino, chunk_index, ticket->object);
+         }
++        k473_site = 2;
+         efs_client_put_release(ticket->id.seq, 0);
+         if (rc != EFS_ERR_QUOTA || !quota_mask || placement >= EFS_NUM_FRAGMENTS - 1 ||
+             efs_client_rpc_past_deadline())
+@@ -7420,6 +7423,7 @@ static int dcache_put_now_budgeted(efs_ino_t ino, uint32_t ci, const uint8_t *ch
+     if (!export_chunk_exists(ino, ci, &grow)) {
+         int room = efs_client_ensure_meta_room(0, 1);
+         if (room != EFS_OK) {
++            k473_site = 4;
+             efs_client_put_release(ticket.id.seq, 0);
+             return room;
+         }
+@@ -7476,6 +7480,7 @@ static int dcache_put_now_budgeted(efs_ino_t ino, uint32_t ci, const uint8_t *ch
+         if (owned ? dcache_newest_stored(ino, ci) > snap_seq : dcache_snapshot_superseded(ino, ci, snap_seq)) {
+             pthread_mutex_unlock(&g_client.idx_mu);
+             efs_client_unlock_dir(ino);
++            k473_site = 1;
+             efs_client_put_release(ticket.id.seq, 0);
+             return EFS_OK; /* newer retained owner carries these bytes */
+         }
+@@ -7508,6 +7513,7 @@ static int dcache_put_now_budgeted(efs_ino_t ino, uint32_t ci, const uint8_t *ch
+                  * its dirty body for a fresh merge on retry. */
+                 pthread_mutex_unlock(&g_client.idx_mu);
+                 efs_client_unlock_dir(ino);
++                k473_site = 3;
+                 efs_client_put_release(ticket.id.seq, 0);
+                 if (!obs)
+                     return EFS_ERR_STALE;
+@@ -11064,6 +11070,23 @@ int efs_client_shared_snapshot_matches(const struct efs_unknown_report *r)
+     return same;
+ }
+ 
++/* K473 private dump: where the object is still named. */
++void k473_where(efs_ino_t ino, uint32_t ci, uint64_t object, char *out, size_t n)
++{
++    pthread_mutex_lock(&g_putid_mu);
++    struct put_id *p = putid_find(ino, ci);
++    int pid = p && p->gen == object;
++    pthread_mutex_unlock(&g_putid_mu);
++    dcache_ensure();
++    uint32_t sl = dcache_slot(ino, ci);
++    pthread_mutex_lock(dcache_mu(sl));
++    struct dcache_ent *e = dcache_find_meta(sl, ino, ci);
++    snprintf(out, n, "putid=%d ent=%d gen=%d unheard=%d dirty=%d snapshots=%d stalled=%d object_seq=%llu", pid, !!e,
++             e && e->object_gen == object, e && e->unheard == object, e ? (int)!!e->dirty : 0,
++             e ? (int)e->snapshots : 0, e ? (int)!!e->stalled : 0, e ? (unsigned long long)e->object_seq : 0ull);
++    pthread_mutex_unlock(dcache_mu(sl));
++}
++
+ /* K225: 1 while the chunk still waits for object's verdict: its ticket is not settled, even once given up. */
+ int efs_client_put_held(efs_ino_t ino, uint32_t ci, uint64_t object)
+ {
+diff --git a/src/meta/meta_apply/pub_stage.c b/src/meta/meta_apply/pub_stage.c
+index d0707ae..908a8b2 100644
+--- a/src/meta/meta_apply/pub_stage.c
++++ b/src/meta/meta_apply/pub_stage.c
+@@ -195,6 +195,29 @@ int efs_meta_pub_stage_peek(struct efs_kv *kv, efs_ino_t ino, uint64_t gen,
+     return pub_stage_owner(kv, key, sizeof(key), t ? t : &dummy, parts);
+ }
+ 
++#include <stdio.h>
++#include <time.h>
++void k473_stage_print(struct efs_kv *kv, efs_ino_t ino, uint64_t gen, uint32_t ci, uint64_t seq)
++{
++    uint8_t key[24], val[PUB_STAGE_VAL_MAX];
++    uint32_t vl = sizeof(val), used = 0;
++    struct efs_txid t; struct efs_txn_parts parts; struct efs_meta_pub p; struct efs_opid s;
++    if (pub_stage_key(ino, gen, ci, key) != EFS_OK ||
++        (key[2] = EFS_KV_KIND_PUB_STAGE, efs_kv_get(kv, key, sizeof(key), val, &vl)) != EFS_OK ||
++        efs_txn_record_head_parse(val, vl, &t, &parts, &used) != EFS_OK)
++        return;
++    uint64_t born; memcpy(&born, t.bytes, 8);
++    int dec = vl - used >= EFS_PUB_STAGE_LEN &&
++              efs_meta_pub_stage_decode(val + used, EFS_PUB_STAGE_LEN, &p, &s) == EFS_OK;
++    char id[2 * EFS_TXN_ID_LEN + 1], own[2 * EFS_OPID_UUID_LEN + 1] = "?";
++    for (int i = 0; i < EFS_TXN_ID_LEN; i++) snprintf(id + 2 * i, 3, "%02x", t.bytes[i]);
++    for (int i = 0; dec && i < EFS_OPID_UUID_LEN; i++) snprintf(own + 2 * i, 3, "%02x", s.client_uuid[i]);
++    fprintf(stderr, "k473-refused b=stage_pending ino=%llu ci=%u seq=%llu txn=%s age_ms=%lld coord=%u "
++            "owner=%s epoch=%u put_seq=%llu\n", (unsigned long long)ino, ci, (unsigned long long)seq, id,
++            (long long)time(NULL) * 1000 - (long long)(born / 1000000), efs_txn_coordinator(&t, &parts),
++            own, dec ? s.session_epoch : 0, dec ? (unsigned long long)p.put_id.seq : 0ull);
++}
++
+ static int pub_any_cb(void *user, const uint8_t *key, uint32_t klen,
+                       const uint8_t *val, uint32_t vlen)
+ {
+diff --git a/src/meta/put_ticket.c b/src/meta/put_ticket.c
+index 466e761..110d781 100644
+--- a/src/meta/put_ticket.c
++++ b/src/meta/put_ticket.c
+@@ -333,6 +333,15 @@ static void stream_index_item(const uint8_t key[51], int live, uint8_t ik[EFS_PU
+     *item = live ? (struct efs_kv_item){EFS_KV_PUT, ik, EFS_PUT_STREAM_KEY_LEN, iv, 4}
+                  : (struct efs_kv_item){EFS_KV_DEL, ik, EFS_PUT_STREAM_KEY_LEN, NULL, 0};
+ }
++#include <stdio.h>
++#include <time.h>
++static int k473_say(void) /* private print: 10 lines a second */
++{
++    static long sec; static int n;
++    long now = (long)time(NULL);
++    if (now != sec) { sec = now; n = 0; }
++    return n++ < 10;
++}
+ /* A new stream entry in state ADMITTED (admission) or REJECTED (settle of a
+  * ticket whose admission never applied: a late admission then finds it). */
+ static int insert_ticket(struct efs_kv *kv, const struct efs_put_ticket *t,
+@@ -343,8 +352,12 @@ static int insert_ticket(struct efs_kv *kv, const struct efs_put_ticket *t,
+     int rc = stream_count(kv, key, &live);
+     if (rc != EFS_OK)
+         return rc;
+-    if (live >= EFS_PUT_TICKET_MAX)
++    if (live >= EFS_PUT_TICKET_MAX) {
++        if (state == EFS_PUT_TICKET_REJECTED && k473_say())
++            fprintf(stderr, "k473-refused b=stream_full_unknown ino=%llu ci=%u seq=%llu live=%u\n",
++                    (unsigned long long)t->ino, t->ci, (unsigned long long)t->id.seq, live);
+         return EFS_ERR_BUSY;
++    }
+     /* A sequence cannot identify two different bodies/files in this lane.
+      * Probe its 31-byte prefix before admitting a new key. */
+     struct ticket_scan same = {0};
+@@ -431,6 +444,7 @@ static int orphan_key(const struct efs_put_ticket *t, uint8_t ok[EFS_PUT_ORPHAN_
+ }
+ /* Retire the stream head. REJECTED moves its body into the orphan ledger in
+  * the same batch; the last ticket also drops the stream's index entry. */
++void k473_stage_print(struct efs_kv *kv, efs_ino_t ino, uint64_t gen, uint32_t ci, uint64_t seq);
+ static int retire_head(struct efs_kv *kv, const struct efs_put_ticket *t,
+                        const uint8_t key[51], uint32_t state)
+ {
+@@ -441,8 +455,13 @@ static int retire_head(struct efs_kv *kv, const struct efs_put_ticket *t,
+     int rc = stream_head(kv, key, &s);
+     if (rc != EFS_OK)
+         return rc;
+-    if (!s.count || s.first != t->id.seq)
++    if (!s.count || s.first != t->id.seq) {
++        if (k473_say())
++            fprintf(stderr, "k473-refused b=retire_head ino=%llu ci=%u seq=%llu head=%llu count=%u want_state=%u\n",
++                    (unsigned long long)t->ino, t->ci, (unsigned long long)t->id.seq,
++                    (unsigned long long)s.first, (unsigned)s.count, state);
+         return EFS_ERR_BUSY;
++    }
+     rc = stream_count(kv, key, &live);
+     if (rc != EFS_OK)
+         return rc;
+@@ -511,6 +530,7 @@ static int stage_pending(struct efs_kv *kv,const struct efs_put_ticket *t)
+ {
+     struct efs_txid tx;struct efs_txn_parts parts;
+     int staged=efs_meta_pub_stage_peek(kv,t->ino,t->inode_gen,t->ci,&tx,&parts);
++    if (staged==EFS_OK && k473_say()) k473_stage_print(kv,t->ino,t->inode_gen,t->ci,t->id.seq);
+     return staged==EFS_OK?EFS_ERR_BUSY:staged==EFS_ERR_NOT_FOUND?EFS_OK:staged;
+ }
+ 
+diff --git a/src/server/handler.c b/src/server/handler.c
+index ac6aa56..9799a55 100644
+--- a/src/server/handler.c
++++ b/src/server/handler.c
+@@ -610,6 +610,11 @@ void server_handle_conn(struct efs_conn *conn)
+             int result=server_put_upload(g_server,payload,payload_len,&path);
+             struct efs_put_full full;
+             result=server_full_answer(g_server,result,&full);
++            if(result!=EFS_OK){ /* K473 private: which code the counted PUT errors are */
++                static uint64_t n[64];
++                uint64_t k=__atomic_add_fetch(&n[(unsigned)-result&63u],1,__ATOMIC_RELAXED);
++                if(k<=3||k%1000==0)fprintf(stderr,"k473-put rc=%d count=%llu\n",result,(unsigned long long)k);
++            }
+             /* Read after the store: the open epoch is never earlier than the
+              * fragment's own, so the position can only over-state it. */
+             efs_put_reply_encode(result,path,g_server->put_boot_epoch,

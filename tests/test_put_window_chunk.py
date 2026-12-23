@@ -59,6 +59,8 @@ assert len(refs) == 1, refs
 code = r'''
 #include "put_window.h"
 #include <assert.h>
+#include <pthread.h>
+#include <sched.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
@@ -75,6 +77,11 @@ static uint64_t now_ms(void)
     return (uint64_t)t.tv_sec * 1000 + (uint64_t)t.tv_nsec / 1000000;
 }
 struct job_s { efs_ino_t ino; uint32_t ci; };
+static void *close_four(void *p) { /* after the reader had 20 ms to block */
+    for (uint64_t t = now_ms(); now_ms() - t < 20;) sched_yield();
+    put_win_close(*(efs_ino_t *)p, 4);
+    return NULL;
+}
 '''
 for i, a in enumerate(opens):
     code += ('static int open%d(efs_ino_t ino, uint32_t ci) { uint64_t s0 = 0, *seq_out = &s0, seq = 0; (void)ci; (void)seq_out; '
@@ -134,6 +141,17 @@ int main(void)
         ncl++;
         closes[c](ino, 3);
         assert(put_win_wait(ino, 20) == 0);
+    }
+    { /* chunk 4's window closes while chunk 3's stays open: a read() waiting for chunk 4 goes on */
+        efs_ino_t i = ino;
+        pthread_t t;
+        assert(put_win_open(ino, 3, 0) == EFS_OK && put_win_open(ino, 4, 0) == EFS_OK);
+        assert(!pthread_create(&t, NULL, close_four, &i));
+        __atomic_store_n(&rpc_deadline, now_ms() + 2000, __ATOMIC_RELEASE);
+        assert(reader1(ino, 4 * (uint64_t)CS, CS) == 0);
+        __atomic_store_n(&rpc_deadline, 0, __ATOMIC_RELEASE);
+        assert(!pthread_join(t, NULL));
+        put_win_close(ino, 3);
     }
     printf("other_chunk_waits=%u/%u same_chunk_waits=%u/%u edge_waits=%u closer_kept=%u/%u closer_freed_waits=%u flush=%u/8\n",
            other, other_n, same, same_n, edge, kept, ncl, freed, flush);

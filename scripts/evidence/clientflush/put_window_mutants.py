@@ -24,6 +24,7 @@ MUTANTS = {
                                 'if ((void)ci, w->ino != ino || w->watch.rec != rec)'),
     'steal opens chunk 0': (WR, 'int window_rc = put_win_open(ino, ci, *seq_out);', 'int window_rc = put_win_open(ino, 0, *seq_out);'),
     'completion closes chunk 0': (WR, 'put_win_close(job->ino, job->ci);', 'put_win_close(job->ino, 0);'),
+    'read() waits for chunk 0': (RD, 'put_win_wait_ci_mark(ino, ci, mark, 8000u)', 'put_win_wait_ci_mark(ino, 0, mark, 8000u)'),
 }
 
 
