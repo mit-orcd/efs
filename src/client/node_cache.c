@@ -1668,8 +1668,9 @@ int efs_client_discover_nodes(struct efs_client *c, const char *host, uint16_t p
     efs_set_send_timeout(fd, 3000);
     /* W133: LIST_NODES is served only on a declared connection. */
     if (efs_fd_declare(fd) != EFS_OK) {
+        int rc = efs_fd_closed_unanswered(fd) ? -2 : -1; /* K484: -2 is a member at its connection limit */
         close(fd);
-        return -1;
+        return rc;
     }
     efs_set_recv_timeout(fd, EFS_IO_TIMEOUT_MS);
     efs_set_send_timeout(fd, EFS_IO_TIMEOUT_MS);
@@ -1681,9 +1682,10 @@ int efs_client_discover_nodes(struct efs_client *c, const char *host, uint16_t p
         efs_recv_msg(fd, &type, &payload, &payload_len) != 0 ||
         type != EFS_MSG_LIST_NODES_REPLY ||
         payload_len != sizeof(struct efs_msg_list_nodes_reply)) {
+        int rc = efs_fd_closed_unanswered(fd) ? -2 : -1;
         free(payload);
         close(fd);
-        return -1;
+        return rc;
     }
 
     struct efs_msg_list_nodes_reply *reply = payload;
