@@ -171,6 +171,8 @@ def seed(new_seed):
     try:
         empty(c, 1)
         if new_seed:
+            # K498: an emptied first server exits; the operator re-running --init-cluster is what still reaches the loop.
+            c._first.discard(1)
             c.start(1)
             c.wait_log(1, r'listening on ', timeout=60)
         time.sleep(10)

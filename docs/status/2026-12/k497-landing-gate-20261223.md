@@ -14,12 +14,16 @@ original arm of `seed_cell.py` and `mkdir_cell.py` cannot run on either tree. Th
 missing at boot) no longer reaches the client loop; only the control arm (server stopped) applies, and it passes.
 
 The loop is still reached when an operator runs `efsd --init-cluster` again on the emptied store and starts it (the
-server's message says not to). Run by adding `c._first.discard(1)` before the second `c.start(1)` of both cells:
+server's message says not to; this is what a plain start did before K498). Both cells now do that (one line,
+`c._first.discard(1)`, committed after the gate). Run on fcstor006:
 
 | Arm, mounted through member 2 | devel | branch |
 |---|---|---|
 | 2 files: `fsync()`, `close()` | `EIO` after 60.6 s and 30.6 s | ok, at most 0.3 s |
 | `mkdir()`, 3 calls | `EBUSY` after 38.1 s, no directory | ok, 0.2 to 0.3 s |
+| Mount log, lost-reply retries (2 files / `mkdir`), all to member 1 | 287 / 172 | 7 / 10 |
+
+The emptied server's own log says "the cluster is not formed ... closing" for each.
 
 ## Gate
 
@@ -28,14 +32,14 @@ server's message says not to). Run by adding `c._first.discard(1)` before the se
 | `make -i test`, both trees, fcstor006, one after the other | branch 900 commands, devel 898 (the two K497 units). Same `NOTRUN` lines. One branch-only red: `test_member_view`, below |
 | ThreadSanitizer, list entries that read `inode_rpc.c`, `node_cache.c` or a changed test, fcstor008 | 30 of 30, both K497 units pass |
 | AddressSanitizer, the same rule | 13 of 13, both K497 units pass |
-| K106 halted member, 20 s, fcstor003 | 0 errors on both; 11232 and 10488 operations; degraded acknowledgements 1502 and 1500 |
+| K106 halted member, 20 s, fcstor003 | 0 errors on both; 11232 and 10488 operations; unmount counts `no-spare` 3700 and 3489, `unreachable` 0; every printed degraded line (rate-capped) names node 3 |
 | K109 stalled member, four variants with `--keep` | pass on both (4/4, 2/2, 2/2, 1/1) |
 | One of 4 members killed and restarted (`test_r6_k383_mounted_restart.py --members 4`) | PASS on both |
 
 **Intermittent red.** `tests/test_member_view` failed "member 2 moved" (line 92) and "mount refuses a table the record
 contradicts" (line 346) once, in the branch's `make -i test`. Alone it passed 20 of 20 on each tree, and passed under both
-sanitizers. Probable cause, not shown: the test takes "another endpoint" as `ports[2] + 1000`, which can equal another
-member's ephemeral port. The branch only adds one function to `node_cache.c` that this test does not call.
+sanitizers. Cause not known. The branch changes neither the test nor `src/common` (line 92 compares the test's
+own records); it only adds one function to `node_cache.c`.
 
 **Not run.** `K106_TRUNC=1` (not in this head; it comes with ae5a02d6d), RDMA two-host, network faults, POSIX suites.
 
