@@ -2702,6 +2702,8 @@ static int vx_pull(struct vx_src *s)
         s->seg = NULL;
         return EFS_OK;
     }
+    if (rc != EFS_OK && !s->mt)
+        efs_telemetry_log(0, "kv-export: segment %s: rc=%d\n", s->path, rc);
     return rc;
 }
 
@@ -2715,9 +2717,11 @@ static int vx_open(struct vx_src *s)
     rc = kv_seg_open(s->path, &s->seg);
     if (rc == EFS_OK)
         rc = kv_seg_iter_open(s->seg, &s->it);
+    if (rc == EFS_OK)
+        rc = kv_seg_merge_first(s->it, s->key, s->klen, &s->key, &s->klen, &s->val, &s->vlen, &s->op);
     if (rc != EFS_OK)
-        return rc;
-    return kv_seg_merge_first(s->it, s->key, s->klen, &s->key, &s->klen, &s->val, &s->vlen, &s->op);
+        efs_telemetry_log(0, "kv-export: segment %s: rc=%d\n", s->path, rc);
+    return rc;
 }
 
 /* Min-heap of source indexes. Lowest index wins a tie: the view pins L0

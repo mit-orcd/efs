@@ -477,6 +477,15 @@ static uint32_t cm_pop(uint32_t *h, uint32_t *n, const struct msrc *src)
     return top;
 }
 
+/* A failed input is named: the compaction keeps its inputs and somebody has to find the bad one. */
+static void cm_failed(struct kv_lsm *l, const struct seg_id *drop, uint32_t i, int rc)
+{
+    char path[KV_LSM_PATH_MAX + 64];
+
+    kv_seg_path(l, drop[i].level, drop[i].seq, path, sizeof(path));
+    efs_telemetry_log(0, "kv-compact: segment %s: rc=%d\n", path, rc);
+}
+
 /* K503: an input is a source with no reader until it is at the top of the heap, and again after its last row. */
 static int cm_open(struct kv_lsm *l, const struct seg_id *drop, struct kv_seg **priv, struct msrc *src, uint32_t i)
 {
@@ -490,16 +499,21 @@ static int cm_open(struct kv_lsm *l, const struct seg_id *drop, struct kv_seg **
     rc = kv_seg_open(path, &priv[i]);
     if (rc == EFS_OK)
         rc = kv_seg_iter_open(priv[i], &s->it); /* the held-compaction test parks here */
+    if (rc == EFS_OK)
+        rc = kv_seg_merge_first(s->it, s->key, s->klen, &s->key, &s->klen, &s->val, &s->vlen, &s->op);
     if (rc != EFS_OK)
-        return rc;
-    return kv_seg_merge_first(s->it, s->key, s->klen, &s->key, &s->klen, &s->val, &s->vlen, &s->op);
+        cm_failed(l, drop, i, rc);
+    return rc;
 }
 
-static int cm_advance(struct kv_lsm *l, struct kv_seg **priv, struct msrc *src, uint32_t i)
+static int cm_advance(struct kv_lsm *l, const struct seg_id *drop, struct kv_seg **priv, struct msrc *src,
+                      uint32_t i)
 {
     int rc = kv_msrc_advance(l, &src[i], NULL, 0);
 
-    if (rc == EFS_OK && src[i].done) {
+    if (rc != EFS_OK) {
+        cm_failed(l, drop, i, rc);
+    } else if (src[i].done) {
         kv_seg_iter_close(src[i].it);
         src[i].it = NULL;
         kv_seg_close(priv[i]);
@@ -743,13 +757,13 @@ int kv_compact_locked(struct kv_lsm *l, int async)
             if (rc != EFS_OK)
                 goto out;
             (void)cm_pop(heap, &hn, src);
-            rc = cm_advance(l, priv, src, o);
+            rc = cm_advance(l, drop, priv, src, o);
             if (rc != EFS_OK)
                 goto out;
             if (!src[o].done)
                 cm_push(heap, &hn, src, o);
         }
-        rc = cm_advance(l, priv, src, win);
+        rc = cm_advance(l, drop, priv, src, win);
         if (rc != EFS_OK)
             goto out;
         if (!src[win].done)
