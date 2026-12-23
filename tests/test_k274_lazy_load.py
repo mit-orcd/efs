@@ -163,6 +163,9 @@ static uint8_t want[CS];
 static void reset(void) {
     struct dcache_ent *e = &g_dcache.e[0];
     free(e->data);
+#ifdef HAVE_OWN
+    efs_buf_record_free(e->own, DCACHE_OWN_BYTES);
+#endif
     memset(e, 0, sizeof(*e));
     loads = reads = pulls = no_row = no_local = rd_hit = load_fails = sent_n = 0;
     lost = UINT64_MAX; server_gen = 7;

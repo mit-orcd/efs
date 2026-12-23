@@ -162,6 +162,7 @@ static const struct shape shapes[] = {
 static void run(const struct shape *h, int slot) {
     struct dcache_ent *e = &g_dcache.e[0];
     free(e->data);
+    own_zap(e);
     memset(e, 0, sizeof(*e));
     *e = (struct dcache_ent){ .ino = 7, .data = malloc(CS), .len = CS, .dirty = 1, .have_base = 1, .base_gen = 3,
                               .wend = CS };
@@ -203,6 +204,7 @@ static void run(const struct shape *h, int slot) {
 static void changed_under(int slot) {
     struct dcache_ent *e = &g_dcache.e[0];
     free(e->data);
+    own_zap(e);
     memset(e, 0, sizeof(*e));
     *e = (struct dcache_ent){ .ino = 7, .data = malloc(CS), .len = CS, .dirty = 1, .have_base = 1, .base_gen = 3,
                               .wend = CS };

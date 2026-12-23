@@ -250,7 +250,7 @@ static void flush_pipe_start(struct flush_pipe *p){(void)p;abort();}
 source += function('flush_pipe_init') + '\n' + function('flush_pipe_unsent') + '\n' + function('flush_pipe_retire') + '\n' + function('flush_pipe_drain') + '\n' + function('flush_pipe_add') + r'''
 static void reset(void) {
     g_client.meta_flush_started=1;
-    struct dcache_ent *e=&g_dcache.e[0];free(e->data);
+    struct dcache_ent *e=&g_dcache.e[0];free(e->data);own_zap(e);
     *e=(struct dcache_ent){.ino=1,.ci=0,.len=CS,.have_base=1,.dirty=1,.on_dirty=1,
       .pin_held=1,.base_gen=7,.object_gen=7,.wend=504};
     e->data=malloc(CS);assert(e->data);memset(e->data,'O',CS);

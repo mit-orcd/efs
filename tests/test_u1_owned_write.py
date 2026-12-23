@@ -150,7 +150,7 @@ void frag_ptrs(uint8_t *b,uint32_t n,uint8_t **p){for(int i=0;i<3;i++)p[i]=b+i*n
 int assemble_write_chunk(efs_ino_t i,uint64_t old,uint64_t off,const char *p,uint64_t start,uint64_t lo,uint64_t hi,uint32_t n,uint8_t *out,int *z){(void)i;(void)old;(void)off;(void)p;(void)start;(void)lo;(void)hi;(void)n;(void)out;(void)z;return EFS_ERR_IO;}
 ''' + fn(v, 'steal_and_put') + '\n' + fn(v, 'chunk_put_worker') + '\n' + fn(legacy.read_text(), 'dcache_flush_slot_inner_budgeted') + r'''
 static void reset(void){
- free(g_dcache.e[0].data);memset(&g_dcache,0,sizeof(g_dcache));
+ free(g_dcache.e[0].data);own_zap(&g_dcache.e[0]);memset(&g_dcache,0,sizeof(g_dcache));
  g_dcache.e[0]=(struct dcache_ent){.ino=7,.data=malloc(CS),.len=CS,.dirty=1,.have_base=1,.base_gen=EFS_CHUNK_BASE_UNCOND,.pin_held=1,.wend=CS};
  assert(g_dcache.e[0].data);memset(g_dcache.e[0].data,'A',CS);
  memset(pin_keys,0,sizeof(pin_keys));memset(pin_counts,0,sizeof(pin_counts));pin_keys[1]=7;pin_counts[1]=1;g_dcache_pin_count=1;
