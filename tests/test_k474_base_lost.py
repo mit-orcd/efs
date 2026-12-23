@@ -4,10 +4,11 @@
 Three members, plain build. Per round: mount A writes a patterned file, fsync(), unmounts; fresh mount B writes
 512-byte pieces 3 KiB apart into one chunk, fsync(), close(); mount C reads and compares. Arms: prime = two writes into
 chunk 0 first (a mount gets write caching at the file's third write()); read = B reads the chunk first (same
-descriptor, "after" the priming writes, or "closed": another open, closed before); sync = fsync() after every 8 pieces. Per round the output gives
+descriptor, "after" the priming writes, or "closed": another open, closed before); sync = fsync() after every 8 pieces; "three": read the chunk, then chunk 0 twice, no priming; "fail": the chunk's fragments are renamed aside on members
+2 and 3 until the fsync(), and a pwrite() may fail EIO (not counted). Per round the output gives
 the wrong bytes, the zeros among them, how often B's trace shows the chunk snapshotted for a flush, and whether the
 entry went UNCOND. K474_ARMS (names, comma separated) and K474_ROUNDS choose. Needs FUSE and EFS_STORE_ROOT."""
-import hashlib, os, sys, tempfile
+import errno, hashlib, os, sys, tempfile
 from pathlib import Path
 from k33_daemons import Cluster, Mount, payload
 
@@ -22,6 +23,8 @@ ARMS = {
     'readclosed40':   (1, 4, 40, 2, 'closed', 0),
     'primeread40':    (1, 4, 40, 2, 'after', 0),
     'readnoprime40':  (1, 4, 40, 0, 'same', 0),
+    'reads3':         (1, 4, 40, 0, 'three', 0),
+    'fail40':         (1, 4, 40, 0, 'fail', 0),
     'sync8':          (1, 4, 40, 2, '', 8),
     'far40':          (100, 101, 40, 0, '', 0),
 }
@@ -44,6 +47,7 @@ def run(arm, cell):
     a.close()
     b = Mount(c, 1, f'b-{cell}', env={**env, 'EFS_DCACHE_TRACE': '1'})
     want = bytearray(old)
+    refused = []
     at = ci * BLK
     if read == 'closed':
         with open(b.path / cell, 'rb') as f:
@@ -52,6 +56,17 @@ def run(arm, cell):
     try:
         if read == 'same':
             assert os.pread(fd, BLK, at) == old[at:at + BLK]
+        if read == 'three':  # the third data operation asks for write caching; no write() before it
+            assert os.pread(fd, BLK, at) == old[at:at + BLK]
+            for _ in range(2):
+                assert os.pread(fd, BLK, 0) == old[:BLK]
+        ino = os.fstat(fd).st_ino
+        sub = '/'.join(f'{ino:020d}'[j:j + 4] for j in range(0, 20, 4))
+        moved = [d for i in (2, 3) for d in (c.dir / f'n{i}' / 'data').glob(f'exports/*/{sub}/{ci}')] \
+            if read == 'fail' else []
+        assert len(moved) == (2 if read == 'fail' else 0), f'{cell}: fragment directories {moved}'
+        for d in moved:
+            d.rename(d.with_name(f'{ci}.aside'))
         for off in [1 + 2 * k for k in range(prime)]:
             os.pwrite(fd, b'Z', off)
             want[off] = ord('Z')
@@ -59,10 +74,21 @@ def run(arm, cell):
             assert os.pread(fd, BLK, at) == old[at:at + BLK]
         for k in range(n):
             off = at + k * 3072
-            os.pwrite(fd, b'Z' * 512, off)
-            want[off:off + 512] = b'Z' * 512
+            try:
+                os.pwrite(fd, b'Z' * 512, off)
+                want[off:off + 512] = b'Z' * 512
+            except OSError as e:
+                assert read == 'fail' and e.errno == errno.EIO, e
+                refused.append(off)
             if every and k % every == every - 1:
                 os.fsync(fd)
+        for d in moved:
+            aside = d.with_name(f'{ci}.aside')
+            if d.exists():
+                for g in aside.iterdir():
+                    g.rename(d / g.name)
+            else:
+                aside.rename(d)
         os.fsync(fd)
     finally:
         os.close(fd)
@@ -77,7 +103,7 @@ def run(arm, cell):
     bad = sum(x != y for x, y in zip(seen, want)) + abs(len(seen) - len(want))
     zeros = sum(x == 0 and y != 0 for x, y in zip(seen, want))
     assert same == (bad == 0)
-    print(f'{cell}: wrong {bad} zero {zeros} snapshots {snaps} uncond {int(uncond)}', flush=True)
+    print(f'{cell}: wrong {bad} zero {zeros} snapshots {snaps} uncond {int(uncond)} refused {len(refused)}', flush=True)
     lost.setdefault(arm, []).append(bad)
 
 
