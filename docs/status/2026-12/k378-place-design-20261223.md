@@ -55,7 +55,7 @@ changed `REBUILD_PUT` (`server_rebuild_put_parts()` refuses a node the mark does
 | The new member fills up first | It refuses, and is treated the same way. No swing back and forth: a move needs a target that said it has room |
 | File rewritten, cut or removed meanwhile | The command checks mark and row as `efs_meta_apply_degraded_mark()` does and answers `NOT_FOUND` or `STALE`, writing nothing |
 | Reader with the old row | The two good fragments do not move, so it decodes from them. If one of those is also gone, it fetches the row again and retries: `efs_client_fetch_published_chunk_obs()`, and the shared reader through `efs_chunk_read_key()`, which includes the nodes |
-| Writer with the old row | The apply takes the superseded object from the stored row, not from the client (`publish_inner_as()`), and compares generations, not nodes. An `fsync()` that reports the old member's fragment gets `STALE` |
+| Writer with the old row | The apply takes the superseded object from the stored row, not from the client (`publish_inner_as()`), and compares generations, not nodes. An `fsync()` that still names the old member needs a change, below |
 | Packing | `pack_switch_member()` compares a digest of the row: `STALE`, packed in a later pass |
 
 **Must change with it.** `efs_meta_degraded_live()` calls a row whose nodes differ from the mark damaged (`EFS_ERR_PROTO`). After a move that is
@@ -63,9 +63,14 @@ normal for a request made before it:
 
 - A recovering old member read its inventory before the move and then asks for a mark. `rv_mark()` treats `PROTO` as final, and **its store stays
   fenced, `fsync()` = `EIO`, until a restart**. `efs_meta_apply_recovery_mark()` must answer `NOT_FOUND` here: nothing is owed by that member any more.
+- **An `fsync()` on the mount that wrote the part**, if it was published but not yet proven when the move happened: two copies are durable, the third
+  slot still names the old member. The client asks for a mark for that member (`src/client/data_commit.c:757`), and
+  `efs_meta_apply_degraded_mark()` answers `STALE` because the row names another node. The client then leaves the stripe unproven, so
+  `fsync()` can return `EIO` although the data is safe. The answer must say "moved, already recorded" without weakening `slot_rebuilt()`
+  (line 516), which takes an OK as proof of a second durable copy. Which answer does both is question 6.
 - A late `DEGRADED_CLEAR` with `rebuilt=1` from the previous leader must answer a verdict, not damage.
 
-Neither halts the group today: both commands are on the list in `host_apply` whose refusals are only answers.
+None of these halts the group today: the three commands are on the list in `host_apply` whose refusals are only answers.
 
 **A fragment the old member stored late.** Its file name carries the object's generation and no row points at it, so no `read()` can return it; it only
 takes space until the file is removed, when every member deletes the whole inode. It can happen when a leader change falls between the PUT and
@@ -82,8 +87,9 @@ for the new one. See question 2.
    now, or a row of its own? They are not in this cell.
 4. K20 wants the owing member named. `struct efs_msg_status_reply` has no field for it: a change of the status message. In this item, or in K20?
 5. How long must "no room" last before a move? At once is simplest; a wait avoids moving copies when a delete is about to free space. No measured basis.
+6. What does `DEGRADED_MARK` answer for a slot that has moved, so that `fsync()` succeeds with two proven copies and `slot_rebuilt()` stays strict?
 
-Tests owed with the code: this cell green in `join`; a unit for the command (base, span, superseded, replay); an old member restarting around the
+Tests owed with the code: this cell green in `join`; `fsync()` on the writing mount after a move; a unit for the command (base, span, superseded, replay); an old member restarting around the
 move; a leader change between PUT and clear.
 
 ## How it was run
