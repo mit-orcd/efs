@@ -634,8 +634,10 @@ Historical October 22 legend (retained):
 | K508 | a full-chunk write() over existing data leaves zeros in the file when an earlier write() of the same file was given up | client, write-back after an error | OPEN | no | [K508](k/K508.md) |
 | K509 | with two members bad at once and a third free, an upload never tries the free one: fsync() returns EIO after about 60 s | client, error although a good member is free | OPEN | no | [K509](k/K509.md) |
 | K510 | truncate(), open(O_TRUNC) and an extending fallocate() return EIO after 8 s although the members are alive and answer | client, false error under load | OPEN | no | [K510](k/K510.md) |
+| K511 | after a failed upload retry, a given-up older write leaves no mark: fsync() returns EIO once, later calls 0, although older bytes stand there | client, lost write reported only once | OPEN | no | [K511](k/K511.md) |
+| K512 | an upload that ends while a retry of the same part is under way is thrown away; if the retry fails and an older upload is given up, bytes are lost with one EIO | client, lost write reported only once, several faults at once | OPEN | no | [K512](k/K512.md) |
 
-Current counts: 49 FIXED / 248 VERIFIED / 27 VERIFY / 17 CLOSED / 9 DECIDED / 160 OPEN (510 rows).
+Current counts: 49 FIXED / 248 VERIFIED / 27 VERIFY / 17 CLOSED / 9 DECIDED / 162 OPEN (512 rows).
 <!-- K-REGISTER:END -->
 
 
