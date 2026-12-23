@@ -250,13 +250,23 @@ try:
         c.procs[2].send_signal(signal.SIGCONT)
     print('K498: a frozen member counts as not answering PASS')
 
-    # added, and its daemon never serves: the next joiner waits until it is told to join all the same
-    c.expected.add(5)
-    c.start(5, join=1, args=('--join-with-member-down',), extra_env={'EFS_FAULT_MEMBER_EXIT': 'before-learn'})
-    c.wait_exit(5)
-    c.start(4, join=1)
-    c.wait_log(4, r'join waits: .*member \d+ at %s' % re.escape(c.ep(5)), timeout=60)
-    assert c.alive(4)
+    # added, and its daemon never serves: the next joiner waits for it, and joins only when told to
+    c.stop_all()
+    c = k.Cluster(work, 'never', [1, 2, 3, 4, 5], env)
+    c.start(1)
+    c.start(2, join=1)
+    c.start(3, join=1)
+    c.wait_members([1, 2, 3], 3)
+    due = time.monotonic() + 60
+    while (got := k.mgmt(env, 'raft-mkfs', c.ep(1)))[0] != 0:
+        assert time.monotonic() < due, got[1]
+        time.sleep(0.5)             # no leader yet, as the launchers' retry
+    c.expected.add(4)
+    c.start(4, join=1, extra_env={'EFS_FAULT_MEMBER_EXIT': 'before-learn'})
+    c.wait_exit(4, timeout=60)
+    c.start(5, join=1)
+    c.wait_log(5, r'join waits: .*member 4 at %s' % re.escape(c.ep(4)), timeout=60)
+    assert c.alive(5)
     print('K498: a member added that never serves makes the next joiner wait PASS')
 finally:
     c.stop_all()
