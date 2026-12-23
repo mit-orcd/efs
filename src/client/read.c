@@ -751,6 +751,8 @@ static int efs_client_decode_placed_chunk_attempts(efs_ino_t ino, uint32_t chunk
     return rc != EFS_OK && integrity ? EFS_ERR_CHECKSUM : rc;
 }
 
+static int fetch_mapping(efs_ino_t ino, uint32_t ci, uint8_t *buf, uint32_t len,
+                         const struct efs_chunk_entry *ce, int published);
 static int fetch_published_once(efs_ino_t ino, uint32_t ci, uint8_t *buf,
                                 uint32_t len, struct efs_chunk_entry *obs,
                                 int *have_obs);
