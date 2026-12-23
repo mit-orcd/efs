@@ -97,6 +97,25 @@ static int put_back(const char *name) {
     free(copy);
     return !ok;
 }
+/* The branch B leaves as it was: a conditional base and no range record. It never goes out unconditional; with no
+ * record nothing of the body is laid over the fetched base, so the stored bytes go out. */
+static int conditional_no_record(const char *name) {
+    whole(1);
+    struct dcache_ent *e = &g_dcache.e[0];
+    dcache_own_drop(e); /* a whole image has none already */
+    e->base_gen = 77; e->whole_seq = 0; e->dirty = 1;
+    fetch_fails = 0;
+    lost = 600;
+    uint8_t *copy; uint64_t bg;
+    int rc = take(&copy, &bg);
+    if (rc != 1) { printf("FAIL %s: nothing stored, rc=%d dirty=%d data=%d wend=%u\n", name, rc, e->dirty, !!e->data, e->wend); return 1; }
+    uint32_t bad = 0;
+    for (uint32_t k = 0; k < CS; k++) bad += copy[k] != 'B';
+    int ok = !bad && bg != EFS_CHUNK_BASE_UNCOND;
+    printf("%s %s: PUT %s, %u bytes not the stored ones\n", ok ? "ok  " : "FAIL", name, bg == EFS_CHUNK_BASE_UNCOND ? "unconditional" : "compare", bad);
+    free(copy);
+    return !ok;
+}
 static int no_record(const char *name) {
     whole(1);
     lost = 600; own_refused = 1;
@@ -116,6 +135,7 @@ int main(void) {
     bad |= patched("whole write() committed, patched, cut at 600: only the patch is this mount's", 1);
     bad |= put_back("failed upload put back, then cut at 600");
     bad |= refused("cut, base cannot be fetched: nothing goes out, still unsaved");
+    bad |= conditional_no_record("cut, conditional base and no record: compare, stored bytes");
     bad |= no_record("cut, no memory for the range record: nothing goes out, EIO recorded");
     return bad;
 }
