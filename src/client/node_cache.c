@@ -615,6 +615,20 @@ int efs_client_op_silent(efs_node_id_t node_id)
 
 void efs_client_op_silent_clear(void) { op_silent_n = 0; }
 
+static int node_full_unheld_locked(int idx);
+
+/* K387: node_full_unheld_locked for a caller outside: may the member be used at all now? */
+int efs_client_node_full_unheld(efs_node_id_t node_id)
+{
+    int idx = node_index_or_await(node_id);
+    if (idx < 0)
+        return 0;
+    pthread_mutex_lock(&g_client.conn_lock[idx]);
+    int unheld = node_full_unheld_locked(idx);
+    pthread_mutex_unlock(&g_client.conn_lock[idx]);
+    return unheld;
+}
+
 int efs_client_node_is_down(efs_node_id_t node_id)
 {
     int idx = node_index_or_await(node_id);
@@ -744,18 +758,6 @@ static int node_full_unheld_locked(int idx)
         if (g_client.conn[idx][s])
             return 0;
     return 1;
-}
-
-/* K387: node_full_unheld_locked for a caller outside: may the member be used at all now? */
-int efs_client_node_full_unheld(efs_node_id_t node_id)
-{
-    int idx = node_index_or_await(node_id);
-    if (idx < 0)
-        return 0;
-    pthread_mutex_lock(&g_client.conn_lock[idx]);
-    int unheld = node_full_unheld_locked(idx);
-    pthread_mutex_unlock(&g_client.conn_lock[idx]);
-    return unheld;
 }
 
 /* One real exchange with a peer: connect and have the protocol declaration
