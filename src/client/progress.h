@@ -346,6 +346,7 @@ uint64_t efs_wait_now_ms(void);
 struct efs_request_end { uint64_t prev; };
 void efs_request_end_enter(struct efs_request_end *r);
 void efs_request_end_leave(struct efs_request_end *r);
+void efs_request_end_renew(void); /* a metadata call of the request completed: that is progress (D64) */
 uint64_t efs_request_end_ms(void);
 #ifdef EFS_WAIT_HOOKS
 int efs_wait_sleep(pthread_cond_t *cv, pthread_mutex_t *mu, uint64_t until_ms);

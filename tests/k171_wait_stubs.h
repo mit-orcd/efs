@@ -20,6 +20,7 @@ static __attribute__((unused)) uint64_t fake_end; /* K465: the end of a scope a 
 /* A harness whose loops must reach that end redefines this with its own clock. */
 #define fake_end_passed() 0
 #define efs_request_end_ms() ((uint64_t)0) /* K465: no FUSE request in these harnesses */
+#define efs_request_end_renew() ((void)0)
 static inline void fake_wait_done(struct efs_wait *w) { (void)w; }
 /* A function, not a macro: gcc refuses the address of an object as a condition. */
 static inline int *fake_current(void) { return fake_scope ? &fake_scope : (int *)0; }

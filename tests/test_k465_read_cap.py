@@ -268,6 +268,17 @@ int main(void)
     reset(0); w.ping_pong = 1;
     expect("getattr: two members naming each other", getattr_call, EFS_ERR_NO_QUORUM, B, B + 800);
     if (sends > 100) { failed++; printf("FAIL %u sends between two members naming each other\n", sends); }
+    /* One request whose calls succeed: each completed call renews the request's end (D64). */
+    struct efs_request_end q;
+    efs_request_end_enter(&q);
+    reset(20000);
+    expect("request: first call answered after 20 s", lookup_call, EFS_OK, 20000, 20800);
+    reset(20000);
+    expect("request: second call answered after 20 s more", getattr_call, EFS_OK, 20000, 20800);
+    reset(0);
+    expect("request: then BUSY for ever ends one budget after the last completed call", getattr_call,
+           EFS_ERR_NO_QUORUM, B, B + 800);
+    efs_request_end_leave(&q);
     if (failed) {
         printf("K465 metadata read BUSY: %d FAILED\n", failed);
         return 1;

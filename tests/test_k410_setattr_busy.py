@@ -463,7 +463,7 @@ int main(void)
     killed_checks(0);
     killed_checks(1);
     reset(); w.answer_at = now + 20000; w.two = 1;
-    stat_end("one request, two calls: both end B after its entry", 0, EIO, B, B + 1000);
+    stat_end("one request, two calls: the silent one ends B after the answered one", 0, EIO, 20000 + B, 20000 + B + 1000);
     reset(); w.answer_at = ~0ull; w.silent_at = now + 29000;
     stat_end("a member silent from 29 s: the request still ends at B", 0, EIO, B, B + 1000);
     reset(); w.probe_fail = 1;

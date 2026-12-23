@@ -1539,6 +1539,7 @@ static int rpc_send_recv_shard_once(uint32_t shard, uint8_t type, const void *re
                     type, t3 - t2);
         if (r->status != EFS_INODE_RPC_NOT_PRIMARY) {
             rpc_note_slow_ok(type, attempt, saw_busy, r->status, t_start);
+            efs_request_end_renew();
             return EFS_OK;
         }
         /* NOT_PRIMARY: retry on the server-reported primary. No hint (or
@@ -3907,6 +3908,7 @@ int efs_client_rpc_getchunks_fileid(efs_export_id_t export_id, efs_ino_t ino,
         free(payload);
         return EFS_ERR_BUSY;
     }
+    efs_request_end_renew();
     if (r->status != EFS_INODE_RPC_OK) {
         int st = rpc_status_to_efs(r->status);
         free(payload);
@@ -4784,6 +4786,7 @@ static int rpc_send_recv_dual_once(uint8_t type, const void *req, uint32_t req_l
         if (r->status != EFS_INODE_RPC_NOT_PRIMARY) {
             rpc_prof_add(type, t1 - t0, t2 - t1, t3 - t2, 0);
             rpc_note_slow_ok(type, attempt, saw_busy, r->status, t_start);
+            efs_request_end_renew();
             return EFS_OK;
         }
         if (r->primary_id == 0 || r->primary_id == nid) {

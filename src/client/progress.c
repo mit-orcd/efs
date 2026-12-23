@@ -169,6 +169,11 @@ void efs_request_end_enter(struct efs_request_end *r)
     if (!t_request_end)
         t_request_end = efs_wait_now_ms() + EFS_WAIT_B_MS;
 }
+void efs_request_end_renew(void)
+{
+    if (t_request_end)
+        t_request_end = efs_wait_now_ms() + EFS_WAIT_B_MS;
+}
 void efs_request_end_leave(struct efs_request_end *r)
 {
     t_request_end = r->prev;
