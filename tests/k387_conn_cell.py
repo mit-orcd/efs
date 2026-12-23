@@ -95,7 +95,7 @@ def main():
                            check=True)
             menv = dict(env, LD_PRELOAD=str(work / 'shim.so'),
                         K484_PORTS=','.join(f'{x.port}:{x.front}' for x in proxies))
-            p, mnt, text = start(work, 'a', [f'127.0.0.1:{proxies[0].port}'], menv)
+            p, mnt, text = start(work, 'a', [f'127.0.0.1:{proxies[0].port}'], menv, foreground=True)
             mount = (p, mnt, text)
             assert wait_start(p, mnt, text), 'the mount did not come up'
             time.sleep(40)  # past the idle reap

@@ -86,7 +86,7 @@ def main():
             a_env = dict(env, LD_PRELOAD=str(work / 'shim.so'),
                          K484_PORTS=','.join(f'{x.port}:{x.front}' for x in proxies))
             for name, e in (('a', a_env), ('b', env)):
-                p, mnt, text = start(work, name, [f'127.0.0.1:{proxies[0].port}'], e)
+                p, mnt, text = start(work, name, [f'127.0.0.1:{proxies[0].port}'], e, foreground=True)
                 mounts.append((p, mnt, text))
                 assert wait_start(p, mnt, text), f'mount {name} did not come up'
             a, b = mounts[0][1], mounts[1][1]
