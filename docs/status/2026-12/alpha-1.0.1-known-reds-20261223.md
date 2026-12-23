@@ -10,10 +10,9 @@ red and NOTRUN is named before the gate starts.
 2. **One `pwrite()` `EIO` in a K508 fix arm, no row yet.** Given a reason (stopped and full member, no quorum); K508's
    session owns the answer.
 3. **`test_telemetry` abort: unexplained.** Carried by [K447](../k/K447.md) only as a "watch" note on a row whose state is FIXED.
-4. **Counts missing:** K387's page still has placeholders where `k36_recovery` and `k106_accept_starved` counts belong.
-5. **Still open:** K485 step 1's gate is not closed (member cells still running); K508's ASan list (not run yet) and the
+4. **Still open:** K485 step 1's gate is not closed (member cells still running); K508's ASan list (not run yet) and the
    rest of its TSan list. **`k201_ordered_size` is red under ASan on `devel` (LeakSanitizer), no row yet.**
-6. **No page shows a `test-long` run** for any of the six: it is part 1 of the release gate (`make test-all`).
+5. **No page shows a `test-long` run** for any of the six: it is part 1 of the release gate (`make test-all`).
    `test_k211_turn_content.py` ([K388](../k/K388.md)) and the `k249` / `k252` fault-build cases therefore have no figure
    from today.
 
@@ -26,7 +25,7 @@ red and NOTRUN is named before the gate starts.
 | K497 | `claude/k497-landing` `25aa0bb04`, `k497-landing-gate-20261223.md` | `f000422713` / `f3ef950d96` |
 | K508 | `claude/k508-landing` `1ade1d678`, `k508-fix-20261223.md` | `6fe944d8547f` / K500 head `f3572ed8a7`, `devel` |
 | K485 step 1 | `claude/k485-step1-landing` `ac2fd847f`; figures from its session's message, logs not re-read by it | `ac2fd847f` / `a1141b92d` |
-| K387 | `claude/trial-k387-k484-k500` `4e2c194e1`, `k387-landing-gate-20261223.md` | `434bd8121c` / `9f247620a` |
+| K387 | `claude/trial-k387-k484-k500` `4e2c194e1`, `k387-landing-gate-20261223.md`; counts from its session, filled page on `claude/k387-landing` `723c57229` | `434bd8121c` / `9f247620a` |
 
 K508's landing runs after its page, as its session reports them (partial): `make -i test` on fstor007, head `52e5b313d455` or
 `e312ca305972` (same `src` as `1ade1d678670`) and base `8dd3392ac70b`, no ignored or aborted line on either; member cells
@@ -40,9 +39,10 @@ Red / runs. "None" in the row column means no K row carries it.
 | Test | List | Host | Head | Base | Reason | Row |
 | --- | --- | --- | --- | --- | --- | --- |
 | `test_member_view` ("member 2 moved", line 92; "mount refuses a table the record contradicts", line 346) | make -i test (K497) | fcstor006 | 1 of 1; alone 0 of 20; both sanitizers pass | 0 of 1; alone 0 of 20 | probable, not shown: "another endpoint" is `ports[2] + 1000`, which can be another member's port | **none** |
-| `test_node_probe_exchange.py short_read` | make -i test (K387) | fstor007 | 1 of 1; alone 0 of 340; with a 100 ms delay 5 of 5 | 0 of 1; alone 0 of 340; delayed 5 of 5 | product race: a silent member answers between the two looks | [K525](../k/K525.md) |
-| `k36_recovery` | TSan (K387) | fstor007 | count not on the page | count not on the page | a reset dial marks a restarting member full; `fsync()` returns 0 with two copies of three | [K524](../k/K524.md), named limit |
-| `k106_accept_starved` | TSan (K387) | fstor007 | count not on the page | count not on the page | known until K387 is in; then green ten of ten | [K387](../k/K387.md) |
+| `test_node_probe_exchange.py short_read` | make -i test (K387) | fstor007 | 1 of 1 (plain build); alone 0 of 340; with a 100 ms delay 5 of 5 | 0 of 1; alone 0 of 340; delayed 5 of 5 | product race: a silent member answers between the two looks | [K525](../k/K525.md) |
+| `k36_recovery` ("node 3 did not refuse one"), test as it was | TSan (K387) | fstor007 | 4 of 19 | 0 of 19 | a reset dial marks a restarting member full; `fsync()` returns 0 with two copies of three | [K524](../k/K524.md), named limit |
+| `k36_recovery`, test as changed on the landing branch (waits for the restarted member) | TSan (K387) | fstor007 | 0 of 20 | 0 of 5 | the same, waited out by the test | [K524](../k/K524.md) |
+| `k106_accept_starved` (green; listed because it must be ten of ten) | TSan (K387) | fstor007 | 0 of 10 | not run | known red until K387 is in | [K106](../k/K106.md) |
 | `k106_accept_starved` (`fsync()` `EIO` after 33 s) | TSan (K508), `TMPDIR` on NFS | fstor007 | 1 of 4 | 1 of 3 (K500 head) | the same | [K387](../k/K387.md) |
 | `k106_accept_starved` | TSan (K508), `TMPDIR` on data volume | fstor007 | 1 of 3 | 0 of 3 (K500 head) | the same | [K387](../k/K387.md) |
 | `d4_progress` (2 reports, a data race at `raft_host.c:16290`, `query_page_capture`, among them) | TSan (K508, full list, still running) | fcstor003 (head), fstor007 (base) | 1 of 1, head `e312ca305972` | running | server data race, not K508's (client only) | [K513](../k/K513.md) |
