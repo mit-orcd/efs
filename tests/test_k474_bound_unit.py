@@ -36,11 +36,13 @@ code += '''#include "efs/wb_recovery.h"
 #include "efs/write_extent.h"
 ''' + ''.join(l + '\n' for l in clientw.split('\n') if l.startswith('#define DCACHE_OWN_')) + r'''#define DTRACE(...) ((void)0)
 ''' + sl('struct dcache_ent {', '\n};') + r'''static void dcache_note_dirty_bytes(int64_t d){(void)d;}
-static struct dcache_ent cached;
+#define SPAN 8
+static struct dcache_ent cacheds[SPAN];
+#define cached cacheds[0]
 static pthread_mutex_t cached_mu=PTHREAD_MUTEX_INITIALIZER;
 static uint32_t dcache_slot(efs_ino_t i,uint32_t c){(void)i;(void)c;return 0;}
 static pthread_mutex_t *dcache_mu(uint32_t s){(void)s;return &cached_mu;}
-static struct dcache_ent *dcache_find(uint32_t s,efs_ino_t i,uint32_t c){(void)s;(void)i;(void)c;return &cached;}
+static struct dcache_ent *dcache_find(uint32_t s,efs_ino_t i,uint32_t c){(void)s;(void)i;return &cacheds[c];}
 static void dcache_set_dirty(struct dcache_ent *e,uint32_t s){(void)s;e->dirty=1;}
 static void dcache_pin_add(struct dcache_ent *e){e->pin_held=1;}
 void efs_rdcache_invalidate(efs_ino_t i,uint32_t c){(void)i;(void)c;}
@@ -73,6 +75,24 @@ static int dcache_load_and_patch(efs_ino_t i,uint32_t c,uint32_t o,const uint8_t
 static void *held_b[NINO*PIPE],*held_r[64];static int nb,nr;
 static void *fill(void *a){(void)a;while((held_b[nb]=efs_buf_alloc(CH)))nb++;while(nr<64&&(held_r[nr]=efs_buf_record_alloc(OWN)))nr++;return NULL;}
 static void *job_thread(void *a){chunk_put_worker(a);assert(!efs_buf_credit_self());return NULL;}
+/* one write() over several chunks: its put workers spend its one reservation at once, while it waits for them */
+static pthread_rwlock_t together=PTHREAD_RWLOCK_INITIALIZER;  /* released at once: macOS has no barrier */
+static void *span_thread(void *a){pthread_rwlock_rdlock(&together);pthread_rwlock_unlock(&together);return job_thread(a);}
+static void span_at_a_full_pool(void){
+ static uint8_t body[SPAN][CH];struct wb_job j[SPAN];pthread_t t[SPAN];char bytes[8]="written";
+ struct buf_credit *mine=efs_buf_credit_self();
+ assert(!pthread_rwlock_wrlock(&together));
+ for(int k=0;k<SPAN;k++){
+  cacheds[k].data=body[k];cacheds[k].len=CH;cacheds[k].ci=k;
+  memset(&j[k],0,sizeof(j[k]));j[k].ino=7;j[k].ci=k;j[k].offset=(uint64_t)k*CH;j[k].end=j[k].offset+8;j[k].buf=bytes;j[k].credit=mine;
+ }
+ uint64_t live=g_live,held=g_reserved;latched=0;
+ for(int k=0;k<SPAN;k++)assert(!pthread_create(&t[k],NULL,span_thread,&j[k]));
+ assert(!pthread_rwlock_unlock(&together));
+ for(int k=0;k<SPAN;k++)assert(!pthread_join(t[k],NULL));
+ assert(!latched&&g_live==live+SPAN*(uint64_t)OWN&&g_reserved==held-SPAN*(uint64_t)OWN);
+ for(int k=0;k<SPAN;k++){assert(j[k].rc==EFS_OK&&!memcmp(body[k],bytes,8));efs_buf_record_free(cacheds[k].own,OWN);cacheds[k].own=NULL;cacheds[k].dirty=0;}
+}
 static void write_back_at_a_full_pool(void){
  assert(!efs_buf_reserve_request(3*4*(uint64_t)CH,3*EFS_DCACHE_ENTRY_BUDGET));  /* the write() that waits */
  pthread_t t;assert(!pthread_create(&t,NULL,fill,NULL));assert(!pthread_join(t,NULL));
@@ -87,7 +107,14 @@ static void write_back_at_a_full_pool(void){
  }
  while(nb)efs_buf_free(held_b[--nb],CH);
  while(nr)efs_buf_record_free(held_r[--nr],OWN);
- efs_buf_record_free(cached.own,OWN);efs_buf_unreserve();assert(!g_live&&!g_reserved);
+ efs_buf_record_free(cached.own,OWN);cached.own=NULL;cached.dirty=0;
+ efs_buf_unreserve();assert(!g_live&&!g_reserved);
+ assert(!efs_buf_reserve_request(3*4*(uint64_t)CH,3*EFS_DCACHE_ENTRY_BUDGET));
+ assert(!pthread_create(&t,NULL,fill,NULL));assert(!pthread_join(t,NULL));
+ span_at_a_full_pool();
+ while(nb)efs_buf_free(held_b[--nb],CH);
+ while(nr)efs_buf_record_free(held_r[--nr],OWN);
+ efs_buf_unreserve();assert(!g_live&&!g_reserved);
 }
 int main(void){
  assert(!setenv("EFS_DCACHE_HARD_BYTES","67108864",1));
