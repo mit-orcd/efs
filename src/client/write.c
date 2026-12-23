@@ -6546,6 +6546,8 @@ static int dcache_put_now(efs_ino_t ino, uint32_t ci, const uint8_t *chunk,
  * collapses the record. A flush merges them onto a fresh base. */
 #define DCACHE_OWN_BYTES (EFS_CHUNK_SIZE / 8)
 #define DCACHE_OWN_WORDS (DCACHE_OWN_BYTES / 8)
+/* A flush, a snapshot and a replay copy the record onto their stack (none of the three is entered under another). */
+_Static_assert(DCACHE_OWN_BYTES <= 16 * 1024, "a larger chunk needs the record copies off the thread stacks");
 struct dcache_ent {
     /* Optional D25 state; legacy entries leave this NULL. Slot lock owns it. */
     struct efs_writer_state *writer;
@@ -7064,7 +7066,7 @@ static void dcache_note_dirty_bytes(int64_t delta)
 }
 
 /* A record is charged to the pool while it exists, and counted with the dirty bytes while its entry is on a dirty
- * list (dcache_dirty_link/unlink). Caller holds the slot mutex. */
+ * list (dcache_dirty_link/unlink). It is allocated outside the slot mutex; give and drop are under it. */
 static uint64_t *dcache_own_new(void)
 {
     return efs_buf_record_alloc(DCACHE_OWN_BYTES);
@@ -7096,17 +7098,7 @@ static void dcache_own_give(struct dcache_ent *e, uint64_t **spare)
         dcache_note_dirty_bytes((int64_t)DCACHE_OWN_BYTES);
 }
 
-/* Before a piece changes anything: the entry has a record, or -ENOMEM with the entry as it was. */
-static int dcache_own_take(struct dcache_ent *e)
-{
-    if (!e->own) {
-        uint64_t *own = dcache_own_new();
-        if (!own)
-            return -ENOMEM;
-        dcache_own_give(e, &own);
-    }
-    return 0;
-}
+
 
 static void dcache_init(void)
 {
@@ -8403,6 +8395,7 @@ struct dcache_init {
     int full;          /* whole-chunk image: no record, UNCOND */
     uint32_t off, len; /* the range this write owns (partial) */
     int lazy;          /* K274: no base was read; the first of the pieces that may cover the chunk */
+    uint64_t **own;    /* K474: a partial write's record, allocated before the lock; taken if the entry has none */
 };
 /* Caller holds the slot mutex through ownership lookup and installation. */
 static int dcache_store_owned_locked(efs_ino_t ino, uint32_t ci, uint8_t *chunk,
@@ -8494,17 +8487,23 @@ static int dcache_patch(efs_ino_t ino, uint32_t ci, uint32_t off, const uint8_t 
         return -1;
     uint32_t s = dcache_slot(ino, ci);
     pthread_mutex_t *mu = dcache_mu(s);
+    __attribute__((cleanup(dcache_own_unused))) uint64_t *own = NULL;
+    struct dcache_ent *e;
+again:
     pthread_mutex_lock(mu);
-    struct dcache_ent *e = dcache_find(s, ino, ci);
+    e = dcache_find(s, ino, ci);
     if (e && e->data && off + len <= e->len && dcache_lazy_open(e) && !dcache_lazy_takes(e, off, len)) {
         pthread_mutex_unlock(mu);
         return -1; /* K274: the load reads the base and folds this piece in */
     }
     if (e && e->data && off + len <= e->len) {
-        if (dcache_own_take(e)) {
+        if (!e->own && !own) { /* before anything changes */
             pthread_mutex_unlock(mu);
-            return -ENOMEM;
+            if (!(own = dcache_own_new()))
+                return -ENOMEM;
+            goto again;
         }
+        dcache_own_give(e, &own);
         memcpy(e->data + off, src, len);
         if (!e->dirty) {
             /* The entry is mid-flush: its snapshot was taken and dirty cleared,
@@ -8610,6 +8609,11 @@ static int dcache_load_and_patch(efs_ino_t ino, uint32_t ci, uint32_t off,
     uint8_t *chunk = efs_buf_alloc(cs);
     if (!chunk)
         return -1;
+    __attribute__((cleanup(dcache_own_unused))) uint64_t *own = dcache_own_new();
+    if (!own) {
+        efs_buf_free(chunk, cs);
+        return -ENOMEM;
+    }
 
     int have_base = 0, lazy = 0, lazy_refused = 0;
     uint64_t bg = 0;
@@ -8635,7 +8639,7 @@ again:
     }
     memcpy(chunk + off, src, len);
     {
-        struct dcache_init in = { have_base, bg, 0, off, len, lazy };
+        struct dcache_init in = { have_base, bg, 0, off, len, lazy, &own };
         int folded = dcache_merge_owned(ino, ci, off, src, len, chunk, cs,
                                         &in);
 
@@ -8709,7 +8713,7 @@ static int dcache_store_full_chunk(efs_ino_t ino, uint32_t ci,
         if (!chunk)
             return -1;
         memcpy(chunk, src, cs);
-        struct dcache_init in = { 1, 0, 1, 0, 0, 0 };
+        struct dcache_init in = { 1, 0, 1, 0, 0, 0, NULL };
         if (dcache_merge_owned(ino, ci, 0, src, cs, chunk, cs, &in) < 0) {
             efs_buf_free(chunk, cs);
             return -1;
@@ -8730,7 +8734,7 @@ static int dcache_store_full_owned_run(efs_ino_t ino, uint32_t ci, uint8_t *chun
     if (dcache_patch_full(ino, ci, chunk, cs) == 0) {
         efs_buf_free(chunk, cs);
     } else {
-        struct dcache_init in = { 1, 0, 1, 0, 0, 0 };
+        struct dcache_init in = { 1, 0, 1, 0, 0, 0, NULL };
 
         if (dcache_merge_owned(ino, ci, 0, chunk, cs, chunk, cs, &in) < 0)
             return -1;
@@ -8775,6 +8779,8 @@ static int dcache_try_patch_run(efs_ino_t ino, uint64_t offset, uint32_t len,
 #endif
         if (off == 0 && n == cs)
             rc = dcache_store_full_chunk(ino, ci, p, cs);
+        else if (dcache_patch(ino, ci, off, p, n) == 0)
+            rc = 0;
         else
             rc = dcache_load_and_patch(ino, ci, off, p, n, cs);
         if (rc != 0)
@@ -8805,13 +8811,13 @@ static int dcache_patch_sparse(efs_ino_t ino, uint32_t ci, uint32_t off,
         return -1;
     uint32_t s = dcache_slot(ino, ci);
     pthread_mutex_t *mu = dcache_mu(s);
+    __attribute__((cleanup(dcache_own_unused))) uint64_t *own = dcache_own_new();
+    if (!own)
+        return -ENOMEM;
     pthread_mutex_lock(mu);
     struct dcache_ent *e = dcache_find(s, ino, ci);
     if (e && e->data && off + len <= e->len) {
-        if (dcache_own_take(e)) {
-            pthread_mutex_unlock(mu);
-            return -ENOMEM;
-        }
+        dcache_own_give(e, &own);
         memcpy(e->data + off, src, len);
         if (!e->dirty) {
             dcache_set_dirty(e, s);
@@ -8926,7 +8932,7 @@ void efs_dcache_yield_extra(efs_ino_t ino, uint32_t ci)
 
 /* Like dcache_store, but `chunk` is stolen on success (not copied). */
 static void dcache_apply_init(struct dcache_ent *e,
-                              const struct dcache_init *in, uint64_t **own)
+                              const struct dcache_init *in)
 {
     if (!in)
         return;
@@ -8958,7 +8964,7 @@ static void dcache_apply_init(struct dcache_ent *e,
      * this write's ranges, under a CAS on what it fetched. */
     e->base_gen = in->have_base ? in->base_gen : 0;
     dcache_own_drop(e);
-    dcache_own_give(e, own);
+    dcache_own_give(e, in->own);
     dcache_add_range(e, in->off, in->len);
     if (e->lazy)
         DTRACE(e, "lazy-store off=%u len=%u", in->off, in->len);
@@ -8970,23 +8976,21 @@ static int dcache_store_owned_locked(efs_ino_t ino, uint32_t ci, uint8_t *chunk,
 {
     if (!chunk || !chunk_size)
         return EFS_ERR_INVAL;
-    /* Taken before the entry changes: a refused partial write leaves it as it was. */
-    __attribute__((cleanup(dcache_own_unused))) uint64_t *own = NULL;
-    if (in && !in->full && !(own = dcache_own_new()))
-        return -ENOMEM;
+    if (in && !in->full && !(in->own && *in->own))
+        return -ENOMEM; /* before the entry changes */
     uint32_t s = dcache_slot(ino, ci);
     struct dcache_ent *e = dcache_find_meta(s, ino, ci); /* see dcache_store */
     if (e) {
         int rc = dcache_take(e, ino, ci, chunk, chunk_size);
         if (rc == 0)
-            dcache_apply_init(e, in, &own);
+            dcache_apply_init(e, in);
         return rc;
     }
     struct dcache_ent *head = &g_dcache.e[s];
     if (!head->ino && !head->dirty && !head->data) {
         int rc = dcache_take(head, ino, ci, chunk, chunk_size);
         if (rc == 0)
-            dcache_apply_init(head, in, &own);
+            dcache_apply_init(head, in);
         return rc;
     }
     int reused = 0;
@@ -9004,7 +9008,7 @@ static int dcache_store_owned_locked(efs_ino_t ino, uint32_t ci, uint8_t *chunk,
             efs_buf_metadata_free(n, sizeof(*n));
         return rc;
     }
-    dcache_apply_init(n, in, &own);
+    dcache_apply_init(n, in);
     if (!reused) {
         n->next = head->next;
         head->next = n;
@@ -9084,9 +9088,13 @@ static int dcache_merge_owned(efs_ino_t ino, uint32_t ci, uint32_t off,
     pthread_mutex_lock(mu);
     struct dcache_ent *e = dcache_find(s, ino, ci);
     if (e && dcache_keep_on_drop(e) && e->len >= cs && off + len <= e->len) {
-        if (!(in && in->full) && dcache_own_take(e)) {
-            pthread_mutex_unlock(mu);
-            return -ENOMEM;
+        if (!(in && in->full)) {
+            if (in && in->own)
+                dcache_own_give(e, in->own);
+            if (!e->own) {
+                pthread_mutex_unlock(mu);
+                return -ENOMEM; /* before the entry changes */
+            }
         }
         if (dcache_lazy_open(e) && !(in && in->full) && !dcache_lazy_takes(e, off, len)) {
             /* K274: a second range on an entry whose gaps are zeros. */
@@ -9115,7 +9123,7 @@ static int dcache_merge_owned(efs_ino_t ino, uint32_t ci, uint32_t off,
         if (in && in->full) {
             /* Full bytes and ownership become visible in the same lock hold.
              * Older in-flight images cannot replace this accepted overwrite. */
-            dcache_apply_init(e, in, NULL);
+            dcache_apply_init(e, in);
             e->img_seq = dcache_seq_now();
         }
         DTRACE(e, "merge-fold off=%u len=%u", off, len);
@@ -11804,8 +11812,8 @@ void efs_client_append_stage_commit(struct efs_append_stage *p, uint64_t offset,
             if (dcache_take(e, p->ino, ci, p->body[i], p->cs) != EFS_OK) abort();
             p->body[i] = NULL;
             /* Never claim zeros outside our range are a published base. */
-            struct dcache_init in = {0, 0, 0, off, n, 0};
-            dcache_apply_init(e, &in, &p->own[i]);
+            struct dcache_init in = {0, 0, 0, off, n, 0, &p->own[i]};
+            dcache_apply_init(e, &in);
         } else {
             if (!e->dirty) {
                 dcache_set_dirty(e, s); dcache_pin_add(e);
@@ -12765,11 +12773,14 @@ static int dcache_replay_stale_ex_budgeted(efs_ino_t ino, uint32_t ci, int absen
             memcpy(base + span_off, copy + span_off, span_len);
             bg = committed;
         } else if (!have_base) {
-            /* K474: no record and no base: the body is not the whole chunk's bytes. Never stored; kept. */
+            /* K474: no record and no base: the body is not the whole chunk's bytes. Never stored; the entry is kept,
+             * and the round ends EIO for the REPORT's caller (fsync(), close()). No path is known that gets here. */
+            fprintf(stderr, "replay ino=%llu ci=%u: a body with no record and no base is not stored\n",
+                    (unsigned long long)ino, ci);
             efs_buf_free(base, len);
             efs_buf_free(copy, len);
             pthread_mutex_unlock(io);
-            return replay_busy_step(ino, ci, "no-base", EFS_ERR_BUSY);
+            return EFS_ERR_IO;
         } else if (!(have_base && object_gen &&
                      (committed != object_gen ||
                       chunk_obs_has_live_spans(&obs)))) {
@@ -13553,7 +13564,9 @@ static void *chunk_put_worker(void *arg)
          * so that every open description's next fsync/close fails too,
          * whatever the single sticky writeback error holds for another inode.
          * EIO, not NOMEM: POSIX does not list ENOMEM for write(2). Ranges
-         * already accepted stay dirty. */
+         * already accepted stay dirty. A write() itself that cannot get its
+         * entry's record does fail ENOMEM, as Linux does (K474): nothing was
+         * accepted, and it never reaches this queue. */
         wb_error_record_lost(job->ino);
         job->rc = EFS_ERR_IO;
         return NULL;

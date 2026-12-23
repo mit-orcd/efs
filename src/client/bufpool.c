@@ -643,15 +643,21 @@ void *efs_buf_alloc_read(uint32_t len) { return buf_alloc(len, 2, NULL); }
 void *efs_buf_alloc(uint32_t len) { return buf_alloc(len, 0, NULL); }
 void *efs_buf_alloc_result(uint32_t len, int *rc) { return buf_alloc(len, 0, rc); }
 
-/* K474: a dirty entry's own-byte record, far smaller than a chunk: charged at its size, zeroed, up to the pool's
- * ceiling (normal budget plus drain headroom), so that a piece into a cached chunk is refused only by a full pool. */
+/* K474: a dirty entry's own-byte record, far smaller than a chunk: charged at its size and zeroed. The caller's
+ * reservation covers it (a write() reserves four chunks a chunk); without one it needs room inside the normal budget.
+ * It never takes from the drain headroom, so records cannot keep a flush from its copy. */
 void *efs_buf_record_alloc(uint32_t len)
 {
     void *p = NULL;
     pthread_once(&g_bp_once, buf_init);
     pthread_mutex_lock(&g_bp_mu);
-    if (len <= g_hard + g_drain && g_live + g_reserved <= g_hard + g_drain - len && (p = calloc(1, len)))
+    uint64_t credit = !t_drain && t_credit_owner && t_credit_owner->body >= len ? len : 0;
+    if ((credit || (len <= g_hard && g_live + g_reserved <= g_hard - len)) && (p = calloc(1, len))) {
         g_live += len;
+        if (credit)
+            t_credit_owner->body -= credit;
+        g_reserved -= credit;
+    }
     pthread_mutex_unlock(&g_bp_mu);
     return p;
 }
