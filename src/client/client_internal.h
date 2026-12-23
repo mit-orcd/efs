@@ -872,6 +872,13 @@ void efs_client_published_cut(efs_ino_t ino, uint64_t size);
 int efs_client_lost_note(efs_ino_t ino, uint64_t at, uint64_t end);
 uint64_t efs_client_lost_byte(efs_ino_t ino);
 void efs_wb_loss_cleared(efs_ino_t ino);
+/* K459: ends the lost byte `lost` of ino unless a lower one was noted since; 1 cleared. */
+int efs_client_lost_clear_if(efs_ino_t ino, uint64_t lost);
+/* 0 while no lost byte has ever been noted by this client: then no file needs asking. */
+int efs_client_any_lost(void);
+/* K459: the file now ends at or below `size`: the kernel's view is to be cut there. Set by efs-fuse; NULL without a
+ * kernel. Nonzero: not queued, and the lost byte stays. */
+extern int (*efs_client_size_cut_hook)(efs_ino_t ino, uint64_t size);
 void efs_wb_error_forget(efs_ino_t ino); /* K403: the file is deleted */
 uint64_t efs_client_published(efs_ino_t ino, uint64_t *lost);
 /* This client's own unreported PUT is the staging entry for (ino, ci). */
@@ -1123,6 +1130,8 @@ void efs_client_op_silent_clear(void);
  * succeeds. Returns 1 when the next checkout may connect. For callers that
  * must reach every node (COMMIT) and cannot wait for the background probe. */
 int efs_client_node_reprobe(efs_node_id_t node_id);
+struct efs_wait;
+int efs_client_nodes_wait_answer(const efs_node_id_t *nodes, int n, struct efs_wait *w);
 /* Clear every down-mark so the next checkout re-probes. Call when fail-fast
  * would otherwise spin forever without ever calling conn_get. */
 void efs_client_nodes_force_reprobe(void);

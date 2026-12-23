@@ -449,8 +449,8 @@ static int efs_fuse_write_store(const char *path, const char *buf, size_t size,
 {
     int rc;
     int patch_rc = efs_dcache_try_patch(ino, (uint64_t)offset, (uint32_t)size, (const uint8_t *)buf);
-    if (patch_rc == -EAGAIN)
-        return -EAGAIN;
+    if (patch_rc == -EAGAIN || patch_rc == -EIO) /* refused: nothing of it is queued either */
+        return patch_rc;
     if (patch_rc == 0) {
         efs_dcache_maybe_reclaim();
         return (int)size;
@@ -925,10 +925,10 @@ static int efs_fuse_write_buf_store(struct fuse_bufvec *buf, size_t size,
             break;
         }
         int patch_rc = efs_dcache_try_patch(ino, pos, n, (const uint8_t *)copy);
-        if (patch_rc == -EAGAIN) {
+        if (patch_rc == -EAGAIN || patch_rc == -EIO) {
             bounce_release(copy, cap);
             failed = 1;
-            rc = -EAGAIN;
+            rc = patch_rc;
             break;
         }
         if (patch_rc == 0) {

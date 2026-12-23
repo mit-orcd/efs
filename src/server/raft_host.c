@@ -26,6 +26,7 @@
 #include "efs/query_filters.h"
 #include "efs/publication.h"
 #include "efs/put_ticket.h"
+#include "efs/put_upload.h"
 #include "efs/put_orphan.h"
 #include "efs/meta_cmd.h"
 #include "efs/dir_layout.h"
@@ -232,7 +233,8 @@ struct host_outbox {
     uint64_t st_sent;     /* delivered + ACKed */
     uint64_t st_fail;     /* send/ACK failures (conn dropped) */
     uint32_t st_hi;       /* high-water queue depth */
-    uint64_t st_rtt_us;   /* cumulative send->ACK latency */
+    uint64_t st_rtt_us;   /* cumulative latency of batches with an ACK */
+    uint64_t st_batches;  /* batches with at least one ACK */
     uint64_t st_get_us;   /* cumulative peer_conn_get wait */
     uint64_t st_get_max_us;
 };
@@ -314,6 +316,9 @@ struct host_group {
     uint64_t import_incl;
     uint64_t import_term;
     char import_path[EFS_MAX_PATH];
+    /* K468, snap_mu: the finished image's descriptor + 1 (0: none), handed from the pump to the import thread,
+     * which flushes it and reads the image through it. */
+    int import_fd1;
     /* K108: the validated incoming and local images, merged and applied a
      * bounded batch per pump call (efs_kv_import_step); nothing but two read
      * windows and one batch is resident. The pump writes in the same call that
@@ -1574,8 +1579,10 @@ static void *host_sender(void *arg)
             free(bufs[i]);
         if (obs) {
             __atomic_add_fetch(&tx->st_sent, (uint64_t)acked, __ATOMIC_RELAXED);
-            if (acked)
+            if (acked) {
                 __atomic_add_fetch(&tx->st_rtt_us, now_us_() - t1, __ATOMIC_RELAXED);
+                __atomic_add_fetch(&tx->st_batches, 1, __ATOMIC_RELAXED);
+            }
         }
     }
 }
@@ -4713,6 +4720,14 @@ static int snap_import_mark_load(struct efs_raft_host *h, struct host_group *g)
     return EFS_OK;
 }
 
+/* snap_mu, or the import thread joined: the handed-over image nobody has taken. */
+static void snap_import_close_fd(struct host_group *g)
+{
+    if (g->import_fd1)
+        close(g->import_fd1 - 1);
+    g->import_fd1 = 0;
+}
+
 /* Drop a queued import, or invalidate one the GC thread is already
  * scanning. A prepared diff is discarded here, not written: the pump
  * is the only thread that batches it, in the ack that installs the snap.
@@ -4723,6 +4738,10 @@ static void snap_import_cancel(struct efs_raft_host *h, struct host_group *g)
 
     pthread_mutex_lock(&h->snap_mu);
     st = g->import_state;
+    /* K468: the name goes before the next image opens it, so a job still flushing keeps its own file. */
+    if (st != SNAP_IMP_IDLE)
+        unlink(g->import_path);
+    snap_import_close_fd(g);
     g->import_gen++;
     g->import_state = SNAP_IMP_IDLE;
     /* A cancelled import may have applied slices already: the watermark
@@ -5073,13 +5092,13 @@ static int host_snap_chunk(void *app, uint64_t incl, uint64_t incl_term,
     }
     if (!done)
         return EFS_OK;
-    if (fsync(g->part_fd) != 0)
-        return EFS_ERR_IO;
-    close(g->part_fd);
-    g->part_fd = -1;
-    /* Scan and sort on the GC thread. This returns before the diff is
-     * applied; the leader retries this chunk until that finishes. */
+    /* Flush, scan and sort on the GC thread (K468: an fsync() here held the host mutex for the whole image,
+     * 4.8 s at 3.49 GB). This returns before the diff is applied; the leader retries this chunk until that
+     * finishes. */
     pthread_mutex_lock(&h->snap_mu);
+    snap_import_close_fd(g);
+    g->import_fd1 = g->part_fd + 1;
+    g->part_fd = -1;
     g->import_gen++;
     g->import_incl = incl;
     g->import_term = incl_term;
@@ -9609,6 +9628,7 @@ struct host_tx_obs {
     uint64_t st_get_us;
     uint32_t st_hi;
     uint64_t st_rtt_us;
+    uint64_t st_batches;
     uint64_t st_sent;
 };
 struct host_periodic {
@@ -9707,15 +9727,16 @@ static void host_obs_render(FILE *out, const struct host_periodic *h)
         any = 1;
         fprintf(out,
                 "raft-obs: tx->%d enq=%llu drop=%llu sent=%llu fail=%llu "
-                "hi=%u rtt_avg=%lluus get_avg=%lluus get_max=%llums\n",
+                "hi=%u batch_avg=%lluus frames_per_batch=%.2f get_avg=%lluus get_max=%llums\n",
                 tx->peer,
                 (unsigned long long)tx->st_enq,
                 (unsigned long long)tx->st_drop,
                 (unsigned long long)tx->st_sent,
                 (unsigned long long)tx->st_fail,
                 tx->st_hi,
-                tx->st_sent ? (unsigned long long)(tx->st_rtt_us / tx->st_sent)
-                            : 0ull,
+                tx->st_batches ? (unsigned long long)(tx->st_rtt_us / tx->st_batches)
+                               : 0ull,
+                tx->st_batches ? (double)tx->st_sent / tx->st_batches : 0.0,
                 tx->st_sent + tx->st_fail
                     ? (unsigned long long)(tx->st_get_us /
                                            (tx->st_sent + tx->st_fail))
@@ -9841,6 +9862,7 @@ static void host_periodic_capture(struct efs_raft_host *h, struct host_periodic 
         out->tx[i].st_get_us = __atomic_load_n(&h->tx[i].st_get_us, __ATOMIC_RELAXED);
         out->tx[i].st_hi = __atomic_load_n(&h->tx[i].st_hi, __ATOMIC_RELAXED);
         out->tx[i].st_rtt_us = __atomic_load_n(&h->tx[i].st_rtt_us, __ATOMIC_RELAXED);
+        out->tx[i].st_batches = __atomic_load_n(&h->tx[i].st_batches, __ATOMIC_RELAXED);
         out->tx[i].st_sent = __atomic_load_n(&h->tx[i].st_sent, __ATOMIC_RELAXED);
     }
     pthread_mutex_unlock(&h->outbox_mu);
@@ -13276,8 +13298,29 @@ static void host_snap_import_pass(struct efs_raft_host *h)
         gen = h->g[gi].import_gen;
         incl = h->g[gi].import_incl;
         group = h->g[gi].group;
-        snprintf(path, sizeof(path), "%s", h->g[gi].import_path);
+        int fd = h->g[gi].import_fd1 - 1;
+        h->g[gi].import_fd1 = 0;
         pthread_mutex_unlock(&h->snap_mu);
+        /* K468: the whole image is flushed here, under no lock and with applies running, and the result is
+         * read only for a job that is still current. A cancelled one writes and reports nothing. */
+        t0 = now_us_();
+        rc = fd >= 0 && fsync(fd) == 0 ? EFS_OK : EFS_ERR_IO;
+        pthread_mutex_lock(&h->snap_mu);
+        int current = h->g[gi].import_gen == gen && h->g[gi].import_state == SNAP_IMP_RUN;
+        if (current && rc != EFS_OK) {
+            h->g[gi].import_rc = rc;
+            h->g[gi].import_state = SNAP_IMP_FAIL;
+        }
+        pthread_mutex_unlock(&h->snap_mu);
+        if (current)
+            efs_telemetry_log(0, "raft-snap: import file flush group=%u incl=%llu rc=%d ms=%llu\n",
+                    group, (unsigned long long)incl, rc, (unsigned long long)((now_us_() - t0) / 1000));
+        if (!current || rc != EFS_OK) {
+            if (fd >= 0)
+                close(fd);
+            continue;
+        }
+        snprintf(path, sizeof(path), "/proc/self/fd/%d", fd); /* never by name: a later image may own it */
         __atomic_store_n(&h->g[gi].import_block, 1, __ATOMIC_RELEASE);
         /* Every raft apply runs under h->mu (the raft core has no lock of its
          * own) and tests import_block only on entry. Taking and dropping h->mu
@@ -13305,7 +13348,7 @@ static void host_snap_import_pass(struct efs_raft_host *h)
                 term = h->g[gi].import_term;
                 if (h->g[gi].import_gen == gen &&
                     h->g[gi].import_state == SNAP_IMP_RUN) {
-                    unlink(path);
+                    unlink(h->g[gi].import_path);
                     h->g[gi].import_state = SNAP_IMP_IDLE;
                     efs_raft_snap_import_drop(h->g[gi].r, incl, term);
                     efs_telemetry_log(0, "raft-snap: import dropped group=%u "
@@ -13316,6 +13359,7 @@ static void host_snap_import_pass(struct efs_raft_host *h)
                 pthread_mutex_unlock(&h->snap_mu);
                 pthread_mutex_unlock(&h->mu);
                 __atomic_store_n(&h->g[gi].import_block, 0, __ATOMIC_RELEASE);
+                close(fd);
                 continue;
             }
         }
@@ -13336,8 +13380,12 @@ static void host_snap_import_pass(struct efs_raft_host *h)
                 h->g[gi].import_state == SNAP_IMP_RUN) {
                 h->g[gi].import_state = SNAP_IMP_QUEUED;
                 h->g[gi].import_retry_us = now_us_() + 1000000ull;
+                h->g[gi].import_fd1 = fd + 1; /* the next pass flushes a clean file */
+                fd = -1;
             }
             pthread_mutex_unlock(&h->snap_mu);
+            if (fd >= 0)
+                close(fd);
             __atomic_store_n(&h->g[gi].import_block, 0, __ATOMIC_RELEASE);
             continue;
         }
@@ -13356,7 +13404,9 @@ static void host_snap_import_pass(struct efs_raft_host *h)
 
             /* Reads and validates both images; writes nothing. The local
              * image is read through the open fd from here on. */
-            rc = efs_kv_import_open(h->kv, group, path, local, &im);
+            rc = efs_kv_import_open(h->kv, group, path, local, &im); /* holds its own descriptor */
+            close(fd);
+            fd = -1;
             unlink(local);
             efs_kv_import_stat(im, &n_in, &n_loc, &peak, NULL);
             efs_telemetry_log(0, "raft-snap: import open group=%u rc=%d "
@@ -13380,6 +13430,8 @@ static void host_snap_import_pass(struct efs_raft_host *h)
                 continue;
             }
         }
+        if (fd >= 0)
+            close(fd);
         unlink(local);
         efs_telemetry_log(0, "raft-snap: import end group=%u incl=%llu rc=%d "
                 "ms=%llu\n", group, (unsigned long long)incl, rc,
@@ -14244,10 +14296,12 @@ static int dg_put_fragment(struct efs_raft_host *h, struct efs_export *ex,
         return EFS_ERR_NET;
     }
     uint64_t epoch = 0;
-    rc = type == EFS_MSG_REBUILD_PUT_REPLY && rlen == EFS_PUT_REPLY_LEN &&
-         ((uint8_t *)reply)[0] == EFS_PUT_CHUNK_OK ? EFS_OK : EFS_ERR_IO;
-    if (rc == EFS_OK)
-        epoch = efs_put_epoch_read((uint8_t *)reply + 2);
+    rc = type == EFS_MSG_REBUILD_PUT_REPLY
+        ? efs_put_reply_decode(EFS_MSG_PUT_CHUNK_REPLY, reply, rlen,
+                               NULL, &epoch, NULL)
+        : EFS_ERR_IO;
+    if (rc == EFS_ERR_PROTO)
+        rc = EFS_ERR_IO;
     free(reply);
     reply = NULL;
     /* PUT acknowledgement is asynchronous (durable on COMMIT): the mark
@@ -16575,6 +16629,7 @@ void server_raft_host_stop(void)
             unlink(h->g[i].part_path);
         }
         h->g[i].part_fd = -1;
+        snap_import_close_fd(&h->g[i]); /* queued, never taken: start drops the file */
         if (h->g[i].applied_fd >= 0)
             close(h->g[i].applied_fd);
         h->g[i].applied_fd = -1;

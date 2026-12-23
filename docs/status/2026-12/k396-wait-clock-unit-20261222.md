@@ -1,0 +1,62 @@
+# K396: D64 clock units for the two source cases
+
+Purpose: K396 (open, blocks alpha: no). Unit only, no mount. Run: `python3 tests/test_k396_wait_clock.py`.
+
+**Now:** case i is fixed and **GREEN** (`efs_buf_reserve_request` stamps the grantee's record, `src/client/bufpool.c`); control **GREEN** (woken with no room and no ack, the wait still ends at 30 s); case ii is **still RED**, the test expects that and fails if it turns green. Not fixed by source reading: the `fsync()`/`close()` room wait (`src/client/efs_fuse/append.c:290`, request `UINT64_MAX`) gets its room as a scratch allocation, which stamps nothing.
+
+The sections below record the reproducers as first run, red on devel 0ccae8d46, before the fix.
+
+## Invariant (D64, as the row states it)
+
+A call returns EIO only after 30 s in which no fragment it depends on was acknowledged and no wait of its own was granted.
+
+## Case i: a room wait is granted, then an upload wait (bufpool.c 463-482, progress.c 334-350, 543-563)
+
+Scenario (`tests/k396_wait_clock.c`, `case_i`): the write starts at 1000 ms; the pool is full; the room wait sleeps; the head turn grants the room at 21000 ms with no acknowledgement; the upload wait begins at 21000 ms.
+
+Result: the upload wait ends at **31000 ms**. Its own start plus 30 s would be 51000 ms. It ends 10 s after the grant, not 30 s.
+
+Mechanism, read from the source (not from a run):
+- `efs_buf_pressure_wait` ends with `efs_wait_operation_stalled(&w->wait)` (bufpool.c:346), which sets `stalled_ms = advanced_at(rec, from_ms)` (progress.c:557-563).
+- `efs_wait_begin` for the upload takes `from_ms = stalled_ms` while no event or moved stamp is later than it (progress.c:540-549).
+- The grant stamps the grantee's record only when the shortfall falls (bufpool.c:119-121 sets `moved_ms`, read at bufpool.c:323-324). A head-turn grant (bufpool.c:177-178 sets `changed` with no shortfall change) stamps nothing. `efs_buf_reserve_request` stamps followers, not the grantee (bufpool.c:469-472).
+
+So the carry is real for a head-turn grant. A grant that comes with room moving nearer is cut at the release time (not tested here; scope limit below).
+
+## Case ii: a publish wait whose acks land on the file from another thread (write.c 1468-1470, 5031-5032, progress.c 1003)
+
+Scenario (`case_ii`): the waiter waits on `pub_cv` with source = the publication holders (write.c:1468-1470, `pub_holders_locked` write.c:1352); the holder is silent; acks come at 5, 10, 15, 20, 25 s from another thread's record, with `efs_file_stored(ino)` (write.c:5032). The file stamp reaches only the per-file queue-lock source (progress.c:1003, `killable` records), not the publish wait.
+
+Result: the publish wait ends at **30000 ms** with BUSY (rc -13). The last ack on the file was 5 s earlier. The row's claim holds for this path.
+
+Same-thread case (not tested here): when the ack is processed on the holder's own thread, `efs_wait_event()` stamps the holder's record (write.c:5031), which the waiter sees through its source (progress.c:607-612). That path is green by source.
+
+## Stubs, each against the source line it stands for
+
+| Stub in `tests/k396_wait_clock.c` | Stands for | Notes |
+|---|---|---|
+| `efs_wait_now_ms` (fake clock) | progress.c:162-167 (CLOCK_MONOTONIC ms) | progress.c compiles this out under EFS_WAIT_HOOKS; the stub is the only clock |
+| `efs_wait_sleep` (scripted events, then ETIMEDOUT at `until`) | progress.c:169-185; called at progress.c:763 with `state_mu` held | the stub releases `state_mu` around each scripted event, as the other thread would; ETIMEDOUT returns the sleep with the clock at the event or at `until` |
+| `efs_net_deadline_ms` = 0 | src/common/network.c:31 | no RPC deadline in these paths (used at progress.c:603) |
+| `efs_client_rpc_past_deadline` = 0 | src/client/inode_rpc.c:4498 | not on the two paths; defined here to link |
+| `efs_rdma_zc_region_add` = 0 | src/common/rdma.c:207 (bufpool.c:613) | slab registration, not reached |
+| `efs_setting_u64` no-op | bufpool.c:381 (`budget_env`) | budget values are set directly by `buf_init` defaults |
+
+Real functions used, not stubbed: everything in progress.c (wait scopes, `efs_wait_begin`, `efs_wait_operation_stalled`, `efs_wait_cond`, `look`, `efs_file_stored`, `efs_progress_event`) and bufpool.c (`efs_buf_pressure_begin/need/wait/end`, `efs_buf_reserve_request`). Case i's grant is modelled by setting the waiter's `changed` flag and `g_live = 0` at the grant time, the same two writes the head-turn path makes; the broadcast is omitted because the stub returns instead of sleeping.
+
+## Answers to the tech lead's question: does the same clock explain K347, K348 and K397?
+
+- **K348** (fsync EIO after the 30 s flush bound, data stored, seven mounts): plausibly yes. The mechanism is the carried stall of case i or the ack-on-file gap of case ii; fsync's wait is the one the qlock path (`qlock_source`) gives file stamps only when killable. Not shown on a mount; the row's one sighting does not say which path.
+- **K347** (fsync EIO under seven mounts, 4 of 55 runs in its row): the same clock can explain it as a mechanism, but no run has shown it yet. The k347-busy lines from the running diagnostic print `bound=own-wait-B` and `now_ms` for every C1 end; a carried stall would show as a bound end that is earlier than the wait's own start plus 30 s. The current K347 runs have no EIO yet.
+- **K397** (fsync does not return for minutes; up to 50 admission retries after each no-progress try): **no**. K397 is a per-try budget that restarts on each retry, not a carried stall, and its row describes a long hang rather than an early EIO. The carry does not produce K397's shape.
+
+## Scope limits, stated
+
+- Case i tested only the head-turn grant. The room-nearer grant (shortfall falls, `moved_ms` stamped at the release time) is cut earlier and is not reproduced here.
+- Case ii tested only the other-thread ack. The same-thread path is green by source, not by run.
+- Single thread, fake clock. Nothing here shows a timing on a host; no EIO is reproduced.
+- The row's Owed list asks for the same-clock check on a mount. This page does not supply it.
+
+## Row text proposed before the fix
+
+K396: Source reproducers red on devel 0ccae8d46: (i) a room wait granted at 21 s carries its stall into the upload wait (`tests/test_k396_wait_clock.py` case i: upload wait ends at 31 s, D64 needs 51 s); (ii) a publish wait on a silent holder ends at 30 s with acks on the file at 5-25 s (case ii). Neither is seen on a mount. Fix is out of this row's scope; the row stays open as a defect with these two reproducers.

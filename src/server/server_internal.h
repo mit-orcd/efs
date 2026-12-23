@@ -351,6 +351,8 @@ extern __thread int efs_tls_path_hint;
  * skipped. Unlike EFS_PATH_HINT_SKIP it leaves create, overwrite and quota
  * handling untouched. */
 extern __thread int efs_tls_first_write_proof;
+/* K457: set by server_find_fragment_root(): bit i = root i's probe failed with anything but ENOENT. */
+extern __thread uint32_t efs_tls_unreadable_roots;
 /* K340: the ticket stream (client uuid, session epoch, shard, seq) of the
  * ticketed PUT this thread is storing; NULL for rebuild and other stores. */
 struct efs_put_first_ctx { uint8_t uuid[16]; uint32_t epoch, shard; uint64_t seq; };

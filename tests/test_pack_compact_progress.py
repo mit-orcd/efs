@@ -172,6 +172,7 @@ static int pk_read_segment(const struct efs_node *nodes, uint32_t count, const s
 static void pk_read_failure(const char *k, uint8_t g, uint64_t o, uint64_t gen, int rc)
 { (void)k; (void)g; (void)o; (void)gen; (void)rc; }
 static int pk_gi(uint8_t group) { return group ? 1 : 0; }
+static uint64_t pk_backoff_until(uint8_t group) { return pk.g[pk_gi(group)].backoff_until_ns; }
 struct pk_entry { int unused; };
 /* The output segment: admit, publish, release each source record (what the switch apply does). */
 static uint32_t pk_segment(uint8_t group, uint64_t term, const struct efs_node *nodes, uint32_t count,
@@ -501,9 +502,9 @@ MUTANTS = [
     ('a source is copied from although a record of it stays',
      'if (nfiles - before == use.live) {', 'if (nfiles > before) {'),
     ('a batch ignores the backoff',
-     'if (pk_now_ns() < pk.g[pk_gi(group)].backoff_until_ns) break;', ''),
+     'if (pk_now_ns() < pk_backoff_until(group)) break;', ''),
     ('a failed pass ends the operator request',
-     'if (req && pk_now_ns() >= pk.g[pk_gi(group)].backoff_until_ns)', 'if (req)'),
+     'if (req && pk_now_ns() >= pk_backoff_until(group))', 'if (req)'),
     ('sources are copied in part',
      'used + use.live * EFS_PACK_RECORD_BYTES + use.live_bytes > EFS_SEGMENT_MAX_SIZE) continue;', '0) continue;'),
     ('worth judged by the top candidate', 'used_segs == 1 && sc.s[last_used].holes', 'used_segs == 1 && sc.s[0].holes'),

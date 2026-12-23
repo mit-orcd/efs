@@ -26,3 +26,14 @@ The table uses 64 workers, no fsync, and medians with the min–max throughput a
 2. Identify what serializes one directory using [tool M5](../alpha-1.4-metadata-replication.md#measure-first-the-five-layers), the joined call and Raft trace. Compare one and many parents with matching placement. Separate parent wait/hold, proposal, durable quorum, apply and reply before attributing serialization to a lock.
 
 The full report, four checked result archives and binary SHA-256 values are recorded in [tracker #685, reply #3873](http://127.0.0.1:8765/ui/board/685). Run `a14-lock-sol-roadmap-01a296fd` logs and exit codes remain under `/tmp/efs/logs/65d80c3478ad-sol-roadmap/a14-lock-sol-roadmap-01a296fd/` on the four hosts. Both mounts unmounted normally; all private member stops and final checks passed. Run directories and evidence were retained. No raw data is included here.
+
+## Scripts (tracker 675)
+
+Astra's scripts behind this page, committed as they were used; paths and run names inside belong to those runs. Not run again when they were committed.
+
+- [`scripts/evidence/a14-create/a14-collect.sh`](../../../scripts/evidence/a14-create/a14-collect.sh)
+- [`scripts/evidence/a14-create/a14-create-cell.py`](../../../scripts/evidence/a14-create/a14-create-cell.py)
+- [`scripts/evidence/a14-create/a14-placement.sh`](../../../scripts/evidence/a14-create/a14-placement.sh)
+- [`scripts/evidence/a14-create/a14-remote.sh`](../../../scripts/evidence/a14-create/a14-remote.sh)
+- [`scripts/evidence/a14-create/a14-report-runtime.py`](../../../scripts/evidence/a14-create/a14-report-runtime.py)
+- [`scripts/evidence/a14-create/a14-screen-job.sh`](../../../scripts/evidence/a14-create/a14-screen-job.sh)

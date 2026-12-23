@@ -28,7 +28,7 @@ run=function('report_dirty_ino_run')
 assert 'pub = sync ? pub_get_locked(only_ino, 1, 0)\n               : pub_try_report_locked(only_ino);' in run
 assert run.count('report_release(pub, only_ino, &ds);')==5
 assert run.count('dirty_snap_remark_locked(&ds);\n        report_release(pub, only_ino, &ds);')==3
-assert 'report_units_remark(uheld, nuheld);\n        report_release(pub, only_ino, &ds);' in run
+assert 'report_units_remark(uheld, nuheld);\n        report_lost_ends(only_ino, &ds);\n        report_release(pub, only_ino, &ds);' in run
 assert run.index('report_units_remark(uheld, nuheld);\n        if (cn)')<run.rindex('report_release(pub, only_ino, &ds);')
 # A REPORT that worked asks for one that failed; the marks put back are what records it.
 assert 'report_drain_again(10);\n            report_ask_failed();' in run
@@ -114,7 +114,7 @@ static int observe_take(struct dirty_snap *ds, struct ino_dirty *r) {
     return rc;
 }
 #define dirty_snap_take_record observe_take
-'''+function('dirty_snap_free')+function('report_release')+function('dirty_snap_save_locked')+function('pub_wait_end_ms')+function('write_accept_begin')+function('write_accept_end')+function('report_applied')+''.join(
+'''+function('dirty_snap_free')+function('report_release')+function('dirty_snap_save_locked')+function('pub_wait_end_ms')+'int efs_wb_inode_stalled(efs_ino_t i){(void)i;return 0;}\nstatic void write_accept_end(int slot);\n'+function('write_accept_begin')+function('write_accept_end')+function('report_applied')+''.join(
     function(n) for n in ('pack_dirty_chunk', 'idirty_get', 'efs_client_mark_ino_dirty',
                           'efs_client_mark_chunk_dirty', 'dirty_snap_remark_locked'))+r'''
 #undef dirty_snap_take_record
