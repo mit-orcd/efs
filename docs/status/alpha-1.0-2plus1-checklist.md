@@ -631,7 +631,7 @@ Historical October 22 legend (retained):
 | K505 | a read looks for a fragment on one drive after the other when its first guess is wrong: the cost grows with the number of drives | storage engine, read path, performance | OPEN | no | [K505](k/K505.md) |
 | K506 | the metadata store's files have no checksum over their rows: a bit that changes on the drive is read back as metadata without an error | metadata store, data integrity | OPEN | no | [K506](k/K506.md) |
 | K507 | a member with a damaged metadata block records a committed change as refused while the other members carry it out | metadata store, data integrity | OPEN | no | [K507](k/K507.md) |
-| K508 | a full-chunk write() over existing data leaves zeros in the file when an earlier write() of the same file was given up | client, write-back after an error | OPEN | no | [K508](k/K508.md) |
+| K508 | a full-chunk write() over existing data leaves zeros in the file when an earlier write() of the same file was given up | client, write-back after an error | FIXED | no | [K508](k/K508.md) |
 | K509 | with two members bad at once and a third free, an upload never tries the free one: fsync() returns EIO after about 60 s | client, error although a good member is free | OPEN | no | [K509](k/K509.md) |
 | K510 | truncate(), open(O_TRUNC) and an extending fallocate() return EIO after 8 s although the members are alive and answer | client, false error under load | OPEN | no | [K510](k/K510.md) |
 | K511 | after a failed upload retry, a given-up older write leaves no mark: fsync() returns EIO once, later calls 0, although older bytes stand there | client, lost write reported only once | OPEN | no | [K511](k/K511.md) |
@@ -651,8 +651,9 @@ Historical October 22 legend (retained):
 | K525 | read() can fail with EIO in the instant a silent member answers again | client read path | OPEN | no | [K525](k/K525.md) |
 | K526 | truncate() to a size beyond the largest file returns EIO instead of EFBIG | client; error code of a call | OPEN | no | [K526](k/K526.md) |
 | K527 | two uploads of one part outstanding, the later one refused: the mount's older bytes can go over another mount's newer ones | wrong data, silent loss; the rest of K501 | OPEN | no | [K527](k/K527.md) |
+| K528 | an upload whose report was never answered holds its whole ticket stream: later flush, fsync() and write() of files in that stream get no place | hang or honest error after 30 s; no wrong data seen | OPEN | no | [K528](k/K528.md) |
 
-Current counts: 54 FIXED / 254 VERIFIED / 22 VERIFY / 17 CLOSED / 9 DECIDED / 171 OPEN (527 rows).
+Current counts: 55 FIXED / 254 VERIFIED / 22 VERIFY / 17 CLOSED / 9 DECIDED / 171 OPEN (528 rows).
 <!-- K-REGISTER:END -->
 
 

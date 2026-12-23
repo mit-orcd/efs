@@ -189,7 +189,7 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K505](k/K505.md) | OPEN | no | fable, Dec 22 | a read's search over a server's drives grows with their number |
 | [K506](k/K506.md) | OPEN | no | fable, Dec 22 | metadata rows on the drive have no checksum |
 | [K507](k/K507.md) | OPEN | no | fable, Dec 22 | a damaged metadata block on one member turns a committed change into a refusal there |
-| [K508](k/K508.md) | OPEN | no | fable, Dec 22 | zeros in place of old data after a given-up write() |
+| [K508](k/K508.md) | FIXED | no | fable, Dec 22 | zeros in place of old data after a given-up write() |
 | [K509](k/K509.md) | OPEN | no | fable, Dec 22 | two bad members and a free one: fsync() returns EIO after about 60 s, the free one is not tried |
 | [K510](k/K510.md) | OPEN | no | fable, Dec 22 | truncate(), open(O_TRUNC), fallocate(): EIO after a fixed 8 s though the members answer |
 | [K511](k/K511.md) | OPEN | no | fable, Dec 22 | After a failed upload retry a given-up older write leaves no lost mark; EIO once |
@@ -209,4 +209,5 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K525](k/K525.md) | OPEN | no | fable, Dec 23 | read() EIO in the instant a silent member answers again |
 | [K526](k/K526.md) | OPEN | no | fable, Dec 23 | truncate() beyond the largest file size gives EIO, not EFBIG |
 | [K527](k/K527.md) | OPEN | no | fable, Dec 23 | rest of K501: older bytes over another mount's newer ones in a narrow window |
+| [K528](k/K528.md) | OPEN | no | fable, Dec 23 | an unanswered upload holds its whole ticket stream |
 | [K262](k/K262.md) | OPEN | yes | fable, Dec 23 | A read() beside writes of the same mount returns two versions in some runs; reopened. |

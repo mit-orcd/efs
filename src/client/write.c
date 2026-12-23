@@ -6677,6 +6677,7 @@ struct dcache_ent {
     uint64_t committed_seq; /* local PUT snapshot whose REPORT was accepted */
     /* K225: nonzero while the body holds a whole write() that no accepted REPORT covers: the first snapshot sequence
      * that includes it. Until then every byte of the chunk is this client's, also after a patch. */
+    uint8_t stop_told; /* K508: the stop has named this part */
     uint64_t whole_seq;
     uint64_t sent_whole; /* K225: this client's object that the next whole image rests on; 0: it goes UNCOND */
     /* K225: the oldest such image sent in a REPORT with no accepted answer since (object, snapshot, PUT sequence;
@@ -9412,8 +9413,8 @@ static void span_of(efs_ino_t ino, uint32_t ci, uint64_t bg, const uint64_t *own
 }
 
 /* D71/K217: a re-dirtied copy of the chunk that holds the lost byte would store given-up bytes above the size. Zeroes
- * this client's bytes from that byte on and ends its ranges there; how the entry is stored stays as it was, and a whole
- * image (an unconditional store sends all of it, patched or not) stays whole. 0: nothing of this client's is left below
+ * this client's bytes from that byte on and ends its ranges there; a partial body is stored as before, a whole image
+ * stops being one (K508, below). 0: nothing of this client's is left below
  * the byte, and the entry is left clean, to be discarded. Every PUT of a cached body asks this before it copies. Caller
  * holds the slot's mutex. */
 static int dcache_cut_at_lost(struct dcache_ent *e, uint32_t s)
@@ -9423,9 +9424,27 @@ static int dcache_cut_at_lost(struct dcache_ent *e, uint32_t s)
     if (lost <= base || lost - base >= e->wend || efs_writer_state_owned(e->writer))
         return 1;
     uint32_t cut = (uint32_t)(lost - base);
-    int whole = e->base_gen == EFS_CHUNK_BASE_UNCOND || !e->own, left = whole;
-    if (whole)
+    int left = 0;
+    if (e->base_gen != EFS_CHUNK_BASE_UNCOND && !e->own) {
         memset(e->data + cut, 0, e->len - cut);
+        left = 1;
+    } else if (e->base_gen == EFS_CHUNK_BASE_UNCOND) {
+        /* K508: cut, a whole image is no longer one. Stored with no condition it put zeros over what the store holds
+         * past the cut; so only [0, cut) is this mount's from here, and the rest comes from the fetched base. */
+        /* With a record and no whole write() pending, the record already says which bytes are this mount's. */
+        int all = !e->own || e->whole_seq;
+        memset(e->data + cut, 0, e->len - cut);
+        e->base_gen = 0;
+        e->have_base = 0;
+        e->whole_seq = 0;
+        if (e->own || (e->own = dcache_own_new(e->len))) {
+            if (all)
+                dcache_own_mark(e->own, 0, cut, 1);
+        } else { /* no record says which part is this mount's: none of it is stored */
+            efs_client_lost_note(e->ino, base, base + cut);
+            wb_error_record_lost(e->ino);
+        }
+    }
     if (e->own) {
         uint32_t a, n;
         for (uint32_t pos = cut; dcache_run(e->own, e->len, pos, &a, &n); pos = a + n)
@@ -9447,6 +9466,42 @@ static int dcache_cut_at_lost(struct dcache_ent *e, uint32_t s)
     }
     dcache_pin_release(e);
     return 0;
+}
+
+/* K508: the cause of the stop's discard; NULL before it. From then on no failed upload is put back as unsaved. */
+static const char *g_stop_discarded;
+
+/* Caller holds the slot mutex. The whole part is given up: named, claimed no further, body dropped. Put back, a newer
+ * body was cut at the lost byte and stored as a whole image with no condition: zeros over another mount's bytes. */
+static void dcache_give_up_at_stop(struct dcache_ent *e, const char *cause)
+{
+    uint64_t base = (uint64_t)e->ci * data_chunk_size();
+    uint32_t wend = e->wend ? e->wend : e->len, stored = e->stored_end < e->wend ? e->stored_end : e->wend;
+    if (!e->stop_told) { /* once per part, though several uploads of it may fail */
+        e->stop_told = 1;
+        fprintf(stderr, "force-discard ino=%llu ci=%u off=0 len=%u cause=%s\n", (unsigned long long)e->ino, e->ci, wend,
+                cause);
+        if (e->wend) /* K201: no later REPORT claims past what is given up here */
+            efs_client_lost_note(e->ino, base + (e->object_gen ? stored : 0), base + e->wend);
+    }
+    if (e->data && !efs_writer_state_owned(e->writer)) {
+        dcache_own_drop(e);
+        efs_buf_free(e->data, e->len);
+        e->data = NULL;
+        e->len = 0;
+        e->have_base = 0;
+    }
+}
+
+static int dcache_stop_refuses(struct dcache_ent *e)
+{
+    const char *cause = __atomic_load_n(&g_stop_discarded, __ATOMIC_ACQUIRE);
+    if (!cause)
+        return 0;
+    DTRACE(e, "stop-refused");
+    if (e->data || e->wend) /* a body evicted meanwhile still has unsaved bytes to name */
+        dcache_give_up_at_stop(e, cause);
+    return 1;
 }
 
 /* W3: steal one dirty (ino,ci) so the PUT can run on the write pipeline
@@ -9550,7 +9605,7 @@ static int dcache_steal_dirty_budgeted(efs_ino_t ino, uint32_t ci, uint8_t **cop
             efs_buf_free(copy, len);
             pthread_mutex_lock(mu);
             e = dcache_find(s, ino, ci);
-            if (e && e->ino == ino && e->ci == ci && e->data && !e->dirty) {
+            if (e && e->ino == ino && e->ci == ci && !e->dirty && !dcache_stop_refuses(e) && e->data) {
                 dcache_set_dirty(e, s);
                 dcache_note_dirty_bytes((int64_t)len);
             }
@@ -9572,7 +9627,7 @@ static int dcache_steal_dirty_budgeted(efs_ino_t ino, uint32_t ci, uint8_t **cop
             efs_buf_free(copy, len);
             pthread_mutex_lock(mu);
             e = dcache_find(s, ino, ci);
-            if (e && e->ino == ino && e->ci == ci && e->data && !e->dirty) {
+            if (e && e->ino == ino && e->ci == ci && !e->dirty && !dcache_stop_refuses(e) && e->data) {
                 dcache_set_dirty(e, s);
                 dcache_note_dirty_bytes((int64_t)len);
             }
@@ -9624,7 +9679,7 @@ static int dcache_steal_dirty_budgeted(efs_ino_t ino, uint32_t ci, uint8_t **cop
     if (held != EFS_OK) {
         pthread_mutex_lock(mu);
         e = dcache_find(s, ino, ci);
-        if (e && e->data && !e->dirty) {
+        if (e && !e->dirty && !dcache_stop_refuses(e) && e->data) {
             dcache_set_dirty(e, s);
             dcache_note_dirty_bytes((int64_t)len);
         }
@@ -9678,7 +9733,7 @@ static int dcache_flush_keep(efs_ino_t ino, uint32_t ci, uint8_t *copy,
             pthread_mutex_unlock(mu);
             return 1;
         }
-        if (e && e->ino == ino && e->ci == ci && e->data && !e->dirty) {
+        if (e && e->ino == ino && e->ci == ci && !e->dirty && !dcache_stop_refuses(e) && e->data) {
             dcache_set_dirty(e, s);
             dcache_note_dirty_bytes((int64_t)len);
             DTRACE(e, "keep-putfail");
@@ -10062,7 +10117,7 @@ static int dcache_flush_slot_inner_budgeted(uint32_t s, efs_ino_t only_ino, int 
                 pthread_mutex_lock(io);
                 pthread_mutex_lock(mu);
                 e = dcache_find(s, ino, ci);
-                if (e && !e->dirty) {
+                if (e && !e->dirty && !dcache_stop_refuses(e)) {
                     dcache_set_dirty(e, s);
                     dcache_note_dirty_bytes((int64_t)len);
                 }
@@ -10089,7 +10144,7 @@ static int dcache_flush_slot_inner_budgeted(uint32_t s, efs_ino_t only_ino, int 
                     continue;
                 }
                 e = dcache_find(s, ino, ci);
-                if (e && !e->dirty) {
+                if (e && !e->dirty && !dcache_stop_refuses(e)) {
                     dcache_set_dirty(e, s);
                     dcache_note_dirty_bytes((int64_t)len);
                 }
@@ -10204,7 +10259,9 @@ static int dcache_flush_slot_inner_budgeted(uint32_t s, efs_ino_t only_ino, int 
                 rc = prc;
             if (full) {
                 struct dcache_ent *back = dcache_find_meta(s, ino, ci);
-                if (back && !back->data) {
+                if (!back || dcache_stop_refuses(back)) {
+                    /* K508 */
+                } else if (!back->data) {
                     back->data = copy;
                     back->len = len;
                     dcache_set_dirty(back, s);
@@ -10215,14 +10272,15 @@ static int dcache_flush_slot_inner_budgeted(uint32_t s, efs_ino_t only_ino, int 
                     dcache_pin_add(back);
                     dcache_note_dirty_bytes((int64_t)len);
                     copy = NULL;
-                } else if (back && back->data && !back->dirty) {
+                } else if (!back->dirty) {
                     /* The full snapshot keeps its body; a refused PUT must
                      * still make it retryable. Never replace bytes a
                      * concurrent writer may own. */
                     dcache_set_dirty(back, s);
                     dcache_note_dirty_bytes((int64_t)back->len);
                 }
-            } else if (e->ino == ino && e->ci == ci && e->data && !e->dirty) {
+            } else if (e->ino == ino && e->ci == ci && !e->dirty && !dcache_stop_refuses(e) &&
+                       e->data) {
                 /* PUT failed: this slot is the only copy. Keep it dirty. */
                 dcache_set_dirty(e, s);
                 dcache_note_dirty_bytes((int64_t)len);
@@ -10726,6 +10784,7 @@ int efs_dcache_drain_pending(void)
 void efs_dcache_discard_dirty(const char *cause)
 {
     dcache_ensure();
+    __atomic_store_n(&g_stop_discarded, cause, __ATOMIC_RELEASE);
     for (uint32_t s = 0; s < DCACHE_SLOTS; ++s) {
         for (;;) { /* one entry per hold of the unit lock, which comes before the slot's: no REPORT shapes in between */
             struct dcache_ent *e;
@@ -10740,16 +10799,12 @@ void efs_dcache_discard_dirty(const char *cause)
             }
             efs_ino_t ino = e->ino;
             uint32_t ci = e->ci;
-            uint64_t at = 0, base = (uint64_t)ci * data_chunk_size(), end = e->wend ? base + e->wend : 0;
-            dcache_log_discard(e, cause);
-            if (e->wend) { /* K201: no later REPORT claims past what is given up here */
-                uint32_t stored = e->stored_end < e->wend ? e->stored_end : e->wend;
-                efs_client_lost_note(ino, base + (e->object_gen ? stored : 0), end);
-            }
+            uint64_t at = 0, end = e->wend ? (uint64_t)ci * data_chunk_size() + e->wend : 0;
             dcache_note_dirty_bytes(-(int64_t)e->len);
             dcache_dirty_unlink(e, s);
             e->dirty = 0;
             dcache_pin_release(e);
+            dcache_give_up_at_stop(e, cause);
             pthread_mutex_unlock(dcache_mu(s));
             if (unit_kill(ino, ci, &at, &end) && end) /* and a unit goes from its first byte */
                 efs_client_lost_note(ino, at, end);

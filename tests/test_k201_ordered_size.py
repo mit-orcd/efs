@@ -47,7 +47,7 @@ product += src[a:src.index('};', a) + 3] + fn('cut_carried_cmp')
 product += '\n'.join(fn(n) for n in (
     'report_owed_find', 'report_owed_unlink', 'efs_client_append_reserved', 'efs_client_append_closed',
     'report_owed_keep', 'report_owed_claim', 'dcache_written_end', 'report_written_end', 'report_hold_file', 'dcache_unpublished_at',
-    'dcache_unpublished_from', 'report_cut_files', 'report_size_hash', 'report_claim_sizes', 'efs_dcache_discard_dirty', 'efs_dcache_discards',
+    'dcache_unpublished_from', 'report_cut_files', 'report_size_hash', 'report_claim_sizes', 'dcache_give_up_at_stop', 'efs_dcache_discard_dirty', 'efs_dcache_discards',
     'dcache_forget_images', 'dcache_given_up_drop', 'shared_take_back_chunk', 'efs_dcache_taken_back_pending', 'dcache_identity_abandon',
     'dcache_unpublished', 'report_drop_chunk', 'report_drop_rest', 'report_units_remark',
     'unit_find', 'unit_chunk_state', 'unit_empty', 'unit_kill', 'report_cut_units', 'unit_retire_dead',
@@ -106,7 +106,7 @@ code = r'''
 #define DCACHE_SHARDS 2u
 struct report_held {efs_ino_t ino; uint32_t ci; int gone; int first;};
 struct unit_sent {efs_ino_t ino; uint32_t lo, hi; uint64_t version;};
-struct dcache_ent {efs_ino_t ino; uint32_t ci, len, wend, stored_end, snapshots; int dirty, pin_held, stalled; void *writer; uint8_t *data;
+struct dcache_ent {efs_ino_t ino; uint8_t stop_told; uint64_t whole_seq; uint32_t ci, len, wend, stored_end, snapshots; int dirty, pin_held, stalled; void *writer; uint8_t *data;
  uint8_t room_noted;
  uint64_t object_delegation_grant, object_gen, object_seq, snap_seq, committed_object, committed_seq, given_up_seq; unsigned char taken_back; struct dcache_ent *next;
  efs_node_id_t object_nodes[EFS_NUM_FRAGMENTS]; uint8_t object_cks[EFS_NUM_FRAGMENTS][EFS_SUM_SIZE];
@@ -123,8 +123,9 @@ static struct dcache_ent *dcache_find_meta(uint32_t s,efs_ino_t ino,uint32_t ci)
 static uint64_t data_chunk_size(void){return CS;}
 static int efs_writer_state_owned(const void *w){return w!=NULL;}
 static void dcache_ensure(void){}
-static void dcache_log_discard(const struct dcache_ent *e,const char *c){(void)e;(void)c;}
 static void dcache_note_dirty_bytes(int64_t d){(void)d;}
+static const char *g_stop_discarded;
+static void efs_buf_free(void *p,uint32_t n){(void)n;free(p);}
 static void dcache_dirty_unlink(struct dcache_ent *e,uint32_t s){(void)e;(void)s;}
 static void dcache_pin_release(struct dcache_ent *e){if(e->pin_held&&!e->stalled&&!e->snapshots)e->pin_held=0;}
 static pthread_mutex_t g_epoch_mu[64];
