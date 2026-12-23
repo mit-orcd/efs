@@ -5,15 +5,17 @@
 #   env: CELL_MOUNT (fcstor006), CELL_SERVERS ("fcstor008 fcstor009 fcstor010"), CELL_SLOT (13, a data slot this run may
 #        use on all four hosts), CELL_TRANSPORT=tcp|rdma (rdma only with CELL_RDMA_OK=1, on Mike's word),
 #        CELL_OLD_TREE (built 1.0 tree on the shared disk), CELL_NET_DEV (the server hosts' device for that transport)
-# It starts and returns; the result is the one line "RESULT p8|p9 COMMIT passed|failed" in result.txt, whose path it prints.
+# It starts and returns, so exit 0 means STARTED, not passed; the result is the one line "RESULT p8|p9 COMMIT passed|failed" in result.txt, whose path it prints.
 # Limits: written for the fcstor layout (/data1/NN slots, mounts under /tmp/efs/mounts, ens10f0np0 and ibs1f0); parts 8
 # and 9 use the same ports, so do not run both on the same hosts at once. The 1.0 tree default is a kept build: do not remove it.
 # Steps and checks are cell.py's; each ends "STEP name PASS|FAIL".
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-coord=$(cd "$(git -C "$here" rev-parse --git-common-dir)/.." && pwd)/.claude/coord-scripts
+# the repository: CELL_REPO, else where this file is, else the current directory (p8.sh runs an extracted copy)
+repo=${CELL_REPO:-$here}; git -C "$repo" rev-parse --git-dir >/dev/null 2>&1 || repo=$PWD
+coord=$(cd "$repo" && cd "$(git rev-parse --git-common-dir)/.." && pwd)/.claude/coord-scripts
 O=$coord/orcd
-part=${1:?usage: gate.sh 8|9 COMMIT}; full=$(git -C "$here" rev-parse --verify "${2:?usage: gate.sh 8|9 COMMIT}^{commit}")
+part=${1:?usage: gate.sh 8|9 COMMIT}; full=$(git -C "$repo" rev-parse --verify "${2:?usage: gate.sh 8|9 COMMIT}^{commit}")
 c=${full:0:12}
 : "${CLAUDE_CODE_HOST_SESSION_ID:?the session id, for checkout.sh}"
 mnt=${CELL_MOUNT:-fcstor006}; read -r -a srv <<<"${CELL_SERVERS:-fcstor008 fcstor009 fcstor010}"
