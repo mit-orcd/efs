@@ -27,8 +27,19 @@ static void ll_reply_err(fuse_req_t req, int err, const char *call)
 }
 #define fuse_reply_err(req, err) ll_reply_err(req, err, __func__)
 
-/* K465: one request's metadata calls share one end. Scoped around the handler's work, left before the reply. */
-#define LL_REQUEST(q) struct efs_request_end q __attribute__((cleanup(efs_request_end_leave))); efs_request_end_enter(&q)
+/* K465: one request's metadata calls share one end, and a SIGKILL, no other signal, ends their waits. Scoped around
+ * the handler's work: left before the reply, which frees req, and before a parked call is handed on. follow_only: the
+ * RPCs keep the bounds of a caller without a scope. A dying caller never sees the errno, so none is turned into
+ * EINTR. */
+struct ll_request { struct efs_request_end end; struct efs_wait_scope scope; };
+static void ll_request_leave(struct ll_request *q)
+{
+    (void)fuse_interrupt_end(0);
+    efs_wait_scope_leave(&q->scope);
+    efs_request_end_leave(&q->end);
+}
+#define LL_REQUEST(q) struct ll_request q __attribute__((cleanup(ll_request_leave))); efs_request_end_enter(&q.end); \
+    efs_wait_scope_enter(&q.scope, 0); q.scope.follow_only = 1; fuse_kill_watch()
 
 void ll_lookup(fuse_req_t req, fuse_ino_t parent, const char *name)
 {

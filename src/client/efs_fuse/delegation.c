@@ -1434,11 +1434,15 @@ static void run_attr_step(struct pending_attr *p, int stop)
     p->wakes = attr_wakes[p->barrier.ino % DELEG_BUCKETS];
     pthread_mutex_unlock(&mu);
     int rc;
-    int interrupted = !stop && fuse_req_interrupted(p->req);
+    t_req = p->req;
+    fuse_kill_watch(); /* K465: SIGWINCH is no reason for stat() to fail; an interrupt already sent calls it at once */
+    int interrupted = !stop && efs_wait_cancelled();
     if (stop || interrupted || efs_wait_now_ms() >= until)
         rc = EFS_ERR_NO_QUORUM;
     else
         rc = metadata_step(&p->barrier, 1, &p->seen, &w, &p->last);
+    (void)fuse_interrupt_end(0);
+    t_req = NULL;
     p->moved = w.seen_ms;
     efs_client_rpc_set_deadline_ms(previous);
     uint64_t rewalk_until = efs_wait_until(&w, NULL);
@@ -1891,7 +1895,8 @@ int efs_metadata_local(struct efs_metadata_barrier *b, const struct efs_inode *r
 
 int efs_metadata_interrupted(void)
 {
-    return t_req && fuse_req_interrupted(t_req);
+    /* K465: inside a request only a kill counts (its watch asks): no handled signal ends a stat() or an open(). */
+    return t_req && fuse_req_interrupted(t_req) && (!efs_request_end_ms() || efs_wait_cancelled());
 }
 
 /* K329: a read admits its session inside a wait scope. Without one the admission gave up after 8 tries and

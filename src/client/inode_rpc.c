@@ -4593,7 +4593,9 @@ static int rpc_past_deadline(void)
 
 int efs_client_rpc_past_deadline(void)
 {
-    return rpc_past_deadline();
+    /* K465: inside a request a killed caller's time is up: its RPCs already send nothing, so a retry loop above them
+     * that looked only at the clock would spin to the deadline. */
+    return rpc_past_deadline() || (efs_request_end_ms() && efs_wait_cancelled());
 }
 
 int efs_client_rpc_too_late(uint64_t *left_ms)
