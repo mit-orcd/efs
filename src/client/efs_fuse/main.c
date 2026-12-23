@@ -951,15 +951,6 @@ static int efs_fuse_bootstrap_body(const char **nodes, uint32_t node_count)
     printf("export id=%u name=%s\n", g_client.export_id,
            g_client.export.name[0] ? g_client.export.name : g_client.export_name);
     {
-        /* K387's start rule: a mount has started only with a connection to every member that is not down. */
-        efs_node_id_t unheld = efs_client_hold_members((uint64_t)(g_boot_deadline_ms - EFS_BOOT_MARGIN_MS));
-        if (unheld) {
-            fprintf(stderr, "efs-fuse: node %u is at its connection limit or restarting: no connection to it within "
-                    "the start bound. Try the mount again later.\n", unheld);
-            return 1;
-        }
-    }
-    {
         /* Post-step-11 there is no bootstrap table fetch: the staging table
          * starts empty and fills on demand (client-cache Part A bounds it
          * to EFS_CLIENT_META_MB). Print cache occupancy, not a table scan. */
@@ -1428,6 +1419,19 @@ static int efs_fuse_main_mt(int argc, char *argv[], const char **nodes, uint32_t
         for (unsigned i = 0; i < EFS_OPID_UUID_LEN; i++)
             snprintf(hex + 2 * i, 3, "%02x", g_client.opid_uuid[i]);
         printf("session uuid=%s epoch=%u\n", hex, g_client.opid_epoch);
+    }
+    {
+        /* K387's start rule: a mount has started only with a connection to every member that is not down. */
+        efs_net_set_deadline_ms((uint64_t)g_boot_deadline_ms);
+        efs_node_id_t unheld = efs_client_hold_members((uint64_t)(g_boot_deadline_ms - EFS_BOOT_MARGIN_MS));
+        efs_net_set_deadline_ms(0);
+        if (unheld) {
+            fprintf(stderr, "efs-fuse: node %u is at its connection limit or restarting: no connection to it within "
+                    "the start bound. Try the mount again later.\n", unheld);
+            fflush(stderr);
+            ret = 1;
+            goto out;
+        }
     }
     fflush(stdout);
 
