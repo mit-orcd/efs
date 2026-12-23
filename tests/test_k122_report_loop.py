@@ -40,6 +40,8 @@ helpers = src[a:src.index('\n};', a)+3] + '\n'
 helpers += '\n'.join(fn(n) for n in ('report_streak_cmp', 'report_streak_find',
     'report_streak_same', 'report_streak_note', 'report_rec_stuck',
     'report_round_sig', 'report_view_mix', 'report_no_progress'))
+if 'report_rec_lost_alone(' in src:  # K514
+    helpers = helpers.replace('static void report_streak_note', fn('report_rec_lost_alone') + '\nstatic void report_streak_note', 1)
 # Absent from the pinned baseline of scripts/evidence/k122/report_loop_mutants.py.
 helpers_k171 = '\n'.join(fn(n) for n in ('own_wait_expired', 'report_snap_live', 'report_applied', 'report_waits_on_epoch')
                          if n + '(' in src)
@@ -88,6 +90,8 @@ static __attribute__((unused)) void meta_flush_enqueue_in(efs_ino_t i, unsigned 
 struct unit_sent {efs_ino_t ino; uint32_t lo, hi;}; struct report_held {efs_ino_t ino; uint32_t ci; int gone;};
 /* K188: a second file whose records all applied earlier (two), maybe with a unit held back (holds). */
 static int two,holds;
+static int own_base,stuck,stuck_at,unit_rounds,own_span; /* K514: the rebuilt record is on row 7, the table shows 10 (its own loss), or 7
+ * for the first unit_rounds replays: those rounds were lost with its unit */
 static struct {struct efs_export export; int export_id;} g_client;
 static uint64_t now, deadline;
 static int mode, sends, replays, pauses, resolves, remarks, releases, drops, commits, freed;
@@ -141,7 +145,7 @@ static int report_send_records(struct efs_chunk_rec *r,uint32_t n,struct efs_ino
   now=deadline;if(caller_deadline)caller_deadline=deadline+=100;return EFS_ERR_BUSY;}
  /* K188: a rebuilt round claims the end of what it carries, as of that rebuild. */
  if(HAS_CLAIM && replays && n)assert(i[0].size==written(r[n-1].chunk_index));
- if(!land)assert((int)n==(mode==5 && sends ? 0 : expected_cn));
+ if(!land)assert((int)n==((mode==5 && sends) || stuck ? 0 : expected_cn));
  if(scoped)assert(deadline==caller_deadline);             /* nothing narrower */
  if(n)assert(r[0].ino==7);sends++;now+=send_ms;
  /* A dead exit is diagnosed by a bounded number of sends, not a hang. */
@@ -166,7 +170,7 @@ static int report_replay_snapshot(struct dirty_snap *d,efs_ino_t ino,struct efs_
 static void report_snapshot_lock(efs_ino_t i){(void)i;assert(!lock_depth++);}
 static void report_snapshot_unlock(efs_ino_t i){(void)i;assert(!--lock_depth);}
 int efs_export_get_chunk(struct efs_export *e,efs_ino_t ino,uint32_t ci,struct efs_chunk_entry *ce){
- (void)e;(void)ino;(void)ci;memset(ce,0,sizeof(*ce));ce->generation=10;
+ (void)e;(void)ino;(void)ci;memset(ce,0,sizeof(*ce));ce->generation=own_base && replays<=unit_rounds?7:10;
  if(mode==1)ce->delta_seq=replays;return 0;
 }
 /* K224: write.c's locked table read; the locking is test_report_snapshot_locks.py's. */
@@ -175,7 +179,7 @@ static __attribute__((unused)) int report_get_chunk(efs_ino_t only,efs_ino_t ino
 static void putid_drop(efs_ino_t i,uint32_t c,uint64_t s){(void)i;(void)c;(void)s;assert(0);}
 static uint64_t dcache_base_gen_of(efs_ino_t i,uint32_t c,int x){(void)i;(void)c;(void)x;return EFS_CHUNK_BASE_UNCOND;}
 static int report_fill_owned(efs_ino_t i,uint32_t c,struct efs_chunk_rec *r,uint64_t *s,const efs_node_id_t *n){
- (void)i;(void)c;(void)n;if(mode==5 && replays)return 0;r->chunk_generation=20;r->put_seq=30;*s=30;r->publish_epoch=epoch_script?100+(uint64_t)(epoch_script[replays-1<(int)strlen(epoch_script)?replays-1:(int)strlen(epoch_script)-1]-'0'):epoch_on?100+(uint64_t)replays*epoch_step:0;return 1;
+ (void)i;(void)c;(void)n;if(mode==5 && replays)return 0;r->chunk_generation=20;r->put_seq=30;*s=30;if(own_base)r->base_gen=7;if(own_span)r->delta_len=10;r->publish_epoch=epoch_script?100+(uint64_t)(epoch_script[replays-1<(int)strlen(epoch_script)?replays-1:(int)strlen(epoch_script)-1]-'0'):epoch_on?100+(uint64_t)replays*epoch_step:0;return 1;
 }
 static void cbase_apply(struct efs_chunk_rec *r){(void)r;}
 static __attribute__((unused)) uint64_t dcache_written_end(efs_ino_t i,uint32_t c){assert(i==7);return written(c);}
@@ -191,8 +195,8 @@ struct cut_carried;
 static __attribute__((unused)) uint64_t dcache_unpublished_from(efs_ino_t i,uint64_t from,uint64_t upto,
  const struct cut_carried *car,uint32_t n){(void)i;(void)from;(void)upto;(void)car;(void)n;return UINT64_MAX;}
 static __attribute__((unused)) void efs_client_published_raise(efs_ino_t i,uint64_t size){(void)i;(void)size;}
-static uint64_t wb_error_record_add(efs_ino_t i){(void)i;assert(0);return 0;}
-static int dcache_identity_abandon(efs_ino_t i,uint32_t c,uint64_t g,uint64_t s){(void)i;(void)c;(void)g;(void)s;assert(0);return 0;}
+static uint64_t wb_error_record_add(efs_ino_t i){(void)i;assert(own_base);stuck++;stuck_at=sends;return 1;}
+static int dcache_identity_abandon(efs_ino_t i,uint32_t c,uint64_t g,uint64_t s){(void)i;(void)c;(void)g;(void)s;assert(own_base);return 1;}
 static void wb_error_record_discarded(efs_ino_t i,uint64_t a){(void)i;(void)a;assert(0);}
 static void putid_drop_snapshot(efs_ino_t i,uint32_t c,uint64_t g,uint64_t s){(void)i;(void)c;(void)g;(void)s;drops++;}
 static int report_units_shape(struct efs_chunk_rec *r,uint64_t *s,uint32_t *cn,struct unit_sent **u,uint32_t *un,struct report_held **h,uint32_t *hn){
@@ -236,7 +240,8 @@ static int run_loop(void){
  struct efs_wait *applied=scoped?&own_wait:NULL;
  assert(expected_cn<=8);
  struct dirty_snap ds={.ino_count=two?2:1,.chunk_count=expected_cn,.chunk_inos=inos,.chunk_idxs=idxs};
- struct efs_chunk_rec *crecs=calloc(8,sizeof(*crecs));uint64_t *cseq=calloc(8,sizeof(*cseq));
+ struct efs_chunk_rec *crecs=calloc(8,sizeof(*crecs));uint64_t *cseq=calloc(8,sizeof(*cseq)+sizeof(struct report_streak));
+ struct report_streak *judged=(struct report_streak *)(cseq+8);uint32_t nj=0;
  struct efs_ino_size_rec *irecs=calloc(2,sizeof(*irecs));uint32_t cn=expected_cn,in=two?2:1;
  uint64_t cap[2]={UINT64_MAX,UINT64_MAX},*icap=cap;(void)icap;irecs[1].ino=9;
  for(uint32_t k=0;k<cn;k++){crecs[k].ino=7;crecs[k].chunk_index=k;crecs[k].chunk_generation=20;crecs[k].put_seq=30;
@@ -250,7 +255,7 @@ static int run_loop(void){
 static void reset(int m,int cn){replay_result=EFS_OK;mode=m;expected_cn=cn;now=1000;deadline=0;reply_at=0;
  sends=replays=pauses=resolves=remarks=releases=drops=commits=freed=lock_depth=0;
  aborts=busy_after=0;sent_seq=0;epoch_on=epoch_step=cancel_at=signal_at=0;epoch_script=NULL;
- scoped=replay_ms=land=resolve_rc=two=holds=background=wanted_from=wanted_in_pause=marked=0;waited_ms=0;send_ms=1;caller_deadline=resolve_deadline=resolve_at=landed_at=0;
+ own_base=stuck=unit_rounds=own_span=scoped=replay_ms=land=resolve_rc=two=holds=background=wanted_from=wanted_in_pause=marked=0;waited_ms=0;send_ms=1;caller_deadline=resolve_deadline=resolve_at=landed_at=0;
  memset(&own_wait,0,sizeof(own_wait));}
 /* The same run inside a wait scope, under a caller's deadline (0 none). */
 static int run_scoped(uint64_t outer){
@@ -429,6 +434,15 @@ int main(void){
  reset(9,3);background=1;script="AASAAAAA";assert(run()==EFS_ERR_BUSY && sends==4 && replays==1);
  /* The lookup's own resend told "aborted": handled as STALE, the snapshot replayed. */
  reset(3,1);resolve_rc=EFS_ERR_REPORT_ABORTED;assert(run()==EFS_ERR_STALE && resolves==1 && replays==1 && !commits);
+ }
+ /* K500/K514 through the real loop and its real rebuild, for a record without a span (a whole write() replayed once
+  * is one: it carries its upload's base) and for a span record. The view moves every round. */
+ for(int span=0;span<2;span++){
+  /* loses on its own every round: given up after two such rounds. The first round here carries no verdict, as one
+   * built on its own base, so the give-up is at the rebuild after the third */
+  reset(1,1);own_base=1;own_span=span;reply_at=8;run();assert(stuck==1 && stuck_at==3 && sends<8 && drops);
+  /* two rounds lost with its unit, then the row moves: nothing was its own loss, it is sent again and applies */
+  reset(1,1);own_base=1;own_span=span;unit_rounds=2;reply_at=4;assert(run()==EFS_OK && sends==4 && !stuck && commits==1);
  }
  /* An applied publication is the operation's progress; inode records alone are not. */
  assert(stamped(0,1)>=5000);
