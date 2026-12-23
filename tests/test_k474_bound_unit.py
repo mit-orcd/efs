@@ -148,7 +148,8 @@ with tempfile.TemporaryDirectory(prefix='efs-k474b-') as d:
     p = Path(d) / 't.c'
     p.write_text(code)
     exe = p.with_suffix('')
+    clang = 'clang' in subprocess.run(['cc', '--version'], capture_output=True, text=True).stdout
     subprocess.run(shlex.split('cc') + cflags() + ['-std=gnu11', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function',
-                   '-pthread', '-I' + str(root), '-I' + str(root / 'include'), '-I' + str(root / 'src/client'),
+                   '-pthread'] + ([] if clang else ['-Wno-tsan']) + ['-I' + str(root), '-I' + str(root / 'include'), '-I' + str(root / 'src/client'),
                    str(p), str(root / 'src/common/common.c'), '-o', str(exe)], check=True)
     subprocess.run(wrap() + [str(exe)], check=True, timeout=timeout(60))
