@@ -98,6 +98,13 @@ Yes, for the window of numbers. No code was changed or tried.
   nodes per mount). It also counts against the unlock, which must never need a
   place that only waiters can give back.
 
+## What this means for part 1 (by reading, not tried)
+
+- Letting a 17th blocking `flock()` wait for a place, as `fcntl()` does, leaves
+  item 1 as it is: the unlock is still refused while 16 wait.
+- Waiters that wait instead of failing each hold a worker, so `flock()` would
+  then reach the mount-wide stop at 128 that it cannot reach today.
+
 ## K228's Owed line
 
 - "33 waiters stall the mount (measured)": not so on these trees. It was
