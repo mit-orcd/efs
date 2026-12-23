@@ -514,9 +514,13 @@ With one of three members full, a `write()` is then stored on two at once and re
 
 The shape that showed the slowdown: 12 mounts x 8 writers, default cap and cap 128, alternating with the base, five rounds: slowest `open()`, `stat()`, `fsync()` per round, failed calls, refused mounts.
 
-### 10.5 As built (Dec 23, `claude/fix-k387`; mounted runs and the 10.4 gate not run)
+### 10.5 Ruled and built (Dec 23; stands above 10.1 and 10.2 where they differ)
 
-- Built: 10.1 (`node_cache.c`), the voter walk and cached routes (`inode_rpc.c`), the PUT row (`write.c`).
-- Differs from 10.2: a `NOT_PRIMARY` answer that named a member still waits for that member (asking another voter could bounce the call until EBUSY); the receipt query is unchanged and waits as before.
-- The PUT waits when fewer than two members can store a copy (acknowledged, or neither down nor at its cap), with the same helper for a silent member, and does not count that attempt.
-- Not built: the `read()` fetch and `COMMIT` rows (`read.c`, `data_commit.c`), so a `read()` or `fsync()` can still wait for a member at its cap with another able to serve it.
+- One checkout. `efs_client_conn_get` never waits for a member at its cap: a free held connection, else it queues for a busy held one as for a busy pool, else (none held) `NULL` at once, uncounted, no mark. No second checkout.
+- One dial a second per member and mount while it stays full, by the background probe, shared by all callers. A dial that gets through, or a refused or silent one, ends the state.
+- Only a caller short of two members waits, in `efs_client_nodes_wait_answer`, which watches full members for a `write()` and a `read()`. The PUT does (`write.c`), before it counts an attempt.
+- Held connections are kept for a full member only (not for a silent one). A dead one is removed where it is found: the failed one by its user (`efs_client_conn_drop`), an idle one by the peer check at its next checkout.
+- `inode_rpc.c` is unchanged: the voter walk passes over a full voter because the checkout returns at once (`tests/test_k387_voter_walk.py`, which stubs the checkout). `read.c` (K473) and `data_commit.c` (D166) are unchanged.
+- Units: `test_node_waiter_cut.py dial_closed*` and `full_flush` (64 waiting callers: `dial_closed_wait`), red on `afccb6613`'s `node_cache.c`.
+
+Owed, not shown: the metadata retry when the named target or every voter is full (16 tries, one walk per period); whether `APPEND` must reach the leader; a packed `read()` short of two, which retries at once without the helper (`read.c`, its `recovered` flag); what a new mount dials in its first second; degraded stripes and dials per second beside the base; the free-slot preference (its own commit); the live cells (K106, K109, one member killed) and the 10.4 gate.

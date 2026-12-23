@@ -186,7 +186,7 @@ code=r'''
 #include <unistd.h>
 struct efs_client g_client;
 static int64_t monotonic_ms(void);
-enum{SILENT,ANSWER,CLOSED};static int closing; /* K387: the member closes every dial unanswered */static int mode,declares,gated;static int64_t deadline_abs;
+enum{SILENT,ANSWER,CLOSED};static _Atomic int closing; /* K387: the member closes every dial unanswered */static _Atomic int mode;static int declares,gated; /* a probe thread reads what a case sets */static int64_t deadline_abs;
 static sem_t entered,go;static pthread_t runner;
 #define DECLARES __atomic_load_n(&declares,__ATOMIC_SEQ_CST)
 static int peer[2];static int refuse,mark_in_connect,late_answer,queued,slot_waits;static int64_t connect_mark;static __thread int mine; /* a test thread: any other is the background probe */
@@ -201,7 +201,7 @@ int efs_rdma_available(void){return 0;}
 int efs_rdma_client_upgrade(struct efs_conn *c){(void)c;return 0;}
 int efs_conn_send_msg(struct efs_conn *c,uint8_t t,const void *b,uint32_t n){(void)c;(void)t;(void)b;(void)n;return 0;}
 int efs_conn_recv_msg(struct efs_conn *c,uint8_t *t,void **p,uint32_t *n){char x;if(recv(c->fd,&x,1,0)!=1)return -1;*t=0;*p=NULL;*n=0;return 0;}
-static int probe_dials,reply_in_declare; /* probe connects that succeed; a reply on another conn lands during a declaration */
+static _Atomic int probe_dials;static int reply_in_declare; /* probe connects that succeed; a reply on another conn lands during a declaration */
 int efs_connect_tcp(const char *h,uint16_t p){if(closing){int sv[2];assert(!socketpair(AF_UNIX,SOCK_STREAM,0,sv));if(closing==2)assert(write(sv[0],"x",1)==1); /* unread at its close: a reset */close(sv[1]);peer[1]=-1;return sv[0];}
  if(!mine){sem_post(&probed);if(probe_dials<=0){errno=ECONNREFUSED;return -1;} /* a probe here only has to be seen starting */
  probe_dials--;assert(!socketpair(AF_UNIX,SOCK_STREAM,0,peer));return peer[0];}
