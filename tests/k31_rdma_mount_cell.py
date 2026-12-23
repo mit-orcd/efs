@@ -18,7 +18,9 @@ member addresses, <mnt-a>/<mnt-b> two mount paths):
 Usage: k31_rdma_mount_cell.py MOUNT [MOUNT2] [--run-tag TAG]
   MOUNT2, if given, reads the payload back through a second mount.
 The qualification suite supplies --rdma-dev to require active hardware and
-two live, daemonized mounts configured for strict RDMA. Exit 77 is NOTRUN.
+two live, daemonized mounts configured for strict RDMA. Hardware port
+counters must account for at least the payload size during the write/fsync
+and the read through the peer mount. Exit 77 is NOTRUN.
 """
 import argparse
 import hashlib
@@ -56,12 +58,41 @@ def read_all(path):
         os.close(fd)
 
 
-def rdma_mounts(device, paths):
+def rdma_ports(device):
     hca = Path('/sys/class/infiniband') / device
-    if not (hca / 'device').exists() or not any(
-            state.read_text().startswith('4: ACTIVE') for state in hca.glob('ports/*/state')):
+    ports = sorted(state.parent for state in hca.glob('ports/*/state')
+                   if state.read_text().startswith('4: ACTIVE'))
+    if not (hca / 'device').exists() or not ports:
         result('NOTRUN', reason=f'no active hardware RDMA device {device}')
+    try:
+        port_data_bytes(ports, 'port_xmit_data')
+        port_data_bytes(ports, 'port_rcv_data')
+    except (OSError, ValueError) as exc:
+        result('NOTRUN', reason=f'hardware RDMA data counters unavailable on {device}: {exc}')
+    return ports
 
+
+def port_data_bytes(ports, counter):
+    # Linux InfiniBand port data counters count 32-bit words.
+    return {port.name: 4 * int((port / 'counters' / counter).read_text()) for port in ports}
+
+
+def measure_port_data(ports, counter, previous=None):
+    try:
+        current = port_data_bytes(ports, counter)
+    except (OSError, ValueError) as exc:
+        fail('sample hardware RDMA data counter', exc, counter=counter)
+    if previous is None:
+        return current
+    deltas = {port: current[port] - previous[port] for port in current}
+    if any(delta < 0 for delta in deltas.values()) or max(deltas.values()) < SIZE:
+        fail('verify hardware RDMA data counter delta', None, counter=counter,
+             before_bytes=previous, after_bytes=current, delta_bytes=deltas,
+             expected_min_bytes_on_one_port=SIZE)
+    return deltas
+
+
+def rdma_mounts(device, paths):
     # Use the same mount table and process identity helpers as client.sh.
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
     from client_processes import canonical, mounts, owned_processes, stat_fields
@@ -103,11 +134,13 @@ def main():
     args = parser.parse_args()
     mnt, mnt2 = args.mount, args.peer_mount
     clients = {}
+    ports = []
     if args.rdma_dev:
         if '/' in args.rdma_dev or args.rdma_dev in ('.', '..'):
             parser.error('--rdma-dev must be an HCA name')
         if not mnt2 or os.path.realpath(mnt) == os.path.realpath(mnt2):
             parser.error('--rdma-dev needs two distinct mounts')
+        ports = rdma_ports(args.rdma_dev)
         clients = rdma_mounts(args.rdma_dev, (mnt, mnt2))
     name = '%s-%d' % (args.run_tag, os.getpid())
 
@@ -134,6 +167,7 @@ def main():
     seed = hashlib.sha256(name.encode()).digest()
     data = (seed * (SIZE // len(seed) + 1))[:SIZE]
     path = os.path.join(d, 'payload.bin')
+    tx_before = measure_port_data(ports, 'port_xmit_data') if ports else {}
     try:
         fd = os.open(path, os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o644)
     except OSError as e:
@@ -152,10 +186,14 @@ def main():
     finally:
         os.close(fd)
 
+    tx_delta = measure_port_data(ports, 'port_xmit_data', tx_before) if ports else {}
     digest = hashlib.sha256(data).hexdigest()
     readers = [('mount1', mnt)] + ([('mount2', mnt2)] if mnt2 else [])
     seen = {}
+    rx_delta = {}
     for label, root in readers:
+        if ports and label == 'mount2':
+            rx_before = measure_port_data(ports, 'port_rcv_data')
         p = os.path.join(root, name, 'payload.bin')
         try:
             got = read_all(p)
@@ -166,13 +204,17 @@ def main():
         if got != data:
             first = next(i for i in range(SIZE) if got[i] != data[i])
             fail('read-back(%s)' % label, None, path=p, first_diff_offset=first, bytes_read=len(got))
+        if ports and label == 'mount2':
+            rx_delta = measure_port_data(ports, 'port_rcv_data', rx_before)
         seen[label] = hashlib.sha256(got).hexdigest()
 
     proof = {}
     if args.rdma_dev:
         if rdma_mounts(args.rdma_dev, (mnt, mnt2)) != clients:
             fail('verify original RDMA clients still serving', None, clients=clients)
-        proof = dict(rdma_dev=args.rdma_dev, daemon_pids=clients)
+        proof = dict(rdma_dev=args.rdma_dev, daemon_pids=clients,
+                     rdma_write_xmit_delta_bytes=tx_delta,
+                     rdma_peer_read_rcv_delta_bytes=rx_delta)
     result('PASS', dir=d, bytes=SIZE, sha256=digest, readback=seen, **proof)
 
 

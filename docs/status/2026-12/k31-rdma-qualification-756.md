@@ -94,7 +94,7 @@ were preserved.
 ## Retained paths
 
 - Shared ORCD scratch `/home/erbmi1/orcd/scratch/efs/k31-756-01a2a398`
-  (resolved as `/orcd/scratch/orcd/001/erbmi1/efs/k31-756-01a2a398)).
+  resolves to `/orcd/scratch/orcd/001/erbmi1/efs/k31-756-01a2a398`.
   Includes both build receipts, per-screen logs and status files, fixture
   description, qualification report under `qualify/` and each budget log
   and status file.
