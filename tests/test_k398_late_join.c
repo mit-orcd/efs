@@ -70,29 +70,31 @@ int main(void)
            EFS_GATE_DISPATCH);
 
     puts("-- f: a joiner without an identity");
-    /* every storage message that writes or deletes; the client metadata ones are refused until the member forms */
-#define M(t) {EFS_MSG_##t, #t}
-    static const struct { uint8_t type; const char *name; } writes[] = {
-        M(PUT_CHUNK), M(REBUILD_PUT), M(PUT_SEGMENT), M(DATA_COMMIT), M(DATA_PROVE), M(PUT_ORPHAN_DELETE),
-        M(GC_INODE_BATCH), M(GC_SEGMENT_BATCH), M(GC_FRAG_BATCH), M(PACK_COMPACT), M(SHRINK_QUOTA),
-        M(STORAGE_SESSION_FENCE), M(RAFT), M(RAFT_MKFS), M(RAFT_RESYNC), M(RAFT_STEP_DOWN)};
-#undef M
+    /* The ruling: an allow list of six kinds; every other kind is refused, also one nobody has listed yet. So
+     * the walk is over all 256 values, not over names. CLIENT_HELLO is the declaration itself and a retired id has
+     * no handler. Gate level only: the handlers behind it are not run; its identity arrives in the reply to its
+     * own HELLO, not inbound. */
+    static const uint8_t served[] = {EFS_MSG_HEARTBEAT, EFS_MSG_HELLO, EFS_MSG_STATUS, EFS_MSG_VERSION,
+                                     EFS_MSG_RAFT_STATUS, EFS_MSG_MEMBERSHIP_READ};
     efs_declare_member(0);
     struct peer early;
     open_peer(&early, 7, EFS_HELLO_F_SERVER);
-    for (unsigned i = 0; i < sizeof writes / sizeof writes[0]; i++) {
-        char what[80];
-        snprintf(what, sizeof what, "%s on a joiner with no identity", writes[i].name);
-        expect(what, frame(&early, writes[i].type), EFS_GATE_REFUSE);
+    int wrong = 0, walked = 0;
+    for (unsigned t = 0; t < 256; t++) {
+        if (t == EFS_MSG_CLIENT_HELLO || EFS_MSG_IS_RETIRED(t))
+            continue;
+        int want = EFS_GATE_REFUSE;
+        for (unsigned i = 0; i < sizeof served; i++)
+            if (served[i] == t)
+                want = EFS_GATE_DISPATCH;
+        walked++;
+        if (frame(&early, (uint8_t)t) != want) {
+            printf("    kind %u is %s\n", t, want == EFS_GATE_REFUSE ? "served" : "refused");
+            wrong++;
+        }
     }
-    /* the look at a joiner stays served; its identity arrives in the reply to its own HELLO, not inbound.
-     * Gate level only: the handlers behind it are not run. */
-    expect("HEARTBEAT on a joiner", frame(&early, EFS_MSG_HEARTBEAT), EFS_GATE_DISPATCH);
-    expect("HELLO on a joiner", frame(&early, EFS_MSG_HELLO), EFS_GATE_DISPATCH);
-    expect("STATUS on a joiner", frame(&early, EFS_MSG_STATUS), EFS_GATE_DISPATCH);
-    expect("VERSION on a joiner", frame(&early, EFS_MSG_VERSION), EFS_GATE_DISPATCH);
-    expect("RAFT_STATUS on a joiner", frame(&early, EFS_MSG_RAFT_STATUS), EFS_GATE_DISPATCH);
-    expect("MEMBERSHIP_READ on a joiner", frame(&early, EFS_MSG_MEMBERSHIP_READ), EFS_GATE_DISPATCH);
+    printf("    %d kinds walked\n", walked);
+    expect("kinds a joiner answers wrongly", wrong, 0);
 
     puts("-- b: a mount that declares 0");
     efs_declare_member(5); /* b: a formed member */
