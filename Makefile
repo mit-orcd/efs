@@ -358,6 +358,7 @@ test-report-pressure:
 	python3 tests/test_status_index_bounds.py
 	python3 tests/test_pack_compact_schedule.py
 	python3 tests/test_pack_compact_progress.py
+	python3 tests/test_k471_pack_backoff.py
 	python3 tests/test_pack_progress_refusal_oracle.py
 	python3 tests/test_pack_base_reads.py
 	python3 tests/test_net_receive_deadline.py

@@ -426,6 +426,8 @@ small_segment|tests/test_small_segment
 packed_segment|tests/test_packed_segment
 packed_reader|tests/test_packed_reader
 pack_ledger|tests/test_pack_ledger
+# K471: the pause after a failed copy, written by jobs side by side while the pass reads it.
+k471_pack_backoff|tests/test_k471_pack_backoff.py
 pack_ledger_recovery|tests/test_pack_ledger_recovery
 append_receipt|tests/test_append_receipt
 put_ticket|tests/test_put_ticket
