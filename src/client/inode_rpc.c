@@ -2706,7 +2706,9 @@ static int rpc_writer_retry_pause(unsigned attempt)
     }
     /* D64: a call with an end of its own (K465) and no thread deadline ends at it, not one pause later. */
     uint64_t end = efs_wait_scope_end_ms(), at = end ? efs_wait_now_ms() : 0;
-    if (end > at && end - at < delay / 1000u)
+    if (end && end <= at) /* the end is reached: no pause; the caller's own check ends the call */
+        return efs_client_rpc_past_deadline() ? EFS_ERR_BUSY : EFS_OK;
+    if (end && end - at < delay / 1000u)
         delay = (unsigned)(end - at) * 1000u;
     usleep(delay);
     return efs_client_rpc_past_deadline() ? EFS_ERR_BUSY : EFS_OK;

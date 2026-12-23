@@ -121,7 +121,7 @@ int main(void){
  for(cost_ms=0;cost_ms<=40;cost_ms++){
   reset();full_until=now+600000;late_tries=0;
   assert(rpc_send_recv_shard(0,EFS_MSG_INODE_GETATTR,NULL,0,EFS_MSG_INODE_GETATTR_REPLY,&route_reply,sizeof(route_reply),0,NULL)==EFS_ERR_NET);
-  assert(sleeps<128&&now>=31000&&now<=31000+800+2*cost_ms); /* a try past the end is followed by one more pause */
+  assert(sleeps<128&&now>=31000&&now<=31000+cost_ms); /* 30 s plus at most the try that was running: no pause follows it */
   if(late_tries>worst)worst=late_tries;
   if(paused_ms[sleeps-1]<shortest)shortest=paused_ms[sleeps-1];
  }

@@ -195,9 +195,9 @@ append reserve and idle publish; delegation attribute steps and open attach with
 PUT-pool jobs that carry one. No fast loop at the end: `test_metadata_retry_budget.py` sweeps the cost of a try from 0 to
 40 ms and counts the tries in the last second.
 
-**Left open:** when a try itself runs past the end there is nothing to clip to, and one more pause (at most 800 ms) follows
-before the call returns (31.8 s with 11 ms tries in the sweep). Making the pause refuse there was tried and dropped: it
-turns `getchunks` on a silent cluster from `EIO` into `EBUSY` (`test_k465_read_cap.py`).
+**The bound is 30 s plus at most the try that was running** (fable, Dec 23): a try is not cut short by this, and once the
+end is reached no pause follows it (`rpc_writer_retry_pause` returns at once with the same value as before, so the
+caller's own check ends the call; `getchunks` on a silent cluster stays `EIO`).
 
 Sanitizer entry for `progress.c`: `k171_progress`.
 
@@ -212,7 +212,7 @@ head, head, trial; the mounts chose their transport (their logs show RDMA counte
 | 2 | 3,444, 193 | 603, 34 |
 | 3 | 4,302, 227 | 6,429, 349 |
 
-The spreads overlap: no difference between the builds shows. The earlier 321 against 36 was one run each.
+The spreads overlap: **no difference between head and trial is shown.** The earlier 321 against 36 was one run each.
 
 **What `no-spare` is** (all chunks but one, which is `busy`): the named member did not acknowledge its fragment and there is
 no fourth member to take it, so the chunk is published on two and marked for rebuild. The missing member is member 3, the
