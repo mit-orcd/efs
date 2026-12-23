@@ -224,9 +224,19 @@ try:
     shutil.rmtree(c.dir / 'n3')
     c.ports[3] = k.free_port()
     hellos = sum(c.log(i).count('joining store') for i in (1, 2))
+    def receivers():    # the records a declaration could change, and what the members hold open
+        return ([hashlib.sha256((c.dir / f'n{i}' / 'mdraft' / n).read_bytes()).hexdigest()
+                 for i in (1, 2) for n in ('identity.bin', 'boot.bin')],
+                [len(os.listdir(f'/proc/{c.procs[i].pid}/fd')) for i in (1, 2)])
+
+    before = receivers()
     c.start(3, join=2)
     c.wait_log(3, r'join waits: .*member 3 at ')
-    time.sleep(3)   # three passes of the join loop
+    time.sleep(31)   # thirty passes of the join loop
+    after = receivers()
+    assert after[0] == before[0], 'a waiting joiner changed a member record'
+    assert all(a <= b + 5 for a, b in zip(after[1], before[1])), (before[1], after[1])   # one kept per pass would be 30
+    print('K498: thirty passes: member records unchanged, descriptors', before[1], after[1])
     assert c.alive(3) and c.last_run(3).count('join waits:') == 1, c.last_run(3)[-1500:]
     assert sum(c.log(i).count('joining store') for i in (1, 2)) == hellos   # no HELLO reached a member
     c.expected.add(3)
