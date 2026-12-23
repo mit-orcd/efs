@@ -347,7 +347,7 @@ Historical October 22 legend (retained):
 | K221 | rename() onto a name that another mount unlinks during the call fails with ENOENT and leaves the source in place | server, rename against a concurrent unlink of its destination (wrong errno, the rename has no effect) | VERIFIED | yes | [K221](k/K221.md) |
 | K222 | fsync() after every small write() uploads the whole 128 KiB chunk again: 48 times the data for 4 KiB writes | client, write path cost of a durable small write (performance) | OPEN | no | [K222](k/K222.md) |
 | K223 | SIGTERM to efsd while another member is frozen ends as a forced stop, exit status 3 after 50 s, in about 1 stop of 30 | server, shutdown: a peer dial that the stop cannot cut (operator-visible; no data effect seen) | VERIFIED | no | [K223](k/K223.md) |
-| K224 | The client process efs-fuse died with SIGSEGV in a truncate (inode table read): every later call on the mount returns ENOTCONN | client, local inode table: a reader without the lock that covers a slab being freed or replaced (by the backtrace; not shown) | VERIFY | no | [K224](k/K224.md) |
+| K224 | The client process efs-fuse died with SIGSEGV in a truncate (inode table read): every later call on the mount returns ENOTCONN | client, local inode table: a reader without the lock that covers a slab being freed or replaced (by the backtrace; not shown) | VERIFIED | no | [K224](k/K224.md) |
 | K225 | fsync() returns 0 but a whole-chunk write() that was patched before it is not stored: older bytes or zeros come back | client, write cache: replay of a refused publication (stored data loss, one mount, healthy cluster) | VERIFIED | yes | [K225](k/K225.md) |
 | K226 | fcntl() record locks are not released when the holder closes the file, exits or is killed: another process waits in F_SETLKW without end | client and server, advisory record locks (POSIX lock release at close and at process end) | VERIFIED | yes | [K226](k/K226.md) |
 | K227 | fcntl(F_UNLCK) on part of a locked range returns 0 but frees nothing: the whole range stays locked | server, advisory record locks: no range splitting on a partial unlock | VERIFIED | yes | [K227](k/K227.md) |
@@ -645,7 +645,7 @@ Historical October 22 legend (retained):
 | K519 | a server that runs but has no room for another connection is listed as DOWN, and a new mount calls it an older daemon or down | operator status and mount message | OPEN | no | [K519](k/K519.md) |
 | K520 | with 16 processes of one mount waiting in flock(), the next blocking flock() fails with EAGAIN at once, even on a free lock | client lock waits; healthy cluster | OPEN | no | [K520](k/K520.md) |
 
-Current counts: 52 FIXED / 253 VERIFIED / 23 VERIFY / 17 CLOSED / 9 DECIDED / 166 OPEN (520 rows).
+Current counts: 52 FIXED / 254 VERIFIED / 22 VERIFY / 17 CLOSED / 9 DECIDED / 166 OPEN (520 rows).
 <!-- K-REGISTER:END -->
 
 
