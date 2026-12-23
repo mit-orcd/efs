@@ -176,7 +176,7 @@ def program(src):
     text = text.replace(old, "row(o); *h = 1; if (late_write) server_gen++; return EFS_OK;")
     old = "memcpy(sent, p, CS); sent_bg = bg; sent_n++; return EFS_OK;"
     assert text.count(old) == 1
-    text = text.replace(old, "if (bg != EFS_CHUNK_BASE_UNCOND && bg != server_gen) return EFS_ERR_STALE; " + old)
+    text = text.replace(old, "if (bg != EFS_CHUNK_BASE_UNCOND && bg != server_gen) return EFS_ERR_STALE;\n    " + old)
     a = text.index('static void dcache_ensure(void) {}')
     return text[:a] + ns['fn'](src, 'dcache_patch_full') + '\n' + ns['fn'](src, 'dcache_flush_keep') + '\n' + text[a:] + CASES
 
