@@ -169,4 +169,6 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K494](k/K494.md) | OPEN | no | fable, Dec 22 | starts with an empty store under its old identity if every storage directory is empty |
 | [K495](k/K495.md) | OPEN | no | fable, Dec 22 | no way back for a server whose drive was replaced |
 | [K496](k/K496.md) | OPEN | no | fable, Dec 22 | fsync() after a tiny write twice as long since K474's fix |
+| [K497](k/K497.md) | OPEN | no | fable, Dec 22 | fsync() fails while the first server runs empty |
+| [K498](k/K498.md) | OPEN | no | fable, Dec 22 | an emptied first server votes in the old cluster |
 | [K262](k/K262.md) | OPEN | yes | fable, Dec 23 | A read() beside writes of the same mount returns two versions in some runs; reopened. |
