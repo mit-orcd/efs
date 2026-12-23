@@ -39,7 +39,7 @@ try:
     c.start(1)
     c.wait_log(1, r'raft-host: up ')
     with socket.create_connection((HOST, int(c.ep(1).rsplit(':', 1)[1])), timeout=30) as s:
-        _, rep = call(s, CLIENT_HELLO, b'EFSP' + struct.pack('=IQ', PROTOCOL, 1))
+        _, rep = call(s, CLIENT_HELLO, b'EFSP' + struct.pack('=IQQ', PROTOCOL, 1, 0))
         assert struct.unpack('=i', rep[:4])[0] == 0, rep
         for kind in (PREVOTE_REQ, VOTE_REQ):
             call(s, RAFT, frame(kind))
