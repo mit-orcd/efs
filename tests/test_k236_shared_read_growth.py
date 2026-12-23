@@ -46,6 +46,7 @@ static uint32_t data_chunk_size(void){return 131072;}
 static __thread uint64_t t_lost_since;
 #define READ_TIMED(i) struct {unsigned rounds;} timing={0};(void)timing
 #define efs_wait_cancelled() 0
+#define efs_client_rpc_past_deadline() 0
 int efs_chunk_size_valid(uint32_t cs){return cs==131072;}
 int efs_client_size_catch_up(efs_ino_t i, uint64_t at, int *grew) { (void)i; (void)at; (void)grew; abort(); }
 ''' + helper + r'''

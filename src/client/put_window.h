@@ -134,9 +134,5 @@ int put_win_open(efs_ino_t ino, uint32_t ci, uint64_t seq);
 void put_win_close(efs_ino_t ino, uint32_t ci);
 int put_win_busy(efs_ino_t ino);
 int put_win_wait(efs_ino_t ino, unsigned max_ms);
-/* The only declaration; read.c includes this header. client_internal.h does
- * not, so a test that stubs the name does not clash. */
-int efs_dcache_put_win_wait(efs_ino_t ino, uint32_t cs, uint64_t offset,
-                            uint64_t size);
 
 #endif

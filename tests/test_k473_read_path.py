@@ -64,7 +64,7 @@ if 'static int read_wait_misses(' in read:  # the fix's helpers
              'if(look(ci))return 0;*mark=put_win_mark();return -1;}\n')
     # read.c's own clock only: each look is a second later, so its 8 s bound needs no 8 s
     probe += ('static __thread uint64_t t_lost_since;static __thread uint32_t t_lost_ci;static uint64_t read_now(void){return stepped+=1000;}\n#define efs_wait_now_ms read_now\n'
-              'static int cancel_after,rounds_seen;static int read_cancelled(void){return cancel_after&&++rounds_seen>cancel_after;}\n#define efs_wait_cancelled read_cancelled\n')
+              'static int cancel_after,rounds_seen;static uint64_t deadline_at;static int read_cancelled(void){return cancel_after&&++rounds_seen>cancel_after;}\n#define efs_wait_cancelled read_cancelled\n#define efs_client_rpc_past_deadline() (deadline_at&&stepped>=deadline_at)\n')
     a_ = read.index('struct read_timing {'); probe += read[a_:read.index('= {(ino), efs_wait_now_ms(), 0}', a_)] + '= {(ino), efs_wait_now_ms(), 0}\n'
     code = code.replace('static int client_read_run(', probe + code_helpers + 'static int client_read_run(', 1)
 
@@ -101,7 +101,7 @@ static void busy_stop(int writers){pthread_join(closer,NULL);for(int k=0;k<write
 static int failures;
 static void file(void){ino++;srv.size=cli.size=4*CS;srv.epoch=cli.epoch=0;
  for(int c=0;c<4;c++){srv.gen[c]=10+c;map[c].have=1;map[c].view=0;map[c].gen=10+c;memset(&ent[c],0,sizeof(ent[c]));not_landed[c]=0;}
- fresh=1;gone=gap=lose=lose_moves=churn=0;apart=fetches=snap_rc=cancel_after=rounds_seen=0;pulls=0;efs_client_epoch_note(ino,0);memset(buf,0xee,sizeof(buf));got=999;}
+ fresh=1;gone=gap=lose=lose_moves=churn=0;apart=fetches=snap_rc=cancel_after=rounds_seen=0;deadline_at=0;pulls=0;efs_client_epoch_note(ino,0);memset(buf,0xee,sizeof(buf));got=999;}
 static void holds(uint32_t c,uint8_t byte){ent[c].have=ent[c].unpub=1;ent[c].byte=byte;}
 static int ro(uint64_t off,size_t n){return efs_client_read_open(ino,off,n,(char*)buf,&got);}
 #define WAITED(x) (__atomic_load_n(&first_closed,__ATOMIC_ACQUIRE)&&(x))
@@ -138,6 +138,8 @@ int main(void){
  file();snap_rc=EFS_MAP_CHANGING;cancel_after=20;CASE("a map that changes under every snapshot is read again, until cancelled",(rc_=ro(0,2*CS),ok=rc_!=0&&!got&&fetches==20));
  /* cancelled while every round finds a new map: back within one round */
  file();lose=1000000;lose_moves=1;cancel_after=30;CASE("a cancelled read ends within a round",(rc_=ro(0,CS),ok=rc_!=0&&!got&&fetches==30));
+ /* a round starts only before the thread's deadline (client_read_run): each round here costs 1 s of the stepped clock */
+ file();lose=1000000;lose_moves=1;deadline_at=stepped+20000;CASE("a read that keeps losing ends at the thread's deadline",(rc_=ro(0,CS),ok=rc_==EFS_ERR_IO&&!got&&fetches>1&&fetches<=20));
  /* another mount wrote: the map is pulled before the cache is asked, so the held old image is not served */
  file();ent[0].have=1;ent[0].byte=10;ent[0].gen=10;srv.gen[0]=50;fresh=0;map[0].have=0;CASE("another mount's write is not hidden",(rc_=ro(0,CS),ok=!rc_&&all(0,CS,50)));
  /* a PUT that never ends: the read fails at its bound, no zeros and no stale bytes */
@@ -234,10 +236,10 @@ int main(void) {
     ent.nrange = 1; ent.roff[0] = 0; ent.rlen[0] = CS; row_gen = 0; put_win_open(1, 0, 1);
     assert(efs_dcache_copy_unpub(1, 0, 0, out, CS)); assert(!efs_dcache_copy(1, 0, 0, out, CS) && out[CS - 1] == 7);
     put_win_close(1, 0); ent.have_base = 0; ent.base_gen = 4; row_gen = 5;
-    /* a part of the chunk, overwritten under windows that always overlap: the old range wait ends BUSY (EIO), the
+    /* a part of the chunk, overwritten under windows that always overlap: a wait for every open window ends BUSY, the
      * wait to the mark ends and the bytes come over the base */
     { pthread_t p; stop = 0; store(9, CS / 4); assert(!pthread_create(&p, NULL, overlap_thread, NULL)); usleep(5000);
-      assert(efs_dcache_put_win_wait(1, CS, 0, CS) == EFS_ERR_BUSY);
+      assert(put_win_wait(1, 50) == EFS_ERR_BUSY);
       rd(out); assert(out[0] == 9 && out[CS / 4] == 1);
       __atomic_store_n(&stop, 1, __ATOMIC_RELEASE); pthread_join(p, NULL); }
     /* reader, writer and PUT threads on the one entry: never an error, never a torn or unwritten byte */

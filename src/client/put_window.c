@@ -525,22 +525,3 @@ void put_win_failed(efs_ino_t ino, uint32_t ci)
     }
     pthread_mutex_unlock(&put_win_mu);
 }
-
-/* The range wait, at most 8 s and no later than the thread's deadline. read() no longer calls it (K473: it waits per
- * chunk, up to a mark, put_win_wait_ci_mark). Kept as the one ranged way into put_win_wait_range, the flusher's
- * put_win_wait loop: its tests pin that a window opened later or of another chunk neither holds nor renews it.
- * Lock-free when no window is open. Without a chunk size or a length it waits for every chunk. */
-int efs_dcache_put_win_wait(efs_ino_t ino, uint32_t cs, uint64_t offset,
-                            uint64_t size)
-{
-    uint32_t ci0 = 0, ci_last = UINT32_MAX;
-
-    if (!__atomic_load_n(&put_win_total, __ATOMIC_ACQUIRE))
-        return 0;
-    if (cs && size && offset <= UINT64_MAX - (size - 1)) {
-        uint64_t first = offset / cs, last = (offset + size - 1) / cs;
-        ci0 = first < UINT32_MAX ? (uint32_t)first : UINT32_MAX;
-        ci_last = last < UINT32_MAX ? (uint32_t)last : UINT32_MAX;
-    }
-    return put_win_wait_range(ino, ci0, ci_last, 8000u);
-}
