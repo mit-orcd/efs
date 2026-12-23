@@ -5,7 +5,7 @@ Three members, plain build. Per round: mount A writes a patterned file, fsync(),
 512-byte pieces 3 KiB apart into one chunk, fsync(), close(); mount C reads and compares. Arms: prime = two writes into
 chunk 0 first (a mount gets write caching at the file's third write()); read = B reads the chunk first (same
 descriptor, "after" the priming writes, or "closed": another open, closed before); sync = fsync() after every 8 pieces; "three": read the chunk, then chunk 0 twice, no priming; "fail": the chunk's fragments are renamed aside on members
-2 and 3 until the fsync(), and a pwrite() may fail EIO (not counted). Per round the output gives
+2 and 3 until the fsync(), and a pwrite() may fail EIO (not counted); "whole": one write() of the whole chunk instead of the pieces. Per round the output gives
 the wrong bytes, the zeros among them, how often B's trace shows the chunk snapshotted for a flush, and whether the
 entry went UNCOND. K474_ARMS (names, comma separated) and K474_ROUNDS choose. Needs FUSE and EFS_STORE_ROOT."""
 import errno, hashlib, os, sys, tempfile
@@ -25,6 +25,7 @@ ARMS = {
     'readnoprime40':  (1, 4, 40, 0, 'same', 0),
     'reads3':         (1, 4, 40, 0, 'three', 0),
     'fail40':         (1, 4, 40, 0, 'fail', 0),
+    'whole':          (1, 4, 1, 2, 'whole', 0),
     'sync8':          (1, 4, 40, 2, '', 8),
     'far40':          (100, 101, 40, 0, '', 0),
 }
@@ -73,6 +74,10 @@ def run(arm, cell):
             want[off] = ord('Z')
         if read == 'after':
             assert os.pread(fd, BLK, at) == old[at:at + BLK]
+        if read == 'whole':  # the advice: the whole part by one write()
+            assert os.pwrite(fd, b'Z' * BLK, at) == BLK
+            want[at:at + BLK] = b'Z' * BLK
+            n = 0
         for k in range(n):
             off = at + k * 3072
             try:
