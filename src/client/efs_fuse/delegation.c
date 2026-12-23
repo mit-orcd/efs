@@ -775,7 +775,8 @@ static void *callbacks(void *group)
         int found = 0;
         uint64_t asked = efs_wait_now_ms();
         id.seq = held_shard(efs_raft_shard_group(g + 1));
-        int rc = efs_client_delegation_next(g + 1, &id, &cursor, &gen);
+        int unparked = 0;
+        int rc = efs_client_delegation_next(g + 1, &id, &cursor, &gen, &unparked);
         if (rc == EFS_ERR_FENCED)
             efs_client_session_fence(rc);
         if (rc == EFS_OK && cursor) {
@@ -786,7 +787,10 @@ static void *callbacks(void *group)
                 file_put(f);
         } else if (rc != EFS_OK)
             cursor = gen = 0;
-        if (!found && efs_wait_now_ms() - asked < 50) /* the member did not wait: an event is outstanding, or an error */
+        /* K387: the conn was given back, so callers get it now; ten polls a second and group until it may park */
+        if (!found && unparked)
+            pause_work(100);
+        else if (!found && efs_wait_now_ms() - asked < 50) /* the member did not wait: an event is outstanding, or an error */
             pause_work(50);
     }
     return NULL;

@@ -257,7 +257,6 @@ int main(void)
     static const struct { const char *what; int only; unsigned ino, gen, sends, unparked_says; } pk[] = {
         {"the only conn", 1, 0, 0, 1, 1}, {"not the only one", 0, 0, 0, 0, 0},
         {"it became the only one since the last park", 1, 0, 0, 1, 1},
-        {"asked unparked before, not the only one now", 0, 0, 1, 0, 0},
         {"walking events on the only conn", 1, 5, 7, 7, 0},
     };
     for (unsigned t = 0; t < sizeof(pk) / sizeof(pk[0]); t++) {

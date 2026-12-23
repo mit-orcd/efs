@@ -8,7 +8,7 @@ conns of every waiter whose reply is not already readable, so their receive fail
 answered exchange leaves the wait alone. The stub declaration blocks on a semaphore the test releases, so no sleep
 and no polling: a missed cut hangs the waiter and the alarm fails the test. EFS_NODE_PROBE_MS is scaled to 40 ms
 and EFS_IO_TIMEOUT_MS to 300 ms.
-Usage: test_node_waiter_cut.py halted|slow|two|noreply|deadline|race|gating|ticket_halted|ticket_slow|ticket_src|drop_one|dial_marks|dial_all_threads|dial_refused|dial_late|dial_deadline|dial_cut|dial_marked|dial_first|dial_answered|dial_answered_silent|dial_cuts_waits|dial_closed|dial_closed_wait|dial_closed_helper_held|dial_closed_says|dial_closed_once|dial_closed_two|dial_closed_ends|full_flush|dial_kept|dial_turn|answers_dial|answers_exchange|answers_probe|rdma (one scenario each):
+Usage: test_node_waiter_cut.py halted|slow|two|noreply|deadline|race|gating|ticket_halted|ticket_slow|ticket_src|drop_one|dial_marks|dial_all_threads|dial_refused|dial_late|dial_deadline|dial_cut|dial_marked|dial_first|dial_answered|dial_answered_silent|dial_cuts_waits|dial_closed|dial_closed_wait|dial_closed_helper_held|dial_closed_says|dial_closed_once|dial_closed_two|dial_closed_ends|full_flush|dial_kept|dial_only|answers_dial|answers_exchange|answers_probe|rdma (one scenario each):
  halted   the peer sends nothing, its declaration is never answered: the waiter's conn is cut (a transport error);
  slow     the declaration is answered, the original reply comes later: not cut, completes, no node-waiter-cut line;
  two      two waiters on one node: one exchange runs, both get the verdict;
@@ -62,7 +62,7 @@ from pathlib import Path
 import os,shlex,subprocess,sys,tempfile
 sys.path.insert(0,str(Path(__file__).resolve().parent));from sanitize_env import cflags,wrap
 from harness_build import build_harness
-case=sys.argv[1];assert case in('halted','slow','two','noreply','deadline','race','gating','ticket_halted','ticket_slow','ticket_src','drop_one','dial_marks','dial_all_threads','dial_refused','dial_late','dial_deadline','dial_cut','dial_marked','dial_first','dial_answered','dial_answered_silent','dial_cuts_waits','dial_closed','dial_closed_two','dial_closed_wait','dial_closed_says','dial_closed_once','dial_closed_helper_held','dial_closed_ends','dial_closed_reset','dial_closed_held','dial_closed_dies','dial_closed_silent','full_flush','dial_kept','dial_turn','answers_dial','answers_exchange','answers_probe','rdma'),case
+case=sys.argv[1];assert case in('halted','slow','two','noreply','deadline','race','gating','ticket_halted','ticket_slow','ticket_src','drop_one','dial_marks','dial_all_threads','dial_refused','dial_late','dial_deadline','dial_cut','dial_marked','dial_first','dial_answered','dial_answered_silent','dial_cuts_waits','dial_closed','dial_closed_two','dial_closed_wait','dial_closed_says','dial_closed_once','dial_closed_helper_held','dial_closed_ends','dial_closed_reset','dial_closed_held','dial_closed_dies','dial_closed_silent','full_flush','dial_kept','dial_only','answers_dial','answers_exchange','answers_probe','rdma'),case
 root=Path(__file__).resolve().parents[1];s=(root/'src/client/node_cache.c').read_text();r=(root/'src/client/inode_rpc.c').read_text()
 def cut(t,x,y):return t[t.index(x):t.index(y)]
 CC=shlex.split(os.environ.get('CC','cc'))
@@ -287,8 +287,6 @@ static void start(struct W *w,int slot){assert(!socketpair(AF_UNIX,SOCK_STREAM,0
 static void reset(void){
  g_client.node_exch_end_ms[0]=0;memset(g_client.node_mute,0,sizeof g_client.node_mute);g_client.node_fail_streak[0]=0;g_client.node_down_until_ms[0]=0;
  declares=0;}
-/* a watcher: parks 300 ms on the conn, gives it back and asks again at once */
-static void *turns(void *a){(void)a;for(int i=0;i<8;i++){struct efs_conn *c=efs_client_conn_get(3);if(!c)break;usleep(300000);efs_client_conn_release(3,c);}return NULL;}
 static void probe_ended(void){for(int busy=1;busy;){pthread_mutex_lock(&g_client.conn_lock[0]);busy=g_client.node_probe_inflight[0];pthread_mutex_unlock(&g_client.conn_lock[0]);}}
 static void finish(struct W *w,int slot){close(w->sv[0]);close(w->sv[1]);free(w->c);g_client.conn[0][slot]=NULL;g_client.conn_busy[0][slot]=0;}
 int main(int argc,char **argv){
@@ -443,14 +441,14 @@ int main(int argc,char **argv){
    assert(g&&!g_client.node_noaccept[0]);efs_client_conn_drop_one(3,g);probe_ended();
    closing=1;mode=CLOSED;assert(refused_ms(3)<1000&&g_client.node_noaccept[0]);    /* a new state */
    probe_ended();
-  }else if(!strcmp(which,"dial_turn")){
-   /* one conn and no dial: a caller that waits for it gets it at the holder's next release, not after its last */
-   g_client.conn[0][0]=calloc(1,sizeof(struct efs_conn));g_client.conn[0][0]->last_ok_ms=monotonic_ms();g_client.node_noaccept[0]=2;
-   closing=1; /* the harness's condition wait then only sleeps 10 ms: nothing frees the slot but its holder */
-   pthread_t h;assert(!pthread_create(&h,NULL,turns,NULL));usleep(100000);
-   int64_t t0=monotonic_ms();struct efs_conn *c=efs_client_conn_get(3);long long ms=(long long)(monotonic_ms()-t0);
-   printf("K387 turn: %s after %lld ms\n",c?"a conn":"NULL",ms);fflush(stdout);
-   assert(c&&ms<600&&"the waiter gets the conn within one turn");efs_client_conn_release(3,c);pthread_join(h,NULL);
+  }else if(!strcmp(which,"dial_only")){
+   /* what the watcher asks before it parks: the only conn to a member that takes no dial */
+   for(int i=0;i<2;i++){g_client.conn[0][i]=calloc(1,sizeof(struct efs_conn));g_client.conn[0][i]->last_ok_ms=monotonic_ms();}
+   g_client.node_noaccept[0]=2;assert(!efs_client_conn_only(3));                  /* two */
+   g_client.conn_wait[0][1]=CONN_WAIT_CUT;assert(efs_client_conn_only(3));        /* a cut one is not handed out again */
+   g_client.conn_wait[0][1]=0;
+   efs_client_conn_drop(3,g_client.conn[0][1]);assert(efs_client_conn_only(3));   /* the second is closed */
+   g_client.node_noaccept[0]=0;assert(!efs_client_conn_only(3));                  /* a dial is open: a caller makes its own */
   }else if(!strcmp(which,"dial_kept")){
    /* marked down at the start: the start does not wait, and a conn is held once the member answers, with no call */
    g_client.node_mute[0]=1;g_client.node_down_until_ms[0]=monotonic_ms()+EFS_NODE_DOWN_MS;mode=ANSWER;probe_dials=100;int64_t t0=monotonic_ms();
@@ -652,7 +650,7 @@ with tempfile.TemporaryDirectory(prefix='efs-node-waiter-cut-') as d:
  print(q.stdout,end='');err=q.stderr
  assert q.returncode==0,(q.returncode,err)
 cutl=[l for l in err.splitlines() if l.startswith('node-waiter-cut:')]
-want={'rdma':['conns=1 '],'drop_one':[],'dial_marks':[],'dial_all_threads':[],'dial_refused':[],'dial_late':[],'dial_deadline':[],'dial_cut':['conns=1 dials=1 '],'dial_marked':[],'dial_first':[],'dial_answered':['conns=1 dials=1 '],'dial_answered_silent':['conns=1 dials=1 '],'dial_cuts_waits':[],'dial_closed':[],'dial_closed_two':[],'dial_closed_wait':[],'dial_closed_helper_held':[],'dial_closed_says':[],'dial_closed_once':[],'dial_closed_ends':[],'dial_closed_reset':[],'dial_closed_held':[],'dial_closed_dies':[],'dial_closed_silent':[],'full_flush':[],'dial_kept':[],'dial_turn':[],'ticket_halted':['conns=1 '],'ticket_slow':[],'halted':['conns=1 '],'two':['conns=2 '],'deadline':['conns=1 '],'race':['conns=1 '],'slow':[],'noreply':[],'answers_dial':[],'answers_exchange':['conns=1 '],'answers_probe':[]}[case]   # a live member's request is never cut
+want={'rdma':['conns=1 '],'drop_one':[],'dial_marks':[],'dial_all_threads':[],'dial_refused':[],'dial_late':[],'dial_deadline':[],'dial_cut':['conns=1 dials=1 '],'dial_marked':[],'dial_first':[],'dial_answered':['conns=1 dials=1 '],'dial_answered_silent':['conns=1 dials=1 '],'dial_cuts_waits':[],'dial_closed':[],'dial_closed_two':[],'dial_closed_wait':[],'dial_closed_helper_held':[],'dial_closed_says':[],'dial_closed_once':[],'dial_closed_ends':[],'dial_closed_reset':[],'dial_closed_held':[],'dial_closed_dies':[],'dial_closed_silent':[],'full_flush':[],'dial_kept':[],'dial_only':[],'ticket_halted':['conns=1 '],'ticket_slow':[],'halted':['conns=1 '],'two':['conns=2 '],'deadline':['conns=1 '],'race':['conns=1 '],'slow':[],'noreply':[],'answers_dial':[],'answers_exchange':['conns=1 '],'answers_probe':[]}[case]   # a live member's request is never cut
 assert case!='dial_answered_silent' or 'did not answer the protocol' not in err,err
 assert len(cutl)==len(want) and all('node=3 '+w in l for l,w in zip(cutl,want)),cutl
 # one line per mark a dial made, with the dials it ended

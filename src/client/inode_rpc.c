@@ -5525,6 +5525,10 @@ static int delegation_query(uint32_t shard, uint8_t tag, efs_ino_t ino, uint64_t
                 efs_client_conn_release(nid, conn);
                 return out->rc = EFS_ERR_BUSY;
             }
+            /* K387: the member parks a poll that asks from the start (no file, gen 0). On this member's only conn
+             * ask from (0, 1) instead: the same events, answered at once. */
+            int unparked_ask = tag == EFS_MD_REQ_DELEGATION_NEXT && !ino && !gen && efs_client_conn_only(nid);
+            efs_store_be64(p + 38, unparked_ask ? 1 : gen);
             int lost = rpc_mkfs_exchange(nid, conn, p, sizeof(p), &type, &reply, &len);
             (void)park_at(tag, shard, 0);
             if (lost) {
@@ -5540,6 +5544,8 @@ static int delegation_query(uint32_t shard, uint8_t tag, efs_ino_t ino, uint64_t
                 }
                 memcpy(out, reply, sizeof(*out));
                 free(reply);
+                if (unparked_ask)
+                    out->term = 1; /* the member leaves term 0 in this read's reply: the watcher pauses on it */
                 if (out->rc == EFS_ERR_UNFORMED) { /* K289 */
                     out->rc = EFS_ERR_NOT_PRIMARY;
                     out->leader_hint = -1;
@@ -5594,7 +5600,7 @@ int efs_client_delegation_view(efs_ino_t ino, uint64_t gen, const struct efs_opi
 }
 
 int efs_client_delegation_next(uint32_t anchor, const struct efs_opid *id,
-                               efs_ino_t *ino, uint64_t *gen)
+                               efs_ino_t *ino, uint64_t *gen, int *unparked)
 {
     struct efs_msg_raft_mkfs_reply r;
     int rc = delegation_query(anchor, EFS_MD_REQ_DELEGATION_NEXT, *ino, *gen, id, &r);
@@ -5602,6 +5608,7 @@ int efs_client_delegation_next(uint32_t anchor, const struct efs_opid *id,
         *ino = r.index;
         *gen = r.salt;
     }
+    *unparked = rc == EFS_OK && r.term;
     return rc;
 }
 
