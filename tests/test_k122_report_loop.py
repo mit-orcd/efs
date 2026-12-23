@@ -142,7 +142,7 @@ static int report_send_records(struct efs_chunk_rec *r,uint32_t n,struct efs_ino
   now=deadline;if(caller_deadline)caller_deadline=deadline+=100;return EFS_ERR_BUSY;}
  /* K188: a rebuilt round claims the end of what it carries, as of that rebuild. */
  if(HAS_CLAIM && replays && n)assert(i[0].size==written(r[n-1].chunk_index));
- if(!land)assert((int)n==(mode==5 && sends ? 0 : expected_cn));
+ if(!land)assert((int)n==((mode==5 && sends) || stuck ? 0 : expected_cn));
  if(scoped)assert(deadline==caller_deadline);             /* nothing narrower */
  if(n)assert(r[0].ino==7);sends++;now+=send_ms;
  /* A dead exit is diagnosed by a bounded number of sends, not a hang. */

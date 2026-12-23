@@ -159,6 +159,8 @@ for need in ('report-stuck ino=', 'wb_error_record_add(crecs[cn].ino)', 'dcache_
              'putid_drop_snapshot(', 'ds.chunk_inos[i] = 0;', 'continue;'):
     assert need in rebuild, need
 assert 'free(streaks);' in loop
+# K514: both builds, the first and the rebuild, hand their verdicts to the note (the rebuild is run by test_k122)
+assert loop.count('judged[nj++]') == 2 and loop.count('qsort(judged') == 2
 # the loop ends on a repeated digest, after the pull and rebuild (so the host's state is in it), before the
 # next send; a non-STALE retry (BUSY, NET, ...) restarts the comparison
 call = stale.index('if (report_no_progress(&prev_sig, crecs, cn, view_h)) {')
