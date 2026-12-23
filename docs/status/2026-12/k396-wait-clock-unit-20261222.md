@@ -2,9 +2,15 @@
 
 Purpose: K396 (open, blocks alpha: no). Unit only, no mount. Run: `python3 tests/test_k396_wait_clock.py`.
 
-**Now:** case i is fixed and **GREEN** (`efs_buf_reserve_request` stamps the grantee's record, `src/client/bufpool.c`); control **GREEN** (woken with no room and no ack, the wait still ends at 30 s); case ii is **still RED**, the test expects that and fails if it turns green. Not fixed by source reading: the `fsync()`/`close()` room wait (`src/client/efs_fuse/append.c:290`, request `UINT64_MAX`) gets its room as a scratch allocation, which stamps nothing.
+**Now:** case i is fixed and **GREEN** (`efs_buf_reserve_request` stamps the grantee's record, `src/client/bufpool.c`); control **GREEN** (woken with no room and no ack, the wait still ends at 30 s); case ii is **still RED**, the test expects that and fails if it turns green. The `fsync()`/`close()` room wait is covered by the next section (branch `claude/k396-flush-room`).
 
 The sections below record the reproducers as first run, red on devel 0ccae8d46, before the fix.
+
+## The `fsync()`/`close()` room wait (append.c, `append_flush_room_run`)
+
+`python3 tests/test_k396_flush_room.py`: the real flush room loop over the real `bufpool.c` and `progress.c`, fake clock, publish pass stubbed. Before the fix the upload after a room granted at 21 s was cut at 31 s. Now the first buffer after a granted wait counts as progress, at most once between two publishes of the call (the first PUT acknowledgement on any thread joined to the call's record, or a returned record). Uploads refused for ever still end (31 s with rooms every 5 s). Not shown on a mount. Not covered: an acknowledgement or commit on a thread that did not join the call's record (the background reporter) does not re-arm it, so the wait can end sooner there.
+
+When that flush ends without progress the caller sees, by source and not run: `write()` `EIO` (`ENOSPC` if the store is full), `write()` with `O_NONBLOCK` `EAGAIN`, `fsync()` and `close()` `EIO`, and `truncate()`, `ftruncate()`, `fallocate()` or `utimensat()` setting mtime `EBUSY`. The last group differs from Linux (D180) and is not fixed here.
 
 ## Invariant (D64, as the row states it)
 
