@@ -1004,6 +1004,10 @@ try:
     assert len(five_cluster['nodes']) == 5
     assert len(five_cluster['mounts']) == 2
     assert set(five['gates']) == {g['gate'] for g in load(tmp / 'five-plan/run.json')['gates']}
+    known_gates = {gate.name for gate in Q.gates(Q.default_plugins(five_cluster, []))}
+    planned_gates = {gate for topology in matrix['topologies'].values()
+                     for gate in topology.get('gates', []) + topology.get('rdma_gates', [])}
+    assert known_gates <= planned_gates, sorted(known_gates - planned_gates)
     for n in (3, 6, 9):
         topo = matrix['topologies'][f'loopback-{n}']
         assert 'k31-rdma-mount' in topo['rdma_gates']

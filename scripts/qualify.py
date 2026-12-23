@@ -2837,7 +2837,8 @@ def gates(plugins):
         Gate('posix-2client', g_two_client, 'C1, C3', 'POSIX and concurrent I/O', deadline_s=3600,
              doc='posix_2client.py on the first two mounts'),
         Gate('k31-rdma-mount', g_k31_rdma_mount, 'C1, C2 (K31)', 'POSIX and concurrent I/O',
-             deadline_s=120, doc='forked hardware RDMA mounts: stat, mkdir, 1 MiB write and exact read-back'),
+             # 0.2202 s at eight copies, with the 1.25× margin and 5 s floor.
+             deadline_s=5, doc='forked hardware RDMA mounts: stat, mkdir, 1 MiB write and exact read-back'),
         Gate('posix-durability', g_durability, 'C2, E2', 'POSIX and concurrent I/O', needs=('remount',),
              deadline_s=3600, doc='posix_persist.py prepare, clean remount, verify'),
         Gate('append-failover', live_gate(b_append, rdma=True), 'C3, C4 (K15/K29)', 'POSIX and concurrent I/O',
