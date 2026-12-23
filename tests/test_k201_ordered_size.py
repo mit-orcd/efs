@@ -173,11 +173,10 @@ static int dcache_keep_on_drop(const struct dcache_ent *e);
 static void (*g_drop_before)(void);
 static int no_memory;
 static void *cut_realloc(void *p,size_t n){return no_memory?NULL:realloc(p,n);}
-static void dcache_drop_locked(efs_ino_t ino,uint32_t ci,int skip_dirty){
+static void dcache_uncount_extra(efs_ino_t ino){(void)ino;}
+static int dcache_drop_held(efs_ino_t ino,uint32_t ci,int skip_dirty){ /* caller holds the slot lock */
  uint32_t s=dcache_slot(ino,ci);struct dcache_ent *head=&g_dcache.e[s],*prev=NULL;
- if(g_drop_before)g_drop_before();
  at_drop=efs_dcache_discards();
- pthread_mutex_lock(dcache_mu(s));
  for(struct dcache_ent *e=head;e;prev=e,e=e->next){
   if(e->ino!=ino||e->ci!=ci)continue;
   if(e->writer||e->stalled||(skip_dirty>=0&&e->snapshots)||(skip_dirty>0&&dcache_keep_on_drop(e)))break;
@@ -185,6 +184,12 @@ static void dcache_drop_locked(efs_ino_t ino,uint32_t ci,int skip_dirty){
   else if(e->next){struct dcache_ent *n=e->next;*e=*n;free(n);}
   else memset(e,0,sizeof(*e));
   break;}
+ return 0;}
+static void dcache_drop_locked(efs_ino_t ino,uint32_t ci,int skip_dirty){
+ uint32_t s=dcache_slot(ino,ci);
+ if(g_drop_before)g_drop_before();
+ pthread_mutex_lock(dcache_mu(s));
+ (void)dcache_drop_held(ino,ci,skip_dirty);
  pthread_mutex_unlock(dcache_mu(s));}
 ''' + table + product + r'''
 static const char *what;static unsigned failures;
