@@ -700,10 +700,10 @@ def cell_kill9(cell):
     [w.start() for w in ws]
     time.sleep(12)
     at = time.time() + 5
-    got = [reply(r) for r in [send(i, 'kill9', cell, at) for i in range(3)]] if HOSTS else []
+    got = [reply(r) for r in [send(i, 'kill9', cell, at) for i in range(3)]]
     check([g[0] for g in got] == [1, 1, 1], 'kill -9 of one server on each host, within %.0f ms by the hosts\' own clocks'
           % (1000 * (max(g[2] for g in got) - min(g[1] for g in got))))
-    subprocess.call(['pkill', '-9', '-f', 'efs-fuse .*%s( |$)' % m])
+    os.kill(int(open(served[-1], errors='replace').read().split('daemon pid=')[-1].split()[0]), 9)
     subprocess.call(['fusermount3', '-uz', m])
     for w in ws:
         w.join(20)
@@ -1266,11 +1266,16 @@ def loglines(cell, at=None):
     got = {p: v for i in range(3) for p, v in member(i, 'logs', cell, at).items()}
     if at is None:
         return {p: n for p, (n, _) in got.items()}
+    refused = {}                                           # {member's s<N>: refusal lines its server log gained}
     for p, (_, new) in sorted(got.items()):
+        if p.endswith('/efsd.log'):
+            who = p.split('/')[-3]
+            refused[who] = refused.get(who, 0) + sum('refused declaration of protocol' in x for x in new)
         hit = [x for x in new if 'refus' in x or 'declar' in x or 'protocol' in x]
         say('   log %s: %d new lines, %d about the declaration' % (os.path.relpath(p, RUN), len(new), len(hit)))
         for x in hit[:3]:
             say('      ', x[:400])
+    return refused
 
 
 def state(ver, members=(0, 1, 2)):
@@ -1324,7 +1329,8 @@ def cell_refuse(cell, srv, cli):
     check(all(g[0] not in (0, None) and not g[2] for g in got), 'every attempt failed and nothing is mounted')
     changes('control, 20 s without a mount:', s0, s1)
     check(changes('the %.0f s of the ten attempts:' % secs, s1, s2) == 0, 'the refused mounts changed no file outside log/')
-    loglines(cell, at)
+    n = loglines(cell, at)
+    check(n.get('s1', 0) > 0, 'the server asked (s1) logged the refusal of the declaration: %s' % n)
     st1 = state(srv)
     say('raft and kvdigest before:', {k: str(v)[:300] for k, v in st0.items()})
     check(st0 == st1, 'raft indices and the whole kvdigest text of every member are the same before and after')
@@ -1360,7 +1366,9 @@ def cell_joiner(cell):
     s2 = stores(cell)
     say('30 s later s3 efsd alive: %d; s3 raft at start %s, 30 s later %s' % (len(mine()), r0, raft(OLD, 2) if mine() else None))
     changes('30 s with the 1.0 member:', s1, s2, (0, 1, 2))
-    loglines(cell, at)
+    n = loglines(cell, at)
+    check(all(n.get(x, 0) > 0 for x in ('s1', 's2', 's3')), 'both sides logged a refused declaration: %s' % n)
+    check(r0 is not None and mine() and raft(OLD, 2) == r0, 'the 1.0 member\'s applied index did not move in 30 s: %s' % (r0,))
     check(not [k for k in s2[2] if k.startswith('data/') and s2[2][k] != s1[2].get(k)], 'the 1.0 member got no fragment: nothing changed under data/')
     check(all(s1[i].keys() - s2[i].keys() == set() and not [k for k in s2[i] if not k.startswith('log/') and s2[i][k] != s1[i].get(k)]
               for i in (0, 1)), 'the two new members changed no file outside log/')
@@ -1371,8 +1379,11 @@ def cell_joiner(cell):
     check(all(open('%s/finish-mix-%d' % (m, n), 'rb').read() == b'z' * 5000 for n in range(20)), 'a mount made before the 1.0 member started writes, fsyncs and reads')
     s3 = stores(cell)
     changes('s3 while s1 and s2 took 20 files:', s2, s3, (2,))
+    check(not [k for k in s3[2] if k.startswith('data/') and s3[2][k] != s2[2].get(k)] and raft(OLD, 2) == r0,
+          'the 1.0 member got no fragment and no entry from the 20 writes')
     rc, out, up_ = refused_mount(NEW, 'joiner', cell)
-    say('a mount STARTED while the 1.0 member is up: exit code %s, mounted %s' % (rc, up_))
+    check(rc not in (0, None) and not up_ and 'refused protocol' in out,
+          'a mount STARTED while the 1.0 member is up fails and names the refusal: exit code %s, mounted %s' % (rc, up_))
     print('----- what it printed\n%s-----' % out[-3000:], flush=True)
     if up_:
         umount(NEW, 'joiner')
@@ -1415,6 +1426,7 @@ step, args = sys.argv[1], sys.argv[2:]
 if AGENT:
     agent(args[0])
     sys.exit()
+assert HOSTS or step != 'kill9', 'kill9 is for servers on three hosts; on one host use mkill'
 if HOSTS:
     assert step in ('populate', 'copy', 'dnew', 'kill9', 'refuse', 'joiner', 'redcheck'), '%s runs on one host only' % step
     for i in range(3):

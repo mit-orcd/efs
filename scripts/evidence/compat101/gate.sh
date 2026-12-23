@@ -6,6 +6,8 @@
 #        use on all four hosts), CELL_TRANSPORT=tcp|rdma (rdma only with CELL_RDMA_OK=1, on Mike's word),
 #        CELL_OLD_TREE (built 1.0 tree on the shared disk), CELL_NET_DEV (the server hosts' device for that transport)
 # It starts and returns; the result is the one line "RESULT p8|p9 COMMIT passed|failed" in result.txt, whose path it prints.
+# Limits: written for the fcstor layout (/data1/NN slots, mounts under /tmp/efs/mounts, ens10f0np0 and ibs1f0); parts 8
+# and 9 use the same ports, so do not run both on the same hosts at once. The 1.0 tree default is a kept build: do not remove it.
 # Steps and checks are cell.py's; each ends "STEP name PASS|FAIL".
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -48,7 +50,8 @@ result() { echo "RESULT p$part $c \$1 (\$(date +%H:%M)) log $D" | tee -a $D/resu
 T=\$HOME/orcd/scratch/efs/$c-$run
 (
   echo "gate101 p$part tests commit $c; servers ${srv[*]} ($addrs), mount $mnt, $tr, 1.0 tree $old"
-  [ -x $old/efsd ] && mkdir -p \$T && git -C \$HOME/orcd/scratch/efs/efs-src.git archive $full Makefile include src deps scripts | tar -x -C \$T \\
+  [ -x $old/efsd ] && [ -x $old/efs-fuse ] || exit 3
+  mkdir -p \$T && git -C \$HOME/orcd/scratch/efs/efs-src.git archive $full Makefile include src deps scripts | tar -x -C \$T \\
     && (cd \$T && make -j16 EFS_GIT_ID=$c EFS_GIT_DESCRIBE=$c EFS_GIT_BRANCH=gate101 efsd efs-fuse efs-mgmt > $D/build.log 2>&1) \\
     && sha256sum $old/efsd $old/efs-fuse \$T/efsd \$T/efs-fuse || exit 1
   S='$steps'; IFS='|'; for s in \$S; do IFS=' '
@@ -56,7 +59,8 @@ T=\$HOME/orcd/scratch/efs/$c-$run
     python3 -u $D/cell.py \$s > $D/step.log 2>&1; rc=\$?; cat $D/step.log
     grep -q "STEP \${s%% *} PASS\$" $D/step.log && [ \$rc = 0 ] || exit 1
   done
-) > $D/log.txt 2>&1 && result passed || result failed
+) > $D/log.txt 2>&1
+case \$? in 0) result passed;; 3) result "NOTRUN no built 1.0 tree at $old";; *) result failed;; esac
 EOF2
 "$O" "$mnt" "screen -dmS $run bash $D/run.sh"
 echo "started $run on $mnt; result: $mnt:$D/result.txt, log: $D/log.txt"
