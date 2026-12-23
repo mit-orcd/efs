@@ -106,6 +106,33 @@ By source, today's close after 2000 ms is also followed by one resend of the thi
 All 8 writer threads of member 2 slept on the one slow drive, so its other three drives got nothing meanwhile. No work
 on it here. The form of a fix is in [form B](k516-k393-fix-forms-20261223.md).
 
+## Trial: no second send (not taken)
+
+Branch `claude/k516-no-resend` (3eefad6e96, on `9f247620a9`): after two acknowledgements a third member that is only slow
+is not sent its fragment again. Its two units fail on the base and pass with it. Members on fcstor009, 12 mounts on
+node9901, RDMA, drive 0 of member 2 slowed by 200 ms throughout, 8 files of 8 MiB a mount, fresh cluster each round.
+
+| Round (in order) | Peak sockets from mounts | Cap hit (member log) | Sends per chunk to member 2 | Writes | Degraded 0 after writes |
+|---|---|---|---|---|---|
+| base b3 | 3,867 | not read | 1.86 | 41 s | not within 300 s |
+| fixed n1 | 3,630 | 0 | 1.00 | 23 s | 160 s |
+| base b4 | 3,571 | 2 | 1.81 | 41 s | 295 s |
+| fixed n2 | 3,584 | 0 | 1.00 | 25 s | 160 s |
+| base b5 | 3,837 | 1 | 1.85 | 39 s | 286 s |
+| fixed n3 | 3,625 | 0 | 1.00 | 23 s | 157 s |
+| fixed, 32 MiB files (L1) | 3,851 | 3 | 1.00 | 63 s | not within 660 s |
+
+**Verdict: no.** The peak does not clearly drop, and with four times the data the fixed build reaches the 4,096 limit
+(peak is a 1 s sample, so it can miss the limit). Each chunk still leaves one abandoned upload at the member, and they
+arrive faster than it stores them. "Cap hit" counts `accept-starved: set` lines. No round had a `write()` or `fsync()`
+error, and every file read back equal from another mount. Longest flush: base 38 to 40 s, fixed 23 s, 51 s in L1.
+
+Scripts: `scripts/evidence/k516/noresend-members.sh`, `scripts/evidence/k516/noresend-run.sh`,
+`scripts/evidence/k516/noresend-sum.py`, `scripts/evidence/k516/diag_sends.py` (client send count, never committed to
+src) with `diag_tree.py`. L1 changes the source file in `noresend-run.sh` to 32 MiB. Kept: node9901
+`/data1/efs/runs/k516a-*`, fcstor009 `/tmp/efs/logs/k505c/k516a-*`, trees and samples in
+`~/orcd/scratch/efs/9f247620a-k516a`.
+
 ## Red check
 
 `scripts/evidence/k516/check_sockets.py SAMPLES MOUNT_HOST_IP 12 FROM TO` fails above 64 sockets a mount. On the kept
