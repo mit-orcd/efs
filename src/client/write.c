@@ -3466,6 +3466,7 @@ struct report_streak {
     uint32_t stale;
     uint64_t gen, base;
     uint32_t off, len;
+    uint32_t alone; /* K514: in a round's build: the record would be judged stuck but for the count */
 };
 
 static int report_streak_cmp(const void *a, const void *b)
@@ -3494,9 +3495,12 @@ static int report_streak_same(const struct report_streak *s,
 }
 
 /* The round that sent crecs[0..cn) got STALE. On NOMEM the previous streaks
- * stay (the bound may come one round late; the REPORT budget still holds). */
+ * stay (the bound may come one round late; the REPORT budget still holds).
+ * K514: only a round the record lost on its own counts (judged[].alone, taken when the round was built); a STALE
+ * with a unit on the committed base says nothing about the record. */
 static void report_streak_note(struct report_streak **st, uint32_t *n,
-                               const struct efs_chunk_rec *crecs, uint32_t cn)
+                               const struct efs_chunk_rec *crecs, uint32_t cn,
+                               const struct report_streak *judged, uint32_t nj)
 {
     struct report_streak *next = cn ? malloc((size_t)cn * sizeof(*next)) : NULL;
 
@@ -3505,9 +3509,11 @@ static void report_streak_note(struct report_streak **st, uint32_t *n,
     for (uint32_t k = 0; k < cn; k++) {
         const struct report_streak *was =
             report_streak_find(*st, *n, crecs[k].ino, crecs[k].chunk_index);
+        const struct report_streak *j =
+            report_streak_find(judged, nj, crecs[k].ino, crecs[k].chunk_index);
         next[k] = (struct report_streak){
             .ino = crecs[k].ino, .ci = crecs[k].chunk_index,
-            .stale = was && report_streak_same(was, &crecs[k]) ? was->stale + 1 : 1,
+            .stale = !(j && j->alone) ? 0 : was && report_streak_same(was, &crecs[k]) ? was->stale + 1 : 1,
             .gen = crecs[k].chunk_generation, .base = crecs[k].base_gen,
             .off = crecs[k].delta_off, .len = crecs[k].delta_len};
     }
@@ -3567,6 +3573,22 @@ static int report_no_progress(uint64_t *prev, const struct efs_chunk_rec *r,
     return 0;
 }
 
+/* A STALE of this record would be its own loss: it goes on a CAS base other than the chunk's committed
+ * generation. */
+static int report_rec_lost_alone(const struct efs_chunk_rec *r, uint64_t committed)
+{
+    if (r->base_gen == EFS_CHUNK_BASE_UNCOND || r->base_gen == committed)
+        return 0;
+    /* The export table also carries our unpublished PUT placeholder. For
+     * a full image, observing its own generation there is not proof that
+     * the server's CAS base moved: an absent row still expects base zero.
+     * The STALE classifier alone may ACK a fresh authoritative match. Do
+     * not convert a unit bystander's unchanged owned retry into permanent
+     * writeback failure from this ambiguous table observation. The normal
+     * REPORT attempt/deadline and failed-rebase bounds still apply. */
+    return r->delta_len || r->chunk_generation != committed;
+}
+
 /* A rebuilt record that two consecutive STALE rounds already sent unchanged,
  * on a CAS base other than the chunk's committed generation, can only lose
  * again (the base never comes back) and takes its K32 unit with it. Its
@@ -3579,16 +3601,7 @@ static const struct report_streak *report_rec_stuck(const struct report_streak *
 {
     const struct report_streak *was;
 
-    if (r->base_gen == EFS_CHUNK_BASE_UNCOND || r->base_gen == committed)
-        return NULL;
-    /* The export table also carries our unpublished PUT placeholder. For
-     * a full image, observing its own generation there is not proof that
-     * the server's CAS base moved: an absent row still expects base zero.
-     * The STALE classifier alone may ACK a fresh authoritative match. Do
-     * not convert a unit bystander's unchanged owned retry into permanent
-     * writeback failure from this ambiguous table observation. The normal
-     * REPORT attempt/deadline and failed-rebase bounds still apply. */
-    if (!r->delta_len && r->chunk_generation == committed)
+    if (!report_rec_lost_alone(r, committed))
         return NULL;
     was = report_streak_find(st, n, r->ino, r->chunk_index);
     return was && was->stale >= 2 && report_streak_same(was, r) ? was : NULL;
@@ -3678,6 +3691,8 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
     uint64_t *cseq = NULL;
     struct efs_ino_size_rec *irecs = NULL;
     uint32_t cn = 0, in = 0;
+    struct report_streak *judged = NULL; /* K514: the built round's verdicts; one allocation with cseq */
+    uint32_t nj = 0;
     /* Chunk-rec inos whose staged row was missing: validated by a read-only
      * server getattr after the snapshot unlock (RPCs do not belong under the
      * table lock). Bounded; beyond the cap the rec ships without a size
@@ -3710,7 +3725,9 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
     /* calloc: flags/padding must be zero on the wire. */
     if (ds.chunk_count) {
         crecs = calloc(ds.chunk_count, sizeof(*crecs));
-        cseq = calloc(ds.chunk_count, sizeof(*cseq));
+        cseq = calloc(ds.chunk_count, sizeof(*cseq) + sizeof(*judged));
+        if (cseq)
+            judged = (struct report_streak *)(cseq + ds.chunk_count);
     }
     uint64_t *icap = NULL; /* K188: per irec, the cached size; one allocation with irecs */
     if (ds.ino_count + extra_cap)
@@ -3771,8 +3788,12 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
             continue;
         }
         cbase_apply(&crecs[cn]);
+        judged[nj++] = (struct report_streak){.ino = crecs[cn].ino, .ci = crecs[cn].chunk_index,
+                                              .alone = report_rec_lost_alone(&crecs[cn], ce.generation)};
         cn++;
     }
+    if (nj) /* a record the shaping below holds back leaves an unused verdict: looked up by (ino, chunk), harmless */
+        qsort(judged, nj, sizeof(*judged), report_streak_cmp);
     shape_rc = report_units_shape(crecs, cseq, &cn, &usent, &nusent, &uheld, &nuheld);
     report_pubid_mint(&pubid);
     report_sent = 0;
@@ -4037,7 +4058,7 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
              * fsync/close retries. */
             if (!sync && attempt >= 2)
                 break;
-            report_streak_note(&streaks, &nstreaks, crecs, cn);
+            report_streak_note(&streaks, &nstreaks, crecs, cn, judged, nj);
             /* Back off BEFORE the replay, not after it: the replay admits new
              * tickets, and a ticket is late (K122) when another image
              * publishes between its admission and its REPORT. A pause in
@@ -4075,6 +4096,7 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
             uint64_t view_h = 1469598103934665603ull; /* what the pull showed of every record's chunk */
             uint64_t epoch_max = 0;
             cn = 0;
+            nj = 0;
             for (uint64_t i = 0; i < ds.chunk_count; i++) {
                 struct efs_chunk_entry ce;
                 if (!ds.chunk_inos[i])
@@ -4130,8 +4152,12 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
                     nstuck++;
                     continue;
                 }
+                judged[nj++] = (struct report_streak){.ino = crecs[cn].ino, .ci = crecs[cn].chunk_index,
+                                                      .alone = report_rec_lost_alone(&crecs[cn], ce.generation)};
                 cn++;
             }
+            if (nj)
+                qsort(judged, nj, sizeof(*judged), report_streak_cmp);
             /* A rebuilt REPORT is a new publication with its own units. */
             shape_rc = report_units_shape(crecs, cseq, &cn, &usent, &nusent,
                                           &uheld, &nuheld);
