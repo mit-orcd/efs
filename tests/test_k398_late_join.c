@@ -70,17 +70,24 @@ int main(void)
            EFS_GATE_DISPATCH);
 
     puts("-- f: a joiner without an identity");
-    static const uint8_t deletion[] = {EFS_MSG_GC_INODE_BATCH, EFS_MSG_GC_SEGMENT_BATCH, EFS_MSG_GC_FRAG_BATCH,
-                                       EFS_MSG_PUT_ORPHAN_DELETE};
-    static const char *const name[] = {"GC_INODE_BATCH", "GC_SEGMENT_BATCH", "GC_FRAG_BATCH", "PUT_ORPHAN_DELETE"};
+    /* every storage message that writes or deletes; the client metadata ones are refused until the member forms */
+#define M(t) {EFS_MSG_##t, #t}
+    static const struct { uint8_t type; const char *name; } writes[] = {
+        M(PUT_CHUNK), M(REBUILD_PUT), M(PUT_SEGMENT), M(DATA_COMMIT), M(DATA_PROVE), M(PUT_ORPHAN_DELETE),
+        M(GC_INODE_BATCH), M(GC_SEGMENT_BATCH), M(GC_FRAG_BATCH), M(PACK_COMPACT), M(SHRINK_QUOTA),
+        M(STORAGE_SESSION_FENCE), M(RAFT), M(RAFT_MKFS), M(RAFT_RESYNC), M(RAFT_STEP_DOWN)};
+#undef M
     efs_declare_member(0);
     struct peer early;
     open_peer(&early, 7, EFS_HELLO_F_SERVER);
-    for (unsigned i = 0; i < sizeof deletion; i++) {
+    for (unsigned i = 0; i < sizeof writes / sizeof writes[0]; i++) {
         char what[80];
-        snprintf(what, sizeof what, "%s on a joiner with no identity", name[i]);
-        expect(what, frame(&early, deletion[i]), EFS_GATE_REFUSE);
+        snprintf(what, sizeof what, "%s on a joiner with no identity", writes[i].name);
+        expect(what, frame(&early, writes[i].type), EFS_GATE_REFUSE);
     }
+    /* the join itself and the look at a joiner stay served */
+    expect("HEARTBEAT on a joiner", frame(&early, EFS_MSG_HEARTBEAT), EFS_GATE_DISPATCH);
+    expect("HELLO on a joiner", frame(&early, EFS_MSG_HELLO), EFS_GATE_DISPATCH);
 
     puts("-- b: a mount that declares 0");
     efs_declare_member(5); /* b: a formed member */
