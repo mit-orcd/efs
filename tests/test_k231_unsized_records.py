@@ -49,7 +49,7 @@ code = r'''
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-struct report_held {efs_ino_t ino; uint32_t ci; int gone;};
+struct report_held {efs_ino_t ino; uint32_t ci; int gone; int first;};
 struct unit_sent {efs_ino_t ino; uint32_t lo, hi;};
 ''' + '#define EFS_REPORT_REPAIR_MAX 8\n' + repair_add + hold + r'''
 #define REC(i, c) (struct efs_chunk_rec){.ino = (i), .chunk_index = (c)}

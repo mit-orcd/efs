@@ -1879,6 +1879,7 @@ test-long: all $(TEST_SPECIAL_BINS) test-fault-units
 	python3 tests/test_shutdown_blocked_io.py
 	python3 tests/test_w153_formation.py
 	python3 tests/test_mkfs_salt_race.py
+	python3 tests/test_k498_unformed_inbox.py
 	python3 tests/test_k33_autoid.py
 	python3 tests/test_k33_client_view.py
 	python3 tests/test_k33_interrupt.py
@@ -2051,6 +2052,7 @@ test-long: all $(TEST_SPECIAL_BINS) test-fault-units
 	python3 tests/test_k209_late_prepare.py
 	python3 tests/test_k109_stalled_member_unmount.py
 	python3 tests/test_k106_accept_starved.py handover
+	python3 tests/test_efsd_cap_refusals.py
 	python3 tests/test_k38_shared_chunk_pressure.py --clients 1 --writers 48
 	python3 tests/test_stop_progress.py
 	python3 tests/test_operator_workflows.py

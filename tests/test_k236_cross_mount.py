@@ -721,7 +721,8 @@ def reopen(cluster, work):
 
 def parked_open(cluster, work):
     """An open() that finds the file's rights being looked at by another call of the same mount waits for that call to
-    finish, not for a timer; a signal still ends it with EINTR while the other call is held."""
+    finish, not for a timer. While the other call is held, a caught signal does not end it (K472: no EINTR); SIGKILL
+    does."""
     control, fifo = work / 'parked-control', work / 'parked-fifo'
     os.mkfifo(fifo)
     normal = k.FUSE
@@ -774,7 +775,10 @@ def parked_open(cluster, work):
             time.sleep(0.5)   # the open() reaches the mount; no line shows it
             assert child.poll() is None, 'SETUP: open() returned while the other call was held'
             child.send_signal(signal.SIGUSR1)
-            assert child.wait(timeout=4) == 3, f'interrupted open() ended with {child.returncode}'
+            time.sleep(1)   # status 3: the open() returned EINTR and the handler ran
+            assert child.poll() is None, f'open() ended on SIGUSR1 with status {child.returncode}'
+            child.kill()
+            assert child.wait(timeout=4) == -signal.SIGKILL, f'killed open() ended with {child.returncode}'
             assert f'u1-released phase=access-reply ino={ino} ' not in a.text(), 'SETUP: the hold ended first'
         finally:
             os.write(gate, b'L')
@@ -783,7 +787,7 @@ def parked_open(cluster, work):
                 child.wait()
         os.close(first.result(timeout=5))   # woken by the held call's own release
         assert pending.result(timeout=30) == b'p' * PART
-    print(f'PASS {len(ends)} parked open() calls woken, none by a timer; a signal ends one', flush=True)
+    print(f'PASS {len(ends)} parked open() calls woken, none by a timer; SIGKILL ends one, SIGUSR1 does not', flush=True)
 
 
 def open_pressure(cluster):

@@ -34,7 +34,7 @@ code=r'''
 #define EFS_REPORT_REPAIR_MAX 1
 static uint32_t t_report_unsized;
 struct {struct efs_export export;efs_export_id_t export_id;} g_client;
-struct unit_sent {efs_ino_t ino; uint32_t lo, hi;}; struct report_held {efs_ino_t ino; uint32_t ci; int gone;};
+struct unit_sent {efs_ino_t ino; uint32_t lo, hi;}; struct report_held {efs_ino_t ino; uint32_t ci; int gone; int first;};
 static int present,rpc_error;
 static uint64_t server_eof,own_end;
 static struct efs_inode staged;

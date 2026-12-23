@@ -1,0 +1,12 @@
+K355 small pairs, 14 stores, 24 files x 1 GiB (24 GiB), 12 writers, commit 01879b30a (base = 4 deleters; per-store build = 14 deleters).
+Drain end after calls, s, members .61/.62/.66 (analyze3, NDEV=14):
+  base  r2fix-sA-s14-d4-052621: 6.7 / 6.5 / 6.1
+  per   r2fix-sB-s14-d14-052842: 28.2 / 28.2 / 28.3   (frag/s 7.0k)
+  base  r2fix-sA-s14-d4-053043: 7.1 / 6.9 / 6.6
+  per   r2fix-sB-s14-d14-053251: 6.4 / 6.5 / 32.6    (.66 slow, 6.1k frag/s)
+  base  r2fix-sA-s14-d4-053457: 60.2 / 59.6 / 59.9   (frag/s 3.3k, all three members slow)
+  per   r2fix-sB-s14-d14-053847: NOT RUN - member .61 seed not started, joiner .66 Dead; arm stopped by the orchestrator exiting
+efsd CPU per member 3.1-3.5 s in every arm: no CPU difference.
+Launch failures this session: r2fix-sA-s14-d4-051453 (seed screen Dead, no m0.log), r2fix-sB-s14-d14-053847 (seed screen absent on 007, joiner .66 Dead).
+
+No difference shown: base drains 6 to 60 s, per-store 6 to 33 s over two completed pairs; the slow mode (3k to 7k frag/s) appears in both arms.
