@@ -8,7 +8,7 @@ body() {
     gate_faults
     make -j16 EFS_FAULTS=1 -C "$T" all efsd efs-fuse efs-mgmt tests/faults/efsd tests/faults/fullwait-client > $D/build.log 2>&1 || return 1
     local rc=0 n=0 form tag
-    if [ "$SMALL" = 1 ]; then forms=("--runs 1 --refused 1"); else forms=("--runs 3 --refused 1" "--park --runs 1" "--sigstop --runs 1" "--silent2"); fi
+    if [ "$SMALL" = 1 ]; then forms=("--runs 2 --refused 1"); else forms=("--runs 3 --refused 1" "--park --runs 1" "--sigstop --runs 1" "--silent2"); fi
     mkdir -p $D/k109
     for form in "${forms[@]}"; do
         n=$((n+1)); tag="form$n"
