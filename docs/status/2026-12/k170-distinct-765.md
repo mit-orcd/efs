@@ -136,7 +136,7 @@ bytes, mtime 18:20:43.926. That is consistent with the next truncate
 taking effect. The log records completions only. It cannot establish
 which call was in progress, a signal, or a 30-second wait.
 
-The combined screen job 465b3dd2fbf4 returned 0 in the same second
+The combined screen job 465b3dd2fbf4 returned 0. Its log ends in the same second
 as IOR finished (last resize record just after the IOR footer).
 It did not capture an independent sibling exit status. The original
 shell read the script from stdin shared with mpiexec. A lost wait
