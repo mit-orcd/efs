@@ -336,6 +336,7 @@ test-report-pressure:
 	python3 tests/test_node_waiter_cut.py drop_one
 	python3 tests/test_node_waiter_cut.py killed_idle
 	python3 tests/test_node_waiter_cut.py killed_down
+	python3 tests/test_node_waiter_cut.py kill_silent
 	python3 tests/test_node_waiter_cut.py dial_marks
 	python3 tests/test_node_waiter_cut.py dial_all_threads
 	python3 tests/test_node_waiter_cut.py dial_refused
