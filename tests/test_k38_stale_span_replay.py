@@ -139,6 +139,7 @@ static void cbase_reconcile(const struct efs_chunk_rec *r,uint64_t g){(void)r;(v
 static uint32_t data_chunk_size(void){return LEN;}
 static uint64_t lost_byte=UINT64_MAX;
 uint64_t efs_client_lost_byte(efs_ino_t ino){(void)ino;return lost_byte;}
+__attribute__((unused)) static void wb_error_record_lost(efs_ino_t i) { (void)i; }
 static void dcache_install_image(struct dcache_ent *e,uint8_t *img,uint32_t len,uint64_t seq)
 {(void)e;(void)img;(void)len;(void)seq;}
 uint64_t efs_client_epoch_get(efs_ino_t ino){(void)ino;return 0;}
@@ -385,13 +386,25 @@ int main(void)
    assert(nput==1);
    for(uint32_t i=0;i<LEN;i++){
     int all=shape==1||shape==3,own=all?i<600:(i>=100&&i<104&&!shape)||(i>=550&&i<600);
-    assert(put_img[i]==(own?(i>=550&&i<600?'F':'B'):all?0:'P'));
+    assert(put_img[i]==(own?(i>=550&&i<600?'F':'B'):'P')); /* K508: past the cut, the stored base: no zeros */
    }
    assert(put_end==600&&put_bg==NEW_BASE);
    /* K500: the record of the cut image goes on that PUT's base, whatever the entry says by then */
    struct efs_chunk_rec r={.ino=INO,.chunk_index=CI,.base_gen=slot.base_gen};uint64_t rs=0; /* as the builder fills it */
    assert(report_fill_owned(INO,CI,&r,&rs,nodes)&&r.base_gen==NEW_BASE);
   }
+  free(slot.data);
+ }
+ /* K508, the branch of the cut that stays as it was: a conditional body with no own-range record, a byte given up.
+  * The other mount's fsync() came after this one read its base, so the PUT was refused and replays: the row is newer
+  * than this mount's object. Nothing of the body, and no zeros, goes over those bytes ('P'). */
+ for(int hb=0;hb<2;hb++){
+  reset();slot.ino=INO;slot.ci=CI;slot.data=malloc(LEN);memset(slot.data,'B',LEN);slot.len=LEN;slot.dirty=1;
+  lost_byte=(uint64_t)CI*LEN+600;slot.wend=LEN;slot.object_gen=SPAN_A;slot.object_seq=slot.snap_seq=5;
+  slot.base_gen=OLD_BASE;slot.have_base=hb;
+  int k508=dcache_replay_stale_ex_budgeted(INO,CI,0);
+  if(hb){assert(k508==EFS_OK&&nput==1&&put_bg==NEW_BASE);for(uint32_t i=0;i<LEN;i++)assert(put_img[i]=='P');}
+  else assert(k508==EFS_ERR_IO&&!nput); /* K474: no record and no base */
   free(slot.data);
  }
  /* K500: the row is this mount's own committed object (row bytes 'P'), then a write() of 'F' over [550,700) is given

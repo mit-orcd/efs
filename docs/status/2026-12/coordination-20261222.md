@@ -74,3 +74,9 @@ What is not on devel, and where it goes:
 - The A11-COPY trace: its trace is not valid on a mixed layout; not used.
 
 Copies made by fable (wave 1490), nine files in `review-20261217/in/`, every bundle verified, hashes equal to Astra's list where it has them: T1 `5bc44fb7b` and its later test file; the metadata-only phases `20144bd11`, the later test file and two patches; M4 `5699fb121`; M2 `eb916bf7e` and `6b35feacb`, the second probably the build of the running matrix.
+
+## Dec 23, evening (waves 1888 and 1889)
+
+- Merged on the user's word "Yes, merge it": Astra's page of 360 operator messages. Deleted on "Yes, delete them": seven old branches (a bundle keeps them).
+- Hosts: `make -i test` and the full sanitizer lists contain tests that mount. The coordinator had named fcstor007 to fcstor012 for them, which are servers only (D114, D117). Mounts happened on fcstor007, fcstor008 and fcstor009; none was left open. The results stay valid; such runs go to fcstor003 to 006, fstor007, node9900 and node9901.
+- The release gate's scripts are on `claude/gate101`: part 6 is split into five, part 7 waits for one command for each row from the owners. The K508 cell needs the VM efs4.

@@ -439,7 +439,7 @@ static int hook_wait(efs_ino_t ino, unsigned max_ms);
 __attribute__((unused)) static int hook_wait_ci(efs_ino_t ino, uint32_t ci, unsigned max_ms);
 #define put_win_wait_close(i, g, m) hook_wait_close(i, g, m) /* a sketch's wait, when its source has one */
 __attribute__((unused)) static int hook_wait_close(efs_ino_t ino, uint64_t seen, unsigned max_ms);
-''' + function('dcache_flush_keep') + block('struct flush_pipe {') + '\n' + r'''
+''' + '#define dcache_stop_refuses(e) 0 /* K508: no stop here */\n' + function('dcache_flush_keep') + block('struct flush_pipe {') + '\n' + r'''
 /* No PUT pool here: the pipe sends whole batches through put_pool_run (K257's rolling path: test_k257_rolling_flush.py). */
 static int put_pool_ensure(void){return -1;}
 static void flush_pipe_reap(struct flush_pipe *p,int wait){(void)p;(void)wait;abort();}
