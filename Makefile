@@ -529,6 +529,7 @@ test-stop-control:
 test-wb-runtime:
 	python3 tests/test_wb_runtime.py
 	python3 tests/test_k403_discard_unit.py
+	python3 tests/test_k491_discard_gap.py
 	python3 tests/test_k474_uncond_rule.py
 	python3 tests/test_k474_base_lost_unit.py
 	python3 tests/test_k474_race_unit.py

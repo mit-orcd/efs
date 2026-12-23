@@ -146,7 +146,7 @@ Found: 157 diagnostic keys in 392 (key, function) rows, 37 error codes; 491 `fpr
 | `k019-lane-sweep-refused` | `src/meta/meta_apply/sweep.c` | `efs_meta_apply_lane_sweep` | `meta/meta_apply.sweep` |
 | `k132-hashed-create` | `src/server/raft_host.c` | `host_hashed_create_txn` | `server/raft_host` |
 | `k136-retire` | `src/meta/meta_apply/readdir.c` | `rmdir_admitted` | `meta/meta_apply.readdir` |
-| `k250-head-move` | `src/client/write.c` | `dcache_drop_locked` | `client/write` |
+| `k250-head-move` | `src/client/write.c` | `dcache_drop_held` | `client/write` |
 | `k389-held` | `src/server/raft_host.c` | `host_propose_impl` | `server/raft_host` |
 | `k389-hold-refused` | `src/server/raft_host.c` | `host_propose_impl` | `server/raft_host` |
 | `k389-released` | `src/server/raft_host.c` | `host_propose_impl` | `server/raft_host` |
