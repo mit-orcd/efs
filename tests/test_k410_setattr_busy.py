@@ -33,7 +33,7 @@ parts += re.findall(r'^static __thread \w+ rpc_tl_busy\w*;.*\n', rpc, re.M)
 parts += [fn(rpc, p) for p in (
     'static void rpc_busy_answered(', 'static int rpc_type_mutates(',
     'static int rpc_identified(', 'static const char *rpc_req_ident(',
-    'static uint64_t rpc_resolve_ms(', 'static void rpc_unbind_request_end(', 'static int rpc_send_recv_shard_once(',
+    'static uint64_t rpc_resolve_ms(', 'static void rpc_unbind_request_end(', 'static int rpc_past_deadline(', 'static int rpc_send_recv_shard_once(',
     'static int rpc_resolve_identified(', 'static int rpc_send_recv_shard(',
     'static int rpc_send_recv_owner(', 'static int getattr_exhausted(',
     'int efs_client_rpc_getattr_permissions(', '\nint efs_client_rpc_getattr(',
@@ -50,8 +50,12 @@ handler += [fn((root / 'src/client/write.c').read_text(), 'static void report_wa
 handler += [fn(lookup_c, 'static int fuse_setattr_held(')]
 # K465: stat()'s handler over the real metadata read.
 ll_run = (root / 'src/client/efs_fuse/ll_run.c').read_text()
-handler += re.findall(r'^#define LL_REQUEST.*\n', ll_run, re.M)
+handler += [ll_run[ll_run.index("/* K465: one request's metadata calls"):ll_run.index('void ll_lookup(')]]
 handler += [fn(ll_run, 'void ll_getattr(')]
+# K465: what the retry loops above the RPC layer and the handlers' own EINTR look at.
+handler += ['#define efs_client_rpc_past_deadline real_past_deadline\n', fn(rpc, 'int efs_client_rpc_past_deadline('),
+            '#undef efs_client_rpc_past_deadline\n',
+            fn((root / 'src/client/efs_fuse/delegation.c').read_text(), 'int efs_metadata_interrupted(')]
 
 code = r'''
 #include "efs/busy_pace.h"
@@ -213,6 +217,7 @@ static void fuse_req_interrupt_func(fuse_req_t r, void (*f)(fuse_req_t, void *),
 { (void)r; on_interrupt = f; interrupt_data = d; }
 static const struct fuse_ctx *fuse_req_ctx(fuse_req_t r) { static struct fuse_ctx c = { 1 }; (void)r; return &c; }
 static int sigkill_pending(int tid) { (void)tid; return sigkill && delivered; }
+static int fuse_req_interrupted(fuse_req_t r) { (void)r; return delivered; }
 static void signals(void)
 {
     if (!intr_at || delivered || now < intr_at || !on_interrupt)
@@ -306,7 +311,7 @@ static void stat_call(int kill, const char *name, int want_errno, uint64_t min_m
     uint64_t began = now;
     ll_getattr(&one_req, 42, NULL);
     took = now - began;
-    int ok = replied == want_errno && took >= min_ms && took <= max_ms && !efs_wait_current();
+    int ok = replied == want_errno && took >= min_ms && took <= max_ms && !efs_wait_current() && !on_interrupt;
     failed += !ok;
     printf("%s %s: errno=%s ms=%llu sends=%u\n", ok ? "ok  " : "FAIL", name,
            !replied ? "0" : replied == EINTR ? "EINTR" : replied == EIO ? "EIO" : replied == EBUSY ? "EBUSY" : "other",
@@ -327,6 +332,23 @@ static void stat_end(const char *name, uint64_t caller, int want_errno, uint64_t
            !replied ? "0" : replied == EINTR ? "EINTR" : replied == EIO ? "EIO" : replied == EBUSY ? "EBUSY" : "other",
            (unsigned long long)took, deadline == had);
     deadline = 0;
+}
+/* K465: inside a request's work, after a signal: only a kill is "past the deadline" and "interrupted". */
+static void killed_checks(int kill)
+{
+    reset(); intr_at = now; sigkill = kill; t_req = &one_req;
+    int past, intr;
+    {
+        LL_REQUEST(q);
+        signals();
+        past = real_past_deadline();
+        intr = efs_metadata_interrupted();
+    }
+    t_req = NULL;
+    int ok = past == kill && intr == kill;
+    failed += !ok;
+    printf("%s %s: past=%d interrupted=%d\n", ok ? "ok  " : "FAIL",
+           kill ? "after a kill the retry loops and EINTR see it" : "after a handled signal neither does", past, intr);
 }
 /* fsync()'s shape: its scope, the watch, the flush. */
 static void fsync_call(const char *name, int want_errno, uint64_t min_ms, uint64_t max_ms)
@@ -422,7 +444,9 @@ int main(void)
     reset(); published_at = now + 40000; intr_at = now + 10000;
     fsync_call("fsync(): another signal in the same wait", -EINTR, 10000, 10800);
     stat_call(0, "stat(): a handled signal 5 s into the wait changes nothing", EIO, B, B + 1000);
-    stat_call(1, "stat(): SIGKILL 5 s into the wait ends it within 2 s", EINTR, 5000, 7000);
+    stat_call(1, "stat(): SIGKILL 5 s into the wait ends it within 2 s", EIO, 5000, 7000); /* never seen: the caller dies */
+    killed_checks(0);
+    killed_checks(1);
     reset(); w.answer_at = now + 20000; w.two = 1;
     stat_end("one request, two calls: both end B after its entry", 0, EIO, B, B + 1000);
     reset(); w.answer_at = ~0ull; w.silent_at = now + 29000;
