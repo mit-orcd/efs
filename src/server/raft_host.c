@@ -4227,19 +4227,19 @@ static void host_mark_incompatible(struct host_group *g, uint64_t index, uint64_
     g->incompat_tag = cmd && clen ? cmd[0] : 0;
     g->incompat_sub = cmd && clen > 1 ? cmd[1] : 0;
     __atomic_store_n(&g->incompatible, 1, __ATOMIC_RELEASE);
-    if (!cmd) {
+    if (g->halt_txn == EFS_ERR_STORE) {
+        efs_telemetry_log(0,
+                "raft-host: group=%u INCOMPATIBLE entry index=%llu term=%llu tag=%u sub=%u: this member's KV store holds "
+                "an unreadable block (see the kv-store line); apply halted, group not served\n",
+                g->group, (unsigned long long)index, (unsigned long long)term,
+                (unsigned)g->incompat_tag, (unsigned)g->incompat_sub);
+    } else if (!cmd) {
         efs_telemetry_log(0,
                 "raft-host: group=%u INCOMPATIBLE stored row shard=%u kind=%u key_len=%u at applied=%llu term=%llu: "
                 "malformed stored encoding; apply halted, group not served\n",
                 g->group, ((unsigned)g->damaged_key[0] << 8) | g->damaged_key[1],
                 (unsigned)g->damaged_key[2], g->damaged_key_len,
                 (unsigned long long)index, (unsigned long long)term);
-    } else if (g->halt_txn == EFS_ERR_STORE) {
-        efs_telemetry_log(0,
-                "raft-host: group=%u INCOMPATIBLE entry index=%llu term=%llu tag=%u sub=%u: this member's KV store holds "
-                "an unreadable block (see the kv-store line); apply halted, group not served\n",
-                g->group, (unsigned long long)index, (unsigned long long)term,
-                (unsigned)g->incompat_tag, (unsigned)g->incompat_sub);
     } else if (g->halt_txn) {
         char why[96];
 
@@ -4731,6 +4731,22 @@ static int snap_import_mark_clear(struct efs_raft_host *h, struct host_group *g)
 /* K127: defined after persist_applied and the pump workers (see host_applied_rewind). */
 static int host_applied_rewind(struct efs_raft_host *h, struct host_group *g);
 
+static void host_pump_kick(struct efs_raft_host *h);
+
+/* K507: this member's own store failed to read a block outside apply. Halt the
+ * group (the pump marks it, as for a stored row) and stop asking for images:
+ * one is installed by comparing it with this store, which cannot be read, so a
+ * new one meets the same block for ever. Any thread. */
+static void host_store_damaged(struct host_group *g)
+{
+    int empty = 0;
+
+    g->halt_txn = EFS_ERR_STORE;
+    if (__atomic_compare_exchange_n(&g->damaged_row, &empty, 2, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+        g->damaged_key_len = 0;
+    host_pump_kick(g->host);
+}
+
 /* attach_replica, g->r set: a mark found at startup means an import was cut
  * off. The group does not apply or campaign until a new image completes. */
 static int snap_import_mark_load(struct efs_raft_host *h, struct host_group *g)
@@ -4748,6 +4764,10 @@ static int snap_import_mark_load(struct efs_raft_host *h, struct host_group *g)
     efs_telemetry_log(0, "raft-snap: group=%u %s: store may be partly at an "
             "image, waiting for a new one\n", g->group, rc == EFS_OK ?
             "an import was cut off" : "the import mark could not be read");
+    if (rc == EFS_ERR_PROTO) { /* a new image cannot be installed over it */
+        host_store_damaged(g);
+        return EFS_OK;
+    }
     /* Unreadable: write the mark (the next import also writes it before its
      * first batch, so a failure here is not the only guard). A failure leaves
      * the group dirty with the resync requested: the runtime callers of
@@ -5024,7 +5044,7 @@ static int snap_import_failed(struct efs_raft_host *h, struct host_group *g)
     /* Untouched store: the member is an ordinary follower again and the
      * leader's snapshot mode or log catches it up. A resync would make it
      * reject every AppendEntries and not campaign. */
-    if (dirty)
+    if (dirty && g->halt_txn != EFS_ERR_STORE)
         (void)efs_raft_request_resync(g->r);
     return 1;
 }
@@ -5082,6 +5102,8 @@ static int host_snap_chunk(void *app, uint64_t incl, uint64_t incl_term,
 
     if (!h || !h->kv)
         return EFS_ERR_INVAL;
+    if (g->halt_txn == EFS_ERR_STORE)
+        return EFS_ERR_BUSY; /* K507: this store cannot take an image */
     /* Retry of the chunk that closed the file, including a one-chunk
      * snapshot whose retry comes back at offset 0. The bytes are already
      * in the .part; the GC thread is diffing them into the KV. */
@@ -13433,6 +13455,8 @@ static void host_snap_import_pass(struct efs_raft_host *h)
         if (rc == EFS_OK) {
             rc = efs_kv_lsm_view_export(view, group, local);
             efs_kv_lsm_view_unpin(view);
+            if (rc == EFS_ERR_PROTO) /* this store, not the image */
+                host_store_damaged(&h->g[gi]);
         }
         efs_telemetry_log(0, "raft-snap: import export group=%u rc=%d ms=%llu\n",
                 group, rc, (unsigned long long)((now_us_() - t0) / 1000));

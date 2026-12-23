@@ -80,6 +80,10 @@ try:
     rc, out = mgmt(env, 'status', c.ep(1))
     print('\n'.join(x for x in out.splitlines() if 'node 3' in x))
     assert 'BAD' in out, out
+    # no endless re-ask: a member that cannot read its store stops asking for images
+    imports = c.last_run(3).count('raft-snap: import start')
+    print(f'[k507] node 3 started {imports} image import(s)')
+    assert imports <= 4, imports
     assert_replicas_identical(c, nodes=[1, 2])
     c.check_alive()
     print('[k507] PASS')
