@@ -8,6 +8,9 @@ Phases, one cluster and one client:
   pulse    the same with EFS_FAULT_DRAIN_FILE held 2 s of every 5 s (flushes wait for room): the same checks.
   refused  one file written and fsync()ed while every member answers fragment PUTs BUSY
            (EFS_FAULT_PUT_BUSY_FILE) and the drain pulses go on: fsync() must end with an error, not run on.
+  busy_fsync
+           24 threads, each writing 4 MiB and calling fsync() in a loop on its own file, under the drain
+           pulses of "pulse": flushes compete for drain buffers on a full pool. Every call succeeds.
   room_ok, room_refused
            fsync() of one file of under 64 chunks (no periodic publication holds its append lock) with the
            drain buffers held as it starts and released 5 s later: the flush itself waits for room. Uploads
@@ -93,6 +96,40 @@ def refused():
     return r
 
 
+def busy_fsync():
+    failed, done, stop = {}, [0], threading.Event()
+
+    def writer(n):
+        fd = os.open(cell.mnts[0] / f'fsync.{n}', os.O_WRONLY | os.O_CREAT, 0o644)
+        try:
+            for i in range(24):
+                for j in range(4):  # unaligned: partial chunks need a drain buffer
+                    os.pwrite(fd, b'f' * (MIB - 8192), 4096 + (i * 4 + j) * MIB)
+                os.fsync(fd)
+                done[0] += 1
+            os.close(fd)
+        except OSError as e:
+            failed[n] = errno.errorcode.get(e.errno, str(e.errno))
+
+    def pulses():
+        kick = os.open(cell.mnts[0] / 'fsync.kick', os.O_WRONLY | os.O_CREAT, 0o644)
+        while not stop.wait(1):
+            drain.write_text('k396')
+            stop.wait(2)
+            drain.unlink()
+            threading.Thread(target=lambda: os.pwrite(kick, b'k' * 4096, 0), daemon=True).start()
+
+    ts = [threading.Thread(target=writer, args=(n,), daemon=True) for n in range(24)]
+    th = threading.Thread(target=pulses, daemon=True)
+    for t in [th, *ts]:
+        t.start()
+    for t in ts:
+        t.join(300)
+    stop.set()
+    th.join(10)
+    return {'fsyncs': done[0], 'failed': failed, 'stuck': sum(t.is_alive() for t in ts)}
+
+
 def room(name, refuse):
     d, r = cell.mnts[0], {}
     fd = os.open(d / f'{name}.bin', os.O_RDWR | os.O_CREAT, 0o644)
@@ -139,6 +176,7 @@ try:
     cell.mount()
     res['clean'] = phase('clean', None)
     res['pulse'] = phase('pulse', (2.0, 3.0))
+    res['busy_fsync'] = busy_fsync()
     res['room_ok'] = room('room_ok', False)
     res['room_refused'] = room('room_refused', True)
     res['refused'] = refused()
