@@ -1,8 +1,7 @@
-# K465: one end per FUSE request (design, no code yet)
+# K465: one end per FUSE request
 
 Fable's ruling (relayed by the tech lead, 2026-12-22): one 30 s end per FUSE request for busy, silent and refused. It
-replaces the end per RPC of [the first design](k465-read-cap-design-20261222.md). From source; nothing here is built or
-run.
+replaces the end per RPC of [the first design](k465-read-cap-design-20261222.md). Designed from source.
 
 ## Where the end is set
 
@@ -55,7 +54,7 @@ Red first: one request with two lookups answered `BUSY` ends at 30 s, not 60 (`t
 scope caller that outlasts 30 s. Mounted: the table on a stopped cluster again. Under `BUSY` nothing mounted has been
 measured (`NOTRUN`); proposed: stop two of three members and see what the third answers.
 
-## Not done
+## Built
 
-The trace of FUSE requests and RPCs per call: `NOTRUN`, the ORCD socket was down. That a `stat()` sends two `LOOKUP`s
-is still inferred from the times.
+`13753cce1`, as above, with the value in `progress.c` and the loop's bound taken off by a cleanup. The trace is on the
+[first design's page](k465-read-cap-design-20261222.md). Under `BUSY` nothing mounted has been measured (`NOTRUN`).

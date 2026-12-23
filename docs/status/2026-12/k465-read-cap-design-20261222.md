@@ -37,9 +37,11 @@ All three members stopped cleanly (`SIGTERM`, exit 0), node9900, two rounds with
 | `mkdir()` of a new name; `stat()` after the failed one | `EIO` 9.55 s | `EIO` 30.35 s |
 | `kill -9` 5 s into a `stat()`: the process ends after | 4.55 s more | 25.35 s more |
 
-Each syscall on a known name pays the bound twice. Inferred from the times and Linux FUSE (no per-request trace):
-with `entry_timeout=0` a failed revalidating `LOOKUP` invalidates the dentry and the kernel sends a second one.
-`unlink()` and `mkdir()` end in the lookup and never reach their own 30 s deadline.
+Each syscall on a known name pays the bound twice. Traced (`efs-fuse -d` and a private print per RPC, `2174d9052` and
+`33c00c5d8`): `stat()`, `open()` and `unlink()` are each two `LOOKUP` requests with a `FORGET` between, one `LOOKUP` RPC in
+each, 9.55 s an RPC on devel and 30.36 s on the branch; `UNLINK` and `OPEN` are never sent. `mkdir()` and the second
+`stat()` are one `LOOKUP`. With `entry_timeout=0` a failed revalidating `LOOKUP` invalidates the dentry and the kernel
+looks the name up again.
 
 Units, one per state (`tests/test_k465_read_cap.py`, one call, not one syscall): all busy ("BUSY for ever") ends at
 30.35 s with `BUSY` (`getattr`: `NO_QUORUM`); all refused at 30.35 s and all silent (4 s a try) at 31.15 s with `NET`.
