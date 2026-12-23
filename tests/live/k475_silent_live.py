@@ -79,12 +79,14 @@ def cluster(env, holds):
     return c
 
 
-def slow_import(env, tmp):
+def slow_import(env, tmp, steps=False):
     """7. a follower behind the log floor gets an image and its import is held for EFS_K475_HOLD seconds (8):
-    status says it is being imported, never stalled, and the leader hears a reply throughout."""
-    hold = tmp / 'import-hold'
+    status says it is being imported, never stalled, and the leader hears a reply throughout.
+    8. STEPS: instead the install itself is slowed to one step per 150 ms, from the start to its end: the same, never
+    silent either."""
+    hold = tmp / f'import-hold{int(steps)}'
     c = cluster(dict(env, EFS_FAULT_SNAP_BYTES=str(1 << 20), EFS_FAULT_IMPORT_HOLD_FILE=str(hold)),
-                {n: tmp / f'ihold{n}' for n in (1, 2, 3)})
+                {n: tmp / f'ihold{int(steps)}{n}' for n in (1, 2, 3)})
     try:
         for i in (1, 2, 3):
             c.wait_log(i, r'raft-host: formed: 3 members')
@@ -102,7 +104,8 @@ def slow_import(env, tmp):
                       for x in re.findall(r'role=LEADER.*log_floor=(\d+)', raft_status(c, n))]
             if len(floors) == 2 and min(floors) > 20000:
                 break
-        hold.write_text('')
+        hold.write_text('steps' if steps else '')
+        silent0 = lines(c, r'voter node . is silent')
         c.start(f)
         start, seen, ages, acks, stalled = time.time(), set(), [], [], []
         limit = float(os.environ.get('EFS_K475_HOLD', '8'))
@@ -115,18 +118,20 @@ def slow_import(env, tmp):
                         acks += [int(a) for a in re.findall(r' ack_age=(\d+)', l)]
             rc, out = status(c, other)
             seen.update(l.split(':')[0] for l in out.splitlines() if 'image' in l.lower())
-            if 'stalled' in out:
+            if 'stalled' in out or first_import and 'Silent member' in out:
                 stalled.append(brief(out))
             if 'Image sent, being imported' in out and first_import is None:
                 first_import = time.time()
-            if first_import and time.time() - first_import >= limit:
+            if not steps and first_import and time.time() - first_import >= limit:
                 hold.unlink(missing_ok=True)
-            if 'Cluster state: OK' in out and not hold.exists():
+            if 'Cluster state: OK' in out and (steps or not hold.exists()):
                 break
             time.sleep(0.2)
         held = first_import and time.time() - first_import
         applied = re.findall(r'import applied .*steps=\d+ step_max_us=\d+ total_ms=\d+', c.log(f))
-        check('slow-import', first_import is not None and held >= limit and not stalled and bool(applied)
+        check('slow-install' if steps else 'slow-import',
+              first_import is not None and held >= limit and not stalled and bool(applied)
+              and lines(c, r'voter node . is silent') == silent0
               and 'Cluster state: OK' in out and max(ages, default=999) < 100
               and lines(c, r'an image, stalled') == 0,
               f'held {limit} s, back to OK {held and round(held, 1)} s after the first import line; lines seen='
@@ -253,6 +258,7 @@ def main():
     finally:
         c.stop_all()
     slow_import(env, tmp)
+    slow_import(env, tmp, steps=True)
     bad = [a for a, ok in RESULT if not ok]
     print(f'K475 live: {len(RESULT) - len(bad)}/{len(RESULT)} arms passed' + (f'; failed: {bad}' if bad else ''))
     return 1 if bad else 0

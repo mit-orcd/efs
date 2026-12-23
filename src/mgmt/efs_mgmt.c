@@ -127,7 +127,7 @@ struct status_health {
     uint32_t receiving[EFS_RAFT_HOST_MAX_GROUPS]; /* an image is being sent to it */
     uint32_t stalled[EFS_RAFT_HOST_MAX_GROUPS];   /* and the transfer has not moved */
     uint32_t importing[EFS_RAFT_HOST_MAX_GROUPS]; /* the image is with it and it is importing */
-    uint32_t import_stalled[EFS_RAFT_HOST_MAX_GROUPS]; /* and it has stopped answering */
+    uint32_t import_stalled[EFS_RAFT_HOST_MAX_GROUPS]; /* and its import has not progressed, though it answers */
     uint32_t pending[EFS_RAFT_HOST_MAX_GROUPS];   /* not yet heard by a young leader */
     uint64_t match[EFS_RAFT_HOST_MAX_GROUPS][EFS_RAFT_STATUS_PEERS], floor[EFS_RAFT_HOST_MAX_GROUPS];
 };
@@ -625,7 +625,7 @@ static int cmd_status(int argc, char **argv)
     status_member_lines(&health, health.receiving, "Receiving an image", "not yet a full copy");
     status_member_lines(&health, health.importing, "Image sent, being imported", "not yet a full copy");
     status_member_lines(&health, health.stalled, "Receiving an image, stalled", "no progress for 2 s or more");
-    status_member_lines(&health, health.import_stalled, "Importing an image, stalled", "no reply for 2 s or more");
+    status_member_lines(&health, health.import_stalled, "Importing an image, stalled", "no progress for 2 s or more");
     status_member_lines(&health, health.pending, "Not yet known", "no answer to a new leader yet");
     for (uint32_t g = 0; g < health.ngroups; g++) {
         for (uint32_t p = 0; p < EFS_RAFT_STATUS_PEERS; p++)

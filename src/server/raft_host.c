@@ -4812,6 +4812,22 @@ static int snap_import_poll(struct efs_raft_host *h, struct host_group *g,
         *rc = EFS_ERR_BUSY;
         return 1;
     }
+#if EFS_FAULTS
+    /* Test-only (K475): while that file exists and is not empty an install takes one step per 150 ms; the pump goes on. */
+    if (st == SNAP_IMP_DONE) {
+        static uint64_t step_at; /* pump thread only */
+        const char *hold = getenv("EFS_FAULT_IMPORT_HOLD_FILE");
+        struct stat hs;
+        if (hold && stat(hold, &hs) == 0 && hs.st_size) { /* sync: test-only fault or debug hook */
+            if (now_us_() - step_at < 150000) {
+                pthread_mutex_unlock(&h->snap_mu);
+                *rc = EFS_ERR_BUSY;
+                return 1;
+            }
+            step_at = now_us_();
+        }
+    }
+#endif
     if (st == SNAP_IMP_DONE) {
         struct efs_kv_import *im = g->import_im;
         int done = 0, mark_failed = 0;
@@ -13330,10 +13346,11 @@ static void host_snap_import_pass(struct efs_raft_host *h)
     int gi;
 
 #if EFS_FAULTS
-    /* Test-only (K475, tests/live/k475_silent_live.py): while the file EFS_FAULT_IMPORT_HOLD_FILE exists a queued
-     * import is not started; the follower goes on answering each repeated piece. */
+    /* Test-only (K475, tests/live/k475_silent_live.py): while the file EFS_FAULT_IMPORT_HOLD_FILE exists and is empty
+     * a queued import is not started; the follower goes on answering each repeated piece. */
     const char *hold = getenv("EFS_FAULT_IMPORT_HOLD_FILE");
-    if (hold && access(hold, F_OK) == 0) /* sync: test-only fault or debug hook */
+    struct stat hs;
+    if (hold && stat(hold, &hs) == 0 && hs.st_size == 0) /* sync: test-only fault or debug hook */
         return;
 #endif
 
