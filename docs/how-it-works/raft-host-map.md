@@ -208,7 +208,7 @@ State: apply-result ring and `kv_incomplete`, `incompatible`, `incompat_*` field
 
 Entry points: none public. In file: `host_apply`, `host_apply_dispatch` (registered with each raft core).
 
-Functions: `host_fault_leader_apply_hold` `host_apply_dispatch` `host_mark_incompatible` `host_clear_incomplete` `host_kv_cursor` `host_fault_group_held` `host_apply` `host_group_incompatible`
+Functions: `host_fault_leader_apply_hold` `host_apply_dispatch` `host_mark_incompatible` `host_clear_incomplete` `host_kv_cursor` `host_fault_group_held` `host_apply` `host_note_verdict` `host_group_incompatible`
 
 Logs: `txn-fault` (host_apply); `raft-host` lines from `host_mark_incompatible`, `host_clear_incomplete`, `host_apply`
 
