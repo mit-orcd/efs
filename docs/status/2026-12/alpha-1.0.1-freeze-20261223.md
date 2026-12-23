@@ -12,7 +12,7 @@ a later release, or a line in the notes; a finding that loses data goes to the u
 
 | # | Rows | Branch and commit | Owed before it lands |
 |---|---|---|---|
-| 1 | [K508](../k/K508.md) | `claude/fix-k508-ab` 6ef1019e2, being joined with K500 | both mounted arms with five reached tries, B alone, the unit for the unchanged first branch, lists, member cells |
+| 1 | [K508](../k/K508.md) | `claude/fix-k508` a51c52693, being joined with devel | the unit for the unchanged first branch; make -i test, sanitizers and member cells on the joined head (mounted arms done) |
 | 2 | [K501](../k/K501.md) | `claude/fix-k501` 5e75b2078 (paper and units) | code on K508's head; the cell on two mounts; lists |
 | 3 | [K465](../k/K465.md) with [K518](../k/K518.md) | `claude/pair-k465-k518` 4d3fba833 | 30 frozen rounds (running), stalled and killed cells, unmount time, lists |
 | 4 | [K485](../k/K485.md) step 1, with [K482](../k/K482.md) and [K511](../k/K511.md) | `claude/k485-step1-landing` ac2fd847f | its gate (running) |
@@ -63,6 +63,6 @@ Alpha scope (user, Dec 19): the POSIX suites and the tests that qualify each fix
 - Side by side on seven hosts the wall time is that of part 6, a bit over three hours. The parts do not depend on each other.
 - A red is compared with the same test on 1.0 or on the head before the fix, and named. Every NOTRUN has its reason; known now:
   `tsan_tsd_destructor` (the toolchain cannot show its case), `test_cluster_stop.py` (no cluster scripts), `test_rdma_memcheck.py` (no valgrind header).
-- `k171_progress` under AddressSanitizer is intermittent on devel: its cause is found before the gate, or it is a named intermittent with its count on 1.0; repeats alone do not clear it.
+- `k171_progress` under AddressSanitizer is intermittent on devel: the cause is the test (it needs two writers to meet by chance); the repair lands with `claude/test-harness-reds` before the gate.
 - The placeholder groups `K387C` and `K398C` in `scripts/candidate_groups.tsv` get their real commands when the fixes land.
 - Then the notes, the tag and the push, each on the user's word.
