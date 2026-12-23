@@ -9,4 +9,4 @@ body() {
     tail -2 $D/k109.out
     return $rc
 }
-gate_main p6d fcstor005 cluster 0 "1.0.1 gate part 6d: K109 stalled-member clean unmount (live test)" body "$@"
+gate_main p6d fcstor006 cluster 0 "1.0.1 gate part 6d: K109 stalled-member clean unmount (live test)" body "$@"

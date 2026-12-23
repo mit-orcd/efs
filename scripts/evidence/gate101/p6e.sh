@@ -1,9 +1,16 @@
 #!/bin/bash
-# Part 6e of the 1.0.1 gate: killed member cell K111 (group K111, wall_min 28, two runs: 3 members and 5 members). Host fcstor003 (ORCD) is taken by 6c; this runs on fcstor004 when 6b is done. Estimate 28 min.
+# Part 6e of the 1.0.1 gate: killed member cell K111 (group K111: 3 members, then 5 members, 60 rounds each). Host fcstor004 (ORCD).
+# Minutes: 28 is the candidate plan's estimate for the group: UNMEASURED here. --small: the same two commands with --rounds 1.
 . "$(dirname "$0")/common.sh"
 body() {
     gate_faults
     make -j16 EFS_FAULTS=1 -C "$T" all efsd efs-fuse efs-mgmt tests/faults/efsd tests/faults/fullwait-client > $D/build.log 2>&1 || return 1
+    if [ "$SMALL" = 1 ]; then
+        local cmd; cmd=$(awk -F'\t' '$1=="K111"{print $8}' "$T/scripts/candidate_groups.tsv")
+        cmd=${cmd//--rounds 60/--rounds 1}; cmd=${cmd//\{SRC\}/$T}; cmd=${cmd//\{DIR\}/$D/k111}
+        mkdir -p $D/k111; ( cd "$T" && bash -c "$cmd" ) > $D/k111-small.out 2>&1; local r=$?
+        tail -2 $D/k111-small.out; return $r
+    fi
     gate_group K111 "$D/k111"
 }
-gate_main p6e fcstor004 cluster 28 "1.0.1 gate part 6e: killed member cell K111 (two runs)" body "$@"
+gate_main p6e fcstor004 cluster 28 "1.0.1 gate part 6e: killed member cell K111 (3 and 5 members, 60 rounds each)" body "$@"
