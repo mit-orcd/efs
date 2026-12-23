@@ -18,6 +18,7 @@
 #include <string.h>
 #include <unistd.h>
 #include <errno.h>
+#include <mntent.h>
 #include <pthread.h>
 #include <poll.h>
 #include <fcntl.h>
@@ -1010,6 +1011,124 @@ void efsd_malloc_trim(void)
 #endif
 }
 
+/* K498 (e), K495's check: a root that is a plain directory while the system has mount points beside it is
+ * probably a drive that is not mounted. */
+static int under_missing_drive(const char *root)
+{
+    const char *table = "/proc/self/mounts";
+#if EFS_FAULTS
+    const char *fake = getenv("EFS_FAULT_MOUNTS_FILE"); /* test only: a unit cannot mount */
+    if (fake && *fake)
+        table = fake;
+#endif
+    FILE *f = setmntent(table, "r");
+    if (!f)
+        return 0;
+    size_t parent = (size_t)(strrchr(root, '/') - root) + 1;
+    int self = 0, beside = 0;
+    struct mntent *m;
+    while ((m = getmntent(f))) {
+        if (!strcmp(m->mnt_dir, root))
+            self = 1;
+        else if (!strncmp(m->mnt_dir, root, parent) && m->mnt_dir[parent] && !strchr(m->mnt_dir + parent, '/'))
+            beside = 1;
+    }
+    endmntent(f);
+    return !self && beside;
+}
+
+/* K498 (d): everything in dir but lost+found, for the refusal; 0 when there is nothing (or no dir). */
+static int dir_entries(const char *dir, char *names, size_t len)
+{
+    DIR *d = opendir(dir);
+    names[0] = '\0';
+    if (!d)
+        return errno == ENOENT ? 0 : (snprintf(names, len, "%s", strerror(errno)), 1);
+    int n = 0;
+    size_t used = 0;
+    struct dirent *e;
+    while ((e = readdir(d))) {
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..") || !strcmp(e->d_name, "lost+found"))
+            continue;
+        if (used < len)
+            used += (size_t)snprintf(names + used, len - used, "%s%s", n ? ", " : "", e->d_name);
+        n++;
+    }
+    closedir(d);
+    return n;
+}
+
+/* efsd --init-cluster ADDR:PORT STORAGE [ROOT...]: write the first member's identity, once, and exit. ROOT repeats a
+ * storage root that is a plain directory beside mount points. Returns the exit status. */
+static int init_new_cluster(struct efsd_server *s, const char *meta_root, const char **again, int nagain)
+{
+    char mdraft[EFS_MAX_PATH + 16], id[EFS_MAX_PATH + 32], err[1024], names[1024];
+    snprintf(mdraft, sizeof(mdraft), "%s/mdraft", meta_root);
+    snprintf(id, sizeof(id), "%s/identity.bin", mdraft);
+    if (access(id, F_OK) != 0) {
+        for (uint32_t i = 0; i < s->storage_path_count; i++)
+            if (server_storage_root_mode(s->storage_paths[i]) != 0) {
+                /* sync: startup, before the reporter exists */
+                fprintf(stderr, "--init-cluster refused: storage root %s is in use (it has a root marker); "
+                        "nothing was changed\n", s->storage_paths[i]);
+                return 1;
+            }
+        for (uint32_t i = 0; i <= s->storage_path_count; i++) {
+            const char *dir = i < s->storage_path_count ? s->storage_paths[i] : meta_root;
+            if (dir_entries(dir, names, sizeof(names))) {
+                /* sync: startup, before the reporter exists */
+                fprintf(stderr, "--init-cluster refused: %s is not empty (%s); nothing was changed\n",
+                        dir, names);
+                return 1;
+            }
+        }
+        for (uint32_t i = 0; i < s->storage_path_count; i++) {
+            char root[EFS_MAX_PATH + 1];
+            const char *path = s->storage_paths[i];
+            if (realpath(path, root))
+                path = root;
+            int repeated = 0;
+            for (int k = 0; k < nagain; k++)
+                repeated |= !strcmp(again[k], s->storage_paths[i]);
+            if (!repeated && under_missing_drive(path)) {
+                /* sync: startup, before the reporter exists */
+                fprintf(stderr, "--init-cluster refused: %s is not a mount point, and there are mount points "
+                        "beside it: is its drive mounted? If it is meant to be a plain directory, give its path "
+                        "once more: efsd --init-cluster ADDR:PORT STORAGE %s; nothing was changed\n",
+                        s->storage_paths[i], s->storage_paths[i]);
+                return 1;
+            }
+        }
+    }
+    if (mkdir_p(meta_root) != 0 && errno != EEXIST) {
+        /* sync: startup, before the reporter exists */
+        fprintf(stderr, "mkdir meta-storage %s: %s\n", meta_root, strerror(errno));
+        return 1;
+    }
+#if EFS_FAULTS
+    member_store_fault_exit = server_test_member_exit;
+#endif
+    if (member_store_open(&s->mstore, mdraft, 1, s->addr, s->port, err, sizeof(err)) != EFS_OK) {
+        /* sync: startup, before the reporter exists */
+        fprintf(stderr, "member store refused: %s\n", err);
+        return 1;
+    }
+    int created = s->mstore.created;
+    unsigned long long cluster = (unsigned long long)s->mstore.cluster;
+    const char *state = member_store_state_name(s->mstore.state);
+    member_store_close(&s->mstore);
+    if (!created) {
+        /* sync: startup, before the reporter exists */
+        fprintf(stderr, "--init-cluster refused: %s already has a member identity (cluster %016llx), state %s; "
+                "nothing was changed\n", mdraft, cluster, state);
+        return 1;
+    }
+    /* sync: startup, before the reporter exists */
+    fprintf(stderr, "%s: founded cluster %016llx, this server is node 1. Run this once only; start this server "
+            "from now on without --init-cluster.\n", mdraft, cluster);
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     efsd_malloc_setup();
@@ -1057,7 +1176,7 @@ int main(int argc, char **argv)
     pthread_cond_init(&server.export_idle_cv, NULL);
     server_peer_pool_init();
 
-    const char *pos[2], *listen_ep = NULL;
+    const char *pos[2 + EFS_MAX_STORAGE_PATHS], *listen_ep = NULL;
     int join = 0, init_cluster = 0, npos = 0;
     char seed_host[64] = "";
     uint16_t seed_port = 0;
@@ -1136,7 +1255,7 @@ int main(int argc, char **argv)
             fprintf(stderr, "Unknown argument: %s\n", argv[i]);
             usage(argv[0]);
             return 1;
-        } else if (npos < 2) {
+        } else if (npos < (init_cluster ? 2 + EFS_MAX_STORAGE_PATHS : 2)) {
             pos[npos++] = argv[i];
         } else {
             /* sync: startup, before the reporter exists */
@@ -1159,7 +1278,7 @@ int main(int argc, char **argv)
         }
     } else if (join && npos == 1) {
         storage = pos[0];
-    } else if (!join && npos == 2) {
+    } else if (!join && (npos == 2 || (init_cluster && npos > 2))) {
         endpoint = pos[0];
         storage = pos[1];
     }
@@ -1225,6 +1344,30 @@ int main(int argc, char **argv)
             snprintf(strace_path, sizeof(strace_path), "%s/log/strace.txt", server.storage_path);
     }
 
+    /* K498: forming a cluster is a one-time act. A start on a store that names no member (an empty drive, a
+     * directory under a drive that did not mount) must not become a new cluster's first node. Before anything is
+     * created, so a refusal leaves the directory as it was. */
+    if (!join) {
+        const char *meta_root = server.meta_storage[0] ? server.meta_storage : server.storage_path;
+        char id[EFS_MAX_PATH + 32];
+        snprintf(id, sizeof(id), "%s/mdraft/identity.bin", meta_root);
+        int has_id = access(id, F_OK) == 0;
+        if (init_cluster)
+            return init_new_cluster(&server, meta_root, pos + 2, npos - 2);
+        if (!has_id) {
+            /* sync: startup, before the reporter exists */
+            fprintf(stderr,
+                    "%s has no member identity, so this server is not a member of any cluster.\n"
+                    "If this server was a member before, its store is missing: check that its drives are mounted "
+                    "at %s. If the store is lost, do not use --init-cluster: it would found a second, separate "
+                    "cluster. Bring the server back as a new member: efsd --join SEED STORAGE.\n"
+                    "To add a new server to an existing cluster: efsd --join SEED STORAGE.\n"
+                    "Only for the first server of a new cluster, once: efsd --init-cluster ADDR:PORT STORAGE.\n",
+                    meta_root, meta_root);
+            return 1;
+        }
+    }
+
     for (uint32_t pi = 0; pi < server.storage_path_count; pi++) {
         if (mkdir_p(server.storage_paths[pi]) != 0 && errno != EEXIST) {
             /* sync: startup, before the reporter exists */
@@ -1248,58 +1391,6 @@ int main(int argc, char **argv)
         mkdir_p(subdir);
         snprintf(subdir, sizeof(subdir), "%s/log", server.storage_paths[pi]);
         mkdir_p(subdir);
-    }
-    /* K498: forming a cluster is a one-time act. A start on a store that names no member (an empty drive, a
-     * directory under a drive that did not mount) must not become a new cluster's first node. Checked before
-     * anything marks a root. boot.bin alone (an interrupted --init-cluster) is no identity: a plain start
-     * must not reach member_store_open, which would make one. */
-    if (!join) {
-        const char *meta_root = server.meta_storage[0] ? server.meta_storage : server.storage_path;
-        char id[EFS_MAX_PATH + 32];
-        snprintf(id, sizeof(id), "%s/mdraft/identity.bin", meta_root);
-        int has_id = access(id, F_OK) == 0;
-        if (!init_cluster && !has_id) {
-            /* sync: startup, before the reporter exists */
-            fprintf(stderr, "%s has no member identity: this node is not a member. Check that its drives are "
-                    "mounted. To join a cluster: efsd --join [SEED] %s. For the first node of a new cluster, "
-                    "once: efsd --init-cluster %s:%u %s\n", meta_root, storage, server.addr, server.port,
-                    storage);
-            return 1;
-        }
-        if (init_cluster) {
-            for (uint32_t pi = 0; pi < server.storage_path_count; pi++)
-                if (server_storage_root_mode(server.storage_paths[pi]) != 0) {
-                    /* sync: startup, before the reporter exists */
-                    fprintf(stderr, "--init-cluster refused: storage root %s is in use (it has a root "
-                            "marker)\n", server.storage_paths[pi]);
-                    return 1;
-                }
-            char mdraft[EFS_MAX_PATH + 16], err[1024];
-            snprintf(mdraft, sizeof(mdraft), "%s/mdraft", meta_root);
-            if (mkdir_p(meta_root) != 0 && errno != EEXIST) {
-                /* sync: startup, before the reporter exists */
-                fprintf(stderr, "mkdir meta-storage %s: %s\n", meta_root, strerror(errno));
-                return 1;
-            }
-#if EFS_FAULTS
-            member_store_fault_exit = server_test_member_exit;
-#endif
-            if (member_store_open(&server.mstore, mdraft, 1, server.addr, server.port, err,
-                                  sizeof(err)) != EFS_OK) {
-                /* sync: startup, before the reporter exists */
-                fprintf(stderr, "member store refused: %s\n", err);
-                return 1;
-            }
-            int created = server.mstore.created;
-            uint64_t cluster = server.mstore.cluster;
-            member_store_close(&server.mstore);
-            /* sync: startup, before the reporter exists */
-            fprintf(stderr, created ? "%s: initialized as node 1 of new cluster %016llx; start it with "
-                                      "efsd ADDR:PORT STORAGE\n"
-                                    : "--init-cluster refused: %s already has a member identity (cluster "
-                                      "%016llx)\n", mdraft, (unsigned long long)cluster);
-            return created ? 0 : 1;
-        }
     }
     {
         /* A previous incarnation's exit record must not describe this one. */

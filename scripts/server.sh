@@ -215,6 +215,12 @@ if [[ "$PATH_QUOTA" =~ ^(.*):([0-9]+([TtGgMmKk][Ii]?[Bb]?)?)$ ]]; then
     QUOTA=${BASH_REMATCH[2]}
 fi
 
+# K498: a store that names no member is left untouched (log/ or a pid file there would make a later
+# `init` refuse it): efsd says why in the foreground. Not with --meta-storage, where the identity is elsewhere.
+if [ -z "$JOIN" ] && [ ! -e "${STORAGE%%,*}/mdraft/identity.bin" ] && [[ " ${EXTRA_ARGS[*]} " != *" --meta-storage "* ]]; then
+    exec ./efsd "$ADDR_PORT" "$STORAGE" "${EXTRA_ARGS[@]}"
+fi
+
 # Create every local root; PID/log live under the first path.
 FIRST_STORAGE=${STORAGE%%,*}
 IFS=',' read -r -a STORAGE_PATHS <<< "$STORAGE"

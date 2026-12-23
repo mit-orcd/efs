@@ -160,6 +160,7 @@ sockets_of() { ss -ltnp 2>/dev/null | awk -v p="pid=$1," 'index($0,p) {n=split($
 start_member() {  # server.sh starts ./efsd of its own root (this bin dir) with join, quota and the transport
   p=$(store_pid "$STORE")
   if [ -n "$p" ] && kill -0 "$p" 2>/dev/null; then echo "member already running at $STORE"; return 1; fi
+  [ "$ID" != 1 ] || [ -f "$STORE/mdraft/identity.bin" ] || { echo "member 1 has no identity: run '$CL init' once on a new cluster"; return 1; }
   mkdir -p "$LOG" "$STORE/log"; touch "$STORE/log/efsd.log"
   wc -l < "$STORE/log/efsd.log" > "$LOG/off-$ID.txt"
   export EFS_TRANSPORT="$TRANSPORT"; [ "$TRANSPORT" = rdma ] && export EFS_RDMA_DEV="$DEV"

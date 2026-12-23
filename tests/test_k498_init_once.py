@@ -1,12 +1,10 @@
 #!/usr/bin/env python3
-"""K498: forming a cluster is a one-time act.
+"""K498: forming a cluster is a one-time act: efsd --init-cluster, and a unit for each refusal.
 
-Three members form and member 1 is stopped. Its store is moved aside (an emptied drive) and it is started again with
-the same line: it must end with exit 1 and name both ways out, and leave nothing that makes it a member. The one-time
-step refuses a store that is in use, also one that lost only mdraft/ and still has its root marker.
+No cluster is formed except for the two cells that need one. Each refusal must end with exit 1 and change nothing.
+Red before: a plain start on an empty directory comes up as the seed of a new cluster.
 
-Red before: the emptied first server comes up as the seed of a new cluster.
-Needs the built efsd and efs-mgmt; EFS_STORE_ROOT set.
+Needs the built tests/faults/efsd and efs-mgmt; EFS_STORE_ROOT set.
 """
 import os, shutil, subprocess, sys, tempfile
 from pathlib import Path
@@ -14,62 +12,99 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import k33_daemons as k
 
 env = {key: val for key, val in os.environ.items() if not key.startswith('EFS_FAULT_')}
-work = Path(tempfile.mkdtemp(prefix='efs-k498-init-', dir=os.environ.get('TMPDIR')))
+work = Path(tempfile.mkdtemp(prefix='efs-k498-init-', dir=os.environ.get('TMPDIR'))).resolve()
 c = k.Cluster(work, 'init', [1, 2, 3], env)
-BOTH = ('--join', '--init-cluster')
 
 
-def run(*args):
+def run(*args, **extra):
     """rc and output of one efsd that is expected to end; None when it is still running after 15 s."""
     try:
-        p = subprocess.run([str(k.EFSD), *args, '--writers', '2', '--discovery-port', '0'], env=env,
-                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=15)
+        p = subprocess.run([str(k.EFSD), *map(str, args), '--writers', '2', '--discovery-port', '0'],
+                           env=dict(env, **extra), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=15)
     except subprocess.TimeoutExpired as e:
         return None, (e.output or b'').decode(errors='replace')
     return p.returncode, p.stdout.decode(errors='replace')
 
 
+def init(store, *more, **extra):
+    return run('--init-cluster', c.ep(1), store, *more, **extra)
+
+
+def tree(d):
+    return sorted(str(p.relative_to(d)) for p in d.rglob('*'))
+
+
+def refused(what, result, *words, keep=None, before=None):
+    rc, out = result
+    assert rc == 1 and all(w in out for w in words), f'{what}: exit {rc}:\n{out[-1500:]}'
+    if keep is not None:
+        assert tree(keep) == before, f'{what}: the refusal changed {keep}: {before} -> {tree(keep)}'
+    print(f'K498: {what}: refused PASS')
+
+
+def fresh(name):
+    d = c.dir / name
+    d.mkdir()
+    return d
+
+
 try:
+    d = fresh('empty')
+    rc, out = run(c.ep(1), d)
+    want = (f'{d} has no member identity, so this server is not a member of any cluster.\n'
+            f'If this server was a member before, its store is missing: check that its drives are mounted at {d}. '
+            'If the store is lost, do not use --init-cluster: it would found a second, separate cluster. Bring the '
+            'server back as a new member: efsd --join SEED STORAGE.\n'
+            'To add a new server to an existing cluster: efsd --join SEED STORAGE.\n'
+            'Only for the first server of a new cluster, once: efsd --init-cluster ADDR:PORT STORAGE.\n')
+    assert rc == 1 and want in out, f'plain start on an empty directory: exit {rc}:\n{out[-1500:]}'
+    assert not tree(d), f'the refused start left {tree(d)}'
+    print('K498: plain start on an empty directory: refused, word for word, nothing left PASS')
+
+    refused('--init-cluster with --join', init(d, '--join'), 'cannot be used with --join', keep=d, before=[])
+
+    full = fresh('full')
+    (full / 'somebody').write_text('x')
+    (full / 'log').mkdir()
+    refused('(d) a directory that is not empty', init(full), 'is not empty (', 'somebody', 'log',
+            keep=full, before=tree(full))
+
+    lf = fresh('lostfound')
+    (lf / 'lost+found').mkdir()
+    rc, out = init(lf)
+    assert rc == 0 and 'founded cluster ' in out and 'Run this once only' in out, f'init: exit {rc}:\n{out[-800:]}'
+    print('K498: --init-cluster on a directory with lost+found only PASS')
+    refused('(f) a second --init-cluster', init(lf), 'already has a member identity (cluster ', 'state seed',
+            'nothing was changed', keep=lf, before=tree(lf))
+
+    # (e): a stand-in mount table says there is a mount beside the store, and none at it
+    plain, table = fresh('plain'), work / 'mounts'
+    table.write_text(f'/dev/x {plain.parent}/other ext4 rw 0 0\n')
+    fault = {'EFS_FAULT_MOUNTS_FILE': str(table)}
+    refused('(e) a plain directory beside mount points', init(plain, **fault), 'is not a mount point',
+            'give its path once more', keep=plain, before=[])
+    rc, out = init(plain, plain, **fault)
+    assert rc == 0, f'(e) with the path repeated: exit {rc}:\n{out[-800:]}'
+    print('K498: (e) the path repeated founds the cluster PASS')
+
+    half = fresh('half')
+    rc, out = init(half, EFS_FAULT_MEMBER_EXIT='before-identity')
+    assert rc not in (0, 1) and (half / 'mdraft' / 'boot.bin').exists(), f'fault not reached: {rc}\n{out[-800:]}'
+    rc, out = run(c.ep(1), half)
+    assert rc == 1 and not (half / 'mdraft' / 'identity.bin').exists(), f'after a stopped init: {rc}\n{out[-800:]}'
+    refused('a stopped --init-cluster run again', init(half), 'is not empty (mdraft)')
+
+    # a formed cluster: the root marker, the member's state, and the lost store's way back
     c.start(1)
     c.start(2, join=1)
     c.start(3, join=1)
     c.wait_members([1, 2, 3], 3)
     c.stop(1)
-    store, aside = c.dir / 'n1', c.dir / 'n1.aside'
-    store.rename(aside)
-    store.mkdir()
-    rc, out = run(c.ep(1), str(store))
-    assert rc is not None, 'the emptied first server came up:\n' + out[-1500:]
-    assert rc == 1 and all(w in out for w in BOTH), f'exit {rc}:\n{out[-1500:]}'
-    assert not (store / 'mdraft' / 'identity.bin').exists() and not (store / '.efs-engine').exists(), \
-        'the refused start left an identity or a root marker'
-    print('K498: an emptied first server does not start PASS')
-
-    # an --init-cluster stopped between boot.bin and identity.bin: a plain start writes nothing, a retry works
-    half = c.dir / 'half'
-    env['EFS_FAULT_MEMBER_EXIT'] = 'before-identity'
-    rc, out = run('--init-cluster', c.ep(1), str(half))
-    del env['EFS_FAULT_MEMBER_EXIT']
-    assert rc != 0 and (half / 'mdraft' / 'boot.bin').exists() and \
-        not (half / 'mdraft' / 'identity.bin').exists(), f'fault not reached: {rc}\n{out[-800:]}'
-    rc, out = run(c.ep(1), str(half))
-    assert rc == 1 and '--init-cluster' in out and not (half / 'mdraft' / 'identity.bin').exists(), \
-        f'plain start after a stopped init: exit {rc}:\n{out[-800:]}'
-    rc, out = run('--init-cluster', c.ep(1), str(half))
-    assert rc == 0, f'retry of a stopped --init-cluster: exit {rc}:\n{out[-800:]}'
-    print('K498: a stopped --init-cluster leaves no identity and can be run again PASS')
-
-    rc, out = run('--init-cluster', c.ep(1), str(aside))
-    assert rc == 1, f'--init-cluster on a member store: exit {rc}:\n{out[-800:]}'
-    shutil.rmtree(aside / 'mdraft')   # the metadata drive lost, the fragment drive kept
-    rc, out = run('--init-cluster', c.ep(1), str(aside))
-    assert rc == 1, f'--init-cluster on a used root: exit {rc}:\n{out[-800:]}'
-    print('K498: --init-cluster refuses a store in use PASS')
-
-    rc, out = run('--init-cluster', c.ep(1), str(store))
-    assert rc == 0 and (store / 'mdraft' / 'identity.bin').exists(), f'--init-cluster: exit {rc}:\n{out[-800:]}'
-    rc, out = run('--init-cluster', c.ep(1), str(store))
-    assert rc == 1, f'a second --init-cluster: exit {rc}:\n{out[-800:]}'
-    print('K498: --init-cluster works once PASS')
+    store = c.dir / 'n1'
+    refused('(f) on a formed member', init(store), 'state formed', 'nothing was changed')
+    marked = fresh('marked')
+    shutil.copy(store / '.efs-engine', marked / '.efs-engine')
+    refused('a directory with a root marker', init(marked), 'it has a root marker', keep=marked,
+            before=tree(marked))
 finally:
     c.stop_all()
