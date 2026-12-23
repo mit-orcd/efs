@@ -7,20 +7,21 @@ local file system, where every waiter gets the lock. Devel `afbb48a296` and 1.0
 ## In POSIX terms
 
 One mount, the lock held on another mount, processes in blocking calls, the lock
-released after 3 s. Three rounds per tree; every round gave the same counts.
+released after 3 s (case A). Three rounds per tree; every round gave the same counts.
 
 | Call on mount 1 | N = 15, 16 | 17 | 32 | 33 | 40 |
 |---|---|---|---|---|---|
 | `flock(LOCK_EX)`: granted / `EAGAIN` | all | 16 / 1 | 16 / 16 | 16 / 17 | 16 / 24 |
 | `fcntl(F_SETLKW)`: granted | all | all | all | all | all |
 
-- The refused `flock()` returns -1 `EAGAIN` at once (0.000 s), without
+- The refused `flock()` returns -1 `EAGAIN` at once (all 174 refusals of case A per tree took under 1 ms), without
   `LOCK_NB`. Linux never returns `EAGAIN` to a blocking `flock()`.
 - With 16 waiters on file X, `flock(Y, LOCK_EX)` of a **free** file Y: `EAGAIN`
   at once (4 of 4 per tree: three rounds and the diagnostic one).
 - With 16 waiters on X, `fcntl(Y, F_SETLKW)` of a free file Y: **no return in
   30 s** (the driver then killed it; 4 of 4 per tree). The 16 were still waiting:
-  X was released only after. Linux grants it at once.
+  X was released only after, about 31 s into the wait, and all 16 then got it.
+  Linux grants Y at once. Whether Y is granted after X's release was not measured.
 - Other processes of the same mount while N wait (N up to 40): `stat()` at most
   4.7 ms, `open()` 2.1 ms, 4 KiB `write()`+`fsync()` 11.5 ms, both trees; idle
   0.2, 1.1 and 7.7 ms. No stall.
@@ -34,7 +35,7 @@ From a throwaway copy of each tree that prints at every refusing statement
 |---|---|---|
 | 16 wait nodes in use, so `BUSY` | `open.c:263` (`g_open_wait_nodes>=EFS_OPID_REPLY_CACHE`) | `open.c:262` |
 | blocking `flock()` turns that `BUSY` into `EAGAIN` | `plock_init.c:767` (59 times: every failed call) | `plock_init.c:767` (59) |
-| `fcntl()` gets the same `BUSY` and retries every 2 ms | `plock_init.c`, the loop of `efs_plock` `F_SETLKW` | same |
+| `fcntl()` gets the same `BUSY` and retries every 2 ms | `plock_init.c`, the loop in `plock_grant()` | same |
 
 Never reached in these runs: `ENOLCK` for 32 waits on one file (`open.c`), a
 refusal by `efs_client_wait_begin()` (`inode_rpc.c`), and the `fcntl()` `EIO`
@@ -44,12 +45,14 @@ at its deadline (`plock_init.c:335`). The `open.c` cap is reached first, so
 ## K228's Owed line
 
 - "33 waiters stall the mount (measured)": **not reproduced** up to 40 waiters on
-  these trees. That measurement was on a mount of 32 workers; the mount now has
-  up to 128 (`efs-fuse: workers max=128 idle=8` in the mount log), and a waiter past 16 still holds one
-  while it polls. 128 or more waiters were not run.
-- "past 16 waiters EIO by reading": not seen with a 3 s hold. `fcntl()` waiters
-  past 16 polled (about 104,000 refusals in one diagnostic round, 2 ms apart)
-  and were all granted. A long hold was not run.
+  these trees. It was measured with a pool of 32 workers
+  ([K228 page](k228-setlkw-open-20261201.md), limit 1); the default became 128 on
+  Dec 1 (`cb2a8c2293`), and these mounts log `workers max=128 idle=8`. 128 or
+  more waiters were not run.
+- "past 16 waiters EIO by reading": not seen. `fcntl()` waiters past 16 polled
+  (about 104,000 refusals in one diagnostic round, 2 ms apart) and were all
+  granted after a 3 s hold. In case B the poller for Y ran 30 s with no `EIO`
+  (`plock_init.c:335` never printed). Longer waits were not run.
 
 ## Method
 
@@ -62,5 +65,7 @@ at its deadline (`plock_init.c:335`). The `open.c` cap is reached first, so
   python3 -u scripts/evidence/k520/waiters.py --rounds 3`. For 1.0, copy the
   script into its tree. For the lines, run `scripts/evidence/k520/diag.py` in a
   throwaway copy, rebuild, run `--rounds 1`, then `grep K520` in the `w.log`.
-- Left on `fcstor003`: stores and logs under `/data1/07/k520`, trees under
-  `~/orcd/scratch/efs/afbb48a296-k520` and `d6c2a095ec2a-k520`.
+- Left on `fcstor003`, no process or mount: `/data1/07/k520` (stores, logs,
+  `screen/`), the empty `/tmp/efs/mounts/k520`, and
+  `~/orcd/scratch/efs/afbb48a296-k520` and `d6c2a095ec2a-k520` (trees, `up/`
+  parts, results, `run.sh`, `done`).
