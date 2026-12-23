@@ -5571,6 +5571,10 @@ static void test_k475_match_age(void)
     }
     CHECK(efs_raft_peer_progress(n.r[0], 2, &pp) == EFS_OK && pp.image == 2 && pp.match_age >= 400 &&
           pp.match_age != UINT64_MAX, "a stalled transfer ages");
+    /* one that answered nothing for that long and answers again gets a fresh window */
+    k475_ack(&n, term, 2, 1);
+    CHECK(efs_raft_peer_progress(n.r[0], 2, &pp) == EFS_OK && pp.match_age < 400,
+          "a returned member is not stalled by the time it was away");
     memset(&m, 0, sizeof(m));
     m.type = EFS_RAFT_MSG_SNAP_REP; m.from = 2; m.to = 0; m.term = term; m.boot_id = 1;
     m.success = 1; m.vote_granted = 1; m.match_index = 5;
