@@ -560,7 +560,7 @@ static int opid_begin(struct efs_opid_req *q)
             uint64_t req = efs_request_end_ms();
             if (req && (!limit || req < limit)) limit = req;
         }
-        if (efs_wait_cancelled() || efs_wait_interrupted()) break; /* K518: a killed call ends at once */
+        if (efs_wait_cancelled()) break; /* K518: a pending SIGKILL ends the call at once; an ordinary signal does not */
         if (scoped ? efs_wait_over(&w) :
             now_ms >= limit || efs_client_rpc_past_deadline()) break;
         pthread_mutex_lock(&opid_mu);

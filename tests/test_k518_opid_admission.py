@@ -185,7 +185,7 @@ int main(void)
     base = fake_ms;
     t = start(&c, 1, 0, 0);
     step_to(base + 300);
-    efs_wait_interrupt(published);
+    efs_wait_cancel(published); /* a pending SIGKILL */
     uint64_t killed = fake_ms;
     while (!__atomic_load_n(&c.done, __ATOMIC_ACQUIRE) && fake_ms < killed + 2000)
         step_to(fake_ms + 10); /* the clock keeps moving, so a caller that ignores the kill still returns */
