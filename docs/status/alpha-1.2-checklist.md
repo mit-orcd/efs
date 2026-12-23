@@ -16,7 +16,7 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K382](k/K382.md) | OPEN | no | D164 | Second-apply cells green on devel first; late-aborted-copy cell; commits 1-4 in the times change, each through ASan units and test_compare; the P sentence. |
 | [K387](k/K387.md) | OPEN | yes | D164 | Close the residual connection-cap cases with matched controls, dial/refusal attribution and rebuild/recovery coverage. |
 | [K395](k/K395.md) | OPEN | no | K-row Owed / review #3649 | Show the full member's connections in both shapes; red cell with control; then peer admission in efsd.c. K397 depends on this investigation. |
-| [K398](k/K398.md) | OPEN | no | D164 | where the watermark lives, every writer of it, and whether each can bring it back lower (see Item); architecture.md corrected. |
+| [K398](k/K398.md) | OPEN | yes | fable, Dec 23 | where the watermark lives, every writer of it, and whether each can bring it back lower (see Item); architecture.md corrected. |
 | [K400](k/K400.md) | OPEN | no | D129 | a model case for several requests in flight per file, then the capability back on, with the price cells as the measure. |
 | [K401](k/K401.md) | OPEN | no | D158 (part A in 1.1) | part A in 1.1 (D157, D158), the rest in 1.2: the trigger by source (maybe_prefetch and the size test, beside K265's streak rule); a member-side count on a real cluster. |
 | [K403](k/K403.md) | FIXED | no | D164 | Fix the stuck write-back error and pass both failed mounted cases, refused-discard and put-fails. Close the once-per-description and path-map findings, including lost_note, REPORT-drop EIO, double counting and forced-unmount wend==0. |
