@@ -608,8 +608,9 @@ Historical October 22 legend (retained):
 | K482 | after ftruncate(), read() of a part this mount has just written again returns zeros for up to about 100 ms, with no error | client, read path; read after write | OPEN | yes | [K482](k/K482.md) |
 | K483 | a mount that gets SIGTERM while calls are in flight prints nothing until they have ended, for a minute and more | client, unmount, diagnostics | OPEN | no | [K483](k/K483.md) |
 | K484 | a new mount fails at once when the members are at their connection limit, and may tell the operator to upgrade | client, mount start-up, operator's view | OPEN | no | [K484](k/K484.md) |
+| K485 | read() returns the version before a write() that had returned 30 and 77 ms earlier on the same mount | client, read path; read after write | OPEN | no | [K485](k/K485.md) |
 
-Current counts: 44 FIXED / 248 VERIFIED / 27 VERIFY / 17 CLOSED / 9 DECIDED / 139 OPEN (484 rows).
+Current counts: 44 FIXED / 248 VERIFIED / 27 VERIFY / 17 CLOSED / 9 DECIDED / 140 OPEN (485 rows).
 <!-- K-REGISTER:END -->
 
 
