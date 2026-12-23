@@ -108,6 +108,26 @@ int main(void)
     base(); P(0, 1).image = 2; P(0, 1).match_age = LIM; P(0, 2).image = 2; P(0, 2).match_age = LIM - 1;
     status_voter_states(r, 3, 0, &h);
     assert(h.stalled[0] == 2 && h.receiving[0] == 4);
+    /* sent and being imported: its own state; stalled only once the replies stop too */
+    base(); P(0, 1).image = 3; P(0, 1).match_age = 3; P(0, 2).image = 3; P(0, 2).match_age = LIM;
+    status_voter_states(r, 3, 0, &h);
+    assert(h.importing[0] == 2 && h.stalled[0] == 4 && !h.receiving[0] && !h.silent[0] && !h.stuck[0]);
+    /* a full member never drops off the state line, and never hides a worse state */
+    assert(!strcmp(status_state_line(0, 0, 0, 2), "FULL") && !status_full_note(0, 0, 0, 2)[0]);
+    assert(!strcmp(status_state_line(0, 1, 0, 2), "DEGRADED") && !strcmp(status_full_note(0, 1, 0, 2), ", FULL"));
+    assert(!strcmp(status_state_line(0, 0, 1, 2), "UNKNOWN") && !strcmp(status_full_note(0, 0, 1, 2), ", FULL"));
+    assert(!strcmp(status_state_line(0, 0, 0, 1), "OK") && !status_full_note(0, 0, 0, 1)[0]);
+    /* exit 1: down, a bad member, or voters that cannot be judged; not "not yet known" alone */
+    base(); r[0].groups[0].young = 1; P(0, 1).ack_age = UINT64_MAX;
+    status_voter_states(r, 3, 0, &h);
+    assert(h.pending[0] == 2 && status_exit(0, &h) == 0);
+    r[1].groups[0].term = 5; status_voter_states(r, 3, 0, &h);
+    assert(status_exit(0, &h) == 1);
+    base(); status_voter_states(r, 3, 0, &h);
+    assert(status_exit(0, &h) == 0 && status_exit(1, &h) == 1);
+    base(); P(0, 1).image = 3; P(0, 1).match_age = 3; status_voter_states(r, 3, 0, &h);
+    assert(status_exit(0, &h) == 1);
+    status_protection(0, &h, 1, 0, 0, 0, 0);
 
     /* K498's walk: a member's store gone for good, no write since, both counts 0: never "full" */
     base(); status_voter_states(r, 3, 2, &h);
@@ -146,6 +166,15 @@ int main(void)
     age[2] = 500; host_silent_log(&host, 0); assert(host.stuck_logged[0] == 4); /* a stalled one */
     img[2] = 0; host_silent_log(&host, 0); role = 0; host_silent_log(&host, 0);
     assert(!host.silent_logged[0] && !host.stuck_logged[0]);
+    /* a voter removed while logged: its bits go with it, so its return logs from a clean state */
+    role = EFS_RAFT_LEADER; lead_age = 1000; ack[1] = UINT64_MAX; age[2] = 500;
+    host_silent_log(&host, 0); assert(host.silent_logged[0] == 2 && host.stuck_logged[0] == 4);
+    voters_ = 1; host_silent_log(&host, 0); assert(!host.silent_logged[0] && !host.stuck_logged[0]);
+    voters_ = 7; ack[1] = 6; age[2] = UINT64_MAX; host_silent_log(&host, 0); role = 0; host_silent_log(&host, 0);
+    /* an importing voter is neither silent nor storing nothing */
+    role = EFS_RAFT_LEADER; img[1] = 3; ack[1] = UINT64_MAX; age[1] = 3;
+    host_silent_log(&host, 0); assert(!host.silent_logged[0] && !host.stuck_logged[0]);
+    img[1] = 0; ack[1] = 6; age[1] = UINT64_MAX;
     /* the packer: a new leader's unheard voter is not quiet for one election timeout; a stale one is at once */
     role = EFS_RAFT_LEADER; host.running = 1; pthread_mutex_init(&host.mu, NULL); g_host = &host;
     for (int p = 0; p < 8; p++) ack[p] = 6;
@@ -175,8 +204,12 @@ with tempfile.TemporaryDirectory() as d:
     assert prot == [f'Protection: DEGRADED: node 2 is not up, answering and storing; {tail}{counts}',
                     f'Protection: DEGRADED: node 3 is not up, answering and storing; {tail}{counts}',
                     f'Protection: DEGRADED: node 2 is not up, answering and storing; {tail} (degraded counts not reported)',
-                    'Protection: full (2+1: every chunk and packed segment tolerates one lost node)'], prot
+                    'Protection: full (2+1: every chunk and packed segment tolerates one lost node)',
+                    f'Protection: DEGRADED: node 2 is not up, answering and storing; {tail}{counts}'], prot
     lines = [l for l in out.stderr.splitlines() if l.startswith('raft-host: group')]
+    lines, removed = lines[:5], lines[5:]
+    assert removed == ['raft-host: group 0: voter node 2 is silent (no answer for 2 s or more)',
+                       'raft-host: group 0: voter node 3 stores nothing (no progress for 2 s or more)'], removed
     assert lines == ['raft-host: group 0: voter node 2 is silent (no answer for 2 s or more)',
                      'raft-host: group 0: voter node 2 answers again',
                      'raft-host: group 0: voter node 3 stores nothing (no progress for 2 s or more)',

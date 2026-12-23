@@ -2926,6 +2926,19 @@ static void test_snapshot_busy_survives_delayed_append(void)
     CHECK(!efs_raft_snapshot(n.r[leader]),"compact before delayed append arrives");
     for(int i=0;i<5;i++)(void)efs_raft_tick(n.r[leader]);
     CHECK(app[follower].snapshot_busy_calls>0,"receiver prepares import");
+    /* K475: an import that only repeats its offset is being imported, not stalled, however long it runs */
+    struct efs_raft_peer_progress imp;
+    for(int i=0;i<900;i++)(void)efs_raft_tick(n.r[leader]);
+    CHECK(!efs_raft_peer_progress(n.r[leader],follower,&imp) && imp.image==3 && imp.match_age<400,
+          "a held import reads as importing");
+    n.drop[follower]=1;
+    for(int i=0;i<500;i++)(void)efs_raft_tick(n.r[leader]);
+    CHECK(!efs_raft_peer_progress(n.r[leader],follower,&imp) && imp.match_age>=400 && imp.match_age!=UINT64_MAX,
+          "no reply at all: the import ages");
+    n.drop[follower]=0;
+    for(int i=0;i<3;i++)(void)efs_raft_tick(n.r[leader]);
+    CHECK(!efs_raft_peer_progress(n.r[leader],follower,&imp) && imp.image==3 && imp.match_age<400,
+          "replies again: importing");
     n.defer_on=0;
     for(int i=0;i<n.ndeferred;i++) {
         CHECK(!efs_raft_recv(n.r[follower],n.deferred[i]),"delayed append reaches pending importer");
@@ -5535,6 +5548,8 @@ static void test_k475_match_age(void)
     CHECK(efs_raft_recv(n.r[0], &m) == EFS_OK && efs_raft_role(n.r[0]) == EFS_RAFT_LEADER, "elected");
     CHECK(efs_raft_peer_progress(n.r[0], 2, &pp) == EFS_OK && pp.ack_age == UINT64_MAX &&
           pp.match_age == UINT64_MAX && pp.image == 0, "a new leader has heard nobody and aged nobody");
+    CHECK(efs_raft_transfer(n.r[0], 2) == EFS_ERR_BUSY && efs_raft_role(n.r[0]) == EFS_RAFT_LEADER,
+          "no hand-over in the first ticks to a peer nobody has heard");
     /* the image states: below the floor and none can be opened: needed; sent: receiving, over chunk replies and
      * ticks; acknowledged: neither */
     app.missing_at = 5;
