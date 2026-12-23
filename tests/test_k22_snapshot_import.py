@@ -16,8 +16,8 @@ scripts/evidence/k22/k22_snapshot_import.sh for the coordinator.
    only rejoin through an InstallSnapshot.
 3. SIGCONT. Node 3 must log `on_snap_req ... INSTALLED`, apply the snapshot
    and catch up within the stated bounds; its RSS is sampled every second
-   against the stated bound, which goes red by K503 when an image export
-   falls into the run.
+   against the stated bound (before K503 it went red when an image export
+   fell into the run).
 4. The load drains; node 3 applies every commit; every file written before
    and during the stop reads back byte-exact through a fresh mount seeded at
    node 3, and new writes through node 3 succeed. During the stall a write's
