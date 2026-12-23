@@ -3,7 +3,7 @@
 . "$(dirname "$0")/common.sh"
 body() {
     gate_faults
-    make -j16 EFS_FAULTS=1 -C "$T" efs-fuse efs-mgmt tests/faults/efsd tests/faults/fullwait-client > $D/faults-build.log 2>&1 || return 1
+    make -j16 EFS_FAULTS=1 -C "$T" efs-fuse efs-mgmt efs-bench tests/faults/efsd tests/faults/fullwait-client > $D/faults-build.log 2>&1 || return 1
     local cmds="$T/scripts/evidence/task-ey/controller/h/tcp-h15.cmds"
     if [ "$SMALL" = 1 ]; then head -1 "$cmds" > $D/row.cmds; else cut -f1-3 "$cmds" > $D/row.cmds; fi
     local rc=0
