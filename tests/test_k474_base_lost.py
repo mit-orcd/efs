@@ -8,10 +8,10 @@ descriptor, "after" the priming writes, or "closed": another open, closed before
 2 and 3 until the fsync(), and a pwrite() may fail EIO (not counted); "whole": one write() of the whole chunk instead of the pieces; "two": a second thread writes 40 more pieces of the chunk while the first
 writes and fsync()s; "tdown"/"tdownup": the priming writes go into the chunk, then ftruncate() into it (and back up), pieces
 2 KiB apart; "tnone" is their control without ftruncate(); "grow": a one-chunk file extended by ftruncate(), pieces
-into a chunk with nothing stored. Per round the output gives
+into a chunk with nothing stored; "steady": 64 pieces 0.25 s apart, so that any background flush falls between them. Per round the output gives
 the wrong bytes, the zeros among them, how often B's trace shows the chunk snapshotted for a flush, and whether the
 entry went UNCOND. K474_ARMS (names, comma separated) and K474_ROUNDS choose. Needs FUSE and EFS_STORE_ROOT."""
-import errno, hashlib, os, sys, tempfile, threading
+import errno, hashlib, os, sys, tempfile, threading, time
 from pathlib import Path
 from k33_daemons import Cluster, Mount, payload
 
@@ -34,6 +34,7 @@ ARMS = {
     'tnone':          (1, 4, 40, 2, 'tnone', 0),
     'tdownup':        (1, 4, 40, 2, 'tdownup', 0),
     'grow':           (2, 1, 40, 2, 'grow', 0),
+    'steady':         (1, 4, 64, 2, 'steady', 0),
     'sync8':          (1, 4, 40, 2, '', 8),
     'far40':          (100, 101, 40, 0, '', 0),
 }
@@ -102,7 +103,9 @@ def run(arm, cell):
                     want[off:off + 512] = b'Y' * 512
             other = threading.Thread(target=second)
         for k in range(n):
-            off = at + k * (2048 if cut else 3072)
+            off = at + k * (2048 if cut or read == 'steady' else 3072)
+            if read == 'steady':  # an ordinary program: no fsync(), pieces arriving for 16 s
+                time.sleep(0.25)
             try:
                 os.pwrite(fd, b'Z' * 512, off)
                 want[off:off + 512] = b'Z' * 512
