@@ -109,7 +109,8 @@ CPU instructions can make binaries incompatible with a different host.
 ```bash
 # Disposable empty roots and free ports; do not reuse an active cluster here.
 export EFS_TRANSPORT=tcp
-./efsd 127.0.0.1:17432 /tmp/efs/s1 &                                    # creates the cluster
+./efsd --init-cluster 127.0.0.1:17432 /tmp/efs/s1                       # once: creates the cluster
+./efsd 127.0.0.1:17432 /tmp/efs/s1 &                                    # first node
 ./efsd --join 127.0.0.1:17432 --listen 127.0.0.1:17433 /tmp/efs/s2 &    # joins it
 ./efsd --join 127.0.0.1:17432 --listen 127.0.0.1:17434 /tmp/efs/s3 &    # third: forms
 
@@ -118,8 +119,10 @@ mkdir -p /mnt/efs
 ./efs-fuse 127.0.0.1:17432 /mnt/efs
 ```
 
-`efsd ADDR:PORT STORAGE` creates a cluster in fresh storage (this node is
-node 1 and mints the cluster identity) or restarts the node of that store.
+`efsd --init-cluster ADDR:PORT STORAGE` creates a cluster, once: it makes the
+empty store node 1, mints the cluster identity and exits. It refuses a store
+that is in use. `efsd ADDR:PORT STORAGE` starts the node of that store, and ends
+with an error on a store that names no member.
 `efsd --join [SEED] STORAGE` joins: through SEED (any member's
 `ADDR:PORT`, across subnets too) or, without SEED, through a cluster found on
 the local subnet (UDP broadcast on each interface's own subnet, port 17430;

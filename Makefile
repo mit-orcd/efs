@@ -1867,6 +1867,7 @@ test-long: all $(TEST_SPECIAL_BINS) test-fault-units
 	python3 tests/test_w153_formation.py
 	python3 tests/test_mkfs_salt_race.py
 	python3 tests/test_k498_unformed_inbox.py
+	python3 tests/test_k498_init_once.py
 	python3 tests/test_k33_autoid.py
 	python3 tests/test_k33_client_view.py
 	python3 tests/test_k33_interrupt.py

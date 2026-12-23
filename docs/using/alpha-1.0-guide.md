@@ -181,20 +181,25 @@ After unmounting a client, wait for efs-fuse to exit and check its status: statu
 
 Before re-formatting a cluster's stores, unmount every client of the old cluster. A client left mounted across a re-format can read another file's data through a descriptor it held open ([K398](../status/k/K398.md), until fixed).
 
-A fresh store becomes a new cluster when started with an address and
-without `--join`. Formatting is automatic: once the first node and two
+A new cluster is created once, on the first node's empty store, with
+`server.sh init` (`efsd --init-cluster ADDR:PORT STORAGE`). A plain start on a
+store that was never initialized or joined ends with an error: an empty or
+unmounted drive never becomes a new cluster. Formatting is automatic: once the first node and two
 joiners are present, the cluster forms and starts serving. The first node is id 1;
 the cluster allocates the joiners' ids, not the operator.
 
 ```bash
-# host 10.0.0.11: first node, creates the cluster
+# host 10.0.0.11, once: create the cluster
+./scripts/server.sh init 10.0.0.11:17432 /data/efs
+# host 10.0.0.11: start the first node
 ./scripts/server.sh 10.0.0.11:17432 /data/efs
 # hosts 10.0.0.12 and 10.0.0.13: join through the first node
 ./scripts/server.sh 10.0.0.12:17432 /data/efs 10.0.0.11:17432
 ./scripts/server.sh 10.0.0.13:17432 /data/efs 10.0.0.11:17432
 ```
 
-The same with the binaries: `efsd 10.0.0.11:17432 /data/efs`,
+The same with the binaries: `efsd --init-cluster 10.0.0.11:17432 /data/efs`
+once, `efsd 10.0.0.11:17432 /data/efs`,
 then `efsd --join 10.0.0.11:17432 /data/efs` on each joiner. A
 quota goes after the roots in the wrapper (`/data/efs:2T`) or as
 `--quota 2T`. With the word `join` instead of a seed address
