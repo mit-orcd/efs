@@ -466,6 +466,11 @@ int main(int argc,char **argv){
    g_client.node_noaccept[0]=0;                             /* dials open: one conn parks, a pool of one never */
    if(pool_size()>2){assert(efs_client_conn_park_take(3));efs_client_conn_park_give(3);}
    assert(!node_parked[0]);
+   uint32_t n=g_client.node_count;                           /* a member is added while a poll is parked */
+   assert(efs_client_conn_park_take(3));
+   g_client.nodes[n].id=9;__atomic_store_n(&g_client.node_count,n+1,__ATOMIC_RELEASE);
+   efs_client_conn_park_give(3);assert(!node_parked[0]&&!node_parked[n]);
+   g_client.node_count=n;
   }else if(!strcmp(which,"dial_kept")){
    /* marked down at the start: the start does not wait, and a conn is held once the member answers, with no call */
    g_client.node_mute[0]=1;g_client.node_down_until_ms[0]=monotonic_ms()+EFS_NODE_DOWN_MS;mode=ANSWER;probe_dials=100;int64_t t0=monotonic_ms();

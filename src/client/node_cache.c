@@ -1772,11 +1772,14 @@ efs_node_id_t efs_client_hold_members(uint64_t end_ms)
     return 0;
 }
 
-/* K387: parked delegation polls per member, under conn_lock[idx]. */
+/* K387: parked delegation polls per member, under conn_lock[idx]. Indexed as g_client.nodes: rows are only appended
+ * while mounted (efs_member_view_publish() refuses a record that drops or changes one), so a take and its give find
+ * the same index. */
 static int node_parked[EFS_MAX_NODES];
 
 /* 1: the caller may send a parking poll on the conn it holds to nid, and owes efs_client_conn_park_give(). A place
- * stays for other callers: a conn or, while the member takes dials, room to open one. */
+ * stays for other callers: a conn or, while the member takes dials, room to open one. No dials means any
+ * node_noaccept state: a full member, and a silent one (K106) too. */
 int efs_client_conn_park_take(efs_node_id_t nid)
 {
     int idx = node_index_for_id(nid), held = 0, ok;
