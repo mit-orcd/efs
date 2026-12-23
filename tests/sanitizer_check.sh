@@ -112,6 +112,8 @@ deferred_close_route|tests/test_deferred_close_route.py
 # KV: the W126 reader/writer/peek stress, the LSM (flush, compaction, peeks,
 # the reader gate), the KV snapshot tail; Raft store and reclaim threads.
 telemetry|tests/test_telemetry
+# K471: the pause after a failed copy, written by jobs side by side while the pass reads it.
+k471_pack_backoff|tests/test_k471_pack_backoff.py
 kv_lsm_concurrent|tests/test_kv_lsm_concurrent 4
 kv_lsm|tests/test_kv_lsm
 # W123 ports: MANIFEST order at load; a real fold and flush overlap through SIGKILL and reopen.
@@ -426,8 +428,6 @@ small_segment|tests/test_small_segment
 packed_segment|tests/test_packed_segment
 packed_reader|tests/test_packed_reader
 pack_ledger|tests/test_pack_ledger
-# K471: the pause after a failed copy, written by jobs side by side while the pass reads it.
-k471_pack_backoff|tests/test_k471_pack_backoff.py
 pack_ledger_recovery|tests/test_pack_ledger_recovery
 append_receipt|tests/test_append_receipt
 put_ticket|tests/test_put_ticket
