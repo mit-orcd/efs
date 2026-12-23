@@ -492,7 +492,7 @@ struct efs_msg_pack_compact_reply {
  * 24 = the writer-view reply's fence history carries complete_from (K208);
  * 26 = fragment checksums are 8 bytes (K363); retained abandon, 185/186 (K372); shared with times-fix and K398;
  * 27 = the raft status carries young, log_floor, match_age and image (K475). */
-#define EFS_PROTOCOL_VERSION 27u /* K475 (number assigned at landing) */
+#define EFS_PROTOCOL_VERSION 27u /* K475; the number is shared with K398 */
 /* features bit: the declaring end is a daemon (peer_pool.c); a client declares 0. */
 #define EFS_HELLO_F_SERVER 1ull
 struct efs_msg_client_hello { uint8_t magic[4]; uint32_t version; uint64_t features; };
@@ -794,7 +794,7 @@ struct efs_raft_peer_status {
     uint64_t busy;      /* K22: busy refusals/advisories from this peer */
     uint64_t busy_hold; /* K22: 1 while entries are withheld from it */
     uint64_t match_age; /* K475: ticks without progress while lacking entries; UINT64_MAX when it lacks none */
-    uint64_t image;     /* K475: 1 needs an image, 2 receiving one, 0 neither */
+    uint64_t image;     /* K475: 1 needs an image, 2 receiving one, 3 importing it, 0 none of these */
 };
 
 struct efs_raft_group_status {

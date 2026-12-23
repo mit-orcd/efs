@@ -126,6 +126,7 @@ struct status_health {
     uint32_t behind[EFS_RAFT_HOST_MAX_GROUPS];    /* only an image can bring it on */
     uint32_t receiving[EFS_RAFT_HOST_MAX_GROUPS]; /* an image is being sent to it */
     uint32_t stalled[EFS_RAFT_HOST_MAX_GROUPS];   /* and the transfer has not moved */
+    uint32_t importing[EFS_RAFT_HOST_MAX_GROUPS]; /* the image is with it and it is importing */
     uint32_t pending[EFS_RAFT_HOST_MAX_GROUPS];   /* not yet heard by a young leader */
     uint64_t match[EFS_RAFT_HOST_MAX_GROUPS][EFS_RAFT_STATUS_PEERS], floor[EFS_RAFT_HOST_MAX_GROUPS];
 };
@@ -169,8 +170,10 @@ static void status_voter_states(const struct efs_msg_raft_status_reply *r, uint3
             h->match[g][p] = ps->match_index;
             if (!(lead->voters & bit) || (down & bit) || p + 1 == lead_node)
                 continue;
-            if (ps->image == 2 && ps->match_age != UINT64_MAX && ps->match_age >= EFS_RAFT_SILENT_TICKS)
+            if (ps->image >= 2 && ps->match_age != UINT64_MAX && ps->match_age >= EFS_RAFT_SILENT_TICKS)
                 h->stalled[g] |= bit;
+            else if (ps->image == 3)
+                h->importing[g] |= bit;
             else if (ps->image == 2)
                 h->receiving[g] |= bit;
             else if (ps->ack_age == UINT64_MAX && lead->young)
@@ -203,14 +206,43 @@ static void status_member_lines(const struct status_health *h, const uint32_t *m
     }
 }
 
+/* The members of any group that are up but not answering and storing. */
+static uint32_t status_bad_mask(const struct status_health *h)
+{
+    uint32_t bad = 0;
+    for (uint32_t g = 0; g < h->ngroups; g++)
+        bad |= h->silent[g] | h->stuck[g] | h->behind[g] | h->receiving[g] | h->stalled[g] | h->importing[g];
+    return bad;
+}
+
+static const char *status_state_line(int unavailable, int degraded, int unjudged, int full_nodes)
+{
+    return unavailable ? "UNAVAILABLE" : degraded ? "DEGRADED" : unjudged ? "UNKNOWN" :
+           full_nodes >= 2 ? "FULL" : "OK";
+}
+
+/* Why writes get ENOSPC stays on the state line when a worse state takes its word. */
+static const char *status_full_note(int unavailable, int degraded, int unjudged, int full_nodes)
+{
+    return (unavailable || degraded || unjudged) && full_nodes >= 2 ? ", FULL" : "";
+}
+
+/* 1 for a node down, a bad member or voters nobody can judge. "Not yet known" alone is 0: it is every group's
+ * normal state for a moment after a start or an election. */
+static int status_exit(int down_nodes, const struct status_health *h)
+{
+    int bad = down_nodes > 0 || status_bad_mask(h) || !h->ngroups;
+    for (uint32_t g = 0; g < h->ngroups; g++)
+        bad |= !h->judged[g];
+    return bad;
+}
+
 /* The protection line. "full" only when every member is up, answering and storing and both counts are 0: only
  * chunks written during an outage are counted, so a lost member alone says nothing in the counts (K475). */
 static void status_protection(uint32_t down, const struct status_health *h, int counted, int unjudged,
                               uint64_t chunks, uint64_t segs, uint64_t seg_lost)
 {
-    uint32_t bad = down;
-    for (uint32_t g = 0; g < h->ngroups; g++)
-        bad |= h->silent[g] | h->stuck[g] | h->behind[g] | h->receiving[g] | h->stalled[g];
+    uint32_t bad = down | status_bad_mask(h);
     if (counted && seg_lost) {
         printf("Protection: LOST: %llu packed segments lost two or more fragments; their files "
                "read EIO until rewritten or removed (%llu chunks and %llu other segments "
@@ -533,12 +565,9 @@ static int cmd_status(int argc, char **argv)
             down_ids |= 1u << (list->nodes[i].id - 1);
     struct status_health health;
     status_voter_states(rs, nrs, down_ids, &health);
-    int member_bad = 0, unjudged = health.ngroups == 0;
-    for (uint32_t g = 0; g < health.ngroups; g++) {
-        member_bad |= (health.silent[g] | health.stuck[g] | health.behind[g] | health.receiving[g] |
-                       health.stalled[g]) != 0;
+    int member_bad = status_bad_mask(&health) != 0, unjudged = health.ngroups == 0;
+    for (uint32_t g = 0; g < health.ngroups; g++)
         unjudged |= !health.judged[g] || health.pending[g];
-    }
 
     /* 2+1 cluster EC: a chunk's three fragments sit on three distinct
      * nodes, so usable capacity is the 3-of-N bound in
@@ -577,26 +606,19 @@ static int cmd_status(int argc, char **argv)
         printf("Usable (2+1 logical): n/a (storage capacity unavailable)\n");
     }
 
-    const char *cluster_state = "OK";
+    const char *cluster_state;
     uint64_t degraded_total = degraded[0] + degraded[1];
-    if (up_nodes < 2)
-        cluster_state = "UNAVAILABLE";
-    else if (down_nodes > 0 || member_bad)
-        cluster_state = "DEGRADED";
-    else if (degraded_seen == 3u && degraded_total)
-        cluster_state = "DEGRADED"; /* every node up, protection not restored yet */
-    else if (seg_seen == 3u && dsegs[0] + dsegs[1])
-        cluster_state = "DEGRADED"; /* packed segments not re-protected yet (K37) */
-    else if (unjudged)
-        cluster_state = "UNKNOWN"; /* some group's voters cannot be judged now (K475) */
-    else if (full_nodes >= 2)
-        cluster_state = "FULL";
-    printf("Cluster state: %s (%d up, %d down)\n", cluster_state, up_nodes,
-           down_nodes);
+    int few = up_nodes < 2;
+    /* every node up can still be unprotected: degraded chunks, or packed segments not re-protected yet (K37) */
+    int worse = down_nodes > 0 || member_bad || (degraded_seen == 3u && degraded_total) ||
+                (seg_seen == 3u && dsegs[0] + dsegs[1]);
+    cluster_state = status_state_line(few, worse, unjudged, full_nodes);
+    printf("Cluster state: %s (%d up, %d down)%s\n", cluster_state, up_nodes, down_nodes, status_full_note(few, worse, unjudged, full_nodes));
     status_member_lines(&health, health.silent, "Silent member", "no answer to the leader for 2 s or more");
     status_member_lines(&health, health.stuck, "Not storing",
                         "no progress for 2 s or more while it lacks entries");
     status_member_lines(&health, health.receiving, "Receiving an image", "not yet a full copy");
+    status_member_lines(&health, health.importing, "Image sent, being imported", "not yet a full copy");
     status_member_lines(&health, health.stalled, "Receiving an image, stalled", "no progress for 2 s or more");
     status_member_lines(&health, health.pending, "Not yet known", "no answer to a new leader yet");
     for (uint32_t g = 0; g < health.ngroups; g++) {
@@ -754,7 +776,7 @@ static int cmd_status(int argc, char **argv)
     reply = NULL;
 
     close(fd);
-    return (down_nodes > 0 || member_bad || unjudged) ? 1 : 0;
+    return status_exit(down_nodes, &health);
 }
 
 static int cmd_shrink_quota(int argc, char **argv)

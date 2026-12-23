@@ -201,11 +201,11 @@ with tempfile.TemporaryDirectory() as d:
     prot = [l for l in out.stdout.splitlines() if l.startswith('Protection:')]
     tail = 'its copies are not checked and one more failure may lose access'
     counts = ' (0 chunks and 0 packed segments marked degraded)'
-    assert prot == [f'Protection: DEGRADED: node 2 is not up, answering and storing; {tail}{counts}',
+    assert prot == [f'Protection: DEGRADED: node 2 is not up, answering and storing; {tail}{counts}',  # importing
+                    f'Protection: DEGRADED: node 2 is not up, answering and storing; {tail}{counts}',
                     f'Protection: DEGRADED: node 3 is not up, answering and storing; {tail}{counts}',
                     f'Protection: DEGRADED: node 2 is not up, answering and storing; {tail} (degraded counts not reported)',
-                    'Protection: full (2+1: every chunk and packed segment tolerates one lost node)',
-                    f'Protection: DEGRADED: node 2 is not up, answering and storing; {tail}{counts}'], prot
+                    'Protection: full (2+1: every chunk and packed segment tolerates one lost node)'], prot
     lines = [l for l in out.stderr.splitlines() if l.startswith('raft-host: group')]
     lines, removed = lines[:5], lines[5:]
     assert removed == ['raft-host: group 0: voter node 2 is silent (no answer for 2 s or more)',

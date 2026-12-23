@@ -10448,6 +10448,8 @@ static void host_silent_log(struct efs_raft_host *h, int i)
         return;
     }
     uint32_t voters = efs_raft_voters(r);
+    h->silent_logged[i] &= voters; /* a removed voter's state goes with it */
+    h->stuck_logged[i] &= voters;
     for (int p = 0; p < EFS_RAFT_MAX_PEERS; p++) {
         struct efs_raft_peer_progress pp;
         if (!(voters & (1u << p)) || p == h->raft_id || efs_raft_peer_progress(r, p, &pp) != EFS_OK)
@@ -10456,7 +10458,7 @@ static void host_silent_log(struct efs_raft_host *h, int i)
             return; /* a young leader has had no chance to hear from anyone */
         uint32_t bit = 1u << p;
         /* a member receiving an image does not answer appends: only the image's own progress counts */
-        int silent = pp.image != 2 && (pp.ack_age == UINT64_MAX || pp.ack_age >= HOST_UNRESPONSIVE_TICKS);
+        int silent = pp.image < 2 && (pp.ack_age == UINT64_MAX || pp.ack_age >= HOST_UNRESPONSIVE_TICKS);
         int stuck = !silent && pp.image != 1 && pp.match_age != UINT64_MAX && pp.match_age >= HOST_UNRESPONSIVE_TICKS;
         uint32_t *was[2] = { &h->silent_logged[i], &h->stuck_logged[i] };
         int now[2] = { silent, stuck };
