@@ -258,6 +258,13 @@ static void given(void) {
                 break;
             }
         }
+        lost = UINT64_MAX; /* settled (fsync() told, a truncate): the zeros may still be in the body */
+        cut_read(got);
+        if (got[CS - 1] != 'r') {
+            printf("FAIL cut, note settled, delta on the row: the cut image is read over it\n");
+            bad = 1;
+        }
+        lost = CS / 2;
         row_spans = 0; /* control, as before: no delta, the cut body is what this mount will store */
         cut_read(got);
         if (got[0] != 'A' || got[CS - 1] != 0) {
@@ -276,11 +283,16 @@ static void given(void) {
         struct dcache_init full = { .have_base = 1, .full = 1 };
         uint8_t *body = malloc(CS);
         memcpy(body, whole, CS);
+#ifdef DCACHE_HAS_CUT
         e->cut = 1;
         assert(dcache_take(e, 7, 0, body, CS) == 0 && !e->cut);
         e->cut = 1;
         dcache_apply_init(e, &full);
         assert(!e->cut);
+#else
+        assert(dcache_take(e, 7, 0, body, CS) == 0);
+        dcache_apply_init(e, &full);
+#endif
     }
 }
 /* Control: once the whole write() is reported, another mount's delta on its row is not hidden by a cached image. */
@@ -340,47 +352,157 @@ static void put_failed(void) {
         bad = 1;
     }
 }
-/* A whole write() this mount gave up (its REPORT refused it) is not "still on its way": read() must not serve the body over
- * another mount's span. noted: the write() also reached past the published size, so the entry stays for the settle. */
-static void peer_row(const char *what, int noted_, int put_out, int stalled, int ours) {
+/* Which bytes read() gives for a whole write() beside another mount's span on the row ('r': the row's). "Still on its way"
+ * is: dirty, an upload newer than everything published or given up (committed_seq), or an object not yet reported. */
+static struct dcache_ent *whole_write(uint8_t v) {
+    static uint8_t w[CS];
+    memset(w, v, CS);
+    assert(dcache_patch_full(7, 0, w, CS) == 0);
+    return dcache_find(dcache_slot(7, 0), 7, 0);
+}
+/* a PUT of the dirty image goes out and stays out (production: dcache_steal_dirty_budgeted) */
+static void put_out(void) {
+    uint8_t *copy;
+    uint32_t len, end, off, n;
+    uint64_t bg, seq;
+    struct efs_chunk_entry obs;
+    int have = 0;
+    cas = 1;
+    assert(dcache_steal_dirty_budgeted(7, 0, &copy, &len, &bg, &seq, &end, &off, &n, &obs, &have) == 1);
+    cas = 0;
+    free(copy);
+}
+static void answers(const char *what, uint32_t at, uint8_t want) {
+    static uint8_t got[CS];
+    pulls = 1;
+    memset(got, 'r', CS);
+    if (efs_dcache_copy(7, 0, 0, got, CS) != 0)
+        efs_dcache_overlay(7, 0, got, CS);
+    if (got[at] != want) {
+        printf("FAIL %s: byte %u is '%c', want '%c'\n", what, at, got[at] ? got[at] : '0', want);
+        bad = 1;
+    }
+}
+/* 'A' written, its PUT landed (object 600), no REPORT answer */
+static struct dcache_ent *uploaded(void) {
     fresh(1, 'o', 7);
-    static uint8_t whole[CS], got[CS];
-    memset(whole, 'A', CS);
-    assert(dcache_patch_full(7, 0, whole, CS) == 0);
+    whole_write('A');
     cas = 1;
     flush(1);
     cas = 0;
-    struct dcache_ent *e = dcache_find(dcache_slot(7, 0), 7, 0);
-    assert(e->pin_held && !e->dirty);
-    if (put_out != 2)
-        landed(600);
-    e->snapshots = put_out != 0;
-    if (stalled)
-        e->stalled = 1;
-    else if (put_out != 2) {
-        noted = noted_;
-        assert(dcache_identity_abandon(7, 0, 600, e->object_seq) == noted_); /* production: the give-up */
-    }
-    pulls = 1;
+    landed(600);
     row_spans = 1;
-    memset(got, 'r', CS); /* what the row with the other mount's span gives */
-    int served = efs_dcache_copy(7, 0, 0, got, CS) == 0;
-    if (!served)
-        served = efs_dcache_overlay(7, 0, got, CS);
-    if (ours ? !served || got[0] != 'A' : served) {
-        printf("FAIL %s: read() %s\n", what, served ? "serves the given-up image over the other mount's row" :
-                                                      "does not serve this mount's pending image");
-        bad = 1;
-    }
-    e->snapshots = 0, e->stalled = 0, e->given_up_seq = 0;
+    return dcache_find(dcache_slot(7, 0), 7, 0);
+}
+static void give_up(struct dcache_ent *e, uint64_t seq, int past_published) {
+    noted = past_published; /* 1: the write() reached past the published size, the entry stays for the settle */
+    assert(dcache_identity_abandon(7, 0, 600, seq ? seq : e->object_seq) == past_published); /* production */
+}
+static void free_body_during_put(void) {
+    struct dcache_ent *e = dcache_find(dcache_slot(7, 0), 7, 0);
+    free(e->data);
+    e->data = NULL, e->len = 0, e->have_base = 0, e->dirty = 0;
+    lost = CS / 2;
+}
+static void done(void) {
+    struct dcache_ent *e = dcache_find(dcache_slot(7, 0), 7, 0);
+    e->snapshots = 0, e->stalled = 0, e->given_up_seq = 0, e->taken_back = 0;
+    lost = UINT64_MAX;
+}
+static void given_up(void) {
+    struct dcache_ent *e = uploaded();
+    give_up(e, 0, 1);
+    answers("given up past the published size", 0, 'r');
+    done();
+    /* a PUT in flight, nothing dirty: after the given-up mark, and between the give-up and the mark (noted 1 is both
+     * that window and the give-up past the published size) */
+    e = uploaded();
+    e->snapshots = 1;
+    give_up(e, 0, 0);
+    answers("given up, a PUT out, after the mark", 0, 'r');
+    done();
+    e = uploaded();
+    e->snapshots = 1;
+    give_up(e, 0, 1);
+    answers("given up, a PUT out, before the mark", 0, 'r');
+    done();
+    e = uploaded();
+    e->stalled = 1;
+    answers("control: publish stalled, body kept and retried", 0, 'A');
+    give_up(e, 0, 1);
+    answers("stalled, then given up", 0, 'r');
+    done();
+    fresh(1, 'o', 7);
+    whole_write('A');
+    row_spans = 1;
+    put_out();
+    answers("control: first PUT still out", 0, 'A');
+    done();
+    /* the given-up image's PUT is out; the program writes the chunk again and that is uploaded too */
+    e = uploaded();
+    e->snapshots = 1;
+    give_up(e, 0, 0);
+    whole_write('N');
+    put_out();
+    assert(e->snapshots == 2 && !e->dirty);
+    answers("written again after the give-up, both PUTs out", 0, 'N');
+    done();
+    /* the newer PUT is already out when the older object is given up */
+    e = uploaded();
+    uint64_t old = e->object_seq;
+    whole_write('N');
+    put_out();
+    give_up(e, old, 0);
+    answers("newer PUT out at the give-up", 0, 'N');
+    done();
+    /* the given-up object was never recorded on the entry: abandon leaves committed_* alone; the newer PUT's bytes are
+     * this mount's and pending */
+    fresh(1, 'o', 7);
+    whole_write('A');
+    row_spans = 1;
+    put_out();
+    e = whole_write('N');
+    put_out();
+    noted = 1;
+    assert(dcache_identity_abandon(7, 0, 600, e->snap_seq - 1) == 0 || e->object_gen != 600);
+    answers("given-up object never recorded, newer PUT out", 0, 'N');
+    done();
+    /* K236 take-back marked, then a write() (the caller refuses one while pending; here: dirty bytes are still read) */
+    e = uploaded();
+    e->snapshots = 1, e->taken_back = 1;
+    whole_write('N');
+    answers("taken back, then written again", 0, 'N');
+    done();
+    /* a given-up image over a row without spans: as the base */
+    e = uploaded();
+    give_up(e, 0, 1);
+    row_spans = 0;
+    answers("given up, row without spans", 0, 'A');
+    done();
+    /* the lost byte is noted and no flush has cut the image yet */
+    fresh(1, 'o', 7);
+    whole_write('A');
+    row_spans = 1;
+    lost = CS / 2;
+    answers("lost byte noted, image not cut yet", CS / 2, 'r');
+    lost = 0;
+    answers("whole chunk past the lost byte", 0, 'r');
+    done();
+    /* a failed whole PUT puts its uncut copy back into an entry without a body */
+    fresh(1, 'o', 7);
+    whole_write('A');
+    row_spans = 1;
+    cas = 1, put_fail = 1, during_put = free_body_during_put;
+    assert(dcache_flush_slot_inner_budgeted(0, 7, 1) != EFS_OK);
+    cas = 0, put_fail = 0;
+    e = dcache_find(dcache_slot(7, 0), 7, 0);
+    assert(e->data && e->dirty);
+    answers("failed PUT's uncut copy put back", CS / 2, 'r');
+    done();
 }
 int main(int argc, char **argv) {
     if (argc > 1 && !strcmp(argv[1], "given-up")) {
-        peer_row("given up past the published size", 1, 0, 0, 0);
-        peer_row("given up, another PUT of the chunk out", 0, 1, 0, 0);
-        peer_row("control: publish stalled, body kept and retried", 0, 0, 1, 1);
-        peer_row("control: first PUT still out", 0, 2, 0, 1);
-        put_failed();
+        given_up();
         return bad;
     }
     if (argc > 1 && !strcmp(argv[1], "serve")) {
@@ -485,10 +607,12 @@ def program(source):
                      ('static void dcache_pin_add(struct dcache_ent *e) { (void)e; }', 'static void dcache_pin_add(struct dcache_ent *e) { e->pin_held = 1; }'),
                      ('static void dcache_pin_release(struct dcache_ent *e) { (void)e; }',
                       'static void dcache_pin_release(struct dcache_ent *e) { if (!e->stalled && !e->snapshots) e->pin_held = 0; }'),
+                     ('uint64_t efs_client_lost_byte(efs_ino_t i) { (void)i; return lost; }',
+                      'uint64_t efs_client_lost_byte(efs_ino_t i) { (void)i; return lost; }\nint efs_client_any_lost(void) { return lost != UINT64_MAX; }'),
                      ("reads++; memset(b, 'B', n)", 'reads++; memset(b, fetch_fill, n)'),
                      ('if (cas) { assert(!off && !len); sent_bg', 'if (cas) { sent_off = off; sent_len = len; sent_bg'),
                      ('memcpy(sent, p, CS); return EFS_OK; }',
-                      'memcpy(sent, p, CS); if (put_fail) return EFS_ERR_NET; if (during_put) { void (*f)(void) = during_put; during_put = 0; f(); } return EFS_OK; }'),
+                      'memcpy(sent, p, CS); if (during_put) { void (*f)(void) = during_put; during_put = 0; f(); } if (put_fail) return EFS_ERR_NET; return EFS_OK; }'),
                      ('static void dcache_install_image(struct dcache_ent *e, uint8_t *b, uint32_t n, uint64_t q) { (void)q; memcpy(e->data, b, n); }',
                       'static void dcache_install_image(struct dcache_ent *e, uint8_t *b, uint32_t n, uint64_t q);'),
                      ('static uint64_t dcache_seq_next(struct dcache_ent *e) { return ++e->snap_seq; }\nstatic uint64_t dcache_seq_now(void) { return 1; }',
@@ -499,6 +623,8 @@ def program(source):
                      ('static uint8_t sent[CS];', "static uint8_t sent[CS];\nstatic uint8_t fetch_fill = 'B';\nstatic uint32_t sent_off, sent_len;\nstatic void (*during_put)(void);\nstatic int put_fail;")):
         assert text.count(old) == 1, old
         text = text.replace(old, new)
+    if ' cut; /* K485' in source:
+        text = '#define DCACHE_HAS_CUT\n' + text
     a = source.index('struct dcache_init {')
     slices = source[a:source.index('\n};', a) + 3] + '\n' + ''.join(fn(source, n) + '\n' for n in (
         'dcache_add_range', 'dcache_body_to_rdcache', 'dcache_note_committed', 'dcache_lazy_open', 'dcache_lazy_takes',
