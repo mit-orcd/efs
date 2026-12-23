@@ -38,8 +38,8 @@ try:
     bad += call('open(O_CREAT|O_EXCL)', b.path / 'new', os.O_CREAT | os.O_EXCL | os.O_WRONLY) != 'EIO'
     flag.unlink()
     log = b.logp.read_text(errors='replace').splitlines()
-    plain = [x for x in log if x.startswith('open ino=')]
-    create = [x for x in log if x.startswith('create-eio stage=open-acquire')]
+    plain = [x for x in log if ' open ino=' in x]
+    create = [x for x in log if ' create-eio stage=open-acquire ' in x]
     print('lines:', len(plain), 'plain,', len(create), 'create')
     for x in plain + create:
         print(' ', x)
