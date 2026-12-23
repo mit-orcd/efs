@@ -33,6 +33,9 @@ def swap(text, old, new):
 
 
 code = '#define OWN_REAL_ALLOC\n' + k38['code'].split('static void reset(void)')[0]
+# K485's failing allocation in the K38 harness goes: the real pool is compiled in below
+code = swap(code, 'static int alloc_left=-1; /* K485: the allocation that fails, counted from 0; -1: none */\n', '')
+code = swap(code, 'void *p=alloc_left--?malloc(len):NULL;', 'void *p=malloc(len);')
 code = swap(code, 'void *efs_buf_alloc(uint32_t len){return malloc(len);}\nvoid efs_buf_free(void *p,uint32_t len){(void)len;free(p);}\n'
             'void *efs_buf_alloc_result(uint32_t len,int *rc){void *p=malloc(len);*rc=p?EFS_OK:EFS_ERR_NOMEM;return p;}\n', r'''
 static int fail_malloc;
