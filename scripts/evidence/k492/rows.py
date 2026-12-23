@@ -58,6 +58,22 @@ def settled(label, members=ids):
         print(f'COUNT {layout} {label} member={i} ' + ' '.join(f'kind{a}={b}' for a, b in now[i].items()), flush=True)
 
 
+def key_bytes(kind):
+    """Key lengths of one row kind on member 1 (value lengths are fixed by the source)."""
+    sizes = collections.Counter()
+    for g in (0, 2):
+        after = ''
+        while True:
+            d = k.kv_digest(c, 1, g, kind, after)
+            for keyhex, _ in d['listed']:
+                sizes[len(keyhex) // 2] += 1
+            if not d['listed'] or not d['more']:
+                break
+            after = d['listed'][-1][0]
+    for klen, n in sorted(sizes.items()):
+        print(f'KEY {layout} kind={kind} key_bytes={klen} rows={n}', flush=True)
+
+
 def version_row_bytes():
     sizes = collections.Counter()
     for g in (0, 2):
@@ -141,6 +157,8 @@ try:
             os.rename(d / f'a{n:05d}', d / f'b{n:05d}')
         settled('after-renames')
     version_row_bytes()
+    key_bytes(67)
+    key_bytes(69)
     ok = True
 finally:
     if m is not None:
