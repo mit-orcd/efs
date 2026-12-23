@@ -7731,8 +7731,13 @@ static int dcache_unpublished(const struct dcache_ent *e)
  * publish iff the map names our object. Serving a stale image whole was
  * the IO-500 hard `-W` mismatch: 5053/36000 warm, 0 after a cold remount
  * of the same bytes. */
-static int dcache_image_current(const struct dcache_ent *e, uint64_t tg)
+static int dcache_image_current(const struct dcache_ent *e, const struct efs_chunk_entry *m)
 {
+    /* A span hangs off the row without changing its generation: a peer's span is not in this body, whatever row or
+     * base it is labelled with. Here, not at the callers, so that no caller can leave it out. */
+    if (m && (m->ndelta > 0 || (m->read_view.count && m->read_view.parts[0].len < m->read_view.chunk_size)))
+        return 0;
+    uint64_t tg = m ? m->generation : 0;
     if (!e->have_base || efs_writer_state_owned(e->writer))
         return 0;
     if (tg && (tg == e->body_gen || tg == e->body_base))
@@ -7747,19 +7752,8 @@ int efs_dcache_copy(efs_ino_t ino, uint32_t ci, uint32_t off,
 {
     if (!dst || !len)
         return -1;
-    uint64_t tg = export_chunk_gen_of(ino, ci);
-    int spans = 0;
-    {
-        struct efs_chunk_entry ce;
-
-        /* Spans hang off the base generation. The cached whole image is
-         * that base (or an older fold) and does not include a peer span
-         * that landed later. Unpublished ranges are still ours. */
-        if (export_chunk_copy(ino, ci, &ce) == 0 &&
-            (ce.ndelta > 0 || (ce.read_view.count &&
-             ce.read_view.parts[0].len < ce.read_view.chunk_size)))
-            spans = 1;
-    }
+    struct efs_chunk_entry ce;
+    int mapped = export_chunk_copy(ino, ci, &ce) == 0;
     uint32_t s = dcache_slot(ino, ci);
     pthread_mutex_t *mu = dcache_mu(s);
     pthread_mutex_lock(mu);
@@ -7771,7 +7765,7 @@ int efs_dcache_copy(efs_ino_t ino, uint32_t ci, uint32_t off,
      * A clean image the map no longer names is skipped: the caller fetches
      * the published chunk (a peer moved it). */
     if (e && !e->writer && (uint64_t)off + len <= e->len &&
-        ((dcache_image_current(e, tg) && !spans) ||
+        (dcache_image_current(e, mapped ? &ce : NULL) ||
          (dcache_unpublished(e) && dcache_range_covered(e, off, len)))) {
         memcpy(dst, e->data + off, len);
         pthread_mutex_unlock(mu);
@@ -7830,23 +7824,12 @@ int efs_dcache_copy_unpub(efs_ino_t ino, uint32_t ci, uint32_t off,
  * peers had long since overwritten. */
 int efs_dcache_overlay(efs_ino_t ino, uint32_t ci, uint8_t *dst, uint32_t len)
 {
-    int spans = 0, copied = 0;
+    int copied = 0;
 
     if (!dst || !len)
         return 0;
-    {
-        struct efs_chunk_entry ce;
-
-        /* Same rule as efs_dcache_copy: a whole image is the base, and a
-         * span hanging off it (this client's or a peer's, folded into the
-         * fetch) is not in that image. Stamping the image over the fetch
-         * hid the peer span (peer_overlap_pwrite_partial). */
-        if (export_chunk_copy(ino, ci, &ce) == 0 &&
-            (ce.ndelta > 0 || (ce.read_view.count &&
-             ce.read_view.parts[0].len < ce.read_view.chunk_size)))
-            spans = 1;
-    }
-    uint64_t tg = export_chunk_gen_of(ino, ci);
+    struct efs_chunk_entry ce;
+    int mapped = export_chunk_copy(ino, ci, &ce) == 0;
     uint32_t s = dcache_slot(ino, ci);
     pthread_mutex_t *mu = dcache_mu(s);
     pthread_mutex_lock(mu);
@@ -7855,7 +7838,7 @@ int efs_dcache_overlay(efs_ino_t ino, uint32_t ci, uint8_t *dst, uint32_t len)
         pthread_mutex_unlock(mu);
         return 0;
     }
-    if (!spans && dcache_image_current(e, tg) && len <= e->len) {
+    if (dcache_image_current(e, mapped ? &ce : NULL) && len <= e->len) {
         memcpy(dst, e->data, len);
         pthread_mutex_unlock(mu);
         return 1;

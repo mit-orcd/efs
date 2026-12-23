@@ -37,10 +37,10 @@ int main(int argc, char **argv) {
     uint64_t *no_record = NULL;
     struct dcache_init loaded = { .have_base = 1, .base_gen = 7, .own = &no_record };
     dcache_apply_init(ent, &loaded); /* as the load does it */
-    assert(dcache_image_current(ent, 7)); /* control: a body read from row 7 is row 7 */
+    assert(current(ent, 7)); /* control: a body read from row 7 is row 7 */
     app_write(0, 4096, 'P');
     app_write(16384, 4096, 'P'); /* two pieces: a whole object, not a span */
-    assert(dcache_image_current(ent, 7)); /* control: the mount's own unpublished writes leave the body current */
+    assert(current(ent, 7)); /* control: the mount's own unpublished writes leave the body current */
     uint8_t *copy;
     uint32_t len, end, off, n;
     uint64_t seq, bg1, bg2;
@@ -66,18 +66,26 @@ int main(int argc, char **argv) {
     server_gen = 9, fetch_fill = 'N';
     /* A writes again; its second flush has fetched row 9 and not yet PUT (or its PUT failed) */
     app_write(8192, 4096, 'C');
-    assert(!dcache_image_current(ent, server_gen)); /* control: before the flush the old body is not current */
+    assert(!current(ent, server_gen)); /* control: before the flush the old body is not current */
     assert(dcache_steal_dirty_budgeted(7, 0, &copy, &len, &bg2, &seq, &end, &off, &n, &obs, &have) == 1);
     assert(bg2 == 9 && copy[100] == 'P' && copy[5000] == 'N'); /* the image to be sent is right */
     int bad;
-    if (argc > 1 && !strcmp(argv[1], "read-landed")) { /* the second PUT lands: its image is the body, object 101 */
+    if (argc > 1 && (!strcmp(argv[1], "read-landed") || !strcmp(argv[1], "read-span"))) { /* the second PUT lands: its image is the body, object 101 */
         ent->object_gen = 101, ent->object_seq = seq, ent->object_span_base_gen = bg2; /* as the PUT notes it */
         assert(dcache_flush_keep(7, 0, copy, len, 1, seq) == 0);
-        bad = !(dcache_image_current(ent, 101) && ent->data[5000] == 'N');
+        bad = !(current(ent, 101) && ent->data[5000] == 'N');
         printf("read: after the PUT, body current for object 101: %d, byte 5000 is '%c'\n",
-               dcache_image_current(ent, 101), ent->data[5000]);
+               current(ent, 101), ent->data[5000]);
         /* until that object is reported the row is still 9, and the image was merged from it */
-        bad |= !dcache_image_current(ent, 9) || dcache_image_current(ent, 7);
+        bad |= !current(ent, 9) || current(ent, 7);
+        if (!strcmp(argv[1], "read-span")) { /* B publishes a span of another part: the row stays 9 */
+            uint8_t got[4096];
+            server_gen = 9;
+            assert(efs_dcache_copy(7, 0, 20000, got, sizeof(got)) == 0); /* control: without it the body serves */
+            peer_span = 1;
+            bad = efs_dcache_copy(7, 0, 20000, got, sizeof(got)) != -1;
+            printf("read: B's span on row 9, the body %s\n", bad ? "STILL SERVES, B's bytes are missed" : "is not served");
+        }
         free(copy);
         free(ent->data);
         return bad;
@@ -87,9 +95,9 @@ int main(int argc, char **argv) {
         assert(ent->dirty && ent->object_gen == 100);
     }
     if (rd) {
-        int current = dcache_image_current(ent, server_gen); /* efs_dcache_copy() then returns ent->data */
-        bad = current && ent->data[5000] != 'N';
-        printf("read: body current=%d, byte 5000 is '%c', B wrote 'N'\n", current, ent->data[5000]);
+        int serves = current(ent, server_gen); /* efs_dcache_copy() then returns ent->data */
+        bad = serves && ent->data[5000] != 'N';
+        printf("read: body current=%d, byte 5000 is '%c', B wrote 'N'\n", serves, ent->data[5000]);
     } else {
         struct efs_chunk_rec rec = {0};
         uint64_t cseq = 0;
@@ -116,11 +124,18 @@ def program(source):
     text = base_program(source)
     spans = 'o->ndelta = 1;\n    o->deltas[0].generation = 8; o->deltas[0].off = 4096; o->deltas[0].len = 4096;'
     assert text.count(spans) == 1
-    text = text.replace(spans, 'o->ndelta = 0;') # efs_dcache_copy() takes the whole body only for a row without spans
+    text = text.replace(spans, 'o->ndelta = peer_span;') # efs_dcache_copy() takes the whole body only for a row without spans
     extra = ''.join(fn(source, n) + '\n' for n in (
-        'rec_ticket', 'dcache_unpublished', 'dcache_image_current', 'dcache_base_gen_of', 'dcache_object_of', 'dcache_flush_keep'))
+        'rec_ticket', 'dcache_unpublished', 'dcache_image_current', 'dcache_range_covered', 'dcache_base_gen_of', 'dcache_object_of', 'dcache_flush_keep'))
+    a = source.index('\nint efs_dcache_copy(') + 1 # the read itself; fn() takes static functions only
+    extra += source[a:source.index('\n}', a) + 2] + '\n'
     at = text.index('int main(')
-    return text[:at] + extra + text[at:]
+    extra += '''static int current(const struct dcache_ent *e, uint64_t g) { /* the map names row g, no span */
+    struct efs_chunk_entry m = {.generation = g};
+    return dcache_image_current(e, &m);
+}
+'''
+    return 'static int peer_span;\n' + text[:at] + extra + text[at:]
 
 
 k274['program'] = program
@@ -128,7 +143,7 @@ bad = 0
 with tempfile.TemporaryDirectory(prefix='efs-k500-') as d:
     exe = Path(d) / 'test'
     k274['run'](write, Path(d), 'test', quiet=True) # compiles; its own exit is that of no argument
-    for case in sys.argv[1:] or ['report', 'report-failed', 'report-uncond', 'read', 'read-failed', 'read-landed']:
+    for case in sys.argv[1:] or ['report', 'report-failed', 'report-uncond', 'read', 'read-failed', 'read-landed', 'read-span']:
         r = subprocess.run([str(exe), case], capture_output=True, text=True, timeout=60)
         print(r.stdout.strip() or r.stderr[-800:])
         print('K500 %s: %s' % (case, 'PASS' if r.returncode == 0 else 'FAIL (rc=%d)' % r.returncode))
