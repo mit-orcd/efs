@@ -204,7 +204,7 @@ static struct dcache_ent *landed(efs_ino_t ino,uint32_t ci,uint32_t n){struct dc
 struct round {struct efs_chunk_rec c[8];uint64_t seq[8],cap[2];uint32_t n,nsent,nheld;struct efs_ino_size_rec ir[2];
  struct unit_sent sent[8];struct report_held *held;};
 static void begin(const char *name){what=name;dropped=0;marks=losses=resolved=putids=forgot=invalid=reopened=given_up=0;snapdrops=0;g_drop_before=NULL;
- for(uint32_t s=0;s<DCACHE_SLOTS;s++)for(struct dcache_ent *e=g_dcache.e[s].next,*n;e;e=n){n=e->next;free(e);}
+ for(uint32_t s=0;s<DCACHE_SLOTS;s++)for(struct dcache_ent *e=g_dcache.e[s].next,*n;e;e=n){n=e->next;dcache_own_drop(e);free(e);}
  memset(g_dcache.e,0,sizeof(g_dcache.e));memset(g_dcache.pressure_slots,0,sizeof(g_dcache.pressure_slots));
  for(uint32_t b=0;b<UNIT_BUCKETS;b++){for(struct unit_ino *u=g_units[b],*n;u;u=n){n=u->next;free(u->span);free(u);}g_units[b]=NULL;}g_unit_dead=0;g_walk_before=g_walk_after=NULL;
  efs_client_published_cut(7,0);efs_client_published_cut(9,0);efs_client_append_closed(7);}
@@ -748,6 +748,7 @@ int main(void){
  CHECK(shared_take_back_chunk(7,3)==1&&!entry(7,3)&&putids==4&&!g_taken_back&&!efs_dcache_taken_back_pending(7,0,4));
  free(r.held);begin("end");
  if(failures){printf("K201 ordered size FAIL: %u checks\n",failures);return 1;}
+ begin("end"); /* the last case's entries and their records */
  puts("K201 ordered size PASS: no claim past an accepted byte that is neither stored nor published");return 0;
 }
 '''
