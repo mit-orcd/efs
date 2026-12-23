@@ -88,6 +88,7 @@ static __attribute__((unused)) void meta_flush_enqueue_in(efs_ino_t i, unsigned 
 struct unit_sent {efs_ino_t ino; uint32_t lo, hi;}; struct report_held {efs_ino_t ino; uint32_t ci; int gone;};
 /* K188: a second file whose records all applied earlier (two), maybe with a unit held back (holds). */
 static int two,holds;
+static int own_base,stuck; /* K514: the rebuilt record is on row 7, the table shows 10: it loses on its own */
 static struct {struct efs_export export; int export_id;} g_client;
 static uint64_t now, deadline;
 static int mode, sends, replays, pauses, resolves, remarks, releases, drops, commits, freed;
@@ -175,7 +176,7 @@ static __attribute__((unused)) int report_get_chunk(efs_ino_t only,efs_ino_t ino
 static void putid_drop(efs_ino_t i,uint32_t c,uint64_t s){(void)i;(void)c;(void)s;assert(0);}
 static uint64_t dcache_base_gen_of(efs_ino_t i,uint32_t c,int x){(void)i;(void)c;(void)x;return EFS_CHUNK_BASE_UNCOND;}
 static int report_fill_owned(efs_ino_t i,uint32_t c,struct efs_chunk_rec *r,uint64_t *s,const efs_node_id_t *n){
- (void)i;(void)c;(void)n;if(mode==5 && replays)return 0;r->chunk_generation=20;r->put_seq=30;*s=30;r->publish_epoch=epoch_script?100+(uint64_t)(epoch_script[replays-1<(int)strlen(epoch_script)?replays-1:(int)strlen(epoch_script)-1]-'0'):epoch_on?100+(uint64_t)replays*epoch_step:0;return 1;
+ (void)i;(void)c;(void)n;if(mode==5 && replays)return 0;r->chunk_generation=20;r->put_seq=30;*s=30;if(own_base)r->base_gen=7;r->publish_epoch=epoch_script?100+(uint64_t)(epoch_script[replays-1<(int)strlen(epoch_script)?replays-1:(int)strlen(epoch_script)-1]-'0'):epoch_on?100+(uint64_t)replays*epoch_step:0;return 1;
 }
 static void cbase_apply(struct efs_chunk_rec *r){(void)r;}
 static __attribute__((unused)) uint64_t dcache_written_end(efs_ino_t i,uint32_t c){assert(i==7);return written(c);}
@@ -191,8 +192,8 @@ struct cut_carried;
 static __attribute__((unused)) uint64_t dcache_unpublished_from(efs_ino_t i,uint64_t from,uint64_t upto,
  const struct cut_carried *car,uint32_t n){(void)i;(void)from;(void)upto;(void)car;(void)n;return UINT64_MAX;}
 static __attribute__((unused)) void efs_client_published_raise(efs_ino_t i,uint64_t size){(void)i;(void)size;}
-static uint64_t wb_error_record_add(efs_ino_t i){(void)i;assert(0);return 0;}
-static int dcache_identity_abandon(efs_ino_t i,uint32_t c,uint64_t g,uint64_t s){(void)i;(void)c;(void)g;(void)s;assert(0);return 0;}
+static uint64_t wb_error_record_add(efs_ino_t i){(void)i;assert(own_base);stuck++;return 1;}
+static int dcache_identity_abandon(efs_ino_t i,uint32_t c,uint64_t g,uint64_t s){(void)i;(void)c;(void)g;(void)s;assert(own_base);return 1;}
 static void wb_error_record_discarded(efs_ino_t i,uint64_t a){(void)i;(void)a;assert(0);}
 static void putid_drop_snapshot(efs_ino_t i,uint32_t c,uint64_t g,uint64_t s){(void)i;(void)c;(void)g;(void)s;drops++;}
 static int report_units_shape(struct efs_chunk_rec *r,uint64_t *s,uint32_t *cn,struct unit_sent **u,uint32_t *un,struct report_held **h,uint32_t *hn){
@@ -251,7 +252,7 @@ static int run_loop(void){
 static void reset(int m,int cn){replay_result=EFS_OK;mode=m;expected_cn=cn;now=1000;deadline=0;reply_at=0;
  sends=replays=pauses=resolves=remarks=releases=drops=commits=freed=lock_depth=0;
  aborts=busy_after=0;sent_seq=0;epoch_on=epoch_step=cancel_at=signal_at=0;epoch_script=NULL;
- scoped=replay_ms=land=resolve_rc=two=holds=background=wanted_from=wanted_in_pause=marked=0;waited_ms=0;send_ms=1;caller_deadline=resolve_deadline=resolve_at=landed_at=0;
+ own_base=stuck=scoped=replay_ms=land=resolve_rc=two=holds=background=wanted_from=wanted_in_pause=marked=0;waited_ms=0;send_ms=1;caller_deadline=resolve_deadline=resolve_at=landed_at=0;
  memset(&own_wait,0,sizeof(own_wait));}
 /* The same run inside a wait scope, under a caller's deadline (0 none). */
 static int run_scoped(uint64_t outer){
@@ -431,6 +432,9 @@ int main(void){
  /* The lookup's own resend told "aborted": handled as STALE, the snapshot replayed. */
  reset(3,1);resolve_rc=EFS_ERR_REPORT_ABORTED;assert(run()==EFS_ERR_STALE && resolves==1 && replays==1 && !commits);
  }
+ /* K514: the bound through the real loop. The view moves every round; a record that loses on its own is given up
+  * after two rebuilt rounds of it, before the answer of round 8. */
+ reset(1,1);own_base=1;reply_at=8;run();assert(stuck==1 && sends<8 && drops);
  /* An applied publication is the operation's progress; inode records alone are not. */
  assert(stamped(0,1)>=5000);
  assert(!stamped(0,0));
