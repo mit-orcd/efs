@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""K401: a random reader fetches the chunks its read() needs; a sequential reader keeps its fetch count and may
-wait for at most one chunk more per stream (rows without read-ahead today may gain it). Compiles
-the production read paths and prefetch functions of read.c against a model: one file, every chunk mapped, a read
-cache that never evicts, fetches that finish at once. One chunk fetch is k fragment GETs (2 at 2+1); a demand
-fetch is one a read() waits for. EFS_K401_SOURCE selects another read.c."""
+"""K401: a random reader fetches the chunks its read() needs; a sequential reader keeps its read-ahead. Compiles the
+production read paths and prefetch functions of read.c against a model: one file, every chunk mapped, a read cache
+that never evicts, fetches that finish at once. One chunk fetch is k fragment GETs (2 at 2+1); a demand fetch is one
+a read() waits for. A source that defines EFS_READ_SEQ_CURSORS keeps the sequential state per open file: each model
+descriptor then gets its own. EFS_K401_SOURCE selects another read.c."""
 import os
 from pathlib import Path
 import subprocess
@@ -25,7 +25,8 @@ refs = refs[:refs.index('\n}\n') + 3]
 wrap = read[read.index('#define READ_SNAPSHOT_ROUNDS'):]
 wrap = wrap[:wrap.index('\n}\n') + 3]
 ahead = read[read.index('#define EFS_READ_PREFETCH_DEPTH'):read.index('/* A read-only open starts its first chunks')]
-state = read[read.index('static __thread efs_ino_t t_seq_ino;'):read.index('/* End of the mapping refresh')]
+marker = '#define EFS_READ_SEQ_CURSORS' if '#define EFS_READ_SEQ_CURSORS' in read else 'static __thread efs_ino_t t_seq_ino;'
+state = read[read.index(marker):read.index('/* End of the mapping refresh')]
 body = (ahead + fn('static void maybe_prefetch(') + state + fn('static uint32_t refresh_end(') +
         fn('static int read_round_check(') + refs + fn('static int client_read_run(') +
         read[read.index('static int shared_maps('):read.index('#define READ_SNAPSHOT_ROUNDS')] + wrap +
@@ -93,32 +94,48 @@ void efs_buf_free(void*p,uint32_t n){(void)n;free(p);}
 __thread efs_ino_t efs_client_strict_ino;
 int efs_pack_ref_decode(const uint8_t *p,size_t n,struct efs_pack_ref *r){(void)p;(void)n;(void)r;abort();}
 int efs_client_rpc_getchunks_fileid(efs_export_id_t e,efs_ino_t i,uint64_t g,uint32_t f,struct efs_chunk_rec*r,
-                                    uint32_t*c,uint64_t*v){(void)e;(void)i;(void)g;(void)f;(void)r;(void)c;(void)v;abort();}
+                                    uint32_t*c,uint64_t*v){(void)e;(void)i;(void)g;(void)v;
+ for(uint32_t j=0;j<*c;j++){memset(&r[j],0,sizeof(r[j]));r[j].chunk_index=f+j;r[j].chunk_generation=1;}return EFS_OK;}
 ''' + job + r'''
 static int fetch_mapping(efs_ino_t i,uint32_t c,uint8_t*p,uint32_t n,const struct efs_chunk_entry*m,int pub)
-{(void)i;(void)c;(void)p;(void)n;(void)m;(void)pub;abort();}
+{(void)i;(void)c;(void)p;(void)n;(void)m;(void)pub;return EFS_OK;}
 static int take(uint32_t ci){if(cached[ci])return 0;cached[ci]=1;fetched++;return 1;}
 static int get_pool_try_submit(struct chunk_get_job*j){take(j->ci);free(j->chunk);free(j);return 0;}
-static void get_pool_run(struct chunk_get_job*j,uint32_t n){for(uint32_t i=0;i<n;i++){assert(!j[i].attr);demand+=take(j[i].ci);memset(j[i].chunk,0,CS);j[i].rc=EFS_OK;}}
+static void get_pool_run(struct chunk_get_job*j,uint32_t n){for(uint32_t i=0;i<n;i++){
+ if(j[i].attr){j[i].rc=efs_client_rpc_getattr(0,j[i].ino,j[i].attr);continue;}
+ demand+=take(j[i].ci);memset(j[i].chunk,0,CS);j[i].rc=EFS_OK;}}
 ''' + body + r'''
-static char buf[4*CS];
-struct one{uint64_t off;size_t len;};
+static char buf[8*CS];
+static int shared;   /* the file is read through the shared (K236) path */
+static int roam;     /* every read() on a new worker thread, so no thread-local state carries over */
+#ifdef EFS_READ_SEQ_CURSORS
+static struct efs_read_seq fds[256];
+#endif
+struct one{uint64_t off;size_t len;unsigned fd;};
 /* What ll_read does: zero-copy first, the copying read when that answers 0. */
 static void*one_read(void*p){
- struct one*r=p;struct efs_read_ref refs[8];size_t got=0;
- int n=efs_client_read_refs(100,r->off,r->len,refs,8);
+ struct one*r=p;struct efs_read_ref refs[8];size_t got=0;int n=0;
+#ifdef EFS_READ_SEQ_CURSORS
+ efs_read_seq_current=&fds[r->fd];
+#endif
+ efs_client_strict_ino=shared?100:0;
+ if(!shared)n=efs_client_read_refs(100,r->off,r->len,refs,8);
  assert(n>=0);
  if(n){for(int i=0;i<n;i++)efs_rdcache_unpin(refs[i].pin);return NULL;}
  assert(!efs_client_read_open(100,r->off,r->len,buf,&got)&&got==r->len);
  return NULL;
 }
-static int roam; /* every read() on a new worker thread, so no thread-local state carries over */
-static void do_read(uint64_t off,size_t len){
- struct one r={off,len};pthread_t t;
+static void do_read(unsigned fd,uint64_t off,size_t len){
+ struct one r={off,len,fd};pthread_t t;
  if(!roam){one_read(&r);return;}
  assert(!pthread_create(&t,NULL,one_read,&r)&&!pthread_join(t,NULL));
 }
-static void fresh(uint32_t chunks){memset(cached,0,sizeof(cached));fetched=demand=0;file_size=(uint64_t)chunks*CS;}
+static void fresh(uint32_t chunks){memset(cached,0,sizeof(cached));fetched=demand=0;file_size=(uint64_t)chunks*CS;
+#ifdef EFS_READ_SEQ_CURSORS
+ for(int i=0;i<256;i++){memset(&fds[i],0,sizeof(fds[i]));pthread_mutex_init(&fds[i].mu,NULL);}
+ memset(&t_seq_local,0,sizeof(t_seq_local));pthread_mutex_init(&t_seq_local.mu,NULL);
+#endif
+}
 static int bad;
 static void verdict(const char*name,unsigned reads,int ok,const char*want){
  printf("%-4s %-42s %3u reads: %5lu chunk fetches, %3lu demand (%5.2f GETs per read); %s\n",
@@ -130,55 +147,72 @@ static uint64_t rnd(uint64_t n){rng=rng*6364136223846793005ULL+14426950408889634
 static unsigned long touched(uint64_t off,size_t len,unsigned char*seen){
  unsigned long n=0;for(uint64_t c=off/CS;c<=(off+len-1)/CS;c++)if(!seen[c]){seen[c]=1;n++;}return n;
 }
-static void random_reads(const char*name,uint32_t chunks,int aligned){
+static void random_reads(const char*name,uint32_t chunks,size_t len,int aligned){
  static unsigned char seen[1u<<20];memset(seen,0,sizeof(seen));fresh(chunks);
  unsigned long need=0;
  for(int i=0;i<400;i++){
-  uint64_t off=aligned?rnd(chunks-1)*CS:rnd((uint64_t)(chunks-2)*(CS/4096))*4096+512;
-  need+=touched(off,CS,seen);do_read(off,CS);
+  uint64_t off=aligned?rnd(chunks-len/CS)*CS:rnd((uint64_t)(chunks-2)*(CS/4096))*4096+512;
+  need+=touched(off,len,seen);do_read(0,off,len);
  }
  char want[64];snprintf(want,sizeof(want),"needs %lu, at most %lu",need,need+need/4);
  verdict(name,400,fetched>=need&&fetched<=need+need/4,want);
 }
-/* Sequential streams, interleaved. mix: request i arrives as i^mix, as parallel FUSE requests may. t is today's
- * {chunk fetches, demand}. A stream may wait for at most one chunk more than today (its first mid-file read).
- * ahead: it has read-ahead today, so its total must not move; else it may gain up to one window per stream. */
-static void sequential(const char*name,size_t len,unsigned streams,unsigned reads,uint64_t start,unsigned mix,
-                       const unsigned long*t){
- fresh(1u<<20);
+/* Request i of a stream arrives as order[i]: in order, or shuffled within each 8. */
+static unsigned order[8192];
+static void set_order(int shuffled){
+ for(unsigned i=0;i<8192;i++)order[i]=i;
+ if(shuffled)for(unsigned b=0;b<8192;b+=8)for(unsigned i=7;i;i--){
+  unsigned j=rnd(i+1),x=order[b+i];order[b+i]=order[b+j];order[b+j]=x;}
+}
+/* Streams read interleaved, stream s from start+s*1024 chunks. t is today's {chunk fetches, demand}.
+ * SAME: fetch total as today (a row without read-ahead today may gain it) and at most one more demand fetch per
+ *       stream. SHUFFLED: no more fetches than today, at most 8 more demand fetches. LOSS: the stated limit. */
+enum { SAME, SHUFFLED, LOSS };
+static void sequential(const char*name,size_t len,unsigned streams,unsigned reads,uint64_t start,int one_fd,
+                       int kind,const unsigned long*t){
+ rng=8;set_order(kind==SHUFFLED);fresh(1u<<20);
  for(unsigned i=0;i<reads;i++)
   for(unsigned s=0;s<streams;s++)
-   do_read(start+(uint64_t)s*1024*CS+(uint64_t)(i^mix)*len,len);
+   do_read(one_fd?0:s,start+(uint64_t)s*1024*CS+(uint64_t)order[i]*len,len);
  unsigned long need=(reads*len+CS-1)/CS*streams;
- int ahead=t[0]>need;
- char want[64];snprintf(want,sizeof(want),"today %lu, %lu demand",t[0],t[1]);
- verdict(name,reads*streams,demand<=t[1]+streams&&(ahead?fetched==t[0]:fetched>=need&&fetched<=need+16*streams),want);
+ int ahead=t[0]>need,ok;
+ if(kind==SHUFFLED)ok=fetched>=need&&fetched<=t[0]&&demand<=t[1]+8;
+ else if(kind==LOSS)ok=fetched>=need&&fetched<=need+16*streams;
+ else ok=demand<=t[1]+streams&&(ahead?fetched==t[0]:fetched>=need&&fetched<=need+16*streams);
+ char want[64];snprintf(want,sizeof(want),"today %lu, %lu demand%s",t[0],t[1],kind==LOSS?" (stated loss)":"");
+ verdict(name,reads*streams,ok,want);
 }
 int main(void){
  pthread_mutex_init(&g_client.idx_mu,NULL);
- random_reads("random 128 KiB, aligned, 1 GiB file",8192,1);
- random_reads("random 128 KiB, aligned, 128 GiB file",1u<<20,1);
- random_reads("random 128 KiB, unaligned, 128 GiB file",1u<<20,0);
+ random_reads("random 128 KiB, aligned, 1 GiB file",8192,CS,1);
+ random_reads("random 128 KiB, aligned, 128 GiB file",1u<<20,CS,1);
+ random_reads("random 128 KiB, unaligned, 128 GiB file",1u<<20,CS,0);
+ random_reads("random 1 MiB, aligned, 1 GiB file",8192,8*CS,1);
+ shared=1;
+ random_reads("shared file, random 128 KiB, 128 GiB file",1u<<20,CS,1);
+ {static const unsigned long t[2]={256,4};sequential("shared file, sequential 128 KiB",CS,1,256,0,0,SAME,t);}
+ shared=0;
  /* {total, demand} today, on one worker and on a new worker per read(). The 64 KiB and 4 KiB rows with a new
-  * worker have no read-ahead today (the second half of K401); a change may give it to them. The 65 and 128
-  * stream rows are there to catch a stream table that is too small. */
- static const unsigned long today[2][11][2]={
-  {{272,1},{272,2},{272,8},{288,2},{272,1},{144,1},{128,128},{32,1},{1536,32},{3120,65},{6144,128}},
-  {{272,1},{272,2},{272,8},{288,2},{272,1},{128,128},{128,128},{16,16},{1536,32},{3120,65},{6144,128}}};
+  * worker have no read-ahead today (the second half of K401); a change may give it to them. */
+ static const unsigned long today[2][14][2]={
+  {{272,1},{272,3},{528,128},{272,1},{144,1},{32,1},{288,2},{128,128},{1536,32},{3120,65},{6144,128},{288,2},{320,4},{400,5}},
+  {{272,1},{272,3},{528,128},{272,1},{128,128},{16,16},{288,2},{128,128},{1536,32},{3120,65},{6144,128},{288,2},{320,4},{400,5}}};
  for(roam=0;roam<2;roam++){
-  const unsigned long(*t)[2]=today[roam];
   printf("-- sequential, %s\n",roam?"each read() on a new worker":"all reads on one worker");
-  sequential("128 KiB",CS,1,256,0,0,t[0]);
-  sequential("128 KiB, pairs swapped",CS,1,256,0,1,t[1]);
-  sequential("128 KiB, groups of 8 reversed",CS,1,256,0,7,t[2]);
-  sequential("128 KiB, two streams",CS,2,128,0,0,t[3]);
-  sequential("128 KiB from mid-file",CS,1,256,512*(uint64_t)CS,0,t[4]);
-  sequential("64 KiB",CS/2,1,256,0,0,t[5]);
-  sequential("64 KiB, two streams",CS/2,2,128,0,0,t[6]);
-  sequential("4 KiB",4096,1,512,0,0,t[7]);
-  sequential("128 KiB, 32 streams",CS,32,32,0,0,t[8]);
-  sequential("128 KiB, 65 streams",CS,65,32,0,0,t[9]);
-  sequential("128 KiB, 128 streams",CS,128,32,0,0,t[10]);
+  sequential("128 KiB",CS,1,256,0,0,SAME,today[roam][0]);
+  sequential("128 KiB, shuffled within 8",CS,1,256,0,0,SHUFFLED,today[roam][1]);
+  sequential("1 MiB, shuffled within 8",8*CS,1,64,0,0,SHUFFLED,today[roam][2]);
+  sequential("128 KiB from mid-file",CS,1,256,512*(uint64_t)CS,0,SAME,today[roam][3]);
+  sequential("64 KiB",CS/2,1,256,0,0,SAME,today[roam][4]);
+  sequential("4 KiB",4096,1,512,0,0,SAME,today[roam][5]);
+  sequential("128 KiB, 2 streams, 2 descriptors",CS,2,128,0,0,SAME,today[roam][6]);
+  sequential("64 KiB, 2 streams, 2 descriptors",CS/2,2,128,0,0,SAME,today[roam][7]);
+  sequential("128 KiB, 32 streams, 32 descriptors",CS,32,32,0,0,SAME,today[roam][8]);
+  sequential("128 KiB, 65 streams, 65 descriptors",CS,65,32,0,0,SAME,today[roam][9]);
+  sequential("128 KiB, 128 streams, 128 descriptors",CS,128,32,0,0,SAME,today[roam][10]);
+  sequential("128 KiB, 2 streams, 1 descriptor",CS,2,128,0,1,SAME,today[roam][11]);
+  sequential("128 KiB, 4 streams, 1 descriptor",CS,4,64,0,1,SAME,today[roam][12]);
+  sequential("128 KiB, 5 streams, 1 descriptor",CS,5,64,0,1,LOSS,today[roam][13]);
  }
  printf("K401 prefetch: %s\n",bad?"FAIL":"PASS");
  return bad;

@@ -1,55 +1,83 @@
 #!/usr/bin/env python3
-"""K401 design sketch, not product code: writes a copy of src/client/read.c with the proposed stream cursors, for
-tests/test_k401_prefetch.py. From the repository root:
-  python3 scripts/evidence/k401/prototype.py OUT.c [--window 8] [--cursors 64] [--any] [--twice]
+"""K401 design sketch, not product code: writes a copy of src/client/read.c with the proposed cursors on the open
+file, for tests/test_k401_prefetch.py. From the repository root:
+  python3 scripts/evidence/k401/prototype.py OUT.c [--cursors 4] [--window 8] [--unconfirmed 8]
   EFS_K401_SOURCE=OUT.c python3 tests/test_k401_prefetch.py
---any: the window applies to unconfirmed cursors too. --twice: every read() calls seq_note twice (a repeated round)."""
+--window: how many request sizes either side of a confirmed cursor's end continue it (never under 128 KiB, never
+over 8 MiB). --unconfirmed: the same before a cursor's first continuation; 0 = only the exact next offset."""
 import argparse
 from pathlib import Path
 
 ap = argparse.ArgumentParser()
 ap.add_argument('out')
+ap.add_argument('--cursors', type=int, default=4)
 ap.add_argument('--window', type=int, default=8)
-ap.add_argument('--cursors', type=int, default=64)
-ap.add_argument('--any', action='store_true')
-ap.add_argument('--twice', action='store_true')
+ap.add_argument('--unconfirmed', type=int, default=8)
 a = ap.parse_args()
 s = (Path(__file__).resolve().parents[3] / 'src/client/read.c').read_text()
 
-FUNC = r'''static __thread efs_ino_t t_seq_ino;
-static struct { efs_ino_t ino; uint64_t next, used; int confirmed; } g_seq[@N@];
-static uint64_t g_seq_tick;
-static pthread_mutex_t g_seq_mu = PTHREAD_MUTEX_INITIALIZER;
+# In the product the struct sits in struct efs_file_handle (fuse_internal.h) and ll_read_body sets the pointer.
+FUNC = r'''#define EFS_READ_SEQ_CURSORS @N@
+struct efs_read_seq {
+    pthread_mutex_t mu; /* of the open file */
+    efs_ino_t ino;
+    uint64_t tick;
+    struct { uint64_t end, used; int confirmed; } c[EFS_READ_SEQ_CURSORS];
+};
+__thread struct efs_read_seq *efs_read_seq_current; /* the open file of the request being served, or NULL */
+static __thread struct efs_read_seq t_seq_local = { .mu = PTHREAD_MUTEX_INITIALIZER }; /* callers with no open file */
+
+/* 1 to read ahead: the request starts a file or continues one of its cursors. */
 static int seq_note(efs_ino_t ino, uint64_t off, size_t size)
 {
-    uint64_t w = (uint64_t)@W@u * data_chunk_size(), end = off + size;
+    struct efs_read_seq *q = efs_read_seq_current ? efs_read_seq_current : &t_seq_local;
+    uint64_t end = off + size;
     int i, hit = -1, old = 0;
-    pthread_mutex_lock(&g_seq_mu);
-    for (i = 0; i < @N@; i++) {
-        uint64_t r = g_seq[i].confirmed || @ANY@ ? w : 0;
-        if (g_seq[i].ino == ino && off <= g_seq[i].next + r && off + r >= g_seq[i].next) { hit = i; break; }
-        if (g_seq[i].used < g_seq[old].used) old = i;
+
+    pthread_mutex_lock(&q->mu);
+    if (q->ino != ino) {
+        q->ino = ino;
+        memset(q->c, 0, sizeof(q->c));
+    }
+    for (i = 0; i < EFS_READ_SEQ_CURSORS && hit < 0; i++) {
+        uint64_t w = (uint64_t)(q->c[i].confirmed ? @W@u : @U@u) * size;
+        if (w && w < (128u << 10))
+            w = 128u << 10; /* the kernel's default read-ahead size */
+        if (w > (8u << 20))
+            w = 8u << 20;
+        if (q->c[i].used && off <= q->c[i].end + w && off + w >= q->c[i].end)
+            hit = i;
+        else if (q->c[i].used < q->c[old].used)
+            old = i;
     }
     i = hit >= 0 ? hit : old;
-    if (hit < 0 || end > g_seq[i].next) g_seq[i].next = end;
-    g_seq[i].ino = ino;
-    g_seq[i].confirmed = hit >= 0;
-    g_seq[i].used = ++g_seq_tick;
-    pthread_mutex_unlock(&g_seq_mu);
+    if (hit < 0 || end > q->c[i].end)
+        q->c[i].end = end;
+    q->c[i].confirmed = hit >= 0;
+    q->c[i].used = ++q->tick;
+    pthread_mutex_unlock(&q->mu);
     return hit >= 0 || off == 0;
 }
+
 '''
-for k, v in (('@N@', a.cursors), ('@W@', a.window), ('@ANY@', int(a.any))):
+for k, v in (('@N@', a.cursors), ('@W@', a.window), ('@U@', a.unconfirmed)):
     FUNC = FUNC.replace(k, str(v))
-x = s.index('static __thread efs_ino_t t_seq_ino;')
-s = s[:x] + FUNC + s[s.index('/* End of the mapping refresh'):]
-call = 'seq_note(ino, offset, size)'
-if a.twice:
-    call = '(seq_note(ino, offset, size), seq_note(ino, offset, size))'
-x = s.index('    if (t_seq_ino == ino && offset == t_seq_next)')
-y = s.index('    return got;\n}', x)
-s = s[:x] + '    maybe_prefetch(%s, ino, offset + size,\n                   inode.size);\n' % call + s[y:]
-x = s.index('    if (t_seq_ino == ino && offset == t_seq_next)')
-y = s.index('    size_t total = 0;', x)
-s = s[:x] + '    chunk_size = data_chunk_size();\n    want_pf = %s;\n\n' % call + s[y:]
+
+
+def cut(begin, stop, new):
+    global s
+    x = s.index(begin)
+    s = s[:x] + new + s[s.index(stop, x):]
+
+
+cut('static __thread efs_ino_t t_seq_ino;', '/* End of the mapping refresh', FUNC)
+# cached-chunk path
+cut('    if (t_seq_ino == ino && offset == t_seq_next)', '    return got;\n}',
+    '    maybe_prefetch(seq_note(ino, offset, size), ino, offset + size,\n                   inode.size);\n')
+# copying path
+cut('    if (t_seq_ino == ino && offset == t_seq_next)', '    size_t total = 0;',
+    '    chunk_size = data_chunk_size();\n    want_pf = seq_note(ino, offset, size);\n\n')
+# shared-file path: the same function instead of its own size test
+assert s.count('if (size >= cs && last + 1 < end_ci) {') == 1
+s = s.replace('if (size >= cs && last + 1 < end_ci) {', 'if (seq_note(ino, offset, size) && last + 1 < end_ci) {')
 Path(a.out).write_text(s)
