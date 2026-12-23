@@ -6,24 +6,28 @@ set -u -o pipefail
 S=$HOME/orcd/scratch/efs
 DEV=$S/bb5531370e26-a5dcbd9c-k224/src
 PRE=$S/a502ddd8b000-a5dcbd9c-k224/src
-D=$S/bb5531370e26-a5dcbd9c-k224
+D=${K224_D:-$S/bb5531370e26-a5dcbd9c-k224} # builds and h/ here; another host group builds its own (-march=native)
 W=$DEV/scripts/evidence/k224/witness.py
 LD="-lpthread -lm -ldl -libverbs"
-FUSE=/data1/efs/libfuse/3.18.3
+FUSE=${K224_FUSE:-/data1/efs/libfuse/3.18.3}
 
 build() { # arm src variant
     local arm=$1 src=$2 v=$3 B=$D/build/$1-$3 extra="" san="" t=efs-fuse
     mkdir -p "$B" && tar -C "$src" -cf - Makefile include src deps scripts tests | tar -C "$B" -xf - || return 1
     case $v in
+    asan*) extra="-fsanitize=address,undefined -fno-omit-frame-pointer -march=x86-64-v3 -mtune=generic"
+           san="-fsanitize=address,undefined" ;;
+    tsan*) extra="-fsanitize=thread"; san="-fsanitize=thread" ;;
+    esac
+    case $v in
     plain) t="efsd efs-fuse efs-mgmt" ;;
     grow) python3 "$W" patch "$B" || return 1 ;;
-    asan) extra="-fsanitize=address,undefined -fno-omit-frame-pointer -march=x86-64-v3 -mtune=generic"
-          san="-fsanitize=address,undefined"; python3 "$W" patch "$B" || return 1 ;;
-    tsan) extra="-fsanitize=thread"; san="-fsanitize=thread"; python3 "$W" patch "$B" || return 1 ;;
+    asan | tsan) python3 "$W" patch "$B" || return 1 ;; # asan0, tsan0: the unmodified source
     esac
     case $arm-$v in devel-asan | devel-tsan) python3 "$W" patch-chunkgrow "$B" || return 1 ;; esac
     local pre=()
     [ "$arm" = pre ] && pre=(EFS_FUSE_PREFIX="$FUSE" -B)
+    [ "$arm" = devel ] && [ -n "${K224_FUSE:-}" ] && pre=(EFS_FUSE_PREFIX="$FUSE")
     if [ -n "$extra" ]; then
         make -C "$B" -j32 $t EXTRA_DEFS="$extra" LDFLAGS="$LD $san" ${pre[@]+"${pre[@]}"} >"$D/build/$arm-$v.log" 2>&1
     else
@@ -37,7 +41,7 @@ build() { # arm src variant
 mkdir -p "$D/build" "$D/h"
 for a in "devel $DEV" "pre $PRE"; do
     set -- $a
-    for v in plain grow asan tsan; do
+    for v in ${K224_VARIANTS:-plain grow asan tsan asan0 tsan0}; do
         build "$1" "$2" $v || { echo "DONE build FAILED $1-$v"; exit 1; }
         H=$D/h/$1-$v
         mkdir -p "$H" && tar -C "$DEV" -cf - tests scripts | tar -C "$H" -xf - &&
