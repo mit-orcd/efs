@@ -500,6 +500,8 @@ def start(prefer_single_host=False):
         if i and i not in joined:
             cmd=[a.server_binary or source/'efsd','--join',f'127.0.0.1:{a.port}','--listen',ep,store];joined.add(i)
         else:
+            if not os.path.exists(os.path.join(str(store).split(',')[0],'mdraft','identity.bin')):  # once per cluster
+                subprocess.run([str(a.server_binary or source/'efsd'),'--init-cluster',ep,str(store)],check=True)
             cmd=[a.server_binary or source/'efsd',ep,store]
         cmd += ['--discovery-port','0']
         if a.fixture_quota != '0':

@@ -45,7 +45,7 @@ def node_fixture_children(binary):
     spawn = Q.subprocess.Popen
     def remember(argv, *args, **kwargs):
         proc = spawn(argv, *args, **kwargs)
-        if argv[0] == str(binary):
+        if argv[0] == str(binary) and '--init-cluster' not in argv:  # K498: that step ends by itself
             children.append(proc)
         return proc
     try:
@@ -1056,6 +1056,10 @@ try:
     (tree / 'efsd').write_text('#!/usr/bin/env python3\nimport socket, sys, signal, time\nfrom pathlib import Path\n'
                                'addr = next(a for a in sys.argv[1:] if a.count(":") == 1 and not a.startswith("-"))\n'
                                'h, p = addr.rsplit(":", 1)\n'
+                               'if sys.argv[1] == "--init-cluster":  # K498: the one-time step ends by itself\n'
+                               '    (Path(sys.argv[-1]) / "mdraft").mkdir(parents=True, exist_ok=True)\n'
+                               '    (Path(sys.argv[-1]) / "mdraft/identity.bin").touch()\n'
+                               '    sys.exit(0)\n'
                                'time.sleep(60 if Path(__file__).with_name("hold-listen").exists() else 0.5)\ns = socket.socket()\n'
                                's.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)\ns.bind((h, int(p)))\n'
                                's.listen()\nsignal.signal(signal.SIGTERM, lambda *a: sys.exit(0))\n'

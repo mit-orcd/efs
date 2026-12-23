@@ -126,8 +126,10 @@ try:
 
     # 6. A second daemon on node 3's metadata store (its data root is
     # elsewhere, so the storage-root lock does not stop it first) is
-    # refused by the member store's owner lock.
+    # refused by the member store's owner lock. The other root is a marked
+    # one: an unmarked one beside a formed member is refused earlier (K494).
     (c.dir / 'other').mkdir()
+    shutil.copy(c.dir / 'n3' / '.efs-engine', c.dir / 'other')
     p = subprocess.run([str(EFSD), '--join', c.ep(1), '--listen', c.ep(4), str(c.dir / 'other'),
                         '--meta-storage', str(c.dir / 'n3'), '--quota', '1G',
                         '--discovery-port', '0'], capture_output=True, text=True, env=env,

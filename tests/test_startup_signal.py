@@ -207,6 +207,7 @@ def run(work, predecessor_only=False):
     with contextlib.ExitStack() as stack:
         endpoint = listener(stack)
         argv = [SERVER, endpoint, ",".join(map(str, roots)), *options]
+        subprocess.run([SERVER, "--init-cluster", endpoint, ",".join(map(str, roots)), *options], env=env, check=True)  # K498
         with daemon() as (process, log):
             wait_for(log, "listening on", process)
             peers = []

@@ -498,6 +498,8 @@ class Loopback(Controller):
             argv = [str(ROOT / 'efsd'), '--join', self.addrs[0], '--listen', self.addrs[i],
                     str(self.stores[i])]
         else:
+            if not (self.stores[i] / 'mdraft' / 'identity.bin').exists():  # a new cluster is made once
+                subprocess.run([str(ROOT / 'efsd'), '--init-cluster', self.addrs[i], str(self.stores[i])], check=True)
             argv = [str(ROOT / 'efsd'), self.addrs[i], str(self.stores[i])]
         argv += ['--quota', self.quota, '--discovery-port', '0']
         log = open(self.work / 'loopback' / f'efsd-n{i + 1}.log', 'ab')
@@ -3408,6 +3410,8 @@ def h_node(a):
     if a.join:
         argv = [str(ROOT / 'efsd'), '--join', a.join, '--listen', a.addr, str(store)]
     else:
+        if not (store / 'mdraft' / 'identity.bin').exists():  # a new cluster is made once
+            subprocess.run([str(ROOT / 'efsd'), '--init-cluster', a.addr, str(store)], check=True)
         argv = [str(ROOT / 'efsd'), a.addr, str(store)]
     argv += ['--quota', a.quota, '--discovery-port', '0']
     env = dict(os.environ, **dict(e.split('=', 1) for e in a.env))
