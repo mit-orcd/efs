@@ -1,5 +1,5 @@
 #!/bin/bash
-# standing_cluster.sh - one ORCD standing cluster: deploy | start | check | stop | gates | gates-status | release
+# standing_cluster.sh - one ORCD standing cluster: deploy | init | start | check | stop | gates | gates-status | release
 #   scripts/standing_cluster.sh <mini-chain|medium1|medium2> <command> [commit]
 #   scripts/standing_cluster.sh selfcheck            (stub inputs only, touches nothing)
 #
@@ -414,6 +414,15 @@ set_hosts() {  # sets SEED, ENDPOINTS, ID-independent addresses for this run
   while [ "$i" -lt "${#M_HOST[@]}" ]; do ENDPOINTS="$ENDPOINTS $(host_field "${M_HOST[$i]}" tcp_addr):${M_PORT[$i]}"; i=$((i+1)); done
 }
 
+init_first() {  # once per cluster, after deploy onto empty stores: member 1's store gets its identity (K498)
+  read_commit; lock
+  H=${M_HOST[0]}
+  rscript "$H" "CL=$CL" "ADDR=$(host_field "$H" tcp_addr)" "PORT=${M_PORT[0]}" "STORE=${M_STORE[0]}" <<'BODY' || die "init refused on $H"
+cd "$BIN" && ./scripts/server.sh init "$ADDR:$PORT" "$STORE"
+BODY
+  echo "INIT $CL ok"
+}
+
 fail_up() {  # fail_up MSG: after a launch, say how many members are still running
   echo "standing: $1"
   [ "${started:-0}" -gt 0 ] && echo "members left running: $started of ${#M_HOST[@]}"
@@ -640,6 +649,7 @@ main() {
   conf "$1"; cmd=$2; shift 2
   case "$cmd" in
     deploy)       [ $# -eq 1 ] || die "deploy needs one commit"; (selfcheck) >/dev/null || die "selfcheck failed: run selfcheck"; deploy "$1" ;;
+    init)         init_first ;;
     start)        start ;;
     check)        check ;;
     stop)         stop ;;

@@ -1058,7 +1058,7 @@ int main(int argc, char **argv)
     server_peer_pool_init();
 
     const char *pos[2], *listen_ep = NULL;
-    int join = 0, npos = 0;
+    int join = 0, init_cluster = 0, npos = 0;
     char seed_host[64] = "";
     uint16_t seed_port = 0;
     server.discovery_port = EFS_DISCOVERY_PORT;
@@ -1066,6 +1066,8 @@ int main(int argc, char **argv)
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--join") == 0) {
             join = 1;
+        } else if (strcmp(argv[i], "--init-cluster") == 0) {
+            init_cluster = 1;
         } else if (strcmp(argv[i], "--listen") == 0 && i + 1 < argc) {
             listen_ep = argv[++i];
         } else if (strcmp(argv[i], "--discovery-port") == 0 && i + 1 < argc) {
@@ -1144,7 +1146,8 @@ int main(int argc, char **argv)
         }
     }
 
-    /* efsd ADDR:PORT STORAGE      create a cluster (fresh STORAGE) or restart
+    /* efsd --init-cluster ADDR:PORT STORAGE   once: make STORAGE a new cluster's first node, exit
+     * efsd ADDR:PORT STORAGE      start a node that STORAGE already names
      * efsd --join [SEED] STORAGE  join (SEED, or discovery) or restart */
     const char *storage = NULL, *endpoint = NULL;
     if (join && npos == 2) {
@@ -1166,6 +1169,11 @@ int main(int argc, char **argv)
                              : "Missing arguments: efsd ADDR:PORT STORAGE, or efsd --join "
                                "[SEED] STORAGE\n");
         usage(argv[0]);
+        return 1;
+    }
+    if (init_cluster && join) {
+        /* sync: startup, before the reporter exists */
+        fprintf(stderr, "--init-cluster makes a new cluster; it cannot be used with --join\n");
         return 1;
     }
     if (listen_ep && !join) {
@@ -1241,6 +1249,55 @@ int main(int argc, char **argv)
         snprintf(subdir, sizeof(subdir), "%s/log", server.storage_paths[pi]);
         mkdir_p(subdir);
     }
+    /* K498: forming a cluster is a one-time act. A start on a store that names no member (an empty drive, a
+     * directory under a drive that did not mount) must not become a new cluster's first node. Checked before
+     * anything marks a root. boot.bin without identity.bin is left to member_store_open, which says why. */
+    if (!join) {
+        const char *meta_root = server.meta_storage[0] ? server.meta_storage : server.storage_path;
+        char id[EFS_MAX_PATH + 32], boot[EFS_MAX_PATH + 32];
+        snprintf(id, sizeof(id), "%s/mdraft/identity.bin", meta_root);
+        snprintf(boot, sizeof(boot), "%s/mdraft/boot.bin", meta_root);
+        int has_id = access(id, F_OK) == 0;
+        if (!init_cluster && !has_id && access(boot, F_OK) != 0) {
+            /* sync: startup, before the reporter exists */
+            fprintf(stderr, "%s has no member identity: this node is not a member. Check that its drives are "
+                    "mounted. To join a cluster: efsd --join [SEED] %s. For the first node of a new cluster, "
+                    "once: efsd --init-cluster %s:%u %s\n", meta_root, storage, server.addr, server.port,
+                    storage);
+            return 1;
+        }
+        if (init_cluster) {
+            for (uint32_t pi = 0; pi < server.storage_path_count; pi++)
+                if (server_storage_root_mode(server.storage_paths[pi]) != 0) {
+                    /* sync: startup, before the reporter exists */
+                    fprintf(stderr, "--init-cluster refused: storage root %s is in use (it has a root "
+                            "marker)\n", server.storage_paths[pi]);
+                    return 1;
+                }
+            char mdraft[EFS_MAX_PATH + 16], err[1024];
+            snprintf(mdraft, sizeof(mdraft), "%s/mdraft", meta_root);
+            if (mkdir_p(meta_root) != 0 && errno != EEXIST) {
+                /* sync: startup, before the reporter exists */
+                fprintf(stderr, "mkdir meta-storage %s: %s\n", meta_root, strerror(errno));
+                return 1;
+            }
+            if (member_store_open(&server.mstore, mdraft, 1, server.addr, server.port, err,
+                                  sizeof(err)) != EFS_OK) {
+                /* sync: startup, before the reporter exists */
+                fprintf(stderr, "member store refused: %s\n", err);
+                return 1;
+            }
+            int created = server.mstore.created;
+            uint64_t cluster = server.mstore.cluster;
+            member_store_close(&server.mstore);
+            /* sync: startup, before the reporter exists */
+            fprintf(stderr, created ? "%s: initialized as node 1 of new cluster %016llx; start it with "
+                                      "efsd ADDR:PORT STORAGE\n"
+                                    : "--init-cluster refused: %s already has a member identity (cluster "
+                                      "%016llx)\n", mdraft, (unsigned long long)cluster);
+            return created ? 0 : 1;
+        }
+    }
     {
         /* A previous incarnation's exit record must not describe this one. */
         char exit_record[8192];
@@ -1294,8 +1351,8 @@ int main(int argc, char **argv)
     /* Own the member store before anything else touches it, then advance
      * the durable boot counter (the incarnation, the Raft boot id) before
      * anything is served. A refusal leaves the store as it was. K33: a
-     * fresh store started with ADDR:PORT becomes a seed (node 1 of a new
-     * cluster); one started with --join a joining store (no node id). */
+     * fresh store started with --join becomes a joining store (no node id);
+     * a seed is made by --init-cluster above. */
     {
         char mdraft[EFS_MAX_PATH + 16], err[1024];
         const char *meta_root = server.meta_storage[0] ? server.meta_storage : server.storage_path;
@@ -1303,7 +1360,7 @@ int main(int argc, char **argv)
 #if EFS_FAULTS
         member_store_fault_exit = server_test_member_exit;
 #endif
-        if (member_store_open(&server.mstore, mdraft, !join, server.addr, server.port, err,
+        if (member_store_open(&server.mstore, mdraft, 0, server.addr, server.port, err,
                               sizeof(err)) != EFS_OK) {
             /* sync: startup, before the reporter exists */
             fprintf(stderr, "member store refused: %s\n", err);

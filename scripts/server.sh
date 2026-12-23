@@ -5,12 +5,14 @@ usage() {
     cat <<EOF
 Usage:
   $0 [--perf] <addr:port> <path[,path...][:quota]> [join-addr:port|join] [extra-efsd-args...]
+  $0 init <addr:port> <path[,path...][:quota]> [extra-efsd-args...]
   $0 stop <path[:quota]|path[,path...]|addr:port>
 
+  init:   once per cluster, on the first node's empty storage (efsd --init-cluster).
+          start never does this: empty storage there may be a drive that did not mount.
   start:  bind addr:port; one storage path or comma-separated 1..24 paths
           (optional :quota after the path list). Without a join target the
-          node creates a new cluster in fresh storage (efsd ADDR:PORT
-          STORAGE) or restarts; with join-addr:port it joins through that
+          storage must already name a member (after init, or a restart); with join-addr:port it joins through that
           member, with the word "join" through discovery on the local
           subnet (efsd --join [SEED] --listen ADDR:PORT STORAGE). Node ids
           come from the cluster.
@@ -165,6 +167,16 @@ if [ "$1" = "stop" ]; then
     stop_rc=0
     cmd_stop "$@" || stop_rc=$?
     exit "$stop_rc"
+fi
+
+if [ "$1" = "init" ]; then
+    shift
+    [ $# -ge 2 ] || usage
+    ADDR_PORT=$1
+    STORAGE=$2
+    shift 2
+    [[ "$STORAGE" =~ ^(.*):([0-9]+([TtGgMmKk][Ii]?[Bb]?)?)$ ]] && STORAGE=${BASH_REMATCH[1]}
+    exec ./efsd --init-cluster "$ADDR_PORT" "$STORAGE" "$@"
 fi
 
 if [ $# -lt 2 ]; then

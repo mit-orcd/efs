@@ -229,7 +229,19 @@ class Cluster:
     def ep(self, i):
         return f'{self.hosts.get(i, HOST)}:{self.ports[i]}'
 
-    def start(self, i, join=None, store=None, extra_env=None, listen=True, args=(), quota='1G'):
+    def init_cluster(self, i, store, args=()):
+        """K498: the one-time step, for a first node whose store names no member yet."""
+        meta = str(args[list(args).index('--meta-storage') + 1]) if '--meta-storage' in args else \
+            str(store).split(',')[0]
+        if (Path(meta) / 'mdraft' / 'identity.bin').exists():
+            return
+        r = subprocess.run([str(EFSD), '--init-cluster', self.ep(i), str(store), *args], env=self.env,
+                           capture_output=True, text=True, timeout=60 * SLOW, **NO_COPY)
+        with open(self.dir / f'n{i}.log', 'a') as log:
+            log.write(r.stdout + r.stderr)
+        assert r.returncode == 0, f'--init-cluster of node {i}: exit {r.returncode}:\n{r.stderr[-1500:]}'
+
+    def start(self, i, join=None, store=None, extra_env=None, listen=True, args=(), quota='1G', init=True):
         """join: None (seed / restart by endpoint), a node number, 'discover'
         (no SEED: local-subnet discovery on lo) or an ADDR:PORT string."""
         store_root()
@@ -240,6 +252,8 @@ class Cluster:
                 join not in self.expected and '--join' not in self.procs[join].args):
             self.wait_log(join, r'raft-host: up ')
         if join is None:
+            if init:
+                self.init_cluster(i, store, args)
             argv = [str(EFSD), self.ep(i), str(store)]
         else:
             argv = [str(EFSD), '--join']
