@@ -83,6 +83,9 @@ python3 -B scripts/evidence/k20/distinct_hosts.py \
   --store-root /data1/12 --port "$port" --transport tcp
 ```
 
+The driver imports scripts/evidence/k20/supervised.py, which runs each server
+and each client command in a screen with its own log and exit code.
+
 Stores under /data1/12/k20-752-g1 on all four servers and
 /data1/12/k20-752-f1 on the first three. Corresponding run names under
 /tmp/efs/logs/712c7a35cfe1-astra752 on participating hosts and
