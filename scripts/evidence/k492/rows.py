@@ -6,6 +6,8 @@ Three members on one host (TCP, fault build), one mount on member 1, store under
   hashed    the same with every directory HASHED (EFS_FAULT_DIR_SPREAD_MIN=4)
   snapshot  member 3 is stopped before N files are created and unlinked, the retained log is shrunk
             (EFS_FAULT_SNAP_BYTES), and member 3 is continued: its counts then come from the snapshot
+  unmount   N files created and unlinked, then counted again after the unmount and after a clean restart of the
+            members (which rows belong to the live mount)
 Counts are `efs-mgmt kvdigest` per member, both groups summed, taken when two samples 5 s apart agree.
 The bytes of a version row are its key plus the 8-byte version (src/meta/txn.c resolve).
 
@@ -19,7 +21,7 @@ import k33_daemons as k  # noqa: E402
 
 layout = sys.argv[1]
 N = int(sys.argv[2]) if len(sys.argv) > 2 else 2000
-assert layout in ('plain', 'hashed', 'snapshot')
+assert layout in ('plain', 'hashed', 'snapshot', 'unmount')
 work = Path(tempfile.mkdtemp(prefix='efs-k492-', dir=os.environ.get('TMPDIR')))
 env = {a: b for a, b in os.environ.items() if not a.startswith('EFS_TEST_')}
 env.update(EFS_TRANSPORT='tcp', EFS_RAFT_DBG='1')
@@ -115,6 +117,19 @@ try:
         for i in ids:
             for g in (0, 2):
                 print(f'GROUP member={i} group={g} kind7={k.kv_digest(c, i, g)["kinds"].get(7, (0,))[0]}', flush=True)
+    elif layout == 'unmount':
+        create('f')
+        unlink('f')
+        settled('after-unlinks')
+        subprocess.run(['fusermount3', '-u', str(m.path)], check=True)
+        m = None
+        settled('after-unmount')
+        for i in reversed(ids):
+            c.stop(i)
+        for i in ids:
+            c.restart(i, quota='8G')
+        c.wait_voters(ids, lambda n, v: v == {0: (1, 7), 2: (1, 7)})
+        settled('after-restart')
     else:
         create('f')
         settled('after-creates')
