@@ -1176,7 +1176,7 @@ dial: ;
                         g_client.node_noaccept[idx] = NOACCEPT_FULL;
                         g_client.node_full_since_ms[idx] = g_client.node_full_said_ms[idx] = now;
                         g_client.node_full_probes[idx] = 0;
-                        fprintf(stderr, "node-full: node=%u a dial was closed or reset; not marked down\n",
+                        fprintf(stderr, "node-full: node=%u at its connection limit or restarting: a dial was closed or reset; not marked down\n",
                                 (unsigned)node_id);
                     }
                     g_client.node_probe_after_ms[idx] = now + EFS_NODE_PROBE_MS;

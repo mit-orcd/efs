@@ -719,6 +719,8 @@ ended={'dial_marks':[(0,0)],'dial_all_threads':[(0,0)],'dial_first':[(1,0)],'dia
 if case.startswith('dial_closed'):
  # one line when the state begins, one when it ends
  full=[l.split(':')[0]+l.split('node=')[1][:1] for l in err.splitlines() if l.startswith('node-full')]
+ # fable: the line names the limit as the cause and never calls the member unreachable
+ assert all('at its connection limit' in l and 'unreachable' not in l for l in err.splitlines() if l.startswith('node-full: ') and 'still after' not in l)
  assert full=={'dial_closed':['node-full3'],'dial_closed_wait':['node-full3','node-full-ended3'],'dial_closed_helper_held':['node-full3'],'dial_closed_says':['node-full3','node-full3'],'dial_closed_once':['node-full3','node-full-ended3'],'dial_closed_two':['node-full3','node-full4'],'dial_closed_ends':['node-full3','node-full-ended3','node-full3'],'dial_closed_reset':['node-full3','node-full-ended3'],
   'dial_closed_held':['node-full3','node-full-ended3'],'dial_closed_dies':['node-full3','node-full-ended3'],'dial_closed_silent':['node-full3']}[case],full
 assert marked==['node-dial-silent: node=3 marked down, other dials ended=%d waits ended=%d'%n for n in ended],marked

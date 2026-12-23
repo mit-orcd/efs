@@ -3,6 +3,7 @@
 from pathlib import Path
 import os,shlex,subprocess,tempfile
 root=Path(__file__).resolve().parents[1];s=Path(os.environ.get('EFS_INODE_RPC_SOURCE',root/'src/client/inode_rpc.c')).read_text()
+n=(root/'src/client/efs_fuse/namespace.c').read_text();a=n.index('int efs_rc_to_errno(int rc)\n{');ns=n[a:n.index('\n}',a)+2]
 def fn(prefix,second=False):
  a=s.index(prefix)
  if second:a=s.index(prefix,a+len(prefix))
@@ -14,6 +15,7 @@ code=r'''
 #include "efs/meta_cmd.h"
 #include "metadata_read_route.h"
 #include <assert.h>
+#include <errno.h>
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
@@ -40,7 +42,8 @@ uint64_t efs_client_rpc_deadline_ms(void){return deadline;}
 int efs_client_rpc_past_deadline(void){return deadline&&now>=deadline;}
 static int rpc_past_deadline(void){return efs_client_rpc_past_deadline();}
 static int fake_clock(int id,struct timespec*t){(void)id;t->tv_sec=now/1000;t->tv_nsec=(now%1000)*1000000;return 0;}
-static int fake_sleep(unsigned us){now+=us/1000;sleeps++;return 0;}
+static unsigned paused_ms[128];
+static int fake_sleep(unsigned us){now+=us/1000;if(sleeps<128)paused_ms[sleeps]=us/1000;sleeps++;return 0;}
 static void test_free(void*p){if(p)freed++;free(p);}
 #define free test_free
 #define clock_gettime fake_clock
@@ -80,6 +83,7 @@ static __thread efs_node_id_t rpc_tl_avoid __attribute__((unused));
 static void efs_client_rpc_set_deadline_ms(uint64_t d){deadline=d;}
 static int rpc_send_recv_dual_once(uint8_t,const void*,uint32_t,uint8_t,void*,uint32_t,int);
 '''+fn('static int rpc_writer_retry_pause(' ,True)+fn('static void rpc_forget_leader(')+fn('static void rpc_retry_peer(')+'static __thread uint64_t rpc_tl_busy_end;\nstatic __thread int rpc_tl_busy_to_caller;\n'+fn('static void rpc_busy_answered(')+fn('static int rpc_type_mutates(')+fn('static int rpc_identified(')+fn('static const char *rpc_req_ident(')+fn('static uint64_t rpc_resolve_ms(')+fn('static void rpc_unbind_request_end(')+fn('static int rpc_send_recv_shard_once(')+fn('static int rpc_resolve_identified(')+fn('static int rpc_send_recv_shard(')+fn('static int rpc_send_recv_dual_once(',True)+fn('static int rpc_send_recv_dual(',True)+r'''
+'''+fn('static int getattr_exhausted(')+'\n'+ns+r'''
 static void reset(void){full_until=0;null_conns=0;ok_at=rpc_tl_busy_end=held=0;fake_scope=fake_stall=0;lookup_case=lookup_size_delta=0;calls=sleeps=freed=drops=releases=0;reply_status=EFS_INODE_RPC_OK;fail_recv=fail_send=bad_type=expire_recv=0;now=1000;deadline=0;failover=routing_sends=mkdir_ready=mkdir_packet_len=stale_hint=0;g_group_leader[0]=0;sequence=seq_sends=0;read_hint=read_stale_loop=read_sends=0;memset(g_read_routes.slot,0,sizeof(g_read_routes.slot));}
 static int run(int dual,struct efs_msg_inode_reply*r){return dual?rpc_send_recv_dual(EFS_MSG_INODE_GETATTR,NULL,0,EFS_MSG_INODE_GETATTR_REPLY,r,sizeof(*r),100):rpc_send_recv_shard(0,EFS_MSG_INODE_GETATTR,NULL,0,EFS_MSG_INODE_GETATTR_REPLY,r,sizeof(*r),0,NULL);}
 int main(void){
@@ -106,8 +110,14 @@ int main(void){
  assert(calls==1&&sleeps==7&&now>=4000&&now<5000);
  reset();full_until=now+600000; /* never ends: K465 gives this read one end (D64), then an error */
  assert(rpc_send_recv_shard(0,EFS_MSG_INODE_GETATTR,NULL,0,EFS_MSG_INODE_GETATTR_REPLY,&route_reply,sizeof(route_reply),0,NULL)==EFS_ERR_NET);
+ assert(efs_rc_to_errno(getattr_exhausted(EFS_ERR_NET))==-EIO&&efs_rc_to_errno(getattr_exhausted(EFS_ERR_BUSY))==-EIO); /* stat()/open(): EIO, never EBUSY */
  printf("K387 metadata: full for ever: error after %llu ms, %u pauses\n",(unsigned long long)(now-1000),sleeps);
  assert(!calls&&sleeps==41&&now==31350);
+ printf("K387 metadata: pauses ms:");for(unsigned i=0;i<sleeps;i++)printf(" %u",paused_ms[i]);printf("\n");
+ reset();full_until=now+20000; /* a voter has room again after 20 s: the same call succeeds */
+ assert(rpc_send_recv_shard(0,EFS_MSG_INODE_GETATTR,NULL,0,EFS_MSG_INODE_GETATTR_REPLY,&route_reply,sizeof(route_reply),0,NULL)==EFS_OK);
+ printf("K387 metadata: a voter has room after 20 s: ok after %llu ms, %u pauses\n",(unsigned long long)(now-1000),sleeps);
+ assert(calls==1&&now>=21000&&now<22000);
  /* K33 live trace: a follower repeatedly redirects a read at a stopped
   * leader, while the third voter can answer. No attempt/budget increase. */
  const uint8_t read_types[]={EFS_MSG_INODE_LOOKUP,EFS_MSG_INODE_GETATTR};

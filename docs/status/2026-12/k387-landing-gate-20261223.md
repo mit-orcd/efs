@@ -152,10 +152,14 @@ Not run: RDMA, POSIX suites (the 1.0.1 gate's), a `make -i test` on a later `dev
 
 ## On the merged head (`claude/k387-landing`, on the K508 landing and the pair; fstor007)
 
-- **K387 and K465 together, to be ruled.** `stat()` (a metadata read with no deadline of its own) while every voter refuses
+- **K387 and K465 together (fable, Dec 23: accepted).** `stat()` (a metadata read with no deadline of its own) while every voter refuses
   new connections for ever: on K387's base the call ended after 15 pauses, under 12 s. With K465 on `devel` it gets one
   30 s end, and it now returns the error after 41 pauses, 30.35 s. `test_metadata_retry_budget.py` pins that figure. The
   case where the voters are full for 3 s is unchanged (success after 3.15 s).
+  The program gets `EIO`, never `EBUSY`. Pauses: 50, 100, 200, 400, then 800 ms 37 times, 30.35 s in all (350 ms over the
+  30 s: the unit shows the end checked between pauses). A voter with room again after 20 s: the same call succeeds at
+  20.75 s. The `node-full:` line now says "at its connection limit or restarting" (message text only);
+  `test_node_waiter_cut.py` asserts it.
 - Harnesses adapted: that test, `test_node_waiter_cut.py` (one `efs_wait_cancelled`), `test_k465_long_listing.py` (a stub for
   the paced checkout).
 - Units that read the four changed client files, at `248eede334`: 213 of 214; `test_k508_cut_unconditional.py` is red on
