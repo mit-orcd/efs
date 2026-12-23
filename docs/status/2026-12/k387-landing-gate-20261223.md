@@ -139,7 +139,7 @@ Build both commits in their own trees with `make all tests/faults/efsd` (and `te
 tree and store paths, change them there and at the top of each script. All run from a screen under a tracker hold.
 
 - Lists: `. env.sh; arm head; make -i test`, then `scripts/test_compare.py BASE.log HEAD.log`;
-  `tests/sanitizer_check.sh asan|tsan`; `k36.sh`; `k106.sh`.
+  `tests/sanitizer_check.sh asan|tsan`; `k36.sh`; `k106.sh`; the changed test and its control, `scripts/evidence/k387/landing/k36new.sh`.
 - Cells: `python3 scripts/evidence/k387/landing/make_cells.py` in each tree, then `bash cells.sh`.
 - One connection: `bash conn12.sh` (base needs `tests/k387_conn_cell.py` and `tests/test_k484_mount_full.py` copied in).
 - Restart: `bash rtpatch.sh TREE` on a copy of each tree, rebuild, `bash rt.sh`, then `python3 rtsum.py`.
