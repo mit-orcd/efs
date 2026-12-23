@@ -29,6 +29,10 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+## D188 (Dec 22, 2026): small unsaved changes are written out after about 30 seconds, as Linux does
+
+The user, typed in the coordinator's session as the answer to "Should EFS save small unsaved changes after about 30 seconds, as Linux does?": "Yes, like Linux". This changes the behaviour described under D28: a mount writes dirty data out by time as well, not only on `fsync()`, `close()`, a complete part, memory shortage or another mount's look. What D28 guarantees stays: only a successful `fsync()` protects a write against the death of the client. Row [K477](k/K477.md), 1.2, behind the [K474](k/K474.md) fix.
+
 ## D187 (Dec 22, 2026): fcstor010 may be used again
 
 The user, typed in the coordinator's session as the answer to "Can we use fcstor010 again?": "Yes, use it again". The coordinator's order to keep off that host ends. It is a server host only, with no mounts, and is taken through the tracker like any other. The question named three leftovers of the [K458](k/K458.md) test that its session may remove there: `/data1/10/k458t/store`, `/tmp/efs/bin/k458/efsd` and `/tmp/efs/logs/k458d.log`. Every other deletion on the host needs a yes of its own.

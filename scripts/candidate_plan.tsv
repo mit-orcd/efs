@@ -253,7 +253,9 @@ K299	c	-	-	-	-	tcp	0	0
 K329	b	G	test_k329_resume,test_session_admission,test_namespace_authority,test_ticket_status_pair,test_apply_wait	-	-	tcp	3	30
 K341	b	G	test_k341_read_round_start.py	-	-	tcp	3	30
 K300	a	OR	-	-	OR=k21-seven-clients	rdma	3	86
+K314	c	-	-	-	-	tcp	0	0
 K350	b	G	test_store_durability	-	-	tcp	3	30
+K352	c	-	-	-	-	tcp	0	0
 K363	b	G	test_frag_record,test_get_integrity,test_membership,test_sum_sizes	-	-	tcp	3	30
 K367	b	G	test_k367_beat.py,test_raft	-	-	tcp	3	30
 K373	a	SANA	-	-	-	tcp	0	15
@@ -303,6 +305,13 @@ K443	c	-	-	-	-	tcp	0	0
 K440	c	-	-	-	-	tcp	0	0
 K444	c	-	-	-	-	tcp	0	0
 K447	c	-	-	-	-	tcp	0	0
+K449	c	-	-	-	-	tcp	0	0
+K450	c	-	-	-	-	tcp	0	0
 K452	c	-	-	-	-	tcp	0	0
 K453	c	-	-	-	-	tcp	0	0
+K455	c	-	-	-	-	tcp	0	0
 K457	c	-	-	-	-	tcp	0	0
+K458	c	-	-	-	-	tcp	0	0
+K459	c	-	-	-	-	tcp	0	0
+K468	c	-	-	-	-	tcp	0	0
+K471	c	-	-	-	-	tcp	0	0
