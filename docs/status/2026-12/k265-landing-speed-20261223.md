@@ -106,6 +106,8 @@ median (lowest to highest); "fix higher" counts pairs.
 
 - **Cold 4 KiB with 8 readers** is lower in every pair, by about 1 %. The rule does not count it (median difference
   0.0010 GiB/s, devel's spread 0.0012); it is a consistent small difference, not explained here.
+- **Accepted (fable, Dec 23):** cold 4 KiB, 8 readers, devel 0.0723-0.0735 against the fix 0.0714-0.0727 GiB/s, lower
+  in ten of ten pairs; cause not known.
 - **Disturbed round:** round 10. Session K378 ran a 16-job gcc build on member fcstor007 for about 8 s until
   19:44:17 UTC. The arms have no timestamps of their own; from the output file's write times (about 16 s an arm) the
   build fell in h4-32 and next to mix. Both pairs of round 10 were run again on the same hosts at 19:46 UTC (new
