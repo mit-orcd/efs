@@ -543,38 +543,89 @@ static void daemon_reply_foreign(void)
     waitpid(pid, &st, 0);
     CHECK(WIFEXITED(st) && WEXITSTATUS(st) == 0, "a daemon of cluster 5 refuses a reply naming cluster 7 as foreign");
 }
-/* Protocol 25 sent a 16-byte hello and read an 8-byte reply: both sides refuse at once, neither waits. */
-/* An older peer, both ways. 26 is 1.0: it is refused at the declaration, before anything can be written. */
-static void test_older_protocol(uint32_t older)
+/* A connected loopback pair: a refusal's line names the peer's address. */
+static void tcp_pair(int sv[2], char client[32], char server[32])
+{
+    struct sockaddr_in a = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)}, b;
+    socklen_t n = sizeof(a);
+    int l = socket(AF_INET, SOCK_STREAM, 0);
+    CHECK(l >= 0 && !bind(l, (struct sockaddr *)&a, n) && !listen(l, 1) && !getsockname(l, (struct sockaddr *)&a, &n), "listen");
+    sv[0] = socket(AF_INET, SOCK_STREAM, 0);
+    CHECK(sv[0] >= 0 && !connect(sv[0], (struct sockaddr *)&a, sizeof(a)) && (sv[1] = accept(l, NULL, NULL)) >= 0, "connect");
+    n = sizeof(b);
+    CHECK(!getsockname(sv[0], (struct sockaddr *)&b, &n), "name");
+    snprintf(client, 32, "127.0.0.1:%u", ntohs(b.sin_port));
+    snprintf(server, 32, "127.0.0.1:%u", ntohs(a.sin_port));
+    close(l);
+}
+
+/* stderr into a file and back; said() is what was written meanwhile. */
+static FILE *caught;
+static int keep_err;
+static void catch_err(void)
+{
+    fflush(stderr);
+    caught = tmpfile();
+    keep_err = dup(2);
+    CHECK(caught && keep_err >= 0 && dup2(fileno(caught), 2) == 2, "catch stderr");
+}
+static const char *said(void)
+{
+    static char text[2048];
+    fflush(stderr);
+    dup2(keep_err, 2);
+    close(keep_err);
+    rewind(caught);
+    text[fread(text, 1, sizeof(text) - 1, caught)] = 0;
+    fclose(caught);
+    return text;
+}
+
+/* A peer of another protocol, lower (25; 26 is 1.0) and higher, both ways: refused at the declaration, before
+ * anything can be written, and each refusal says both numbers, the peer's address and which side to upgrade. */
+static void test_other_protocol(uint32_t other)
 {
     int sv[2];
-    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0, "socketpair");
+    char from[32], to[32], want[160];
+    tcp_pair(sv, from, to);
     struct efs_conn *srv = efs_conn_wrap_tcp(sv[1], 1);
-    struct { char magic[4]; uint32_t version; uint64_t features; } old = {{'E', 'F', 'S', 'P'}, older, 0};
+    struct { char magic[4]; uint32_t version; uint64_t features; } old = {{'E', 'F', 'S', 'P'}, other, 0};
     struct efs_decl_gate g = {0};
     uint8_t type = 0;
     void *rep = NULL;
     uint32_t len = 0;
-    CHECK(srv && efs_send_msg(sv[0], EFS_MSG_CLIENT_HELLO, &old, sizeof(old)) == 0, "the older peer declares");
-    CHECK(serve_one(srv, &g, NULL) == EFS_GATE_REFUSE && !g.declared, "a 27 member refuses the older declaration");
+    CHECK(srv && efs_send_msg(sv[0], EFS_MSG_CLIENT_HELLO, &old, sizeof(old)) == 0, "the other peer declares");
+    catch_err();
+    int gate = serve_one(srv, &g, NULL);
+    const char *line = said();
+    CHECK(gate == EFS_GATE_REFUSE && !g.declared, "a member refuses another protocol's declaration");
+    snprintf(want, sizeof(want), "declaration of protocol %u from %s; this daemon serves only after a protocol %u",
+             other, from, EFS_PROTOCOL_VERSION);
+    CHECK(strstr(line, want), "the server's line names both numbers and the peer");
     CHECK(efs_recv_msg(sv[0], &type, &rep, &len) == 0 && len > 8, "it gets a reply of a length it refuses");
     free(rep);
     efs_conn_destroy(srv);
     close(sv[0]);
 
-    CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0, "socketpair");
-    struct declare_job j = { sv[0], NULL, -1 };
-    pthread_t th;
-    void *payload = NULL;
-    struct { int32_t rc; uint32_t version; } reply = { EFS_ERR_PROTO, older };
-    CHECK(pthread_create(&th, NULL, fd_declare_thread, &j) == 0, "thread");
-    CHECK(efs_recv_msg(sv[1], &type, &payload, &len) == 0, "the older member saw the declaration");
-    free(payload);
-    CHECK(efs_send_msg(sv[1], EFS_MSG_CLIENT_HELLO_REPLY, &reply, sizeof(reply)) == 0, "the older member replies");
-    pthread_join(th, NULL);
-    CHECK(j.rc == EFS_ERR_PROTO, "a 27 client refuses the older member");
-    close(sv[0]);
-    close(sv[1]);
+    for (int as_server = 0; as_server < 2; as_server++) {
+        tcp_pair(sv, from, to);
+        struct efs_msg_client_hello_reply full = { EFS_ERR_PROTO, other };
+        struct { int32_t rc; uint32_t version; } shorter = { EFS_ERR_PROTO, other }; /* 26's reply */
+        /* queued before the client asks: it reads the reply after its send */
+        CHECK(efs_send_msg(sv[1], EFS_MSG_CLIENT_HELLO_REPLY, other < EFS_PROTOCOL_VERSION ? (void *)&shorter : (void *)&full,
+                           other < EFS_PROTOCOL_VERSION ? sizeof(shorter) : sizeof(full)) == 0, "the other member replies");
+        struct efs_conn *cli = efs_conn_wrap_tcp(sv[0], 0);
+        catch_err();
+        int rc = as_server ? efs_conn_declare_server(cli) : efs_conn_declare(cli);
+        line = said();
+        CHECK(rc == EFS_ERR_PROTO && efs_declare_refused_version() == other, "the other member is refused");
+        snprintf(want, sizeof(want), "the server at %s: it speaks protocol %u, this binary %u: %s", to, other,
+                 EFS_PROTOCOL_VERSION, other < EFS_PROTOCOL_VERSION ? "upgrade the servers"
+                 : as_server ? "upgrade this server" : "upgrade this client");
+        CHECK(strstr(line, want), "the dialling side's line names both numbers, the member and the advice");
+        efs_conn_destroy(cli);
+        close(sv[1]);
+    }
 }
 static void test_cluster_identity(void)
 {
@@ -603,14 +654,16 @@ static void test_cluster_identity(void)
 
 int main(void)
 {
+    /* first: refusals are logged only for the first 10 of a process */
+    test_other_protocol(25);
+    test_other_protocol(26);
+    test_other_protocol(EFS_PROTOCOL_VERSION + 1);
     test_policy();
     test_tcp_path();
     test_client_refuses_other_version();
     test_server_bit();
     test_connect_declared();
     test_cluster_identity();
-    test_older_protocol(25);
-    test_older_protocol(26);
     int rdma = test_rdma_path();
     printf("test_declaration_gate: OK (protocol %u, TCP PASS, RDMA %s)\n",
            EFS_PROTOCOL_VERSION, rdma ? "PASS" : "NOTRUN");

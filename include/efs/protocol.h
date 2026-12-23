@@ -512,6 +512,8 @@ struct efs_conn;
 int efs_conn_declare(struct efs_conn *c);
 int efs_conn_declare_server(struct efs_conn *c); /* with EFS_HELLO_F_SERVER */
 int efs_fd_declare(int fd);
+/* The other side's protocol, when this thread's last declaration was refused for it; else 0. */
+uint32_t efs_declare_refused_version(void);
 /* Connect to an efsd and declare in one step; -1 (fd closed) when the
  * connection or the declaration fails. The declaration itself is bounded by
  * EFS_IO_TIMEOUT_MS; the fd is returned without socket timeouts, as
