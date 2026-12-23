@@ -410,8 +410,8 @@ int efs_client_delegation_read_attrs(efs_ino_t, uint64_t, const struct efs_opid 
 int efs_client_delegation_report_quota(efs_ino_t, uint64_t, const struct efs_opid *, uint64_t,
                                        const struct efs_inode *);
 int efs_client_delegation_next(uint32_t, const struct efs_opid *, efs_ino_t *, uint64_t *, int *unparked);
-/* K387: the only conn to a member that takes no dial */
-int efs_client_conn_only(efs_node_id_t nid);
+/* K387: parking on a conn to this member would leave callers none; `parked`: other watchers parked there */
+int efs_client_conn_last(efs_node_id_t nid, int parked);
 void efs_client_delegation_unpark(const struct efs_opid *);
 int efs_client_delegation_apply(efs_ino_t, uint64_t, const struct efs_opid *, unsigned,
                                 uint64_t expected, uint64_t detail);

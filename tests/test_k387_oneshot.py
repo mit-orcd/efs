@@ -86,13 +86,16 @@ static int names[8], refuses[8];
 /* the watcher's park: park_at is the client's own; the pool's count and the gen sent are modelled */
 static pthread_mutex_t parked_mu = PTHREAD_MUTEX_INITIALIZER;
 static efs_node_id_t parked[2];
-static int unparked, only_conn[8];
-static unsigned sent_gen;
-int efs_client_conn_only(efs_node_id_t n) { return only_conn[n]; } /* the real count: test_node_waiter_cut.py dial_only */
+static int unparked;
+static unsigned sent_gen, parked_in_call;
+static int conns_free[8]; /* conns to the member with no dial open; 0: a dial is open */
+int efs_client_conn_last(efs_node_id_t n, int parked_there) { return conns_free[n] && conns_free[n] <= parked_there + 1; }
+/* the real count: test_node_waiter_cut.py dial_only */
 static int rpc_mkfs_exchange(efs_node_id_t nid, struct efs_conn *c, const void *p, uint32_t n, uint8_t *type,
                              void **reply, uint32_t *len)
 {
     (void)c; (void)n;
+    parked_in_call = parked[1];
     sent_gen = ((const uint8_t *)p)[45]; /* the request's gen, low byte: 0 with no file asks to park */
     struct efs_msg_raft_mkfs_reply *r = calloc(1, sizeof(*r));
     r->rc = refuses[nid] ? EFS_ERR_NOT_PRIMARY : EFS_OK;
@@ -252,21 +255,26 @@ int main(void)
     int rc3 = delegation_query(0, EFS_MD_REQ_DELEGATION_NEXT, 0, 0, &rid, &rr);
     printf("K387 watcher, a noted member refuses: rc %d, %u exchanges, last asked %u\n", rc3, asked - before, last_asked);
     if (rc3 != EFS_OK || asked - before != 2 || last_asked != 2) bad++;
-    /* The watcher does not park on a member's only conn; a walk and every other member's are as before. */
+    /* A watcher parks only if a conn or a dial stays free for callers after it; a walk is as before. */
     memset(refuses, 0, sizeof(refuses)), names[1] = 0;
-    static const struct { const char *what; int only; unsigned ino, gen, sends, unparked_says; } pk[] = {
-        {"the only conn", 1, 0, 0, 1, 1}, {"not the only one", 0, 0, 0, 0, 0},
-        {"it became the only one since the last park", 1, 0, 0, 1, 1},
-        {"walking events on the only conn", 1, 5, 7, 7, 0},
+    static const struct { const char *what; int held, other; unsigned ino, gen, sends, unparked_says, parked_after; } pk[] = {
+        {"a dial is open", 0, 0, 0, 0, 0, 0, 0},
+        {"the only conn", 1, 0, 0, 0, 1, 1, 0},
+        {"two conns", 2, 0, 0, 0, 0, 0, 0},
+        {"two conns, the other watcher parked on the member", 2, 1, 0, 0, 1, 1, 0},
+        {"three conns, the other watcher parked on it", 3, 1, 0, 0, 0, 0, 0},
+        {"walking events on the only conn", 1, 0, 5, 7, 7, 0, 0},
     };
     for (unsigned t = 0; t < sizeof(pk) / sizeof(pk[0]); t++) {
         g_group_leader[efs_raft_shard_group(1) >> 1] = 1;
-        only_conn[1] = pk[t].only, parked[0] = parked[1] = 0;
+        conns_free[1] = pk[t].held, parked[0] = pk[t].other ? 1 : 0, parked[1] = 0;
         struct efs_opid id = {.session_epoch = 1};
         struct efs_msg_raft_mkfs_reply rep;
         int rc = delegation_query(1, EFS_MD_REQ_DELEGATION_NEXT, pk[t].ino, pk[t].gen, &id, &rep);
-        printf("K387 park, %s: sent gen %u, reply says %llu\n", pk[t].what, sent_gen, (unsigned long long)rep.term);
+        printf("K387 park, %s: sent gen %u, reply says %llu, parked while asking %u\n", pk[t].what, sent_gen,
+               (unsigned long long)rep.term, parked_in_call);
         if (rc != EFS_OK || sent_gen != pk[t].sends || rep.term != pk[t].unparked_says || parked[1]) bad++;
+        if (!pk[t].unparked_says && !pk[t].ino ? parked_in_call != 1 : pk[t].unparked_says && parked_in_call) bad++;
     }
     fflush(stdout);
     assert(!bad && "head fails where base reaches a member");

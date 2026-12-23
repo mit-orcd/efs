@@ -135,7 +135,7 @@ if case == 'query':
  exchange = cut(r, 'static int rpc_mkfs_exchange(', '\n}\n') + '\n}\n'
  raw_revoke = cut(r, 'static int session_revoke_submit(', '\n}\n') + '\n}\n'
  query = cut(r, 'static int park_at(', '\n}\n') + '\n}\n' + cut(r, 'static int delegation_query(', '\n}\n') + '\n}\n'
- query = 'static pthread_mutex_t parked_mu = PTHREAD_MUTEX_INITIALIZER;\nstatic efs_node_id_t parked[2];\nstatic int unparked;\nint efs_client_conn_only(efs_node_id_t n) { (void)n; return 0; }\n' + query
+ query = 'static pthread_mutex_t parked_mu = PTHREAD_MUTEX_INITIALIZER;\nstatic efs_node_id_t parked[2];\nstatic int unparked;\nint efs_client_conn_last(efs_node_id_t n, int parked) { (void)n; (void)parked; return 0; }\n' + query
  query = cut(r, 'static uint32_t raft_group_voters(', '\n}\n') + '\n}\nstatic void rpc_note_leader(uint8_t g, efs_node_id_t n) { (void)g; (void)n; }\n' + query
  build2(r'''
 #include "client_internal.h"

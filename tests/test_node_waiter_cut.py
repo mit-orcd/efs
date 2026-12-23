@@ -442,13 +442,15 @@ int main(int argc,char **argv){
    closing=1;mode=CLOSED;assert(refused_ms(3)<1000&&g_client.node_noaccept[0]);    /* a new state */
    probe_ended();
   }else if(!strcmp(which,"dial_only")){
-   /* what the watcher asks before it parks: the only conn to a member that takes no dial */
+   /* what a watcher asks before it parks: would that leave callers no conn and no dial */
    for(int i=0;i<2;i++){g_client.conn[0][i]=calloc(1,sizeof(struct efs_conn));g_client.conn[0][i]->last_ok_ms=monotonic_ms();}
-   g_client.node_noaccept[0]=2;assert(!efs_client_conn_only(3));                  /* two */
-   g_client.conn_wait[0][1]=CONN_WAIT_CUT;assert(efs_client_conn_only(3));        /* a cut one is not handed out again */
+   g_client.node_noaccept[0]=2;
+   assert(!efs_client_conn_last(3,0));                  /* two: one stays for callers */
+   assert(efs_client_conn_last(3,1));                   /* two, the other watcher on one of them */
+   g_client.conn_wait[0][1]=CONN_WAIT_CUT;assert(efs_client_conn_last(3,0));        /* a cut one is not handed out */
    g_client.conn_wait[0][1]=0;
-   efs_client_conn_drop(3,g_client.conn[0][1]);assert(efs_client_conn_only(3));   /* the second is closed */
-   g_client.node_noaccept[0]=0;assert(!efs_client_conn_only(3));                  /* a dial is open: a caller makes its own */
+   efs_client_conn_drop(3,g_client.conn[0][1]);assert(efs_client_conn_last(3,0));   /* the second is closed */
+   g_client.node_noaccept[0]=0;assert(!efs_client_conn_last(3,0)&&!efs_client_conn_last(3,1)); /* a dial is open */
   }else if(!strcmp(which,"dial_kept")){
    /* marked down at the start: the start does not wait, and a conn is held once the member answers, with no call */
    g_client.node_mute[0]=1;g_client.node_down_until_ms[0]=monotonic_ms()+EFS_NODE_DOWN_MS;mode=ANSWER;probe_dials=100;int64_t t0=monotonic_ms();

@@ -5444,14 +5444,19 @@ static pthread_mutex_t parked_mu = PTHREAD_MUTEX_INITIALIZER;
 static efs_node_id_t parked[2];
 static int unparked;
 
-static int park_at(uint8_t tag, uint32_t anchor, efs_node_id_t nid)
+/* from_start (NEXT with no cursor, else NULL): in, the member would park this poll; out, it must not (K387). Decided
+ * and recorded under one lock, so two watchers cannot both take the last conn. */
+static int park_at(uint8_t tag, uint32_t anchor, efs_node_id_t nid, int *from_start)
 {
     if (tag != EFS_MD_REQ_DELEGATION_NEXT)
         return 1;
     pthread_mutex_lock(&parked_mu);
     int go = !unparked || !nid;
-    if (go)
-        parked[anchor & 1] = nid;
+    if (go) {
+        if (from_start && *from_start)
+            *from_start = efs_client_conn_last(nid, parked[!(anchor & 1)] == nid);
+        parked[anchor & 1] = from_start && !*from_start ? nid : 0; /* only a parking poll needs the unmount kick */
+    }
     pthread_mutex_unlock(&parked_mu);
     return go;
 }
@@ -5521,16 +5526,16 @@ static int delegation_query(uint32_t shard, uint8_t tag, efs_ino_t ino, uint64_t
             uint8_t type = 0;
             uint32_t len = 0;
             void *reply = NULL;
-            if (!park_at(tag, shard, nid)) { /* unmounting: the watcher asks no more */
+            /* K387: the member parks a poll that asks from the start (no file, gen 0). Where that would take the last
+             * conn a caller could use, ask from (0, 1) instead: the same events, answered at once. */
+            int from_start = tag == EFS_MD_REQ_DELEGATION_NEXT && !ino && !gen, unparked_ask = from_start;
+            if (!park_at(tag, shard, nid, from_start ? &unparked_ask : NULL)) { /* unmounting: the watcher asks no more */
                 efs_client_conn_release(nid, conn);
                 return out->rc = EFS_ERR_BUSY;
             }
-            /* K387: the member parks a poll that asks from the start (no file, gen 0). On this member's only conn
-             * ask from (0, 1) instead: the same events, answered at once. */
-            int unparked_ask = tag == EFS_MD_REQ_DELEGATION_NEXT && !ino && !gen && efs_client_conn_only(nid);
             efs_store_be64(p + 38, unparked_ask ? 1 : gen);
             int lost = rpc_mkfs_exchange(nid, conn, p, sizeof(p), &type, &reply, &len);
-            (void)park_at(tag, shard, 0);
+            (void)park_at(tag, shard, 0, NULL);
             if (lost) {
                 free(reply);
                 efs_client_conn_drop(nid, conn);

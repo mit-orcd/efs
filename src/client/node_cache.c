@@ -1772,17 +1772,17 @@ efs_node_id_t efs_client_hold_members(uint64_t end_ms)
     return 0;
 }
 
-/* K387: 1 when this conn is the member's only one and no dial is open, so whoever parks on it (the delegation
- * watcher) leaves every other caller without. */
-int efs_client_conn_only(efs_node_id_t nid)
+/* K387: 1 when a watcher that parks on the conn it holds would leave callers none: no dial to the member is open
+ * and every conn to it is that one or one of the `parked` other watchers already sit on. */
+int efs_client_conn_last(efs_node_id_t nid, int parked)
 {
-    int idx = node_index_for_id(nid), held = 0, only = 0;
+    int idx = node_index_for_id(nid), held = 0, last = 0;
     if (idx < 0)
         return 0;
     pthread_mutex_lock(&g_client.conn_lock[idx]);
     for (int s = 0; s < pool_size(); s++)
         held += g_client.conn[idx][s] && g_client.conn_wait[idx][s] != CONN_WAIT_CUT;
-    only = held <= 1 && (g_client.node_noaccept[idx] == NOACCEPT_FULL || pool_size() == 1);
+    last = held <= parked + 1 && (g_client.node_noaccept[idx] == NOACCEPT_FULL || held >= pool_size());
     pthread_mutex_unlock(&g_client.conn_lock[idx]);
-    return only;
+    return last;
 }
