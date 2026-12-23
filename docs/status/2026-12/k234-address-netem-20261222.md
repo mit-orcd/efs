@@ -93,7 +93,7 @@ kills the writer.
 On a host with passwordless sudo for tc, no other session on lo (held alone):
 
 ```bash
-bash scripts/evidence/k234/addr_netem.sh up
+K234_NEW_YES=1 bash scripts/evidence/k234/addr_netem.sh up   # only with a new yes from the user; refused elsewhere than efs4
 K234_ADDR=1 K234_NETEM='delay 10ms' K234_FUSE=<wrapper> K190_ONE_WRITE=1 \
   python3 scripts/evidence/k190/many_files.py stop:800
 bash scripts/evidence/k234/addr_netem.sh down && tc qdisc show dev lo

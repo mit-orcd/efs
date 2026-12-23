@@ -8,6 +8,12 @@
 # The netem class is added at the unmount by the driver (many_files.py, K234_ADDR=1) through `class SPEC` and
 # removed by `classdown`; these are the only tc calls K234 makes (efs4 only, D186).
 set -u
+case "$1" in up|class)  # what changes the network; removing and showing stay possible
+    if [ "$(hostname -s)" != efs4 ] || [ "${K234_NEW_YES:-}" != 1 ]; then
+        echo "addr_netem.sh: refused: efs4 only, and D186 is used up: ask the user, then set K234_NEW_YES=1" >&2
+        exit 3
+    fi ;;
+esac
 case "$1" in
   up)
     sudo -n tc qdisc add dev lo root handle 1: prio bands 4 priomap 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 || exit 1
