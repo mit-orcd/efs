@@ -11,6 +11,7 @@ from pathlib import Path
 import os
 import shlex
 import subprocess
+import sys
 import tempfile
 
 from sanitize_env import cflags, wrap
@@ -36,6 +37,7 @@ int efs_dcache_copy_unpub(efs_ino_t i,uint32_t ci,uint32_t o,uint8_t*p,uint32_t 
 static int look(uint32_t ci){return ent[ci].have&&!ent[ci].spans&&(ent[ci].unpub||(map[ci].have&&ent[ci].gen==map[ci].gen));}
 int efs_dcache_copy(efs_ino_t i,uint32_t ci,uint32_t o,uint8_t*p,uint32_t n){(void)i;(void)o;if(!look(ci))return -1;memset(p,ent[ci].byte,n);return 0;}
 ''')
+code = code.replace('#define READ_TIMED(i) struct {unsigned rounds;} timing={0};(void)timing\n', '')
 a = code.index('static int read_wait_misses(efs_ino_t i')  # K185's no-window stubs: this file takes the real ones
 code = code[:a] + code[code.index('#define READ_CHANGED 2\n', a) + len('#define READ_CHANGED 2\n'):]
 code = code.replace('#include "client_internal.h"', '#include "client_internal.h"\n#include "put_window.h"\n#include <pthread.h>\n#include <time.h>\n#include <unistd.h>')
@@ -59,7 +61,7 @@ if 'static int read_wait_misses(' in read:  # the fix's helpers
              'if(look(ci))return 0;*mark=put_win_mark();return -1;}\n')
     # read.c's own clock only: each look is a second later, so its 8 s bound needs no 8 s
     probe += 'static __thread uint64_t t_lost_since;static uint64_t stepped;static uint64_t read_now(void){return stepped+=1000;}\n#define efs_wait_now_ms read_now\n'
-    probe += '#define READ_TIMED(i) struct {unsigned rounds;} timing={0};(void)timing\n'
+    a_ = read.index('struct read_timing {'); probe += read[a_:read.index('= {(ino), efs_wait_now_ms(), 0}', a_)] + '= {(ino), efs_wait_now_ms(), 0}\n'
     code = code.replace('static int client_read_run(', probe + code_helpers + 'static int client_read_run(', 1)
 
 code += r'''
@@ -83,8 +85,9 @@ static void*writer(void*a){int k=(int)(intptr_t)a;uint64_t seq=100;
  for(int n=0;n<wr[k].opened+churn;n++)put_win_close(wr[k].ino,wr[k].ci);return NULL;}
 /* The window open when the read enters closes after 50 ms; the writer's later ones go on. */
 static pthread_t closer;static efs_ino_t first_ino;static unsigned first_mask;
-static void*close_first(void*a){(void)a;usleep(50000);for(uint32_t c=0;c<4;c++)if(first_mask&1u<<c){__atomic_store_n(&not_landed[c],0,__ATOMIC_RELEASE);put_win_close(first_ino,c);}return NULL;}
-static void busy_start(efs_ino_t ino,unsigned mask,int writers){first_ino=ino;first_mask=mask;
+static int first_closed;
+static void*close_first(void*a){(void)a;usleep(50000);__atomic_store_n(&first_closed,1,__ATOMIC_RELEASE);for(uint32_t c=0;c<4;c++)if(first_mask&1u<<c){__atomic_store_n(&not_landed[c],0,__ATOMIC_RELEASE);put_win_close(first_ino,c);}return NULL;}
+static void busy_start(efs_ino_t ino,unsigned mask,int writers){first_closed=0;first_ino=ino;first_mask=mask;
  for(uint32_t c=0;c<4;c++)if(mask&1u<<c)put_win_open(ino,c,1);
  for(int k=0;k<writers;k++){wr[k].ino=ino;wr[k].ci=k;wr[k].stop=0;wr[k].opened=0;if(churn)put_win_open(ino,k,2); /* so one is open at every moment */
   pthread_create(&wr[k].th,NULL,writer,(void*)(intptr_t)k);}
@@ -96,7 +99,7 @@ static void file(void){ino++;srv.size=cli.size=4*CS;srv.epoch=cli.epoch=0;
  fresh=1;gone=gap=lose=lose_moves=churn=0;pulls=0;efs_client_epoch_note(ino,0);memset(buf,0xee,sizeof(buf));got=999;}
 static void holds(uint32_t c,uint8_t byte){ent[c].have=ent[c].unpub=1;ent[c].byte=byte;}
 static int ro(uint64_t off,size_t n){return efs_client_read_open(ino,off,n,(char*)buf,&got);}
-#define WAITED(x) (now_ms()-t0>=40&&(x))
+#define WAITED(x) (__atomic_load_n(&first_closed,__ATOMIC_ACQUIRE)&&(x))
 #define CASE(name, cond) do { uint64_t t0=now_ms(); int rc_=0; cond; uint64_t took=now_ms()-t0; \
  printf("K473 %s: %s (rc=%d, %llu ms)\n", name, ok&&took<2000?"PASS":"FAIL", rc_, (unsigned long long)took); \
  failures+=!(ok&&took<2000); } while (0)
@@ -153,7 +156,8 @@ struct dcache_ent { struct writer *writer; uint8_t *data; uint32_t len; int have
 static int efs_writer_state_owned(const struct writer *w) { return w != NULL; }
 static uint8_t body[CS]; static struct dcache_ent ent; static pthread_mutex_t slot = PTHREAD_MUTEX_INITIALIZER;
 static uint32_t data_chunk_size(void) { return CS; }
-static uint64_t export_chunk_gen_of(efs_ino_t i, uint32_t c) { (void)i; (void)c; return 5; }
+static uint64_t row_gen = 5;
+static uint64_t export_chunk_gen_of(efs_ino_t i, uint32_t c) { (void)i; (void)c; return row_gen; }
 static int export_chunk_copy(efs_ino_t i, uint32_t c, struct efs_chunk_entry *o) { (void)i; (void)c; (void)o; return -1; }
 static uint32_t dcache_slot(efs_ino_t i, uint32_t c) { (void)i; (void)c; return 0; }
 static pthread_mutex_t *dcache_mu(uint32_t s) { (void)s; return &slot; }
@@ -162,7 +166,7 @@ uint64_t efs_net_deadline_ms(void) { return 0; }
 void efs_buf_pressure_progress(void) {}
 ''' + ''.join(fn(write, sig) for sig in ('static int dcache_range_covered(', 'static int dcache_unpublished(',
         'static int dcache_image_current(', 'static int dcache_look(', 'int efs_dcache_copy(',
-        'int efs_dcache_probe_mark(', 'int efs_dcache_overlay(')) + fn(read, 'static int read_wait_misses(') + r'''
+        'int efs_dcache_probe_mark(', 'int efs_dcache_copy_unpub(', 'int efs_dcache_overlay(')) + fn(read, 'static int read_wait_misses(') + r'''
 static int stop;
 /* The bytes this mount wrote: one generation per store, [0, n) of the chunk. */
 static void store(uint8_t gen, uint32_t n) { pthread_mutex_lock(&slot); memset(body, gen, n); ent.dirty = 1; ent.pin_held = 1;
@@ -176,6 +180,8 @@ static void *writer_thread(void *a) { for (unsigned g = 2; !__atomic_load_n(&sto
     store((uint8_t)g, (uint32_t)(uintptr_t)a); usleep(200); } return NULL; }
 static void *put_thread(void *a) { (void)a; for (unsigned n = 0; !__atomic_load_n(&stop, __ATOMIC_ACQUIRE); n++) {
     take(); usleep(500); if (n % 7 == 6) fail(); else put_win_close(1, 0); } return NULL; }
+static void *overlap_thread(void *a) { (void)a; take(); while (!__atomic_load_n(&stop, __ATOMIC_ACQUIRE)) {
+    usleep(1000); take(); put_win_close(1, 0); } put_win_close(1, 0); return NULL; }
 int main(void) {
     uint8_t out[CS]; ent.data = body; ent.len = CS; ent.base_gen = 4;
     /* a part of the chunk is held; its PUT fails: the fetched base with those bytes over it */
@@ -183,6 +189,17 @@ int main(void) {
     /* another flusher takes the entry again before the second look */
     take(); memset(out, 0, CS); assert(efs_dcache_copy(1, 0, 0, out, CS)); memset(out, 1, CS);
     efs_dcache_overlay(1, 0, out, CS); assert(out[0] == 9 && out[CS / 4] == 1); put_win_close(1, 0);
+    /* a whole chunk overwritten (have_base), its PUT in flight, no map row: the look serves it, copy_unpub does not */
+    memset(body, 7, CS); ent.have_base = 1; ent.base_gen = EFS_CHUNK_BASE_UNCOND; ent.dirty = 0; ent.pin_held = 1;
+    ent.nrange = 1; ent.roff[0] = 0; ent.rlen[0] = CS; row_gen = 0; put_win_open(1, 0, 1);
+    assert(efs_dcache_copy_unpub(1, 0, 0, out, CS)); assert(!efs_dcache_copy(1, 0, 0, out, CS) && out[CS - 1] == 7);
+    put_win_close(1, 0); ent.have_base = 0; ent.base_gen = 4; row_gen = 5;
+    /* a part of the chunk, overwritten under windows that always overlap: the old range wait ends BUSY (EIO), the
+     * wait to the mark ends and the bytes come over the base */
+    { pthread_t p; stop = 0; store(9, CS / 4); assert(!pthread_create(&p, NULL, overlap_thread, NULL)); usleep(5000);
+      assert(efs_dcache_put_win_wait(1, CS, 0, CS) == EFS_ERR_BUSY);
+      rd(out); assert(out[0] == 9 && out[CS / 4] == 1);
+      __atomic_store_n(&stop, 1, __ATOMIC_RELEASE); pthread_join(p, NULL); }
     /* reader, writer and PUT threads on the one entry: never an error, never a torn or unwritten byte */
     for (int part = 0; part < 2; part++) {
         const uint32_t n = part ? CS / 4 : CS;
@@ -215,7 +232,11 @@ with tempfile.TemporaryDirectory(prefix='efs-k473-') as d:
                     '-Werror'] + inc + [str(tmp / 't.c')] +
                    [str(root / 'src' / s) for s in ('client/put_window.c', 'client/progress.c', 'common/metrics.c')] +
                    ['-o', str(tmp / 't')], check=True)
-    r = subprocess.run(wrap() + [str(tmp / 't')], timeout=120)
+    r = subprocess.run(wrap() + [str(tmp / 't')], timeout=120, stderr=subprocess.PIPE, text=True)
+    sys.stderr.write(r.stderr)
+    slow = 'efs: read slow ino=' in r.stderr and 'efs: read rounds ino=' in r.stderr
+    print('K473 a read over 8 s, and a new maximum of rounds, each log a line: %s' % ('PASS' if slow else 'FAIL'))
+    r.returncode = r.returncode or not slow
 # The fetch itself: the servers have no row yet and this mount's PUT is in flight. That is not a hole.
 fetch = r'''
 #include "efs/common.h"

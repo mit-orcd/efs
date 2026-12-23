@@ -772,8 +772,14 @@ struct read_timing {
 static void read_timing_end(struct read_timing *t)
 {
     static uint64_t slow;
+    static unsigned most = 4; /* a line for each new maximum past the old limit, so the lines stay few */
     const uint64_t ms = efs_wait_now_ms() - t->began_ms;
+    unsigned seen = __atomic_load_n(&most, __ATOMIC_RELAXED);
 
+    if (t->rounds > seen &&
+        __atomic_compare_exchange_n(&most, &seen, t->rounds, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED))
+        fprintf(stderr, "efs: read rounds ino=%llu rounds=%u ms=%llu\n", (unsigned long long)t->ino, t->rounds,
+                (unsigned long long)ms);
     if (ms <= 8000u)
         return;
     fprintf(stderr, "efs: read slow ino=%llu ms=%llu rounds=%u slow_reads=%llu\n", (unsigned long long)t->ino,
@@ -2968,6 +2974,7 @@ static int client_read_run(efs_ino_t ino, uint64_t offset, size_t size, char *bu
 
     size_t total = 0;
     uint64_t end = offset + size;
+    int waited = 0; /* K473: once for a read() within one chunk */
     /* Sub-chunk read: dirty dcache first (newer than rdcache), then
      * decoded cache — no malloc(128k) on the 4k path. */
     if (chunk_size && size < chunk_size &&
@@ -2987,6 +2994,7 @@ static int client_read_run(efs_ino_t ino, uint64_t offset, size_t size, char *bu
         int wrc = read_wait_misses(ino, offset, size);
         if (wrc < 0)
             return wrc;
+        waited = 1;
         if (efs_dcache_copy(ino, ci, off, (uint8_t *)buf, (uint32_t)size) == 0) {
             int crc = read_round_check(ino, inode.content_epoch, ci, ci + 1, moved);
             if (crc != EFS_OK || *moved)
@@ -3170,7 +3178,8 @@ static int client_read_run(efs_ino_t ino, uint64_t offset, size_t size, char *bu
         maybe_prefetch(want_pf, ino, batch_pos, file_size);
         /* Whole chunks: that is what a job asks the cache for. */
         const uint64_t mark = put_win_mark();
-        int wrc = read_wait_misses(ino, (uint64_t)jobs[0].ci * chunk_size, (size_t)batch * chunk_size);
+        int wrc = waited ? EFS_OK
+                  : read_wait_misses(ino, (uint64_t)jobs[0].ci * chunk_size, (size_t)batch * chunk_size);
         uint64_t keys[EFS_WRITE_PIPELINE];
         for (uint32_t i = 0; i < batch; i++)
             keys[i] = rdcache_map_gen(ino, jobs[i].ci);
