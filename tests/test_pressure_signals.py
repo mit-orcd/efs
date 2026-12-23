@@ -101,7 +101,7 @@ static int pressure_flush_locked(efs_ino_t ino){(void)ino;return EFS_OK;}
 static int result;
 static uint64_t elapsed_ms;
 static void *admission(void *budget){
- deadline=ms()+(uint64_t)(uintptr_t)budget;uint64_t t0=ms();
+ uint64_t t0=ms();deadline=t0+(uint64_t)(uintptr_t)budget; /* one reading: elapsed_ms is from the same start */
  result=fuse_write_admit(262144,0);elapsed_ms=ms()-t0;
  if(!result)efs_buf_unreserve();
  return NULL;
@@ -202,7 +202,10 @@ int main(void){
   * its latch would spin here, trimming thousands of times. */
  assert(!efs_qlock_lock(&stripe,42,"test"));before=calls;inject_progress_at=1;
  assert(!pthread_create(&t,NULL,admission,(void*)(uintptr_t)80));assert(!pthread_join(t,NULL));
- assert(result==-EAGAIN&&trims==3&&calls==before+1&&elapsed_ms>=80);
+ assert(result==-EAGAIN);
+ assert(trims==3);
+ assert(calls==before+1);
+ assert(elapsed_ms>=80);
  /* (2) A fence ends a blocked admission with EIO, long before its deadline. */
  selections=0;inject_progress_at=0;pthread_mutex_lock(&test_mu);before=calls;pthread_mutex_unlock(&test_mu);
  assert(!pthread_create(&t,NULL,admission,(void*)(uintptr_t)5000));await_calls(before+1);
