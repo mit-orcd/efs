@@ -25,12 +25,20 @@ def expect(i, w):
     return bytes([65 + (i * WRITERS + w) % 26]) * SIZE
 
 
+PERIOD = float(os.environ.get('K395_PERIOD_S', '0'))   # 0: free-running; else one call set per writer every PERIOD s
+
+
 def writer(i, w, path):
+    due = time.monotonic()
     while True:
         one(i, w, path)
         if stop.is_set():
             return
-        time.sleep(0.2)
+        if PERIOD:
+            due = max(due + PERIOD, time.monotonic())   # a late set is not made up in a burst
+            stop.wait(due - time.monotonic())
+        else:
+            time.sleep(0.2)
 
 
 def one(i, w, path):
@@ -154,6 +162,7 @@ def main():
               'seconds_from_member_back_to_first_connection_per_mount': [next((t for t, v in samples if v[i] > 0), None) for i in range(MOUNTS)],
               'connections_to_it_median_and_max_per_mount': [[sorted(v[i] for _, v in samples)[len(samples) // 2], max(v[i] for _, v in samples)] for i in range(MOUNTS)],
               'connections_to_it_at_end_per_mount': samples[-1][1],
+              'period_s': PERIOD, 'call_sets_started_in_90s_after_member_back': sum(o['op'] == 'open' and up_at <= o['wall'] < up_at + 90 for o in done),
               'writer_calls': len(done), 'writer_failed_calls': sum(o['rc'] != 'OK' for o in done),
               'writer_eio_calls': sum(o['rc'] == 'EIO' for o in done),
               'log_capped_degraded_lines_suppressed': sum(int(n) for i in range(MOUNTS) for n in re.findall(r'(\d+) more degraded acknowledgements', (c.dir / f'w{i}-{ARM}-{ROUND}.log').read_text(errors='replace')))}), flush=True)
