@@ -54,3 +54,13 @@ by 0.006 %), so the two builds ask the members for the same thing.
 Raw: fcstor003 ~/orcd/scratch/efs/69f4ed7ac9d8-k265s/speed1/arms.jsonl, sha256 ec543491998d2616... All holds released.
 Stores /data1/02 to 07/k265s-1223b and k265s-1223c are left on fcstor007, 008, 011, 012; the failed run's k265s-1223 on
 fcstor007 was deleted before this run.
+
+### Added after the run (tech lead)
+
+- **Spread is devel's** (highest minus lowest of its ten rounds, 0.283 GiB/s). The rule above, written before the run,
+  took the larger of the two (0.342). The median difference (0.017) is inside both, so the verdict is the same.
+- **Pairs:** the fix was slower in **6 of 10** (rounds 2, 3, 5, 6, 7, 8). Nine or ten of ten would go to the tech lead.
+- **Another session's commands on fcstor003 at about 13:21Z** (reported by the tech lead: all failed at once, nothing
+  built). That minute is in the three-round run, not the ten (13:34 to 13:41Z). Its members started at 13:21:15Z; arms
+  carry no time stamps, but counting back from the last arm (13:28:39Z) puts that minute in the setup (mkfs, writing the
+  16 GiB file) and at most the first 32-reader pair (round 1). That pair (7.31, 9.08) is level with rounds 2 and 3.
