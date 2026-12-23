@@ -619,8 +619,9 @@ Historical October 22 legend (retained):
 | K493 | after a drive's mount goes away under a running efsd, new data is written to the system disk and acknowledged | durability | OPEN | no | [K493](k/K493.md) |
 | K494 | a server whose storage directories are all empty after a boot starts as the same member with an empty store, if its metadata is on another disk | durability | OPEN | no | [K494](k/K494.md) |
 | K495 | a server whose data drive has failed cannot come back with a new, empty drive: there is no way to replace a drive or a server | operations | OPEN | no | [K495](k/K495.md) |
+| K496 | fsync() after a write of a few bytes takes about twice as long with K474's fix, because the flush reads the part of the file again | performance | OPEN | no | [K496](k/K496.md) |
 
-Current counts: 44 FIXED / 248 VERIFIED / 27 VERIFY / 17 CLOSED / 9 DECIDED / 150 OPEN (495 rows).
+Current counts: 44 FIXED / 248 VERIFIED / 27 VERIFY / 17 CLOSED / 9 DECIDED / 151 OPEN (496 rows).
 <!-- K-REGISTER:END -->
 
 
