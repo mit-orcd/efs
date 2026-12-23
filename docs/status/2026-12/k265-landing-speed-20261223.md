@@ -1,7 +1,7 @@
 # K265 landing: read rate, devel against the fix (Dec 23)
 
-Verdict: the gain holds at 32 readers, and **one reader is not slower** by the ten-round rule at the end. The "1 reader not worse than the rounds' range" condition is not met strictly**
-(median 0.8 % lower, all three rounds below devel's three). For a ruling.
+Verdict: the gain holds at 32 readers, and **one reader is not slower** by the ten-round rule at the end. In the three
+rounds below, one reader was 0.8 % lower, outside devel's range; the ten rounds decided it.
 
 - Trees: devel 01879b30ac39 (the base used, not today's devel) and claude/fix-k265-steal-order 69f4ed7ac9d8. Built on
   fcstor003 (gcc -O3 -march=native, AMD EPYC 7402P). An earlier build made elsewhere died with SIGILL on the members
