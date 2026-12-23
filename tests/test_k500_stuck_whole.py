@@ -2,8 +2,8 @@
 """K500/K514: a record must not be judged stuck for STALE rounds it did not lose on its own.
 
 The record goes on row 7 and is sent unchanged in two STALE rounds; then another mount's object reaches the export
-table before the rebuild (test_k501_late_image.c arm (2): a second mount publishes a chunk while this mount's ticket
-is admitted). Arms: whole, a whole write() replayed once, lost with its unit (K500: the record now carries the upload's
+table before the rebuild (a second mount publishes a chunk while this mount's ticket is admitted: arm (2) of
+tests/test_k501_late_image.c on claude/fix-k501). Arms: whole, a whole write() replayed once, lost with its unit (K500: the record now carries the upload's
 base); span, the same with a span record (K514); own, two rounds built while the table showed our own object. Controls
 in every arm: a record that loses twice on a base that is not the row's is still given up. Real upload record,
 stale_retry_owned(), streak functions, report_rec_stuck() and the STALE rebuild block, cut from write.c by text.
@@ -13,6 +13,8 @@ from pathlib import Path
 import os, re, shlex, subprocess, sys, tempfile
 
 root = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(root / 'tests'))
+from sanitize_env import cflags, wrap  # noqa: E402
 text = Path(sys.argv[1] if len(sys.argv) > 1 else root / 'src/client/write.c').read_text()
 
 
@@ -143,6 +145,6 @@ with tempfile.TemporaryDirectory(prefix='efs-k500-stuck-') as d:
     p = Path(d) / 'test.c'
     p.write_text(code)
     exe = str(p.with_suffix(''))
-    subprocess.run(shlex.split(os.getenv('CC', 'cc')) + ['-std=gnu11', '-g', '-O1', '-w', '-pthread',
+    subprocess.run(shlex.split(os.getenv('CC', 'cc')) + ['-std=gnu11', '-g', '-O1', '-w', '-pthread'] + cflags() + [
                    '-I' + str(root / 'include'), '-I' + str(root / 'src/client'), str(p), '-o', exe], check=True)
-    sys.exit(any([subprocess.run([exe, arm]).returncode for arm in ('whole', 'span', 'own')]))
+    sys.exit(any([subprocess.run(wrap() + [exe, arm]).returncode for arm in ('whole', 'span', 'own')]))

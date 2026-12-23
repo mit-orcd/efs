@@ -3791,7 +3791,7 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
                                               .alone = report_rec_lost_alone(&crecs[cn], ce.generation)};
         cn++;
     }
-    if (nj)
+    if (nj) /* a record the shaping below holds back leaves an unused verdict: looked up by (ino, chunk), harmless */
         qsort(judged, nj, sizeof(*judged), report_streak_cmp);
     shape_rc = report_units_shape(crecs, cseq, &cn, &usent, &nusent, &uheld, &nuheld);
     report_pubid_mint(&pubid);

@@ -38,8 +38,10 @@ def too_late():
 a = src.index('struct report_streak {')
 helpers = src[a:src.index('\n};', a)+3] + '\n'
 helpers += '\n'.join(fn(n) for n in ('report_streak_cmp', 'report_streak_find',
-    'report_streak_same', 'report_rec_lost_alone', 'report_streak_note', 'report_rec_stuck',
+    'report_streak_same', 'report_streak_note', 'report_rec_stuck',
     'report_round_sig', 'report_view_mix', 'report_no_progress'))
+if 'report_rec_lost_alone(' in src:  # K514
+    helpers = helpers.replace('static void report_streak_note', fn('report_rec_lost_alone') + '\nstatic void report_streak_note', 1)
 # Absent from the pinned baseline of scripts/evidence/k122/report_loop_mutants.py.
 helpers_k171 = '\n'.join(fn(n) for n in ('own_wait_expired', 'report_snap_live', 'report_applied', 'report_waits_on_epoch')
                          if n + '(' in src)
@@ -88,7 +90,8 @@ static __attribute__((unused)) void meta_flush_enqueue_in(efs_ino_t i, unsigned 
 struct unit_sent {efs_ino_t ino; uint32_t lo, hi;}; struct report_held {efs_ino_t ino; uint32_t ci; int gone;};
 /* K188: a second file whose records all applied earlier (two), maybe with a unit held back (holds). */
 static int two,holds;
-static int own_base,stuck; /* K514: the rebuilt record is on row 7, the table shows 10: it loses on its own */
+static int own_base,stuck,unit_rounds; /* K514: the rebuilt record is on row 7, the table shows 10 (its own loss), or 7
+ * for the first unit_rounds replays: those rounds were lost with its unit */
 static struct {struct efs_export export; int export_id;} g_client;
 static uint64_t now, deadline;
 static int mode, sends, replays, pauses, resolves, remarks, releases, drops, commits, freed;
@@ -167,7 +170,7 @@ static int report_replay_snapshot(struct dirty_snap *d,efs_ino_t ino,struct efs_
 static void report_snapshot_lock(efs_ino_t i){(void)i;assert(!lock_depth++);}
 static void report_snapshot_unlock(efs_ino_t i){(void)i;assert(!--lock_depth);}
 int efs_export_get_chunk(struct efs_export *e,efs_ino_t ino,uint32_t ci,struct efs_chunk_entry *ce){
- (void)e;(void)ino;(void)ci;memset(ce,0,sizeof(*ce));ce->generation=10;
+ (void)e;(void)ino;(void)ci;memset(ce,0,sizeof(*ce));ce->generation=own_base && replays<=unit_rounds?7:10;
  if(mode==1)ce->delta_seq=replays;return 0;
 }
 /* K224: write.c's locked table read; the locking is test_report_snapshot_locks.py's. */
@@ -252,7 +255,7 @@ static int run_loop(void){
 static void reset(int m,int cn){replay_result=EFS_OK;mode=m;expected_cn=cn;now=1000;deadline=0;reply_at=0;
  sends=replays=pauses=resolves=remarks=releases=drops=commits=freed=lock_depth=0;
  aborts=busy_after=0;sent_seq=0;epoch_on=epoch_step=cancel_at=signal_at=0;epoch_script=NULL;
- own_base=stuck=scoped=replay_ms=land=resolve_rc=two=holds=background=wanted_from=wanted_in_pause=marked=0;waited_ms=0;send_ms=1;caller_deadline=resolve_deadline=resolve_at=landed_at=0;
+ own_base=stuck=unit_rounds=scoped=replay_ms=land=resolve_rc=two=holds=background=wanted_from=wanted_in_pause=marked=0;waited_ms=0;send_ms=1;caller_deadline=resolve_deadline=resolve_at=landed_at=0;
  memset(&own_wait,0,sizeof(own_wait));}
 /* The same run inside a wait scope, under a caller's deadline (0 none). */
 static int run_scoped(uint64_t outer){
@@ -435,6 +438,8 @@ int main(void){
  /* K514: the bound through the real loop. The view moves every round; a record that loses on its own is given up
   * after two rebuilt rounds of it, before the answer of round 8. */
  reset(1,1);own_base=1;reply_at=8;run();assert(stuck==1 && sends<8 && drops);
+ /* Two rounds lost with its unit, then the row moves: nothing was its own loss, it is sent again and applies. */
+ reset(1,1);own_base=1;unit_rounds=2;reply_at=4;assert(run()==EFS_OK && !stuck && commits==1);
  /* An applied publication is the operation's progress; inode records alone are not. */
  assert(stamped(0,1)>=5000);
  assert(!stamped(0,0));
