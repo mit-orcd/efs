@@ -537,7 +537,7 @@ For a caller:
 
 One member at its cap for 160 s under 6 writers, mounted after it was full (`tests/k387_one_full_cell.py cold`, `K387_WATCH=160`, `96d5bb4eee1d`): with a 4 GiB quota the calls failed `ENOSPC` after 65,536 successful `fsync()` of 64 KiB, which is the quota to the byte; with `K387_QUOTA=64G` on node9900, 88,478 `fsync()`, none failed, longest 0.1 s.
 
-Callers killed (`tests/k387_one_full_cell.py kill`, `K387_QUOTA=64G K387_WATCH=60`; node9900, private 3-member cluster, RDMA, member 1 = both metadata leaders held at its cap by a filler that takes every freed slot; 64 callers on mount `mv` `kill -9` every 0.2 s; writers on `mv`, `m2`, `m3`). No call failed in any arm; `m2` and `m3` stayed at or under 0.2 s. Slowest call of the writers on `mv`, one value per run:
+Callers killed (`tests/k387_one_full_cell.py kill`, `K387_QUOTA=64G K387_WATCH=60`; node9900, private 3-member cluster, RDMA, member 1 held at its cap by a filler that takes every freed slot; both metadata leaders are placed on it first, and it hands both to member 2 when it reaches the cap (`accept-starved: leadership handed`); 64 callers on mount `mv` `kill -9` every 0.2 s; writers on `mv`, `m2`, `m3`). No call failed in any arm; `m2` and `m3` stayed at or under 0.2 s. Slowest call of the writers on `mv`, one value per run:
 
 | tree | slowest call on `mv` |
 |---|---|
@@ -548,6 +548,18 @@ Callers killed (`tests/k387_one_full_cell.py kill`, `K387_QUOTA=64G K387_WATCH=6
 | `96d5bb4eee1d` (no pauses) + K465 | 20.8 s |
 | `797797040f62` + K465 | 15.2 s |
 
-Counted on `mv` in two more runs of `74cde39f8e70` + K465 (private counters, not committed; 20.4 and 65.8 s): during the stall the mount holds one busy connection to member 1, every other call queues for it (`checkout deadline reached`), and the once-a-second probe loses. Of 17 destroyed connections to member 1 in the second run, 2 went at unmount, 1 by `efs_client_conn_given_up()`, none by `efs_client_conn_drop()`, and 14 at release marked `CONN_WAIT_CUT`; by source that mark is K465's kill check in `efs_client_conn_await_reply()`. No member was marked down. The repair is K465's; the cell is to be run again on its new head.
+Counted on `mv` in two more runs of `74cde39f8e70` + K465 (private counters, not committed; 20.4 and 65.8 s): during the stall the mount holds one busy connection to member 1, every other call queues for it (`checkout deadline reached`), and the once-a-second probe loses. Of 17 destroyed connections to member 1 in the second run, 2 went at unmount, 1 by `efs_client_conn_given_up()`, none by `efs_client_conn_drop()`, and 14 at release marked `CONN_WAIT_CUT`; by source that mark is K465's kill check in `efs_client_conn_await_reply()`. No member was marked down. The repair is K465's.
+
+K465's repaired head `1b3214e8867e`, three alternating rounds (same cell and host; rounds 1/2/3):
+
+| tree | slowest `open()` on `mv` | degraded acknowledgements on `mv` | longest killed batch to exit |
+|---|---|---|---|
+| base `bcc9af9e74f7` | 0.1 / 0.5 / 0.2 s | 0 / 0 / 0 | 0.0 / 0.2 / 0.1 s |
+| K465 `1b3214e8867e` | 4.0 / 3.9 / 2.8 s | 3691 / 3232 / 2795 | 4.0 / 3.9 / 2.6 s |
+| K465 + K387 `2507b7337900` | 21.3 / 2.5 / 21.6 s | 2114 / 5505 / 1 | 21.3 / 2.5 / 16.4 s |
+
+What holds the one connection (merged tree, private print per checkout, not committed): in a 21.0 s `open()`, 23 of the 29 checkouts that ended were the delegation watcher's `DELEGATION_NEXT`, 900 ms each, 20.7 s in all; a median of 3 callers waited. Member 1 was a follower then.
+
+A fresh mount with no kills on K387 alone (`tests/k387_one_full_cell.py one`) did not reach the state of one held connection to a full leader: the leadership moves away at the cap, and the mount marked member 1 down at mount (`did not answer the declaration`) in the second try or held none to it in the first. Its `open()` and `read()` were milliseconds (8 readers) in that state, which says nothing about the asked one.
 
 Not run: three alternating rounds, a stopped member during the kills, real dialers instead of the filler, ASan and the full TSan list on this head.

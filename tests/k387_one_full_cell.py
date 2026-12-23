@@ -14,7 +14,9 @@ and both refusals are "busy", so only the 30 s progress bound may end the call (
 boundary, so up to 45 s). ARM two-free: the same, member 3 freed 10 s into the calls. EXPECT fsync() 0.
 ARM kill (K465's cell, a measurement): three mounts that already hold connections, then member 1 (both metadata
 leaders) is filled. On mount mv, K387_KILLERS processes (64) in stat()/open()/open(O_CREAT) are kill -9ed every
-0.2 s; all three mounts run the writers. Printed: the others' failed calls, later mounts, connections held, node lines."""
+0.2 s; all three mounts run the writers. Printed: the others' failed calls, later mounts, connections held, node lines.
+ARM one (a measurement): member 1 (both leaders) is filled but for one slot, then a mount (seed member 2) comes
+up, one slot is freed for it, and it reads files made before and creates new ones."""
 import collections, errno, os, re, resource, socket, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 
@@ -22,7 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import k33_daemons as k  # noqa: E402
 
 ARM = sys.argv[1]
-assert ARM in ('warm', 'cold', 'two', 'two-free', 'kill'), ARM
+assert ARM in ('warm', 'cold', 'two', 'two-free', 'kill', 'one'), ARM
 WATCH, WRITERS, FULL = int(os.environ.get('K387_WATCH', '60')), 6, 2
 SETTLE = float(os.environ.get('K387_SETTLE', '0'))
 work = Path(tempfile.mkdtemp(prefix='efs-k387one-', dir=os.environ.get('TMPDIR')))
@@ -301,6 +303,76 @@ def kill_cell():
                 print('close failed', e)
 
 
+def timed(label, got, fn):
+    t0 = time.monotonic()
+    try:
+        r = fn()
+    except OSError as e:
+        got[f'{label} {errno.errorcode.get(e.errno, e.errno)}'].append(time.monotonic() - t0)
+        return None
+    got[label].append(time.monotonic() - t0)
+    return r
+
+
+def read_one(path, got):
+    fd = timed('open', got, lambda: os.open(path, os.O_RDONLY))
+    if fd is None:
+        return
+    if timed('read', got, lambda: os.read(fd, 65536)) not in (None, b'x' * 65536):
+        got['read wrong'].append(0.0)
+    timed('close', got, lambda: os.close(fd))
+
+
+def one_cell():
+    m0 = k.Mount(c, 1, 'm0', env=env)
+    for i in range(64):
+        with open(f'{m0.path}/f{i}', 'wb') as f:
+            f.write(b'x' * 65536)
+            f.flush()
+            os.fsync(f.fileno())
+    m0.close()
+    fill(1)
+    held, full_stop = filled[1]
+    full_stop.set()
+    time.sleep(0.5)
+    t0 = time.monotonic()
+    mv = k.Mount(c, 2, 'mv', env=env)
+    try:
+        held.pop().close()  # one slot, after the mount: its next probe takes it
+        time.sleep(3)
+        print(f'K387FRESH mounted after {time.monotonic() - t0:.1f} s, holds per member {held_by_mount(mv)}', flush=True)
+
+        def say(what, got):
+            print(f'K387FRESH {what}: ' + '; '.join(
+                f'{k_} n={len(v)} median {sorted(v)[len(v) // 2]:.3f} s max {max(v):.1f} s' for k_, v in sorted(got.items()))
+                + f'; holds {held_by_mount(mv)}', flush=True)
+
+        got = collections.defaultdict(list)
+        for i in range(16):
+            read_one(f'{mv.path}/f{i}', got)
+        say('one reader, 16 files', got)
+        got = collections.defaultdict(list)
+        ths = [threading.Thread(target=lambda j=j: [read_one(f'{mv.path}/f{16 + 4 * j + i}', got) for i in range(4)],
+                                daemon=True) for j in range(8)]
+        [t.start() for t in ths]
+        [t.join(300) for t in ths]
+        say(f'8 readers, 32 files, unfinished {sum(t.is_alive() for t in ths)}', got)
+        got = collections.defaultdict(list)
+        for i in range(8):
+            fd = timed('open(O_CREAT)', got, lambda: os.open(f'{mv.path}/new{i}', os.O_CREAT | os.O_WRONLY, 0o644))
+            if fd is not None:
+                timed('write', got, lambda: os.write(fd, b'x' * 65536))
+                timed('fsync', got, lambda: os.fsync(fd))
+                timed('close', got, lambda: os.close(fd))
+        say('one writer, 8 files', got)
+        print('K387FRESH log: ' + ', '.join(f'{name} {len(re.findall(pat, mv.text()))}' for name, pat in (
+            ('node-full', r'node-full: '), ('node-full-ended', r'node-full-ended'), ('checkout deadline', r'checkout deadline'))),
+              flush=True)
+    finally:
+        free(1)
+        mv.close()
+
+
 m = None
 try:
     for i in (1, 2, 3):
@@ -312,6 +384,9 @@ try:
         sys.exit(0)
     if ARM == 'kill':
         kill_cell()
+        sys.exit(0)
+    if ARM == 'one':
+        one_cell()
         sys.exit(0)
     if ARM == 'warm':
         m = k.Mount(c, 1, 'm1', env=env)
