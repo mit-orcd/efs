@@ -171,11 +171,14 @@ static void status_voter_states(const struct efs_msg_raft_status_reply *r, uint3
             h->match[g][p] = ps->match_index;
             if (!(lead->voters & bit) || (down & bit) || p + 1 == lead_node)
                 continue;
-            if (ps->image >= 2 && ps->match_age != UINT64_MAX && ps->match_age >= EFS_RAFT_SILENT_TICKS)
+            /* an image that does not move is "stalled" only while the member answers; answering nothing, it is silent */
+            int still = ps->match_age != UINT64_MAX && ps->match_age >= EFS_RAFT_SILENT_TICKS;
+            int deaf = ps->ack_age == UINT64_MAX || ps->ack_age >= EFS_RAFT_SILENT_TICKS;
+            if (ps->image >= 2 && still && !deaf)
                 (ps->image == 3 ? h->import_stalled : h->stalled)[g] |= bit;
-            else if (ps->image == 3)
+            else if (ps->image == 3 && !still)
                 h->importing[g] |= bit;
-            else if (ps->image == 2)
+            else if (ps->image == 2 && !still)
                 h->receiving[g] |= bit;
             else if (ps->ack_age == UINT64_MAX && lead->young)
                 h->pending[g] |= bit;
