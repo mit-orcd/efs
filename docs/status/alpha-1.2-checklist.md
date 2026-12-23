@@ -153,3 +153,16 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K478](k/K478.md) | OPEN | no | fable, Dec 22 | Four calls return EBUSY where Linux returns EIO after a flush without progress. |
 | [K479](k/K479.md) | OPEN | no | fable, Dec 22 | One mark per chunk: a second damaged copy is counted as good by fsync(). |
 | [K480](k/K480.md) | OPEN | no | fable, Dec 22 | The limit of 4,096 connections per member can't be set, and nobody is told when it is near. |
+| [K481](k/K481.md) | OPEN | no | fable, Dec 22 | fsync() on a full store waits 30 s and mostly returns EIO instead of ENOSPC. |
+| [K482](k/K482.md) | OPEN | yes | fable, Dec 22 | After ftruncate(), a read() of a part just written again can return zeros until it is published. |
+| [K483](k/K483.md) | OPEN | no | fable, Dec 22 | A mount told to stop while calls run prints nothing until they end. |
+| [K484](k/K484.md) | OPEN | no | fable, Dec 22 | A new mount fails at once while the members are at their connection limit, perhaps with wrong advice. |
+| [K485](k/K485.md) | OPEN | no | fable, Dec 22 | A read() can return the bytes from before a write() that had already returned on this mount. |
+| [K486](k/K486.md) | OPEN | no | fable, Dec 22 | After one copy is found missing on a member, its other copies are not checked until an unclean restart. |
+| [K487](k/K487.md) | OPEN | no | fable, Dec 22 | With all members at their connection limit, metadata leadership moves on hundreds of times in minutes. |
+| [K488](k/K488.md) | OPEN | no | fable, Dec 22 | One stat() in about nine runs takes 14 to 15 s while a member is frozen, against at most 7 s. |
+| [K489](k/K489.md) | OPEN | no | fable, Dec 22 | With uploads refused while buffer room comes and goes, write(), fsync() and close() end only after 81 to 270 s. |
+| [K490](k/K490.md) | OPEN | no | fable, Dec 22 | One member down, a copy lost on another in its present run and found by a read: a later fsync() still returns 0. |
+| [K491](k/K491.md) | OPEN | yes | fable, Dec 23 | After a write that was given up on the same file, a new write() can be dropped in a short gap, and fsync() returns 0. |
+| [K492](k/K492.md) | OPEN | no | fable, Dec 22 | Every removed file leaves at least one small record in the metadata store for good. |
+| [K262](k/K262.md) | OPEN | yes | fable, Dec 23 | A read() beside writes of the same mount returns two versions in some runs; reopened. |
