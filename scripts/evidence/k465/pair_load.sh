@@ -12,6 +12,10 @@ for t in t-$H t-$B; do
 done
 mkdir -p t-$H/scripts/evidence/k465
 for f in wrap_driver.py summ.py build_arm.sh; do sed 's/k465load/pairload/g' t-$H/scripts/evidence/k465/$f > $f; done
+# the client prints its RPC-PROF line at most every 2 s, which loses nearly all of a short run: in both trees, print on every call
+for t in t-$H t-$B; do
+  sed -i 's/now - last < 2000000ull)/now - last < 1ull)/' $t/src/client/inode_rpc.c && grep -q 'now - last < 1ull)' $t/src/client/inode_rpc.c || { echo PROF-PATCH-FAILED; exit 3; }
+done
 for t in t-$H t-$B; do cp t-$H/scripts/evidence/k465/k387_cap_cell.py $t/tests/; bash build_arm.sh $t || { echo BUILD-FAILED; exit 3; }; done
 echo "transport=$EFS_TRANSPORT head=$H base=$B pairs=$N"
 run_one() { # tree label pair
