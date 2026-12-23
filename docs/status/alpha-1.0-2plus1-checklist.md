@@ -629,8 +629,9 @@ Historical October 22 legend (retained):
 | K503 | writing a metadata image takes about 1 MiB of memory per metadata segment at once, so it grows with the store | metadata store, memory | OPEN | no | [K503](k/K503.md) |
 | K504 | an I/O error on a server's first data drive makes that server refuse every upload, though its other drives are healthy | storage member, drive failure | OPEN | no | [K504](k/K504.md) |
 | K505 | a read looks for a fragment on one drive after the other when its first guess is wrong: the cost grows with the number of drives | storage engine, read path, performance | OPEN | no | [K505](k/K505.md) |
+| K506 | the metadata store's files have no checksum over their rows: a bit that changes on the drive is read back as metadata without an error | metadata store, data integrity | OPEN | no | [K506](k/K506.md) |
 
-Current counts: 44 FIXED / 248 VERIFIED / 27 VERIFY / 17 CLOSED / 9 DECIDED / 160 OPEN (505 rows).
+Current counts: 44 FIXED / 248 VERIFIED / 27 VERIFY / 17 CLOSED / 9 DECIDED / 161 OPEN (506 rows).
 <!-- K-REGISTER:END -->
 
 
