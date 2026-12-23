@@ -649,3 +649,91 @@ count 0 two-copy writes there. Only the unit `test_node_waiter_cut.py full_flush
 
 Reproduce: build the arm, then `python3 tests/test_k484_mount_full.py late` with `EFS_STORE_ROOT` set; the idle, the
 pool cap and the trace are private edits (pool: `pool_size()` returns 1).
+
+### The fix: the watcher leaves a place (product code `91ec7c3a7`)
+
+A delegation watcher asks with a parking poll only if a connection to that member stays for other calls: parked polls + 1
+must be fewer than the places, where places is the pool size, or the connections held while the member closes new dials
+(or is silent). Otherwise it asks without parking (`ino` 0, `gen` 1: the reply holds the same events, at once) and
+pauses 100 ms, or less when other delegation work wakes it. No wire change. `386d617c30af` adds a comment in the source
+and a unit case only.
+
+- **A mount with pool size 1 never parks.** With files open and nothing happening it asks up to 10 times a second per
+  metadata group, where a parked poll asks about once a second. A mount with no open or cached file does not ask at all.
+- **After the pool shrinks to one place**, a call can still wait for one poll that was parked before: up to 900 ms, not
+  the 100 ms of the pause.
+- The rule is **not** a bound on the ask rate under load: see the rates below.
+
+### Runs on the fix (Dec 23)
+
+Commits: head `386d617c30af` (product code of `91ec7c3a7`) unless said; devel `5ad027ec38c5`; "base" in the connection
+cells is `406d747d0d09` + `a71367be081f` + K484 `023dceba1`. Three members and the mounts on one host, TCP, libfuse
+3.18.3, stores under `/data1/efs/runs/k387fix`. Both cells import `Proxy`, `SHIM` and `wait_start` from
+`tests/test_k484_mount_full.py` at `023dceba1` (branch `claude/fix-k484`, not on this branch; used unchanged).
+
+**One and two connections** (`K387_CAP=1|2 [K387_BOTH=1] python3 tests/k387_conn_cell.py`, fstor007): each proxy keeps
+at most that many connections and closes further dials; 4 MiB `write()` + `fsync()`.
+
+| Arm | Fix | Base |
+|---|---|---|
+| 1 connection, 5 runs | 5 pass, 0.1 s | 5 `EIO`, 61-121 s |
+| 2 connections, 5 runs | 5 pass, 0.1-1.0 s | 5 `EIO`, 90-121 s |
+| both groups led by one member, 1 and 2 connections | 2 pass, 0.1 and 1.0 s | 2 `EIO`, 121 and 91 s |
+| no limit, 2 runs | 2 pass, 0.1 s | 2 pass, 0.1 s |
+
+The fix arms had no down mark and no degraded acknowledgement. Base runs at 2 connections counted up to 3 degraded
+acknowledgements. Asks with a file open and no other load, fix: 2.2 a second on a healthy mount (none without parking;
+the base asks the same); 20 a second with 1 connection (10 a group); 2.3-3.1 with 2, and 11 with 2 when one member leads
+both groups. For 12 mounts at a member with 1 connection each this gives 240 asks a second (computed, not run). The base
+has no open-file figure at a limit: its `write()` never returned.
+
+**Recall time** (`K387_ROUNDS=100 python3 tests/k387_recall_cell.py`, node9901, a shared host; my own fault rounds were
+not running): mount A dials through the proxies and holds a written, `fsync()`ed file open; mount B, dialling directly,
+times `open()` of it, 1.2-2.2 s later. "One" is 1 connection a member with further dials closed; "load" is A reading
+and writing other files. Devel has no "one" figure: A's `fsync()` returns `EIO` there.
+
+100 `open()` per phase, ms (min / median / p90 / max), no failures; asks per second in the phase:
+
+| Phase | Fix | asks/s | Devel | asks/s |
+|---|---|---|---|---|
+| one, idle | 21 / 61 / 101 / 122 | 24 | `EIO` | - |
+| one, load | 21 / 22 / 22 / 41 | 148 | `EIO` | - |
+| many, idle | 21 / 21 / 22 / 22 | 4.3 | 21 / 21 / 22 / 24 | 4.2 |
+| many, load | 21 / 22 / 23 / 26 | 180 | 21 / 22 / 23 / 24 | 158 |
+
+So a member at one connection costs an idle holder up to about 100 ms more on a peer's `open()` (the pause), and nothing
+under load, where other work wakes the watcher; then it asks 148 times a second, the order of the unlimited mount's own
+rate.
+
+The cell can see the pause: a private build with a 900 ms pause instead of 100 ms gave, in "one idle", median 501 ms,
+p90 861 ms, max 902 ms. Runs before `2c11e6ca5` timed the `open()` at a fixed point of the watcher's cycle and are not
+used.
+
+**Member faults** (node9901; `tests/test_k106_halt_fsync_live.py`, 3 rounds each; longest operation, errors 0
+everywhere; no connection limit):
+
+| Case | Fix | Devel |
+|---|---|---|
+| frozen member, `fsync()` load | 5.6, 5.6, 7.0 s | 5.5, 6.5, 5.6 s |
+| frozen member, `K106_META=1 K106_QUOTA=16G` | 6.3, 5.6, 5.6 s | 5.6, 7.1, 5.6 s |
+| K488: the same with `K106_HOLD=60` | 6.3, 5.6, 5.6 s | 5.6, 5.6, 5.6 s |
+| member killed | 1.3, 1.3, 7.5 s | 1.3, 1.7, 1.3 s |
+| member killed, `K106_META=1` | 1.6, 1.3, 1.3 s | 5.3, 1.3, 1.3 s |
+
+"Member killed" is a copy of that test with `c.procs[STOP].send_signal(signal.SIGSTOP)` replaced by
+`c.stop(STOP, signal.SIGKILL)` and the `SIGCONT` line by `pass`. K109 (stalled member at unmount) and the three
+`inflight` cases pass on the fix. Down marks per round: fix 0 in all rounds; devel 1 in two of the three `fsync()` load
+rounds, not explained. Every round counts `no-spare` degraded acknowledgements (one of three members out), of the same
+size in both arms (4,500-20,500 fix, 5,400-24,500 devel, growing with the length of the run); the other causes are 0.
+
+**Asks to a frozen member** (one round, `K106_HOLD=60`, private build printing each ask, not committed): before the stop
+2 a second go to the frozen member; the ones in flight at the stop wait for the silence verdict (`node-waiter-cut`,
+about 6 s later); no further ask goes to it for the rest of the 60 s. The other members get 2 a second.
+
+**Units** (`91ec7c3a7`-era tree, fstor007 and node9901): the node and delegation units pass, 75 of 75, after `dial_only`
+was made independent of the background probe; `test_node_waiter_cut.py` and `test_k114_read_sites.py` cases 49 run,
+0 failed (devel: 35 run, 0 failed); TSan 0 warnings on `dial_only`, `dial_kept`, `full_flush`, the one-shot and K114
+query units. The earlier red of the unit then called `kept_after_mark` was a build failure, not a test result.
+
+**Not shown:** no run has a pool size of 1 on a member that takes dials (unit only); no 12-mount run; the recall and
+fault rounds are one host each.
