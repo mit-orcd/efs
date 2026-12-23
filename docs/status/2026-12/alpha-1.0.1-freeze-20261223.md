@@ -23,7 +23,7 @@ a later release, or a line in the notes; a finding that loses data goes to the u
 | 9 | [K473](../k/K473.md) | `claude/k473-on-step2` b89b3c1aa, rebuilt on 8's code | Linux build, lists, the mounted run with its red before |
 | 10 | [K489](../k/K489.md) | `claude/k489-queue-expiry` 6f759d554 | the rebase on 5; lists; in only if green when 9 lands, at any place after 5, never after 9; else 1.2 |
 | beside | [K398](../k/K398.md) (server) | `claude/k398-landing` 4b5722542 | lists and cells beside devel (running); it lands when they are clean |
-| beside, if the user says so | [K520](../k/K520.md), an unlock is never refused | not started | its size first; only if it stays within one function; red cell with LOCK_UN and close() |
+| beside, if small (D199) | [K520](../k/K520.md), an unlock is never refused | not started | its size first; only if it stays within one function; red cell with LOCK_UN and close() |
 | beside, if shown | [K516](../k/K516.md), no second send | `claude/k516-no-resend` 3eefad6e9 | decided Dec 23: not taken, the limit is still reached; only a line in the notes |
 
 The long way is 4, 8, 9: step 2 and K473 have code since Dec 23, not tested on Linux. The others can land while they are built.
@@ -31,7 +31,7 @@ The long way is 4, 8, 9: step 2 and K473 have code since Dec 23, not tested on L
 ## Decided on Dec 23
 
 - [K491](../k/K491.md) no longer holds the cut: a new write() gets EIO, it is not dropped. Its small repair still lands, `claude/fix-k491`, after 2 and before 8.
-- [K520](../k/K520.md): an unlock can be refused and leave a lock held. A question to the user: does the unlock change enter this release if it is small, or a line in the notes?
+- [K520](../k/K520.md): an unlock can be refused and leave a lock held. The user: it enters this release if the change is small ([D199](../decisions.md)); else a line in the notes.
 
 ## Not in 1.0.1
 

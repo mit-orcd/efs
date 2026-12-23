@@ -649,8 +649,9 @@ Historical October 22 legend (retained):
 | K523 | a mount refused because its version differs says only that it could not discover the cluster | client; error text at mount | OPEN | no | [K523](k/K523.md) |
 | K524 | a member that resets a connection while it restarts is taken for one at its connection limit, and fsync() stores two of three | client connection pool | OPEN | no | [K524](k/K524.md) |
 | K525 | read() can fail with EIO in the instant a silent member answers again | client read path | OPEN | no | [K525](k/K525.md) |
+| K526 | truncate() to a size beyond the largest file returns EIO instead of EFBIG | client; error code of a call | OPEN | no | [K526](k/K526.md) |
 
-Current counts: 54 FIXED / 254 VERIFIED / 22 VERIFY / 17 CLOSED / 9 DECIDED / 169 OPEN (525 rows).
+Current counts: 54 FIXED / 254 VERIFIED / 22 VERIFY / 17 CLOSED / 9 DECIDED / 170 OPEN (526 rows).
 <!-- K-REGISTER:END -->
 
 
