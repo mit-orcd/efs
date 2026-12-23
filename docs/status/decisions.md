@@ -29,6 +29,10 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+## D198 (Dec 23, 2026): the scope of alpha 1.0.1 is frozen
+
+The user, typed in fable's session and passed on by fable: "i like to freeze alpha 1.0.1 and work towards finishing all currently ongoing tasks to it and then start gating that release". In 1.0.1 is what is on devel for it and what had a session and a branch working toward it on Dec 23. A new finding gets a row and a later release, or a line in the notes; one that loses data goes to the user as a question. Hosts, landing places and reviews go to 1.0.1 first. The list, the order and the gate: [page](2026-12/alpha-1.0.1-freeze-20261223.md). The tag, the push and the wording of the notes stay the user's.
+
 ## D197 (Dec 23, 2026): Astra does discovery and measurement for future features, no verify work
 
 The user, typed in fable's session and passed on by fable: "make sure astra has handed over the verify work. it seems its always running into these safety issues. find for astra lots more discovery and measurement work for future features, that aren't already under development". It replaces [D193](#d193-dec-23-2026-astra-does-verify-work-again-and-only-that). All open verify work is with the coordinator's sessions. Astra gets nine tasks from fable (stock devel, no source change, no defect work): the io_uring inventory, ior by member count, the cost of one file per fragment, mdtest on a mount, the same shapes on other file systems, TCP beside RDMA, the client's cost per mount, where the code assumes three fragments, and tracing formats. Its performance holds come after the landing gates of 1.0.1.
