@@ -103,6 +103,11 @@ member was silent (no `node-waiter-cut`; 5 lost receives in all seven mounts). T
 | one member killed, plain / leader | 0 failed calls or writes in 6 of 6; longest 0.09 / 2.36 s | 0 failed in 6 of 6; longest 0.05 / 1.56 s |
 | one member frozen, plain / leader (chmod, chown, utime beside writes) | 0 failed in 6 of 6; longest 0.05 / 5.59 s | 0 failed in 6 of 6; longest 0.04 / 20.02 s |
 
+Arm 3 of the `flock` cell (`test_k106_flock_guards.py 3`, expected to fail), logs
+`~/orcd/scratch/efs/k488a/keep-flockg3/`: on both `406d747d0d09` and `44936348edbd` the waiting `flock(LOCK_EX)` (line 88)
+raised `BlockingIOError: [Errno 11] Resource temporarily unavailable`, and the harness then printed `UNMOUNT FAILED` for
+its `holder` and `waiter` mounts (still used by the test itself). Nothing else in the logs is needed.
+
 `tests/test_make_test_recipe.py` on fcstor004 with its Python 3.9.25, `6eb99e46f455`: pass.
 
 ## Not run
