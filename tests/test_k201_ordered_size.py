@@ -173,6 +173,7 @@ static int dcache_keep_on_drop(const struct dcache_ent *e);
 static void (*g_drop_before)(void);
 static int no_memory;
 static void *cut_realloc(void *p,size_t n){return no_memory?NULL:realloc(p,n);}
+static void dcache_own_drop(struct dcache_ent *e);
 static void dcache_drop_locked(efs_ino_t ino,uint32_t ci,int skip_dirty){
  uint32_t s=dcache_slot(ino,ci);struct dcache_ent *head=&g_dcache.e[s],*prev=NULL;
  if(g_drop_before)g_drop_before();
@@ -181,6 +182,7 @@ static void dcache_drop_locked(efs_ino_t ino,uint32_t ci,int skip_dirty){
  for(struct dcache_ent *e=head;e;prev=e,e=e->next){
   if(e->ino!=ino||e->ci!=ci)continue;
   if(e->writer||e->stalled||(skip_dirty>=0&&e->snapshots)||(skip_dirty>0&&dcache_keep_on_drop(e)))break;
+  dcache_own_drop(e);
   if(prev){prev->next=e->next;free(e);}
   else if(e->next){struct dcache_ent *n=e->next;*e=*n;free(n);}
   else memset(e,0,sizeof(*e));
