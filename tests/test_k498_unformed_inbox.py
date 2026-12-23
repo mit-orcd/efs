@@ -1,20 +1,25 @@
 #!/usr/bin/env python3
 """K498: a seed that has proposed nothing hands raft no message.
 
-One efsd on an empty store (an unformed seed). The test speaks the daemon protocol to it as member 2: a pre-vote and
-a vote request for term 1 of group 0. The seed must cast no vote: its group-0 term stays 0. It says so in one line,
-which is also how the test knows the frames were taken in; without the fix the term moves to 1 instead.
+1. One efsd on an empty store (an unformed seed). The test speaks the daemon protocol to it as member 2: a pre-vote
+   and a vote request for term 1 of group 0. The seed must cast no vote: its group-0 term stays 0. It says so in one
+   line, which is also how the test knows the frames were taken in; without the fix the term moves to 1 instead.
+2. Three members form; then the seed's store is replaced by an empty directory and the members start in each order:
+   the empty seed first, last, and restarted while the others elect (member 2 down as well, then back). The old
+   members' frames reach it and it logs no vote and no pre-vote.
+3. A member with an empty directory joins again: refused, and it logs no vote and no pre-vote.
 """
-import os, re, socket, struct, sys, tempfile, time
+import os, re, socket, struct, subprocess, sys, tempfile, time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from k33_daemons import Cluster, HOST, mgmt  # noqa: E402
+from k33_daemons import Cluster, EFSD, HOST, mgmt  # noqa: E402
 
 PROTO = int(re.search(r'#define EFS_PROTOCOL_VERSION (\d+)u',
                       (Path(__file__).resolve().parent.parent / 'include/efs/protocol.h').read_text()).group(1))
 CLIENT_HELLO, RAFT, VOTE_REQ, PREVOTE_REQ = 165, 93, 1, 8
 DROPPED = 'takes no raft message'
+VOTED = re.compile(r'raft: group=\d+ (pre)?vote (granted|refused)')
 
 
 def call(sock, kind, payload):
@@ -50,5 +55,75 @@ try:
     assert term.group(1) == '0', f'the unformed seed cast a vote: {out}'
     assert DROPPED in log, 'no line says the frames were dropped'
     print('K498 unformed inbox: ok')
+finally:
+    c.stop_all()
+
+
+def leader(c, ids):
+    """Wait until members ids name one of themselves as group 0's leader."""
+    end = time.monotonic() + 60
+    while True:
+        seen = {(re.search(r'leaders.* group0=node(\d+)', mgmt(c.env, 'raft-status', c.ep(i))[1]) or [0, '0'])[1]
+                for i in ids}
+        if len(seen) == 1 and int(min(seen)) in ids:
+            return
+        assert time.monotonic() < end, (ids, seen)
+        time.sleep(0.1)
+
+
+def silent(c, what):
+    c.wait_log(1, DROPPED)
+    said = VOTED.search(c.last_run(1))
+    assert not said, f'{what}: the empty seed answered: {c.last_run(1)[said.start():][:300]}'
+    rc, out = mgmt(c.env, 'raft-status', c.ep(1))
+    assert rc == 0 and re.search(r'\bterm=0\b', out), f'{what}: {out}'
+    print(f'K498 {what}: ok', flush=True)
+
+
+c = Cluster(work, 'k498-three', [1, 2, 3], env)
+try:
+    c.start(1)
+    c.start(2, join=1)
+    c.start(3, join=1)
+    for i in (1, 2, 3):
+        c.wait_log(i, r'raft-host: formed: 3 members')
+    for i in (1, 2, 3):
+        c.stop(i)
+    (c.dir / 'n1').rename(c.dir / 'n1.aside')
+
+    c.start(1)                       # the empty seed first
+    c.start(2, join=1)
+    c.start(3, join=1)
+    leader(c, (2, 3))
+    silent(c, 'empty seed first')
+    for i in (1, 2, 3):
+        c.stop(i)
+
+    c.start(2, join=1)               # the empty seed last
+    c.start(3, join=1)
+    leader(c, (2, 3))
+    c.start(1)
+    silent(c, 'empty seed last')
+    for i in (1, 2, 3):
+        c.stop(i)
+
+    c.start(1)                       # restarted while the others elect; with 2 down, 3 asks only the seed
+    c.start(3, join=1)
+    silent(c, 'empty seed beside one member')
+    c.stop(1)
+    c.start(2, join=1)
+    c.start(1)
+    leader(c, (2, 3))
+    silent(c, 'empty seed restarted during the election')
+
+    c.stop(2)
+    (c.dir / 'n2').rename(c.dir / 'n2.aside')
+    (c.dir / 'n2').mkdir()
+    p = subprocess.run([str(EFSD), '--join', c.ep(3), '--listen', c.ep(2), str(c.dir / 'n2'),
+                        '--quota', '1G', '--discovery-port', '0'], capture_output=True, text=True, env=env, timeout=60)
+    out = p.stdout + p.stderr
+    assert p.returncode == 1 and 'refused' in out, out[-800:]
+    assert not VOTED.search(out), out[-800:]
+    print('K498 empty joiner: ok')
 finally:
     c.stop_all()
