@@ -36,7 +36,7 @@ parts += [fn(rpc, p) for p in (
     'static uint64_t rpc_resolve_ms(', 'static int rpc_send_recv_shard_once(',
     'static int rpc_resolve_identified(', 'static int rpc_send_recv_shard(',
     'static int rpc_send_recv_owner(', 'static int getattr_exhausted(',
-    'int efs_client_rpc_getattr_permissions(',
+    'int efs_client_rpc_getattr_permissions(', '\nint efs_client_rpc_getattr(',
     'static int rpc_send_recv_admitted(', '\nint efs_client_rpc_setattr(')]
 parts += [fn(namespace, '\nint efs_rc_to_errno(')]
 write_c = (root / 'src/client/efs_fuse/write.c').read_text()
@@ -48,6 +48,8 @@ handler += [fn(write_c, p) for p in ('static void fuse_call_killed(', '\nvoid fu
 # The wait of the report that utimensat() and fsync() flush through (K208).
 handler += [fn((root / 'src/client/write.c').read_text(), 'static void report_waits_on_epoch(')]
 handler += [fn(lookup_c, 'static int fuse_setattr_held(')]
+# K465: stat()'s handler over the real metadata read.
+handler += [fn((root / 'src/client/efs_fuse/ll_run.c').read_text(), 'void ll_getattr(')]
 
 code = r'''
 #include "efs/busy_pace.h"
@@ -92,6 +94,7 @@ static int fake_sleep(unsigned us) { now += us / 1000; signals(); return 0; }
 struct efs_conn { unsigned node; };
 static struct efs_conn connection = { 1 };
 __thread uint64_t efs_client_metadata_seq;
+static __thread int efs_client_row_uncached;
 static unsigned g_group_leader[2];
 static struct { unsigned node_count; } g_client = { 3 };
 static struct efs_meta_read_routes g_read_routes = { .mu = PTHREAD_MUTEX_INITIALIZER };
@@ -250,7 +253,21 @@ static int fuse_setattr_apply(fuse_ino_t ino, struct stat_stub *attr, int to_set
 static int efs_fuse_getattr_paused(struct efs_metadata_barrier *b, struct stat_stub *s)
 { (void)b; (void)s; return 0; }
 static int efs_fuse_getattr_ino(fuse_ino_t i, struct stat_stub *s, struct fuse_file_info *fi)
-{ (void)i; (void)s; (void)fi; return 0; }
+{ (void)s; (void)fi; struct efs_inode row; return efs_rc_to_errno(efs_client_rpc_getattr(1, i, &row)); }
+struct deep_callback_sample { int unused; };
+struct attr_call { fuse_req_t req; fuse_ino_t ino; };
+static uint64_t ll_t0;
+static int replied;
+static uint64_t stats_now_ms(void) { return now; }
+static struct deep_callback_sample deep_callback_begin(fuse_req_t r, const char *n)
+{ (void)r; (void)n; return (struct deep_callback_sample){0}; }
+static void deep_callback_reply_begin(struct deep_callback_sample *s) { (void)s; }
+static void deep_callback_end(struct deep_callback_sample s, const char *n, fuse_ino_t i, int rc)
+{ (void)s; (void)n; (void)i; (void)rc; }
+static void efs_attr_call_begin(struct attr_call *c) { (void)c; }
+static int efs_attr_call_parked(struct attr_call *c) { (void)c; return 0; }
+static void fuse_reply_err(fuse_req_t r, int e) { (void)r; replied = e; }
+static void fuse_reply_attr(fuse_req_t r, const struct stat_stub *s, double t) { (void)r; (void)s; (void)t; replied = 0; }
 #define stat stat_stub
 ''' + ''.join(handler) + r'''
 #undef stat
@@ -263,6 +280,19 @@ static void reset(void)
     intr_at = 0;
     sigkill = delivered = 0;
     published_at = 0;
+}
+/* One stat() through the FUSE handler: a signal 5 s into the wait, the members answering BUSY for ever. */
+static void stat_call(int kill, const char *name, int want_errno, uint64_t min_ms, uint64_t max_ms)
+{
+    reset(); w.probe_fail = 1; intr_at = now + 5000; sigkill = kill; replied = -1;
+    uint64_t began = now;
+    ll_getattr(&one_req, 42, NULL);
+    took = now - began;
+    int ok = replied == want_errno && took >= min_ms && took <= max_ms && !efs_wait_current();
+    failed += !ok;
+    printf("%s %s: errno=%s ms=%llu sends=%u\n", ok ? "ok  " : "FAIL", name,
+           !replied ? "0" : replied == EINTR ? "EINTR" : replied == EIO ? "EIO" : replied == EBUSY ? "EBUSY" : "other",
+           (unsigned long long)took, probes);
 }
 /* fsync()'s shape: its scope, the watch, the flush. */
 static void fsync_call(const char *name, int want_errno, uint64_t min_ms, uint64_t max_ms)
@@ -357,6 +387,8 @@ int main(void)
     failed += sends != 0;
     reset(); published_at = now + 40000; intr_at = now + 10000;
     fsync_call("fsync(): another signal in the same wait", -EINTR, 10000, 10800);
+    stat_call(0, "stat(): a handled signal 5 s into the wait changes nothing", EIO, B, B + 1000);
+    stat_call(1, "stat(): SIGKILL 5 s into the wait ends it within 2 s", EINTR, 5000, 7000);
     if (failed) {
         printf("K410 SETATTR wait: %d FAILED\n", failed);
         return 1;
