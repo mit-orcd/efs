@@ -4,7 +4,9 @@
 The real rpc_send_recv_dual_once and the real dual-voter pick, three voters, a modelled clock and 30 s of caller
 time. "closed" and "mkdir": member 1 closes on every request (an unformed server), and it is left after two.
 "one-lost" and "bound" (two receives that ran into their bound): the request stays at member 1. "loss-busy-loss":
-the BUSY pin is released by the next loss, as before K497 (tests/test_metadata_retry_budget.py).
+the BUSY pin is released by the next loss, as before K497 (tests/test_metadata_retry_budget.py). "cut": two waits
+cut by the client's own verdict are not closes. "dial": a refused dial in between does not reset the count.
+"all-close": every voter closes; the call ends at the caller's time, or after 16 tries without one.
 "redirect-back": the others redirect to the closer; the call ends at the caller's time, pausing at every loss."""
 from pathlib import Path
 import subprocess, sys, tempfile
@@ -27,7 +29,8 @@ code = r'''
 static struct efs_client_state_stub { uint32_t node_count; } g_stub = {3};
 #define g_client g_stub
 /* script[n] is what member n's next replies are, one letter each, the last one repeating: c closed, b no reply
- * within the receive bound, B BUSY, h NOT_PRIMARY with a redirect to member 1, o OK */
+ * within the receive bound, k cut by a wait verdict, d dial refused, B BUSY, h NOT_PRIMARY with a redirect to
+ * member 1, o OK */
 static const char *script[4];
 static int npick, picked[4096], nok, npause;
 static unsigned long long now_ms, end_ms = 30000;
@@ -48,19 +51,21 @@ static int stale_names_other(efs_node_id_t h, efs_node_id_t n){(void)h;(void)n;r
 static void rpc_forget_leader(uint8_t g,efs_node_id_t n,int x){(void)g;(void)n;(void)x;}
 static uint32_t raft_group_voters(uint8_t g,int n){(void)g;(void)n;return 7;}
 static struct efs_conn *raft_voter_conn(uint32_t s,efs_node_id_t *n){(void)s;(void)n;return NULL;}
-static int rpc_past_deadline(void){return now_ms>=end_ms;}
+static int rpc_past_deadline(void){return end_ms&&now_ms>=end_ms;}
 int efs_client_rpc_past_deadline(void){return rpc_past_deadline();}
 uint64_t efs_client_rpc_deadline_ms(void){return end_ms;}
 int efs_client_session_check(void){return EFS_OK;}
 int efs_client_node_is_down(efs_node_id_t n){(void)n;return 0;} /* the closer still accepts, so it is never marked down */
-struct efs_conn *efs_client_conn_get(efs_node_id_t n){return &conns[n];}
+struct efs_conn *efs_client_conn_get(efs_node_id_t n){if(*script[n]=='d'){if(script[n][1])script[n]++;return NULL;}return &conns[n];}
+static int was_cut;
+int efs_client_conn_was_cut(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;return was_cut;}
 int efs_conn_send_msg(struct efs_conn *c,uint8_t t,const void *b,uint32_t l){(void)t;(void)b;(void)l;assert(npick<4096);picked[npick++]=(int)(c-conns);return 0;}
 void efs_client_conn_await_reply(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;}
 void efs_conn_set_recv_timeout(struct efs_conn *c,int ms){(void)c;(void)ms;}
 int efs_conn_recv_msg(struct efs_conn *c,uint8_t *t,void **p,uint32_t *l){
  const char **s=&script[c-conns];char what=**s;if((*s)[1])(*s)++;
- *p=NULL;now_ms+=what=='b'?EFS_IO_TIMEOUT_MS+1:1;
- if(what=='c'||what=='b')return -1;
+ *p=NULL;now_ms+=what=='b'?EFS_IO_TIMEOUT_MS+1:1;was_cut=what=='k';
+ if(what=='c'||what=='b'||what=='k')return -1;
  struct efs_msg_inode_reply *rep=calloc(1,sizeof(*rep));
  rep->status=what=='B'?EFS_INODE_RPC_BUSY:what=='h'?EFS_INODE_RPC_NOT_PRIMARY:EFS_INODE_RPC_OK;
  rep->primary_id=what=='h'?1:0;nok+=what=='o';
@@ -76,6 +81,9 @@ int main(int argc,char **argv){
  script[1]="c";script[2]=script[3]="o";
  if(!strcmp(arm,"one-lost"))script[1]="co";
  else if(!strcmp(arm,"bound")){script[1]="bbo";end_ms=100000;}
+ else if(!strcmp(arm,"cut"))script[1]="kko";
+ else if(!strcmp(arm,"dial")){script[1]="cdco";script[2]=script[3]="do";}
+ else if(!strncmp(arm,"all-close",9)){script[1]=script[2]=script[3]="c";if(arm[9])end_ms=0;}
  else if(!strcmp(arm,"loss-busy-loss"))script[1]="cBc";
  else if(!strcmp(arm,"redirect-back"))script[2]=script[3]="h";
  else if(!strcmp(arm,"mkdir")){type=EFS_MSG_INODE_CREATE;len=sizeof req.mk;reply_type=EFS_MSG_INODE_CREATE_REPLY;}
@@ -83,9 +91,12 @@ int main(int argc,char **argv){
  printf("%s: rc=%d tries=%d pauses=%d ms=%llu to=%d,%d,%d,%d\n",arm,rc,npick,npause,now_ms,picked[0],picked[1],picked[2],picked[3]);
  if(!strcmp(arm,"redirect-back")){ /* no other leader to find: it ends at the caller's time, paused at every loss */
   assert(rc!=EFS_OK&&now_ms<end_ms+1000&&npick<=2*npause+2);return 0;}
+ if(!strcmp(arm,"all-close")){assert(rc!=EFS_OK&&now_ms<end_ms+1000);return 0;}
+ if(!strcmp(arm,"all-close-unbounded")){assert(rc!=EFS_OK&&npick==16);return 0;}
  assert(rc==EFS_OK&&rep.status==EFS_INODE_RPC_OK&&nok==1);
  if(!strcmp(arm,"one-lost")) assert(npick==2&&picked[1]==1); /* same member: its receipt answers */
- else if(!strcmp(arm,"bound")) assert(npick==3&&picked[1]==1&&picked[2]==1);
+ else if(!strcmp(arm,"bound")||!strcmp(arm,"cut")) assert(npick==3&&picked[1]==1&&picked[2]==1);
+ else if(!strcmp(arm,"dial")) assert(npick==3&&picked[0]==1&&picked[1]==1&&picked[2]!=1);
  else if(!strcmp(arm,"loss-busy-loss")) assert(npick==4&&picked[1]==1&&picked[2]==1&&picked[3]!=1);
  else assert(npick==3&&picked[0]==1&&picked[1]==1&&picked[2]!=1);
  return 0;}
@@ -97,7 +108,8 @@ with tempfile.TemporaryDirectory(prefix='efs-k497-') as d:
                         '-I' + str(root / 'include'), '-I' + str(root / 'src/client'), str(c), '-o', str(c.with_suffix(''))],
                        capture_output=True, text=True)
     assert b.returncode == 0, b.stderr
-    for arm in ('one-lost', 'closed', 'bound', 'loss-busy-loss', 'redirect-back', 'mkdir'):
+    for arm in ('one-lost', 'closed', 'bound', 'loss-busy-loss', 'redirect-back', 'mkdir',
+                'cut', 'dial', 'all-close', 'all-close-unbounded'):
         p = subprocess.run(wrap() + [str(c.with_suffix('')), arm], capture_output=True, text=True, timeout=20)
         print(p.stdout.strip(), 'PASS' if p.returncode == 0 else 'FAIL', flush=True)
         if p.returncode:

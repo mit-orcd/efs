@@ -4614,8 +4614,10 @@ static int rpc_send_recv_dual_once(uint8_t type, const void *req, uint32_t req_l
         }
         unsigned long long t1 = prof ? rpc_prof_now_us() : 0;
         if (!conn || efs_conn_send_msg(conn, type, req, req_len) != 0) {
-            int closed = conn != NULL, again = closed && nid == lost;
-            lost = closed ? nid : 0;
+            /* A failed dial sent no copy: it leaves the count as it was. */
+            int again = conn && nid == lost;
+            if (conn)
+                lost = nid;
             if (conn)
                 efs_client_conn_drop(nid, conn);
             if (deadline_bounded || attempt + 1 < 16) {
@@ -4654,6 +4656,7 @@ static int rpc_send_recv_dual_once(uint8_t type, const void *req, uint32_t req_l
             char ident[64];
             free(payload);
             rpc_tl_lost++;
+            int cut = efs_client_conn_was_cut(nid, conn); /* the drop frees the slot */
             efs_client_conn_drop(nid, conn);
             if (deadline_bounded || attempt + 1 < 16) {
                 /* recv_ms is the configured bound and wait_ms what this
@@ -4663,9 +4666,9 @@ static int rpc_send_recv_dual_once(uint8_t type, const void *req, uint32_t req_l
                  * the 8 s budget had cut. */
                 int bound = recv_ms > 0 ? recv_ms : EFS_IO_TIMEOUT_MS;
                 unsigned long long waited = (rpc_prof_now_us() - t_recv) / 1000ull;
-                /* As the send branch above. A receive that ran into its bound or the
-                 * deadline is not a close: that member may still be running it. */
-                int closed = !rpc_past_deadline() && waited + 50u < (unsigned long long)bound;
+                /* As the send branch above. A wait that was cut, or ran into its bound or the
+                 * deadline, is not a close: that member may still run it. */
+                int closed = !cut && !rpc_past_deadline() && waited + 50u < (unsigned long long)bound;
                 int again = closed && nid == lost;
                 lost = closed ? nid : 0;
                 if (target || again) { target = 0; skip = nid; }
