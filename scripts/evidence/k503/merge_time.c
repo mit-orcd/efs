@@ -1,4 +1,5 @@
 /* K503: seconds an image export and a compaction take, inputs out of the page cache.
+ * and the most file descriptors the process had open meanwhile (sampled every millisecond).
  * usage: merge_time DIR FILES MIB_PER_FILE overlap(0|1). DIR is new, on a data volume. Built like a KV unit. */
 #include "efs/common.h"
 #include "efs/kv.h"
@@ -8,6 +9,7 @@
 #include <assert.h>
 #include <dirent.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
@@ -40,6 +42,37 @@ static void drop_cache(const char *dir)
     closedir(d);
 }
 
+static int sampling, fd_peak;
+
+static void *count_fds(void *arg)
+{
+    while (__atomic_load_n(&sampling, __ATOMIC_ACQUIRE)) {
+        DIR *d = opendir("/proc/self/fd");
+        int n = -1; /* opendir's own */
+        struct dirent *e;
+        assert(d);
+        while ((e = readdir(d)))
+            if (e->d_name[0] != '.')
+                n++;
+        closedir(d);
+        if (n > fd_peak)
+            fd_peak = n;
+        usleep(1000);
+    }
+    return arg;
+}
+
+static void sample(pthread_t *t, int on)
+{
+    __atomic_store_n(&sampling, on, __ATOMIC_RELEASE);
+    if (on) {
+        fd_peak = 0;
+        assert(!pthread_create(t, NULL, count_fds, NULL));
+    } else {
+        assert(!pthread_join(*t, NULL));
+    }
+}
+
 int main(int argc, char **argv)
 {
     assert(argc == 5);
@@ -66,14 +99,22 @@ int main(int argc, char **argv)
     struct efs_kv_lsm_view *v = NULL;
     assert(efs_kv_lsm_view_pin(kv, &v) == EFS_OK);
     drop_cache(store);
+    pthread_t fds;
+    sample(&fds, 1);
     double t = now();
     assert(efs_kv_lsm_view_export(v, efs_raft_shard_group(0), image) == EFS_OK);
     double ex = now() - t;
+    sample(&fds, 0);
+    int ex_fds = fd_peak;
     efs_kv_lsm_view_unpin(v);
     drop_cache(store);
+    sample(&fds, 1);
     t = now();
     assert(efs_kv_lsm_compact(kv) == EFS_OK);
-    printf("TIME files=%u mib=%s overlap=%u export=%.2f compact=%.2f\n", files, argv[3], overlap, ex, now() - t);
+    double cm = now() - t;
+    sample(&fds, 0);
+    printf("TIME files=%u mib=%s overlap=%u export=%.2f compact=%.2f export_fds=%d compact_fds=%d\n", files, argv[3],
+           overlap, ex, cm, ex_fds, fd_peak);
     efs_kv_lsm_close(kv);
     return 0;
 }
