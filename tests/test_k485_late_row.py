@@ -8,7 +8,9 @@ row's generation (7 'o', 600 'A', 700 'B', 900 'C'). "Late" is a hook inside the
 
 As in production and stubbed here: a PUT's landing writes the new object into the local row (put_row()).
 
-RED until the second cause is fixed; the two control-* cases pass.
+The fix: a commit stamps the row and sets its "pull first" bit, removals raise a floor per inode bucket, and a read
+sets its own unpublished bytes aside before its request takes a number. evicted-late must fail with the floor
+disabled (built a second time that way).
 
 usage: test_k485_late_row.py [case]   (all without an argument)
 """
@@ -49,19 +51,34 @@ def program():
     a = cut(text, 'static int efs_client_fetch_published_chunk_obs(')
     text = text.replace(a, '''static void (*during_fetch)(void);
 static uint8_t bytes_of(uint64_t g) { return g == 7 ? 'o' : g == 600 ? 'A' : g == 700 ? 'B' : g == 900 ? 'C' : '?'; }
-static int efs_client_fetch_published_chunk_obs(efs_ino_t i, uint32_t c, uint8_t *b, uint32_t n,
-                                                struct efs_chunk_entry *o, int *h) {
-    assert(export_chunk_copy(i, c, o) == 0);
-    *h = 1;
-    memset(b, bytes_of(o->generation), n);
-    if (during_fetch) { void (*f)(void) = during_fetch; during_fetch = 0; f(); }
+static int fetches;
+static void fetched(void) { fetches++; if (during_fetch) { void (*f)(void) = during_fetch; during_fetch = 0; f(); } }
+static int fetch_mapping(efs_ino_t i, uint32_t c, uint8_t *b, uint32_t n, const struct efs_chunk_entry *m, int pub) {
+    (void)i; (void)c; (void)pub;
+    memset(b, bytes_of(m->generation), n);
+    fetched();
     return EFS_OK;
 }
+static int fetch_published_once(efs_ino_t i, uint32_t c, uint8_t *b, uint32_t n, struct efs_chunk_entry *o, int *h) {
+    struct efs_chunk_entry e;
+    int have = export_chunk_copy(i, c, &e) == 0;
+    if (o) *o = e;
+    if (h) *h = have;
+    memset(b, have ? bytes_of(e.generation) : 0, n);
+    fetched();
+    return EFS_OK;
+}
+static int efs_client_fetch_published_chunk_obs(efs_ino_t, uint32_t, uint8_t *, uint32_t, struct efs_chunk_entry *, int *);
 ''')
+    old = 'static void efs_client_row_committed(efs_ino_t i, uint32_t c) { (void)i; (void)c; }'
+    assert text.count(old) == 1
+    text = text.replace(old, 'void efs_client_row_committed(efs_ino_t i, uint32_t c);')
     stubs = r'''
 static uint64_t reply_gen;
 static int reply_spans;
 static void (*during_rpc)(void);
+static int rpcs, rpc_fail;
+uint64_t efs_client_seq_next(void) { return ++g_seq; }
 struct efs_map_tag { int none; };
 static void efs_client_read_tag(efs_ino_t i, struct efs_map_tag *t) { (void)i; (void)t; }
 static void efs_client_read_tagged(const struct efs_map_tag *t, uint64_t snap) { (void)t; (void)snap; }
@@ -76,6 +93,9 @@ static void efs_dcache_yield_extra(efs_ino_t i, uint32_t c) { (void)i; (void)c; 
 /* GETCHUNKS: the reply is what the members held when the request arrived; the hook runs before it is applied. */
 static int efs_client_rpc_getchunks(efs_export_id_t e, efs_ino_t i, uint32_t ci, struct efs_chunk_rec *r, uint32_t *n) {
     (void)e;
+    rpcs++;
+    if (rpc_fail)
+        return rpc_fail;
     memset(r, 0, sizeof(*r));
     r->ino = i, r->chunk_index = ci, r->chunk_generation = reply_gen;
     if (reply_spans) {
@@ -91,11 +111,13 @@ static int efs_client_rpc_getchunks(efs_export_id_t e, efs_ino_t i, uint32_t ci,
     return EFS_OK;
 }
 '''
-    ops_part = cut(ops, 'int efs_client_set_chunk(') + 'static uint64_t g_map_snap;\n' + ''.join(cut(ops, h) for h in (
-        'static uint64_t map_snap_next(', 'static int chunk_rec_same_read(', 'static int chunk_rec_valid(',
-        'static uint64_t apply_chunk_recs(', 'static void map_snapshot(', 'static void map_drop_absent(')) + \
-        cut(ops, 'struct pull_absent {', '\n};\n') + ''.join(cut(ops, h) for h in (
-            'static void pull_absent_mark(', 'static uint32_t pull_group_end(', 'static int pull_chunks_range('))
+    floors = ops[ops.index('#define ROW_FLOORS'):ops.index('/* asked: the request')]
+    ops_part = 'static uint64_t row_floor(efs_ino_t ino);\n' + cut(ops, 'int efs_client_set_chunk(') + floors \
+        + 'static uint64_t g_map_snap;\n' + ''.join(cut(ops, h) for h in (
+            'static uint64_t map_snap_next(', 'static int chunk_rec_same_read(', 'static int chunk_rec_valid(',
+            'static uint64_t apply_chunk_recs(', 'static void map_snapshot(', 'static void map_drop_absent(',
+            'static void pull_absent_mark(', 'static uint32_t pull_group_end(', 'static int pull_chunks_range(',
+            'int efs_client_row_refresh(', 'int efs_client_pull_chunks_range_mine('))
     reader = r'''
 static int rdcache_acquire(efs_ino_t i, uint32_t c, uint8_t *b, uint32_t n, uint64_t *p) {
     (void)i; (void)c; (void)b; (void)n; (void)p; return 1; /* a miss, this reader fills it */
@@ -113,7 +135,10 @@ struct get_batch;
 ''' + cut(read, 'struct chunk_get_job {', '\n};\n') + r'''
 static int get_exact(struct chunk_get_job *j, uint32_t n) { (void)j; (void)n; assert(0); return -1; }
 static int efs_client_rpc_getattr(efs_export_id_t e, efs_ino_t i, struct efs_inode *r) { (void)e; (void)i; (void)r; return -1; }
-''' + cut(read, 'static void *chunk_get_worker(')
+''' + cut(write, 'int efs_dcache_own_aside(') + cut(write, 'void efs_dcache_aside_paint(') \
+        + cut(read, 'int efs_client_fetch_published_chunk_obs(').replace('int efs_client', 'static int efs_client', 1) \
+        + ''.join(cut(read, h) for h in ('static int export_row_absent(', 'static int chunk_overlay(',
+                                         'static void chunk_get_local(', 'static void *chunk_get_worker('))
     main = r'''
 static uint8_t out[CS];
 static void put_row(uint64_t g) { /* dcache_put_now_budgeted(): the landed object goes into the local row */
@@ -168,6 +193,13 @@ static int expect(const char *what, uint32_t off, uint32_t len, uint8_t v) {
         }
     return 0;
 }
+/* what the evictor, a truncate or a rename does to the row */
+static void evict(void) {
+    efs_export_drop_chunk(&g_client.export, 7, 0);
+    efs_client_row_floor_raise(7);
+}
+static void evict_then_newer(void) { evict(); pull(600); }
+static int row_gone(void) { struct efs_chunk_entry e; return export_chunk_copy(7, 0, &e) != 0; }
 static void second_write_and_commit(void) {
     written('B', 700);
     commit();
@@ -224,6 +256,52 @@ int main(int argc, char **argv) {
         reader();
         return expect(t, 0, 4096, 'P');
     }
+    if (!strcmp(t, "evicted-late")) { /* evicted, re-created by a newer reply, then the old reply arrives */
+        written('A', 600);
+        during_rpc = commit;
+        pull(7); /* leaves the commit done */
+        during_rpc = evict_then_newer;
+        pull(7);
+        if (row_gen() != 600)
+            return printf("  FAIL %s: the late reply was installed, row %llu\n", t, (unsigned long long)row_gen()), 1;
+        reader();
+        return expect(t, 0, CS, 'A');
+    }
+    if (!strcmp(t, "floor-always")) { /* a removal during the reader's own request: one request, no row, new bytes */
+        written('A', 600);
+        commit();
+        evict();
+        static struct efs_chunk_entry mine[1];
+        uint64_t hits = 0;
+        uint8_t *aside = NULL;
+        reply_gen = 600, rpcs = 0;
+        during_rpc = evict;
+        assert(efs_client_pull_chunks_range_mine(7, 0, 1, 0, 1, mine, &hits) == EFS_OK);
+        assert(hits == 1 && row_gone() && rpcs == 1);
+        struct chunk_get_job j = { .ino = 7, .ci = 0, .chunk = out, .mine = &mine[0], .aside = aside };
+        chunk_get_worker(&j);
+        assert(j.rc == EFS_OK && rpcs == 1 && row_gone());
+        return expect(t, 0, CS, 'A');
+    }
+    if (!strncmp(t, "fail-", 5)) { /* the forced pull fails: the error, never the row from before the commit */
+        written('A', 600);
+        commit_and_trim();
+        rpc_fail = EFS_ERR_BUSY, fetches = 0;
+        int rc;
+        if (!strcmp(t, "fail-read")) {
+            struct chunk_get_job j = { .ino = 7, .ci = 0, .have_ce = 1, .chunk = out };
+            chunk_get_worker(&j);
+            rc = j.rc;
+        } else { /* the flush's and a partial write()'s base fetch */
+            struct efs_chunk_entry obs;
+            int have = 0;
+            rc = efs_client_fetch_published_chunk_obs(7, 0, out, CS, !strcmp(t, "fail-flush-base") ? &obs : NULL,
+                                                      &have);
+        }
+        if (rc != EFS_ERR_BUSY || fetches)
+            return printf("  FAIL %s: rc=%d, %d fetches\n", t, rc, fetches), 1;
+        return 0;
+    }
     if (!strcmp(t, "control-unreported")) { /* no commit yet: the entry still serves over the late old row */
         written('A', 600);
         pull(7);
@@ -243,8 +321,14 @@ int main(int argc, char **argv) {
     return text + stubs + ops_part + reader + main
 
 
-CASES = ['before-answer', 'late-reply', 'two-commits', 'trimmed', 'commit-in-fetch', 'control-unreported',
-         'control-newer']
+CASES = ['before-answer', 'late-reply', 'two-commits', 'trimmed', 'commit-in-fetch', 'evicted-late', 'floor-always',
+         'fail-read', 'fail-flush-base', 'fail-write-base', 'control-unreported', 'control-newer']
+
+# condition 1: own bytes are set aside before the request that may answer them takes its number
+run = cut(read, 'static int client_read_run(')
+assert run.index('efs_dcache_own_aside(') < run.index('efs_client_pull_chunks_range_mine(ino, miss0'), 'order'
+worker = cut(read, 'static void *chunk_get_worker(')
+assert worker.index('efs_dcache_own_aside(') < worker.index('chunk_get_local('), 'order'
 
 with tempfile.TemporaryDirectory(prefix='efs-k485-row-') as d:
     d = Path(d)
@@ -254,11 +338,23 @@ with tempfile.TemporaryDirectory(prefix='efs-k485-row-') as d:
                               'uint64_t efs_setting_u64() { return 0; }\nvoid efs_telemetry_log() {}\n'
                               'int efs_pack_ref_encode() { abort(); }\nint efs_pack_ref_decode() { abort(); }\n')
     exe = str(d / 'test')
-    subprocess.run(['cc'] + cflags() + ['-std=gnu11', '-D_GNU_SOURCE', '-Wall', '-Wno-unused-function', '-Werror=implicit',
-                    '-pthread', '-I' + str(root / 'include'), '-I' + str(root / 'src/common'), str(d / 'test.c'),
-                    str(d / 'glue.c'), str(root / 'src/meta/metadata.c'), str(root / 'src/common/common.c'), '-o', exe],
-                   check=True)
+    def build(src, out):
+        return ['cc'] + cflags() + ['-std=gnu11', '-D_GNU_SOURCE', '-Wall', '-Wno-unused-function',
+                                    '-Werror=implicit', '-pthread', '-I' + str(root / 'include'),
+                                    '-I' + str(root / 'src/common'), src, str(d / 'glue.c'),
+                                    str(root / 'src/meta/metadata.c'), str(root / 'src/common/common.c'), '-o', out]
+    subprocess.run(build(str(d / 'test.c'), exe), check=True)
     bad = 0
+    if not sys.argv[1:]:
+        floor = 'return g_row_floor[ino % ROW_FLOORS];'
+        text = (d / 'test.c').read_text()
+        assert text.count(floor) == 1
+        (d / 'nofloor.c').write_text(text.replace(floor, 'return 0;'))
+        subprocess.run(build(str(d / 'nofloor.c'), str(d / 'nofloor')), check=True)
+        r = subprocess.run(wrap() + [str(d / 'nofloor'), 'evicted-late'], capture_output=True, text=True, timeout=60)
+        print('K485 late row evicted-late with the floor disabled: %s' % ('red as required' if r.returncode == 1 else
+                                                                       'FAIL (rc=%d)' % r.returncode))
+        bad |= r.returncode != 1
     for case in sys.argv[1:] or CASES:
         r = subprocess.run(wrap() + [exe, case], capture_output=True, text=True, timeout=60)
         print('\n'.join(x for x in r.stdout.splitlines() if 'span PUT' not in x))

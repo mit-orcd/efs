@@ -350,7 +350,7 @@ static uint64_t apply_chunk_recs(efs_ino_t lock_ino, const struct efs_chunk_rec 
     for (uint32_t i = 0; i < n; i++) {
         struct efs_chunk_entry old;
         int have = efs_export_get_chunk(&g_client.export, recs[i].ino, recs[i].chunk_index, &old) == EFS_OK;
-        uint64_t floor = g_row_floor[recs[i].ino % ROW_FLOORS];
+        uint64_t floor = row_floor(recs[i].ino);
         if (asked < (have ? old.own_seq : floor)) {
             if (ab && ab->refused && recs[i].chunk_index >= ab->rbase && recs[i].chunk_index < ab->rend) {
                 chunk_rec_entry(&ab->refused[recs[i].chunk_index - ab->rbase], &recs[i]);
