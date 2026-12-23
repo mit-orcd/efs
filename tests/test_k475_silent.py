@@ -111,7 +111,8 @@ int main(void)
     /* sent and being imported: its own state; stalled only once the replies stop too */
     base(); P(0, 1).image = 3; P(0, 1).match_age = 3; P(0, 2).image = 3; P(0, 2).match_age = LIM;
     status_voter_states(r, 3, 0, &h);
-    assert(h.importing[0] == 2 && h.stalled[0] == 4 && !h.receiving[0] && !h.silent[0] && !h.stuck[0]);
+    assert(h.importing[0] == 2 && h.import_stalled[0] == 4 && !h.stalled[0] && !h.receiving[0] && !h.silent[0] &&
+           !h.stuck[0]);
     /* a full member never drops off the state line, and never hides a worse state */
     assert(!strcmp(status_state_line(0, 0, 0, 2), "FULL") && !status_full_note(0, 0, 0, 2)[0]);
     assert(!strcmp(status_state_line(0, 1, 0, 2), "DEGRADED") && !strcmp(status_full_note(0, 1, 0, 2), ", FULL"));
@@ -175,6 +176,14 @@ int main(void)
     role = EFS_RAFT_LEADER; img[1] = 3; ack[1] = UINT64_MAX; age[1] = 3;
     host_silent_log(&host, 0); assert(!host.silent_logged[0] && !host.stuck_logged[0]);
     img[1] = 0; ack[1] = 6; age[1] = UINT64_MAX;
+    /* a stalled transfer and a stalled import: each logged once under the words status prints, and once back */
+    role = EFS_RAFT_LEADER;
+    for (int k = 2; k <= 3; k++) {
+        img[1] = k; age[1] = 500; ack[1] = UINT64_MAX;
+        host_silent_log(&host, 0); host_silent_log(&host, 0); assert(host.stuck_logged[0] == 2);
+        img[1] = 0; age[1] = UINT64_MAX; ack[1] = 6;
+        host_silent_log(&host, 0); host_silent_log(&host, 0); assert(!host.stuck_logged[0]);
+    }
     /* the packer: a new leader's unheard voter is not quiet for one election timeout; a stale one is at once */
     role = EFS_RAFT_LEADER; host.running = 1; pthread_mutex_init(&host.mu, NULL); g_host = &host;
     for (int p = 0; p < 8; p++) ack[p] = 6;
@@ -209,7 +218,11 @@ with tempfile.TemporaryDirectory() as d:
     lines = [l for l in out.stderr.splitlines() if l.startswith('raft-host: group')]
     lines, removed = lines[:5], lines[5:]
     assert removed == ['raft-host: group 0: voter node 2 is silent (no answer for 2 s or more)',
-                       'raft-host: group 0: voter node 3 stores nothing (no progress for 2 s or more)'], removed
+                       'raft-host: group 0: voter node 3 stores nothing (no progress for 2 s or more)',
+                       'raft-host: group 0: voter node 2: Receiving an image, stalled (no progress for 2 s or more)',
+                       'raft-host: group 0: voter node 2 stores again',
+                       'raft-host: group 0: voter node 2: Importing an image, stalled (no progress for 2 s or more)',
+                       'raft-host: group 0: voter node 2 stores again'], removed
     assert lines == ['raft-host: group 0: voter node 2 is silent (no answer for 2 s or more)',
                      'raft-host: group 0: voter node 2 answers again',
                      'raft-host: group 0: voter node 3 stores nothing (no progress for 2 s or more)',
