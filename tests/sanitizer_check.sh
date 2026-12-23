@@ -209,6 +209,7 @@ k474_model_unit|tests/test_k474_model_unit.py
 k474_nomem_unit|tests/test_k474_nomem_unit.py
 k474_bound_unit|tests/test_k474_bound_unit.py
 k171_setattr_wait|tests/test_k171_setattr_wait.py
+k465_read_cap|tests/test_k465_read_cap.py
 k410_setattr_busy|tests/test_k410_setattr_busy.py
 k165_report_wait|tests/test_k165_report_wait.py
 k171_fixture_barrier|tests/test_k171_fixture_barrier.py
@@ -401,6 +402,7 @@ k474_model_unit|tests/test_k474_model_unit.py
 k474_nomem_unit|tests/test_k474_nomem_unit.py
 k474_bound_unit|tests/test_k474_bound_unit.py
 k171_setattr_wait|tests/test_k171_setattr_wait.py
+k465_read_cap|tests/test_k465_read_cap.py
 k410_setattr_busy|tests/test_k410_setattr_busy.py
 k165_report_wait|tests/test_k165_report_wait.py
 k171_fixture_barrier|tests/test_k171_fixture_barrier.py
