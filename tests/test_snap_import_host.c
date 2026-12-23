@@ -268,10 +268,28 @@ static int peer_apply(void *app, uint64_t index, uint64_t term, const uint8_t *c
     (void)app; (void)index; (void)term; (void)cmd; (void)len;
     return EFS_OK;
 }
+static struct efs_raft_host *flush_host;  /* off the pump, the flush holds neither lock the pump takes */
 int __real_fsync(int);
+static int is_part(int fd)
+{
+    char link[64], to[EFS_TEST_PATH + 64];
+    ssize_t n;
+
+    snprintf(link, sizeof(link), "/proc/self/fd/%d", fd);
+    n = readlink(link, to, sizeof(to));
+    return n > 5 && memcmp(to + n - 5, ".part", 5) == 0;
+}
 int __wrap_fsync(int fd)
 {
-    if (on_pump) {
+    if (flush_host && !on_pump && is_part(fd)) {
+        pthread_mutex_t *mu[2] = {&flush_host->mu, &flush_host->snap_mu};
+
+        for (int i = 0; i < 2; i++) {
+            CHECK(pthread_mutex_trylock(mu[i]) == 0, "the image is flushed holding no lock the pump takes");
+            pthread_mutex_unlock(mu[i]);
+        }
+    }
+    if (on_pump && is_part(fd)) {
         on_pump = 0;
         pump_stuck = 1;
         for (int t = 0; t < PART_FSYNC_TICKS; t++) {
@@ -307,6 +325,7 @@ static void test_led_group_keeps_its_leader(void)
     term = efs_raft_term(peer[0]);
 
     fixture_make(&f);
+    flush_host = f.h;
     on_pump = 1;
     rc = send_chunk(&f);            /* the final chunk, on the pump */
     on_pump = 0;
@@ -318,6 +337,7 @@ static void test_led_group_keeps_its_leader(void)
     CHECK(efs_raft_role(peer[0]) == EFS_RAFT_LEADER && efs_raft_term(peer[0]) == term,
           "the group this member leads keeps its leader across the final chunk");
     CHECK(drive(&f, 8) == EFS_OK && converged(&f), "the import converges");
+    flush_host = NULL;
     fixture_free(&f);
     for (int i = 0; i < 3; i++) {
         efs_raft_free(peer[i]);
