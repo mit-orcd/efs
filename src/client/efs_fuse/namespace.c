@@ -265,7 +265,7 @@ again: /* K406: the name answered EXIST and was gone at the lookup: a new create
                     efs_pending_create_free(pending_create);
                 }
             }
-            return fuse_stat_errno_create(hrc, "open-acquire", parent.ino, name);
+            return fuse_open_step_errno(hrc, "open-acquire", parent.ino, name);
         }
         if(pending_create) {
             /* Stage only after the open owner pins the committed empty row.
@@ -276,13 +276,13 @@ again: /* K406: the name answered EXIST and was gone at the lookup: a new create
             if(stage_rc!=EFS_OK) {
                 (void)efs_open_attach_delegation(ino, fi); /* D83: rights the open step gave go back with the release */
                 (void)efs_fuse_release_ino(ino,fi);
-                return fuse_stat_errno_create(stage_rc, "stage-open", parent.ino, name);
+                return fuse_open_step_errno(stage_rc, "stage-open", parent.ino, name);
             }
         }
         hrc = efs_open_attach_delegation(ino, fi);
         if (hrc != EFS_OK) {
             (void)efs_fuse_release_ino(ino, fi);
-            return fuse_stat_errno_create(hrc, "delegation", parent.ino, name);
+            return fuse_open_step_errno(hrc, "delegation", parent.ino, name);
         }
     } else if(pending_create)efs_pending_create_settle(pending_create,end);
     if (out_ino)

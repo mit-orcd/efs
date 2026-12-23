@@ -40,7 +40,7 @@ static gid_t captured_gid;
 static struct {uint64_t export_id;} g_client={1};
 struct request {struct efs_inode inode;int complete,result,attempted,revoked,active;uint64_t generation;struct {struct {struct {uint64_t seq;} id;} q;} wire;};
 struct efs_pending_create {struct request request;};
-static int open_acquired,stage_rc,releases;
+static int open_acquired,stage_rc,acq_rc,deleg_rc,releases;
 static int check_dir_wx(const struct efs_inode *p){(void)p;return 0;}
 static int efs_client_stat_refresh(efs_ino_t ino,struct efs_inode *p){memset(p,0,sizeof(*p));p->ino=ino;p->mode=parent_mode;p->gid=3001;return EFS_OK;}
 static int slot_rc;static uint64_t slot_deadline;
@@ -68,13 +68,13 @@ static void efs_file_close(struct fuse_file_info *fi){(void)fi;}
 static void fuse_fi_direct_io(struct fuse_file_info *fi){(void)fi;}
 static int efs_open_acquire_fileid(efs_ino_t ino,uint64_t gen){(void)ino;(void)gen;return EFS_OK;}
 static int efs_open_attach_delegation(efs_ino_t ino,struct fuse_file_info *fi)
-{ assert(ino==42 && fi && open_acquired); return EFS_OK; }
-static int efs_open_acquire_created(efs_ino_t ino,uint64_t gen,uint64_t token,int *handoff){(void)ino;(void)gen;(void)token;*handoff=1;open_acquired=1;return EFS_OK;}
+{ assert(ino==42 && fi && open_acquired); return deleg_rc; }
+static int efs_open_acquire_created(efs_ino_t ino,uint64_t gen,uint64_t token,int *handoff){(void)ino;(void)gen;(void)token;if(acq_rc)return acq_rc;*handoff=1;open_acquired=1;return EFS_OK;}
 static int efs_client_create_result(efs_ino_t p,const char *name,mode_t mode,uid_t uid,gid_t gid,int flags,efs_ino_t *out){(void)p;(void)name;(void)flags;capture(mode,uid,gid);if(create_rc)return create_rc;*out=42;return EFS_OK;}
 static int efs_client_create_result_inode(efs_ino_t p,const char *name,mode_t mode,uid_t uid,gid_t gid,int flags,efs_ino_t *out,struct efs_inode *created){int rc=efs_client_create_result(p,name,mode,uid,gid,flags,out);if(created){memset(created,0,sizeof(*created));if(!rc){created->ino=*out;created->mode=mode;created->uid=uid;created->gid=gid;}}return rc;}
 static int efs_client_symlink_result(efs_ino_t p,const char *name,const uint8_t *target,uint32_t len,uid_t uid,gid_t gid,efs_ino_t *out){(void)p;(void)name;assert(len&&len<EFS_MAX_PATH&&!memchr(target,0,len));capture(S_IFLNK|0777,uid,gid);symlink_calls++;if(symlink_rc)return symlink_rc;*out=42;return EFS_OK;}
 static int efs_client_rpc_readlink(uint64_t ex,efs_ino_t ino,uint8_t *target,uint32_t *length){assert(ex==1&&ino==42&&*length>=4095);if(readlink_rc)return readlink_rc;memset(target,'t',4095);*length=4095;return EFS_OK;}
-''' + '\n'.join(fn(n) for n in ['efs_create_credentials','efs_rc_to_errno','fuse_stat_errno','fuse_create_eio_note','fuse_stat_errno_create','fuse_create_errno','fuse_create_wait_errno','k406_unfound_log','efs_fuse_create_at','efs_fuse_mkdir_at','efs_fuse_symlink_at','efs_fuse_readlink_ino']) + r'''
+''' + '\n'.join(fn(n) for n in ['efs_create_credentials','efs_rc_to_errno','fuse_stat_errno','fuse_create_eio_note','fuse_stat_errno_create','fuse_open_step_errno','fuse_create_errno','fuse_create_wait_errno','k406_unfound_log','efs_fuse_create_at','efs_fuse_mkdir_at','efs_fuse_symlink_at','efs_fuse_readlink_ino']) + r'''
 static void check_all(int setgid,int context){
  parent_mode=S_IFDIR|0777|(setgid?S_ISGID:0);has_context=context;
  gid_t expected_gid=setgid?3001:(context?2001:0);uid_t expected_uid=context?1001:0;
@@ -97,7 +97,10 @@ int main(void){
  slot_rc=EFS_ERR_NOMEM;deadline=0;
  assert(efs_fuse_create_at(1,"no-memory",0640,NULL,&ino,NULL)==-ENOMEM&&slot_deadline==30000&&!deadline&&ino==999);
  slot_rc=0;
- stage_rc=EFS_ERR_BUSY;assert(efs_fuse_create_at(1,"stage-refused",0640,&fi,&ino,NULL)==-EBUSY&&releases==1&&!open_acquired);stage_rc=0;
+ stage_rc=EFS_ERR_BUSY;assert(efs_fuse_create_at(1,"stage-refused",0640,&fi,&ino,NULL)==-EIO&&releases==1&&!open_acquired);stage_rc=0;
+ /* K470: the file exists once created, so a later step of the open that gets no answer is EIO, never EBUSY. */
+ acq_rc=EFS_ERR_BUSY;assert(efs_fuse_create_at(1,"acquire-busy",0640,&fi,&ino,NULL)==-EIO&&!open_acquired);acq_rc=0;
+ deleg_rc=EFS_ERR_BUSY;assert(efs_fuse_create_at(1,"delegation-busy",0640,&fi,&ino,NULL)==-EIO&&releases==2&&!open_acquired);deleg_rc=0;
  int errors[]={EFS_ERR_QUOTA,EFS_ERR_NOMEM,EFS_ERR_BUSY,EFS_ERR_NET,EFS_ERR_IO};
  int expected[]={-ENOSPC,-ENOMEM,-EBUSY,-EIO,-EIO};
  for(unsigned i=0;i<sizeof(errors)/sizeof(errors[0]);i++) {

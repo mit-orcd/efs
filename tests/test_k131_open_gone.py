@@ -14,7 +14,7 @@ def function(name):
     return s[m.start():s.index('\n}', m.end()) + 2]
 run = s[s.index('static int efs_fuse_open_ino_run('):]
 run = run[:run.index('\n}\n')]
-assert 'open_gone_errno(lrc)' in run and 'open_gone_errno(hrc)' in run, 'both OPEN NOT_FOUND sites'
+assert 'open_gone_errno(lrc, ' in run and 'open_gone_errno(hrc, ' in run, 'both OPEN NOT_FOUND sites'
 assert 'return trc == -ENOENT ? -ESTALE : trc;' in run, 'O_TRUNC step: removed inode re-walks'
 assert 'fuse_stat_errno(lrc)' not in run and 'fuse_stat_errno(hrc)' not in run
 lk = s[s.index('int efs_fuse_lookup_at('):]
@@ -24,14 +24,18 @@ assert 'int e = fuse_stat_errno(rc);' in function('fuse_stat_errno_create'), 'th
 src = r'''
 #include <assert.h>
 #include <errno.h>
+#include <stdint.h>
+#include <stdio.h>
+typedef uint64_t efs_ino_t;
 enum {EFS_OK=0,EFS_ERR_ACCES=1,EFS_ERR_BUSY=2,EFS_ERR_NOT_PRIMARY=3,EFS_ERR_NOT_FOUND=4,EFS_ERR_NOMEM=5,
       EFS_ERR_EXIST=6,EFS_ERR_NAMETOOLONG=7,EFS_ERR_IO=8,EFS_ERR_QUOTA=9};
 ''' + function('fuse_stat_errno') + '\n' + function('open_gone_errno') + r'''
 int main(void) {
  assert(fuse_stat_errno(EFS_ERR_NOT_FOUND) == -ENOENT);   /* missing name: ENOENT */
- assert(open_gone_errno(EFS_ERR_NOT_FOUND) == -ESTALE);   /* vanished inode: ESTALE */
- assert(open_gone_errno(EFS_ERR_ACCES) == -EACCES && open_gone_errno(EFS_ERR_IO) == -EIO);
- assert(open_gone_errno(EFS_ERR_BUSY) == -EBUSY && open_gone_errno(EFS_OK) == 0);
+ assert(open_gone_errno(EFS_ERR_NOT_FOUND, 42) == -ESTALE);   /* vanished inode: ESTALE */
+ assert(open_gone_errno(EFS_ERR_ACCES, 42) == -EACCES && open_gone_errno(EFS_ERR_IO, 42) == -EIO);
+ assert(open_gone_errno(EFS_ERR_BUSY, 42) == -EIO && open_gone_errno(EFS_OK, 42) == 0); /* K470: open() has no EBUSY */
+ assert(open_gone_errno(EFS_ERR_NOT_PRIMARY, 42) == -EIO);
  assert(fuse_stat_errno(EFS_ERR_QUOTA) == -ENOSPC);        /* full store: ENOSPC, not EIO (K176) */
  return 0;
 }

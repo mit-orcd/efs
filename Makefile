@@ -858,6 +858,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_virtual_export_handles.py
 	python3 tests/test_fuse_open_reply.py
 	python3 tests/test_k131_open_gone.py
+	python3 tests/test_k470_open_real.py
 	python3 tests/test_k159_lookup_replaced.py
 	python3 tests/test_k159_lease_intent_wait.py
 	python3 tests/test_k159_lookup_pin.py

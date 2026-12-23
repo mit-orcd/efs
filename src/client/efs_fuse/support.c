@@ -1264,3 +1264,15 @@ int fuse_stat_errno_create(int rc, const char *stage, efs_ino_t parent, const ch
         fuse_create_eio_note(stage, parent, name, "efs_rc", rc);
     return e;
 }
+
+/* K470: a step of open(O_CREAT) after the create applied. Linux lists no EBUSY for open(): a step that
+ * used up its wait is EIO, with the line. */
+int fuse_open_step_errno(int rc, const char *stage, efs_ino_t parent, const char *name)
+{
+    int e = fuse_stat_errno(rc);
+    if (e == -EBUSY)
+        e = -EIO;
+    if (e == -EIO)
+        fuse_create_eio_note(stage, parent, name, "efs_rc", rc);
+    return e;
+}
