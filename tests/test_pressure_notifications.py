@@ -7,6 +7,7 @@ producer rendezvous before the atomic mutex release; no timing-based sleeps.
 from pathlib import Path
 import os, re, shlex, subprocess, tempfile
 import csrc
+from sanitize_env import cflags, wrap, timeout
 fuse=csrc.module("efs_fuse")
 def fn(name):
     m=re.search(r"^(?:static )?int "+name+r"\([^;]+?\)\n\{",fuse,re.M)
@@ -71,7 +72,7 @@ static void *waiter(void *unused){
  pthread_cleanup_push(efs_buf_pressure_end,&w);
  uint64_t end=ms()+2000;int rc=efs_buf_pressure_wait(end);
  assert(rc==EFS_OK&&ms()<end); /* woken: at its end a latched notification answers OK too */
- woke=1;pthread_testcancel();
+ __atomic_store_n(&woke,1,__ATOMIC_RELAXED);pthread_testcancel(); /* eight contenders store it */
  if(compete){
   int admitted=efs_buf_reserve_request(g_hard,4096)==EFS_OK;
   pthread_mutex_lock(&test_mu);winners+=admitted;arrived++;
@@ -178,5 +179,8 @@ int main(void){
 '''
 with tempfile.TemporaryDirectory(prefix='efs-pressure-notify-') as d:
     p=Path(d)/'t.c';p.write_text(code)
-    subprocess.run(shlex.split(os.environ.get('CC','cc'))+shlex.split(os.environ.get('EXTRA_CFLAGS',''))+['-std=gnu11','-Wall','-Wextra','-Werror','-pthread','-I'+str(root),'-I'+str(root/'include'),str(p),'-o',str(p.with_suffix(''))],check=True)
-    subprocess.run([str(p.with_suffix(''))],check=True,timeout=15)
+    cc=shlex.split(os.environ.get('CC','cc'))
+    # gcc's TSan does not model bufpool.c's fences (they are K153's) and says so.
+    gcc=[] if 'clang' in subprocess.run(cc+['--version'],capture_output=True,text=True).stdout else ['-Wno-tsan']
+    subprocess.run(cc+shlex.split(os.environ.get('EXTRA_CFLAGS',''))+gcc+cflags()+['-std=gnu11','-Wall','-Wextra','-Werror','-pthread','-I'+str(root),'-I'+str(root/'include'),str(p),'-o',str(p.with_suffix(''))],check=True)
+    subprocess.run(wrap()+[str(p.with_suffix(''))],check=True,timeout=timeout(15))
