@@ -116,18 +116,18 @@ int main(void){
  assert(!calls&&sleeps==41&&now==31000&&paused_ms[40]==450); /* D64: ends at 30 s, the last pause clipped to it */
  printf("K387 metadata: pauses ms:");for(unsigned i=0;i<sleeps;i++)printf(" %u",paused_ms[i]);printf("\n");
  /* The clip cannot turn the end into a fast loop, whatever is left there: sweep the cost of a try so that the last
-  * pause is clipped to every few-ms remainder. */
+  * pause is clipped to short remainders. */
  unsigned worst=0,shortest=1000;
  for(cost_ms=0;cost_ms<=40;cost_ms++){
   reset();full_until=now+600000;late_tries=0;
   assert(rpc_send_recv_shard(0,EFS_MSG_INODE_GETATTR,NULL,0,EFS_MSG_INODE_GETATTR_REPLY,&route_reply,sizeof(route_reply),0,NULL)==EFS_ERR_NET);
-  assert(sleeps<128&&now>=31000&&now<=31000+2*cost_ms);
+  assert(sleeps<128&&now>=31000&&now<=31000+800+2*cost_ms); /* a try past the end is followed by one more pause */
   if(late_tries>worst)worst=late_tries;
   if(paused_ms[sleeps-1]<shortest)shortest=paused_ms[sleeps-1];
  }
  cost_ms=0;
  printf("K387 metadata: 41 costs of a try: at most %u tries in the last second, shortest last pause %u ms\n",worst,shortest);
- assert(worst<=3&&shortest>=1);
+ assert(worst<=2&&shortest>=1);
  reset();full_until=now+20000; /* a voter has room again after 20 s: the same call succeeds */
  assert(rpc_send_recv_shard(0,EFS_MSG_INODE_GETATTR,NULL,0,EFS_MSG_INODE_GETATTR_REPLY,&route_reply,sizeof(route_reply),0,NULL)==EFS_OK);
  printf("K387 metadata: a voter has room after 20 s: ok after %llu ms, %u pauses\n",(unsigned long long)(now-1000),sleeps);

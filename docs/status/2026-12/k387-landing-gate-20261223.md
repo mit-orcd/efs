@@ -158,7 +158,7 @@ Not run: RDMA, POSIX suites (the 1.0.1 gate's), a `make -i test` on a later `dev
   case where the voters are full for 3 s is unchanged (success after 3.15 s).
   The program gets `EIO`, never `EBUSY`. Pauses: 50, 100, 200, 400, then 800 ms 36 times and 450 ms, 30.0 s in all. Before fable's
   second ruling the last pause ran past the end (30.35 s): `rpc_writer_retry_pause` now clips a pause to the wait scope's
-  absolute end, for K465's calls too, and does not pause at all once it has passed. A voter with room again after 20 s: the same call succeeds at
+  absolute end, for K465's calls too. A voter with room again after 20 s: the same call succeeds at
   20.75 s. The `node-full:` line now says "at its connection limit or restarting" (message text only);
   `test_node_waiter_cut.py` asserts it.
 - Harnesses adapted: that test, `test_node_waiter_cut.py` (one `efs_wait_cancelled`), `test_k465_long_listing.py` (a stub for
@@ -188,14 +188,18 @@ Not run: RDMA, POSIX suites (the 1.0.1 gate's), a `make -i test` on a later `dev
 
 ## What the clipped pause reaches (`rpc_writer_retry_pause`, every retry pause of the client)
 
-The end of a thread's wait scope is now treated like a thread deadline: a pause is clipped to it, and past it the pause
-returns at once with `BUSY`, so the caller stops. Scopes entered with the thread deadline behave as before. Newly bounded:
-metadata reads with K465's own end (`stat()`, lookup, `readlink()`, `getxattr()`, `listxattr()`) and `getchunks` by file
-id; the resends of `chmod()`, `chown()`, `utimensat()` (K410's per-send scope); append reserve and idle publish;
-delegation attribute steps and open attach with their own end; write-back, replay and PUT-pool jobs that carry one. No
-caller ignores the refusal except the K410 resend loop, which ends on `efs_wait_over()`. At the end of a call there is no
-fast loop: `test_metadata_retry_budget.py` sweeps the cost of a try from 0 to 40 ms and finds at most 2 tries in the last
-second and no sleep under 10 ms. Sanitizer entry for `progress.c`: `k171_progress`.
+A pause is clipped to what is left of the thread's wait-scope end, when that end is absolute and not yet passed. Scopes
+entered with the thread deadline behave as before. Newly clipped: metadata reads with K465's own end (`stat()`, lookup,
+`readlink()`, `getxattr()`, `listxattr()`) and `getchunks` by file id; the resends of `chmod()`, `chown()`, `utimensat()`;
+append reserve and idle publish; delegation attribute steps and open attach with their own end; write-back, replay and
+PUT-pool jobs that carry one. No fast loop at the end: `test_metadata_retry_budget.py` sweeps the cost of a try from 0 to
+40 ms and counts the tries in the last second.
+
+**Left open:** when a try itself runs past the end there is nothing to clip to, and one more pause (at most 800 ms) follows
+before the call returns (31.8 s with 11 ms tries in the sweep). Making the pause refuse there was tried and dropped: it
+turns `getchunks` on a silent cluster from `EIO` into `EBUSY` (`test_k465_read_cap.py`).
+
+Sanitizer entry for `progress.c`: `k171_progress`.
 
 ## Two-copy chunks in the restart round, head against trial (Dec 23, fstor007, alternating, three rounds each)
 
