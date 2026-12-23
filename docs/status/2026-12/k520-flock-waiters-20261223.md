@@ -164,13 +164,18 @@ With the change, three rounds of each form, 9 of 9: every unlock returns 0,
 all 16 waiters are granted and unlock, each with return 0, none before the
 holders began to unlock and no two holding `x` at once; the last is done about
 1.6 s after the holders unlock; `h` takes all six files. With the members
-killed, no waiter returned before the unlocks.
+killed and restarted, no waiter returned before the unlocks. The connections did
+drop: the mount logs of the three rounds hold 32, 32 and 16 lines
+`retry type=85 ... why=recv`, the other two forms none. The network was not cut
+in any other way.
 
 Devel `b9af23d8f`, one round of the first two forms: the five unrelated unlocks
 return `EAGAIN` as well, and so do the holders of `x`. The waiters give up or
 are granted over the following minutes (10 and 6 of 16 granted, the last after
 186 s and 123 s; 2 and 1 had not returned when the cell stopped waiting). `h`
-could take all six files at the end.
+could take all six files at the end, while every process was still alive: a
+process told `EAGAIN` by `LOCK_UN` no longer holds its lock later. That is
+devel's behaviour, not the change's.
 
 No process held a lock that it had not been told of, in either tree.
 
@@ -191,9 +196,9 @@ No process held a lock that it had not been told of, in either tree.
 
 | Holder on the same mount, waiting | call: devel / change | one waiter has the lock: devel / change |
 |---|---|---|
-| 16, `LOCK_UN` | `EAGAIN` / 0 | never in 10 s / 21 to 33 ms |
-| 16, `close()` or exit, no `LOCK_UN` | returns / returns | never / 18 to 45 ms |
-| 17 or 20 callers, each of the three | as with 16 | never / 3 to 51 ms |
+| 16, `LOCK_UN` | `EAGAIN` / 0 | not within 10 s / 21 to 33 ms |
+| 16, `close()` or exit, no `LOCK_UN` | returns / returns | not within 10 s / 18 to 45 ms |
+| 17 or 20 callers, each of the three | as with 16 | not within 10 s / 3 to 51 ms |
 | 1, after 15 locks of a free file (wait numbers used up) | 0 / 0 | at most 47 ms / 49 ms |
 
 Both calls return in 5 ms or less. The 1 or 4 callers past 16 get `EAGAIN` as
@@ -209,9 +214,18 @@ wait window and is not a red case.
   or aborted line in either.
 - Again at `cd8068d44` under `sanitizer_check.sh tsan` and `asan`:
   `open_interface`, `k170_open_flush`, `k171_append_handoff`,
-  `k226_record_lock_release`; and run directly under both:
-  `test_u4_wait_close`, `test_k150_collector`, `test_open_lease`. All pass. No
-  sanitizer list entry changes.
+  `k226_record_lock_release`, and `test_u4_wait_close` run directly with
+  `EFS_TEST_TSAN=1` and `EFS_TEST_SANITIZE=1`. All pass. `test_k150_collector`
+  and `test_open_lease` also slice `open.c`; they read neither switch, so they
+  passed as plain builds only. No sanitizer list entry changes.
+- The two `make -i test` logs hold the same 1393 `PASS`/`OK` lines (devel's is
+  longer by rebuild lines). Devel has since moved to `da6b823481`
+  (`src/client/write.c` and `Makefile`, not `open.c`); not run again.
+- Commits were rebased after the runs, so the shas above are those the runs
+  used. The code commit is now `931023a06d`, the same patch (`git patch-id`) as
+  `f1a7fc920`.
+- An unlock with no held node now makes a 17th request node. Nothing is sized by
+  that count (`open.c`), and the unit covers only the reused nodes.
 - Also run green on the fixed tree: `test_flock_description_release`,
   `test_k120_flock_resend`, `test_k146_flock_release_retry`,
   `test_k146_unlock_refused_window`, `test_k228_setlkw_open`,
@@ -254,6 +268,8 @@ wait window and is not a red case.
 - The second round of runs took source with `git archive 788643c54` from the
   shared repository; its stores are under `/data1/07/k520/u`, its trees under
   `~/orcd/scratch/efs/788643c540-k520`.
+- The chain, sanitizer and second `make -i test` runs left
+  `/data1/07/k520/cd8068d44` and `~/orcd/scratch/efs/cd8068d44-k520`.
 - Left on `fcstor003`, no process or mount: `/data1/07/k520` (stores, logs,
   `screen/`), empty directories under `/tmp/efs/mounts/k520`, and
   `~/orcd/scratch/efs/afbb48a296-k520` and `d6c2a095ec2a-k520` (trees, `up/`
