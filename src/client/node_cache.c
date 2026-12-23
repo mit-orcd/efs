@@ -422,10 +422,6 @@ static int view_consider(efs_node_id_t from, const struct efs_membership *m)
 static void view_round(int all)
 {
     uint32_t n = __atomic_load_n(&g_client.node_count, __ATOMIC_ACQUIRE);
-    /* K387: a returned member is seen within one round at any member count. Each down member's probe runs on its own
-     * thread, at most one a second a member, so none of these dials holds the round. */
-    for (uint32_t i = 0; i < n; i++)
-        (void)efs_client_node_is_down(g_client.nodes[i].id);
     for (uint32_t k = 0; k < n; k++) {
         uint32_t idx;
         pthread_mutex_lock(&g_view.mu);
@@ -903,9 +899,7 @@ static void *node_probe_run(void *arg)
         pthread_mutex_lock(&g_client.conn_lock[p->idx]);
         probe_verdicts[p->idx]++;
         pthread_cond_broadcast(&g_client.conn_cv[p->idx]); /* K387: a waiter looks at each verdict */
-        int back = 0;
         if (verdict == NODE_EX_ANSWERED && g_client.node_down_until_ms[p->idx] > 0) {
-            back = 1;
             /* The declaration was answered: let the next checkout make a real
              * connection. */
             g_client.node_down_until_ms[p->idx] = 0;
@@ -924,16 +918,6 @@ static void *node_probe_run(void *arg)
         }
         if (node_kept_hook && node_kept_hook(p->idx, verdict))
             continue; /* unlocked */
-        if (back && !__atomic_load_n(&g_client.node_probe_stop, __ATOMIC_SEQ_CST)) {
-            /* K387: the member is back, so the pooled conn is made here and not by whoever looks next. One checkout:
-             * closed at the member's limit it marks nothing, and nothing here retries. */
-            pthread_mutex_unlock(&g_client.conn_lock[p->idx]);
-            efs_node_id_t id = g_client.nodes[p->idx].id;
-            struct efs_conn *conn = efs_client_conn_get(id);
-            if (conn)
-                efs_client_conn_release(id, conn);
-            pthread_mutex_lock(&g_client.conn_lock[p->idx]);
-        }
         break; /* conn_lock held */
     }
     g_client.node_probe_inflight[p->idx] = 0;
