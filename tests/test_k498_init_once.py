@@ -87,7 +87,7 @@ try:
     fault = {'EFS_FAULT_MOUNTS_FILE': str(table)}
     refused('(e) a plain directory beside mount points', init(plain, **fault), 'is not a mount point',
             'give its path once more', keep=plain, before=[])
-    rc, out = init(plain, plain, **fault)
+    rc, out = init(plain, f'{plain}/', **fault)
     assert rc == 0, f'(e) with the path repeated: exit {rc}:\n{out[-800:]}'
     print('K498: (e) the path repeated founds the cluster PASS')
 
@@ -97,6 +97,9 @@ try:
     table.write_text(f'/dev/x {deep}/02 ext4 rw 0 0\n')
     refused('(e) a sibling of a directory above', init(deep / '01' / 'name', **fault), 'is not a mount point',
             keep=deep, before=['01'])
+    table.write_text('/dev/x /nk498/b ext4 rw 0 0\n')
+    refused('(e) a path whose first component is missing', init('/nk498/a/store', **fault), 'is not a mount point')
+    table.write_text(f'/dev/x {deep}/02 ext4 rw 0 0\n')
     refused('(e) a relative path not there yet', run('--init-cluster', c.ep(1), 'walk/01/name', cwd=c.dir, **fault),
             'is not a mount point', keep=deep, before=['01'])
     table.write_text(f'tmpfs {deep}/02 tmpfs rw 0 0\nproc {deep}/03 proc rw 0 0\n/dev/y /boot ext4 rw 0 0\n')
@@ -172,7 +175,12 @@ try:
     assert rc not in (0, 1) and (half / 'mdraft' / 'boot.bin').exists(), f'fault not reached: {rc}\n{out[-800:]}'
     rc, out = run(c.ep(1), half)
     assert rc == 1 and not (half / 'mdraft' / 'identity.bin').exists(), f'after a stopped init: {rc}\n{out[-800:]}'
-    refused('a stopped --init-cluster run again', init(half), 'is not empty (mdraft)')
+    (half / 'mdraft' / 'other').write_bytes(b'x')
+    refused('a stopped --init-cluster with something else beside it', init(half), 'is not empty (mdraft)')
+    (half / 'mdraft' / 'other').unlink()
+    rc, out = init(half)
+    assert rc == 0 and 'founded cluster ' in out, f'a stopped --init-cluster run again: {rc}\n{out[-800:]}'
+    print('K498: a founding cut short is finished by running it again PASS')
 
     # a cluster of three: the root marker and a member's state
     c.start(1)

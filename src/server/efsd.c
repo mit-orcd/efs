@@ -1095,14 +1095,14 @@ static int absolute_root(const char *path, char out[2 * PATH_MAX])
         abs[--n] = '\0';
     size_t cut = strlen(abs);
     for (;;) {
-        snprintf(head, sizeof(head), "%.*s", (int)cut, abs);
+        snprintf(head, sizeof(head), "%.*s", cut ? (int)cut : 1, abs); /* cut 0: ask about "/" */
         if (realpath(head, real)) {
             snprintf(out, 2 * PATH_MAX, "%s%s", strcmp(real, "/") || !abs[cut] ? real : "", abs + cut);
             return 0;
         }
         if (errno != ENOENT && errno != ENOTDIR)
             return -1;
-        while (cut > 1 && abs[--cut] != '/')
+        while (cut && abs[--cut] != '/')
             ;
     }
 }
@@ -1168,6 +1168,26 @@ static int dir_entries(const char *dir, char *names, size_t len)
     return bad ? -1 : n;
 }
 
+/* A founding or join that stopped between boot.bin and identity.bin: the meta root holds mdraft only, with a boot.bin
+ * at 0 (and the lock). member_store_open() then initializes again. */
+static int cut_short(const char *meta_root, const char *names)
+{
+    char md[EFS_MAX_PATH + 16], in[1024], err[256];
+    snprintf(md, sizeof(md), "%s/mdraft", meta_root);
+    if (strcmp(names, "mdraft") || dir_entries(md, in, sizeof(in)) < 1 ||
+        member_store_lost_identity(md, err, sizeof(err)) != EFS_OK)
+        return 0;
+    char *save = NULL;
+    int boot = 0;
+    for (char *n = strtok_r(in, ", ", &save); n; n = strtok_r(NULL, ", ", &save)) {
+        if (!strcmp(n, "boot.bin"))
+            boot = 1;
+        else if (strcmp(n, "owner.lock"))
+            return 0;
+    }
+    return boot;
+}
+
 /* efsd --init-cluster ADDR:PORT STORAGE [ROOT...]: write the first member's identity, once, and exit. ROOT repeats a
  * storage root that is a plain directory beside mount points. Returns the exit status. */
 static int init_new_cluster(struct efsd_server *s, const char *meta_root, const char **again, int nagain)
@@ -1197,7 +1217,7 @@ static int init_new_cluster(struct efsd_server *s, const char *meta_root, const 
                 fprintf(stderr, "%s: %s\n", dir, strerror(errno));
                 return 1;
             }
-            if (entries) {
+            if (entries && !(!strcmp(dir, meta_root) && cut_short(meta_root, names))) {
                 /* sync: startup, before the reporter exists */
                 fprintf(stderr, "--init-cluster refused: %s is not empty (%s); nothing was changed\n",
                         dir, names);
@@ -1212,8 +1232,10 @@ static int init_new_cluster(struct efsd_server *s, const char *meta_root, const 
                 return 1;
             }
             int repeated = 0;
-            for (int k = 0; k < nagain; k++)
-                repeated |= !strcmp(again[k], s->storage_paths[i]);
+            for (int k = 0; k < nagain; k++) {
+                char given[2 * PATH_MAX]; /* "dir/" and a relative spelling repeat it too */
+                repeated |= absolute_root(again[k], given) == 0 && !strcmp(given, path);
+            }
             int missing = repeated ? 0 : under_missing_drive(path);
             if (missing < 0) {
                 /* sync: startup, before the reporter exists */

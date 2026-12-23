@@ -55,9 +55,7 @@ try:
     assert r.returncode == 86 and 'EFS_FAULT_MEMBER_EXIT at before-identity' in r.stderr, (r.returncode, r.stderr)
     md = mdraft(c, 1)
     assert (md / 'boot.bin').exists() and not (md / 'identity.bin').exists(), sorted(os.listdir(md))
-    # K498: the step refuses what the stopped one left; the operator removes it and runs it again
-    shutil.rmtree(md)
-    c.start(1)
+    c.start(1)   # K498: --init-cluster goes on where the stopped one left off
     c.wait_log(1, r'node 1: store .*, seed')
     c.start(2, join=1)
     c.start(3, join=1)
