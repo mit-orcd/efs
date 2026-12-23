@@ -885,7 +885,7 @@ static int pull_chunks_range(efs_ino_t ino, uint32_t start_ci, uint32_t end_ci,
         uint32_t cur = start;
         while (cur < group_end) {
             if (efs_client_rpc_past_deadline())
-                return EFS_ERR_BUSY;
+                return give_up ? EFS_ERR_NET : EFS_ERR_BUSY; /* K485: a run of refusals is EIO, read() has no EBUSY */
             struct efs_chunk_rec recs[EFS_GETCHUNKS_MAX];
             uint64_t before[EFS_CHUNK_GROUP_SIZE];
             uint32_t n = group_end - cur, asked;
@@ -920,8 +920,8 @@ static int pull_chunks_range(efs_ino_t ino, uint32_t start_ci, uint32_t end_ci,
             int norow = 0;
             efs_client_read_tagged(&tag, apply_chunk_recs(ino, recs, n, seq, ab, &norow));
             if (norow && !(ab && ab->refused)) {
-                /* K485: nobody keeps this reply: ask again, past the removal. Ends at the thread's deadline (above,
-                 * EBUSY) or one D64 budget after the first of a run of refusals (EIO); a refusal renews neither. */
+                /* K485: nobody keeps this reply: ask again, past the removal. Ends EIO at the thread's deadline (above)
+                 * or one D64 budget after the first of a run of refusals; a refusal renews neither. */
                 uint64_t now = map_fresh_now_us();
                 if (!give_up)
                     give_up = now + EFS_IO_TIMEOUT_MS * 1000ull;

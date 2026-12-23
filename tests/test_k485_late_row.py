@@ -82,7 +82,8 @@ uint64_t efs_client_seq_next(void) { return ++g_seq; }
 struct efs_map_tag { int none; };
 static void efs_client_read_tag(efs_ino_t i, struct efs_map_tag *t) { (void)i; (void)t; }
 static void efs_client_read_tagged(const struct efs_map_tag *t, uint64_t snap) { (void)t; (void)snap; }
-static int efs_client_rpc_past_deadline(void) { return 0; }
+static uint64_t rpc_deadline_us; /* 0: the thread has none */
+static int efs_client_rpc_past_deadline(void);
 static void efs_client_lock_dir(efs_ino_t i) { (void)i; }
 static void efs_client_unlock_dir(efs_ino_t i) { (void)i; }
 static void efs_client_stage_touch(efs_ino_t i) { (void)i; }
@@ -90,6 +91,7 @@ static int owns, server_empty;
 static int efs_client_putid_owns(efs_ino_t i, uint32_t c, uint64_t g) { (void)i; (void)c; (void)g; return owns; }
 static uint64_t now_us = 1;
 static uint64_t map_fresh_now_us(void) { return now_us; }
+static int efs_client_rpc_past_deadline(void) { return rpc_deadline_us && now_us >= rpc_deadline_us; }
 static void map_fresh_mark(efs_ino_t i, uint32_t a, uint32_t b, uint64_t us) { (void)i; (void)a; (void)b; (void)us; }
 static void efs_dcache_yield_extra(efs_ino_t i, uint32_t c) { (void)i; (void)c; }
 /* GETCHUNKS: the reply is what the members held when the request arrived; the hook runs before it is applied. */
@@ -324,6 +326,18 @@ int main(int argc, char **argv) {
             return printf("  FAIL %s: rc=%d after %d requests\n", t, rc, rpcs), 1;
         return 0;
     }
+    if (!strcmp(t, "floor-deadline")) { /* the thread's deadline ends a run of refusals: EIO, never EBUSY (read()) */
+        written('A', 600);
+        commit();
+        evict();
+        rpcs = 0;
+        during_rpc = evict_every;
+        rpc_deadline_us = now_us + 5000000;
+        int rc = pull_chunks_range(7, 0, 1, NULL);
+        if (rc != EFS_ERR_NET || rpcs < 2 || !row_gone())
+            return printf("  FAIL %s: rc=%d after %d requests\n", t, rc, rpcs), 1;
+        return 0;
+    }
     if (!strcmp(t, "kept-base")) { /* a flush merges on a kept reply that is older than this mount's newest commit */
         written('A', 600);
         commit();
@@ -372,7 +386,7 @@ int main(int argc, char **argv) {
 
 CASES = ['before-answer', 'late-reply', 'two-commits', 'trimmed', 'commit-in-fetch', 'evicted-late', 'floor-always',
          'fail-read', 'fail-flush-base', 'fail-write-base',
-         'floor-every-reply', 'kept-base', 'kept-absent', 'control-unreported', 'control-newer']
+         'floor-every-reply', 'floor-deadline', 'kept-base', 'kept-absent', 'control-unreported', 'control-newer']
 
 # condition 1: own bytes are set aside before the request that may answer them takes its number
 run = cut(read, 'static int client_read_run(')
