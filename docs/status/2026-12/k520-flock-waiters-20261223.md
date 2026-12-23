@@ -219,10 +219,10 @@ wait window and is not a red case.
   and `test_open_lease` also slice `open.c`; they read neither switch, so they
   passed as plain builds only. No sanitizer list entry changes.
 - The two `make -i test` logs hold the same 1393 `PASS`/`OK` lines (devel's is
-  longer by rebuild lines). Devel has since moved to `da6b823481`
+  longer by rebuild lines). Devel has since moved on; up to `da6b823481`
   (`src/client/write.c` and `Makefile`, not `open.c`); not run again.
 - Commits were rebased after the runs, so the shas above are those the runs
-  used. The code commit is now `931023a06d`, the same patch (`git patch-id`) as
+  used. The code commit is now `71153d201a`, the same patch (`git patch-id`) as
   `f1a7fc920`.
 - An unlock with no held node now makes a 17th request node. Nothing is sized by
   that count (`open.c`), and the unit covers only the reused nodes.
