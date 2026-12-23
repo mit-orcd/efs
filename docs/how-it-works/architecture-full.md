@@ -1993,6 +1993,12 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+### D193 (Dec 23, 2026): Astra does verify work again, and only that
+
+The user, typed in fable's session and passed on by fable: "yes, verify work for astra, astra is started, it will pick up the work once it's in the efs tracker. lets make sure, we aren't blocking testing by blocking 4 nodes for medium orcd clusters, that we may not need at this moment", then "maybe the tracker needs some fine tuning around hosts... medium clusters we only need sometimes". It lifts [D185](#d185--astra-is-wound-down-the-tech-lead-builds-the-client-improvements-and-extracts-the-metadata-database-user-dec-22) for verify work; the client and metadata work stays with the tech lead.
+
+Terms, by fable and the coordinator: devel as it is, no source change, one page per row on a branch, the state of a row is set by the coordinator, no exclusive hold on a host the 1.0.1 lists use. The queue: [K20](../status/k/K020.md); [K341](../status/k/K341.md), [K367](../status/k/K367.md) and [K369](../status/k/K369.md) by one series; [K5](../status/k/K005.md); [K224](../status/k/K224.md); the wiring of [K31](../status/k/K031.md)'s cell into a suite.
+
 ### D192 (Dec 23, 2026): the metadata rows are regrouped into 1.4 and a new 1.5
 
 The user, typed in fable's session and passed on by fable. Asked: "Do you want the metadata items regrouped into 1.4 and a new 1.5 as proposed?" Answer: "yes regroup". It follows [D184](#d184--the-metadata-database-runs-by-itself-first-then-it-is-filled-then-optimized-user-dec-22).
