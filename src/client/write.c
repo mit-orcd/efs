@@ -7131,8 +7131,16 @@ static void dcache_note_dirty_bytes(int64_t delta)
 
 /* A record is charged to the pool while it exists, and counted with the dirty bytes while its entry is on a dirty
  * list (dcache_dirty_link/unlink). It is allocated outside the slot mutex; give and drop are under it. */
-static uint64_t *dcache_own_new(void)
+/* len: the entry's. The record has one bit per byte of an EFS_CHUNK_SIZE chunk, so a longer entry gets none: its
+ * write is refused before anything changes, never marked past the record. */
+static uint64_t *dcache_own_new(uint32_t len)
 {
+    if (len > EFS_CHUNK_SIZE) {
+        static int said;
+        if (!__atomic_exchange_n(&said, 1, __ATOMIC_RELAXED))
+            fprintf(stderr, "dcache-record refused len=%u max=%u\n", len, (unsigned)EFS_CHUNK_SIZE);
+        return NULL;
+    }
     return efs_buf_record_alloc(DCACHE_OWN_BYTES);
 }
 
@@ -8562,8 +8570,9 @@ again:
     }
     if (e && e->data && off + len <= e->len) {
         if (!e->own && !own) { /* before anything changes */
+            uint32_t elen = e->len;
             pthread_mutex_unlock(mu);
-            if (!(own = dcache_own_new()))
+            if (!(own = dcache_own_new(elen)))
                 return -ENOMEM;
             goto again;
         }
@@ -8679,7 +8688,7 @@ static int dcache_load_and_patch(efs_ino_t ino, uint32_t ci, uint32_t off,
     struct dcache_ent *held = dcache_find_meta(s, ino, ci);
     int recorded = held && held->own;
     pthread_mutex_unlock(dcache_mu(s));
-    if (!recorded && !(own = dcache_own_new())) { /* before anything changes */
+    if (!recorded && !(own = dcache_own_new(cs))) { /* before anything changes */
         efs_buf_free(chunk, cs);
         return -ENOMEM;
     }
@@ -8717,7 +8726,7 @@ again:
             lazy_refused = 1;
             goto again;
         }
-        if (folded == -ENOMEM && !own && (own = dcache_own_new())) {
+        if (folded == -ENOMEM && !own && (own = dcache_own_new(cs))) {
             have_base = lazy = 0; /* the entry's record left meanwhile */
             goto again;
         }
@@ -8893,8 +8902,9 @@ again:
     e = dcache_find(s, ino, ci);
     if (e && e->data && off + len <= e->len) {
         if (!e->own && !own) {
+            uint32_t elen = e->len;
             pthread_mutex_unlock(mu);
-            if (!(own = dcache_own_new()))
+            if (!(own = dcache_own_new(elen)))
                 return -ENOMEM;
             goto again;
         }
@@ -9936,9 +9946,16 @@ static void dcache_log_discard(const struct dcache_ent *e, const char *cause)
     uint32_t len = e->object_delta_len ? e->object_delta_len : data_chunk_size();
     uint32_t pos = 0, k = 0;
     int own = dcache_run(e->own, e->len, 0, &off, &len);
-    do { /* 32 lines at most: the log stays bounded */
-        fprintf(stderr, "force-discard ino=%llu ci=%u off=%u len=%u cause=%s\n",
-                (unsigned long long)e->ino, e->ci, off, len, cause);
+    do { /* 32 lines at most: the log stays bounded, and the last one says how many ranges it leaves out */
+        uint32_t more = 0;
+        char rest[32] = "";
+        if (own && k == 31)
+            for (uint32_t p = off + len, a, n; dcache_run(e->own, e->len, p, &a, &n); p = a + n)
+                more++;
+        if (more)
+            snprintf(rest, sizeof(rest), " and %u more", more);
+        fprintf(stderr, "force-discard ino=%llu ci=%u off=%u len=%u cause=%s%s\n",
+                (unsigned long long)e->ino, e->ci, off, len, cause, rest);
         pos = off + len;
     } while (own && ++k < 32 && dcache_run(e->own, e->len, pos, &off, &len));
 }
@@ -11738,7 +11755,7 @@ int efs_client_append_stage_alloc(efs_ino_t ino, size_t size, struct efs_append_
     for (uint32_t i = 0; i < p->count; ++i) {
         p->body[i] = efs_buf_alloc(cs);
         p->node[i] = efs_buf_metadata_alloc(sizeof(*p->node[i]));
-        p->own[i] = dcache_own_new();
+        p->own[i] = dcache_own_new(cs);
         if (!p->body[i] || !p->node[i] || !p->own[i]) goto nomem;
         memset(p->body[i], 0, cs);
         memset(p->node[i], 0, sizeof(*p->node[i]));

@@ -62,6 +62,12 @@ int main(void) {
     reset(); (void)whole(1);
     own_refused = 0;
     reset();
+    /* an entry longer than the record covers (256 KiB): no record, refused, nothing changes and nothing is marked */
+    reset();
+    e->data = malloc(2 * CS); memset(e->data, 'Q', 2 * CS); e->ino = 7; e->len = 2 * CS; e->have_base = 1;
+    assert(dcache_patch(7, 0, CS + CS / 2, src, 10) == -ENOMEM);
+    assert(!e->own && !e->dirty && e->data[CS + CS / 2] == 'Q');
+    reset();
     puts("K474 nomem unit PASS");
     return 0;
 }
