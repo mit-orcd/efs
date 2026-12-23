@@ -633,8 +633,9 @@ Historical October 22 legend (retained):
 | K507 | a member with a damaged metadata block records a committed change as refused while the other members carry it out | metadata store, data integrity | OPEN | no | [K507](k/K507.md) |
 | K508 | a full-chunk write() over existing data leaves zeros in the file when an earlier write() of the same file was given up | client, write-back after an error | OPEN | no | [K508](k/K508.md) |
 | K509 | with two members bad at once and a third free, an upload never tries the free one: fsync() returns EIO after about 60 s | client, error although a good member is free | OPEN | no | [K509](k/K509.md) |
+| K510 | truncate(), open(O_TRUNC) and an extending fallocate() return EIO after 8 s although the members are alive and answer | client, false error under load | OPEN | no | [K510](k/K510.md) |
 
-Current counts: 48 FIXED / 248 VERIFIED / 27 VERIFY / 17 CLOSED / 9 DECIDED / 160 OPEN (509 rows).
+Current counts: 48 FIXED / 248 VERIFIED / 27 VERIFY / 17 CLOSED / 9 DECIDED / 161 OPEN (510 rows).
 <!-- K-REGISTER:END -->
 
 
