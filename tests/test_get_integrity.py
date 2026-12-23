@@ -130,6 +130,9 @@ static void efs_client_rpc_set_deadline_ms(uint64_t d) { deadline_ms = d; }
 static unsigned down_mask,probe_calls,reprobe_mask=~0u;
 static int expired,reprobe_ok=1,async_recovered;
 static int efs_client_rpc_past_deadline(void) { return expired; }
+struct efs_wait;
+static int waits,flips; /* K449: flips: each wait says the holder came back */
+static int efs_client_nodes_wait_answer(const efs_node_id_t *n,int c,struct efs_wait *w){(void)n;(void)c;(void)w;waits++;return flips;}
 static int efs_client_node_is_down(efs_node_id_t n) {
     int down=(down_mask>>n)&1u;
     if(down && async_recovered)down_mask&=~(1u<<n);
@@ -182,7 +185,7 @@ static void reset(void)
     memset(served, 0, sizeof(served));
     pthread_mutex_unlock(&serve_mu);
     memset(&read_peer_order, 0, sizeof(read_peer_order));
-    down_mask=probe_calls=0;expired=async_recovered=0;reprobe_ok=1;reprobe_mask=~0u;deadline_ms=0;
+    down_mask=probe_calls=0;expired=async_recovered=0;waits=flips=0;reprobe_ok=1;reprobe_mask=~0u;deadline_ms=0;
 }
 static void set_mode(int kind, int fi, int m0, int m1)
 { mode[kind][fi][0] = m0; mode[kind][fi][1] = m1; mode[kind][fi][2] = m1; mode[kind][fi][3] = m1; }
@@ -369,6 +372,10 @@ static void chunk_get_cases(void)
     /* Two node refusals (on-disk rot or another identity at the node). */
     reset(); set_mode(K_BASE, 0, M_INTEGRITY, M_INTEGRITY); set_mode(K_BASE, 2, M_INTEGRITY, M_INTEGRITY);
     REFUSED(decode(1), base_image);
+    /* K449: a holder whose silence mark flips (another reply clears it) is waited for once, not per retry. */
+    reset(); flips=1; set_mode(K_BASE, 0, M_INTEGRITY, M_INTEGRITY); set_mode(K_BASE, 2, M_INTEGRITY, M_INTEGRITY);
+    REFUSED(decode(3), base_image);
+    assert(waits == 1);
     /* Retries: the parity GET's first connection drops, the retry's reply
      * is corrupt. A retry never launders it. */
     reset(); set_mode(K_BASE, 0, M_NOTFOUND, M_NOTFOUND); set_mode(K_BASE, 2, M_CLOSE, M_FLIP);

@@ -1123,6 +1123,8 @@ void efs_client_op_silent_clear(void);
  * succeeds. Returns 1 when the next checkout may connect. For callers that
  * must reach every node (COMMIT) and cannot wait for the background probe. */
 int efs_client_node_reprobe(efs_node_id_t node_id);
+struct efs_wait;
+int efs_client_nodes_wait_answer(const efs_node_id_t *nodes, int n, struct efs_wait *w);
 /* Clear every down-mark so the next checkout re-probes. Call when fail-fast
  * would otherwise spin forever without ever calling conn_get. */
 void efs_client_nodes_force_reprobe(void);

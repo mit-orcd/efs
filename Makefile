@@ -307,6 +307,8 @@ test-report-pressure:
 	python3 tests/test_k387_checkout_order.py
 	python3 tests/test_node_reprobe.py
 	python3 tests/test_node_probe_exchange.py
+	python3 tests/test_node_probe_exchange.py short_read
+	python3 tests/test_node_probe_exchange.py wait_answer
 	python3 tests/test_node_waiter_cut.py halted
 	python3 tests/test_node_waiter_cut.py slow
 	python3 tests/test_node_waiter_cut.py two
