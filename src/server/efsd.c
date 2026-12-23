@@ -849,14 +849,17 @@ static int join_discover(struct efsd_server *s, struct efs_disc_answer *out, int
 
 static int g_join_member_down; /* --join-with-member-down */
 
-/* K498/K495: before a new store says HELLO, ask the contact for its member list and dial each member. A listed
- * member that does not answer cannot be replaced or removed, and the newcomer does not take its place. 0 they all
- * answer (or the cluster is still forming), 1 refused and said, -1 the contact did not answer.
- * Answering is the reply to the declaration, within the connect bound (EFS_CONNECT_TIMEOUT_SEC, 2 s, per member):
- * a dead host or process and a frozen one are seen, a member whose drive hangs while it still replies is not. */
-static int join_member_down_refused(struct efsd_server *s, const char *host, uint16_t port)
+/* K498: before a new store says HELLO, every member the cluster lists answers, unless --join-with-member-down: a
+ * member that does not answer cannot be replaced or removed, and the newcomer does not take its place. A listed member
+ * may simply not be serving yet (a parallel first start), so the caller waits. 0 they all answer (or the cluster is
+ * still forming), 1 some do not (named in who), -1 the contact did not answer. Answering is the reply to the
+ * declaration, within the connect bound (EFS_CONNECT_TIMEOUT_SEC, 2 s, per member): a dead host or process and a
+ * frozen one are seen, a member whose drive hangs while it still replies is not. */
+static int join_members_silent(struct efsd_server *s, const char *host, uint16_t port, char *who, size_t len_who,
+                               uint64_t *cluster)
 {
     struct efs_conn *c = server_peer_conn_new(host, port);
+    who[0] = '\0';
     if (!c)
         return -1;
     uint8_t type = 0;
@@ -868,7 +871,7 @@ static int join_member_down_refused(struct efsd_server *s, const char *host, uin
     int rc = sent ? efs_member_view_parse_reply(payload, len, m) : EFS_ERR_NET;
     free(payload);
     efs_conn_destroy(c);
-    int out = rc == EFS_OK ? 0 : rc == EFS_ERR_UNFORMED ? 0 : -1;
+    size_t used = 0;
     for (uint32_t i = 0; rc == EFS_OK && i < m->count; i++) {
         const struct efs_member *p = &m->m[i];
         if (p->token == s->mstore.token || (p->port == s->port && !strcmp(p->addr, s->addr)))
@@ -878,16 +881,12 @@ static int join_member_down_refused(struct efsd_server *s, const char *host, uin
             efs_conn_destroy(pc);
             continue;
         }
-        /* sync: startup, before the reporter exists */
-        fprintf(stderr, "join refused: member %u at %s:%u of cluster %016llx is listed and does not answer. Joining "
-                "a new server does not take its place: this version rebuilds nothing onto it and cannot remove the "
-                "lost member, and on three members the new one adds to those whose loss stops the cluster. See the "
-                "operations guide, 'A member whose store is lost'. To join all the same, repeat the command with "
-                "--join-with-member-down. Nothing was sent to the cluster.\n",
-                p->id, p->addr, p->port, (unsigned long long)m->cluster);
-        out = 1;
-        break;
+        *cluster = m->cluster;
+        if (used < len_who)
+            used += (size_t)snprintf(who + used, len_who - used, "%smember %u at %s:%u", used ? ", " : "",
+                                     p->id, p->addr, p->port);
     }
+    int out = used ? 1 : rc == EFS_OK || rc == EFS_ERR_UNFORMED ? 0 : -1;
     free(m);
     return out;
 }
@@ -909,6 +908,7 @@ static int join_as_new(struct efsd_server *s, const char *seed_host, uint16_t se
     int nfound = 0, next = 0, nalt = 0, cur = -1;
     uint64_t noted_ms = 0;
     time_t last_note = 0;
+    char waiting[1024] = ""; /* the members a waiting join last named */
     if (!startup_begin_running(s))
         return 2; /* operator cancelled the join */
     while (__atomic_load_n(&s->running, __ATOMIC_ACQUIRE)) {
@@ -964,9 +964,28 @@ static int join_as_new(struct efsd_server *s, const char *seed_host, uint16_t se
                 fprintf(stderr, "join: this node's endpoint is %s:%u (the interface that "
                         "reaches %s, the cluster's service port)\n", s->addr, s->port, host);
         }
-        int seen = g_join_member_down ? 0 : join_member_down_refused(s, host, port);
-        if (seen > 0)
-            return 1;
+        char silent[1024];
+        uint64_t cluster = 0;
+        int seen = g_join_member_down ? 0 : join_members_silent(s, host, port, silent, sizeof(silent), &cluster);
+        if (seen > 0) {
+            if (strcmp(silent, waiting)) { /* said when the set changes */
+                snprintf(waiting, sizeof(waiting), "%s", silent);
+                /* sync: startup, before the reporter exists */
+                fprintf(stderr, "join waits: listed and not answering in cluster %016llx: %s. Wait if it is "
+                        "starting. Joining a new server does not take its place: this version rebuilds nothing onto it "
+                        "and cannot remove the lost member, and on three members the new one adds to those whose loss "
+                        "stops the cluster. See the operations guide, 'A member whose store is lost'. To join all the "
+                        "same, stop this and repeat the command with --join-with-member-down. No request to join was "
+                        "sent.\n", (unsigned long long)cluster, silent);
+            }
+            join_pause(s, 1000);
+            continue;
+        }
+        if (seen == 0 && waiting[0]) {
+            waiting[0] = '\0';
+            /* sync: startup, before the reporter exists */
+            fprintf(stderr, "join: all listed members answer, joining\n");
+        }
         memset(&note, 0, sizeof(note));
         int rc = seen < 0 ? -1 : server_join_as_new(s, host, port, &note);
         if (note.npeers) {
@@ -1014,7 +1033,7 @@ static int join_as_new(struct efsd_server *s, const char *seed_host, uint16_t se
             continue; /* the next endpoint found, or discover again */
         join_pause(s, 1000);
     }
-    return 2;
+    return waiting[0] ? 1 : 2; /* stopped while waiting for a member: not a join, so not exit 0 */
 }
 
 /* F1 RSS plateau (docs/status/2026-10/f1-followups-20261025.md): efsd's live heap

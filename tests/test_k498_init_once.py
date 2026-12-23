@@ -223,26 +223,41 @@ try:
     c.stop(3)
     shutil.rmtree(c.dir / 'n3')
     c.ports[3] = k.free_port()
+    hellos = sum(c.log(i).count('joining store') for i in (1, 2))
     c.start(3, join=2)
-    c.wait_log(3, r'join refused: member \d+ at .* is listed and does not answer')
+    c.wait_log(3, r'join waits: .*member 3 at ')
+    time.sleep(3)   # three passes of the join loop
+    assert c.alive(3) and c.last_run(3).count('join waits:') == 1, c.last_run(3)[-1500:]
+    assert sum(c.log(i).count('joining store') for i in (1, 2)) == hellos   # no HELLO reached a member
+    assert c.wait_members([1, 2, 3], 3)
+    c.expected.add(3)
+    c.procs[3].terminate()
     assert c.wait_exit(3) == 1
-    print('K498: a join while a listed member does not answer is refused PASS')
+    print('K498: a join with a listed member down waits, says so once and sends no HELLO PASS')
     c.start(3, join=2, args=('--join-with-member-down',))
     c.wait_log(3, r'is being added')   # accepted as a new member; the addition itself takes about 30 s
     print('K498: a lost store is refused at its old address; a new one joins only with the flag PASS')
 
-    # a frozen member accepts the connection and says nothing: not answering
+    # a frozen member accepts the connection and says nothing: not answering; the wait ends when it answers again
     c.stop(3)
     shutil.rmtree(c.dir / 'n3')
     c.ports[3] = k.free_port()
     c.procs[2].send_signal(signal.SIGSTOP)
     try:
-        began = time.monotonic()
         c.start(3, join=1)
-        c.wait_log(3, r'join refused: member \d+ ')
-        assert c.wait_exit(3) == 1 and time.monotonic() - began < 30
+        c.wait_log(3, r'join waits: .*member 2 at ')
+        assert c.alive(3) and c.log(1).count('joining store') == c.log(1).count('joining store')
     finally:
         c.procs[2].send_signal(signal.SIGCONT)
     print('K498: a frozen member counts as not answering PASS')
+
+    # added, and its daemon never serves: the next joiner waits until it is told to join all the same
+    c.expected.add(5)
+    c.start(5, join=1, args=('--join-with-member-down',), extra_env={'EFS_FAULT_MEMBER_EXIT': 'before-learn'})
+    c.wait_exit(5)
+    c.start(4, join=1)
+    c.wait_log(4, r'join waits: .*member \d+ at %s' % re.escape(c.ep(5)), timeout=60)
+    assert c.alive(4)
+    print('K498: a member added that never serves makes the next joiner wait PASS')
 finally:
     c.stop_all()

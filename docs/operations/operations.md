@@ -224,10 +224,11 @@ Until then:
   member stays listed and a voter, and on three members the newcomer adds to
   those whose loss stops the cluster: two before, three after.
 
-The old address is refused (`can never be a member`). `efsd --join` refuses to
-add a server while a listed member does not answer; `--join-with-member-down`
-overrides that, for adding capacity knowing the above. The check dials from the
-new server, when it starts.
+The old address is refused (`can never be a member`). `efsd --join` waits
+while a listed member does not answer and sends no request to join; it logs
+`join waits:` with the members, again when that set changes, and joins by itself
+once all answer. `--join-with-member-down` joins without waiting, for adding
+capacity knowing the above. The check dials from the new server.
 
 `status` counts as degraded only what was written while the member was down,
 never the older files whose third copy went with its store: with nothing

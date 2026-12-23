@@ -208,6 +208,11 @@ its local subnet; with several clusters on the subnet, name a seed. When
 nobody answers, the joiner says so in its log and waits; it never creates a
 cluster.
 
+Joiners may be started together: a joiner waits (`join waits:` in its log) for
+a member that is listed and not serving yet. If one of many started together
+never comes up, the later ones wait for it too; stop one and repeat its command
+with `--join-with-member-down` to join without it.
+
 Until the third member is there, the daemons serve no client metadata and
 log what they wait for; formation logs `raft-host: formed: 3 members, …`.
 `efs-mgmt mkfs 10.0.0.11:17432` is optional: before automatic formation it
