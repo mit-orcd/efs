@@ -1,0 +1,166 @@
+/* K507: a member that cannot read its own store must not record a verdict for a committed command. The real
+ * host_apply over a real segment in which one value length is damaged: a CREATE and an UNLINK must not be consumed
+ * (non-OK return, the durable cursor stays). The controls on a sound store (EEXIST, NOENT) must be consumed. */
+#include "../src/server/raft_host.c"
+#include "efs/kv_lsm.h"
+#include "test_tmpdir.h"
+
+#include <assert.h>
+
+static int fails;
+#define CHECK(c, m) do { if (!(c)) { fprintf(stderr, "FAIL %s:%d %s\n", __FILE__, __LINE__, m); exit(1); } } while (0)
+
+static const struct efs_kv_lsm_cfg nosync = {.sync_mode = EFS_KV_LSM_NOSYNC};
+
+struct member {
+    char dir[EFS_TEST_PATH + 8];
+    struct efs_raft_host *h;
+    struct host_group *g;
+    uint64_t index;
+};
+
+static void member_open(struct member *m)
+{
+    uint8_t group = efs_raft_shard_group(efs_kv_inode_shard(EFS_ROOT_INO));
+
+    m->h->kv = efs_kv_lsm_open(m->dir, &nosync);
+    CHECK(m->h->kv, "open kv");
+    for (int i = 0; i < HOST_NGROUPS; i++) {
+        m->h->g[i].host = m->h;
+        m->h->g[i].group = (uint8_t)i;
+        m->h->g[i].part_fd = -1;
+    }
+    m->g = group_slot(m->h, group);
+    CHECK(m->g, "group");
+}
+
+static int apply(struct member *m, const uint8_t *cmd, uint32_t len)
+{
+    return host_apply(m->g, ++m->index, 1, cmd, len);
+}
+
+static int verdict(struct member *m)
+{
+    struct efs_arc_view v;
+
+    CHECK(efs_arc_load(&m->g->arc[m->index & HOST_APPLY_RC_MASK], &v, 100) && v.idx == m->index, "no verdict");
+    return v.rc;
+}
+
+/* Index in the durable cursor, or 0 if it cannot be read. */
+static uint64_t cursor(struct member *m)
+{
+    uint8_t key[7], value[16], got[16];
+    uint32_t len = sizeof(got);
+
+    host_kv_cursor(m->g->group, 0, key, value);
+    return efs_kv_get(m->h->kv, key, sizeof(key), got, &len) == EFS_OK && len == 16 ? rd64be(got) : 0;
+}
+
+static uint32_t create_cmd(uint8_t *cmd, const char *name)
+{
+    struct efs_meta_attrs at = {.now = 1000};
+    uint32_t len = 0;
+
+    CHECK(pack_create_cmd(cmd, &len, EFS_ROOT_INO, S_IFREG | 0644, name, &at, 0, 0, 0, NULL, 0) == EFS_OK, "pack create");
+    return len;
+}
+
+static uint32_t unlink_cmd(uint8_t *cmd, const char *name)
+{
+    uint32_t len = 0;
+
+    CHECK(pack_unlink_cmd(cmd, &len, EFS_ROOT_INO, 2000, name, NULL, efs_kv_inode_shard(EFS_ROOT_INO)) == EFS_OK,
+          "pack unlink");
+    return len;
+}
+
+/* A sound store with files "a" and "b" under the root, everything in one level 0 segment. */
+static void member_make(struct member *m, const char *top, const char *name)
+{
+    uint8_t cmd[HOST_CMD_MAX];
+
+    memset(m, 0, sizeof(*m));
+    snprintf(m->dir, sizeof(m->dir), "%s/%s", top, name);
+    m->h = calloc(1, sizeof(*m->h));
+    CHECK(m->h && pthread_mutex_init(&m->h->mu, NULL) == 0, "host");
+    member_open(m);
+    CHECK(efs_meta_apply_mkfs(m->h->kv, 1, 7, 0, 0) == EFS_OK, "mkfs");
+    CHECK(apply(m, cmd, create_cmd(cmd, "a")) == EFS_OK && verdict(m) == EFS_OK, "create a");
+    CHECK(apply(m, cmd, create_cmd(cmd, "b")) == EFS_OK && verdict(m) == EFS_OK, "create b");
+    CHECK(efs_kv_lsm_flush(m->h->kv) == EFS_OK, "flush");
+}
+
+/* One value length of the segment's first row is made to run past its block; reopen with no cached block. */
+static void damage(struct member *m)
+{
+    const uint8_t big[4] = {0xff, 0xff, 0xff, 0x7f};
+    char path[EFS_TEST_PATH + 300];
+    struct dirent *de;
+    DIR *d;
+    int n = 0;
+
+    efs_kv_lsm_close(m->h->kv);
+    d = opendir(m->dir);
+    CHECK(d, "opendir");
+    while ((de = readdir(d))) {
+        size_t l = strlen(de->d_name);
+        if (l < 4 || strcmp(de->d_name + l - 4, ".sst"))
+            continue;
+        snprintf(path, sizeof(path), "%s/%s", m->dir, de->d_name);
+        int fd = open(path, O_WRONLY);
+        CHECK(fd >= 0 && pwrite(fd, big, 4, 5) == 4 && close(fd) == 0, "damage");
+        n++;
+    }
+    closedir(d);
+    CHECK(n >= 1, "no segment");
+    printf("damaged %d segment(s)\n", n);
+    member_open(m);
+}
+
+static void damaged_case(const char *top, const char *what, int is_unlink)
+{
+    struct member m;
+    uint8_t cmd[HOST_CMD_MAX], key[EFS_KV_KEY_MAX], val[512];
+    uint32_t klen, vlen = sizeof(val);
+
+    member_make(&m, top, what);
+    uint64_t applied = m.index;
+    damage(&m);
+    CHECK(efs_kv_key_inode(efs_kv_inode_shard(EFS_ROOT_INO), EFS_ROOT_INO, key, &klen) == EFS_OK, "key");
+    CHECK(efs_kv_get(m.h->kv, key, klen, val, &vlen) == EFS_ERR_PROTO, "the damaged block reads as PROTO");
+    int rc = apply(&m, cmd, is_unlink ? unlink_cmd(cmd, "a") : create_cmd(cmd, "c"));
+    int v = verdict(&m);
+    uint64_t at = cursor(&m);
+    int ok = rc != EFS_OK && at != m.index;
+    printf("%s on a damaged block: host_apply %d, verdict %d, cursor %llu after %llu: %s\n", what, rc, v,
+           (unsigned long long)at, (unsigned long long)applied,
+           ok ? "not consumed" : "FAIL: consumed, the command is recorded as refused");
+    fails += !ok;
+    efs_kv_lsm_close(m.h->kv);
+    free(m.h);
+}
+
+int main(void)
+{
+    char top[EFS_TEST_PATH];
+    uint8_t cmd[HOST_CMD_MAX];
+    struct member m;
+
+    efs_test_path(top, sizeof(top), "efs-k507-XXXXXX");
+    CHECK(efs_test_mkdtemp(top), "tmpdir");
+
+    /* true verdicts on a sound store: consumed */
+    member_make(&m, top, "sound");
+    CHECK(apply(&m, cmd, create_cmd(cmd, "a")) == EFS_OK && verdict(&m) == EFS_ERR_EXIST && cursor(&m) == m.index,
+          "EEXIST is a verdict and is consumed");
+    CHECK(apply(&m, cmd, unlink_cmd(cmd, "zz")) == EFS_OK && verdict(&m) == EFS_ERR_NOT_FOUND && cursor(&m) == m.index,
+          "NOENT is a verdict and is consumed");
+    efs_kv_lsm_close(m.h->kv);
+    free(m.h);
+
+    damaged_case(top, "create", 0);
+    damaged_case(top, "unlink", 1);
+    printf(fails ? "FAIL: %d\n" : "PASS\n", fails);
+    return fails != 0;
+}
