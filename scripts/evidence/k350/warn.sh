@@ -22,7 +22,7 @@ start() { # build tree
     P=$!
     sleep 4
     echo "  log: $(grep -E 'striped|alignment' efsd.log || echo 'no stripe line')"
-    "$1/efs-mgmt" status 127.0.0.1:$PORT 2>/dev/null | grep -A3 'node 1:' | sed 's/^/  status: /'
+    { "$1/efs-mgmt" status 127.0.0.1:$PORT 2>/dev/null || true; } | grep -A3 'node 1:' | sed 's/^/  status: /'
     kill "$P"
     wait "$P" 2>/dev/null || true
     P=

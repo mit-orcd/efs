@@ -122,9 +122,9 @@ State: `h->inbox` and counters under `h->inbox_mu`; `pump_efd` (eventfd, no lock
 
 Entry points: `server_raft_host_inbox` In file: `host_pump_kick` (any thread, never blocks), `host_stored_decode_error` (KV scan callbacks).
 
-Functions: `host_fault_ae_gap` `host_inbox_take` `host_pump_poll_timeout` `host_note_queued_reads` `host_receive_persist` `host_inbox_batch_handoff` `drain_inbox` `applied_path` `host_applied_interval` `host_capture_cursor` `host_publish_cursor` `persist_applied` `host_save_applied` `host_persist_durable_tail` `load_applied` `host_pump_kick` `host_pending_reads` `host_stored_decode_error` `host_stop_leading` `host_heartbeat_due` `host_pump` `host_inbox_coalesce` `host_read_control` `server_raft_host_inbox`
+Functions: `host_fault_ae_gap` `host_inbox_take` `host_pump_poll_timeout` `host_silent_log` `host_note_queued_reads` `host_receive_persist` `host_inbox_batch_handoff` `drain_inbox` `applied_path` `host_applied_interval` `host_capture_cursor` `host_publish_cursor` `persist_applied` `host_save_applied` `host_persist_durable_tail` `load_applied` `host_pump_kick` `host_pending_reads` `host_stored_decode_error` `host_stop_leading` `host_heartbeat_due` `host_pump` `host_inbox_coalesce` `host_read_control` `server_raft_host_inbox`
 
-Logs: `raft-host` lines from `host_stop_leading`, `host_pump`, `server_raft_host_inbox`
+Logs: `raft-host` lines from `host_stop_leading`, `host_pump`, `host_silent_log`, `server_raft_host_inbox`
 
 Tests: `tests/test_host_batch_handoff.py` `tests/test_applied_interval.py` `tests/test_cursor_checkpoint.py` `tests/test_host_checkpoint.py` `tests/test_shutdown_bounded.py`
 
