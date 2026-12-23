@@ -10,9 +10,10 @@ red and NOTRUN is named before the gate starts.
 3. **`test_telemetry` abort: unexplained.** Carried by [K447](../k/K447.md) only as a "watch" note on a row whose state is FIXED.
 4. **Counts missing:** K387's page still has placeholders where `k36_recovery` and `k106_accept_starved` counts belong.
 5. **Not named:** K497's "same `NOTRUN` lines" on both trees.
-6. **Gate results not on a page:** K485 step 1 (host `make -i test` and sanitizer entries NOTRUN there), K508 (`make -i test`,
-   member cells, `devel` merge not run).
-7. **No page shows a `test-long` run** for any of the six. `test_k211_turn_content.py` ([K388](../k/K388.md)) and the `k249` /
+6. **`d4_progress` red under TSan in K508's run, no row** (data race reports, server code; K508 changes only the client).
+   Base run not finished.
+7. **Still open:** K485 step 1's gate (NOTRUN on its page); K508's ASan list (not run yet) and the rest of its TSan list.
+8. **No page shows a `test-long` run** for any of the six. `test_k211_turn_content.py` ([K388](../k/K388.md)) and the `k249` /
    `k252` fault-build cases therefore have no figure from today.
 
 ## Pages read
@@ -26,6 +27,11 @@ red and NOTRUN is named before the gate starts.
 | K485 step 1 | `claude/k485-step1-landing` `ac2fd847f`, `k485-condition-trial-20261223.md` | scratch builds only |
 | K387 | `claude/trial-k387-k484-k500` `4e2c194e1`, `k387-landing-gate-20261223.md` | `434bd8121c` / `9f247620a` |
 
+K508's landing runs after its page, as its session reports them (partial): `make -i test` on fstor007, head `52e5b313d455` or
+`e312ca305972` (same `src` as `1ade1d678670`) and base `8dd3392ac70b`, no ignored or aborted line on either; member cells
+(frozen, frozen with truncate, stalled, one killed) on node9900, head `e312ca305972` beside `db71a4976b49`, three rounds,
+24 of 24 rc 0.
+
 ## Reds
 
 Red / runs. "None" in the row column means no K row carries it.
@@ -38,6 +44,7 @@ Red / runs. "None" in the row column means no K row carries it.
 | `k106_accept_starved` | TSan (K387) | fstor007 | count not on the page | count not on the page | known until K387 is in; then green ten of ten | [K387](../k/K387.md) |
 | `k106_accept_starved` (`fsync()` `EIO` after 33 s) | TSan (K508), `TMPDIR` on NFS | fstor007 | 1 of 4 | 1 of 3 (K500 head) | the same | [K387](../k/K387.md) |
 | `k106_accept_starved` | TSan (K508), `TMPDIR` on data volume | fstor007 | 1 of 3 | 0 of 3 (K500 head) | the same | [K387](../k/K387.md) |
+| `d4_progress` (2 reports, a data race at `raft_host.c:16290`, `query_page_capture`, among them) | TSan (K508, full list, still running) | fcstor003 (head), fstor007 (base) | 1 of 1, head `e312ca305972` | running | not known | **none** |
 | `test_telemetry` abort | make -i test (K398) | fcstor005 | 0 of 1 | 1 of 1 | unexplained, seen once before (`test_telemetry.c:183`) | [K447](../k/K447.md), watch note on a FIXED row |
 | `tsan_tsd_destructor` (counted as failed) | TSan (K387, K398) | fstor007, fcstor005 | 1 of 1 each | 1 of 1 (K398) | toolchain cannot show its case; a NOTRUN | named on the freeze page |
 | K508 fix arm, try 4: first `pwrite()` `EIO` before `SIGTERM` | mounted arm (K508) | efs4 | 1 try; the arm stopped there | 0 of 40 (`devel` and K500) | stopped member plus full member: no quorum, four attempts; before the discard the fix changes | **none** |
@@ -62,5 +69,6 @@ Repaired before the pair's gate head, listed so nobody meets them as new: the fi
 | `test-long` | all six | | | not run on these heads | release gate |
 | `stays_up.py` (devel fault build, plain, 1.0) | cell (K508) | efs4 | all | the state was not reached | [K508](../k/K508.md) |
 | host `make -i test`; entries `k274_lazy_load`, the K474 race unit | K485 step 1 | | head | not run when the page was written | [K485](../k/K485.md) |
-| `make -i test`, member cells, `devel` merge | K508 landing | | head | not run when the page was written | [K508](../k/K508.md) |
+| ASan list | K508 landing | | | not run yet (follows TSan) | [K508](../k/K508.md) |
+| `tsan_tsd_destructor` | TSan (K508) | fcstor003 | head; base not run | toolchain cannot show its case | freeze page |
 | RDMA, network faults, POSIX suites | K497, K387 | | both | the 1.0.1 gate's | freeze page |
