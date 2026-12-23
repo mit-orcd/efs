@@ -1,0 +1,66 @@
+# 1.0.1: known reds and NOTRUN before the gate (Dec 23)
+
+Read from the pages of today's gates, nothing run. For the [freeze page](alpha-1.0.1-freeze-20261223.md)'s rule that every
+red and NOTRUN is named before the gate starts.
+
+## Look at these first
+
+1. **`test_member_view`: red once, no row.** K497's branch run; the cause (a port collision) is probable, not shown.
+2. **One `pwrite()` `EIO` in a K508 fix arm, no row.** Given a reason (stopped and full member, no quorum), not carried.
+3. **`test_telemetry` abort: unexplained.** Carried by [K447](../k/K447.md) only as a "watch" note on a row whose state is FIXED.
+4. **Counts missing:** K387's page still has placeholders where `k36_recovery` and `k106_accept_starved` counts belong.
+5. **Not named:** K497's "same `NOTRUN` lines" on both trees.
+6. **Gate results not on a page:** K485 step 1 (host `make -i test` and sanitizer entries NOTRUN there), K508 (`make -i test`,
+   member cells, `devel` merge not run).
+7. **No page shows a `test-long` run** for any of the six. `test_k211_turn_content.py` ([K388](../k/K388.md)) and the `k249` /
+   `k252` fault-build cases therefore have no figure from today.
+
+## Pages read
+
+| Gate | Branch and page (on that branch) | Head / base |
+| --- | --- | --- |
+| K465 with K518 | `claude/pair-k465-k518` `cf361f65e`, `k465-k518-pair-gate-20261223.md` | `fa77264fb9` / `9c38d50927` |
+| K398 | `claude/k398-landing` `49473f11c`, `k398-protocol-27-20261223.md` | `aaf671b7ba` / K498 head |
+| K497 | `claude/k497-landing` `25aa0bb04`, `k497-landing-gate-20261223.md` | `f000422713` / `f3ef950d96` |
+| K508 | `claude/k508-landing` `1ade1d678`, `k508-fix-20261223.md` | `6fe944d8547f` / K500 head `f3572ed8a7`, `devel` |
+| K485 step 1 | `claude/k485-step1-landing` `ac2fd847f`, `k485-condition-trial-20261223.md` | scratch builds only |
+| K387 | `claude/trial-k387-k484-k500` `4e2c194e1`, `k387-landing-gate-20261223.md` | `434bd8121c` / `9f247620a` |
+
+## Reds
+
+Red / runs. "None" in the row column means no K row carries it.
+
+| Test | List | Host | Head | Base | Reason | Row |
+| --- | --- | --- | --- | --- | --- | --- |
+| `test_member_view` ("member 2 moved", line 92; "mount refuses a table the record contradicts", line 346) | make -i test (K497) | fcstor006 | 1 of 1; alone 0 of 20; both sanitizers pass | 0 of 1; alone 0 of 20 | probable, not shown: "another endpoint" is `ports[2] + 1000`, which can be another member's port | **none** |
+| `test_node_probe_exchange.py short_read` | make -i test (K387) | fstor007 | 1 of 1; alone 0 of 340; with a 100 ms delay 5 of 5 | 0 of 1; alone 0 of 340; delayed 5 of 5 | product race: a silent member answers between the two looks | [K525](../k/K525.md) |
+| `k36_recovery` | TSan (K387) | fstor007 | count not on the page | count not on the page | a reset dial marks a restarting member full; `fsync()` returns 0 with two copies of three | [K524](../k/K524.md), named limit |
+| `k106_accept_starved` | TSan (K387) | fstor007 | count not on the page | count not on the page | known until K387 is in; then green ten of ten | [K387](../k/K387.md) |
+| `k106_accept_starved` (`fsync()` `EIO` after 33 s) | TSan (K508), `TMPDIR` on NFS | fstor007 | 1 of 4 | 1 of 3 (K500 head) | the same | [K387](../k/K387.md) |
+| `k106_accept_starved` | TSan (K508), `TMPDIR` on data volume | fstor007 | 1 of 3 | 0 of 3 (K500 head) | the same | [K387](../k/K387.md) |
+| `test_telemetry` abort | make -i test (K398) | fcstor005 | 0 of 1 | 1 of 1 | unexplained, seen once before (`test_telemetry.c:183`) | [K447](../k/K447.md), watch note on a FIXED row |
+| `tsan_tsd_destructor` (counted as failed) | TSan (K387, K398) | fstor007, fcstor005 | 1 of 1 each | 1 of 1 (K398) | toolchain cannot show its case; a NOTRUN | named on the freeze page |
+| K508 fix arm, try 4: first `pwrite()` `EIO` before `SIGTERM` | mounted arm (K508) | efs4 | 1 try; the arm stopped there | 0 of 40 (`devel` and K500) | stopped member plus full member: no quorum, four attempts; before the discard the fix changes | **none** |
+
+Repaired before the pair's gate head, listed so nobody meets them as new: the first head run `4d3fba833e` failed 27
+`test_node_waiter_cut` commands, 10 TSan entries and the K518 lock unit (test-only stub repairs and `9667f165bc`).
+
+## NOTRUN
+
+| Test or arm | List | Host | Head / base | Reason | Row |
+| --- | --- | --- | --- | --- | --- |
+| `test_cluster_stop.py` | make -i test | pair, K387 | both | no cluster scripts | freeze page |
+| `test_rdma_memcheck.py` | make -i test | pair, K387 | both | no cluster scripts, no valgrind header | freeze page |
+| `test_sparse_metadata.py` | make -i test (K387) | fstor007 | base only | no huge page | none (host) |
+| unnamed "same `NOTRUN` lines" | make -i test (K497) | fcstor006 | both | **not on the page** | |
+| 12 x 8 load pairs | load (pair) | fstor007 or node9900, RDMA | both | no RDMA host free on its own | [K465](../k/K465.md) |
+| `killexit` first round | cells (pair) | fcstor004 | base only | its tree lacked the script; two later rounds ran | [K465](../k/K465.md) |
+| `seed_cell.py`, `mkdir_cell.py` original arms | cells (K497) | fcstor | both | with K498 the emptied server exits | [K497](../k/K497.md) |
+| `K106_TRUNC=1` | member cells (K497) | fcstor003 | both | not in that head (`ae5a02d6d`) | [K510](../k/K510.md) |
+| late join, live RDMA half | K398 | | head | needs RDMA hardware; release gate | [K398](../k/K398.md) |
+| `test_k236_cross_mount.py --concurrent-shared-writes` | release gate (K398) | node9900 | head | `ptrace_scope=2` | none (host) |
+| `test-long` | all six | | | not run on these heads | release gate |
+| `stays_up.py` (devel fault build, plain, 1.0) | cell (K508) | efs4 | all | the state was not reached | [K508](../k/K508.md) |
+| host `make -i test`; entries `k274_lazy_load`, the K474 race unit | K485 step 1 | | head | not run when the page was written | [K485](../k/K485.md) |
+| `make -i test`, member cells, `devel` merge | K508 landing | | head | not run when the page was written | [K508](../k/K508.md) |
+| RDMA, network faults, POSIX suites | K497, K387 | | both | the 1.0.1 gate's | freeze page |
