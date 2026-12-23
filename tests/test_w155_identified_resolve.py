@@ -65,6 +65,7 @@ int efs_client_rpc_past_deadline(void){return deadline&&now>=deadline;}
 static int rpc_past_deadline(void){return efs_client_rpc_past_deadline();}
 static void efs_client_rpc_set_deadline_ms(uint64_t d){deadline=d;}
 static __thread uint64_t rpc_tl_sent;static __thread __attribute__((unused)) uint32_t rpc_tl_answer_nid, rpc_tl_answer_status; /* K237 */static __thread unsigned rpc_tl_lost;
+static __thread __attribute__((unused)) int rpc_tl_busy_to_caller;
 static void rpc_busy_answered(uint8_t t,const void *r){(void)t;(void)r;} /* K335: test_metadata_retry_budget has the real one */
 static __thread efs_node_id_t rpc_tl_avoid __attribute__((unused));
 static int rpc_send_recv_dual_once(uint8_t,const void*,uint32_t,uint8_t,void*,uint32_t,int);

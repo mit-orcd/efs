@@ -385,7 +385,7 @@ Historical October 22 legend (retained):
 | K259 | One file's fsync() preparation can delay another file's cached I/O | Alpha 1.3 (moved Dec 13); was Alpha 1.1 blocker; client write/publication performance and qualification | OPEN | no | [K259](k/K259.md) |
 | K260 | Dirty-cache insertion stalls sequential FUSE writes | Alpha 1.1, measured first (D169, Dec 21); was 1.3 (Dec 13) and before that a 1.1 blocker (D95), foreground client write latency | OPEN | no | [K260](k/K260.md) |
 | K261 | PUT ticket admission dominates the write drain | Alpha 1.1 (D95), done, client PUT admission throughput | FIXED | no | [K261](k/K261.md) |
-| K262 | A read on the writer's own mount can return part of a concurrent multi-chunk write | client, read and write atomicity on one mount (two processes, one file) | VERIFIED | yes | [K262](k/K262.md) |
+| K262 | A read on the writer's own mount can return part of a concurrent multi-chunk write | client, read and write atomicity on one mount (two processes, one file) | OPEN | yes | [K262](k/K262.md) |
 | K263 | Serial inode and layout validation limits one sequential reader | Alpha 1.1, client speed (D158, D161) read performance, single-stream latency | OPEN | no | [K263](k/K263.md) |
 | K264 | Aligned readers collide in the same decoded-cache buckets | Alpha 1.1, client speed (D158, D161) read performance, decoded-cache placement | CLOSED | no | [K264](k/K264.md) |
 | K265 | Demand chunk fetches take longer as a single client fills up | Alpha 1.3 (moved Dec 13); was Alpha 1.0 Stage 3 read performance, demand-fetch latency | OPEN | no | [K265](k/K265.md) |
@@ -437,7 +437,7 @@ Historical October 22 legend (retained):
 | K311 | concurrent write()s all update the dirty-byte total and the reclaim kick counters | Alpha 1.1 hot-path shared state (speed; no wrong result); back from 1.3 by the user, Dec 18 (D162) | OPEN | no | [K311](k/K311.md) |
 | K312 | every reply from a member rewrites health and leader notes shared by all threads | Alpha 1.1 hot-path shared state (speed; no wrong result); back from 1.3 by the user, Dec 18 (D162) | OPEN | no | [K312](k/K312.md) |
 | K313 | concurrent creates, unlinks and chunk PUTs queue on the one operation ID mutex | Alpha 1.1 hot-path shared state (speed; no wrong result); back from 1.3 by the user, Dec 18 (D162) | OPEN | no | [K313](k/K313.md) |
-| K314 | every stat() and lookup on a mount takes one mutex for the lookup memo | Alpha 1.1 hot-path shared state (speed; no wrong result); back from 1.3 by the user, Dec 18 (D162) | OPEN | no | [K314](k/K314.md) |
+| K314 | every stat() and lookup on a mount takes one mutex for the lookup memo | Alpha 1.1 hot-path shared state (speed; no wrong result); back from 1.3 by the user, Dec 18 (D162) | FIXED | no | [K314](k/K314.md) |
 | K315 | every chunk buffer the client takes or returns goes through one mutex | Alpha 1.1 hot-path shared state (speed; no wrong result); back from 1.3 by the user, Dec 18 (D162) | OPEN | no | [K315](k/K315.md) |
 | K316 | every write() increments one wake generation shared by all writers | Alpha 1.1 hot-path shared state (speed; no wrong result); back from 1.3 by the user, Dec 18 (D162) | OPEN | no | [K316](k/K316.md) |
 | K317 | every PUT updates a shared writer cursor and per-disk counters | Alpha 1.1, storage engine and fragments (moved Dec 13); was Alpha 1.1 hot-path shared state (speed; no wrong result) | OPEN | no | [K317](k/K317.md) |
@@ -475,7 +475,7 @@ Historical October 22 legend (retained):
 | K349 | the seven-mount suite misses its test deadlines on intel1 over TCP (10 of 12 runs red on devel) | Test or server, seven mounts and three members on one host (intel1, one NVMe, load 12-17 on 8 CPUs) | OPEN | no | [K349](k/K349.md) |
 | K350 | a store on XFS: the first write of each new fragment file takes milliseconds of CPU in the allocator once free space is fragmented (node9900, Dec 12) | Server store on XFS, speed: every fragment PUT creates and first-writes a new file (no stored data at risk) | VERIFY | no | [K350](k/K350.md) |
 | K351 | fragment files are written without regard to the store filesystem's geometry (stripe unit and width, allocation alignment) | Server store layout, speed (alpha 1.1, by the user's word) | OPEN | no | [K351](k/K351.md) |
-| K352 | a metadata group with more than 4,294,967,295 live rows cannot write a snapshot, so a new or lagging member never catches up | Server metadata store (kv_lsm snapshot export), scale limit, alpha 1.1 by the user's word (found by reading code, not reproduced) | OPEN | no | [K352](k/K352.md) |
+| K352 | a metadata group with more than 4,294,967,295 live rows cannot write a snapshot, so a new or lagging member never catches up | Server metadata store (kv_lsm snapshot export), scale limit, alpha 1.1 by the user's word (found by reading code, not reproduced) | FIXED | no | [K352](k/K352.md) |
 | K353 | the metadata store holds one open file per segment, and a failed open is reported as NOT_FOUND, so running out of descriptors looks like a missing segment | Server metadata store (kv_seg), error mapping and descriptor use (EMFILE mapping reproduced on one valid segment); the EMFILE mapping fix alpha 1.2, the descriptor bound alpha 1.1 with the storage engine (D158; first set 1.1 by the user, Dec 13, wave 532) | FIXED | no | [K353](k/K353.md) |
 | K354 | every member rewrites its whole metadata group's image every 512 MiB of commands, whether or not any member needs it | Server metadata snapshots, cost growing with store size (source reading; scale derived, not measured in a cluster); alpha 1.1, storage engine and fragments (the user, Dec 13 (wave 532)) | OPEN | no | [K354](k/K354.md) |
 | K355 | a member deletes a fragment by opening it on every store root, so reclaim after overwrite or truncate slows as stores are added | Server reclaim, cost growing with store count (D113; source reading, not measured); alpha 1.1, storage engine and fragments (the user, Dec 13 (wave 532)) | OPEN | no | [K355](k/K355.md) |
@@ -572,17 +572,17 @@ Historical October 22 legend (retained):
 | K446 | read() on a mount that knows it is fenced still returns data (the other mount's current bytes) instead of EIO, on descriptors opened before the fence | client, fencing, read path | FIXED | no | [K446](k/K446.md) |
 | K447 | role and term change records can be dropped by the telemetry queue (trylock, full queue), leaving a member's log without them | server, telemetry, diagnostics | FIXED | no | [K447](k/K447.md) |
 | K448 | four test-long cells run about three times their budget rows on fcstor hosts, on devel and branches alike | tests, gate timing | CLOSED | no | [K448](k/K448.md) |
-| K449 | with one member hung but connected, the first call per mount that reaches it takes about 5 s (5.0-6.1 s); a killed member costs only the election (about 1.3 s) | client, connection admission, latency | OPEN | no | [K449](k/K449.md) |
-| K450 | a process that is not UID 0 but holds CAP_FOWNER gets EPERM from utimensat() with explicit times and from chmod() on a file it does not own; Linux returns 0 | client, permissions, POSIX | OPEN | no | [K450](k/K450.md) |
+| K449 | with one member hung but connected, the first call per mount that reaches it takes about 5 s (5.0-6.1 s); a killed member costs only the election (about 1.3 s) | client, connection admission, latency | FIXED | no | [K449](k/K449.md) |
+| K450 | a process that is not UID 0 but holds CAP_FOWNER gets EPERM from utimensat() with explicit times and from chmod() on a file it does not own; Linux returns 0 | client, permissions, POSIX | FIXED | no | [K450](k/K450.md) |
 | K451 | any user may set the times of the mount's top directory to now without write permission on it; Linux returns -1 EACCES | client, permissions, POSIX | OPEN | no | [K451](k/K451.md) |
 | K452 | client.sh stop does not reach the mount when the members have no metadata leader (efs-fuse --stop itself does) | client, stop control | FIXED | no | [K452](k/K452.md) |
 | K453 | when the session end gives up at unmount, the mount prints no line naming the session uuid and the fence command | client, unmount, operator output | FIXED | no | [K453](k/K453.md) |
 | K454 | rmdir() of a hashed directory leaves its 64 lane rows and its inode number in the metadata store for good; a rename() that replaces one does not retire its lanes | metadata leak | OPEN | no | [K454](k/K454.md) |
-| K455 | listing the mount's top directory does not check read permission on it; Linux returns -1 EACCES | client, permissions, POSIX | OPEN | no | [K455](k/K455.md) |
+| K455 | listing the mount's top directory does not check read permission on it; Linux returns -1 EACCES | client, permissions, POSIX | FIXED | no | [K455](k/K455.md) |
 | K456 | a leader starts a snapshot transfer again from its first part whenever it takes a newer image, so a member that fell behind may never catch up under load | Raft snapshot transfer | OPEN | no | [K456](k/K456.md) |
 | K457 | a member that cannot look at one of its store roots takes the fragment for absent, so a PUT can create a second copy on another root | member fragment write (src/server/store.c root lookup) | FIXED | no | [K457](k/K457.md) |
-| K458 | stat() on one mount can return the old mode for up to 50 ms after another mount's chmod() returned | client attribute memo (src/client/efs_fuse/getattr.c) | OPEN | no | [K458](k/K458.md) |
-| K459 | after a give-up past the published size of a growing file, fsync() goes on returning EIO after the kept bytes were stored | client, write-back error state after a give-up | OPEN | no | [K459](k/K459.md) |
+| K458 | stat() on one mount can return the old mode for up to 50 ms after another mount's chmod() returned | client attribute memo (src/client/efs_fuse/getattr.c) | FIXED | no | [K458](k/K458.md) |
+| K459 | after a give-up past the published size of a growing file, fsync() goes on returning EIO after the kept bytes were stored | client, write-back error state after a give-up | FIXED | no | [K459](k/K459.md) |
 | K460 | one mount keeps 14 to 62 connections to each member, so 66 to 290 mounts fill a member's 4,096 | client connection pool (src/client/node_cache.c) | OPEN | no | [K460](k/K460.md) |
 | K461 | a new leader without a file for its snapshot point can prepare a full image again and again while writes go on, and send none | Raft snapshot export | OPEN | no | [K461](k/K461.md) |
 | K462 | new files of one directory use only some of a member's drives (one of 4, 7 of 14) until those are 64 MiB ahead | storage engine, choice of the drive for a new fragment | OPEN | no | [K462](k/K462.md) |
@@ -591,16 +591,33 @@ Historical October 22 legend (retained):
 | K465 | open() returns EIO after 16 tries of the name lookup while the metadata group only answers BUSY; the end is a number of tries, not 30 s without progress | client, metadata read retries | OPEN | no | [K465](k/K465.md) |
 | K466 | on slow drives the client's RELEASE of a file ends with EIO about 52 s after the last flush; whether bytes are missing after close() returned 0 is not known | client, giving cache rights back at the last close | OPEN | unstated | [K466](k/K466.md) |
 | K467 | a change of mode and owner that arrives as one request is stored as two changes; a kill or an error between them leaves only the first | client and metadata, attribute changes | OPEN | no | [K467](k/K467.md) |
-| K468 | a member that receives the last part of a metadata image answers nothing in any group while it runs fsync() on the whole file: 4.8 s at 3.49 GB | Raft snapshot import | OPEN | no | [K468](k/K468.md) |
+| K468 | a member that receives the last part of a metadata image answers nothing in any group while it runs fsync() on the whole file: 4.8 s at 3.49 GB | Raft snapshot import | FIXED | no | [K468](k/K468.md) |
 | K469 | a metadata snapshot image has no checksum over its rows: a changed bit in a value is installed on the receiving member without an error | Raft snapshot transfer and import | OPEN | no | [K469](k/K469.md) |
 | K470 | open(O_CREAT/O_EXCL) creates the file and then returns EBUSY without a log line when a later step of the open gets no answer | FUSE client, create and open | OPEN | no | [K470](k/K470.md) |
-| K471 | two packer jobs write the pause after a failed copy without an atomic | Member daemon, packer | OPEN | no | [K471](k/K471.md) |
+| K471 | two packer jobs write the pause after a failed copy without an atomic | Member daemon, packer | FIXED | no | [K471](k/K471.md) |
 | K472 | stat() or open() that waits for another mount returns EINTR when the program gets an ordinary signal | FUSE client, metadata reads and open | OPEN | no | [K472](k/K472.md) |
 | K473 | read() can return EIO beside a write to the same bytes, although both copies are whole | FUSE client, read path | OPEN | yes | [K473](k/K473.md) |
 | K474 | after a failed read of the old chunk, 33 small separate write() calls can store zeros over its other bytes; fsync() returns 0 | FUSE client, write cache; silent loss | OPEN | yes | [K474](k/K474.md) |
 | K475 | a member whose drive hangs is not reported: no log line on it or on the leader, only a rising number in raft-status | Server, operator's view | OPEN | no | [K475](k/K475.md) |
+| K476 | a read that finds a damaged fragment is served from the other copies, but the damaged one is not repaired and not shown | Storage server and client read path, durability | OPEN | no | [K476](k/K476.md) |
+| K477 | small changes of a file that stays open are never written out by time; a client crash loses them however old they are | client, write cache, durability | OPEN | no | [K477](k/K477.md) |
+| K478 | truncate(), ftruncate(), fallocate() and utimensat() return EBUSY where Linux returns EIO, after a flush that makes no progress for 30 s | client, error numbers, POSIX | OPEN | no | [K478](k/K478.md) |
+| K479 | a chunk with one copy missing since its publication and a second one damaged cannot hold a second mark; fsync() counts the damaged copy as good | metadata and client, durability | OPEN | no | [K479](k/K479.md) |
+| K480 | a member's limit of 4,096 connections is a constant: an operator can neither raise it nor see that it is near | Server, operator's view, scale | OPEN | no | [K480](k/K480.md) |
+| K481 | fsync() on a full store waits 30 s and returns EIO to most callers, where ENOSPC is owed at once | client, error numbers and waits at a full quota | OPEN | no | [K481](k/K481.md) |
+| K482 | after ftruncate(), read() of a part this mount has just written again returns zeros for up to about 100 ms, with no error | client, read path; read after write | OPEN | yes | [K482](k/K482.md) |
+| K483 | a mount that gets SIGTERM while calls are in flight prints nothing until they have ended, for a minute and more | client, unmount, diagnostics | OPEN | no | [K483](k/K483.md) |
+| K484 | a new mount fails at once when the members are at their connection limit, and may tell the operator to upgrade | client, mount start-up, operator's view | OPEN | no | [K484](k/K484.md) |
+| K485 | read() returns the version before a write() that had returned 30 and 77 ms earlier on the same mount | client, read path; read after write | OPEN | no | [K485](k/K485.md) |
+| K486 | after a member has found one of its copies missing, nothing checks its other copies | server, durability, operator's view | OPEN | no | [K486](k/K486.md) |
+| K487 | with every member near its connection limit, the metadata leaders are handed on hundreds of times within minutes | server, leadership under overload | OPEN | no | [K487](k/K487.md) |
+| K488 | one stat() takes 14 to 15 s while a member is frozen; the others take at most 7 s | client or metadata leader change; latency with a member down | OPEN | no | [K488](k/K488.md) |
+| K489 | with every upload refused while buffer room comes and goes, write(), fsync() and close() end with EIO only after 81 to 270 s | client, waits on a full or refusing store (D64) | OPEN | no | [K489](k/K489.md) |
+| K490 | fsync() returns 0 with a copy counted that its member already knows is lost, when the copy was stored and lost in the member's present run | server, durability after a run-time find | OPEN | no | [K490](k/K490.md) |
+| K491 | after a write that was given up, a new write() to the same file can be dropped, and the next fsync() returns 0 | client, lost data without an error | OPEN | yes | [K491](k/K491.md) |
+| K492 | every file or name that is removed leaves small records in the metadata store for good | metadata leak | OPEN | no | [K492](k/K492.md) |
 
-Current counts: 35 FIXED / 249 VERIFIED / 27 VERIFY / 17 CLOSED / 9 DECIDED / 138 OPEN (475 rows).
+Current counts: 44 FIXED / 248 VERIFIED / 27 VERIFY / 17 CLOSED / 9 DECIDED / 147 OPEN (492 rows).
 <!-- K-REGISTER:END -->
 
 

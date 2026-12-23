@@ -86,6 +86,7 @@ static __thread efs_node_id_t rpc_tl_avoid;
  * answer, and only that, moves the thread deadline to the end the caller set (the 30 s no-progress budget from its
  * start). Any other BUSY, a redirect or no answer: the deadline stays. */
 static __thread uint64_t rpc_tl_busy_end;
+static __thread int rpc_tl_busy_to_caller; /* K410: a BUSY SETATTR, and its GETATTR probe, go back to the caller */
 void efs_client_rpc_set_busy_end_ms(uint64_t mono_ms)
 {
     rpc_tl_busy_end = mono_ms;
@@ -1465,7 +1466,8 @@ static int rpc_send_recv_shard_once(uint32_t shard, uint8_t type, const void *re
              * conflict returns immediately through the terminal path. */
             if (r->status == EFS_INODE_RPC_BUSY &&
                 (type == EFS_MSG_INODE_APPEND ||
-                type == EFS_MSG_CREATE_RETAINED)) {
+                type == EFS_MSG_CREATE_RETAINED ||
+                ((type == EFS_MSG_INODE_SETATTR || type == EFS_MSG_INODE_GETATTR) && rpc_tl_busy_to_caller))) {
                 rpc_prof_add(type, t1 - t0, t2 - t1, t3 - t2, 0);
                 return EFS_OK;
             }
@@ -4063,26 +4065,72 @@ int efs_client_rpc_setattr(efs_export_id_t export_id, efs_ino_t ino,
         if (slot < 0)
             return EFS_ERR_BUSY;
         rc = EFS_ERR_BUSY;
-        /* K171: one wait over the resends. Each send begins its own, so in a
-         * wait scope, where no thread deadline ends the loop, each of the eight
-         * could take a full B. Without a scope this ends at the thread deadline
-         * only, as before. */
-        struct efs_wait w __attribute__((cleanup(efs_wait_done)));
-        efs_wait_begin(&w);
-        for (int t = 0; t < 8 && !efs_wait_over(&w); t++) {
-            if (t)
-                usleep(2000u << (unsigned)(t < 4 ? t : 4));
-            opid_refresh_ack(&q);
-            memcpy(buf, &req, sizeof(req));
-            uint32_t slen = opid_suffix(buf, sizeof(req), &q);
-            rc = rpc_send_recv_admitted(efs_kv_inode_shard(ino), &q.id,
-                                        EFS_MSG_INODE_SETATTR, buf, slen,
-                                        EFS_MSG_INODE_SETATTR_REPLY, &r,
-                                        sizeof(r), 0, NULL);
-            if (rc == EFS_OK && r.status == EFS_INODE_RPC_BUSY)
-                rc = EFS_ERR_BUSY;
-            if (rc != EFS_ERR_NET && rc != EFS_ERR_NO_QUORUM && rc != EFS_ERR_BUSY)
-                break;
+        if (!efs_client_rpc_bounded()) {
+            /* K410: nothing else bounds this caller (chmod, chown, utimens). The resends go on while the file moves and
+             * end one no-progress budget (D64) after it last did, with EIO. A refusal says nothing, so GETATTR is asked: a
+             * probe only, it writes no cached state. The resends are paced; this is not an event wait. */
+            struct efs_wait_scope scope;
+            struct efs_wait w;
+            struct efs_inode seen = {0}, row;
+            int have = 0;
+            efs_wait_scope_enter(&scope, 0);
+            efs_wait_begin(&w);
+            for (unsigned t = 0; !efs_wait_over(&w); t++) {
+                struct efs_wait_scope clip; /* no send or probe outlives the call's own end */
+                efs_wait_scope_enter(&clip, efs_wait_until(&w, efs_wait_record()));
+                opid_refresh_ack(&q);
+                memcpy(buf, &req, sizeof(req));
+                uint32_t slen = opid_suffix(buf, sizeof(req), &q);
+                rpc_tl_busy_to_caller = 1;
+                rc = rpc_send_recv_admitted(efs_kv_inode_shard(ino), &q.id,
+                                            EFS_MSG_INODE_SETATTR, buf, slen,
+                                            EFS_MSG_INODE_SETATTR_REPLY, &r,
+                                            sizeof(r), 0, NULL);
+                if (rc == EFS_OK && r.status == EFS_INODE_RPC_BUSY)
+                    rc = EFS_ERR_BUSY;
+                if (rc == EFS_ERR_BUSY && efs_client_rpc_getattr_permissions(export_id, ino, &row) == EFS_OK) {
+                    /* What a committed change moves and a refused try does not; revision is the lanes' sequence sum. */
+                    if (have && (row.revision != seen.revision || row.content_epoch != seen.content_epoch ||
+                                 row.size != seen.size || row.mtime != seen.mtime ||
+                                 row.mtime_nsec != seen.mtime_nsec || row.ctime != seen.ctime ||
+                                 row.ctime_nsec != seen.ctime_nsec || row.mode != seen.mode ||
+                                 row.uid != seen.uid || row.gid != seen.gid))
+                        efs_wait_event();
+                    seen = row;
+                    have = 1;
+                }
+                rpc_tl_busy_to_caller = 0;
+                efs_wait_scope_leave(&clip);
+                if (rc != EFS_ERR_NET && rc != EFS_ERR_NO_QUORUM && rc != EFS_ERR_BUSY)
+                    break;
+                (void)rpc_writer_retry_pause(t); /* no thread deadline here: it only sleeps */
+            }
+            efs_wait_done(&w);
+            efs_wait_scope_leave(&scope);
+            if (rc == EFS_ERR_NET || rc == EFS_ERR_NO_QUORUM || rc == EFS_ERR_BUSY)
+                rc = EFS_ERR_IO;
+        } else {
+            /* K171: one wait over the resends. Each send begins its own, so in a
+             * wait scope, where no thread deadline ends the loop, each of the eight
+             * could take a full B. Without a scope this ends at the thread deadline
+             * only, as before. */
+            struct efs_wait w __attribute__((cleanup(efs_wait_done)));
+            efs_wait_begin(&w);
+            for (int t = 0; t < 8 && !efs_wait_over(&w); t++) {
+                if (t)
+                    usleep(2000u << (unsigned)(t < 4 ? t : 4));
+                opid_refresh_ack(&q);
+                memcpy(buf, &req, sizeof(req));
+                uint32_t slen = opid_suffix(buf, sizeof(req), &q);
+                rc = rpc_send_recv_admitted(efs_kv_inode_shard(ino), &q.id,
+                                            EFS_MSG_INODE_SETATTR, buf, slen,
+                                            EFS_MSG_INODE_SETATTR_REPLY, &r,
+                                            sizeof(r), 0, NULL);
+                if (rc == EFS_OK && r.status == EFS_INODE_RPC_BUSY)
+                    rc = EFS_ERR_BUSY;
+                if (rc != EFS_ERR_NET && rc != EFS_ERR_NO_QUORUM && rc != EFS_ERR_BUSY)
+                    break;
+            }
         }
         opid_end(slot);
     }
