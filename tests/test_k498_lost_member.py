@@ -2,9 +2,9 @@
 """K498/K495: a member's store is lost; what the cluster does then, walked to the end on private stores.
 
 Three members and a mount; files are fsync()ed; member 3 stops and its store is removed; a new store is refused without --join-with-member-down and joins with it as node 4; then one more member stops.
-It prints what is seen at each step. RED until K495: after the join `status` must not say `Protection: full`, since
-the lost member's copies are on no other member. Nothing is written while it is down: `status` counts only those
-writes as degraded, so one such write would hide what this asserts.
+It prints what is seen at each step. After the join `status` must show the lost member DOWN and not say `Protection:
+full`. That holds since K475, for any listed member that is down. It does NOT show that the lost member's copies are
+missing or restored (K495: nothing rebuilds them and no command removes the member), and no assert here covers that.
 
 Needs a build (efsd, efs-fuse, efs-mgmt, tests/faults/efsd), FUSE and EFS_STORE_ROOT.
 python3 tests/test_k498_lost_member.py [SECONDS to watch for a rebuild, default 60] [MEMBER lost after node 4, default 2]
@@ -154,6 +154,6 @@ try:
     held.lazy('two members down')
     third = [l for l in after.splitlines() if c.ep(3) in l]
     assert third and 'DOWN' in third[0] and 'DEGRADED' in after, after
-    assert 'Protection: full' not in after, 'K495: status says full although member 3 and its copies are gone'
+    assert 'Protection: full' not in after, 'K475: status says full with member 3 listed and down'
 finally:
     c.stop_all()
