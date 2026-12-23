@@ -367,6 +367,17 @@ int main(void)
   if(''' + ('1' if 'dcache_cycle_epoch(' in src else '0') + r''')assert(slot.pending_cycle.valid&&slot.pending_cycle.epoch==7);
   free(slot.data);shown=shown_by_put=0;
  }
+ /* K508: cut, conditional, no own-range record, and no object_gen at the replay. The body is not the chunk's bytes:
+  * it must not be stored unconditionally with the cut's zeros. Nothing is stored and the caller gets EIO. No path into
+  * this state is known. */
+ {
+  reset();slot.ino=INO;slot.ci=CI;slot.data=malloc(LEN);memset(slot.data,'B',LEN);slot.len=LEN;slot.dirty=1;
+  lost_byte=(uint64_t)CI*LEN+600;slot.wend=LEN;slot.object_gen=0;slot.object_seq=slot.snap_seq=5;
+  slot.base_gen=OLD_BASE;slot.have_base=1;
+  int k508=dcache_replay_stale_ex_budgeted(INO,CI,0);
+  if(nput||k508!=EFS_ERR_IO){fprintf(stderr,"FAIL K508 replay without object_gen: rc=%d puts=%d unconditional=%d byte600=%d\n",k508,(int)nput,nput&&put_bg==EFS_CHUNK_BASE_UNCOND,nput?put_img[600]:-1);exit(1);}
+  free(slot.data);
+ }
  /* D71: a re-dirtied body holds bytes of a given-up write() from byte 600 on. 0: two ranges, 1: a whole image,
   * 2: nothing of this client's below the byte, 3: a whole image that was patched (K225: still all its own),
   * 4: a patched one whose whole write() is committed (only the patch is this client's). */
