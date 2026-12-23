@@ -158,7 +158,7 @@ Not run: RDMA, POSIX suites (the 1.0.1 gate's), a `make -i test` on a later `dev
   case where the voters are full for 3 s is unchanged (success after 3.15 s).
   The program gets `EIO`, never `EBUSY`. Pauses: 50, 100, 200, 400, then 800 ms 36 times and 450 ms, 30.0 s in all. Before fable's
   second ruling the last pause ran past the end (30.35 s): `rpc_writer_retry_pause` now clips a pause to the wait scope's
-  absolute end, for K465's calls too. A voter with room again after 20 s: the same call succeeds at
+  absolute end, for K465's calls too, and does not pause at all once it has passed. A voter with room again after 20 s: the same call succeeds at
   20.75 s. The `node-full:` line now says "at its connection limit or restarting" (message text only);
   `test_node_waiter_cut.py` asserts it.
 - Harnesses adapted: that test, `test_node_waiter_cut.py` (one `efs_wait_cancelled`), `test_k465_long_listing.py` (a stub for
@@ -185,4 +185,36 @@ Not run: RDMA, POSIX suites (the 1.0.1 gate's), a `make -i test` on a later `dev
   at its start bound naming the connection limit (K484); a mounted one goes to another voter, `fsync()` stores on two when
   one member is full, and a metadata call with every voter full ends at 30 s with `EIO`. Closed by K502's second half
   (the member asks for connections back).
+
+## What the clipped pause reaches (`rpc_writer_retry_pause`, every retry pause of the client)
+
+The end of a thread's wait scope is now treated like a thread deadline: a pause is clipped to it, and past it the pause
+returns at once with `BUSY`, so the caller stops. Scopes entered with the thread deadline behave as before. Newly bounded:
+metadata reads with K465's own end (`stat()`, lookup, `readlink()`, `getxattr()`, `listxattr()`) and `getchunks` by file
+id; the resends of `chmod()`, `chown()`, `utimensat()` (K410's per-send scope); append reserve and idle publish;
+delegation attribute steps and open attach with their own end; write-back, replay and PUT-pool jobs that carry one. No
+caller ignores the refusal except the K410 resend loop, which ends on `efs_wait_over()`. At the end of a call there is no
+fast loop: `test_metadata_retry_budget.py` sweeps the cost of a try from 0 to 40 ms and finds at most 2 tries in the last
+second and no sleep under 10 ms. Sanitizer entry for `progress.c`: `k171_progress`.
+
+## Two-copy chunks in the restart round, head against trial (Dec 23, fstor007, alternating, three rounds each)
+
+Cell `limit_restart_cell.py`, 12 mounts, limit 128, both trees with `rtpatch.sh`, driver `scripts/evidence/k387/landing/rt6.sh`, counts by `scripts/evidence/k387/landing/rt2rt.py`; driver run order head, trial, trial,
+head, head, trial; the mounts chose their transport (their logs show RDMA counters). 0 failed writer calls in all six.
+
+| round | head `7bc9137aae`: chunks, per GiB | trial `25ae5e1746`: chunks, per GiB |
+|---|---|---|
+| 1 | 1,095, 72 | 2,187, 128 |
+| 2 | 3,444, 193 | 603, 34 |
+| 3 | 4,302, 227 | 6,429, 349 |
+
+The spreads overlap: no difference between the builds shows. The earlier 321 against 36 was one run each.
+
+**What `no-spare` is** (all chunks but one, which is `busy`): the named member did not acknowledge its fragment and there is
+no fourth member to take it, so the chunk is published on two and marked for rebuild. The missing member is member 3, the
+restarted one, with the mount's marks `D` (a dial refused while it was not listening) and `A` (an upload to it failed),
+from before it listens again to 30 s after; no line carries `F` (at its limit) among the ten largest groups of any round.
+One exception: head round 3, one mount, 383 chunks for member 1, never restarted, marked `A` 10 to 30 s after member 3
+returned, after a `PUT` to it ended with no acknowledgement and `retry ... why=send`. Cause not traced; one mount, one round.
+Line counts are capped; the totals are the unmount totals. Two short unit builds of mine ran on the host during the rounds.
 

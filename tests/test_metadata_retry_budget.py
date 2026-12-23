@@ -32,7 +32,8 @@ static unsigned mkdir_ready, mkdir_packet_len;
 static unsigned char mkdir_packet[sizeof(struct efs_msg_inode_create)+EFS_OPID_WIRE_LEN];
 static unsigned failover,routing_sends,stale_hint,read_stale_loop,read_sends,read_nodes[32];
 struct efs_conn {unsigned node;};static struct efs_conn connection;
-static uint64_t full_until;static unsigned null_conns; /* K387: every voter at its cap, nothing held, until then */
+static uint64_t full_until;static unsigned cost_ms,late_tries; /* a refused checkout takes cost_ms; tries that start in the call's last second */
+static unsigned null_conns; /* K387: every voter at its cap, nothing held, until then */
 static void rpc_learn_leader(const struct efs_msg_inode_reply*r){(void)r;}
 static unsigned g_group_leader[2];
 static struct {unsigned node_count;} g_client={4};
@@ -53,7 +54,7 @@ static uint64_t efs_wait_now_ms(void){struct timespec ts;clock_gettime(CLOCK_MON
 #define raft_voter_conn_avoid(sh,nid,skip,dead) raft_voter_conn_skip((sh),(nid),(skip)) /* K372: the carried-mask picker; this unit has no mask */
 #define usleep fake_sleep
 static struct efs_conn *efs_client_conn_get(efs_node_id_t n){if(now<full_until){null_conns++;return NULL;}if(failover==3 && n==2){routing_sends++;return NULL;}connection.node=n;return &connection;}
-static struct efs_conn *raft_voter_conn_skip(uint32_t s,efs_node_id_t*n,efs_node_id_t skip){(void)s;if(now<full_until){*n=skip==1?2:1;null_conns++;return NULL;}*n=read_stale_loop?(skip==1?3:1):(failover&&skip==2)?3:1;connection.node=*n;return &connection;}
+static struct efs_conn *raft_voter_conn_skip(uint32_t s,efs_node_id_t*n,efs_node_id_t skip){(void)s;if(now<full_until){*n=skip==1?2:1;null_conns++;late_tries+=now>=30000;now+=cost_ms;return NULL;}*n=read_stale_loop?(skip==1?3:1):(failover&&skip==2)?3:1;connection.node=*n;return &connection;}
 static struct efs_conn *raft_dual_voter_conn(efs_node_id_t*n,efs_node_id_t skip){return raft_voter_conn_skip(0,n,skip);}
 static void efs_client_conn_drop(efs_node_id_t n,struct efs_conn*c){(void)n;(void)c;drops++;}
 static void efs_client_conn_release(efs_node_id_t n,struct efs_conn*c){(void)n;(void)c;releases++;}
@@ -114,6 +115,19 @@ int main(void){
  printf("K387 metadata: full for ever: error after %llu ms, %u pauses\n",(unsigned long long)(now-1000),sleeps);
  assert(!calls&&sleeps==41&&now==31000&&paused_ms[40]==450); /* D64: ends at 30 s, the last pause clipped to it */
  printf("K387 metadata: pauses ms:");for(unsigned i=0;i<sleeps;i++)printf(" %u",paused_ms[i]);printf("\n");
+ /* The clip cannot turn the end into a fast loop, whatever is left there: sweep the cost of a try so that the last
+  * pause is clipped to every few-ms remainder. */
+ unsigned worst=0,shortest=1000;
+ for(cost_ms=0;cost_ms<=40;cost_ms++){
+  reset();full_until=now+600000;late_tries=0;
+  assert(rpc_send_recv_shard(0,EFS_MSG_INODE_GETATTR,NULL,0,EFS_MSG_INODE_GETATTR_REPLY,&route_reply,sizeof(route_reply),0,NULL)==EFS_ERR_NET);
+  assert(sleeps<128&&now>=31000&&now<=31000+2*cost_ms);
+  if(late_tries>worst)worst=late_tries;
+  if(paused_ms[sleeps-1]<shortest)shortest=paused_ms[sleeps-1];
+ }
+ cost_ms=0;
+ printf("K387 metadata: 41 costs of a try: at most %u tries in the last second, shortest last pause %u ms\n",worst,shortest);
+ assert(worst<=3&&shortest>=1);
  reset();full_until=now+20000; /* a voter has room again after 20 s: the same call succeeds */
  assert(rpc_send_recv_shard(0,EFS_MSG_INODE_GETATTR,NULL,0,EFS_MSG_INODE_GETATTR_REPLY,&route_reply,sizeof(route_reply),0,NULL)==EFS_OK);
  printf("K387 metadata: a voter has room after 20 s: ok after %llu ms, %u pauses\n",(unsigned long long)(now-1000),sleeps);
