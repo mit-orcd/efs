@@ -591,8 +591,13 @@ Historical October 22 legend (retained):
 | K465 | open() returns EIO after 16 tries of the name lookup while the metadata group only answers BUSY; the end is a number of tries, not 30 s without progress | client, metadata read retries | OPEN | no | [K465](k/K465.md) |
 | K466 | on slow drives the client's RELEASE of a file ends with EIO about 52 s after the last flush; whether bytes are missing after close() returned 0 is not known | client, giving cache rights back at the last close | OPEN | unstated | [K466](k/K466.md) |
 | K467 | a change of mode and owner that arrives as one request is stored as two changes; a kill or an error between them leaves only the first | client and metadata, attribute changes | OPEN | no | [K467](k/K467.md) |
+| K468 | a member that receives the last part of a metadata image answers nothing in any group while it runs fsync() on the whole file: 4.8 s at 3.49 GB | Raft snapshot import | OPEN | no | [K468](k/K468.md) |
+| K469 | a metadata snapshot image has no checksum over its rows: a changed bit in a value is installed on the receiving member without an error | Raft snapshot transfer and import | OPEN | no | [K469](k/K469.md) |
+| K470 | open(O_CREAT/O_EXCL) creates the file and then returns EBUSY without a log line when a later step of the open gets no answer | FUSE client, create and open | OPEN | no | [K470](k/K470.md) |
+| K471 | two packer jobs write the pause after a failed copy without an atomic | Member daemon, packer | OPEN | no | [K471](k/K471.md) |
+| K472 | stat() or open() that waits for another mount returns EINTR when the program gets an ordinary signal | FUSE client, metadata reads and open | OPEN | no | [K472](k/K472.md) |
 
-Current counts: 35 FIXED / 249 VERIFIED / 27 VERIFY / 17 CLOSED / 9 DECIDED / 130 OPEN (467 rows).
+Current counts: 35 FIXED / 249 VERIFIED / 27 VERIFY / 17 CLOSED / 9 DECIDED / 135 OPEN (472 rows).
 <!-- K-REGISTER:END -->
 
 

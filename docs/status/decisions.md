@@ -29,6 +29,10 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+## D186 (Dec 22, 2026): network rules on efs4 for the K234 test
+
+The user allows tc/netem on the loopback interface (lo) of efs4, for the [K234](k/K234.md) test only, with the rule removed on every exit of its script. The user's words, in the coordinator's session: "Yes, all three", as the answer to a question that named this permission (L) and two merges. Runs had already been made there without permission; the user had been told so before the answer. Every other network rule on efs4 needs a new yes; D149 stays as it is for the hosts it names.
+
 ## D185 — Astra is wound down; the tech lead builds the client improvements and extracts the metadata database (user, Dec 22)
 
 The user, Dec 22, to fable, passed on to the coordinator: "we need to wind down astra. i need he tech lead to take over building the client improvements and extraction of metadata database".
