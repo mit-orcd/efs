@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""K491: report_drop_chunk() judged a chunk under the slot lock, let go, and dropped it under a second hold.
+"""K491: report_drop_chunk() and shared_take_back_chunk() judged a chunk under the slot lock, let go, and dropped it under a second hold.
 
 A write() of the chunk fits between the two. Sliced: the production report_drop_chunk() and dcache_drop_locked(), with
 the K403 unit's error registry and fsync() check. The write() runs at the first release of the slot lock inside
@@ -29,6 +29,7 @@ int efs_writer_state_free(struct efs_writer_state *s) {assert(!s);return 0;}
 void efs_buf_metadata_free(void *p,uint32_t n) {(void)n;free(p);}
 static void putid_drop(efs_ino_t i,uint32_t c,uint64_t g) {(void)i;(void)c;(void)g;}
 static void export_forget_unreported(efs_ino_t i,uint32_t c) {(void)i;(void)c;}
+static unsigned g_taken_back;
 static void (*in_gap)(void);
 static int gap_unlock(pthread_mutex_t *m) {
     int rc=pthread_mutex_unlock(m);
@@ -37,7 +38,7 @@ static int gap_unlock(pthread_mutex_t *m) {
     return rc;
 }
 ''' + fn(w, 'dcache_unpublished') + '\n' + fn(w, 'dcache_keep_on_drop') + '\n' + '#define pthread_mutex_unlock gap_unlock\n' \
-    + drop + '\n' + fn(w, 'report_drop_chunk') + r'''
+    + drop + '\n' + fn(w, 'report_drop_chunk') + '\n' + fn(w, 'shared_take_back_chunk') + r'''
 #undef pthread_mutex_unlock
 static uint32_t the_ci;
 static efs_ino_t the_ino;
@@ -72,6 +73,21 @@ static int drop_case(const char *name,int past,void (*what)(void),uint32_t wend)
     free(e->data);memset(e,0,sizeof(*e));
     return !held;
 }
+/* The same shape in shared_take_back_chunk(): at a PUT's end the mark of a failed write() is cleared under the lock,
+ * and from then on a new write() of the chunk is let in. */
+static int take_back_case(const char *name,void (*what)(void)) {
+    the_ino=61;the_ci=1;
+    struct dcache_ent *e=&slots[the_ci];
+    *e=(struct dcache_ent){.ino=the_ino,.ci=the_ci,.data=malloc(131072),.len=131072,.taken_back=1};
+    g_taken_back=1;
+    in_gap=what;
+    int rc=shared_take_back_chunk(the_ino,the_ci);
+    assert(!in_gap&&!g_taken_back);
+    int held=e->ino==the_ino&&e->data&&!memcmp(e->data,"NEW",3);
+    printf("%s, take-back: shared_take_back_chunk=%d, new bytes %s\n",name,rc,held?"held":"GONE");
+    free(e->data);memset(e,0,sizeof(*e));
+    return !held;
+}
 int main(void) {
     int lost=0;
     for(int past=0;past<2;past++)
@@ -79,7 +95,9 @@ int main(void) {
             lost+=drop_case("(a) write() in the gap",past,gap_write,wend);
             lost+=drop_case("(b) write(), PUT landed",past,gap_write_landed,wend);
         }
-    printf("%d of 8 cases drop a write() that returned\n",lost);
+    lost+=take_back_case("(a) write() in the gap",gap_write);
+    lost+=take_back_case("(b) write(), PUT landed",gap_write_landed);
+    printf("%d of 10 cases drop a write() that returned\n",lost);
     return lost!=0;
 }
 '''
