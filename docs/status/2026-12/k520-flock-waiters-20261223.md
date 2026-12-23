@@ -1,8 +1,9 @@
-# K520: 16 places for blocking lock requests on a mount, and what happens when they run out
+# K520: 16 places for blocking lock requests on a mount; an unlock refused while they are all taken
 
 [K520](../k/K520.md). Dec 23. Verdict: **FAIL**
 against Linux on a local file system. Devel `afbb48a296` and 1.0 `d6c2a095ec2a`
-behave the same in every case below.
+behave the same in every case below. The change for the unlock is on
+`claude/fix-k520`; the lock is not held for good, it clears after about 4 minutes.
 
 Two mounts, `w` (where the processes wait) and `h`, three members, one host.
 Three rounds per tree; every round agreed.
@@ -138,6 +139,41 @@ keeping a place in `open_wait_start()` is enough; no way past the wait window is
 needed. If the ordinary window is full, `LOCK_UN` retries for up to 30 s and a
 release owed by `close()` is retried later (by reading).
 
+## Which receipt a 17th request pushes out
+
+None. A mount has two sets of 16 kept answers on each shard, under two keys
+(`lock_complete()`, `src/meta/lock.c`). A waiting request is kept under
+`efs_kv_key_wait_window`; an unlock arrives in `efs_lock_release()`, which
+calls `lock_complete(..., wait=0)` and so keeps its answer under
+`efs_kv_key_opid`, among ordinary operations. The oldest waiter's receipt is
+not in that set, and a repeat of the waiter's request is answered as before.
+A full set does not drop an old answer either: `cache_put()` (`src/sim/opid.c`)
+refuses the new one and the caller gets `BUSY`; an answer leaves only when the
+mount's acknowledgement passes it.
+
+## The whole chain after the unlock (`chain.py`, `cd8068d44`)
+
+16 processes of `w` wait in `flock(LOCK_EX)` for `x`, five others on `w` hold
+five other files. The five unlock at once, then the holders of `x`. Each waiter
+holds the lock 50 ms and unlocks; every process stays alive. Then `h` takes
+every file with `LOCK_NB`. Three forms: one `LOCK_EX` holder of `x`; four
+`LOCK_SH` holders unlocking at once; and one holder, with the three members
+killed and started again in turn while everybody waits.
+
+With the change, three rounds of each form, 9 of 9: every unlock returns 0,
+all 16 waiters are granted and unlock, each with return 0, none before the
+holders began to unlock and no two holding `x` at once; the last is done about
+1.6 s after the holders unlock; `h` takes all six files. With the members
+killed, no waiter returned before the unlocks.
+
+Devel `b9af23d8f`, one round of the first two forms: the five unrelated unlocks
+return `EAGAIN` as well, and so do the holders of `x`. The waiters give up or
+are granted over the following minutes (10 and 6 of 16 granted, the last after
+186 s and 123 s; 2 and 1 had not returned when the cell stopped waiting). `h`
+could take all six files at the end.
+
+No process held a lock that it had not been told of, in either tree.
+
 ## The change (`claude/fix-k520`)
 
 `open_wait_start()` (`open.c`) no longer counts the 16 places against
@@ -173,8 +209,11 @@ wait window and is not a red case.
   `test_k120_flock_resend`, `test_k146_flock_release_retry`,
   `test_k146_unlock_refused_window`, `test_k228_setlkw_open`,
   `test_open_interface`, `test_k106_flock_guards` arms 1 and 2. Arm 3 of that
-  test fails on devel and on the fixed tree alike (`flock()` returns `EAGAIN`
-  at line 88).
+  test fails on devel and on the fixed tree alike: its `flock()` at line 88 gets
+  `EAGAIN` where the test wants `EINTR`, and the `SIGINT` handler then runs
+  inside the `except` clause. That is the known case on
+  [K106](../k/K106.md) (a blocked `flock()` cannot be interrupted and gives up
+  after about 4 minutes, L50); the arm is run by hand and is in no gate.
 
 ## Part 1 as first ruled, withdrawn (by reading, not tried)
 
