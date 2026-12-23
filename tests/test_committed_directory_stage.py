@@ -14,6 +14,7 @@ def function(name):
     return s[a:s.index('\n}',a)+2]
 code=r'''
 #include "client_internal.h"
+void efs_client_row_floor_raise(efs_ino_t i){(void)i;} /* K485 */
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>

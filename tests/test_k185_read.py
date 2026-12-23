@@ -40,9 +40,9 @@ attr = (root / 'src/meta/meta_apply/attr.c').read_text()
 collect = attr[attr.index('int efs_meta_apply_getattr_rev('):]
 assert collect.index('load_append_cur(') < collect.index('&pend, &again);'), 'frontier read after the recheck'
 # A cache hit paints published spans first and this client's unpublished bytes over them, as a fetch does.
-hit = fn(read, 'static void *chunk_get_worker(')
+hit = fn(read, 'static void chunk_get_local(')
 hit = hit[hit.index('if (acq == 0) {'):hit.index('efs_rdcache_invalidate(')]
-assert hit.index('overlay_chunk_deltas_ce(') < hit.index('efs_dcache_overlay('), 'own bytes painted under the spans'
+assert hit.index('overlay_chunk_deltas_ce(') < hit.index('chunk_overlay('), 'own bytes painted under the spans'
 # The staging evictor's thread bounds the seen-epoch table.
 assert 'efs_client_epoch_sweep();' in fn((root / 'src/client/stage_evict.c').read_text(), 'static void *stage_evict_main(')
 
@@ -91,6 +91,8 @@ int efs_client_pull_chunks_range(efs_ino_t i,uint32_t a,uint32_t b){pulls++;if(p
  efs_client_epoch_note(i,srv.epoch);
  for(uint32_t ci=a;ci<b&&ci<4;ci++){map[ci].have=(uint64_t)ci*CS<srv.size;map[ci].view=1;map[ci].fence=srv.epoch;map[ci].gen=srv.gen[ci];}
  fresh=1;return EFS_OK;}
+int efs_client_pull_chunks_range_mine(efs_ino_t i,uint32_t a,uint32_t b,uint32_t base,uint32_t n,struct efs_chunk_entry*m,uint64_t*hits){(void)base;(void)n;(void)m;*hits=0;return efs_client_pull_chunks_range(i,a,b);} /* K485 */
+int efs_dcache_own_aside(efs_ino_t i,uint32_t c,uint32_t n,uint8_t**a){(void)i;(void)c;(void)n;*a=NULL;return EFS_OK;}
 int efs_client_stat_refresh(efs_ino_t i,struct efs_inode*r){refreshed++;if(refresh_rc)return refresh_rc;
  efs_client_epoch_note(i,srv.epoch);cli.size=srv.size;cli.epoch=srv.epoch-refresh_epoch_lag;(void)r;return EFS_OK;}
 /* K187: the production size check. caught counts its requests; catch_rc fails the next one only; catch_keep: the row
@@ -299,7 +301,13 @@ static int rdcache_exact(efs_ino_t i,uint32_t c,uint64_t k,uint8_t*d,uint32_t n)
 static int fetch_mapping(efs_ino_t i,uint32_t c,uint8_t*d,uint32_t n,const struct efs_chunk_entry*m,int p){(void)i;(void)c;(void)d;(void)n;assert(m->key==7&&p);fetches++;return fetch_rc;}
 static int efs_client_fetch_published_chunk_obs(efs_ino_t i,uint32_t c,uint8_t*b,uint32_t n,struct efs_chunk_entry*o,int*have){(void)i;(void)c;(void)b;(void)n;o->key=7;*have=1;return EFS_OK;}
 static int rdcache_put_inner(efs_ino_t i,uint32_t c,const uint8_t*s,uint32_t n,int owned,uint64_t observed,int published){(void)i;(void)c;(void)s;(void)n;(void)owned;assert(observed==7);puts_seen++;if(discard_at==2)discards++;put_published=published;return owned&&took;}
-''' + fn(read, 'static int get_exact(') + fn(read, 'static void *chunk_get_worker(void *arg)\n{') + r'''
+''' + fn(read, 'static int get_exact(') + '''
+#include <stdlib.h>
+/* K485: no forced pull, nothing set aside */
+static int efs_client_row_refresh(efs_ino_t i,uint32_t c,struct efs_chunk_entry*m){(void)i;(void)c;(void)m;return 0;}
+static int efs_dcache_own_aside(efs_ino_t i,uint32_t c,uint32_t n,uint8_t**a){(void)i;(void)c;(void)n;*a=NULL;return EFS_OK;}
+static void efs_dcache_aside_paint(const uint8_t*a,uint8_t*d,uint32_t n){assert(!a);(void)d;(void)n;}
+''' + fn(read, 'static int export_row_absent(') + fn(read, 'static int chunk_overlay(') + fn(read, 'static void chunk_get_local(') + fn(read, 'static void *chunk_get_worker(void *arg)\n{') + r'''
 int main(void){
  uint8_t chunk[8];
  const uint64_t flags[]={7,0,6}; /* published image of this key; none; of an older key */

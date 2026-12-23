@@ -11,7 +11,8 @@ code=r'''
 #include <assert.h>
 #include <stdint.h>
 struct efs_client g_client;
-struct pull_absent {uint8_t *bits;uint32_t base,end;};
+struct pull_absent {uint8_t *bits;uint32_t base,end;void *refused;};
+uint64_t efs_client_seq_next(void){return 1;}
 #define PULL_FAN 16
 static unsigned calls;static uint32_t lower,upper;
 static __thread uint64_t deadline;
@@ -19,14 +20,14 @@ uint64_t efs_client_rpc_deadline_ms(void) {return deadline;}
 void efs_client_rpc_set_deadline_ms(uint64_t d) {deadline=d;}
 int efs_client_rpc_past_deadline(void) {return 0;}
 static void pull_absent_mark(struct pull_absent *ab,uint32_t lo,uint32_t hi) {(void)ab;assert(lo>=lower&&hi<=upper&&lo<hi);}
-static uint64_t apply_chunk_recs(efs_ino_t ino,const struct efs_chunk_rec *r,uint32_t n) {(void)ino;(void)r;(void)n;return 1;}
+static uint64_t apply_chunk_recs(efs_ino_t ino,const struct efs_chunk_rec *r,uint32_t n,uint64_t asked,struct pull_absent *ab,int *norow) {(void)ino;(void)r;(void)n;(void)asked;(void)ab;(void)norow;return 1;}
 void efs_client_read_tag(efs_ino_t ino,struct efs_map_tag *t) {(void)ino;memset(t,0,sizeof(*t));}
 void efs_client_read_tagged(const struct efs_map_tag *t,uint64_t snap) {(void)t;(void)snap;}
 static uint64_t map_fresh_now_us(void) {return 7;}
 static void map_fresh_mark(efs_ino_t ino,uint32_t a,uint32_t b,uint64_t ms) {(void)ino;assert(a>=lower&&b<=upper&&a<b&&ms==7);}
 static int chunk_rec_valid(const struct efs_chunk_rec *r) {(void)r;return EFS_OK;}
 static void map_snapshot(efs_ino_t ino,uint32_t lo,uint32_t hi,uint64_t *k) {(void)ino;assert(lo>=lower&&hi<=upper&&lo<hi&&hi-lo<=64);for(uint32_t c=lo;c<hi;c++)k[c-lo]=0;}
-static void map_drop_absent(efs_ino_t ino,uint32_t lo,uint32_t hi,const struct efs_chunk_rec *r,uint32_t n,uint32_t asked,const uint64_t *k) {(void)ino;(void)r;(void)k;assert(lo>=lower&&hi<=upper&&n<=asked&&asked<=64);}
+static void map_drop_absent(efs_ino_t ino,uint32_t lo,uint32_t hi,const struct efs_chunk_rec *r,uint32_t n,uint32_t asked,const uint64_t *k,uint64_t seq) {(void)ino;(void)r;(void)k;(void)seq;assert(lo>=lower&&hi<=upper&&n<=asked&&asked<=64);}
 int efs_client_rpc_getchunks(efs_export_id_t ex,efs_ino_t ino,uint32_t start,struct efs_chunk_rec *r,uint32_t *n) {(void)ex;(void)ino;(void)r;assert(start>=lower&&start<upper&&*n>0&&*n<=64);__sync_fetch_and_add(&calls,1);*n=0;return EFS_OK;}
 '''+fn('pull_group_end')+fn('pull_chunks_range')+fan+fn('pull_fan_thread')+fn('pull_groups_parallel')+r'''
 int main(void) {

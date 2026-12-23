@@ -48,6 +48,7 @@ def block(start, end):
 
 code = r'''
 #include "client_internal.h"
+void efs_client_row_committed(efs_ino_t i,uint32_t c){(void)i;(void)c;} /* K485 */
 __thread const struct efs_chunk_rec *efs_replay_source;
 #include "efs/put_ticket.h"
 #include <assert.h>

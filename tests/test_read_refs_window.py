@@ -270,8 +270,10 @@ int efs_client_rpc_getchunks(efs_export_id_t x, efs_ino_t n, uint32_t lo, struct
     }
     return EFS_OK;
 }
-static uint64_t apply_chunk_recs(efs_ino_t n, const struct efs_chunk_rec *recs, uint32_t count)
+static uint64_t apply_chunk_recs(efs_ino_t n, const struct efs_chunk_rec *recs, uint32_t count, uint64_t asked,
+                                 void *ab, int *norow)
 {
+    (void)asked; (void)ab; (void)norow;
     uint64_t snap = __atomic_add_fetch(&snaps, 1, __ATOMIC_RELAXED);
     for (uint32_t i = 0; i < count; i++) {
         uint32_t ci = recs[i].chunk_index;
@@ -284,8 +286,9 @@ static uint64_t apply_chunk_recs(efs_ino_t n, const struct efs_chunk_rec *recs, 
 }
 static void map_snapshot(efs_ino_t n, uint32_t lo, uint32_t hi, uint64_t *k) { (void)n; memset(k, 0, (hi - lo) * sizeof(*k)); }
 static void map_drop_absent(efs_ino_t n, uint32_t lo, uint32_t hi, const struct efs_chunk_rec *r, uint32_t c,
-                            uint32_t asked, const uint64_t *before)
-{ (void)n; (void)lo; (void)hi; (void)r; (void)c; (void)asked; (void)before; }
+                            uint32_t asked, const uint64_t *before, uint64_t seq)
+{ (void)n; (void)lo; (void)hi; (void)r; (void)c; (void)asked; (void)before; (void)seq; }
+uint64_t efs_client_seq_next(void) { return 1; }
 static int chunk_rec_valid(const struct efs_chunk_rec *r) { (void)r; return EFS_OK; }
 static void pull_absent_mark(void *ab, uint32_t lo, uint32_t hi) { (void)ab; (void)lo; (void)hi; }
 static uint64_t map_fresh_now_us(void) { return 1; }

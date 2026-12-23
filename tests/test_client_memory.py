@@ -32,6 +32,7 @@ static void efs_setting_u64(const char *n, unsigned long long v) { (void)n; (voi
 #include <unistd.h>
 #include <pthread.h>
 #include "client_internal.h"
+void efs_client_row_committed(efs_ino_t i,uint32_t c){(void)i;(void)c;} /* K485 */
 static int write_accept_begin(efs_ino_t ino){(void)ino;return 0;}
 static void write_accept_end(int slot){(void)slot;}
 static uint64_t g_puts_done;

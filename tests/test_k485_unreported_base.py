@@ -755,7 +755,8 @@ def program(source):
     if ' body_gen;' in source:
         text = '#define DCACHE_HAS_BODY\n' + text
     a = source.index('struct dcache_init {')
-    slices = source[a:source.index('\n};', a) + 3] + '\n' + ''.join(fn(source, n) + '\n' for n in (
+    slices = 'static void efs_client_row_committed(efs_ino_t i, uint32_t c) { (void)i; (void)c; }\n'
+    slices += source[a:source.index('\n};', a) + 3] + '\n' + ''.join(fn(source, n) + '\n' for n in (
         'dcache_add_range', 'dcache_body_to_rdcache', 'dcache_note_committed', 'dcache_lazy_open', 'dcache_lazy_takes',
         'dcache_lazy_settle', 'dcache_patch_full', 'dcache_patch', 'dcache_take', 'dcache_apply_init', 'dcache_install_image', 'dcache_keep_on_drop', 'dcache_merge_owned'))
     def ext(n):
