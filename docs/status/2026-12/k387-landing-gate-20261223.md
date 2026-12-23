@@ -201,6 +201,10 @@ caller's own check ends the call; `getchunks` on a silent cluster stays `EIO`).
 
 Sanitizer entry for `progress.c`: `k171_progress`.
 
+Inside the pair's `follow_only` request scope (`LL_REQUEST`, around every handler) `efs_wait_scope_end_ms()` returns 0,
+none: it is entered with no end and has no parent, so neither the clip nor the zero pause acts on it. A metadata read in
+a request opens its own inner scope with the request's end (K465, K518), and there the end is that one.
+
 ## Two-copy chunks in the restart round, head against trial (Dec 23, fstor007, alternating, three rounds each)
 
 Cell `limit_restart_cell.py`, 12 mounts, limit 128, both trees with `rtpatch.sh`, driver `scripts/evidence/k387/landing/rt6.sh`, counts by `scripts/evidence/k387/landing/rt2rt.py`; driver run order head, trial, trial,
