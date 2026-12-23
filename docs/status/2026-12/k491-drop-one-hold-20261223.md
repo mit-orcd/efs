@@ -16,6 +16,14 @@ A write() can reach `shared_take_back_chunk()`'s entry between the two holds, by
 `taken_back` mark, and that mark is what makes `efs_fuse_write()`'s shared path refuse a chunk
 (`efs_dcache_taken_back_pending`). The call runs at a PUT's end, under no write gate. Not shown on a mount.
 
+**The second case in POSIX terms** (by source): the file is open on more than one mount, and a write() fails while its
+upload is still running. Until that upload ends, another write() of the same part gets EIO. A write() issued as the
+upload ends can return its full count and have its bytes discarded. No later call reports it: the take-back records no
+writeback error, so fsync() and close() answer 0, and a later read() returns the older data. The unit shows the bytes
+dropped (2 of 2); it does not call fsync().
+
+**1.0** (`d6c2a095ec2a`) has both functions with the same two holds, and the same refusal that the mark lifts.
+
 The ticket, row and read-image steps that follow the drop are still outside the lock, as before; this change does not
 look at them.
 
