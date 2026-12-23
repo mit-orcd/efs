@@ -80,6 +80,10 @@ were preserved.
 
 - Local negative fixture with `rdma_dev=no_such_hca` returned suite exit 3
   and `NOTRUN: no active hardware RDMA device no_such_hca`.
+- The local qualification plan, standalone qualification tests and Make recipe
+  inventory passed. The driver regression reached and passed the matrix
+  assertions on macOS. Its later Linux process-identity section could not
+  complete because macOS has no `/proc/<pid>/stat`.
 - Full Q3R/Q6R/Q9R runs were NOTRUN. The four-host fixture exercised only
   the requested K31 suite entry and the identity checks.
 - A read-only inspection of alternate `fcstor013` was NOTRUN because the
