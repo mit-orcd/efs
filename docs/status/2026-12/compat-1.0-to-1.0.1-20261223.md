@@ -189,3 +189,103 @@ after ten refused mounts on an idle cluster. For 4: the 1.0 member's applied ind
 change by its own campaigns; report that, it is no message accepted from another build.
 
 `cell.py` cannot run these yet: it has one address for all members, sets `EFS_TRANSPORT=tcp`, and has no step for a refused mount or a refused member.
+
+## Rehearsal of the refusals and of the take-over, devel `5b909410181d` (Dec 23)
+
+Branch `claude/compat101-rehearsal`; no product change. 1.0 is `d6c2a095ec2a` (protocol 26), new is devel `5b909410181d`
+(protocol 27). **A rehearsal: it is owed again on the head that becomes 1.0.1.** **TCP, all members and the mount on
+one host**; the take-over on distinct hosts and hardware RDMA is still NOTRUN.
+
+**Every mix is refused at the declaration and no refused message changes a store. One defect: a mount refused because
+every member is of the other version does not say so** (case (a) and (b) below). Reported to the tech lead.
+
+| Case | Result | Exit code |
+|---|---|---|
+| (a) 1.0 mount, three new servers | refused, 10 of 10 and once by `client.sh`; nothing mounted | `efs-fuse` 1, `client.sh` 1 |
+| (b) new mount, three 1.0 servers | refused, the same | 1, 1 |
+| (c) 1.0 server started beside two new members | both sides refuse the other; the 1.0 `efsd` stays running | `server.sh` 0 (it starts) |
+| (d) 1.0-made cluster, stopped whole, opened by the new build with plain starts (no `--init-cluster`) | **PASS**: 20,052 entries equal, new writes, `unlink()`, `rename()` held across a restart (20,302 entries equal) | 0 |
+
+### The text a user sees
+
+**(a) and (b), the mount, the only error line** (after the start and `transport tcp` lines):
+
+```
+Could not discover cluster from any bootstrap node
+```
+
+`client.sh` adds `ERROR: efs-fuse failed rc=1 (see <log>)`. The first server's log, for each of the first ten refusals
+(then every 1000th, so later mounts leave no line):
+
+```
+handler: refused declaration of protocol 26; this daemon serves only after a protocol 27 declaration; closing (1 so far)
+```
+
+(in (b) with 27 and 26 exchanged). The other two servers log nothing. By source: `efs_client_discover_nodes()`
+(`src/client/node_cache.c`) drops the result of `efs_fd_declare()`, so the "refused protocol" lines of `main.c` are
+reached only when discovery succeeds.
+
+**(c), a mount started while the 1.0 member is up** (discovery answered by a new member), exit 1:
+
+```
+node 10.1.223.58:23603 refused protocol 27 (rc=-7)
+Cluster does not support client protocol 27: upgrade the daemons before this client
+```
+
+**(c), `efs-mgmt status` of the new build**: `10.1.223.58:23603 refused or did not answer the protocol 27 declaration
+(rc=-7)`, node 3 `DOWN`, `Cluster state: DEGRADED (2 up, 1 down)`, `Protection: DEGRADED: node 3 is not up, ...`.
+It does not say the member is of another version. **(c), server logs**: new members log `refused declaration of protocol
+26; ... protocol 27`, the 1.0 member logs the reverse; for their own dialling the new members log only `voter node 3 is
+silent` and `unresponsive — marked down for 30s`.
+
+### Against the texts of wave 1780 and the table above
+
+| Expected | Today |
+|---|---|
+| the 1.0.1 server's line names both numbers and the peer's address | both numbers, **no address** ([K398](../k/K398.md) adds it) |
+| a 1.0.1 mount on a 1.0 server names the member, both numbers and which side to upgrade | **names nothing** about the version (case (b)) |
+| a released 1.0 mount prints its own number and advises to upgrade the servers | **prints neither** (case (a)); the 1.0.1 notes should quote the discovery line. By source it prints the "refused protocol 26" lines only when the first member answering discovery is still 1.0 (mixed cluster; not run) |
+| the dialling side logs `declaration: refused a member of protocol N` | no such line on devel |
+
+### Nothing written
+
+Every file of every store by size and modification time, outside `log/`:
+
+- **(a), (b):** 30,026 files per member, **0 changed** during the ten attempts and in the 20 s control before them.
+  Commit and applied index and `kvdigest` of both groups identical before and after. Under `log/` only `efsd.log` grew.
+- **(c):** the two new members: 0 changed with the 1.0 member up for 30 s. The 1.0 member: applied index unchanged
+  (162155 and 163061 while the others reached 162167 and 163067), no file under `data/` new or changed; **5 files of its
+  own changed** on start (`.efs-durable-epoch`, `mdraft/boot.bin`, `mdraft/kv/wal.13`, `mdraft/log/raft.log` shrunk from
+  54,525,952 to 53,964,650 bytes, `meta/usage.bin`). Control: the same member started alone on a copy of the same store
+  changes the same five files to the same sizes. A mount made before it started went on with `write()`, `fsync()` and
+  `read()` of 20 new files. Then all three on the new build: same applied index after 1 s, 20,051 old entries equal,
+  same `kvdigest` of both groups.
+
+### Method
+
+fcstor004 (tracker hold, activity cluster, released), RHEL 9.8, `5.14.0-687.39.1.el9_8`, private libfuse 3.18.3 for both
+builds, stores `/data1/02/compat-a5dcbd9c`, mounts `/tmp/efs/mounts/compat-a5dcbd9c`, address 10.1.223.58, ports
+23601-23603. sha256 (`efsd`, `efs-fuse`, `efs-mgmt`): 1.0 `1f5d86486f23`, `457cc753ff41`, `8a8b814e4951`; new
+`104c69a754a1`, `4cd9d6d64eff`, `b9acd00f89e7`. Trees `~/orcd/scratch/efs/<commit>-a5dcbd9c`
+(`git archive <commit> Makefile include src deps scripts`).
+
+[cell.py](../../../scripts/evidence/compat101/cell.py) has the new steps `refuse`, `joiner`, `alone` and `dnew`, and
+takes its paths from the environment. In `~/orcd/scratch/efs/compat-a5dcbd9c`, in a screen, after `. ./env.sh`
+(`CELL_W`, `CELL_SUF=a5dcbd9c`, `CELL_NEW=5b909410181d`, `CELL_RUN`, `CELL_MNT`, `CELL_ADDR`):
+
+```
+bash build.sh
+python3 cell.py populate
+python3 cell.py copy dn; python3 cell.py dnew dn
+python3 cell.py copy ra; python3 cell.py refuse ra new old     # (a): new servers, 1.0 mount
+python3 cell.py copy rb; python3 cell.py refuse rb old new     # (b)
+python3 cell.py copy rc; python3 cell.py joiner rc             # (c)
+python3 cell.py copy rd; python3 cell.py alone rd              # control of (c), and status
+```
+
+All 11 steps ended `STEP ... PASS`; a step's PASS says the refusals happened and files read back, not that the texts are
+right. The 1.0 `server.sh` printed `efsd.log: No such file or directory` on a copied store, which `copy` leaves without
+`log/`. `status` of a copy shows the source cell's storage path for the member that is down.
+
+Kept for the tech lead to remove: `/data1/02/compat-a5dcbd9c`, `/tmp/efs/mounts/compat-a5dcbd9c`,
+`~/orcd/scratch/efs/compat-a5dcbd9c`, `.../d6c2a095ec2a-a5dcbd9c`, `.../5b909410181d-a5dcbd9c`.

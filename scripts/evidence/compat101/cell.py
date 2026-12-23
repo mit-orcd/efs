@@ -1175,6 +1175,18 @@ def cell_joiner(cell):
     cell_finish(cell)                                      # all three on the new build: does s3 catch up?
 
 
+def cell_alone(cell):
+    """Control for joiner: what a 1.0 member writes when it starts with no peer; then what status says with it beside two."""
+    s0 = stores(cell)
+    check(server(OLD, cell, 2) == 0, '[%s] s3 starts alone' % OLD)
+    time.sleep(30)
+    changes('30 s alone:', s0, stores(cell), (2,))
+    check(all([server(NEW, cell, i) == 0 for i in (0, 1)]), '[%s] s1 and s2 start beside it' % NEW)
+    time.sleep(30)
+    print('----- efs-mgmt status of the new build\n%s-----' % status(NEW), flush=True)
+    stop_server(OLD, cell, 2), stop_server(NEW, cell, 0), stop_server(NEW, cell, 1)
+
+
 def cell_dnew(cell):
     """The 1.0-made stores under the new build: plain starts, no init."""
     snapshot_mirror(cell)
@@ -1199,7 +1211,7 @@ if step.startswith('m') or args[:1] and args[0].startswith('m'):
 try:
     {'populate': populate, 'mpopulate': lambda: populate('mbase'), 'mclean': lambda: cell_mclean(*args), 'mkill': lambda: cell_mkill(*args), 'mstat': lambda: cell_mstat(*args), 'mid': lambda: cell_mid(*args), 'copy': lambda: copy(*args), 'a': cell_a, 'b': cell_b, 'c2': cell_c2, 'd': cell_d, 'snap': cell_snap, 'rev': cell_rev, 'finish': lambda: cell_finish(*args), 'down': all_down,
      'refuse': lambda: cell_refuse(args[0], {'old': OLD, 'new': NEW}[args[1]], {'old': OLD, 'new': NEW}[args[2]]),
-     'joiner': lambda: cell_joiner(*args), 'dnew': lambda: cell_dnew(*args), 'control': lambda: (opened(OLD, OLD, 'control') and umount(OLD), down(OLD, 'control'))}[step]()
+     'joiner': lambda: cell_joiner(*args), 'alone': lambda: cell_alone(*args), 'dnew': lambda: cell_dnew(*args), 'control': lambda: (opened(OLD, OLD, 'control') and umount(OLD), down(OLD, 'control'))}[step]()
 except Exception as e:
     import traceback
     traceback.print_exc()
