@@ -4,28 +4,28 @@ Source read at `4536fff89fca`; measured parts say so. No product code changed fo
 
 ## 1. errno per call
 
-The line that turns `BUSY` into `EIO` is `lookup.c:379`: a `LOOKUP` that ends `BUSY` or `NOT_PRIMARY` is made
-`NO_QUORUM`. It covers every call that resolves a name first, which is why the mounted tables show `EIO`. Nothing else
-maps it. The other handlers use `fuse_stat_errno()` (`support.c`: `BUSY`, `NOT_PRIMARY` to `EBUSY`),
-`efs_rc_to_errno()` (`namespace.c`: `BUSY` to `EBUSY`, `NOT_PRIMARY` and `NET` to `EIO`), or for `unlink()`/`rmdir()`
-`fuse_unlink_errno()` (both to `EBUSY`).
+Two places turn `BUSY` and `NOT_PRIMARY` into `EIO` before the handlers see them, both from `K204`:
+`lookup.c:379` (path `LOOKUP`) and `getattr_exhausted()` (`inode_rpc.c:1834`, the `GETATTR` exchange). Elsewhere
+`fuse_stat_errno()` turns both into `EBUSY`, `efs_rc_to_errno()` turns `BUSY` into `EBUSY` and `NOT_PRIMARY` and
+`NET` into `EIO`, and `fuse_unlink_errno()` gives `EBUSY` for both.
 
-By source, for the request's own exchange (after any path `LOOKUP`, which answers `EIO` for all three):
+Measured on a mount (fcstor006, members built to answer `BUSY` to `LOOKUP`, `GETATTR` and `XATTR`; the xattr, `fstat`
+and directory calls on descriptors opened before):
 
-| Call | NET | BUSY | NOT_PRIMARY | Linux lists EBUSY |
-|---|---|---|---|---|
-| `stat()`, `lstat()` by path (`LOOKUP`) | EIO | EIO | EIO | no |
-| `fstat()`, `stat(".")`, and a `stat()` parked behind another mount's rights | EIO | **EBUSY** | **EBUSY** | no |
-| `open()` (its own reads and lease) | EIO | **EBUSY** | **EBUSY** | only `O_EXCL` on a block device |
-| `access()` | EIO | **EBUSY** | **EBUSY** | no |
-| `readdir()`/`opendir()` | EIO | **EBUSY** | **EBUSY** | no |
-| `readlink()`, `getxattr()`, `listxattr()`, `setxattr()` | EIO | **EBUSY** | EIO | no |
-| `statfs()` | never fails: local numbers | | | |
-| `unlink()`, `rename()` | EIO | EBUSY | EBUSY, or EIO from `rename`'s last exchange | yes |
-| `mkdir()`, `symlink()`, `link()` | EIO | **EBUSY** | **EBUSY** | no |
+| Call | `4536fff89fca` | `bcc9af9e74f7` |
+|---|---|---|
+| `stat(path)` | EIO 60.0 s | EIO 19.1 s |
+| `lstat(path)`, `stat(".")`, `fstat()`, `access()` | EIO 30.0 s | EIO 9.55 s |
+| `open()`, `readlink()`, `mkdir()`, `listdir()` | EIO 30.0 s | EIO 9.55 s |
+| `fgetxattr()`, `flistxattr()`, `fsetxattr()` | **EBUSY** 30.0 s | **EBUSY** 9.55 s |
+| `statvfs()` | OK | OK |
 
-Bold: Linux lists no `EBUSY` there (D180). `K465` does not change any of these lines; which codes reach them is
-decided by the exhausted exit of the RPC loop, which keeps the 16 attempts' codes.
+Linux lists no `EBUSY` for the three xattr calls (D180). Both trees give it, so it is not `K465`'s; it goes on
+`K478`'s row.
+
+Not reached by that cell, by source only, unchanged by `K465`: `EBUSY` can also come from `readlink()`'s own exchange,
+`open()`'s lease step, a listing page, and `mkdir()`/`symlink()`/`link()`'s own exchange, none of which Linux lists;
+`unlink()` and `rename()` may give it (Linux lists it). `NET` is `EIO` everywhere.
 
 ## 2. What a member holds for a killed request
 
