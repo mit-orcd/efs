@@ -165,4 +165,5 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K490](k/K490.md) | OPEN | no | fable, Dec 22 | One member down, a copy lost on another in its present run and found by a read: a later fsync() still returns 0. |
 | [K491](k/K491.md) | OPEN | yes | fable, Dec 23 | After a write that was given up on the same file, a new write() can be dropped in a short gap, and fsync() returns 0. |
 | [K492](k/K492.md) | OPEN | no | fable, Dec 22 | Every removed file leaves at least one small record in the metadata store for good. |
+| [K493](k/K493.md) | OPEN | no | fable, Dec 22 | data written to the system disk after a drive's mount goes away |
 | [K262](k/K262.md) | OPEN | yes | fable, Dec 23 | A read() beside writes of the same mount returns two versions in some runs; reopened. |
