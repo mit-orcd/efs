@@ -645,6 +645,8 @@ void efs_client_node_note_fail(efs_node_id_t node_id)
     uint64_t deadline = efs_client_rpc_deadline_ms();
     if (deadline && now >= (int64_t)deadline)
         return; /* send/receive cancellation is not a peer-health verdict */
+    if (efs_wait_watched() && efs_wait_cancelled())
+        return; /* K465: nor is a killed caller's cut wait */
     pthread_mutex_lock(&g_client.conn_lock[idx]);
     now = monotonic_ms();
     if (deadline && now >= (int64_t)deadline) {
@@ -1241,6 +1243,8 @@ void efs_client_conn_drop(efs_node_id_t node_id, struct efs_conn *conn)
     if (idx < 0 || !conn)
         return;
     efs_client_conn_drop_one(node_id, conn);
+    if (efs_wait_watched() && efs_wait_cancelled())
+        return; /* K465: the kill cut this conn's wait; the idle ones are as good as before */
     int n = pool_size();
     pthread_mutex_lock(&g_client.conn_lock[idx]);
     /* After efsd restart the whole idle pool for this peer is usually dead;
