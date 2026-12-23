@@ -1238,6 +1238,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_k206_namespace_size.py
 	python3 tests/test_k224_table_race.py
 	./tests/test_namespace_session
+	./tests/test_k005_unregistered_units
 	./tests/test_session
 	./tests/test_erasure
 	./tests/test_frag_record
@@ -1603,6 +1604,9 @@ $(CLIENT_OBJS): src/client/commands/source.h include/efs/command_path.h
 
 # Native programs share one help renderer and option reference.
 $(SERVER_OBJS) $(CLIENT_OBJS) $(BENCH_CLIENT_OBJ) $(BENCH_STORE_OBJS) $(MGMT_OBJ): include/efs/cli_help.h
+
+tests/test_k005_unregistered_units: tests/test_k005_unregistered_units.o $(LIB)
+	$(CC) $(CFLAGS) -o $@ $^ $(LDFLAGS)
 
 tests/test_namespace_session: tests/test_namespace_session.o $(LIB)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDFLAGS)
