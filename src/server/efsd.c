@@ -987,7 +987,7 @@ static int join_as_new(struct efsd_server *s, const char *seed_host, uint16_t se
                         "and cannot remove the lost member, and on three members the new one adds to those whose loss "
                         "stops the cluster. See the operations guide, 'A member whose store is lost'. To join all the "
                         "same, stop this and repeat the command with --join-with-member-down. No request to join was "
-                        "sent.\n", (unsigned long long)cluster, silent);
+                        "sent (each pass only asks the members whether they answer).\n", (unsigned long long)cluster, silent);
             }
             join_pause(s, 1000);
             continue;

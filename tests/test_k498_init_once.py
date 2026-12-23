@@ -241,13 +241,16 @@ try:
     c.stop(3)
     shutil.rmtree(c.dir / 'n3')
     c.ports[3] = k.free_port()
+    hellos = c.log(1).count('joining store')
     c.procs[2].send_signal(signal.SIGSTOP)
     try:
         c.start(3, join=1)
         c.wait_log(3, r'join waits: .*member 2 at ')
-        assert c.alive(3)
+        time.sleep(3)
+        assert c.alive(3) and c.log(1).count('joining store') == hellos   # no HELLO while waiting
     finally:
         c.procs[2].send_signal(signal.SIGCONT)
+    c.wait_log(3, r'join: all listed members answer, joining', timeout=60)
     print('K498: a frozen member counts as not answering PASS')
 
     # added, and its daemon never serves: the next joiner waits for it, and joins only when told to
@@ -267,6 +270,10 @@ try:
     c.start(5, join=1)
     c.wait_log(5, r'join waits: .*member 4 at %s' % re.escape(c.ep(4)), timeout=60)
     assert c.alive(5)
+    c.expected.add(5)
+    c.stop(5)
+    c.start(5, join=1, args=('--join-with-member-down',))
+    c.wait_log(1, r'joining store [0-9a-f]+ at %s' % re.escape(c.ep(5)), timeout=60)
     print('K498: a member added that never serves makes the next joiner wait PASS')
 finally:
     c.stop_all()

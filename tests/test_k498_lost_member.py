@@ -107,7 +107,10 @@ try:
     c.expected.add(3)
     c.expected.add(4)
     c.start(4, join=2)
+    hellos = sum(c.log(i).count('joining store') for i in (1, 2))
     c.wait_log(4, r'join waits: .*member 3 at ')
+    time.sleep(3)
+    assert sum(c.log(i).count('joining store') for i in (1, 2)) == hellos
     c.expected.add(4)
     c.stop(4)
     say('a plain join waits')
