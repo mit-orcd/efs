@@ -12,7 +12,8 @@
 # line appeared during that call (reach=server: a member refused it; a mount
 # already latched refuses alone, reach=client-only). K05_CONTROL=1 runs those
 # calls with no fence: each must return 0 and B must see it. K05_CASES=a,b
-# limits them. Ends by stopping everything and deleting DIR.
+# limits them. The mmap-msync case prints NOTRUN while mmap(MAP_SHARED) is refused (ENODEV, direct I/O): it has no
+# mapping to store into. Ends by stopping everything and deleting DIR.
 #
 # REL is a built tree (efsd, efs-fuse, efs-mgmt, scripts/, tests/). DIR must
 # not exist or be empty and be writable by this user (on efs2:
@@ -291,7 +292,27 @@ CASES = {
     "append-fsync": ("t", AP, None),
     "flock": ("t", RW, lambda d, f: fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)),
     "setlk": ("t", RW, lambda d, f: fcntl.lockf(f, fcntl.LOCK_EX | fcntl.LOCK_NB)),
+    "mmap-msync": (None, 0, None),
 }
+
+# MAP_SHARED, mapped before the fence, stored into after it. Its own process: a failed page fault is a SIGBUS.
+MAPPER = """
+import errno, mmap, os, sys
+def code(fn):
+    try: fn(); return "ok"
+    except OSError as e: return errno.errorcode.get(e.errno, str(e.errno))
+fd = os.open(sys.argv[1], os.O_RDWR)
+try: m = mmap.mmap(fd, 16384)
+except OSError as e: print("mmap=" + errno.errorcode.get(e.errno, str(e.errno)), flush=True); sys.exit(0)
+m[0:1]
+print("mapped", flush=True)
+sys.stdin.readline()
+def store(): m[0:4096] = b"Z" * 4096
+print("store=" + code(store), flush=True)
+print("msync=" + code(m.flush), flush=True)
+print("munmap=" + code(m.close), flush=True)
+print("close=" + code(lambda: os.close(fd)), flush=True)
+"""
 
 def snap(d):
     out = {}
@@ -338,6 +359,11 @@ for name, (target, flags, call) in CASES.items():
     for n in ("t", "src", "rm", "new"):
         code(lambda: os.lstat(da + "/" + n))
     fd = os.open(da + "/" + target, flags) if target else None
+    mapper, first = None, ""
+    if name == "mmap-msync":
+        mapper = subprocess.Popen([sys.executable, "-c", MAPPER, da + "/t"], stdin=subprocess.PIPE,
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        first = mapper.stdout.readline().strip()
     before = snap(db)
     uuid = re.search(r"session uuid=([0-9a-f]{32})", open(log).read()).group(1)
     latch = "session %s epoch 1 fenced" % uuid
@@ -355,7 +381,12 @@ for name, (target, flags, call) in CASES.items():
             continue
     was = latch in open(log).read()
     parts = ""
-    if call:
+    if mapper:
+        out = mapper.communicate("\n", timeout=120)[0]
+        res = dict(x.split("=", 1) for x in (first + "\n" + out).split() if "=" in x)
+        got = res.get("mmap") or res.get("msync") or "signal %d" % -mapper.returncode
+        parts = "".join(" %s=%s" % kv for kv in res.items()) + " mapper-exit=%d" % mapper.returncode
+    elif call:
         got = code(lambda: call(da, fd))
     else:
         w = code(lambda: os.pwrite(fd, b"Z" * 4096, 0) if flags == RW else os.write(fd, b"A" * 4096))
@@ -368,16 +399,25 @@ for name, (target, flags, call) in CASES.items():
     changed = sorted(k for k in set(before) | set(after) if before.get(k) != after.get(k))
     held = lock_probe(db, name) if name in ("flock", "setlk") else None
     works = code(lambda: (os.close(os.open(db + "/b", os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)), os.unlink(db + "/b")))
-    if CONTROL:
+    if mapper and got == "ENODEV":
+        # every open is direct I/O, so no mount maps a file shared: nothing to store into, fenced or not
+        reach, ok = "no-mapping", not changed and works == "ok"
+        label = "NOTRUN" if ok else "FAIL"
+    elif CONTROL:
+        label = None
         seen = held == "EAGAIN" if held else bool(changed) or (name in ("chown", "fchown") and other_gid == os.getgid())
         ok = got == "ok" and seen and works == "ok"
     else:
+        label = None
         ok = got == "EIO" and not changed and held in (None, "ok") and works == "ok"
     fails += not ok
     reach_count[reach] = reach_count.get(reach, 0) + 1
     if fd is not None:
         parts += " close=%s" % code(lambda: os.close(fd))
-    print("CHECK call-%s %s errno=%s reach=%s changed=%s%s B=%s%s" % (name, "PASS" if ok else "FAIL", got, reach,
+    # a mapping that cannot be made is not a refused msync: NOTRUN, neither PASS nor FAIL
+    head = "NOTRUN call-%s mmap(MAP_SHARED) refused:" % name if label == "NOTRUN" else (
+        "CHECK call-%s %s" % (name, "PASS" if ok else "FAIL"))
+    print("%s errno=%s reach=%s changed=%s%s B=%s%s" % (head, got, reach,
           changed, " B-lock=" + held if held else "", works, parts), flush=True)
 print("calls: %d failed; reach %s; chown gid %d (own %d)" % (fails, reach_count, other_gid, os.getgid()))
 sys.exit(1 if fails else 0)
