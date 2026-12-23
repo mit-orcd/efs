@@ -275,6 +275,7 @@ static void *(*body)(void *)=waiter;
 static int64_t refused_ms_of(efs_node_id_t id,struct efs_conn *(*get)(efs_node_id_t)){int i=id==3?0:1;int64_t t=monotonic_ms();assert(!get(id));t=monotonic_ms()-t;
  pthread_mutex_lock(&g_client.conn_lock[i]);assert(!g_client.node_down_until_ms[i]&&!g_client.node_mute[i]&&!g_client.node_fail_streak[i]);
  pthread_mutex_unlock(&g_client.conn_lock[i]);assert(!efs_client_op_silent(id));return t;}
+static int noaccept_now(void){pthread_mutex_lock(&g_client.conn_lock[0]);int v=g_client.node_noaccept[0];pthread_mutex_unlock(&g_client.conn_lock[0]);return v;}
 static int64_t refused_ms(efs_node_id_t id){return refused_ms_of(id,efs_client_conn_get);}
 static int64_t refused_now_ms(efs_node_id_t id){return refused_ms_of(id,efs_client_conn_get_now);}
 static struct efs_conn *dial_got;static int dial_op;
@@ -416,7 +417,7 @@ int main(int argc,char **argv){
    g_client.conn[0][0]=calloc(1,sizeof(struct efs_conn));g_client.conn_busy[0][0]=1;
    closing=1;mode=CLOSED;rpc_dl=(uint64_t)monotonic_ms()+200;assert(!efs_client_conn_get(3)&&g_client.node_noaccept[0]);
    closing=0;mode=ANSWER;probe_dials=100;int64_t until=monotonic_ms()+3000;
-   while(__atomic_load_n(&g_client.node_noaccept[0],__ATOMIC_RELAXED)&&monotonic_ms()<until){
+   while(noaccept_now()&&monotonic_ms()<until){
     rpc_dl=(uint64_t)monotonic_ms()+100;if(efs_client_conn_get(3))g_client.conn_busy[0][0]=1;usleep(10000);}
    probe_ended();assert(!g_client.node_noaccept[0]);rpc_dl=0;
   }else if(!strcmp(which,"dial_closed_dies")){

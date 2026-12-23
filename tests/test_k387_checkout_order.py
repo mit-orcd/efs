@@ -86,6 +86,7 @@ static int64_t report_clock_ms(void){return monotonic_ms();}
 #define EFS_NODE_DOWN_FAILS 4
 #define EFS_NODE_DOWN_MS 30000
 static int node_refused[EFS_MAX_NODES];static uint32_t probe_verdicts[EFS_MAX_NODES]; /* K387 */
+#define EFS_NODE_PROBE_MS 1000
 #define EFS_NODE_ADMISSION_MS 5000
 static void node_probe_maybe_start(int idx,int64_t now){(void)idx;(void)now;}
 ''' + '''static __thread int t_held, t_want; /* highest member held, member asked for */
