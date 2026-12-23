@@ -55,3 +55,18 @@ own records); it only adds one function to `node_cache.c`.
 `EFS_TEST_TSAN=1`, then `EFS_TEST_SANITIZE=1 EFS_SANITIZE=1`. Cells: `scripts/evidence/k497/cells.sh`,
 `scripts/evidence/k497/seed_cell.py`, `scripts/evidence/k497/mkdir_cell.py`; K109 as in
 `scripts/evidence/k497/cells2.sh`. Kept until the merge: the run directories on the hosts above.
+
+## Joined with K398 (the head to land)
+
+`claude/k497-landing` 61f1eb1c82 = the above, the test repair, and `claude/k398-landing` 6544d441c4 with devel
+fc7ac42ce0 (only `tests/budgets.tsv` conflicted, both rows kept), beside devel fc7ac42ce0:
+
+| Part | Result |
+|---|---|
+| `make -i test` (fcstor006 join, fcstor005 devel) | 896 and 890 commands (the K398 and K497 units); no ignored or aborted line on either; `NOTRUN`/`SKIP` lines identical |
+| TSan, entries reading `inode_rpc.c`/`node_cache.c`/K398 files, plus `k106_accept_starved`, `k109_stalled_member` (fcstor004) | 32 of 32, K497 units pass |
+| ASan, the same | 15 of 15, K497 units pass |
+| Cells (fcstor003): K106, K109, one of 4 killed | pass on both; K106 0 errors, 11252 and 11136 operations |
+| K497 seed and `mkdir` cells | join PASS; devel FAIL (`fsync()`/`close()` `EIO`, `mkdir()` `EBUSY`) |
+| `tests/test_k398_{reformat,six_member,fsync_mounted,mount_beside}.py` | 4 of 4 PASS |
+| `make docs-check`, `tests/test_make_test_recipe.py` | pass |
