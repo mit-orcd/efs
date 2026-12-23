@@ -167,6 +167,8 @@ def case(name, work, proxies, env):
         for x in proxies:
             x.reset()
         stop_mount(p, mnt, text)
+        if os.environ.get('K484_KEEP'):   # the mount log of each case, kept for reading a red
+            Path(os.environ['K484_KEEP'], f'{name}.mount.log').write_text(text())
 
 
 def main():
