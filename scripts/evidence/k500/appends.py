@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """posix_suite's concurrent_appends cases (overlapping close()s of one file) on one mount; prints the suite's lines and
-the mount's k500cost line (cost_count.py: window = a PUT over an uncommitted object of the same part).
+the mount's k500cost line (cost_count.py: overlap = a PUT over an uncommitted object of the same part).
 usage: appends.py ROUNDS   (built tree: make all tests/faults/efsd; EFS_STORE_ROOT and TMPDIR set)"""
 import os, re, subprocess, sys, tempfile
 from pathlib import Path
@@ -26,8 +26,8 @@ try:
               flush=True)
     a.close()
     log = a.logp.read_text(errors='replace')
-    got = re.findall(r'efs: k500cost puts=(\d+) replays=(\d+) window=(\d+)', log)
-    print('APPENDS puts=%s replays=%s window=%s' % (got[-1] if got else ('noline',) * 3),
+    got = re.findall(r'efs: k500cost puts=(\d+) replays=(\d+) overlap=(\d+)', log)
+    print('APPENDS puts=%s replays=%s overlap=%s' % (got[-1] if got else ('noline',) * 3),
           'stale_lines=%d' % len(re.findall(r'^.*report-stale:', log, re.M)))
 finally:
     c.stop_all()
