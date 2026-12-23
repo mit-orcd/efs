@@ -29,6 +29,10 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+## D197 (Dec 23, 2026): Astra does discovery and measurement for future features, no verify work
+
+The user, typed in fable's session and passed on by fable: "make sure astra has handed over the verify work. it seems its always running into these safety issues. find for astra lots more discovery and measurement work for future features, that aren't already under development". It replaces [D193](#d193-dec-23-2026-astra-does-verify-work-again-and-only-that). All open verify work is with the coordinator's sessions. Astra gets nine tasks from fable (stock devel, no source change, no defect work): the io_uring inventory, ior by member count, the cost of one file per fragment, mdtest on a mount, the same shapes on other file systems, TCP beside RDMA, the client's cost per mount, where the code assumes three fragments, and tracing formats. Its performance holds come after the landing gates of 1.0.1.
+
 ## D196 (Dec 23, 2026): K508 is fixed in 1.0.1
 
 The user, typed in the coordinator's session: "Yes, fix in 1.0.1", to the question whether [K508](k/K508.md) (zeros over another mount's saved bytes) is fixed in 1.0.1 instead of 1.2. It replaces [D194](#d194-dec-23-2026-k508-moves-to-12). The new facts: it happens on plain builds with a really full disk and a stalled server while a mount is stopped, on the released 1.0 too, and the bytes cannot be recovered. The fix has two parts: nothing is put back or stored after the stop's discard, and a cut whole image never goes out unconditionally. It lands after [K500](k/K500.md) and before [K501](k/K501.md), which builds on it. 1.0.1 is not cut without it.

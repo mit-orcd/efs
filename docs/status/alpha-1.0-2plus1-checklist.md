@@ -508,7 +508,7 @@ Historical October 22 legend (retained):
 | K382 | recovery ages a publication stage by the publishing mount's clock; a mount 20-30 s ahead can make another mount's fsync() return EIO | Server publication stage recovery: the age test reads the time from the publication id (the mount's wall clock); found on the K381 page | OPEN | no | [K382](k/K382.md) |
 | K383 | a member whose store recovery never finishes (endless retry or FAILED) refuses COMMIT with no bound; stripes written meanwhile stay one fragment short while fsync() returns 0 | Server store recovery (`recovery.c` 416 retry, `rv_fail`; `store.c` 2019 `recovery_uncertain`); found on the K382 page, section 3 | VERIFIED | no | [K383](k/K383.md) |
 | K384 | fsync() or close() returns 0 while the file's chunk mapping is still in an uncommitted background REPORT; a client death then loses the bytes with no error | Client publication slot (`client/write.c` 1919 `dirty_snap_take_record`, 1364 slot, 418 `report_retry_without_identity`, 7265/7272 marks); found by the K374 session while sizing K382 commit 2 | VERIFIED | yes | [K384](k/K384.md) |
-| K385 | after a member restart, a stripe with all three fragments acknowledged is recorded as degraded and rebuilt needlessly | Client data path after a member restart; found by the K369 session in the k36 series, forced on devel | VERIFY | no | [K385](k/K385.md) |
+| K385 | after a member restart, a stripe with all three fragments acknowledged is recorded as degraded and rebuilt needlessly | Client data path after a member restart; found by the K369 session in the k36 series, forced on devel | VERIFIED | no | [K385](k/K385.md) |
 | K386 | one write(), fsync() or close() in test_k122_same_chunk multi8 takes 10.9 to 13.4 s against its 8 s bound on devel | Client call latency under eight writers on one chunk; seen in the test-long room gate | OPEN | no | [K386](k/K386.md) |
 | K387 | with members at their connection cap, mounts that were working get fsync() EIO and store writes two of three on a healthy cluster | Client connection pool against the member's connection cap; the client half of K106 | OPEN | yes | [K387](k/K387.md) |
 | K388 | a write() or writev() the kernel sends as more than one request is not atomic against another mount's O_APPEND write() or write past the end: bytes lost or records torn, every call returns success | Data content; client publication beside an open append reservation of another mount (K211's content case) | OPEN | no | [K388](k/K388.md) |
@@ -641,7 +641,7 @@ Historical October 22 legend (retained):
 | K515 | a group's leader sends the same data again every 50 ms, without end, to a member that takes it and never answers | server, Raft replication; network load | OPEN | no | [K515](k/K515.md) |
 | K516 | with one slow drive on one member, 12 mounts fill all 4,096 connections of that member | client connections and server accept loop; one slow drive | OPEN | no | [K516](k/K516.md) |
 
-Current counts: 50 FIXED / 250 VERIFIED / 25 VERIFY / 17 CLOSED / 9 DECIDED / 165 OPEN (516 rows).
+Current counts: 50 FIXED / 251 VERIFIED / 24 VERIFY / 17 CLOSED / 9 DECIDED / 165 OPEN (516 rows).
 <!-- K-REGISTER:END -->
 
 
