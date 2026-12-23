@@ -269,7 +269,9 @@ static void entry_case(const char *top)
         CHECK(efs_kv_get(m.h->kv, staged, sizeof(staged), val, &vlen) == EFS_ERR_NOT_FOUND, "staged not written");
         CHECK(cursor(&m) != 777, "cursor not written");
         struct efs_kv_read_state rs;
-        efs_kv_lsm_read_state(&rs); /* the reads just above succeeded */
+        vlen = sizeof(val);
+        CHECK(efs_kv_get(m.h->kv, key, klen, val, &vlen) == EFS_OK, "the block reads again");
+        efs_kv_lsm_read_state(&rs);
         CHECK(rs.pass == 0, "a good read clears the status");
         printf("entry %s: refused, nothing written\n", entry[e]);
         efs_kv_lsm_close(m.h->kv);
