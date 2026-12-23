@@ -133,6 +133,38 @@ static void damage(struct member *m)
     member_open(m);
 }
 
+/* Lengths whose sum wraps (0xffffffff twice): the open and a scan refuse the block, neither reads past it. */
+static void wrap_case(const char *top)
+{
+    struct member m;
+    int go = 0;
+    const uint8_t ff[8] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
+    char path[EFS_TEST_PATH + 300];
+    struct dirent *de;
+    DIR *d;
+
+    member_make(&m, top, "wrap");
+    efs_kv_lsm_close(m.h->kv);
+    d = opendir(m.dir);
+    CHECK(d, "opendir");
+    while ((de = readdir(d))) {
+        size_t l = strlen(de->d_name);
+        if (l < 4 || strcmp(de->d_name + l - 4, ".sst"))
+            continue;
+        snprintf(path, sizeof(path), "%s/%s", m.dir, de->d_name);
+        int fd = open(path, O_WRONLY);
+        CHECK(fd >= 0 && pwrite(fd, ff, 8, 1) == 8 && close(fd) == 0, "damage");
+    }
+    closedir(d);
+    member_open(&m);
+    CHECK(efs_kv_lsm_apply_begin(m.h->kv) == EFS_OK, "begin");
+    CHECK(efs_kv_scan_prefix(m.h->kv, NULL, 0, scan_stop, &go) == EFS_ERR_STORE, "scan refuses");
+    CHECK(efs_kv_lsm_apply_end(m.h->kv, NULL) == EFS_ERR_STORE, "end");
+    printf("wrapping lengths: refused\n");
+    efs_kv_lsm_close(m.h->kv);
+    free(m.h);
+}
+
 static void damaged_case(const char *top, const char *what, int is_unlink)
 {
     struct member m;
@@ -332,6 +364,7 @@ int main(void)
     engine_case(top);
     entry_case(top);
     short_case(top);
+    wrap_case(top);
     damaged_case(top, "create", 0);
     damaged_case(top, "unlink", 1);
     printf(fails ? "FAIL: %d\n" : "PASS\n", fails);

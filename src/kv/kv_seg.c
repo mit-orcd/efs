@@ -719,7 +719,8 @@ int kv_seg_last_key(struct kv_seg *s, const uint8_t **key, uint32_t *klen)
             uint32_t kl = efs_load_le32(blk + off + 1);
             uint32_t vl = efs_load_le32(blk + off + 5);
 
-            if (off + 9 + kl + vl > r->len)
+            /* by subtraction: the sum of two damaged lengths wraps */
+            if (kl > r->len - off - 9 || vl > r->len - off - 9 - kl)
                 break;
             tail = blk + off + 9;
             tail_kl = kl;
@@ -1527,7 +1528,7 @@ int kv_seg_iter_next(struct kv_seg_iter *it, const uint8_t **key, uint32_t *klen
         }
         kl = efs_load_le32(it->blk + it->off + 1);
         vl = efs_load_le32(it->blk + it->off + 5);
-        if (it->off + 9 + kl + vl > it->blk_len) {
+        if (kl > it->blk_len - it->off - 9 || vl > it->blk_len - it->off - 9 - kl) {
             seg_log_damage(it->s, it->bi);
             return EFS_ERR_PROTO;
         }
