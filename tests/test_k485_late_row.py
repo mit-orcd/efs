@@ -15,6 +15,7 @@ disabled (built a second time that way).
 usage: test_k485_late_row.py [case]   (all without an argument)
 """
 from pathlib import Path
+import os
 import subprocess
 import sys
 import tempfile
@@ -521,7 +522,9 @@ with tempfile.TemporaryDirectory(prefix='efs-k485-row-') as d:
         assert text.count(lock) == 1
         (d / 'nolock.c').write_text(text.replace(lock, ''.join(lock.splitlines(True)[1:3])))
         subprocess.run(build(str(d / 'nolock.c'), str(d / 'nolock')), check=True)
-        r = subprocess.run(wrap() + [str(d / 'nolock'), 'floor-race'], capture_output=True, text=True, timeout=120)
+        # the list's runner sends reports to a log it fails on; this arm's report is the expected one
+        env = dict(os.environ, TSAN_OPTIONS=os.environ.get('TSAN_OPTIONS', '') + ' log_path=stderr')
+        r = subprocess.run(wrap() + [str(d / 'nolock'), 'floor-race'], capture_output=True, text=True, timeout=120, env=env)
         red = r.returncode != 0 and 'data race' in r.stderr and 'g_row_floor' in r.stderr
         print('K485 late row floor-race with the commit\'s lock removed: %s' %
               ('red as required' if red else 'FAIL (rc=%d)' % r.returncode))
