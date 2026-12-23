@@ -306,6 +306,7 @@ int efs_client_view_mount(void)
         if (efs_net_deadline_ms() && efs_net_remaining_ms(INT_MAX) == 0)
             break;
         uint32_t n = __atomic_load_n(&g_client.node_count, __ATOMIC_ACQUIRE);
+        int mismatch = EFS_OK;
         for (uint32_t i = 0; i < n; i++) {
             struct efs_membership m;
             /* K449: a member marked at the protocol check is asked only if no other one gives the record. */
@@ -338,10 +339,12 @@ int efs_client_view_mount(void)
             uint32_t now = g_client.node_count;
             pthread_mutex_unlock(&g_client.lock);
             if (last != EFS_OK) {
-                fprintf(stderr, "membership view: refused to mount: the node table does not "
-                        "match the committed record of node %u: %s\n", g_client.nodes[i].id,
-                        err);
-                return last;
+                /* K398: an address of ours may now serve a re-formed cluster: ask the next member. */
+                fprintf(stderr, "membership view: the node table does not match the committed record of "
+                        "node %u (cluster %016llx): %s\n", g_client.nodes[i].id,
+                        (unsigned long long)m.cluster, err);
+                mismatch = last;
+                continue;
             }
             view_note_local(old, now);
             pthread_mutex_lock(&g_view.mu);
@@ -353,6 +356,10 @@ int efs_client_view_mount(void)
                    efs_member_view_revision(&m), m.count, (unsigned long long)m.cluster,
                    g_client.nodes[i].id);
             return EFS_OK;
+        }
+        if (mismatch != EFS_OK && attempt) { /* attempt 0 passed over members marked down */
+            fprintf(stderr, "membership view: refused to mount: no member's record matches the node table\n");
+            return mismatch;
         }
         int pause = efs_net_deadline_ms() ? efs_net_remaining_ms(250) : 250;
         if (pause <= 0)

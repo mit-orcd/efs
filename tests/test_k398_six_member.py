@@ -60,8 +60,9 @@ try:
     expect('fenced after three foreign of six', FENCED in a.text(), True)
     expect('old descriptor read after the fence', call(lambda: os.pread(fd, 4096, 0)), 'EIO')
     expect('stat after the fence', call(lambda: os.stat(a.path / 'f')), 'EIO')
+    # 0 bytes: Linux returns 0 before FUSE is asked, so no daemon can answer it (D180: match Linux). It changes nothing.
+    expect('zero-length write after the fence', call(lambda: os.pwrite(fd, b'', 0)), 0)
     expect('write after the fence', call(lambda: os.pwrite(fd, b'Z' * 4096, 0)), 'EIO')
-    expect('zero-length write after the fence', call(lambda: os.pwrite(fd, b'', 0)), 'EIO')
     expect('close after the fence', call(lambda: os.close(fd)), 'EIO')
     print('K398 six members, three foreign: fenced, every call EIO PASS' if not failed else '')
 finally:
