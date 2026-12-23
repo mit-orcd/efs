@@ -12453,11 +12453,14 @@ static int shared_take_back_chunk(efs_ino_t ino, uint32_t ci)
         e->stalled = 0;
         wb_error_record_resolve(ino);
     }
+    int extra = 0;
+    if (e && !held) /* K491: in the hold that cleared the mark; the next write() is let in once it is */
+        extra = dcache_drop_held(ino, ci, 0);
     pthread_mutex_unlock(dcache_mu(s));
     if (held)
         return 0;
-    if (e)
-        dcache_drop_locked(ino, ci, 0);
+    if (extra)
+        dcache_uncount_extra(ino);
     putid_drop(ino, ci, 0);
     export_forget_unreported(ino, ci);
     dcache_forget_images(ino, ci);
