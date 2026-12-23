@@ -29,7 +29,7 @@ descriptors in each run. No peer write failed.
 
 The writer timer measures write(), not REPORT. Neither pair of client
 logs had a type 67 retry, slow success or report-loop exhaustion line.
-[The slow-success logger](../../../src/client/inode_rpc.c#L59) omits
+[The slow-success logger](../../../src/client/inode_rpc.c) omits
 successful calls shorter than 1 s. There is no measured maximum for all
 REPORTs and no logged evidence of a wait reaching 30 s.
 
