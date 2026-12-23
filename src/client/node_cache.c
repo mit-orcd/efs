@@ -1315,6 +1315,9 @@ void efs_client_conn_await_reply(efs_node_id_t node_id, struct efs_conn *conn)
          * nothing is held against the member. */
         int watched = efs_wait_watched();
         if (watched && efs_wait_cancelled()) {
+            /* One look, no wait: a reply that is here is read and the conn kept. */
+            if (efs_conn_reply_watch(conn) == EFS_CONN_REPLY_READY)
+                break;
             pthread_mutex_lock(&g_client.conn_lock[idx]);
             shutdown(conn->fd, SHUT_RDWR);
             g_client.conn_wait[idx][slot] = CONN_WAIT_CUT;

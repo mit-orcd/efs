@@ -41,6 +41,7 @@ static int efs_net_remaining_ms(int cap) { return cap; }
 static int node_exchange(const char *h, uint16_t p, int idx, int x) { (void)h; (void)p; (void)idx; (void)x; exchanges++; return 0; }
 static void node_mark_silent_locked(int idx, int64_t t, int *d, int *c) { (void)idx; (void)t; (void)d; (void)c; marks++; }
 static int fake_shutdown(int fd, int how) { (void)fd; (void)how; shutdowns++; return 0; }
+#define EFS_CONN_REPLY_READY (-2) /* the look at a kill: tests/test_node_waiter_cut.py kill_ready */
 static int efs_conn_reply_watch(struct efs_conn *c) { (void)c; return now >= reply_at ? -1 : 7; }
 static int efs_rdma_message_poll_ms(void *rc) { (void)rc; return -1; }
 static int fake_poll(struct pollfd *p, unsigned n, int ms)
