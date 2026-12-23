@@ -2,7 +2,8 @@
 """K470 on a mount with existing fault hooks only: open() of an existing file and open(O_CREAT|O_EXCL), each with the
 open lease's request held on the server (EFS_FAULT_HOLD_REQUEST_FILE) until every member answers NOT_PRIMARY
 (EFS_FAULT_HOST_NOT_RUNNING_FILE). The create has applied by then. Expected: EIO with one line each; a tree without
-K470 gives EBUSY and no line. One cluster per arm (a failed first call leaves lease work behind that the next
+K470 gives EBUSY and no line. Two open(O_TRUNC) arms report the file's size and bytes afterwards: trunc-lease holds the
+open lease's request (the truncate step has run by then), trunc-step holds the truncate's own SETATTR. One cluster per arm (a failed first call leaves lease work behind that the next
 hold would catch). In a built tree after `make all tests/faults/efsd`:
 EFS_STORE_ROOT=<run dir> TMPDIR=<local dir> python3 <this file>."""
 import errno, os, subprocess, sys, tempfile, threading, time
@@ -12,8 +13,8 @@ import k33_daemons as k
 
 arm = sys.argv[1] if len(sys.argv) > 1 else ''
 if not arm:
-    sys.exit(max(subprocess.run([sys.executable, __file__, a]).returncode for a in ('plain', 'create')))
-assert arm in ('plain', 'create'), arm
+    sys.exit(max(subprocess.run([sys.executable, __file__, a]).returncode for a in ('plain', 'create', 'trunc-lease', 'trunc-step')))
+assert arm in ('plain', 'create', 'trunc-lease', 'trunc-step'), arm
 
 work = Path(tempfile.mkdtemp(prefix='efs-k470h-', dir=os.environ['TMPDIR']))
 hold, fifo, down = work / 'hold', work / 'release', work / 'down'
@@ -28,7 +29,7 @@ def held():
     return sum(c.log(i).count('HOLD_REQUEST_FILE holds type=') for i in (1, 2, 3))
 
 
-def call(what, path, flags, arm):
+def call(what, path, flags, arm, spec='95 2 16'):
     global unreached
     before, got = held(), []
 
@@ -42,7 +43,7 @@ def call(what, path, flags, arm):
         got.append(time.monotonic() - t)
 
     if arm:  # type EFS_MSG_RAFT_MKFS, body[2] = EFS_MD_SESS_LEASE_EDGE_DEFERRED
-        hold.write_text(f'95 2 16 {fifo}\n')
+        hold.write_text(f'{spec} {fifo}\n')
     th = threading.Thread(target=body)
     th.start()
     if arm:
@@ -75,13 +76,24 @@ try:
     else:
         what, path, flags = 'open(O_CREAT|O_EXCL)', b.path / 'new', os.O_CREAT | os.O_EXCL | os.O_WRONLY
         key, after = ' create-eio stage=open-acquire ', a.path / 'new'
-    bad += call(what, path, flags, True) != 'EIO'
+    spec = '95 2 16'
+    if arm.startswith('trunc'):
+        what, path, flags = 'open(O_WRONLY|O_TRUNC)', b.path / 'old', os.O_WRONLY | os.O_TRUNC
+        key, after = ' open ino=', a.path / 'old'
+        if arm == 'trunc-step':
+            spec = '63 -1 0'  # EFS_MSG_INODE_SETATTR, any body
+    got = call(what, path, flags, True, spec)
+    bad += got != 'EIO'
     lines = [x for x in b.logp.read_text(errors='replace').splitlines() if key in x]
     print('requests held:', held(), '; lines:', len(lines))
     for x in lines:
         print(' ', x)
     bad += len(lines) != 1
     bad += call('after: open() of the file', after, os.O_RDONLY, False) != 'OK'
+    if arm.startswith('trunc'):
+        data = after.read_bytes()
+        print('after: size=%d, bytes %s' % (after.stat().st_size, 'unchanged' if data == b'x' * 4096 else 'CHANGED'))
+        bad += data != b'x' * 4096
 finally:
     down.unlink(missing_ok=True)
     c.stop_all()
