@@ -49,7 +49,9 @@ static struct attr_call *attr_call;
 static struct pending_attr *resuming_attr;
 static fuse_req_t t_req;static uint64_t ll_t0;static uint64_t stats_now_ms(void){return 0;}
 static __thread efs_ino_t efs_client_strict_ino;
-struct efs_file_handle { struct efs_file_delegation *delegation; };
+struct efs_read_seq { int unused; };
+static void efs_read_seq_request(struct efs_read_seq *q) { (void)q; }
+struct efs_file_handle { struct efs_file_delegation *delegation; struct efs_read_seq seq; };
 struct fuse_file_info { struct efs_file_handle *handle; };
 static struct efs_file_handle *efs_file_handle(struct fuse_file_info *fi)
 { return fi ? fi->handle : NULL; }

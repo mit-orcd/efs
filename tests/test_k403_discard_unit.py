@@ -43,7 +43,9 @@ registry=w[w.index('#define WB_ERROR_BUCKETS'):w.index('static void dcache_cycle
 for name in ('data_chunk_size',):
     registry = registry.replace(function(w, name), '')
 entry=w[w.index('struct dcache_ent {'):w.index('\n};',w.index('struct dcache_ent {'))+3]
-handles=csrc.hblock('efs_fuse','struct efs_file_handle {','\n};\n')+f[f.index('#define EFS_FILE_FH_TAG'):csrc.upto(f,'int virt_kind(')]
+seq=(root/'src/client/client_internal.h').read_text()
+seq=seq[seq.index('#define EFS_READ_SEQ_CURSORS'):seq.index('/* Begin a request on an open file')]
+handles=seq+csrc.hblock('efs_fuse','struct efs_file_handle {','\n};\n')+f[f.index('#define EFS_FILE_FH_TAG'):csrc.upto(f,'int virt_kind(')]
 source=r'''
 #if defined(__clang__)
 #pragma clang diagnostic ignored "-Wunused-function" /* the copied D27 helpers this scenario does not call */

@@ -421,6 +421,7 @@ int efs_file_open(struct fuse_file_info *fi, efs_ino_t ino)
         free(h);
         return -ENOMEM;
     }
+    pthread_mutex_init(&h->seq.mu, NULL);
     fi->fh = EFS_FILE_FH_TAG | (uint64_t)(uintptr_t)h;
     return 0;
 }
@@ -439,6 +440,7 @@ void efs_file_close(struct fuse_file_info *fi)
             pthread_mutex_unlock(&g_virtual_open_mu);
             free(h->snapshot);
         }
+        pthread_mutex_destroy(&h->seq.mu);
         free(h);
         fi->fh = 0;
     }
@@ -470,6 +472,7 @@ int virtual_file_open(struct fuse_file_info *fi, efs_ino_t ino,
     h->snapshot_len = len;
     h->ino = ino;
     vq_open_size(ino, len, 1);
+    pthread_mutex_init(&h->seq.mu, NULL);
     fi->fh = EFS_FILE_FH_TAG | (uint64_t)(uintptr_t)h;
     return 0;
 }

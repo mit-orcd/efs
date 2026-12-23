@@ -2,12 +2,13 @@
 """K401: a random reader fetches the chunks its read() needs; a sequential reader keeps its read-ahead. Compiles the
 production read paths and prefetch functions of read.c against a model: one file, every chunk mapped, a read cache
 that never evicts, fetches that finish at once. One chunk fetch is k fragment GETs (2 at 2+1); a demand fetch is one
-a read() waits for. A source that defines EFS_READ_SEQ_CURSORS keeps the sequential state per open file: each model
-descriptor then gets its own. EFS_K401_SOURCE selects another read.c."""
+a read() waits for. A source with seq_note() keeps the sequential state per open file: each model descriptor then
+gets its own. EFS_K401_SOURCE selects another read.c."""
 import os
 from pathlib import Path
 import subprocess
 import tempfile
+from sanitize_env import cflags, wrap as run_under
 
 root = Path(__file__).resolve().parents[1]
 read = Path(os.environ.get('EFS_K401_SOURCE', root / 'src/client/read.c')).read_text()
@@ -25,7 +26,8 @@ refs = refs[:refs.index('\n}\n') + 3]
 wrap = read[read.index('#define READ_SNAPSHOT_ROUNDS'):]
 wrap = wrap[:wrap.index('\n}\n') + 3]
 ahead = read[read.index('#define EFS_READ_PREFETCH_DEPTH'):read.index('/* A read-only open starts its first chunks')]
-marker = '#define EFS_READ_SEQ_CURSORS' if '#define EFS_READ_SEQ_CURSORS' in read else 'static __thread efs_ino_t t_seq_ino;'
+per_open = 'static int seq_note(' in read
+marker = 'static __thread struct efs_read_seq t_seq_local' if per_open else 'static __thread efs_ino_t t_seq_ino;'
 state = read[read.index(marker):read.index('/* End of the mapping refresh')]
 body = (ahead + fn('static void maybe_prefetch(') + state + fn('static uint32_t refresh_end(') +
         fn('static int read_round_check(') + refs + fn('static int client_read_run(') +
@@ -42,6 +44,7 @@ code = r'''
 #include <stdlib.h>
 #include <string.h>
 #define CS 131072u
+''' + ('#define PER_OPEN\n' if per_open else '') + r'''
 struct efs_client g_client;
 int efs_chunk_size_valid(uint32_t cs){return cs==CS;}
 static uint32_t data_chunk_size(void){return CS;}
@@ -71,7 +74,9 @@ uint64_t efs_client_map_clock(void){return 0;}
 void efs_client_map_held(efs_ino_t i,uint32_t a,uint32_t b,uint64_t u){(void)i;(void)a;(void)b;(void)u;}
 int efs_client_map_fresh(efs_ino_t i,uint32_t a,uint32_t b){(void)i;(void)a;(void)b;return 1;}
 int efs_client_map_snapshot(efs_ino_t i,uint32_t a,uint32_t b,uint64_t*k){(void)i;memset(k,0,(b-a)*sizeof(*k));return EFS_OK;}
-int efs_client_map_snapshot_same(efs_ino_t i,uint32_t a,uint32_t b,const uint64_t*k){(void)i;(void)a;(void)b;(void)k;return 1;}
+static int flap;     /* the map moves once: the read path repeats the request */
+int efs_client_map_snapshot_same(efs_ino_t i,uint32_t a,uint32_t b,const uint64_t*k){(void)i;(void)a;(void)b;(void)k;
+ if(flap){flap=0;return 0;}return 1;}
 int efs_export_get_chunk(struct efs_export*e,efs_ino_t i,uint32_t ci,struct efs_chunk_entry*r){(void)e;
  if(r){memset(r,0,sizeof(*r));r->ino=i;r->chunk_index=ci;r->generation=1;r->read_view.count=1;}return EFS_OK;}
 int efs_client_pull_chunks_range(efs_ino_t i,uint32_t a,uint32_t b){(void)i;(void)a;(void)b;return EFS_OK;}
@@ -108,15 +113,15 @@ static void get_pool_run(struct chunk_get_job*j,uint32_t n){for(uint32_t i=0;i<n
 static char buf[8*CS];
 static int shared;   /* the file is read through the shared (K236) path */
 static int roam;     /* every read() on a new worker thread, so no thread-local state carries over */
-#ifdef EFS_READ_SEQ_CURSORS
+#ifdef PER_OPEN
 static struct efs_read_seq fds[256];
 #endif
 struct one{uint64_t off;size_t len;unsigned fd;};
 /* What ll_read does: zero-copy first, the copying read when that answers 0. */
 static void*one_read(void*p){
  struct one*r=p;struct efs_read_ref refs[8];size_t got=0;int n=0;
-#ifdef EFS_READ_SEQ_CURSORS
- efs_read_seq_current=&fds[r->fd];
+#ifdef PER_OPEN
+ efs_read_seq_request(&fds[r->fd]);
 #endif
  efs_client_strict_ino=shared?100:0;
  if(!shared)n=efs_client_read_refs(100,r->off,r->len,refs,8);
@@ -131,7 +136,7 @@ static void do_read(unsigned fd,uint64_t off,size_t len){
  assert(!pthread_create(&t,NULL,one_read,&r)&&!pthread_join(t,NULL));
 }
 static void fresh(uint32_t chunks){memset(cached,0,sizeof(cached));fetched=demand=0;file_size=(uint64_t)chunks*CS;
-#ifdef EFS_READ_SEQ_CURSORS
+#ifdef PER_OPEN
  for(int i=0;i<256;i++){memset(&fds[i],0,sizeof(fds[i]));pthread_mutex_init(&fds[i].mu,NULL);}
  memset(&t_seq_local,0,sizeof(t_seq_local));pthread_mutex_init(&t_seq_local.mu,NULL);
 #endif
@@ -147,6 +152,7 @@ static uint64_t rnd(uint64_t n){rng=rng*6364136223846793005ULL+14426950408889634
 static unsigned long touched(uint64_t off,size_t len,unsigned char*seen){
  unsigned long n=0;for(uint64_t c=off/CS;c<=(off+len-1)/CS;c++)if(!seen[c]){seen[c]=1;n++;}return n;
 }
+static int flapping;
 static void random_reads(const char*name,uint32_t chunks,size_t len,int aligned,int split){
  static unsigned char seen[1u<<20];memset(seen,0,sizeof(seen));fresh(chunks);
  unsigned long need=0;
@@ -154,11 +160,27 @@ static void random_reads(const char*name,uint32_t chunks,size_t len,int aligned,
   uint64_t off=aligned?rnd(chunks-len/CS)*CS:rnd((uint64_t)(chunks-2)*(CS/4096))*4096+512;
   need+=touched(off,len,seen);
   /* K401 trace: a 1 MiB read() into a malloc() buffer arrives as two READs, the second 16 bytes. */
+  if(flapping)flap=1;
   if(split){do_read(0,off,len-16);do_read(0,off+len-16,16);}else do_read(0,off,len);
  }
  char want[64];snprintf(want,sizeof(want),"needs %lu, at most %lu",need,need+need/4);
  verdict(name,400,fetched>=need&&fetched<=need+need/4,want);
 }
+#ifdef PER_OPEN
+/* One open file, four threads, as the pread()s of one descriptor: for the thread sanitizer. */
+static void*hammer(void*p){
+ for(unsigned i=0;i<20000;i++){efs_read_seq_request(&fds[0]);(void)seq_note(100,((uintptr_t)p*4096+i)*(uint64_t)CS,CS);}
+ return NULL;
+}
+static void one_open_four_threads(void){
+ pthread_t t[4];fresh(1u<<20);
+ for(uintptr_t i=0;i<4;i++)assert(!pthread_create(&t[i],NULL,hammer,(void*)i));
+ for(int i=0;i<4;i++)assert(!pthread_join(t[i],NULL));
+ int ok=fds[0].tick==80000;
+ printf("%-4s %-42s %lu reads noted of 80000\n",ok?"ok":"FAIL","4 threads on one open file",(unsigned long)fds[0].tick);
+ if(!ok)bad=1;
+}
+#endif
 /* Request i of a stream arrives as order[i]: in order, or shuffled within each 8, as the pread()s of several threads
  * on one descriptor can (one read() program has one READ in flight and arrives in order). */
 static unsigned order[8192];
@@ -225,6 +247,7 @@ int main(void){
  random_reads("random 128 KiB, unaligned, 128 GiB file",1u<<20,CS,0,0);
  random_reads("random 1 MiB, aligned, 1 GiB file",8192,8*CS,1,0);
  random_reads("random 1 MiB as two READs, 1 GiB file",8192,8*CS,1,1);
+ flapping=1;random_reads("random 1 MiB, the map moves once a read",8192,8*CS,1,0);flapping=0;
  shared=1;
  random_reads("shared file, random 128 KiB, 128 GiB file",1u<<20,CS,1,0);
  {static const unsigned long t[2]={256,4};sequential("shared file, sequential 128 KiB",CS,1,256,0,0,SAME,t);}
@@ -255,6 +278,9 @@ int main(void){
   sequential("128 KiB, 4 streams, 1 descriptor",CS,4,64,0,1,SAME,today[roam][12]);
   sequential("128 KiB, 5 streams, 1 descriptor",CS,5,64,0,1,LOSS,today[roam][13]);
  }
+#ifdef PER_OPEN
+ one_open_four_threads();
+#endif
  printf("K401 prefetch: %s\n",bad?"FAIL":"PASS");
  return bad;
 }
@@ -263,6 +289,6 @@ with tempfile.TemporaryDirectory(prefix='efs-k401-') as d:
     p = Path(d) / 't.c'
     p.write_text(code)
     subprocess.run(['cc', '-std=gnu11', '-D_GNU_SOURCE', '-pthread', '-Wall', '-Wextra', '-Wno-unused-variable',
-                    '-Wno-unused-function', '-Werror', '-I' + str(root / 'include'), '-I' + str(root / 'src/client'),
+                    '-Wno-unused-function', '-Werror', *cflags(), '-I' + str(root / 'include'), '-I' + str(root / 'src/client'),
                     str(p), str(root / 'src/common/metrics.c'), '-o', str(p.with_suffix(''))], check=True)
-    raise SystemExit(subprocess.run([str(p.with_suffix(''))], timeout=60).returncode)
+    raise SystemExit(subprocess.run(run_under() + [str(p.with_suffix(''))], timeout=60).returncode)

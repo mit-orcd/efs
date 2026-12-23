@@ -392,9 +392,12 @@ void ll_read(fuse_req_t req, fuse_ino_t ino, size_t size, off_t off,
     int rc = !virt_kind(ino) && efs_client_session_fenced() ? EFS_ERR_FENCED : efs_delegation_enter(fi, &use);
     if (rc == EFS_OK && use.shared)
         efs_client_strict_ino = ino;
-    if (rc == EFS_OK)
+    if (rc == EFS_OK) {
+        struct efs_file_handle *h = efs_file_handle(fi);
+        efs_read_seq_request(h ? &h->seq : NULL);
         ll_read_body(req, ino, size, off, fi);
-    else
+        efs_read_seq_request(NULL);
+    } else
         fuse_reply_err(req, -efs_rc_to_errno(rc));
     efs_client_strict_ino = 0;
     efs_delegation_leave(&use);

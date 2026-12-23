@@ -20,7 +20,7 @@ int efs_client_rpc_past_deadline(void){return deadline && now_ms >= deadline;}
 uint64_t efs_client_rpc_deadline_ms(void){return deadline;}
 void efs_client_rpc_set_deadline_ms(uint64_t value){deadline=value;}
 static uint64_t stats_now_ms(void){return now_ms;}static unsigned char data[131072];
-static __thread efs_ino_t t_seq_ino;static __thread uint64_t t_seq_next;static __thread int t_seq_run;
+static int seq_note(efs_ino_t i,uint64_t o,size_t n){(void)i;(void)o;return n>=131072u;} /* K401: its own unit */
 static uint32_t data_chunk_size(void){return 131072;}
 static uint64_t row_epoch,seen;static int opened,refreshed,unpub;
 int efs_client_stat_local(efs_ino_t n,struct efs_inode*r)
@@ -63,6 +63,10 @@ int efs_client_map_snapshot_same(efs_ino_t n,uint32_t a,uint32_t b,const uint64_
 typedef void *fuse_req_t;
 typedef uint64_t fuse_ino_t;
 struct fuse_file_info { int unused; };
+/* K401: the request scope has its own unit (test_k401_prefetch.py). */
+struct efs_file_handle { struct efs_read_seq seq; };
+static struct efs_file_handle *efs_file_handle(struct fuse_file_info *fi){(void)fi;return NULL;}
+void efs_read_seq_request(struct efs_read_seq *q){(void)q;}
 struct efs_delegation_use { int shared, held, reading; };
 static int delegation_error, delegation_shared, delegation_depth;
 static unsigned delegation_ms;
