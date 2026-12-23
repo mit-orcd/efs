@@ -3,7 +3,8 @@
 
 The real rpc_send_recv_dual_once and the real dual-voter pick, three voters, a modelled clock and 30 s of caller
 time. "closed" and "mkdir": member 1 closes on every request (an unformed server), and it is left after two.
-"one-lost", "bound" (two receives that ran into their bound) and "loss-busy-loss": the request stays at member 1.
+"one-lost" and "bound" (two receives that ran into their bound): the request stays at member 1. "loss-busy-loss":
+the BUSY pin is released by the next loss, as before K497 (tests/test_metadata_retry_budget.py).
 "redirect-back": the others redirect to the closer; the call ends at the caller's time, pausing at every loss."""
 from pathlib import Path
 import subprocess, sys, tempfile
@@ -75,7 +76,7 @@ int main(int argc,char **argv){
  script[1]="c";script[2]=script[3]="o";
  if(!strcmp(arm,"one-lost"))script[1]="co";
  else if(!strcmp(arm,"bound")){script[1]="bbo";end_ms=100000;}
- else if(!strcmp(arm,"loss-busy-loss"))script[1]="cBco";
+ else if(!strcmp(arm,"loss-busy-loss"))script[1]="cBc";
  else if(!strcmp(arm,"redirect-back"))script[2]=script[3]="h";
  else if(!strcmp(arm,"mkdir")){type=EFS_MSG_INODE_CREATE;len=sizeof req.mk;reply_type=EFS_MSG_INODE_CREATE_REPLY;}
  int rc=rpc_send_recv_dual_once(type,&req,len,reply_type,&rep,sizeof rep,0);
@@ -85,7 +86,7 @@ int main(int argc,char **argv){
  assert(rc==EFS_OK&&rep.status==EFS_INODE_RPC_OK&&nok==1);
  if(!strcmp(arm,"one-lost")) assert(npick==2&&picked[1]==1); /* same member: its receipt answers */
  else if(!strcmp(arm,"bound")) assert(npick==3&&picked[1]==1&&picked[2]==1);
- else if(!strcmp(arm,"loss-busy-loss")) assert(npick==4&&picked[1]==1&&picked[2]==1&&picked[3]==1);
+ else if(!strcmp(arm,"loss-busy-loss")) assert(npick==4&&picked[1]==1&&picked[2]==1&&picked[3]!=1);
  else assert(npick==3&&picked[0]==1&&picked[1]==1&&picked[2]!=1);
  return 0;}
 '''
@@ -103,4 +104,4 @@ with tempfile.TemporaryDirectory(prefix='efs-k497-') as d:
             failed.append(arm)
 if failed:
     sys.exit(f'K497: FAIL ({", ".join(failed)})')
-print('K497: two closes in a row move the request; one loss, a timeout or an answered member keep it PASS')
+print('K497: two closes in a row move the request; one loss or a timeout keeps it PASS')
