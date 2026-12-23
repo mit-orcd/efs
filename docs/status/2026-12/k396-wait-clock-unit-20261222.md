@@ -30,6 +30,19 @@ Not shown: a refused upload inside a flush's room wait (`room_refused` and `refu
 
 Rerun of head with the flush-only condition (trace commit `4b740f6229ce`, same command, fcstor004): flush waiter 6 stamps, 6 clears, 4 by pool threads; admission waiters 0; the phase results as in the table; final stop rc 0 and no client left.
 
+### Uploads refused while flushes wait for room
+
+Phase `wait_refused` (24 writers, then every member answers PUTs BUSY under the drain pulses), fcstor004, one run per arm: head `ff2f6dbaf13e` (trace commit) and `afccb6613` without the change, same script (`--tree` set to each build).
+
+| | head | `afccb6613` |
+|---|---|---|
+| writers stuck; failed calls | 0; 24, all `EIO` | 0; 24, all `EIO` |
+| blocks covered by a successful `fsync()` that read back wrong, after the hook is off and a remount | 0 of 2276 MiB | 0 of 2120 MiB |
+| longest refused room wait (`flush-room-wait`, `rc=-13`) | 150 s (`close`), 54 s (`fsync`) | 127 s (`delegation`), 120 s (`close`) |
+| longest failed call: `fsync()`, `write()`, `close()` | 193 s, 81 s, 150 s | 240 s, 270 s, 210 s |
+
+Head: after the refusal began, 8 flush stamps and no clear, so at most one stamp per waiting call. **Open:** on both arms a refused call ends, but minutes after the 30 s of D64; what keeps renewing those waits was not investigated, and it is not this change.
+
 ### The final stop that returned 1 (harness, not the client)
 
 The first runs with `busy_fsync` ended with `unmount_rc: 1`, on head and devel: the cell script never closed `fsync.kick`. Run of 2026-12-23 00:04 EST (trace `54697d5dfce2`):
