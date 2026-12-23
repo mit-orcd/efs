@@ -103,28 +103,35 @@ def main():
                 x.cap = CAP
             print(f'cap={CAP} leaders={c.leader_placement(1)} held={[x.live for x in proxies]}', flush=True)
             t = time.monotonic()
-            err = None
+            err, took, rate = None, 0, (0, 0)
             try:
                 with open(mnt / 'w', 'wb') as h:
                     h.write(payload('w', 4 << 20))
                     h.flush()
                     os.fsync(h.fileno())
+                    took = time.monotonic() - t
+                    # the watcher polls only while the mount holds rights on a file: count with the file open
+                    before = sum(x.polls for x in proxies), sum(x.unparked for x in proxies)
+                    time.sleep(10)
+                    rate = ((sum(x.polls for x in proxies) - before[0]) / 10,
+                            (sum(x.unparked for x in proxies) - before[1]) / 10)
             except OSError as e:
-                err = errno.errorcode.get(e.errno, str(e.errno))
-            took = time.monotonic() - t
-            before = sum(x.polls for x in proxies), sum(x.unparked for x in proxies)
-            time.sleep(10)
-            rate = (sum(x.polls for x in proxies) - before[0]) / 10, (sum(x.unparked for x in proxies) - before[1]) / 10
+                err, took = errno.errorcode.get(e.errno, str(e.errno)), time.monotonic() - t
             log = text()
             print(f'write+fsync {took:.1f} s error={err} degraded={log.count("degraded acknowledgement")} '
-                  f'down_marks={len(re.findall("marked down", log))} held={[x.live for x in proxies]} '
-                  f'polls/s={rate[0]} unparked/s={rate[1]} leaders_after={c.leader_placement(1)}', flush=True)
+                  f'down_marks={len(re.findall("(?<!not )marked down", log))} held={[x.live for x in proxies]} '
+                  f'open-file polls/s={rate[0]} unparked/s={rate[1]} leaders_after={c.leader_placement(1)}', flush=True)
+            stop_mount(*mount)
+            mount = None
+            end = text()
+            print(f'at unmount: degraded={end.count("degraded acknowledgement")} '
+                  f'down_marks={len(re.findall("(?<!not )marked down", end))}', flush=True)
+            if os.environ.get('K387_KEEP'):
+                Path(os.environ['K387_KEEP'], 'cell.mount.log').write_text(end)
             return 1 if err else 0
         finally:
             if mount:
                 stop_mount(*mount)
-                if os.environ.get('K387_KEEP'):
-                    Path(os.environ['K387_KEEP'], 'cell.mount.log').write_text(mount[2]())
             c.stop_all()
 
 
