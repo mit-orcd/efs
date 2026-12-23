@@ -413,9 +413,15 @@ static int answer(struct efs_file_delegation *f, const struct efs_opid *id,
      * resolved from durable state. A failed flush returns to its caller. */
     rc = recall_apply(f, id, action, p.revision, w);
     if (mark && rc == EFS_ERR_STALE) { /* refused: the state moved first, perhaps by a peer's recall */
-        pthread_mutex_lock(&mu);
-        f->own_loss = before;
-        pthread_mutex_unlock(&mu);
+        /* K488: or this SURRENDER applied and was asked again. A recall leaves the mount the owner until it
+         * surrenders, so a view that no longer names it shows its own hand-back: the mark stays.
+         * shortcut: a fence or reclaim also drops the owner and is then not counted; the session is lost anyway. */
+        struct efs_delegation_view after;
+        if (recall_view(f, id, &after, w) != EFS_OK || after.owner) {
+            pthread_mutex_lock(&mu);
+            f->own_loss = before;
+            pthread_mutex_unlock(&mu);
+        }
     }
 #if EFS_FAULTS
     if (rc == EFS_OK) {
