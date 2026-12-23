@@ -46,19 +46,18 @@ void *__wrap_realloc(void *p, size_t n)
 
 #define PER_SEG 4u
 
-/* Peak bytes allocated while exporting a view of n segments. */
-static long long export_peak(const char *dir, uint32_t n)
+/* A view of n disjoint segments under dir. Segment s holds keys s*PER_SEG+1 .. s*PER_SEG+PER_SEG. */
+static struct efs_kv_lsm_view *build_view(struct kv_lsm *l, const char *dir, uint32_t n)
 {
     struct efs_kv_lsm_view *v = calloc(1, sizeof(*v));
-    struct kv_lsm l;
     char path[EFS_TEST_PATH + 64];
     uint32_t shard = 0;
     uint8_t val[32] = {0};
 
-    memset(&l, 0, sizeof(l));
+    memset(l, 0, sizeof(*l));
     while (efs_raft_shard_group(shard) != 0)
         shard++;
-    v->l = &l; /* gen 0: the export never touches the store itself */
+    v->l = l; /* gen 0: the export never touches the store itself */
     v->seg = calloc(n, sizeof(*v->seg));
     assert(v->seg);
     for (uint32_t s = 0; s < n; s++) {
@@ -74,6 +73,24 @@ static long long export_peak(const char *dir, uint32_t n)
         assert(kv_seg_w_finish(w) == EFS_OK);
         assert(kv_seg_open(path, &v->seg[v->n++]) == EFS_OK);
     }
+    return v;
+}
+
+static void drop_view(struct efs_kv_lsm_view *v)
+{
+    for (uint32_t s = 0; s < v->n; s++)
+        kv_seg_close(v->seg[s]);
+    free(v->seg);
+    free(v);
+}
+
+/* Peak bytes allocated while exporting a view of n segments. */
+static long long export_peak(const char *dir, uint32_t n)
+{
+    struct kv_lsm l;
+    struct efs_kv_lsm_view *v = build_view(&l, dir, n);
+    char path[EFS_TEST_PATH + 64];
+
     snprintf(path, sizeof(path), "%s/image-%u", dir, n);
     live = peak = 0;
     counting = 1;
@@ -82,11 +99,40 @@ static long long export_peak(const char *dir, uint32_t n)
     assert(rc == EFS_OK);
     struct stat st;
     assert(stat(path, &st) == 0 && st.st_size > (off_t)n * PER_SEG * 32); /* the rows are in the image */
-    for (uint32_t s = 0; s < v->n; s++)
-        kv_seg_close(v->seg[s]);
-    free(v->seg);
-    free(v);
+    drop_view(v);
     return peak;
+}
+
+/* A segment that goes bad under the view is met half-way through the merge: an error, and no image. */
+enum bad { GONE, OTHER_KEYS, FIRST_BLOCK };
+
+static void export_refused(const char *dir, enum bad bad)
+{
+    struct kv_lsm l;
+    struct efs_kv_lsm_view *v = build_view(&l, dir, 8);
+    char path[EFS_TEST_PATH + 64], tmp[EFS_TEST_PATH + 80], seg[EFS_TEST_PATH + 64], other[EFS_TEST_PATH + 64];
+    struct stat st;
+
+    snprintf(seg, sizeof(seg), "%s/seg-1-6-of-8.sst", dir);
+    snprintf(other, sizeof(other), "%s/seg-1-7-of-8.sst", dir);
+    if (bad == GONE) {
+        assert(unlink(seg) == 0);
+    } else if (bad == OTHER_KEYS) {
+        assert(rename(other, seg) == 0); /* a whole, valid segment, but not the one indexed */
+    } else {
+        uint8_t zero[64] = {0};
+        int fd = open(seg, O_WRONLY);
+        assert(fd >= 0 && write(fd, zero, sizeof(zero)) == (ssize_t)sizeof(zero) && close(fd) == 0);
+    }
+    snprintf(path, sizeof(path), "%s/refused-%d", dir, (int)bad);
+    snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+    int rc = efs_kv_lsm_view_export_from(v, 0, path, 0);
+    if (rc != (bad == GONE ? EFS_ERR_NOT_FOUND : EFS_ERR_PROTO)) {
+        printf("FAIL: bad=%d export rc=%d\n", (int)bad, rc);
+        exit(1);
+    }
+    assert(stat(path, &st) != 0 && stat(tmp, &st) != 0);
+    drop_view(v);
 }
 
 int main(void)
@@ -94,6 +140,9 @@ int main(void)
     char dir[EFS_TEST_PATH];
     efs_test_path(dir, sizeof(dir), "efs-k503-XXXXXX");
     assert(efs_test_mkdtemp(dir));
+    export_refused(dir, GONE);
+    export_refused(dir, OTHER_KEYS);
+    export_refused(dir, FIRST_BLOCK);
     long long small = export_peak(dir, 100), large = export_peak(dir, 400);
     printf("k503 export peak: 100 segments %.1f MiB, 400 segments %.1f MiB\n",
            small / 1048576.0, large / 1048576.0);

@@ -988,6 +988,18 @@ static int lookup(struct kv_lsm *l, const uint8_t *key, uint32_t klen,
     }
 }
 
+int kv_seg_merge_first(struct kv_seg_iter *it, const uint8_t *first, uint32_t first_len, const uint8_t **key,
+                       uint32_t *klen, const uint8_t **val, uint32_t *vlen, uint8_t *op)
+{
+    int rc;
+
+    kv_seg_iter_set_seq(it, 1);
+    rc = kv_seg_iter_next(it, key, klen, val, vlen, op);
+    if (rc == EFS_ERR_NOT_FOUND || (rc == EFS_OK && kv_key_cmp(*key, *klen, first, first_len) != 0))
+        return EFS_ERR_PROTO;
+    return rc;
+}
+
 int kv_msrc_advance(struct kv_lsm *l, struct msrc *s, const uint8_t *lower,
                     uint32_t lower_len)
 {
@@ -2653,6 +2665,7 @@ static int vx_write(struct vx_buf *b, const void *p, size_t n)
 struct vx_src {
     const struct kv_mtab *mt; /* a memtable source, else seg and it */
     uint32_t mi;
+    const char *path; /* K503: the view's segment; seg and it stay NULL until the merge reaches key */
     struct kv_seg *seg;
     struct kv_seg_iter *it;
     const uint8_t *key;
@@ -2682,10 +2695,29 @@ static int vx_pull(struct vx_src *s)
                               &s->op);
 
     if (rc == EFS_ERR_NOT_FOUND) {
-        s->done = 1;
+        s->done = 1; /* a finished segment holds nothing to the end of the export */
+        kv_seg_iter_close(s->it);
+        kv_seg_close(s->seg);
+        s->it = NULL;
+        s->seg = NULL;
         return EFS_OK;
     }
     return rc;
+}
+
+/* A source at the top of the heap holds its first row from here on. The key is unchanged, so is the order. */
+static int vx_open(struct vx_src *s)
+{
+    int rc;
+
+    if (s->mt || s->it)
+        return EFS_OK;
+    rc = kv_seg_open(s->path, &s->seg);
+    if (rc == EFS_OK)
+        rc = kv_seg_iter_open(s->seg, &s->it);
+    if (rc != EFS_OK)
+        return rc;
+    return kv_seg_merge_first(s->it, s->key, s->klen, &s->key, &s->klen, &s->val, &s->vlen, &s->op);
 }
 
 /* Min-heap of source indexes. Lowest index wins a tie: the view pins L0
@@ -2810,17 +2842,12 @@ int efs_kv_lsm_view_export_from(struct efs_kv_lsm_view *v, uint8_t group,
 
         if (!sp)
             continue;
-        rc = kv_seg_open(sp, &src[nsrc].seg);
-        if (rc != EFS_OK)
-            goto out;
-        rc = kv_seg_iter_open(src[nsrc].seg, &src[nsrc].it);
-        if (rc != EFS_OK)
-            goto out;
-        kv_seg_iter_set_seq(src[nsrc].it, 1);
-        rc = kv_seg_iter_seek(src[nsrc].it, NULL, 0);
-        if (rc != EFS_OK)
-            goto out;
-        rc = vx_pull(&src[nsrc]);
+        src[nsrc].path = sp;
+        rc = kv_seg_first_key(v->seg[i], &src[nsrc].key, &src[nsrc].klen);
+        if (rc == EFS_ERR_NOT_FOUND) {
+            rc = EFS_OK; /* a segment with no block */
+            continue;
+        }
         if (rc != EFS_OK)
             goto out;
         nsrc++;
@@ -2852,9 +2879,13 @@ int efs_kv_lsm_view_export_from(struct efs_kv_lsm_view *v, uint8_t group,
             vx_push(heap, &hn, src, i);
     }
     while (hn > 0) {
-        uint32_t win = vx_pop(heap, &hn, src);
+        uint32_t win, wl;
         uint8_t hdr[9];
-        uint32_t wl;
+
+        rc = vx_open(&src[heap[0]]);
+        if (rc != EFS_OK)
+            goto out;
+        win = vx_pop(heap, &hn, src);
 
         if (src[win].op == KV_OP_PUT &&
             kv_key_in_group(src[win].key, src[win].klen, group)) {
@@ -2885,8 +2916,12 @@ int efs_kv_lsm_view_export_from(struct efs_kv_lsm_view *v, uint8_t group,
             goto out;
         while (hn > 0 &&
                kv_key_cmp(src[heap[0]].key, src[heap[0]].klen, wkbuf, wl) == 0) {
-            uint32_t j = vx_pop(heap, &hn, src);
+            uint32_t j = heap[0];
 
+            rc = vx_open(&src[j]);
+            if (rc != EFS_OK)
+                goto out;
+            (void)vx_pop(heap, &hn, src);
             rc = vx_pull(&src[j]);
             if (rc != EFS_OK)
                 goto out;
