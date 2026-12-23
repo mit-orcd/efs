@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run inside a screen with its log in the scratch run directory.
+# Run inside a screen with its log in the designated log directory.
 set -euo pipefail
 
 tree=${1:?source tree}
@@ -7,16 +7,18 @@ run=${2:?private run name}
 source_commit=${3:?tested devel commit}
 verify_commit=${4:?verification commit}
 ports=${5:?reserved private port range}
-[[ $(hostname -s) == fstor007 && $run =~ ^k113b-[a-z0-9-]+$ ]]
+[[ $(hostname -s) == node9900 && $run =~ ^k113b-[a-z0-9-]+$ ]]
 [[ $source_commit =~ ^[0-9a-f]{40}$ && $verify_commit =~ ^[0-9a-f]{40}$ ]]
 [[ $ports =~ ^[0-9]+-[0-9]+$ ]]
 scratch="${HOME:?}/orcd/scratch/efs/$run"
 [[ $tree == "$scratch/tree" && -d $tree ]]
+logs="/data1/efs/logs/$source_commit/$run"
+[[ -d $logs && -w $logs && -x $logs ]]
 cd "$tree"
 
 finish() {
     local rc=$?
-    printf '%s\n' "$rc" > "$scratch/run.rc"
+    printf '%s\n' "$rc" > "$logs/run.rc"
     printf 'K113 b exit=%s utc=%s\n' "$rc" "$(date -u +%FT%TZ)"
 }
 trap finish EXIT
@@ -36,12 +38,13 @@ for parent in /data1/efs/runs /data1/efs/mounts; do
 done
 [[ -d /sys/class/infiniband/$EFS_RDMA_DEV/device && -r /dev/fuse && -w /dev/fuse ]]
 command -v fusermount3
-df -h /data1 "$scratch"
+df -h /data1 "$scratch" "$logs"
 df -i /data1 "$scratch"
 mkdir "$TMPDIR" "$EFS_STORE_ROOT" "$K22_EVIDENCE_MOUNTS"
 PYTHONPATH=tests python3 -c 'from store_root import store_root; print("store root:", store_root())'
 
-make -j4 tests/faults/efsd efs-fuse efs-mgmt efs-bench > "$scratch/build.log" 2>&1
+make -j4 tests/faults/efsd efs-fuse efs-mgmt efs-bench > "$logs/build.log" 2>&1
 sha256sum tests/faults/efsd efs-fuse efs-mgmt efs-bench
 printf 'POSIX workload start utc=%s\n' "$(date -u +%FT%TZ)"
-PYTHONUNBUFFERED=1 bash scripts/evidence/k22/k22_snapshot_import.sh "$tree"
+mkdir "$logs/work"
+TMPDIR="$logs/work" PYTHONUNBUFFERED=1 bash scripts/evidence/k22/k22_snapshot_import.sh "$tree"
