@@ -2,18 +2,20 @@
 """1.0 stores opened by devel: private three-member TCP cluster on one host (docs/status/2026-12/compat-1.0-to-1.0.1-20261223.md).
 
 cell.py populate | copy NAME [FROM] | control | a | c2 | b | d | snap | rev | finish CELL | down
+cell.py mpopulate | copy {mclean,mkill,mid} mbase | mclean [CELL [COMMIT]] | mkill | mstat CELL COMMIT | mid       (three storage roots per member)
 Trees: ~/orcd/scratch/efs/<commit>-compat101, built by build.sh. Every line names the build in use.
 Contents are judged against a local mirror that took the same calls; stat fields against 1.0's own remount."""
 import errno, hashlib, json, os, random, shutil, subprocess, sys, threading, time
 from multiprocessing import get_context
 
-OLD, NEW = 'd6c2a095ec2a', '5d9f52c40'
+OLD, NEW = 'd6c2a095ec2a', os.environ.get('CELL_NEW', 'a3cb44c19')   # the first seven cells ran with 5d9f52c40
 HOME = os.path.expanduser('~/orcd/scratch/efs')
 W = HOME + '/compat101'
 RUN = '/data1/13/compat101'
 MNT = '/tmp/efs/mounts/compat101'
 ADDR, PORTS = os.environ.get('CELL_ADDR', '10.1.223.57'), (23601, 23602, 23603)
 MIR = RUN + '/mirror'
+MAN = W + '/manifest.json'
 ENV = dict(os.environ, EFS_TRANSPORT='tcp')
 T0 = time.time()
 bad = []
@@ -36,8 +38,14 @@ def sh(ver, *cmd, timeout=150, env=None):
     return p.returncode, p.stdout
 
 
+def roots(cell, i):
+    """Storage roots of member i (0-based): three each in the cells named m*, else one."""
+    s = '%s/%s/s%d' % (RUN, cell, i + 1)
+    return ['%s/r%d' % (s, k) for k in (1, 2, 3)] if cell.startswith('m') else [s]
+
+
 def server(ver, cell, i, join=False):
-    args = ['./scripts/server.sh', '%s:%d' % (ADDR, PORTS[i]), '%s/%s/s%d:500G' % (RUN, cell, i + 1)]
+    args = ['./scripts/server.sh', '%s:%d' % (ADDR, PORTS[i]), ','.join(roots(cell, i)) + ':500G']
     if join:
         args.append('%s:%d' % (ADDR, PORTS[0]))
     rc, out = sh(ver, *args, '--discovery-port', '0')
@@ -46,7 +54,7 @@ def server(ver, cell, i, join=False):
 
 
 def stop_server(ver, cell, i):
-    rc, out = sh(ver, './scripts/server.sh', 'stop', '%s/%s/s%d' % (RUN, cell, i + 1))
+    rc, out = sh(ver, './scripts/server.sh', 'stop', roots(cell, i)[0])
     say('[%s] stop s%d rc=%d %s' % (ver, i + 1, rc, out.strip().splitlines()[-1:]))
     return rc
 
@@ -173,10 +181,13 @@ def put(root, rel, data, off=None, sync=False):
         os.close(fd)
 
 
+NSMALL = 360
+
+
 def files_of(d):
     """Directory d's files: 360 small, 40 medium, 2 large; about 48 MB."""
     r = random.Random(d)
-    return ([('s%03d' % i, r.choice((r.randint(1, 4096), r.randint(4097, 16384), r.randint(16385, 60000)))) for i in range(360)] +
+    return ([('s%03d' % i, r.choice((r.randint(1, 4096), r.randint(4097, 16384), r.randint(16385, 60000)))) for i in range(NSMALL)] +
             [('m%02d' % i, r.randint(65536, 524288)) for i in range(40)] +
             [('l%d' % i, r.randint(8 << 20, 24 << 20)) for i in range(2)])
 
@@ -210,15 +221,15 @@ def packed(ver):
         return 'no answer'
 
 
-def populate():
+def populate(base='base'):
     for p in (W, MNT, MIR):
         os.makedirs(p, exist_ok=True)
-    if not up(OLD, 'base', fresh=True):
+    if not up(OLD, base, fresh=True):
         return
-    m = mount(OLD, cell='base')
+    m = mount(OLD, cell=base)
     with get_context('fork').Pool(16) as pool:
         total = sum(pool.imap_unordered(fill, [(m, d) for d in range(50)]))
-    say('wrote %d files, %.2f GB' % (50 * 402, total / 1e9))
+    say('wrote %d files, %.2f GB' % (50 * (NSMALL + 42), total / 1e9))
     patch(m, ['d%02d/%s' % (d, f) for d in range(20) for f in ('l0', 'm00', 's000')], 1)
 
     def names(root):
@@ -248,12 +259,12 @@ def populate():
     patch(m, ['d%02d/s%03d' % (d, k) for d in range(20, 40) for k in (20, 21)], 2)   # packed files changed in place
     both(m, lambda root: [os.unlink('%s/d%02d/s%03d' % (root, d, k)) for d in range(50) for k in range(30, 34)])
     umount(OLD)
-    m = mount(OLD, cell='base')                            # a fresh client: every byte from the servers
+    m = mount(OLD, cell=base)                            # a fresh client: every byte from the servers
     mirror_check('1.0 after a remount', m)
-    json.dump(manifest(m), open(W + '/manifest.json', 'w'))
+    json.dump(manifest(m), open(MAN, 'w'))
     umount(OLD)
     say(status(OLD))
-    down(OLD, 'base')
+    down(OLD, base)
 
 
 def copy(name, src='base'):
@@ -264,7 +275,7 @@ def copy(name, src='base'):
     ps = [subprocess.Popen(['cp', '-a', '%s/%s/s%d' % (RUN, src, i), '%s/%s/' % (RUN, name)]) for i in (1, 2, 3)]
     check(all([p.wait() == 0 for p in ps]), 'stores of %s copied to %s' % (src, name))
     for i in (1, 2, 3):                                    # the copy's logs start empty; no pid of the source
-        shutil.rmtree('%s/%s/s%d/log' % (RUN, name, i))
+        shutil.rmtree(roots(name, i - 1)[0] + '/log')
 
 
 def opened(ver, client, cell):
@@ -273,7 +284,7 @@ def opened(ver, client, cell):
         return None
     m = mount(client, cell=cell)
     if m:
-        compare('[%s client, %s servers] all entries, all stat fields' % (client, ver), json.load(open(W + '/manifest.json')), manifest(m))
+        compare('[%s client, %s servers] all entries, all stat fields' % (client, ver), json.load(open(MAN)), manifest(m))
     return m
 
 
@@ -358,7 +369,7 @@ def cell_b():
     if not up(OLD, 'b'):
         return
     m = mount(OLD, cell='b')
-    base, stop, log, good, lock = json.load(open(W + '/manifest.json')), threading.Event(), [], {}, threading.Lock()
+    base, stop, log, good, lock = json.load(open(MAN)), threading.Event(), [], {}, threading.Lock()
     os.mkdir(m + '/roll')
 
     def writer(w):
@@ -428,7 +439,7 @@ def cell_b():
 
 def resync(cell, i, frm, what):
     """Make follower i ask its leader for a group image and say what its log and the leader's log show."""
-    logs = ['%s/%s/s%d/log/efsd.log' % (RUN, cell, k + 1) for k in range(3)]
+    logs = [roots(cell, k)[0] + '/log/efsd.log' for k in range(3)]
     at = [os.path.getsize(p) for p in logs]
     say('--', what, '|', sh(frm, './efs-mgmt', 'raft-resync', '%s:%d' % (ADDR, PORTS[i]), '0', timeout=40)[1].strip())
     lines = []
@@ -476,7 +487,7 @@ def cell_snap():
     stop_server(NEW, 'snap', 2)                            # a restart alone does not cure it
     server(NEW, 'snap', 2)
     wait_ok(NEW, 20)
-    compare('(snap) old files through the 1.0 mount', {k: v for k, v in json.load(open(W + '/manifest.json')).items() if k != '.'},
+    compare('(snap) old files through the 1.0 mount', {k: v for k, v in json.load(open(MAN)).items() if k != '.'},
             {k: v for k, v in manifest(MNT + '/m').items() if k != '.' and not k.startswith('snap-')})
     umount(OLD)
     down(NEW, 'snap')
@@ -493,7 +504,7 @@ def cell_rev():
     down(NEW, 'rev')
 
 
-def cell_finish(cell):
+def cell_finish(cell, links=0):
     """The stores the snap or rev cell left, one member stuck behind: all three on devel. Does it catch up?"""
     def rows():
         out = []
@@ -512,8 +523,10 @@ def cell_finish(cell):
             break
     say('after %d s:' % (n + 1), r)
     check(len({x.split('applied=')[-1].split()[0] for x in r}) == 1, '(finish) all three members applied the same index')
-    compare('(finish) old files', {k: v for k, v in json.load(open(W + '/manifest.json')).items() if k != '.'},
+    compare('(finish) old files', {k: v for k, v in json.load(open(MAN)).items() if k != '.'},
             {k: v for k, v in manifest(m).items() if k != '.' and not k.startswith(('snap-', 'finish-'))})
+    if links:
+        check(len(os.listdir(m + '/snap-mid')) == links, '(finish) all %d symlinks made while s3 was behind are there' % links)
     umount(NEW)
     for g in ('0', '2'):                                   # no mount: compare the key spaces at one applied index
         for _ in range(15):
@@ -527,16 +540,519 @@ def cell_finish(cell):
 
 def all_down():
     for cell in sorted(os.listdir(RUN)):
-        if os.path.exists('%s/%s/s1/log/efsd.pid' % (RUN, cell)):
+        if os.path.exists(roots(cell, 0)[0] + '/log/efsd.pid'):
             down(NEW, cell)
 
 
+def pids(cell, name='efsd'):
+    """This cell's own server processes by their storage argument."""
+    out = []
+    for d in os.listdir('/proc'):
+        try:
+            with open('/proc/%s/cmdline' % d, 'rb') as f:
+                a = f.read().decode(errors='replace').split('\0')
+        except OSError:
+            continue
+        if os.path.basename(a[0]) == name and any(x.startswith('%s/%s/' % (RUN, cell)) for x in a):
+            out.append((sorted(x for x in a if x.startswith(RUN))[0], int(d)))
+    return [p for _, p in sorted(out)]
+
+
+def raft(ver, k):
+    """{group: (applied, commit, last)} of member k."""
+    out = {}
+    for x in sh(ver, './efs-mgmt', 'raft-status', '%s:%d' % (ADDR, PORTS[k]), timeout=20)[1].splitlines():
+        w = x.split()
+        if w[:1] == ['group'] and 'hosted=1' in w:
+            kv = dict(y.split('=', 1) for y in w[2:] if '=' in y)
+            out[int(w[1])] = tuple(int(kv[y]) for y in ('applied', 'commit', 'last'))
+    return out
+
+
+def live_writer(m, w, path):
+    """Creates, whole-file overwrites, renames and unlinks, each made durable by fsync() before its D line is logged.
+    A B line (begun) without its D line is the one operation the kill cut: either outcome is right."""
+    log = os.open(path, os.O_CREAT | os.O_WRONLY | os.O_APPEND)
+    r, d, i = random.Random(w), '%s/live/w%02d' % (m, w), 0
+    os.mkdir(d)
+    dfd = os.open(d, os.O_RDONLY)
+
+    def step(*op):
+        line = json.dumps(op)
+        os.write(log, ('B %s\n' % line).encode())
+        kind, a, b = op
+        if kind == 'put':
+            put(d, a, random.Random(b).getrandbits(8 * (b % 50000 + 1)).to_bytes(b % 50000 + 1, 'little'), 0, True)
+        elif kind == 'mv':
+            os.rename('%s/%s' % (d, a), '%s/%s' % (d, b))
+        else:
+            os.unlink('%s/%s' % (d, a))
+        os.fsync(dfd)
+        os.write(log, ('D %s\n' % line).encode())
+    try:
+        while True:
+            i += 1
+            step('put', 'f%d' % i, r.getrandbits(40))
+            if i % 3 == 0:
+                step('put', 'same', r.getrandbits(40) // 50000 * 50000 + 40000)     # one size, new content
+            if i % 5 == 0:
+                step('mv', 'f%d' % (i - 1), 'g%d' % (i - 1))
+            if i % 7 == 0 and i % 5 != 4:                  # not the file the next round renames
+                step('rm', 'f%d' % i, '')
+    except OSError as e:
+        os.write(log, ('E %s\n' % errno.errorcode.get(e.errno, e.errno)).encode())
+
+
+def live_check(m, logs):
+    ops = wrong = checked = cut = 0
+    seen = []
+    for w, path in enumerate(logs):
+        want, begun = {}, None
+        for line in open(path):
+            k, _, x = line.partition(' ')
+            if k == 'B':
+                begun = json.loads(x)
+            elif k == 'D':
+                kind, a, b = json.loads(x)
+                begun, ops = None, ops + 1
+                if kind == 'put':
+                    want[a] = b
+                elif kind == 'mv':
+                    want[b] = want.pop(a)
+                else:
+                    want.pop(a)
+        free = set(begun[1:]) if begun else set()
+        cut += bool(begun)
+        d = '%s/live/w%02d' % (m, w)
+        have = set(os.listdir(d))
+        for a in (have | set(want)) - free:
+            checked += 1
+            try:
+                with open('%s/%s' % (d, a), 'rb') as f:
+                    data = f.read()
+                b = want[a]
+                ok = data == random.Random(b).getrandbits(8 * (b % 50000 + 1)).to_bytes(b % 50000 + 1, 'little')
+            except (OSError, KeyError) as e:
+                ok, data = False, repr(e)
+            if not ok:
+                wrong += 1
+                seen.append((w, a, data if isinstance(data, str) else len(data)))
+    check(checked > 100 and not wrong, '%d operations whose fsync() returned 0; %d names checked, %d wrong or unreadable %s; %d operations cut by the kill'
+          % (ops, checked, wrong, seen[:5], cut))
+
+
+def fence(cell, ver):
+    """The operator's step after a mount was killed (limit P25: no session ends by itself): its files answer EIO until then."""
+    names = sorted(glob_(MNT + '/m/live'))
+    with get_context('fork').Pool(64) as pool:
+        eio = [x for e, _, x in pool.map(stat_one, names, 1) if e]
+    say('[%s] before the fence: stat() fails for %d of %d files the killed mount wrote: %s' % (ver, len(eio), len(names), eio))
+    log = open('%s/fuse-%s-m-%s.log' % (W, cell, OLD), errors='replace').read()
+    uuid = log.split('session uuid=')[-1].split()[0]
+    for k in range(3):
+        rc, out = sh(ver, './efs-mgmt', 'raft-session', '%s:%d' % (ADDR, PORTS[k]), 'fence', uuid, timeout=60)
+        say('fence of the killed 1.0 mount\'s session %s, asked of s%d: rc=%s %s' % (uuid, k + 1, rc, ' | '.join(out.splitlines())[:300]))
+        if rc == 0:
+            break
+    t = time.time()
+    with get_context('fork').Pool(64) as pool:
+        got = pool.map(stat_one, names, 1)
+    check(rc == 0 and not any(e for e, _, _ in got), '[%s] after the fence: %d stat() calls, failed %s, slowest %.2f s, all in %.1f s'
+          % (ver, len(got), [(x, e) for e, _, x in got if e], max(q for _, q, _ in got), time.time() - t))
+
+
+def glob_(top):
+    return [os.path.join(d, x) for d, _, fs in os.walk(top) for x in fs]
+
+
+def cut_check(m, logs):
+    """The one operation of each writer the kill cut: its file has the old content, the new one, or (put only) neither."""
+    def body(b):
+        return random.Random(b).getrandbits(8 * (b % 50000 + 1)).to_bytes(b % 50000 + 1, 'little')
+    wrong = []
+    for w, path in enumerate(logs):
+        want, begun = {}, None
+        for line in open(path):
+            k, _, x = line.partition(' ')
+            if k == 'B':
+                begun = json.loads(x)
+            elif k == 'D':
+                (kind, a, b), begun = json.loads(x), None
+                if kind == 'put':
+                    want[a] = b
+                elif kind == 'mv':
+                    want[b] = want.pop(a)
+                else:
+                    want.pop(a)
+        if not begun:
+            continue
+        kind, a, b = begun
+        got = {}
+        for n in {a, b} if kind == 'mv' else {a}:
+            try:
+                with open('%s/live/w%02d/%s' % (m, w, n), 'rb') as f:
+                    got[n] = f.read()
+            except FileNotFoundError:
+                pass
+            except OSError as e:
+                got[n] = repr(e)
+        old = body(want[a]) if a in want else None
+        if kind == 'put':
+            x = got.get(a)
+            what = 'absent' if x is None else x if isinstance(x, str) else 'new content' if x == body(b) else 'old content' if x == old else 'neither, %d bytes' % len(x)
+            ok = not isinstance(x, str) and (old is None or x in (old, body(b)))
+        else:
+            what = {n: x if isinstance(x, str) else x == old for n, x in got.items()}
+            ok = all(x == old for x in got.values()) and len(got) == 1 if kind == 'mv' else all(x == old for x in got.values())
+        say('    cut operation of writer %d: %s %s, durable before: %s, now: %s' % (w, kind, a, a in want, what))
+        ok or wrong.append((w, kind, a, what))
+    check(not wrong, 'the cut operations: every file fsynced before them has its old or its new content %s' % wrong)
+
+
+def frags(cell):
+    """Every fragment and segment file on every root: (member, root, path) -> bytes."""
+    out = {}
+    for i in range(3):
+        for k, top in enumerate(roots(cell, i)):
+            for d, _, fs in os.walk(top + '/data'):
+                for x in fs:
+                    try:
+                        out[(i + 1, k + 1, os.path.relpath(os.path.join(d, x), top + '/data'))] = os.path.getsize(os.path.join(d, x))
+                    except OSError:
+                        pass
+    return out
+
+
+_by = {}
+
+
+def by_frag(now):
+    if _by.get('of') is not now:
+        _by.clear()
+        _by['of'] = now
+        for q in now:
+            _by.setdefault((q[0], q[2].rsplit('.', 1)[0]), []).append(q)
+    return _by
+
+
+def row_gens(arg):
+    """((ino, ci), the generations the live row of the chunk names: base, object, spans)"""
+    ver, ino, ci = arg
+    for port in PORTS:
+        out = sh(ver, './efs-mgmt', 'raft-getchunks', '%s:%d' % (ADDR, port), str(ino), str(ci), timeout=30, env=dict(ENV, EFS_MGMT_CHUNKS='1'))[1]
+        if 'status=0' in out and '  ci=%d ' % ci in out:
+            return (ino, ci), {w.split('=')[1] for w in out.split() if w.startswith(('base_gen=', 'obj_gen=', 'gen='))}
+    return (ino, ci), set()
+
+
+def rewrite(arg):
+    m, rel, how = arg
+    data = random.Random(rel).getrandbits(8 * os.path.getsize('%s/%s' % (MIR, rel))).to_bytes(os.path.getsize('%s/%s' % (MIR, rel)), 'little')
+    if how:
+        both(m, lambda root: os.truncate('%s/%s' % (root, rel), 0))
+    both(m, lambda root: put(root, rel, data, 0, True))
+
+
+def leftovers(ver, cell, m, was):
+    """Overwrite half of 1.0's files and delete the rest under ver; none of 1.0's fragments may stay on any root."""
+    names = sorted(os.path.relpath(os.path.join(d, x), MIR) for d, _, fs in os.walk(MIR) for x in fs)
+    names = [x for x in names if not os.path.islink('%s/%s' % (MIR, x))]
+    keep = [x for x in names if hash_(x) % 2 and x != 'sparse' and not x.startswith('links/') and os.path.getsize('%s/%s' % (MIR, x))]
+    with get_context('fork').Pool(16) as pool:
+        pool.map(rewrite, [(m, x, hash_(x) % 4 == 1) for x in keep], 8)
+        gone = sorted(set(names) - set(keep))
+        for root in (MIR, m):
+            pool.map(os.unlink, ['%s/%s' % (root, x) for x in gone], 32)
+    say('[%s] %d files overwritten (pwrite in place or truncate and write), %d deleted' % (ver, len(keep), len(gone)))
+    by = lambda f: 'segments %d, fragments %d, per root %s' % (sum('segments' in k[2] for k in f), sum('segments' not in k[2] for k in f),
+                                                              {'s%d/r%d' % (a, b): sum(k[:2] == (a, b) for k in f) for a in (1, 2, 3) for b in (1, 2, 3)})
+
+    def wait(what, left, secs):
+        t = time.time()
+        while time.time() - t < secs:
+            f = left()
+            if not f:
+                return check(True, '[%s] %s: none left after %.0f s' % (ver, what, time.time() - t))
+            if int(time.time() - t) % 30 < 5:
+                say('    %s left:' % what, by(f))
+            time.sleep(5)
+        check(False, '[%s] %s: %d left after %d s: %s; %s' % (ver, what, len(f), secs, by(f), sorted(f)[:6]))
+    say('1.0 wrote:', by(was))
+    in_use = set()
+
+    def left():
+        f = {k: 0 for k in frags(cell) if k in was}
+        if len(f) < 200 and not any('segments' in k[2] for k in f):   # few: leave out what the chunk's live row still names (a base under newer spans)
+            named = {}
+            for k in f:
+                w = k[2].split('/')
+                ci, fi, gen = w[-1].split('.')
+                key = (int(''.join(w[2:7])), int(ci))
+                if key not in named:
+                    named[key] = row_gens((ver,) + key)[1]
+                if gen in named[key]:
+                    in_use.add(k)
+            f = {k: 0 for k in f if k not in in_use}
+        return f
+    wait('files written by 1.0 that no live row names', left, 150)
+    say('    files written by 1.0 still in use as the base under newer spans:', by(in_use))
+    mirror_check('[%s] after overwriting and deleting' % ver, m)
+    now, ino = frags(cell), {}
+    for d, ds, fs in os.walk(m):
+        for x in fs:
+            ino[os.lstat(os.path.join(d, x)).st_ino] = os.path.relpath(os.path.join(d, x), m)
+    kinds, shown = {}, {}
+    for a, b, path in now:
+        w = path.split('/')
+        if w[0] != 'exports':
+            continue
+        name = ino.get(int(''.join(w[2:7])), 'no file')
+        gens = {(q[1], q[2].split('.')[-1]) for q in by_frag(now).get((a, path.rsplit('.', 1)[0]), [])}
+        k = '%s, %s, %s' % ('of 1.0' if (a, b, path) in was else 'of this build', 'alone' if len(gens) == 1 else 'beside another generation',
+                            'no file' if name == 'no file' else ('truncate+write' if hash_(name) % 4 == 1 else 'pwrite in place'))
+        kinds[k] = kinds.get(k, 0) + 1
+        shown.setdefault(k, set()).add('%s(%s)' % (name, os.path.getsize('%s/%s' % (MIR, name)) if name != 'no file' else ''))
+    for k in sorted(kinds):
+        say('    fragments %s: %d, of %d files, e.g. %s' % (k, kinds[k], len(shown[k]), sorted(shown[k])[:4]))
+    say([x for x in status(ver).splitlines() if x.startswith(('Degraded', 'Abandoned', 'Protection'))])
+    t = time.time()                                        # a chunk keeps its base and up to 8 spans, so two generations can both be live
+    while True:
+        per = {}
+        for a, b, path in frags(cell):
+            w = path.split('/')
+            if w[0] == 'exports':
+                ci, fi, gen = w[-1].split('.')
+                per.setdefault((int(''.join(w[2:7])), int(ci), fi), []).append((a, b, gen))
+        twice = {k: v for k, v in per.items() if len({a for a, _, _ in v}) < len(v)}
+        rootsx2 = [(k, v) for k, v in twice.items() if len({(a, g) for a, _, g in v}) < len(v)]
+        with get_context('fork').Pool(16) as pool:
+            live = dict(pool.map(row_gens, sorted({(ver, k[0], k[1]) for k in twice}), 1))
+        dead = [(k, v, sorted(live[k[:2]])) for k, v in twice.items() if {g for _, _, g in v} - live[k[:2]]]
+        if not dead and not rootsx2 or time.time() - t > 90:
+            break
+        time.sleep(5)
+    say('    fragment positions with more than one generation on one member: %d; generations named by the live rows of these chunks, e.g. %s'
+        % (len(twice), [(k, v, sorted(live[k[:2]])) for k, v in list(twice.items())[:2]]))
+    check(not dead and not rootsx2, '[%s] every generation of them is named by the chunk\'s live row, none is on two roots (after %.0f s): unnamed %d %s, two roots %d %s'
+          % (ver, time.time() - t, len(dead), dead[:3], len(rootsx2), rootsx2[:3]))
+    for d, ds, fs in os.walk(m, topdown=False):
+        for x in fs + ds:
+            q = os.path.join(d, x)
+            os.rmdir(q) if x in ds and not os.path.islink(q) else os.unlink(q)
+    wait('files of an empty file system', lambda: frags(cell), 300)
+
+
+def hash_(x):
+    return int(hashlib.md5(x.encode()).hexdigest()[:8], 16)
+
+
+def old_files(what, m, *new):
+    drop = lambda x: {k: v for k, v in x.items() if k != '.' and not k.startswith(new or ('\0',))}
+    compare(what, drop(json.load(open(MAN))), drop(manifest(m)))
+
+
+def own_mirror(cell):
+    global MIR
+    dst = RUN + '/mirror-' + cell
+    check(subprocess.call(['cp', '-a', MIR, dst]) == 0, 'mirror copied')
+    MIR = dst
+
+
+def cell_mclean(cell='mclean', ver=None):
+    """Orderly stop of 1.0, all on devel, three roots per member; then the leftovers."""
+    ver = ver or NEW
+    was = frags(cell)
+    if not up(ver, cell) or not mount(ver, cell=cell):
+        return
+    old_files('[%s] every stat field and content' % ver, MNT + '/m')
+    own_mirror(cell)
+    leftovers(ver, cell, MNT + '/m', was)
+    umount(ver)
+    down(ver, cell)
+
+
+def unlink_one(p):
+    """unlink(), repeated while it fails: a file the killed mount held may answer EIO for a time."""
+    t, seen = time.time(), []
+    while time.time() - t < 240:
+        try:
+            os.unlink(p)
+            return time.time() - t, seen, p
+        except OSError as x:
+            seen.append((errno.errorcode.get(x.errno), round(time.time() - t, 1)))
+            time.sleep(0.2)
+    return None, seen, p
+
+
+def unlink_live(m):
+    names = [os.path.join(d, x) for d, _, fs in os.walk(m + '/live') for x in fs]
+    with get_context('fork').Pool(32) as pool:
+        got = pool.map(unlink_one, names, 1)
+    bad_ = [(os.path.relpath(p, m), t and round(t, 1), seen) for t, seen, p in got if seen]
+    say('unlink() of the %d files the killed mount wrote: %d failed at least once, (name, seconds until it worked, failures): %s' % (len(names), len(bad_), bad_[:12]))
+    check(all(t is not None for t, _, _ in got), 'every one of them can be deleted within 240 s')
+    shutil.rmtree(m + '/live', ignore_errors=True)
+
+
+def cell_mkill(cell='mkill'):
+    """kill -9 of all three 1.0 servers under a writing mount, then devel."""
+    if not up(OLD, cell) or not mount(OLD, cell=cell):
+        return
+    m = MNT + '/m'
+    os.mkdir(m + '/live')
+    logs = ['%s/live-%s-%02d.log' % (W, cell, w) for w in range(12)]
+    [os.path.exists(x) and os.unlink(x) for x in logs]
+    ws = [get_context('fork').Process(target=live_writer, args=(m, w, logs[w])) for w in range(12)]
+    [w.start() for w in ws]
+    time.sleep(12)
+    ps = pids(cell)
+    t = time.time()
+    [os.kill(p, 9) for p in ps]
+    check(len(ps) == 3, 'kill -9 of %d servers within %.1f ms' % (len(ps), 1000 * (time.time() - t)))
+    for d in os.listdir('/proc'):                          # then the 1.0 mount of this cell, so that no call waits on
+        try:
+            a = open('/proc/%s/cmdline' % d).read()
+        except OSError:
+            continue
+        if 'efs-fuse' in a.split('\0')[0] and m in a:
+            os.kill(int(d), 9)
+    subprocess.call(['fusermount3', '-uz', m])
+    for w in ws:
+        w.join(20)
+        w.is_alive() and w.kill()
+    time.sleep(1)
+    copy(cell + 'p', cell)                                # each member alone, on a copy: no majority, so nothing commits
+    n = {}
+    for k in range(3):
+        if server(OLD, cell + 'p', k) == 0:
+            n[k + 1] = raft(OLD, k)
+            say('s%d alone on a copy, 1.0: {group: (applied, commit, last)} %s, unapplied %s' % (k + 1, n[k + 1], {g: x[2] - x[0] for g, x in n[k + 1].items()}))
+        [os.kill(p, 9) for p in pids(cell + 'p')]
+        time.sleep(0.5)
+    check(all(any(x[2] > x[0] for x in v.values()) for v in n.values()) and len(n) == 3, 'every member holds entries it had not applied durably')
+    was = frags(cell)
+    server(NEW, cell, 0)
+    say('s1 on devel, before the others start:', raft(NEW, 0))
+    server(NEW, cell, 1), server(NEW, cell, 2)
+    if not wait_ok(NEW) or not mount(NEW, cell=cell):
+        return
+    say('all on devel:', [raft(NEW, k) for k in range(3)])
+    old_files('[%s] old files, every stat field and content' % NEW, m, 'live')
+    live_check(m, logs)
+    fence(cell, NEW)
+    cut_check(m, logs)
+    own_mirror(cell)
+    unlink_live(m)
+    leftovers(NEW, cell, m, was)
+    umount(NEW)
+    down(NEW, cell)
+
+
+def stat_one(p):
+    t = time.time()
+    try:
+        os.stat(p)
+        e = None
+    except OSError as x:
+        e = errno.errorcode.get(x.errno)
+    return e, time.time() - t, os.path.relpath(p, MNT + '/m')
+
+
+def cell_mstat(cell, ver):
+    """The killed stores under ver: how long stat() of the killed mount's own files waits, and with what end."""
+    if not up(ver, cell) or not mount(ver, cell=cell):
+        return
+    m = MNT + '/m'
+    t0 = time.time()
+    names = ['%s/live/%s/%s' % (m, d, x) for d in sorted(os.listdir(m + '/live')) for x in sorted(os.listdir('%s/live/%s' % (m, d)))]
+    with get_context('fork').Pool(64) as pool:
+        for n in range(4):
+            got = pool.map(stat_one, names, 1)
+            errs = {}
+            for e, _, _ in got:
+                errs[e] = errs.get(e, 0) + (e is not None)
+            slow = sorted(((t, e, x) for e, t, x in got if t > 1), reverse=True)
+            say('[%s] pass %d, begun %.0f s after the mount: %d stat() calls, errors %s, slower than 1 s: %d, e.g. %s'
+                % (ver, n + 1, time.time() - t0 - max(t for _, t, _ in got), len(got), {k: v for k, v in errs.items() if k}, len(slow), [(round(t, 1), e, x) for t, e, x in slow[:8]]))
+            if not slow and not any(errs.values()):
+                break
+    live_check(m, ['%s/live-%02d.log' % (W, w) for w in range(12)])
+    umount(ver)
+    down(ver, cell)
+
+
+def link_many(arg):
+    m, w = arg
+    for k in range(1000):
+        os.symlink('t%d' % k, '%s/snap-mid/%02d-%04d' % (m, w, k))
+    return 1000
+
+
+def images(cell):
+    out = {}
+    for i in range(3):
+        d = roots(cell, i)[0] + '/mdraft'
+        for x in os.listdir(d):
+            if x.startswith('snap-'):
+                out['s%d/%s' % (i + 1, x)] = (os.path.getsize('%s/%s' % (d, x)), open('%s/%s' % (d, x), 'rb').read(8))
+    return out
+
+
+def cell_mid(cell='mid'):
+    """kill -9 a 1.0 follower while it applies a 1.0 image, stop the rest, take over with devel."""
+    if not up(OLD, cell) or not mount(OLD, cell=cell) or not lead(0):
+        return
+    m, log = MNT + '/m', roots(cell, 2)[0] + '/log/efsd.log'
+    os.mkdir(m + '/snap-mid')
+    s3, was = pids(cell)[2], raft(OLD, 0)
+    os.kill(s3, 19)                                        # SIGSTOP: s3 falls behind, so the image differs a lot
+    with get_context('fork').Pool(16) as pool:
+        n = sum(pool.map(link_many, [(m, w) for w in range(16)]))
+    now = raft(OLD, 0)
+    g = max(now, key=lambda k: now[k][2] - was.get(k, now[k])[2])  # the group that took the new names
+    say('entries added while s3 was stopped: %s; image of group %d' % ({k: now[k][2] - was.get(k, now[k])[2] for k in now}, g))
+    at = os.path.getsize(log)
+    q = subprocess.Popen(['./efs-mgmt', 'raft-resync', '%s:%d' % (ADDR, PORTS[2]), str(g)], cwd='%s/%s-compat101' % (HOME, OLD), env=ENV)
+    time.sleep(0.5)
+    os.kill(s3, 18)
+    t, new = time.time(), ''
+    while time.time() - t < 30 and 'import open group=%d rc=0' % g not in new:
+        time.sleep(0.001)
+        with open(log, errors='replace') as f:
+            f.seek(at)
+            new = f.read()
+    time.sleep(float(os.environ.get('CELL_KILL_AFTER', '0')))
+    os.kill(s3, 9)
+    new = open(log, errors='replace').read()[at:]
+    q.wait(30)
+    print('\n'.join('      ' + x[:200] for x in new.splitlines() if 'snap' in x), flush=True)
+    check('import open group=%d rc=0' % g in new and 'import applied group=%d' % g not in new, 's3 killed between opening the image and the end of its installation')
+    say('image files on disk after the kill:', images(cell))
+    umount(OLD)
+    stop_server(OLD, cell, 0), stop_server(OLD, cell, 1)
+    say('image files on disk when devel starts:', images(cell))
+    at = os.path.getsize(log)
+    cell_finish(cell, n)
+    new = open(log, errors='replace').read()[at:]
+    print('\n'.join('      s3: ' + x[:200] for x in new.splitlines() if 'snap' in x or 'resync' in x), flush=True)
+    check('an import was cut off' in new, 'devel found the mark of the cut import on s3')
+    say('image files on disk at the end:', images(cell))
+
+
 step, args = sys.argv[1], sys.argv[2:]
+if step.startswith('m') or args[:1] and args[0].startswith('m'):
+    MIR, MAN, NSMALL = RUN + '/mirror-m', W + '/manifest-m.json', 120
 try:
-    {'populate': populate, 'copy': lambda: copy(*args), 'a': cell_a, 'b': cell_b, 'c2': cell_c2, 'd': cell_d, 'snap': cell_snap, 'rev': cell_rev, 'finish': lambda: cell_finish(*args), 'down': all_down,
+    {'populate': populate, 'mpopulate': lambda: populate('mbase'), 'mclean': lambda: cell_mclean(*args), 'mkill': lambda: cell_mkill(*args), 'mstat': lambda: cell_mstat(*args), 'mid': lambda: cell_mid(*args), 'copy': lambda: copy(*args), 'a': cell_a, 'b': cell_b, 'c2': cell_c2, 'd': cell_d, 'snap': cell_snap, 'rev': cell_rev, 'finish': lambda: cell_finish(*args), 'down': all_down,
      'control': lambda: (opened(OLD, OLD, 'control') and umount(OLD), down(OLD, 'control'))}[step]()
 except Exception as e:
     import traceback
     traceback.print_exc()
     bad.append('%s: %r' % (step, e))
+if bad and step != 'copy':                                 # leave nothing running for the next cell; stores and logs stay
+    if os.path.ismount(MNT + '/m'):
+        umount(NEW)
+    for c in sorted(os.listdir(RUN)):
+        if pids(c):
+            down(NEW, c)
 say('STEP %s %s' % (step, 'FAIL: %s' % bad if bad else 'PASS'))
