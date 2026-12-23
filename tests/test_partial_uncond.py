@@ -14,6 +14,7 @@ CAS and no merge-base fetch, so a partial write must not inherit it:
 dcache_apply_init must set the loaded base generation (0 without a base) for
 any partial load, and UNCOND only for a full write.
 """
+import dcache_own
 from pathlib import Path
 import os, re, shlex, subprocess, tempfile
 root = Path(__file__).resolve().parents[1]
@@ -35,28 +36,30 @@ int efs_client_putid_owns(efs_ino_t ino,uint32_t ci,uint64_t g) {(void)ino;(void
 #define DCACHE_NR 32
 #define DTRACE(...) ((void)0)
 static uint64_t dcache_seq_now(void) {return 1;}
-''' + entry + '\n' + init + '\n' + function('dcache_add_range') + '\n' + function('dcache_apply_init') + r'''
+''' + entry + dcache_own.block(text) + 'static void dcache_note_dirty_bytes(int64_t n){(void)n;}\n' + '\n' + init + '\n' + function('dcache_add_range') + '\n' + function('dcache_apply_init') + r'''
+/* a partial write brings its record */
+static uint64_t **fresh(void) { static uint64_t *w; w = calloc(1, DCACHE_OWN_BYTES); return &w; }
 int main(void) {
     struct dcache_ent e;
     /* Evicted map: no base, slot was UNCOND from the first full write. */
     memset(&e, 0, sizeof(e)); e.base_gen = EFS_CHUNK_BASE_UNCOND;
-    struct dcache_init in = {0, 0, 0, 1000, 100, 0};
+    struct dcache_init in = {0, 0, 0, 1000, 100, 0, fresh()};
     dcache_apply_init(&e, &in);
     assert(!e.have_base && e.base_gen == 0);
-    assert(e.nrange == 1 && e.roff[0] == 1000 && e.rlen[0] == 100);
+    assert(own_runs(&e) == 1 && own_off0(&e) == 1000 && own_len0(&e) == 100);
     /* Loaded base (W148/K8): the flush must merge onto a fresh fetch and
      * CAS on it, so the slot takes the loaded generation, not UNCOND. */
     memset(&e, 0, sizeof(e)); e.base_gen = EFS_CHUNK_BASE_UNCOND;
-    in = (struct dcache_init){1, 77, 0, 1000, 100, 0};
+    in = (struct dcache_init){1, 77, 0, 1000, 100, 0, fresh()};
     dcache_apply_init(&e, &in);
     assert(e.have_base && e.base_gen == 77);
-    assert(e.nrange == 1 && e.roff[0] == 1000 && e.rlen[0] == 100);
+    assert(own_runs(&e) == 1 && own_off0(&e) == 1000 && own_len0(&e) == 100);
     /* Loaded base on a span-only row (generation 0): still not UNCOND. */
     memset(&e, 0, sizeof(e)); e.base_gen = EFS_CHUNK_BASE_UNCOND;
-    in = (struct dcache_init){1, 0, 0, 0, 10, 0};
+    in = (struct dcache_init){1, 0, 0, 0, 10, 0, fresh()};
     dcache_apply_init(&e, &in);
     assert(e.have_base && e.base_gen == 0);
-    in = (struct dcache_init){1, 77, 0, 0, 10, 0};
+    in = (struct dcache_init){1, 77, 0, 0, 10, 0, fresh()};
     /* Ordinary slot: the fetched base generation. */
     memset(&e, 0, sizeof(e));
     dcache_apply_init(&e, &in);
@@ -65,7 +68,7 @@ int main(void) {
     memset(&e, 0, sizeof(e));
     in = (struct dcache_init){.full = 1};
     dcache_apply_init(&e, &in);
-    assert(e.have_base && e.base_gen == EFS_CHUNK_BASE_UNCOND && e.nrange == 0);
+    assert(e.have_base && e.base_gen == EFS_CHUNK_BASE_UNCOND && !e.own);
     puts("partial uncond: a partial load never inherits an UNCOND slot base PASS");
     return 0;
 }

@@ -28,7 +28,7 @@ code = r'''
 #include <time.h>
 #define DCACHE_SHARDS 64
 #define DCACHE_SLOTS 64
-struct dcache_ent { efs_ino_t ino; uint32_t ci, len; uint8_t *data; int dirty, have_base, reclaim_claimed, nrange; uint64_t base_gen; struct dcache_ent *next, *dirty_next; };
+struct dcache_ent { efs_ino_t ino; uint32_t ci, len; uint8_t *data; int dirty, have_base, reclaim_claimed; uint64_t *own; uint64_t base_gen; struct dcache_ent *next, *dirty_next; };
 static struct { uint64_t dirty_bytes; pthread_mutex_t shard[DCACHE_SHARDS]; struct dcache_ent *dirty_head[DCACHE_SHARDS], e[2]; } g_dcache;
 static pthread_mutex_t slot_mu = PTHREAD_MUTEX_INITIALIZER, ev_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t ev = PTHREAD_COND_INITIALIZER;
@@ -45,7 +45,7 @@ static pthread_t kicker;
 static void efs_setting_u64(const char *n, uint64_t v) { (void)n; (void)v; }
 static uint32_t dcache_slot(efs_ino_t i, uint32_t x) { (void)i; (void)x; return 0; }
 static pthread_mutex_t *dcache_mu(uint32_t x) { (void)x; return &slot_mu; }
-static int dcache_full_overwrite(int h, uint64_t g, int n) { (void)h; (void)g; (void)n; return 1; }
+static int dcache_full_overwrite(int h, uint64_t g, const uint64_t *own) { (void)h; (void)g; (void)own; return 1; }
 static int dcache_retire_gone(efs_ino_t i, uint32_t x, int rc);
 static uint64_t waiting(void);
 /* Scripted failures: the next n takes or PUTs of a chunk fail; a failed PUT's drain answers put_rc. */

@@ -23,6 +23,7 @@ span's PUT based on c289, the span's dcache body gone):
               beside an older span object, on a fetched base and on an empty row; the REPORT of an older snapshot does
               not end that; once a snapshot holding it is committed, only the later patch is replayed
 """
+import dcache_own
 from pathlib import Path
 import os, re, shlex, subprocess, tempfile
 
@@ -56,7 +57,7 @@ __thread const struct efs_chunk_rec *efs_replay_source;
 #define DCACHE_NR 32
 #define DTRACE(e, ...) do { (void)(e); } while (0)
 ''' + block('struct put_id {', 'static pthread_mutex_t g_putid_mu = PTHREAD_MUTEX_INITIALIZER;') + '\n' + \
-    block('struct dcache_ent {', '\n};') + '\n' + block('struct stale_pair {', '\n};') + \
+    block('struct dcache_ent {', '\n};') + dcache_own.block(src) + '\n' + block('struct stale_pair {', '\n};') + \
     (block('struct stale_sent {', '\n};') if SENT else '') + r'''
 struct dirty_snap {uint64_t chunk_count;efs_ino_t *chunk_inos;uint32_t *chunk_idxs;};
 #define INO 4642
@@ -370,9 +371,9 @@ int main(void)
   memset((uint8_t *)slot.data+550,'F',150);lost_byte=(uint64_t)CI*LEN+600;slot.wend=700;
   slot.object_gen=SPAN_A;slot.object_seq=slot.snap_seq=5;
   if(shape==1){slot.have_base=1;slot.base_gen=EFS_CHUNK_BASE_UNCOND;slot.wend=LEN;}
-  else{slot.base_gen=OLD_BASE;slot.nrange=1;slot.roff[0]=550;slot.rlen[0]=150;}
-  if(shape==0){slot.nrange=2;slot.roff[1]=100;slot.rlen[1]=4;}
-  if(shape==2){slot.roff[0]=600;slot.rlen[0]=100;}
+  else{slot.base_gen=OLD_BASE;own_set(&slot,550,150);}
+  if(shape==0)own_add(&slot,100,4);
+  if(shape==2)own_set(&slot,600,100);
   if(shape>=3){slot.have_base=1;slot.base_gen=EFS_CHUNK_BASE_UNCOND;slot.wend=LEN;}
   if(shape==1||shape==3){OWN_WHOLE();}
   assert(dcache_replay_stale_ex_budgeted(INO,CI,0)==EFS_OK);
@@ -395,7 +396,7 @@ int main(void)
   * written since the committed object, not since the last send. */
  for(int absent=0;absent<2;absent++)for(int step=0;step<5;step++){
   reset();slot.ino=INO;slot.ci=CI;slot.len=LEN;slot.data=calloc(1,LEN);slot.have_base=1;slot.base_gen=OLD_BASE;
-  slot.nrange=1;slot.rlen[0]=4;slot.dirty=1;slot.wend=4;
+  own_set(&slot,0,4);slot.dirty=1;slot.wend=4;
   uint64_t s1=dcache_seq_next(&slot);
   slot.object_gen=SPAN_A;slot.object_seq=s1;slot.object_delta_len=4;slot.object_span_base_gen=OLD_BASE;
   uint8_t c[LEN],d[50];memset(c,'C',LEN);memset(d,'D',sizeof(d));

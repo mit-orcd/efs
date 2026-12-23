@@ -21,7 +21,7 @@ static struct dcache_ent *whole(int dirty) {
     struct dcache_ent *e = &g_dcache.e[0];
     reset();
     uint8_t *chunk = malloc(CS); memset(chunk, 'W', CS);
-    struct dcache_init in = { 1, 0, 1, 0, 0, 0 };
+    struct dcache_init in = { 1, 0, 1, 0, 0, 0, NULL };
     assert(dcache_store_owned_locked(7, 0, chunk, CS, &in) == 0 && !e->own);
     e->dirty = dirty;
     memcpy(before, e->data, CS);
@@ -44,7 +44,8 @@ int main(void) {
         assert(dcache_load_and_patch(7, 0, 100, src, 3, CS) == -ENOMEM);
         assert(!memcmp(e->data, before, CS) && e->dirty == dirty && !e->own && e->mutation == mutation);
         uint8_t *chunk = malloc(CS); memset(chunk, 0, CS);
-        struct dcache_init in = { 1, 7, 0, 100, 3, 0 };
+        uint64_t *none = NULL; /* the caller's record could not be had */
+        struct dcache_init in = { 1, 7, 0, 100, 3, 0, &none };
         assert(dcache_merge_owned(7, 0, 100, src, 3, chunk, CS, &in) == -ENOMEM);
         /* a store that would replace the body */
         assert(dcache_store_owned_locked(7, 0, chunk, CS, &in) == -ENOMEM);

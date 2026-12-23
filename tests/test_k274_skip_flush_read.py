@@ -12,6 +12,7 @@ Compare-and-swap: the row's generation changes after the pull, before the REPORT
 the current generation). The covered flush's REPORT must be refused, the production replay
 (dcache_replay_stale_ex_budgeted) must read the data and its REPORT, on the new generation, store the writer's bytes.
 """
+import dcache_own
 from pathlib import Path
 import re
 import shlex
@@ -51,7 +52,7 @@ def program(s):
 #define DCACHE_NR 32
 #define DTRACE(...) ((void)0)
 #define BASE_STEP(rc, call) do { (rc) = (call); } while (0)
-''' + entry + r'''
+''' + entry + dcache_own.block(s) + r'''
 struct put_id { uint64_t gen; };
 static struct { struct dcache_ent e[1]; } g_dcache;
 static struct { int meta_flush_started; } g_client;
@@ -163,8 +164,8 @@ static void run(const struct shape *h, int slot) {
     free(e->data);
     memset(e, 0, sizeof(*e));
     *e = (struct dcache_ent){ .ino = 7, .data = malloc(CS), .len = CS, .dirty = 1, .have_base = 1, .base_gen = 3,
-                              .nrange = h->n, .wend = CS };
-    for (int k = 0; k < h->n; k++) { e->roff[k] = h->off[k]; e->rlen[k] = h->len[k]; }
+                              .wend = CS };
+    own_zap(e); for (int k = 0; k < h->n; k++) own_add(e, h->off[k], h->len[k]);
     for (uint32_t k = 0; k < CS; k++) e->data[k] = (uint8_t)(k * 31 + 5);
     reads = pulls = puts_done = 0;
     lost = h->lost; no_row = h->absent; no_local = !h->local;
@@ -204,7 +205,8 @@ static void changed_under(int slot) {
     free(e->data);
     memset(e, 0, sizeof(*e));
     *e = (struct dcache_ent){ .ino = 7, .data = malloc(CS), .len = CS, .dirty = 1, .have_base = 1, .base_gen = 3,
-                              .nrange = 1, .rlen = {CS}, .wend = CS };
+                              .wend = CS };
+    own_add(e, 0, CS);
     for (uint32_t k = 0; k < CS; k++) e->data[k] = (uint8_t)(k * 31 + 5);
     memcpy(want, e->data, CS);
     reads = pulls = no_row = no_local = 0;
@@ -261,7 +263,7 @@ def run(source, directory, name, quiet=False):
 MUTANTS = [
     ('REPORT sent unconditionally', '*have_obs = export_chunk_copy(ino, ci, obs) == 0;',
      '*have_obs = export_chunk_copy(ino, ci, obs) == 0; obs->generation = EFS_CHUNK_BASE_UNCOND;', 1),
-    ('condition one byte loose', 'rlen[0] == len; /* K274 */', 'rlen[0] >= len - 1; /* K274 */', 2),
+    ('condition one byte loose', 'n == len; /* K274 */', 'n >= len - 1; /* K274 */', 2),
     ('observation not taken from the row', '*have_obs = export_chunk_copy(ino, ci, obs) == 0;', '*have_obs = 0;', 1),
     ('steal site always reads', 'uint8_t *base = covered ? NULL : efs_buf_alloc_result(len, &alloc_rc);',
      'uint8_t *base = efs_buf_alloc_result(len, &alloc_rc);', 1),

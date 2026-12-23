@@ -24,6 +24,7 @@ dcache_flush_keep, dcache_flush_complete, dcache_flush_capture, the flush_pipe f
 with put_window.c and progress.c. Stubbed: dcache_put_now_budgeted (the upload), put_pool_run, the cache's lookups,
 the dirty list, pins, allocator and RPCs.
 """
+import dcache_own
 from pathlib import Path
 import os
 import re
@@ -71,7 +72,7 @@ void efs_buf_pressure_renew(void){}
 #define DTRACE(...) ((void)0)
 #define CS EFS_MIN_CHUNK_SIZE
 #define DCACHE_SHARDS 1
-''' + block('struct dcache_ent {') + '\n' + block('struct put_batch {') + '\n' + block('struct chunk_put_job {') + r'''
+''' + block('struct dcache_ent {') + dcache_own.block(write) + '\n' + block('struct put_batch {') + '\n' + block('struct chunk_put_job {') + r'''
 static struct { struct dcache_ent e[1]; pthread_mutex_t shard[1]; struct dcache_ent *dirty_head[1]; } g_dcache={
     .shard={PTHREAD_MUTEX_INITIALIZER}};
 #define MU (&g_dcache.shard[0]) /* the one shard's mutex */
@@ -192,8 +193,8 @@ int efs_client_fetch_published_chunk_obs(efs_ino_t ino,uint32_t ci,uint8_t *buf,
     (void)ino;(void)ci;if(fetch_error)return fetch_error;
     memset(obs,0,sizeof(*obs));memset(buf,0,len);*have=0;return EFS_OK;
 }
-static void span_of(efs_ino_t ino,uint32_t ci,uint64_t bg,uint8_t nr,const uint32_t *off,const uint32_t *len,uint32_t cs,uint32_t *o,uint32_t *l) {
-    (void)ino;(void)ci;(void)bg;(void)nr;(void)off;(void)len;(void)cs;*o=*l=0;
+static void span_of(efs_ino_t ino,uint32_t ci,uint64_t bg,const uint64_t *own,uint32_t cs,uint32_t *o,uint32_t *l) {
+    (void)ino;(void)ci;(void)bg;(void)own;(void)cs;*o=*l=0;
 }
 /* D71: the byte the client gave up, and what the last PUT carried. */
 static uint64_t lost_byte=UINT64_MAX;
@@ -203,7 +204,7 @@ static uint8_t sent[CS];
 /* A newer write() of [550,700), accepted and given up from `at` on: its bytes and range stay in the entry. */
 static void failed_write(uint32_t at) {
     struct dcache_ent *e=&g_dcache.e[0];memset(e->data+550,'F',150);
-    e->roff[e->nrange]=550;e->rlen[e->nrange]=150;e->nrange++;e->wend=700;lost_byte=at;
+    own_add(e,550,150);e->wend=700;lost_byte=at;
 }
 void efs_buf_drain_enter(void) {}
 void efs_buf_drain_leave(void) {}
@@ -214,7 +215,7 @@ static int dcache_put_now_budgeted(efs_ino_t ino,uint32_t ci,const uint8_t *body
         assert(!e->dirty);memset(e->data,'N',e->len);dcache_set_dirty(e,0);dcache_note_dirty_bytes(e->len);}
     if(give_up_at){failed_write(give_up_at);give_up_at=0;}
     if(body_gone){struct dcache_ent *e=&g_dcache.e[0];free(e->data);e->data=NULL;e->len=0;
-        e->have_base=0;e->nrange=0;e->dirty=0;e->on_dirty=0;body_gone=0;}
+        e->have_base=0;own_zap(e);e->dirty=0;e->on_dirty=0;body_gone=0;}
     if(give_up_in_put){struct dcache_ent *e=&g_dcache.e[0];e->object_gen=9;e->object_seq=e->given_up_seq=++e->snap_seq;}
     return put_rc;
 }
@@ -251,9 +252,9 @@ static void reset(void) {
     g_client.meta_flush_started=1;
     struct dcache_ent *e=&g_dcache.e[0];free(e->data);
     *e=(struct dcache_ent){.ino=1,.ci=0,.len=CS,.have_base=1,.dirty=1,.on_dirty=1,
-      .pin_held=1,.base_gen=7,.object_gen=7,.nrange=2,.wend=504};
+      .pin_held=1,.base_gen=7,.object_gen=7,.wend=504};
     e->data=malloc(CS);assert(e->data);memset(e->data,'O',CS);
-    e->roff[0]=20;e->rlen[0]=4;e->roff[1]=500;e->rlen[1]=4;
+    own_add(e,20,4);own_add(e,500,4);
     fetch_error=no_row=put_rc=job0_rc=gone=alloc_fail_at=allocs=concurrent_dirty=open_fails=0;dirty_bytes=CS;
     g_dcache.dirty_head[0]=e;failed_calls=expect_failed=fault_hold_rc=0;
     releases=retire_checks=drops=wb_errors=0;
@@ -307,23 +308,23 @@ static void given_up_cases(void) {
         put_rc=EFS_OK;want_end=0;flush_again(direct);check("given up: re-dirtied copy");
         carried(600,CS,0);carried(550,600,'F');carried(500,504,'O');carried(20,24,'O');carried(24,500,0);assert(sent_end==600);
         /* The same over a whole-chunk image, which a PUT would store without fetching a base. */
-        reset();g_dcache.e[0].base_gen=EFS_CHUNK_BASE_UNCOND;g_dcache.e[0].nrange=0;g_dcache.e[0].wend=CS;
+        reset();g_dcache.e[0].base_gen=EFS_CHUNK_BASE_UNCOND;own_zap(&g_dcache.e[0]);g_dcache.e[0].wend=CS;
         memset(g_dcache.e[0].data+550,'F',150);lost_byte=600;want_end=0;flush_again(direct);
         check("given up: whole image");carried(600,CS,0);carried(550,600,'F');carried(0,550,'O');assert(sent_end==600);
         /* A whole image that was patched is still stored whole: what an earlier write() put below the byte survives,
          * also where every recorded range lies past it. */
         for(int past=0;past<2;past++) {
-            reset();g_dcache.e[0].base_gen=EFS_CHUNK_BASE_UNCOND;g_dcache.e[0].nrange=0;failed_write(past?550:600);
+            reset();g_dcache.e[0].base_gen=EFS_CHUNK_BASE_UNCOND;own_zap(&g_dcache.e[0]);failed_write(past?550:600);
             g_dcache.e[0].wend=CS;want_end=0;flush_again(direct);check("given up: patched whole image");
             carried(past?550:600,CS,0);carried(0,550,'O');if(!past)carried(550,600,'F');assert(sent_end==(past?550:600));
         }
         /* Route 2: a running write() re-dirties the discardable chunk. */
         reset();failed_write(600);g_dcache.e[0].object_gen=g_dcache.e[0].committed_object=9;
-        memset(g_dcache.e[0].data+10,'N',4);g_dcache.e[0].roff[3]=10;g_dcache.e[0].rlen[3]=4;g_dcache.e[0].nrange=4;
+        memset(g_dcache.e[0].data+10,'N',4);own_add(&g_dcache.e[0],10,4);
         want_end=0;flush_again(direct);check("given up: re-dirtied by a write");
         carried(600,CS,0);carried(550,600,'F');carried(500,504,'O');carried(20,24,'O');carried(10,14,'N');assert(sent_end==600);
         /* Nothing of this client's lies below the byte: nothing is stored, and the entry may be discarded. */
-        reset();g_dcache.e[0].nrange=0;failed_write(550);g_dcache.e[0].object_gen=9;
+        reset();own_zap(&g_dcache.e[0]);failed_write(550);g_dcache.e[0].object_gen=9;
         if(direct)assert(dcache_flush_slot_inner_budgeted(0,1,1)==EFS_OK);
         else { uint8_t *c;uint32_t l,en,d,dl;uint64_t b,q;struct efs_chunk_entry o;int h;
                assert(dcache_steal_dirty_budgeted(1,0,&c,&l,&b,&q,&en,&d,&dl,&o,&h)==0); }
@@ -433,7 +434,7 @@ int main(int argc,char **argv) {
         int errors[]={EFS_ERR_IO,EFS_ERR_QUOTA,EFS_ERR_BUSY};
         for(unsigned k=0;k<sizeof(errors)/sizeof(errors[0]);k++) {
             reset();g_dcache.e[0].base_gen=EFS_CHUNK_BASE_UNCOND;
-            g_dcache.e[0].nrange=0;put_rc=errors[k];
+            own_zap(&g_dcache.e[0]);put_rc=errors[k];
             uint8_t *retained=g_dcache.e[0].data;
             assert(dcache_flush_slot_inner_budgeted(0,1,1)==errors[k]);
             check("failed full retained body");
@@ -445,7 +446,7 @@ int main(int argc,char **argv) {
             check("retry full retained body");
             assert(!g_dcache.e[0].dirty && dirty_bytes==0);
         }
-        reset();g_dcache.e[0].base_gen=EFS_CHUNK_BASE_UNCOND;g_dcache.e[0].nrange=0;
+        reset();g_dcache.e[0].base_gen=EFS_CHUNK_BASE_UNCOND;own_zap(&g_dcache.e[0]);
         concurrent_dirty=1;put_rc=EFS_ERR_QUOTA;
         assert(dcache_flush_slot_inner_budgeted(0,1,1)==EFS_ERR_QUOTA);
         check("concurrent full refusal");
@@ -453,7 +454,7 @@ int main(int argc,char **argv) {
         for(unsigned j=0;j<CS;j++)assert(g_dcache.e[0].data[j]=='N');
         /* K225: the body put back after a failed full PUT is a whole write() again. */
         /* (A node moved or dropped while the PUT ran: tests/test_slot_flush_node_move.py, K250.) */
-        reset();g_dcache.e[0].base_gen=EFS_CHUNK_BASE_UNCOND;g_dcache.e[0].nrange=0;
+        reset();g_dcache.e[0].base_gen=EFS_CHUNK_BASE_UNCOND;own_zap(&g_dcache.e[0]);
         body_gone=1;put_rc=EFS_ERR_IO;
         assert(dcache_flush_slot_inner_budgeted(0,1,1)==EFS_ERR_IO);check("failed full, body gone");
         assert(g_dcache.e[0].data&&g_dcache.e[0].dirty&&g_dcache.e[0].whole_seq>40);

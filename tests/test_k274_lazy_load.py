@@ -34,7 +34,7 @@ def fn(s, name):
 
 
 OWN = ('dcache_run', 'dcache_own_mark', 'dcache_one_run', 'dcache_overlay_own', 'dcache_own_new', 'dcache_own_unused',
-       'dcache_own_drop', 'dcache_own_give', 'dcache_own_take')
+       'dcache_own_drop', 'dcache_own_give')
 
 
 def program(s):
@@ -246,7 +246,11 @@ int main(void) {
     {
         uint8_t *chunk = malloc(CS); memset(chunk, 0, CS);
 #ifdef HAVE_LAZY
-        struct dcache_init in = { 0, 7, 0, HALF + 10, 4096, 1 };
+        struct dcache_init in = { 0, 7, 0, HALF + 10, 4096, 1
+#ifdef HAVE_OWN
+            , NULL
+#endif
+        };
         assert(dcache_merge_owned(7, 0, HALF + 10, src, 4096, chunk, CS, &in) == 2);
         assert(IS_LAZY(e) && !e->have_base && nruns(e) == 1 && run0(e) == HALF);
 #endif
