@@ -8355,19 +8355,17 @@ static void dcache_uncount_extra(efs_ino_t ino)
         pthread_mutex_unlock(&g_client.idx_mu);
 }
 
-static void dcache_drop_locked(efs_ino_t ino, uint32_t ci, int skip_dirty)
+/* The caller holds the slot lock. 1: an extra was counted for the entry; dcache_uncount_extra() once unlocked. */
+static int dcache_drop_held(efs_ino_t ino, uint32_t ci, int skip_dirty)
 {
     uint32_t s = dcache_slot(ino, ci);
-    pthread_mutex_t *mu = dcache_mu(s);
     int extra = 0;
-    pthread_mutex_lock(mu);
     struct dcache_ent *head = &g_dcache.e[s];
     if (head->ino == ino && head->ci == ci) {
         if (efs_writer_state_owned(head->writer) || head->stalled ||
             (skip_dirty >= 0 && head->snapshots) || (skip_dirty > 0 && dcache_keep_on_drop(head))) {
             DTRACE(head, "drop-KEEP unreported");
-            pthread_mutex_unlock(mu);
-            return;
+            return 0;
         }
         DTRACE(head, "drop skip_dirty=%d", skip_dirty);
         if (head->dirty && head->len)
@@ -8403,10 +8401,7 @@ static void dcache_drop_locked(efs_ino_t ino, uint32_t ci, int skip_dirty)
         } else {
             memset(head, 0, sizeof(*head));
         }
-        pthread_mutex_unlock(mu);
-        if (extra)
-            dcache_uncount_extra(ino);
-        return;
+        return extra;
     }
     struct dcache_ent *prev = head;
     for (struct dcache_ent *e = head->next; e; prev = e, e = e->next) {
@@ -8435,6 +8430,14 @@ static void dcache_drop_locked(efs_ino_t ino, uint32_t ci, int skip_dirty)
             break;
         }
     }
+    return extra;
+}
+
+static void dcache_drop_locked(efs_ino_t ino, uint32_t ci, int skip_dirty)
+{
+    pthread_mutex_t *mu = dcache_mu(dcache_slot(ino, ci));
+    pthread_mutex_lock(mu);
+    int extra = dcache_drop_held(ino, ci, skip_dirty);
     pthread_mutex_unlock(mu);
     if (extra)
         dcache_uncount_extra(ino);
@@ -12455,17 +12458,23 @@ static int report_drop_chunk(efs_ino_t ino, uint32_t ci, int dead, uint32_t *chu
             wb_error_record_resolve(ino);
         }
     }
+    int stays = (past && held) || (!past && (!had || held || busy));
+    int extra = 0;
+    if (!stays) {
+        if (wend && settled) /* the given-up copy itself */
+            wb_error_record_dropped(ino);
+        else if (wend) /* told before they go: no fsync() in between answers success */
+            wb_error_record_lost(ino);
+        if (had) /* K491: in the hold that judged it, or a write() in between is dropped with it */
+            extra = dcache_drop_held(ino, ci, 0);
+    }
     pthread_mutex_unlock(dcache_mu(s));
     if (past && held)
         return 0;
-    if (!past && (!had || held || busy))
+    if (stays)
         return !(held || busy); /* bytes below the lost one wait for their own REPORT */
-    if (wend && settled) /* the given-up copy itself */
-        wb_error_record_dropped(ino);
-    else if (wend) /* told before they go: no fsync() in between answers success */
-        wb_error_record_lost(ino);
-    if (had)
-        dcache_drop_locked(ino, ci, 0);
+    if (extra)
+        dcache_uncount_extra(ino);
     putid_drop(ino, ci, 0);
     export_forget_unreported(ino, ci);
     dcache_forget_images(ino, ci);
@@ -12499,11 +12508,14 @@ static int shared_take_back_chunk(efs_ino_t ino, uint32_t ci)
         e->stalled = 0;
         wb_error_record_resolve(ino);
     }
+    int extra = 0;
+    if (e && !held) /* K491: in the hold that cleared the mark; the next write() is let in once it is */
+        extra = dcache_drop_held(ino, ci, 0);
     pthread_mutex_unlock(dcache_mu(s));
     if (held)
         return 0;
-    if (e)
-        dcache_drop_locked(ino, ci, 0);
+    if (extra)
+        dcache_uncount_extra(ino);
     putid_drop(ino, ci, 0);
     export_forget_unreported(ino, ci);
     dcache_forget_images(ino, ci);

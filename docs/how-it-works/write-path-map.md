@@ -26,7 +26,7 @@ State: `g_dcache` (`shard[]` via `dcache_mu`, `shard_io[]` via `dcache_io_mu`, `
 
 Entry points: `efs_dcache_init`, `efs_dcache_ino_pinned`, `efs_dcache_trace_on`. Also called from other files: `efs_dcache_init` `efs_dcache_ino_pinned` `efs_dcache_trace_on` `now_ns`
 
-Functions: `now_ns` `dcache_seq_next` `dcache_seq_now` `dcache_trace_on` `efs_dcache_trace_on` `dcache_trace_ranges` `dcache_pin_ensure` `dcache_pin_add` `dcache_pin_release` `efs_dcache_ino_pinned` `dcache_note_dirty_bytes` `dcache_init` `dcache_ensure` `efs_dcache_init` `dcache_slot` `dcache_mu` `dcache_io_mu` `dcache_index_set` `dcache_dirty_link` `dcache_dirty_unlink` `dcache_set_dirty` `dcache_find` `dcache_metadata_idle` `dcache_chain_reuse` `dcache_find_meta` `dcache_keep_on_drop` `dcache_typed_admission_idle` `idx_mu_not_mine` `dcache_uncount_extra` `dcache_drop_locked` `dcache_apply_init`
+Functions: `now_ns` `dcache_seq_next` `dcache_seq_now` `dcache_trace_on` `efs_dcache_trace_on` `dcache_trace_ranges` `dcache_pin_ensure` `dcache_pin_add` `dcache_pin_release` `efs_dcache_ino_pinned` `dcache_note_dirty_bytes` `dcache_init` `dcache_ensure` `efs_dcache_init` `dcache_slot` `dcache_mu` `dcache_io_mu` `dcache_index_set` `dcache_dirty_link` `dcache_dirty_unlink` `dcache_set_dirty` `dcache_find` `dcache_metadata_idle` `dcache_chain_reuse` `dcache_find_meta` `dcache_keep_on_drop` `dcache_typed_admission_idle` `idx_mu_not_mine` `dcache_uncount_extra` `dcache_drop_held`, `dcache_drop_locked` `dcache_apply_init`
 
 Logs: `EFS_DCACHE_TRACE=1` prints one `dcache ino= ci=` line per slot transition (`dcache_trace_ranges`); `client: sparse metadata small-page hint unavailable`.
 
