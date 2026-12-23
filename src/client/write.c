@@ -7719,24 +7719,25 @@ static int dcache_unpublished(const struct dcache_ent *e)
  * anyone did. Current iff the map still names our base (nothing landed
  * since; our unpublished ranges are newer than anything remote) or names
  * our own committed object (image == that object). A full-overwrite
- * (UNCOND) slot is entirely ours: current while unpublished, and after
- * publish iff the map names our object. Serving a stale image whole was
+ * (UNCOND) slot is entirely ours: current while unpublished, whatever the map's spans
+ * or cut say (K485, K482), and after publish iff the map names our object. Serving a stale image whole was
  * the IO-500 hard `-W` mismatch: 5053/36000 warm, 0 after a cold remount
  * of the same bytes. */
 static int dcache_image_current(const struct dcache_ent *e, const struct efs_chunk_entry *m)
 {
+    if (!e->have_base || efs_writer_state_owned(e->writer))
+        return 0;
+    /* This mount's unreported whole image replaces the chunk, so the row's spans or cut are its older state. */
+    if (e->base_gen == EFS_CHUNK_BASE_UNCOND && dcache_unpublished(e))
+        return 1;
     /* A span hangs off the row without changing its generation: a peer's span is not in this body, whatever row or
      * base it is labelled with. Here, not at the callers, so that no caller can leave it out. */
     if (m && (m->ndelta > 0 || (m->read_view.count && m->read_view.parts[0].len < m->read_view.chunk_size)))
         return 0;
     uint64_t tg = m ? m->generation : 0;
-    if (!e->have_base || efs_writer_state_owned(e->writer))
-        return 0;
-    if (tg && (tg == e->body_gen || tg == e->body_base))
-        return 1;
     /* tg == 0: the map names nothing (hole, or truncate range-deleted it). A clean body of an absent row is then the
      * pre-truncate chunk: never current (posix trunc_zero_then_high_pwrite read OLDPREFIX). */
-    return e->base_gen == EFS_CHUNK_BASE_UNCOND && dcache_unpublished(e);
+    return tg && (tg == e->body_gen || tg == e->body_base);
 }
 
 int efs_dcache_copy(efs_ino_t ino, uint32_t ci, uint32_t off,
