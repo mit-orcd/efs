@@ -50,6 +50,7 @@ void efs_conn_set_recv_timeout(struct efs_conn *c,int ms){(void)c;(void)ms;}
 int efs_conn_recv_msg(struct efs_conn *c,uint8_t *t,void **p,uint32_t *l){(void)c;
  struct efs_msg_inode_reply *rep=calloc(1,sizeof(*rep));rep->status=nrecv++?EFS_INODE_RPC_OK:EFS_INODE_RPC_NOT_PRIMARY;rep->primary_id=0;
  *t=EFS_MSG_INODE_GETATTR_REPLY;*p=rep;*l=sizeof(*rep);return 0;}
+int efs_client_conn_was_cut(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;return 0;}
 void efs_client_conn_drop(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;}
 void efs_client_conn_release(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;}
 ''' + dual + r'''
