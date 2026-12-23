@@ -196,7 +196,6 @@ p.add_argument('--transaction-fault-seed',action='store_true',help='prefer the c
 p.add_argument('--transaction-apply-retry',action='store_true',help='fault follower transaction persistence, retain commit/apply lag, retry and cold namespace bytes')
 p.add_argument('--compactor-pressure', action='store_true', help='fault-build follower pressure with finite stop and recovery')
 p.add_argument('--du-audit',action='store_true',help='measure repeated GNU du on a cold never-writing client')
-p.add_argument('--lookup-barrier',action='store_true',help='delay an actual LOOKUP row across local chmod')
 p.add_argument('--storage-roots',type=int,choices=(1,2),default=1)
 p.add_argument('--put-reply-fault',action='store_true',help='fault client loses accepted PUT replies and collides path hints')
 p.add_argument('--opid-failover',action='store_true',help='kill the leader after a committed CREATE reply is lost')
@@ -314,9 +313,6 @@ if a.publication_pressure:
     assert a.client_binary,'publication pressure requires explicit fault client'
     env['EFS_FAULT_REPORT_FILE']=str(work/'report-fault')
     if a.drain_pressure:env['EFS_FAULT_DRAIN_FILE']=str(work/'drain-fault')
-if a.lookup_barrier:
-    assert a.client_binary,'LOOKUP barrier requires fault client'
-    env['EFS_FAULT_LOOKUP_BARRIER']=str(work)
 if a.put_reply_fault:
     assert a.client_binary,'PUT reply fault requires explicit fault client'
 if a.opid_failover:assert a.opid and not a.opid_restart
@@ -2729,26 +2725,6 @@ int main(int argc,char**argv){unsigned seen[64]={0},n=0,limit=argc>1?atoi(argv[1
         print(f'cold-client GNU du: 128 files, allocated={expected}, seconds={samples} PASS',flush=True)
         for path in directory.iterdir():path.unlink()
         directory.rmdir();wait(drained,'du-audit physical deletion drained',600)
-    if a.lookup_barrier:
-        target,fd,target_ino=create('memo-blocked',b'memo-race')
-        os.close(fd);unmount();mount_client()
-        fd=os.open(target,os.O_RDWR)
-        (work/'lookup-arm').touch()
-        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
-            stale=pool.submit(os.stat,target)
-            deadline=time.monotonic()+10
-            while not (work/'lookup-entered').exists():
-                assert time.monotonic()<deadline,'LOOKUP barrier not reached'
-                time.sleep(.01)
-            try:os.fchmod(fd,0o640)
-            finally:(work/'lookup-arm').unlink()
-            old=stale.result(timeout=10)
-        current=os.stat(target)
-        assert current.st_mode&0o777==0o640,(old,current)
-        os.close(fd);target.unlink()
-        wait(lambda:not files(target_ino),'lookup barrier file reclaimed')
-        (work/'lookup-barrier.json').write_text(json.dumps({'old_mode':old.st_mode,'new_mode':current.st_mode},indent=2))
-        print('actual LOOKUP reply spanning chmod cannot repopulate stale memo PASS',flush=True)
     if a.put_reply_fault:
         # Enable this one-object fault on a fresh process, independently of
         # earlier memo tests/remounts. Preserve old process logs as evidence.

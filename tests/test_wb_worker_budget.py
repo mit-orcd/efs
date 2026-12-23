@@ -31,7 +31,7 @@ static struct {
 .room=EFS_LINE_INIT(g_wb.work,2),.idle=PTHREAD_COND_INITIALIZER,.left=EFS_CV_INIT};
 static struct efs_qlock stripe;
 static __thread uint64_t deadline;
-static unsigned freed,writes,begins,ends;
+static unsigned freed,writes;
 static uint64_t stats_now_ms(void) {return efs_wait_now_ms();}
 uint64_t efs_client_rpc_deadline_ms(void) {return deadline;}
 uint64_t efs_net_deadline_ms(void) {return deadline;} /* progress.c */
@@ -39,8 +39,6 @@ void efs_client_rpc_set_deadline_ms(uint64_t d) {deadline=d;}
 int efs_client_rpc_past_deadline(void) {return deadline&&stats_now_ms()>=deadline;}
 static uint32_t fuse_chunk_size(void) {return 131072;}
 static struct efs_qlock *efs_wb_ino_lock(efs_ino_t i) {(void)i;return &stripe;}
-static void lookup_memo_mutation_begin(void) {begins++;}
-static void lookup_memo_mutation_end(void) {ends++;}
 static void wb_job_release_buf(char *p,char *base,size_t n) {(void)base;(void)n;free(p);freed++;}
 static struct efs_progress *submitter; /* the job's record */
 static int write_rc,kill_in_write; /* what the stored job answers, its call killed meanwhile */
@@ -136,7 +134,7 @@ static void killed_before_start(void) {
  efs_wait_scope_leave(&s);
 }
 static void *scoped_run(void *arg) {(void)arg;run(1,0,0);run(0,1,0);run(0,0,1);run(0,0,0);return NULL;}
-int main(void) {assert(!efs_qlock_init(&stripe));run(1,0,0);run(0,1,0);run(0,0,1);run(0,0,0);assert(freed==4&&writes==1&&begins==1&&ends==1);
+int main(void) {assert(!efs_qlock_init(&stripe));run(1,0,0);run(0,1,0);run(0,0,1);run(0,0,0);assert(freed==4&&writes==1);
  /* A job of an operation in a scope, on a worker's own thread. Leaving the
   * scope aborts if the worker kept the record. */
  struct efs_wait_scope s;efs_wait_scope_enter(&s,0);submitter=efs_wait_record();

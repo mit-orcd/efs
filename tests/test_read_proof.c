@@ -37,6 +37,15 @@
 #include <errno.h>
 #undef pthread_cond_wait
 #undef pthread_cond_timedwait
+/* K408: what a wait lasts once the wall clock moved by k408_step_ms (no real clock moves). */
+#ifndef __APPLE__
+static long long k408_step_ms, k408_waited_ms;
+#undef pthread_cond_init
+#undef pthread_condattr_setclock
+#include "k408_fake_clock.h"
+int read_proof_test_cond_init(pthread_cond_t *cv, const pthread_condattr_t *a) { return k408_cond_init(cv, a); }
+int read_proof_test_setclock(pthread_condattr_t *a, clockid_t id) { return k408_setclock(a, id); }
+#endif
 
 #define EFS_OK 0
 #define EFS_ERR_BUSY -13
@@ -118,6 +127,10 @@ int read_proof_test_timedwait(pthread_cond_t *cv, pthread_mutex_t *mu,
         pthread_cond_broadcast(&probe_cv);
     }
     pthread_mutex_unlock(&probe_mu);
+#ifndef __APPLE__
+    if (mode == 4 || (mode == 3 && probe_id == 2))
+        k408_waited_ms = k408_remaining_ms(cv, end, k408_step_ms);
+#endif
     if (mode == 3 && probe_id == 2) return ETIMEDOUT;
     int rc = pthread_cond_timedwait(cv, mu, end);
     pthread_mutex_lock(&probe_mu);
@@ -1402,6 +1415,67 @@ static void test_coalescer_timeout_detaches_before_late_completion(void)
     free_host(h);
 }
 
+/* K408: a follower's wait for the shared remote round keeps its 400 ms when the wall clock is
+ * stepped. The leader path's wait (group_view.c's variables, wall clock) must still agree with its
+ * deadline's clock. */
+static void test_wall_clock_step_leaves_the_coalescer_wait(void)
+{
+#ifdef __APPLE__
+    puts("K408 read proof clock: NOTRUN, Linux only (pthread_condattr_setclock)");
+#else
+    const long long steps[] = {0, -600000, 600000};
+    int ok = 1;
+    for (int i = 0; i < 3; i++) {
+        struct efs_raft_host *h = follower_fixture();
+        struct req issuer, expired;
+        probe_reset(3);
+        k408_step_ms = steps[i];
+        k408_waited_ms = -1;
+        start_identified(&issuer, h, 1, 0);
+        pthread_mutex_lock(&probe_mu);
+        probe_until(&probe_calls, 1);
+        pthread_mutex_unlock(&probe_mu);
+        start_identified(&expired, h, 2, 0);
+        req_join(&expired);
+        assert(expired.rc == EFS_ERR_BUSY);
+        fprintf(stderr, "K408 read proof: wall clock stepped %lld ms, wait lasts %lld ms\n", k408_step_ms, k408_waited_ms);
+        ok &= k408_waited_ms > 300 && k408_waited_ms <= 400;
+        pthread_mutex_lock(&probe_mu);
+        probe_release[1] = 1;
+        pthread_cond_broadcast(&probe_cv);
+        pthread_mutex_unlock(&probe_mu);
+        req_join(&issuer);
+        assert(issuer.rc == EFS_OK);
+        probe_reset(0);
+        free_host(h);
+    }
+    assert(ok);
+    struct efs_raft_host *h = new_host();
+    struct efs_raft *cores[2];
+    struct req q;
+    publish(h);
+    probe_reset(4);
+    k408_step_ms = 0;
+    k408_waited_ms = -999999;
+    req_start(&q, h, 1);
+    wait_asleep(h);
+    group_view_wait_lock(h->gv); /* the reader writes it at every wake, under this lock */
+    long long leader_ms = k408_waited_ms;
+    group_view_wait_unlock(h->gv);
+    fprintf(stderr, "K408 read proof: leader-path wait %lld ms\n", leader_ms);
+    /* the first sleep may be a one-tick slice; a deadline on another clock is off by years */
+    assert(leader_ms > -1000 && leader_ms <= 400);
+    cores_of(h, cores, 1);
+    assert(read_proof_start_requested(&h->rp, cores) == 2u);
+    finish_round(h, 5, 12, 12);
+    publish_and_wake(h);
+    req_join(&q);
+    assert(q.rc == EFS_OK);
+    probe_reset(0);
+    free_host(h);
+#endif
+}
+
 #define RUN(fn) do { if (run_case(#fn)) fn(); } while (0)
 
 int main(int argc, char **argv)
@@ -1456,6 +1530,7 @@ int main(int argc, char **argv)
     RUN(test_pair_failure_drains_helper_before_host_free);
     RUN(test_coalescer_freezes_first_reply_across_delayed_delivery);
     RUN(test_coalescer_timeout_detaches_before_late_completion);
+    RUN(test_wall_clock_step_leaves_the_coalescer_wait);
     RUN(test_deadline_returns_busy);
     if (g_list)
         return 0;

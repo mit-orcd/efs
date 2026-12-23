@@ -481,6 +481,22 @@ uint64_t efs_client_lost_byte(efs_ino_t ino)
     return lost;
 }
 
+static int g_any_lost;
+
+int efs_client_any_lost(void) { return __atomic_load_n(&g_any_lost, __ATOMIC_ACQUIRE); }
+
+int efs_client_lost_clear_if(efs_ino_t ino, uint64_t lost)
+{
+    uint32_t b = (uint32_t)((ino * 0x9E3779B97F4A7C15ull) >> 48);
+    pthread_mutex_lock(&g_epoch_mu[b & 63]);
+    struct epoch_seen *e = epoch_seen_find(b, ino);
+    int cleared = e && e->lost == lost + 1;
+    if (cleared)
+        e->lost = 0;
+    pthread_mutex_unlock(&g_epoch_mu[b & 63]);
+    return cleared;
+}
+
 /* The bytes [at, end) were accepted and are given up. Below the published size they change nothing. */
 int efs_client_lost_note(efs_ino_t ino, uint64_t at, uint64_t end)
 {
@@ -496,6 +512,7 @@ int efs_client_lost_note(efs_ino_t ino, uint64_t at, uint64_t end)
             at = e->pub;
         if (!e->lost || at + 1 < e->lost)
             e->lost = at + 1;
+        __atomic_store_n(&g_any_lost, 1, __ATOMIC_RELEASE);
     }
     pthread_mutex_unlock(&g_epoch_mu[b & 63]);
     return noted;

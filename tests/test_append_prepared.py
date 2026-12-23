@@ -19,6 +19,7 @@ c=c.replace('static int write_accept_begin(efs_ino_t ino){(void)ino;return 0;}',
 c=c.replace('static void write_accept_end(int slot){(void)slot;}','static void write_accept_end(int slot);')
 c += r'''
 #include <fcntl.h>
+int efs_wb_inode_stalled(efs_ino_t i){(void)i;return 0;}
 static int allocation_after=-1;
 static void efs_buf_fault_alloc_after(int count){allocation_after=count;}
 static int refuse_allocation(void){if(allocation_after<0)return 0;if(!allocation_after)return 1;allocation_after--;return 0;}

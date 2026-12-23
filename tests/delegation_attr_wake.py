@@ -329,7 +329,7 @@ int main(int argc, char **argv)
     } else if (!strcmp(c, "behind")) {
         park(A); queue(A);
         park(B); queue(B);
-        usleep(10000);
+        usleep(30000); /* longer than the 20 ms retry: with the timer off B's release must still not run A */
         release_file(B, 1);
         EXPECT(answered(B), "a released file's call waited behind another file's");
         EXPECT(GET(steps[A]) == 1 && !GET(replied[A]), "another file's release ran a call that had nothing to see");
@@ -422,7 +422,8 @@ int main(int argc, char **argv)
     EXPECT(!live, "a parked call kept its file");
     return 0;
 }
-''').replace('pthread_cond_timedwait(&attr_ready, &mu, &end)', '((void)end, test_timedwait(&attr_ready, &mu))')
+''').replace('pthread_cond_timedwait(&attr_ready, &mu, &end)', '((void)end, test_timedwait(&attr_ready, &mu))') \
+     .replace('p->retry_at <= now', '(__atomic_load_n(&timer_on, __ATOMIC_SEQ_CST) && p->retry_at <= now)')
 
 
 if __name__ == '__main__':

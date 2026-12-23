@@ -37,13 +37,22 @@ int main(void)
 
     /* A discard nobody was told of: an open now samples below it; one report ends that. */
     efs_wb_error_add(&e);
-    efs_wb_error_discard(&e);
+    efs_wb_error_discard(&e, e.sequence);
     uint64_t u1 = efs_wb_error_sample(&e), u2 = efs_wb_error_sample(&e);
     assert(efs_wb_error_sync(&e, &u1, 0));
     assert(!efs_wb_error_sync(&e, &u1, 0));
     assert(efs_wb_error_sync(&e, &u2, 0));
     uint64_t late = efs_wb_error_sample(&e);
     assert(!efs_wb_error_sync(&e, &late, 0));
+
+    /* A sync between the add and the discard is the report: that description is not told again. */
+    efs_wb_error_add(&e);
+    uint64_t at = e.sequence, told = 0, other = 0;
+    assert(efs_wb_error_sync(&e, &told, 0));
+    efs_wb_error_discard(&e, at);
+    assert(!efs_wb_error_sync(&e, &told, 0));
+    assert(efs_wb_error_sync(&e, &other, 0));
+    assert(!efs_wb_error_sync(&e, &other, 0));
 
     struct efs_wb_cycle_state c = {0};
     for (int i = 0; i < 7; ++i)

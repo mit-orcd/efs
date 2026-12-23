@@ -25,6 +25,8 @@ struct efs_rw_span {
  * wait's error with nothing registered. Every EFS_OK is followed by one efs_rw_write_end, on the same thread. */
 int efs_rw_write_begin(struct efs_rw_span *w, efs_ino_t ino, uint32_t lo, uint32_t hi);
 void efs_rw_write_end(struct efs_rw_span *w);
+/* K459: 1 while a write() of ino holds a span. */
+int efs_rw_writing(efs_ino_t ino);
 
 typedef int (*efs_rw_read_fn)(efs_ino_t ino, uint64_t offset, size_t size, char *buf, size_t *got);
 /* read(offset, size) such that no write() of this mount is seen in part: its result, EFS_ERR_NO_QUORUM (EIO) when

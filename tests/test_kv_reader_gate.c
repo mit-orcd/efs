@@ -4,6 +4,7 @@
  * than misread them, keeps writing plain KVLSM1 until a requirement is
  * set, and keeps a set requirement across writes and reopen. */
 #include "efs/kv.h"
+#include "../src/kv/kv_lsm_internal.h"
 #include "efs/kv_key.h"
 #include "efs/kv_lsm.h"
 #include "efs/txn.h"
@@ -140,7 +141,7 @@ int main(void)
         else {
             snprintf(input,sizeof(input),"%s/in.kvx",dest);snprintf(local,sizeof(local),"%s/lo.kvx",dest);
             FILE *f=fopen(input,"wb");assert(f&&fwrite(image,1,image_len,f)==image_len);fclose(f);
-            uint32_t zero=0;f=fopen(local,"wb");assert(f&&fwrite(&zero,1,4,f)==4);fclose(f);
+            uint8_t empty[KV_IMG_HDR];kv_img_hdr_put(empty,0);f=fopen(local,"wb");assert(f&&fwrite(empty,1,sizeof(empty),f)==sizeof(empty));fclose(f);
             struct efs_kv_import *im=NULL;assert(!efs_kv_import_open(copy,efs_raft_shard_group(sh),input,local,&im));
             int done=0;while(!done)assert(!efs_kv_import_step(im,&done));efs_kv_import_close(im);
         }

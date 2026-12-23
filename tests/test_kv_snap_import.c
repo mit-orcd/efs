@@ -13,6 +13,7 @@
 #include "efs/kv_snap.h"
 #include "efs/meta_apply.h"
 #include "efs/raft.h"
+#include "../src/kv/kv_lsm_internal.h"
 #include "test_tmpdir.h"
 
 #include <malloc.h>
@@ -119,6 +120,12 @@ static void put_le32(FILE *f, uint32_t x)
                     (uint8_t)(x >> 24)};
     fwrite(b, 1, 4, f);
 }
+static void put_hdr(FILE *f, uint64_t rows)
+{
+    uint8_t h[KV_IMG_HDR];
+    kv_img_hdr_put(h, rows);
+    fwrite(h, 1, sizeof(h), f);
+}
 static void put_rec(FILE *f, const uint8_t *k, uint32_t kl, const uint8_t *v,
                     uint32_t vl)
 {
@@ -185,7 +192,7 @@ static void write_local(struct efs_kv *kv, const char *path)
     for (uint32_t i = 0; i < d.n; i++)
         ord[i] = i;
     qsort_r(ord, d.n, sizeof(*ord), dump_cmp, &d);
-    put_le32(f, d.n);
+    put_hdr(f, d.n);
     for (uint32_t i = 0; i < d.n; i++)
         put_rec(f, d.k[ord[i]], d.kl[ord[i]], d.v[ord[i]], d.vl[ord[i]]);
     fclose(f);
@@ -208,7 +215,7 @@ static void write_incoming(const char *path, uint32_t first, uint32_t last,
     uint32_t kl;
 
     CHECK(f != NULL, "open incoming image");
-    put_le32(f, last - first + 1);
+    put_hdr(f, last - first + 1);
     for (uint32_t i = first; i <= last; i++) {
         uint32_t ino = i;
 
@@ -428,11 +435,88 @@ static void test_refused(void)
               EFS_ERR_PROTO && !im, "trailing byte refused");
     write_incoming(w.in, 1, 100, 0);
     f = fopen(w.in, "r+b");
-    fputc(200, f);                      /* count says 200, the file holds 100 */
+    put_hdr(f, 200);                    /* count says 200, the file holds 100 */
     fclose(f);
     CHECK(efs_kv_import_open(&w.kv, EFS_RAFT_GROUP_SHARD, w.in, w.loc, &im) ==
               EFS_ERR_PROTO && !im, "count beyond the file refused");
+    write_incoming(w.in, 1, 100, 0);
+    f = fopen(w.in, "r+b");
+    put_hdr(f, 99);                     /* count says 99, the file holds 100 */
+    fclose(f);
+    CHECK(efs_kv_import_open(&w.kv, EFS_RAFT_GROUP_SHARD, w.in, w.loc, &im) ==
+              EFS_ERR_PROTO && !im, "count short of the file refused");
+    /* an export cut off before its last write: the header is still zeros */
+    static const uint8_t zero[KV_IMG_HDR];
+    write_incoming(w.in, 1, 100, 0);
+    f = fopen(w.in, "r+b");
+    fwrite(zero, 1, sizeof(zero), f);
+    fclose(f);
+    CHECK(efs_kv_import_open(&w.kv, EFS_RAFT_GROUP_SHARD, w.in, w.loc, &im) ==
+              EFS_ERR_PROTO && !im, "unfinished export refused");
+    f = fopen(w.in, "wb");              /* the old format: a 32-bit count */
+    put_le32(f, 0);
+    fclose(f);
+    CHECK(efs_kv_import_open(&w.kv, EFS_RAFT_GROUP_SHARD, w.in, w.loc, &im) ==
+              EFS_ERR_PROTO && !im, "empty old image refused");
+    f = fopen(w.in, "wb");
+    put_le32(f, 1);
+    put_le32(f, 0x0a01);
+    for (int i = 0; i < 8; i++)
+        put_le32(f, 0);
+    fclose(f);
+    CHECK(efs_kv_import_open(&w.kv, EFS_RAFT_GROUP_SHARD, w.in, w.loc, &im) ==
+              EFS_ERR_PROTO && !im, "old image refused");
+    write_incoming(w.in, 1, 100, 0);
+    f = fopen(w.in, "r+b");
+    fseek(f, 8, SEEK_SET);
+    fputc(101, f);                      /* count changed, checksum not */
+    fclose(f);
+    CHECK(efs_kv_import_open(&w.kv, EFS_RAFT_GROUP_SHARD, w.in, w.loc, &im) ==
+              EFS_ERR_PROTO && !im, "header checksum mismatch refused");
     CHECK(w.s.calls == 0, "nothing was written");
+    world_free(&w);
+}
+
+/* K352: an image whose row count is at and past 2^32 - 1. The start count
+ * stands in for the rows before the ones in the file. */
+static void test_past_u32(void)
+{
+    enum { ROWS = 100 };
+    struct efs_kv_import *im = NULL;
+    struct world w;
+    FILE *f;
+
+    world_make(&w, 0);
+    for (int d = -1; d <= 1; d++) {
+        uint64_t start = 0xffffffffull - ROWS + (uint64_t)(int64_t)d;
+        uint32_t nin = 0;
+        int steps = 0, errs = 0;
+
+        write_incoming(w.in, 1, ROWS, 0);
+        f = fopen(w.in, "r+b");
+        put_hdr(f, start + ROWS);
+        fclose(f);
+        write_local(w.mem, w.loc);
+        CHECK(efs_kv_import_open(&w.kv, EFS_RAFT_GROUP_SHARD, w.in, w.loc, &im) ==
+                  EFS_ERR_PROTO && !im, "without the start count the rows are missing");
+        CHECK(efs_kv_import_open_from(&w.kv, EFS_RAFT_GROUP_SHARD, w.in, w.loc, start, &im) ==
+                  EFS_OK && im, d < 0 ? "limit-1 open" : d ? "limit+1 open" : "limit open");
+        if (!im)
+            continue;
+        CHECK(run_all(im, &steps, &errs) == EFS_OK, "import past 2^32 completes");
+        efs_kv_import_stat(im, &nin, NULL, NULL, NULL);
+        CHECK(nin == (d < 0 ? UINT32_MAX - 1 : UINT32_MAX), "the 32-bit count saturates");
+        efs_kv_import_close(im);
+        im = NULL;
+    }
+    /* records 10 and 11 are swapped and record 11 is row number 2^32 */
+    write_incoming(w.in, 1, ROWS, 1);
+    f = fopen(w.in, "r+b");
+    put_hdr(f, (1ull << 32) - 11 + ROWS);
+    fclose(f);
+    CHECK(efs_kv_import_open_from(&w.kv, EFS_RAFT_GROUP_SHARD, w.in, w.loc,
+                                  (1ull << 32) - 11, &im) == EFS_ERR_PROTO && !im,
+          "unsorted at row 2^32 refused");
     world_free(&w);
 }
 
@@ -455,7 +539,7 @@ static void write_img(const char *path, const struct spec *s, uint32_t n,
     uint32_t kl;
 
     CHECK(f != NULL, "open image");
-    put_le32(f, n);
+    put_hdr(f, n);
     for (uint32_t i = 0; i < n; i++) {
         ikey(bad_at == (int)i ? 2 : 1, s[i].ino, k, &kl);
         sval(v, s[i].ino, s[i].vlen, 0);
@@ -684,7 +768,7 @@ static void test_symlink_rows(void)
             FILE *f=fopen(inp,"wb");CHECK(f!=NULL,"incoming file");
             fwrite(data,1,len,f);fclose(f);
             f=fopen(locp,"wb");CHECK(f!=NULL,"local file");
-            if(api==2)fwrite(data,1,len,f);else put_le32(f,0);
+            if(api==2)fwrite(data,1,len,f);else put_hdr(f,0);
             fclose(f);
             struct efs_kv_import *im=NULL;
             rc=efs_kv_import_open(kv,group,inp,locp,&im);
@@ -746,6 +830,7 @@ int main(void)
     test_refused();
     test_shapes();
     test_refused_shapes();
+    test_past_u32();
     test_symlink_rows();
     test_wait_window_with_symlink();
     if (failures) {
