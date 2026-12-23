@@ -172,7 +172,7 @@ def operator():
     except AssertionError as e:
         say('unmount:', str(e)[:200])
     say(f'unmount: efs-fuse exit {m.p.returncode}')
-    acks = re.findall(r'ino=(\d+) chunk=\d+: degraded acknowledgement.*', m.text())
+    acks = re.findall(r'put_fragments ino=(\d+) chunk=.*: degraded acknowledgement, fragment', m.text())
     first = re.search(r'put_fragments .*degraded acknowledgement.*', m.text())
     say(f'mount log: {len(acks)} degraded acknowledgements by inode', {x: acks.count(x) for x in sorted(set(acks))}, '; first:', first and first[0][:260])
     c.restart(FULL, quota=f'{a.small}M')
