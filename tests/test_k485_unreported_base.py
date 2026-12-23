@@ -272,6 +272,15 @@ static void given(void) {
             printf("FAIL whole write after a cut: read() does not serve it over the delta\n");
             bad = 1;
         }
+        /* the other two places a whole new body goes in clear the mark */
+        struct dcache_init full = { .have_base = 1, .full = 1 };
+        uint8_t *body = malloc(CS);
+        memcpy(body, whole, CS);
+        e->cut = 1;
+        assert(dcache_take(e, 7, 0, body, CS) == 0 && !e->cut);
+        e->cut = 1;
+        dcache_apply_init(e, &full);
+        assert(!e->cut);
     }
 }
 /* Control: once the whole write() is reported, another mount's delta on its row is not hidden by a cached image. */
@@ -309,6 +318,27 @@ static void reported(void) {
         bad = 1;
     }
     server_gen = 7;
+}
+/* The upload failed: the flush put the image back as dirty, and read() still serves it over the delta. */
+static void put_failed(void) {
+    fresh(1, 'o', 7);
+    static uint8_t whole[CS], got[CS];
+    memset(whole, 'A', CS);
+    assert(dcache_patch_full(7, 0, whole, CS) == 0);
+    cas = 1;
+    put_fail = 1;
+    assert(dcache_flush_slot_inner_budgeted(0, 7, 1) != EFS_OK);
+    put_fail = 0;
+    cas = 0;
+    pulls = 1;
+    row_spans = 1;
+    memset(got, 'r', CS);
+    if (efs_dcache_copy(7, 0, 0, got, CS) != 0 && !efs_dcache_overlay(7, 0, got, CS))
+        got[0] = 'r';
+    if (got[0] != 'A') {
+        printf("FAIL control: upload failed: read() does not serve this mount's pending image\n");
+        bad = 1;
+    }
 }
 /* A whole write() this mount gave up (its REPORT refused it) is not "still on its way": read() must not serve the body over
  * another mount's span. noted: the write() also reached past the published size, so the entry stays for the settle. */
@@ -350,6 +380,7 @@ int main(int argc, char **argv) {
         peer_row("given up, another PUT of the chunk out", 0, 1, 0, 0);
         peer_row("control: publish stalled, body kept and retried", 0, 0, 1, 1);
         peer_row("control: first PUT still out", 0, 2, 0, 1);
+        put_failed();
         return bad;
     }
     if (argc > 1 && !strcmp(argv[1], "serve")) {
@@ -457,7 +488,7 @@ def program(source):
                      ("reads++; memset(b, 'B', n)", 'reads++; memset(b, fetch_fill, n)'),
                      ('if (cas) { assert(!off && !len); sent_bg', 'if (cas) { sent_off = off; sent_len = len; sent_bg'),
                      ('memcpy(sent, p, CS); return EFS_OK; }',
-                      'memcpy(sent, p, CS); if (during_put) { void (*f)(void) = during_put; during_put = 0; f(); } return EFS_OK; }'),
+                      'memcpy(sent, p, CS); if (put_fail) return EFS_ERR_NET; if (during_put) { void (*f)(void) = during_put; during_put = 0; f(); } return EFS_OK; }'),
                      ('static void dcache_install_image(struct dcache_ent *e, uint8_t *b, uint32_t n, uint64_t q) { (void)q; memcpy(e->data, b, n); }',
                       'static void dcache_install_image(struct dcache_ent *e, uint8_t *b, uint32_t n, uint64_t q);'),
                      ('static uint64_t dcache_seq_next(struct dcache_ent *e) { return ++e->snap_seq; }\nstatic uint64_t dcache_seq_now(void) { return 1; }',
@@ -465,7 +496,7 @@ def program(source):
                      ('o->deltas[0].generation = 8;', 'o->ndelta = (uint16_t)row_spans; o->deltas[0].generation = 8; '
                       'if (row_cut) { o->read_view.count = 1; o->read_view.parts[0].len = CS / 2; o->read_view.chunk_size = CS; }'),
                      ('static uint64_t server_gen = 7;', 'static uint64_t server_gen = 7;\nstatic int row_spans = 1, row_cut;'),
-                     ('static uint8_t sent[CS];', "static uint8_t sent[CS];\nstatic uint8_t fetch_fill = 'B';\nstatic uint32_t sent_off, sent_len;\nstatic void (*during_put)(void);")):
+                     ('static uint8_t sent[CS];', "static uint8_t sent[CS];\nstatic uint8_t fetch_fill = 'B';\nstatic uint32_t sent_off, sent_len;\nstatic void (*during_put)(void);\nstatic int put_fail;")):
         assert text.count(old) == 1, old
         text = text.replace(old, new)
     a = source.index('struct dcache_init {')
