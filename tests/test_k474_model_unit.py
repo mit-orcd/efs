@@ -30,7 +30,41 @@ code = sub(code, "loads++; if (load_fails) return EFS_ERR_IO; memset(b, 'B', n);
 code = sub(code, "reads++; memset(b, 'B', n); row(o);", 'reads++; memcpy(b, published, n); row(o);')
 code = sub(code, 'static uint64_t dcache_seq_next(struct dcache_ent *e) { return ++e->snap_seq; }',
            'static uint64_t dcache_seq_next(struct dcache_ent *e) { return e->snap_seq = ++seqn; }')
+COUNTED = 'dcache_run(' in ns['write']
+if COUNTED:  # the real dirty-byte counter and dirty list, and counted record allocations
+    code = sub(code, 'static struct { struct dcache_ent e[1]; void *chain_slots; } g_dcache;',
+               '#define DCACHE_SHARDS 1\nstatic struct { struct dcache_ent e[1]; void *chain_slots; struct dcache_ent *dirty_head[1];\n'
+               '                uint64_t dirty_bytes, pressure_slots[1][1]; } g_dcache;')
+    code = sub(code, 'static void dcache_note_dirty_bytes(int64_t n) { (void)n; }\n', '')
+    code = sub(code, 'static void dcache_set_dirty(struct dcache_ent *e, uint32_t s) { (void)s; e->dirty = 1; }\n',
+               'static void dcache_index_set(uint64_t p[1][1], uint32_t s);\n' + ''.join(ns['fn'](ns['write'], n) + '\n'
+                   for n in ('dcache_note_dirty_bytes', 'dcache_dirty_link', 'dcache_dirty_unlink', 'dcache_set_dirty')))
+    code = sub(code, 'static void dcache_dirty_unlink(struct dcache_ent *e, uint32_t s) { (void)s; (void)e; }\n', '')
+    code = sub(code, 'static void dcache_index_set(void *x, uint32_t s) { (void)x; (void)s; }',
+               'static void dcache_index_set(uint64_t p[1][1], uint32_t s) { (void)p; (void)s; }')
+    code = sub(code, 'void *efs_buf_record_alloc(uint32_t n) { return own_refused ? NULL : calloc(1, n); }\n'
+               'void efs_buf_record_free(void *p, uint32_t n) { (void)n; free(p); }',
+               'static int records;\n'
+               'void *efs_buf_record_alloc(uint32_t n) { if (own_refused) return NULL; records++; return calloc(1, n); }\n'
+               'void efs_buf_record_free(void *p, uint32_t n) { (void)n; if (p) records--; free(p); }')
 code += ns['fn'](ns['write'], 'dcache_body_to_rdcache') + r'''
+/* The dirty bytes are the dirty entry's body and record; one record is allocated while an entry holds one. */
+static void counted(void) {
+#ifdef HAVE_OWN
+    struct dcache_ent *e = &g_dcache.e[0];
+    assert(g_dcache.dirty_bytes == (e->dirty ? e->len + (e->own ? (uint64_t)DCACHE_OWN_BYTES : 0) : 0));
+    assert(records == (e->own != NULL));
+#endif
+}
+static void discard(void) {
+    struct dcache_ent *e = &g_dcache.e[0];
+#ifdef HAVE_OWN
+    if (e->dirty) { e->dirty = 0; dcache_note_dirty_bytes(-(int64_t)e->len); dcache_dirty_unlink(e, 0); }
+    dcache_own_drop(e);
+    assert(!records && !g_dcache.dirty_bytes);
+#endif
+    free(e->data); memset(e, 0, sizeof(*e));
+}
 static uint8_t *snap; static uint32_t snap_len; static uint64_t snap_seq_no;
 static uint32_t rnd_state;
 static uint32_t rnd(uint32_t n) { rnd_state ^= rnd_state << 13; rnd_state ^= rnd_state >> 17; rnd_state ^= rnd_state << 5;
@@ -52,6 +86,7 @@ static void commit(void) {
 static void flush_all(void) { commit(); take(); commit(); }
 static int check(const char *step, uint32_t seed, int final) {
     static uint8_t got[CS];
+    counted();
     memcpy(got, published, CS);
     if (!final) (void)efs_dcache_overlay(7, 0, got, CS);
     if (!memcmp(got, want, CS)) return 0;
@@ -61,7 +96,7 @@ static int check(const char *step, uint32_t seed, int final) {
     return 1;
 }
 static int round_of(uint32_t seed) {
-    reset(); free(snap); snap = NULL;
+    discard(); reset(); free(snap); snap = NULL;
     rnd_state = seed * 2654435761u | 1;
     for (uint32_t k = 0; k < CS; k++) published[k] = want[k] = (uint8_t)('A' + k % 23);
     uint32_t steps = 1 + rnd(160), small = rnd(3); /* a round of tiny pieces passes 32 separate ones */
@@ -87,7 +122,7 @@ static int round_of(uint32_t seed) {
             if (check("a flush before a truncate", seed, 1)) return 1;
             uint32_t cut = rnd(CS);
             memset(published + cut, 0, CS - cut); memset(want + cut, 0, CS - cut); server_gen++;
-            free(g_dcache.e[0].data); memset(&g_dcache.e[0], 0, sizeof(g_dcache.e[0]));
+            discard();
         }
     }
     flush_all();
