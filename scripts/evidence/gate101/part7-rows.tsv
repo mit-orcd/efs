@@ -1,0 +1,24 @@
+row	status	where	command	red_before	minutes	reason
+K508	branch	claude/k508-cell:scripts/evidence/k508/	K508_HOLD=put python3 scripts/evidence/k508/cut_cell.py 10 (see RUN.md)	base read 10 of 10 wrong (forced faults); detached hold 10 of 10 wrong; plain build 1 of 4 tries reached and wrong (page figures, not re-run)	not stated	cell is not on the gate commit; giveup_stays_mounted.py is on MISSING claude/fix-k508
+K501	none	claude/k501-on-k508	(none)	units red with real flush functions (wave 1663), no mounted cell	not stated	no two-mount cell exists; unit only
+K465+K518	branch	claude/fix-k518:scripts/evidence/k518/test_k518_frozen_cell.py; claude/pair-k465-k518:scripts/evidence/k465/pair_load.sh	K518: python3 scripts/evidence/k518/test_k518_frozen_cell.py (after make); K465: scripts/evidence/k465/pair_load.sh HEAD BASE PAIRS	K518 base: failed calls in 19 of 30 rounds (fcstor006)	not stated	K518 cell is not on devel; pair branch is not on the gate commit
+K485	branch	claude/k485-step1-landing:scripts/evidence/k485/mounted_loops.py	python3 scripts/evidence/k485/mounted_loops.py TREE NAME K473_LOAD SERVE_COND	devel 8, 9, 13 wrong reads of 18 a round (fstor007)	not stated	on a branch; step 1 is not the full fix
+K482	none	claude/k485-step1-landing (mounted_loops.py trunc0)	(none dedicated)	not stated	not stated	no dedicated script; reproducer cited on MISSING claude/fix-k473
+K511	unit	claude/fix-k485-k482	(unit file not identified)	red on devel 5ad027ec3, not seen on a mount	not stated	unit only, no command
+K473	branch	claude/k473-eio-hunt:scripts/evidence/k473/k473_run.sh	scripts/evidence/k473/k473_run.sh	EIO in 3 of 3 rounds	not stated	on a branch; claude/k473 is MISSING
+K497	branch	claude/k497-landing:scripts/evidence/k497/cells.sh	bash scripts/evidence/k497/cells.sh SLOT	base mkdir EBUSY after 38.1 s, 3 calls per tree (wave 1691)	900 per cell (timeout)	on a branch; seed_cell.py on MISSING claude/d166-c1b
+K387	branch	claude/k387-landing:scripts/evidence/k387/landing/cells.sh	bash cells.sh </dev/null (under a hold)	cap cell red 10 of 12 runs, stock green 18 of 18	not stated	on a branch
+K484	branch	(K395 cell by hand, no script in git)	(none in git)	118 fresh-reader refusals in 30 rounds (page)	not stated	no script in git
+K502	branch	claude/k387-landing (cells.sh)	(as K387)	180 of 180 fresh mounts refused with fix, 85 of 180 without (node9901)	not stated	on a branch
+K398	branch	claude/k398-landing:scripts/evidence/k398/fewer_members.py	python3 scripts/evidence/k398/fewer_members.py 4|6	6-to-3 re-format: run 1 of 3 no fence line in 148 s	90 s (script)	on a branch
+K470	unit	claude/k470-open-unit:tests/test_k470_open_real.py	make, then run the unit by hand	red on devel: EBUSY after 30 s, no log	30 s	unit only; owner local_bac30908
+K489	none	claude/k489-queue-expiry (source only)	(none in git)	not stated	30 s D64 end	no cell; owner local_e9560c64
+K491	none	claude/fix-k473 tests/test_discard_gap.py (MISSING)	(none in git)	4 of 8 cases lose bytes with fsync() 0 (page)	not stated	no command in git; owner local_e9560c64
+K474	none	claude/k474-base-lost (MISSING)	(none on devel)	both red on devel; 5 of 5 head pass (wave 1762)	not stated	cell branch is MISSING; devel has rates/counter scripts only
+K475	devel	tests/live/k475_silent_live.py	python3 tests/live/k475_silent_live.py (args not read)	live cell 11 of 11 (3025fe004); claude/fix-k475 9 of 9	not stated	args not read; NOTRUN until read
+K488	devel	tests/test_k106_halt_fsync_live.py	K106_META=1 K106_QUOTA=16G python3 tests/test_k106_halt_fsync_live.py	reproducer 1 of 9 runs (13c905d9e4a1), 1 of 9 (fstor007)	not stated	on devel; member cells are in part 6c-6e
+K494	none	claude/d166-c1b (MISSING)	scripts/evidence/d166-c1b/empty_root_cell.py (MISSING)	refusal unit red before, green after (count not stated)	not stated	cell not on devel; rated 1.2
+K498	devel	scripts/evidence/k498/empty_voter_cell.py	(args not read)	not stated	not stated	args not read
+K500	devel	scripts/evidence/k500/forced.py	(args not read)	B's fsync()ed bytes read as zeros 2 of 2 on 512497048c74	not stated	args not read
+K514	none	(no named file)	(none)	arms red before landing (wave 1864), count not given	not stated	no cell
+K503	devel	scripts/evidence/k503/compare.sh	sh scripts/evidence/k503/compare.sh FIXDIR BASEDIR	red unit 101.7 MiB for 100 segments, 406.3 for 400	not stated	needs two built trees
