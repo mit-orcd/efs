@@ -182,6 +182,23 @@ static void sequential(const char*name,size_t len,unsigned streams,unsigned read
  char want[64];snprintf(want,sizeof(want),"today %lu, %lu demand%s",t[0],t[1],kind==LOSS?" (stated loss)":"");
  verdict(name,reads*streams,ok,want);
 }
+/* One descriptor: a stream reads twice, then has four random reads between its reads. It may wait for 4 chunks. */
+static void mixed(void){
+ fresh(1u<<20);unsigned long waited=0;
+ for(unsigned i=0;i<256;i++){unsigned long before=demand;do_read(0,(uint64_t)i*CS,CS);waited+=demand-before;
+  if(i)for(int k=0;k<4;k++)do_read(0,(4096+rnd((1u<<20)-8192))*CS,CS);}
+ char want[64];snprintf(want,sizeof(want),"stream waited %lu times",waited);
+ verdict("stream beside random reads, 1 descriptor",1276,waited<=4,want);
+}
+/* One descriptor: four streams run and stop; then two new streams in turn. They may wait for 8 chunks. */
+static void after_finished(void){
+ fresh(1u<<20);
+ for(unsigned i=0;i<16;i++)for(unsigned s=0;s<4;s++)do_read(0,(s*1024+i)*(uint64_t)CS,CS);
+ unsigned long before=demand;
+ for(unsigned i=0;i<64;i++)for(unsigned s=4;s<6;s++)do_read(0,(s*1024+i)*(uint64_t)CS,CS);
+ char want[64];snprintf(want,sizeof(want),"new streams waited %lu times",demand-before);
+ verdict("2 new streams after 4 finished, 1 descriptor",192,demand-before<=8,want);
+}
 int main(void){
  pthread_mutex_init(&g_client.idx_mu,NULL);
  random_reads("random 128 KiB, aligned, 1 GiB file",8192,CS,1);
@@ -191,7 +208,9 @@ int main(void){
  shared=1;
  random_reads("shared file, random 128 KiB, 128 GiB file",1u<<20,CS,1);
  {static const unsigned long t[2]={256,4};sequential("shared file, sequential 128 KiB",CS,1,256,0,0,SAME,t);}
+ {static const unsigned long t[2]={128,128};sequential("shared file, sequential 64 KiB",CS/2,1,256,0,0,SAME,t);}
  shared=0;
+ mixed();after_finished();
  /* {total, demand} today, on one worker and on a new worker per read(). The 64 KiB and 4 KiB rows with a new
   * worker have no read-ahead today (the second half of K401); a change may give it to them. */
  static const unsigned long today[2][14][2]={

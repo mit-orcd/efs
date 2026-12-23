@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """K401 design sketch, not product code: writes a copy of src/client/read.c with the proposed cursors on the open
 file, for tests/test_k401_prefetch.py. From the repository root:
-  python3 scripts/evidence/k401/prototype.py OUT.c [--cursors 4] [--window 8] [--unconfirmed 8]
+  python3 scripts/evidence/k401/prototype.py OUT.c [--cursors 4] [--window 8] [--unconfirmed 8] [--replace two|never-first|lru]
   EFS_K401_SOURCE=OUT.c python3 tests/test_k401_prefetch.py
 --window: how many request sizes either side of a confirmed cursor's end continue it (never under 128 KiB, never
-over 8 MiB). --unconfirmed: the same before a cursor's first continuation; 0 = only the exact next offset."""
+over 8 MiB). --unconfirmed: the same before a cursor's first continuation; 0 = only the exact next offset.
+--replace: which cursor a new position takes when none is free. two (proposed): the oldest never-continued one if
+there are two or more, else the oldest of all; never-first: any never-continued one first; lru: the oldest of all."""
 import argparse
 from pathlib import Path
 
@@ -13,6 +15,7 @@ ap.add_argument('out')
 ap.add_argument('--cursors', type=int, default=4)
 ap.add_argument('--window', type=int, default=8)
 ap.add_argument('--unconfirmed', type=int, default=8)
+ap.add_argument('--replace', choices=('two', 'never-first', 'lru'), default='two')
 a = ap.parse_args()
 s = (Path(__file__).resolve().parents[3] / 'src/client/read.c').read_text()
 
@@ -47,8 +50,22 @@ static int seq_note(efs_ino_t ino, uint64_t off, size_t size)
             w = 8u << 20;
         if (q->c[i].used && off <= q->c[i].end + w && off + w >= q->c[i].end)
             hit = i;
-        else if (q->c[i].used < q->c[old].used)
-            old = i;
+    }
+    if (hit < 0) {
+        /* A free cursor (used 0 is the smallest); else the oldest never-continued one, if at least @KEEP@ are such;
+         * else the oldest of all. */
+        int fresh = -1, nfresh = 0;
+        for (i = 0; i < EFS_READ_SEQ_CURSORS; i++) {
+            if (q->c[i].used < q->c[old].used)
+                old = i;
+            if (q->c[i].used && !q->c[i].confirmed) {
+                nfresh++;
+                if (fresh < 0 || q->c[i].used < q->c[fresh].used)
+                    fresh = i;
+            }
+        }
+        if (q->c[old].used && nfresh >= @KEEP@)
+            old = fresh;
     }
     i = hit >= 0 ? hit : old;
     if (hit < 0 || end > q->c[i].end)
@@ -60,7 +77,7 @@ static int seq_note(efs_ino_t ino, uint64_t off, size_t size)
 }
 
 '''
-for k, v in (('@N@', a.cursors), ('@W@', a.window), ('@U@', a.unconfirmed)):
+for k, v in (('@KEEP@', {'two': 2, 'never-first': 1, 'lru': 99}[a.replace]), ('@N@', a.cursors), ('@W@', a.window), ('@U@', a.unconfirmed)):
     FUNC = FUNC.replace(k, str(v))
 
 
