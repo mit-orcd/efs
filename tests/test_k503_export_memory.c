@@ -1,0 +1,106 @@
+/* K503: the memory an image export holds must not grow with the number of segments. Real segment files and the
+ * real export over a hand-built view of N segments with disjoint key spans; every allocation made during the
+ * export is counted (ld --wrap). No timing assumption. */
+#include "../src/kv/kv_lsm.c"
+#include <assert.h>
+#include <malloc.h>
+#include "test_tmpdir.h"
+
+static int counting;
+static long long live, peak;
+
+void *__real_malloc(size_t n);
+void *__real_calloc(size_t a, size_t b);
+void *__real_realloc(void *p, size_t n);
+char *__real_strdup(const char *s);
+void __real_free(void *p);
+
+static void *got(void *p)
+{
+    if (counting && p) {
+        long long now = __atomic_add_fetch(&live, (long long)malloc_usable_size(p), __ATOMIC_RELAXED);
+        if (now > peak) /* one export thread */
+            peak = now;
+    }
+    return p;
+}
+
+static void gone(void *p)
+{
+    if (counting && p)
+        __atomic_sub_fetch(&live, (long long)malloc_usable_size(p), __ATOMIC_RELAXED);
+}
+
+void *__wrap_malloc(size_t n) { return got(__real_malloc(n)); }
+void *__wrap_calloc(size_t a, size_t b) { return got(__real_calloc(a, b)); }
+char *__wrap_strdup(const char *s) { return got(__real_strdup(s)); }
+void __wrap_free(void *p) { gone(p); __real_free(p); }
+void *__wrap_realloc(void *p, size_t n)
+{
+    size_t before = counting && p ? malloc_usable_size(p) : 0;
+    void *q = __real_realloc(p, n);
+    if (counting && q)
+        __atomic_sub_fetch(&live, (long long)before, __ATOMIC_RELAXED);
+    return got(q);
+}
+
+#define PER_SEG 4u
+
+/* Peak bytes allocated while exporting a view of n segments. */
+static long long export_peak(const char *dir, uint32_t n)
+{
+    struct efs_kv_lsm_view *v = calloc(1, sizeof(*v));
+    struct kv_lsm l;
+    char path[EFS_TEST_PATH + 64];
+    uint32_t shard = 0;
+    uint8_t val[32] = {0};
+
+    memset(&l, 0, sizeof(l));
+    while (efs_raft_shard_group(shard) != 0)
+        shard++;
+    v->l = &l; /* gen 0: the export never touches the store itself */
+    v->seg = calloc(n, sizeof(*v->seg));
+    assert(v->seg);
+    for (uint32_t s = 0; s < n; s++) {
+        struct kv_seg_w *w = NULL;
+        snprintf(path, sizeof(path), "%s/seg-1-%u-of-%u.sst", dir, s, n);
+        assert(kv_seg_w_open(path, &w) == EFS_OK);
+        for (uint32_t k = 0; k < PER_SEG; k++) {
+            uint8_t key[EFS_KV_KEY_MAX];
+            uint32_t kl = 0;
+            assert(efs_kv_key_inode(shard, (uint64_t)s * PER_SEG + k + 1, key, &kl) == EFS_OK);
+            assert(kv_seg_w_add(w, KV_OP_PUT, key, kl, val, sizeof(val)) == EFS_OK);
+        }
+        assert(kv_seg_w_finish(w) == EFS_OK);
+        assert(kv_seg_open(path, &v->seg[v->n++]) == EFS_OK);
+    }
+    snprintf(path, sizeof(path), "%s/image-%u", dir, n);
+    live = peak = 0;
+    counting = 1;
+    int rc = efs_kv_lsm_view_export_from(v, 0, path, 0);
+    counting = 0;
+    assert(rc == EFS_OK);
+    struct stat st;
+    assert(stat(path, &st) == 0 && st.st_size > (off_t)n * PER_SEG * 32); /* the rows are in the image */
+    for (uint32_t s = 0; s < v->n; s++)
+        kv_seg_close(v->seg[s]);
+    free(v->seg);
+    free(v);
+    return peak;
+}
+
+int main(void)
+{
+    char dir[EFS_TEST_PATH];
+    efs_test_path(dir, sizeof(dir), "efs-k503-XXXXXX");
+    assert(efs_test_mkdtemp(dir));
+    long long small = export_peak(dir, 100), large = export_peak(dir, 400);
+    printf("k503 export peak: 100 segments %.1f MiB, 400 segments %.1f MiB\n",
+           small / 1048576.0, large / 1048576.0);
+    if (large >= 2 * small) {
+        printf("FAIL: the export's memory grows with the number of segments\n");
+        return 1;
+    }
+    printf("PASS\n");
+    return 0;
+}
