@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """K378 parts b and c, by hand: a chunk is short of one copy and the member that owes it is full. Is the copy ever made?
 
-rebuild_place.py ARM [--how down|fill] [--watch 90]      ARM: join | three | raise | free
+rebuild_place.py ARM [--how down|fill] [--watch 90]      ARM: join | three | raise | free | operator [--remedy raise|free]
 Three private members on this host (1 GiB, 1 GiB, --small), one mount; efsd is the plain build. The debt is made by
   down   the small member is filled to 1 MiB below its quota and stopped, 8 MiB are saved on the other two, it comes back and
          its last room fills with the first copies (the order of K378 wave 1798); or
@@ -12,6 +12,11 @@ The mount is unmounted before the watch, so nothing but the rebuild can make a c
   three  nothing changes.                        PASS: every member's status shows the debt in every sample.
   raise  the full member restarts with 1 GiB.    PASS: every copy is made within the watch.
   free   half its quota of whole files is deleted.     PASS: every copy is made within the watch.
+  operator  release note L103 as an operator meets it, on four members, in one run: fill until a save is refused; stop the full
+         member, save 8 files (each call's result is printed), start it again full; a fourth member joins, watch; stop member 1,
+         read; start member 1, read the same files; apply the remedy, --remedy raise (restart with 1 GiB) or free (delete files),
+         and time the status line.  PASS: the remedy makes every copy and every saved file is whole. The debt that the join
+         leaves is printed, not judged: arm join judges it.
 At the end every file whose fsync() returned 0 is read on a fresh mount, then again with member 1 stopped.
 Needs EFS_STORE_ROOT, TMPDIR (and EFS_MOUNT_ROOT on fcstor) and EFS_EVIDENCE_PORTS. Keeps its stores and logs.
 Exit 0 PASS, 1 FAIL (RED), 3 NOTRUN (no debt could be made)."""
@@ -22,7 +27,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'tests'))
 import k33_daemons as k   # noqa: E402
 
 ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-ap.add_argument('arm', choices=('join', 'three', 'raise', 'free'))
+ap.add_argument('arm', choices=('join', 'three', 'raise', 'free', 'operator'))
+ap.add_argument('--remedy', choices=('raise', 'free'), default='raise')
 ap.add_argument('--how', choices=('down', 'fill'), default='down')
 ap.add_argument('--small', type=int, default=16, help='quota of the member that fills, MiB')
 ap.add_argument('--watch', type=int, default=90)
@@ -127,6 +133,104 @@ def make_debt():
     return wait_debt([1, 2, 3], 60)
 
 
+def lines(i, when):
+    """The protection lines of one member's status, as an operator sees them."""
+    for x in k.mgmt(env, 'status', c.ep(i))[1].splitlines():
+        if re.match(r'\s*(Degraded chunks|Protection):', x):
+            say(f'status, {when}: {x.strip()}')
+
+
+def delete_some(name):
+    m = k.Mount(c, 1, name)
+    gone = [x for x in sorted(saved) if not x.startswith('away-')][:a.small]   # never the short files themselves
+    for x in gone:
+        os.unlink(m.path / 'd' / x)
+        del saved[x]
+    m.close()
+    say(f'deleted {len(gone)} files')
+
+
+def operator():
+    m = k.Mount(c, 1, 'fill')
+    d = m.path / 'd'
+    d.mkdir()
+    for n in range(4 * a.small):
+        t, r = time.time(), save(d, f'before-{n}')
+        if r:
+            say(f'step 1: before-{n}: {r[0]}() failed, {r[1]}, after {time.time() - t:.1f} s; {n} files saved; used', look(1)[2])
+            break
+    else:
+        raise AssertionError('no save was refused')
+    say('degraded while member 3 is full and up:', look(1)[0])
+    c.stop(FULL)
+    for n in range(8):
+        r = save(d, f'away-{n}')
+        say(f'step 2, member 3 stopped: away-{n}: ' + (f'{r[0]}() failed, {r[1]}' if r else 'write=1048576 fsync=0 close=0'))
+        assert r is None
+    try:
+        m.close()
+    except AssertionError as e:
+        say('unmount:', str(e)[:200])
+    say(f'unmount: efs-fuse exit {m.p.returncode}')
+    acks = re.findall(r'ino=(\d+) chunk=\d+: degraded acknowledgement.*', m.text())
+    first = re.search(r'put_fragments .*degraded acknowledgement.*', m.text())
+    say(f'mount log: {len(acks)} degraded acknowledgements by inode', {x: acks.count(x) for x in sorted(set(acks))}, '; first:', first and first[0][:260])
+    c.restart(FULL, quota=f'{a.small}M')
+    c.wait_members([1, 2, 3], 3)
+    debt = wait_debt([1, 2, 3], 60)
+    if not debt:
+        say('NOTRUN: no debt', look(1), logs([1, 2, 3]))
+        raise SystemExit(3)
+    lines(1, 'step 3, member 3 back and full')
+    ids = [1, 2, 3, 4]
+    c.start(4, join=1)
+    c.wait_members(ids, 4)
+    bad0, good0 = logs(ids)
+    time.sleep(a.watch)
+    bad, good = logs(ids)
+    say(f'step 4: {a.watch} s after member 4 joined: degraded {look(1)[0]}, copies made', {x: n - good0.get(x, 0) for x, n in good.items() if n > good0.get(x, 0)} or 0,
+        ', refused PUTs', {x: n - bad0.get(x, 0) for x, n in bad.items() if n > bad0.get(x, 0)}, ', used', look(1)[2])
+    c.stop(1)
+    m = k.Mount(c, 2, 'one-down')
+    eio = read_back(m, 'member 1 stopped')
+    m.close()
+    c.restart(1)
+    c.wait_members(ids, 4)
+    m = k.Mount(c, 2, 'one-back')
+    whole = read_back(m, f'member 1 up again, copies still missing ({look(2)[0]} chunks)')
+    m.close()
+    for i in ids:
+        lines(i, f'before the remedy, asked at member {i}')
+    t = time.time()
+    if a.remedy == 'raise':
+        c.stop(FULL)
+        c.restart(FULL)
+        say(f'step 5: member 3 stopped and started in {time.time() - t:.1f} s; its command:', re.findall(r'==== start \S+ (.*)', c.log(FULL))[-1][:400])
+    else:
+        delete_some('rm')
+    while time.time() - t < 120:
+        seen = [look(i) for i in ids]
+        if all(x[0] == 0 and x[1] == 'full' for x in seen):
+            break
+        time.sleep(0.5)
+    took = time.time() - t
+    for i in ids:
+        lines(i, f'{took:.1f} s after the remedy began, asked at member {i}')
+    ok = all(x[0] == 0 and x[1] == 'full' for x in seen)
+    say('copies made by member, whole run:', logs(ids)[1], '; used', look(1)[2])
+    m = k.Mount(c, 2, 'after')
+    whole += read_back(m, 'after the remedy, all members up')
+    m.close()
+    c.stop(1)
+    m = k.Mount(c, 2, 'after-one-down')
+    whole += read_back(m, 'after the remedy, member 1 stopped')
+    m.close()
+    ok = ok and not whole
+    say(f'{"PASS" if ok else "FAIL (RED)"} operator remedy={a.remedy}: debt {debt}; {len(eio)} files unavailable while member 1 was stopped; '
+        + (f'all copies made {took:.1f} s after the remedy began' if ok else 'NOT whole or copies NOT made'))
+    return 0 if ok else 1
+
+
 def read_back(m, what):
     def one(name):
         try:
@@ -147,6 +251,9 @@ try:
     c.wait_members([1, 2, 3], 3)
     for i in (1, 2, 3):
         c.wait_log(i, r'raft-host: formed: 3 members')
+    if a.arm == 'operator':
+        rc = operator()
+        raise SystemExit(rc)
     debt = make_debt()
     if not debt:
         say('NOTRUN: no degraded chunk with a refusal for want of room; status', look(1), 'log', logs([1, 2, 3]))
@@ -162,13 +269,7 @@ try:
         c.restart(FULL)
         c.wait_members(ids, 3)
     elif a.arm == 'free':
-        m = k.Mount(c, 1, 'rm')
-        gone = [x for x in sorted(saved) if not x.startswith('away-')][:a.small]   # never the short files themselves
-        for name in gone:
-            os.unlink(m.path / 'd' / name)
-            del saved[name]
-        m.close()
-        say(f'deleted {len(gone)} files')
+        delete_some('rm')
     bad0, good0 = logs(ids)
     t1, hidden, done = time.time(), 0, None
     while time.time() - t1 < a.watch:
