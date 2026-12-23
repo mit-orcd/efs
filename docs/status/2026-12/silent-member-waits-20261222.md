@@ -623,3 +623,29 @@ Every stripe of those 60 s has two copies, on base as with K387. The third is ma
 
 Four members, member 2 full (`k387_one_full_cell.py four`), three rounds: no failed call, no degraded acknowledgement; the fragment goes to the fourth member.
 
+
+## One connection to a member (K387, Dec 23): `write()` + `fsync()` returns `EIO`
+
+**One kept connection a member is not enough today.** POSIX would have the calls succeed; they return `EIO` and nothing is
+acknowledged as durable.
+
+- Cell: `tests/test_k484_mount_full.py late` (3 members on one host behind a proxy each, TCP, fstor007), with a 40 s
+  idle first; 4 MiB `write()`, `fsync()`, `close()`. Private builds with a connection trace, never committed; control
+  arms cap the pool at 1 (private switch) and leave every dial open.
+- Head `09941ab80ad8` + `a71367be081f` + K484 `023dceba1`, every member closing new dials: `EIO` 5 of 5, 241-329 s.
+- Same head, control (1 connection, dials open): `EIO` 2 of 2, 165 and 337 s.
+- Base `406d747d0d09` + `a71367be081f`, control: `EIO` 5 of 5, 184-320 s. So the defect is older than K387. (Base with
+  every dial closed fails another way: `write()` `EIO` at 30 s, the members taken for silent.)
+- Cause: the delegation watcher's long poll (message 95, parks 900 ms) holds the member's only connection and takes it
+  again at once; waiting callers are not served in turn. In one head control run it held connections for 403 s summed
+  over the three members, the PUTs for 15 s; every slot dump at a checkout deadline showed message 95. A PUT's checkout
+  runs out its 5 s.
+- Why a call outlives 30 s without progress: each new series of PUT attempts begins its own wait and its own 4
+  attempts (10 s each, two checkouts in turn); an unscoped `fsync()` or `close()` flush has no clock of its own. In the
+  head control run `fsync()` took 76 s and `close()`'s flush 69 s.
+
+Also not shown: the warm-cache proof runs do not show the reap rule (keep the last connection); head and prior head both
+count 0 two-copy writes there. Only the unit `test_node_waiter_cut.py full_flush` is red without it.
+
+Reproduce: build the arm, then `python3 tests/test_k484_mount_full.py late` with `EFS_STORE_ROOT` set; the idle, the
+pool cap and the trace are private edits (pool: `pool_size()` returns 1).
