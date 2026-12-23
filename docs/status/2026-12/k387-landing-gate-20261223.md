@@ -99,6 +99,8 @@ the two count from different instants (member started, member listening).
 
 ## Reproduce
 
+Scripts: `scripts/evidence/k387/twelve_conn_cell.py`, `scripts/evidence/k387/limit_restart_cell.py`, `scripts/evidence/k387/landing/env.sh`, `scripts/evidence/k387/landing/cells.sh`, `scripts/evidence/k387/landing/conn12.sh`, `scripts/evidence/k387/landing/k106.sh`, `scripts/evidence/k387/landing/k36.sh`, `scripts/evidence/k387/landing/make_cells.py`, `scripts/evidence/k387/landing/rt.sh`, `scripts/evidence/k387/landing/rtpatch.sh`, `scripts/evidence/k387/landing/rtsum.py`.
+
 Build both commits in their own trees with `make all tests/faults/efsd` (and `tests/faults/fullwait-client`,
 `tests/live/k201_committed_read` for the lists). The drivers are in `scripts/evidence/k387/landing/`; `env.sh` names the
 tree and store paths, change them there and at the top of each script. All run from a screen under a tracker hold.
