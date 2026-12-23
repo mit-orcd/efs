@@ -10,9 +10,10 @@ from multiprocessing import get_context
 
 OLD, NEW = 'd6c2a095ec2a', os.environ.get('CELL_NEW', 'a3cb44c19')   # the first seven cells ran with 5d9f52c40
 HOME = os.path.expanduser('~/orcd/scratch/efs')
-W = HOME + '/compat101'
-RUN = '/data1/13/compat101'
-MNT = '/tmp/efs/mounts/compat101'
+SUF = os.environ.get('CELL_SUF', 'compat101')                    # trees are <commit>-<SUF>
+W = os.environ.get('CELL_W', HOME + '/compat101')
+RUN = os.environ.get('CELL_RUN', '/data1/13/compat101')
+MNT = os.environ.get('CELL_MNT', '/tmp/efs/mounts/compat101')
 ADDR, PORTS = os.environ.get('CELL_ADDR', '10.1.223.57'), (23601, 23602, 23603)
 MIR = RUN + '/mirror'
 MAN = W + '/manifest.json'
@@ -33,7 +34,7 @@ def check(ok, what):
 
 
 def sh(ver, *cmd, timeout=150, env=None):
-    p = subprocess.run(cmd, cwd='%s/%s-compat101' % (HOME, ver), env=env or ENV, stdin=subprocess.DEVNULL, timeout=timeout,
+    p = subprocess.run(cmd, cwd='%s/%s-%s' % (HOME, ver, SUF), env=env or ENV, stdin=subprocess.DEVNULL, timeout=timeout,
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True, start_new_session=True)
     return p.returncode, p.stdout
 
@@ -272,10 +273,12 @@ def copy(name, src='base'):
     if bad:
         return
     os.mkdir('%s/%s' % (RUN, name))
-    ps = [subprocess.Popen(['cp', '-a', '%s/%s/s%d' % (RUN, src, i), '%s/%s/' % (RUN, name)]) for i in (1, 2, 3)]
+    ps = []                                                # not the source's log/: the copy's logs start empty, with no pid
+    for i in (1, 2, 3):
+        os.mkdir('%s/%s/s%d' % (RUN, name, i))
+        ps += [subprocess.Popen(['cp', '-a', '%s/%s/s%d/%s' % (RUN, src, i, x), '%s/%s/s%d/' % (RUN, name, i)])
+               for x in os.listdir('%s/%s/s%d' % (RUN, src, i)) if x != 'log']
     check(all([p.wait() == 0 for p in ps]), 'stores of %s copied to %s' % (src, name))
-    for i in (1, 2, 3):                                    # the copy's logs start empty; no pid of the source
-        shutil.rmtree(roots(name, i - 1)[0] + '/log')
 
 
 def opened(ver, client, cell):
@@ -1039,12 +1042,164 @@ def cell_mid(cell='mid'):
     say('image files on disk at the end:', images(cell))
 
 
+# --- the refusals the 1.0.1 cut asks for, and a 1.0 cluster taken over whole -------------------------------------------
+
+def stores(cell):
+    """{member: {file: (size, mtime_ns)}} of the cell's three stores, server logs included."""
+    out = {}
+    for i in range(3):
+        root, f = roots(cell, i)[0], {}
+        for d, _, fs in os.walk(root):
+            for x in fs:
+                try:
+                    st = os.lstat(os.path.join(d, x))
+                    f[os.path.relpath(os.path.join(d, x), root)] = (st.st_size, st.st_mtime_ns)
+                except OSError:
+                    pass
+        out[i] = f
+    return out
+
+
+def changes(what, a, b, members=(0, 1, 2)):
+    """Every changed file outside log/ by name; returns how many there were."""
+    total = 0
+    for i in members:
+        d = ['%s %s -> %s' % (k, a[i].get(k, ('new',))[0], b[i].get(k, ('gone',))[0]) for k in sorted(set(a[i]) | set(b[i]))
+             if a[i].get(k) != b[i].get(k)]
+        kept = [x for x in d if not x.startswith('log/')]
+        say('   %s s%d: %d files; changed outside log/ %d, under log/ %d' % (what, i + 1, len(b[i]), len(kept), len(d) - len(kept)))
+        for x in kept:
+            say('      ', x)
+        total += len(kept)
+    return total
+
+
+def loglines(cell, at=None):
+    """Sizes of every server log, or with them the lines written since."""
+    if at is None:
+        return {os.path.join(d, x): os.path.getsize(os.path.join(d, x)) for i in range(3)
+                for d, _, fs in os.walk(roots(cell, i)[0] + '/log') for x in fs}
+    for p, n in sorted(loglines(cell).items()):
+        with open(p, errors='replace') as f:
+            f.seek(at.get(p, 0))
+            new = f.read().splitlines()
+        hit = [x for x in new if 'refus' in x or 'declar' in x or 'protocol' in x]
+        say('   log %s: %d new lines, %d about the declaration' % (os.path.relpath(p, RUN), len(new), len(hit)))
+        for x in hit[:3]:
+            say('      ', x[:400])
+
+
+def state(ver, members=(0, 1, 2)):
+    r = {'s%d' % (k + 1): raft(ver, k) for k in members}
+    for g in ('0', '2'):
+        r['kvdigest %s' % g] = [sh(ver, './efs-mgmt', 'kvdigest', '%s:%d' % (ADDR, PORTS[k]), g, timeout=30)[1].strip()[:200] for k in members]
+    return r
+
+
+def refused_mount(cli, name, cell):
+    """One mount that has to fail: efs-fuse in the foreground for its own exit code, client.sh for what the script says."""
+    m = '%s/%s' % (MNT, name)
+    os.makedirs(m, exist_ok=True)
+    try:
+        rc, out = sh(cli, './efs-fuse', '%s:%d' % (ADDR, PORTS[0]), m, '-f', timeout=90)
+    except subprocess.TimeoutExpired:
+        rc, out = None, 'still running after 90 s'
+    return rc, out, os.path.ismount(m)
+
+
+def cell_refuse(cell, srv, cli):
+    """Ten mounts by a cli binary on srv servers, on a copy of the 1.0-made stores."""
+    if not up(srv, cell):
+        return
+    time.sleep(30)
+    s0, st0 = stores(cell), state(srv)
+    time.sleep(20)
+    s1, at = stores(cell), loglines(cell)
+    t, got = time.time(), [refused_mount(cli, 'r%d' % k, cell) for k in range(10)]
+    s2, secs = stores(cell), time.time() - t
+    say('[%s mount, %s servers] ten attempts in %.1f s; exit codes %s' % (cli, srv, secs, [g[0] for g in got]))
+    print('----- what efs-fuse printed, attempt 1\n%s-----' % got[0][1], flush=True)
+    check(all(g[0] not in (0, None) and not g[2] for g in got), 'every attempt failed and nothing is mounted')
+    changes('control, 20 s without a mount:', s0, s1)
+    changes('the %.0f s of the ten attempts:' % secs, s1, s2)
+    loglines(cell, at)
+    st1 = state(srv)
+    say('raft and kvdigest before:', st0)
+    say('raft and kvdigest after: ', st1)
+    m = '%s/sh' % MNT
+    rc, out = sh(cli, './scripts/client.sh', '%s:%d' % (ADDR, PORTS[0]), m, env=dict(ENV, EFS_FUSE_LOG='%s/fuse-%s-sh.log' % (W, cell)))
+    say('client.sh exit code %d, mounted %s' % (rc, os.path.ismount(m)))
+    print('----- what client.sh printed\n%s-----' % out[-3000:], flush=True)
+    check(rc != 0 and not os.path.ismount(m), 'client.sh fails and nothing is mounted')
+    down(srv, cell)
+
+
+def cell_joiner(cell):
+    """A 1.0 server started while the two others of its cluster run the new build, a new mount writing through it."""
+    if not check(all([server(NEW, cell, i) == 0 for i in (0, 1)]), '[%s] s1 and s2 start on %s' % (NEW, cell)):
+        return
+    time.sleep(30)
+    m = mount(NEW, cell=cell)
+    if not m:
+        return
+    put(m, 'finish-mix-first', b'z' * 5000, sync=True)
+    s0 = stores(cell)
+    time.sleep(20)
+    s1, at = stores(cell), loglines(cell)
+    changes('control, 20 s with two members and an idle mount:', s0, s1, (0, 1, 2))
+    rc, out = sh(OLD, './scripts/server.sh', '%s:%d' % (ADDR, PORTS[2]), roots(cell, 2)[0] + ':500G', '--discovery-port', '0')
+    mine = lambda: [p for p in pids(cell) if ('%s/s3\0' % cell).encode() in open('/proc/%d/cmdline' % p, 'rb').read()
+                    or ('%s/s3:' % cell).encode() in open('/proc/%d/cmdline' % p, 'rb').read()]
+    say('[%s] server.sh start of s3: exit code %d, s3 efsd alive: %d' % (OLD, rc, len(mine())))
+    print('----- what server.sh printed\n%s-----' % out, flush=True)
+    r0 = raft(OLD, 2) if mine() else None
+    time.sleep(30)
+    s2 = stores(cell)
+    say('30 s later s3 efsd alive: %d; s3 raft at start %s, 30 s later %s' % (len(mine()), r0, raft(OLD, 2) if mine() else None))
+    changes('30 s with the 1.0 member:', s1, s2, (0, 1, 2))
+    loglines(cell, at)
+    say('s1/s2:', state(NEW, (0, 1)))
+    say('s3 status from its own build:', raft(OLD, 2) if mine() else None)
+    for n in range(20):
+        put(m, 'finish-mix-%d' % n, b'z' * 5000, sync=True)
+    check(all(open('%s/finish-mix-%d' % (m, n), 'rb').read() == b'z' * 5000 for n in range(20)), 'a mount made before the 1.0 member started writes, fsyncs and reads')
+    s3 = stores(cell)
+    changes('s3 while s1 and s2 took 20 files:', s2, s3, (2,))
+    rc, out, up_ = refused_mount(NEW, 'joiner', cell)
+    say('a mount STARTED while the 1.0 member is up: exit code %s, mounted %s' % (rc, up_))
+    print('----- what it printed\n%s-----' % out[-3000:], flush=True)
+    if up_:
+        umount(NEW, 'joiner')
+    umount(NEW)
+    stop_server(OLD, cell, 2), stop_server(NEW, cell, 0), stop_server(NEW, cell, 1)
+    cell_finish(cell)                                      # all three on the new build: does s3 catch up?
+
+
+def cell_dnew(cell):
+    """The 1.0-made stores under the new build: plain starts, no init."""
+    snapshot_mirror(cell)
+    m = opened(NEW, NEW, cell)
+    if not m:
+        return
+    work(m, 'devel', 60)
+    mirror_check('[new] after new writes', m)
+    umount(NEW)
+    down(NEW, cell)
+    if not up(NEW, cell):
+        return
+    m = mount(NEW, cell=cell)
+    mirror_check('[new] after writes, unlink and restart', m)
+    umount(NEW)
+    down(NEW, cell)
+
+
 step, args = sys.argv[1], sys.argv[2:]
 if step.startswith('m') or args[:1] and args[0].startswith('m'):
     MIR, MAN, NSMALL = RUN + '/mirror-m', W + '/manifest-m.json', 120
 try:
     {'populate': populate, 'mpopulate': lambda: populate('mbase'), 'mclean': lambda: cell_mclean(*args), 'mkill': lambda: cell_mkill(*args), 'mstat': lambda: cell_mstat(*args), 'mid': lambda: cell_mid(*args), 'copy': lambda: copy(*args), 'a': cell_a, 'b': cell_b, 'c2': cell_c2, 'd': cell_d, 'snap': cell_snap, 'rev': cell_rev, 'finish': lambda: cell_finish(*args), 'down': all_down,
-     'control': lambda: (opened(OLD, OLD, 'control') and umount(OLD), down(OLD, 'control'))}[step]()
+     'refuse': lambda: cell_refuse(args[0], {'old': OLD, 'new': NEW}[args[1]], {'old': OLD, 'new': NEW}[args[2]]),
+     'joiner': lambda: cell_joiner(*args), 'dnew': lambda: cell_dnew(*args), 'control': lambda: (opened(OLD, OLD, 'control') and umount(OLD), down(OLD, 'control'))}[step]()
 except Exception as e:
     import traceback
     traceback.print_exc()
