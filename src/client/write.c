@@ -6629,10 +6629,15 @@ static int dcache_put_now(efs_ino_t ino, uint32_t ci, const uint8_t *chunk,
 /* K474: the bytes of an entry's data[] this client wrote, one bit a byte, so that no pattern of small writes ever
  * collapses the record. A flush merges them onto a fresh base. The record is charged to the pool (its hard bound) and not
  * to the dirty bytes: counted there it made reclaim start an eighth of the data earlier. */
-#define DCACHE_OWN_BYTES (EFS_CHUNK_SIZE / 8)
-#define DCACHE_OWN_WORDS (DCACHE_OWN_BYTES / 8)
+/* The record is two maps: `own`, then `since` (K501): the own bytes written since a snapshot taken with nothing
+ * outstanding. A "stored" answer keeps only those.
+ * shortcut: one `since` per entry, not one per snapshot: with a second object outstanding throughout, a STALE replay
+ * can lay bytes an earlier answer stored; a set per snapshot closes it (1.2). */
+#define DCACHE_OWN_WORDS (EFS_CHUNK_SIZE / 64)
+#define DCACHE_OWN_BYTES (2 * 8 * DCACHE_OWN_WORDS)
+#define DCACHE_OWN_SINCE(own) ((own) + DCACHE_OWN_WORDS)
 /* A flush, a snapshot and a replay copy the record onto their stack (none of the three is entered under another). */
-_Static_assert(DCACHE_OWN_BYTES <= 16 * 1024, "a larger chunk needs the record copies off the thread stacks");
+_Static_assert(8 * DCACHE_OWN_WORDS <= 16 * 1024, "a larger chunk needs the record copies off the thread stacks");
 struct dcache_ent {
     /* Optional D25 state; legacy entries leave this NULL. Slot lock owns it. */
     struct efs_writer_state *writer;
@@ -6823,10 +6828,18 @@ static struct dcache_ent *dcache_find_meta(uint32_t s, efs_ino_t ino, uint32_t c
  * 8/40 files NUL tail, warm read fine, Sep 20). */
 static uint64_t g_dcache_seq;
 
+/* K501: nothing of an earlier snapshot is still to be answered, so `since` begins at the next one. */
+static void dcache_since_reset(struct dcache_ent *e)
+{
+    if (e->own && !e->unheard && !e->snapshots && e->object_gen == e->committed_object)
+        memset(DCACHE_OWN_SINCE(e->own), 0, 8 * DCACHE_OWN_WORDS);
+}
+
 static uint64_t dcache_seq_next(struct dcache_ent *e)
 {
     uint64_t s = __atomic_add_fetch(&g_dcache_seq, 1, __ATOMIC_RELAXED);
 
+    dcache_since_reset(e);
     e->snap_seq = s;
     return s;
 }
@@ -8483,8 +8496,10 @@ static void dcache_add_range(struct dcache_ent *e, uint32_t off, uint32_t len)
     uint32_t end = off + len;
     if (end > e->wend)
         e->wend = end;
-    if (e->own) /* a partial write took the record first */
+    if (e->own) { /* a partial write took the record first */
         dcache_own_mark(e->own, off, len, 1);
+        dcache_own_mark(DCACHE_OWN_SINCE(e->own), off, len, 1);
+    }
 }
 
 /* K274: a lazy entry holds zeros outside its one range. A piece that touches or overlaps that range keeps it one
@@ -9442,7 +9457,7 @@ static int dcache_cut_at_lost(struct dcache_ent *e, uint32_t s)
         e->whole_seq = 0;
         if (e->own || (e->own = dcache_own_new(e->len))) {
             if (all)
-                dcache_own_mark(e->own, 0, cut, 1);
+                dcache_own_mark(e->own, 0, cut, 1), dcache_own_mark(DCACHE_OWN_SINCE(e->own), 0, cut, 1);
         } else { /* no record says which part is this mount's: none of it is stored */
             efs_client_lost_note(e->ino, base, base + cut);
             wb_error_record_lost(e->ino);
@@ -9453,6 +9468,7 @@ static int dcache_cut_at_lost(struct dcache_ent *e, uint32_t s)
         for (uint32_t pos = cut; dcache_run(e->own, e->len, pos, &a, &n); pos = a + n)
             memset(e->data + a, 0, n);
         dcache_own_mark(e->own, cut, e->len - cut, 0);
+        dcache_own_mark(DCACHE_OWN_SINCE(e->own), cut, e->len - cut, 0);
         left |= dcache_run(e->own, e->len, 0, &a, &n);
     }
     e->wend = cut;
@@ -9564,7 +9580,7 @@ static int dcache_steal_dirty_budgeted(efs_ino_t ino, uint32_t ci, uint8_t **cop
     uint64_t own_copy[DCACHE_OWN_WORDS];
     const uint64_t *own = NULL;
     if (e->own) {
-        memcpy(own_copy, e->own, DCACHE_OWN_BYTES);
+        memcpy(own_copy, e->own, sizeof(own_copy));
         own = own_copy;
     }
     *seq_out = dcache_seq_next(e);
@@ -10080,7 +10096,7 @@ static int dcache_flush_slot_inner_budgeted(uint32_t s, efs_ino_t only_ino, int 
         uint64_t own_copy[DCACHE_OWN_WORDS];
         const uint64_t *own = NULL;
         if (e->own) {
-            memcpy(own_copy, e->own, DCACHE_OWN_BYTES);
+            memcpy(own_copy, e->own, sizeof(own_copy));
             own = own_copy;
         }
         uint64_t seq = dcache_seq_next(e);
@@ -12062,6 +12078,8 @@ static int dcache_note_committed(efs_ino_t ino, uint32_t ci, uint64_t gen,
             e->committed_object = object_gen;
             e->committed_seq = object_seq;
         }
+        /* K501: the answered object holds what was written before its snapshot: only the later bytes stay own. */
+        int answered = hit || (object_gen && e->unheard == object_gen);
         /* K225: an accepted image at or after the unheard one rests on it, so it needs no verdict of its own. */
         if (e->unheard && (object_gen == e->unheard ||
                            (gen && gen == object_gen && object_seq >= e->unheard_seq)))
@@ -12070,6 +12088,8 @@ static int dcache_note_committed(efs_ino_t ino, uint32_t ci, uint64_t gen,
         int whole_ended = e->whole_seq && object_seq >= e->whole_seq;
         if (whole_ended)
             e->whole_seq = 0;
+        if (answered && e->own && !e->whole_seq)
+            memcpy(e->own, DCACHE_OWN_SINCE(e->own), 8 * DCACHE_OWN_WORDS);
         /* This object's ranges are committed. A later pwrite must record
          * only its own bytes: keeping the previous span made a STALE
          * replay paint the old image over a peer's exclusive range
@@ -12890,7 +12910,7 @@ static int dcache_replay_stale_ex_budgeted(efs_ino_t ino, uint32_t ci, int absen
     uint64_t own_copy[DCACHE_OWN_WORDS];
     const uint64_t *own = NULL;
     if (e->own) {
-        memcpy(own_copy, e->own, DCACHE_OWN_BYTES);
+        memcpy(own_copy, e->own, sizeof(own_copy));
         own = own_copy;
     }
     int alloc_rc;

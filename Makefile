@@ -539,6 +539,8 @@ test-wb-runtime:
 	python3 tests/test_k508_putback_sites.py
 	python3 tests/test_k508_cut_unconditional.py
 	python3 tests/test_k500_stuck_whole.py
+	python3 tests/test_k501_after_answer.py
+	python3 tests/test_k497_superseded_stale.py
 	python3 tests/test_k459_late_write_unit.py
 	python3 tests/test_k459_lost_end_unit.py
 	python3 tests/test_k459_inval_unit.py
