@@ -42,6 +42,7 @@ __thread efs_ino_t efs_client_strict_ino;
 static int read_open_view(efs_ino_t i,uint64_t o,size_t n,struct efs_inode *r,int *l)
 {(void)i;(void)o;(void)n;(void)r;*l=0;abort();return EFS_ERR_IO;}
 static uint32_t data_chunk_size(void){return 131072;}
+#define READ_CHANGED 2
 int efs_chunk_size_valid(uint32_t cs){return cs==131072;}
 int efs_client_size_catch_up(efs_ino_t i, uint64_t at, int *grew) { (void)i; (void)at; (void)grew; abort(); }
 ''' + helper + r'''

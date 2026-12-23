@@ -918,6 +918,9 @@ int efs_dcache_copy(efs_ino_t ino, uint32_t ci, uint32_t off,
 /* Same, but only unpublished dirty ranges (not have_base=1). Unlink-open
  * ghosts and size-0 stubs use this so a published cached chunk cannot
  * outrun inode.size under FOPEN_DIRECT_IO. */
+/* K473: efs_dcache_copy's test without the copy: 0 it would serve; -1, and *mark = put_win_mark() at the miss. */
+int efs_dcache_probe_mark(efs_ino_t ino, uint32_t ci, uint32_t off,
+                          uint32_t len, uint64_t *mark);
 int efs_dcache_copy_unpub(efs_ino_t ino, uint32_t ci, uint32_t off,
                           uint8_t *dst, uint32_t len);
 /* have_base image with no generation check. Only for an inode row that

@@ -79,7 +79,10 @@ int efs_export_get_chunk(struct efs_export*e,efs_ino_t i,uint32_t ci,struct efs_
  if(r){memset(r,0,sizeof(*r));r->ino=i;r->chunk_index=ci;r->generation=map[ci].gen;r->read_view.count=map[ci].view;r->read_view.fence_epoch=map[ci].fence;}return EFS_OK;}
 int efs_dcache_copy_unpub(efs_ino_t i,uint32_t c,uint32_t o,uint8_t*p,uint32_t n){(void)i;(void)c;(void)o;(void)p;(void)n;return -1;}
 int efs_dcache_copy_kept(efs_ino_t i,uint32_t c,uint32_t o,uint8_t*p,uint32_t n){(void)i;(void)c;(void)o;(void)p;(void)n;return -1;}
-int efs_dcache_put_win_wait(efs_ino_t i,uint32_t cs,uint64_t o,uint64_t n){(void)i;(void)cs;(void)o;(void)n;return 0;}
+static int read_wait_misses(efs_ino_t i,uint64_t o,size_t n){(void)i;(void)o;(void)n;return 0;} /* test_k473_read_path.py */
+static __attribute__((unused)) int read_lost_fetch(efs_ino_t i,uint32_t c,int rc,uint64_t k){(void)i;(void)c;(void)rc;(void)k;return 0;}
+static uint64_t rdcache_map_gen(efs_ino_t i,uint32_t c){(void)i;(void)c;return 0;}
+#define READ_CHANGED 2
 int efs_client_ino_has_unpublished_data(efs_ino_t i){(void)i;return unpub;}
 void efs_client_map_opened(efs_ino_t i){(void)i;fenced++;fresh=size_fresh=0;}
 int efs_client_map_fresh(efs_ino_t i,uint32_t a,uint32_t b){(void)i;assert(a<b);return a==SIZE_ASKED_CI?size_fresh:fresh;}
@@ -289,6 +292,7 @@ static uint64_t efs_chunk_read_key(const struct efs_chunk_entry*e){return e->key
 static int rdcache_acquire(efs_ino_t i,uint32_t c,uint8_t*d,uint32_t n,uint64_t*p){(void)i;(void)c;(void)d;(void)n;if(!acq)*p=hit_published;return acq;}
 static uint64_t rdcache_map_gen(efs_ino_t i,uint32_t c){(void)i;(void)c;return 7;}
 static int overlay_chunk_deltas_ce(efs_ino_t i,uint32_t c,uint8_t*b,uint32_t n,const struct efs_chunk_entry*e){(void)i;(void)c;(void)b;(void)n;(void)e;repaints++;return EFS_OK;}
+static int t_reader_fetch;
 static uint64_t discards;static int discard_at,invalidations; /* K217: 1 cached bytes discarded during the overlay, 2 during the store */
 static uint64_t efs_dcache_discards(void){return discards;}
 static int efs_dcache_overlay(efs_ino_t i,uint32_t c,uint8_t*b,uint32_t n){(void)i;(void)c;(void)b;(void)n;if(discard_at==1)discards++;return own;}

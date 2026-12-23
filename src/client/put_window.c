@@ -182,9 +182,18 @@ int put_win_wait(efs_ino_t ino, unsigned max_ms)
     return put_win_wait_range(ino, 0, UINT32_MAX, max_ms);
 }
 
-/* K249: the windows of chunk ci of ino open now; one opened later neither keeps it waiting nor renews it. Bounds as
- * put_win_wait_range. */
-int put_win_wait_ci_open(efs_ino_t ino, uint32_t ci, unsigned max_ms)
+/* The windows of chunk ci of ino opened up to now have an order no greater than this. */
+uint64_t put_win_mark(void)
+{
+    pthread_mutex_lock(&put_win_mu);
+    const uint64_t mark = put_win_order;
+    pthread_mutex_unlock(&put_win_mu);
+    return mark;
+}
+
+/* K249, K473: the windows of chunk ci of ino opened up to mark; one opened later neither keeps it waiting nor renews
+ * it. Bounds as put_win_wait_range. */
+int put_win_wait_ci_mark(efs_ino_t ino, uint32_t ci, uint64_t entry, unsigned max_ms)
 {
     const uint64_t end = efs_wait_current() ? 0 : efs_wait_now_ms() + max_ms;
     struct efs_wait wait;
@@ -193,7 +202,6 @@ int put_win_wait_ci_open(efs_ino_t ino, uint32_t ci, unsigned max_ms)
     int rc = 0;
 
     pthread_mutex_lock(&put_win_mu);
-    const uint64_t entry = put_win_order;
     efs_wait_begin(&wait);
     for (;;) {
         efs_progress_set(&holders, &put_win_cv);
@@ -217,6 +225,24 @@ int put_win_wait_ci_open(efs_ino_t ino, uint32_t ci, unsigned max_ms)
     efs_wait_end(&wait, &holders);
     pthread_mutex_unlock(&put_win_mu);
     return rc;
+}
+
+int put_win_wait_ci_open(efs_ino_t ino, uint32_t ci, unsigned max_ms)
+{
+    return put_win_wait_ci_mark(ino, ci, put_win_mark(), max_ms);
+}
+
+int put_win_open_in(efs_ino_t ino, uint32_t ci0, uint32_t ci_last)
+{
+    int open = 0;
+
+    if (!__atomic_load_n(&put_win_total, __ATOMIC_ACQUIRE))
+        return 0;
+    pthread_mutex_lock(&put_win_mu);
+    for (const struct put_win *w = put_wins; w && !open; w = w->next)
+        open = w->ino == ino && w->ci >= ci0 && w->ci <= ci_last;
+    pthread_mutex_unlock(&put_win_mu);
+    return open;
 }
 
 /* K249: the PUT of snapshot seq of (ino, ci) returned OK: its record, if it made one, is marked (dcache_put_now). */
@@ -483,16 +509,9 @@ void put_win_failed(efs_ino_t ino, uint32_t ci)
     pthread_mutex_unlock(&put_win_mu);
 }
 
-/* Read side of the window. A full-image PUT steals the dcache body
- * (snap-steal-full) and the local chunk map names the object only after
- * the PUT lands, so until then the chunk is in no place a reader looks:
- * dcache_copy misses, the map has no row, and the read is a "hole" of
- * zeros (posix writev_readv_chunk_straddle, Oct 1 07:30Z: W30 PUTs the
- * completed chunk 0 during the writev; the readv raced it). A reader
- * waits first for the inode's windows of the chunks it reads, at most 8 s
- * and no later than the thread's deadline: D64's wait on progress is for
- * write and close, not read. Lock-free when none is open. Without a chunk
- * size or a length it waits for every chunk. */
+/* The range wait, at most 8 s and no later than the thread's deadline. read() no longer calls it (K473: it waits per
+ * chunk, up to a mark, put_win_wait_ci_mark). shortcut: kept for the tests that pin the ranged wait's bounds; remove
+ * it with them. Lock-free when no window is open. Without a chunk size or a length it waits for every chunk. */
 int efs_dcache_put_win_wait(efs_ino_t ino, uint32_t cs, uint64_t offset,
                             uint64_t size)
 {

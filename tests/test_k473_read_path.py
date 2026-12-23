@@ -33,7 +33,8 @@ code = swap(code, 'int efs_dcache_copy(efs_ino_t i', 'int efs_rdcache_copy(', r'
 static int look(uint32_t ci){return ent[ci].have&&!ent[ci].spans&&(ent[ci].unpub||(map[ci].have&&ent[ci].gen==map[ci].gen));}
 int efs_dcache_copy(efs_ino_t i,uint32_t ci,uint32_t o,uint8_t*p,uint32_t n){(void)i;(void)o;if(!look(ci))return -1;memset(p,ent[ci].byte,n);return 0;}
 ''')
-code = code.replace('int efs_dcache_put_win_wait(efs_ino_t i,uint32_t cs,uint64_t o,uint64_t n){(void)i;(void)cs;(void)o;(void)n;return 0;}\n', '')
+a = code.index('static int read_wait_misses(efs_ino_t i')  # K185's no-window stubs: this file takes the real ones
+code = code[:a] + code[code.index('#define READ_CHANGED 2\n', a) + len('#define READ_CHANGED 2\n'):]
 code = code.replace('#include "client_internal.h"', '#include "client_internal.h"\n#include "put_window.h"\n#include <pthread.h>\n#include <time.h>\n#include <unistd.h>')
 # The worker: the cache, then the map's object. lose: fetches that find the object replaced; landed: its PUT is done.
 code = swap(code, 'static void get_pool_run(', 'static uint64_t put_key;', r'''static int lose, lose_moves, not_landed[4], gap; static pthread_t lander;
@@ -48,7 +49,8 @@ static void get_pool_run(struct chunk_get_job*j,uint32_t n){demand_runs++;for(ui
 
 extra = fn(read, 'int efs_client_read_open(') + fn(read, 'int efs_client_read_refs(')
 if 'static int read_wait_misses(' in read:  # the fix's helpers
-    code_helpers = fn(read, 'static int read_wait_misses(') + fn(read, 'static int read_lost_fetch(')
+    code_helpers = (fn(read, 'static uint64_t rdcache_map_gen(') + fn(read, 'static int read_wait_misses(') +
+                    fn(read, 'static int read_lost_fetch(') + '#define READ_CHANGED 2\n')
     probe = ('int efs_dcache_probe_mark(efs_ino_t i,uint32_t ci,uint32_t o,uint32_t n,uint64_t*mark){(void)i;(void)o;(void)n;'
              'if(look(ci))return 0;*mark=put_win_mark();return -1;}\n')
     code = code.replace('static int client_read_run(', probe + code_helpers + 'static int client_read_run(', 1)
@@ -61,7 +63,8 @@ int efs_dcache_has(efs_ino_t i,uint32_t c){(void)i;return ent[c].have;}
 void*efs_rdcache_pin(efs_ino_t i,uint32_t c,uint32_t n,const uint8_t**d){static uint8_t b[CS];(void)i;(void)c;(void)n;*d=b;return b;}
 void efs_rdcache_unpin(void*p){(void)p;}
 ''' + extra + r'''
-uint64_t efs_net_deadline_ms(void){return 0;}
+static uint64_t deadline;
+uint64_t efs_net_deadline_ms(void){return deadline;}
 void efs_buf_pressure_progress(void){}
 static uint64_t now_ms(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (uint64_t)t.tv_sec*1000+t.tv_nsec/1000000;}
 /* A writer that never pauses: at least one window of (ino, ci) is open while it runs; each is newer than the last. */
@@ -107,6 +110,8 @@ int main(void){
  file();lose=100;CASE("a fetch lost with nothing moving fails",(rc_=ro(0,CS),ok=rc_!=0&&!got));
  /* another mount wrote: the map is pulled before the cache is asked, so the held old image is not served */
  file();ent[0].have=1;ent[0].byte=10;ent[0].gen=10;srv.gen[0]=50;fresh=0;map[0].have=0;CASE("another mount's write is not hidden",(rc_=ro(0,CS),ok=!rc_&&all(0,CS,50)));
+ /* a PUT that never ends: the read fails at its bound, no zeros and no stale bytes */
+ file();put_win_open(ino,0,1);deadline=now_ms()+100;CASE("a window that never closes fails the read",(rc_=ro(0,CS),ok=rc_!=0&&!got));deadline=0;put_win_close(ino,0);
  /* zero-copy: never waits and never fails beside a window; the copy path takes over */
  struct efs_read_ref refs[2];
  file();busy_start(ino,1,1);CASE("zero-copy declines beside a window",(rc_=efs_client_read_refs(ino,0,CS,refs,2),ok=rc_==0));busy_stop(1);

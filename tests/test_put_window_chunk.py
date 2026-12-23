@@ -48,11 +48,13 @@ steal = body(write, 'static int dcache_steal_dirty_budgeted(')
 slot = body(write, 'static int dcache_flush_slot_inner_budgeted(')
 opens = args(steal, 'put_win_open') + args(slot, 'put_win_open')
 closes = args(write, 'put_win_close')
-refs = args(body(read, 'int efs_client_read_refs('), 'efs_dcache_put_win_wait')
-run = args(body(read, 'static int client_read_run('), 'efs_dcache_put_win_wait')
+refs = args(body(read, 'int efs_client_read_refs('), 'put_win_open_in')
+# read(): the production per-chunk wait, its cache probe answering "miss" for every chunk.
+misses = body(read, 'static int read_wait_misses(')
+assert len(args(body(read, 'static int client_read_run('), 'read_wait_misses')) == 2
 assert len(opens) == 2, opens
 assert len(closes) == 9, closes
-assert len(refs) == 1 and len(run) == 1, (refs, run)
+assert len(refs) == 1, refs
 
 code = r'''
 #include "put_window.h"
@@ -80,11 +82,12 @@ for i, a in enumerate(opens):
 for i, a in enumerate(closes):
     code += ('static void close%d(efs_ino_t ino, uint32_t ci) { struct job_s j = {ino, ci}, *job = &j; '
              '(void)job; (void)ci; (void)ino; put_win_close(%s); }\n') % (i, a)
+code += ('static int efs_dcache_probe_mark(efs_ino_t i, uint32_t c, uint32_t o, uint32_t n, uint64_t *mark) '
+         '{ (void)i; (void)c; (void)o; (void)n; *mark = put_win_mark(); return -1; }\n') + misses + '\n'
 code += ('static int reader0(efs_ino_t ino, uint64_t offset, size_t size) { uint32_t cs = CS; '
          'uint32_t rci0 = (uint32_t)(offset / cs), rci1 = (uint32_t)((offset + size - 1) / cs) + 1; '
-         '(void)cs; (void)rci0; (void)rci1; (void)offset; (void)size; return efs_dcache_put_win_wait(%s); }\n') % refs[0]
-code += ('static int reader1(efs_ino_t ino, uint64_t offset, size_t size) { (void)offset; (void)size; '
-         'return efs_dcache_put_win_wait(%s); }\n') % run[0]
+         '(void)cs; (void)rci0; (void)rci1; (void)offset; (void)size; return put_win_open_in(%s) ? EFS_ERR_BUSY : 0; }\n') % refs[0]
+code += 'static int reader1(efs_ino_t ino, uint64_t offset, size_t size) { return read_wait_misses(ino, offset, size); }\n'
 code += 'static int (*opens[])(efs_ino_t, uint32_t) = {%s};\n' % ', '.join('open%d' % i for i in range(len(opens)))
 code += 'static void (*closes[])(efs_ino_t, uint32_t) = {%s};\n' % ', '.join('close%d' % i for i in range(len(closes)))
 code += r'''
