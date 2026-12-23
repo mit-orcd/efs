@@ -95,6 +95,19 @@ in the loops that write 4 KiB and the whole chunk. Cause not established (the se
 devel and 1.0 with the line: none in 36 loops each. Raw log: fcstor006
 ~/orcd/scratch/efs/a7f60e658-k485cond/rounds.log (sha256 986987fb1ccc5888...).
 
+The same log by the size of the read (`old` cells, whole writes; loops wrong / loops, wrong reads of 3600 in total):
+
+| build, without the line | 1 chunk | 2 chunks | 4 chunks |
+|---|---|---|---|
+| K473 fix, O_DIRECT | 2/18, 2 | 18/18, 3594 | 18/18, 3564 |
+| K473 fix, buffered | 0/18 | 18/18, 3593 | 18/18, 3573 |
+| devel, O_DIRECT | 1/18, 1 | 1/18, 1 | 5/18, 9 |
+| devel, buffered | 1/18, 1 | 3/18, 5 | 6/18, 37 |
+| 1.0, O_DIRECT | 0/18 | 1/18, 1 | 6/18, 23 |
+| 1.0, buffered | 0/18 | 1/18, 1 | 4/18, 22 |
+
+With these figures and the two tables above, the pages that cite the log no longer need the file.
+
 
 ## base_gen can be ahead of the body (K474 session's table, commit 001807be4): the line is not affected
 
