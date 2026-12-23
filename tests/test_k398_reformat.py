@@ -184,6 +184,7 @@ try:
     for node in (1, 2, 3):
         shutil.rmtree(cluster.dir / f'n{node}')
         (cluster.dir / f'n{node}.log').rename(cluster.dir / f'old-n{node}.log')
+    cluster._first.clear()  # K498: a re-format founds again, with --init-cluster
     form()
     b = k.Mount(cluster, 2, 'b')
     mounts.append(b)

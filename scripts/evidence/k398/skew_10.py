@@ -29,7 +29,7 @@ def run(server, other, name):
     use(server)
     c = k.Cluster(work, name, [1, 2, 3, 4], env)
     clusters.append(c)
-    c.start(1)
+    c.start(1, init=server == new)  # K498: 1.0 founds a cluster by a plain first start
     c.start(2, join=1)
     c.start(3, join=1)
     c.wait_members([1, 2, 3], 3)
