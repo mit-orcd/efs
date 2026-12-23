@@ -167,3 +167,45 @@ two then PASS on fcstor003. The whole run was not repeated on 647cec7f0.
 
 A repeated pull costs one extra GETCHUNKS (mean 0.26 ms in the stress run). In the `stat` with fio arm: 142 repeats;
 devel has no ask-again path (GETCHUNKS 13,107 devel, 14,650 head; the difference beyond the 142 is not attributed).
+
+## Before the go (fable and the tech lead, Dec 23)
+
+**One hold of `idx_mu` at all four removals** (f8578e4fa): `resize_file()` ops.c lock 2238, drop and raise 2246-2249,
+unlock 2257, no exit between; `evict_one()` stage_evict.c lock 488, raise 513, unlock 524; the cold-tab drop lock 643,
+raise 655, unlock 661; `efs_client_stage_evict_ino()` lock 831, raise 840, unlock 846. A reply is tested against the
+floor and installed under the same mutex (`apply_chunk_recs()`, ops.c 356-407, test at 361).
+
+**Cost of the repeats (bar moved by fable, met).** 142 repeats at 0.26 ms are about 37 ms against 160 thread-seconds
+of walk (16 threads, 10 s), about 0.02 %. Step 2 lands without callers-keep-reply, which is a 1.2 line on K485.
+
+**GETCHUNKS 14,650 against 13,107 was unequal work, not more asks per call.** In that run the four rewriting threads
+looped for as long as the arm ran. Counted again on node9900 with fixed work (20,000 rewrite and read pairs beside each
+walk, fio beside, same `EFS_CLIENT_META_MB=64`), head f8578e4fa against devel a1141b92d, one run each:
+
+| arm | GETCHUNKS head / devel | walk head / devel | files/s head / devel |
+|---|---|---|---|
+| `stat` with fio | 102,585 / 102,452 (+0.1 %) | 9.96 / 9.62 s | 10,041 / 10,390 |
+| read with fio | 303,275 / 305,238 (-0.6 %) | 28.07 / 29.20 s | 3,563 / 3,425 |
+
+The pull loop's requests by call stack agree too (each mount's log, whole run): 100,000 / 100,000, 40,025 / 40,000,
+39,680 / 39,523, 4,008 / 4,079. Wrong reads: head 0; devel 4 in the read arm (the defect this row is about).
+
+**O_DIRECT reads, ten alternating rounds**, f8578e4fa against devel a1141b92d, node9901 held alone (a live cluster
+runs on that host; 1-minute load 3.3 to 8.4), Dec 23 23:20:59Z to 23:33:23Z, MB/s:
+
+| | head median (range) | devel median (range) | rounds head lower |
+|---|---|---|---|
+| read1 | 2,721 (2,547-2,850) | 2,736 (2,572-2,883) | 6 of 10 |
+| read2 | 2,782 (2,528-2,981) | 2,813 (2,678-2,910) | 6 of 10 |
+
+No difference shown. The head sends 575 GETCHUNKS on the first read against 520, in every round.
+
+**TSan, 150 of 152 in the full run:** the two are `tsan_tsd_destructor` (NOTRUN, this toolchain) and `k485_row_floor`
+(my test's fault; PASS as a list entry on 3d7d9e693), so 151.
+
+**`make -i test`, 3d7d9e693 beside devel a1141b92d:** devel no failing line. Head:
+`make: [Makefile:906: test] Error 1 (ignored)` (test_get_integrity) and
+`make[1]: [Makefile:606: test-wb-runtime] Error 1 (ignored)` (test_client_metadata_authority); both fixed in 647cec7f0.
+
+**Units** (tests/test_k485_late_row.py): the base of a refused store, `kept-base` and `kept-absent`; the floor rule,
+`raise-only-rows`, `evicted-lru`, `evicted-tab`, `evicted-late`.
