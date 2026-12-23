@@ -542,19 +542,20 @@ static void daemon_reply_foreign(void)
     CHECK(WIFEXITED(st) && WEXITSTATUS(st) == 0, "a daemon of cluster 5 refuses a reply naming cluster 7 as foreign");
 }
 /* Protocol 25 sent a 16-byte hello and read an 8-byte reply: both sides refuse at once, neither waits. */
-static void test_protocol_25(void)
+/* An older peer, both ways. 26 is 1.0: it is refused at the declaration, before anything can be written. */
+static void test_older_protocol(uint32_t older)
 {
     int sv[2];
     CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0, "socketpair");
     struct efs_conn *srv = efs_conn_wrap_tcp(sv[1], 1);
-    struct { char magic[4]; uint32_t version; uint64_t features; } old = {{'E', 'F', 'S', 'P'}, 25, 0};
+    struct { char magic[4]; uint32_t version; uint64_t features; } old = {{'E', 'F', 'S', 'P'}, older, 0};
     struct efs_decl_gate g = {0};
     uint8_t type = 0;
     void *rep = NULL;
     uint32_t len = 0;
-    CHECK(srv && efs_send_msg(sv[0], EFS_MSG_CLIENT_HELLO, &old, sizeof(old)) == 0, "25 declares");
-    CHECK(serve_one(srv, &g, NULL) == EFS_GATE_REFUSE && !g.declared, "a 26 member refuses 25");
-    CHECK(efs_recv_msg(sv[0], &type, &rep, &len) == 0 && len > 8, "25 gets a reply of a length it refuses");
+    CHECK(srv && efs_send_msg(sv[0], EFS_MSG_CLIENT_HELLO, &old, sizeof(old)) == 0, "the older peer declares");
+    CHECK(serve_one(srv, &g, NULL) == EFS_GATE_REFUSE && !g.declared, "a 27 member refuses the older declaration");
+    CHECK(efs_recv_msg(sv[0], &type, &rep, &len) == 0 && len > 8, "it gets a reply of a length it refuses");
     free(rep);
     efs_conn_destroy(srv);
     close(sv[0]);
@@ -563,13 +564,13 @@ static void test_protocol_25(void)
     struct declare_job j = { sv[0], NULL, -1 };
     pthread_t th;
     void *payload = NULL;
-    struct { int32_t rc; uint32_t version; } reply = { EFS_ERR_PROTO, 25 };
+    struct { int32_t rc; uint32_t version; } reply = { EFS_ERR_PROTO, older };
     CHECK(pthread_create(&th, NULL, fd_declare_thread, &j) == 0, "thread");
-    CHECK(efs_recv_msg(sv[1], &type, &payload, &len) == 0, "25 member saw the declaration");
+    CHECK(efs_recv_msg(sv[1], &type, &payload, &len) == 0, "the older member saw the declaration");
     free(payload);
-    CHECK(efs_send_msg(sv[1], EFS_MSG_CLIENT_HELLO_REPLY, &reply, sizeof(reply)) == 0, "25 replies");
+    CHECK(efs_send_msg(sv[1], EFS_MSG_CLIENT_HELLO_REPLY, &reply, sizeof(reply)) == 0, "the older member replies");
     pthread_join(th, NULL);
-    CHECK(j.rc == EFS_ERR_PROTO, "a 26 client refuses a 25 member");
+    CHECK(j.rc == EFS_ERR_PROTO, "a 27 client refuses the older member");
     close(sv[0]);
     close(sv[1]);
 }
@@ -606,7 +607,8 @@ int main(void)
     test_server_bit();
     test_connect_declared();
     test_cluster_identity();
-    test_protocol_25();
+    test_older_protocol(25);
+    test_older_protocol(26);
     int rdma = test_rdma_path();
     printf("test_declaration_gate: OK (protocol %u, TCP PASS, RDMA %s)\n",
            EFS_PROTOCOL_VERSION, rdma ? "PASS" : "NOTRUN");

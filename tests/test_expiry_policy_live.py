@@ -55,7 +55,7 @@ def exact(s, n):
     return out
 
 
-HELLO = struct.pack('>IB', 25, 165) + b'EFSP' + struct.pack('=IQQ',26,2,0)
+HELLO = struct.pack('>IB', 25, 165) + b'EFSP' + struct.pack('=IQQ',27,2,0)
 
 
 def rpc(c, tag, ino, gen=1, extra=b'', accepted=(0,), first=None):

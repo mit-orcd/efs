@@ -490,8 +490,8 @@ struct efs_msg_pack_compact_reply {
  * 13 = a lock request carries the mount's request order, a lock record stores it (K226);
  * 14 = explicit termination attestation for a fenced UUID and epoch (K236);
  * 24 = the writer-view reply's fence history carries complete_from (K208);
- * 26 = the declaration and its reply carry the cluster's identity (K398). */
-#define EFS_PROTOCOL_VERSION 26u /* K363: fragment checksums are 8 bytes; K372: retained abandon (185/186); shared with times-fix and K398 */
+ * 27 = the declaration and its reply carry the cluster's identity (K398, 1.0.1). */
+#define EFS_PROTOCOL_VERSION 27u /* K398/K475, 1.0.1; K363: fragment checksums are 8 bytes; K372: retained abandon (185/186); shared with times-fix and K398 */
 /* features bit: the declaring end is a daemon (peer_pool.c); a client declares 0. */
 #define EFS_HELLO_F_SERVER 1ull
 /* K398: an operator's tool (efs-mgmt, the harnesses): served with cluster 0. Not authentication. */
