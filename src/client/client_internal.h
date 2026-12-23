@@ -61,6 +61,8 @@ void efs_buf_pressure_scratch(int published);
  * status. Outside the scope a budget refusal remains NOMEM. */
 #define EFS_ERR_DRAIN_BUDGET (-1000)
 void *efs_buf_alloc_result(uint32_t len, int *rc);
+void *efs_buf_record_alloc(uint32_t len);
+void efs_buf_record_free(void *p, uint32_t len);
 int efs_buf_pressure_alloc_active(void);
 int efs_buf_pressure_alloc_scope(int active); /* returns previous thread scope */
 void efs_buf_pressure_watch(struct efs_qlock *stripe, int watch);
