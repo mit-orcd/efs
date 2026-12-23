@@ -2,7 +2,7 @@
 
 Items: [K387](../k/K387.md), [K484](../k/K484.md), [K502](../k/K502.md); 1.0.1 freeze row 7. Session hunt-k427.
 
-**Verdict: lands with one named limit of K387's own, [K524](../k/K524.md)** (fable and the tech lead, Dec 23):
+**Verdict: lands with one named limit of K387's own, K524** (fable and the tech lead, Dec 23):
 `k36_recovery` under ThreadSanitizer was red 4 of 19 times on head, 0 of 19 on base. Everything else run here passed or is
 named below.
 
@@ -26,7 +26,7 @@ That red is the product's race, not the harness's, and base has it too: the back
 `efs_client_nodes_wait_answer()` looking, and the read then gives up on a member that has just answered. With a 100 ms delay
 at the top of `efs_client_nodes_wait_answer` the case fails 5 of 5 on head and on base; without it 0 of 340 on each. Both
 functions and both callers (`src/client/read.c`) are production code; the harness only slices them. In POSIX terms
-([K525](../k/K525.md)): `read()` of a range that has one fragment left among the members held as up, while a second is on a member marked silent
+(K525): `read()` of a range that has one fragment left among the members held as up, while a second is on a member marked silent
 that has just answered again, can return `EIO` although two good fragments are reachable; POSIX expects the bytes. Nothing
 changes on disk and the next `read()` succeeds. The window is between two lock holds, microseconds. Not caused here. Seen in
 `make -i test` on a plain build, not under ThreadSanitizer.
