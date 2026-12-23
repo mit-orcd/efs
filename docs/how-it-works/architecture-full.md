@@ -1993,6 +1993,13 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+### D191 (Dec 23, 2026): an early 1.0.1 with the fixes of the 1.0 defects
+
+The user, typed in the coordinator's session: "Yes: 1.0 defect fixes: an early 1.0.1". It is cut from devel once the points of
+[the page of Dec 23](../status/2026-12/alpha-1.0-warning-fixes-20261223.md) are on it and does not wait for the rest of 1.2. The coordinator's working
+rule, recommended by fable too and not part of the user's words: 1.0.1 opens a cluster made by 1.0. So C1b (D166), D173 and
+[K506](../status/k/K506.md), which refuse a 1.0 store, land after the cut. Whether devel opens a 1.0 cluster is being tested.
+
 ### D190 (Dec 23, 2026): the 1.0 warning is not published; the defects are fixed
 
 The user, relayed by fable: "we dont publish this, tech lead needs to start a session to fix it". The text for the release page v1.0.0-alpha
