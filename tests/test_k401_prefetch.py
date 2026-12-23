@@ -199,6 +199,16 @@ static void after_finished(void){
  char want[64];snprintf(want,sizeof(want),"new streams waited %lu times",demand-before);
  verdict("2 new streams after 4 finished, 1 descriptor",192,demand-before<=8,want);
 }
+/* 256 reads of 128 KiB, every k-th chunk. t is today's {chunk fetches, demand}. Within the window (k <= 9) the
+ * reader waits for at most one chunk more than today; past it, k = 12 has no read-ahead: the stated loss. */
+static void strided(unsigned k,const unsigned long*t){
+ fresh(1u<<20);
+ for(unsigned i=0;i<256;i++)do_read(0,(uint64_t)i*k*CS,CS);
+ int ok=k<=9?demand<=t[1]+1&&fetched>=256&&fetched<=t[0]:fetched>=256&&fetched<=t[0];
+ char name[64],want[64];snprintf(name,sizeof(name),"strided 128 KiB, every %u chunks",k);
+ snprintf(want,sizeof(want),"today %lu, %lu demand%s",t[0],t[1],k>9?" (stated loss)":"");
+ verdict(name,256,ok,want);
+}
 int main(void){
  pthread_mutex_init(&g_client.idx_mu,NULL);
  random_reads("random 128 KiB, aligned, 1 GiB file",8192,CS,1);
@@ -211,6 +221,8 @@ int main(void){
  {static const unsigned long t[2]={128,128};sequential("shared file, sequential 64 KiB",CS/2,1,256,0,0,SAME,t);}
  shared=0;
  mixed();after_finished();
+ {static const unsigned long t[4][2]={{527,1},{1037,1},{2057,1},{3077,1}};static const unsigned k[4]={2,4,8,12};
+  for(int i=0;i<4;i++)strided(k[i],t[i]);}
  /* {total, demand} today, on one worker and on a new worker per read(). The 64 KiB and 4 KiB rows with a new
   * worker have no read-ahead today (the second half of K401); a change may give it to them. */
  static const unsigned long today[2][14][2]={
