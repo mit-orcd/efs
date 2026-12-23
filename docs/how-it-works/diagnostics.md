@@ -5,7 +5,7 @@ Generated page: any source change that adds, renames or moves a diagnostic key m
 
 Look a log key or `rc` up here, then `graphify explain <Component>`. Scanned: every `.c` and `.h` under `src/` and `include/`; the calls `fprintf(stderr, "...")` and `efs_telemetry_log(level, "...")` (the other `*log*` functions take no literal key or are not diagnostics). A key is the leading `word-word` token of the literal, followed by a space or `:`. Recurring failures have a route that says what the line proves: [failure routes](failure-routes.md).
 
-Found: 156 diagnostic keys in 386 (key, function) rows, 36 error codes; 468 `fprintf(stderr` calls carry no key and are not listed.
+Found: 155 diagnostic keys in 385 (key, function) rows, 36 error codes; 467 `fprintf(stderr` calls carry no key and are not listed.
 
 ## Error codes
 
@@ -163,7 +163,6 @@ Found: 156 diagnostic keys in 386 (key, function) rows, 36 error codes; 468 `fpr
 | `kv-snap` | `src/kv/kv_snap.c` | `img_hdr_get` | `kv/kv_snap` |
 | `kv-snap` | `src/kv/kv_snap.c` | `import_barrier_item` | `kv/kv_snap` |
 | `kv-snap` | `src/kv/kv_snap.c` | `rd_head` | `kv/kv_snap` |
-| `lookup-reply` | `src/client/efs_fuse/lookup.c` | `lookup_reply_barrier` | `client/efs_fuse.lookup` |
 | `mtime-pin` | `src/client/write.c` | `efs_client_mtime_pin` | `client/write` |
 | `namespace-prof` | `src/server/raft_host.c` | `server_raft_host_mkdir` | `server/raft_host` |
 | `node-dial-silent` | `src/client/node_cache.c` | `efs_client_conn_get` | `client/node_cache` |

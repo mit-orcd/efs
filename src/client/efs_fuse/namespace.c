@@ -557,10 +557,11 @@ int efs_fuse_chmod_ino(fuse_ino_t ino, mode_t mode)
     if (rc != EFS_OK)
         return fuse_stat_errno(rc);
     const struct fuse_ctx *ctx = ll_ctx();
-    if (ctx && ctx->uid != 0) {
-        if (ctx->uid != row.uid)
+    if (ctx) {
+        /* setattr_prepare(), fs/attr.c: inode_owner_or_capable, then in_group_or_capable for set-group-ID. */
+        if (ctx->uid != row.uid && !caller_capable(CAP_FOWNER, row.uid, -1))
             return -EPERM;
-        if (!caller_in_inode_group(row.gid))
+        if ((mode & S_ISGID) && !caller_in_inode_group(row.gid) && !caller_capable(CAP_FSETID, row.uid, row.gid))
             mode &= ~S_ISGID;
     }
     rc = efs_client_chmod((efs_ino_t)ino, mode);
@@ -580,7 +581,10 @@ int efs_fuse_chmod_ino(fuse_ino_t ino, mode_t mode)
 int fuse_kill_privileges(fuse_ino_t ino)
 {
     const struct fuse_ctx *ctx = ll_ctx();
-    if (virt_kind(ino) || !ctx || ctx->uid == 0)
+    if (virt_kind(ino) || !ctx)
+        return 0;
+    /* uid 0 that may keep the bits costs no request; CAP_FSETID needs no row. */
+    if (!ctx->uid && caller_capable(CAP_FSETID, -1, -1))
         return 0;
     /* Only DAC fields are consumed; keep writer epoch/hint state intact. */
     struct efs_inode row;
@@ -590,7 +594,8 @@ int fuse_kill_privileges(fuse_ino_t ino)
     mode_t mode = row.mode & ~S_ISUID;
     if (row.mode & S_IXGRP)
         mode &= ~S_ISGID;
-    if (mode == row.mode)
+    /* setattr_should_drop_suidgid(), fs/attr.c: capable(CAP_FSETID) keeps the bits. */
+    if (mode == row.mode || (ctx->uid && caller_capable(CAP_FSETID, -1, -1)))
         return 0;
     if (efs_client_metadata_seq) /* truncate and fallocate hold the barrier */
         return efs_rc_to_errno(efs_client_chmod(row.ino, mode));
@@ -617,9 +622,8 @@ int fuse_kill_write_privileges(fuse_ino_t ino, struct fuse_file_info *fi,
     /* K220: no permission question when the row this mount holds shows no set-ID bit; no row or no mode: ask.
      * shortcut: a bit another client set that no reply has shown this mount is not cleared; the metadata member
      * clearing at REPORT closes that (K220 design, option C). */
-    const struct fuse_ctx *ctx = ll_ctx();
     struct efs_inode held;
-    if (ctx && ctx->uid != 0 && efs_client_stat_local((efs_ino_t)ino, &held) == EFS_OK &&
+    if (efs_client_stat_local((efs_ino_t)ino, &held) == EFS_OK &&
         S_ISREG(held.mode) && !(held.mode & (S_ISUID | S_ISGID)))
         return 0;
     return fuse_kill_privileges(ino);

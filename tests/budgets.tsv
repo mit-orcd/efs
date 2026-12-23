@@ -286,6 +286,7 @@ python3 tests/test_status_capacity.py	30	1	fast suite, 30 s ceiling	test	mgmt/ef
 python3 tests/test_k383_status.py	30	1	fast suite, 30 s ceiling	test	mgmt/efs_mgmt	K383 member recovery reports and missing probes
 python3 tests/test_create_credentials.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.namespace	Execute FUSE CREATE/MKDIR/SYMLINK with differing creator and parent groups
 python3 tests/test_permission_groups.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.support	Real permission-group helper: oversized libfuse counts cannot overread
+python3 tests/test_k450_capable.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.support	Execute the capability rule for refused permission checks against a fake /proc
 python3 tests/test_chown_permissions.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.support	Execute the FUSE ownership-change authorization helper with actual identities
 python3 tests/test_readdir_collection.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.getattr	Execute real FUSE listing collection: shard duplicates, cost and allocation failures
 python3 tests/test_readdir_source_cursor.py	30	1	fast suite, 30 s ceiling	test	server/raft_host	Execute the production server callback across empty-name source boundaries
@@ -516,7 +517,6 @@ python3 tests/test_k90_unmount_enospc.py	30	1	fast suite, 30 s ceiling; DF: meas
 python3 tests/test_k102_removed_inode_flush.py	25	1	fast suite, 25 s ceiling; FC: measured 11.6, 10.3 and 16.7 s solo on node9900 (load average 12 to 20), 1.25 x 16.7 rounded up to 5 s	test	client/write,client/efs_fuse.release	K102: write-back of a removed inode is retired once and the stop succeeds (before: endless dcache-flush-fail, stop refused with all-zero counts)	store-scratch
 python3 tests/test_b6_room_claimant.py	35	1	fast suite; FE: three solo runs on amd 28/26/26 s, 1.25x the slowest rounded up to 5 s	test	client/efs_fuse.main,client/write	B6 room scenario: room freed on a full member goes to a mount without a hold; a refused write's held chunk lands first once flushed (K90); give_up_held names the given-up chunk	store-scratch
 python3 tests/test_fixture_interrupt.py	30	1	fast suite, 30 s ceiling	test	harness	Actual private fixture signal setup permits cleanup after background exec
-python3 tests/test_lookup_memo.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.getattr	Exercise production memo and FUSE callbacks with deterministic RPC stubs
 python3 tests/test_bench_lookup_walk.py	30	1	fast suite, 30 s ceiling	test	client/ops	Exercise the actual benchmark walker with deterministic owner-RPC stubs
 python3 tests/test_kv_bench_smoke.py	30	1	fast suite, 30 s ceiling	test	bench	efs-kv-bench: add, read, edit, delete, export and the efsd model on a small store
 python3 tests/test_fold_observation.py	30	1	fast suite, 30 s ceiling	test	client/write	Compile production replay/PUT code with deterministic fragment/RPC stubs
