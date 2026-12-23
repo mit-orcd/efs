@@ -28,8 +28,14 @@ metadata groups; the mount is on member 1 in every run.
 - **One directory:** the rate does not rise with processes, and no member ever serves more than one create at a time
   (mean 0.5, maximum 1, at 8 and 32 processes). With a directory each, up to 8 are served together. The holder is
   most likely the kernel's lock on the parent directory, which `open(O_CREAT)` takes; the client was not traced.
-- **The amd figure** (about 710 files/s, 8 threads, Dec 6) used a directory per thread and wrote 4 KiB
-  (`scripts/evidence/k256/create_rate.py`); it does not compare with one directory.
+- **The amd figures** of [K256](../k/K256.md) (Dec 6, 8 threads, one leader: 707 to 713 files/s with one write,
+  1,837 to 1,886 with none) come from another agent's page on a branch not in this repository; their directory
+  layout is not recorded here. If each thread had its own directory, the like-for-like rows are "no write" on amd
+  against 936 to 944 here; if not, they differ by much more than the host would explain. Not settled.
+- **Where the queue is:** above the servers. `efs-fuse`'s create path (`efs_fuse_create_at`,
+  `src/client/efs_fuse/namespace.c`) takes no per-directory lock around its requests.
+- **Leader placement:** two leading members against one is about 8 % faster in one directory and about 13 % slower
+  with a directory each.
 - **Inside one `open()`** (one process, leaders 1, 1, sample spans): two LOOKUPs and a GETATTR, about 0.2 ms together;
   CREATE_RETAINED, about 3.5 ms; then the session command LEASE_EDGE_DEFERRED, about 3.4 ms. The `open()` returns
   about 25 µs after that last request ends (in 90 to 93 % of 200 traced calls; the rest end on a delegation request).
@@ -39,16 +45,20 @@ metadata groups; the mount is on member 1 in every run.
   members have a Raft log and a KV WAL each on this drive). The daemons' own log syncs averaged 1.2 to 1.4 ms with
   one create at a time. A file costs about 5 Raft log syncs on each member with one directory and about 1 with a
   directory each (group commit).
-- **No round-number wait.** Followers' inbox age (about 1.0 to 1.3 ms) spreads over the same range as their syncs;
-  nothing sits at a tick.
-- With leaders 1, 2 and one process, some runs send one LOOKUP per `open()` to the other member at about 1 ms
-  instead of 0.05 ms (134 against 151 files/s). Not traced further.
+- **No timer seen.** The host tick is 5 ms (`HOST_TICK_US`, `src/server/read_proof_host.h`); no stage mean sits
+  there or at a multiple. Followers' inbox age moves with the load (about 0.5, 1.0 and 1.3 ms in the one-process
+  split, one-process together and own-directory arms). The recorded bins are powers of two, too coarse to show more.
+- **One near-round step, not traced:** with leaders 1, 2 and one process, some runs have one LOOKUP per `open()`
+  answered by the other member in 0.95 to 0.99 ms instead of about 0.05 ms. Those runs do 131 to 135 files/s, the
+  others 151 to 152; the fault 151 against plain 134 in that table row follows this, not the build.
 
-## For 1.1 (not done)
+## For 1.1 (observation, nothing changed)
 
-One commit in `open()` instead of two (the open lease carried by the create entry) would remove about 3.4 of 7 ms;
-the gain in one directory is an estimate from these stages, not measured. No K row for it was found (K pages searched
-for "lease edge", "adopt", "commits per open").
+The two commits are not new: [K339](../k/K339.md) round 3 (Dec 13, stand-in server) counted the lease commands of
+`open()` and `close()` and put them at alpha 1.2. The second one in `open()` is the client taking over the create it
+holds as pending (`EDGE_OPEN|CLEAR_PENDING`, `efs_open_acquire_created`); why the create entry cannot grant it
+itself was not studied. If it could, one directory would lose about 3.4 of 7 ms per create (an estimate from these
+stages, not measured).
 
 ## Method
 
@@ -75,7 +85,11 @@ EFS_STORE_ROOT=/data1/NN/<run>/store TMPDIR=/data1/NN/<run>/tmp EFS_MOUNT_ROOT=/
 EFS_EVIDENCE_PORTS=19000-19999 LD_LIBRARY_PATH=$HOME/efs/libfuse/3.18.3/lib64 \
 python3 scripts/evidence/k256/create_steps.py TREE OUT.jsonl --rounds 3 --seconds 8
 python3 scripts/evidence/k256/create_steps.py --fsync /data1/NN/<run>/tmp
+python3 scripts/evidence/k256/create_steps_report.py OUT.jsonl
 ```
+
+Cleanup, when the page is on devel: `/data1/02/k256s-{run,run3,smoke5,smoke6}-fcstor006` on fcstor006,
+`/data1/02/k256s-smoke{,2,3,4}` on fcstor003, and their mount directories `/tmp/efs/mounts/k256s-*`.
 
 Raw data: `~/orcd/scratch/efs/047622f79d04-k256s/` on ORCD, `run-fcstor006.jsonl` (sha256 `4610a7fea891ec08`),
 `run3-fcstor006.jsonl` (`c6ff61a1436cc776`) and their `.log` files. The hold is released; run directories
