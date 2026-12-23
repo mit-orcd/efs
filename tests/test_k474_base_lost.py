@@ -9,7 +9,7 @@ descriptor, "after" the priming writes, or "closed": another open, closed before
 writes and fsync()s. Per round the output gives
 the wrong bytes, the zeros among them, how often B's trace shows the chunk snapshotted for a flush, and whether the
 entry went UNCOND. K474_ARMS (names, comma separated) and K474_ROUNDS choose. Needs FUSE and EFS_STORE_ROOT."""
-import errno, hashlib, os, sys, tempfile, threading, time
+import errno, hashlib, os, sys, tempfile, threading
 from pathlib import Path
 from k33_daemons import Cluster, Mount, payload
 
@@ -87,11 +87,8 @@ def run(arm, cell):
                     off = at + 1536 + k * 3072
                     os.pwrite(fd, b'Y' * 512, off)
                     want[off:off + 512] = b'Y' * 512
-                    time.sleep(0.001 * (k % 5))  # spread over the first thread's fsync()s
             other = threading.Thread(target=second)
         for k in range(n):
-            if other and k == 8:  # with the first fsync()
-                other.start()
             off = at + k * 3072
             try:
                 os.pwrite(fd, b'Z' * 512, off)
@@ -99,6 +96,8 @@ def run(arm, cell):
             except OSError as e:
                 assert read == 'fail' and e.errno == errno.EIO, e
                 refused.append(off)
+            if other and k == every - 1:  # its pieces arrive while the first fsync() publishes a chunk with no base
+                other.start()
             if every and k % every == every - 1:
                 os.fsync(fd)
         for f, to in zip(moved, aside):
