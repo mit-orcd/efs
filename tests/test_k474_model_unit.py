@@ -1,0 +1,114 @@
+#!/usr/bin/env python3
+"""K474: random small writes into one chunk against a plain byte array.
+
+Production write-side functions (test_k274_lazy_load.py's harness). Each round starts from committed bytes and runs a
+random mix: pieces of 1 to 4,096 bytes (some with the base read failing or with no row, so that the entry has no base),
+a flush's snapshot, its commit (with or without the body leaving for the read cache), and a truncate (flush, cut the
+committed bytes and the model, drop the entry). After every step, the committed bytes overlaid with what the entry owns
+must be the model; after the last flush the committed bytes must be. Fixed seeds. argv[1]: another write.c."""
+from pathlib import Path
+import shlex
+import subprocess
+import sys
+import tempfile
+
+here = Path(__file__).resolve().parent
+ns = {'__file__': str(here / 'test_k274_lazy_load.py'), '__name__': 'k274'}
+sys.path.insert(0, str(here))
+exec((here / 'test_k274_lazy_load.py').read_text().split('\ndef run(')[0], ns)
+
+
+def sub(code, a, b, n=1):
+    assert code.count(a) == n, a
+    return code.replace(a, b)
+
+
+code = ns['program'](ns['write']).split('int main(void) {')[0]
+code = sub(code, 'static uint64_t lost = UINT64_MAX;', 'static uint64_t lost = UINT64_MAX;\nstatic uint8_t published[CS];')
+code = sub(code, "loads++; if (load_fails) return EFS_ERR_IO; memset(b, 'B', n); return EFS_OK;",
+           'loads++; if (load_fails) return EFS_ERR_IO; memcpy(b, published, n); return EFS_OK;')
+code = sub(code, "reads++; memset(b, 'B', n); row(o);", 'reads++; memcpy(b, published, n); row(o);')
+code = sub(code, 'static uint64_t dcache_seq_next(struct dcache_ent *e) { return ++e->snap_seq; }',
+           'static uint64_t dcache_seq_next(struct dcache_ent *e) { return e->snap_seq = ++seqn; }')
+code += ns['fn'](ns['write'], 'dcache_body_to_rdcache') + r'''
+static uint8_t *snap; static uint32_t snap_len; static uint64_t snap_seq_no;
+static uint32_t rnd_state;
+static uint32_t rnd(uint32_t n) { rnd_state ^= rnd_state << 13; rnd_state ^= rnd_state >> 17; rnd_state ^= rnd_state << 5;
+                                  return rnd_state % n; }
+static void take(void) {
+    uint32_t end, off, n; uint64_t bg; struct efs_chunk_entry obs; int have = 0;
+    if (snap || !g_dcache.e[0].dirty) return;
+    int rc = dcache_steal_dirty_budgeted(7, 0, &snap, &snap_len, &bg, &snap_seq_no, &end, &off, &n, &obs, &have);
+    assert(rc == 1);
+}
+static void commit(void) {
+    if (!snap) return;
+    memcpy(published, snap, CS); server_gen++;
+    dcache_install_image(&g_dcache.e[0], snap, snap_len, snap_seq_no);
+    free(snap); snap = NULL;
+    uint8_t *img; uint32_t len;
+    if (rnd(2) && dcache_body_to_rdcache(&g_dcache.e[0], &img, &len)) free(img);
+}
+static void flush_all(void) { commit(); take(); commit(); }
+static int check(const char *step, uint32_t seed, int final) {
+    static uint8_t got[CS];
+    memcpy(got, published, CS);
+    if (!final) (void)efs_dcache_overlay(7, 0, got, CS);
+    if (!memcmp(got, want, CS)) return 0;
+    uint32_t k = 0, bad = 0; while (got[k] == want[k]) k++;
+    for (uint32_t i = k; i < CS; i++) bad += got[i] != want[i];
+    fprintf(stderr, "seed %u after %s: %u wrong bytes, first at %u\n", seed, step, bad, k);
+    return 1;
+}
+static int round_of(uint32_t seed) {
+    reset(); free(snap); snap = NULL;
+    rnd_state = seed * 2654435761u | 1;
+    for (uint32_t k = 0; k < CS; k++) published[k] = want[k] = (uint8_t)('A' + k % 23);
+    uint32_t steps = 1 + rnd(160), small = rnd(3); /* a round of tiny pieces passes 32 separate ones */
+    for (uint32_t s = 0; s < steps; s++) {
+        uint32_t what = rnd(100);
+        if (what < 88) {
+            static uint8_t piece[4096];
+            uint32_t len = small ? 1 + rnd(16) : 1 + rnd(4096), off = rnd(CS - len + 1);
+            for (uint32_t k = 0; k < len; k++) piece[k] = (uint8_t)rnd(256);
+            no_local = rnd(8) == 0; load_fails = rnd(8) == 0;
+            memcpy(want + off, piece, len);
+            assert(dcache_load_and_patch(7, 0, off, piece, len, CS) == 0);
+            no_local = load_fails = 0;
+            if (check("a write", seed, 0)) return 1;
+        } else if (what < 92) {
+            take();
+            if (check("a snapshot", seed, 0)) return 1;
+        } else if (what < 98) {
+            commit();
+            if (check("a commit", seed, 0)) return 1;
+        } else {
+            flush_all();
+            if (check("a flush before a truncate", seed, 1)) return 1;
+            uint32_t cut = rnd(CS);
+            memset(published + cut, 0, CS - cut); memset(want + cut, 0, CS - cut); server_gen++;
+            free(g_dcache.e[0].data); memset(&g_dcache.e[0], 0, sizeof(g_dcache.e[0]));
+        }
+    }
+    flush_all();
+    return check("the last flush", seed, 1);
+}
+int main(void) {
+    uint32_t bad = 0, rounds = 4000;
+    (void)flush; (void)counts; (void)put;
+    for (uint32_t seed = 1; seed <= rounds; seed++) bad += round_of(seed) != 0;
+    printf("K474 model unit: %u of %u rounds wrong\nK474 model unit %s\n", bad, rounds, bad ? "FAIL" : "PASS");
+    return bad != 0;
+}
+'''
+with tempfile.TemporaryDirectory(prefix='efs-k474m-') as d:
+    c = Path(d) / 't.c'
+    c.write_text(code)
+    exe = Path(d) / 't'
+    subprocess.run(shlex.split('cc') + ns['cflags']() + ['-O1', '-std=gnu11', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function',
+                   '-pthread', '-I' + str(ns['root'] / 'include'), str(c), str(ns['root'] / 'src/common/common.c'),
+                   '-o', str(exe)], check=True)
+    r = subprocess.run(ns['wrap']() + [str(exe)], capture_output=True, text=True)
+    print(r.stderr[:600], end='')
+    print(r.stdout, end='')
+    sys.exit(r.returncode != 0)
