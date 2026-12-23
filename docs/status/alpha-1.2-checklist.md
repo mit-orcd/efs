@@ -210,4 +210,6 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K526](k/K526.md) | OPEN | no | fable, Dec 23 | truncate() beyond the largest file size gives EIO, not EFBIG |
 | [K527](k/K527.md) | OPEN | no | fable, Dec 23 | rest of K501: older bytes over another mount's newer ones in a narrow window |
 | [K528](k/K528.md) | OPEN | no | fable, Dec 23 | an unanswered upload holds its whole ticket stream |
+| [K529](k/K529.md) | OPEN | no | fable, Dec 23 | a given-up upload can close its ticket stream until remount |
+| [K530](k/K530.md) | OPEN | no | fable, Dec 23 | dead options of the qualify test |
 | [K262](k/K262.md) | OPEN | yes | fable, Dec 23 | A read() beside writes of the same mount returns two versions in some runs; reopened. |
