@@ -18,6 +18,7 @@
 #include <string.h>
 #include <unistd.h>
 #include <errno.h>
+#include <dirent.h>
 #include <mntent.h>
 #include <pthread.h>
 #include <poll.h>
