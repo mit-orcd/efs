@@ -321,6 +321,8 @@ test-report-pressure:
 	python3 tests/test_node_waiter_cut.py dial_closed_wait
 	python3 tests/test_node_waiter_cut.py dial_closed_helper_held
 	python3 tests/test_node_waiter_cut.py dial_closed_says
+	python3 tests/test_node_waiter_cut.py dial_closed_once
+	python3 tests/test_k387_oneshot.py
 	python3 tests/test_node_waiter_cut.py dial_closed_reset
 	python3 tests/test_node_waiter_cut.py dial_closed_held
 	python3 tests/test_node_waiter_cut.py dial_closed_dies

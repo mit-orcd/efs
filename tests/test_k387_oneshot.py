@@ -1,0 +1,141 @@
+#!/usr/bin/env python3
+"""K387: readdir() and writer_view() when every voter closes exactly one dial and accepts the next, no conn held.
+
+The real calls, voter walk and pause from src/client/inode_rpc.c. The checkout is a model of the real one in one of
+two forms, each shown by test_node_waiter_cut.py dial_closed_once on that tree's node_cache.c:
+  base: the closed dial gives NULL, the next call dials again (a down mark needs 4 such, EFS_NODE_DOWN_FAILS);
+  head: the closed dial sets the full state, every call without a held conn gets NULL, undialled, until the
+        background probe is answered (one a second), 1000 ms here.
+EXPECT in both: each call, and the next one at once, succeeds; head within the pauses of 1550 ms."""
+import pathlib
+import subprocess
+import sys
+import tempfile
+
+root = pathlib.Path(__file__).resolve().parents[1]
+src = (root / 'src/client/inode_rpc.c').read_text()
+
+
+def fn(start, after=0):
+    i = src.index(start, src.index(start) + 1 if after else 0)
+    return src[i:src.index('\n}\n', i) + 3]
+
+
+walk = src[src.index("/* First live voter of the shard's group, not `skip`"):
+           src.index('static struct efs_conn *rpc_owner_conn_shard(')]
+hint = src[src.index('static struct efs_conn *rpc_owner_conn_shard('):
+           src.index('static int rpc_writer_retry_pause(unsigned attempt);')]
+paced = fn('static struct efs_conn *rpc_paced_conn(') if 'static struct efs_conn *rpc_paced_conn(' in src else ''
+
+code = r'''
+#include "efs/protocol.h"
+#include "efs/kv_key.h"
+#include "efs/raft.h"
+#include "metadata_read_route.h"
+#include "efs/busy_pace.h"
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+struct efs_conn { unsigned node; };
+static struct efs_conn conns[8];
+static struct { uint32_t node_count; } g_client;
+static struct efs_meta_read_routes g_read_routes = {.mu = PTHREAD_MUTEX_INITIALIZER};
+static uint64_t now = 1000, full_until[8];
+static int closes[8], head_model;
+static unsigned dials, pauses;
+static unsigned g_group_leader[2];
+static int fake_sleep(unsigned us) { now += us / 1000; pauses++; return 0; }
+#define usleep fake_sleep
+uint64_t efs_wait_now_ms(void) { return now; }
+uint64_t efs_client_rpc_deadline_ms(void) { return 0; }
+int efs_client_rpc_past_deadline(void) { return 0; }
+static int efs_client_node_is_down(efs_node_id_t n) { (void)n; return 0; }
+static __attribute__((unused)) int full_unheld_model(efs_node_id_t n) { return head_model && now < full_until[n]; }
+#define efs_client_node_full_unheld full_unheld_model
+static struct efs_conn *efs_client_conn_get(efs_node_id_t n)
+{
+    if (head_model && now < full_until[n]) return NULL; /* not dialled */
+    dials++;
+    if (closes[n]) { closes[n]--; if (head_model) full_until[n] = now + 1000; return NULL; }
+    conns[n].node = n;
+    return &conns[n];
+}
+static void efs_client_conn_drop(efs_node_id_t n, struct efs_conn *c) { (void)n; (void)c; }
+static void efs_client_conn_release(efs_node_id_t n, struct efs_conn *c) { (void)n; (void)c; }
+static void efs_client_conn_await_reply(efs_node_id_t n, struct efs_conn *c) { (void)n; (void)c; }
+static void efs_client_node_note_fail(efs_node_id_t n) { (void)n; }
+static efs_node_id_t rpc_leader_of(uint8_t g) { (void)g; return 0; }
+static struct efs_conn *rpc_primary_conn(efs_node_id_t *n) { (void)n; return NULL; }
+static int rpc_prof_enabled(void) { return 0; }
+static unsigned long long rpc_prof_now_us(void) { return 0; }
+static void rpc_prof_add(int t, unsigned long long a, unsigned long long b, unsigned long long c, unsigned long long d)
+{ (void)t; (void)a; (void)b; (void)c; (void)d; }
+void efs_readdir_trace(const char *who, uint32_t peer, uint64_t parent,
+                       uint32_t max_ents, uint32_t after_src,
+                       const char *after_name, int rc,
+                       const struct efs_msg_inode_readdir_reply *r)
+{ }
+static void vic_mut(efs_ino_t i) { (void)i; }
+static int rpc_status_to_efs(uint8_t s) { return s ? EFS_ERR_IO : EFS_OK; }
+static uint8_t sent;
+static struct efs_msg_inode_readdir sent_readdir;
+static struct efs_msg_inode_writer_view sent_view;
+int efs_conn_send_msg(struct efs_conn *c, uint8_t type, const void *p, uint32_t n)
+{
+    (void)c; sent = type;
+    if (type == EFS_MSG_INODE_READDIR) memcpy(&sent_readdir, p, n);
+    else memcpy(&sent_view, p, n);
+    return 0;
+}
+/* A reply the real validators accept is more than this unit is about: any well-typed receive stands for
+ * success, so the calls end at their validator with PROTO; reaching it is what is counted. */
+int efs_conn_recv_msg(struct efs_conn *c, uint8_t *type, void **payload, uint32_t *len)
+{
+    (void)c; *type = 0; *payload = calloc(1, 1); *len = 1;
+    return 0;
+}
+''' + fn('static uint32_t raft_group_voters(') + walk + hint + r'''
+static int rpc_writer_retry_pause(unsigned attempt);
+''' + fn('static void rpc_forget_leader(') + fn('static void rpc_retry_peer(') + fn('static int rpc_hintless_refused(') \
+    + fn('static int rpc_writer_retry_pause(', 1) + paced + fn('int efs_client_rpc_readdir_cur(') \
+    + fn('int efs_client_rpc_writer_view(') + r'''
+static void arm(void) { memset(full_until, 0, sizeof(full_until)); for (int i = 1; i <= 3; i++) closes[i] = 1; dials = pauses = 0; now = 1000; }
+int main(void)
+{
+    g_client.node_count = 3;
+    int bad = 0;
+    for (head_model = 0; head_model < 2; head_model++) {
+        const char *tree = head_model ? "head" : "base";
+        for (int which = 0; which < 2; which++) {
+            arm();
+            for (int call = 1; call <= 2; call++) {
+                uint64_t t0 = now;
+                uint32_t count = 10;
+                struct efs_msg_inode_writer_view_reply view;
+                int rc = which ? efs_client_rpc_writer_view(7, 1, 0, &view)
+                               : efs_client_rpc_readdir_cur(1, 7, NULL, &count, NULL, NULL, NULL);
+                /* PROTO: a member was reached and its (stub) reply refused */
+                printf("K387 oneshot %s %s call %d: %s after %llu ms, %u dials, %u pauses\n", tree,
+                       which ? "writer_view" : "readdir_cur", call, rc == EFS_ERR_PROTO ? "reached a member" :
+                       rc == EFS_ERR_NET ? "NET" : "other", (unsigned long long)(now - t0), dials, pauses);
+                if (head_model && (rc != EFS_ERR_PROTO || now - t0 > 1600)) bad++;
+                if (!head_model && call == 2 && rc != EFS_ERR_PROTO) bad++;
+            }
+        }
+    }
+    fflush(stdout);
+    assert(!bad && "head fails where base reaches a member");
+    return 0;
+}
+'''
+with tempfile.TemporaryDirectory(prefix='efs-k387-oneshot-') as d:
+    p = pathlib.Path(d) / 't.c'
+    p.write_text(code)
+    x = str(p.with_suffix(''))
+    subprocess.run(['cc', '-std=gnu11', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function', '-Wno-unused-parameter', '-I' + str(root / 'include'),
+                    '-I' + str(root / 'src/client'), str(p), '-pthread', '-o', x], check=True)
+    r = subprocess.run([x], timeout=30)
+    sys.exit(1 if r.returncode else 0)

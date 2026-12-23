@@ -982,6 +982,25 @@ static struct efs_conn *rpc_hint_or_voter(uint32_t shard, efs_node_id_t *target,
 }
 
 static int rpc_writer_retry_pause(unsigned attempt);
+/* K387: a checkout gives NULL undialled for a member at its connection cap with no conn held, until a probe is
+ * answered. For the calls with no retry loop of their own: ask again with that loop's pause while a voter of the
+ * shard is in that state. Any other NULL is returned at once. */
+static struct efs_conn *rpc_paced_conn(uint32_t shard, efs_node_id_t *target,
+                                       efs_node_id_t skip, efs_node_id_t *nid)
+{
+    for (unsigned attempt = 0;; attempt++) {
+        struct efs_conn *conn = rpc_hint_or_voter(shard, target, skip, nid);
+        if (conn || attempt == 15)
+            return conn;
+        int n = (int)__atomic_load_n(&g_client.node_count, __ATOMIC_ACQUIRE);
+        uint32_t voters = raft_group_voters(efs_raft_shard_group(shard), n);
+        int full = 0;
+        for (int rid = 0; rid < n && rid < EFS_RAFT_MAX_PEERS; rid++)
+            full |= (voters & (1u << rid)) && efs_client_node_full_unheld((efs_node_id_t)(rid + 1));
+        if (!full || rpc_writer_retry_pause(attempt) != EFS_OK)
+            return NULL;
+    }
+}
 /* A NOT_PRIMARY without a hint (a stopping member, an election): the next pick skips the refuser and
  * asks another voter at once, with no new wait. The existing backoff applies only after every voter of
  * the group has refused. Returns EFS_OK to go on, else the backoff's refusal. */
@@ -2431,8 +2450,8 @@ retry:
         strncpy(req.after_name, name_io, EFS_MAX_NAME - 1);
     int prof = rpc_prof_enabled();
     unsigned long long t0 = prof ? rpc_prof_now_us() : 0;
-    conn = (attempt || transports) ? raft_voter_conn_skip(shard, &nid, skip) :
-                     rpc_owner_conn_shard(shard, &nid);
+    efs_node_id_t none = 0; /* a read: any live voter, never a hint */
+    conn = rpc_paced_conn(shard, &none, skip, &nid);
     unsigned long long t1 = prof ? rpc_prof_now_us() : 0;
     if (!conn)
         goto transport_retry;
@@ -2554,7 +2573,7 @@ int efs_client_rpc_writer_view(efs_ino_t ino, uint64_t gen, uint32_t ci,
         if (efs_client_rpc_past_deadline())
             return EFS_ERR_BUSY;
         efs_node_id_t nid;
-        struct efs_conn *conn = rpc_hint_or_voter(shard, &target, skip, &nid);
+        struct efs_conn *conn = rpc_paced_conn(shard, &target, skip, &nid);
         if (!conn)
             return EFS_ERR_NET;
         if (efs_conn_send_msg(conn, EFS_MSG_INODE_WRITER_VIEW, &req, sizeof(req))) {
@@ -3523,7 +3542,7 @@ int efs_client_rpc_publication(const struct efs_msg_publication *request, int qu
     for(unsigned attempt=0;attempt<8;attempt++) {
         if(efs_client_rpc_past_deadline())return EFS_ERR_BUSY;
         efs_node_id_t nid;
-        struct efs_conn *conn=rpc_hint_or_voter(shard,&target,skip,&nid);
+        struct efs_conn *conn=rpc_paced_conn(shard,&target,skip,&nid);
         if(!conn)return EFS_ERR_NET;
         uint8_t msg=query_only==2?EFS_MSG_PUBLICATION_RETIRE:query_only?EFS_MSG_PUBLICATION_STATUS:EFS_MSG_PUBLICATION;
         if(efs_conn_send_msg(conn,msg,&req,sizeof(req))) {
@@ -3594,7 +3613,7 @@ int efs_client_rpc_lane_writer_view(efs_ino_t ino, uint64_t gen, uint32_t ci, ui
         if (efs_client_rpc_past_deadline())
             return EFS_ERR_BUSY;
         efs_node_id_t nid;
-        struct efs_conn *conn = rpc_hint_or_voter(shard, &target, skip, &nid);
+        struct efs_conn *conn = rpc_paced_conn(shard, &target, skip, &nid);
         if (!conn)
             return EFS_ERR_NET;
         if (efs_conn_send_msg(conn, EFS_MSG_LANE_WRITER_VIEW, &req, sizeof(req))) {
@@ -3664,7 +3683,7 @@ int efs_client_rpc_lane_bootstrap(efs_export_id_t export_id, efs_ino_t ino, uint
         if (efs_client_rpc_past_deadline())
             return EFS_ERR_BUSY;
         efs_node_id_t nid;
-        struct efs_conn *conn = rpc_hint_or_voter(shard, &target, skip, &nid);
+        struct efs_conn *conn = rpc_paced_conn(shard, &target, skip, &nid);
         if (!conn)
             return EFS_ERR_NET;
         if (efs_conn_send_msg(conn, EFS_MSG_LANE_BOOTSTRAP, &req, sizeof(req))) {
