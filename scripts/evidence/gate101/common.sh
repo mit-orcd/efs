@@ -107,6 +107,8 @@ h=h[0]; print(h.get('store_root') or ''); print(h.get('mount_root') or ''); prin
         echo "PART=$part; C=$C12; RUNID=$runid; SMALL=$SMALL; STORE='$STORE'; MROOT='$MROOT'; RDMA_DEV='$rdev'; RDMA_IP='$rip'"
         echo "D=\$HOME/orcd/scratch/efs/gate101/\$C/\$PART/\$RUNID; T=\$D/src; mkdir -p \$D \$STORE/tmp || exit 9"
         echo 'export TMPDIR=$STORE/tmp EFS_STORE_ROOT=$STORE'
+        # every member and mount binary must carry this commit's build id (HELLO refuses a peer that differs)
+        echo "gate_build_check() { local b bad=0; for b in efsd efs-fuse efs-mgmt; do if [ -x \$T/\$b ] || [ -x \$T/bin/\$b ]; then local f=\$T/\$b; [ -x \$f ] || f=\$T/bin/\$b; if grep -q \"$C\" \$f; then echo \"BUILD $PART \$(hostname -s) \$b \$(sha256sum \$f | cut -c1-16) id=$C\"; else echo \"BUILD-MISMATCH $PART \$b does not carry $C\"; bad=1; fi; fi; done; return \$bad; }"
         echo "export EFS_GIT_ID=\$C EFS_GIT_DESCRIBE=\$C EFS_GIT_BRANCH=gate101   # the binaries carry the commit (qualify refuses without it)"
         echo "mkdir -p \$D && cd \$D || exit 9"
         local f
@@ -121,6 +123,7 @@ h=h[0]; print(h.get('store_root') or ''); print(h.get('mount_root') or ''); prin
         declare -f gate_faults gate_group "$bodyfn"
         echo 'FAULTS=""'
         echo "rc=0; (cd \$T && $bodyfn) >> \$D/log.txt 2>&1 || rc=\$?"
+        echo "gate_build_check >> \$D/log.txt 2>&1 || { [ \$rc -eq 0 ] && rc=1; }   # a build id that differs fails the part"
         echo 'case $rc in 0) st=passed;; 3) st="NOTRUN $(cat $D/notrun.txt 2>/dev/null)";; *) st=failed;; esac'
         echo "echo \"RESULT \$PART \$C \$st (rc \$rc, \$(date +%H:%M)) log \$D\" | tee -a \$D/result.txt"
         echo 'exit $rc'
