@@ -60,9 +60,15 @@ reply already received is returned as usual. The same holds today when the 30 s 
 
 Both now end after 30 s (before: about 10).
 
-## Files and proof
+## Built and measured
 
-`ll_run.c`, `delegation.c`, `inode_rpc.c` (reply turns), `fuse_internal.h`, `write.c` (`fuse_req_killed` only). The
-request's end needs neither `main.c` nor `client_internal.h` (both K459's): `create` and `symlink` already have 30 s
-and get no watch in this change. Red now: `tests/test_k410_setattr_busy.py`, "stat(): SIGKILL 5 s into the wait"
-(30.35 s). Still to write: the same for `open()` and `unlink()`, the barrier case and the silent member.
+`5cfd0449e`: the watch is in the handlers' scoped line; no `EINTR` conversion (the dying caller never sees it); inside a
+request `efs_client_rpc_past_deadline()` is also true for a killed caller, else the retry loops above the RPC layer
+would spin to the clock; `efs_metadata_interrupted()` asks for the kill there, so no line in `write.c`; a parked
+lookup's step is watched too. A parked open still returns `EINTR` on any signal.
+
+Mounted, node9900, all three members stopped with `SIGTERM`, two rounds, identical: `stat()`, `open()`, `unlink()` of a
+known name `EIO` at 60.00 s, `mkdir()` 30.00 s; `kill -9` 5 s into `stat()`, `open()`, `unlink()` or `mkdir()`: the
+process ends 0.55 s later; `stat()` with a handled `SIGUSR1` 5 s in: `EIO` at its own end, not `EINTR`. Not covered: a
+silent member (a reply wait is not woken, up to 30 s), a `BUSY` answer on a mount (`NOTRUN`), a kill after a mutation
+was sent (the members were stopped before the calls).

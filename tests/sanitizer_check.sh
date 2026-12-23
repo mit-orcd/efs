@@ -201,6 +201,7 @@ k274_skip_flush_read|tests/test_k274_skip_flush_read.py
 k274_lazy_load|tests/test_k274_lazy_load.py
 k171_setattr_wait|tests/test_k171_setattr_wait.py
 k465_read_cap|tests/test_k465_read_cap.py
+k410_setattr_busy|tests/test_k410_setattr_busy.py
 k165_report_wait|tests/test_k165_report_wait.py
 k171_fixture_barrier|tests/test_k171_fixture_barrier.py
 k171_unit_gate|tests/test_k171_unit_gate.py
@@ -379,6 +380,7 @@ k274_skip_flush_read|tests/test_k274_skip_flush_read.py
 k274_lazy_load|tests/test_k274_lazy_load.py
 k171_setattr_wait|tests/test_k171_setattr_wait.py
 k465_read_cap|tests/test_k465_read_cap.py
+k410_setattr_busy|tests/test_k410_setattr_busy.py
 k165_report_wait|tests/test_k165_report_wait.py
 k171_fixture_barrier|tests/test_k171_fixture_barrier.py
 k171_unit_gate|tests/test_k171_unit_gate.py
