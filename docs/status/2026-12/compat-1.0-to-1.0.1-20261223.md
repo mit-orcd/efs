@@ -1,39 +1,105 @@
-# Compatibility: 1.0 cluster and devel (2026-12-23)
+# Does devel open a cluster made by 1.0? (2026-12-23)
 
-Status: source review done; cell NOT RUN. Branch `claude/compat-101` from devel (a3cb44c19). Nothing pushed, nothing merged.
+Purpose: the early 1.0.1. Test only, no product code. Branch `claude/compat-101`, from devel `a3cb44c19`.
 
-## Source review: stored rows, member file names, raft commands, messages without a new number
+Old: `d6c2a095ec2a` (tag v1.0.0-alpha). New: devel's src at `5d9f52c40`. One run of each cell.
 
-Diff `d6c2a095ec2a` (v1.0.0-alpha) to `5d9f52c40` (devel src as the tech lead named it), `src` and `include`: 57 files.
-Devel has moved on since: `5d9f52c40..devel` changes `src/client/efs_fuse/delegation.c` and `src/client/inode_rpc.c` (client only).
+| Cell | What | Result |
+|---|---|---|
+| control | 1.0 stopped and started again on a copy of its own stores | PASS: no difference |
+| (a) | all servers and the client changed to devel, cluster stopped in between | **PASS** |
+| (b) | one server after another changed to devel while a 1.0 mount writes | no call failed, no content wrong; but see the group image below: **not a safe path** |
+| (c) | 1.0 client on devel servers; devel client on 1.0 servers | PASS, both |
+| (d) | back from devel to 1.0 on the stores of (a) | opened, all contents equal; no promise |
+| image, 1.0 to devel | devel follower asks a 1.0 leader for the group image | **FAIL: refused, asked again without end** |
+| image, devel to 1.0 | 1.0 follower asks a devel leader for the group image | **FAIL: refused, asked again without end** |
+| finish | all three members on devel after either failed image | the stuck member caught up within 1 s in both; after image 1.0 to devel all old files equal. **Open: the digest comparison and the file check of the other direction ran on the host but were not read yet (ORCD connection dropped)** |
 
-`include/efs/protocol.h` is unchanged; `EFS_PROTOCOL_VERSION` is 26 in both trees (`protocol.h:493`). No wire struct changed.
+For 1.0.1: stop the clients and all servers, change every binary, start again. Do not run the two builds in one cluster.
 
-| # | Change | Place (5d9f52c40) | Stored or on the wire? | Old (1.0) reader of new data | New reader of old data | Number bumped? |
-|---|---|---|---|---|---|---|
-| 1 | KV group image: 24-byte header `EFSKVX02` + row count + FNV-1a header checksum, replacing the 4-byte count. Used by raft InstallSnapshot blobs and by group export/import files. | `src/kv/kv_lsm_internal.h:681-714` (KV_IMG_*), `src/kv/kv_snap.c:100-116` (img_hdr_get), `:209` export, `:337-352` import; `src/kv/kv_lsm.c` view export | wire (snapshot) and file | Not tested. 1.0 reads the first 4 bytes as a count; `n > (len-4)/9` refuses most images, but not proven. | Refused with a line: "header is not EFSKVX02 (old or foreign format)", `EFS_ERR_PROTO`. Fail-closed by source. | no |
-| 2 | Relayed HELLO on each band change of local `used` (5%-step bands from 50% to 80% of quota): a message type 1.0 already has, sent at new times and relayed with `server_gossip_membership`. | `src/server/cluster.c:688-694`, `:668-672` (band), `src/server/pack_band.h` (new) | wire (existing type) | Not tested: a 1.0 receiver of a relayed HELLO from a peer is unverified. | n/a | no |
-| 3 | Fragment placement: `path_spread_hash` now mixes the inode through `efs_ino_lock_slot` (K462). Changes the home root of new fragments; reads still walk every root with `access()` (`server_find_fragment_root`). | `src/server/server_internal.h:294-305`, `src/server/store.c:3121`, `src/server/writer.c:181` | on members (path of new fragments) | A 1.0 server reads fragments placed by devel by the same walk; a 1.0 first-write proof (`EFS_PATH_HINT_SKIP`) could leave a copy on another root. Not tested. | Same for devel reading 1.0 placement. | no |
-| 4 | REBUILD_PUT_REPLY now decoded through `efs_put_reply_decode` (fixed length check replaced). | `src/server/raft_host.c:14304-14308` | wire (same type number) | Not tested. | Not tested. | no |
-| 5 | Raft inbox duplicate check now compares the frame (length, first 28 bytes, then fields at +44, +60, +68) differently. | `src/server/raft_host.c:16700-16710` | wire (raft frame read on receipt) | Not tested. | Not tested. | no |
-| 6 | Import image path opened by `/proc/self/fd/N`, not by name (K468). | `src/server/raft_host.c` (h->g[gi].import_path) | local only | n/a | n/a | no |
-| 7 | Segment open: errno mapping (EMFILE busy, ENFILE nomem, else IO); only ENOENT is absence (K353). | `src/kv/kv_seg.c` ~428-440 | local, runtime | n/a | n/a | no |
-| 8 | Root probe: a root whose access() fails with anything but ENOENT is left out of this PUT's placement (K457). | `src/server/store.c:447-505` | local | n/a | n/a | no |
-| 9 | `fragment_layout.{h,c}` (new): fragment name encode/decode with 8-byte checksum, split. Not called anywhere in devel src yet. | `include/efs/fragment_layout.h`, `src/common/fragment_layout.c` | none yet | n/a | n/a | no |
-| 10 | Client wb error state (errseq-like sample): client only. | `include/efs/wb_recovery.h`, `src/client/write.c` | none | n/a | n/a | no |
-| 11 | Settings count `FAULT_HOOKS` 152 to 151. | `include/efs/settings.h:12` | none | n/a | n/a | no |
+## The two things a mixed cluster meets
 
-Not changed, checked: fragment file name format (`path_append_frag`, store.c), segment file names, the LSM segment and MANIFEST format (`kv_seg.c` only changed the open path), protocol and CLIENT_HELLO version.
+1. **The build id in HELLO.** The protocol number is 26 in both trees, but `efs_peer_hello_decode`
+   (`src/common/record_decode.c`) also compares the build id, in both trees. 1.0 members refuse the HELLO of a changed
+   member about every 2 s: "HELLO rejected: node (...) runs build '5d9f52c40' ...; this node is build 'd6c2a095ec2a' ...
+   refusing join". For members already in the committed membership this has no effect the cell could see: raft, uploads
+   and reads between them do not depend on it. A new or replaced member of the other build cannot join (by source;
+   not run).
+2. **The metadata group image** (raft InstallSnapshot) changed its format without a new number (K352, `e59a5b986`): devel
+   writes a 24-byte header `EFSKVX02`, 1.0 a 4-byte count. Each build refuses the other's image before a row is applied
+   (`EFS_ERR_PROTO`, rc=-7). Devel says "kv-snap: image header is not EFSKVX02 (old or foreign format); refusing"; 1.0
+   only "import failed ... rc=-7".
 
-Verdict from source, before any run: no change silently misreads a 1.0 row; #1 is a refusal by design in devel and a probable refusal in 1.0. #2, #3 and #4 are the places a run can show a difference: a relayed HELLO a 1.0 member did not expect, placement of new fragments across roots, and the rebuild reply length.
+   What follows in a mixed cluster: the follower stays at its old applied index and the leader sends the image again at
+   once, for as long as the two builds stay. In 20 s the devel follower stood at 161931 while the leader went to 162851;
+   the 1.0 follower stood at 161880 while the leader went to 162803. A restart of the devel follower did not help.
+   `efs-mgmt status` said "Cluster state: OK" and "Protection: full" all the time. Calls on the mount still succeeded, since
+   the other two members are a majority; the metadata then has no spare member, and with one more lost, calls would wait
+   (by source; not run).
 
-## Run
+   When a member needs an image: when it is further behind than the leader's kept log, 512 MiB of commands per group
+   (`EFS_RAFT_SNAP_BYTES`), or when it is new. Restarts of a few seconds as in (b) never got there, which is why (b) passes.
+   The image cells force it with `efs-mgmt raft-resync`; the control, 1.0 to 1.0, installed it within 1 s.
 
-NOT RUN. Blocked before any host was taken: the `orcd` helper is not present in this session (no copy under the cluster checkout or the scratchpads), and the coordinator rules allow ORCD only through it. Tracker reached at 127.0.0.1:8765; the ORCD socket is up. No checkout, no store, no mount, no screen was started.
+## Source review, `git diff d6c2a095ec2a 5d9f52c40 -- src include`
 
-Planned cell (unchanged from the brief): 1.0 tree `d6c2a095ec2a`, devel src `5d9f52c40`, each built by one script with the commit printed on every line; three-member private cluster on one host, freshly formatted, stores in `/data1/NN/compat101`; the workload of the brief; then (a) to (d).
+No diff at all in `src/raft`, `src/meta`, `src/wire`, `include/efs/protocol.h`, `include/efs/wire.h`,
+`handler.c`, `record_decode.c`, `member_store.c`: no changed raft command, metadata row, message layout or member record.
+Names of fragment and segment files and the LSM segment format are unchanged. The server diff was read in full, the
+client diff only for its requests.
 
-## Open
+| Change without a new number | Place (`5d9f52c40`) | Effect | Exercised here |
+|---|---|---|---|
+| Group image header `EFSKVX02` (K352) | `src/kv/kv_lsm_internal.h` (KV_IMG_*), `src/kv/kv_snap.c` (img_hdr_get, export) | above. The files `snap-*.kvx` are made for sending and are not read back as stored state | yes |
+| Root chosen for a new fragment: `path_spread_hash` mixes the inode differently (K462) | `src/server/server_internal.h`, used in `store.c`, `writer.c` | another root on a member with several; lookups walk all roots, so both builds should find both placements | **no: one root per server here** |
+| HELLO sent again when `used` crosses a band (K423) | `src/server/cluster.c`, `pack_band.h` | an existing message at new times; refused by build id like any other | no (0.3% used) |
 
-- The run (a) to (d), once the orcd helper is available and the tracker grants a host with ACTIVITY `cluster`.
-- Items 2, 3 and 4 above need a cell that exercises them.
+Behaviour only, same bytes: the rebuild reply's code is handed on instead of `EIO`; inbox coalescing (K427); an unformed seed takes
+no raft message (K498); kept barrier history (K299); `statvfs()` free space now without the physical reserve (K443), so
+`f_bfree` and `f_bavail` can differ between the builds on the same data. `fragment_layout.c` is new and called by nothing.
+
+`5d9f52c40` to devel `77130d966`: `delegation.c`, `inode_rpc.c`, `efsd.c` (accept loop and its log lines); no stored
+row, file name or message layout. The cells were not repeated on that head.
+
+## Details
+
+- **Data** (written by 1.0): 20,100 files, 2.59 GB in 50 directories; 4 KiB `pwrite()` in place followed by `fsync()`, before and after
+  packing; 50 hard links, 50 symlinks, 50 renames across directories, 50 xattrs; `chmod()`, `utimensat()`; files shrunk, extended and sparse; 200
+  `unlink()`. The packer ran until no candidate was left: 633 segments, about 12,000 files. Clean unmount, orderly stop.
+- **Checks**: contents against a local mirror that received the same calls; stat fields (type, mode, nlink, uid, gid, size, mtime, ctime,
+  inode, blocks, symlink target, xattrs; not size and blocks of directories) against what 1.0 itself said after a remount.
+- **(a)**: 3 of 3 servers start; status OK and protection full at the first look; 20,052 entries, 0 read errors, 0 differences. After
+  new files, append, changes to old files, `unlink()`, `rename()`, unmount, stop and restart: 20,302 entries equal to the mirror.
+- **(b)**: s3, s2, s1 changed in turn, each with 25 s of writes by four writers: 417 rounds before, then 1,409, 1,307 and 1,291; no call
+  returned an error; the slowest round took 2.5 s (s1, leader of both groups, stopping). 4,437 of 4,437 files whose `fsync()`
+  returned 0 read back right through the 1.0 mount; the old files show no difference. The leaders were on s1 to the end,
+  so a devel leader over 1.0 followers was run only in the image cell.
+- **(c)**: each client read all old entries without a difference, wrote, and the servers' own build read the result equal.
+- **(d)**: 1.0 opened the stores after devel's writes: status OK, 20,553 entries equal to the mirror.
+
+## Environment and how to repeat
+
+- fcstor003 (tracker hold, activity cluster), RHEL 9.8, EPYC 7402P, xfs on NVMe, gcc 11.5, libfuse 3.18.3. Three servers, 2+1, on one
+  host, TCP, one root of 500 GiB quota each, two metadata groups. Default build, buffered I/O.
+- Builds: `git archive` of each commit, `make -j12 EFS_GIT_ID=<commit> EFS_GIT_DESCRIBE=<commit> EFS_GIT_BRANCH=compat101 efsd efs-fuse efs-mgmt`. The
+  id must be given: without `.git` both trees would report the same id and the HELLO gate would be open. sha256 of `efsd`:
+  1.0 `afff985335c4`, devel `8dce5d9c52fc`.
+- Trees in `~/orcd/scratch/efs/<commit>-compat101`, the script and its logs in `~/orcd/scratch/efs/compat101`. Paths, address and ports are at the
+  top of [cell.py](../../../scripts/evidence/compat101/cell.py). In a screen, one step after another (they share the ports):
+
+  ```
+  python3 cell.py populate
+  for c in control a c2 b; do python3 cell.py copy $c; python3 cell.py $c; done
+  python3 cell.py copy d a; python3 cell.py d
+  for c in snap rev; do python3 cell.py copy $c; python3 cell.py $c; python3 cell.py finish $c; done
+  ```
+
+  Each check prints PASS or FAIL with the build, and each step a last line `STEP <name>`. The image results are the lines
+  `installed` or `NOT installed`, not the step's verdict. The `snap` step as run also ended in FAIL on "group 0 led by s3":
+  the stuck follower could not take the lead, as expected; that arm was moved to `rev`.
+- Kept for the tech lead to remove: `/data1/13/compat101`, `/tmp/efs/mounts/compat101`, `~/orcd/scratch/efs/compat101` and the two trees.
+
+## Limits
+
+One host, TCP, one run each, no RDMA, one storage root per server, no member failure during (b), no member added or replaced in a mixed
+cluster, devel's head itself not run.
