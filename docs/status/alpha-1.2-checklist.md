@@ -205,4 +205,6 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K521](k/K521.md) | OPEN | no | fable, Dec 22 | 4 KiB random writes cost the mount 21 times the CPU of sequential ones |
 | [K522](k/K522.md) | OPEN | no | fable, Dec 22 | rewinddir() returns names already removed |
 | [K523](k/K523.md) | OPEN | no | fable, Dec 23 | a mount refused for its version does not say so |
+| [K524](k/K524.md) | OPEN | no | fable, Dec 23 | a restarting member is taken for a full one: two of three copies until the rebuild |
+| [K525](k/K525.md) | OPEN | no | fable, Dec 23 | read() EIO in the instant a silent member answers again |
 | [K262](k/K262.md) | OPEN | yes | fable, Dec 23 | A read() beside writes of the same mount returns two versions in some runs; reopened. |

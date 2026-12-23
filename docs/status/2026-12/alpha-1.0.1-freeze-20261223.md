@@ -38,7 +38,8 @@ The long way is 4, 8, 9: step 2 and K473 have code since Dec 23, not tested on L
 - [K480](../k/K480.md): only red units exist; its row already names it first among the 1.2 server items. The notes carry the limit in plain terms:
   4,096 connections per member, compiled in; about 64 busy mounts reach it; what an operator sees then, with K387's fix.
 - [K522](../k/K522.md): rewinddir() gives an old listing; a line in the notes.
-- [K523](../k/K523.md): a mount refused for its version says only "Could not discover cluster from any bootstrap node"; the notes quote that line.
+- [K523](../k/K523.md): a released 1.0 mount on a 1.0.1 cluster says only "Could not discover cluster from any bootstrap node"; the notes quote that line. With K398 a 1.0.1 mount says why.
+- [K524](../k/K524.md) (comes with K387, a named limit) and [K525](../k/K525.md).
 - [K520](../k/K520.md) part 2, [K517](../k/K517.md), [K510](../k/K510.md), [K478](../k/K478.md), [K507](../k/K507.md), [K509](../k/K509.md), [K519](../k/K519.md), K516's form B, [K395](../k/K395.md).
 - After the cut, not before: C1b (D166), D173, [K506](../k/K506.md), [K505](../k/K505.md), [K265](../k/K265.md), [K378](../k/K378.md) b, [K515](../k/K515.md), [K521](../k/K521.md).
 

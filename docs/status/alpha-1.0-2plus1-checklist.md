@@ -647,8 +647,10 @@ Historical October 22 legend (retained):
 | K521 | 4 KiB random write() from one process runs at 7.09 MiB/s and costs the mount 132 CPU seconds per GiB | performance; client CPU | OPEN | no | [K521](k/K521.md) |
 | K522 | rewinddir() on an open directory gives the first listing again: names removed since are still returned | client; directory listing | OPEN | no | [K522](k/K522.md) |
 | K523 | a mount refused because its version differs says only that it could not discover the cluster | client; error text at mount | OPEN | no | [K523](k/K523.md) |
+| K524 | a member that resets a connection while it restarts is taken for one at its connection limit, and fsync() stores two of three | client connection pool | OPEN | no | [K524](k/K524.md) |
+| K525 | read() can fail with EIO in the instant a silent member answers again | client read path | OPEN | no | [K525](k/K525.md) |
 
-Current counts: 54 FIXED / 254 VERIFIED / 22 VERIFY / 17 CLOSED / 9 DECIDED / 167 OPEN (523 rows).
+Current counts: 54 FIXED / 254 VERIFIED / 22 VERIFY / 17 CLOSED / 9 DECIDED / 169 OPEN (525 rows).
 <!-- K-REGISTER:END -->
 
 
