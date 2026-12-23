@@ -13,8 +13,7 @@ same descriptor was unavailable.
 
 The client log records a **measured 30,000 ms** in the FUSE fsync handler.
 There is no driver-side syscall timer. The first quota message preceded the
-reply by 29.998 s. This is consistent with [K481](../k/K481.md), pending
-classification by the tech lead.
+reply by 29.998 s. Fable classified this as [K481](../k/K481.md) in #5141.
 
 ## Measured capacity
 
@@ -58,9 +57,8 @@ efs-fuse: stop control refused or unavailable (1); mount retained
 Normal stop refused unresolved writes. The inherited close sequence
 subsequently stopped the three members (each rc 0). At the post-run check
 fcstor003 still had PID 1879412 serving /tmp/efs/mounts/k20-752-f1/mnt.
-The server holds were released. The client grant remains pending disposition
-in #752. No forced or lazy unmount and no deletion. Before another run,
-the harness should retain servers if client drain fails.
+Astra released the initial server holds and retained the client grant
+through recovery. No forced or lazy unmount and no deletion.
 
 ## Reproduction and evidence
 
@@ -114,10 +112,70 @@ After restart, before adding room, all three members were up. Free space
 was zero. Protection was explicitly DEGRADED. Eight chunks (four per
 group) had two fragments, zero segments were degraded. The 120 s formation
 check for OK ended without reaching it. This was before any recovery drain
-attempt. The last observation showed zero rebuilt, zero retired and 125
+attempt. At the end of that wait the status showed zero rebuilt, zero retired and 125
 rebuild failures. These are post-restart observations only.
 
 The test supervisor now retains members if mount startup is unresolved,
 a mount remains active, or any mount lacks a completed unmount check.
 Three local synthetic checks exercised these guards. The original full
 test ran before the guard was added.
+
+
+## Recovery outcome
+
+**The bytes matched on both mounts. Protection debt was visible and
+persisted through the last sample.** The failing file was fill-32, the
+33rd file with zero-based numbering. The fourth member joined on fcstor012
+with 1 GiB quota. The client then stopped normally. A fresh mount via
+member 3 read the whole file to EOF, 1,048,576 bytes, with the same SHA-256
+as the original mount and the expected payload. No offsets differed.
+This establishes later readability, not durability when fsync returned EIO.
+The original process had exited without recording a second sync or close.
+
+Exact status lines measured on member 2, in order
+
+### Immediately before joining member 4
+
+```text
+Usable bytes: used=33554432 free=0 capacity=33554432
+Cluster state: DEGRADED (3 up, 0 down)
+Degraded chunks: 8 (group 0: 4, group 2: 4); rebuilt=0 retired=0 failures=157
+Degraded segments: 0 (group 0: 0, group 2: 0); unrecoverable=0 rebuilt=0 retired=0 failures=0 audit_checked=0 audit_marked=0
+Protection: DEGRADED: 8 chunks and 0 packed segments on two of three fragments, no fault tolerance until rebuilt (W154/K37 rebuild when the missing node is up)
+```
+
+### First four-member sample
+
+```text
+  node 4: 10.1.223.66:21522  up  used=0 B  quota=1.00 GiB (0.0%)  storage(1):
+Usable bytes: used=45787818 free=2112880640 capacity=2158668458
+Cluster state: DEGRADED (4 up, 0 down)
+Degraded chunks: 8 (group 0: 4, group 2: 4); rebuilt=0 retired=0 failures=163
+Degraded segments: 0 (group 0: 0, group 2: 0); unrecoverable=0 rebuilt=0 retired=0 failures=0 audit_checked=0 audit_marked=0
+Protection: DEGRADED: 8 chunks and 0 packed segments on two of three fragments, no fault tolerance until rebuilt (W154/K37 rebuild when the missing node is up)
+```
+
+### After readback and both normal unmounts
+
+```text
+  node 4: 10.1.223.66:21522  up  used=0 B  quota=1.00 GiB (0.0%)  storage(1):
+Usable bytes: used=45787818 free=2112880640 capacity=2158668458
+Cluster state: DEGRADED (4 up, 0 down)
+Degraded chunks: 8 (group 0: 4, group 2: 4); rebuilt=0 retired=0 failures=190
+Degraded segments: 0 (group 0: 0, group 2: 0); unrecoverable=0 rebuilt=0 retired=0 failures=0 audit_checked=0 audit_marked=0
+Protection: DEGRADED: 8 chunks and 0 packed segments on two of three fragments, no fault tolerance until rebuilt (W154/K37 rebuild when the missing node is up)
+```
+
+Eight chunks remained at two fragments despite free capacity.
+The last sample was collected about 28 s after the first four-member
+sample by local receipt timestamps. Member 4 still reported zero used
+bytes. No longer-term conclusion follows. These are recovery samples,
+not the original four-member placement subtest.
+
+Both mounts drained normally. The client PID was gone and the client
+mount table contained neither path. All four private members exited 0.
+Astra released all five tracker grants. The fourth store on fcstor012
+is /data1/12/k20-752-f1. Recovery logs on participating hosts remain at
+/tmp/efs/logs/712c7a35cfe1-astra752/k20-752-f1-recovery.
+Local receipts include k20-752-join.log and k20-752-join/ under the
+output directory above. Nothing was deleted.
