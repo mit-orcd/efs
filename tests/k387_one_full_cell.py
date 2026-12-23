@@ -27,7 +27,8 @@ import k33_daemons as k  # noqa: E402
 ARM = sys.argv[1]
 assert ARM in ('warm', 'cold', 'two', 'two-free', 'kill', 'one', 'four'), ARM
 WATCH, WRITERS, FULL = int(os.environ.get('K387_WATCH', '60')), 6, 2
-SETTLE = float(os.environ.get('K387_SETTLE', '0'))
+# four: the fill's queued dials drain first, or the mount's own dial goes unanswered and it marks the member down
+SETTLE = float(os.environ.get('K387_SETTLE', '20' if sys.argv[1] == 'four' else '0'))
 work = Path(tempfile.mkdtemp(prefix='efs-k387one-', dir=os.environ.get('TMPDIR')))
 env = {x: v for x, v in os.environ.items() if not x.startswith(('EFS_FAULT_', 'EFS_TEST_'))}
 soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
