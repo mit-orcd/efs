@@ -15,7 +15,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from k33_daemons import Cluster, EFSD, HOST, mgmt  # noqa: E402
 
-PROTOCOL = 26  # EFS_PROTOCOL_VERSION
+PROTOCOL = 27  # EFS_PROTOCOL_VERSION
 CLIENT_HELLO, RAFT, VOTE_REQ, PREVOTE_REQ = 165, 93, 1, 8
 DROPPED = 'takes no raft message'
 VOTED = re.compile(r'raft: group=\d+ (pre)?vote (granted|refused)')
