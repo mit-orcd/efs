@@ -644,8 +644,9 @@ Historical October 22 legend (retained):
 | K518 | truncate(), utimensat() and setxattr() fail after exactly 1 s when one older operation of the mount is still waiting for its answer | client, operation identities; a member that hangs | OPEN | no | [K518](k/K518.md) |
 | K519 | a server that runs but has no room for another connection is listed as DOWN, and a new mount calls it an older daemon or down | operator status and mount message | OPEN | no | [K519](k/K519.md) |
 | K520 | with 16 processes of one mount waiting in flock(), the next blocking flock() fails with EAGAIN at once, even on a free lock | client lock waits; healthy cluster | OPEN | no | [K520](k/K520.md) |
+| K521 | 4 KiB random write() from one process runs at 7.09 MiB/s and costs the mount 132 CPU seconds per GiB | performance; client CPU | OPEN | no | [K521](k/K521.md) |
 
-Current counts: 52 FIXED / 254 VERIFIED / 22 VERIFY / 17 CLOSED / 9 DECIDED / 166 OPEN (520 rows).
+Current counts: 52 FIXED / 254 VERIFIED / 22 VERIFY / 17 CLOSED / 9 DECIDED / 167 OPEN (521 rows).
 <!-- K-REGISTER:END -->
 
 
