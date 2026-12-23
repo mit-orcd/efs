@@ -45,7 +45,7 @@ case_() { # name, readers arguments...
     local from=$(wc -l <"$L/fuse.log")
     "$R/readers" "$@" >/dev/null
     sleep 1
-    tail -n +$((from + 1)) "$L/fuse.log" | grep '^K401R' >"$L/$name.trace" || true
+    tail -n +$((from + 1)) "$L/fuse.log" | sed -n 's/.*K401R /K401R /p' >"$L/$name.trace" || true
     python3 - "$name" "$L/$name.trace" <<'P'
 import sys, collections
 rows = [dict(x.split('=') for x in l.split()[1:]) for l in open(sys.argv[2])]
