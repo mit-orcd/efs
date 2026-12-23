@@ -1,0 +1,126 @@
+/* K401 gate reader. Every buffer is page aligned unless the cell says malloc. Prints one JSON line.
+ * Usage: cells MODE FILE SPAN SECONDS [READERS [BLOCK|K]]
+ * seq     READERS threads, each its own descriptor and lane of SPAN/READERS, pread() BLOCK in order, wrapping
+ * abandon READERS threads: 8 preads of 128 KiB in order (1 MiB), then the next place 5 MiB on, in its lane
+ * stride  one reader, 128 KiB every K-th chunk; each pass starts one chunk later than the one before
+ * rand    READERS threads, 128 KiB at random chunk offsets, seed = reader number
+ * rand1m  READERS threads, 1 MiB at random chunk offsets into a malloc() buffer (two READs each)
+ * five    one thread, one descriptor, five streams of 128 KiB preads in turn, each in its fifth of SPAN */
+#define _GNU_SOURCE
+#include <errno.h>
+#include <fcntl.h>
+#include <pthread.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+
+#define CHUNK ((uint64_t)131072)
+static const char *mode, *path;
+static uint64_t span, block = CHUNK, stride = 2;
+static int readers = 1;
+static double deadline;
+struct worker { int n; uint64_t bytes, calls; int error; };
+
+static double now(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return t.tv_sec + t.tv_nsec / 1e9;
+}
+
+static void *run(void *arg)
+{
+    struct worker *w = arg;
+    uint64_t lane = span / readers, base = lane * w->n, pos = 0, pass = 0, five[5] = {0};
+    unsigned seed = 401 + w->n;
+    char *buf = NULL;
+    int fd = open(path, O_RDONLY);
+    if (!strcmp(mode, "rand1m"))
+        buf = malloc(8 * CHUNK);
+    else if (posix_memalign((void **)&buf, 4096, block > CHUNK ? block : CHUNK))
+        buf = NULL;
+    if (fd < 0 || !buf) {
+        w->error = errno ? errno : ENOMEM;
+        return NULL;
+    }
+    while (now() < deadline) {
+        uint64_t off, len = CHUNK;
+        if (!strcmp(mode, "seq")) {
+            len = block;
+            off = base + pos;
+            pos = (pos + len) % (lane / len * len);
+        } else if (!strcmp(mode, "abandon")) {
+            off = base + pos;
+            pos += CHUNK;
+            if (pos % (40 * CHUNK) % (8 * CHUNK) == 0 && pos % (40 * CHUNK))
+                pos += 32 * CHUNK;
+            if (pos + CHUNK > lane)
+                pos = 0;
+        } else if (!strcmp(mode, "stride")) {
+            off = pos;
+            pos += stride * CHUNK;
+            if (pos + CHUNK > span)
+                pos = (++pass % stride) * CHUNK;
+        } else if (!strcmp(mode, "five")) {
+            int s = w->calls % 5;
+            off = s * (span / 5 / CHUNK * CHUNK) + five[s];
+            five[s] = (five[s] + CHUNK) % (span / 5 / CHUNK * CHUNK);
+        } else {
+            len = !strcmp(mode, "rand1m") ? 8 * CHUNK : CHUNK;
+            off = (uint64_t)rand_r(&seed) % ((span - len) / CHUNK) * CHUNK;
+        }
+        ssize_t n = pread(fd, buf, len, off);
+        if (n != (ssize_t)len) {
+            w->error = n < 0 ? errno : EIO;
+            break;
+        }
+        w->bytes += n;
+        w->calls++;
+    }
+    close(fd);
+    free(buf);
+    return NULL;
+}
+
+int main(int argc, char **argv)
+{
+    static struct worker w[64];
+    pthread_t t[64];
+    uint64_t bytes = 0, calls = 0;
+    if (argc < 5)
+        return 2;
+    mode = argv[1];
+    path = argv[2];
+    span = strtoull(argv[3], NULL, 0);
+    if (argc > 5)
+        readers = atoi(argv[5]);
+    if (argc > 6)
+        block = stride = strtoull(argv[6], NULL, 0);
+    if (strcmp(mode, "seq"))
+        block = CHUNK;
+    if (readers < 1 || readers > 64)
+        return 2;
+    double start = now();
+    deadline = start + atof(argv[4]);
+    for (int i = 0; i < readers; i++) {
+        w[i].n = i;
+        if (pthread_create(&t[i], NULL, run, &w[i]))
+            return 1;
+    }
+    for (int i = 0; i < readers; i++) {
+        pthread_join(t[i], NULL);
+        if (w[i].error) {
+            fprintf(stderr, "reader %d: %s\n", i, strerror(w[i].error));
+            return 1;
+        }
+        bytes += w[i].bytes;
+        calls += w[i].calls;
+    }
+    double s = now() - start;
+    printf("{\"bytes\": %llu, \"reads\": %llu, \"seconds\": %.3f, \"gib_s\": %.4f}\n", (unsigned long long)bytes,
+           (unsigned long long)calls, s, bytes / s / (1 << 30));
+    return 0;
+}

@@ -1,0 +1,88 @@
+#!/bin/bash
+# K401 gate, on the client host. gate.sh OUT ROUNDS SECONDS NAME=TREE...
+# The members run the first tree's efsd; each cell runs once per tree per round, the trees alternating, each on a
+# fresh mount. MEMBERS="ip:port ..." (first is the seed), cluster already started and empty. One JSON line per run
+# in OUT/runs.jsonl: client CPU seconds per delivered GiB, fragment GETs per delivered GiB, member disk bytes.
+# Round 0 is a discarded warm pass (members' page cache cannot be dropped). The cell order rotates by round.
+set -euo pipefail
+export EFS_TRANSPORT=rdma EFS_RDMA_DEV=mlx5_2
+OUT=$1 ROUNDS=$2 SECS=$3
+shift 3
+TREES=("$@")
+BASE=${TREES[0]#*=}
+read -ra M <<<"${MEMBERS:?}"
+SEED=${M[0]}
+W=/tmp/efs/logs/k401-gate
+MNT=/tmp/efs/mounts/k401-gate
+SPAN=$((16 << 30))
+CLK=$(getconf CLK_TCK)
+mkdir -p "$W" "$MNT" "$OUT"
+cc -O2 -Wall -Wextra -Werror -pthread "$(dirname "$0")/cells.c" -o "$OUT/cells"
+
+FUSE_PID=
+mnt() { # tree
+    ! mountpoint -q $MNT || { echo "$MNT already mounted" >&2; exit 1; }
+    "$1/efs-fuse" "$SEED" $MNT -f >$W/fuse.log 2>&1 </dev/null &
+    FUSE_PID=$!
+    for _ in $(seq 300); do mountpoint -q $MNT && return; kill -0 $FUSE_PID; sleep 0.1; done
+    return 1
+}
+unmnt() { fusermount3 -u $MNT; wait $FUSE_PID; FUSE_PID=; }
+trap '[ -z "$FUSE_PID" ] || { fusermount3 -u $MNT 2>/dev/null || kill $FUSE_PID; }' EXIT
+counters() { # fragment GETs and disk read bytes, summed over the members
+    for m in "${M[@]}"; do "$BASE/efs-mgmt" io-stats "$m"; done |
+        awk '$1=="get_chunk"{split($2,a,"=");g+=a[2]} $1=="disk_read"{split($3,a,"=");d+=a[2]} END{printf "%.0f %.0f\n",g,d}'
+}
+ticks() { awk '{print $14+$15}' /proc/$FUSE_PID/stat; }
+
+formed=
+for _ in $(seq 120); do "$BASE/efs-mgmt" raft-mkfs "$SEED" >>"$OUT/mkfs.log" 2>&1 && { formed=1; break; }; sleep 0.5; done
+[ -n "$formed" ] || { tail -3 "$OUT/mkfs.log"; exit 1; }
+mnt "$BASE"
+dd if=/dev/urandom bs=1M count=$((SPAN >> 20)) iflag=fullblock status=none | tee >(sha256sum >"$OUT/big.sha") |
+    dd of=$MNT/big bs=1M iflag=fullblock conv=fsync status=none
+unmnt
+echo "filled $(cat "$OUT/big.sha")"
+
+# name mode readers block-or-stride
+CELLS=(
+    "seq-r1-4k seq 1 4096" "seq-r8-4k seq 8 4096" "seq-r32-4k seq 32 4096"
+    "seq-r1-32k seq 1 32768" "seq-r8-32k seq 8 32768" "seq-r32-32k seq 32 32768"
+    "seq-r1-64k seq 1 65536" "seq-r8-64k seq 8 65536"
+    "abandon-r32 abandon 32 0"
+    "stride-2 stride 1 2" "stride-4 stride 1 4" "stride-8 stride 1 8" "stride-12 stride 1 12"
+    "rand-r1-128k rand 1 0" "rand-r32-128k rand 32 0" "rand1m-malloc-r8 rand1m 8 0"
+    "five-1fd five 1 0"
+)
+cell() { # round tree-name tree name mode readers arg
+    local g0 d0 c0 g1 d1 c1 out
+    mnt "$3"
+    read -r g0 d0 <<<"$(counters)"
+    c0=$(ticks)
+    out=$("$OUT/cells" "$5" $MNT/big $SPAN "$SECS" "$6" $([ "$7" = 0 ] || echo "$7"))
+    c1=$(ticks)
+    read -r g1 d1 <<<"$(counters)"
+    unmnt
+    python3 -c '
+import json,sys
+j=json.loads(sys.argv[1]); r,tree,cell=sys.argv[2:5]; g0,g1,d0,d1,c0,c1,clk=map(float,sys.argv[5:12])
+gib=j["bytes"]/2**30
+j.update(round=int(r),tree=tree,cell=cell,client_cpu_s_per_gib=(c1-c0)/clk/gib,gets_per_gib=(g1-g0)/gib,
+         disk_bytes_per_byte=(d1-d0)/j["bytes"])
+print(json.dumps(j))' "$out" "$1" "$2" "$4" $g0 $g1 $d0 $d1 $c0 $c1 $CLK >>"$OUT/runs.jsonl"
+    tail -1 "$OUT/runs.jsonl"
+}
+n=${#CELLS[@]}
+for r in $(seq 0 "$ROUNDS"); do
+    for i in $(seq 0 $((n - 1))); do
+        read -r name mode readers arg <<<"${CELLS[$(((i + r * 6) % n))]}"
+        for k in $(seq 0 $((${#TREES[@]} - 1))); do
+            t=${TREES[$(((k + r) % ${#TREES[@]}))]}
+            cell "$r" "${t%%=*}" "${t#*=}" "$name" "$mode" "$readers" "$arg"
+        done
+    done
+done
+mnt "$BASE"
+dd if=$MNT/big bs=1M iflag=fullblock status=none | sha256sum | cmp - "$OUT/big.sha"
+unmnt
+echo GATE-DONE
