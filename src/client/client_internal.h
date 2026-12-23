@@ -1128,6 +1128,8 @@ void efs_client_conn_release(efs_node_id_t node_id, struct efs_conn *conn);
 /* Before a replay-safe reply wait on a TCP conn: returns when the reply is
  * readable, the thread's deadline is out, or the conn was cut (K106 a). */
 void efs_client_conn_await_reply(efs_node_id_t node_id, struct efs_conn *conn);
+/* 1 when a wait verdict shut this busy conn down (ask before efs_client_conn_drop). */
+int efs_client_conn_was_cut(efs_node_id_t node_id, struct efs_conn *conn);
 
 /* Close a broken connection and free its pool slot. Also closes other
  * idle pooled conns to the same node (they are often stale after an

@@ -85,6 +85,7 @@ static struct efs_conn *raft_dual_voter_conn(efs_node_id_t*n,efs_node_id_t skip)
 /* K372: the injectable clock the paced retry uses; this unit's clock is `now` (ms) */
 static uint64_t efs_wait_now_ms(void){return now;}
 static struct efs_conn *raft_voter_conn_avoid(uint32_t sh,efs_node_id_t*n,efs_node_id_t skip,uint64_t dead){(void)dead;return raft_voter_conn_skip(sh,n,skip);}
+static int efs_client_conn_was_cut(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;return 0;}
 static void efs_client_conn_drop(efs_node_id_t n,struct efs_conn*c){(void)n;c->have=0;}
 static void efs_client_conn_release(efs_node_id_t n,struct efs_conn*c){(void)n;(void)c;}
 static void efs_client_conn_await_reply(efs_node_id_t n,struct efs_conn*c){(void)n;(void)c;}

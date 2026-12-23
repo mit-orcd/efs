@@ -265,6 +265,7 @@ static struct efs_conn *raft_dual_voter_conn(efs_node_id_t *n,efs_node_id_t skip
  for(efs_node_id_t i=1;i<=3;i++) if(up[i] && i!=skip){*n=i;return efs_client_conn_get(i);}
  if(skip && up[skip]){*n=skip;return efs_client_conn_get(skip);} /* tried last */
  *n=0;return NULL;}
+static int efs_client_conn_was_cut(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;return 0;}
 static void efs_client_conn_drop(efs_node_id_t n,struct efs_conn *c){assert(c->out && (int)n==c->node);c->have=0;c->out=0;}
 static void efs_client_conn_release(efs_node_id_t n,struct efs_conn *c){assert(c->out && (int)n==c->node);c->out=0;}
 static void efs_conn_set_recv_timeout(struct efs_conn *c,int ms){c->tmo=ms;}

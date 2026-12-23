@@ -77,7 +77,7 @@ static void records(void)
     base(&other, 0xbeef);
     plus(&r1, 4, 0xdead, &diverge); /* member 4 is another store */
     base(&wrong_ep, 0x5eed);
-    wrong_ep.m[1].port = (uint16_t)(ports[2] + 1000);
+    wrong_ep.m[1].port = 1; /* never a listener: ephemeral ports start far above */
 }
 
 static void judgement(void)
