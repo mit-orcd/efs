@@ -91,9 +91,10 @@ int main(void) {
  capture(12,4,10,13);rec=report(EFS_CHUNK_BASE_UNCOND);
  assert(rec.chunk_generation==12 && rec.base_gen==13 && rec.put_seq==104);
  assert(done_calls==1 && done_object==11); /* the superseded object's ticket is settled */
- /* Ordinary full-image base progression stays with its existing owner. */
+ /* K500: a whole object too goes on its PUT's base: built on an absent row, it is not sent unconditional because a
+  * later whole-chunk write turned the entry UNCOND. */
  capture(14,5,0,0);rec=report(EFS_CHUNK_BASE_UNCOND);
- assert(!rec.delta_len && rec.base_gen==EFS_CHUNK_BASE_UNCOND);
+ assert(!rec.delta_len && !rec.base_gen);
  have_owned=0;
  slot.ino=42;slot.base_gen=EFS_CHUNK_BASE_UNCOND;
  slot.object_gen=11;slot.object_seq=3;slot.object_span_base_gen=7;
@@ -104,7 +105,7 @@ int main(void) {
  slot.object_span_base_gen=0;rec=report(slot.base_gen);assert(!rec.base_gen);
  slot.committed_object=11;slot.committed_seq=3;
  uint64_t seq=0;assert(!report_fill_owned(42,0,&rec,&seq,nodes) && missed==1);
- puts("REPORT span base: retained PUT/fallback survive newer UNCOND image, old completion excluded, empty-base exact, full-image behavior preserved PASS");
+ puts("REPORT span base: retained PUT/fallback survive newer UNCOND image, old completion excluded, empty-base exact, whole objects keep their PUT base PASS");
 }
 '''
 with tempfile.TemporaryDirectory(prefix='efs-report-span-') as d:
