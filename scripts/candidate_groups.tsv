@@ -21,7 +21,7 @@ K392C	tcp	3	1	600	600 s floor (mine): 10.7 to 15.1 s on intel2, eight copies at 
 K393C	tcp	3	1	60	placeholder (fable, Dec 14): fails until the deadline's owner is named and arm D's count is in	-	echo 'K393 degraded acknowledgements: cause not named'; exit 1
 K395C	tcp	3	1	60	placeholder (fable, Dec 14): fails until a red-before for unsettled hand-overs lands	-	echo 'K395 reproducer not landed'; exit 1
 K397C	tcp	3	1	60	placeholder (fable, Dec 14): fails until the no-progress retry fix and its sixcut timing land	-	echo 'K397 fsync() not returning: fix not landed'; exit 1
-K398C	tcp	3	1	60	placeholder (fable, Dec 14): fails until the re-format refusal and fence land with reformat.py as the test	-	echo 'K398 mount across a re-format reads another file: fix not landed'; exit 1
+K398C	tcp	3	2	130	tests/budgets.tsv row of test_k398_reformat.py: 1.25 x 104 s (fcstor005, eight copies at once; typical 73 s)	-	out=$(python3 tests/test_k398_reformat.py 2>&1); rc=$?; echo "$out" | tail -40; case "$out" in *NOTRUN*) echo "VERDICT K398C NOTRUN"; exit 3;; esac; if [ $rc -eq 0 ]; then echo "VERDICT K398C PASS"; else echo "VERDICT K398C FAIL"; exit 1; fi
 K399C	tcp	3	1	60	placeholder (fable, Dec 14): fails until the check-quorum step-down fix and its red-before land	-	echo 'K399 leader without a quorum stays leader: fix not landed'; exit 1
 K403C	tcp	3	1	60	placeholder (fable, Dec 14): fails until the give-up latch fix lands with its five cells	-	echo 'K403 file unwritable on the mount after a give-up: fix not landed'; exit 1
 K407C	tcp	3	1	60	placeholder (fable, Dec 17): fails until the MANIFEST fix lands with its red-before cases	-	echo 'K407 failed MANIFEST open deletes segment files: fix not landed'; exit 1

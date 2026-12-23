@@ -10,6 +10,7 @@ def function(name):
  assert m,name
  return s[m.start():s.index('\n}',m.end())+2]
 source=r'''
+#define LL_REPLACED(req, ino) do { } while (0)
 #include <assert.h>
 #include <stdint.h>
 #include <sys/stat.h>

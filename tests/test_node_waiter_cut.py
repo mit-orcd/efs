@@ -74,6 +74,7 @@ def build(d,code):
  return build_harness(Path(d)/'t.c',code,CC,flags)
 if case=='gating':
  code=r'''
+#define member_declared(idx, rc) ((void)(idx), (void)(rc))
 #include "client_internal.h"
 #include <assert.h>
 #include <stdio.h>
@@ -171,6 +172,7 @@ b=s.index('struct efs_conn *efs_client_conn_get(')
 # the pool_size slice below carries cv_init_monotonic: conn_cv as the product builds it
 macclock='#ifdef __APPLE__ /* no condition clock there: unit tests only */\n#define pthread_condattr_setclock(a,b) 0\n#endif\n'
 code=r'''
+#define member_declared(idx, rc) ((void)(idx), (void)(rc))
 #include "client_internal.h"
 #include "efs/busy_pace.h"
 #include "efs/network.h"

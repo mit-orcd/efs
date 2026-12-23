@@ -433,6 +433,10 @@ void efs_client_session_fence(int rc);
 /* The standard retry pause (busy pace, ends at the rpc deadline) for retry loops outside inode_rpc.c. */
 int efs_client_retry_pause(unsigned attempt);
 int efs_client_session_fenced(void);
+/* K398: `foreign` of the view's `members` answer as another cluster (a re-format): the session is fenced and every
+ * call on the file system answers EIO, for good. */
+void efs_client_cluster_replaced(uint32_t foreign, uint32_t members);
+int efs_client_other_cluster(void);
 /* D92: EFS_OK while this mount may use a cache right; asks the session's owner group at most once per D64 budget. */
 int efs_client_session_usable(void);
 /* D31: revoke this mount's own session at clean unmount (inode_rpc.c). */

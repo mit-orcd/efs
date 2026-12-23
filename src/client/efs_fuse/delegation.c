@@ -1687,9 +1687,9 @@ static void finish_pending_open(struct pending_open *p, int status, int interrup
         if (interrupted)
             rc = -EINTR;
         else if (p->created.ino)
-            rc = fuse_stat_errno_create(status, "delegation", p->ino, p->name);
+            rc = fuse_open_step_errno(status, "delegation", p->ino, p->name);
         else
-            rc = status == EFS_ERR_NOT_FOUND ? -ESTALE : fuse_stat_errno(status);
+            rc = open_gone_errno(status, (efs_ino_t)p->ino);
     }
     if (p->name[0]) {
         ll_finish_create(p->req, &p->fi, &p->created, rc);

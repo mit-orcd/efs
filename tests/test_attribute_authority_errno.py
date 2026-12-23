@@ -67,12 +67,12 @@ static int efs_open_attach_delegation(uint64_t ino,struct fuse_file_info *fi)
 static int efs_fuse_release_ino(uint64_t ino,struct fuse_file_info *fi)
 { (void)ino; (void)fi; assert(0); return -EIO; }
 static void efs_file_close(struct fuse_file_info *fi){fi->fh=0;file_closes++;}
-'''+function('fuse_stat_errno')+function('efs_rc_to_errno')+function('fuse_fi_direct_io')+(function('fuse_open_access_mask') if 'int fuse_open_access_mask(' in s else '')+(function('open_gone_errno')+function('efs_fuse_open_ino_run') if 'static int efs_fuse_open_ino_run(' in s else '')+function('efs_fuse_open_ino')+function('efs_fuse_chown_ino')+function('efs_fuse_link_at')+r'''
+'''+function('fuse_stat_errno')+function('efs_rc_to_errno')+function('fuse_fi_direct_io')+(function('fuse_open_access_mask') if 'int fuse_open_access_mask(' in s else '')+('static void fuse_open_eio_note(uint64_t ino,int rc){(void)ino;(void)rc;}\n'+function('open_gone_errno')+function('efs_fuse_open_ino_run') if 'static int efs_fuse_open_ino_run(' in s else '')+function('efs_fuse_open_ino')+function('efs_fuse_chown_ino')+function('efs_fuse_link_at')+r'''
 int main(void){
  int cases[][2]={{EFS_ERR_IO,-EIO},{EFS_ERR_NET,-EIO},{EFS_ERR_NO_QUORUM,-EIO},{EFS_ERR_BUSY,-EBUSY},{EFS_ERR_NOT_PRIMARY,-EBUSY},{EFS_ERR_NOMEM,-ENOMEM},{EFS_ERR_ACCES,-EACCES},{EFS_ERR_NOT_FOUND,-ENOENT}};
  for(unsigned i=0;i<sizeof(cases)/sizeof(cases[0]);i++){
   struct fuse_file_info fi={.fh=999,.flags=O_RDONLY};
-  stat_rc=cases[i][0];assert(efs_fuse_open_ino(42,&fi)==(cases[i][0]==EFS_ERR_NOT_FOUND?-ESTALE:cases[i][1]));assert(fi.fh==999 && !file_opens && !lease_opens);assert(efs_fuse_chown_ino(42,1,2)==cases[i][1]);assert(efs_fuse_link_at(42,43,"target")==cases[i][1]);assert(!mutations);
+  stat_rc=cases[i][0];assert(efs_fuse_open_ino(42,&fi)==(cases[i][0]==EFS_ERR_NOT_FOUND?-ESTALE:cases[i][1]==-EBUSY?-EIO:cases[i][1])); /* K470: open() has no EBUSY */assert(fi.fh==999 && !file_opens && !lease_opens);assert(efs_fuse_chown_ino(42,1,2)==cases[i][1]);assert(efs_fuse_link_at(42,43,"target")==cases[i][1]);assert(!mutations);
  }
  stat_rc=0;permission_rc=-EPERM;assert(efs_fuse_chown_ino(42,1,2)==-EPERM);assert(efs_fuse_link_at(42,43,"target")==-EPERM);assert(!mutations);
  permission_rc=0;source_dir=1;assert(efs_fuse_link_at(42,43,"target")==-EPERM);assert(!mutations);source_dir=0;
@@ -84,14 +84,14 @@ int main(void){
  mutation_rc=EFS_ERR_EXIST;assert(efs_fuse_link_at(42,43,"target")==-EEXIST);
  mutation_rc=0;struct fuse_file_info fi={.flags=O_RDONLY};
  assert(!efs_fuse_open_ino(42,&fi));assert(fi.fh==42 && fi.direct_io && file_opens==1 && lease_opens==1);
- lease_rc=EFS_ERR_BUSY;assert(efs_fuse_open_ino(42,&fi)==-EBUSY);assert(!fi.fh && file_closes==1);
+ lease_rc=EFS_ERR_BUSY;assert(efs_fuse_open_ino(42,&fi)==-EIO);assert(!fi.fh && file_closes==1);
  assert(!efs_fuse_chown_ino(42,1,2));assert(!efs_fuse_link_at(42,43,"target"));
  /* Execute the actual OPEN body with an eviction scheduled at every unlocked
   * boundary between stat and the installed open reference. */
  eviction_enabled=1;open_refs=0;lease_rc=0;
  assert(!efs_fuse_open_ino(42,&fi));assert(row_present && open_refs==1 && !stage_pins);
  open_refs=0;lease_rc=EFS_ERR_BUSY;
- assert(efs_fuse_open_ino(42,&fi)==-EBUSY);assert(row_present && !open_refs && !stage_pins);
+ assert(efs_fuse_open_ino(42,&fi)==-EIO);assert(row_present && !open_refs && !stage_pins);
  permission_rc=-EACCES;
  assert(efs_fuse_open_ino(42,&fi)==-EACCES);assert(!stage_pins);
  /* The fresh-generation helper must preserve this fixture's authority,
@@ -103,7 +103,7 @@ int main(void){
  assert(fi.fh==42 && fileid_opens==before_fileid+1 && lease_opens==before_leases+1);
  assert(open_refs==1 && !stage_pins);
  open_refs=0;lease_rc=EFS_ERR_BUSY;
- assert(efs_fuse_open_ino(42,&fi)==-EBUSY && !fi.fh && !open_refs && !stage_pins);
+ assert(efs_fuse_open_ino(42,&fi)==-EIO && !fi.fh && !open_refs && !stage_pins);
  assert(fileid_opens==before_fileid+2);
  before_fileid=fileid_opens;before_leases=lease_opens;lease_rc=0;
  permission_rc=-EACCES;
@@ -112,7 +112,7 @@ int main(void){
  permission_rc=0;
  for(unsigned i=0;i<sizeof(cases)/sizeof(cases[0]);i++){
   stat_rc=cases[i][0];
-  assert(efs_fuse_open_ino(42,&fi)==(stat_rc==EFS_ERR_NOT_FOUND?-ESTALE:cases[i][1]));
+  assert(efs_fuse_open_ino(42,&fi)==(stat_rc==EFS_ERR_NOT_FOUND?-ESTALE:cases[i][1]==-EBUSY?-EIO:cases[i][1]));
   assert(fileid_opens==before_fileid && lease_opens==before_leases && !stage_pins);
  }
  stat_rc=0;stat_generation=0;

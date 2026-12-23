@@ -1665,9 +1665,14 @@ int fuse_odirect_unaligned(const struct fuse_file_info *fi,
  * Sound only because entry_timeout and attr_timeout are 0 (lookup.c:18-19): the
  * kernel keeps no dentry across opens, so the re-walk is a fresh LOOKUP and
  * cannot hit the same stale nodeid again. */
-static int open_gone_errno(int rc)
+int open_gone_errno(int rc, efs_ino_t ino)
 {
-    return rc == EFS_ERR_NOT_FOUND ? -ESTALE : fuse_stat_errno(rc);
+    int e = rc == EFS_ERR_NOT_FOUND ? -ESTALE : fuse_stat_errno(rc);
+    if (e == -EBUSY) { /* K470: Linux lists no EBUSY for open(); the wait is used up */
+        fuse_open_eio_note(ino, rc);
+        e = -EIO;
+    }
+    return e;
 }
 
 static int efs_fuse_open_ino_run(fuse_ino_t ino, struct fuse_file_info *fi)
@@ -1718,7 +1723,7 @@ static int efs_fuse_open_ino_run(fuse_ino_t ino, struct fuse_file_info *fi)
     struct efs_inode row;
     int lrc = efs_client_stat_refresh((efs_ino_t)ino, &row);
     if (lrc != EFS_OK)
-        return open_gone_errno(lrc);
+        return open_gone_errno(lrc, (efs_ino_t)ino);
     {
         const struct fuse_ctx *ctx = ll_ctx();
         int mask = fuse_open_access_mask(fi ? fi->flags : O_RDONLY);
@@ -1755,13 +1760,13 @@ static int efs_fuse_open_ino_run(fuse_ino_t ino, struct fuse_file_info *fi)
         t_open_read_size = 0;
         if (hrc != EFS_OK) {
             efs_file_close(fi);
-            return open_gone_errno(hrc);
+            return open_gone_errno(hrc, row.ino);
         }
         if (S_ISREG(row.mode)) {
             hrc = efs_open_attach_delegation(row.ino, fi);
             if (hrc != EFS_OK) {
                 (void)efs_fuse_release_ino(row.ino, fi);
-                return open_gone_errno(hrc); /* K285: a refused flush's QUOTA is ENOSPC, never EIO */
+                return open_gone_errno(hrc, row.ino); /* K285: a refused flush's QUOTA is ENOSPC, never EIO */
             }
         }
     }

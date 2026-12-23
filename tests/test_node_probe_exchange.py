@@ -31,6 +31,7 @@ if 'int efs_client_nodes_wait_answer(' in s: # K387: the helper and what it drop
 r=(root/'src/client/read.c').read_text();k=r.index('static int read_reprobe_down(');short_read=r[k:r.index('\n}\n',k)+3]
 ci=s.index('static void cv_init_monotonic(');cvinit='#ifdef __APPLE__ /* no condition clock there: unit tests only */\n#define pthread_condattr_setclock(a,b) 0\n#endif\n'+s[ci:s.index('\n}',ci)+3] # conn_cv as the product builds it
 code=r'''
+#define member_declared(idx, rc) ((void)(idx), (void)(rc))
 #include "client_internal.h"
 #include "efs/network.h"
 #include <assert.h>

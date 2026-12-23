@@ -36,6 +36,7 @@ static efs_ino_t create(unsigned port,efs_ino_t parent,const struct efs_opid_req
 }
 int main(int argc,char **argv)
 {
+    efs_declare_admin();
     assert(argc==3 || argc==4 || argc==5);unsigned port=atoi(argv[1]);efs_ino_t parent=strtoull(argv[2],NULL,10);
     int hashed=argc>=4 && strstr(argv[3],"hashed")!=NULL;
     uint32_t shard=efs_kv_inode_shard(parent);

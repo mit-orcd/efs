@@ -8,6 +8,7 @@ ci=s.index('static void cv_init_monotonic(');cvinit='#ifdef __APPLE__ /* no cond
 # The member-view waits of the same file are not built here: same clock, by source.
 assert 'CLOCK_REALTIME' not in s and 'cv_init_monotonic(&g_view.cv);' in s and 'cv_init_monotonic(&g_client.conn_cv[i]);' in s
 code=r'''
+#define member_declared(idx, rc) ((void)(idx), (void)(rc))
 #include "client_internal.h"
 #include "efs/network.h"
 #include "efs/rdma.h"
