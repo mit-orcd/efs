@@ -66,6 +66,7 @@ static struct dcache_ent *dcache_find(uint32_t s, efs_ino_t i, uint32_t c) { (vo
 static struct dcache_ent *dcache_find_meta(uint32_t s, efs_ino_t i, uint32_t c) { return dcache_find(s, i, c); }
 static uint32_t data_chunk_size(void) { return CS; }
 uint64_t efs_client_lost_byte(efs_ino_t i) { (void)i; return lost; }
+int efs_client_any_lost(void) { return lost != UINT64_MAX; }
 static uint64_t dcache_seq_next(struct dcache_ent *e) { return ++e->snap_seq; }
 static uint64_t dcache_seq_now(void) { return 1; }
 static void dcache_set_dirty(struct dcache_ent *e, uint32_t s) { (void)s; e->dirty = 1; }

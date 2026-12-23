@@ -7728,8 +7728,14 @@ static int dcache_image_current(const struct dcache_ent *e, const struct efs_chu
 {
     if (!e->have_base || efs_writer_state_owned(e->writer))
         return 0;
-    /* This mount's unreported whole image replaces the chunk, so the row's spans or cut are its older state. */
-    if (e->base_gen == EFS_CHUNK_BASE_UNCOND && !e->cut && dcache_unpublished(e))
+    /* This mount's whole image still on its way to the row replaces the chunk, so the row's spans or cut are its older
+     * state: dirty, a PUT out of a newer image, or an object not reported yet. committed_seq is the newest number that
+     * is published or given up. Not an image with a lost byte in its written part: cut already, or the next PUT cuts. */
+    if (e->base_gen == EFS_CHUNK_BASE_UNCOND && !e->cut &&
+        (e->dirty || (e->snapshots && !e->taken_back && e->snap_seq > e->committed_seq) ||
+         (e->object_gen && (e->committed_object != e->object_gen || e->committed_seq != e->object_seq))) &&
+        !(efs_client_any_lost() &&
+          efs_client_lost_byte(e->ino) < (uint64_t)e->ci * data_chunk_size() + e->wend))
         return 1;
     /* A span hangs off the row without changing its generation: a peer's span is not in this body, whatever row or
      * base it is labelled with. Here, not at the callers, so that no caller can leave it out. */

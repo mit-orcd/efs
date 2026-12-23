@@ -227,7 +227,9 @@ static void serve(const char *what, int then_small, int spans) {
 }
 /* A byte of the unreported whole write() is given up and the body is cut there (dcache_cut_at_lost, production). With a
  * delta on the row such an entry is not the chunk: its own recorded ranges below the cut come from the body, everything
- * else from the row. Its zeros past the cut are never read over the row (fsync() has said EIO; K508 is what is stored). */
+ * else from the row. Its zeros past the cut are never read over the row (fsync() has said EIO; K508 is what is stored).
+ * A whole write() records no own ranges, so below the cut the row is read too, as on the base (same bytes there): a
+ * limit K508's fix ends, by giving the cut image own ranges [0, cut). */
 static void cut_read(uint8_t *got) {
     memset(got, 'r', CS); /* the row's bytes */
     if (efs_dcache_copy(7, 0, 0, got, CS) != 0)
@@ -473,6 +475,14 @@ static void given_up(void) {
     whole_write('N');
     answers("taken back, then written again", 0, 'N');
     done();
+    /* K236 take-back marked while the first PUT is out: its bytes are of a failed write() */
+    fresh(1, 'o', 7);
+    e = whole_write('A');
+    row_spans = 1;
+    put_out();
+    e->taken_back = 1;
+    answers("taken back, first PUT still out", 0, 'r');
+    done();
     /* a given-up image over a row without spans: as the base */
     e = uploaded();
     give_up(e, 0, 1);
@@ -607,8 +617,6 @@ def program(source):
                      ('static void dcache_pin_add(struct dcache_ent *e) { (void)e; }', 'static void dcache_pin_add(struct dcache_ent *e) { e->pin_held = 1; }'),
                      ('static void dcache_pin_release(struct dcache_ent *e) { (void)e; }',
                       'static void dcache_pin_release(struct dcache_ent *e) { if (!e->stalled && !e->snapshots) e->pin_held = 0; }'),
-                     ('uint64_t efs_client_lost_byte(efs_ino_t i) { (void)i; return lost; }',
-                      'uint64_t efs_client_lost_byte(efs_ino_t i) { (void)i; return lost; }\nint efs_client_any_lost(void) { return lost != UINT64_MAX; }'),
                      ("reads++; memset(b, 'B', n)", 'reads++; memset(b, fetch_fill, n)'),
                      ('if (cas) { assert(!off && !len); sent_bg', 'if (cas) { sent_off = off; sent_len = len; sent_bg'),
                      ('memcpy(sent, p, CS); return EFS_OK; }',

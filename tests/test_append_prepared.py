@@ -58,6 +58,7 @@ static int unit_chunk_state(efs_ino_t ino,uint32_t ci,uint64_t *object){
  return !e || (!e->dirty&&!e->snapshots&&!e->stalled);
 }
 static int export_chunk_copy(efs_ino_t ino,uint32_t ci,struct efs_chunk_entry *out){(void)ino;(void)ci;(void)out;return -1;}
+int efs_client_any_lost(void){return 0;}uint64_t efs_client_lost_byte(efs_ino_t i){(void)i;return UINT64_MAX;}
 static uint64_t export_chunk_gen_of(efs_ino_t ino,uint32_t ci){(void)ino;(void)ci;return 0;}
 """
 c += '\n'+fn(w,'efs_dcache_drop_if_clean')+'\n'+fn(w,'dcache_unpublished')+'\n'+fn(w,'dcache_image_current')+'\n'+fn(w,'efs_dcache_overlay')
