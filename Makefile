@@ -548,6 +548,7 @@ test-wb-runtime:
 	python3 tests/test_readdir_reply_boundary.py
 	python3 tests/test_u4_readdir_retry.py
 	python3 tests/test_k465_long_listing.py
+	python3 tests/test_k488_surrender_cut.py
 	python3 tests/test_u4_setattr_receipt.py
 	python3 tests/test_u4_xattr_receipt.py
 	python3 tests/test_u4_hold_receipt.py
