@@ -50,6 +50,15 @@ Harnesses that slice these functions follow the split: `test_client_memory.py` a
 add `dcache_drop_held` to the sliced names. `test_k201_ordered_size.py` has its stand-in for `dcache_drop_locked`
 split the same way (a `dcache_drop_held` and a no-op `dcache_uncount_extra`). No expected value changed.
 
+## Member cells
+
+Not needed for this change (fable decides). Both functions run only after a write() has already failed: a given-up
+write's chunks, or a shared-mode take-back. With one of three members stopped, stripes are still acknowledged, so
+neither runs. When they do run, the change adds no wait and no network call: it moves the drop into the hold that was
+already taken, and the conditions for dropping are the same.
+
 ## Gates
 
-Not yet run to the end on the final head. See the hand-over for the counts.
+Lands directly after K508, as `claude/k491-landing` (`claude/k508-landing` 725779400, devel f9ce11a62, this branch).
+Counts are in the hand-over. Only as extra evidence: the join with `claude/k501-on-k508` 9fc7c8775 at `e8f2f083a` ran
+`make -i test` with 0 ignored.
