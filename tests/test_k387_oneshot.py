@@ -74,14 +74,14 @@ static efs_node_id_t rpc_leader_of(uint8_t g) { return (efs_node_id_t)g_group_le
 void (*efs_client_leader_moved)(void);
 /* DELEGATION_NEXT: who was asked, and whom each member names as leader (raft id) in its successful answer. */
 static unsigned asked, last_asked;
-static int names[8];
+static int names[8], refuses[8];
 static int park_at(uint8_t tag, uint32_t anchor, efs_node_id_t nid) { (void)tag; (void)anchor; (void)nid; return 1; }
 static int rpc_mkfs_exchange(efs_node_id_t nid, struct efs_conn *c, const void *p, uint32_t n, uint8_t *type,
                              void **reply, uint32_t *len)
 {
     (void)c; (void)p; (void)n;
     struct efs_msg_raft_mkfs_reply *r = calloc(1, sizeof(*r));
-    r->rc = EFS_OK;
+    r->rc = refuses[nid] ? EFS_ERR_NOT_PRIMARY : EFS_OK;
     r->leader_hint = names[nid];
     asked++, last_asked = nid;
     *type = EFS_MSG_RAFT_MKFS_REPLY, *reply = r, *len = sizeof(*r);
@@ -211,6 +211,15 @@ int main(void)
         printf("K387 watcher, %s: asked %u %u %u, %u exchanges\n", dq[t].what, got[0], got[1], got[2], asked - before);
         if (got[0] != dq[t].q1 || got[1] != dq[t].q2 || got[2] != dq[t].q3 || asked - before != 3) bad++;
     }
+    /* A wrongly noted member that refuses: one refused exchange, then the member it names. */
+    g_group_leader[efs_raft_shard_group(0) >> 1] = 3;
+    names[2] = 1, names[3] = 1, refuses[3] = 1;
+    struct efs_opid rid = {.session_epoch = 1};
+    struct efs_msg_raft_mkfs_reply rr;
+    unsigned before = asked;
+    int rc3 = delegation_query(0, EFS_MD_REQ_DELEGATION_NEXT, 0, 0, &rid, &rr);
+    printf("K387 watcher, a noted member refuses: rc %d, %u exchanges, last asked %u\n", rc3, asked - before, last_asked);
+    if (rc3 != EFS_OK || asked - before != 2 || last_asked != 2) bad++;
     fflush(stdout);
     assert(!bad && "head fails where base reaches a member");
     return 0;

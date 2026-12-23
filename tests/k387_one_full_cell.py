@@ -421,7 +421,7 @@ try:
     print(f'K387ONE {ARM}: {len(secs)} fsync() calls, median {secs[len(secs) // 2] if secs else 0:.3f} s, '
           f'max {secs[-1] if secs else 0:.1f} s; failed calls {dict(bad)}; slowest failed '
           f'{max((s for _, e, s in ops if e), default=0):.1f} s; unfinished writers {stuck}', flush=True)
-    for name, pat in (('degraded acknowledgements', r'degraded acknowledgement'), ('marked down', r'marked down'),
+    for name, pat in (('degraded acknowledgements', r'degraded acknowledgement'), ('marked down', r'(?<!not )marked down'),
                       ('no quorum or peers live', r'NO_QUORUM|no quorum|peers live'),
                       ('PUT busy', r'stage=put.*rc=-13|efs_rc=-13'), ('declaration unanswered', r'did not answer the protocol')):
         hits = [l for l in text.splitlines() if re.search(pat, l)]
@@ -437,7 +437,8 @@ finally:
             print('close failed', e)
         for line in re.findall(r'degraded acknowledgements at unmount.*', m.text()):
             print(f'K387ONE {ARM}: {line}', flush=True)
-            if ARM == 'four':  # a fourth member takes the full one's fragment: nothing goes out with two copies
+            if ARM == 'four':
+                assert not re.search(r'(?<!not )marked down|marks=\S*D', m.text()), 'a down mark on a healthy member'  # a fourth member takes the full one's fragment: nothing goes out with two copies
                 assert set(re.findall(r'=(\d+)', line)) == {'0'}, line
     c.stop_all()
     print('kept', work)
