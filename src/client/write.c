@@ -768,11 +768,9 @@ static int putid_fill(efs_ino_t ino, uint32_t ci, struct efs_chunk_rec *rec,
         if (seq) *seq = p->seq;
         rec->delta_off = p->delta_off;
         rec->delta_len = p->delta_len;
-        /* A later full overwrite can change the dirty slot to UNCOND
-         * before this older span is reported. Its mapping and CAS base
-         * must come from the same owned PUT, not that newer dirty image. */
-        if (p->delta_len)
-            rec->base_gen = p->span_base_gen;
+        /* K500: the entry's base_gen moves on (a second flush's fetch, a whole-chunk write()) while this object is
+         * still unreported. The CAS base comes from the PUT that built the object, never from the entry. */
+        rec->base_gen = p->span_base_gen;
         rec->delta_base_n = p->delta_base_n;
         rec->delta_base_seq = p->delta_base_seq;
         rec->publish_epoch = p->publish_epoch;
@@ -3760,9 +3758,6 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
         crecs[cn].chunk_index = ds.chunk_idxs[i];
         memcpy(crecs[cn].nodes, ce.fragment_nodes, sizeof(crecs[cn].nodes));
         memcpy(crecs[cn].checksums, ce.checksums, sizeof(crecs[cn].checksums));
-        /* CAS expected is the dcache base, never the object name. */
-        crecs[cn].base_gen = dcache_base_gen_of(ds.chunk_inos[i],
-                                               ds.chunk_idxs[i], 0);
         crecs[cn].delta_off = 0;
         crecs[cn].delta_len = 0;
         crecs[cn].delta_base_n = 0;
@@ -4096,8 +4091,6 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
                        sizeof(crecs[cn].nodes));
                 memcpy(crecs[cn].checksums, ce.checksums,
                        sizeof(crecs[cn].checksums));
-                crecs[cn].base_gen = dcache_base_gen_of(ds.chunk_inos[i],
-                                                       ds.chunk_idxs[i], 0);
                 crecs[cn].delta_off = 0;
                 crecs[cn].delta_len = 0;
                 crecs[cn].delta_base_n = 0;
@@ -6634,6 +6627,10 @@ struct dcache_ent {
     uint64_t *own;
     /* Committed generation the slot's dirty ranges were patched onto.
      * EFS_CHUNK_BASE_UNCOND = aligned last-writer-wins (no RMW). */
+    /* K500: the row or object whose bytes the body holds besides this mount's own, 0 none. Set only where the body's
+     * bytes are set; base_gen moves ahead of the body (a flush's fetch) and object_gen before the image is installed. */
+    uint64_t body_gen;
+    uint64_t body_base; /* the row that image was merged from: the body is current for it until the object is the row */
     uint64_t base_gen;
     /* D25: inode content epoch the slot's image was formed at (a whole-chunk
      * write, or a base fetched from a view). An UNCOND full image carries it
@@ -7706,15 +7703,6 @@ static int dcache_range_covered(const struct dcache_ent *e, uint32_t off,
     return off + len <= e->len && dcache_run(e->own, off + len, off, &a, &n) && a == off && n == len;
 }
 
-/* Local chunk-map generation for (ino,ci); 0 = no mapping. Read BEFORE
- * taking the slot's dcache_mu (idx_mu is never taken under dcache_mu). */
-static uint64_t export_chunk_gen_of(efs_ino_t ino, uint32_t ci)
-{
-    struct efs_chunk_entry ce;
-
-    return export_chunk_copy(ino, ci, &ce) == 0 ? ce.generation : 0;
-}
-
 /* Slot data this client has written but not yet published: the flush
  * clears `dirty` when it snapshots and holds the pin until the PUT lands. */
 static int dcache_unpublished(const struct dcache_ent *e)
@@ -7735,18 +7723,20 @@ static int dcache_unpublished(const struct dcache_ent *e)
  * publish iff the map names our object. Serving a stale image whole was
  * the IO-500 hard `-W` mismatch: 5053/36000 warm, 0 after a cold remount
  * of the same bytes. */
-static int dcache_image_current(const struct dcache_ent *e, uint64_t tg)
+static int dcache_image_current(const struct dcache_ent *e, const struct efs_chunk_entry *m)
 {
+    /* A span hangs off the row without changing its generation: a peer's span is not in this body, whatever row or
+     * base it is labelled with. Here, not at the callers, so that no caller can leave it out. */
+    if (m && (m->ndelta > 0 || (m->read_view.count && m->read_view.parts[0].len < m->read_view.chunk_size)))
+        return 0;
+    uint64_t tg = m ? m->generation : 0;
     if (!e->have_base || efs_writer_state_owned(e->writer))
         return 0;
-    if (e->object_gen && tg == e->object_gen)
+    if (tg && (tg == e->body_gen || tg == e->body_base))
         return 1;
-    if (e->base_gen == EFS_CHUNK_BASE_UNCOND)
-        return dcache_unpublished(e);
-    /* tg == 0: the map names nothing (hole, or truncate range-deleted
-     * it). A clean base_gen=0 image there is the pre-truncate chunk —
-     * never current (posix trunc_zero_then_high_pwrite read OLDPREFIX). */
-    return tg != 0 && tg == e->base_gen;
+    /* tg == 0: the map names nothing (hole, or truncate range-deleted it). A clean body of an absent row is then the
+     * pre-truncate chunk: never current (posix trunc_zero_then_high_pwrite read OLDPREFIX). */
+    return e->base_gen == EFS_CHUNK_BASE_UNCOND && dcache_unpublished(e);
 }
 
 int efs_dcache_copy(efs_ino_t ino, uint32_t ci, uint32_t off,
@@ -7754,19 +7744,8 @@ int efs_dcache_copy(efs_ino_t ino, uint32_t ci, uint32_t off,
 {
     if (!dst || !len)
         return -1;
-    uint64_t tg = export_chunk_gen_of(ino, ci);
-    int spans = 0;
-    {
-        struct efs_chunk_entry ce;
-
-        /* Spans hang off the base generation. The cached whole image is
-         * that base (or an older fold) and does not include a peer span
-         * that landed later. Unpublished ranges are still ours. */
-        if (export_chunk_copy(ino, ci, &ce) == 0 &&
-            (ce.ndelta > 0 || (ce.read_view.count &&
-             ce.read_view.parts[0].len < ce.read_view.chunk_size)))
-            spans = 1;
-    }
+    struct efs_chunk_entry ce;
+    int mapped = export_chunk_copy(ino, ci, &ce) == 0;
     uint32_t s = dcache_slot(ino, ci);
     pthread_mutex_t *mu = dcache_mu(s);
     pthread_mutex_lock(mu);
@@ -7778,7 +7757,7 @@ int efs_dcache_copy(efs_ino_t ino, uint32_t ci, uint32_t off,
      * A clean image the map no longer names is skipped: the caller fetches
      * the published chunk (a peer moved it). */
     if (e && !e->writer && (uint64_t)off + len <= e->len &&
-        ((dcache_image_current(e, tg) && !spans) ||
+        (dcache_image_current(e, mapped ? &ce : NULL) ||
          (dcache_unpublished(e) && dcache_range_covered(e, off, len)))) {
         memcpy(dst, e->data + off, len);
         pthread_mutex_unlock(mu);
@@ -7837,23 +7816,12 @@ int efs_dcache_copy_unpub(efs_ino_t ino, uint32_t ci, uint32_t off,
  * peers had long since overwritten. */
 int efs_dcache_overlay(efs_ino_t ino, uint32_t ci, uint8_t *dst, uint32_t len)
 {
-    int spans = 0, copied = 0;
+    int copied = 0;
 
     if (!dst || !len)
         return 0;
-    {
-        struct efs_chunk_entry ce;
-
-        /* Same rule as efs_dcache_copy: a whole image is the base, and a
-         * span hanging off it (this client's or a peer's, folded into the
-         * fetch) is not in that image. Stamping the image over the fetch
-         * hid the peer span (peer_overlap_pwrite_partial). */
-        if (export_chunk_copy(ino, ci, &ce) == 0 &&
-            (ce.ndelta > 0 || (ce.read_view.count &&
-             ce.read_view.parts[0].len < ce.read_view.chunk_size)))
-            spans = 1;
-    }
-    uint64_t tg = export_chunk_gen_of(ino, ci);
+    struct efs_chunk_entry ce;
+    int mapped = export_chunk_copy(ino, ci, &ce) == 0;
     uint32_t s = dcache_slot(ino, ci);
     pthread_mutex_t *mu = dcache_mu(s);
     pthread_mutex_lock(mu);
@@ -7862,7 +7830,7 @@ int efs_dcache_overlay(efs_ino_t ino, uint32_t ci, uint8_t *dst, uint32_t len)
         pthread_mutex_unlock(mu);
         return 0;
     }
-    if (!spans && dcache_image_current(e, tg) && len <= e->len) {
+    if (dcache_image_current(e, mapped ? &ce : NULL) && len <= e->len) {
         memcpy(dst, e->data, len);
         pthread_mutex_unlock(mu);
         return 1;
@@ -8140,6 +8108,7 @@ int efs_dcache_finish_publication(efs_ino_t ino, uint64_t generation, uint32_t c
         memcpy(e->object_nodes,report.nodes,sizeof(e->object_nodes));
         memcpy(e->object_cks,report.checksums,sizeof(e->object_cks));
         e->object_delta_off=e->object_delta_len=0;
+        e->object_span_base_gen=report.base_gen;
         e->object_delta_base_n=report.delta_base_n;e->object_delta_base_seq=report.delta_base_seq;
         e->object_file_generation=report.file_generation;
         e->object_publish_epoch=report.publish_epoch;e->object_publish_flags=report.publish_flags;
@@ -8537,6 +8506,7 @@ static int dcache_patch_full(efs_ino_t ino, uint32_t ci, const uint8_t *src,
     e->lazy = 0;
     dcache_own_drop(e);
     e->base_gen = EFS_CHUNK_BASE_UNCOND; /* UNCOND-OK: src is the whole chunk */
+    e->body_gen = e->body_base = 0;
     e->image_epoch = efs_client_epoch_get(ino);
     e->img_seq = dcache_seq_now();
     e->whole_seq = e->img_seq + 1;
@@ -8939,6 +8909,7 @@ static int dcache_take(struct dcache_ent *e, efs_ino_t ino, uint32_t ci,
     if (e->data && e->data != chunk)
         efs_buf_free(e->data, e->len);
     e->data = chunk;
+    e->body_gen = e->body_base = 0; /* K500: dcache_apply_init() labels it */
     e->len = chunk_size;
     if (e->ino != ino || e->ci != ci) {
         e->wend = 0;
@@ -9027,6 +8998,7 @@ static void dcache_apply_init(struct dcache_ent *e,
         e->lazy = 0;
         dcache_own_drop(e);
         e->base_gen = EFS_CHUNK_BASE_UNCOND; /* UNCOND-OK: a whole-chunk write */
+        e->body_gen = e->body_base = 0;
         e->image_epoch = efs_client_epoch_get(e->ino);
         e->whole_seq = dcache_seq_now() + 1;
         e->sent_whole = e->unheard = 0;
@@ -9048,6 +9020,8 @@ static void dcache_apply_init(struct dcache_ent *e,
      * generation makes the flush pull the row, fetch it and overlay only
      * this write's ranges, under a CAS on what it fetched. */
     e->base_gen = in->have_base ? in->base_gen : 0;
+    e->body_gen = e->base_gen;
+    e->body_base = 0;
     dcache_own_drop(e);
     dcache_own_give(e, in->own);
     dcache_add_range(e, in->off, in->len);
@@ -9193,7 +9167,8 @@ static int dcache_merge_owned(efs_ino_t ino, uint32_t ci, uint32_t off,
                 memcpy(chunk + off, src, len);
                 memcpy(e->data, chunk, cs);
                 e->have_base = 1;
-                e->base_gen = in->base_gen;
+                e->base_gen = e->body_gen = in->base_gen;
+                e->body_base = 0;
             }
             e->lazy = 0; /* no base was read (a failed load): sparse, as before */
         }
@@ -9268,6 +9243,10 @@ static void dcache_install_image(struct dcache_ent *e, uint8_t *img,
     memcpy(e->data, img, len);
     e->have_base = 1;
     e->lazy = 0;
+    /* K500: the image this PUT stored. A failed PUT's image carries 0: the next reader fetches the row. */
+    int noted = seq && seq == e->object_seq; /* a span's object is never the row's generation: the base is */
+    e->body_gen = noted ? e->object_gen : 0;
+    e->body_base = noted && e->object_span_base_gen != EFS_CHUNK_BASE_UNCOND ? e->object_span_base_gen : 0;
 }
 
 /* D23 (decided Oct 2 2026): a clean body whose publish has COMMITTED is
@@ -9429,6 +9408,7 @@ static int dcache_cut_at_lost(struct dcache_ent *e, uint32_t s)
         left |= dcache_run(e->own, e->len, 0, &a, &n);
     }
     e->wend = cut;
+    e->body_gen = e->body_base = 0; /* K500: bytes were zeroed under the label */
     ++e->mutation;
     if (left)
         return 1;
@@ -10798,8 +10778,7 @@ static int dcache_object_of(efs_ino_t ino, uint32_t ci, struct efs_chunk_rec *re
         if (seq) *seq = e->object_seq;
         rec->delta_off = e->object_delta_off;
         rec->delta_len = e->object_delta_len;
-        if (e->object_delta_len)
-            rec->base_gen = e->object_span_base_gen;
+        rec->base_gen = e->object_span_base_gen; /* K500: as putid_fill() */
         rec->delta_base_n = e->object_delta_base_n;
         rec->delta_base_seq = e->object_delta_base_seq;
         rec->publish_epoch = e->object_publish_epoch;
@@ -11957,14 +11936,10 @@ void efs_client_append_stage_commit(struct efs_append_stage *p, uint64_t offset,
  * overwrite semantics are independent of the committed gen). Returns 1
  * when the slot still holds that object.
  *
- * The base advances even when the slot's object is already a NEWER one of
- * ours (two closes of one file overlapped: A's PUT was reported and
- * committed while B's PUT — a superset image, later snap_seq — was still
- * in flight). B's publish must CAS on the committed gen A; leaving the
- * base at the pre-A gen made B STALE by construction, and a close-kicked
- * report gives up after two STALE rounds, so B's bytes stayed unpublished
- * until some later close of the SAME file — which never came for the last
- * appends of concurrent_appends (cold read: tail NUL, warm read: fine). */
+ * The entry's base advances even when the slot's object is already a NEWER
+ * one of ours (two closes of one file overlapped). It is the base of the NEXT
+ * PUT only: a record carries the base its own object was built on (K500), so
+ * an object PUT before the older one's answer is refused once and replayed. */
 static int dcache_note_committed(efs_ino_t ino, uint32_t ci, uint64_t gen,
                                   uint64_t object_gen, uint64_t object_seq)
 {
@@ -12064,7 +12039,7 @@ static int dcache_note_committed(efs_ino_t ino, uint32_t ci, uint64_t gen,
     return hit;
 }
 
-/* The record as it is about to be sent, its base still the entry's. K225: of an UNCOND entry only the first object of a
+/* The record as it is about to be sent, its base the one its PUT was given. K225: of an UNCOND entry only the first object of a
  * whole write() goes UNCOND. A later image is a compare-and-swap on an object of this client, learned of or not, and
  * claims no span: if that object was never stored, or another mount stored anything since, the STALE answer replays. A
  * replay's object goes on the base it was built on, with the spans it read. One REPORT of a file at a time: an answer,
@@ -12076,11 +12051,11 @@ static void dcache_cycle_sent(struct efs_chunk_rec *r, uint64_t seq)
     struct dcache_ent *e = dcache_find_meta(s, r->ino, r->chunk_index);
     if (e && seq && e->pending_seq == seq && e->object_seq == seq)
         e->pending_sent = 1;
-    if (e && seq && !r->delta_len && e->base_gen == EFS_CHUNK_BASE_UNCOND &&
+    if (e && seq && !r->delta_len && (e->base_gen == EFS_CHUNK_BASE_UNCOND || r->base_gen == EFS_CHUNK_BASE_UNCOND) &&
         (e->whole_seq ? seq >= e->whole_seq : e->sent_whole != 0)) {
         if (!e->unheard)
             e->unheard = r->chunk_generation, e->unheard_seq = seq, e->unheard_put = r->put_seq;
-        uint64_t on = e->object_gen == r->chunk_generation ? e->object_span_base_gen : EFS_CHUNK_BASE_UNCOND;
+        uint64_t on = r->base_gen; /* what this object was built on: its PUT's (K500) */
         if (on == EFS_CHUNK_BASE_UNCOND && e->sent_whole && e->sent_whole != r->chunk_generation) {
             r->base_gen = e->sent_whole;
             r->delta_base_n = 0, r->delta_base_seq = 0;
@@ -12816,6 +12791,7 @@ static int dcache_replay_stale_ex_budgeted(efs_ino_t ino, uint32_t ci, int absen
     int whole = e->whole_seq != 0;
     uint64_t unheard = e->unheard, unheard_seq = e->unheard_seq, unheard_put = e->unheard_put;
     object_gen = e->object_gen;
+    const uint64_t body_gen = e->body_gen;
     span_off = e->object_delta_off;
     span_len = e->object_delta_len;
     uint64_t own_copy[DCACHE_OWN_WORDS];
@@ -12929,6 +12905,7 @@ static int dcache_replay_stale_ex_budgeted(efs_ino_t ino, uint32_t ci, int absen
         }
         bg = 0;
     } else if (have_base && object_gen && committed == object_gen &&
+               (!own || body_gen == object_gen) && /* K500: a body cut or not installed since is merged, not copied */
                !chunk_obs_has_live_spans(&obs) && !chunk_obs_masked(&obs)) {
         memcpy(base, copy, len);
         bg = committed;

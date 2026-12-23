@@ -375,14 +375,14 @@ int main(void) {
         assert(!dcache_store_owned(1,0,p,EFS_CHUNK_SIZE,&full));
         e=entry(0);e->whole_seq=30;
         struct efs_chunk_rec r={.ino=1,.chunk_index=0};
-/* as the REPORT builds it: the entry's base, the view stored with the object */
+/* as the REPORT builds it (K500): the base the object's PUT was given, and the view stored with the object */
 #define SENT(object,made_on,seq) (e->object_gen=(object),e->object_seq=(seq),e->object_span_base_gen=(made_on), \
-        r.chunk_generation=(object),r.base_gen=e->base_gen,r.delta_len=0,r.delta_base_n=1,r.delta_base_seq=9, \
+        r.chunk_generation=(object),r.base_gen=(made_on),r.delta_len=0,r.delta_base_n=1,r.delta_base_seq=9, \
         dcache_cycle_sent(&r,(seq)))
 #define IS(base,n) assert(r.base_gen==(base)&&r.delta_base_n==(n)&&r.delta_base_seq==((n)?9u:0u))
 #define WHOLE(object,seq) SENT(object,EFS_CHUNK_BASE_UNCOND,seq)
         WHOLE(20,29);IS(EFS_CHUNK_BASE_UNCOND,1);assert(!e->sent_whole); /* before the write() */
-        SENT(18,77,29);IS(EFS_CHUNK_BASE_UNCOND,1);assert(!e->sent_whole); /* an older one on a base, too */
+        SENT(18,77,29);IS(77,1);assert(!e->sent_whole);                     /* K500: an older one merged on a base keeps it */
         r.delta_len=4;r.base_gen=EFS_CHUNK_BASE_UNCOND;r.chunk_generation=19;dcache_cycle_sent(&r,31);
         assert(!e->sent_whole&&r.base_gen==EFS_CHUNK_BASE_UNCOND);       /* a span is no image of it */
         WHOLE(21,30);IS(EFS_CHUNK_BASE_UNCOND,1);assert(e->sent_whole==21);
@@ -405,11 +405,14 @@ int main(void) {
         SENT(25,77,34);IS(77,1);assert(e->sent_whole==25);
         SENT(25,77,34);IS(77,1);
         WHOLE(26,35);IS(25,0);
-        e->object_gen=99;r.chunk_generation=26;r.base_gen=e->base_gen;r.delta_base_n=1;r.delta_base_seq=9;
+        e->object_gen=99;r.chunk_generation=26;r.base_gen=EFS_CHUNK_BASE_UNCOND;r.delta_base_n=1;r.delta_base_seq=9;
         e->object_span_base_gen=77;dcache_cycle_sent(&r,35);IS(25,0);    /* another object's base is not this one's */
+        /* K500: the record says UNCOND though the entry has moved onto a base: it still chains */
+        e->base_gen=99;WHOLE(27,36);IS(25,0);assert(e->sent_whole==25);
+        e->base_gen=EFS_CHUNK_BASE_UNCOND;e->sent_whole=25;
         /* no chain: an unconditional entry with no whole write() is sent as before */
         e->sent_whole=0;WHOLE(24,33);IS(EFS_CHUNK_BASE_UNCOND,1);assert(!e->sent_whole);
-        SENT(24,77,33);IS(EFS_CHUNK_BASE_UNCOND,1);assert(!e->sent_whole);
+        SENT(24,77,33);IS(77,1);assert(!e->sent_whole);
         /* K225: the oldest image sent with no accepted answer is the one waited for */
         e->unheard=0;e->sent_whole=0;e->whole_seq=36;
         WHOLE(50,36);assert(e->unheard==50&&e->unheard_seq==36);
