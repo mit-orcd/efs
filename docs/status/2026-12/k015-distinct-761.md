@@ -43,6 +43,23 @@ These sets are independent. The driver printed the following in both runs.
 NOTRUN: INCOMPLETE: cannot join failed writer calls to lost reservations
 ```
 
+### Failed calls and cold reads
+
+Pairing is by count only. Every row below is a write() returning −1 with EIO (5). The driver retained each writer’s longest call across all 500 attempts, not individual call durations. The writer maximum is an upper bound for the listed call.
+
+| Transport | Writer | Sequence | Writer max (ms) | Cold fcstor003 | Cold fcstor004 |
+| --- | ---: | ---: | ---: | --- | --- |
+| TCP | 0 | 48 | 604.497 | absent | absent |
+| TCP | 0 | 145 | 604.497 | absent | absent |
+| TCP | 1 | 96 | 529.699 | absent | absent |
+| TCP | 1 | 193 | 529.699 | absent | absent |
+| RDMA | 0 | 48 | 435.989 | absent | absent |
+| RDMA | 0 | 96 | 435.989 | absent | absent |
+| RDMA | 0 | 193 | 435.989 | absent | absent |
+| RDMA | 1 | 145 | 471.252 | absent | absent |
+
+The four measured FUSE write-handler EIO durations in log order were 12, 41, 19 and 22 ms on TCP and 11, 15, 52 and 57 ms on RDMA (ll_write_buf_run). The handler records no writer or sequence. These timings cannot be assigned to individual rows. The longest caller intervals across all writes were 893.692 ms and 575.997 ms respectively. These intervals include record construction.
+
 ## Warm, peer and cold readback
 
 Both clients read the file. Both then unmounted normally before all three
