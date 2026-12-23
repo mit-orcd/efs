@@ -390,7 +390,10 @@ static int pread_all(int fd, uint8_t *p, uint32_t n, uint64_t off)
 }
 
 /* K507: the segment block this thread last failed to read with an error. */
-static __thread struct { struct kv_seg *s; uint64_t off; } seg_io_failed;
+static __thread struct { struct kv_seg *s; uint64_t off; int err; } seg_io_failed;
+/* The same for status readers, which run on other threads. */
+static pthread_mutex_t seg_io_state_mu = PTHREAD_MUTEX_INITIALIZER;
+static struct efs_kv_read_state seg_io_state;
 
 /* A block read of a segment. A short read is PROTO (the file does not hold the
  * block and will not grow back); an error is IO and remembers which block. */
@@ -404,11 +407,15 @@ static int seg_pread(struct kv_seg *s, uint8_t *p, uint32_t n, uint64_t off)
                           (unsigned long long)off, e);
         seg_io_failed.s = s;
         seg_io_failed.off = off;
+        seg_io_failed.err = e;
     } else if (rc == EFS_ERR_PROTO) {
         efs_telemetry_log(0, "kv-store: segment %s: short read at offset %llu\n", s->path, (unsigned long long)off);
     } else if (__atomic_load_n(&s->io_fails, __ATOMIC_RELAXED) &&
                __atomic_load_n(&s->io_off, __ATOMIC_RELAXED) == off) {
         __atomic_store_n(&s->io_fails, 0, __ATOMIC_RELAXED);
+        pthread_mutex_lock(&seg_io_state_mu);
+        memset(&seg_io_state, 0, sizeof(seg_io_state));
+        pthread_mutex_unlock(&seg_io_state_mu);
     }
     return rc;
 }
@@ -425,7 +432,22 @@ unsigned kv_seg_apply_io_failed(void)
         __atomic_store_n(&s->io_off, seg_io_failed.off, __ATOMIC_RELAXED);
         __atomic_store_n(&s->io_fails, 0, __ATOMIC_RELAXED);
     }
-    return __atomic_add_fetch(&s->io_fails, 1, __ATOMIC_RELAXED);
+    unsigned n = __atomic_add_fetch(&s->io_fails, 1, __ATOMIC_RELAXED);
+    const char *base = strrchr(s->path, '/');
+    pthread_mutex_lock(&seg_io_state_mu);
+    seg_io_state.pass = n;
+    seg_io_state.err = (uint32_t)seg_io_failed.err;
+    seg_io_state.off = seg_io_failed.off;
+    snprintf(seg_io_state.file, sizeof(seg_io_state.file), "%s", base ? base + 1 : s->path);
+    pthread_mutex_unlock(&seg_io_state_mu);
+    return n;
+}
+
+void efs_kv_lsm_read_state(struct efs_kv_read_state *out)
+{
+    pthread_mutex_lock(&seg_io_state_mu);
+    *out = seg_io_state;
+    pthread_mutex_unlock(&seg_io_state_mu);
 }
 
 static void seg_free_idx(struct kv_seg *s)

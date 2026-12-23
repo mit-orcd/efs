@@ -19494,12 +19494,20 @@ void server_raft_host_status(struct efs_msg_raft_status_reply *out)
     int starved_report = server_accept_starved_report();
     pthread_mutex_lock(&h->mu);
     out->ngroups = HOST_NGROUPS;
+    struct efs_kv_read_state rs;
+    efs_kv_lsm_read_state(&rs);
+    out->kv_read_pass = rs.pass;
+    out->kv_read_errno = rs.err;
+    out->kv_read_off = rs.off;
+    memcpy(out->kv_read_file, rs.file, sizeof(out->kv_read_file));
     for (i = 0; i < HOST_NGROUPS; i++) {
         struct efs_raft_group_status *gs = &out->groups[i];
         gs->group = h->g[i].group;
         gs->hosted = h->g[i].hosted;
         gs->retired = (uint8_t)__atomic_load_n(&h->g[i].retired, __ATOMIC_ACQUIRE);
         gs->voters = h->g[i].voters;
+        if (__atomic_load_n(&h->g[i].incompatible, __ATOMIC_ACQUIRE))
+            gs->halted = h->g[i].halt_txn == EFS_ERR_STORE ? 1 : 2;
         gs->leader = -1;
         gs->joint = 0;
         if (h->g[i].hosted && h->g[i].r) {

@@ -258,11 +258,19 @@ static void entry_case(const char *top)
                 fprintf(stderr, "%s pass %d: rc %d want %d\n", entry[e], pass, rc, want);
             CHECK(rc == want, entry[e]);
             CHECK(efs_kv_lsm_apply_end(m.h->kv, &cur) == want, "apply_end refuses");
+            if (e < 5) { /* what raft-status prints */
+                struct efs_kv_read_state st;
+                efs_kv_lsm_read_state(&st);
+                CHECK(st.pass == (uint32_t)pass && st.err == EIO && st.file[0], "read state");
+            }
         }
         /* only now: a read that succeeds resets the count */
         vlen = sizeof(val);
         CHECK(efs_kv_get(m.h->kv, staged, sizeof(staged), val, &vlen) == EFS_ERR_NOT_FOUND, "staged not written");
         CHECK(cursor(&m) != 777, "cursor not written");
+        struct efs_kv_read_state rs;
+        efs_kv_lsm_read_state(&rs); /* the reads just above succeeded */
+        CHECK(rs.pass == 0, "a good read clears the status");
         printf("entry %s: refused, nothing written\n", entry[e]);
         efs_kv_lsm_close(m.h->kv);
         free(m.h);

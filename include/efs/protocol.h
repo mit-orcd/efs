@@ -799,7 +799,8 @@ struct efs_raft_group_status {
     int32_t leader;  /* peer id, -1 unknown */
     uint32_t voters; /* committed voting-set bitmask (app_old) */
     uint8_t retired; /* K33: not a target voter; never campaigns or serves */
-    uint8_t pad2[3];
+    uint8_t halted;  /* K507: apply halted on this member: 1 unreadable KV block, 2 any other cause */
+    uint8_t pad2[2];
     uint64_t term;
     uint64_t commit_index;
     uint64_t applied_index;
@@ -835,6 +836,10 @@ struct efs_msg_raft_status_reply {
     uint64_t kv_apply_deferred, admit_busy;
     /* D4: KV memtable flushes and compactions completed since start. */
     uint64_t kv_flushes, kv_compactions;
+    /* K507: the segment read apply is retrying or gave up on; pass 0 = none. */
+    uint32_t kv_read_pass, kv_read_errno;
+    uint64_t kv_read_off;
+    char kv_read_file[64];
     struct efs_raft_group_status groups[EFS_RAFT_HOST_MAX_GROUPS];
 };
 
