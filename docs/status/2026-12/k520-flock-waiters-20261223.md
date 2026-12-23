@@ -119,6 +119,25 @@ operator fence was not tried). Unmount and member restart were not tried.
 A holder on another mount cannot release it: only the owner's mount can (by
 reading).
 
+Timed again on devel `788643c54`'s base, polling every 1 s: the first waiter has
+the lock **215 s** after the refused unlock, 3 of 3. A member's restart is not
+expected to drop it (the lock is a stored record) and was not tried; nor was the
+operator's session fence. `fusermount3 -u` refuses while the waiters have the
+file open.
+
+## Size of the change
+
+One condition in one function. No message and no stored record changes.
+
+An unlock takes its operation number from the mount's ordinary window of 16,
+not from the wait window that waiting requests fill:
+`efs_client_wait_begin()` (`inode_rpc.c`) sends a request without
+`EFS_FLOCK_WAIT` to `opid_try_begin()`, which never waits, and the server keeps
+the two sets of answers apart (`efs_kv_key_opid`, `efs_kv_key_wait_window`). So
+keeping a place in `open_wait_start()` is enough; no way past the wait window is
+needed. If the ordinary window is full, `LOCK_UN` retries for up to 30 s and a
+release owed by `close()` is retried later (by reading).
+
 ## The change (`claude/fix-k520`)
 
 `open_wait_start()` (`open.c`) no longer counts the 16 places against
@@ -131,9 +150,23 @@ reading).
 - `fcntl(F_UNLCK)` does not share this path (it returns before any ledger).
 - `tests/test_u4_wait_close.py` with 16 places taken: fails on devel's `open.c`,
   passes with the change, also under tsan (`EFS_TEST_TSAN=1`).
-- Mounted, `stall.py --unlock-only`, 3 rounds, 16 waiters, holder on the same
-  mount: `LOCK_UN`, `close()` without unlock and exit each leave one waiter with
-  the lock (3 of 3); on devel none does (3 of 3). No mounted tsan run.
+- Mounted, `stall.py --unlock-only` at `788643c54`, 3 rounds, devel's `open.c`
+  against the change (table below). No mounted tsan run.
+
+| Holder on the same mount, waiting | call: devel / change | one waiter has the lock: devel / change |
+|---|---|---|
+| 16, `LOCK_UN` | `EAGAIN` / 0 | never in 10 s / 21 to 33 ms |
+| 16, `close()` or exit, no `LOCK_UN` | returns / returns | never / 18 to 45 ms |
+| 17 or 20 callers, each of the three | as with 16 | never / 3 to 51 ms |
+| 1, after 15 locks of a free file (wait numbers used up) | 0 / 0 | at most 47 ms / 49 ms |
+
+Both calls return in 5 ms or less. The 1 or 4 callers past 16 get `EAGAIN` as
+before. The last row is green on devel too: it guards the unlock against the
+wait window and is not a red case.
+
+- Sanitizers on the change: `open_interface`, `k170_open_flush` and
+  `k171_append_handoff` under `sanitizer_check.sh tsan` and `asan`, and
+  `test_u4_wait_close` under both: all pass.
 - Also run green on the fixed tree: `test_flock_description_release`,
   `test_k120_flock_resend`, `test_k146_flock_release_retry`,
   `test_k146_unlock_refused_window`, `test_k228_setlkw_open`,
@@ -170,6 +203,9 @@ reading).
   one-waiter cases; `--unlock-only`, `--span-only`). For 1.0, copy the scripts
   into its tree. For the lines, run `diag.py` in a throwaway copy, rebuild, run,
   then `grep K520` in the mount logs.
+- The second round of runs took source with `git archive 788643c54` from the
+  shared repository; its stores are under `/data1/07/k520/u`, its trees under
+  `~/orcd/scratch/efs/788643c540-k520`.
 - Left on `fcstor003`, no process or mount: `/data1/07/k520` (stores, logs,
   `screen/`), empty directories under `/tmp/efs/mounts/k520`, and
   `~/orcd/scratch/efs/afbb48a296-k520` and `d6c2a095ec2a-k520` (trees, `up/`
