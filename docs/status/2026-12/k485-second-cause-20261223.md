@@ -188,7 +188,9 @@ walk, fio beside, same `EFS_CLIENT_META_MB=64`), head f8578e4fa against devel a1
 | read with fio | 303,275 / 305,238 (-0.6 %) | 28.07 / 29.20 s | 3,563 / 3,425 |
 
 The pull loop's requests by call stack agree too (each mount's log, whole run): 100,000 / 100,000, 40,025 / 40,000,
-39,680 / 39,523, 4,008 / 4,079. Wrong reads: head 0; devel 4 in the read arm (the defect this row is about).
+39,680 / 39,523, 4,008 / 4,079. Callers, the same on both: the flush's merge base
+(`efs_client_pull_chunks_range_absent()` from `dcache_fetch_merge_base()`, under `efs_dcache_flush_ino()` and the
+pressure flush) and `shared_write_refresh()` in `efs_fuse_write_buf()`. Wrong reads: head 0; devel 4 in the read arm (the defect this row is about).
 
 **O_DIRECT reads, ten alternating rounds**, f8578e4fa against devel a1141b92d, node9901 held alone (a live cluster
 runs on that host; 1-minute load 3.3 to 8.4), Dec 23 23:20:59Z to 23:33:23Z, MB/s:
