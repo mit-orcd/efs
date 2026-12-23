@@ -8,6 +8,8 @@ Phases, one cluster and one client:
   pulse    the same with EFS_FAULT_DRAIN_FILE held 2 s of every 5 s (flushes wait for room): the same checks.
   refused  one file written and fsync()ed while every member answers fragment PUTs BUSY
            (EFS_FAULT_PUT_BUSY_FILE) and the drain pulses go on: fsync() must end with an error, not run on.
+  room     the same refusal with the drain buffers held as fsync() starts and released 5 s later, so the
+           flush itself waits for room, gets it and then cannot upload.
 The tree holds .commit. Bound the whole run from outside: timeout -k 15 900.
 """
 import argparse, errno, hashlib, importlib.util, json, os, shutil, sys, threading, time
@@ -89,12 +91,50 @@ def refused():
     return r
 
 
+def room():
+    d, r = cell.mnts[0], {}
+    fd = os.open(d / 'room.bin', os.O_WRONLY | os.O_CREAT, 0o644)
+    kick = os.open(d / 'room.kick', os.O_WRONLY | os.O_CREAT, 0o644)
+
+    def fsync():
+        t = time.monotonic()
+        try:
+            os.fsync(fd)
+            r['errno'] = None
+        except OSError as e:
+            r['errno'] = errno.errorcode.get(e.errno, str(e.errno))
+        r['s'] = round(time.monotonic() - t, 1)
+
+    for i in range(16):  # unaligned: the chunks stay dirty until the flush
+        os.pwrite(fd, b'm' * (MIB - 8192), 4096 + i * MIB)
+    busy.write_text('k396')
+    drain.write_text('k396')
+    th = threading.Thread(target=fsync, daemon=True)
+    th.start()
+    time.sleep(5)
+    drain.unlink()
+    try:
+        os.pwrite(kick, b'k' * 4096, 0)  # the next allocation is what sees the release
+    except OSError as e:
+        r['kick'] = errno.errorcode.get(e.errno, str(e.errno))
+    th.join(200)
+    r['ran_on'] = th.is_alive()
+    busy.unlink()
+    for f in (fd, kick):
+        try:
+            os.close(f)
+        except OSError:
+            pass
+    return r
+
+
 try:
     cell.start()
     cell.mount()
     res['clean'] = phase('clean', None)
     res['pulse'] = phase('pulse', (2.0, 3.0))
     res['refused'] = refused()
+    res['room'] = room()
 except BaseException as e:
     res['error'] = f'{type(e).__name__}: {e}'
 finally:
@@ -105,7 +145,7 @@ finally:
     res['unmount_rc'] = cell.unmount()
     res['efsd_rc'] = cell.stop()
     res['cleanup_errors'] = cell.cleanup_errors
-    for lg in cell.work.glob('*.log'):
+    for lg in [*cell.work.glob('*.log'), *Path(a.mount).glob('*.log')]:  # client.sh logs beside the mount
         shutil.copy(lg, out / lg.name)
     (out / 'result.json').write_text(json.dumps(res, indent=1))
     print(json.dumps(res, indent=1))
