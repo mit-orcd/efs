@@ -10,7 +10,7 @@ Phases, one cluster and one client:
            (EFS_FAULT_PUT_BUSY_FILE) and the drain pulses go on: fsync() must end with an error, not run on.
 The tree holds .commit. Bound the whole run from outside: timeout -k 15 900.
 """
-import argparse, errno, importlib.util, json, os, shutil, sys, threading, time
+import argparse, errno, hashlib, importlib.util, json, os, shutil, sys, threading, time
 from pathlib import Path
 
 p = argparse.ArgumentParser()
@@ -46,10 +46,13 @@ def phase(name, pulse):
     logs.mkdir()
     w = K.run_writers(d, logs, 4, pulse=pulse, marker=drain)
     r = {'tally': K.tally(w), 'timed_out': w['timed_out'], 'wall_s': w['wall_s'], 'pulses': w['pulses']}
+    hashes = lambda: {f.name: hashlib.sha256(f.read_bytes()).hexdigest() for f in sorted(d.iterdir())}
+    before = hashes()  # each writer has compared this client's bytes with what write() accepted
     if cell.unmount():
         raise RuntimeError('unmount before the read-back failed')
     cell.mount()
-    r['readback'] = K.read_back(d, w['ranks'])
+    after = hashes()  # a fresh client: only what the cluster holds
+    r['files'], r['differ_after_remount'] = len(after), sorted(n for n in before if before[n] != after.get(n))
     return r
 
 
