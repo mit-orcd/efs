@@ -58,3 +58,15 @@ measured (`NOTRUN`); proposed: stop two of three members and see what the third 
 
 `13753cce1`, as above, with the value in `progress.c` and the loop's bound taken off by a cleanup. The trace is on the
 [first design's page](k465-read-cap-design-20261222.md). Under `BUSY` nothing mounted has been measured (`NOTRUN`).
+
+## Data calls, as they are (read from the source, not measured)
+
+Apart from the 30 s of one request's metadata calls:
+
+| Call | Bound today |
+|---|---|
+| `read()`, `lseek()` (`SEEK_DATA`, `SEEK_HOLE`) | `LL_DATA_DEADLINE_MS`, 16 s for the whole request, `EIO` past it (`ll_run.c`) |
+| `write()`, `fsync()`, `close()` | not that constant: the no-progress waits (30 s without progress); some `REPORT` and retry steps in `write.c` set their own 8 s |
+| `fallocate()` | not that constant; no end of its own in the handler |
+
+`K465` does not change any of them.
