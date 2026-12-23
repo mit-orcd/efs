@@ -83,3 +83,18 @@ by more than devel's spread (highest minus lowest). In the mixed cell each of th
 
 Beside each rate: fragment GETs per GiB, and read-cache lookups counted by a temporary patch in both builds
 (scripts/evidence/k265/count_cache.py): a read's own look (hit, miss) and a fetch job's look (hit, miss).
+
+## Lists on the rebased fix (Dec 23)
+
+Head aea9087462ac (claude/fix-k265-rebased) against base de97431ac70a, node9900, run dir
+/data1/efs/runs/k265r2-aea9087462ac, gate logs in ~/orcd/scratch/efs/aea9087462ac-k265r/gate.
+- **make -i test**, two rounds each, alternating: 0 ignored failures in all four, no abort, no make error.
+- **Order unit:** red on the old order (the expected assert), green with the fix. test_get_integrity rc=0 on
+  aea9087462ac and on f25fe1cf6424.
+- **TSan:** k263_read_pair and k264_rdcache PASS.
+- **ASan:** client_memory PASS (fcstor007, tree 909a0cd24c54-k265c, /data1/07/k265r-asan). k264's ASan on node9900 is
+  NOTRUN: no ASan runtime there.
+- **Units that take source from read.c and have no sanitizer entry** (found by text match): delta_reprobe_gate and
+  test_ fence_read, fragment_attempt, get_integrity, get_pair_budget, get_pair_readiness, get_pool_budget,
+  get_pool_startup, k185_read, k236_shared_read_growth, node_probe_exchange, pressure_signals, put_window_chunk,
+  read_admission, read_failure_admission, read_recorded_nodes.
