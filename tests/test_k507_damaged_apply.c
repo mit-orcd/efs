@@ -31,6 +31,12 @@ struct member {
     uint64_t index;
 };
 
+static int scan_stop(void *user, const uint8_t *k, uint32_t kl, const uint8_t *v, uint32_t vl)
+{
+    (void)k, (void)kl, (void)v, (void)vl;
+    return *(int *)user;
+}
+
 static void member_open(struct member *m)
 {
     uint8_t group = efs_raft_shard_group(efs_kv_inode_shard(EFS_ROOT_INO));
@@ -205,11 +211,6 @@ static void staged_key_byte(struct efs_kv_item *it, uint8_t i)
     it->klen = 4;
 }
 
-static int scan_stop(void *user, const uint8_t *k, uint32_t kl, const uint8_t *v, uint32_t vl)
-{
-    (void)k, (void)kl, (void)v, (void)vl;
-    return *(int *)user;
-}
 
 /* The engine alone: whatever the reader does with the failed read, apply_end refuses the cursor. A callback's own
  * refusal is the reader's and does not. */
