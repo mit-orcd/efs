@@ -103,7 +103,7 @@ int main(void){
  assert(fi.fh==42 && fileid_opens==before_fileid+1 && lease_opens==before_leases+1);
  assert(open_refs==1 && !stage_pins);
  open_refs=0;lease_rc=EFS_ERR_BUSY;
- assert(efs_fuse_open_ino(42,&fi)==-EBUSY && !fi.fh && !open_refs && !stage_pins);
+ assert(efs_fuse_open_ino(42,&fi)==-EIO && !fi.fh && !open_refs && !stage_pins);
  assert(fileid_opens==before_fileid+2);
  before_fileid=fileid_opens;before_leases=lease_opens;lease_rc=0;
  permission_rc=-EACCES;
@@ -112,7 +112,7 @@ int main(void){
  permission_rc=0;
  for(unsigned i=0;i<sizeof(cases)/sizeof(cases[0]);i++){
   stat_rc=cases[i][0];
-  assert(efs_fuse_open_ino(42,&fi)==(stat_rc==EFS_ERR_NOT_FOUND?-ESTALE:cases[i][1]));
+  assert(efs_fuse_open_ino(42,&fi)==(stat_rc==EFS_ERR_NOT_FOUND?-ESTALE:cases[i][1]==-EBUSY?-EIO:cases[i][1]));
   assert(fileid_opens==before_fileid && lease_opens==before_leases && !stage_pins);
  }
  stat_rc=0;stat_generation=0;
