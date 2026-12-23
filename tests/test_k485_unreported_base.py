@@ -418,6 +418,13 @@ static void done(void) {
 }
 /* 'A' with a first PUT still out, a second PUT acknowledged (object 600), and the STALE replay of its REPORT whose own
  * PUT fails (production): nothing newer than the second image exists anywhere. */
+/* A partial write() accepted while the replay's own PUT is out. */
+static void write_during_replay(void) {
+    static uint8_t small[4096];
+    memset(small, 'S', sizeof(small));
+    assert(dcache_patch(7, 0, 8192, small, sizeof(small)) == 0);
+}
+static uint64_t number_before;
 static struct dcache_ent *failed_replay(int at_fetch) {
     fresh(1, 'o', 7);
     whole_write('A');
@@ -428,7 +435,10 @@ static struct dcache_ent *failed_replay(int at_fetch) {
     flush(1);
     landed(600);
     pulls = 1;
-    if (at_fetch)
+    number_before = dcache_find(dcache_slot(7, 0), 7, 0)->snap_seq;
+    if (at_fetch == 2)
+        during_put = write_during_replay;
+    if (at_fetch == 1)
         fetch_fail = 1;
     else
         put_fail = 1;
@@ -524,6 +534,20 @@ static void given_up(void) {
         }
         done();
     }
+    /* the replay fails after a write() to the part: nothing was sent under its number, so the number goes back. The
+     * write()'s bytes are pending and will publish the chunk, so giving up the older object notes nothing. */
+    e = failed_replay(2);
+    if (e->snap_seq != number_before || !e->dirty) {
+        printf("FAIL replay failed after a write(): its number was not put back\n");
+        bad = 1;
+    }
+    notes = 0, noted = 1;
+    (void)dcache_identity_abandon(7, 0, 600, e->object_seq);
+    if (notes) {
+        printf("FAIL replay failed after a write(): a lost byte noted with that write() pending\n");
+        bad = 1;
+    }
+    done();
     /* control: the same without the replay */
     fresh(1, 'o', 7);
     whole_write('A');

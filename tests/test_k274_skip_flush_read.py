@@ -141,8 +141,8 @@ static int dcache_put_now(efs_ino_t i, uint32_t c, const uint8_t *p, uint32_t n,
 static void dcache_ensure(void) {}
 static void export_forget_unreported(efs_ino_t i, uint32_t c) { (void)i; (void)c; assert(0); }
 static int replay_span_without_body(efs_ino_t i, uint32_t c, int a) { (void)i; (void)c; (void)a; assert(0); return 0; }
-static int replay_unheard(efs_ino_t i, uint32_t c, uint64_t o, uint64_t q, uint64_t pq, uint64_t t, uint64_t b, uint64_t m,
-                          int *stored, int *left) { (void)i; (void)c; (void)o; (void)q; (void)pq; (void)t; (void)b; (void)m;
+static int replay_unheard(efs_ino_t i, uint32_t c, uint64_t o, uint64_t q, uint64_t pq, uint64_t t, uint64_t b,
+                          int *stored, int *left) { (void)i; (void)c; (void)o; (void)q; (void)pq; (void)t; (void)b;
                           (void)stored; (void)left; assert(0); return 0; }
 static uint64_t dcache_cycle_epoch(efs_ino_t i, uint64_t seen) { (void)i; return seen; }
 uint64_t efs_client_epoch_get(efs_ino_t i) { (void)i; return 0; }

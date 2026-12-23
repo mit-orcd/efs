@@ -12608,13 +12608,14 @@ static void report_lost_ends(efs_ino_t only_ino, const struct dirty_snap *ds)
 
 /* K485: a replay's snapshot number names OLDER bytes. When it stores nothing under it, put `before` back: left
  * raised, snap_seq says newer bytes of the chunk are still out, so read() serves a given-up image and
- * dcache_identity_abandon() notes no lost byte. Nothing is undone once a write() or another snapshot has moved on. */
-static void replay_seq_undo(efs_ino_t ino, uint32_t ci, uint64_t taken, uint64_t before, uint64_t mutation)
+ * dcache_identity_abandon() notes no lost byte (K511). Only while the number is still the replay's and no object
+ * carries it. A write() since changes nothing: it set dirty, which every reader of the number tests first. */
+static void replay_seq_undo(efs_ino_t ino, uint32_t ci, uint64_t taken, uint64_t before)
 {
     uint32_t s = dcache_slot(ino, ci);
     pthread_mutex_lock(dcache_mu(s));
     struct dcache_ent *e = dcache_find_meta(s, ino, ci);
-    if (e && e->snap_seq == taken && e->mutation == mutation && e->object_seq != taken)
+    if (e && e->snap_seq == taken && e->object_seq != taken)
         e->snap_seq = before;
     pthread_mutex_unlock(dcache_mu(s));
 }
@@ -12711,11 +12712,11 @@ static int replay_span_without_body(efs_ino_t ino, uint32_t ci, int absent)
     }
     seq = p.seq;
     uint32_t end = 0;
-    uint64_t before = 0, mutation = 0;
+    uint64_t before = 0;
     pthread_mutex_lock(dcache_mu(s));
     e = dcache_find_meta(s, ino, ci);
     if (e) {
-        before = e->snap_seq, mutation = e->mutation;
+        before = e->snap_seq;
         seq = dcache_seq_next(e);
         end = e->stored_end; /* a replay rebuilds older bytes: it stores nothing new */
     }
@@ -12729,7 +12730,7 @@ static int replay_span_without_body(efs_ino_t ino, uint32_t ci, int absent)
     rc = dcache_put_now(ino, ci, img, len, committed, seq, end, p.delta_off, p.delta_len,
                         have_obs ? &obs : NULL);
     if (rc != EFS_OK)
-        replay_seq_undo(ino, ci, seq, before, mutation);
+        replay_seq_undo(ino, ci, seq, before);
     efs_buf_free(img, len);
     return rc;
 }
@@ -12737,10 +12738,10 @@ static int replay_span_without_body(efs_ino_t ino, uint32_t ci, int absent)
 /* K225: the verdict of the entry's unheard image (the host rejects it first if it is still admitted, and a ticket
  * rejected stays readable). *stored 1: it was published, and is noted as committed; *left: the entry still lists
  * ranges after that. *stored 0: it never will be. Any error is no verdict: the caller stores nothing and the REPORT
- * returns it. The caller's snapshot (`taken`, over `before`, of `mutation`) is undone for the commit when nothing
- * was written since: it would else keep the committed bytes as this client's. */
+ * returns it. The caller's snapshot (`taken`, over `before`) is undone for the commit: it would else keep the committed
+ * bytes as this client's. */
 static int replay_unheard(efs_ino_t ino, uint32_t ci, uint64_t object, uint64_t seq, uint64_t put_seq,
-                          uint64_t taken, uint64_t before, uint64_t mutation, int *stored, int *left)
+                          uint64_t taken, uint64_t before, int *stored, int *left)
 {
     int v;
     BASE_STEP(v, efs_client_put_verdict(ino, ci, object, put_seq));
@@ -12750,7 +12751,7 @@ static int replay_unheard(efs_ino_t ino, uint32_t ci, uint64_t object, uint64_t 
     uint32_t s = dcache_slot(ino, ci);
     struct dcache_ent *e;
     if (v) {
-        replay_seq_undo(ino, ci, taken, before, mutation);
+        replay_seq_undo(ino, ci, taken, before);
         (void)dcache_note_committed(ino, ci, object, object, seq);
         putid_drop_snapshot(ino, ci, object, seq);
     }
@@ -12853,7 +12854,7 @@ static int dcache_replay_stale_ex_budgeted(efs_ino_t ino, uint32_t ci, int absen
     base = efs_buf_alloc_result(len, &alloc_rc);
     if (!base) {
         efs_buf_free(copy, len);
-        replay_seq_undo(ino, ci, seq, before, mutation);
+        replay_seq_undo(ino, ci, seq, before);
         pthread_mutex_unlock(io);
         return replay_busy_step(ino, ci, "alloc", alloc_rc);
     }
@@ -12890,18 +12891,18 @@ static int dcache_replay_stale_ex_budgeted(efs_ino_t ino, uint32_t ci, int absen
          * NUL records). Leave the chain in place. */
         efs_buf_free(base, len);
         efs_buf_free(copy, len);
-        replay_seq_undo(ino, ci, seq, before, mutation);
+        replay_seq_undo(ino, ci, seq, before);
         pthread_mutex_unlock(io);
         return replay_busy_step(ino, ci, "fetch", rc);
     }
     if (unheard) {
         /* K225: a whole body is stored only once the image sent before it is known not to have been. */
         int stored = 0, left = 0;
-        rc = replay_unheard(ino, ci, unheard, unheard_seq, unheard_put, seq, before, mutation, &stored, &left);
+        rc = replay_unheard(ino, ci, unheard, unheard_seq, unheard_put, seq, before, &stored, &left);
         if (rc != EFS_OK || (stored && (!own || !left))) { /* no verdict, or nothing of ours is left to store */
             efs_buf_free(base, len);
             efs_buf_free(copy, len);
-            replay_seq_undo(ino, ci, seq, before, mutation);
+            replay_seq_undo(ino, ci, seq, before);
             pthread_mutex_unlock(io);
             return replay_busy_step(ino, ci, "verdict", rc);
         }
@@ -12955,7 +12956,7 @@ static int dcache_replay_stale_ex_budgeted(efs_ino_t ino, uint32_t ci, int absen
                     (unsigned long long)ino, ci);
             efs_buf_free(base, len);
             efs_buf_free(copy, len);
-            replay_seq_undo(ino, ci, seq, before, mutation);
+            replay_seq_undo(ino, ci, seq, before);
             pthread_mutex_unlock(io);
             return EFS_ERR_IO;
         } else if (!(have_base && object_gen &&
@@ -12994,7 +12995,7 @@ static int dcache_replay_stale_ex_budgeted(efs_ino_t ino, uint32_t ci, int absen
     }
     pthread_mutex_unlock(dcache_mu(s));
     if (rc != EFS_OK)
-        replay_seq_undo(ino, ci, seq, before, mutation);
+        replay_seq_undo(ino, ci, seq, before);
     efs_buf_free(base, len);
     efs_buf_free(copy, len);
     pthread_mutex_unlock(io);
