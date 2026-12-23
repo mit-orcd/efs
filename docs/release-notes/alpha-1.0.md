@@ -138,7 +138,7 @@ Unless a row says otherwise, the fix is planned for alpha 1.2.
 | L78 | Each storage server keeps one small file for every client session that has ended, and never removes it, so a store that has served very many mounts holds many such files and reads them when it recovers. No data is affected. Found by reading the source after the release; not measured. | [K435](../status/k/K435.md) |
 | L80 | Near a full backing file system, `df` can show free space while `fsync()` and `close()` return `ENOSPC`. `write()` still returns its count; no data that `fsync()` confirmed is lost. | [K443](../status/k/K443.md) |
 | L81 | When a storage server hangs (it stays connected but does not answer), the first call of a mount that needs it waits once: measured 5.0 s for a first `mkdir()` with the leading server hung, 2.5 s for a first `read()` with another one hung. The call then succeeds and later calls take the usual time. | [K449](../status/k/K449.md) |
-| L83 | `stat()`, and rarely `open()`, can return `EINTR` when the program handles a signal such as `SIGCHLD` while another mount is writing the file. The file is unchanged, and the same call made again works. File systems built into Linux return `EINTR` here only for a fatal signal. | [K472](../status/k/K472.md) |
+| L83 | `stat()`, and rarely `open()`, can return `EINTR` when the program handles a signal such as `SIGCHLD` while another mount is writing the file, also when the handler was installed with `SA_RESTART`. The file is unchanged, and the same call made again works. File systems built into Linux return `EINTR` here only for a fatal signal. | [K472](../status/k/K472.md) |
 
 ## Fixed, with the stated case still to be verified in 1.2
 
