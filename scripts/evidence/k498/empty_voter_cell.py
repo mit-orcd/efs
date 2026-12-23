@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """K498: can confirmed data be lost when the first server starts on an empty directory?
 
-Three private members. 5 files are written with all three up. Member 3 is stopped; 50 files are written, one old
+Three private members. The files are in the root directory, whose inode 1 puts them in raft
+group 0, the only one an unformed seed hosts. 5 files are written with all three up. Member 3 is stopped; 50 files are written, one old
 file is overwritten, each fsync()ed, and the directory too. Member 1 is stopped, member 3 is started and member 2
 is SIGKILLed at once, so 3 has not caught up. Member 1 is started on an empty directory (arm `empty`) or on its own
 (arm `control`, the only difference). Members 3 and 2 are restarted with their first command line (--join member 1). The files are read through 3; member 2 is started again and they are read
@@ -82,7 +83,7 @@ def read_all(k, c, via, want, tag, env):
         return
     out = c.dir / f'{tag}.out'
     with open(out, 'w') as f:
-        p = subprocess.Popen([sys.executable, '-c', READER, str(m.path / 'd'), *want], stdout=f, stderr=f)
+        p = subprocess.Popen([sys.executable, '-c', READER, str(m.path), *want], stdout=f, stderr=f)
         try:
             p.wait(timeout=90)
         except subprocess.TimeoutExpired:
@@ -153,7 +154,7 @@ def run(k, work, arm, r, env):
         want = {}
 
         def write(m, name, gen):
-            fd = os.open(m.path / 'd' / name, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+            fd = os.open(m.path / name, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
             try:
                 os.write(fd, body(name, gen))
                 os.fsync(fd)
@@ -162,12 +163,11 @@ def run(k, work, arm, r, env):
             want[name] = (gen, hashlib.sha256(body(name, gen)).hexdigest())
 
         def sync_dir(m):
-            fd = os.open(m.path / 'd', os.O_RDONLY | os.O_DIRECTORY)
+            fd = os.open(m.path, os.O_RDONLY | os.O_DIRECTORY)
             os.fsync(fd)
             os.close(fd)
 
         m = k.Mount(c, 2, 'w1', env=env)
-        os.mkdir(m.path / 'd')
         for j in range(5):
             write(m, f'before{j}', 1)
         sync_dir(m)
