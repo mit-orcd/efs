@@ -10182,7 +10182,6 @@ static int dcache_flush_slot_inner_budgeted(uint32_t s, efs_ino_t only_ino, int 
                     back->len = len;
                     dcache_set_dirty(back, s);
                     back->have_base = 1;
-                    back->body_gen = back->body_base = 0; /* K500: this body was never stored */
                     dcache_own_drop(back);
                     back->base_gen = EFS_CHUNK_BASE_UNCOND; /* UNCOND-OK: the failed whole-chunk snapshot */
                     back->whole_seq = dcache_seq_now() + 1;
@@ -12944,9 +12943,6 @@ static int dcache_replay_stale_ex_budgeted(efs_ino_t ino, uint32_t ci, int absen
         e->image_epoch = have_obs && obs.read_view.count ? obs.read_view.fence_epoch :
                          efs_client_epoch_get(ino);
         dcache_install_image(e, base, len, seq);
-        /* K500: the replay reuses the snapshot's sequence, so a refused PUT could leave the body labelled as the
-         * object before it. */
-        if (rc != EFS_OK) e->body_gen = e->body_base = 0;
         if (rc == EFS_OK && (absent || obs.read_view.count) &&
             e->mutation == mutation && e->object_seq == seq) {
             e->pending_cycle = (struct efs_wb_cycle_state){
