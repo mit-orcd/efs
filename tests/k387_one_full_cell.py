@@ -432,5 +432,7 @@ finally:
             m.close()
         except Exception as e:
             print('close failed', e)
+        for line in re.findall(r'degraded acknowledgements at unmount.*', m.text()):
+            print(f'K387ONE {ARM}: {line}', flush=True)
     c.stop_all()
     print('kept', work)
