@@ -1,9 +1,10 @@
 #!/bin/bash
 # 12 mounts x 8 writers, alternating head/base on one RDMA host alone, with each run's metadata calls and waits.
 # usage: pair_load.sh HEAD BASE PAIRS   (commits present in ~/orcd/scratch/efs/efs-src.git; run on fstor007 or node9900)
+# PAIR_TRANSPORT=tcp (node9901): calls and waits only, not the RDMA open() p99 comparison.
 H=$1 B=$2 N=$3
 P=$HOME/orcd/scratch/efs; R=$P/pairload; S=/data1/efs/runs/pairload; M=/data1/efs/mounts/pairload
-export EFS_TRANSPORT=rdma EFS_RDMA_DEV=mlx5_0 EFS_RPC_PROF=1
+export EFS_TRANSPORT=${PAIR_TRANSPORT:-rdma} EFS_RDMA_DEV=mlx5_0 EFS_RPC_PROF=1
 mountpoint -q /data1 || { echo no /data1; exit 1; }
 mkdir -p $R/out $S $M && cd $R && : > results.tsv || exit 1
 for t in t-$H t-$B; do
@@ -12,6 +13,7 @@ done
 mkdir -p t-$H/scripts/evidence/k465
 for f in wrap_driver.py summ.py build_arm.sh; do sed 's/k465load/pairload/g' t-$H/scripts/evidence/k465/$f > $f; done
 for t in t-$H t-$B; do cp t-$H/scripts/evidence/k465/k387_cap_cell.py $t/tests/; bash build_arm.sh $t || { echo BUILD-FAILED; exit 3; }; done
+echo "transport=$EFS_TRANSPORT head=$H base=$B pairs=$N"
 run_one() { # tree label pair
   local name=$2-$3
   mkdir -p $S/$name/tmp $M/$name $R/out/$name || return 1
