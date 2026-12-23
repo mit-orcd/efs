@@ -1,9 +1,9 @@
 # D4 metadata operations through one EFS mount
 
-Tracker #770. **Partial measurement**. Round 0 contains eight first-run
-figures. Follow-up has 31 verified cells, completing three repetitions
-at 1 and 8 ranks and part of the 48-rank series. The 64-rank series
-and missing 48-rank repetitions are **NOTRUN**. Stock
+Tracker #770. **48 verified timing cells**, three repetitions per shape.
+The 1-, 8-, and 48-rank rows use one rank per physical core. The 64-rank
+rows use distinct hardware threads. Round 0 contains eight first-run
+figures. Readdir and file rename remain **NOTRUN**. Stock
 `devel` source is `1e6cabc97f8a155b746c5005e166e27390b08cf2`.
 
 ## Planned workload and quota
@@ -231,67 +231,101 @@ cell adds a projected 285,212,672 bytes per member. Check at least
 space reaches 3,500,000,000 bytes on any member. Samples are taken
 after the removal stage and do not directly measure in-phase peaks.
 
-### Follow-up observations
 
-The follow-up used shared physical hosts, the same stock commit and
-three-drive TCP fixture, and a fresh export prefix
-`d4-mdtest-770e-cells` under the mount
-`/data1/efs/mounts/d4-mdtest-770e`. The mount and stop commands used
-`/home/erbmi1/efs/d4-tmp-770e`. Initial allocated store space was
-29,294,592 bytes per member. Each drive passed the revised free-space
-floor and each member reported the same 4 GiB configured quota.
+### Verified replicated rates
 
-All 24 cells at 1 and 8 ranks completed their three repetitions.
-Seven 48-rank cells passed the full post-checks: two repetitions for
-each shape except 64 directories with 4 KiB files, which has one
-verified repetition. The next 48-rank cell (repetition 2, 64 directories,
-4 KiB) completed mdtest and left an empty parent, but the space monitor
-returned fail. It printed 144,486,400, 124,076,032 and 124,071,936 bytes,
-all below the configured cap. The monitor did not capture traversal
-stderr, so the failed sample's cause remains unverified. Its timing
-log is retained and excluded from the verified table. No later cells
-were launched. Successful post-cell samples peaked at 127,811,584
-bytes on slot 11 and 127,795,200 bytes on slots 14 and 01.
+The first follow-up (export prefix `d4-mdtest-770e-cells`, mount
+`/data1/efs/mounts/d4-mdtest-770e`) supplied 31 verified cells.
+The next 48-rank cell produced timings and an empty parent, but the
+space monitor reported failure. It printed 144,486,400, 124,076,032
+and 124,071,936 bytes below the cap, with no captured traversal stderr.
+That timing log was excluded. The 17-cell resume supplied the missing
+five 48-rank cells and all twelve 64-rank cells. No verified cell was
+repeated. The first resumed cell passed, then the controller exited
+because mpirun had inherited the cell list on stdin. The continuation
+disconnected MPI stdin and ran only the 16 pending cells.
 
-Median [min–max] in operations/s. A single observation has no range.
-† marks an operation whose maximum exceeded its minimum by more
-than 20% of the minimum. Round 0 remains in the earlier table.
+Both segments used the same source, transport, physical hosts and
+three stores. Cluster identity, shared grants and the 4 GiB member
+quotas were reverified. The resume used a fresh export-relative parent
+`d4-mdtest-770f-cells`, mount `/data1/efs/mounts/d4-mdtest-770f`
+and matching mount/stop TMPDIR `/home/erbmi1/efs/d4-tmp-770f`.
+Allocated space at restart was 97,374,208 bytes per member. All 17
+resumed cells passed the revised per-drive space monitor, which
+records raw stdout, stderr and exit status and publishes the result
+atomically. The combined post-cell maxima on slots 11, 14 and 01
+were 252,227,584, 252,444,672 and 252,526,592 bytes respectively.
+These samples were taken after remove and do not measure peak space
+within a cell.
 
-| Ranks | Directories | Bytes/file | Reps | Create/s | Stat/s | Read/s | Remove/s |
-|---:|---:|---:|---:|---:|---:|---:|---:|
-| 1 | 1 | 0 | 3 | 316.5 [308.0–327.4] | 1,217.3 [1,036.2–1,239.8] | — | 723.4 [679.8–749.6] |
-| 1 | 1 | 4096 | 3 | 150.0 [122.8–165.2] † | 1,215.4 [887.9–1,469.4] † | 328.4 [233.6–355.7] † | 750.8 [453.6–891.4] † |
-| 1 | 64 | 0 | 3 | 224.6 [211.7–226.0] | 1,162.7 [1,111.0–1,285.9] | — | 779.4 [686.4–784.1] |
-| 1 | 64 | 4096 | 3 | 140.3 [132.4–143.9] | 1,192.5 [1,114.5–1,234.3] | 332.0 [312.8–344.6] | 754.1 [707.2–757.4] |
-| 8 | 1 | 0 | 3 | 379.7 [370.2–380.1] | 7,777.4 [7,619.6–8,047.8] | — | 1,236.1 [1,223.9–1,238.1] |
-| 8 | 1 | 4096 | 3 | 357.1 [353.4–364.7] | 8,061.1 [7,497.0–8,766.7] | 1,897.8 [1,838.4–1,922.2] | 1,283.9 [1,211.3–1,299.9] |
-| 8 | 64 | 0 | 3 | 1,201.6 [1,180.5–1,225.7] | 7,715.7 [6,546.0–7,892.2] † | — | 3,228.6 [3,088.3–3,364.8] |
-| 8 | 64 | 4096 | 3 | 612.0 [571.6–623.0] | 7,466.4 [7,150.0–7,969.1] | 1,821.4 [1,762.1–1,923.1] | 3,094.9 [2,968.6–3,387.4] |
-| 48 | 1 | 0 | 2 | 370.9 [369.4–372.4] | 19,561.0 [18,831.6–20,290.4] | — | 1,092.3 [1,044.4–1,140.2] |
-| 48 | 1 | 4096 | 2 | 349.5 [344.8–354.3] | 20,788.6 [20,722.6–20,854.6] | 3,609.6 [3,573.7–3,645.5] | 1,032.7 [1,010.1–1,055.2] |
-| 48 | 64 | 0 | 2 | 2,152.9 [2,150.1–2,155.7] | 20,049.2 [19,944.0–20,154.3] | — | 6,036.2 [5,714.8–6,357.6] |
-| 48 | 64 | 4096 | 1 | 1,660.5 | 20,345.8 | 3,619.5 | 5,385.1 |
+Rates are **median [min–max], operations/s** for three repetitions.
+† marks a maximum more than 20% above its minimum. The geometry comes
+from the explicit directory-loop flags, and mdtest reported 64, 512,
+3,072 and 4,096 files for the four rank counts. Every included cell
+passed the expected file-count and empty-parent checks. The 4 KiB
+create phase includes the write, and read includes open, read and
+close. Empty-file read was omitted.
 
-The actual measured bindings were stable across verified cells.
-Default placement bound rank 0 to package 0/core L0 at 1 rank.
-At 8 ranks, ranks 0–7 were bound respectively to package 0/cores
-L0–L7. At 48 ranks, ranks 0–23 were bound respectively to package
-0/cores L0–L23 and ranks 24–47 to package 1/cores L24–L47. All
-measured jobs used `--report-bindings --nooversubscribe`. Mdtest
-reported the expected 64, 512 and 3,072 files at those rank counts.
-All 31 verified cells passed the expected-file-count and empty-parent
-checks.
+#### Default physical-core placement
 
-The 64-rank placement probe using `--use-hwthread-cpus --map-by hwthread
---bind-to hwthread` showed 64 distinct hardware-thread bindings with no
-oversubscription. The 64-rank measurement series, the missing 48-rank
-repetitions, readdir and rename remain **NOTRUN**.
+| Ranks | Directories | Bytes/file | Create/s | Stat/s | Read/s | Remove/s |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 1 | 0 | 316.5 [308.0–327.4] | 1,217.3 [1,036.2–1,239.8] | — | 723.4 [679.8–749.6] |
+| 1 | 1 | 4096 | 150.0 [122.8–165.2] † | 1,215.4 [887.9–1,469.4] † | 328.4 [233.6–355.7] † | 750.8 [453.6–891.4] † |
+| 1 | 64 | 0 | 224.6 [211.7–226.0] | 1,162.7 [1,111.0–1,285.9] | — | 779.4 [686.4–784.1] |
+| 1 | 64 | 4096 | 140.3 [132.4–143.9] | 1,192.5 [1,114.5–1,234.3] | 332.0 [312.8–344.6] | 754.1 [707.2–757.4] |
+| 8 | 1 | 0 | 379.7 [370.2–380.1] | 7,777.4 [7,619.6–8,047.8] | — | 1,236.1 [1,223.9–1,238.1] |
+| 8 | 1 | 4096 | 357.1 [353.4–364.7] | 8,061.1 [7,497.0–8,766.7] | 1,897.8 [1,838.4–1,922.2] | 1,283.9 [1,211.3–1,299.9] |
+| 8 | 64 | 0 | 1,201.6 [1,180.5–1,225.7] | 7,715.7 [6,546.0–7,892.2] † | — | 3,228.6 [3,088.3–3,364.8] |
+| 8 | 64 | 4096 | 612.0 [571.6–623.0] | 7,466.4 [7,150.0–7,969.1] | 1,821.4 [1,762.1–1,923.1] | 3,094.9 [2,968.6–3,387.4] |
+| 48 | 1 | 0 | 372.0 [369.4–372.4] | 20,290.4 [18,831.6–20,414.5] | — | 1,140.2 [1,044.4–1,271.9] † |
+| 48 | 1 | 4096 | 354.3 [344.8–370.0] | 20,854.6 [20,722.6–21,593.2] | 3,573.7 [3,456.7–3,645.5] | 1,055.2 [1,010.1–1,166.1] |
+| 48 | 64 | 0 | 2,155.7 [2,150.1–2,523.2] | 20,126.7 [19,944.0–20,154.3] | — | 6,357.6 [5,714.8–7,384.4] † |
+| 48 | 64 | 4096 | 1,887.7 [1,660.5–1,959.8] | 20,345.8 [20,178.1–21,265.0] | 3,619.5 [3,464.6–3,621.1] | 7,203.4 [5,385.1–9,319.1] † |
 
-The client unmounted cleanly with normal stop. All members exited,
-their listeners cleared, and both grants were released. Retained
-the three stores, all cell parents and logs. The follow-up evidence
-root is `/home/erbmi1/orcd/scratch/efs/d4-mdtest-770e`, with
-`placement-*.log`, cell logs, verification and `summary.tsv`.
-Its `SHA256SUMS` digest is
-`5232ebdae5174a1e57470300534ee596eff71df4493c99972b24bf414ce9829c`.
-Tracker reply 5530 records the stop.
+#### 64-rank hardware-thread placement
+
+| Ranks | Directories | Bytes/file | Create/s | Stat/s | Read/s | Remove/s |
+|---:|---:|---:|---:|---:|---:|---:|
+| 64 | 1 | 0 | 372.8 [371.0–376.9] | 18,101.4 [17,271.0–18,895.7] | — | 1,179.1 [1,131.0–1,228.9] |
+| 64 | 1 | 4096 | 364.0 [363.0–366.1] | 19,368.9 [17,941.3–20,284.9] | 3,603.1 [3,513.5–3,733.2] | 1,159.5 [1,134.1–1,168.2] |
+| 64 | 64 | 0 | 2,573.9 [2,573.7–2,627.0] | 18,490.5 [13,967.2–19,438.9] † | — | 9,114.2 [7,907.0–9,250.4] |
+| 64 | 64 | 4096 | 1,997.2 [1,870.2–2,006.3] | 19,059.1 [18,923.8–19,456.3] | 3,788.7 [3,604.6–3,816.1] | 6,119.9 [5,630.3–7,869.1] † |
+
+One-directory empty-file creates were about 316–380/s at 1, 8 and
+48 ranks, while 64-directory empty-file creates reached 2,156/s at
+48 ranks. Stat reached roughly 20,000/s at 48 ranks. The 64-rank
+results use SMT and should be read as a separate placement. These
+are shared-host measurements. Release tests and the Group B and E0
+fixtures also had shared grants during portions of the work.
+
+#### Actual rank bindings
+
+Every job used `--report-bindings --nooversubscribe`, and all
+verified repetitions agreed on the binding for each rank. With
+default placement, rank 0 used package 0/core L0 at 1 rank. Ranks
+0–7 used package 0/cores L0–L7 at 8 ranks. At 48 ranks, ranks
+0–23 used package 0/cores L0–L23 and ranks 24–47 used package
+1/cores L24–L47.
+
+The 64-rank series used `--use-hwthread-cpus --map-by hwthread
+--bind-to hwthread`. Rank `2k` used logical hardware thread
+`Lk`; rank `2k+1` used `L(k+48)`, for `k=0..31`. The
+rank pairs for `k=0..23` were on package 0 and the remaining
+pairs on package 1. The 64 labels were all distinct.
+
+#### Shutdown and retained evidence
+
+The client unmounted normally for both segments, then all owned
+members stopped, the three listeners were cleared and both grants
+were released. Stores, cell parents and logs were retained. Under
+`/home/erbmi1/orcd/scratch/efs/`:
+
+| Evidence tree | SHA-256 of its SHA256SUMS |
+|---|---|
+| `d4-mdtest-770e` | `5232ebdae5174a1e57470300534ee596eff71df4493c99972b24bf414ce9829c` |
+| `d4-mdtest-770f` | `a42db682036d42555f9c9a3a17e7dd28e95730efaea77ec47ada69075def145e` |
+
+The resume tree contains `summary.tsv` and `summary-verification.log`
+for the combined 48 cells, both controller scripts, the exact paths,
+all per-cell commands and statuses, and the raw MPI bindings.
