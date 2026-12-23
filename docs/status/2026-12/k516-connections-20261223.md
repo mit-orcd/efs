@@ -68,11 +68,34 @@ sockets sampled each second):
 - A member's own new dial during the cap was not exercised. Rebuild uploads to member 2 failed 34 times with rc -13,
   19:06:26 to 19:06:49, after the window.
 
-The form of a fix is in [the two forms](k516-k393-fix-forms-20261223.md).
-
 Drops against the cap, from the three slow runs' mount logs: 8,571 RDMA connections closed, 6,958 of them with one
 message sent and no reply (`slowr2`); 8,934 and 7,262 (`slowt2`). The TCP run has no such counters. That is over 4,096
 places in about 45 s of writes.
+
+## Second run: drive normal again
+
+Same setup; the drive was set back to normal 5 s after the last write (writes end 19:19:33.8, normal 19:19:38.6).
+
+- Member 2's sockets from the mounts: highest 3,748; back to 768 or fewer at 19:19:39, 5 s after the writes.
+- Degraded chunks: 62 at 19:19:00, 5,612 when the writes ended, 0 at 19:19:55, 17 s after the drive was normal.
+  `rebuilt=5822`, `failures=42` (41 rc -13, 1 rc -6). Each member then held 6,155 chunk-size fragment files.
+- `efs-mgmt status` returned 1 on all 7 samples from 19:19:10 to 19:19:40. At the cap member 2 also handed its
+  leadership of group 2 to member 3 (`accept-starved: leadership handed to member 3`), which the first run did not log.
+- No probe mount's dial was refused in this run.
+
+The status lines, word for word (first run; neither names a member):
+
+```
+Degraded chunks: 5486 (group 0: 2747, group 2: 2739); rebuilt=293 retired=0 failures=24
+Protection: DEGRADED: 5486 chunks and 0 packed segments on two of three fragments, no fault tolerance until rebuilt (W154/K37 rebuild when the missing node is up)
+```
+
+In the first run status returned 1 four times during the load and listed member 2 as `DOWN` while it ran.
+
+## Seen on the way
+
+All 8 writer threads of member 2 slept on the one slow drive, so its other three drives got nothing meanwhile. No work
+on it here. The form of a fix is in [form B](k516-k393-fix-forms-20261223.md).
 
 ## Red check
 
@@ -104,5 +127,7 @@ and stacks in `~/orcd/scratch/efs/090704361582-k516`.
 The drain and probe run: `scripts/evidence/k516/members.sh` (member host, address 10.1.223.63 written in),
 `scripts/evidence/k516/drain-probe.sh` (mount host), `scripts/evidence/k516/sample-d.sh`, tree built with
 `diag_tree.py`; both `$R` paths are `~/orcd/scratch/efs/090704361582-k516`, `tree2` being `tree` with the member binary
-rebuilt. `K516_NORMAL` (drive normal once that file exists) was never used. Kept: node9901 `/data1/efs/runs/k516d`,
+rebuilt. The normal-again run used
+`scripts/evidence/k516/members-normal.sh` and `scripts/evidence/k516/drain-normal.sh` (switch file `$R/normal-e`); kept:
+node9901 `/data1/efs/runs/k516e`, fcstor009 `/tmp/efs/logs/k505c/k516e` and `member2-e.samples`. Kept: node9901 `/data1/efs/runs/k516d`,
 fcstor009 `/tmp/efs/logs/k505c/k516d` and `member2-d.samples` in that scratch directory.
