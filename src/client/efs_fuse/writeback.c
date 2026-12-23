@@ -357,12 +357,10 @@ static void *efs_wb_thread(void *arg)
                 ilock = NULL;
         }
         if (rc == EFS_OK) {
-            lookup_memo_mutation_begin();
             struct buf_credit *had = efs_buf_credit_borrow(job.credit);
             rc = efs_client_write_no_replicate(job.ino, job.offset, job.size,
                                               job.buf);
             efs_buf_credit_borrow(had);
-            lookup_memo_mutation_end();
         }
         if (ilock)
             efs_qlock_unlock(ilock);

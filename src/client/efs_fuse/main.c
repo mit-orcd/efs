@@ -1458,6 +1458,7 @@ static int efs_fuse_main_mt(int argc, char *argv[], const char **nodes, uint32_t
         goto out;
     }
     (void)ll_inval_start();
+    efs_client_size_cut_hook = ll_inval_cut;
     ret = fuse_session_loop_mt(g_fuse_se, config);
     efs_delegation_stop_callbacks();
     fuse_loop_cfg_destroy(config);

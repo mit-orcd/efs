@@ -184,6 +184,7 @@ TEST_SRCS += tests/test_retained_namespace_audit.c
 TEST_BINS += tests/test_retained_namespace_audit
 
 TEST_BINS += tests/test_kv_reader_gate
+TEST_BINS += tests/test_k005_unregistered_units
 TEST_SRCS += tests/test_append_interleave.c
 TEST_BINS += tests/test_append_interleave
 TEST_SRCS += tests/test_crc32.c tests/test_kv_seg_stdio.c tests/test_kv_compact_manifest_view.c tests/test_kv_snap_import.c tests/test_kv_manifest_order.c tests/test_kv_fold_reopen.c tests/test_kv_manifest_open.c tests/test_kv_seg_open_errno.c
@@ -283,7 +284,7 @@ BLAKE3_OBJS = $(BLAKE3_DIR)/blake3.o \
 
 .PHONY: all clean tests test check leak-check test-client-memory docs-check blake3-bench FORCE
 
-.PHONY: test-fence-read test-fence-view test-lookup-memo test-fold-observation test-create-errors test-report-pressure
+.PHONY: test-fence-read test-fence-view test-lookup-walk test-fold-observation test-create-errors test-report-pressure
 test-report-pressure:
 	python3 tests/test_report_pressure.py
 	python3 tests/test_k171_report_wait.py
@@ -307,6 +308,8 @@ test-report-pressure:
 	python3 tests/test_k387_checkout_order.py
 	python3 tests/test_node_reprobe.py
 	python3 tests/test_node_probe_exchange.py
+	python3 tests/test_node_probe_exchange.py short_read
+	python3 tests/test_node_probe_exchange.py wait_answer
 	python3 tests/test_node_waiter_cut.py halted
 	python3 tests/test_node_waiter_cut.py slow
 	python3 tests/test_node_waiter_cut.py two
@@ -358,6 +361,7 @@ test-report-pressure:
 	python3 tests/test_status_index_bounds.py
 	python3 tests/test_pack_compact_schedule.py
 	python3 tests/test_pack_compact_progress.py
+	python3 tests/test_k471_pack_backoff.py
 	python3 tests/test_pack_progress_refusal_oracle.py
 	python3 tests/test_pack_base_reads.py
 	python3 tests/test_net_receive_deadline.py
@@ -467,8 +471,7 @@ test-fold-observation:
 	python3 tests/test_truncate_capture.py
 	python3 tests/test_span_selection.py
 
-test-lookup-memo:
-	python3 tests/test_lookup_memo.py
+test-lookup-walk:
 	python3 tests/test_bench_lookup_walk.py
 
 tests/test_fence_view: tests/test_fence_view.c include/efs/fence_view.h
@@ -526,6 +529,9 @@ test-wb-runtime:
 	python3 tests/test_k474_model_unit.py
 	python3 tests/test_k474_nomem_unit.py
 	python3 tests/test_k474_bound_unit.py
+	python3 tests/test_k459_late_write_unit.py
+	python3 tests/test_k459_lost_end_unit.py
+	python3 tests/test_k459_inval_unit.py
 	python3 tests/test_wb_fault.py
 	python3 tests/test_stale_recovery.py
 	python3 tests/test_replay_fan_budget.py
@@ -769,6 +775,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_create_credentials.py
 	python3 tests/test_permission_groups.py
 	python3 tests/test_chown_permissions.py
+	python3 tests/test_k450_capable.py
 	python3 tests/test_readdir_collection.py
 	python3 tests/test_readdir_source_cursor.py
 	python3 tests/test_readdir_migration_race.py
@@ -987,6 +994,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_pressure_background.py
 	python3 tests/test_pressure_contention.py
 	python3 tests/test_pressure_wait_budget.py
+	python3 tests/test_k396_wait_clock.py
 	python3 tests/test_pressure_notifications.py
 	python3 tests/test_k171_buffer_admission.py
 	python3 tests/test_pressure_signals.py
@@ -1026,7 +1034,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	$(MAKE) test-wb-recovery
 	$(MAKE) test-wb-runtime
 	$(MAKE) test-stop-control
-	$(MAKE) test-lookup-memo
+	$(MAKE) test-lookup-walk
 	$(MAKE) test-fold-observation
 	$(MAKE) test-create-errors
 	$(MAKE) test-report-pressure
@@ -1244,6 +1252,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_k206_namespace_size.py
 	python3 tests/test_k224_table_race.py
 	./tests/test_namespace_session
+	./tests/test_k005_unregistered_units
 	./tests/test_session
 	./tests/test_erasure
 	./tests/test_frag_record
@@ -1477,7 +1486,7 @@ tests/test_group_view: tests/test_group_view.c src/server/group_view.c src/serve
 
 # Task V4: the real read-proof owner and group view through read_proof.h; the test defines the Raft core
 # getters, the six host functions and three library calls it takes, so no $(LIB).
-tests/test_read_proof: tests/test_read_proof.c tests/read_proof_wait_probe.h src/server/read_proof.c src/server/read_proof.h src/server/read_proof_impl.h src/server/read_proof_host.h src/server/read_index_pair_remote.h src/server/group_view.c src/server/group_view.h src/server/group_view_impl.h
+tests/test_read_proof: tests/test_read_proof.c tests/read_proof_wait_probe.h tests/k408_fake_clock.h include/efs/condclock.h src/server/read_proof.c src/server/read_proof.h src/server/read_proof_impl.h src/server/read_proof_host.h src/server/read_index_pair_remote.h src/server/group_view.c src/server/group_view.h src/server/group_view_impl.h
 	$(CC) $(CFLAGS) $(INCLUDES) -Isrc/server -include tests/read_proof_wait_probe.h -o $@ $< src/server/read_proof.c src/server/group_view.c $(LDFLAGS)
 
 tests/live/k201_committed_read: tests/live/k201_committed_read.c $(LIB)
@@ -1609,6 +1618,9 @@ $(CLIENT_OBJS): src/client/commands/source.h include/efs/command_path.h
 
 # Native programs share one help renderer and option reference.
 $(SERVER_OBJS) $(CLIENT_OBJS) $(BENCH_CLIENT_OBJ) $(BENCH_STORE_OBJS) $(MGMT_OBJ): include/efs/cli_help.h
+
+tests/test_k005_unregistered_units: tests/test_k005_unregistered_units.o $(LIB)
+	$(CC) $(CFLAGS) -o $@ $^ $(LDFLAGS)
 
 tests/test_namespace_session: tests/test_namespace_session.o $(LIB)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDFLAGS)
@@ -1787,6 +1799,7 @@ $(COMMON_OBJS) $(SERVER_OBJS) $(CLIENT_OBJS) $(MGMT_OBJ) $(BENCH_CLIENT_OBJ) $(B
 
 
 src/server/raft_host.o: src/server/publication_session_fast.h src/server/status_batch.h
+src/common/request_receipt.o src/server/read_proof.o src/server/raft_host.o: include/efs/condclock.h
 # W155 request receipts (server table, client resolve, receipt query wire).
 src/common/request_receipt.o src/server/raft_host.o src/server/handler.o src/client/inode_rpc.o src/client/write.o: include/efs/request_receipt.h include/efs/protocol.h
 # Read-only pinned snapshot audit; isolated real-LSM fixtures only.
@@ -2237,10 +2250,10 @@ tests/test_kv_seg_stdio: override LDFLAGS += -Wl,--wrap=malloc -Wl,--wrap=setvbu
 tests/test_kv_snap_import: override LDFLAGS += -Wl,--wrap=malloc -Wl,--wrap=calloc -Wl,--wrap=realloc -Wl,--wrap=free
 # Compiles the real raft_host.c in this TU, like tests/decoders/apply; --wrap lets the
 # test cancel an import from inside its open and see that the pass takes h->mu before its export.
-tests/test_snap_import_pump: override LDFLAGS += -Wl,--wrap=calloc -Wl,--wrap=efs_kv_import_step -Wl,--wrap=efs_kv_import_open -Wl,--wrap=efs_kv_lsm_flush -Wl,--wrap=pthread_mutex_lock -Wl,--wrap=efs_raft_snap_imported -Wl,--wrap=efs_raft_request_resync -Wl,--wrap=efs_raft_resync_pending -Wl,--wrap=efs_raft_applied -Wl,--wrap=efs_raft_snap_index -Wl,--wrap=efs_raft_voters -Wl,--wrap=efs_raft_role -Wl,--wrap=efs_raft_snap_import_drop -Wl,--wrap=efs_kv_lsm_sync_now -Wl,--wrap=pthread_cond_wait -Wl,--wrap=efs_raft_term -Wl,--wrap=efs_raft_commit -Wl,--wrap=efs_raft_leader -Wl,--wrap=efs_raft_read_round -Wl,--wrap=efs_raft_read_pending -Wl,--wrap=efs_raft_read_index -Wl,--wrap=efs_raft_read_context -Wl,--wrap=efs_raft_read_quorum -Wl,--wrap=efs_raft_read_proven
+tests/test_snap_import_pump: override LDFLAGS += -Wl,--wrap=calloc -Wl,--wrap=efs_kv_import_step -Wl,--wrap=efs_kv_import_open -Wl,--wrap=efs_kv_lsm_flush -Wl,--wrap=pthread_mutex_lock -Wl,--wrap=efs_raft_snap_imported -Wl,--wrap=efs_raft_request_resync -Wl,--wrap=efs_raft_resync_pending -Wl,--wrap=efs_raft_applied -Wl,--wrap=efs_raft_snap_index -Wl,--wrap=efs_raft_voters -Wl,--wrap=efs_raft_role -Wl,--wrap=efs_raft_snap_import_drop -Wl,--wrap=efs_kv_lsm_sync_now -Wl,--wrap=pthread_cond_wait -Wl,--wrap=efs_raft_term -Wl,--wrap=efs_raft_commit -Wl,--wrap=efs_raft_leader -Wl,--wrap=efs_raft_read_round -Wl,--wrap=efs_raft_read_pending -Wl,--wrap=efs_raft_read_index -Wl,--wrap=efs_raft_read_context -Wl,--wrap=efs_raft_read_quorum -Wl,--wrap=efs_raft_read_proven -Wl,--wrap=fsync
 tests/test_snap_import_pump: tests/test_snap_import_pump.c tests/test_snap_import_host.c src/server/raft_host.c tests/decoders/efsd.o $(filter-out src/server/efsd.o src/server/raft_host.o,$(SERVER_OBJS)) $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ tests/test_snap_import_pump.c tests/decoders/efsd.o $(filter-out src/server/efsd.o src/server/raft_host.o,$(SERVER_OBJS)) $(LIB) $(LDFLAGS)
-tests/test_snap_import_host: override LDFLAGS += -Wl,--wrap=efs_kv_import_open -Wl,--wrap=efs_kv_lsm_flush -Wl,--wrap=pthread_mutex_lock
+tests/test_snap_import_host: override LDFLAGS += -Wl,--wrap=efs_kv_import_open -Wl,--wrap=efs_kv_lsm_flush -Wl,--wrap=pthread_mutex_lock -Wl,--wrap=fsync
 tests/test_snap_import_host: tests/test_snap_import_host.c src/server/raft_host.c tests/decoders/efsd.o $(filter-out src/server/efsd.o src/server/raft_host.o,$(SERVER_OBJS)) $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ tests/test_snap_import_host.c tests/decoders/efsd.o $(filter-out src/server/efsd.o src/server/raft_host.o,$(SERVER_OBJS)) $(LIB) $(LDFLAGS)
 tests/test_kv_compact_manifest_view: override LDFLAGS += -Wl,--wrap=fsync

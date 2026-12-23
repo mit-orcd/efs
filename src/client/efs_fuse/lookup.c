@@ -22,24 +22,6 @@ void fill_entry(fuse_ino_t ino, struct fuse_entry_param *e,
     e->entry_timeout = 0.0;
 }
 
-#if EFS_FAULTS
-static void lookup_reply_barrier(const struct efs_inode *row)
-{
-    static int used;
-    const char *directory = getenv("EFS_FAULT_LOOKUP_BARRIER");
-    char armed[1024], entered[1024];
-    if (!directory || !t_lookup_memo_serial || strcmp(row->name,"memo-blocked")) return;
-    if (snprintf(armed,sizeof(armed),"%s/lookup-arm",directory)>=(int)sizeof(armed) ||
-        snprintf(entered,sizeof(entered),"%s/lookup-entered",directory)>=(int)sizeof(entered)) return;
-    if (access(armed,F_OK) || !__sync_bool_compare_and_swap(&used,0,1)) return;
-    int fd=open(entered,O_CREAT|O_WRONLY|O_EXCL,0600);
-    if(fd>=0)close(fd);
-    uint64_t deadline=fuse_now_us()+10000000ull;
-    while(!access(armed,F_OK) && fuse_now_us()<deadline)usleep(1000);
-    fprintf(stderr,"lookup-reply barrier ino=%llu released\n",(unsigned long long)row->ino);
-}
-#endif
-
 /* K159: the retried LOOKUP holds the OPEN lease.
  *
  * An OPEN that answers ESTALE (its inode was replaced by a rename; K131) makes the kernel walk the path
@@ -234,10 +216,6 @@ void fill_entry_row(fuse_ino_t ino, struct fuse_entry_param *e,
     struct stat st;
     fill_stat_from_inode(&st, row);
     fill_entry(ino, e, &st);
-#if EFS_FAULTS
-    lookup_reply_barrier(row);
-#endif
-    lookup_memo_put(row);
 }
 
 int lookup_fill(fuse_ino_t ino, struct fuse_entry_param *e,
@@ -248,8 +226,6 @@ int lookup_fill(fuse_ino_t ino, struct fuse_entry_param *e,
     if (rc != 0)
         return rc;
     fill_entry(ino, e, &st);
-    if (t_getattr_ino == (efs_ino_t)ino)
-        lookup_memo_put(&t_getattr_row);
     if (virt_kind(ino) == 3)
         vq_nlookup_add(ino, 1);
     return 0;
@@ -468,17 +444,21 @@ static int setattr_gone_by_path(int rc, const struct fuse_file_info *fi)
 
 /* utimensat(2), as Linux's setattr_prepare/may_setattr: both times UTIME_NOW (times == NULL) needs the owner or
  * write permission, else EACCES; any explicit time, or one time with the other UTIME_OMIT, needs the owner, else
- * EPERM. Root passes, as in chmod and chown. The mount has no default_permissions, so the kernel checks neither. */
+ * EPERM. CAP_FOWNER stands for ownership (caller_capable). The mount has no default_permissions, so the kernel
+ * checks neither. */
 static int check_utimens_perm(fuse_ino_t ino, int to_set)
 {
     const struct fuse_ctx *ctx = ll_ctx();
-    if (virt_kind(ino) || !ctx || ctx->uid == 0)
+    if (virt_kind(ino) || !ctx)
+        return 0;
+    /* uid 0 of the initial namespace: every id is mapped there, so no row is needed. */
+    if (!ctx->uid && caller_capable(CAP_FOWNER, -1, -1))
         return 0;
     struct efs_inode row;
     int rc = efs_client_rpc_getattr_permissions(g_client.export_id, (efs_ino_t)ino, &row);
     if (rc != EFS_OK)
         return fuse_stat_errno(rc);
-    if (ctx->uid == row.uid)
+    if (ctx->uid == row.uid || caller_capable(CAP_FOWNER, row.uid, -1)) /* inode_owner_or_capable */
         return 0;
     int touch = (to_set & FUSE_SET_ATTR_ATIME_NOW) && (to_set & FUSE_SET_ATTR_MTIME_NOW);
     return touch ? check_access(&row, ctx->uid, ctx->gid, W_OK) : -EPERM;
@@ -493,8 +473,9 @@ static int fuse_setattr_apply(fuse_ino_t ino, struct stat *attr, int to_set,
      * user's chmod: an authorized writable foreign file/descriptor may be
      * truncated. The truncate entry removes current privilege bits only
      * after write authorization, without restoring the kernel's stale mode.
-     * Preserve explicit/root MODE handling and ordinary chmod ownership. */
-    int mode_only = !(to_set & FUSE_SET_ATTR_SIZE) || !ctx || ctx->uid == 0;
+     * Preserve explicit MODE handling and ordinary chmod ownership. */
+    int mode_only = !(to_set & FUSE_SET_ATTR_SIZE) || !ctx ||
+        ((to_set & FUSE_SET_ATTR_MODE) && caller_capable(CAP_FSETID, -1, -1));
     if ((to_set & FUSE_SET_ATTR_MODE) && mode_only) {
         rc = setattr_gone_by_path(efs_fuse_chmod_ino(ino, attr->st_mode), fi);
         if (rc)

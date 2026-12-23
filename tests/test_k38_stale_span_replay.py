@@ -166,8 +166,8 @@ static int dcache_cycle_verdict(efs_ino_t ino,uint32_t ci,const struct efs_chunk
 {(void)ino;(void)ci;(void)ce;(void)s;return 0;}
 static uint64_t dcache_base_gen_of(efs_ino_t ino,uint32_t ci,uint64_t fb)
 {return slot.ino==ino&&slot.ci==ci?slot.base_gen:fb;}
-static int wb_error_record_add(efs_ino_t ino){assert(ino==INO);wb_errors++;return 1;}
-static void wb_error_record_discarded(efs_ino_t ino){(void)ino;}
+static uint64_t wb_error_record_add(efs_ino_t ino){assert(ino==INO);wb_errors++;return 1;}
+static void wb_error_record_discarded(efs_ino_t ino,uint64_t at){(void)ino;(void)at;}
 static int dcache_replay_stale_ex_budgeted(efs_ino_t ino, uint32_t ci, int absent);
 static int replay_fan_run(struct stale_pair *rp,uint64_t n)
 {int error=EFS_OK;for(uint64_t i=0;i<n;i++){int rc=dcache_replay_stale_ex_budgeted(rp[i].ino,rp[i].ci,rp[i].absent);

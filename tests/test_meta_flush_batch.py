@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Execute production background queue/worker with controlled dispatch timing."""
 from pathlib import Path
-import os, shlex, subprocess, tempfile
+import os, shlex, subprocess, sys, tempfile
 root=Path(__file__).resolve().parents[1]
 s=(root/'src/client/write.c').read_text()
 a=s.index('static void meta_flush_queue(efs_ino_t ino, unsigned delay_ms)\n{')
@@ -105,6 +105,8 @@ assert(!efs_client_note_meta_change(0));assert(threshold_reports==1);
 puts("metadata batch: dedupe, fixed deadline, four workers, overflow, shutdown PASS");
 }
 '''
+if sys.platform == 'darwin':
+ print('NOTRUN: Linux only (the test uses pthread_condattr_setclock, not on macOS)'); sys.exit(77)
 with tempfile.TemporaryDirectory(prefix='efs-meta-batch-') as d:
  p=Path(d)/'test.c';p.write_text(code)
  subprocess.run(shlex.split(os.environ.get('CC','cc'))+shlex.split(os.environ.get('EXTRA_CFLAGS',''))+['-D_GNU_SOURCE','-std=c99','-Wall','-Wextra','-Werror','-pthread',str(p),'-o',str(p.with_suffix(''))],check=True)

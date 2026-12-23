@@ -7,8 +7,8 @@
 
 /* Group-filtered view of the applied KV for Raft InstallSnapshot.
  *
- * Not a new store format: the blob is the existing LSM WAL item payload
- * (kv_lsm_internal.h): u32 nitems, then nitems ×
+ * The image (kv_lsm_internal.h) is a 24-byte header ("EFSKVX02", 64-bit row
+ * count, header checksum), then one record per row:
  * (u8 op · u32 klen · u32 vlen · key · val). Only live PUTs.
  * Keys are selected by shard prefix → efs_raft_shard_group (odd = 0,
  * even = 2). One engine holds every group; a snap must not carry the

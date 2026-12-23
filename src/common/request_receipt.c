@@ -1,4 +1,5 @@
 #include "efs/request_receipt.h"
+#include "efs/condclock.h"
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -30,7 +31,7 @@ int efs_receipt_table_init(struct efs_receipt_table *t, uint32_t cap)
         return EFS_ERR_NOMEM;
     t->mask = n - 1;
     pthread_mutex_init(&t->mu, NULL);
-    pthread_cond_init(&t->cv, NULL);
+    efs_cond_init(&t->cv);
     return EFS_OK;
 }
 
@@ -172,17 +173,6 @@ int efs_receipt_lookup(struct efs_receipt_table *t, const struct efs_receipt_key
     return r != NULL;
 }
 
-static void receipt_deadline(struct timespec *until, uint32_t ms)
-{
-    clock_gettime(CLOCK_REALTIME, until);
-    until->tv_sec += ms / 1000u;
-    until->tv_nsec += (long)(ms % 1000u) * 1000000l;
-    if (until->tv_nsec >= 1000000000l) {
-        until->tv_sec++;
-        until->tv_nsec -= 1000000000l;
-    }
-}
-
 int efs_receipt_run(struct efs_receipt_table *t, const struct efs_receipt_key *k,
                     efs_ino_t ino, uint32_t nrec, uint32_t join_ms,
                     efs_receipt_exec_fn exec, void *ctx, int *how,
@@ -198,7 +188,7 @@ int efs_receipt_run(struct efs_receipt_table *t, const struct efs_receipt_key *k
         *how = EFS_RECEIPT_RAN;
     if (!t || !t->slot || !k || !exec)
         return EFS_ERR_INVAL;
-    receipt_deadline(&until, join_ms);
+    efs_cond_deadline_us(&until, join_ms * 1000ull);
     pthread_mutex_lock(&t->mu);
     for (;;) {
         r = receipt_find(t, k);

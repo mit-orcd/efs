@@ -112,6 +112,8 @@ deferred_close_route|tests/test_deferred_close_route.py
 # KV: the W126 reader/writer/peek stress, the LSM (flush, compaction, peeks,
 # the reader gate), the KV snapshot tail; Raft store and reclaim threads.
 telemetry|tests/test_telemetry
+# K471: the pause after a failed copy, written by jobs side by side while the pass reads it.
+k471_pack_backoff|tests/test_k471_pack_backoff.py
 kv_lsm_concurrent|tests/test_kv_lsm_concurrent 4
 kv_lsm|tests/test_kv_lsm
 # W123 ports: MANIFEST order at load; a real fold and flush overlap through SIGKILL and reopen.
@@ -286,6 +288,8 @@ k190_split_stale|tests/test_k190_split.py stale-live
 stop_blocked_stderr|tests/test_stop_blocked_stderr.py
 # K446: fenced mount refuses every session-owned mutation and latches (the refused call sets the fenced latch).
 k005_fence|tests/test_k005_fenced_mutations.py
+snap_import_host|tests/test_snap_import_host
+snap_import_pump|tests/test_snap_import_pump
 LEOF
 }
 
