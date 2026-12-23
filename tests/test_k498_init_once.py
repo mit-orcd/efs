@@ -53,8 +53,9 @@ try:
     rc, out = run(c.ep(1), d)
     want = (f'{d} has no member identity, so this server is not a member of any cluster.\n'
             f'If this server was a member before, its store is missing: check that its drives are mounted at {d}. '
-            'If the store is lost, do not use --init-cluster: it would found a second, separate cluster. Bring the '
-            'server back as a new member, at an address no member has: efsd --join SEED --listen ADDR:PORT STORAGE.\n'
+            'If the store is lost, do not use --init-cluster (it would found a second, separate cluster), and do not '
+            'join it as a new server: this version rebuilds nothing onto it and cannot remove the lost member. Keep '
+            "the other members running; see the operations guide, 'A member whose store is lost'.\n"
             'To add a new server to an existing cluster: efsd --join SEED STORAGE.\n'
             'Only for the first server of a new cluster, once: efsd --init-cluster ADDR:PORT STORAGE.\n')
     said = re.sub(r'(?m)^\d{4}-\d\d-\d\dT[\d:.]+Z ', '', out)   # the daemon's log stamps every line
@@ -111,6 +112,14 @@ try:
             assert '--join' not in got[1] and '--init-cluster ADDR' not in got[1], got[1]
         (shut / 'mdraft').chmod(0o755)
 
+    # 1.0.1: a store a 1.0 seed wrote (tests/fixtures/k498-10-seed, v1.0.0-alpha at 127.0.0.1:18111) is a member's:
+    # the plain start reads it and refuses only the changed endpoint, never "no member identity"
+    ten = fresh('ten')
+    shutil.copytree(Path(__file__).resolve().parent / 'fixtures' / 'k498-10-seed', ten / 'mdraft')
+    refused('a store of a 1.0 seed, plain start at another port', run(c.ep(1), ten), 'is node 1 at 127.0.0.1:18111',
+            'cluster 1c1f232398438619', 'a member keeps its endpoint')
+    refused('a store of a 1.0 seed, --init-cluster', init(ten), 'already has a member identity')
+
     half = fresh('half')
     rc, out = init(half, EFS_FAULT_MEMBER_EXIT='before-identity')
     assert rc not in (0, 1) and (half / 'mdraft' / 'boot.bin').exists(), f'fault not reached: {rc}\n{out[-800:]}'
@@ -134,6 +143,8 @@ try:
     shutil.copy(store / '.efs-engine', marked / '.efs-engine')
     refused('a directory with a root marker', init(marked), 'it has a root marker', keep=marked,
             before=tree(marked))
+    c.restart(1)
+    c.wait_log(1, r'raft-host: up ')
 
     # a store that holds data and lost its identity keeps its own words, and nothing changes
     (store / 'mdraft' / 'identity.bin').rename(work / 'identity.saved')
@@ -158,7 +169,11 @@ try:
     shutil.rmtree(c.dir / 'n3')
     c.ports[3] = k.free_port()
     c.start(3, join=2)
+    c.wait_log(3, r'join refused: member \d+ at .* is listed and does not answer')
+    assert c.wait_exit(3) == 1
+    print('K498: a join while a listed member does not answer is refused PASS')
+    c.start(3, join=2, args=('--join-with-member-down',))
     c.wait_log(3, r'is being added')   # accepted as a new member; the addition itself takes about 30 s
-    print('K498: a lost store is refused at its old address and accepted at a new one PASS')
+    print('K498: a lost store is refused at its old address; a new one joins only with the flag PASS')
 finally:
     c.stop_all()

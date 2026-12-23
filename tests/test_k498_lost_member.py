@@ -1,19 +1,20 @@
 #!/usr/bin/env python3
-"""K498: a member's store is lost; walk what the refusal message tells the owner to the end, on private stores.
+"""K498/K495: a member's store is lost; what the cluster does then, walked to the end on private stores.
 
-Three members and a mount; files are fsync()ed; member 3 stops and its store is removed; a new store joins at a new
-address as node 4; then one more member stops. Prints what is seen at each step; it asserts only what is not
-a question: the files read back while one original member is down.
+Three members and a mount; files are fsync()ed; member 3 stops and its store is removed; a new store is refused without --join-with-member-down and joins with it as node 4; then one more member stops.
+It prints what is seen at each step. RED until K495: after the join `status` must not say `Protection: full`, since
+the lost member's copies are on no other member. Nothing is written while it is down: `status` counts only those
+writes as degraded, so one such write would hide what this asserts.
 
-Needs a build (efsd, efs-fuse, efs-mgmt, tests/faults/efsd), FUSE and EFS_STORE_ROOT. Run from the repository root:
-python3 scripts/evidence/k498/lost_store.py [SECONDS to watch for a rebuild, default 300] [MEMBER lost after node 4, default 2]
+Needs a build (efsd, efs-fuse, efs-mgmt, tests/faults/efsd), FUSE and EFS_STORE_ROOT.
+python3 tests/test_k498_lost_member.py [SECONDS to watch for a rebuild, default 60] [MEMBER lost after node 4, default 2]
 """
 import errno, hashlib, os, re, shutil, sys, tempfile, time
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'tests'))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import k33_daemons as k
 
-watch = float(sys.argv[1]) if len(sys.argv) > 1 else 300
+watch = float(sys.argv[1]) if len(sys.argv) > 1 else 60
 second = int(sys.argv[2]) if len(sys.argv) > 2 else 2   # the further member to lose
 env = {key: val for key, val in os.environ.items() if not key.startswith('EFS_FAULT_')}
 work = Path(tempfile.mkdtemp(prefix='efs-k498-lost-', dir=os.environ.get('TMPDIR'))).resolve()
@@ -104,7 +105,12 @@ try:
     c.stop(3)
     shutil.rmtree(c.dir / 'n3')
     c.expected.add(3)
+    c.expected.add(4)
     c.start(4, join=2)
+    c.wait_log(4, r'join refused: member 3 ')
+    c.wait_exit(4)
+    say('a plain join is refused')
+    c.start(4, join=2, args=('--join-with-member-down',))
     c.wait_log(4, r'Joined cluster \w+ as node 4', timeout=120)
     say('node 4 joined; members', c.members(1))
     due, last = time.monotonic() + watch, None
@@ -115,6 +121,7 @@ try:
             say('  voters', now[1], 'fragment files', now[2])
             last = now
         time.sleep(5)
+    rc, after = k.mgmt(env, 'status', c.ep(1))
     say(f'after {watch:.0f} s: voters', voters(), 'fragment files', fragments())
     for i in (1, 2, 4):
         lines = re.findall(r'(?m)^.*(?:rebuil|degraded).*$', c.log(i))
@@ -141,5 +148,8 @@ try:
     except AssertionError as e:
         say('a new mount does not come up:', [l[25:200] for l in str(e).splitlines()[-3:]])
     held.lazy('two members down')
+    third = [l for l in after.splitlines() if c.ep(3) in l]
+    assert third and 'DOWN' in third[0] and 'DEGRADED' in after, after
+    assert 'Protection: full' not in after, 'K495: status says full although member 3 and its copies are gone'
 finally:
     c.stop_all()

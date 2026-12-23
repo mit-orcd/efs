@@ -211,23 +211,29 @@ member's endpoint, is refused.
 
 ### A member whose store is lost
 
-This version cannot repair it. There is no rebuild onto another member and no
-command that removes a member from the list (K498, measured Dec 23 on three
-members, `scripts/evidence/k498/lost_store.py`). With one member's store gone,
-the two others serve every file and take new writes. Its old address is
-refused (`can never be a member`).
+This version cannot repair it: there is no rebuild onto another server and no
+command that removes a member from the list. Both are K495, planned for 1.2.
+Until then:
 
-A new store can join at a new address, but it repairs nothing:
+- keep the other members running. With three members you have two of three:
+  every file reads, and a write is acknowledged on two copies and counted as
+  degraded (`Degraded chunks` in `status`);
+- the loss of one more member stops the cluster;
+- do not run `--init-cluster` on it (that founds a second, separate cluster);
+- do not join a new server in its place. Nothing is rebuilt onto it, the lost
+  member stays listed and a voter, and on three members the newcomer adds to
+  those whose loss stops the cluster: two before, three after.
 
-- the lost member's copies are not rebuilt onto it (none in 120 s);
-- the lost member stays listed, and stays a voter of both metadata groups, one
-  of which the new member also joins;
-- `status` says `DEGRADED` for the down member, and still reports
-  `Degraded chunks: 0` and `Protection: full` although one copy of the old
-  files is gone;
-- losing one more member stops the cluster, and now that includes the new one:
-  with three members there were two whose loss stopped it, after the join there
-  are three.
+The old address is refused (`can never be a member`). `efsd --join` refuses to
+add a server while a listed member does not answer; `--join-with-member-down`
+overrides that, for adding capacity knowing the above. The check dials from the
+new server, when it starts.
+
+`status` counts as degraded only what was written while the member was down,
+never the older files whose third copy went with its store: with nothing
+written since, it says `Protection: full`, which is wrong. Take the `DOWN` line,
+not that one. Measured Dec 23 on three members (K498,
+`tests/test_k498_lost_member.py`, red until K495).
 
 Membership is always persisted (`--no-persist` was removed, D42; efsd
 refuses it).

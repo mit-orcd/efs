@@ -7,6 +7,7 @@
 #include "efs/storage_capacity.h"
 #include "efs/log_ts.h"
 #include "efs/network.h"
+#include "efs/member_view.h"
 #include "efs/version.h"
 #include "server_internal.h"
 #include "discovery.h"
@@ -846,6 +847,49 @@ static int join_discover(struct efsd_server *s, struct efs_disc_answer *out, int
     return m;
 }
 
+static int g_join_member_down; /* --join-with-member-down */
+
+/* K498/K495: before a new store says HELLO, ask the contact for its member list and dial each member. A listed
+ * member that does not answer cannot be replaced or removed, and the newcomer does not take its place. 0 they all
+ * answer (or the cluster is still forming), 1 refused and said, -1 the contact did not answer. */
+static int join_member_down_refused(struct efsd_server *s, const char *host, uint16_t port)
+{
+    struct efs_conn *c = server_peer_conn_new(host, port);
+    if (!c)
+        return -1;
+    uint8_t type = 0;
+    void *payload = NULL;
+    uint32_t len = 0;
+    struct efs_membership *m = calloc(1, sizeof(*m));
+    int sent = m && !efs_conn_send_msg(c, EFS_MSG_MEMBERSHIP_READ, NULL, 0) &&
+               !efs_conn_recv_msg(c, &type, &payload, &len) && type == EFS_MSG_MEMBERSHIP_READ_REPLY;
+    int rc = sent ? efs_member_view_parse_reply(payload, len, m) : EFS_ERR_NET;
+    free(payload);
+    efs_conn_destroy(c);
+    int out = rc == EFS_OK ? 0 : rc == EFS_ERR_UNFORMED ? 0 : -1;
+    for (uint32_t i = 0; rc == EFS_OK && i < m->count; i++) {
+        const struct efs_member *p = &m->m[i];
+        if (p->token == s->mstore.token || (p->port == s->port && !strcmp(p->addr, s->addr)))
+            continue;
+        struct efs_conn *pc = server_peer_conn_new(p->addr, p->port);
+        if (pc) {
+            efs_conn_destroy(pc);
+            continue;
+        }
+        /* sync: startup, before the reporter exists */
+        fprintf(stderr, "join refused: member %u at %s:%u of cluster %016llx is listed and does not answer. Joining "
+                "a new server does not take its place: this version rebuilds nothing onto it and cannot remove the "
+                "lost member, and on three members the new one adds to those whose loss stops the cluster. See the "
+                "operations guide, 'A member whose store is lost'. To join all the same, repeat the command with "
+                "--join-with-member-down. Nothing was sent to the cluster.\n",
+                p->id, p->addr, p->port, (unsigned long long)m->cluster);
+        out = 1;
+        break;
+    }
+    free(m);
+    return out;
+}
+
 /* K33 (M4', M5): a joining store has no node id. Find a peer (the seed,
  * or one found by discovery), choose this node's endpoint (--listen, or
  * the address of the interface that reaches the peer with the peer's
@@ -918,7 +962,11 @@ static int join_as_new(struct efsd_server *s, const char *seed_host, uint16_t se
                 fprintf(stderr, "join: this node's endpoint is %s:%u (the interface that "
                         "reaches %s, the cluster's service port)\n", s->addr, s->port, host);
         }
-        int rc = server_join_as_new(s, host, port, &note);
+        int seen = g_join_member_down ? 0 : join_member_down_refused(s, host, port);
+        if (seen > 0)
+            return 1;
+        memset(&note, 0, sizeof(note));
+        int rc = seen < 0 ? -1 : server_join_as_new(s, host, port, &note);
         if (note.npeers) {
             nalt = (int)note.npeers;
             for (int i = 0; i < nalt; i++) {
@@ -1266,6 +1314,8 @@ int main(int argc, char **argv)
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--join") == 0) {
             join = 1;
+        } else if (strcmp(argv[i], "--join-with-member-down") == 0) {
+            g_join_member_down = 1;
         } else if (strcmp(argv[i], "--init-cluster") == 0) {
             init_cluster = 1;
         } else if (strcmp(argv[i], "--listen") == 0 && i + 1 < argc) {
@@ -1460,9 +1510,10 @@ int main(int argc, char **argv)
             fprintf(stderr,
                     "%s has no member identity, so this server is not a member of any cluster.\n"
                     "If this server was a member before, its store is missing: check that its drives are mounted "
-                    "at %s. If the store is lost, do not use --init-cluster: it would found a second, separate "
-                    "cluster. Bring the server back as a new member, at an address no member has: efsd --join SEED "
-                    "--listen ADDR:PORT STORAGE.\n"
+                    "at %s. If the store is lost, do not use --init-cluster (it would found a second, separate "
+                    "cluster), and do not join it as a new server: this version rebuilds nothing onto it and cannot "
+                    "remove the lost member. Keep the other members running; see the operations guide, 'A member "
+                    "whose store is lost'.\n"
                     "To add a new server to an existing cluster: efsd --join SEED STORAGE.\n"
                     "Only for the first server of a new cluster, once: efsd --init-cluster ADDR:PORT STORAGE.\n",
                     meta_root, meta_root);
