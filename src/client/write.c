@@ -207,6 +207,17 @@ static struct wb_inode_error *wb_error_get(efs_ino_t ino, int create)
     return n;
 }
 
+/* K459: files with unresolved > 0. Written under g_wb_error_mu only where that changes; write() reads it without the
+ * mutex, so the ordinary path takes no lock. A give-up is counted before the REPORT releases the slot (dirty_mu) a
+ * write() enters, so a write() that waited for it sees the count. */
+static uint32_t g_wb_stalled_files;
+
+static void wb_stalled_moved(const struct wb_inode_error *n, uint64_t was)
+{
+    if (!was != !n->state.unresolved)
+        __atomic_add_fetch(&g_wb_stalled_files, was ? UINT32_MAX : 1, __ATOMIC_RELEASE);
+}
+
 static void wb_error_retire(struct wb_inode_error *n)
 {
     if (n->descriptions || n->state.unresolved || n->state.unreported)
@@ -261,6 +272,8 @@ int efs_wb_description_sync(struct efs_wb_description *d, int recovered_here)
 
 int efs_wb_inode_stalled(efs_ino_t ino)
 {
+    if (!__atomic_load_n(&g_wb_stalled_files, __ATOMIC_ACQUIRE))
+        return 0;
     pthread_mutex_lock(&g_wb_error_mu);
     struct wb_inode_error *n = wb_error_get(ino, 0);
     int stalled = n && n->state.unresolved;
@@ -275,7 +288,9 @@ static uint64_t wb_error_record_add(efs_ino_t ino)
     struct wb_inode_error *n = wb_error_get(ino, 1);
     uint64_t at = 0;
     if (n) {
+        uint64_t was = n->state.unresolved;
         efs_wb_error_add(&n->state);
+        wb_stalled_moved(n, was);
         at = n->state.sequence;
     }
     pthread_mutex_unlock(&g_wb_error_mu);
@@ -315,7 +330,9 @@ static void wb_error_record_discarded(efs_ino_t ino, uint64_t at)
     pthread_mutex_lock(&g_wb_error_mu);
     struct wb_inode_error *n = wb_error_get(ino, 0);
     if (n) {
+        uint64_t was = n->state.unresolved;
         efs_wb_error_discard(&n->state, at);
+        wb_stalled_moved(n, was);
         wb_error_retire(n); /* may free n */
     }
     pthread_mutex_unlock(&g_wb_error_mu);
@@ -339,9 +356,11 @@ static void wb_loss_settle(efs_ino_t ino, struct wb_inode_error *n)
 {
     if (!n->given_up || efs_client_lost_byte(ino) != UINT64_MAX)
         return;
+    uint64_t was = n->state.unresolved;
     while (n->given_up && efs_wb_error_resolve(&n->state))
         --n->given_up;
     n->given_up = 0;
+    wb_stalled_moved(n, was);
     wb_error_retire(n);
 }
 
@@ -385,7 +404,9 @@ static void wb_error_record_resolve(efs_ino_t ino)
     pthread_mutex_lock(&g_wb_error_mu);
     struct wb_inode_error *n = wb_error_get(ino, 0);
     if (n) {
+        uint64_t was = n->state.unresolved;
         (void)efs_wb_error_resolve(&n->state);
+        wb_stalled_moved(n, was);
         wb_error_retire(n);
     }
     pthread_mutex_unlock(&g_wb_error_mu);
