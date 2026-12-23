@@ -15,8 +15,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from k33_daemons import Cluster, EFSD, HOST, mgmt  # noqa: E402
 
-PROTO = int(re.search(r'#define EFS_PROTOCOL_VERSION (\d+)u',
-                      (Path(__file__).resolve().parent.parent / 'include/efs/protocol.h').read_text()).group(1))
+PROTOCOL = 26  # EFS_PROTOCOL_VERSION
 CLIENT_HELLO, RAFT, VOTE_REQ, PREVOTE_REQ = 165, 93, 1, 8
 DROPPED = 'takes no raft message'
 VOTED = re.compile(r'raft: group=\d+ (pre)?vote (granted|refused)')
@@ -40,7 +39,7 @@ try:
     c.start(1)
     c.wait_log(1, r'raft-host: up ')
     with socket.create_connection((HOST, int(c.ep(1).rsplit(':', 1)[1])), timeout=30) as s:
-        _, rep = call(s, CLIENT_HELLO, b'EFSP' + struct.pack('=IQ', PROTO, 1))
+        _, rep = call(s, CLIENT_HELLO, b'EFSP' + struct.pack('=IQ', PROTOCOL, 1))
         assert struct.unpack('=i', rep[:4])[0] == 0, rep
         for kind in (PREVOTE_REQ, VOTE_REQ):
             call(s, RAFT, frame(kind))
