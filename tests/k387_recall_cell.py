@@ -2,17 +2,19 @@
 """K387: how long another mount's stat() waits for a recall, with the holder on one connection a member.
 
 Mount A dials through proxies that can close every new dial (a member at its limit); mount B dials the members
-directly. A keeps a written, fsync()ed file open; B's stat() of it needs A's watcher to hear the recall.
+directly. A keeps a written, fsync()ed file open; B's open() of it needs A's watcher to hear the recall. The
+one-connection phases run first, while A still holds one conn a member.
 Needs tests/test_k484_mount_full.py (claude/fix-k484) for the proxy and the connect() shim. Not in make test."""
 import os, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from k33_daemons import Cluster, fuse_ok, payload  # noqa: E402
-from test_k484_mount_full import Proxy, SHIM, wait_start  # noqa: E402
+from k387_conn_cell import Capped  # noqa: E402
+from test_k484_mount_full import SHIM, wait_start  # noqa: E402
 from test_mount_silent_member import start, stop_mount  # noqa: E402
 
-ROUNDS = int(os.environ.get('K387_ROUNDS', '20'))
+ROUNDS = int(os.environ.get('K387_ROUNDS', '50'))
 
 
 def rounds(tag, a, b, loaded):
@@ -43,8 +45,10 @@ def rounds(tag, a, b, loaded):
                 os.fsync(h.fileno())
                 time.sleep(1.2)  # past one park: the watcher is where it normally is
                 t = time.monotonic()
-                size = os.stat(b / f'{tag}-{i}').st_size
+                fd = os.open(b / f'{tag}-{i}', os.O_RDONLY)
                 took.append(time.monotonic() - t)
+                size = os.fstat(fd).st_size
+                os.close(fd)
                 if size != 4096:
                     bad.append(f'size {size}')
             except OSError as e:
@@ -57,7 +61,8 @@ def rounds(tag, a, b, loaded):
         if loaded:
             worker.join()
     s = sorted(took) or [0]
-    print(f'recall {tag}: {len(took)} stats, median {s[len(s) // 2] * 1000:.0f} ms, max {s[-1] * 1000:.0f} ms, '
+    print(f'recall {tag}: {len(took)} open(), ms min {s[0] * 1000:.0f} median {s[len(s) // 2] * 1000:.0f} '
+          f'p90 {s[len(s) * 9 // 10] * 1000:.0f} max {s[-1] * 1000:.0f}, '
           f'failed {bad[:4]}, load errors {len(errors)}', flush=True)
 
 
@@ -79,7 +84,7 @@ def main():
             for n in (1, 2, 3):
                 c.wait_log(n, r'raft-host: formed: 3 members')
             c.wait_members([1, 2, 3], 3)
-            proxies = [Proxy(c.ports[n]) for n in (1, 2, 3)]
+            proxies = [Capped(c.ports[n]) for n in (1, 2, 3)]
             (work / 'shim.c').write_text(SHIM)
             subprocess.run(['gcc', '-shared', '-fPIC', '-O1', '-o', str(work / 'shim.so'), str(work / 'shim.c'), '-ldl'],
                            check=True)
@@ -91,14 +96,18 @@ def main():
                 assert wait_start(p, mnt, text), f'mount {name} did not come up'
             a, b = mounts[0][1], mounts[1][1]
             time.sleep(40)  # past the idle reap: A holds one conn a member
-            for one in (False, True):
+            for one in (True, False):
                 for x in proxies:
-                    x.full = one
+                    x.cap = 1 if one else 0
                 for loaded in (False, True):
-                    held = [x.live for x in proxies]
                     tag = f'{"one" if one else "many"}-{"load" if loaded else "idle"}'
-                    print(f'{tag}: A and B hold {held} through A\'s proxies', flush=True)
+                    before = sum(x.polls for x in proxies), sum(x.unparked for x in proxies)
+                    held, t = [x.live for x in proxies], time.monotonic()
                     rounds(tag, a, b, loaded)
+                    dt = time.monotonic() - t
+                    print(f'recall {tag}: A held {held} then {[x.live for x in proxies]}, polls/s '
+                          f'{(sum(x.polls for x in proxies) - before[0]) / dt:.1f}, unparked/s '
+                          f'{(sum(x.unparked for x in proxies) - before[1]) / dt:.1f}', flush=True)
         finally:
             for p, mnt, text in mounts:
                 stop_mount(p, mnt, text)
