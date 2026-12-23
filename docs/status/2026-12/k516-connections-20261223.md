@@ -43,7 +43,7 @@ job of drive 0, member 2 only. One run a row.
 - Not only a slow drive: the trigger is a member that stores a mount's fragments more slowly than the mount sends them,
   by more than 2 s. A healthy member also stores one fragment at a time per mount; whether that limits healthy throughput
   was not measured. [K393](../k/K393.md) (two of three on a healthy cluster) may share this; not shown.
-- [K505's page on the EIO](k505-fsync-eio-20261223.md) puts the 96-mount failures to K387. Those runs also have one-message
+- The K505 page on the EIO (`claude/fix-k505`, `k505-fsync-eio-20261223.md`) puts the 96-mount failures to K387. Those runs also have one-message
   drops and thousands of degraded acknowledgements; which of the two filled the members is not separated.
 
 ## Smallest rule (proposed, not built)
