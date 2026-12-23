@@ -1993,6 +1993,10 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+### D187 (Dec 22, 2026): fcstor010 may be used again
+
+The user, typed in the coordinator's session as the answer to "Can we use fcstor010 again?": "Yes, use it again". The coordinator's order to keep off that host ends. It is a server host only, with no mounts, and is taken through the tracker like any other. The question named three leftovers of the [K458](../status/k/K458.md) test that its session may remove there: `/data1/10/k458t/store`, `/tmp/efs/bin/k458/efsd` and `/tmp/efs/logs/k458d.log`. Every other deletion on the host needs a yes of its own.
+
 ### D186 (Dec 22, 2026): network rules on efs4 for the K234 test
 
 The user allows tc/netem on the loopback interface (lo) of efs4, for the [K234](../status/k/K234.md) test only, with the rule removed on every exit of its script. The user's words, in the coordinator's session: "Yes, all three", as the answer to a question that named this permission (L) and two merges. Runs had already been made there without permission; the user had been told so before the answer. Every other network rule on efs4 needs a new yes; D149 stays as it is for the hosts it names.
