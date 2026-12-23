@@ -343,11 +343,12 @@ uint64_t efs_wait_now_ms(void);
 /* K465: the end of the FUSE request this thread serves, one no-progress budget from the handler's entry, shared by its
  * metadata calls; 0 outside a request. Not a deadline: a D64 wait or a lock does not read it. Scoped: the leave
  * restores what the enter found. */
-struct efs_request_end { uint64_t prev; };
+struct efs_request_end { uint64_t prev, began; };
 void efs_request_end_enter(struct efs_request_end *r);
 void efs_request_end_leave(struct efs_request_end *r);
 void efs_request_end_renew(void); /* a metadata call of the request completed: that is progress (D64) */
 uint64_t efs_request_end_ms(void);
+uint64_t efs_request_long_count(void); /* requests that lasted a budget or more: only these can the end have ended */
 #ifdef EFS_WAIT_HOOKS
 int efs_wait_sleep(pthread_cond_t *cv, pthread_mutex_t *mu, uint64_t until_ms);
 /* efs_wait_until on any record, for the test's pinned times. */

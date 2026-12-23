@@ -5938,6 +5938,8 @@ int efs_client_session_end(void)
             res.cleaned,res.probe_failed,
             rc==EFS_OK?"":" phase=",rc==EFS_OK?"":res.phase,stop);
     efs_degraded_totals_report(stderr);
+    fprintf(stderr, "efs: requests of %d s or more at unmount: %llu\n", EFS_WAIT_B_MS / 1000,
+            (unsigned long long)efs_request_long_count());
     if (rc!=EFS_OK)
         snprintf(g_session_end_reason,sizeof(g_session_end_reason),
                  "revoke rc=%d phase=%s shard=%u touched=%u%s%s%s%s",rc,res.phase,res.shard,

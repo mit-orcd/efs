@@ -323,7 +323,6 @@ int efs_append_flush_report(const char *caller, efs_ino_t ino)
     efs_wait_scope_enter(&scope, previous);
     struct efs_buf_pressure_waiter waiter = { 0 };
     uint64_t refused = efs_client_put_refused(); /* K176: this call begins */
-    int carried = efs_ino_has_unpublished(ino);
     int rc;
     pthread_cleanup_push(put_win_own_restore, (void *)(intptr_t)put_win_own_scope(own));
     pthread_cleanup_push(efs_buf_pressure_end, &waiter);
@@ -335,10 +334,6 @@ int efs_append_flush_report(const char *caller, efs_ino_t ino)
     if (rc == EFS_ERR_AGAIN && !efs_client_session_fenced() &&
         (efs_client_put_cluster_full() || efs_client_put_full_since(refused)))
         rc = EFS_ERR_QUOTA;
-    /* K465: a flush that stored data and succeeded is progress of the request (D64): the metadata call after it
-     * gets its own budget, however long the flush took. A failed one renews nothing. */
-    if (rc == EFS_OK && carried)
-        efs_request_end_renew();
     return rc;
 }
 
