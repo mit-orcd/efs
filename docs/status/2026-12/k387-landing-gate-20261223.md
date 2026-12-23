@@ -149,3 +149,21 @@ trees under `~/orcd/scratch/efs/`: `434bd8121c-k387`, `9f247620a-k387base`, `434
 partial uploads `*-k387rt`.
 
 Not run: RDMA, POSIX suites (the 1.0.1 gate's), a `make -i test` on a later `devel`.
+
+## On the merged head (`claude/k387-landing`, on the K508 landing and the pair; fstor007)
+
+- **K387 and K465 together, to be ruled.** `stat()` (a metadata read with no deadline of its own) while every voter refuses
+  new connections for ever: on K387's base the call ended after 15 pauses, under 12 s. With K465 on `devel` it gets one
+  30 s end, and it now returns the error after 41 pauses, 30.35 s. `test_metadata_retry_budget.py` pins that figure. The
+  case where the voters are full for 3 s is unchanged (success after 3.15 s).
+- Harnesses adapted: that test, `test_node_waiter_cut.py` (one `efs_wait_cancelled`), `test_k465_long_listing.py` (a stub for
+  the paced checkout).
+- Units that read the four changed client files, at `248eede334`: 213 of 214; `test_k508_cut_unconditional.py` is red on
+  `claude/k508-landing` `1ade1d678` alone (`-Werror=misleading-indentation` in its harness). At `41e2c481c`: the other 170
+  C binaries and long slicers all pass, and `waiter_cut_dial_closed_reset` under ASan and TSan. No full list.
+- Release gate, both measures in one command: `scripts/evidence/k387/gate.sh` (group `K387C`). One pass at `248eede334`
+  with the script as committed, 191 s: 12 mounts no failed mount, restart 0 of 86,265 writer calls, the limit reached by
+  12 of 12 mounts.
+- Two-copy acknowledgements in the restart round, all `no-spare`: 4,645 in 14.5 GiB (321 per GiB) and 1,994 in 16.8 GiB
+  (118 per GiB), one run each. Higher than the trial's 36 and far below base's 3,755; different tree and runs.
+

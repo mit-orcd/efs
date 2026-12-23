@@ -107,7 +107,7 @@ int main(void){
  reset();full_until=now+600000; /* never ends: K465 gives this read one end (D64), then an error */
  assert(rpc_send_recv_shard(0,EFS_MSG_INODE_GETATTR,NULL,0,EFS_MSG_INODE_GETATTR_REPLY,&route_reply,sizeof(route_reply),0,NULL)==EFS_ERR_NET);
  printf("K387 metadata: full for ever: error after %llu ms, %u pauses\n",(unsigned long long)(now-1000),sleeps);
- assert(!calls&&sleeps>15&&now>=31000&&now<32000);
+ assert(!calls&&sleeps==41&&now==31350);
  /* K33 live trace: a follower repeatedly redirects a read at a stopped
   * leader, while the third voter can answer. No attempt/budget increase. */
  const uint8_t read_types[]={EFS_MSG_INODE_LOOKUP,EFS_MSG_INODE_GETATTR};
