@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""K398/1.0.1: a store a formed 1.0 server wrote is a member's at the first start of 1.0.1.
+"""K398/1.0.1: a store a 1.0 server wrote is a member's at the first start of 1.0.1.
 
 tests/fixtures/k498-10-seed was written by v1.0.0-alpha (seed at 127.0.0.1:18111, cluster 1c1f232398438619). The
 daemon names that cluster in its declaration reply from the stored identity alone, and refuses another one.
@@ -41,7 +41,7 @@ try:
     rc, version, cluster = declare(CLUSTER + 1)
     assert rc != 0 and cluster == CLUSTER, (rc, hex(cluster))
     assert p.poll() is None
-    print('K398: a formed 1.0 store starts as a member of its cluster PASS')
+    print('K398: a 1.0 store starts as a member of its cluster PASS')
 finally:
     p.kill()
     p.wait()
