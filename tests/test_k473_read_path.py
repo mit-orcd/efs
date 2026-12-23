@@ -86,7 +86,8 @@ static struct { efs_ino_t ino; uint32_t ci; int stop, opened; pthread_t th; } wr
 static void*writer(void*a){int k=(int)(intptr_t)a;uint64_t seq=100;
  while(!__atomic_load_n(&wr[k].stop,__ATOMIC_ACQUIRE)){usleep(2000);put_win_open(wr[k].ino,wr[k].ci,++seq);
   if(churn)put_win_close(wr[k].ino,wr[k].ci);else wr[k].opened++;}
- for(int n=0;n<wr[k].opened+churn;n++)put_win_close(wr[k].ino,wr[k].ci);return NULL;}
+ for(int n=0;n<wr[k].opened+churn;n++)put_win_close(wr[k].ino,wr[k].ci);
+ return NULL;}
 /* The window open when the read enters closes after 50 ms; the writer's later ones go on. */
 static pthread_t closer;static efs_ino_t first_ino;static unsigned first_mask;
 static int first_closed;
