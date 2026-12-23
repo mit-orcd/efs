@@ -5571,8 +5571,8 @@ static void test_k475_match_age(void)
     }
     CHECK(efs_raft_peer_progress(n.r[0], 2, &pp) == EFS_OK && pp.image == 2 && pp.match_age >= 400 &&
           pp.match_age != UINT64_MAX, "a stalled transfer ages");
-    /* a late reply without progress does not restart the window: a member that stores nothing answers only status's
-     * reads, however far apart they are. A new boot does: the restarted member has had no time to show progress */
+    /* a late reply without progress does not restart the window, however late: else a member that stores nothing and
+     * answers rarely would never age. A new boot does (below) */
     k475_ack(&n, term, 2, 1);
     CHECK(efs_raft_peer_progress(n.r[0], 2, &pp) == EFS_OK && pp.match_age >= 400,
           "a slow poll's reply leaves the age");

@@ -2784,8 +2784,8 @@ int efs_raft_recv(struct efs_raft *r, const struct efs_raft_msg *msg)
         return EFS_OK;
     if (boot > r->peer_boot[msg->from]) {
         r->peer_boot[msg->from] = boot;
-        /* K475: a restarted member has had no time to show progress. Not on a late reply: one that stores nothing
-         * answers only status's reads, however far apart. */
+        /* K475: a restarted member has had no time to show progress. Not on any late reply: one that stores nothing
+         * may go longer than the bound between replies and must not start over each time. */
         r->peer_lag_tick[msg->from] = r->ticks;
     }
     switch (msg->type) {
