@@ -201,3 +201,315 @@ Accepted as a design note, not as a go to build.
 - Scope if B is built: the wait is in `efs_client_conn_get`, not in the pickers. `raft_voter_conn_skip` (`inode_rpc.c:853-890`) and `raft_voter_conn_avoid` have the same shape as the dual picker, so B is one helper that both use.
 - Conditions if B is built: never two `conn_lock` held at once, the helper thread counted at shutdown, cell C green under tsan before it lands.
 - Section D: one diagnostic line in a private build names the thread that starts the 5 s dial, not merged. Read `efs_client_view_poll_ms` (`node_cache.c:203`) and what `efs_fuse/main.c` starts after the serving line first.
+
+## 8. Design note: a member at its connection cap is busy, not down (K387, Dec 22)
+
+Not built. `src/client/node_cache.c` only. Line numbers are devel `c84e018b8`.
+
+**In POSIX terms.** A member at its connection cap accepts a new socket and closes it. Today four such dials mark it down for 30 s; with two members marked, `put_fragments()` counts fewer than two live ones and `fsync()` returns `EIO` on a healthy cluster. After the change the mark is not set; the call waits for a connection inside its own bound.
+
+**The class.** A dial is *refused by a live member* when all hold: the TCP connect succeeded; `efs_conn_declare` returned `EFS_ERR_NET`; the dial was not cut and is not silent; and `recv(fd, MSG_PEEK | MSG_DONTWAIT)`, taken before the connection is destroyed, does not return `EAGAIN` (the peer ended the stream). `ECONNREFUSED`, a timeout (socket still open, `EAGAIN`) and a local failure are as today. A reply that is not a good hello (`EFS_ERR_PROTO`) is as today.
+
+- `errno` is not read. `efs_recv_all` leaves it stale after a clean end of stream, and a reset's error is consumed by the failed `recv`, so from `node_cache.c` the two cannot be told apart. They count the same; the log line says "closed or reset". If the line must say which, it takes one assignment in `efs_recv_all` (`src/common/network.c`), outside the file named for this fix.
+
+**What a refused dial does.** No streak count and no down mark. It sets `node_noaccept` (K106's state): a slot that holds a connection is preferred, so with a full pool a caller queues for a slot, as today.
+
+**A mount that holds no connection to the member** (today: `free_slot = empty`, dial, and `NULL` back at once on refusal).
+
+- The checkout does not return. It releases the slot and waits on `conn_cv` in the existing 50 ms slices until `admission_end` (the 5 s admission bound or the caller's earlier deadline).
+- One waiter per `EFS_NODE_PROBE_MS` (1 s) dials, using `node_probe_after_ms` as the gate, and keeps the connection it gets. No new number, no new field. Without the gate, 12 mounts with 8 writers would offer a capped member more dials than its accept loop takes (10 ms sleep per refusal), and the backlog would turn refusals into timeouts, which are counted.
+- A dial that ends in `ECONNREFUSED` or a timeout clears `node_noaccept`, so a member that died while full is counted and marked at today's pace, not one dial a second.
+- At the bound the checkout returns `NULL`, uncounted, as the pool-full timeout does today.
+
+**Two of three.** Never at once: a fragment gets no connection only after the whole checkout bound. Then `put_fragments()` behaves as for a full pool: the member is not marked, so it counts as live; with two of three acknowledged the write is recorded degraded and rebuilt; with fewer it retries on its own pauses (100, 200, 400 ms) and returns after the fourth attempt. `write.c` is not changed.
+
+**A dead member.** A process that exits closes its sockets; at most one dial can see that as "refused by a live member", and the next gets `ECONNREFUSED` and counts. A stopped one stays in the silent path (K106, K449).
+
+**Open for the ruling.**
+
+1. Is the 5 s checkout bound "the budget's rule" for going to two of three, or must a refused member be waited for up to the operation's own no-progress budget?
+2. A mount with no connection can lose every race for a free slot to mounts that hold 14 to 62 (wave 1402). The design gives it five or so tries per checkout, not a share. A share needs the member (a reserve or a queue in `efsd.c`): not in this change.
+3. Not covered: a new mount's discovery and view reads dial once per address outside this pool, so a mount against full members still fails at start.
+
+**Proofs.** Red first: cap 128, 12 mounts with 8 writers (`tests/k387_cap_cell.py`): no `fsync()` error, and no "marked down" line for a member that closed a connection in the last second; the stock cap is the control. Unit, in `tests/test_node_waiter_cut.py`: a peer that accepts then closes, and one that accepts then resets (no mark after more than four dials, checkout returns at its bound, one dial a second); a refused port marks after four, as today; a member that dies while the state is set is marked without the 1 s pacing.
+
+**Not shown.** The hunter's traced build used RDMA to one member; the 1.1 s between the mark and `fsync()`'s return is not explained and this note does not address it.
+
+### 8.1 Three checks from the source (devel `b72e27821`; read, not run)
+
+**1. One full member, a mount with no connection to it: the design as written is too slow.** `put_fragments_parallel_once` takes the checkouts one after another and sends after them (`write.c:5389`); a missing fragment with two acknowledgements is resent once when the member is not marked (`write.c:6104-6110`). So a chunk waits 5 s twice, about 10 s, and holds its other two connections meanwhile. Today the four refusals mark the member in milliseconds and every chunk for 30 s goes two-of-three at no wait.
+
+Amendment (the tech lead's proposal, fits the file): the first caller waits the full bound and sets `node_noaccept` to 2 ("a bound was spent"; no new field). While it is 2, a checkout with no held connection returns `NULL` at once and uncounted, except the one dial per `EFS_NODE_PROBE_MS`; a chunk then costs its first 5 s once per mount and nothing after. If another member is also in that state, the checkout waits the full bound, because returning at once would leave one acknowledgement. An answered hello sets it to 0, as today. The price is the same as today's mark: writes are degraded while the state holds.
+
+**2. Yes, the pool flush can drop connections the mount cannot get back.** `efs_client_conn_invalidate_node` closes every idle connection to the member (`node_cache.c:1160-1177`). It runs before the resend (`write.c:6109`) and after a hard failure (`write.c:6199`), both for any member not marked down. `efs_client_conn_drop` does the same flush after one failed connection (`node_cache.c:1201-1221`; `write.c`'s reply path and `read.c` call it). The idle reap closes a connection unused for 30 s (`node_cache.c:151, 154-167`). After a plain refused checkout there is usually nothing idle to lose, but one failed send or reply on one connection closes the rest.
+
+Amendment, `node_cache.c` only: while `node_noaccept` is set, the two flushes close only the connection that failed, and the reap leaves one. A restarted member's stale connections then fail one at a time and are dropped; its answered probe clears the state and the flush works as before.
+
+**3. Two full members: no error before 30 s, by the sum; not run.** A mount holding no connection to either spends 5 s on each per attempt, gets the one healthy acknowledgement and `EFS_ERR_NO_QUORUM` (`write.c:5804-5805`), neither member marked, so `live` is 3.
+
+- Outside a wait scope the PUT sets its own 30 s deadline (`write.c:6267-6268`), which also ends each checkout: attempt 1 ends at 10 s, attempt 2 at 20.1 s, attempt 3 is cut at 30 s and returns `EFS_ERR_BUSY`.
+- In a wait scope: four attempts of 10 s plus pauses of 100, 200 and 400 ms (`write.c:6238-6246`), about 40.7 s; `own_wait_expired` is renewed by the one acknowledgement at about 10 s, so it does not end it sooner.
+
+So the earliest error is at about 30 s, and it needs both checkouts to take their whole bound. An attempt whose checkouts return early would break the sum: under the amendment in 1 the second full member must therefore always wait.
+
+### 8.2 Ruling (fable, Dec 22), as relayed by the tech lead
+
+Accepted with the change of 8.1 item 1, all in `node_cache.c`:
+
+- The 5 s checkout bound is waited once. While the state holds, a later checkout for that member returns at once and uncounted, and one probe a second goes on. Writes go to two of three meanwhile.
+- With two members in that state every call waits, so `EIO` comes only at the 30 s budget.
+- Visible: one log line when the state begins, one when it ends, and a count of the stripes written degraded for this reason.
+- Release note: "A mount that cannot connect to a full member writes with reduced redundancy until it can."
+- `network.c` is not changed; "closed or reset" in the log line is enough.
+
+**The idle connections (tech lead, after 8.1; replaces the earlier hand-over to `write.c`).** All in `node_cache.c`: while the member is in the full state, `efs_client_conn_invalidate_node` and `efs_client_conn_drop` close only the failed connection, and the reap leaves the last one. A connection that is really dead still goes, because it fails its own use; once the state ends the old behaviour is back. `write.c` is not touched and nothing waits for K403. The cell measures connections held per member and mount before and after.
+
+**Two full members can pass 30 s (for the K387 row).** Path: a PUT inside a wait scope with no thread deadline (`write()` and its flush, `efs_fuse/write.c:718, 1004`). `own_wait_expired` is `EFS_WAIT_B_MS` after the last progress (`progress.c`, `look`), here the one acknowledgement at about 10 s, so it expires at about 40 s; it is looked at only at the end of an attempt (`write.c:6227`). Attempt 3 ends at about 30.3 s and retries; attempt 4 ends at about 40.7 s and returns. So the call ends after the fourth attempt, about 30.7 s after its last progress, not at 30 s from its start. By reading, not run.
+
+### 8.3 Red first (Dec 22, fstor007; branch `claude/k387-red`, no product code)
+
+**Units, `tests/test_node_waiter_cut.py` at `1785bef31`** (`devel` `20a2aea8d` plus the units). Red there and again on the head with K449 (`b76a34859`): `dial_closed`, `dial_closed_two`, `dial_closed_ends` (a closed dial is counted against the member), `full_flush` (idle connections are closed). Only the first failing assert of each is shown red. They expect log lines `node-full:` and `node-full-ended:`. The count of degraded stripes has no unit, and the new cases are in no Makefile or sanitizer list yet. Green as before: `dial_refused`, `answers_dial`, `drop_one`, `dial_marks`.
+
+**Mounted runs are not red on `devel`.**
+
+```bash
+python3 tests/k387_cap_cell.py cap128 1 OUTDIR      # K387_MOUNTS=12 K387_WRITERS=8, EFS_SERVER_MAX_CONNS 128 in a scratch tree
+python3 tests/k387_one_full_cell.py warm            # and: cold; stock cap 4096, member 2 full; own driver, not k395_real_limit.py
+```
+
+| Run | Calls that failed | Slowest | Degraded lines |
+|---|---|---|---|
+| cap 128, two rounds (without K449) | none; 96 of 96 files exact | 1.0 s, 0.4 s | 130, 50 |
+| stock cap, same load (control) | none | 0.6 s | 0 |
+| one member full, mount started after (with K449) | none of 35,739 `fsync()` | 0.8 s | all 35,739 (unmount line) |
+| one member full, mounted before, idle 35 s (with K449) | none of 5,191 `fsync()` | 0.2 s | 5,103 of 5,191 (unmount line) |
+
+The cap 128 rounds logged 9 and 2 quorum lines and no error reached a caller. Connections held per mount and member at cap 128: most during the load 1 to 42, at the end 1 to 34; none fell to zero. The `fsync()` `EIO` after 30.5 s that the tech lead reports from K395's runs, with its client rule, is NOTRUN here.
+
+**Did the condition hold?** Yes in both one-full arms: cold, member 2 logged its cap before the mount and cleared it only at the end; warm, it flapped for some seconds as the mount's idle connections were reaped and stayed set for the whole 60 s of writing. The degraded lines are capped at 100 a second; the counts above are the unmount line's.
+
+**What a full member did with a dial.** While writing, closed: the mount's declarations failed 10 ms apart. At the cold mount one went unanswered for the whole 3 s, so K449's check marked member 2 as silent. The likely cause is the listen backlog behind the test's own fill (the member closes at most 100 over-cap dials a second, `efsd.c`); not shown. If a full member can leave a dial unanswered, the class of section 8 and the `dial_closed*` units do not cover it.
+
+**Unexplained.** Warm `fsync()` median 69 ms against 5 ms cold, both writing two of three.
+
+Builds: the cap rounds at `a8cc9c1ef`, the one-full arms at `3a26ad088` (cold) and `68d86e880` (warm). x86, gcc, private libfuse 3.18.3, members on 127.0.0.1, `EFS_TRANSPORT` not set (the warm mount logged RDMA up on `mlx5_0`), stores under `/data1/efs/runs/k387`.
+
+### 8.4 Ruling on the source answers (fable, Dec 22), as relayed by the tech lead
+
+A marked member may stay out of reads for now. The fix must keep: (1) the mark ends by itself (its down-until time) or at the member's next answer; (2) a read short of two fragments always probes a marked member before it fails.
+
+**(2) does not hold today for a member marked mute** (which the mount's own check does since K449): `efs_client_node_reprobe` (`node_cache.c:802`) only starts the background probe and returns 0. The base read then pauses and retries (`read.c:726-734`); the packed and published-span paths (`read.c:529-545`, and the span reprobe before `packed_short`) fail at once. Red unit: `python3 tests/test_node_probe_exchange.py short_read` (run on the Mac, Python 3.9.6); the default run stays green. Constraint for the fix: the same file holds that a caller does not wait on a mute member, so only the short read should wait, at most one checkout bound, when it is about to fail anyway.
+
+### 8.5 Mounted runs after the ruling (Dec 22, fstor007)
+
+**Two members full: red** (`tests/k387_one_full_cell.py two` and `two-free` at `b33e630e5`; client `devel` `20a2aea8d` with K449, stock cap 4096, mount started 15 s after the fill and holding a connection to member 1 only). Expected for `two`: `EIO` from `fsync()` after 29 to 45 s. For `two-free`, member 3 freed at +10 s: 0. Seen, two runs of each: all four `fsync()` calls `EIO` after 0.15 to 0.80 s, logged `only 1/3 peers live`. The first run of these arms is not counted: an idle mount still held a connection to each full member.
+
+**The unanswered dial is the member's listen queue, filled by the test.** `cold` arm, member 2's `ss -ltn` during the mount and the host's `/proc/net/netstat`:
+
+| Mount after the fill | Waiting (backlog 512) | Marked silent at mount | ListenOverflows / ListenDrops |
+|---|---|---|---|
+| at once, 3 runs | 349 to 351 | 3 of 3 | +0 / +0 |
+| 15 s later, 2 runs | 0 | 0 of 2 | +0 / +0 |
+
+The member takes over-cap dials off the queue at about 100 a second (`efsd.c`), so 350 waiting dials outlast the mount's 3 s bound. No counter rose.
+
+**Cap 128 with K395's driver** (`tests/k395_real_limit.py` at `211f41774`, arm `cap`; members and rule client from `/data1/efs/src/622137b38-k395r-rule2`; control client: `devel` with K449). Three runs without and two with `K395_REFILL=1`:
+
+| Client | Runs with a failed call | What failed |
+|---|---|---|
+| K395 rule | 3 of 5 | 6 `fsync()` `EIO` in each, about 31 s |
+| `devel` control | 3 of 5 | `open()` `EIO` after 17 to 88 s (7 calls); 1 `fsync()` `EIO` at 30.6 s |
+| K395 rule `0620580b5`, plain build of members and client | 2 of 3 | 6 `fsync()` `EIO` in each, 30.5 to 30.9 s |
+
+So `devel` is not clean under this shape either, and its failure is mostly at `open()`. At cap 4096 the same driver passed three times on the plain rule build.
+
+## 9. Design: a put or a read waits for a member that is only busy or silent (Dec 22, no product code)
+
+Line numbers are `devel` `d671dc4ee`.
+
+**To rule first.**
+1. *Two members halted (`SIGSTOP`), or powered off after being marked silent.* This client cannot tell them from a member that will answer, so as designed a put then ends at the budget, later than today (no measured time for a put today). That conflicts with "two members truly gone ends at the same time as today" unless "gone" means refused. The alternative is to wait one check's verdict only, which keeps today's end within one probe bound.
+2. *The read's verdict.* The probe keeps asking a silent member (K106), so "while its check is still running" lasts the whole budget. The narrow reading is the running check's next verdict: an answer and the read goes on, silence and it fails as today. I propose the narrow one.
+
+**Three states, asked of `node_cache.c`.** *Answering*. *Waitable*: its dials are accepted and closed (full), or it is marked silent and nothing has refused since. *Gone*: a dial or probe got `ECONNREFUSED`, or a connect timed out on a member never seen silent. New: one per-member bit, "refused since the mark", set by a refused dial or probe and cleared by any answer (`node_mute` keeps its meaning).
+
+**Part A, full members.** Section 8 as ruled, in `node_cache.c`: a full member is not marked down, so `write.c:6230-6233` counts it live and the fail-fast block is not reached. **That alone does not give the budget.** A checkout that returns no connection sets `failed[]=1` (`write.c`, `put_fragments_parallel_once`), two such give `NO_QUORUM` (`:5831`), and the put counts it (`++hard_attempts`, `:6219`; four attempts, `:6254`). With a 5 s checkout bound the fourth can come before 30 s, and at once if a later checkout does not wait. So a put short of two acknowledgements must also call the helper of part B **before `:6219`**, and not count the attempt when it returns 1. A full member is waitable. That is a `write.c` change.
+
+**Part B, one helper for silent and full members, used by put and read.**
+`int efs_client_nodes_wait_answer(const efs_node_id_t *nodes, int n, struct efs_wait *w)` in `node_cache.c`: while a named member is waitable, it waits on that member's `conn_cv` as the checkout does (`node_cache.c:962`), starting its probe when none runs (`efs_client_node_is_down`, at most one per `EFS_NODE_PROBE_MS`). Returns 1 when one answers (and clears this put's `efs_client_op_silent` mark for it), 0 when none is waitable or the time of `efs_wait_until(w, NULL)` has passed, the test `own_wait_expired` makes (`write.c:2191`).
+
+- **Ends the wait early:** an answered probe or any reply (the mark clears, `conn_cv` is broadcast); the member is killed (next probe refused, so it is gone, within a probe period); the caller gets `SIGKILL` (the loop tests `efs_wait_cancelled()`, and the put returns `EFS_ERR_BUSY` as `report_retry_pause` does, `write.c:3309-3318`).
+- **Progress:** only a fragment acknowledged for this put (`own`, K171) or the read's own events. An answered declaration is not progress, so a flapping member cannot renew the budget. No new constant: the budget is that of `w`; a call with neither scope nor deadline gets `EFS_IO_TIMEOUT_MS`, as `write.c:6295` does.
+- **A member really down:** refused at once, gone, not waited for.
+- **Two members refused (killed):** neither is waitable, the helper returns 0 at once, and today's path runs unchanged (one forced reprobe, then `NO_QUORUM`): same errno, same time.
+- **Halted or vanished members:** see ruling 1.
+
+**Where.**
+- Put (`write.c`): the call before `:6219`, and in the `live < 2` block `:6234-6252` (which holds the forced reprobe at `:6242`). K459 holds `:6237`, so this lands after K459.
+- Not mine: `write.c`, `read.c` and the prototype in `client_internal.h`. I need them given to me, or their owner adds the calls.
+- Read (K449 row, queued behind K424's test): `read_reprobe_down` (`read.c:468-476`) calls the helper when the read is short of two fragments; its callers at `:726` and `:1301`, and the packed path at `:529-545`, which calls `efs_client_node_reprobe` itself. A read that has two fragments never waits.
+
+**Proofs.** Red now: `two`, `two-free` (part A with its `write.c` call), `test_node_probe_exchange.py short_read` (part B; red on the Mac and on fstor007, Python 3.9). To write: two members stopped, then continued before 30 s, `fsync()` returns 0; two killed, `EIO` in today's time (green now, must stay); one killed while the put waits, `EIO` within seconds of the kill; the writer killed while it waits, it exits at once. Existing cases that pin two members down: `test_k35_fsync_degraded.py` case 5 (`EIO`, then OK after they return) and `test_k397_fsync_budget.py` `two_starved`; both run before landing.
+
+**Open.** The devel `open()` `EIO` at cap 128 (8.5) is a metadata call; this design does not touch it.
+
+### 9.1 Cap 128, `devel` control: which budget ended each failed call (mount logs of the runs in 8.5)
+
+Line numbers are of the build (`claude/k387-red`: `devel` `20a2aea8d` with K449). Kept runs on fstor007, `/data1/efs/runs/k387`: `c-hykiug49` (p1), `c-gd_9vq9n` (f1), `c-53v_to0w` (f2).
+
+| Calls | Ended by | Member answered in the 30 s before? |
+|---|---|---|
+| 6 `open()` (p1 1, f2 5) | **A fixed number of tries**: 16 for a lookup with no deadline, `inode_rpc.c:1296`, `reason=attempt-cap`, after 16.0 to 18.5 s, `last_status=5` (BUSY) | Yes: the last answer was BUSY |
+| 1 `open()` (f1, 34.8 s) | **The create's own 30 s deadline**, `namespace.c:127`: one reply wait on member 2 took it all (`reason=deadline`, then `recv rc=-6 nid=2`), then the abandon sealed the create in 4.3 s | None logged for this mount from 21:18:58.1 to 21:19:27.7 |
+| 1 `fsync()` (f2, 30.6 s) | The `put` returned BUSY after 30 583 ms. **The exact line is not recorded**: no attempt line was printed. 30 s without progress fits (`write.c:6185`; admission `put_ticket_owner.c:606`, which also has a 50-try cap) | Yes: a BUSY lookup reply at 21:20:28.5, inside the call (21:20:12.5 to 21:20:43.1) |
+
+The 17 to 88 s of f2's opens are five lookups in one directory, one behind another, each 16 to 18.5 s of its own.
+
+**None is the two-full defect**: none of the three mount logs has `peers live`, a `put_fragments` attempt or a pool checkout time-out. The lookups are a try count running out against a group that keeps answering BUSY; why it is BUSY for 16 s with member 2 at its cap is not examined. The `fsync()` and the create are time budgets.
+
+Also in f2's log, not in the driver's list of failed calls: two `flush` replies (`close()`) failing after 30.0 and 30.6 s on the same inode, the first `append-wait-timeout` (no progress on the append lock).
+
+### 9.2 Ruling-pending answers and the units (Dec 22, no product code)
+
+The tech lead's answers, subject to fable: "gone" means refused (halted and powered-off members are waited for until the budget ends); `read()` waits for the running check's next verdict only. `write.c` is mine for this after K459 lands, when the lead says; `read.c` and the prototype after the ruling, announced first.
+
+**Contract of the helper**, needed by the killed-writer case: `efs_client_nodes_wait_answer` returns 1 when a member answered, 0 when none is left to wait for or the budget ran out, and `EFS_ERR_BUSY` when the caller was killed; the put returns that at once.
+
+| Unit | Red today because | Level |
+|---|---|---|
+| `test_put_retry_budget.py two_stopped` (scope, and deadline only): continued at 20 s, the put returns 0 | `NO_QUORUM` after 10 ms | put loop, stepped clock, helper stubbed |
+| `two_stopped_flapping`: seven answers before the stripe completes, none counted | same | same |
+| `one_killed`: the last member waited for is killed at 5 s, `NO_QUORUM` (`EIO`) within 1.1 s; one of two halted killed, it still waits for the other | same | same |
+| `writer_killed`: killed at 5 s, `BUSY` at once, no further attempt | same | same |
+| default run: two refused members, `NO_QUORUM`, two attempts, one forced reprobe, no wait | **green today; must stay** | same |
+| `test_node_probe_exchange.py wait_answer`: a silent member that answers gives 1; one that then refuses gives 0 within two probe periods | the function does not exist; a stand-in returns 0 | helper |
+| `test_node_probe_exchange.py short_read` | see 8.4 | read |
+
+The put units prove what `write.c` does with the stub's answers, not the helper. With a throwaway `write.c` change calling the helper before `++hard_attempts` (not committed) all four put scenarios pass, so the cases are satisfiable. "Killed while waiting" for the helper itself is not yet a unit.
+
+### 9.3 Ruling (fable, Dec 22, as relayed): go, both points as answered. What it asks to have on the page
+
+**Why a connect timeout after the mark does not count as gone.** A member whose listen queue overflows drops the SYN, so a client sees a connect that times out: the same thing a powered-off or halted host shows. That member is the one at its connection cap, which must be waited for. Only `ECONNREFUSED` says the process is not there, so only a refusal ends the wait early.
+
+**No latch.** A put that ended at the budget on two silent members leaves no verdict behind: the next call waits a full budget again. Line for the row: *after `EIO` from `fsync()` with two members silent, each later call waits the whole no-progress budget again before its own `EIO`.*
+
+**Locks while the helper waits** (`efs_client_nodes_wait_answer`, `node_cache.c`). It waits in `pthread_cond_timedwait` on one member's `conn_cv`, holding that member's `conn_lock` only, which the wait releases. The probe thread (`node_probe_run`, `node_exchange`) takes `conn_lock` of its own member and no other client lock, so it needs nothing the waiting call holds (a put ticket, a range or inode lock) to record a verdict and broadcast. The wait is in 50 ms slices, as the pool checkout's is: they cover the other members' verdicts, and a `signal` meant for a checkout waiter that this wait takes.
+
+**With the put part** (not in the first commit, because it is not true until the put waits): the user guide's member-loss part gets *"With two of three members halted, each `fsync()` returns `EIO` after the no-progress budget."*
+
+**First commit** (helper and K449's read part): `short_read` and `wait_answer` green; 31 harnesses that compile the two files and all Makefile cases of `test_node_waiter_cut.py` pass on node9900; `test_node_probe_exchange.py` now takes the sanitizer flags and its three cases are clean under TSan; `tsan-check` entries `k387_checkout_order` and the eleven `waiter_cut_*` pass (12 of 12, node9900). A read's wait ends at the probe's next verdict, so it adds at most one exchange bound.
+
+### 9.4 The connection-cap state, as built (section 8; units only so far)
+
+- A dial that connects and is closed or reset before a reply byte sets `node_noaccept` to 2 (no count, no down mark) and logs `node-full:`. The 5 s checkout bound, waited once without a shorter caller deadline, sets 3; then a checkout returns at once unless a second member is in the state.
+- With no connection held, one dial per second; with one held, the background probe, so the state ends in both.
+- An answered hello ends the state; so does a refused, unconnected or silent one (not a member at its cap). Each logs `node-full-ended:`.
+- The invalidate and drop flushes close only the failed connection; the reap leaves one.
+- The wait helper does not watch members at their connection cap: the checkout itself waits for them, and dials once a second.
+- **Not built:** the count of stripes written degraded for this reason (it needs `write.c`; with the put part).
+- **One member at its connection cap and one gone:** ruled in 9.5; not built.
+- **Units** (`tests/test_node_waiter_cut.py` `dial_closed*`, `full_flush`; node9900, plain and `tsan-check`): pass. ASan: NOTRUN there (no runtime); these entries are in the TSan list only.
+- **Not run:** the mounted cells of 8.3 and 8.5 against this build.
+
+### 9.5 Ruling (fable, Dec 22), as relayed: one member at its connection cap and one gone (put part; not built)
+
+- `fsync()` waits for the member at its cap until the no-progress budget ends, then returns `EIO`, as for two silent members (9.3).
+- Progress is a fragment of this call stored, nothing else. A dead member's reconnect attempts do not renew the budget, and neither does a connection that is granted and closed again without a byte.
+- Owed with the put part: a unit that holds both sides (the granted-and-closed connection does not extend the wait; a stored fragment does), red on devel, and a case of the mounted run. The wait helper must then also wait for a member at its cap.
+
+
+### 9.6 Mounted cells with the connection-cap state (Dec 22, fstor007, `f4ac80b81`)
+
+x86, private libfuse 3.18.3, three members as daemons on one host, stores under `/data1/efs/runs/k387`, mounts under `/data1/efs/mounts/k387`, built with `make all tests/faults/efsd`.
+
+`python3 tests/k387_one_full_cell.py warm|cold|two|two-free` (stock cap 4096; "at its cap" is filled by the cell):
+
+| Arm | Result |
+|---|---|
+| warm: member 2 at its cap | 43,216 `fsync()`, none failed; no degraded acknowledgement (the mount held connections) |
+| cold: the same, mount started after | 39,896 `fsync()`, none failed, slowest 5.0 s (the bound, waited once); 5,756 degraded lines |
+| two members at their cap | four `fsync()` `EIO` after 40.7 to 40.8 s (the cell's window is 29 to 45 s) |
+| two-free: member 3 freed at +10 s | four `fsync()` returned 0 at 12.6 s |
+
+Mount logs: one `node-full:` line per member per mount, `node-full-ended:` when the cell frees the member, no member marked down by a closed dial.
+
+**Cap 128 is slower than devel.** `K387_MOUNTS=12 K387_WRITERS=8 python3 tests/k387_cap_cell.py cap128 ROUND OUTDIR`, `EFS_SERVER_MAX_CONNS` 128 in a scratch copy of each tree; rounds 3 to 5 alternate devel `1bd02c242` and this branch (which also carries the K449 read part).
+
+| Build | Rounds | Failed calls | Slowest call per round (s) | Slowest `open()` (s) |
+|---|---|---|---|---|
+| this branch | 1 to 5 | none | 14.0, 14.1, 0.1, 1.0, 8.0 | 0.05, 5.0, 0.07, 0.08, 8.0 |
+| devel | 3 to 5 | none | 1.0, 0.8, 0.5 | 0.08, 0.06, 0.14 |
+
+The stock cap on this branch (one round, same load): none failed, slowest 0.6 s. Likely cause, by reading and not traced: a checkout with no held connection now waits up to the 5 s bound for a member at its cap, and with several members at their cap every such call waits, where devel returned at once and went on with another member or two fragments. Metadata calls use the same checkout, so `open()` waits too.
+
+### 9.7 `devel` alone: lost mount, pool connections, pool size, member cap (K387, Dec 22-23)
+
+Source `1bd02c242`, no product change, node9901 (one host, three members and every mount), `gcc -O3`, RDMA on `mlx5_0`. "Cap" is `EFS_SERVER_MAX_CONNS`, changed in a scratch copy where named; the default is 4096. "Pool" is the client's `conn_pool_size`, connections per mount and member, 64 in the source.
+
+**A mount that lost all three members comes back without a remount** (cap 128, `tests/k387_lost_mount.py`, 12 mounts of 8 writers, lost = 8 of 8 `fsync()` `EIO`). Every 5 s, `write()`+`fsync()` of a new file, `read()` of an old one and `stat()`: all succeeded from the first probe, about 10 s after the loss (not measured finer): with the other mounts closed, 120 of 120 probes of each over 10 min in one run and 12 of 12 over 1 min in another; with them still writing, 120 of 120 over 10 min. Member-port sockets fell back once mounts closed (loaded run, ESTAB per member: 132/122/141 at the loss, 23/27/21 with every mount closed; the idle run: 110/71/101, then 9/14/19).
+
+Both mounts the cell picked as lost had their first closed dial in their first second (a new mount holds few or no connections to the full member). Warm mounts fail too: in the loaded run, two mounts 35 s and 14 s old at their first closed dial then failed fast (`scripts/evidence/k387/warm.py STORE...` reads the times from the kept logs).
+
+**What the connections are.** One pool per mount and member serves data PUT and GET and every metadata RPC; no delegation or side connection stays open. Peak busy slots, counted in a private build: one mount with 8 writers reaches 64 of 64 on each member when writing (at that moment one member's slots were all metadata, one's all PUT, one half each), 13 to 36 when reading. Each slot is held for one RPC and a PUT holds three.
+
+**A smaller pool is not the fix.** Cap 4096, `python3 tests/k387_pool_rates.py ROUND OUTDIR MOUNTS WRITERS MB` (shapes `12 8 128`, `1 8 1024`, `1 32 256`), one build per pool size, five rounds (3 to 7) with the pool order rotated, 45 of 45 runs rc 0, no earlier process left before each. Rounds 1 and 2 are not used: processes of an earlier run of mine were still there. Slot waits come from a counter in a private build (`python3 scripts/evidence/k387/poolwait.py` in a scratch copy of the tree; pool size by replacing `conn_pool_size = 64;` in `src/client/node_cache.c`; the peak-slot count above is `scripts/evidence/k387/pooldiag.py` and `scripts/evidence/k387/poolsum.py`; time from first finding no free slot to getting one, by caller; data is `put_fragments*`, `get_pair*`, `get_fragment*`, the rest metadata). Medians of five:
+
+| Shape, pool | Write / read MiB/s | Slowest `fsync()` (s) | Data: % of checkouts queued, median wait (ms) | Metadata: same |
+|---|---|---|---|---|
+| 12 mounts x 8, 16 | 778 / 7540 | 8.5 | 33, 11 | 39, 19 |
+| 32 | 775 / 7064 | 7.4 | 18, 15 | 48, 18 |
+| 64 | 723 / 7054 | 11.3 | 2.4, 2.0 | 6.9, 2.7 |
+| 1 mount x 8, 16 | 540 / 4167 | 0.40 | 31, 1.6 | 41, 1.4 |
+| 32 | 553 / 4316 | 0.42 | 21, 1.5 | 28, 1.4 |
+| 64 | 559 / 4320 | 0.45 | 0.5, 0.2 | 3.0, 0.2 |
+| 1 mount x 32, 16 | 513 / 3988 | 0.53 | 38, 0.6 | 53, 1.1 |
+| 32 | 547 / 4584 | 0.61 | 16, 0.5 | 28, 1.0 |
+| 64 | 549 / 4526 | 0.58 | 0.6, 0.3 | 12, 0.4 |
+
+The 12-mount write and `fsync()` ranges overlap between pool sizes. The longest metadata wait reaches 400 to 600 ms at every size. One checkout was refused at its bound (pool 16, 12 mounts); no call failed.
+
+**Member cap 128 against 1,024**, `K387_MOUNTS=12 K387_WRITERS=8 python3 tests/k387_cap_cell.py stock ROUND OUTDIR`, five alternating rounds: at 128, `fsync()` `EIO` 6, 0, 5, 7, 4 (round 2: 3 mounts refused; round 3: also 1); at 1,024 no failed call and no refused mount. The host's `nofile` hard limit is 524288 and `efsd` raises its soft limit to it; a member's descriptor, thread and RDMA memory use was not measured. The cap is a compile constant: an operator has no setting for it.
+
+**Trace lines of `claude/k387-mark-trace` (`08e8e29e80e8`)** printed on a real mount (cap 128, `EFS_DCACHE_TRACE=1`): 14 `node-mark:` lines, member 1 only, 8 `down=1` and 6 clears. No `mute=` line, as the mark was never set.
+
+## 10. Design: a call waits for a member at its connection cap only when no other member can serve it (Dec 23, not built)
+
+The rule under which part A (`f4ac80b81`) was sent back: under 12 mounts of 8 writers `open()` took 8.0 s against 0.14 s, because the checkout waited for the full member although another could have answered. Sections 8 and 9 do not state it. It replaces 8.1 item 1 ("the first caller waits the full bound") and the states 2 and 3 of 9.4. Source lines are `coord/land12` `afccb6613`.
+
+### 10.1 Two checkouts (`node_cache.c`)
+
+A member is **full** while a dial to it was closed or reset before a reply byte (section 8; refused, unconnected or silent ends it, so does an answered hello). Never a down mark, never a count.
+
+- `efs_client_conn_get(node)`: today's. It waits, inside 5 s and the caller's deadline, for a full member too. Only a call with no other member uses it.
+- A second checkout that does not wait for a full member: a held idle connection, else `NULL` at once, uncounted. A pool that is merely busy on a member that is not full is waited for as today.
+- One dial a second to a full member goes on (the probe), so the state ends.
+
+`NULL` for a full member never runs `efs_client_conn_invalidate_node`.
+
+### 10.2 Per call: who else can serve
+
+A member that is not the leader forwards metadata reads (`host_fwd_*`) and commands (`host_remote_cmd`) to the leader over member-to-member connections (`raft_host.c`), so any voter of the group can take them.
+
+| Call | Another member? | Nobody else: waits where | Where the choice falls |
+|---|---|---|---|
+| Metadata by shard or group: `rpc_send_recv_shard_once`, `rpc_send_recv_dual_once`, `getattr_send`, `getchunks_fileid`, writer and lane views, `put-ticket`, `degraded-mark`, delegation query, session commands | Yes: every voter | Every voter full: in the voter walk, on the leader's checkout, inside the RPC's own deadline | `inode_rpc.c` `raft_voter_conn_skip` (853-889), `raft_voter_conn_avoid` (894-920), `raft_dual_voter_conn` (936-960): all voters without waiting, then the waiting checkout; `rpc_primary_conn` (731) never waits |
+| The same after a `NOT_PRIMARY` answer that named a member (`target`), or a cached read route | Yes if it is a hint: ask another voter, which forwards | **Must reach the leader:** the session policy query and the expiry switch are refused, not forwarded (`raft_host.c:7323`). They wait for the named member | `inode_rpc.c` 980, 1304, 1311, 3347, 3466, 3785, 4561; `session_revoke_submit` (5303) |
+| Report receipt query | Yes: it asks member by member and skips one that does not answer | Never waits | `inode_rpc.c:4893` |
+| `COMMIT` of data a member acknowledged | Not for that copy; the stripe's other two can prove it | Waits for the full member only if a stripe has fewer than two proofs | `data_commit.c` 325 (`commit_one`), 443 (`prove_rpc`) |
+| `read()`: a fragment fetch | Yes while two other fragments answer | Short of two: the wait helper, then the checkout | `read.c` `get_pair_start` (171), `get_fragment_run` (931), `packed_fetch_run` (347); the helper calls at 476 and 545 |
+| `write()`/`fsync()`: a PUT | Yes while two of the three can be stored (with more than three members, a spare) | Fewer than two connections: waits for the missing ones inside the put's no-progress budget, before `++hard_attempts` | `write.c:5479` (checkouts), 6282, 6297 |
+| View round, `statfs` usage, feature poll, probes | They ask each member, or any | Never wait | `node_cache.c` `view_round`, `namespace.c:443`, `support.c:247` |
+
+With one of three members full, a `write()` is then stored on two at once and recorded degraded (the release note of 8.2 stands).
+
+**Not shown.** A forward that needs a new member-to-member connection to a full leader is refused like any dial (`efsd.c:1716` counts members against the cap); the existing connections serve, and a starved leader hands leadership over. Not examined. The receipt query's and the delegation calls' rows are by reading.
+
+### 10.3 What K449 and K459 changed in section 9
+
+- **K449 (in `coord/land12`):** part B is built for silent members: `efs_client_nodes_wait_answer` (`node_cache.c:1380`), the refusal bit, probe verdicts, and both `read()` calls (`read.c` 476, 545). It does not watch full members; that is left, as 9.4 and 9.5 say. The mount's own check marks a silent member, and the view read skips it.
+- **K459:** its `write.c` changes do not touch the put retry loop; "K459 holds `:6237`" no longer holds. The lines of section 9 moved: `++hard_attempts` is 6282, the `live < 2` block 6297-6305.
+- **Left for part 1** (`node_cache.c`): the full state, the second checkout, the helper waiting for a full member. **Part 2** (`write.c`): the put row above. The metadata, commit and read rows are in `inode_rpc.c`, `data_commit.c`, `read.c`, which section 9 did not name.
+
+### 10.4 Gate
+
+The shape that showed the slowdown: 12 mounts x 8 writers, default cap and cap 128, alternating with the base, five rounds: slowest `open()`, `stat()`, `fsync()` per round, failed calls, refused mounts.

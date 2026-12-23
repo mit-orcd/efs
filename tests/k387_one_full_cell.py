@@ -1,0 +1,258 @@
+#!/usr/bin/env python3
+"""K387 cell, BY HAND (not a gate): ONE member at its 4096-connection cap, two healthy, writers that fsync().
+By the accepted design every call succeeds, the stripes written with two of three fragments.
+The cap is filled as in tests/k395_real_limit.py (claude/hunt-k075-k048-7b1a9b): connections held until the
+member logs its cap; here a thread keeps it full, so a slot a mount or peer gives up is taken again.
+ARM warm: the mount has written through the member before it is full, then idles 35 s. ARM cold: the mount
+starts after.
+Run from a built tree: python3 tests/k387_one_full_cell.py warm|cold   (env EFS_STORE_ROOT, TMPDIR; Linux).
+K387_WATCH seconds of writing under the cap (default 60). K387_SETTLE (cold): seconds between the fill and the
+mount. The cold arm also prints member 2's listen queue during the mount (ss) and the host's listen drop counters.
+ARM two: members 2 AND 3 full, the mount started after that so it holds no connection to either; 4 writers,
+one write+fsync each. EXPECT EIO from fsync(), not before 30 s: one fragment cannot be published (quorum 2),
+and both refusals are "busy", so only the 30 s progress bound may end the call (attempts end at their own
+boundary, so up to 45 s). ARM two-free: the same, member 3 freed 10 s into the calls. EXPECT fsync() 0."""
+import collections, errno, os, re, resource, socket, subprocess, sys, tempfile, threading, time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import k33_daemons as k  # noqa: E402
+
+ARM = sys.argv[1]
+assert ARM in ('warm', 'cold', 'two', 'two-free'), ARM
+WATCH, WRITERS, FULL = int(os.environ.get('K387_WATCH', '60')), 6, 2
+SETTLE = float(os.environ.get('K387_SETTLE', '0'))
+work = Path(tempfile.mkdtemp(prefix='efs-k387one-', dir=os.environ.get('TMPDIR')))
+env = {x: v for x, v in os.environ.items() if not x.startswith(('EFS_FAULT_', 'EFS_TEST_'))}
+soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+resource.setrlimit(resource.RLIMIT_NOFILE, (min(hard, 20000), hard))
+c = k.Cluster(work, 'c', [1, 2, 3], env)
+ops, stop, filled = [], threading.Event(), {}  # member -> (held, its filler's stop event)
+
+
+def closed(s):
+    try:
+        return s.recv(1, socket.MSG_PEEK | socket.MSG_DONTWAIT) == b''
+    except BlockingIOError:
+        return False
+    except OSError:
+        return True
+
+
+def dial(port):
+    s = socket.create_connection(('127.0.0.1', port), timeout=5)
+    s.settimeout(None)  # a socket with a timeout waits before recv, MSG_DONTWAIT or not
+    return s
+
+
+def keep_full(port, held, full_stop):
+    """Hold every slot the member gives up: dial, and keep what it does not close."""
+    while not full_stop.wait(0.05):
+        for s in [s for s in held if closed(s)]:
+            held.remove(s)
+            s.close()
+        try:
+            s = dial(port)
+        except OSError:
+            continue
+        time.sleep(0.02)
+        if closed(s):
+            s.close()
+        else:
+            held.append(s)
+
+
+def writer(m, t, until):
+    n = 0
+    while not stop.is_set() and time.monotonic() < until:
+        n += 1
+        fd = None
+        for name in ('open', 'write', 'fsync', 'close'):
+            err, t0 = 0, time.monotonic()
+            try:
+                if name == 'open':
+                    fd = os.open(f'{m.path}/{ARM}-{until:.0f}-w{t}-{n}', os.O_CREAT | os.O_WRONLY | os.O_EXCL, 0o644)
+                elif name == 'write':
+                    os.write(fd, b'x' * 65536)
+                elif name == 'fsync':
+                    os.fsync(fd)
+                else:
+                    f, fd = fd, None
+                    os.close(f)
+            except OSError as e:
+                err = e.errno
+            ops.append((name, err, time.monotonic() - t0))
+            if err:
+                break
+        if fd is not None:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+
+
+def run(m, seconds):
+    ths = [threading.Thread(target=writer, args=(m, t, time.monotonic() + seconds), daemon=True) for t in range(WRITERS)]
+    [t.start() for t in ths]
+    [t.join(seconds + 120) for t in ths]
+    return sum(t.is_alive() for t in ths)
+
+
+def fill(i):
+    held, full_stop = filled.setdefault(i, ([], threading.Event()))
+    port, log = c.ports[i], c.dir / f'n{i}.log'
+    end = time.monotonic() + 60
+    while 'accept-starved: set (connection cap' not in log.read_text(errors='replace'):
+        assert time.monotonic() < end and len(held) < 9000, f'no cap line, {len(held)} held'
+        held.extend(dial(port) for _ in range(200))
+    time.sleep(0.5)
+    for s in [s for s in held if closed(s)]:  # those past the cap
+        held.remove(s)
+        s.close()
+    threading.Thread(target=keep_full, args=(port, held, full_stop), daemon=True).start()
+    print(f'K387ONE {ARM}: member {i} at its cap, {len(held)} held by the test', flush=True)
+
+
+def free(i):
+    held, full_stop = filled[i]
+    full_stop.set()
+    time.sleep(0.2)
+    for s in held:
+        s.close()
+    held.clear()
+
+
+def held_by_mount(m):
+    """The mount process's established connections per member."""
+    port = {str(p): i for i, p in c.ports.items()}
+    out = subprocess.run(['ss', '-tnpH', 'state', 'established'], capture_output=True, text=True).stdout
+    got = collections.Counter()
+    for line in out.splitlines():
+        f = line.split()
+        if f'pid={m.p.pid},' in line and f[3].rsplit(':', 1)[1] in port:
+            got[port[f[3].rsplit(':', 1)[1]]] += 1
+    return dict(sorted(got.items()))
+
+
+def listen_drops():
+    rows = [l.split() for l in Path('/proc/net/netstat').read_text().splitlines() if l.startswith('TcpExt:')]
+    d = dict(zip(rows[0][1:], map(int, rows[1][1:])))
+    return d['ListenOverflows'], d['ListenDrops']
+
+
+def listen_queue(port, seen, done):
+    while not done.wait(0.05):
+        f = subprocess.run(['ss', '-ltnH', f'( sport = :{port} )'], capture_output=True, text=True).stdout.split()
+        if len(f) > 2:
+            seen.append((int(f[1]), int(f[2])))  # Recv-Q (waiting for accept), Send-Q (backlog)
+
+
+def once(m, t, t0):
+    fd = None
+    for name in ('open', 'write', 'fsync'):
+        err, begin = 0, time.monotonic()
+        try:
+            if name == 'open':
+                fd = os.open(f'{m.path}/{ARM}-{t}', os.O_CREAT | os.O_WRONLY | os.O_EXCL, 0o644)
+            elif name == 'write':
+                os.write(fd, b'x' * 65536)
+            else:
+                os.fsync(fd)
+        except OSError as e:
+            err = e.errno
+        ops.append((name, err, time.monotonic() - begin))
+        print(f'K387TWO {ARM}: writer {t} {name} {errno.errorcode.get(err, err) if err else 0} after '
+              f'{time.monotonic() - begin:.1f} s (at +{time.monotonic() - t0:.1f})', flush=True)
+        if err:
+            break
+    if fd is not None:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+
+
+def two():
+    global m
+    fill(2)
+    fill(3)
+    time.sleep(15)  # the fill's own queued dials drain (100 a second)
+    m = k.Mount(c, 1, 'm1', env=env)  # after the fill: an idle mount kept a connection to each member
+    print(f'K387TWO {ARM}: the mount holds, per member: {held_by_mount(m)}', flush=True)
+    before = len(m.text())
+    t0 = time.monotonic()
+    ths = [threading.Thread(target=once, args=(m, t, t0), daemon=True) for t in range(4)]
+    [t.start() for t in ths]
+    if ARM == 'two-free':
+        time.sleep(10)
+        print(f'K387TWO {ARM}: freeing member 3 at +10 s; calls done so far: {len(ops)}', flush=True)
+        free(3)
+    [t.join(150) for t in ths]
+    text = m.text()[before:]
+    for pat in (r'only \d+/3 peers live', r'marked down', r'degraded acknowledgement', r'did not answer the protocol'):
+        hits = [l for l in text.splitlines() if re.search(pat, l)]
+        print(f'K387TWO {ARM}: {pat}: {len(hits)}{"  e.g. " + hits[0][:200] if hits else ""}', flush=True)
+    syncs = [(e, s) for n, e, s in ops if n == 'fsync']
+    assert len(syncs) == 4, f'fsync calls: {len(syncs)} of 4'
+    if ARM == 'two':
+        assert all(e == errno.EIO and 29 <= s <= 45 for e, s in syncs), syncs
+    else:
+        assert all(e == 0 for e, _ in syncs), syncs
+    print(f'K387TWO {ARM}: PASS', flush=True)
+
+
+m = None
+try:
+    for i in (1, 2, 3):
+        c.start(i, join=None if i == 1 else 1, quota='4G')
+    c.wait_members([1, 2, 3], 3)
+    k.place_leaders(c, 1)
+    if ARM.startswith('two'):
+        two()
+        sys.exit(0)
+    if ARM == 'warm':
+        m = k.Mount(c, 1, 'm1', env=env)
+        run(m, 3)
+        ops.clear()
+    fill(FULL)
+    if ARM == 'cold':
+        time.sleep(SETTLE)
+        seen, done, drops = [], threading.Event(), listen_drops()
+        sampler = threading.Thread(target=listen_queue, args=(c.ports[FULL], seen, done), daemon=True)
+        sampler.start()
+        t0 = time.monotonic()
+        m = k.Mount(c, 1, 'm1', env=env)
+        took = time.monotonic() - t0
+        done.set()
+        sampler.join(5)
+        after = listen_drops()
+        print(f'K387ONE {ARM}: mounted after {took:.1f} s, settle {SETTLE:.0f} s; member {FULL} listen queue '
+              f'(waiting, backlog) first {seen[:1]}, max waiting {max((q for q, _ in seen), default=None)}, '
+              f'{len(seen)} samples; host listen overflows +{after[0] - drops[0]}, drops +{after[1] - drops[1]}; '
+              f'marked down at mount: {"marked down at mount" in m.text()}', flush=True)
+    else:
+        time.sleep(35)  # past the client's 30 s idle reap: the mount's next PUT has to dial the full member
+    before = len(m.text())
+    stuck = run(m, WATCH)
+    text = m.text()[before:]
+    bad = collections.Counter(f'{n} {errno.errorcode.get(e, e)}' for n, e, _ in ops if e)
+    secs = sorted(s for n, _, s in ops if n == 'fsync')
+    print(f'K387ONE {ARM}: {len(secs)} fsync() calls, median {secs[len(secs) // 2] if secs else 0:.3f} s, '
+          f'max {secs[-1] if secs else 0:.1f} s; failed calls {dict(bad)}; slowest failed '
+          f'{max((s for _, e, s in ops if e), default=0):.1f} s; unfinished writers {stuck}', flush=True)
+    for name, pat in (('degraded acknowledgements', r'degraded acknowledgement'), ('marked down', r'marked down'),
+                      ('no quorum or peers live', r'NO_QUORUM|no quorum|peers live'),
+                      ('PUT busy', r'stage=put.*rc=-13|efs_rc=-13'), ('declaration unanswered', r'did not answer the protocol')):
+        hits = [l for l in text.splitlines() if re.search(pat, l)]
+        print(f'K387ONE {ARM}: {name}: {len(hits)}{"  e.g. " + hits[0][:200] if hits else ""}', flush=True)
+finally:
+    stop.set()
+    for i in list(filled):
+        free(i)
+    if m is not None:
+        try:
+            m.close()
+        except Exception as e:
+            print('close failed', e)
+    c.stop_all()
+    print('kept', work)
