@@ -236,7 +236,7 @@ Historical October 22 legend (retained):
 | K110 | fsync returns EIO after sequential SIGKILLs of members | durability proof / fsync availability across member restarts | VERIFIED | yes | [K110](k/K110.md) |
 | K111 | fsync stays EIO for good after a second kill inside a barrier window | durability proof / fsync availability across member restarts | VERIFIED | yes | [K111](k/K111.md) |
 | K112 | One of three RDMA stop loops refused 20 of 20 clean stops (20 s budget) | clean stop on a healthy cluster / transaction retry | VERIFIED | yes | [K112](k/K112.md) |
-| K113 | Snapshot rejoin never completes under sustained load (import restarts) | server / Raft snapshot rejoin under load | VERIFY | no | [K113](k/K113.md) |
+| K113 | Snapshot rejoin never completes under sustained load (import restarts) | server / Raft snapshot rejoin under load | VERIFIED | no | [K113](k/K113.md) |
 | K114 | Reply waits outside the K106 (a) cut still last the 30 s timeout | availability with one member unresponsive | VERIFIED | yes | [K114](k/K114.md) |
 | K115 | TCP receive ignores its receive timeout under an RPC deadline | client / transport bounds | VERIFIED | no | [K115](k/K115.md) |
 | K116 | After a restart older folded L0 values win over a newer flush | kv / LSM manifest order at load | VERIFIED | no | [K116](k/K116.md) |
@@ -641,7 +641,7 @@ Historical October 22 legend (retained):
 | K515 | a group's leader sends the same data again every 50 ms, without end, to a member that takes it and never answers | server, Raft replication; network load | OPEN | no | [K515](k/K515.md) |
 | K516 | with one slow drive on one member, 12 mounts fill all 4,096 connections of that member | client connections and server accept loop; one slow drive | OPEN | no | [K516](k/K516.md) |
 
-Current counts: 50 FIXED / 249 VERIFIED / 26 VERIFY / 17 CLOSED / 9 DECIDED / 165 OPEN (516 rows).
+Current counts: 50 FIXED / 250 VERIFIED / 25 VERIFY / 17 CLOSED / 9 DECIDED / 165 OPEN (516 rows).
 <!-- K-REGISTER:END -->
 
 

@@ -29,6 +29,10 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+## D196 (Dec 23, 2026): K508 is fixed in 1.0.1
+
+The user, typed in the coordinator's session: "Yes, fix in 1.0.1", to the question whether [K508](k/K508.md) (zeros over another mount's saved bytes) is fixed in 1.0.1 instead of 1.2. It replaces [D194](#d194-dec-23-2026-k508-moves-to-12). The new facts: it happens on plain builds with a really full disk and a stalled server while a mount is stopped, on the released 1.0 too, and the bytes cannot be recovered. The fix has two parts: nothing is put back or stored after the stop's discard, and a cut whole image never goes out unconditionally. It lands after [K500](k/K500.md) and before [K501](k/K501.md), which builds on it. 1.0.1 is not cut without it.
+
 ## D195 (Dec 23, 2026): a save asks a busy server once more, then accepts two copies
 
 The user, typed in the coordinator's session: "yes & yes", the second yes to the question whether a save should ask a busy server once more and then accept two copies until the third is rebuilt ([K509](k/K509.md), form C). It holds where one server acknowledged, one answers BUSY, one does not answer and another is free. The busy server is asked again on the same ticket; on a second BUSY its slot moves to the free one. If the second question gets no answer the call ends in EIO as today. 1.2.
