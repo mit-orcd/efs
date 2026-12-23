@@ -38,7 +38,7 @@ These are byte-range models. At the EFS base, a span has its own
 full-size fragment generation, and the write path calls the full chunk
 encoder and hashes the resulting fragments.
 [Parity equations](https://www.kernel.org/pub/linux/kernel/people/hpa/raid6.pdf) ·
-[EFS span writer at base, lines 7327–7348](https://github.com/mit-orcd/efs/blob/5cdaecb5aa5b2f74cd0535502a64509720239142/src/client/write.c#L7327-L7348)
+[EFS span writer](../../../src/client/write.c), lines 7327–7348 at the pinned base
 
 ## Published CPU figures per logical GiB
 
@@ -74,6 +74,11 @@ metadata pages and the D38 Raft voter rule are separate scope decisions.
 | ISA-L RS, Jerasure RS and P+Q | **Rules:** replace singleton XOR codec/rebuild and modulo-three survivor selection with role-aware selection and one or two outputs. Chunk, delta and packed readers still need two verified rows and prefer both data halves. Review zero/digest shortcuts per coefficient and buffer reserve for the extra output. Recovery must distinguish zero, one and two missing slots; commit policy must distinguish decodability at two durable rows from one-loss margin at three and two-loss margin at four. **Layouts:** common four-slot changes plus an explicit field, matrix or P/Q convention bound to the profile so all writers and repairs agree on bytes. [Codec and readers](discover-fragments3.md#encoding-and-reconstruction) · [Digest and scratch](discover-fragments3.md#literal-slot-dependencies) · [Recovery](discover-fragments3.md#recovery-and-reclamation) · [ISA-L matrix API](https://github.com/intel/isa-l/blob/v2.31.1/include/erasure_code.h) · [Anvin §2](https://www.kernel.org/pub/linux/kernel/people/hpa/raid6.pdf) |
 | Duplicate P and mirrored halves | **Rules:** replace any-two logic with distinct equations or one copy of each data half. Digest, read and repair selection, commit proofs, degraded validation and recovery must test surviving roles. Duplicate P can copy one surviving P or XOR two distinct equations. Mirroring copies the surviving half. **Layouts:** common four-slot changes plus a profile that defines duplicate roles. [D8 readers](discover-fragments3.md#encoding-and-reconstruction) · [Commit proofs](discover-fragments3.md#placement-and-durability) · [Slot and digest handling](discover-fragments3.md#literal-slot-dependencies) · [Recovery](discover-fragments3.md#recovery-and-reclamation) |
 | Current 2+1 | Retains the D8 rule and layout inventory. [D8](discover-fragments3.md) |
+
+**Open alpha 2.0 decision.** Choose the publication threshold for an MDS
+2+2 stripe. Two durable independent rows are decodable, three tolerate one
+further loss, and four tolerate two. [D8 commit proof](discover-fragments3.md#placement-and-durability) ·
+[Anvin §3](https://www.kernel.org/pub/linux/kernel/people/hpa/raid6.pdf)
 
 **Scope and NOTRUN.** Read the existing EFS graph, D8 at the pinned base
 and the pinned span writer, plus the linked upstream licence, API, equations
