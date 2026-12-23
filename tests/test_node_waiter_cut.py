@@ -344,7 +344,9 @@ int main(int argc,char **argv){
   g_client.node_noaccept[0]=0;                                                    /* the state is over: as before */
   THREE();g_client.conn_busy[0][2]=1;efs_client_conn_drop(3,c[2]);assert(destroyed==3&&!HELD());
   THREE();efs_client_conn_invalidate_node(3);assert(destroyed==3&&!HELD());
-  THREE();conn_reaped_ms[0]=0;conn_reap_idle_locked(0,monotonic_ms()+100000);assert(!HELD());
+  /* The reap keeps one conn whether or not the member is known to be at its cap: a mount idle past 30 s must
+   * not give up its last conn to a member that filled meanwhile. */
+  THREE();conn_reaped_ms[0]=0;conn_reap_idle_locked(0,monotonic_ms()+100000);assert(destroyed==2&&HELD()==1);
   puts("client waiter cut: scenario PASS");return 0;
  }
  if(!strncmp(which,"dial_",5)){

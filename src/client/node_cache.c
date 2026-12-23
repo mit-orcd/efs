@@ -147,7 +147,7 @@ void efs_client_conn_init(void)
  * has no owner and last_ok_ms is its last completed send or receive:
  * close it after EFS_CLIENT_CONN_IDLE_MS, scanning at most once a second
  * per node. Checkout takes the lowest free slot, so the slots a burst
- * added go idle first. conn_lock[idx] held. */
+ * added go idle first. The last conn of a member stays. conn_lock[idx] held. */
 #define EFS_CLIENT_CONN_IDLE_MS 30000
 
 static int64_t conn_reaped_ms[EFS_MAX_NODES];
@@ -165,8 +165,8 @@ static void conn_reap_idle_locked(int idx, int64_t now)
         if (!c || g_client.conn_busy[idx][s] || !c->last_ok_ms ||
             now - c->last_ok_ms <= EFS_CLIENT_CONN_IDLE_MS)
             continue;
-        if (g_client.node_noaccept[idx] == NOACCEPT_FULL && held == 1)
-            break; /* K387: it takes no new conn: the last one stays */
+        if (held == 1)
+            break; /* K387: the last one stays: a member may be at its limit before this mount knows it */
         held--;
         efs_conn_destroy(c);
         g_client.conn[idx][s] = NULL;

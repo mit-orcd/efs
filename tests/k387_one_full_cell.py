@@ -3,7 +3,7 @@
 By the accepted design every call succeeds, the stripes written with two of three fragments.
 The cap is filled as in tests/k395_real_limit.py (claude/hunt-k075-k048-7b1a9b): connections held until the
 member logs its cap; here a thread keeps it full, so a slot a mount or peer gives up is taken again.
-ARM warm: the mount has written through the member before it is full, then idles 35 s. ARM cold: the mount
+ARM warm: the mount has written through the member before it is full, then idles 40 s. ARM cold: the mount
 starts after.
 Run from a built tree: python3 tests/k387_one_full_cell.py warm|cold   (env EFS_STORE_ROOT, TMPDIR; Linux).
 K387_WATCH seconds of writing under the cap (default 60). K387_SETTLE (cold): seconds between the fill and the
@@ -413,7 +413,7 @@ try:
               f'{len(seen)} samples; host listen overflows +{after[0] - drops[0]}, drops +{after[1] - drops[1]}; '
               f'marked down at mount: {"marked down at mount" in m.text()}', flush=True)
     else:
-        time.sleep(35)  # past the client's 30 s idle reap: the mount's next PUT has to dial the full member
+        time.sleep(40)  # past the client's 30 s idle reap: the mount's next PUT has to dial the full member
     before = len(m.text())
     stuck = run(m, WATCH)
     text = m.text()[before:]
