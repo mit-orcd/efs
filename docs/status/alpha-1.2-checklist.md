@@ -199,4 +199,5 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K515](k/K515.md) | OPEN | no | fable, Dec 22 | useless traffic to a member that never answers, up to 78 MB/s |
 | [K516](k/K516.md) | OPEN | no | fable, Dec 22 | one slow drive lets 12 mounts fill a member's connections |
 | [K517](k/K517.md) | OPEN | no | fable, Dec 22 | many calls return EBUSY where Linux has EIO |
+| [K518](k/K518.md) | OPEN | no | fable, Dec 22 | calls fail after 1 s behind one older operation |
 | [K262](k/K262.md) | OPEN | yes | fable, Dec 23 | A read() beside writes of the same mount returns two versions in some runs; reopened. |
