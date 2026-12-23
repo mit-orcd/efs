@@ -146,3 +146,4 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K471](k/K471.md) | OPEN | no | fable, Dec 22 | Two packer jobs write backoff_until_ns without an atomic; the pause after a failed copy can be cut short. |
 | [K472](k/K472.md) | OPEN | no | fable, Dec 22 | stat() or open() waiting for another mount returns EINTR on an ordinary signal; Linux file systems do not. |
 | [K473](k/K473.md) | OPEN | no | fable, Dec 22 | read() beside a repeated overwrite of the same bytes can return EIO; the file is whole. |
+| [K474](k/K474.md) | OPEN | yes | fable, Dec 22 | 33 small separate write() calls into one chunk after a failed read of it can store zeros over its other bytes. |
