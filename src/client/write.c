@@ -9412,8 +9412,8 @@ static void span_of(efs_ino_t ino, uint32_t ci, uint64_t bg, const uint64_t *own
 }
 
 /* D71/K217: a re-dirtied copy of the chunk that holds the lost byte would store given-up bytes above the size. Zeroes
- * this client's bytes from that byte on and ends its ranges there; how the entry is stored stays as it was, and a whole
- * image (an unconditional store sends all of it, patched or not) stays whole. 0: nothing of this client's is left below
+ * this client's bytes from that byte on and ends its ranges there; a partial body is stored as before, a whole image
+ * stops being one (K508, below). 0: nothing of this client's is left below
  * the byte, and the entry is left clean, to be discarded. Every PUT of a cached body asks this before it copies. Caller
  * holds the slot's mutex. */
 static int dcache_cut_at_lost(struct dcache_ent *e, uint32_t s)
@@ -9423,9 +9423,27 @@ static int dcache_cut_at_lost(struct dcache_ent *e, uint32_t s)
     if (lost <= base || lost - base >= e->wend || efs_writer_state_owned(e->writer))
         return 1;
     uint32_t cut = (uint32_t)(lost - base);
-    int whole = e->base_gen == EFS_CHUNK_BASE_UNCOND || !e->own, left = whole;
-    if (whole)
+    int left = 0;
+    if (e->base_gen != EFS_CHUNK_BASE_UNCOND && !e->own) {
         memset(e->data + cut, 0, e->len - cut);
+        left = 1;
+    } else if (e->base_gen == EFS_CHUNK_BASE_UNCOND) {
+        /* K508: cut, a whole image is no longer one. Stored with no condition it put zeros over what the store holds
+         * past the cut; so only [0, cut) is this mount's from here, and the rest comes from the fetched base. */
+        /* With a record and no whole write() pending, the record already says which bytes are this mount's. */
+        int all = !e->own || e->whole_seq;
+        memset(e->data + cut, 0, e->len - cut);
+        e->base_gen = 0;
+        e->have_base = 0;
+        e->whole_seq = 0;
+        if (e->own || (e->own = dcache_own_new(e->len))) {
+            if (all)
+                dcache_own_mark(e->own, 0, cut, 1);
+        } else { /* no record says which part is this mount's: none of it is stored */
+            efs_client_lost_note(e->ino, base, base + cut);
+            wb_error_record_lost(e->ino);
+        }
+    }
     if (e->own) {
         uint32_t a, n;
         for (uint32_t pos = cut; dcache_run(e->own, e->len, pos, &a, &n); pos = a + n)

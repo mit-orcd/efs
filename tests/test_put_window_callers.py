@@ -199,6 +199,8 @@ static void span_of(efs_ino_t ino,uint32_t ci,uint64_t bg,const uint64_t *own,ui
 /* D71: the byte the client gave up, and what the last PUT carried. */
 static uint64_t lost_byte=UINT64_MAX;
 uint64_t efs_client_lost_byte(efs_ino_t ino) { (void)ino;return lost_byte; }
+__attribute__((unused)) static void wb_error_record_lost(efs_ino_t i) { (void)i; }
+int efs_client_lost_note(efs_ino_t i, uint64_t a, uint64_t e) { (void)i; (void)a; (void)e; return 1; }
 static uint32_t want_end=504,sent_end,nputs,give_up_at; /* want_end 0: only recorded */
 static uint8_t sent[CS];
 /* A newer write() of [550,700), accepted and given up from `at` on: its bytes and range stay in the entry. */
@@ -315,6 +317,7 @@ static void given_up_cases(void) {
          * also where every recorded range lies past it. */
         for(int past=0;past<2;past++) {
             reset();g_dcache.e[0].base_gen=EFS_CHUNK_BASE_UNCOND;own_zap(&g_dcache.e[0]);failed_write(past?550:600);
+            g_dcache.e[0].whole_seq=1; /* the whole write() is not committed, as patch_full leaves it */
             g_dcache.e[0].wend=CS;want_end=0;flush_again(direct);check("given up: patched whole image");
             carried(past?550:600,CS,0);carried(0,550,'O');if(!past)carried(550,600,'F');assert(sent_end==(past?550:600));
         }

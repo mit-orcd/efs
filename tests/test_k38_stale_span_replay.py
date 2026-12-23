@@ -139,6 +139,7 @@ static void cbase_reconcile(const struct efs_chunk_rec *r,uint64_t g){(void)r;(v
 static uint32_t data_chunk_size(void){return LEN;}
 static uint64_t lost_byte=UINT64_MAX;
 uint64_t efs_client_lost_byte(efs_ino_t ino){(void)ino;return lost_byte;}
+__attribute__((unused)) static void wb_error_record_lost(efs_ino_t i) { (void)i; }
 static void dcache_install_image(struct dcache_ent *e,uint8_t *img,uint32_t len,uint64_t seq)
 {(void)e;(void)img;(void)len;(void)seq;}
 uint64_t efs_client_epoch_get(efs_ino_t ino){(void)ino;return 0;}
@@ -385,7 +386,7 @@ int main(void)
    assert(nput==1);
    for(uint32_t i=0;i<LEN;i++){
     int all=shape==1||shape==3,own=all?i<600:(i>=100&&i<104&&!shape)||(i>=550&&i<600);
-    assert(put_img[i]==(own?(i>=550&&i<600?'F':'B'):all?0:'P'));
+    assert(put_img[i]==(own?(i>=550&&i<600?'F':'B'):'P')); /* K508: past the cut, the stored base: no zeros */
    }
    assert(put_end==600&&put_bg==NEW_BASE);
    /* K500: the record of the cut image goes on that PUT's base, whatever the entry says by then */
