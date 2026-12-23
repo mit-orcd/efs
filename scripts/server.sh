@@ -258,7 +258,8 @@ LOG_MARK=$(wc -l < "$LOG_FILE" 2>/dev/null || echo 0)
 "${ARGS[@]}" >> "$LOG_FILE" 2>&1 &
 NEW_PID=$!
 echo "$NEW_PID" > "$PID_FILE"
-python3 ./scripts/server_processes.py record "$PID_FILE" "$FIRST_STORAGE"
+python3 ./scripts/server_processes.py record "$PID_FILE" "$FIRST_STORAGE" || {
+    echo "ERROR: efsd did not stay up. Last log lines:"; tail -n 20 "$LOG_FILE"; exit 1; }
 
 echo "efsd started (PID $NEW_PID); logs: $LOG_FILE"
 echo "Stop with: $0 stop $FIRST_STORAGE   # or: $0 stop $ADDR_PORT"
