@@ -626,7 +626,7 @@ Historical October 22 legend (retained):
 | K500 | a flush moves the cached part's base before its upload: read() can return old bytes after another mount's close(), and a report can name a base its object was not built on | wrong data | OPEN | yes | [K500](k/K500.md) |
 | K501 | a mount stores bytes it already had accepted once more, over another mount's newer write; every call returns 0 | wrong data, silent loss | OPEN | yes | [K501](k/K501.md) |
 | K502 | new mounts are refused for as long as busy mounts hold all of a member's connections; nothing gives any back | client connection pool, scale | OPEN | no | [K502](k/K502.md) |
-| K503 | writing a metadata image takes about 1 MiB of memory per metadata segment at once, so it grows with the store | metadata store, memory | OPEN | no | [K503](k/K503.md) |
+| K503 | writing a metadata image takes about 1 MiB of memory per metadata segment at once, so it grows with the store | metadata store, memory | FIXED | no | [K503](k/K503.md) |
 | K504 | an I/O error on a server's first data drive makes that server refuse every upload, though its other drives are healthy | storage member, drive failure | OPEN | no | [K504](k/K504.md) |
 | K505 | a read looks for a fragment on one drive after the other when its first guess is wrong: the cost grows with the number of drives | storage engine, read path, performance | OPEN | no | [K505](k/K505.md) |
 | K506 | the metadata store's files have no checksum over their rows: a bit that changes on the drive is read back as metadata without an error | metadata store, data integrity | OPEN | no | [K506](k/K506.md) |
@@ -640,7 +640,7 @@ Historical October 22 legend (retained):
 | K514 | fsync() returns EIO for a write() that a retry would have stored, when another mount writes the same 128 KiB part | client, write-back after a refusal | OPEN | no | [K514](k/K514.md) |
 | K515 | a group's leader sends the same data again every 50 ms, without end, to a member that takes it and never answers | server, Raft replication; network load | OPEN | no | [K515](k/K515.md) |
 
-Current counts: 49 FIXED / 249 VERIFIED / 26 VERIFY / 17 CLOSED / 9 DECIDED / 165 OPEN (515 rows).
+Current counts: 50 FIXED / 249 VERIFIED / 26 VERIFY / 17 CLOSED / 9 DECIDED / 164 OPEN (515 rows).
 <!-- K-REGISTER:END -->
 
 
