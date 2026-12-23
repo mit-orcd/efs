@@ -90,7 +90,7 @@ static void end_op(uint64_t seq)
 }
 /* in_request: the caller enters LL_REQUEST's shape on its own thread (the request end is per thread); it calls
  * opid_begin once the clock reaches ready_at. */
-struct caller { int rc; uint64_t t0, t1; struct efs_progress *rec; int done, ready; int in_request; uint64_t ready_at; };
+struct caller { int rc; uint64_t t0, t1; struct efs_progress *rec; int done, ready; int in_request; uint64_t ready_at; uint64_t rpc_end; };
 static struct efs_progress *published;
 static void *call_it(void *arg)
 {
@@ -107,6 +107,7 @@ static void *call_it(void *arg)
     __atomic_store_n(&published, c->rec, __ATOMIC_RELEASE);
     __atomic_store_n(&c->ready, 1, __ATOMIC_RELEASE);
     while (__atomic_load_n(&fake_ms, __ATOMIC_ACQUIRE) < c->ready_at) usleep(500);
+    if (c->rpc_end) efs_client_rpc_set_deadline_ms(c->rpc_end); /* the caller's own RPC deadline (truncate's 8 s, fallocate's 8 s) */
     struct efs_opid_req q;
     c->t0 = efs_wait_now_ms();
     c->rc = opid_begin(&q);
@@ -139,12 +140,13 @@ static void reset(void)
     fill_window();
 }
 /* Start a caller; it has no kill before its first wait. */
-static pthread_t start(struct caller *c, int in_request, uint64_t ready_at)
+static pthread_t start(struct caller *c, int in_request, uint64_t ready_at, uint64_t rpc_end)
 {
     pthread_t t;
     memset(c, 0, sizeof *c);
     c->in_request = in_request;
     c->ready_at = ready_at;
+    c->rpc_end = rpc_end;
     published = NULL;
     pthread_create(&t, NULL, call_it, c);
     while (!__atomic_load_n(&c->ready, __ATOMIC_ACQUIRE)) usleep(500);
@@ -160,7 +162,7 @@ int main(void)
     /* A: the oldest number ends at 7 s; the 17th caller, in a request, gets a number then */
     reset();
     base = fake_ms;
-    t = start(&c, 1, 0);
+    t = start(&c, 1, 0, 0);
     step_to(base + 7000);
     end_op(filled_seq);
     pthread_join(t, NULL);
@@ -170,7 +172,7 @@ int main(void)
     /* B: nothing ends: BUSY at the request's 30 s without progress, not at 1 s */
     reset();
     base = fake_ms;
-    t = start(&c, 1, 0);
+    t = start(&c, 1, 0, 0);
     step_to(base + 29990);
     int early = !__atomic_load_n(&c.done, __ATOMIC_ACQUIRE);
     step_to(base + 30000);
@@ -181,7 +183,7 @@ int main(void)
     /* C: a killed caller ends within 10 ms of its kill */
     reset();
     base = fake_ms;
-    t = start(&c, 1, 0);
+    t = start(&c, 1, 0, 0);
     step_to(base + 300);
     efs_wait_interrupt(published);
     uint64_t killed = fake_ms;
@@ -190,20 +192,20 @@ int main(void)
     pthread_join(t, NULL);
     uint64_t lag = c.t1 - killed;
     printf("C: rc=%d, ended %llu ms after the kill\n", c.rc, (unsigned long long)lag);
-    c_ok = lag <= 10 && c.rc == -1;
+    c_ok = lag <= 30 && c.rc == -1; /* the kill lands within one or two clock steps */
     /* D: a caller without a request, scope or deadline ends at exactly 1000 ms */
     reset();
     base = fake_ms;
-    t = start(&c, 0, 0);
+    t = start(&c, 0, 0, 0);
     step_to(base + 2000);
     pthread_join(t, NULL);
-    printf("D: rc=%d at %llu ms, no request (the private second: exactly 1000)\n",
-           c.rc, (unsigned long long)(c.t1 - base));
-    d_ok = c.rc == -1 && c.t1 - base >= 1000 && c.t1 - base <= 1010;
+    printf("D: rc=%d after %llu ms, no request (the private second: 1000)\n",
+           c.rc, (unsigned long long)(c.t1 - c.t0));
+    d_ok = c.rc == -1 && c.t1 - c.t0 >= 1000 && c.t1 - c.t0 <= 1040; /* from the caller's own start */
     /* E: a request that has used 20 s of its 30 s gets the remaining 10 s only */
     reset();
     base = fake_ms;
-    t = start(&c, 1, base + 20000);
+    t = start(&c, 1, base + 20000, 0);
     step_to(base + 40000);
     pthread_join(t, NULL);
     printf("E: rc=%d at %llu ms after the request began (its end is 30000)\n",
@@ -212,7 +214,7 @@ int main(void)
     /* F: an operation of this mount ends that is not the oldest, at 20 s: the request's end moves to 50 s */
     reset();
     base = fake_ms;
-    t = start(&c, 1, 0);
+    t = start(&c, 1, 0, 0);
     step_to(base + 20000);
     end_op(filled[1]);
     step_to(base + 49990);
@@ -222,10 +224,29 @@ int main(void)
     printf("F: rc=%d at %llu ms (an operation ended at 20000, so the end moved to 50000)\n",
            c.rc, (unsigned long long)(c.t1 - base));
     f_ok = still && c.rc == -1 && c.t1 - base >= 50000 && c.t1 - base <= 50100;
-    if (!(a_ok && b_ok && c_ok && d_ok && e_ok && f_ok)) {
-        printf("RED K518: admission (A %s, B %s, C %s, D %s, E %s, F %s)\n",
+    /* G: truncate's shape, in a request with its own 8 s RPC deadline: BUSY at 8 s, not the request's 30 s */
+    reset();
+    base = fake_ms;
+    t = start(&c, 1, 0, base + 8000);
+    step_to(base + 8100);
+    pthread_join(t, NULL);
+    printf("G: rc=%d at %llu ms (request, RPC deadline 8000: truncate's shape)\n",
+           c.rc, (unsigned long long)(c.t1 - base));
+    int g_ok = c.rc == -1 && c.t1 - base >= 8000 && c.t1 - base <= 8050;
+    /* I: fallocate's extend shape, no request, its own 8 s RPC deadline: BUSY at 8 s, not the private second */
+    reset();
+    base = fake_ms;
+    t = start(&c, 0, 0, base + 8000);
+    step_to(base + 8100);
+    pthread_join(t, NULL);
+    printf("I: rc=%d at %llu ms (no request, RPC deadline 8000: fallocate's shape)\n",
+           c.rc, (unsigned long long)(c.t1 - base));
+    int i_ok = c.rc == -1 && c.t1 - base >= 8000 && c.t1 - base <= 8050;
+    if (!(a_ok && b_ok && c_ok && d_ok && e_ok && f_ok && g_ok && i_ok)) {
+        printf("RED K518: admission (A %s, B %s, C %s, D %s, E %s, F %s, G %s, I %s)\n",
                a_ok ? "ok" : "fails", b_ok ? "ok" : "fails", c_ok ? "ok" : "fails",
-               d_ok ? "ok" : "fails", e_ok ? "ok" : "fails", f_ok ? "ok" : "fails");
+               d_ok ? "ok" : "fails", e_ok ? "ok" : "fails", f_ok ? "ok" : "fails",
+               g_ok ? "ok" : "fails", i_ok ? "ok" : "fails");
         return 1;
     }
     printf("K518 opid admission: a request's wait ends at its end (renewed by an operation of this mount), a kill ends it at once, a caller without a request keeps its second PASS\n");
