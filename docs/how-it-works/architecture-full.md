@@ -1993,6 +1993,11 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+### D190 (Dec 23, 2026): the 1.0 warning is not published; the defects are fixed
+
+The user, relayed by fable: "we dont publish this, tech lead needs to start a session to fix it". The text for the release page v1.0.0-alpha
+stays in the repository's release notes only. Points, rows and what each lacks: [the page of Dec 23](../status/2026-12/alpha-1.0-warning-fixes-20261223.md).
+
 ### D189 (Dec 23, 2026): a defect that shows as a rate is VERIFIED only on a count
 
 fable, after [K262](../status/k/K262.md) was found violated in 13 of 60 runs although VERIFIED on 0 of 6: a row whose defect shows only in a part of the runs is VERIFIED only on a count that would have shown the old rate with 95 % certainty, and the row states that count. In a merge gate such a test is compared with the base, not passed or ignored: same host, alternating, 30 runs each, the count on the row. The VERIFIED blocking rows of this kind are being listed with their run counts.

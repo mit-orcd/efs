@@ -1,0 +1,17 @@
+# The defects the 1.0 warning names, and their fixes (Dec 23)
+
+The warning text for the release page v1.0.0-alpha is not published (D190); the defects are to be fixed. Which row fixes which point,
+and what each still lacks. State of devel f25fe1cf6.
+
+| Point of the warning | Rows | State | Lacks |
+|---|---|---|---|
+| Small in-place writes: zeros over old bytes | [K474](../k/K474.md) | fixed and gated on the second group's head; merged with devel on claude/k474-landing 9f3e87016 | its tests once more on that head, then the user's yes |
+| read() ends with EIO after 8 s beside a busy writer | [K473](../k/K473.md) | first fix withdrawn, it made K485 worse | K485's fix, then rebuilt on it |
+| Connection limit: fsync() and close() return EIO | [K387](../k/K387.md), [K480](../k/K480.md), [K502](../k/K502.md) | K387 built; cause of the last EIO found; K480 has red units | K387: the watcher must not hold the only connection, then its lists; K480 and the first half of K502 after it |
+| read() returns older data than a finished write() | [K485](../k/K485.md), [K482](../k/K482.md), [K262](../k/K262.md) | first cause: fix built; second cause: design accepted | first cause rebased on K474 and K500, then lists; second cause: units and code |
+| First server started without its drive: EIO on healthy mounts | [K497](../k/K497.md), [K498](../k/K498.md), [K475](../k/K475.md) | K497 complete; the part of K498 that let such a server vote is on devel | K497 lands behind K501; `--init-cluster`: five points and the way back of a lost server; K475: status line |
+| Two mounts on one 128 KiB part: a finished write lost | [K500](../k/K500.md), [K501](../k/K501.md) | K500 final, lists running; K501 designed | K500: lists and ten pairs, lands behind K474; K501: code, next in the same session |
+| An old server deletes a new cluster's data | [K398](../k/K398.md) | red tests; the older fix branch needs its rebase | rebase, the open cases green, full lists |
+
+Order on devel: K474, K500, K501, K485's first cause, K497, K485's second cause, K473, K387. K398, K475 and `--init-cluster` change
+the server and go beside it. [K508](../k/K508.md) (zeros after a given-up write) is not in the warning; it is rated after a mounted run.
