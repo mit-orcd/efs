@@ -52,9 +52,13 @@ try:
             f.seek(size - 32)
             index_at = struct.unpack('<Q', f.read(8))[0]
             assert 0 < index_at < size - 32, (s, index_at, size)
-            f.seek(0)
-            f.write(b'\xff' * index_at)
-            damaged += index_at
+            # every block but each segment's first: that one can hold the membership record, and a member that
+            # cannot read that at start refuses to start (fail closed), which is not the case under test
+            klen = struct.unpack('<I', (f.seek(index_at), f.read(4))[1])[0]
+            first_len = struct.unpack('<I', (f.seek(index_at + 4 + klen + 8), f.read(4))[1])[0]
+            f.seek(first_len)
+            f.write(b'\xff' * (index_at - first_len))
+            damaged += index_at - first_len
     print(f'[k507] {damaged} data bytes overwritten on node 3')
     c.restart(3)
 
