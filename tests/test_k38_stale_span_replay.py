@@ -395,6 +395,18 @@ int main(void)
   }
   free(slot.data);
  }
+ /* K508, the branch of the cut that stays as it was: a conditional body with no own-range record, a byte given up.
+  * The other mount's fsync() came after this one read its base, so the PUT was refused and replays: the row is newer
+  * than this mount's object. Nothing of the body, and no zeros, goes over those bytes ('P'). */
+ for(int hb=0;hb<2;hb++){
+  reset();slot.ino=INO;slot.ci=CI;slot.data=malloc(LEN);memset(slot.data,'B',LEN);slot.len=LEN;slot.dirty=1;
+  lost_byte=(uint64_t)CI*LEN+600;slot.wend=LEN;slot.object_gen=SPAN_A;slot.object_seq=slot.snap_seq=5;
+  slot.base_gen=OLD_BASE;slot.have_base=hb;
+  int k508=dcache_replay_stale_ex_budgeted(INO,CI,0);
+  if(hb){assert(k508==EFS_OK&&nput==1&&put_bg==NEW_BASE);for(uint32_t i=0;i<LEN;i++)assert(put_img[i]=='P');}
+  else assert(k508==EFS_ERR_IO&&!nput); /* K474: no record and no base */
+  free(slot.data);
+ }
  /* K500: the row is this mount's own committed object (row bytes 'P'), then a write() of 'F' over [550,700) is given
   * up from byte 600 on and the body is cut. What the replay stores there must be the row's bytes, not the cut's zeros. */
  for(int cut=1;cut>=0;cut--){ /* cut=0, the control: an uncut body of that object is still copied whole */
