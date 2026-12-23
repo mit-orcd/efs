@@ -881,17 +881,19 @@ static int join_members_silent(struct efsd_server *s, const char *host, uint16_t
         }
     for (uint32_t i = 0; rc == EFS_OK && i < m->count; i++) {
         const struct efs_member *p = &m->m[i];
-        if (p->port == s->port && !strcmp(p->addr, s->addr))
-            continue;
-        struct efs_conn *pc = server_peer_conn_new(p->addr, p->port);
+        /* A listed member at this command's own endpoint is not this store (its token was looked for above): that
+         * member's store is gone from here. Not dialled: it would be ourselves. */
+        int here = p->port == s->port && !strcmp(p->addr, s->addr);
+        struct efs_conn *pc = here ? NULL : server_peer_conn_new(p->addr, p->port);
         if (pc) {
             efs_conn_destroy(pc);
             continue;
         }
         *cluster = m->cluster;
         if (used < len_who)
-            used += (size_t)snprintf(who + used, len_who - used, "%smember %u at %s:%u", used ? ", " : "",
-                                     p->id, p->addr, p->port);
+            used += (size_t)snprintf(who + used, len_who - used, "%smember %u at %s:%u%s", used ? ", " : "", p->id,
+                                     p->addr, p->port,
+                                     here ? " (this command's own endpoint: that member's store is not here)" : "");
     }
     int out = used ? 1 : rc == EFS_OK || rc == EFS_ERR_UNFORMED ? 0 : -1;
     free(m);

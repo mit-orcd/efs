@@ -269,8 +269,16 @@ try:
     c.stop(3)
     shutil.rmtree(c.dir / 'n3')
     c.expected.add(3)
+    # an empty store at the lost member's own ADDR:PORT: the same wait, and nothing is asked of the cluster
     c.start(3, join=2)
-    c.wait_log(3, r'can never be a member')
+    c.wait_log(3, r"join waits: .*member 3 at %s \(this command's own endpoint" % re.escape(c.ep(3)), timeout=30)
+    time.sleep(3)
+    assert c.alive(3) and 'can never be a member' not in c.last_run(3), c.last_run(3)[-1500:]
+    c.procs[3].terminate()
+    assert c.wait_exit(3) == 1
+    print('K498: a new store at a lost member\'s own endpoint waits and sends no HELLO PASS')
+    c.start(3, join=2, args=('--join-with-member-down',))
+    c.wait_log(3, r'can never be a member')   # told to all the same, the cluster still refuses that endpoint
     c.stop(3)
     shutil.rmtree(c.dir / 'n3')
     c.ports[3] = k.free_port()
