@@ -233,11 +233,13 @@ try:
     before = receivers()
     c.start(3, join=2)
     c.wait_log(3, r'join waits: .*member 3 at ')
-    time.sleep(31)   # thirty passes of the join loop
+    time.sleep(10)
+    early = receivers()[1]   # after the restart's own connections have come up
+    time.sleep(31)   # thirty more passes of the join loop
     after = receivers()
     assert after[0] == before[0], 'a waiting joiner changed a member record'
-    assert all(a <= b + 5 for a, b in zip(after[1], before[1])), (before[1], after[1])   # one kept per pass would be 30
-    print('K498: thirty passes: member records unchanged, descriptors', before[1], after[1])
+    assert all(a <= b + 5 for a, b in zip(after[1], early)), (early, after[1])   # one kept per pass would be 30
+    print('K498: thirty passes: member records unchanged, descriptors', early, after[1])
     assert c.alive(3) and c.last_run(3).count('join waits:') == 1, c.last_run(3)[-1500:]
     assert sum(c.log(i).count('joining store') for i in (1, 2)) == hellos   # no HELLO reached a member
     c.expected.add(3)
