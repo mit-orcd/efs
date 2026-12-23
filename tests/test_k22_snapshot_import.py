@@ -34,6 +34,11 @@ for b in (EFSD, MGMT):
     if not b.exists():
         sys.exit(f'{b} missing: run make first')
 
+KEEP = os.environ.get('K22_KEEP') == '1'
+EVIDENCE_MOUNTS = os.environ.get('K22_EVIDENCE_MOUNTS')
+if EVIDENCE_MOUNTS and not KEEP:
+    sys.exit('K22_EVIDENCE_MOUNTS requires K22_KEEP=1')
+
 SNAP_BYTES = int(os.environ.get('K22_SNAP_BYTES', str(1 << 20)))  # fault knob, per daemon; 0 = production window
 STOP_DEADLINE = int(os.environ.get('K22_STOP_DEADLINE', '900'))
 CATCH_BOUND = int(os.environ.get('K22_CATCH_BOUND', '300'))
@@ -58,7 +63,8 @@ def mgmt(*args):
 
 
 def Cluster(name, ids):
-    return _Cluster(work, name, ids, env)
+    return _Cluster(work, name, ids, env,
+                    evidence_mount_root=Path(EVIDENCE_MOUNTS) if EVIDENCE_MOUNTS else None)
 
 
 def fuse_ok():
@@ -247,8 +253,14 @@ try:
     deadline = time.time() + STOP_DEADLINE
     hit = False
     slog = open(c.dir / 'samples.log', 'w')
+    log_sizes = open(c.dir / 'log-sizes.tsv', 'w', buffering=1) if KEEP else None
+    if log_sizes:
+        log_sizes.write('seconds\tn1_bytes\tn2_bytes\tn3_bytes\n')
     while time.time() < deadline:
         time.sleep(5)
+        if log_sizes:
+            sizes = [str((c.dir / f'n{i}.log').stat().st_size) for i in (1, 2, 3)]
+            log_sizes.write('\t'.join([str(int(time.time() - t0)), *sizes]) + '\n')
         ls = leaders(c)
         for g, (node, d) in ls.items():
             try:
@@ -269,6 +281,9 @@ try:
         if all(len(v) >= 4 for v in seen.values()):
             hit = True
             break
+    if log_sizes:
+        log_sizes.close()
+    slog.close()
     if not hit:
         print('[k22snap] last node-1 status:\n' + raw_status(c, 1))
         print('[k22snap] last node-2 status:\n' + raw_status(c, 2))
@@ -389,10 +404,11 @@ finally:
     if c:
         c.stop_all()
     import sys as _sys
-    if _sys.exc_info()[0] is None:
-        shutil.rmtree(work, ignore_errors=True)
+    if KEEP or _sys.exc_info()[0] is not None:
+        print(f'[k22snap] work dir retained: {work}')
     else:
-        print(f'[k22snap] work dir kept for forensics: {work}')
+        shutil.rmtree(work, ignore_errors=True)
+    if _sys.exc_info()[0] is not None:
         for i in (1, 2, 3):
             lp = work / 'snapimp' / f'n{i}.log'
             if lp.exists():
