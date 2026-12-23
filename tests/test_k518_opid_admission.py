@@ -242,7 +242,19 @@ int main(void)
     printf("I: rc=%d at %llu ms (no request, RPC deadline 8000: fallocate's shape)\n",
            c.rc, (unsigned long long)(c.t1 - base));
     int i_ok = c.rc == -1 && c.t1 - base >= 8000 && c.t1 - base <= 8050;
-    if (!(a_ok && b_ok && c_ok && d_ok && e_ok && f_ok && g_ok && i_ok)) {
+    /* H: an ordinary signal (SIGCHLD) notes an interrupt but not a kill: the caller keeps its wait and its place */
+    reset();
+    base = fake_ms;
+    t = start(&c, 1, 0, 0);
+    step_to(base + 300);
+    efs_wait_interrupt(published);
+    step_to(base + 7000);
+    end_op(filled_seq);
+    pthread_join(t, NULL);
+    printf("H: rc=%d, granted %llu ms after the caller began (interrupted at 300, not killed; oldest ended at 7000)\n",
+           c.rc, (unsigned long long)(c.t1 - base));
+    int h_ok = c.rc >= 0 && c.t1 - base >= 7000 && c.t1 - base <= 7050;
+    if (!(a_ok && b_ok && c_ok && d_ok && e_ok && f_ok && g_ok && i_ok && h_ok)) {
         printf("RED K518: admission (A %s, B %s, C %s, D %s, E %s, F %s, G %s, I %s)\n",
                a_ok ? "ok" : "fails", b_ok ? "ok" : "fails", c_ok ? "ok" : "fails",
                d_ok ? "ok" : "fails", e_ok ? "ok" : "fails", f_ok ? "ok" : "fails",
