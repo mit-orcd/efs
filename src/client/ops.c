@@ -878,6 +878,7 @@ static int pull_chunks_range(efs_ino_t ino, uint32_t start_ci, uint32_t end_ci,
     if (!ino || start_ci >= end_ci)
         return EFS_OK;
     uint32_t start = start_ci;
+    uint64_t give_up = 0;
     int refused = 0;
     while (start < end_ci) {
         uint32_t group_end = pull_group_end(start, end_ci);
@@ -918,8 +919,17 @@ static int pull_chunks_range(efs_ino_t ino, uint32_t start_ci, uint32_t end_ci,
                     return EFS_ERR_PROTO;
             int norow = 0;
             efs_client_read_tagged(&tag, apply_chunk_recs(ino, recs, n, seq, ab, &norow));
-            if (norow && !(ab && ab->refused))
-                continue; /* K485: nobody keeps this reply: ask again, past the removal */
+            if (norow && !(ab && ab->refused)) {
+                /* K485: nobody keeps this reply: ask again, past the removal. Ends at the thread's deadline (above,
+                 * EBUSY) or one D64 budget after the first of a run of refusals (EIO); a refusal renews neither. */
+                uint64_t now = map_fresh_now_us();
+                if (!give_up)
+                    give_up = now + EFS_IO_TIMEOUT_MS * 1000ull;
+                else if (now >= give_up)
+                    return EFS_ERR_NET;
+                continue;
+            }
+            give_up = 0;
             refused |= norow;
             uint32_t next = recs[n - 1].chunk_index + 1;
             if (next <= cur)

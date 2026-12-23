@@ -86,14 +86,17 @@ static int efs_client_rpc_past_deadline(void) { return 0; }
 static void efs_client_lock_dir(efs_ino_t i) { (void)i; }
 static void efs_client_unlock_dir(efs_ino_t i) { (void)i; }
 static void efs_client_stage_touch(efs_ino_t i) { (void)i; }
-static int efs_client_putid_owns(efs_ino_t i, uint32_t c, uint64_t g) { (void)i; (void)c; (void)g; return 0; }
-static uint64_t map_fresh_now_us(void) { return 1; }
+static int owns, server_empty;
+static int efs_client_putid_owns(efs_ino_t i, uint32_t c, uint64_t g) { (void)i; (void)c; (void)g; return owns; }
+static uint64_t now_us = 1;
+static uint64_t map_fresh_now_us(void) { return now_us; }
 static void map_fresh_mark(efs_ino_t i, uint32_t a, uint32_t b, uint64_t us) { (void)i; (void)a; (void)b; (void)us; }
 static void efs_dcache_yield_extra(efs_ino_t i, uint32_t c) { (void)i; (void)c; }
 /* GETCHUNKS: the reply is what the members held when the request arrived; the hook runs before it is applied. */
 static int efs_client_rpc_getchunks(efs_export_id_t e, efs_ino_t i, uint32_t ci, struct efs_chunk_rec *r, uint32_t *n) {
     (void)e;
     rpcs++;
+    now_us += 1000000; /* a request takes a second */
     if (rpc_fail)
         return rpc_fail;
     memset(r, 0, sizeof(*r));
@@ -106,7 +109,7 @@ static int efs_client_rpc_getchunks(efs_export_id_t e, efs_ino_t i, uint32_t ci,
     r->read_view.count = 1 + (uint32_t)(reply_spans != 0);
     r->read_view.parts[0].len = CS;
     r->read_view.parts[1].off = r->read_view.parts[1].len = 4096;
-    *n = 1;
+    *n = server_empty ? 0 : 1;
     if (during_rpc) { void (*f)(void) = during_rpc; during_rpc = 0; f(); }
     return EFS_OK;
 }
@@ -200,6 +203,14 @@ static void evict(void) {
 }
 static void evict_then_newer(void) { evict(); pull(600); }
 static int row_gone(void) { struct efs_chunk_entry e; return export_chunk_copy(7, 0, &e) != 0; }
+static void write_4k(void) { /* a partial write() into a chunk with no body here */
+    if (!ent->data)
+        ent->data = calloc(1, CS), ent->len = CS;
+    app_write(0, 4096, 'P');
+}
+static void evict_every(void) { evict(); during_rpc = evict_every; }
+/* this mount commits object 700 while the request is out: the reply already holds the older row */
+static void commit_700(void) { reply_gen = 700; efs_client_row_committed(7, 0); }
 static void second_write_and_commit(void) {
     written('B', 700);
     commit();
@@ -302,6 +313,44 @@ int main(int argc, char **argv) {
             return printf("  FAIL %s: rc=%d, %d fetches\n", t, rc, fetches), 1;
         return 0;
     }
+    if (!strcmp(t, "floor-every-reply")) { /* a removal under every request: an error at the bound, never zeros */
+        written('A', 600);
+        commit();
+        evict();
+        rpcs = 0;
+        during_rpc = evict_every;
+        int rc = pull_chunks_range(7, 0, 1, NULL);
+        if (rc != EFS_ERR_NET || rpcs < 2 || rpcs > EFS_IO_TIMEOUT_MS / 1000 + 2 || !row_gone())
+            return printf("  FAIL %s: rc=%d after %d requests\n", t, rc, rpcs), 1;
+        return 0;
+    }
+    if (!strcmp(t, "kept-base")) { /* a flush merges on a kept reply that is older than this mount's newest commit */
+        written('A', 600);
+        commit();
+        write_4k();
+        ent->base_gen = 600, ent->have_base = 0;
+        reply_gen = 600, during_rpc = commit_700;
+        cas = 1, flush(1), cas = 0;
+        /* conditional on the reply's own row: the server holds 700 and answers STALE (publish.c, BASE_CAS) */
+        if (sent_bg != 600 || sent[4096] != 'A' || sent[0] != 'P')
+            return printf("  FAIL %s: first store bg=%llu\n", t, (unsigned long long)sent_bg), 1;
+        write_4k();
+        cas = 1, flush(1), cas = 0;
+        if (sent_bg != 700 || sent[4096] != 'B' || sent[0] != 'P')
+            return printf("  FAIL %s: second store bg=%llu byte '%c'\n", t, (unsigned long long)sent_bg, sent[4096]), 1;
+        return 0;
+    }
+    if (!strcmp(t, "kept-absent")) { /* the reply says no row and the row stays (own unreported PUT): zeros, */
+        written('A', 600);            /* stored only on "there is no row", which a server with a row refuses */
+        commit();
+        write_4k();
+        ent->base_gen = 600, ent->have_base = 0;
+        owns = 1, server_empty = 1;
+        cas = 1, flush(1), cas = 0;
+        if (sent_bg != 0 || sent[0] != 'P' || sent[4096] != 0 || row_gone())
+            return printf("  FAIL %s: bg=%llu\n", t, (unsigned long long)sent_bg), 1;
+        return 0;
+    }
     if (!strcmp(t, "control-unreported")) { /* no commit yet: the entry still serves over the late old row */
         written('A', 600);
         pull(7);
@@ -322,7 +371,8 @@ int main(int argc, char **argv) {
 
 
 CASES = ['before-answer', 'late-reply', 'two-commits', 'trimmed', 'commit-in-fetch', 'evicted-late', 'floor-always',
-         'fail-read', 'fail-flush-base', 'fail-write-base', 'control-unreported', 'control-newer']
+         'fail-read', 'fail-flush-base', 'fail-write-base',
+         'floor-every-reply', 'kept-base', 'kept-absent', 'control-unreported', 'control-newer']
 
 # condition 1: own bytes are set aside before the request that may answer them takes its number
 run = cut(read, 'static int client_read_run(')

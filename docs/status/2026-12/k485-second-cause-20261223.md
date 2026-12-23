@@ -55,10 +55,23 @@ As the form above, and where it differs (for fable to rule with the diff):
   in the worker before its own forced pull.
 - A refused reply that creates no row is kept for the caller that asked: the read batch, and also the flush's and a
   partial write()'s base fetch (the form named the read only).
-- A pull with no caller to keep it (prefetch, open's window, the fallback fetch) asks again, bounded by the D64
-  deadline: treating the record as a hole would write zeros. A range with a refused record is not stamped fresh.
+- A pull with no caller to keep it (prefetch, open's window, the fallback fetch) asks again: treating the record as a
+  hole would write zeros. It ends at the thread's RPC deadline (EBUSY) or, after one D64 budget (30 s) of refusals in
+  a row, with EIO; the bound is a fixed time from the first refusal, so a refused reply renews nothing. A range with a
+  refused record is not stamped fresh.
 
-Units, `python3 tests/test_k485_late_row.py` (also under Python 3.9): 13 cases PASS: the five orders, `evicted-late`
+## fable's two conditions
+**(a) What a store on a kept base is conditioned on.** No source change was needed: a flush's and a replay's condition
+is the row their own fetch returned, so for a kept reply it is that reply's generation (`bg = obs.generation`), never
+unconditional. A full image is a compare-and-swap (`publish.c`: `!delta_len && expect != committed` is STALE); a span
+is made only for one contiguous own range and carries only its bytes (`span_of()`). `kept-absent` (the reply says no
+row): condition 0, which a server holding a row refuses by the same line. Orders that reach it: the row survives a
+pull that says "no row" because it is this mount's unreported PUT, was committed again during the request, or changed
+during it; the server has no row only after another mount's truncate or unlink.
+Units: `kept-base` (stored on 600 while the server holds 700; the second fetch is stored on 700 with both commits'
+bytes), `kept-absent`, `floor-every-reply` (EIO at the bound, no row, never zeros).
+
+Units, `python3 tests/test_k485_late_row.py` (also under Python 3.9): 16 cases PASS: the five orders, `evicted-late`
 (red with the floor disabled, built a second time that way), `floor-always` (a removal during the reader's own request:
 one request, no row, new bytes), the forced pull failing for a read, a flush base and a write base (the error, no
 fetch), two controls. The order "set aside before the number" is asserted on the source. 119 tests that slice the
