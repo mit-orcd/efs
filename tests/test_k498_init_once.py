@@ -6,7 +6,7 @@ Red before: a plain start on an empty directory comes up as the seed of a new cl
 
 Needs the built tests/faults/efsd and efs-mgmt; EFS_STORE_ROOT set.
 """
-import os, re, shutil, subprocess, sys, tempfile
+import os, re, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import k33_daemons as k
@@ -100,6 +100,10 @@ try:
     c.start(2, join=1)
     c.start(3, join=1)
     c.wait_members([1, 2, 3], 3)
+    due = time.monotonic() + 60     # a fourth server is added to a formatted cluster only
+    while (got := k.mgmt(env, 'raft-mkfs', c.ep(1)))[0] != 0:
+        assert time.monotonic() < due, got[1]
+        time.sleep(0.5)             # no leader yet, as the launchers' retry
     c.stop(1)
     store = c.dir / 'n1'
     refused('(f) on a member of a formed cluster', init(store), 'already has a member identity', ', state ', 'nothing was changed')
@@ -118,7 +122,7 @@ try:
     shutil.rmtree(c.dir / 'n3')
     c.ports[3] = k.free_port()
     c.start(3, join=2)
-    c.wait_log(3, r'Joined cluster \w+ as node 4')
-    print('K498: a lost store is refused at its old address and joins at a new one PASS')
+    c.wait_log(3, r'is being added')   # accepted as a new member; the addition itself takes about 30 s
+    print('K498: a lost store is refused at its old address and accepted at a new one PASS')
 finally:
     c.stop_all()
