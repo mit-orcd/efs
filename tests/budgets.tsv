@@ -251,6 +251,7 @@ python3 scripts/check_include_boundary.py --selftest	30	1	fast suite, 30 s ceili
 python3 tests/faults/harness.py --self-test	30	1	fast suite, 30 s ceiling	test	harness	Fault harness refuses live-cluster and soak ports, /data1 and a used fixture root; kills only its own processes
 python3 tests/test_graph_community_labels.py	30	1	fast suite, 30 s ceiling	test	harness	Code-graph community labels
 python3 tests/test_leader_placement.py	30	1	fast suite, 30 s ceiling	test	mgmt/efs_mgmt	A9: scripts/leader_placement.py parses fixed raft-status output and sums time
+python3 tests/test_k475_silent.py	30	1	fast suite, 30 s ceiling	test	mgmt/efs_mgmt	K475: silent voters in status and the leader log
 python3 tests/test_env_removed.py	30	1	fast suite, 30 s ceiling	test	common	A6: a removed setting that is still set stops efsd and efs-fuse
 python3 tests/test_cli_surface.py	30	1	fast suite, 30 s ceiling	test	mgmt/efs_mgmt	F2-F5: the efs-mgmt help and dispatcher name the same commands
 python3 tests/test_cli_docs.py	30	1	fast suite, 30 s ceiling	test	docs	The CLI help and the user docs name the same surface

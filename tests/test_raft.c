@@ -5481,10 +5481,128 @@ static void test_propose_local_submit_commits(void)
     }
 }
 
+/* K475: the leader's view of a member's progress. The age runs only while the member lacks entries, starts when
+ * it falls behind, restarts on each rise; a new leader has heard nobody; a needed or running image is said. */
+static void k475_ack(struct net *n, uint64_t term, int from, uint64_t match)
+{
+    struct efs_raft_msg m;
+
+    memset(&m, 0, sizeof(m));
+    m.type = EFS_RAFT_MSG_AE_REP; m.from = from; m.to = 0; m.term = term; m.boot_id = 1;
+    m.success = 1; m.vote_granted = 1; m.match_index = match;
+    (void)efs_raft_recv(n->r[0], &m);
+}
+
+static void test_k475_match_age(void)
+{
+    struct net n;
+    struct efs_raft_store *st;
+    struct app app;
+    struct efs_raft_cfg cfg;
+    struct efs_raft_msg m;
+    struct efs_raft_peer_progress pp;
+    uint64_t term, last, idx;
+    int t;
+
+    memset(&n, 0, sizeof(n));
+    memset(&app, 0, sizeof(app));
+    memset(&cfg, 0, sizeof(cfg));
+    n.n = 3;
+    st = efs_raft_mem_create();
+    for (uint64_t i = 1; i <= 10; i++)
+        CHECK(st && st->append(st, i, 1, (const uint8_t *)"A", 1) == EFS_OK, "seed log");
+    CHECK(st->save_hard(st, 1, -1) == EFS_OK, "hard");
+    CHECK(st->save_snap(st, 5, 1) == EFS_OK, "snapshot at 5: log floor 6");
+    cfg.n = 3; cfg.id = 0; cfg.voters = 0x7; cfg.store = st; cfg.store_ctx = st;
+    cfg.send = send_now; cfg.net = &n; cfg.apply = apply_cmd; cfg.app = &app;
+    cfg.snap_open = snap_open; cfg.snap_read = snap_read; cfg.snap_close = snap_close;
+    cfg.snap_chunk = snap_chunk; cfg.election_ticks = 2; cfg.heartbeat_ticks = 1;
+    cfg.boot_id = 1;
+    n.drop[1] = n.drop[2] = 1;
+    n.r[0] = test_raft_new(&cfg);
+    CHECK(n.r[0] != NULL, "leader-to-be");
+    if (!n.r[0]) { efs_raft_mem_free(st); return; }
+    for (t = 0; t < 10; t++)
+        (void)efs_raft_tick(n.r[0]);
+    memset(&m, 0, sizeof(m));
+    m.type = EFS_RAFT_MSG_PREVOTE_REP; m.from = 1; m.to = 0; m.term = 1;
+    m.prev_term = 2; m.vote_granted = 1; m.boot_id = 1;
+    (void)efs_raft_recv(n.r[0], &m);
+    term = 2;
+    memset(&m, 0, sizeof(m));
+    m.type = EFS_RAFT_MSG_VOTE_REP; m.from = 1; m.to = 0; m.term = term;
+    m.vote_granted = 1; m.boot_id = 1;
+    CHECK(efs_raft_recv(n.r[0], &m) == EFS_OK && efs_raft_role(n.r[0]) == EFS_RAFT_LEADER, "elected");
+    CHECK(efs_raft_peer_progress(n.r[0], 2, &pp) == EFS_OK && pp.ack_age == UINT64_MAX &&
+          pp.match_age == UINT64_MAX && pp.image == 0, "a new leader has heard nobody and aged nobody");
+    /* the image states: below the floor and none can be opened: needed; sent: receiving, over chunk replies and
+     * ticks; acknowledged: neither */
+    app.missing_at = 5;
+    memset(&m, 0, sizeof(m));
+    m.type = EFS_RAFT_MSG_AE_REP; m.from = 2; m.to = 0; m.term = term; m.boot_id = 1;
+    m.success = 0; m.match_index = 1;
+    (void)efs_raft_recv(n.r[0], &m);
+    CHECK(efs_raft_peer_progress(n.r[0], 2, &pp) == EFS_OK && pp.next_index < 6 && pp.image == 1,
+          "below the log floor, no image sent yet");
+    app.missing_at = 0;
+    for (t = 0; t < 3; t++)
+        (void)efs_raft_tick(n.r[0]);
+    CHECK(efs_raft_peer_progress(n.r[0], 2, &pp) == EFS_OK && pp.image == 2 && pp.ack_age == UINT64_MAX,
+          "image sent: receiving, though no append was answered");
+    /* no image ack for longer than the bound: the age says so; an ack that moves the image restarts it */
+    for (t = 0; t < 500; t++) {
+        (void)efs_raft_tick(n.r[0]);
+        k475_ack(&n, term, 1, 11);
+    }
+    CHECK(efs_raft_peer_progress(n.r[0], 2, &pp) == EFS_OK && pp.image == 2 && pp.match_age >= 400 &&
+          pp.match_age != UINT64_MAX, "a stalled transfer ages");
+    memset(&m, 0, sizeof(m));
+    m.type = EFS_RAFT_MSG_SNAP_REP; m.from = 2; m.to = 0; m.term = term; m.boot_id = 1;
+    m.success = 1; m.vote_granted = 1; m.match_index = 5;
+    (void)efs_raft_recv(n.r[0], &m);
+    CHECK(efs_raft_peer_progress(n.r[0], 2, &pp) == EFS_OK && pp.image == 0, "image acknowledged");
+    last = 11; /* its no-op */
+    k475_ack(&n, term, 1, last);
+    k475_ack(&n, term, 2, 8);
+    /* frozen: heartbeats answered, match does not move */
+    for (t = 0; t < 500; t++) {
+        (void)efs_raft_tick(n.r[0]);
+        k475_ack(&n, term, 1, last);
+        k475_ack(&n, term, 2, 8);
+    }
+    CHECK(efs_raft_peer_progress(n.r[0], 2, &pp) == EFS_OK && pp.ack_age == 0 && pp.match_age >= 400 &&
+          pp.match_age != UINT64_MAX, "answering but frozen: ages");
+    CHECK(efs_raft_peer_progress(n.r[0], 1, &pp) == EFS_OK && pp.match_age == UINT64_MAX, "caught up: no age");
+    /* caught up, then idle for long: never ages */
+    k475_ack(&n, term, 2, last);
+    for (t = 0; t < 5000; t++) {
+        (void)efs_raft_tick(n.r[0]);
+        k475_ack(&n, term, 1, last);
+        k475_ack(&n, term, 2, last);
+    }
+    CHECK(efs_raft_peer_progress(n.r[0], 2, &pp) == EFS_OK && pp.match_age == UINT64_MAX, "idle: no age");
+    /* the clock starts when it falls behind, not at its last rise */
+    for (int i = 0; i < 40; i++)
+        CHECK(efs_raft_propose(n.r[0], (const uint8_t *)"B", 1, &idx) == EFS_OK, "propose");
+    (void)efs_raft_tick(n.r[0]);
+    CHECK(efs_raft_peer_progress(n.r[0], 2, &pp) == EFS_OK && pp.match_age <= 1, "just behind: young");
+    /* slow but moving, far behind: never reaches the limit */
+    for (t = 0; t < 2000; t++) {
+        (void)efs_raft_tick(n.r[0]);
+        k475_ack(&n, term, 1, last + 40);
+        if (t % 100 == 0)
+            k475_ack(&n, term, 2, last + 1 + (uint64_t)t / 100);
+        CHECK(efs_raft_peer_progress(n.r[0], 2, &pp) == EFS_OK && pp.match_age < 400, "slow: not stuck");
+    }
+    efs_raft_free(n.r[0]);
+    efs_raft_mem_free(st);
+}
+
 int main(int argc, char **argv)
 {
     run_init(argc, argv);
     RUN(test_propose_local_submit_commits);
+    RUN(test_k475_match_age);
 #if EFS_FAULTS
     RUN(test_k389_ceiling_holds_second);
     RUN(test_k389_cap_index_one_refused);

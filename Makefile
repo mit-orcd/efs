@@ -725,6 +725,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_k381_stage_hint_unhosted.py
 	python3 tests/test_graph_community_labels.py
 	python3 tests/test_leader_placement.py
+	python3 tests/test_k475_silent.py
 	python3 tests/csrc.py
 	python3 tests/test_env_removed.py
 	python3 tests/test_cli_surface.py
