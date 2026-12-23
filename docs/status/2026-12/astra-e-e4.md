@@ -37,9 +37,26 @@ shared holds were released. Evidence SHA-256:
 - `boundaries.jsonl` `c9b890f78dae87485541c8205fda8b33972f38d19292a799f0833acc6ed488b8`
 - `stop.log` `ab68d967351bd081fab39cad7217a9174df88de5f95ae62cda6e5a6ea94c0733`
 
-The three transfer operations returned identical byte counts. Their source
-files already differed because the preceding writable map succeeded on
-XFS and failed with `ENODEV` on EFS.
+EFS returned `ENODEV` for all `MAP_SHARED` mappings in the table. The
+writable mappings and `msync` succeeded on XFS.
+
+The transfer rows use a separate rerun after the mapping checks. Each call
+had its own fresh 64 KiB source pair. A second process independently opened
+and hashed both inputs before each transfer and both sources and destinations
+afterward. The sources matched the seed before and after the transfers, and
+the destinations matched the SHA-256 of the expected source prefix.
+
+The rerun used `/e4/transfer-5478` via
+`/data1/efs/mounts/astra-e-e4-5478` and the XFS baseline
+`/data1/efs/runs/astra-e-e4-5478/local`. All three E0 TCP endpoints
+were reachable before the rerun. The fresh client stopped with status 0
+and both grants were released. The original evidence remains at the paths
+above. Rerun evidence SHA-256 on `fstor007`:
+
+- `/data1/efs/runs/astra-e-e4-5478/e4.py` `29d21baee65c8baa0beade2a5b4a700140d76a24d4c87132bd5260db98479ad1`
+- `~/orcd/scratch/efs/astra-e-e4-5478/mount.log` `f6ebabef48756cf0c1336e91e2b16b1e5ec0793b6b67177f942853dc263d26c4`
+- `~/orcd/scratch/efs/astra-e-e4-5478/results.log` `4f26f67a20abff2fbaeab64b152ac7ac5d4cb5db1967a91f479eaedad490f314`
+- `~/orcd/scratch/efs/astra-e-e4-5478/stop.log` `46b0c131a75a5f63ea524be328651c8321f382b616190e5525acf5302365043b`
 
 | Check | Exact call | EFS value, errno and SHA-256 | Local value, errno and SHA-256 | Same or different |
 | --- | --- | --- | --- | --- |
@@ -2140,8 +2157,8 @@ XFS and failed with `ENODEV` on EFS.
 | Mapped write | `mmap(NULL, 1048576, PROT_READ\|PROT_WRITE, MAP_SHARED, fd, 0); store M at 0; msync(addr, length, MS_SYNC)` | `{"mmap": [-1, 19], "msync": "NOTRUN (mmap failed)"}`, `a84bf5d5eeb16929687a49a7fd09db3b3213a0c14fa3a1b33d288855d8f82351` | `{"mmap": [0, 0], "msync": [0, 0]}`, `98be60f5e35d2e0d005f9b0eb304a893a8d88cb42ef6a6224ed1a057d4ab863c` | Different |
 | Mapped read | `mmap(NULL, 268435456, PROT_READ, MAP_SHARED, fd, 0); hash mapping` | `{"mmap": [-1, 19]}`, `b92747d23111ddac4420692a1b1fe5f6bffef4e7f61907bb72f37e1957a58fc0` | `{"mmap": [0, 0], "mapped SHA-256": "26314f583e931767bf82000bb95e6f8b811f1cc9d4c82c06b2cca24b7e3bd4d8"}`, `b92747d23111ddac4420692a1b1fe5f6bffef4e7f61907bb72f37e1957a58fc0` | Different |
 | Mapped write | `mmap(NULL, 268435456, PROT_READ\|PROT_WRITE, MAP_SHARED, fd, 0); store M at 0; msync(addr, length, MS_SYNC)` | `{"mmap": [-1, 19], "msync": "NOTRUN (mmap failed)"}`, `b92747d23111ddac4420692a1b1fe5f6bffef4e7f61907bb72f37e1957a58fc0` | `{"mmap": [0, 0], "msync": [0, 0]}`, `435ee4f8fefe106ebeecf55bbb58be87e524be5d1f02e4610811477bbb3be65a` | Different |
-| sendfile | `sendfile(dst, src, &0, 65536)` | `[65536, 0]`, `1be08f85ac64b7eaea91132afde9af28fd2679a6c2109b302f83b92d212287d8`, `9ec7d9b43a701d67496a0c66c5795160aacbb5ee6ca124c63a5c17f364f81ad5` | `[65536, 0]`, `0aa372bd5ef35c6b8b8569be26b9ff1890918a0ad557802b072abd0228c0c1ae`, `0b748f6875ada7cf7482e218abd62d387afdc4b799438189aa5e2ed42a947abb` | Different |
-| copy_file_range | `copy_file_range(src, NULL, dst, NULL, 65536, 0)` | `[65536, 0]`, `1be08f85ac64b7eaea91132afde9af28fd2679a6c2109b302f83b92d212287d8`, `9ec7d9b43a701d67496a0c66c5795160aacbb5ee6ca124c63a5c17f364f81ad5` | `[65536, 0]`, `0aa372bd5ef35c6b8b8569be26b9ff1890918a0ad557802b072abd0228c0c1ae`, `0b748f6875ada7cf7482e218abd62d387afdc4b799438189aa5e2ed42a947abb` | Different |
-| splice | `splice(src, NULL, pipe_w, NULL, 4096, 0); splice(pipe_r, NULL, dst, NULL, n, 0)` | `[[4096, 0], [4096, 0]]`, `1be08f85ac64b7eaea91132afde9af28fd2679a6c2109b302f83b92d212287d8`, `33599db7fec5cc121ce0232c10fadf5e21cfaec35bfad894f4f268c089b4e766` | `[[4096, 0], [4096, 0]]`, `0aa372bd5ef35c6b8b8569be26b9ff1890918a0ad557802b072abd0228c0c1ae`, `61f920cb99822eabcb7849e0251769cd2989eac70f4d3927918b1618114c6a0f` | Different |
+| sendfile | `sendfile(dst, src, &0, 65536)` | `[65536, 0]`, `cf95baf12e4da5aa670972315629f68a6977fc396088ec69f2cc0f5eb459b90a`, `cf95baf12e4da5aa670972315629f68a6977fc396088ec69f2cc0f5eb459b90a` | `[65536, 0]`, `cf95baf12e4da5aa670972315629f68a6977fc396088ec69f2cc0f5eb459b90a`, `cf95baf12e4da5aa670972315629f68a6977fc396088ec69f2cc0f5eb459b90a` | Same |
+| copy_file_range | `copy_file_range(src, NULL, dst, NULL, 65536, 0)` | `[65536, 0]`, `cf95baf12e4da5aa670972315629f68a6977fc396088ec69f2cc0f5eb459b90a`, `cf95baf12e4da5aa670972315629f68a6977fc396088ec69f2cc0f5eb459b90a` | `[65536, 0]`, `cf95baf12e4da5aa670972315629f68a6977fc396088ec69f2cc0f5eb459b90a`, `cf95baf12e4da5aa670972315629f68a6977fc396088ec69f2cc0f5eb459b90a` | Same |
+| splice | `splice(src, NULL, pipe_w, NULL, 4096, 0); splice(pipe_r, NULL, dst, NULL, n, 0)` | `[[4096, 0], [4096, 0]]`, `cf95baf12e4da5aa670972315629f68a6977fc396088ec69f2cc0f5eb459b90a`, `0b215e6cf217ab92ce34483b42f5a2cf197622461dee60b02524046274f298df` | `[[4096, 0], [4096, 0]]`, `cf95baf12e4da5aa670972315629f68a6977fc396088ec69f2cc0f5eb459b90a`, `0b215e6cf217ab92ce34483b42f5a2cf197622461dee60b02524046274f298df` | Same |
 
-2100 checks. 2074 same and 26 different.
+2100 checks. 2077 same and 23 different.
