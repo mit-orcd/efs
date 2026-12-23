@@ -76,6 +76,8 @@ class Daemon:
         if record_park:
             env['EFS_FAULT_SHUTDOWN_RECORD_PARK'] = record_park
         self.log = (store/'log/efsd.log').open('a')
+        if not (store/'mdraft/identity.bin').exists():  # K498: a new cluster is made once
+            subprocess.run([str(binary), '--init-cluster', f'127.0.0.1:{self.port}', str(store)], env=env, check=True)
         self.proc = subprocess.Popen(
             [str(binary), f'127.0.0.1:{self.port}', str(store), '--discovery-port', '0'],
             cwd=root, env=env, stdout=self.log,
