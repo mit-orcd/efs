@@ -7,7 +7,9 @@
  *  2. the last import batch is durable when the chunk is acked, even under the
  *     pump's KV WAL hold (the ack saves the Raft snapshot record at once);
  *  3. an import cancelled while its open runs leaves import_block clear;
- *  4. the pass waits out a running apply (h->mu) before it exports. */
+ *  4. the pass waits out a running apply (h->mu) before it exports;
+ *  5. K468: a group this member leads keeps its leader and term across the
+ *     final chunk, whose flush to disk outlasts an election timeout. */
 #include "../src/server/raft_host.c"
 #include "efs/kv_lsm.h"
 #include "test_tmpdir.h"
@@ -246,11 +248,89 @@ static void test_cancel_during_open_clears_block(void)
     fixture_free(&f);
 }
 
+/* K468: group 1 as three real raft members over memory stores, member 0 being this
+ * one. Its pump is this thread: it runs both group 1 and host_snap_chunk. A flush of
+ * the image file made on the pump takes PART_FSYNC_TICKS of everyone else's time
+ * (4.8 s of 5 ms ticks, as measured), in which member 0 neither sends nor hears. */
+#define PART_FSYNC_TICKS 960
+static struct efs_raft *peer[3];
+static int on_pump, pump_stuck;
+
+static int peer_send(void *net, const struct efs_raft_msg *m)
+{
+    (void)net;
+    if (!(pump_stuck && (m->to == 0 || m->from == 0)))
+        (void)efs_raft_recv(peer[m->to], m);
+    return 0;
+}
+static int peer_apply(void *app, uint64_t index, uint64_t term, const uint8_t *cmd, uint32_t len)
+{
+    (void)app; (void)index; (void)term; (void)cmd; (void)len;
+    return EFS_OK;
+}
+int __real_fsync(int);
+int __wrap_fsync(int fd)
+{
+    if (on_pump) {
+        on_pump = 0;
+        pump_stuck = 1;
+        for (int t = 0; t < PART_FSYNC_TICKS; t++) {
+            (void)efs_raft_tick(peer[1]);
+            (void)efs_raft_tick(peer[2]);
+        }
+        pump_stuck = 0;
+    }
+    return __real_fsync(fd);
+}
+
+static void test_led_group_keeps_its_leader(void)
+{
+    struct efs_raft_store *st[3];
+    struct efs_raft_cfg cfg = {.n = 3, .send = peer_send, .apply = peer_apply, .heartbeat_ticks = 20};
+    struct fixture f;
+    uint64_t term;
+    int rc;
+
+    for (int i = 0; i < 3; i++) {
+        CHECK((st[i] = efs_raft_mem_create()) != NULL, "store");
+        cfg.id = i;
+        cfg.group = 1;
+        cfg.store = st[i];
+        cfg.store_ctx = st[i];
+        cfg.election_ticks = (uint32_t)(HOST_ELECT_BASE * (i + 1)); /* member 0 campaigns first */
+        CHECK((peer[i] = efs_raft_new(&cfg)) != NULL, "raft");
+    }
+    for (int t = 0; t < 10 * HOST_ELECT_BASE && efs_raft_role(peer[0]) != EFS_RAFT_LEADER; t++)
+        for (int i = 0; i < 3; i++)
+            (void)efs_raft_tick(peer[i]);
+    CHECK(efs_raft_role(peer[0]) == EFS_RAFT_LEADER, "this member leads group 1");
+    term = efs_raft_term(peer[0]);
+
+    fixture_make(&f);
+    on_pump = 1;
+    rc = send_chunk(&f);            /* the final chunk, on the pump */
+    on_pump = 0;
+    CHECK(rc == EFS_ERR_BUSY, "the final chunk queues the import");
+    host_snap_import_pass(f.h);     /* the import thread: the pump keeps running */
+    for (int t = 0; t < 2 * HOST_ELECT_BASE; t++)
+        for (int i = 0; i < 3; i++)
+            (void)efs_raft_tick(peer[i]);
+    CHECK(efs_raft_role(peer[0]) == EFS_RAFT_LEADER && efs_raft_term(peer[0]) == term,
+          "the group this member leads keeps its leader across the final chunk");
+    CHECK(drive(&f, 8) == EFS_OK && converged(&f), "the import converges");
+    fixture_free(&f);
+    for (int i = 0; i < 3; i++) {
+        efs_raft_free(peer[i]);
+        efs_raft_mem_free(st[i]);
+    }
+}
+
 int main(void)
 {
     test_failed_importer_is_discarded();
     test_last_batch_durable_under_hold();
     test_cancel_during_open_clears_block();
+    test_led_group_keeps_its_leader();
     printf("PASS snapshot import host path: failed importer discarded, last batch durable, cancel clears the block\n");
     return 0;
 }
