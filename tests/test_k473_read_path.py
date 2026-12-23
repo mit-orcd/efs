@@ -196,10 +196,11 @@ entry = r'''
 #include <unistd.h>
 #define CS 4096u
 struct writer { struct { struct efs_dirty_ranges bytes; } ranges; };
-struct dcache_ent { struct writer *writer; uint8_t *data; uint32_t len; int have_base, dirty, pin_held, stalled;
-    uint8_t nrange; uint32_t roff[4], rlen[4]; uint64_t base_gen, object_gen, object_seq, committed_object, committed_seq; };
+struct dcache_ent { struct writer *writer; efs_ino_t ino; uint32_t ci; uint8_t *data; uint32_t len; int have_base, dirty, pin_held, stalled;
+    uint64_t *own; uint8_t cut, taken_back; uint32_t snapshots, wend;
+    uint64_t base_gen, body_gen, body_base, object_gen, object_seq, committed_object, committed_seq, snap_seq; };
 static int efs_writer_state_owned(const struct writer *w) { return w != NULL; }
-static uint8_t body[CS]; static struct dcache_ent ent; static pthread_mutex_t slot = PTHREAD_MUTEX_INITIALIZER;
+static uint8_t body[CS]; static uint64_t own[CS / 64]; static struct dcache_ent ent; static pthread_mutex_t slot = PTHREAD_MUTEX_INITIALIZER;
 static uint32_t data_chunk_size(void) { return CS; }
 static uint64_t row_gen = 5;
 static uint64_t export_chunk_gen_of(efs_ino_t i, uint32_t c) { (void)i; (void)c; return row_gen; }
@@ -209,13 +210,17 @@ static pthread_mutex_t *dcache_mu(uint32_t s) { (void)s; return &slot; }
 static struct dcache_ent *dcache_find(uint32_t s, efs_ino_t i, uint32_t c) { (void)s; (void)i; (void)c; return &ent; }
 uint64_t efs_net_deadline_ms(void) { return 0; }
 void efs_buf_pressure_progress(void) {}
-''' + ''.join(fn(write, sig) for sig in ('static int dcache_range_covered(', 'static int dcache_unpublished(',
+int efs_client_any_lost(void) { return 0; }
+uint64_t efs_client_lost_byte(efs_ino_t i) { (void)i; return UINT64_MAX; }
+/* [0, n) is what this mount wrote */
+static void owns(uint32_t n) { memset(own, 0, sizeof(own)); for (uint32_t i = 0; i < n; i++) own[i / 64] |= 1ull << (i % 64); }
+''' + ''.join(fn(write, sig) for sig in ('static int dcache_run(', 'static int dcache_range_covered(', 'static int dcache_unpublished(',
         'static int dcache_image_current(', 'static int dcache_look(', 'int efs_dcache_copy(',
         'int efs_dcache_probe_mark(', 'int efs_dcache_copy_unpub(', 'int efs_dcache_overlay(')) + fn(read, 'static int read_wait_misses(') + r'''
 static int stop;
 /* The bytes this mount wrote: one generation per store, [0, n) of the chunk. */
 static void store(uint8_t gen, uint32_t n) { pthread_mutex_lock(&slot); memset(body, gen, n); ent.dirty = 1; ent.pin_held = 1;
-    ent.nrange = 1; ent.roff[0] = 0; ent.rlen[0] = n; pthread_mutex_unlock(&slot); }
+    owns(n); pthread_mutex_unlock(&slot); }
 static void take(void) { pthread_mutex_lock(&slot); put_win_open(1, 0, 1); ent.dirty = 0; pthread_mutex_unlock(&slot); }
 static void fail(void) { pthread_mutex_lock(&slot); ent.dirty = 1; pthread_mutex_unlock(&slot); put_win_close(1, 0); }
 /* A read of [0, CS): the wait, the entry, else the fetched base (1s) under the entry's ranges. */
@@ -228,7 +233,7 @@ static void *put_thread(void *a) { (void)a; for (unsigned n = 0; !__atomic_load_
 static void *overlap_thread(void *a) { (void)a; take(); while (!__atomic_load_n(&stop, __ATOMIC_ACQUIRE)) {
     usleep(1000); take(); put_win_close(1, 0); } put_win_close(1, 0); return NULL; }
 int main(void) {
-    uint8_t out[CS]; ent.data = body; ent.len = CS; ent.base_gen = 4;
+    uint8_t out[CS]; ent.own = own; ent.data = body; ent.len = CS; ent.base_gen = 4;
     /* a part of the chunk is held; its PUT fails: the fetched base with those bytes over it */
     store(9, CS / 4); take(); fail(); rd(out); assert(out[0] == 9 && out[CS / 4 - 1] == 9 && out[CS / 4] == 1);
     /* another flusher takes the entry again before the second look */
@@ -236,7 +241,7 @@ int main(void) {
     efs_dcache_overlay(1, 0, out, CS); assert(out[0] == 9 && out[CS / 4] == 1); put_win_close(1, 0);
     /* a whole chunk overwritten (have_base), its PUT in flight, no map row: the look serves it, copy_unpub does not */
     memset(body, 7, CS); ent.have_base = 1; ent.base_gen = EFS_CHUNK_BASE_UNCOND; ent.dirty = 0; ent.pin_held = 1;
-    ent.nrange = 1; ent.roff[0] = 0; ent.rlen[0] = CS; row_gen = 0; put_win_open(1, 0, 1);
+    owns(CS); row_gen = 0; put_win_open(1, 0, 1);
     assert(efs_dcache_copy_unpub(1, 0, 0, out, CS)); assert(!efs_dcache_copy(1, 0, 0, out, CS) && out[CS - 1] == 7);
     put_win_close(1, 0); ent.have_base = 0; ent.base_gen = 4; row_gen = 5;
     /* a part of the chunk, overwritten under windows that always overlap: a wait for every open window ends BUSY, the
@@ -308,6 +313,10 @@ struct efs_client g_client;
 static __thread int t_reader_fetch;
 static int land_in_pull;
 uint64_t efs_net_deadline_ms(void){return 0;}
+/* K485's refresh of this mount's own row: none here (len is not a chunk). */
+static uint32_t data_chunk_size(void){return 4096;}
+int efs_client_row_refresh(efs_ino_t i,uint32_t c,struct efs_chunk_entry*m){(void)i;(void)c;(void)m;return 0;}
+static int fetch_mapping(efs_ino_t i,uint32_t c,uint8_t*b,uint32_t n,const struct efs_chunk_entry*e,int p){(void)i;(void)c;(void)b;(void)n;(void)e;(void)p;return EFS_ERR_NOT_FOUND;}
 void efs_buf_pressure_progress(void){}
 int efs_export_get_chunk(struct efs_export*e,efs_ino_t i,uint32_t c,struct efs_chunk_entry*o){(void)e;(void)i;(void)c;(void)o;return -1;}
 int efs_client_pull_chunks_range_absent(efs_ino_t i,uint32_t a,uint32_t b,uint8_t*absent){(void)b;*absent=1;if(land_in_pull)put_win_close(i,a);return EFS_OK;}

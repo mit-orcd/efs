@@ -1908,7 +1908,7 @@ static void chunk_get_local(struct chunk_get_job *job, const uint8_t *aside, uin
         job->rc = EFS_ERR_NOT_FOUND;
         if (acq == 1)
             rdcache_cancel(job->ino, job->ci);
-        return NULL;
+        return;
     }
     if (!job->have_ce) {
         /* A hole inside the file: no row after the batch's layout pull.
