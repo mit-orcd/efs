@@ -533,7 +533,7 @@ Historical October 22 legend (retained):
 | K407 | a member that cannot open or read its metadata store's MANIFEST starts as an empty store and unlinks every segment file | metadata store start-up (src/kv/kv_lsm.c), stored data | VERIFIED | yes | [K407](k/K407.md) |
 | K408 | 24 timed waits build their deadline from CLOCK_REALTIME, so a wall-clock step shortens or lengthens them | member and client timed waits (pthread_cond_timedwait on default condition variables), timeouts | OPEN | no | [K408](k/K408.md) |
 | K409 | with marks pending for a member that stays down, the rebuild scan reaches a returned member's marks only after up to M/1,024 seconds | Server rebuild, scan order (raft_host.c host_rebuild_pass/dg_one); related to K358 (rate) and K378 (retry on return) | OPEN | no | [K409](k/K409.md) |
-| K410 | utimensat() on a file under write can wait 76.7 s with no deadline and then return EBUSY (K128's forced worst case) | client, utimens beside a writer; wait without a deadline | OPEN | no | [K410](k/K410.md) |
+| K410 | utimensat() on a file under write can wait 76.7 s with no deadline and then return EBUSY (K128's forced worst case) | client, utimens beside a writer; wait without a deadline | FIXED | no | [K410](k/K410.md) |
 | K411 | efs-kv-bench's efsd-model phase fails efs_kv_lsm_view_pin with -13 (busy) in about half of the smoke runs, on devel and train 1 | metadata key-value store; view pin under contention; make test flake | VERIFIED | no | [K411](k/K411.md) |
 | K412 | ftruncate() to the file's current size returns 0 but leaves st_mtime and st_ctime unchanged (Linux advances both) | client truncate; file times; member-stamped times (K376, times-fix) | OPEN | no | [K412](k/K412.md) |
 | K413 | write() or fsync() returns ENOSPC after three placements were refused as full, while an untried member still has room | client placement; capacity | OPEN | no | [K413](k/K413.md) |
@@ -585,7 +585,7 @@ Historical October 22 legend (retained):
 | K459 | after a give-up past the published size of a growing file, fsync() goes on returning EIO after the kept bytes were stored | client, write-back error state after a give-up | FIXED | no | [K459](k/K459.md) |
 | K460 | one mount keeps 14 to 62 connections to each member, so 66 to 290 mounts fill a member's 4,096 | client connection pool (src/client/node_cache.c) | OPEN | no | [K460](k/K460.md) |
 | K461 | a new leader without a file for its snapshot point can prepare a full image again and again while writes go on, and send none | Raft snapshot export | OPEN | no | [K461](k/K461.md) |
-| K462 | new files of one directory use only some of a member's drives (one of 4, 7 of 14) until those are 64 MiB ahead | storage engine, choice of the drive for a new fragment | OPEN | no | [K462](k/K462.md) |
+| K462 | new files of one directory use only some of a member's drives (one of 4, 7 of 14) until those are 64 MiB ahead | storage engine, choice of the drive for a new fragment | FIXED | no | [K462](k/K462.md) |
 | K463 | the metadata store's block cache has no bound for the whole store, only one per segment | metadata store, memory | OPEN | no | [K463](k/K463.md) |
 | K464 | the degraded total printed at unmount leaves out the chunks that fsync() marked, so it can say 0 while data is on two of three members | client diagnostics, unmount line | OPEN | no | [K464](k/K464.md) |
 | K465 | open() returns EIO after 16 tries of the name lookup while the metadata group only answers BUSY; the end is a number of tries, not 30 s without progress | client, metadata read retries | OPEN | no | [K465](k/K465.md) |
@@ -595,7 +595,7 @@ Historical October 22 legend (retained):
 | K469 | a metadata snapshot image has no checksum over its rows: a changed bit in a value is installed on the receiving member without an error | Raft snapshot transfer and import | OPEN | no | [K469](k/K469.md) |
 | K470 | open(O_CREAT/O_EXCL) creates the file and then returns EBUSY without a log line when a later step of the open gets no answer | FUSE client, create and open | OPEN | no | [K470](k/K470.md) |
 | K471 | two packer jobs write the pause after a failed copy without an atomic | Member daemon, packer | FIXED | no | [K471](k/K471.md) |
-| K472 | stat() or open() that waits for another mount returns EINTR when the program gets an ordinary signal | FUSE client, metadata reads and open | OPEN | no | [K472](k/K472.md) |
+| K472 | stat() or open() that waits for another mount returns EINTR when the program gets an ordinary signal | FUSE client, metadata reads and open | FIXED | no | [K472](k/K472.md) |
 | K473 | read() can return EIO beside a write to the same bytes, although both copies are whole | FUSE client, read path | OPEN | yes | [K473](k/K473.md) |
 | K474 | after a failed read of the old chunk, 33 small separate write() calls can store zeros over its other bytes; fsync() returns 0 | FUSE client, write cache; silent loss | OPEN | yes | [K474](k/K474.md) |
 | K475 | a member whose drive hangs is not reported: no log line on it or on the leader, only a rising number in raft-status | Server, operator's view | OPEN | yes | [K475](k/K475.md) |
@@ -631,8 +631,9 @@ Historical October 22 legend (retained):
 | K505 | a read looks for a fragment on one drive after the other when its first guess is wrong: the cost grows with the number of drives | storage engine, read path, performance | OPEN | no | [K505](k/K505.md) |
 | K506 | the metadata store's files have no checksum over their rows: a bit that changes on the drive is read back as metadata without an error | metadata store, data integrity | OPEN | no | [K506](k/K506.md) |
 | K507 | a member with a damaged metadata block records a committed change as refused while the other members carry it out | metadata store, data integrity | OPEN | no | [K507](k/K507.md) |
+| K508 | a full-chunk write() over existing data leaves zeros in the file when an earlier write() of the same file was given up | client, write-back after an error | OPEN | no | [K508](k/K508.md) |
 
-Current counts: 44 FIXED / 248 VERIFIED / 27 VERIFY / 17 CLOSED / 9 DECIDED / 162 OPEN (507 rows).
+Current counts: 47 FIXED / 248 VERIFIED / 27 VERIFY / 17 CLOSED / 9 DECIDED / 160 OPEN (508 rows).
 <!-- K-REGISTER:END -->
 
 

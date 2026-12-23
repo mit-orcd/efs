@@ -180,4 +180,5 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K505](k/K505.md) | OPEN | no | fable, Dec 22 | a read's search over a server's drives grows with their number |
 | [K506](k/K506.md) | OPEN | no | fable, Dec 22 | metadata rows on the drive have no checksum |
 | [K507](k/K507.md) | OPEN | no | fable, Dec 22 | a damaged metadata block on one member turns a committed change into a refusal there |
+| [K508](k/K508.md) | OPEN | no | fable, Dec 22 | zeros in place of old data after a given-up write() |
 | [K262](k/K262.md) | OPEN | yes | fable, Dec 23 | A read() beside writes of the same mount returns two versions in some runs; reopened. |
