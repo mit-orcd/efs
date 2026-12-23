@@ -2192,6 +2192,8 @@ test-slow: all $(TEST_SPECIAL_BINS) test-fault-units
 	python3 tests/test_w159_apply_wait.py
 	python3 tests/posix/posix_expiry.py --private
 	python3 tests/test_k22_snapshot_import.py
+	python3 tests/test_k507_damaged_member.py
+	python3 tests/test_k507_damaged_member.py live
 # K416: the fault-build units and harnesses. Its own fault libefs.a in FAULT_UNITS_DIR, never the plain $(LIB), so
 # a case behind EFS_FAULTS cannot be skipped silently. FAULT_UNITS_DIR and FAULT_UNITS_EXTRA (e.g. -fsanitize=thread,
 # with its own LDFLAGS and a separate dir) give the tsan run. The target needs EFS_STORE_ROOT (the run's store

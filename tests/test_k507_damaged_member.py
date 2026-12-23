@@ -3,7 +3,7 @@
 
 Files are created until node 3 has written segments. The data blocks of its segments are overwritten (index and
 footer stay, so the store still opens): with node 3 stopped and then started again, so it meets the damage while
-starting, or with K507_LIVE=1 under the running node 3, so it meets it while applying. Removing the old files makes
+starting, or with the argument "live" under the running node 3, so it meets it while applying. Removing the old files makes
 every member read their rows. Node 3 must halt the group, say so in raft-status, and nothing else may
 change: the other two serve every call and hold the same keys.
 """
@@ -17,7 +17,7 @@ for b in (EFSD, MGMT):
     if not b.exists():
         sys.exit(f'{b} missing: run make first')
 FILES = int(os.environ.get('K507_FILES', '30000'))
-LIVE = os.environ.get('K507_LIVE') == '1'
+LIVE = sys.argv[1:] == ['live']
 
 work = Path(tempfile.mkdtemp(prefix='efs-k507-', dir=os.environ.get('TMPDIR')))
 env = dict(os.environ)
