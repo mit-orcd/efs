@@ -29,6 +29,10 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+## D194 (Dec 23, 2026): K508 moves to 1.2
+
+The user, typed in the coordinator's session: "yes, move to 1.2", after the coordinator's report that [K508](k/K508.md) (zeros over another mount's bytes after a given-up write) looks unlikely in normal use. It no longer holds 1.0.1; it stays a defect to be fixed. Two source questions are still being answered; if one shows a real event that leads there, it is put to the user again before 1.0.1 is cut.
+
 ## D193 (Dec 23, 2026): Astra does verify work again, and only that
 
 The user, typed in fable's session and passed on by fable: "yes, verify work for astra, astra is started, it will pick up the work once it's in the efs tracker. lets make sure, we aren't blocking testing by blocking 4 nodes for medium orcd clusters, that we may not need at this moment", then "maybe the tracker needs some fine tuning around hosts... medium clusters we only need sometimes". It lifts [D185](#d185--astra-is-wound-down-the-tech-lead-builds-the-client-improvements-and-extracts-the-metadata-database-user-dec-22) for verify work; the client and metadata work stays with the tech lead.
