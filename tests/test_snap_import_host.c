@@ -9,7 +9,9 @@
  *  3. an import cancelled while its open runs leaves import_block clear;
  *  4. the pass waits out a running apply (h->mu) before it exports;
  *  5. K468: a group this member leads keeps its leader and term across the
- *     final chunk, whose flush to disk outlasts an election timeout. */
+ *     final chunk, whose flush to disk outlasts an election timeout;
+ *  6. K468: a job whose flush fails late, after a cancel and a new image at the same
+ *     index, touches neither the new file nor its state. */
 #include "../src/server/raft_host.c"
 #include "efs/kv_lsm.h"
 #include "test_tmpdir.h"
@@ -279,8 +281,17 @@ static int is_part(int fd)
     n = readlink(link, to, sizeof(to));
     return n > 5 && memcmp(to + n - 5, ".part", 5) == 0;
 }
+static void (*in_job_flush)(void);        /* case 6: runs inside the job's flush, which then fails */
 int __wrap_fsync(int fd)
 {
+    if (in_job_flush && !on_pump && is_part(fd)) {
+        void (*hook)(void) = in_job_flush;
+
+        in_job_flush = NULL;
+        hook();
+        errno = EIO;
+        return -1;
+    }
     if (flush_host && !on_pump && is_part(fd)) {
         pthread_mutex_t *mu[2] = {&flush_host->mu, &flush_host->snap_mu};
 
@@ -345,6 +356,42 @@ __attribute__((unused)) static void test_led_group_keeps_its_leader(void)
     }
 }
 
+/* K468: a new image while the job flushes the old one. */
+static struct fixture *late;
+
+static void new_image_during_flush(void)
+{
+    struct host_group *g = &late->h->g[0];
+    struct stat before, after;
+
+    CHECK(stat(g->import_path, &before) == 0, "the image is there");
+    /* a leader's next image: refused before it opens anything */
+    CHECK(host_snap_chunk(g, INCL + 1, 1, 0, late->img, 100, 0) == EFS_ERR_AGAIN, "refused while the job runs");
+    CHECK(stat(g->import_path, &after) == 0 && after.st_ino == before.st_ino && after.st_size == before.st_size,
+          "the image being imported is untouched");
+    /* only a direct caller can cancel a running job; the same index then reuses the path */
+    snap_import_cancel(late->h, g);
+    CHECK(send_chunk(late) == EFS_ERR_BUSY, "the same index is queued again");
+}
+
+__attribute__((unused)) static void test_late_flush_failure_spares_the_new_image(void)
+{
+    struct fixture f;
+    struct host_group *g;
+
+    fixture_make(&f);
+    g = &f.h->g[0];
+    CHECK(send_chunk(&f) == EFS_ERR_BUSY, "queued");
+    late = &f;
+    in_job_flush = new_image_during_flush;
+    host_snap_import_pass(f.h);     /* the old job: its flush fails late */
+    CHECK(!in_job_flush, "the job flushes the image");
+    CHECK(g->import_state == SNAP_IMP_QUEUED, "the old job's failure is not the new image's");
+    CHECK(access(g->import_path, F_OK) == 0, "the old job leaves the new file's name");
+    CHECK(drive(&f, 8) == EFS_OK && converged(&f), "the new image converges");
+    fixture_free(&f);
+}
+
 int main(void)
 {
     test_failed_importer_is_discarded();
@@ -352,6 +399,7 @@ int main(void)
     test_cancel_during_open_clears_block();
 #ifndef main /* the pump test includes this file and wraps the raft calls a real group needs */
     test_led_group_keeps_its_leader();
+    test_late_flush_failure_spares_the_new_image();
 #endif
     printf("PASS snapshot import host path: failed importer discarded, last batch durable, cancel clears the block\n");
     return 0;
