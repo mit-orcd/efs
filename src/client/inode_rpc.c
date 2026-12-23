@@ -997,8 +997,14 @@ static struct efs_conn *rpc_paced_conn(uint32_t shard, efs_node_id_t *target,
         int full = 0;
         for (int rid = 0; rid < n && rid < EFS_RAFT_MAX_PEERS; rid++)
             full |= (voters & (1u << rid)) && efs_client_node_full_unheld((efs_node_id_t)(rid + 1));
-        if (!full || rpc_writer_retry_pause(attempt) != EFS_OK)
+        if (!full)
             return NULL;
+        if (*target) { /* the hinted member gave none: walk the other voters at once */
+            skip = *target;
+            *target = 0;
+        } else if (rpc_writer_retry_pause(attempt) != EFS_OK) {
+            return NULL;
+        }
     }
 }
 /* A NOT_PRIMARY without a hint (a stopping member, an election): the next pick skips the refuser and
@@ -2451,10 +2457,14 @@ retry:
     int prof = rpc_prof_enabled();
     unsigned long long t0 = prof ? rpc_prof_now_us() : 0;
     efs_node_id_t none = 0; /* a read: any live voter, never a hint */
+    uint64_t asked = efs_wait_now_ms();
     conn = rpc_paced_conn(shard, &none, skip, &nid);
     unsigned long long t1 = prof ? rpc_prof_now_us() : 0;
-    if (!conn)
+    if (!conn) {
+        if (efs_wait_now_ms() - asked >= 5000) /* it paced through every voter: no second round of that */
+            return EFS_ERR_NET;
         goto transport_retry;
+    }
     if (efs_conn_send_msg(conn, EFS_MSG_INODE_READDIR, &req, sizeof(req)) != 0) {
         efs_client_conn_drop(nid, conn);
         goto transport_retry;

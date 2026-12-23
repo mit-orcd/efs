@@ -7,7 +7,9 @@ two forms, each shown by test_node_waiter_cut.py dial_closed_once on that tree's
   head: the closed dial sets the full state, every call without a held conn gets NULL, undialled, until the
         background probe is answered (one a second), 1000 ms here.
 EXPECT in both: each call, and the next one at once, succeeds; head within the pauses of 1550 ms."""
+import os
 import pathlib
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -126,6 +128,29 @@ int main(void)
             }
         }
     }
+    /* a state that lasts (head model): every voter closes every dial, then only the hinted one does */
+    head_model = 1;
+    for (int which = 0; which < 2; which++) {
+        arm();
+        for (int i = 1; i <= 3; i++) closes[i] = 1000;
+        uint32_t count = 10;
+        struct efs_msg_inode_writer_view_reply view;
+        uint64_t t0 = now;
+        int rc = which ? efs_client_rpc_writer_view(7, 1, 0, &view)
+                       : efs_client_rpc_readdir_cur(1, 7, NULL, &count, NULL, NULL, NULL);
+        printf("K387 oneshot head %s, every voter full for good: %s after %llu ms, %u pauses\n",
+               which ? "writer_view" : "readdir_cur", rc == EFS_ERR_NET ? "NET" : "other", (unsigned long long)(now - t0), pauses);
+        if (rc != EFS_ERR_NET || now - t0 > 10000) bad++;
+    }
+    arm();
+    memset(closes, 0, sizeof(closes));
+    closes[2] = 1000;
+    efs_node_id_t target = 2, nid = 0;
+    uint64_t t0 = now;
+    struct efs_conn *conn = rpc_paced_conn(0, &target, 0, &nid);
+    printf("K387 oneshot head hinted member full for good, the others not: %s %u after %llu ms\n",
+           conn ? "a conn to member" : "NULL", conn ? nid : 0, (unsigned long long)(now - t0));
+    if (!conn || nid == 2 || now - t0 > 100) bad++;
     fflush(stdout);
     assert(!bad && "head fails where base reaches a member");
     return 0;
@@ -135,7 +160,7 @@ with tempfile.TemporaryDirectory(prefix='efs-k387-oneshot-') as d:
     p = pathlib.Path(d) / 't.c'
     p.write_text(code)
     x = str(p.with_suffix(''))
-    subprocess.run(['cc', '-std=gnu11', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function', '-Wno-unused-parameter', '-I' + str(root / 'include'),
+    subprocess.run(shlex.split(os.environ.get('CC', 'cc')) + shlex.split(os.environ.get('EFS_TEST_CFLAGS', '')) + ['-std=gnu11', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function', '-Wno-unused-parameter', '-I' + str(root / 'include'),
                     '-I' + str(root / 'src/client'), str(p), '-pthread', '-o', x], check=True)
     r = subprocess.run([x], timeout=30)
     sys.exit(1 if r.returncode else 0)
