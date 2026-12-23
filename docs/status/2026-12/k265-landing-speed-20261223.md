@@ -23,3 +23,17 @@ Median of three (range), GiB/s; CPU is client efs-fuse seconds per GiB; disk is 
 
 Not measured here: random pread(), small reads, abandoned read-ahead (the trial's cells, [K265](../k/K265.md)).
 Stores /data1/02 to 07/k265s-1223b (and the failed k265s-1223) are left on the members.
+
+## One reader: ten rounds (rule written Dec 23, before the run)
+
+Only the 1-reader cell is repeated: ten alternating rounds of both builds (devel 01879b30ac39 and 69f4ed7ac9d8), client
+fcstor003, members fcstor007, 008, 011, 012, all held alone, fresh stores (k265s-1223c), same 16 GiB file and command.
+
+**Rule:** the fix is slower if its median is below devel's median by more than the spread of those ten rounds. Spread is
+max - min of a build's ten rounds; the larger of the two is used (both are printed).
+
+Also printed for both builds: fragment GETs for each GiB delivered (members' get_chunk ops over the arm). Equal counts
+mean the difference is not in what is asked for.
+
+Command: `OUTNAME=speed1 READERS=1 ROUNDS=10 landing.sh client k265s-1223c 01879b30ac39 69f4ed7ac9d8 SEED "MEMBERS"`
+(scripts/evidence/k265/landing.sh).

@@ -41,7 +41,7 @@ stop)
     ;;
 client)
     run=$2 D=$S/$3-k265s H=$S/$4-k265s SEED=$5 MEMBERS=$6
-    OUT=$H/speed; M=/tmp/efs/mounts/$run; G16=$((16 << 30)); CLK=$(getconf CLK_TCK)
+    OUT=$H/${OUTNAME:-speed}; M=/tmp/efs/mounts/$run; G16=$((16 << 30)); CLK=$(getconf CLK_TCK)
     mkdir -p $OUT $M
     findmnt -rn $M && { echo "$M already mounted" >&2; exit 1; }
     mnt() {
@@ -51,25 +51,26 @@ client)
     }
     unmnt() { fusermount3 -u $M; wait $FUSE_PID; }
     disk_read() { for m in $MEMBERS; do $D/efs-mgmt io-stats $m; done | awk '$1=="disk_read"{split($3,a,"=");s+=a[2]}END{printf "%.0f\n",s}'; }
+    gets() { for m in $MEMBERS; do $D/efs-mgmt io-stats $m; done | awk '$1=="get_chunk"{split($2,a,"=");s+=a[2]}END{printf "%.0f\n",s}'; }
     ticks() { awk '{print $14+$15}' /proc/$FUSE_PID/stat; }
     $D/efs-mgmt raft-mkfs $SEED
     mnt $D
     dd if=/dev/urandom bs=1M count=16384 iflag=fullblock status=none | dd of=$M/big bs=1M iflag=fullblock conv=fsync status=none
     unmnt
-    for n in 32 16 8 1; do for r in 1 2 3; do
+    for n in ${READERS:-32 16 8 1}; do for r in $(seq ${ROUNDS:-3}); do
         if [ $((r % 2)) = 1 ]; then trees="$D $H"; else trees="$H $D"; fi
         for t in $trees; do
             mnt $t
-            d0=$(disk_read); c0=$(ticks); t0=$(date +%s.%N)
+            d0=$(disk_read); g0=$(gets); c0=$(ticks); t0=$(date +%s.%N)
             out=$($H/lanes3 $n $G16 15 $M/big)
-            t1=$(date +%s.%N); c1=$(ticks); d1=$(disk_read)
+            t1=$(date +%s.%N); c1=$(ticks); d1=$(disk_read); g1=$(gets)
             unmnt
             python3 -c '
 import json,sys
-j=json.loads(sys.argv[1]); d0,d1,c0,c1,clk,t1,t0=map(float,sys.argv[2:9]); gib=j["bytes"]/2**30
+j=json.loads(sys.argv[1]); d0,d1,c0,c1,clk,t1,t0=map(float,sys.argv[2:9]); g0,g1=map(float,sys.argv[12:14]); gib=j["bytes"]/2**30
 print(json.dumps(dict(j, readers=int(sys.argv[9]), round=int(sys.argv[10]),
-    cpu_s_per_GiB=round((c1-c0)/clk/gib,3), disk_per_byte=round((d1-d0)/j["bytes"],3), build=sys.argv[11])))' \
-                "$out" $d0 $d1 $c0 $c1 $CLK $t1 $t0 $n $r "$(cat $t/build.id)" | tee -a $OUT/arms.jsonl
+    cpu_s_per_GiB=round((c1-c0)/clk/gib,3), disk_per_byte=round((d1-d0)/j["bytes"],3), build=sys.argv[11], gets_per_GiB=round((g1-g0)/gib,1))))' \
+                "$out" $d0 $d1 $c0 $c1 $CLK $t1 $t0 $n $r "$(cat $t/build.id)" $g0 $g1 | tee -a $OUT/arms.jsonl
         done
     done; done
     echo CLIENT_DONE
