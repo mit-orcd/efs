@@ -84,8 +84,12 @@ static __attribute__((unused)) int read_lost_fetch(efs_ino_t i,uint32_t c,int rc
 static __attribute__((unused)) uint64_t put_win_mark(void){return 0;}
 static uint64_t rdcache_map_gen(efs_ino_t i,uint32_t c){(void)i;(void)c;return 0;}
 #define READ_CHANGED 2
+#ifndef EFS_MAP_CHANGING
+#define EFS_MAP_CHANGING 1
+#endif
 static __thread uint64_t t_lost_since;
 #define READ_TIMED(i) struct {unsigned rounds;} timing={0};(void)timing
+#define efs_wait_cancelled() 0
 int efs_client_ino_has_unpublished_data(efs_ino_t i){(void)i;return unpub;}
 void efs_client_map_opened(efs_ino_t i){(void)i;fenced++;fresh=size_fresh=0;}
 int efs_client_map_fresh(efs_ino_t i,uint32_t a,uint32_t b){(void)i;assert(a<b);return a==SIZE_ASKED_CI?size_fresh:fresh;}

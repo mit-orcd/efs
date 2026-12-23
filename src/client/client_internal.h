@@ -1268,9 +1268,10 @@ void efs_client_map_install(efs_ino_t ino, const struct efs_chunk_rec *recs,
 void efs_client_prefetch_open(efs_ino_t ino, uint64_t size);
 /* W77 (I24, observation): make [ci0, ci1) (at most EFS_PUB_UNIT_MAX
  * chunks) one server snapshot in the local map and return each chunk's
- * read key (0 = hole). BUSY when no consistent snapshot was obtained. A
+ * read key (0 = hole). A pull's error is returned as it is; EFS_MAP_CHANGING when every try saw another map. A
  * multi-chunk read rechecks with _same after its fetches and retries on a
  * change: it never returns chunks of two different snapshots. */
+#define EFS_MAP_CHANGING 1
 int efs_client_map_snapshot(efs_ino_t ino, uint32_t ci0, uint32_t ci1, uint64_t *keys);
 int efs_client_map_snapshot_same(efs_ino_t ino, uint32_t ci0, uint32_t ci1,
                                  const uint64_t *keys);

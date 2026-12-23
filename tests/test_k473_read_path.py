@@ -32,19 +32,22 @@ code = g['code'][:g['code'].index('int main(void){')]
 # The writer's cache: a chunk it holds is served while unpublished, or while the map still names its generation.
 a = code.index('int efs_dcache_copy_unpub(')  # K185's holds nothing
 code = code[:a] + code[code.index('\n', a) + 1:]
+a = code.index('int efs_client_map_snapshot(')
+code = code[:a] + 'static int snap_rc,fetches;static int snap_answer(void){fetches++;return snap_rc;}\nint efs_client_map_snapshot(efs_ino_t i,uint32_t a,uint32_t b,uint64_t*k){(void)i;memset(k,0,(b-a)*sizeof(*k));return snap_answer();}\n' + code[code.index('\n', a) + 1:]
 code = swap(code, 'int efs_dcache_copy(efs_ino_t i', 'int efs_rdcache_copy(', r'''static struct { int have, unpub, spans; uint8_t byte, gen; } ent[4];
 int efs_dcache_copy_unpub(efs_ino_t i,uint32_t ci,uint32_t o,uint8_t*p,uint32_t n){(void)i;(void)o;if(!ent[ci].have)return -1;memset(p,ent[ci].byte,n);return 0;}
 static int look(uint32_t ci){return ent[ci].have&&!ent[ci].spans&&(ent[ci].unpub||(map[ci].have&&ent[ci].gen==map[ci].gen));}
 int efs_dcache_copy(efs_ino_t i,uint32_t ci,uint32_t o,uint8_t*p,uint32_t n){(void)i;(void)o;if(!look(ci))return -1;memset(p,ent[ci].byte,n);return 0;}
 ''')
-code = code.replace('#define READ_TIMED(i) struct {unsigned rounds;} timing={0};(void)timing\n', '')
+code = code.replace('#define READ_TIMED(i) struct {unsigned rounds;} timing={0};(void)timing\n', '').replace('#define efs_wait_cancelled() 0\n', '')
 a = code.index('static int read_wait_misses(efs_ino_t i')  # K185's no-window stubs: this file takes the real ones
 code = code[:a] + code[code.index('#define READ_CHANGED 2\n', a) + len('#define READ_CHANGED 2\n'):]
 code = code.replace('#include "client_internal.h"', '#include "client_internal.h"\n#include "put_window.h"\n#include <pthread.h>\n#include <time.h>\n#include <unistd.h>')
 # The worker: the cache, then the map's object. lose: fetches that find the object replaced; landed: its PUT is done.
-code = swap(code, 'static void get_pool_run(', 'static uint64_t put_key;', r'''static int lose, lose_moves, not_landed[4], gap, gone; static pthread_t lander;
+code = swap(code, 'static void get_pool_run(', 'static uint64_t put_key;', r'''static int lose, lose_moves, not_landed[4], gap, gone, apart; static uint64_t stepped; static pthread_t lander;
 static void*land(void*a){struct chunk_get_job*j=a;usleep(50000);__atomic_store_n(&not_landed[j->ci],0,__ATOMIC_RELEASE);put_win_close(j->ino,j->ci);free(j);return NULL;}
-static void get_pool_run(struct chunk_get_job*j,uint32_t n){demand_runs++;for(uint32_t i=0;i<n;i++){uint32_t ci=j[i].ci;
+static void get_pool_run(struct chunk_get_job*j,uint32_t n){demand_runs++;for(uint32_t i=0;i<n;i++){uint32_t ci=j[i].ci;fetches++;
+ if(apart>>ci&1){apart&=~(1<<ci);struct chunk_get_job*c=malloc(sizeof(*c));*c=j[i];not_landed[ci]=1;put_win_open(j[i].ino,ci,7);pthread_create(&lander,NULL,land,c);pthread_detach(lander);stepped+=9000;j[i].rc=EFS_ERR_NOT_FOUND;return;}
  if(gone){gone=0;put_win_open(j[i].ino,ci,8);put_win_close(j[i].ino,ci);j[i].rc=EFS_ERR_NOT_FOUND;continue;}
  if(!efs_dcache_copy(j[i].ino,ci,0,j[i].chunk,CS)){j[i].rc=EFS_OK;continue;}
  if(gap){gap=0;struct chunk_get_job*c=malloc(sizeof(*c));*c=j[i];not_landed[ci]=1;put_win_open(j[i].ino,ci,7);pthread_create(&lander,NULL,land,c);}
@@ -60,7 +63,8 @@ if 'static int read_wait_misses(' in read:  # the fix's helpers
     probe = ('int efs_dcache_probe_mark(efs_ino_t i,uint32_t ci,uint32_t o,uint32_t n,uint64_t*mark){(void)i;(void)o;(void)n;'
              'if(look(ci))return 0;*mark=put_win_mark();return -1;}\n')
     # read.c's own clock only: each look is a second later, so its 8 s bound needs no 8 s
-    probe += 'static __thread uint64_t t_lost_since;static uint64_t stepped;static uint64_t read_now(void){return stepped+=1000;}\n#define efs_wait_now_ms read_now\n'
+    probe += ('static __thread uint64_t t_lost_since;static __thread uint32_t t_lost_ci;static uint64_t read_now(void){return stepped+=1000;}\n#define efs_wait_now_ms read_now\n'
+              'static int cancel_after,rounds_seen;static int read_cancelled(void){return cancel_after&&++rounds_seen>cancel_after;}\n#define efs_wait_cancelled read_cancelled\n')
     a_ = read.index('struct read_timing {'); probe += read[a_:read.index('= {(ino), efs_wait_now_ms(), 0}', a_)] + '= {(ino), efs_wait_now_ms(), 0}\n'
     code = code.replace('static int client_read_run(', probe + code_helpers + 'static int client_read_run(', 1)
 
@@ -96,7 +100,7 @@ static void busy_stop(int writers){pthread_join(closer,NULL);for(int k=0;k<write
 static int failures;
 static void file(void){ino++;srv.size=cli.size=4*CS;srv.epoch=cli.epoch=0;
  for(int c=0;c<4;c++){srv.gen[c]=10+c;map[c].have=1;map[c].view=0;map[c].gen=10+c;memset(&ent[c],0,sizeof(ent[c]));not_landed[c]=0;}
- fresh=1;gone=gap=lose=lose_moves=churn=0;pulls=0;efs_client_epoch_note(ino,0);memset(buf,0xee,sizeof(buf));got=999;}
+ fresh=1;gone=gap=lose=lose_moves=churn=0;apart=fetches=snap_rc=cancel_after=rounds_seen=0;pulls=0;efs_client_epoch_note(ino,0);memset(buf,0xee,sizeof(buf));got=999;}
 static void holds(uint32_t c,uint8_t byte){ent[c].have=ent[c].unpub=1;ent[c].byte=byte;}
 static int ro(uint64_t off,size_t n){return efs_client_read_open(ino,off,n,(char*)buf,&got);}
 #define WAITED(x) (__atomic_load_n(&first_closed,__ATOMIC_ACQUIRE)&&(x))
@@ -126,6 +130,13 @@ int main(void){
  file();lose=6;lose_moves=1;CASE("lost fetches under a moving map",(rc_=ro(0,CS),ok=!rc_&&got==CS&&all(0,CS,16)));
  file();holds(0,0x22);ent[0].spans=1;lose=6;lose_moves=1;CASE("lost fetches, spans",(rc_=ro(0,CS),ok=!rc_&&got==CS&&all(0,CS,16)));
  file();lose=100;CASE("a fetch lost with nothing moving fails",(rc_=ro(0,CS),ok=rc_!=0&&!got));
+ /* two chunks, each lost once, 9 s apart: the second is not judged by the first one's clock */
+ file();apart=3;CASE("a second chunk's loss starts its own 8 s",(rc_=ro(0,2*CS),ok=!rc_&&got==2*CS&&all(0,CS,10)&&all(CS,2*CS,11)));
+ /* a metadata group that answers BUSY: the read ends at once, as on the base; only a changing map is read again */
+ file();snap_rc=EFS_ERR_BUSY;CASE("pulls BUSY end the read",(rc_=ro(0,2*CS),ok=rc_!=0&&!got&&fetches==1));
+ file();snap_rc=EFS_MAP_CHANGING;cancel_after=20;CASE("a map that changes under every snapshot is read again, until cancelled",(rc_=ro(0,2*CS),ok=rc_!=0&&!got&&fetches==20));
+ /* cancelled while every round finds a new map: back within one round */
+ file();lose=1000000;lose_moves=1;cancel_after=30;CASE("a cancelled read ends within a round",(rc_=ro(0,CS),ok=rc_!=0&&!got&&fetches==30));
  /* another mount wrote: the map is pulled before the cache is asked, so the held old image is not served */
  file();ent[0].have=1;ent[0].byte=10;ent[0].gen=10;srv.gen[0]=50;fresh=0;map[0].have=0;CASE("another mount's write is not hidden",(rc_=ro(0,CS),ok=!rc_&&all(0,CS,50)));
  /* a PUT that never ends: the read fails at its bound, no zeros and no stale bytes */
@@ -136,6 +147,34 @@ int main(void){
  return failures?1:0;
 }
 '''
+
+ops = (root / 'src/client/ops.c').read_text()
+snap = r'''
+#include "client_internal.h"
+#include <assert.h>
+#include <string.h>
+static int pull_rc, restamp;
+int efs_client_map_fresh(efs_ino_t i, uint32_t a, uint32_t b) { (void)i; (void)a; (void)b; return 0; }
+static int map_snap_keys(efs_ino_t i, uint32_t a, uint32_t b, int any, uint64_t *k) { (void)i; (void)any; memset(k, 0, (b - a) * sizeof(*k)); return 0; }
+struct pull_absent;
+static int pull_chunks_range(efs_ino_t i, uint32_t a, uint32_t b, struct pull_absent *ab) { (void)i; (void)a; (void)b; (void)ab; return pull_rc; }
+static int map_snap_restamp(efs_ino_t i, uint32_t a, uint32_t b, const uint64_t *k) { (void)i; (void)a; (void)b; (void)k; return restamp; }
+''' + ops[ops.index('#define MAP_SNAPSHOT_TRIES'):ops.index('int efs_client_map_snapshot_same(')] + r'''
+int main(void) {
+    uint64_t keys[EFS_PUB_UNIT_MAX];
+    assert(efs_client_map_snapshot(1, 0, 2, keys) == EFS_MAP_CHANGING);
+    pull_rc = EFS_ERR_BUSY;
+    assert(efs_client_map_snapshot(1, 0, 2, keys) == EFS_ERR_BUSY);
+    return 0;
+}
+'''
+with tempfile.TemporaryDirectory(prefix='efs-k473s-') as d:
+    tmp = Path(d)
+    (tmp / 't.c').write_text(snap)
+    inc = ['-I' + str(root / p) for p in ('include', 'src/common', 'src/client', 'deps/blake3')]
+    subprocess.run(shlex.split(os.environ.get('CC', 'cc')) + cflags() +
+                   ['-std=gnu11', '-D_GNU_SOURCE', '-pthread', '-Wall', '-Werror'] + inc + [str(tmp / 't.c'), '-o', str(tmp / 't')], check=True)
+    subprocess.run(wrap() + [str(tmp / 't')], check=True, timeout=60)
 
 # One dcache entry with the real look, probe, overlay and wait: a failed PUT, a second flusher, then three threads.
 write = (root / 'src/client/write.c').read_text()

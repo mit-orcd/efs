@@ -759,8 +759,9 @@ static int fetch_published_once(efs_ino_t ino, uint32_t ci, uint8_t *buf,
                                 int *have_obs);
 /* Set around a read()'s own fetch. A flusher's merge base runs with its own window of the chunk open. */
 static __thread int t_reader_fetch;
-/* K473: when this read() first lost a fetch since the mapping last moved; 0 none. */
+/* K473: since when this read() loses fetches of chunk t_lost_ci with its mapping unmoved; 0 none. */
 static __thread uint64_t t_lost_since;
+static __thread uint32_t t_lost_ci;
 
 /* One read() call: a line and a count when it took more than 8 s in all (K473: its rounds have no total limit). */
 struct read_timing {
@@ -2853,8 +2854,10 @@ static int read_lost_fetch(efs_ino_t ino, uint32_t ci, int rc, uint64_t key, uin
     if (!moved && !open && !(rc == EFS_ERR_NOT_FOUND && (!key || put_win_opened_since(ino, ci, mark))))
         return 0;
     const uint64_t now = efs_wait_now_ms();
-    if (moved || !t_lost_since)
+    if (moved || !t_lost_since || t_lost_ci != ci) {
         t_lost_since = now;
+        t_lost_ci = ci;
+    }
     else if (now - t_lost_since >= 8000u)
         return 0;
     if (open) {
@@ -3033,12 +3036,12 @@ static int client_read_run(efs_ino_t ino, uint64_t offset, size_t size, char *bu
     int snap = snap_c1 - snap_c0 >= 2 && snap_c1 - snap_c0 <= EFS_PUB_UNIT_MAX;
     if (snap) {
         int src = efs_client_map_snapshot(ino, snap_c0, snap_c1, snap_keys);
-        if (src == EFS_ERR_BUSY && !efs_client_rpc_past_deadline()) {
-            *moved = READ_CHANGED; /* it changed under every try */
+        if (src == EFS_MAP_CHANGING && !efs_client_rpc_past_deadline()) {
+            *moved = READ_CHANGED;
             return EFS_OK;
         }
         if (src != EFS_OK)
-            return src;
+            return src == EFS_MAP_CHANGING ? EFS_ERR_BUSY : src;
     }
     uint32_t pipe = EFS_WRITE_PIPELINE;
     if (pipe < 1)
@@ -3458,6 +3461,8 @@ int efs_client_read(efs_ino_t ino, uint64_t offset, size_t size, char *buf, size
     t_lost_since = 0;
     for (unsigned round = 0; round < READ_SNAPSHOT_ROUNDS;) {
         timing.rounds++;
+        if (efs_wait_cancelled())
+            return EFS_ERR_BUSY;
         int moved = 0;
         int rc = shared ? shared_read_round(ino, offset, size, buf, out_len, &moved) :
                           client_read_run(ino, offset, size, buf, out_len, &moved, NULL);
@@ -3509,6 +3514,8 @@ int efs_client_read_open(efs_ino_t ino, uint64_t offset, size_t size,
     t_lost_since = 0;
     for (unsigned round = 0; round < READ_SNAPSHOT_ROUNDS;) {
         timing.rounds++;
+        if (efs_wait_cancelled()) /* K473: a round that never waits still ends; K410's watch sets it */
+            return EFS_ERR_IO;
         struct efs_inode inode;
         int leased, moved = 0;
         int rc = read_open_view(ino, offset, size, &inode, &leased);

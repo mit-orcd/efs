@@ -527,8 +527,9 @@ void put_win_failed(efs_ino_t ino, uint32_t ci)
 }
 
 /* The range wait, at most 8 s and no later than the thread's deadline. read() no longer calls it (K473: it waits per
- * chunk, up to a mark, put_win_wait_ci_mark). shortcut: kept for the tests that pin the ranged wait's bounds; remove
- * it with them. Lock-free when no window is open. Without a chunk size or a length it waits for every chunk. */
+ * chunk, up to a mark, put_win_wait_ci_mark). Kept as the one ranged way into put_win_wait_range, the flusher's
+ * put_win_wait loop: its tests pin that a window opened later or of another chunk neither holds nor renews it.
+ * Lock-free when no window is open. Without a chunk size or a length it waits for every chunk. */
 int efs_dcache_put_win_wait(efs_ino_t ino, uint32_t cs, uint64_t offset,
                             uint64_t size)
 {

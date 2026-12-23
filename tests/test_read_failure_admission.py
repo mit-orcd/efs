@@ -20,6 +20,7 @@ __thread efs_ino_t efs_client_strict_ino;
 #define READ_CHANGED 2
 static __thread uint64_t t_lost_since;
 #define READ_TIMED(i) struct {unsigned rounds;} timing={0};(void)timing
+#define efs_wait_cancelled() 0
 #define shared_read_round(i,o,n,b,l,m) (abort(), EFS_ERR_IO)
 #include <stdlib.h>
 static int have_row,stat_rc,kept,expired;
