@@ -6629,6 +6629,7 @@ struct dcache_ent {
     /* K500: the row or object whose bytes the body holds besides this mount's own, 0 none. Set only where the body's
      * bytes are set; base_gen moves ahead of the body (a flush's fetch) and object_gen before the image is installed. */
     uint64_t body_gen;
+    uint64_t body_base; /* the row that image was merged from: the body is current for it until the object is the row */
     uint64_t base_gen;
     /* D25: inode content epoch the slot's image was formed at (a whole-chunk
      * write, or a base fetched from a view). An UNCOND full image carries it
@@ -7734,7 +7735,7 @@ static int dcache_image_current(const struct dcache_ent *e, uint64_t tg)
 {
     if (!e->have_base || efs_writer_state_owned(e->writer))
         return 0;
-    if (tg && tg == e->body_gen)
+    if (tg && (tg == e->body_gen || tg == e->body_base))
         return 1;
     /* tg == 0: the map names nothing (hole, or truncate range-deleted it). A clean body of an absent row is then the
      * pre-truncate chunk: never current (posix trunc_zero_then_high_pwrite read OLDPREFIX). */
@@ -8530,7 +8531,7 @@ static int dcache_patch_full(efs_ino_t ino, uint32_t ci, const uint8_t *src,
     e->lazy = 0;
     dcache_own_drop(e);
     e->base_gen = EFS_CHUNK_BASE_UNCOND; /* UNCOND-OK: src is the whole chunk */
-    e->body_gen = 0;
+    e->body_gen = e->body_base = 0;
     e->image_epoch = efs_client_epoch_get(ino);
     e->img_seq = dcache_seq_now();
     e->whole_seq = e->img_seq + 1;
@@ -8933,7 +8934,7 @@ static int dcache_take(struct dcache_ent *e, efs_ino_t ino, uint32_t ci,
     if (e->data && e->data != chunk)
         efs_buf_free(e->data, e->len);
     e->data = chunk;
-    e->body_gen = 0; /* K500: dcache_apply_init() labels it */
+    e->body_gen = e->body_base = 0; /* K500: dcache_apply_init() labels it */
     e->len = chunk_size;
     if (e->ino != ino || e->ci != ci) {
         e->wend = 0;
@@ -9022,7 +9023,7 @@ static void dcache_apply_init(struct dcache_ent *e,
         e->lazy = 0;
         dcache_own_drop(e);
         e->base_gen = EFS_CHUNK_BASE_UNCOND; /* UNCOND-OK: a whole-chunk write */
-        e->body_gen = 0;
+        e->body_gen = e->body_base = 0;
         e->image_epoch = efs_client_epoch_get(e->ino);
         e->whole_seq = dcache_seq_now() + 1;
         e->sent_whole = e->unheard = 0;
@@ -9045,6 +9046,7 @@ static void dcache_apply_init(struct dcache_ent *e,
      * this write's ranges, under a CAS on what it fetched. */
     e->base_gen = in->have_base ? in->base_gen : 0;
     e->body_gen = e->base_gen;
+    e->body_base = 0;
     dcache_own_drop(e);
     dcache_own_give(e, in->own);
     dcache_add_range(e, in->off, in->len);
@@ -9191,6 +9193,7 @@ static int dcache_merge_owned(efs_ino_t ino, uint32_t ci, uint32_t off,
                 memcpy(e->data, chunk, cs);
                 e->have_base = 1;
                 e->base_gen = e->body_gen = in->base_gen;
+                e->body_base = 0;
             }
             e->lazy = 0; /* no base was read (a failed load): sparse, as before */
         }
@@ -9266,7 +9269,9 @@ static void dcache_install_image(struct dcache_ent *e, uint8_t *img,
     e->have_base = 1;
     e->lazy = 0;
     /* K500: the image this PUT stored. A failed PUT's image carries 0: the next reader fetches the row. */
-    e->body_gen = seq && seq == e->object_seq ? e->object_gen : 0;
+    int noted = seq && seq == e->object_seq; /* a span's object is never the row's generation: the base is */
+    e->body_gen = noted ? e->object_gen : 0;
+    e->body_base = noted && e->object_span_base_gen != EFS_CHUNK_BASE_UNCOND ? e->object_span_base_gen : 0;
 }
 
 /* D23 (decided Oct 2 2026): a clean body whose publish has COMMITTED is
@@ -9428,7 +9433,7 @@ static int dcache_cut_at_lost(struct dcache_ent *e, uint32_t s)
         left |= dcache_run(e->own, e->len, 0, &a, &n);
     }
     e->wend = cut;
-    e->body_gen = 0; /* K500: bytes were zeroed under the label */
+    e->body_gen = e->body_base = 0; /* K500: bytes were zeroed under the label */
     ++e->mutation;
     if (left)
         return 1;
@@ -12074,7 +12079,7 @@ static void dcache_cycle_sent(struct efs_chunk_rec *r, uint64_t seq)
     struct dcache_ent *e = dcache_find_meta(s, r->ino, r->chunk_index);
     if (e && seq && e->pending_seq == seq && e->object_seq == seq)
         e->pending_sent = 1;
-    if (e && seq && !r->delta_len && e->base_gen == EFS_CHUNK_BASE_UNCOND &&
+    if (e && seq && !r->delta_len && (e->base_gen == EFS_CHUNK_BASE_UNCOND || r->base_gen == EFS_CHUNK_BASE_UNCOND) &&
         (e->whole_seq ? seq >= e->whole_seq : e->sent_whole != 0)) {
         if (!e->unheard)
             e->unheard = r->chunk_generation, e->unheard_seq = seq, e->unheard_put = r->put_seq;

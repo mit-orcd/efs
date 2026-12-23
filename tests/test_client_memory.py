@@ -407,6 +407,9 @@ int main(void) {
         WHOLE(26,35);IS(25,0);
         e->object_gen=99;r.chunk_generation=26;r.base_gen=EFS_CHUNK_BASE_UNCOND;r.delta_base_n=1;r.delta_base_seq=9;
         e->object_span_base_gen=77;dcache_cycle_sent(&r,35);IS(25,0);    /* another object's base is not this one's */
+        /* K500: the record says UNCOND though the entry has moved onto a base: it still chains */
+        e->base_gen=99;WHOLE(27,36);IS(25,0);assert(e->sent_whole==25);
+        e->base_gen=EFS_CHUNK_BASE_UNCOND;e->sent_whole=25;
         /* no chain: an unconditional entry with no whole write() is sent as before */
         e->sent_whole=0;WHOLE(24,33);IS(EFS_CHUNK_BASE_UNCOND,1);assert(!e->sent_whole);
         SENT(24,77,33);IS(77,1);assert(!e->sent_whole);

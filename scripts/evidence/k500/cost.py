@@ -57,9 +57,9 @@ def main(threads):
         r.close()
         bad = sum(data[s * SLOT:(s + 1) * SLOT] != value(ROUNDS, s) for s in range(SLOTS))
         a.close()
-        got = re.findall(r'efs: k500cost puts=(\d+) replays=(\d+)', a.logp.read_text(errors='replace'))
-        puts, replays = got[-1] if got else ('noline', 'noline')
-        print(f'COST threads={threads} errors={len(errors)} wrong={bad} fsyncs={len(syncs)} puts={puts} replays={replays}')
+        got = re.findall(r'efs: k500cost puts=(\d+) replays=(\d+) window=(\d+)', a.logp.read_text(errors='replace'))
+        puts, replays, window = got[-1] if got else ('noline',) * 3
+        print(f'COST threads={threads} errors={len(errors)} wrong={bad} fsyncs={len(syncs)} puts={puts} replays={replays} window={window}')
         for e in errors[:4]:
             print(e)
     finally:

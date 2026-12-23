@@ -71,11 +71,13 @@ int main(int argc, char **argv) {
     assert(bg2 == 9 && copy[100] == 'P' && copy[5000] == 'N'); /* the image to be sent is right */
     int bad;
     if (argc > 1 && !strcmp(argv[1], "read-landed")) { /* the second PUT lands: its image is the body, object 101 */
-        ent->object_gen = 101, ent->object_seq = seq;
+        ent->object_gen = 101, ent->object_seq = seq, ent->object_span_base_gen = bg2; /* as the PUT notes it */
         assert(dcache_flush_keep(7, 0, copy, len, 1, seq) == 0);
         bad = !(dcache_image_current(ent, 101) && ent->data[5000] == 'N');
         printf("read: after the PUT, body current for object 101: %d, byte 5000 is '%c'\n",
                dcache_image_current(ent, 101), ent->data[5000]);
+        /* until that object is reported the row is still 9, and the image was merged from it */
+        bad |= !dcache_image_current(ent, 9) || dcache_image_current(ent, 7);
         free(copy);
         free(ent->data);
         return bad;

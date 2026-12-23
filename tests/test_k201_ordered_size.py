@@ -107,7 +107,7 @@ struct dcache_ent {efs_ino_t ino; uint32_t ci, len, wend, stored_end, snapshots;
  efs_node_id_t object_nodes[EFS_NUM_FRAGMENTS]; uint8_t object_cks[EFS_NUM_FRAGMENTS][EFS_SUM_SIZE];
  uint32_t object_delta_off, object_delta_len, object_delta_base_n, object_publish_flags;
  uint64_t object_span_base_gen, object_delta_base_seq, object_publish_epoch;
- uint64_t *own; int on_dirty; int have_base; uint64_t base_gen, mutation, body_gen;};
+ uint64_t *own; int on_dirty; int have_base; uint64_t base_gen, mutation, body_gen, body_base;};
 static struct {struct dcache_ent e[DCACHE_SLOTS]; pthread_mutex_t shard[DCACHE_SHARDS];
  uint64_t pressure_slots[DCACHE_SHARDS][DCACHE_SLOTS/DCACHE_SHARDS/64];} g_dcache;
 static uint32_t dcache_slot(efs_ino_t ino,uint32_t ci){(void)ino;return ci%DCACHE_SLOTS;}
