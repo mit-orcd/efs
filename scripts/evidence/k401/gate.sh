@@ -44,7 +44,9 @@ dd if=/dev/urandom bs=1M count=$((SPAN >> 20)) iflag=fullblock status=none | tee
 unmnt
 echo "filled $(cat "$OUT/big.sha")"
 
-# name mode readers block-or-stride
+# name mode readers block-or-stride-or-streams [span in MiB, default the whole file]
+# The 1 MiB, 16-reader over 8 GiB and 64 MiB re-read cells are K265's earlier gate arms; 2 and 4 streams on one
+# descriptor and the strided ones are wave 819/847's.
 CELLS=(
     "seq-r1-4k seq 1 4096" "seq-r8-4k seq 8 4096" "seq-r32-4k seq 32 4096"
     "seq-r1-32k seq 1 32768" "seq-r8-32k seq 8 32768" "seq-r32-32k seq 32 32768"
@@ -52,14 +54,16 @@ CELLS=(
     "abandon-r32 abandon 32 0"
     "stride-2 stride 1 2" "stride-4 stride 1 4" "stride-8 stride 1 8" "stride-12 stride 1 12"
     "rand-r1-128k rand 1 0" "rand-r32-128k rand 32 0" "rand1m-malloc-r8 rand1m 8 0"
-    "five-1fd five 1 0"
+    "streams2-1fd streams 1 2" "streams4-1fd streams 1 4" "streams5-1fd streams 1 5"
+    "seq-r1-1m seq 1 1048576" "seq-r8-1m seq 8 1048576" "seq-r16-1m seq 16 1048576" "seq-r32-1m seq 32 1048576"
+    "seq-r16-1m-8g seq 16 1048576 8192" "reread-64m seq 1 1048576 64"
 )
-cell() { # round tree-name tree name mode readers arg
+cell() { # round tree-name tree name mode readers arg span-MiB
     local g0 d0 c0 g1 d1 c1 out
     mnt "$3"
     read -r g0 d0 <<<"$(counters)"
     c0=$(ticks)
-    out=$("$OUT/cells" "$5" $MNT/big $SPAN "$SECS" "$6" $([ "$7" = 0 ] || echo "$7"))
+    out=$("$OUT/cells" "$5" $MNT/big $((${8:-$((SPAN >> 20))} << 20)) "$SECS" "$6" $([ "$7" = 0 ] || echo "$7"))
     c1=$(ticks)
     read -r g1 d1 <<<"$(counters)"
     unmnt
@@ -75,10 +79,10 @@ print(json.dumps(j))' "$out" "$1" "$2" "$4" $g0 $g1 $d0 $d1 $c0 $c1 $CLK >>"$OUT
 n=${#CELLS[@]}
 for r in $(seq 0 "$ROUNDS"); do
     for i in $(seq 0 $((n - 1))); do
-        read -r name mode readers arg <<<"${CELLS[$(((i + r * 6) % n))]}"
+        read -r name mode readers arg span <<<"${CELLS[$(((i + r * 6) % n))]}"
         for k in $(seq 0 $((${#TREES[@]} - 1))); do
             t=${TREES[$(((k + r) % ${#TREES[@]}))]}
-            cell "$r" "${t%%=*}" "${t#*=}" "$name" "$mode" "$readers" "$arg"
+            cell "$r" "${t%%=*}" "${t#*=}" "$name" "$mode" "$readers" "$arg" "$span"
         done
     done
 done

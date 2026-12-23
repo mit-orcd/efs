@@ -5,7 +5,7 @@
  * stride  one reader, 128 KiB every K-th chunk; each pass starts one chunk later than the one before
  * rand    READERS threads, 128 KiB at random chunk offsets, seed = reader number
  * rand1m  READERS threads, 1 MiB at random chunk offsets into a malloc() buffer (two READs each)
- * five    one thread, one descriptor, five streams of 128 KiB preads in turn, each in its fifth of SPAN */
+ * streams one thread, one descriptor, K streams (at most 16) of 128 KiB preads in turn, each in its K-th of SPAN */
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
@@ -34,7 +34,7 @@ static double now(void)
 static void *run(void *arg)
 {
     struct worker *w = arg;
-    uint64_t lane = span / readers, base = lane * w->n, pos = 0, pass = 0, five[5] = {0};
+    uint64_t lane = span / readers, base = lane * w->n, pos = 0, pass = 0, at[16] = {0};
     unsigned seed = 401 + w->n;
     char *buf = NULL;
     int fd = open(path, O_RDONLY);
@@ -64,10 +64,11 @@ static void *run(void *arg)
             pos += stride * CHUNK;
             if (pos + CHUNK > span)
                 pos = (++pass % stride) * CHUNK;
-        } else if (!strcmp(mode, "five")) {
-            int s = w->calls % 5;
-            off = s * (span / 5 / CHUNK * CHUNK) + five[s];
-            five[s] = (five[s] + CHUNK) % (span / 5 / CHUNK * CHUNK);
+        } else if (!strcmp(mode, "streams")) {
+            uint64_t part = span / stride / CHUNK * CHUNK;
+            unsigned s = w->calls % stride;
+            off = s * part + at[s];
+            at[s] = (at[s] + CHUNK) % part;
         } else {
             len = !strcmp(mode, "rand1m") ? 8 * CHUNK : CHUNK;
             off = (uint64_t)rand_r(&seed) % ((span - len) / CHUNK) * CHUNK;
@@ -101,7 +102,7 @@ int main(int argc, char **argv)
         block = stride = strtoull(argv[6], NULL, 0);
     if (strcmp(mode, "seq"))
         block = CHUNK;
-    if (readers < 1 || readers > 64)
+    if (readers < 1 || readers > 64 || (!strcmp(mode, "streams") && (stride < 1 || stride > 16)))
         return 2;
     double start = now();
     deadline = start + atof(argv[4]);

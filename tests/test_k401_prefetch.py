@@ -159,7 +159,8 @@ static void random_reads(const char*name,uint32_t chunks,size_t len,int aligned,
  char want[64];snprintf(want,sizeof(want),"needs %lu, at most %lu",need,need+need/4);
  verdict(name,400,fetched>=need&&fetched<=need+need/4,want);
 }
-/* Request i of a stream arrives as order[i]: in order, or shuffled within each 8. */
+/* Request i of a stream arrives as order[i]: in order, or shuffled within each 8, as the pread()s of several threads
+ * on one descriptor can (one read() program has one READ in flight and arrives in order). */
 static unsigned order[8192];
 static void set_order(int shuffled){
  for(unsigned i=0;i<8192;i++)order[i]=i;
