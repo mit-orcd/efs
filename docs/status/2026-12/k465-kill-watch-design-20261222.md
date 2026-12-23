@@ -72,3 +72,11 @@ known name `EIO` at 60.00 s, `mkdir()` 30.00 s; `kill -9` 5 s into `stat()`, `op
 process ends 0.55 s later; `stat()` with a handled `SIGUSR1` 5 s in: `EIO` at its own end, not `EINTR`. Not covered: a
 silent member (a reply wait is not woken, up to 30 s), a `BUSY` answer on a mount (`NOTRUN`), a kill after a mutation
 was sent (the members were stopped before the calls).
+
+## Reply turns (built)
+
+While a watch is set, `efs_client_conn_await_reply()` polls in turns of at most 1 s and ends on a pending `SIGKILL`; the
+one connection with the unread reply is given up, the member's pool and leader route stay, and no exchange or mark is
+added (`tests/test_k465_reply_turns.py`, TCP and RDMA shapes). Open, not changed: `connect()` to a host that drops
+packets (2 s) and the probe's own exchange inside the wait keep their bounds. `SIGQUIT` and `SIGABRT` do not end these
+waits, as in Linux's killable waits (from the kernel source, not measured). Silent members on a mount: `NOTRUN`.
