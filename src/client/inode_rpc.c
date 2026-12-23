@@ -5491,6 +5491,13 @@ static int delegation_query(uint32_t shard, uint8_t tag, efs_ino_t ino, uint64_t
                     out->rc = EFS_ERR_NOT_PRIMARY;
                     out->leader_hint = -1;
                 }
+                /* K387: a follower answers this read itself and names the leader. Note it, or the watcher keeps
+                 * asking a member that handed its leadership away (one at its connection cap). */
+                int lead = out->leader_hint;
+                if (out->rc == EFS_OK && lead >= 0 && lead < EFS_RAFT_MAX_PEERS && (efs_node_id_t)(lead + 1) != nid &&
+                    (raft_group_voters(efs_raft_shard_group(shard),
+                                       (int)__atomic_load_n(&g_client.node_count, __ATOMIC_ACQUIRE)) & (1u << lead)))
+                    rpc_note_leader(efs_raft_shard_group(shard), (efs_node_id_t)(lead + 1));
                 if (out->rc != EFS_ERR_NOT_PRIMARY)
                     return out->rc;
                 if (out->leader_hint < -1 || out->leader_hint >= EFS_MAX_NODES)

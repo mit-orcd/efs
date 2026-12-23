@@ -70,7 +70,23 @@ static void efs_client_conn_drop(efs_node_id_t n, struct efs_conn *c) { (void)n;
 static void efs_client_conn_release(efs_node_id_t n, struct efs_conn *c) { (void)n; (void)c; }
 static void efs_client_conn_await_reply(efs_node_id_t n, struct efs_conn *c) { (void)n; (void)c; }
 static void efs_client_node_note_fail(efs_node_id_t n) { (void)n; }
-static efs_node_id_t rpc_leader_of(uint8_t g) { (void)g; return 0; }
+static efs_node_id_t rpc_leader_of(uint8_t g) { return (efs_node_id_t)g_group_leader[g >> 1]; }
+void (*efs_client_leader_moved)(void);
+/* DELEGATION_NEXT: who was asked, and whom each member names as leader (raft id) in its successful answer. */
+static unsigned asked, last_asked;
+static int names[8];
+static int park_at(uint8_t tag, uint32_t anchor, efs_node_id_t nid) { (void)tag; (void)anchor; (void)nid; return 1; }
+static int rpc_mkfs_exchange(efs_node_id_t nid, struct efs_conn *c, const void *p, uint32_t n, uint8_t *type,
+                             void **reply, uint32_t *len)
+{
+    (void)c; (void)p; (void)n;
+    struct efs_msg_raft_mkfs_reply *r = calloc(1, sizeof(*r));
+    r->rc = EFS_OK;
+    r->leader_hint = names[nid];
+    asked++, last_asked = nid;
+    *type = EFS_MSG_RAFT_MKFS_REPLY, *reply = r, *len = sizeof(*r);
+    return 0;
+}
 static struct efs_conn *rpc_primary_conn(efs_node_id_t *n) { (void)n; return NULL; }
 static int rpc_prof_enabled(void) { return 0; }
 static unsigned long long rpc_prof_now_us(void) { return 0; }
@@ -102,11 +118,11 @@ int efs_conn_recv_msg(struct efs_conn *c, uint8_t *type, void **payload, uint32_
     *payload = calloc(1, 1); *len = 1;
     return 0;
 }
-''' + fn('static uint32_t raft_group_voters(') + walk + hint + r'''
+''' + fn('static void rpc_note_leader(') + fn('static uint32_t raft_group_voters(') + walk + hint + r'''
 static int rpc_writer_retry_pause(unsigned attempt);
 ''' + fn('static void rpc_forget_leader(') + fn('static void rpc_retry_peer(') + fn('static int rpc_hintless_refused(') \
     + fn('static int rpc_writer_retry_pause(', 1) + paced + fn('int efs_client_rpc_readdir_cur(') \
-    + fn('int efs_client_rpc_writer_view(') + r'''
+    + fn('int efs_client_rpc_writer_view(') + fn('static int delegation_query(') + r'''
 static void arm(void) { memset(full_until, 0, sizeof(full_until)); for (int i = 1; i <= 3; i++) closes[i] = 1; dials = pauses = 0; now = 1000; }
 int main(void)
 {
@@ -170,6 +186,31 @@ int main(void)
     printf("K387 oneshot head hinted member full for good, the others not: %s %u after %llu ms\n",
            conn ? "a conn to member" : "NULL", conn ? nid : 0, (unsigned long long)(now - t0));
     if (!conn || nid == 2 || now - t0 > 100) bad++;
+    /* K387: the watcher's query. Member 1 (raft id 0) led and handed over to member 2; then an old name, two
+     * followers naming each other, and a name that is no voter. One exchange a call throughout. */
+    memset(closes, 0, sizeof(closes));
+    memset(full_until, 0, sizeof(full_until));
+    static const struct { const char *what; unsigned cached; int n1, n2, n3; unsigned q1, q2, q3; } dq[] = {
+        {"member 1 handed over", 1, 1, 1, 1, 1, 2, 2},
+        {"no leader noted", 0, 1, 1, 1, 1, 2, 2},
+        {"an old name, then the leader", 0, 2, 1, 1, 1, 3, 2},
+        {"two followers naming each other", 0, 2, 1, 0, 1, 3, 1},
+        {"names no voter, or none", 0, -1, 1, 1, 1, 1, 1},
+        {"names a member outside the group", 0, 7, 1, 1, 1, 1, 1},
+    };
+    for (unsigned t = 0; t < sizeof(dq) / sizeof(dq[0]); t++) {
+        g_group_leader[efs_raft_shard_group(0) >> 1] = dq[t].cached;
+        names[1] = dq[t].n1, names[2] = dq[t].n2, names[3] = dq[t].n3;
+        struct efs_opid id = {.session_epoch = 1};
+        struct efs_msg_raft_mkfs_reply rep;
+        unsigned got[3], before = asked;
+        for (int i = 0; i < 3; i++) {
+            int rc = delegation_query(0, EFS_MD_REQ_DELEGATION_NEXT, 0, 0, &id, &rep);
+            got[i] = rc == EFS_OK ? last_asked : 0;
+        }
+        printf("K387 watcher, %s: asked %u %u %u, %u exchanges\n", dq[t].what, got[0], got[1], got[2], asked - before);
+        if (got[0] != dq[t].q1 || got[1] != dq[t].q2 || got[2] != dq[t].q3 || asked - before != 3) bad++;
+    }
     fflush(stdout);
     assert(!bad && "head fails where base reaches a member");
     return 0;
