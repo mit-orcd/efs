@@ -654,7 +654,7 @@ Historical October 22 legend (retained):
 | K528 | an upload whose report was never answered holds its whole ticket stream: later flush, fsync() and write() of files in that stream get no place | hang or honest error after 30 s; no wrong data seen | OPEN | no | [K528](k/K528.md) |
 | K529 | an upload ticket that reaches the server after 4,096 later ones of its stream, and is given up, closes that stream until the mount is restarted | EIO until the mount is restarted; no wrong data seen | OPEN | no | [K529](k/K529.md) |
 | K530 | two options of test_qualify_driver.py call functions that devel does not have | test only | OPEN | no | [K530](k/K530.md) |
-| K531 | after writers rewrote the same part of a file without a pause, a mount may no longer be able to store it: close() returns EIO, the unmount stays | accepted write()s not stored, reported by EIO at close(); what the file holds then is not read yet | OPEN | no | [K531](k/K531.md) |
+| K531 | after writers rewrote the same part of a file without a pause, a mount may no longer be able to store it: close() returns EIO, and calls on another file can stand | accepted write()s not stored, reported by EIO at close(); what the file holds then is not read yet | OPEN | no | [K531](k/K531.md) |
 | K532 | the stop gate and control_mu are taken in both orders in the client | possible hang; by reading only | OPEN | no | [K532](k/K532.md) |
 
 Current counts: 55 FIXED / 254 VERIFIED / 22 VERIFY / 17 CLOSED / 9 DECIDED / 175 OPEN (532 rows).
