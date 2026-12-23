@@ -622,8 +622,9 @@ Historical October 22 legend (retained):
 | K496 | fsync() after a write of a few bytes takes about twice as long with K474's fix, because the flush reads the part of the file again | performance | OPEN | no | [K496](k/K496.md) |
 | K497 | fsync() and close() return EIO after 30 s while the cluster's first server runs with an empty data directory, although the other two are healthy | client, publication of a write | OPEN | no | [K497](k/K497.md) |
 | K498 | a server that lost its log votes in the old cluster: the first server, started on an empty data directory, grants a pre-vote under its old number | metadata, raft | OPEN | no | [K498](k/K498.md) |
+| K499 | every removed file leaves its two rows of cache rights in the metadata store for good, about 180 bytes | metadata leak | OPEN | no | [K499](k/K499.md) |
 
-Current counts: 44 FIXED / 248 VERIFIED / 27 VERIFY / 17 CLOSED / 9 DECIDED / 153 OPEN (498 rows).
+Current counts: 44 FIXED / 248 VERIFIED / 27 VERIFY / 17 CLOSED / 9 DECIDED / 154 OPEN (499 rows).
 <!-- K-REGISTER:END -->
 
 
