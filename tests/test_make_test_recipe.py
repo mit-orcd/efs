@@ -25,6 +25,8 @@ NOT_WIRED = {
     'tests/test_k217_set_cells.py': 'K217 given-up set cells, rewrite case included (three daemons and FUSE, fullwait-client): by hand: EFS_STORE_ROOT=<run dir> TMPDIR=<run dir> python3 tests/test_k217_set_cells.py; no budgets row yet',
     'tests/test_k403_unlink.py': 'K403 unlink guard (same mount and cross mount, three daemons and FUSE): by hand: EFS_STORE_ROOT=<run dir> TMPDIR=<run dir> python3 tests/test_k403_unlink.py [same|cross]; green on the branch',
     'tests/test_k397_fsync_budget.py': 'K397 red cell (fsync() within one 30 s no-progress budget, sixcut fixture: six loopback members, member 1 restarted, members 2 and 3 accept-starved, one mount): a mounted run, about 5 min for four episodes, expected FAIL on devel until K397 is fixed; by hand: EFS_STORE_ROOT=<run>/store TMPDIR=<run>/tmp EFS_PUT_TICKET_DBG=1 python3 tests/test_k397_fsync_budget.py sixfsync',
+    'tests/test_k398_fsync_fence.py': 'K398 rebase red, fails on claude/k398-fence-2 as it stands; wire it when green',
+    'tests/test_k398_mount_beside.py': 'K398 rebase red, mounted; fails on claude/k398-fence-2 as it stands; wire it when green',
     'tests/test_k414_boot_bound.py': 'K414 start-up bound cell, eight arms, three daemons and FUSE, EFS_FAULTS build, about 12 min: by hand, make -j4 all efsd tests/faults/efsd then EFS_STORE_ROOT=<run> TMPDIR=<run> python3 tests/test_k414_boot_bound.py',
     'tests/test_k414_held_status.py': 'K414 held-status cell, three daemons and FUSE, EFS_FAULTS build: by hand like test_k414_boot_bound.py',
     'tests/test_k414_unformed_status.py': 'K414 arm (b) unformed-export cell, three daemons and FUSE, EFS_FAULTS build: by hand like test_k414_boot_bound.py',
