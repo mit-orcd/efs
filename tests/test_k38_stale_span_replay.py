@@ -444,6 +444,18 @@ int main(void)
   }
   free(slot.data);
  }
+ /* K500: a whole-chunk write() 'C' (patch_full, no own record) is stored and reported while a second upload of the
+  * same body is out; then another mount's row ('P') lies on top and that second record is refused. The other mount's
+  * bytes must stay. (Before the first report the write() still owns every byte: K225 step 2 below.) */
+ {
+  struct efs_chunk_rec r;uint64_t first=whole_written(),s1=slot.object_seq;(void)put_image();
+  (void)real_note_committed(INO,CI,first,first,s1);
+  assert(slot.data&&!slot.whole_seq&&!slot.own);
+  uint64_t seq=send(&r);assert(stale(&r,seq)==EFS_OK&&nput==1&&put_bg==NEW_BASE);
+  for(uint32_t i=0;i<LEN;i++)
+   if(put_img[i]!='P'){fprintf(stderr,"K500 whole write stored, another mount's row on top: byte %u stored %d, the row has 80\n",i,put_img[i]);exit(1);}
+  free(slot.data);
+ }
  /* K225, through the real write(), patch and commit paths. A 4-byte span's PUT (snapshot s1) is not yet committed; a
   * whole write() 'C' follows. 0: patched, 1: patched after the span's REPORT is accepted, 2: not patched,
   * 3: the whole write()'s own snapshot is committed while the patch waits,
