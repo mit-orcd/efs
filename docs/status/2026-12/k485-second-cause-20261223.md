@@ -117,3 +117,40 @@ Unit `raise-only-rows` (red before: a `stat()`ed inode raised).
 3 members, TCP, private cluster under `/data1/efs/runs/k485-cost*`; no writer failed. Reproduce: each writer writes,
 fsyncs, drops the page cache (`posix_fadvise`), reads back; 3 s later one stat() on each mount, then the last
 `RPC-PROF ... getchunks=` line of each mount log, before subtracted from after.
+
+## Runs on f8578e4fa (Dec 23)
+
+**Full sanitizer lists, on mount hosts.** ASan on fcstor004: 159 of 159. TSan on fcstor005: 150 PASS of 152;
+`tsan_tsd_destructor` NOTRUN (this toolchain shows no report without the suppression; not run on devel here) and
+`k485_row_floor` failed by the test itself: the arm with the commit's lock removed sent its expected report to the
+list's log. Fixed in `cd3e58400` (test only); that entry alone then PASS on fcstor005, red without the lock.
+
+**Eviction stress**, node9900, TCP, 3 members and 1 mount, `EFS_CLIENT_META_MB=64`, 100,000 files of 4 KiB, a `stat`
+walk and a read walk with 4 threads rewriting and reading beside; arms `walk`, `io` (+ fio write and verify, 2 x 1 GiB)
+and `slow` (+ member 2 stopped 300 ms of every second; rerun, because fio did not start in the first pass of this arm).
+Counting lines added to a copy of each tree. Every arm, both builds: 0 wrong reads, 0 failed calls, fio rc 0; head
+0 calls ended by the refusal path.
+
+| head f8578e4fa | pulls | repeated | refused | longest run | floor raises | evictions | GETCHUNKS head / devel a1141b92d |
+|---|---|---|---|---|---|---|---|
+| stat, walk | 5,718 | 3 | 7 | 2 | 162,496 | 17,602 | 14,300 / 13,375 |
+| read, walk | 17,456 | 67 | 793 | 12 | 693,696 | 196,173 | 244,226 / 242,661 |
+| stat, io | 7,312 | 142 (1.9 %) | 159 | 54 | 225,526 | 37,505 | 14,650 / 13,107 |
+| read, io | 19,364 | 62 | 707 | 54 | 699,593 | 179,578 | 245,356 / 243,475 |
+| stat, slow | 7,910 | 0 | 1 | 0 | 70,916 | 23,936 | 16,011 / 17,241 |
+| read, slow | 20,149 | 164 | 577 | 57 | 841,845 | 52,416 | 248,649 / 247,817 |
+
+Evictions count calls of `evict_one()`; a table drop raises 1,024 floors, which is most of the raises. **fable's bar
+(repeated pulls under 1 in 100) is missed by one arm, `stat` with fio beside (1.9 %).** By the ruling the next piece
+is that the callers which drop a refused reply keep it. Those are `efs_client_pull_chunks_range()` (read ahead, the
+range pull of read(), the FUSE write path's base) and `efs_client_pull_chunks_range_absent()` (read.c, write.c, FUSE
+write); the reader's own pull and `efs_client_row_refresh()` keep it. At the end of the budget they return NET or, if
+the thread's deadline passed before the first request, BUSY; read() makes both EIO (`efs_client_read_open`, read.c:3398).
+
+The earlier walk on 8f5c70c64 (same small table): 52, 55 and 108 refused replies, 194,895, 74,816 and 125,632 raises;
+evictions were not counted.
+
+**Rate** (node9901 alone, `c6a812372`, before the floor change, against devel a1141b92d; one 4 GiB file, 5 alternating
+rounds). First read, `O_DIRECT`: median 2,397 against 2,633 MB/s (-9 %), mean 2,557 against 2,587 (-1 %), head lower
+in 3 of 5 rounds. Buffered: median 876 against 828. Writes within 2 %. GETCHUNKS on the first read about 575 against
+520. Not rerun on a later head.
