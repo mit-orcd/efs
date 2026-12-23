@@ -2,6 +2,7 @@
  *
  * e  A connection accepted while the member had no identity (an old leader, cluster 7) sends a deletion after the
  *    member joined cluster 5: the gate must refuse it. A daemon of cluster 5 stays served.
+ * f  A member with no identity (a joiner) serves no deletion, whatever the connection declared.
  * b  A process that mounted cluster 7 declares 7 on every declare path, never 0; and a formed member serves no
  *    data request to a connection that declared 0 with no flag.
  *
@@ -68,7 +69,21 @@ int main(void)
     expect("GC_INODE_BATCH from a daemon of the new cluster", frame(&mate, EFS_MSG_GC_INODE_BATCH),
            EFS_GATE_DISPATCH);
 
+    puts("-- f: a joiner without an identity");
+    static const uint8_t deletion[] = {EFS_MSG_GC_INODE_BATCH, EFS_MSG_GC_SEGMENT_BATCH, EFS_MSG_GC_FRAG_BATCH,
+                                       EFS_MSG_PUT_ORPHAN_DELETE};
+    static const char *const name[] = {"GC_INODE_BATCH", "GC_SEGMENT_BATCH", "GC_FRAG_BATCH", "PUT_ORPHAN_DELETE"};
+    efs_declare_member(0);
+    struct peer early;
+    open_peer(&early, 7, EFS_HELLO_F_SERVER);
+    for (unsigned i = 0; i < sizeof deletion; i++) {
+        char what[80];
+        snprintf(what, sizeof what, "%s on a joiner with no identity", name[i]);
+        expect(what, frame(&early, deletion[i]), EFS_GATE_REFUSE);
+    }
+
     puts("-- b: a mount that declares 0");
+    efs_declare_member(5); /* b: a formed member */
     open_peer(&zero, 0, 0);
     expect("data request from a connection that declared 0", frame(&zero, EFS_MSG_INODE_GETATTR), EFS_GATE_REFUSE);
     efs_declare_member(0);
