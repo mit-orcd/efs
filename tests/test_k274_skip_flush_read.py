@@ -147,7 +147,7 @@ static int replay_unheard(efs_ino_t i, uint32_t c, uint64_t o, uint64_t q, uint6
 static uint64_t dcache_cycle_epoch(efs_ino_t i, uint64_t seen) { (void)i; return seen; }
 uint64_t efs_client_epoch_get(efs_ino_t i) { (void)i; return 0; }
 ''' + ''.join(fn(s, n) + '\n' for n in ('chunk_obs_has_live_spans', 'chunk_obs_masked', 'replay_busy_step',
-                                          'dcache_replay_stale_ex_budgeted')) + r'''
+                                          'replay_seq_undo', 'dcache_replay_stale_ex_budgeted')) + r'''
 /* The members' check of a REPORT: unconditional, or on the current generation. */
 static int report(void) { return sent_bg == EFS_CHUNK_BASE_UNCOND || sent_bg == server_gen ? EFS_OK : EFS_ERR_STALE; }
 struct shape { const char *name; uint8_t n; uint32_t off[2], len[2]; uint64_t lost; int absent, local, reads; };

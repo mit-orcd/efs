@@ -308,7 +308,9 @@ static void reported(void) {
     landed(600);
     cas = 0;
     struct dcache_ent *e = dcache_find(dcache_slot(7, 0), 7, 0);
+#ifdef DCACHE_HAS_BODY
     e->body_gen = e->object_gen; /* as the PUT's landing labels the body */
+#endif
     server_gen = 600;
     pulls = 1;
     /* the REPORT's answer, production function: it frees a committed whole image */
@@ -322,7 +324,10 @@ static void reported(void) {
      * over a delta either. */
     e->data = malloc(CS), e->len = CS, e->have_base = 1, e->base_gen = EFS_CHUNK_BASE_UNCOND;
     memset(e->data, 'A', CS);
-    e->body_gen = e->object_gen, e->committed_object = e->object_gen, e->committed_seq = e->object_seq;
+#ifdef DCACHE_HAS_BODY
+    e->body_gen = e->object_gen;
+#endif
+    e->committed_object = e->object_gen, e->committed_seq = e->object_seq;
     e->dirty = 0, e->pin_held = 0;
     row_spans = 0;
     assert(efs_dcache_copy(7, 0, 0, got, CS) == 0); /* without the delta the body serves */
@@ -411,6 +416,26 @@ static void done(void) {
     e->snapshots = 0, e->stalled = 0, e->given_up_seq = 0, e->taken_back = 0;
     lost = UINT64_MAX;
 }
+/* 'A' with a first PUT still out, a second PUT acknowledged (object 600), and the STALE replay of its REPORT whose own
+ * PUT fails (production): nothing newer than the second image exists anywhere. */
+static struct dcache_ent *failed_replay(int at_fetch) {
+    fresh(1, 'o', 7);
+    whole_write('A');
+    row_spans = 1;
+    put_out();
+    whole_write('A');
+    cas = 1;
+    flush(1);
+    landed(600);
+    pulls = 1;
+    if (at_fetch)
+        fetch_fail = 1;
+    else
+        put_fail = 1;
+    assert(dcache_replay_stale_ex_budgeted(7, 0, 0) != EFS_OK);
+    cas = 0, put_fail = 0, fetch_fail = 0, server_gen = 7;
+    return dcache_find(dcache_slot(7, 0), 7, 0);
+}
 static void given_up(void) {
     struct dcache_ent *e = uploaded();
     give_up(e, 0, 1);
@@ -482,6 +507,39 @@ static void given_up(void) {
     put_out();
     e->taken_back = 1;
     answers("taken back, first PUT still out", 0, 'r');
+    done();
+    for (int at_fetch = 0; at_fetch < 2; at_fetch++) {
+        e = failed_replay(at_fetch);
+        answers("replay failed, not given up: still on its way", 0, 'A');
+        give_up(e, 0, 0);
+        answers("replay failed, then given up, an older PUT out", 0, 'r');
+        done();
+        /* the give-up itself: no newer bytes will publish the chunk, so its lost byte is noted */
+        e = failed_replay(at_fetch);
+        notes = 0, noted = 1;
+        (void)dcache_identity_abandon(7, 0, 600, e->object_seq);
+        if (notes != 1) {
+            printf("FAIL replay failed, then given up, an older PUT out: no lost byte noted\n");
+            bad = 1;
+        }
+        done();
+    }
+    /* control: the same without the replay */
+    fresh(1, 'o', 7);
+    whole_write('A');
+    put_out();
+    whole_write('A');
+    cas = 1;
+    flush(1);
+    landed(600);
+    cas = 0;
+    e = dcache_find(dcache_slot(7, 0), 7, 0);
+    notes = 0, noted = 1;
+    (void)dcache_identity_abandon(7, 0, 600, e->object_seq);
+    if (notes != 1) {
+        printf("FAIL control: given up with an older PUT out, no replay: no lost byte noted\n");
+        bad = 1;
+    }
     done();
     /* a given-up image over a row without spans: as the base */
     e = uploaded();
@@ -596,8 +654,8 @@ int main(int argc, char **argv) {
 
 GIVE_UP_STUBS = r'''
 static pthread_mutex_t g_unit_mu = PTHREAD_MUTEX_INITIALIZER;
-static int noted;
-int efs_client_lost_note(efs_ino_t i, uint64_t at, uint64_t end) { (void)i; (void)at; (void)end; return noted; }
+static int noted, notes;
+int efs_client_lost_note(efs_ino_t i, uint64_t at, uint64_t end) { (void)i; (void)at; (void)end; notes++; return noted; }
 static int unit_kill(efs_ino_t i, uint32_t c, uint64_t *at, uint64_t *end) { (void)i; (void)c; (void)at; (void)end; return 0; }
 static void wb_error_given_up(efs_ino_t i) { (void)i; }
 static void putid_drop_snapshot(efs_ino_t i, uint32_t c, uint64_t g, uint64_t q) { (void)i; (void)c; (void)g; (void)q; assert(0); }
@@ -617,7 +675,7 @@ def program(source):
                      ('static void dcache_pin_add(struct dcache_ent *e) { (void)e; }', 'static void dcache_pin_add(struct dcache_ent *e) { e->pin_held = 1; }'),
                      ('static void dcache_pin_release(struct dcache_ent *e) { (void)e; }',
                       'static void dcache_pin_release(struct dcache_ent *e) { if (!e->stalled && !e->snapshots) e->pin_held = 0; }'),
-                     ("reads++; memset(b, 'B', n)", 'reads++; memset(b, fetch_fill, n)'),
+                     ("reads++; memset(b, 'B', n)", 'reads++; if (fetch_fail) return EFS_ERR_NET; memset(b, fetch_fill, n)'),
                      ('if (cas) { assert(!off && !len); sent_bg', 'if (cas) { sent_off = off; sent_len = len; sent_bg'),
                      ('memcpy(sent, p, CS); return EFS_OK; }',
                       'memcpy(sent, p, CS); if (during_put) { void (*f)(void) = during_put; during_put = 0; f(); } if (put_fail) return EFS_ERR_NET; return EFS_OK; }'),
@@ -628,11 +686,13 @@ def program(source):
                      ('o->deltas[0].generation = 8;', 'o->ndelta = (uint16_t)row_spans; o->deltas[0].generation = 8; '
                       'if (row_cut) { o->read_view.count = 1; o->read_view.parts[0].len = CS / 2; o->read_view.chunk_size = CS; }'),
                      ('static uint64_t server_gen = 7;', 'static uint64_t server_gen = 7;\nstatic int row_spans = 1, row_cut;'),
-                     ('static uint8_t sent[CS];', "static uint8_t sent[CS];\nstatic uint8_t fetch_fill = 'B';\nstatic uint32_t sent_off, sent_len;\nstatic void (*during_put)(void);\nstatic int put_fail;")):
+                     ('static uint8_t sent[CS];', "static uint8_t sent[CS];\nstatic uint8_t fetch_fill = 'B';\nstatic uint32_t sent_off, sent_len;\nstatic void (*during_put)(void);\nstatic int put_fail, fetch_fail;")):
         assert text.count(old) == 1, old
         text = text.replace(old, new)
     if ' cut; /* K485' in source:
         text = '#define DCACHE_HAS_CUT\n' + text
+    if ' body_gen;' in source:
+        text = '#define DCACHE_HAS_BODY\n' + text
     a = source.index('struct dcache_init {')
     slices = source[a:source.index('\n};', a) + 3] + '\n' + ''.join(fn(source, n) + '\n' for n in (
         'dcache_add_range', 'dcache_body_to_rdcache', 'dcache_note_committed', 'dcache_lazy_open', 'dcache_lazy_takes',
@@ -641,6 +701,7 @@ def program(source):
         m = re.search(r'^(?:static )?[a-z0-9_ ]*\b' + n + r'\([^;]+?\)\n\{', source, re.M)
         assert m, n
         return source[m.start():source.index('\n}', m.end()) + 2] + '\n'
+    slices += ext('export_chunk_gen_of') if 'export_chunk_gen_of(' in source else ''
     slices += 'static uint64_t put_win_mark(void) { return 0; }\n' if 'dcache_look(' in source else ''
     slices += ''.join(ext(n) for n in ('dcache_range_covered', 'dcache_unpublished',
                                        'dcache_image_current') + (('dcache_look',) if 'dcache_look(' in source else ()) +
