@@ -2149,6 +2149,12 @@ test-long: all $(TEST_SPECIAL_BINS) test-fault-units
 	./tests/test_raft_store
 	./tests/test_meta_apply
 	python3 tests/test_put_retry_budget.py
+	python3 tests/test_put_retry_budget.py two_full
+	python3 tests/test_put_retry_budget.py two_stopped
+	python3 tests/test_put_retry_budget.py two_stopped_flapping
+	python3 tests/test_put_retry_budget.py flapping_forever
+	python3 tests/test_put_retry_budget.py one_killed
+	python3 tests/test_put_retry_budget.py writer_killed
 	python3 tests/test_make_test_recipe.py
 	python3 tests/test_stage_evict_lru.py
 	python3 tests/test_create_retry_ack.py

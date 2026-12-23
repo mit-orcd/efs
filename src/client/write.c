@@ -5476,7 +5476,9 @@ static int put_fragments_parallel_once(const struct efs_put_ticket *ticket,
                 failed_out[i] = 1;
             continue;
         }
-        conns[i] = efs_client_conn_get(nodes[i]);
+        /* K387: no PUT waits for a member at its connection cap here: two copies make the stripe, and the caller
+         * waits only when fewer than two members can store one */
+        conns[i] = efs_client_conn_get_now(nodes[i]);
         if (!conns[i]) {
             /* NULL is a connect failure (already counted inside
              * conn_get), a node in cooldown (counting is a no-op), or
@@ -6278,6 +6280,21 @@ static int put_fragments_parallel_run(const struct efs_put_ticket *ticket,
             if (pause_rc != EFS_OK) return pause_rc;
             counted -= scoped;
             continue;
+        }
+        /* K387: fewer than two members can store a copy and one of the others is only silent or at its connection
+         * cap: wait for it, inside this PUT's own budget, and do not count the attempt. A refused one is not waited
+         * for. */
+        int usable = 0;
+        for (int i = 0; i < EFS_NUM_FRAGMENTS; i++)
+            usable += nodes[i] != 0 && (acked[i] || (!efs_client_node_is_down(nodes[i]) && !efs_client_node_is_full(nodes[i])));
+        if (usable < 2) {
+            int back = efs_client_nodes_wait_answer(nodes, EFS_NUM_FRAGMENTS, own);
+            if (back < 0)
+                return back;
+            if (back > 0) {
+                counted -= scoped;
+                continue;
+            }
         }
         ++hard_attempts;
         /* Only hard I/O failures invalidate a node's idle pool. failed[] is
