@@ -520,6 +520,12 @@ test-stop-control:
 test-wb-runtime:
 	python3 tests/test_wb_runtime.py
 	python3 tests/test_k403_discard_unit.py
+	python3 tests/test_k474_uncond_rule.py
+	python3 tests/test_k474_base_lost_unit.py
+	python3 tests/test_k474_race_unit.py
+	python3 tests/test_k474_model_unit.py
+	python3 tests/test_k474_nomem_unit.py
+	python3 tests/test_k474_bound_unit.py
 	python3 tests/test_wb_fault.py
 	python3 tests/test_stale_recovery.py
 	python3 tests/test_replay_fan_budget.py
