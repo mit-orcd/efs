@@ -62,7 +62,10 @@ start_node() {
   # K33 CLI: node 1 is the seed (`efsd ADDR:PORT STORE`); 2 and 3 join it.
   local i=$1 ep="$ADDR:$((PORT+i))"
   if [ "$i" -gt 1 ]; then set -- --join "$ADDR:$((PORT+1))" --listen "$ep" "$D/n$i"
-  else set -- "$ep" "$D/n$i"; fi
+  else set -- "$ep" "$D/n$i"
+    # a new cluster is made once (K498)
+    [ -e "$D/n1/mdraft/identity.bin" ] || "$FREL/efsd" --init-cluster "$ep" "$D/n1" >> "$D/logs/efsd-n1.log" 2>&1
+  fi
   nohup "$FREL/efsd" "$@" --quota 4G --discovery-port 0 >> "$D/logs/efsd-n$i.log" 2>&1 &
   echo $! > "$D/logs/n$i.pid"
 }

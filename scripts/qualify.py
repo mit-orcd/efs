@@ -105,7 +105,7 @@ DEFAULT_FIXTURE = dict(
     append_failover_args='--records 8000 --writers 4 --failover step-down --interval 4 --first-event 3',
     k14_phases='1 2 3 7 8 9', gc_args='--posix', remote_tmp='/tmp', ao_base_port=0, ao_args='',
     placement_s=600, b6_pack_wait_s=600, b6_rebuild_s=900, b6_read_s=30, b6_write_s=90, b6_fsync_s=75,
-    a13_members=5, a13_quota='2G', a13_port_offset=100, a13_files=60, a13_threads=4, a13_op_deadline_s=30,
+    a13_members=6, a13_quota='2G', a13_port_offset=100, a13_files=60, a13_threads=4, a13_op_deadline_s=30,
     a13_join_timeout_s=180, a13_interrupt_s=0.1,
     c5_fence_attempts=12,
     d1_files=400, d1_max_size=8192, d1_pack_wait_s=600, d1_compact_wait_s=300,
@@ -1974,7 +1974,7 @@ def client_exports(q):
 
 
 def a13_layout(q):
-    """The five members the A13 gate forms and grows: the description's
+    """The six members the A13 gate forms and grows: the description's
     `a13` block, else derived (driver-owned clusters only): member i on the
     host of topology node i mod N, at that node's port + a13_port_offset
     (+1 per wrap), its store and the gate mount under the cluster root."""
@@ -2003,18 +2003,20 @@ def g_a13(q, g):
     """A13 on real daemons: form 3 (seed + --join), grow to 4 under a client
     load with an interrupted join retried (SIGKILL mid-join, same store and
     command: the same member), then to 5 through another member while the
-    seed is stopped (seed loss). Checks the SHARD2 voter transition
+    seed is stopped (seed loss), with --join-with-member-down; last, a sixth
+    member started without it waits for the stopped seed, names it, and joins
+    by itself when the seed is back (K498). Checks the SHARD2 voter transition
     {1,2,3} -> {2,3,4} (no joint left), member 5 storage-only, usable
     capacity of the added quotas, new fragments on the added members, and
     every acknowledged payload exact."""
     layout = a13_layout(q)
     if not layout:
         return NOTRUN, ('needs a driver-owned cluster (loopback or private_cluster) or an `a13` block naming '
-                        'five member endpoints, hosts and stores')
+                        'six member endpoints, hosts and stores')
     nodes, mnt, root = layout
     fx = q.fixture
-    if len(nodes) < 5:
-        return NOTRUN, f'a13 names {len(nodes)} members; the gate grows 3 -> 4 -> 5'
+    if len(nodes) < 6:
+        return NOTRUN, f'a13 names {len(nodes)} members; the gate grows 3 -> 4 -> 5 -> 6'
     bad = [n['addr'] for n in nodes if int(n['addr'].rsplit(':', 1)[1]) in RESERVED_PORTS or
            live_path(n['store'])]
     own_mount = not live_path(root) and mnt['path'].startswith(mount_dir(root) + '/')
@@ -2028,14 +2030,16 @@ def g_a13(q, g):
     envs = [f'--env=EFS_TRANSPORT={q.cluster.get("transport") or "tcp"}'] + \
         [f'--env={k}={v}' for k, v in sorted((q.cluster.get('private_cluster') or {}).get('env', {}).items())]
 
-    def node_cmd(n, op, join=None, timeout=120):
+    def node_cmd(n, op, join=None, timeout=120, member_down=False):
         args = ['_node', op, '--addr', n['addr'], '--store', n['store'], '--timeout', timeout]
         if op == 'start':
-            args += ['--quota', fx['a13_quota'], *envs] + (['--join', join] if join else [])
+            args += ['--quota', fx['a13_quota'], *envs] + (['--join', join] if join else []) + \
+                (['--join-with-member-down'] if member_down else [])
         return q.helper(n['host'], *args)
 
-    def start(i, join=None, label=None):
-        return g.run(label or f'start-n{i + 1}', nodes[i]['host'], node_cmd(nodes[i], 'start', join), 300)
+    def start(i, join=None, label=None, member_down=False):
+        return g.run(label or f'start-n{i + 1}', nodes[i]['host'],
+                     node_cmd(nodes[i], 'start', join, member_down=member_down), 300)
 
     def status(via):
         # status exits nonzero while a member is down (DEGRADED); the text still lists every member.
@@ -2155,7 +2159,7 @@ def g_a13(q, g):
                 return FAIL, 'orderly stop of the seed failed: ' + text.strip()[-200:]
             up.remove(0)
             g.step('restart', f'join {nodes[4]["addr"]} through {nodes[2]["addr"]} with the seed down')
-            rc, text = start(4, join=nodes[2]['addr'], label='join-n5-seed-down')
+            rc, text = start(4, join=nodes[2]['addr'], label='join-n5-seed-down', member_down=True)
             if rc:
                 return FAIL, 'join of member 5 with the seed down failed: ' + text.strip()[-200:]
             up.append(4)
@@ -2236,6 +2240,37 @@ def g_a13(q, g):
             return FAIL, (f'client load: {wl.get("nerrors")} of {wl.get("ops")} ops failed, {wl.get("nover")} over '
                           f'{fx["a13_op_deadline_s"]} s (max gap {wl.get("max_gap_s")} s): '
                           f'{(wl.get("errors") or wl.get("over_deadline"))[:1]}')[:400]
+        # K498, without --join-with-member-down: the new server waits, names the member, joins when it is back.
+        g.step('restart', f'join {nodes[5]["addr"]} with the seed down and without --join-with-member-down')
+        rc, text = g.run('stop-seed-again', nodes[0]['host'], node_cmd(nodes[0], 'stop'), 300)
+        if rc:
+            return FAIL, 'second orderly stop of the seed failed: ' + text.strip()[-200:]
+        up.remove(0)
+        rc, text = start(5, join=nodes[2]['addr'], label='join-n6-waits')
+        if rc:
+            return FAIL, 'start of member 6 failed: ' + text.strip()[-200:]
+        up.append(5)
+        store = Path(nodes[5]['store'])
+        waits = f'join waits: listed and not answering in cluster [0-9a-f]*: member 1 at {seed}[.]'
+        end = time.monotonic() + fx['a13_join_timeout_s']
+        while True:
+            rc, text = g.run('join-n6-wait-line', nodes[5]['host'],
+                             f'grep {shlex.quote(waits)} {shlex.quote(f"{store.parent}/{store.name}.log")}', 60)
+            if not rc:
+                break
+            if time.monotonic() > end:
+                return FAIL, f'member 6 did not say it waits for the seed within {fx["a13_join_timeout_s"]} s'
+            time.sleep(2)
+        members, _ = status(nodes[1]['addr'])
+        if len(members) != 5:
+            return FAIL, f'member 6 joined with the seed down and no option: {len(members)} members listed'
+        rc, text = start(0, label='restart-seed-again')
+        if rc:
+            return FAIL, 'second restart of the seed failed: ' + text.strip()[-200:]
+        up.insert(0, 0)
+        members, why = wait_members(6, seed, 'member 6 joins when the seed is back')
+        if members is None:
+            return FAIL, why
     finally:
         g.run('unmount', mnt['host'], f'mountpoint -q {mpath} || exit 0; cd {m_src} && scripts/client.sh stop '
               f'{mpath} || fusermount3 -uz {mpath}', 300)
@@ -3409,6 +3444,8 @@ def h_node(a):
     store.mkdir(parents=True, exist_ok=True)
     if a.join:
         argv = [str(ROOT / 'efsd'), '--join', a.join, '--listen', a.addr, str(store)]
+        if a.join_with_member_down:
+            argv.append('--join-with-member-down')
     else:
         if not (store / 'mdraft' / 'identity.bin').exists():  # a new cluster is made once
             subprocess.run([str(ROOT / 'efsd'), '--init-cluster', a.addr, str(store)], check=True)
@@ -3652,6 +3689,7 @@ def main(argv=None):
     nd.add_argument('--addr', required=True)
     nd.add_argument('--store', required=True)
     nd.add_argument('--join', default='')
+    nd.add_argument('--join-with-member-down', action='store_true')
     nd.add_argument('--quota', default='4G')
     nd.add_argument('--env', action='append', default=[])
     nd.add_argument('--timeout', type=float, default=120)
