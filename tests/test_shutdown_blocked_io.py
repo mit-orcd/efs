@@ -69,6 +69,9 @@ def read_record(store):
 class Daemon:
     def __init__(self, store, port, record_park=None, stderr_fd=None):
         self.store, self.port = store, port
+        store.mkdir(parents=True, exist_ok=True)
+        if not (store/'mdraft/identity.bin').exists():  # K498: a new cluster is made once, on an empty store
+            subprocess.run([str(binary), '--init-cluster', f'127.0.0.1:{port}', str(store)], check=True)
         (store/'log').mkdir(parents=True, exist_ok=True)
         env = dict(os.environ, EFS_FAULT_SHUTDOWN_TOTAL_MS=str(TOTAL_MS),
                    EFS_FAULT_SHUTDOWN_PARK='packer')
@@ -76,8 +79,6 @@ class Daemon:
         if record_park:
             env['EFS_FAULT_SHUTDOWN_RECORD_PARK'] = record_park
         self.log = (store/'log/efsd.log').open('a')
-        if not (store/'mdraft/identity.bin').exists():  # K498: a new cluster is made once
-            subprocess.run([str(binary), '--init-cluster', f'127.0.0.1:{self.port}', str(store)], env=env, check=True)
         self.proc = subprocess.Popen(
             [str(binary), f'127.0.0.1:{self.port}', str(store), '--discovery-port', '0'],
             cwd=root, env=env, stdout=self.log,
