@@ -105,13 +105,12 @@ the source, not run). This missing reason is [K523](../status/k/K523.md).
 - **Limit: two computers writing the same place in a file** ([K527](../status/k/K527.md), D200): 1.0.1 closes the common way in which one computer's
   older bytes replace the newer saved bytes of another **[NOT LANDED: K501]**. A narrow way stays: one computer has two uploads of the
   same 128 KiB part under way, another saves bytes that were in the first upload, and the second upload is then sent again. No call reports an
-  error. It was found by reading the code, not seen in use; 1.0 has it too, and wider. Programs that lock the file (`fcntl()`, `flock()`) while they
-  write and call `fsync()` before they unlock do not have two uploads open when the other computer writes.
+  error. It was found by reading the code, not seen in use; 1.0 has it too, and wider.
 - **Limit: rewinddir()** gives the old listing again ([K522](../status/k/K522.md)).
 - **Limit: a server restart can store two of three**, with K387 ([K524](../status/k/K524.md)) **[NOT LANDED: K387]**.
 - **Limit: read() can fail once with `EIO`** as a silent member answers again ([K525](../status/k/K525.md)).
 - **Limit: a slow drive** on one server can fill its connections with 12 mounts ([K516](../status/k/K516.md)).
-- **Limit: an unlock can be refused** and leave the lock held ([K520](../status/k/K520.md)); a fix enters 1.0.1 if it is small (D199)
+- **Limit: an unlock can be refused** and leave the lock held for 3 to 4 minutes ([K520](../status/k/K520.md)); a fix enters 1.0.1 if it is small (D199)
   **[NOT LANDED: K520]**.
 - **Limit: a full server** is listed `DOWN`, and a new mount calls it an older daemon or down
   ([K519](../status/k/K519.md)).
