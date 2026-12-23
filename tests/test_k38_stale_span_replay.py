@@ -393,6 +393,18 @@ int main(void)
   }
   free(slot.data);
  }
+ /* K500: the row is this mount's own committed object (row bytes 'P'), then a write() of 'F' over [550,700) is given
+  * up from byte 600 on and the body is cut. What the replay stores there must be the row's bytes, not the cut's zeros. */
+ reset();slot.ino=INO;slot.ci=CI;slot.data=malloc(LEN);memset(slot.data,'P',LEN);slot.len=LEN;slot.have_base=1;
+ slot.base_gen=NEW_BASE;slot.object_gen=slot.committed_object=slot.body_gen=NEW_BASE;
+ slot.object_seq=slot.committed_seq=slot.snap_seq=5;
+ memset((uint8_t *)slot.data+550,'F',150);own_set(&slot,550,150);slot.dirty=1;slot.wend=700;lost_byte=(uint64_t)CI*LEN+600;
+ assert(dcache_replay_stale_ex_budgeted(INO,CI,0)==EFS_OK&&nput==1&&put_end==600);
+ for(uint32_t i=0;i<LEN;i++){
+  int want=i>=550&&i<600?'F':'P';
+  if(put_img[i]!=want){fprintf(stderr,"K500 cut then replay: byte %u stored %d, the row has %d\n",i,put_img[i],want);exit(1);}
+ }
+ free(slot.data);
  lost_byte=UINT64_MAX;
  /* K500, one mount's own chain: object 1 and, before its REPORT is answered, object 2 are PUT on one base. 1's answer
   * moves the entry's base; 2's record keeps its PUT's base, is refused and replayed. b: another mount's row lies on

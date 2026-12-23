@@ -12794,6 +12794,7 @@ static int dcache_replay_stale_ex_budgeted(efs_ino_t ino, uint32_t ci, int absen
     int whole = e->whole_seq != 0;
     uint64_t unheard = e->unheard, unheard_seq = e->unheard_seq, unheard_put = e->unheard_put;
     object_gen = e->object_gen;
+    const uint64_t body_gen = e->body_gen;
     span_off = e->object_delta_off;
     span_len = e->object_delta_len;
     uint64_t own_copy[DCACHE_OWN_WORDS];
@@ -12907,6 +12908,7 @@ static int dcache_replay_stale_ex_budgeted(efs_ino_t ino, uint32_t ci, int absen
         }
         bg = 0;
     } else if (have_base && object_gen && committed == object_gen &&
+               (!own || body_gen == object_gen) && /* K500: a body cut or not installed since is merged, not copied */
                !chunk_obs_has_live_spans(&obs) && !chunk_obs_masked(&obs)) {
         memcpy(base, copy, len);
         bg = committed;
