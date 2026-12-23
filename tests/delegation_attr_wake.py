@@ -497,9 +497,10 @@ int main(int argc, char **argv)
         EXPECT(answered(A), "the parked stat() was lost");
         EXPECT(!GET(reply_error), "a handled signal ended a parked stat() with an error");
     } else if (!strcmp(c, "kill-stat")) {
+        SET(timer_on, 1); /* before the queue: a worker already in its untimed wait would not see it */
         park(A); queue(A);
         SET(signalled, 1);
-        SET(timer_on, 1);
+        usleep(20000);
         usleep(60000);
         EXPECT(!GET(replied[A]), "a handled signal ended a parked stat()");
         SET(killed, 1);
