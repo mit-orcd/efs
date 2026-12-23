@@ -22,17 +22,20 @@ For 1.0.1: stop the clients and all servers, change every binary, start again. D
 1. **The build id in HELLO.** The protocol number is 26 in both trees, but `efs_peer_hello_decode`
    (`src/common/record_decode.c`) also compares the build id, in both trees. 1.0 members refuse the HELLO of a changed
    member about every 2 s: "HELLO rejected: node (...) runs build '5d9f52c40' ...; this node is build 'd6c2a095ec2a' ...
-   refusing join". For members already in the committed membership this has no effect the cell could see: raft, uploads
-   and reads between them do not depend on it. A new or replaced member of the other build cannot join (by source;
+   refusing join". Members already in the committed membership went on all the same: raft, uploads and reads between
+   them do not depend on it. Clients of the other build were not refused either. So L23 of the 1.0 release notes ("a peer or
+   client of another build: the connection is refused") does not describe what happens. A new or replaced member of the other build cannot join (by source;
    not run).
 2. **The metadata group image** (raft InstallSnapshot) changed its format without a new number (K352, `e59a5b986`): devel
    writes a 24-byte header `EFSKVX02`, 1.0 a 4-byte count. Each build refuses the other's image before a row is applied
-   (`EFS_ERR_PROTO`, rc=-7). Devel says "kv-snap: image header is not EFSKVX02 (old or foreign format); refusing"; 1.0
-   only "import failed ... rc=-7".
+   (`EFS_ERR_PROTO`). Devel logs "kv-snap: image header is not EFSKVX02 (old or foreign format); refusing", rc=-7. For 1.0
+   the reason is by source (`rd_head` in its `kv_snap.c` reads "EFSK" as a row count too large for the file); seen in the run
+   is that its follower never installed the image and stood still. Its own log lines were not read yet.
 
    What follows in a mixed cluster: the follower stays at its old applied index and the leader sends the image again at
    once, for as long as the two builds stay. In 20 s the devel follower stood at 161931 while the leader went to 162851;
    the 1.0 follower stood at 161880 while the leader went to 162803. A restart of the devel follower did not help.
+   Cost: 84 exports of 9.7 MB by the leader and 439 refusals by the follower in about 45 s, on this small key space.
    `efs-mgmt status` said "Cluster state: OK" and "Protection: full" all the time. Calls on the mount still succeeded, since
    the other two members are a majority; the metadata then has no spare member, and with one more lost, calls would wait
    (by source; not run).
@@ -73,7 +76,8 @@ row, file name or message layout. The cells were not repeated on that head.
 - **(b)**: s3, s2, s1 changed in turn, each with 25 s of writes by four writers: 417 rounds before, then 1,409, 1,307 and 1,291; no call
   returned an error; the slowest round took 2.5 s (s1, leader of both groups, stopping). 4,437 of 4,437 files whose `fsync()`
   returned 0 read back right through the 1.0 mount; the old files show no difference. The leaders were on s1 to the end,
-  so a devel leader over 1.0 followers was run only in the image cell.
+  so a devel leader over 1.0 followers was run only in the image cell. Status counted one failed rebuild after s2 was
+  changed (`rebuilt=51 failures=1`; before that 30 and 0) and protection was full again at that look. **Cause not looked at yet.**
 - **(c)**: each client read all old entries without a difference, wrote, and the servers' own build read the result equal.
 - **(d)**: 1.0 opened the stores after devel's writes: status OK, 20,553 entries equal to the mirror.
 
@@ -101,5 +105,6 @@ row, file name or message layout. The cells were not repeated on that head.
 
 ## Limits
 
-One host, TCP, one run each, no RDMA, one storage root per server, no member failure during (b), no member added or replaced in a mixed
+(a) starts from an orderly stop: devel recovering the stores of a killed 1.0 server was not run. (b) ran in one order, the
+leader last. One host, TCP, one run each, no RDMA, one storage root per server, no member failure during (b), no member added or replaced in a mixed
 cluster, devel's head itself not run.
