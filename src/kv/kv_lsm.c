@@ -66,6 +66,23 @@ static int apply_staging(struct kv_lsm *l)
 { return apply_scope.owner == l && !apply_scope.committing; }
 
 
+/* K507: a read that fails while apply is staging is this member's failure, not
+ * the command's verdict. Like lsm_decode_error, poison the scope, so apply_end
+ * refuses the cursor whatever the command did with the code. IO stays IO (the
+ * core retries it); a block that does not validate is EFS_ERR_STORE. */
+static int apply_read_failed(struct kv_lsm *l, int rc, const uint8_t *key, uint32_t klen)
+{
+    if (!apply_staging(l) || rc >= 0 || rc == EFS_ERR_NOT_FOUND || rc == EFS_ERR_NOMEM)
+        return rc;
+    if (!apply_scope.failed) {
+        apply_scope.failed = rc == EFS_ERR_IO ? EFS_ERR_IO : EFS_ERR_STORE;
+        if (apply_scope.failed == EFS_ERR_STORE)
+            efs_telemetry_log(0, "kv-store: apply read failed rc=%d key_len=%u key=%02x%02x%02x\n", rc, klen,
+                              klen > 0 ? key[0] : 0, klen > 1 ? key[1] : 0, klen > 2 ? key[2] : 0);
+    }
+    return apply_scope.failed;
+}
+
 void kv_seg_path(const struct kv_lsm *l, int level, uint64_t seq, char *out,
                  size_t n)
 {
@@ -1075,6 +1092,7 @@ static int merge_scan(struct kv_lsm *l, int private_read,
     struct kv_candidates candidates, sizing;
     int src_heap = 0;
     int rc = EFS_OK;
+    int from_cb = 0;
 
     t_scan_stats.scans++;
     kv_candidates_init(l, &candidates, seek, seek_len, prefix, plen, 0, private_read);
@@ -1190,8 +1208,10 @@ static int merge_scan(struct kv_lsm *l, int private_read,
             t_scan_stats.emitted++;
             rc = cb(user, src[win].key, src[win].klen, src[win].val,
                     src[win].vlen);
-            if (rc != 0)
+            if (rc != 0) {
+                from_cb = 1;
                 goto out;
+            }
         } else {
             t_scan_stats.tombstones++;
         }
@@ -1218,6 +1238,8 @@ static int merge_scan(struct kv_lsm *l, int private_read,
     }
 
 out:
+    if (!from_cb)
+        rc = apply_read_failed(l, rc, seek, seek_len);
     for (i = 0; i < nsrc; i++)
         kv_seg_iter_close(src[i].it);
     if (src_heap)
@@ -1226,6 +1248,7 @@ out:
 }
 
 /* --- efs_kv_ops ------------------------------------------------------ */
+
 
 /* Depth of the calling thread's dead-inode cleanup scope; see kv_lsm.h. */
 static __thread unsigned lsm_cleanup_depth;
@@ -1474,7 +1497,7 @@ static int lsm_get(void *ctx, const uint8_t *key, uint32_t klen, uint8_t *val,
         return EFS_ERR_INVAL;
     struct kv_buf *buf = get_buf();
     int shared = lsm_rlock(l);
-    rc = lookup(l, key, klen, buf, &op);
+    rc = apply_read_failed(l, lookup(l, key, klen, buf, &op), key, klen);
     if (rc == EFS_OK && op == KV_OP_DEL)
         rc = EFS_ERR_NOT_FOUND;
     if (rc == EFS_OK) {
@@ -1503,7 +1526,7 @@ static int lsm_del(void *ctx, const uint8_t *key, uint32_t klen)
     if (!l || !key || klen == 0)
         return EFS_ERR_INVAL;
     int shared = lsm_rlock(l);
-    rc = lookup(l, key, klen, get_buf(), &op);
+    rc = apply_read_failed(l, lookup(l, key, klen, get_buf(), &op), key, klen);
     lsm_runlock(l, shared);
     if (rc == EFS_OK && op == KV_OP_DEL)
         rc = EFS_ERR_NOT_FOUND;

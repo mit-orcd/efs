@@ -4234,6 +4234,12 @@ static void host_mark_incompatible(struct host_group *g, uint64_t index, uint64_
                 g->group, ((unsigned)g->damaged_key[0] << 8) | g->damaged_key[1],
                 (unsigned)g->damaged_key[2], g->damaged_key_len,
                 (unsigned long long)index, (unsigned long long)term);
+    } else if (g->halt_txn == EFS_ERR_STORE) {
+        efs_telemetry_log(0,
+                "raft-host: group=%u INCOMPATIBLE entry index=%llu term=%llu tag=%u sub=%u: this member's KV store holds "
+                "an unreadable block (see the kv-store line); apply halted, group not served\n",
+                g->group, (unsigned long long)index, (unsigned long long)term,
+                (unsigned)g->incompat_tag, (unsigned)g->incompat_sub);
     } else if (g->halt_txn) {
         char why[96];
 
@@ -4522,12 +4528,13 @@ static int host_apply(void *app, uint64_t index, uint64_t term,
         apply_us = wprof_now();
         wprof_add(WP_APPLY, apply_us - wp0);
     }
-    if (ret == EFS_ERR_TXN_FULL || ret == EFS_ERR_TXN_VALUE) {
+    if (ret == EFS_ERR_TXN_FULL || ret == EFS_ERR_TXN_VALUE || ret == EFS_ERR_STORE) {
         g->halt_txn = ret;
         g->halt_shard = h->full_shard;
         g->halt_txid = h->full_txid;
     }
-    if (ret == EFS_ERR_UNSUPPORTED || ret == EFS_ERR_TXN_FULL || ret == EFS_ERR_TXN_VALUE) {
+    if (ret == EFS_ERR_UNSUPPORTED || ret == EFS_ERR_TXN_FULL || ret == EFS_ERR_TXN_VALUE ||
+        ret == EFS_ERR_STORE) {
         /* The scope was aborted and the cursor not written: nothing of this
          * entry reached the committed KV table. Counter notes are separate
          * process state (see apply-visibility.md). Applied does not move (the core retries and

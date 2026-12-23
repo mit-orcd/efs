@@ -1,6 +1,6 @@
 /* K507: a member that cannot read its own store must not record a verdict for a committed command. The real
  * host_apply over a real segment in which one value length is damaged: a CREATE and an UNLINK must not be consumed
- * (non-OK return, the durable cursor stays). The controls on a sound store (EEXIST, NOENT) must be consumed. */
+ * (non-OK return, the durable cursor stays, the group halts). The controls on a sound store (EEXIST, NOENT) must be consumed. */
 #include "../src/server/raft_host.c"
 #include "efs/kv_lsm.h"
 #include "test_tmpdir.h"
@@ -145,7 +145,44 @@ static void damaged_case(const char *top, const char *what, int is_unlink)
                (unsigned long long)(n ? before - 1 : applied), m.g->damaged_row, took ? "CONSUMED" : "not consumed");
         ok &= !took;
     }
+    ok &= m.g->incompatible == 1 && m.g->halt_txn == EFS_ERR_STORE;
     fails += !ok;
+    efs_kv_lsm_close(m.h->kv);
+    free(m.h);
+}
+
+static int scan_stop(void *user, const uint8_t *k, uint32_t kl, const uint8_t *v, uint32_t vl)
+{
+    (void)k, (void)kl, (void)v, (void)vl;
+    return *(int *)user;
+}
+
+/* The engine alone: whatever the reader does with the failed read, apply_end refuses the cursor. A callback's own
+ * refusal is the reader's and does not. */
+static void engine_case(const char *top)
+{
+    struct member m;
+    uint8_t key[EFS_KV_KEY_MAX], val[512], ck[7], cv[16];
+    uint32_t klen, vlen = sizeof(val);
+    int stop = EFS_ERR_EXIST, go = 0;
+
+    member_make(&m, top, "refusal");
+    host_kv_cursor(m.g->group, m.index, ck, cv);
+    struct efs_kv_item cur = {EFS_KV_PUT, ck, sizeof(ck), cv, sizeof(cv)};
+    CHECK(efs_kv_lsm_apply_begin(m.h->kv) == EFS_OK, "begin");
+    CHECK(efs_kv_scan_prefix(m.h->kv, NULL, 0, scan_stop, &stop) == EFS_ERR_EXIST, "callback code passes");
+    CHECK(efs_kv_lsm_apply_end(m.h->kv, &cur) == EFS_OK, "a callback's refusal does not poison");
+
+    damage(&m);
+    CHECK(efs_kv_key_inode(efs_kv_inode_shard(EFS_ROOT_INO), EFS_ROOT_INO, key, &klen) == EFS_OK, "key");
+    for (int scan = 0; scan < 2; scan++) {
+        CHECK(efs_kv_lsm_apply_begin(m.h->kv) == EFS_OK, "begin");
+        int rc = scan ? efs_kv_scan_prefix(m.h->kv, key, 2, scan_stop, &go)
+                      : efs_kv_get(m.h->kv, key, klen, val, &vlen);
+        CHECK(rc == EFS_ERR_STORE, scan ? "scan: engine code" : "get: engine code");
+        CHECK(efs_kv_lsm_apply_end(m.h->kv, &cur) == EFS_ERR_STORE, "apply_end refuses the cursor");
+    }
+    printf("engine: get and scan of a damaged block refuse apply_end\n");
     efs_kv_lsm_close(m.h->kv);
     free(m.h);
 }
@@ -168,6 +205,7 @@ int main(void)
     efs_kv_lsm_close(m.h->kv);
     free(m.h);
 
+    engine_case(top);
     damaged_case(top, "create", 0);
     damaged_case(top, "unlink", 1);
     printf(fails ? "FAIL: %d\n" : "PASS\n", fails);

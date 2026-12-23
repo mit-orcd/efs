@@ -86,6 +86,7 @@ struct kv_seg {
     uint32_t refs;
     char *path; /* open path; a private reopen for export */
     char *doom; /* unlink this path when refs hits 0 */
+    int damage_logged; /* one line per segment, not one per read */
     uint32_t hash_bytes; /* soft budget across slots; atomic */
     struct seg_cslot cslot[KV_SEG_CACHE_SLOTS];
     /* Shared LSM readers probe, install and copy cached blocks in parallel.
@@ -1071,6 +1072,12 @@ int kv_seg_read(const struct kv_seg_io *io, uint8_t **blk)
 /* Validate a freshly read block against the segment index (records sorted,
  * first key = index key, last key < next block's first key). Frees blk and
  * returns an error on corruption. */
+static void seg_log_damage(struct kv_seg *s, uint32_t bi)
+{
+    if (!__atomic_exchange_n(&s->damage_logged, 1, __ATOMIC_RELAXED))
+        efs_telemetry_log(0, "kv-store: segment %s: block %u does not validate\n", s->path, bi);
+}
+
 static int seg_block_index(struct kv_seg *s, uint32_t bi, uint8_t *blk, uint32_t len,
                            uint32_t **entries, uint32_t *count)
 {
@@ -1084,6 +1091,8 @@ static int seg_block_index(struct kv_seg *s, uint32_t bi, uint8_t *blk, uint32_t
                         s->idx[bi + 1].key, s->idx[bi + 1].klen) >= 0)
             rc = EFS_ERR_PROTO;
     }
+    if (rc == EFS_ERR_PROTO)
+        seg_log_damage(s, bi);
     if (rc != EFS_OK) { free(*entries); *entries = NULL; free(blk); }
     return rc;
 }
@@ -1446,8 +1455,10 @@ int kv_seg_iter_next(struct kv_seg_iter *it, const uint8_t **key, uint32_t *klen
         }
         kl = efs_load_le32(it->blk + it->off + 1);
         vl = efs_load_le32(it->blk + it->off + 5);
-        if (it->off + 9 + kl + vl > it->blk_len)
+        if (it->off + 9 + kl + vl > it->blk_len) {
+            seg_log_damage(it->s, it->bi);
             return EFS_ERR_PROTO;
+        }
         *op = it->blk[it->off];
         *key = it->blk + it->off + 9;
         *klen = kl;

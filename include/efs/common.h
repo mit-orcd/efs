@@ -168,6 +168,7 @@ _Static_assert(EFS_MAX_NODES >= EFS_NUM_FRAGMENTS && EFS_MAX_NODES < 32,
 #define EFS_ERR_NOTDIR    -34 /* ENOTDIR: the name is not a directory and the call needs one */
 /* K211: a REPORT was refused and its publication id is decided ABORT: the same records go again under a new one. */
 #define EFS_ERR_DELEGATION -36 /* file publication was admitted under a surrendered cache grant */
+#define EFS_ERR_STORE      -37 /* this member's KV store holds a block it cannot read; never a command's verdict */
 #define EFS_ERR_REPORT_ABORTED -35 /* the REPORT's publication id is aborted: send the records under a new id */
 
 typedef uint64_t efs_ino_t;
