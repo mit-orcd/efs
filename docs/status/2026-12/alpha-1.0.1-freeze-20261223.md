@@ -62,7 +62,10 @@ Alpha scope (user, Dec 19): the POSIX suites and the tests that qualify each fix
 
 - Side by side on seven hosts the wall time is that of part 6, a bit over three hours. The parts do not depend on each other.
 - A red is compared with the same test on 1.0 or on the head before the fix, and named. Every NOTRUN has its reason; known now:
-  `tsan_tsd_destructor` (the toolchain cannot show its case), `test_cluster_stop.py` (no cluster scripts), `test_rdma_memcheck.py` (no valgrind header).
+  `tsan_tsd_destructor` (the toolchain cannot show its case), `test_cluster_stop.py` (no cluster scripts), `test_rdma_memcheck.py` (no valgrind header),
+  `k249` and `k252` of `test-long` on a plain build (they need the fault build).
+- Known reds that are named, not cleared: `test_k211_turn_content.py` ([K388](../k/K388.md), wrong bytes when one mount appends beside another's write(); a limit of 1.0 too),
+  and `k106_accept_starved` under ThreadSanitizer until K387 is in; then it must be green ten times of ten.
 - `k171_progress` under AddressSanitizer is intermittent on devel: the cause is the test (it needs two writers to meet by chance); the repair lands with `claude/test-harness-reds` before the gate.
 - The placeholder groups `K387C` and `K398C` in `scripts/candidate_groups.tsv` get their real commands when the fixes land.
 - Then the notes, the tag and the push, each on the user's word.
