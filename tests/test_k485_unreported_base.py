@@ -1,0 +1,310 @@
+#!/usr/bin/env python3
+"""K485: a flush that reads an old base from the members keeps this mount's own unconfirmed bytes.
+
+Members may answer a GETCHUNKS with the row from before this mount's upload until that upload's REPORT is applied.
+Production dcache_add_range(), both flush sites and dcache_note_committed() over a fetch that returns what the test
+says the members hold. Forced state: the PUT of write A has landed and its REPORT is not answered.
+
+ partial     A, flush, B, flush: the image sent holds A, B and the members' old bytes elsewhere. A verdict for an older
+             object keeps the ranges; after the newest object's REPORT the next image takes A's place from the members.
+ whole       A is a whole chunk: no fetch, the body with B over it is sent.
+ 40 pieces   more than DCACHE_NR disjoint pieces on a body that holds no base (K474): bytes between them must come
+             from the members, not from the body's zeros. Red on devel before K474.
+
+For another write.c whose harness helpers differ (K474), copy this file into that tree's tests/ and run it there."""
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+root = Path(__file__).resolve().parents[1]
+ns = {'__file__': str(root / 'tests/test_k274_skip_flush_read.py')}
+exec((root / 'tests/test_k274_skip_flush_read.py').read_text().split('with tempfile.TemporaryDirectory')[0], ns)
+fn, write = ns['fn'], (root / 'src/client/write.c').read_text()
+
+CASES = r'''
+int efs_writer_state_report(struct efs_writer_state *w, uint64_t o, uint64_t q, int v)
+{ (void)w; (void)o; (void)q; (void)v; assert(0); return 0; } /* no typed writer here */
+void efs_buf_pressure_renew(void) {}
+void efs_buf_pressure_progress(void) {}
+static void wb_error_record_resolve(efs_ino_t i) { (void)i; }
+static void dcache_img_to_rdcache(efs_ino_t i, uint32_t c, uint8_t *b, uint32_t n) { (void)i; (void)c; (void)n; free(b); }
+void efs_rdcache_invalidate(efs_ino_t i, uint32_t c) { (void)i; (void)c; }
+int efs_writer_state_free(struct efs_writer_state *w) { assert(!w); return 0; }
+''' + '@SLICES@' + r'''
+/* the write-back record of own bytes: ranges before K474, a bit per byte since */
+static int held(const struct dcache_ent *e, uint32_t off) {
+#ifdef DCACHE_OWN_BYTES
+    return e->own && (e->own[off / 64] >> (off % 64) & 1);
+#else
+    for (int k = 0; k < e->nrange; k++)
+        if (off >= e->roff[k] && off < e->roff[k] + e->rlen[k])
+            return 1;
+    return 0;
+#endif
+}
+static struct dcache_ent *ent;
+static uint8_t image[CS];
+static uint64_t image_bg, seq_sent;
+
+static void fresh(int have_base, uint8_t fill, uint64_t base_gen) {
+    ent = &g_dcache.e[0];
+    free(ent->data);
+#ifdef DCACHE_OWN_BYTES
+    own_zap(ent);
+#endif
+    memset(ent, 0, sizeof(*ent));
+    *ent = (struct dcache_ent){ .ino = 7, .data = malloc(CS), .len = CS, .have_base = have_base, .base_gen = base_gen };
+    memset(ent->data, fill, CS);
+}
+static void app_write(uint32_t off, uint32_t len, uint8_t v) {
+    memset(ent->data + off, v, len);
+    ent->dirty = 1;
+#ifdef DCACHE_OWN_BYTES
+    own_add(ent, off, len); /* the writer allocates the record before it records the range */
+#endif
+    dcache_add_range(ent, off, len);
+}
+static void stored(const uint8_t *p, uint32_t off, uint32_t n) {
+    if (n) {
+        memset(image, fetch_fill, CS);
+        memcpy(image + off, p + off, n);
+        printf("  span PUT off=%u len=%u\n", off, n);
+    } else {
+        memcpy(image, p, CS);
+    }
+}
+/* one flush at either production site; `image` is what the members would hold after the PUT and its REPORT */
+static void flush(int slot) {
+    reads = 0;
+    if (slot) {
+        assert(dcache_flush_slot_inner_budgeted(0, 7, 1) == EFS_OK);
+        stored(sent, sent_off, sent_len);
+        image_bg = sent_bg;
+        seq_sent = ent->snap_seq;
+    } else {
+        uint8_t *copy;
+        uint32_t len, end, off, n;
+        uint64_t seq;
+        struct efs_chunk_entry obs;
+        int have = 0;
+        assert(dcache_steal_dirty_budgeted(7, 0, &copy, &len, &image_bg, &seq, &end, &off, &n, &obs, &have) == 1);
+        stored(copy, off, n);
+        free(copy);
+        seq_sent = seq;
+        ent->snapshots--;
+    }
+}
+/* the PUT was acknowledged: the entry names the object; no REPORT answer yet */
+static void landed(uint64_t object) { ent->object_gen = object; ent->object_seq = seq_sent; }
+static int bad;
+static void want_bytes(const char *what, uint32_t off, uint32_t len, uint8_t v) {
+    for (uint32_t k = off; k < off + len; k++)
+        if (image[k] != v) {
+            printf("  FAIL %s: byte %u is '%c', want '%c'\n", what, k, image[k] ? image[k] : '0', v);
+            bad = 1;
+            return;
+        }
+}
+static uint8_t small[4096];
+static void arm_a(int slot, int take, int absent) {
+    fresh(1, 'o', 7);
+    static uint8_t whole[CS];
+    memset(whole, 'A', CS);
+    if (take) {
+        uint8_t *body = malloc(CS);
+        memcpy(body, whole, CS);
+        struct dcache_init in = { .have_base = 1, .full = 1 };
+        assert(dcache_take(ent, 7, 0, body, CS) == 0);
+        dcache_apply_init(ent, &in);
+    } else {
+        assert(dcache_patch_full(7, 0, whole, CS) == 0);
+    }
+    assert(ent->base_gen == EFS_CHUNK_BASE_UNCOND);
+    flush(slot);
+    landed(300);
+    memset(small, 'C', sizeof(small));
+    assert(dcache_patch(7, 0, 8192, small, sizeof(small)) == 0);
+    no_row = absent; /* "row cut to 0", else the members' old generation */
+    pulls = 0;
+    flush(slot);
+    no_row = 0;
+    assert(!reads && !pulls && image_bg == EFS_CHUNK_BASE_UNCOND);
+    want_bytes("A, own whole part", 0, 8192, 'A');
+    want_bytes("A, small piece", 8192, 4096, 'C');
+    want_bytes("A, own whole part", 12288, CS - 12288, 'A');
+}
+/* the whole write() arrives while the PUT of an older partial image is out */
+static void whole_during_put(void) {
+    static uint8_t whole[CS];
+    memset(whole, 'A', CS);
+    assert(dcache_patch_full(7, 0, whole, CS) == 0);
+}
+static void arm_a_during_put(void) {
+    fresh(1, 'o', 7);
+    app_write(0, 4096, 'P');
+    during_put = whole_during_put;
+    flush(1);
+    assert(!during_put && ent->base_gen == EFS_CHUNK_BASE_UNCOND && ent->data[100] == 'A');
+    landed(400);
+    reads = pulls = 0;
+    flush(1);
+    assert(!reads && image_bg == EFS_CHUNK_BASE_UNCOND);
+    want_bytes("A during a PUT, own whole part", 0, CS, 'A');
+}
+/* C: a lazy entry (K274: one piece over zeros, no base read), its REPORT unanswered, then a piece away from it: patch
+ * refuses, the load hands over the members' chunk, which lacks the first piece. */
+static void arm_c(int slot, int base_read) {
+    fresh(0, 0, 0);
+    uint8_t *body = calloc(1, CS);
+    memset(body, 'P', 4096);
+    struct dcache_init first = { .len = 4096, .lazy = 1 };
+#ifdef DCACHE_OWN_BYTES /* the writer hands the own-byte record in with the piece */
+    uint64_t *own1 = efs_buf_record_alloc(DCACHE_OWN_BYTES), *own2 = efs_buf_record_alloc(DCACHE_OWN_BYTES);
+    first.own = &own1;
+#endif
+    assert(dcache_take(ent, 7, 0, body, CS) == 0);
+    dcache_apply_init(ent, &first);
+    assert(ent->lazy && !ent->have_base);
+    flush(slot);
+    landed(500);
+    memset(small, 'C', sizeof(small));
+    if (dcache_patch(7, 0, 8192, small, sizeof(small)) != 0) {
+        uint8_t *chunk = malloc(CS);
+        memset(chunk, base_read ? 'B' : 0, CS); /* dcache_load_and_patch: the read, or zeros if it failed */
+        memcpy(chunk + 8192, small, sizeof(small));
+        struct dcache_init in = { .have_base = base_read, .base_gen = 7, .off = 8192, .len = 4096 };
+#ifdef DCACHE_OWN_BYTES
+        in.own = &own2;
+#endif
+        assert(dcache_merge_owned(7, 0, 8192, small, sizeof(small), chunk, CS, &in) == 1);
+    }
+    flush(slot);
+#ifdef DCACHE_OWN_BYTES
+    dcache_own_unused(&own1);
+    dcache_own_unused(&own2);
+#endif
+    want_bytes("C, first piece", 0, 4096, 'P');
+    want_bytes("C, second piece", 8192, 4096, 'C');
+    want_bytes("C, the members' bytes between", 4096, 4096, 'B');
+    want_bytes("C, the members' bytes after", 12288, CS - 12288, 'B');
+}
+int main(int argc, char **argv) {
+    int pieces = argc > 1 && !strcmp(argv[1], "pieces");
+    cas = 1; /* the harness's recording PUT */
+    for (int k = 0; k < 8 && !pieces; k++)
+        arm_a(k & 1, k >> 1 & 1, k >> 2 & 1);
+    if (!pieces)
+        arm_a_during_put();
+    for (int k = 0; k < 4 && !pieces; k++)
+        arm_c(k & 1, k >> 1);
+    for (int slot = 0; slot < 2 && !pieces; slot++) {
+        fresh(1, 'B', 7);
+        app_write(0, 4096, 'A');
+        flush(slot);
+        landed(100);
+        app_write(8192, 4096, 'C');
+        flush(slot);
+        want_bytes("partial, A after an old base", 0, 4096, 'A');
+        want_bytes("partial, B", 8192, 4096, 'C');
+        want_bytes("partial, old bytes elsewhere", 4096, 4096, 'B');
+        want_bytes("partial, old bytes elsewhere", 12288, CS - 12288, 'B');
+        /* an older object's verdict leaves the ranges: the newest one is not confirmed */
+        uint64_t first_seq = ent->object_seq;
+        landed(101);
+        assert(!dcache_note_committed(7, 0, 100, 100, first_seq - 1) && held(ent, 0) && held(ent, 8192));
+        /* the newest object's REPORT: the members have A now, and what they answer is what counts */
+        assert(dcache_note_committed(7, 0, 101, 101, ent->object_seq));
+        assert(!held(ent, 0) && !held(ent, 8192));
+        if (!ent->data)
+            ent->data = malloc(CS);
+        ent->len = CS;
+        ent->have_base = 1;
+        memset(ent->data, 'B', CS);
+        memset(ent->data, 'A', 4096);
+        app_write(20000, 100, 'D');
+        fetch_fill = 'N'; /* the members' bytes since: not what the body holds */
+        flush(slot);
+        want_bytes("partial, after the REPORT A comes from the members", 0, 4096, 'N');
+        want_bytes("partial, after the REPORT, D", 20000, 100, 'D');
+        fetch_fill = 'B';
+
+        fresh(1, 'A', EFS_CHUNK_BASE_UNCOND); /* a whole-chunk write(): dcache_take / dcache_patch_full */
+        ent->dirty = 1;
+        ent->wend = CS;
+        flush(slot);
+        landed(200);
+        app_write(8192, 4096, 'C');
+        flush(slot);
+        assert(reads == 0 && image_bg == EFS_CHUNK_BASE_UNCOND);
+        want_bytes("whole, A", 0, 8192, 'A');
+        want_bytes("whole, B", 8192, 4096, 'C');
+        want_bytes("whole, A", 12288, CS - 12288, 'A');
+    }
+    for (int slot = 0; slot < 2 && pieces; slot++) {
+        fresh(0, 0, 7);
+        for (uint32_t k = 0; k < 40; k++)
+            app_write(100 + k * 3200, 100, 'P');
+        flush(slot);
+        want_bytes("40 pieces, the gap after the first", 200, 3000, 'B');
+        want_bytes("40 pieces, the tail", 40 * 3200, CS - 40 * 3200, 'B');
+        want_bytes("40 pieces, the first piece", 100, 100, 'P');
+    }
+    free(g_dcache.e[0].data);
+    return bad;
+}
+'''
+
+
+base_program = ns['program']
+
+
+def program(source):
+    text = base_program(source)
+    text = text[:text.index('/* The members\' check of a REPORT')]
+    for old, new in (("reads++; memset(b, 'B', n)", 'reads++; memset(b, fetch_fill, n)'),
+                     ('if (cas) { assert(!off && !len); sent_bg', 'if (cas) { sent_off = off; sent_len = len; sent_bg'),
+                     ('memcpy(sent, p, CS); return EFS_OK; }',
+                      'memcpy(sent, p, CS); if (during_put) { void (*f)(void) = during_put; during_put = 0; f(); } return EFS_OK; }'),
+                     ('static void dcache_install_image(struct dcache_ent *e, uint8_t *b, uint32_t n, uint64_t q) { (void)q; memcpy(e->data, b, n); }',
+                      'static void dcache_install_image(struct dcache_ent *e, uint8_t *b, uint32_t n, uint64_t q);'),
+                     ('static uint64_t dcache_seq_next(struct dcache_ent *e) { return ++e->snap_seq; }\nstatic uint64_t dcache_seq_now(void) { return 1; }',
+                      'static uint64_t g_seq;\nstatic uint64_t dcache_seq_next(struct dcache_ent *e) { return e->snap_seq = ++g_seq; }\nstatic uint64_t dcache_seq_now(void) { return g_seq; }'),
+                     ('static uint8_t sent[CS];', "static uint8_t sent[CS];\nstatic uint8_t fetch_fill = 'B';\nstatic uint32_t sent_off, sent_len;\nstatic void (*during_put)(void);")):
+        assert text.count(old) == 1, old
+        text = text.replace(old, new)
+    a = source.index('struct dcache_init {')
+    slices = source[a:source.index('\n};', a) + 3] + '\n' + ''.join(fn(source, n) + '\n' for n in (
+        'dcache_add_range', 'dcache_body_to_rdcache', 'dcache_note_committed', 'dcache_lazy_open', 'dcache_lazy_takes',
+        'dcache_lazy_settle', 'dcache_patch_full', 'dcache_patch', 'dcache_take', 'dcache_apply_init', 'dcache_install_image', 'dcache_keep_on_drop', 'dcache_merge_owned'))
+    stub = ('static void dcache_account_extra(efs_ino_t i, uint32_t c) { (void)i; (void)c; }\n'
+            'static int dcache_store_owned_locked(efs_ino_t i, uint32_t c, uint8_t *b, uint32_t n, const void *in)\n'
+            '{ (void)i; (void)c; (void)b; (void)n; (void)in; assert(0); return -1; } /* the entry is always kept here */\n')
+    at = slices.index('static int dcache_merge_owned')
+    return text + CASES.replace('@SLICES@', slices[:at] + stub + slices[at:])
+
+
+ns['program'] = program
+FORGET = 'e->nrange = 0' if 'dcache_run(' not in write else 'own_zap(e)'
+MUTANT = ('            dcache_install_image(e, copy, len, seq);\n',
+          '            ' + FORGET + '; /* mutant: the own bytes are forgotten when the PUT lands */\n'
+          '            dcache_install_image(e, copy, len, seq);\n')
+
+with tempfile.TemporaryDirectory(prefix='efs-k485-') as d:
+    exe = str(Path(d) / 'test')
+    status = ns['run'](write, Path(d), 'test')
+    assert status == 0, 'K485 unreported base: FAIL'
+    assert write.count(MUTANT[0]) == 1
+    assert ns['run'](write.replace(*MUTANT), Path(d), 'mutant', quiet=True), 'mutant not caught: nrange cleared on landing'
+    AFTER_PUT = ('            if (e->base_gen != EFS_CHUNK_BASE_UNCOND)\n                e->base_gen = slot_bg;\n',
+                 '            e->base_gen = slot_bg; /* mutant */\n')
+    assert write.count(AFTER_PUT[0]) == 1
+    assert ns['run'](write.replace(*AFTER_PUT), Path(d), 'mutant2', quiet=True), 'mutant not caught: UNCOND reset after the PUT'
+    OVERLAY = ('                    memcpy(chunk + e->roff[i], e->data + e->roff[i], e->rlen[i]);\n', '                    ;\n')
+    if write.count(OVERLAY[0]) == 1: # K474 has its own overlay
+        assert ns['run'](write.replace(*OVERLAY), Path(d), 'mutant3', quiet=True), 'mutant not caught: lazy piece lost'
+    pieces = subprocess.run([exe, 'pieces'], capture_output=True, text=True, timeout=60)
+print('K485 unreported base PASS: A and B kept over an old base at both flush sites; mutant red')
+print('K474 40 pieces on a body without a base: %s' % ('PASS' if pieces.returncode == 0 else
+                                                      'FAIL (rc=%d)\n%s%s' % (pieces.returncode, pieces.stdout, pieces.stderr[-600:])))
+sys.exit(pieces.returncode != 0)

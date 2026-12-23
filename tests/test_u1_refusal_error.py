@@ -11,6 +11,7 @@ A steal refused after the patch was accepted (BUSY, NOMEM) leaves the bytes
 dirty for the normal flush and records nothing. U1_REFUSAL_SOURCE substitutes
 write.c for mutants.
 """
+import dcache_own
 from pathlib import Path
 import os
 import re
@@ -35,7 +36,7 @@ def block(name):
     return text[a:text.index('\n};', a) + 3]
 
 
-code = r'''
+code = dcache_own.CREDIT + r'''
 #include "client_internal.h"
 #include "efs/wb_recovery.h"
 #include "efs/put_ticket.h"
