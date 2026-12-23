@@ -67,7 +67,6 @@ void efs_buf_pressure_renew(void){}
 #include <string.h>
 #include <stdio.h>
 #include <errno.h>
-#include <unistd.h>
 #define BASE_STEP(rc, call) ((rc) = (call)) /* K171: its deadline is not looked at here */
 #define DCACHE_NR 32
 #define DTRACE(...) ((void)0)
@@ -413,23 +412,21 @@ static void exits_case(void) {
     put_win_flush_end(&r);
 }
 /* K485 recall (a): a PUT of the file is in another flusher's window, its entry clean. The flush a recall runs before
- * SURRENDER must not return before that window has closed. */
-static int passes, flushed, flush_rc;
+ * SURRENDER must not succeed until that window has closed; its deadline past, the wait returns at once. */
+static int passes;
 static int dcache_flush_ino_pass(efs_ino_t i, int x) { (void)i; (void)x; passes++; return EFS_OK; }
 ''' + function('dcache_flush_ino_devel') + r'''
-static void *recall_flush(void *a) { (void)a; flush_rc = dcache_flush_ino_devel(1); __atomic_store_n(&flushed, 1, __ATOMIC_SEQ_CST); return NULL; }
 static void recall(void) {
-    pthread_t t;
     assert(put_win_open(1, 0, 5) == EFS_OK);
-    assert(!pthread_create(&t, NULL, recall_flush, NULL));
-    usleep(200000);
-    if (__atomic_load_n(&flushed, __ATOMIC_SEQ_CST)) {
-        fprintf(stderr, "FAIL recall: the flush returned with a PUT of the file still out\n");
+    net_deadline = 1;
+    int rc = dcache_flush_ino_devel(1);
+    net_deadline = 0;
+    if (rc == EFS_OK) {
+        fprintf(stderr, "FAIL recall: the flush succeeded with a PUT of the file still out\n");
         exit(1);
     }
     put_win_close(1, 0);
-    pthread_join(t, NULL);
-    assert(flush_rc == EFS_OK && passes == 2); /* waited, then looked again */
+    assert(dcache_flush_ino_devel(1) == EFS_OK && passes == 2);
 }
 int main(int argc,char **argv) {
     const char *sc=argc>1?argv[1]:"";

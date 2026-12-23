@@ -575,6 +575,7 @@ int main(int argc, char **argv) {
     }
     if (argc > 1 && !strcmp(argv[1], "serve")) {
         reported();
+        put_failed();
         serve("whole write, old row without spans", 0, 0);
         serve("whole then small write, old row without spans", 1, 0);
         serve("whole write, old row with a span", 0, 1);
