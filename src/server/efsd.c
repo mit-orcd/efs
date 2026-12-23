@@ -1353,6 +1353,11 @@ int main(int argc, char **argv)
         char id[EFS_MAX_PATH + 32];
         snprintf(id, sizeof(id), "%s/mdraft/identity.bin", meta_root);
         int has_id = access(id, F_OK) == 0;
+        /* An identity under another listed root: the roots are in the wrong order, and the root-set check says so. */
+        for (uint32_t i = 0; !init_cluster && !has_id && !server.meta_storage[0] && i < server.storage_path_count; i++) {
+            snprintf(id, sizeof(id), "%s/mdraft/identity.bin", server.storage_paths[i]);
+            has_id = access(id, F_OK) == 0;
+        }
         if (init_cluster)
             return init_new_cluster(&server, meta_root, pos + 2, npos - 2);
         if (!has_id) {
