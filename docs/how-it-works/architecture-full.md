@@ -2254,6 +2254,8 @@ Fable's test, applied by the coordinator (wave 1148) to the 77 rows with Blocks 
   - K106's uninterruptible flock() is in 1.2, with its release-note sentence.
 
 
+Correction (Dec 23, wave 1697): for K398 the reason "no code written" was wrong; claude/k398-fence-2 had most of the fix since Dec 18. The move to 1.2 stands.
+
 ### D163 — times-fix lands in alpha 1.0 for K374, K376, K377 and K382; K412 fixed separately (user, Dec 18)
 
 Relayed by fable, typed by the user in its session, verbatim. Fable's question: "Do you want that change landed in alpha 1.0, or these four items stated as limits with the fix in 1.2?", with the recommendation "I recommend landing it. These defects need no fault, only two mounts or a clock that is off, and they affect make, rsync and backups." The user: "yes 1.0: I recommend landing it. These defects need no fault, only two mounts or a clock that is off, and they affect make, rsync and backups."
