@@ -102,6 +102,11 @@ the source, not run). This missing reason is [K523](../status/k/K523.md).
 - **Inode numbers:** **[NOT LANDED: K398]** an old number is not mistaken for a new file.
 - **Limit: connections:** 4,096 per server, compiled in; about 64 busy mounts reach it
   ([K480](../status/k/K480.md)). What an operator sees then **[NOT LANDED: K387]**.
+- **Limit: two computers writing the same place in a file** ([K527](../status/k/K527.md), D200): 1.0.1 closes the common way in which one computer's
+  older bytes replace the newer saved bytes of another **[NOT LANDED: K501]**. A narrow way stays: one computer has two uploads of the
+  same 128 KiB part under way, another saves bytes that were in the first upload, and the second upload is then sent again. No call reports an
+  error. It was found by reading the code, not seen in use; 1.0 has it too, and wider. Programs that lock the file (`fcntl()`, `flock()`) while they
+  write and call `fsync()` before they unlock do not have two uploads open when the other computer writes.
 - **Limit: rewinddir()** gives the old listing again ([K522](../status/k/K522.md)).
 - **Limit: a server restart can store two of three**, with K387 ([K524](../status/k/K524.md)) **[NOT LANDED: K387]**.
 - **Limit: read() can fail once with `EIO`** as a silent member answers again ([K525](../status/k/K525.md)).

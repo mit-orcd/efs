@@ -39,7 +39,7 @@ The long way is 4, 8, 9: step 2 and K473 have code since Dec 23, not tested on L
   4,096 connections per member, compiled in; about 64 busy mounts reach it; what an operator sees then, with K387's fix.
 - [K522](../k/K522.md): rewinddir() gives an old listing; a line in the notes.
 - [K523](../k/K523.md): a released 1.0 mount on a 1.0.1 cluster says only "Could not discover cluster from any bootstrap node"; the notes quote that line. With K398 a 1.0.1 mount says why.
-- [K527](../k/K527.md): the narrow window K501's fix leaves; a line in the notes. K501's landing also carries the closure of K508's last case (STALE replay, never zeros).
+- [K527](../k/K527.md): the narrow window K501's fix leaves; the user: ship with it, a line in the notes ([D200](../decisions.md)). K501's landing also carries the closure of K508's last case (STALE replay, never zeros).
 - [K526](../k/K526.md).
 - [K524](../k/K524.md) (comes with K387, a named limit) and [K525](../k/K525.md).
 - [K520](../k/K520.md) part 2, [K517](../k/K517.md), [K510](../k/K510.md), [K478](../k/K478.md), [K507](../k/K507.md), [K509](../k/K509.md), [K519](../k/K519.md), K516's form B, [K395](../k/K395.md).

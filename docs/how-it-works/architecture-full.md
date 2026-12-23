@@ -1993,6 +1993,10 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+### D200 (Dec 23, 2026): 1.0.1 ships with the narrow window that K501's fix leaves, and its notes say so
+
+The user, typed in the coordinator's session: "Yes, note it", to the question "Ship 1.0.1 with this gap, and describe it in the release notes?" The gap is [K527](../status/k/K527.md): older bytes of one mount over another mount's newer saved bytes, only with two uploads of the same 128 KiB part under way. Not seen on a mount; the released 1.0 has the wider form. The full fix is 1.2.
+
 ### D199 (Dec 23, 2026): a refused file unlock is fixed in 1.0.1 if the change is small
 
 The user, typed in the coordinator's session: "yes for 1 and 2 below", with the question "add the file unlock fix (K520) to 1.0.1 if it turns out small?" It is the one exception to [D198](#d198-dec-23-2026-the-scope-of-alpha-101-is-frozen). Small, as asked: the change stays within one function and its mounted cell is green; no message and no stored record changes. Otherwise [K520](../status/k/K520.md) goes to 1.2 and 1.0.1 gets a line in its notes.
