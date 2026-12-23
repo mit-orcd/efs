@@ -510,6 +510,7 @@ int main(int argc, char **argv)
         EXPECT(answered(A), "a killed stat() stayed parked");
         EXPECT(GET(reply_error) == EINTR, "the killed stat() was not ended with EINTR");
     } else if (!strcmp(c, "signal-open")) {
+        SET(timer_on, 1); /* the retry_at check is part of the case */
         park_open();
         interrupt_open();
         usleep(200000);
@@ -520,6 +521,7 @@ int main(int argc, char **argv)
         stop_opener();
         return 0;
     } else if (!strcmp(c, "kill-open") || !strcmp(c, "signal-kill-open")) {
+        SET(timer_on, 1); /* the retry_at check is part of the case */
         park_open();
         if (!strcmp(c, "kill-open"))
             SET(killed, 1);

@@ -203,6 +203,24 @@ static void test_root_probe(const uint8_t *body)
    assert(!rename(dir[h],away));assert(!probe_get(&s,&ex,600,hc,body,out));assert(!rename(away,dir[h]));
   }
  }
+ /* K462: fragments the rule before the mix placed are found; the extra looks
+  * are the roots the scan passes, until the location cache holds the root. */
+ unsigned extra=0;
+ assert(!server_writer_pool_start(&s));
+ for(uint32_t ci=0;ci<64;ci++){
+  uint64_t k=4096*5ULL^ci*0x9E3779B97F4A7C15ULL^(uint64_t)s.id*0x94D049BB133111EBULL;
+  int old=(int)((uint32_t)(k^(k>>32))%NROOTS),new=(int)(path_spread_hash(&s,4096*5,ci,0)%NROOTS);
+  efs_tls_write_root=old;
+  assert(!server_write_fragment_with_sum_sync(&s,&ex,4096*5,ci,0,body,EFS_FRAGMENT_SIZE,sum));
+  assert(!probe_get(&s,&ex,4096*5,ci,body,out));
+  assert(probe_misses==(old==new?0:1+old-(new<old)));
+  extra+=probe_misses;probe_misses=0;
+  uint32_t len=EFS_FRAGMENT_SIZE;int ok=0;
+  assert(!server_read_fragment_with_sum(&s,&ex,4096*5,ci,0,out,&len,sum,&ok)&&!probe_misses);
+  efs_sum(body,EFS_FRAGMENT_SIZE,sum);
+ }
+ server_writer_pool_stop(&s);
+ printf("K462 old placement, %d roots: %u extra looks in 64 first reads, 0 in the second\n",NROOTS,extra);
  assert(!server_unlink_fragment_files(&s,&ex,600,hc,0));
  assert(probe_get(&s,&ex,600,hc,body,out)==EFS_ERR_NOT_FOUND);
  bad_root=dir[h];assert(probe_get(&s,&ex,600,hc,body,out)==EFS_ERR_IO);bad_root=NULL;
