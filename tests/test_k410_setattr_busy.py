@@ -218,6 +218,7 @@ static void fuse_req_interrupt_func(fuse_req_t r, void (*f)(fuse_req_t, void *),
 static const struct fuse_ctx *fuse_req_ctx(fuse_req_t r) { static struct fuse_ctx c = { 1 }; (void)r; return &c; }
 static int sigkill_pending(int tid) { (void)tid; return sigkill && delivered; }
 static int fuse_req_interrupted(fuse_req_t r) { (void)r; return delivered; }
+static __attribute__((unused)) int fuse_req_killed(fuse_req_t r) { return fuse_req_interrupted(r) && sigkill_pending(0); }
 static void signals(void)
 {
     if (!intr_at || delivered || now < intr_at || !on_interrupt)

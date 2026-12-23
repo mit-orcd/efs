@@ -11,6 +11,9 @@ cases run the production efs_delegation_detach and metadata_step against a model
 close()'s drain held at a gate, and count the barriers and views sent and the lookups run afresh: after the close the
 call is run again from its entry point, which sends one lookup and, with no rights out, nothing else. EFS_ATTR_WAKE_SOURCE selects another delegation.c (the old source must fail).
 
+K472: a signal the program handles is no EINTR for a parked stat(), a parked open(), a failing stat() or the session
+wait; a SIGKILL ends each.
+
 Included in K171's native and sanitizer gates. Alone: arguments are case names; none runs all."""
 from pathlib import Path
 import os
@@ -32,6 +35,12 @@ CASES = {
     'own-release-sync': 'a read that cannot park waits for the close() where it is, with no barrier',
     'close-not-seen': 'the lookup arrives before the RELEASE: it sends its barrier as before',
     'shared-close': 'a close() with no exclusive rights does not hold a lookup up',
+    'signal-stat': 'a handled signal leaves a parked stat() waiting, and it is answered normally',
+    'kill-stat': 'a SIGKILL after a handled signal ends a parked stat() with EINTR',
+    'signal-open': 'a handled signal leaves a parked open() waiting, without a spin, and it opens',
+    'kill-open': 'a SIGKILL ends a parked open() with EINTR',
+    'signal-kill-open': 'a SIGKILL after a handled signal, with no second interrupt, ends a parked open()',
+    'signal-errno': 'after a handled signal a failing stat() keeps its errno and the session wait goes on',
 }
 
 
@@ -65,7 +74,13 @@ def attr_wake_source(root):
 typedef void *fuse_req_t;
 typedef uint64_t fuse_ino_t;
 ''' + struct(client, 'efs_unknown_report') + struct(client, 'efs_delegation_view') + struct(d, 'efs_file_delegation') + struct(d, 'barrier_cleanup') + \
-    struct(d, 'pending_attr') + struct(attr, 'attr_call') + r'''
+    struct(d, 'pending_attr') + struct(attr, 'attr_call') + struct(d, 'open_drain_wait') + r'''
+struct efs_file_handle { struct efs_file_delegation *delegation; };
+struct fuse_file_info { struct efs_file_handle *handle; };
+''' + struct(d, 'pending_open') + r'''
+enum { OPEN_WAIT = 1 };
+static struct pending_open *opens, **open_tail = &opens;
+static unsigned open_handoffs;
 #define DELEG_BUCKETS 257u
 enum { METADATA_WAIT = 1, METADATA_RECHECK = 2, METADATA_LOCAL = 3, METADATA_AFRESH = 4 };
 static struct efs_file_delegation *files[DELEG_BUCKETS];
@@ -80,8 +95,6 @@ static __thread struct pending_attr *resuming_attr;
 static __thread fuse_req_t t_req;
 __attribute__((unused)) static uint64_t attr_wakes[DELEG_BUCKETS];
 enum { CLOSE_DESCRIPTION = 2 };
-struct efs_file_handle { struct efs_file_delegation *delegation; };
-struct fuse_file_info { struct efs_file_handle *handle; };
 static struct efs_file_handle *efs_file_handle(struct fuse_file_info *fi) { return fi->handle; }
 
 /* The worker's timed wait. Off: it ends only by a signal. On: 20 ms from now (the condition here is on the default
@@ -129,8 +142,12 @@ static void efs_client_rpc_set_deadline_ms(uint64_t t) { rpc_until = t; }
 static uint64_t recall_deadline(struct efs_wait *w)
 { uint64_t previous = rpc_until; rpc_until = efs_wait_until(w, NULL); return previous; }
 static int identity(struct efs_opid *id) { memset(id, 0, sizeof(*id)); return EFS_OK; }
-static int efs_client_session_admit(unsigned shard, const struct efs_opid *id) { (void)shard; (void)id; return EFS_OK; }
+static int (*efs_client_session_stop)(void);
+static int efs_client_session_admit(unsigned shard, const struct efs_opid *id)
+{ (void)shard; (void)id; return efs_client_session_stop && efs_client_session_stop() ? EFS_ERR_BUSY : EFS_OK; }
 static int admit_reading(unsigned shard, const struct efs_opid *id) { return efs_client_session_admit(shard, id); }
+int efs_metadata_interrupted(void);
+''' + func('static int admit_reading(').replace('admit_reading(', 'real_admit_reading(') + r'''
 static void *efs_buf_metadata_alloc(size_t n) { return calloc(1, n); }
 static void efs_buf_metadata_free(void *p, size_t n) { (void)n; free(p); }
 static int start_callbacks(void) { return 1; }
@@ -140,8 +157,14 @@ static int local_usable(struct efs_metadata_barrier *b) { (void)b; return EFS_OK
 void efs_delegation_leave(struct efs_delegation_use *use) { (void)use; }
 static int ask_in_flight(efs_ino_t ino, uint64_t gen) { (void)ino; (void)gen; return 0; }
 static int virt_kind(fuse_ino_t ino) { (void)ino; return 0; }
-static int fuse_req_interrupted(fuse_req_t req) { (void)req; return 0; }
-static void fuse_reply_err(fuse_req_t req, int error) { (void)req; (void)error; assert(0); }
+/* The request's caller: a signal interrupted it; only a SIGKILL makes it "killed" (write.c's fuse_req_killed). */
+static int signalled, killed, reply_error;
+static __attribute__((unused)) int fuse_req_interrupted(fuse_req_t req) { (void)req; return __atomic_load_n(&signalled, __ATOMIC_SEQ_CST); }
+static __attribute__((unused)) int fuse_req_killed(fuse_req_t req)
+{ return fuse_req_interrupted(req) && __atomic_load_n(&killed, __ATOMIC_SEQ_CST); }
+static __attribute__((unused)) void fuse_kill_watch(void) {}
+static __attribute__((unused)) int fuse_interrupt_end(int rc) { return rc; }
+static void fuse_reply_err(fuse_req_t req, int error);
 static int fuse_stat_errno(int rc) { return rc; }
 int efs_attr_call_parked(struct attr_call *call);
 /* The member's side of the file, part 2: rights held by this mount, by another one, and a barrier on it. */
@@ -220,9 +243,66 @@ static int reconcile(struct efs_file_delegation *f, int opening, int closing)
     'static struct efs_file_delegation *file_get(', 'static void file_put(', 'static void transition_release(',
     'static int election_in_progress(', 'static int uncached_view(', 'static int observable_view(',
     'static void abandon_attr(', 'int efs_attr_call_parked(', 'int efs_delegation_detach(',
-    'static void run_attr_step(', 'static void *attr_events(', 'static int park_attr(', 'int efs_metadata_begin(']) + \
+    'int efs_metadata_interrupted(', 'static void run_attr_step(', 'static void *attr_events(', 'static int park_attr(', 'int efs_metadata_begin(']) + \
     optional('static int own_release(') + \
     func('static int metadata_step(').replace('static int metadata_step(', 'static int real_step(') + r'''
+static void fuse_reply_err(fuse_req_t req, int error)
+{
+    SET(reply_error, error);
+    __atomic_add_fetch(&replied[((struct attr_call *)req)->ino], 1, __ATOMIC_SEQ_CST);
+}
+/* K472: the parked open(), with the worker and the interrupt callback in production. */
+static int open_free, open_steps, open_done, open_eintr;
+static int open_step(struct pending_open *p, struct efs_wait *w)
+{
+    (void)w;
+    __atomic_add_fetch(&open_steps, 1, __ATOMIC_SEQ_CST);
+    p->busy = 1; /* parked on a held transition: only its release or its end wakes it */
+    return GET(open_free) ? EFS_OK : OPEN_WAIT;
+}
+static void finish_pending_open(struct pending_open *p, int status, int interrupted)
+{
+    (void)status;
+    SET(open_eintr, interrupted);
+    SET(open_done, 1);
+    free(p);
+}
+''' + func('static void queue_open(') + func('static void open_interrupted(') + \
+    func('static void *open_events(') + r'''
+static struct efs_file_delegation open_file;
+static struct pending_open *parked_open;
+static pthread_t opener;
+static void park_open(void)
+{
+    parked_open = calloc(1, sizeof(*parked_open));
+    assert(parked_open);
+    parked_open->file = &open_file;
+    parked_open->absolute = efs_wait_now_ms() + 30000;
+    parked_open->from = parked_open->moved = efs_wait_now_ms();
+    parked_open->busy = 1;
+    parked_open->retry_at = parked_open->absolute;
+    assert(!pthread_create(&opener, NULL, open_events, NULL));
+    pthread_mutex_lock(&mu);
+    queue_open(parked_open);
+    pthread_mutex_unlock(&mu);
+    usleep(20000);
+}
+static void interrupt_open(void) { SET(signalled, 1); open_interrupted(NULL, parked_open); }
+static int open_finished(void)
+{
+    for (int i = 0; i < 1000 && !GET(open_done); ++i)
+        usleep(1000);
+    return GET(open_done);
+}
+static void stop_opener(void)
+{
+    pthread_mutex_lock(&mu);
+    stopping = 1;
+    pthread_cond_broadcast(&open_ready);
+    pthread_mutex_unlock(&mu);
+    assert(!pthread_join(opener, NULL));
+}
+
 /* What the RELEASE's thread does at the end of a pass over the file's rights. */
 static void release_file(efs_ino_t ino, int frees)
 {
@@ -411,6 +491,56 @@ int main(int argc, char **argv)
         free(b.cleanup);
         end_release();
         SET(replied[A], 1);
+    } else if (!strcmp(c, "signal-stat")) {
+        park(A); queue(A);
+        usleep(10000);
+        SET(signalled, 1);
+        release_file(A, 1);
+        EXPECT(answered(A), "the parked stat() was lost");
+        EXPECT(!GET(reply_error), "a handled signal ended a parked stat() with an error");
+    } else if (!strcmp(c, "kill-stat")) {
+        park(A); queue(A);
+        SET(signalled, 1);
+        SET(timer_on, 1);
+        usleep(60000);
+        EXPECT(!GET(replied[A]), "a handled signal ended a parked stat()");
+        SET(killed, 1);
+        EXPECT(answered(A), "a killed stat() stayed parked");
+        EXPECT(GET(reply_error) == EINTR, "the killed stat() was not ended with EINTR");
+    } else if (!strcmp(c, "signal-open")) {
+        park_open();
+        interrupt_open();
+        usleep(200000);
+        EXPECT(!GET(open_done), "a handled signal ended a parked open()");
+        EXPECT(GET(open_steps) >= 1 && GET(open_steps) <= 15, "the signalled open() spins or never looks again");
+        SET(open_free, 1);
+        EXPECT(open_finished() && !GET(open_eintr), "the open() did not finish after its wait");
+        stop_opener();
+        return 0;
+    } else if (!strcmp(c, "kill-open") || !strcmp(c, "signal-kill-open")) {
+        park_open();
+        if (!strcmp(c, "kill-open"))
+            SET(killed, 1);
+        interrupt_open();
+        if (!strcmp(c, "signal-kill-open")) {
+            usleep(100000);
+            EXPECT(!GET(open_done), "a handled signal ended a parked open()");
+            SET(killed, 1); /* the kernel sends no second interrupt */
+        }
+        EXPECT(open_finished() && GET(open_eintr), "a killed open() stayed parked");
+        stop_opener();
+        return 0;
+    } else if (!strcmp(c, "signal-errno")) {
+        struct efs_opid id = {0};
+        t_req = &calls[A];
+        SET(signalled, 1);
+        EXPECT(!efs_metadata_interrupted() && real_admit_reading(0, &id) == EFS_OK,
+               "a handled signal turns a stat() failure into EINTR or ends the session wait");
+        SET(killed, 1);
+        EXPECT(efs_metadata_interrupted() && real_admit_reading(0, &id) == EFS_ERR_NO_QUORUM,
+               "a SIGKILL ends neither");
+        t_req = NULL;
+        return 0;
     } else
         assert(0);
     pthread_mutex_lock(&mu);
