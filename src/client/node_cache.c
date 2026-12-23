@@ -615,30 +615,6 @@ int efs_client_op_silent(efs_node_id_t node_id)
 
 void efs_client_op_silent_clear(void) { op_silent_n = 0; }
 
-/* K387: at its connection cap AND this mount holds no conn to it: the only state in which a full member is no use.
- * Through a held conn, busy or free, it takes fragments and answers reads. conn_lock[idx] held. */
-static int node_full_unheld_locked(int idx)
-{
-    if (g_client.node_noaccept[idx] != NOACCEPT_FULL)
-        return 0;
-    for (int s = 0, n = pool_size(); s < n; s++)
-        if (g_client.conn[idx][s])
-            return 0;
-    return 1;
-}
-
-/* K387: node_full_unheld_locked for a caller outside: may the member be used at all now? */
-int efs_client_node_full_unheld(efs_node_id_t node_id)
-{
-    int idx = node_index_or_await(node_id);
-    if (idx < 0)
-        return 0;
-    pthread_mutex_lock(&g_client.conn_lock[idx]);
-    int unheld = node_full_unheld_locked(idx);
-    pthread_mutex_unlock(&g_client.conn_lock[idx]);
-    return unheld;
-}
-
 int efs_client_node_is_down(efs_node_id_t node_id)
 {
     int idx = node_index_or_await(node_id);
@@ -756,6 +732,30 @@ static void node_full_ended_locked(int idx) /* conn_lock[idx] held */
         return;
     fprintf(stderr, "node-full-ended: node=%u\n", (unsigned)g_client.nodes[idx].id);
     g_client.node_noaccept[idx] = 0;
+}
+
+/* K387: at its connection cap AND this mount holds no conn to it: the only state in which a full member is no use.
+ * Through a held conn, busy or free, it takes fragments and answers reads. conn_lock[idx] held. */
+static int node_full_unheld_locked(int idx)
+{
+    if (g_client.node_noaccept[idx] != NOACCEPT_FULL)
+        return 0;
+    for (int s = 0, n = pool_size(); s < n; s++)
+        if (g_client.conn[idx][s])
+            return 0;
+    return 1;
+}
+
+/* K387: node_full_unheld_locked for a caller outside: may the member be used at all now? */
+int efs_client_node_full_unheld(efs_node_id_t node_id)
+{
+    int idx = node_index_or_await(node_id);
+    if (idx < 0)
+        return 0;
+    pthread_mutex_lock(&g_client.conn_lock[idx]);
+    int unheld = node_full_unheld_locked(idx);
+    pthread_mutex_unlock(&g_client.conn_lock[idx]);
+    return unheld;
 }
 
 /* One real exchange with a peer: connect and have the protocol declaration
