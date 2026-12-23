@@ -342,7 +342,10 @@ int main(int argc,char **argv){
   THREE();g_client.conn_busy[0][2]=1;efs_client_conn_drop(3,c[2]);assert(destroyed==1&&HELD()==2);
   THREE();efs_client_conn_invalidate_node(3);assert(!destroyed&&HELD()==3);
   conn_reaped_ms[0]=0;conn_reap_idle_locked(0,monotonic_ms()+100000);assert(HELD()==1);
-  g_client.node_noaccept[0]=0;                                                    /* the state is over: as before */
+  /* K502: unused for longer than one probe's pace is idle while the member is at its cap, and not otherwise */
+  #define AGED() do{THREE();int64_t at=monotonic_ms();c[0]->last_ok_ms=c[1]->last_ok_ms=at-EFS_NODE_PROBE_MS-500;c[2]->last_ok_ms=at;conn_reaped_ms[0]=0;conn_reap_idle_locked(0,at);}while(0)
+  AGED();assert(destroyed==2&&HELD()==1&&g_client.conn[0][2]==c[2]);
+  g_client.node_noaccept[0]=0;AGED();assert(!destroyed&&HELD()==3);                                                    /* the state is over: as before */
   THREE();g_client.conn_busy[0][2]=1;efs_client_conn_drop(3,c[2]);assert(destroyed==3&&!HELD());
   THREE();efs_client_conn_invalidate_node(3);assert(destroyed==3&&!HELD());
   /* The reap keeps one conn whether or not the member is known to be at its cap: a mount idle past 30 s must

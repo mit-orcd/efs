@@ -161,10 +161,12 @@ static void conn_reap_idle_locked(int idx, int64_t now)
     int n = pool_size(), held = 0;
     for (int s = 0; s < n; s++)
         held += g_client.conn[idx][s] != NULL;
+    /* K387 (K502): a member that refused a dial gets back what this mount is not using: idle after one probe's pace. */
+    int64_t idle = g_client.node_noaccept[idx] == NOACCEPT_FULL ? EFS_NODE_PROBE_MS : EFS_CLIENT_CONN_IDLE_MS;
     for (int s = 0; s < n; s++) {
         struct efs_conn *c = g_client.conn[idx][s];
         if (!c || g_client.conn_busy[idx][s] || !c->last_ok_ms ||
-            now - c->last_ok_ms <= EFS_CLIENT_CONN_IDLE_MS)
+            now - c->last_ok_ms <= idle)
             continue;
         if (held == 1)
             break; /* K387: the last one stays: a member may be at its limit before this mount knows it */
