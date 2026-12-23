@@ -32,6 +32,9 @@ static void member_open(struct member *m)
     }
     m->g = group_slot(m->h, group);
     CHECK(m->g, "group");
+    /* as the daemon: the engine reports a stored row a reader rejected (raft_host.c, after kv_lsm_open) */
+    m->g->hosted = 1;
+    efs_kv_lsm_set_decode_error(m->h->kv, host_stored_decode_error, m->h);
 }
 
 static int apply(struct member *m, const uint8_t *cmd, uint32_t len)
@@ -129,13 +132,19 @@ static void damaged_case(const char *top, const char *what, int is_unlink)
     damage(&m);
     CHECK(efs_kv_key_inode(efs_kv_inode_shard(EFS_ROOT_INO), EFS_ROOT_INO, key, &klen) == EFS_OK, "key");
     CHECK(efs_kv_get(m.h->kv, key, klen, val, &vlen) == EFS_ERR_PROTO, "the damaged block reads as PROTO");
-    int rc = apply(&m, cmd, is_unlink ? unlink_cmd(cmd, "a") : create_cmd(cmd, "c"));
-    int v = verdict(&m);
-    uint64_t at = cursor(&m);
-    int ok = rc != EFS_OK && at != m.index;
-    printf("%s on a damaged block: host_apply %d, verdict %d, cursor %llu after %llu: %s\n", what, rc, v,
-           (unsigned long long)at, (unsigned long long)applied,
-           ok ? "not consumed" : "FAIL: consumed, the command is recorded as refused");
+    int ok = 1;
+    for (int n = 0; n < 2; n++) {
+        uint64_t before = m.index;
+        int rc = apply(&m, cmd, is_unlink ? unlink_cmd(cmd, n ? "b" : "a") : create_cmd(cmd, n ? "d" : "c"));
+        uint64_t at = cursor(&m);
+        struct efs_arc_view v = {0};
+        int has = efs_arc_load(&m.g->arc[m.index & HOST_APPLY_RC_MASK], &v, 100) && v.idx == m.index;
+        int took = rc == EFS_OK || at == m.index;
+        printf("%s %d on a damaged block: host_apply %d, verdict %s%d, cursor %llu (was %llu), damaged_row %d: %s\n",
+               what, n + 1, rc, has ? "" : "none ", has ? v.rc : 0, (unsigned long long)at,
+               (unsigned long long)(n ? before - 1 : applied), m.g->damaged_row, took ? "CONSUMED" : "not consumed");
+        ok &= !took;
+    }
     fails += !ok;
     efs_kv_lsm_close(m.h->kv);
     free(m.h);
