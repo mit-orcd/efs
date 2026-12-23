@@ -11,6 +11,10 @@ Phases, one cluster and one client:
   busy_fsync
            24 threads, each writing 4 MiB and calling fsync() in a loop on its own file, under the drain
            pulses of "pulse": flushes compete for drain buffers on a full pool. Every call succeeds.
+  wait_refused
+           the "busy_fsync" load, and after 6 s every member answers PUTs BUSY while the drain pulses go on:
+           flushes that are waiting for room cannot upload. Every writer's call must end (no writer stuck);
+           with the hook off again and after a remount, every byte a successful fsync() covered reads back.
   room_ok, room_refused
            fsync() of one file of under 64 chunks (no periodic publication holds its append lock) with the
            drain buffers held as it starts and released 5 s later: the flush itself waits for room. Uploads
@@ -135,6 +139,85 @@ def busy_fsync():
     return {'fsyncs': done[0], 'failed': failed, 'stuck': sum(t.is_alive() for t in ts)}
 
 
+def wait_refused():
+    failed, covered, stop = {}, {}, threading.Event()
+    block = lambda n, i: bytes([(n * 97 + i) % 251 + 1]) * (MIB - 8192)
+
+    def writer(n):
+        fd = os.open(cell.mnts[0] / f'refuse.{n}', os.O_WRONLY | os.O_CREAT, 0o644)
+        call, t = 'write', time.monotonic()
+        try:
+            for i in range(200):
+                for j in range(4):
+                    call, t = 'write', time.monotonic()
+                    os.pwrite(fd, block(n, i * 4 + j), 4096 + (i * 4 + j) * MIB)
+                call, t = 'fsync', time.monotonic()
+                os.fsync(fd)
+                covered[n] = i * 4 + 4
+                if stop.is_set():
+                    break
+        except OSError as e:
+            failed[n] = {'call': call, 'errno': errno.errorcode.get(e.errno, str(e.errno)),
+                         's': round(time.monotonic() - t, 1)}
+        finally:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+
+    def pulses():
+        kick = os.open(cell.mnts[0] / 'refuse.kick', os.O_WRONLY | os.O_CREAT, 0o644)
+        kicks = []
+
+        def one():
+            try:
+                os.pwrite(kick, b'k' * 4096, 0)
+            except OSError:
+                pass  # refused like any other write()
+        while not stop.wait(1):
+            drain.write_text('k396')
+            stop.wait(2)
+            drain.unlink()
+            kicks.append(threading.Thread(target=one, daemon=True))
+            kicks[-1].start()
+        for t in kicks:
+            t.join(90)
+        try:
+            os.close(kick)
+        except OSError:
+            pass
+
+    ts = [threading.Thread(target=writer, args=(n,), daemon=True) for n in range(24)]
+    th = threading.Thread(target=pulses, daemon=True)
+    for t in [th, *ts]:
+        t.start()
+    time.sleep(6)
+    busy.write_text('k396')
+    refused_at = time.strftime('%H:%M:%S', time.gmtime())
+    for t in ts:
+        t.join(240)
+    stuck = sum(t.is_alive() for t in ts)
+    stop.set()
+    th.join(100)
+    busy.unlink()
+    r = {'refused_from_utc': refused_at, 'stuck': stuck, 'failed_calls': len(failed),
+         'errnos': sorted({f"{f['call']} {f['errno']}" for f in failed.values()}),
+         'longest_failed_s': max((f['s'] for f in failed.values()), default=None),
+         'covered_mib': sum(covered.values())}
+    if stuck or cell.unmount():
+        raise RuntimeError('wait_refused: stuck writers or unmount failed: ' + json.dumps(r))
+    cell.mount()
+    bad = []
+    for n, blocks in covered.items():
+        with open(cell.mnts[0] / f'refuse.{n}', 'rb') as f:
+            for i in range(blocks):
+                f.seek(4096 + i * MIB)
+                if f.read(MIB - 8192) != block(n, i):
+                    bad.append((n, i))
+    r['covered_blocks_wrong'] = bad[:20]
+    return r
+
+
 def room(name, refuse):
     d, r = cell.mnts[0], {}
     fd = os.open(d / f'{name}.bin', os.O_RDWR | os.O_CREAT, 0o644)
@@ -182,6 +265,7 @@ try:
     res['clean'] = phase('clean', None)
     res['pulse'] = phase('pulse', (2.0, 3.0))
     res['busy_fsync'] = busy_fsync()
+    res['wait_refused'] = wait_refused()
     res['room_ok'] = room('room_ok', False)
     res['room_refused'] = room('room_refused', True)
     res['refused'] = refused()
