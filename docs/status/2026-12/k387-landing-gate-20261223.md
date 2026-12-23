@@ -253,3 +253,13 @@ One conflict, the sanitizer list counts: asan 176, tsan 168. `make -j8 -i -Otarg
 `k171_progress` tsan and asan rc 0; `test_make_test_recipe.py` PASS; `make docs-check` rc 0. Not run on this head: the rest
 of both sanitizer lists, `test-long`, member cells, the two-copy rounds. K497 is still to come on top.
 
+## Joined with the pair and K497: `56113a5b2c` (Dec 23)
+
+`db8b21a518` (= pair `469b57ff91`; hand edit only in `efs_fuse/main.c`, the generated `diagnostics.md` rebuilt) then
+`c3bfd47ee0` (`claude/k497-landing`, merged without conflict). On fstor007:
+- `db8b21a518`, `make -j8 -i -Otarget test`: rc 0, two `(ignored)` lines, `test_k410_setattr_busy.py` and
+  `test_k518_lock_window.py`.
+- `56113a5b2c`: Linux build rc 0; 200 sliced units, 2 failed, the same two. `make test` not run on it (no long run yet).
+- Both fail alone on `469b57ff91` and on `c3bfd47ee0`: the harness does not compile, `implicit declaration of function
+  'LL_REPLACED'`. **The pair's own red, not this join's.**
+
