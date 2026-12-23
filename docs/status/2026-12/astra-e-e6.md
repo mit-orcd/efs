@@ -30,6 +30,8 @@ inside the test root. The run used Python 3.9.25.
 | Build the EFS source | `make all` | 0, 81.373 s | 0, 46.568 s | Same exit status. SHA-256 differed for all four checked binaries. Compile logs show separately generated build timestamps. |
 | Create virtual environment | `python3 -m venv venv` | 0, 25.009 s | 0, 2.077 s | Same exit status. Tree diff returned 1 and showed absolute environment paths and binary bytecode differences. |
 | Create and read 100,000 SQLite rows | `sqlite3 test.db 'CREATE TABLE sample(n INTEGER PRIMARY KEY); WITH RECURSIVE s(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM s WHERE n<100000) INSERT INTO sample SELECT n FROM s; SELECT n FROM sample ORDER BY n;'` | NOTRUN (sqlite3 executable absent from PATH) | NOTRUN (sqlite3 executable absent from PATH) | No comparison. |
+| SQLite via Python (default) | `python3 sqlite.py SIDE default DB_DIR` | 0, 0.145850 s, `delete`, 100,000 rows | 0, 0.061945 s, `delete`, 100,000 rows | Same mode and ordered-row SHA-256. |
+| SQLite via Python (WAL) | `python3 sqlite.py SIDE wal DB_DIR` | 1, 0.055092 s. PRAGMA returned `wal`; `CREATE TABLE` raised `OperationalError: disk I/O error` (errno unavailable). Insert, commit, and read NOTRUN | 0, 0.063858 s, `wal`, 100,000 rows | Different outcome. |
 | Sort 1 GiB | `sort -S 64M -T sort-tmp sort-input -o sorted` | 0, 67.475 s | 0, 15.266 s | Same input SHA-256 and same sorted output SHA-256. |
 | Write and sync 32 MiB | `dd if=/dev/zero of=dd-output bs=1M count=32 conv=fsync` | 0, 0.118 s | 0, 0.068 s | Same. Both wrote 33,554,432 bytes and output SHA-256 matched. |
 
@@ -50,3 +52,27 @@ Retained paths on `fstor007`
 - Runner, `results.jsonl` (per-call status, time, and full checksums), command
   output, tree diffs, and mount logs at `~/orcd/scratch/efs/astra-e-e6`.
 - Client temporary directory at `~/efs/astra-e-e6-tmp`.
+
+## SQLite follow-up
+
+After C's all-clear (#5554), the follow-up used Python's standard-library
+`sqlite3` linked against SQLite 3.34.1 on fresh databases.
+After querying the default journal mode or requesting WAL, the runner created
+`sample(n INTEGER PRIMARY KEY)`, inserted the integers 1 through 100,000 with
+the same recursive CTE per run, committed, and read all rows with
+`SELECT n FROM sample ORDER BY n`. It checked each value and hashed the ordered
+decimal values with one newline after each. The expected SHA-256 was
+`b2bc7d3f8b652d2ec96865b68ad8f80e22cca174abe1aed7889e242a747d590f`. Wall time includes opening and closing the connection. The two default
+database files also matched, with SHA-256
+`1e7eff232709fa0cb4438456a63bc607f05c6f3476975647d95e2a5762b1cb9f`.
+
+Retained SQLite evidence on `fstor007`
+
+- Fresh EFS directory `/e6/sqlite-followup/` through the follow-up mount
+  `/data1/efs/mounts/astra-e-e6-sqlite`.
+- Local databases under `/data1/efs/runs/astra-e-e6-sqlite/local`.
+- Runner, result JSON, SQL diagnostics, mount logs, and SHA-256 manifest at
+  `~/orcd/scratch/efs/astra-e-e6-sqlite`.
+- Follow-up client temporary directory `~/efs/astra-e-e6-sqlite-tmp`.
+
+Evidence manifest SHA-256 was `5305ce95468d78b410cea7bd63f5aa6e7940a880e5c397aa581e27e0b478eef1`.
