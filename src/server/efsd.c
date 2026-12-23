@@ -851,7 +851,9 @@ static int g_join_member_down; /* --join-with-member-down */
 
 /* K498/K495: before a new store says HELLO, ask the contact for its member list and dial each member. A listed
  * member that does not answer cannot be replaced or removed, and the newcomer does not take its place. 0 they all
- * answer (or the cluster is still forming), 1 refused and said, -1 the contact did not answer. */
+ * answer (or the cluster is still forming), 1 refused and said, -1 the contact did not answer.
+ * Answering is the reply to the declaration, within the connect bound (EFS_CONNECT_TIMEOUT_SEC, 2 s, per member):
+ * a dead host or process and a frozen one are seen, a member whose drive hangs while it still replies is not. */
 static int join_member_down_refused(struct efsd_server *s, const char *host, uint16_t port)
 {
     struct efs_conn *c = server_peer_conn_new(host, port);
@@ -1419,6 +1421,11 @@ int main(int argc, char **argv)
                              : "Missing arguments: efsd ADDR:PORT STORAGE, or efsd --join "
                                "[SEED] STORAGE\n");
         usage(argv[0]);
+        return 1;
+    }
+    if (g_join_member_down && !join) {
+        /* sync: startup, before the reporter exists */
+        fprintf(stderr, "--join-with-member-down goes with --join\n");
         return 1;
     }
     if (init_cluster && join) {

@@ -6,10 +6,12 @@ Red before: a plain start on an empty directory comes up as the seed of a new cl
 
 Needs the built tests/faults/efsd and efs-mgmt; EFS_STORE_ROOT set.
 """
-import os, re, shutil, subprocess, sys, tempfile, time
+import os, re, shutil, signal, socket, struct, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import k33_daemons as k
+
+PROTOCOL = 26  # EFS_PROTOCOL_VERSION
 
 env = {key: val for key, val in os.environ.items() if not key.startswith('EFS_FAULT_')}
 work = Path(tempfile.mkdtemp(prefix='efs-k498-init-', dir=os.environ.get('TMPDIR'))).resolve()
@@ -120,6 +122,51 @@ try:
             'cluster 1c1f232398438619', 'a member keeps its endpoint')
     refused('a store of a 1.0 seed, --init-cluster', init(ten), 'already has a member identity')
 
+    refused('--join-with-member-down without --join', run(c.ep(1), d, '--join-with-member-down'),
+            'goes with --join', keep=d, before=[])
+
+    # a contact that answers the declaration but never the member list: no HELLO may leave the newcomer
+    seen = []
+    fake = socket.create_server(('127.0.0.1', 0))
+
+    def take(s, n):
+        got = b''
+        while len(got) < n and (more := s.recv(n - len(got))):
+            got += more
+        return got
+
+    def serve():
+        while True:
+            try:
+                s = fake.accept()[0]
+            except OSError:
+                return
+            with s:
+                while len(head := take(s, 5)) == 5:
+                    size, kind = struct.unpack('>IB', head)
+                    take(s, size - 1)
+                    seen.append(kind)
+                    if kind != 165:      # only CLIENT_HELLO is answered
+                        break
+                    s.sendall(struct.pack('>IB', 9, 166) + struct.pack('=iI', 0, PROTOCOL))
+    threading.Thread(target=serve, daemon=True).start()
+    lone = fresh('lone')
+    with open(work / 'lone.log', 'w') as log:
+        p = subprocess.Popen([str(k.EFSD), '--join', '127.0.0.1:%d' % fake.getsockname()[1], '--listen', c.ep(2),
+                              str(lone), '--discovery-port', '0'], env=dict(env, EFS_TRANSPORT='tcp'),
+                             stdout=log, stderr=subprocess.STDOUT)
+        try:
+            due = time.monotonic() + 30
+            while seen.count(245) < 3:   # MEMBERSHIP_READ, asked again after each silence
+                assert time.monotonic() < due and p.poll() is None, (seen, (work / 'lone.log').read_text()[-800:])
+                time.sleep(0.1)
+        finally:
+            p.kill()
+            p.wait()
+            fake.close()
+    assert 2 not in seen, seen           # HELLO
+    print('K498: a contact that gives no member list never gets a HELLO PASS')
+
     half = fresh('half')
     rc, out = init(half, EFS_FAULT_MEMBER_EXIT='before-identity')
     assert rc not in (0, 1) and (half / 'mdraft' / 'boot.bin').exists(), f'fault not reached: {rc}\n{out[-800:]}'
@@ -175,5 +222,19 @@ try:
     c.start(3, join=2, args=('--join-with-member-down',))
     c.wait_log(3, r'is being added')   # accepted as a new member; the addition itself takes about 30 s
     print('K498: a lost store is refused at its old address; a new one joins only with the flag PASS')
+
+    # a frozen member accepts the connection and says nothing: not answering
+    c.stop(3)
+    shutil.rmtree(c.dir / 'n3')
+    c.ports[3] = k.free_port()
+    c.procs[2].send_signal(signal.SIGSTOP)
+    try:
+        began = time.monotonic()
+        c.start(3, join=1)
+        c.wait_log(3, r'join refused: member \d+ ')
+        assert c.wait_exit(3) == 1 and time.monotonic() - began < 30
+    finally:
+        c.procs[2].send_signal(signal.SIGCONT)
+    print('K498: a frozen member counts as not answering PASS')
 finally:
     c.stop_all()
