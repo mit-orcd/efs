@@ -1251,14 +1251,14 @@ int main(int argc, char **argv)
     }
     /* K498: forming a cluster is a one-time act. A start on a store that names no member (an empty drive, a
      * directory under a drive that did not mount) must not become a new cluster's first node. Checked before
-     * anything marks a root. boot.bin without identity.bin is left to member_store_open, which says why. */
+     * anything marks a root. boot.bin alone (an interrupted --init-cluster) is no identity: a plain start
+     * must not reach member_store_open, which would make one. */
     if (!join) {
         const char *meta_root = server.meta_storage[0] ? server.meta_storage : server.storage_path;
-        char id[EFS_MAX_PATH + 32], boot[EFS_MAX_PATH + 32];
+        char id[EFS_MAX_PATH + 32];
         snprintf(id, sizeof(id), "%s/mdraft/identity.bin", meta_root);
-        snprintf(boot, sizeof(boot), "%s/mdraft/boot.bin", meta_root);
         int has_id = access(id, F_OK) == 0;
-        if (!init_cluster && !has_id && access(boot, F_OK) != 0) {
+        if (!init_cluster && !has_id) {
             /* sync: startup, before the reporter exists */
             fprintf(stderr, "%s has no member identity: this node is not a member. Check that its drives are "
                     "mounted. To join a cluster: efsd --join [SEED] %s. For the first node of a new cluster, "
@@ -1281,6 +1281,9 @@ int main(int argc, char **argv)
                 fprintf(stderr, "mkdir meta-storage %s: %s\n", meta_root, strerror(errno));
                 return 1;
             }
+#if EFS_FAULTS
+            member_store_fault_exit = server_test_member_exit;
+#endif
             if (member_store_open(&server.mstore, mdraft, 1, server.addr, server.port, err,
                                   sizeof(err)) != EFS_OK) {
                 /* sync: startup, before the reporter exists */

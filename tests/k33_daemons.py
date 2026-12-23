@@ -229,13 +229,15 @@ class Cluster:
     def ep(self, i):
         return f'{self.hosts.get(i, HOST)}:{self.ports[i]}'
 
-    def init_cluster(self, i, store, args=()):
-        """K498: the one-time step, for a first node whose store names no member yet."""
+    def init_cluster(self, i, store, args=(), extra_env=None):
+        """K498: the one-time step, for a first node whose store names no member yet. start() runs it on a
+        node's first start only: a later start on an emptied store must meet the refusal."""
         meta = str(args[list(args).index('--meta-storage') + 1]) if '--meta-storage' in args else \
             str(store).split(',')[0]
         if (Path(meta) / 'mdraft' / 'identity.bin').exists():
             return
-        r = subprocess.run([str(EFSD), '--init-cluster', self.ep(i), str(store), *args], env=self.env,
+        r = subprocess.run([str(EFSD), '--init-cluster', self.ep(i), str(store), *args],
+                           env=dict(self.env, **(extra_env or {})),
                            capture_output=True, text=True, timeout=60 * SLOW, **NO_COPY)
         with open(self.dir / f'n{i}.log', 'a') as log:
             log.write(r.stdout + r.stderr)
@@ -252,8 +254,11 @@ class Cluster:
                 join not in self.expected and '--join' not in self.procs[join].args):
             self.wait_log(join, r'raft-host: up ')
         if join is None:
-            if init:
-                self.init_cluster(i, store, args)
+            if not hasattr(self, '_first'):
+                self._first = set()
+            if init and i not in self._first:
+                self.init_cluster(i, store, args, extra_env)
+                self._first.add(i)
             argv = [str(EFSD), self.ep(i), str(store)]
         else:
             argv = [str(EFSD), '--join']

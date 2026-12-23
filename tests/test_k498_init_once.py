@@ -45,6 +45,20 @@ try:
         'the refused start left an identity or a root marker'
     print('K498: an emptied first server does not start PASS')
 
+    # an --init-cluster stopped between boot.bin and identity.bin: a plain start writes nothing, a retry works
+    half = c.dir / 'half'
+    env['EFS_FAULT_MEMBER_EXIT'] = 'before-identity'
+    rc, out = run('--init-cluster', c.ep(1), str(half))
+    del env['EFS_FAULT_MEMBER_EXIT']
+    assert rc != 0 and (half / 'mdraft' / 'boot.bin').exists() and \
+        not (half / 'mdraft' / 'identity.bin').exists(), f'fault not reached: {rc}\n{out[-800:]}'
+    rc, out = run(c.ep(1), str(half))
+    assert rc == 1 and '--init-cluster' in out and not (half / 'mdraft' / 'identity.bin').exists(), \
+        f'plain start after a stopped init: exit {rc}:\n{out[-800:]}'
+    rc, out = run('--init-cluster', c.ep(1), str(half))
+    assert rc == 0, f'retry of a stopped --init-cluster: exit {rc}:\n{out[-800:]}'
+    print('K498: a stopped --init-cluster leaves no identity and can be run again PASS')
+
     rc, out = run('--init-cluster', c.ep(1), str(aside))
     assert rc == 1, f'--init-cluster on a member store: exit {rc}:\n{out[-800:]}'
     shutil.rmtree(aside / 'mdraft')   # the metadata drive lost, the fragment drive kept
