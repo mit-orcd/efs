@@ -187,6 +187,8 @@ struct efs_wait_scope {
 /* Install s. A nested scope reports into the same record and can only narrow
  * the absolute end. Leave in reverse order, on the same thread. */
 void efs_wait_scope_enter(struct efs_wait_scope *s, uint64_t absolute_ms);
+/* The absolute end of this thread's scope, 0 with none: a retry pause is never longer than what is left of it. */
+uint64_t efs_wait_scope_end_ms(void);
 /* For a job another thread runs for an operation (a PUT on a pool worker): its
  * events and steps go to that operation's record. rec is what the submitter
  * got from efs_wait_record(), NULL if it had no scope (then nothing is

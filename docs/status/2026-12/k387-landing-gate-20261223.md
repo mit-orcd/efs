@@ -154,10 +154,11 @@ Not run: RDMA, POSIX suites (the 1.0.1 gate's), a `make -i test` on a later `dev
 
 - **K387 and K465 together (fable, Dec 23: accepted).** `stat()` (a metadata read with no deadline of its own) while every voter refuses
   new connections for ever: on K387's base the call ended after 15 pauses, under 12 s. With K465 on `devel` it gets one
-  30 s end, and it now returns the error after 41 pauses, 30.35 s. `test_metadata_retry_budget.py` pins that figure. The
+  30 s end, and it now returns the error after 41 pauses, 30.0 s. `test_metadata_retry_budget.py` pins that figure. The
   case where the voters are full for 3 s is unchanged (success after 3.15 s).
-  The program gets `EIO`, never `EBUSY`. Pauses: 50, 100, 200, 400, then 800 ms 37 times, 30.35 s in all (350 ms over the
-  30 s: the unit shows the end checked between pauses). A voter with room again after 20 s: the same call succeeds at
+  The program gets `EIO`, never `EBUSY`. Pauses: 50, 100, 200, 400, then 800 ms 36 times and 450 ms, 30.0 s in all. Before fable's
+  second ruling the last pause ran past the end (30.35 s): `rpc_writer_retry_pause` now clips a pause to the wait scope's
+  absolute end, for K465's calls too. A voter with room again after 20 s: the same call succeeds at
   20.75 s. The `node-full:` line now says "at its connection limit or restarting" (message text only);
   `test_node_waiter_cut.py` asserts it.
 - Harnesses adapted: that test, `test_node_waiter_cut.py` (one `efs_wait_cancelled`), `test_k465_long_listing.py` (a stub for

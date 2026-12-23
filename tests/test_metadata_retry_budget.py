@@ -112,7 +112,7 @@ int main(void){
  assert(rpc_send_recv_shard(0,EFS_MSG_INODE_GETATTR,NULL,0,EFS_MSG_INODE_GETATTR_REPLY,&route_reply,sizeof(route_reply),0,NULL)==EFS_ERR_NET);
  assert(efs_rc_to_errno(getattr_exhausted(EFS_ERR_NET))==-EIO&&efs_rc_to_errno(getattr_exhausted(EFS_ERR_BUSY))==-EIO); /* stat()/open(): EIO, never EBUSY */
  printf("K387 metadata: full for ever: error after %llu ms, %u pauses\n",(unsigned long long)(now-1000),sleeps);
- assert(!calls&&sleeps==41&&now==31350);
+ assert(!calls&&sleeps==41&&now==31000&&paused_ms[40]==450); /* D64: ends at 30 s, the last pause clipped to it */
  printf("K387 metadata: pauses ms:");for(unsigned i=0;i<sleeps;i++)printf(" %u",paused_ms[i]);printf("\n");
  reset();full_until=now+20000; /* a voter has room again after 20 s: the same call succeeds */
  assert(rpc_send_recv_shard(0,EFS_MSG_INODE_GETATTR,NULL,0,EFS_MSG_INODE_GETATTR_REPLY,&route_reply,sizeof(route_reply),0,NULL)==EFS_OK);
