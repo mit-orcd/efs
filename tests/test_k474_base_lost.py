@@ -3,10 +3,10 @@
 
 Three members, plain build. A mount gets write caching from a file's third write(), so two writes come first.
 fresh: two priming writes into chunk 0, then the pieces into chunk 100, whose row this mount never pulled. No fault.
-fresh-same: no priming, the pieces into chunk 0 of a new mount. unreadable: a 128 KiB file whose chunk 0 fragment
+fresh-chunk1: the same with chunk 1. fresh-same: no priming, the pieces into chunk 0 of a new mount. unreadable: a 128 KiB file whose chunk 0 fragment
 directory is renamed aside on members 2 and 3 (this run's own stores) until just before fsync(); the two write-through
 pwrite()s fail and are not counted. 32 cached pieces are the control of each. Needs FUSE and EFS_STORE_ROOT."""
-import os, sys, tempfile, time
+import os, sys, tempfile
 from pathlib import Path
 from k33_daemons import Cluster, Mount, payload
 
@@ -46,8 +46,6 @@ def run(cell, size, at, unreadable, prime, n, writer):
             piece(1 + 2 * k)
         for k in range(n):
             piece(at + k * 2048)
-            if unreadable and k == 0:
-                time.sleep(3)
     finally:
         for d in moved:
             if d.exists():  # a PUT made a new one meanwhile
@@ -78,6 +76,7 @@ try:
     far = 100 * BLK
     for cell, size, at, unreadable, prime, n in (
             ('fresh-32', far + BLK, far, False, 2, 32), ('fresh-33', far + BLK, far, False, 2, 33),
+            ('fresh-chunk1-33', 2 * BLK, BLK, False, 2, 33),
             ('fresh-same-35', BLK, 0, False, 0, 35),
             ('unreadable-34', BLK, 0, True, 0, 34), ('unreadable-35', BLK, 0, True, 0, 35)):
         w = Mount(c, 1, f'w-{cell}', env={**env, 'EFS_DCACHE_TRACE': '1'})
