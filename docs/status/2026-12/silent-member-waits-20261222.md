@@ -737,3 +737,26 @@ query units. The earlier red of the unit then called `kept_after_mark` was a bui
 
 **Not shown:** no run has a pool size of 1 on a member that takes dials (unit only); no 12-mount run; the recall and
 fault rounds are one host each.
+
+### The slow return after a restart: cause (Dec 23, from the kept logs, no new run)
+
+POSIX effect: no call fails; a `write()` that arrives before the mount dials the returned member again is stored on two
+members. With no call, the mount learns of the return only from its own member-list poll: `view_round()`
+(`node_cache.c`) asks one member a second (`EFS_VIEW_POLL_MS`), in turn. (1) At a down member it starts a probe and
+goes on to the next (`efs_client_node_is_down()`), so the first probe after the member listens comes 0 to 2 s later
+(3 members). (2) An answered probe only clears the down mark; `node_exchange()` closes its connection. The connection
+is made when the poll reaches that member again: 2.0 s later. In the three K484 rounds with a 15 s call period
+(`/data1/efs/runs/k484eq`, node9901), 24 of the 25 mounts above 2 s show `probe ok` and then the first `get ok` 2.0 s
+apart; the other, and two of the 24, had their first dial closed at the member's cap. That the poll is the caller is
+read from timing and source: the private dial print names no caller. No mount log has a line naming the member before
+the connection, and the member-list reply carries id, address, port and token only.
+
+`view_round()`, `node_probe_run()` (but for the start's kept-connection hook) and `efs_client_node_is_down()` are the
+base's. The base reaches the member sooner in these rounds because its calls were still waiting when it came back (82
+to 217 in flight in the first second, against 4 and 33 in the two slow rounds with the fix) and dial at once. By source
+both waits grow with the member count n: up to n−1 s for the first probe and n s more for the connection; not run.
+
+**The 7.5 s killed-member round:** two `rename` requests were in flight at the killed member; the retries were answered
+`BUSY` until recovery ended that member's unfinished transaction (`txn-recover ... age=6.8s -> ABORT`, 0.6 s
+before the replies). Devel's 5.3 s `unlink()`: `txn-recover ... age=6.4s -> COMMIT` 3 ms before it returned. The match
+of transaction to call is by timing.
