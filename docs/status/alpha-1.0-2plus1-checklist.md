@@ -154,7 +154,7 @@ Historical October 22 legend (retained):
 | K28 | clusters larger than four members (cap raised to 16) | implementation gap / scope | VERIFIED | yes | [K028](k/K028.md) |
 | K29 | Append path stalls near zero for minutes without a leader change | availability / performance | VERIFY | no | [K029](k/K029.md) |
 | K30 | Intermittent `make test` failures on devel on amd (32 CPU; Oct 23, merged `9b38af915`, full suite 1, | test correctness | VERIFIED | no | [K030](k/K030.md) |
-| K31 | RDMA clients lost larger replies when the mount session started before the daemon fork | correctness / transport, alpha blocker | VERIFY | no | [K031](k/K031.md) |
+| K31 | RDMA clients lost larger replies when the mount session started before the daemon fork | correctness / transport, alpha blocker | VERIFIED | no | [K031](k/K031.md) |
 | K32 | ior easy write fell from ~1.3 GiB/s to ~0.36–0.5 GiB/s after the fourth wave; reads unchanged | performance regression (Stage 3 by D50) | DECIDED | no | [K032](k/K032.md) |
 | K33 | Simple startup and safe online node addition incomplete (W157) | scope / implementation gap, alpha blocker | VERIFIED | yes | [K033](k/K033.md) |
 | K34 | Acknowledged files unreadable (EIO) while one member stops in order | single-loss availability, alpha blocker | VERIFIED | yes | [K034](k/K034.md) |
@@ -639,7 +639,7 @@ Historical October 22 legend (retained):
 | K513 | two thread races reported by ThreadSanitizer: the transaction finisher's stop flag in the server, the member count in the client | server and client, thread safety | OPEN | no | [K513](k/K513.md) |
 | K514 | fsync() returns EIO for a write() that a retry would have stored, when another mount writes the same 128 KiB part | client, write-back after a refusal | OPEN | no | [K514](k/K514.md) |
 
-Current counts: 49 FIXED / 248 VERIFIED / 27 VERIFY / 17 CLOSED / 9 DECIDED / 164 OPEN (514 rows).
+Current counts: 49 FIXED / 249 VERIFIED / 26 VERIFY / 17 CLOSED / 9 DECIDED / 164 OPEN (514 rows).
 <!-- K-REGISTER:END -->
 
 
