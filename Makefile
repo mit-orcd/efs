@@ -292,6 +292,9 @@ test-report-pressure:
 	python3 tests/test_k171_report_wait.py
 	python3 tests/test_k171_setattr_wait.py
 	python3 tests/test_k410_setattr_busy.py
+	python3 tests/test_k518_opid_admission.py
+	python3 tests/test_k518_lock_window.py
+	python3 tests/test_k465_read_cap.py
 	python3 tests/test_k171_fixture_barrier.py
 	python3 tests/test_report_resolved_retry.py
 	python3 tests/test_k171_held_unit_deadline.py
@@ -335,6 +338,8 @@ test-report-pressure:
 	python3 tests/test_node_waiter_cut.py ticket_slow
 	python3 tests/test_node_waiter_cut.py ticket_src
 	python3 tests/test_node_waiter_cut.py drop_one
+	python3 tests/test_node_waiter_cut.py kill_waits
+	python3 tests/test_node_waiter_cut.py kill_silent
 	python3 tests/test_node_waiter_cut.py dial_marks
 	python3 tests/test_node_waiter_cut.py dial_all_threads
 	python3 tests/test_node_waiter_cut.py dial_refused
@@ -557,6 +562,7 @@ test-wb-runtime:
 	python3 tests/test_inode_writer_view_budget.py
 	python3 tests/test_readdir_reply_boundary.py
 	python3 tests/test_u4_readdir_retry.py
+	python3 tests/test_k465_long_listing.py
 	python3 tests/test_k488_surrender_cut.py
 	python3 tests/test_u4_setattr_receipt.py
 	python3 tests/test_u4_xattr_receipt.py
