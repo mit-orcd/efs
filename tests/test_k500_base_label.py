@@ -13,7 +13,9 @@ Stubs, as in production: the PUT's landing sets object_gen, object_seq and objec
 given, dcache_put_now_budgeted); putid_fill() leaves base_gen alone for a whole object, as dcache_object_of() does; the
 members' check accepts a record whose base is the current row. The row here has no span. RED on 512497048c74.
 
-usage: test_k500_base_label.py [report|read]   (both without an argument)"""
+The -failed forms run the second PUT's failure path (dcache_flush_keep) first.
+
+usage: test_k500_base_label.py [report|report-failed|read|read-failed]   (all four without an argument)"""
 from pathlib import Path
 import subprocess
 import sys
@@ -27,7 +29,8 @@ fn, write = ns['fn'], (root / 'src/client/write.c').read_text()
 
 MAIN = r'''
 int main(int argc, char **argv) {
-    int rd = argc > 1 && !strcmp(argv[1], "read");
+    int rd = argc > 1 && !strncmp(argv[1], "read", 4);
+    int failed = argc > 1 && strstr(argv[1], "failed"); /* the second PUT failed, not merely still out */
     /* A holds a body read from row 7 ('B') and writes 4 KiB; flush, PUT done: object 100, merged on row 7 */
     fresh(1, 'B', 7);
     app_write(0, 4096, 'P');
@@ -50,6 +53,10 @@ int main(int argc, char **argv) {
     assert(dcache_steal_dirty_budgeted(7, 0, &copy, &len, &bg2, &seq, &end, &off, &n, &obs, &have) == 1);
     assert(bg2 == 9 && copy[100] == 'P' && copy[5000] == 'N'); /* the image to be sent is right */
     int bad;
+    if (failed) { /* the pipeline's own failure path: the chunk dirty again, the window closed */
+        assert(dcache_flush_keep(7, 0, copy, len, 0, seq) == 0);
+        assert(ent->dirty && ent->object_gen == 100);
+    }
     if (rd) {
         int current = dcache_image_current(ent, server_gen); /* efs_dcache_copy() then returns ent->data */
         bad = current && ent->data[5000] != 'N';
@@ -82,7 +89,7 @@ def program(source):
     assert text.count(spans) == 1
     text = text.replace(spans, 'o->ndelta = 0;') # efs_dcache_copy() takes the whole body only for a row without spans
     extra = ''.join(fn(source, n) + '\n' for n in (
-        'rec_ticket', 'dcache_unpublished', 'dcache_image_current', 'dcache_base_gen_of', 'dcache_object_of'))
+        'rec_ticket', 'dcache_unpublished', 'dcache_image_current', 'dcache_base_gen_of', 'dcache_object_of', 'dcache_flush_keep'))
     at = text.index('int main(')
     return text[:at] + extra + text[at:]
 
@@ -92,7 +99,7 @@ bad = 0
 with tempfile.TemporaryDirectory(prefix='efs-k500-') as d:
     exe = Path(d) / 'test'
     k274['run'](write, Path(d), 'test', quiet=True) # compiles; its own exit is that of no argument
-    for case in sys.argv[1:] or ['report', 'read']:
+    for case in sys.argv[1:] or ['report', 'report-failed', 'read', 'read-failed']:
         r = subprocess.run([str(exe), case], capture_output=True, text=True, timeout=60)
         print(r.stdout.strip() or r.stderr[-800:])
         print('K500 %s: %s' % (case, 'PASS' if r.returncode == 0 else 'FAIL (rc=%d)' % r.returncode))
