@@ -1915,6 +1915,20 @@ static int delegation_step(struct efs_kv *home, struct efs_kv *peer, efs_ino_t i
     return rc;
 }
 
+/* One walk of the events from cursor (0, gen): 2 * events + times `want` was among them, -1 on an error. */
+static int callback_walk(struct efs_kv *kv, uint32_t anchor, const struct efs_opid *id, uint64_t gen, efs_ino_t want)
+{
+    efs_ino_t ino = 0;
+    int n = 0, seen = 0;
+    do {
+        if (efs_delegation_next(kv, anchor, id, &ino, &gen) || n > 1000)
+            return -1;
+        n += ino != 0;
+        seen += ino == want;
+    } while (ino);
+    return 2 * n + seen;
+}
+
 static void test_delegation(void)
 {
     struct efs_kv *kv = efs_kv_mem_create();
@@ -2279,20 +2293,6 @@ static void test_delegation_failed_close_pin(void)
         failed_close_pin(order, EFS_TXN_COMMIT);
         failed_close_pin(order, EFS_TXN_ABORT);
     }
-}
-
-/* One walk of the events from cursor (0, gen): 2 * events + times `want` was among them, -1 on an error. */
-static int callback_walk(struct efs_kv *kv, uint32_t anchor, const struct efs_opid *id, uint64_t gen, efs_ino_t want)
-{
-    efs_ino_t ino = 0;
-    int n = 0, seen = 0;
-    do {
-        if (efs_delegation_next(kv, anchor, id, &ino, &gen) || n > 1000)
-            return -1;
-        n += ino != 0;
-        seen += ino == want;
-    } while (ino);
-    return 2 * n + seen;
 }
 
 int main(int argc, char **argv)
