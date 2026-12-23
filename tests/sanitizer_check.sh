@@ -244,6 +244,8 @@ waiter_cut_dial_closed_silent|tests/test_node_waiter_cut.py dial_closed_silent
 waiter_cut_dial_closed_two|tests/test_node_waiter_cut.py dial_closed_two
 waiter_cut_dial_closed_ends|tests/test_node_waiter_cut.py dial_closed_ends
 waiter_cut_full_flush|tests/test_node_waiter_cut.py full_flush
+# K387: the PUT loop with two members at their connection cap: it waits and succeeds.
+put_retry_two_full|tests/test_put_retry_budget.py two_full
 read_sites_getchunks|tests/test_k114_read_sites.py getchunks
 read_sites_query|tests/test_k114_read_sites.py query
 read_sites_pinned|tests/test_k114_read_sites.py pinned
