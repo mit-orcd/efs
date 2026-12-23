@@ -4106,8 +4106,12 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
                 if (crecs[cn].publish_epoch > epoch_max)
                     epoch_max = crecs[cn].publish_epoch;
                 view_h = report_view_mix(view_h, &ce);
+                /* K500: an entry holding a whole write() is never judged stuck: its record was unconditional before
+                 * it took the upload's base, and a replay stores it. */
                 const struct report_streak *stuck =
-                    report_rec_stuck(streaks, nstreaks, &crecs[cn], ce.generation);
+                    !crecs[cn].delta_len &&
+                    dcache_base_gen_of(ds.chunk_inos[i], ds.chunk_idxs[i], 0) == EFS_CHUNK_BASE_UNCOND
+                        ? NULL : report_rec_stuck(streaks, nstreaks, &crecs[cn], ce.generation);
                 if (stuck) {
                     /* Fail this record closed: the inode's writeback error
                      * reaches write/fsync/close; the rest of the unit goes. */
