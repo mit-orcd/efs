@@ -108,7 +108,7 @@ struct report_held {efs_ino_t ino; uint32_t ci; int gone; int first;};
 struct unit_sent {efs_ino_t ino; uint32_t lo, hi; uint64_t version;};
 struct dcache_ent {efs_ino_t ino; uint32_t ci, len, wend, stored_end, snapshots; int dirty, pin_held, stalled; void *writer; uint8_t *data;
  uint8_t room_noted;
- uint64_t object_delegation_grant, object_gen, object_seq, snap_seq, committed_object, committed_seq, given_up_seq; unsigned char taken_back; struct dcache_ent *next;
+ uint64_t object_delegation_grant, object_gen, object_seq, snap_seq, committed_object, committed_seq, given_up_seq; unsigned char taken_back, cut; struct dcache_ent *next;
  efs_node_id_t object_nodes[EFS_NUM_FRAGMENTS]; uint8_t object_cks[EFS_NUM_FRAGMENTS][EFS_SUM_SIZE];
  uint32_t object_delta_off, object_delta_len, object_delta_base_n, object_publish_flags;
  uint64_t object_span_base_gen, object_delta_base_seq, object_publish_epoch;

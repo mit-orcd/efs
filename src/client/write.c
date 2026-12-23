@@ -6691,6 +6691,7 @@ struct dcache_ent {
     uint8_t stalled;
     uint8_t room_noted; /* K171: this body's first acknowledged PUT has renewed the cache room queue */
     unsigned char taken_back; /* K236: a failed shared-mode write() discarded the chunk while a PUT of it ran: it goes at that PUT's end */
+    unsigned char cut; /* K485: dcache_cut_at_lost() zeroed bytes of the body; cleared where a whole new body goes in */
     uint64_t given_up_seq; /* K217: object_seq of a given-up copy that goes when the last PUT of the chunk ends */
     uint64_t object_file_generation;
     uint64_t object_publish_epoch;
@@ -7728,7 +7729,7 @@ static int dcache_image_current(const struct dcache_ent *e, const struct efs_chu
     if (!e->have_base || efs_writer_state_owned(e->writer))
         return 0;
     /* This mount's unreported whole image replaces the chunk, so the row's spans or cut are its older state. */
-    if (e->base_gen == EFS_CHUNK_BASE_UNCOND && dcache_unpublished(e))
+    if (e->base_gen == EFS_CHUNK_BASE_UNCOND && !e->cut && dcache_unpublished(e))
         return 1;
     /* A span hangs off the row without changing its generation: a peer's span is not in this body, whatever row or
      * base it is labelled with. Here, not at the callers, so that no caller can leave it out. */
@@ -7737,7 +7738,8 @@ static int dcache_image_current(const struct dcache_ent *e, const struct efs_chu
     uint64_t tg = m ? m->generation : 0;
     /* tg == 0: the map names nothing (hole, or truncate range-deleted it). A clean body of an absent row is then the
      * pre-truncate chunk: never current (posix trunc_zero_then_high_pwrite read OLDPREFIX). */
-    return tg && (tg == e->body_gen || tg == e->body_base);
+    return (tg && (tg == e->body_gen || tg == e->body_base)) ||
+           (e->base_gen == EFS_CHUNK_BASE_UNCOND && dcache_unpublished(e)); /* a cut image over a plain row */
 }
 
 int efs_dcache_copy(efs_ino_t ino, uint32_t ci, uint32_t off,
@@ -8505,6 +8507,7 @@ static int dcache_patch_full(efs_ino_t ino, uint32_t ci, const uint8_t *src,
     dcache_add_range(e, 0, cs);
     e->have_base = 1;
     e->lazy = 0;
+    e->cut = 0;
     dcache_own_drop(e);
     e->base_gen = EFS_CHUNK_BASE_UNCOND; /* UNCOND-OK: src is the whole chunk */
     e->body_gen = e->body_base = 0;
@@ -8911,6 +8914,7 @@ static int dcache_take(struct dcache_ent *e, efs_ino_t ino, uint32_t ci,
         efs_buf_free(e->data, e->len);
     e->data = chunk;
     e->body_gen = e->body_base = 0; /* K500: dcache_apply_init() labels it */
+    e->cut = 0;
     e->len = chunk_size;
     if (e->ino != ino || e->ci != ci) {
         e->wend = 0;
@@ -8997,6 +9001,7 @@ static void dcache_apply_init(struct dcache_ent *e,
         e->wend = e->len;
         e->have_base = 1;
         e->lazy = 0;
+        e->cut = 0;
         dcache_own_drop(e);
         e->base_gen = EFS_CHUNK_BASE_UNCOND; /* UNCOND-OK: a whole-chunk write */
         e->body_gen = e->body_base = 0;
@@ -9410,6 +9415,7 @@ static int dcache_cut_at_lost(struct dcache_ent *e, uint32_t s)
     }
     e->wend = cut;
     e->body_gen = e->body_base = 0; /* K500: bytes were zeroed under the label */
+    e->cut = 1;
     ++e->mutation;
     if (left)
         return 1;
