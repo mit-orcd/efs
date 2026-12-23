@@ -181,20 +181,25 @@ After unmounting a client, wait for efs-fuse to exit and check its status: statu
 
 Before re-formatting a cluster's stores, unmount every client of the old cluster. A client left mounted across a re-format can read another file's data through a descriptor it held open ([K398](../status/k/K398.md), until fixed).
 
-A fresh store becomes a new cluster when started with an address and
-without `--join`. Formatting is automatic: once the first node and two
+A new cluster is created once, on the first node's empty store, with
+`server.sh init` (`efsd --init-cluster ADDR:PORT STORAGE`). A plain start on a
+store that was never initialized or joined ends with an error: an empty or
+unmounted drive never becomes a new cluster. Formatting is automatic: once the first node and two
 joiners are present, the cluster forms and starts serving. The first node is id 1;
 the cluster allocates the joiners' ids, not the operator.
 
 ```bash
-# host 10.0.0.11: first node, creates the cluster
+# host 10.0.0.11, once: create the cluster
+./scripts/server.sh init 10.0.0.11:17432 /data/efs
+# host 10.0.0.11: start the first node
 ./scripts/server.sh 10.0.0.11:17432 /data/efs
 # hosts 10.0.0.12 and 10.0.0.13: join through the first node
 ./scripts/server.sh 10.0.0.12:17432 /data/efs 10.0.0.11:17432
 ./scripts/server.sh 10.0.0.13:17432 /data/efs 10.0.0.11:17432
 ```
 
-The same with the binaries: `efsd 10.0.0.11:17432 /data/efs`,
+The same with the binaries: `efsd --init-cluster 10.0.0.11:17432 /data/efs`
+once, `efsd 10.0.0.11:17432 /data/efs`,
 then `efsd --join 10.0.0.11:17432 /data/efs` on each joiner. A
 quota goes after the roots in the wrapper (`/data/efs:2T`) or as
 `--quota 2T`. With the word `join` instead of a seed address
@@ -202,6 +207,11 @@ quota goes after the roots in the wrapper (`/data/efs:2T`) or as
 its local subnet; with several clusters on the subnet, name a seed. When
 nobody answers, the joiner says so in its log and waits; it never creates a
 cluster.
+
+Joiners may be started together: a joiner waits (`join waits:` in its log) for
+a member that is listed and not serving yet. If one of many started together
+never comes up, the later ones wait for it too; stop one and repeat its command
+with `--join-with-member-down` to join without it.
 
 Until the third member is there, the daemons serve no client metadata and
 log what they wait for; formation logs `raft-host: formed: 3 members, …`.
@@ -578,7 +588,7 @@ to PASS. See the [open defects](../release-notes/alpha-1.0.md#open-defects-and-k
 | A node stops in order while writes are in flight | The stopping daemon acknowledges no fragment it still receives (`put-upload: stopping; fragment not acknowledged` in its log); the client resends that fragment to another member or records the stripe degraded, naming the member that left (K34, fixed Oct 24) | The write finishes; the file reads back exact with the node down and after its return (run: 200 MiB written through an orderly stop of a member, 3.5 s stop, file exact) |
 | A node hangs without exiting | B6 slow mode covers injected 8 s replies and a 65 s COMMIT delay beyond the 60 s sweep budget; focused TCP/RDMA cases pass after the merged K55 fix. Arbitrary gray failures are not thereby qualified | Operations can wait for timeouts. Two proven durable fragments plus a durable degraded mark can satisfy fsync while the slow worker retains its deadline. The original slow-COMMIT fsync EIO remains historical failure evidence, not current expected behavior; see [qualification and limits](../status/2026-10/k55-slow-commit-20261028.md) |
 | The node returns | Rebuild on return (W154): each group leader rebuilds the missing fragment of every degraded stripe, at most 256 per pass, and clears its mark; degraded packed segments are rebuilt and verified the same way (K37), and the leader audits the returned member's segment fragments once its stores are settled | `Degraded chunks` and `Degraded segments` fall to 0, `rebuilt=` rises, `Protection: full`, `Cluster state: OK` (run: 33 chunks in 12 s, 1,515 chunks in 84 s on one host). No other repair exists |
-| A node lost for good | Degraded stripes stay degraded; there is no rebuild to another node and no removal | Data stays readable while every other node is up; a second loss then makes those stripes unreadable. `fsync` goes on, marking the stripes on that node degraded |
+| A node lost for good | Degraded stripes stay degraded; there is no rebuild to another node and no removal. Do not join a new node in its place ([operations](../operations/operations.md#a-member-whose-store-is-lost)) | Data stays readable while every other node is up; a second loss then makes those stripes unreadable. `fsync` goes on, marking the stripes on that node degraded |
 | A metadata decoder refuses a stored row | The affected replica/group halts; healthy voters serve; operator `raft-resync` can heal an eligible follower as above | Halt diagnostic and frozen local apply cursor; resync is asynchronous. K48's intermittent incomplete healthy-quorum listing remains OPEN, not an accepted limitation |
 | A client is stopped while a node is down | K54 now seals a strict majority of configured storage members, with unchanged membership, before durable revocation; the earlier all-member failure is retained as baseline evidence | Clean unmount with one member down passed focused TCP/RDMA gates on intel1 and node9901. The real-host orcd-mini stage remains NOTRUN. Insufficient sealing still fails closed at `phase=storage-fence`; a failed revoke is never a clean stop. See [K54 evidence and remaining gate](../status/2026-10/k54-member-down-unmount-20261030.md) |
 | Two nodes down at once | Stripes with fragments on both are unreadable; a metadata group with two of its three voters down has no quorum | `EIO` or timeouts for the affected files; `fsync`/`fdatasync` of a file with such a stripe return `EIO` and the client log names the stripe (`1 of 3 durable; need 2`) until a node returns; with two of nodes 1–4 down in one group, metadata operations on that group stop until a node returns |

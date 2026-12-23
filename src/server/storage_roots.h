@@ -15,4 +15,5 @@ int server_storage_metadata_path(const char *relative);
 /* 0 unmarked, EFS_STORAGE_ROOT_FORMAT, or -1: unreadable, corrupt or
  * another (refused) root format. */
 int server_storage_root_mode(const char *root);
+int server_storage_roots_unmarked(const struct efsd_server *s);
 #endif

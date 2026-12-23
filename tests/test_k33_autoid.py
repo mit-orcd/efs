@@ -130,7 +130,7 @@ try:
 
     # 4. The seed is down: another member answers discovery.
     c.stop(1)
-    c.start(6, join='discover')
+    c.start(6, join='discover', args=('--join-with-member-down',))
     c.wait_log(6, r'Joined cluster %s as node 6 .*committed member: 6 members' % cluster_a,
                timeout=60)
     found = re.search(r'Joined cluster .* as node 6', c.last_run(6))

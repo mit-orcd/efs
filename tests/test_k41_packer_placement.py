@@ -239,7 +239,7 @@ try:
     c.stop(4)
     s1 = packer_stats(c)
     base = packed_logged(c, (1, 2, 3, 5))
-    c.start(6, join=1)
+    c.start(6, join=1, args=('--join-with-member-down',))  # K498: node 4 is down on purpose
     c.wait_log(6, r'raft-host: up raft_id=\d+ n=6 formed', timeout=60)
     c.wait_members([1, 2, 3, 5, 6], 6)
     c.procs[6].send_signal(signal.SIGSTOP)
