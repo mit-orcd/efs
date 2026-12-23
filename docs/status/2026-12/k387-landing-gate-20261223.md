@@ -2,8 +2,9 @@
 
 Items: [K387](../k/K387.md), [K484](../k/K484.md), [K502](../k/K502.md); 1.0.1 freeze row 7. Session hunt-k427.
 
-**Verdict: one red of K387's own, to be ruled.** `k36_recovery` under ThreadSanitizer: @K36@. Everything else run here passed
-or is named below.
+**Verdict: lands with one named limit of K387's own, K524** (fable and the tech lead, Dec 23):
+`k36_recovery` under ThreadSanitizer was red 4 of 19 times on head, 0 of 19 on base. Everything else run here passed or is
+named below.
 
 ## What ran
 
@@ -21,23 +22,27 @@ or is named below.
 `test_rdma_memcheck.py` (NOTRUN: no cluster scripts, no valgrind header); base also `test_sparse_metadata.py` (NOTRUN, no
 huge page). One red on head only: `test_node_probe_exchange.py short_read`, once.
 
-That red is a race that base has too: the background probe can answer between `efs_client_node_reprobe()` returning and
+That red is the product's race, not the harness's, and base has it too: the background probe can answer between `efs_client_node_reprobe()` returning and
 `efs_client_nodes_wait_answer()` looking, and the read then gives up on a member that has just answered. With a 100 ms delay
-at the top of `efs_client_nodes_wait_answer` the case fails 5 of 5 on head and on base; without it 0 of 340 on each. Not
-caused here; no row yet.
+at the top of `efs_client_nodes_wait_answer` the case fails 5 of 5 on head and on base; without it 0 of 340 on each. Both
+functions and both callers (`src/client/read.c`) are production code; the harness only slices them. In POSIX terms
+(K525): `read()` of a range that has one fragment left among the members held as up, while a second is on a member marked silent
+that has just answered again, can return `EIO` although two good fragments are reachable; POSIX expects the bytes. Nothing
+changes on disk and the next `read()` succeeds. The window is between two lock holds, microseconds. Not caused here. Seen in
+`make -i test` on a plain build, not under ThreadSanitizer.
 
 ## Sanitizer lists (fstor007, head)
 
 - AddressSanitizer: 174 run, 0 failed.
 - ThreadSanitizer: 166 run, 2 failed: `tsan_tsd_destructor` (NOTRUN, the toolchain cannot show its case) and
-  `k36_recovery`, below.
+  `k36_recovery` (K524, K387's own: head 4 of 19, base 0 of 19), below.
 - 16 entries are new on each list against base, all from K387: eleven `waiter_cut_dial_closed*`, `waiter_cut_full_flush`,
   `k387_oneshot`, `put_retry_two_full`, `put_retry_two_full_held`, `put_retry_one_down_one_full`.
-- `k106_accept_starved` under ThreadSanitizer (freeze page: ten of ten once K387 is in): @K106@.
+- `k106_accept_starved` under ThreadSanitizer (freeze page: ten of ten once K387 is in): 10 of 10 on head.
 
 ## The red: k36_recovery
 
-@K36@. It fails at `node 3 did not refuse one` (`tests/test_k36_recovery.py`).
+red 4 of 19 times on head, 0 of 19 on base. It fails at `node 3 did not refuse one` (`tests/test_k36_recovery.py`).
 
 In both failing mount logs read: node 3 restarts, a dial of mount A is reset, the mount records `node-full: node=3`, and
 `node-full-ended: node=3` comes about 2 s later, after the `fsync()` under test. By source (`src/client/node_cache.c`,
@@ -46,7 +51,16 @@ probe that ends the state. So the first call after an idle spell is refused alth
 
 In POSIX terms: `fsync()` returns 0 with the stripe durable on two of three members and marked for rebuild. The third
 copy is not counted, so nothing is lost; one proof is skipped, the rebuild rewrites a fragment, and the test's refusal of
-a damaged copy is not exercised. No code was changed for it.
+a damaged copy is not exercised. No product code was changed for it.
+
+After the ruling, tests only:
+
+- `test_k36_recovery.py` writes through mount A until a write is durable on all three, then runs the damaged-fragment case:
+  under ThreadSanitizer 20 of 20 pass on head and 5 of 5 on base;
+  with the refusal of a damaged fragment taken out of the server, 3 of 3 plain runs fail with "node 3 did not refuse one".
+- `test_node_waiter_cut.py dial_closed_reset` pins today's limit: after a reset dial with no connection held, the next
+  call to a member that is up again gets no connection. `test_data_commit.c` asserts the other half: with no connection to
+  one member `fsync()` commits on the other two, marks the stripe and returns 0. Both pass (fstor007, plain build).
 
 ## Member cells (node9901, three rounds, arms alternating): 18 of 18 rc 0
 
@@ -97,6 +111,25 @@ Base's failed calls: `fsync()` 546, `close()` 46, `write()` 3, `open()` 1. No do
 to 15.6 s, base 14.3 to 31.6 s. head 1's cell counted 4 stores on two after the restart, where the per-mount log read finds 0:
 the two count from different instants (member started, member listening).
 
+## Degraded acknowledgements at unmount
+
+The mounts' own `efs: degraded acknowledgements at unmount` lines, summed over the 12 mounts of a run. `unreachable`,
+`none`, `hard` and `budget` were 0 in every run that printed the line.
+
+| Run | `no-spare` | `busy` |
+|---|---|---|
+| restart, head 1 / 2 / 3 | 15 / 77 / 1,719 | 0 / 0 / 0 |
+| restart, base 1 / 2 / 3 | 5,984 / 5,499 / 5,790 | 516 / 468 / 648 |
+| one connection, head, 3 runs | 0 | 0 |
+| no limit, head, 1 run | 0 | 0 |
+| one connection, base, 1 run | no line in any of the 12 logs | |
+
+Per GiB the writers wrote (successful 1 MiB `write()` calls), two-copy acknowledgements: head 0.89 / 4.35 / 111
+(1,811 in 50.1 GiB, 36 per GiB), base 3,256 / 4,079 / 4,087 (18,905 in 5.0 GiB, 3,755 per GiB). Without a restart, on a
+healthy cluster, head had none: all reasons 0 in the no-limit run above (12 mounts).
+
+Base wrote far less in the restart runs (about a tenth of head's calls), so its totals are of a much smaller load.
+
 ## Reproduce
 
 Scripts: `scripts/evidence/k387/twelve_conn_cell.py`, `scripts/evidence/k387/limit_restart_cell.py`, `scripts/evidence/k387/landing/env.sh`, `scripts/evidence/k387/landing/cells.sh`, `scripts/evidence/k387/landing/conn12.sh`, `scripts/evidence/k387/landing/k106.sh`, `scripts/evidence/k387/landing/k36.sh`, `scripts/evidence/k387/landing/make_cells.py`, `scripts/evidence/k387/landing/rt.sh`, `scripts/evidence/k387/landing/rtpatch.sh`, `scripts/evidence/k387/landing/rtsum.py`.
@@ -106,7 +139,7 @@ Build both commits in their own trees with `make all tests/faults/efsd` (and `te
 tree and store paths, change them there and at the top of each script. All run from a screen under a tracker hold.
 
 - Lists: `. env.sh; arm head; make -i test`, then `scripts/test_compare.py BASE.log HEAD.log`;
-  `tests/sanitizer_check.sh asan|tsan`; `k36.sh`; `k106.sh`.
+  `tests/sanitizer_check.sh asan|tsan`; `k36.sh`; `k106.sh`; the changed test and its control, `scripts/evidence/k387/landing/k36new.sh`.
 - Cells: `python3 scripts/evidence/k387/landing/make_cells.py` in each tree, then `bash cells.sh`.
 - One connection: `bash conn12.sh` (base needs `tests/k387_conn_cell.py` and `tests/test_k484_mount_full.py` copied in).
 - Restart: `bash rtpatch.sh TREE` on a copy of each tree, rebuild, `bash rt.sh`, then `python3 rtsum.py`.
