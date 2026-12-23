@@ -573,6 +573,7 @@ K465 head `6c2f89c3d1cc` (one non-waiting look for the reply before the cut), sa
 | marks on them | `1:DA` | `1:A`, never `D` |
 | connections closed after a kill (of them: reply arrived just after the look) | 60/29/59 (51/26/46) | 16/12/26 (14/11/17) |
 | dials to member 1 (failed) | 188/121/183 (109/70/110) | 24/14/37 (0/0/2) |
+| connections set up on `mv` (base: 48/43/48) | 646/587/634 | 60/244/639 |
 
 - K465 alone marks member 1 down through the failed-dial count in `efs_client_conn_get`; dials take up to 3.4 s.
 - With K387, the away marks are `write.c`'s placement after a fragment checkout returned `NULL` (two more runs, printed): a full member with no held connection (11,617 `NULL`s, 5,808 degraded), or the one held connection busy under the watcher past the 5 s checkout bound (11 and 5). The two-fragment write in the first case is what a mount with no connection does by design; the away mark is not, and is not fixed.
