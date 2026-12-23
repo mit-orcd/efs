@@ -131,6 +131,7 @@ static uint64_t scope_end;
 static int steps_begun, steps_ended, steps_progress;
 /* The scope's operation is cancelled from this time on; 0 never. */
 static uint64_t cancel_at;
+#undef efs_wait_cancelled /* k171_wait_stubs.h has a no-kill macro; this harness has its own */
 static int efs_wait_cancelled(void){return scope_end && cancel_at && now>=cancel_at;}
 /* As progress.c: a cancelled operation's looks answer "over", the re-send's too. */
 #undef efs_wait_over

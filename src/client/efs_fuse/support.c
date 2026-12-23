@@ -1220,19 +1220,14 @@ int fuse_stat_errno(int rc)
     return -EIO;
 }
 
-/* An open(O_CREAT) can fail in the kernel's LOOKUP of the new name or in the
- * CREATE; both end as the application's EIO. Say which exit and which status,
- * at most 20 lines per second (a member outage makes every path lookup end
- * here); what = "efs_rc" or "errno" names the number for what it is. */
-void fuse_create_eio_note(const char *stage, efs_ino_t parent, const char *name,
-                          const char *what, int val)
+/* At most 20 lines per stage and second: returns 1..20 for a line to print, 21 for the one notice, else 0. */
+static unsigned fuse_eio_line(const char *stage)
 {
     /* One window per stage: a LOOKUP storm must not hide the file-open or reopen line. */
     static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
     static struct { char stage[16]; time_t sec; unsigned lines; } w[4];
     struct timespec now;
     unsigned i, n = 0;
-    int ok;
 
     clock_gettime(CLOCK_MONOTONIC, &now);
     pthread_mutex_lock(&mu);
@@ -1246,20 +1241,52 @@ void fuse_create_eio_note(const char *stage, efs_ino_t parent, const char *name,
         w[i].sec = now.tv_sec;
         w[i].lines = 0;
     }
-    ok = w[i].lines < 20;
     if (w[i].lines <= 20)
         n = ++w[i].lines;
     pthread_mutex_unlock(&mu);
-    if (ok)
+    return n;
+}
+
+/* An open(O_CREAT) can fail in the kernel's LOOKUP of the new name or in the
+ * CREATE; both end as the application's EIO. Say which exit and which status,
+ * at most 20 lines per second (a member outage makes every path lookup end
+ * here); what = "efs_rc" or "errno" names the number for what it is. */
+void fuse_create_eio_note(const char *stage, efs_ino_t parent, const char *name,
+                          const char *what, int val)
+{
+    unsigned n = fuse_eio_line(stage);
+    if (n >= 1 && n <= 20)
         fprintf(stderr, "create-eio stage=%s parent=%llu name=%s %s=%d\n", stage,
                 (unsigned long long)parent, name ? name : "", what, val);
     else if (n == 21)
         fprintf(stderr, "create-eio stage=%s: further lines suppressed for this second\n", stage);
 }
 
+/* K470: a plain open() that used up its wait, under the same limit. */
+void fuse_open_eio_note(efs_ino_t ino, int rc)
+{
+    unsigned n = fuse_eio_line("open");
+    if (n >= 1 && n <= 20)
+        fprintf(stderr, "open ino=%llu: no answer within the wait (efs_rc=%d), EIO\n", (unsigned long long)ino, rc);
+    else if (n == 21)
+        fprintf(stderr, "open: further lines suppressed for this second\n");
+}
+
 int fuse_stat_errno_create(int rc, const char *stage, efs_ino_t parent, const char *name)
 {
     int e = fuse_stat_errno(rc);
+    if (e == -EIO)
+        fuse_create_eio_note(stage, parent, name, "efs_rc", rc);
+    return e;
+}
+
+/* K470: a step of open(O_CREAT) after the create applied. Linux lists no EBUSY for open(): a step that
+ * used up its wait is EIO, with the line. */
+int fuse_open_step_errno(int rc, const char *stage, efs_ino_t parent, const char *name)
+{
+    int e = fuse_stat_errno(rc);
+    if (e == -EBUSY)
+        e = -EIO;
     if (e == -EIO)
         fuse_create_eio_note(stage, parent, name, "efs_rc", rc);
     return e;

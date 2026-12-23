@@ -5,7 +5,7 @@ Generated page: any source change that adds, renames or moves a diagnostic key m
 
 Look a log key or `rc` up here, then `graphify explain <Component>`. Scanned: every `.c` and `.h` under `src/` and `include/`; the calls `fprintf(stderr, "...")` and `efs_telemetry_log(level, "...")` (the other `*log*` functions take no literal key or are not diagnostics). A key is the leading `word-word` token of the literal, followed by a space or `:`. Recurring failures have a route that says what the line proves: [failure routes](failure-routes.md).
 
-Found: 157 diagnostic keys in 392 (key, function) rows, 37 error codes; 491 `fprintf(stderr` calls carry no key and are not listed.
+Found: 157 diagnostic keys in 392 (key, function) rows, 37 error codes; 494 `fprintf(stderr` calls carry no key and are not listed.
 
 ## Error codes
 
@@ -146,7 +146,7 @@ Found: 157 diagnostic keys in 392 (key, function) rows, 37 error codes; 491 `fpr
 | `k019-lane-sweep-refused` | `src/meta/meta_apply/sweep.c` | `efs_meta_apply_lane_sweep` | `meta/meta_apply.sweep` |
 | `k132-hashed-create` | `src/server/raft_host.c` | `host_hashed_create_txn` | `server/raft_host` |
 | `k136-retire` | `src/meta/meta_apply/readdir.c` | `rmdir_admitted` | `meta/meta_apply.readdir` |
-| `k250-head-move` | `src/client/write.c` | `dcache_drop_locked` | `client/write` |
+| `k250-head-move` | `src/client/write.c` | `dcache_drop_held` | `client/write` |
 | `k389-held` | `src/server/raft_host.c` | `host_propose_impl` | `server/raft_host` |
 | `k389-hold-refused` | `src/server/raft_host.c` | `host_propose_impl` | `server/raft_host` |
 | `k389-released` | `src/server/raft_host.c` | `host_propose_impl` | `server/raft_host` |

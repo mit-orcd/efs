@@ -158,6 +158,35 @@ static void stamp(struct efs_progress *rec, uint64_t at)
     pthread_mutex_unlock(&state_mu);
 }
 
+static __thread uint64_t t_request_end;
+uint64_t efs_request_end_ms(void)
+{
+    return t_request_end;
+}
+void efs_request_end_enter(struct efs_request_end *r)
+{
+    r->prev = t_request_end;
+    r->began = t_request_end ? 0 : efs_wait_now_ms();
+    if (!t_request_end)
+        t_request_end = efs_wait_now_ms() + EFS_WAIT_B_MS;
+}
+void efs_request_end_renew(void)
+{
+    if (t_request_end)
+        t_request_end = efs_wait_now_ms() + EFS_WAIT_B_MS;
+}
+static uint64_t request_long;
+uint64_t efs_request_long_count(void)
+{
+    return __atomic_load_n(&request_long, __ATOMIC_RELAXED);
+}
+void efs_request_end_leave(struct efs_request_end *r)
+{
+    if (!r->prev && efs_wait_now_ms() - r->began >= EFS_WAIT_B_MS)
+        __atomic_fetch_add(&request_long, 1, __ATOMIC_RELAXED);
+    t_request_end = r->prev;
+}
+
 #ifndef EFS_WAIT_HOOKS
 uint64_t efs_wait_now_ms(void)
 {

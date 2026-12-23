@@ -43,6 +43,8 @@ static int fake_sleep(unsigned us){now+=us/1000;sleeps++;return 0;}
 static void test_free(void*p){if(p)freed++;free(p);}
 #define free test_free
 #define clock_gettime fake_clock
+#undef fake_end_passed
+#define fake_end_passed() (fake_end && efs_wait_now_ms() >= fake_end) /* K465 */
 static uint64_t efs_wait_now_ms(void){struct timespec ts;clock_gettime(CLOCK_MONOTONIC,&ts);return (uint64_t)ts.tv_sec*1000u+(uint64_t)ts.tv_nsec/1000000u;} /* K372: the injectable clock, through this harness's clock */
 #define raft_voter_conn_avoid(sh,nid,skip,dead) raft_voter_conn_skip((sh),(nid),(skip)) /* K372: the carried-mask picker; this unit has no mask */
 #define usleep fake_sleep
@@ -77,7 +79,7 @@ static __thread uint64_t rpc_tl_sent;static __thread __attribute__((unused)) uin
 static __thread efs_node_id_t rpc_tl_avoid __attribute__((unused));
 static void efs_client_rpc_set_deadline_ms(uint64_t d){deadline=d;}
 static int rpc_send_recv_dual_once(uint8_t,const void*,uint32_t,uint8_t,void*,uint32_t,int);
-'''+fn('static int rpc_writer_retry_pause(' ,True)+fn('static void rpc_forget_leader(')+fn('static void rpc_retry_peer(')+'static __thread uint64_t rpc_tl_busy_end;\nstatic __thread int rpc_tl_busy_to_caller;\n'+fn('static void rpc_busy_answered(')+fn('static int rpc_type_mutates(')+fn('static int rpc_identified(')+fn('static const char *rpc_req_ident(')+fn('static uint64_t rpc_resolve_ms(')+fn('static int rpc_send_recv_shard_once(')+fn('static int rpc_resolve_identified(')+fn('static int rpc_send_recv_shard(')+fn('static int rpc_send_recv_dual_once(',True)+fn('static int rpc_send_recv_dual(',True)+r'''
+'''+fn('static int rpc_writer_retry_pause(' ,True)+fn('static void rpc_forget_leader(')+fn('static void rpc_retry_peer(')+'static __thread uint64_t rpc_tl_busy_end;\nstatic __thread int rpc_tl_busy_to_caller;\n'+fn('static void rpc_busy_answered(')+fn('static int rpc_type_mutates(')+fn('static int rpc_identified(')+fn('static const char *rpc_req_ident(')+fn('static uint64_t rpc_resolve_ms(')+fn('static void rpc_unbind_request_end(')+fn('static int rpc_send_recv_shard_once(')+fn('static int rpc_resolve_identified(')+fn('static int rpc_send_recv_shard(')+fn('static int rpc_send_recv_dual_once(',True)+fn('static int rpc_send_recv_dual(',True)+r'''
 static void reset(void){ok_at=rpc_tl_busy_end=held=0;fake_scope=fake_stall=0;lookup_case=lookup_size_delta=0;calls=sleeps=freed=drops=releases=0;reply_status=EFS_INODE_RPC_OK;fail_recv=fail_send=bad_type=expire_recv=0;now=1000;deadline=0;failover=routing_sends=mkdir_ready=mkdir_packet_len=stale_hint=0;g_group_leader[0]=0;sequence=seq_sends=0;read_hint=read_stale_loop=read_sends=0;memset(g_read_routes.slot,0,sizeof(g_read_routes.slot));}
 static int run(int dual,struct efs_msg_inode_reply*r){return dual?rpc_send_recv_dual(EFS_MSG_INODE_GETATTR,NULL,0,EFS_MSG_INODE_GETATTR_REPLY,r,sizeof(*r),100):rpc_send_recv_shard(0,EFS_MSG_INODE_GETATTR,NULL,0,EFS_MSG_INODE_GETATTR_REPLY,r,sizeof(*r),0,NULL);}
 int main(void){
@@ -89,7 +91,8 @@ int main(void){
   assert(rc==((mode==1||mode==4)?EFS_ERR_BUSY:EFS_OK));
   assert(lreply.parent_state==((mode==1||mode==2)?EFS_LOOKUP_PARENT_PRESENT:EFS_LOOKUP_PARENT_NONE));
   if(mode==1||mode==2)assert(lreply.parent.uid==123);
-  assert(calls==((mode==1||mode==4)?16u:2u)&&freed==calls);
+  if(mode==1||mode==4)assert(calls>16u&&now>=31000&&freed==calls); /* K465: B, not 16 tries */
+  else assert(calls==2u&&freed==calls);
  }
  for(int delta=-1;delta<=1;delta+=2){reset();lookup_case=1;lookup_size_delta=delta;
   assert(rpc_send_recv_shard(0,EFS_MSG_INODE_LOOKUP,&lreq,sizeof(lreq),EFS_MSG_INODE_LOOKUP_REPLY,&lreply,sizeof(lreply),0,NULL)==EFS_ERR_PROTO&&calls==1&&freed==1);
@@ -139,7 +142,7 @@ int main(void){
  reset();fail_send=1;deadline=1010;assert(run(d,&r)==EFS_ERR_BUSY&&!calls&&drops==1&&sleeps==1);
  reset();deadline=1010;expire_recv=1;memset(&r,0x5a,sizeof(r));struct efs_msg_inode_reply before=r;assert(run(d,&r)==EFS_ERR_BUSY&&freed==1&&!memcmp(&r,&before,sizeof(r)));
  reset();stale_hint=1;assert(!run(d,&r)&&calls==2&&freed==2);
- reset();reply_status=EFS_INODE_RPC_BUSY;assert(run(d,&r)==EFS_ERR_BUSY&&calls==16&&freed==16&&sleeps==15);
+ reset();reply_status=EFS_INODE_RPC_BUSY;assert(run(d,&r)==EFS_ERR_BUSY&&freed==calls&&(d?calls==16&&sleeps==15:calls>16&&now>=31000)); /* K465: the shard send ends at B */
  /* K171: in a wait scope with no thread deadline both ladders pass the 16
   * attempts and end on lack of progress. */
  reset();fake_scope=1;reply_status=EFS_INODE_RPC_BUSY;fake_stall=21;assert(run(d,&r)==EFS_ERR_BUSY&&calls==20);

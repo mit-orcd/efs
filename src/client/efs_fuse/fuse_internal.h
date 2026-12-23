@@ -86,6 +86,9 @@ uint64_t stats_now_ms(void);
 int virt_kind(fuse_ino_t ino);
 int fuse_stat_errno(int rc);
 int fuse_stat_errno_create(int rc, const char *stage, efs_ino_t parent, const char *name);
+void fuse_open_eio_note(efs_ino_t ino, int rc);
+int open_gone_errno(int rc, efs_ino_t ino);
+int fuse_open_step_errno(int rc, const char *stage, efs_ino_t parent, const char *name);
 void fuse_create_eio_note(const char *stage,efs_ino_t parent,const char *name,const char *what,int val);
 int efs_rc_to_errno(int rc);
 
