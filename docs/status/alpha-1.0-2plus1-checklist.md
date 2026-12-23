@@ -631,13 +631,15 @@ Historical October 22 legend (retained):
 | K505 | a read looks for a fragment on one drive after the other when its first guess is wrong: the cost grows with the number of drives | storage engine, read path, performance | OPEN | no | [K505](k/K505.md) |
 | K506 | the metadata store's files have no checksum over their rows: a bit that changes on the drive is read back as metadata without an error | metadata store, data integrity | OPEN | no | [K506](k/K506.md) |
 | K507 | a member with a damaged metadata block records a committed change as refused while the other members carry it out | metadata store, data integrity | OPEN | no | [K507](k/K507.md) |
-| K508 | a full-chunk write() over existing data leaves zeros in the file when an earlier write() of the same file was given up | client, write-back after an error | OPEN | yes | [K508](k/K508.md) |
+| K508 | a full-chunk write() over existing data leaves zeros in the file when an earlier write() of the same file was given up | client, write-back after an error | OPEN | no | [K508](k/K508.md) |
 | K509 | with two members bad at once and a third free, an upload never tries the free one: fsync() returns EIO after about 60 s | client, error although a good member is free | OPEN | no | [K509](k/K509.md) |
 | K510 | truncate(), open(O_TRUNC) and an extending fallocate() return EIO after 8 s although the members are alive and answer | client, false error under load | OPEN | no | [K510](k/K510.md) |
 | K511 | after a failed upload retry, a given-up older write leaves no mark: fsync() returns EIO once, later calls 0, although older bytes stand there | client, lost write reported only once | OPEN | no | [K511](k/K511.md) |
 | K512 | an upload that ends while a retry of the same part is under way is thrown away; if the retry fails and an older upload is given up, bytes are lost with one EIO | client, lost write reported only once, several faults at once | OPEN | no | [K512](k/K512.md) |
+| K513 | two thread races reported by ThreadSanitizer: the transaction finisher's stop flag in the server, the member count in the client | server and client, thread safety | OPEN | no | [K513](k/K513.md) |
+| K514 | fsync() returns EIO for a write() that a retry would have stored, when another mount writes the same 128 KiB part | client, write-back after a refusal | OPEN | no | [K514](k/K514.md) |
 
-Current counts: 49 FIXED / 248 VERIFIED / 27 VERIFY / 17 CLOSED / 9 DECIDED / 162 OPEN (512 rows).
+Current counts: 49 FIXED / 248 VERIFIED / 27 VERIFY / 17 CLOSED / 9 DECIDED / 164 OPEN (514 rows).
 <!-- K-REGISTER:END -->
 
 
