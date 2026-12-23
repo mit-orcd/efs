@@ -31,12 +31,18 @@ code = r'''
 #include <stdlib.h>
 #include <string.h>
 ''' + streak + '\n' + '\n'.join(fn(n) for n in ['report_streak_cmp', 'report_streak_find',
-    'report_streak_same', 'report_streak_note', 'report_rec_stuck', 'report_round_sig', 'report_view_mix', 'report_no_progress']) + r'''
+    'report_streak_same', 'report_rec_lost_alone', 'report_streak_note', 'report_rec_stuck', 'report_round_sig', 'report_view_mix', 'report_no_progress']) + r'''
 #define OLD 0xc289ull
 #define NEW 0x244bull
 static struct efs_chunk_rec rec(efs_ino_t ino,uint32_t ci,uint64_t gen,uint64_t base,uint32_t len)
 {struct efs_chunk_rec r;memset(&r,0,sizeof(r));r.ino=ino;r.chunk_index=ci;r.chunk_generation=gen;
  r.base_gen=base;r.delta_off=len?100:0;r.delta_len=len;return r;}
+/* one STALE round of records built while the table showed `committed` */
+static void note(struct report_streak **st,uint32_t *n,const struct efs_chunk_rec *r,uint32_t cn,uint64_t committed)
+{struct report_streak judged[4];
+ for(uint32_t k=0;k<cn;k++)judged[k]=(struct report_streak){.ino=r[k].ino,.ci=r[k].chunk_index,.alone=report_rec_lost_alone(&r[k],committed)};
+ if(cn)qsort(judged,cn,sizeof(*judged),report_streak_cmp);
+ report_streak_note(st,n,r,cn,judged,cn);}
 int main(void)
 {
  struct report_streak *st=NULL;uint32_t n=0;
@@ -45,10 +51,10 @@ int main(void)
  struct efs_chunk_rec sent[4]={rec(7,2033,0xa5,OLD,300),rec(7,2034,0xb1,NEW,0),
                                rec(7,2035,0xc1,OLD,0),rec(7,2036,0xd1,EFS_CHUNK_BASE_UNCOND,0)};
  /* round 1 STALE, rebuild unchanged: one loss is not yet a livelock */
- report_streak_note(&st,&n,sent,4);
+ note(&st,&n,sent,4,NEW);
  assert(n==4&&!report_rec_stuck(st,n,&sent[0],NEW));
  /* round 2 STALE, rebuild unchanged again: stop sending it */
- report_streak_note(&st,&n,sent,4);
+ note(&st,&n,sent,4,NEW);
  const struct report_streak *s=report_rec_stuck(st,n,&sent[0],NEW);
  assert(s&&s->stale==2&&s->ino==7&&s->ci==2033);
  assert(report_rec_stuck(st,n,&sent[2],NEW)); /* a full image on a moved base too */
@@ -60,22 +66,25 @@ int main(void)
  struct efs_chunk_rec moved=rec(7,2033,0xa6,NEW,300);
  assert(!report_rec_stuck(st,n,&moved,0x9999));
  struct efs_chunk_rec next[1]={moved};
- report_streak_note(&st,&n,next,1);
+ note(&st,&n,next,1,0x9999);
  assert(n==1&&st[0].stale==1&&!report_rec_stuck(st,n,&moved,0x9999));
- report_streak_note(&st,&n,next,1);
+ note(&st,&n,next,1,0x9999);
  assert(report_rec_stuck(st,n,&moved,0x9999));
  /* Retained node9901 TCP failure: full object gen == local table gen,
   * base zero. That table entry can be our unpublished PUT placeholder for
   * an authoritative absent row. Two unit STALE replies prove no own loss. */
  struct efs_chunk_rec placeholder=rec(7,57,0x9cf386ef7c2e7bd2ull,0,0);
- report_streak_note(&st,&n,&placeholder,1);report_streak_note(&st,&n,&placeholder,1);
+ note(&st,&n,&placeholder,1,placeholder.chunk_generation);note(&st,&n,&placeholder,1,placeholder.chunk_generation);
  assert(!report_rec_stuck(st,n,&placeholder,placeholder.chunk_generation));
+ /* K514: nor does a later row prove one: those two rounds do not count. */
+ assert(!report_rec_stuck(st,n,&placeholder,0x1111));
  /* Real changed-base evidence still enforces the original two-round bound. */
+ note(&st,&n,&placeholder,1,0x1111);note(&st,&n,&placeholder,1,0x1111);
  assert(report_rec_stuck(st,n,&placeholder,0x1111));
  /* a record absent from the last STALE round starts over */
- report_streak_note(&st,&n,sent+1,1);
+ note(&st,&n,sent+1,1,NEW);
  assert(!report_rec_stuck(st,n,&moved,0x9999)&&!report_rec_stuck(st,n,&sent[0],NEW));
- report_streak_note(&st,&n,NULL,0);
+ note(&st,&n,NULL,0,0);
  assert(!n&&!st);
  free(st);
  /* B-1 (K122 round 5): a refusal that never changes. Round 1 is STALE: the
@@ -141,7 +150,7 @@ with tempfile.TemporaryDirectory(prefix='efs-k38-bound-') as d:
 # and drops a flagged record from the rebuild with a writeback error.
 loop = fn('report_dirty_ino_run')
 stale = loop[loop.index('if (rc == EFS_ERR_STALE) {'):]
-note = stale.index('report_streak_note(&streaks, &nstreaks, crecs, cn);')
+note = stale.index('report_streak_note(&streaks, &nstreaks, crecs, cn, judged, nj);')
 assert note < stale.index('report_replay_snapshot(&ds, only_ino, crecs, cseq, cn, irecs, in)'), 'streaks must be noted before the replay'
 assert 'int rc=stale_repull_replay(ds,only_ino,crecs,cseq,cn);' in fn('report_replay_snapshot')
 rebuild = stale[stale.index('report_rec_stuck(streaks, nstreaks, &crecs[cn], ce.generation)'):]

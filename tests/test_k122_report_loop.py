@@ -38,7 +38,7 @@ def too_late():
 a = src.index('struct report_streak {')
 helpers = src[a:src.index('\n};', a)+3] + '\n'
 helpers += '\n'.join(fn(n) for n in ('report_streak_cmp', 'report_streak_find',
-    'report_streak_same', 'report_streak_note', 'report_rec_stuck',
+    'report_streak_same', 'report_rec_lost_alone', 'report_streak_note', 'report_rec_stuck',
     'report_round_sig', 'report_view_mix', 'report_no_progress'))
 # Absent from the pinned baseline of scripts/evidence/k122/report_loop_mutants.py.
 helpers_k171 = '\n'.join(fn(n) for n in ('own_wait_expired', 'report_snap_live', 'report_applied', 'report_waits_on_epoch')
@@ -236,7 +236,8 @@ static int run_loop(void){
  struct efs_wait *applied=scoped?&own_wait:NULL;
  assert(expected_cn<=8);
  struct dirty_snap ds={.ino_count=two?2:1,.chunk_count=expected_cn,.chunk_inos=inos,.chunk_idxs=idxs};
- struct efs_chunk_rec *crecs=calloc(8,sizeof(*crecs));uint64_t *cseq=calloc(8,sizeof(*cseq));
+ struct efs_chunk_rec *crecs=calloc(8,sizeof(*crecs));uint64_t *cseq=calloc(8,sizeof(*cseq)+sizeof(struct report_streak));
+ struct report_streak *judged=(struct report_streak *)(cseq+8);uint32_t nj=0;
  struct efs_ino_size_rec *irecs=calloc(2,sizeof(*irecs));uint32_t cn=expected_cn,in=two?2:1;
  uint64_t cap[2]={UINT64_MAX,UINT64_MAX},*icap=cap;(void)icap;irecs[1].ino=9;
  for(uint32_t k=0;k<cn;k++){crecs[k].ino=7;crecs[k].chunk_index=k;crecs[k].chunk_generation=20;crecs[k].put_seq=30;
