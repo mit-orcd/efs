@@ -612,8 +612,9 @@ Historical October 22 legend (retained):
 | K486 | after a member has found one of its copies missing, nothing checks its other copies | server, durability, operator's view | OPEN | no | [K486](k/K486.md) |
 | K487 | with every member near its connection limit, the metadata leaders are handed on hundreds of times within minutes | server, leadership under overload | OPEN | no | [K487](k/K487.md) |
 | K488 | one stat() takes 14 to 15 s while a member is frozen; the others take at most 7 s | client or metadata leader change; latency with a member down | OPEN | no | [K488](k/K488.md) |
+| K489 | with every upload refused while buffer room comes and goes, write(), fsync() and close() end with EIO only after 81 to 270 s | client, waits on a full or refusing store (D64) | OPEN | no | [K489](k/K489.md) |
 
-Current counts: 44 FIXED / 248 VERIFIED / 27 VERIFY / 17 CLOSED / 9 DECIDED / 143 OPEN (488 rows).
+Current counts: 44 FIXED / 248 VERIFIED / 27 VERIFY / 17 CLOSED / 9 DECIDED / 144 OPEN (489 rows).
 <!-- K-REGISTER:END -->
 
 

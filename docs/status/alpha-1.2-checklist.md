@@ -161,4 +161,5 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K486](k/K486.md) | OPEN | no | fable, Dec 22 | After one copy is found missing on a member, its other copies are not checked until an unclean restart. |
 | [K487](k/K487.md) | OPEN | no | fable, Dec 22 | With all members at their connection limit, metadata leadership moves on hundreds of times in minutes. |
 | [K488](k/K488.md) | OPEN | no | fable, Dec 22 | One stat() in about nine runs takes 14 to 15 s while a member is frozen, against at most 7 s. |
+| [K489](k/K489.md) | OPEN | no | fable, Dec 22 | With uploads refused while buffer room comes and goes, write(), fsync() and close() end only after 81 to 270 s. |
 | [K262](k/K262.md) | OPEN | yes | fable, Dec 23 | A read() beside writes of the same mount returns two versions in some runs; reopened. |
