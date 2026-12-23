@@ -208,4 +208,5 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K524](k/K524.md) | OPEN | no | fable, Dec 23 | a restarting member is taken for a full one: two of three copies until the rebuild |
 | [K525](k/K525.md) | OPEN | no | fable, Dec 23 | read() EIO in the instant a silent member answers again |
 | [K526](k/K526.md) | OPEN | no | fable, Dec 23 | truncate() beyond the largest file size gives EIO, not EFBIG |
+| [K527](k/K527.md) | OPEN | no | fable, Dec 23 | rest of K501: older bytes over another mount's newer ones in a narrow window |
 | [K262](k/K262.md) | OPEN | yes | fable, Dec 23 | A read() beside writes of the same mount returns two versions in some runs; reopened. |

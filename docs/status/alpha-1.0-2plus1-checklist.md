@@ -650,8 +650,9 @@ Historical October 22 legend (retained):
 | K524 | a member that resets a connection while it restarts is taken for one at its connection limit, and fsync() stores two of three | client connection pool | OPEN | no | [K524](k/K524.md) |
 | K525 | read() can fail with EIO in the instant a silent member answers again | client read path | OPEN | no | [K525](k/K525.md) |
 | K526 | truncate() to a size beyond the largest file returns EIO instead of EFBIG | client; error code of a call | OPEN | no | [K526](k/K526.md) |
+| K527 | two uploads of one part outstanding, the later one refused: the mount's older bytes can go over another mount's newer ones | wrong data, silent loss; the rest of K501 | OPEN | no | [K527](k/K527.md) |
 
-Current counts: 54 FIXED / 254 VERIFIED / 22 VERIFY / 17 CLOSED / 9 DECIDED / 170 OPEN (526 rows).
+Current counts: 54 FIXED / 254 VERIFIED / 22 VERIFY / 17 CLOSED / 9 DECIDED / 171 OPEN (527 rows).
 <!-- K-REGISTER:END -->
 
 
