@@ -1,4 +1,4 @@
-# K485, second cause: form, three answers by source, five red units (Dec 23, for fable; no src change)
+# K485, second cause: form, three answers by source, the units and the code (Dec 23)
 
 Red units: `python3 tests/test_k485_late_row.py` on the step 1 head (`056e7add7`): 5 orders FAIL, 2 controls PASS.
 Production pull/apply, commit, read worker and row table; the members are a model.
@@ -45,3 +45,34 @@ a partial write()'s base fetch. Shared-mode reads use private maps and are not t
 ops.c, read.c, write.c, efs_fuse/open.c, client_internal.h, include/efs/metadata.h, src/meta/metadata.c (the field's
 setters and the floor). Cost: one row pull per part after its commit (a read after a commit already pulls, by the
 revision); an extra buffer only for a read chunk that has own unpublished ranges. Not measured.
+
+## The code (claude/k485-step2, on the step 1 head ac2fd847f)
+As the form above, and where it differs (for fable to rule with the diff):
+- A row created again starts with `own_seq` at its bucket's floor, so a reply older than the eviction stays out after
+  a newer reply has made the row again. `map_drop_absent()` raises the floor to its own request's number, so the other
+  records of that reply are not refused by it.
+- Own ranges are set aside in the read thread **before** the batch's pull takes its number (`client_read_run()`), and
+  in the worker before its own forced pull.
+- A refused reply that creates no row is kept for the caller that asked: the read batch, and also the flush's and a
+  partial write()'s base fetch (the form named the read only).
+- A pull with no caller to keep it (prefetch, open's window, the fallback fetch) asks again, bounded by the D64
+  deadline: treating the record as a hole would write zeros. A range with a refused record is not stamped fresh.
+
+Units, `python3 tests/test_k485_late_row.py` (also under Python 3.9): 13 cases PASS: the five orders, `evicted-late`
+(red with the floor disabled, built a second time that way), `floor-always` (a removal during the reader's own request:
+one request, no row, new bytes), the forced pull failing for a read, a flush base and a write base (the error, no
+fetch), two controls. The order "set aside before the number" is asserted on the source. 119 tests that slice the
+changed files: the six red ones are red on ac2fd847f too. Linux (fcstor012): `make` and test-bins rc=0, no new warning
+in src/client or src/meta.
+
+## Cost in requests (GETCHUNKS from the mounts' `EFS_RPC_PROF`, head 01f280437 beside devel a1141b92d, two rounds each)
+| run | files | head | devel |
+|---|---|---|---|
+| fstor007, 1 mount: 1 MiB write, fsync, read back | 200 | 400, 400 | 400, 400 |
+| fstor007, 1 mount: 4 KiB | 200 | 400, 400 | 400, 400 |
+| fstor007, 1 mount: 1 MiB, four rewrites each | 50 | 550, 550 | 550, 550 |
+| node9900, 12 mounts x 8 writers, 1 MiB | 1920 | 4780, 4754 | 4786, 4751 |
+
+3 members, TCP, private cluster under `/data1/efs/runs/k485-cost*`; no writer failed. Reproduce: each writer writes,
+fsyncs, drops the page cache (`posix_fadvise`), reads back; 3 s later one stat() on each mount, then the last
+`RPC-PROF ... getchunks=` line of each mount log, before subtracted from after.
