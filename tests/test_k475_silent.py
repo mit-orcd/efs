@@ -227,4 +227,4 @@ with tempfile.TemporaryDirectory() as d:
                      'raft-host: group 0: voter node 2 answers again',
                      'raft-host: group 0: voter node 3 stores nothing (no progress for 2 s or more)',
                      'raft-host: group 0: voter node 3 stores again',
-                     'raft-host: group 0: voter node 3 stores nothing (no progress for 2 s or more)'], lines
+                     'raft-host: group 0: voter node 3: Receiving an image, stalled (no progress for 2 s or more)'], lines

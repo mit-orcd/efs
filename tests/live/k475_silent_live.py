@@ -31,7 +31,7 @@ def status(c, i):
 def brief(out):
     return ' | '.join(l.strip() for l in out.splitlines()
                       if l.startswith(('Cluster state', 'Protection', 'Silent member', 'Not ', 'Behind', 'Receiving',
-                                       'Group ')))
+                                       'Group ', 'Image ', 'Importing')))
 
 
 def until(c, i, pred, what, timeout=40):
@@ -55,6 +55,10 @@ def lines(c, pattern, ids=(1, 2, 3)):
     return sum(len(re.findall(pattern, c.log(i))) for i in ids if (c.dir / f'n{i}.log').exists())
 
 
+def raft_status(c, i):
+    return k.mgmt(c.env, 'raft-status', c.ep(i))[1]
+
+
 def leaders(c):
     rc, out = k.mgmt(c.env, 'status', c.ep(1))
     led = {}
@@ -73,6 +77,62 @@ def cluster(env, holds):
                 extra_env={'EFS_FAULT_RECV_PERSIST_FILE': str(holds[n])})
     c.wait_members([1, 2, 3], 3)
     return c
+
+
+def slow_import(env, tmp):
+    """7. a follower behind the log floor gets an image and its import is held for EFS_K475_HOLD seconds (8):
+    status says it is being imported, never stalled, and the leader hears a reply throughout."""
+    hold = tmp / 'import-hold'
+    c = cluster(dict(env, EFS_FAULT_SNAP_BYTES=str(1 << 20), EFS_FAULT_IMPORT_HOLD_FILE=str(hold)),
+                {n: tmp / f'ihold{n}' for n in (1, 2, 3)})
+    try:
+        for i in (1, 2, 3):
+            c.wait_log(i, r'raft-host: formed: 3 members')
+        until(c, 1, lambda o: 'Cluster state: OK' in o, 'import cluster healthy')
+        led = leaders(c)
+        f = next(n for n in (1, 2, 3) if not led.get(n))
+        other = next(n for n in (1, 2, 3) if n != f)
+        c.stop(f)
+        bench = Path(__file__).resolve().parents[2] / 'efs-bench'
+        for r in range(1, 41):  # until both leaders' logs no longer hold what node f lacks
+            subprocess.run([str(bench), c.ep(other), '--meta', '--files', '2000', '--dirs', '16', '--workers', '16',
+                            '--phases', 'mkdir,create', '--keep', '--id', str(r)], env=c.env, check=True,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=600)
+            floors = [int(x) for n in (1, 2, 3) if n != f
+                      for x in re.findall(r'role=LEADER.*log_floor=(\d+)', raft_status(c, n))]
+            if len(floors) == 2 and min(floors) > 20000:
+                break
+        hold.write_text('')
+        c.start(f)
+        start, seen, ages, stalled = time.time(), set(), [], []
+        limit = float(os.environ.get('EFS_K475_HOLD', '8'))
+        first_import = None
+        while time.time() - start < 120:
+            for n in (1, 2, 3):
+                if n != f:
+                    ages += [int(a) for a in re.findall(rf'peer {f - 1} .*match_age=(\d+) image=3', raft_status(c, n))]
+            rc, out = status(c, other)
+            seen.update(l.split(':')[0] for l in out.splitlines() if 'image' in l.lower())
+            if 'stalled' in out:
+                stalled.append(brief(out))
+            if 'Image sent, being imported' in out and first_import is None:
+                first_import = time.time()
+            if first_import and time.time() - first_import >= limit:
+                hold.unlink(missing_ok=True)
+            if 'Cluster state: OK' in out and not hold.exists():
+                break
+            time.sleep(0.2)
+        held = first_import and time.time() - first_import
+        applied = re.findall(r'import applied .*steps=\d+ step_max_us=\d+ total_ms=\d+', c.log(f))
+        check('slow-import', first_import is not None and held >= limit and not stalled and bool(applied)
+              and 'Cluster state: OK' in out and max(ages, default=999) < 100
+              and lines(c, r'an image, stalled') == 0,
+              f'held {limit} s, back to OK {held and round(held, 1)} s after the first import line; lines seen='
+              f'{sorted(seen)}; stalled={stalled[:1]}; longest gap between replies={max(ages, default=None)} ticks '
+              f'of 5 ms over {len(ages)} samples; {applied}')
+    finally:
+        hold.unlink(missing_ok=True)
+        c.stop_all()
 
 
 def main():
@@ -184,6 +244,7 @@ def main():
               and 'Protection: full' not in out, f'rc={rc} ' + brief(out))
     finally:
         c.stop_all()
+    slow_import(env, tmp)
     bad = [a for a, ok in RESULT if not ok]
     print(f'K475 live: {len(RESULT) - len(bad)}/{len(RESULT)} arms passed' + (f'; failed: {bad}' if bad else ''))
     return 1 if bad else 0

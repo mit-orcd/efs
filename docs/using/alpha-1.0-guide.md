@@ -237,7 +237,8 @@ answers `NOT_PRIMARY` right after the members join, repeat it.
   | `Behind: node N group G: needs an image (match=M, log starts at F)` | the leader's log no longer holds what it lacks | `DEGRADED` |
   | `Receiving an image: node N, ...` | the image is being sent | `DEGRADED` |
   | `Image sent, being imported: node N, ...` | it has the piece and is importing, however long that takes (also while it finishes an earlier image) | `DEGRADED` |
-  | `Receiving an image, stalled: node N, ...` | no piece acknowledged and no reply for 2 s or more | `DEGRADED` |
+  | `Receiving an image, stalled: node N, ...` | no piece acknowledged for 2 s or more | `DEGRADED` |
+  | `Importing an image, stalled: node N, ...` | it was importing and has not answered for 2 s or more | `DEGRADED` |
   | `Not yet known: node N, ...` | a leader younger than 2 s has not heard from it | `UNKNOWN` |
   | `Group G: its voters cannot be judged, ...` | no single member leads the highest term | `UNKNOWN` |
 

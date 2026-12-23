@@ -127,6 +127,7 @@ struct status_health {
     uint32_t receiving[EFS_RAFT_HOST_MAX_GROUPS]; /* an image is being sent to it */
     uint32_t stalled[EFS_RAFT_HOST_MAX_GROUPS];   /* and the transfer has not moved */
     uint32_t importing[EFS_RAFT_HOST_MAX_GROUPS]; /* the image is with it and it is importing */
+    uint32_t import_stalled[EFS_RAFT_HOST_MAX_GROUPS]; /* and it has stopped answering */
     uint32_t pending[EFS_RAFT_HOST_MAX_GROUPS];   /* not yet heard by a young leader */
     uint64_t match[EFS_RAFT_HOST_MAX_GROUPS][EFS_RAFT_STATUS_PEERS], floor[EFS_RAFT_HOST_MAX_GROUPS];
 };
@@ -171,7 +172,7 @@ static void status_voter_states(const struct efs_msg_raft_status_reply *r, uint3
             if (!(lead->voters & bit) || (down & bit) || p + 1 == lead_node)
                 continue;
             if (ps->image >= 2 && ps->match_age != UINT64_MAX && ps->match_age >= EFS_RAFT_SILENT_TICKS)
-                h->stalled[g] |= bit;
+                (ps->image == 3 ? h->import_stalled : h->stalled)[g] |= bit;
             else if (ps->image == 3)
                 h->importing[g] |= bit;
             else if (ps->image == 2)
@@ -211,7 +212,8 @@ static uint32_t status_bad_mask(const struct status_health *h)
 {
     uint32_t bad = 0;
     for (uint32_t g = 0; g < h->ngroups; g++)
-        bad |= h->silent[g] | h->stuck[g] | h->behind[g] | h->receiving[g] | h->stalled[g] | h->importing[g];
+        bad |= h->silent[g] | h->stuck[g] | h->behind[g] | h->receiving[g] | h->stalled[g] | h->importing[g] |
+               h->import_stalled[g];
     return bad;
 }
 
@@ -620,6 +622,7 @@ static int cmd_status(int argc, char **argv)
     status_member_lines(&health, health.receiving, "Receiving an image", "not yet a full copy");
     status_member_lines(&health, health.importing, "Image sent, being imported", "not yet a full copy");
     status_member_lines(&health, health.stalled, "Receiving an image, stalled", "no progress for 2 s or more");
+    status_member_lines(&health, health.import_stalled, "Importing an image, stalled", "no reply for 2 s or more");
     status_member_lines(&health, health.pending, "Not yet known", "no answer to a new leader yet");
     for (uint32_t g = 0; g < health.ngroups; g++) {
         for (uint32_t p = 0; p < EFS_RAFT_STATUS_PEERS; p++)

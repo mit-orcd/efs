@@ -10447,6 +10447,10 @@ static void host_silent_log(struct efs_raft_host *h, int i)
     static const char *const msg[2][2] = {
         { "answers again", "is silent (no answer for 2 s or more)" },
         { "stores again", "stores nothing (no progress for 2 s or more)" } };
+    /* a stalled transfer or import is logged under the words status prints */
+    static const char *const image_msg[2] = {
+        "Receiving an image, stalled (no progress for 2 s or more)",
+        "Importing an image, stalled (no progress for 2 s or more)" };
     struct efs_raft *r = h->g[i].r;
     if (efs_raft_role(r) != EFS_RAFT_LEADER) {
         h->silent_logged[i] = h->stuck_logged[i] = 0;
@@ -10471,7 +10475,9 @@ static void host_silent_log(struct efs_raft_host *h, int i)
             if (now[k] == !!(*was[k] & bit))
                 continue;
             *was[k] ^= bit;
-            fprintf(stderr, "raft-host: group %u: voter node %d %s\n", h->g[i].group, p + 1, msg[k][now[k]]);
+            int image = k == 1 && now[k] && pp.image >= 2;
+            fprintf(stderr, "raft-host: group %u: voter node %d%s %s\n", h->g[i].group, p + 1, image ? ":" : "",
+                    image ? image_msg[pp.image - 2] : msg[k][now[k]]);
         }
     }
 }
@@ -13321,6 +13327,14 @@ static void host_snap_export_pass(struct efs_raft_host *h)
 static void host_snap_import_pass(struct efs_raft_host *h)
 {
     int gi;
+
+#if EFS_FAULTS
+    /* Test-only (K475, tests/live/k475_silent_live.py): while the file EFS_FAULT_IMPORT_HOLD_FILE exists a queued
+     * import is not started; the follower goes on answering each repeated piece. */
+    const char *hold = getenv("EFS_FAULT_IMPORT_HOLD_FILE");
+    if (hold && access(hold, F_OK) == 0) /* sync: test-only fault or debug hook */
+        return;
+#endif
 
     for (gi = 0; gi < HOST_NGROUPS && __atomic_load_n(&h->gc_running, __ATOMIC_ACQUIRE); gi++) {
         char path[EFS_MAX_PATH], local[EFS_MAX_PATH];
