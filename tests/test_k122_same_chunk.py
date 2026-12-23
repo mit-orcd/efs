@@ -10,7 +10,7 @@ backs off after the replay instead of before it takes 5 s). For the multi-chunk 
 (D159): every call returns 0, the contents are one writer's and the replicas identical, and the longest call is printed.
 Its REPORT loop loses round after round to the other writers (K386: up to 23 s on a loaded host, 3 s alone); the 8 s
 cells, with four writers and with two (under load two writers pass 8 s too), are tests/test_k386_multi8_bound.py, by hand.
-multi8 makes 40 rewrites a writer, the other multi-chunk cells and the by-hand cells 60: 60 did not fit its 25 s gate
+multi8 makes 40 rewrites a writer, multi8-1w and the by-hand cells make 60: 60 did not fit its 25 s gate
 budget (24.5 to 28.5 s at 8 jobs, Dec 23). The failure it guards gave 2 EIO in each writer over 60, so about 5 in 160.
 Usage: test_k122_same_chunk.py [whole|4k-same|4k-disjoint|multi8|multi8-1w|multi2]  (the 4k modes run spans over a base chunk)."""
 import subprocess, sys
