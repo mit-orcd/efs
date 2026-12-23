@@ -110,6 +110,8 @@ the source, not run). This missing reason is [K523](../status/k/K523.md).
 - **Limit: rewinddir()** gives the old listing again ([K522](../status/k/K522.md)).
 - **Limit: a server restart can store two of three**, with K387 ([K524](../status/k/K524.md)) **[NOT LANDED: K387]**.
 - **Limit: read() can fail once with `EIO`** as a silent member answers again ([K525](../status/k/K525.md)).
+- **Limit: uploads that stay blocked** ([K529](../status/k/K529.md)): if one upload request is delayed for a long time under very heavy writing, `write()`
+  and `fsync()` in a part of the mount can return `EIO` until the mount is restarted. Shown by a small test, not seen in use; 1.0 has it too.
 - **Limit: a slow drive** on one server can fill its connections with 12 mounts ([K516](../status/k/K516.md)).
 - **Limit: SQLite in WAL mode** ([L11](alpha-1.0.md)): the first `CREATE TABLE` fails with "disk I/O error", because the `-shm` file needs a shared
   mapping, which EFS refuses with `ENODEV`. The default journal mode works. WAL works if `PRAGMA locking_mode=EXCLUSIVE` is set first, for one
