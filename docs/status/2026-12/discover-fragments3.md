@@ -18,7 +18,7 @@ and stored samples are outside this review.
 
 | File:line | Function or struct | Assumption | Class |
 |---|---|---|---|
-| `include/efs/common.h:33,43,47,224` | Fragment size constants, `efs_frag_size` | Three slots. Data fragments and the independently sized metadata pages use half their logical object size per fragment. | constant |
+| `include/efs/common.h:33–34,43–45,47,224–226` | Fragment size constants, `efs_frag_size` | Three slots. Default and maximum data fragment sizes are half the respective chunk sizes. The independently sized metadata page also uses a half-page fragment. | constant |
 | `src/data/erasure.c:54,63,95,100–137` | Encode and decode | Ordered roles D0, D1, XOR parity. Zero-pad two equal data halves. Decode takes two surviving indices and one missing index and branches on that index. | rule |
 | `include/efs/erasure.h:25,34` | `efs_rebuild_fragment`, segment geometry | Rebuild produces one XOR output from two inputs. Segment alignment makes both halves multiples of 4 KiB. | rule |
 | `src/client/read.c:579–724,1272–1308` | Chunk and delta reads | Target the two data halves first, read parity on failure, and require two verified fragments. Delta reads also stop at two. | rule |
@@ -35,6 +35,30 @@ and stored samples are outside this review.
 | `src/client/data_commit.c:230,748–808` | Commit proof and unresolved writes | Two durable slots suffice subject to resolving open PUTs or recording the missing slot. Retry branches and diagnostics name the three slot states. | rule |
 | `src/common/publication.c:121`, `src/common/pack_ledger.c:15` | Publication and pack ledger validation | Member-ID bitmaps must cover at least three targets. These fields are indexed by member ID. | rule |
 | `src/server/packer.c:1092–1136` | Pack PUT completion | Prefer full durability, retry with spares, or accept exactly one missing fragment with a committed degraded marker. | rule |
+
+## Literal slot dependencies
+
+| File:line | Function or struct | Assumption | Class |
+|---|---|---|---|
+| `src/client/write.c:6156,6163` | `put_fragments_parallel_run` | Sums acknowledgements for slots 0, 1 and 2 before and after a PUT batch to detect progress. | rule |
+| `src/client/write.c:6374` | PUT placement validation | Pairwise compares the three named destinations to enforce distinct members. | rule |
+| `src/client/write.c:6513–6546` | `hash_write_fragments` | Digests 0 and 1 describe the data halves, digest 2 describes XOR parity. If one half is zero, parity reuses the other half's digest. A wholly zero chunk initializes all three named slots. | rule |
+| `src/client/write.c:7333–7345` | `dcache_put_now_budgeted` | Pointers 0 and 1 alias the two input halves. Slot 2 points to a separate parity buffer. The outgoing vector explicitly lists all three. | layout |
+| `src/client/read.c:564–566,592–594,853–864` | Chunk read and span fast path | Zero-data shortcuts inspect all three named digests. The read maps two fragment buffers into the output halves and uses scratch for slot 2. | rule |
+| `src/client/read.c:449–457` | `packed_short` | Three-entry status buffer, three explicit member/status pairs and a diagnostic that reports two required out of three. The fill uses the macro while the buffer stays width three. | layout |
+| `src/client/data_commit.c:474–476,807–808` | `stripe_log` and COMMIT failure reporting | Formats three node IDs and fragment states. Explicitly checks each of three slots for loss when selecting the failure reason. | rule |
+| `src/client/write.c:862,5316,6323,6379,6427,6468` | Write and placement diagnostics | Output enumerates exactly three destination IDs. | rule |
+| `src/client/bufpool.c:67–87,611–612` | Drain reserve and allocation | Uses half the default chunk size as a length threshold for protecting parity room from drain copies. Budgets a copy and parity for forward progress. | rule |
+| `src/common/packed_reader.c:41–52` | `efs_packed_read_base_scratch` | Scans three slots for two good indices and derives the missing index as 3 minus both indices, using 0 + 1 + 2 = 3. | rule |
+| `src/server/packer.c:991,1019–1020` | Packed segment PUT | Allocates three half-sized fragment slices. Initializes slots at offsets zero, one fragment and two fragments. | layout |
+| `src/meta/meta_apply/pack.c:337–340`, `src/server/segment_rebuild.c:640,650` | Packed degraded row validation | Literal bound 7 limits the stored mask to three bits. Clear requires a singleton mask. | rule |
+| `src/sim/sim.c:1091,1097` | Simulator fragment fault path | Rejects ordinals at or above three and declares a three-entry placement array. | layout |
+
+The literal pass checked slot subscripts, fixed arrays, thresholds, capacity
+arithmetic, XOR and parity handling, mask bounds and named geometry. Shard
+parity, group-indexed two-entry arrays, three-byte metadata key prefixes and
+ordinary wire byte offsets were excluded. This was a search-led source
+review, without exhaustive proof of every implicit dependency.
 
 ## Wire and disk formats
 
@@ -71,7 +95,7 @@ Repeated references within one source scope are grouped. Layout covers both
 in-memory shapes and serialized records, as specified in the tables above.
 The index includes geometry consumers, validation and instrumentation.
 
-The index lists 559 source lines across 64 files.
+The index lists 659 source lines across 64 files.
 
 | File:line | Function or struct | Assumption or dependency | Class |
 |---|---|---|---|
@@ -80,7 +104,7 @@ The index lists 559 source lines across 64 files.
 | `include/efs/common.h:45` | `EFS_META_FRAGMENT_SIZE` | Fixed stripe width, half geometry, formation minimum or K2F1 profile ID | constant |
 | `include/efs/common.h:47` | `EFS_NUM_FRAGMENTS` | Fixed stripe width, half geometry, formation minimum or K2F1 profile ID | constant |
 | `include/efs/common.h:56` | `Declaration` | Stripe-width bound, iteration, member minimum or accounting | rule |
-| `include/efs/common.h:224` | `efs_frag_size` | Uses fixed geometry, slot, acknowledgement threshold or codec contract | rule |
+| `include/efs/common.h:224, 226` | `efs_frag_size` | Uses fixed geometry, slot, acknowledgement threshold or codec contract | rule |
 | `include/efs/erasure.h:15, 21, 41, 42` | `Declaration` | Fixed-width stripe storage, offset, bit field or vector | layout |
 | `include/efs/frag_record.h:46` | `EFS_FRAG_PROFILE_K2F1` | Fixed stripe width, half geometry, formation minimum or K2F1 profile ID | constant |
 | `include/efs/membership.h:30` | `EFS_FORMATION_MIN` | Fixed stripe width, half geometry, formation minimum or K2F1 profile ID | constant |
@@ -118,6 +142,10 @@ The index lists 559 source lines across 64 files.
 | `src/bench/kv_ops.c:173` | `publish` | Selects, validates or reports the fixed 2+1 profile | rule |
 | `src/bench/kv_ops.c:176` | `publish` | Stripe-width bound, iteration, member minimum or accounting | rule |
 | `src/client/bufpool.c:71` | `BUF_PARITY_RESERVE` | Uses fixed geometry, slot, acknowledgement threshold or codec contract | rule |
+| `src/client/bufpool.c:73` | `Declaration` | Uses fixed geometry, slot, acknowledgement threshold or codec contract | rule |
+| `src/client/bufpool.c:81` | `parity_reserve_locked` | Uses fixed geometry, slot, acknowledgement threshold or codec contract | rule |
+| `src/client/bufpool.c:87` | `scratch_room_locked` | Uses fixed geometry, slot, acknowledgement threshold or codec contract | rule |
+| `src/client/bufpool.c:611, 612` | `buf_alloc` | Uses fixed geometry, slot, acknowledgement threshold or codec contract | rule |
 | `src/client/client_internal.h:521, 522, 815, 831, 1172, 1173, 1175, 1198, 1199, 1200` | `Declaration` | Fixed-width stripe storage, offset, bit field or vector | layout |
 | `src/client/client_internal.h:816` | `efs_client_frag_size` | Fixed-width stripe storage, offset, bit field or vector | layout |
 | `src/client/client_internal.h:828` | `Declaration` | Uses fixed geometry, slot, acknowledgement threshold or codec contract | rule |
@@ -127,8 +155,11 @@ The index lists 559 source lines across 64 files.
 | `src/client/data_commit.c:188, 205` | `stripe_note_locked` | Stripe-width bound, iteration, member minimum or accounting | rule |
 | `src/client/data_commit.c:218, 219, 220` | `efs_client_stripe_note` | Fixed-width stripe storage, offset, bit field or vector | layout |
 | `src/client/data_commit.c:225` | `efs_client_stripe_note` | Stripe-width bound, iteration, member minimum or accounting | rule |
+| `src/client/data_commit.c:230` | `efs_client_stripe_note` | Uses fixed geometry, slot, acknowledgement threshold or codec contract | rule |
+| `src/client/data_commit.c:474, 475` | `stripe_log` | Uses fixed geometry, slot, acknowledgement threshold or codec contract | rule |
 | `src/client/data_commit.c:582, 648, 738` | `stripe_prove` | Stripe-width bound, iteration, member minimum or accounting | rule |
 | `src/client/data_commit.c:618` | `prove_todo` | Stripe-width bound, iteration, member minimum or accounting | rule |
+| `src/client/data_commit.c:784` | `stripe_prove` | Uses fixed geometry, slot, acknowledgement threshold or codec contract | rule |
 | `src/client/efs_bench.c:83` | `ensure_tls_reqs` | Stripe-width bound, iteration, member minimum or accounting | rule |
 | `src/client/efs_bench.c:106, 121, 122, 123, 124, 224, 225` | `put_chunk_fanout` | Fixed-width stripe storage, offset, bit field or vector | layout |
 | `src/client/efs_bench.c:116` | `put_chunk_fanout` | Uses fixed geometry, slot, acknowledgement threshold or codec contract | rule |
@@ -150,28 +181,35 @@ The index lists 559 source lines across 64 files.
 | `src/client/read.c:374` | `packed_fetch_run` | Uses fixed geometry, slot, acknowledgement threshold or codec contract | rule |
 | `src/client/read.c:416` | `packed_fetch` | Stripe-width bound, iteration, member minimum or accounting | rule |
 | `src/client/read.c:438, 450` | `packed_short` | Stripe-width bound, iteration, member minimum or accounting | rule |
+| `src/client/read.c:449, 451, 452, 453, 454, 455, 456, 457` | `packed_short` | Uses fixed geometry, slot, acknowledgement threshold or codec contract | rule |
 | `src/client/read.c:469` | `read_reprobe_down` | Fixed-width stripe storage, offset, bit field or vector | layout |
 | `src/client/read.c:472, 476` | `read_reprobe_down` | Stripe-width bound, iteration, member minimum or accounting | rule |
 | `src/client/read.c:490, 492, 530, 599, 618, 628` | `efs_client_decode_placed_chunk_attempts` | Fixed-width stripe storage, offset, bit field or vector | layout |
 | `src/client/read.c:533, 545, 588, 601, 700, 711, 726` | `efs_client_decode_placed_chunk_attempts` | Stripe-width bound, iteration, member minimum or accounting | rule |
+| `src/client/read.c:564, 565, 566, 592, 593, 594` | `efs_client_decode_placed_chunk_attempts` | Uses fixed geometry, slot, acknowledgement threshold or codec contract | rule |
+| `src/client/read.c:853, 854, 855, 856, 857, 858, 862, 863, 864` | `fetch_mapping` | Uses fixed geometry, slot, acknowledgement threshold or codec contract | rule |
 | `src/client/read.c:1265, 1266` | `overlay_one_delta_ex` | Fixed-width stripe storage, offset, bit field or vector | layout |
 | `src/client/read.c:1274, 1281, 1287, 1313` | `overlay_one_delta_ex` | Stripe-width bound, iteration, member minimum or accounting | rule |
+| `src/client/read.c:1308` | `overlay_one_delta_ex` | Uses fixed geometry, slot, acknowledgement threshold or codec contract | rule |
 | `src/client/read_peer_order.h:29, 30, 32` | `efs_read_peer_prefer` | Fixed-width stripe storage, offset, bit field or vector | layout |
 | `src/client/read_peer_order.h:33, 39` | `efs_read_peer_prefer` | Stripe-width bound, iteration, member minimum or accounting | rule |
 | `src/client/write.c:562, 563` | `put_id` | Fixed-width stripe storage, offset, bit field or vector | layout |
 | `src/client/write.c:675, 676` | `putid_note` | Fixed-width stripe storage, offset, bit field or vector | layout |
 | `src/client/write.c:846` | `putid_miss_note` | Fixed-width stripe storage, offset, bit field or vector | layout |
+| `src/client/write.c:862` | `putid_miss_note` | Uses fixed geometry, slot, acknowledgement threshold or codec contract | rule |
 | `src/client/write.c:870` | `report_fill_owned` | Fixed-width stripe storage, offset, bit field or vector | layout |
 | `src/client/write.c:4909` | `put_full_lines` | Fixed-width stripe storage, offset, bit field or vector | layout |
 | `src/client/write.c:4969` | `put_full_slots_final` | Fixed-width stripe storage, offset, bit field or vector | layout |
 | `src/client/write.c:4976` | `put_full_slots_final` | Stripe-width bound, iteration, member minimum or accounting | rule |
 | `src/client/write.c:5007` | `put_full_no_stripe` | Stripe-width bound, iteration, member minimum or accounting | rule |
 | `src/client/write.c:5292` | `degraded_ack_log` | Fixed-width stripe storage, offset, bit field or vector | layout |
+| `src/client/write.c:5316` | `degraded_ack_log` | Uses fixed geometry, slot, acknowledgement threshold or codec contract | rule |
 | `src/client/write.c:5325, 5326, 5327` | `put_drain_verdict` | Fixed-width stripe storage, offset, bit field or vector | layout |
 | `src/client/write.c:5379` | `put_attempt_futile` | Fixed-width stripe storage, offset, bit field or vector | layout |
 | `src/client/write.c:5383` | `put_attempt_futile` | Stripe-width bound, iteration, member minimum or accounting | rule |
 | `src/client/write.c:5404, 5405, 5406, 5407, 5408, 5409, 5410, 5416, 5417, 5418, 5451` | `put_fragments_parallel_once` | Fixed-width stripe storage, offset, bit field or vector | layout |
 | `src/client/write.c:5432, 5436, 5452, 5458, 5511, 5565, 5572, 5619, 5663, 5664, 5666, 5733, 5809, 5810, 5812, 5869` | `put_fragments_parallel_once` | Stripe-width bound, iteration, member minimum or accounting | rule |
+| `src/client/write.c:5567, 5606, 5654, 5717, 5799, 5876, 5890` | `put_fragments_parallel_once` | Uses fixed geometry, slot, acknowledgement threshold or codec contract | rule |
 | `src/client/write.c:5992` | `reroute_untried_fragments` | Fixed-width stripe storage, offset, bit field or vector | layout |
 | `src/client/write.c:5998, 6028` | `reroute_untried_fragments` | Stripe-width bound, iteration, member minimum or accounting | rule |
 | `src/client/write.c:6072` | `degraded_record` | Fixed-width stripe storage, offset, bit field or vector | layout |
@@ -179,13 +217,17 @@ The index lists 559 source lines across 64 files.
 | `src/client/write.c:6103` | `put_quota_has_spares` | Stripe-width bound, iteration, member minimum or accounting | rule |
 | `src/client/write.c:6127, 6129, 6130, 6131, 6140, 6143, 6144` | `put_fragments_parallel_run` | Fixed-width stripe storage, offset, bit field or vector | layout |
 | `src/client/write.c:6148, 6165, 6182, 6287, 6295, 6304, 6313` | `put_fragments_parallel_run` | Stripe-width bound, iteration, member minimum or accounting | rule |
+| `src/client/write.c:6156, 6163, 6323` | `put_fragments_parallel_run` | Uses fixed geometry, slot, acknowledgement threshold or codec contract | rule |
 | `src/client/write.c:6348, 6349, 6351, 6390, 6391, 6411, 6452` | `put_fragments_parallel_body` | Fixed-width stripe storage, offset, bit field or vector | layout |
+| `src/client/write.c:6374, 6379, 6427, 6468` | `put_fragments_parallel_body` | Uses fixed geometry, slot, acknowledgement threshold or codec contract | rule |
 | `src/client/write.c:6404, 6413, 6418, 6449, 6454, 6459` | `put_fragments_parallel_body` | Stripe-width bound, iteration, member minimum or accounting | rule |
 | `src/client/write.c:6489, 6490, 6492` | `efs_client_put_fragments_parallel` | Fixed-width stripe storage, offset, bit field or vector | layout |
 | `src/client/write.c:6507, 6511` | `hash_write_fragments` | Fixed-width stripe storage, offset, bit field or vector | layout |
+| `src/client/write.c:6523, 6524, 6525, 6530, 6532, 6535, 6537, 6540, 6542, 6544, 6546` | `hash_write_fragments` | Uses fixed geometry, slot, acknowledgement threshold or codec contract | rule |
 | `src/client/write.c:6590, 6591` | `chunk_put_job` | Fixed-width stripe storage, offset, bit field or vector | layout |
 | `src/client/write.c:6677, 6678` | `Declaration` | Fixed-width stripe storage, offset, bit field or vector | layout |
 | `src/client/write.c:7339, 7345, 7346, 7351, 7453, 7454` | `dcache_put_now_budgeted` | Fixed-width stripe storage, offset, bit field or vector | layout |
+| `src/client/write.c:7340, 7341, 7342` | `dcache_put_now_budgeted` | Uses fixed geometry, slot, acknowledgement threshold or codec contract | rule |
 | `src/common/checksum.c:73, 74` | `efs_zero_frag_digest_init` | Uses fixed geometry, slot, acknowledgement threshold or codec contract | rule |
 | `src/common/checksum.c:83, 88` | `efs_hash_zero_fragment_len` | Uses fixed geometry, slot, acknowledgement threshold or codec contract | rule |
 | `src/common/checksum.c:103` | `efs_hash_zero_fragment` | Uses fixed geometry, slot, acknowledgement threshold or codec contract | rule |
@@ -196,9 +238,11 @@ The index lists 559 source lines across 64 files.
 | `src/common/membership.c:100` | `efs_membership_decode` | Stripe-width bound, iteration, member minimum or accounting | rule |
 | `src/common/membership.c:224, 228, 230` | `efs_membership_from_nodes` | Stripe-width bound, iteration, member minimum or accounting | rule |
 | `src/common/pack_ledger.c:15` | `valid` | Stripe-width bound, iteration, member minimum or accounting | rule |
-| `src/common/packed_reader.c:34, 41` | `efs_packed_read_base_scratch` | Uses fixed geometry, slot, acknowledgement threshold or codec contract | rule |
-| `src/common/packed_reader.c:39` | `efs_packed_read_base_scratch` | Fixed-width stripe storage, offset, bit field or vector | layout |
+| `src/common/packed_reader.c:9` | `efs_packed_read_scratch_size` | Uses fixed geometry, slot, acknowledgement threshold or codec contract | rule |
+| `src/common/packed_reader.c:20, 39` | `efs_packed_read_base_scratch` | Fixed-width stripe storage, offset, bit field or vector | layout |
+| `src/common/packed_reader.c:34, 41, 51, 52` | `efs_packed_read_base_scratch` | Uses fixed geometry, slot, acknowledgement threshold or codec contract | rule |
 | `src/common/packed_reader.c:61` | `efs_packed_read_base_scratch` | Stripe-width bound, iteration, member minimum or accounting | rule |
+| `src/common/packed_reader.c:64` | `efs_packed_read_base` | Fixed-width stripe storage, offset, bit field or vector | layout |
 | `src/common/placement.c:40` | `efs_fragment_nodes_valid` | Fixed-width stripe storage, offset, bit field or vector | layout |
 | `src/common/placement.c:44` | `efs_fragment_nodes_valid` | Stripe-width bound, iteration, member minimum or accounting | rule |
 | `src/common/placement.c:57` | `place_consecutive` | Fixed-width stripe storage, offset, bit field or vector | layout |
@@ -228,7 +272,9 @@ The index lists 559 source lines across 64 files.
 | `src/common/record_decode.c:110` | `efs_put_upload_header_decode` | Fixed-width stripe storage, offset, bit field or vector | layout |
 | `src/common/record_decode.c:119` | `efs_degraded_command_decode` | Stripe-width bound, iteration, member minimum or accounting | rule |
 | `src/data/erasure.c:52` | `encode` | Fixed-width stripe storage, offset, bit field or vector | layout |
+| `src/data/erasure.c:54, 67, 68, 72, 78, 80, 82, 87, 88, 90, 92, 95` | `encode` | Uses fixed geometry, slot, acknowledgement threshold or codec contract | rule |
 | `src/data/erasure.c:100` | `decode` | Fixed-width stripe storage, offset, bit field or vector | layout |
+| `src/data/erasure.c:104, 126, 127, 128, 129, 131, 132, 133, 135, 136, 137` | `decode` | Uses fixed geometry, slot, acknowledgement threshold or codec contract | rule |
 | `src/data/erasure.c:112, 114, 116` | `decode` | Stripe-width bound, iteration, member minimum or accounting | rule |
 | `src/data/erasure.c:145` | `efs_encode_chunk` | Fixed-width stripe storage, offset, bit field or vector | layout |
 | `src/data/erasure.c:149` | `efs_decode_chunk` | Fixed-width stripe storage, offset, bit field or vector | layout |
@@ -250,7 +296,7 @@ The index lists 559 source lines across 64 files.
 | `src/meta/meta_apply/gc.c:650` | `chunk_ref_emit` | Stripe-width bound, iteration, member minimum or accounting | rule |
 | `src/meta/meta_apply/gc.c:768` | `evidence_ok` | Selects, validates or reports the fixed 2+1 profile | rule |
 | `src/meta/meta_apply/gc.c:769` | `evidence_ok` | Stripe-width bound, iteration, member minimum or accounting | rule |
-| `src/meta/meta_apply/pack.c:337` | `efs_meta_apply_pack_degraded` | Uses fixed geometry, slot, acknowledgement threshold or codec contract | rule |
+| `src/meta/meta_apply/pack.c:337, 340, 361` | `efs_meta_apply_pack_degraded` | Uses fixed geometry, slot, acknowledgement threshold or codec contract | rule |
 | `src/meta/meta_apply/pub_stage.c:18` | `PUB_STAGE_F_MISSING_MASK` | Fixed-width stripe storage, offset, bit field or vector | layout |
 | `src/meta/meta_apply/pub_stage.c:56, 58` | `efs_meta_pub_stage_encode` | Stripe-width bound, iteration, member minimum or accounting | rule |
 | `src/meta/meta_apply/pub_stage.c:102, 104` | `efs_meta_pub_stage_decode` | Stripe-width bound, iteration, member minimum or accounting | rule |
@@ -286,14 +332,14 @@ The index lists 559 source lines across 64 files.
 | `src/server/packer.c:631` | `PK_SEG_WORK` | Stripe-width bound, iteration, member minimum or accounting | rule |
 | `src/server/packer.c:912` | `pk_place` | Fixed-width stripe storage, offset, bit field or vector | layout |
 | `src/server/packer.c:916` | `pk_place` | Stripe-width bound, iteration, member minimum or accounting | rule |
+| `src/server/packer.c:991, 1019, 1092` | `pk_segment` | Uses fixed geometry, slot, acknowledgement threshold or codec contract | rule |
 | `src/server/packer.c:992, 1031, 1051, 1063, 1075, 1091, 1102, 1111, 1123` | `pk_segment` | Stripe-width bound, iteration, member minimum or accounting | rule |
-| `src/server/packer.c:1019` | `pk_segment` | Uses fixed geometry, slot, acknowledgement threshold or codec contract | rule |
 | `src/server/packer.c:1020, 1026, 1047, 1048, 1049, 1100` | `pk_segment` | Fixed-width stripe storage, offset, bit field or vector | layout |
 | `src/server/packer.c:1358, 1359, 1798` | `Declaration` | Fixed-width stripe storage, offset, bit field or vector | layout |
 | `src/server/packer.c:1360, 1363` | `Declaration` | Stripe-width bound, iteration, member minimum or accounting | rule |
+| `src/server/packer.c:1367, 1893, 1989` | `Declaration` | Uses fixed geometry, slot, acknowledgement threshold or codec contract | rule |
 | `src/server/packer.c:1584` | `efs_pack_index_item` | Selects, validates or reports the fixed 2+1 profile | rule |
 | `src/server/packer.c:1695` | `pk_op_verdict` | Selects, validates or reports the fixed 2+1 profile | rule |
-| `src/server/packer.c:1893, 1989` | `Declaration` | Uses fixed geometry, slot, acknowledgement threshold or codec contract | rule |
 | `src/server/packer.c:2090` | `pk_main` | Uses fixed geometry, slot, acknowledgement threshold or codec contract | rule |
 | `src/server/put_orphan.c:31` | `put_orphan_check` | Stripe-width bound, iteration, member minimum or accounting | rule |
 | `src/server/put_upload.c:200` | `server_degraded_mark_encode` | Stripe-width bound, iteration, member minimum or accounting | rule |
@@ -334,6 +380,7 @@ The index lists 559 source lines across 64 files.
 | `src/server/segment_rebuild.c:468` | `sr_put_rebuilt` | Uses fixed geometry, slot, acknowledgement threshold or codec contract | rule |
 | `src/server/segment_rebuild.c:509` | `sr_one` | Fixed-width stripe storage, offset, bit field or vector | layout |
 | `src/server/segment_rebuild.c:550, 551` | `sr_one` | Stripe-width bound, iteration, member minimum or accounting | rule |
+| `src/server/segment_rebuild.c:580` | `sr_one` | Uses fixed geometry, slot, acknowledgement threshold or codec contract | rule |
 | `src/server/segment_rebuild.c:640` | `Declaration` | Uses fixed geometry, slot, acknowledgement threshold or codec contract | rule |
 | `src/server/segment_rebuild.c:650` | `sr_count` | Uses fixed geometry, slot, acknowledgement threshold or codec contract | rule |
 | `src/server/segment_rebuild.c:722` | `server_segment_rebuild_pass` | Fixed-width stripe storage, offset, bit field or vector | layout |
@@ -375,7 +422,7 @@ The index lists 559 source lines across 64 files.
 | `src/sim/sim.c:968` | `efs_sim_frag_present` | Stripe-width bound, iteration, member minimum or accounting | rule |
 | `src/sim/sim.c:1014` | `efs_sim_corrupt` | Fixed-width stripe storage, offset, bit field or vector | layout |
 | `src/sim/sim.c:1033` | `efs_sim_drop_sum` | Fixed-width stripe storage, offset, bit field or vector | layout |
+| `src/sim/sim.c:1091, 1097, 1106` | `efs_sim_repair_role` | Uses fixed geometry, slot, acknowledgement threshold or codec contract | rule |
 | `src/sim/sim.c:1094` | `efs_sim_repair_role` | Selects, validates or reports the fixed 2+1 profile | rule |
-| `src/sim/sim.c:1106` | `efs_sim_repair_role` | Uses fixed geometry, slot, acknowledgement threshold or codec contract | rule |
 | `src/sim/sim_raft.c:155, 168` | `pack_publish` | Stripe-width bound, iteration, member minimum or accounting | rule |
 | `src/sim/sim_raft.c:290, 300` | `apply_publish_cmd` | Stripe-width bound, iteration, member minimum or accounting | rule |
