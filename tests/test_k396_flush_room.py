@@ -5,8 +5,10 @@ The real append_flush_room_run (append.c) over the real bufpool.c and
 progress.c, with a stepped clock. A publish pass is refused its scratch buffer,
 waits, gets it after 20 s, and sends an upload that the members answer 15 s
 later. D64 lets no wait end then; today the upload wait still counts from the
-room wait's start. "control" (woken with no room, no answer) must stay green.
-Exit 0: both green. 1: red. 2: harness error. No mount, no daemon.
+room wait's start. "control" (woken with no room, no answer) and "refused"
+(room freed every 5 s for ever, every upload refused after 4 s and the pool
+full again: the call must end within two bounds) must stay green.
+Exit 0: all green. 1: red. 2: harness error. No mount, no daemon.
 Stubbed: the publish pass itself (alloc, then one upload wait as put_window.c's
 ends: EFS_ERR_BUSY), the clock, the sleep, trims and the session."""
 import os, re, subprocess, sys, tempfile
@@ -41,7 +43,8 @@ uint64_t efs_dcache_puts_done(void) { return 0; }
 int efs_dcache_trace_on(void) { return 0; }
 
 struct ev { uint64_t at; void (*fn)(void); };
-static struct ev script[32];
+static struct ev script[128];
+static int refused_mode, passes;
 static int nev, next_ev;
 int efs_wait_sleep(pthread_cond_t *cv, pthread_mutex_t *mu, uint64_t until)
 {
@@ -86,6 +89,12 @@ static int efs_append_flush_report_run(void *fi, efs_ino_t ino, uint64_t inherit
     void *body = efs_buf_alloc_result(EFS_CHUNK_SIZE, &rc);
     if (!body)
         return rc; /* EFS_ERR_DRAIN_BUDGET */
+    if (refused_mode) { /* the upload is refused, nothing is published; others take the room back */
+        fake_ms += 4000;
+        efs_buf_free(body, EFS_CHUNK_SIZE);
+        g_live = g_hard;
+        return ++passes < 100 ? EFS_ERR_DRAIN_BUDGET : EFS_ERR_IO; /* IO: it never ended */
+    }
     got_buffer_ms = fake_ms;
     script[nev++] = (struct ev){ fake_ms + 15000, put_answer };
     struct efs_wait w;
@@ -103,6 +112,7 @@ static int efs_append_flush_report_run(void *fi, efs_ino_t ino, uint64_t inherit
 int main(int argc, char **argv)
 {
     int control = argc == 2 && !strcmp(argv[1], "control");
+    refused_mode = argc == 2 && !strcmp(argv[1], "refused");
     struct efs_wait_scope scope;
     efs_wait_scope_enter(&scope, 0);
     fake_ms = 1000; /* 0 would read as 'no stall' */
@@ -111,6 +121,8 @@ int main(int argc, char **argv)
     g_live = g_hard;
     if (control)
         for (int i = 0; i < 12; i++) script[nev++] = (struct ev){ 6000 + 5000 * i, wake_no_room };
+    else if (refused_mode)
+        for (int i = 0; i < 100; i++) script[nev++] = (struct ev){ 6000 + 5000 * i, free_scratch };
     else
         script[nev++] = (struct ev){ 21000, free_scratch };
     struct efs_buf_pressure_waiter waiter = { 0 };
@@ -118,8 +130,12 @@ int main(int argc, char **argv)
     efs_buf_pressure_end(&waiter);
     efs_wait_scope_leave(&scope);
     printf("K396 %s: flush began 1000 ms, buffer at %llu ms, ended %llu ms rc=%d\n",
-           control ? "control" : "room", (unsigned long long)got_buffer_ms,
+           control ? "control" : refused_mode ? "refused" : "room", (unsigned long long)got_buffer_ms,
            (unsigned long long)fake_ms, rc);
+    if (refused_mode) {
+        printf("K396 refused: %d passes got room\n", passes);
+        return rc != EFS_OK && rc != EFS_ERR_IO && passes && fake_ms <= 61000 ? 0 : 1;
+    }
     if (control)
         return rc == EFS_ERR_AGAIN && fake_ms == 31000 && !got_buffer_ms ? 0 : 1;
     if (got_buffer_ms != 21000)
@@ -138,7 +154,7 @@ if build.returncode:
     print(build.stdout, build.stderr)
     sys.exit(2)
 rc = 0
-for case in ('room', 'control'):
+for case in ('room', 'control', 'refused'):
     run = subprocess.run([str(exe), case], capture_output=True, text=True, timeout=60)
     sys.stdout.write(run.stdout)
     if run.returncode not in (0, 1):
