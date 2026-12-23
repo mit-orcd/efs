@@ -596,8 +596,9 @@ Historical October 22 legend (retained):
 | K470 | open(O_CREAT/O_EXCL) creates the file and then returns EBUSY without a log line when a later step of the open gets no answer | FUSE client, create and open | OPEN | no | [K470](k/K470.md) |
 | K471 | two packer jobs write the pause after a failed copy without an atomic | Member daemon, packer | OPEN | no | [K471](k/K471.md) |
 | K472 | stat() or open() that waits for another mount returns EINTR when the program gets an ordinary signal | FUSE client, metadata reads and open | OPEN | no | [K472](k/K472.md) |
+| K473 | read() can return EIO beside a write to the same bytes, although both copies are whole | FUSE client, read path | OPEN | no | [K473](k/K473.md) |
 
-Current counts: 35 FIXED / 249 VERIFIED / 27 VERIFY / 17 CLOSED / 9 DECIDED / 135 OPEN (472 rows).
+Current counts: 35 FIXED / 249 VERIFIED / 27 VERIFY / 17 CLOSED / 9 DECIDED / 136 OPEN (473 rows).
 <!-- K-REGISTER:END -->
 
 
