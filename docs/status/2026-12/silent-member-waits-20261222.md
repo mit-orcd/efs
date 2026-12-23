@@ -579,3 +579,15 @@ K465 head `6c2f89c3d1cc` (one non-waiting look for the reply before the cut), sa
 - With K387, the away marks are `write.c`'s placement after a fragment checkout returned `NULL` (two more runs, printed): a full member with no held connection (11,617 `NULL`s, 5,808 degraded), or the one held connection busy under the watcher past the 5 s checkout bound (11 and 5). The two-fragment write in the first case is what a mount with no connection does by design; the away mark is not, and is not fixed.
 - `EIO` replies went to killed processes only (by pid); no surviving call failed.
 
+Which member the delegation watcher asks (private prints, K387 with K465 `9927b6258211`, one kill-cell run on node9900, no stall in that run). Member 1 handed both groups to member 2 when it reached its cap. For group 2 the mount then had no noted leader (24 polls), took the first voter by rank, member 1, and member 1, a follower, answered `rc=0` with the leader in the reply. `delegation_query()` reads that name only on `NOT_PRIMARY`, so it does not note the leader from a successful answer. Member 1 parked 158 group-2 polls while member 2 led.
+
+Forms (not built). An idle mount sends about 2.2 polls a second today (two groups, one per 900 ms).
+
+| Form | D92 contact | Idle polls per mount | A recall is learned |
+|---|---|---|---|
+| (a) ask a member where the mount has another connection | kept | 2.2/s | at once |
+| (b) on the only connection, ask without parking (non-zero cursor), every 900 ms | kept | 2.2/s | up to 900 ms later |
+| (c) note the leader from a successful answer, so the watcher asks the leader | kept | 2.2/s | at once |
+
+(c) is the smallest: one call to `rpc_note_leader()`. A member at its cap hands leadership away (11 ms here), so a watcher that follows the leader does not park there. It does not cover a capped leader that has no member to hand to; (b) would.
+
