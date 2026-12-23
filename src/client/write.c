@@ -7720,8 +7720,8 @@ static int dcache_unpublished(const struct dcache_ent *e)
  * anyone did. Current iff the map still names our base (nothing landed
  * since; our unpublished ranges are newer than anything remote) or names
  * our own committed object (image == that object). A full-overwrite
- * (UNCOND) slot is entirely ours: current while unpublished, whatever the map's spans
- * or cut say (K485, K482), and after publish iff the map names our object. Serving a stale image whole was
+ * (UNCOND) slot is entirely ours: current while still on its way to the row, whatever the
+ * map's spans or cut say (K485, K482), and otherwise by the map as above. Serving a stale image whole was
  * the IO-500 hard `-W` mismatch: 5053/36000 warm, 0 after a cold remount
  * of the same bytes. */
 static int dcache_image_current(const struct dcache_ent *e, const struct efs_chunk_entry *m)
