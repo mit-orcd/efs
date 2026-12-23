@@ -5,7 +5,7 @@ Mount A dials through proxies that can close every new dial (a member at its lim
 directly. A keeps a written, fsync()ed file open; B's open() of it needs A's watcher to hear the recall. The
 one-connection phases run first, while A still holds one conn a member.
 Needs tests/test_k484_mount_full.py (claude/fix-k484) for the proxy and the connect() shim. Not in make test."""
-import os, subprocess, sys, tempfile, threading, time
+import os, random, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -43,7 +43,7 @@ def rounds(tag, a, b, loaded):
                 h.write(b'x' * 4096)
                 h.flush()
                 os.fsync(h.fileno())
-                time.sleep(1.2)  # past one park: the watcher is where it normally is
+                time.sleep(1.2 + random.random())  # past one park, at no fixed point of the watcher's cycle
                 t = time.monotonic()
                 fd = os.open(b / f'{tag}-{i}', os.O_RDONLY)
                 took.append(time.monotonic() - t)
