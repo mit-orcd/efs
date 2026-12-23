@@ -598,8 +598,9 @@ Historical October 22 legend (retained):
 | K472 | stat() or open() that waits for another mount returns EINTR when the program gets an ordinary signal | FUSE client, metadata reads and open | OPEN | no | [K472](k/K472.md) |
 | K473 | read() can return EIO beside a write to the same bytes, although both copies are whole | FUSE client, read path | OPEN | no | [K473](k/K473.md) |
 | K474 | after a failed read of the old chunk, 33 small separate write() calls can store zeros over its other bytes; fsync() returns 0 | FUSE client, write cache; silent loss | OPEN | yes | [K474](k/K474.md) |
+| K475 | a member whose drive hangs is not reported: no log line on it or on the leader, only a rising number in raft-status | Server, operator's view | OPEN | no | [K475](k/K475.md) |
 
-Current counts: 35 FIXED / 249 VERIFIED / 27 VERIFY / 17 CLOSED / 9 DECIDED / 137 OPEN (474 rows).
+Current counts: 35 FIXED / 249 VERIFIED / 27 VERIFY / 17 CLOSED / 9 DECIDED / 138 OPEN (475 rows).
 <!-- K-REGISTER:END -->
 
 
