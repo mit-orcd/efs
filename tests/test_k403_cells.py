@@ -46,7 +46,7 @@ c = Cluster(work, 'k403c', [1, 2, 3], env)
 failed = []
 # 'unseen' is run by name only: no cell reaches it (close() stores the bytes before it returns 0), so it stays NOTRUN.
 ROUNDS = int(os.environ.get('K403_RACE_ROUNDS', '40'))
-CELLS = sys.argv[1:] or ('two-open', 'refused-discard', 'matched-discard', 'put-fails', 'unseen-reported')  # kept, below-read, kept-size, kept-past, kept-fails, kept-mid: K459, by name
+CELLS = sys.argv[1:] or ('two-open', 'refused-discard', 'matched-discard', 'put-fails', 'unseen-reported')  # kept, below-read, kept-size, kept-past, kept-fails, kept-mid, kept-trunc: K459, by name
 stopped = []  # members SIGSTOPped by put-fails-stop; SIGCONT in the finally
 
 
@@ -113,6 +113,29 @@ try:
     for n, cell in enumerate(CELLS):
         path = w.path / cell
         fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o644)
+        if cell == 'kept-trunc':
+            # K459: the REPORT that ends a lost byte runs beside truncates of the same file (lock order; for TSan).
+            assert os.pwrite(fd, old[:2 * BLK], 0) == 2 * BLK
+            os.fsync(fd)
+            assert os.pwrite(fd, x, 0) == PAGE
+            give.write_text('4\n')
+            assert os.pwrite(fd, y, 4 * BLK) == PAGE
+            stop, sizes = threading.Event(), []
+            def truncater():
+                while not stop.is_set() or len(sizes) < 20:
+                    sizes.append(call(os.truncate, path, (6 + len(sizes) % 2) * BLK))
+            t = threading.Thread(target=truncater)
+            t.start()
+            got = [call(lambda: os.fsync(fd) or 0) for _ in range(20)]
+            stop.set()
+            t.join()
+            expect(cell, 'truncates that failed', [r for r in sizes if r not in (None, 'EIO')], [])
+            expect(cell, 'fsync answers beside them', sorted(set(map(str, got)) - {'0', 'EIO'}), [])
+            expect(cell, 'a record was given up', w.text().count('fault-give-up ino=') >= n + 1, True)
+            call(os.ftruncate, fd, BLK)
+            expect(cell, 'then fsync() and the size', (call(lambda: os.fsync(fd) or 0), os.fstat(fd).st_size), (0, BLK))
+            expect(cell, 'close', call(lambda: closefd('fd') or 0), 0)
+            continue
         if cell in ('kept-size', 'kept-past', 'kept-fails', 'kept-mid'):
             # K459. base is stored, x is kept (accepted, not yet stored), y lies past the published size and is given up
             # (lost byte = the start of its chunk). The file then ends at max(published, lost byte): cut.
@@ -177,6 +200,9 @@ try:
             with open(fp, 'rb') as f:
                 f.seek(y_at)
                 expect(cell, 'read of the refused range on the second mount', f.read(PAGE), b'')
+            b = os.open(path, os.O_RDONLY)  # a second descriptor, opened after the byte ended
+            expect(cell, 'fstat() and a read() past the cut on a second descriptor', (os.fstat(b).st_size, call(os.pread, b, PAGE, size)), (size, b''))
+            os.close(b)
             expect(cell, 'kept bytes on that descriptor', call(os.pread, fd, PAGE, x_at), x)
             expect(cell, 'one byte written below the lost byte', call(os.pwrite, fd, b'z', one_at), 1)
             expect(cell, 'fsync of it', call(lambda: os.fsync(fd) or 0), 0)

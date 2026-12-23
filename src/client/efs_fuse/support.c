@@ -828,7 +828,9 @@ static void *ll_inval_thread(void *arg)
         if (cut) {
             g_cuts = cut->next;
             pthread_mutex_unlock(&g_inval.mu);
-            if (g_fuse_se) /* len 0 from an offset: every page at and after it */
+            /* len 0 from an offset: every page at and after it, to the end (libfuse 3.18.3 passes off and len through;
+             * the kernel's fuse_reverse_inval_inode takes len <= 0 as "to the end"). */
+            if (g_fuse_se)
                 (void)fuse_lowlevel_notify_inval_inode(g_fuse_se, cut->ino, cut->from, 0);
             free(cut);
             continue;
