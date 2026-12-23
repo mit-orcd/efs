@@ -80,15 +80,18 @@ def closefd(name):
     return 0
 
 def mapped_page(m):
-    """What a fresh fault of the mapping reads, in a child: a page past the end of the file is SIGBUS."""
-    pid = os.fork()
-    if not pid:
-        got = m[0:PAGE]
-        os._exit(0 if got == bytes(PAGE) else 1 if got == payload('y', PAGE) else 2)
-    status = os.waitpid(pid, 0)[1]
-    if os.WIFSIGNALED(status):
-        return 'SIGBUS' if os.WTERMSIG(status) == signal.SIGBUS else f'signal {os.WTERMSIG(status)}'
-    return ('zeros', 'the refused bytes', 'other bytes')[os.WEXITSTATUS(status)]
+    """The mapping's page as the kernel reads it for a write() into a pipe: EFAULT where a touch would be SIGBUS (past
+    the end of the file). No fork: a child's exit closes the descriptors, and that close() would be told the EIO."""
+    r, to = os.pipe()
+    try:
+        os.write(to, m)
+        got = os.read(r, PAGE)
+    except OSError as e:
+        return 'SIGBUS' if e.errno == errno.EFAULT else errno.errorcode[e.errno]
+    finally:
+        os.close(r)
+        os.close(to)
+    return 'zeros' if got == bytes(PAGE) else 'the refused bytes' if got == payload('y', PAGE) else 'other bytes'
 
 
 def expect(cell, what, got, want):
@@ -168,7 +171,8 @@ try:
             m = None
             if cell in ('kept-size', 'kept-past'):  # (d): a mapped page of the range the cut removes, faulted in now
                 m = mmap.mmap(fd, PAGE, flags=mmap.MAP_PRIVATE, prot=mmap.PROT_READ, offset=y_at)
-                assert mapped_page(m) == 'the refused bytes' and m[0:PAGE] == y, 'NOTRUN: the page was not mapped'
+                # only a child ever touches m: once the bytes are cut, a touch here would be this process's SIGBUS
+                primed = mapped_page(m)
             first = fsync_failing_put() if cell == 'kept-fails' else call(os.fsync, fd)
             expect(cell, 'first fsync (the given-up chunk)', first, 'EIO')
             for _ in range(100):  # with the failed PUT the give-up can come from a REPORT just after the fsync() returned
@@ -190,7 +194,9 @@ try:
                 expect(cell, 'st_size', size, cut)
             expect(cell, 'st_size on a second mount', os.path.getsize(fp), size)
             expect(cell, 'read of the refused range on this mount', call(os.pread, fd, PAGE, y_at), b'')
-            if m is not None:  # removed asynchronously: the open difference from Linux on the row
+            if m is not None and primed != 'the refused bytes':  # a background REPORT cut before the page was cached
+                print(f'NOTRUN {cell}: the mapped page was not faulted in before the cut (read {primed})')
+            elif m is not None:  # removed asynchronously: the open difference from Linux on the row
                 for _ in range(50):
                     seen = mapped_page(m)
                     if seen != 'the refused bytes': break
