@@ -651,8 +651,9 @@ Historical October 22 legend (retained):
 | K525 | read() can fail with EIO in the instant a silent member answers again | client read path | OPEN | no | [K525](k/K525.md) |
 | K526 | truncate() to a size beyond the largest file returns EIO instead of EFBIG | client; error code of a call | OPEN | no | [K526](k/K526.md) |
 | K527 | two uploads of one part outstanding, the later one refused: the mount's older bytes can go over another mount's newer ones | wrong data, silent loss; the rest of K501 | OPEN | no | [K527](k/K527.md) |
+| K528 | an upload whose report was never answered holds its whole ticket stream: later flush, fsync() and write() of files in that stream get no place | hang or honest error after 30 s; no wrong data seen | OPEN | no | [K528](k/K528.md) |
 
-Current counts: 54 FIXED / 254 VERIFIED / 22 VERIFY / 17 CLOSED / 9 DECIDED / 171 OPEN (527 rows).
+Current counts: 54 FIXED / 254 VERIFIED / 22 VERIFY / 17 CLOSED / 9 DECIDED / 172 OPEN (528 rows).
 <!-- K-REGISTER:END -->
 
 
