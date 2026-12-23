@@ -143,3 +143,4 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K468](k/K468.md) | OPEN | no | fable, Dec 22 | A member is silent while it flushes a received image; move the flush to the import thread. |
 | [K469](k/K469.md) | OPEN | no | fable, Dec 22 | A snapshot image has no checksum over its rows; a checksum per chunk, checked before install. |
 | [K470](k/K470.md) | OPEN | no | fable, Dec 22 | open(O_CREAT|O_EXCL) creates the file, then returns EBUSY without a log line when a later step gets no answer. |
+| [K471](k/K471.md) | OPEN | no | fable, Dec 22 | Two packer jobs write backoff_until_ns without an atomic; the pause after a failed copy can be cut short. |
