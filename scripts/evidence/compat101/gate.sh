@@ -1,0 +1,62 @@
+#!/bin/bash
+# 1.0.1 gate parts 8 and 9 with three servers on three hosts and the mount on a fourth; run from the Mac.
+#   gate.sh 8|9 COMMIT        8: the refusals (1.0 against COMMIT both ways, and a 1.0 server among new ones)
+#                             9: COMMIT takes over 1.0's stores after a clean stop and after kill -9 with the fence
+#   env: CELL_MOUNT (fcstor006), CELL_SERVERS ("fcstor008 fcstor009 fcstor010"), CELL_SLOT (13, a data slot this run may
+#        use on all four hosts), CELL_TRANSPORT=tcp|rdma (rdma only with CELL_RDMA_OK=1, on Mike's word),
+#        CELL_OLD_TREE (built 1.0 tree on the shared disk), CELL_NET_DEV (the server hosts' device for that transport)
+# It starts and returns; the result is the one line "RESULT p8|p9 COMMIT passed|failed" in result.txt, whose path it prints.
+# Steps and checks are cell.py's; each ends "STEP name PASS|FAIL".
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+coord=$(cd "$(git -C "$here" rev-parse --git-common-dir)/.." && pwd)/.claude/coord-scripts
+O=$coord/orcd
+part=${1:?usage: gate.sh 8|9 COMMIT}; full=$(git -C "$here" rev-parse --verify "${2:?usage: gate.sh 8|9 COMMIT}^{commit}")
+c=${full:0:12}
+: "${CLAUDE_CODE_HOST_SESSION_ID:?the session id, for checkout.sh}"
+mnt=${CELL_MOUNT:-fcstor006}; read -r -a srv <<<"${CELL_SERVERS:-fcstor008 fcstor009 fcstor010}"
+slot=${CELL_SLOT:-13}; tr=${CELL_TRANSPORT:-tcp}
+[ ${#srv[@]} = 3 ] || { echo "gate.sh: three server hosts" >&2; exit 2; }
+case "$part" in
+  8) steps='populate|copy ra|copy rb|copy rc|refuse ra new old|refuse rb old new|joiner rc';;
+  9) steps='populate|copy dn|copy kl|dnew dn|kill9 kl';;
+  *) echo "gate.sh: part 8 or 9" >&2; exit 2;;
+esac
+case "$tr" in
+  tcp) dev=${CELL_NET_DEV:-ens10f0np0};;
+  rdma) [ "${CELL_RDMA_OK:-}" = 1 ] || { echo "gate.sh: an RDMA run needs Mike's word (CELL_RDMA_OK=1)" >&2; exit 2; }; dev=${CELL_NET_DEV:-ibs1f0};;
+  *) echo "gate.sh: tcp or rdma" >&2; exit 2;;
+esac
+bash "$coord/send-src.sh" "$full"
+for h in "$mnt" "${srv[@]}"; do    # the holds first: nothing touches a host before all four are granted
+  bash "$coord/checkout.sh" "$CLAUDE_CODE_HOST_SESSION_ID" "gate101 p$part" "1.0/1.0.1 on separate hosts, $tr, $c" "$h" cluster >/dev/null
+done
+run="g101p$part-${c:0:8}-$(date +%H%M%S)"
+D="/home/erbmi1/orcd/scratch/efs/gate101/$c/p$part/$run"
+addrs=$(for h in "${srv[@]}"; do "$O" "$h" "ip -4 -o addr show dev $dev | awk '{split(\$4,a,\"/\"); print a[1]; exit}'"; done | paste -sd, -)
+[ "$(tr ',' '\n' <<<"$addrs" | grep -c .)" = 3 ] || { echo "gate.sh: no address on $dev on every server host: $addrs" >&2; exit 2; }
+old=${CELL_OLD_TREE:-/home/erbmi1/orcd/scratch/efs/d6c2a095ec2a-a5dcbd9c}
+env="export CELL_NEW=$c CELL_SUF=$run CELL_W=$D/cells CELL_RUN=/data1/$slot/$run CELL_MNT=/tmp/efs/mounts/$run CELL_RPC=$D/rpc CELL_OLD_TREE=$old CELL_TRANSPORT=$tr CELL_HOSTS=$(IFS=,; echo "${srv[*]}") CELL_ADDRS=$addrs"
+"$O" "$mnt" "set -e; mkdir -p -m 700 $D $D/rpc; mkdir -p $D/cells $D/rpc/0 $D/rpc/1 $D/rpc/2; cat > $D/cell.py" < "$here/cell.py"
+for i in 0 1 2; do
+  "$O" "${srv[$i]}" "$env; screen -dmS $run-agent$i bash -c 'python3 $D/cell.py agent $i > $D/agent$i.log 2>&1'"
+done
+"$O" "$mnt" "cat > $D/run.sh" <<EOF2
+#!/bin/bash
+$env
+result() { echo "RESULT p$part $c \$1 (\$(date +%H:%M)) log $D" | tee -a $D/result.txt; touch $D/rpc/done; }
+T=\$HOME/orcd/scratch/efs/$c-$run
+(
+  echo "gate101 p$part tests commit $c; servers ${srv[*]} ($addrs), mount $mnt, $tr, 1.0 tree $old"
+  [ -x $old/efsd ] && mkdir -p \$T && git -C \$HOME/orcd/scratch/efs/efs-src.git archive $full Makefile include src deps scripts | tar -x -C \$T \\
+    && (cd \$T && make -j16 EFS_GIT_ID=$c EFS_GIT_DESCRIBE=$c EFS_GIT_BRANCH=gate101 efsd efs-fuse efs-mgmt > $D/build.log 2>&1) \\
+    && sha256sum $old/efsd $old/efs-fuse \$T/efsd \$T/efs-fuse || exit 1
+  S='$steps'; IFS='|'; for s in \$S; do IFS=' '
+    echo "== \$s"
+    python3 -u $D/cell.py \$s > $D/step.log 2>&1; rc=\$?; cat $D/step.log
+    grep -q "STEP \${s%% *} PASS\$" $D/step.log && [ \$rc = 0 ] || exit 1
+  done
+) > $D/log.txt 2>&1 && result passed || result failed
+EOF2
+"$O" "$mnt" "screen -dmS $run bash $D/run.sh"
+echo "started $run on $mnt; result: $mnt:$D/result.txt, log: $D/log.txt"
