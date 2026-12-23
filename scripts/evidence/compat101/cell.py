@@ -1435,7 +1435,7 @@ except Exception as e:
 if bad and step != 'copy':                                 # leave nothing running for the next cell; stores and logs stay
     if os.path.ismount(MNT + '/m'):
         umount(NEW)
-    for c in sorted(os.listdir(RUN)):
-        if not c.startswith('mirror') and pids(c):
+    for c in (args[:1] or ['base']) if HOSTS else sorted(os.listdir(RUN)):   # the stores are on the other hosts
+        if (HOSTS or not c.startswith('mirror')) and pids(c):
             down(NEW, c)
 say('STEP %s %s' % (step, 'FAIL: %s' % bad if bad else 'PASS'))
