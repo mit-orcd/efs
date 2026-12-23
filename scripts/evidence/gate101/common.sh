@@ -41,6 +41,18 @@ gate_fail() { echo "gate101: $*" >&2; exit 2; }
 # Helpers for the parts, sent to the host with the body (run on the host).
 # gate_faults: the fault-build copy of the source tree, built by the group commands that use {FAULTS}.
 gate_faults() { [ -d "$D/faults" ] || cp -a "$T" "$D/faults"; FAULTS="$D/faults"; }
+# gate_sun_check TMPDIR: the daemon's safe-stop socket is $TMPDIR/efs-control-<16 hex>.sock (34 bytes after TMPDIR's
+# path) and must fit sockaddr_un.sun_path (107 bytes). Prints the length and returns 1 when it does not fit, so a run
+# stops before it starts instead of failing at 3 s with "cannot establish safe-stop control channel".
+gate_sun_check() {
+    local tmp=$1 len
+    len=$(( ${#tmp} + 34 ))
+    if [ "$len" -gt 107 ]; then
+        echo "sun_path check FAILED: control socket path would be $len bytes (limit 107); TMPDIR $tmp is $(( ${#tmp} )) bytes; shorten the store path"
+        return 1
+    fi
+    echo "sun_path check ok: control socket path $len bytes (limit 107), TMPDIR $tmp"
+}
 # gate_group NAME DIR: runs the command of candidate group NAME (scripts/candidate_groups.tsv in the tree) with its
 # placeholders filled in and its own timeout; exit 0 passed, else its exit code. Logs in DIR.
 gate_group() {
@@ -49,6 +61,7 @@ gate_group() {
     local name=$1 dir=$2 cmd tmo sdir
     mkdir -p "$dir"
     sdir="$STORE/grp-$name-$RUNID"; mkdir -p "$sdir"
+    gate_sun_check "$sdir/t" || return 5
     cmd=$(awk -F'\t' -v g="$name" '$1==g{print $8}' "$T/scripts/candidate_groups.tsv")
     tmo=$(awk -F'\t' -v g="$name" '$1==g{print $5}' "$T/scripts/candidate_groups.tsv")
     [ -n "$cmd" ] || { echo "no group $name in candidate_groups.tsv"; return 4; }
@@ -93,6 +106,7 @@ h=h[0]; print(h.get('store_root') or ''); print(h.get('mount_root') or ''); prin
     esac
     MROOT=${mroot_tpl/<run>/$run}
     case "$STORE" in /data1/[0-9][0-9]/m[12]*|/data1/[0-9][0-9]/m[12]) gate_fail "refused: $STORE is an m1 or m2 store";; esac
+    gate_sun_check "$STORE/tmp" || gate_fail "control socket would not fit sun_path under $STORE/tmp"
 
     echo "gate101 $part on $host: commit $C12 ($full), smallest case: $([ $SMALL = 1 ] && echo yes || echo no)"
     echo "purpose: $purpose"
