@@ -29,7 +29,10 @@ def swap(s, start, end, new):
 
 code = g['code'][:g['code'].index('int main(void){')]
 # The writer's cache: a chunk it holds is served while unpublished, or while the map still names its generation.
+a = code.index('int efs_dcache_copy_unpub(')  # K185's holds nothing
+code = code[:a] + code[code.index('\n', a) + 1:]
 code = swap(code, 'int efs_dcache_copy(efs_ino_t i', 'int efs_rdcache_copy(', r'''static struct { int have, unpub, spans; uint8_t byte, gen; } ent[4];
+int efs_dcache_copy_unpub(efs_ino_t i,uint32_t ci,uint32_t o,uint8_t*p,uint32_t n){(void)i;(void)o;if(!ent[ci].have)return -1;memset(p,ent[ci].byte,n);return 0;}
 static int look(uint32_t ci){return ent[ci].have&&!ent[ci].spans&&(ent[ci].unpub||(map[ci].have&&ent[ci].gen==map[ci].gen));}
 int efs_dcache_copy(efs_ino_t i,uint32_t ci,uint32_t o,uint8_t*p,uint32_t n){(void)i;(void)o;if(!look(ci))return -1;memset(p,ent[ci].byte,n);return 0;}
 ''')
@@ -37,9 +40,10 @@ a = code.index('static int read_wait_misses(efs_ino_t i')  # K185's no-window st
 code = code[:a] + code[code.index('#define READ_CHANGED 2\n', a) + len('#define READ_CHANGED 2\n'):]
 code = code.replace('#include "client_internal.h"', '#include "client_internal.h"\n#include "put_window.h"\n#include <pthread.h>\n#include <time.h>\n#include <unistd.h>')
 # The worker: the cache, then the map's object. lose: fetches that find the object replaced; landed: its PUT is done.
-code = swap(code, 'static void get_pool_run(', 'static uint64_t put_key;', r'''static int lose, lose_moves, not_landed[4], gap; static pthread_t lander;
+code = swap(code, 'static void get_pool_run(', 'static uint64_t put_key;', r'''static int lose, lose_moves, not_landed[4], gap, gone; static pthread_t lander;
 static void*land(void*a){struct chunk_get_job*j=a;usleep(50000);__atomic_store_n(&not_landed[j->ci],0,__ATOMIC_RELEASE);put_win_close(j->ino,j->ci);free(j);return NULL;}
 static void get_pool_run(struct chunk_get_job*j,uint32_t n){demand_runs++;for(uint32_t i=0;i<n;i++){uint32_t ci=j[i].ci;
+ if(gone){gone=0;put_win_open(j[i].ino,ci,8);put_win_close(j[i].ino,ci);j[i].rc=EFS_ERR_NOT_FOUND;continue;}
  if(!efs_dcache_copy(j[i].ino,ci,0,j[i].chunk,CS)){j[i].rc=EFS_OK;continue;}
  if(gap){gap=0;struct chunk_get_job*c=malloc(sizeof(*c));*c=j[i];not_landed[ci]=1;put_win_open(j[i].ino,ci,7);pthread_create(&lander,NULL,land,c);}
  if(lose>0){lose--;if(lose_moves){srv.gen[ci]++;map[ci].gen=srv.gen[ci];}j[i].rc=EFS_ERR_NOT_FOUND;continue;}
@@ -53,6 +57,9 @@ if 'static int read_wait_misses(' in read:  # the fix's helpers
                     fn(read, 'static int read_lost_fetch(') + '#define READ_CHANGED 2\n')
     probe = ('int efs_dcache_probe_mark(efs_ino_t i,uint32_t ci,uint32_t o,uint32_t n,uint64_t*mark){(void)i;(void)o;(void)n;'
              'if(look(ci))return 0;*mark=put_win_mark();return -1;}\n')
+    # read.c's own clock only: each look is a second later, so its 8 s bound needs no 8 s
+    probe += 'static __thread uint64_t t_lost_since;static uint64_t stepped;static uint64_t read_now(void){return stepped+=1000;}\n#define efs_wait_now_ms read_now\n'
+    probe += '#define READ_TIMED(i) struct {unsigned rounds;} timing={0};(void)timing\n'
     code = code.replace('static int client_read_run(', probe + code_helpers + 'static int client_read_run(', 1)
 
 code += r'''
@@ -68,24 +75,28 @@ uint64_t efs_net_deadline_ms(void){return deadline;}
 void efs_buf_pressure_progress(void){}
 static uint64_t now_ms(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (uint64_t)t.tv_sec*1000+t.tv_nsec/1000000;}
 /* A writer that never pauses: at least one window of (ino, ci) is open while it runs; each is newer than the last. */
-static struct { efs_ino_t ino; uint32_t ci; int stop; pthread_t th; } wr[2];
+static int churn;
+static struct { efs_ino_t ino; uint32_t ci; int stop, opened; pthread_t th; } wr[2];
 static void*writer(void*a){int k=(int)(intptr_t)a;uint64_t seq=100;
- while(!__atomic_load_n(&wr[k].stop,__ATOMIC_ACQUIRE)){usleep(2000);put_win_open(wr[k].ino,wr[k].ci,++seq);put_win_close(wr[k].ino,wr[k].ci);}
- put_win_close(wr[k].ino,wr[k].ci);return NULL;}
+ while(!__atomic_load_n(&wr[k].stop,__ATOMIC_ACQUIRE)){usleep(2000);put_win_open(wr[k].ino,wr[k].ci,++seq);
+  if(churn)put_win_close(wr[k].ino,wr[k].ci);else wr[k].opened++;}
+ for(int n=0;n<wr[k].opened+churn;n++)put_win_close(wr[k].ino,wr[k].ci);return NULL;}
 /* The window open when the read enters closes after 50 ms; the writer's later ones go on. */
 static pthread_t closer;static efs_ino_t first_ino;static unsigned first_mask;
 static void*close_first(void*a){(void)a;usleep(50000);for(uint32_t c=0;c<4;c++)if(first_mask&1u<<c){__atomic_store_n(&not_landed[c],0,__ATOMIC_RELEASE);put_win_close(first_ino,c);}return NULL;}
 static void busy_start(efs_ino_t ino,unsigned mask,int writers){first_ino=ino;first_mask=mask;
  for(uint32_t c=0;c<4;c++)if(mask&1u<<c)put_win_open(ino,c,1);
- for(int k=0;k<writers;k++){wr[k].ino=ino;wr[k].ci=k;wr[k].stop=0;put_win_open(ino,k,2);pthread_create(&wr[k].th,NULL,writer,(void*)(intptr_t)k);}
+ for(int k=0;k<writers;k++){wr[k].ino=ino;wr[k].ci=k;wr[k].stop=0;wr[k].opened=0;if(churn)put_win_open(ino,k,2); /* so one is open at every moment */
+  pthread_create(&wr[k].th,NULL,writer,(void*)(intptr_t)k);}
  pthread_create(&closer,NULL,close_first,NULL);}
 static void busy_stop(int writers){pthread_join(closer,NULL);for(int k=0;k<writers;k++){__atomic_store_n(&wr[k].stop,1,__ATOMIC_RELEASE);pthread_join(wr[k].th,NULL);}}
 static int failures;
 static void file(void){ino++;srv.size=cli.size=4*CS;srv.epoch=cli.epoch=0;
  for(int c=0;c<4;c++){srv.gen[c]=10+c;map[c].have=1;map[c].view=0;map[c].gen=10+c;memset(&ent[c],0,sizeof(ent[c]));not_landed[c]=0;}
- fresh=1;gap=lose=lose_moves=0;pulls=0;efs_client_epoch_note(ino,0);memset(buf,0xee,sizeof(buf));got=999;}
+ fresh=1;gone=gap=lose=lose_moves=churn=0;pulls=0;efs_client_epoch_note(ino,0);memset(buf,0xee,sizeof(buf));got=999;}
 static void holds(uint32_t c,uint8_t byte){ent[c].have=ent[c].unpub=1;ent[c].byte=byte;}
 static int ro(uint64_t off,size_t n){return efs_client_read_open(ino,off,n,(char*)buf,&got);}
+#define WAITED(x) (now_ms()-t0>=40&&(x))
 #define CASE(name, cond) do { uint64_t t0=now_ms(); int rc_=0; cond; uint64_t took=now_ms()-t0; \
  printf("K473 %s: %s (rc=%d, %llu ms)\n", name, ok&&took<2000?"PASS":"FAIL", rc_, (unsigned long long)took); \
  failures+=!(ok&&took<2000); } while (0)
@@ -95,13 +106,17 @@ int main(void){
  file();holds(0,0x22);busy_start(ino,1,1);CASE("cache hit, whole chunk",(rc_=ro(0,CS),ok=!rc_&&got==CS&&all(0,CS,0x22)));busy_stop(1);
  file();holds(0,0x22);busy_start(ino,1,1);CASE("cache hit, part of a chunk",(rc_=ro(8,16),ok=!rc_&&got==16&&all(0,16,0x22)));busy_stop(1);
  /* a miss (spans): wait for the window open now, then the map */
- file();holds(0,0x22);ent[0].spans=1;busy_start(ino,1,1);CASE("miss waits for the entry's windows only",(rc_=ro(0,CS),ok=!rc_&&got==CS&&all(0,CS,10)));busy_stop(1);
+ file();holds(0,0x22);ent[0].spans=1;busy_start(ino,1,1);CASE("miss waits for the entry's windows only",(rc_=ro(0,CS),ok=WAITED(!rc_&&got==CS&&all(0,CS,10))));busy_stop(1);
  /* across chunks: one held, one not */
- file();holds(0,0x22);busy_start(ino,3,2);CASE("across chunks",(rc_=ro(0,2*CS),ok=!rc_&&got==2*CS&&all(0,CS,0x22)&&all(CS,2*CS,11)));busy_stop(2);
+ file();holds(0,0x22);busy_start(ino,3,2);CASE("across chunks",(rc_=ro(0,2*CS),ok=WAITED(!rc_&&got==2*CS&&all(0,CS,0x22)&&all(CS,2*CS,11))));busy_stop(2);
  /* not yet published: no row; the written bytes, never zeros */
  file();map[0].have=0;srv.gen[0]=0;holds(0,0x33);busy_start(ino,1,1);CASE("unpublished chunk returns written bytes",(rc_=ro(0,CS),ok=!rc_&&got==CS&&all(0,CS,0x33)));busy_stop(1);
- /* past the published size: this client's own bytes, no wait (the harness's copy_unpub holds nothing: end of file) */
- file();cli.size=srv.size=CS;busy_start(ino,2,0);CASE("past the published size",(rc_=ro(2*CS,CS),ok=!rc_&&got==0));busy_stop(0);
+ /* past the published size: the size the read sees is this client's (row or overlay), the bytes are in the entry */
+ file();cli.size=3*CS;srv.size=CS;map[2].have=0;srv.gen[2]=0;holds(2,0x44);busy_start(ino,4,0);CASE("a whole chunk past the published size, PUT in flight",(rc_=ro(2*CS,CS),ok=!rc_&&got==CS&&all(0,CS,0x44)));busy_stop(0);
+ file();cli.size=2*CS;srv.size=CS;map[1].have=0;srv.gen[1]=0;holds(1,0x44);busy_start(ino,2,0);CASE("from below the published size past it",(rc_=ro(CS/2,CS),ok=!rc_&&got==CS&&all(0,CS/2,10)&&all(CS/2,CS,0x44)));busy_stop(0);
+ file();gone=1;CASE("NOT_FOUND after a window that opened and closed since the look",(rc_=ro(0,CS),ok=!rc_&&got==CS&&all(0,CS,10)));
+ /* a fetch that never succeeds beside windows that keep turning over: the error, not a loop */
+ file();lose=1000000;churn=1;busy_start(ino,1,1);CASE("a fetch that always fails beside a writer ends",(rc_=ro(0,CS),ok=rc_!=0&&!got));busy_stop(1);
  /* the map names the object before its PUT landed: the fetch waits for that window */
  file();gap=1;CASE("NOT_FOUND in a gap opened after the look",(rc_=ro(0,CS),ok=!rc_&&got==CS&&all(0,CS,10)));if(!gap)pthread_join(lander,NULL);
  /* two lost fetches in turn: new rounds, not a count of four; with spans too */
@@ -118,6 +133,78 @@ int main(void){
  return failures?1:0;
 }
 '''
+
+# One dcache entry with the real look, probe, overlay and wait: a failed PUT, a second flusher, then three threads.
+write = (root / 'src/client/write.c').read_text()
+entry = r'''
+#include "efs/dirty_ranges.h"
+#include "client_internal.h"
+#include "efs/write_extent.h"
+#include "put_window.h"
+#include <assert.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+#define CS 4096u
+struct writer { struct { struct efs_dirty_ranges bytes; } ranges; };
+struct dcache_ent { struct writer *writer; uint8_t *data; uint32_t len; int have_base, dirty, pin_held, stalled;
+    uint8_t nrange; uint32_t roff[4], rlen[4]; uint64_t base_gen, object_gen, object_seq, committed_object, committed_seq; };
+static int efs_writer_state_owned(const struct writer *w) { return w != NULL; }
+static uint8_t body[CS]; static struct dcache_ent ent; static pthread_mutex_t slot = PTHREAD_MUTEX_INITIALIZER;
+static uint32_t data_chunk_size(void) { return CS; }
+static uint64_t export_chunk_gen_of(efs_ino_t i, uint32_t c) { (void)i; (void)c; return 5; }
+static int export_chunk_copy(efs_ino_t i, uint32_t c, struct efs_chunk_entry *o) { (void)i; (void)c; (void)o; return -1; }
+static uint32_t dcache_slot(efs_ino_t i, uint32_t c) { (void)i; (void)c; return 0; }
+static pthread_mutex_t *dcache_mu(uint32_t s) { (void)s; return &slot; }
+static struct dcache_ent *dcache_find(uint32_t s, efs_ino_t i, uint32_t c) { (void)s; (void)i; (void)c; return &ent; }
+uint64_t efs_net_deadline_ms(void) { return 0; }
+void efs_buf_pressure_progress(void) {}
+''' + ''.join(fn(write, sig) for sig in ('static int dcache_range_covered(', 'static int dcache_unpublished(',
+        'static int dcache_image_current(', 'static int dcache_look(', 'int efs_dcache_copy(',
+        'int efs_dcache_probe_mark(', 'int efs_dcache_overlay(')) + fn(read, 'static int read_wait_misses(') + r'''
+static int stop;
+/* The bytes this mount wrote: one generation per store, [0, n) of the chunk. */
+static void store(uint8_t gen, uint32_t n) { pthread_mutex_lock(&slot); memset(body, gen, n); ent.dirty = 1; ent.pin_held = 1;
+    ent.nrange = 1; ent.roff[0] = 0; ent.rlen[0] = n; pthread_mutex_unlock(&slot); }
+static void take(void) { pthread_mutex_lock(&slot); put_win_open(1, 0, 1); ent.dirty = 0; pthread_mutex_unlock(&slot); }
+static void fail(void) { pthread_mutex_lock(&slot); ent.dirty = 1; pthread_mutex_unlock(&slot); put_win_close(1, 0); }
+/* A read of [0, CS): the wait, the entry, else the fetched base (1s) under the entry's ranges. */
+static void rd(uint8_t *out) { assert(!read_wait_misses(1, 0, CS));
+    if (efs_dcache_copy(1, 0, 0, out, CS)) { memset(out, 1, CS); efs_dcache_overlay(1, 0, out, CS); } }
+static void *writer_thread(void *a) { for (unsigned g = 2; !__atomic_load_n(&stop, __ATOMIC_ACQUIRE); g = g % 250 + 2) {
+    store((uint8_t)g, (uint32_t)(uintptr_t)a); usleep(200); } return NULL; }
+static void *put_thread(void *a) { (void)a; for (unsigned n = 0; !__atomic_load_n(&stop, __ATOMIC_ACQUIRE); n++) {
+    take(); usleep(500); if (n % 7 == 6) fail(); else put_win_close(1, 0); } return NULL; }
+int main(void) {
+    uint8_t out[CS]; ent.data = body; ent.len = CS; ent.base_gen = 4;
+    /* a part of the chunk is held; its PUT fails: the fetched base with those bytes over it */
+    store(9, CS / 4); take(); fail(); rd(out); assert(out[0] == 9 && out[CS / 4 - 1] == 9 && out[CS / 4] == 1);
+    /* another flusher takes the entry again before the second look */
+    take(); memset(out, 0, CS); assert(efs_dcache_copy(1, 0, 0, out, CS)); memset(out, 1, CS);
+    efs_dcache_overlay(1, 0, out, CS); assert(out[0] == 9 && out[CS / 4] == 1); put_win_close(1, 0);
+    /* reader, writer and PUT threads on the one entry: never an error, never a torn or unwritten byte */
+    for (int part = 0; part < 2; part++) {
+        const uint32_t n = part ? CS / 4 : CS;
+        pthread_t w, p; stop = 0; store(2, n);
+        assert(!pthread_create(&w, NULL, writer_thread, (void *)(uintptr_t)n) && !pthread_create(&p, NULL, put_thread, NULL));
+        for (int k = 0; k < 300; k++) { rd(out); assert(out[0] >= 2);
+            for (uint32_t i = 1; i < CS; i++) assert(out[i] == (i < n ? out[0] : 1)); }
+        __atomic_store_n(&stop, 1, __ATOMIC_RELEASE); pthread_join(w, NULL); pthread_join(p, NULL);
+    }
+    puts("K473 one entry, failed PUT and reader/writer/PUT threads: PASS");
+    return 0;
+}
+'''
+with tempfile.TemporaryDirectory(prefix='efs-k473e-') as d:
+    tmp = Path(d)
+    (tmp / 't.c').write_text(entry)
+    inc = ['-I' + str(root / p) for p in ('include', 'src/common', 'src/client', 'deps/blake3')]
+    subprocess.run(shlex.split(os.environ.get('CC', 'cc')) + cflags() +
+                   ['-std=gnu11', '-D_GNU_SOURCE', '-pthread', '-Wall', '-Wno-unused-function', '-Werror'] + inc +
+                   [str(tmp / 't.c'), str(root / 'src/client/put_window.c'), str(root / 'src/client/progress.c'),
+                    '-o', str(tmp / 't')], check=True)
+    subprocess.run(wrap() + [str(tmp / 't')], check=True, timeout=60)
 
 with tempfile.TemporaryDirectory(prefix='efs-k473-') as d:
     tmp = Path(d)
@@ -141,10 +228,11 @@ fetch = r'''
 #include <time.h>
 struct efs_client g_client;
 static __thread int t_reader_fetch;
+static int land_in_pull;
 uint64_t efs_net_deadline_ms(void){return 0;}
 void efs_buf_pressure_progress(void){}
 int efs_export_get_chunk(struct efs_export*e,efs_ino_t i,uint32_t c,struct efs_chunk_entry*o){(void)e;(void)i;(void)c;(void)o;return -1;}
-int efs_client_pull_chunks_range_absent(efs_ino_t i,uint32_t a,uint32_t b,uint8_t*absent){(void)i;(void)a;(void)b;*absent=1;return EFS_OK;}
+int efs_client_pull_chunks_range_absent(efs_ino_t i,uint32_t a,uint32_t b,uint8_t*absent){(void)b;*absent=1;if(land_in_pull)put_win_close(i,a);return EFS_OK;}
 static int fetch_published_once(efs_ino_t i,uint32_t c,uint8_t*b,uint32_t n,struct efs_chunk_entry*o,int*h){(void)i;(void)c;(void)b;(void)n;(void)o;(void)h;return EFS_ERR_NOT_FOUND;}
 ''' + fn(read, 'int efs_client_fetch_published_chunk_obs(') + r'''
 int main(void){
@@ -155,7 +243,8 @@ int main(void){
  int ok=rc==EFS_ERR_NOT_FOUND&&b[0]==7;
  printf("K473 a reader's absent beside an open window is not zeros: %s (rc=%d, byte %d)\n",ok?"PASS":"FAIL",rc,b[0]);
  t_reader_fetch=0;assert(!efs_client_fetch_published_chunk_obs(1,0,b,8,NULL,NULL)&&!b[0]); /* a flusher's merge base: unchanged */
- put_win_close(1,0);
+ t_reader_fetch=1;land_in_pull=1;memset(b,7,8);assert(efs_client_fetch_published_chunk_obs(1,0,b,8,NULL,NULL)==EFS_ERR_NOT_FOUND&&b[0]==7); /* landed while asked */
+ land_in_pull=0;
  t_reader_fetch=1;memset(b,7,8);assert(!efs_client_fetch_published_chunk_obs(1,0,b,8,NULL,NULL)&&!b[0]); /* no window: a hole */
  return !ok;
 }

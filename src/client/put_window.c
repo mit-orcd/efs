@@ -61,6 +61,14 @@ int put_win_is_owned(efs_ino_t ino, uint32_t ci, uint64_t seq)
     return owned;
 }
 
+/* K473: the newest window opened per bucket, kept after it closed. A shared bucket only says "yes" too often. */
+static uint64_t put_win_last[256];
+
+static unsigned put_win_bucket(efs_ino_t ino, uint32_t ci)
+{
+    return (unsigned)(ino * 31u + ci) % 256u;
+}
+
 int put_win_open(efs_ino_t ino, uint32_t ci, uint64_t seq)
 {
     struct put_win *w = calloc(1, sizeof(*w));
@@ -72,6 +80,7 @@ int put_win_open(efs_ino_t ino, uint32_t ci, uint64_t seq)
     w->owned = put_win_own;
     pthread_mutex_lock(&put_win_mu);
     w->order = ++put_win_order;
+    put_win_last[put_win_bucket(ino, ci)] = w->order;
     if (efs_wait_record())
         efs_watch_set(&w->watch, efs_wait_record(), &put_win_cv);
     *put_wins_end = w;
@@ -230,6 +239,14 @@ int put_win_wait_ci_mark(efs_ino_t ino, uint32_t ci, uint64_t entry, unsigned ma
 int put_win_wait_ci_open(efs_ino_t ino, uint32_t ci, unsigned max_ms)
 {
     return put_win_wait_ci_mark(ino, ci, put_win_mark(), max_ms);
+}
+
+int put_win_opened_since(efs_ino_t ino, uint32_t ci, uint64_t mark)
+{
+    pthread_mutex_lock(&put_win_mu);
+    const int since = put_win_last[put_win_bucket(ino, ci)] > mark;
+    pthread_mutex_unlock(&put_win_mu);
+    return since;
 }
 
 int put_win_open_in(efs_ino_t ino, uint32_t ci0, uint32_t ci_last)

@@ -1,6 +1,7 @@
 #include "efs/metrics.h"
 #include "client_internal.h"
 #include "put_window.h"
+#include "progress.h"
 #include "read_peer_order.h"
 #include "efs/protocol.h"
 #include "efs/network.h"
@@ -758,6 +759,29 @@ static int fetch_published_once(efs_ino_t ino, uint32_t ci, uint8_t *buf,
                                 int *have_obs);
 /* Set around a read()'s own fetch. A flusher's merge base runs with its own window of the chunk open. */
 static __thread int t_reader_fetch;
+/* K473: when this read() first lost a fetch since the mapping last moved; 0 none. */
+static __thread uint64_t t_lost_since;
+
+/* One read() call: a line and a count when it took more than 8 s in all (K473: its rounds have no total limit). */
+struct read_timing {
+    efs_ino_t ino;
+    uint64_t began_ms;
+    unsigned rounds;
+};
+
+static void read_timing_end(struct read_timing *t)
+{
+    static uint64_t slow;
+    const uint64_t ms = efs_wait_now_ms() - t->began_ms;
+
+    if (ms <= 8000u)
+        return;
+    fprintf(stderr, "efs: read slow ino=%llu ms=%llu rounds=%u slow_reads=%llu\n", (unsigned long long)t->ino,
+            (unsigned long long)ms, t->rounds, (unsigned long long)__atomic_add_fetch(&slow, 1, __ATOMIC_RELAXED));
+}
+
+#define READ_TIMED(ino) \
+    struct read_timing timing __attribute__((cleanup(read_timing_end))) = {(ino), efs_wait_now_ms(), 0}
 
 /* A fold or a CAS supersedes the chunk's base and every span it observed,
  * and the reaper deletes those objects within a second of the apply (L7,
@@ -816,12 +840,14 @@ int efs_client_fetch_published_chunk_obs(efs_ino_t ino, uint32_t ci,
         pthread_mutex_lock(&g_client.idx_mu);
         hb = (efs_export_get_chunk(&g_client.export, ino, ci, &b) == 0);
         pthread_mutex_unlock(&g_client.idx_mu);
+        /* Asked first: a PUT that lands during the pull has closed its window by the time the reply is read. */
+        const int putting = t_reader_fetch && put_win_open_in(ino, ci, ci);
         prc = efs_client_pull_chunks_range_absent(ino, ci, ci + 1, &absent);
         if (prc != EFS_OK)
             return prc;
         if (absent & 1u) {
             /* K473: no row yet, and this mount's PUT of the chunk is in flight: not a hole, the reader tries again. */
-            if (t_reader_fetch && put_win_open_in(ino, ci, ci))
+            if (putting || (t_reader_fetch && put_win_open_in(ino, ci, ci)))
                 return EFS_ERR_NOT_FOUND;
             /* A peer truncate can delete the published row while the local
              * table retains its old base/spans (or an unreported PUT).
@@ -1856,6 +1882,8 @@ static void chunk_get_local(struct chunk_get_job *job, const uint8_t *aside, uin
         efs_rdcache_invalidate(job->ino, job->ci);
         job->have_ce = 1;
     }
+    /* K473: before the row is looked at, as a PUT sets the row and then closes its window. */
+    const int putting = !job->have_ce && !job->owned && put_win_open_in(job->ino, job->ci, job->ci);
     if (!job->have_ce) {
         /* have_ce was snapshotted by the reader thread before this worker
          * ran. A concurrent flush commits the chunk (dcache_put_now sets the
@@ -1868,6 +1896,12 @@ static void chunk_get_local(struct chunk_get_job *job, const uint8_t *aside, uin
                                  NULL) == EFS_OK)
             job->have_ce = 1;
         pthread_mutex_unlock(&g_client.idx_mu);
+    }
+    if (!job->have_ce && putting) { /* no row yet: not a hole, the reader tries again */
+        job->rc = EFS_ERR_NOT_FOUND;
+        if (acq == 1)
+            rdcache_cancel(job->ino, job->ci);
+        return NULL;
     }
     if (!job->have_ce) {
         /* A hole inside the file: no row after the batch's layout pull.
@@ -2802,16 +2836,27 @@ static int read_wait_misses(efs_ino_t ino, uint64_t offset, size_t size)
 }
 
 /* K473: a fetch that finds no object beside this mount's PUT (the map names it before it lands), or under a map that
- * moved, is not an answer. 1 read again, 0 the error stands, else the wait's error. */
-static int read_lost_fetch(efs_ino_t ino, uint32_t ci, int rc, uint64_t key)
+ * moved, is not an answer. 1 read again, 0 the error stands (also after 8 s of losses with nothing moved), else the
+ * wait's error. */
+static int read_lost_fetch(efs_ino_t ino, uint32_t ci, int rc, uint64_t key, uint64_t mark)
 {
     if (rc != EFS_ERR_NOT_FOUND && rc != EFS_ERR_DECODE && rc != EFS_ERR_CHECKSUM && rc != EFS_ERR_IO)
         return 0;
-    if (put_win_open_in(ino, ci, ci)) {
+    const int moved = rdcache_map_gen(ino, ci) != key, open = put_win_open_in(ino, ci, ci);
+    /* No object, and a window opened since the look: that PUT may have named it and be gone again. */
+    if (!moved && !open && !(rc == EFS_ERR_NOT_FOUND && (!key || put_win_opened_since(ino, ci, mark))))
+        return 0;
+    const uint64_t now = efs_wait_now_ms();
+    if (moved || !t_lost_since)
+        t_lost_since = now;
+    else if (now - t_lost_since >= 8000u)
+        return 0;
+    if (open) {
         int w = put_win_wait_ci_mark(ino, ci, put_win_mark(), 8000u);
-        return w < 0 ? w : 1;
+        if (w < 0)
+            return w;
     }
-    return rdcache_map_gen(ino, ci) != key;
+    return 1;
 }
 
 /* A round's *moved: 1 the reply was stale (READ_SNAPSHOT_ROUNDS of them end the read), READ_CHANGED the file or its
@@ -3124,6 +3169,7 @@ static int client_read_run(efs_ino_t ino, uint64_t offset, size_t size, char *bu
          * through rdcache_acquire. */
         maybe_prefetch(want_pf, ino, batch_pos, file_size);
         /* Whole chunks: that is what a job asks the cache for. */
+        const uint64_t mark = put_win_mark();
         int wrc = read_wait_misses(ino, (uint64_t)jobs[0].ci * chunk_size, (size_t)batch * chunk_size);
         uint64_t keys[EFS_WRITE_PIPELINE];
         for (uint32_t i = 0; i < batch; i++)
@@ -3142,7 +3188,7 @@ static int client_read_run(efs_ino_t ino, uint64_t offset, size_t size, char *bu
 
         for (uint32_t i = 0; i < batch; i++) {
             if (jobs[i].rc != EFS_OK) {
-                int again = read_lost_fetch(ino, jobs[i].ci, jobs[i].rc, keys[i]);
+                int again = read_lost_fetch(ino, jobs[i].ci, jobs[i].rc, keys[i], mark);
                 for (uint32_t j = i; j < batch; j++)
                     if (!jobs[j].ext)
                         efs_buf_free(jobs[j].chunk, chunk_size);
@@ -3291,7 +3337,7 @@ static int shared_read_round(efs_ino_t ino, uint64_t offset, size_t size, char *
         rc = shared_maps(ino, before.generation, first + i, n, again);
         for (uint32_t j = 0; rc == EFS_OK && j < n; ++j)
             if (efs_chunk_read_key(&again[j]) != efs_chunk_read_key(&maps[i+j]))
-                *moved = READ_CHANGED;
+                *moved = 1;
         free(again);
         i += n;
     }
@@ -3344,7 +3390,7 @@ static int shared_read_round(efs_ino_t ino, uint64_t offset, size_t size, char *
                     rc = probe;
                 else if (current.ino != jobs[j].map->ino ||
                          efs_chunk_read_key(&current) != efs_chunk_read_key(jobs[j].map)) {
-                    *moved = READ_CHANGED;
+                    *moved = 1;
                     rc = EFS_OK;
                 }
             }
@@ -3399,7 +3445,10 @@ int efs_client_read(efs_ino_t ino, uint64_t offset, size_t size, char *buf, size
     EFS_METRIC_SCOPE(EM_READ);
     int asked = 0;
     int shared = ino == efs_client_strict_ino;
+    READ_TIMED(ino);
+    t_lost_since = 0;
     for (unsigned round = 0; round < READ_SNAPSHOT_ROUNDS;) {
+        timing.rounds++;
         int moved = 0;
         int rc = shared ? shared_read_round(ino, offset, size, buf, out_len, &moved) :
                           client_read_run(ino, offset, size, buf, out_len, &moved, NULL);
@@ -3447,7 +3496,10 @@ int efs_client_read_open(efs_ino_t ino, uint64_t offset, size_t size,
      * retained mapping of another mount's earlier publication. */
     if (ino == efs_client_strict_ino)
         return efs_client_read(ino, offset, size, buf, out_len);
+    READ_TIMED(ino);
+    t_lost_since = 0;
     for (unsigned round = 0; round < READ_SNAPSHOT_ROUNDS;) {
+        timing.rounds++;
         struct efs_inode inode;
         int leased, moved = 0;
         int rc = read_open_view(ino, offset, size, &inode, &leased);

@@ -109,6 +109,8 @@ void put_win_failed(efs_ino_t ino, uint32_t ci);
 int put_win_wait_ci_open(efs_ino_t ino, uint32_t ci, unsigned max_ms);
 uint64_t put_win_mark(void);
 int put_win_wait_ci_mark(efs_ino_t ino, uint32_t ci, uint64_t mark, unsigned max_ms);
+/* 1 when a window of (ino, ci) was opened after a put_win_mark(), closed or not; may say 1 for another chunk. */
+int put_win_opened_since(efs_ino_t ino, uint32_t ci, uint64_t mark);
 /* 1 while a window of ino is open for a chunk in [ci0, ci_last]; never waits. */
 int put_win_open_in(efs_ino_t ino, uint32_t ci0, uint32_t ci_last);
 int put_win_wait_ci(efs_ino_t ino, uint32_t ci, unsigned max_ms);
