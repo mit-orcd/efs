@@ -13305,20 +13305,21 @@ static void host_snap_import_pass(struct efs_raft_host *h)
          * read only for a job that is still current. A cancelled one writes and reports nothing. */
         t0 = now_us_();
         rc = fd >= 0 && fsync(fd) == 0 ? EFS_OK : EFS_ERR_IO;
-        efs_telemetry_log(0, "raft-snap: import file flush group=%u rc=%d ms=%llu\n",
-                group, rc, (unsigned long long)((now_us_() - t0) / 1000));
         pthread_mutex_lock(&h->snap_mu);
-        if (h->g[gi].import_gen != gen || h->g[gi].import_state != SNAP_IMP_RUN || rc != EFS_OK) {
-            if (h->g[gi].import_gen == gen && h->g[gi].import_state == SNAP_IMP_RUN) {
-                h->g[gi].import_rc = rc;
-                h->g[gi].import_state = SNAP_IMP_FAIL;
-            }
-            pthread_mutex_unlock(&h->snap_mu);
+        int current = h->g[gi].import_gen == gen && h->g[gi].import_state == SNAP_IMP_RUN;
+        if (current && rc != EFS_OK) {
+            h->g[gi].import_rc = rc;
+            h->g[gi].import_state = SNAP_IMP_FAIL;
+        }
+        pthread_mutex_unlock(&h->snap_mu);
+        if (current)
+            efs_telemetry_log(0, "raft-snap: import file flush group=%u incl=%llu rc=%d ms=%llu\n",
+                    group, (unsigned long long)incl, rc, (unsigned long long)((now_us_() - t0) / 1000));
+        if (!current || rc != EFS_OK) {
             if (fd >= 0)
                 close(fd);
             continue;
         }
-        pthread_mutex_unlock(&h->snap_mu);
         snprintf(path, sizeof(path), "/proc/self/fd/%d", fd); /* never by name: a later image may own it */
         __atomic_store_n(&h->g[gi].import_block, 1, __ATOMIC_RELEASE);
         /* Every raft apply runs under h->mu (the raft core has no lock of its
