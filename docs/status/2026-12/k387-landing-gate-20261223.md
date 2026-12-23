@@ -1,0 +1,116 @@
+# K387 with K484 and K502's first half: landing runs (Dec 23)
+
+Items: [K387](../k/K387.md), [K484](../k/K484.md), [K502](../k/K502.md); 1.0.1 freeze row 7. Session hunt-k427.
+
+**Verdict: one red of K387's own, to be ruled.** `k36_recovery` under ThreadSanitizer: @K36@. Everything else run here passed
+or is named below.
+
+## What ran
+
+- Head `434bd8121c8b` (`claude/trial-k387-k484-k500`), base `9f247620a` (the joined K500 tree). `devel`'s `src` and
+  `include` equalled the base's when checked. Trees of head: `src` `38a51b5c4b5a`, `include` `06cfa6ad1a26`; the figures
+  count for a landing only while these are what lands.
+- Head differs from base in `src/client` and `include/efs/network.h` only: both arms run the same daemon source.
+- ORCD, private clusters of three members on one host, loopback TCP, private libfuse 3.18.3, stores under
+  `/data1/efs/runs/k387land`, gcc build. fstor007: `make -i test`, sanitizer lists. node9901: cells and measures. Both hosts
+  were shared with other sessions.
+
+## make -i test (fstor007, head then base)
+
+888 commands on base, 904 on head, no count unexplained. Not passed on both: `test_cluster_stop.py`,
+`test_rdma_memcheck.py` (NOTRUN: no cluster scripts, no valgrind header); base also `test_sparse_metadata.py` (NOTRUN, no
+huge page). One red on head only: `test_node_probe_exchange.py short_read`, once.
+
+That red is a race that base has too: the background probe can answer between `efs_client_node_reprobe()` returning and
+`efs_client_nodes_wait_answer()` looking, and the read then gives up on a member that has just answered. With a 100 ms delay
+at the top of `efs_client_nodes_wait_answer` the case fails 5 of 5 on head and on base; without it 0 of 340 on each. Not
+caused here; no row yet.
+
+## Sanitizer lists (fstor007, head)
+
+- AddressSanitizer: 174 run, 0 failed.
+- ThreadSanitizer: 166 run, 2 failed: `tsan_tsd_destructor` (NOTRUN, the toolchain cannot show its case) and
+  `k36_recovery`, below.
+- 16 entries are new on each list against base, all from K387: eleven `waiter_cut_dial_closed*`, `waiter_cut_full_flush`,
+  `k387_oneshot`, `put_retry_two_full`, `put_retry_two_full_held`, `put_retry_one_down_one_full`.
+- `k106_accept_starved` under ThreadSanitizer (freeze page: ten of ten once K387 is in): @K106@.
+
+## The red: k36_recovery
+
+@K36@. It fails at `node 3 did not refuse one` (`tests/test_k36_recovery.py`).
+
+In both failing mount logs read: node 3 restarts, a dial of mount A is reset, the mount records `node-full: node=3`, and
+`node-full-ended: node=3` comes about 2 s later, after the `fsync()` under test. By source (`src/client/node_cache.c`,
+checkout): a call to a member recorded full with no connection held gets no connection at once; the same call starts the
+probe that ends the state. So the first call after an idle spell is refused although the member is up.
+
+In POSIX terms: `fsync()` returns 0 with the stripe durable on two of three members and marked for rebuild. The third
+copy is not counted, so nothing is lost; one proof is skipped, the rebuild rewrites a fragment, and the test's refusal of
+a damaged copy is not exercised. No code was changed for it.
+
+## Member cells (node9901, three rounds, arms alternating): 18 of 18 rc 0
+
+Frozen = `K106_HOLD=60 K106_META=1 K106_TRUNC=1`; killed = the same load, member killed instead of stopped, hold 20 s;
+stalled = `test_k109_stalled_member_unmount.py`. No operation failed, no down mark, no away line in any frozen or killed run.
+`truncate()` and `fallocate()` ran in every frozen run (7,500 to 9,000 of each). Each frozen run cut waiters once
+(`node-waiter-cut: node=3`).
+
+Degraded acknowledgements at unmount (`no-spare`; every other reason 0), longest operation:
+
+| Round | frozen head | frozen base | killed head | killed base |
+|---|---|---|---|---|
+| 1 | 13,178; 5.6 s | 15,384; 5.6 s | 11,092; 1.3 s | 8,674; 6.7 s |
+| 2 | 14,962; 7.1 s | 12,642; 7.1 s | 11,231; 1.3 s | 7,809; 7.5 s |
+| 3 | 12,552; 5.6 s | 14,557; 5.6 s | 10,679; 1.3 s | 10,286; 1.3 s |
+
+K510's `K106_TRUNC` (`ae5a02d6d1`) together with `K106_META` gets `ENOENT` from every `truncate()` and `fallocate()`: the
+metadata calls rename and unlink the file first. These runs used a copy with the two calls swapped.
+
+## 12 mounts at one connection (node9901)
+
+`scripts/evidence/k387/twelve_conn_cell.py`: each mount reaches each member through its own proxy, which after 40 s idle
+allows one connection; all 12 `write()` 4 MiB and `fsync()` at once, then keep the file open 10 s.
+
+| Arm | `write()`+`fsync()` | Delegation asks/s, all mounts | Member CPU, % of one core | Degraded, down marks |
+|---|---|---|---|---|
+| head, 1 connection, 3 runs | 0.23 to 0.96 s, no error | 239 to 240, none parked | 3.3 to 3.7 / 1.0 / 1.0 | 0, 0 |
+| head, no limit, 1 run | 0.42 to 0.45 s, no error | 26, parked | 0.8 / 0.9 / 0.7 | 0, 0 |
+| base, 1 connection, 1 run | `EIO` on 12 of 12 after 61 to 121 s | 2.5 | 0.6 / 0.5 / 0.5 | no totals printed, 0 |
+
+The member at 3.3 to 3.7 % led both metadata groups; in the no-limit run the two leaders were on two members.
+
+## Restart measure (node9901, 12 mounts, connection limit 128, member 3 restarted under load)
+
+Both arms built with `EFS_SERVER_MAX_CONNS` 128 and one private client line per successful background probe. 4 writers a
+mount, 90 s after the member is back. Order: base, head, head, base, base, head.
+
+| Run | Writer calls | Failed | Stores on two for member 3 after it listens: before / after that mount's first probe |
+|---|---|---|---|
+| head 1 | 86,440 | 0 | 0 / 0 |
+| head 2 | 90,630 | 0 | 0 / 0 |
+| head 3 | 79,290 | 0 | 1,123 / 0 (last at 3.5 s) |
+| base 1 | 10,231 | 188 `EIO` | 123 / 1,316 (last at 91 s) |
+| base 2 | 7,495 | 208 `EIO` | 159 / 1,526 (last at 94 s) |
+| base 3 | 8,065 | 200 `EIO` | 197 / 923 (last at 94 s) |
+
+Base's failed calls: `fsync()` 546, `close()` 46, `write()` 3, `open()` 1. No down mark in any run. Longest call: head 3.7
+to 15.6 s, base 14.3 to 31.6 s. head 1's cell counted 4 stores on two after the restart, where the per-mount log read finds 0:
+the two count from different instants (member started, member listening).
+
+## Reproduce
+
+Build both commits in their own trees with `make all tests/faults/efsd` (and `tests/faults/fullwait-client`,
+`tests/live/k201_committed_read` for the lists). The drivers are in `scripts/evidence/k387/landing/`; `env.sh` names the
+tree and store paths, change them there and at the top of each script. All run from a screen under a tracker hold.
+
+- Lists: `. env.sh; arm head; make -i test`, then `scripts/test_compare.py BASE.log HEAD.log`;
+  `tests/sanitizer_check.sh asan|tsan`; `k36.sh`; `k106.sh`.
+- Cells: `python3 scripts/evidence/k387/landing/make_cells.py` in each tree, then `bash cells.sh`.
+- One connection: `bash conn12.sh` (base needs `tests/k387_conn_cell.py` and `tests/test_k484_mount_full.py` copied in).
+- Restart: `bash rtpatch.sh TREE` on a copy of each tree, rebuild, `bash rt.sh`, then `python3 rtsum.py`.
+
+Kept: `/data1/efs/runs/k387land` on fstor007 (`head`, `base`, `tmp`) and on node9901 (`cells*`, `conn12`, `rt*`). Source
+trees under `~/orcd/scratch/efs/`: `434bd8121c-k387`, `9f247620a-k387base`, `434bd8121c-rt2`, `9f247620a-rt2`, and the two
+partial uploads `*-k387rt`.
+
+Not run: RDMA, POSIX suites (the 1.0.1 gate's), a `make -i test` on a later `devel`.
