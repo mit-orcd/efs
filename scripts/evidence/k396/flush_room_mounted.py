@@ -1,0 +1,108 @@
+#!/usr/bin/env python3
+"""K396 flush room wait on a mount: 3 loopback members, one small-pool client. Linux, EFS_FAULTS=1 build.
+
+  python3 flush_room_mounted.py --tree T --out DIR --work /data1/NN/RUN --mount /tmp/efs/mounts/RUN --port-base 19100
+
+Phases, one cluster and one client:
+  clean    16 writers (the K170 shapes), no fault: every call succeeds, every byte reads back after a remount.
+  pulse    the same with EFS_FAULT_DRAIN_FILE held 2 s of every 5 s (flushes wait for room): the same checks.
+  refused  one file written and fsync()ed while every member answers fragment PUTs BUSY
+           (EFS_FAULT_PUT_BUSY_FILE) and the drain pulses go on: fsync() must end with an error, not run on.
+The tree holds .commit. Bound the whole run from outside: timeout -k 15 900.
+"""
+import argparse, errno, importlib.util, json, os, shutil, sys, threading, time
+from pathlib import Path
+
+p = argparse.ArgumentParser()
+for k in ('tree', 'out', 'work', 'mount'):
+    p.add_argument('--' + k, required=True)
+p.add_argument('--port-base', type=int, required=True)
+a = p.parse_args()
+tree, out = Path(a.tree).resolve(), Path(a.out)
+sys.path.insert(0, str(tree / 'scripts/evidence/ior'))
+import ior_scaling as H
+
+spec = importlib.util.spec_from_file_location('k170', tree / 'scripts/evidence/k170/open_flush_mounted.py')
+K = importlib.util.module_from_spec(spec)
+sys.modules['k170'] = K
+spec.loader.exec_module(K)
+MIB = 1 << 20
+out.mkdir(parents=True)
+drain, busy = out / 'drain.marker', out / 'busy.marker'
+cell = H.Cell(argparse.Namespace(
+    tree=str(tree), work=a.work, mounts=1, port_base=a.port_base, quota='200G', rdma_dev=None, efsd_arg=None,
+    start_deadline=60, set_env=[f'EFS_DCACHE_HARD_BYTES={128 * MIB}', f'EFS_DCACHE_DRAIN_BYTES={32 * MIB}',
+                                'EFS_DCACHE_TRACE=1', f'EFS_FAULT_DRAIN_FILE={drain}',
+                                f'EFS_FAULT_PUT_BUSY_FILE={busy}']), 3, out)
+cell.mnts = [Path(a.mount) / 'mnt0']  # the host's mount_root, not under the store directory
+Path(a.mount).mkdir(parents=True)
+res = {'commit': (tree / '.commit').read_text().strip()}
+
+
+def phase(name, pulse):
+    d = cell.mnts[0] / name
+    d.mkdir()
+    logs = out / name
+    logs.mkdir()
+    w = K.run_writers(d, logs, 4, pulse=pulse, marker=drain)
+    r = {'tally': K.tally(w), 'timed_out': w['timed_out'], 'wall_s': w['wall_s'], 'pulses': w['pulses']}
+    if cell.unmount():
+        raise RuntimeError('unmount before the read-back failed')
+    cell.mount()
+    r['readback'] = K.read_back(d, w['ranks'])
+    return r
+
+
+def refused():
+    path, stop, r = cell.mnts[0] / 'refused.bin', threading.Event(), {}
+
+    def pulses():
+        while not stop.wait(3):
+            drain.write_text('k396')
+            stop.wait(2)
+            drain.unlink()
+
+    def call(name, fn):
+        t = time.monotonic()
+        try:
+            fn()
+            err = None
+        except OSError as e:
+            err = errno.errorcode.get(e.errno, str(e.errno))
+        r[name] = {'errno': err, 's': round(time.monotonic() - t, 1)}
+
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT, 0o644)
+    busy.write_text('k396')
+    th = threading.Thread(target=pulses, daemon=True)
+    th.start()
+    try:
+        call('write', lambda: [os.pwrite(fd, b'r' * (MIB - 8192), 4096 + i * (MIB - 8192)) for i in range(96)])
+        call('fsync', lambda: os.fsync(fd))
+        call('close', lambda: os.close(fd))
+    finally:
+        stop.set()
+        th.join(10)
+        busy.unlink()
+    return r
+
+
+try:
+    cell.start()
+    cell.mount()
+    res['clean'] = phase('clean', None)
+    res['pulse'] = phase('pulse', (2.0, 3.0))
+    res['refused'] = refused()
+except BaseException as e:
+    res['error'] = f'{type(e).__name__}: {e}'
+finally:
+    for m in (drain, busy):
+        if m.exists():
+            m.unlink()
+    res['members_alive_at_end'] = [q.poll() is None for q in cell.procs]
+    res['unmount_rc'] = cell.unmount()
+    res['efsd_rc'] = cell.stop()
+    res['cleanup_errors'] = cell.cleanup_errors
+    for lg in cell.work.glob('*.log'):
+        shutil.copy(lg, out / lg.name)
+    (out / 'result.json').write_text(json.dumps(res, indent=1))
+    print(json.dumps(res, indent=1))
