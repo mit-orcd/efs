@@ -44,3 +44,4 @@ static inline int fake_stalled(void)
 static __attribute__((unused)) void efs_wait_scope_enter(struct efs_wait_scope *s, uint64_t end) { (void)s; if (end) fake_end = end; }
 static __attribute__((unused)) void efs_wait_scope_leave(struct efs_wait_scope *s) { (void)s; fake_end = 0; }
 #endif
+#define efs_client_conn_given_up(n, c) 0 /* K465: no kill in these harnesses */

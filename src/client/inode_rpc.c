@@ -1416,6 +1416,8 @@ static int rpc_send_recv_shard_once(uint32_t shard, uint8_t type, const void *re
             free(payload);
             rpc_tl_lost++;
             unheard = 1;
+            if (efs_client_conn_given_up(nid, conn))
+                goto exhausted;
             efs_client_conn_drop(nid, conn);
             if (read_route && nid && nid <= 64)
                 failed_read_hints |= 1ull << (nid - 1);

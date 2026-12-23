@@ -331,6 +331,7 @@ int efs_wait_interrupted(void);
 /* The calling operation's waits can be ended by a kill from now on (on), or no longer (0). Only such a call's
  * append-lock wait follows the file (efs_file_stored): a wait others can prolong must be killable. */
 void efs_wait_killable(int on);
+int efs_wait_watched(void); /* this call has that watch now */
 /* Any thread: data of ino was stored now: a fragment PUT acknowledged, or a REPORT record applied. Nothing else:
  * not a send, a lookup, a retry or a refusal. */
 void efs_file_stored(efs_ino_t ino);

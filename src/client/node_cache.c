@@ -1247,6 +1247,16 @@ void efs_client_conn_drop(efs_node_id_t node_id, struct efs_conn *conn)
  * its declaration, so those recv calls fail and take the callers' existing retry. The waiter's own deadline still
  * ends the wait as before. Over RDMA (K205) conn->fd is the control socket: it carries no reply, and shutting it
  * down retires the conn, so the same cut ends the owner's wait. */
+/* K465: after a failed receive: 1 if the caller was killed, so the reply was not waited for. The conn alone goes;
+ * the member did nothing wrong. */
+int efs_client_conn_given_up(efs_node_id_t node_id, struct efs_conn *conn)
+{
+    if (!efs_wait_watched() || !efs_wait_cancelled())
+        return 0;
+    efs_client_conn_drop_one(node_id, conn);
+    return 1;
+}
+
 void efs_client_conn_await_reply(efs_node_id_t node_id, struct efs_conn *conn)
 {
     int idx = node_index_for_id(node_id);
@@ -1277,6 +1287,16 @@ void efs_client_conn_await_reply(efs_node_id_t node_id, struct efs_conn *conn)
         }
         if (!remaining)
             break;
+        /* K465: a SIGKILL ends the wait for a member that does not answer. The unread reply makes the conn unusable;
+         * nothing is held against the member. */
+        int watched = efs_wait_watched();
+        if (watched && efs_wait_cancelled()) {
+            pthread_mutex_lock(&g_client.conn_lock[idx]);
+            shutdown(conn->fd, SHUT_RDWR);
+            g_client.conn_wait[idx][slot] = CONN_WAIT_CUT;
+            pthread_mutex_unlock(&g_client.conn_lock[idx]);
+            break;
+        }
         if (now - last >= EFS_NODE_PROBE_MS) {
             char host[64] = {0};
             uint16_t port;
@@ -1322,6 +1342,8 @@ void efs_client_conn_await_reply(efs_node_id_t node_id, struct efs_conn *conn)
             wait = start + bound - now;
         if (wait < 1)
             wait = 1;
+        if (watched && wait > 1000)
+            wait = 1000; /* K465: the next look for the kill; the probe and the bound keep their own times */
         struct pollfd pfd[2] = {{.fd = conn->fd, .events = POLLIN}, {.fd = -1, .events = POLLIN}};
         if (conn->rc) {
             /* Leave only on a whole reply or a retired conn: the completion fd also wakes for credits and parts

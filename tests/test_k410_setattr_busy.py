@@ -115,6 +115,7 @@ static struct efs_conn *raft_voter_conn_skip(uint32_t s, efs_node_id_t *n, efs_n
 static unsigned pool_drops, one_drops, cut_recv;
 static void efs_client_conn_drop(efs_node_id_t n, struct efs_conn *c) { (void)n; (void)c; pool_drops++; }
 static __attribute__((unused)) void efs_client_conn_drop_one(efs_node_id_t n, struct efs_conn *c) { (void)n; (void)c; one_drops++; }
+''' + fn((root / 'src/client/node_cache.c').read_text(), 'int efs_client_conn_given_up(') + r'''
 static void efs_client_conn_release(efs_node_id_t n, struct efs_conn *c) { (void)n; (void)c; }
 static void efs_client_conn_await_reply(efs_node_id_t n, struct efs_conn *c) { (void)n; (void)c; }
 static void efs_client_node_note_ok(efs_node_id_t n) { (void)n; }
