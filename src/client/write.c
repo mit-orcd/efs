@@ -7702,15 +7702,6 @@ static int dcache_range_covered(const struct dcache_ent *e, uint32_t off,
     return off + len <= e->len && dcache_run(e->own, off + len, off, &a, &n) && a == off && n == len;
 }
 
-/* Local chunk-map generation for (ino,ci); 0 = no mapping. Read BEFORE
- * taking the slot's dcache_mu (idx_mu is never taken under dcache_mu). */
-static uint64_t export_chunk_gen_of(efs_ino_t ino, uint32_t ci)
-{
-    struct efs_chunk_entry ce;
-
-    return export_chunk_copy(ino, ci, &ce) == 0 ? ce.generation : 0;
-}
-
 /* Slot data this client has written but not yet published: the flush
  * clears `dirty` when it snapshots and holds the pin until the PUT lands. */
 static int dcache_unpublished(const struct dcache_ent *e)

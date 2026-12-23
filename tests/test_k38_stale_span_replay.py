@@ -30,6 +30,7 @@ import os, re, shlex, subprocess, tempfile
 root = Path(__file__).resolve().parents[1]
 src = Path(os.environ.get('K38_WRITE_SOURCE', root/'src/client/write.c')).read_text()
 SENT = 'struct stale_sent {' in src  # the classifier takes the round's sent records
+LABEL = '(e).body_gen=(g)' if 'uint64_t body_gen;' in src else '(void)0'  # K500's label, absent before it
 
 
 def fn(name, optional=False):
@@ -388,23 +389,25 @@ int main(void)
    }
    assert(put_end==600&&put_bg==NEW_BASE);
    /* K500: the record of the cut image goes on that PUT's base, whatever the entry says by then */
-   struct efs_chunk_rec r={.ino=INO,.chunk_index=CI,.base_gen=999};uint64_t rs=0;
+   struct efs_chunk_rec r={.ino=INO,.chunk_index=CI,.base_gen=slot.base_gen};uint64_t rs=0; /* as the builder fills it */
    assert(report_fill_owned(INO,CI,&r,&rs,nodes)&&r.base_gen==NEW_BASE);
   }
   free(slot.data);
  }
  /* K500: the row is this mount's own committed object (row bytes 'P'), then a write() of 'F' over [550,700) is given
   * up from byte 600 on and the body is cut. What the replay stores there must be the row's bytes, not the cut's zeros. */
+ for(int cut=1;cut>=0;cut--){ /* cut=0, the control: an uncut body of that object is still copied whole */
  reset();slot.ino=INO;slot.ci=CI;slot.data=malloc(LEN);memset(slot.data,'P',LEN);slot.len=LEN;slot.have_base=1;
- slot.base_gen=NEW_BASE;slot.object_gen=slot.committed_object=slot.body_gen=NEW_BASE;
+ slot.base_gen=NEW_BASE;slot.object_gen=slot.committed_object=NEW_BASE;BODY_LABEL(slot,NEW_BASE);
  slot.object_seq=slot.committed_seq=slot.snap_seq=5;
- memset((uint8_t *)slot.data+550,'F',150);own_set(&slot,550,150);slot.dirty=1;slot.wend=700;lost_byte=(uint64_t)CI*LEN+600;
- assert(dcache_replay_stale_ex_budgeted(INO,CI,0)==EFS_OK&&nput==1&&put_end==600);
+ memset((uint8_t *)slot.data+550,'F',150);own_set(&slot,550,150);slot.dirty=1;slot.wend=700;if(cut){lost_byte=(uint64_t)CI*LEN+600;}else{lost_byte=UINT64_MAX;((uint8_t *)slot.data)[10]='Q';}
+ assert(dcache_replay_stale_ex_budgeted(INO,CI,0)==EFS_OK&&nput==1&&put_end==(cut?600:700)&&put_bg==NEW_BASE);
  for(uint32_t i=0;i<LEN;i++){
-  int want=i>=550&&i<600?'F':'P';
-  if(put_img[i]!=want){fprintf(stderr,"K500 cut then replay: byte %u stored %d, the row has %d\n",i,put_img[i],want);exit(1);}
+  int want=i>=550&&i<(cut?600:700)?'F':!cut&&i==10?'Q':'P';
+  if(put_img[i]!=want){fprintf(stderr,"K500 cut=%d then replay: byte %u stored %d, wanted %d\n",cut,i,put_img[i],want);exit(1);}
  }
  free(slot.data);
+ }
  lost_byte=UINT64_MAX;
  /* K500, one mount's own chain: object 1 and, before its REPORT is answered, object 2 are PUT on one base. 1's answer
   * moves the entry's base; 2's record keeps its PUT's base, is refused and replayed. b: another mount's row lies on
@@ -429,8 +432,10 @@ int main(void)
   assert(nput==1&&put_bg==row.generation);
   if(fail){
    assert(rc!=EFS_OK);
-   struct efs_chunk_rec x={.ino=INO,.chunk_index=CI,.base_gen=slot.base_gen};uint64_t xs=0;
-   assert(!report_fill_owned(INO,CI,&x,&xs,nodes)||x.base_gen==OLD_BASE);
+   struct efs_chunk_rec x={.ino=INO,.chunk_index=CI};uint64_t xs=0;
+   int got=report_fill_owned(INO,CI,&x,&xs,nodes);
+   if(!got||x.base_gen!=OLD_BASE){ /* it keeps its own PUT's base, so it is refused again */
+    fprintf(stderr,"K500 failed replay PUT: object %llx named with base %llx\n",(unsigned long long)x.chunk_generation,(unsigned long long)x.base_gen);exit(1);}
   }else{
    assert(rc==EFS_OK);
    for(uint32_t i=200;i<300;i++)assert(put_img[i]=='Y');
@@ -556,7 +561,7 @@ if 'uint8_t stale_retry;' not in src:
     b=code.index(' puts("K38 STALE span',a)
     code=code[:a]+code[b:]
 with tempfile.TemporaryDirectory(prefix='efs-k38-replay-') as d:
-    p = Path(d)/'test.c'; p.write_text(code)
+    p = Path(d)/'test.c'; p.write_text('#define BODY_LABEL(e,g) %s\n' % LABEL + code)
     cmd = shlex.split(os.getenv('CC', 'cc'))+['-std=gnu11', '-g', '-O1', '-Wall', '-Wextra', '-Werror',
         '-Wno-unused-function', '-pthread', '-I'+str(root/'include'), '-I'+str(root/'src/client')]
     cmd += shlex.split(os.environ.get('WB_RUNTIME_CFLAGS', ''))
