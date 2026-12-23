@@ -1717,8 +1717,8 @@ int main(int argc, char **argv)
             __sync_fetch_and_sub(&g_live_conns, 1);
             close(fd);
             accept_starved_set(STARVED_CAP, "connection cap");
-            /* Over-cap: back off like EMFILE so a conn storm doesn't spin. */
-            usleep(10 * 1000);
+            /* No pause: the dial is taken off the queue, so nothing spins, and every dial behind it
+             * is waiting for its answer (at 10 ms each, 350 queued dials read as a silent member). */
             continue;
         }
 
