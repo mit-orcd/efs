@@ -1,6 +1,6 @@
 # D3 fragment-file storage cost · 2026-12-23
 
-K351 discovery, tracker #767. All six workload batches passed readback. The 4 KiB file batches added **52.004 bytes of allocated store space per logical byte written** across the three stores. The 16 MiB batches added **1.786 bytes per logical byte**. Every counted fragment file occupied 69,632 bytes (68 KiB) on XFS in both phases. Delete rate was NOTRUN. Normal mount shutdown returned exit code 3 and remains open.
+K351 discovery, tracker #767. All six workload batches passed readback. The 4 KiB file batches added **52.004 bytes of allocated store space per logical byte written** across the three stores. The 16 MiB batches added **1.786 bytes per logical byte**. Every counted fragment file occupied 69,632 bytes (68 KiB) on XFS in both phases. Delete rate was NOTRUN. Shutdown remains open. The corrected drain returned 0 with the mount and client still live.
 
 ## Configuration
 
@@ -34,6 +34,8 @@ The inventory was identical across the three stores at these checkpoints. Direct
 
 The three stores added 163,590,144 bytes in the small-file phase and 359,596,032 bytes in the large-file phase. The large-file increment uses the end of the small-file phase as its baseline.
 
+Each 4 KiB file contributed three 69,632-byte fragment files, one per store, for 208,896 fragment bytes (51× the logical size). Other measured store allocations brought the small-file phase to 52.004×. That phase added 1,647 directories per store for 768 small files, averaging 2.145 directories per small file per store. The [store path layout](../../../src/server/store.c) nests five inode shards and a chunk bucket under the export. Higher shard prefixes can be shared, while the terminal inode shard and chunk bucket contribute directories for distinct inodes.
+
 | Phase | Net fragments created per store per batch | Batch seconds, range (median) | Fragments/s per store, range (median) |
 |---|---:|---:|---:|
 | Small | 256 | 1.726–1.740 (1.726) | 147.17–148.34 (148.33) |
@@ -60,4 +62,6 @@ Use the tracker checkout script for shared cluster grants before ORCD access thr
 
 Delete rate is NOTRUN pending explicit authorization. The proposed operation is a timed unlink of only the workload-created files through the `fstor007` mount, followed by the same read-only counts in each store. Under the retained mount path, the exact sets are `small-1/file-0000` through `small-1/file-0255`, `small-2/file-0000` through `small-2/file-0255`, `small-3/file-0000` through `small-3/file-0255`, `large-1/file-0000` through `large-1/file-0003`, `large-2/file-0000` through `large-2/file-0003` and `large-3/file-0000` through `large-3/file-0003`. Direct store unlink is outside this procedure.
 
-After measurement, `efs-fuse --stop` returned 3 and reported a missing control socket at `/data1/efs/logs/d469e12e18bb/d3-767-a-01a2a43b/tmp/efs-control-92b87f491a39bdc1.sock`. The mount remained live. The three members and the two tracker holds were left in place pending coordination, and all evidence was retained. Tracker reply 5225 records the surprise.
+After measurement, the first `efs-fuse --stop` returned 3 while looking for the control socket in `/data1/efs/logs/d469e12e18bb/d3-767-a-01a2a43b/tmp`. Before the authorized second drain, PID 3251386 matched the expected binary and mount, the run's temporary directory was empty, and the foreground client had no `TMPDIR` in its environment. Its control socket was `/tmp/efs-control-92b87f491a39bdc1.sock`. Set the same `TMPDIR` inside the mounting screen command and in the stop invocation on follow-up runs.
+
+With `TMPDIR=/tmp`, `efs-fuse --stop` returned 0. After 30 seconds, the kernel mount and PID 3251386 were still present, the foreground client's return-code file was absent, and its log had no unmount line. The drain command's log was empty. The pre- and post-drain captures are `client-drain.log` and `client-after-drain.log` in the coordinator's evidence directory. Tracker replies 5225 and 5233 record the two outcomes. The three members and both holds remained in place pending disposition.
