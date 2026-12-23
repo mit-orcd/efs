@@ -12,6 +12,8 @@ The sections below record the reproducers as first run, red on devel 0ccae8d46, 
 
 When that flush ends without progress the caller sees, by source and not run: `write()` `EIO` (`ENOSPC` if the store is full), `write()` with `O_NONBLOCK` `EAGAIN`, `fsync()` and `close()` `EIO`, and `truncate()`, `ftruncate()`, `fallocate()` or `utimensat()` setting mtime `EBUSY`. The last group differs from Linux (D180) and is not fixed here.
 
+Host run, PASS (2026-12-22): head 9deeeae83a7e against devel b2385a447b7b on fcstor005 and fcstor006 (x86_64, RHEL 9.8, private libfuse 3.18.3, no mount), trees from `git archive`, run directories under `/data1/04` as `TMPDIR` and `EFS_STORE_ROOT`. `EFS_TEST_JOBS=8 make -i test`, two alternating rounds, `scripts/test_compare.py`: no difference; head adds the two K396 units; 2 NOTRUN on both (`test_cluster_stop.py`, `test_rdma_memcheck.py`). `EFS_SAN_ONLY=<bufpool/progress entries> make tsan-check`: 37 of 38 PASS, `tsan_tsd_destructor` NOTRUN on both. `make asan-check` likewise: 43 of 43 PASS on both.
+
 ## Invariant (D64, as the row states it)
 
 A call returns EIO only after 30 s in which no fragment it depends on was acknowledged and no wait of its own was granted.
