@@ -889,7 +889,13 @@ void ll_setlk(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi,
     int rc;
     t_req = req;
     ll_t0 = stats_now_ms();
-    rc = efs_fuse_setlk_ino(ino, fi, lock, sleep);
+    if (!sleep || lock->l_type == F_UNLCK) {
+        /* K518: a non-blocking lock or an unlock waits for an operation number as the request does (its end); F_SETLKW
+         * keeps its own wait */
+        LL_REQUEST(q);
+        rc = efs_fuse_setlk_ino(ino, fi, lock, sleep);
+    } else
+        rc = efs_fuse_setlk_ino(ino, fi, lock, sleep);
     t_req = NULL;
     fuse_reply_err(req, rc ? -rc : 0);
 }
