@@ -170,7 +170,7 @@ int main(void)
     {
         enum { FILES = 500 };
         static struct efs_chunk_rec many[2 * FILES + 6]; static uint64_t manyseq[2 * FILES + 6];
-        struct efs_unit_writer w;
+        struct efs_unit_writer w = {0};
         landed(0, 0xA); landed(1, 0xB); landed(10, 0xC); landed(11, 0xD);
         for (uint32_t f = 0; f < FILES; f++) {
             assert(efs_client_unit_begin(100 + f, 0, 2 * CS, &w) == EFS_OK);
@@ -203,7 +203,7 @@ int main(void)
     {
         enum { BIG = 832 };
         static struct efs_chunk_rec big[BIG + 2]; static uint64_t bigseq[BIG + 2];
-        struct efs_unit_writer w;
+        struct efs_unit_writer w = {0};
         free(sent); sent = NULL; ns = 0; free(held); held = NULL; nh = 0;
         for (uint32_t ci = 20; ci < 20 + BIG; ci++) { landed(ci, 0xE); big[ci - 20] = rec(5000, ci, 0xE); }
         landed(0, 0xA); landed(1, 0xB);
