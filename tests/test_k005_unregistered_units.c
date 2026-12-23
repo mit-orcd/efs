@@ -3,12 +3,17 @@
  * changed. The mounted cell (test_k005_fenced_mutations.py) covers FENCED
  * only; these cases put the unregistered epoch into setattr (chmod), utimens,
  * unlink and rmdir by name, the four entry points that take an opid request.
- * link and rename take no request at the apply entry (their session check is
- * above it, in the host), so no unit here drives them.
+ * The server applies link() and rename() as transactions, never through
+ * efs_meta_apply_link/rename: their session check at apply is the PREPARE of the
+ * transaction's op-id row (efs_txn_prepare_opid). Refused there means refused
+ * with no row written. The host's own admission above it needs a running member
+ * and is not driven here; the mounted cells are.
  */
 #include "efs/meta_apply.h"
 #include "efs/session.h"
 #include "efs/kv_lsm.h"
+#include "efs/kv_key.h"
+#include "efs/txn.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -43,6 +48,19 @@ static void req_for(struct efs_opid_req *q, uint8_t who, uint64_t seq, uint64_t 
     q->id.client_uuid[15] = who;
 }
 
+/* PREPARE of the op-id row a link() (one shard) or rename() (two) transaction carries, on the first. */
+static int ns_prepare(struct efs_kv *kv, uint8_t txn, int two_shards, const struct efs_opid_req *q, efs_ino_t ino)
+{
+    uint32_t sh = efs_kv_inode_shard(1);
+    struct efs_txid t = {{txn}};
+    struct efs_txn_parts p = {.n = two_shards ? 2 : 1, .shard = {sh, sh + 1}};
+    struct efs_opid_reply reply = {.seq = q->id.seq, .rc = EFS_OK, .ino = ino};
+    uint8_t key[EFS_KV_KEY_MAX];
+    uint32_t n = 0;
+    int rc = efs_kv_key_opid(sh, q->id.client_uuid, q->id.session_epoch, key, &n);
+    return rc ? rc : efs_txn_prepare_opid(kv, &t, &p, key, n, q, &reply);
+}
+
 int main(void)
 {
     struct efs_kv *kv = efs_kv_mem_create();
@@ -68,6 +86,22 @@ int main(void)
     }
     req_for(&b, 128, 1, 0); /* UNREGISTERED: no session row anywhere */
 
+    /* control: the registered identity's PREPARE is accepted and writes; aborted so the fence below is not BUSY */
+    uint32_t root_sh = efs_kv_inode_shard(1); /* where the op-id rows below go */
+    if (root_sh != 1) {
+        CHECK(!efs_session_register(kv, a.id.client_uuid, 1, root_sh), "register root shard");
+        CHECK(!efs_session_establish(kv, root_sh, a.id.client_uuid, 1), "establish root shard");
+    }
+    for (int two = 0; two < 2; two++) {
+        struct efs_opid_req q;
+        struct efs_txid t = {{(uint8_t)(10 + two)}};
+        req_for(&q, 127, 2, 1);
+        uint64_t writes = efs_kv_mem_batches(kv);
+        CHECK(ns_prepare(kv, 10 + two, two, &q, f) == EFS_OK, "control link/rename prepare by registered identity");
+        CHECK(efs_kv_mem_batches(kv) > writes, "control prepare wrote nothing: the check is blind");
+        CHECK(!efs_txn_resolve(kv, &t, efs_kv_inode_shard(1), EFS_TXN_ABORT), "abort control prepare");
+    }
+
     /* --- UNREGISTERED identity: each refused with nothing changed --- */
     {
         struct efs_meta_setattr sa = {.mask = EFS_META_SET_MODE, .mode = 0600, .request = b};
@@ -83,10 +117,17 @@ int main(void)
     CHECK(lookup_is(kv, "f", f), "unlink by unregistered removed the name");
     CHECK(efs_meta_apply_rmdir_op(kv, 1, "d", 2, &b) == EFS_ERR_UNREGISTERED, "rmdir by unregistered");
     CHECK(lookup_is(kv, "d", d), "rmdir by unregistered removed the name");
+    for (int two = 0; two < 2; two++) {
+        uint64_t writes = efs_kv_mem_batches(kv);
+        CHECK(ns_prepare(kv, 20 + two, two, &b, f) == EFS_ERR_UNREGISTERED,
+              two ? "rename by unregistered" : "link by unregistered");
+        CHECK(efs_kv_mem_batches(kv) == writes, "refused link/rename by unregistered wrote");
+    }
 
     /* --- FENCED epoch of A: each refused with nothing changed --- */
     CHECK(!efs_session_begin_fence(kv, a.id.client_uuid), "begin fence");
     CHECK(!efs_session_fence_local(kv, 1, a.id.client_uuid, 2), "fence local");
+    CHECK(root_sh == 1 || !efs_session_fence_local(kv, root_sh, a.id.client_uuid, 2), "fence local root shard");
     req_for(&a, 127, 3, 2);
     {
         struct efs_meta_setattr sa = {.mask = EFS_META_SET_MODE, .mode = 0600, .request = a};
@@ -102,7 +143,13 @@ int main(void)
     CHECK(lookup_is(kv, "f", f), "unlink on fenced epoch removed the name");
     CHECK(efs_meta_apply_rmdir_op(kv, 1, "d", 3, &a) == EFS_ERR_FENCED, "rmdir on fenced epoch");
     CHECK(lookup_is(kv, "d", d), "rmdir on fenced epoch removed the name");
+    for (int two = 0; two < 2; two++) {
+        uint64_t writes = efs_kv_mem_batches(kv);
+        CHECK(ns_prepare(kv, 30 + two, two, &a, f) == EFS_ERR_FENCED,
+              two ? "rename on fenced epoch" : "link on fenced epoch");
+        CHECK(efs_kv_mem_batches(kv) == writes, "refused link/rename on fenced epoch wrote");
+    }
     efs_kv_mem_free(kv);
-    puts("K005 unit gap: setattr, utimens, unlink and rmdir by name refuse an UNREGISTERED and a FENCED epoch with nothing changed");
+    puts("K005 unit gap: setattr, utimens, unlink, rmdir by name, link and rename refuse an UNREGISTERED and a FENCED epoch with nothing changed");
     return 0;
 }
