@@ -4151,8 +4151,12 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
                     nstuck++;
                     continue;
                 }
+                judged[nj++] = (struct report_streak){.ino = crecs[cn].ino, .ci = crecs[cn].chunk_index,
+                                                      .alone = report_rec_lost_alone(&crecs[cn], ce.generation)};
                 cn++;
             }
+            if (nj)
+                qsort(judged, nj, sizeof(*judged), report_streak_cmp);
             /* A rebuilt REPORT is a new publication with its own units. */
             shape_rc = report_units_shape(crecs, cseq, &cn, &usent, &nusent,
                                           &uheld, &nuheld);
