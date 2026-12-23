@@ -218,7 +218,22 @@ The spreads overlap: **no difference between head and trial is shown.** The earl
 no fourth member to take it, so the chunk is published on two and marked for rebuild. The missing member is member 3, the
 restarted one, with the mount's marks `D` (a dial refused while it was not listening) and `A` (an upload to it failed),
 from before it listens again to 30 s after; no line carries `F` (at its limit) among the ten largest groups of any round.
-One exception: head round 3, one mount, 383 chunks for member 1, never restarted, marked `A` 10 to 30 s after member 3
-returned, after a `PUT` to it ended with no acknowledgement and `retry ... why=send`. Cause not traced; one mount, one round.
+**The exception, a member that was not restarted** (head round 3, one mount, kept in `/data1/efs/runs/k387land/rt3/head-3` on
+fstor007; times UTC, Dec 23):
+- 400 lines name member 1 (383 marked `A`, 17 `DA`; 400 is the mount's line cap, 92 more lines are suppressed and name no
+  member), from 22:42:28.010 to 22:42:34.074. Just before: `put-early-exit` with no acknowledgement and
+  `retry type=43 why=send` at 22:42:27.6.
+- Member 1 was at its connection limit then (`accept-starved: set ... live_conns=128`, on and off from 22:42:02 to past
+  22:42:35, leadership handed away each time). No line says why that one `PUT` failed or why the mount marked the member `A`
+  and not `F`: **not traced**. Excluded: a restart of member 1.
+- Repair: the members logged `rebuilt` on member 1 for 131 of the 400 chunks, 22:42:28.665 to 22:42:34.057. For the other 269
+  there is no line either way, and no member logged any repair after 22:42:34.08 although they ran to 22:43:52. That all
+  reached three copies is **not shown**.
+- Like it elsewhere: lines for a member nobody restarted also appear in `g2` (merged head `248eede334`, one mount, 382 lines,
+  same `put-early-exit` then `A`), and in the earlier 12-mount rounds at limit 128 with no restart, on devel
+  (`k387load/devel-c128-*`, up to 241 a round) and on the trial (`trial-c128-*`, up to 245); none at the stock limit. None in
+  trial rounds 1 to 3 or head rounds 1 and 2 of the restart cell. So it is not new in the merged head; the member cells of the
+  gate look for it.
+
 Line counts are capped; the totals are the unmount totals. Two short unit builds of mine ran on the host during the rounds.
 
