@@ -34,7 +34,7 @@ static void *chunk_get_worker(void*p){struct chunk_get_job*j=p;assert(deadline&&
 '''+fn('static int read_retry_pause(')+fn('static uint64_t get_budget_deadline(')+fn('static int get_wait_budget(')+fn('static void *get_job_run(')+'\n'+s[a:b].replace('#define GET_POOL_QDEPTH 32','#define GET_POOL_QDEPTH 1').replace('#define GET_POOL_N 64','#define GET_POOL_N 2')+fn('static void *get_pool_thread(')+fn('static int get_pool_ensure(void)')+fn('void efs_client_read_pools_stop(void)')+fn('static int get_pool_run_budgeted(')+fn('static int get_pool_run(')+r'''
 #define RDCACHE_STRIPES 1
 #define RDCACHE_WAYS 2
-struct rdcache_ent {efs_ino_t ino;uint32_t ci;int pending;uint64_t pending_key;uint8_t*data;uint64_t gen,tick;uint32_t len;int published;int pins;};
+struct rdcache_ent {efs_ino_t ino;uint32_t ci;int pending;uint64_t pending_key;uint8_t*data;uint64_t gen,tick;uint32_t len;int published;int pins,was_read;};
 static struct {struct rdcache_ent e[1][2];pthread_mutex_t mu;pthread_cond_t cv[1];uint64_t tick;} g_rdcache={.mu=PTHREAD_MUTEX_INITIALIZER,.cv={PTHREAD_COND_INITIALIZER}};
 static uint64_t rdcache_map_gen(efs_ino_t ino,uint32_t ci){(void)ino;(void)ci;return 1;}
 static uint32_t rdcache_slot(efs_ino_t ino,uint32_t ci){(void)ino;(void)ci;return 0;}

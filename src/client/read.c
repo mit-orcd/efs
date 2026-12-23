@@ -1068,6 +1068,8 @@ struct rdcache_ent {
     uint64_t pending_key; /* read key that fetch is for; 0 = unknown */
     int pins;     /* readers replying straight out of data (efs_client_read_refs):
                    * never a victim, never overwritten while > 0 */
+    int was_read; /* K265: copied out or pinned since the store (under the stripe mutex) */
+    uint32_t stored_at; /* K265: steal cursor at the store */
 };
 static struct {
     pthread_mutex_t mu[RDCACHE_STRIPES];
@@ -1179,12 +1181,23 @@ static struct rdcache_ent *rdcache_find(uint32_t s, efs_ino_t ino, uint32_t ci)
  * 32 KiB read refetched its whole chunk (Oct 15 Intel: 2 fragment GETs per
  * read once ~160 MiB was cached, 1 per chunk on a fresh client).
  *
- * Take the body of the least recently used clean way instead: unpinned,
- * not pending, exactly `len` bytes (its charge moves with it, no free or
- * alloc). Scans 64-slot windows from a rotating cursor until a window has
- * a candidate, at most one pass. Holds one stripe at a time and re-checks
- * the way before detaching it, so it must be called with no stripe held. */
+ * Take the body of a clean way instead: unpinned, not pending, exactly
+ * `len` bytes (its charge moves with it, no free or alloc). K265: the
+ * least recently used body a reader has read goes first; read-ahead still
+ * waiting for its reader looks older and was dropped and fetched twice.
+ * Scans 64-slot windows from a rotating cursor, up to 8 for a read body,
+ * on past those only until any candidate, at most one pass. Holds one
+ * stripe at a time and re-checks the way before detaching it, so it must
+ * be called with no stripe held. */
 #define RDCACHE_STEAL_WINDOW 64
+/* With no read body in reach a steal still has to give one up, or new chunks
+ * are not cached: the oldest, whose reader is the likeliest to be gone. */
+#define RDCACHE_STEAL_WINDOWS 8
+/* A reader that went away leaves its read-ahead unread for good, so the wait
+ * is bounded. 1,024 is the measured value: the cache held about 1,000 bodies
+ * (K265), and with half the readers leaving their read-ahead it was reached
+ * and reads were still faster than without the order. */
+#define RDCACHE_UNREAD_STEALS 1024
 static uint32_t g_rdcache_steal_cursor;
 
 static uint8_t *rdcache_steal_body(uint32_t len)
@@ -1193,7 +1206,7 @@ static uint8_t *rdcache_steal_body(uint32_t len)
                                         RDCACHE_STEAL_WINDOW, __ATOMIC_RELAXED);
     uint32_t best_s = 0, best_tick = 0, best_ci = 0;
     efs_ino_t best_ino = 0;
-    int best_w = -1;
+    int best_w = -1, best_waits = 1;
     uint8_t *body = NULL;
 
     rdcache_ensure();
@@ -1201,14 +1214,21 @@ static uint8_t *rdcache_steal_body(uint32_t len)
         uint32_t s = (start + i) & (RDCACHE_SLOTS - 1);
         pthread_mutex_t *mu = &g_rdcache.mu[s & (RDCACHE_STRIPES - 1)];
 
-        if (best_w >= 0 && i % RDCACHE_STEAL_WINDOW == 0)
+        if (best_w >= 0 && i % RDCACHE_STEAL_WINDOW == 0 &&
+            (!best_waits || i >= RDCACHE_STEAL_WINDOWS * RDCACHE_STEAL_WINDOW))
             break;
         pthread_mutex_lock(mu);
         for (int w = 0; w < RDCACHE_WAYS; w++) {
             struct rdcache_ent *e = &g_rdcache.e[s][w];
             if (!e->data || e->pending || e->pins > 0 || e->len != len)
                 continue;
-            if (best_w < 0 || (int32_t)(e->tick - best_tick) < 0) {
+            /* The cursor moves one window per steal. */
+            int waits = !e->was_read &&
+                __atomic_load_n(&g_rdcache_steal_cursor, __ATOMIC_RELAXED) - e->stored_at <
+                    RDCACHE_UNREAD_STEALS * RDCACHE_STEAL_WINDOW;
+            if (best_w < 0 || waits < best_waits ||
+                (waits == best_waits && (int32_t)(e->tick - best_tick) < 0)) {
+                best_waits = waits;
                 best_s = s;
                 best_w = w;
                 best_tick = e->tick;
@@ -1403,6 +1423,7 @@ int efs_rdcache_get(efs_ino_t ino, uint32_t ci, uint8_t *dst, uint32_t len)
     struct rdcache_ent *e = rdcache_find(s, ino, ci);
     if (e && e->gen == tg && e->len >= len) {
         memcpy(dst, e->data, len);
+        e->was_read = 1;
         e->tick = __atomic_add_fetch(&g_rdcache.tick, 1, __ATOMIC_RELAXED); /* one clock, many stripe locks */
         pthread_mutex_unlock(mu);
         return 0;
@@ -1427,6 +1448,7 @@ int efs_rdcache_copy(efs_ino_t ino, uint32_t ci, uint32_t off,
     struct rdcache_ent *e = rdcache_find(s, ino, ci);
     if (e && e->gen == tg && (uint64_t)off + len <= e->len) {
         memcpy(dst, e->data + off, len);
+        e->was_read = 1;
         e->tick = __atomic_add_fetch(&g_rdcache.tick, 1, __ATOMIC_RELAXED); /* one clock, many stripe locks */
         pthread_mutex_unlock(mu);
         return 0;
@@ -1551,6 +1573,8 @@ retry:
     e->gen = tg;
     e->published = published;
     e->pending = 0;
+    e->was_read = 0;
+    e->stored_at = __atomic_load_n(&g_rdcache_steal_cursor, __ATOMIC_RELAXED);
     efs_buf_pressure_progress();
     e->tick = __atomic_add_fetch(&g_rdcache.tick, 1, __ATOMIC_RELAXED); /* one clock, many stripe locks */
     pthread_cond_broadcast(&g_rdcache.cv[s & (RDCACHE_STRIPES - 1)]);
@@ -1593,6 +1617,7 @@ void *efs_rdcache_pin(efs_ino_t ino, uint32_t ci, uint32_t len,
     struct rdcache_ent *e = rdcache_find(s, ino, ci);
     if (e && !e->pending && e->data && e->gen == tg && e->len >= len) {
         e->pins++;
+        e->was_read = 1;
         e->tick = __atomic_add_fetch(&g_rdcache.tick, 1, __ATOMIC_RELAXED); /* one clock, many stripe locks */
         *data = e->data;
         pthread_mutex_unlock(mu);
@@ -1698,6 +1723,7 @@ static int rdcache_exact(efs_ino_t ino, uint32_t ci, uint64_t key, uint8_t *dst,
             pending |= c->pending && (!c->pending_key || c->pending_key == key); /* not another version's */
             if (!c->pending && c->data && c->published && c->gen == key && c->len >= len) {
                 memcpy(dst, c->data, len);
+                c->was_read = 1;
                 c->tick = __atomic_add_fetch(&g_rdcache.tick, 1, __ATOMIC_RELAXED);
                 found = 1;
             }
@@ -2216,6 +2242,7 @@ static int rdcache_acquire(efs_ino_t ino, uint32_t ci, uint8_t *dst,
         }
         if (e && e->gen == tg && e->len >= len && tg) {
             memcpy(dst, e->data, len);
+            e->was_read = 1;
             *published = e->published ? tg : 0;
             e->tick = __atomic_add_fetch(&g_rdcache.tick, 1, __ATOMIC_RELAXED); /* one clock, many stripe locks */
             pthread_mutex_unlock(mu);
