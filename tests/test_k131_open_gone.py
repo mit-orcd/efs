@@ -29,7 +29,7 @@ src = r'''
 typedef uint64_t efs_ino_t;
 enum {EFS_OK=0,EFS_ERR_ACCES=1,EFS_ERR_BUSY=2,EFS_ERR_NOT_PRIMARY=3,EFS_ERR_NOT_FOUND=4,EFS_ERR_NOMEM=5,
       EFS_ERR_EXIST=6,EFS_ERR_NAMETOOLONG=7,EFS_ERR_IO=8,EFS_ERR_QUOTA=9};
-''' + function('fuse_stat_errno') + '\n' + function('open_gone_errno') + r'''
+''' + function('fuse_stat_errno') + '\n' + 'static void fuse_open_eio_note(uint64_t ino,int rc){(void)ino;(void)rc;}\n'+function('open_gone_errno') + r'''
 int main(void) {
  assert(fuse_stat_errno(EFS_ERR_NOT_FOUND) == -ENOENT);   /* missing name: ENOENT */
  assert(open_gone_errno(EFS_ERR_NOT_FOUND, 42) == -ESTALE);   /* vanished inode: ESTALE */

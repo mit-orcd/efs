@@ -1665,11 +1665,11 @@ int fuse_odirect_unaligned(const struct fuse_file_info *fi,
  * Sound only because entry_timeout and attr_timeout are 0 (lookup.c:18-19): the
  * kernel keeps no dentry across opens, so the re-walk is a fresh LOOKUP and
  * cannot hit the same stale nodeid again. */
-static int open_gone_errno(int rc, efs_ino_t ino)
+int open_gone_errno(int rc, efs_ino_t ino)
 {
     int e = rc == EFS_ERR_NOT_FOUND ? -ESTALE : fuse_stat_errno(rc);
     if (e == -EBUSY) { /* K470: Linux lists no EBUSY for open(); the wait is used up */
-        fprintf(stderr, "open ino=%llu: no answer within the wait (efs_rc=%d), EIO\n", (unsigned long long)ino, rc);
+        fuse_open_eio_note(ino, rc);
         e = -EIO;
     }
     return e;
