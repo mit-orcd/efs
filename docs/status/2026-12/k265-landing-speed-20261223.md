@@ -1,6 +1,6 @@
 # K265 landing: read rate, devel against the fix (Dec 23)
 
-Verdict: the gain holds at 32 readers. **The "1 reader not worse than the rounds' range" condition is not met strictly**
+Verdict: the gain holds at 32 readers, and **one reader is not slower** by the ten-round rule at the end. The "1 reader not worse than the rounds' range" condition is not met strictly**
 (median 0.8 % lower, all three rounds below devel's three). For a ruling.
 
 - Trees: devel 01879b30ac39 (the base used, not today's devel) and claude/fix-k265-steal-order 69f4ed7ac9d8. Built on
@@ -37,3 +37,20 @@ mean the difference is not in what is asked for.
 
 Command: `OUTNAME=speed1 READERS=1 ROUNDS=10 landing.sh client k265s-1223c 01879b30ac39 69f4ed7ac9d8 SEED "MEMBERS"`
 (scripts/evidence/k265/landing.sh).
+
+### Result (run Dec 23): not slower
+
+| 1 reader, ten rounds | devel 01879b30ac39 | fix 69f4ed7ac9d8 |
+|---|---|---|
+| GiB/s median | 2.429 | 2.411 |
+| GiB/s min to max (spread) | 2.377 to 2.660 (0.283) | 2.338 to 2.680 (0.342) |
+| client CPU s per GiB, median | 1.226 | 1.228 |
+| fragment GETs per GiB, median (range) | 16372.5 (16371.6-16374.9) | 16371.5 (16369.3-16373.9) |
+| disk bytes per byte | 0.999 | 0.999 |
+
+The fix's median is 0.017 GiB/s (0.7 %) below devel's, far inside either spread. The GET counts are equal (they differ
+by 0.006 %), so the two builds ask the members for the same thing.
+
+Raw: fcstor003 ~/orcd/scratch/efs/69f4ed7ac9d8-k265s/speed1/arms.jsonl, sha256 ec543491998d2616... All holds released.
+Stores /data1/02 to 07/k265s-1223b and k265s-1223c are left on fcstor007, 008, 011, 012; the failed run's k265s-1223 on
+fcstor007 was deleted before this run.
