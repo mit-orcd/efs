@@ -9,7 +9,8 @@ it and every chunk's record names its newest landed object; otherwise the
 whole unit is held back for re-marking. Only the carried, unchanged unit
 retires after success."""
 from pathlib import Path
-import subprocess, tempfile
+import os, shlex, subprocess, tempfile
+from sanitize_env import cflags, wrap, timeout
 import unit_block
 
 root = Path(__file__).resolve().parents[1]
@@ -218,7 +219,7 @@ int main(void)
         n = shape(big, bigseq, BIG + 2, &sent, &ns, &held, &nh);
         assert(ns == BIG / 64 && sent[0].ino == 5000 && sent[ns - 1].ino == 5000 && n == BIG && nh == 2 && held[0].ino == 5001 && t_shape_capped);
     }
-    free(sent);
+    free(sent); free(held);
     puts("publication units: merge, cap, hold, whole-unit framing, retirement and dead units PASS");
     return 0;
 }
@@ -238,10 +239,10 @@ assert 'g_shutdown_unstored = rc == EFS_OK ? 0 : report_unstored_locked(&infligh
 with tempfile.TemporaryDirectory(prefix='efs-pub-units-') as d:
     p = Path(d) / 't.c'
     p.write_text(code)
-    subprocess.run(['cc', '-std=gnu11', '-D_GNU_SOURCE', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function',
+    subprocess.run(shlex.split(os.environ.get('CC', 'cc')) + cflags() + ['-std=gnu11', '-D_GNU_SOURCE', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function',
                     '-pthread', '-I' + str(root / 'include'), '-I' + str(root / 'src/client'), str(p),
                     str(root / 'src/client/progress.c'), '-o', str(p.with_suffix(''))], check=True)
-    run = subprocess.run([str(p.with_suffix(''))], timeout=10, capture_output=True, text=True)
+    run = subprocess.run(wrap() + [str(p.with_suffix(''))], timeout=timeout(10), capture_output=True, text=True)
     assert run.returncode == 0, run.stderr[-1500:]
     out = run.stdout
     print(out.strip())
