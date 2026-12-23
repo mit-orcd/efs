@@ -172,3 +172,17 @@ Not run: RDMA, POSIX suites (the 1.0.1 gate's), a `make -i test` on a later `dev
 - Two-copy acknowledgements in the restart round, all `no-spare`: 4,645 in 14.5 GiB (321 per GiB) and 1,994 in 16.8 GiB
   (118 per GiB), one run each. Higher than the trial's 36 and far below base's 3,755; different tree and runs.
 
+## K502's first half (fable, Dec 23: may land with K387 with the two items below)
+
+- Red run (fstor007, `f5ef241429`): `test_node_waiter_cut.py full_flush` passes; with the early reap taken out of
+  `conn_reap_idle_locked` (a full member's idle limit set back to `EFS_CLIENT_CONN_IDLE_MS`) it fails:
+  ``main: Assertion `destroyed==2&&HELD()==1&&g_client.conn[0][2]==c[2]' failed``.
+- Mounted figure, **not run yet** (goes with the member cells, same hold): row K502's procedure once on the base and once on
+  this head, one host: time until the second mount's first call at the full member succeeds, and the connections the first
+  mount holds before and after. Three alternating rounds if the first pair is close. No bound asserted.
+- **Limit of this half.** `conn_reap_idle_locked` runs only from `efs_client_conn_get` and `efs_client_conn_release`, so a
+  mount that makes no call to that member gives nothing back. By source, what a second mount gets then: a new `mount` fails
+  at its start bound naming the connection limit (K484); a mounted one goes to another voter, `fsync()` stores on two when
+  one member is full, and a metadata call with every voter full ends at 30 s with `EIO`. Closed by K502's second half
+  (the member asks for connections back).
+
