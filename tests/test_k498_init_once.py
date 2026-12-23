@@ -263,13 +263,13 @@ try:
         time.sleep(0.5)             # no leader yet, as the launchers' retry
 
     # a frozen member accepts the connection and says nothing: not answering; the wait ends when it answers again
-    hellos = c.log(1).count('joining store')
+    hellos = sum(c.log(i).count('joining store') for i in (1, 2, 3))
     c.procs[2].send_signal(signal.SIGSTOP)
     try:
         c.start(4, join=1)
         c.wait_log(4, r'join waits: .*member 2 at ')
         time.sleep(3)
-        assert c.alive(4) and c.log(1).count('joining store') == hellos   # no HELLO while waiting
+        assert c.alive(4) and sum(c.log(i).count('joining store') for i in (1, 2, 3)) == hellos   # no HELLO while waiting
     finally:
         c.procs[2].send_signal(signal.SIGCONT)
     c.wait_log(4, r'join: all listed members answer, joining', timeout=60)
@@ -285,7 +285,7 @@ try:
     c.expected.add(6)
     c.stop(6)
     c.start(6, join=1, args=('--join-with-member-down',))
-    c.wait_log(1, r'joining store [0-9a-f]+ at %s' % re.escape(c.ep(6)), timeout=60)
+    c.wait_log(6, r'is being added', timeout=60)
     print('K498: a member added that never serves makes the next joiner wait PASS')
 finally:
     c.stop_all()
