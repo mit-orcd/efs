@@ -642,8 +642,9 @@ Historical October 22 legend (retained):
 | K516 | with one slow drive on one member, 12 mounts fill all 4,096 connections of that member | client connections and server accept loop; one slow drive | OPEN | no | [K516](k/K516.md) |
 | K517 | many calls hand the client's internal "no answer in time" to the program as EBUSY, where Linux has no EBUSY | client, error numbers, POSIX (D180) | OPEN | no | [K517](k/K517.md) |
 | K518 | truncate(), utimensat() and setxattr() fail after exactly 1 s when one older operation of the mount is still waiting for its answer | client, operation identities; a member that hangs | OPEN | no | [K518](k/K518.md) |
+| K519 | a server that runs but has no room for another connection is listed as DOWN, and a new mount calls it an older daemon or down | operator status and mount message | OPEN | no | [K519](k/K519.md) |
 
-Current counts: 50 FIXED / 253 VERIFIED / 23 VERIFY / 17 CLOSED / 9 DECIDED / 166 OPEN (518 rows).
+Current counts: 50 FIXED / 253 VERIFIED / 23 VERIFY / 17 CLOSED / 9 DECIDED / 167 OPEN (519 rows).
 <!-- K-REGISTER:END -->
 
 
