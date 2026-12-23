@@ -625,8 +625,9 @@ Historical October 22 legend (retained):
 | K499 | every removed file leaves its two rows of cache rights in the metadata store for good, about 180 bytes | metadata leak | OPEN | no | [K499](k/K499.md) |
 | K500 | a flush moves the cached part's base before its upload: read() can return old bytes after another mount's close(), and a report can name a base its object was not built on | wrong data | OPEN | yes | [K500](k/K500.md) |
 | K501 | a mount stores bytes it already had accepted once more, over another mount's newer write; every call returns 0 | wrong data, silent loss | OPEN | yes | [K501](k/K501.md) |
+| K502 | new mounts are refused for as long as busy mounts hold all of a member's connections; nothing gives any back | client connection pool, scale | OPEN | no | [K502](k/K502.md) |
 
-Current counts: 44 FIXED / 248 VERIFIED / 27 VERIFY / 17 CLOSED / 9 DECIDED / 156 OPEN (501 rows).
+Current counts: 44 FIXED / 248 VERIFIED / 27 VERIFY / 17 CLOSED / 9 DECIDED / 157 OPEN (502 rows).
 <!-- K-REGISTER:END -->
 
 

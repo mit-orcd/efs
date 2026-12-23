@@ -174,4 +174,5 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K499](k/K499.md) | OPEN | no | fable, Dec 22 | rows of cache rights stay after a file is removed |
 | [K500](k/K500.md) | OPEN | yes | fable, Dec 22 | base moved before the upload: old read(), and a report on the wrong base |
 | [K501](k/K501.md) | OPEN | yes | fable, Dec 22 | a mount stores bytes it already had accepted once more, over another mount's newer write |
+| [K502](k/K502.md) | OPEN | no | fable, Dec 22 | new mounts refused while busy mounts hold all connections of a member |
 | [K262](k/K262.md) | OPEN | yes | fable, Dec 23 | A read() beside writes of the same mount returns two versions in some runs; reopened. |
