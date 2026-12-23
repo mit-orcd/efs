@@ -7,9 +7,11 @@ body() {
     make -j16 EFS_FAULTS=1 -C "$T" all efsd efs-fuse efs-mgmt tests/faults/efsd tests/faults/fullwait-client > $D/build.log 2>&1 || return 1
     if [ "$SMALL" = 1 ]; then
         local cmd; cmd=$(awk -F'\t' '$1=="K111"{print $8}' "$T/scripts/candidate_groups.tsv")
-        cmd=${cmd//--rounds 60/--rounds 1}; cmd=${cmd//\{SRC\}/$T}; cmd=${cmd//\{DIR\}/$D/k111}
-        mkdir -p $D/k111; ( cd "$T" && bash -c "$cmd" ) > $D/k111-small.out 2>&1; local r=$?
-        tail -2 $D/k111-small.out; return $r
+        local sdir=$STORE/k111-small-$RUNID; mkdir -p $sdir $D/k111
+        cmd=${cmd//--rounds 60/--rounds 1}; cmd=${cmd//\{SRC\}/$T}; cmd=${cmd//\{DIR\}/$sdir}
+        ( cd "$T" && bash -c "$cmd" ) > $D/k111/small.out 2>&1; local r=$?
+        ( cd "$sdir" && find . -type f \( -name '*.log' -o -name '*.out' -o -name '*.txt' -o -name '*.tsv' \) -exec cp --parents {} "$D/k111/" \; ) 2>/dev/null
+        tail -2 $D/k111/small.out; return $r
     fi
     gate_group K111 "$D/k111"
 }

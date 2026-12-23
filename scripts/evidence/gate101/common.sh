@@ -44,16 +44,21 @@ gate_faults() { [ -d "$D/faults" ] || cp -a "$T" "$D/faults"; FAULTS="$D/faults"
 # gate_group NAME DIR: runs the command of candidate group NAME (scripts/candidate_groups.tsv in the tree) with its
 # placeholders filled in and its own timeout; exit 0 passed, else its exit code. Logs in DIR.
 gate_group() {
-    local name=$1 dir=$2 cmd tmo
+    # {DIR} is a store directory under $STORE (on the data volume); the results come back to $dir (under $D) afterwards.
+    # Stores never go under $D: $D is on the shared network file system (the K111 run refused its own store there).
+    local name=$1 dir=$2 cmd tmo sdir
     mkdir -p "$dir"
+    sdir="$STORE/grp-$name-$RUNID"; mkdir -p "$sdir"
     cmd=$(awk -F'\t' -v g="$name" '$1==g{print $8}' "$T/scripts/candidate_groups.tsv")
     tmo=$(awk -F'\t' -v g="$name" '$1==g{print $5}' "$T/scripts/candidate_groups.tsv")
     [ -n "$cmd" ] || { echo "no group $name in candidate_groups.tsv"; return 4; }
-    cmd=${cmd//\{SRC\}/$T}; cmd=${cmd//\{FAULTS\}/$FAULTS}; cmd=${cmd//\{DIR\}/$dir}; cmd=${cmd//\{SHA\}/$C}
+    cmd=${cmd//\{SRC\}/$T}; cmd=${cmd//\{FAULTS\}/$FAULTS}; cmd=${cmd//\{DIR\}/$sdir}; cmd=${cmd//\{SHA\}/$C}
     cmd=${cmd//\{RDMA_DEV\}/$RDMA_DEV}; cmd=${cmd//\{RDMA_IP\}/$RDMA_IP}; cmd=${cmd//\{COPY_TO\}/}
-    echo "group $name: timeout ${tmo}s, dir $dir"
+    echo "group $name: timeout ${tmo}s, store dir $sdir, results $dir"
     (cd "$T" && timeout "$tmo" bash -c "$cmd") > "$dir/group.out" 2>&1
     local rc=$?
+    # copy the text results back under $D; the stores stay on the data volume
+    ( cd "$sdir" && find . -type f \( -name '*.log' -o -name '*.out' -o -name '*.txt' -o -name '*.tsv' -o -name '*.md' -o -name '*.json' \) -exec cp --parents {} "$dir/" \; ) 2>/dev/null
     echo "group $name rc=$rc: $(tail -1 "$dir/group.out" | cut -c1-160)"
     return $rc
 }
