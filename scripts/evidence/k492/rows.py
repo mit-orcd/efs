@@ -108,7 +108,13 @@ try:
         while c.log(3).count('INSTALLED') < 2 and time.time() < end:
             time.sleep(2)
         print(f'INSTALLED lines on member 3: {c.log(3).count("INSTALLED")}', flush=True)
+        for line in c.log(3).splitlines():
+            if 'INSTALLED' in line:
+                print(line[:200], flush=True)
         settled('after-restore')
+        for i in ids:
+            for g in (0, 2):
+                print(f'GROUP member={i} group={g} kind7={k.kv_digest(c, i, g)["kinds"].get(7, (0,))[0]}', flush=True)
     else:
         create('f')
         settled('after-creates')
