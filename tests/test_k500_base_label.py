@@ -15,7 +15,7 @@ members' check accepts a record whose base is the current row. The row here has 
 
 The -failed forms run the second PUT's failure path (dcache_flush_keep) first.
 
-report-uncond: the mirror case, no other mount: an object merged on a row is not sent unconditional because a\nlater whole-chunk write() made the entry so.\n\nusage: test_k500_base_label.py [report|report-failed|report-uncond|read|read-failed]   (all without an argument)"""
+report-uncond: the mirror case, no other mount: an object merged on a row is not sent unconditional because a\nlater whole-chunk write() made the entry so.\n\nusage: test_k500_base_label.py [report|report-failed|report-uncond|read|read-failed|read-landed]   (all without an argument)"""
 from pathlib import Path
 import subprocess
 import sys
@@ -34,8 +34,13 @@ int main(int argc, char **argv) {
     int failed = argc > 1 && strstr(argv[1], "failed"); /* the second PUT failed, not merely still out */
     /* A holds a body read from row 7 ('B') and writes 4 KiB; flush, PUT done: object 100, merged on row 7 */
     fresh(1, 'B', 7);
+    uint64_t *no_record = NULL;
+    struct dcache_init loaded = { .have_base = 1, .base_gen = 7, .own = &no_record };
+    dcache_apply_init(ent, &loaded); /* as the load does it */
+    assert(dcache_image_current(ent, 7)); /* control: a body read from row 7 is row 7 */
     app_write(0, 4096, 'P');
     app_write(16384, 4096, 'P'); /* two pieces: a whole object, not a span */
+    assert(dcache_image_current(ent, 7)); /* control: the mount's own unpublished writes leave the body current */
     uint8_t *copy;
     uint32_t len, end, off, n;
     uint64_t seq, bg1, bg2;
@@ -65,6 +70,16 @@ int main(int argc, char **argv) {
     assert(dcache_steal_dirty_budgeted(7, 0, &copy, &len, &bg2, &seq, &end, &off, &n, &obs, &have) == 1);
     assert(bg2 == 9 && copy[100] == 'P' && copy[5000] == 'N'); /* the image to be sent is right */
     int bad;
+    if (argc > 1 && !strcmp(argv[1], "read-landed")) { /* the second PUT lands: its image is the body, object 101 */
+        ent->object_gen = 101, ent->object_seq = seq;
+        assert(dcache_flush_keep(7, 0, copy, len, 1, seq) == 0);
+        bad = !(dcache_image_current(ent, 101) && ent->data[5000] == 'N');
+        printf("read: after the PUT, body current for object 101: %d, byte 5000 is '%c'\n",
+               dcache_image_current(ent, 101), ent->data[5000]);
+        free(copy);
+        free(ent->data);
+        return bad;
+    }
     if (failed) { /* the pipeline's own failure path: the chunk dirty again, the window closed */
         assert(dcache_flush_keep(7, 0, copy, len, 0, seq) == 0);
         assert(ent->dirty && ent->object_gen == 100);
@@ -111,7 +126,7 @@ bad = 0
 with tempfile.TemporaryDirectory(prefix='efs-k500-') as d:
     exe = Path(d) / 'test'
     k274['run'](write, Path(d), 'test', quiet=True) # compiles; its own exit is that of no argument
-    for case in sys.argv[1:] or ['report', 'report-failed', 'report-uncond', 'read', 'read-failed']:
+    for case in sys.argv[1:] or ['report', 'report-failed', 'report-uncond', 'read', 'read-failed', 'read-landed']:
         r = subprocess.run([str(exe), case], capture_output=True, text=True, timeout=60)
         print(r.stdout.strip() or r.stderr[-800:])
         print('K500 %s: %s' % (case, 'PASS' if r.returncode == 0 else 'FAIL (rc=%d)' % r.returncode))
