@@ -172,7 +172,7 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K488](k/K488.md) | OPEN | no | fable, Dec 22 | One stat() in about nine runs takes 14 to 15 s while a member is frozen, against at most 7 s. |
 | [K489](k/K489.md) | OPEN | no | fable, Dec 22 | With uploads refused while buffer room comes and goes, write(), fsync() and close() end only after 81 to 270 s. |
 | [K490](k/K490.md) | OPEN | no | fable, Dec 22 | One member down, a copy lost on another in its present run and found by a read: a later fsync() still returns 0. |
-| [K491](k/K491.md) | OPEN | yes | fable, Dec 23 | After a write that was given up on the same file, a new write() can be dropped in a short gap, and fsync() returns 0. |
+| [K491](k/K491.md) | OPEN | no | fable, Dec 23 | After a write that was given up on the same file, a new write() can be dropped in a short gap, and fsync() returns 0. |
 | [K492](k/K492.md) | OPEN | no | fable, Dec 22 | Every removed file leaves at least one small record in the metadata store for good. |
 | [K493](k/K493.md) | OPEN | no | fable, Dec 22 | data written to the system disk after a drive's mount goes away |
 | [K494](k/K494.md) | OPEN | no | fable, Dec 22 | starts with an empty store under its old identity if every storage directory is empty |
@@ -204,4 +204,5 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K520](k/K520.md) | OPEN | no | fable, Dec 22 | the 17th waiting flock() of a mount fails with EAGAIN |
 | [K521](k/K521.md) | OPEN | no | fable, Dec 22 | 4 KiB random writes cost the mount 21 times the CPU of sequential ones |
 | [K522](k/K522.md) | OPEN | no | fable, Dec 22 | rewinddir() returns names already removed |
+| [K523](k/K523.md) | OPEN | no | fable, Dec 23 | a mount refused for its version does not say so |
 | [K262](k/K262.md) | OPEN | yes | fable, Dec 23 | A read() beside writes of the same mount returns two versions in some runs; reopened. |

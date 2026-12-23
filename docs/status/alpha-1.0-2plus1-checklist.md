@@ -614,7 +614,7 @@ Historical October 22 legend (retained):
 | K488 | one stat() takes 14 to 15 s while a member is frozen; the others take at most 7 s | client or metadata leader change; latency with a member down | FIXED | no | [K488](k/K488.md) |
 | K489 | with every upload refused while buffer room comes and goes, write(), fsync() and close() end with EIO only after 81 to 270 s | client, waits on a full or refusing store (D64) | OPEN | no | [K489](k/K489.md) |
 | K490 | fsync() returns 0 with a copy counted that its member already knows is lost, when the copy was stored and lost in the member's present run | server, durability after a run-time find | OPEN | no | [K490](k/K490.md) |
-| K491 | after a write that was given up, a new write() to the same file can be dropped, and the next fsync() returns 0 | client, lost data without an error | OPEN | yes | [K491](k/K491.md) |
+| K491 | after a write that was given up, a new write() to the same file can be dropped, and the next fsync() returns 0 | client, lost data without an error | OPEN | no | [K491](k/K491.md) |
 | K492 | every file or name that is removed leaves small records in the metadata store for good | metadata leak | OPEN | no | [K492](k/K492.md) |
 | K493 | after a drive's mount goes away under a running efsd, new data is written to the system disk and acknowledged | durability | OPEN | no | [K493](k/K493.md) |
 | K494 | a server whose storage directories are all empty after a boot starts as the same member with an empty store, if its metadata is on another disk | durability | FIXED | no | [K494](k/K494.md) |
@@ -646,8 +646,9 @@ Historical October 22 legend (retained):
 | K520 | with 16 processes of one mount waiting in flock(), the next blocking flock() fails with EAGAIN at once, even on a free lock | client lock waits; healthy cluster | OPEN | no | [K520](k/K520.md) |
 | K521 | 4 KiB random write() from one process runs at 7.09 MiB/s and costs the mount 132 CPU seconds per GiB | performance; client CPU | OPEN | no | [K521](k/K521.md) |
 | K522 | rewinddir() on an open directory gives the first listing again: names removed since are still returned | client; directory listing | OPEN | no | [K522](k/K522.md) |
+| K523 | a mount refused because its version differs says only that it could not discover the cluster | client; error text at mount | OPEN | no | [K523](k/K523.md) |
 
-Current counts: 54 FIXED / 254 VERIFIED / 22 VERIFY / 17 CLOSED / 9 DECIDED / 166 OPEN (522 rows).
+Current counts: 54 FIXED / 254 VERIFIED / 22 VERIFY / 17 CLOSED / 9 DECIDED / 167 OPEN (523 rows).
 <!-- K-REGISTER:END -->
 
 

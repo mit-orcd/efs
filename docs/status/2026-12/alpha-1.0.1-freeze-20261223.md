@@ -23,22 +23,22 @@ a later release, or a line in the notes; a finding that loses data goes to the u
 | 9 | [K473](../k/K473.md) | `claude/k473-on-step2` b89b3c1aa, rebuilt on 8's code | Linux build, lists, the mounted run with its red before |
 | 10 | [K489](../k/K489.md) | `claude/k489-queue-expiry` 6f759d554 | the rebase on 5; lists; in only if green when 9 lands, at any place after 5, never after 9; else 1.2 |
 | beside | [K398](../k/K398.md) (server) | `claude/k398-landing` 4b5722542 | lists and cells beside devel (running); it lands when they are clean |
-| beside, if small | [K520](../k/K520.md) part 1 | not started | red unit, 17, 32 and 40 waiters; diff and red unit with fable before 6 lands; if it needs more than one loop it moves to 1.2 |
+| beside, if the user says so | [K520](../k/K520.md), an unlock is never refused | not started | its size first; only if it stays within one function; red cell with LOCK_UN and close() |
 | beside, if shown | [K516](../k/K516.md), no second send | `claude/k516-no-resend` 3eefad6e9 | decided Dec 23: not taken, the limit is still reached; only a line in the notes |
 
 The long way is 4, 8, 9: step 2 and K473 have code since Dec 23, not tested on Linux. The others can land while they are built.
 
-## Decides the cut
+## Decided on Dec 23
 
-- [K491](../k/K491.md) blocks by its row (stored data lost without an error), has no fix, and is not shown to be reachable. A reading decides now whether a write() can
-  reach the gap. If none can, fable lowers the row. If one can, the user is asked, with fable's recommendation to fix it in 1.0.1:
-  its reproducer (`tests/test_discard_gap.py`) is on `claude/fix-k473`, and K473 is rebuilt in the same function. The question names the cost in days.
+- [K491](../k/K491.md) no longer holds the cut: a new write() gets EIO, it is not dropped. Its small repair still lands, `claude/fix-k491`, after 2 and before 8.
+- [K520](../k/K520.md): an unlock can be refused and leave a lock held. A question to the user: does the unlock change enter this release if it is small, or a line in the notes?
 
 ## Not in 1.0.1
 
 - [K480](../k/K480.md): only red units exist; its row already names it first among the 1.2 server items. The notes carry the limit in plain terms:
   4,096 connections per member, compiled in; about 64 busy mounts reach it; what an operator sees then, with K387's fix.
 - [K522](../k/K522.md): rewinddir() gives an old listing; a line in the notes.
+- [K523](../k/K523.md): a mount refused for its version says only "Could not discover cluster from any bootstrap node"; the notes quote that line.
 - [K520](../k/K520.md) part 2, [K517](../k/K517.md), [K510](../k/K510.md), [K478](../k/K478.md), [K507](../k/K507.md), [K509](../k/K509.md), [K519](../k/K519.md), K516's form B, [K395](../k/K395.md).
 - After the cut, not before: C1b (D166), D173, [K506](../k/K506.md), [K505](../k/K505.md), [K265](../k/K265.md), [K378](../k/K378.md) b, [K515](../k/K515.md), [K521](../k/K521.md).
 
@@ -51,8 +51,8 @@ Alpha scope (user, Dec 19): the POSIX suites and the tests that qualify each fix
 | Part | What | Host | Minutes (earlier runs) |
 |---|---|---|---|
 | 1 | `make test-all`, group G | one | 30 or more; `make test-long` alone took longer on Dec 23 |
-| 2 | AddressSanitizer list, 158 entries (count grows with the fixes) | fcstor or fstor007 | 10 |
-| 3 | ThreadSanitizer list, 150 entries | x86 ORCD host | 15 |
+| 2 | AddressSanitizer list, 159 entries (count grows with the fixes) | fcstor or fstor007 | 10 |
+| 3 | ThreadSanitizer list, 151 entries | x86 ORCD host | 15 |
 | 4 | POSIX suites, three members, TCP (Q3T) | one | 79 |
 | 5 | POSIX suites over RDMA (Q3R), once (fable, Dec 23), because 1.0.1 changes the client's waits | hardware RDMA | 78 |
 | 6 | Member cells: frozen (also with truncate()), stalled, one killed; K22, K108, K109, K111, K113 (SIT) | one | 189, the longest |
@@ -66,6 +66,6 @@ Alpha scope (user, Dec 19): the POSIX suites and the tests that qualify each fix
   `k249` and `k252` of `test-long` on a plain build (they need the fault build).
 - Known reds that are named, not cleared: `test_k211_turn_content.py` ([K388](../k/K388.md), wrong bytes when one mount appends beside another's write(); a limit of 1.0 too),
   and `k106_accept_starved` under ThreadSanitizer until K387 is in; then it must be green ten times of ten.
-- `k171_progress` under AddressSanitizer is intermittent on devel: the cause is the test (it needs two writers to meet by chance); the repair lands with `claude/test-harness-reds` before the gate.
+- `k171_progress` under AddressSanitizer was the test's fault (it needed two writers to meet by chance); repaired on devel since wave 1877.
 - The placeholder groups `K387C` and `K398C` in `scripts/candidate_groups.tsv` get their real commands when the fixes land.
 - Then the notes, the tag and the push, each on the user's word.
