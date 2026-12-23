@@ -335,6 +335,7 @@ python3 tests/test_prepare_cohort.py	30	1	fast suite, 30 s ceiling	test	server/r
 python3 tests/test_prepare_wait_progress.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.txn	Batch PREPARE/RESOLVE waits use the existing bounded own-entry policy
 python3 tests/test_k342_lane_batch.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.txn	One commit wait per lane group for a REPORT's cross-group lane stamps, co-located and split leaders
 python3 tests/test_revoke_redirect.py	30	1	fast suite, 30 s ceiling	test	client/inode_rpc	Exercise production client revocation routing
+python3 tests/test_k488_surrender_cut.py	30	1	fast suite, 30 s ceiling	test	client/inode_rpc	A release surrender to a silent member is cut by K106 and asked of another voter
 python3 tests/test_append_cohort.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.append	Captured append PREPs must settle before a decision
 python3 tests/test_cohort_oversize.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.append	An oversized command flushes the cohort and is proposed alone, in order
 python3 tests/test_txn_coord_read_index.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.read_index	A coordinator ReadIndex refusal keeps NOT_PRIMARY and BUSY instead of becoming IO

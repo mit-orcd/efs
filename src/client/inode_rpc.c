@@ -5361,8 +5361,13 @@ static int session_revoke_submit(void *ctx,const uint8_t *payload,uint32_t plen,
             continue;
         }
         uint8_t type=0;uint32_t len=0;void *reply=NULL;
-        if (efs_conn_send_msg(conn,EFS_MSG_RAFT_MKFS,payload,plen) ||
-            efs_conn_recv_msg(conn,&type,&reply,&len)) {
+        /* K488: a DELEGATE is judged by the revision it names, so it can be asked again of another member when this
+         * one is silent (K106). BEGIN and the rest of the ladder keep the raw exchange: see delegation_query. */
+        int lost = plen>2 && payload[1]==EFS_MD_CMD_SESSION && payload[2]==EFS_MD_SESS_DELEGATE ?
+            rpc_mkfs_exchange(nid,conn,payload,plen,&type,&reply,&len) :
+            efs_conn_send_msg(conn,EFS_MSG_RAFT_MKFS,payload,plen) ||
+            efs_conn_recv_msg(conn,&type,&reply,&len);
+        if (lost) {
             /* K54: a member killed while this client held a pooled connection
              * to it fails here, and its group leader hint points at it until
              * the election. Every step of the revoke ladder is idempotent and
