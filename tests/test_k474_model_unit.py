@@ -3,8 +3,9 @@
 
 Production write-side functions (test_k274_lazy_load.py's harness). Each round starts from committed bytes and runs a
 random mix: pieces of 1 to 4,096 bytes (some with the base read failing or with no row, so that the entry has no base),
-a flush's snapshot, its commit (with or without the body leaving for the read cache), and a truncate (flush, cut the
-committed bytes and the model, drop the entry). After every step, the committed bytes overlaid with what the entry owns
+a flush's snapshot, its commit (with or without the body leaving for the read cache), and truncates down (flush, cut the
+committed bytes and the model, drop the entry) and up (flush, drop the entry; the bytes past the old size are zeros).
+Between any two steps a snapshot may be taken, or the one in flight committed. After every step, the committed bytes overlaid with what the entry owns
 must be the model; after the last flush the committed bytes must be. Fixed seeds. argv[1]: another write.c."""
 from pathlib import Path
 import shlex
@@ -95,11 +96,13 @@ static int check(const char *step, uint32_t seed, int final) {
     fprintf(stderr, "seed %u after %s: %u wrong bytes, first at %u\n", seed, step, bad, k);
     return 1;
 }
+static uint32_t downs_ups[2];
 static int round_of(uint32_t seed) {
     discard(); reset(); free(snap); snap = NULL;
     rnd_state = seed * 2654435761u | 1;
     for (uint32_t k = 0; k < CS; k++) published[k] = want[k] = (uint8_t)('A' + k % 23);
     uint32_t steps = 1 + rnd(160), small = rnd(3); /* a round of tiny pieces passes 32 separate ones */
+    uint32_t size = CS, often = rnd(2); /* half the rounds also commit between steps; the others keep long stretches */
     for (uint32_t s = 0; s < steps; s++) {
         uint32_t what = rnd(100);
         if (what < 88) {
@@ -108,6 +111,7 @@ static int round_of(uint32_t seed) {
             for (uint32_t k = 0; k < len; k++) piece[k] = (uint8_t)rnd(256);
             no_local = rnd(8) == 0; load_fails = rnd(8) == 0;
             memcpy(want + off, piece, len);
+            if (off + len > size) size = off + len;
             assert(dcache_load_and_patch(7, 0, off, piece, len, CS) == 0);
             no_local = load_fails = 0;
             if (check("a write", seed, 0)) return 1;
@@ -120,9 +124,18 @@ static int round_of(uint32_t seed) {
         } else {
             flush_all();
             if (check("a flush before a truncate", seed, 1)) return 1;
-            uint32_t cut = rnd(CS);
-            memset(published + cut, 0, CS - cut); memset(want + cut, 0, CS - cut); server_gen++;
+            if (size < CS && rnd(2)) {
+                size += 1 + rnd(CS - size); downs_ups[1]++;
+            } else {
+                size = rnd(size + 1); downs_ups[0]++;
+                memset(published + size, 0, CS - size); memset(want + size, 0, CS - size);
+            }
+            server_gen++;
             discard();
+        }
+        if (often && rnd(5) == 0) {
+            if (snap) commit(); else take();
+            if (check("a commit between two steps", seed, 0)) return 1;
         }
     }
     flush_all();
@@ -132,6 +145,7 @@ int main(void) {
     uint32_t bad = 0, rounds = 4000;
     (void)flush; (void)counts; (void)put;
     for (uint32_t seed = 1; seed <= rounds; seed++) bad += round_of(seed) != 0;
+    printf("truncates down %u, up %u\n", downs_ups[0], downs_ups[1]);
     printf("K474 model unit: %u of %u rounds wrong\nK474 model unit %s\n", bad, rounds, bad ? "FAIL" : "PASS");
     return bad != 0;
 }
