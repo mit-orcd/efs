@@ -48,6 +48,7 @@ stop_all() {
 }
 cleanup() {
     stop_all
+    if [ -s "$D/logs/lazy" ]; then sed 's/^/LAZY UNMOUNT: /' "$D/logs/lazy"; else echo "no lazy unmount"; fi
     if [ "${K05_KEEP:-0}" = 1 ]; then echo "kept $D"; return; fi
     if command -v edelete >/dev/null 2>&1; then
         [ ! -e "$D" ] || edelete --force --delete "$D" >/dev/null
@@ -80,6 +81,14 @@ rm -f "$M"/.efs-mnt?.lock 2>/dev/null # client.sh lock files of an earlier run
 [ ! -e "$D" ] || [ -z "$(ls -A "$D")" ] || { echo "$D is not empty"; trap - EXIT; exit 1; }
 mkdir -p "$D"/{n1,n2,n3,logs} "$M"/{mntA,mntB}
 (cd "$REL" && sha256sum efsd efs-fuse efs-mgmt | sed 's/^/binary /')
+# client.sh and stop_all fall back to a lazy unmount silently: record every one that succeeds.
+mkdir -p "$D/shim"
+for t in fusermount3 umount; do
+    printf '#!/bin/sh\n"%s" "$@"; rc=$?\ncase " $* " in *" -uz "*|*" -l "*) [ $rc != 0 ] || echo "%s $*" >> "%s/logs/lazy" ;; esac\nexit $rc\n' \
+        "$(command -v $t)" $t "$D" > "$D/shim/$t"
+    chmod +x "$D/shim/$t"
+done
+PATH=$D/shim:$PATH
 for i in 1 2 3; do
     # K33: the seed starts on its endpoint, members join it; ids come from the cluster.
     if [ $i = 1 ]; then node=("$ADDR:$((PORT+1))" "$D/n1")
