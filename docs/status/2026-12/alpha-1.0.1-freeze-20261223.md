@@ -12,18 +12,18 @@ a later release, or a line in the notes; a finding that loses data goes to the u
 
 | # | Rows | Branch and commit | Owed before it lands |
 |---|---|---|---|
-| 1 | [K508](../k/K508.md) | `claude/fix-k508` a51c52693, being joined with devel | the unit for the unchanged first branch; make -i test, sanitizers and member cells on the joined head (mounted arms done) |
-| 2 | [K501](../k/K501.md) | `claude/fix-k501` 5e75b2078 (paper and units) | code on K508's head; the cell on two mounts; lists |
-| 3 | [K465](../k/K465.md) with [K518](../k/K518.md) | `claude/pair-k465-k518` 4d3fba833 | 30 frozen rounds (running), stalled and killed cells, unmount time, lists |
+| 1 | [K508](../k/K508.md) | `claude/k508-landing` 971bc62d5 | both sanitizer lists; make -i test and member cells are clean |
+| 2 | [K501](../k/K501.md) | `claude/k501-on-k508` | the remaining pieces on K508's head; the cell on two mounts; lists |
+| 3 | [K465](../k/K465.md) with [K518](../k/K518.md) | `claude/pair-k465-k518` | the load pairs over RDMA; one slower kill to explain; lists are clean |
 | 4 | [K485](../k/K485.md) step 1, with [K482](../k/K482.md) and [K511](../k/K511.md) | `claude/k485-step1-landing` ac2fd847f | its gate (running) |
-| 5 | [K497](../k/K497.md) | `claude/k497-report-peer` 1c45efd7b | the rebase on 2; lists |
+| 5 | [K497](../k/K497.md) | `claude/k497-landing` 090d3684f | fable's go is given; one test's red explained; may land first |
 | 6 | [K470](../k/K470.md) | `claude/k465-k470` 2af15e9cf | two points; lists on 3 |
 | 7 | [K387](../k/K387.md) with [K484](../k/K484.md) and the first half of [K502](../k/K502.md) | `claude/trial-k387-k484-k500` 434bd8121 | lists and member cells (running); 12 mounts at one connection; the restart measure |
-| 8 | [K485](../k/K485.md) step 2 | red units: `claude/k485-step2-red` a8bad0b43 | the code, on 4 |
-| 9 | [K473](../k/K473.md) | `claude/k473-on-step2` b89b3c1aa, rebuilt on 8's code | Linux build, lists, the mounted run with its red before |
+| 8 | [K485](../k/K485.md) step 2 | `claude/k485-step2` 8f5c70c64 | the floor raised only when a row left; the run with counters; lists |
+| 9 | [K473](../k/K473.md) | `claude/k473-on-step2` 8be68b9da | on hold: the mounted run hung, cause not known |
 | 10 | [K489](../k/K489.md) | `claude/k489-queue-expiry` 6f759d554 | the rebase on 5; lists; in only if green when 9 lands, at any place after 5, never after 9; else 1.2 |
 | beside | [K398](../k/K398.md) (server) | `claude/k398-landing` 4b5722542 | lists and cells beside devel (running); it lands when they are clean |
-| beside, if small (D199) | [K520](../k/K520.md), an unlock is never refused | not started | its size first; only if it stays within one function; red cell with LOCK_UN and close() |
+| beside, if small (D199) | [K520](../k/K520.md), an unlock is never refused | `claude/fix-k520` | one condition, it fits; the cell with several unlocks; make -i test; fable's go |
 | beside, if shown | [K516](../k/K516.md), no second send | `claude/k516-no-resend` 3eefad6e9 | decided Dec 23: not taken, the limit is still reached; only a line in the notes |
 
 The long way is 4, 8, 9: step 2 and K473 have code since Dec 23, not tested on Linux. The others can land while they are built.
@@ -31,7 +31,7 @@ The long way is 4, 8, 9: step 2 and K473 have code since Dec 23, not tested on L
 ## Decided on Dec 23
 
 - [K491](../k/K491.md) no longer holds the cut: a new write() gets EIO, it is not dropped. Its small repair still lands, `claude/fix-k491`, after 2 and before 8.
-- [K520](../k/K520.md): an unlock can be refused and leave a lock held. The user: it enters this release if the change is small ([D199](../decisions.md)); else a line in the notes.
+- [K520](../k/K520.md): an unlock can be refused and leave a lock held for 3 to 4 minutes. The user: it enters this release if the change is small ([D199](../decisions.md)); else a line in the notes.
 
 ## Not in 1.0.1
 

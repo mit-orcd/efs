@@ -110,7 +110,7 @@ the source, not run). This missing reason is [K523](../status/k/K523.md).
 - **Limit: a server restart can store two of three**, with K387 ([K524](../status/k/K524.md)) **[NOT LANDED: K387]**.
 - **Limit: read() can fail once with `EIO`** as a silent member answers again ([K525](../status/k/K525.md)).
 - **Limit: a slow drive** on one server can fill its connections with 12 mounts ([K516](../status/k/K516.md)).
-- **Limit: an unlock can be refused** and leave the lock held ([K520](../status/k/K520.md)); a fix enters 1.0.1 if it is small (D199)
+- **Limit: an unlock can be refused** and leave the lock held for 3 to 4 minutes ([K520](../status/k/K520.md)); a fix enters 1.0.1 if it is small (D199)
   **[NOT LANDED: K520]**.
 - **Limit: a full server** is listed `DOWN`, and a new mount calls it an older daemon or down
   ([K519](../status/k/K519.md)).
