@@ -240,6 +240,7 @@ static void write_4k(void) { /* a partial write() into a chunk with no body here
     if (!ent->data)
         ent->data = calloc(1, CS), ent->len = CS;
     app_write(0, 4096, 'P');
+    app_write(8192, 4096, 'P'); /* two ranges: the store is a whole image, not a span */
 }
 static void evict_every(void) { evict(); during_rpc = evict_every; }
 /* this mount commits object 700 while the request is out: the reply already holds the older row */
@@ -401,12 +402,15 @@ int main(int argc, char **argv) {
         ent->base_gen = 600, ent->have_base = 0;
         reply_gen = 600, during_rpc = commit_700;
         cas = 1, flush(1), cas = 0;
-        /* conditional on the reply's own row: the server holds 700 and answers STALE (publish.c, BASE_CAS) */
-        if (sent_bg != 600 || sent[4096] != 'A' || sent[0] != 'P')
+        /* a whole image conditional on the reply's own row: the server holds 700 and answers STALE (publish.c,
+         * BASE_CAS; the source assert below) */
+        if (sent_bg != 600 || sent_len || sent[4096] != 'A' || sent[0] != 'P')
             return printf("  FAIL %s: first store bg=%llu\n", t, (unsigned long long)sent_bg), 1;
-        write_4k();
-        cas = 1, flush(1), cas = 0;
-        if (sent_bg != 700 || sent[4096] != 'B' || sent[0] != 'P')
+        int before = rpcs;
+        cas = 1; /* the REPORT's STALE answer: the replay fetches again and stores */
+        int rrc = dcache_replay_stale_ex_budgeted(7, 0, 0);
+        cas = 0;
+        if (rrc != EFS_OK || rpcs == before || sent_bg != 700 || sent[4096] != 'B' || sent[0] != 'P')
             return printf("  FAIL %s: second store bg=%llu byte '%c'\n", t, (unsigned long long)sent_bg, sent[4096]), 1;
         return 0;
     }
@@ -417,7 +421,7 @@ int main(int argc, char **argv) {
         ent->base_gen = 600, ent->have_base = 0;
         owns = 1, server_empty = 1;
         cas = 1, flush(1), cas = 0;
-        if (sent_bg != 0 || sent[0] != 'P' || sent[4096] != 0 || row_gone())
+        if (sent_bg != 0 || sent_len || sent[0] != 'P' || sent[4096] != 0 || row_gone())
             return printf("  FAIL %s: bg=%llu\n", t, (unsigned long long)sent_bg), 1;
         return 0;
     }
@@ -443,6 +447,10 @@ int main(int argc, char **argv) {
 CASES = ['before-answer', 'late-reply', 'two-commits', 'trimmed', 'commit-in-fetch', 'evicted-late', 'floor-always',
          'evicted-lru', 'evicted-tab', 'fail-read', 'fail-flush-base', 'fail-write-base',
          'floor-every-reply', 'floor-race', 'floor-deadline', 'kept-base', 'kept-absent', 'control-unreported', 'control-newer']
+
+# the server's side of both: a whole image whose condition is not the committed generation (0 too) is refused
+assert 'if (!p->delta_len && expect != committed)\n        PUB_STALE(EFS_PUB_STALE_BASE_CAS);' in \
+    (root / 'src/meta/meta_apply/publish.c').read_text(), 'server CAS'
 
 # condition 1: own bytes are set aside before the request that may answer them takes its number
 run = cut(read, 'static int client_read_run(')

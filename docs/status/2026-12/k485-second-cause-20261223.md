@@ -87,6 +87,15 @@ with them. The `evicted-late` unit had removed the row by hand and could not see
 Also since fable's read: a run of refusals ends EIO at the thread's deadline too, never EBUSY (`floor-deadline`), and
 `k485_row_floor` is on the ThreadSanitizer list (`floor-race`; red with the commit's lock removed; 152 entries).
 
+**The reply's errno (fable).** No source change: read() maps a failed pull to EIO in `efs_client_read_open()`,
+write() in `fuse_write_errno()`, fsync() in `fuse_fsync_run()`, close() in `efs_fuse_flush_ino()`. Unit
+`tests/test_k485_errno.py`. truncate() and fallocate() reach a flush through the namespace mapper, which can still say
+EBUSY on devel for a flush out of time (K510's row; the flush pulled before this change too).
+
+**(a) as a unit.** `kept-base` now stores a whole image on the kept reply's 600, takes the replay the server's refusal
+starts, fetches again and stores on 700 with both commits' bytes; `kept-absent` sends a whole image with condition 0.
+The refusal itself is `publish.c`'s base compare, asserted in the source.
+
 ## Cost in requests (GETCHUNKS from the mounts' `EFS_RPC_PROF`, head 01f280437 beside devel a1141b92d, two rounds each)
 | run | files | head | devel |
 |---|---|---|---|
