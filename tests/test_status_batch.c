@@ -35,14 +35,6 @@ static __thread uint64_t scope;
 int efs_net_remaining_ms(int cap){return budget_ms < cap ? budget_ms : cap;}
 uint64_t efs_net_deadline_ms(void){return scope;}
 void efs_net_set_deadline_ms(uint64_t v){scope=v;}
-static void host_deadline_us(struct timespec *t, long us)
-{
-    clock_gettime(CLOCK_REALTIME, t);
-    t->tv_sec += us / 1000000;
-    t->tv_nsec += (us % 1000000) * 1000;
-    if (t->tv_nsec >= 1000000000L) { t->tv_sec++; t->tv_nsec -= 1000000000L; }
-}
-
 static int host_remote_cmd(struct efs_raft_host *, uint8_t, const uint8_t *, uint32_t,
                            struct efs_msg_raft_mkfs_reply *, int);
 
@@ -95,8 +87,25 @@ int efs_put_ticket_get(struct efs_kv *kv, const struct efs_put_ticket *t, uint32
 #define efs_kv_session_shard(uuid) ((uint32_t)(uuid)[0])
 #define efs_raft_shard_group(shard) ((uint8_t)((shard) & 1u ? EFS_RAFT_GROUP_SHARD2 : EFS_RAFT_GROUP_SHARD))
 
+#ifndef __APPLE__
+#include "k408_fake_clock.h"
+static int k408_on;static long long k408_step_ms, k408_waited_ms;
+static int k408_timedwait(pthread_cond_t *cv, pthread_mutex_t *mu, const struct timespec *abs)
+{
+    if (!k408_on)
+        return pthread_cond_timedwait(cv, mu, abs);
+    k408_waited_ms = k408_remaining_ms(cv, abs, k408_step_ms);
+    return ETIMEDOUT;
+}
+#define pthread_cond_init k408_cond_init
+#define pthread_condattr_setclock k408_setclock
+#define pthread_cond_timedwait k408_timedwait
+#endif
 #define host_ask_leader(h,g,c,n,r) host_remote_cmd(h,g,c,n,r,-1) /* its 400 ms scope is tests/test_k329_stat.py silent */
 #include "../src/server/status_batch.h"
+#undef pthread_cond_init
+#undef pthread_condattr_setclock
+#undef pthread_cond_timedwait
 static int host_remote_cmd_impl(struct efs_raft_host *, uint8_t, const uint8_t *, uint32_t,
                                 struct efs_msg_raft_mkfs_reply *, int);
 static int host_cmd_resendable(const uint8_t *cmd, uint32_t clen){(void)cmd;(void)clen;return 0;}
@@ -464,8 +473,37 @@ static void owner_cells(void)
     assert(STATUS_OWNER_ENTRY == 24 && rd32be(cmd + 18) == 1);
 }
 
+/* K408: a queued question's budget does not move with the wall clock (a stubbed step). Both
+ * senders are taken, so this one waits; the fake wait expires at once. */
+static void clock_cells(void)
+{
+#ifdef __APPLE__
+    puts("K408 ticket STATUS clock: NOTRUN, Linux only (pthread_condattr_setclock)");
+#else
+    const long long steps[] = {0, -600000, 600000};
+    const uint8_t cmd[1 + EFS_PUT_TICKET_WIRE_LEN] = {EFS_MD_REQ_PUT_TICKET_STATUS, M_OK};
+    struct efs_raft_host h = {0};
+    int ok = 1;
+    k408_on = 1;
+    status_queues[0].out = STATUS_BATCH_OUT;
+    for (int i = 0; i < 3; i++) {
+        struct efs_msg_raft_mkfs_reply rep;
+        k408_step_ms = steps[i];
+        k408_waited_ms = -1;
+        budget_ms = 5000;
+        assert(host_status_forward(&h, EFS_RAFT_GROUP_SHARD, cmd, sizeof(cmd), &rep, -1) == EFS_ERR_BUSY);
+        fprintf(stderr, "K408 ticket STATUS: wall clock stepped %lld ms, wait lasts %lld ms\n", k408_step_ms, k408_waited_ms);
+        ok &= k408_waited_ms > 300 && k408_waited_ms <= 400;
+    }
+    assert(ok);
+    status_queues[0].out = 0;
+    k408_on = 0;
+#endif
+}
+
 int main(void)
 {
+    clock_cells();
     member_cells();
     leader_cells();
     owner_cells();

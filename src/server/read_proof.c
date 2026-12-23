@@ -1,4 +1,5 @@
 #include "read_proof.h"
+#include "efs/condclock.h"
 #include "efs/wire.h"
 #include "efs/network.h"
 #include "efs/batch_obs.h"
@@ -121,9 +122,16 @@ struct host_ri_coal {
 
 /* Group ids are EFS_RAFT_GROUP_SHARD (0) and EFS_RAFT_GROUP_SHARD2 (2). */
 static struct host_ri_coal g_ri_coal[READ_PROOF_NGROUPS] = {
-    {.mu=PTHREAD_MUTEX_INITIALIZER,.cv=PTHREAD_COND_INITIALIZER},
-    {.mu=PTHREAD_MUTEX_INITIALIZER,.cv=PTHREAD_COND_INITIALIZER},
+    {.mu=PTHREAD_MUTEX_INITIALIZER},
+    {.mu=PTHREAD_MUTEX_INITIALIZER},
 };
+/* The variables take the monotonic clock, which a static initialiser cannot name. */
+static pthread_once_t g_ri_coal_once = PTHREAD_ONCE_INIT;
+static void host_ri_coal_init(void)
+{
+    for (unsigned i = 0; i < READ_PROOF_NGROUPS; i++)
+        efs_cond_init(&g_ri_coal[i].cv);
+}
 
 static void host_ri_complete(struct host_ri_coal *c, uint64_t round, int rc,
                               uint64_t index, int hint)
@@ -161,6 +169,7 @@ static int host_remote_read_index(struct read_proof *rp, uint8_t group,
         if (rc == EFS_OK) { *idx=rep.index; *hint=rep.leader_hint; }
         return rc;
     }
+    pthread_once(&g_ri_coal_once,host_ri_coal_init);
     c=&g_ri_coal[group >> 1];
     pthread_mutex_lock(&c->mu);
     if (c->started==UINT64_MAX) {
@@ -315,7 +324,7 @@ static int host_read_index_admitted(struct read_proof *rp, uint8_t group,
                            int *leader_hint,const struct host_read_admission *admission,
                            uint64_t *proof_index, int proof_only)
 {
-    struct timespec end;
+    struct timespec end, remote_end; /* end: group_view.c waits (wall clock); remote_end: g_ri_coal */
     struct host_view v;
     struct host_read_floor floor={0};
     uint64_t want, round = 0, admitted_term = 0;
@@ -334,6 +343,7 @@ static int host_read_index_admitted(struct read_proof *rp, uint8_t group,
     }
     /* Admission never takes h->mu; a round's start only tries it (read_proof_host_start), never waits for it. */
     host_deadline_us(&end, (long)HOST_READ_TRIES * HOST_TICK_US);
+    efs_cond_deadline_us(&remote_end, (uint64_t)HOST_READ_TRIES * HOST_TICK_US);
     host_view_get(rp->rp_gv, group, &v);
     if (!v.has)
         return EFS_ERR_NOT_PRIMARY;
@@ -359,7 +369,7 @@ static int host_read_index_admitted(struct read_proof *rp, uint8_t group,
 
             if (v.leader == *rp->rp_raft_id)
                 return EFS_ERR_NOT_PRIMARY;
-            rc = host_remote_read_index(rp, group, v.leader, &end, &ridx,
+            rc = host_remote_read_index(rp, group, v.leader, &remote_end, &ridx,
                                         &rhint);
             p1 = prof ? now_us_() : 0;
             if (prof)

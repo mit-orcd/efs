@@ -14,7 +14,7 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K376](k/K376.md) | OPEN | no | D164 | Folded into K374's fix (fable): send 0 so the member stamps its own clock; red-before with a faked process clock, no host clock change; a plan line when its cases exist. |
 | [K377](k/K377.md) | OPEN | no | D164 | Before code: where the max rule came from (decision id or none) and where the member keeps when an explicit time was set; then in K374's fix, with the XFS comparison script. |
 | [K382](k/K382.md) | OPEN | no | D164 | Second-apply cells green on devel first; late-aborted-copy cell; commits 1-4 in the times change, each through ASan units and test_compare; the P sentence. |
-| [K387](k/K387.md) | OPEN | no | D164 | Close the residual connection-cap cases with matched controls, dial/refusal attribution and rebuild/recovery coverage. |
+| [K387](k/K387.md) | OPEN | yes | D164 | Close the residual connection-cap cases with matched controls, dial/refusal attribution and rebuild/recovery coverage. |
 | [K395](k/K395.md) | OPEN | no | K-row Owed / review #3649 | Show the full member's connections in both shapes; red cell with control; then peer admission in efsd.c. K397 depends on this investigation. |
 | [K398](k/K398.md) | OPEN | no | D164 | where the watermark lives, every writer of it, and whether each can bring it back lower (see Item); architecture.md corrected. |
 | [K400](k/K400.md) | OPEN | no | D129 | a model case for several requests in flight per file, then the capability back on, with the price cells as the measure. |
@@ -145,5 +145,6 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K470](k/K470.md) | OPEN | no | fable, Dec 22 | open(O_CREAT|O_EXCL) creates the file, then returns EBUSY without a log line when a later step gets no answer. |
 | [K471](k/K471.md) | OPEN | no | fable, Dec 22 | Two packer jobs write backoff_until_ns without an atomic; the pause after a failed copy can be cut short. |
 | [K472](k/K472.md) | OPEN | no | fable, Dec 22 | stat() or open() waiting for another mount returns EINTR on an ordinary signal; Linux file systems do not. |
-| [K473](k/K473.md) | OPEN | no | fable, Dec 22 | read() beside a repeated overwrite of the same bytes can return EIO; the file is whole. |
+| [K473](k/K473.md) | OPEN | yes | fable, Dec 22 | read() beside a repeated overwrite of the same bytes can return EIO; the file is whole. |
 | [K474](k/K474.md) | OPEN | yes | fable, Dec 22 | 33 small separate write() calls into one chunk after a failed read of it can store zeros over its other bytes. |
+| [K475](k/K475.md) | OPEN | no | fable, Dec 22 | A member whose drive hangs is not reported anywhere; redundancy is lost without a word. |

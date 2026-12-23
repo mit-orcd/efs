@@ -33,7 +33,7 @@ once per file, as report-stuck does). Cells, each on a file of its own with its 
 Usage: test_k403_cells.py [two-open|refused-discard|matched-discard|put-fails|put-fails-stop|below-read ...]. Needs FUSE and the
 built tests/faults binaries.
 """
-import errno, os, signal, sys, tempfile, threading, time
+import errno, mmap, os, signal, sys, tempfile, threading, time
 from pathlib import Path
 import k33_daemons as k
 from k33_daemons import Cluster, Mount, payload
@@ -46,7 +46,7 @@ c = Cluster(work, 'k403c', [1, 2, 3], env)
 failed = []
 # 'unseen' is run by name only: no cell reaches it (close() stores the bytes before it returns 0), so it stays NOTRUN.
 ROUNDS = int(os.environ.get('K403_RACE_ROUNDS', '40'))
-CELLS = sys.argv[1:] or ('two-open', 'refused-discard', 'matched-discard', 'put-fails', 'unseen-reported')  # kept, below-read: K459, red, by name
+CELLS = sys.argv[1:] or ('two-open', 'refused-discard', 'matched-discard', 'put-fails', 'unseen-reported')  # kept, below-read, kept-size, kept-past, kept-fails, kept-mid, kept-trunc: K459, by name
 stopped = []  # members SIGSTOPped by put-fails-stop; SIGCONT in the finally
 
 
@@ -79,6 +79,21 @@ def closefd(name):
     globals()[name] = None
     return 0
 
+def mapped_page(m):
+    """The mapping's page as the kernel reads it for a write() into a pipe: EFAULT where a touch would be SIGBUS (past
+    the end of the file). No fork: a child's exit closes the descriptors, and that close() would be told the EIO."""
+    r, to = os.pipe()
+    try:
+        os.write(to, m)
+        got = os.read(r, PAGE)
+    except OSError as e:
+        return 'SIGBUS' if e.errno == errno.EFAULT else errno.errorcode[e.errno]
+    finally:
+        os.close(r)
+        os.close(to)
+    return 'zeros' if got == bytes(PAGE) else 'the refused bytes' if got == payload('y', PAGE) else 'other bytes'
+
+
 def expect(cell, what, got, want):
     if got != want:
         failed.append(f'{cell}: {what}: got {got!r}, want {want!r}')
@@ -101,6 +116,129 @@ try:
     for n, cell in enumerate(CELLS):
         path = w.path / cell
         fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o644)
+        if cell == 'kept-trunc':
+            # K459: the REPORT that ends a lost byte runs beside truncates of the same file (lock order; for TSan).
+            assert os.pwrite(fd, old[:2 * BLK], 0) == 2 * BLK
+            os.fsync(fd)
+            assert os.pwrite(fd, x, 0) == PAGE
+            give.write_text('4\n')
+            assert os.pwrite(fd, y, 4 * BLK) == PAGE
+            stop, sizes = threading.Event(), []
+            def truncater():
+                while not stop.is_set() or len(sizes) < 20:
+                    sizes.append(call(os.truncate, path, (6 + len(sizes) % 2) * BLK))
+            t = threading.Thread(target=truncater)
+            t.start()
+            got = [call(lambda: os.fsync(fd) or 0) for _ in range(20)]
+            stop.set()
+            t.join()
+            expect(cell, 'truncates that failed', [r for r in sizes if r not in (None, 'EIO')], [])
+            expect(cell, 'fsync answers beside them', sorted(set(map(str, got)) - {'0', 'EIO'}), [])
+            expect(cell, 'a record was given up', w.text().count('fault-give-up ino=') >= n + 1, True)
+            call(os.ftruncate, fd, BLK)
+            expect(cell, 'then fsync() and the size', (call(lambda: os.fsync(fd) or 0), os.fstat(fd).st_size), (0, BLK))
+            expect(cell, 'close', call(lambda: closefd('fd') or 0), 0)
+            continue
+        if cell in ('kept-size', 'kept-past', 'kept-fails', 'kept-mid'):
+            # K459. base is stored, x is kept (accepted, not yet stored), y lies past the published size and is given up
+            # (lost byte = the start of its chunk). The file then ends at max(published, lost byte): cut.
+            base_end, x_at, y_at = (BLK, 2 * BLK, 4 * BLK) if cell == 'kept-past' else (2 * BLK, 0, 2 * BLK)
+            cut, one_at = y_at, PAGE  # kept-past: x lies between the published size and the lost byte
+            if cell == 'kept-mid':  # the lost byte lies inside a chunk: the published size is not chunk-aligned
+                base_end, y_at, cut = 2 * BLK + 100, 2 * BLK + 200, 2 * BLK + 100
+            assert os.pwrite(fd, old[:base_end], 0) == base_end
+            os.fsync(fd)
+            def fsync_failing_put():
+                # K459 (c): the PUT of chunk 0 (x) is held and then failed, once per call: the store keeps failing.
+                ready = Path(f'{fifo}.ready')
+                ready.unlink(missing_ok=True)
+                hold.write_text(f'put 0 {fifo} {os.fstat(fd).st_ino}\n')
+                res = []
+                t = threading.Thread(target=lambda: res.append(call(lambda: os.fsync(fd) or 0)))
+                t.start()
+                for _ in range(100):
+                    if ready.exists(): break
+                    time.sleep(0.1)
+                if not ready.exists() or not release(fifo, b'L'):
+                    t.join()
+                    raise AssertionError(f'NOTRUN: no PUT of chunk 0 was failed (fsync answered {res})')
+                t.join()
+                return res[0]
+            assert os.pwrite(fd, x, x_at) == PAGE
+            give.write_text(f'{y_at // BLK}\n')
+            g = os.open(path, os.O_RDWR)  # the description that writes the bytes that will be cut
+            assert os.pwrite(g, y, y_at) == PAGE
+            m = None
+            if cell in ('kept-size', 'kept-past'):  # (d): a mapped page of the range the cut removes, faulted in now
+                m = mmap.mmap(fd, PAGE, flags=mmap.MAP_PRIVATE, prot=mmap.PROT_READ, offset=y_at)
+                # only a child ever touches m: once the bytes are cut, a touch here would be this process's SIGBUS
+                primed = mapped_page(m)
+            first = fsync_failing_put() if cell == 'kept-fails' else call(os.fsync, fd)
+            expect(cell, 'first fsync (the given-up chunk)', first, 'EIO')
+            for _ in range(100):  # with the failed PUT the give-up can come from a REPORT just after the fsync() returned
+                if w.text().count('fault-give-up ino=') == n + 1: break
+                time.sleep(0.1)
+            assert w.text().count('fault-give-up ino=') == n + 1, 'NOTRUN: no record given up'
+            if cell == 'kept-fails':
+                for i in range(5):
+                    expect(cell, f'fsync {i + 2} while the kept bytes cannot be stored', fsync_failing_put(), 'EIO')
+                    expect(cell, f'kept bytes readable after fsync {i + 2}', call(os.pread, fd, PAGE, x_at), x)
+            expect(cell, 'close() of the description that wrote the refused bytes', call(lambda: os.close(g) or 0), 'EIO')
+            expect(cell, 'the next fsync()', call(lambda: os.fsync(fd) or 0), 0)
+            # The size: cut to max(published, lost) and only ever lowered, so between the kept bytes and that.
+            size = os.fstat(fd).st_size
+            fresh = Mount(c, 3, f'fresh-{cell}')
+            fp = fresh.path / cell
+            expect(cell, f'st_size {size} between the end of the kept bytes and the lost byte', x_at + PAGE <= size <= cut or size == cut, True)
+            if cell == 'kept-size':
+                expect(cell, 'st_size', size, cut)
+            expect(cell, 'st_size on a second mount', os.path.getsize(fp), size)
+            expect(cell, 'read of the refused range on this mount', call(os.pread, fd, PAGE, y_at), b'')
+            if m is not None and primed != 'the refused bytes':  # a background REPORT cut before the page was cached
+                print(f'NOTRUN {cell}: the mapped page was not faulted in before the cut (read {primed})')
+            elif m is not None:  # removed asynchronously: the open difference from Linux on the row
+                for _ in range(50):
+                    seen = mapped_page(m)
+                    if seen != 'the refused bytes': break
+                    time.sleep(0.1)
+                print(f'{cell}: the mapped page past the new end reads {seen}')
+                expect(cell, 'the mapped page no longer shows the refused bytes', seen in ('zeros', 'SIGBUS'), True)
+            with open(fp, 'rb') as f:
+                f.seek(y_at)
+                expect(cell, 'read of the refused range on the second mount', f.read(PAGE), b'')
+            b = os.open(path, os.O_RDONLY)  # a second descriptor, opened after the byte ended
+            expect(cell, 'fstat() and a read() past the cut on a second descriptor', (os.fstat(b).st_size, call(os.pread, b, PAGE, size)), (size, b''))
+            os.close(b)
+            expect(cell, 'kept bytes on that descriptor', call(os.pread, fd, PAGE, x_at), x)
+            expect(cell, 'one byte written below the lost byte', call(os.pwrite, fd, b'z', one_at), 1)
+            expect(cell, 'fsync of it', call(lambda: os.fsync(fd) or 0), 0)
+            expect(cell, 'second mount: the byte below leaves the size', os.path.getsize(fp), size)
+            with open(fp, 'rb') as f:
+                f.seek(x_at)
+                expect(cell, 'second mount: kept bytes', f.read(PAGE), x)
+                f.seek(one_at)
+                expect(cell, 'second mount: the one byte', f.read(1), b'z')
+            a = os.open(path, os.O_WRONLY | os.O_APPEND)
+            expect(cell, 'O_APPEND write after the error', call(os.write, a, b'a'), 1)
+            expect(cell, 'it lands at the new end', (call(lambda: os.fsync(a) or 0), os.path.getsize(path)), (0, size + 1))
+            expect(cell, 'close of the appender', call(lambda: os.close(a) or 0), 0)
+            if cell == 'kept-mid':  # a byte past the cut: the gap must be zeros, never a refused byte
+                expect(cell, 'one byte past the cut', call(os.pwrite, fd, b'q', 3 * BLK), 1)
+                expect(cell, 'fsync of it', call(lambda: os.fsync(fd) or 0), 0)
+                head_of = old[2 * BLK:cut]  # the published bytes of the given-up chunk
+                expect(cell, 'its published bytes stay on this mount', call(os.pread, fd, len(head_of), 2 * BLK), head_of)
+                with open(fp, 'rb') as f:
+                    f.seek(2 * BLK)
+                    expect(cell, 'its published bytes stay on the second mount', f.read(len(head_of)), head_of)
+                gap = 3 * BLK - (cut + 1)  # cut + 1: the appender's byte
+                expect(cell, 'the gap on this mount is zeros', call(os.pread, fd, gap, cut + 1), b'\0' * gap)
+                with open(fp, 'rb') as f:
+                    f.seek(cut + 1)
+                    expect(cell, 'the gap on the second mount is zeros', f.read(gap), b'\0' * gap)
+            expect(cell, 'close', call(lambda: closefd('fd') or 0), 0)
+            if m is not None:
+                m.close()  # after close(): it holds its own descriptor, which would keep the mount busy
+            continue
         size = 2 * BLK if cell in ('below-read', 'kept') else len(old)  # below-read: the give-up lies past the published size (K201)
         assert os.pwrite(fd, old[:size], 0) == size
         os.fsync(fd)
@@ -116,7 +254,6 @@ try:
                 want = base[2 * BLK:5 * BLK]
                 assert os.pwrite(f, base, 0) == len(base)
                 os.fsync(f)
-                assert os.pwrite(f, new, 2 * BLK) == len(new)
                 rd, sy = os.open(p, os.O_RDONLY), os.open(p, os.O_RDWR)
                 told, stop, bad, reads = threading.Event(), threading.Event(), [], [0]
 
@@ -137,8 +274,11 @@ try:
 
                 threads = [threading.Thread(target=reader), threading.Thread(target=syncer)]
                 before = w.text().count('fault-give-up ino=')
-                give.write_text('3\n')
                 for t in threads: t.start()
+                # Before the write(): a background REPORT takes a landed chunk within about 10 ms, and a hook file written
+                # after that finds nothing left to give up.
+                give.write_text('3\n')
+                assert os.pwrite(f, new, 2 * BLK) == len(new)
                 res = call(os.fsync, f)
                 if told.is_set(): early += 1
                 if res == 'EIO': told.set()

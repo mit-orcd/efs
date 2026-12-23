@@ -7,6 +7,7 @@ progress.c, with a stepped clock. Cases, each must hold:
   control    woken with no room, no answer: ends 30 s after the flush began
   refused    room freed every 5 s for ever, every upload refused: ends within two bounds
   once       two grants with no publish between: only the first counts (ends 30 s after it)
+  admission  a write()'s admission waiter granted and allocating gets no stamp: ends 30 s after its wait began
   published  the same with a publish between, from a PUT pool thread: the second counts too
 Exit 0: all hold. 1: one fails. 2: harness error. No mount, no daemon.
 Stubbed: the publish pass itself (alloc, then one upload wait as put_window.c's
@@ -77,6 +78,14 @@ static void free_scratch(void)
 static void wake_no_room(void) { efs_buf_pressure_progress(); }
 
 static int answered;
+/* The head's turn: room there, no shortfall change, so nothing but a stamp of the grant could renew. */
+static void head_turn(void)
+{
+    pthread_mutex_lock(&g_bp_mu);
+    g_live = 0;
+    t_pressure_waiter->changed = 1;
+    pthread_mutex_unlock(&g_bp_mu);
+}
 static void put_answer(void) { answered = 1; efs_wait_event(); }
 
 /* The first PUT ack as on a mount: a pool thread, joined to the call's record, no waiter of its own. */
@@ -143,6 +152,24 @@ int main(int argc, char **argv)
     efs_cv_init(&put_cv);
     pthread_once(&g_bp_once, buf_init);
     g_live = g_hard;
+    if (argc == 2 && !strcmp(argv[1], "admission")) {
+        struct efs_buf_pressure_waiter w = { 0 };
+        efs_buf_pressure_begin(&w);
+        efs_buf_pressure_need(EFS_CHUNK_SIZE, 0);
+        efs_buf_pressure_alloc_scope(1);
+        script[nev++] = (struct ev){ 21000, head_turn };
+        efs_buf_pressure_reset();
+        if (efs_buf_pressure_wait(0) != EFS_OK)
+            return 2;
+        int rc = efs_append_flush_report_run(NULL, 42, 0, 0); /* allocate, then wait for the upload */
+        efs_buf_pressure_end(&w);
+        efs_wait_scope_leave(&scope);
+        printf("K396 admission: buffer at %llu ms, ended %llu ms rc=%d\n", (unsigned long long)got_buffer_ms,
+               (unsigned long long)fake_ms, rc);
+        if (got_buffer_ms != 21000)
+            return 2;
+        return rc == EFS_ERR_BUSY && fake_ms == 31000 ? 0 : 1;
+    }
     if (control)
         for (int i = 0; i < 12; i++) script[nev++] = (struct ev){ 6000 + 5000 * i, wake_no_room };
     else if (refused_mode)
@@ -189,7 +216,7 @@ if build.returncode:
     print(build.stdout, build.stderr)
     sys.exit(2)
 rc = 0
-for case in ('room', 'control', 'refused', 'once', 'published'):
+for case in ('room', 'control', 'refused', 'once', 'published', 'admission'):
     run = subprocess.run([str(exe), case], capture_output=True, text=True, timeout=60)
     sys.stdout.write(run.stdout)
     if run.returncode not in (0, 1):

@@ -106,6 +106,48 @@ int main(void){
  puts("W155 receipt table: replay, re-run after unknown, join, join timeout BUSY, joined unknown re-runs, joined partial, eviction of finished receipts with the running one kept PASS");
  return 0;}
 '''
+# K408: the join wait does not move with the wall clock (a stubbed step; Linux only).
+clock_code = r'''
+#include <errno.h>
+#include <stdio.h>
+#ifdef __APPLE__
+int main(void){puts("K408 receipt join clock: NOTRUN, Linux only (pthread_condattr_setclock)");return 0;}
+#else
+#include "k408_fake_clock.h"
+static long long step_ms,waited_ms;static int waits;
+static int k_timedwait(pthread_cond_t *cv,pthread_mutex_t *mu,const struct timespec *abs){(void)mu;waited_ms=k408_remaining_ms(cv,abs,step_ms);waits++;return ETIMEDOUT;}
+#define pthread_cond_init k408_cond_init
+#define pthread_condattr_setclock k408_setclock
+#define pthread_cond_timedwait k_timedwait
+#include "common/request_receipt.c"
+static struct efs_receipt_table t;
+static int never(void *c,int *p,const char **ph,struct efs_receipt_stale *s){(void)c;(void)p;(void)ph;(void)s;assert(0);return 0;}
+/* The duplicate arrives while this attempt runs (exec holds no lock): one thread, one wait. */
+static int running(void *c,int *proposed,const char **phase,struct efs_receipt_stale *s){(void)proposed;(void)phase;(void)s;
+ int how;struct efs_receipt r;
+ assert(efs_receipt_run(&t,c,42,3,5000,never,NULL,&how,&r)==EFS_ERR_BUSY && how==EFS_RECEIPT_WAITING);return EFS_OK;}
+int main(void){
+ int ok=1;
+ const long long steps[]={0,-600000,600000};
+ assert(!efs_receipt_table_init(&t,16));
+ for(int i=0;i<3;i++){struct efs_receipt_key k={.epoch=2,.seq=(uint64_t)i+1};int how;struct efs_receipt r;
+  step_ms=steps[i];waits=0;
+  assert(!efs_receipt_run(&t,&k,42,3,5000,running,&k,&how,&r) && waits==1);
+  fprintf(stderr,"K408 receipt join: wall clock stepped %lld ms, wait lasts %lld ms\n",step_ms,waited_ms);
+  ok&=waited_ms>4900 && waited_ms<=5000;}
+ assert(ok);
+ efs_receipt_table_free(&t);
+ puts("K408 receipt join clock: the 5 s wait does not move with a stepped wall clock PASS");return 0;}
+#endif
+'''
+with tempfile.TemporaryDirectory(prefix='efs-k408-receipt-') as d:
+    p = Path(d) / 't.c'
+    p.write_text(clock_code)
+    cc = shlex.split(os.environ.get('CC', 'cc'))
+    subprocess.run(cc + ['-std=gnu11', '-g', '-Wall', '-Wextra', '-Werror', '-D_GNU_SOURCE', '-I' + str(root / 'include'),
+                         '-I' + str(root / 'src'), '-I' + str(root / 'tests'), *cflags(), str(p), '-pthread',
+                         '-o', str(p.with_suffix(''))], check=True)
+    subprocess.run(wrap() + [str(p.with_suffix(''))], check=True, timeout=timeout(60))
 with tempfile.TemporaryDirectory(prefix='efs-w155-table-') as d:
     p = Path(d) / 't.c'
     p.write_text(code)

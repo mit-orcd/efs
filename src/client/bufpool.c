@@ -637,10 +637,11 @@ static void *buf_alloc(uint32_t len, int speculative, int *rc)
         g_live += charge;
         if (t_credit_owner) t_credit_owner->body -= credit;
         g_reserved -= credit;
-        /* K396, D64: the first buffer of a pass after a granted wait is the call's progress, at most once
-         * between two publishes of this call, so refused uploads do not renew it for ever. */
+        /* K396, D64: the first buffer of a flush pass after a granted wait is the call's progress, at most once
+         * between two publishes of this call, so refused uploads do not renew it for ever. Only the flush's
+         * waiter (request UINT64_MAX): a write() waiting for admission is renewed by its queue's progress. */
         struct efs_buf_pressure_waiter *w = pass_waiter();
-        if (t_pressure_alloc && w && w->owed && !w->spent) {
+        if (t_pressure_alloc && w && w->bytes == UINT64_MAX && w->owed && !w->spent) {
             w->owed = 0;
             w->spent = 1;
             efs_wait_operation_moved(efs_wait_now_ms());

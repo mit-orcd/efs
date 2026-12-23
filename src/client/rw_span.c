@@ -92,6 +92,16 @@ void efs_rw_write_end(struct efs_rw_span *w)
     pthread_mutex_unlock(&g_mu);
 }
 
+int efs_rw_writing(efs_ino_t ino)
+{
+    int writing = 0;
+    pthread_mutex_lock(&g_mu);
+    for (const struct efs_rw_span *w = g_writers; w && !writing; w = w->next)
+        writing = w->ino == ino;
+    pthread_mutex_unlock(&g_mu);
+    return writing;
+}
+
 /* Registers first, so a write that begins from here on marks r; then waits for the writes already running. */
 static int rw_read_begin(struct efs_rw_span *r, int hold)
 {
