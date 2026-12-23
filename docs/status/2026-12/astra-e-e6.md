@@ -31,7 +31,8 @@ inside the test root. The run used Python 3.9.25.
 | Create virtual environment | `python3 -m venv venv` | 0, 25.009 s | 0, 2.077 s | Same exit status. Tree diff returned 1 and showed absolute environment paths and binary bytecode differences. |
 | Create and read 100,000 SQLite rows | `sqlite3 test.db 'CREATE TABLE sample(n INTEGER PRIMARY KEY); WITH RECURSIVE s(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM s WHERE n<100000) INSERT INTO sample SELECT n FROM s; SELECT n FROM sample ORDER BY n;'` | NOTRUN (sqlite3 executable absent from PATH) | NOTRUN (sqlite3 executable absent from PATH) | No comparison. |
 | SQLite via Python (default) | `python3 sqlite.py SIDE default DB_DIR` | 0, 0.145850 s, `delete`, 100,000 rows | 0, 0.061945 s, `delete`, 100,000 rows | Same mode and ordered-row SHA-256. |
-| SQLite via Python (WAL) | `python3 sqlite.py SIDE wal DB_DIR` | 1, 0.055092 s. PRAGMA returned `wal`; `CREATE TABLE` raised `OperationalError: disk I/O error` (errno unavailable). Insert, commit, and read NOTRUN | 0, 0.063858 s, `wal`, 100,000 rows | Different outcome. |
+| SQLite via Python (WAL) | `python3 sqlite.py SIDE wal DB_DIR` | 1, 0.055092 s. PRAGMA returned `wal`; `CREATE TABLE` raised `OperationalError: disk I/O error` (errno unavailable). Insert, commit, and read NOTRUN | 0, 0.063858 s, `wal`, 100,000 rows | Different outcome. Traced EFS repeat exited 1 in 0.078765 s. First database syscall error was `mmap` with `MAP_SHARED` on `wal.db-shm`, returning `ENODEV`. |
+| SQLite via Python (EXCLUSIVE before WAL) | `python3 sqlite.py SIDE exclusive DB_DIR` | 0, 0.192341 s, `exclusive`, `wal`, 100,000 rows | 0, 0.073436 s, `exclusive`, `wal`, 100,000 rows | Same ordered-row and database SHA-256 on both filesystems. |
 | Sort 1 GiB | `sort -S 64M -T sort-tmp sort-input -o sorted` | 0, 67.475 s | 0, 15.266 s | Same input SHA-256 and same sorted output SHA-256. |
 | Write and sync 32 MiB | `dd if=/dev/zero of=dd-output bs=1M count=32 conv=fsync` | 0, 0.118 s | 0, 0.068 s | Same. Both wrote 33,554,432 bytes and output SHA-256 matched. |
 
@@ -76,3 +77,33 @@ Retained SQLite evidence on `fstor007`
 - Follow-up client temporary directory `~/efs/astra-e-e6-sqlite-tmp`.
 
 Evidence manifest SHA-256 was `5305ce95468d78b410cea7bd63f5aa6e7940a880e5c397aa581e27e0b478eef1`.
+
+### WAL trace and EXCLUSIVE-before-WAL
+
+The EFS WAL repeat used
+`strace -f -e trace=mmap,open,openat,fcntl,ftruncate -y -o efs-wal.strace`
+around the Python runner. The first failed syscall in the trace was an
+unrelated Python startup lookup of `/usr/bin/pyvenv.cfg` with `ENOENT`.
+SQLite opened `wal.db-shm` and successfully truncated it to 3 bytes. The
+first database-related failure, at trace line 247, was this call:
+
+```text
+mmap(NULL, 32768, PROT_READ|PROT_WRITE, MAP_SHARED, 5</data1/efs/mounts/astra-e-e6-wal/e6/sqlite-wal-trace/wal.db-shm>, 0) = -1 ENODEV (No such device)
+```
+
+The exclusive case ran `PRAGMA locking_mode=EXCLUSIVE` before
+`PRAGMA journal_mode=WAL` on each fresh database. The ordered-row SHA-256
+matched the earlier successful runs. The two exclusive database files also
+matched, with SHA-256
+`151375ae2caa04fe7848e7184d76c34a415318f5ab9375a2fadd0720b1588fb0`.
+
+Retained trace evidence on `fstor007`
+
+- EFS data at `/e6/sqlite-wal-trace/` through the dedicated mount
+  `/data1/efs/mounts/astra-e-e6-wal`, which stopped cleanly.
+- Local database at `/data1/efs/runs/astra-e-e6-wal/local/exclusive.db`.
+- Runner, trace, per-run JSON, shutdown log and checksums at
+  `~/orcd/scratch/efs/astra-e-e6-wal` and client temporary directory
+  `~/efs/astra-e-e6-wal-tmp`.
+- Trace SHA-256 `f6a0b8711d550406d9192c2066b8b896bb569c822afd99c0a0cf21066ebffddc`.
+  Manifest SHA-256 `1eeb60cd7df13b84279f21553ec3edb5fcce0076db4a35d9ec22ad6b1a27dc80`.
