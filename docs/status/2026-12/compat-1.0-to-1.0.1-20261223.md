@@ -10,8 +10,8 @@ the stores stay.
 | Cell | What | Result |
 |---|---|---|
 | **kill -9** | all three 1.0 servers killed under twelve writers, then all on devel (`a3cb44c19`), two runs | **PASS**: 4,559 and 4,930 calls whose `fsync()` had returned 0, none lost; 8,051 old entries, 0 differences |
-| **clean stop, 3 roots per member** | take-over at `a3cb44c19`, two runs | **PASS**: 8,051 entries, 0 differences |
-| **clean-up** | 1.0's files overwritten or deleted under devel | **PASS**: no unused fragment of 1.0 left on any of the nine roots; an emptied file system leaves none at all |
+| **clean stop, 3 roots per member** | take-over at `a3cb44c19`, three runs | **PASS**: 8,051 entries, 0 differences |
+| **clean-up** | 1.0's files overwritten or deleted under devel, nine roots | **21 of 58,626 fragments of 1.0 stay**, of 7 files overwritten in place; the live rows still name them, and 1.0 itself leaves the same 21. An emptied file system leaves none |
 | **cut image** | 1.0 follower killed while it installs a 1.0 image, then all on devel | **PASS**, 3 of 3 with rows already changed, 1 of 1 before the first: devel starts, takes a new image, same digests |
 | control | 1.0 stopped and started again on a copy of its own stores | PASS: no difference |
 | (a) | all servers and the client changed to devel, cluster stopped in between; one run | **PASS** |
@@ -64,42 +64,17 @@ members, all 8,051 old entries and all 16,000 symlinks right. One further kill c
 
 ## 1.0's fragments after overwriting and deleting
 
-Three roots per member. After the take-over 3,963 files were overwritten under devel (half in place, half by `truncate()` and write) and 3,987 deleted.
-1.0 had written 642 segments and 58,626 fragments on nine roots. Within 100 s all segments and all but 21 fragments were gone. Those 21, of 7 files
-overwritten in place, are in use: the chunk's live row still names them as the base under newer spans (at most 8 per chunk). In all, 201 fragment positions had
-two generations on one member; `efs-mgmt raft-getchunks` named every one of them, and none was on two roots. After deleting everything: no file left under
-`data/` on any root. The mirror showed no difference. **1.0 on its own stores leaves the same 21 and the same 201**, so neither comes from devel or from K462.
+Three roots per member. After the take-over 3,963 files were overwritten whole under devel (half in place, half by `truncate()` and write) and 3,987 deleted.
+1.0 had written 642 segments and 58,626 fragments on nine roots. 60 s later all segments and all but 21 fragments were gone.
 
-The logs of the first devel run and of the 1.0 control say FAIL for the 21 (and that of the first devel run for 15 more; those are probably files deleted under one name while a hard link remained, which the repeat left out): the
-check first counted every old fragment. It now leaves out those the live row names; the kill -9 run passed with it.
+**Those 21 stay as long as their 7 files do** (looked at for up to 150 s). The chunk's live row still names each as the base under newer spans (at most 8 per chunk);
+that the row names it is what was checked, not that a `read()` still needs its bytes. In all, 201 fragment positions had two generations on one member;
+`efs-mgmt raft-getchunks` named every one of them, and none was on two roots. After deleting everything no file was left under `data/` on any root. The mirror showed
+no difference. **1.0 on its own stores leaves the same 21 and the same 201**, so neither comes from devel or from K462.
 
-## The two things a mixed cluster meets
-
-1. **The build id in HELLO.** The protocol number is 26 in both trees, but `efs_peer_hello_decode`
-   (`src/common/record_decode.c`) also compares the build id, in both trees. 1.0 members refuse the HELLO of a changed
-   member about every 2 s: "HELLO rejected: node (...) runs build '5d9f52c40' ...; this node is build 'd6c2a095ec2a' ...
-   refusing join". Members already in the committed membership went on all the same: raft, uploads and reads between
-   them do not depend on it. Clients of the other build were not refused either. So L23 of the 1.0 release notes ("a peer or
-   client of another build: the connection is refused") does not describe what happens. A new or replaced member of the other build cannot join (by source;
-   not run).
-2. **The metadata group image** (raft InstallSnapshot) changed its format without a new number (K352, `e59a5b986`): devel
-   writes a 24-byte header `EFSKVX02`, 1.0 a 4-byte count. Each build refuses the other's image before a row is applied
-   (`EFS_ERR_PROTO`). Devel logs "kv-snap: image header is not EFSKVX02 (old or foreign format); refusing", rc=-7. 1.0
-   logs only "raft-snap: import open group=0 rc=-7 n_in=0" (by source, `rd_head` in its `kv_snap.c` reads "EFSK" as a row count too
-   large for the file).
-
-   What follows in a mixed cluster: the follower stays at its old applied index and the leader sends the image again at
-   once, for as long as the two builds stay. In 20 s the devel follower stood at 161931 while the leader went to 162851;
-   the 1.0 follower stood at 161880 while the leader went to 162803. A restart of the devel follower did not help.
-   Cost: 84 exports of 9.7 MB by the leader and 439 refusals by the follower in about 45 s, on this small key space; 148 refusals in the other
-   direction in about 25 s.
-   `efs-mgmt status` said "Cluster state: OK" and "Protection: full" all the time. Calls on the mount still succeeded, since
-   the other two members are a majority; the metadata then has no spare member, and with one more lost, calls would wait
-   (by source; not run).
-
-   When a member needs an image: when it is further behind than the leader's kept log, 512 MiB of commands per group
-   (`EFS_RAFT_SNAP_BYTES`), or when it is new. Restarts of a few seconds as in (b) never got there, which is why (b) passes.
-   The image cells force it with `efs-mgmt raft-resync`; the control, 1.0 to 1.0, installed it within 1 s.
+Runs: devel three times after a clean stop and once after kill -9, 1.0 twice. The check first counted every old fragment, so the logs of `mclean`, `mclean2` and `mctl2`
+end in FAIL on the 21; it now leaves out those a live row names, and `mclean3`, `mctl3` (1.0) and `mkill2` end in PASS. The very first run, `mclean`, had 15 more:
+files deleted under one name while a hard link remained (three of the five looked up, each with a second name under `links/`); later runs leave linked files alone.
 
 ## Source review, `git diff d6c2a095ec2a a3cb44c19 -- src include`
 
@@ -119,7 +94,7 @@ Names of fragment and segment files and the LSM segment format are unchanged.
 | `src/client/bufpool.c`, two `README.md` | in full | no |
 | `src/bench/`: `bench_local.c`, `kv_bulk.c` | in full | no; `kv_bulk` reads the new image header |
 
-Unread: nothing. Read by one person, once; no second reader.
+Unread: nothing. Read once, by one session; no second reader.
 
 | Change without a new number | Place | Effect | Exercised here |
 |---|---|---|---|
@@ -168,14 +143,14 @@ no raft message (K498); kept barrier history (K299); `statvfs()` free space now 
   ```
   python3 cell.py mpopulate
   python3 cell.py copy mkill mbase; python3 cell.py mkill
-  for v in d6c2a095ec2a a3cb44c19; do python3 cell.py copy ms$v mkillp; python3 cell.py mstat ms$v $v; done
+  for v in d6c2a095ec2a a3cb44c19; do python3 cell.py copy ms$v mkillp; python3 cell.py mstat ms$v $v mkill; done
   python3 cell.py copy mclean mbase; python3 cell.py mclean
   python3 cell.py copy mctl mbase; python3 cell.py mclean mctl d6c2a095ec2a
   python3 cell.py copy mid mbase; CELL_KILL_AFTER=0.01 python3 cell.py mid
   ```
 
-  The first `mkill` run is the one that stopped in FAIL: its `unlink()` met the `EIO` above, before the script had the fence step. `mstat` reads
-  its writers' logs, `live-NN.log`; later runs name them by cell.
+  The first `mkill` run is the one that stopped in FAIL: its `unlink()` met the `EIO` above, before the script had the fence step. `mstat` needs
+  the logs of the `mkill` cell its stores were copied from (last argument).
 
   Each check prints PASS or FAIL with the build, and each step a last line `STEP <name>`. The image results are the lines
   `installed` or `NOT installed`, not the step's verdict. The `snap` step as run also ended in FAIL on "group 0 led by s3":
@@ -184,6 +159,6 @@ no raft message (K498); kept barrier history (K299); `statvfs()` free space now 
 
 ## Limits
 
-One host, TCP, no RDMA; no host failure or power loss; (a), (c), (d) and the 1.0 control of the clean-up ran once. The key space is small (about 130,000 keys). No member was
+One host, TCP, no RDMA; no host failure or power loss; (a), (c) and (d) ran once. The key space is small (about 130,000 keys). No member was
 added or replaced in a mixed cluster. Devel's head itself was not run. **Not run now, owed once K398 is on devel** (it takes a new protocol number): a 1.0 mount against a
 1.0.1 server and the reverse, each to be refused at the declaration with both numbers in the message and nothing written.

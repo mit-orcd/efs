@@ -2,7 +2,7 @@
 """1.0 stores opened by devel: private three-member TCP cluster on one host (docs/status/2026-12/compat-1.0-to-1.0.1-20261223.md).
 
 cell.py populate | copy NAME [FROM] | control | a | c2 | b | d | snap | rev | finish CELL | down
-cell.py mpopulate | copy {mclean,mkill,mid} mbase | mclean [CELL [COMMIT]] | mkill | mstat CELL COMMIT | mid       (three storage roots per member)
+cell.py mpopulate | copy {mclean,mkill,mid} mbase | mclean [CELL [COMMIT]] | mkill | mstat CELL COMMIT [KILLED-CELL] | mid       (three storage roots per member)
 Trees: ~/orcd/scratch/efs/<commit>-compat101, built by build.sh. Every line names the build in use.
 Contents are judged against a local mirror that took the same calls; stat fields against 1.0's own remount."""
 import errno, hashlib, json, os, random, shutil, subprocess, sys, threading, time
@@ -958,8 +958,8 @@ def stat_one(p):
     return e, time.time() - t, os.path.relpath(p, MNT + '/m')
 
 
-def cell_mstat(cell, ver):
-    """The killed stores under ver: how long stat() of the killed mount's own files waits, and with what end."""
+def cell_mstat(cell, ver, of='mkill'):
+    """Copies of cell `of`'s killed stores under ver: how long stat() of the killed mount's own files waits, and with what end."""
     if not up(ver, cell) or not mount(ver, cell=cell):
         return
     m = MNT + '/m'
@@ -976,7 +976,7 @@ def cell_mstat(cell, ver):
                 % (ver, n + 1, time.time() - t0 - max(t for _, t, _ in got), len(got), {k: v for k, v in errs.items() if k}, len(slow), [(round(t, 1), e, x) for t, e, x in slow[:8]]))
             if not slow and not any(errs.values()):
                 break
-    live_check(m, ['%s/live-%02d.log' % (W, w) for w in range(12)])
+    live_check(m, ['%s/live-%s-%02d.log' % (W, of, w) for w in range(12)])
     umount(ver)
     down(ver, cell)
 
