@@ -144,7 +144,7 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K460](k/K460.md) | OPEN | no | fable, Dec 22 | a mount keeps up to 62 connections per member; bounded by use, idle ones returned (1.1) |
 | [K461](k/K461.md) | OPEN | no | fable, Dec 22 | a new leader may prepare full images again and again and send none; red unit owed |
 | [K462](k/K462.md) | OPEN | no | fable, Dec 22 | new small files of one directory use one of 4 or 7 of 14 drives per member (1.1) |
-| [K463](k/K463.md) | OPEN | no | fable, Dec 22 | a bound for the metadata block cache of the whole store; alpha 1.4, measurement first |
+| [K463](k/K463.md) | OPEN | no | fable, Dec 22 | a bound for the metadata block cache of the whole store; alpha 1.5 (D192), measurement first |
 | [K464](k/K464.md) | OPEN | no | fable, Dec 22 | The unmount total also counts the chunks fsync() marks; red unit first. |
 | [K465](k/K465.md) | OPEN | no | fable, Dec 22 | A name lookup answered BUSY ends by time without progress, not after 16 tries; red unit first. |
 | [K466](k/K466.md) | OPEN | unstated | fable, Dec 22 | RELEASE ends with EIO on slow drives; first show whether bytes are missing, by a read-back of known bytes. |
@@ -191,4 +191,5 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K507](k/K507.md) | OPEN | no | fable, Dec 22 | a damaged metadata block on one member turns a committed change into a refusal there |
 | [K508](k/K508.md) | OPEN | no | fable, Dec 22 | zeros in place of old data after a given-up write() |
 | [K509](k/K509.md) | OPEN | no | fable, Dec 22 | two bad members and a free one: fsync() returns EIO after about 60 s, the free one is not tried |
+| [K510](k/K510.md) | OPEN | no | fable, Dec 22 | truncate(), open(O_TRUNC), fallocate(): EIO after a fixed 8 s though the members answer |
 | [K262](k/K262.md) | OPEN | yes | fable, Dec 23 | A read() beside writes of the same mount returns two versions in some runs; reopened. |

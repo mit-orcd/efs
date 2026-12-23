@@ -29,6 +29,15 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+## D192 (Dec 23, 2026): the metadata rows are regrouped into 1.4 and a new 1.5
+
+The user, typed in fable's session and passed on by fable. Asked: "Do you want the metadata items regrouped into 1.4 and a new 1.5 as proposed?" Answer: "yes regroup". It follows [D184](#d184--the-metadata-database-runs-by-itself-first-then-it-is-filled-then-optimized-user-dec-22).
+
+- **1.4**, the metadata database by itself, filled and measured: [K354](k/K354.md), [K361](k/K361.md) (from 1.1), [K275](k/K275.md), [K276](k/K276.md), [K279](k/K279.md), [K334](k/K334.md), [K357](k/K357.md) (from 1.3).
+- **1.5**, new, optimising the full metadata store after the fill: [K360](k/K360.md), [K362](k/K362.md), [K364](k/K364.md), [K368](k/K368.md) (from 1.1), [K463](k/K463.md), [K244](k/K244.md).
+
+The fill to 2^32 items per node is therefore 1.4, not 1.1. The answer covers no other row. Older texts on these rows name the earlier release.
+
 ## D191 (Dec 23, 2026): an early 1.0.1 with the fixes of the 1.0 defects
 
 The user, typed in the coordinator's session: "Yes: 1.0 defect fixes: an early 1.0.1". It is cut from devel once the points of
