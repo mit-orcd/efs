@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
-"""K378 parts b and c, by hand: a chunk is short of one copy because one member is full. Is the copy ever made?
+"""K378 parts b and c, by hand: a chunk is short of one copy and the member that owes it is full. Is the copy ever made?
 
-rebuild_place.py ARM [--how fill|down] [--watch 90]      ARM: join | three | raise | free
+rebuild_place.py ARM [--how down|fill] [--watch 90]      ARM: join | three | raise | free
 Three private members on this host (1 GiB, 1 GiB, --small), one mount; efsd is the plain build. The debt is made by
-  fill   1 MiB files, each write() + fsync(), until status shows degraded chunks or an fsync() fails; or
-  down   the small member is stopped at half its quota, files of twice its room are saved, it comes back (exact, no race).
+  down   the small member is filled to 1 MiB below its quota and stopped, 8 MiB are saved on the other two, it comes back and
+         its last room fills with the first copies (the order of K378 wave 1798); or
+  fill   control: all members up, 1 MiB files, each write() + fsync(), until status shows degraded chunks or a save fails.
+         A member that is full and up refuses the save, so no debt is expected: NOTRUN is this mode's normal end.
 The mount is unmounted before the watch, so nothing but the rebuild can make a copy. Then
   join   a fourth member with 1 GiB joins.       PASS: every copy is made within the watch. RED on devel of Dec 23.
   three  nothing changes.                        PASS: every member's status shows the debt in every sample.
   raise  the full member restarts with 1 GiB.    PASS: every copy is made within the watch.
-  free   files are deleted, quota unchanged.     PASS: every copy is made within the watch.
+  free   half its quota of whole files is deleted.     PASS: every copy is made within the watch.
 At the end every file whose fsync() returned 0 is read on a fresh mount, then again with member 1 stopped.
 Needs EFS_STORE_ROOT, TMPDIR (and EFS_MOUNT_ROOT on fcstor) and EFS_EVIDENCE_PORTS. Keeps its stores and logs.
 Exit 0 PASS, 1 FAIL (RED), 3 NOTRUN (no debt could be made)."""
@@ -21,7 +23,7 @@ import k33_daemons as k   # noqa: E402
 
 ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 ap.add_argument('arm', choices=('join', 'three', 'raise', 'free'))
-ap.add_argument('--how', choices=('fill', 'down'), default='fill')
+ap.add_argument('--how', choices=('down', 'fill'), default='down')
 ap.add_argument('--small', type=int, default=16, help='quota of the member that fills, MiB')
 ap.add_argument('--watch', type=int, default=90)
 a = ap.parse_args()
@@ -98,14 +100,14 @@ def make_debt():
     d = m.path / 'd'
     d.mkdir()
     if a.how == 'down':
-        for n in range(a.small // 4):              # half of its room: a fragment is half of the file
-            assert save(d, f'before-{n}') is None
+        for n in range(2 * a.small - 2):           # a fragment is half of the file
+            r = save(d, f'before-{n}')
+            assert r is None, (n, r)
+        say('filled: used', look(1)[2])
         c.stop(FULL)
-        for n in range(4 * a.small):               # twice its whole quota
+        for n in range(8):                         # 4 MiB owed to a member with 1 MiB of room
             r = save(d, f'away-{n}')
-            if r:
-                say(f'away-{n}: {r[0]}() failed, {r[1]}')
-                break
+            assert r is None, (n, r)
         c.restart(FULL, quota=f'{a.small}M')
         c.wait_members([1, 2, 3], 3)
     else:
@@ -161,7 +163,7 @@ try:
         c.wait_members(ids, 3)
     elif a.arm == 'free':
         m = k.Mount(c, 1, 'rm')
-        gone = sorted(saved)[:len(saved) // 2]
+        gone = [x for x in sorted(saved) if not x.startswith('away-')][:a.small]   # never the short files themselves
         for name in gone:
             os.unlink(m.path / 'd' / name)
             del saved[name]
