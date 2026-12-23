@@ -690,7 +690,7 @@ def program(source):
                      ('static uint8_t sent[CS];', "static uint8_t sent[CS];\nstatic uint8_t fetch_fill = 'B';\nstatic uint32_t sent_off, sent_len;\nstatic void (*during_put)(void);\nstatic int put_fail, fetch_fail;")):
         assert text.count(old) == 1, old
         text = text.replace(old, new)
-    if ' cut; /* K485' in source:
+    if 'unsigned char cut;' in source:
         text = '#define DCACHE_HAS_CUT\n' + text
     if ' body_gen;' in source:
         text = '#define DCACHE_HAS_BODY\n' + text

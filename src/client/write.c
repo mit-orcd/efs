@@ -6691,7 +6691,9 @@ struct dcache_ent {
     uint8_t stalled;
     uint8_t room_noted; /* K171: this body's first acknowledged PUT has renewed the cache room queue */
     unsigned char taken_back; /* K236: a failed shared-mode write() discarded the chunk while a PUT of it ran: it goes at that PUT's end */
-    unsigned char cut; /* K485: dcache_cut_at_lost() zeroed bytes of the body; cleared where a whole new or a fetched body goes in */
+    /* K485: the body does not hold every byte of this mount's image (dcache_cut_at_lost() zeroed some): never serve it
+     * whole over another mount's span or cut. Cleared where a whole new or a fetched body goes in. */
+    unsigned char cut;
     uint64_t given_up_seq; /* K217: object_seq of a given-up copy that goes when the last PUT of the chunk ends */
     uint64_t object_file_generation;
     uint64_t object_publish_epoch;
