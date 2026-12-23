@@ -82,6 +82,9 @@ if sys.argv[1:] == ['assert']:  # the forced state under the test's own checks: 
             Path(f'{arm}.go').touch()
             time.sleep(0.5)
 """)
+    # A pinned chunk makes the next fsync() EIO, with or without the change under test: let the count assertion judge.
+    sub(t, "        assert got == want and not give.exists(), (how, 'after the give-up', got)\n",
+           "        assert (got == want or arm.read_text().startswith('pin')) and not give.exists(), (how, 'after the give-up', got)\n")
     raise SystemExit(0)
 sub(t, "    for how in ('ftruncate', 'otrunc', 'unlink', 'rename', 'below') if 'dropped' in CASES else ():\n",
        "    for how in ('otrunc',) if 'dropped' in CASES else ():\n")
