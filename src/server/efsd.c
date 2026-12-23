@@ -1361,7 +1361,8 @@ int main(int argc, char **argv)
                     "%s has no member identity, so this server is not a member of any cluster.\n"
                     "If this server was a member before, its store is missing: check that its drives are mounted "
                     "at %s. If the store is lost, do not use --init-cluster: it would found a second, separate "
-                    "cluster. Bring the server back as a new member: efsd --join SEED STORAGE.\n"
+                    "cluster. Bring the server back as a new member, at an address no member has: efsd --join SEED "
+                    "--listen ADDR:PORT STORAGE.\n"
                     "To add a new server to an existing cluster: efsd --join SEED STORAGE.\n"
                     "Only for the first server of a new cluster, once: efsd --init-cluster ADDR:PORT STORAGE.\n",
                     meta_root, meta_root);

@@ -6,7 +6,7 @@ Red before: a plain start on an empty directory comes up as the seed of a new cl
 
 Needs the built tests/faults/efsd and efs-mgmt; EFS_STORE_ROOT set.
 """
-import os, shutil, subprocess, sys, tempfile
+import os, re, shutil, subprocess, sys, tempfile
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import k33_daemons as k
@@ -54,10 +54,11 @@ try:
     want = (f'{d} has no member identity, so this server is not a member of any cluster.\n'
             f'If this server was a member before, its store is missing: check that its drives are mounted at {d}. '
             'If the store is lost, do not use --init-cluster: it would found a second, separate cluster. Bring the '
-            'server back as a new member: efsd --join SEED STORAGE.\n'
+            'server back as a new member, at an address no member has: efsd --join SEED --listen ADDR:PORT STORAGE.\n'
             'To add a new server to an existing cluster: efsd --join SEED STORAGE.\n'
             'Only for the first server of a new cluster, once: efsd --init-cluster ADDR:PORT STORAGE.\n')
-    assert rc == 1 and want in out, f'plain start on an empty directory: exit {rc}:\n{out[-1500:]}'
+    said = re.sub(r'(?m)^\d{4}-\d\d-\d\dT[\d:.]+Z ', '', out)   # the daemon's log stamps every line
+    assert rc == 1 and want in said, f'plain start on an empty directory: exit {rc}:\n{out[-1500:]}'
     assert not tree(d), f'the refused start left {tree(d)}'
     print('K498: plain start on an empty directory: refused, word for word, nothing left PASS')
 
@@ -94,17 +95,30 @@ try:
     assert rc == 1 and not (half / 'mdraft' / 'identity.bin').exists(), f'after a stopped init: {rc}\n{out[-800:]}'
     refused('a stopped --init-cluster run again', init(half), 'is not empty (mdraft)')
 
-    # a formed cluster: the root marker, the member's state, and the lost store's way back
+    # a cluster of three: the root marker and a member's state
     c.start(1)
     c.start(2, join=1)
     c.start(3, join=1)
     c.wait_members([1, 2, 3], 3)
     c.stop(1)
     store = c.dir / 'n1'
-    refused('(f) on a formed member', init(store), 'state formed', 'nothing was changed')
+    refused('(f) on a member of a formed cluster', init(store), 'already has a member identity', ', state ', 'nothing was changed')
     marked = fresh('marked')
     shutil.copy(store / '.efs-engine', marked / '.efs-engine')
     refused('a directory with a root marker', init(marked), 'it has a root marker', keep=marked,
             before=tree(marked))
+
+    # what the message tells the owner of a lost store: not at its old address, at a new one as a new member
+    c.stop(3)
+    shutil.rmtree(c.dir / 'n3')
+    c.expected.add(3)
+    c.start(3, join=2)
+    c.wait_log(3, r'can never be a member')
+    c.stop(3)
+    shutil.rmtree(c.dir / 'n3')
+    c.ports[3] = k.free_port()
+    c.start(3, join=2)
+    c.wait_log(3, r'Joined cluster \w+ as node 4')
+    print('K498: a lost store is refused at its old address and joins at a new one PASS')
 finally:
     c.stop_all()
