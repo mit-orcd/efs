@@ -165,7 +165,7 @@ no raft message (K498); kept barrier history (K299); `statvfs()` free space now 
 
 ## To run on the head that becomes 1.0.1
 
-NOTRUN, all four; wanted once that head exists with its new protocol number (K398; 27 on `claude/k398-fence-3`, 1.0 has 26).
+NOTRUN on that head, all four (2 to 4 were rehearsed on devel over TCP on one host, [below](#rehearsal-of-the-refusals-and-of-the-take-over-devel-5b909410181d-dec-23)); wanted once that head exists with its new protocol number (K398; 27 on `claude/k398-fence-3`, 1.0 has 26).
 
 1. **Take-over on distinct hosts with hardware RDMA.** Three servers on three hosts and the mount on RDMA, stores made by 1.0 over RDMA; full stop, every binary changed,
    start, mount. Once after a clean stop and once after kill -9 with the fence step. Pass: as in the table above (no call lost whose `fsync()` had
@@ -188,7 +188,9 @@ For 2 to 4 each refusal is at the declaration, the first message of a connection
 after ten refused mounts on an idle cluster. For 4: the 1.0 member's applied index does not move and its `data/` gets no file. Its raft term or vote may
 change by its own campaigns; report that, it is no message accepted from another build.
 
-`cell.py` cannot run these yet: it has one address for all members, sets `EFS_TRANSPORT=tcp`, and has no step for a refused mount or a refused member.
+The rehearsal below contradicts two things above: a released 1.0 mount on 1.0.1 servers prints no `refused protocol 26`
+line, and no dialling side logs `declaration: refused a member` on devel. `cell.py` now has the steps for 2 to 4; it still
+has one address for all members and sets `EFS_TRANSPORT=tcp`, so 1 needs more.
 
 ## Rehearsal of the refusals and of the take-over, devel `5b909410181d` (Dec 23)
 
@@ -196,14 +198,19 @@ Branch `claude/compat101-rehearsal`; no product change. 1.0 is `d6c2a095ec2a` (p
 (protocol 27). **A rehearsal: it is owed again on the head that becomes 1.0.1.** **TCP, all members and the mount on
 one host**; the take-over on distinct hosts and hardware RDMA is still NOTRUN.
 
-**Every mix is refused at the declaration and no refused message changes a store. One defect: a mount refused because
-every member is of the other version does not say so** (case (a) and (b) below). Reported to the tech lead.
+**Every mix is refused at the declaration, and no refused connection changes a store or a raft log (the server's text
+log gains refusal lines). Two things an operator will meet:**
+
+1. **A mount refused because every member is of the other version does not say so** (cases (a) and (b)).
+2. **One 1.0 server left up makes every new mount fail at start** (case (c)); `efs-mgmt status` shows that member `DOWN`
+   without naming its version. A mount made before it was started goes on working.
 
 | Case | Result | Exit code |
 |---|---|---|
 | (a) 1.0 mount, three new servers | refused, 10 of 10 and once by `client.sh`; nothing mounted | `efs-fuse` 1, `client.sh` 1 |
 | (b) new mount, three 1.0 servers | refused, the same | 1, 1 |
-| (c) 1.0 server started beside two new members | both sides refuse the other; the 1.0 `efsd` stays running | `server.sh` 0 (it starts) |
+| (c) 1.0 server started beside two new members | both sides refuse the other; the 1.0 `efsd` stays running and retries | `server.sh` 0 (it starts) |
+| (c) a new mount started meanwhile | refused at start | `efs-fuse` 1 |
 | (d) 1.0-made cluster, stopped whole, opened by the new build with plain starts (no `--init-cluster`) | **PASS**: 20,052 entries equal, new writes, `unlink()`, `rename()` held across a restart (20,302 entries equal) | 0 |
 
 ### The text a user sees
@@ -221,9 +228,15 @@ Could not discover cluster from any bootstrap node
 handler: refused declaration of protocol 26; this daemon serves only after a protocol 27 declaration; closing (1 so far)
 ```
 
-(in (b) with 27 and 26 exchanged). The other two servers log nothing. By source: `efs_client_discover_nodes()`
-(`src/client/node_cache.c`) drops the result of `efs_fd_declare()`, so the "refused protocol" lines of `main.c` are
-reached only when discovery succeeds.
+(in (b) with 27 and 26 exchanged). After eleven attempts the log held ten such lines. The other two servers log
+nothing. By source, the same on devel and on `d6c2a095ec2a`: `efs_client_discover_nodes()` (`src/client/node_cache.c`)
+drops the result of `efs_fd_declare()`, so the "refused protocol" lines of `main.c` are reached only when discovery
+succeeds.
+
+**For (b) a fix is waiting:** by source, not run, `claude/k398-landing` (`4b5722542`, not on devel) prints inside
+`efs_fd_declare()`, which discovery calls: `declaration: refused the server at ADDR: it speaks protocol 26, this binary
+27: upgrade the servers`. **(a) cannot be fixed**, the 1.0 binary is released: the 1.0.1 notes have to quote the
+discovery line and the server's log line.
 
 **(c), a mount started while the 1.0 member is up** (discovery answered by a new member), exit 1:
 
@@ -237,6 +250,16 @@ Cluster does not support client protocol 27: upgrade the daemons before this cli
 It does not say the member is of another version. **(c), server logs**: new members log `refused declaration of protocol
 26; ... protocol 27`, the 1.0 member logs the reverse; for their own dialling the new members log only `voter node 3 is
 silent` and `unresponsive — marked down for 30s`.
+
+**(c), what the person starting the 1.0 server sees:** `efsd started (PID ...)` and exit 0. Its log never names a version
+for its own dialling; about once a second it repeats, and does not exit:
+
+```
+Trying to rejoin via persisted peer 10.1.223.58:23601 (node 1)...
+Failed to rejoin via 10.1.223.58:23601
+Could not rejoin any of the 2 persisted peer(s)
+Cannot connect to peer 10.1.223.58:23602
+```
 
 ### Against the texts of wave 1780 and the table above
 
@@ -252,7 +275,8 @@ silent` and `unresponsive — marked down for 30s`.
 Every file of every store by size and modification time, outside `log/`:
 
 - **(a), (b):** 30,026 files per member, **0 changed** during the ten attempts and in the 20 s control before them.
-  Commit and applied index and `kvdigest` of both groups identical before and after. Under `log/` only `efsd.log` grew.
+  Commit and applied index of both groups identical before and after, and so were the first 200 characters of each
+  member's `kvdigest` (the key count and the first kinds; the script cuts it there). Under `log/` only `efsd.log` grew.
 - **(c):** the two new members: 0 changed with the 1.0 member up for 30 s. The 1.0 member: applied index unchanged
   (162155 and 163061 while the others reached 162167 and 163067), no file under `data/` new or changed; **5 files of its
   own changed** on start (`.efs-durable-epoch`, `mdraft/boot.bin`, `mdraft/kv/wal.13`, `mdraft/log/raft.log` shrunk from
@@ -267,7 +291,8 @@ fcstor004 (tracker hold, activity cluster, released), RHEL 9.8, `5.14.0-687.39.1
 builds, stores `/data1/02/compat-a5dcbd9c`, mounts `/tmp/efs/mounts/compat-a5dcbd9c`, address 10.1.223.58, ports
 23601-23603. sha256 (`efsd`, `efs-fuse`, `efs-mgmt`): 1.0 `1f5d86486f23`, `457cc753ff41`, `8a8b814e4951`; new
 `104c69a754a1`, `4cd9d6d64eff`, `b9acd00f89e7`. Trees `~/orcd/scratch/efs/<commit>-a5dcbd9c`
-(`git archive <commit> Makefile include src deps scripts`).
+(`git archive <commit> Makefile include src deps scripts`; the new tree's 2,475 files have the commit's sizes). Devel had
+no change under `src/`, `include/` or in `Makefile` after `5b909410181d` up to the time of writing.
 
 [cell.py](../../../scripts/evidence/compat101/cell.py) has the new steps `refuse`, `joiner`, `alone` and `dnew`, and
 takes its paths from the environment. In `~/orcd/scratch/efs/compat-a5dcbd9c`, in a screen, after `. ./env.sh`
