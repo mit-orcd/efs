@@ -84,6 +84,8 @@ int main(void)
         if (t == EFS_MSG_CLIENT_HELLO || EFS_MSG_IS_RETIRED(t))
             continue;
         int want = EFS_GATE_REFUSE;
+        if (t == EFS_MSG_RDMA_SETUP) /* answered "unsupported" by the gate: never served */
+            want = EFS_GATE_ANSWERED;
         for (unsigned i = 0; i < sizeof served; i++)
             if (served[i] == t)
                 want = EFS_GATE_DISPATCH;
@@ -95,6 +97,18 @@ int main(void)
     }
     printf("    %d kinds walked\n", walked);
     expect("kinds a joiner answers wrongly", wrong, 0);
+
+    puts("-- the joiner declined RDMA: once it has its identity the pair dials again");
+    efs_declare_member(0);
+    struct peer dial;
+    open_peer(&dial, 7, EFS_HELLO_F_SERVER);
+    expect("RDMA_SETUP without an identity", frame(&dial, EFS_MSG_RDMA_SETUP), EFS_GATE_ANSWERED);
+    expect("HELLO over TCP on the same connection", frame(&dial, EFS_MSG_HELLO), EFS_GATE_DISPATCH);
+    efs_declare_member(7);
+    expect("first request after the join", frame(&dial, EFS_MSG_HEARTBEAT), EFS_GATE_REFUSE);
+    struct peer again;
+    open_peer(&again, 7, EFS_HELLO_F_SERVER);
+    expect("RDMA_SETUP on the new connection", frame(&again, EFS_MSG_RDMA_SETUP), EFS_GATE_DISPATCH);
 
     puts("-- b: a mount that declares 0");
     efs_declare_member(5); /* b: a formed member */

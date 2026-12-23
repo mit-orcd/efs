@@ -113,6 +113,8 @@ static void test_policy(void)
 static void run_gate_sequence(struct efs_conn *srv, int cli_fd, struct efs_conn *cli,
                               const char *path)
 {
+    efs_declare_member(5); /* a formed member and its mount; without an identity a server serves six kinds (K398) */
+    efs_declare_mounted(5);
     struct efs_decl_gate g = {0};
     uint8_t type = 0;
     struct efs_msg_inode_lookup lk;
@@ -247,7 +249,7 @@ static void test_client_refuses_other_version(void)
     CHECK(len == sizeof(*h) && h->version == EFS_PROTOCOL_VERSION &&
           !memcmp(h->magic, "EFSP", 4), "client declares exactly EFS_PROTOCOL_VERSION");
     free(payload);
-    struct efs_msg_client_hello_reply rep = { EFS_OK, EFS_PROTOCOL_VERSION - 1 };
+    struct efs_msg_client_hello_reply rep = { EFS_OK, EFS_PROTOCOL_VERSION - 1, 5 }; /* our cluster: only the version differs */
     CHECK(efs_send_msg(sv[1], EFS_MSG_CLIENT_HELLO_REPLY, &rep, sizeof(rep)) == 0, "reply");
     pthread_join(th, NULL);
     CHECK(j.rc == EFS_ERR_PROTO, "client refuses an accepting server of another version");
@@ -298,7 +300,7 @@ static void *accept_thread(void *arg)
         uint32_t len = 0;
         CHECK(efs_conn_recv_msg(srv, &type, &payload, &len) == 0, "recv");
         free(payload);
-        struct efs_msg_client_hello_reply rep = { EFS_OK, EFS_PROTOCOL_VERSION - 1 };
+        struct efs_msg_client_hello_reply rep = { EFS_OK, EFS_PROTOCOL_VERSION - 1, 5 }; /* our cluster: only the version differs */
         efs_conn_send_msg(srv, EFS_MSG_CLIENT_HELLO_REPLY, &rep, sizeof(rep));
         a->saw = 1;
     }

@@ -522,7 +522,7 @@ int efs_connect_declared(const char *host, uint16_t port);
  * frame passes through efs_decl_gate_frame before dispatch. */
 /* server: the accepted declaration carried EFS_HELLO_F_SERVER. */
 /* limited: declared with cluster 0 and neither flag, to a member that has one: bootstrap messages only. */
-struct efs_decl_gate { int declared; int server; int limited; };
+struct efs_decl_gate { int declared; int server; int limited; int tcp_only; uint64_t cluster; /* declared */ int zero_reply; /* test hook */ };
 #define EFS_GATE_DISPATCH 0 /* serve the request */
 #define EFS_GATE_ANSWERED 1 /* a declaration: reply sent, keep the connection */
 #define EFS_GATE_REFUSE   2 /* refused: close the connection without a reply */

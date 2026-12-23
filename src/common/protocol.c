@@ -1000,7 +1000,7 @@ int efs_decl_gate_frame(struct efs_decl_gate *g, struct efs_conn *c, uint8_t typ
         /* Always answered, so a mismatched client learns the served version;
          * a refused declaration still closes the connection. */
         uint64_t member = __atomic_load_n(&member_cluster, __ATOMIC_ACQUIRE);
-        struct efs_msg_client_hello_reply rep = {EFS_ERR_PROTO, EFS_PROTOCOL_VERSION, member};
+        struct efs_msg_client_hello_reply rep = {EFS_ERR_PROTO, EFS_PROTOCOL_VERSION, g->zero_reply ? 0 : member};
         int ok = efs_client_hello_check(payload, len) == EFS_OK, foreign = 0;
         if (ok) {
             struct efs_msg_client_hello h;
@@ -1013,6 +1013,7 @@ int efs_decl_gate_frame(struct efs_decl_gate *g, struct efs_conn *c, uint8_t typ
             memcpy(&h, payload, sizeof(h));
             rep.rc = EFS_OK;
             g->declared = 1;
+            g->cluster = h.cluster;
             g->server = (h.features & EFS_HELLO_F_SERVER) != 0;
             g->limited = !h.cluster && !(h.features & (EFS_HELLO_F_SERVER | EFS_HELLO_F_ADMIN)); /* checked per request: formation later limits it too */
         }
@@ -1023,6 +1024,26 @@ int efs_decl_gate_frame(struct efs_decl_gate *g, struct efs_conn *c, uint8_t typ
         if (payload && len >= offsetof(struct efs_msg_client_hello, version) + sizeof(version))
             memcpy(&version, (const uint8_t *)payload + offsetof(struct efs_msg_client_hello, version), sizeof(version));
         gate_refuse_log(foreign ? "declaration of another cluster, protocol" : "declaration of protocol", version);
+        return EFS_GATE_REFUSE;
+    }
+    uint64_t member = __atomic_load_n(&member_cluster, __ATOMIC_ACQUIRE);
+    if (!member) {
+        /* K398: a server without an identity (a joiner) cannot tell whose request this is: six kinds only. A
+         * dialer that asks for RDMA is told no and goes on over TCP. */
+        if (type == EFS_MSG_RDMA_SETUP && g->declared) {
+            uint8_t no = EFS_RDMA_STATUS_UNSUPPORTED;
+            g->tcp_only = 1;
+            efs_conn_send_msg(c, EFS_MSG_RDMA_SETUP_REPLY, &no, 1);
+            return EFS_GATE_ANSWERED;
+        }
+        if (type != EFS_MSG_HEARTBEAT && type != EFS_MSG_HELLO && type != EFS_MSG_STATUS &&
+            type != EFS_MSG_VERSION && type != EFS_MSG_RAFT_STATUS && type != EFS_MSG_MEMBERSHIP_READ) {
+            gate_refuse_log("message to a server without an identity:", type);
+            return EFS_GATE_REFUSE;
+        }
+    } else if ((g->cluster && g->cluster != member) || g->tcp_only) {
+        /* K398: accepted before we joined: another cluster's, or one to be dialled again, now with RDMA. */
+        gate_refuse_log("message on a connection from before the join:", type);
         return EFS_GATE_REFUSE;
     }
     if (g->limited && __atomic_load_n(&member_cluster, __ATOMIC_ACQUIRE) && type != EFS_MSG_HEARTBEAT && type != EFS_MSG_LIST_NODES && type != EFS_MSG_MEMBERSHIP_READ &&

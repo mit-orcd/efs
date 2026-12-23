@@ -270,10 +270,10 @@ void server_handle_conn(struct efs_conn *conn)
          * declaration with cluster 0, as if it could not say, and logs every client frame that follows one. */
         const char *zero = getenv("EFS_FAULT_DECLARE_ZERO_FILE");
         if (type == EFS_MSG_CLIENT_HELLO && zero && access(zero, F_OK) == 0) {
-            efs_declare_member(0);
+            decl.zero_reply = 1;
             struct efs_msg_client_hello h = {0}; /* a mount: names a cluster, and is no daemon or efs-mgmt */
             memcpy(&h, payload, payload_len < sizeof(h) ? payload_len : sizeof(h));
-            answered_zero = h.cluster != 0 && !(h.features & (EFS_HELLO_F_SERVER | EFS_HELLO_F_ADMIN));
+            answered_zero = h.cluster != 0 && !h.features; /* a mount declares no flag */
         } else if (answered_zero) {
             fprintf(stderr, "handler: EFS_FAULT_DECLARE_ZERO_FILE: a frame followed, type=%u\n", type);
         }
