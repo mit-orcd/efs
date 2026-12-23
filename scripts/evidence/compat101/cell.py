@@ -712,8 +712,8 @@ def cell_kill9(cell):
         return
     compare('[%s] entries 1.0 made, content and stat' % NEW, {k: v for k, v in json.load(open(MAN)).items() if k != '.'},
             {k: v for k, v in manifest(m).items() if k != '.' and k != 'live' and not k.startswith('live/')}, CONTENT)
+    fence(cell, NEW)                                       # first: until then a file the dead mount held may answer EIO (P25)
     live_check(m, logs)
-    fence(cell, NEW)
     unlink_live(m)
     umount(NEW)
     down(NEW, cell)
