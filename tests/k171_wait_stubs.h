@@ -6,6 +6,7 @@
  * test_k171_progress.py's. */
 /* A harness that includes progress.h passes it with -include before this file:
  * the macros below must not rewrite its declarations. */
+#include <stdint.h>
 #ifndef EFS_CLIENT_PROGRESS_H
 struct efs_wait { int unused; };
 struct efs_wait_scope { int unused; };
@@ -15,6 +16,13 @@ struct efs_wait_scope { int unused; };
 FAKE fake_scope; /* a data scope is installed */
 FAKE fake_stall; /* in a scope: the look that finds B passed; 0 never */
 FAKE fake_events, fake_moves, fake_marks;
+static __attribute__((unused)) uint64_t fake_end; /* K465: the end of a scope a loop entered itself */
+/* A harness whose loops must reach that end redefines this with its own clock. */
+#define fake_end_passed() 0
+#define efs_request_end_ms() ((uint64_t)0) /* K465: no FUSE request in these harnesses */
+#define efs_request_end_renew() ((void)0)
+#define efs_wait_cancelled() 0 /* K518: no kill in these harnesses (opid_begin checks it) */
+#define efs_wait_interrupted() 0
 static inline void fake_wait_done(struct efs_wait *w) { (void)w; }
 /* A function, not a macro: gcc refuses the address of an object as a condition. */
 static inline int *fake_current(void) { return fake_scope ? &fake_scope : (int *)0; }
@@ -27,7 +35,7 @@ static inline int fake_stalled(void)
 #define efs_wait_begin(w) ((void)(w))
 #define efs_wait_current() fake_current()
 #define efs_client_rpc_bounded() (fake_scope || efs_client_rpc_deadline_ms() != 0)
-#define efs_wait_over(w) ((void)(w), fake_scope ? fake_stalled() : efs_client_rpc_past_deadline())
+#define efs_wait_over(w) ((void)(w), fake_scope ? fake_stalled() : efs_client_rpc_past_deadline() || fake_end_passed())
 #define efs_wait_event() ((void)fake_events++)
 #define efs_wait_moved(w, at) ((void)(w), (void)(at), (void)fake_moves++)
 #define efs_wait_operation_stalled(w) ((void)(w), (void)__atomic_fetch_add(&fake_marks,1,__ATOMIC_RELAXED))
@@ -35,6 +43,7 @@ static inline int fake_stalled(void)
 #ifndef EFS_CLIENT_PROGRESS_H
 /* A loop's end as a time: the thread deadline alone, as without a scope. A harness with a clock redefines it. */
 #define efs_wait_until(w, source) ((void)(w), (void)(source), efs_client_rpc_deadline_ms())
-#define efs_wait_scope_enter(s, end) ((void)(s), (void)(end))
-#define efs_wait_scope_leave(s) ((void)(s))
+/* Functions, not macros: the RPC loops leave their own scope through __attribute__((cleanup)). */
+static __attribute__((unused)) void efs_wait_scope_enter(struct efs_wait_scope *s, uint64_t end) { (void)s; if (end) fake_end = end; }
+static __attribute__((unused)) void efs_wait_scope_leave(struct efs_wait_scope *s) { (void)s; fake_end = 0; }
 #endif

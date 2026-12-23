@@ -162,6 +162,8 @@ static int signalled, killed, reply_error;
 static __attribute__((unused)) int fuse_req_interrupted(fuse_req_t req) { (void)req; return __atomic_load_n(&signalled, __ATOMIC_SEQ_CST); }
 static __attribute__((unused)) int fuse_req_killed(fuse_req_t req)
 { return fuse_req_interrupted(req) && __atomic_load_n(&killed, __ATOMIC_SEQ_CST); }
+static __attribute__((unused)) void fuse_kill_watch(void) {}
+static __attribute__((unused)) int fuse_interrupt_end(int rc) { return rc; }
 static void fuse_reply_err(fuse_req_t req, int error);
 static int fuse_stat_errno(int rc) { return rc; }
 int efs_attr_call_parked(struct attr_call *call);
@@ -279,6 +281,7 @@ static void park_open(void)
     parked_open->from = parked_open->moved = efs_wait_now_ms();
     parked_open->busy = 1;
     parked_open->retry_at = parked_open->absolute;
+    SET(timer_on, 1); /* the open cases run on the worker's due times, which the harness switches off otherwise */
     assert(!pthread_create(&opener, NULL, open_events, NULL));
     pthread_mutex_lock(&mu);
     queue_open(parked_open);
