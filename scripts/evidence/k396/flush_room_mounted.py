@@ -187,7 +187,19 @@ finally:
         if m.exists():
             m.unlink()
     res['members_alive_at_end'] = [q.poll() is None for q in cell.procs]
+    # The stop's own words first: cell.unmount() keeps only its exit status.
+    m, t = str(cell.mnts[0]), time.monotonic()
+    try:
+        r = H.sh(['scripts/client.sh', 'stop', m], cwd=tree, env=cell.env, timeout=700)
+        res['stop'] = {'rc': r.returncode, 'at': time.strftime('%H:%M:%S'), 's': round(time.monotonic() - t, 1),
+                       'out': (r.stdout + r.stderr)[-3000:]}
+    except Exception as e:
+        res['stop'] = {'error': str(e)}
     res['unmount_rc'] = cell.unmount()
+    t = time.monotonic()
+    while H.pids_with(m) and time.monotonic() - t < 300:
+        time.sleep(1)
+    res['client_after_unmount'] = {'still_running': H.pids_with(m), 'waited_s': round(time.monotonic() - t, 1)}
     res['efsd_rc'] = cell.stop()
     res['cleanup_errors'] = cell.cleanup_errors
     for lg in [*cell.work.glob('*.log'), *Path(a.mount).glob('*.log')]:  # client.sh logs beside the mount
