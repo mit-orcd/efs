@@ -43,8 +43,10 @@ after 32.8 s and 37.8 s (the known red, [K387](../k/K387.md)). No `Aborted` or c
 
 **Intermittent red.** `tests/test_member_view` failed "member 2 moved" (line 92) and "mount refuses a table the record
 contradicts" (line 346) once, in the branch's `make -i test`. Alone it passed 20 of 20 on each tree, and passed under both
-sanitizers. Cause not known. The branch changes neither the test nor `src/common` (line 92 compares the test's
-own records); it only adds one function to `node_cache.c`.
+sanitizers. **Cause shown, afterwards.** The test took its "other endpoint" as `ports[2] + 1000`, which can be another
+member's ephemeral port; the record then has a duplicate endpoint. Forced on devel fc7ac42ce0 (member 3 bound to that
+port): the same two checks fail and no other (line 346 prints as 347, one line added above it). Repaired in the test
+only (port 1, never a listener); 20 of 20 on the K398 join and on devel with the same repair.
 
 **Not run.** `K106_TRUNC=1` (not in this head; it comes with ae5a02d6d), RDMA two-host, network faults, POSIX suites.
 
