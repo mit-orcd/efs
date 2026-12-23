@@ -212,4 +212,6 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K528](k/K528.md) | OPEN | no | fable, Dec 23 | an unanswered upload holds its whole ticket stream |
 | [K529](k/K529.md) | OPEN | no | fable, Dec 23 | a given-up upload can close its ticket stream until remount |
 | [K530](k/K530.md) | OPEN | no | fable, Dec 23 | dead options of the qualify test |
+| [K531](k/K531.md) | OPEN | no | fable, Dec 23 | writers without a pause: no upload is ever counted, write() stands |
+| [K532](k/K532.md) | OPEN | no | fable, Dec 23 | two locks taken in both orders, by reading |
 | [K262](k/K262.md) | OPEN | yes | fable, Dec 23 | A read() beside writes of the same mount returns two versions in some runs; reopened. |
