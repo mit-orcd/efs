@@ -57,7 +57,8 @@ One more run (same tree and shape, members on fcstor009, mounts on node9901; mou
 sockets sampled each second):
 
 - The count falls by itself. Highest 3,869 from the mounts (member log: `live_conns=4096` at 19:06:14); 1,725 CLOSE-WAIT
-  when the last write ended (19:06:40), 0 at 19:06:56, 16 s later.
+  when the last write ended (19:06:40), 0 at 19:06:56, 16 s later. All sockets from the mounts were 768 or fewer from
+  19:06:47, 7 s after the writes, the drive still slow.
 - **A new dial was refused while the member was at the cap, fast, not made to wait.** Probe 8's mount, started in the
   window where the cap refused connections (19:06:14.508 to 15.522), logged `node 10.1.223.63:19661 did not answer the
   protocol 26 declaration (older daemon or down)` 4 ms after starting to dial, mounted without it, and its write was
@@ -90,7 +91,15 @@ Degraded chunks: 5486 (group 0: 2747, group 2: 2739); rebuilt=293 retired=0 fail
 Protection: DEGRADED: 5486 chunks and 0 packed segments on two of three fragments, no fault tolerance until rebuilt (W154/K37 rebuild when the missing node is up)
 ```
 
-In the first run status returned 1 four times during the load and listed member 2 as `DOWN` while it ran.
+In the first run status returned 1 four times during the load and listed member 2 as `DOWN` while it ran. In the second
+run it still returned 1 at 19:19:40, 26 s after the last cap window (13.410 to 14.454), so status failing follows the
+slow answer, not only the cap.
+
+One rebuild upload failed with rc -6 (no connection, or send or receive failed) at 19:19:11.179, inside the first cap
+window (10.863 to 11.909). It may be a member's own dial refused at the cap; the log does not say whether it dialled.
+
+By source, today's close after 2000 ms is also followed by one resend of the third fragment on a new connection
+(`write.c` 5875-5885, 6197-6201).
 
 ## Seen on the way
 
