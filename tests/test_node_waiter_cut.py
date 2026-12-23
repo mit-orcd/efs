@@ -407,6 +407,13 @@ int main(int argc,char **argv){
    assert(refused_ms(3)<1000&&g_client.node_noaccept[0]);
    for(int i=0;i<50;i++)assert(refused_ms(3)<100);
    probe_ended();assert(DECLARES<=2&&g_client.node_noaccept[0]);   /* the dial that found it and at most one probe */
+   if(which[11]){ /* K524, today's limit: a reset dial, no conn held: the member is up again and the next call is still
+                   * refused; only the probe that call starts ends the state. Turns red when K524 is fixed. */
+    closing=0;mode=ANSWER;probe_dials=100;g_client.node_probe_after_ms[0]=0;
+    assert(!efs_client_conn_get(3));
+    probe_ended();assert(!g_client.node_noaccept[0]);
+    assert((g=efs_client_conn_get(3)));
+   }
   }else if(!strcmp(which,"dial_closed_held")){
    /* a warm mount: the held conn is handed out; with it busy the caller queues for it, as for a busy pool */
    g_client.conn[0][0]=calloc(1,sizeof(struct efs_conn));g_client.conn[0][0]->last_ok_ms=monotonic_ms();
@@ -681,6 +688,6 @@ ended={'dial_marks':[(0,0)],'dial_all_threads':[(0,0)],'dial_first':[(1,0)],'dia
 if case.startswith('dial_closed'):
  # one line when the state begins, one when it ends
  full=[l.split(':')[0]+l.split('node=')[1][:1] for l in err.splitlines() if l.startswith('node-full')]
- assert full=={'dial_closed':['node-full3'],'dial_closed_wait':['node-full3','node-full-ended3'],'dial_closed_helper_held':['node-full3'],'dial_closed_says':['node-full3','node-full3'],'dial_closed_once':['node-full3','node-full-ended3'],'dial_closed_two':['node-full3','node-full4'],'dial_closed_ends':['node-full3','node-full-ended3','node-full3'],'dial_closed_reset':['node-full3'],
+ assert full=={'dial_closed':['node-full3'],'dial_closed_wait':['node-full3','node-full-ended3'],'dial_closed_helper_held':['node-full3'],'dial_closed_says':['node-full3','node-full3'],'dial_closed_once':['node-full3','node-full-ended3'],'dial_closed_two':['node-full3','node-full4'],'dial_closed_ends':['node-full3','node-full-ended3','node-full3'],'dial_closed_reset':['node-full3','node-full-ended3'],
   'dial_closed_held':['node-full3','node-full-ended3'],'dial_closed_dies':['node-full3','node-full-ended3'],'dial_closed_silent':['node-full3']}[case],full
 assert marked==['node-dial-silent: node=3 marked down, other dials ended=%d waits ended=%d'%n for n in ended],marked
