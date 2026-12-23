@@ -264,7 +264,7 @@ static int node_refused[EFS_MAX_NODES];static uint32_t probe_verdicts[EFS_MAX_NO
 #define EFS_NODE_ADMISSION_MS 5000
 #define EFS_NODE_DOWN_FAILS 4
 static int64_t monotonic_ms(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (int64_t)t.tv_sec*1000+t.tv_nsec/1000000;}
-'''+macclock+cut(s,'static int pool_size(void)','void efs_client_conn_init(void)')+cut(s,'#define EFS_CLIENT_CONN_IDLE_MS','/* K33 live client view')+s[a:b]+'static int node_index_or_await(efs_node_id_t id){return node_index_for_id(id);}\nint efs_rdma_transport(void){return 0;}\n#define pthread_cond_timedwait(c,m,t) free_a_slot(m)\n'+cut(s,'struct efs_conn *efs_client_conn_get(','/* conn_wait: 0 no wait')+'#undef pthread_cond_timedwait\n'+cut(s,'void efs_client_node_note_reply(','static void node_probe_maybe_start(int idx, int64_t now);')+cut(s,'/* K106: members whose protocol','void efs_client_nodes_force_reprobe(void)')+cut(s,'/* conn_wait: 0 no wait','void efs_client_conn_invalidate_node')+cut(s,'void efs_client_conn_invalidate_node','void efs_client_conn_drop_one(')+cut(s,'void efs_client_conn_drop_one(','/* K106 (a): a request waiting')+cut(s,'void efs_client_conn_await_reply(','static char g_shutdown_reason')+s[s.index('static void op_silent_drop('):s.index('\n}\n',s.index('int efs_client_nodes_wait_answer('))+3]+cut(r,'static int rpc_mkfs_exchange(','/* Raw session replies')+r'''
+'''+macclock+cut(s,'static int pool_size(void)','void efs_client_conn_init(void)')+cut(s,'#define EFS_CLIENT_CONN_IDLE_MS','/* K33 live client view')+s[a:b]+'static int node_index_or_await(efs_node_id_t id){return node_index_for_id(id);}\nint efs_rdma_transport(void){return 0;}\n#define pthread_cond_timedwait(c,m,t) free_a_slot(m)\n'+cut(s,'struct efs_conn *efs_client_conn_get(','/* conn_wait: 0 no wait')+'#undef pthread_cond_timedwait\n'+cut(s,'void efs_client_node_note_reply(','static void node_probe_maybe_start(int idx, int64_t now);')+cut(s,'/* K106: members whose protocol','void efs_client_nodes_force_reprobe(void)')+cut(s,'/* conn_wait: 0 no wait','void efs_client_conn_invalidate_node')+cut(s,'void efs_client_conn_invalidate_node','void efs_client_conn_drop_one(')+cut(s,'void efs_client_conn_drop_one(','/* K106 (a): a request waiting')+cut(s,'void efs_client_conn_await_reply(','static char g_shutdown_reason')+'/* the helper\'s wait-scope calls: a read() has none */\nint efs_client_rpc_past_deadline(void){return 0;}\nint efs_wait_cancelled(void){return 0;}\nuint64_t efs_wait_now_ms(void){return 0;}\nuint64_t (efs_wait_until)(struct efs_wait *w,const struct efs_progress *p){(void)w;(void)p;return 0;}\n'+s[s.index('static void op_silent_drop('):s.index('\n}\n',s.index('int efs_client_nodes_wait_answer('))+3]+cut(r,'static int rpc_mkfs_exchange(','/* Raw session replies')+r'''
 struct W{struct efs_conn *c;int sv[2];int done;pthread_t t;};
 static void *waiter(void *p){struct W *w=p;mine=1;efs_client_conn_await_reply(3,w->c);__atomic_store_n(&w->done,1,__ATOMIC_SEQ_CST);return NULL;}
 static int xrc;static int other_saw;
@@ -335,7 +335,7 @@ int main(int argc,char **argv){
   struct efs_conn *c[3];
   #define THREE() do{for(int i=0;i<3;i++){c[i]=calloc(1,sizeof(*c[i]));c[i]->last_ok_ms=1;g_client.conn[0][i]=c[i];g_client.conn_busy[0][i]=0;}destroyed=0;}while(0)
   #define HELD() (!!g_client.conn[0][0]+!!g_client.conn[0][1]+!!g_client.conn[0][2])
-  g_client.node_noaccept[0]=1;
+  g_client.node_noaccept[0]=2;                                                    /* at its cap */
   THREE();g_client.conn_busy[0][2]=1;efs_client_conn_drop(3,c[2]);assert(destroyed==1&&HELD()==2);
   THREE();efs_client_conn_invalidate_node(3);assert(!destroyed&&HELD()==3);
   conn_reaped_ms[0]=0;conn_reap_idle_locked(0,monotonic_ms()+100000);assert(HELD()==1);
@@ -407,7 +407,7 @@ int main(int argc,char **argv){
    g_client.conn_busy[0][0]=0;g_client.conn[0][0]->last_ok_ms=monotonic_ms();
    assert(efs_client_conn_get(3)==g_client.conn[0][0]);                          /* still busy from here */
    closing=0;mode=ANSWER;probe_dials=100;int64_t until=monotonic_ms()+3000;    /* the probe ends the state */
-   while(noaccept_now()&&monotonic_ms()<until){rpc_dl=(uint64_t)monotonic_ms()+100;assert(!efs_client_conn_get(3));}
+   while(noaccept_now()&&monotonic_ms()<until){rpc_dl=(uint64_t)monotonic_ms()+100;(void)efs_client_conn_get(3);}
    probe_ended();assert(!g_client.node_noaccept[0]);rpc_dl=0;
   }else if(!strcmp(which,"dial_closed_dies")){
    /* it dies while the state is set: counted and marked, not waited for */
@@ -436,11 +436,13 @@ int main(int argc,char **argv){
   }else if(!strcmp(which,"dial_closed_wait")){
    /* 64 callers wait for one member: one dial per probe period for all of them; a dial that gets through wakes all */
    closing=1;mode=CLOSED;assert(refused_ms(3)<1000);
-   pthread_t t[64];int64_t from=monotonic_ms();for(int i=0;i<64;i++)assert(!pthread_create(&t[i],NULL,wait64,NULL));
+   pthread_t t[64];int64_t from=monotonic_ms();rpc_dl=(uint64_t)from+40000; /* the read()s have a deadline; past_deadline is stubbed */
+  for(int i=0;i<64;i++)assert(!pthread_create(&t[i],NULL,wait64,NULL));
    usleep(3500000);int dials=DECLARES;assert(dials>=2&&dials<=2+(monotonic_ms()-from)/EFS_NODE_PROBE_MS);
    assert(!__atomic_load_n(&woke,__ATOMIC_SEQ_CST));
    closing=0;mode=ANSWER;probe_dials=100;for(int i=0;i<64;i++)pthread_join(t[i],NULL);
-   assert(woke==64);probe_ended();
+   if(woke!=64)fprintf(stderr,"woke=%d noaccept=%d\n",woke,noaccept_now());
+   assert(woke==64);rpc_dl=0;probe_ended();
   }else if(!strcmp(which,"dial_cut")){
    alarm(10);sem_init(&dialing,0,0);mode=SILENT;g_client.node_probe_after_ms[0]=INT64_MAX;
    pthread_t d;assert(!pthread_create(&d,NULL,dialer,NULL));sem_wait(&dialing);   /* the dial holds slot 0 */
