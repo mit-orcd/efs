@@ -66,6 +66,13 @@ asked. `DELEGATE` now goes through `rpc_mkfs_exchange()`; `BEGIN` and the rest o
 5.0 s, one `K106` cut. The rights came back when the second mount asked; whether unasked is not measured. So no
 failed call and no old bytes: blocks alpha stays no by this.
 
+**While the release was still hanging** (same cell, the second mount asks 5 s or 12 s after the freeze, three runs
+each). Before the fix its `stat()` waited for the first mount's 30 s to run out: 25.0 s asked at 5 s, 18.0 to 18.1 s
+asked at 12 s, ending 30 s after the freeze, in 6 of 6; then everything succeeded with the right bytes. That is the
+longer wait another machine sees, for fable's rating. With the fix every call was done within 5.0 s of its asking, 6
+of 6. The 5 s waits that remain are `K106`'s cut on the second mount (`node-waiter-cut: node=3 conns=.. silent for
+the whole exchange bound`, or `node-dial-silent: node=3 marked down` for a new connection).
+
 **Asked again.** The member keeps no receipt for a `DELEGATE`: the guard is the revision the command names
 (`efs_delegation_apply_attrs()`: `expected != old.revision` is `STALE`; before the mirror it is `BUSY`). So a
 `SURRENDER` applied and then asked again answers `STALE`, not `OK`: the mount reads the state, sees it is not the
