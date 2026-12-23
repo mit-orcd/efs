@@ -1569,13 +1569,36 @@ int main(int argc, char **argv)
             fprintf(stderr,
                     "%s has no member identity, so this server is not a member of any cluster.\n"
                     "If this server was a member before, its store is missing: check that its drives are mounted "
-                    "at %s. If the store is lost, do not use --init-cluster (it would found a second, separate "
+                    "at %s%s%s. If the store is lost, do not use --init-cluster (it would found a second, separate "
                     "cluster), and do not join it as a new server: this version rebuilds nothing onto it and cannot "
                     "remove the lost member. Keep the other members running; see the operations guide, 'A member "
                     "whose store is lost'.\n"
                     "To add a new server to an existing cluster: efsd --join SEED STORAGE.\n"
                     "Only for the first server of a new cluster, once: efsd --init-cluster ADDR:PORT STORAGE.\n",
-                    meta_root, meta_root);
+                    meta_root, meta_root, server.meta_storage[0] ? " and at " : "",
+                    server.meta_storage[0] ? storage : "");
+            return 1;
+        }
+    }
+
+    /* K494: an identity kept apart (--meta-storage) outlives a drive not mounted at boot, whose mount point's
+     * directory is then empty. Such a member would mark it as new roots and hold nothing it held, so it is refused
+     * before anything is created there. Roots are marked before an identity exists, so no first start cut short
+     * leaves a formed or promised one beside unmarked roots. */
+    {
+        char mdraft[EFS_MAX_PATH + 16];
+        snprintf(mdraft, sizeof(mdraft), "%s/mdraft",
+                 server.meta_storage[0] ? server.meta_storage : server.storage_path);
+        int was = member_store_recorded_state(mdraft);
+        if ((was == (int)EFS_MEMBER_FORMED || was == (int)EFS_MEMBER_PROMISED) &&
+            server_storage_roots_unmarked(&server)) {
+            for (uint32_t pi = 0; pi < server.storage_path_count; pi++)
+                /* sync: startup, before the reporter exists */
+                fprintf(stderr, "storage: %s has no root marker\n", server.storage_paths[pi]);
+            /* sync: startup, before the reporter exists */
+            fprintf(stderr, "storage: %s holds a member of a formed cluster and no storage directory "
+                    "has a root marker: refusing startup (is the drive mounted?). Mount the member's "
+                    "drives and start again; a drive that is gone cannot be replaced in place\n", mdraft);
             return 1;
         }
     }

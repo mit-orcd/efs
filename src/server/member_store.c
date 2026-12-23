@@ -423,6 +423,19 @@ int member_store_open(struct member_store *ms, const char *dir, int seed, const 
     return rc;
 }
 
+int member_store_recorded_state(const char *dir)
+{
+    char p[4200], err[256];
+    uint8_t buf[EFS_IDENTITY_FILE_LEN + 1];
+    size_t got = 0;
+    struct member_store ms = {0};
+    if ((size_t)snprintf(p, sizeof(p), "%s/identity.bin", dir) >= sizeof(p) ||
+        read_small(p, buf, EFS_IDENTITY_FILE_LEN, &got) != EFS_OK ||
+        member_store_identity_decode(buf, got, &ms, err, sizeof(err)) != EFS_OK)
+        return -1;
+    return (int)ms.state;
+}
+
 int member_store_boot(struct member_store *ms, uint64_t fresh, uint64_t *incarnation,
                       char *err, size_t errlen)
 {
