@@ -37,8 +37,9 @@ recall's deadline on the thread (`delegation.c` 1457, 1478), so its RPCs do not 
 
 ## Files
 
-`src/client/inode_rpc.c` (the value, its two readers), `client_internal.h`, `efs_fuse/ll_run.c`, `ops.c` (unlink,
-link), `efs_fuse/main.c` only for the line in `create` and `symlink`. **Not `write.c`, `append.c` or `release.c`.**
+`src/client/inode_rpc.c` (the value, its two readers), `efs_fuse/fuse_internal.h`, `efs_fuse/ll_run.c`, `ops.c`
+(unlink, link). Not `write.c`, `append.c`, `release.c`, `main.c` or `client_internal.h`: `create` and `symlink` already
+have the 30 s from entry.
 
 ## What it does not change
 
