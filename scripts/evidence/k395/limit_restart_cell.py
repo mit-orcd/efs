@@ -152,7 +152,11 @@ def main():
               'two_of_three_writes_after_member_back_per_mount': deg, 'all_degraded_lines_per_mount': total,
               'seconds_of_90_without_a_connection_to_it_per_mount': none_s,
               'seconds_from_member_back_to_first_connection_per_mount': [next((t for t, v in samples if v[i] > 0), None) for i in range(MOUNTS)],
-              'writer_calls': len(done), 'writer_failed_calls': sum(o['rc'] != 'OK' for o in done)}), flush=True)
+              'connections_to_it_median_and_max_per_mount': [[sorted(v[i] for _, v in samples)[len(samples) // 2], max(v[i] for _, v in samples)] for i in range(MOUNTS)],
+              'connections_to_it_at_end_per_mount': samples[-1][1],
+              'writer_calls': len(done), 'writer_failed_calls': sum(o['rc'] != 'OK' for o in done),
+              'writer_eio_calls': sum(o['rc'] == 'EIO' for o in done),
+              'log_capped_degraded_lines_suppressed': sum(int(n) for i in range(MOUNTS) for n in re.findall(r'(\d+) more degraded acknowledgements', (c.dir / f'w{i}-{ARM}-{ROUND}.log').read_text(errors='replace')))}), flush=True)
     finally:
         stop.set()
         for m in mounts:

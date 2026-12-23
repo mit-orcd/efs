@@ -23,6 +23,7 @@ ARM is a name only. Alternate the arms; pair k is the k-th run of each.
 | waves_cell.py | writers together every 15 s, then 30 fresh readers, 150 s at least | `RD CELL` | sum_waves.py |
 | patient_cell.py | free-running writers; 3 readers that retry the mount once a second, up to 120 s | `PT CELL` | by hand |
 | count_cell.py | 8-writer mounts added one at a time until one is refused | `CNT CELL` | the line itself |
+| accept_rate_cell.py | reader_cell.py plus a 30 s sample of each member; needs a private `K395REF <s> <refusals>` line in efsd's over-cap branch | `ACC CELL` | the line itself |
 | limit_restart_cell.py | 12 busy mounts, member 3 restarted | `RL CELL` | the line itself |
 | restart_cell.py | waves; the group 0 leader restarted at +40.5 s | `RS CELL` | sum_restart.py, sum_handovers.py |
 | nofault_cell.py | waves for 180 s, default cap, no fault | `NF COUNT` | the line itself |
