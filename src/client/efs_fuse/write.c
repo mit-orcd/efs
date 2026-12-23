@@ -588,6 +588,13 @@ static int sigkill_pending(int tid)
     return pending;
 }
 
+/* K472: stat() and open() end with EINTR only for a SIGKILL, not for a signal the program handles (SIGCHLD,
+ * SIGWINCH), SA_RESTART or not. */
+int fuse_req_killed(fuse_req_t req)
+{
+    return fuse_req_interrupted(req) && sigkill_pending((int)fuse_req_ctx(req)->pid);
+}
+
 /* libfuse calls this once for an interrupted request, under that request's lock.
  * Only a pending SIGKILL ends the call's waits: an ordinary signal must not turn
  * a write into an error. The kernel sends no second interrupt for a SIGKILL
@@ -601,6 +608,23 @@ static void fuse_call_interrupted(fuse_req_t req, void *rec)
     efs_progress_cancelled(rec);
 }
 
+/* chmod(), chown() and utimensat() have no EINTR: their watch does not note the signal, so report_waits_on_epoch,
+ * which ends on any noted one, ends only on a SIGKILL there too (K410). */
+static void fuse_call_killed(fuse_req_t req, void *rec)
+{
+    efs_wait_cancel_ask(rec, sigkill_pending, (int)fuse_req_ctx(req)->pid);
+    efs_progress_cancelled(rec);
+}
+
+/* fuse_interrupt_watch() for them; fuse_interrupt_end() ends it. */
+void fuse_kill_watch(void)
+{
+    if (t_req) {
+        fuse_req_interrupt_func(t_req, fuse_call_killed, efs_wait_record());
+        efs_wait_killable(1);
+    }
+}
+
 /* Inside the call's wait scope, no lock held: the callback may run here. */
 static void fuse_interrupt_watch(void)
 {
@@ -611,7 +635,7 @@ static void fuse_interrupt_watch(void)
 }
 
 /* Before that scope is left: unregistering waits out a running callback. */
-static int fuse_interrupt_end(int rc)
+int fuse_interrupt_end(int rc)
 {
     if (t_req) {
         fuse_req_interrupt_func(t_req, NULL, NULL);

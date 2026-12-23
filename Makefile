@@ -159,6 +159,8 @@ TEST_SRCS += tests/test_iostats_snapshot.c
 TEST_SRCS += tests/test_k393_clock_writer.c tests/test_k393_clock_peer.c
 TEST_BINS += tests/test_iostats_snapshot
 TEST_BINS += tests/test_k393_clock_writer tests/test_k393_clock_peer
+TEST_SRCS += tests/test_k462_drive_spread.c
+TEST_BINS += tests/test_k462_drive_spread
 TEST_SRCS += tests/test_tcp_counts.c
 TEST_BINS += tests/test_tcp_counts
 TEST_SRCS += tests/test_tcp_recv_timeout.c
@@ -289,6 +291,7 @@ test-report-pressure:
 	python3 tests/test_report_pressure.py
 	python3 tests/test_k171_report_wait.py
 	python3 tests/test_k171_setattr_wait.py
+	python3 tests/test_k410_setattr_busy.py
 	python3 tests/test_k171_fixture_barrier.py
 	python3 tests/test_report_resolved_retry.py
 	python3 tests/test_k171_held_unit_deadline.py
@@ -989,6 +992,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_pressure_contention.py
 	python3 tests/test_pressure_wait_budget.py
 	python3 tests/test_k396_wait_clock.py
+	python3 tests/test_k396_flush_room.py
 	python3 tests/test_pressure_notifications.py
 	python3 tests/test_k171_buffer_admission.py
 	python3 tests/test_pressure_signals.py
@@ -1125,6 +1129,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	./tests/test_store_gc unlimited
 	./tests/test_k340_first_write
 	./tests/test_k393_why
+	./tests/test_k462_drive_spread
 	./tests/test_k393_clock_writer
 	./tests/test_k393_clock_peer
 	./tests/test_iostats_snapshot
@@ -1421,6 +1426,9 @@ tests/test_ba_delete_accounting: tests/test_ba_delete_accounting.c src/server/st
 
 tests/test_ba_upload_retire: tests/test_ba_upload_retire.c tests/test_reclaim.c src/server/store.c src/server/store_nvme.c src/server/put_upload.c src/server/put_fence.c src/server/reclaim.c src/server/segment_store.c src/server/thread.c src/bench/writer.o src/bench/storage_roots.o src/bench/iostats.o $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< src/server/thread.c src/bench/writer.o src/bench/storage_roots.o src/bench/iostats.o $(LIB) $(LDFLAGS)
+
+tests/test_k462_drive_spread: tests/test_k462_drive_spread.c src/server/server_internal.h
+	$(CC) $(CFLAGS) $(INCLUDES) -Isrc/server -o $@ $<
 
 tests/test_k393_why: tests/test_k393_why.c src/client/degraded_reason.c src/client/degraded_reason.h
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $<
