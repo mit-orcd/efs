@@ -9430,6 +9430,7 @@ static int dcache_cut_at_lost(struct dcache_ent *e, uint32_t s)
     int left = 0;
     if (e->base_gen != EFS_CHUNK_BASE_UNCOND && !e->own) {
         memset(e->data + cut, 0, e->len - cut);
+        e->have_base &= e->object_gen != 0; /* K508: with no object either, the cut body is not the chunk's bytes */
         left = 1;
     } else if (e->base_gen == EFS_CHUNK_BASE_UNCOND) {
         /* K508: cut, a whole image is no longer one. Stored with no condition it put zeros over what the store holds
