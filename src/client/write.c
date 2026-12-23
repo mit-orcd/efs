@@ -5476,9 +5476,7 @@ static int put_fragments_parallel_once(const struct efs_put_ticket *ticket,
                 failed_out[i] = 1;
             continue;
         }
-        /* K387: no PUT waits for a member at its connection cap here: two copies make the stripe, and the caller
-         * waits only when fewer than two members can store one */
-        conns[i] = efs_client_conn_get_now(nodes[i]);
+        conns[i] = efs_client_conn_get(nodes[i]);
         if (!conns[i]) {
             /* NULL is a connect failure (already counted inside
              * conn_get), a node in cooldown (counting is a no-op), or

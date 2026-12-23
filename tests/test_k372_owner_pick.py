@@ -31,8 +31,6 @@ static struct efs_conn conns[EFS_RAFT_MAX_PEERS + 1];
 static void efs_meta_read_route_reset(void *r) { (void)r; }
 static int efs_client_node_is_down(efs_node_id_t id) { return down[id]; }
 static struct efs_conn *efs_client_conn_get(efs_node_id_t id) { return &conns[id]; }
-#define efs_client_conn_get_now(id) efs_client_conn_get(id)
-#define efs_client_node_is_full(id) 0
 static void efs_client_node_note_fail(efs_node_id_t id) {
     if (!count_failures) return;
     if (streak[id] < 1000) streak[id]++;
@@ -113,7 +111,6 @@ def main():
         slice_text(text, "static uint32_t raft_group_voters(uint8_t group, int n)"),
         slice_text(text, "static efs_node_id_t rpc_leader_of(uint8_t group)"),
         slice_text(text, "static void rpc_forget_leader(uint8_t group, efs_node_id_t nid, efs_node_id_t hint)"),
-        slice_text(text, "static struct efs_conn *voter_conn_wait_full("),
         slice_text(text, "static struct efs_conn *raft_voter_conn_skip(uint32_t shard,"),
         slice_text(text, "static void rpc_retry_peer(uint32_t shard, efs_node_id_t nid,"),
     ]

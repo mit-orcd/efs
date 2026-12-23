@@ -1107,22 +1107,11 @@ void efs_client_view_counters(uint64_t *installs, uint64_t *refusals);
 struct efs_conn *efs_client_conn_get(efs_node_id_t node_id);
 /* K387: as efs_client_conn_get, but NULL at once for a member at its connection cap with no free held conn. For a
  * caller that has another member. */
-struct efs_conn *efs_client_conn_get_now(efs_node_id_t node_id);
 /* node_noaccept: the member takes no new conn. SILENT (K106): a dial or exchange stayed unanswered while the member
  * answered elsewhere. FULL (K387): it closed or reset a dial before a reply byte, as a member at its connection cap
  * does; never a down mark, never a count. An answered hello ends both; refused or silent ends FULL. */
 #define NOACCEPT_SILENT 1
 #define NOACCEPT_FULL 2
-/* K387, node_cache.c only: set for one checkout by efs_client_conn_get_now. Here so that the harnesses that compile
- * slices of that file have it, as they have the function below. */
-static __thread int conn_no_wait __attribute__((unused));
-static inline void node_full_ended_locked(int idx) /* conn_lock[idx] held */
-{
-    if (g_client.node_noaccept[idx] != NOACCEPT_FULL)
-        return;
-    fprintf(stderr, "node-full-ended: node=%u\n", (unsigned)g_client.nodes[idx].id);
-    g_client.node_noaccept[idx] = 0;
-}
 
 /* Return a healthy connection to the pool. */
 void efs_client_conn_release(efs_node_id_t node_id, struct efs_conn *conn);

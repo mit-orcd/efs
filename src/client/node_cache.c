@@ -150,6 +150,15 @@ void efs_client_conn_init(void)
  * added go idle first. conn_lock[idx] held. */
 #define EFS_CLIENT_CONN_IDLE_MS 30000
 
+/* K387: the member answered, refused or went silent: it is not at its connection cap (any more) */
+static void node_full_ended_locked(int idx) /* conn_lock[idx] held */
+{
+    if (g_client.node_noaccept[idx] != NOACCEPT_FULL)
+        return;
+    fprintf(stderr, "node-full-ended: node=%u\n", (unsigned)g_client.nodes[idx].id);
+    g_client.node_noaccept[idx] = 0;
+}
+
 static int64_t conn_reaped_ms[EFS_MAX_NODES];
 
 static void conn_reap_idle_locked(int idx, int64_t now)
@@ -165,7 +174,7 @@ static void conn_reap_idle_locked(int idx, int64_t now)
         if (!c || g_client.conn_busy[idx][s] || !c->last_ok_ms ||
             now - c->last_ok_ms <= EFS_CLIENT_CONN_IDLE_MS)
             continue;
-        if (g_client.node_noaccept[idx] && held == 1)
+        if (g_client.node_noaccept[idx] == NOACCEPT_FULL && held == 1)
             break; /* K387: it takes no new conn: the last one stays */
         held--;
         efs_conn_destroy(c);
@@ -931,7 +940,6 @@ static void node_probe_maybe_start(int idx, int64_t now)
 
 struct efs_conn *efs_client_conn_get(efs_node_id_t node_id)
 {
-    const int wait_full = !conn_no_wait;
     int idx = node_index_or_await(node_id);
     if (idx < 0)
         return NULL;
@@ -978,19 +986,16 @@ struct efs_conn *efs_client_conn_get(efs_node_id_t node_id)
                 free_slot = s;
             }
         }
-        if (noaccept && (noaccept != NOACCEPT_FULL || held)) {
-            node_probe_maybe_start(idx, now); /* its answered hello ends the state */
+        if (noaccept) {
+            node_probe_maybe_start(idx, now); /* its answered hello ends the state; one dial a second, for all */
+            if (!held && noaccept == NOACCEPT_FULL) {
+                /* K387: the member takes no dial and there is nothing to queue for. Uncounted, never waited for:
+                 * only a caller short of two members waits (efs_client_nodes_wait_answer). */
+                pthread_mutex_unlock(&g_client.conn_lock[idx]);
+                return NULL;
+            }
             if (!held)
                 free_slot = empty;
-        } else if (noaccept && wait_full && now >= g_client.node_probe_after_ms[idx]) {
-            /* K387, full and no conn held: the waiter dials, one per EFS_NODE_PROBE_MS */
-            g_client.node_probe_after_ms[idx] = now + EFS_NODE_PROBE_MS;
-            free_slot = empty;
-        }
-        if (free_slot < 0 && noaccept == NOACCEPT_FULL && !wait_full) {
-            node_probe_maybe_start(idx, now);
-            pthread_mutex_unlock(&g_client.conn_lock[idx]);
-            return NULL; /* uncounted: the caller has another member */
         }
         if (free_slot < 0) {
             waited = 1;
@@ -1011,10 +1016,6 @@ struct efs_conn *efs_client_conn_get(efs_node_id_t node_id)
             int wrc = pthread_cond_timedwait(&g_client.conn_cv[idx],
                                              &g_client.conn_lock[idx], &ts);
             if ((wrc && wrc != ETIMEDOUT) || monotonic_ms() >= admission_end) {
-                if (g_client.node_noaccept[idx] == NOACCEPT_FULL) { /* not the pool: the member takes no dial */
-                    pthread_mutex_unlock(&g_client.conn_lock[idx]);
-                    return NULL;
-                }
                 /* Silent until Sep 30 2026: 244 RPCs at exactly 5.0 s
                  * (and 10, 15) in one ecopy were this, not the network.
                  * Say so, rate-limited, with the pool size. */
@@ -1098,7 +1099,7 @@ dial: ;
                                          recv(fd, &byte, 1, MSG_PEEK | MSG_DONTWAIT) : 1;
                         closed = peeked == 0 || (peeked < 0 && errno == ECONNRESET);
                         static int warned;
-                        if (!cut && __sync_fetch_and_add(&warned, 1) < 5)
+                        if (!cut && !closed && __sync_fetch_and_add(&warned, 1) < 5)
                             fprintf(stderr, "efs-fuse: node %u %s the protocol %u declaration (rc=%d)%s\n",
                                     node_id, drc == EFS_ERR_NET ? "did not answer" : "refused", EFS_PROTOCOL_VERSION, drc,
                                     drc == EFS_ERR_PROTO ? ": incompatible server" :
@@ -1148,10 +1149,7 @@ dial: ;
                     }
                     g_client.node_probe_after_ms[idx] = now + EFS_NODE_PROBE_MS;
                     pthread_cond_signal(&g_client.conn_cv[idx]);
-                    if (wait_full)
-                        continue; /* conn_lock held */
-                    pthread_mutex_unlock(&g_client.conn_lock[idx]);
-                    return NULL;
+                    continue; /* conn_lock held: a held conn to queue for, else NULL */
                 }
                 if ((fd < 0 && !local_failure) || silent)
                     node_full_ended_locked(idx); /* refused, no connect or silent: not a member at its cap */
@@ -1232,14 +1230,6 @@ dial: ;
     }
 }
 
-struct efs_conn *efs_client_conn_get_now(efs_node_id_t node_id)
-{
-    conn_no_wait = 1;
-    struct efs_conn *c = efs_client_conn_get(node_id);
-    conn_no_wait = 0;
-    return c;
-}
-
 /* conn_wait: 0 no wait, 1 an owner waits for a reply, CONN_WAIT_CUT a verdict shut the conn down. */
 void efs_client_conn_release(efs_node_id_t node_id, struct efs_conn *conn)
 {
@@ -1269,7 +1259,7 @@ void efs_client_conn_invalidate_node(efs_node_id_t node_id)
         return;
     int n = pool_size();
     pthread_mutex_lock(&g_client.conn_lock[idx]);
-    for (int s = 0; s < n && !g_client.node_noaccept[idx]; s++) { /* K387: it could not be dialled again */
+    for (int s = 0; s < n && g_client.node_noaccept[idx] != NOACCEPT_FULL; s++) { /* K387: it could not be dialled again */
         if (g_client.conn_busy[idx][s])
             continue;
         if (g_client.conn[idx][s]) {
@@ -1313,7 +1303,7 @@ void efs_client_conn_drop(efs_node_id_t node_id, struct efs_conn *conn)
     pthread_mutex_lock(&g_client.conn_lock[idx]);
     /* After efsd restart the whole idle pool for this peer is usually dead;
      * flush it so the next checkout opens fresh connections. */
-    for (int i = 0; i < n && !g_client.node_noaccept[idx]; i++) {
+    for (int i = 0; i < n && g_client.node_noaccept[idx] != NOACCEPT_FULL; i++) {
         if (g_client.conn_busy[idx][i])
             continue;
         if (g_client.conn[idx][i]) {
@@ -1441,10 +1431,11 @@ static void op_silent_drop(efs_node_id_t node_id)
             op_silent[i--] = op_silent[--op_silent_n];
 }
 
-/* K387: wait for a named member that is silent (TCP accepted and unanswered, or no connect since), or full (with w
- * only: a read waits in its checkout), to answer. One
+/* K387: wait for a named member that is silent (TCP accepted and unanswered, or no connect since) or at its
+ * connection cap to answer. One
  * that refused since is gone and is not waited for; a connect that times out is not a refusal (a full listen queue
- * looks the same). w: the caller's wait, which ends this one; NULL: each member's next probe verdict only (a read).
+ * looks the same). w: the caller's wait, which ends this one; NULL (a read): a silent member's next probe verdict
+ * only, a full one until the call's deadline.
  * 1: one answered, its marks cleared; 0: none left to wait for, or the time is up; EFS_ERR_BUSY: the caller was
  * cancelled. Holds one conn_lock at a time, released while it waits; the probe needs no lock of the caller. */
 int efs_client_nodes_wait_answer(const efs_node_id_t *nodes, int n, struct efs_wait *w)
@@ -1460,7 +1451,7 @@ int efs_client_nodes_wait_answer(const efs_node_id_t *nodes, int n, struct efs_w
         pthread_mutex_lock(&g_client.conn_lock[idx[i]]);
         seen[i] = probe_verdicts[idx[i]];
         /* not silent: nothing to wait for, unless this PUT still skips it for a silence that has since ended */
-        if (!g_client.node_mute[idx[i]] && !(w && g_client.node_noaccept[idx[i]] == NOACCEPT_FULL) &&
+        if (!g_client.node_mute[idx[i]] && g_client.node_noaccept[idx[i]] != NOACCEPT_FULL &&
             !efs_client_op_silent(nodes[i])) {
             pthread_mutex_unlock(&g_client.conn_lock[idx[i]]);
             idx[i] = -1;
@@ -1478,14 +1469,15 @@ int efs_client_nodes_wait_answer(const efs_node_id_t *nodes, int n, struct efs_w
             if (k < 0)
                 continue;
             pthread_mutex_lock(&g_client.conn_lock[k]);
-            if (!node_refused[k] && !g_client.node_mute[k] && !(w && g_client.node_noaccept[k] == NOACCEPT_FULL)) {
+            if (!node_refused[k] && !g_client.node_mute[k] && g_client.node_noaccept[k] != NOACCEPT_FULL) {
                 g_client.node_down_until_ms[k] = 0;
                 g_client.node_fail_streak[k] = 0;
                 pthread_mutex_unlock(&g_client.conn_lock[k]);
                 op_silent_drop(nodes[i]);
                 return 1;
             }
-            if (node_refused[k] || (!w && probe_verdicts[k] != seen[i])) {
+            if (node_refused[k] ||
+                (!w && g_client.node_noaccept[k] != NOACCEPT_FULL && probe_verdicts[k] != seen[i])) {
                 idx[i] = -1;
             } else {
                 node_probe_maybe_start(k, monotonic_ms());

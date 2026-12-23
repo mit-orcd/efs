@@ -48,8 +48,6 @@ static struct efs_conn conns[4];
 static unsigned asked_halted;
 static int efs_client_node_is_down(efs_node_id_t n) { (void)n; return 0; } /* not yet marked: halted moments ago */
 static struct efs_conn *efs_client_conn_get(efs_node_id_t n) { if (n == 3) asked_halted++; conns[n].node = n; return &conns[n]; }
-#define efs_client_conn_get_now(id) efs_client_conn_get(id)
-#define efs_client_node_is_full(id) 0
 static struct efs_conn *rpc_primary_conn(efs_node_id_t *nid) { *nid = 1; return &conns[1]; }
 ''' + fn('static uint32_t raft_group_voters(') + '''
 static efs_node_id_t g_group_leader[2];
@@ -58,7 +56,7 @@ static unsigned moves;
 static void on_move(void) { moves++; }
 static struct efs_meta_read_routes g_read_routes={.mu=PTHREAD_MUTEX_INITIALIZER};
 ''' + fn('static void rpc_note_leader(') + fn('static efs_node_id_t rpc_leader_of(') + \
-    fn('static void rpc_forget_leader(') + fn('static struct efs_conn *voter_conn_wait_full(') + fn('static struct efs_conn *raft_voter_conn_skip(') + r'''
+    fn('static void rpc_forget_leader(') + fn('static struct efs_conn *raft_voter_conn_skip(') + r'''
 int main(void)
 {
     const uint8_t g2 = EFS_RAFT_GROUP_SHARD2;

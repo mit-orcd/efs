@@ -318,7 +318,7 @@ test-report-pressure:
 	python3 tests/test_node_waiter_cut.py race
 	python3 tests/test_node_waiter_cut.py gating
 	python3 tests/test_node_waiter_cut.py dial_closed
-	python3 tests/test_node_waiter_cut.py dial_closed_now
+	python3 tests/test_node_waiter_cut.py dial_closed_wait
 	python3 tests/test_node_waiter_cut.py dial_closed_reset
 	python3 tests/test_node_waiter_cut.py dial_closed_held
 	python3 tests/test_node_waiter_cut.py dial_closed_dies

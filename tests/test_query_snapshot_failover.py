@@ -27,8 +27,6 @@ static struct efs_conn *efs_client_conn_get(efs_node_id_t n){
  if(scenario==4 && n==3)return NULL;
  return &conns[n];
 }
-#define efs_client_conn_get_now(id) efs_client_conn_get(id)
-#define efs_client_node_is_full(id) 0
 static struct efs_conn *raft_voter_conn(efs_ino_t ino,efs_node_id_t*n){(void)ino;*n=1;return efs_client_conn_get(1);}
 static void efs_client_conn_release(efs_node_id_t n,struct efs_conn*c){assert(n==c->node);}
 static void efs_client_conn_drop(efs_node_id_t n,struct efs_conn*c){assert(n==c->node);}

@@ -168,7 +168,7 @@ Found: 157 diagnostic keys in 387 (key, function) rows, 36 error codes; 468 `fpr
 | `node-dial-silent` | `src/client/node_cache.c` | `efs_client_conn_get` | `client/node_cache` |
 | `node-dial-silent` | `src/client/node_cache.c` | `efs_client_node_mark_mute` | `client/node_cache` |
 | `node-full` | `src/client/node_cache.c` | `efs_client_conn_get` | `client/node_cache` |
-| `node-full-ended` | `src/client/client_internal.h` | `node_full_ended_locked` | `client/client_internal` |
+| `node-full-ended` | `src/client/node_cache.c` | `node_full_ended_locked` | `client/node_cache` |
 | `node-waiter-cut` | `src/client/node_cache.c` | `efs_client_conn_await_reply` | `client/node_cache` |
 | `open-parked` | `src/client/efs_fuse/delegation.c` | `finish_pending_open` | `client/efs_fuse.delegation` |
 | `opid-admission` | `src/client/inode_rpc.c` | `opid_begin` | `client/inode_rpc` |

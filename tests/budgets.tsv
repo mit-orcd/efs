@@ -579,7 +579,7 @@ python3 tests/test_node_waiter_cut.py deadline	5	1	1.25 x slowest of three solo 
 python3 tests/test_node_waiter_cut.py race	5	1	1.25 x slowest of three solo runs, rounded up to 5 s	test	client/node_cache	A reply readable before the cut is not shut down; the cut conn never returns to the pool
 python3 tests/test_node_waiter_cut.py gating	5	1	1.25 x slowest of three solo runs, rounded up to 5 s	test	client/node_cache	Only reads and op-id directory mutations reach the waiter hook
 python3 tests/test_node_waiter_cut.py dial_closed	15	1	1.25 x slowest of three solo runs, rounded up to 5 s	test	client/node_cache	A waiting checkout of a member at its cap ends at its bound, no count and no mark; a caller with another member does not wait
-python3 tests/test_node_waiter_cut.py dial_closed_now	5	1	1.25 x slowest of three solo runs, rounded up to 5 s	test	client/node_cache	A checkout that does not wait returns at once from a full member and hands out a free held conn
+python3 tests/test_node_waiter_cut.py dial_closed_wait	5	1	1.25 x slowest of three solo runs, rounded up to 5 s	test	client/node_cache	A checkout that does not wait returns at once from a full member and hands out a free held conn
 python3 tests/test_node_waiter_cut.py dial_closed_reset	10	1	1.25 x slowest of three solo runs, rounded up to 5 s	test	client/node_cache	A reset dial is the same as a closed one
 python3 tests/test_node_waiter_cut.py dial_closed_held	5	1	1.25 x slowest of three solo runs, rounded up to 5 s	test	client/node_cache	With a conn held and busy the probe ends the full state
 python3 tests/test_node_waiter_cut.py dial_closed_dies	5	1	1.25 x slowest of three solo runs, rounded up to 5 s	test	client/node_cache	A member that dies while full is counted and marked

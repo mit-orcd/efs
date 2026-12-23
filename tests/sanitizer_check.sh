@@ -236,7 +236,7 @@ waiter_cut_deadline|tests/test_node_waiter_cut.py deadline
 waiter_cut_race|tests/test_node_waiter_cut.py race
 waiter_cut_gating|tests/test_node_waiter_cut.py gating
 waiter_cut_dial_closed|tests/test_node_waiter_cut.py dial_closed
-waiter_cut_dial_closed_now|tests/test_node_waiter_cut.py dial_closed_now
+waiter_cut_dial_closed_wait|tests/test_node_waiter_cut.py dial_closed_wait
 waiter_cut_dial_closed_reset|tests/test_node_waiter_cut.py dial_closed_reset
 waiter_cut_dial_closed_held|tests/test_node_waiter_cut.py dial_closed_held
 waiter_cut_dial_closed_dies|tests/test_node_waiter_cut.py dial_closed_dies

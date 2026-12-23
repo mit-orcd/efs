@@ -567,7 +567,6 @@ static efs_node_id_t hint;
 int efs_client_node_is_down(efs_node_id_t n) { return m[n].down; }
 struct efs_conn *efs_client_conn_get(efs_node_id_t n)
 { static unsigned next; return m[n].down || m[n].how == NO_CONN ? NULL : (struct efs_conn *)&conns[n][next++ % 4]; }
-struct efs_conn *efs_client_conn_get_now(efs_node_id_t n) { return efs_client_conn_get(n); }
 static struct efs_conn *raft_voter_conn_skip(uint32_t shard, efs_node_id_t *n, efs_node_id_t skip)
 { (void)shard; *n = skip != 1 && !m[1].down ? 1 : 2; return efs_client_conn_get(*n); }
 static uint8_t asked[20];
