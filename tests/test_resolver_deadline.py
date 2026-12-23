@@ -111,6 +111,7 @@ void efs_client_op_silent_mark(efs_node_id_t n) {(void)n;}
 #define EFS_NODE_DOWN_FAILS 4
 #define EFS_NODE_DOWN_MS 30000
 static int node_refused[EFS_MAX_NODES]; /* K387 */
+#define EFS_NODE_PROBE_MS 1000
 #define EFS_NODE_ADMISSION_MS 5000
 '''
 code=code.replace('#include <assert.h>','#include "client_internal.h"\n#include "efs/rdma.h"\n#include <assert.h>',1)
