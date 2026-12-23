@@ -27,6 +27,15 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K425](k/K425.md) | FIXED | no | D164 | a reproducer (umount, then mount at once, in a loop) and the fix, either in efs_stop_start or by umount waiting for the exit. |
 | [K429](k/K429.md) | OPEN | no | D164 | bounded, paced retry with a cell counting retries per second under a permanent admit failure (red-before on base). |
 | [K435](k/K435.md) | OPEN | no | Fable, Dec 21 | seal files counted after many mounts, then removed under a proof that no late PUT of the session can arrive. |
+| [K281](k/K281.md) | OPEN | no | D164, sorted Dec 23 | A stale fragment copy that passes the member's record check hides a good copy in another root |
+| [K380](k/K380.md) | OPEN | no | D164, sorted Dec 23 | after a lost or damaged reclaim journal, a member leaves dead fragments of inodes whose metadata group it does not host (space of deleted files never returns) |
+| [K381](k/K381.md) | OPEN | no | D164, sorted Dec 23 | a member without the coordinator group discards the refused stage abort hint; writes meeting a stranded publication stage wait until the recovery pass (fsync() EIO possible) |
+| [K386](k/K386.md) | OPEN | no | D164, sorted Dec 23 | one write(), fsync() or close() in test_k122_same_chunk multi8 takes 10.9 to 13.4 s against its 8 s bound on devel |
+| [K396](k/K396.md) | OPEN | no | D164, sorted Dec 23 | write(), fsync() or close() can return EIO although data of the file was acknowledged, or its own wait was granted, less than 30 s before: the no-progress clock of a call is not reset by progress it depends on |
+| [K408](k/K408.md) | OPEN | no | D164, sorted Dec 23 | 24 timed waits build their deadline from CLOCK_REALTIME, so a wall-clock step shortens or lengthens them |
+| [K409](k/K409.md) | OPEN | no | D164, sorted Dec 23 | with marks pending for a member that stays down, the rebuild scan reaches a returned member's marks only after up to M/1,024 seconds |
+| [K413](k/K413.md) | OPEN | no | D164, sorted Dec 23 | write() or fsync() returns ENOSPC after three placements were refused as full, while an untried member still has room |
+| [K421](k/K421.md) | OPEN | no | D164, sorted Dec 23 | the client follows a NOT_PRIMARY hint with no pause, so two members naming each other loop at network speed |
 
 ## Verification owed
 
@@ -49,7 +58,7 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K220](k/K220.md) | VERIFY | no | D164 | 4 KiB by 8 processes: non-root 0.942 of uid 0, the held-mode read takes `idx_mu` per write(); decide after K224 changes that lock. A mount by real root. Limit: a root remount removing nosuid. |
 | [K224](k/K224.md) | VERIFY | no | D164 | Mounted cell owed: a sanitized client from a Linux clang build. By reading only: the lock hold added to the chunk-growth check on the store path (no check there). |
 | [K234](k/K234.md) | VERIFIED | yes | K-row Owed / review #3649 | VERIFIED for the 1.0 check. In 1.2, add the slow and loss cases from `scripts/evidence/k234/throttle.sh` to `test-long`. |
-| [K261](k/K261.md) | FIXED | no | D123 and D95 Dec 13 amendment (Kind still says 1.1) | Run the candidate. Coverage gaps include a leader change or member stop with a batch in flight, non-admitted tickets under load, and more than four members on one host. |
+| [K261](k/K261.md) | FIXED | no | D123 and D95 Dec 13 amendment | Run the candidate. Coverage gaps include a leader change or member stop with a batch in flight, non-admitted tickets under load, and more than four members on one host. |
 | [K273](k/K273.md) | VERIFY | no | D164 | a counter at the append flush's room-wait deadline, shown to print, then the load cell on a larger host under the K329 40-fdatasync load. RDMA, direct I/O, sanitized client. |
 | [K291](k/K291.md) | FIXED | no | D157 | Run group K291 on a frozen candidate. Measure stop latency during reclaim journal replay and verify clean shutdown during a pending join and after admission. |
 | [K293](k/K293.md) | VERIFIED | yes | K-row Owed / review #3649 | VERIFIED for the 1.0 check. In 1.2, test `rmdir` on a just-renamed directory, cross-directory renames and aborted renames. |
@@ -181,4 +190,5 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K506](k/K506.md) | OPEN | no | fable, Dec 22 | metadata rows on the drive have no checksum |
 | [K507](k/K507.md) | OPEN | no | fable, Dec 22 | a damaged metadata block on one member turns a committed change into a refusal there |
 | [K508](k/K508.md) | OPEN | no | fable, Dec 22 | zeros in place of old data after a given-up write() |
+| [K509](k/K509.md) | OPEN | no | fable, Dec 22 | two bad members and a free one: fsync() returns EIO after about 60 s, the free one is not tried |
 | [K262](k/K262.md) | OPEN | yes | fable, Dec 23 | A read() beside writes of the same mount returns two versions in some runs; reopened. |

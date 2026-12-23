@@ -384,7 +384,7 @@ Historical October 22 legend (retained):
 | K258 | fsync()/close() scan other files' dirty chunks | Alpha 1.3 (moved Dec 13); was Alpha 1.1 blocker; client write/publication performance and qualification | OPEN | no | [K258](k/K258.md) |
 | K259 | One file's fsync() preparation can delay another file's cached I/O | Alpha 1.3 (moved Dec 13); was Alpha 1.1 blocker; client write/publication performance and qualification | OPEN | no | [K259](k/K259.md) |
 | K260 | Dirty-cache insertion stalls sequential FUSE writes | Alpha 1.1, measured first (D169, Dec 21); was 1.3 (Dec 13) and before that a 1.1 blocker (D95), foreground client write latency | OPEN | no | [K260](k/K260.md) |
-| K261 | PUT ticket admission dominates the write drain | Alpha 1.1 (D95), done, client PUT admission throughput | FIXED | no | [K261](k/K261.md) |
+| K261 | PUT ticket admission dominates the write drain | client PUT admission throughput; done, owes its run on the 1.2 candidate | FIXED | no | [K261](k/K261.md) |
 | K262 | A read on the writer's own mount can return part of a concurrent multi-chunk write | client, read and write atomicity on one mount (two processes, one file) | OPEN | yes | [K262](k/K262.md) |
 | K263 | Serial inode and layout validation limits one sequential reader | Alpha 1.1, client speed (D158, D161) read performance, single-stream latency | OPEN | no | [K263](k/K263.md) |
 | K264 | Aligned readers collide in the same decoded-cache buckets | Alpha 1.1, client speed (D158, D161) read performance, decoded-cache placement | CLOSED | no | [K264](k/K264.md) |
@@ -632,8 +632,9 @@ Historical October 22 legend (retained):
 | K506 | the metadata store's files have no checksum over their rows: a bit that changes on the drive is read back as metadata without an error | metadata store, data integrity | OPEN | no | [K506](k/K506.md) |
 | K507 | a member with a damaged metadata block records a committed change as refused while the other members carry it out | metadata store, data integrity | OPEN | no | [K507](k/K507.md) |
 | K508 | a full-chunk write() over existing data leaves zeros in the file when an earlier write() of the same file was given up | client, write-back after an error | OPEN | no | [K508](k/K508.md) |
+| K509 | with two members bad at once and a third free, an upload never tries the free one: fsync() returns EIO after about 60 s | client, error although a good member is free | OPEN | no | [K509](k/K509.md) |
 
-Current counts: 48 FIXED / 248 VERIFIED / 27 VERIFY / 17 CLOSED / 9 DECIDED / 159 OPEN (508 rows).
+Current counts: 48 FIXED / 248 VERIFIED / 27 VERIFY / 17 CLOSED / 9 DECIDED / 160 OPEN (509 rows).
 <!-- K-REGISTER:END -->
 
 
