@@ -154,3 +154,16 @@ evictions were not counted.
 rounds). First read, `O_DIRECT`: median 2,397 against 2,633 MB/s (-9 %), mean 2,557 against 2,587 (-1 %), head lower
 in 3 of 5 rounds. Buffered: median 876 against 828. Writes within 2 %. GETCHUNKS on the first read about 575 against
 520. Not rerun on a later head.
+
+## make -i test and the floor entry (Dec 23)
+
+`make -i test` on fcstor003, 3d7d9e693 beside devel a1141b92d, one arm after the other: devel no failure; head two,
+both harnesses that compile slices of the source (`test_get_integrity.py` named `chunk_get_worker` for code now in
+`chunk_get_local`; `test_client_metadata_authority.py` lacked the floor stubs). Fixed in `647cec7f0` (tests only); the
+two then PASS on fcstor003. The whole run was not repeated on 647cec7f0.
+
+`k485_row_floor` as a list entry on 3d7d9e693 (fcstor004): PASS, red without the commit's lock. With the full TSan run
+(152 run) that is 151 and `tsan_tsd_destructor` NOTRUN.
+
+A repeated pull costs one extra GETCHUNKS (mean 0.26 ms in the stress run). In the `stat` with fio arm: 142 repeats;
+devel has no ask-again path (GETCHUNKS 13,107 devel, 14,650 head; the difference beyond the 142 is not attributed).
