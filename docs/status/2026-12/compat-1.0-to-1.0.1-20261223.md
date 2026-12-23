@@ -175,7 +175,8 @@ NOTRUN, all four; wanted once that head exists with its new protocol number (K39
 4. **A 1.0 server among 1.0.1 members** (full stop, two members changed, the third started with 1.0). Pass: each side refuses the other; the two
    1.0.1 members go on serving `write()` and `fsync()`; the third, then started with 1.0.1, catches up to the same `kvdigest`.
 
-For 2 to 4 each refusal is at the declaration, the first message of a connection, with both numbers. Where to look, from the source (not run):
+For 2 to 4 each refusal is at the declaration, the first message of a connection. Where to look, from the source (not run). The second line exists only on
+`claude/k398-fence-3`, not yet on devel. No server line names the peer's address today; [K398](../k/K398.md) adds the address and the advice by which side is older before 1.0.1 is cut:
 
 | Refusing side | Line | Numbers |
 |---|---|---|
