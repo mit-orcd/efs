@@ -6,7 +6,9 @@ Three members, plain build. Per round: mount A writes a patterned file, fsync(),
 chunk 0 first (a mount gets write caching at the file's third write()); read = B reads the chunk first (same
 descriptor, "after" the priming writes, or "closed": another open, closed before); sync = fsync() after every 8 pieces; "three": read the chunk, then chunk 0 twice, no priming; "fail": the chunk's fragments are renamed aside on members
 2 and 3 until the fsync(), and a pwrite() may fail EIO (not counted); "whole": one write() of the whole chunk instead of the pieces; "two": a second thread writes 40 more pieces of the chunk while the first
-writes and fsync()s. Per round the output gives
+writes and fsync()s; "tdown"/"tdownup": the priming writes go into the chunk, then ftruncate() into it (and back up), pieces
+2 KiB apart; "tnone" is their control without ftruncate(); "grow": a one-chunk file extended by ftruncate(), pieces
+into a chunk with nothing stored. Per round the output gives
 the wrong bytes, the zeros among them, how often B's trace shows the chunk snapshotted for a flush, and whether the
 entry went UNCOND. K474_ARMS (names, comma separated) and K474_ROUNDS choose. Needs FUSE and EFS_STORE_ROOT."""
 import errno, hashlib, os, sys, tempfile, threading
@@ -28,6 +30,10 @@ ARMS = {
     'fail40':         (1, 4, 40, 0, 'fail', 0),
     'whole':          (1, 4, 1, 2, 'whole', 0),
     'sync8two':       (1, 4, 40, 2, 'two', 8),
+    'tdown':          (1, 4, 40, 2, 'tdown', 0),
+    'tnone':          (1, 4, 40, 2, 'tnone', 0),
+    'tdownup':        (1, 4, 40, 2, 'tdownup', 0),
+    'grow':           (2, 1, 40, 2, 'grow', 0),
     'sync8':          (1, 4, 40, 2, '', 8),
     'far40':          (100, 101, 40, 0, '', 0),
 }
@@ -71,9 +77,16 @@ def run(arm, cell):
         aside = [c.dir / f'{cell}.aside{k}' for k in range(len(moved))]  # <ino>/<lane>/<chunk>.<fragment>.<generation>
         for f, to in zip(moved, aside):
             f.rename(to)
-        for off in [1 + 2 * k for k in range(prime)]:
+        cut = read in ('tdown', 'tnone', 'tdownup')  # the priming writes go into the chunk itself: the mount has its row
+        for off in [(at if cut else 0) + 1 + 2 * k for k in range(prime)]:
             os.pwrite(fd, b'Z', off)
             want[off] = ord('Z')
+        if read in ('tdown', 'tdownup'):
+            os.ftruncate(fd, at + 100 * 1024)
+            del want[at + 100 * 1024:]
+        if read in ('tdownup', 'grow'):
+            os.ftruncate(fd, chunks * BLK if read == 'tdownup' else 4 * BLK)
+            want.extend(bytes((chunks if read == 'tdownup' else 4) * BLK - len(want)))
         if read == 'after':
             assert os.pread(fd, BLK, at) == old[at:at + BLK]
         if read == 'whole':  # the advice: the whole part by one write()
@@ -89,7 +102,7 @@ def run(arm, cell):
                     want[off:off + 512] = b'Y' * 512
             other = threading.Thread(target=second)
         for k in range(n):
-            off = at + k * 3072
+            off = at + k * (2048 if cut else 3072)
             try:
                 os.pwrite(fd, b'Z' * 512, off)
                 want[off:off + 512] = b'Z' * 512
