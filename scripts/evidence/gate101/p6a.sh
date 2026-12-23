@@ -1,0 +1,14 @@
+#!/bin/bash
+# Part 6a of the 1.0.1 gate: SIT row k22-leader-admission (3 reps), the first row of the SIT group. Host fcstor005 (ORCD). Estimate: about 2 min for 3 reps at the proof's 40 s each (group SIT wall_min 189 covers both rows; unmeasured at full size).
+. "$(dirname "$0")/common.sh"
+body() {
+    gate_faults
+    make -j16 EFS_FAULTS=1 -C "$T" efs-fuse efs-mgmt tests/faults/efsd tests/faults/fullwait-client > $D/faults-build.log 2>&1 || return 1
+    local cmds="$T/scripts/evidence/task-ey/controller/h/tcp-h15.cmds"
+    if [ "$SMALL" = 1 ]; then head -1 "$cmds" > $D/row.cmds; else cut -f1-3 "$cmds" > $D/row.cmds; fi
+    local rc=0
+    local rows=$D/row.cmds; grep -v '^k22-snapshot' $rows > $D/row1.cmds
+    bash "$T/scripts/evidence/x6/run_cmds.sh" "$T" "$FAULTS" "$D/sit1" si tcp "$D/row1.cmds" || rc=$?
+    return $rc
+}
+gate_main p6a fcstor005 cluster 2 "1.0.1 gate part 6a: SIT row k22-leader-admission" body "$@"
