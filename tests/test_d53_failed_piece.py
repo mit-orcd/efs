@@ -21,6 +21,7 @@ Red on devel 057029962: job rc EIO and the entry dirty with the piece's bytes (r
 piece). See docs/status/2026-12/clientflush-close-rule-20261204.md section 21.
 Usage: test_d53_failed_piece.py   (EFS_TEST_TSAN / EFS_TEST_SANITIZE pass through; WRITER_TEST_SOURCE for write.c)
 """
+import dcache_own
 from pathlib import Path
 import os
 import re
@@ -47,7 +48,7 @@ def block(name):
     return text[a:text.index('\n};', a) + 3]
 
 
-code = r'''
+code = dcache_own.CREDIT + r'''
 #include "client_internal.h"
 #include "efs/put_ticket.h"
 #include <assert.h>

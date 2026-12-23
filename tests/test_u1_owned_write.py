@@ -6,6 +6,7 @@ U1_SUPPORT_SOURCE substitutes snapshot/completion helpers for focused mutants.
 This is not daemon/FUSE qualification. Generated TU/binary/log identities can
 be retained with U1_TEST_OUT (must be fresh and outside Git).
 """
+import dcache_own
 from pathlib import Path
 import hashlib
 import json
@@ -35,7 +36,7 @@ def block(text, name):
     return text[a:text.index('\n};', a) + 3]
 
 
-code = r'''
+code = dcache_own.CREDIT + r'''
 #include "client_internal.h"
 static uint64_t g_puts_done;
 #include "efs/write_extent.h"
@@ -55,7 +56,7 @@ void efs_buf_pressure_progress(void){}
 #define CS (128*1024)
 #define DCACHE_NR 32
 #define DTRACE(...) ((void)0)
-''' + block(w, 'dcache_ent') + '\n' + block(v, 'chunk_put_job') + r'''
+''' + block(w, 'dcache_ent') + dcache_own.block(w) + '\n' + block(v, 'chunk_put_job') + r'''
 _Static_assert(sizeof(struct dcache_ent)<=EFS_DCACHE_ENTRY_BUDGET,"entry budget");
 struct {struct dcache_ent e[1];} g_dcache;
 struct efs_client g_client;
@@ -92,7 +93,7 @@ void dcache_ensure(void){}
 void dcache_pin_add(struct dcache_ent *e){if(!e->pin_held){e->pin_held=1;pin_keys[1]=7;pin_counts[1]=1;g_dcache_pin_count=1;}}
 uint64_t dcache_seq_now(void){return 40;}
 static int dcache_cut_at_lost(struct dcache_ent *e,uint32_t s){(void)e;(void)s;return 1;} /* no byte given up: test_put_window_callers.py */
-void span_of(efs_ino_t i,uint32_t c,uint64_t g,uint8_t nr,const uint32_t *o,const uint32_t *n,uint32_t cs,uint32_t *off,uint32_t *len){(void)i;(void)c;(void)g;(void)nr;(void)o;(void)n;(void)cs;*off=*len=0;}
+void span_of(efs_ino_t i,uint32_t c,uint64_t g,const uint64_t *own,uint32_t cs,uint32_t *off,uint32_t *len){(void)i;(void)c;(void)g;(void)own;(void)cs;*off=*len=0;}
 int dcache_retire_gone(efs_ino_t i,uint32_t c,int rc){(void)i;(void)c;(void)rc;return 0;}
 uint32_t data_chunk_size(void){return CS;}
 static __attribute__((unused)) __thread int t_slot_put; /* write.c, EFS_FAULTS: the slot flush's upload (K249) */
@@ -167,7 +168,7 @@ static void *complete_late(void *arg){
 }
 static void legacy_tests(int acknowledged){
  for(int full=0;full<2;full++)for(int failed=acknowledged==3?1:0;failed<2;failed++){
-  reset();if(!full){g_dcache.e[0].base_gen=7;g_dcache.e[0].nrange=1;g_dcache.e[0].roff[0]=0;g_dcache.e[0].rlen[0]=16;}
+  reset();if(!full){g_dcache.e[0].base_gen=7;own_set(&g_dcache.e[0],0,16);}
   legacy_ack_race=acknowledged;put_error=failed?EFS_ERR_IO:EFS_OK;
   int rc=dcache_flush_slot_inner_budgeted(0,7,1);struct dcache_ent *e=&g_dcache.e[0];
   assert(!windows&&!e->snapshots);assert(e->ino==7);

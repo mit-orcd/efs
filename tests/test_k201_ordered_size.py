@@ -16,6 +16,7 @@ a claim raising nothing after a cut; the cut of a re-dirtied copy at the lost by
 table, the walk and the discard from three threads at once (checked under EFS_TEST_TSAN=1). Not covered here: a file
 written by several clients, a partly applied REPORT, and anything mounted.
 """
+import dcache_own
 from pathlib import Path
 import os, re, shlex, subprocess, sys, tempfile
 
@@ -80,6 +81,7 @@ units += '\n'.join(fn(n) for n in ('unit_ord_cmp', 'unit_rec_find'))
 shape = '\n'.join(fn(n) for n in ('report_units_shape', 'report_units_published', 'unit_gate_cut'))
 product = '\n' + units + product + shape
 # The ends the cut reads are kept by the snapshot and by its landing, a statement inside dcache_put_now_budgeted.
+product = dcache_own.block(src) + product
 product += '\nstatic uint64_t g_dcache_seq;\n' + fn('dcache_seq_next') + '\n' + fn('dcache_body_first_put')
 a = src.rindex('\n        if (de', 0, src.index('de->object_gen = obj;\n'))  # with its guard against an older PUT
 product += ('\n#define dcache_index_set(slots, s) ((void)(s))\n'
@@ -105,7 +107,7 @@ struct dcache_ent {efs_ino_t ino; uint32_t ci, len, wend, stored_end, snapshots;
  efs_node_id_t object_nodes[EFS_NUM_FRAGMENTS]; uint8_t object_cks[EFS_NUM_FRAGMENTS][EFS_SUM_SIZE];
  uint32_t object_delta_off, object_delta_len, object_delta_base_n, object_publish_flags;
  uint64_t object_span_base_gen, object_delta_base_seq, object_publish_epoch;
- uint8_t nrange; int have_base; uint32_t roff[32], rlen[32]; uint64_t base_gen, mutation;};
+ uint64_t *own; int on_dirty; int have_base; uint64_t base_gen, mutation;};
 static struct {struct dcache_ent e[DCACHE_SLOTS]; pthread_mutex_t shard[DCACHE_SHARDS];
  uint64_t pressure_slots[DCACHE_SHARDS][DCACHE_SLOTS/DCACHE_SHARDS/64];} g_dcache;
 static uint32_t dcache_slot(efs_ino_t ino,uint32_t ci){(void)ino;return ci%DCACHE_SLOTS;}
@@ -690,7 +692,7 @@ int main(void){
   begin("recut");efs_client_published_note(7,2,100);
   struct dcache_ent *e=landed(7,0,200); /* its older object is carried; with nothing below the byte, given up */
   if(none){e->committed_object=e->object_gen;e->committed_seq=1;}
-  static uint8_t image[CS];e->data=image;e->dirty=1;e->len=CS;e->pin_held=1;e->nrange=1;e->roff[0]=none?100:10;e->rlen[0]=none?100:190;
+  static uint8_t image[CS];e->data=image;e->dirty=1;e->len=CS;e->pin_held=1;own_set(e,none?100:10,none?100:190);
   CHECK(efs_client_lost_note(7,0,200));if(peer)efs_client_published_note(7,2,300);
   filled(&r);uint64_t size=r.ir[0].size;uint32_t held=r.nheld;int marked=gone(&r);
   CHECK(r.n==(unsigned)!none&&size==(none?0:100));
@@ -703,7 +705,7 @@ int main(void){
   * marks it done in the same call. Dirty again, nothing is left below the byte: no record, nothing claimed. */
  begin("given-up-above");efs_client_published_note(7,2,100);
  {static uint8_t image[CS];struct dcache_ent *e=landed(7,0,150);e->data=image;e->len=CS;e->pin_held=1;
-  e->nrange=1;e->roff[0]=100;e->rlen[0]=100;e->wend=e->stored_end=200;e->object_gen=101;e->object_seq=e->snap_seq=2;e->snapshots=1;
+  own_set(e,100,100);e->wend=e->stored_end=200;e->object_gen=101;e->object_seq=e->snap_seq=2;e->snapshots=1;
   dcache_identity_abandon(7,0,100,1);CHECK(efs_client_lost_byte(7)==UINT64_MAX);
   filled(&r);CHECK(r.n==1&&r.c[0].chunk_generation==101&&r.ir[0].size==200);
   dcache_identity_abandon(7,0,101,2);CHECK(efs_client_lost_byte(7)==100&&e->committed_object==101&&e->committed_seq==2);
@@ -714,7 +716,7 @@ int main(void){
   * carried with a claim at the published size; after it, no record and nothing claimed. */
  begin("above-unreported");efs_client_published_note(7,2,100);
  {static uint8_t image[CS];struct dcache_ent *e=landed(7,0,200);e->data=image;e->len=CS;e->pin_held=1;e->dirty=1;
-  e->nrange=1;e->roff[0]=100;e->rlen[0]=100;CHECK(efs_client_lost_note(7,0,200));
+  own_set(e,100,100);CHECK(efs_client_lost_note(7,0,200));
   filled(&r);CHECK(r.n==1&&r.c[0].chunk_generation==100&&r.ir[0].size==100);
   CHECK(!dcache_cut_at_lost(e,0));filled(&r);CHECK(!r.n&&!r.ir[0].size);(void)remark(&r);CHECK(!cached(7));}
  begin("threads");landed(7,0,CS);dirty(7,1,CS);landed(7,2,CS);landed(9,0,4096); /* every chunk exists first */

@@ -28,6 +28,14 @@ static pthread_mutex_t g_bp_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_once_t g_bp_once = PTHREAD_ONCE_INIT;
 struct buf_credit { uint64_t body, metadata; };
 static __thread struct buf_credit *t_credit_owner;
+/* Borrowed credit is only spent under g_bp_mu; its owner's thread-specific value, which frees it, does not move. */
+struct buf_credit *efs_buf_credit_self(void) { return t_credit_owner; }
+struct buf_credit *efs_buf_credit_borrow(struct buf_credit *credit)
+{
+    struct buf_credit *had = t_credit_owner;
+    t_credit_owner = credit;
+    return had;
+}
 static pthread_key_t g_credit_key;
 static int g_credit_key_error;
 static __thread unsigned t_drain;
@@ -644,6 +652,35 @@ void *efs_buf_alloc_prefetch(uint32_t len) { return buf_alloc(len, 1, NULL); }
 void *efs_buf_alloc_read(uint32_t len) { return buf_alloc(len, 2, NULL); }
 void *efs_buf_alloc(uint32_t len) { return buf_alloc(len, 0, NULL); }
 void *efs_buf_alloc_result(uint32_t len, int *rc) { return buf_alloc(len, 0, rc); }
+
+/* K474: a dirty entry's own-byte record, far smaller than a chunk: charged at its size and zeroed. The caller's
+ * reservation covers it (a write() reserves four chunks a chunk); without one it needs room inside the normal budget.
+ * It never takes from the drain headroom, so records cannot keep a flush from its copy. */
+void *efs_buf_record_alloc(uint32_t len)
+{
+    void *p = NULL;
+    pthread_once(&g_bp_once, buf_init);
+    pthread_mutex_lock(&g_bp_mu);
+    uint64_t credit = !t_drain && t_credit_owner && t_credit_owner->body >= len ? len : 0;
+    if ((credit || (len <= g_hard && g_live + g_reserved <= g_hard - len)) && (p = calloc(1, len))) {
+        g_live += len;
+        if (credit)
+            t_credit_owner->body -= credit;
+        g_reserved -= credit;
+    }
+    pthread_mutex_unlock(&g_bp_mu);
+    return p;
+}
+void efs_buf_record_free(void *p, uint32_t len)
+{
+    if (!p)
+        return;
+    free(p);
+    pthread_mutex_lock(&g_bp_mu);
+    g_live -= len;
+    pressure_changed_locked(0);
+    pthread_mutex_unlock(&g_bp_mu);
+}
 
 void efs_buf_free(void *p, uint32_t len)
 {

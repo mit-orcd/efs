@@ -2,6 +2,7 @@
 """Exercise both production flush paths against unchanged-object fences.
 RPC and immutable-byte transport are mocked; cache ownership code is real.
 """
+import dcache_own
 from pathlib import Path
 import os
 import sys
@@ -30,7 +31,7 @@ source = r'''
 #define DCACHE_NR 32
 #define DTRACE(...) ((void)0)
 #define CS EFS_MIN_CHUNK_SIZE
-''' + entry + r'''
+''' + entry + dcache_own.block(write) + r'''
 static struct { struct dcache_ent e[1]; } g_dcache;
 static pthread_mutex_t mu=PTHREAD_MUTEX_INITIALIZER, io=PTHREAD_MUTEX_INITIALIZER;
 static unsigned pulls, fetches, uploads, installs;
@@ -93,9 +94,9 @@ int efs_client_fetch_published_chunk_obs(efs_ino_t ino,uint32_t ci,uint8_t *buf,
     return EFS_OK;
 }
 static int dcache_cut_at_lost(struct dcache_ent *e,uint32_t s){(void)e;(void)s;return 1;} /* no byte given up: test_put_window_callers.py */
-static void span_of(efs_ino_t ino,uint32_t ci,uint64_t bg,uint8_t nr,
-        const uint32_t *off,const uint32_t *len,uint32_t cs,uint32_t *o,uint32_t *l) {
-    (void)ino;(void)ci;(void)bg;(void)nr;(void)off;(void)len;(void)cs;*o=*l=0;
+static void span_of(efs_ino_t ino,uint32_t ci,uint64_t bg,const uint64_t *own,
+        uint32_t cs,uint32_t *o,uint32_t *l) {
+    (void)ino;(void)ci;(void)bg;(void)own;(void)cs;*o=*l=0;
 }
 static int dcache_put_now(efs_ino_t ino,uint32_t ci,const uint8_t *body,uint32_t len,
         uint64_t bg,uint64_t seq,uint32_t end,uint32_t off,uint32_t span,const struct efs_chunk_entry *obs) {
@@ -126,10 +127,10 @@ source += function('dcache_flush_slot_inner_budgeted') + r'''
 static void reset(void) {
     struct dcache_ent *e=&g_dcache.e[0];free(e->data);memset(e,0,sizeof(*e));
     *e=(struct dcache_ent){.ino=1,.ci=0,.len=CS,.have_base=1,.dirty=1,
-      .on_dirty=1,.pin_held=1,.base_gen=7,.object_gen=7,.nrange=2,.wend=504};
+      .on_dirty=1,.pin_held=1,.base_gen=7,.object_gen=7,.wend=504};
     e->data=malloc(CS);assert(e->data);memset(e->data,'O',CS);
-    e->roff[0]=20;e->rlen[0]=4;memset(e->data+20,'A',4);
-    e->roff[1]=500;e->rlen[1]=4;memset(e->data+500,'B',4);
+    own_add(e,20,4);memset(e->data+20,'A',4);
+    own_add(e,500,4);memset(e->data+500,'B',4);
     pulls=fetches=uploads=installs=0;hint_drops=0;pull_error=fetch_error=windows=no_row=0;dirty_bytes=CS;
 }
 static void verify(const uint8_t *p) {
@@ -174,7 +175,7 @@ int main(void) {
             assert(g_dcache.e[0].dirty&&g_dcache.e[0].pin_held&&g_dcache.e[0].data[700]=='O');
             assert(pulls==1&&fetches==(unsigned)which);
         }
-        reset();g_dcache.e[0].base_gen=EFS_CHUNK_BASE_UNCOND;g_dcache.e[0].nrange=0;
+        reset();g_dcache.e[0].base_gen=EFS_CHUNK_BASE_UNCOND;own_zap(&g_dcache.e[0]);
         pull_error=EFS_ERR_BUSY;
         if(path)assert(dcache_flush_slot_inner_budgeted(0,1,1)==EFS_OK);
         else {assert(steal(&copy,&bg,&obs,&have)==1&&!have);free(copy);put_win_close(1, 0);}
