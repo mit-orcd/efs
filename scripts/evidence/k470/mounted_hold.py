@@ -2,12 +2,18 @@
 """K470 on a mount with existing fault hooks only: open() of an existing file and open(O_CREAT|O_EXCL), each with the
 open lease's request held on the server (EFS_FAULT_HOLD_REQUEST_FILE) until every member answers NOT_PRIMARY
 (EFS_FAULT_HOST_NOT_RUNNING_FILE). The create has applied by then. Expected: EIO with one line each; a tree without
-K470 gives EBUSY and no line. In a built tree after `make all tests/faults/efsd`:
+K470 gives EBUSY and no line. One cluster per arm (a failed first call leaves lease work behind that the next
+hold would catch). In a built tree after `make all tests/faults/efsd`:
 EFS_STORE_ROOT=<run dir> TMPDIR=<local dir> python3 <this file>."""
-import errno, os, sys, tempfile, threading, time
+import errno, os, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 sys.path.insert(0, str(Path.cwd() / 'tests'))
 import k33_daemons as k
+
+arm = sys.argv[1] if len(sys.argv) > 1 else ''
+if not arm:
+    sys.exit(max(subprocess.run([sys.executable, __file__, a]).returncode for a in ('plain', 'create')))
+assert arm in ('plain', 'create'), arm
 
 work = Path(tempfile.mkdtemp(prefix='efs-k470h-', dir=os.environ['TMPDIR']))
 hold, fifo, down = work / 'hold', work / 'release', work / 'down'
@@ -63,19 +69,21 @@ try:
     a, b = k.Mount(c, 1, 'mntA'), k.Mount(c, 2, 'mntB')
     (a.path / 'old').write_bytes(b'x' * 4096)
     os.stat(b.path / 'old')
-    bad += call('open() of an existing file', b.path / 'old', os.O_RDONLY, True) != 'EIO'
-    bad += call('open(O_CREAT|O_EXCL)', b.path / 'new', os.O_CREAT | os.O_EXCL | os.O_WRONLY, True) != 'EIO'
-    log = b.logp.read_text(errors='replace').splitlines()
-    plain = [x for x in log if ' open ino=' in x]
-    create = [x for x in log if ' create-eio stage=open-acquire ' in x]
-    print('requests held:', held(), '; lines:', len(plain), 'plain,', len(create), 'create')
-    for x in plain + create:
+    if arm == 'plain':
+        what, path, flags, key = 'open() of an existing file', b.path / 'old', os.O_RDONLY, ' open ino='
+        after = a.path / 'old'
+    else:
+        what, path, flags = 'open(O_CREAT|O_EXCL)', b.path / 'new', os.O_CREAT | os.O_EXCL | os.O_WRONLY
+        key, after = ' create-eio stage=open-acquire ', a.path / 'new'
+    bad += call(what, path, flags, True) != 'EIO'
+    lines = [x for x in b.logp.read_text(errors='replace').splitlines() if key in x]
+    print('requests held:', held(), '; lines:', len(lines))
+    for x in lines:
         print(' ', x)
-    bad += len(plain) != 1 or len(create) != 1
-    bad += call('after: open() of the old file', b.path / 'old', os.O_RDONLY, False) != 'OK'
-    bad += call('after: open() of the created file', a.path / 'new', os.O_RDONLY, False) != 'OK'
+    bad += len(lines) != 1
+    bad += call('after: open() of the file', after, os.O_RDONLY, False) != 'OK'
 finally:
     down.unlink(missing_ok=True)
     c.stop_all()
-print('K470 held open:', 'NOTRUN (the request was not held)' if unreached else 'FAIL' if bad else 'PASS', flush=True)
+print('K470 held open [%s]:' % arm, 'NOTRUN (the request was not held)' if unreached else 'FAIL' if bad else 'PASS', flush=True)
 sys.exit(2 if unreached else 1 if bad else 0)
