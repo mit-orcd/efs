@@ -601,6 +601,23 @@ static void fuse_call_interrupted(fuse_req_t req, void *rec)
     efs_progress_cancelled(rec);
 }
 
+/* chmod(), chown() and utimensat() have no EINTR: their watch does not note the signal, so report_waits_on_epoch,
+ * which ends on any noted one, ends only on a SIGKILL there too (K410). */
+static void fuse_call_killed(fuse_req_t req, void *rec)
+{
+    efs_wait_cancel_ask(rec, sigkill_pending, (int)fuse_req_ctx(req)->pid);
+    efs_progress_cancelled(rec);
+}
+
+/* fuse_interrupt_watch() for them; fuse_interrupt_end() ends it. */
+void fuse_kill_watch(void)
+{
+    if (t_req) {
+        fuse_req_interrupt_func(t_req, fuse_call_killed, efs_wait_record());
+        efs_wait_killable(1);
+    }
+}
+
 /* Inside the call's wait scope, no lock held: the callback may run here. */
 static void fuse_interrupt_watch(void)
 {
@@ -611,7 +628,7 @@ static void fuse_interrupt_watch(void)
 }
 
 /* Before that scope is left: unregistering waits out a running callback. */
-static int fuse_interrupt_end(int rc)
+int fuse_interrupt_end(int rc)
 {
     if (t_req) {
         fuse_req_interrupt_func(t_req, NULL, NULL);

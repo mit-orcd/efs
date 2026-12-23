@@ -53,7 +53,7 @@ static const struct fuse_ctx *fuse_req_ctx(fuse_req_t r){static const struct fus
 static void fuse_req_interrupt_func(fuse_req_t r,void (*f)(fuse_req_t,void *),void *d){(void)r;(void)f;(void)d;}
 static int sigkill_pending(int tid){(void)tid;return 1;}
 ''' + fn(fuse, 'static void fuse_call_interrupted(') + fn(fuse, 'static void fuse_interrupt_watch(void)') \
-  + fn(fuse, 'static int fuse_interrupt_end(') + r'''
+  + fn(fuse, '\nint fuse_interrupt_end(') + r'''
 /* A PUT reply. */
 
 static uint8_t reply_status=EFS_PUT_CHUNK_OK;

@@ -71,6 +71,10 @@ struct efs_file_handle {
 /* Set by the ll_* body for the request it serves (ll_run.c); ll_ctx()
  * (support.c) reads uid/gid from it. NULL outside a handler. */
 extern __thread fuse_req_t t_req;
+/* write.c: a SIGKILL, and no other signal, ends the waits of the request being served; both are called inside its
+ * wait scope. */
+void fuse_kill_watch(void);
+int fuse_interrupt_end(int rc);
 
 /* Helpers every handler calls: the handle behind fi->fh (support.c),
  * the monotonic clock (support.c), the virtual-inode kind (support.c),

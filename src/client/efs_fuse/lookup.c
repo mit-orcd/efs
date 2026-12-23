@@ -561,7 +561,21 @@ static int fuse_setattr_held(fuse_ino_t ino, struct stat *attr, int to_set,
     rc = efs_metadata_begin(&barrier, &row, 0);
     if (rc == EFS_OK) {
         efs_client_metadata_seq = barrier.id.seq;
+        /* K410: a kill ends the wait of chmod/chown/utimens. follow_only: the RPCs keep the bounds of a caller without
+         * a scope; a plain scope would make the SETATTR count as bounded and switch its no-progress wait off. The watch
+         * ends before the getattr and the barrier end: a cancelled record would cut them. */
+        struct efs_wait_scope scope;
+        const int watch = !(to_set & FUSE_SET_ATTR_SIZE);
+        if (watch) {
+            efs_wait_scope_enter(&scope, 0);
+            scope.follow_only = 1;
+            fuse_kill_watch();
+        }
         rc = fuse_setattr_apply(ino, attr, to_set, fi);
+        if (watch) {
+            rc = fuse_interrupt_end(rc);
+            efs_wait_scope_leave(&scope);
+        }
         efs_client_metadata_seq = 0;
         if (!rc)
             rc = S_ISREG(row.mode) ? efs_fuse_getattr_paused(&barrier, reply) :
