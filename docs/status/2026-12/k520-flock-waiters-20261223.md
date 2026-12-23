@@ -151,7 +151,7 @@ A full set does not drop an old answer either: `cache_put()` (`src/sim/opid.c`)
 refuses the new one and the caller gets `BUSY`; an answer leaves only when the
 mount's acknowledgement passes it.
 
-## The whole chain after the unlock (`chain.py`, `cd8068d44`)
+## The whole chain after the unlock (`scripts/evidence/k520/chain.py`, `cd8068d44`)
 
 16 processes of `w` wait in `flock(LOCK_EX)` for `x`, five others on `w` hold
 five other files. The five unlock at once, then the holders of `x`. Each waiter
