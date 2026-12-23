@@ -172,4 +172,5 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K497](k/K497.md) | OPEN | no | fable, Dec 22 | fsync() fails while the first server runs empty |
 | [K498](k/K498.md) | OPEN | no | fable, Dec 22 | an emptied first server votes in the old cluster |
 | [K499](k/K499.md) | OPEN | no | fable, Dec 22 | rows of cache rights stay after a file is removed |
+| [K500](k/K500.md) | OPEN | no | fable, Dec 22 | base moved before the upload: old read(), and a report on the wrong base |
 | [K262](k/K262.md) | OPEN | yes | fable, Dec 23 | A read() beside writes of the same mount returns two versions in some runs; reopened. |

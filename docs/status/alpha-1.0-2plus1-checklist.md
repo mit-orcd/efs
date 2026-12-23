@@ -608,7 +608,7 @@ Historical October 22 legend (retained):
 | K482 | after ftruncate(), read() of a part this mount has just written again returns zeros for up to about 100 ms, with no error | client, read path; read after write | OPEN | yes | [K482](k/K482.md) |
 | K483 | a mount that gets SIGTERM while calls are in flight prints nothing until they have ended, for a minute and more | client, unmount, diagnostics | OPEN | no | [K483](k/K483.md) |
 | K484 | a new mount fails at once when the members are at their connection limit, and may tell the operator to upgrade | client, mount start-up, operator's view | OPEN | no | [K484](k/K484.md) |
-| K485 | read() returns the version before a write() that had returned 30 and 77 ms earlier on the same mount | client, read path; read after write | OPEN | no | [K485](k/K485.md) |
+| K485 | read() returns the version before a write() that had returned 30 and 77 ms earlier on the same mount | client, read path; read after write | OPEN | yes | [K485](k/K485.md) |
 | K486 | after a member has found one of its copies missing, nothing checks its other copies | server, durability, operator's view | OPEN | no | [K486](k/K486.md) |
 | K487 | with every member near its connection limit, the metadata leaders are handed on hundreds of times within minutes | server, leadership under overload | OPEN | no | [K487](k/K487.md) |
 | K488 | one stat() takes 14 to 15 s while a member is frozen; the others take at most 7 s | client or metadata leader change; latency with a member down | OPEN | no | [K488](k/K488.md) |
@@ -620,11 +620,12 @@ Historical October 22 legend (retained):
 | K494 | a server whose storage directories are all empty after a boot starts as the same member with an empty store, if its metadata is on another disk | durability | OPEN | no | [K494](k/K494.md) |
 | K495 | a server whose data drive has failed cannot come back with a new, empty drive: there is no way to replace a drive or a server | operations | OPEN | no | [K495](k/K495.md) |
 | K496 | fsync() after a write of a few bytes takes about twice as long with K474's fix, because the flush reads the part of the file again | performance | OPEN | no | [K496](k/K496.md) |
-| K497 | fsync() and close() return EIO after 30 s while the cluster's first server runs with an empty data directory, although the other two are healthy | client, publication of a write | OPEN | no | [K497](k/K497.md) |
-| K498 | a server that lost its log votes in the old cluster: the first server, started on an empty data directory, grants a pre-vote under its old number | metadata, raft | OPEN | no | [K498](k/K498.md) |
+| K497 | fsync() and close() return EIO after 30 s while the cluster's first server runs with an empty data directory, although the other two are healthy | client, publication of a write | OPEN | yes | [K497](k/K497.md) |
+| K498 | a server that lost its log votes in the old cluster: the first server, started on an empty data directory, grants a pre-vote under its old number | metadata, raft | OPEN | yes | [K498](k/K498.md) |
 | K499 | every removed file leaves its two rows of cache rights in the metadata store for good, about 180 bytes | metadata leak | OPEN | no | [K499](k/K499.md) |
+| K500 | a flush moves the cached part's base before its upload: read() can return old bytes after another mount's close(), and a report can name a base its object was not built on | wrong data | OPEN | yes | [K500](k/K500.md) |
 
-Current counts: 44 FIXED / 248 VERIFIED / 27 VERIFY / 17 CLOSED / 9 DECIDED / 154 OPEN (499 rows).
+Current counts: 44 FIXED / 248 VERIFIED / 27 VERIFY / 17 CLOSED / 9 DECIDED / 155 OPEN (500 rows).
 <!-- K-REGISTER:END -->
 
 
