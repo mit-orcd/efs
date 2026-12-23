@@ -13719,8 +13719,9 @@ static void *chunk_put_worker(void *arg)
          * whatever the single sticky writeback error holds for another inode.
          * EIO, not NOMEM: POSIX does not list ENOMEM for write(2). Ranges
          * already accepted stay dirty. A write() itself that cannot get its
-         * entry's record does fail ENOMEM, as Linux does (K474): nothing was
-         * accepted, and it never reaches this queue. */
+         * entry's record does fail ENOMEM, as Linux does (K474), and is not
+         * queued. Here the record comes out of the reservation the waiting
+         * write() holds (job->credit), so a full pool does not end a job. */
         wb_error_record_lost(job->ino);
         job->rc = EFS_ERR_IO;
         return NULL;

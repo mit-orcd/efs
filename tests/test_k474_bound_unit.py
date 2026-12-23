@@ -32,9 +32,20 @@ static int ndirty[NINO+1]''')
 code = swap(code, '{nclean[i]--;efs_buf_free(bodies[i][nfreed[i]++],CH);}',
             '{nclean[i]--;efs_buf_record_free(recs[i][nfreed[i]],OWN);efs_buf_free(bodies[i][nfreed[i]++],CH);}')
 # the append stage: its real alloc and free, with the unit table reduced to one row
-code += '''#define DCACHE_OWN_BYTES OWN
-struct dcache_ent { uint64_t *own; int on_dirty; };
-static void dcache_note_dirty_bytes(int64_t d){(void)d;}
+code += '''#include "efs/wb_recovery.h"
+#include "efs/write_extent.h"
+''' + ''.join(l + '\n' for l in clientw.split('\n') if l.startswith('#define DCACHE_OWN_')) + r'''#define DTRACE(...) ((void)0)
+''' + sl('struct dcache_ent {', '\n};') + r'''static void dcache_note_dirty_bytes(int64_t d){(void)d;}
+static struct dcache_ent cached;
+static pthread_mutex_t cached_mu=PTHREAD_MUTEX_INITIALIZER;
+static uint32_t dcache_slot(efs_ino_t i,uint32_t c){(void)i;(void)c;return 0;}
+static pthread_mutex_t *dcache_mu(uint32_t s){(void)s;return &cached_mu;}
+static struct dcache_ent *dcache_find(uint32_t s,efs_ino_t i,uint32_t c){(void)s;(void)i;(void)c;return &cached;}
+static void dcache_set_dirty(struct dcache_ent *e,uint32_t s){(void)s;e->dirty=1;}
+static void dcache_pin_add(struct dcache_ent *e){e->pin_held=1;}
+void efs_rdcache_invalidate(efs_ino_t i,uint32_t c){(void)i;(void)c;}
+static void dcache_note_size(efs_ino_t i,uint64_t end){(void)i;(void)end;}
+static int dcache_store_full_chunk(efs_ino_t i,uint32_t c,const uint8_t *p,uint32_t n){(void)i;(void)c;(void)p;(void)n;abort();}
 struct unit_span { int x; };
 struct unit_ino { uint64_t ino; uint32_t n, cap, prepared_refs, append_prepared; struct unit_span *span; struct unit_ino *next; };
 static struct unit_ino *g_units[256];
@@ -42,8 +53,10 @@ static pthread_mutex_t g_unit_mu=PTHREAD_MUTEX_INITIALIZER;
 static struct unit_ino *unit_find(uint64_t ino,int make){(void)make;struct unit_ino *u=calloc(1,sizeof(*u));u->ino=ino;return g_units[(ino*0x9E3779B97F4A7C15ull)>>56]=u;}
 static void pub_release(int s){(void)s;}
 static uint32_t data_chunk_size(void){return EFS_CHUNK_SIZE;}
-''' + sl('struct efs_append_stage {', '\n};') + sl('static uint64_t *dcache_own_new(void)') + \
-    sl('static void dcache_own_give(struct dcache_ent *e') + sl('void efs_client_append_stage_leave(') + \
+''' + sl('struct efs_append_stage {', '\n};') + ''.join(sl(f) for f in ('static int dcache_run(', 'static void dcache_own_mark(', 'static int dcache_one_run(',
+        'static uint64_t *dcache_own_new(', 'static void dcache_own_unused(', 'static void dcache_own_give(',
+        'static int dcache_lazy_open(', 'static int dcache_lazy_takes(', 'static void dcache_lazy_settle(',
+        'static void dcache_add_range(', 'static int dcache_patch(')) + sl('void efs_client_append_stage_leave(') + \
     sl('void efs_client_append_stage_free(') + sl('int efs_client_append_stage_alloc(') + r'''
 /* the write-back worker: real chunk_put_worker and real pool; the patch is the one allocation it may need */
 #include "efs/put_ticket.h"
@@ -53,8 +66,9 @@ static void wb_error_record_lost(efs_ino_t ino){(void)ino;latched++;}
 static int dcache_put_now(efs_ino_t i,uint32_t c,const uint8_t *b,uint32_t l,uint64_t g,uint64_t q,uint32_t e,uint32_t o,uint32_t n,
                           const struct efs_chunk_entry *obs){(void)i;(void)c;(void)b;(void)l;(void)g;(void)q;(void)e;(void)o;(void)n;(void)obs;abort();}
 static int steal_and_put(struct wb_job *j){(void)j;return 1;}
-static int dcache_try_patch_run(efs_ino_t ino,uint64_t off,uint32_t len,const uint8_t *src){
- (void)ino;(void)off;(void)len;(void)src;void *rec=efs_buf_record_alloc(OWN);if(!rec)return -ENOMEM;efs_buf_record_free(rec,OWN);return 0;}
+/* the real run over the real patch; the load is never reached: the body is cached */
+static int dcache_load_and_patch(efs_ino_t i,uint32_t c,uint32_t o,const uint8_t *p,uint32_t n,uint32_t cs){(void)cs;return dcache_patch(i,c,o,p,n);}
+''' + sl('static int dcache_try_patch_run(') + r'''
 ''' + sl('static void *chunk_put_worker(void *arg)\n{').replace('chunk_put_job', 'wb_job') + r'''
 static void *held_b[NINO*PIPE],*held_r[64];static int nb,nr;
 static void *fill(void *a){(void)a;while((held_b[nb]=efs_buf_alloc(CH)))nb++;while(nr<64&&(held_r[nr]=efs_buf_record_alloc(OWN)))nr++;return NULL;}
@@ -63,15 +77,17 @@ static void write_back_at_a_full_pool(void){
  assert(!efs_buf_reserve_request(3*4*(uint64_t)CH,3*EFS_DCACHE_ENTRY_BUDGET));  /* the write() that waits */
  pthread_t t;assert(!pthread_create(&t,NULL,fill,NULL));assert(!pthread_join(t,NULL));
  assert(nr<64&&g_live+g_reserved+OWN>g_hard);
- struct wb_job j;char bytes[8]={0};
+ static uint8_t body[CH];cached.data=body;cached.len=CH;
+ struct wb_job j;char bytes[8]="written";
  for(int lent=0;lent<2;lent++){
   memset(&j,0,sizeof(j));j.ino=7;j.end=8;j.buf=bytes;j.credit=lent?efs_buf_credit_self():NULL;latched=0;
   assert(!pthread_create(&t,NULL,job_thread,&j));assert(!pthread_join(t,NULL));
   assert(j.rc==(lent?EFS_OK:EFS_ERR_IO)&&latched==!lent);
+  assert(!memcmp(body,lent?bytes:(char[8]){0},8)&&cached.dirty==lent&&!cached.own==!lent);
  }
  while(nb)efs_buf_free(held_b[--nb],CH);
  while(nr)efs_buf_record_free(held_r[--nr],OWN);
- efs_buf_unreserve();assert(!g_live&&!g_reserved);
+ efs_buf_record_free(cached.own,OWN);efs_buf_unreserve();assert(!g_live&&!g_reserved);
 }
 int main(void){
  assert(!setenv("EFS_DCACHE_HARD_BYTES","67108864",1));
@@ -82,7 +98,7 @@ int main(void){
   struct efs_append_stage *p;
   assert(efs_client_append_stage_alloc(7,1000,&p)==EFS_OK&&p->count==2&&p->own[0]&&p->own[1]);
   uint64_t had[1]={0};
-  struct dcache_ent fresh={0,0},owns={had,0};
+  struct dcache_ent fresh={0},owns={0};owns.own=had;
   dcache_own_give(&fresh,&p->own[0]);dcache_own_give(&owns,&p->own[1]);
   assert(fresh.own&&!p->own[0]&&owns.own==had&&p->own[1]);
   efs_client_append_stage_free(p);
