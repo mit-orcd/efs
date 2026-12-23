@@ -513,3 +513,10 @@ With one of three members full, a `write()` is then stored on two at once and re
 ### 10.4 Gate
 
 The shape that showed the slowdown: 12 mounts x 8 writers, default cap and cap 128, alternating with the base, five rounds: slowest `open()`, `stat()`, `fsync()` per round, failed calls, refused mounts.
+
+### 10.5 As built (Dec 23, `claude/fix-k387`; mounted runs and the 10.4 gate not run)
+
+- Built: 10.1 (`node_cache.c`), the voter walk and cached routes (`inode_rpc.c`), the PUT row (`write.c`).
+- Differs from 10.2: a `NOT_PRIMARY` answer that named a member still waits for that member (asking another voter could bounce the call until EBUSY); the receipt query is unchanged and waits as before.
+- The PUT waits when fewer than two members can store a copy (acknowledged, or neither down nor at its cap), with the same helper for a silent member, and does not count that attempt.
+- Not built: the `read()` fetch and `COMMIT` rows (`read.c`, `data_commit.c`), so a `read()` or `fsync()` can still wait for a member at its cap with another able to serve it.
