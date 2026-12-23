@@ -78,6 +78,15 @@ fetch), two controls. The order "set aside before the number" is asserted on the
 changed files: the six red ones are red on ac2fd847f too. Linux (fcstor012): `make` and test-bins rc=0, no new warning
 in src/client or src/meta.
 
+**Found after fable's read: two removals raised no floor.** Up to `c6a812372` only the close-time ghost drop raised
+it in the evictor; the LRU eviction (`evict_one()` through `efs_export_evict_ino()`) and the cold-tab drop
+(`efs_export_drop_tab()`, all 1,024 buckets) removed rows without it, so a reply in flight installed the row from
+before the commit. Units `evicted-lru` and `evicted-tab` run the two real functions: red without the raises, green
+with them. The `evicted-late` unit had removed the row by hand and could not see it.
+
+Also since fable's read: a run of refusals ends EIO at the thread's deadline too, never EBUSY (`floor-deadline`), and
+`k485_row_floor` is on the ThreadSanitizer list (`floor-race`; red with the commit's lock removed; 152 entries).
+
 ## Cost in requests (GETCHUNKS from the mounts' `EFS_RPC_PROF`, head 01f280437 beside devel a1141b92d, two rounds each)
 | run | files | head | devel |
 |---|---|---|---|

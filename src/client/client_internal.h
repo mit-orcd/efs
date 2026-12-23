@@ -1233,6 +1233,7 @@ uint64_t efs_client_map_clock(void);
 /* K485: one rising number for row requests, commits and removals. */
 uint64_t efs_client_seq_next(void);
 void efs_client_row_floor_raise(efs_ino_t ino); /* idx_mu held */
+void efs_client_row_floor_raise_all(void);      /* idx_mu held */
 void efs_client_row_committed(efs_ino_t ino, uint32_t ci);
 int efs_client_row_refresh(efs_ino_t ino, uint32_t ci, struct efs_chunk_entry *mine);
 int efs_client_pull_chunks_range_mine(efs_ino_t ino, uint32_t start_ci, uint32_t end_ci, uint32_t base,

@@ -302,6 +302,13 @@ void efs_client_row_floor_raise(efs_ino_t ino)
     row_floor_raise_at(ino, efs_client_seq_next());
 }
 
+void efs_client_row_floor_raise_all(void)
+{
+    uint64_t seq = efs_client_seq_next();
+    for (efs_ino_t i = 0; i < ROW_FLOORS; i++)
+        row_floor_raise_at(i, seq);
+}
+
 /* K485: this mount committed the chunk. Replies asked before now are older than that, and the next reader pulls. */
 void efs_client_row_committed(efs_ino_t ino, uint32_t ci)
 {

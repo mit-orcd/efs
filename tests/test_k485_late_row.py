@@ -40,7 +40,7 @@ def program():
     text = text[:text.index('int main(int argc')]
     old = 'static struct { int meta_flush_started; } g_client;'
     assert text.count(old) == 1
-    text = text.replace(old, 'static struct { int meta_flush_started; pthread_mutex_t idx_mu; struct efs_export export;\n'
+    text = text.replace(old, 'static struct { int meta_flush_started; pthread_mutex_t idx_mu, dirty_mu; struct efs_export export;\n'
                              '    efs_export_id_t export_id; } g_client = { .idx_mu = PTHREAD_MUTEX_INITIALIZER };')
     # the row and the members' bytes are the real table's, not the cache harness's fixed row
     a = cut(text, 'static int export_chunk_copy(')
@@ -123,6 +123,34 @@ static int efs_client_rpc_getchunks(efs_export_id_t e, efs_ino_t i, uint32_t ci,
             'static uint64_t apply_chunk_recs(', 'static void map_snapshot(', 'static void map_drop_absent(',
             'static void pull_absent_mark(', 'static uint32_t pull_group_end(', 'static int pull_chunks_range(',
             'int efs_client_row_refresh(', 'int efs_client_pull_chunks_range_mine('))
+    evict_c = (root / 'src/client/stage_evict.c').read_text()
+    ops_part += r'''
+#define TAB_SCAN 8
+#define TAB_EVICT 8
+static pthread_mutex_t g_lru_mu = PTHREAD_MUTEX_INITIALIZER;
+static void efs_client_table_lock(void) {}
+static void efs_client_table_unlock(void) {}
+static int efs_client_ino_is_dirty_locked(efs_ino_t i) { (void)i; return 0; }
+static int efs_dcache_ino_pinned(efs_ino_t i) { (void)i; return 0; }
+static int efs_client_stage_is_open(efs_ino_t i) { (void)i; return 0; }
+static int stage_op_pinned(efs_ino_t i) { (void)i; return 0; }
+static int stage_ino_has_plock(efs_ino_t i) { (void)i; return 0; }
+static uint64_t lru_tick_locked(efs_ino_t i) { (void)i; return 0; }
+static void lru_remove_locked(efs_ino_t i) { (void)i; }
+static int tab_pin_cb() { return 0; }
+static int tab_lru_cb() { return 0; }
+static uint32_t stub_tabs_by_age(struct efs_export *ex, uint32_t *s, uint32_t n) { (void)ex; (void)n; s[0] = 1; return 1; }
+static int stub_tab_for_each(struct efs_export *ex, uint32_t s, int (*cb)(), void *a) { (void)ex; (void)s; (void)cb; (void)a; return 0; }
+static uint64_t stub_drop_tab(struct efs_export *ex, uint32_t s) { (void)s; efs_export_drop_chunk(ex, 7, 0); return 1; }
+static uint64_t stub_staged(const struct efs_export *ex) { (void)ex; return 0; }
+#define efs_export_tabs_by_age stub_tabs_by_age
+#define efs_export_tab_for_each_ino stub_tab_for_each
+#define efs_export_drop_tab stub_drop_tab
+#define efs_export_staged_bytes stub_staged
+''' + cut(evict_c, 'static int evict_one(') + cut(evict_c, 'static int evict_cold_tabs(') + r'''
+static void evict_lru(void) { if (!evict_one(7, 0)) abort(); reply_gen = 600; }
+static void evict_tab(void) { uint64_t b = 1; if (!evict_cold_tabs(0, &b)) abort(); reply_gen = 600; }
+'''
     reader = r'''
 static void *committer(void *a) { for (int k = 0; k < 2000; k++) efs_client_row_committed(7, 5); return a; }
 static int rdcache_acquire(efs_ino_t i, uint32_t c, uint8_t *b, uint32_t n, uint64_t *p) {
@@ -205,6 +233,8 @@ static void evict(void) {
     efs_client_row_floor_raise(7);
 }
 static void evict_then_newer(void) { evict(); pull(600); }
+static void evict_lru(void);
+static void evict_tab(void);
 static int row_gone(void) { struct efs_chunk_entry e; return export_chunk_copy(7, 0, &e) != 0; }
 static void write_4k(void) { /* a partial write() into a chunk with no body here */
     if (!ent->data)
@@ -327,6 +357,17 @@ int main(int argc, char **argv) {
             return printf("  FAIL %s: rc=%d after %d requests\n", t, rc, rpcs), 1;
         return 0;
     }
+    if (!strcmp(t, "evicted-lru") || !strcmp(t, "evicted-tab")) { /* the evictor's two removals, a reply in flight */
+        written('A', 600);
+        commit();
+        during_rpc = !strcmp(t, "evicted-lru") ? evict_lru : evict_tab;
+        reply_gen = 7; /* the reply in flight is from before the commit; a later request sees 600 */
+        struct efs_chunk_entry obs;
+        pull_chunks_range(7, 0, 1, NULL);
+        if (export_chunk_copy(7, 0, &obs) == 0 && obs.generation == 7)
+            return printf("  FAIL %s: the row from before the commit is back\n", t), 1;
+        return 0;
+    }
     if (!strcmp(t, "floor-race")) { /* a reader's pull beside this mount's commits of a chunk with no row (TSan) */
         pthread_t th;
         written('A', 600);
@@ -400,7 +441,7 @@ int main(int argc, char **argv) {
 
 
 CASES = ['before-answer', 'late-reply', 'two-commits', 'trimmed', 'commit-in-fetch', 'evicted-late', 'floor-always',
-         'fail-read', 'fail-flush-base', 'fail-write-base',
+         'evicted-lru', 'evicted-tab', 'fail-read', 'fail-flush-base', 'fail-write-base',
          'floor-every-reply', 'floor-race', 'floor-deadline', 'kept-base', 'kept-absent', 'control-unreported', 'control-newer']
 
 # condition 1: own bytes are set aside before the request that may answer them takes its number

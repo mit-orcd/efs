@@ -507,7 +507,9 @@ static int evict_one(efs_ino_t ino, uint64_t tick)
      * walks over every loaded tab per ino were 250 us under the table
      * lock and a 14–27 ms once-a-second stall on every client RPC,
      * Sep 30 2026). */
-    if (efs_export_evict_ino(&g_client.export, ino) == 1) {
+    int maps = efs_export_evict_ino(&g_client.export, ino);
+    efs_client_row_floor_raise(ino); /* K485: chunk rows may have left */
+    if (maps == 1) {
         pthread_mutex_unlock(&g_lru_mu);
         dropped = 1;
         goto out;
@@ -644,8 +646,10 @@ static int evict_cold_tabs(uint64_t cap, uint64_t *bytes_io)
             (void)efs_export_tab_for_each_ino(&g_client.export, shards[i],
                                               tab_lru_cb, NULL);
             pthread_mutex_unlock(&g_lru_mu);
-            if (efs_export_drop_tab(&g_client.export, shards[i]))
+            if (efs_export_drop_tab(&g_client.export, shards[i])) {
+                efs_client_row_floor_raise_all(); /* K485: its inodes span every bucket */
                 dropped++;
+            }
             bytes = efs_export_staged_bytes(&g_client.export);
         } else {
             skipped++;
