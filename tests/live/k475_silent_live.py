@@ -104,13 +104,15 @@ def slow_import(env, tmp):
                 break
         hold.write_text('')
         c.start(f)
-        start, seen, ages, stalled = time.time(), set(), [], []
+        start, seen, ages, acks, stalled = time.time(), set(), [], [], []
         limit = float(os.environ.get('EFS_K475_HOLD', '8'))
         first_import = None
         while time.time() - start < 120:
             for n in (1, 2, 3):
                 if n != f:
-                    ages += [int(a) for a in re.findall(rf'peer {f - 1} .*match_age=(\d+) image=3', raft_status(c, n))]
+                    for l in re.findall(rf'peer {f - 1} .*image=3', raft_status(c, n)):
+                        ages += [int(a) for a in re.findall(r'match_age=(\d+)', l)]
+                        acks += [int(a) for a in re.findall(r' ack_age=(\d+)', l)]
             rc, out = status(c, other)
             seen.update(l.split(':')[0] for l in out.splitlines() if 'image' in l.lower())
             if 'stalled' in out:
@@ -129,7 +131,7 @@ def slow_import(env, tmp):
               and lines(c, r'an image, stalled') == 0,
               f'held {limit} s, back to OK {held and round(held, 1)} s after the first import line; lines seen='
               f'{sorted(seen)}; stalled={stalled[:1]}; longest gap between replies={max(ages, default=None)} ticks '
-              f'of 5 ms over {len(ages)} samples; {applied}')
+              f'of 5 ms over {len(ages)} samples, since the last append reply at most {max(acks, default=None)}; {applied}')
     finally:
         hold.unlink(missing_ok=True)
         c.stop_all()
@@ -202,6 +204,12 @@ def main():
             check('held-persist', bool(late) and all(x[1] for x in late) and (tmp / f'hold{f}.entered').exists(),
                   f'polls={len(polls)} first DEGRADED at {first and round(first, 1)} s, misses after 4 s='
                   f'{[(round(x[0]), x[2]) for x in late if not x[1]][:2]}; last: {polls[-1][2]}')
+            sparse = []  # polls further apart than the bound: nothing but status's own reads reach the member
+            for _ in range(4):
+                time.sleep(5)
+                sparse.append(status(c, other))
+            check('held-sparse', all(rc == 1 and 'Cluster state: DEGRADED' in o and 'Protection: full' not in o
+                                     for rc, o in sparse), '; '.join(f'rc={rc} {brief(o)[:90]}' for rc, o in sparse))
             holds[f].write_text('')
             out = until(c, other, lambda o: 'Cluster state: OK' in o, 'held return')
             time.sleep(1)
