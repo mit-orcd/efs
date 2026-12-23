@@ -541,7 +541,11 @@ static int opid_begin(struct efs_opid_req *q)
      * identity that ends renews it; `deadline` then only paces the sleep. Without
      * a scope or a deadline: one second. */
     const int scoped = efs_wait_current() && efs_client_rpc_bounded();
-    if (!deadline)
+    /* K518: a call inside a FUSE request (LL_REQUEST) waits for room as the request does: the request's end, read
+     * again on each pass (so it has only the time left), renewed when an operation of this mount ends. Without a
+     * request, scope or deadline: one second, as before. A killed call ends at once. */
+    const int in_request = !scoped && efs_request_end_ms() != 0;
+    if (!deadline && !in_request)
         deadline = (uint64_t)started.tv_sec * 1000 + started.tv_nsec / 1000000 + 1000;
     struct efs_wait w __attribute__((cleanup(efs_wait_done)));
     efs_wait_begin(&w);
@@ -551,8 +555,14 @@ static int opid_begin(struct efs_opid_req *q)
         struct timespec now;
         clock_gettime(CLOCK_MONOTONIC, &now);
         uint64_t now_ms = (uint64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+        uint64_t limit = deadline;
+        if (in_request) {
+            uint64_t req = efs_request_end_ms();
+            if (req && (!limit || req < limit)) limit = req;
+        }
+        if (efs_wait_cancelled() || efs_wait_interrupted()) break; /* K518: a killed call ends at once */
         if (scoped ? efs_wait_over(&w) :
-            now_ms >= deadline || efs_client_rpc_past_deadline()) break;
+            now_ms >= limit || efs_client_rpc_past_deadline()) break;
         pthread_mutex_lock(&opid_mu);
         int slot=opid_take_locked(q, __builtin_return_address(0));
         if(slot>=0) {
@@ -574,9 +584,11 @@ static int opid_begin(struct efs_opid_req *q)
          * the mutex needed by the finishing owner. */
         if (scoped && looked && g_client.opid_changes != seen)
             efs_wait_moved(&w, now_ms);
+        if (in_request && looked && g_client.opid_changes != seen)
+            efs_request_end_renew(); /* K518: an operation of this mount ended, the oldest one included */
         seen = g_client.opid_changes;
         looked = 1;
-        uint64_t wait_ms = deadline > now_ms ? deadline - now_ms : 50;
+        uint64_t wait_ms = limit > now_ms ? limit - now_ms : 50;
         if (wait_ms > 50) wait_ms = 50;
         struct timespec until;
         clock_gettime(CLOCK_MONOTONIC, &until);
