@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""K401: a random reader fetches the chunks its read() needs; a sequential reader's fetch counts stay. Compiles
+"""K401: a random reader fetches the chunks its read() needs; a sequential reader keeps its fetch count and may
+wait for at most one chunk more per stream (rows without read-ahead today may gain it). Compiles
 the production read paths and prefetch functions of read.c against a model: one file, every chunk mapped, a read
 cache that never evicts, fetches that finish at once. One chunk fetch is k fragment GETs (2 at 2+1); a demand
 fetch is one a read() waits for. EFS_K401_SOURCE selects another read.c."""
@@ -144,7 +145,7 @@ static void random_reads(const char*name,uint32_t chunks,int aligned){
  * ahead: it has read-ahead today, so its total must not move; else it may gain up to one window per stream. */
 static void sequential(const char*name,size_t len,unsigned streams,unsigned reads,uint64_t start,unsigned mix,
                        const unsigned long*t){
- fresh(65536);
+ fresh(1u<<20);
  for(unsigned i=0;i<reads;i++)
   for(unsigned s=0;s<streams;s++)
    do_read(start+(uint64_t)s*1024*CS+(uint64_t)(i^mix)*len,len);
@@ -159,10 +160,11 @@ int main(void){
  random_reads("random 128 KiB, aligned, 128 GiB file",1u<<20,1);
  random_reads("random 128 KiB, unaligned, 128 GiB file",1u<<20,0);
  /* {total, demand} today, on one worker and on a new worker per read(). The 64 KiB and 4 KiB rows with a new
-  * worker have no read-ahead today (the second half of K401): pinned as they are, not as wanted. */
- static const unsigned long today[2][9][2]={
-  {{272,1},{272,2},{272,8},{288,2},{272,1},{144,1},{128,128},{32,1},{1536,32}},
-  {{272,1},{272,2},{272,8},{288,2},{272,1},{128,128},{128,128},{16,16},{1536,32}}};
+  * worker have no read-ahead today (the second half of K401); a change may give it to them. The 65 and 128
+  * stream rows are there to catch a stream table that is too small. */
+ static const unsigned long today[2][11][2]={
+  {{272,1},{272,2},{272,8},{288,2},{272,1},{144,1},{128,128},{32,1},{1536,32},{3120,65},{6144,128}},
+  {{272,1},{272,2},{272,8},{288,2},{272,1},{128,128},{128,128},{16,16},{1536,32},{3120,65},{6144,128}}};
  for(roam=0;roam<2;roam++){
   const unsigned long(*t)[2]=today[roam];
   printf("-- sequential, %s\n",roam?"each read() on a new worker":"all reads on one worker");
@@ -175,6 +177,8 @@ int main(void){
   sequential("64 KiB, two streams",CS/2,2,128,0,0,t[6]);
   sequential("4 KiB",4096,1,512,0,0,t[7]);
   sequential("128 KiB, 32 streams",CS,32,32,0,0,t[8]);
+  sequential("128 KiB, 65 streams",CS,65,32,0,0,t[9]);
+  sequential("128 KiB, 128 streams",CS,128,32,0,0,t[10]);
  }
  printf("K401 prefetch: %s\n",bad?"FAIL":"PASS");
  return bad;
