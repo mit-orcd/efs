@@ -1280,6 +1280,23 @@ def state(ver, members=(0, 1, 2)):
     return r
 
 
+def quiet(cell, ver, members=(0, 1, 2)):
+    """Wait out the servers' own work (packing starts 60 s after a write) so that a later change has one cause."""
+    time.sleep(90)
+    def look():
+        s = stores(cell)
+        return ({i: {k: v for k, v in s[i].items() if not k.startswith('log/')} for i in members},
+                [raft(ver, k) for k in members])
+    t, was = time.time(), look()
+    while time.time() - t < 600:
+        time.sleep(30)
+        now = look()
+        if now == was:
+            return check(True, '[%s] stores and raft indices stood still for 30 s' % ver)
+        was = now
+    return check(False, '[%s] the servers never stood still in 600 s' % ver)
+
+
 def refused_mount(cli, name, cell):
     """One mount that has to fail: efs-fuse in the foreground for its own exit code, client.sh for what the script says."""
     m = '%s/%s' % (MNT, name)
@@ -1295,7 +1312,8 @@ def cell_refuse(cell, srv, cli):
     """Ten mounts by a cli binary on srv servers, on a copy of the 1.0-made stores."""
     if not up(srv, cell):
         return
-    time.sleep(30)
+    if not quiet(cell, srv):
+        return
     s0, st0 = stores(cell), state(srv)
     time.sleep(20)
     s1, at = stores(cell), loglines(cell)
@@ -1327,6 +1345,8 @@ def cell_joiner(cell):
     if not m:
         return
     put(m, 'finish-mix-first', b'z' * 5000, sync=True)
+    if not quiet(cell, NEW, (0, 1)):
+        return
     s0 = stores(cell)
     time.sleep(20)
     s1, at = stores(cell), loglines(cell)
