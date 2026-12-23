@@ -84,3 +84,48 @@ build, checksums, logs and PID record under
 were created. Both tracker grants were released after verifying the
 seed exited and the intended ports were unbound. Tracker reply 5395
 records the refusal.
+
+## Fresh initialized fixture
+
+Tracker reply 5399 authorized a new empty seed after the positional startup
+refusal. The fresh run uses suffix `d4-mdtest-770b` and retains the prior
+attempt unchanged. The store order is `/data1/11/d4-mdtest-770b`,
+`/data1/14/d4-mdtest-770b`, `/data1/01/d4-mdtest-770b`, with TCP ports
+23770, 23771 and 23772 respectively. The seed initialized once as cluster
+`8e291fc635ab114b`. The same source and binaries apply. The requested
+4 GiB per member and pre-measurement allocation estimate of 1,951,924,224
+bytes per member apply unchanged. The planned mount is
+`/data1/efs/mounts/d4-mdtest-770b`, using screen-local control scratch
+`/home/erbmi1/efs/d4-tmp-770b` for mount and stop. Run evidence and
+MPI scratch are under `/home/erbmi1/orcd/scratch/efs/d4-mdtest-770b`.
+
+The initial readiness check used a metadata RPC before follower startup.
+This build refused it while the cluster was unformed. The seed then
+stopped normally. Tracker reply 5405 authorized resuming the same
+initialized seed, using listener readiness to start the followers.
+All three members formed automatically and reported root=1 and a
+matching export salt. No `raft-mkfs` was invoked. Each member log
+confirmed 4,294,967,296 bytes of quota and direct I/O for the stores.
+The single FUSE mount reported cluster `8e291fc635ab114b` and three
+members. A root stat succeeded before the workload.
+
+The first attempted cell used one rank, one file-bearing directory
+and empty files. The actual invocation added `--warningAsErrors`
+to the planned flags. IOR mdtest 4.0.0 rejected `-E -e 0` under that
+setting because the read would only open and close each file.
+MPI aborted and the launcher returned 255. No phase timings or
+file counts were reported. No later cells started. Omit `-E` on
+empty-file cells for a follow-up and retain read on the 4 KiB cells.
+Create, stat, file read, remove, readdir and rename are **NOTRUN**.
+No post-shape space snapshots were produced.
+
+The first cell parent, three stores, mount directory and evidence
+were retained. Evidence is in
+`/home/erbmi1/orcd/scratch/efs/d4-mdtest-770b` and includes the
+exact scripts, membership and quota logs, first-cell log and
+`SHA256SUMS` (SHA-256
+`aae09b2c1b80e31f0f367a4ed82dd91c15aaeb37b2489e37a53f9cf512916e04`).
+`scripts/client.sh stop` with the matching TMPDIR unmounted cleanly.
+The three owned member PIDs then exited after SIGTERM, the three
+ports were confirmed unbound and both grants were released.
+Tracker reply 5431 records the abort.
