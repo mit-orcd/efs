@@ -153,6 +153,7 @@ void efs_buf_pressure_begin(struct efs_buf_pressure_waiter *w)
     memset(w, 0, sizeof(*w));
     w->best = UINT64_MAX;
     efs_wait_begin(&w->wait);
+    w->rec = efs_wait_record();
     __atomic_fetch_add(&g_pressure_nwaiters, 1, __ATOMIC_SEQ_CST);
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     w->registered = 1;
@@ -312,7 +313,9 @@ void efs_buf_pressure_renew(void)
     if (!pressure_waiters()) return;
     pthread_mutex_lock(&g_bp_mu);
     uint64_t now = efs_wait_now_ms();
-    if (pass_waiter()) pass_waiter()->spent = 0; /* K396: this call published */
+    const void *rec = efs_wait_record(); /* K396: this call published: PUT pool threads join its record */
+    for (struct efs_buf_pressure_waiter *r = g_pressure_waiters; rec && r; r = r->next)
+        if (r->rec == rec) r->spent = 0;
     for (struct efs_buf_pressure_waiter *r = pressure_head_locked(); r; r = r->next)
         r->moved_ms = now;
     pressure_changed_locked(1);

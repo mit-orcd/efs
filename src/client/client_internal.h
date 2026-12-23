@@ -44,6 +44,7 @@ struct efs_buf_pressure_waiter {
     uint64_t best;            /* as head, the least its request has been short of */
     int changed, need_set, registered, scratch, foreign, idle;
     int owed, spent;          /* K396: a granted wait awaits its buffer; stamped since the last publish */
+    const void *rec;          /* K396: the call's wait record, what its pool and replay threads join */
 };
 void efs_buf_pressure_begin(struct efs_buf_pressure_waiter *w);
 void efs_buf_pressure_end(void *w);

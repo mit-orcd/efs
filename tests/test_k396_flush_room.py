@@ -7,7 +7,7 @@ progress.c, with a stepped clock. Cases, each must hold:
   control    woken with no room, no answer: ends 30 s after the flush began
   refused    room freed every 5 s for ever, every upload refused: ends within two bounds
   once       two grants with no publish between: only the first counts (ends 30 s after it)
-  published  the same with a publish between: the second counts too
+  published  the same with a publish between, from a PUT pool thread: the second counts too
 Exit 0: all hold. 1: one fails. 2: harness error. No mount, no daemon.
 Stubbed: the publish pass itself (alloc, then one upload wait as put_window.c's
 ends: EFS_ERR_BUSY), the clock, the sleep, trims and the session."""
@@ -79,6 +79,16 @@ static void wake_no_room(void) { efs_buf_pressure_progress(); }
 static int answered;
 static void put_answer(void) { answered = 1; efs_wait_event(); }
 
+/* The first PUT ack as on a mount: a pool thread, joined to the call's record, no waiter of its own. */
+static void *pool_ack(void *rec)
+{
+    struct efs_wait_scope joined;
+    efs_wait_scope_join(&joined, rec, 0);
+    efs_buf_pressure_renew();
+    efs_wait_scope_leave(&joined);
+    return NULL;
+}
+
 static uint64_t got_buffer_ms;
 static struct efs_cv put_cv;
 static pthread_mutex_t put_mu = PTHREAD_MUTEX_INITIALIZER;
@@ -101,7 +111,11 @@ static int efs_append_flush_report_run(void *fi, efs_ino_t ino, uint64_t inherit
         fake_ms += 1000;
         efs_buf_free(body, EFS_CHUNK_SIZE);
         g_live = g_hard;
-        if (publish_between) efs_buf_pressure_renew();
+        if (publish_between) {
+            pthread_t t;
+            pthread_create(&t, NULL, pool_ack, efs_wait_record());
+            pthread_join(t, NULL);
+        }
         return EFS_ERR_DRAIN_BUDGET;
     }
     if (!twice_mode) script[nev++] = (struct ev){ fake_ms + 15000, put_answer };
