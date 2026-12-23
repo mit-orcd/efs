@@ -738,23 +738,33 @@ query units. The earlier red of the unit then called `kept_after_mark` was a bui
 **Not shown:** no run has a pool size of 1 on a member that takes dials (unit only); no 12-mount run; the recall and
 fault rounds are one host each.
 
-### The slow return after a restart: cause (Dec 23, from the kept logs, no new run)
+### The slow return after a restart: closed without code (Dec 23, from the kept logs)
 
-POSIX effect: no call fails; a `write()` that arrives before the mount dials the returned member again is stored on two
-members. With no call, the mount learns of the return only from its own member-list poll: `view_round()`
-(`node_cache.c`) asks one member a second (`EFS_VIEW_POLL_MS`), in turn. (1) At a down member it starts a probe and
-goes on to the next (`efs_client_node_is_down()`), so the first probe after the member listens comes 0 to 2 s later
-(3 members). (2) An answered probe only clears the down mark; `node_exchange()` closes its connection. The connection
-is made when the poll reaches that member again: 2.0 s later. In the three K484 rounds with a 15 s call period
-(`/data1/efs/runs/k484eq`, node9901), 24 of the 25 mounts above 2 s show `probe ok` and then the first `get ok` 2.0 s
-apart; the other, and two of the 24, had their first dial closed at the member's cap. That the poll is the caller is
-read from timing and source: the private dial print names no caller. No mount log has a line naming the member before
-the connection, and the member-list reply carries id, address, port and token only.
+The measure of wave 1766 ("first connection to the returned member more than 2 s after it is back") times the first
+pooled connection, which only a mount with no call notices. What a program can see is a chunk stored on two members
+after the returned member listens again. A write does not wait for the pooled connection: before it names a fragment
+missing it tests a down-marked member itself (`efs_client_node_reprobe()`, `write.c`; a silent member excepted), and after
+an answered probe the mark is gone and the checkout dials. That does not depend on the member count.
 
-`view_round()`, `node_probe_run()` (but for the start's kept-connection hook) and `efs_client_node_is_down()` are the
-base's. The base reaches the member sooner in these rounds because its calls were still waiting when it came back (82
-to 217 in flight in the first second, against 4 and 33 in the two slow rounds with the fix) and dial at once. By source
-both waits grow with the member count n: up to n−1 s for the first probe and n s more for the connection; not run.
+Stores on two members for member 3, the returned one, per arm (`/data1/efs/runs/k484eq`, node9901; times after
+"node 3 listening"; "probe ok" is each mount's first answered probe):
+
+| Arm, rounds | before probe ok (last) | after probe ok (last) | of those, member closing the mount's dials |
+|---|---|---|---|
+| base, 15 s calls, 3 | 176, 10, 0 (17.0 s) | 774, 859, 610 (121.8 s) | 2,240 of 2,243 |
+| fix, 15 s calls, 3 | 89, 0, 0 (2.7 s) | 37, 0, 0 (0.38 s) | 37 of 37 |
+| base, 5 s calls, 3 | 24, 7, 8 (6.4 s) | 1197, 1348, 1259 (96.0 s) | all |
+| fix, 5 s calls, 3 | 0 | 0 | - |
+
+The fix's 126 are all in one round (`eq15-094237-k-1`), in the three mounts whose dials the member closed at its
+connection limit right after it came back; its 37 after "probe ok" are within 20 ms of it, one mount. No store on two
+is lost to a mount that had not dialed. (The cell's own counter also counts members 1 and 2: its 62 and 47 in the 5 s
+rounds are theirs.)
+
+Why the first pooled connection is late on an idle mount: `view_round()` asks one member a second, only starts a probe
+at a down one, and the probe's connection is closed; the pooled one is made at the next visit, 2.0 s later (24 of the
+25 mounts above 2 s). Left as it is: a connection made earlier would be one at a member that may be at its limit, for a
+mount that needs none.
 
 **The 7.5 s killed-member round:** two `rename` requests were in flight at the killed member; the retries were answered
 `BUSY` until recovery ended that member's unfinished transaction (`txn-recover ... age=6.8s -> ABORT`, 0.6 s
