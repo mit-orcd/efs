@@ -12,10 +12,10 @@ reasons are printed: `stage=put-window` (the PUT window outlasting its 8 s waite
 (a REPORT already in flight to the halted leader; cut since
 Nov 27, docs/status/2026-11/k106-halt-waits-20261127.md). K106_PUTWINDOW_ONLY=1 fails only on `stage=put-window`. Any
 operation longer than K106_HOLD + the node-waiter verdict (EFS_NODE_PROBE_MS + EFS_NODE_ADMISSION_MS, 6 s) fails the run.
-The K106 row's reproducer sets K106_QUOTA=16G (per-member quota, default 1G): on a fast host 1G fills and the errno 28
-failures are not K106.
+The test sets K106_QUOTA=16G itself (per-member quota; K106_QUOTA overrides it): at 1G a host fills the store within
+about 25 s and the fsync failures that follow (EIO or errno 28 after 30 s) are not K106.
 Variants for investigation only: K106_NOSTOP=1 (no member is stopped, any node-waiter-cut line fails: the false-cut check under
-load, with large K106_SIZE), K106_META=1 (adds mkdir, stat, readdir, rename, unlink, rmdir to every iteration), K106_THREADS, K106_SIZE (bytes), K106_STOP (node 1..3), K106_QUOTA (per-member quota, default 1G: a long 16-thread run fills it, errno 28), K106_KEEP=1 keeps the work dir.
+load, with large K106_SIZE), K106_META=1 (adds mkdir, stat, readdir, rename, unlink, rmdir to every iteration), K106_THREADS, K106_SIZE (bytes), K106_STOP (node 1..3), K106_QUOTA (per-member quota, default 16G; at 1G the store fills and fsync fails after 30 s), K106_KEEP=1 keeps the work dir.
 Skipped (NOTRUN, exit 0) without /dev/fuse, fusermount3 or efs-fuse. Usage: test_k106_halt_fsync_live.py (run by hand on a Linux host with FUSE, about 40 s)."""
 import json, os, re, signal, subprocess, sys, tempfile, threading, time
 from pathlib import Path
@@ -103,7 +103,7 @@ def main():
     ops, lock = [], threading.Lock()
     try:
         for i in (1, 2, 3):
-            c.start(i, join=None if i == 1 else 1, quota=os.environ.get('K106_QUOTA', '1G'))
+            c.start(i, join=None if i == 1 else 1, quota=os.environ.get('K106_QUOTA', '16G'))
         c.wait_voters((1, 2, 3), lambda i, v: v == {0: (1, 7), 2: (1, 7)})
         k.place_leaders(c, STOP, groups=(0, 2), timeout=15)
         m = k.Mount(c, MOUNT_NODE, 'mnt')
