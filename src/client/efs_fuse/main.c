@@ -657,7 +657,7 @@ static long long boot_now_ms(void);
 static int protocol_check(void)
 {
     uint32_t accepted, refused;
-    const struct efs_node_info *full;
+    const struct efs_node *full;
     for (unsigned attempt = 0;; attempt++) {
         accepted = refused = 0;
         full = NULL;
