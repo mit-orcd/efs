@@ -576,12 +576,12 @@ K465 head `6c2f89c3d1cc` (one non-waiting look for the reply before the cut), sa
 | connections set up on `mv` (base: 48/43/48) | 646/587/634 | 60/244/639 |
 
 - K465 alone marks member 1 down through the failed-dial count in `efs_client_conn_get`; dials take up to 3.4 s.
-- With K387, the away marks are `write.c`'s placement after a fragment checkout returned `NULL` (two more runs, printed): a full member with no held connection (11,617 `NULL`s, 5,808 degraded), or the one held connection busy under the watcher past the 5 s checkout bound (11 and 5). The two-fragment write in the first case is what a mount with no connection does by design; the away mark is not, and is not fixed.
+- With K387, the away marks are `write.c`'s placement after a fragment checkout returned `NULL` (two more runs, printed): a full member with no held connection (11,617 `NULL`s, 5,808 degraded), or the one held connection busy under the watcher past the 5 s checkout bound (11 and 5). The two-fragment write in the first case is what a mount with no connection does by design. The away mark there is right too: it is K35's, and it is what makes `reroute_untried_fragments()` choose a fourth member (it does not look at the connection cap). What must not happen is a down mark on a healthy member.
 - `EIO` replies went to killed processes only (by pid); no surviving call failed.
 
 Which member the delegation watcher asks (private prints, K387 with K465 `9927b6258211`, one kill-cell run on node9900, no stall in that run). Member 1 handed both groups to member 2 when it reached its cap. For group 2 the mount then had no noted leader (24 polls), took the first voter by rank, member 1, and member 1, a follower, answered `rc=0` with the leader in the reply. `delegation_query()` reads that name only on `NOT_PRIMARY`, so it does not note the leader from a successful answer. Member 1 parked 158 group-2 polls while member 2 led.
 
-Forms (not built). An idle mount sends about 2.2 polls a second today (two groups, one per 900 ms).
+Forms. A mount that holds a delegation and is otherwise idle sends 2.2 polls a second (two groups, one per 900 ms); a mount that holds none sends none.
 
 | Form | D92 contact | Idle polls per mount | A recall is learned |
 |---|---|---|---|
@@ -601,4 +601,25 @@ K465 head `9927b6258211` (a kill cuts nothing), same cell, three alternating rou
 | longest killed batch to exit | 0.0 / 0.2 / 0.0 s | 2.3 / 0.1 / 0.1 s | 0.1 / 0.1 / 0.1 s |
 
 K488 `44936348edbd` against `406d747d0d09` (neither has K387), same host: degraded 0/0/1 against 0/0/0; the one is `write.c`'s away mark after member 1, at its cap, closed four dials. `open()` at most 0.2 s in both.
+
+(c) built (`delegation_query()` notes a voter other than the answering one that a successful answer names; unit cases in `test_k387_oneshot.py`). Measured on fstor007, one file held open, 30 s each, private counters:
+
+| polls/s, member asked | before | after |
+|---|---|---|
+| healthy | 2.20, member 1 | 2.20, member 1 |
+| member 1 at its cap, leadership handed to member 2 | 2.27, member 1 | 2.20, member 2 |
+
+(b), for a capped leader with nobody to hand over to, is not built: no run here produced that state. In the cold cell below no checkout reached the 5,001 ms bound.
+
+Cold cell, three members, member 2 full before the mount starts, 6 writers of 64 KiB files for 60 s, three alternating rounds on fstor007 (base `34868b4177a3`; merged: `1021f237476c` with K465 `9927b6258211`):
+
+| rounds 1/2/3 | base | merged |
+|---|---|---|
+| failed calls | 0 | 0 |
+| stripes written with two of three copies, per minute | 39,670 / 5,071 / 41,191 | 39,278 / 38,623 / 41,593 |
+| checkouts over 4.9 s | 0 | 0 |
+
+Every stripe of those 60 s has two copies, on base as with K387. The third is made later by the group leader's rebuild pass (every 1 s, up to 256 marks); while the member is at its cap the leader's PUT to it fails, the mark is kept and the member is skipped for 10 s. The runs end before the cap lifts, so a completed rebuild was not observed here.
+
+Four members, member 2 full (`k387_one_full_cell.py four`), three rounds: no failed call, no degraded acknowledgement; the fragment goes to the fourth member.
 

@@ -12,6 +12,7 @@ ARM two: members 2 AND 3 full, the mount started after that so it holds no conne
 one write+fsync each. EXPECT EIO from fsync(), not before 30 s: one fragment cannot be published (quorum 2),
 and both refusals are "busy", so only the 30 s progress bound may end the call (attempts end at their own
 boundary, so up to 45 s). ARM two-free: the same, member 3 freed 10 s into the calls. EXPECT fsync() 0.
+ARM four: cold with four members, member 2 full. EXPECT no failed call and 0 degraded acknowledgements.
 ARM kill (K465's cell, a measurement): three mounts that already hold connections, then member 1 (both metadata
 leaders) is filled. On mount mv, K387_KILLERS processes (64) in stat()/open()/open(O_CREAT) are kill -9ed every
 0.2 s; all three mounts run the writers. Printed: the others' failed calls, later mounts, connections held, node lines.
@@ -24,14 +25,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import k33_daemons as k  # noqa: E402
 
 ARM = sys.argv[1]
-assert ARM in ('warm', 'cold', 'two', 'two-free', 'kill', 'one'), ARM
+assert ARM in ('warm', 'cold', 'two', 'two-free', 'kill', 'one', 'four'), ARM
 WATCH, WRITERS, FULL = int(os.environ.get('K387_WATCH', '60')), 6, 2
 SETTLE = float(os.environ.get('K387_SETTLE', '0'))
 work = Path(tempfile.mkdtemp(prefix='efs-k387one-', dir=os.environ.get('TMPDIR')))
 env = {x: v for x, v in os.environ.items() if not x.startswith(('EFS_FAULT_', 'EFS_TEST_'))}
 soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
 resource.setrlimit(resource.RLIMIT_NOFILE, (min(hard, 20000), hard))
-c = k.Cluster(work, 'c', [1, 2, 3], env)
+MEMBERS = [1, 2, 3, 4] if ARM == 'four' else [1, 2, 3]
+c = k.Cluster(work, 'c', MEMBERS, env)
 ops, stop, filled = [], threading.Event(), {}  # member -> (held, its filler's stop event)
 
 
@@ -375,10 +377,11 @@ def one_cell():
 
 m = None
 try:
-    for i in (1, 2, 3):
+    for i in MEMBERS:
         c.start(i, join=None if i == 1 else 1, quota=os.environ.get('K387_QUOTA', '4G'))  # 64 KiB a file: 4G ends at 65536 files
-    c.wait_members([1, 2, 3], 3)
-    k.place_leaders(c, 1)
+    c.wait_members(MEMBERS, len(MEMBERS))
+    if ARM != 'four':  # member 2 is the full one, so where the leaders sit does not matter
+        k.place_leaders(c, 1)
     if ARM.startswith('two'):
         two()
         sys.exit(0)
@@ -393,7 +396,7 @@ try:
         run(m, 3)
         ops.clear()
     fill(FULL)
-    if ARM == 'cold':
+    if ARM in ('cold', 'four'):
         time.sleep(SETTLE)
         seen, done, drops = [], threading.Event(), listen_drops()
         sampler = threading.Thread(target=listen_queue, args=(c.ports[FULL], seen, done), daemon=True)
@@ -434,5 +437,7 @@ finally:
             print('close failed', e)
         for line in re.findall(r'degraded acknowledgements at unmount.*', m.text()):
             print(f'K387ONE {ARM}: {line}', flush=True)
+            if ARM == 'four':  # a fourth member takes the full one's fragment: nothing goes out with two copies
+                assert set(re.findall(r'=(\d+)', line)) == {'0'}, line
     c.stop_all()
     print('kept', work)
