@@ -591,3 +591,14 @@ Forms (not built). An idle mount sends about 2.2 polls a second today (two group
 
 (c) is the smallest: one call to `rpc_note_leader()`. A member at its cap hands leadership away (11 ms here), so a watcher that follows the leader does not park there. It does not cover a capped leader that has no member to hand to; (b) would.
 
+K465 head `9927b6258211` (a kill cuts nothing), same cell, three alternating rounds on fstor007, RDMA, load 60 to 81, rounds 1/2/3, private counters. Merged arm: this branch at `6b4f08c48829` with that head.
+
+| | base `34868b4177a3` | K465 alone | K465 + K387 |
+|---|---|---|---|
+| degraded acknowledgements at unmount | 0 / 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 |
+| down or away marks | none | none | none |
+| slowest surviving `open()` | 0.1 / 0.3 / 0.1 s | 2.5 / 0.1 / 0.2 s | 0.1 / 0.1 / 0.1 s |
+| longest killed batch to exit | 0.0 / 0.2 / 0.0 s | 2.3 / 0.1 / 0.1 s | 0.1 / 0.1 / 0.1 s |
+
+K488 `44936348edbd` against `406d747d0d09` (neither has K387), same host: degraded 0/0/1 against 0/0/0; the one is `write.c`'s away mark after member 1, at its cap, closed four dials. `open()` at most 0.2 s in both.
+
