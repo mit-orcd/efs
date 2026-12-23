@@ -8,8 +8,10 @@ Phases, one cluster and one client:
   pulse    the same with EFS_FAULT_DRAIN_FILE held 2 s of every 5 s (flushes wait for room): the same checks.
   refused  one file written and fsync()ed while every member answers fragment PUTs BUSY
            (EFS_FAULT_PUT_BUSY_FILE) and the drain pulses go on: fsync() must end with an error, not run on.
-  room     the same refusal with the drain buffers held as fsync() starts and released 5 s later, so the
-           flush itself waits for room, gets it and then cannot upload.
+  room_ok, room_refused
+           fsync() of one file of under 64 chunks (no periodic publication holds its append lock) with the
+           drain buffers held as it starts and released 5 s later: the flush itself waits for room. Uploads
+           answer, then every upload is refused. Run before "refused", on a pool with nothing left over.
 The tree holds .commit. Bound the whole run from outside: timeout -k 15 900.
 """
 import argparse, errno, hashlib, importlib.util, json, os, shutil, sys, threading, time
@@ -91,10 +93,10 @@ def refused():
     return r
 
 
-def room():
+def room(name, refuse):
     d, r = cell.mnts[0], {}
-    fd = os.open(d / 'room.bin', os.O_WRONLY | os.O_CREAT, 0o644)
-    kick = os.open(d / 'room.kick', os.O_WRONLY | os.O_CREAT, 0o644)
+    fd = os.open(d / f'{name}.bin', os.O_RDWR | os.O_CREAT, 0o644)
+    kick = os.open(d / f'{name}.kick', os.O_WRONLY | os.O_CREAT, 0o644)
 
     def fsync():
         t = time.monotonic()
@@ -105,9 +107,10 @@ def room():
             r['errno'] = errno.errorcode.get(e.errno, str(e.errno))
         r['s'] = round(time.monotonic() - t, 1)
 
-    for i in range(16):  # unaligned: the chunks stay dirty until the flush
+    for i in range(6):  # unaligned, under 64 chunks: still dirty when fsync() starts
         os.pwrite(fd, b'm' * (MIB - 8192), 4096 + i * MIB)
-    busy.write_text('k396')
+    if refuse:
+        busy.write_text('k396')
     drain.write_text('k396')
     th = threading.Thread(target=fsync, daemon=True)
     th.start()
@@ -119,7 +122,10 @@ def room():
         r['kick'] = errno.errorcode.get(e.errno, str(e.errno))
     th.join(200)
     r['ran_on'] = th.is_alive()
-    busy.unlink()
+    if refuse:
+        busy.unlink()
+    elif not r['ran_on']:
+        r['intact'] = all(os.pread(fd, MIB - 8192, 4096 + i * MIB) == b'm' * (MIB - 8192) for i in range(6))
     for f in (fd, kick):
         try:
             os.close(f)
@@ -133,8 +139,9 @@ try:
     cell.mount()
     res['clean'] = phase('clean', None)
     res['pulse'] = phase('pulse', (2.0, 3.0))
+    res['room_ok'] = room('room_ok', False)
+    res['room_refused'] = room('room_refused', True)
     res['refused'] = refused()
-    res['room'] = room()
 except BaseException as e:
     res['error'] = f'{type(e).__name__}: {e}'
 finally:
