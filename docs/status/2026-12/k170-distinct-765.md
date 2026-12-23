@@ -1,5 +1,9 @@
 # K170 · 16 writers on one TCP mount, 23 December 2026
 
+Row: [K170](../k/K170.md). Helper scripts beside the driver: `scripts/evidence/k170/mix765.py` (the sibling file's
+truncate calls), `scripts/evidence/k170/private765.py` (screens and members) and `scripts/evidence/k170/trace765.py`
+(counts the calls in the traces).
+
 **Candidate workload passed.** No ENOMEM or other errno appeared on
 the measured data calls. Drop the unsubstantiated truncate ENOMEM
 claim for this cell. The completed mixed run exercised 1,024 truncate()
