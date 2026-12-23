@@ -90,7 +90,7 @@ static __attribute__((unused)) void meta_flush_enqueue_in(efs_ino_t i, unsigned 
 struct unit_sent {efs_ino_t ino; uint32_t lo, hi;}; struct report_held {efs_ino_t ino; uint32_t ci; int gone;};
 /* K188: a second file whose records all applied earlier (two), maybe with a unit held back (holds). */
 static int two,holds;
-static int own_base,stuck,unit_rounds,own_span; /* K514: the rebuilt record is on row 7, the table shows 10 (its own loss), or 7
+static int own_base,stuck,stuck_at,unit_rounds,own_span; /* K514: the rebuilt record is on row 7, the table shows 10 (its own loss), or 7
  * for the first unit_rounds replays: those rounds were lost with its unit */
 static struct {struct efs_export export; int export_id;} g_client;
 static uint64_t now, deadline;
@@ -195,7 +195,7 @@ struct cut_carried;
 static __attribute__((unused)) uint64_t dcache_unpublished_from(efs_ino_t i,uint64_t from,uint64_t upto,
  const struct cut_carried *car,uint32_t n){(void)i;(void)from;(void)upto;(void)car;(void)n;return UINT64_MAX;}
 static __attribute__((unused)) void efs_client_published_raise(efs_ino_t i,uint64_t size){(void)i;(void)size;}
-static uint64_t wb_error_record_add(efs_ino_t i){(void)i;assert(own_base);stuck++;return 1;}
+static uint64_t wb_error_record_add(efs_ino_t i){(void)i;assert(own_base);stuck++;stuck_at=sends;return 1;}
 static int dcache_identity_abandon(efs_ino_t i,uint32_t c,uint64_t g,uint64_t s){(void)i;(void)c;(void)g;(void)s;assert(own_base);return 1;}
 static void wb_error_record_discarded(efs_ino_t i,uint64_t a){(void)i;(void)a;assert(0);}
 static void putid_drop_snapshot(efs_ino_t i,uint32_t c,uint64_t g,uint64_t s){(void)i;(void)c;(void)g;(void)s;drops++;}
@@ -438,8 +438,9 @@ int main(void){
  /* K500/K514 through the real loop and its real rebuild, for a record without a span (a whole write() replayed once
   * is one: it carries its upload's base) and for a span record. The view moves every round. */
  for(int span=0;span<2;span++){
-  /* loses on its own every round: given up after two rebuilt rounds of it, before the answer of round 8 */
-  reset(1,1);own_base=1;own_span=span;reply_at=8;run();assert(stuck==1 && sends>=3 && sends<8 && drops);
+  /* loses on its own every round: given up after two such rounds. The first round here carries no verdict, as one
+   * built on its own base, so the give-up is at the rebuild after the third */
+  reset(1,1);own_base=1;own_span=span;reply_at=8;run();assert(stuck==1 && stuck_at==3 && sends<8 && drops);
   /* two rounds lost with its unit, then the row moves: nothing was its own loss, it is sent again and applies */
   reset(1,1);own_base=1;own_span=span;unit_rounds=2;reply_at=4;assert(run()==EFS_OK && sends==4 && !stuck && commits==1);
  }
