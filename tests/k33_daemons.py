@@ -242,7 +242,7 @@ class Cluster:
         """join: None (seed / restart by endpoint), a node number, 'discover'
         (no SEED: local-subnet discovery on lo) or an ADDR:PORT string."""
         store_root()
-        store = self.store / (store or f'n{i}')
+        store = getattr(self, 'store', self.dir) / (store or f'n{i}')   # tests that skip __init__ set only dir
         store.mkdir(exist_ok=True)
         # A new store that asks its seed before the seed listens loses a whole join retry.
         if (isinstance(join, int) and not any(store.iterdir()) and self.alive(join) and
