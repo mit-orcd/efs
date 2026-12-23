@@ -29,6 +29,10 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+## D199 (Dec 23, 2026): a refused file unlock is fixed in 1.0.1 if the change is small
+
+The user, typed in the coordinator's session: "yes for 1 and 2 below", with the question "add the file unlock fix (K520) to 1.0.1 if it turns out small?" It is the one exception to [D198](#d198-dec-23-2026-the-scope-of-alpha-101-is-frozen). Small, as asked: the change stays within one function and its mounted cell is green; no message and no stored record changes. Otherwise [K520](k/K520.md) goes to 1.2 and 1.0.1 gets a line in its notes.
+
 ## D198 (Dec 23, 2026): the scope of alpha 1.0.1 is frozen
 
 The user, typed in fable's session and passed on by fable: "i like to freeze alpha 1.0.1 and work towards finishing all currently ongoing tasks to it and then start gating that release". In 1.0.1 is what is on devel for it and what had a session and a branch working toward it on Dec 23. A new finding gets a row and a later release, or a line in the notes; one that loses data goes to the user as a question. Hosts, landing places and reviews go to 1.0.1 first. The list, the order and the gate: [page](2026-12/alpha-1.0.1-freeze-20261223.md). The tag, the push and the wording of the notes stay the user's.
