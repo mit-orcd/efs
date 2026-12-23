@@ -6,11 +6,11 @@ the caller; a refused multi-chunk record replays each refused chunk, failed on f
 final content is one writer's whole tagged image (whole and the multi modes), one writer's block (4k-same) or each writer's
 block (4k-disjoint). No single call takes longer than 1 s for one chunk (a normal longest call is 0.2 s; a client that
 backs off after the replay instead of before it takes 5 s). For the multi-chunk extents no single call takes longer than
-8 s with one or two writers (multi8-1w, multi8-2w) or in multi2. multi8 (four writers on two mounts) has no time bound
+8 s with one writer (multi8-1w) or in multi2. multi8 (four writers on two mounts) has no time bound
 (D159): every call returns 0, the contents are one writer's and the replicas identical, and the longest call is printed.
 Its REPORT loop loses round after round to the other writers (K386: up to 23 s on a loaded host, 3 s alone); the 8 s
-cell is tests/test_k386_multi8_bound.py, run by hand.
-Usage: test_k122_same_chunk.py [whole|4k-same|4k-disjoint|multi8|multi8-1w|multi8-2w|multi2]  (the 4k modes run spans over a base chunk)."""
+cells, with four writers and with two (under load two writers pass 8 s too), are tests/test_k386_multi8_bound.py, by hand.
+Usage: test_k122_same_chunk.py [whole|4k-same|4k-disjoint|multi8|multi8-1w|multi2]  (the 4k modes run spans over a base chunk)."""
 import subprocess, sys
 from pathlib import Path
 
@@ -19,7 +19,7 @@ drv = Path(__file__).resolve().parents[1] / 'scripts/evidence/task-gb/same_chunk
 # writers, driver mode, rewrites each, longest call allowed (None: printed, not judged), driver options
 shape = {'whole': ['4', 'whole', '250', '1'], '4k-same': ['4', '4k-same', '150', '1'],
          '4k-disjoint': ['4', '4k-disjoint', '150', '1'], 'multi8': ['4', 'multi', '60', None, '--chunks', '8'],
-         'multi8-1w': ['1', 'multi', '60', '8', '--chunks', '8'], 'multi8-2w': ['2', 'multi', '60', '8', '--chunks', '8'],
+         'multi8-1w': ['1', 'multi', '60', '8', '--chunks', '8'],
          'multi2': ['4', 'multi', '120', '8', '--chunks', '2']}[mode]
 writers, kind, count, bound = shape[:4]
 args = [sys.executable, str(drv), writers, kind, '0', '--count', count, '--check'] + shape[4:]

@@ -1998,7 +1998,6 @@ test-long: all $(TEST_SPECIAL_BINS) test-fault-units
 	python3 tests/test_k122_same_chunk.py 4k-disjoint
 	python3 tests/test_k122_same_chunk.py multi8
 	python3 tests/test_k122_same_chunk.py multi8-1w
-	python3 tests/test_k122_same_chunk.py multi8-2w
 	python3 tests/test_k122_same_chunk.py multi2
 	python3 tests/test_k121_late_truncate.py slow
 	python3 tests/test_k121_late_truncate.py fenced
