@@ -1997,6 +1997,8 @@ remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). E
 
 fable, after [K262](../status/k/K262.md) was found violated in 13 of 60 runs although VERIFIED on 0 of 6: a row whose defect shows only in a part of the runs is VERIFIED only on a count that would have shown the old rate with 95 % certainty, and the row states that count. In a merge gate such a test is compared with the base, not passed or ignored: same host, alternating, 30 runs each, the count on the row. The VERIFIED blocking rows of this kind are being listed with their run counts.
 
+fable, the same day: a unit counts in place of the series when (a) it forces the interleaving in the production function, and a stub holds what production holds there; (b) it is red on the commit before the fix and green after, both shown; (c) the row says "mechanism M proven by unit U; the symptom's rate was X before, N clean runs after". The unit closes the mechanism, not the symptom: such a row is "VERIFIED (mechanism)". A row with neither owes its count, with the number of runs. Only a failure reopens a row.
+
 ### D188 (Dec 22, 2026): small unsaved changes are written out after about 30 seconds, as Linux does
 
 The user, typed in the coordinator's session as the answer to "Should EFS save small unsaved changes after about 30 seconds, as Linux does?": "Yes, like Linux". This changes the behaviour described under D28: a mount writes dirty data out by time as well, not only on `fsync()`, `close()`, a complete part, memory shortage or another mount's look. What D28 guarantees stays: only a successful `fsync()` protects a write against the death of the client. Row [K477](../status/k/K477.md), 1.2, behind the [K474](../status/k/K474.md) fix.
