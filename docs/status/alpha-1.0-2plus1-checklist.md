@@ -510,7 +510,7 @@ Historical October 22 legend (retained):
 | K384 | fsync() or close() returns 0 while the file's chunk mapping is still in an uncommitted background REPORT; a client death then loses the bytes with no error | Client publication slot (`client/write.c` 1919 `dirty_snap_take_record`, 1364 slot, 418 `report_retry_without_identity`, 7265/7272 marks); found by the K374 session while sizing K382 commit 2 | VERIFIED | yes | [K384](k/K384.md) |
 | K385 | after a member restart, a stripe with all three fragments acknowledged is recorded as degraded and rebuilt needlessly | Client data path after a member restart; found by the K369 session in the k36 series, forced on devel | VERIFY | no | [K385](k/K385.md) |
 | K386 | one write(), fsync() or close() in test_k122_same_chunk multi8 takes 10.9 to 13.4 s against its 8 s bound on devel | Client call latency under eight writers on one chunk; seen in the test-long room gate | OPEN | no | [K386](k/K386.md) |
-| K387 | with members at their connection cap, mounts that were working get fsync() EIO and store writes two of three on a healthy cluster | Client connection pool against the member's connection cap; the client half of K106 | OPEN | no | [K387](k/K387.md) |
+| K387 | with members at their connection cap, mounts that were working get fsync() EIO and store writes two of three on a healthy cluster | Client connection pool against the member's connection cap; the client half of K106 | OPEN | yes | [K387](k/K387.md) |
 | K388 | a write() or writev() the kernel sends as more than one request is not atomic against another mount's O_APPEND write() or write past the end: bytes lost or records torn, every call returns success | Data content; client publication beside an open append reservation of another mount (K211's content case) | OPEN | no | [K388](k/K388.md) |
 | K389 | bytes of a call that returned EIO can appear later when a member holding a received REPORT was frozen past the id window and nothing newer covers the range | Server publication; the K382 residual after its commit 2 (aborted publication with no staged unit) | OPEN | no | [K389](k/K389.md) |
 | K390 | fstat() after a mount's own fsync() returned a size 1,728 bytes short of its write's end, once, with another mount appending (K388 probe) | Client size after fsync; seen once in the K388 probes | OPEN | no | [K390](k/K390.md) |
@@ -596,8 +596,11 @@ Historical October 22 legend (retained):
 | K470 | open(O_CREAT/O_EXCL) creates the file and then returns EBUSY without a log line when a later step of the open gets no answer | FUSE client, create and open | OPEN | no | [K470](k/K470.md) |
 | K471 | two packer jobs write the pause after a failed copy without an atomic | Member daemon, packer | OPEN | no | [K471](k/K471.md) |
 | K472 | stat() or open() that waits for another mount returns EINTR when the program gets an ordinary signal | FUSE client, metadata reads and open | OPEN | no | [K472](k/K472.md) |
+| K473 | read() can return EIO beside a write to the same bytes, although both copies are whole | FUSE client, read path | OPEN | yes | [K473](k/K473.md) |
+| K474 | after a failed read of the old chunk, 33 small separate write() calls can store zeros over its other bytes; fsync() returns 0 | FUSE client, write cache; silent loss | OPEN | yes | [K474](k/K474.md) |
+| K475 | a member whose drive hangs is not reported: no log line on it or on the leader, only a rising number in raft-status | Server, operator's view | OPEN | no | [K475](k/K475.md) |
 
-Current counts: 35 FIXED / 249 VERIFIED / 27 VERIFY / 17 CLOSED / 9 DECIDED / 135 OPEN (472 rows).
+Current counts: 35 FIXED / 249 VERIFIED / 27 VERIFY / 17 CLOSED / 9 DECIDED / 138 OPEN (475 rows).
 <!-- K-REGISTER:END -->
 
 
