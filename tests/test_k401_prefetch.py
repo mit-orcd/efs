@@ -147,12 +147,14 @@ static uint64_t rnd(uint64_t n){rng=rng*6364136223846793005ULL+14426950408889634
 static unsigned long touched(uint64_t off,size_t len,unsigned char*seen){
  unsigned long n=0;for(uint64_t c=off/CS;c<=(off+len-1)/CS;c++)if(!seen[c]){seen[c]=1;n++;}return n;
 }
-static void random_reads(const char*name,uint32_t chunks,size_t len,int aligned){
+static void random_reads(const char*name,uint32_t chunks,size_t len,int aligned,int split){
  static unsigned char seen[1u<<20];memset(seen,0,sizeof(seen));fresh(chunks);
  unsigned long need=0;
  for(int i=0;i<400;i++){
   uint64_t off=aligned?rnd(chunks-len/CS)*CS:rnd((uint64_t)(chunks-2)*(CS/4096))*4096+512;
-  need+=touched(off,len,seen);do_read(0,off,len);
+  need+=touched(off,len,seen);
+  /* K401 trace: a 1 MiB read() into a malloc() buffer arrives as two READs, the second 16 bytes. */
+  if(split){do_read(0,off,len-16);do_read(0,off+len-16,16);}else do_read(0,off,len);
  }
  char want[64];snprintf(want,sizeof(want),"needs %lu, at most %lu",need,need+need/4);
  verdict(name,400,fetched>=need&&fetched<=need+need/4,want);
@@ -209,18 +211,25 @@ static void strided(unsigned k,const unsigned long*t){
  snprintf(want,sizeof(want),"today %lu, %lu demand%s",t[0],t[1],k>9?" (stated loss)":"");
  verdict(name,256,ok,want);
 }
+/* The same split in a sequential 1 MiB reader must keep its read-ahead. */
+static void split_stream(void){
+ fresh(1u<<20);
+ for(unsigned i=0;i<64;i++){uint64_t o=(uint64_t)i*8*CS;do_read(0,o,8*CS-16);do_read(0,o+8*CS-16,16);}
+ verdict("sequential 1 MiB as two READs",128,fetched>=512&&fetched<=528&&demand<=136,"at most 136 demand");
+}
 int main(void){
  pthread_mutex_init(&g_client.idx_mu,NULL);
- random_reads("random 128 KiB, aligned, 1 GiB file",8192,CS,1);
- random_reads("random 128 KiB, aligned, 128 GiB file",1u<<20,CS,1);
- random_reads("random 128 KiB, unaligned, 128 GiB file",1u<<20,CS,0);
- random_reads("random 1 MiB, aligned, 1 GiB file",8192,8*CS,1);
+ random_reads("random 128 KiB, aligned, 1 GiB file",8192,CS,1,0);
+ random_reads("random 128 KiB, aligned, 128 GiB file",1u<<20,CS,1,0);
+ random_reads("random 128 KiB, unaligned, 128 GiB file",1u<<20,CS,0,0);
+ random_reads("random 1 MiB, aligned, 1 GiB file",8192,8*CS,1,0);
+ random_reads("random 1 MiB as two READs, 1 GiB file",8192,8*CS,1,1);
  shared=1;
- random_reads("shared file, random 128 KiB, 128 GiB file",1u<<20,CS,1);
+ random_reads("shared file, random 128 KiB, 128 GiB file",1u<<20,CS,1,0);
  {static const unsigned long t[2]={256,4};sequential("shared file, sequential 128 KiB",CS,1,256,0,0,SAME,t);}
  {static const unsigned long t[2]={128,128};sequential("shared file, sequential 64 KiB",CS/2,1,256,0,0,SAME,t);}
  shared=0;
- mixed();after_finished();
+ mixed();after_finished();split_stream();
  {static const unsigned long t[4][2]={{527,1},{1037,1},{2057,1},{3077,1}};static const unsigned k[4]={2,4,8,12};
   for(int i=0;i<4;i++)strided(k[i],t[i]);}
  /* {total, demand} today, on one worker and on a new worker per read(). The 64 KiB and 4 KiB rows with a new

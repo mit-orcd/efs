@@ -25,7 +25,7 @@ struct efs_read_seq {
     pthread_mutex_t mu; /* of the open file */
     efs_ino_t ino;
     uint64_t tick;
-    struct { uint64_t end, used; int confirmed; } c[EFS_READ_SEQ_CURSORS];
+    struct { uint64_t end, used; int confirmed; uint32_t last; } c[EFS_READ_SEQ_CURSORS];
 };
 __thread struct efs_read_seq *efs_read_seq_current; /* the open file of the request being served, or NULL */
 static __thread struct efs_read_seq t_seq_local = { .mu = PTHREAD_MUTEX_INITIALIZER }; /* callers with no open file */
@@ -42,6 +42,15 @@ static int seq_note(efs_ino_t ino, uint64_t off, size_t size)
         q->ino = ino;
         memset(q->c, 0, sizeof(q->c));
     }
+    /* A 1 MiB read() into an unaligned buffer is two READs: the pages fill up, the rest follows in under a page. The
+     * rest moves the cursor and decides nothing. */
+    for (i = 0; size < 4096 && i < EFS_READ_SEQ_CURSORS; i++)
+        if (q->c[i].used && off == q->c[i].end && q->c[i].last > (1u << 20) - 4096) {
+            q->c[i].end = end;
+            q->c[i].last = (uint32_t)size;
+            pthread_mutex_unlock(&q->mu);
+            return 0;
+        }
     for (i = 0; i < EFS_READ_SEQ_CURSORS && hit < 0; i++) {
         uint64_t w = (uint64_t)(q->c[i].confirmed ? @W@u : @U@u) * size;
         if (w && w < (128u << 10))
@@ -72,6 +81,7 @@ static int seq_note(efs_ino_t ino, uint64_t off, size_t size)
         q->c[i].end = end;
     q->c[i].confirmed = hit >= 0;
     q->c[i].used = ++q->tick;
+    q->c[i].last = (uint32_t)size;
     pthread_mutex_unlock(&q->mu);
     return hit >= 0 || off == 0;
 }
