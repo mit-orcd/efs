@@ -112,13 +112,10 @@ try:
     assert c.wait_exit(5) == 1, c.last_run(5)[-2000:]
     assert 'lost identity.bin' in c.last_run(5), c.last_run(5)[-2000:]
     shutil.rmtree(c.dir / 'n5')
-    # K498: an empty store at that member's endpoint waits; told to all the same, the cluster refuses it
+    # K498: an empty store at that member's endpoint is refused by the check, before any HELLO
     c.start(5, join=3)
-    c.wait_log(5, r'join waits: .*own endpoint')
-    c.stop(5)
-    c.start(5, join=3, args=('--join-with-member-down',))
     assert c.wait_exit(5) == 1, c.last_run(5)[-2000:]
-    assert 'can never be a member' in c.last_run(5), c.last_run(5)[-2000:]
+    assert 'is recorded at this address' in c.last_run(5), c.last_run(5)[-2000:]
     tab = c.members(2)
     assert sorted(tab) == [1, 2, 3, 4, 5] and tab[5][1] == 'down', tab
 finally:

@@ -852,8 +852,9 @@ static int g_join_member_down; /* --join-with-member-down */
 /* K498: before a new store says HELLO, every member the cluster lists answers, unless --join-with-member-down: a
  * member that does not answer cannot be replaced or removed, and the newcomer does not take its place. A listed member
  * may simply not be serving yet (a parallel first start), so the caller waits. 0 they all answer (or the cluster is
- * still forming, or this store is listed: it was let in already), 1 some do not (named in who), -1 the contact did not
- * answer. Asked only until the first HELLO: a joiner that waited after it would wait for joiners waiting for it.
+ * still forming, or this store is listed: it was let in already), 1 some do not (named in who), 2 a member is recorded
+ * at this command's own endpoint (named in who: this store is not that member's, so it can never join here), -1 the
+ * contact did not answer. Asked only until the first HELLO: a joiner that waited after it would wait for joiners waiting for it.
  * Answering is the reply to the
  * declaration, within the connect bound (EFS_CONNECT_TIMEOUT_SEC, 2 s, per member): a dead host or process and a
  * frozen one are seen, a member whose drive hangs while it still replies is not. */
@@ -879,21 +880,24 @@ static int join_members_silent(struct efsd_server *s, const char *host, uint16_t
             free(m);
             return 0;
         }
+    for (uint32_t i = 0; rc == EFS_OK && i < m->count; i++)
+        if (m->m[i].port == s->port && !strcmp(m->m[i].addr, s->addr)) {
+            *cluster = m->cluster;
+            snprintf(who, len_who, "member %u", m->m[i].id);
+            free(m);
+            return 2;
+        }
     for (uint32_t i = 0; rc == EFS_OK && i < m->count; i++) {
         const struct efs_member *p = &m->m[i];
-        /* A listed member at this command's own endpoint is not this store (its token was looked for above): that
-         * member's store is gone from here. Not dialled: it would be ourselves. */
-        int here = p->port == s->port && !strcmp(p->addr, s->addr);
-        struct efs_conn *pc = here ? NULL : server_peer_conn_new(p->addr, p->port);
+        struct efs_conn *pc = server_peer_conn_new(p->addr, p->port);
         if (pc) {
             efs_conn_destroy(pc);
             continue;
         }
         *cluster = m->cluster;
         if (used < len_who)
-            used += (size_t)snprintf(who + used, len_who - used, "%smember %u at %s:%u%s", used ? ", " : "", p->id,
-                                     p->addr, p->port,
-                                     here ? " (this command's own endpoint: that member's store is not here)" : "");
+            used += (size_t)snprintf(who + used, len_who - used, "%smember %u at %s:%u", used ? ", " : "",
+                                     p->id, p->addr, p->port);
     }
     int out = used ? 1 : rc == EFS_OK || rc == EFS_ERR_UNFORMED ? 0 : -1;
     free(m);
@@ -980,7 +984,16 @@ static int join_as_new(struct efsd_server *s, const char *seed_host, uint16_t se
                    join_members_silent(s, host, port, silent, sizeof(silent), &cluster);
         if (!seen)
             asked = 1;
-        if (seen > 0) {
+        if (seen == 2) {
+            /* sync: startup, before the reporter exists */
+            fprintf(stderr, "join refused: %s of cluster %016llx is recorded at this address (%s:%u) and its store is "
+                    "not here. This empty store cannot join at this address, with or without --join-with-member-down. "
+                    "Check that the member's drives are mounted; if its store is lost, see the operations guide, 'A "
+                    "member whose store is lost'. No request to join was sent.\n", silent, (unsigned long long)cluster,
+                    s->addr, s->port);
+            return 1;
+        }
+        if (seen == 1) {
             if (strcmp(silent, waiting)) { /* said when the set changes */
                 snprintf(waiting, sizeof(waiting), "%s", silent);
                 /* sync: startup, before the reporter exists */
