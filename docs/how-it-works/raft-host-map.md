@@ -490,7 +490,7 @@ State: `host_group.snap_*`, `part_*`, `import_*` under `h->snap_mu`; `import_blo
 
 Entry points: none public. In file: `host_snap_open`, `host_snap_read`, `host_snap_close` (raft core callbacks), `snap_import_poll`.
 
-Functions: `host_snap_open` `host_snap_read` `host_snap_close` `snap_import_free_diff` `host_import_mark_key` `snap_import_mark_set` `snap_import_mark_clear` `snap_import_mark_load` `snap_import_cancel` `snap_import_active` `snap_import_pending` `snap_import_poll` `snap_import_failed` `snap_import_settle` `host_applied_rewind` `host_workers_quiesce` `host_snap_chunk` `host_snap_import_pump` `host_snap_window_bytes` `host_maybe_snapshot` `host_snap_unlink_other` `host_snap_drop_parts` `host_snap_export_pass` `host_snap_import_pass`
+Functions: `host_snap_open` `host_snap_read` `host_snap_close` `snap_import_free_diff` `snap_import_close_fd` `host_import_mark_key` `snap_import_mark_set` `snap_import_mark_clear` `snap_import_mark_load` `snap_import_cancel` `snap_import_active` `snap_import_pending` `snap_import_poll` `snap_import_failed` `snap_import_settle` `host_applied_rewind` `host_workers_quiesce` `host_snap_chunk` `host_snap_import_pump` `host_snap_window_bytes` `host_maybe_snapshot` `host_snap_unlink_other` `host_snap_drop_parts` `host_snap_export_pass` `host_snap_import_pass`
 
 Logs: `raft-snap` (host_snap_open, host_maybe_snapshot, host_snap_export_pass, host_snap_import_pass, host_snap_import_pump); `raft-host` lines from `snap_import_poll`; `raft-snap` lines from `snap_import_failed`, `snap_import_settle` and `snap_import_mark_load`
 
