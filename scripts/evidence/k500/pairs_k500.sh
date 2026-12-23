@@ -12,7 +12,7 @@ done
 for i in $(seq 1 ${PAIRS:-10}); do for t in $([ $((i%2)) = 1 ] && echo base head || echo head base); do
   l0=$(cut -d' ' -f1 /proc/loadavg); s0=$SECONDS; : > $L/mark
   (cd $R/$t-pairs && EFS_STORE_ROOT=$1 TMPDIR=$2 timeout 900 python3 scripts/evidence/k500/cell.py > $L/$t-$i.log 2>&1); rc=$?
-  body=$(find $2 -maxdepth 4 -type f -newer $L/mark -name '*.log' -exec grep -a -h 'efs: k500body' {} + | sed 's/.*k500body //' | tr '\n' ';')
+  body=$(find $1 -maxdepth 4 -type f -newer $L/mark -name '*.log' -exec grep -a -h 'efs: k500body' {} + | sed 's/.*k500body //' | tr '\n' ';')
   echo "k500 pair=$i $t rc=$rc $(grep -a '^K500RUN' $L/$t-$i.log | cut -c9-) body[$body] s=$((SECONDS-s0)) load=$l0"
 done; done
 echo ALLDONE
