@@ -1,6 +1,6 @@
 # D3 fragment-file storage cost · 2026-12-23
 
-K351 discovery, tracker #767. All six workload batches passed readback. The 4 KiB file batches added **52.004 bytes of allocated store space per logical byte written** across the three stores. The 16 MiB batches added **1.786 bytes per logical byte**. Every counted fragment file occupied 69,632 bytes (68 KiB) on XFS in both phases. Delete rate was NOTRUN. Shutdown remains open. The corrected drain returned 0 with the mount and client still live.
+K351 discovery, tracker #767. All six workload batches passed readback. The 4 KiB file batches added **52.004 bytes of allocated store space per logical byte written** across the three stores. The 16 MiB batches added **1.786 bytes per logical byte**. Every counted fragment file occupied 69,632 bytes (68 KiB) on XFS in both phases. Delete rate was NOTRUN. The client and all three members shut down cleanly, and both tracker holds were released.
 
 ## Configuration
 
@@ -65,3 +65,5 @@ Delete rate is NOTRUN pending explicit authorization. The proposed operation is 
 After measurement, the first `efs-fuse --stop` returned 3 while looking for the control socket in `/data1/efs/logs/d469e12e18bb/d3-767-a-01a2a43b/tmp`. Before the authorized second drain, PID 3251386 matched the expected binary and mount, the run's temporary directory was empty, and the foreground client had no `TMPDIR` in its environment. Its control socket was `/tmp/efs-control-92b87f491a39bdc1.sock`. Set the same `TMPDIR` inside the mounting screen command and in the stop invocation on follow-up runs.
 
 With `TMPDIR=/tmp`, `efs-fuse --stop` returned 0. After 30 seconds, the kernel mount and PID 3251386 were still present, the foreground client's return-code file was absent, and its log had no unmount line. The drain command's log was empty. The pre- and post-drain captures are `client-drain.log` and `client-after-drain.log` in the coordinator's evidence directory. Tracker replies 5225 and 5233 record the two outcomes. The three members and both holds remained in place pending disposition.
+
+Fable confirmed in reply 5236 that the normal stop has two steps. After the drain, plain `fusermount3 -u` returned 0. The mount was absent, PID 3251386 exited with code 0, and the final client log recorded control socket release, zero outstanding PUT tickets and a successful session revoke. Member PIDs 3430575, 3430539 and 3430477 then exited 0 on ordinary stop. The tracker confirmed both hold releases in the sequence reported in reply 5237. The coordinator evidence directory retains `client-unmount.log`, `server-stop.log`, `server-exits.log` and `shutdown-releases.json`. All workload and evidence paths were retained.
