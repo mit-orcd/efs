@@ -51,16 +51,26 @@ from the mount host, all states but TIME-WAIT.
   runs also have one-message drops and thousands of degraded acknowledgements; which of the two filled the members is not
   separated.
 
-## Smallest rule (proposed, not built)
+## Does it fall back, and is anyone refused
 
-On the mount: keep the connection of an abandoned PUT in its pool slot until the reply or the close arrives, and do not
-dial past the pool; with no free slot the chunk is recorded on two members without a dial. That bounds a mount at its
-pool size. It does not count at the member, which would need the member to know which mount a connection belongs to; and
-it changes `node_cache.c`, which K387's work also changes.
+One more run (same tree and shape, members on fcstor009, mounts on node9901; mounts and members left up after the writes;
+sockets sampled each second):
 
-Red check: `scripts/evidence/k516/check_sockets.py SAMPLES MOUNT_HOST_IP 12 FROM TO` fails above 64 sockets a mount. On
-the kept samples it is red for the three slow runs and green for `fastr2`. It needs `diag_tree.py`: devel has no hook that
-delays a PUT (only BUSY, stop-after-store and a lost reply).
+- The count falls by itself. Highest 3,869 from the mounts (member log: `live_conns=4096` at 19:06:14); 1,725 CLOSE-WAIT
+  when the last write ended (19:06:40), 0 at 19:06:56, 16 s later.
+- A new mount was not refused: 13 probe mounts during the load each mounted in 0.1 s (the first 0.5 s), their first
+  64 KiB write and `fsync()` took 47 ms to 4.0 s. One probe every 2.5 s; the member stayed near 4,096 for about 6 s.
+- `efs-mgmt status` showed member 2 `DOWN` once while it was running (see the K505 page on `claude/fix-k505`).
+- Members 1 and 3 kept their established connections. Their rebuild uploads to member 2 failed 34 times with rc -13 and
+  were retried. A new dial from a member during the cap was not exercised.
+
+The form of a fix is in [the two forms](k516-k393-fix-forms-20261223.md).
+
+## Red check
+
+`scripts/evidence/k516/check_sockets.py SAMPLES MOUNT_HOST_IP 12 FROM TO` fails above 64 sockets a mount. On the kept
+samples it is red for the three slow runs and green for `fastr2`. It needs `diag_tree.py`: devel has no hook that delays
+a PUT (only BUSY, stop-after-store and a lost reply).
 
 ## Reproduce
 
