@@ -6,7 +6,8 @@ time. "closed" and "mkdir": member 1 closes on every request (an unformed server
 "one-lost" and "bound" (two receives that ran into their bound): the request stays at member 1. "loss-busy-loss":
 the BUSY pin is released by the next loss, as before K497 (tests/test_metadata_retry_budget.py). "cut": two waits
 cut by the client's own verdict are not closes. "dial": a refused dial in between does not reset the count.
-"all-close": every voter closes; the call ends at the caller's time, or after 16 tries without one.
+"two-close": members 1 and 2 close; the call moves between them until the caller's time and never asks member 3
+(with two of three members gone nothing commits). "all-close": every voter closes; the call ends at the caller's time, or after 16 tries without one.
 "redirect-back": the others redirect to the closer; the call ends at the caller's time, pausing at every loss."""
 from pathlib import Path
 import subprocess, sys, tempfile
@@ -83,6 +84,7 @@ int main(int argc,char **argv){
  else if(!strcmp(arm,"bound")){script[1]="bbo";end_ms=100000;}
  else if(!strcmp(arm,"cut"))script[1]="kko";
  else if(!strcmp(arm,"dial")){script[1]="cdco";script[2]=script[3]="do";}
+ else if(!strcmp(arm,"two-close"))script[1]=script[2]="c"; /* member 3 answers, but skip holds one member */
  else if(!strncmp(arm,"all-close",9)){script[1]=script[2]=script[3]="c";if(arm[9])end_ms=0;}
  else if(!strcmp(arm,"loss-busy-loss"))script[1]="cBc";
  else if(!strcmp(arm,"redirect-back"))script[2]=script[3]="h";
@@ -91,6 +93,7 @@ int main(int argc,char **argv){
  printf("%s: rc=%d tries=%d pauses=%d ms=%llu to=%d,%d,%d,%d\n",arm,rc,npick,npause,now_ms,picked[0],picked[1],picked[2],picked[3]);
  if(!strcmp(arm,"redirect-back")){ /* no other leader to find: it ends at the caller's time, paused at every loss */
   assert(rc!=EFS_OK&&now_ms<end_ms+1000&&npick<=2*npause+2);return 0;}
+ if(!strcmp(arm,"two-close")){for(int i=0;i<npick;i++)assert(picked[i]!=3);assert(rc!=EFS_OK&&now_ms<end_ms+1000);return 0;}
  if(!strcmp(arm,"all-close")){assert(rc!=EFS_OK&&now_ms<end_ms+1000);return 0;}
  if(!strcmp(arm,"all-close-unbounded")){assert(rc!=EFS_OK&&npick==16);return 0;}
  assert(rc==EFS_OK&&rep.status==EFS_INODE_RPC_OK&&nok==1);
@@ -109,7 +112,7 @@ with tempfile.TemporaryDirectory(prefix='efs-k497-') as d:
                        capture_output=True, text=True)
     assert b.returncode == 0, b.stderr
     for arm in ('one-lost', 'closed', 'bound', 'loss-busy-loss', 'redirect-back', 'mkdir',
-                'cut', 'dial', 'all-close', 'all-close-unbounded'):
+                'cut', 'dial', 'two-close', 'all-close', 'all-close-unbounded'):
         p = subprocess.run(wrap() + [str(c.with_suffix('')), arm], capture_output=True, text=True, timeout=20)
         print(p.stdout.strip(), 'PASS' if p.returncode == 0 else 'FAIL', flush=True)
         if p.returncode:
