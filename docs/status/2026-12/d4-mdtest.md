@@ -129,3 +129,22 @@ exact scripts, membership and quota logs, first-cell log and
 The three owned member PIDs then exited after SIGTERM, the three
 ports were confirmed unbound and both grants were released.
 Tracker reply 5431 records the abort.
+
+## Corrected phase retry
+
+The retry (tracker #5444) retained strict warnings, omitted `-E` and
+`-e` for empty files, and retained both for 4 KiB files. All three
+members resumed normally from their existing stores with the same
+cluster identity and export salt. The new local mountpoint
+`/data1/efs/mounts/d4-mdtest-770c` mounted the same export. The first
+parent creation failed with EEXIST because the script reused the
+export-relative name `r01-p01-d01-b0000` preserved from the earlier
+attempt. No mdtest invocation or measurement followed. A subsequent
+retry needs a fresh export-relative prefix as well as fresh log paths.
+
+The mount stopped normally using `/home/erbmi1/efs/d4-tmp-770c`.
+All three owned members exited and both grants were released. The
+retry evidence remains in
+`/home/erbmi1/orcd/scratch/efs/d4-mdtest-770c`; its `SHA256SUMS`
+digest is `12085ace9972c3ee96832c1e78bf9369a534fa377e184efa6b834b53ee961628`.
+Tracker reply 5457 records the collision. D4 remains **NOTRUN**.
