@@ -184,6 +184,7 @@ TEST_SRCS += tests/test_retained_namespace_audit.c
 TEST_BINS += tests/test_retained_namespace_audit
 
 TEST_BINS += tests/test_kv_reader_gate
+TEST_BINS += tests/test_k005_unregistered_units
 TEST_SRCS += tests/test_append_interleave.c
 TEST_BINS += tests/test_append_interleave
 TEST_SRCS += tests/test_crc32.c tests/test_kv_seg_stdio.c tests/test_kv_compact_manifest_view.c tests/test_kv_snap_import.c tests/test_kv_manifest_order.c tests/test_kv_fold_reopen.c tests/test_kv_manifest_open.c tests/test_kv_seg_open_errno.c
