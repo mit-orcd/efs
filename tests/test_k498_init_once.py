@@ -16,11 +16,11 @@ work = Path(tempfile.mkdtemp(prefix='efs-k498-init-', dir=os.environ.get('TMPDIR
 c = k.Cluster(work, 'init', [1, 2, 3], env)
 
 
-def run(*args, **extra):
+def run(*args, cwd=None, **extra):
     """rc and output of one efsd that is expected to end; None when it is still running after 15 s."""
     try:
         p = subprocess.run([str(k.EFSD), *map(str, args), '--writers', '2', '--discovery-port', '0'],
-                           env=dict(env, **extra), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=15)
+                           cwd=cwd, env=dict(env, **extra), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=15)
     except subprocess.TimeoutExpired as e:
         return None, (e.output or b'').decode(errors='replace')
     return p.returncode, p.stdout.decode(errors='replace')
@@ -88,6 +88,29 @@ try:
     assert rc == 0, f'(e) with the path repeated: exit {rc}:\n{out[-800:]}'
     print('K498: (e) the path repeated founds the cluster PASS')
 
+    # (e) from higher up, as /data1/01/NAME with /data1/02 mounted; a relative path that is not there yet
+    deep = fresh('walk')
+    (deep / '01').mkdir()
+    table.write_text(f'/dev/x {deep}/02 ext4 rw 0 0\n')
+    refused('(e) a sibling of a directory above', init(deep / '01' / 'name', **fault), 'is not a mount point',
+            keep=deep, before=['01'])
+    refused('(e) a relative path not there yet', run('--init-cluster', c.ep(1), 'walk/01/name', cwd=c.dir, **fault),
+            'is not a mount point', keep=deep, before=['01'])
+    table.write_text(f'tmpfs {deep}/02 tmpfs rw 0 0\nproc {deep}/03 proc rw 0 0\n/dev/y /boot ext4 rw 0 0\n')
+    rc, out = run('--init-cluster', c.ep(1), 'walk/01/name', cwd=c.dir, **fault)
+    assert rc == 0, f'(e) pseudo file systems and a mount directly under / must not count: {rc}\n{out[-800:]}'
+    print('K498: (e) no block or network file system beside, none directly under / : founds PASS')
+
+    # a probe that fails is not "no identity": the path and the error, no advice
+    if os.geteuid():
+        shut = fresh('shut')
+        (shut / 'mdraft').mkdir()
+        (shut / 'mdraft').chmod(0)
+        for what, got in (('plain start', run(c.ep(1), shut)), ('--init-cluster', init(shut))):
+            refused(f'an identity that cannot be read, {what}', got, 'identity.bin: Permission denied')
+            assert '--join' not in got[1] and '--init-cluster ADDR' not in got[1], got[1]
+        (shut / 'mdraft').chmod(0o755)
+
     half = fresh('half')
     rc, out = init(half, EFS_FAULT_MEMBER_EXIT='before-identity')
     assert rc not in (0, 1) and (half / 'mdraft' / 'boot.bin').exists(), f'fault not reached: {rc}\n{out[-800:]}'
@@ -111,6 +134,19 @@ try:
     shutil.copy(store / '.efs-engine', marked / '.efs-engine')
     refused('a directory with a root marker', init(marked), 'it has a root marker', keep=marked,
             before=tree(marked))
+
+    # a store that holds data and lost its identity keeps its own words, and nothing changes
+    (store / 'mdraft' / 'identity.bin').rename(work / 'identity.saved')
+    before = tree(store)
+    got = run(c.ep(1), store)
+    refused('a store with data and no identity.bin', got, 'lost identity.bin', keep=store, before=before)
+    assert '--join' not in got[1], got[1]
+    (store / 'mdraft').rename(work / 'mdraft.saved')
+    before = tree(store)
+    got = run(c.ep(1), store)
+    refused('a store with a root marker and no mdraft', got, 'holds EFS data but no member identity',
+            keep=store, before=before)
+    assert '--join' not in got[1], got[1]
 
     # what the message tells the owner of a lost store: not at its old address, at a new one as a new member
     c.stop(3)

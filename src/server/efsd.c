@@ -20,6 +20,7 @@
 #include <errno.h>
 #include <dirent.h>
 #include <mntent.h>
+#include <limits.h>
 #include <pthread.h>
 #include <poll.h>
 #include <fcntl.h>
@@ -1012,9 +1013,55 @@ void efsd_malloc_trim(void)
 #endif
 }
 
-/* K498 (e), K495's check: a root that is a plain directory while the system has mount points beside it is
- * probably a drive that is not mounted. */
-static int under_missing_drive(const char *root)
+/* 1 there, 0 not there. Any other failure says so and returns -1: a failed read is never "absent" (K498, K507). */
+static int k498_there(const char *dir, const char *name)
+{
+    char path[EFS_MAX_PATH + 32];
+    struct stat st;
+    snprintf(path, sizeof(path), "%s/%s", dir, name);
+    if (!stat(path, &st))
+        return 1;
+    if (errno == ENOENT || errno == ENOTDIR)
+        return 0;
+    /* sync: startup, before the reporter exists */
+    fprintf(stderr, "%s: %s\n", path, strerror(errno));
+    return -1;
+}
+
+/* path made absolute, with the symlinks of the part that exists resolved; its tail need not exist. */
+static int absolute_root(const char *path, char out[2 * PATH_MAX])
+{
+    char abs[2 * PATH_MAX], head[2 * PATH_MAX], real[PATH_MAX];
+    if (path[0] == '/')
+        snprintf(abs, sizeof(abs), "%s", path);
+    else {
+        if (!getcwd(head, PATH_MAX))
+            return -1;
+        snprintf(abs, sizeof(abs), "%s/%s", head, path);
+    }
+    for (char *p; (p = strstr(abs, "/./"));)
+        memmove(p, p + 2, strlen(p + 2) + 1);
+    for (size_t n = strlen(abs); n > 1 && abs[n - 1] == '/';)
+        abs[--n] = '\0';
+    size_t cut = strlen(abs);
+    for (;;) {
+        snprintf(head, sizeof(head), "%.*s", (int)cut, abs);
+        if (realpath(head, real)) {
+            snprintf(out, 2 * PATH_MAX, "%s%s", strcmp(real, "/") || !abs[cut] ? real : "", abs + cut);
+            return 0;
+        }
+        if (errno != ENOENT && errno != ENOTDIR)
+            return -1;
+        while (cut > 1 && abs[--cut] != '/')
+            ;
+    }
+}
+
+/* K498 (e), K495's check: a root that is a plain directory while the system has mount points beside it, or beside a
+ * directory above it, is probably on a drive that is not mounted (/data1/01/NAME with /data1/02 mounted). Walk up
+ * to the nearest mount point. Only file systems on a block device or the network count, and nothing directly under /
+ * (every system has mount points there). 1 so, 0 not, -1 the mount table cannot be read. path is cut short. */
+static int under_missing_drive(char *path)
 {
     const char *table = "/proc/self/mounts";
 #if EFS_FAULTS
@@ -1022,61 +1069,85 @@ static int under_missing_drive(const char *root)
     if (fake && *fake)
         table = fake;
 #endif
-    FILE *f = setmntent(table, "r");
-    if (!f)
-        return 0;
-    size_t parent = (size_t)(strrchr(root, '/') - root) + 1;
-    int self = 0, beside = 0;
-    struct mntent *m;
-    while ((m = getmntent(f))) {
-        if (!strcmp(m->mnt_dir, root))
-            self = 1;
-        else if (!strncmp(m->mnt_dir, root, parent) && m->mnt_dir[parent] && !strchr(m->mnt_dir + parent, '/'))
-            beside = 1;
+    for (char *slash; (slash = strrchr(path, '/')) && slash[1];) {
+        FILE *f = setmntent(table, "r");
+        if (!f)
+            return -1;
+        size_t parent = (size_t)(slash - path) + 1;
+        int self = 0, beside = 0;
+        struct mntent *m;
+        while ((m = getmntent(f))) {
+            if (!strcmp(m->mnt_dir, path))
+                self = 1;
+            else if ((m->mnt_fsname[0] == '/' || strchr(m->mnt_fsname, ':') || !strcmp(m->mnt_type, "zfs") ||
+                      !strcmp(m->mnt_type, "gpfs")) &&
+                     !strncmp(m->mnt_dir, path, parent) && m->mnt_dir[parent] && !strchr(m->mnt_dir + parent, '/'))
+                beside = 1;
+        }
+        endmntent(f);
+        if (self || slash == path)
+            return 0;
+        if (beside)
+            return 1;
+        *slash = '\0';
     }
-    endmntent(f);
-    return !self && beside;
+    return 0;
 }
 
-/* K498 (d): everything in dir but lost+found, for the refusal; 0 when there is nothing (or no dir). */
+/* K498 (d): everything in dir but lost+found, for the refusal; 0 when there is nothing (or no dir), -1 with errno
+ * when it cannot be read. */
 static int dir_entries(const char *dir, char *names, size_t len)
 {
     DIR *d = opendir(dir);
     names[0] = '\0';
     if (!d)
-        return errno == ENOENT ? 0 : (snprintf(names, len, "%s", strerror(errno)), 1);
+        return errno == ENOENT ? 0 : -1;
     int n = 0;
     size_t used = 0;
     struct dirent *e;
-    while ((e = readdir(d))) {
+    while ((errno = 0, e = readdir(d))) {
         if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..") || !strcmp(e->d_name, "lost+found"))
             continue;
         if (used < len)
             used += (size_t)snprintf(names + used, len - used, "%s%s", n ? ", " : "", e->d_name);
         n++;
     }
+    int bad = errno;
     closedir(d);
-    return n;
+    errno = bad;
+    return bad ? -1 : n;
 }
 
 /* efsd --init-cluster ADDR:PORT STORAGE [ROOT...]: write the first member's identity, once, and exit. ROOT repeats a
  * storage root that is a plain directory beside mount points. Returns the exit status. */
 static int init_new_cluster(struct efsd_server *s, const char *meta_root, const char **again, int nagain)
 {
-    char mdraft[EFS_MAX_PATH + 16], id[EFS_MAX_PATH + 32], err[1024], names[1024];
+    char mdraft[EFS_MAX_PATH + 16], err[1024], names[1024];
     snprintf(mdraft, sizeof(mdraft), "%s/mdraft", meta_root);
-    snprintf(id, sizeof(id), "%s/identity.bin", mdraft);
-    if (access(id, F_OK) != 0) {
-        for (uint32_t i = 0; i < s->storage_path_count; i++)
-            if (server_storage_root_mode(s->storage_paths[i]) != 0) {
+    int has_id = k498_there(mdraft, "identity.bin");
+    if (has_id < 0)
+        return 1;
+    if (!has_id) {
+        for (uint32_t i = 0; i < s->storage_path_count; i++) {
+            int marked = k498_there(s->storage_paths[i], ".efs-engine");
+            if (marked < 0)
+                return 1;
+            if (marked) {
                 /* sync: startup, before the reporter exists */
                 fprintf(stderr, "--init-cluster refused: storage root %s is in use (it has a root marker); "
                         "nothing was changed\n", s->storage_paths[i]);
                 return 1;
             }
+        }
         for (uint32_t i = 0; i <= s->storage_path_count; i++) {
             const char *dir = i < s->storage_path_count ? s->storage_paths[i] : meta_root;
-            if (dir_entries(dir, names, sizeof(names))) {
+            int entries = dir_entries(dir, names, sizeof(names));
+            if (entries < 0) {
+                /* sync: startup, before the reporter exists */
+                fprintf(stderr, "%s: %s\n", dir, strerror(errno));
+                return 1;
+            }
+            if (entries) {
                 /* sync: startup, before the reporter exists */
                 fprintf(stderr, "--init-cluster refused: %s is not empty (%s); nothing was changed\n",
                         dir, names);
@@ -1084,17 +1155,26 @@ static int init_new_cluster(struct efsd_server *s, const char *meta_root, const 
             }
         }
         for (uint32_t i = 0; i < s->storage_path_count; i++) {
-            char root[EFS_MAX_PATH + 1];
-            const char *path = s->storage_paths[i];
-            if (realpath(path, root))
-                path = root;
+            char path[2 * PATH_MAX];
+            if (absolute_root(s->storage_paths[i], path) != 0) {
+                /* sync: startup, before the reporter exists */
+                fprintf(stderr, "%s: %s\n", s->storage_paths[i], strerror(errno));
+                return 1;
+            }
             int repeated = 0;
             for (int k = 0; k < nagain; k++)
                 repeated |= !strcmp(again[k], s->storage_paths[i]);
-            if (!repeated && under_missing_drive(path)) {
+            int missing = repeated ? 0 : under_missing_drive(path);
+            if (missing < 0) {
+                /* sync: startup, before the reporter exists */
+                fprintf(stderr, "the mount table cannot be read: %s\n", strerror(errno));
+                return 1;
+            }
+            if (missing) {
                 /* sync: startup, before the reporter exists */
                 fprintf(stderr, "--init-cluster refused: %s is not a mount point, and there are mount points "
-                        "beside it: is its drive mounted? If it is meant to be a plain directory, give its path "
+                        "beside it or beside a directory above it: is its drive mounted? If it is meant to be a plain "
+                        "directory, give its path "
                         "once more: efsd --init-cluster ADDR:PORT STORAGE %s; nothing was changed\n",
                         s->storage_paths[i], s->storage_paths[i]);
                 return 1;
@@ -1350,17 +1430,32 @@ int main(int argc, char **argv)
      * created, so a refusal leaves the directory as it was. */
     if (!join) {
         const char *meta_root = server.meta_storage[0] ? server.meta_storage : server.storage_path;
-        char id[EFS_MAX_PATH + 32];
-        snprintf(id, sizeof(id), "%s/mdraft/identity.bin", meta_root);
-        int has_id = access(id, F_OK) == 0;
-        /* An identity under another listed root: the roots are in the wrong order, and the root-set check says so. */
-        for (uint32_t i = 0; !init_cluster && !has_id && !server.meta_storage[0] && i < server.storage_path_count; i++) {
-            snprintf(id, sizeof(id), "%s/mdraft/identity.bin", server.storage_paths[i]);
-            has_id = access(id, F_OK) == 0;
-        }
         if (init_cluster)
             return init_new_cluster(&server, meta_root, pos + 2, npos - 2);
+        int has_id = k498_there(meta_root, "mdraft/identity.bin");
+        /* An identity under another listed root: the roots are in the wrong order, and the root-set check says so. */
+        for (uint32_t i = 0; !has_id && !server.meta_storage[0] && i < server.storage_path_count; i++)
+            has_id = k498_there(server.storage_paths[i], "mdraft/identity.bin");
+        if (has_id < 0)
+            return 1;
         if (!has_id) {
+            /* A store that holds data keeps its own words: it lost its identity, it is not a new server. */
+            char mdraft[EFS_MAX_PATH + 16], err[1024];
+            snprintf(mdraft, sizeof(mdraft), "%s/mdraft", meta_root);
+            if (member_store_lost_identity(mdraft, err, sizeof(err)) != EFS_OK) {
+                /* sync: startup, before the reporter exists */
+                fprintf(stderr, "member store refused: %s\n", err);
+                return 1;
+            }
+            for (uint32_t i = 0; i < server.storage_path_count; i++) {
+                int marked = k498_there(server.storage_paths[i], ".efs-engine");
+                if (marked > 0)
+                    /* sync: startup, before the reporter exists */
+                    fprintf(stderr, "%s holds EFS data but no member identity (%s/identity.bin); nothing was "
+                            "changed\n", server.storage_paths[i], mdraft);
+                if (marked)
+                    return 1;
+            }
             /* sync: startup, before the reporter exists */
             fprintf(stderr,
                     "%s has no member identity, so this server is not a member of any cluster.\n"

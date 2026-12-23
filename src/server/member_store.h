@@ -65,6 +65,8 @@ struct member_store {
  * missing identity is initialized: with seed set as a seed at addr:port
  * (node id 1, a fresh cluster identity), otherwise as a joining store.
  * EFS_OK, or an error with err set; on error ownership is released. */
+/* For a store directory without identity.bin: EFS_OK when nothing shows it ever started; else why, in err. */
+int member_store_lost_identity(const char *dir, char *err, size_t errlen);
 int member_store_open(struct member_store *ms, const char *dir, int seed, const char *addr,
                       uint16_t port, char *err, size_t errlen);
 /* M4': persist the formation proposal (revision 1) that names this
