@@ -128,7 +128,7 @@ Historical October 22 legend (retained):
 | K2 | Proposal RPC accepts metadata tags this build cannot apply | safety | VERIFIED | yes | [K002](k/K002.md) |
 | K3 | W132 `NODE_LEFT` from any connection drops a node | safety | VERIFIED | yes | [K003](k/K003.md) |
 | K4 | Client protocol declaration gate accepts undeclared clients | correctness | VERIFIED | yes | [K004](k/K004.md) |
-| K5 | Unregistered session identities bypass fencing | correctness | VERIFY | no | [K005](k/K005.md) |
+| K5 | Unregistered session identities bypass fencing | correctness | VERIFIED | no | [K005](k/K005.md) |
 | K6 | Metadata apply is not fail-closed (W127-W131) | correctness | VERIFIED | yes | [K006](k/K006.md) |
 | K7 | W83 transaction decision records are never retired | lifecycle / growth | VERIFIED | yes | [K007](k/K007.md) |
 | K8 | W148 modify-under-load returned wrong bytes, correct size, on a never-packed 3.6 MB file | data correctness | VERIFIED | yes | [K008](k/K008.md) |
@@ -293,7 +293,7 @@ Historical October 22 legend (retained):
 | K167 | A write to a file that another client renames over can return EIO | client or metadata, write against a rename over the same name on another mount | VERIFIED | no | [K167](k/K167.md) |
 | K168 | A NOT_PRIMARY hint can name a member that is down | server, leader hints with one member down | VERIFIED | no | [K168](k/K168.md) |
 | K169 | A finished `.efs` query can leak its server stream; new queries stall 8 to 24 s | client and server, `.efs` query export sessions under concurrent queries | VERIFIED | no | [K169](k/K169.md) |
-| K170 | A write under client cache pressure fails with ENOMEM instead of waiting | client, write admission under dcache pressure (16 parallel writers on one mount) | VERIFY | no | [K170](k/K170.md) |
+| K170 | A write under client cache pressure fails with ENOMEM instead of waiting | client, write admission under dcache pressure (16 parallel writers on one mount) | VERIFIED | no | [K170](k/K170.md) |
 | K171 | close() returns EIO after a PUT stays BUSY for the 8 s flush deadline (seen over RDMA) | client, put-ticket admission and the synchronous flush at close | VERIFIED | yes | [K171](k/K171.md) |
 | K172 | write() returns EAGAIN or a partial write when the store is slow | client, write admission deadline against a slow store (4 tasks per mount) | VERIFIED | yes | [K172](k/K172.md) |
 | K173 | The `d4-progress` drain passes or fails on a race between the index and idle pack compaction | live gate criterion (qualify `d4-progress`), with one unexplained packer figure | VERIFIED | yes | [K173](k/K173.md) |
@@ -598,7 +598,7 @@ Historical October 22 legend (retained):
 | K472 | stat() or open() that waits for another mount returns EINTR when the program gets an ordinary signal | FUSE client, metadata reads and open | FIXED | no | [K472](k/K472.md) |
 | K473 | read() can return EIO beside a write to the same bytes, although both copies are whole | FUSE client, read path | OPEN | yes | [K473](k/K473.md) |
 | K474 | after a failed read of the old chunk, 33 small separate write() calls can store zeros over its other bytes; fsync() returns 0 | FUSE client, write cache; silent loss | FIXED | yes | [K474](k/K474.md) |
-| K475 | a member whose drive hangs is not reported: no log line on it or on the leader, only a rising number in raft-status | Server, operator's view | OPEN | yes | [K475](k/K475.md) |
+| K475 | a member whose drive hangs is not reported: no log line on it or on the leader, only a rising number in raft-status | Server, operator's view | VERIFY | yes | [K475](k/K475.md) |
 | K476 | a read that finds a damaged fragment is served from the other copies, but the damaged one is not repaired and not shown | Storage server and client read path, durability | OPEN | no | [K476](k/K476.md) |
 | K477 | small changes of a file that stays open are never written out by time; a client crash loses them however old they are | client, write cache, durability | OPEN | no | [K477](k/K477.md) |
 | K478 | truncate(), ftruncate(), fallocate() and utimensat() return EBUSY where Linux returns EIO, after a flush that makes no progress for 30 s | client, error numbers, POSIX | OPEN | no | [K478](k/K478.md) |
@@ -641,7 +641,7 @@ Historical October 22 legend (retained):
 | K515 | a group's leader sends the same data again every 50 ms, without end, to a member that takes it and never answers | server, Raft replication; network load | OPEN | no | [K515](k/K515.md) |
 | K516 | with one slow drive on one member, 12 mounts fill all 4,096 connections of that member | client connections and server accept loop; one slow drive | OPEN | no | [K516](k/K516.md) |
 
-Current counts: 50 FIXED / 251 VERIFIED / 24 VERIFY / 17 CLOSED / 9 DECIDED / 165 OPEN (516 rows).
+Current counts: 50 FIXED / 253 VERIFIED / 23 VERIFY / 17 CLOSED / 9 DECIDED / 164 OPEN (516 rows).
 <!-- K-REGISTER:END -->
 
 
