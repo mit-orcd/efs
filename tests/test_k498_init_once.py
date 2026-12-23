@@ -227,7 +227,7 @@ try:
     hellos = sum(c.log(i).count('joining store') for i in (1, 2))
     def receivers():    # the records a declaration could change, and what the members hold open
         return ([hashlib.sha256((c.dir / f'n{i}' / 'mdraft' / n).read_bytes()).hexdigest()
-                 for i in (1, 2) for n in ('identity.bin', 'boot.bin')],
+                 for i in (2,) for n in ('identity.bin', 'boot.bin')],   # an earlier cell moved member 1's files
                 [len(os.listdir(f'/proc/{c.procs[i].pid}/fd')) for i in (1, 2)])
 
     before = receivers()
@@ -248,25 +248,9 @@ try:
     c.wait_log(3, r'is being added')   # accepted as a new member; the addition itself takes about 30 s
     print('K498: a lost store is refused at its old address; a new one joins only with the flag PASS')
 
-    # a frozen member accepts the connection and says nothing: not answering; the wait ends when it answers again
-    c.stop(3)
-    shutil.rmtree(c.dir / 'n3')
-    c.ports[3] = k.free_port()
-    hellos = c.log(1).count('joining store')
-    c.procs[2].send_signal(signal.SIGSTOP)
-    try:
-        c.start(3, join=1)
-        c.wait_log(3, r'join waits: .*member 2 at ')
-        time.sleep(3)
-        assert c.alive(3) and c.log(1).count('joining store') == hellos   # no HELLO while waiting
-    finally:
-        c.procs[2].send_signal(signal.SIGCONT)
-    c.wait_log(3, r'join: all listed members answer, joining', timeout=60)
-    print('K498: a frozen member counts as not answering PASS')
-
     # added, and its daemon never serves: the next joiner waits for it, and joins only when told to
     c.stop_all()
-    c = k.Cluster(work, 'never', [1, 2, 3, 4, 5], env)
+    c = k.Cluster(work, 'never', [1, 2, 3, 4, 5, 6], env)
     c.start(1)
     c.start(2, join=1)
     c.start(3, join=1)
@@ -275,16 +259,31 @@ try:
     while (got := k.mgmt(env, 'raft-mkfs', c.ep(1)))[0] != 0:
         assert time.monotonic() < due, got[1]
         time.sleep(0.5)             # no leader yet, as the launchers' retry
-    c.expected.add(4)
-    c.start(4, join=1, extra_env={'EFS_FAULT_MEMBER_EXIT': 'before-learn'})
-    c.wait_exit(4, timeout=60)
-    c.start(5, join=1)
-    c.wait_log(5, r'join waits: .*member 4 at %s' % re.escape(c.ep(4)), timeout=60)
-    assert c.alive(5)
+
+    # a frozen member accepts the connection and says nothing: not answering; the wait ends when it answers again
+    hellos = c.log(1).count('joining store')
+    c.procs[2].send_signal(signal.SIGSTOP)
+    try:
+        c.start(4, join=1)
+        c.wait_log(4, r'join waits: .*member 2 at ')
+        time.sleep(3)
+        assert c.alive(4) and c.log(1).count('joining store') == hellos   # no HELLO while waiting
+    finally:
+        c.procs[2].send_signal(signal.SIGCONT)
+    c.wait_log(4, r'join: all listed members answer, joining', timeout=60)
+    c.wait_members([1, 2, 3, 4], 4, timeout=120)
+    print('K498: a frozen member counts as not answering PASS')
+
     c.expected.add(5)
-    c.stop(5)
-    c.start(5, join=1, args=('--join-with-member-down',))
-    c.wait_log(1, r'joining store [0-9a-f]+ at %s' % re.escape(c.ep(5)), timeout=60)
+    c.start(5, join=1, extra_env={'EFS_FAULT_MEMBER_EXIT': 'before-learn'})
+    c.wait_exit(5, timeout=60)
+    c.start(6, join=1)
+    c.wait_log(6, r'join waits: .*member \d+ at %s' % re.escape(c.ep(5)), timeout=60)
+    assert c.alive(6)
+    c.expected.add(6)
+    c.stop(6)
+    c.start(6, join=1, args=('--join-with-member-down',))
+    c.wait_log(1, r'joining store [0-9a-f]+ at %s' % re.escape(c.ep(6)), timeout=60)
     print('K498: a member added that never serves makes the next joiner wait PASS')
 finally:
     c.stop_all()
