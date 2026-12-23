@@ -15,7 +15,7 @@ missing at boot) no longer reaches the client loop; only the control arm (server
 
 The loop is still reached when an operator runs `efsd --init-cluster` again on the emptied store and starts it (the
 server's message says not to; this is what a plain start did before K498). Both cells now do that (one line,
-`c._first.discard(1)`, committed after the gate). Run on fcstor006:
+`c._first.discard(1)`, committed after the gate; the cells now also exit 1 when a call fails). Run on fcstor006:
 
 | Arm, mounted through member 2 | devel | branch |
 |---|---|---|

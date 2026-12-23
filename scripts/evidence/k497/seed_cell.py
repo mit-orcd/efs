@@ -3,7 +3,7 @@
 
 Arm B: identity on --meta-storage, which survives. Arm A: identity under the storage root (default), lost with it.
 Three members on one host. The old root is renamed aside, nothing is deleted. Prints what happens; no asserts on
-the outcome. Run from a built tree: EFS_STORE_ROOT=<dir on the data volume> EFS_MOUNT_ROOT=<mount dir>
+the outcome; exit 1 if any call failed or an arm did not finish. Run from a built tree: EFS_STORE_ROOT=<dir on the data volume> EFS_MOUNT_ROOT=<mount dir>
 python3 <this file>.
 """
 import collections, concurrent.futures, os, re, sys, tempfile, time
@@ -15,6 +15,7 @@ DATA = (bytes(range(1, 252)) * 523)[:128 * 1024]
 work = Path(tempfile.mkdtemp(prefix='efs-emptyroot-', dir=os.environ.get('TMPDIR')))
 env = {x: v for x, v in os.environ.items() if not x.startswith('EFS_FAULT_')}
 mounts = [0]
+bad = []
 
 
 def mount(c, node):
@@ -190,6 +191,7 @@ def seed(new_seed):
                         f = got
                     print(f'  file {n} {step}: ok ({time.monotonic() - t:.1f} s)', flush=True)
                 except OSError as e:
+                    bad.append(step)
                     print(f'  file {n} {step}: errno {e.errno} ({time.monotonic() - t:.1f} s)', flush=True)
                     if step == 'open':
                         break
@@ -202,4 +204,7 @@ for x in (False, True):
     try:
         seed(x)
     except BaseException as e:
+        bad.append('unfinished')
         print('  did not finish:', type(e).__name__, str(e)[:200], flush=True)
+print('K497 seed cell', 'FAIL' if bad else 'PASS')
+sys.exit(bool(bad))

@@ -27,6 +27,8 @@ def mkdirs(new_seed):
                 got = 'ok'
             except OSError as e:
                 got = f'errno {e.errno}'
+            if got != 'ok' or not os.path.isdir(m.path / f'd{n}'):
+                bad.append(n)
             took = time.monotonic() - t
             print(f'  mkdir {n}: {got} ({took:.1f} s); directory afterwards: {os.path.isdir(m.path / f"d{n}")}', flush=True)
         m.close()
@@ -38,4 +40,7 @@ for x in (False, True):
     try:
         mkdirs(x)
     except BaseException as e:
+        bad.append('unfinished')
         print('  did not finish:', type(e).__name__, str(e)[:200], flush=True)
+print('K497 mkdir cell', 'FAIL' if bad else 'PASS')
+sys.exit(bool(bad))

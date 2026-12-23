@@ -1,13 +1,13 @@
-# usage: cells.sh SLOT   (member-fault cells, head and base trees, on a client host)
-D=$HOME/orcd/scratch/efs/67b4ba694-k497; SL=/data1/$1
+# usage: D=DIR cells.sh SLOT   (member-fault cells, head and base trees, on a client host)
+D=${D:?directory holding built trees head/ and base/}; SL=/data1/$1
 findmnt $SL >/dev/null || { echo "no volume $SL"; exit 1; }; test -w $SL || { echo "$SL not writable"; exit 1; }
 for t in head base; do
   cd $D/$t
-  for cell in seed k106 k109 r6; do
+  for cell in seed mkdir k106 k109 r6; do
     S=$SL/k497-cells/$t-$cell; T=/tmp/efs/runs/k497-cells/$t-$cell; M=/tmp/efs/mounts/k497-cells
     mkdir -p $S $T $M
     case $cell in
-      seed) c="python3 -u $D/seed_cell.py";;
+      seed|mkdir) c="python3 -u $D/head/scripts/evidence/k497/${cell}_cell.py";;
       k106) c="env K106_QUOTA=16G K106_KEEP=1 python3 -u tests/test_k106_halt_fsync_live.py";;
       k109) c="python3 -u tests/test_k109_stalled_member_unmount.py";;
       r6) c="python3 -u tests/test_r6_k383_mounted_restart.py --members 4";;
