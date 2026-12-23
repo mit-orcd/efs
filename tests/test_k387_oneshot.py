@@ -39,6 +39,7 @@ code = r'''
 #include "metadata_read_route.h"
 #include "efs/busy_pace.h"
 #include <assert.h>
+#define efs_wait_scope_end_ms() ((uint64_t)0) /* no wait scope here */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

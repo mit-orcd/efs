@@ -13,6 +13,7 @@ static void vic_note(const struct efs_inode *n) __attribute__((unused));static v
 #include "efs/kv_key.h"
 #define rpc_paced_conn(s,t,k,n,p) ((void)(p),rpc_hint_or_voter((s),(t),(k),(n))) /* K387: the pacing is test_k387_oneshot.py's */
 #include <assert.h>
+#define efs_wait_scope_end_ms() ((uint64_t)0) /* no wait scope here */
 #include <stdlib.h>
 #include <time.h>
 static uint64_t now,deadline;static unsigned calls,sleeps,freed;static int busy,expire;
