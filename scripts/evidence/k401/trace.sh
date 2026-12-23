@@ -29,7 +29,9 @@ for i in 1 2 3; do
     pids+=($!)
     sleep 2
 done
-"$T/efs-mgmt" raft-mkfs $seed >"$L/mkfs.log" 2>&1
+formed=                                   # the three members form by themselves a few seconds after the last start
+for _ in $(seq 60); do "$T/efs-mgmt" raft-mkfs $seed >>"$L/mkfs.log" 2>&1 && { formed=1; break; }; sleep 0.5; done
+[ -n "$formed" ] || { tail -3 "$L/mkfs.log"; exit 1; }
 "$T/efs-fuse" $seed "$M" -f >"$L/fuse.log" 2>&1 </dev/null &
 pids+=($!)
 for _ in $(seq 300); do mountpoint -q "$M" && break; sleep 0.1; done
