@@ -51,7 +51,10 @@ parts finish.
 | 6d | `scripts/evidence/gate101/p6d.sh` | K109 stalled-member clean unmount (live test) | fcstor005 | unmeasured |
 | 6e | `scripts/evidence/gate101/p6e.sh` | killed member cell K111, two runs | fcstor004 | 28 (estimate) |
 | 7 | `scripts/evidence/gate101/p7.sh` | one cell per row of the 1.0.1 list | fcstor004 | see the table below |
-| 8 | `scripts/evidence/gate101/p8.sh` | placeholder: owned by the C1b session, NOTRUN here | — | — |
+
+The rows of part 7 are in `scripts/evidence/gate101/part7-rows.tsv` (one line per row: status, where, command, red before, minutes, reason).
+| 8 | `scripts/evidence/gate101/p8.sh` | the C1b session's `compat101/gate.sh 8` run from the Mac; this wrapper writes its RESULT line | fcstor006 (its holds) | — |
+| 9 | `scripts/evidence/gate101/p9.sh` | the C1b session's `compat101/gate.sh 9`; waits for its hosts and Mike's word for RDMA | fcstor008–010, fcstor006 | — |
 | 9 | — | owned by the C1b session | — | — |
 
 Part 8 and part 9 belong to the C1b session. Its script runs on its own hosts; this
