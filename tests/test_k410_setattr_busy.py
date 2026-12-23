@@ -74,7 +74,10 @@ static __attribute__((unused)) void efs_setting_u64(const char *n, unsigned long
 static uint64_t now = 5000, deadline;
 /* What the wire does. SETATTR: BUSY until accept_at (0: never) or after ok_after sends; lost: no reply at all.
  * GETATTR: probe_fail answers BUSY, else a row whose size follows the clock while moving. */
-static struct { uint64_t accept_at; unsigned ok_after, lose_first; int lost, moving, probe_fail; } w;
+static struct { uint64_t accept_at; unsigned ok_after, lose_first; int lost, moving, probe_fail;
+    /* K465, stat(): GETATTR answers BUSY until answer_at, then OK; from silent_at it gets no answer for a socket's 30 s,
+     * cut at the thread deadline as network.c cuts it. two: the handler's work is two calls, the second BUSY for ever. */
+    uint64_t answer_at, silent_at; int two; } w;
 static unsigned sends, probes, packets_differ;
 static uint8_t last_type, first_packet[1024];
 static uint32_t first_len;
@@ -138,6 +141,10 @@ int efs_conn_recv_msg(struct efs_conn *c, uint8_t *t, void **p, uint32_t *n)
 {
     (void)c;
     signals();
+    if (w.silent_at && now >= w.silent_at && last_type == EFS_MSG_INODE_GETATTR) {
+        now += deadline && deadline < now + 30000 ? (deadline > now ? deadline - now : 0) : 30000;
+        return -1;
+    }
     if (w.lost || (last_type == EFS_MSG_INODE_SETATTR && sends <= w.lose_first))
         return -1;
     struct efs_msg_inode_reply *r = calloc(1, sizeof(*r));
@@ -147,7 +154,7 @@ int efs_conn_recv_msg(struct efs_conn *c, uint8_t *t, void **p, uint32_t *n)
         r->status = ok ? EFS_INODE_RPC_OK : EFS_INODE_RPC_BUSY;
         *t = EFS_MSG_INODE_SETATTR_REPLY;
     } else {
-        r->status = w.probe_fail ? EFS_INODE_RPC_BUSY : EFS_INODE_RPC_OK;
+        r->status = w.probe_fail || now < w.answer_at ? EFS_INODE_RPC_BUSY : EFS_INODE_RPC_OK;
         r->inode.ino = 42;
         r->inode.size = w.moving ? now : 7;
         *t = EFS_MSG_INODE_GETATTR_REPLY;
@@ -253,7 +260,16 @@ static int fuse_setattr_apply(fuse_ino_t ino, struct stat_stub *attr, int to_set
 static int efs_fuse_getattr_paused(struct efs_metadata_barrier *b, struct stat_stub *s)
 { (void)b; (void)s; return 0; }
 static int efs_fuse_getattr_ino(fuse_ino_t i, struct stat_stub *s, struct fuse_file_info *fi)
-{ (void)s; (void)fi; struct efs_inode row; return efs_rc_to_errno(efs_client_rpc_getattr(1, i, &row)); }
+{
+    (void)s; (void)fi;
+    struct efs_inode row;
+    int rc = efs_client_rpc_getattr(1, i, &row);
+    if (!rc && w.two) {
+        w.probe_fail = 1;
+        rc = efs_client_rpc_getattr(1, i, &row);
+    }
+    return efs_rc_to_errno(rc);
+}
 struct deep_callback_sample { int unused; };
 struct attr_call { fuse_req_t req; fuse_ino_t ino; };
 static uint64_t ll_t0;
@@ -293,6 +309,22 @@ static void stat_call(int kill, const char *name, int want_errno, uint64_t min_m
     printf("%s %s: errno=%s ms=%llu sends=%u\n", ok ? "ok  " : "FAIL", name,
            !replied ? "0" : replied == EINTR ? "EINTR" : replied == EIO ? "EIO" : replied == EBUSY ? "EBUSY" : "other",
            (unsigned long long)took, probes);
+}
+/* K465: stat() with no signal; `caller` is a deadline already on the thread. Nothing of the request may stay behind. */
+static void stat_end(const char *name, uint64_t caller, int want_errno, uint64_t min_ms, uint64_t max_ms)
+{
+    uint64_t began = now;
+    deadline = caller ? began + caller : 0;
+    const uint64_t had = deadline;
+    replied = -1;
+    ll_getattr(&one_req, 42, NULL);
+    took = now - began;
+    int ok = replied == want_errno && took >= min_ms && took <= max_ms && deadline == had && !efs_wait_current();
+    failed += !ok;
+    printf("%s %s: errno=%s ms=%llu deadline_kept=%d\n", ok ? "ok  " : "FAIL", name,
+           !replied ? "0" : replied == EINTR ? "EINTR" : replied == EIO ? "EIO" : replied == EBUSY ? "EBUSY" : "other",
+           (unsigned long long)took, deadline == had);
+    deadline = 0;
 }
 /* fsync()'s shape: its scope, the watch, the flush. */
 static void fsync_call(const char *name, int want_errno, uint64_t min_ms, uint64_t max_ms)
@@ -389,6 +421,14 @@ int main(void)
     fsync_call("fsync(): another signal in the same wait", -EINTR, 10000, 10800);
     stat_call(0, "stat(): a handled signal 5 s into the wait changes nothing", EIO, B, B + 1000);
     stat_call(1, "stat(): SIGKILL 5 s into the wait ends it within 2 s", EINTR, 5000, 7000);
+    reset(); w.answer_at = now + 20000; w.two = 1;
+    stat_end("one request, two calls: both end B after its entry", 0, EIO, B, B + 1000);
+    reset(); w.answer_at = ~0ull; w.silent_at = now + 29000;
+    stat_end("a member silent from 29 s: the request still ends at B", 0, EIO, B, B + 1000);
+    reset(); w.probe_fail = 1;
+    stat_end("a caller with an earlier deadline keeps it", 8000, EIO, 8000, 8000);
+    reset(); w.answer_at = now + 45000;
+    stat_end("a recall's deadline on the thread (parked stat replayed)", 60000, 0, 45000, 46000);
     if (failed) {
         printf("K410 SETATTR wait: %d FAILED\n", failed);
         return 1;
