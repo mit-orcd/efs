@@ -80,3 +80,17 @@ one connection with the unread reply is given up, the member's pool and leader r
 added (`tests/test_k465_reply_turns.py`, TCP and RDMA shapes). Open, not changed: `connect()` to a host that drops
 packets (2 s) and the probe's own exchange inside the wait keep their bounds. `SIGQUIT` and `SIGABRT` do not end these
 waits, as in Linux's killable waits (from the kernel source, not measured). Silent members on a mount: `NOTRUN`.
+
+## Signals on a waiting call, measured (`78f1f53bc`, node9900, three members, one run each)
+
+The signal is sent 5 s into the call; the time is until the process has ended.
+
+| Call and signal | members stopped (`SIGTERM`) | members silent (`SIGSTOP`) |
+|---|---|---|
+| `stat()`, `kill -9` | 0.56 s | 0.00 s (not explained: faster than a reply turn) |
+| `stat()`, `SIGINT`, no handler | 0.56 s | 0.46 s |
+| `stat()`, `SIGQUIT` | 25.16 s (the call's own end) | 25.15 s |
+| `open()`, `kill -9` | 0.56 s | 0.56 s |
+| `unlink()`, `kill -9` | 0.56 s | 0.56 s |
+
+The silent run logged 3 members marked down, the stopped run none.
