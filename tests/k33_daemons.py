@@ -61,7 +61,7 @@ for fd in procs:
     except ProcessLookupError:
         pass
 for path in mounts:
-    subprocess.run([sys.argv[1], '-uz', path], capture_output=True)
+    subprocess.run([sys.argv[1], sys.argv[2], path], capture_output=True)
 '''
 _janitor = None
 
@@ -70,7 +70,9 @@ def guard(kind, value):
     """Hand `value` (kind 'pid' or 'mount') to the janitor."""
     global _janitor
     if _janitor is None:
-        _janitor = subprocess.Popen([tool('setsid'), sys.executable, '-c', JANITOR, tool('fusermount3')],
+        unmount = '-u' if os.environ.get('EFS_TEST_NORMAL_UNMOUNT') == '1' else '-uz'
+        _janitor = subprocess.Popen([tool('setsid'), sys.executable, '-c', JANITOR,
+                                     tool('fusermount3'), unmount],
                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE,   # stderr: the test's own log
                                     text=True, **NO_COPY)
         _janitor.stdout.readline()   # until setsid has run, killing the test's group kills the janitor too
@@ -147,15 +149,22 @@ def mgmt(env, *args):
 class Cluster:
     poll_max = 1.0   # longest sleep between two looks in the formation and placement waits; a test may lower its own
 
-    def __init__(self, work, name, ids, env, disc_port=0, hosts=None):
+    def __init__(self, work, name, ids, env, disc_port=0, hosts=None, *, evidence_mount_root=None):
         # Stores (and the logs beside them) go on the data volume; work/name links there. Without EFS_STORE_ROOT
         # nothing can start (start() refuses), which is enough for the units that drive a Cluster with stubs.
-        if os.environ.get('EFS_STORE_ROOT'):
+        if evidence_mount_root is not None:
+            self.dir = work / name
+            self.dir.mkdir()
+            self.store = store_dir(self.dir / 'store')
+            self.mnt = evidence_mount_root / work.name / name
+        elif os.environ.get('EFS_STORE_ROOT'):
             self.dir = store_dir(work / name)
         else:
             self.dir = work / name
             self.dir.mkdir()
-        self.mnt = mount_path(work) / '.m' / name   # mount points stay off the store volume (a host may refuse FUSE there)
+        if evidence_mount_root is None:
+            self.store = self.dir
+            self.mnt = mount_path(work) / '.m' / name
         self.env = env
         self.disc_port = disc_port
         self.hosts = hosts or {}
@@ -233,7 +242,7 @@ class Cluster:
         """join: None (seed / restart by endpoint), a node number, 'discover'
         (no SEED: local-subnet discovery on lo) or an ADDR:PORT string."""
         store_root()
-        store = self.dir / (store or f'n{i}')
+        store = getattr(self, 'store', self.dir) / (store or f'n{i}')   # tests that skip __init__ set only dir
         store.mkdir(exist_ok=True)
         # A new store that asks its seed before the seed listens loses a whole join retry.
         if (isinstance(join, int) and not any(store.iterdir()) and self.alive(join) and
