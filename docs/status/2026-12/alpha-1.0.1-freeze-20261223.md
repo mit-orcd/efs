@@ -20,13 +20,13 @@ a later release, or a line in the notes; a finding that loses data goes to the u
 | 6 | [K470](../k/K470.md) | `claude/k465-k470` 2af15e9cf | two points; lists on 3 |
 | 7 | [K387](../k/K387.md) with [K484](../k/K484.md) and the first half of [K502](../k/K502.md) | `claude/trial-k387-k484-k500` 434bd8121 | lists and member cells (running); 12 mounts at one connection; the restart measure |
 | 8 | [K485](../k/K485.md) step 2 | red units: `claude/k485-step2-red` a8bad0b43 | the code, on 4 |
-| 9 | [K473](../k/K473.md) | `claude/fix-k473` 4d7b08ded, to be rebuilt | the fix on 8 |
+| 9 | [K473](../k/K473.md) | `claude/k473-on-step2` b89b3c1aa, rebuilt on 8's code | Linux build, lists, the mounted run with its red before |
 | 10 | [K489](../k/K489.md) | `claude/k489-queue-expiry` 6f759d554 | the rebase on 5; lists; in only if green when 9 lands, at any place after 5, never after 9; else 1.2 |
-| beside | [K398](../k/K398.md) (server) | `claude/k398-fence-4` aaf671b7b | the comparison lists (running); it lands when they are clean |
+| beside | [K398](../k/K398.md) (server) | `claude/k398-landing` 4b5722542 | lists and cells beside devel (running); it lands when they are clean |
 | beside, if small | [K520](../k/K520.md) part 1 | not started | red unit, 17, 32 and 40 waiters; diff and red unit with fable before 6 lands; if it needs more than one loop it moves to 1.2 |
-| beside, if shown | [K516](../k/K516.md), no second send | `claude/k516-no-resend` 3eefad6e9 | five rounds (last one running); if they do not show it, only a line in the notes |
+| beside, if shown | [K516](../k/K516.md), no second send | `claude/k516-no-resend` 3eefad6e9 | decided Dec 23: not taken, the limit is still reached; only a line in the notes |
 
-The long way is 4, 8, 9: step 2 and K473 have no code yet. The others can land while they are built.
+The long way is 4, 8, 9: step 2 and K473 have code since Dec 23, not tested on Linux. The others can land while they are built.
 
 ## Decides the cut
 
