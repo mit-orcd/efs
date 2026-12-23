@@ -119,7 +119,8 @@ static void dcache_forget_images(efs_ino_t ino,uint32_t ci){assert(ino==INO&&ci=
 void efs_client_map_opened(efs_ino_t ino){assert(ino==INO);opens++;}
 void *efs_buf_alloc(uint32_t len){return malloc(len);}
 void efs_buf_free(void *p,uint32_t len){(void)len;free(p);}
-void *efs_buf_alloc_result(uint32_t len,int *rc){void *p=malloc(len);*rc=p?EFS_OK:EFS_ERR_NOMEM;return p;}
+static int alloc_left=-1; /* K485: the allocation that fails, counted from 0; -1: none */
+void *efs_buf_alloc_result(uint32_t len,int *rc){void *p=alloc_left--?malloc(len):NULL;*rc=p?EFS_OK:EFS_ERR_NOMEM;return p;}
 static uint64_t dcache_seq_next(struct dcache_ent *e){e->snap_seq=++seqctr;return seqctr;}
 static uint64_t dcache_seq_now(void){return seqctr;}
 static void export_forget_unreported(efs_ino_t ino,uint32_t ci){(void)ino;(void)ci;}
@@ -202,7 +203,7 @@ static int dcache_put_now(efs_ino_t ino,uint32_t ci,const uint8_t *chunk,uint32_
     fn('dcache_unpublished') + fn('dcache_object_of') + fn('report_fill_owned') + \
     fn('chunk_obs_has_live_spans') + fn('chunk_obs_masked') + fn('stale_pair_cmp') + \
     (fn('stale_sent_cmp') if SENT else '') + \
-    fn('replay_unheard', True) + \
+    fn('replay_seq_undo', True) + fn('replay_unheard', True) + \
     (block('struct stale_retry_view {', '\n};') if 'struct stale_retry_view {' in src else '') + fn('span_refused', True) + fn('stale_retry_owned', True) + fn('stale_repull_replay') + fn('dcache_given_up_drop', True) + fn('dcache_identity_abandon', True) + \
     fn('dcache_cut_at_lost', True) + fn('replay_span_without_body', True) + fn('dcache_cycle_epoch', True) + fn('replay_busy_step') + fn('dcache_replay_stale_ex_budgeted') + \
     (fn('dcache_object_seq_of', True) or
@@ -349,6 +350,23 @@ int main(void)
   { struct efs_chunk_rec r={.ino=INO};uint64_t s=0;assert(!putid_fill(INO,CI,&r,&s)); }
  }
  loss_noted=1;
+
+ /* K485: every exit of a replay that stores nothing puts its snapshot number back: the PUT of the span replay (0),
+  * then of the whole-chunk replay the alloc of the base (1), no verdict (2) and a body with no record and no base (3).
+  * Its fetch and PUT: test_k485_unreported_base.py. */
+ for(int how=0;how<4;how++){
+  reset();slot.ino=INO;slot.ci=CI;slot.object_gen=SPAN_A;slot.object_seq=5;slot.snap_seq=5;
+  slot.base_gen=OLD_BASE;
+  if(how==0){slot.object_delta_off=SPAN_OFF;slot.object_delta_len=SPAN_LEN;slot.object_span_base_gen=OLD_BASE;
+   land_span_a();put_fail=1;}
+  else{slot.data=calloc(1,LEN);slot.len=LEN;slot.wend=LEN;}
+  if(how==1){alloc_left=1;}
+  if(how==2){slot.have_base=1;slot.unheard=0xc1;ticket_rc=EFS_ERR_NET;}
+  int got=dcache_replay_stale_ex_budgeted(INO,CI,0);
+  if(got==EFS_OK||slot.snap_seq!=5){
+   fprintf(stderr,"replay exit %d: rc=%d snap_seq=%llu, want an error and 5\n",how,got,(unsigned long long)slot.snap_seq);exit(1);}
+  free(slot.data);slot.data=NULL;put_fail=0;alloc_left=-1;ticket_rc=0;
+ }
 
  /* K208: a rebase on an absent row is noted under the epoch a reply showed, not the row's 0. */
  reset();slot.ino=INO;slot.ci=CI;slot.data=malloc(LEN);memset(slot.data,'B',LEN);slot.len=LEN;slot.have_base=1;

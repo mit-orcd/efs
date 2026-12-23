@@ -39,7 +39,7 @@ from sanitize_env import cflags, timeout, wrap  # noqa: E402
 root = Path(__file__).resolve().parents[1]
 write = Path(os.environ.get('WRITER_TEST_SOURCE', root / 'src/client/write.c')).read_text()
 put_window = os.environ.get('PUT_WINDOW_SOURCE', str(root / 'src/client/put_window.c'))
-SCENARIOS = ['ok', 'fail', 'retired', 'drain', 'nomem', 'fetch', 'fetch_retired', 'mixed', 'retry', 'exits']
+SCENARIOS = ['ok', 'fail', 'retired', 'drain', 'nomem', 'fetch', 'fetch_retired', 'mixed', 'retry', 'exits', 'recall']
 
 
 def function(name):
@@ -411,6 +411,23 @@ static void exits_case(void) {
     assert(put_win_flush_captured(&r)==EFS_ERR_NOMEM&&put_win_flush_next(&r,&ci)==EFS_ERR_NOMEM);
     put_win_flush_end(&r);
 }
+/* K485 recall (a): a PUT of the file is in another flusher's window, its entry clean. The flush a recall runs before
+ * SURRENDER must not succeed until that window has closed; its deadline past, the wait returns at once. */
+static int passes;
+static int dcache_flush_ino_pass(efs_ino_t i, int x) { (void)i; (void)x; passes++; return EFS_OK; }
+''' + function('dcache_flush_ino_devel') + r'''
+static void recall(void) {
+    assert(put_win_open(1, 0, 5) == EFS_OK);
+    net_deadline = 1;
+    int rc = dcache_flush_ino_devel(1);
+    net_deadline = 0;
+    if (rc == EFS_OK) {
+        fprintf(stderr, "FAIL recall: the flush succeeded with a PUT of the file still out\n");
+        exit(1);
+    }
+    put_win_close(1, 0);
+    assert(dcache_flush_ino_devel(1) == EFS_OK && passes == 2);
+}
 int main(int argc,char **argv) {
     const char *sc=argc>1?argv[1]:"";
     reset();
@@ -532,6 +549,8 @@ int main(int argc,char **argv) {
         assert(dcache_flush_slot_inner_budgeted(0,1,1)==EFS_OK);check("marked direct");assert(!slot_ok_seq);
         reset();pipe_one(0);check("marked pipe");
         assert(probes==3);probe_marks=0;
+    } else if(!strcmp(sc,"recall")) {
+        recall();
     } else {
         fprintf(stderr,"unknown scenario '%s'\n",sc);return 2;
     }

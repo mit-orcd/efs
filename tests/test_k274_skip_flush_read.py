@@ -66,6 +66,7 @@ static struct dcache_ent *dcache_find(uint32_t s, efs_ino_t i, uint32_t c) { (vo
 static struct dcache_ent *dcache_find_meta(uint32_t s, efs_ino_t i, uint32_t c) { return dcache_find(s, i, c); }
 static uint32_t data_chunk_size(void) { return CS; }
 uint64_t efs_client_lost_byte(efs_ino_t i) { (void)i; return lost; }
+int efs_client_any_lost(void) { return lost != UINT64_MAX; }
 static uint64_t dcache_seq_next(struct dcache_ent *e) { return ++e->snap_seq; }
 static uint64_t dcache_seq_now(void) { return 1; }
 static void dcache_set_dirty(struct dcache_ent *e, uint32_t s) { (void)s; e->dirty = 1; }
@@ -140,13 +141,13 @@ static int dcache_put_now(efs_ino_t i, uint32_t c, const uint8_t *p, uint32_t n,
 static void dcache_ensure(void) {}
 static void export_forget_unreported(efs_ino_t i, uint32_t c) { (void)i; (void)c; assert(0); }
 static int replay_span_without_body(efs_ino_t i, uint32_t c, int a) { (void)i; (void)c; (void)a; assert(0); return 0; }
-static int replay_unheard(efs_ino_t i, uint32_t c, uint64_t o, uint64_t q, uint64_t pq, uint64_t t, uint64_t b, uint64_t m,
-                          int *stored, int *left) { (void)i; (void)c; (void)o; (void)q; (void)pq; (void)t; (void)b; (void)m;
+static int replay_unheard(efs_ino_t i, uint32_t c, uint64_t o, uint64_t q, uint64_t pq, uint64_t t, uint64_t b,
+                          int *stored, int *left) { (void)i; (void)c; (void)o; (void)q; (void)pq; (void)t; (void)b;
                           (void)stored; (void)left; assert(0); return 0; }
 static uint64_t dcache_cycle_epoch(efs_ino_t i, uint64_t seen) { (void)i; return seen; }
 uint64_t efs_client_epoch_get(efs_ino_t i) { (void)i; return 0; }
 ''' + ''.join(fn(s, n) + '\n' for n in ('chunk_obs_has_live_spans', 'chunk_obs_masked', 'replay_busy_step',
-                                          'dcache_replay_stale_ex_budgeted')) + r'''
+                                          'replay_seq_undo', 'dcache_replay_stale_ex_budgeted')) + r'''
 /* The members' check of a REPORT: unconditional, or on the current generation. */
 static int report(void) { return sent_bg == EFS_CHUNK_BASE_UNCOND || sent_bg == server_gen ? EFS_OK : EFS_ERR_STALE; }
 struct shape { const char *name; uint8_t n; uint32_t off[2], len[2]; uint64_t lost; int absent, local, reads; };
