@@ -25,6 +25,8 @@ static struct {struct efs_export export;pthread_mutex_t idx_mu;unsigned export_i
 static struct efs_inode staged,reply;
 static int present,dirty,pinned,rpc_rc,pulls,drops,calls,race_after_miss;
 static void efs_client_stage_touch(efs_ino_t ino){(void)ino;}
+static void efs_client_row_floor_raise(efs_ino_t ino){(void)ino;}
+uint64_t efs_export_chunk_rows_left(void){return 0;}
 static void efs_client_map_opened(efs_ino_t ino){(void)ino;}
 static void efs_client_lock_dir(efs_ino_t ino){(void)ino;}
 static void efs_client_unlock_dir(efs_ino_t ino){(void)ino;}
