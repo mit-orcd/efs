@@ -119,3 +119,28 @@ All four holds released. Evidence retained.
 - Client `/tmp/efs/mounts/k170-765-a`.
 - All four hosts `/tmp/efs/logs/262873ed3507-astra765/k170-765-a`, including client rank traces on fcstor003.
 - Build `/home/erbmi1/orcd/scratch/efs/262873ed3507-astra765`.
+
+## First mixed arm and error checks
+
+**ENOMEM: 0** in the captured caller returns and both mount logs.
+Neither mount logged write-admission-fail or pressure-exhausted.
+The ordinary passes had 48 successful fsync and 144 successful close
+returns across 48 IOR files.
+
+On the first mixed arm, the last recorded call was pwrite() at
+18:20:43.919151 UTC, returning 65,536 bytes in 2.351 ms. The longest
+completed truncate() was 46.565 ms and ftruncate() 22.688 ms.
+The mount log was silent between a successful fsync at 18:20:34.780
+and pressure at 18:23:56.516. The sibling file later measured 32,768
+bytes, mtime 18:20:43.926. That is consistent with the next truncate
+taking effect. The log records completions only. It cannot establish
+which call was in progress, a signal, or a 30-second wait.
+
+The combined screen job 465b3dd2fbf4 returned 0 in the same second
+as IOR finished (last resize record just after the IOR footer).
+It did not capture an independent sibling exit status. The original
+shell read the script from stdin shared with mpiexec. A lost wait
+line followed by screen exit is a possible explanation, unproven.
+The repeat used a separate script with stdin closed to input, a separate
+unbuffered sibling log and an explicit wait under bash -e. The wait
+succeeded, the final close returned 0 and the job exited 0.
