@@ -6,7 +6,13 @@
 # fence` of A's mount session. Every later mutation on A must fail EIO
 # (FENCED, never resent under the old epoch); listdir()/stat() on A still work; read() on an fd opened before
 # the fence returns EIO (D92); and
-# B keeps mutating normally. Ends by stopping everything and deleting DIR.
+# B keeps mutating normally. Then, one call at a time, each on a freshly
+# fenced A (A is remounted at the same path), by path and by open descriptor:
+# EIO, nothing changed as seen from B, B keeps working, and whether A's "fenced"
+# line appeared during that call (reach=server: a member refused it; a mount
+# already latched refuses alone, reach=client-only). K05_CONTROL=1 runs those
+# calls with no fence: each must return 0 and B must see it. K05_CASES=a,b
+# limits them. Ends by stopping everything and deleting DIR.
 #
 # REL is a built tree (efsd, efs-fuse, efs-mgmt, scripts/, tests/). DIR must
 # not exist or be empty and be writable by this user (on efs2:
@@ -226,6 +232,148 @@ EOP
 [ $? = 0 ] || fails=$((fails+1))
 out=$("$REL/efs-mgmt" raft-session $ADDR:$((PORT+1)) get "$uuidA" 2>&1)
 echo "$out" | grep -q 'rc=0 .*epoch=2 state=1'; check session-A-epoch-2 $? "$out"
+
+# One call per fresh session: the first refusal latches a mount, so a second
+# call on the same mount would be refused by the client and reach no member.
+need_efs B
+python3 - "$REL" "$D" "$M" "$ADDR:$((PORT+1))" <<'EOP'
+import errno, fcntl, hashlib, os, re, stat, subprocess, sys, time
+rel, D, M, ep = sys.argv[1:5]
+A, B = M + "/mntA", M + "/mntB"
+CONTROL = os.environ.get("K05_CONTROL") == "1"
+other_gid = next((g for g in os.getgroups() if g != os.getgid()), os.getgid())
+
+def code(fn):
+    try:
+        fn()
+        return "ok"
+    except OSError as e:
+        return errno.errorcode.get(e.errno, str(e.errno))
+
+RW, RO, AP = os.O_RDWR, os.O_RDONLY, os.O_WRONLY | os.O_APPEND
+# name: (file the descriptor is opened on before the fence, open flags, call(dir, fd))
+CASES = {
+    "create": (None, 0, lambda d, f: os.close(os.open(d + "/new", os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644))),
+    "mkdir": (None, 0, lambda d, f: os.mkdir(d + "/new")),
+    "mknod": (None, 0, lambda d, f: os.mknod(d + "/new", stat.S_IFREG | 0o644)),
+    "symlink": (None, 0, lambda d, f: os.symlink("x", d + "/new")),
+    "link": (None, 0, lambda d, f: os.link(d + "/src", d + "/new")),
+    "unlink": (None, 0, lambda d, f: os.unlink(d + "/t")),
+    "rmdir": (None, 0, lambda d, f: os.rmdir(d + "/rm")),
+    "rename": (None, 0, lambda d, f: os.rename(d + "/t", d + "/new")),
+    "rename-over": (None, 0, lambda d, f: os.rename(d + "/src", d + "/t")),
+    "chmod": (None, 0, lambda d, f: os.chmod(d + "/t", 0o600)),
+    "chmod-dir": (None, 0, lambda d, f: os.chmod(d + "/rm", 0o700)),
+    "chown": (None, 0, lambda d, f: os.chown(d + "/t", -1, other_gid)),
+    "utime": (None, 0, lambda d, f: os.utime(d + "/t", (1, 1))),
+    "truncate": (None, 0, lambda d, f: os.truncate(d + "/t", 100)),
+    "open-trunc": (None, 0, lambda d, f: os.close(os.open(d + "/t", os.O_WRONLY | os.O_TRUNC))),
+    "setxattr": (None, 0, lambda d, f: os.setxattr(d + "/t", "user.k2", b"2")),
+    "removexattr": (None, 0, lambda d, f: os.removexattr(d + "/t", "user.k")),
+    "fchmod": ("t", RW, lambda d, f: os.fchmod(f, 0o600)),
+    "fchmod-dir": ("rm", RO, lambda d, f: os.fchmod(f, 0o700)),
+    "fchown": ("t", RW, lambda d, f: os.fchown(f, -1, other_gid)),
+    "futime": ("t", RW, lambda d, f: os.utime(f, (1, 1))),
+    "ftruncate": ("t", RW, lambda d, f: os.ftruncate(f, 100)),
+    "posix_fallocate": ("t", RW, lambda d, f: os.posix_fallocate(f, 0, 1 << 20)),
+    "fsetxattr": ("t", RW, lambda d, f: os.setxattr(f, "user.k2", b"2")),
+    "fremovexattr": ("t", RW, lambda d, f: os.removexattr(f, "user.k")),
+    "write-fsync": ("t", RW, None),
+    "append-fsync": ("t", AP, None),
+    "flock": ("t", RW, lambda d, f: fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)),
+    "setlk": ("t", RW, lambda d, f: fcntl.lockf(f, fcntl.LOCK_EX | fcntl.LOCK_NB)),
+}
+
+def snap(d):
+    out = {}
+    for name in ["."] + sorted(os.listdir(d)):
+        p = d + "/" + name
+        st = os.lstat(p)
+        row = [stat.S_IFMT(st.st_mode), st.st_mode & 0o7777, st.st_uid, st.st_gid, st.st_nlink, st.st_mtime_ns]
+        if stat.S_ISREG(st.st_mode):
+            with open(p, "rb") as f:
+                row += [st.st_size, hashlib.md5(f.read()).hexdigest(), sorted(os.listxattr(p))]
+        out[name] = row
+    return out
+
+def lock_probe(d, name):   # from B: "ok" = nobody holds the lock
+    fd = os.open(d + "/t", os.O_RDWR)
+    try:
+        fn = fcntl.flock if name == "flock" else fcntl.lockf
+        return code(lambda: fn(fd, fcntl.LOCK_EX | fcntl.LOCK_NB))
+    finally:
+        os.close(fd)
+
+def client(log, *args):
+    env = dict(os.environ, EFS_FUSE_LOG=log) if log else os.environ
+    return subprocess.run(["./scripts/client.sh", *args], cwd=rel, env=env, capture_output=True, text=True, timeout=180)
+
+fails, reach_count = 0, {}
+only = os.environ.get("K05_CASES")
+for name, (target, flags, call) in CASES.items():
+    if only and name not in only.split(","):
+        continue
+    client(None, "stop", "--force-discard", A)
+    log = "%s/logs/fuse-A-%s.log" % (D, name)
+    r = client(log, ep, A)
+    fs = subprocess.run(["findmnt", "-rn", "-o", "FSTYPE", "--mountpoint", A], capture_output=True, text=True).stdout
+    if not fs.startswith("fuse"):
+        print("CHECK call-%s FAIL mount A did not come up: %s" % (name, (r.stdout + r.stderr)[-300:]))
+        sys.exit(1)   # no file call on a plain local directory
+    da, db = "%s/k05c/%s" % (A, name), "%s/k05c/%s" % (B, name)
+    os.makedirs(db + "/rm")
+    for fname in ("t", "src"):
+        with open(db + "/" + fname, "wb") as f:
+            f.write(os.urandom(16384)); f.flush(); os.fsync(f.fileno())
+    os.setxattr(db + "/t", "user.k", b"1")
+    for n in ("t", "src", "rm", "new"):
+        code(lambda: os.lstat(da + "/" + n))
+    fd = os.open(da + "/" + target, flags) if target else None
+    before = snap(db)
+    uuid = re.search(r"session uuid=([0-9a-f]{32})", open(log).read()).group(1)
+    latch = "session %s epoch 1 fenced" % uuid
+    if not CONTROL:
+        for attempt in range(12):
+            out = subprocess.run([rel + "/efs-mgmt", "raft-session", ep, "fence", uuid], capture_output=True, text=True,
+                                 env=dict(os.environ, G0_TO="60"), timeout=120).stdout
+            if "status=0" in out and "epoch=2" in out and "state=1" in out:
+                break
+            print("fence attempt %d: %s" % (attempt + 1, out.strip()), flush=True)
+            time.sleep(10)   # the fence is BUSY while a participant has an unresolved intent
+        else:
+            print("CHECK call-%s FAIL fence did not finish" % name)
+            fails += 1
+            continue
+    was = latch in open(log).read()
+    parts = ""
+    if call:
+        got = code(lambda: call(da, fd))
+    else:
+        w = code(lambda: os.pwrite(fd, b"Z" * 4096, 0) if flags == RW else os.write(fd, b"A" * 4096))
+        y = code(lambda: os.fsync(fd))
+        got = w if w != "ok" else y
+        parts = " write=%s fsync=%s" % (w, y)
+    now = latch in open(log).read()
+    reach = "none(control)" if CONTROL else "client-only" if was else "server" if now else "no-latch-line"
+    after = snap(db)
+    changed = sorted(k for k in set(before) | set(after) if before.get(k) != after.get(k))
+    held = lock_probe(db, name) if name in ("flock", "setlk") else None
+    works = code(lambda: (os.close(os.open(db + "/b", os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)), os.unlink(db + "/b")))
+    if CONTROL:
+        seen = held == "EAGAIN" if held else bool(changed) or (name in ("chown", "fchown") and other_gid == os.getgid())
+        ok = got == "ok" and seen and works == "ok"
+    else:
+        ok = got == "EIO" and not changed and held in (None, "ok") and works == "ok"
+    fails += not ok
+    reach_count[reach] = reach_count.get(reach, 0) + 1
+    if fd is not None:
+        parts += " close=%s" % code(lambda: os.close(fd))
+    print("CHECK call-%s %s errno=%s reach=%s changed=%s%s B=%s%s" % (name, "PASS" if ok else "FAIL", got, reach,
+          changed, " B-lock=" + held if held else "", works, parts), flush=True)
+print("calls: %d failed; reach %s; chown gid %d (own %d)" % (fails, reach_count, other_gid, os.getgid()))
+sys.exit(1 if fails else 0)
+EOP
+[ $? = 0 ] || fails=$((fails+1))
 
 if [ $fails = 0 ]; then echo "GATE PASS"; else echo "GATE FAIL ($fails)"; fi
 exit $((fails != 0))
