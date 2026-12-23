@@ -39,7 +39,7 @@ try:
     c.start(1)
     c.wait_log(1, r'raft-host: up ')
     with socket.create_connection((HOST, int(c.ep(1).rsplit(':', 1)[1])), timeout=30) as s:
-        _, rep = call(s, CLIENT_HELLO, b'EFSP' + struct.pack('=IQ', PROTOCOL, 1))
+        _, rep = call(s, CLIENT_HELLO, b'EFSP' + struct.pack('=IQQ', PROTOCOL, 1, 0))
         assert struct.unpack('=i', rep[:4])[0] == 0, rep
         for kind in (PREVOTE_REQ, VOTE_REQ):
             call(s, RAFT, frame(kind))
@@ -72,7 +72,8 @@ def leader(c, ids):
 
 
 def silent(c, what):
-    c.wait_log(1, DROPPED + '|' + VOTED.pattern)   # either way a member's frame has arrived
+    # a member of the old cluster has reached us: its frame arrived, or K398 refused its declaration
+    c.wait_log(1, DROPPED + '|' + VOTED.pattern + '|refused declaration of another cluster')
     said = VOTED.search(c.last_run(1))
     assert not said, f'{what}: the empty seed answered: {c.last_run(1)[said.start():][:300]}'
     rc, out = mgmt(c.env, 'raft-status', c.ep(1))

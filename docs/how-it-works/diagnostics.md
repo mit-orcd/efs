@@ -5,7 +5,7 @@ Generated page: any source change that adds, renames or moves a diagnostic key m
 
 Look a log key or `rc` up here, then `graphify explain <Component>`. Scanned: every `.c` and `.h` under `src/` and `include/`; the calls `fprintf(stderr, "...")` and `efs_telemetry_log(level, "...")` (the other `*log*` functions take no literal key or are not diagnostics). A key is the leading `word-word` token of the literal, followed by a space or `:`. Recurring failures have a route that says what the line proves: [failure routes](failure-routes.md).
 
-Found: 157 diagnostic keys in 390 (key, function) rows, 36 error codes; 489 `fprintf(stderr` calls carry no key and are not listed.
+Found: 157 diagnostic keys in 391 (key, function) rows, 37 error codes; 491 `fprintf(stderr` calls carry no key and are not listed.
 
 ## Error codes
 
@@ -47,6 +47,7 @@ Found: 157 diagnostic keys in 390 (key, function) rows, 36 error codes; 489 `fpr
 | -34 | `EFS_ERR_NOTDIR` | ENOTDIR: the name is not a directory and the call needs one |
 | -35 | `EFS_ERR_REPORT_ABORTED` | the REPORT's publication id is aborted: send the records under a new id |
 | -36 | `EFS_ERR_DELEGATION` | file publication was admitted under a surrendered cache grant |
+| -37 | `EFS_ERR_FOREIGN` | K398: the member answered as another cluster than the mounted one |
 
 ## Diagnostic keys
 
@@ -78,6 +79,7 @@ Found: 157 diagnostic keys in 390 (key, function) rows, 36 error codes; 489 `fpr
 | `dcache-pressure` | `src/client/efs_fuse/write.c` | `fuse_write_admit_run` | `client/efs_fuse.write` |
 | `dcache-record` | `src/client/write.c` | `dcache_own_new` | `client/write` |
 | `degraded-mark` | `src/client/inode_rpc.c` | `efs_client_rpc_degraded_mark` | `client/inode_rpc` |
+| `efs-client` | `src/client/inode_rpc.c` | `efs_client_cluster_replaced` | `client/inode_rpc` |
 | `efs-client` | `src/client/inode_rpc.c` | `efs_client_session_fence` | `client/inode_rpc` |
 | `efs-fuse` | `src/client/efs_fuse/main.c` | `drain_wait_say` | `client/efs_fuse.main` |
 | `efs-fuse` | `src/client/efs_fuse/main.c` | `efs_fuse_destroy` | `client/efs_fuse.main` |

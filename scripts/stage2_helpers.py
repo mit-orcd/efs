@@ -183,7 +183,7 @@ def recv_frame(s):
 
 
 def hello(version, magic=b'EFSP'):
-    return magic + struct.pack('<IQ', version, 0)
+    return magic + struct.pack('<IQQ', version, 0, 0)
 
 
 def connect(ep, timeout):

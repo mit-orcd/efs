@@ -32,6 +32,7 @@ static int cmp(const void *a,const void *b)
 {uint64_t x=*(const uint64_t *)a,y=*(const uint64_t *)b;return (x>y)-(x<y);}
 int main(int argc,char **argv)
 {
+    efs_declare_admin();
     assert(argc==4 || argc==5);unsigned n=argc==5?(unsigned)atoi(argv[4]):120;
     int port=atoi(argv[2]);assert(n>=1 && n<=1000 && port>0 && port<=65535);
     assert(strlen(argv[3])<1024 && argv[3][0]!='/' && !strchr(argv[3],'"'));

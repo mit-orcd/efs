@@ -9,6 +9,7 @@ def function(name):
  m=re.search(r'^(?:static )?(?:int|void) '+name+r'\([^;]+?\)\n\{',s,re.M)
  return s[m.start():s.index('\n}',m.end())+2]
 code=r'''
+#define LL_REPLACED(req, ino) do { } while (0)
 #include <efs/metadata.h>
 #include <efs/wire.h>
 #include <assert.h>
