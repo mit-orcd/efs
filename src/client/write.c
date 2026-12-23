@@ -6607,7 +6607,8 @@ static int dcache_put_now(efs_ino_t ino, uint32_t ci, const uint8_t *chunk,
 #define DCACHE_SLOTS  65536
 #define DCACHE_SHARDS 64
 /* K474: the bytes of an entry's data[] this client wrote, one bit a byte, so that no pattern of small writes ever
- * collapses the record. A flush merges them onto a fresh base. */
+ * collapses the record. A flush merges them onto a fresh base. The record is charged to the pool (its hard bound) and not
+ * to the dirty bytes: counted there it made reclaim start an eighth of the data earlier. */
 #define DCACHE_OWN_BYTES (EFS_CHUNK_SIZE / 8)
 #define DCACHE_OWN_WORDS (DCACHE_OWN_BYTES / 8)
 /* A flush, a snapshot and a replay copy the record onto their stack (none of the three is entered under another). */
@@ -7154,8 +7155,6 @@ static void dcache_own_drop(struct dcache_ent *e)
 {
     if (!e->own)
         return;
-    if (e->on_dirty)
-        dcache_note_dirty_bytes(-(int64_t)DCACHE_OWN_BYTES);
     efs_buf_record_free(e->own, DCACHE_OWN_BYTES);
     e->own = NULL;
 }
@@ -7166,8 +7165,6 @@ static void dcache_own_give(struct dcache_ent *e, uint64_t **spare)
         return;
     e->own = *spare;
     *spare = NULL;
-    if (e->on_dirty)
-        dcache_note_dirty_bytes((int64_t)DCACHE_OWN_BYTES);
 }
 
 
@@ -7239,8 +7236,6 @@ static void dcache_dirty_link(struct dcache_ent *e, uint32_t slot)
         e->dirty_next->dirty_prev = e;
     g_dcache.dirty_head[sh] = e;
     e->on_dirty = 1;
-    if (e->own)
-        dcache_note_dirty_bytes((int64_t)DCACHE_OWN_BYTES);
     e->reclaim_claimed = 0;
 }
 
@@ -7261,8 +7256,6 @@ static void dcache_dirty_unlink(struct dcache_ent *e, uint32_t slot)
     e->dirty_prev = NULL;
     e->on_dirty = 0;
     e->reclaim_claimed = 0;
-    if (e->own)
-        dcache_note_dirty_bytes(-(int64_t)DCACHE_OWN_BYTES);
 }
 
 static void dcache_set_dirty(struct dcache_ent *e, uint32_t slot)

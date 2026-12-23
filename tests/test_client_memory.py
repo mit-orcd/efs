@@ -74,13 +74,12 @@ static void wb_error_record_resolve(efs_ino_t ino) { (void)ino; }
 static __attribute__((unused)) void dcache_given_up_drop(efs_ino_t i,uint32_t c,uint64_t g,uint64_t s){(void)i;(void)c;(void)g;(void)s;assert(0);} /* K217: no entry here is marked */
 static __attribute__((unused)) int shared_take_back_chunk(efs_ino_t i,uint32_t c){(void)i;(void)c;assert(0);return 0;} /* K236: no entry here is taken back */
 static void dcache_pin_release(struct dcache_ent *e) { if(!e->snapshots)e->pin_held=0; }
-/* the dirty bytes are the body and the own-byte record, as dcache_dirty_link/unlink count them (K474) */
-#define REC(e) ((e)->own ? (uint64_t)DCACHE_OWN_BYTES : 0)
+/* the dirty bytes are the body; the own-byte record is charged to the pool only (K474) */
 static uint64_t dirty_bytes;
-static void dcache_dirty_unlink(struct dcache_ent *e, uint32_t s) { (void)s; if(e->on_dirty)dirty_bytes-=REC(e); e->on_dirty=0; }
-static void dcache_dirty_link(struct dcache_ent *e, uint32_t s) { (void)s; if(!e->on_dirty)dirty_bytes+=REC(e); e->on_dirty=1; }
+static void dcache_dirty_unlink(struct dcache_ent *e, uint32_t s) { (void)s; e->on_dirty=0; }
+static void dcache_dirty_link(struct dcache_ent *e, uint32_t s) { (void)s; e->on_dirty=1; }
 /* a test's own "this snapshot landed, nothing left to send" */
-#define CLEAN(e) do{ dirty_bytes-=(e)->len+REC(e); (e)->dirty=0; (e)->on_dirty=0; }while(0)
+#define CLEAN(e) do{ dirty_bytes-=(e)->len; (e)->dirty=0; (e)->on_dirty=0; }while(0)
 
 static void dcache_note_dirty_bytes(int64_t n) { dirty_bytes+=n; }
 static uint64_t dcache_seq_now(void) { return 1; }
@@ -237,17 +236,17 @@ int main(void) {
     }
     assert(g_live==parts*PART);
     assert(!efs_buf_alloc(EFS_CHUNK_SIZE));
-    assert(dirty_bytes==parts*PART);
+    assert(dirty_bytes==parts*(uint64_t)EFS_CHUNK_SIZE);
     assert(efs_dcache_pressure_ino(0)==1 && !efs_dcache_pressure_ino(1));
     flush_error=EFS_ERR_IO;
     assert(fuse_write_admit(1,0)==-EIO);
     /* K171: two drains of the one file with no known outcome; one more pass at once, which sends nothing, then the
      * wait to the bound, and EIO only then. */
-    assert(drains==2 && lost_waits==2 && trims==3 && dirty_bytes==parts*PART);
+    assert(drains==2 && lost_waits==2 && trims==3 && dirty_bytes==parts*(uint64_t)EFS_CHUNK_SIZE);
     assert(entry(0)->data[0]==42 && g_reserved==0 && g_meta_reserved==0);
     flush_error=EFS_ERR_QUOTA;
     assert(fuse_write_admit(1,0)==-ENOSPC);
-    assert(entry(0)->data[0]==42 && dirty_bytes==parts*PART);
+    assert(entry(0)->data[0]==42 && dirty_bytes==parts*(uint64_t)EFS_CHUNK_SIZE);
     flush_error=0;
     assert(!fuse_write_admit(1,0));
     efs_buf_unreserve();
@@ -303,13 +302,13 @@ int main(void) {
             struct chunk_put_job acked={.ino=1,.ci=401,.rc=EFS_OK,.flush_seq=7};
             assert(dcache_flush_complete(&acked,&copy,EFS_CHUNK_SIZE)==EFS_OK && !copy);
             assert(!queued.moved_ms && entry(401)->data==body);
-            entry(401)->dirty=1;entry(401)->on_dirty=1;dirty_bytes+=PART;
+            entry(401)->dirty=1;entry(401)->on_dirty=1;dirty_bytes+=EFS_CHUNK_SIZE;
         }
         /* K171: a new body in the entry may renew once again; a replacement of the one it holds may not. */
         entry(401)->room_noted=1;
         uint8_t *next=efs_buf_alloc(EFS_CHUNK_SIZE);assert(next);
         assert(!dcache_store_owned(1,401,next,EFS_CHUNK_SIZE,SPARSE)&&entry(401)->data==next&&entry(401)->room_noted);
-        dirty_bytes-=PART;entry(401)->dirty=0;entry(401)->on_dirty=0;own_zap(entry(401));efs_buf_free(entry(401)->data,entry(401)->len);entry(401)->data=NULL;
+        dirty_bytes-=EFS_CHUNK_SIZE;entry(401)->dirty=0;entry(401)->on_dirty=0;own_zap(entry(401));efs_buf_free(entry(401)->data,entry(401)->len);entry(401)->data=NULL;
         entry(401)->on_dirty=0;
         next=efs_buf_alloc(EFS_CHUNK_SIZE);assert(next);
         assert(!dcache_store_owned(1,401,next,EFS_CHUNK_SIZE,SPARSE)&&!entry(401)->room_noted);
@@ -470,7 +469,7 @@ int main(void) {
         assert(rc==(j==EFS_WRITE_PIPELINE?EFS_ERR_IO:EFS_OK));
     }
     assert(failed_pipe.n==0 && pipe_windows_closed==EFS_WRITE_PIPELINE+1);
-    assert(dirty_bytes==pipe_dirty_before+(EFS_WRITE_PIPELINE+1)*PART);
+    assert(dirty_bytes==pipe_dirty_before+(EFS_WRITE_PIPELINE+1)*(uint64_t)EFS_CHUNK_SIZE);
     for(uint32_t j=0;j<=EFS_WRITE_PIPELINE;j++) {
         uint32_t ci=300+j;struct dcache_ent *retained=entry(ci);
         assert(retained->dirty && retained->on_dirty && retained->data[0]==91);

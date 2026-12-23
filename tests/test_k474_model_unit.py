@@ -49,11 +49,11 @@ if COUNTED:  # the real dirty-byte counter and dirty list, and counted record al
                'void *efs_buf_record_alloc(uint32_t n) { if (own_refused) return NULL; records++; return calloc(1, n); }\n'
                'void efs_buf_record_free(void *p, uint32_t n) { (void)n; if (p) records--; free(p); }')
 code += ns['fn'](ns['write'], 'dcache_body_to_rdcache') + r'''
-/* The dirty bytes are the dirty entry's body and record; one record is allocated while an entry holds one. */
+/* The dirty bytes are the dirty entry's body, not its record; one record is allocated while an entry holds one. */
 static void counted(void) {
 #ifdef HAVE_OWN
     struct dcache_ent *e = &g_dcache.e[0];
-    assert(g_dcache.dirty_bytes == (e->dirty ? e->len + (e->own ? (uint64_t)DCACHE_OWN_BYTES : 0) : 0));
+    assert(g_dcache.dirty_bytes == (e->dirty ? e->len : 0));
     assert(records == (e->own != NULL));
 #endif
 }
