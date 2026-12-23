@@ -598,6 +598,7 @@ void efs_client_conn_release(efs_node_id_t n, struct efs_conn *c) { (void)n; (vo
 void efs_client_node_note_ok(efs_node_id_t n) { (void)n; }
 int efs_client_rpc_past_deadline(void) { return 0; }
 uint64_t efs_client_rpc_deadline_ms(void) { return 0; }
+void efs_client_rpc_set_deadline_ms(uint64_t d) { (void)d; }
 void efs_client_epoch_note(efs_ino_t i, uint64_t e) { (void)i; (void)e; }
 uint32_t efs_export_shard_of(efs_ino_t i, uint32_t b) { (void)i; (void)b; return 0; }
 int efs_chunk_size_valid(uint32_t c) { (void)c; return 1; }
@@ -615,7 +616,7 @@ static efs_node_id_t noted_leader;
 static void rpc_learn_leader(const struct efs_msg_inode_reply *a)
 { if (a->primary_id != noted_leader) { noted_leader = a->primary_id; efs_meta_read_route_reset(&g_read_routes); } }
 static void vic_note(const struct efs_inode *i) { (void)i; }
-''' + r[a:r.index('\n}', r.index('int efs_client_rpc_getattr_recv(')) + 2] + fn('int efs_client_rpc_getchunks_fileid(') + r'''
+''' + r[a:r.index('\n}', r.index('int efs_client_rpc_getattr_recv(')) + 2] + fn('static void rpc_unbind_request_end(') + fn('int efs_client_rpc_getchunks_fileid(') + r'''
 static void quiet(void)
 {
     memset(m, 0, sizeof(m)); memset(sent, 0, sizeof(sent));

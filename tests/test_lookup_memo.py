@@ -45,6 +45,9 @@ struct fuse_bufvec { int unused; };
 struct fuse_entry_param { int unused; };
 #define FUSE_SET_ATTR_SIZE 1
 #define FALLOC_FL_KEEP_SIZE 1
+static uint64_t request_end = 1; /* K465: unlink() and link() set it as their deadline */
+#define efs_request_end_ms() request_end
+#define LL_REQUEST(q) (void)0 /* K465: the request's end is test_k410_setattr_busy.py's */
 static fuse_req_t t_req;static uint64_t ll_t0;
 /* K159: the retry pin hooks of ll_open_run; no pin is held in this test. */
 struct fuse_ctx { pid_t pid; };

@@ -98,6 +98,14 @@ static void rpc_busy_answered(uint8_t type, const void *reply)
         efs_client_rpc_set_deadline_ms(rpc_tl_busy_end);
 }
 
+/* K465: the loop's own bound on the thread, taken off on every way out. It bounds what a scope does not: a connection
+ * checkout and the wait for a reply. Set only where the caller had no deadline, so taking it off restores it. */
+static void rpc_unbind_request_end(const int *bound)
+{
+    if (*bound)
+        efs_client_rpc_set_deadline_ms(0);
+}
+
 /* 1 for a directory mutation framed with its op-id suffix (I16). */
 static int rpc_identified(uint8_t type, uint32_t req_len)
 {
@@ -1270,16 +1278,20 @@ static int rpc_send_recv_shard_once(uint32_t shard, uint8_t type, const void *re
      * began. Nothing renews it: a read has no intermediate state, only its answer is progress. Declared before w, so
      * the scope is left after the wait. */
     struct efs_wait_scope own __attribute__((cleanup(efs_wait_scope_leave))) = {0};
-    const int own_end = !deadline_bounded &&
-        (type == EFS_MSG_INODE_LOOKUP || type == EFS_MSG_INODE_LOOKUP_PATH || type == EFS_MSG_INODE_GETATTR ||
+    const uint64_t request_end = deadline_bounded ? 0 : efs_request_end_ms();
+    const int own_end = !deadline_bounded && (request_end ||
+        type == EFS_MSG_INODE_LOOKUP || type == EFS_MSG_INODE_LOOKUP_PATH || type == EFS_MSG_INODE_GETATTR ||
          type == EFS_MSG_INODE_READLINK ||
          (type == EFS_MSG_XATTR && req_len >= sizeof(struct efs_msg_xattr) &&
           (((const struct efs_msg_xattr *)req)->op == EFS_XATTR_GET ||
            ((const struct efs_msg_xattr *)req)->op == EFS_XATTR_LIST)));
+    const int bound __attribute__((cleanup(rpc_unbind_request_end))) = request_end != 0;
     if (own_end) {
-        efs_wait_scope_enter(&own, efs_wait_now_ms() + EFS_WAIT_B_MS);
+        efs_wait_scope_enter(&own, request_end ? request_end : efs_wait_now_ms() + EFS_WAIT_B_MS);
         deadline_bounded = 1;
     }
+    if (bound)
+        efs_client_rpc_set_deadline_ms(request_end);
     int unheard = 0; /* the last attempt got no reply */
     struct efs_wait w __attribute__((cleanup(efs_wait_done)));
     efs_wait_begin(&w);
@@ -3792,8 +3804,12 @@ int efs_client_rpc_getchunks_fileid(efs_export_id_t export_id, efs_ino_t ino,
      * fixed one, as the other metadata reads do. */
     struct efs_wait_scope own __attribute__((cleanup(efs_wait_scope_leave))) = {0};
     const int own_end = !efs_client_rpc_bounded();
+    const uint64_t request_end = own_end ? efs_request_end_ms() : 0;
+    const int bound __attribute__((cleanup(rpc_unbind_request_end))) = request_end != 0;
     if (own_end)
-        efs_wait_scope_enter(&own, efs_wait_now_ms() + EFS_WAIT_B_MS);
+        efs_wait_scope_enter(&own, request_end ? request_end : efs_wait_now_ms() + EFS_WAIT_B_MS);
+    if (bound)
+        efs_client_rpc_set_deadline_ms(request_end);
     int unheard = 0; /* the last attempt got no reply */
     const int scoped = efs_wait_current() && efs_client_rpc_bounded();
     struct efs_wait w __attribute__((cleanup(efs_wait_done)));

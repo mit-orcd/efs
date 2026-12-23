@@ -20,6 +20,7 @@ typedef void *fuse_req_t;
 struct fuse_file_info { uint64_t fh; int flags; };
 struct fuse_entry_param { uint64_t ino; };
 struct efs_inode { uint64_t ino; };
+#define LL_REQUEST(q) (void)0 /* K465: the request's end is test_k410_setattr_busy.py's */
 static void *t_req;static uint64_t ll_t0;static uint64_t stats_now_ms(void){return 0;}
 struct open_call { fuse_req_t req; };
 static int park;

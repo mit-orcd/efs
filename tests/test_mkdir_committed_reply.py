@@ -27,6 +27,7 @@ static void deep_callback_end(struct deep_callback_sample sample,const char *op,
 typedef uint64_t fuse_ino_t;
 typedef void *fuse_req_t;
 struct fuse_entry_param {struct efs_inode row;};
+#define LL_REQUEST(q) (void)0 /* K465: the request's end is test_k410_setattr_busy.py's */
 static void *t_req;static uint64_t ll_t0;
 static int create_rc,stat_rc,deny,malformed,stats,creates,errors,replies,last_error,held;
 static uint64_t deadline,observed_deadline;

@@ -33,7 +33,7 @@ parts += re.findall(r'^static __thread \w+ rpc_tl_busy\w*;.*\n', rpc, re.M)
 parts += [fn(rpc, p) for p in (
     'static void rpc_busy_answered(', 'static int rpc_type_mutates(',
     'static int rpc_identified(', 'static const char *rpc_req_ident(',
-    'static uint64_t rpc_resolve_ms(', 'static int rpc_send_recv_shard_once(',
+    'static uint64_t rpc_resolve_ms(', 'static void rpc_unbind_request_end(', 'static int rpc_send_recv_shard_once(',
     'static int rpc_resolve_identified(', 'static int rpc_send_recv_shard(',
     'static int rpc_send_recv_owner(', 'static int getattr_exhausted(',
     'int efs_client_rpc_getattr_permissions(', '\nint efs_client_rpc_getattr(',
@@ -49,7 +49,9 @@ handler += [fn(write_c, p) for p in ('static void fuse_call_killed(', '\nvoid fu
 handler += [fn((root / 'src/client/write.c').read_text(), 'static void report_waits_on_epoch(')]
 handler += [fn(lookup_c, 'static int fuse_setattr_held(')]
 # K465: stat()'s handler over the real metadata read.
-handler += [fn((root / 'src/client/efs_fuse/ll_run.c').read_text(), 'void ll_getattr(')]
+ll_run = (root / 'src/client/efs_fuse/ll_run.c').read_text()
+handler += re.findall(r'^#define LL_REQUEST.*\n', ll_run, re.M)
+handler += [fn(ll_run, 'void ll_getattr(')]
 
 code = r'''
 #include "efs/busy_pace.h"

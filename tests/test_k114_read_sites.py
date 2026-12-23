@@ -347,7 +347,7 @@ int main(void){
  sys.exit(0)
 if case=='report':
  print('client read sites: scenario PASS');sys.exit(0)
-fn=cut(r,'int efs_client_rpc_getchunks_fileid(','/* Rare durability cleanup') if case=='getchunks' else cut(r,'static int query_snapshot_rpc(','int efs_client_rpc_query_snapshot(')
+fn=(cut(r,'static void rpc_unbind_request_end(','/* 1 for a directory mutation')+cut(r,'int efs_client_rpc_getchunks_fileid(','/* Rare durability cleanup')) if case=='getchunks' else cut(r,'static int query_snapshot_rpc(','int efs_client_rpc_query_snapshot(')
 code=r'''
 #include "client_internal.h"
 #include "efs/kv_key.h"

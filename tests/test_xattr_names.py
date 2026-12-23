@@ -17,6 +17,7 @@ code=r'''
 #include <string.h>
 typedef uint64_t fuse_ino_t;
 typedef void *fuse_req_t;
+#define LL_REQUEST(q) (void)0 /* K465: the request's end is test_k410_setattr_busy.py's */
 static fuse_req_t t_req;static uint64_t ll_t0;static uint64_t stats_now_ms(void){return 0;}
 static struct {uint64_t export_id;} g_client;
 static int depth,replied=-1,calls,mutations,rpc_rc;

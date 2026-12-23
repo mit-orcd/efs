@@ -339,6 +339,14 @@ void efs_file_stored(efs_ino_t ino);
  * blocking call, a sleep on a condition progress.c made on that clock;
  * until_ms 0 = no limit. Returns 0, ETIMEDOUT or an error. */
 uint64_t efs_wait_now_ms(void);
+
+/* K465: the end of the FUSE request this thread serves, one no-progress budget from the handler's entry, shared by its
+ * metadata calls; 0 outside a request. Not a deadline: a D64 wait or a lock does not read it. Scoped: the leave
+ * restores what the enter found. */
+struct efs_request_end { uint64_t prev; };
+void efs_request_end_enter(struct efs_request_end *r);
+void efs_request_end_leave(struct efs_request_end *r);
+uint64_t efs_request_end_ms(void);
 #ifdef EFS_WAIT_HOOKS
 int efs_wait_sleep(pthread_cond_t *cv, pthread_mutex_t *mu, uint64_t until_ms);
 /* efs_wait_until on any record, for the test's pinned times. */
