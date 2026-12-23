@@ -115,6 +115,7 @@
    },
    "purpose": "driver dry run and the topology-independent live harnesses, once per candidate (D60 Q2: each live harness runs once at its own fixed size, never also at 6 and 9)",
    "host": "any host: pass --work DIR for stores, mounts and logs; the default ports can be moved with --port-base/--private-port-base; RDMA: add --rdma-dev HCA on a host that has one (a topology is a property set, never a host)",
+   "rdma_gates": ["k31-rdma-mount"],
    "gates": [
     "identity",
     "topology",
@@ -308,6 +309,7 @@
    },
    "purpose": "6-member (D48) gate cell on one host: the size-dependent gates only. The live harnesses and the soak start their own private clusters and do not depend on the member count: they run once, in loopback-3",
    "host": "any host: pass --work DIR for stores, mounts and logs; the default ports can be moved with --port-base/--private-port-base; RDMA: add --rdma-dev HCA on a host that has one (a topology is a property set, never a host)",
+   "rdma_gates": ["k31-rdma-mount"],
    "gates": [
     "identity",
     "topology",
@@ -394,6 +396,7 @@
    },
    "purpose": "9-member (D48) gate cell on one host: the size-dependent gates only. The live harnesses and the soak start their own private clusters and do not depend on the member count: they run once, in loopback-3",
    "host": "any host: pass --work DIR for stores, mounts and logs; the default ports can be moved with --port-base/--private-port-base; RDMA: add --rdma-dev HCA on a host that has one (a topology is a property set, never a host)",
+   "rdma_gates": ["k31-rdma-mount"],
    "gates": [
     "identity",
     "topology",

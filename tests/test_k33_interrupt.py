@@ -133,7 +133,7 @@ try:
     c.stop(4)
     c.restart(4, extra_env={'EFS_FAULT_MEMBER_EXIT': 'after-learn'})
     c.wait_log(4, r'raft-host: up raft_id=3 n=5 formed')
-    c.start(6, join=3)
+    c.start(6, join=3, args=('--join-with-member-down',))
     assert interrupted(c, [4, 6], 'after-learn') == 4
     c.wait_log(6, r'raft-host: up raft_id=5 n=6 formed')
     c.restart(4)
@@ -144,8 +144,8 @@ try:
     c.restart(2, extra_env={'EFS_FAULT_MEMBER_EXIT': 'after-members-commit'})
     c.wait_log(2, r'raft-host: up raft_id=1 n=6 formed')
     c.wait_voters([1, 2, 3], lambda i, v: v[0] == (1, 7))
-    c.start(7, join=2)
-    c.start(8, join=5, extra_env={'EFS_FAULT_MEMBER_EXIT': 'before-learn'})
+    c.start(7, join=2, args=('--join-with-member-down',))
+    c.start(8, join=5, extra_env={'EFS_FAULT_MEMBER_EXIT': 'before-learn'}, args=('--join-with-member-down',))
     ended = set()
     while ended != {2, 8}:
         i, rc = c.wait_any_exit([k for k in (2, 7, 8) if k not in ended], 90)
@@ -154,7 +154,7 @@ try:
     c.wait_log(2, r'EFS_FAULT_MEMBER_EXIT at after-members-commit')
     c.wait_log(8, r'EFS_FAULT_MEMBER_EXIT at before-learn')
     c.restart(2)
-    c.start(8, join=5)
+    c.start(8, join=5, args=('--join-with-member-down',))
     for i in (7, 8):
         c.wait_log(i, r'raft-host: up raft_id=\d+ n=[78] formed', timeout=90)
     assert sorted((c.node_id(7), c.node_id(8))) == [7, 8]

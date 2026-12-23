@@ -17,9 +17,10 @@ pass silently.
 """
 # Python tests the recipe does not run, each with its reason.
 NOT_WIRED = {
+    'tests/test_k498_lost_member.py': 'K495 walk, by hand: green since K475 (status says DEGRADED for a listed down member); nothing asserts a way back to three copies',
+    'tests/test_k386_multi8_bound.py': 'K386 red-before of alpha 1.1 (D159): multi8 with its 8 s bound (four writers, or `two`), RED under load; by hand, the gate keeps test_k122_same_chunk.py multi8 without a time bound',
     'tests/test_k458_memo_stat.py': 'K458 mounted case, run by hand with two mounts',
     'tests/test_k42_busy_budget.py': 'K42 owed cell (one shard append cleanup held BUSY through the 20 s budget): three daemons and FUSE, EFS_FAULTS build, about 45 s; to be placed by budget later, by hand: make -j4 all tests/faults/efsd then EFS_STORE_ROOT=<run> TMPDIR=<run>/tmp python3 tests/test_k42_busy_budget.py',
-    'tests/k31_rdma_mount_cell.py': 'needs hardware RDMA on two hosts; run by hand in the release gate RDMA step with the k05 groups: mount-mode forking (client.sh without -f) on two mounts, then python3 tests/k31_rdma_mount_cell.py MOUNT MOUNT2 --run-tag TAG',
     'tests/test_k001_mounted_forced_stop.py': 'K001 mounted cell (SIGTERM to efsd exit within 55 s, forced stop reported rc 3, the load and the stores intact; arm --reporter-blocked for the report bound): needs EFS_FAULTS daemons and a FUSE mount, about 1-2 min per run; run by hand on a mount host: python3 tests/test_k001_mounted_forced_stop.py [--reporter-blocked]',
     'tests/test_k403_takeback.py': 'K403 take-back guard (shared, fill and control arms; three daemons and FUSE, node 3 at 4 MiB, about 1 min per arm): by hand: EFS_STORE_ROOT=<run dir> TMPDIR=<run dir> python3 tests/test_k403_takeback.py [shared|fill|control]; green on the branch',
     'tests/test_k217_set_cells.py': 'K217 given-up set cells, rewrite case included (three daemons and FUSE, fullwait-client): by hand: EFS_STORE_ROOT=<run dir> TMPDIR=<run dir> python3 tests/test_k217_set_cells.py; no budgets row yet',

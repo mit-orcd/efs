@@ -269,7 +269,39 @@ static int path_exists(const char *dir, const char *name)
     char p[4200];
     struct stat st;
     snprintf(p, sizeof(p), "%s/%s", dir, name);
-    return lstat(p, &st) == 0;
+    if (!lstat(p, &st))
+        return 1;
+    return errno == ENOENT || errno == ENOTDIR ? 0 : -errno; /* K498: a failed probe is never "absent" */
+}
+
+int member_store_lost_identity(const char *dir, char *err, size_t errlen)
+{
+    int boot = path_exists(dir, "boot.bin"), kv = path_exists(dir, "kv"), log = path_exists(dir, "log");
+    int bad = boot < 0 ? boot : kv < 0 ? kv : log < 0 ? log : 0;
+    if (bad) {
+        ms_err(err, errlen, "%s: %s", dir, strerror(-bad));
+        return EFS_ERR_IO;
+    }
+    if (boot) {
+        char p[4200];
+        uint8_t b[EFS_BOOT_FILE_LEN + 1];
+        uint64_t counter = 1;
+        size_t bgot = 0;
+        snprintf(p, sizeof(p), "%s/boot.bin", dir);
+        if (read_small(p, b, EFS_BOOT_FILE_LEN, &bgot) != EFS_OK ||
+            member_store_boot_decode(b, bgot, &counter) != EFS_OK || counter) {
+            ms_err(err, errlen, "store %s has a boot counter but no member identity (it "
+                   "started before and lost identity.bin, or its boot counter is "
+                   "unreadable); format it fresh", dir);
+            return EFS_ERR_UNSUPPORTED;
+        }
+    }
+    if (kv || log) {
+        ms_err(err, errlen, "store %s holds Raft/KV data without a member identity "
+               "(another build's format); format it fresh", dir);
+        return EFS_ERR_UNSUPPORTED;
+    }
+    return EFS_OK;
 }
 
 #if EFS_FAULTS
@@ -341,25 +373,10 @@ int member_store_open(struct member_store *ms, const char *dir, int seed, const 
     snprintf(p, sizeof(p), "%s/identity.bin", dir);
     rc = read_small(p, buf, EFS_IDENTITY_FILE_LEN, &got);
     if (rc == EFS_ERR_NOT_FOUND) {
-        if (path_exists(dir, "boot.bin")) {
-            uint8_t b[EFS_BOOT_FILE_LEN + 1];
-            uint64_t counter = 1;
-            size_t bgot = 0;
-            snprintf(p, sizeof(p), "%s/boot.bin", dir);
-            if (read_small(p, b, EFS_BOOT_FILE_LEN, &bgot) != EFS_OK ||
-                member_store_boot_decode(b, bgot, &counter) != EFS_OK || counter) {
-                ms_err(err, errlen, "store %s has a boot counter but no member identity (it "
-                       "started before and lost identity.bin, or its boot counter is "
-                       "unreadable); format it fresh", dir);
-                member_store_close(ms);
-                return EFS_ERR_UNSUPPORTED;
-            }
-        }
-        if (path_exists(dir, "kv") || path_exists(dir, "log")) {
-            ms_err(err, errlen, "store %s holds Raft/KV data without a member identity "
-                   "(another build's format); format it fresh", dir);
+        rc = member_store_lost_identity(dir, err, errlen);
+        if (rc != EFS_OK) {
             member_store_close(ms);
-            return EFS_ERR_UNSUPPORTED;
+            return rc;
         }
         if (seed && (!addr || !*addr || strlen(addr) > EFS_MEMBER_ADDR_MAX || !port)) {
             ms_err(err, errlen, "store %s: a new cluster needs this node's ADDR:PORT", dir);
@@ -395,10 +412,28 @@ int member_store_open(struct member_store *ms, const char *dir, int seed, const 
         ms->created = 1;
         return EFS_OK;
     }
+    if (rc != EFS_OK) {
+        ms_err(err, errlen, "%s: %s", p, strerror(errno));
+        member_store_close(ms);
+        return rc;
+    }
     rc = member_store_identity_decode(buf, got, ms, err, errlen);
     if (rc != EFS_OK)
         member_store_close(ms);
     return rc;
+}
+
+int member_store_recorded_state(const char *dir)
+{
+    char p[4200], err[256];
+    uint8_t buf[EFS_IDENTITY_FILE_LEN + 1];
+    size_t got = 0;
+    struct member_store ms = {0};
+    if ((size_t)snprintf(p, sizeof(p), "%s/identity.bin", dir) >= sizeof(p) ||
+        read_small(p, buf, EFS_IDENTITY_FILE_LEN, &got) != EFS_OK ||
+        member_store_identity_decode(buf, got, &ms, err, sizeof(err)) != EFS_OK)
+        return -1;
+    return (int)ms.state;
 }
 
 int member_store_boot(struct member_store *ms, uint64_t fresh, uint64_t *incarnation,

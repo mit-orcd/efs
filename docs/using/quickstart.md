@@ -29,12 +29,13 @@ Run from the built checkout, in the same shell throughout:
 ```bash
 export EFS_TRANSPORT=tcp
 EFS_DEMO_ROOT=$(mktemp -d "${EFS_DEMO_DIR:-$HOME}/efs-demo.XXXXXX")
+./scripts/server.sh init 127.0.0.1:17432 "$EFS_DEMO_ROOT/s1"
 ./scripts/server.sh 127.0.0.1:17432 "$EFS_DEMO_ROOT/s1"
 ./scripts/server.sh 127.0.0.1:17433 "$EFS_DEMO_ROOT/s2" 127.0.0.1:17432
 ./scripts/server.sh 127.0.0.1:17434 "$EFS_DEMO_ROOT/s3" 127.0.0.1:17432
 ```
 
-The first server creates the cluster; the others join it. It forms
+`init` creates the cluster, once; the others join the first server. It forms
 automatically when all three are present—no cluster file or node IDs to set.
 The second server may warn that no join success has been logged yet; it is
 waiting for the third. Logs are under `$EFS_DEMO_ROOT/s*/log/efsd.log`.

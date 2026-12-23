@@ -133,6 +133,8 @@ class Cluster:
             cmd = [str(self.source / 'efsd'), '--join', f'127.0.0.1:{self.base}', '--listen', ep, store]
             self.joined.add(i)
         else:
+            if not os.path.exists(os.path.join(os.path.realpath(self.roots(i)[0]), 'mdraft', 'identity.bin')):  # once per cluster
+                subprocess.run([str(self.source / 'efsd'), '--init-cluster', ep, store], check=True)
             cmd = [str(self.source / 'efsd'), ep, store]
         cmd += ['--discovery-port', '0'] + self.extra
         log = open(self.work / f'n{i+1}.log', 'ab'); self.logs.append(log)

@@ -84,7 +84,7 @@ try:
     # connection without a reply and logs the refusal, as for every other one.
     import socket, struct
     with socket.create_connection((HOST, c.ports[1]), timeout=5) as s:
-        s.sendall(struct.pack('!IB', 17, 165) + struct.pack('@4sIQ', b'EFSP', 26, 0))
+        s.sendall(struct.pack('!IB', 17, 165) + struct.pack('@4sIQ', b'EFSP', 27, 0))
         got = b''
         while len(got) < 13:  # 4-byte length, type 166, rc and served version
             chunk = s.recv(13 - len(got))
@@ -126,8 +126,10 @@ try:
 
     # 6. A second daemon on node 3's metadata store (its data root is
     # elsewhere, so the storage-root lock does not stop it first) is
-    # refused by the member store's owner lock.
+    # refused by the member store's owner lock. The other root is a marked
+    # one: an unmarked one beside a formed member is refused earlier (K494).
     (c.dir / 'other').mkdir()
+    shutil.copy(c.dir / 'n3' / '.efs-engine', c.dir / 'other')
     p = subprocess.run([str(EFSD), '--join', c.ep(1), '--listen', c.ep(4), str(c.dir / 'other'),
                         '--meta-storage', str(c.dir / 'n3'), '--quota', '1G',
                         '--discovery-port', '0'], capture_output=True, text=True, env=env,

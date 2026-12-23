@@ -489,8 +489,10 @@ struct efs_msg_pack_compact_reply {
  * 12 = the append reply carries a starved-listener bit, byte 3 bit 2 (K106): an older member refuses the byte at decode;
  * 13 = a lock request carries the mount's request order, a lock record stores it (K226);
  * 14 = explicit termination attestation for a fenced UUID and epoch (K236);
- * 24 = the writer-view reply's fence history carries complete_from (K208). */
-#define EFS_PROTOCOL_VERSION 26u /* K363: fragment checksums are 8 bytes; K372: retained abandon (185/186); shared with times-fix and K398 */
+ * 24 = the writer-view reply's fence history carries complete_from (K208);
+ * 26 = fragment checksums are 8 bytes (K363); retained abandon, 185/186 (K372); shared with times-fix and K398;
+ * 27 = the raft status carries young, log_floor, match_age and image (K475). */
+#define EFS_PROTOCOL_VERSION 27u /* K475; the number is shared with K398 */
 /* features bit: the declaring end is a daemon (peer_pool.c); a client declares 0. */
 #define EFS_HELLO_F_SERVER 1ull
 struct efs_msg_client_hello { uint8_t magic[4]; uint32_t version; uint64_t features; };
@@ -781,6 +783,8 @@ struct efs_msg_raft_mkfs_reply {
 /* Per-peer replication progress in raft-status (efs_raft_peer_progress).
  * Ages are Raft ticks (5 ms); UINT64_MAX = never. */
 #define EFS_RAFT_STATUS_PEERS EFS_MAX_NODES /* == EFS_RAFT_MAX_PEERS (raft.h) */
+/* K475: a voter whose ack_age reaches this (or is never) is silent to its leader. */
+#define EFS_RAFT_SILENT_TICKS 400u
 struct efs_raft_peer_status {
     uint64_t next_index, match_index;
     uint64_t inflight, inflight_end;
@@ -789,6 +793,8 @@ struct efs_raft_peer_status {
     uint64_t rejects, reject_hint;
     uint64_t busy;      /* K22: busy refusals/advisories from this peer */
     uint64_t busy_hold; /* K22: 1 while entries are withheld from it */
+    uint64_t match_age; /* K475: ticks without progress while lacking entries; UINT64_MAX when it lacks none */
+    uint64_t image;     /* K475: 1 needs an image, 2 receiving one, 3 importing it, 0 none of these */
 };
 
 struct efs_raft_group_status {
@@ -799,7 +805,8 @@ struct efs_raft_group_status {
     int32_t leader;  /* peer id, -1 unknown */
     uint32_t voters; /* committed voting-set bitmask (app_old) */
     uint8_t retired; /* K33: not a target voter; never campaigns or serves */
-    uint8_t pad2[3];
+    uint8_t young;   /* K475: the leader began under 2 s ago: an unanswered voter is not yet known */
+    uint8_t pad2[2];
     uint64_t term;
     uint64_t commit_index;
     uint64_t applied_index;
@@ -809,6 +816,7 @@ struct efs_raft_group_status {
     uint64_t last_log_index;
     uint64_t last_log_term;
     uint64_t snap_index;
+    uint64_t log_floor; /* K475: first index this replica's log still holds */
     uint64_t rejects_sent;
     uint64_t proto_drops;
     uint32_t npeers;
