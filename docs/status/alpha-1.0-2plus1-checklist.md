@@ -617,8 +617,9 @@ Historical October 22 legend (retained):
 | K491 | after a write that was given up, a new write() to the same file can be dropped, and the next fsync() returns 0 | client, lost data without an error | OPEN | yes | [K491](k/K491.md) |
 | K492 | every file or name that is removed leaves small records in the metadata store for good | metadata leak | OPEN | no | [K492](k/K492.md) |
 | K493 | after a drive's mount goes away under a running efsd, new data is written to the system disk and acknowledged | durability | OPEN | no | [K493](k/K493.md) |
+| K494 | a server whose storage directories are all empty after a boot starts as the same member with an empty store, if its metadata is on another disk | durability | OPEN | no | [K494](k/K494.md) |
 
-Current counts: 44 FIXED / 248 VERIFIED / 27 VERIFY / 17 CLOSED / 9 DECIDED / 148 OPEN (493 rows).
+Current counts: 44 FIXED / 248 VERIFIED / 27 VERIFY / 17 CLOSED / 9 DECIDED / 149 OPEN (494 rows).
 <!-- K-REGISTER:END -->
 
 
