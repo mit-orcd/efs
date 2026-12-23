@@ -852,7 +852,9 @@ static int g_join_member_down; /* --join-with-member-down */
 /* K498: before a new store says HELLO, every member the cluster lists answers, unless --join-with-member-down: a
  * member that does not answer cannot be replaced or removed, and the newcomer does not take its place. A listed member
  * may simply not be serving yet (a parallel first start), so the caller waits. 0 they all answer (or the cluster is
- * still forming), 1 some do not (named in who), -1 the contact did not answer. Answering is the reply to the
+ * still forming, or this store is listed: it was let in already), 1 some do not (named in who), -1 the contact did not
+ * answer. Asked only until the first HELLO: a joiner that waited after it would wait for joiners waiting for it.
+ * Answering is the reply to the
  * declaration, within the connect bound (EFS_CONNECT_TIMEOUT_SEC, 2 s, per member): a dead host or process and a
  * frozen one are seen, a member whose drive hangs while it still replies is not. */
 static int join_members_silent(struct efsd_server *s, const char *host, uint16_t port, char *who, size_t len_who,
@@ -872,9 +874,14 @@ static int join_members_silent(struct efsd_server *s, const char *host, uint16_t
     free(payload);
     efs_conn_destroy(c);
     size_t used = 0;
+    for (uint32_t i = 0; rc == EFS_OK && i < m->count; i++)
+        if (m->m[i].token == s->mstore.token) {
+            free(m);
+            return 0;
+        }
     for (uint32_t i = 0; rc == EFS_OK && i < m->count; i++) {
         const struct efs_member *p = &m->m[i];
-        if (p->token == s->mstore.token || (p->port == s->port && !strcmp(p->addr, s->addr)))
+        if (p->port == s->port && !strcmp(p->addr, s->addr))
             continue;
         struct efs_conn *pc = server_peer_conn_new(p->addr, p->port);
         if (pc) {
@@ -909,6 +916,7 @@ static int join_as_new(struct efsd_server *s, const char *seed_host, uint16_t se
     uint64_t noted_ms = 0;
     time_t last_note = 0;
     char waiting[1024] = ""; /* the members a waiting join last named */
+    int asked = 0;           /* every listed member answered once: HELLO may go */
     if (!startup_begin_running(s))
         return 2; /* operator cancelled the join */
     while (__atomic_load_n(&s->running, __ATOMIC_ACQUIRE)) {
@@ -966,7 +974,10 @@ static int join_as_new(struct efsd_server *s, const char *seed_host, uint16_t se
         }
         char silent[1024];
         uint64_t cluster = 0;
-        int seen = g_join_member_down ? 0 : join_members_silent(s, host, port, silent, sizeof(silent), &cluster);
+        int seen = g_join_member_down || asked ? 0 :
+                   join_members_silent(s, host, port, silent, sizeof(silent), &cluster);
+        if (!seen)
+            asked = 1;
         if (seen > 0) {
             if (strcmp(silent, waiting)) { /* said when the set changes */
                 snprintf(waiting, sizeof(waiting), "%s", silent);

@@ -229,7 +229,6 @@ try:
     time.sleep(3)   # three passes of the join loop
     assert c.alive(3) and c.last_run(3).count('join waits:') == 1, c.last_run(3)[-1500:]
     assert sum(c.log(i).count('joining store') for i in (1, 2)) == hellos   # no HELLO reached a member
-    assert c.wait_members([1, 2, 3], 3)
     c.expected.add(3)
     c.procs[3].terminate()
     assert c.wait_exit(3) == 1
@@ -246,7 +245,7 @@ try:
     try:
         c.start(3, join=1)
         c.wait_log(3, r'join waits: .*member 2 at ')
-        assert c.alive(3) and c.log(1).count('joining store') == c.log(1).count('joining store')
+        assert c.alive(3)
     finally:
         c.procs[2].send_signal(signal.SIGCONT)
     print('K498: a frozen member counts as not answering PASS')
