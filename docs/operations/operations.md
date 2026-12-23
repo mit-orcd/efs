@@ -209,6 +209,26 @@ case leave `mdraft/` alone.
 A store that started before and lost `identity.bin`, or a wiped store at a
 member's endpoint, is refused.
 
+### A member whose store is lost
+
+This version cannot repair it. There is no rebuild onto another member and no
+command that removes a member from the list (K498, measured Dec 23 on three
+members, `scripts/evidence/k498/lost_store.py`). With one member's store gone,
+the two others serve every file and take new writes. Its old address is
+refused (`can never be a member`).
+
+A new store can join at a new address, but it repairs nothing:
+
+- the lost member's copies are not rebuilt onto it (none in 120 s);
+- the lost member stays listed, and stays a voter of both metadata groups, one
+  of which the new member also joins;
+- `status` says `DEGRADED` for the down member, and still reports
+  `Degraded chunks: 0` and `Protection: full` although one copy of the old
+  files is gone;
+- losing one more member stops the cluster, and now that includes the new one:
+  with three members there were two whose loss stopped it, after the join there
+  are three.
+
 Membership is always persisted (`--no-persist` was removed, D42; efsd
 refuses it).
 
