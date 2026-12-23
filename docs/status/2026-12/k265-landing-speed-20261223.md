@@ -84,6 +84,37 @@ by more than devel's spread (highest minus lowest). In the mixed cell each of th
 Beside each rate: fragment GETs per GiB, and read-cache lookups counted by a temporary patch in both builds
 (scripts/evidence/k265/count_cache.py): a read's own look (hit, miss) and a fetch job's look (hit, miss).
 
+### Result of the random and mixed cells: no cell slower by the rule
+
+Run 18:57 to 19:45 UTC on client node9900 (mlx5_0), members fcstor007, 008, 010, 011 (mlx5_2), held alone, RDMA over
+InfiniBand, buffered, stores /data1/02-07/k265c-1223. The members run devel's `efsd` in every arm; the two builds are
+the client (`efs-fuse` `389462785f8e5787` devel, `0c764bd811da1e56` fix). Ten alternating pairs in every cell. GiB/s,
+median (lowest to highest); "fix higher" counts pairs.
+
+| cell (block, readers) | devel | fix | median | fix higher | GETs/GiB devel / fix |
+|---|---|---|---|---|---|
+| cold 128 KiB, 8 | 0.867 (0.839-0.872) | 1.296 (1.267-1.309) | +49.5 % | 10/10 | 268,099 / 156,150 |
+| cold 128 KiB, 32 | 1.939 (1.885-2.029) | 2.155 (2.075-2.282) | +11.1 % | 10/10 | 102,528 / 91,918 |
+| cold 4 KiB, 8 | 0.0731 (0.0723-0.0735) | 0.0721 (0.0714-0.0727) | -1.2 % | **0/10** | 519,544 / 519,468 |
+| cold 4 KiB, 32 | 0.159 (0.155-0.161) | 0.159 (0.158-0.160) | +0.2 % | 5/10 | 519,482 / 519,466 |
+| hot 128 KiB, 8 | 4.65 (4.43-4.75) | 4.63 (4.41-4.69) | -0.5 % | 3/10 | 4 / 4 |
+| hot 128 KiB, 32 | 8.42 (8.32-8.63) | 8.45 (8.40-8.58) | +0.4 % | 8/10 | 2 / 2 |
+| hot 4 KiB, 8 | 0.164 (0.163-0.170) | 0.165 (0.162-0.168) | +0.3 % | 2/10 | 319 / 327 |
+| hot 4 KiB, 32 | 0.275 (0.268-0.280) | 0.275 (0.269-0.280) | 0.0 % | 5/10 | 109 / 109 |
+| mixed: random hot 128 KiB | 1.34 (1.32-1.38) | 1.65 (1.59-1.69) | +23.3 % | 10/10 | 35,283 / 22,201 (both loads) |
+| mixed: sequential 1 MiB | 3.81 (3.54-3.84) | 6.24 (5.81-6.41) | +63.8 % | 10/10 | |
+
+- **Cold 4 KiB with 8 readers** is lower in every pair, by about 1 %. The rule does not count it (median difference
+  0.0010 GiB/s, devel's spread 0.0012); it is a consistent small difference, not explained here.
+- **Disturbed round:** round 10. Session K378 ran a 16-job gcc build on member fcstor007 for about 8 s until
+  19:44:17 UTC. The arms have no timestamps of their own; from the output file's write times (about 16 s an arm) the
+  build fell in h4-32 and next to mix. Both pairs of round 10 were run again on the same hosts at 19:46 UTC (new
+  cluster, both builds) and the repeats are in the table. Replaced values, devel / fix: h4-32 0.2717 / 0.2689
+  (repeat 0.2782 / 0.2803); mix random 1.29 / 1.63 (1.34 / 1.67), sequential 3.49 / 6.08 (3.83 / 6.25).
+- Raw data: `~/orcd/scratch/efs/909a0cd24c54-k265c/` on ORCD, `cells1/runs.jsonl` (sha256 `1cbb5c43b4f05148`) and
+  `rep10/runs.jsonl` (`e26a49f6150eb8d4`). Reproduce: `scripts/evidence/k265/cells.sh`; the repeat is
+  `ROUNDS=1 CELLS="h4-32 mix" OUTNAME=rep10`. The holds are released; stores are kept.
+
 ## Lists on the rebased fix (Dec 23)
 
 Head aea9087462ac (claude/fix-k265-rebased) against base de97431ac70a, node9900, run dir
