@@ -4616,10 +4616,10 @@ static int rpc_send_recv_dual_once(uint8_t type, const void *req, uint32_t req_l
         if (!conn || efs_conn_send_msg(conn, type, req, req_len) != 0) {
             /* A failed dial sent no copy: it leaves the count as it was. */
             int again = conn && nid == lost;
-            if (conn)
+            if (conn) {
                 lost = nid;
-            if (conn)
                 efs_client_conn_drop(nid, conn);
+            }
             if (deadline_bounded || attempt + 1 < 16) {
                 /* A redirect is only a routing hint. If its endpoint is
                  * lost, every command (including MKDIR) must try another

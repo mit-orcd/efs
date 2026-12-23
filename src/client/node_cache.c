@@ -1172,7 +1172,6 @@ dial: ;
     }
 }
 
-/* conn_wait: 0 no wait, 1 an owner waits for a reply, CONN_WAIT_CUT a verdict shut the conn down. */
 /* K497: a wait verdict shut this conn down, so its failed receive says nothing about the member's end of it. */
 int efs_client_conn_was_cut(efs_node_id_t node_id, struct efs_conn *conn)
 {
@@ -1186,6 +1185,7 @@ int efs_client_conn_was_cut(efs_node_id_t node_id, struct efs_conn *conn)
     return cut;
 }
 
+/* conn_wait: 0 no wait, 1 an owner waits for a reply, CONN_WAIT_CUT a verdict shut the conn down. */
 void efs_client_conn_release(efs_node_id_t node_id, struct efs_conn *conn)
 {
     int idx = node_index_for_id(node_id);
