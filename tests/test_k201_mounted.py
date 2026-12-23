@@ -409,9 +409,12 @@ try:
         assert got == want and not give.exists(), (how, 'after the give-up', got)
         released = [result(os.fstat, x) for x in (gone, late)]
         assert released == ['EBADF'] * 2, (how, 'close() returned EIO', released)
-        drops = re.findall(rf'report-drop ino={ino} lost={lost} chunks=(\d+) bytes=(\d+) kept=(\d+)', w.text())
-        total = tuple(sum(int(d[i]) for d in drops) for i in range(3))
-        assert total == (end - 1, (end - 1) * BLK, 0), (how, 'the whole write() discarded, none cached', drops)
+        # Every line: a chunk whose PUT was in flight is dropped by a later REPORT, after the lost byte ended (lost=-1).
+        # A member without a cache entry is counted and has no bytes; the contents are compared below.
+        drops = re.findall(rf'report-drop ino={ino} lost=(-?\d+) chunks=(\d+) bytes=(\d+) kept=(\d+)', w.text())
+        total = tuple(sum(int(d[i]) for d in drops) for i in range(1, 4))
+        assert drops and drops[0][0] == str(lost) and total[0] == end - 1 and total[1] <= (end - 1) * BLK \
+            and total[2] == 0, (how, 'the whole write() discarded, none cached', drops)
         stored = old[:head * BLK]
         stored = TAIL + stored[len(TAIL):]  # that pwrite() stored, and the close() after it published it
         # on the writer through a descriptor already open: closing one more would be one more EIO

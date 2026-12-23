@@ -32,7 +32,7 @@ def swap(text, old, new):
     return text.replace(old, new)
 
 
-code = k38['code'].split('static void reset(void)')[0]
+code = '#define OWN_REAL_ALLOC\n' + k38['code'].split('static void reset(void)')[0]
 code = swap(code, 'void *efs_buf_alloc(uint32_t len){return malloc(len);}\nvoid efs_buf_free(void *p,uint32_t len){(void)len;free(p);}\n'
             'void *efs_buf_alloc_result(uint32_t len,int *rc){void *p=malloc(len);*rc=p?EFS_OK:EFS_ERR_NOMEM;return p;}\n', r'''
 static int fail_malloc;

@@ -159,6 +159,8 @@ TEST_SRCS += tests/test_iostats_snapshot.c
 TEST_SRCS += tests/test_k393_clock_writer.c tests/test_k393_clock_peer.c
 TEST_BINS += tests/test_iostats_snapshot
 TEST_BINS += tests/test_k393_clock_writer tests/test_k393_clock_peer
+TEST_SRCS += tests/test_k462_drive_spread.c
+TEST_BINS += tests/test_k462_drive_spread
 TEST_SRCS += tests/test_tcp_counts.c
 TEST_BINS += tests/test_tcp_counts
 TEST_SRCS += tests/test_tcp_recv_timeout.c
@@ -187,10 +189,10 @@ TEST_BINS += tests/test_kv_reader_gate
 TEST_BINS += tests/test_k005_unregistered_units
 TEST_SRCS += tests/test_append_interleave.c
 TEST_BINS += tests/test_append_interleave
-TEST_SRCS += tests/test_crc32.c tests/test_kv_seg_stdio.c tests/test_kv_compact_manifest_view.c tests/test_kv_snap_import.c tests/test_kv_manifest_order.c tests/test_kv_fold_reopen.c tests/test_kv_manifest_open.c tests/test_kv_seg_open_errno.c
+TEST_SRCS += tests/test_crc32.c tests/test_kv_seg_stdio.c tests/test_kv_compact_manifest_view.c tests/test_kv_snap_import.c tests/test_kv_manifest_order.c tests/test_kv_fold_reopen.c tests/test_kv_manifest_open.c tests/test_kv_seg_open_errno.c tests/test_k503_export_memory.c tests/test_k503_merge.c
 TEST_SRCS += tests/test_wb_interface.c tests/test_open_interface.c tests/test_find_res_interface.c tests/test_put_window_interface.c tests/test_group_view.c tests/test_read_proof.c tests/test_append_queue.c
 TEST_BINS += tests/test_wb_interface tests/test_open_interface tests/test_find_res_interface tests/test_put_window_interface tests/test_group_view tests/test_read_proof tests/test_append_queue
-TEST_BINS += tests/test_crc32 tests/test_kv_seg_stdio tests/test_kv_compact_manifest_view tests/test_kv_snap_import tests/test_kv_manifest_order tests/test_kv_fold_reopen tests/test_kv_manifest_open tests/test_kv_seg_open_errno
+TEST_BINS += tests/test_crc32 tests/test_kv_seg_stdio tests/test_kv_compact_manifest_view tests/test_kv_snap_import tests/test_kv_manifest_order tests/test_kv_fold_reopen tests/test_kv_manifest_open tests/test_kv_seg_open_errno tests/test_k503_export_memory tests/test_k503_merge
 TEST_BINS += tests/test_snap_import_host tests/test_snap_import_pump
 TEST_BINS += tests/test_k176_full_verdict
 
@@ -289,6 +291,7 @@ test-report-pressure:
 	python3 tests/test_report_pressure.py
 	python3 tests/test_k171_report_wait.py
 	python3 tests/test_k171_setattr_wait.py
+	python3 tests/test_k410_setattr_busy.py
 	python3 tests/test_k171_fixture_barrier.py
 	python3 tests/test_report_resolved_retry.py
 	python3 tests/test_k171_held_unit_deadline.py
@@ -523,6 +526,13 @@ test-stop-control:
 test-wb-runtime:
 	python3 tests/test_wb_runtime.py
 	python3 tests/test_k403_discard_unit.py
+	python3 tests/test_k474_uncond_rule.py
+	python3 tests/test_k474_base_lost_unit.py
+	python3 tests/test_k474_race_unit.py
+	python3 tests/test_k474_model_unit.py
+	python3 tests/test_k474_nomem_unit.py
+	python3 tests/test_k474_bound_unit.py
+	python3 tests/test_k485_unreported_base.py
 	python3 tests/test_k459_late_write_unit.py
 	python3 tests/test_k459_lost_end_unit.py
 	python3 tests/test_k459_inval_unit.py
@@ -545,6 +555,7 @@ test-wb-runtime:
 	python3 tests/test_inode_writer_view_budget.py
 	python3 tests/test_readdir_reply_boundary.py
 	python3 tests/test_u4_readdir_retry.py
+	python3 tests/test_k488_surrender_cut.py
 	python3 tests/test_u4_setattr_receipt.py
 	python3 tests/test_u4_xattr_receipt.py
 	python3 tests/test_u4_hold_receipt.py
@@ -989,6 +1000,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_pressure_contention.py
 	python3 tests/test_pressure_wait_budget.py
 	python3 tests/test_k396_wait_clock.py
+	python3 tests/test_k396_flush_room.py
 	python3 tests/test_pressure_notifications.py
 	python3 tests/test_k171_buffer_admission.py
 	python3 tests/test_pressure_signals.py
@@ -1125,6 +1137,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	./tests/test_store_gc unlimited
 	./tests/test_k340_first_write
 	./tests/test_k393_why
+	./tests/test_k462_drive_spread
 	./tests/test_k393_clock_writer
 	./tests/test_k393_clock_peer
 	./tests/test_iostats_snapshot
@@ -1270,6 +1283,8 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	./tests/test_kv_manifest_order
 	./tests/test_kv_manifest_open
 	./tests/test_kv_seg_open_errno
+	./tests/test_k503_export_memory
+	./tests/test_k503_merge
 	./tests/test_kv_fold_reopen
 	./tests/test_pack_validate_once
 	./tests/test_kv_reader_gate
@@ -1421,6 +1436,9 @@ tests/test_ba_delete_accounting: tests/test_ba_delete_accounting.c src/server/st
 
 tests/test_ba_upload_retire: tests/test_ba_upload_retire.c tests/test_reclaim.c src/server/store.c src/server/store_nvme.c src/server/put_upload.c src/server/put_fence.c src/server/reclaim.c src/server/segment_store.c src/server/thread.c src/bench/writer.o src/bench/storage_roots.o src/bench/iostats.o $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< src/server/thread.c src/bench/writer.o src/bench/storage_roots.o src/bench/iostats.o $(LIB) $(LDFLAGS)
+
+tests/test_k462_drive_spread: tests/test_k462_drive_spread.c src/server/server_internal.h
+	$(CC) $(CFLAGS) $(INCLUDES) -Isrc/server -o $@ $<
 
 tests/test_k393_why: tests/test_k393_why.c src/client/degraded_reason.c src/client/degraded_reason.h
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $<
@@ -1671,6 +1689,14 @@ src/meta/query_catalog.o src/meta/query_disk.o tests/test_query_disk_io: src/met
 tests/test_kv_manifest_open: tests/test_kv_manifest_open.c src/kv/kv_lsm.c src/kv/kv_lsm_internal.h $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< $(LIB) $(LDFLAGS)
 
+tests/test_k503_merge: tests/test_k503_merge.c $(LIB)
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< $(LIB) $(LDFLAGS)
+
+# K503: counts every allocation of one image export; includes src/kv/kv_lsm.c to build the view.
+tests/test_k503_export_memory: override LDFLAGS += -Wl,--wrap=malloc -Wl,--wrap=calloc -Wl,--wrap=realloc -Wl,--wrap=strdup -Wl,--wrap=free
+tests/test_k503_export_memory: tests/test_k503_export_memory.c src/kv/kv_lsm.c src/kv/kv_lsm_internal.h $(LIB)
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< $(LIB) $(LDFLAGS)
+
 tests/test_kv_seg_open_errno: tests/test_kv_seg_open_errno.c src/kv/kv_lsm_internal.h $(LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< $(LIB) $(LDFLAGS)
 
@@ -1841,7 +1867,8 @@ k122-retained-cleanup-check: efsd efs-fuse efs-mgmt tests/faults/efsd tests/faul
 	python3 tests/test_k122_retained_cleanup.py
 	K122_RETAINED_CASE=free python3 tests/test_k122_retained.py
 
-test-long: all $(TEST_SPECIAL_BINS) test-fault-units
+test-long: all $(TEST_SPECIAL_BINS) test-fault-units tests/test_k503_export_memory
+	./tests/test_k503_export_memory late
 	python3 tests/test_put_quota_reclaim.py
 	python3 tests/test_k176_full_store.py
 	python3 tests/test_k423_burst_space.py
@@ -1852,6 +1879,7 @@ test-long: all $(TEST_SPECIAL_BINS) test-fault-units
 	python3 tests/test_k201_mounted.py window tail
 	python3 tests/test_k403_write_latch.py
 	python3 tests/test_k403_cells.py
+	python3 tests/test_k474_base_lost.py
 	python3 tests/test_k190_unmount_hold.py
 	python3 tests/test_k190_size_past_refused.py killed-units killed-single killed-sparse inside-units inside-single extend-units shrunk-single resend-units resend-single over-units over-single shared
 	python3 tests/test_k190_size_past_refused.py dead-single
@@ -2040,6 +2068,7 @@ test-long: all $(TEST_SPECIAL_BINS) test-fault-units
 	python3 tests/test_k209_late_prepare.py
 	python3 tests/test_k109_stalled_member_unmount.py
 	python3 tests/test_k106_accept_starved.py handover
+	python3 tests/test_efsd_cap_refusals.py
 	python3 tests/test_k38_shared_chunk_pressure.py --clients 1 --writers 48
 	python3 tests/test_stop_progress.py
 	python3 tests/test_operator_workflows.py

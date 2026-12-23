@@ -29,6 +29,41 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+## D195 (Dec 23, 2026): a save asks a busy server once more, then accepts two copies
+
+The user, typed in the coordinator's session: "yes & yes", the second yes to the question whether a save should ask a busy server once more and then accept two copies until the third is rebuilt ([K509](k/K509.md), form C). It holds where one server acknowledged, one answers BUSY, one does not answer and another is free. The busy server is asked again on the same ticket; on a second BUSY its slot moves to the free one. If the second question gets no answer the call ends in EIO as today. 1.2.
+
+## D194 (Dec 23, 2026): K508 moves to 1.2
+
+The user, typed in the coordinator's session: "yes, move to 1.2", after the coordinator's report that [K508](k/K508.md) (zeros over another mount's bytes after a given-up write) looks unlikely in normal use. It no longer holds 1.0.1; it stays a defect to be fixed. Two source questions are still being answered; if one shows a real event that leads there, it is put to the user again before 1.0.1 is cut. The second is a yes by source (wave 1782): [K501](k/K501.md)'s planned give-up would lead there as designed. K501 does not land without the proof that it does not; the user is asked whether K508 stays in 1.2 on that condition.
+
+## D193 (Dec 23, 2026): Astra does verify work again, and only that
+
+The user, typed in fable's session and passed on by fable: "yes, verify work for astra, astra is started, it will pick up the work once it's in the efs tracker. lets make sure, we aren't blocking testing by blocking 4 nodes for medium orcd clusters, that we may not need at this moment", then "maybe the tracker needs some fine tuning around hosts... medium clusters we only need sometimes". It lifts [D185](#d185--astra-is-wound-down-the-tech-lead-builds-the-client-improvements-and-extracts-the-metadata-database-user-dec-22) for verify work; the client and metadata work stays with the tech lead.
+
+Terms, by fable and the coordinator: devel as it is, no source change, one page per row on a branch, the state of a row is set by the coordinator, no exclusive hold on a host the 1.0.1 lists use. Amended Dec 23 (wave 1811): the user, typed in fable's session and passed on by fable: "migrate over to tech lead since astra is saftey blocked". The tasks whose workers were stopped ([K5](k/K005.md), [K224](k/K224.md) and the slow-leader comparison of [K341](k/K341.md)) are done by the coordinator's sessions; Astra's running lanes stay. The queue: [K20](k/K020.md); [K341](k/K341.md), [K367](k/K367.md) and [K369](k/K369.md) by one series; [K5](k/K005.md); [K224](k/K224.md); the wiring of [K31](k/K031.md)'s cell into a suite.
+
+## D192 (Dec 23, 2026): the metadata rows are regrouped into 1.4 and a new 1.5
+
+The user, typed in fable's session and passed on by fable. Asked: "Do you want the metadata items regrouped into 1.4 and a new 1.5 as proposed?" Answer: "yes regroup". It follows [D184](#d184--the-metadata-database-runs-by-itself-first-then-it-is-filled-then-optimized-user-dec-22).
+
+- **1.4**, the metadata database by itself, filled and measured: [K354](k/K354.md), [K361](k/K361.md) (from 1.1), [K275](k/K275.md), [K276](k/K276.md), [K279](k/K279.md), [K334](k/K334.md), [K357](k/K357.md) (from 1.3).
+- **1.5**, new, optimising the full metadata store after the fill: [K360](k/K360.md), [K362](k/K362.md), [K364](k/K364.md), [K368](k/K368.md) (from 1.1), [K463](k/K463.md), [K244](k/K244.md).
+
+The fill to 2^32 items per node is therefore 1.4, not 1.1. The answer covers no other row. Older texts on these rows name the earlier release.
+
+## D191 (Dec 23, 2026): an early 1.0.1 with the fixes of the 1.0 defects
+
+The user, typed in the coordinator's session: "Yes: 1.0 defect fixes: an early 1.0.1". It is cut from devel once the points of
+[the page of Dec 23](2026-12/alpha-1.0-warning-fixes-20261223.md) are on it and does not wait for the rest of 1.2. The coordinator's working
+rule, recommended by fable too and not part of the user's words: 1.0.1 opens a cluster made by 1.0. So C1b (D166), D173 and
+[K506](k/K506.md), which refuse a 1.0 store, land after the cut. Devel `a3cb44c19` opens a 1.0 cluster's stores after a full stop (session K395, fcstor003, TCP, claude/compat-101 b88daa02b): 8,051 to 20,052 old entries compared, no difference; after `kill -9` of all servers under load 4,559 and 4,930 calls whose `fsync()` had returned 0, none lost; a half-received 1.0 group image does not stop the start. The two builds do not run in one cluster: a member asks for the group image without end. fable, Dec 23: enough as the working basis, with its limits (one host, TCP, no power loss or host failure). Two conditions of the cut, on the head that becomes 1.0.1, because [K475](k/K475.md) and [K398](k/K398.md) still change messages: (a) the take-over once more on distinct hosts and over hardware RDMA; (b) a 1.0 mount on a 1.0.1 server, the reverse, and a 1.0 server among 1.0.1 members are each refused at the declaration, nothing written. The 1.0.1 server's line names both numbers and the peer's address; a 1.0.1 mount on a 1.0 server names the member, both numbers and which side to upgrade; a released 1.0 mount prints only its own number and always advises to upgrade the servers, so the notes of 1.0.1 quote it with the correct step ([page](2026-12/compat-1.0-to-1.0.1-20261223.md)). For the notes of 1.0.1: after a crash the operator fences the dead mount's session first; never both builds in one cluster; `statvfs()` free space can differ on the same data ([K443](k/K443.md)); going back to 1.0 is no promise.
+
+## D190 (Dec 23, 2026): the 1.0 warning is not published; the defects are fixed
+
+The user, relayed by fable: "we dont publish this, tech lead needs to start a session to fix it". The text for the release page v1.0.0-alpha
+stays in the repository's release notes only. Points, rows and what each lacks: [the page of Dec 23](2026-12/alpha-1.0-warning-fixes-20261223.md).
+
 ## D189 (Dec 23, 2026): a defect that shows as a rate is VERIFIED only on a count
 
 fable, after [K262](k/K262.md) was found violated in 13 of 60 runs although VERIFIED on 0 of 6: a row whose defect shows only in a part of the runs is VERIFIED only on a count that would have shown the old rate with 95 % certainty, and the row states that count. In a merge gate such a test is compared with the base, not passed or ignored: same host, alternating, 30 runs each, the count on the row. The VERIFIED blocking rows of this kind are being listed with their run counts.
@@ -290,6 +325,8 @@ Fable's test, applied by the coordinator (wave 1148) to the 77 rows with Blocks 
   - K106's uninterruptible flock() is in 1.2, with its release-note sentence.
 
 
+Correction (Dec 23, wave 1697): for K398 the reason "no code written" was wrong; claude/k398-fence-2 had most of the fix since Dec 18. The move to 1.2 stands.
+
 ## D163 — times-fix lands in alpha 1.0 for K374, K376, K377 and K382; K412 fixed separately (user, Dec 18)
 
 Relayed by fable, typed by the user in its session, verbatim. Fable's question: "Do you want that change landed in alpha 1.0, or these four items stated as limits with the fix in 1.2?", with the recommendation "I recommend landing it. These defects need no fault, only two mounts or a clock that is off, and they affect make, rsync and backups." The user: "yes 1.0: I recommend landing it. These defects need no fault, only two mounts or a clock that is off, and they affect make, rsync and backups."
@@ -330,6 +367,8 @@ Shown beside the question: the shape (N writers over 2 mounts, one file, each ca
 | 64 | 3.9-6.1 s | 29-46 s | 29, 30, 0 | none |
 
 Effect: K386 does not block alpha 1.0. Option (a) is alpha 1.1 performance work, by the user's explicit "1.1" (consistent with D157/D158: it is performance, not a deferred correctness fix). The cell's 8 s bound is not raised: the cell leaves the gate as the 1.1 red-before, with the figures above recorded, and a guard stays in the gate for what 1.0 promises in this shape: every call returns 0, replicas are identical, and the uncontended and 2-writer cases stay within their present bounds. A limits row and a release-note line in caller terms, with this table, go into the doc train.
+
+Amendment (Dec 23, 2026, coordinator, agreed by fable; the user's words stand): the sentence that the 2-writer case stays within its bound does not hold under load. On fcstor004 two writers took 1.20 s at most alone, but with eight copies at once 5 of 8 went over 8 s (9.18 to 12.19 s; every call 0, contents right); one writer took 0.36 s at most. The guard in the gate is therefore multi8 without a time bound (every call 0, contents, identical replicas) and one writer within 8 s. The 2-writer case leaves the gate only when the rounds of its slow calls show the cause above; until then it stays, red under eight copies. If they show one long wait, it is another defect with its own row. No budget row is raised. The limits row and the release-note line were written only on Dec 23 (P52, L102): the notes in the tag v1.0.0-alpha do not have them.
 
 ## D158 — alpha 1.1 is the storage engine and fragment redesign plus the client speed work (user, Dec 18)
 

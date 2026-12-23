@@ -875,7 +875,10 @@ class Qualify:
     # -- the run ------------------------------------------------------------
     def selected(self, gates):
         names = [g.name for g in gates]
-        chosen = self.args.gates or names
+        chosen = self.args.gates or [
+            name for name in names
+            if name != 'k31-rdma-mount' or self.cluster.get('transport') == 'rdma'
+        ]
         for name in chosen + self.args.skip:
             if name not in names:
                 raise SystemExit(f'unknown gate {name!r}; known: {", ".join(names)}')
@@ -1226,6 +1229,24 @@ def g_posix(script, extra=''):
                          jobs=q.fixture['posix_jobs'], per_case_timeout_s=q.fixture['posix_timeout_s'])
         return scoped(g, outcome_from_rc(rc, text, g.commands[-1].get('timed_out')))
     return gate
+
+
+def g_k31_rdma_mount(q, g):
+    transport, dev = live_transport(q)
+    if transport != 'rdma' or not dev:
+        return NOTRUN, 'K31 needs a hardware RDMA fixture with cluster.rdma_dev'
+    a, b = q.mount(0), q.mount(1)
+    if not a or not b or a['host'] != b['host'] or a['path'] == b['path']:
+        return NOTRUN, 'K31 needs two distinct daemonized mounts on one client host'
+
+    host = a['host']
+    src = shlex.quote(q.source(host))
+    paths = ' '.join(shlex.quote(m['path']) for m in (a, b))
+    cmd = (f'cd {src} && python3 tests/k31_rdma_mount_cell.py '
+           f'{paths} --rdma-dev {shlex.quote(dev)} --run-tag k31')
+    g.fixture.update(transport=transport, rdma_dev=dev, mounts=[a['path'], b['path']])
+    rc, output = g.run('rdma-posix', host, cmd)
+    return outcome_from_rc(rc, output, g.commands[-1].get('timed_out'))
 
 
 def scoped(g, outcome):
@@ -2817,6 +2838,9 @@ def gates(plugins):
              'POSIX and concurrent I/O', deadline_s=3600, doc='posix_extras.py (mmap, .efs)'),
         Gate('posix-2client', g_two_client, 'C1, C3', 'POSIX and concurrent I/O', deadline_s=3600,
              doc='posix_2client.py on the first two mounts'),
+        Gate('k31-rdma-mount', g_k31_rdma_mount, 'C1, C2 (K31)', 'POSIX and concurrent I/O',
+             # 0.2202 s at eight copies, with the 1.25× margin and 5 s floor.
+             deadline_s=5, doc='forked hardware RDMA mounts: stat, mkdir, 1 MiB write and exact read-back'),
         Gate('posix-durability', g_durability, 'C2, E2', 'POSIX and concurrent I/O', needs=('remount',),
              deadline_s=3600, doc='posix_persist.py prepare, clean remount, verify'),
         Gate('append-failover', live_gate(b_append, rdma=True), 'C3, C4 (K15/K29)', 'POSIX and concurrent I/O',
@@ -3464,7 +3488,7 @@ def matrix_errors(matrix):
             if key not in spec:
                 errors.append(f'item {item}: no {key}')
     for name, topo in topologies.items():
-        for gate in topo.get('gates', []) + topo.get('skip', []):
+        for gate in topo.get('gates', []) + topo.get('rdma_gates', []) + topo.get('skip', []):
             if gate not in known:
                 errors.append(f'topology {name}: gate {gate!r} does not exist')
         for kind in topo.get('allow', []):
@@ -3519,6 +3543,8 @@ def print_plan(matrix, only=None):
         print(f'   gates ({len(names)}): {", ".join(names)}')
         print(f'   allow: {",".join(topo.get("allow", [])) or "none"}; '
               f'estimated duration: {topo.get("duration", "?")}')
+        if topo.get('rdma_gates'):
+            print(f'   RDMA gates: {", ".join(topo["rdma_gates"])}')
         for key in ('covers', 'cannot_cover'):
             for line in topo.get(key, []):
                 print(f'   {key.replace("_", " ")}: {line}')
@@ -3546,7 +3572,10 @@ def matrix_topology(a, p):
     if topo.get('live_user_cluster') and not a.user_approved:
         p.error(f'topology {a.topology} is the user\'s live cluster: pass --user-approved only with '
                 'the user\'s go-ahead for this run (and for each destructive step it allows)')
-    a.gates = a.gates or topo.get('gates', [])
+    if not a.gates:
+        a.gates = list(topo.get('gates', []))
+        if a.rdma_dev or topo.get('cluster', {}).get('transport') == 'rdma':
+            a.gates.extend(topo.get('rdma_gates', []))
     a.skip = a.skip or topo.get('skip', [])
     a.allow = a.allow or list(topo.get('allow', []))
     for gate, sec in topo.get('deadlines', {}).items():

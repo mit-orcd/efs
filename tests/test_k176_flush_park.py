@@ -19,7 +19,7 @@ code = r'''
 #include <time.h>
 #define DCACHE_SHARDS 64
 #define DCACHE_SLOTS 64
-struct dcache_ent { efs_ino_t ino; uint32_t ci, len; uint8_t *data; int dirty, have_base, reclaim_claimed, nrange; uint64_t base_gen; struct dcache_ent *next, *dirty_next; };
+struct dcache_ent { efs_ino_t ino; uint32_t ci, len; uint8_t *data; int dirty, have_base, reclaim_claimed; uint64_t *own; uint64_t base_gen; struct dcache_ent *next, *dirty_next; };
 static struct { uint64_t dirty_bytes; pthread_mutex_t shard[DCACHE_SHARDS]; struct dcache_ent *dirty_head[DCACHE_SHARDS], e[1]; } g_dcache;
 static pthread_mutex_t slot_mu = PTHREAD_MUTEX_INITIALIZER, ev_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t ev = PTHREAD_COND_INITIALIZER;
@@ -31,7 +31,7 @@ static int parked_wait(pthread_cond_t *c, pthread_mutex_t *m) {
 }
 static uint32_t dcache_slot(efs_ino_t i, uint32_t c) { (void)i; (void)c; return 0; }
 static pthread_mutex_t *dcache_mu(uint32_t x) { (void)x; return &slot_mu; }
-static int dcache_full_overwrite(int h, uint64_t g, int n) { (void)h; (void)g; (void)n; return full_chunk; }
+static int dcache_full_overwrite(int h, uint64_t g, const uint64_t *own) { (void)h; (void)g; (void)own; return full_chunk; }
 static int dcache_retire_gone(efs_ino_t i, uint32_t c, int rc) { (void)i; (void)c; (void)rc; return 0; }
 static int dcache_steal_dirty(efs_ino_t i, uint32_t c, uint8_t **copy, uint32_t *len, uint64_t *bg, uint64_t *seq,
                               uint32_t *end, uint32_t *doff, uint32_t *dlen, struct efs_chunk_entry *obs, int *have) {
