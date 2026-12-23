@@ -446,6 +446,40 @@ static struct dcache_ent *failed_replay(int at_fetch) {
     cas = 0, put_fail = 0, fetch_fail = 0, server_gen = 7;
     return dcache_find(dcache_slot(7, 0), 7, 0);
 }
+/* K512, open, red: run by hand with the argument k512. A newer PUT finishes while the replay holds its number, is
+ * thrown away as carried by that replay (dcache_snapshot_superseded(), production; what follows it is modelled), and
+ * the replay fails. With an older PUT still out, giving up the older identity then notes no lost byte. */
+static void newer_put_finishes(void) {
+    struct dcache_ent *e = dcache_find(dcache_slot(7, 0), 7, 0);
+    assert(dcache_snapshot_superseded(7, 0, number_before));
+    e->snapshots--;
+    fetch_fail = 1;
+}
+static int k512(void) {
+    fresh(1, 'o', 7);
+    row_spans = 1;
+    whole_write('A');
+    cas = 1;
+    flush(1);
+    landed(600);
+    struct dcache_ent *e = dcache_find(dcache_slot(7, 0), 7, 0);
+    whole_write('B');
+    put_out(); /* the older PUT */
+    whole_write('C');
+    put_out(); /* the newer one */
+    number_before = e->snap_seq;
+    pulls = 1;
+    during_fetch = newer_put_finishes;
+    assert(dcache_replay_stale_ex_budgeted(7, 0, 0) != EFS_OK);
+    fetch_fail = 0, cas = 0;
+    notes = 0, noted = 1;
+    (void)dcache_identity_abandon(7, 0, 600, e->object_seq);
+    if (notes != 1) {
+        printf("FAIL K512: the newer PUT's bytes are recorded nowhere, and no lost byte is noted\n");
+        return 1;
+    }
+    return 0;
+}
 static void given_up(void) {
     struct dcache_ent *e = uploaded();
     give_up(e, 0, 1);
@@ -529,7 +563,7 @@ static void given_up(void) {
         notes = 0, noted = 1;
         (void)dcache_identity_abandon(7, 0, 600, e->object_seq);
         if (notes != 1) {
-            printf("FAIL replay failed, then given up, an older PUT out: no lost byte noted\n");
+            printf("FAIL K511: replay failed, then given up, an older PUT out: no lost byte noted\n");
             bad = 1;
         }
         done();
@@ -593,6 +627,8 @@ static void given_up(void) {
     done();
 }
 int main(int argc, char **argv) {
+    if (argc > 1 && !strcmp(argv[1], "k512"))
+        return k512();
     if (argc > 1 && !strcmp(argv[1], "given-up")) {
         given_up();
         return bad;
@@ -700,7 +736,7 @@ def program(source):
                      ('static void dcache_pin_add(struct dcache_ent *e) { (void)e; }', 'static void dcache_pin_add(struct dcache_ent *e) { e->pin_held = 1; }'),
                      ('static void dcache_pin_release(struct dcache_ent *e) { (void)e; }',
                       'static void dcache_pin_release(struct dcache_ent *e) { if (!e->stalled && !e->snapshots) e->pin_held = 0; }'),
-                     ("reads++; memset(b, 'B', n)", 'reads++; if (fetch_fail) return EFS_ERR_NET; memset(b, fetch_fill, n)'),
+                     ("reads++; memset(b, 'B', n)", 'reads++; if (during_fetch) { void (*f)(void) = during_fetch; during_fetch = 0; f(); } if (fetch_fail) return EFS_ERR_NET; memset(b, fetch_fill, n)'),
                      ('if (cas) { assert(!off && !len); sent_bg', 'if (cas) { sent_off = off; sent_len = len; sent_bg'),
                      ('memcpy(sent, p, CS); return EFS_OK; }',
                       'memcpy(sent, p, CS); if (during_put) { void (*f)(void) = during_put; during_put = 0; f(); } if (put_fail) return EFS_ERR_NET; return EFS_OK; }'),
@@ -711,7 +747,7 @@ def program(source):
                      ('o->deltas[0].generation = 8;', 'o->ndelta = (uint16_t)row_spans; o->deltas[0].generation = 8; '
                       'if (row_cut) { o->read_view.count = 1; o->read_view.parts[0].len = CS / 2; o->read_view.chunk_size = CS; }'),
                      ('static uint64_t server_gen = 7;', 'static uint64_t server_gen = 7;\nstatic int row_spans = 1, row_cut;'),
-                     ('static uint8_t sent[CS];', "static uint8_t sent[CS];\nstatic uint8_t fetch_fill = 'B';\nstatic uint32_t sent_off, sent_len;\nstatic void (*during_put)(void);\nstatic int put_fail, fetch_fail;")):
+                     ('static uint8_t sent[CS];', "static uint8_t sent[CS];\nstatic uint8_t fetch_fill = 'B';\nstatic uint32_t sent_off, sent_len;\nstatic void (*during_put)(void);\nstatic int put_fail, fetch_fail;\nstatic void (*during_fetch)(void);")):
         assert text.count(old) == 1, old
         text = text.replace(old, new)
     if 'unsigned char cut;' in source:
@@ -728,7 +764,7 @@ def program(source):
         return source[m.start():source.index('\n}', m.end()) + 2] + '\n'
     slices += ext('export_chunk_gen_of') if 'export_chunk_gen_of(' in source else ''
     slices += 'static uint64_t put_win_mark(void) { return 0; }\n' if 'dcache_look(' in source else ''
-    slices += ''.join(ext(n) for n in ('dcache_range_covered', 'dcache_unpublished',
+    slices += ''.join(ext(n) for n in ('dcache_range_covered', 'dcache_unpublished', 'dcache_snapshot_superseded',
                                        'dcache_image_current') + (('dcache_look',) if 'dcache_look(' in source else ()) +
                       ('efs_dcache_copy', 'efs_dcache_overlay'))
     slices += GIVE_UP_STUBS + ext('dcache_given_up_drop') + ext('dcache_identity_abandon')
@@ -746,6 +782,9 @@ MUTANT = ('            dcache_install_image(e, copy, len, seq);\n',
           '            dcache_install_image(e, copy, len, seq);\n')
 
 with tempfile.TemporaryDirectory(prefix='efs-k485-') as d:
+    if sys.argv[1:] == ['k512']: # open defect, red: not part of the default run
+        assert ns['run'](write, Path(d), 'test', quiet=True) == 0
+        sys.exit(subprocess.run([str(Path(d) / 'test'), 'k512'], timeout=60).returncode)
     exe = str(Path(d) / 'test')
     status = ns['run'](write, Path(d), 'test')
     assert status == 0, 'K485 unreported base: FAIL'
