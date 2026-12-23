@@ -746,6 +746,10 @@ after the returned member listens again. A write does not wait for the pooled co
 missing it tests a down-marked member itself (`efs_client_node_reprobe()`, `write.c`; a silent member excepted), and after
 an answered probe the mark is gone and the checkout dials. That does not depend on the member count.
 
+The fix arm in these logs is `09941ab80ad8` + K484 `023dceba1`, not `91ec7c3a7`: the poll, probe and down-mark
+functions are the same in both; no restart run was made on `91ec7c3a7`. The change built for this (`241bd3874`,
+reverted by `98012740a`) is not in what lands.
+
 Stores on two members for member 3, the returned one, per arm (`/data1/efs/runs/k484eq`, node9901; times after
 "node 3 listening"; "probe ok" is each mount's first answered probe):
 
