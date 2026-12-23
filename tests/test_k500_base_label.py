@@ -1,0 +1,100 @@
+#!/usr/bin/env python3
+"""K500: the number a cache entry holds as its base is not the generation of its body.
+
+A second flush of a chunk fetches the newer row and sets base_gen to it before its PUT
+(dcache_steal_dirty_budgeted), while the body still holds the old bytes. Two readers trust that number:
+
+ report  the record of the first flush's object, not yet reported, is built in that window (dcache_base_gen_of(),
+         dcache_object_of()): it must name the row that object was merged on, or the members take it over another
+         mount's write. No upload window or held unit delays a REPORT (report_fill_owned, report_units_shape).
+ read    dcache_image_current() must not take the old body for the newer row.
+
+Stubs, as in production: the PUT's landing sets object_gen, object_seq and object_span_base_gen (the base that PUT was
+given, dcache_put_now_budgeted); putid_fill() leaves base_gen alone for a whole object, as dcache_object_of() does; the
+members' check accepts a record whose base is the current row. The row here has no span. RED on 512497048c74.
+
+usage: test_k500_base_label.py [report|read]   (both without an argument)"""
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+root = Path(__file__).resolve().parents[1]
+ns = {'__file__': str(root / 'tests/test_k485_unreported_base.py'), '__name__': 'k485'}
+text = (root / 'tests/test_k485_unreported_base.py').read_text()
+exec(text.split('\nFORGET = ')[0], ns)
+fn, write = ns['fn'], (root / 'src/client/write.c').read_text()
+
+MAIN = r'''
+int main(int argc, char **argv) {
+    int rd = argc > 1 && !strcmp(argv[1], "read");
+    /* A holds a body read from row 7 ('B') and writes 4 KiB; flush, PUT done: object 100, merged on row 7 */
+    fresh(1, 'B', 7);
+    app_write(0, 4096, 'P');
+    app_write(16384, 4096, 'P'); /* two pieces: a whole object, not a span */
+    uint8_t *copy;
+    uint32_t len, end, off, n;
+    uint64_t seq, bg1, bg2;
+    struct efs_chunk_entry obs;
+    int have = 0;
+    assert(dcache_steal_dirty_budgeted(7, 0, &copy, &len, &bg1, &seq, &end, &off, &n, &obs, &have) == 1);
+    assert(bg1 == 7 && !n);
+    free(copy);
+    ent->snapshots--;
+    ent->object_gen = 100, ent->object_seq = seq, ent->object_span_base_gen = bg1;
+    /* B writes other bytes and close()s: row 9, the members hold 'N' */
+    server_gen = 9, fetch_fill = 'N';
+    /* A writes again; its second flush has fetched row 9 and not yet PUT (or its PUT failed) */
+    app_write(8192, 4096, 'C');
+    assert(!dcache_image_current(ent, server_gen)); /* control: before the flush the old body is not current */
+    assert(dcache_steal_dirty_budgeted(7, 0, &copy, &len, &bg2, &seq, &end, &off, &n, &obs, &have) == 1);
+    assert(bg2 == 9 && copy[100] == 'P' && copy[5000] == 'N'); /* the image to be sent is right */
+    int bad;
+    if (rd) {
+        int current = dcache_image_current(ent, server_gen); /* efs_dcache_copy() then returns ent->data */
+        bad = current && ent->data[5000] != 'N';
+        printf("read: body current=%d, byte 5000 is '%c', B wrote 'N'\n", current, ent->data[5000]);
+    } else {
+        struct efs_chunk_rec rec = {0};
+        uint64_t cseq = 0;
+        rec.base_gen = dcache_base_gen_of(7, 0, 0); /* the REPORT builder, then report_fill_owned() */
+        assert(dcache_object_of(7, 0, &rec, &cseq) && rec.chunk_generation == 100);
+        int accepted = rec.base_gen == server_gen;
+        bad = accepted;
+        printf("report: object 100 (merged on row 7, without B's bytes) sent with base %llu, row is %llu: %s\n",
+               (unsigned long long)rec.base_gen, (unsigned long long)server_gen,
+               accepted ? "ACCEPTED, B's bytes are gone" : "refused");
+    }
+    free(copy);
+    free(ent->data);
+    return bad;
+}
+'''
+
+ns['CASES'] = ns['CASES'][:ns['CASES'].index('int main(')] + MAIN
+k274 = ns['ns'] # the K274 harness K485 builds on
+base_program = ns['program']
+
+
+def program(source):
+    text = base_program(source)
+    spans = 'o->ndelta = 1;\n    o->deltas[0].generation = 8; o->deltas[0].off = 4096; o->deltas[0].len = 4096;'
+    assert text.count(spans) == 1
+    text = text.replace(spans, 'o->ndelta = 0;') # efs_dcache_copy() takes the whole body only for a row without spans
+    extra = ''.join(fn(source, n) + '\n' for n in (
+        'rec_ticket', 'dcache_unpublished', 'dcache_image_current', 'dcache_base_gen_of', 'dcache_object_of'))
+    at = text.index('int main(')
+    return text[:at] + extra + text[at:]
+
+
+k274['program'] = program
+bad = 0
+with tempfile.TemporaryDirectory(prefix='efs-k500-') as d:
+    exe = Path(d) / 'test'
+    k274['run'](write, Path(d), 'test', quiet=True) # compiles; its own exit is that of no argument
+    for case in sys.argv[1:] or ['report', 'read']:
+        r = subprocess.run([str(exe), case], capture_output=True, text=True, timeout=60)
+        print(r.stdout.strip() or r.stderr[-800:])
+        print('K500 %s: %s' % (case, 'PASS' if r.returncode == 0 else 'FAIL (rc=%d)' % r.returncode))
+        bad |= r.returncode != 0
+sys.exit(bad)
