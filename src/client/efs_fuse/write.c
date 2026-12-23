@@ -1092,6 +1092,9 @@ static int fuse_fsync_run(fuse_ino_t ino, int isdatasync,
         rc = efs_client_data_commit(file);
         efs_wait_scope_leave(&scope);
     }
+    /* K398: the proof may have come from the old members while the fence arrived. */
+    if (rc == EFS_OK && efs_client_other_cluster())
+        rc = EFS_ERR_FENCED;
     t1 = stats_now_ms();
     if (rc == EFS_ERR_QUOTA) {
         efs_fuse_log_err("fsync", rc, ino, 0, 0, NULL);
@@ -1175,5 +1178,6 @@ int efs_fuse_flush_ino(fuse_ino_t ino, struct fuse_file_info *fi)
      * the open file description; only RELEASE's flock_release flag permits
      * dropping it. Releasing here lets a child close its inherited copy and
      * silently unlock the descriptor its parent still holds. */
-    return 0;
+    /* K398: a close() already running when the fence came. */
+    return efs_client_other_cluster() ? -EIO : 0;
 }

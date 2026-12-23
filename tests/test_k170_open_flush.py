@@ -317,6 +317,7 @@ struct efs_file_handle {int read_only;};
 static struct efs_file_handle *efs_file_handle(struct fuse_file_info *fi){(void)fi;return NULL;}
 __thread struct efs_unknown_report efs_last_unknown_report;
 int efs_delegation_shared_write_failed(struct fuse_file_info *fi,struct efs_wait_scope *s){(void)fi;(void)s;return 0;}
+int efs_client_other_cluster(void){return 0;}
 uint64_t efs_delegation_flush_begin(struct fuse_file_info *fi){(void)fi;return 0;}
 void efs_delegation_flush_unknown(struct fuse_file_info *fi,uint64_t cookie){(void)fi;(void)cookie;assert(0);}
 static efs_ino_t efs_file_ino(struct fuse_file_info *fi,efs_ino_t i){return fi?fi->fh:i;}

@@ -310,6 +310,7 @@ test-report-pressure:
 	python3 tests/test_conn_checkout_budget.py
 	python3 tests/test_k387_checkout_order.py
 	python3 tests/test_k398_foreign_majority.py
+	python3 tests/test_k398_fsync_fence.py
 	python3 tests/test_node_reprobe.py
 	python3 tests/test_node_probe_exchange.py
 	python3 tests/test_node_probe_exchange.py short_read
@@ -2049,6 +2050,8 @@ test-long: all $(TEST_SPECIAL_BINS) test-fault-units
 	python3 tests/test_k209_late_prepare.py
 	python3 tests/test_k109_stalled_member_unmount.py
 	python3 tests/test_k106_accept_starved.py handover
+	python3 tests/test_k398_reformat.py
+	python3 tests/test_k398_six_member.py
 	python3 tests/test_efsd_cap_refusals.py
 	python3 tests/test_k38_shared_chunk_pressure.py --clients 1 --writers 48
 	python3 tests/test_stop_progress.py
