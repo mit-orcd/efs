@@ -51,5 +51,26 @@
 The user approved the permanent deletion in the tech lead's session, once the corrected evidence page (b3c3ef995) was on devel; it landed in wave 1476. List: 52 exact paths, 605.1 GiB. Each path is checked again right before its removal: owner, no link, no mount, no process.
 
 - fcstor004: 10 of 10 removed, 69,698,211,840 bytes, none skipped.
-- fcstor003 (41 paths): waits, the host is held alone for a K264 speed measurement.
+- fcstor003: 41 of 41 removed, 579,972,526,080 bytes, none skipped; started by itself after the K264 measurement gave the host back. A second look found none of the 41 paths.
 - Shared ORCD home (1 source tree): unused on 12 hosts; waits for the same check on fcstor013, which refuses sessions at the moment.
+
+## Sanitizer baseline (Astra, wave 1486)
+
+`tests/sanitizer_check.sh` unchanged at `0082648bb`, building its own tree. ASan on fcstor006: 149 of 149 PASS in 979 s. TSan on node9901: 137 PASS, `tsan_tsd_destructor` NOTRUN, 1,235 s. `session_latch` counts only once its repair (`61a341d26`) is on devel. This is the before-figure for the next full sweep.
+
+## Astra's hand-over (wave 1488, D185)
+
+Received from fable: kept host paths, every checkout and ref, and the hashes of the local outputs (outside Git, `review-20261217/in/astra-handover/`). Nothing on a host is removed; a list with exact paths goes to the user later, after a look at which paths still exist. One run is still going: the M2 matrix on fcstor009, whose stores `/data1/{12,13,14}/m2-sol-meta-4227` stay.
+
+What is not on devel, and where it goes:
+
+- The D173 bundle `9bde99eae`: the metadata session's input.
+- The K456 bundle `d263e377b`: the input of `claude/fix-k456`, reviewed there.
+- The measurement scripts: `claude/astra-scripts-675` at `d242cf857`, waiting for the user's yes.
+- The sanitizer sweep tool `0082648bb` (+235/-57 lines): not taken. The baseline of today ran with the existing `tests/sanitizer_check.sh`; the bundle is kept.
+- The K457 bundle `50039ce8f`: superseded by the merged fix.
+- T1, first part with a test file (thread 694): input for T1 when `write.c` is free.
+- The metadata-only phases and GETCHUNKS patches (thread 692), the M4 checkpoint `5699fb121` and the M2 checkout `eb916bf7e`: input for the metadata optimization, which comes after the full store (D184).
+- The A11-COPY trace: its trace is not valid on a mixed layout; not used.
+
+Copies made by fable (wave 1490), nine files in `review-20261217/in/`, every bundle verified, hashes equal to Astra's list where it has them: T1 `5bc44fb7b` and its later test file; the metadata-only phases `20144bd11`, the later test file and two patches; M4 `5699fb121`; M2 `eb916bf7e` and `6b35feacb`, the second probably the build of the running matrix.

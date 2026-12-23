@@ -136,3 +136,13 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K461](k/K461.md) | OPEN | no | fable, Dec 22 | a new leader may prepare full images again and again and send none; red unit owed |
 | [K462](k/K462.md) | OPEN | no | fable, Dec 22 | new small files of one directory use one of 4 or 7 of 14 drives per member (1.1) |
 | [K463](k/K463.md) | OPEN | no | fable, Dec 22 | a bound for the metadata block cache of the whole store; alpha 1.4, measurement first |
+| [K464](k/K464.md) | OPEN | no | fable, Dec 22 | The unmount total also counts the chunks fsync() marks; red unit first. |
+| [K465](k/K465.md) | OPEN | no | fable, Dec 22 | A name lookup answered BUSY ends by time without progress, not after 16 tries; red unit first. |
+| [K466](k/K466.md) | OPEN | unstated | fable, Dec 22 | RELEASE ends with EIO on slow drives; first show whether bytes are missing, by a read-back of known bytes. |
+| [K467](k/K467.md) | OPEN | no | fable, Dec 22 | A mode and owner change in one request is stored as two; make it one entry on the member. |
+| [K468](k/K468.md) | OPEN | no | fable, Dec 22 | A member is silent while it flushes a received image; move the flush to the import thread. |
+| [K469](k/K469.md) | OPEN | no | fable, Dec 22 | A snapshot image has no checksum over its rows; a checksum per chunk, checked before install. |
+| [K470](k/K470.md) | OPEN | no | fable, Dec 22 | open(O_CREAT|O_EXCL) creates the file, then returns EBUSY without a log line when a later step gets no answer. |
+| [K471](k/K471.md) | OPEN | no | fable, Dec 22 | Two packer jobs write backoff_until_ns without an atomic; the pause after a failed copy can be cut short. |
+| [K472](k/K472.md) | OPEN | no | fable, Dec 22 | stat() or open() waiting for another mount returns EINTR on an ordinary signal; Linux file systems do not. |
+| [K473](k/K473.md) | OPEN | no | fable, Dec 22 | read() beside a repeated overwrite of the same bytes can return EIO; the file is whole. |

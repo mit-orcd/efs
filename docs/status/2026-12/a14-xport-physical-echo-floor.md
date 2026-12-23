@@ -78,3 +78,10 @@ first. The echo comparison does not explain those mounted observations.
 Data-loaded echo, commit latency, per-commit posting and polling time,
 and latency at the median observed Raft frame size were **NOTRUN**.
 Counters and transport changes remain held.
+
+## Scripts (tracker 675)
+
+Astra's scripts behind this page, committed as they were used; paths and run names inside belong to those runs. Not run again when they were committed.
+
+- [`scripts/evidence/a14-xport/a14-xport-reducer-fixtures.py`](../../../scripts/evidence/a14-xport/a14-xport-reducer-fixtures.py)
+- [`scripts/evidence/a14-xport/a14-xport-reducer.py`](../../../scripts/evidence/a14-xport/a14-xport-reducer.py)
