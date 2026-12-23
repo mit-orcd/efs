@@ -91,6 +91,7 @@ try:
         c.stop(i)
     (c.dir / 'n1').rename(c.dir / 'n1.aside')
 
+    c.init_cluster(1, c.dir / 'n1')  # K498: since the one-time step, an emptied server is a seed only by this mistake
     c.start(1)                       # the empty seed first
     c.start(2, join=1)
     c.start(3, join=1)

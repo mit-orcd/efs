@@ -1914,6 +1914,7 @@ test-long: all $(TEST_SPECIAL_BINS) test-fault-units tests/test_k503_export_memo
 	python3 tests/test_w153_formation.py
 	python3 tests/test_mkfs_salt_race.py
 	python3 tests/test_k498_unformed_inbox.py
+	python3 tests/test_k498_init_once.py
 	python3 tests/test_k33_autoid.py
 	python3 tests/test_k33_client_view.py
 	python3 tests/test_k33_interrupt.py
@@ -2127,6 +2128,7 @@ test-long: all $(TEST_SPECIAL_BINS) test-fault-units tests/test_k503_export_memo
 	python3 tests/test_read_proof_shutdown.py
 	python3 tests/test_k36_recovery.py
 	python3 tests/test_k110_barrier_history.py
+	python3 tests/test_k494_empty_roots.py
 	python3 tests/test_expiry_policy_live.py
 	python3 tests/test_settings_listing.py
 	python3 tests/test_k36_segment_recovery.py

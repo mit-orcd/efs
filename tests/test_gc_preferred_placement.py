@@ -45,7 +45,8 @@ def exercise(*,never=False,refused=False,malformed=False,wrong=False):
             proc=Mock();proc.poll.return_value=None;return proc
         def wait(predicate,label,seconds):
             assert seconds==30;assert predicate()
-        ns.update(a=SimpleNamespace(applied_checkpoint_replay_only=False,kv_wal_persistence_only=False,
+        ns.update(os=SimpleNamespace(path=SimpleNamespace(join=os.path.join,exists=lambda p:True)),  # K498: stores already founded
+                      a=SimpleNamespace(applied_checkpoint_replay_only=False,kv_wal_persistence_only=False,
             port=19000,storage_roots=1,server_binary=None,fixture_quota='1G',expiry=False,
             storage_session_fence_fault=False,put_barrier_fault=False,transaction_apply_retry=False,compactor_pressure=False),
             roots=[root/str(i) for i in range(4)],joined={1,2,3},source=root,work=root,
