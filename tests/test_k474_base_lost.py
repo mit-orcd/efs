@@ -62,11 +62,12 @@ def run(arm, cell):
                 assert os.pread(fd, BLK, 0) == old[:BLK]
         ino = os.fstat(fd).st_ino
         sub = '/'.join(f'{ino:020d}'[j:j + 4] for j in range(0, 20, 4))
-        moved = [d for i in (2, 3) for d in (c.dir / f'n{i}' / 'data').glob(f'exports/*/{sub}/{ci}')] \
+        moved = [f for i in (2, 3) for f in (c.dir / f'n{i}' / 'data').glob(f'exports/*/{sub}/*/{ci}.*')] \
             if read == 'fail' else []
-        assert len(moved) == (2 if read == 'fail' else 0), f'{cell}: fragment directories {moved}'
-        for d in moved:
-            d.rename(d.with_name(f'{ci}.aside'))
+        assert len(moved) == (2 if read == 'fail' else 0), f'{cell}: fragments {moved}'
+        aside = [c.dir / f'{cell}.aside{k}' for k in range(len(moved))]  # <ino>/<lane>/<chunk>.<fragment>.<generation>
+        for f, to in zip(moved, aside):
+            f.rename(to)
         for off in [1 + 2 * k for k in range(prime)]:
             os.pwrite(fd, b'Z', off)
             want[off] = ord('Z')
@@ -82,13 +83,8 @@ def run(arm, cell):
                 refused.append(off)
             if every and k % every == every - 1:
                 os.fsync(fd)
-        for d in moved:
-            aside = d.with_name(f'{ci}.aside')
-            if d.exists():
-                for g in aside.iterdir():
-                    g.rename(d / g.name)
-            else:
-                aside.rename(d)
+        for f, to in zip(moved, aside):
+            to.rename(f)
         os.fsync(fd)
     finally:
         os.close(fd)
