@@ -12,8 +12,8 @@ a later release, or a line in the notes; a finding that loses data goes to the u
 
 | # | Rows | Branch and commit | Owed before it lands |
 |---|---|---|---|
-| 1 | [K508](../k/K508.md) | `claude/k508-landing` 725779400 | complete, fable's go; the user's word. Its cut line lands apart (`claude/k508-cut-line`) |
-| 1b | [K491](../k/K491.md) | `claude/k491-landing`, being made | directly after K508, does not need K501; the join's checks; fable's go |
+| 1 | [K508](../k/K508.md) | `claude/k508-landing` 725779400 | on devel since wave 1892. Its cut line lands apart (`claude/k508-cut-line`) |
+| 1b | [K491](../k/K491.md) | `claude/k491-landing` ed8887ca82 | next; a row in tests/budgets.tsv, make -i test again with the list of failing lines; fable's go on the new head |
 | 2 | [K501](../k/K501.md) | `claude/k501-landing`, being made | piece 2 only (wave 1890); the deciding unit, then the user's word on the scope; the cell on two mounts; lists |
 | 3 | [K465](../k/K465.md) with [K518](../k/K518.md) | `claude/pair-k465-k518` | the load pairs over RDMA; one slower kill to explain; lists are clean |
 | 4 | [K485](../k/K485.md) step 1, with [K482](../k/K482.md) and [K511](../k/K511.md) | `claude/k485-step1-landing` ac2fd847f | its gate (running) |

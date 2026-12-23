@@ -189,7 +189,7 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K505](k/K505.md) | OPEN | no | fable, Dec 22 | a read's search over a server's drives grows with their number |
 | [K506](k/K506.md) | OPEN | no | fable, Dec 22 | metadata rows on the drive have no checksum |
 | [K507](k/K507.md) | OPEN | no | fable, Dec 22 | a damaged metadata block on one member turns a committed change into a refusal there |
-| [K508](k/K508.md) | OPEN | no | fable, Dec 22 | zeros in place of old data after a given-up write() |
+| [K508](k/K508.md) | FIXED | no | fable, Dec 22 | zeros in place of old data after a given-up write() |
 | [K509](k/K509.md) | OPEN | no | fable, Dec 22 | two bad members and a free one: fsync() returns EIO after about 60 s, the free one is not tried |
 | [K510](k/K510.md) | OPEN | no | fable, Dec 22 | truncate(), open(O_TRUNC), fallocate(): EIO after a fixed 8 s though the members answer |
 | [K511](k/K511.md) | OPEN | no | fable, Dec 22 | After a failed upload retry a given-up older write leaves no lost mark; EIO once |

@@ -90,13 +90,14 @@ the source, not run). This missing reason is [K523](../status/k/K523.md).
 ## The rest of the notes: headings only
 
 - **Wrong or old bytes, fixed:** [K474](../status/k/K474.md), [K500](../status/k/K500.md); also
-  **[NOT LANDED: K508, K501, K485, K482, K511]**.
+  **[NOT LANDED: K501, K485, K482, K511]**.
 - **Calls that failed though they should not, fixed:** [K514](../status/k/K514.md); also
   **[NOT LANDED: K465, K518, K497, K470, K473, K491, K489 (else 1.2)]**.
 - **Slow or hung members:** [K475](../status/k/K475.md), [K488](../status/k/K488.md), [K399](../status/k/K399.md): a hung
   drive is reported, `stat()` waits less with a frozen member, a cut-off leader steps down.
 - **Servers on empty storage:** [K494](../status/k/K494.md), [K498](../status/k/K498.md): a server with an empty or
-  unmounted store refuses to start as a member.
+  unmounted store refuses to start as a member. A new server waits, and says for whom, while a listed member does not
+  answer; `--join-with-member-down` joins without waiting.
 - **Metadata images:** [K503](../status/k/K503.md): writing one no longer takes memory that grows with the store.
 - **Connection limit:** **[NOT LANDED: K387, K484, the first half of K502]** mounts that work keep working when members are at their limit.
 - **Inode numbers:** **[NOT LANDED: K398]** an old number is not mistaken for a new file.
