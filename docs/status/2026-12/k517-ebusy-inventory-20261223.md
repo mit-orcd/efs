@@ -73,8 +73,8 @@ So the `fuse_stat_errno()` calls on the result of `efs_client_stat_refresh()`, `
 
 ## One mapping at the reply boundary
 
-One rule where the reply is sent (EBUSY becomes EIO with a log line) would cover every row of the first table: 8 stopping-client
-replies and the wait and limit sites of about 20 system calls, and it would replace the per-call conversions that K470 (open),
+One rule where the reply is sent (EBUSY becomes EIO with a log line) would cover the **41 places** of the first table (8 of them stopping-client
+replies, one the `.find` limit, the rest failed waits; about 20 system calls), and it would replace the per-call conversions that K470 (open),
 K478 (utimensat(), four xattr calls) and K510 (truncate(), fallocate()) each add. It would not replace the conversions that give
 another errno or happen before an errno exists: write()'s EAGAIN, flock()'s EAGAIN, and the BUSY-to-NO_QUORUM steps in
 `inode_rpc.c` and `delegation.c`. Its exceptions would be **three calls: unlink(), rmdir(), rename()**, the only ones here for which
