@@ -11,7 +11,7 @@ mountpoint -q /data1 && [ -w /data1/efs ] || { echo "/data1/efs not usable" >&2;
 mkdir -p "$R" "$T" "$M" "$L"
 tar -xzf "$src" -C "$T"
 python3 "$S/trace_patch.py" "$T"
-make -s -C "$T" -j32 all efsd >"$L/build.log" 2>&1 || { tail -20 "$L/build.log"; exit 1; }
+make -s -C "$T" -j32 efs-fuse efsd efs-mgmt >"$L/build.log" 2>&1 || { tail -20 "$L/build.log"; exit 1; }
 sha256sum "$T/efs-fuse" "$T/efsd"
 cc -O2 -Wall -Wextra -Werror -pthread "$S/readers.c" -o "$R/readers"
 
