@@ -1,8 +1,19 @@
 #ifndef EFS_NETWORK_H
 #define EFS_NETWORK_H
 
+#include <errno.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <sys/socket.h>
+
+/* K387, K484: the peer closed or reset this dial before a reply byte, as a member at its connection limit does.
+ * Ask after a failed receive; a peer that only stays silent gives 0. */
+static inline int efs_fd_closed_unanswered(int fd)
+{
+    char byte;
+    ssize_t n = recv(fd, &byte, 1, MSG_PEEK | MSG_DONTWAIT);
+    return n == 0 || (n < 0 && errno == ECONNRESET);
+}
 
 /* Thread-local absolute monotonic I/O budget; zero clears it. Shared with
  * client RPC scopes so partial frames cannot restart a relative timeout. */
