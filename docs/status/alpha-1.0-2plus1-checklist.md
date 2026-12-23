@@ -604,8 +604,11 @@ Historical October 22 legend (retained):
 | K478 | truncate(), ftruncate(), fallocate() and utimensat() return EBUSY where Linux returns EIO, after a flush that makes no progress for 30 s | client, error numbers, POSIX | OPEN | no | [K478](k/K478.md) |
 | K479 | a chunk with one copy missing since its publication and a second one damaged cannot hold a second mark; fsync() counts the damaged copy as good | metadata and client, durability | OPEN | no | [K479](k/K479.md) |
 | K480 | a member's limit of 4,096 connections is a constant: an operator can neither raise it nor see that it is near | Server, operator's view, scale | OPEN | no | [K480](k/K480.md) |
+| K481 | fsync() on a full store waits 30 s and returns EIO to most callers, where ENOSPC is owed at once | client, error numbers and waits at a full quota | OPEN | no | [K481](k/K481.md) |
+| K482 | after ftruncate(), read() of a part this mount has just written again returns zeros for up to about 100 ms, with no error | client, read path; read after write | OPEN | yes | [K482](k/K482.md) |
+| K483 | a mount that gets SIGTERM while calls are in flight prints nothing until they have ended, for a minute and more | client, unmount, diagnostics | OPEN | no | [K483](k/K483.md) |
 
-Current counts: 44 FIXED / 249 VERIFIED / 27 VERIFY / 17 CLOSED / 9 DECIDED / 134 OPEN (480 rows).
+Current counts: 44 FIXED / 249 VERIFIED / 27 VERIFY / 17 CLOSED / 9 DECIDED / 137 OPEN (483 rows).
 <!-- K-REGISTER:END -->
 
 
