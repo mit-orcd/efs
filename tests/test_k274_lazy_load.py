@@ -68,6 +68,9 @@ static struct { struct dcache_ent e[1]; void *chain_slots; } g_dcache;
 static pthread_mutex_t cache_mu = PTHREAD_MUTEX_INITIALIZER, cache_io = PTHREAD_MUTEX_INITIALIZER;
 static int loads, reads, pulls, no_row, no_local, rd_hit, load_fails;
 static uint64_t lost = UINT64_MAX;
+__attribute__((unused)) static int wb_lost, noted;
+__attribute__((unused)) static void wb_error_record_lost(efs_ino_t i) { (void)i; wb_lost++; }
+int efs_client_lost_note(efs_ino_t i, uint64_t a, uint64_t e) { (void)i; (void)a; (void)e; return ++noted; }
 static uint32_t dcache_slot(efs_ino_t i, uint32_t c) { (void)i; (void)c; return 0; }
 static pthread_mutex_t *dcache_mu(uint32_t s) { (void)s; return &cache_mu; }
 static pthread_mutex_t *dcache_io_mu(uint32_t s) { (void)s; return &cache_io; }
@@ -150,6 +153,7 @@ static int dcache_put_now(efs_ino_t i, uint32_t c, const uint8_t *p, uint32_t n,
     (void)i; (void)c; (void)n; (void)seq; (void)end; (void)off; (void)len; (void)obs;
     memcpy(sent, p, CS); sent_bg = bg; sent_n++; return EFS_OK;
 }
+#define dcache_stop_refuses(e) 0 /* K508: no stop here */
 ''' + ''.join(fn(s, n) + '\n' for n in (
     'dcache_full_overwrite', 'dcache_range_covered', 'dcache_unpublished', 'dcache_image_current', 'dcache_keep_on_drop',
     'dcache_add_range') + (('dcache_lazy_open', 'dcache_lazy_takes', 'dcache_lazy_settle') if 'dcache_lazy_open' in s else ()) + (

@@ -232,6 +232,7 @@ static void namespace_guard(unsigned port)
 }
 int main(int argc,char **argv)
 {
+    efs_declare_admin();
  setbuf(stdout,NULL);setbuf(stderr,NULL);
  if(argc==3&&!strcmp(argv[1],"--namespace-fence")){namespace_guard(atoi(argv[2]));return 0;}
  if(argc==4&&!strcmp(argv[1],"--legacy-guard")){legacy_guard(atoi(argv[2]),strtoull(argv[3],NULL,10));return 0;}

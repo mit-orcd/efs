@@ -150,6 +150,8 @@ void efs_buf_free(void *p, uint32_t n) { (void)n; free(p); }
 static void report_idle_ask(efs_ino_t i) { (void)i; }
 static void meta_flush_queue(efs_ino_t i, unsigned d) { (void)i; (void)d; }
 uint64_t efs_client_lost_byte(efs_ino_t ino) { (void)ino; return UINT64_MAX; }
+__attribute__((unused)) static void wb_error_record_lost(efs_ino_t i) { (void)i; }
+int efs_client_lost_note(efs_ino_t i, uint64_t a, uint64_t e) { (void)i; (void)a; (void)e; return 1; }
 static unsigned wb_errors;
 int efs_wb_inode_stalled(efs_ino_t ino) { (void)ino; return wb_errors != 0; }
 static uint64_t wb_error_record_add(efs_ino_t ino) { (void)ino; wb_errors++; return 0; }

@@ -77,7 +77,7 @@ def cluster(work, name, env):
 
 
 # The operator folder policy through the trusted-client RPC, as tests/test_expiry_policy_live.py does.
-HELLO = struct.pack('>IB', 17, 165) + b'EFSP' + struct.pack('=IQ', 27, 0)
+HELLO = struct.pack('>IB', 25, 165) + b'EFSP' + struct.pack('=IQQ', 27, 2, 0)
 
 
 def exact(s, n):

@@ -14,9 +14,9 @@ root = Path(__file__).resolve().parents[1]
 ver = int(re.search(r'#define EFS_PROTOCOL_VERSION (\d+)u', (root/'include/efs/protocol.h').read_text()).group(1))
 # (what the number is, pattern with the number as group 1)
 DECLARED = (
-    ('declares', r"b'EFSP'\s*\+\s*struct\.pack\('=IQ',\s*(\d+),\s*0\)"),
-    ('declares', r"pack\('@4sIQ',\s*b'EFSP',\s*(\d+),\s*0\)"),
-    ('expects a declaration of', r"b'EFSP' and struct\.unpack\('=IQ',\s*hello\[5:\]\)\s*==\s*\((\d+),\s*0\)"),
+    ('declares', r"b'EFSP'\s*\+\s*struct\.pack\('=IQQ',\s*(\d+),\s*[02],\s*0\)"),
+    ('declares', r"pack\('@4sIQQ',\s*b'EFSP',\s*(\d+),\s*[02],\s*0\)"),
+    ('expects a declaration of', r"b'EFSP' and struct\.unpack\('=IQQ',\s*hello\[5:\]\)\s*==\s*\((\d+),\s*[02],\s*0\)"),
     ('expects a declaration of', r"b'EFSP' and _st\.unpack\('<I', body\[4:8\]\)\[0\] == (\d+)"),
     ('names the version', r"(?m)^(?:PROTOCOL|VERSION) = (\d+)\s+# EFS_PROTOCOL_VERSION"),
 )
@@ -26,7 +26,7 @@ ANSWERED = (
     ('expects reply version', r"assert served==(\d+)"),
     ('declares by default', r"def connect\(i,version=(\d+)\)"),
     ('replies version', r"reply=struct\.pack\('=iI',0,(\d+)\)"),
-    ('replies version', r"_st\.pack\('<iI', 0 if good else -7, (\d+)\)"),
+    ('replies version', r"_st\.pack\('<iIQ', 0 if good else -7, (\d+), 0\)"),
 )
 bad, seen = [], 0
 files = list((root/'tests').rglob('*.py')) + list((root/'scripts').rglob('*'))
@@ -48,7 +48,7 @@ for p in sorted(files):
         guard = "assert wire_version and H.PROTOCOL == int(wire_version[1])"
         header = "(root / 'include/efs/protocol.h').read_text(), re.M)"
         declaration = "b'EFSP' and _st.unpack('<I', body[4:8])[0] == H.PROTOCOL"
-        reply = "_st.pack('<iI', 0 if good else -7, H.PROTOCOL)"
+        reply = "_st.pack('<iIQ', 0 if good else -7, H.PROTOCOL, 0)"
         helper = (root / 'scripts/stage2_helpers.py').read_text()
         helper_version = re.search(r'^PROTOCOL = (\d+)\s+# EFS_PROTOCOL_VERSION', helper, re.M)
         guarded = (header in t and guard in t and declaration in t and reply in t
@@ -58,8 +58,14 @@ for p in sorted(files):
             here += 2
         else:
             bad.append(f'{name}: mock declaration/reply must use the header-checked helper version')
+    # K398: the declaration carries the cluster, so its frame is 1 + 24 bytes.
+    if magic and re.search(r"'>IB',\s*17,\s*165", t): bad.append(f'{name}: the declaration frame length is 25, not 17')
     if magic and not here: bad.append(f"{name}: writes b'EFSP' in a form this test does not read")
     seen += here
 assert seen, 'no hand-built declarations found; update the patterns'
 assert not bad, f'protocol {ver}: ' + '; '.join(bad)
+# K398: the operator bit is said by efs-mgmt and the harnesses, each in its own main(); never by the mount.
+admin = sorted(str(f.relative_to(root)) for f in (root/'src').rglob('*.c')
+               if re.search(r'efs_declare_admin\(\)|EFS_HELLO_F_ADMIN', f.read_text()))
+assert admin == ['src/common/protocol.c', 'src/mgmt/efs_mgmt.c'], f'the operator declaration is said in {admin}'
 print(f'hand-built declarations: {seen} sites on protocol {ver} PASS')

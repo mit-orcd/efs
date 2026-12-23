@@ -137,7 +137,7 @@ static void cleanup_add(struct barrier_cleanup *c) { assert(!queued); queued=c; 
         'void efs_delegation_leave(', 'static int local_usable(', 'static int local_take(', 'int efs_metadata_begin(', 'int efs_metadata_end(',
         'static int ask_in_flight(', 'int efs_delegation_write_begin(', 'void efs_delegation_write_end(']) + r'''
 static struct efs_file_delegation *gated;
-static int in_shared, in_cached, cached_together;
+static int in_shared, in_cached;
 static void *gated_writer(void *arg)
 {
     for (int i=0;i<4000;++i) {
@@ -147,8 +147,7 @@ static void *gated_writer(void *arg)
             assert(__atomic_add_fetch(&in_shared,1,__ATOMIC_SEQ_CST)==1 && "two shared writes of one file at once");
             assert(!__atomic_load_n(&in_cached,__ATOMIC_SEQ_CST) && "a shared write beside a cached one");
         } else {
-            if (__atomic_add_fetch(&in_cached,1,__ATOMIC_SEQ_CST)>1)
-                __atomic_store_n(&cached_together,1,__ATOMIC_SEQ_CST);
+            __atomic_add_fetch(&in_cached,1,__ATOMIC_SEQ_CST);
             assert(!__atomic_load_n(&in_shared,__ATOMIC_SEQ_CST) && "a cached write beside a shared one");
         }
         sched_yield();
@@ -287,10 +286,17 @@ int main(void)
     /* K236: a shared-mode write() runs alone among the writes of its file; cached ones run beside each other. */
     description(&fi,0);
     gated=fi.handle->delegation;
+    /* One thread holds two cached writes of the file at once: a gate that let one in would not return the second. */
+    struct efs_delegation_use c1={.file=gated}, c2={.file=gated};
+    assert(efs_delegation_write_begin(&c1)==EFS_OK && c1.writing);
+    assert(efs_delegation_write_begin(&c2)==EFS_OK && c2.writing);
+    assert(gated->cached_writes==2 && !gated->shared_write);
+    efs_delegation_write_end(&c1);
+    efs_delegation_write_end(&c2);
     pthread_t writers[4];
     for (long i=0;i<4;++i) assert(!pthread_create(&writers[i],NULL,gated_writer,(void *)i));
     for (int i=0;i<4;++i) assert(!pthread_join(writers[i],NULL));
-    assert(!gated->shared_write && !gated->cached_writes && cached_together);
+    assert(!gated->shared_write && !gated->cached_writes);
     struct efs_delegation_use none={0};
     assert(efs_delegation_write_begin(&none)==EFS_OK && !none.writing);
     efs_delegation_write_end(&none);

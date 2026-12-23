@@ -17,6 +17,7 @@ static void lease_complete(struct efs_client_lease_request *r)
 }
 int main(int argc,char **argv)
 {
+    efs_declare_admin();
     assert(argc==5);unsigned port=atoi(argv[1]);efs_ino_t parent=strtoull(argv[2],0,10);
     int discard=atoi(argv[4]);assert(discard==0||discard==1);
     g_client.export_id=1;g_client.node_count=4;

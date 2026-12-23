@@ -106,7 +106,9 @@ known gaps below; a coverage claim is not fresh execution on this audit base.
   ordinary reads and writes; passes on the recorded hosts (`opt_copy_file_range`).
 - **`statfs`:** sane values (`statfs_sane`); see `df` below.
 - **Private mmap:** `MAP_PRIVATE` mappings work and never dirty the file
-  (`mmap_private_not_visible`).
+  (`mmap_private_not_visible`). From 1.0.1, after a cluster is re-formatted under a mount that stays up, a
+  `MAP_PRIVATE` page resident before the mount was fenced may still show the old bytes; a page read after it raises
+  SIGBUS ([K398](../status/k/K398.md)).
 - **Concurrency on one mount:** creates, appends (one and two processes),
   disjoint and overlapping writes, create/unlink, readdir under writes
   (`concurrent_*`, `create_excl_two_proc`).
@@ -127,10 +129,11 @@ known gaps below; a coverage claim is not fresh execution on this audit base.
 
 | # | Deviation | What the user sees | Suite case | Disposition |
 | --- | --- | --- | --- | --- |
-| P1 | Shared mmap. Every open is `FOPEN_DIRECT_IO` and the client does not ask the kernel for direct-I/O mmap | `mmap` with `MAP_SHARED` fails (the kernel refuses it); private mappings work | `mmap_write_read` SKIP (extras) | Limitation, W104 |
+| P1 | Shared mmap. Every open is `FOPEN_DIRECT_IO` and the client does not ask the kernel for direct-I/O mmap | `mmap` with `MAP_SHARED` fails (the kernel refuses it); private mappings work. SQLite in WAL mode stops with "disk I/O error" for this reason; its default journal mode works | `mmap_write_read` SKIP (extras) | Limitation, W104 |
 | P2 | Read after `fork()` on kernels without the FUSE direct-I/O page-pinning fix (upstream `738adade96b2`) | A read in flight while another thread of the process forks can return success with part of the caller's buffer still holding its previous bytes (the partial memory page at the start or the end of the buffer, or a page the caller writes to during the call); a retry reads correctly. Measured Nov 30: seen on el9 kernels 5.14.0-687, not on el10 6.12.0-211 or 7.0.0-43; a process that starts children with `posix_spawn()` instead of `fork()` is not affected | Not in the POSIX suites; `tests/live/orcd_raft_kv/fork_repro.py` | Limitation K10/W121 (D40) |
 | P3 | `renameat2` flags. The client refuses every flag | `RENAME_EXCHANGE` and `RENAME_WHITEOUT` fail `EOPNOTSUPP`, files unchanged. `RENAME_NOREPLACE` onto an existing name fails `EEXIST` (the kernel checks first); onto a name that does not exist it fails `EOPNOTSUPP` | `dir_rename_exchange_preserves_both_files`, `dir_rename_noreplace`, `dir_rename_noreplace_free_name` (finding F13) | Limitation (accepted, D171) |
 | P4 | `fallocate` | Mode 0 extends the size with a hole and reserves no space (`ENOSPC` can come later, at write); `FALLOC_FL_KEEP_SIZE` inside the file succeeds and does nothing; past the end, and every other mode (punch hole, zero range, collapse, insert) fail `EOPNOTSUPP` | `opt_fallocate` | Limitation (accepted, D171) |
+| P53 | `open()` with `O_TMPFILE`; `pathconf()` | `O_TMPFILE` with write access fails `EOPNOTSUPP`; `pathconf()` gives 32 for `_PC_FILESIZEBITS` and 127 for `_PC_LINK_MAX`, the generic FUSE answers, not EFS's limits | Astra E3, Dec 23 | Limitation |
 | P5 | Extended attributes outside `user.` | `security.*`, `system.*` (POSIX ACLs) and `trusted.*` fail `EOPNOTSUPP`: no ACLs and no SELinux labels on EFS files | `opt_xattr` covers `user.` only | Limitation (accepted, D171) |
 | P6 | `mknod` | Only regular files; FIFOs, sockets and device nodes fail `EPERM` and leave no name | `mknod_special_files_refused` (finding F13) | Limitation (accepted, D171) |
 | P7 | No client page cache. Every open bypasses the kernel page cache | Correct cross-client reads, but no cached rereads; `O_DIRECT` alignment rules still apply to applications that request it | Design (client Part D); covered indirectly by the two-client suite | Documented behavior |

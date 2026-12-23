@@ -9,6 +9,7 @@
 #include <unistd.h>
 int main(int argc,char **argv)
 {
+    efs_declare_admin();
     /* Predict fixture placement with the actual production hash. No RPC or
      * filesystem mutation is needed while rejecting candidate names. */
     if(argc==6 && !strcmp(argv[1],"choose")) {

@@ -2818,6 +2818,21 @@ void efs_client_session_fence(int rc)
     }
 }
 
+static int other_cluster_seen;
+
+int efs_client_other_cluster(void)
+{
+    return __atomic_load_n(&other_cluster_seen,__ATOMIC_ACQUIRE);
+}
+
+void efs_client_cluster_replaced(uint32_t foreign, uint32_t members)
+{
+    if (!__atomic_exchange_n(&other_cluster_seen,1,__ATOMIC_ACQ_REL))
+        fprintf(stderr,"efs-client: %u of %u members answer as another cluster (the cluster was re-formatted). "
+                "Every call now fails EIO (.efs files still answer): unmount, then mount again.\n", foreign, members);
+    efs_client_session_fence(EFS_ERR_FENCED);
+}
+
 int efs_client_session_fenced(void)
 {
     return __atomic_load_n(&g_client.session_fenced,__ATOMIC_ACQUIRE);

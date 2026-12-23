@@ -8,6 +8,7 @@ if sys.platform != "linux":
 root=Path(__file__).resolve().parents[1]
 s=(root/'src/common/network.c').read_text();prefix=s[:s.index('int efs_listen_tcp(')]
 code=r'''
+#define member_declared(idx, rc) ((void)(idx), (void)(rc))
 #include <assert.h>
 #include <pthread.h>
 #include <netdb.h>

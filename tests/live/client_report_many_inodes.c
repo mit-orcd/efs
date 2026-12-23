@@ -11,6 +11,7 @@
 #include <string.h>
 int main(int argc,char **argv)
 {
+    efs_declare_admin();
     assert(argc==3);unsigned port=atoi(argv[1]);
     g_client.export_id=1;g_client.node_count=4;
     for(unsigned i=0;i<4;i++){g_client.nodes[i].id=i+1;strcpy(g_client.nodes[i].addr,"127.0.0.1");g_client.nodes[i].port=port+i;}

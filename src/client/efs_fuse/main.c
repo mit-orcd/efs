@@ -649,7 +649,7 @@ static long long boot_now_ms(void);
 
 static int protocol_check(void)
 {
-    uint32_t accepted = 0, refused = 0;
+    uint32_t accepted = 0, refused = 0, newer = 0;
     for (uint32_t i = 0; i < g_client.node_count; i++) {
         if (g_boot_deadline_ms - boot_now_ms() <= 0) {
             fprintf(stderr, "efs-fuse: no node answered the protocol check before the boot bound\n");
@@ -676,6 +676,7 @@ static int protocol_check(void)
             accepted++;
         } else if (rc != EFS_ERR_NET) {
             refused++;
+            newer += efs_declare_refused_version() > EFS_PROTOCOL_VERSION;
             fprintf(stderr, "node %s:%u refused protocol %u (rc=%d)\n", g_client.nodes[i].addr,
                     g_client.nodes[i].port, EFS_PROTOCOL_VERSION, rc);
         } else {
@@ -688,8 +689,8 @@ static int protocol_check(void)
         }
     }
     if (!accepted || refused) {
-        fprintf(stderr, "Cluster does not support client protocol %u: upgrade the daemons "
-                "before this client\n", EFS_PROTOCOL_VERSION);
+        fprintf(stderr, "Cluster does not support client protocol %u: upgrade %s\n", EFS_PROTOCOL_VERSION,
+                newer ? "this client" : "the daemons before this client");
         return EFS_ERR_PROTO;
     }
     return EFS_OK;

@@ -781,7 +781,7 @@ try:
                         c.sendall(_st.pack('>IB', 1, 1))
                     elif t == 165:
                         good = body[:4] == b'EFSP' and _st.unpack('<I', body[4:8])[0] == H.PROTOCOL
-                        c.sendall(_st.pack('>IB', 9, 166) + _st.pack('<iI', 0 if good else -7, H.PROTOCOL))
+                        c.sendall(_st.pack('>IB', 17, 166) + _st.pack('<iIQ', 0 if good else -7, H.PROTOCOL, 0))
                         if not good:
                             return
                         ok = True
@@ -1163,7 +1163,7 @@ try:
         raise Reached
 
     def a13(mount):
-        nodes = [dict(addr=f'127.0.0.1:{18001 + i}', host='local', store=f'/data1/efs/runs/r/n{i}') for i in range(5)]
+        nodes = [dict(addr=f'127.0.0.1:{18001 + i}', host='local', store=f'/data1/efs/runs/r/n{i}') for i in range(6)]
         q = SimpleNamespace(cluster=dict(a13=dict(nodes=nodes, root='/data1/efs/runs/r', mount=dict(host='local', path=mount))),
                             fixture=collections.defaultdict(int))
         return Q.g_a13(q, SimpleNamespace(fixture=SimpleNamespace(update=reached)))

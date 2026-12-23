@@ -202,7 +202,7 @@ try:
                     seen.append(kind)
                     if kind != 165:      # only CLIENT_HELLO is answered
                         break
-                    s.sendall(struct.pack('>IB', 9, 166) + struct.pack('=iI', 0, PROTOCOL))
+                    s.sendall(struct.pack('>IB', 17, 166) + struct.pack('=iIQ', 0, PROTOCOL, 0))
     threading.Thread(target=serve, daemon=True).start()
     lone = fresh('lone')
     with open(work / 'lone.log', 'w') as log:
