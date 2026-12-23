@@ -33,7 +33,18 @@ class Supervised(RC):
             check=False)[0] == 0, 60)
         self.alive.add(i)
 
+    def mount(self, *args, **kwargs):
+        # Failure can leave a mount even before the helper returns.
+        self.mount_in_progress = True
+        path = super().mount(*args, **kwargs)
+        self.mount_in_progress = False
+        return path
+
     def stop(self, i):
+        if (self.mounted or getattr(self, 'mount_in_progress', False)
+                or any(not rec['checked'] for rec in self.mount_recs)):
+            self.why.append(f'member {i} retained until all mounts stop normally')
+            return 'retained'
         self.alive.discard(i)
         rc, output = self.sh(self.hosts[i],
             f'cd {self.logs} || exit 1; pid=$(cat efsd.pid) || exit 1; '

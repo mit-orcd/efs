@@ -6,7 +6,15 @@
 −1 with EIO (5). The cell expects ENOSPC (28) from `write()` or
 `fsync()`. The first 32 files each returned 1,048,576 bytes from
 `write()`, then succeeded at sync and close. The failing file's write
-count was not captured. Durability of that file is unknown.
+count was not captured. The harness only prints the count after sync and close succeed. Reaching
+sync proves that write returned without raising. It does not prove a full
+count. The one-shot Python process exited, so a second sync or close on the
+same descriptor was unavailable.
+
+The client log records a **measured 30,000 ms** in the FUSE fsync handler.
+There is no driver-side syscall timer. The first quota message preceded the
+reply by 29.998 s. This is consistent with [K481](../k/K481.md), pending
+classification by the tech lead.
 
 ## Measured capacity
 
@@ -40,7 +48,9 @@ Measured lines from the driver and client logs
 ```text
 fill-31 [1048576, 0, '']
 fill-32 [-1, 5, 'fsync']
-put quota backpressure ino=135169 ci=0 ticket=257: retaining object and ACKs within existing retry budget
+2026-12-23T16:13:15.953Z put quota backpressure ino=135169 ci=0 ticket=257: retaining object and ACKs within existing retry budget
+2026-12-23T16:13:45.951Z efs-fuse fsync: resource busy (efs_rc=-13) ino=135169 off=0 len=0
+2026-12-23T16:13:45.951Z reply-eio call=ll_fsync_run ms=30000
 dcache-flush-fail ino=135169 stage=put rc=-11
 efs-fuse: stop control refused or unavailable (1); mount retained
 ```
@@ -87,3 +97,27 @@ Local records under /Users/mike/Documents/Codex/2026-12-18/read-the-efs-tracker-
 c2ac6259f5038de03617fed1759fedcd3b96661ccdd03ad7152ef888606486ea  k20-752-f1/result.json
 64b6468db7d60bb5ccb7abcd5f63f8234894b63f4304e015f5917de31f740662  k20-752-client/receipt.tgz
 ```
+
+## Recovery observations
+
+Fable classified the 30 s EIO as K481 in reply 5141. Before restarting
+any member, Astra copied fuse-mnt.log into the local receipt above.
+The first recovery preflight stopped on the scratch path alias. Both
+canonical executable paths agreed. The original mount reported size
+1,048,576 for fill-32. Reading through that mount returned exactly the
+expected 1,048,576 bytes, SHA-256
+`bcd3f7528708f3cb8c93b3402bdf3d33ea706aae7ac9ab5f09119b0253cd4b1e`.
+The first mount can serve cached bytes, so this does not establish durability
+at the time of EIO.
+
+After restart, before adding room, all three members were up. Free space
+was zero. Protection was explicitly DEGRADED. Eight chunks (four per
+group) had two fragments, zero segments were degraded. The 120 s formation
+check for OK ended without reaching it. This was before any recovery drain
+attempt. The last observation showed zero rebuilt, zero retired and 125
+rebuild failures. These are post-restart observations only.
+
+The test supervisor now retains members if mount startup is unresolved,
+a mount remains active, or any mount lacks a completed unmount check.
+Three local synthetic checks exercised these guards. The original full
+test ran before the guard was added.
