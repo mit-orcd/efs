@@ -67,6 +67,7 @@ int efs_client_rpc_past_deadline(void) { return dl && efs_wait_now_ms() >= dl; }
 '''
 
 TAIL = r'''
+static uint64_t filled[EFS_OPID_REPLY_CACHE]; /* the sixteen numbers in use, oldest first */
 static uint64_t filled_seq; /* the oldest number in use */
 static void fill_window(void)
 {
@@ -74,8 +75,9 @@ static void fill_window(void)
         struct efs_opid_req q;
         int s = opid_begin(&q);
         assert(s >= 0);
-        if (i == 0) filled_seq = q.id.seq;
+        filled[i] = q.id.seq;
     }
+    filled_seq = filled[0];
 }
 static void end_op(uint64_t seq)
 {
@@ -86,26 +88,34 @@ static void end_op(uint64_t seq)
     pthread_cond_broadcast(&opid_cv);
     pthread_mutex_unlock(&opid_mu);
 }
-struct caller { int rc; uint64_t t0, t1; struct efs_progress *rec; int done; };
+/* in_request: the caller enters LL_REQUEST's shape on its own thread (the request end is per thread); it calls
+ * opid_begin once the clock reaches ready_at. */
+struct caller { int rc; uint64_t t0, t1; struct efs_progress *rec; int done, ready; int in_request; uint64_t ready_at; };
 static struct efs_progress *published;
-static void *call_in_request(void *arg)
+static void *call_it(void *arg)
 {
     struct caller *c = arg;
     struct efs_request_end end;
-    efs_request_end_enter(&end); /* LL_REQUEST: the request's 30 s from now */
     struct efs_wait_scope scope;
-    efs_wait_scope_enter(&scope, 0);
-    scope.follow_only = 1;
+    if (c->in_request) {
+        efs_request_end_enter(&end); /* LL_REQUEST: the request's 30 s from now */
+        efs_wait_scope_enter(&scope, 0);
+        scope.follow_only = 1;
+    }
     efs_wait_killable(1);
     c->rec = efs_wait_record();
     __atomic_store_n(&published, c->rec, __ATOMIC_RELEASE);
+    __atomic_store_n(&c->ready, 1, __ATOMIC_RELEASE);
+    while (__atomic_load_n(&fake_ms, __ATOMIC_ACQUIRE) < c->ready_at) usleep(500);
     struct efs_opid_req q;
     c->t0 = efs_wait_now_ms();
     c->rc = opid_begin(&q);
     c->t1 = efs_wait_now_ms();
     __atomic_store_n(&c->done, 1, __ATOMIC_RELEASE);
-    efs_wait_scope_leave(&scope);
-    efs_request_end_leave(&end);
+    if (c->in_request) {
+        efs_wait_scope_leave(&scope);
+        efs_request_end_leave(&end);
+    }
     return NULL;
 }
 /* Step the clock to `to` in 10 ms steps, letting the waiters look at each. */
@@ -116,7 +126,7 @@ static void step_to(uint64_t to)
         pthread_mutex_lock(&opid_mu);
         pthread_cond_broadcast(&opid_cv);
         pthread_mutex_unlock(&opid_mu);
-        usleep(2000);
+        usleep(500);
     }
 }
 static void reset(void)
@@ -128,19 +138,29 @@ static void reset(void)
     filled_seq = 0;
     fill_window();
 }
+/* Start a caller; it has no kill before its first wait. */
+static pthread_t start(struct caller *c, int in_request, uint64_t ready_at)
+{
+    pthread_t t;
+    memset(c, 0, sizeof *c);
+    c->in_request = in_request;
+    c->ready_at = ready_at;
+    published = NULL;
+    pthread_create(&t, NULL, call_it, c);
+    while (!__atomic_load_n(&c->ready, __ATOMIC_ACQUIRE)) usleep(500);
+    return t;
+}
 
 int main(void)
 {
     struct caller c;
     pthread_t t;
-    int a_ok, b_ok, c_ok;
+    int a_ok, b_ok, c_ok, d_ok, e_ok, f_ok;
     uint64_t base;
-    /* A: the oldest number ends at 7 s; the 17th caller, no deadline, gets a number then */
+    /* A: the oldest number ends at 7 s; the 17th caller, in a request, gets a number then */
     reset();
     base = fake_ms;
-    memset(&c, 0, sizeof c);
-    pthread_create(&t, NULL, call_in_request, &c);
-    while (!__atomic_load_n(&published, __ATOMIC_ACQUIRE)) usleep(1000);
+    t = start(&c, 1, 0);
     step_to(base + 7000);
     end_op(filled_seq);
     pthread_join(t, NULL);
@@ -150,12 +170,9 @@ int main(void)
     /* B: nothing ends: BUSY at the request's 30 s without progress, not at 1 s */
     reset();
     base = fake_ms;
-    memset(&c, 0, sizeof c);
-    pthread_create(&t, NULL, call_in_request, &c);
-    while (!__atomic_load_n(&published, __ATOMIC_ACQUIRE)) usleep(1000);
+    t = start(&c, 1, 0);
     step_to(base + 29990);
-    usleep(20000);
-    int early = c.t1 == 0;
+    int early = !__atomic_load_n(&c.done, __ATOMIC_ACQUIRE);
     step_to(base + 30000);
     pthread_join(t, NULL);
     printf("B: rc=%d at %llu ms (nothing ended; BUSY expected at 30000)\n",
@@ -164,27 +181,57 @@ int main(void)
     /* C: a killed caller ends within 10 ms of its kill */
     reset();
     base = fake_ms;
-    memset(&c, 0, sizeof c);
-    pthread_create(&t, NULL, call_in_request, &c);
-    while (!__atomic_load_n(&published, __ATOMIC_ACQUIRE)) usleep(1000);
+    t = start(&c, 1, 0);
     step_to(base + 300);
     efs_wait_interrupt(published);
     uint64_t killed = fake_ms;
-    while (!__atomic_load_n(&c.done, __ATOMIC_ACQUIRE) && fake_ms < killed + 2000) {
+    while (!__atomic_load_n(&c.done, __ATOMIC_ACQUIRE) && fake_ms < killed + 2000)
         step_to(fake_ms + 10); /* the clock keeps moving, so a caller that ignores the kill still returns */
-    }
     pthread_join(t, NULL);
     uint64_t lag = c.t1 - killed;
     printf("C: rc=%d, ended %llu ms after the kill\n", c.rc, (unsigned long long)lag);
-    c_ok = lag <= 10;
-    if (!(a_ok && b_ok && c_ok)) {
-        printf("RED K518: admission waits a private 1 s (A %s, B %s, C %s)\n",
-               a_ok ? "ok" : "fails", b_ok ? "ok" : "fails", c_ok ? "ok" : "ignores the kill");
+    c_ok = lag <= 10 && c.rc == -1;
+    /* D: a caller without a request, scope or deadline ends at exactly 1000 ms */
+    reset();
+    base = fake_ms;
+    t = start(&c, 0, 0);
+    step_to(base + 2000);
+    pthread_join(t, NULL);
+    printf("D: rc=%d at %llu ms, no request (the private second: exactly 1000)\n",
+           c.rc, (unsigned long long)(c.t1 - base));
+    d_ok = c.rc == -1 && c.t1 - base >= 1000 && c.t1 - base <= 1010;
+    /* E: a request that has used 20 s of its 30 s gets the remaining 10 s only */
+    reset();
+    base = fake_ms;
+    t = start(&c, 1, base + 20000);
+    step_to(base + 40000);
+    pthread_join(t, NULL);
+    printf("E: rc=%d at %llu ms after the request began (its end is 30000)\n",
+           c.rc, (unsigned long long)(c.t1 - base));
+    e_ok = c.rc == -1 && c.t1 - base >= 30000 && c.t1 - base <= 30050;
+    /* F: an operation of this mount ends that is not the oldest, at 20 s: the request's end moves to 50 s */
+    reset();
+    base = fake_ms;
+    t = start(&c, 1, 0);
+    step_to(base + 20000);
+    end_op(filled[1]);
+    step_to(base + 49990);
+    int still = !__atomic_load_n(&c.done, __ATOMIC_ACQUIRE);
+    step_to(base + 50100); /* the end is 50000 from the observation at 20000-20010, so let the clock pass it */
+    pthread_join(t, NULL);
+    printf("F: rc=%d at %llu ms (an operation ended at 20000, so the end moved to 50000)\n",
+           c.rc, (unsigned long long)(c.t1 - base));
+    f_ok = still && c.rc == -1 && c.t1 - base >= 50000 && c.t1 - base <= 50100;
+    if (!(a_ok && b_ok && c_ok && d_ok && e_ok && f_ok)) {
+        printf("RED K518: admission (A %s, B %s, C %s, D %s, E %s, F %s)\n",
+               a_ok ? "ok" : "fails", b_ok ? "ok" : "fails", c_ok ? "ok" : "fails",
+               d_ok ? "ok" : "fails", e_ok ? "ok" : "fails", f_ok ? "ok" : "fails");
         return 1;
     }
-    printf("K518 opid admission: the wait for room ends as the request does, a kill ends it at once PASS\n");
+    printf("K518 opid admission: a request's wait ends at its end (renewed by an operation of this mount), a kill ends it at once, a caller without a request keeps its second PASS\n");
     return 0;
 }
+
 '''
 
 
