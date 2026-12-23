@@ -41,3 +41,7 @@ take. A low `open()` count says nothing about `open()`; the unit cases cover it.
 - `make -i test`: 0 ignored failures.
 - TSan: 138 run, 2 failed: `session_latch` does not compile, on the base either (fixed on `devel` by
   `61a341d26`); `tsan_tsd_destructor` is `NOTRUN`, this toolchain does not show the case.
+- TSan on the base (`254965c5d`), those two entries alone: both fail the same way.
+- ASan (fcstor006, `5eb857aee`), the entries that compile `delegation.c` or `write.c`: `k122_flush_direct`,
+  `k170_drain_scratch`, `k171_buffer_admission`, `k171_progress` (runs `delegation_attr_wake.py`), `k171_report_wait`,
+  `write_gate_refusal`: 6 run, 0 failed. `fuse_req_killed()` itself is stubbed in the unit; only the mounted cell runs it.
