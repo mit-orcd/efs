@@ -95,3 +95,7 @@ try:
         print(f'RATE {mode} ops={n} secs={t:.2f} ops_s={n / t:.0f} MiB_s={n * bs / MB / t:.3f} fsync_s={fs:.3f}', flush=True)
 finally:
     c.stop_all()
+    for log in c.mount_logs:  # a measurement build's counters
+        for line in log.read_text(errors='replace').split('\n'):
+            if 'k474-diag' in line:
+                print('DIAG', log.stem, line, flush=True)

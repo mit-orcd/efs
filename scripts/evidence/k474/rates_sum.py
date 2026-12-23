@@ -10,7 +10,7 @@ for line in open(sys.argv[1]):
         f = dict(x.split('=') for x in w[2:])
         v[(w[1], mib, arm)].append((float(f['ops_s']), float(f['fsync_s'])))
 for mode, mib in sorted({k[:2] for k in v}):
-    cells = {a: v.get((mode, mib, a), []) for a in ('head', 'base')}
+    cells = {a: v[(mode, mib, a)] for a in sorted({k[2] for k in v}) if (mode, mib, a) in v}
     print(f'{mode:9} {mib:4} MiB ' + '  '.join(
         f'{a} {statistics.median(o):.0f} [{min(o):.0f}-{max(o):.0f}] fsync {statistics.median(f):.3f} [{min(f):.3f}-{max(f):.3f}] n={len(o)}'
-        for a, x in cells.items() if x for o, f in [tuple(zip(*x))]))
+        for a, x in cells.items() for o, f in [tuple(zip(*x))]))
