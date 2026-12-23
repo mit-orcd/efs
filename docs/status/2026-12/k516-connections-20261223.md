@@ -58,13 +58,21 @@ sockets sampled each second):
 
 - The count falls by itself. Highest 3,869 from the mounts (member log: `live_conns=4096` at 19:06:14); 1,725 CLOSE-WAIT
   when the last write ended (19:06:40), 0 at 19:06:56, 16 s later.
-- A new mount was not refused: 13 probe mounts during the load each mounted in 0.1 s (the first 0.5 s), their first
-  64 KiB write and `fsync()` took 47 ms to 4.0 s. One probe every 2.5 s; the member stayed near 4,096 for about 6 s.
-- `efs-mgmt status` showed member 2 `DOWN` once while it was running (see the K505 page on `claude/fix-k505`).
-- Members 1 and 3 kept their established connections. Their rebuild uploads to member 2 failed 34 times with rc -13 and
-  were retried. A new dial from a member during the cap was not exercised.
+- **A new dial was refused while the member was at the cap, fast, not made to wait.** Probe 8's mount, started in the
+  window where the cap refused connections (19:06:14.508 to 15.522), logged `node 10.1.223.63:19661 did not answer the
+  protocol 26 declaration (older daemon or down)` 4 ms after starting to dial, mounted without it, and its write was
+  recorded on two copies (`why=no-spare`). The message names the wrong cause. `efs-mgmt status` returned 1 in 12 ms at
+  19:06:15.087, in the same window.
+- The other 12 probe mounts did not log that. All 13 mounted within 0.5 s and their 64 KiB write and `fsync()` returned
+  0 (47 ms to 4.0 s): a mount or write that succeeds does not show that member 2 was reached.
+- A member's own new dial during the cap was not exercised. Rebuild uploads to member 2 failed 34 times with rc -13,
+  19:06:26 to 19:06:49, after the window.
 
 The form of a fix is in [the two forms](k516-k393-fix-forms-20261223.md).
+
+Drops against the cap, from the three slow runs' mount logs: 8,571 RDMA connections closed, 6,958 of them with one
+message sent and no reply (`slowr2`); 8,934 and 7,262 (`slowt2`). The TCP run has no such counters. That is over 4,096
+places in about 45 s of writes.
 
 ## Red check
 
@@ -92,3 +100,9 @@ python3 check_sockets.py OUT_OF_sample-member 172.16.99.0 12   # the check
 Its read-count step fails on this tree (devel has no counters), so the script ends with a FAILED line. Kept: fcstor008
 `/tmp/efs/logs/k505c/k505c{slowr2,fastr2,slowt2,slowt3}-4-base-1`, node9900 `/data1/efs/runs/k516-*`, the tree, samples
 and stacks in `~/orcd/scratch/efs/090704361582-k516`.
+
+The drain and probe run: `scripts/evidence/k516/members.sh` (member host, address 10.1.223.63 written in),
+`scripts/evidence/k516/drain-probe.sh` (mount host), `scripts/evidence/k516/sample-d.sh`, tree built with
+`diag_tree.py`; both `$R` paths are `~/orcd/scratch/efs/090704361582-k516`, `tree2` being `tree` with the member binary
+rebuilt. `K516_NORMAL` (drive normal once that file exists) was never used. Kept: node9901 `/data1/efs/runs/k516d`,
+fcstor009 `/tmp/efs/logs/k505c/k516d` and `member2-d.samples` in that scratch directory.

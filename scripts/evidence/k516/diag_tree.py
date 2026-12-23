@@ -7,7 +7,8 @@ def edit(f,a,b):
 edit('src/server/writer.c','        efs_tls_path_hint = job->path_hint;\n','''        efs_tls_path_hint = job->path_hint;
 #if EFS_FAULTS
         { const char *v = getenv("K516_SLOW_US"); /* diag, not committed: drive 0 only */
-          if (v && job->path_index == 0) usleep((useconds_t)atoi(v)); }
+          const char *off = getenv("K516_NORMAL"); /* the drive is normal again once this file exists */
+          if (v && job->path_index == 0 && (!off || access(off, F_OK))) usleep((useconds_t)atoi(v)); }
 #endif
 ''')
 f='src/server/put_upload.c'
