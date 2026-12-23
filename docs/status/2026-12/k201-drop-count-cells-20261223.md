@@ -21,7 +21,7 @@ whole). In every cell `write()` succeeded and `close()` returned the first error
 "entry gone" cells count 6 (`bytes` stays 655360: an absent entry has no extent), contents right; the unchanged mounted
 `dropped` test passes; `tests/test_k201_ordered_size.py` was red on devel in the two new checks.
 
-**Reproduce:** `scripts/evidence/k201/trace_patch.py`, then `cells_patch.py`, in a throwaway copy of the commit, then
+**Reproduce:** `scripts/evidence/k201/trace_patch.py`, then `scripts/evidence/k201/cells_patch.py`, in a throwaway copy of the commit, then
 `STORE=<run dir> OUT=<dir> scripts/evidence/k201/cells.sh <copy>`.
 
 **Not covered:** which state the original failing run was in (its store is gone); the test still requires 786432 bytes,
