@@ -207,14 +207,47 @@ int server_accept_starved_report(void)
 {
     return server_accept_starved() || __atomic_exchange_n(&g_accept_was_starved, 0, __ATOMIC_ACQ_REL);
 }
+static uint64_t shutdown_now_ms(void);
+/* The cap's changes are printed at most once a second (at the cap each freed place is a cleared and a set), the
+ * next line saying how many were not; only the printing is limited, the state is not. Accept loop only. */
+static uint64_t g_cap_said_ms;
+static unsigned g_cap_unsaid;
+static const char *g_cap_why;
+static void accept_starved_say(int cause, const char *why, unsigned unsaid)
+{
+    char held[48] = "";
+    if (unsaid)
+        snprintf(held, sizeof(held), "; %u changes not printed", unsaid);
+    efs_telemetry_log(0, "accept-starved: %s (%s, live_conns=%d%s)\n", cause ? "set" : "cleared", why,
+            __sync_add_and_fetch(&g_live_conns, 0), held);
+}
+static void accept_starved_flush(void)
+{
+    if (!g_cap_unsaid || shutdown_now_ms() - g_cap_said_ms < 1000)
+        return;
+    g_cap_said_ms = shutdown_now_ms();
+    accept_starved_say(__atomic_load_n(&g_accept_starved, __ATOMIC_ACQUIRE), g_cap_why, g_cap_unsaid - 1);
+    g_cap_unsaid = 0;
+}
 static void accept_starved_set(int cause, const char *why)
 {
     int was = __atomic_exchange_n(&g_accept_starved, cause, __ATOMIC_ACQ_REL);
     if (was != STARVED_NONE && cause == STARVED_NONE)
         __atomic_store_n(&g_accept_was_starved, 1, __ATOMIC_RELEASE);
-    if (was != cause)
-        efs_telemetry_log(0, "accept-starved: %s (%s, live_conns=%d)\n", cause ? "set" : "cleared", why,
-                __sync_add_and_fetch(&g_live_conns, 0));
+    if (was == cause)
+        return;
+    if (was != STARVED_CAP && cause != STARVED_CAP) {
+        accept_starved_say(cause, why, 0);
+        return;
+    }
+    g_cap_why = why;
+    if (g_cap_said_ms && shutdown_now_ms() - g_cap_said_ms < 1000) {
+        g_cap_unsaid++;
+        return;
+    }
+    g_cap_said_ms = shutdown_now_ms();
+    accept_starved_say(cause, why, g_cap_unsaid);
+    g_cap_unsaid = 0;
 }
 /* Registered before thread creation, removed before close. Shutdown never
  * operates on a stale descriptor that another thread may have reused. */
@@ -1655,6 +1688,7 @@ int main(int argc, char **argv)
         int ready = poll(&listener, 1, 250);
         if (!__atomic_load_n(&server.running, __ATOMIC_ACQUIRE))
             break;
+        accept_starved_flush(); /* a change held back is printed with nobody dialing too */
         if (ready < 0) {
             if (errno == EINTR) continue;
             efs_telemetry_log(0, "listener poll: %s\n", strerror(errno));
@@ -1717,8 +1751,8 @@ int main(int argc, char **argv)
             __sync_fetch_and_sub(&g_live_conns, 1);
             close(fd);
             accept_starved_set(STARVED_CAP, "connection cap");
-            /* Over-cap: back off like EMFILE so a conn storm doesn't spin. */
-            usleep(10 * 1000);
+            /* No pause: the dial is taken off the queue, so nothing spins, and every dial behind it
+             * is waiting for its answer (at 10 ms each, 350 queued dials read as a silent member). */
             continue;
         }
 
