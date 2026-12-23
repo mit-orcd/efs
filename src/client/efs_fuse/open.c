@@ -1788,6 +1788,12 @@ int efs_fuse_open_ino(fuse_ino_t ino, struct fuse_file_info *fi)
 }
 
 
+/* K473: read() returns no EBUSY: a cancelled or out-of-rounds read (efs_client_read, shared mode) is EIO. */
+static int read_errno(int rc)
+{
+    return rc == EFS_ERR_BUSY ? -EIO : efs_rc_to_errno(rc);
+}
+
 int efs_fuse_read_ino(fuse_ino_t ino, char *buf, size_t size, off_t offset,
                              struct fuse_file_info *fi)
 {
@@ -1840,7 +1846,7 @@ int efs_fuse_read_ino(fuse_ino_t ino, char *buf, size_t size, off_t offset,
     int rc = efs_rw_read(file, fuse_chunk_size(), (uint64_t)offset, size, buf, &got, efs_client_read_open);
     if (rc != 0) {
         efs_fuse_log_err("read", rc, file, (uint64_t)offset, size, NULL);
-        return efs_rc_to_errno(rc);
+        return read_errno(rc);
     }
     return (int)got;
 }

@@ -44,13 +44,14 @@ a = code.index('static int read_wait_misses(efs_ino_t i')  # K185's no-window st
 code = code[:a] + code[code.index('#define READ_CHANGED 2\n', a) + len('#define READ_CHANGED 2\n'):]
 code = code.replace('#include "client_internal.h"', '#include "client_internal.h"\n#include "put_window.h"\n#include <pthread.h>\n#include <time.h>\n#include <unistd.h>')
 # The worker: the cache, then the map's object. lose: fetches that find the object replaced; landed: its PUT is done.
-code = swap(code, 'static void get_pool_run(', 'static uint64_t put_key;', r'''static int lose, lose_moves, not_landed[4], gap, gone, apart; static uint64_t stepped; static pthread_t lander;
+code = swap(code, 'static void get_pool_run(', 'static uint64_t put_key;', r'''static int lose, lose_moves, not_landed[4], gap, gone, apart, collide; static uint64_t stepped; static pthread_t lander;
 static void*land(void*a){struct chunk_get_job*j=a;usleep(50000);__atomic_store_n(&not_landed[j->ci],0,__ATOMIC_RELEASE);put_win_close(j->ino,j->ci);free(j);return NULL;}
 static void get_pool_run(struct chunk_get_job*j,uint32_t n){demand_runs++;for(uint32_t i=0;i<n;i++){uint32_t ci=j[i].ci;fetches++;
  if(apart>>ci&1){apart&=~(1<<ci);struct chunk_get_job*c=malloc(sizeof(*c));*c=j[i];not_landed[ci]=1;put_win_open(j[i].ino,ci,7);pthread_create(&lander,NULL,land,c);pthread_detach(lander);stepped+=9000;j[i].rc=EFS_ERR_NOT_FOUND;return;}
  if(gone){gone=0;put_win_open(j[i].ino,ci,8);put_win_close(j[i].ino,ci);j[i].rc=EFS_ERR_NOT_FOUND;continue;}
  if(!efs_dcache_copy(j[i].ino,ci,0,j[i].chunk,CS)){j[i].rc=EFS_OK;continue;}
  if(gap){gap=0;struct chunk_get_job*c=malloc(sizeof(*c));*c=j[i];not_landed[ci]=1;put_win_open(j[i].ino,ci,7);pthread_create(&lander,NULL,land,c);}
+ if(collide){static uint64_t seq=1000;put_win_open(j[i].ino,256,++seq);put_win_close(j[i].ino,256);}
  if(lose>0){lose--;if(lose_moves){srv.gen[ci]++;map[ci].gen=srv.gen[ci];}j[i].rc=EFS_ERR_NOT_FOUND;continue;}
  if(__atomic_load_n(&not_landed[ci],__ATOMIC_ACQUIRE)){j[i].rc=EFS_ERR_NOT_FOUND;continue;}
  memset(j[i].chunk,map[ci].have?map[ci].gen:0,CS);j[i].rc=EFS_OK;}}
@@ -101,7 +102,7 @@ static void busy_stop(int writers){pthread_join(closer,NULL);for(int k=0;k<write
 static int failures;
 static void file(void){ino++;srv.size=cli.size=4*CS;srv.epoch=cli.epoch=0;
  for(int c=0;c<4;c++){srv.gen[c]=10+c;map[c].have=1;map[c].view=0;map[c].gen=10+c;memset(&ent[c],0,sizeof(ent[c]));not_landed[c]=0;}
- fresh=1;gone=gap=lose=lose_moves=churn=0;apart=fetches=snap_rc=cancel_after=rounds_seen=0;deadline_at=0;pulls=0;efs_client_epoch_note(ino,0);memset(buf,0xee,sizeof(buf));got=999;}
+ fresh=1;gone=gap=lose=lose_moves=churn=collide=0;apart=fetches=snap_rc=cancel_after=rounds_seen=0;deadline_at=0;pulls=0;efs_client_epoch_note(ino,0);memset(buf,0xee,sizeof(buf));got=999;}
 static void holds(uint32_t c,uint8_t byte){ent[c].have=ent[c].unpub=1;ent[c].byte=byte;}
 static int ro(uint64_t off,size_t n){return efs_client_read_open(ino,off,n,(char*)buf,&got);}
 #define WAITED(x) (__atomic_load_n(&first_closed,__ATOMIC_ACQUIRE)&&(x))
@@ -131,6 +132,8 @@ int main(void){
  file();lose=6;lose_moves=1;CASE("lost fetches under a moving map",(rc_=ro(0,CS),ok=!rc_&&got==CS&&all(0,CS,16)));
  file();holds(0,0x22);ent[0].spans=1;lose=6;lose_moves=1;CASE("lost fetches, spans",(rc_=ro(0,CS),ok=!rc_&&got==CS&&all(0,CS,16)));
  file();lose=100;CASE("a fetch lost with nothing moving fails",(rc_=ro(0,CS),ok=rc_!=0&&!got));
+ /* a missing object while another chunk of its 1/256 bucket is being written: the 8 s bound (1 s a fetch here), same error */
+ file();lose=1000000;collide=1;CASE("a missing object beside writes of its bucket ends after 8 s",(rc_=ro(0,CS),ok=rc_==EFS_ERR_NOT_FOUND&&!got&&fetches>=7&&fetches<=12));
  /* two chunks, each lost once, 9 s apart: the second is not judged by the first one's clock */
  file();apart=3;CASE("a second chunk's loss starts its own 8 s",(rc_=ro(0,2*CS),ok=!rc_&&got==2*CS&&all(0,CS,10)&&all(CS,2*CS,11)));
  /* a metadata group that answers BUSY: the read ends at once, as on the base; only a changing map is read again */
@@ -279,6 +282,18 @@ with tempfile.TemporaryDirectory(prefix='efs-k473-') as d:
     slow = 'efs: read slow ino=' in r.stderr and 'efs: read rounds ino=' in r.stderr
     print('K473 a read over 8 s, and a new maximum of rounds, each log a line: %s' % ('PASS' if slow else 'FAIL'))
     r.returncode = r.returncode or not slow
+# The errno: the real read_errno() (open.c) over the real table (namespace.c). No read() hands a program EBUSY.
+ns_c = (root / 'src/client/efs_fuse/namespace.c').read_text()
+with tempfile.TemporaryDirectory(prefix='efs-k473-errno-') as d:
+    t = Path(d) / 'e.c'
+    t.write_text('#include <assert.h>\n#include <errno.h>\n#include "efs/common.h"\n' + fn(ns_c, 'int efs_rc_to_errno(') +
+                 fn((root / 'src/client/efs_fuse/open.c').read_text(), 'static int read_errno(') +
+                 'int main(void){assert(efs_rc_to_errno(EFS_ERR_BUSY)==-EBUSY);assert(read_errno(EFS_ERR_BUSY)==-EIO);\n'
+                 ' assert(read_errno(EFS_ERR_NET)==-EIO);assert(read_errno(EFS_ERR_NOMEM)==efs_rc_to_errno(EFS_ERR_NOMEM));return 0;}\n')
+    subprocess.run(['cc', '-std=gnu11', '-Wall', '-Werror', '-I', str(root / 'include'), str(t), '-o', d + '/e'], check=True)
+    subprocess.run([d + '/e'], check=True)
+    print('K473 errno: PASS')
+
 # The fetch itself: the servers have no row yet and this mount's PUT is in flight. That is not a hole.
 fetch = r'''
 #include "efs/common.h"
