@@ -78,7 +78,7 @@ static uint64_t reply_gen;
 static int reply_spans;
 static void (*during_rpc)(void);
 static int rpcs, rpc_fail;
-uint64_t efs_client_seq_next(void) { return ++g_seq; }
+uint64_t efs_client_seq_next(void) { return __atomic_add_fetch(&g_seq, 1, __ATOMIC_ACQ_REL); }
 struct efs_map_tag { int none; };
 static void efs_client_read_tag(efs_ino_t i, struct efs_map_tag *t) { (void)i; (void)t; }
 static void efs_client_read_tagged(const struct efs_map_tag *t, uint64_t snap) { (void)t; (void)snap; }
@@ -124,6 +124,7 @@ static int efs_client_rpc_getchunks(efs_export_id_t e, efs_ino_t i, uint32_t ci,
             'static void pull_absent_mark(', 'static uint32_t pull_group_end(', 'static int pull_chunks_range(',
             'int efs_client_row_refresh(', 'int efs_client_pull_chunks_range_mine('))
     reader = r'''
+static void *committer(void *a) { for (int k = 0; k < 2000; k++) efs_client_row_committed(7, 5); return a; }
 static int rdcache_acquire(efs_ino_t i, uint32_t c, uint8_t *b, uint32_t n, uint64_t *p) {
     (void)i; (void)c; (void)b; (void)n; (void)p; return 1; /* a miss, this reader fills it */
 }
@@ -326,6 +327,20 @@ int main(int argc, char **argv) {
             return printf("  FAIL %s: rc=%d after %d requests\n", t, rc, rpcs), 1;
         return 0;
     }
+    if (!strcmp(t, "floor-race")) { /* a reader's pull beside this mount's commits of a chunk with no row (TSan) */
+        pthread_t th;
+        written('A', 600);
+        reply_gen = 600;
+        if (pthread_create(&th, NULL, committer, NULL))
+            return 2;
+        int bad_rc = 0;
+        for (int k = 0; k < 2000; k++) {
+            int rc = pull_chunks_range(7, 0, 1, NULL);
+            bad_rc |= rc != EFS_OK && rc != EFS_ERR_NET;
+        }
+        pthread_join(th, NULL);
+        return bad_rc;
+    }
     if (!strcmp(t, "floor-deadline")) { /* the thread's deadline ends a run of refusals: EIO, never EBUSY (read()) */
         written('A', 600);
         commit();
@@ -386,7 +401,7 @@ int main(int argc, char **argv) {
 
 CASES = ['before-answer', 'late-reply', 'two-commits', 'trimmed', 'commit-in-fetch', 'evicted-late', 'floor-always',
          'fail-read', 'fail-flush-base', 'fail-write-base',
-         'floor-every-reply', 'floor-deadline', 'kept-base', 'kept-absent', 'control-unreported', 'control-newer']
+         'floor-every-reply', 'floor-race', 'floor-deadline', 'kept-base', 'kept-absent', 'control-unreported', 'control-newer']
 
 # condition 1: own bytes are set aside before the request that may answer them takes its number
 run = cut(read, 'static int client_read_run(')
@@ -419,6 +434,20 @@ with tempfile.TemporaryDirectory(prefix='efs-k485-row-') as d:
         print('K485 late row evicted-late with the floor disabled: %s' % ('red as required' if r.returncode == 1 else
                                                                        'FAIL (rc=%d)' % r.returncode))
         bad |= r.returncode != 1
+    if 'floor-race' in sys.argv[1:] and '-fsanitize=thread' in cflags():
+        lock = ('    pthread_mutex_lock(&g_client.idx_mu);\n'
+                '    if (efs_export_set_chunk_own(&g_client.export, ino, ci, efs_client_seq_next(), 1) != EFS_OK)\n'
+                '        efs_client_row_floor_raise(ino);\n'
+                '    pthread_mutex_unlock(&g_client.idx_mu);\n')
+        text = (d / 'test.c').read_text()
+        assert text.count(lock) == 1
+        (d / 'nolock.c').write_text(text.replace(lock, ''.join(lock.splitlines(True)[1:3])))
+        subprocess.run(build(str(d / 'nolock.c'), str(d / 'nolock')), check=True)
+        r = subprocess.run(wrap() + [str(d / 'nolock'), 'floor-race'], capture_output=True, text=True, timeout=120)
+        red = r.returncode != 0 and 'data race' in r.stderr and 'g_row_floor' in r.stderr
+        print('K485 late row floor-race with the commit\'s lock removed: %s' %
+              ('red as required' if red else 'FAIL (rc=%d)' % r.returncode))
+        bad |= not red
     for case in sys.argv[1:] or CASES:
         r = subprocess.run(wrap() + [exe, case], capture_output=True, text=True, timeout=60)
         print('\n'.join(x for x in r.stdout.splitlines() if 'span PUT' not in x))
