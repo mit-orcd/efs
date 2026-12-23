@@ -361,6 +361,8 @@ class Cluster:
         if i > 1 and join:
             cmd = [self.rel / 'efsd', '--join', self.addr(1), '--listen', self.addr(i), d]
         else:
+            if not (d / 'mdraft' / 'identity.bin').exists():  # once per cluster
+                subprocess.run([str(self.rel / 'efsd'), '--init-cluster', self.addr(i), str(d)], check=True)
             cmd = [self.rel / 'efsd', self.addr(i), d]
         cmd += ['--quota', self.a.quota, '--discovery-port', '0']
         log = open(self.root / 'logs' / f'efsd-n{i}.log', 'ab')
