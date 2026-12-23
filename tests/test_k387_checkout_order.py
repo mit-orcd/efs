@@ -102,6 +102,7 @@ static struct efs_conn *ordered_get(efs_node_id_t n){
     return c;
 }
 #define efs_client_conn_get(n) ordered_get(n)
+#define efs_client_conn_get_now(n) ordered_get(n)
 static int got[4]; /* PUTs that ended with 0..3 connections */
 static void *put(void *arg){
     int t=(int)(long)arg;
