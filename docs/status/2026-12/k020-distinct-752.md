@@ -121,6 +121,30 @@ Three local synthetic checks exercised these guards. The original full
 test ran before the guard was added.
 
 
+## When protection debt appeared
+
+All eight degraded chunks belong to fill-32 (inode 135169), the file
+whose fsync returned EIO. While member 3 was up and full, quota
+backpressure prevented publication. After the harness stopped the
+members at 16:13 UTC, the retained client published the chunks to
+members 1 and 2 during restart, before member 3 came back at
+16:23:21.17 UTC (tech lead's timing in #5170). The missing third copy
+arose while member 3 was down. Its full store then refused rebuilds.
+The original full-but-up phase showed no degraded acknowledgement.
+
+From fcstor003, k20-752-f1/fuse-mnt.log, copied after recovery
+
+```text
+2026-12-23T16:23:17.281Z put_fragments ino=135169 chunk=4 gen=4a78a43264121a6b nodes=3,1,2: degraded acknowledgement, fragment 0 for node 3 not acknowledged; published degraded for rebuild on return (why=no-spare marks=3:DA)
+2026-12-23T16:23:17.281Z put_fragments ino=135169 chunk=0 gen=86fe8e0e10fcb928 nodes=2,3,1: degraded acknowledgement, fragment 1 for node 3 not acknowledged; published degraded for rebuild on return (why=no-spare marks=3:DA)
+2026-12-23T16:23:17.282Z put_fragments ino=135169 chunk=2 gen=200a896053f60d91 nodes=1,2,3: degraded acknowledgement, fragment 2 for node 3 not acknowledged; published degraded for rebuild on return (why=no-spare marks=3:DA)
+2026-12-23T16:23:17.282Z put_fragments ino=135169 chunk=6 gen=11ad76be589860ac nodes=2,3,1: degraded acknowledgement, fragment 1 for node 3 not acknowledged; published degraded for rebuild on return (why=no-spare marks=3:DA)
+2026-12-23T16:23:17.282Z put_fragments ino=135169 chunk=7 gen=9a620026ab9cecd1 nodes=3,1,2: degraded acknowledgement, fragment 0 for node 3 not acknowledged; published degraded for rebuild on return (why=no-spare marks=3:DA)
+2026-12-23T16:23:17.282Z put_fragments ino=135169 chunk=1 gen=3afe1154145fbbc3 nodes=3,1,2: degraded acknowledgement, fragment 0 for node 3 not acknowledged; published degraded for rebuild on return (why=no-spare marks=3:DA)
+2026-12-23T16:23:17.282Z put_fragments ino=135169 chunk=3 gen=f9e6bb8dddebe56 nodes=2,3,1: degraded acknowledgement, fragment 1 for node 3 not acknowledged; published degraded for rebuild on return (why=no-spare marks=3:DA)
+2026-12-23T16:23:17.283Z put_fragments ino=135169 chunk=5 gen=99ffba54b6ffec01 nodes=1,2,3: degraded acknowledgement, fragment 2 for node 3 not acknowledged; published degraded for rebuild on return (why=no-spare marks=3:DA)
+```
+
 ## Recovery outcome
 
 **The bytes matched on both mounts. Protection debt was visible and
