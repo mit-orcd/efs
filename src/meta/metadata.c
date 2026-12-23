@@ -1997,11 +1997,19 @@ static void sync_hardlink_attrs(struct efs_export *ex, efs_ino_t ino,
     }
 }
 
+/* K485: chunk rows this thread has removed, from a table or with a whole one. A caller reads it around a removal. */
+static __thread uint64_t t_chunk_rows_left;
+uint64_t efs_export_chunk_rows_left(void)
+{
+    return t_chunk_rows_left;
+}
+
 /* Swap-remove chunks[j]; caller already bumped layout_epoch. */
 static void remove_chunk_at(struct efs_export *ex, uint64_t j)
 {
     uint32_t cidx = ex->chunks[j].chunk_index;
     efs_ino_t ino = ex->chunks[j].ino;
+    ++t_chunk_rows_left;
     chunk_idx_del(ex, ino, cidx);
     icnt_dec(ex, ino);
     efs_export_present_add(ex, ino, 0, -1);
@@ -4162,8 +4170,10 @@ uint64_t efs_export_drop_tab(struct efs_export *ex, uint32_t shard)
      * another tab (or the root) must not keep counting them. A row on
      * this tab dies with it. */
     for (i = 0; i < tab->chunk_count; i++) {
-        if (tab->chunks[i].ino)
+        if (tab->chunks[i].ino) {
             efs_export_present_add(ex, tab->chunks[i].ino, 0, -1);
+            ++t_chunk_rows_left;
+        }
     }
     ex->shard_tabs[shard] = NULL;
     efs_export_free(tab); /* leaves the root's staged_total */

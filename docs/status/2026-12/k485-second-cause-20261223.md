@@ -96,6 +96,16 @@ EBUSY on devel for a flush out of time (K510's row; the flush pulled before this
 starts, fetches again and stores on 700 with both commits' bytes; `kept-absent` sends a whole image with condition 0.
 The refusal itself is `publish.c`'s base compare, asserted in the source.
 
+**A raise only when a chunk row left (fable).** Chunk rows leave only through `remove_chunk_at()` (`drop_chunk`,
+`drop_chunks_from`, `evict_ino`, `forget_ino`) and with a whole table (`drop_tab`, `efs_export_free`). Both count the
+rows per thread (`efs_export_chunk_rows_left()`), and every client site raises only if the count moved: `evict_ino`
+answers 2 both for "nothing staged" and for a stale count whose rows did leave, so its answer is not the test.
+`forget_name` keeps chunk rows and raises nothing now. `efs_export_free` has three client call sites and no raise:
+`efs_client_shutdown()` (node_cache.c, after the evictor and read pools are stopped and every connection is destroyed,
+the FUSE loop over), the launcher parent's empty shell (main.c, it never sends a request), and the re-init at mount
+start (main.c `ready:`, under the table lock, before FUSE serves): no reply can be installed after any of them.
+Unit `raise-only-rows` (red before: a `stat()`ed inode raised).
+
 ## Cost in requests (GETCHUNKS from the mounts' `EFS_RPC_PROF`, head 01f280437 beside devel a1141b92d, two rounds each)
 | run | files | head | devel |
 |---|---|---|---|

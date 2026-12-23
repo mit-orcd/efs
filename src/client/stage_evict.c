@@ -507,8 +507,10 @@ static int evict_one(efs_ino_t ino, uint64_t tick)
      * walks over every loaded tab per ino were 250 us under the table
      * lock and a 14–27 ms once-a-second stall on every client RPC,
      * Sep 30 2026). */
+    uint64_t left = efs_export_chunk_rows_left();
     int maps = efs_export_evict_ino(&g_client.export, ino);
-    efs_client_row_floor_raise(ino); /* K485: chunk rows may have left */
+    if (efs_export_chunk_rows_left() != left)
+        efs_client_row_floor_raise(ino); /* K485 */
     if (maps == 1) {
         pthread_mutex_unlock(&g_lru_mu);
         dropped = 1;
@@ -646,10 +648,11 @@ static int evict_cold_tabs(uint64_t cap, uint64_t *bytes_io)
             (void)efs_export_tab_for_each_ino(&g_client.export, shards[i],
                                               tab_lru_cb, NULL);
             pthread_mutex_unlock(&g_lru_mu);
-            if (efs_export_drop_tab(&g_client.export, shards[i])) {
-                efs_client_row_floor_raise_all(); /* K485: its inodes span every bucket */
+            uint64_t left = efs_export_chunk_rows_left();
+            if (efs_export_drop_tab(&g_client.export, shards[i]))
                 dropped++;
-            }
+            if (efs_export_chunk_rows_left() != left)
+                efs_client_row_floor_raise_all(); /* K485: its inodes span every bucket */
             bytes = efs_export_staged_bytes(&g_client.export);
         } else {
             skipped++;
@@ -831,8 +834,10 @@ void efs_client_stage_evict_ino(efs_ino_t ino)
         cur.nlink == 0 && !efs_client_ino_is_dirty(ino) &&
         !efs_dcache_ino_pinned(ino) && !efs_client_stage_is_open(ino) &&
         !stage_op_pinned(ino) && !stage_ino_has_plock(ino)) {
+        uint64_t left = efs_export_chunk_rows_left();
         efs_export_forget_ino(&g_client.export, ino);
-        efs_client_row_floor_raise(ino); /* K485 */
+        if (efs_export_chunk_rows_left() != left)
+            efs_client_row_floor_raise(ino); /* K485 */
         pthread_mutex_lock(&g_lru_mu);
         lru_remove_locked(ino);
         pthread_mutex_unlock(&g_lru_mu);

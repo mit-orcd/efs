@@ -5,6 +5,7 @@ s=(root/'src/client/ops.c').read_text();a=s.index('static int resize_file(');f=s
 code=r'''
 #include "client_internal.h"
 void efs_client_row_floor_raise(efs_ino_t i){(void)i;} /* K485 */
+uint64_t efs_export_chunk_rows_left(void){return 0;}
 #include <assert.h>
 #include <stdlib.h>
 #include <string.h>

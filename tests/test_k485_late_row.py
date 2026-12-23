@@ -141,11 +141,15 @@ static int tab_pin_cb() { return 0; }
 static int tab_lru_cb() { return 0; }
 static uint32_t stub_tabs_by_age(struct efs_export *ex, uint32_t *s, uint32_t n) { (void)ex; (void)n; s[0] = 1; return 1; }
 static int stub_tab_for_each(struct efs_export *ex, uint32_t s, int (*cb)(), void *a) { (void)ex; (void)s; (void)cb; (void)a; return 0; }
-static uint64_t stub_drop_tab(struct efs_export *ex, uint32_t s) { (void)s; efs_export_drop_chunk(ex, 7, 0); return 1; }
+static int empty_tab, evict_says_2;
+static uint64_t stub_drop_tab(struct efs_export *ex, uint32_t s) { (void)s; if (!empty_tab) efs_export_drop_chunk(ex, 7, 0); return 1; }
+/* the stale case: rows leave and the real call still answers 2 */
+static int stub_evict_ino(struct efs_export *ex, efs_ino_t i) { int r = efs_export_evict_ino(ex, i); return evict_says_2 ? 2 : r; }
 static uint64_t stub_staged(const struct efs_export *ex) { (void)ex; return 0; }
 #define efs_export_tabs_by_age stub_tabs_by_age
 #define efs_export_tab_for_each_ino stub_tab_for_each
 #define efs_export_drop_tab stub_drop_tab
+#define efs_export_evict_ino stub_evict_ino
 #define efs_export_staged_bytes stub_staged
 ''' + cut(evict_c, 'static int evict_one(') + cut(evict_c, 'static int evict_cold_tabs(') + r'''
 static void evict_lru(void) { if (!evict_one(7, 0)) abort(); reply_gen = 600; }
@@ -369,6 +373,31 @@ int main(int argc, char **argv) {
             return printf("  FAIL %s: the row from before the commit is back\n", t), 1;
         return 0;
     }
+    if (!strcmp(t, "raise-only-rows")) { /* the floor rises when a chunk row really left, and only then */
+        written('A', 600);
+        commit();
+        struct { efs_ino_t ino; int says_2, tab, empty, raised; } k[] = {
+            { 9, 0, 0, 0, 0 }, /* only stat()ed: nothing staged */
+            { 7, 0, 0, 0, 1 }, /* normal */
+            { 7, 1, 0, 0, 1 }, /* the stale case: rows gone, answer 2 */
+            { 7, 0, 1, 1, 0 }, /* a tab without chunk rows */
+            { 7, 0, 1, 0, 1 },
+        };
+        for (unsigned n = 0; n < 5; n++) {
+            if (k[n].raised)
+                efs_client_set_chunk(&g_client.export, 7, 0, (efs_node_id_t[EFS_NUM_FRAGMENTS]){0},
+                                     (uint8_t[EFS_NUM_FRAGMENTS][EFS_SUM_SIZE]){{0}});
+            uint64_t before = row_floor(k[n].ino), b = 1;
+            evict_says_2 = k[n].says_2, empty_tab = k[n].empty;
+            if (k[n].tab)
+                evict_cold_tabs(0, &b);
+            else
+                evict_one(k[n].ino, 0);
+            if ((row_floor(k[n].ino) != before) != k[n].raised)
+                return printf("  FAIL %s: case %u\n", t, n), 1;
+        }
+        return 0;
+    }
     if (!strcmp(t, "floor-race")) { /* a reader's pull beside this mount's commits of a chunk with no row (TSan) */
         pthread_t th;
         written('A', 600);
@@ -445,7 +474,7 @@ int main(int argc, char **argv) {
 
 
 CASES = ['before-answer', 'late-reply', 'two-commits', 'trimmed', 'commit-in-fetch', 'evicted-late', 'floor-always',
-         'evicted-lru', 'evicted-tab', 'fail-read', 'fail-flush-base', 'fail-write-base',
+         'evicted-lru', 'evicted-tab', 'raise-only-rows', 'fail-read', 'fail-flush-base', 'fail-write-base',
          'floor-every-reply', 'floor-race', 'floor-deadline', 'kept-base', 'kept-absent', 'control-unreported', 'control-newer']
 
 # the server's side of both: a whole image whose condition is not the committed generation (0 too) is refused

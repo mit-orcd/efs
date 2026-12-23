@@ -2243,8 +2243,10 @@ static int resize_file(efs_ino_t ino, uint64_t size, int grow_only)
          * and cached image predate the mask and must be pulled again. */
         drop = cs ? (uint32_t)(size / cs) : 0;
         old_nci = cs ? (uint32_t)((old_size + cs - 1) / cs) : 0;
+        uint64_t left = efs_export_chunk_rows_left();
         efs_export_drop_chunks_from(&g_client.export, ino, drop);
-        efs_client_row_floor_raise(ino); /* K485 */
+        if (efs_export_chunk_rows_left() != left)
+            efs_client_row_floor_raise(ino); /* K485 */
     }
     efs_client_map_opened(ino); /* K185: chunks below the cut may predate a peer's rewrite */
     struct efs_inode held;
@@ -2384,8 +2386,7 @@ int efs_client_rename_at(efs_ino_t ino, efs_ino_t old_parent, const char *old_na
     }
     if (efs_mode_is_dir(out.mode) &&
         (old_parent != new_parent || strcmp(old_name, new_name) != 0)) {
-        efs_export_forget_name(&g_client.export, old_parent, old_name, ino);
-        efs_client_row_floor_raise(ino); /* K485 */
+        efs_export_forget_name(&g_client.export, old_parent, old_name, ino); /* keeps chunk rows: no floor */
     }
     efs_client_stage_touch(ino);
     /* No dirty mark: the server committed the rename, so the mirror owes no
