@@ -24,8 +24,7 @@ PRELUDE = r'''
 #include "efs/meta_apply.h"
 #include "efs/kv_key.h"
 #include "efs/raft.h"
-#define rpc_paced_conn rpc_hint_or_voter /* K387: the pacing is test_k387_oneshot.py's */
-#define efs_wait_now_ms() 0ull /* K387: a NULL conn here was not paced */
+#define rpc_paced_conn(s,t,k,n,p) ((void)(p),rpc_hint_or_voter((s),(t),(k),(n))) /* K387: the pacing is test_k387_oneshot.py's */
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>

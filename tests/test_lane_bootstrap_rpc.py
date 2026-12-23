@@ -15,7 +15,7 @@ hintless = text[hl_start:text.index('\n}', hl_start) + 2]
 source = r'''
 #include "efs/busy_pace.h"
 #include "efs/protocol.h"
-#define rpc_paced_conn rpc_hint_or_voter /* K387: the pacing is test_k387_oneshot.py's */
+#define rpc_paced_conn(s,t,k,n,p) ((void)(p),rpc_hint_or_voter((s),(t),(k),(n))) /* K387: the pacing is test_k387_oneshot.py's */
 #include <time.h>
 static uint64_t efs_wait_now_ms(void){struct timespec ts;clock_gettime(CLOCK_MONOTONIC,&ts);return (uint64_t)ts.tv_sec*1000u+(uint64_t)ts.tv_nsec/1000000u;} /* K372: the injectable clock, through this harness's clock */
 static void vic_mut(uint64_t i) __attribute__((unused));static void vic_mut(uint64_t i){(void)i;}

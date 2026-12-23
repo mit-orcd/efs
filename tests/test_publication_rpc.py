@@ -18,7 +18,7 @@ static void vic_mut(uint64_t i) __attribute__((unused));static void vic_mut(uint
 static void vic_note(const struct efs_inode *n) __attribute__((unused));static void vic_note(const struct efs_inode *n){(void)n;}
 #include "efs/kv_key.h"
 #include "efs/raft.h"
-#define rpc_paced_conn rpc_hint_or_voter /* K387: the pacing is test_k387_oneshot.py's */
+#define rpc_paced_conn(s,t,k,n,p) ((void)(p),rpc_hint_or_voter((s),(t),(k),(n))) /* K387: the pacing is test_k387_oneshot.py's */
 #include <assert.h>
 #include <stdlib.h>
 #include <stdio.h>

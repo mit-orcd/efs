@@ -48,6 +48,7 @@ static struct efs_meta_read_routes g_read_routes = {.mu = PTHREAD_MUTEX_INITIALI
 static uint64_t now = 1000, full_until[8];
 static int closes[8], head_model;
 static unsigned dials, pauses;
+static int flap; /* every conn got is lost on receive, and the voter closes its next 3 dials */
 static unsigned g_group_leader[2];
 static int fake_sleep(unsigned us) { now += us / 1000; pauses++; return 0; }
 #define usleep fake_sleep
@@ -96,7 +97,9 @@ int efs_conn_send_msg(struct efs_conn *c, uint8_t type, const void *p, uint32_t 
  * success, so the calls end at their validator with PROTO; reaching it is what is counted. */
 int efs_conn_recv_msg(struct efs_conn *c, uint8_t *type, void **payload, uint32_t *len)
 {
-    (void)c; *type = 0; *payload = calloc(1, 1); *len = 1;
+    (void)c; *type = 0;
+    if (flap) { for (int i = 1; i <= 3; i++) closes[i] = 3; *payload = NULL; *len = 0; return -1; }
+    *payload = calloc(1, 1); *len = 1;
     return 0;
 }
 ''' + fn('static uint32_t raft_group_voters(') + walk + hint + r'''
@@ -142,12 +145,28 @@ int main(void)
                which ? "writer_view" : "readdir_cur", rc == EFS_ERR_NET ? "NET" : "other", (unsigned long long)(now - t0), pauses);
         if (rc != EFS_ERR_NET || now - t0 > 10000) bad++;
     }
+    /* a conn got and lost must not start the pauses again: one call, one series of 15 (no deadline set) */
+    for (int which = 0; which < 2; which++) {
+        arm();
+        flap = 1;
+        for (int i = 1; i <= 3; i++) closes[i] = 3;
+        uint32_t count = 10;
+        struct efs_msg_inode_writer_view_reply view;
+        uint64_t t0 = now;
+        int rc = which ? efs_client_rpc_writer_view(7, 1, 0, &view)
+                       : efs_client_rpc_readdir_cur(1, 7, NULL, &count, NULL, NULL, NULL);
+        flap = 0;
+        printf("K387 oneshot head %s, conns got and lost: %s after %llu ms, %u pauses\n",
+               which ? "writer_view" : "readdir_cur", rc == EFS_ERR_NET || rc == EFS_ERR_BUSY ? "gave up" : "other",
+               (unsigned long long)(now - t0), pauses);
+        if (pauses > 15) bad++;
+    }
     arm();
     memset(closes, 0, sizeof(closes));
     closes[2] = 1000;
     efs_node_id_t target = 2, nid = 0;
     uint64_t t0 = now;
-    struct efs_conn *conn = rpc_paced_conn(0, &target, 0, &nid);
+    struct efs_conn *conn = rpc_paced_conn(0, &target, 0, &nid, &(unsigned){0});
     printf("K387 oneshot head hinted member full for good, the others not: %s %u after %llu ms\n",
            conn ? "a conn to member" : "NULL", conn ? nid : 0, (unsigned long long)(now - t0));
     if (!conn || nid == 2 || now - t0 > 100) bad++;
