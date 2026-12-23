@@ -167,6 +167,8 @@ wait window and is not a red case.
 - Sanitizers on the change: `open_interface`, `k170_open_flush` and
   `k171_append_handoff` under `sanitizer_check.sh tsan` and `asan`, and
   `test_u4_wait_close` under both: all pass.
+- `make -i -j1 test` on `fcstor003`: no ignored error with the change. With
+  devel's `open.c` and the new unit, one: that unit (`Makefile:567`).
 - Also run green on the fixed tree: `test_flock_description_release`,
   `test_k120_flock_resend`, `test_k146_flock_release_retry`,
   `test_k146_unlock_refused_window`, `test_k228_setlkw_open`,
