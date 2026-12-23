@@ -96,6 +96,26 @@ static int import_reader_barrier(struct efs_kv *kv,
     return required ? efs_kv_lsm_require_reader(kv, (uint32_t)required) : EFS_OK;
 }
 
+/* The row count of the image at p (len bytes of it available). Each refusal has its own line. */
+static int img_hdr_get(const uint8_t *p, uint64_t len, uint64_t *rows)
+{
+    static const uint8_t zero[8];
+    const char *why = NULL;
+
+    if (!len || !memcmp(p, zero, len < 8 ? (size_t)len : 8))
+        why = "has no header (export not finished)";
+    else if (len < KV_IMG_HDR || memcmp(p, KV_IMG_MAGIC, 8))
+        why = "header is not " KV_IMG_MAGIC " (old or foreign format)";
+    else if (kv_img_sum(p) != kv_img_get64(p + 16))
+        why = "header checksum mismatch";
+    if (why) {
+        efs_telemetry_log(0, "kv-snap: image %s; refusing\n", why);
+        return EFS_ERR_PROTO;
+    }
+    *rows = kv_img_get64(p + 8);
+    return EFS_OK;
+}
+
 struct exp_acc {
     uint8_t group;
     uint32_t max_bytes;
@@ -165,14 +185,16 @@ int efs_kv_group_export(struct efs_kv *kv, uint8_t group, uint32_t max_bytes,
     struct exp_acc a;
     int rc;
 
-    if (!kv || !data || !len || max_bytes < 4)
+    if (!kv || !data || !len)
         return EFS_ERR_INVAL;
+    if (max_bytes < KV_IMG_HDR)
+        return EFS_ERR_BUSY;
     memset(&a, 0, sizeof(a));
     a.group = group;
     a.max_bytes = max_bytes;
-    a.len = 4;
+    a.len = KV_IMG_HDR;
     a.rc = EFS_OK;
-    rc = exp_grow(&a, 4);
+    rc = exp_grow(&a, KV_IMG_HDR);
     if (rc != EFS_OK)
         return rc;
     rc = efs_kv_scan(kv, exp_cb, &a);
@@ -184,7 +206,7 @@ int efs_kv_group_export(struct efs_kv *kv, uint8_t group, uint32_t max_bytes,
         free(a.buf);
         return rc;
     }
-    efs_store_le32(a.buf, a.n);
+    kv_img_hdr_put(a.buf, a.n);
     *data = a.buf;
     *len = a.len;
     return EFS_OK;
@@ -315,16 +337,19 @@ int efs_kv_group_import(struct efs_kv *kv, uint8_t group, const uint8_t *data,
     struct collect c;
     struct efs_kv_item *items = NULL;
     uint32_t n = 0, i, off, ni, total;
+    uint64_t rows = 0;
     int rc;
 
     if (!kv || (len && !data))
         return EFS_ERR_INVAL;
-    if (len < 4)
+    rc = img_hdr_get(data, len, &rows);
+    if (rc != EFS_OK)
+        return rc;
+    if (rows > (len - KV_IMG_HDR) / 9)
         return EFS_ERR_PROTO;
-    n = efs_load_le32(data);
-    if (n > (len - 4) / 9)
-        return EFS_ERR_PROTO;
-    off = 4;
+    /* No silent cut (K352): len is uint32_t, so past the size check rows <= 2^32 / 9. */
+    n = (uint32_t)rows;
+    off = KV_IMG_HDR;
     items = calloc(n, sizeof(*items));
     if (n && !items)
         return EFS_ERR_NOMEM;
@@ -471,7 +496,8 @@ struct imp_rd {
     uint64_t size, fpos;        /* file size; offset of the next byte to read */
     uint8_t *buf;
     size_t cap, have, at;       /* buf[at..have) is read and not yet parsed */
-    uint32_t left;              /* records not yet parsed */
+    uint64_t left;              /* the header's row count less the records parsed */
+    uint64_t start;             /* rows counted before the first record; 0 except in units */
     int live;                   /* key/val describe a record not yet merged */
     const uint8_t *key, *val;   /* point into buf; valid until the next rd_next */
     uint32_t klen, vlen;
@@ -481,7 +507,7 @@ struct efs_kv_import {
     struct efs_kv *kv;
     uint8_t group;
     struct imp_rd in, loc;
-    uint32_t n_in, n_loc;
+    uint64_t n_in, n_loc;
     struct efs_kv_item *items;  /* IMP_BATCH_ITEMS */
     uint8_t *arena;             /* the batch's keys and values */
     size_t alen, acap;
@@ -527,18 +553,23 @@ static int rd_fill(struct imp_rd *r, size_t need)
 
 static int rd_head(struct imp_rd *r)
 {
+    size_t n = r->size < KV_IMG_HDR ? (size_t)r->size : KV_IMG_HDR;
     int rc;
 
     r->at = r->have = 0;
     r->fpos = 0;
     r->live = 0;
-    rc = rd_fill(r, 4);
+    rc = rd_fill(r, n);
+    if (rc == EFS_OK)
+        rc = img_hdr_get(r->buf, n, &r->left);
     if (rc != EFS_OK)
         return rc;
-    r->left = efs_load_le32(r->buf + r->at);
-    r->at += 4;
-    if (r->left > (r->size - 4) / 9)
+    r->at = KV_IMG_HDR;
+    if (r->left < r->start || r->left - r->start > (r->size - KV_IMG_HDR) / 9) {
+        efs_telemetry_log(0, "kv-snap: image row count %llu does not fit %llu bytes; refusing\n",
+                          (unsigned long long)r->left, (unsigned long long)r->size);
         return EFS_ERR_PROTO;
+    }
     return EFS_OK;
 }
 
@@ -550,8 +581,8 @@ static int rd_open(struct imp_rd *r, const char *path)
     if (r->fd < 0)
         return EFS_ERR_IO;
     sz = lseek(r->fd, 0, SEEK_END);
-    if (sz < 4)
-        return sz < 0 ? EFS_ERR_IO : EFS_ERR_PROTO;
+    if (sz < 0)
+        return EFS_ERR_IO;
     r->size = (uint64_t)sz;
     return rd_head(r);
 }
@@ -568,7 +599,7 @@ static int rd_next(struct imp_rd *r, uint8_t group)
     int rc;
 
     r->live = 0;
-    if (!r->left)
+    if (r->left == r->start)
         return r->have == r->at && r->fpos == r->size ? EFS_OK : EFS_ERR_PROTO;
     rc = rd_fill(r, 9);
     if (rc != EFS_OK)
@@ -610,7 +641,8 @@ static void rd_close(struct imp_rd *r)
 static int imp_scan(struct imp_rd *r, uint8_t group, uint8_t *prev, int barrier,
                     int *required)
 {
-    uint32_t plen = 0, i = 0;
+    uint32_t plen = 0;
+    int first = 1;  /* a flag: a 32-bit record counter wraps back to "first" (K352) */
 
     for (;;) {
         int rc = rd_next(r, group);
@@ -619,11 +651,11 @@ static int imp_scan(struct imp_rd *r, uint8_t group, uint8_t *prev, int barrier,
             return rc;
         if (!r->live)
             return EFS_OK;
-        if (i && cmp_bytes(prev, plen, r->key, r->klen) >= 0)
+        if (!first && cmp_bytes(prev, plen, r->key, r->klen) >= 0)
             return EFS_ERR_PROTO;
         memcpy(prev, r->key, r->klen);
         plen = r->klen;
-        i++;
+        first = 0;
         if (barrier) {
             rc = import_barrier_item(r->key, r->klen, r->val, r->vlen, required);
             if (rc != EFS_OK)
@@ -655,6 +687,12 @@ void efs_kv_import_close(struct efs_kv_import *im)
 int efs_kv_import_open(struct efs_kv *kv, uint8_t group, const char *incoming,
                        const char *local, struct efs_kv_import **out)
 {
+    return efs_kv_import_open_from(kv, group, incoming, local, 0, out);
+}
+
+int efs_kv_import_open_from(struct efs_kv *kv, uint8_t group, const char *incoming,
+                            const char *local, uint64_t start, struct efs_kv_import **out)
+{
     struct efs_kv_import *im;
     uint8_t *prev;
     int rc, required = 0;
@@ -673,6 +711,7 @@ int efs_kv_import_open(struct efs_kv *kv, uint8_t group, const char *incoming,
     im->kv = kv;
     im->group = group;
     im->in.fd = im->loc.fd = -1;
+    im->in.start = start;
     im->items = calloc(IMP_BATCH_ITEMS, sizeof(*im->items));
     rc = im->items ? rd_open(&im->in, incoming) : EFS_ERR_NOMEM;
     if (rc == EFS_OK)
@@ -824,10 +863,11 @@ void efs_kv_import_stat(const struct efs_kv_import *im, uint32_t *n_incoming,
 {
     if (n_diff)
         *n_diff = im ? im->n_diff : 0;
+    /* 32-bit for the host's log line: UINT32_MAX means "at least" (K352). */
     if (n_incoming)
-        *n_incoming = im ? im->n_in : 0;
+        *n_incoming = !im ? 0 : im->n_in > UINT32_MAX ? UINT32_MAX : (uint32_t)im->n_in;
     if (n_local)
-        *n_local = im ? im->n_loc : 0;
+        *n_local = !im ? 0 : im->n_loc > UINT32_MAX ? UINT32_MAX : (uint32_t)im->n_loc;
     if (peak_bytes)
         *peak_bytes = im ? im->peak : 0;
 }
