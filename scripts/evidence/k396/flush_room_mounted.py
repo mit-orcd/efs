@@ -113,11 +113,16 @@ def busy_fsync():
 
     def pulses():
         kick = os.open(cell.mnts[0] / 'fsync.kick', os.O_WRONLY | os.O_CREAT, 0o644)
+        kicks = []
         while not stop.wait(1):
             drain.write_text('k396')
             stop.wait(2)
             drain.unlink()
-            threading.Thread(target=lambda: os.pwrite(kick, b'k' * 4096, 0), daemon=True).start()
+            kicks.append(threading.Thread(target=lambda: os.pwrite(kick, b'k' * 4096, 0), daemon=True))
+            kicks[-1].start()
+        for t in kicks:
+            t.join(40)
+        os.close(kick)  # an open file here would make the final stop refuse
 
     ts = [threading.Thread(target=writer, args=(n,), daemon=True) for n in range(24)]
     th = threading.Thread(target=pulses, daemon=True)
@@ -126,7 +131,7 @@ def busy_fsync():
     for t in ts:
         t.join(300)
     stop.set()
-    th.join(10)
+    th.join(60)
     return {'fsyncs': done[0], 'failed': failed, 'stuck': sum(t.is_alive() for t in ts)}
 
 
