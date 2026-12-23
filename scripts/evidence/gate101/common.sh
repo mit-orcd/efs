@@ -85,7 +85,7 @@ h=h[0]; print(h.get('store_root') or ''); print(h.get('mount_root') or ''); prin
     local store_tpl mroot_tpl rdev rip
     store_tpl=$(sed -n 1p <<<"$roots"); mroot_tpl=$(sed -n 2p <<<"$roots"); rdev=$(sed -n 3p <<<"$roots"); rip=$(sed -n 4p <<<"$roots")
     local runid; runid=$(date +%H%M%S)   # each run has its own directory: a rerun never reuses or deletes one
-    local run="g101$part-${C12:0:8}-$runid"   # short: the store path must leave room for the control socket (sun_path, 107 bytes)
+    local run="g$part-${C12:0:6}-$runid"   # short: the store path plus the harness socket must fit sun_path (107 bytes)   # short: the store path must leave room for the control socket (sun_path, 107 bytes)
     # a store template with <run> is a run directory of its own; a bare slot (/data1/NN) takes GATE_SLOT, which the run owns
     case "$store_tpl" in
         *"<run>"*) STORE=${store_tpl/<run>/$run};;
