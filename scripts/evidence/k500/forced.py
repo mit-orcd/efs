@@ -10,7 +10,7 @@ A: the held flush goes on: object O1, built on R0, holds both ranges and is uplo
 A: pwrite X at 12288: the flush fetches RB, the entry's base moves to RB, and it holds before its PUT.
    Before the hold the flushing thread sends a REPORT of O1 (scratch hook of forced_print.py).
 C reads. Then the held flush is failed (so A's next object is not built from the RB it fetched), A fsync()s, C reads.
-usage: forced.py   (tree built with make EFS_FAULTS=1 all tests/faults/efsd, after forced_print.py)"""
+usage: forced.py [chain]   (tree built with make EFS_FAULTS=1 all tests/faults/efsd, after forced_print.py)"""
 import os, re, sys, tempfile, threading, time
 from pathlib import Path
 
@@ -89,6 +89,30 @@ try:
     fa = os.open(a.path / 'f', os.O_WRONLY)
     Path(f'{hold}.defer').touch()  # forced_print.py: A sends no REPORT from here on, but the triggered one
     say(f'A pwrite at {AT_X[0]}: {os.pwrite(fa, X, AT_X[0])}')
+    if sys.argv[1:] == ['chain']:  # one mount's own chain: B writes nothing
+        os.pwrite(fa, X, AT_X[1])  # two ranges: O1 is a whole object, not a span
+        Path(f'{hold}.report').touch()  # O1's REPORT goes after the next flush took its base, before its PUT
+        got = []
+        fifo = arm(work, hold, 'detached')
+        t = call_thread(lambda: os.pwrite(fa, X, X2), got)
+        held(fifo, a)
+        Path(f'{hold}.defer').unlink()
+        release(fifo, b'K')
+        t.join(60)
+        os.fsync(fa)
+        fd = os.open(r.path / 'f', os.O_RDONLY)
+        data = os.pread(fd, PART, 0)
+        os.close(fd)
+        third = data[X2:X2 + 512] == X
+        log = a.logp.read_text(errors='replace')
+        say(f'CHAIN A pwrite at {X2}: third {"present" if third else "LOST"}, errno={got}, fsync 0; report-stale lines {log.count("report-stale:")}; bytes at 0 '
+            f'{"present" if data[:512] == X else "LOST"}, at 4096 {"present" if data[4096:4608] == X else "LOST"}')
+        for line in log.splitlines():
+            if 'k500 ' in line:
+                print('  A:', line[:200])
+        os.close(fa)
+        os.close(fb)
+        raise SystemExit(0)
     # O1 is built on R0, and its upload is admitted only after B's row: an object admitted before that row's image is
     # refused by the server whatever base its record carries (publish.c late_image()).
     early = []
