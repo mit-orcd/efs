@@ -445,13 +445,14 @@ int main(int argc,char **argv){
   }else if(!strcmp(which,"dial_only")){
    /* a parking delegation poll leaves callers a conn, or a dial while the member takes dials */
    for(int i=0;i<2;i++){g_client.conn[0][i]=calloc(1,sizeof(struct efs_conn));g_client.conn[0][i]->last_ok_ms=monotonic_ms();}
-   g_client.node_noaccept[0]=2;
+   g_client.node_noaccept[0]=2;closing=1;mode=CLOSED;     /* a full member: the probe's dials are closed too */
    pthread_t t[2];void *won[2];                             /* two watchers at the same moment, two conns */
    for(int i=0;i<2;i++)assert(!pthread_create(&t[i],NULL,take,NULL));
    for(int i=0;i<2;i++)pthread_join(t[i],&won[i]);
    assert(!!won[0]+!!won[1]==1);                            /* one parks, the other asks unparked */
    int64_t t0=monotonic_ms();struct efs_conn *c=efs_client_conn_get(3);
    assert(c&&monotonic_ms()-t0<500);efs_client_conn_release(3,c);  /* a PUT gets one at once */
+   probe_ended();                                           /* nothing else writes the state below */
    efs_client_conn_park_give(3);
    g_client.conn[0][2]=calloc(1,sizeof(struct efs_conn));g_client.conn[0][2]->last_ok_ms=monotonic_ms();
    assert(efs_client_conn_park_take(3)&&efs_client_conn_park_take(3)&&!efs_client_conn_park_take(3)); /* three: both */
