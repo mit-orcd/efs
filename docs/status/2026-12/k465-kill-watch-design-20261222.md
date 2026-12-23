@@ -94,3 +94,13 @@ The signal is sent 5 s into the call; the time is until the process has ended.
 | `unlink()`, `kill -9` | 0.56 s | 0.56 s |
 
 The silent run logged 3 members marked down, the stopped run none.
+
+## Gates (Dec 22)
+
+- `make -i test` (node9900, `8804c8d43`): 0 ignored failures. Not run beside `devel`.
+- `make tsan-check` (node9900, `1bf9d6221`): 141 run, 3 failed: `session_latch` and `tsan_tsd_destructor` as on the base,
+  and `k171_progress`, a timing race in `delegation_attr_wake.py`'s `kill-stat` case (fixed in the test; that entry then
+  passed 3 of 3 at `3272a1462`).
+- `make asan-check` (fcstor006, `78f1f53bc`): 152 run, 21 failed for want of `EFS_STORE_ROOT`; those 21 rerun with it: 0
+  failed. No single clean run.
+- `NOTRUN`: the `BUSY` answer on a mount.
