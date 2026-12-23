@@ -55,6 +55,13 @@ time can change the result. The samples capture post-round directory size at tho
 | empty 2 | 403.565 | not applicable | 179,273,728 / 179,273,728 / 179,253,248 | 182,061,525 / 182,050,121 / 182,057,233 | 1,792.73728 / 1,792.73728 / 1,792.53248 | 1,820.61525 / 1,820.50121 / 1,820.57233 |
 | empty 3 | 399.722 | not applicable | 178,610,176 / 178,606,080 / 178,614,272 | 181,337,575 / 181,357,444 / 181,356,060 | 1,786.10176 / 1,786.0608 / 1,786.14272 | 1,813.37575 / 1,813.57444 / 1,813.5606 |
 
+**Measurement note (Fable #5586)**
+
+1. Each empty-file round created 100,000 files and unlinked each file before creating the next.
+2. Each member's allocated-byte delta sums the recursive `du -s -B1` deltas for its store's `meta/` and `mdraft/` directories. The sibling `log/` and `data/` directories are outside that sum. Any WAL files inside the measured directories contribute to the total. A separate WAL inventory or byte count was not recorded.
+3. Compaction, member restart, and the exact time from the final create to the `du` reading were not recorded. The post-round sample commands began roughly 5, 5 and 14 seconds after the probes finished, respectively.
+4. The empty-file rows already show the post-unlink reading minus the pre-round baseline. A create-only reading was not recorded.
+
 ## Quota monitoring interruption
 
 At 22:12 UTC the shared ORCD socket disappeared. The last sampled quota was
