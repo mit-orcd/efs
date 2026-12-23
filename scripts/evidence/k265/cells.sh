@@ -6,7 +6,7 @@
 #   OUTNAME=.. CELLS=".." ROUNDS=3 cells.sh client RUN DEVEL HEAD SEED "MEMBER..."
 set -euo pipefail
 S=$HOME/orcd/scratch/efs
-export EFS_TRANSPORT=rdma EFS_RDMA_DEV=mlx5_2
+export EFS_TRANSPORT=rdma EFS_RDMA_DEV=${RDEV:-mlx5_2}   # node9900: RDEV=mlx5_0 MROOT=/data1/efs/mounts
 case $1 in
 build)
     for c in $2 $3; do
@@ -30,7 +30,7 @@ PY
     ;;
 client)
     run=$2 D=$S/$3-k265c H=$S/$4-k265c SEED=$5 MEMBERS=$6
-    OUT=$H/${OUTNAME:-cells1}; M=/tmp/efs/mounts/$run; CLK=$(getconf CLK_TCK); SECS=15
+    OUT=$H/${OUTNAME:-cells1}; M=${MROOT:-/tmp/efs/mounts}/$run; CLK=$(getconf CLK_TCK); SECS=15
     mkdir -p $OUT $M
     findmnt -rn $M && { echo "$M already mounted" >&2; exit 1; }
     mnt() {
