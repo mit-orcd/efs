@@ -2948,6 +2948,7 @@ static int wb_lock_budget(pthread_mutex_t *lock)
     '    efs_cv_broadcast(&f->changed);\n', '') + r''' /* no wake: the stepped clock moves only in a real sleep */
 static struct efs_file_delegation *reopened_in_drain; /* open() while the close drains */
 static int refuse_surrender;
+static int resent_surrender; /* K488: applied, then asked again of another member: STALE */
 static void check_id(efs_ino_t ino, uint64_t gen, const struct efs_opid *id)
 {
     assert(ino == 4097 && gen == 3 && !memcmp(id, &caller, sizeof(caller)));
@@ -2991,6 +2992,11 @@ static int efs_client_delegation_apply(efs_ino_t ino, uint64_t gen, const struct
     check_deadline();
     if (scenario == 12) {
         assert(op == EFS_DELEG_SURRENDER && !detail);
+        if (resent_surrender) {
+            commands++;
+            closing_view = (struct efs_delegation_view){.phase=EFS_DELEG_SHARED, .revision=closing_view.revision+1};
+            return EFS_ERR_STALE;
+        }
         if (!commands++ && refuse_surrender) { /* a peer's recall got there first */
             closing_view.phase = EFS_DELEG_RECALL;
             closing_view.revision++;
@@ -3281,6 +3287,13 @@ static void reopen_controls(struct efs_file_delegation *f)
     assert(reconcile(f, 0, CLOSE_DESCRIPTION) == EFS_OK);
     refuse_surrender = 0;
     assert(commands == 2 && !f->exclusive && f->lost == 1 && !f->own_loss);
+
+    /* K488: the close's SURRENDER was applied and answered STALE when asked again: its own doing, not a loss */
+    held_exclusive(f, 0);
+    resent_surrender = 1;
+    assert(reconcile(f, 0, CLOSE_DESCRIPTION) == EFS_OK);
+    resent_surrender = 0;
+    assert(commands == 1 && !f->exclusive && !f->lost && f->own_loss == 2);
 
     /* a new grant before this mount read the end of the one its own change ended: a peer's recall is a loss */
     held_exclusive(f, 1);

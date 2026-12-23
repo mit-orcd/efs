@@ -555,6 +555,7 @@ test-wb-runtime:
 	python3 tests/test_inode_writer_view_budget.py
 	python3 tests/test_readdir_reply_boundary.py
 	python3 tests/test_u4_readdir_retry.py
+	python3 tests/test_k488_surrender_cut.py
 	python3 tests/test_u4_setattr_receipt.py
 	python3 tests/test_u4_xattr_receipt.py
 	python3 tests/test_u4_hold_receipt.py
@@ -2055,6 +2056,7 @@ test-long: all $(TEST_SPECIAL_BINS) test-fault-units
 	python3 tests/test_k209_late_prepare.py
 	python3 tests/test_k109_stalled_member_unmount.py
 	python3 tests/test_k106_accept_starved.py handover
+	python3 tests/test_efsd_cap_refusals.py
 	python3 tests/test_k38_shared_chunk_pressure.py --clients 1 --writers 48
 	python3 tests/test_stop_progress.py
 	python3 tests/test_operator_workflows.py

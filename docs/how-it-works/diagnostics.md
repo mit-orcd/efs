@@ -52,7 +52,7 @@ Found: 156 diagnostic keys in 386 (key, function) rows, 36 error codes; 468 `fpr
 
 | Key | File | Function | Component |
 |---|---|---|---|
-| `accept-starved` | `src/server/efsd.c` | `accept_starved_set` | `server/efsd` |
+| `accept-starved` | `src/server/efsd.c` | `accept_starved_say` | `server/efsd` |
 | `append-abandon` | `src/client/efs_fuse/append.c` | `append_abandon_identity` | `client/efs_fuse.append` |
 | `append-abandon` | `src/server/raft_host.c` | `host_append_abandon` | `server/raft_host` |
 | `append-foreign-open` | `src/client/efs_fuse/append.c` | `append_reserve_offset` | `client/efs_fuse.append` |

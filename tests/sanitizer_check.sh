@@ -281,6 +281,7 @@ member_limit|tests/test_member_limit.py
 pump_logging|tests/test_pump_logging.py
 k122_flush_direct|tests/test_k122_flush_direct.py
 k122_report_loop|tests/test_k122_report_loop.py
+pub_units|tests/test_pub_units.py
 k208_epoch_wait|tests/test_k208_epoch_wait.py
 # K224: table readers against a writer that grows the table.
 k224_table_race|tests/test_k224_table_race.py
@@ -348,6 +349,7 @@ recorder_start|tests/test_recorder_start.py
 session_combined_group|tests/test_session_combined_group.py
 k122_flush_direct|tests/test_k122_flush_direct.py
 k122_report_loop|tests/test_k122_report_loop.py
+pub_units|tests/test_pub_units.py
 k208_epoch_wait|tests/test_k208_epoch_wait.py
 report_snapshot_locks|tests/test_report_snapshot_locks.py
 resolver_deadline|tests/test_resolver_deadline.py
