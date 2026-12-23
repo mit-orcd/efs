@@ -25,11 +25,11 @@ whole). In every cell `write()` succeeded and `close()` returned the first error
 checks before the count (`close()` `EIO`, then `fsync()` success on that description), and with a pinned chunk that
 `fsync()` returns `EIO`, with the change and without it.
 
-**That second `EIO` is the same loss told twice**, by source: `close()` had returned it to the description, and the later
-drop of the pinned member records a new loss (`report_drop_chunk()`, `wb_error_record_lost()`), although its bytes are
-of the same failed `write()` and nothing newer is unstored. The guard for a second report,
-`wb_error_record_dropped()`, covers only the settled given-up copy. Whether a real `PUT` of a unit member can still be in
-flight at that drop is not established; the pin here is synthetic.
+**That second `EIO` reports the same loss again:** `close()` had returned it to the description, and the pinned bytes are
+of the same failed `write()`, with nothing newer unstored. It is recorded when the pinned member is dropped
+(`report_drop_chunk()`, which calls `wb_error_record_lost()`, or `wb_error_record_dropped()` for a settled copy; the
+latter records too once the lost byte has ended the give-up). Which of the two ran is not traced. Whether a real `PUT` of
+a unit member can still be in flight at that drop is not established; the pin here is synthetic.
 
 **Reproduce:** `scripts/evidence/k201/trace_patch.py`, then `scripts/evidence/k201/cells_patch.py`, in a throwaway copy of the commit, then
 `STORE=<run dir> OUT=<dir> scripts/evidence/k201/cells.sh <copy>`.
