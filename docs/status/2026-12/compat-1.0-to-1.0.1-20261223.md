@@ -9,7 +9,7 @@ the stores stay.
 
 | Cell | What | Result |
 |---|---|---|
-| **kill -9** | all three 1.0 servers killed under twelve writers, then all on devel (`a3cb44c19`), two runs | **PASS**: 4,559 and 4,930 calls whose `fsync()` had returned 0, none lost; 8,051 old entries, 0 differences |
+| **kill -9** | all three 1.0 servers killed under twelve writers, then all on devel (`a3cb44c19`), two runs | **PASS, after the operator's fence step**: 4,559 and 4,930 calls whose `fsync()` had returned 0, none lost; 8,051 old entries, 0 differences. Run 1 had no fence step and ended in FAIL: `unlink()` returned -1 `EIO` (limit P25); run 2 has the step and passes |
 | **clean stop, 3 roots per member** | take-over at `a3cb44c19`, three runs | **PASS**: 8,051 entries, 0 differences |
 | **clean-up** | 1.0's files overwritten or deleted under devel, nine roots | **21 of 58,626 fragments of 1.0 stay**, of 7 files overwritten in place; the live rows still name them, and 1.0 itself leaves the same 21. An emptied file system leaves none |
 | **cut image** | 1.0 follower killed while it installs a 1.0 image, then all on devel | **PASS**, 3 of 3 with rows already changed, 1 of 1 before the first: devel starts, takes a new image, same digests |
@@ -159,6 +159,32 @@ no raft message (K498); kept barrier history (K299); `statvfs()` free space now 
 
 ## Limits
 
-One host, TCP, no RDMA; no host failure or power loss; (a), (c) and (d) ran once. The key space is small (about 130,000 keys). No member was
-added or replaced in a mixed cluster. Devel's head itself was not run. **Not run now, owed once K398 is on devel** (it takes a new protocol number): a 1.0 mount against a
-1.0.1 server and the reverse, each to be refused at the declaration with both numbers in the message and nothing written.
+- **No power loss and no host failure was run.** kill -9 ends the processes only; what they had written stayed in the page cache.
+- One host, TCP, no RDMA. (a), (c) and (d) ran once. The key space is small (about 130,000 keys).
+- No member was added or replaced in a mixed cluster. Devel's head itself was not run.
+
+## To run on the head that becomes 1.0.1
+
+NOTRUN, all four; wanted once that head exists with its new protocol number (K398; 27 on `claude/k398-fence-3`, 1.0 has 26).
+
+1. **Take-over on distinct hosts with hardware RDMA.** Three servers on three hosts and the mount on RDMA, stores made by 1.0 over RDMA; full stop, every binary changed,
+   start, mount. Once after a clean stop and once after kill -9 with the fence step. Pass: as in the table above (no call lost whose `fsync()` had
+   returned 0, 0 differences in the old entries, same `kvdigest` on all members), and the logs show RDMA in use on every link, not a fall back to TCP.
+2. **1.0 mount on 1.0.1 servers.** Pass: the mount command fails and nothing is mounted.
+3. **1.0.1 mount on 1.0 servers.** Pass: the same.
+4. **A 1.0 server among 1.0.1 members** (full stop, two members changed, the third started with 1.0). Pass: each side refuses the other; the two
+   1.0.1 members go on serving `write()` and `fsync()`; the third, then started with 1.0.1, catches up to the same `kvdigest`.
+
+For 2 to 4 each refusal is at the declaration, the first message of a connection, with both numbers. Where to look, from the source (not run):
+
+| Refusing side | Line | Numbers |
+|---|---|---|
+| any server, 1.0 or 1.0.1, in its log | `handler: refused declaration of protocol N; this daemon serves only after a protocol M declaration` | both |
+| 1.0.1 as the dialling side, mount or server | `declaration: refused a member of protocol N; this binary speaks M` | both |
+| 1.0 mount, on its stderr | `refused protocol 26`, then "upgrade the daemons before this client" | **26 only, and wrong advice here**: the released binary cannot be changed, so in 2 the server's log is the proof and the 1.0.1 notes should name the message |
+
+"Nothing written" for 2 and 3: the commit index and `kvdigest` of both groups on every member, and the list of files under `data/`, are the same before and
+after ten refused mounts on an idle cluster. For 4: the 1.0 member's applied index does not move and its `data/` gets no file. Its raft term or vote may
+change by its own campaigns; report that, it is no message accepted from another build.
+
+`cell.py` cannot run these yet: it has one address for all members, sets `EFS_TRANSPORT=tcp`, and has no step for a refused mount or a refused member.
