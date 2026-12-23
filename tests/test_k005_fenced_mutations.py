@@ -21,9 +21,8 @@ UNREGISTERED is not driven by a syscall here: a mount that gets it drops its ses
 entry point: create (tests/test_namespace_session.c:41), append reserve/complete/catch-up (tests/test_append_transaction.c),
 publication admit/publish (tests/test_publication_session.c), locks and lock waits (tests/test_lock.c), truncate
 (tests/test_meta_apply.c, efs_meta_apply_truncate_checked), the opid probe of namespace transactions (tests/test_txn.c,
-tests/test_meta_apply.c), setxattr/removexattr at the host dispatch (tests/test_u4_xattr_receipt.c:82), the client's one re-admission (tests/test_mount_identity_rpc.py) and the session executors (tests/test_session_owned_capture.c, tests/test_session.c). No unit puts an
-UNREGISTERED epoch into setattr (chmod/chown), utimens, or unlink/rmdir/rename/link by name: none found
-by search. scripts/evidence/k05/k05_session_fence_gate.sh and tests/test_k05_mount_gate.py cover FENCED only.
+tests/test_meta_apply.c), setxattr/removexattr at the host dispatch (tests/test_u4_xattr_receipt.c:82), the client's one re-admission (tests/test_mount_identity_rpc.py) and the session executors (tests/test_session_owned_capture.c, tests/test_session.c). setattr
+(chmod/chown), utimens, unlink, rmdir and the link/rename op-id PREPARE are in tests/test_k005_unregistered_units.c. scripts/evidence/k05/k05_session_fence_gate.sh and tests/test_k05_mount_gate.py cover FENCED only.
 NOTRUN (77) without FUSE or as root."""
 import mmap, threading, errno, fcntl, hashlib, os, re, shutil, stat, subprocess, sys, tempfile, time
 from pathlib import Path

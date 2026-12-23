@@ -116,21 +116,184 @@ static int raft_status_fetch(const char *host, uint16_t port,
     return out->rc == EFS_OK ? 0 : -1;
 }
 
+/* K475: the voters each group's leader cannot vouch for. judged[g] is 0 unless exactly one member says it leads g
+ * at the highest term any member reports. Masks are by raft id (node id - 1). */
+struct status_health {
+    uint32_t ngroups;
+    uint8_t group[EFS_RAFT_HOST_MAX_GROUPS], judged[EFS_RAFT_HOST_MAX_GROUPS];
+    uint32_t silent[EFS_RAFT_HOST_MAX_GROUPS];    /* no answer to the leader */
+    uint32_t stuck[EFS_RAFT_HOST_MAX_GROUPS];     /* answers, lacks entries, no progress */
+    uint32_t behind[EFS_RAFT_HOST_MAX_GROUPS];    /* only an image can bring it on */
+    uint32_t receiving[EFS_RAFT_HOST_MAX_GROUPS]; /* an image is being sent to it */
+    uint32_t stalled[EFS_RAFT_HOST_MAX_GROUPS];   /* and the transfer has not moved */
+    uint32_t importing[EFS_RAFT_HOST_MAX_GROUPS]; /* the image is with it and it is importing */
+    uint32_t import_stalled[EFS_RAFT_HOST_MAX_GROUPS]; /* and its import has not progressed, though it answers */
+    uint32_t pending[EFS_RAFT_HOST_MAX_GROUPS];   /* not yet heard by a young leader */
+    uint64_t match[EFS_RAFT_HOST_MAX_GROUPS][EFS_RAFT_STATUS_PEERS], floor[EFS_RAFT_HOST_MAX_GROUPS];
+};
+
+/* r[i].rc != EFS_OK: member i gave no reply. down: members that answer nobody, listed as DOWN only. */
+static void status_voter_states(const struct efs_msg_raft_status_reply *r, uint32_t n, uint32_t down,
+                                struct status_health *h)
+{
+    memset(h, 0, sizeof(*h));
+    for (uint32_t i = 0; i < n; i++)
+        if (r[i].rc == EFS_OK && r[i].ngroups > h->ngroups)
+            h->ngroups = r[i].ngroups < EFS_RAFT_HOST_MAX_GROUPS ? r[i].ngroups : EFS_RAFT_HOST_MAX_GROUPS;
+    for (uint32_t g = 0; g < h->ngroups; g++) {
+        const struct efs_raft_group_status *lead = NULL;
+        uint64_t top = 0;
+        uint32_t lead_node = 0, claims = 0;
+        for (uint32_t i = 0; i < n; i++) {
+            if (r[i].rc != EFS_OK || g >= r[i].ngroups)
+                continue;
+            const struct efs_raft_group_status *gs = &r[i].groups[g];
+            h->group[g] = gs->group;
+            if (!gs->hosted || gs->retired || gs->term < top)
+                continue;
+            if (gs->term > top) {
+                top = gs->term;
+                claims = 0;
+            }
+            if (gs->role == EFS_RAFT_LEADER) {
+                lead = gs;
+                lead_node = r[i].node_id;
+                claims++;
+            }
+        }
+        if (claims != 1 || lead->term != top)
+            continue;
+        h->judged[g] = 1;
+        h->floor[g] = lead->log_floor;
+        for (uint32_t p = 0; p < lead->npeers && p < EFS_RAFT_STATUS_PEERS && p < 32; p++) {
+            const struct efs_raft_peer_status *ps = &lead->peers[p];
+            uint32_t bit = 1u << p;
+            h->match[g][p] = ps->match_index;
+            if (!(lead->voters & bit) || (down & bit) || p + 1 == lead_node)
+                continue;
+            /* an image that does not move is "stalled" only while the member answers; answering nothing, it is silent */
+            int still = ps->match_age != UINT64_MAX && ps->match_age >= EFS_RAFT_SILENT_TICKS;
+            int deaf = ps->ack_age == UINT64_MAX || ps->ack_age >= EFS_RAFT_SILENT_TICKS;
+            if (ps->image >= 2 && still && !deaf)
+                (ps->image == 3 ? h->import_stalled : h->stalled)[g] |= bit;
+            else if (ps->image == 3 && !still)
+                h->importing[g] |= bit;
+            else if (ps->image == 2 && !still)
+                h->receiving[g] |= bit;
+            else if (ps->ack_age == UINT64_MAX && lead->young)
+                h->pending[g] |= bit;
+            else if (ps->ack_age == UINT64_MAX || ps->ack_age >= EFS_RAFT_SILENT_TICKS)
+                h->silent[g] |= bit;
+            else if (ps->image == 1)
+                h->behind[g] |= bit;
+            else if (ps->match_age != UINT64_MAX && ps->match_age >= EFS_RAFT_SILENT_TICKS)
+                h->stuck[g] |= bit;
+        }
+    }
+}
+
+/* One line per member whose bit is set in any group, naming those groups. */
+static void status_member_lines(const struct status_health *h, const uint32_t *mask, const char *what,
+                                const char *why)
+{
+    for (uint32_t p = 0; p < 32; p++) {
+        uint32_t any = 0;
+        for (uint32_t g = 0; g < h->ngroups; g++)
+            any |= mask[g] >> p & 1u;
+        if (!any)
+            continue;
+        printf("%s: node %u, %s, in", what, p + 1, why);
+        for (uint32_t g = 0; g < h->ngroups; g++)
+            if (mask[g] >> p & 1u)
+                printf(" group %u", h->group[g]);
+        printf("\n");
+    }
+}
+
+/* The members of any group that are up but not answering and storing. */
+static uint32_t status_bad_mask(const struct status_health *h)
+{
+    uint32_t bad = 0;
+    for (uint32_t g = 0; g < h->ngroups; g++)
+        bad |= h->silent[g] | h->stuck[g] | h->behind[g] | h->receiving[g] | h->stalled[g] | h->importing[g] |
+               h->import_stalled[g];
+    return bad;
+}
+
+static const char *status_state_line(int unavailable, int degraded, int unjudged, int full_nodes)
+{
+    return unavailable ? "UNAVAILABLE" : degraded ? "DEGRADED" : unjudged ? "UNKNOWN" :
+           full_nodes >= 2 ? "FULL" : "OK";
+}
+
+/* Why writes get ENOSPC stays on the state line when a worse state takes its word. */
+static const char *status_full_note(int unavailable, int degraded, int unjudged, int full_nodes)
+{
+    return (unavailable || degraded || unjudged) && full_nodes >= 2 ? ", FULL" : "";
+}
+
+/* 1 for a node down, a bad member or voters nobody can judge. "Not yet known" alone is 0: it is every group's
+ * normal state for a moment after a start or an election. */
+static int status_exit(int down_nodes, const struct status_health *h)
+{
+    int bad = down_nodes > 0 || status_bad_mask(h) || !h->ngroups;
+    for (uint32_t g = 0; g < h->ngroups; g++)
+        bad |= !h->judged[g];
+    return bad;
+}
+
+/* The protection line. "full" only when every member is up, answering and storing and both counts are 0: only
+ * chunks written during an outage are counted, so a lost member alone says nothing in the counts (K475). */
+static void status_protection(uint32_t down, const struct status_health *h, int counted, int unjudged,
+                              uint64_t chunks, uint64_t segs, uint64_t seg_lost)
+{
+    uint32_t bad = down | status_bad_mask(h);
+    if (counted && seg_lost) {
+        printf("Protection: LOST: %llu packed segments lost two or more fragments; their files "
+               "read EIO until rewritten or removed (%llu chunks and %llu other segments "
+               "degraded)\n", (unsigned long long)seg_lost, (unsigned long long)chunks,
+               (unsigned long long)(segs - seg_lost));
+    } else if (bad) {
+        int n = __builtin_popcount(bad);
+        printf("Protection: DEGRADED: ");
+        for (uint32_t p = 0, k = 0; p < 32; p++)
+            if (bad >> p & 1u)
+                printf("%snode %u", k++ ? ", " : "", p + 1);
+        printf(" %s not up, answering and storing; %s copies are not checked and one more failure may lose access",
+               n > 1 ? "are" : "is", n > 1 ? "their" : "its");
+        if (counted)
+            printf(" (%llu chunks and %llu packed segments marked degraded)\n", (unsigned long long)chunks,
+                   (unsigned long long)segs);
+        else
+            printf(" (degraded counts not reported)\n");
+    } else if (!counted) {
+        printf("Protection: unknown (degraded chunk and segment counts not reported by both "
+               "groups)\n");
+    } else if (unjudged && !chunks && !segs) {
+        printf("Protection: unknown (a group's voters cannot be judged)\n");
+    } else if (chunks || segs) {
+        printf("Protection: DEGRADED: %llu chunks and %llu packed segments on two of three "
+               "fragments, no fault tolerance until rebuilt (W154/K37 rebuild when the missing "
+               "node is up)\n", (unsigned long long)chunks, (unsigned long long)segs);
+    } else {
+        printf("Protection: full (2+1: every chunk and packed segment tolerates one lost node)\n");
+    }
+}
+
 /* A9/D42: actual metadata leader placement, as each member reports its own
  * role (elections only; no placement policy moves leaders). A group with no
  * self-reported leader, or with two in different terms, is shown as such. */
-static void status_leader_placement(const struct efs_node *nodes, const uint8_t *up, uint32_t n)
+static void status_leader_placement(const struct efs_node *nodes, const uint8_t *up, uint32_t n,
+                                    const struct efs_msg_raft_status_reply *all)
 {
-    struct efs_msg_raft_status_reply *r = calloc(1, sizeof(*r));
-    if (!r)
-        return;
     uint32_t led[EFS_RAFT_HOST_MAX_GROUPS] = {0}, ngroups = 0, reachable = 0;
     uint32_t leader_of[EFS_RAFT_HOST_MAX_GROUPS][4], group_id[EFS_RAFT_HOST_MAX_GROUPS];
     uint64_t term_of[EFS_RAFT_HOST_MAX_GROUPS][4];
     uint32_t leads[EFS_MAX_NODES] = {0};
     printf("Metadata leader placement (self-reported):\n");
     for (uint32_t i = 0; i < n; i++) {
-        if (!up[i] || raft_status_fetch(nodes[i].addr, nodes[i].port, r) != 0) {
+        const struct efs_msg_raft_status_reply *r = &all[i];
+        if (r->rc != EFS_OK) {
             printf("  node %u: %s\n", nodes[i].id, up[i] ? "unreachable" : "down");
             continue;
         }
@@ -170,7 +333,6 @@ static void status_leader_placement(const struct efs_node *nodes, const uint8_t 
     }
     printf("  leaders: %u/%u groups on %u distinct node(s); %u/%u members reported\n",
            have, ngroups, distinct, reachable, n);
-    free(r);
 }
 
 /* K383: one diagnostic sample. Keep it distinct from sync-status root evidence. */
@@ -391,6 +553,27 @@ static int cmd_status(int argc, char **argv)
                        ? "  striped store, see alpha-1.0-guide.md, Striped XFS stores" : "");
     }
 
+    /* K475: each member's raft-status, once, for the silent voters and the placement below. */
+    uint32_t nrs = list->node_count < EFS_MAX_NODES ? list->node_count : EFS_MAX_NODES;
+    struct efs_msg_raft_status_reply *rs = calloc(nrs ? nrs : 1, sizeof(*rs));
+    if (!rs) {
+        free(list);
+        close(fd);
+        return 1;
+    }
+    for (uint32_t i = 0; i < nrs; i++)
+        if (!node_up[i] || raft_status_fetch(list->nodes[i].addr, list->nodes[i].port, &rs[i]) != 0)
+            rs[i].rc = EFS_ERR_INVAL;
+    uint32_t down_ids = 0;
+    for (uint32_t i = 0; i < nrs; i++)
+        if (!node_up[i] && list->nodes[i].id >= 1 && list->nodes[i].id <= 32)
+            down_ids |= 1u << (list->nodes[i].id - 1);
+    struct status_health health;
+    status_voter_states(rs, nrs, down_ids, &health);
+    int member_bad = status_bad_mask(&health) != 0, unjudged = health.ngroups == 0;
+    for (uint32_t g = 0; g < health.ngroups; g++)
+        unjudged |= !health.judged[g] || health.pending[g];
+
     /* 2+1 cluster EC: a chunk's three fragments sit on three distinct
      * nodes, so usable capacity is the 3-of-N bound in
      * efs_capacity_logical (2 × min quota on three nodes, Σ × 2/3 on N
@@ -428,20 +611,32 @@ static int cmd_status(int argc, char **argv)
         printf("Usable (2+1 logical): n/a (storage capacity unavailable)\n");
     }
 
-    const char *cluster_state = "OK";
+    const char *cluster_state;
     uint64_t degraded_total = degraded[0] + degraded[1];
-    if (up_nodes < 2)
-        cluster_state = "UNAVAILABLE";
-    else if (down_nodes > 0)
-        cluster_state = "DEGRADED";
-    else if (full_nodes >= 2)
-        cluster_state = "FULL";
-    else if (degraded_seen == 3u && degraded_total)
-        cluster_state = "DEGRADED"; /* every node up, protection not restored yet */
-    else if (seg_seen == 3u && dsegs[0] + dsegs[1])
-        cluster_state = "DEGRADED"; /* packed segments not re-protected yet (K37) */
-    printf("Cluster state: %s (%d up, %d down)\n", cluster_state, up_nodes,
-           down_nodes);
+    int few = up_nodes < 2;
+    /* every node up can still be unprotected: degraded chunks, or packed segments not re-protected yet (K37) */
+    int worse = down_nodes > 0 || member_bad || (degraded_seen == 3u && degraded_total) ||
+                (seg_seen == 3u && dsegs[0] + dsegs[1]);
+    cluster_state = status_state_line(few, worse, unjudged, full_nodes);
+    printf("Cluster state: %s (%d up, %d down)%s\n", cluster_state, up_nodes, down_nodes, status_full_note(few, worse, unjudged, full_nodes));
+    status_member_lines(&health, health.silent, "Silent member", "no answer to the leader for 2 s or more");
+    status_member_lines(&health, health.stuck, "Not storing",
+                        "no progress for 2 s or more while it lacks entries");
+    status_member_lines(&health, health.receiving, "Receiving an image", "not yet a full copy");
+    status_member_lines(&health, health.importing, "Image sent, being imported", "not yet a full copy");
+    status_member_lines(&health, health.stalled, "Receiving an image, stalled", "no progress for 2 s or more");
+    status_member_lines(&health, health.import_stalled, "Importing an image, stalled", "no progress for 2 s or more");
+    status_member_lines(&health, health.pending, "Not yet known", "no answer to a new leader yet");
+    for (uint32_t g = 0; g < health.ngroups; g++) {
+        for (uint32_t p = 0; p < EFS_RAFT_STATUS_PEERS; p++)
+            if (health.behind[g] >> p & 1u)
+                printf("Behind: node %u group %u: needs an image (match=%llu, log starts at %llu)\n", p + 1,
+                       health.group[g], (unsigned long long)health.match[g][p],
+                       (unsigned long long)health.floor[g]);
+        if (!health.judged[g])
+            printf("Group %u: its voters cannot be judged, no single member leads its highest term\n",
+                   health.group[g]);
+    }
     /* Stripes acknowledged with two of three fragments, awaiting rebuild
      * when the missing node is reachable (W154). Unknown until both
      * metadata groups have a leader that counted them at this probe (DJ). */
@@ -485,20 +680,8 @@ static int cmd_status(int argc, char **argv)
     /* K35 (D42): a stripe on two durable fragments survives no further
      * loss until the rebuild on return restores its third; K37: the same
      * for packed segments. */
-    if (degraded_seen != 3u || seg_seen != 3u)
-        printf("Protection: unknown (degraded chunk and segment counts not reported by both "
-               "groups)\n");
-    else if (seg_lost)
-        printf("Protection: LOST: %llu packed segments lost two or more fragments; their files "
-               "read EIO until rewritten or removed (%llu chunks and %llu other segments "
-               "degraded)\n", (unsigned long long)seg_lost, (unsigned long long)degraded_total,
-               (unsigned long long)(seg_total - seg_lost));
-    else if (degraded_total || seg_total)
-        printf("Protection: DEGRADED: %llu chunks and %llu packed segments on two of three "
-               "fragments, no fault tolerance until rebuilt (W154/K37 rebuild when the missing "
-               "node is up)\n", (unsigned long long)degraded_total, (unsigned long long)seg_total);
-    else
-        printf("Protection: full (2+1: every chunk and packed segment tolerates one lost node)\n");
+    status_protection(down_ids, &health, degraded_seen == 3u && seg_seen == 3u, unjudged, degraded_total,
+                      seg_total, seg_lost);
 
     /* Abandoned ticketed uploads awaiting collection on
      * every member that holds a fragment (D31). Unknown until both group
@@ -583,7 +766,8 @@ static int cmd_status(int argc, char **argv)
         }
     }
 
-    status_leader_placement(nodes, node_up, ncopy);
+    status_leader_placement(nodes, node_up, ncopy, rs);
+    free(rs);
     free(list);
 
     /* Operational state of the contacted node (always active today). */
@@ -598,7 +782,7 @@ static int cmd_status(int argc, char **argv)
     reply = NULL;
 
     close(fd);
-    return (down_nodes > 0) ? 1 : 0;
+    return status_exit(down_nodes, &health);
 }
 
 static int cmd_shrink_quota(int argc, char **argv)
@@ -1128,7 +1312,7 @@ static int cmd_raft_status(int argc, char **argv)
                "commit=%llu applied=%llu voters=0x%x joint=%u retired=%u "
                "last=%llu last_term=%llu snap=%llu rejects_sent=%llu proto_drops=%llu "
                "unapplied=%llu max_unapplied=%llu busy_sent=%llu admit_busy=%llu "
-               "low_capacity=%llu campaigns_held=%llu capacity_stepdowns=%llu%s\n",
+               "low_capacity=%llu campaigns_held=%llu capacity_stepdowns=%llu%s%s log_floor=%llu\n",
                g->group, g->hosted,
                g->hosted ? raft_role_name(g->role) : "-",
                g->leader,
@@ -1148,20 +1332,23 @@ static int cmd_raft_status(int argc, char **argv)
                (unsigned long long)g->low_capacity,
                (unsigned long long)g->campaigns_held,
                (unsigned long long)g->capacity_stepdowns,
-               g->resync_pending ? " resync=1" : "");
+               g->resync_pending ? " resync=1" : "", g->young ? " young=1" : "",
+               (unsigned long long)g->log_floor);
         /* W145: replication progress per peer, as this node sees it. */
         for (uint32_t p = 0; g->hosted && g->role == EFS_RAFT_LEADER &&
                              p < g->npeers && p < EFS_RAFT_STATUS_PEERS; p++) {
             const struct efs_raft_peer_status *ps = &g->peers[p];
-            char ia[24], aa[24];
+            char ia[24], aa[24], ma[24];
 
+            if (ps->match_age == UINT64_MAX) snprintf(ma, sizeof(ma), "-");
+            else snprintf(ma, sizeof(ma), "%llu", (unsigned long long)ps->match_age);
             if (ps->inflight_age == UINT64_MAX) snprintf(ia, sizeof(ia), "-");
             else snprintf(ia, sizeof(ia), "%llu", (unsigned long long)ps->inflight_age);
             if (ps->ack_age == UINT64_MAX) snprintf(aa, sizeof(aa), "-");
             else snprintf(aa, sizeof(aa), "%llu", (unsigned long long)ps->ack_age);
             printf("    peer %u next=%llu match=%llu inflight=%llu..%llu inflight_age=%s "
                    "ack_age=%s sent=%llu again=%llu blocked=%llu errors=%llu "
-                   "rejects=%llu reject_hint=%llu busy=%llu busy_hold=%llu\n", p,
+                   "rejects=%llu reject_hint=%llu busy=%llu busy_hold=%llu match_age=%s image=%llu\n", p,
                    (unsigned long long)ps->next_index,
                    (unsigned long long)ps->match_index,
                    (unsigned long long)ps->inflight,
@@ -1173,7 +1360,8 @@ static int cmd_raft_status(int argc, char **argv)
                    (unsigned long long)ps->rejects,
                    (unsigned long long)ps->reject_hint,
                    (unsigned long long)ps->busy,
-                   (unsigned long long)ps->busy_hold);
+                   (unsigned long long)ps->busy_hold, ma,
+                   (unsigned long long)ps->image);
         }
     }
     free(reply);

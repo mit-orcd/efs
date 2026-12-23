@@ -222,17 +222,42 @@ answers `NOT_PRIMARY` right after the members join, repeat it.
   bytes, quota and roots;
 - `Usable (2+1 logical):` the usable capacity with every member up, or
   `degraded (2/3 nodes up)` while one is down;
-- `Cluster state:` `OK`, `DEGRADED` (a node down, or degraded chunks or
-  segments not yet rebuilt), `FULL` (two or more nodes full) or
-  `UNAVAILABLE` (fewer than two up), with the up and down counts;
+- `Cluster state:`, the first that applies: `UNAVAILABLE` (fewer than two up),
+  `DEGRADED` (a node down, a voter listed below, or degraded chunks or segments
+  not yet rebuilt), `UNKNOWN` (a metadata group's voters cannot be judged now),
+  `FULL` (two or more nodes full) or `OK`, with the up and down counts; when
+  two or more nodes are full and a state above `FULL` applies, the line ends
+  `, FULL`, which still means writes get `ENOSPC`;
+- per voter that answers this probe, as its group's leader sees it:
+
+  | Line | Meaning | State |
+  |---|---|---|
+  | `Silent member: node N, ...` | no answer to the leader for 2 s or more | `DEGRADED` |
+  | `Not storing: node N, ...` | answers, lacks entries, has not advanced for 2 s or more (a drive whose `fsync()` does not return) | `DEGRADED` |
+  | `Behind: node N group G: needs an image (match=M, log starts at F)` | the leader's log no longer holds what it lacks | `DEGRADED` |
+  | `Receiving an image: node N, ...` | the image is being sent | `DEGRADED` |
+  | `Image sent, being imported: node N, ...` | it has the piece and is importing, however long that takes (also while it finishes an earlier image) | `DEGRADED` |
+  | `Receiving an image, stalled: node N, ...` | no piece acknowledged for 2 s or more | `DEGRADED` |
+  | `Importing an image, stalled: node N, ...` | it answers, but its import has not progressed for 2 s or more | `DEGRADED` |
+  | `Not yet known: node N, ...` | a leader younger than 2 s has not heard from it | `UNKNOWN` |
+  | `Group G: its voters cannot be judged, ...` | no single member leads the highest term | `UNKNOWN` |
+
+  Ordinary lag prints nothing, and an idle cluster never shows `Not storing`.
+  A node that answers nobody is listed as `DOWN` only. The leader also logs
+  `raft-host: group G: voter node N is silent` or `stores nothing`, and
+  `answers again` or `stores again`, once per change;
 - `Degraded chunks:` and `Degraded segments:` stripes and packed segments
   acknowledged with two of three fragments, per metadata group, with
   `rebuilt=`, `retired=`, `unrecoverable=` and audit counters;
 - `Protection:` `full`, `DEGRADED: N chunks and M packed segments on two of
   three fragments, no fault tolerance until rebuilt`, or `LOST: U packed
   segments lost two or more fragments` (their files read `EIO`), or
-  `unknown` while a metadata group has no leader that answers; each group's
-  leader counts its marks at the call, after a ReadIndex;
+  `unknown`. While any node is down, or a voter is silent, not storing,
+  behind, receiving or importing, it is `DEGRADED`, names the node, and says that its
+  copies are not checked and that one more failure may lose access, followed
+  by the counted marks. `full` only when every node is up, answering and
+  storing and both counts are 0; each group's leader counts its marks at the
+  call, after a ReadIndex;
 - `Abandoned uploads:` the collection counters of uploads whose client died;
 - `Versions:` the build identity of every member (`3/3 identical`, or
   `MISMATCH` with one line per node);
@@ -240,8 +265,12 @@ answers `NOT_PRIMARY` right after the members join, repeat it.
   and how many distinct nodes hold leaders (elections place them; D42);
 - `Node ADDR:PORT state: active` for the node asked.
 
-`status` exits 0 only when every member is up; with a member `DOWN` it
-exits 1, so a script can use its exit status. `raft-status` shows each
+`status` exits 1 with a member `DOWN`, a voter silent, not storing, behind,
+receiving or importing an image, or a group whose voters cannot be judged, so a
+script can use its exit status: 1 also means "a member is up but not answering
+or not storing". `Not yet known` alone exits 0, with state `UNKNOWN`: it is
+normal for a moment after a start or an election. A script that needs a healthy
+cluster waits for `Cluster state: OK`, not for exit 0. `raft-status` shows each
 metadata group's term, commit and applied index, voters and follower bound.
 `efs-mgmt version`, `io-stats`, `gc-status` and `sync-status` (the
 durability window of each root, and the state of a verified recovery) are
