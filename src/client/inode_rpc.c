@@ -741,7 +741,7 @@ static struct efs_conn *rpc_primary_conn(efs_node_id_t *nid_out)
     efs_node_id_t best = efs_shard_owner_of(0, 1, live, nlive);
     if (best == 0)
         return NULL;
-    struct efs_conn *conn = efs_client_conn_get(best);
+    struct efs_conn *conn = efs_client_conn_get_now(best);
     if (conn)
         *nid_out = best;
     return conn;
@@ -842,6 +842,26 @@ static void rpc_learn_leader(const struct efs_msg_inode_reply *r)
                     r->primary_id);
 }
 
+/* K387: every voter that could take the call is at its connection cap: wait for one, the noted leader first. The only
+ * checkout of the walk that waits for such a member; with any other voter the call goes there, and it forwards. */
+static struct efs_conn *voter_conn_wait_full(uint32_t voters, efs_node_id_t lead, efs_node_id_t *nid_out)
+{
+    int n = (int)__atomic_load_n(&g_client.node_count, __ATOMIC_ACQUIRE);
+
+    for (int i = -1; i < n && i < EFS_RAFT_MAX_PEERS; i++) {
+        efs_node_id_t id = i < 0 ? lead : (efs_node_id_t)(i + 1);
+        if (!id || id > (efs_node_id_t)n || !(voters & (1u << (id - 1))) || efs_client_node_is_down(id) ||
+            !efs_client_node_is_full(id))
+            continue;
+        struct efs_conn *conn = efs_client_conn_get(id);
+        if (conn) {
+            *nid_out = id;
+            return conn;
+        }
+    }
+    return NULL;
+}
+
 /* First live voter of the shard's group, not `skip`; the host bounces to
  * the leader and the retry loop follows primary_id, so any voter is a
  * fine entry point. The group's noted leader goes first when it is a live
@@ -862,7 +882,7 @@ static struct efs_conn *raft_voter_conn_skip(uint32_t shard,
 
     if (lead && lead != skip && lead <= (efs_node_id_t)n &&
         (voters & (1u << (lead - 1))) && !efs_client_node_is_down(lead)) {
-        struct efs_conn *conn = efs_client_conn_get(lead);
+        struct efs_conn *conn = efs_client_conn_get_now(lead);
         if (conn) {
             *nid_out = lead;
             return conn;
@@ -877,7 +897,7 @@ static struct efs_conn *raft_voter_conn_skip(uint32_t shard,
                 continue;
             if (efs_client_node_is_down(id))
                 continue;
-            struct efs_conn *conn = efs_client_conn_get(id);
+            struct efs_conn *conn = efs_client_conn_get_now(id);
             if (conn) {
                 *nid_out = id;
                 return conn;
@@ -886,7 +906,8 @@ static struct efs_conn *raft_voter_conn_skip(uint32_t shard,
         if (!skip)
             break;
     }
-    return rpc_primary_conn(nid_out);
+    struct efs_conn *conn = voter_conn_wait_full(voters, lead, nid_out);
+    return conn ? conn : rpc_primary_conn(nid_out);
 }
 
 /* raft_voter_conn_skip over the voters not in `dead` (bit n-1 = node n): the cached leader first when untried, then the
@@ -901,7 +922,7 @@ static struct efs_conn *raft_voter_conn_avoid(uint32_t shard, efs_node_id_t *nid
 
     if (lead && lead != skip && lead <= (efs_node_id_t)n && (voters & (1u << (lead - 1))) &&
         !(dead & (1ull << (lead - 1))) && !efs_client_node_is_down(lead)) {
-        struct efs_conn *conn = efs_client_conn_get(lead);
+        struct efs_conn *conn = efs_client_conn_get_now(lead);
         if (conn) {
             *nid_out = lead;
             return conn;
@@ -911,7 +932,7 @@ static struct efs_conn *raft_voter_conn_avoid(uint32_t shard, efs_node_id_t *nid
         efs_node_id_t id = (efs_node_id_t)(rid + 1);
         if (!(voters & (1u << rid)) || id == skip || (dead & (1ull << rid)) || efs_client_node_is_down(id))
             continue;
-        struct efs_conn *conn = efs_client_conn_get(id);
+        struct efs_conn *conn = efs_client_conn_get_now(id);
         if (conn) {
             *nid_out = id;
             return conn;
@@ -950,7 +971,7 @@ static struct efs_conn *raft_dual_voter_conn(efs_node_id_t *nid_out,
                 (pass == 0 ? id == skip : !skip || id != skip) ||
                 efs_client_node_is_down(id))
                 continue;
-            struct efs_conn *conn = efs_client_conn_get(id);
+            struct efs_conn *conn = efs_client_conn_get_now(id);
             if (conn) {
                 *nid_out = id;
                 return conn;
@@ -1308,7 +1329,7 @@ static int rpc_send_recv_shard_once(uint32_t shard, uint8_t type, const void *re
             bypass_read_cache = 0;
             conn = nid && nid != skip && nid <= __atomic_load_n(&g_client.node_count, __ATOMIC_ACQUIRE) &&
                    !(failed_read_hints & (1ull << (nid - 1))) &&
-                   !efs_client_node_is_down(nid) ? efs_client_conn_get(nid) : NULL;
+                   !efs_client_node_is_down(nid) ? efs_client_conn_get_now(nid) : NULL;
             if (!conn)
                 conn = raft_voter_conn_skip(shard, &nid, skip);
         } else {
@@ -2307,7 +2328,7 @@ struct efs_conn *efs_client_rpc_getattr_send(efs_ino_t ino, efs_node_id_t *nid)
     req.ino = ino;
     *nid = getattr_route(req.export_id, ino);
     if (*nid && !efs_client_node_is_down(*nid))
-        conn = efs_client_conn_get(*nid);
+        conn = efs_client_conn_get_now(*nid);
     if (!conn)
         conn = raft_voter_conn_skip(efs_export_shard_of(ino, EFS_KV_SHARD_BITS), nid, 0);
     if (conn && efs_conn_send_msg(conn, EFS_MSG_INODE_GETATTR, &req, sizeof(req)) != 0) {
@@ -3777,7 +3798,7 @@ int efs_client_rpc_getchunks_fileid(efs_export_id_t export_id, efs_ino_t ino,
         /* K263: first ask the member that answered this inode's GETATTR, which need not forward. A stale note costs
          * that one try: no connection means the usual pick at once, and any refusal or loss is retried unpaused. */
         efs_node_id_t routed = attempt ? 0 : getattr_route(export_id, ino);
-        struct efs_conn *conn = routed ? efs_client_conn_get(routed) : NULL; /* NULL if marked down */
+        struct efs_conn *conn = routed ? efs_client_conn_get_now(routed) : NULL; /* NULL if marked down or at its cap */
         if (conn) {
             nid = routed;
         } else {

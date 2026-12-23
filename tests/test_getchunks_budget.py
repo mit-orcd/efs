@@ -34,6 +34,8 @@ static uint64_t efs_wait_now_ms(void){struct timespec ts;clock_gettime(CLOCK_MON
 #define raft_voter_conn_avoid(sh,nid,skip,dead) raft_voter_conn_skip((sh),(nid),(skip)) /* K372: the carried-mask picker; this unit has no mask */
 #define usleep fake_sleep
 static struct efs_conn *efs_client_conn_get(efs_node_id_t n) {(void)n;return &connection;}
+#define efs_client_conn_get_now(id) efs_client_conn_get(id)
+#define efs_client_node_is_full(id) 0
 static efs_node_id_t getattr_route(efs_export_id_t e,efs_ino_t i){(void)e;(void)i;return 0;} /* K263: no note */
 static struct efs_conn *raft_voter_conn_skip(uint32_t shard,efs_node_id_t *n,efs_node_id_t skip) {(void)shard;selections++;last_skip=skip;*n=skip==1?2:1;return no_conn?NULL:&connection;}
 static void efs_client_conn_drop(efs_node_id_t n,struct efs_conn *c) {(void)n;(void)c;drops++;}

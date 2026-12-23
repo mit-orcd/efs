@@ -615,6 +615,18 @@ int efs_client_op_silent(efs_node_id_t node_id)
 
 void efs_client_op_silent_clear(void) { op_silent_n = 0; }
 
+/* K387: the member closed or reset the last dial, as one at its connection cap does */
+int efs_client_node_is_full(efs_node_id_t node_id)
+{
+    int idx = node_index_or_await(node_id);
+    if (idx < 0)
+        return 0;
+    pthread_mutex_lock(&g_client.conn_lock[idx]);
+    int full = g_client.node_noaccept[idx] == NOACCEPT_FULL;
+    pthread_mutex_unlock(&g_client.conn_lock[idx]);
+    return full;
+}
+
 int efs_client_node_is_down(efs_node_id_t node_id)
 {
     int idx = node_index_or_await(node_id);

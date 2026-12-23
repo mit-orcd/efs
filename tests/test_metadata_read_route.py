@@ -30,8 +30,10 @@ static struct efs_meta_read_routes g_read_routes={.mu=PTHREAD_MUTEX_INITIALIZER}
 static efs_node_id_t rpc_leader_of(uint8_t g){return leaders[g>>1];}
 static int efs_client_node_is_down(efs_node_id_t id){return !!(down&(1u<<id));}
 static struct efs_conn *efs_client_conn_get(efs_node_id_t id){assert(id>0&&id<=g_client.node_count);calls[id]++;return unavailable&(1u<<id)?NULL:&conns[id];}
+#define efs_client_conn_get_now(id) efs_client_conn_get(id)
+#define efs_client_node_is_full(id) 0
 static struct efs_conn *rpc_primary_conn(efs_node_id_t *out){(void)out;return NULL;}
-''' + fn('static uint32_t raft_group_voters(') + fn('static struct efs_conn *raft_voter_conn_skip(') + fn('static struct efs_conn *raft_voter_conn(') + fn('static struct efs_conn *raft_dual_voter_conn(') + fn('static void rpc_note_leader(') + r'''
+''' + fn('static uint32_t raft_group_voters(') + fn('static struct efs_conn *voter_conn_wait_full(') + fn('static struct efs_conn *raft_voter_conn_skip(') + fn('static struct efs_conn *raft_voter_conn(') + fn('static struct efs_conn *raft_dual_voter_conn(') + fn('static void rpc_note_leader(') + r'''
 static void reset(void){down=unavailable=0;memset(calls,0,sizeof(calls));leaders[0]=leaders[1]=0;g_client.node_count=4;}
 int main(void){efs_node_id_t id=0;
  assert(offsetof(struct efs_msg_inode_reply,read_node_id)==1);
