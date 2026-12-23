@@ -1,0 +1,186 @@
+#!/usr/bin/env python3
+"""K256 (1.1): where the time of one open(O_CREAT|O_EXCL) goes. Three members on one host, TCP, one mount on
+member 1. Arms alternate: build (fault efsd, plain efsd) x leaders (both on member 1, or on 1 and 2) x load
+(1, 8, 32 processes in one directory; 8 processes each in its own). Each run is a new cluster; load --seconds.
+TREE is patched with create_steps_patch.py and built with `make all tests/faults/efsd`.
+Usage: EFS_STORE_ROOT=<run> TMPDIR=<run>/tmp EFS_MOUNT_ROOT=<mounts> create_steps.py TREE OUT.jsonl [--rounds 3]
+       create_steps.py --fsync DIR      (bare fdatasync() of 4 KiB on the drive of DIR)
+       create_steps.py --table OUT.jsonl"""
+import json, multiprocessing, os, re, shutil, statistics, subprocess, sys, tempfile, time
+from pathlib import Path
+
+
+def quantile(bins, q):
+    left = q * sum(bins)
+    for i, n in enumerate(bins):
+        left -= n
+        if left <= 0 and n:
+            return i
+    return None
+
+
+def fsync_cost(d, n=500):
+    out = {}
+    for shape in ('append', 'overwrite'):
+        path = Path(d) / f'fsync-{shape}'
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        if shape == 'overwrite':
+            os.write(fd, bytes(4096 * n))
+            os.fsync(fd)
+        us = []
+        for i in range(n):
+            t = time.monotonic_ns()
+            os.pwrite(fd, b'x' * 4096, i * 4096)
+            os.fdatasync(fd)
+            us.append((time.monotonic_ns() - t) // 1000)
+        os.close(fd)
+        path.unlink()
+        us.sort()
+        out[shape] = dict(n=n, median_us=us[n // 2], p90_us=us[n * 9 // 10], max_us=us[-1])
+    return out
+
+
+def child(base, first, procs, until, q):
+    opens, closes, n = [], [], 0
+    try:
+        while time.monotonic() < until:
+            t0 = time.monotonic_ns()
+            fd = os.open(f'{base}/f{first + n * procs:07d}', os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+            t1 = time.monotonic_ns()
+            os.close(fd)
+            opens.append((t1 - t0) // 1000)
+            closes.append((time.monotonic_ns() - t1) // 1000)
+            n += 1
+        q.put((opens, closes, None))
+    except Exception as exc:
+        q.put((opens, closes, repr(exc)))
+
+
+def obs(log, prefix):
+    out = []
+    for line in log.read_text(errors='replace').splitlines():
+        at = line.find(prefix + ' {')
+        if at >= 0:
+            out.append(json.loads(line[at + len(prefix) + 1:]))
+    return out
+
+
+def window(rows, start_us, end_us):
+    """the last cumulative line at or before the load and the first after it"""
+    a = [r for r in rows if r['mono_us'] <= start_us]
+    b = [r for r in rows if r['mono_us'] >= end_us]
+    assert a and b, ('no stats line around the load', len(a), len(b))
+    return a[-1], b[0]
+
+
+def server_stats(c, start_us, end_us):
+    out = {}
+    for i in (1, 2, 3):
+        log = c.dir / f'n{i}.log'
+        a, b = window(obs(log, 'kp-obs'), start_us, end_us)
+        kp = {}
+        for key, v in b.items():
+            if key != 'mono_us':
+                old = a.get(key, [0] * len(v))
+                kp[key] = [x - y for x, y in zip(v, old)]
+        a, b = window(obs(log, 'batch-obs'), start_us, end_us)
+        hist = {}
+        for key, v in b['hist'].items():
+            u = a['hist'][key]
+            if v['n'] > u['n']:
+                hist[key] = dict(n=v['n'] - u['n'], sum=v['sum'] - u['sum'])
+        counters = {k: v - a['counters'][k] for k, v in b['counters'].items() if v > a['counters'][k]}
+        out[i] = dict(kp=kp, hist=hist, counters=counters)
+    return out
+
+
+def run(k, tree, build, arm, load, r, seconds):
+    procs, own = load
+    work = Path(tempfile.mkdtemp(prefix='efs-k256s-', dir=os.environ.get('TMPDIR')))
+    env = {a: b for a, b in os.environ.items() if not a.startswith('EFS_TEST_')}
+    env.update(EFS_TRANSPORT='tcp', EFS_BATCH_OBS='1')
+    k.EFSD = tree / ('tests/faults/efsd' if build == 'fault' else 'efsd')
+    ids = [1, 2, 3]
+    c = k.Cluster(work, 'c', ids, env)
+    m = None
+    try:
+        c.start(1, quota='8G')
+        for i in ids[1:]:
+            c.start(i, join=1, quota='8G')
+        c.wait_voters(ids, lambda n, v: v == {0: (1, 7), 2: (1, 7)})
+        k.place_leaders(c, 1, groups=(0,), timeout=30)
+        k.place_leaders(c, 1 if arm == 'together' else 2, groups=(2,), timeout=30)
+        m = k.Mount(c, 1, 'm')
+        dirs = [m.path / (f'd{i}' if own else 'd') for i in range(procs)]
+        for d in set(dirs):
+            d.mkdir()
+        time.sleep(7)  # one stats line after the set-up (the daemons print every 5 s)
+        ctx = multiprocessing.get_context('fork')
+        q = ctx.Queue()
+        start = time.monotonic()
+        ps = [ctx.Process(target=child, args=(dirs[i], i, procs, start + seconds, q)) for i in range(procs)]
+        for p in ps:
+            p.start()
+        got = [q.get(timeout=seconds + 120) for _ in ps]
+        for p in ps:
+            p.join()
+        end = time.monotonic()
+        errors = [e for _, _, e in got if e]
+        assert not errors, errors
+        opens = sorted(x for o, _, _ in got for x in o)
+        closes = sorted(x for _, cl, _ in got for x in cl)
+        time.sleep(11)  # two more stats lines
+        by_id = {c.node_id(i): i for i in ids}
+        led = c.leader_placement(1)
+        row = dict(build=build, arm=arm, procs=procs, own_dirs=own, round=r, files=len(opens),
+                   seconds=round(end - start, 3), files_per_s=round(len(opens) / (end - start), 1),
+                   open_us=dict(mean=sum(opens) // len(opens), median=opens[len(opens) // 2],
+                                p99=opens[len(opens) * 99 // 100]),
+                   close_us=dict(mean=sum(closes) // len(closes), median=closes[len(closes) // 2]),
+                   leaders=[by_id[led[0]], by_id[led[2]]], mount_member=1,
+                   members=server_stats(c, int(start * 1e6), int(end * 1e6)))
+    finally:
+        if m is not None:
+            subprocess.run(['fusermount3', '-u', str(m.path)], check=False)
+        c.stop_all()
+        shutil.rmtree(work, ignore_errors=True)
+    return row
+
+
+def table(path):
+    cells = {}
+    for line in open(path):
+        r = json.loads(line)
+        cells.setdefault((r['build'], r['procs'], r['own_dirs'], r['arm']), []).append(r)
+    for key, rows in sorted(cells.items()):
+        rate = [x['files_per_s'] for x in rows]
+        med = lambda f: round(statistics.median(f(x) for x in rows) / 1000, 2)
+        print('%-5s procs=%-2d own=%d %-8s files/s %.0f (%.0f-%.0f) n=%d open ms mean %.2f p99 %.2f' % (
+            *key[:2], key[2], key[3], statistics.median(rate), min(rate), max(rate), len(rows),
+            med(lambda x: x['open_us']['mean']), med(lambda x: x['open_us']['p99'])))
+
+
+if sys.argv[1] == '--fsync':
+    print(json.dumps(fsync_cost(sys.argv[2])))
+    sys.exit()
+if sys.argv[1] == '--table':
+    table(sys.argv[2])
+    sys.exit()
+tree, out = Path(sys.argv[1]).resolve(), sys.argv[2]
+rounds = int(sys.argv[sys.argv.index('--rounds') + 1]) if '--rounds' in sys.argv else 3
+seconds = float(sys.argv[sys.argv.index('--seconds') + 1]) if '--seconds' in sys.argv else 10
+sys.path.insert(0, str(tree / 'tests'))
+import k33_daemons as k  # noqa: E402
+
+arms = [(b, a, load) for load in ((1, False), (8, False), (32, False), (8, True))
+        for a in ('together', 'split') for b in ('fault', 'plain')]
+if '--smoke' in sys.argv:
+    arms, rounds = [('fault', 'together', (8, False)), ('plain', 'split', (1, False))], 1
+for r in range(rounds):
+    for b, a, load in (arms if r % 2 == 0 else arms[::-1]):
+        row = run(k, tree, b, a, load, r, seconds)
+        with open(out, 'a') as f:
+            f.write(json.dumps(row) + '\n')
+        print(b, a, load, 'round', r, 'files/s', row['files_per_s'], 'open ms',
+              row['open_us']['mean'] / 1000, 'leaders', row['leaders'], flush=True)
+print('SERIES-DONE')
