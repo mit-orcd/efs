@@ -2037,7 +2037,15 @@ static void test_delegation(void)
     CHECK(!efs_lease_open(kv, full, 1, a.client_uuid, 1), "quota A open");
     CHECK(!delegation_step(kv, peer, full, 1, &a, EFS_DELEG_ACCESS, 0, 0), "quota offer");
     CHECK(!delegation_step(kv, peer, full, 1, &a, EFS_DELEG_GRANT_ACK, 1, 0), "quota grant");
+    /* K387: a watcher on a member's last conn asks from (0, 1), which the member does not park, in place of (0, 0).
+     * Same events, asked before and after one arrives, and after nobody asked for a while. */
+    uint32_t anchor = efs_kv_anchor_shard(full_shard);
+    int had = callback_walk(kv, anchor, &a, 0, full);
+    CHECK(had >= 0 && had == callback_walk(kv, anchor, &a, 1, full) && !(had & 1), "both cursors, before the recall");
     CHECK(!delegation_step(kv, peer, full, 1, &b, EFS_DELEG_BARRIER_BEGIN, 2, 1), "quota lookup");
+    for (int ask = 0; ask < 2; ask++)
+        CHECK(callback_walk(kv, anchor, &a, 1, full) == had + 2 + 1 && callback_walk(kv, anchor, &a, 0, full) == had + 2 + 1,
+              "the new event is there, once a walk, for both cursors, and still there when asked again");
     efs_ino_t next = full;
     uint64_t next_gen = 0;
     CHECK(!efs_delegation_next(kv, efs_kv_anchor_shard(full_shard), &a, &next, &next_gen) &&
@@ -2271,6 +2279,20 @@ static void test_delegation_failed_close_pin(void)
         failed_close_pin(order, EFS_TXN_COMMIT);
         failed_close_pin(order, EFS_TXN_ABORT);
     }
+}
+
+/* One walk of the events from cursor (0, gen): 2 * events + times `want` was among them, -1 on an error. */
+static int callback_walk(struct efs_kv *kv, uint32_t anchor, const struct efs_opid *id, uint64_t gen, efs_ino_t want)
+{
+    efs_ino_t ino = 0;
+    int n = 0, seen = 0;
+    do {
+        if (efs_delegation_next(kv, anchor, id, &ino, &gen) || n > 1000)
+            return -1;
+        n += ino != 0;
+        seen += ino == want;
+    } while (ino);
+    return 2 * n + seen;
 }
 
 int main(int argc, char **argv)
