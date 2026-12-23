@@ -99,6 +99,9 @@ def run(cell, bad_members, work, shim):
     return bool(bad)
 
 
+REWRITE_S = 30
+
+
 def degraded_chunks(c):
     """The degraded-mark count `efs-mgmt status` shows, or None while the group leaders have not reported."""
     m = re.search(r'Degraded chunks: (\d+)', k.mgmt(c.env, 'status', c.ep(1))[1])
@@ -208,15 +211,14 @@ def run_overwrite(cell, work, shim):
                   f'{len(first) - len(silent)}', flush=True)
             if silent:
                 bad.append(f'no degraded acknowledgement for {silent} with the first drive failing')
-            # Member 3 is stopped only once the missing fragments are written again.
-            end = time.time() + 120
+            # Member 3 is stopped only once the missing fragments are written again (seconds after the drive answers;
+            # the bound keeps the cell inside its budget row). Marks that stay, or a status never readable, fail it.
+            end = time.time() + REWRITE_S
             while (marks := degraded_chunks(c)) != 0 and time.time() < end:
-                time.sleep(2)
+                time.sleep(1)
             if marks != 0:
-                print(f'REC {cell}: K504: {marks} degraded marks remain after 120 s; {sorted(first)} not judged',
-                      flush=True)
-                for name in first:
-                    del old[name]
+                bad.append(f'the missing fragments were not written again: {marks} degraded marks after {REWRITE_S} s '
+                           f'(first-drive files {sorted(first)}, K504)')
         if cell == 'e' and not failed:
             bad.append('no fsync() failed, the error case was not driven')
         read_round('b', old, new, errs)
