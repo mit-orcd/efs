@@ -11,8 +11,10 @@ says the members hold. Forced state: the PUT of write A has landed and its REPOR
  40 pieces   more than DCACHE_NR disjoint pieces on a body that holds no base (K474): bytes between them must come
              from the members, not from the body's zeros. Red on devel before K474.
 
+dcache_install_image() is the production function here, not the K274 harness's stub.
 For another write.c whose harness helpers differ (K474), copy this file into that tree's tests/ and run it there."""
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -189,7 +191,113 @@ static void arm_c(int slot, int base_read) {
     want_bytes("C, the members' bytes between", 4096, 4096, 'B');
     want_bytes("C, the members' bytes after", 12288, CS - 12288, 'B');
 }
+/* read(): what chunk_get_worker hands out for a chunk whose own image the members do not have yet: efs_dcache_copy(),
+ * else their old bytes with efs_dcache_overlay() over them. */
+static void serve(const char *what, int then_small, int spans) {
+    fresh(1, 'o', 7);
+    static uint8_t whole[CS], got[CS];
+    memset(whole, 'A', CS);
+    assert(dcache_patch_full(7, 0, whole, CS) == 0);
+    cas = 1;
+    flush(1);
+    landed(600);
+    if (then_small) {
+        memset(small, 'C', sizeof(small));
+        assert(dcache_patch(7, 0, 8192, small, sizeof(small)) == 0);
+    }
+    cas = 0;
+    pulls = 1;
+    row_spans = spans; /* the local row is still the old one, with or without a span on it */
+    if (efs_dcache_copy(7, 0, 0, got, CS) != 0) {
+        memset(got, 'o', CS);
+        efs_dcache_overlay(7, 0, got, CS);
+    }
+    row_spans = 1;
+    row_cut = 0;
+    memcpy(image, got, CS);
+    want_bytes(what, 0, 8192, 'A');
+    want_bytes(what, 8192, 4096, then_small ? 'C' : 'A');
+    want_bytes(what, 12288, CS - 12288, 'A');
+    cas = 1;
+    flush(1); /* what the REPORT will carry: read() before it and the stored chunk after it must agree */
+    if (memcmp(sent, got, CS)) {
+        printf("FAIL %s: read() differs from what is stored\n", what);
+        bad = 1;
+    }
+}
+/* A byte of the unreported whole write() is given up: the body is cut there, and read() must show what will be stored. */
+static void given(void) {
+    fresh(1, 'o', 7);
+    static uint8_t whole[CS], got[CS];
+    memset(whole, 'A', CS);
+    assert(dcache_patch_full(7, 0, whole, CS) == 0);
+    struct dcache_ent *e = dcache_find(dcache_slot(7, 0), 7, 0);
+    lost = CS / 2;
+    assert(dcache_cut_at_lost(e, dcache_slot(7, 0)));
+    pulls = 1;
+    row_spans = 1;
+    if (efs_dcache_copy(7, 0, 0, got, CS) != 0) {
+        memset(got, 'o', CS);
+        efs_dcache_overlay(7, 0, got, CS);
+    }
+    cas = 1;
+    flush(1);
+    if (memcmp(sent, got, CS)) {
+        printf("FAIL given-up whole write, old row with a span: read() differs from what is stored\n");
+        bad = 1;
+    }
+    lost = UINT64_MAX;
+}
+/* Control: once the whole write() is reported, another mount's delta on its row is not hidden by a cached image. */
+static void reported(void) {
+    fresh(1, 'o', 7);
+    static uint8_t whole[CS], got[CS];
+    memset(whole, 'A', CS);
+    assert(dcache_patch_full(7, 0, whole, CS) == 0);
+    cas = 1;
+    flush(1);
+    landed(600);
+    cas = 0;
+    struct dcache_ent *e = dcache_find(dcache_slot(7, 0), 7, 0);
+    e->body_gen = e->object_gen; /* as the PUT's landing labels the body */
+    server_gen = 600;
+    pulls = 1;
+    /* the REPORT's answer, production function: it frees a committed whole image */
+    dcache_note_committed(7, 0, 600, 600, e->object_seq);
+    if (e->data || efs_dcache_copy(7, 0, 0, got, CS) == 0) {
+        printf("FAIL reported whole write: the body is still there after its REPORT's answer\n");
+        bad = 1;
+        return;
+    }
+    /* A clean UNCOND body with a confirmed object, set by hand (no path above leaves one): the clause must not serve it
+     * over a delta either. */
+    e->data = malloc(CS), e->len = CS, e->have_base = 1, e->base_gen = EFS_CHUNK_BASE_UNCOND;
+    memset(e->data, 'A', CS);
+    e->body_gen = e->object_gen, e->committed_object = e->object_gen, e->committed_seq = e->object_seq;
+    e->dirty = 0, e->pin_held = 0;
+    row_spans = 0;
+    assert(efs_dcache_copy(7, 0, 0, got, CS) == 0); /* without the delta the body serves */
+    row_spans = 1;
+    if (efs_dcache_copy(7, 0, 0, got, CS) == 0 || efs_dcache_overlay(7, 0, got, CS)) {
+        printf("FAIL reported whole write, another mount's delta: the cached image still serves\n");
+        bad = 1;
+    }
+    server_gen = 7;
+}
 int main(int argc, char **argv) {
+    if (argc > 1 && !strcmp(argv[1], "serve")) {
+        reported();
+        serve("whole write, old row without spans", 0, 0);
+        serve("whole then small write, old row without spans", 1, 0);
+        serve("whole write, old row with a span", 0, 1);
+        serve("whole then small write, old row with a span", 1, 1);
+        row_cut = 1; /* the row another mount's (or an earlier own) ftruncate() left: one part, shorter than the chunk */
+        serve("whole write, row cut short", 0, 0);
+        row_cut = 1;
+        serve("whole then small write, row cut short", 1, 0);
+        given();
+        return bad;
+    }
     int pieces = argc > 1 && !strcmp(argv[1], "pieces");
     cas = 1; /* the harness's recording PUT */
     for (int k = 0; k < 8 && !pieces; k++)
@@ -270,6 +378,9 @@ def program(source):
                       'static void dcache_install_image(struct dcache_ent *e, uint8_t *b, uint32_t n, uint64_t q);'),
                      ('static uint64_t dcache_seq_next(struct dcache_ent *e) { return ++e->snap_seq; }\nstatic uint64_t dcache_seq_now(void) { return 1; }',
                       'static uint64_t g_seq;\nstatic uint64_t dcache_seq_next(struct dcache_ent *e) { return e->snap_seq = ++g_seq; }\nstatic uint64_t dcache_seq_now(void) { return g_seq; }'),
+                     ('o->deltas[0].generation = 8;', 'o->ndelta = (uint16_t)row_spans; o->deltas[0].generation = 8; '
+                      'if (row_cut) { o->read_view.count = 1; o->read_view.parts[0].len = CS / 2; o->read_view.chunk_size = CS; }'),
+                     ('static uint64_t server_gen = 7;', 'static uint64_t server_gen = 7;\nstatic int row_spans = 1, row_cut;'),
                      ('static uint8_t sent[CS];', "static uint8_t sent[CS];\nstatic uint8_t fetch_fill = 'B';\nstatic uint32_t sent_off, sent_len;\nstatic void (*during_put)(void);")):
         assert text.count(old) == 1, old
         text = text.replace(old, new)
@@ -277,6 +388,14 @@ def program(source):
     slices = source[a:source.index('\n};', a) + 3] + '\n' + ''.join(fn(source, n) + '\n' for n in (
         'dcache_add_range', 'dcache_body_to_rdcache', 'dcache_note_committed', 'dcache_lazy_open', 'dcache_lazy_takes',
         'dcache_lazy_settle', 'dcache_patch_full', 'dcache_patch', 'dcache_take', 'dcache_apply_init', 'dcache_install_image', 'dcache_keep_on_drop', 'dcache_merge_owned'))
+    def ext(n):
+        m = re.search(r'^(?:static )?[a-z0-9_ ]*\b' + n + r'\([^;]+?\)\n\{', source, re.M)
+        assert m, n
+        return source[m.start():source.index('\n}', m.end()) + 2] + '\n'
+    slices += 'static uint64_t put_win_mark(void) { return 0; }\n' if 'dcache_look(' in source else ''
+    slices += ''.join(ext(n) for n in ('dcache_range_covered', 'dcache_unpublished',
+                                       'dcache_image_current') + (('dcache_look',) if 'dcache_look(' in source else ()) +
+                      ('efs_dcache_copy', 'efs_dcache_overlay'))
     stub = ('static void dcache_account_extra(efs_ino_t i, uint32_t c) { (void)i; (void)c; }\n'
             'static int dcache_store_owned_locked(efs_ino_t i, uint32_t c, uint8_t *b, uint32_t n, const void *in)\n'
             '{ (void)i; (void)c; (void)b; (void)n; (void)in; assert(0); return -1; } /* the entry is always kept here */\n')
@@ -304,7 +423,11 @@ with tempfile.TemporaryDirectory(prefix='efs-k485-') as d:
     if write.count(OVERLAY[0]) == 1: # K474 has its own overlay
         assert ns['run'](write.replace(*OVERLAY), Path(d), 'mutant3', quiet=True), 'mutant not caught: lazy piece lost'
     pieces = subprocess.run([exe, 'pieces'], capture_output=True, text=True, timeout=60)
+    served = subprocess.run([exe, 'serve'], capture_output=True, text=True, timeout=60)
 print('K485 unreported base PASS: A and B kept over an old base at both flush sites; mutant red')
 print('K474 40 pieces on a body without a base: %s' % ('PASS' if pieces.returncode == 0 else
                                                       'FAIL (rc=%d)\n%s%s' % (pieces.returncode, pieces.stdout, pieces.stderr[-600:])))
-sys.exit(pieces.returncode != 0)
+print('K485 read() of an unreported whole write: %s' % ('PASS' if served.returncode == 0 else
+                                                        'FAIL (rc=%d)\n%s%s' % (served.returncode, served.stdout,
+                                                                                served.stderr[-600:])))
+sys.exit(pieces.returncode != 0 or served.returncode != 0)
