@@ -1,6 +1,6 @@
 # K520: one mount lets 16 lock requests wait; the 17th flock() gets EAGAIN
 
-Dec 23. Measurement only, no code change. Verdict: **FAIL** against Linux on a
+[K520](../k/K520.md). Dec 23. Measurement only, no code change. Verdict: **FAIL** against Linux on a
 local file system, where every waiter gets the lock. Devel `afbb48a296` and 1.0
 `d6c2a095ec2a` behave the same.
 
@@ -17,7 +17,7 @@ released after 3 s. Three rounds per tree; every round gave the same counts.
 - The refused `flock()` returns -1 `EAGAIN` at once (0.000 s), without
   `LOCK_NB`. Linux never returns `EAGAIN` to a blocking `flock()`.
 - With 16 waiters on file X, `flock(Y, LOCK_EX)` of a **free** file Y: `EAGAIN`
-  at once (9 of 9 per tree, counting the diagnostic round's).
+  at once (4 of 4 per tree: three rounds and the diagnostic one).
 - With 16 waiters on X, `fcntl(Y, F_SETLKW)` of a free file Y: **no return in
   30 s** (the driver then killed it; 4 of 4 per tree). The 16 were still waiting:
   X was released only after. Linux grants it at once.
@@ -45,7 +45,7 @@ at its deadline (`plock_init.c:335`). The `open.c` cap is reached first, so
 
 - "33 waiters stall the mount (measured)": **not reproduced** up to 40 waiters on
   these trees. That measurement was on a mount of 32 workers; the mount now has
-  up to 128 (`efs_client` `max_threads`), and a waiter past 16 still holds one
+  up to 128 (`efs-fuse: workers max=128 idle=8` in the mount log), and a waiter past 16 still holds one
   while it polls. 128 or more waiters were not run.
 - "past 16 waiters EIO by reading": not seen with a 3 s hold. `fcntl()` waiters
   past 16 polled (about 104,000 refusals in one diagnostic round, 2 ms apart)
@@ -55,7 +55,7 @@ at its deadline (`plock_init.c:335`). The `open.c` cap is reached first, so
 
 - Host `fcstor003` (24 CPUs, Linux 5.14.0-687.39.1.el9_8), shared, stores on
   `/data1/07/k520`, mounts under `/tmp/efs/mounts/k520`, TCP on loopback.
-- Plain build (`make all tests/faults/efsd`), three members on one host, mount
+- Plain build (`make all tests/faults/efsd EFS_GIT_ID=<commit>`), private libfuse 3.18.3, three members on one host, mount
   `w` on member 1 (waiters), mount `h` on member 2 (holder). Each waiter is its
   own process with its own descriptor and keeps the lock 10 ms.
 - From a built tree: `EFS_STORE_ROOT=... TMPDIR=... EFS_MOUNT_ROOT=...
