@@ -17,13 +17,16 @@ member addresses, <mnt-a>/<mnt-b> two mount paths):
 
 Usage: k31_rdma_mount_cell.py MOUNT [MOUNT2] [--run-tag TAG]
   MOUNT2, if given, reads the payload back through a second mount.
-Exit 0 PASS (one JSON line), 1 FAIL (one JSON line with the failing step).
+The qualification suite supplies --rdma-dev to require active hardware and
+two live, daemonized mounts configured for strict RDMA. Exit 77 is NOTRUN.
 """
+import argparse
 import hashlib
 import json
 import os
 import stat
 import sys
+from pathlib import Path
 
 SIZE = 1024 * 1024  # one 1 MiB write(), as in the K31 invariant
 
@@ -31,7 +34,7 @@ SIZE = 1024 * 1024  # one 1 MiB write(), as in the K31 invariant
 def result(verdict, **kw):
     kw['verdict'] = verdict
     print(json.dumps(kw, sort_keys=True))
-    sys.exit(0 if verdict == 'PASS' else 1)
+    sys.exit({'PASS': 0, 'FAIL': 1, 'NOTRUN': 77}[verdict])
 
 
 def fail(step, exc, **kw):
@@ -53,19 +56,60 @@ def read_all(path):
         os.close(fd)
 
 
+def rdma_mounts(device, paths):
+    hca = Path('/sys/class/infiniband') / device
+    if not (hca / 'device').exists() or not any(
+            state.read_text().startswith('4: ACTIVE') for state in hca.glob('ports/*/state')):
+        result('NOTRUN', reason=f'no active hardware RDMA device {device}')
+
+    # Use the same mount table and process identity helpers as client.sh.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
+    from client_processes import canonical, mounts, owned_processes, stat_fields
+
+    proc = Path('/proc')
+    paths = [canonical(path) for path in paths]
+    mounted = {row[0] for row in mounts(proc)}
+    if not set(paths) <= mounted:
+        fail('verify efs-fuse mounts', None, missing=sorted(set(paths) - mounted))
+    found = {path: [] for path in paths}
+    for pid in owned_processes(proc, os.getuid()):
+        directory = proc / str(pid)
+        try:
+            if (directory / 'comm').read_text().strip() != 'efs-fuse':
+                continue
+            argv = (directory / 'cmdline').read_bytes().split(b'\0')
+            matched = set(paths).intersection(map(os.fsdecode, argv[1:]))
+            if not matched or b'-f' in argv or b'--foreground' in argv:
+                continue
+            if stat_fields(proc, pid)[3] != str(pid):  # setsid() in the forked child
+                continue
+            env = (directory / 'environ').read_bytes().split(b'\0')
+        except (FileNotFoundError, ProcessLookupError, PermissionError):
+            continue
+        if b'EFS_TRANSPORT=rdma' in env and b'EFS_RDMA_DEV=' + os.fsencode(device) in env:
+            for path in matched:
+                found[path].append(int(pid))
+    if any(len(pids) != 1 for pids in found.values()):
+        fail('verify forked strict-RDMA clients', None, device=device, clients=found)
+    return {path: pids[0] for path, pids in found.items()}
+
+
 def main():
-    args = sys.argv[1:]
-    tag = 'k31'
-    if '--run-tag' in args:
-        i = args.index('--run-tag')
-        tag = args[i + 1]
-        del args[i:i + 2]
-    if not args:
-        print('usage: k31_rdma_mount_cell.py MOUNT [MOUNT2] [--run-tag TAG]', file=sys.stderr)
-        sys.exit(2)
-    mnt = args[0]
-    mnt2 = args[1] if len(args) > 1 else None
-    name = '%s-%d' % (tag, os.getpid())
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('mount')
+    parser.add_argument('peer_mount', nargs='?')
+    parser.add_argument('--run-tag', default='k31')
+    parser.add_argument('--rdma-dev')
+    args = parser.parse_args()
+    mnt, mnt2 = args.mount, args.peer_mount
+    clients = {}
+    if args.rdma_dev:
+        if '/' in args.rdma_dev or args.rdma_dev in ('.', '..'):
+            parser.error('--rdma-dev must be an HCA name')
+        if not mnt2 or os.path.realpath(mnt) == os.path.realpath(mnt2):
+            parser.error('--rdma-dev needs two distinct mounts')
+        clients = rdma_mounts(args.rdma_dev, (mnt, mnt2))
+    name = '%s-%d' % (args.run_tag, os.getpid())
 
     try:
         st = os.stat(mnt)
@@ -124,7 +168,12 @@ def main():
             fail('read-back(%s)' % label, None, path=p, first_diff_offset=first, bytes_read=len(got))
         seen[label] = hashlib.sha256(got).hexdigest()
 
-    result('PASS', dir=d, bytes=SIZE, sha256=digest, readback=seen)
+    proof = {}
+    if args.rdma_dev:
+        if rdma_mounts(args.rdma_dev, (mnt, mnt2)) != clients:
+            fail('verify original RDMA clients still serving', None, clients=clients)
+        proof = dict(rdma_dev=args.rdma_dev, daemon_pids=clients)
+    result('PASS', dir=d, bytes=SIZE, sha256=digest, readback=seen, **proof)
 
 
 if __name__ == '__main__':
