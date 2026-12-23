@@ -1,6 +1,7 @@
 # D4 metadata operations through one EFS mount
 
-Tracker #770. Verdict **NOTRUN** pending launch preflight. Proposed stock
+Tracker #770. **Partial measurement**. Eight 1- and 8-rank cells completed
+once each. The 64-rank run and subsequent repetitions are **NOTRUN**. Stock
 `devel` source is `1e6cabc97f8a155b746c5005e166e27390b08cf2`.
 
 ## Planned workload and quota
@@ -148,3 +149,67 @@ retry evidence remains in
 `/home/erbmi1/orcd/scratch/efs/d4-mdtest-770c`; its `SHA256SUMS`
 digest is `12085ace9972c3ee96832c1e78bf9369a534fa377e184efa6b834b53ee961628`.
 Tracker reply 5457 records the collision. D4 remains **NOTRUN**.
+
+## Matrix with fresh export-relative cells
+
+Tracker reply 5461 authorized fresh cell paths. Both shared grants
+were acquired. The same three D4 stores on fcstor012 resumed normally
+with the same identity, export salt, 4 GiB quota per member and TCP
+endpoints. The run used `/data1/efs/mounts/d4-mdtest-770d` on
+fstor007 and a matching mount and stop TMPDIR of
+`/home/erbmi1/efs/d4-tmp-770d`. The controller created
+`d4-mdtest-770d-cells` exclusively inside the verified export and
+checked all 36 planned paths for uniqueness, a common prefix and
+absence before starting the benchmark.
+
+For empty files the explicit phases were `-C -T -r -w 0`; for
+4 KiB files they were `-C -T -r -E -e 4096 -w 4096`. Both used
+`--warningAsErrors` and the workload geometry above. The shared
+run evidence directory is
+`/home/erbmi1/orcd/scratch/efs/d4-mdtest-770d`. The retained
+`client.sh`, `monitor.sh` and `cell-paths` specify the
+commands and exact path for each cell. Each completed cell checked
+that its retained parent was empty after mdtest removal and recorded
+allocated bytes in each store before the next cell.
+
+Eight cells finished in repetition 1. Mdtest reported 64 total files in
+each 1-rank cell and 512 in each 8-rank cell. The 1- and 64-directory
+layouts used `-I 64` and `-I 1` respectively, with depth zero and a
+shared tree per directory loop. The harness verified every completed
+cell’s retained parent was empty after removal. The largest post-cell
+store allocation was 28,565,504 bytes on each member. This sampling
+does not measure peak occupancy during a shape.
+
+| Ranks | File directories | Bytes per file | Create/s | Stat/s | Read/s | Remove/s |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 1 | 0 | 317.949 | 1306.490 | — | 810.702 |
+| 1 | 1 | 4096 | 160.165 | 1349.865 | 362.540 | 806.645 |
+| 1 | 64 | 0 | 219.566 | 1313.381 | — | 810.251 |
+| 1 | 64 | 4096 | 142.874 | 1264.428 | 365.539 | 779.092 |
+| 8 | 1 | 0 | 375.650 | 8148.204 | — | 1285.363 |
+| 8 | 1 | 4096 | 351.286 | 7377.286 | 1672.388 | 1197.577 |
+| 8 | 64 | 0 | 1072.512 | 7985.259 | — | 3259.962 |
+| 8 | 64 | 4096 | 597.471 | 8556.428 | 1618.901 | 3311.560 |
+
+Each rate is one aggregate mdtest observation on shared physical hosts.
+Run-to-run spread is unavailable. The 4 KiB create phase includes
+writing the payload, and its file-read phase includes open, read and
+close. Empty-file read was omitted as approved. Readdir and rename
+remain **NOTRUN**.
+
+PRRTE refused the first 64-rank launch before mdtest started. It
+reported insufficient default slots and the matrix stopped with status
+1. The client reports 48 physical cores, two hardware threads per core,
+and an allowed CPU list of 0–95. A 64-rank run using hardware-thread
+slots would need to record that placement and its comparability
+limitations. Repetitions 2 and 3 and all 64-rank cells remain **NOTRUN**.
+PMIx reported no compression library and continued through the eight
+completed cells. No tool was installed.
+
+The matching-TMPDIR graceful client stop succeeded. The three members
+then exited after SIGTERM, the expected listeners were unbound, and
+both grants were released. The cell parents and stores were retained.
+See `summary.tsv`, `summary-verification.log`, and
+`cpu-topology.log` in the run evidence. Its `SHA256SUMS` SHA-256 is
+`db2a52eea0c08fa2b84836a4263aa6d30d33f89524b9c16234baca19151c13ca`.
+Tracker reply 5469 records the launcher refusal.
