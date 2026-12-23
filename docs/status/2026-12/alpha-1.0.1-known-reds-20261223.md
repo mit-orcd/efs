@@ -5,13 +5,16 @@ red and NOTRUN is named before the gate starts.
 
 ## Look at these first
 
-1. **`test_member_view`: red once, no row.** K497's branch run; the cause (a port collision) is probable, not shown.
-2. **One `pwrite()` `EIO` in a K508 fix arm, no row.** Given a reason (stopped and full member, no quorum), not carried.
+1. **`test_member_view`: red once, no row yet.** K497's branch run; the suspected port collision is to be forced on `devel`
+   by K497's session, which decides the row.
+2. **One `pwrite()` `EIO` in a K508 fix arm, no row yet.** Given a reason (stopped and full member, no quorum); K508's
+   session owns the answer.
 3. **`test_telemetry` abort: unexplained.** Carried by [K447](../k/K447.md) only as a "watch" note on a row whose state is FIXED.
 4. **Counts missing:** K387's page still has placeholders where `k36_recovery` and `k106_accept_starved` counts belong.
 5. **Still open:** K485 step 1's gate (NOTRUN on its page); K508's ASan list (not run yet) and the rest of its TSan list.
-6. **No page shows a `test-long` run** for any of the six. `test_k211_turn_content.py` ([K388](../k/K388.md)) and the `k249` /
-   `k252` fault-build cases therefore have no figure from today.
+6. **No page shows a `test-long` run** for any of the six: it is part 1 of the release gate (`make test-all`).
+   `test_k211_turn_content.py` ([K388](../k/K388.md)) and the `k249` / `k252` fault-build cases therefore have no figure
+   from today.
 
 ## Pages read
 
