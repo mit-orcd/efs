@@ -38,6 +38,7 @@ env = {k: v for k, v in os.environ.items() if not k.startswith('EFS_FAULT_')}
 c = Cluster(work, 'k498', [1], env)
 try:
     c.start(1)
+    c.wait_log(1, r'raft-host: up ')
     with socket.create_connection((HOST, int(c.ep(1).rsplit(':', 1)[1])), timeout=30) as s:
         _, rep = call(s, CLIENT_HELLO, b'EFSP' + struct.pack('=IQ', PROTO, 1))
         assert struct.unpack('=i', rep[:4])[0] == 0, rep
@@ -72,7 +73,7 @@ def leader(c, ids):
 
 
 def silent(c, what):
-    c.wait_log(1, DROPPED)
+    c.wait_log(1, DROPPED + '|' + VOTED.pattern)   # either way a member's frame has arrived
     said = VOTED.search(c.last_run(1))
     assert not said, f'{what}: the empty seed answered: {c.last_run(1)[said.start():][:300]}'
     rc, out = mgmt(c.env, 'raft-status', c.ep(1))
