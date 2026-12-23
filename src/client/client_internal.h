@@ -43,6 +43,7 @@ struct efs_buf_pressure_waiter {
     uint64_t moved_ms;        /* head: a new low of `best`; else one ahead reserved */
     uint64_t best;            /* as head, the least its request has been short of */
     int changed, need_set, registered, scratch, foreign, idle;
+    int owed, spent;          /* K396: a granted wait awaits its buffer; stamped since the last publish */
 };
 void efs_buf_pressure_begin(struct efs_buf_pressure_waiter *w);
 void efs_buf_pressure_end(void *w);

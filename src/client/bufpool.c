@@ -210,7 +210,7 @@ void efs_buf_pressure_need(uint64_t bytes, uint64_t metadata)
     pthread_mutex_unlock(&g_bp_mu);
 }
 /* A replay thread names the waiter of the pass it works for, so what it frees is not taken for
- * another thread's event. Only compared, never dereferenced. */
+ * another thread's event. Dereferenced only under g_bp_mu; the submitter joins its threads first. */
 struct efs_buf_pressure_waiter *efs_buf_pressure_self(void) { return t_pressure_waiter; }
 struct efs_buf_pressure_waiter *efs_buf_pressure_behalf(struct efs_buf_pressure_waiter *w)
 {
@@ -291,6 +291,11 @@ void efs_buf_pressure_progress(void)
     pressure_changed_locked(1);
     pthread_mutex_unlock(&g_bp_mu);
 }
+/* The waiter of this thread's pass: its own, or the one a helper works for. */
+static struct efs_buf_pressure_waiter *pass_waiter(void)
+{
+    return t_pressure_waiter ? t_pressure_waiter : t_pressure_owner;
+}
 /* K171/D64: a cached body's bytes reached the members (its first acknowledged
  * PUT), or its record committed and its room came back. A short head keeps
  * every other reservation out, and one that passes a head that fits takes only
@@ -307,6 +312,7 @@ void efs_buf_pressure_renew(void)
     if (!pressure_waiters()) return;
     pthread_mutex_lock(&g_bp_mu);
     uint64_t now = efs_wait_now_ms();
+    if (pass_waiter()) pass_waiter()->spent = 0; /* K396: this call published */
     for (struct efs_buf_pressure_waiter *r = pressure_head_locked(); r; r = r->next)
         r->moved_ms = now;
     pressure_changed_locked(1);
@@ -344,6 +350,7 @@ int efs_buf_pressure_wait(uint64_t end_ms)
     }
     /* Queued with the room no nearer: the drains this writer runs next share the wait's B. */
     efs_wait_operation_stalled(&w->wait);
+    if (rc == EFS_OK) w->owed = 1;
     pthread_mutex_unlock(&g_bp_mu);
     return rc;
 }
@@ -627,6 +634,14 @@ static void *buf_alloc(uint32_t len, int speculative, int *rc)
         g_live += charge;
         if (t_credit_owner) t_credit_owner->body -= credit;
         g_reserved -= credit;
+        /* K396, D64: the first buffer of a pass after a granted wait is the call's progress, at most once
+         * between two publishes of this call, so refused uploads do not renew it for ever. */
+        struct efs_buf_pressure_waiter *w = pass_waiter();
+        if (t_pressure_alloc && w && w->owed && !w->spent) {
+            w->owed = 0;
+            w->spent = 1;
+            efs_wait_operation_moved(efs_wait_now_ms());
+        }
     }
 out:
     if (rc)

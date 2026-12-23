@@ -982,6 +982,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_pressure_contention.py
 	python3 tests/test_pressure_wait_budget.py
 	python3 tests/test_k396_wait_clock.py
+	python3 tests/test_k396_flush_room.py
 	python3 tests/test_pressure_notifications.py
 	python3 tests/test_k171_buffer_admission.py
 	python3 tests/test_pressure_signals.py
