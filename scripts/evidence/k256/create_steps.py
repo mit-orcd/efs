@@ -6,7 +6,7 @@ TREE is patched with create_steps_patch.py and built with `make all tests/faults
 Usage: EFS_STORE_ROOT=<run> TMPDIR=<run>/tmp EFS_MOUNT_ROOT=<mounts> create_steps.py TREE OUT.jsonl [--rounds 3]
        create_steps.py --fsync DIR      (bare fdatasync() of 4 KiB on the drive of DIR)
        create_steps.py --table OUT.jsonl"""
-import json, multiprocessing, os, re, shutil, statistics, subprocess, sys, tempfile, time
+import bisect, json, multiprocessing, os, re, shutil, statistics, subprocess, sys, tempfile, time
 from pathlib import Path
 
 
@@ -41,7 +41,7 @@ def fsync_cost(d, n=500):
 
 
 def child(base, first, procs, until, q):
-    opens, closes, n = [], [], 0
+    opens, closes, spans, n = [], [], [], 0
     try:
         while time.monotonic() < until:
             t0 = time.monotonic_ns()
@@ -50,10 +50,12 @@ def child(base, first, procs, until, q):
             os.close(fd)
             opens.append((t1 - t0) // 1000)
             closes.append((time.monotonic_ns() - t1) // 1000)
+            if procs == 1 and 20 <= n < 220:
+                spans.append((t0 // 1000, t1 // 1000))
             n += 1
-        q.put((opens, closes, None))
+        q.put((opens, closes, None, spans))
     except Exception as exc:
-        q.put((opens, closes, repr(exc)))
+        q.put((opens, closes, repr(exc), spans))
 
 
 def obs(log, prefix):
@@ -94,6 +96,28 @@ def server_stats(c, start_us, end_us):
     return out
 
 
+def timeline(c, spans):
+    """the requests each member served inside the measured open() calls (one process, so they are that call's, or
+    background work beside it): per member, message type and command byte, per open: count, start offset, duration"""
+    acc = {}
+    for i in (1, 2, 3):
+        rows = sorted(tuple(map(int, m.groups())) for m in
+                      re.finditer(r'^kp-t (\d+) (\d+) (\d+) (\d+)$', (c.dir / f'n{i}.log').read_text(errors='replace'), re.M))
+        starts = [r[0] for r in rows]
+        for a, b in spans:
+            for t0, us, typ, op in rows[bisect.bisect_left(starts, a):bisect.bisect_right(starts, b)]:
+                v = acc.setdefault((i, typ, op), [0, 0, 0, 0])
+                v[0] += 1
+                v[1] += t0 - a
+                v[2] += us
+                v[3] += t0 + us <= b
+    n = len(spans)
+    return dict(open_us=sum(b - a for a, b in spans) // n, n=n,
+                served=[dict(member=i, type=typ, op=op, per_open=round(v[0] / n, 2), at_us=v[1] // v[0],
+                             took_us=v[2] // v[0], ended_inside=round(v[3] / v[0], 2))
+                        for (i, typ, op), v in sorted(acc.items(), key=lambda kv: kv[1][1] / kv[1][0])])
+
+
 def run(k, tree, build, arm, load, r, seconds):
     procs, own = load
     work = Path(tempfile.mkdtemp(prefix='efs-k256s-', dir=os.environ.get('TMPDIR')))
@@ -125,10 +149,10 @@ def run(k, tree, build, arm, load, r, seconds):
         for p in ps:
             p.join()
         end = time.monotonic()
-        errors = [e for _, _, e in got if e]
+        errors = [g[2] for g in got if g[2]]
         assert not errors, errors
-        opens = sorted(x for o, _, _ in got for x in o)
-        closes = sorted(x for _, cl, _ in got for x in cl)
+        opens = sorted(x for g in got for x in g[0])
+        closes = sorted(x for g in got for x in g[1])
         time.sleep(11)  # two more stats lines
         by_id = {c.node_id(i): i for i in ids}
         led = c.leader_placement(1)
@@ -138,7 +162,8 @@ def run(k, tree, build, arm, load, r, seconds):
                                 p99=opens[len(opens) * 99 // 100]),
                    close_us=dict(mean=sum(closes) // len(closes), median=closes[len(closes) // 2]),
                    leaders=[by_id[led[0]], by_id[led[2]]], mount_member=1,
-                   members=server_stats(c, int(start * 1e6), int(end * 1e6)))
+                   members=server_stats(c, int(start * 1e6), int(end * 1e6)),
+                   timeline=timeline(c, got[0][3]) if procs == 1 else None)
     finally:
         if m is not None:
             subprocess.run(['fusermount3', '-u', str(m.path)], check=False)

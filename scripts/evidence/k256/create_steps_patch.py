@@ -10,15 +10,23 @@ HEADER = r'''/* K256 probe: cumulative count, sum and 1 ms bins (the last bin is
 #include <stdio.h>
 #include <stdint.h>
 struct kp_acc { uint64_t n, sum, bin[64]; };
-extern struct kp_acc kp_type[256], kp_stage[8];
+extern struct kp_acc kp_type[512], kp_stage[8]; /* 256 + op: a RAFT_MKFS request by its command byte */
 static inline void kp_add(struct kp_acc *a, uint64_t us)
 {
     __atomic_add_fetch(&a->n, 1, __ATOMIC_RELAXED);
     __atomic_add_fetch(&a->sum, us, __ATOMIC_RELAXED);
     __atomic_add_fetch(&a->bin[us / 1000 < 63 ? us / 1000 : 63], 1, __ATOMIC_RELAXED);
 }
-struct kp_req { uint8_t type; uint64_t t0; };
-static inline void kp_req_end(struct kp_req *r) { kp_add(&kp_type[r->type], efs_batch_obs_now_us() - r->t0); }
+struct kp_req { uint8_t type, op; uint64_t t0; };
+static inline void kp_req_end(struct kp_req *r)
+{
+    const uint64_t us = efs_batch_obs_now_us() - r->t0;
+    kp_add(&kp_type[r->type], us);
+    if (r->type == 95)
+        kp_add(&kp_type[256 + r->op], us);
+    if (r->type != 93 && r->type != 94) /* one line per client request, not per Raft frame */
+        fprintf(stderr, "kp-t %llu %llu %u %u\n", (unsigned long long)r->t0, (unsigned long long)us, r->type, r->op);
+}
 struct kp_cr { uint64_t t[5]; };
 static inline void kp_cr_end(struct kp_cr *c)
 {
@@ -31,15 +39,15 @@ static inline void kp_cr_end(struct kp_cr *c)
     kp_add(&kp_stage[5], end - c->t[0]);
 }
 '''
-DUMP = r'''struct kp_acc kp_type[256], kp_stage[8];
+DUMP = r'''struct kp_acc kp_type[512], kp_stage[8];
 static void kp_dump(FILE *out)
 {
     fprintf(out, "kp-obs {\"mono_us\":%llu", (unsigned long long)efs_batch_obs_now_us());
-    for (int i = 0; i < 264; i++) {
-        struct kp_acc *a = i < 256 ? &kp_type[i] : &kp_stage[i - 256];
+    for (int i = 0; i < 520; i++) {
+        struct kp_acc *a = i < 512 ? &kp_type[i] : &kp_stage[i - 512];
         if (!a->n)
             continue;
-        fprintf(out, ",\"%s%d\":[%llu,%llu", i < 256 ? "t" : "s", i < 256 ? i : i - 256,
+        fprintf(out, ",\"%s%d\":[%llu,%llu", i < 512 ? "t" : "s", i < 512 ? i : i - 512,
                 (unsigned long long)a->n, (unsigned long long)a->sum);
         for (int b = 0; b < 64; b++)
             fprintf(out, ",%llu", (unsigned long long)a->bin[b]);
@@ -60,7 +68,8 @@ def sub(s, old, new):
 p = t / 'src/server/handler.c'
 s = p.read_text()
 s = sub(s, '        int not_running = server_answer_not_running(',
-        '        __attribute__((cleanup(kp_req_end))) struct kp_req kp_r = {type, efs_batch_obs_now_us()};\n'
+        '        __attribute__((cleanup(kp_req_end))) struct kp_req kp_r = {\n'
+        '            type, type == 95 && payload_len >= 2 ? ((const uint8_t *)payload)[1] : 0, efs_batch_obs_now_us()};\n'
         '        int not_running = server_answer_not_running(')
 s = sub(s, '#include "efs/protocol.h"\n', '#include "efs/protocol.h"\n#include "efs/batch_obs.h"\n#include "kp_probe.h"\n')
 p.write_text(s)
