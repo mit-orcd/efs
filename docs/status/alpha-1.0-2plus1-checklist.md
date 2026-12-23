@@ -617,11 +617,11 @@ Historical October 22 legend (retained):
 | K491 | after a write that was given up, a new write() to the same file can be dropped, and the next fsync() returns 0 | client, lost data without an error | OPEN | yes | [K491](k/K491.md) |
 | K492 | every file or name that is removed leaves small records in the metadata store for good | metadata leak | OPEN | no | [K492](k/K492.md) |
 | K493 | after a drive's mount goes away under a running efsd, new data is written to the system disk and acknowledged | durability | OPEN | no | [K493](k/K493.md) |
-| K494 | a server whose storage directories are all empty after a boot starts as the same member with an empty store, if its metadata is on another disk | durability | OPEN | no | [K494](k/K494.md) |
+| K494 | a server whose storage directories are all empty after a boot starts as the same member with an empty store, if its metadata is on another disk | durability | FIXED | no | [K494](k/K494.md) |
 | K495 | a server whose data drive has failed cannot come back with a new, empty drive: there is no way to replace a drive or a server | operations | OPEN | no | [K495](k/K495.md) |
 | K496 | fsync() after a write of a few bytes takes about twice as long with K474's fix, because the flush reads the part of the file again | performance | OPEN | no | [K496](k/K496.md) |
 | K497 | fsync() and close() return EIO after 30 s while the cluster's first server runs with an empty data directory, although the other two are healthy | client, publication of a write | OPEN | yes | [K497](k/K497.md) |
-| K498 | a server that lost its log votes in the old cluster: the first server, started on an empty data directory, grants a pre-vote under its old number | metadata, raft | OPEN | yes | [K498](k/K498.md) |
+| K498 | a server that lost its log votes in the old cluster: the first server, started on an empty data directory, grants a pre-vote under its old number | metadata, raft | FIXED | yes | [K498](k/K498.md) |
 | K499 | every removed file leaves its two rows of cache rights in the metadata store for good, about 180 bytes | metadata leak | OPEN | no | [K499](k/K499.md) |
 | K500 | a flush moves the cached part's base before its upload: read() can return old bytes after another mount's close(), and a report can name a base its object was not built on | wrong data | OPEN | yes | [K500](k/K500.md) |
 | K501 | a mount stores bytes it already had accepted once more, over another mount's newer write; every call returns 0 | wrong data, silent loss | OPEN | yes | [K501](k/K501.md) |
@@ -645,7 +645,7 @@ Historical October 22 legend (retained):
 | K519 | a server that runs but has no room for another connection is listed as DOWN, and a new mount calls it an older daemon or down | operator status and mount message | OPEN | no | [K519](k/K519.md) |
 | K520 | with 16 processes of one mount waiting in flock(), the next blocking flock() fails with EAGAIN at once, even on a free lock | client lock waits; healthy cluster | OPEN | no | [K520](k/K520.md) |
 
-Current counts: 50 FIXED / 253 VERIFIED / 23 VERIFY / 17 CLOSED / 9 DECIDED / 168 OPEN (520 rows).
+Current counts: 52 FIXED / 253 VERIFIED / 23 VERIFY / 17 CLOSED / 9 DECIDED / 166 OPEN (520 rows).
 <!-- K-REGISTER:END -->
 
 
