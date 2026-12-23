@@ -356,15 +356,20 @@ It takes the four holds, starts and returns; the result is one `RESULT p8|p9 COM
 it names. The nodes cannot ssh to each other, so one `cell.py agent` per server host takes a fixed set of requests through a
 directory on the shared disk.
 
-| Run | Commit | Script | Result |
+| Run | Devel commit (efsd, efs-fuse sha256) | Script | Result |
 |---|---|---|---|
-| part 9, clean stop | `73b3bbaf1ece` | `426d7822d` | **PASS**: 20,052 entries equal (all stat fields), new writes held across a restart (20,302) |
-| part 9, kill -9 | `73b3bbaf1ece` | `426d7822d` | **PASS**: three servers killed within 1 ms (hosts' clocks) and the mount; 20,051 old entries equal; 16,970 operations with `fsync()` returned, 0 wrong, 12 cut; 8 files `EIO` until the fence, then all 9,168 readable and deletable |
-| part 8 | `f86db27ba9b6` | `600df087e` | **PASS**: 10 of 10 mounts refused each way, no file outside `log/` changed, raft indices and `kvdigest` equal; the 1.0 server got nothing under `data/`; a new mount started beside it fails |
+| part 9, clean stop | `69e6149b0895` (`d3f958442c98`, `f10c25f1d559`) | `9baae5113e` | **PASS**: 20,052 entries equal (all stat fields), new writes held across a restart (20,302) |
+| part 9, kill -9 | the same | `9baae5113e` | **PASS**: three servers killed within 2 ms (hosts' clocks) and the mount; 20,051 old entries equal; 9 of 8,056 files the dead mount wrote `EIO` until the fence; after it all 8,056 readable and deletable, and of 14,907 operations with `fsync()` returned, 0 wrong (12 cut) |
+| part 8 | `b9af23d8fa1a` (`d38578055589`, `705c9f0d483e`) | `f7a9b81d5` | **PASS**: 10 of 10 mounts refused each way with 10 refusal lines on the server asked, no file outside `log/` changed, raft indices and `kvdigest` equal; the 1.0 server refused and refusing on all sides, its applied index and `data/` unmoved; a new mount started beside it fails and names it |
 
-A first part 8 run failed on the script's own two new checks: the copied stores still had files waiting for the packer
-(minimum age 60 s), which started after the 20 s control window. The cells now measure only after stores and raft indices
-have stood still for 30 s.
+Earlier runs that failed, all on the script's own checks:
+
+- **Part 8 (`f86db27ba9b6`):** the copied stores still had files waiting for the packer (minimum age 60 s; inferred from
+  the new segment files), which ran after the 20 s control window. The cells now wait until stores and raft indices stand still.
+- **Part 9 (`69e6149b0895`):** 2 of 8,823 names whose `fsync()` had returned 0 answered `EIO` when read **before** the fence
+  (the known limit: the dead mount's session still holds them). The step now fences first, as the upgrade steps do. Those two
+  files' contents were never read; the same run deleted them.
+- An early part 8 run passed without asserting any refusal (the lines were only printed); it is not counted.
 
 **Checks in every step.** Each server's and mount's log names its build; another one stops the step (seen by forcing a wrong
 id). Each log says which transport came up: for TCP, `transport tcp` in all of them and no `RDMA transport up`; for RDMA,
@@ -377,4 +382,10 @@ id). Each log says which transport came up: for TCP, `transport tcp` in all of t
   (`peer_pool.c`, `node_cache.c`). `efs-mgmt` and the client's first contact are TCP by design.
 - The kill -9 step on separate hosts does not count the unapplied raft entries at the kill or the fragments left over, as
   `mkill` on one host does.
-- Each run ran once. Power loss and a host failure were not run.
+- Each passing run ran once. Power loss and a host failure were not run. No file under `src/`, `include/` or in `Makefile`
+  differs between the three commits tested.
+- The script assumes the fcstor layout (slots `/data1/NN`, mounts under `/tmp/efs/mounts`, `ens10f0np0`, `ibs1f0`); it
+  does not take these from the tracker, so fstor007 and node990x need changes.
+- Kept, nothing deleted: run directories `/data1/13/g101p*` on fcstor006, 008, 009 and 010; built trees and
+  `gate101/` under `~/orcd/scratch/efs`; `a5dcbd9c-ping` there (a 1 s latency screen on fcstor008 ran before the hold). The
+  1.0 tree `d6c2a095ec2a-a5dcbd9c` is the script's default: **keep it**.
