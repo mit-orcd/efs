@@ -15,6 +15,7 @@ ends: EFS_ERR_BUSY), the clock, the sleep, trims and the session."""
 import os, re, subprocess, sys, tempfile
 from pathlib import Path
 import csrc
+import sanitize_env
 
 root = Path(__file__).resolve().parents[1]
 s = csrc.module('efs_fuse')
@@ -210,14 +211,14 @@ work = Path(tempfile.mkdtemp(prefix='k396-room-'))
 (work / 'room.c').write_text(code)
 exe = work / 'room'
 build = subprocess.run([os.environ.get('CC', 'cc'), '-std=gnu11', '-DEFS_WAIT_HOOKS',
-                        '-DEFS_WAIT_B_MS=30000u', '-I.', '-Iinclude', '-Isrc/client', '-pthread',
+                        '-DEFS_WAIT_B_MS=30000u', '-I.', '-Iinclude', '-Isrc/client', '-pthread', *sanitize_env.cflags(),
                         '-o', str(exe), str(work / 'room.c')], cwd=root, capture_output=True, text=True)
 if build.returncode:
     print(build.stdout, build.stderr)
     sys.exit(2)
 rc = 0
 for case in ('room', 'control', 'refused', 'once', 'published', 'admission'):
-    run = subprocess.run([str(exe), case], capture_output=True, text=True, timeout=60)
+    run = subprocess.run([str(exe), case], capture_output=True, text=True, timeout=sanitize_env.timeout(60))
     sys.stdout.write(run.stdout)
     if run.returncode not in (0, 1):
         print('K396 %s: harness error rc=%d %s' % (case, run.returncode, run.stderr))
