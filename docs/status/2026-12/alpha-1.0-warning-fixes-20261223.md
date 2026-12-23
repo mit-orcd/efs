@@ -14,7 +14,8 @@ and what each still lacks. State of devel f25fe1cf6.
 | An old server deletes a new cluster's data | [K398](../k/K398.md) | red tests; the older fix branch needs its rebase | rebase, the open cases green, full lists |
 
 Order on devel: K474, K500, K501, K485's first cause, K497, K485's second cause, K473, K387. K398, K475 and `--init-cluster` change
-the server and go beside it. [K508](../k/K508.md) (zeros after a given-up write) is not in the warning; it is rated after a mounted run.
+the server and go beside it. [K508](../k/K508.md) (zeros over another mount's bytes
+after a given-up write) is not in the warning; it was shown on a mount on Dec 23 and lands in 1.0.1 after K485's first cause.
 
 ## The release: an early 1.0.1 (D191)
 
