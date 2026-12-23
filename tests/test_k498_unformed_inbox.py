@@ -72,7 +72,8 @@ def leader(c, ids):
 
 
 def silent(c, what):
-    c.wait_log(1, DROPPED + '|' + VOTED.pattern)   # either way a member's frame has arrived
+    # a member of the old cluster has reached us: its frame arrived, or K398 refused its declaration
+    c.wait_log(1, DROPPED + '|' + VOTED.pattern + '|refused declaration of another cluster')
     said = VOTED.search(c.last_run(1))
     assert not said, f'{what}: the empty seed answered: {c.last_run(1)[said.start():][:300]}'
     rc, out = mgmt(c.env, 'raft-status', c.ep(1))
