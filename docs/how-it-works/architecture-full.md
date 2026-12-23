@@ -2013,7 +2013,7 @@ The fill to 2^32 items per node is therefore 1.4, not 1.1. The answer covers no 
 The user, typed in the coordinator's session: "Yes: 1.0 defect fixes: an early 1.0.1". It is cut from devel once the points of
 [the page of Dec 23](../status/2026-12/alpha-1.0-warning-fixes-20261223.md) are on it and does not wait for the rest of 1.2. The coordinator's working
 rule, recommended by fable too and not part of the user's words: 1.0.1 opens a cluster made by 1.0. So C1b (D166), D173 and
-[K506](../status/k/K506.md), which refuse a 1.0 store, land after the cut. Whether devel opens a 1.0 cluster is being tested.
+[K506](../status/k/K506.md), which refuse a 1.0 store, land after the cut. Devel `a3cb44c19` opens a 1.0 cluster's stores after a full stop (session K395, fcstor003, TCP, claude/compat-101 b88daa02b): 8,051 to 20,052 old entries compared, no difference; after `kill -9` of all servers under load 4,559 and 4,930 calls whose `fsync()` had returned 0, none lost; a half-received 1.0 group image does not stop the start. The two builds do not run in one cluster: a member asks for the group image without end. The take-over is run once more on the head that becomes 1.0.1, because [K475](../status/k/K475.md) and [K398](../status/k/K398.md) still change messages.
 
 ### D190 (Dec 23, 2026): the 1.0 warning is not published; the defects are fixed
 
