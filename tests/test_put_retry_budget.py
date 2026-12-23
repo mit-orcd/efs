@@ -123,7 +123,7 @@ static int put_fragments_parallel_once(const struct efs_put_ticket *t,const uint
  if(stepped)stepped+=attempt_ms;
  if(flaps&&!(stopped|gone)){flaps--;stopped=12;cont_at=stepped+1000;}
  if(soft_once){soft_once=0;acked[0]=1;seq[0]=calls*3+1;epoch[0]=9;failed[1]=failed[2]=1;return EFS_ERR_NO_QUORUM;}
- if(NO_TWO_ACKS||(atcap&~heldcap&12)==12){usleep(5000);if(!acked[0]){acked[0]=1;seq[0]=calls*3+1;epoch[0]=9;}failed[1]=failed[2]=1;return EFS_ERR_NO_QUORUM;}
+ if(NO_TWO_ACKS||(((atcap&~heldcap)|stopped|gone)&12)==12){usleep(5000);if(!acked[0]){acked[0]=1;seq[0]=calls*3+1;epoch[0]=9;}failed[1]=failed[2]=1;return EFS_ERR_NO_QUORUM;}
  if((degrade_hard||busy_third||mark_once)&&t->nodes[2]==3){dials3++;if(silent_dial)efs_client_op_silent_mark(3);}for(unsigned i=0;i<3;i++)failed[i]=hard_fail||(degrade_hard&&i==2&&t->nodes[2]==3)?1:2;usleep(5000);
  int rc=recover_busy && calls>2 ? EFS_OK : terminal;
  if(ack_at && calls==ack_at){acked[0]=1;seq[0]=calls*3+1;epoch[0]=9;acked_ms=report_clock_ms();}
@@ -165,6 +165,10 @@ int main(int argc,char **argv){
    /* at their cap but both held: one reply lost is retried at once, not waited out */
    atcap=heldcap=12;soft_once=1;int rc=k387(1,0,0,0,0,0,0,&took);
    assert(rc==EFS_OK&&calls==2&&waits==0&&took<1000&&"two members at their cap with held connections: no wait");
+  }else if(!strcmp(argv[1],"one_down_one_full")){
+   /* one marked down, one at its cap with nothing held, one fine: one usable, wait for the full one and store */
+   atcap=8;int rc=k387(1,0,4,20000,0,0,0,&took);atcap=0;
+   assert(rc==EFS_OK&&took>=20000&&took<21000&&calls==2&&waits==1&&"one down, one full: the put waits for the full one");
   }else if(!strcmp(argv[1],"two_stopped_flapping")){
    flaps=6;int rc=k387(1,12,0,1000,0,0,0,&took);
    assert(rc==EFS_OK&&calls>=8&&"answers that do not yet complete the stripe are not counted attempts");

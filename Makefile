@@ -320,6 +320,7 @@ test-report-pressure:
 	python3 tests/test_node_waiter_cut.py dial_closed
 	python3 tests/test_node_waiter_cut.py dial_closed_wait
 	python3 tests/test_node_waiter_cut.py dial_closed_helper_held
+	python3 tests/test_node_waiter_cut.py dial_closed_says
 	python3 tests/test_node_waiter_cut.py dial_closed_reset
 	python3 tests/test_node_waiter_cut.py dial_closed_held
 	python3 tests/test_node_waiter_cut.py dial_closed_dies
@@ -2152,6 +2153,7 @@ test-long: all $(TEST_SPECIAL_BINS) test-fault-units
 	python3 tests/test_put_retry_budget.py
 	python3 tests/test_put_retry_budget.py two_full
 	python3 tests/test_put_retry_budget.py two_full_held
+	python3 tests/test_put_retry_budget.py one_down_one_full
 	python3 tests/test_put_retry_budget.py two_stopped
 	python3 tests/test_put_retry_budget.py two_stopped_flapping
 	python3 tests/test_put_retry_budget.py flapping_forever

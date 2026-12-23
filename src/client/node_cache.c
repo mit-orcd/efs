@@ -824,6 +824,19 @@ static int node_exchange(const char *host, uint16_t port, int idx, int bg)
             g_client.node_mute[idx] = 1;
         if (silent || refused)
             node_full_ended_locked(idx); /* gone or silent, not full */
+        /* K387: a probe that connected and was closed: a state that lasts is said once a minute, whatever
+         * closes the dials. A line only: no bound on the state. */
+        if (bg && fd >= 0 && !silent && g_client.node_noaccept[idx] == NOACCEPT_FULL) {
+            int64_t at = monotonic_ms();
+            g_client.node_full_probes[idx]++;
+            if (at - g_client.node_full_said_ms[idx] >= 60000) {
+                g_client.node_full_said_ms[idx] = at;
+                fprintf(stderr, "node-full: node=%u still after %lld s, %u probes closed or reset\n",
+                        (unsigned)g_client.nodes[idx].id,
+                        (long long)((at - g_client.node_full_since_ms[idx]) / 1000),
+                        g_client.node_full_probes[idx]);
+            }
+        }
     }
     if (ok || silent)
         node_refused[idx] = 0;
@@ -1156,6 +1169,8 @@ dial: ;
                 if (closed) { /* K387: no count, no mark */
                     if (g_client.node_noaccept[idx] != NOACCEPT_FULL) {
                         g_client.node_noaccept[idx] = NOACCEPT_FULL;
+                        g_client.node_full_since_ms[idx] = g_client.node_full_said_ms[idx] = now;
+                        g_client.node_full_probes[idx] = 0;
                         fprintf(stderr, "node-full: node=%u a dial was closed or reset; not marked down\n",
                                 (unsigned)node_id);
                     }

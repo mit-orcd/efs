@@ -238,6 +238,7 @@ waiter_cut_gating|tests/test_node_waiter_cut.py gating
 waiter_cut_dial_closed|tests/test_node_waiter_cut.py dial_closed
 waiter_cut_dial_closed_wait|tests/test_node_waiter_cut.py dial_closed_wait
 waiter_cut_dial_closed_helper_held|tests/test_node_waiter_cut.py dial_closed_helper_held
+waiter_cut_dial_closed_says|tests/test_node_waiter_cut.py dial_closed_says
 waiter_cut_dial_closed_reset|tests/test_node_waiter_cut.py dial_closed_reset
 waiter_cut_dial_closed_held|tests/test_node_waiter_cut.py dial_closed_held
 waiter_cut_dial_closed_dies|tests/test_node_waiter_cut.py dial_closed_dies
@@ -248,6 +249,7 @@ waiter_cut_full_flush|tests/test_node_waiter_cut.py full_flush
 # K387: the PUT loop with two members at their connection cap: it waits and succeeds.
 put_retry_two_full|tests/test_put_retry_budget.py two_full
 put_retry_two_full_held|tests/test_put_retry_budget.py two_full_held
+put_retry_one_down_one_full|tests/test_put_retry_budget.py one_down_one_full
 read_sites_getchunks|tests/test_k114_read_sites.py getchunks
 read_sites_query|tests/test_k114_read_sites.py query
 read_sites_pinned|tests/test_k114_read_sites.py pinned
@@ -494,6 +496,7 @@ stop_blocked_stderr|tests/test_stop_blocked_stderr.py
 waiter_cut_dial_closed|tests/test_node_waiter_cut.py dial_closed
 waiter_cut_dial_closed_wait|tests/test_node_waiter_cut.py dial_closed_wait
 waiter_cut_dial_closed_helper_held|tests/test_node_waiter_cut.py dial_closed_helper_held
+waiter_cut_dial_closed_says|tests/test_node_waiter_cut.py dial_closed_says
 waiter_cut_dial_closed_reset|tests/test_node_waiter_cut.py dial_closed_reset
 waiter_cut_dial_closed_held|tests/test_node_waiter_cut.py dial_closed_held
 waiter_cut_dial_closed_dies|tests/test_node_waiter_cut.py dial_closed_dies
@@ -503,6 +506,7 @@ waiter_cut_dial_closed_ends|tests/test_node_waiter_cut.py dial_closed_ends
 waiter_cut_full_flush|tests/test_node_waiter_cut.py full_flush
 put_retry_two_full|tests/test_put_retry_budget.py two_full
 put_retry_two_full_held|tests/test_put_retry_budget.py two_full_held
+put_retry_one_down_one_full|tests/test_put_retry_budget.py one_down_one_full
 LEOF
 }
 
