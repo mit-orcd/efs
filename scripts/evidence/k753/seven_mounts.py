@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the existing K21 workload with K300 split placement and retain its logs."""
+"""Attach the existing K21 seven-mount workload to three private members."""
 
 import os
 from pathlib import Path
@@ -12,61 +12,59 @@ sys.path.insert(0, str(ROOT / "scripts/evidence/v1"))
 
 import common
 import k33_daemons
-from store_root import store_root
 
-# Use the daemon built from stock devel. This workload uses no fault hooks.
-k33_daemons.EFSD = ROOT / "efsd"
-# The historical helper detaches lazily if the harness exits unexpectedly.
+# Only the seven mounts are owned by this process. The controller handles members.
 k33_daemons.JANITOR = k33_daemons.JANITOR.replace("'-uz'", "'-u'")
 
-mount_base = Path(os.environ["K753_MOUNT_BASE"])
-k33_daemons.mount_path = lambda work: mount_base / work.name
 
-def separate_stores(log_dir):
-    """Keep logs beside the test results and member stores on the data slot."""
-    backing = Path(store_root())
-    log_dir.mkdir()
-    for node in range(1, 4):
-        store = backing / f"n{node}"
-        store.mkdir()
-        (log_dir / store.name).symlink_to(store, target_is_directory=True)
-    return log_dir
+class AttachedCluster(k33_daemons.Cluster):
+    def __init__(self, work, env):
+        self.dir = Path(os.environ["K753_NODE_LOGS"])
+        self.mnt = Path(os.environ["K753_MOUNT_BASE"]) / work.name
+        self.env = env
+        endpoints = os.environ["K753_ENDPOINTS"].split(",")
+        self.hosts = {i: endpoint.rsplit(":", 1)[0] for i, endpoint in enumerate(endpoints, 1)}
+        self.ports = {i: int(endpoint.rsplit(":", 1)[1]) for i, endpoint in enumerate(endpoints, 1)}
+        assert len(self.ports) == 3
+        self.mounts = []
+        self.mount_logs = []
+        self.notes = []
+        self.unmount_failures = []
+        self.dead = None
+        self._log_starts = {}
 
-
-k33_daemons.store_dir = separate_stores
-form_cluster = common.form
-start_member = k33_daemons.Cluster.start
-stop_cluster = k33_daemons.Cluster.stop_all
+    def stop_all(self):
+        record_phase("member-stop", self)
+        self._cleanup_mounts()
+        self._report()
+        if self.unmount_failures:
+            print("VERDICT K753-cleanup FAIL " + "; ".join(self.unmount_failures), flush=True)
 
 
 def record_phase(label, cluster):
     print(f"K753 {label} unix={time.time():.6f}", flush=True)
-    for node in cluster.procs:
+    for node in cluster.ports:
         log = cluster.dir / f"n{node}.log"
-        if log.is_file():
-            print(f"K753 {label} {log} bytes={log.stat().st_size}", flush=True)
+        print(f"K753 {label} {log} bytes={log.stat().st_size}", flush=True)
 
 
-def form(cluster, *args, **kwargs):
-    form_cluster(cluster, *args, **kwargs)
+def attach(args, name, ids, env):
+    assert len(ids) == 3
+    return AttachedCluster(args.work, env)
+
+
+def form(cluster, ids, **kwargs):
+    for node in ids:
+        cluster.wait_log(node, r"raft-host: formed: 3 members")
     for group, member in zip((0, 2), map(int, os.environ["K300_PLACE"].split(","))):
         common.place_leaders(cluster, member, groups=(group,))
+    placement = cluster.leader_placement(1)
+    print(f"K753 placement {placement}", flush=True)
     record_phase("workload-start", cluster)
 
 
-def start(cluster, node, *args, **kwargs):
-    kwargs["store"] = str(Path(os.environ["EFS_STORE_ROOT"]) / f"n{node}")
-    return start_member(cluster, node, *args, **kwargs)
-
-
-def stop(cluster):
-    record_phase("member-stop", cluster)
-    stop_cluster(cluster)
-
-
+common.cluster = attach
 common.form = form
-k33_daemons.Cluster.start = start
-k33_daemons.Cluster.stop_all = stop
 entry = ROOT / "scripts/evidence/k21/seven_clients.py"
 sys.argv[0] = str(entry)
 runpy.run_path(str(entry), run_name="__main__")

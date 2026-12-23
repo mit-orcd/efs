@@ -19,7 +19,7 @@ def maximum(pattern, data):
 
 
 def summarize(series_log):
-    run = series_log.with_suffix("")
+    run = series_log.parent / "work"
     files = {}
     for phase, path, offset in PHASE.findall(series_log.read_text(errors="replace")):
         files.setdefault(Path(path), {})[phase] = int(offset)
@@ -46,7 +46,7 @@ def summarize(series_log):
                     print(series_log.stem, path.name, line.decode(errors="replace"))
 
     counts = Counter(group for group, _ in leaders)
-    print(run.name, "bounded member logs", bounded, "of 3", "leader acquisitions by group",
+    print(series_log.parent.name, "bounded member logs", bounded, "of 3", "leader acquisitions by group",
           dict(sorted(counts.items())), "observed drain maxima (us)", drain,
           "observed pump hold maxima (us)", hold, "read timeout lines", dict(read_timeouts))
     if files:
@@ -55,15 +55,15 @@ def summarize(series_log):
             with mount_log.open(errors="replace") as stream:
                 for line in stream:
                     if "reply-eio call=" in line:
-                        print(run.name, mount_log.name, line.rstrip())
+                        print(series_log.parent.name, mount_log.name, line.rstrip())
     for table in sorted((run / "results").glob("m*.tsv")):
         rows = table.read_text(errors="replace").splitlines()
         for row in rows:
             if re.search(r"\t(?:FAIL|NOTRUN)\t", row) or ERRNO.search(row):
-                print(run.name, table.name, row)
+                print(series_log.parent.name, table.name, row)
         if "# complete" not in rows:
-            print(run.name, table.name, "INCOMPLETE")
+            print(series_log.parent.name, table.name, "INCOMPLETE")
 
 
-for log in sorted(Path(sys.argv[1]).glob("run-*.log")):
+for log in sorted(Path(sys.argv[1]).glob("run-*/workload.log")):
     summarize(log)
