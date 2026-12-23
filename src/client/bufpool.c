@@ -28,6 +28,14 @@ static pthread_mutex_t g_bp_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_once_t g_bp_once = PTHREAD_ONCE_INIT;
 struct buf_credit { uint64_t body, metadata; };
 static __thread struct buf_credit *t_credit_owner;
+/* Borrowed credit is only spent under g_bp_mu; its owner's thread-specific value, which frees it, does not move. */
+struct buf_credit *efs_buf_credit_self(void) { return t_credit_owner; }
+struct buf_credit *efs_buf_credit_borrow(struct buf_credit *credit)
+{
+    struct buf_credit *had = t_credit_owner;
+    t_credit_owner = credit;
+    return had;
+}
 static pthread_key_t g_credit_key;
 static int g_credit_key_error;
 static __thread unsigned t_drain;

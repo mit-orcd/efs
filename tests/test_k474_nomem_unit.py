@@ -52,6 +52,12 @@ int main(void) {
         assert(!memcmp(e->data, before, CS) && e->dirty == dirty && !e->own && e->mutation == mutation);
         free(chunk);
     }
+    /* an entry that holds its record needs no other: a piece the lazy entry refuses to defer is still taken */
+    own_refused = 0;
+    reset(); put(0, CS / 2, 1);
+    assert(IS_LAZY(e) && e->own);
+    own_refused = 1;
+    assert(dcache_load_and_patch(7, 0, CS - 3, src, 3, CS) == 0 && !memcmp(e->data + CS - 3, src, 3));
     /* a whole-chunk write needs no record: never refused for one */
     reset(); (void)whole(1);
     own_refused = 0;

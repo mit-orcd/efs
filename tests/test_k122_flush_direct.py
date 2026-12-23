@@ -31,7 +31,7 @@ a=write.index('struct dcache_ent {')
 entry=write[a:write.index('\n};',a)+3]
 a=write.index('struct chunk_put_job {')
 job=write[a:write.index('\n};',a)+3]
-code=r'''
+code=dcache_own.CREDIT + r'''
 #include "efs/protocol.h"
 #include "efs/write_extent.h"
 #include "efs/metadata.h"

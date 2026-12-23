@@ -4,7 +4,8 @@
 Real bufpool and real fuse_write_admit on the storage model of test_k170_drain_scratch.py. (bound) Partial parts, a
 body and its record each, fill the pool: the charge stays within the hard bound, a lone record stops there too, the
 flush's copies still come from the drain part, and a further write() drains and is admitted. (append) A record the
-append stage took and did not hand to an entry is freed and its charge returned."""
+append stage took and did not hand to an entry is freed and its charge returned. (job) At a full pool the write-back job of
+a write() that waits holding its reservation gets its record from it: no EIO, no latch."""
 from pathlib import Path
 import re, shlex, subprocess, tempfile
 from sanitize_env import cflags, wrap, timeout
@@ -44,6 +45,34 @@ static uint32_t data_chunk_size(void){return EFS_CHUNK_SIZE;}
 ''' + sl('struct efs_append_stage {', '\n};') + sl('static uint64_t *dcache_own_new(void)') + \
     sl('static void dcache_own_give(struct dcache_ent *e') + sl('void efs_client_append_stage_leave(') + \
     sl('void efs_client_append_stage_free(') + sl('int efs_client_append_stage_alloc(') + r'''
+/* the write-back worker: real chunk_put_worker and real pool; the patch is the one allocation it may need */
+#include "efs/put_ticket.h"
+struct wb_batch;
+''' + sl('struct chunk_put_job {', '\n};').replace('chunk_put_job', 'wb_job').replace('put_batch', 'wb_batch') + r'''static int latched;
+static void wb_error_record_lost(efs_ino_t ino){(void)ino;latched++;}
+static int dcache_put_now(efs_ino_t i,uint32_t c,const uint8_t *b,uint32_t l,uint64_t g,uint64_t q,uint32_t e,uint32_t o,uint32_t n,
+                          const struct efs_chunk_entry *obs){(void)i;(void)c;(void)b;(void)l;(void)g;(void)q;(void)e;(void)o;(void)n;(void)obs;abort();}
+static int steal_and_put(struct wb_job *j){(void)j;return 1;}
+static int dcache_try_patch_run(efs_ino_t ino,uint64_t off,uint32_t len,const uint8_t *src){
+ (void)ino;(void)off;(void)len;(void)src;void *rec=efs_buf_record_alloc(OWN);if(!rec)return -ENOMEM;efs_buf_record_free(rec,OWN);return 0;}
+''' + sl('static void *chunk_put_worker(void *arg)\n{').replace('chunk_put_job', 'wb_job') + r'''
+static void *held_b[NINO*PIPE],*held_r[64];static int nb,nr;
+static void *fill(void *a){(void)a;while((held_b[nb]=efs_buf_alloc(CH)))nb++;while(nr<64&&(held_r[nr]=efs_buf_record_alloc(OWN)))nr++;return NULL;}
+static void *job_thread(void *a){chunk_put_worker(a);assert(!efs_buf_credit_self());return NULL;}
+static void write_back_at_a_full_pool(void){
+ assert(!efs_buf_reserve_request(3*4*(uint64_t)CH,3*EFS_DCACHE_ENTRY_BUDGET));  /* the write() that waits */
+ pthread_t t;assert(!pthread_create(&t,NULL,fill,NULL));assert(!pthread_join(t,NULL));
+ assert(nr<64&&g_live+g_reserved+OWN>g_hard);
+ struct wb_job j;char bytes[8]={0};
+ for(int lent=0;lent<2;lent++){
+  memset(&j,0,sizeof(j));j.ino=7;j.end=8;j.buf=bytes;j.credit=lent?efs_buf_credit_self():NULL;latched=0;
+  assert(!pthread_create(&t,NULL,job_thread,&j));assert(!pthread_join(t,NULL));
+  assert(j.rc==(lent?EFS_OK:EFS_ERR_IO)&&latched==!lent);
+ }
+ while(nb)efs_buf_free(held_b[--nb],CH);
+ while(nr)efs_buf_record_free(held_r[--nr],OWN);
+ efs_buf_unreserve();assert(!g_live&&!g_reserved);
+}
 int main(void){
  assert(!setenv("EFS_DCACHE_HARD_BYTES","67108864",1));
  assert(!setenv("EFS_DCACHE_DRAIN_BYTES","33554432",1));
@@ -60,6 +89,7 @@ int main(void){
   assert(g_live==OWN);                      /* only the record an entry took is still charged */
   efs_buf_record_free(fresh.own,OWN);assert(!g_live);
  }
+ write_back_at_a_full_pool();
  /* partial parts, each admitted as a write() is, until admission refuses */
  int n=0;
  for(;n<NINO*PIPE;n++){
@@ -94,6 +124,10 @@ int main(void){
  return 0;
 }
 '''
+# the job carries the reservation across both thread hops
+assert 'g_wb.q[g_wb.tail].credit = efs_buf_credit_self();' in ns['csrc'].module('efs_fuse')
+assert 'efs_buf_credit_borrow(job.credit);' in ns['csrc'].module('efs_fuse')
+assert 'jobs[i].credit = efs_buf_credit_self();' in clientw
 with tempfile.TemporaryDirectory(prefix='efs-k474b-') as d:
     p = Path(d) / 't.c'
     p.write_text(code)

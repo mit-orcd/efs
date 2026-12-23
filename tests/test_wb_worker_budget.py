@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Production WB worker must inherit budgets and finish ownership on expiry."""
+import dcache_own
 from pathlib import Path
 import re,subprocess,tempfile
 import csrc
@@ -10,7 +11,7 @@ def fn(name):
  m=re.search(r'^(?:static )?[^\n;]*\b'+name+r'\([^;]+?\)\n\{',s,re.M)
  return s[m.start():s.index('\n}',m.end())+2]
 a=s.index('struct efs_wb_job {');job=s[a:s.index('\n};',a)+3]
-code=r'''
+code=dcache_own.CREDIT + r'''
 #include "client_internal.h"
 #include "progress.h"
 #include <assert.h>

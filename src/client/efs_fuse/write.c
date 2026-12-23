@@ -449,7 +449,9 @@ static int efs_fuse_write_store(const char *path, const char *buf, size_t size,
 {
     int rc;
     int patch_rc = efs_dcache_try_patch(ino, (uint64_t)offset, (uint32_t)size, (const uint8_t *)buf);
-    if (patch_rc == -EAGAIN || patch_rc == -ENOMEM) /* -ENOMEM: nothing changed; never "written" by write-back */
+    /* -ENOMEM: nothing changed; never "written" by write-back. A positive count: the pool gave no record for a later
+     * chunk, the ones before it are stored. */
+    if (patch_rc == -EAGAIN || patch_rc == -ENOMEM || patch_rc > 0)
         return patch_rc;
     if (patch_rc == 0) {
         efs_dcache_maybe_reclaim();

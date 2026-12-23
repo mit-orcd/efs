@@ -45,7 +45,7 @@ static int accept_body(efs_ino_t ino,uint32_t ci,uint32_t n){
 }
 static int dcache_store_full_chunk(efs_ino_t ino,uint32_t ci,const uint8_t *p,uint32_t n){(void)p;return accept_body(ino,ci,n);}
 static int dcache_patch(efs_ino_t ino,uint32_t ci,uint32_t off,const uint8_t *p,uint32_t n){(void)off;(void)p;return accept_body(ino,ci,n);}
-static int dcache_load_and_patch(efs_ino_t ino,uint32_t ci,uint32_t off,const uint8_t *p,uint32_t n,uint32_t cs){(void)ino;(void)ci;(void)off;(void)p;(void)n;(void)cs;return -1;}
+static int dcache_load_and_patch(efs_ino_t ino,uint32_t ci,uint32_t off,const uint8_t *p,uint32_t n,uint32_t cs){(void)ino;(void)ci;(void)off;(void)p;(void)n;(void)cs;return fail_second==2?-ENOMEM:-1;}
 '''+function('dcache_try_patch_run')+'\n'+function('efs_dcache_try_patch')+r'''
 int main(void){
  uint8_t payload[512]={1};assert(!efs_dcache_try_patch(42,0,512,payload));
@@ -58,6 +58,10 @@ int main(void){
  logical_size=server_size=0;fail_second=1;
  assert(efs_dcache_try_patch(42,131056,32,payload)==-1);
  assert(logical_size==131072&&server_size==131072&&!pub_has_locked(42));
+ /* K474: no record for the second chunk: the first is stored, so the answer is its count, not -ENOMEM */
+ logical_size=server_size=0;fail_second=2;
+ assert(efs_dcache_try_patch(42,131056,32,payload)==16&&logical_size==131072&&!pub_has_locked(42));
+ assert(efs_dcache_try_patch(42,131072,32,payload)==-ENOMEM);fail_second=1;
  int previous=bodies;outer=report_clock_ms()-1;
  assert(efs_dcache_try_patch(42,0,512,payload)==-EAGAIN&&bodies==previous&&!pub_has_locked(42));outer=0;
  int slots[PUB_SLOTS];pthread_mutex_lock(&g_client.dirty_mu);

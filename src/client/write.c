@@ -6506,6 +6506,7 @@ struct chunk_put_job {
     int deferred;
     uint64_t object_gen;
     int pressure_alloc; /* submitting pressure scope, restored after worker job */
+    struct buf_credit *credit; /* K474: a write-back job's writer's reservation */
     int flush_put; /* 1: dcache_put_now(flush_buf) — W3 fsync pipeline */
     int reclaim_take; /* 1: steal ino/ci here, then PUT it (dcache reclaim) */
     int take_rc;      /* of that steal: 1 taken, 0 another took it, <0 error */
@@ -8609,8 +8610,13 @@ static int dcache_load_and_patch(efs_ino_t ino, uint32_t ci, uint32_t off,
     uint8_t *chunk = efs_buf_alloc(cs);
     if (!chunk)
         return -1;
-    __attribute__((cleanup(dcache_own_unused))) uint64_t *own = dcache_own_new();
-    if (!own) {
+    __attribute__((cleanup(dcache_own_unused))) uint64_t *own = NULL;
+    uint32_t s = dcache_slot(ino, ci);
+    pthread_mutex_lock(dcache_mu(s));
+    struct dcache_ent *held = dcache_find_meta(s, ino, ci);
+    int recorded = held && held->own;
+    pthread_mutex_unlock(dcache_mu(s));
+    if (!recorded && !(own = dcache_own_new())) { /* before anything changes */
         efs_buf_free(chunk, cs);
         return -ENOMEM;
     }
@@ -8646,6 +8652,10 @@ again:
         if (folded == 2) { /* K274: the entry refused a second range without a base */
             lazy = 0;
             lazy_refused = 1;
+            goto again;
+        }
+        if (folded == -ENOMEM && !own && (own = dcache_own_new())) {
+            have_base = lazy = 0; /* the entry's record left meanwhile */
             goto again;
         }
         if (folded < 0) {
@@ -8783,8 +8793,10 @@ static int dcache_try_patch_run(efs_ino_t ino, uint64_t offset, uint32_t len,
             rc = 0;
         else
             rc = dcache_load_and_patch(ino, ci, off, p, n, cs);
+        if (rc == -ENOMEM) /* no write-back fallback; the chunks before it are stored: the short count */
+            return pos > offset ? (int)(pos - offset) : rc;
         if (rc != 0)
-            return rc == -ENOMEM ? rc : -1; /* -ENOMEM: no write-back fallback */
+            return -1;
         dcache_note_size(ino, pos + n);
         pos += n;
         p += n;
@@ -8811,12 +8823,18 @@ static int dcache_patch_sparse(efs_ino_t ino, uint32_t ci, uint32_t off,
         return -1;
     uint32_t s = dcache_slot(ino, ci);
     pthread_mutex_t *mu = dcache_mu(s);
-    __attribute__((cleanup(dcache_own_unused))) uint64_t *own = dcache_own_new();
-    if (!own)
-        return -ENOMEM;
+    __attribute__((cleanup(dcache_own_unused))) uint64_t *own = NULL;
+    struct dcache_ent *e;
+again:
     pthread_mutex_lock(mu);
-    struct dcache_ent *e = dcache_find(s, ino, ci);
+    e = dcache_find(s, ino, ci);
     if (e && e->data && off + len <= e->len) {
+        if (!e->own && !own) {
+            pthread_mutex_unlock(mu);
+            if (!(own = dcache_own_new()))
+                return -ENOMEM;
+            goto again;
+        }
         dcache_own_give(e, &own);
         memcpy(e->data + off, src, len);
         if (!e->dirty) {
@@ -13557,8 +13575,11 @@ static void *chunk_put_worker(void *arg)
     uint64_t lo = job->offset > start ? job->offset : start;
     uint64_t hi = job->end < start + cs ? job->end : start + cs;
     job->deferred = 1; /* the cache owner, never this caller, records the PUT */
-    if (dcache_try_patch_run(job->ino, lo, (uint32_t)(hi - lo),
-                            (const uint8_t *)job->buf + (lo - job->offset))) {
+    struct buf_credit *had = efs_buf_credit_borrow(job->credit);
+    int patched = dcache_try_patch_run(job->ino, lo, (uint32_t)(hi - lo),
+                                       (const uint8_t *)job->buf + (lo - job->offset));
+    efs_buf_credit_borrow(had);
+    if (patched) {
         /* No unowned fragment fallback on a cache refusal, and the refused
          * range is not retained: write() fails and the inode records the loss
          * so that every open description's next fsync/close fails too,
@@ -13691,6 +13712,7 @@ static int write_chunks_no_replicate(efs_ino_t ino, uint64_t offset, size_t size
             jobs[i].end = end;
             jobs[i].rc = EFS_ERR_IO;
             jobs[i].deferred = 0;
+            jobs[i].credit = efs_buf_credit_self();
         }
         put_pool_run(jobs, batch);
 

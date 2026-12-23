@@ -3,6 +3,10 @@ block(source) after the struct. It brings the production helpers and a counted-n
 provides dcache_note_dirty_bytes. Empty for a source without the record (a red-before run)."""
 import re
 
+# for a harness that compiles the write-back path without the pool: no reservation to lend
+CREDIT = ('struct buf_credit;\n'
+          'struct buf_credit *efs_buf_credit_self(void) { return 0; }\n'
+          'struct buf_credit *efs_buf_credit_borrow(struct buf_credit *c) { (void)c; return 0; }\n')
 PURE = ('dcache_run', 'dcache_own_mark', 'dcache_one_run', 'dcache_overlay_own')
 HELD = ('dcache_own_new', 'dcache_own_unused', 'dcache_own_drop', 'dcache_own_give')
 

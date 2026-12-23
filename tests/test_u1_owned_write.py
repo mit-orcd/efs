@@ -36,7 +36,7 @@ def block(text, name):
     return text[a:text.index('\n};', a) + 3]
 
 
-code = r'''
+code = dcache_own.CREDIT + r'''
 #include "client_internal.h"
 static uint64_t g_puts_done;
 #include "efs/write_extent.h"
