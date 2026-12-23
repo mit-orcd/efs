@@ -67,7 +67,7 @@ root=Path(__file__).resolve().parents[1];s=(root/'src/client/node_cache.c').read
 def cut(t,x,y):return t[t.index(x):t.index(y)]
 CC=shlex.split(os.environ.get('CC','cc'))
 def build(d,code):
- code='static __attribute__((unused)) __thread int killed; /* K465: this thread\'s caller has a SIGKILL pending */\n#define efs_wait_watched() killed\n#define efs_wait_cancelled() killed\n'+code
+ code='static __attribute__((unused)) __thread int killed; /* K465: this thread\'s caller has a SIGKILL pending */\n#define efs_wait_watched() killed\n#undef efs_wait_cancelled\n#define efs_wait_cancelled() killed\n'+code
  flags=['-std=gnu11', '-include', str(root/'src/client/progress.h'), '-include',
         str(root/'tests/k171_wait_stubs.h'), '-pthread'] + cflags()
  flags+=['-Wall','-Wextra','-Werror','-Wno-unused-function','-I'+str(root/'include'),'-I'+str(root/'src/client')]
