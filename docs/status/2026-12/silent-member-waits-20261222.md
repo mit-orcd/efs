@@ -520,7 +520,34 @@ The shape that showed the slowdown: 12 mounts x 8 writers, default cap and cap 1
 - One dial a second per member and mount while it stays full, by the background probe, shared by all callers. A dial that gets through, or a refused or silent one, ends the state.
 - A full member is unusable only while this mount holds no connection to it (`node_full_unheld_locked`, asked by the checkout, the PUT and the helper). Through a held one it takes fragments and answers reads, so neither a `write()` nor a `read()` waits for it (`two_full_held`, `dial_closed_helper_held`). Only a caller short of two usable members waits, in `efs_client_nodes_wait_answer`, which looks again in each round; the PUT does so (`write.c`) before it counts an attempt.
 - Held connections are kept for a full member only (not for a silent one). A dead one is removed where it is found: the failed one by its user (`efs_client_conn_drop`), an idle one by the peer check at its next checkout.
-- `inode_rpc.c` is unchanged: the voter walk passes over a full voter because the checkout returns at once (`tests/test_k387_voter_walk.py`, which stubs the checkout). `read.c` (K473) and `data_commit.c` (D166) are unchanged.
+- The voter walk in `inode_rpc.c` passes over a full voter because the checkout returns at once (`tests/test_k387_voter_walk.py`, which stubs the checkout). `read.c` (K473) and `data_commit.c` (D166) are unchanged. The calls with no retry loop of their own are in 10.6.
 - Units: `test_node_waiter_cut.py dial_closed*` and `full_flush` (64 waiting callers: `dial_closed_wait`), red on `afccb6613`'s `node_cache.c`.
 
 Owed, not shown: the metadata retry when the named target or every voter is full (16 tries, one walk per period); whether `APPEND` must reach the leader; a packed `read()` short of two, which retries at once without the helper (`read.c`, its `recovered` flag); what a new mount dials in its first second; degraded stripes and dials per second beside the base; the free-slot preference (its own commit); the live cells (K106, K109, one member killed) and the 10.4 gate.
+
+### 10.6 Calls with no retry loop, and callers killed at a member at its cap (Dec 23)
+
+For a caller:
+
+- One dial closed by a member no longer fails `readdir()` or a replay's writer view: the call asks again with the metadata retry's pause while a voter is at its cap (first success after 1550 ms in the unit; the base reaches a member on its second call).
+- With every voter full for good, `readdir()` costs up to 9.55 s of pauses and then fails, where it failed at once before. A `create` or `unlink` in the same directory on that mount can wait behind it (kernel rule on the directory lock, not measured).
+- A background report's replay has no deadline, so with every voter full N inodes can pay 9.55 s each, one after another. A caller that waits brings its own deadline. No code for this: if a cell at the cap shows a background report longer than 60 s, one pause count for the replay round is the next step.
+- One call pauses at most 15 times in all (`test_k387_oneshot.py`; before that a connection got and lost started the count again: writer view 38 s). A hinted member at its cap is left at once for the other voters.
+- `publication`, `lane_writer_view` and `lane_bootstrap` take the same path and have no caller in `src`.
+
+One member at its cap for 160 s under 6 writers, mounted after it was full (`tests/k387_one_full_cell.py cold`, `K387_WATCH=160`, `96d5bb4eee1d`): with a 4 GiB quota the calls failed `ENOSPC` after 65,536 successful `fsync()` of 64 KiB, which is the quota to the byte; with `K387_QUOTA=64G` on node9900, 88,478 `fsync()`, none failed, longest 0.1 s.
+
+Callers killed (`tests/k387_one_full_cell.py kill`, `K387_QUOTA=64G K387_WATCH=60`; node9900, private 3-member cluster, RDMA, member 1 = both metadata leaders held at its cap by a filler that takes every freed slot; 64 callers on mount `mv` `kill -9` every 0.2 s; writers on `mv`, `m2`, `m3`). No call failed in any arm; `m2` and `m3` stayed at or under 0.2 s. Slowest call of the writers on `mv`, one value per run:
+
+| tree | slowest call on `mv` |
+|---|---|
+| K465 base `bcc9af9e74f7` | 0.1 s |
+| K387 `f7fad37dded4` | 0.1 s |
+| K465 `4536fff89fca` | 4.0, 3.7 s |
+| `f7fad37dded4` + K465 | 20.4, 64.6, 64.7 s |
+| `96d5bb4eee1d` (no pauses) + K465 | 20.8 s |
+| `797797040f62` + K465 | 15.2 s |
+
+Counted on `mv` in two more runs of `74cde39f8e70` + K465 (private counters, not committed; 20.4 and 65.8 s): during the stall the mount holds one busy connection to member 1, every other call queues for it (`checkout deadline reached`), and the once-a-second probe loses. Of 17 destroyed connections to member 1 in the second run, 2 went at unmount, 1 by `efs_client_conn_given_up()`, none by `efs_client_conn_drop()`, and 14 at release marked `CONN_WAIT_CUT`; by source that mark is K465's kill check in `efs_client_conn_await_reply()`. No member was marked down. The repair is K465's; the cell is to be run again on its new head.
+
+Not run: three alternating rounds, a stopped member during the kills, real dialers instead of the filler, ASan and the full TSan list on this head.
