@@ -64,6 +64,14 @@ try:
     expect('zero-length write after the fence', call(lambda: os.pwrite(fd, b'', 0)), 0)
     expect('write after the fence', call(lambda: os.pwrite(fd, b'Z' * 4096, 0)), 'EIO')
     expect('close after the fence', call(lambda: os.close(fd)), 'EIO')
+    # the refused calls changed nothing: the own members back, a new mount reads the bytes from before the fence
+    mounts.pop().close()
+    foreign.stop_all()
+    for i in (4, 5, 6):
+        cluster.start(i, join=1, quota='1G')
+    cluster.wait_members([1, 2, 3, 4, 5, 6], 6)
+    mounts.append(k.Mount(cluster, 1, 'b'))
+    expect('a new mount after the members are back', call(lambda: (mounts[-1].path / 'f').read_bytes() == OLD), True)
     print('K398 six members, three foreign: fenced, every call EIO PASS' if not failed else '')
 finally:
     for m in mounts:
