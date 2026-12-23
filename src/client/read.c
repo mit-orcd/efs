@@ -1653,6 +1653,8 @@ struct chunk_get_job {
     int owned; /* prefetch: get_pool_thread frees chunk + this struct */
     int ext;   /* chunk points into the caller's read buffer: no pool
                 * buffer, no copy-out, never freed here */
+    uint8_t *aside; /* K485: own unpublished bytes, taken before the batch's pull */
+    const struct efs_chunk_entry *mine; /* K485: the batch's reply for a chunk that got no row */
     uint32_t map_end; /* K263 (d): pull the mappings of [ci, map_end) and fetch nothing */
     int rc;
     const struct efs_chunk_entry *map; /* shared read: exactly this mapping, no local staging */
@@ -1775,6 +1777,14 @@ static int get_exact(struct chunk_get_job *job, uint32_t chunk_size)
     return rc;
 }
 
+static int export_row_absent(efs_ino_t ino, uint32_t ci)
+{
+    pthread_mutex_lock(&g_client.idx_mu);
+    int rc = efs_export_get_chunk(&g_client.export, ino, ci, NULL) != EFS_OK;
+    pthread_mutex_unlock(&g_client.idx_mu);
+    return rc;
+}
+
 /* K485: the set-aside bytes first, then what the entry holds now: newer bytes win. */
 static int chunk_overlay(struct chunk_get_job *job, const uint8_t *aside, uint32_t chunk_size)
 {
@@ -1785,10 +1795,10 @@ static int chunk_overlay(struct chunk_get_job *job, const uint8_t *aside, uint32
 static void chunk_get_local(struct chunk_get_job *job, const uint8_t *aside, uint32_t chunk_size)
 {
     int acq;
-    /* Same-mount read of a chunk this client still holds. efs_dcache_copy
-     * serves a current image and refuses one the map does not name. */
-    if (efs_dcache_copy(job->ino, job->ci, 0, job->chunk, chunk_size) == 0) {
-        job->rc = EFS_OK;
+    if (job->mine && export_row_absent(job->ino, job->ci)) {
+        job->rc = fetch_mapping(job->ino, job->ci, job->chunk, chunk_size, job->mine, 1);
+        if (job->rc == EFS_OK)
+            chunk_overlay(job, aside, chunk_size);
         return;
     }
     /* K485: after the set-aside bytes: the pull takes its number here. */
@@ -1921,11 +1931,17 @@ static void *chunk_get_worker(void *arg)
         job->rc = get_exact(job, chunk_size);
         return NULL;
     }
-    uint8_t *aside;
-    job->rc = efs_dcache_own_aside(job->ino, job->ci, chunk_size, &aside);
+    /* Same-mount read of a chunk this client still holds. efs_dcache_copy
+     * serves a current image and refuses one the map does not name. */
+    if (efs_dcache_copy(job->ino, job->ci, 0, job->chunk, chunk_size) == 0) {
+        job->rc = EFS_OK;
+        return NULL;
+    }
+    uint8_t *own = NULL;
+    job->rc = job->aside ? EFS_OK : efs_dcache_own_aside(job->ino, job->ci, chunk_size, &own);
     if (job->rc == EFS_OK)
-        chunk_get_local(job, aside, chunk_size);
-    free(aside);
+        chunk_get_local(job, job->aside ? job->aside : own, chunk_size);
+    free(own);
     return NULL;
 }
 
@@ -2876,8 +2892,10 @@ static int client_read_run(efs_ino_t ino, uint64_t offset, size_t size, char *bu
          * from our own fold stays "current" and hides them. The batch
          * path paints spans onto a decoded-cache hit; this 2 KiB path
          * must not return that hit raw (peer_overlap_pwrite_chunk_straddle). */
+        struct efs_chunk_entry unused;
+        uint64_t hits;
         int prc = efs_client_map_fresh(ino, ci, ci + 1) ? EFS_OK
-                : efs_client_pull_chunks_range(ino, ci, ci + 1);
+                : efs_client_pull_chunks_range_mine(ino, ci, ci + 1, ci, 1, &unused, &hits);
         if (prc != EFS_OK && (ino == efs_client_strict_ino || prc != EFS_ERR_NOT_FOUND))
             return prc;
         if (efs_dcache_copy(ino, ci, off, (uint8_t *)buf, (uint32_t)size) == 0) {
@@ -2893,8 +2911,8 @@ static int client_read_run(efs_ino_t ino, uint64_t offset, size_t size, char *bu
             int spans;
 
             pthread_mutex_lock(&g_client.idx_mu);
-            spans = efs_export_get_chunk(&g_client.export, ino, ci, &sce) == 0
-                    && (sce.ndelta > 0 || sce.pull_first);
+            spans = efs_export_get_chunk(&g_client.export, ino, ci, &sce) != 0
+                    || sce.ndelta > 0 || sce.pull_first;
             pthread_mutex_unlock(&g_client.idx_mu);
             if (!spans &&
                 efs_rdcache_copy(ino, ci, off, (uint8_t *)buf,
@@ -2928,6 +2946,7 @@ static int client_read_run(efs_ino_t ino, uint64_t offset, size_t size, char *bu
     for (uint64_t pos = offset; pos < end; ) {
         /* Build a batch of whole chunks covering [pos, end). */
         struct chunk_get_job jobs[EFS_WRITE_PIPELINE];
+        struct efs_chunk_entry mine[EFS_WRITE_PIPELINE];
         uint32_t batch = 0;
         uint64_t batch_pos = pos;
 
@@ -2995,8 +3014,17 @@ static int client_read_run(efs_ino_t ino, uint64_t offset, size_t size, char *bu
                 }
             }
             if (miss0 != UINT32_MAX) {
-                int prc = efs_client_pull_chunks_range(ino, miss0,
-                    refresh_end(miss0, miss1 + 1, want_pf, file_size));
+                uint64_t hits = 0;
+                int prc = EFS_OK;
+                for (uint32_t i = 0; i < batch && prc == EFS_OK; i++)
+                    if (!jobs[i].have_ce)
+                        prc = efs_dcache_own_aside(ino, jobs[i].ci, chunk_size, &jobs[i].aside);
+                if (prc == EFS_OK)
+                    prc = efs_client_pull_chunks_range_mine(ino, miss0,
+                        refresh_end(miss0, miss1 + 1, want_pf, file_size), jobs[0].ci, batch, mine, &hits);
+                for (uint32_t i = 0; i < batch; i++)
+                    if (i < 64 && (hits & (1ull << i)))
+                        jobs[i].mine = &mine[i];
                 pthread_mutex_lock(&g_client.idx_mu);
                 if (prc != EFS_OK) {
                     /* Unlink drops the inode row, so GETCHUNKS fails,
@@ -3025,9 +3053,11 @@ static int client_read_run(efs_ino_t ino, uint64_t offset, size_t size, char *bu
                                 "efs: read ino=%llu ci=%u..%u layout pull rc=%d, "
                                 "failing read instead of zero-filling\n",
                                 (unsigned long long)ino, miss0, miss1, prc);
-                        for (uint32_t j = 0; j < batch; j++)
+                        for (uint32_t j = 0; j < batch; j++) {
+                            free(jobs[j].aside);
                             if (!jobs[j].ext)
                                 efs_buf_free(jobs[j].chunk, chunk_size);
+                        }
                         return prc;
                     }
                 } else {
@@ -3046,6 +3076,10 @@ static int client_read_run(efs_ino_t ino, uint64_t offset, size_t size, char *bu
          * through rdcache_acquire. */
         maybe_prefetch(want_pf, ino, batch_pos, file_size);
         get_pool_run(jobs, batch);
+        for (uint32_t i = 0; i < batch; i++) {
+            free(jobs[i].aside);
+            jobs[i].aside = NULL;
+        }
 
         for (uint32_t i = 0; i < batch; i++) {
             if (jobs[i].rc != EFS_OK) {
