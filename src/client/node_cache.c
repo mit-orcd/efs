@@ -773,9 +773,10 @@ efs_node_id_t efs_client_hold_members(uint64_t end_ms)
                 efs_client_conn_release(id, conn);
                 break;
             }
-            if ((uint64_t)monotonic_ms() >= end_ms)
+            uint64_t now = (uint64_t)monotonic_ms(), pace = EFS_BUSY_PACE_MS(attempt);
+            if (now >= end_ms)
                 return id;
-            usleep(EFS_BUSY_PACE_MS(attempt) * 1000u);
+            usleep((useconds_t)((pace < end_ms - now ? pace : end_ms - now) * 1000u));
         }
     }
     return 0;
