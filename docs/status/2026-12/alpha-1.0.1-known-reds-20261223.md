@@ -9,9 +9,8 @@ red and NOTRUN is named before the gate starts.
 2. **One `pwrite()` `EIO` in a K508 fix arm, no row.** Given a reason (stopped and full member, no quorum), not carried.
 3. **`test_telemetry` abort: unexplained.** Carried by [K447](../k/K447.md) only as a "watch" note on a row whose state is FIXED.
 4. **Counts missing:** K387's page still has placeholders where `k36_recovery` and `k106_accept_starved` counts belong.
-5. **Not named:** K497's "same `NOTRUN` lines" on both trees.
-6. **Still open:** K485 step 1's gate (NOTRUN on its page); K508's ASan list (not run yet) and the rest of its TSan list.
-7. **No page shows a `test-long` run** for any of the six. `test_k211_turn_content.py` ([K388](../k/K388.md)) and the `k249` /
+5. **Still open:** K485 step 1's gate (NOTRUN on its page); K508's ASan list (not run yet) and the rest of its TSan list.
+6. **No page shows a `test-long` run** for any of the six. `test_k211_turn_content.py` ([K388](../k/K388.md)) and the `k249` /
    `k252` fault-build cases therefore have no figure from today.
 
 ## Pages read
@@ -57,7 +56,10 @@ Repaired before the pair's gate head, listed so nobody meets them as new: the fi
 | `test_cluster_stop.py` | make -i test | pair, K387 | both | no cluster scripts | freeze page |
 | `test_rdma_memcheck.py` | make -i test | pair, K387 | both | no cluster scripts, no valgrind header | freeze page |
 | `test_sparse_metadata.py` | make -i test (K387) | fstor007 | base only | no huge page | none (host) |
-| unnamed "same `NOTRUN` lines" | make -i test (K497) | fcstor006 | both | **not on the page** | |
+| cluster stop/remount scripts | make -i test (K497) | fcstor006 | both | no `~/git/cluster` (`EFS_CLUSTER_SCRIPTS`) | freeze page |
+| RDMA Memcheck gate | make -i test (K497) | fcstor006 | both | no `valgrind/memcheck.h` | freeze page |
+| `test_qualify_rdma_live`, hardware runs (the test passes) | make -i test (K497) | fcstor006 | both | needs RDMA hardware runs, not made there | none (host) |
+| `efs-build.sh` step (`SKIP`) | make -i test (K497) | fcstor006 | both | tree unpacked without `.git` | none (tree) |
 | 12 x 8 load pairs | load (pair) | fstor007 or node9900, RDMA | both | no RDMA host free on its own | [K465](../k/K465.md) |
 | `killexit` first round | cells (pair) | fcstor004 | base only | its tree lacked the script; two later rounds ran | [K465](../k/K465.md) |
 | `seed_cell.py`, `mkdir_cell.py` original arms | cells (K497) | fcstor | both | with K498 the emptied server exits | [K497](../k/K497.md) |
