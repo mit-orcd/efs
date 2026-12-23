@@ -204,7 +204,14 @@ wait window and is not a red case.
   `k171_append_handoff` under `sanitizer_check.sh tsan` and `asan`, and
   `test_u4_wait_close` under both: all pass.
 - `make -i -j1 test` on `fcstor003`: no ignored error with the change. With
-  devel's `open.c` and the new unit, one: that unit (`Makefile:567`).
+  devel's `open.c` and the new unit, one: that unit (`Makefile:567`). Again at
+  `cd8068d44` beside devel `b9af23d8f` itself (without the new unit): no ignored
+  or aborted line in either.
+- Again at `cd8068d44` under `sanitizer_check.sh tsan` and `asan`:
+  `open_interface`, `k170_open_flush`, `k171_append_handoff`,
+  `k226_record_lock_release`; and run directly under both:
+  `test_u4_wait_close`, `test_k150_collector`, `test_open_lease`. All pass. No
+  sanitizer list entry changes.
 - Also run green on the fixed tree: `test_flock_description_release`,
   `test_k120_flock_resend`, `test_k146_flock_release_retry`,
   `test_k146_unlock_refused_window`, `test_k228_setlkw_open`,
