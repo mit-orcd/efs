@@ -1003,6 +1003,33 @@ static struct efs_conn *rpc_hint_or_voter(uint32_t shard, efs_node_id_t *target,
 }
 
 static int rpc_writer_retry_pause(unsigned attempt);
+/* K387: a checkout gives NULL undialled for a member at its connection cap with no conn held, until a probe is
+ * answered. For the calls with no retry loop of their own: ask again with that loop's pause while a voter of the
+ * shard is in that state. Any other NULL is returned at once. `pauses` is one count for the whole call, 15 at
+ * most: a conn got and then lost does not start them again, with or without a deadline. */
+static struct efs_conn *rpc_paced_conn(uint32_t shard, efs_node_id_t *target,
+                                       efs_node_id_t skip, efs_node_id_t *nid,
+                                       unsigned *pauses)
+{
+    for (;;) {
+        struct efs_conn *conn = rpc_hint_or_voter(shard, target, skip, nid);
+        if (conn)
+            return conn;
+        int n = (int)__atomic_load_n(&g_client.node_count, __ATOMIC_ACQUIRE);
+        uint32_t voters = raft_group_voters(efs_raft_shard_group(shard), n);
+        int full = 0;
+        for (int rid = 0; rid < n && rid < EFS_RAFT_MAX_PEERS; rid++)
+            full |= (voters & (1u << rid)) && efs_client_node_full_unheld((efs_node_id_t)(rid + 1));
+        if (!full)
+            return NULL;
+        if (*target) { /* the hinted member gave none: walk the other voters at once */
+            skip = *target;
+            *target = 0;
+        } else if (*pauses >= 15 || rpc_writer_retry_pause((*pauses)++) != EFS_OK) {
+            return NULL;
+        }
+    }
+}
 /* A NOT_PRIMARY without a hint (a stopping member, an election): the next pick skips the refuser and
  * asks another voter at once, with no new wait. The existing backoff applies only after every voter of
  * the group has refused. Returns EFS_OK to go on, else the backoff's refusal. */
@@ -2462,6 +2489,7 @@ int efs_client_rpc_readdir_cur(efs_export_id_t export_id, efs_ino_t parent,
     uint32_t shard = efs_kv_inode_shard(parent);
     int rc;
     unsigned attempt = 0, refusals = 0, transports = 0; /* own counter: a dropped connection is not a refusal */
+    unsigned pauses = 0; /* K387: see rpc_paced_conn */
 retry:
     payload = NULL;
     plen = 0;
@@ -2481,8 +2509,8 @@ retry:
         strncpy(req.after_name, name_io, EFS_MAX_NAME - 1);
     int prof = rpc_prof_enabled();
     unsigned long long t0 = prof ? rpc_prof_now_us() : 0;
-    conn = (attempt || transports) ? raft_voter_conn_skip(shard, &nid, skip) :
-                     rpc_owner_conn_shard(shard, &nid);
+    efs_node_id_t none = 0; /* a read: any live voter, never a hint */
+    conn = rpc_paced_conn(shard, &none, skip, &nid, &pauses);
     unsigned long long t1 = prof ? rpc_prof_now_us() : 0;
     if (!conn)
         goto transport_retry;
@@ -2600,11 +2628,12 @@ int efs_client_rpc_writer_view(efs_ino_t ino, uint64_t gen, uint32_t ci,
     uint32_t shard = efs_kv_inode_shard(ino);
     efs_node_id_t target = 0, skip = 0;
     unsigned refusals = 0;
+    unsigned pauses = 0; /* K387: see rpc_paced_conn */
     for (unsigned attempt = 0; attempt < 8; ++attempt) {
         if (efs_client_rpc_past_deadline())
             return EFS_ERR_BUSY;
         efs_node_id_t nid;
-        struct efs_conn *conn = rpc_hint_or_voter(shard, &target, skip, &nid);
+        struct efs_conn *conn = rpc_paced_conn(shard, &target, skip, &nid, &pauses);
         if (!conn)
             return EFS_ERR_NET;
         if (efs_conn_send_msg(conn, EFS_MSG_INODE_WRITER_VIEW, &req, sizeof(req))) {
@@ -3570,10 +3599,11 @@ int efs_client_rpc_publication(const struct efs_msg_publication *request, int qu
     uint32_t shard=efs_kv_lane_shard(req.rec.ino,req.rec.chunk_index%EFS_META_LANES);
     efs_node_id_t target=0,skip=0;
     unsigned refusals=0;
+    unsigned pauses = 0; /* K387: see rpc_paced_conn */
     for(unsigned attempt=0;attempt<8;attempt++) {
         if(efs_client_rpc_past_deadline())return EFS_ERR_BUSY;
         efs_node_id_t nid;
-        struct efs_conn *conn=rpc_hint_or_voter(shard,&target,skip,&nid);
+        struct efs_conn *conn=rpc_paced_conn(shard,&target,skip,&nid,&pauses);
         if(!conn)return EFS_ERR_NET;
         uint8_t msg=query_only==2?EFS_MSG_PUBLICATION_RETIRE:query_only?EFS_MSG_PUBLICATION_STATUS:EFS_MSG_PUBLICATION;
         if(efs_conn_send_msg(conn,msg,&req,sizeof(req))) {
@@ -3640,11 +3670,12 @@ int efs_client_rpc_lane_writer_view(efs_ino_t ino, uint64_t gen, uint32_t ci, ui
     uint32_t shard = efs_kv_lane_shard(ino, ci % 64u);
     efs_node_id_t target = 0, skip = 0;
     unsigned refusals = 0;
+    unsigned pauses = 0; /* K387: see rpc_paced_conn */
     for (unsigned attempt = 0; attempt < 8; ++attempt) {
         if (efs_client_rpc_past_deadline())
             return EFS_ERR_BUSY;
         efs_node_id_t nid;
-        struct efs_conn *conn = rpc_hint_or_voter(shard, &target, skip, &nid);
+        struct efs_conn *conn = rpc_paced_conn(shard, &target, skip, &nid, &pauses);
         if (!conn)
             return EFS_ERR_NET;
         if (efs_conn_send_msg(conn, EFS_MSG_LANE_WRITER_VIEW, &req, sizeof(req))) {
@@ -3710,11 +3741,12 @@ int efs_client_rpc_lane_bootstrap(efs_export_id_t export_id, efs_ino_t ino, uint
     uint32_t shard = efs_kv_inode_shard(ino);
     efs_node_id_t target = 0, skip = 0;
     unsigned refusals = 0;
+    unsigned pauses = 0; /* K387: see rpc_paced_conn */
     for (unsigned attempt = 0; attempt < 8; ++attempt) {
         if (efs_client_rpc_past_deadline())
             return EFS_ERR_BUSY;
         efs_node_id_t nid;
-        struct efs_conn *conn = rpc_hint_or_voter(shard, &target, skip, &nid);
+        struct efs_conn *conn = rpc_paced_conn(shard, &target, skip, &nid, &pauses);
         if (!conn)
             return EFS_ERR_NET;
         if (efs_conn_send_msg(conn, EFS_MSG_LANE_BOOTSTRAP, &req, sizeof(req))) {
@@ -5518,8 +5550,10 @@ void efs_client_delegation_unpark(const struct efs_opid *id)
 }
 
 static int delegation_query(uint32_t shard, uint8_t tag, efs_ino_t ino, uint64_t gen,
-                            const struct efs_opid *id, struct efs_msg_raft_mkfs_reply *out)
+                            const struct efs_opid *id, struct efs_msg_raft_mkfs_reply *out, int *unparked)
 {
+    if (unparked)
+        *unparked = 0; /* K387: 1 when a poll that could have parked was asked without */
     /* Only these reads can cut a silent peer and repeat the same request.
      * In particular, the revoke ladder's BEGIN must keep its raw exchange:
      * a late BEGIN after FINISH could fence the next incarnation. */
@@ -5558,7 +5592,14 @@ static int delegation_query(uint32_t shard, uint8_t tag, efs_ino_t ino, uint64_t
                 efs_client_conn_release(nid, conn);
                 return out->rc = EFS_ERR_BUSY;
             }
+            /* K387: the member parks a poll that asks from the start (no file, gen 0). Where that would leave this
+             * mount's callers no place at the member, ask from (0, 1): the same events, answered at once. */
+            int from_start = tag == EFS_MD_REQ_DELEGATION_NEXT && !ino && !gen;
+            int parks = from_start && efs_client_conn_park_take(nid);
+            efs_store_be64(p + 38, from_start && !parks ? 1 : gen);
             int lost = rpc_mkfs_exchange(nid, conn, p, sizeof(p), &type, &reply, &len);
+            if (parks)
+                efs_client_conn_park_give(nid);
             (void)park_at(tag, shard, 0);
             if (lost) {
                 free(reply);
@@ -5573,10 +5614,19 @@ static int delegation_query(uint32_t shard, uint8_t tag, efs_ino_t ino, uint64_t
                 }
                 memcpy(out, reply, sizeof(*out));
                 free(reply);
+                if (unparked)
+                    *unparked = from_start && !parks;
                 if (out->rc == EFS_ERR_UNFORMED) { /* K289 */
                     out->rc = EFS_ERR_NOT_PRIMARY;
                     out->leader_hint = -1;
                 }
+                /* K387: a follower answers this read itself and names the leader. Note it, or the watcher keeps
+                 * asking a member that handed its leadership away (one at its connection cap). */
+                int lead = out->leader_hint;
+                if (out->rc == EFS_OK && lead >= 0 && lead < EFS_RAFT_MAX_PEERS && (efs_node_id_t)(lead + 1) != nid &&
+                    (raft_group_voters(efs_raft_shard_group(shard),
+                                       (int)__atomic_load_n(&g_client.node_count, __ATOMIC_ACQUIRE)) & (1u << lead)))
+                    rpc_note_leader(efs_raft_shard_group(shard), (efs_node_id_t)(lead + 1));
                 if (out->rc != EFS_ERR_NOT_PRIMARY)
                     return out->rc;
                 if (out->leader_hint < -1 || out->leader_hint >= EFS_MAX_NODES)
@@ -5603,7 +5653,7 @@ int efs_client_delegation_view(efs_ino_t ino, uint64_t gen, const struct efs_opi
                                struct efs_delegation_view *v)
 {
     struct efs_msg_raft_mkfs_reply r;
-    int rc = delegation_query(efs_kv_inode_shard(ino), EFS_MD_REQ_DELEGATION, ino, gen, id, &r);
+    int rc = delegation_query(efs_kv_inode_shard(ino), EFS_MD_REQ_DELEGATION, ino, gen, id, &r, NULL);
     if (rc != EFS_OK)
         return rc;
     if ((r.salt & 63) > EFS_DELEG_PAUSED ||
@@ -5620,10 +5670,10 @@ int efs_client_delegation_view(efs_ino_t ino, uint64_t gen, const struct efs_opi
 }
 
 int efs_client_delegation_next(uint32_t anchor, const struct efs_opid *id,
-                               efs_ino_t *ino, uint64_t *gen)
+                               efs_ino_t *ino, uint64_t *gen, int *unparked)
 {
     struct efs_msg_raft_mkfs_reply r;
-    int rc = delegation_query(anchor, EFS_MD_REQ_DELEGATION_NEXT, *ino, *gen, id, &r);
+    int rc = delegation_query(anchor, EFS_MD_REQ_DELEGATION_NEXT, *ino, *gen, id, &r, unparked);
     if (rc == EFS_OK) {
         *ino = r.index;
         *gen = r.salt;
@@ -5635,7 +5685,7 @@ int efs_client_delegation_read_attrs(efs_ino_t ino, uint64_t gen, const struct e
                                      struct efs_inode *row)
 {
     struct efs_msg_raft_mkfs_reply r;
-    int rc = delegation_query(efs_kv_inode_shard(ino), EFS_MD_REQ_DELEGATION_ATTRS, ino, gen, id, &r);
+    int rc = delegation_query(efs_kv_inode_shard(ino), EFS_MD_REQ_DELEGATION_ATTRS, ino, gen, id, &r, NULL);
     if (rc != EFS_OK)
         return rc;
     if (r.salt >= 1000000000u)

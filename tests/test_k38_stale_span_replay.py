@@ -257,7 +257,7 @@ static uint64_t whole_written(void)
  return put_image();
 }
 /* A REPORT's record of the slot's object, as it leaves. */
-static uint64_t send(struct efs_chunk_rec *r)
+static uint64_t send_report(struct efs_chunk_rec *r)
 {
  uint64_t seq=0;
  memset(r,0,sizeof(*r));r->ino=INO;r->chunk_index=CI;r->base_gen=slot.base_gen;
@@ -438,7 +438,7 @@ int main(void)
   (void)real_note_committed(INO,CI,first,first,s1);
   assert(slot.base_gen==first);
   row.generation=b?NEW_BASE:first;
-  uint64_t seq=send(&r);
+  uint64_t seq=send_report(&r);
   if(r.base_gen!=OLD_BASE){fprintf(stderr,"K500 own chain b=%d: object 2, PUT on the old row, sent with base %llx\n",b,(unsigned long long)r.base_gen);exit(1);}
   put_fail=fail;
   int rc=stale(&r,seq);
@@ -453,7 +453,7 @@ int main(void)
    assert(rc==EFS_OK);
    for(uint32_t i=200;i<300;i++)assert(put_img[i]=='Y');
    assert(put_img[500]=='P'); /* the fetched row's bytes outside this mount's own */
-   (void)send(&r);assert(r.base_gen==row.generation&&r.chunk_generation==next_object);
+   (void)send_report(&r);assert(r.base_gen==row.generation&&r.chunk_generation==next_object);
   }
   free(slot.data);
  }
@@ -464,7 +464,7 @@ int main(void)
   struct efs_chunk_rec r;uint64_t first=whole_written(),s1=slot.object_seq;(void)put_image();
   (void)real_note_committed(INO,CI,first,first,s1);
   assert(slot.data&&!slot.whole_seq&&!slot.own);
-  uint64_t seq=send(&r);assert(stale(&r,seq)==EFS_OK&&nput==1&&put_bg==NEW_BASE);
+  uint64_t seq=send_report(&r);assert(stale(&r,seq)==EFS_OK&&nput==1&&put_bg==NEW_BASE);
   for(uint32_t i=0;i<LEN;i++)
    if(put_img[i]!='P'){fprintf(stderr,"K500 whole write stored, another mount's row on top: byte %u stored %d, the row has 80\n",i,put_img[i]);exit(1);}
   free(slot.data);
@@ -508,10 +508,10 @@ int main(void)
  for(int patched=0;patched<2;patched++){
   struct efs_chunk_rec r;uint64_t object=whole_written();
   if(patched){
-   uint64_t s0=send(&r);assert(dcache_patch(INO,CI,200,(const uint8_t *)"DDDD",4)==0);
+   uint64_t s0=send_report(&r);assert(dcache_patch(INO,CI,200,(const uint8_t *)"DDDD",4)==0);
    assert(dcache_note_committed(INO,CI,object,object,s0)==1);object=put_image();
   }
-  uint64_t seq=send(&r);pub_obj=object;if(patched){assert(r.base_gen!=EFS_CHUNK_BASE_UNCOND);}
+  uint64_t seq=send_report(&r);pub_obj=object;if(patched){assert(r.base_gen!=EFS_CHUNK_BASE_UNCOND);}
   assert(stale(&r,seq)==EFS_OK);
   assert(!rejects); /* stored: nothing to reject */
   if(nput){fprintf(stderr,"K225 stored record patched=%d: stored again over the newer image (byte 0 '%c')\n",patched,put_img[0]);exit(1);}
@@ -519,7 +519,7 @@ int main(void)
   { struct efs_chunk_rec x={.ino=INO};uint64_t xs=0;assert(!putid_fill(INO,CI,&x,&xs)); }
   free(slot.data);
   /* its ticket cannot be read: nothing is stored, the error is the REPORT's, the body stays */
-  object=whole_written();seq=send(&r);pub_obj=0;pub_rc=EFS_ERR_NET;
+  object=whole_written();seq=send_report(&r);pub_obj=0;pub_rc=EFS_ERR_NET;
   {int rc=stale(&r,seq);if(rc!=EFS_ERR_NET||nput||!slot.whole_seq){fprintf(stderr,"K225 unreadable ticket: rc=%d nput=%d whole=%llu\n",rc,nput,(unsigned long long)slot.whole_seq);exit(1);}}
   pub_rc=0;free(slot.data);
  }
@@ -528,13 +528,13 @@ int main(void)
   * 0: the first was stored: only the patch goes onto what is published. 1: it was not: it is rejected and the whole
   * write() replays. 2: its ticket cannot be read: nothing is stored, the error is the REPORT's. */
  for(int how=0;how<3;how++){
-  struct efs_chunk_rec r;uint64_t first=whole_written();(void)send(&r);
+  struct efs_chunk_rec r;uint64_t first=whole_written();(void)send_report(&r);
   assert(dcache_patch(INO,CI,200,(const uint8_t *)"DDDD",4)==0);
   (void)put_image();
   /* the ticket is kept although the patched image replaced the object */
   if(!efs_client_put_held(INO,CI,first)||!efs_client_put_referenced(INO,CI,first)){
    fprintf(stderr,"K225 lost answer: the unanswered object's ticket was given up with its verdict unread\n");exit(1);}
-  uint64_t seq=send(&r);assert(r.base_gen==first);
+  uint64_t seq=send_report(&r);assert(r.base_gen==first);
   stored=how?0:first;ticket_rc=how==2?EFS_ERR_NET:0;
   int rc=stale(&r,seq);
   if(how==2){
@@ -551,16 +551,16 @@ int main(void)
  /* An image whose own REPORT was answered STALE and that reads admitted was refused: it is rejected on the host
   * too, so no late copy of it can apply, and the whole write() replays. */
  {
-  struct efs_chunk_rec r;(void)whole_written();uint64_t seq=send(&r);
+  struct efs_chunk_rec r;(void)whole_written();uint64_t seq=send_report(&r);
   assert(stale(&r,seq)==EFS_OK&&nput==1&&rejects==1&&put_bg==NEW_BASE);
   for(uint32_t i=0;i<LEN;i++)assert(put_img[i]=='C');
   free(slot.data);
  }
 ''' + (r''' /* the unheard image ends with an accepted one that rests on it, and with a new whole write() */
  for(int how=0;how<2;how++){
-  struct efs_chunk_rec r;uint64_t first=whole_written();(void)send(&r);
+  struct efs_chunk_rec r;uint64_t first=whole_written();(void)send_report(&r);
   assert(dcache_patch(INO,CI,200,(const uint8_t *)"DDDD",4)==0);
-  uint64_t second=put_image(),seq=send(&r);assert(slot.unheard==first);
+  uint64_t second=put_image(),seq=send_report(&r);assert(slot.unheard==first);
   if(how){assert(dcache_patch_full(INO,CI,whole_c,LEN)==0);}
   else{assert(dcache_note_committed(INO,CI,second,second,seq)==1);}
   assert(!slot.unheard&&!efs_client_put_held(INO,CI,first));

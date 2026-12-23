@@ -3,6 +3,7 @@
 #include "efs/metrics.h"
 /* efs-fuse: mutation-gated operation wrappers, the operation table, destroy, startup and main. */
 #include "fuse_internal.h"
+#include "efs/busy_pace.h"
 #include "support.h"
 #include "find_res.h"
 #include "open.h"
@@ -631,6 +632,9 @@ static uint8_t g_boot_silent[EFS_MAX_NODES];
  * RAFT_STATUS poll and each declaration all end by the same deadline. Devel bounded the poll by about 50 x N x 30 s
  * and the parent by 30 s, so the two disagreed; this single 35 s bound replaces both. */
 #define EFS_BOOT_BOUND_MS 35000
+/* K484: every retry against a member at its connection limit stops this long before the bound, so that the mount's
+ * own message is printed before the background parent kills the child. */
+#define EFS_BOOT_MARGIN_MS 1000
 static long long g_boot_deadline_ms;
 
 /* Mount bootstrap. The Raft+KV host does not serve GET_META (there is no
@@ -642,57 +646,79 @@ static long long g_boot_deadline_ms;
  * client's protocol declaration, instead of mounting and then failing
  * every read. A node that refuses is incompatible; one that does not
  * answer within 3 s is counted as down. At least one node must accept
- * and none may refuse. */
+ * and none may refuse.
+ * K484: a dial closed or reset before a reply byte is a member at its
+ * connection limit or restarting, not one that is down: while no member has
+ * accepted and one closed like that, all are asked again at the dial pause. */
 static long long boot_now_ms(void);
 
 #define EFS_BOOT_DECLARE_MS 3000 /* protocol_check's full declaration bound per node */
 
 static int protocol_check(void)
 {
-    uint32_t accepted = 0, refused = 0;
-    for (uint32_t i = 0; i < g_client.node_count; i++) {
-        if (g_boot_deadline_ms - boot_now_ms() <= 0) {
-            fprintf(stderr, "efs-fuse: no node answered the protocol check before the boot bound\n");
-            return EFS_ERR_NET;
+    uint32_t accepted, refused;
+    const struct efs_node *full;
+    for (unsigned attempt = 0;; attempt++) {
+        accepted = refused = 0;
+        full = NULL;
+        memset(g_boot_silent, 0, sizeof(g_boot_silent));
+        for (uint32_t i = 0; i < g_client.node_count; i++) {
+            if (g_boot_deadline_ms - boot_now_ms() <= 0)
+                break;
+            int fd = efs_connect_tcp(g_client.nodes[i].addr, g_client.nodes[i].port);
+            if (fd < 0)
+                continue;
+            /* K414: a node gets EFS_BOOT_DECLARE_MS, but never past the boot deadline. */
+            long long left = g_boot_deadline_ms - boot_now_ms();
+            int t = (int)(left < EFS_BOOT_DECLARE_MS ? left : EFS_BOOT_DECLARE_MS);
+            if (t < 1)
+                t = 1;
+            efs_set_recv_timeout(fd, t);
+            efs_set_send_timeout(fd, t);
+            int rc = efs_fd_declare(fd);
+            /* K449: only a full-bound try marks: still connected and nothing sent after all of
+             * EFS_BOOT_DECLARE_MS. A closed or reset socket is not marked (K387). */
+            int closed = rc == EFS_ERR_NET && efs_fd_closed_unanswered(fd);
+            char byte;
+            int mute = !closed && rc == EFS_ERR_NET && t == EFS_BOOT_DECLARE_MS &&
+                       recv(fd, &byte, 1, MSG_PEEK | MSG_DONTWAIT) < 0 && (errno == EAGAIN || errno == EWOULDBLOCK);
+            close(fd);
+            if (rc == EFS_OK) {
+                accepted++;
+            } else if (rc != EFS_ERR_NET) {
+                refused++;
+                fprintf(stderr, "node %s:%u refused protocol %u (rc=%d)\n", g_client.nodes[i].addr,
+                        g_client.nodes[i].port, EFS_PROTOCOL_VERSION, rc);
+            } else if (closed) {
+                full = &g_client.nodes[i]; /* not silent: the Raft root poll asks it again */
+            } else {
+                g_boot_silent[i] = 1;
+                if (mute)
+                    efs_client_node_mark_mute(g_client.nodes[i].id);
+                fprintf(stderr, "node %s:%u did not answer the protocol %u declaration "
+                        "(older daemon or down)\n", g_client.nodes[i].addr,
+                        g_client.nodes[i].port, EFS_PROTOCOL_VERSION);
+            }
         }
-        int fd = efs_connect_tcp(g_client.nodes[i].addr, g_client.nodes[i].port);
-        if (fd < 0)
-            continue;
-        /* K414: a node gets EFS_BOOT_DECLARE_MS, but never past the boot deadline. */
-        long long left = g_boot_deadline_ms - boot_now_ms();
-        int t = (int)(left < EFS_BOOT_DECLARE_MS ? left : EFS_BOOT_DECLARE_MS);
-        if (t < 1)
-            t = 1;
-        efs_set_recv_timeout(fd, t);
-        efs_set_send_timeout(fd, t);
-        int rc = efs_fd_declare(fd);
-        /* K449: only a full-bound try marks: still connected and nothing sent after all of EFS_BOOT_DECLARE_MS.
-         * A closed or reset socket is not marked (K387). */
-        char byte;
-        int mute = rc == EFS_ERR_NET && t == EFS_BOOT_DECLARE_MS &&
-                   recv(fd, &byte, 1, MSG_PEEK | MSG_DONTWAIT) < 0 && (errno == EAGAIN || errno == EWOULDBLOCK);
-        close(fd);
-        if (rc == EFS_OK) {
-            accepted++;
-        } else if (rc != EFS_ERR_NET) {
-            refused++;
-            fprintf(stderr, "node %s:%u refused protocol %u (rc=%d)\n", g_client.nodes[i].addr,
-                    g_client.nodes[i].port, EFS_PROTOCOL_VERSION, rc);
-        } else {
-            g_boot_silent[i] = 1;
-            if (mute)
-                efs_client_node_mark_mute(g_client.nodes[i].id);
-            fprintf(stderr, "node %s:%u did not answer the protocol %u declaration "
-                    "(older daemon or down)\n", g_client.nodes[i].addr,
-                    g_client.nodes[i].port, EFS_PROTOCOL_VERSION);
-        }
+        if (accepted || refused || !full ||
+            g_boot_deadline_ms - boot_now_ms() <= EFS_BOOT_MARGIN_MS + EFS_BUSY_PACE_MS(attempt))
+            break;
+        usleep(EFS_BUSY_PACE_MS(attempt) * 1000);
     }
-    if (!accepted || refused) {
+    if (refused) {
         fprintf(stderr, "Cluster does not support client protocol %u: upgrade the daemons "
                 "before this client\n", EFS_PROTOCOL_VERSION);
         return EFS_ERR_PROTO;
     }
-    return EFS_OK;
+    if (accepted)
+        return EFS_OK;
+    if (full) {
+        fprintf(stderr, "efs-fuse: node %u (%s:%u) is at its connection limit or restarting: it closed every "
+                "connection before answering. Try the mount again later.\n", full->id, full->addr, full->port);
+        return EFS_ERR_BUSY;
+    }
+    fprintf(stderr, "efs-fuse: no node answered the protocol check: down or unreachable\n");
+    return EFS_ERR_NET;
 }
 
 static long long boot_now_ms(void)
@@ -853,12 +879,18 @@ static int efs_fuse_bootstrap_body(const char **nodes, uint32_t node_count)
         char host[64];
         uint16_t port = 0;
         int discovered = 0;
+        const char *full = NULL; /* K484: a bootstrap address that closed the dial unanswered (-2) */
+        for (unsigned attempt = 0;; attempt++) {
+        full = NULL;
         for (uint32_t i = 0; i < node_count; i++) {
             if (g_boot_deadline_ms - boot_now_ms() <= 0)
                 break;   /* the boot bound has passed: no further address */
             if (parse_addr(nodes[i], host, sizeof(host), &port) != 0)
                 continue;
-            if (efs_client_discover_nodes(&g_client, host, port) == 0) {
+            int found = efs_client_discover_nodes(&g_client, host, port);
+            if (found == -2)
+                full = nodes[i];
+            if (found == 0) {
                 printf("Discovered %u cluster nodes from %s\n",
                        g_client.node_count, nodes[i]);
                 for (uint32_t n = 0; n < g_client.node_count; n++)
@@ -868,7 +900,15 @@ static int efs_fuse_bootstrap_body(const char **nodes, uint32_t node_count)
                 break;
             }
         }
+        if (discovered || !full ||
+            g_boot_deadline_ms - boot_now_ms() <= EFS_BOOT_MARGIN_MS + EFS_BUSY_PACE_MS(attempt))
+            break;
+        usleep(EFS_BUSY_PACE_MS(attempt) * 1000);
+        }
         if (!discovered) {
+            if (full)
+                fprintf(stderr, "efs-fuse: the member at %s is at its connection limit or restarting: it closed "
+                        "every connection before answering. Try the mount again later.\n", full);
             fprintf(stderr, "Could not discover cluster from any bootstrap node\n");
             return 1;
         }
@@ -1379,6 +1419,19 @@ static int efs_fuse_main_mt(int argc, char *argv[], const char **nodes, uint32_t
         for (unsigned i = 0; i < EFS_OPID_UUID_LEN; i++)
             snprintf(hex + 2 * i, 3, "%02x", g_client.opid_uuid[i]);
         printf("session uuid=%s epoch=%u\n", hex, g_client.opid_epoch);
+    }
+    {
+        /* K387's start rule: a mount has started only with a connection to every member that is not down. */
+        efs_net_set_deadline_ms((uint64_t)g_boot_deadline_ms);
+        efs_node_id_t unheld = efs_client_hold_members((uint64_t)(g_boot_deadline_ms - EFS_BOOT_MARGIN_MS));
+        efs_net_set_deadline_ms(0);
+        if (unheld) {
+            fprintf(stderr, "efs-fuse: node %u is at its connection limit or restarting: no connection to it within "
+                    "the start bound. Try the mount again later.\n", unheld);
+            fflush(stderr);
+            ret = 1;
+            goto out;
+        }
     }
     fflush(stdout);
 

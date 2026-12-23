@@ -30,6 +30,7 @@ static unsigned mkdir_ready, mkdir_packet_len;
 static unsigned char mkdir_packet[sizeof(struct efs_msg_inode_create)+EFS_OPID_WIRE_LEN];
 static unsigned failover,routing_sends,stale_hint,read_stale_loop,read_sends,read_nodes[32];
 struct efs_conn {unsigned node;};static struct efs_conn connection;
+static uint64_t full_until;static unsigned null_conns; /* K387: every voter at its cap, nothing held, until then */
 static void rpc_learn_leader(const struct efs_msg_inode_reply*r){(void)r;}
 static unsigned g_group_leader[2];
 static struct {unsigned node_count;} g_client={4};
@@ -48,8 +49,8 @@ static void test_free(void*p){if(p)freed++;free(p);}
 static uint64_t efs_wait_now_ms(void){struct timespec ts;clock_gettime(CLOCK_MONOTONIC,&ts);return (uint64_t)ts.tv_sec*1000u+(uint64_t)ts.tv_nsec/1000000u;} /* K372: the injectable clock, through this harness's clock */
 #define raft_voter_conn_avoid(sh,nid,skip,dead) raft_voter_conn_skip((sh),(nid),(skip)) /* K372: the carried-mask picker; this unit has no mask */
 #define usleep fake_sleep
-static struct efs_conn *efs_client_conn_get(efs_node_id_t n){if(failover==3 && n==2){routing_sends++;return NULL;}connection.node=n;return &connection;}
-static struct efs_conn *raft_voter_conn_skip(uint32_t s,efs_node_id_t*n,efs_node_id_t skip){(void)s;*n=read_stale_loop?(skip==1?3:1):(failover&&skip==2)?3:1;connection.node=*n;return &connection;}
+static struct efs_conn *efs_client_conn_get(efs_node_id_t n){if(now<full_until){null_conns++;return NULL;}if(failover==3 && n==2){routing_sends++;return NULL;}connection.node=n;return &connection;}
+static struct efs_conn *raft_voter_conn_skip(uint32_t s,efs_node_id_t*n,efs_node_id_t skip){(void)s;if(now<full_until){*n=skip==1?2:1;null_conns++;return NULL;}*n=read_stale_loop?(skip==1?3:1):(failover&&skip==2)?3:1;connection.node=*n;return &connection;}
 static struct efs_conn *raft_dual_voter_conn(efs_node_id_t*n,efs_node_id_t skip){return raft_voter_conn_skip(0,n,skip);}
 static void efs_client_conn_drop(efs_node_id_t n,struct efs_conn*c){(void)n;(void)c;drops++;}
 static void efs_client_conn_release(efs_node_id_t n,struct efs_conn*c){(void)n;(void)c;releases++;}
@@ -79,7 +80,7 @@ static __thread efs_node_id_t rpc_tl_avoid __attribute__((unused));
 static void efs_client_rpc_set_deadline_ms(uint64_t d){deadline=d;}
 static int rpc_send_recv_dual_once(uint8_t,const void*,uint32_t,uint8_t,void*,uint32_t,int);
 '''+fn('static int rpc_writer_retry_pause(' ,True)+fn('static void rpc_forget_leader(')+fn('static void rpc_retry_peer(')+'static __thread uint64_t rpc_tl_busy_end;\nstatic __thread int rpc_tl_busy_to_caller;\n'+fn('static void rpc_busy_answered(')+fn('static int rpc_type_mutates(')+fn('static int rpc_identified(')+fn('static const char *rpc_req_ident(')+fn('static uint64_t rpc_resolve_ms(')+fn('static void rpc_unbind_request_end(')+fn('static int rpc_send_recv_shard_once(')+fn('static int rpc_resolve_identified(')+fn('static int rpc_send_recv_shard(')+fn('static int rpc_send_recv_dual_once(',True)+fn('static int rpc_send_recv_dual(',True)+r'''
-static void reset(void){ok_at=rpc_tl_busy_end=held=0;fake_scope=fake_stall=0;lookup_case=lookup_size_delta=0;calls=sleeps=freed=drops=releases=0;reply_status=EFS_INODE_RPC_OK;fail_recv=fail_send=bad_type=expire_recv=0;now=1000;deadline=0;failover=routing_sends=mkdir_ready=mkdir_packet_len=stale_hint=0;g_group_leader[0]=0;sequence=seq_sends=0;read_hint=read_stale_loop=read_sends=0;memset(g_read_routes.slot,0,sizeof(g_read_routes.slot));}
+static void reset(void){full_until=0;null_conns=0;ok_at=rpc_tl_busy_end=held=0;fake_scope=fake_stall=0;lookup_case=lookup_size_delta=0;calls=sleeps=freed=drops=releases=0;reply_status=EFS_INODE_RPC_OK;fail_recv=fail_send=bad_type=expire_recv=0;now=1000;deadline=0;failover=routing_sends=mkdir_ready=mkdir_packet_len=stale_hint=0;g_group_leader[0]=0;sequence=seq_sends=0;read_hint=read_stale_loop=read_sends=0;memset(g_read_routes.slot,0,sizeof(g_read_routes.slot));}
 static int run(int dual,struct efs_msg_inode_reply*r){return dual?rpc_send_recv_dual(EFS_MSG_INODE_GETATTR,NULL,0,EFS_MSG_INODE_GETATTR_REPLY,r,sizeof(*r),100):rpc_send_recv_shard(0,EFS_MSG_INODE_GETATTR,NULL,0,EFS_MSG_INODE_GETATTR_REPLY,r,sizeof(*r),0,NULL);}
 int main(void){
  struct efs_msg_inode_lookup lreq={.parent=7};strcpy(lreq.name,"child");
@@ -97,6 +98,16 @@ int main(void){
   assert(rpc_send_recv_shard(0,EFS_MSG_INODE_LOOKUP,&lreq,sizeof(lreq),EFS_MSG_INODE_LOOKUP_REPLY,&lreply,sizeof(lreply),0,NULL)==EFS_ERR_PROTO&&calls==1&&freed==1);
  }
  struct efs_msg_inode_reply route_reply;
+ /* K387: a GETATTR with every voter full and nothing held asks again with the pause (50 ms doubling to 800 ms),
+  * no spin, and succeeds once the state ends: 3 s here, with no thread deadline (16 attempts, about 9.5 s). */
+ reset();full_until=now+3000;
+ assert(rpc_send_recv_shard(0,EFS_MSG_INODE_GETATTR,NULL,0,EFS_MSG_INODE_GETATTR_REPLY,&route_reply,sizeof(route_reply),0,NULL)==EFS_OK);
+ printf("K387 metadata: every voter full 3 s: ok after %llu ms, %u pauses, %u empty checkouts\n",(unsigned long long)(now-1000),sleeps,null_conns);
+ assert(calls==1&&sleeps==7&&now>=4000&&now<5000);
+ reset();full_until=now+600000; /* never ends: the 16 attempts, then an error */
+ assert(rpc_send_recv_shard(0,EFS_MSG_INODE_GETATTR,NULL,0,EFS_MSG_INODE_GETATTR_REPLY,&route_reply,sizeof(route_reply),0,NULL)==EFS_ERR_NET);
+ printf("K387 metadata: full for ever: error after %llu ms, %u pauses\n",(unsigned long long)(now-1000),sleeps);
+ assert(!calls&&sleeps==15&&now<12000);
  /* K33 live trace: a follower repeatedly redirects a read at a stopped
   * leader, while the third voter can answer. No attempt/budget increase. */
  const uint8_t read_types[]={EFS_MSG_INODE_LOOKUP,EFS_MSG_INODE_GETATTR};
