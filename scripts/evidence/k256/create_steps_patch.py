@@ -69,7 +69,8 @@ p = t / 'src/server/handler.c'
 s = p.read_text()
 s = sub(s, '        int not_running = server_answer_not_running(',
         '        __attribute__((cleanup(kp_req_end))) struct kp_req kp_r = {\n'
-        '            type, type == 95 && payload_len >= 2 ? ((const uint8_t *)payload)[1] : 0, efs_batch_obs_now_us()};\n'
+        '            type, type != 95 || payload_len < 2 ? 0 : ((const uint8_t *)payload)[1] != 9 || payload_len < 3 ?\n'
+        '            ((const uint8_t *)payload)[1] : 200 + ((const uint8_t *)payload)[2], efs_batch_obs_now_us()};\n'
         '        int not_running = server_answer_not_running(')
 s = sub(s, '#include "efs/protocol.h"\n', '#include "efs/protocol.h"\n#include "efs/batch_obs.h"\n#include "kp_probe.h"\n')
 p.write_text(s)

@@ -99,13 +99,15 @@ def server_stats(c, start_us, end_us):
 def timeline(c, spans):
     """the requests each member served inside the measured open() calls (one process, so they are that call's, or
     background work beside it): per member, message type and command byte, per open: count, start offset, duration"""
-    acc = {}
+    acc, samples = {}, [[] for _ in spans[:3]]
     for i in (1, 2, 3):
         rows = sorted(tuple(map(int, m.groups())) for m in
-                      re.finditer(r'^kp-t (\d+) (\d+) (\d+) (\d+)$', (c.dir / f'n{i}.log').read_text(errors='replace'), re.M))
+                      re.finditer(r'kp-t (\d+) (\d+) (\d+) (\d+)$', (c.dir / f'n{i}.log').read_text(errors='replace'), re.M))
         starts = [r[0] for r in rows]
-        for a, b in spans:
+        for s, (a, b) in enumerate(spans):
             for t0, us, typ, op in rows[bisect.bisect_left(starts, a):bisect.bisect_right(starts, b)]:
+                if s < 3:
+                    samples[s].append((t0 - a, us, i, typ, op))
                 v = acc.setdefault((i, typ, op), [0, 0, 0, 0])
                 v[0] += 1
                 v[1] += t0 - a
@@ -113,6 +115,7 @@ def timeline(c, spans):
                 v[3] += t0 + us <= b
     n = len(spans)
     return dict(open_us=sum(b - a for a, b in spans) // n, n=n,
+                samples=[dict(open_us=b - a, served=sorted(x)) for (a, b), x in zip(spans, samples)],
                 served=[dict(member=i, type=typ, op=op, per_open=round(v[0] / n, 2), at_us=v[1] // v[0],
                              took_us=v[2] // v[0], ended_inside=round(v[3] / v[0], 2))
                         for (i, typ, op), v in sorted(acc.items(), key=lambda kv: kv[1][1] / kv[1][0])])
