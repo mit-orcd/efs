@@ -8,6 +8,8 @@ import os,re,shlex,subprocess,tempfile
 import csrc
 root=Path(__file__).resolve().parents[1]
 w=Path(os.environ.get('WB_WRITE_SOURCE',root/'src/client/write.c')).read_text()
+# K459: the record report_drop_chunk makes for what it discards.
+DROP=re.search(r'if \(wend(?: && settled)?\)[^\n]*\n\s+(wb_error_record_\w+)\(ino\);', w).group(1) # the given-up copy's
 HELPER='wb_error_record_discarded(' in w # devel has none: its sites only add, and the unseen cells below show what it returns
 if HELPER: assert len(re.findall(r'(?:int|uint64_t) owed = wb_error_record_add\([^;]+;\s+if \(!dcache_identity_abandon\([^;]+?&& owed\)\s+wb_error_record_discarded\(', w))==3, 'the three give-up sites must be add, abandon, helper'
 # K403 (c): a write() adds no dirt while the latch is up. efs_client_write refuses first (write.c, the stalled check
@@ -65,7 +67,7 @@ static void *test_calloc(size_t n,size_t z) {
     return calloc(n,z);
 }
 #define calloc test_calloc
-'''+registry+r'''
+'''+registry+'#define DROP_RECORD '+DROP+'\n'+r'''
 #define DCACHE_NR 32
 #define DTRACE(...) ((void)0)
 '''+entry+r'''
@@ -190,6 +192,29 @@ static int unseen(void) {
     assert(!efs_file_open(&h,47));
     bad+=said("opened after the discard",sync_of(&h,47),EFS_OK);
     efs_file_close(&f);efs_file_close(&g);efs_file_close(&h);
+    /* K459: past the published size, nobody told and nobody open; the byte then ends. The loss is still one EIO. */
+    struct fuse_file_info i={0};
+    lost_noted=1;standing=0;
+    lose_one(48);
+    lost_noted=0;standing=UINT64_MAX;
+    wb_loss_ended(48);
+    assert(!efs_file_open(&i,48));
+    bad+=said("opened after an unreported loss that ended",sync_of(&i,48),EFS_ERR_IO);
+    bad+=said("then 0",sync_of(&i,48),EFS_OK);
+    efs_file_close(&i);
+    /* K459: the discard of a chunk behind a standing give-up is the same loss: whoever was told is not told again. */
+    struct fuse_file_info j={0},k={0};
+    assert(!efs_file_open(&j,49)&&!efs_file_open(&k,49));
+    lost_noted=1;standing=0;
+    lose_one(49);
+    bad+=said("told of the give-up",sync_of(&j,49),EFS_ERR_IO);
+    DROP_RECORD(49);
+    lost_noted=0;standing=UINT64_MAX;
+    wb_loss_ended(49);
+    bad+=said("not again after the discard",sync_of(&j,49),EFS_OK);
+    bad+=said("the other, one EIO",sync_of(&k,49),EFS_ERR_IO);
+    bad+=said("then 0",sync_of(&k,49),EFS_OK);
+    efs_file_close(&j);efs_file_close(&k);
 #if HAS_FORGET
     lose_one(46);
     bad+=said("node kept while unreported",g_wb_errors[46%WB_ERROR_BUCKETS]!=NULL,1);

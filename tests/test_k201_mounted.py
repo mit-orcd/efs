@@ -19,14 +19,14 @@ recall inside that same fault and checks every acknowledged byte after release.
 - dropped, five times: one write() over several chunks with one chunk's record given up (EFS_FAULT_GIVE_UP: what
   report-stuck does, forced). Four rounds write chunks 1-6 of a file stored up to chunk 1 and give up chunk 2; the fifth
   (below) overwrites chunks 1-2 of a file stored up to chunk 3 and gives up chunk 1. The next call, fsync() (a close() in
-  the O_TRUNC round), runs the REPORT that gives up and discards, and returns EIO; so do fsync() and close() on every
-  descriptor and write(). close() releases its descriptor although it returns EIO. The whole write() is discarded (the
+  the O_TRUNC round), runs the REPORT that gives up and discards, and returns EIO; so does the first fsync() of another
+  descriptor open then, and write() then works. close() releases its descriptor. The whole write() is discarded (the
   drop's log line counts its chunks and finds none still cached) and both mounts read the bytes stored before it: chunk 1
   keeps its old bytes, nothing past the old size appears. Then, per round: ftruncate() or O_TRUNC succeeds (after the
   ftruncate(), part and then all of discarded chunk 1 are written again, before this mount has asked for its row),
   write() and fsync() work, half of chunk 2 written again reads back alone on the other mount, and a descriptor open at
   the drop that never asked gets EIO once; or unlink() of the file, or rename() over it, succeeds. below: nothing was lost past the
-  stored size, so the given-up record leaves no sticky error (K403, D86): the descriptor that ran the REPORT gets EIO
+  stored size. In every round the given-up record leaves no sticky error (K403, D86): the descriptor that ran the REPORT gets EIO
   that once, one that never asked gets it once at its first fsync(), one opened later gets none, write() works without
   a truncate, and ftruncate() then write() and fsync() work. That round's writer then does it with the published size inside a chunk (100 bytes stored, 200 written at 50
   and their record given up): fsync() and close() return EIO, the other mount reads the 100 stored bytes, one drop line,
@@ -404,8 +404,8 @@ try:
         gone = os.dup(fd)
         late = os.open(path, os.O_WRONLY)
         got += [result(os.close, gone), result(os.fsync, late), result(os.close, late)]
-        # K403: below the published size the loss is told once per description; above it, the error stands (K201).
-        want = ['OK', 'EIO', 'OK', 'OK', 'OK', 'OK'] if how == 'below' else ['EIO'] * 6
+        # K403, K459: the loss is told once per description, below the published size and past it alike.
+        want = ['OK', 'EIO', 'OK', 'OK', 'OK', 'OK']
         assert got == want and not give.exists(), (how, 'after the give-up', got)
         released = [result(os.fstat, x) for x in (gone, late)]
         assert released == ['EBADF'] * 2, (how, 'close() returned EIO', released)
@@ -413,8 +413,7 @@ try:
         total = tuple(sum(int(d[i]) for d in drops) for i in range(3))
         assert total == (end - 1, (end - 1) * BLK, 0), (how, 'the whole write() discarded, none cached', drops)
         stored = old[:head * BLK]
-        if how == 'below':  # that pwrite() stored, and the close() after it published it
-            stored = TAIL + stored[len(TAIL):]
+        stored = TAIL + stored[len(TAIL):]  # that pwrite() stored, and the close() after it published it
         # on the writer through a descriptor already open: closing one more would be one more EIO
         if how != 'ftruncate':  # that round writes a discarded chunk before this mount has asked for its row again
             got = (os.fstat(asks).st_size, os.pread(asks, SIZE, 0))
@@ -491,9 +490,9 @@ try:
                   f'{seen[1] == old[:100]} (old[:50]+new[:50] {seen[1] == old[:50] + new[:50]}), ftruncate(100) {cut}, '
                   f'pwrite()/fsync()/close() {after}, size {end[0]}, drop lines {len(drops)} '
                   f'lost {sorted(set(drops))}, {time.monotonic() - t:.3f} s')
-            assert not give.exists() and got == ['EIO'] * 3, ('mid', 'after the give-up', got)
+            assert not give.exists() and got == ['EIO', 'OK', 'OK'], ('mid', 'after the give-up', got)
             assert seen == (100, old[:100]), ('mid', 'none of the write() is seen', seen[0])
-            assert [cut] + after == ['OK'] * 4, ('mid', 'the truncate to the published size ends the error', cut, after)
+            assert [cut] + after == ['OK'] * 4, ('mid', 'the truncate to the published size after the error', cut, after)
             assert end == (101, old[:100] + TAIL), ('mid', 'after the truncate', end[0])
             assert drops == ['100'], ('mid', 'discarded once', drops)
         w.close()
@@ -573,7 +572,7 @@ try:
                 grown = see(other, case)
                 print(f'K217 tail: close()/fsync() {got}; ftruncate(300)/fsync() {grow}, other mount {shape(there)}, writer '
                       f'{shape((len(here), here))}; ftruncate(100)/pwrite()/fsync()/close() {cut}, other mount {shape(grown)}')
-                assert got[1] == 'EIO' and grow == ['OK', 'EIO'], ('tail', 'errors', got, grow)
+                assert got == ['EIO', 'OK'] and grow == ['OK', 'OK'], ('tail', 'errors', got, grow)
                 assert there[0] == 300 and there[1][50:] == kept, ('tail', 'zeros above the old size, other mount', shape(there))
                 assert here[50:] == kept, ('tail', 'zeros above the old size on the writer', shape((len(here), here)))
                 assert there[1][:50] in (b'0' * 50, b'1' * 50) and cut == ['OK'] * 4 and \
@@ -595,7 +594,7 @@ try:
             assert held_mounted == (100, stored), ('window', 'mounted read spanning recall', shape(held_mounted))
             assert not sent and claims and set(claims) == {'0'}, ('window', 'nothing of the given-up write() is named',
                                                                   sent, claims)
-            assert got == ['EIO', 'EIO'] and ended == (100, stored), ('window', 'released', got, shape(ended))
+            assert got == ['EIO', 'OK'] and ended == (100, stored), ('window', 'released', got, shape(ended))
             assert cut == ['OK'] * 4 and grown == (300, stored + b'3' * 200), ('window', 'afterwards', cut, shape(grown))
             os.close(release)
             bank.close()

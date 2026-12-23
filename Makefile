@@ -522,6 +522,9 @@ test-stop-control:
 test-wb-runtime:
 	python3 tests/test_wb_runtime.py
 	python3 tests/test_k403_discard_unit.py
+	python3 tests/test_k459_late_write_unit.py
+	python3 tests/test_k459_lost_end_unit.py
+	python3 tests/test_k459_inval_unit.py
 	python3 tests/test_wb_fault.py
 	python3 tests/test_stale_recovery.py
 	python3 tests/test_replay_fan_budget.py

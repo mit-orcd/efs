@@ -34,6 +34,7 @@ def fn(name, text=src):
 
 a = ops.index('#define EPOCH_BUCKETS')
 table = ops[a:ops.index('static void epoch_seen_raise', a)].replace('static int g_epoch_seen_lost;', 'static int g_epoch_seen_lost __attribute__((unused));')
+table = 'static int g_any_lost;\n' + table
 table += '\n'.join(fn(n, ops) for n in (
     'efs_client_published_note', 'efs_client_published_round', 'efs_client_published_raise', 'efs_client_published_cut',
     'efs_client_lost_note', 'efs_client_lost_byte',
@@ -55,6 +56,10 @@ product += '\n'.join(fn(n) for n in (
 cut_units = fn('report_cut_units')
 assert cut_units.count('realloc(*held') == 1
 product = product.replace(cut_units, cut_units.replace('realloc(*held', 'cut_realloc(*held'))
+rest = fn('report_drop_rest')  # K459: its list can fail
+assert rest.count('realloc(ci,') == 1
+product = 'static int rest_nomem;\nstatic void *rest_realloc(void *p,size_t n){return rest_nomem?NULL:realloc(p,n);}\n' + \
+    product.replace(rest, rest.replace('realloc(ci,', 'rest_realloc(ci,'))
 # Hooks around the cut's walk of the cache, for what happens beside a REPORT between its reads of the lost byte.
 walk = fn('report_cut_files')
 assert product.count(walk) == 1
@@ -138,7 +143,9 @@ static void report_cut_units(struct efs_chunk_rec *c,uint64_t *s,uint32_t *n,con
 static unsigned cleared,given_up,marks,losses,resolved,putids,forgot,invalid,reopened,g_taken_back;
 static void efs_wb_loss_cleared(efs_ino_t i){(void)i;__atomic_add_fetch(&cleared,1,__ATOMIC_RELAXED);}
 static void wb_error_given_up(efs_ino_t i){(void)i;given_up++;}
-static void wb_error_record_lost(efs_ino_t i){(void)i;losses++;}
+static int dropped; /* K459: of the losses, those of the copy whose give-up recorded it */
+static void wb_error_record_dropped(efs_ino_t i){(void)i;losses++;dropped++;}
+static __attribute__((unused)) void wb_error_record_lost(efs_ino_t i){(void)i;losses++;}
 static void wb_error_record_resolve(efs_ino_t i){(void)i;resolved++;}
 static void efs_client_mark_chunk_dirty(efs_ino_t i,uint32_t ci){(void)i;(void)ci;marks++;}
 static void efs_client_mark_ino_dirty(efs_ino_t i){(void)i;}
@@ -189,7 +196,7 @@ static struct dcache_ent *landed(efs_ino_t ino,uint32_t ci,uint32_t n){struct dc
  e->object_gen=100+ci;e->object_seq=e->snap_seq=1;e->stored_end=n;return e;}
 struct round {struct efs_chunk_rec c[8];uint64_t seq[8],cap[2];uint32_t n,nsent,nheld;struct efs_ino_size_rec ir[2];
  struct unit_sent sent[8];struct report_held *held;};
-static void begin(const char *name){what=name;marks=losses=resolved=putids=forgot=invalid=reopened=given_up=0;snapdrops=0;g_drop_before=NULL;
+static void begin(const char *name){what=name;dropped=0;marks=losses=resolved=putids=forgot=invalid=reopened=given_up=0;snapdrops=0;g_drop_before=NULL;
  for(uint32_t s=0;s<DCACHE_SLOTS;s++)for(struct dcache_ent *e=g_dcache.e[s].next,*n;e;e=n){n=e->next;free(e);}
  memset(g_dcache.e,0,sizeof(g_dcache.e));memset(g_dcache.pressure_slots,0,sizeof(g_dcache.pressure_slots));
  for(uint32_t b=0;b<UNIT_BUCKETS;b++){for(struct unit_ino *u=g_units[b],*n;u;u=n){n=u->next;free(u->span);free(u);}g_units[b]=NULL;}g_unit_dead=0;g_walk_before=g_walk_after=NULL;
@@ -637,6 +644,25 @@ int main(void){
  /* A unit around a chunk whose object is published, its entry still pinned: nothing of it is awaited. */
  begin("unit-published-pinned");{struct dcache_ent *e=landed(7,1,CS);e->committed_object=101;e->committed_seq=1;e->pin_held=1;
   landed(7,2,CS);span(1,2);const uint32_t c[1]={2};shaped(&r,c,1);CHECK(carries(&r,2)&&!r.nheld);}
+ /* K459: what report_drop_rest leaves past the byte is counted, so the byte is not ended over it: an entry with a PUT
+  * in flight, and one the walk had no memory to list. The byte then stands until a truncate to it. */
+ for(int k=0;k<2;k++){begin(k?"rest-left-nomem":"rest-left-flying");efs_client_published_note(7,2,100);
+  {struct dcache_ent *e=landed(7,2,CS);e->snapshots=!k;rest_nomem=k;CHECK(efs_client_lost_note(7,2*CS,3*CS));
+   uint32_t c=0,kp=0;uint64_t b=0;CHECK(report_drop_rest(7,&c,&b,&kp)&&entry(7,2)&&efs_client_lost_byte(7)==2*CS);
+   e->snapshots=0;rest_nomem=0;c=kp=0;CHECK(!report_drop_rest(7,&c,&b,&kp)&&!entry(7,2));}
+  efs_client_published_cut(7,2*CS);CHECK(efs_client_lost_byte(7)==UINT64_MAX);}
+ /* K459: bytes a write() staged past the byte after the give-up are a new loss, told again: an fsync() between the two
+  * was told before that write() returned. The given-up copy's own discard is the loss recorded then. */
+ for(int k=0;k<2;k++){begin(k?"late-write-past":"given-up-copy");efs_client_published_note(7,2,100);
+  {struct dcache_ent *e=landed(7,2,CS);if(k)e->dirty=1;else{e->committed_object=e->object_gen;e->committed_seq=e->object_seq;}
+   CHECK(efs_client_lost_note(7,2*CS,3*CS));uint32_t c=0,kp=0;uint64_t b=0;
+   CHECK(report_drop_chunk(7,2,0,&c,&b,&kp)&&!entry(7,2)&&losses==1&&dropped==!k);}}
+ /* K459: a given-up copy whose pin was released is no longer in the bitmap the other walks read; its body still goes
+  * before the byte ends. */
+ begin("rest-unpinned");efs_client_published_note(7,2,100);
+ {struct dcache_ent *e=landed(7,2,CS);static uint8_t body;e->data=&body;e->committed_object=e->object_gen;e->committed_seq=e->object_seq;
+  CHECK(efs_client_lost_note(7,2*CS,3*CS));memset(g_dcache.pressure_slots,0,sizeof(g_dcache.pressure_slots));
+  uint32_t c=0,kp=0;uint64_t b=0;CHECK(!report_drop_rest(7,&c,&b,&kp)&&!entry(7,2));}
  /* A pinned entry with no object at all is not a published one: kept at the byte's chunk, and asked for again. */
  begin("pinned-no-object");efs_client_published_note(7,2,100);{struct dcache_ent *e=add(7,0,200);e->pin_held=1;}
  CHECK(efs_client_lost_note(7,100,200));filled(&r);CHECK(!r.n&&marks==1&&gone(&r)==1);
