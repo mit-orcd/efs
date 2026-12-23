@@ -135,6 +135,36 @@ static void export_refused(const char *dir, enum bad bad)
     drop_view(v);
 }
 
+/* Peak bytes allocated while compacting n level 0 files with disjoint spans in one key range. */
+static long long compact_peak(const char *dir, uint32_t n)
+{
+    struct efs_kv_lsm_cfg cfg = {.sync_mode = EFS_KV_LSM_NOSYNC, .memtable_max = 1u << 20, .l0_max = 512};
+    char path[EFS_TEST_PATH + 64];
+    uint8_t val[32] = {0};
+
+    snprintf(path, sizeof(path), "%s/store-%u", dir, n);
+    struct efs_kv *kv = efs_kv_lsm_open(path, &cfg);
+    assert(kv);
+    for (uint32_t s = 0; s < n; s++) {
+        for (uint32_t k = 0; k < PER_SEG; k++) {
+            uint8_t key[EFS_KV_KEY_MAX];
+            uint32_t kl = 0;
+            assert(efs_kv_key_inode(0, (uint64_t)s * PER_SEG + k + 1, key, &kl) == EFS_OK);
+            assert(efs_kv_put(kv, key, kl, val, sizeof(val)) == EFS_OK);
+        }
+        assert(efs_kv_lsm_flush(kv) == EFS_OK);
+    }
+    struct kv_lsm *l = kv->ctx;
+    assert(l->n_l0 == n);
+    live = peak = 0;
+    counting = 1;
+    int rc = efs_kv_lsm_compact(kv);
+    counting = 0;
+    assert(rc == EFS_OK && l->n_l0 == 0); /* all n were inputs */
+    efs_kv_lsm_close(kv);
+    return peak;
+}
+
 int main(void)
 {
     char dir[EFS_TEST_PATH];
@@ -148,6 +178,13 @@ int main(void)
            small / 1048576.0, large / 1048576.0);
     if (large >= 2 * small) {
         printf("FAIL: the export's memory grows with the number of segments\n");
+        return 1;
+    }
+    small = compact_peak(dir, 100);
+    large = compact_peak(dir, 400);
+    printf("k503 compaction peak: 100 inputs %.1f MiB, 400 inputs %.1f MiB\n", small / 1048576.0, large / 1048576.0);
+    if (large >= 2 * small) {
+        printf("FAIL: the compaction's memory grows with the number of inputs\n");
         return 1;
     }
     printf("PASS\n");

@@ -477,6 +477,37 @@ static uint32_t cm_pop(uint32_t *h, uint32_t *n, const struct msrc *src)
     return top;
 }
 
+/* K503: an input is a source with no reader until it is at the top of the heap, and again after its last row. */
+static int cm_open(struct kv_lsm *l, const struct seg_id *drop, struct kv_seg **priv, struct msrc *src, uint32_t i)
+{
+    struct msrc *s = &src[i];
+    char path[KV_LSM_PATH_MAX + 64];
+    int rc;
+
+    if (s->it)
+        return EFS_OK;
+    kv_seg_path(l, drop[i].level, drop[i].seq, path, sizeof(path));
+    rc = kv_seg_open(path, &priv[i]);
+    if (rc == EFS_OK)
+        rc = kv_seg_iter_open(priv[i], &s->it); /* the held-compaction test parks here */
+    if (rc != EFS_OK)
+        return rc;
+    return kv_seg_merge_first(s->it, s->key, s->klen, &s->key, &s->klen, &s->val, &s->vlen, &s->op);
+}
+
+static int cm_advance(struct kv_lsm *l, struct kv_seg **priv, struct msrc *src, uint32_t i)
+{
+    int rc = kv_msrc_advance(l, &src[i], NULL, 0);
+
+    if (rc == EFS_OK && src[i].done) {
+        kv_seg_iter_close(src[i].it);
+        src[i].it = NULL;
+        kv_seg_close(priv[i]);
+        priv[i] = NULL;
+    }
+    return rc;
+}
+
 /* Merges one key[0] range of L0, plus the L1 segments overlapping it,
  * into fresh L1 runs. A wide L0 (several ranges in one file) still pulls
  * every L0 so the old shape drains in one pass. Caller holds l->mu.
@@ -485,6 +516,7 @@ int kv_compact_locked(struct kv_lsm *l, int async)
 {
     struct msrc *src = NULL;
     struct kv_seg **priv = NULL;
+    struct kv_seg **pin = NULL; /* K503: the live inputs: their first keys, and no unlink before they are read */
     struct seg_id *drop = NULL;
     struct seg_slot *keep = NULL;
     struct seg_slot *nl0 = NULL;
@@ -597,10 +629,11 @@ int kv_compact_locked(struct kv_lsm *l, int async)
     cap = l->n_l0 + l->n_l1;
     src = calloc(cap, sizeof(*src));
     priv = calloc(cap, sizeof(*priv));
+    pin = calloc(cap, sizeof(*pin));
     drop = calloc(cap, sizeof(*drop));
     doomed = calloc(cap, sizeof(*doomed));
     heap = calloc(cap, sizeof(*heap));
-    if (!src || !priv || !drop || !doomed || !heap) {
+    if (!src || !priv || !pin || !drop || !doomed || !heap) {
         rc = EFS_ERR_NOMEM;
         goto cleanup;
     }
@@ -633,6 +666,8 @@ int kv_compact_locked(struct kv_lsm *l, int async)
         }
         drop[n_drop].level = 0;
         drop[n_drop].seq = l->l0[i].seq;
+        pin[n_drop] = l->l0[i].seg;
+        kv_seg_pin(pin[n_drop]);
         n_drop++;
     }
     if (!have_range) {
@@ -651,6 +686,8 @@ int kv_compact_locked(struct kv_lsm *l, int async)
             }
             drop[n_drop].level = 1;
             drop[n_drop].seq = l->l1[i].seq;
+            pin[n_drop] = l->l1[i].seg;
+            kv_seg_pin(pin[n_drop]);
             n_drop++;
         }
     }
@@ -663,29 +700,25 @@ int kv_compact_locked(struct kv_lsm *l, int async)
         held = 0;
     }
     for (i = 0; i < n_drop; i++) {
-        char path[KV_LSM_PATH_MAX + 64];
-
-        kv_seg_path(l, drop[i].level, drop[i].seq, path, sizeof(path));
-        rc = kv_seg_open(path, &priv[i]);
+        rc = kv_seg_first_key(pin[i], &src[i].key, &src[i].klen);
+        src[i].done = rc == EFS_ERR_NOT_FOUND; /* a segment with no block */
+        if (src[i].done)
+            rc = EFS_OK;
         if (rc != EFS_OK)
             goto out;
-        rc = kv_seg_iter_open(priv[i], &src[nsrc].it);
-        if (rc != EFS_OK)
-            goto out;
-        kv_seg_iter_set_seq(src[nsrc].it, 1);
         nsrc++;
-    }
-    for (i = 0; i < nsrc; i++) {
-        rc = kv_msrc_advance(l, &src[i], NULL, 0);
-        if (rc != EFS_OK)
-            goto out;
     }
     for (i = 0; i < nsrc; i++) {
         if (!src[i].done)
             cm_push(heap, &hn, src, i);
     }
     while (hn > 0) {
-        uint32_t win = cm_pop(heap, &hn, src);
+        uint32_t win;
+
+        rc = cm_open(l, drop, priv, src, heap[0]);
+        if (rc != EFS_OK)
+            goto out;
+        win = cm_pop(heap, &hn, src);
 
         /* A tombstone is dropped only once nothing older can survive it:
          * every older run is an input here, so L1 output needs no marker.
@@ -704,15 +737,19 @@ int kv_compact_locked(struct kv_lsm *l, int async)
         while (hn > 0 &&
                kv_key_cmp(src[heap[0]].key, src[heap[0]].klen,
                           src[win].key, src[win].klen) == 0) {
-            uint32_t o = cm_pop(heap, &hn, src);
+            uint32_t o = heap[0];
 
-            rc = kv_msrc_advance(l, &src[o], NULL, 0);
+            rc = cm_open(l, drop, priv, src, o);
+            if (rc != EFS_OK)
+                goto out;
+            (void)cm_pop(heap, &hn, src);
+            rc = cm_advance(l, priv, src, o);
             if (rc != EFS_OK)
                 goto out;
             if (!src[o].done)
                 cm_push(heap, &hn, src, o);
         }
-        rc = kv_msrc_advance(l, &src[win], NULL, 0);
+        rc = cm_advance(l, priv, src, win);
         if (rc != EFS_OK)
             goto out;
         if (!src[win].done)
@@ -732,8 +769,10 @@ int kv_compact_locked(struct kv_lsm *l, int async)
         src[i].it = NULL;
     }
     for (i = 0; i < n_drop; i++) {
-        kv_seg_close(priv[i]);
+        kv_seg_close(priv[i]); /* NULL once its source was done */
         priv[i] = NULL;
+        kv_seg_close(pin[i]); /* before the inputs are doomed: their last close unlinks without mu */
+        pin[i] = NULL;
     }
     for (i = 0; i < c.n_out; i++) {
         char path[KV_LSM_PATH_MAX + 64];
@@ -929,6 +968,10 @@ out:
     for (i = 0; i < n_drop; i++)
         if (priv[i])
             kv_seg_close(priv[i]);
+    for (i = 0; i < n_drop; i++) { /* here, without mu: a last close unlinks */
+        kv_seg_close(pin[i]);
+        pin[i] = NULL;
+    }
     if (c.w)
         kv_seg_w_abort(c.w);
     for (i = 0; i < c.n_out; i++) {
@@ -948,6 +991,10 @@ out:
             rc);
 cleanup:
     free(src);
+    if (pin)
+        for (i = 0; i < n_drop; i++)
+            kv_seg_close(pin[i]);
+    free(pin);
     free(priv);
     free(drop);
     free(doomed);
