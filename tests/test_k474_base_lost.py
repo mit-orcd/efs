@@ -5,10 +5,11 @@ Three members, plain build. Per round: mount A writes a patterned file, fsync(),
 512-byte pieces 3 KiB apart into one chunk, fsync(), close(); mount C reads and compares. Arms: prime = two writes into
 chunk 0 first (a mount gets write caching at the file's third write()); read = B reads the chunk first (same
 descriptor, "after" the priming writes, or "closed": another open, closed before); sync = fsync() after every 8 pieces; "three": read the chunk, then chunk 0 twice, no priming; "fail": the chunk's fragments are renamed aside on members
-2 and 3 until the fsync(), and a pwrite() may fail EIO (not counted); "whole": one write() of the whole chunk instead of the pieces. Per round the output gives
+2 and 3 until the fsync(), and a pwrite() may fail EIO (not counted); "whole": one write() of the whole chunk instead of the pieces; "two": a second thread writes 40 more pieces of the chunk while the first
+writes and fsync()s. Per round the output gives
 the wrong bytes, the zeros among them, how often B's trace shows the chunk snapshotted for a flush, and whether the
 entry went UNCOND. K474_ARMS (names, comma separated) and K474_ROUNDS choose. Needs FUSE and EFS_STORE_ROOT."""
-import errno, hashlib, os, sys, tempfile
+import errno, hashlib, os, sys, tempfile, threading, time
 from pathlib import Path
 from k33_daemons import Cluster, Mount, payload
 
@@ -26,6 +27,7 @@ ARMS = {
     'reads3':         (1, 4, 40, 0, 'three', 0),
     'fail40':         (1, 4, 40, 0, 'fail', 0),
     'whole':          (1, 4, 1, 2, 'whole', 0),
+    'sync8two':       (1, 4, 40, 2, 'two', 8),
     'sync8':          (1, 4, 40, 2, '', 8),
     'far40':          (100, 101, 40, 0, '', 0),
 }
@@ -78,7 +80,18 @@ def run(arm, cell):
             assert os.pwrite(fd, b'Z' * BLK, at) == BLK
             want[at:at + BLK] = b'Z' * BLK
             n = 0
+        other = None
+        if read == 'two':  # a second thread writes the same chunk, between the first one's pieces, without fsync()
+            def second():
+                for k in range(n):
+                    off = at + 1536 + k * 3072
+                    os.pwrite(fd, b'Y' * 512, off)
+                    want[off:off + 512] = b'Y' * 512
+                    time.sleep(0.001 * (k % 5))  # spread over the first thread's fsync()s
+            other = threading.Thread(target=second)
         for k in range(n):
+            if other and k == 8:  # with the first fsync()
+                other.start()
             off = at + k * 3072
             try:
                 os.pwrite(fd, b'Z' * 512, off)
@@ -91,6 +104,9 @@ def run(arm, cell):
         for f, to in zip(moved, aside):
             to.rename(f)
         os.fsync(fd)
+        if other:
+            other.join()
+            os.fsync(fd)
     finally:
         os.close(fd)
     b.close()
