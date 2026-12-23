@@ -226,9 +226,15 @@ fstor007; times UTC, Dec 23):
 - Member 1 was at its connection limit then (`accept-starved: set ... live_conns=128`, on and off from 22:42:02 to past
   22:42:35, leadership handed away each time). No line says why that one `PUT` failed or why the mount marked the member `A`
   and not `F`: **not traced**. Excluded: a restart of member 1.
-- Repair: the members logged `rebuilt` on member 1 for 131 of the 400 chunks, 22:42:28.665 to 22:42:34.057. For the other 269
-  there is no line either way, and no member logged any repair after 22:42:34.08 although they ran to 22:43:52. That all
-  reached three copies is **not shown**.
+- Repair: the members logged `rebuilt` on member 1 for 131 of the 400 chunk versions, 22:42:28.665 to 22:42:34.057. The
+  other 269 have no line because they were replaced: the writers rewrite the same files, the 400 versions sit at 32 chunk
+  positions of 4 files, and publishing a new version deletes the old one's mark with no log line (`degraded_retire` in
+  `meta_apply/publish.c`). The repair line itself is not capped or sampled (only a full log queue drops it: 5 lines
+  counted on member 1, none on the others).
+- **No chunk was left marked.** On a copy of the three stores (`/data1/efs/runs/k387land/recount`), members of the head's
+  fault build at the stock limit, no mount: `efs-mgmt status 127.0.0.1:37949` gave `Degraded chunks: 0` with repair held
+  (`EFS_FAULT_REBUILD_SAMPLE_HOLD`, at 30 and 45 s) and for 180 s after release, `rebuilt=0 retired=0 failures=0`,
+  48 MiB of files still stored. This counts metadata marks; fragments were not read back.
 - Like it elsewhere: lines for a member nobody restarted also appear in `g2` (merged head `248eede334`, one mount, 382 lines,
   same `put-early-exit` then `A`), and in the earlier 12-mount rounds at limit 128 with no restart, on devel
   (`k387load/devel-c128-*`, up to 257 lines a round) and on the trial (`trial-c128-*`, up to 245); none at the stock limit. None in
