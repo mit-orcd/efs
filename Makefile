@@ -317,6 +317,15 @@ test-report-pressure:
 	python3 tests/test_node_waiter_cut.py deadline
 	python3 tests/test_node_waiter_cut.py race
 	python3 tests/test_node_waiter_cut.py gating
+	python3 tests/test_node_waiter_cut.py dial_closed
+	python3 tests/test_node_waiter_cut.py dial_closed_now
+	python3 tests/test_node_waiter_cut.py dial_closed_reset
+	python3 tests/test_node_waiter_cut.py dial_closed_held
+	python3 tests/test_node_waiter_cut.py dial_closed_dies
+	python3 tests/test_node_waiter_cut.py dial_closed_silent
+	python3 tests/test_node_waiter_cut.py dial_closed_two
+	python3 tests/test_node_waiter_cut.py dial_closed_ends
+	python3 tests/test_node_waiter_cut.py full_flush
 	python3 tests/test_k114_read_sites.py getchunks
 	python3 tests/test_k114_read_sites.py query
 	python3 tests/test_k114_read_sites.py pinned
