@@ -1417,7 +1417,7 @@ tests/test_ba_upload_retire: tests/test_ba_upload_retire.c tests/test_reclaim.c 
 	$(CC) $(CFLAGS) $(INCLUDES) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< src/server/thread.c src/bench/writer.o src/bench/storage_roots.o src/bench/iostats.o $(LIB) $(LDFLAGS)
 
 tests/test_k462_drive_spread: tests/test_k462_drive_spread.c src/server/server_internal.h
-	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $<
+	$(CC) $(CFLAGS) $(INCLUDES) -Isrc/server -o $@ $<
 
 tests/test_k393_why: tests/test_k393_why.c src/client/degraded_reason.c src/client/degraded_reason.h
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $<
