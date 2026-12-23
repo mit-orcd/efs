@@ -21,6 +21,7 @@ for t in t-$H t-$B; do cp t-$H/scripts/evidence/k465/k387_cap_cell.py $t/tests/;
 echo "run=$RUN transport=$EFS_TRANSPORT head=$H base=$B pairs=$N"
 run_one() { # tree label pair
   local name=$2-$3
+  echo "before $name load=$(cut -d' ' -f1-3 /proc/loadavg) busy=$(ps -eo pcpu=,user=,comm= --sort=-pcpu | awk '$1>50' | head -4 | tr -s ' \n' ' ')"
   mkdir -p $S/$name/tmp $M/$name $R/out/$RUN/$name || return 1
   (cd $R/$1 && EFS_STORE_ROOT=$S/$name EFS_MOUNT_ROOT=$M/$name TMPDIR=$S/$name/tmp K387_MOUNTS=12 K387_WRITERS=8 /usr/bin/python3 $R/wrap_driver.py $2 $3 $R/out/$RUN/$name > $R/out/$RUN/$name/driver.log 2>&1); local rc=$?
   /usr/bin/python3 $R/summ.py $R/out/$RUN/$name $1 $2 $3 $rc >> out/$RUN/results.tsv
