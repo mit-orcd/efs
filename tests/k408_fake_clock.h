@@ -28,14 +28,19 @@ static unsigned k408_slot(pthread_cond_t *cv)
     return i;
 }
 
+/* Only variables off the default clock take a slot: a sanitizer does not reuse freed addresses, so
+ * a slot per variable ever made has no bound. A known address is updated to what it is now. */
 static int k408_cond_init(pthread_cond_t *cv, const pthread_condattr_t *a)
 {
+    clockid_t id = a && a == k408_attr ? k408_attr_clock : CLOCK_REALTIME;
     unsigned i = k408_slot(cv);
-    assert(i < sizeof(k408_conds) / sizeof(k408_conds[0]));
-    k408_conds[i].cv = cv;
-    k408_conds[i].id = a && a == k408_attr ? k408_attr_clock : CLOCK_REALTIME;
-    if (i == k408_nconds)
-        k408_nconds++;
+    if (i < k408_nconds || id != CLOCK_REALTIME) {
+        assert(i < sizeof(k408_conds) / sizeof(k408_conds[0]));
+        k408_conds[i].cv = cv;
+        k408_conds[i].id = id;
+        if (i == k408_nconds)
+            k408_nconds++;
+    }
     return pthread_cond_init(cv, a);
 }
 
