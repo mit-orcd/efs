@@ -116,7 +116,6 @@ try:
                 want = base[2 * BLK:5 * BLK]
                 assert os.pwrite(f, base, 0) == len(base)
                 os.fsync(f)
-                assert os.pwrite(f, new, 2 * BLK) == len(new)
                 rd, sy = os.open(p, os.O_RDONLY), os.open(p, os.O_RDWR)
                 told, stop, bad, reads = threading.Event(), threading.Event(), [], [0]
 
@@ -137,8 +136,11 @@ try:
 
                 threads = [threading.Thread(target=reader), threading.Thread(target=syncer)]
                 before = w.text().count('fault-give-up ino=')
-                give.write_text('3\n')
                 for t in threads: t.start()
+                # Before the write(): a background REPORT takes a landed chunk within about 10 ms, and a hook file written
+                # after that finds nothing left to give up.
+                give.write_text('3\n')
+                assert os.pwrite(f, new, 2 * BLK) == len(new)
                 res = call(os.fsync, f)
                 if told.is_set(): early += 1
                 if res == 'EIO': told.set()
