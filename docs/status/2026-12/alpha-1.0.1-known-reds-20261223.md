@@ -10,10 +10,8 @@ red and NOTRUN is named before the gate starts.
 3. **`test_telemetry` abort: unexplained.** Carried by [K447](../k/K447.md) only as a "watch" note on a row whose state is FIXED.
 4. **Counts missing:** K387's page still has placeholders where `k36_recovery` and `k106_accept_starved` counts belong.
 5. **Not named:** K497's "same `NOTRUN` lines" on both trees.
-6. **`d4_progress` red under TSan in K508's run, no row** (data race reports, server code; K508 changes only the client).
-   Base run not finished.
-7. **Still open:** K485 step 1's gate (NOTRUN on its page); K508's ASan list (not run yet) and the rest of its TSan list.
-8. **No page shows a `test-long` run** for any of the six. `test_k211_turn_content.py` ([K388](../k/K388.md)) and the `k249` /
+6. **Still open:** K485 step 1's gate (NOTRUN on its page); K508's ASan list (not run yet) and the rest of its TSan list.
+7. **No page shows a `test-long` run** for any of the six. `test_k211_turn_content.py` ([K388](../k/K388.md)) and the `k249` /
    `k252` fault-build cases therefore have no figure from today.
 
 ## Pages read
@@ -44,7 +42,7 @@ Red / runs. "None" in the row column means no K row carries it.
 | `k106_accept_starved` | TSan (K387) | fstor007 | count not on the page | count not on the page | known until K387 is in; then green ten of ten | [K387](../k/K387.md) |
 | `k106_accept_starved` (`fsync()` `EIO` after 33 s) | TSan (K508), `TMPDIR` on NFS | fstor007 | 1 of 4 | 1 of 3 (K500 head) | the same | [K387](../k/K387.md) |
 | `k106_accept_starved` | TSan (K508), `TMPDIR` on data volume | fstor007 | 1 of 3 | 0 of 3 (K500 head) | the same | [K387](../k/K387.md) |
-| `d4_progress` (2 reports, a data race at `raft_host.c:16290`, `query_page_capture`, among them) | TSan (K508, full list, still running) | fcstor003 (head), fstor007 (base) | 1 of 1, head `e312ca305972` | running | not known | **none** |
+| `d4_progress` (2 reports, a data race at `raft_host.c:16290`, `query_page_capture`, among them) | TSan (K508, full list, still running) | fcstor003 (head), fstor007 (base) | 1 of 1, head `e312ca305972` | running | server data race, not K508's (client only) | [K513](../k/K513.md) |
 | `test_telemetry` abort | make -i test (K398) | fcstor005 | 0 of 1 | 1 of 1 | unexplained, seen once before (`test_telemetry.c:183`) | [K447](../k/K447.md), watch note on a FIXED row |
 | `tsan_tsd_destructor` (counted as failed) | TSan (K387, K398) | fstor007, fcstor005 | 1 of 1 each | 1 of 1 (K398) | toolchain cannot show its case; a NOTRUN | named on the freeze page |
 | K508 fix arm, try 4: first `pwrite()` `EIO` before `SIGTERM` | mounted arm (K508) | efs4 | 1 try; the arm stopped there | 0 of 40 (`devel` and K500) | stopped member plus full member: no quorum, four attempts; before the discard the fix changes | **none** |
