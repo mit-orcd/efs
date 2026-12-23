@@ -123,7 +123,7 @@ static int host_apply_dispatch(struct efs_raft_host *h,uint64_t index,uint64_t t
     efs_meta_gc_pending_note(1, 1); /* visible hint beside the staged row */
     return verdict;
 }
-''' + function('static void host_kv_cursor(') + '\n' + function('static void host_mark_incompatible(') + '\n' \
+''' + function('static void host_kv_cursor(') + '\n' + function('static void host_note_verdict(') + '\n' + function('static void host_mark_incompatible(') + '\n' \
     + function('static int host_apply(void *app') + r'''
 static int has(struct efs_kv *kv,const uint8_t *key,uint32_t kl){uint8_t v[32];uint32_t vl=sizeof(v);return efs_kv_get(kv,key,kl,v,&vl)==EFS_OK;}
 static int row(struct efs_kv *kv,uint64_t index){uint8_t key[3]={0x10,0,(uint8_t)index};return has(kv,key,3);}

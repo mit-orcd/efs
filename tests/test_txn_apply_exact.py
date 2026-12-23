@@ -108,7 +108,7 @@ static int host_apply_dispatch(struct efs_raft_host *h,uint64_t index,uint64_t t
     assert(cmd[0]==EFS_MD_CMD_DECIDE || cmd[0]==EFS_MD_CMD_TXN_RETIRE);
     return apply_txn_cmd(h,cmd,clen);
 }
-''' + function('static void host_kv_cursor(') + '\n' + function('static void host_mark_incompatible(') + '\n' \
+''' + function('static void host_kv_cursor(') + '\n' + function('static void host_note_verdict(') + '\n' + function('static void host_mark_incompatible(') + '\n' \
     + function('static int host_apply(void *app') + r'''
 /* The whole store, keys and values. */
 struct dump {uint8_t *b;size_t n,cap;};
