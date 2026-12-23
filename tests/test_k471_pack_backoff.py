@@ -92,13 +92,7 @@ int main(void)
     pk.interval_ms = 1000;
     pk.compact_batch_budget_ns = S;
     for (place_fails = 0; place_fails < 2; place_fails++) {
-        pk.g[0].backoff_until_ns = clock_ns + 100 * S; /* a longer pause another job set */
-        job(NULL);
-        if (pk.g[0].backoff_until_ns != clock_ns + 100 * S) {
-            printf("FAIL %s: a failed job cut the pause to %llu s\n", place_fails ? "placement" : "admission",
-                   (unsigned long long)((pk.g[0].backoff_until_ns - clock_ns) / S));
-            return 1;
-        }
+        /* side by side first, so a plain access is reported before any check can end the run */
         pk.g[0].backoff_until_ns = 0;
         pthread_t t[2];
         assert(!pthread_create(&t[0], NULL, job, NULL) && !pthread_create(&t[1], NULL, job, NULL));
@@ -106,6 +100,13 @@ int main(void)
         pthread_join(t[0], NULL);
         pthread_join(t[1], NULL);
         assert(pk.g[0].backoff_until_ns == clock_ns + 30 * S);
+        pk.g[0].backoff_until_ns = clock_ns + 100 * S; /* a longer pause another job set */
+        job(NULL);
+        if (pk.g[0].backoff_until_ns != clock_ns + 100 * S) {
+            printf("FAIL %s: a failed job cut the pause to %llu s\n", place_fails ? "placement" : "admission",
+                   (unsigned long long)((pk.g[0].backoff_until_ns - clock_ns) / S));
+            return 1;
+        }
     }
     puts("k471 pack backoff PASS");
     return 0;
