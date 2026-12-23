@@ -341,3 +341,40 @@ right. The 1.0 `server.sh` printed `efsd.log: No such file or directory` on a co
 
 Kept for the tech lead to remove: `/data1/02/compat-a5dcbd9c`, `/tmp/efs/mounts/compat-a5dcbd9c`,
 `~/orcd/scratch/efs/compat-a5dcbd9c`, `.../d6c2a095ec2a-a5dcbd9c`, `.../5b909410181d-a5dcbd9c`.
+
+## Servers on three hosts, the mount on a fourth (Dec 23)
+
+Gate parts 8 and 9, proved over TCP: servers on fcstor008, 009 and 010 (10.1.223.62 to .64, ports 23601 to 23603, stores
+under `/data1/13`), mount on fcstor006. 1.0 binaries of `d6c2a095ec2a`, built on fcstor004; the other build made by the run.
+
+```bash
+scripts/evidence/compat101/gate.sh 9 COMMIT    # the take-over: clean stop, and kill -9 with the fence step
+scripts/evidence/compat101/gate.sh 8 COMMIT    # the refusals, and a 1.0 server among new ones
+```
+
+It takes the four holds, starts and returns; the result is one `RESULT p8|p9 COMMIT passed|failed` line in the `result.txt`
+it names. The nodes cannot ssh to each other, so one `cell.py agent` per server host takes a fixed set of requests through a
+directory on the shared disk.
+
+| Run | Commit | Script | Result |
+|---|---|---|---|
+| part 9, clean stop | `73b3bbaf1ece` | `426d7822d` | **PASS**: 20,052 entries equal (all stat fields), new writes held across a restart (20,302) |
+| part 9, kill -9 | `73b3bbaf1ece` | `426d7822d` | **PASS**: three servers killed within 1 ms (hosts' clocks) and the mount; 20,051 old entries equal; 16,970 operations with `fsync()` returned, 0 wrong, 12 cut; 8 files `EIO` until the fence, then all 9,168 readable and deletable |
+| part 8 | `f86db27ba9b6` | `600df087e` | **PASS**: 10 of 10 mounts refused each way, no file outside `log/` changed, raft indices and `kvdigest` equal; the 1.0 server got nothing under `data/`; a new mount started beside it fails |
+
+A first part 8 run failed on the script's own two new checks: the copied stores still had files waiting for the packer
+(minimum age 60 s), which started after the 20 s control window. The cells now measure only after stores and raft indices
+have stood still for 30 s.
+
+**Checks in every step.** Each server's and mount's log names its build; another one stops the step (seen by forcing a wrong
+id). Each log says which transport came up: for TCP, `transport tcp` in all of them and no `RDMA transport up`; for RDMA,
+`rdma on DEV`, and at least two connections up per server and three per mount. The RDMA rule **fails** on the TCP logs
+(seen), and its passing side has never seen a run.
+
+**Limits.**
+- **RDMA not run**: it needs Mike's word (`CELL_TRANSPORT=rdma CELL_RDMA_OK=1`). No standing cluster was used.
+- "Every link" is not checked by peer: the RDMA line names none. It rests on `EFS_TRANSPORT=rdma` having no TCP fall back
+  (`peer_pool.c`, `node_cache.c`). `efs-mgmt` and the client's first contact are TCP by design.
+- The kill -9 step on separate hosts does not count the unapplied raft entries at the kill or the fragments left over, as
+  `mkill` on one host does.
+- Each run ran once. Power loss and a host failure were not run.
