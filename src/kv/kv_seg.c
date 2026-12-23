@@ -1,4 +1,5 @@
 #include "kv_lsm_internal.h"
+#include "efs/telemetry.h"
 
 #include <errno.h>
 #include <pthread.h>
