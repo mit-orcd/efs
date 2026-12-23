@@ -518,7 +518,7 @@ The shape that showed the slowdown: 12 mounts x 8 writers, default cap and cap 1
 
 - One checkout. `efs_client_conn_get` never waits for a member at its cap: a free held connection, else it queues for a busy held one as for a busy pool, else (none held) `NULL` at once, uncounted, no mark. No second checkout.
 - One dial a second per member and mount while it stays full, by the background probe, shared by all callers. A dial that gets through, or a refused or silent one, ends the state.
-- Only a caller short of two members waits, in `efs_client_nodes_wait_answer`, which watches full members for a `write()` and a `read()`. The PUT does (`write.c`), before it counts an attempt.
+- A full member is unusable only while this mount holds no connection to it (`node_full_unheld_locked`, asked by the checkout, the PUT and the helper). Through a held one it takes fragments and answers reads, so neither a `write()` nor a `read()` waits for it (`two_full_held`, `dial_closed_helper_held`). Only a caller short of two usable members waits, in `efs_client_nodes_wait_answer`, which looks again in each round; the PUT does so (`write.c`) before it counts an attempt.
 - Held connections are kept for a full member only (not for a silent one). A dead one is removed where it is found: the failed one by its user (`efs_client_conn_drop`), an idle one by the peer check at its next checkout.
 - `inode_rpc.c` is unchanged: the voter walk passes over a full voter because the checkout returns at once (`tests/test_k387_voter_walk.py`, which stubs the checkout). `read.c` (K473) and `data_commit.c` (D166) are unchanged.
 - Units: `test_node_waiter_cut.py dial_closed*` and `full_flush` (64 waiting callers: `dial_closed_wait`), red on `afccb6613`'s `node_cache.c`.
