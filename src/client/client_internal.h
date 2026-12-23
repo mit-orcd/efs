@@ -1097,6 +1097,9 @@ void efs_client_view_counters(uint64_t *installs, uint64_t *refusals);
 /* Borrow a live conn for node_id (1-based). Blocks until a pool slot is
  * free. Caller must efs_client_conn_release(node_id, conn) or _drop(...). */
 struct efs_conn *efs_client_conn_get(efs_node_id_t node_id);
+/* K387: as efs_client_conn_get, but NULL at once for a member at its connection cap with no free held conn. For a
+ * caller that has another member. */
+struct efs_conn *efs_client_conn_get_now(efs_node_id_t node_id);
 
 /* Return a healthy connection to the pool. */
 void efs_client_conn_release(efs_node_id_t node_id, struct efs_conn *conn);
