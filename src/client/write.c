@@ -767,11 +767,9 @@ static int putid_fill(efs_ino_t ino, uint32_t ci, struct efs_chunk_rec *rec,
         if (seq) *seq = p->seq;
         rec->delta_off = p->delta_off;
         rec->delta_len = p->delta_len;
-        /* A later full overwrite can change the dirty slot to UNCOND
-         * before this older span is reported. Its mapping and CAS base
-         * must come from the same owned PUT, not that newer dirty image. */
-        if (p->delta_len)
-            rec->base_gen = p->span_base_gen;
+        /* K500: the entry's base_gen moves on (a second flush's fetch, a whole-chunk write()) while this object is
+         * still unreported. The CAS base comes from the PUT that built the object, never from the entry. */
+        rec->base_gen = p->span_base_gen;
         rec->delta_base_n = p->delta_base_n;
         rec->delta_base_seq = p->delta_base_seq;
         rec->publish_epoch = p->publish_epoch;
@@ -3759,9 +3757,6 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
         crecs[cn].chunk_index = ds.chunk_idxs[i];
         memcpy(crecs[cn].nodes, ce.fragment_nodes, sizeof(crecs[cn].nodes));
         memcpy(crecs[cn].checksums, ce.checksums, sizeof(crecs[cn].checksums));
-        /* CAS expected is the dcache base, never the object name. */
-        crecs[cn].base_gen = dcache_base_gen_of(ds.chunk_inos[i],
-                                               ds.chunk_idxs[i], 0);
         crecs[cn].delta_off = 0;
         crecs[cn].delta_len = 0;
         crecs[cn].delta_base_n = 0;
@@ -4095,8 +4090,6 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
                        sizeof(crecs[cn].nodes));
                 memcpy(crecs[cn].checksums, ce.checksums,
                        sizeof(crecs[cn].checksums));
-                crecs[cn].base_gen = dcache_base_gen_of(ds.chunk_inos[i],
-                                                       ds.chunk_idxs[i], 0);
                 crecs[cn].delta_off = 0;
                 crecs[cn].delta_len = 0;
                 crecs[cn].delta_base_n = 0;
@@ -8139,6 +8132,7 @@ int efs_dcache_finish_publication(efs_ino_t ino, uint64_t generation, uint32_t c
         memcpy(e->object_nodes,report.nodes,sizeof(e->object_nodes));
         memcpy(e->object_cks,report.checksums,sizeof(e->object_cks));
         e->object_delta_off=e->object_delta_len=0;
+        e->object_span_base_gen=report.base_gen;
         e->object_delta_base_n=report.delta_base_n;e->object_delta_base_seq=report.delta_base_seq;
         e->object_file_generation=report.file_generation;
         e->object_publish_epoch=report.publish_epoch;e->object_publish_flags=report.publish_flags;
@@ -10797,8 +10791,7 @@ static int dcache_object_of(efs_ino_t ino, uint32_t ci, struct efs_chunk_rec *re
         if (seq) *seq = e->object_seq;
         rec->delta_off = e->object_delta_off;
         rec->delta_len = e->object_delta_len;
-        if (e->object_delta_len)
-            rec->base_gen = e->object_span_base_gen;
+        rec->base_gen = e->object_span_base_gen; /* K500: as putid_fill() */
         rec->delta_base_n = e->object_delta_base_n;
         rec->delta_base_seq = e->object_delta_base_seq;
         rec->publish_epoch = e->object_publish_epoch;
@@ -12062,7 +12055,7 @@ static int dcache_note_committed(efs_ino_t ino, uint32_t ci, uint64_t gen,
     return hit;
 }
 
-/* The record as it is about to be sent, its base still the entry's. K225: of an UNCOND entry only the first object of a
+/* The record as it is about to be sent, its base the one its PUT was given. K225: of an UNCOND entry only the first object of a
  * whole write() goes UNCOND. A later image is a compare-and-swap on an object of this client, learned of or not, and
  * claims no span: if that object was never stored, or another mount stored anything since, the STALE answer replays. A
  * replay's object goes on the base it was built on, with the spans it read. One REPORT of a file at a time: an answer,
@@ -12078,7 +12071,7 @@ static void dcache_cycle_sent(struct efs_chunk_rec *r, uint64_t seq)
         (e->whole_seq ? seq >= e->whole_seq : e->sent_whole != 0)) {
         if (!e->unheard)
             e->unheard = r->chunk_generation, e->unheard_seq = seq, e->unheard_put = r->put_seq;
-        uint64_t on = e->object_gen == r->chunk_generation ? e->object_span_base_gen : EFS_CHUNK_BASE_UNCOND;
+        uint64_t on = r->base_gen; /* what this object was built on: its PUT's (K500) */
         if (on == EFS_CHUNK_BASE_UNCOND && e->sent_whole && e->sent_whole != r->chunk_generation) {
             r->base_gen = e->sent_whole;
             r->delta_base_n = 0, r->delta_base_seq = 0;

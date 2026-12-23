@@ -11,11 +11,11 @@ A second flush of a chunk fetches the newer row and sets base_gen to it before i
 
 Stubs, as in production: the PUT's landing sets object_gen, object_seq and object_span_base_gen (the base that PUT was
 given, dcache_put_now_budgeted); putid_fill() leaves base_gen alone for a whole object, as dcache_object_of() does; the
-members' check accepts a record whose base is the current row. The row here has no span. RED on 512497048c74.
+members' check accepts a record whose base is the current row. The row here has no span. report* and read* RED on 512497048c74.
 
 The -failed forms run the second PUT's failure path (dcache_flush_keep) first.
 
-usage: test_k500_base_label.py [report|report-failed|read|read-failed]   (all four without an argument)"""
+report-uncond: the mirror case, no other mount: an object merged on a row is not sent unconditional because a\nlater whole-chunk write() made the entry so.\n\nusage: test_k500_base_label.py [report|report-failed|report-uncond|read|read-failed]   (all without an argument)"""
 from pathlib import Path
 import subprocess
 import sys
@@ -29,6 +29,7 @@ fn, write = ns['fn'], (root / 'src/client/write.c').read_text()
 
 MAIN = r'''
 int main(int argc, char **argv) {
+    int uncond = argc > 1 && !strcmp(argv[1], "report-uncond"); /* a whole-chunk write() instead of B */
     int rd = argc > 1 && !strncmp(argv[1], "read", 4);
     int failed = argc > 1 && strstr(argv[1], "failed"); /* the second PUT failed, not merely still out */
     /* A holds a body read from row 7 ('B') and writes 4 KiB; flush, PUT done: object 100, merged on row 7 */
@@ -45,6 +46,17 @@ int main(int argc, char **argv) {
     free(copy);
     ent->snapshots--;
     ent->object_gen = 100, ent->object_seq = seq, ent->object_span_base_gen = bg1;
+    if (uncond) {
+        static uint8_t whole[CS];
+        assert(dcache_patch_full(7, 0, whole, CS) == 0 && ent->base_gen == EFS_CHUNK_BASE_UNCOND);
+        struct efs_chunk_rec rec = {0};
+        uint64_t cseq = 0;
+        assert(dcache_object_of(7, 0, &rec, &cseq) && rec.chunk_generation == 100);
+        printf("report: object 100 (merged on row 7), the entry now UNCOND: sent with base %llx\n",
+               (unsigned long long)rec.base_gen);
+        free(ent->data);
+        return rec.base_gen != 7;
+    }
     /* B writes other bytes and close()s: row 9, the members hold 'N' */
     server_gen = 9, fetch_fill = 'N';
     /* A writes again; its second flush has fetched row 9 and not yet PUT (or its PUT failed) */
@@ -99,7 +111,7 @@ bad = 0
 with tempfile.TemporaryDirectory(prefix='efs-k500-') as d:
     exe = Path(d) / 'test'
     k274['run'](write, Path(d), 'test', quiet=True) # compiles; its own exit is that of no argument
-    for case in sys.argv[1:] or ['report', 'report-failed', 'read', 'read-failed']:
+    for case in sys.argv[1:] or ['report', 'report-failed', 'report-uncond', 'read', 'read-failed']:
         r = subprocess.run([str(exe), case], capture_output=True, text=True, timeout=60)
         print(r.stdout.strip() or r.stderr[-800:])
         print('K500 %s: %s' % (case, 'PASS' if r.returncode == 0 else 'FAIL (rc=%d)' % r.returncode))
