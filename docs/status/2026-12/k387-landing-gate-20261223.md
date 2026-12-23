@@ -243,3 +243,9 @@ fstor007; times UTC, Dec 23):
 
 Line counts are capped; the totals are the unmount totals. Two short unit builds of mine ran on the host during the rounds.
 
+## `devel` `89c55a73d` (K508) merged: `562a88960b` (Dec 23, fstor007)
+
+One conflict, the sanitizer list counts: asan 176, tsan 168. `make -j8 -i -Otarget test`: rc 0, no `(ignored)` line.
+`k171_progress` tsan and asan rc 0; `test_make_test_recipe.py` PASS; `make docs-check` rc 0. Not run on this head: the rest
+of both sanitizer lists, `test-long`, member cells, the two-copy rounds. K497 is still to come on top.
+
