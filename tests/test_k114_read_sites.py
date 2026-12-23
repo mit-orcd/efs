@@ -371,6 +371,7 @@ uint64_t efs_wait_now_ms(void){return 0;} /* K465: the loop's own end; test_k465
 void efs_wait_scope_enter(struct efs_wait_scope *s,uint64_t end){(void)s;(void)end;}
 void efs_wait_scope_leave(struct efs_wait_scope *s){(void)s;}
 uint64_t efs_client_rpc_deadline_ms(void){return 1;} /* a thread deadline, as past_deadline() plays it */
+void efs_client_rpc_set_deadline_ms(uint64_t d){(void)d;} /* K465: no request end here */
 struct efs_conn *efs_client_conn_get(efs_node_id_t n){(void)n;return &c2;}
 static efs_node_id_t getattr_route(efs_export_id_t e,efs_ino_t i){(void)e;(void)i;return 0;} /* K263: no note */
 static struct efs_conn *raft_voter_conn_skip(uint32_t sh,efs_node_id_t *n,efs_node_id_t skip){(void)sh;skips[nskip++]=skip;*n=skip==1?2:1;return skip==1?&c2:&c1;}
