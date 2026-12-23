@@ -36,6 +36,11 @@ The emptied server's own log says "the cluster is not formed ... closing" for ea
 | K109 stalled member, four variants with `--keep` | pass on both (4/4, 2/2, 2/2, 1/1) |
 | One of 4 members killed and restarted (`test_r6_k383_mounted_restart.py --members 4`) | PASS on both |
 
+**Full lists, afterwards (fcstor006, branch).** ThreadSanitizer 150 entries: 149 PASS, `tsan_tsd_destructor` NOTRUN (the
+toolchain cannot show its case; the gate counts it as failed). AddressSanitizer 158 of 158. `k106_accept_starved` under
+ThreadSanitizer, 10 runs a tree: branch 10 of 10 (and once in the full list), devel 9 of 10, the red one `fsync()` `EIO`
+after 32.8 s and 37.8 s (the known red, [K387](../k/K387.md)). No `Aborted` or core dump in either `make -i test`.
+
 **Intermittent red.** `tests/test_member_view` failed "member 2 moved" (line 92) and "mount refuses a table the record
 contradicts" (line 346) once, in the branch's `make -i test`. Alone it passed 20 of 20 on each tree, and passed under both
 sanitizers. Cause not known. The branch changes neither the test nor `src/common` (line 92 compares the test's
