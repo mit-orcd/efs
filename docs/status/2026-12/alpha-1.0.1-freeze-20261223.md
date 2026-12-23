@@ -21,18 +21,24 @@ a later release, or a line in the notes; a finding that loses data goes to the u
 | 7 | [K387](../k/K387.md) with [K484](../k/K484.md) and the first half of [K502](../k/K502.md) | `claude/trial-k387-k484-k500` 434bd8121 | lists and member cells (running); 12 mounts at one connection; the restart measure |
 | 8 | [K485](../k/K485.md) step 2 | red units: `claude/k485-step2-red` a8bad0b43 | the code, on 4 |
 | 9 | [K473](../k/K473.md) | `claude/fix-k473` 4d7b08ded, to be rebuilt | the fix on 8 |
-| 10 | [K489](../k/K489.md) | `claude/k489-queue-expiry` 6f759d554 | the rebase on 5; lists |
+| 10 | [K489](../k/K489.md) | `claude/k489-queue-expiry` 6f759d554 | the rebase on 5; lists; in only if green when 9 lands, at any place after 5, never after 9; else 1.2 |
 | beside | [K398](../k/K398.md) (server) | `claude/k398-fence-4` aaf671b7b | the comparison lists (running); it lands when they are clean |
-| beside, if small | [K520](../k/K520.md) part 1 | not started | red unit, 17, 32 and 40 waiters; if it needs more than one loop it moves to 1.2 |
+| beside, if small | [K520](../k/K520.md) part 1 | not started | red unit, 17, 32 and 40 waiters; diff and red unit with fable before 6 lands; if it needs more than one loop it moves to 1.2 |
 | beside, if shown | [K516](../k/K516.md), no second send | `claude/k516-no-resend` 3eefad6e9 | five rounds (last one running); if they do not show it, only a line in the notes |
 
 The long way is 4, 8, 9: step 2 and K473 have no code yet. The others can land while they are built.
 
+## Decides the cut
+
+- [K491](../k/K491.md) blocks by its row (stored data lost without an error), has no fix, and is not shown to be reachable. A reading decides now whether a write() can
+  reach the gap. If none can, fable lowers the row. If one can, the user is asked, with fable's recommendation to fix it in 1.0.1:
+  its reproducer (`tests/test_discard_gap.py`) is on `claude/fix-k473`, and K473 is rebuilt in the same function. The question names the cost in days.
+
 ## Not in 1.0.1
 
-- [K480](../k/K480.md): only red units exist; its row already names it first among the 1.2 server items.
-- [K491](../k/K491.md): no code and not shown to be reachable. Its row says stored data could be lost without an error, so the reading that decides
-  whether it can happen is done now; if it can, the user is asked.
+- [K480](../k/K480.md): only red units exist; its row already names it first among the 1.2 server items. The notes carry the limit in plain terms:
+  4,096 connections per member, compiled in; about 64 busy mounts reach it; what an operator sees then, with K387's fix.
+- [K522](../k/K522.md): rewinddir() gives an old listing; a line in the notes.
 - [K520](../k/K520.md) part 2, [K517](../k/K517.md), [K510](../k/K510.md), [K478](../k/K478.md), [K507](../k/K507.md), [K509](../k/K509.md), [K519](../k/K519.md), K516's form B, [K395](../k/K395.md).
 - After the cut, not before: C1b (D166), D173, [K506](../k/K506.md), [K505](../k/K505.md), [K265](../k/K265.md), [K378](../k/K378.md) b, [K515](../k/K515.md), [K521](../k/K521.md).
 
@@ -48,15 +54,15 @@ Alpha scope (user, Dec 19): the POSIX suites and the tests that qualify each fix
 | 2 | AddressSanitizer list, 158 entries (count grows with the fixes) | fcstor or fstor007 | 10 |
 | 3 | ThreadSanitizer list, 150 entries | x86 ORCD host | 15 |
 | 4 | POSIX suites, three members, TCP (Q3T) | one | 79 |
-| 5 | POSIX suites over RDMA (Q3R), once: proposed, because 1.0.1 changes the client's waits | hardware RDMA | 78 |
+| 5 | POSIX suites over RDMA (Q3R), once (fable, Dec 23), because 1.0.1 changes the client's waits | hardware RDMA | 78 |
 | 6 | Member cells: frozen (also with truncate()), stalled, one killed; K22, K108, K109, K111, K113 (SIT) | one | 189, the longest |
-| 7 | One cell for each row of the list above, on plain builds | two | about 60 |
+| 7 | One cell for each row of the list above, on plain builds; for K508, K501 and K465 with K518 the mounted cell that was red before the fix, with the number of tries | two | about 60 |
 | 8 | 1.0 and 1.0.1 refuse each other in every pairing, nothing written; a 1.0 cluster opens under 1.0.1 (rehearsal running now) | one | 30 |
 | 9 | [K475](../k/K475.md)'s take-over on distinct hosts with hardware RDMA; needs one of the standing medium clusters, so the user's word | four | 30 |
 
 - Side by side on seven hosts the wall time is that of part 6, a bit over three hours. The parts do not depend on each other.
 - A red is compared with the same test on 1.0 or on the head before the fix, and named. Every NOTRUN has its reason; known now:
   `tsan_tsd_destructor` (the toolchain cannot show its case), `test_cluster_stop.py` (no cluster scripts), `test_rdma_memcheck.py` (no valgrind header).
-- `k171_progress` under AddressSanitizer is intermittent on devel: three repeats decide, and its cause is looked for before the gate.
+- `k171_progress` under AddressSanitizer is intermittent on devel: its cause is found before the gate, or it is a named intermittent with its count on 1.0; repeats alone do not clear it.
 - The placeholder groups `K387C` and `K398C` in `scripts/candidate_groups.tsv` get their real commands when the fixes land.
 - Then the notes, the tag and the push, each on the user's word.
