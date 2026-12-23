@@ -1163,7 +1163,7 @@ try:
         raise Reached
 
     def a13(mount):
-        nodes = [dict(addr=f'127.0.0.1:{18001 + i}', host='local', store=f'/data1/efs/runs/r/n{i}') for i in range(5)]
+        nodes = [dict(addr=f'127.0.0.1:{18001 + i}', host='local', store=f'/data1/efs/runs/r/n{i}') for i in range(6)]
         q = SimpleNamespace(cluster=dict(a13=dict(nodes=nodes, root='/data1/efs/runs/r', mount=dict(host='local', path=mount))),
                             fixture=collections.defaultdict(int))
         return Q.g_a13(q, SimpleNamespace(fixture=SimpleNamespace(update=reached)))
