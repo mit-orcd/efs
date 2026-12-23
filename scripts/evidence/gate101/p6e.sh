@@ -1,6 +1,6 @@
 #!/bin/bash
 # Part 6e of the 1.0.1 gate: killed member cell K111 (group K111: 3 members, then 5 members, 60 rounds each). Host fcstor004 (ORCD).
-# Minutes: 28 is the candidate plan's estimate for the group: UNMEASURED here. --small: the same two commands with --rounds 1.
+# Minutes: 5 MEASURED on devel 73b3bbaf1ece (17:28-17:33, passed); the candidate plan said 28. --small: the same two commands with --rounds 1.
 . "$(dirname "$0")/common.sh"
 body() {
     gate_faults
@@ -15,4 +15,4 @@ body() {
     fi
     gate_group K111 "$D/k111"
 }
-gate_main p6e fcstor004 cluster 28 "1.0.1 gate part 6e: killed member cell K111 (3 and 5 members, 60 rounds each)" body "$@"
+gate_main p6e fcstor004 cluster 5 "1.0.1 gate part 6e: killed member cell K111 (3 and 5 members, 60 rounds each)" body "$@"

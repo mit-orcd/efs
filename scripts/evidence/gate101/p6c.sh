@@ -1,7 +1,7 @@
 #!/bin/bash
 # Part 6c of the 1.0.1 gate: frozen member cell K106 (group K106, 30 runs) with the truncate arm (K106_TRUNC=1, tests-only
-# commit 7f6873d93 on this branch, from claude/fix-k510). Host fcstor003 (ORCD). Minutes: 19 is the candidate plan's
-# estimate for the group without the truncate arm: UNMEASURED with the arm. --small: one run of the same test.
+# commit 7f6873d93 on this branch, from claude/fix-k510). Host fcstor003 (ORCD). Minutes: 18 MEASURED on devel 73b3bbaf1ece (17:40-17:58, 30 runs, passed); the candidate plan said 19 and the group without the arm's
+# --small: one run of the same test (the 30-run group is the full form).
 . "$(dirname "$0")/common.sh"
 body() {
     gate_faults
@@ -13,4 +13,4 @@ body() {
     fi
     gate_group K106 "$D/k106"
 }
-gate_main p6c fcstor003 cluster 19 "1.0.1 gate part 6c: frozen member cell K106 with truncate arm (30 runs)" body "$@"
+gate_main p6c fcstor003 cluster 18 "1.0.1 gate part 6c: frozen member cell K106 with truncate arm (30 runs)" body "$@"

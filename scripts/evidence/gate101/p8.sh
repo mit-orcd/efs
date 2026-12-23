@@ -1,10 +1,13 @@
 #!/bin/bash
-# Part 8 of the 1.0.1 gate (1.0 and 1.0.1 refuse each other; opening; clean-up): owned by local_a5dcbd9c (the C1b session).
-# It runs its own script on its own hosts; this file is only a placeholder so the gate's table has a row for it.
-# Until that script is in the tree, the part is NOTRUN, never a pass.
-. "$(dirname "$0")/common.sh"
-body() {
-    echo "part 8 belongs to local_a5dcbd9c: its script is not in this tree yet; run it from that session" > $D/notrun.txt
-    return 3
-}
-gate_main p8 fcstor003 cluster 0 "1.0.1 gate part 8: owned by the C1b session (NOTRUN here)" body "$@"
+# Part 8 of the 1.0.1 gate: owned by the C1b session (local_a5dcbd9c). This wrapper runs its gate.sh 8 from the
+# claude/compat101-hosts branch, from the Mac. gate.sh takes the four holds itself and writes "RESULT p8 COMMIT ..." to
+# result.txt; it does not release the holds: release them from the Mac after reading the result (the tracker's /api/release).
+# Usage: p8.sh COMMIT. Exit: whatever gate.sh returns (0 passed, 3 NOTRUN, else failed). Missing script: NOTRUN.
+set -u
+C=${1:?usage: p8.sh COMMIT}
+REF=claude/compat101-hosts
+ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
+git -C "$ROOT" cat-file -e "$REF:scripts/evidence/compat101/gate.sh" 2>/dev/null || { echo "RESULT p8 ${C:0:12} NOTRUN gate.sh not on $REF"; exit 3; }
+W=$(mktemp -d /private/tmp/claude-501/gate101-p8.XXXXXX)
+git -C "$ROOT" archive "$REF" scripts/evidence/compat101 | tar -x -C "$W"
+bash "$W/scripts/evidence/compat101/gate.sh" 8 "$C"

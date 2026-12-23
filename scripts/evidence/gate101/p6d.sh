@@ -1,8 +1,8 @@
 #!/bin/bash
 # Part 6d of the 1.0.1 gate: K109 stalled-member clean unmount, four forms (from K497's cells2.sh on claude/k497-landing):
 #   --runs 3 --refused 1 ; --park --runs 1 ; --sigstop --runs 1 ; --silent2   (each with --keep; stores under $STORE)
-# Host fcstor006 (ORCD). Minutes: UNMEASURED (a full run is not yet timed). --small: the first form with --runs 1 --refused 1,
-# to find whether the assertion "node 3 never answered a fence with an error" can hold with one run at all.
+# Host fcstor006 (ORCD). Minutes: 2 MEASURED on devel 73b3bbaf1ece (17:27-17:29, four forms, passed). --small: the first form with --runs 2 --refused 1: one run does not reach the assertion
+# "node 3 never answered a fence with an error"; two runs do (measured).
 . "$(dirname "$0")/common.sh"
 body() {
     gate_faults
@@ -20,4 +20,4 @@ body() {
     done
     return $rc
 }
-gate_main p6d fcstor006 cluster 0 "1.0.1 gate part 6d: K109 stalled-member clean unmount (four forms, from K497 cells2.sh)" body "$@"
+gate_main p6d fcstor006 cluster 2 "1.0.1 gate part 6d: K109 stalled-member clean unmount (four forms, from K497 cells2.sh)" body "$@"
