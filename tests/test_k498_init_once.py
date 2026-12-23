@@ -13,7 +13,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import k33_daemons as k
 
-PROTOCOL = 26  # EFS_PROTOCOL_VERSION
+PROTOCOL = 27  # EFS_PROTOCOL_VERSION
 
 env = {key: val for key, val in os.environ.items() if not key.startswith('EFS_FAULT_')}
 work = Path(tempfile.mkdtemp(prefix='efs-k498-init-', dir=os.environ.get('TMPDIR'))).resolve()
