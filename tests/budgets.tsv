@@ -735,6 +735,7 @@ python3 tests/test_kv_compact_no_wait.py	30	1	fast suite, 30 s ceiling	test	kv	C
 ./tests/test_put_orphan	30	1	fast suite, 30 s ceiling	test	server/put_orphan,meta/put_orphan	D31 (K13) collection of abandoned ticketed uploads, in process: the real ticket ledger, session state machine
 ./tests/test_store_gc	30	1	fast suite, 30 s ceiling	test	server/store,server/reclaim,server/segment_store	Real fragment files, two roots, stored-format changes and syscall failures
 ./tests/test_store_gc unlimited	30	1	fast suite, 30 s ceiling	test	server/store,server/reclaim,server/segment_store	Real fragment files, two roots, stored-format changes and syscall failures [unlimited]
+./tests/test_k462_drive_spread	30	1	fast suite, 30 s ceiling	test	server/store	K462: first fragments of one directory's files and of one file's chunks spread over 4 and 14 drives
 ./tests/test_iostats_snapshot	30	1	fast suite, 30 s ceiling	test	server/server_internal,server/iostats	Exercise the real routine/full snapshot split without an RDMA device
 ./tests/test_writer_routing	30	1	fast suite, 30 s ceiling	test	server/writer	Exercise the actual writer implementation with an in-memory disk boundary
 ./tests/test_kv_snapshot_tail	30	1	fast suite, 30 s ceiling	test	kv	Whole-source query tail filtering: fixed scratch, no shared-cache promotion
