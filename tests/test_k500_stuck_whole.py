@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""K500: a whole write() replayed once goes on its upload's base, and must still never be judged stuck.
+"""K500/K514: a record must not be judged stuck for STALE rounds it did not lose on its own.
 
-report_rec_stuck() gives up a record sent unchanged in two STALE rounds whose base is not the row's. A record built
-for an entry that holds a whole write() was sent unconditional on devel, so it was left out; with the upload's base it
-is not. Here: the replayed upload (row 7) is kept by the real stale_retry_owned() twice because another chunk of its
-unit lost, then another mount's object reaches the export table before the rebuild. Real functions and the real STALE
-rebuild block, cut from write.c by text.
+The record goes on row 7 and is sent unchanged in two STALE rounds; then another mount's object reaches the export
+table before the rebuild (test_k501_late_image.c arm (2): a second mount publishes a chunk while this mount's ticket
+is admitted). Arms: whole, a whole write() replayed once, lost with its unit (K500: the record now carries the upload's
+base); span, the same with a span record (K514); own, two rounds built while the table showed our own object. Controls
+in every arm: a record that loses twice on a base that is not the row's is still given up. Real upload record,
+stale_retry_owned(), streak functions, report_rec_stuck() and the STALE rebuild block, cut from write.c by text.
 
 usage: test_k500_stuck_whole.py [write.c]   (another tree's write.c as a control)"""
 from pathlib import Path
@@ -29,6 +30,15 @@ def struct(name):
 at = text.index('int replay_rc = report_replay_snapshot(&ds')
 start = text.index('crecs[cn].ino = ds.chunk_inos[i];', at)
 rebuild = text[start:text.index('if (stuck) {', start)]
+
+# K514: the verdict of the round that was built goes with the note
+new = 'report_rec_lost_alone(' in text
+note = ('struct report_streak judged[1]={{.ino=rec.ino,.ci=rec.chunk_index,'
+        '.alone=report_rec_lost_alone(&rec,seen)}};report_streak_note(&streaks,&nstreaks,&rec,1,judged,1);'
+        if new else 'report_streak_note(&streaks,&nstreaks,&rec,1);')
+names = ['rec_ticket', 'putid_note', 'putid_fill', 'dcache_object_of', 'report_fill_owned', 'dcache_base_gen_of',
+         'dcache_cycle_sent', 'stale_retry_owned', 'report_streak_cmp', 'report_streak_find', 'report_streak_same',
+         'report_streak_note'] + (['report_rec_lost_alone'] if new else []) + ['report_rec_stuck']
 
 code = r'''
 #include "client_internal.h"
@@ -68,9 +78,7 @@ int efs_client_put_retry_admitted(efs_ino_t ino,uint32_t ci,uint64_t object,uint
 int efs_client_rpc_writer_view(efs_ino_t ino,uint64_t gen,uint32_t ci,struct efs_msg_inode_writer_view_reply *out) {
  (void)ino;(void)ci;memset(out,0,sizeof(*out));out->generation=gen;return EFS_OK;
 }
-''' + '\n'.join(fn(n) for n in ['rec_ticket', 'putid_note', 'putid_fill', 'dcache_object_of', 'report_fill_owned',
-        'dcache_base_gen_of', 'dcache_cycle_sent', 'stale_retry_owned', 'report_streak_cmp', 'report_streak_find',
-        'report_streak_same', 'report_streak_note', 'report_rec_stuck']) + r'''
+''' + '\n'.join(fn(n) for n in names) + r'''
 static efs_node_id_t nodes[3]={1,2,3};
 static uint8_t checksums[3][EFS_SUM_SIZE];
 static struct report_streak *streaks;
@@ -90,45 +98,51 @@ static struct efs_chunk_rec build(uint64_t row, int *given_up) {
  (void)view_h;(void)epoch_max;
  return crecs[0];
 }
-/* Two STALE rounds on row 7 that keep the record, then a rebuild that sees `row`. 1: given up. */
-static int rounds(uint32_t span, uint64_t entry_base, uint64_t row, uint64_t want_base) {
+/* Two STALE rounds that send the record unchanged, built while the table showed `seen`, then a rebuild that sees
+ * `row`. Returns 1 when it is given up. */
+static int rounds(uint32_t span, uint64_t entry_base, uint64_t seen, uint64_t row, uint64_t want_base) {
  struct efs_put_ticket t={.object=20,.id={.seq=120},.inode_gen=5,.fragment_len=64,.member_mask=7};
- struct efs_chunk_entry seven;memset(&seven,0,sizeof(seven));seven.generation=7;
+ struct efs_chunk_entry then;memset(&then,0,sizeof(then));then.generation=seen;
  free(streaks);streaks=NULL;nstreaks=0;have_owned=0;
- putid_note(42,0,20,4,nodes,checksums,0,span,0,0,NULL,7,&t); /* the replay's upload, built on row 7 */
+ putid_note(42,0,20,4,nodes,checksums,0,span,0,0,NULL,7,&t); /* the upload, built on row 7 */
  memset(&slot,0,sizeof(slot));slot.ino=42;slot.base_gen=entry_base;
- int up=0;
+ int up=0;struct efs_chunk_rec was;memset(&was,0,sizeof(was));
  for(int r=0;r<2;r++){
-  struct efs_chunk_rec rec=build(7,&up);assert(!up);
+  struct efs_chunk_rec rec=build(seen,&up);assert(!up);
   dcache_cycle_sent(&rec,4);
   assert(rec.base_gen==want_base);
-  struct stale_retry_view view;memset(&view,0,sizeof(view));
-  assert(stale_retry_owned(&rec,4,&seven,0,&view)==1); /* kept: another chunk of its unit lost */
-  report_streak_note(&streaks,&nstreaks,&rec,1);
+  if(r) /* byte-equal across the rounds: the streak is about one record */
+   assert(rec.chunk_generation==was.chunk_generation && rec.base_gen==was.base_gen &&
+          rec.delta_off==was.delta_off && rec.delta_len==was.delta_len);
+  was=rec;
+  if(seen==want_base || want_base==EFS_CHUNK_BASE_UNCOND){
+   struct stale_retry_view view;memset(&view,0,sizeof(view));
+   assert(stale_retry_owned(&rec,4,&then,0,&view)==1); /* kept: another chunk of its unit lost */
+  }
+  ''' + note + r'''
  }
  struct efs_chunk_rec rec=build(row,&up);
  assert(rec.chunk_generation==20 && rec.base_gen==want_base);
  return up;
 }
-int main(void) {
- /* controls: a span, and a record of an entry that holds no whole write(), stay given up on a moved row */
- assert(rounds(10,EFS_CHUNK_BASE_UNCOND,9,7)==1);
- assert(rounds(0,7,9,7)==1);
- assert(rounds(0,7,7,7)==0);
- /* devel's record for a whole entry was unconditional; this one keeps the upload's base */
- int up=rounds(0,EFS_CHUNK_BASE_UNCOND,9,EXPECT_BASE);
- printf("whole write() replayed once, row then moved: %s\n",up?"given up (EIO)":"sent again");
- assert(!up);
- return 0;
+int main(int argc,char **argv) {
+ const char *arm=argc>1?argv[1]:"whole";
+ assert(rounds(10,EFS_CHUNK_BASE_UNCOND,9,9,7)==1);
+ assert(rounds(0,7,9,9,7)==1);
+ assert(rounds(0,7,7,7,7)==0);
+ int up=!strcmp(arm,"span") ? rounds(10,7,7,9,7) : !strcmp(arm,"own") ? rounds(0,7,20,9,7)
+        : rounds(0,EFS_CHUNK_BASE_UNCOND,7,9,WHOLE_BASE);
+ printf("%s: %s\n",arm,up?"given up (EIO)":"sent again");
+ return up;
 }
 '''
-# devel rebuilds it with the entry's unconditional base; with K500 it is the upload's
+# devel rebuilds a whole entry's record with the entry's unconditional base; with K500 it is the upload's
 prefill = 'dcache_base_gen_of' in rebuild.split('report_fill_owned')[0]
-code = code.replace('EXPECT_BASE', 'EFS_CHUNK_BASE_UNCOND' if prefill else '7')
+code = code.replace('WHOLE_BASE', 'EFS_CHUNK_BASE_UNCOND' if prefill else '7')
 with tempfile.TemporaryDirectory(prefix='efs-k500-stuck-') as d:
     p = Path(d) / 'test.c'
     p.write_text(code)
+    exe = str(p.with_suffix(''))
     subprocess.run(shlex.split(os.getenv('CC', 'cc')) + ['-std=gnu11', '-g', '-O1', '-w', '-pthread',
-                   '-I' + str(root / 'include'), '-I' + str(root / 'src/client'), str(p), '-o', str(p.with_suffix(''))],
-                   check=True)
-    sys.exit(subprocess.run([str(p.with_suffix(''))]).returncode and 1)
+                   '-I' + str(root / 'include'), '-I' + str(root / 'src/client'), str(p), '-o', exe], check=True)
+    sys.exit(any([subprocess.run([exe, arm]).returncode for arm in ('whole', 'span', 'own')]))
