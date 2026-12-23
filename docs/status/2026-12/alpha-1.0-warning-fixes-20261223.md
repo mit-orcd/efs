@@ -13,9 +13,9 @@ and what each still lacks. State of devel f25fe1cf6.
 | Two mounts on one 128 KiB part: a finished write lost | [K500](../k/K500.md), [K501](../k/K501.md) | K500: one more change, in the counter that gives a write up ([K514](../k/K514.md)); K501: form accepted, with a condition for [K508](../k/K508.md) | K500: red unit and change, then the lists again; the ten pairs run; K501: units, then code, same session |
 | An old server deletes a new cluster's data | [K398](../k/K398.md) | red tests; the older fix branch needs its rebase | rebase, the open cases green, full lists |
 
-Order on devel: K474, K500, K501, K485's first cause, K497, K485's second cause, K473, K387. K398, K475 and `--init-cluster` change
+Order on devel: K474, K500, K508, K501, K485's first cause, K497, K485's second cause, K473, K387. K398, K475 and `--init-cluster` change
 the server and go beside it. [K508](../k/K508.md) (zeros over another mount's bytes
-after a given-up write) is not in the warning; the mounted result of Dec 23 came from the test's own fault, and the user moved it to 1.2 the same day (D194).
+after a given-up write) is not in the warning; since Dec 23 it is shown on plain builds, 1.0 included, and the user decided that 1.0.1 fixes it (D196).
 
 ## The release: an early 1.0.1 (D191)
 
