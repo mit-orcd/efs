@@ -886,6 +886,9 @@ struct node_probe {
     uint16_t port;
 };
 
+/* K387: see node_kept_probe. Set by the start; NULL until then. */
+static int (*node_kept_hook)(int idx, int verdict);
+
 static void *node_probe_run(void *arg)
 {
     struct node_probe *p = arg;
@@ -911,6 +914,8 @@ static void *node_probe_run(void *arg)
             pthread_mutex_unlock(&g_client.conn_lock[p->idx]);
             continue;
         }
+        if (node_kept_hook && node_kept_hook(p->idx, verdict))
+            continue; /* unlocked */
         break; /* conn_lock held */
     }
     g_client.node_probe_inflight[p->idx] = 0;
@@ -1702,6 +1707,42 @@ int efs_client_discover_nodes(struct efs_client *c, const char *host, uint16_t p
     return 0;
 }
 
+/* K387: members the start left without a conn. */
+static int node_want_kept[EFS_MAX_NODES];
+
+/* The probe thread's last look, conn_lock[idx] held: for such a member it goes on, at the probe's pace, until a conn
+ * is made, so the conn does not wait for the first call that needs it. Returns 1 with the lock dropped to probe again,
+ * 0 with it held to end. Shutdown waits for the probe as before. */
+static int node_kept_probe(int idx, int verdict)
+{
+    if (!node_want_kept[idx] || __atomic_load_n(&g_client.node_probe_stop, __ATOMIC_SEQ_CST))
+        return 0;
+    pthread_mutex_unlock(&g_client.conn_lock[idx]);
+    efs_node_id_t id = g_client.nodes[idx].id;
+    struct efs_conn *conn = verdict == NODE_EX_ANSWERED ? efs_client_conn_get(id) : NULL;
+    if (conn) {
+        efs_client_conn_release(id, conn); /* the idle reap keeps it */
+        pthread_mutex_lock(&g_client.conn_lock[idx]);
+        node_want_kept[idx] = 0;
+        return 0;
+    }
+    usleep(EFS_NODE_PROBE_MS * 1000u);
+    return 1;
+}
+
+static void node_keep_after_mark(efs_node_id_t id)
+{
+    int idx = node_index_for_id(id);
+    if (idx < 0)
+        return;
+    pthread_mutex_lock(&g_client.conn_lock[idx]);
+    node_want_kept[idx] = 1;
+    node_kept_hook = node_kept_probe;
+    g_client.node_probe_after_ms[idx] = 0;
+    node_probe_maybe_start(idx, monotonic_ms());
+    pthread_mutex_unlock(&g_client.conn_lock[idx]);
+}
+
 /* K387: the start's rule. One conn is held to every member that is not down, and the idle reap keeps it: a member
  * that later reaches its connection limit still serves this mount. end_ms is on CLOCK_MONOTONIC. Returns 0, or the
  * id of the first member that gave none by then. */
@@ -1721,6 +1762,8 @@ efs_node_id_t efs_client_hold_members(uint64_t end_ms)
                 return id;
             usleep((useconds_t)((pace < end_ms - now ? pace : end_ms - now) * 1000u));
         }
+        if (efs_client_node_is_down(id))
+            node_keep_after_mark(id);
     }
     return 0;
 }

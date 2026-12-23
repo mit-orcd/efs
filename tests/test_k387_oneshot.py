@@ -48,6 +48,8 @@ struct efs_conn { unsigned node; };
 static struct efs_conn conns[8];
 static struct { uint32_t node_count; struct { efs_node_id_t id; } nodes[3]; } g_client;
 static int down[8];
+static unsigned armed;
+static void node_keep_after_mark(efs_node_id_t n) { armed |= 1u << n; }
 static unsigned released;
 static struct efs_meta_read_routes g_read_routes = {.mu = PTHREAD_MUTEX_INITIALIZER};
 static uint64_t now = 1000, full_until[8];
@@ -226,12 +228,12 @@ int main(void)
     for (unsigned t = 0; t < sizeof(st) / sizeof(st[0]); t++) {
         memset(closes, 0, sizeof(closes));
         memset(full_until, 0, sizeof(full_until));
-        closes[2] = st[t].c2, down[3] = st[t].down3, released = 0;
+        closes[2] = st[t].c2, down[3] = st[t].down3, released = 0, armed = 0;
         uint64_t s0 = now;
         unsigned got = (unsigned)efs_client_hold_members(now + 35000);
         printf("K387 start, %s: returns %u, %u held, after %llu ms\n", st[t].what, got, released,
                (unsigned long long)(now - s0));
-        if (got != st[t].want || released != st[t].rel || (got && now - s0 < 35000)) bad++;
+        if (got != st[t].want || released != st[t].rel || armed != (st[t].down3 ? 1u << 3 : 0u) || (got && now - s0 < 35000)) bad++;
     }
     memset(closes, 0, sizeof(closes));
     down[3] = 0;
