@@ -4575,6 +4575,7 @@ static int rpc_send_recv_dual_once(uint8_t type, const void *req, uint32_t req_l
     }
     efs_node_id_t target = 0;
     efs_node_id_t skip = rpc_tl_avoid;
+    efs_node_id_t lost = 0; /* K497: the member of the last try, if its connection closed */
     int saw_busy = 0;
     int deadline_bounded = efs_client_rpc_bounded();
     struct efs_wait w __attribute__((cleanup(efs_wait_done)));
@@ -4613,15 +4614,21 @@ static int rpc_send_recv_dual_once(uint8_t type, const void *req, uint32_t req_l
         }
         unsigned long long t1 = prof ? rpc_prof_now_us() : 0;
         if (!conn || efs_conn_send_msg(conn, type, req, req_len) != 0) {
-            if (conn)
+            /* A failed dial sent no copy: it leaves the count as it was. */
+            int again = conn && nid == lost;
+            if (conn) {
+                lost = nid;
                 efs_client_conn_drop(nid, conn);
+            }
             if (deadline_bounded || attempt + 1 < 16) {
                 /* A redirect is only a routing hint. If its endpoint is
                  * lost, every command (including MKDIR) must try another
                  * dual voter with the same request identity and deadline.
-                 * Without a redirect, retain ordinary routing: a brief
-                 * REPORT reply loss should replay its same-host receipt. */
-                if (target) { target = 0; skip = nid; }
+                 * Otherwise one closed connection is repeated at the same
+                 * member, whose receipt answers a lost REPORT reply; a second
+                 * in a row leaves it (K497: an unformed member closes every
+                 * time). */
+                if (target || again) { target = 0; skip = nid; }
                 if (rpc_writer_retry_pause((unsigned)attempt) != EFS_OK)
                     goto exhausted;
                 continue;
@@ -4649,6 +4656,7 @@ static int rpc_send_recv_dual_once(uint8_t type, const void *req, uint32_t req_l
             char ident[64];
             free(payload);
             rpc_tl_lost++;
+            int cut = efs_client_conn_was_cut(nid, conn); /* the drop frees the slot */
             efs_client_conn_drop(nid, conn);
             if (deadline_bounded || attempt + 1 < 16) {
                 /* recv_ms is the configured bound and wait_ms what this
@@ -4656,14 +4664,14 @@ static int rpc_send_recv_dual_once(uint8_t type, const void *req, uint32_t req_l
                  * deadline (a sync REPORT's 8 s budget), the bound, or the
                  * connection. A11 finding 2 read recv_ms=30001 on a receive
                  * the 8 s budget had cut. */
-                /* A redirect is only a routing hint. If its endpoint is
-                 * lost, every command (including MKDIR) must try another
-                 * dual voter with the same request identity and deadline.
-                 * Without a redirect, retain ordinary routing: a brief
-                 * REPORT reply loss should replay its same-host receipt. */
-                if (target) { target = 0; skip = nid; }
                 int bound = recv_ms > 0 ? recv_ms : EFS_IO_TIMEOUT_MS;
                 unsigned long long waited = (rpc_prof_now_us() - t_recv) / 1000ull;
+                /* As the send branch above. A wait that was cut, or ran into its bound or the
+                 * deadline, is not a close: that member may still run it. */
+                int closed = !cut && !rpc_past_deadline() && waited + 50u < (unsigned long long)bound;
+                int again = closed && nid == lost;
+                lost = closed ? nid : 0;
+                if (target || again) { target = 0; skip = nid; }
                 fprintf(stderr, "inode-rpc: retry type=%u attempt=%d why=recv rc=%d "
                         "req_len=%u recv_ms=%d wait_ms=%llu cut=%s nid=%u id=%s\n",
                         type, attempt, rc, req_len, bound, waited,
@@ -4679,6 +4687,7 @@ static int rpc_send_recv_dual_once(uint8_t type, const void *req, uint32_t req_l
         if (recv_ms > 0)
             efs_conn_set_recv_timeout(conn, 0); /* pooled conn: default again */
         efs_client_conn_release(nid, conn);
+        lost = 0;
         if (efs_client_rpc_past_deadline()) {
             free(payload);
             rpc_tl_lost++; /* a reply arrived too late to be used */
