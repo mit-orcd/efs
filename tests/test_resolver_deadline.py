@@ -82,7 +82,7 @@ node=(root/'src/client/node_cache.c').read_text();a=node.index('struct efs_conn 
 checkout=node[a:node.index('\n}',a)+2].replace('+ EFS_NODE_ADMISSION_MS','+ 50')
 h=node.index('static int node_cut_slot_locked(');q=node.index('static int node_reply_queued(')
 x=node.index('static void node_full_ended_locked(')
-checkout=node[h:node.index('enum { NODE_EX_FAILED')]+node[x:node.index('\n}\n',node.index('static int node_full_unheld_locked('))+3]+node[q:node.index('\n}',q)+3]+checkout # the checkout's silent mark and cut
+checkout=node[h:node.index('enum { NODE_EX_FAILED')]+node[x:node.index('\n}\n',x)+3]+node[q:node.index('\n}',q)+3]+checkout # the checkout's silent mark and cut
 ci=node.index('static void cv_init_monotonic(');checkout=node[ci:node.index('\n}',ci)+3]+checkout # conn_cv as the product builds it
 stubs=r'''
 struct efs_client g_client;

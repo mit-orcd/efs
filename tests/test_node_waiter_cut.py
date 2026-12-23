@@ -333,7 +333,9 @@ int main(int argc,char **argv){
  if(!strcmp(which,"full_flush")){
   /* K387: while the member takes no new conn, only a failed conn is closed and the reap leaves one. */
   struct efs_conn *c[3];
-  #define THREE() do{for(int i=0;i<3;i++){c[i]=calloc(1,sizeof(*c[i]));c[i]->last_ok_ms=1;g_client.conn[0][i]=c[i];g_client.conn_busy[0][i]=0;}destroyed=0;}while(0)
+  /* static: a destroyed conn is only counted here, so nothing frees it */
+  static struct efs_conn slot3[64];static int used3;
+  #define THREE() do{for(int i=0;i<3;i++){assert(used3<64);c[i]=&slot3[used3++];c[i]->last_ok_ms=1;g_client.conn[0][i]=c[i];g_client.conn_busy[0][i]=0;}destroyed=0;}while(0)
   #define HELD() (!!g_client.conn[0][0]+!!g_client.conn[0][1]+!!g_client.conn[0][2])
   g_client.node_noaccept[0]=2;                                                    /* at its cap */
   THREE();g_client.conn_busy[0][2]=1;efs_client_conn_drop(3,c[2]);assert(destroyed==1&&HELD()==2);
