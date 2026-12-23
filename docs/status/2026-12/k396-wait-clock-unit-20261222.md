@@ -8,11 +8,25 @@ The sections below record the reproducers as first run, red on devel 0ccae8d46, 
 
 ## The `fsync()`/`close()` room wait (append.c, `append_flush_room_run`)
 
-`python3 tests/test_k396_flush_room.py`: the real flush room loop over the real `bufpool.c` and `progress.c`, fake clock, publish pass stubbed. Before the fix the upload after a room granted at 21 s was cut at 31 s. Now the first buffer after a granted wait counts as progress, at most once between two publishes of the call (the first PUT acknowledgement on any thread joined to the call's record, or a returned record). Uploads refused for ever still end (31 s with rooms every 5 s). Not shown on a mount. Not covered: an acknowledgement or commit on a thread that did not join the call's record (the background reporter) does not re-arm it, so the wait can end sooner there.
+`python3 tests/test_k396_flush_room.py`: the real flush room loop over the real `bufpool.c` and `progress.c`, fake clock, publish pass stubbed. Before the fix the upload after a room granted at 21 s was cut at 31 s. Now the first buffer after a granted wait counts as progress, at most once between two publishes of the call (the first PUT acknowledgement on any thread joined to the call's record, or a returned record). Uploads refused for ever still end (31 s with rooms every 5 s). Not covered: an acknowledgement or commit on a thread that did not join the call's record (the background reporter) does not re-arm it, so the wait can end sooner there.
 
 When that flush ends without progress the caller sees, by source and not run: `write()` `EIO` (`ENOSPC` if the store is full), `write()` with `O_NONBLOCK` `EAGAIN`, `fsync()` and `close()` `EIO`, and `truncate()`, `ftruncate()`, `fallocate()` or `utimensat()` setting mtime `EBUSY`. The last group differs from Linux (D180) and is not fixed here.
 
 Host run, PASS (2026-12-22): head 9deeeae83a7e against devel b2385a447b7b on fcstor005 and fcstor006 (x86_64, RHEL 9.8, private libfuse 3.18.3, no mount), trees from `git archive`, run directories under `/data1/04` as `TMPDIR` and `EFS_STORE_ROOT`. `EFS_TEST_JOBS=8 make -i test`, two alternating rounds, `scripts/test_compare.py`: no difference; head adds the two K396 units; 2 NOTRUN on both (`test_cluster_stop.py`, `test_rdma_memcheck.py`). `EFS_SAN_ONLY=<bufpool/progress entries> make tsan-check`: 37 of 38 PASS, `tsan_tsd_destructor` NOTRUN on both. `make asan-check` likewise: 43 of 43 PASS on both.
+
+### On a mount (2026-12-22, fcstor004, shared, x86_64, TCP loopback)
+
+PASS for the trace and for the fault cells. 3 members and one client, built `make EFS_FAULTS=1 efsd efs-fuse efs-mgmt`, `EFS_DCACHE_HARD_BYTES` 128 MiB, `EFS_DCACHE_DRAIN_BYTES` 32 MiB, `EFS_DCACHE_TRACE=1`, stores in `/data1/04/k396-room-<commit>`, mounts in `/tmp/efs/mounts/`. Head is `6f06c19fc453` plus the trace lines of branch `claude/k396-flush-room-trace` (commit `0b97ee9f426e`, not for merge); devel is `b2385a447b7b`. Command, per arm: `timeout -k 15 900 python3 scripts/evidence/k396/flush_room_mounted.py --tree TREE --out OUT --work /data1/NN/RUN --mount /tmp/efs/mounts/RUN --port-base 19100` (`TREE/.commit` holds the commit). Phases and checks are in the script's header. One run per arm.
+
+| Phase | Head and devel |
+|---|---|
+| `clean`, `pulse` (16 writers) | every call succeeds; no file differs after a remount |
+| `busy_fsync` (24 writers, 576 `fsync()`) | none fails |
+| `refused`, `room_refused` (every upload answers BUSY) | `write()`, `fsync()`, `close()` end `EIO` at 30 s; `room_refused` `fsync()` 30 s |
+
+Trace, head: the flush waiter (`flush=1`) is stamped 5 times and cleared 5 times, 4 of them by a PUT pool thread, around an `fsync()` that waited for room (33 passes) and succeeded. The same code also stamps `write()` admission waiters: 780 stamps, 780 clears, 517 by pool threads. Both arms returned 1 from the final unmount (cause not investigated; it was 0 in the runs without `busy_fsync`).
+
+Not shown: a refused upload inside a flush's room wait (`room_refused` and `refused` print no `flush-room-wait` line), so the bound for refused uploads rests on the unit.
 
 ## Invariant (D64, as the row states it)
 
