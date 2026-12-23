@@ -281,16 +281,17 @@ static int is_part(int fd)
     n = readlink(link, to, sizeof(to));
     return n > 5 && memcmp(to + n - 5, ".part", 5) == 0;
 }
-static void (*in_job_flush)(void);        /* case 6: runs inside the job's flush, which then fails */
+static int (*in_job_flush)(void);         /* runs inside the job's flush; nonzero: the flush fails */
 int __wrap_fsync(int fd)
 {
     if (in_job_flush && !on_pump && is_part(fd)) {
-        void (*hook)(void) = in_job_flush;
+        int (*hook)(void) = in_job_flush;
 
         in_job_flush = NULL;
-        hook();
-        errno = EIO;
-        return -1;
+        if (hook()) {
+            errno = EIO;
+            return -1;
+        }
     }
     if (flush_host && !on_pump && is_part(fd)) {
         pthread_mutex_t *mu[2] = {&flush_host->mu, &flush_host->snap_mu};
@@ -356,39 +357,150 @@ __attribute__((unused)) static void test_led_group_keeps_its_leader(void)
     }
 }
 
-/* K468: a new image while the job flushes the old one. */
+/* K468: the ways a job can be cancelled or fail between QUEUED and the end of its flush. */
 static struct fixture *late;
 
-static void new_image_during_flush(void)
+static ino_t image_ino(struct host_group *g)
+{
+    struct stat st;
+
+    CHECK(stat(g->import_path, &st) == 0, "the image is there");
+    return st.st_ino;
+}
+
+/* a cancel, then a new image at the same index, while the old job flushes */
+static int new_image_during_flush(void)
 {
     struct host_group *g = &late->h->g[0];
     struct stat before, after;
+    ino_t old;
 
     CHECK(stat(g->import_path, &before) == 0, "the image is there");
-    /* a leader's next image: refused before it opens anything */
+    /* a leader's next image, or a newer leader's after a step-down: refused before it opens anything */
     CHECK(host_snap_chunk(g, INCL + 1, 1, 0, late->img, 100, 0) == EFS_ERR_AGAIN, "refused while the job runs");
+    CHECK(host_snap_chunk(g, INCL, 2, 0, late->img, 100, 0) == EFS_ERR_AGAIN, "a newer leader's is too");
     CHECK(stat(g->import_path, &after) == 0 && after.st_ino == before.st_ino && after.st_size == before.st_size,
           "the image being imported is untouched");
-    /* only a direct caller can cancel a running job; the same index then reuses the path */
+    old = before.st_ino;
+    /* only a direct caller can cancel a running job; the old job still holds its file */
     snap_import_cancel(late->h, g);
     CHECK(send_chunk(late) == EFS_ERR_BUSY, "the same index is queued again");
+    CHECK(image_ino(g) != old, "the new image is another file");
+    return 1;                       /* and the old job's flush fails, late */
 }
 
 __attribute__((unused)) static void test_late_flush_failure_spares_the_new_image(void)
 {
     struct fixture f;
     struct host_group *g;
+    ino_t ino;
 
     fixture_make(&f);
     g = &f.h->g[0];
     CHECK(send_chunk(&f) == EFS_ERR_BUSY, "queued");
     late = &f;
     in_job_flush = new_image_during_flush;
-    host_snap_import_pass(f.h);     /* the old job: its flush fails late */
+    host_snap_import_pass(f.h);     /* the old job */
     CHECK(!in_job_flush, "the job flushes the image");
-    CHECK(g->import_state == SNAP_IMP_QUEUED, "the old job's failure is not the new image's");
-    CHECK(access(g->import_path, F_OK) == 0, "the old job leaves the new file's name");
+    CHECK(g->import_state == SNAP_IMP_QUEUED && g->import_fd1, "the old job's failure is not the new image's");
+    ino = image_ino(g);
+    host_snap_import_pass(f.h);
+    CHECK(g->import_state == SNAP_IMP_DONE && image_ino(g) == ino, "the new image keeps its file and opens");
     CHECK(drive(&f, 8) == EFS_OK && converged(&f), "the new image converges");
+    fixture_free(&f);
+}
+
+static int cancel_during_flush(void)
+{
+    snap_import_cancel(late->h, &late->h->g[0]);
+    return 0;
+}
+
+/* a cancel while QUEUED, and one during a flush that then succeeds */
+__attribute__((unused)) static void test_cancelled_job_writes_nothing(void)
+{
+    for (int during = 0; during < 2; during++) {
+        struct fixture f;
+        struct host_group *g;
+        char path[EFS_MAX_PATH];
+        int fd, opens;
+
+        fixture_make(&f);
+        g = &f.h->g[0];
+        CHECK(send_chunk(&f) == EFS_ERR_BUSY && g->import_fd1, "queued with the descriptor");
+        fd = g->import_fd1 - 1;
+        snprintf(path, sizeof(path), "%s", g->import_path);
+        opens = import_open_calls;
+        if (during) {
+            late = &f;
+            in_job_flush = cancel_during_flush;
+        } else {
+            snap_import_cancel(f.h, g);
+        }
+        host_snap_import_pass(f.h);
+        CHECK(!in_job_flush, "the hook ran");
+        CHECK(fcntl(fd, F_GETFD) == -1 && errno == EBADF, "the descriptor is closed");
+        CHECK(access(path, F_OK) == -1, "the name is gone");
+        CHECK(g->import_state == SNAP_IMP_IDLE && !g->import_failed &&
+              !__atomic_load_n(&g->import_block, __ATOMIC_ACQUIRE), "nothing is reported, applies run");
+        CHECK(import_open_calls == opens && !converged(&f), "nothing is read or written");
+        fixture_free(&f);
+    }
+}
+
+static int flush_fails(void) { return 1; }
+
+/* a current job's flush fails: FAIL with EIO before the store is touched; a later image starts at offset 0 */
+__attribute__((unused)) static void test_current_flush_failure_is_eio(void)
+{
+    for (int next = 0; next < 2; next++) {
+        struct fixture f;
+        struct host_group *g;
+        int opens;
+
+        fixture_make(&f);
+        g = &f.h->g[0];
+        CHECK(send_chunk(&f) == EFS_ERR_BUSY, "queued");
+        opens = import_open_calls;
+        in_job_flush = flush_fails;
+        host_snap_import_pass(f.h);
+        CHECK(g->import_state == SNAP_IMP_FAIL && g->import_rc == EFS_ERR_IO, "FAIL with EIO");
+        CHECK(import_open_calls == opens && !converged(&f) && !g->import_dirty, "the store is untouched");
+        if (!next) {
+            CHECK(send_chunk(&f) == EFS_ERR_IO, "the leader's retry gets the error");
+            pthread_mutex_lock(&f.h->mu);
+            CHECK(snap_import_failed(f.h, g), "the pump reports it");
+            pthread_mutex_unlock(&f.h->mu);
+            CHECK(g->import_state == SNAP_IMP_IDLE && access(g->import_path, F_OK) == -1, "cleared");
+            CHECK(send_chunk(&f) == EFS_ERR_BUSY, "sent again from offset 0");
+        } else {                    /* the next image arrives before the pump looks */
+            CHECK(host_snap_chunk(g, INCL + 1, 1, 0, f.img, (uint32_t)f.img_len, 1) == EFS_ERR_BUSY, "queued");
+        }
+        for (int i = 0; i < 8 && g->import_state != SNAP_IMP_IDLE; i++) {
+            host_snap_import_pass(f.h);
+            (void)host_snap_chunk(g, g->import_incl, 1, 0, f.img, (uint32_t)f.img_len, 1);
+        }
+        CHECK(converged(&f), "the next image converges");
+        fixture_free(&f);
+    }
+}
+
+/* stop: the import thread has left, so a queued image keeps its descriptor until the host closes it */
+__attribute__((unused)) static void test_stop_closes_a_queued_image(void)
+{
+    struct fixture f;
+    struct host_group *g;
+    int fd;
+
+    fixture_make(&f);
+    g = &f.h->g[0];
+    CHECK(send_chunk(&f) == EFS_ERR_BUSY && g->import_fd1, "queued");
+    fd = g->import_fd1 - 1;
+    f.h->gc_running = 0;
+    host_snap_import_pass(f.h);
+    CHECK(g->import_state == SNAP_IMP_QUEUED && fcntl(fd, F_GETFD) != -1, "not taken while stopping");
+    snap_import_close_fd(g);        /* server_raft_host_stop's call */
+    CHECK(fcntl(fd, F_GETFD) == -1 && errno == EBADF && !g->import_fd1, "closed");
     fixture_free(&f);
 }
 
@@ -400,6 +512,9 @@ int main(void)
 #ifndef main /* the pump test includes this file and wraps the raft calls a real group needs */
     test_led_group_keeps_its_leader();
     test_late_flush_failure_spares_the_new_image();
+    test_cancelled_job_writes_nothing();
+    test_current_flush_failure_is_eio();
+    test_stop_closes_a_queued_image();
 #endif
     printf("PASS snapshot import host path: failed importer discarded, last batch durable, cancel clears the block\n");
     return 0;
