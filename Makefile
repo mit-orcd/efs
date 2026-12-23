@@ -1472,7 +1472,7 @@ tests/test_group_view: tests/test_group_view.c src/server/group_view.c src/serve
 
 # Task V4: the real read-proof owner and group view through read_proof.h; the test defines the Raft core
 # getters, the six host functions and three library calls it takes, so no $(LIB).
-tests/test_read_proof: tests/test_read_proof.c tests/read_proof_wait_probe.h src/server/read_proof.c src/server/read_proof.h src/server/read_proof_impl.h src/server/read_proof_host.h src/server/read_index_pair_remote.h src/server/group_view.c src/server/group_view.h src/server/group_view_impl.h
+tests/test_read_proof: tests/test_read_proof.c tests/read_proof_wait_probe.h tests/k408_fake_clock.h include/efs/condclock.h src/server/read_proof.c src/server/read_proof.h src/server/read_proof_impl.h src/server/read_proof_host.h src/server/read_index_pair_remote.h src/server/group_view.c src/server/group_view.h src/server/group_view_impl.h
 	$(CC) $(CFLAGS) $(INCLUDES) -Isrc/server -include tests/read_proof_wait_probe.h -o $@ $< src/server/read_proof.c src/server/group_view.c $(LDFLAGS)
 
 tests/live/k201_committed_read: tests/live/k201_committed_read.c $(LIB)
@@ -1785,6 +1785,7 @@ $(COMMON_OBJS) $(SERVER_OBJS) $(CLIENT_OBJS) $(MGMT_OBJ) $(BENCH_CLIENT_OBJ) $(B
 
 
 src/server/raft_host.o: src/server/publication_session_fast.h src/server/status_batch.h
+src/common/request_receipt.o src/server/read_proof.o src/server/raft_host.o: include/efs/condclock.h
 # W155 request receipts (server table, client resolve, receipt query wire).
 src/common/request_receipt.o src/server/raft_host.o src/server/handler.o src/client/inode_rpc.o src/client/write.o: include/efs/request_receipt.h include/efs/protocol.h
 # Read-only pinned snapshot audit; isolated real-LSM fixtures only.

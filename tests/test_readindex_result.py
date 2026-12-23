@@ -15,6 +15,7 @@ a=gv.index('struct host_view {');view=gv[a:gv.index('\n};',a)+3]
 a=gv.index('struct host_read_floor {');floor=gv[a:gv.index('\n',a)]
 code=r'''
 #include "efs/raft.h"
+#include "efs/condclock.h"
 #include <pthread.h>
 #include <stdint.h>
 #include <time.h>

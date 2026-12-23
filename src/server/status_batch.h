@@ -10,6 +10,8 @@
  * single form. Two bits per ticket in the reply's salt, the count echoed in its index; a bit
  * pair nobody wrote reads as "retry", never "admitted". */
 
+#include "efs/condclock.h"
+
 #define STATUS_BATCH_OUT 2
 #define STATUS_RETRY 0u
 #define STATUS_ADMITTED 1u
@@ -91,9 +93,9 @@ static int host_status_forward(struct efs_raft_host *h, uint8_t group, const uin
         return rep->rc = EFS_ERR_INVAL;
     struct status_queue *q = &status_queues[group == EFS_RAFT_GROUP_SHARD2];
     struct status_wait me = {.ticket = cmd + 1, .rep = {.leader_hint = -1}};
-    pthread_cond_init(&me.cv, NULL);
+    efs_cond_init(&me.cv);
     struct timespec end;
-    host_deadline_us(&end, 1000L * efs_net_remaining_ms(HOST_READ_TRIES * HOST_TICK_US / 1000));
+    efs_cond_deadline_us(&end, 1000ull * efs_net_remaining_ms(HOST_READ_TRIES * HOST_TICK_US / 1000));
     pthread_mutex_lock(&q->mu);
     struct status_wait **at = &q->head;
     while (*at)
