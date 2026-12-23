@@ -37,8 +37,24 @@ static uint32_t pieces(const char *name, uint32_t n, int fail_first, int row_mis
     free(copy);
     return bad;
 }
+/* K274's start: half a chunk (lazy), then a disjoint piece whose load fails, which leaves a plain entry without a base. */
+static uint32_t lazy_then(uint32_t n) {
+    reset();
+    put(0, CS / 2, 1);
+    load_fails = 1;
+    for (uint32_t k = 0; k + 1 < n; k++) { put(CS / 2 + 100 + k * 1024, 1, (uint8_t)('a' + k)); load_fails = 0; }
+    uint8_t *copy; uint32_t len, end, off, m, bad = 0; uint64_t bg, seq; struct efs_chunk_entry obs; int have = 0;
+    assert(dcache_steal_dirty_budgeted(7, 0, &copy, &len, &bg, &seq, &end, &off, &m, &obs, &have) == 1);
+    for (uint32_t k = 0; k < CS; k++) bad += copy[k] != want[k];
+    printf("%-28s %2u ranges: %6u wrong bytes of %u, base %s\n", "lazy, then a failed load", n, bad, CS,
+           bg == EFS_CHUNK_BASE_UNCOND ? "UNCOND" : "merged");
+    free(copy);
+    return bad;
+}
 int main(void) {
     uint32_t bad = 0;
+    bad += lazy_then(32);
+    bad += lazy_then(33);
     (void)flush; (void)counts;
     bad += pieces("first load fails, control", 32, 1, 0);
     bad += pieces("first load fails", 33, 1, 0);
