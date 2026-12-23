@@ -5,7 +5,7 @@ Generated page: any source change that adds, renames or moves a diagnostic key m
 
 Look a log key or `rc` up here, then `graphify explain <Component>`. Scanned: every `.c` and `.h` under `src/` and `include/`; the calls `fprintf(stderr, "...")` and `efs_telemetry_log(level, "...")` (the other `*log*` functions take no literal key or are not diagnostics). A key is the leading `word-word` token of the literal, followed by a space or `:`. Recurring failures have a route that says what the line proves: [failure routes](failure-routes.md).
 
-Found: 159 diagnostic keys in 393 (key, function) rows, 36 error codes; 468 `fprintf(stderr` calls carry no key and are not listed.
+Found: 159 diagnostic keys in 394 (key, function) rows, 36 error codes; 468 `fprintf(stderr` calls carry no key and are not listed.
 
 ## Error codes
 
@@ -80,6 +80,7 @@ Found: 159 diagnostic keys in 393 (key, function) rows, 36 error codes; 468 `fpr
 | `degraded-mark` | `src/client/inode_rpc.c` | `efs_client_rpc_degraded_mark` | `client/inode_rpc` |
 | `efs-client` | `src/client/inode_rpc.c` | `efs_client_session_fence` | `client/inode_rpc` |
 | `efs-fuse` | `src/client/efs_fuse/main.c` | `drain_wait_say` | `client/efs_fuse.main` |
+| `efs-fuse` | `src/client/efs_fuse/main.c` | `efs_fuse_bootstrap_body` | `client/efs_fuse.main` |
 | `efs-fuse` | `src/client/efs_fuse/main.c` | `efs_fuse_destroy` | `client/efs_fuse.main` |
 | `efs-fuse` | `src/client/efs_fuse/main.c` | `efs_fuse_main_mt` | `client/efs_fuse.main` |
 | `efs-fuse` | `src/client/efs_fuse/main.c` | `efs_fuse_parse_cmdline` | `client/efs_fuse.main` |

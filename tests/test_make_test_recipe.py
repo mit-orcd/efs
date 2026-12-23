@@ -17,6 +17,7 @@ pass silently.
 """
 # Python tests the recipe does not run, each with its reason.
 NOT_WIRED = {
+    'tests/test_k484_mount_full.py': 'K484 mounted cell (three daemons behind a proxy each, FUSE, Linux): by hand with EFS_STORE_ROOT set; cases discovery declare full late hold full-daemon',
     'tests/test_k386_multi8_bound.py': 'K386 red-before of alpha 1.1 (D159): multi8 with its 8 s bound (four writers, or `two`), RED under load; by hand, the gate keeps test_k122_same_chunk.py multi8 without a time bound',
     'tests/test_k458_memo_stat.py': 'K458 mounted case, run by hand with two mounts',
     'tests/test_k42_busy_budget.py': 'K42 owed cell (one shard append cleanup held BUSY through the 20 s budget): three daemons and FUSE, EFS_FAULTS build, about 45 s; to be placed by budget later, by hand: make -j4 all tests/faults/efsd then EFS_STORE_ROOT=<run> TMPDIR=<run>/tmp python3 tests/test_k42_busy_budget.py',
