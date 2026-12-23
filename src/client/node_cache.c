@@ -4,6 +4,7 @@
 #include "efs/placement.h"
 #include "efs/protocol.h"
 #include "efs/network.h"
+#include "efs/busy_pace.h"
 #include "efs/rdma.h"
 #include "efs/member_view.h"
 #include <limits.h>
@@ -758,6 +759,28 @@ int efs_client_node_full_unheld(efs_node_id_t node_id)
     return unheld;
 }
 
+/* K387: the start's rule. One conn is held to every member that is not down, and the idle reap keeps it: a member
+ * that later reaches its connection limit still serves this mount. end_ms is on CLOCK_MONOTONIC. Returns 0, or the
+ * id of the first member that gave none by then. */
+efs_node_id_t efs_client_hold_members(uint64_t end_ms)
+{
+    uint32_t n = __atomic_load_n(&g_client.node_count, __ATOMIC_ACQUIRE);
+    for (uint32_t i = 0; i < n; i++) {
+        efs_node_id_t id = g_client.nodes[i].id;
+        for (unsigned attempt = 0; !efs_client_node_is_down(id); attempt++) {
+            struct efs_conn *conn = efs_client_conn_get(id);
+            if (conn) {
+                efs_client_conn_release(id, conn);
+                break;
+            }
+            if ((uint64_t)monotonic_ms() >= end_ms)
+                return id;
+            usleep(EFS_BUSY_PACE_MS(attempt) * 1000u);
+        }
+    }
+    return 0;
+}
+
 /* One real exchange with a peer: connect and have the protocol declaration
  * answered, the proof a checkout needs. A stopped process's kernel accepts
  * TCP and answers nothing, so a bare connect proves nothing. Bounded by the
@@ -1119,10 +1142,7 @@ dial: ;
                         silent = !redial && (cut || (!caller_bound && efs_net_remaining_ms(INT_MAX) == 0 &&
                                                      !node_reply_queued(fd)));
                         whole = silent && !cut && !waited;
-                        char byte;
-                        ssize_t peeked = drc == EFS_ERR_NET && !cut && !silent ?
-                                         recv(fd, &byte, 1, MSG_PEEK | MSG_DONTWAIT) : 1;
-                        closed = peeked == 0 || (peeked < 0 && errno == ECONNRESET);
+                        closed = drc == EFS_ERR_NET && !cut && !silent && efs_fd_closed_unanswered(fd);
                         static int warned;
                         if (!cut && !closed && __sync_fetch_and_add(&warned, 1) < 5)
                             fprintf(stderr, "efs-fuse: node %u %s the protocol %u declaration (rc=%d)%s\n",

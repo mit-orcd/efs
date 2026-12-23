@@ -27,6 +27,9 @@ walk = src[src.index("/* First live voter of the shard's group, not `skip`"):
            src.index('static struct efs_conn *rpc_owner_conn_shard(')]
 hint = src[src.index('static struct efs_conn *rpc_owner_conn_shard('):
            src.index('static int rpc_writer_retry_pause(unsigned attempt);')]
+nc = (root / 'src/client/node_cache.c').read_text()
+a = nc.index('efs_node_id_t efs_client_hold_members(')
+hold = nc[a:nc.index('\n}\n', a) + 3]
 paced = fn('static struct efs_conn *rpc_paced_conn(') if 'static struct efs_conn *rpc_paced_conn(' in src else ''
 
 code = r'''
@@ -43,7 +46,9 @@ code = r'''
 #include <unistd.h>
 struct efs_conn { unsigned node; };
 static struct efs_conn conns[8];
-static struct { uint32_t node_count; } g_client;
+static struct { uint32_t node_count; struct { efs_node_id_t id; } nodes[3]; } g_client;
+static int down[8];
+static unsigned released;
 static struct efs_meta_read_routes g_read_routes = {.mu = PTHREAD_MUTEX_INITIALIZER};
 static uint64_t now = 1000, full_until[8];
 static int closes[8], head_model;
@@ -55,7 +60,8 @@ static int fake_sleep(unsigned us) { now += us / 1000; pauses++; return 0; }
 uint64_t efs_wait_now_ms(void) { return now; }
 uint64_t efs_client_rpc_deadline_ms(void) { return 0; }
 int efs_client_rpc_past_deadline(void) { return 0; }
-static int efs_client_node_is_down(efs_node_id_t n) { (void)n; return 0; }
+static int efs_client_node_is_down(efs_node_id_t n) { return down[n]; }
+static int64_t monotonic_ms(void) { return (int64_t)now; }
 static __attribute__((unused)) int full_unheld_model(efs_node_id_t n) { return head_model && now < full_until[n]; }
 #define efs_client_node_full_unheld full_unheld_model
 static struct efs_conn *efs_client_conn_get(efs_node_id_t n)
@@ -67,7 +73,7 @@ static struct efs_conn *efs_client_conn_get(efs_node_id_t n)
     return &conns[n];
 }
 static void efs_client_conn_drop(efs_node_id_t n, struct efs_conn *c) { (void)n; (void)c; }
-static void efs_client_conn_release(efs_node_id_t n, struct efs_conn *c) { (void)n; (void)c; }
+static void efs_client_conn_release(efs_node_id_t n, struct efs_conn *c) { (void)n; (void)c; released++; }
 static void efs_client_conn_await_reply(efs_node_id_t n, struct efs_conn *c) { (void)n; (void)c; }
 static void efs_client_node_note_fail(efs_node_id_t n) { (void)n; }
 static efs_node_id_t rpc_leader_of(uint8_t g) { return (efs_node_id_t)g_group_leader[g >> 1]; }
@@ -122,7 +128,7 @@ int efs_conn_recv_msg(struct efs_conn *c, uint8_t *type, void **payload, uint32_
 static int rpc_writer_retry_pause(unsigned attempt);
 ''' + fn('static void rpc_forget_leader(') + fn('static void rpc_retry_peer(') + fn('static int rpc_hintless_refused(') \
     + fn('static int rpc_writer_retry_pause(', 1) + paced + fn('int efs_client_rpc_readdir_cur(') \
-    + fn('int efs_client_rpc_writer_view(') + fn('static int delegation_query(') + r'''
+    + fn('int efs_client_rpc_writer_view(') + fn('static int delegation_query(') + hold + r'''
 static void arm(void) { memset(full_until, 0, sizeof(full_until)); for (int i = 1; i <= 3; i++) closes[i] = 1; dials = pauses = 0; now = 1000; }
 int main(void)
 {
@@ -211,6 +217,24 @@ int main(void)
         printf("K387 watcher, %s: asked %u %u %u, %u exchanges\n", dq[t].what, got[0], got[1], got[2], asked - before);
         if (got[0] != dq[t].q1 || got[1] != dq[t].q2 || got[2] != dq[t].q3 || asked - before != 3) bad++;
     }
+    /* The start's rule: a conn to every member that is not down, asked again while one refuses. */
+    for (int i = 0; i < 3; i++) g_client.nodes[i].id = (efs_node_id_t)(i + 1);
+    static const struct { const char *what; int c2, down3; unsigned want, rel; } st[] = {
+        {"all accept", 0, 0, 0, 3}, {"member 2 closes two dials", 2, 0, 0, 3},
+        {"member 2 closes every dial", 1000, 0, 2, 1}, {"member 3 is down", 0, 1, 0, 2},
+    };
+    for (unsigned t = 0; t < sizeof(st) / sizeof(st[0]); t++) {
+        memset(closes, 0, sizeof(closes));
+        memset(full_until, 0, sizeof(full_until));
+        closes[2] = st[t].c2, down[3] = st[t].down3, released = 0;
+        uint64_t s0 = now;
+        unsigned got = (unsigned)efs_client_hold_members(now + 35000);
+        printf("K387 start, %s: returns %u, %u held, after %llu ms\n", st[t].what, got, released,
+               (unsigned long long)(now - s0));
+        if (got != st[t].want || released != st[t].rel || (got && now - s0 < 35000)) bad++;
+    }
+    memset(closes, 0, sizeof(closes));
+    down[3] = 0;
     /* A wrongly noted member that refuses: one refused exchange, then the member it names. */
     g_group_leader[efs_raft_shard_group(0) >> 1] = 3;
     names[2] = 1, names[3] = 1, refuses[3] = 1;
