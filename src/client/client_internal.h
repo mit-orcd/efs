@@ -63,6 +63,13 @@ void efs_buf_pressure_scratch(int published);
  * status. Outside the scope a budget refusal remains NOMEM. */
 #define EFS_ERR_DRAIN_BUDGET (-1000)
 void *efs_buf_alloc_result(uint32_t len, int *rc);
+void *efs_buf_record_alloc(uint32_t len);
+void efs_buf_record_free(void *p, uint32_t len);
+/* A write() waits for its write-back job holding its reservation: the thread that stores the job's bytes spends it
+ * (K474), so a full pool cannot refuse them. borrow() returns what the thread had, to be borrowed back. */
+struct buf_credit;
+struct buf_credit *efs_buf_credit_self(void);
+struct buf_credit *efs_buf_credit_borrow(struct buf_credit *credit);
 int efs_buf_pressure_alloc_active(void);
 int efs_buf_pressure_alloc_scope(int active); /* returns previous thread scope */
 void efs_buf_pressure_watch(struct efs_qlock *stripe, int watch);
@@ -939,7 +946,8 @@ void efs_dcache_take_back(efs_ino_t ino, uint32_t first, uint32_t end);
 int efs_dcache_taken_back_pending(efs_ino_t ino, uint32_t first, uint32_t end);
 /* Patch a cached chunk, loading it (rdcache / servers / zeros) on miss.
  * 0 = cached (size updated if the write grew the file), -1 = cannot cache.
- * -EAGAIN = acceptance gate expired before any byte was accepted. */
+ * -EAGAIN = acceptance gate expired before any byte was accepted. -ENOMEM = no memory for the first chunk's record,
+ * nothing changed; a positive count = no memory for a later chunk's, that many bytes are stored. */
 int efs_dcache_try_patch(efs_ino_t ino, uint64_t offset, uint32_t len,
                          const uint8_t *src);
 /* Staged D25 binding: only a clean existing body may acquire a FileID/epoch.

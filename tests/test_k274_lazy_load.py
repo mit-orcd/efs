@@ -33,6 +33,10 @@ def fn(s, name):
     return s[m.start():s.index('\n}', m.end()) + 2]
 
 
+OWN = ('dcache_run', 'dcache_own_mark', 'dcache_one_run', 'dcache_overlay_own', 'dcache_own_new', 'dcache_own_unused',
+       'dcache_own_drop', 'dcache_own_give')
+
+
 def program(s):
     a = s.index('struct dcache_ent {')
     entry = s[a:s.index('\n};', a) + 3]
@@ -47,6 +51,7 @@ def program(s):
 #include "efs/wb_recovery.h"
 #include "efs/put_ticket.h"
 #include <assert.h>
+#include <errno.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -55,7 +60,7 @@ def program(s):
 #define CS (128*1024)
 #define DCACHE_NR 32
 #define DTRACE(...) ((void)0)
-''' + ('#define HAVE_LAZY 1\n#define IS_LAZY(e) ((e)->lazy)\n' if 'dcache_lazy_open' in s else '#define IS_LAZY(e) 0\n') + r'''
+''' + ''.join(l + '\n' for l in s.split('\n') if l.startswith('#define DCACHE_OWN_')) + ('#define HAVE_OWN 1\n' if 'dcache_run(' in s else '') + ('#define HAVE_LAZY 1\n#define IS_LAZY(e) ((e)->lazy)\n' if 'dcache_lazy_open' in s else '#define IS_LAZY(e) 0\n') + r'''
 #define BASE_STEP(rc, call) do { (rc) = (call); } while (0)
 ''' + entry + '\n' + init + r'''
 struct put_id { uint64_t gen; };
@@ -77,6 +82,19 @@ static uint64_t dcache_seq_now(void) { return ++seqn; }
 static void dcache_set_dirty(struct dcache_ent *e, uint32_t s) { (void)s; e->dirty = 1; }
 static void dcache_dirty_unlink(struct dcache_ent *e, uint32_t s) { (void)s; (void)e; }
 static void dcache_note_dirty_bytes(int64_t n) { (void)n; }
+static int own_refused;
+void *efs_buf_record_alloc(uint32_t n) { return own_refused ? NULL : calloc(1, n); }
+void efs_buf_record_free(void *p, uint32_t n) { (void)n; free(p); }
+''' + ''.join(fn(s, n) + '\n' for n in OWN if 'dcache_run(' in s) + r'''
+#ifdef HAVE_OWN
+/* The record seen as ranges: how many runs, and the first one's length. */
+static uint32_t nruns(const struct dcache_ent *e) {
+    uint32_t a, n, k = 0; for (uint32_t pos = 0; dcache_run(e->own, e->len, pos, &a, &n); pos = a + n) k++; return k; }
+static uint32_t run0(const struct dcache_ent *e) { uint32_t a, n; return dcache_run(e->own, e->len, 0, &a, &n) ? n : 0; }
+#else
+static uint32_t nruns(const struct dcache_ent *e) { return e->nrange; }
+static uint32_t run0(const struct dcache_ent *e) { return e->rlen[0]; }
+#endif
 static void dcache_pin_add(struct dcache_ent *e) { e->pin_held = 1; }
 static void dcache_pin_release(struct dcache_ent *e) { e->pin_held = 0; }
 static int dcache_trace_on(void) { return 0; }
@@ -145,6 +163,9 @@ static uint8_t want[CS];
 static void reset(void) {
     struct dcache_ent *e = &g_dcache.e[0];
     free(e->data);
+#ifdef HAVE_OWN
+    efs_buf_record_free(e->own, DCACHE_OWN_BYTES);
+#endif
     memset(e, 0, sizeof(*e));
     loads = reads = pulls = no_row = no_local = rd_hit = load_fails = sent_n = 0;
     lost = UINT64_MAX; server_gen = 7;
@@ -180,7 +201,7 @@ int main(void) {
     struct dcache_ent *e = &g_dcache.e[0];
     /* two halves, in order and reversed, and the split of a 1 MiB write from an unaligned buffer: nothing is read */
     reset(); put(0, HALF, 1); put(HALF, HALF, 2);
-    assert(e->have_base && !IS_LAZY(e) && e->nrange == 1 && e->base_gen != EFS_CHUNK_BASE_UNCOND);
+    assert(e->have_base && !IS_LAZY(e) && nruns(e) == 1 && e->base_gen != EFS_CHUNK_BASE_UNCOND);
     flush("halves", 1); counts("halves", 0, 0);
     reset(); put(HALF, HALF, 1); put(0, HALF, 2); flush("reversed halves", 1); counts("reversed halves", 0, 0);
     reset(); put(0, CS - 16, 1); put(CS - 16, 16, 2);
@@ -189,7 +210,7 @@ int main(void) {
     reset(); put(0, CS - 16, 1); put(CS - 16, 8, 2); put(CS - 8, 8, 3); flush("split in three", 1); counts("split in three", 0, 0);
     /* a gap never filled: the rest of the chunk is read, once, at flush */
     reset(); put(0, HALF, 1);
-    assert(!e->have_base && IS_LAZY(e) && e->nrange == 1);
+    assert(!e->have_base && IS_LAZY(e) && nruns(e) == 1);
     flush("gap", 1); counts("gap", 0, 1);
     /* the gap is read through the members and overlaid with the entry's range (no cached base to serve it) */
     reset(); put(0, HALF, 1);
@@ -215,12 +236,12 @@ int main(void) {
     /* a disjoint second piece: the base is read and folded under the first range; 40 more disjoint bytes never
      * collapse the entry to UNCOND with zeros in the gaps */
     reset(); put(0, HALF, 1); put(HALF + 100, 1, 2); counts("disjoint", 1, 0);
-    assert(e->have_base && !IS_LAZY(e) && e->base_gen == 7 && e->nrange == 2);
+    assert(e->have_base && !IS_LAZY(e) && e->base_gen == 7 && nruns(e) == 2);
     for (uint32_t k = 0; k < 40; k++) put(HALF + 1000 + k * 200, 1, (uint8_t)(3 + k));
-    flush("disjoint, 40 more", 1); counts("disjoint, 40 more", 1, 0); /* the ninth range collapses to UNCOND, as with a load: it sends the base read earlier */
-    assert(e->base_gen == EFS_CHUNK_BASE_UNCOND);
+    assert(nruns(e) == 42 && e->base_gen == 7); /* K474: no number of pieces collapses the record */
+    flush("disjoint, 40 more", 1); counts("disjoint, 40 more", 1, 1);
     /* a second piece that touches the first keeps it lazy; a disjoint tiny write on top of that reads the base */
-    reset(); put(0, HALF, 1); put(HALF, HALF / 2, 2); assert(IS_LAZY(e) && e->nrange == 1 && !e->have_base);
+    reset(); put(0, HALF, 1); put(HALF, HALF / 2, 2); assert(IS_LAZY(e) && nruns(e) == 1 && !e->have_base);
     put(CS - 3, 3, 3); counts("touching then disjoint", 1, 0); assert(e->have_base);
     flush("touching then disjoint", 1);
     /* the entry refuses a deferred disjoint piece itself: nothing is stored, nothing changes */
@@ -228,9 +249,13 @@ int main(void) {
     {
         uint8_t *chunk = malloc(CS); memset(chunk, 0, CS);
 #ifdef HAVE_LAZY
-        struct dcache_init in = { 0, 7, 0, HALF + 10, 4096, 1 };
+        struct dcache_init in = { 0, 7, 0, HALF + 10, 4096, 1
+#ifdef HAVE_OWN
+            , NULL
+#endif
+        };
         assert(dcache_merge_owned(7, 0, HALF + 10, src, 4096, chunk, CS, &in) == 2);
-        assert(IS_LAZY(e) && !e->have_base && e->nrange == 1 && e->rlen[0] == HALF);
+        assert(IS_LAZY(e) && !e->have_base && nruns(e) == 1 && run0(e) == HALF);
 #endif
         free(chunk);
     }
@@ -238,7 +263,7 @@ int main(void) {
     reset(); put(0, HALF, 1); load_fails = 1;
     { uint32_t o = HALF + 100; for (uint32_t k = 0; k < 4; k++) src[k] = 9; memcpy(want + o, src, 4);
       assert(dcache_load_and_patch(7, 0, o, src, 4, CS) == 0); }
-    assert(!e->have_base && !IS_LAZY(e) && e->nrange == 2);
+    assert(!e->have_base && !IS_LAZY(e) && nruns(e) == 2);
     /* a range cut at a lost byte (K217): the cut leaves it short of the chunk, so the flush reads */
     reset(); put(0, HALF, 1); put(HALF, HALF, 2);
     lost = CS - 100; memset(want + CS - 100, 'B', 100);
@@ -265,8 +290,8 @@ MUTANTS = [
      '&& 0) {\n        pthread_mutex_unlock(mu);\n        return -1;', 1),
     ('lazy needs no end of the chunk', ' && (!off || off + len == cs))\n            lazy = 1;', ')\n            lazy = 1;', 1),
     ('lazy for any size', '(uint64_t)len * 2 >= cs && ', '', 1),
-    ('never settled to a whole chunk', 'if (dcache_lazy_open(e) && e->nrange == 1 && !e->roff[0] && e->rlen[0] == e->len) {',
-     'if (0) {', 1),
+    ('never settled to a whole chunk', 'if (dcache_lazy_open(e) && dcache_one_run(e->own, e->len, &a, &n) && !a && n == e->len) {',
+     'if (dcache_lazy_open(e) && dcache_one_run(e->own, e->len, &a, &n) && !a && n > e->len) {', 1),
     ('base not folded under the first range', 'if (in && in->have_base) {\n                /* The base as read',
      'if (0) {\n                /* The base as read', 1),
     ('lazy flag never set', 'e->lazy = !in->have_base && in->lazy;', 'e->lazy = 0;', 1),

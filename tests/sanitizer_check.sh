@@ -201,6 +201,13 @@ k171_report_wait|tests/test_k171_report_wait.py
 k257_rolling_flush|tests/test_k257_rolling_flush.py
 k274_skip_flush_read|tests/test_k274_skip_flush_read.py
 k274_lazy_load|tests/test_k274_lazy_load.py
+# K474: the own-byte record; the bound unit runs one write()'s workers against the real pool at once.
+k474_uncond_rule|tests/test_k474_uncond_rule.py
+k474_base_lost_unit|tests/test_k474_base_lost_unit.py
+k474_race_unit|tests/test_k474_race_unit.py
+k474_model_unit|tests/test_k474_model_unit.py
+k474_nomem_unit|tests/test_k474_nomem_unit.py
+k474_bound_unit|tests/test_k474_bound_unit.py
 k171_setattr_wait|tests/test_k171_setattr_wait.py
 k410_setattr_busy|tests/test_k410_setattr_busy.py
 k165_report_wait|tests/test_k165_report_wait.py
@@ -383,6 +390,13 @@ k171_report_wait|tests/test_k171_report_wait.py
 k257_rolling_flush|tests/test_k257_rolling_flush.py
 k274_skip_flush_read|tests/test_k274_skip_flush_read.py
 k274_lazy_load|tests/test_k274_lazy_load.py
+# K474: the own-byte record; the bound unit runs one write()'s workers against the real pool at once.
+k474_uncond_rule|tests/test_k474_uncond_rule.py
+k474_base_lost_unit|tests/test_k474_base_lost_unit.py
+k474_race_unit|tests/test_k474_race_unit.py
+k474_model_unit|tests/test_k474_model_unit.py
+k474_nomem_unit|tests/test_k474_nomem_unit.py
+k474_bound_unit|tests/test_k474_bound_unit.py
 k171_setattr_wait|tests/test_k171_setattr_wait.py
 k410_setattr_busy|tests/test_k410_setattr_busy.py
 k165_report_wait|tests/test_k165_report_wait.py
