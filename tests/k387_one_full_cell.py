@@ -11,7 +11,10 @@ mount. The cold arm also prints member 2's listen queue during the mount (ss) an
 ARM two: members 2 AND 3 full, the mount started after that so it holds no connection to either; 4 writers,
 one write+fsync each. EXPECT EIO from fsync(), not before 30 s: one fragment cannot be published (quorum 2),
 and both refusals are "busy", so only the 30 s progress bound may end the call (attempts end at their own
-boundary, so up to 45 s). ARM two-free: the same, member 3 freed 10 s into the calls. EXPECT fsync() 0."""
+boundary, so up to 45 s). ARM two-free: the same, member 3 freed 10 s into the calls. EXPECT fsync() 0.
+ARM kill (K465's cell, a measurement): three mounts that already hold connections, then member 1 (both metadata
+leaders) is filled. On mount mv, K387_KILLERS processes (64) in stat()/open()/open(O_CREAT) are kill -9ed every
+0.2 s; all three mounts run the writers. Printed: the others' failed calls, later mounts, connections held, node lines."""
 import collections, errno, os, re, resource, socket, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 
@@ -19,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import k33_daemons as k  # noqa: E402
 
 ARM = sys.argv[1]
-assert ARM in ('warm', 'cold', 'two', 'two-free'), ARM
+assert ARM in ('warm', 'cold', 'two', 'two-free', 'kill'), ARM
 WATCH, WRITERS, FULL = int(os.environ.get('K387_WATCH', '60')), 6, 2
 SETTLE = float(os.environ.get('K387_SETTLE', '0'))
 work = Path(tempfile.mkdtemp(prefix='efs-k387one-', dir=os.environ.get('TMPDIR')))
@@ -62,7 +65,8 @@ def keep_full(port, held, full_stop):
             held.append(s)
 
 
-def writer(m, t, until):
+def writer(m, t, until, out=None):
+    out = ops if out is None else out
     n = 0
     while not stop.is_set() and time.monotonic() < until:
         n += 1
@@ -81,7 +85,7 @@ def writer(m, t, until):
                     os.close(f)
             except OSError as e:
                 err = e.errno
-            ops.append((name, err, time.monotonic() - t0))
+            out.append((name, err, time.monotonic() - t0))
             if err:
                 break
         if fd is not None:
@@ -201,6 +205,102 @@ def two():
     print(f'K387TWO {ARM}: PASS', flush=True)
 
 
+KILLER = r'''
+import os, signal, sys, time
+root, n, end = sys.argv[1], int(sys.argv[2]), time.monotonic() + float(sys.argv[3])
+def loop(i):
+    c = 0
+    while True:
+        c += 1
+        try:
+            if i % 3 == 0:
+                os.stat(f'{root}/absent-{os.getpid()}-{c}')
+            elif i % 3 == 1:
+                os.close(os.open(f'{root}/seed', os.O_RDONLY))
+            else:
+                os.close(os.open(f'{root}/k-{os.getpid()}-{c}', os.O_CREAT | os.O_WRONLY, 0o644))
+        except OSError:
+            pass
+killed, slowest = 0, 0.0
+while time.monotonic() < end:
+    kids = []
+    for i in range(n):
+        p = os.fork()
+        if not p:
+            loop(i)
+        kids.append(p)
+    time.sleep(0.2)
+    t0 = time.monotonic()
+    for p in kids:
+        os.kill(p, signal.SIGKILL)
+    for p in kids:
+        os.waitpid(p, 0)
+    killed, slowest = killed + n, max(slowest, time.monotonic() - t0)
+print(f'killed {killed}, slowest wait for a killed batch {slowest:.1f} s')
+'''
+
+
+def kill_cell():
+    mounts = {x: k.Mount(c, 1, x, env=env) for x in ('mv', 'm2', 'm3')}
+    extra, got, victim = [], {x: [] for x in ('mv', 'm2', 'm3')}, None  # mv: writers that are not killed
+    try:
+        with open(f'{mounts["mv"].path}/seed', 'w'):
+            pass
+
+        def load(seconds, out):
+            ths = [threading.Thread(target=writer, daemon=True,
+                                    args=(mounts[x], 100 * j + t, time.monotonic() + seconds, out[x]))
+                   for j, x in enumerate(out) for t in range(WRITERS)]
+            [t.start() for t in ths]
+            return ths
+
+        for t in load(3, {x: [] for x in mounts}):
+            t.join(60)
+        fill(1)
+        print(f'K387KILL held after the fill: {[(x, held_by_mount(v)) for x, v in mounts.items()]}', flush=True)
+        before = {x: len(v.text()) for x, v in mounts.items()}
+        victim = subprocess.Popen([sys.executable, '-c', KILLER, str(mounts['mv'].path),
+                                   os.environ.get('K387_KILLERS', '64'), str(WATCH)], stdout=subprocess.PIPE, text=True)
+        ths = load(WATCH, got)
+        for step in (1, 2, 3):
+            time.sleep(WATCH / 4)
+            print(f'K387KILL held at +{step * WATCH // 4} s: {[(x, held_by_mount(v)) for x, v in mounts.items()]}', flush=True)
+            t0 = time.monotonic()
+            try:
+                extra.append(k.Mount(c, 2, f'late{step}', env=env))  # seed 2: member 1 is full
+                print(f'K387KILL late mount {step}: ok after {time.monotonic() - t0:.1f} s', flush=True)
+            except Exception as e:
+                print(f'K387KILL late mount {step}: REFUSED after {time.monotonic() - t0:.1f} s: {str(e)[:200]}', flush=True)
+        [t.join(WATCH + 120) for t in ths]
+        try:
+            print(f'K387KILL victim: {victim.communicate(timeout=120)[0].strip()}', flush=True)
+        except subprocess.TimeoutExpired:
+            print('K387KILL victim: a killed batch did not exit within 120 s', flush=True)
+        for x, out in got.items():
+            bad = collections.Counter(f'{n} {errno.errorcode.get(e, e)}' for n, e, _ in out if e)
+            print(f'K387KILL {x}: {sum(n == "fsync" for n, _, _ in out)} fsync(), slowest call '
+                  f'{max((s for _, _, s in out), default=0):.1f} s (by call: '
+                  f'{ {k: round(max(s for n, _, s in out if n == k), 1) for k in sorted({n for n, _, _ in out})} }), failed {dict(bad)}, unfinished writers '
+                  f'{sum(t.is_alive() for t in ths)}', flush=True)
+        for x, v in mounts.items():
+            text = v.text()[before[x]:]
+            print(f'K387KILL {x} log: ' + ', '.join(
+                f'{name} {len(re.findall(pat, text))}' for name, pat in (
+                    ('node-full', r'node-full: '), ('node-full-ended', r'node-full-ended'), ('marked down', r'(?<!not )marked down'),
+                    ('no quorum', r'peers live|no quorum'), ('degraded', r'degraded acknowledgement'))), flush=True)
+    finally:
+        if victim and victim.poll() is None:
+            victim.kill()
+        stop.set()
+        for i in list(filled):
+            free(i)
+        for v in extra + list(mounts.values()):
+            try:
+                v.close()
+            except Exception as e:
+                print('close failed', e)
+
+
 m = None
 try:
     for i in (1, 2, 3):
@@ -209,6 +309,9 @@ try:
     k.place_leaders(c, 1)
     if ARM.startswith('two'):
         two()
+        sys.exit(0)
+    if ARM == 'kill':
+        kill_cell()
         sys.exit(0)
     if ARM == 'warm':
         m = k.Mount(c, 1, 'm1', env=env)
