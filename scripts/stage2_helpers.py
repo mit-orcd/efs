@@ -183,7 +183,9 @@ def recv_frame(s):
 
 
 def hello(version, magic=b'EFSP'):
-    return magic + struct.pack('<IQ', version, 0)
+    # An admin tool mounted no cluster and says so (EFS_HELLO_F_ADMIN, 2), as efs-mgmt does; K398 refuses a
+    # dialer that names neither.
+    return magic + struct.pack('<IQQ', version, 2, 0)
 
 
 def connect(ep, timeout):

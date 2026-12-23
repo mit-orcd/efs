@@ -31,6 +31,7 @@ static int count(void *ctx,const uint8_t *key,uint32_t len,const uint8_t *value,
 }
 int main(int argc,char **argv)
 {
+    efs_declare_admin();
  if(argc==4 && !strcmp(argv[1],"inspect")) {
   struct efs_kv *kv=efs_kv_lsm_open(argv[2],NULL);assert(kv);
   efs_ino_t ino=strtoull(argv[3],NULL,10);unsigned open=0;uint64_t wm=0,frontier=0;

@@ -234,7 +234,9 @@ static void *conn_thread(void *arg)
             break;
         if (type == EFS_MSG_CLIENT_HELLO) {
             struct efs_msg_client_hello_reply r = {efs_client_hello_check(p, len),
-                                                   EFS_PROTOCOL_VERSION};
+                                                   EFS_PROTOCOL_VERSION, 0};
+            if (r.rc == EFS_OK) /* the declaration check passes: these cases judge the record */
+                r.cluster = ((const struct efs_msg_client_hello *)p)->cluster;
             efs_send_msg(fd, EFS_MSG_CLIENT_HELLO_REPLY, &r, sizeof(r));
         } else if (type == EFS_MSG_MEMBERSHIP_READ) {
             struct efs_msg_membership_reply r;

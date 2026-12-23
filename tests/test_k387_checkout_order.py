@@ -88,6 +88,7 @@ static int64_t report_clock_ms(void){return monotonic_ms();}
 static int node_refused[EFS_MAX_NODES];static uint32_t probe_verdicts[EFS_MAX_NODES]; /* K387 */
 #define EFS_NODE_ADMISSION_MS 5000
 static void node_probe_maybe_start(int idx,int64_t now){(void)idx;(void)now;}
+static void member_declared(int idx,int rc){(void)idx;(void)rc;} /* the declaration's vote is not under test */
 ''' + '''static __thread int t_held, t_want; /* highest member held, member asked for */
 static int disorder; /* waits for a lower-numbered member while holding a higher one */
 static int refused; /* checkouts that returned no connection */
