@@ -176,4 +176,5 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K501](k/K501.md) | OPEN | yes | fable, Dec 22 | a mount stores bytes it already had accepted once more, over another mount's newer write |
 | [K502](k/K502.md) | OPEN | no | fable, Dec 22 | new mounts refused while busy mounts hold all connections of a member |
 | [K503](k/K503.md) | OPEN | no | fable, Dec 22 | writing a metadata image takes 1 MiB of memory per segment |
+| [K504](k/K504.md) | OPEN | no | fable, Dec 22 | an I/O error on a server's first drive makes it refuse every upload |
 | [K262](k/K262.md) | OPEN | yes | fable, Dec 23 | A read() beside writes of the same mount returns two versions in some runs; reopened. |
