@@ -41,7 +41,7 @@ static int test_poll(struct pollfd *f,nfds_t n,int t){if(t>asked_ms)asked_ms=t;r
 #define poll test_poll
 static void *setter(void *a){(void)a;usleep(60000);down3=1;return NULL;}
 static struct efs_conn *efs_client_conn_get(efs_node_id_t n){if(mode==15&&n!=3)return NULL;if(n==3)dials3++;checkouts++;return &conns[n-1];}
-#define efs_client_node_is_full(n) 0
+#define efs_client_node_full_unheld(n) 0
 static void efs_client_conn_drop(efs_node_id_t n,struct efs_conn *c){(void)n;if(c==&conns[2])dropped3++;drops++;plain++;}
 static void efs_client_conn_drop_one(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;drops++;ones++;}
 static void efs_client_conn_release(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;releases++;}

@@ -6279,12 +6279,12 @@ static int put_fragments_parallel_run(const struct efs_put_ticket *ticket,
             counted -= scoped;
             continue;
         }
-        /* K387: fewer than two members can store a copy and one of the others is only silent or at its connection
-         * cap: wait for it, inside this PUT's own budget, and do not count the attempt. A refused one is not waited
+        /* K387: fewer than two members can store a copy and one of the others is only silent, or at its
+         * connection cap with no conn of ours held: wait for it, inside this PUT's own budget, and do not count the attempt. A refused one is not waited
          * for. */
         int usable = 0;
         for (int i = 0; i < EFS_NUM_FRAGMENTS; i++)
-            usable += nodes[i] != 0 && (acked[i] || (!efs_client_node_is_down(nodes[i]) && !efs_client_node_is_full(nodes[i])));
+            usable += nodes[i] != 0 && (acked[i] || (!efs_client_node_is_down(nodes[i]) && !efs_client_node_full_unheld(nodes[i])));
         if (usable < 2) {
             int back = efs_client_nodes_wait_answer(nodes, EFS_NUM_FRAGMENTS, own);
             if (back < 0)

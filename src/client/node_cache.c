@@ -615,16 +615,16 @@ int efs_client_op_silent(efs_node_id_t node_id)
 
 void efs_client_op_silent_clear(void) { op_silent_n = 0; }
 
-/* K387: the member closed or reset the last dial, as one at its connection cap does */
-int efs_client_node_is_full(efs_node_id_t node_id)
+/* K387: node_full_unheld_locked for a caller outside: may the member be used at all now? */
+int efs_client_node_full_unheld(efs_node_id_t node_id)
 {
     int idx = node_index_or_await(node_id);
     if (idx < 0)
         return 0;
     pthread_mutex_lock(&g_client.conn_lock[idx]);
-    int full = g_client.node_noaccept[idx] == NOACCEPT_FULL;
+    int unheld = node_full_unheld_locked(idx);
     pthread_mutex_unlock(&g_client.conn_lock[idx]);
-    return full;
+    return unheld;
 }
 
 int efs_client_node_is_down(efs_node_id_t node_id)
@@ -744,6 +744,18 @@ static void node_full_ended_locked(int idx) /* conn_lock[idx] held */
         return;
     fprintf(stderr, "node-full-ended: node=%u\n", (unsigned)g_client.nodes[idx].id);
     g_client.node_noaccept[idx] = 0;
+}
+
+/* K387: at its connection cap AND this mount holds no conn to it: the only state in which a full member is no use.
+ * Through a held conn, busy or free, it takes fragments and answers reads. conn_lock[idx] held. */
+static int node_full_unheld_locked(int idx)
+{
+    if (g_client.node_noaccept[idx] != NOACCEPT_FULL)
+        return 0;
+    for (int s = 0, n = pool_size(); s < n; s++)
+        if (g_client.conn[idx][s])
+            return 0;
+    return 1;
 }
 
 /* One real exchange with a peer: connect and have the protocol declaration
@@ -988,7 +1000,7 @@ struct efs_conn *efs_client_conn_get(efs_node_id_t node_id)
         }
         if (noaccept) {
             node_probe_maybe_start(idx, now); /* its answered hello ends the state; one dial a second, for all */
-            if (!held && noaccept == NOACCEPT_FULL) {
+            if (node_full_unheld_locked(idx)) {
                 /* K387: the member takes no dial and there is nothing to queue for. Uncounted, never waited for:
                  * only a caller short of two members waits (efs_client_nodes_wait_answer). */
                 pthread_mutex_unlock(&g_client.conn_lock[idx]);
@@ -1442,6 +1454,7 @@ int efs_client_nodes_wait_answer(const efs_node_id_t *nodes, int n, struct efs_w
 {
     int idx[EFS_NUM_FRAGMENTS];
     uint32_t seen[EFS_NUM_FRAGMENTS];
+    int waited_for[EFS_NUM_FRAGMENTS] = {0};
     if (n > EFS_NUM_FRAGMENTS)
         n = EFS_NUM_FRAGMENTS;
     for (int i = 0; i < n; i++) {
@@ -1469,7 +1482,13 @@ int efs_client_nodes_wait_answer(const efs_node_id_t *nodes, int n, struct efs_w
             if (k < 0)
                 continue;
             pthread_mutex_lock(&g_client.conn_lock[k]);
-            if (!node_refused[k] && !g_client.node_mute[k] && g_client.node_noaccept[k] != NOACCEPT_FULL) {
+            /* a full member is waited for only while no conn to it is held: looked at again in each round */
+            int full = g_client.node_noaccept[k] == NOACCEPT_FULL, unheld = node_full_unheld_locked(k);
+            if (full && !unheld && !waited_for[i] && !g_client.node_mute[k]) {
+                pthread_mutex_unlock(&g_client.conn_lock[k]);
+                continue; /* usable through its held conn: nothing to wait for */
+            }
+            if (!node_refused[k] && !g_client.node_mute[k] && !unheld) {
                 g_client.node_down_until_ms[k] = 0;
                 g_client.node_fail_streak[k] = 0;
                 pthread_mutex_unlock(&g_client.conn_lock[k]);
@@ -1480,6 +1499,7 @@ int efs_client_nodes_wait_answer(const efs_node_id_t *nodes, int n, struct efs_w
                 (!w && g_client.node_noaccept[k] != NOACCEPT_FULL && probe_verdicts[k] != seen[i])) {
                 idx[i] = -1;
             } else {
+                waited_for[i] = 1;
                 node_probe_maybe_start(k, monotonic_ms());
                 if (first < 0)
                     first = k;

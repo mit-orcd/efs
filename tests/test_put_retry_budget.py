@@ -54,7 +54,7 @@ static void efs_client_put_release(uint64_t seq,int landed){assert(seq==admits&&
  * whether it answers a probe. */
 static int down_third,reprobe_ok;static unsigned probes;
 /* K387: members 2 and 3 as bits. stopped: halted, marked silent, may answer; gone: refused. */
-static uint64_t atcap,stopped,gone,cont_at,kill_at,kill_bits,cancel_at;static int flaps;static unsigned waits;
+static uint64_t heldcap;static int soft_once;static uint64_t atcap,stopped,gone,cont_at,kill_at,kill_bits,cancel_at;static int flaps;static unsigned waits;
 static struct efs_wait_scope *writer;
 #define NO_TWO_ACKS (((stopped|gone)&12)==12)
 __attribute__((unused)) int efs_client_nodes_wait_answer(const efs_node_id_t *nodes,int n,struct efs_wait *w)
@@ -77,7 +77,7 @@ static void efs_client_op_silent_clear(void){op_mark3=0;}
 static int silent_dial,mark_once;static unsigned dials3;
 static int efs_client_node_is_down(efs_node_id_t n){return (down_third && n==3)||((stopped|gone)&(1ull<<n))||!!(blocked_down&(1ull<<n));}
 /* K387: atcap members (bits) are not down and give no connection */
-__attribute__((unused)) static int efs_client_node_is_full(efs_node_id_t n){return !!(atcap&(1ull<<n));}
+__attribute__((unused)) static int efs_client_node_full_unheld(efs_node_id_t n){return !!((atcap&~heldcap)&(1ull<<n));}
 static int efs_client_node_reprobe(efs_node_id_t n){assert(n==3);probes++;if(reprobe_ok)down_third=0;return reprobe_ok;}
 static int two_full;
 static void node_note_full(efs_node_id_t n){assert(n==3||(two_full&&n==2));fulls++;}
@@ -122,7 +122,8 @@ static int put_fragments_parallel_once(const struct efs_put_ticket *t,const uint
   for(unsigned i=0;i<3;i++){failed[i]=bad&&i==2;if(!failed[i]){acked[i]=1;seq[i]=calls*3+i+1;epoch[i]=9;}}return EFS_OK;}
  if(stepped)stepped+=attempt_ms;
  if(flaps&&!(stopped|gone)){flaps--;stopped=12;cont_at=stepped+1000;}
- if(NO_TWO_ACKS||(atcap&12)==12){usleep(5000);if(!acked[0]){acked[0]=1;seq[0]=calls*3+1;epoch[0]=9;}failed[1]=failed[2]=1;return EFS_ERR_NO_QUORUM;}
+ if(soft_once){soft_once=0;acked[0]=1;seq[0]=calls*3+1;epoch[0]=9;failed[1]=failed[2]=1;return EFS_ERR_NO_QUORUM;}
+ if(NO_TWO_ACKS||(atcap&~heldcap&12)==12){usleep(5000);if(!acked[0]){acked[0]=1;seq[0]=calls*3+1;epoch[0]=9;}failed[1]=failed[2]=1;return EFS_ERR_NO_QUORUM;}
  if((degrade_hard||busy_third||mark_once)&&t->nodes[2]==3){dials3++;if(silent_dial)efs_client_op_silent_mark(3);}for(unsigned i=0;i<3;i++)failed[i]=hard_fail||(degrade_hard&&i==2&&t->nodes[2]==3)?1:2;usleep(5000);
  int rc=recover_busy && calls>2 ? EFS_OK : terminal;
  if(ack_at && calls==ack_at){acked[0]=1;seq[0]=calls*3+1;epoch[0]=9;acked_ms=report_clock_ms();}
@@ -160,6 +161,10 @@ int main(int argc,char **argv){
   }else if(!strcmp(argv[1],"two_full")){
    atcap=12;int rc=k387(1,0,0,20000,0,0,0,&took);
    assert(rc==EFS_OK&&took>=20000&&took<21000&&calls==2&&"two members at their cap, one answers at 20 s: the put waits and succeeds");
+  }else if(!strcmp(argv[1],"two_full_held")){
+   /* at their cap but both held: one reply lost is retried at once, not waited out */
+   atcap=heldcap=12;soft_once=1;int rc=k387(1,0,0,0,0,0,0,&took);
+   assert(rc==EFS_OK&&calls==2&&waits==0&&took<1000&&"two members at their cap with held connections: no wait");
   }else if(!strcmp(argv[1],"two_stopped_flapping")){
    flaps=6;int rc=k387(1,12,0,1000,0,0,0,&took);
    assert(rc==EFS_OK&&calls>=8&&"answers that do not yet complete the stripe are not counted attempts");

@@ -1105,8 +1105,6 @@ void efs_client_view_counters(uint64_t *installs, uint64_t *refusals);
 /* Borrow a live conn for node_id (1-based). Blocks until a pool slot is
  * free. Caller must efs_client_conn_release(node_id, conn) or _drop(...). */
 struct efs_conn *efs_client_conn_get(efs_node_id_t node_id);
-/* K387: as efs_client_conn_get, but NULL at once for a member at its connection cap with no free held conn. For a
- * caller that has another member. */
 /* node_noaccept: the member takes no new conn. SILENT (K106): a dial or exchange stayed unanswered while the member
  * answered elsewhere. FULL (K387): it closed or reset a dial before a reply byte, as a member at its connection cap
  * does; never a down mark, never a count. An answered hello ends both; refused or silent ends FULL. */
@@ -1136,7 +1134,7 @@ void efs_client_node_note_fail(efs_node_id_t node_id);
 void efs_client_node_note_reply(efs_node_id_t node_id);
 /* True while the peer is in the short connect-skip cooldown. */
 int efs_client_node_is_down(efs_node_id_t node_id);
-int efs_client_node_is_full(efs_node_id_t node_id);
+int efs_client_node_full_unheld(efs_node_id_t node_id);
 void efs_client_node_mark_mute(efs_node_id_t node_id);
 /* K106: per-operation (thread-local) mark of a member whose declaration was silent for the whole bound. */
 void efs_client_op_silent_mark(efs_node_id_t node_id);
