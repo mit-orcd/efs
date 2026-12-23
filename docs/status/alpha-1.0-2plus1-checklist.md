@@ -643,8 +643,9 @@ Historical October 22 legend (retained):
 | K517 | many calls hand the client's internal "no answer in time" to the program as EBUSY, where Linux has no EBUSY | client, error numbers, POSIX (D180) | OPEN | no | [K517](k/K517.md) |
 | K518 | truncate(), utimensat() and setxattr() fail after exactly 1 s when one older operation of the mount is still waiting for its answer | client, operation identities; a member that hangs | OPEN | no | [K518](k/K518.md) |
 | K519 | a server that runs but has no room for another connection is listed as DOWN, and a new mount calls it an older daemon or down | operator status and mount message | OPEN | no | [K519](k/K519.md) |
+| K520 | with 16 processes of one mount waiting in flock(), the next blocking flock() fails with EAGAIN at once, even on a free lock | client lock waits; healthy cluster | OPEN | no | [K520](k/K520.md) |
 
-Current counts: 50 FIXED / 253 VERIFIED / 23 VERIFY / 17 CLOSED / 9 DECIDED / 167 OPEN (519 rows).
+Current counts: 50 FIXED / 253 VERIFIED / 23 VERIFY / 17 CLOSED / 9 DECIDED / 168 OPEN (520 rows).
 <!-- K-REGISTER:END -->
 
 
