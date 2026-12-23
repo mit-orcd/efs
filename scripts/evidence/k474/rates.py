@@ -8,7 +8,9 @@ Every mode uses fresh mounts; the rate includes the fsync()."""
 import multiprocessing, os, random, sys, tempfile, time
 from pathlib import Path
 tree = Path(sys.argv[1]).resolve(); sys.path.insert(0, str(tree / 'tests')); os.chdir(tree)
+import k33_daemons
 from k33_daemons import Cluster, Mount, payload
+k33_daemons.EFSD = tree / 'efsd'  # the plain daemon, not the fault build the tests use
 
 SECS, MB = 20, 1 << 20
 SIZE = int(os.environ.get('K474_MIB', '64')) * MB
