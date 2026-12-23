@@ -37,8 +37,6 @@ struct fuse_ctx { pid_t pid; };
 static struct fuse_ctx *fuse_req_ctx(fuse_req_t req) {static struct fuse_ctx c={77};(void)req;return &c;}
 static int armed_pid,done_rc;
 static void lookup_pin_open_done(fuse_req_t r,int rc) {(void)r;done_rc=rc;armed_pid=rc==-ESTALE?fuse_req_ctx(r)->pid:0;}
-static void lookup_memo_mutation_begin(void) {}
-static void lookup_memo_mutation_end(void) {}
 static int efs_fuse_create_at(fuse_ino_t p,const char *n,mode_t m,struct fuse_file_info *fi,void *out,struct efs_inode *created) {
  (void)p;(void)n;(void)m;(void)out;created->ino=has_created?42:0;
  if(!operation_rc) { fi->fh=42; } return operation_rc;

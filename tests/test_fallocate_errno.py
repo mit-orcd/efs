@@ -33,8 +33,6 @@ static int flush_rc,stat_rc,truncate_rc,mutations,stat_calls,depth,replied=-1;
 static uint64_t row_size=100;
 static int directory;
 static int virt_kind(uint64_t ino){(void)ino;return 0;}
-static void lookup_memo_mutation_begin(void){assert(!depth);depth++;}
-static void lookup_memo_mutation_end(void){assert(depth==1);depth--;}
 static int efs_append_flush_report(const char *c,uint64_t ino){(void)c;(void)ino;return flush_rc;}
 static int efs_client_stat_refresh(uint64_t ino,struct efs_inode *row){stat_calls++;row->ino=ino;row->mode=directory?S_IFDIR:S_IFREG;row->size=row_size;return stat_rc;}
 static int efs_client_rpc_getattr(uint64_t x,uint64_t ino,struct efs_inode *r){(void)x;assert(fixture_barriers);return efs_client_stat_refresh(ino,r);}

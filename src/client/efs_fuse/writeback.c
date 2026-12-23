@@ -356,10 +356,8 @@ static void *efs_wb_thread(void *arg)
                 ilock = NULL;
         }
         if (rc == EFS_OK) {
-            lookup_memo_mutation_begin();
             rc = efs_client_write_no_replicate(job.ino, job.offset, job.size,
                                               job.buf);
-            lookup_memo_mutation_end();
         }
         if (ilock)
             efs_qlock_unlock(ilock);

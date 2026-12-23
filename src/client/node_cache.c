@@ -570,10 +570,19 @@ void efs_client_node_note_ok(efs_node_id_t node_id)
     pthread_mutex_lock(&g_client.conn_lock[idx]);
     g_client.node_fail_streak[idx] = 0;
     g_client.node_down_until_ms[idx] = 0;
+    if (g_client.node_mute[idx]) { /* K387: a reply ends the silence a waiter waits on: wake it */
+        g_client.node_mute[idx] = 0;
+        pthread_cond_broadcast(&g_client.conn_cv[idx]);
+    }
     pthread_mutex_unlock(&g_client.conn_lock[idx]);
 }
 
 static void node_probe_maybe_start(int idx, int64_t now);
+
+/* K387, under conn_lock[idx]: a connect was refused since the member was last seen silent (it is gone, not slow);
+ * probe verdicts so far. */
+static int node_refused[EFS_MAX_NODES];
+static uint32_t probe_verdicts[EFS_MAX_NODES];
 
 /* K106: members whose protocol declaration stayed unanswered for the whole local bound during the
  * current PUT on this thread (a stopped process: its kernel accepts). The PUT's fragments run on the
@@ -733,6 +742,7 @@ static int node_exchange(const char *host, uint16_t port, int idx, int bg)
     int ok = 0, silent = 0, unconnected = 0;
     int64_t from = monotonic_ms();
     int fd = efs_connect_tcp(host, port);
+    int refused = fd < 0 && errno == ECONNREFUSED;
     if (fd < 0)
         unconnected = local_bound && errno == ETIMEDOUT &&
                       monotonic_ms() - from >= EFS_CONNECT_TIMEOUT_SEC * 1000;
@@ -771,6 +781,10 @@ static int node_exchange(const char *host, uint16_t port, int idx, int bg)
         g_client.node_mute[idx] = g_client.node_noaccept[idx] = 0;
     else if (silent)
         g_client.node_mute[idx] = 1;
+    if (ok || silent)
+        node_refused[idx] = 0;
+    else if (refused)
+        node_refused[idx] = 1;
     pthread_mutex_unlock(&g_client.conn_lock[idx]);
     return ok ? NODE_EX_ANSWERED : silent ? NODE_EX_SILENT : NODE_EX_FAILED;
 }
@@ -820,6 +834,8 @@ static void *node_probe_run(void *arg)
     for (;;) {
         int verdict = node_exchange(p->host, p->port, p->idx, 1);
         pthread_mutex_lock(&g_client.conn_lock[p->idx]);
+        probe_verdicts[p->idx]++;
+        pthread_cond_broadcast(&g_client.conn_cv[p->idx]); /* K387: a waiter looks at each verdict */
         if (verdict == NODE_EX_ANSWERED && g_client.node_down_until_ms[p->idx] > 0) {
             /* The declaration was answered: let the next checkout make a real
              * connection. */
@@ -998,6 +1014,7 @@ dial: ;
             uint64_t previous = efs_client_rpc_deadline_ms();
             efs_client_rpc_set_deadline_ms((uint64_t)admission_end);
             int fd = efs_connect_tcp(host, port);
+            int refused_dial = fd < 0 && errno == ECONNREFUSED;
             int local_failure = fd < 0 &&
                 (errno == ENOMEM || errno == ENOBUFS || errno == EAGAIN ||
                  errno == EMFILE || errno == ENFILE);
@@ -1081,7 +1098,10 @@ dial: ;
                  * and a peer that accepts TCP and leaves the declaration
                  * unanswered for the whole local bound (a stopped process:
                  * its kernel accepts) - that expiry is the peer's. */
+                if (refused_dial)
+                    node_refused[idx] = 1;
                 if (silent) {
+                    node_refused[idx] = 0;
                     g_client.node_mute[idx] = 1;
                     efs_client_op_silent_mark(node_id); /* K106: the rest of this PUT, even if the marks are cleared */
                 }
@@ -1366,6 +1386,88 @@ void efs_client_conn_await_reply(efs_node_id_t node_id, struct efs_conn *conn)
 }
 
 static char g_shutdown_reason[384]; /* K453: holds the 320-byte session end reason with the operator's fence command */
+
+static void op_silent_drop(efs_node_id_t node_id)
+{
+    for (int i = 0; i < op_silent_n; i++)
+        if (op_silent[i] == node_id)
+            op_silent[i--] = op_silent[--op_silent_n];
+}
+
+/* K387: wait for a named member that is silent (TCP accepted and unanswered, or no connect since) to answer. One
+ * that refused since is gone and is not waited for; a connect that times out is not a refusal (a full listen queue
+ * looks the same). w: the caller's wait, which ends this one; NULL: each member's next probe verdict only (a read).
+ * 1: one answered, its marks cleared; 0: none left to wait for, or the time is up; EFS_ERR_BUSY: the caller was
+ * cancelled. Holds one conn_lock at a time, released while it waits; the probe needs no lock of the caller. */
+int efs_client_nodes_wait_answer(const efs_node_id_t *nodes, int n, struct efs_wait *w)
+{
+    int idx[EFS_NUM_FRAGMENTS];
+    uint32_t seen[EFS_NUM_FRAGMENTS];
+    if (n > EFS_NUM_FRAGMENTS)
+        n = EFS_NUM_FRAGMENTS;
+    for (int i = 0; i < n; i++) {
+        idx[i] = nodes[i] ? node_index_for_id(nodes[i]) : -1;
+        if (idx[i] < 0)
+            continue;
+        pthread_mutex_lock(&g_client.conn_lock[idx[i]]);
+        seen[i] = probe_verdicts[idx[i]];
+        /* not silent: nothing to wait for, unless this PUT still skips it for a silence that has since ended */
+        if (!g_client.node_mute[idx[i]] && !efs_client_op_silent(nodes[i])) {
+            pthread_mutex_unlock(&g_client.conn_lock[idx[i]]);
+            idx[i] = -1;
+            continue;
+        }
+        pthread_mutex_unlock(&g_client.conn_lock[idx[i]]);
+    }
+    /* A call with no deadline of its own gets one I/O bound; a caller in a wait scope ends by w. */
+    uint64_t end = efs_client_rpc_deadline_ms() || (w && efs_wait_current()) ? 0 :
+                   (uint64_t)monotonic_ms() + EFS_IO_TIMEOUT_MS;
+    for (;;) {
+        int first = -1;
+        for (int i = 0; i < n; i++) {
+            int k = idx[i];
+            if (k < 0)
+                continue;
+            pthread_mutex_lock(&g_client.conn_lock[k]);
+            if (!g_client.node_mute[k]) {
+                g_client.node_down_until_ms[k] = 0;
+                g_client.node_fail_streak[k] = 0;
+                pthread_mutex_unlock(&g_client.conn_lock[k]);
+                op_silent_drop(nodes[i]);
+                return 1;
+            }
+            if (node_refused[k] || (!w && probe_verdicts[k] != seen[i])) {
+                idx[i] = -1;
+            } else {
+                node_probe_maybe_start(k, monotonic_ms());
+                if (first < 0)
+                    first = k;
+            }
+            pthread_mutex_unlock(&g_client.conn_lock[k]);
+        }
+        if (first < 0)
+            return 0;
+        if (efs_wait_cancelled())
+            return EFS_ERR_BUSY;
+        if (efs_client_rpc_past_deadline() || (end && (uint64_t)monotonic_ms() >= end) ||
+            __atomic_load_n(&g_client.node_probe_stop, __ATOMIC_SEQ_CST))
+            return 0;
+        if (w && efs_wait_current()) {
+            uint64_t until = efs_wait_until(w, NULL);
+            if (until && efs_wait_now_ms() >= until)
+                return 0;
+        }
+        /* the checkout's 50 ms slice: it covers the other members' verdicts and a signal this wait takes */
+        struct timespec ts;
+        clock_gettime(CLOCK_MONOTONIC, &ts);
+        ts.tv_nsec += 50 * 1000000L;
+        ts.tv_sec += ts.tv_nsec / 1000000000;
+        ts.tv_nsec %= 1000000000;
+        pthread_mutex_lock(&g_client.conn_lock[first]);
+        pthread_cond_timedwait(&g_client.conn_cv[first], &g_client.conn_lock[first], &ts);
+        pthread_mutex_unlock(&g_client.conn_lock[first]);
+    }
+}
 
 const char *efs_client_shutdown_reason(void)
 {

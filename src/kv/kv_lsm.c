@@ -2579,7 +2579,7 @@ int efs_kv_lsm_snapshot_get(struct efs_kv_lsm_snapshot *s,
  * cache is not shared with the apply path. The caller flushed the
  * memtable before the pin, so the view is the whole state. Newest
  * segment wins; tombstones are dropped. File format matches
- * efs_kv_group_import (little-endian nitems, then PUT items). */
+ * efs_kv_group_import (header, then PUT items; kv_lsm_internal.h). */
 
 
 /* One write() per key was the top of efsd during posix: the export
@@ -2760,15 +2760,16 @@ static uint32_t vx_pop(uint32_t *h, uint32_t *n, const struct vx_src *src)
     return top;
 }
 
-int efs_kv_lsm_view_export(struct efs_kv_lsm_view *v, uint8_t group,
-                           const char *path)
+int efs_kv_lsm_view_export_from(struct efs_kv_lsm_view *v, uint8_t group,
+                                const char *path, uint64_t start)
 {
     struct vx_src *src = NULL;
     uint32_t *heap = NULL;
     struct vx_buf outb;
     char tmp[4096];
     uint8_t *wkbuf;
-    uint32_t nsrc = 0, i, nitems = 0, hn = 0, cap;
+    uint32_t nsrc = 0, i, hn = 0, cap;
+    uint64_t nitems = start;
     int fd = -1, rc = EFS_OK;
 
     memset(&outb, 0, sizeof(outb));
@@ -2841,8 +2842,8 @@ int efs_kv_lsm_view_export(struct efs_kv_lsm_view *v, uint8_t group,
         goto out;
     }
     {
-        uint8_t z[4] = {0, 0, 0, 0};
-        rc = vx_write(&outb, z, 4);
+        uint8_t z[KV_IMG_HDR] = {0};
+        rc = vx_write(&outb, z, sizeof(z));
         if (rc != EFS_OK)
             goto out;
     }
@@ -2857,10 +2858,6 @@ int efs_kv_lsm_view_export(struct efs_kv_lsm_view *v, uint8_t group,
 
         if (src[win].op == KV_OP_PUT &&
             kv_key_in_group(src[win].key, src[win].klen, group)) {
-            if (nitems == 0xffffffffu) {
-                rc = EFS_ERR_NOMEM;
-                goto out;
-            }
             hdr[0] = KV_OP_PUT;
             efs_store_le32(hdr + 1, src[win].klen);
             efs_store_le32(hdr + 5, src[win].vlen);
@@ -2900,7 +2897,7 @@ int efs_kv_lsm_view_export(struct efs_kv_lsm_view *v, uint8_t group,
             vx_push(heap, &hn, src, win);
     }
     /* Flush before the seek. A buffered tail written after lseek(0)
-     * would overwrite the item count. */
+     * would overwrite the header. */
     rc = vx_flush(&outb);
     if (rc != EFS_OK)
         goto out;
@@ -2909,9 +2906,9 @@ int efs_kv_lsm_view_export(struct efs_kv_lsm_view *v, uint8_t group,
         goto out;
     }
     {
-        uint8_t nb[4];
-        efs_store_le32(nb, nitems);
-        rc = vx_write(&outb, nb, 4);
+        uint8_t nb[KV_IMG_HDR];
+        kv_img_hdr_put(nb, nitems);
+        rc = vx_write(&outb, nb, sizeof(nb));
         if (rc == EFS_OK)
             rc = vx_flush(&outb);
         if (rc != EFS_OK)
@@ -2960,6 +2957,12 @@ out:
     free(src);
     free(heap);
     return rc;
+}
+
+int efs_kv_lsm_view_export(struct efs_kv_lsm_view *v, uint8_t group,
+                           const char *path)
+{
+    return efs_kv_lsm_view_export_from(v, group, path, 0);
 }
 
 int efs_kv_lsm_quiesce(struct efs_kv *kv)

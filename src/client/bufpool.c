@@ -475,6 +475,8 @@ int efs_buf_reserve_request(uint64_t bytes, uint64_t metadata)
         g_reserved += bytes;
         t_credit_owner->metadata = metadata;
         g_meta_reserved += metadata;
+        if (t_pressure_waiter) /* K396, D64: a queued call's grant is its own progress; a stall it carried ends here */
+            efs_wait_operation_moved(efs_wait_now_ms());
         /* K333: whoever passed the head left the head's room whole. */
         assert(!head || head == t_pressure_waiter || room_for_locked(head->bytes, head->metadata));
     }

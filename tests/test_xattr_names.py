@@ -22,8 +22,6 @@ static fuse_req_t t_req;static uint64_t ll_t0;static uint64_t stats_now_ms(void)
 static struct {uint64_t export_id;} g_client;
 static int depth,replied=-1,calls,mutations,rpc_rc;
 static int virt_kind(uint64_t ino){(void)ino;return 0;}
-static void lookup_memo_mutation_begin(void){assert(!depth);depth++;}
-static void lookup_memo_mutation_end(void){assert(depth==1);depth--;}
 static void fuse_reply_err(fuse_req_t req,int err){(void)req;assert(err>=0);assert(!depth&&!t_req);replied=err;}
 static void fuse_reply_xattr(fuse_req_t req,size_t n){(void)req;assert(n==1&&!t_req);replied=0;}
 static void fuse_reply_buf(fuse_req_t req,const char *buf,size_t n){(void)req;assert(n==1&&buf[0]=='x'&&!t_req);replied=0;}

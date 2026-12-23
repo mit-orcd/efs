@@ -5,9 +5,8 @@
 
 /* ll_run.c: the low-level operation bodies (ll_* and ll_*_run).
  *
- * Owns no state. Each body sets t_req (fuse_internal.h) and, for LOOKUP,
- * t_lookup_memo_serial (getattr.h) around the *_at / *_ino call, replies
- * once, then clears them; invalidations are queued after the reply
+ * Owns no state. Each body sets t_req (fuse_internal.h) around the *_at /
+ * *_ino call, replies once, then clears it; invalidations are queued after the reply
  * (ll_inval_*, support.h). main.c wraps the mutating bodies with the
  * stop gate (../stop_control.h) and installs them in the operation table.
  *

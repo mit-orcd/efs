@@ -787,14 +787,54 @@ void ll_inval_inode(fuse_ino_t ino, off_t off, off_t len)
     ll_inval_push(it);
 }
 
+/* K459: a cut file's invalidation. Never dropped: it waits on its own list, one entry a file, beside the ring. */
+struct ll_cut {
+    struct ll_cut *next;
+    fuse_ino_t ino;
+    off_t from;
+};
+static struct ll_cut *g_cuts; /* under g_inval.mu */
+
+int ll_inval_cut(efs_ino_t ino, uint64_t size)
+{
+    int rc = 0;
+    pthread_mutex_lock(&g_inval.mu);
+    struct ll_cut *c = g_cuts;
+    while (c && c->ino != ino)
+        c = c->next;
+    if (c) {
+        if ((off_t)size < c->from)
+            c->from = (off_t)size;
+    } else if (g_inval.run && (c = malloc(sizeof(*c)))) {
+        *c = (struct ll_cut){g_cuts, ino, (off_t)size};
+        g_cuts = c;
+        pthread_cond_signal(&g_inval.cv);
+    } else {
+        rc = -1; /* no sender or no memory: the lost byte stays */
+    }
+    pthread_mutex_unlock(&g_inval.mu);
+    return rc;
+}
+
 static void *ll_inval_thread(void *arg)
 {
     (void)arg;
     for (;;) {
         struct ll_inval_item it;
         pthread_mutex_lock(&g_inval.mu);
-        while (g_inval.run && g_inval.n == 0)
+        while (g_inval.run && g_inval.n == 0 && !g_cuts)
             pthread_cond_wait(&g_inval.cv, &g_inval.mu);
+        struct ll_cut *cut = g_cuts;
+        if (cut) {
+            g_cuts = cut->next;
+            pthread_mutex_unlock(&g_inval.mu);
+            /* len 0 from an offset: every page at and after it, to the end (libfuse 3.18.3 passes off and len through;
+             * the kernel's fuse_reverse_inval_inode takes len <= 0 as "to the end"). */
+            if (g_fuse_se)
+                (void)fuse_lowlevel_notify_inval_inode(g_fuse_se, cut->ino, cut->from, 0);
+            free(cut);
+            continue;
+        }
         if (g_inval.n == 0) {
             pthread_mutex_unlock(&g_inval.mu);
             break;
@@ -868,14 +908,10 @@ int find_dir_fill_stat(const struct efs_inode *parent, struct stat *stbuf)
 }
 
 
-/* POSIX permission check: does the caller (uid/gid) have the requested access
- * (mask: R_OK/W_OK/X_OK) to a file with the given mode/uid/gid? Root (uid 0)
- * bypasses DAC except execute access to a nondirectory with no execute bits.
- * We enforce this in the FUSE client (not via the default_permissions
- * mount opt) because that option would also gate the export root, which is
- * owned by root — making the whole mount read-only for unprivileged users.
- * The export root (EFS_ROOT_INO) is therefore also skipped by the dir-wx /
- * search helpers below; every other inode is checked. */
+/* POSIX permission check: may the caller (uid/gid) have the requested access (R_OK/W_OK/X_OK) to an inode
+ * with this mode/uid/gid? The mode bits, then the calling thread's capabilities. Enforced here and not by the
+ * default_permissions mount option (the K450 design page says why). Every directory is checked, the export
+ * root included. */
 static int caller_in_group(gid_t gid)
 {
     const struct fuse_ctx *ctx = ll_ctx();
@@ -920,15 +956,88 @@ int caller_in_inode_group(gid_t gid)
     return !ctx || caller_in_group(gid);
 }
 
-int check_access(const struct efs_inode *ino, uid_t uid, gid_t gid,
+/* 1: id (of the initial user namespace) is mapped by this uid_map/gid_map; with id == -1, the map is the initial
+ * namespace's own. 0: it is not. -1: unreadable. */
+static int proc_id_mapped(pid_t pid, const char *map, long long id)
+{
+    char path[64], line[128];
+    snprintf(path, sizeof(path), "/proc/%ld/%s", (long)pid, map);
+    FILE *f = fopen(path, "r");
+    if (!f)
+        return -1;
+    int found = 0;
+    while (!found && fgets(line, sizeof(line), f)) {
+        unsigned long long inside, outside, count;
+        if (sscanf(line, "%llu %llu %llu", &inside, &outside, &count) != 3)
+            continue;
+        if (id < 0)
+            found = !inside && !outside && count == 4294967295ull;
+        else
+            found = (unsigned long long)id >= outside && (unsigned long long)id - outside < count;
+    }
+    fclose(f);
+    return found;
+}
+
+/* K450: may the caller do what the owner/group/other rule refused? Linux asks the calling thread's effective
+ * capability, for an inode whose ids are mapped in the thread's user namespace (capable_wrt_inode_uidgid,
+ * kernel/capability.c). uid or gid -1: that id is not asked (inode_owner_or_capable, fs/inode.c, asks the uid
+ * only). Both -1: capable(), the initial namespace. The status ids must be the request's, so a server thread
+ * acting for another user (nfsd) gets nothing. Where /proc cannot show it (pid 0: a PID namespace the mount
+ * cannot see; hidepid; the caller gone) the mount's older answer stands: uid 0. */
+int caller_capable(int cap, long long uid, long long gid)
+{
+    const struct fuse_ctx *ctx = ll_ctx();
+    if (!ctx)
+        return 0;
+    if (ctx->pid <= 0)
+        return ctx->uid == 0;
+    char path[64], line[256];
+    snprintf(path, sizeof(path), "/proc/%ld/status", (long)ctx->pid);
+    FILE *f = fopen(path, "r");
+    if (!f)
+        return ctx->uid == 0;
+    unsigned long long caps = 0, fsuid = 0, fsgid = 0, skip;
+    int have = 0;
+    while (fgets(line, sizeof(line), f)) {
+        if (sscanf(line, "Uid: %llu %llu %llu %llu", &skip, &skip, &skip, &fsuid) == 4)
+            have |= 1;
+        else if (sscanf(line, "Gid: %llu %llu %llu %llu", &skip, &skip, &skip, &fsgid) == 4)
+            have |= 2;
+        else if (sscanf(line, "CapEff: %llx", &caps) == 1)
+            have |= 4;
+    }
+    fclose(f);
+    if (have != 7)
+        return ctx->uid == 0;
+    if (fsuid != ctx->uid || fsgid != ctx->gid || !(caps >> cap & 1))
+        return 0;
+    int mapped = 1;
+    if (uid < 0 && gid < 0)
+        mapped = proc_id_mapped(ctx->pid, "uid_map", -1);
+    if (mapped > 0 && uid >= 0)
+        mapped = proc_id_mapped(ctx->pid, "uid_map", uid);
+    if (mapped > 0 && gid >= 0)
+        mapped = proc_id_mapped(ctx->pid, "gid_map", gid);
+    return mapped < 0 ? ctx->uid == 0 : mapped;
+}
+
+/* generic_permission(), fs/namei.c: what CAP_DAC_READ_SEARCH and CAP_DAC_OVERRIDE add to the mode bits. */
+static int access_capable(const struct efs_inode *ino, int mask)
+{
+    int dir = efs_mode_is_dir(ino->mode);
+    if ((dir ? !(mask & W_OK) : mask == R_OK) &&
+        caller_capable(CAP_DAC_READ_SEARCH, ino->uid, ino->gid))
+        return 1;
+    if (!dir && (mask & X_OK) && !(ino->mode & (S_IXUSR | S_IXGRP | S_IXOTH)))
+        return 0;
+    return caller_capable(CAP_DAC_OVERRIDE, ino->uid, ino->gid);
+}
+
+/* The mode bits alone: what access() asks for a non-root real uid (K450). */
+int check_mode(const struct efs_inode *ino, uid_t uid, gid_t gid,
                         int mask)
 {
-    if (uid == 0) {
-        if ((mask & X_OK) && !efs_mode_is_dir(ino->mode) &&
-            !(ino->mode & (S_IXUSR | S_IXGRP | S_IXOTH)))
-            return -EACCES;
-        return 0;
-    }
     uint32_t perm;
     if (uid == ino->uid)
         perm = (ino->mode >> 6) & 7;        /* owner */
@@ -936,23 +1045,27 @@ int check_access(const struct efs_inode *ino, uid_t uid, gid_t gid,
         perm = (ino->mode >> 3) & 7;        /* group */
     else
         perm = ino->mode & 7;               /* other */
-    if ((mask & R_OK) && !(perm & 4))
-        return -EACCES;
-    if ((mask & W_OK) && !(perm & 2))
-        return -EACCES;
-    if ((mask & X_OK) && !(perm & 1))
+    if (((mask & R_OK) && !(perm & 4)) || ((mask & W_OK) && !(perm & 2)) ||
+        ((mask & X_OK) && !(perm & 1)))
         return -EACCES;
     return 0;
+}
+
+int check_access(const struct efs_inode *ino, uid_t uid, gid_t gid,
+                        int mask)
+{
+    return !check_mode(ino, uid, gid, mask) || access_capable(ino, mask) ? 0 : -EACCES;
 }
 
 /* A sticky directory protects both the removed source and a rename victim. */
 int check_sticky(const struct efs_inode *dir, const struct efs_inode *victim)
 {
     const struct fuse_ctx *ctx = ll_ctx();
-    if (!(dir->mode & S_ISVTX) || !ctx || ctx->uid == 0 ||
+    if (!(dir->mode & S_ISVTX) || !ctx ||
         ctx->uid == dir->uid || ctx->uid == victim->uid)
         return 0;
-    return -EPERM;
+    /* __check_sticky(), fs/namei.c */
+    return caller_capable(CAP_FOWNER, victim->uid, victim->gid) ? 0 : -EPERM;
 }
 
 int check_sticky_name(const struct efs_inode *dir, const char *name,
@@ -1024,21 +1137,15 @@ void fill_stat_from_inode(struct stat *stbuf, const struct efs_inode *ino)
 int check_chown_perm(const struct efs_inode *ino, uid_t uid, gid_t gid)
 {
     const struct fuse_ctx *ctx = ll_ctx();
-    if (!ctx || ctx->uid == 0)
+    if (!ctx)
         return 0;
     /* Even an unchanged-owner request requires ownership: a successful
      * chown can update ctime and is not an authorization-free no-op. */
-    if (ctx->uid != ino->uid)
-        return -EPERM;
-    if (uid != (uid_t)-1 && uid != ino->uid)
-        return -EPERM;
-    if (gid != (gid_t)-1 && gid != ino->gid) {
-        if (ctx->uid != ino->uid)
-            return -EPERM;
-        if (!caller_in_group(gid))
-            return -EPERM;
-    }
-    return 0;
+    if (ctx->uid == ino->uid && (uid == (uid_t)-1 || uid == ino->uid) &&
+        (gid == (gid_t)-1 || gid == ino->gid || caller_in_group(gid)))
+        return 0;
+    /* chown_ok()/chgrp_ok(), fs/attr.c */
+    return caller_capable(CAP_CHOWN, ino->uid, ino->gid) ? 0 : -EPERM;
 }
 
 int file_chunk_present(efs_ino_t ino, uint32_t ci)

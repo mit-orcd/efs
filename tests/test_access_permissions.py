@@ -11,6 +11,10 @@ root=Path(__file__).resolve().parents[1]
 source=csrc.module('efs_fuse')
 m=re.search(r'^(?:static )?int check_access\([^;]+?\)\n\{',source,re.M)
 function=source[m.start():source.index('\n}',m.end())+2]
+cm=re.search(r'^int check_mode\([^;]+?\)\n\{',source,re.M).start()
+function=source[cm:source.index('\n}\n',cm)+3]+function
+ac_at=source.index('static int access_capable(')
+ac=source[ac_at:source.index('\n}\n',ac_at)+3]
 code=r'''
 #include <efs/metadata.h>
 #include <assert.h>
@@ -19,7 +23,15 @@ code=r'''
 #include <unistd.h>
 static int supplementary;
 static int caller_in_group(gid_t gid){return supplementary && gid==2002;}
-'''+function+r'''
+static int stub_root;
+#define CAP_CHOWN 0
+#define CAP_DAC_OVERRIDE 1
+#define CAP_DAC_READ_SEARCH 2
+#define CAP_FOWNER 3
+#define CAP_FSETID 4
+/* K450: stands for /proc; here uid 0 has every capability (tests/test_k450_capable.py runs the real one). */
+static int __attribute__((unused)) caller_capable(int c,long long u,long long g){(void)c;(void)u;(void)g;return stub_root;}
+'''+ac+function+r'''
 int main(void){
  struct efs_inode row={0};row.uid=1001;row.gid=2002;
  /* Exhaust every permission value and requested mask for all DAC classes. */
@@ -35,11 +47,12 @@ int main(void){
    assert(check_access(&row,3001,9001,mask)==(((group&mask)==mask)?0:-EACCES));
    /* Owner class does not fall through to a more permissive group/other. */
    assert(check_access(&row,1001,2002,mask)==(((owner&mask)==mask)?0:-EACCES));
+   stub_root=1;
    assert(check_access(&row,0,9001,mask)==(((mask&X_OK) && !(mode&0111))?-EACCES:0));
-   row.mode=S_IFDIR|mode;assert(!check_access(&row,0,9001,mask));row.mode=S_IFREG|mode;
+   row.mode=S_IFDIR|mode;assert(!check_access(&row,0,9001,mask));row.mode=S_IFREG|mode;stub_root=0;
   }
  }
- row.mode=S_IFREG|S_ISUID|S_ISGID;assert(check_access(&row,0,0,X_OK)==-EACCES);
+ row.mode=S_IFREG|S_ISUID|S_ISGID;stub_root=1;assert(check_access(&row,0,0,X_OK)==-EACCES);
  return 0;
 }
 '''

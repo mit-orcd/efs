@@ -961,6 +961,10 @@ static void pk_back_off(uint8_t group, uint64_t pause)
     while (want > old && !__atomic_compare_exchange_n(u, &old, want, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED))
         ;
 }
+static uint64_t pk_backoff_until(uint8_t group)
+{
+    return __atomic_load_n(&pk.g[pk_gi(group)].backoff_until_ns, __ATOMIC_RELAXED);
+}
 /* Pack files[0..n) (already read) into one segment. Returns the number of
  * files switched; *done receives the index entries to drop. */
 /* Segment ids: time-ordered and node-tagged as before, now also unique
@@ -1021,7 +1025,7 @@ static uint32_t pk_segment(uint8_t group, uint64_t term, const struct efs_node *
         uint32_t members = 0;
         efs_node_id_t dest[EFS_NUM_FRAGMENTS];
         if (pk_place(nodes, count, group, id, &skip, dest) < 0) {
-            pk.g[pk_gi(group)].backoff_until_ns = pk_now_ns() + PK_FAIL_BACKOFF_NS;
+            pk_back_off(group, PK_FAIL_BACKOFF_NS);
             goto out;
         }
         for (uint32_t i = 0; i < EFS_NUM_FRAGMENTS; i++) {
@@ -1035,7 +1039,7 @@ static uint32_t pk_segment(uint8_t group, uint64_t term, const struct efs_node *
         if (efs_pack_object_encode(o, cmd + 2, EFS_PACK_OBJECT_MAX_BYTES, &olen) != EFS_OK ||
             pk_propose(group, cmd, (uint32_t)(2 + olen)) != EFS_OK) {
             STAT_ADD(admit_errors, 1);
-            pk.g[pk_gi(group)].backoff_until_ns = pk_now_ns() + PK_FAIL_BACKOFF_NS;
+            pk_back_off(group, PK_FAIL_BACKOFF_NS);
             goto out;
         }
         server_pack_crash_point("admitted");
@@ -1512,9 +1516,9 @@ static uint32_t pk_compact_batch(struct efs_kv *kv, uint8_t group, uint64_t term
         if (built && pk_now_ns() - batch_start > pk.compact_batch_budget_ns) break;
         /* A failed or degraded segment write, in this pass's packing or in this
          * batch, backs the group off: no further segment until then. */
-        if (pk_now_ns() < pk.g[pk_gi(group)].backoff_until_ns) break;
+        if (pk_now_ns() < pk_backoff_until(group)) break;
         if (!pk_compact(kv, group, term, nodes, count, &passed) && !passed) {
-            if (req && pk_now_ns() >= pk.g[pk_gi(group)].backoff_until_ns)
+            if (req && pk_now_ns() >= pk_backoff_until(group))
                 __atomic_store_n(&pk.g[pk_gi(group)].compact_req, 0, __ATOMIC_RELEASE);
             break;
         }
@@ -1750,7 +1754,7 @@ static uint64_t pk_min_age(double used_frac)
  * can ask of it; its cost grows with the keys it reads, not with the index. */
 static int pk_group(uint8_t group, uint64_t term)
 {
-    if (pk_now_ns() < pk.g[pk_gi(group)].backoff_until_ns) return 0;
+    if (pk_now_ns() < pk_backoff_until(group)) return 0;
     struct efs_kv *kv = server_raft_host_kv();
     if (!kv) return 0;
     EFS_NODE_TABLE(nodes);

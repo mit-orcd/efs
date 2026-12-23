@@ -151,7 +151,7 @@ static void meta_flush_queue(efs_ino_t i, unsigned d) { (void)i; (void)d; }
 uint64_t efs_client_lost_byte(efs_ino_t ino) { (void)ino; return UINT64_MAX; }
 static unsigned wb_errors;
 int efs_wb_inode_stalled(efs_ino_t ino) { (void)ino; return wb_errors != 0; }
-static int wb_error_record_add(efs_ino_t ino) { (void)ino; wb_errors++; return 0; }
+static uint64_t wb_error_record_add(efs_ino_t ino) { (void)ino; wb_errors++; return 0; }
 static void dcache_given_up_drop(efs_ino_t ino, uint32_t ci, uint64_t gen, uint64_t seq) { (void)ino; (void)ci; (void)gen; (void)seq; abort(); }
 static int shared_take_back_chunk(efs_ino_t ino, uint32_t ci) { (void)ino; (void)ci; abort(); } /* K236: no entry here is taken back */
 static int merged; /* moved_landed_merged: N is a partial write; its base is generation 8 */

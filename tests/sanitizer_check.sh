@@ -23,7 +23,7 @@
 # Environment:
 #   EFS_SAN_ONLY      space-separated names to run (default: whole list)
 #   EFS_SAN_LIST      file with "name|command" lines replacing the list,
-#                     run in place without a build (tests/test_sanitizer_gate.py)
+#                     run in place without a build, EFS_SAN_BUILD refused (tests/test_sanitizer_gate.py)
 #   EFS_SAN_BUILD     an existing tree already built with this mode's flags
 #                     (skips the copy and build; for reruns)
 #   EFS_SAN_TIMEOUT   per-entry timeout in seconds (default 3600)
@@ -112,6 +112,8 @@ deferred_close_route|tests/test_deferred_close_route.py
 # KV: the W126 reader/writer/peek stress, the LSM (flush, compaction, peeks,
 # the reader gate), the KV snapshot tail; Raft store and reclaim threads.
 telemetry|tests/test_telemetry
+# K471: the pause after a failed copy, written by jobs side by side while the pass reads it.
+k471_pack_backoff|tests/test_k471_pack_backoff.py
 kv_lsm_concurrent|tests/test_kv_lsm_concurrent 4
 kv_lsm|tests/test_kv_lsm
 # W123 ports: MANIFEST order at load; a real fold and flush overlap through SIGKILL and reopen.
@@ -289,6 +291,8 @@ k190_split_stale|tests/test_k190_split.py stale-live
 stop_blocked_stderr|tests/test_stop_blocked_stderr.py
 # K446: fenced mount refuses every session-owned mutation and latches (the refused call sets the fenced latch).
 k005_fence|tests/test_k005_fenced_mutations.py
+snap_import_host|tests/test_snap_import_host
+snap_import_pump|tests/test_snap_import_pump
 LEOF
 }
 
@@ -482,6 +486,10 @@ stop_blocked_stderr|tests/test_stop_blocked_stderr.py
 LEOF
 }
 
+if [ -n "${EFS_SAN_LIST:-}" ] && [ -n "${EFS_SAN_BUILD:-}" ]; then
+    echo "EFS_SAN_LIST and EFS_SAN_BUILD are both set: the list runs in place, so EFS_SAN_BUILD would be ignored; unset one" >&2
+    exit 2
+fi
 if [ -n "${EFS_SAN_LIST:-}" ]; then
     LIST="$(cat "$EFS_SAN_LIST")" || exit 2
     RUNDIR="$HERE"

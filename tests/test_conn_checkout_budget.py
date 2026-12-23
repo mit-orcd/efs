@@ -51,6 +51,7 @@ static int fake_close(int fd) {assert(fd==42);closed++;return 0;}
 #define close fake_close
 #define EFS_NODE_DOWN_FAILS 4
 #define EFS_NODE_DOWN_MS 30000
+static int node_refused[EFS_MAX_NODES];/* K387 */
 #define EFS_NODE_ADMISSION_MS 5000
 static int probes;
 /* Background reprobe (tests/test_node_reprobe.py): never in the caller. */

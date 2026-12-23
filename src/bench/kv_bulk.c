@@ -483,7 +483,7 @@ static void export_store(const char *dir, const char *prefix)
         struct efs_kv_lsm_view *v = NULL;
         char path[2048];
         struct stat st;
-        uint8_t nb[4] = {0};
+        uint8_t nb[KV_IMG_HDR] = {0};
         snprintf(path, sizeof(path), "%s.g%d", prefix, group);
         double t = now_s();
         uint64_t rd = proc_val("/proc/self/io", "rchar:"), disk = proc_val("/proc/self/io", "read_bytes:");
@@ -495,11 +495,11 @@ static void export_store(const char *dir, const char *prefix)
         efs_kv_lsm_view_unpin(v);
         if (stat(path, &st)) { perror(path); exit(1); }
         FILE *f = fopen(path, "r");
-        if (!f || fread(nb, 1, 4, f) != 4) { perror(path); exit(1); }
+        if (!f || fread(nb, 1, sizeof(nb), f) != sizeof(nb)) { perror(path); exit(1); }
         fclose(f);
-        printf("EXPORT group=%d s=%.3f bytes=%lld rows=%u peak_rss_kb=%" PRIu64
+        printf("EXPORT group=%d s=%.3f bytes=%lld rows=%" PRIu64 " peak_rss_kb=%" PRIu64
                " rchar=%" PRIu64 " read_bytes=%" PRIu64 "\n", group, t,
-               (long long)st.st_size, (unsigned)efs_load_le32(nb), proc_val("/proc/self/status", "VmHWM:"), rd, disk);
+               (long long)st.st_size, kv_img_get64(nb + 8), proc_val("/proc/self/status", "VmHWM:"), rd, disk);
     }
     efs_kv_lsm_close(kv);
 }

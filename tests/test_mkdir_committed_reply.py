@@ -42,8 +42,6 @@ static int efs_client_create_result_inode(efs_ino_t p,const char *n,uint32_t mod
  return create_rc;
 }
 static int fuse_create_errno(int rc,fuse_ino_t p,const char *n) {assert(p==7&&!strcmp(n,"child"));return rc==EFS_ERR_BUSY?-EBUSY:rc==EFS_ERR_EXIST?-EEXIST:-EIO;}
-static void lookup_memo_mutation_begin(void) {assert(!held);held=1;}
-static void lookup_memo_mutation_end(void) {assert(held);held=0;}
 static uint64_t efs_client_rpc_deadline_ms(void) {return deadline;}
 static void efs_client_rpc_set_deadline_ms(uint64_t d) {deadline=d;}
 static uint64_t stats_now_ms(void) {return 1000;}

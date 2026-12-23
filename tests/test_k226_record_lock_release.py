@@ -167,8 +167,6 @@ static void efs_client_opid_wait_changed(uint64_t s,unsigned ms){(void)s;assert(
 static __thread fuse_req_t t_req;static __thread uint64_t ll_t0;
 static int data_rc,flushed,replied,reply_rc;
 static unsigned releases_at_flush,releases_at_reply;
-static void lookup_memo_mutation_begin(void){}
-static void lookup_memo_mutation_end(void){}
 static int efs_fuse_flush_ino(fuse_ino_t i,struct fuse_file_info*f){(void)i;(void)f;flushed++;releases_at_flush=releases;return data_rc;}
 static void fuse_reply_err(fuse_req_t r,int e){(void)r;__atomic_add_fetch(&replied,1,__ATOMIC_RELAXED);reply_rc=e;releases_at_reply=releases;}
 int efs_fuse_plock_flush(fuse_ino_t ino,struct fuse_file_info*fi); /* absent in the unfixed tree: never called there */
