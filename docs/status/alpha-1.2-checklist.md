@@ -156,3 +156,4 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K481](k/K481.md) | OPEN | no | fable, Dec 22 | fsync() on a full store waits 30 s and mostly returns EIO instead of ENOSPC. |
 | [K482](k/K482.md) | OPEN | yes | fable, Dec 22 | After ftruncate(), a read() of a part just written again can return zeros until it is published. |
 | [K483](k/K483.md) | OPEN | no | fable, Dec 22 | A mount told to stop while calls run prints nothing until they end. |
+| [K262](k/K262.md) | OPEN | yes | fable, Dec 23 | A read() beside writes of the same mount returns two versions in some runs; reopened. |

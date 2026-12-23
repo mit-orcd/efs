@@ -1993,6 +1993,10 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+### D189 (Dec 23, 2026): a defect that shows as a rate is VERIFIED only on a count
+
+fable, after [K262](../status/k/K262.md) was found violated in 13 of 60 runs although VERIFIED on 0 of 6: a row whose defect shows only in a part of the runs is VERIFIED only on a count that would have shown the old rate with 95 % certainty, and the row states that count. In a merge gate such a test is compared with the base, not passed or ignored: same host, alternating, 30 runs each, the count on the row. The VERIFIED blocking rows of this kind are being listed with their run counts.
+
 ### D188 (Dec 22, 2026): small unsaved changes are written out after about 30 seconds, as Linux does
 
 The user, typed in the coordinator's session as the answer to "Should EFS save small unsaved changes after about 30 seconds, as Linux does?": "Yes, like Linux". This changes the behaviour described under D28: a mount writes dirty data out by time as well, not only on `fsync()`, `close()`, a complete part, memory shortage or another mount's look. What D28 guarantees stays: only a successful `fsync()` protects a write against the death of the client. Row [K477](../status/k/K477.md), 1.2, behind the [K474](../status/k/K474.md) fix.
