@@ -18,6 +18,6 @@ cmp "$fix/outputs.sha" "$base/outputs.sha" && echo SAME-BYTES
 cd "$fix" && TMPDIR=$PWD/tmp ./tests/test_k503_export_memory | grep '^k503'
 # base: the export stops the test first (the refusal cells and its bound), so they are cut for the compaction figure
 cd "$base"
-sed -i -e "/^    export_refused(dir, /d" -e "/^    export_late(dir);/d" -e "/^    compact_late(dir);/d" -e "/FAIL: the export.s memory/{n;d}" tests/test_k503_export_memory.c
+sed -i -e "/^    export_refused(dir, /d" -e "/FAIL: the export.s memory/{n;d}" tests/test_k503_export_memory.c
 make tests/test_k503_export_memory >make2.log 2>&1
 TMPDIR=$PWD/tmp ./tests/test_k503_export_memory | grep '^k503' || true

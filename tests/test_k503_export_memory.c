@@ -245,15 +245,21 @@ static void compact_late(const char *dir)
     efs_kv_lsm_close(kv);
 }
 
-int main(void)
+/* "late" runs only the two cases that fail at segment 300 of 400 (seconds, so in test-long). */
+int main(int argc, char **argv)
 {
     char dir[EFS_TEST_PATH];
     efs_test_path(dir, sizeof(dir), "efs-k503-XXXXXX");
     assert(efs_test_mkdtemp(dir));
+    if (argc > 1 && !strcmp(argv[1], "late")) {
+        export_late(dir);
+        compact_late(dir);
+        printf("PASS\n");
+        return 0;
+    }
     export_refused(dir, GONE);
     export_refused(dir, OTHER_KEYS);
     export_refused(dir, FIRST_BLOCK);
-    export_late(dir);
     long long small = export_peak(dir, 100), large = export_peak(dir, 400);
     printf("k503 export peak: 100 segments %.1f MiB, 400 segments %.1f MiB\n",
            small / 1048576.0, large / 1048576.0);
@@ -261,7 +267,6 @@ int main(void)
         printf("FAIL: the export's memory grows with the number of segments\n");
         return 1;
     }
-    compact_late(dir);
     small = compact_peak(dir, 100);
     large = compact_peak(dir, 400);
     printf("k503 compaction peak: 100 inputs %.1f MiB, 400 inputs %.1f MiB\n", small / 1048576.0, large / 1048576.0);
