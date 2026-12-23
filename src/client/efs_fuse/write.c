@@ -449,7 +449,9 @@ static int efs_fuse_write_store(const char *path, const char *buf, size_t size,
 {
     int rc;
     int patch_rc = efs_dcache_try_patch(ino, (uint64_t)offset, (uint32_t)size, (const uint8_t *)buf);
-    if (patch_rc == -EAGAIN || patch_rc == -EIO) /* refused: nothing of it is queued either */
+    /* -EIO, -ENOMEM: refused, nothing of it is queued either. A positive count: the pool gave no record for a later
+     * chunk, the ones before it are stored. */
+    if (patch_rc == -EAGAIN || patch_rc == -ENOMEM || patch_rc == -EIO || patch_rc > 0)
         return patch_rc;
     if (patch_rc == 0) {
         efs_dcache_maybe_reclaim();
@@ -931,8 +933,9 @@ static int efs_fuse_write_buf_store(struct fuse_bufvec *buf, size_t size,
             rc = -EIO;
             break;
         }
+        /* n ends at the chunk's end, so no positive (short) count here: that needs a second chunk. */
         int patch_rc = efs_dcache_try_patch(ino, pos, n, (const uint8_t *)copy);
-        if (patch_rc == -EAGAIN || patch_rc == -EIO) {
+        if (patch_rc == -EAGAIN || patch_rc == -ENOMEM || patch_rc == -EIO) {
             bounce_release(copy, cap);
             failed = 1;
             rc = patch_rc;

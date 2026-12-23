@@ -61,6 +61,10 @@ uint64_t stats_now_ms(void)
 }
 uint64_t efs_client_rpc_deadline_ms(void) { return t_deadline; }
 uint64_t efs_net_deadline_ms(void) { return t_deadline; } /* progress.c */
+/* no pool here: no reservation to lend (K474) */
+struct buf_credit;
+struct buf_credit *efs_buf_credit_self(void) { return NULL; }
+struct buf_credit *efs_buf_credit_borrow(struct buf_credit *c) { (void)c; return NULL; }
 void efs_client_rpc_set_deadline_ms(uint64_t ms) { t_deadline = ms; }
 int efs_client_rpc_past_deadline(void)
 {
