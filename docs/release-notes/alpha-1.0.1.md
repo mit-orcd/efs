@@ -1,7 +1,7 @@
 # EFS alpha 1.0.1: release notes (DRAFT, not released)
 
 **Draft of Dec 23, 2026. Nothing here is published.** Mike decides the wording and the publication. A mark
-**[NOT LANDED: K…]** means that the sentence depends on a fix that is not on devel yet (checked at devel `5c0c41feb`);
+**[NOT LANDED: K…]** means that the sentence depends on a fix that is not on devel yet (checked at devel `d7f8c0c70`);
 **[NOT RUN]** means that the final 1.0.1 build has not been run for it. The printed lines below were recorded on devel
 `5b909410181d` and the crash take-over was run on devel `a3cb44c19`, neither on the final build
 ([page](../status/2026-12/compat-1.0-to-1.0.1-20261223.md)).
@@ -106,8 +106,8 @@ the source, not run). This missing reason is [K523](../status/k/K523.md).
 - **Limit: a server restart can store two of three**, with K387 ([K524](../status/k/K524.md)) **[NOT LANDED: K387]**.
 - **Limit: read() can fail once with `EIO`** as a silent member answers again ([K525](../status/k/K525.md)).
 - **Limit: a slow drive** on one server can fill its connections with 12 mounts ([K516](../status/k/K516.md)).
-- **Limit: an unlock can be refused** and leave the lock held ([K520](../status/k/K520.md)); open question whether a fix
-  enters 1.0.1.
+- **Limit: an unlock can be refused** and leave the lock held ([K520](../status/k/K520.md)); a fix enters 1.0.1 if it is small (D199)
+  **[NOT LANDED: K520]**.
 - **Limit: a full server** is listed `DOWN`, and a new mount calls it an older daemon or down
   ([K519](../status/k/K519.md)).
 - **Not in 1.0.1:** [K480](../status/k/K480.md), [K395](../status/k/K395.md), [K478](../status/k/K478.md),
