@@ -150,15 +150,6 @@ void efs_client_conn_init(void)
  * added go idle first. conn_lock[idx] held. */
 #define EFS_CLIENT_CONN_IDLE_MS 30000
 
-/* K387: the member answered, refused or went silent: it is not at its connection cap (any more) */
-static void node_full_ended_locked(int idx) /* conn_lock[idx] held */
-{
-    if (g_client.node_noaccept[idx] != NOACCEPT_FULL)
-        return;
-    fprintf(stderr, "node-full-ended: node=%u\n", (unsigned)g_client.nodes[idx].id);
-    g_client.node_noaccept[idx] = 0;
-}
-
 static int64_t conn_reaped_ms[EFS_MAX_NODES];
 
 static void conn_reap_idle_locked(int idx, int64_t now)
@@ -744,6 +735,15 @@ static int node_reply_queued(int fd)
 {
     struct pollfd p = {.fd = fd, .events = POLLIN};
     return poll(&p, 1, 0) > 0 && (p.revents & POLLIN);
+}
+
+/* K387: the member answered, refused or went silent: it is not at its connection cap (any more) */
+static void node_full_ended_locked(int idx) /* conn_lock[idx] held */
+{
+    if (g_client.node_noaccept[idx] != NOACCEPT_FULL)
+        return;
+    fprintf(stderr, "node-full-ended: node=%u\n", (unsigned)g_client.nodes[idx].id);
+    g_client.node_noaccept[idx] = 0;
 }
 
 /* One real exchange with a peer: connect and have the protocol declaration
