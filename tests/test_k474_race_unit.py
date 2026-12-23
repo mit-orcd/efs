@@ -31,7 +31,10 @@ code = sub(code, "loads++; if (load_fails) return EFS_ERR_IO; memset(b, 'B', n);
            'loads++; if (load_fails) return EFS_ERR_IO; memcpy(b, published, n);\n'
            '    if (in_read) { void (*f)(void) = in_read; in_read = 0; f(); } return EFS_OK;')
 code = sub(code, "reads++; memset(b, 'B', n); row(o);", 'reads++; memcpy(b, published, n); row(o);')
-code += r'''
+# Production numbers snapshots from one global counter (the K274 stub counts per entry, which skips installs here).
+code = sub(code, 'static uint64_t dcache_seq_next(struct dcache_ent *e) { return ++e->snap_seq; }',
+           'static uint64_t dcache_seq_next(struct dcache_ent *e) { return e->snap_seq = ++seqn; }')
+code += ns['fn'](ns['write'], 'dcache_body_to_rdcache') + r'''
 static void write_at(uint32_t off, uint32_t len, uint8_t tag) {
     static uint8_t buf[4][CS]; static int depth; uint8_t *p = buf[depth++];
     memset(p, tag, len);
@@ -44,9 +47,12 @@ static void take(void) {
     uint32_t end, off, n; struct efs_chunk_entry obs; int have = 0;
     assert(dcache_steal_dirty_budgeted(7, 0, &snap, &snap_len, &snap_bg, &snap_seq_no, &end, &off, &n, &obs, &have) == 1);
 }
-static void commit(void) { memcpy(published, snap, CS); dcache_install_image(&g_dcache.e[0], snap, snap_len, snap_seq_no); free(snap); }
+static void commit(void) { memcpy(published, snap, CS); server_gen++;
+    dcache_install_image(&g_dcache.e[0], snap, snap_len, snap_seq_no); free(snap); }
 static void flush_commit(void) { take(); commit(); }
-static void drop(void) { free(g_dcache.e[0].data); memset(&g_dcache.e[0], 0, sizeof(g_dcache.e[0])); }
+/* After the commit the body leaves for the read cache and the node stays, as in production (D23). */
+static void drop(void) { uint8_t *img; uint32_t len;
+    assert(dcache_body_to_rdcache(&g_dcache.e[0], &img, &len) == 1); free(img); }
 static void other_writer(void) { write_at(100, 50, 'C'); flush_commit(); drop(); }
 static void lazy_flushes(void) { flush_commit(); drop(); }
 static uint32_t verdict(const char *name, uint32_t pieces) {
