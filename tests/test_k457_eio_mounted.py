@@ -6,6 +6,7 @@ some files, so its start-up inventory reads every root). FILES new files are wri
   holds a new fragment of every file on its three healthy roots.
   d and e: overwrites while the old fragment's root answers EIO (run_overwrite).
 Run: python3 tests/test_k457_eio_mounted.py [b|c|d|e]   (NOTRUN 77 without FUSE, a compiler or as root)"""
+import re
 import os, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
 import k33_daemons as k
@@ -98,6 +99,15 @@ def run(cell, bad_members, work, shim):
     return bool(bad)
 
 
+REWRITE_S = 30
+
+
+def degraded_chunks(c):
+    """The degraded-mark count `efs-mgmt status` shows, or None while the group leaders have not reported."""
+    m = re.search(r'Degraded chunks: (\d+)', k.mgmt(c.env, 'status', c.ep(1))[1])
+    return int(m.group(1)) if m else None
+
+
 def run_overwrite(cell, work, shim):
     """d: the root holding a file's old fragment on member 2 answers EIO while the file is overwritten and fsynced.
     e: every fragment root of members 2 and 3 does, so the overwrite's fsync() fails.
@@ -158,25 +168,32 @@ def run_overwrite(cell, work, shim):
             c.wait_members((1, 2, 3), 3, timeout=120)
         m = k.Mount(c, 1, 'a')
         old, new, where = {}, {}, {}
-        for n in range(10):
+        # d: the two files after the first ten are overwritten with the FIRST drive failing, wherever they lie.
+        forced = ('f10', 'f11') if cell == 'd' else ()
+        for n in range(10 + len(forced)):
             name = f'f{n}'
             old[name], new[name] = os.urandom(128 * 1024), os.urandom(128 * 1024)
             before = [frags(r) for r in roots[2]]
             assert not put(m, name, old[name]), name
             where[name] = [x for x, r in enumerate(roots[2]) if frags(r) > before[x]]
-        errs, moved = {}, 0
+        errs, moved, first = {}, 0, {}   # first: name -> ino of the files whose overwrite met the first drive
         for name in old:
             if cell == 'd':
                 assert len(where[name]) == 1, (name, where[name])
-                arm[2].write_text(str(roots[2][where[name][0]]))
+                drive = 0 if name in forced else where[name][0]
+                arm[2].write_text(str(roots[2][drive]))
+                if drive == 0:
+                    first[name] = os.stat(m.path / name).st_ino
             else:
                 for i in bad_members:
                     arm[i].write_text(''.join(f'{r / "data" / "exports"}\n' for r in roots[i]))
             before = [frags(r) for r in roots[2]]
             errs[name] = put(m, name, new[name])
-            moved += any(frags(r) > before[x] and [x] != where[name] for x, r in enumerate(roots[2]))
+            if name not in first:
+                moved += any(frags(r) > before[x] and [x] != where[name] for x, r in enumerate(roots[2]))
             for f in arm.values():
                 f.unlink(missing_ok=True)
+        log = m.logp.read_text(errors='replace')
         m.close()
         failed = [e for e in errs.values() if e]
         hits = sum((c.dir / f'n{i}.log').read_text(errors='replace').count('k457-shim: EIO') for i in bad_members)
@@ -184,8 +201,24 @@ def run_overwrite(cell, work, shim):
             bad.append('no probe met the failing root, the cell drove nothing')
         print(f'REC {cell}: overwrite+fsync errors={len(failed)}/{len(errs)} {failed[:2]}; injected EIOs={hits}; '
               f'member 2 stored the new fragment on another root for {moved}', flush=True)
-        if cell == 'd' and (failed or moved != len(old)):
-            bad.append(f'{len(failed)} errors, {moved} of {len(old)} moved off the bad root')
+        if cell == 'd':
+            if failed or moved != len(old) - len(first):
+                bad.append(f'{len(failed)} errors, {moved} of {len(old) - len(first)} moved off the bad drive')
+            # K504: put-session lives on the first drive only, so that member refuses the PUT: two of three stored.
+            silent = [n for n, ino in first.items()
+                      if not re.search(rf'put_fragments ino={ino} .*degraded acknowledgement', log)]
+            print(f'REC {cell}: first drive failing for {sorted(first)}: degraded acknowledgement for '
+                  f'{len(first) - len(silent)}', flush=True)
+            if silent:
+                bad.append(f'no degraded acknowledgement for {silent} with the first drive failing')
+            # Member 3 is stopped only once the missing fragments are written again (seconds after the drive answers;
+            # the bound keeps the cell inside its budget row). Marks that stay, or a status never readable, fail it.
+            end = time.time() + REWRITE_S
+            while (marks := degraded_chunks(c)) != 0 and time.time() < end:
+                time.sleep(1)
+            if marks != 0:
+                bad.append(f'the missing fragments were not written again: {marks} degraded marks after {REWRITE_S} s '
+                           f'(first-drive files {sorted(first)}, K504)')
         if cell == 'e' and not failed:
             bad.append('no fsync() failed, the error case was not driven')
         read_round('b', old, new, errs)

@@ -201,7 +201,15 @@ k171_report_wait|tests/test_k171_report_wait.py
 k257_rolling_flush|tests/test_k257_rolling_flush.py
 k274_skip_flush_read|tests/test_k274_skip_flush_read.py
 k274_lazy_load|tests/test_k274_lazy_load.py
+# K474: the own-byte record; the bound unit runs one write()'s workers against the real pool at once.
+k474_uncond_rule|tests/test_k474_uncond_rule.py
+k474_base_lost_unit|tests/test_k474_base_lost_unit.py
+k474_race_unit|tests/test_k474_race_unit.py
+k474_model_unit|tests/test_k474_model_unit.py
+k474_nomem_unit|tests/test_k474_nomem_unit.py
+k474_bound_unit|tests/test_k474_bound_unit.py
 k171_setattr_wait|tests/test_k171_setattr_wait.py
+k410_setattr_busy|tests/test_k410_setattr_busy.py
 k165_report_wait|tests/test_k165_report_wait.py
 k171_fixture_barrier|tests/test_k171_fixture_barrier.py
 k171_unit_gate|tests/test_k171_unit_gate.py
@@ -273,6 +281,7 @@ member_limit|tests/test_member_limit.py
 pump_logging|tests/test_pump_logging.py
 k122_flush_direct|tests/test_k122_flush_direct.py
 k122_report_loop|tests/test_k122_report_loop.py
+pub_units|tests/test_pub_units.py
 k208_epoch_wait|tests/test_k208_epoch_wait.py
 # K224: table readers against a writer that grows the table.
 k224_table_race|tests/test_k224_table_race.py
@@ -340,6 +349,7 @@ recorder_start|tests/test_recorder_start.py
 session_combined_group|tests/test_session_combined_group.py
 k122_flush_direct|tests/test_k122_flush_direct.py
 k122_report_loop|tests/test_k122_report_loop.py
+pub_units|tests/test_pub_units.py
 k208_epoch_wait|tests/test_k208_epoch_wait.py
 report_snapshot_locks|tests/test_report_snapshot_locks.py
 resolver_deadline|tests/test_resolver_deadline.py
@@ -380,7 +390,15 @@ k171_report_wait|tests/test_k171_report_wait.py
 k257_rolling_flush|tests/test_k257_rolling_flush.py
 k274_skip_flush_read|tests/test_k274_skip_flush_read.py
 k274_lazy_load|tests/test_k274_lazy_load.py
+# K474: the own-byte record; the bound unit runs one write()'s workers against the real pool at once.
+k474_uncond_rule|tests/test_k474_uncond_rule.py
+k474_base_lost_unit|tests/test_k474_base_lost_unit.py
+k474_race_unit|tests/test_k474_race_unit.py
+k474_model_unit|tests/test_k474_model_unit.py
+k474_nomem_unit|tests/test_k474_nomem_unit.py
+k474_bound_unit|tests/test_k474_bound_unit.py
 k171_setattr_wait|tests/test_k171_setattr_wait.py
+k410_setattr_busy|tests/test_k410_setattr_busy.py
 k165_report_wait|tests/test_k165_report_wait.py
 k171_fixture_barrier|tests/test_k171_fixture_barrier.py
 k171_unit_gate|tests/test_k171_unit_gate.py

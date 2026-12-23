@@ -3,6 +3,7 @@
 
 Slices the production registry, dcache_identity_abandon and dcache_given_up_drop from WB_WRITE_SOURCE (default
 src/client/write.c) and drives them the way the three give-up sites do. Red on devel: the record stays unresolved."""
+import dcache_own
 from pathlib import Path
 import os,re,shlex,subprocess,tempfile
 import csrc
@@ -70,7 +71,8 @@ static void *test_calloc(size_t n,size_t z) {
 '''+registry+'#define DROP_RECORD '+DROP+'\n'+r'''
 #define DCACHE_NR 32
 #define DTRACE(...) ((void)0)
-'''+entry+r'''
+'''+entry+dcache_own.block(w)+r'''
+static void dcache_note_dirty_bytes(int64_t n){(void)n;}
 static struct dcache_ent slots[4];
 static pthread_mutex_t mu=PTHREAD_MUTEX_INITIALIZER;
 static uint32_t dcache_slot(efs_ino_t ino,uint32_t ci) {(void)ino;return ci%4;}

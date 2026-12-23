@@ -1740,6 +1740,9 @@ struct efs_msg_inode_flock {
  * the host must store this as the committed generation so GET can find
  * the fragments (recomputing a hash here drifted from the client).
  * GETCHUNKS: both fields are the committed generation of the mapping. */
+/* In the client (K474): a cached entry gets this base only when its body is the whole chunk's bytes (a write() that
+ * supplied the whole chunk, or a base with no record of own bytes). Never because a record of small writes is full.
+ * Each line of write.c that sets it says why: "UNCOND-OK:" (tests/test_k474_uncond_rule.py). */
 #define EFS_CHUNK_BASE_UNCOND UINT64_MAX
 #define EFS_CHUNK_REC_F_CAPTURED_EPOCH 1u
 #define EFS_CHUNK_REC_F_CAPTURED_FILEID 2u

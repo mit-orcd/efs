@@ -413,9 +413,15 @@ static int answer(struct efs_file_delegation *f, const struct efs_opid *id,
      * resolved from durable state. A failed flush returns to its caller. */
     rc = recall_apply(f, id, action, p.revision, w);
     if (mark && rc == EFS_ERR_STALE) { /* refused: the state moved first, perhaps by a peer's recall */
-        pthread_mutex_lock(&mu);
-        f->own_loss = before;
-        pthread_mutex_unlock(&mu);
+        /* K488: or this SURRENDER applied and was asked again. A recall leaves the mount the owner until it
+         * surrenders, so a view that no longer names it shows its own hand-back: the mark stays.
+         * shortcut: a fence or reclaim also drops the owner and is then not counted; the session is lost anyway. */
+        struct efs_delegation_view after;
+        if (recall_view(f, id, &after, w) != EFS_OK || after.owner) {
+            pthread_mutex_lock(&mu);
+            f->own_loss = before;
+            pthread_mutex_unlock(&mu);
+        }
     }
 #if EFS_FAULTS
     if (rc == EFS_OK) {
@@ -1434,7 +1440,7 @@ static void run_attr_step(struct pending_attr *p, int stop)
     p->wakes = attr_wakes[p->barrier.ino % DELEG_BUCKETS];
     pthread_mutex_unlock(&mu);
     int rc;
-    int interrupted = !stop && fuse_req_interrupted(p->req);
+    int interrupted = !stop && fuse_req_killed(p->req);
     if (stop || interrupted || efs_wait_now_ms() >= until)
         rc = EFS_ERR_NO_QUORUM;
     else
@@ -1555,7 +1561,7 @@ struct pending_open {
     struct recall_wait seen;
     uint64_t from, moved, absolute, retry_at, callback_pass;
     int awaiting_callback;
-    int busy, interrupted; /* parked on a held transition; the kernel interrupted the request */
+    int busy, interrupted; /* parked on a held transition; the kernel interrupted the request: look for a SIGKILL */
     uint64_t releases;
     unsigned parked, timed_out; /* trace: parks on a held transition, and those no wake ended */
     fuse_req_t req;
@@ -1586,6 +1592,7 @@ static void open_interrupted(fuse_req_t req, void *data)
     struct pending_open *p = data;
     pthread_mutex_lock(&mu);
     p->interrupted = 1;
+    p->retry_at = 0; /* K472: look once now; a later SIGKILL sends no second interrupt, so it then looks on a timer */
     pthread_cond_signal(&open_ready);
     pthread_mutex_unlock(&mu);
 }
@@ -1698,7 +1705,7 @@ static void *open_events(void *unused)
         struct pending_open **at = &opens, *p;
         int woken = 0;
         for (; (p = *at); at = &p->next) {
-            woken = stopping || p->interrupted || (p->busy && p->releases != p->file->releases) ||
+            woken = stopping || (p->busy && p->releases != p->file->releases) ||
                     (p->awaiting_callback && p->callback_pass != p->file->callback_pass);
             if (woken || p->retry_at <= now)
                 break;
@@ -1723,18 +1730,18 @@ static void *open_events(void *unused)
         efs_wait_begin(&w);
         w.from_ms = p->from;
         efs_wait_moved(&w, p->moved);
-        int interrupted = !stop && fuse_req_interrupted(p->req);
+        int interrupted = !stop && fuse_req_killed(p->req);
         int rc = stop || interrupted ? EFS_ERR_NO_QUORUM : open_step(p, &w);
         p->moved = w.seen_ms;
         uint64_t end = efs_wait_until(&w, NULL);
         efs_wait_end(&w, NULL);
         efs_wait_scope_leave(&scope);
         if (rc == OPEN_WAIT) {
+            pthread_mutex_lock(&mu);
             /* A held transition is woken by its release: only the operation's own end is timed. */
-            p->retry_at = p->busy ? end : efs_wait_now_ms() + 20;
+            p->retry_at = p->busy && !p->interrupted ? end : efs_wait_now_ms() + 20;
             if (p->retry_at > end)
                 p->retry_at = end;
-            pthread_mutex_lock(&mu);
             queue_open(p);
         } else {
             uint64_t previous = efs_client_rpc_deadline_ms();
@@ -1890,7 +1897,7 @@ int efs_metadata_local(struct efs_metadata_barrier *b, const struct efs_inode *r
 
 int efs_metadata_interrupted(void)
 {
-    return t_req && fuse_req_interrupted(t_req);
+    return t_req && fuse_req_killed(t_req);
 }
 
 /* K329: a read admits its session inside a wait scope. Without one the admission gave up after 8 tries and
