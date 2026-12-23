@@ -225,28 +225,54 @@ static void serve(const char *what, int then_small, int spans) {
         bad = 1;
     }
 }
-/* A byte of the unreported whole write() is given up: the body is cut there, and read() must show what will be stored. */
+/* A byte of the unreported whole write() is given up and the body is cut there (dcache_cut_at_lost, production). With a
+ * delta on the row such an entry is not the chunk: its own recorded ranges below the cut come from the body, everything
+ * else from the row. Its zeros past the cut are never read over the row (fsync() has said EIO; K508 is what is stored). */
+static void cut_read(uint8_t *got) {
+    memset(got, 'r', CS); /* the row's bytes */
+    if (efs_dcache_copy(7, 0, 0, got, CS) != 0)
+        efs_dcache_overlay(7, 0, got, CS);
+}
 static void given(void) {
-    fresh(1, 'o', 7);
     static uint8_t whole[CS], got[CS];
     memset(whole, 'A', CS);
-    assert(dcache_patch_full(7, 0, whole, CS) == 0);
-    struct dcache_ent *e = dcache_find(dcache_slot(7, 0), 7, 0);
-    lost = CS / 2;
-    assert(dcache_cut_at_lost(e, dcache_slot(7, 0)));
-    pulls = 1;
-    row_spans = 1;
-    if (efs_dcache_copy(7, 0, 0, got, CS) != 0) {
-        memset(got, 'o', CS);
-        efs_dcache_overlay(7, 0, got, CS);
+    for (int then_small = 0; then_small < 2; then_small++) {
+        fresh(1, 'o', 7);
+        assert(dcache_patch_full(7, 0, whole, CS) == 0);
+        struct dcache_ent *e = dcache_find(dcache_slot(7, 0), 7, 0);
+        if (then_small) {
+            memset(small, 'C', sizeof(small));
+            assert(dcache_patch(7, 0, 8192, small, sizeof(small)) == 0);
+        }
+        lost = CS / 2;
+        assert(dcache_cut_at_lost(e, dcache_slot(7, 0)));
+        pulls = 1;
+        row_spans = 1;
+        cut_read(got);
+        for (uint32_t k = 0; k < CS; k++) {
+            uint8_t want = then_small && k >= 8192 && k < 12288 ? 'C' : 'r';
+            if (got[k] != want) {
+                printf("FAIL cut whole write%s, delta on the row: byte %u is '%c', want '%c'\n",
+                       then_small ? " then small" : "", k, got[k] ? got[k] : '0', want);
+                bad = 1;
+                break;
+            }
+        }
+        row_spans = 0; /* control, as before: no delta, the cut body is what this mount will store */
+        cut_read(got);
+        if (got[0] != 'A' || got[CS - 1] != 0) {
+            printf("FAIL control: cut body without a delta is not served\n");
+            bad = 1;
+        }
+        lost = UINT64_MAX;
+        row_spans = 1; /* a new whole write() makes the body whole again */
+        assert(dcache_patch_full(7, 0, whole, CS) == 0);
+        cut_read(got);
+        if (memcmp(got, whole, CS)) {
+            printf("FAIL whole write after a cut: read() does not serve it over the delta\n");
+            bad = 1;
+        }
     }
-    cas = 1;
-    flush(1);
-    if (memcmp(sent, got, CS)) {
-        printf("FAIL given-up whole write, old row with a span: read() differs from what is stored\n");
-        bad = 1;
-    }
-    lost = UINT64_MAX;
 }
 /* Control: once the whole write() is reported, another mount's delta on its row is not hidden by a cached image. */
 static void reported(void) {
