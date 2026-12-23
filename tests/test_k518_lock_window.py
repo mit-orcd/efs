@@ -294,7 +294,7 @@ int main(void)
     base = drive(&c, 0, 10000, &t);
     printf("P3 F_SETLK, held by another, window free: rc=%d after %llu ms (transport calls %d)\n", reply_value,
            (unsigned long long)(reply_at - base), transport_calls);
-    if (!(reply_value == -EAGAIN && reply_at - base <= 10 && transport_calls == 1)) ok = 0;
+    if (!(reply_value == EAGAIN && reply_at - base <= 10 && transport_calls == 1)) ok = 0; /* the reply is a positive errno */
 
     /* P4 */
     reset();
