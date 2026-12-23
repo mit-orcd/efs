@@ -765,6 +765,16 @@ connection limit right after it came back; its 37 after "probe ok" are within 20
 is lost to a mount that had not dialed. (The cell's own counter also counts members 1 and 2: its 62 and 47 in the 5 s
 rounds are theirs.)
 
+The 37 after "probe ok" are not the poll but this row's own subject, a member at its limit closing dials: they end
+within 20 ms. All 126 were rebuilt: each has its `raft-host: rebuilt` line in a member log, the last 3.13 s after
+member 3 listens (from the logs; no status query was made).
+
+**Limit, the silent member (by source, not run):** a down-marked member that was silent (accepted TCP, answered
+nothing) is not tested by a write; only the background probe clears that mark. If that probe has ended (the member was
+restarted, so it met a refused dial), the next one starts with a caller or the poll's visit, so on a mount that was
+idle and then writes, stores on two can go on up to n-1 s after the member is back (n members). This is the reason
+for the parked 1.2 form (`241bd3874`).
+
 Why the first pooled connection is late on an idle mount: `view_round()` asks one member a second, only starts a probe
 at a down one, and the probe's connection is closed; the pooled one is made at the next visit, 2.0 s later (24 of the
 25 mounts above 2 s). Left as it is: a connection made earlier would be one at a member that may be at its limit, for a
