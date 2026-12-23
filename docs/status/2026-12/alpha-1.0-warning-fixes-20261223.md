@@ -20,5 +20,9 @@ the server and go beside it. [K508](../k/K508.md) (zeros after a given-up write)
 
 Decided by the user on Dec 23. Recommended by the coordinator and by fable with it: 1.0.1 opens a cluster made by 1.0.
 The version numbers defined in the source (protocol 26, usage and node files 2) are the same on d6c2a095ec2a and on devel c922ef1b6;
-that devel opens a 1.0 store has not been tested. C1b, [D173's](../decisions.md) standalone start and [K506](../k/K506.md) would each
+a cluster made and stopped in order
+by 1.0 was opened by devel (5d9f52c40) in one run on fcstor003, TCP, three members on one host: 20,100 files, 2.59 GB, contents and
+attributes equal, new writes, deletes and a restart correct; a 1.0 client on devel's servers read the same. Servers of different builds
+refuse each other by their build id, in 1.0 too, so all servers and mounts are stopped for the change. Still to come: a take-over after
+kill -9, a half-received metadata image on disk (its format changed with [K352](../k/K352.md)), and the rest of the source comparison. C1b, [D173's](../decisions.md) standalone start and [K506](../k/K506.md) would each
 refuse a 1.0 store, so they would land after 1.0.1 is cut.
