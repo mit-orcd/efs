@@ -150,19 +150,6 @@ void efs_client_conn_init(void)
  * added go idle first. conn_lock[idx] held. */
 #define EFS_CLIENT_CONN_IDLE_MS 30000
 
-/* node_noaccept: the member takes no new conn. SILENT (K106): a dial or exchange stayed unanswered while the member
- * answered elsewhere. FULL (K387): it closed or reset a dial before a reply byte, as a member at its connection cap
- * does; never a down mark, never a count. An answered hello ends both; refused or silent ends FULL. */
-#define NOACCEPT_SILENT 1
-#define NOACCEPT_FULL 2
-
-static void node_full_ended_locked(int idx)
-{
-    if (g_client.node_noaccept[idx] != NOACCEPT_FULL)
-        return;
-    fprintf(stderr, "node-full-ended: node=%u\n", (unsigned)g_client.nodes[idx].id);
-    g_client.node_noaccept[idx] = 0;
-}
 static int64_t conn_reaped_ms[EFS_MAX_NODES];
 
 static void conn_reap_idle_locked(int idx, int64_t now)
@@ -929,9 +916,6 @@ static void node_probe_maybe_start(int idx, int64_t now)
         free(p);
     pthread_attr_destroy(&attr);
 }
-
-/* K387: set for one checkout by efs_client_conn_get_now: a full member is not waited for */
-static __thread int conn_no_wait;
 
 struct efs_conn *efs_client_conn_get(efs_node_id_t node_id)
 {
