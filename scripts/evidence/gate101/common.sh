@@ -108,7 +108,7 @@ h=h[0]; print(h.get('store_root') or ''); print(h.get('mount_root') or ''); prin
         echo "D=\$HOME/orcd/scratch/efs/gate101/\$C/\$PART/\$RUNID; T=\$D/src; mkdir -p \$D \$STORE/tmp || exit 9"
         echo 'export TMPDIR=$STORE/tmp EFS_STORE_ROOT=$STORE'
         # every member and mount binary must carry this commit's build id (HELLO refuses a peer that differs)
-        echo "gate_build_check() { local b bad=0; for b in efsd efs-fuse efs-mgmt; do if [ -x \$T/\$b ] || [ -x \$T/bin/\$b ]; then local f=\$T/\$b; [ -x \$f ] || f=\$T/bin/\$b; if grep -q \"$C12\" \$f; then echo \"BUILD $PART \$(hostname -s) \$b \$(sha256sum \$f | cut -c1-16) id=$C\"; else echo \"BUILD-MISMATCH $PART \$b does not carry $C12\"; bad=1; fi; fi; done; return \$bad; }"
+        echo "gate_build_check() { local b bad=0; for b in efsd efs-fuse efs-mgmt; do if [ -x \$T/\$b ] || [ -x \$T/bin/\$b ]; then local f=\$T/\$b; [ -x \$f ] || f=\$T/bin/\$b; if grep -q \"$C12\" \$f; then echo \"BUILD $PART \$(hostname -s) \$b \$(sha256sum \$f | cut -c1-16) id=$C12\"; else echo \"BUILD-MISMATCH $PART \$b does not carry $C12\"; bad=1; fi; fi; done; return \$bad; }"
         echo "export EFS_GIT_ID=\$C EFS_GIT_DESCRIBE=\$C EFS_GIT_BRANCH=gate101   # the binaries carry the commit (qualify refuses without it)"
         echo "mkdir -p \$D && cd \$D || exit 9"
         local f
