@@ -4339,6 +4339,31 @@ static void host_fault_ae_gap(const uint8_t *payload)
 }
 #endif
 
+/* K507: what a command handler is known to answer. Anything else is still
+ * consumed (halting on it would halt every member on one correct answer); it is
+ * counted and logged, and a fault build stops so a new code is seen. */
+static void host_note_verdict(int rc, const uint8_t *cmd, uint32_t clen)
+{
+    static uint64_t unknown;
+
+    switch (rc) {
+    case EFS_OK: case EFS_ERR_NOT_FOUND: case EFS_ERR_EXIST: case EFS_ERR_INVAL: case EFS_ERR_PROTO:
+    case EFS_ERR_NOT_EMPTY: case EFS_ERR_BUSY: case EFS_ERR_STALE: case EFS_ERR_ACCES: case EFS_ERR_NAMETOOLONG:
+    case EFS_ERR_AGAIN: case EFS_ERR_DEADLK: case EFS_ERR_NOLCK: case EFS_ERR_NODATA: case EFS_ERR_OVERFLOW:
+    case EFS_ERR_QUOTA: case EFS_ERR_FENCED: case EFS_ERR_UNREGISTERED: case EFS_ERR_FOREIGN_OPEN:
+    case EFS_ERR_ISDIR: case EFS_ERR_NOTDIR: case EFS_ERR_REPORT_ABORTED: case EFS_ERR_DELEGATION:
+        return;
+    default:
+        break;
+    }
+    efs_telemetry_log(0, "raft-host: unlisted verdict rc=%d tag=%u sub=%u count=%llu\n", rc, (unsigned)cmd[0],
+                      clen > 1 ? (unsigned)cmd[1] : 0u,
+                      (unsigned long long)__atomic_add_fetch(&unknown, 1, __ATOMIC_RELAXED));
+#if EFS_FAULTS
+    abort();
+#endif
+}
+
 static int host_apply(void *app, uint64_t index, uint64_t term,
                       const uint8_t *cmd, uint32_t clen)
 {
@@ -4497,6 +4522,8 @@ static int host_apply(void *app, uint64_t index, uint64_t term,
     if (rc == EFS_ERR_IO || rc == EFS_ERR_NOMEM || rc == EFS_ERR_UNSUPPORTED || rc == EFS_ERR_TXN_FULL ||
         rc == EFS_ERR_TXN_VALUE)
         ret = rc;
+    if (ret == EFS_OK && scope_rc == EFS_OK)
+        host_note_verdict(rc, cmd, clen);
     /* Finish the atomic apply scope before publishing its verdict. */
     if (scope_rc!=EFS_OK) ret=rc=scope_rc;
     if (scope_rc==EFS_OK) {

@@ -8,6 +8,18 @@
 #include <assert.h>
 
 static int fails;
+
+/* linked with --wrap=pread: while set, every read of a segment's blocks fails with EIO */
+static int eio;
+ssize_t __real_pread(int fd, void *p, size_t n, off_t off);
+ssize_t __wrap_pread(int fd, void *p, size_t n, off_t off)
+{
+    if (eio) {
+        errno = EIO;
+        return -1;
+    }
+    return __real_pread(fd, p, n, off);
+}
 #define CHECK(c, m) do { if (!(c)) { fprintf(stderr, "FAIL %s:%d %s\n", __FILE__, __LINE__, m); exit(1); } } while (0)
 
 static const struct efs_kv_lsm_cfg nosync = {.sync_mode = EFS_KV_LSM_NOSYNC};
@@ -151,6 +163,16 @@ static void damaged_case(const char *top, const char *what, int is_unlink)
     free(m.h);
 }
 
+/* a different key per call, so the staged bytes add up */
+static void staged_key_byte(struct efs_kv_item *it, uint8_t i)
+{
+    static uint8_t k[64][4];
+
+    k[i][0] = 0xff, k[i][1] = 0xfd, k[i][2] = i, k[i][3] = 1;
+    it->key = k[i];
+    it->klen = 4;
+}
+
 static int scan_stop(void *user, const uint8_t *k, uint32_t kl, const uint8_t *v, uint32_t vl)
 {
     (void)k, (void)kl, (void)v, (void)vl;
@@ -187,6 +209,98 @@ static void engine_case(const char *top)
     free(m.h);
 }
 
+/* Every entry apply reads or writes through: the engine's own failure refuses the cursor and what the scope
+ * staged, whatever the caller did with the code. A read error is retried twice and is lasting the third time. */
+static void entry_case(const char *top)
+{
+    static const char *const entry[] = {"get", "del", "scan", "scan_prefix", "scan_from", "batch"};
+    static uint8_t big[1 << 20];
+    int go = 0;
+
+    for (int e = 0; e < 6; e++) {
+        struct member m;
+        uint8_t key[EFS_KV_KEY_MAX], val[512], ck[7], cv[16];
+        const uint8_t staged[] = {0xff, 0xfe, 'n'};
+        uint32_t klen, vlen;
+
+        member_make(&m, top, entry[e]);
+        efs_kv_lsm_close(m.h->kv);
+        member_open(&m); /* no cached block: the next read goes to the file */
+        CHECK(efs_kv_key_inode(efs_kv_inode_shard(EFS_ROOT_INO), EFS_ROOT_INO, key, &klen) == EFS_OK, "key");
+        host_kv_cursor(m.g->group, 777, ck, cv);
+        struct efs_kv_item cur = {EFS_KV_PUT, ck, sizeof(ck), cv, sizeof(cv)};
+        for (int pass = 1; pass <= 3; pass++) {
+            int want = pass < 3 ? EFS_ERR_IO : EFS_ERR_STORE, rc;
+
+            vlen = sizeof(val);
+            CHECK(efs_kv_lsm_apply_begin(m.h->kv) == EFS_OK, "begin");
+            CHECK(efs_kv_put(m.h->kv, staged, sizeof(staged), staged, 1) == EFS_OK, "stage");
+            eio = 1;
+            switch (e) {
+            case 0: rc = efs_kv_get(m.h->kv, key, klen, val, &vlen); break;
+            case 1: rc = efs_kv_del(m.h->kv, key, klen); break;
+            case 2: rc = m.h->kv->ops->scan(m.h->kv->ctx, scan_stop, &go); break;
+            case 3: rc = efs_kv_scan_prefix(m.h->kv, key, 2, scan_stop, &go); break;
+            case 4: rc = efs_kv_scan_from(m.h->kv, key, 2, key, klen, scan_stop, &go); break;
+            default: { /* a write the engine cannot stage */
+                struct efs_kv_item it = {EFS_KV_PUT, key, klen, big, sizeof(big)};
+                rc = EFS_OK;
+                for (int i = 0; i < 64 && rc == EFS_OK; i++) {
+                    staged_key_byte(&it, (uint8_t)i);
+                    rc = efs_kv_batch(m.h->kv, &it, 1);
+                }
+                want = rc;
+                CHECK(rc != EFS_OK, "batch failed");
+            }
+            }
+            eio = 0;
+            if (rc != want)
+                fprintf(stderr, "%s pass %d: rc %d want %d\n", entry[e], pass, rc, want);
+            CHECK(rc == want, entry[e]);
+            CHECK(efs_kv_lsm_apply_end(m.h->kv, &cur) == want, "apply_end refuses");
+        }
+        /* only now: a read that succeeds resets the count */
+        vlen = sizeof(val);
+        CHECK(efs_kv_get(m.h->kv, staged, sizeof(staged), val, &vlen) == EFS_ERR_NOT_FOUND, "staged not written");
+        CHECK(cursor(&m) != 777, "cursor not written");
+        printf("entry %s: refused, nothing written\n", entry[e]);
+        efs_kv_lsm_close(m.h->kv);
+        free(m.h);
+    }
+}
+
+/* A file shorter than a block it should hold is lasting on the first read. */
+static void short_case(const char *top)
+{
+    struct member m;
+    uint8_t key[EFS_KV_KEY_MAX], val[512];
+    uint32_t klen, vlen = sizeof(val);
+    char path[EFS_TEST_PATH + 300];
+    struct dirent *de;
+    DIR *d;
+
+    member_make(&m, top, "short");
+    efs_kv_lsm_close(m.h->kv);
+    member_open(&m);
+    d = opendir(m.dir);
+    CHECK(d, "opendir");
+    while ((de = readdir(d))) {
+        size_t l = strlen(de->d_name);
+        if (l < 4 || strcmp(de->d_name + l - 4, ".sst"))
+            continue;
+        snprintf(path, sizeof(path), "%s/%s", m.dir, de->d_name);
+        CHECK(truncate(path, 4) == 0, "truncate");
+    }
+    closedir(d);
+    CHECK(efs_kv_key_inode(efs_kv_inode_shard(EFS_ROOT_INO), EFS_ROOT_INO, key, &klen) == EFS_OK, "key");
+    CHECK(efs_kv_lsm_apply_begin(m.h->kv) == EFS_OK, "begin");
+    CHECK(efs_kv_get(m.h->kv, key, klen, val, &vlen) == EFS_ERR_STORE, "short read is lasting");
+    CHECK(efs_kv_lsm_apply_end(m.h->kv, NULL) == EFS_ERR_STORE, "end");
+    printf("short read: lasting at once\n");
+    efs_kv_lsm_close(m.h->kv);
+    free(m.h);
+}
+
 int main(void)
 {
     char top[EFS_TEST_PATH];
@@ -206,6 +320,8 @@ int main(void)
     free(m.h);
 
     engine_case(top);
+    entry_case(top);
+    short_case(top);
     damaged_case(top, "create", 0);
     damaged_case(top, "unlink", 1);
     printf(fails ? "FAIL: %d\n" : "PASS\n", fails);

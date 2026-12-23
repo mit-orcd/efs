@@ -620,6 +620,7 @@ int kv_seg_get(struct kv_seg *s, const uint8_t *key, uint32_t klen,
  * without the LSM lock; the segment stays alive across that only if the
  * caller pinned it first. */
 struct kv_seg_io {
+    struct kv_seg *seg;
     int fd;
     uint64_t off;
     uint32_t len;
@@ -631,6 +632,9 @@ int kv_seg_probe(struct kv_seg *s, const uint8_t *key, uint32_t klen,
                  struct kv_buf *val, uint8_t *op, int *need_io,
                  struct kv_seg_io *io);
 int kv_seg_read(const struct kv_seg_io *io, uint8_t **blk);
+/* K507: count one failed apply pass against the block of this thread's last
+ * read error; returns the consecutive count, 0 if there was none. */
+unsigned kv_seg_apply_io_failed(void);
 /* Takes ownership of blk. Caches it, then searches. */
 int kv_seg_install(struct kv_seg *s, const struct kv_seg_io *io, uint8_t *blk,
                    const uint8_t *key, uint32_t klen, struct kv_buf *val,

@@ -87,6 +87,8 @@ struct kv_seg {
     char *path; /* open path; a private reopen for export */
     char *doom; /* unlink this path when refs hits 0 */
     int damage_logged; /* one line per segment, not one per read */
+    uint64_t io_off;   /* K507: block whose read errors apply is counting */
+    uint32_t io_fails; /* failed apply passes on it since its last good read */
     uint32_t hash_bytes; /* soft budget across slots; atomic */
     struct seg_cslot cslot[KV_SEG_CACHE_SLOTS];
     /* Shared LSM readers probe, install and copy cached blocks in parallel.
@@ -387,6 +389,45 @@ static int pread_all(int fd, uint8_t *p, uint32_t n, uint64_t off)
     return EFS_OK;
 }
 
+/* K507: the segment block this thread last failed to read with an error. */
+static __thread struct { struct kv_seg *s; uint64_t off; } seg_io_failed;
+
+/* A block read of a segment. A short read is PROTO (the file does not hold the
+ * block and will not grow back); an error is IO and remembers which block. */
+static int seg_pread(struct kv_seg *s, uint8_t *p, uint32_t n, uint64_t off)
+{
+    int rc = pread_all(s->fd, p, n, off);
+
+    if (rc == EFS_ERR_IO) {
+        int e = errno;
+        efs_telemetry_log(0, "kv-store: segment %s: read error at offset %llu: errno %d\n", s->path,
+                          (unsigned long long)off, e);
+        seg_io_failed.s = s;
+        seg_io_failed.off = off;
+    } else if (rc == EFS_ERR_PROTO) {
+        efs_telemetry_log(0, "kv-store: segment %s: short read at offset %llu\n", s->path, (unsigned long long)off);
+    } else if (__atomic_load_n(&s->io_fails, __ATOMIC_RELAXED) &&
+               __atomic_load_n(&s->io_off, __ATOMIC_RELAXED) == off) {
+        __atomic_store_n(&s->io_fails, 0, __ATOMIC_RELAXED);
+    }
+    return rc;
+}
+
+/* Count one failed apply pass against the block of the last IO; 0 if none. */
+unsigned kv_seg_apply_io_failed(void)
+{
+    struct kv_seg *s = seg_io_failed.s;
+
+    if (!s)
+        return 0;
+    seg_io_failed.s = NULL;
+    if (__atomic_load_n(&s->io_off, __ATOMIC_RELAXED) != seg_io_failed.off) {
+        __atomic_store_n(&s->io_off, seg_io_failed.off, __ATOMIC_RELAXED);
+        __atomic_store_n(&s->io_fails, 0, __ATOMIC_RELAXED);
+    }
+    return __atomic_add_fetch(&s->io_fails, 1, __ATOMIC_RELAXED);
+}
+
 static void seg_free_idx(struct kv_seg *s)
 {
     uint32_t i;
@@ -643,7 +684,7 @@ int kv_seg_last_key(struct kv_seg *s, const uint8_t **key, uint32_t *klen)
     blk = malloc(r->len);
     if (!blk)
         return EFS_ERR_NOMEM;
-    rc = pread_all(s->fd, blk, r->len, r->off);
+    rc = seg_pread(s, blk, r->len, r->off);
     if (rc != EFS_OK) {
         free(blk);
         return rc;
@@ -1044,6 +1085,7 @@ int kv_seg_probe(struct kv_seg *s, const uint8_t *key, uint32_t klen,
         return rc;
     }
     pthread_mutex_unlock(mu);
+    io->seg = s;
     io->fd = s->fd;
     io->off = r->off;
     io->len = r->len;
@@ -1061,9 +1103,10 @@ int kv_seg_read(const struct kv_seg_io *io, uint8_t **blk)
     p = malloc(io->len);
     if (!p)
         return EFS_ERR_NOMEM;
-    if (pread_all(io->fd, p, io->len, io->off) != EFS_OK) {
+    int rc = seg_pread(io->seg, p, io->len, io->off);
+    if (rc != EFS_OK) {
         free(p);
-        return EFS_ERR_IO;
+        return rc;
     }
     *blk = p;
     return EFS_OK;
@@ -1372,8 +1415,9 @@ static int iter_load(struct kv_seg_iter *it)
         /* One block. Entries never split, so one value up to
          * KV_LSM_VLEN_MAX is one block; a scan reads exactly what it
          * needs. The 1 MiB window is for the sequential readers only. */
-        if (pread_all(it->s->fd, it->blk, r->len, r->off) != EFS_OK)
-            return EFS_ERR_IO;
+        int rc = seg_pread(it->s, it->blk, r->len, r->off);
+        if (rc != EFS_OK)
+            return rc;
     } else {
         uint8_t *ra = it->ra ? it->ra : malloc(1u << 20);
         ssize_t k;
@@ -1382,11 +1426,17 @@ static int iter_load(struct kv_seg_iter *it)
             return EFS_ERR_NOMEM;
         it->ra = ra;
         k = pread(it->s->fd, ra, 1u << 20, (off_t)r->off);
-        if (k < (ssize_t)r->len)
-            return EFS_ERR_IO;
-        it->ra_off = r->off;
-        it->ra_len = (uint32_t)k;
-        memcpy(it->blk, ra, r->len);
+        if (k < (ssize_t)r->len) {
+            /* short or failed window: the block alone tells which */
+            it->ra_len = 0;
+            int rc = seg_pread(it->s, it->blk, r->len, r->off);
+            if (rc != EFS_OK)
+                return rc;
+        } else {
+            it->ra_off = r->off;
+            it->ra_len = (uint32_t)k;
+            memcpy(it->blk, ra, r->len);
+        }
     }
     it->blk_len = r->len;
     it->off = 0;

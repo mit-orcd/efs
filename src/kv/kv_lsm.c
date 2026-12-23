@@ -68,14 +68,22 @@ static int apply_staging(struct kv_lsm *l)
 
 /* K507: a read that fails while apply is staging is this member's failure, not
  * the command's verdict. Like lsm_decode_error, poison the scope, so apply_end
- * refuses the cursor whatever the command did with the code. IO stays IO (the
- * core retries it); a block that does not validate is EFS_ERR_STORE. */
+ * refuses the cursor whatever the command did with the code. A block that does
+ * not validate is EFS_ERR_STORE at once. A read error stays IO (the core retries
+ * the entry) until the same block has failed KV_APPLY_IO_PASSES times running:
+ * the kernel has already retried each of those reads, and a member that retries
+ * for ever looks alive and applies nothing. */
+#define KV_APPLY_IO_PASSES 3
 static int apply_read_failed(struct kv_lsm *l, int rc, const uint8_t *key, uint32_t klen)
 {
     if (!apply_staging(l) || rc >= 0 || rc == EFS_ERR_NOT_FOUND || rc == EFS_ERR_NOMEM)
         return rc;
     if (!apply_scope.failed) {
-        apply_scope.failed = rc == EFS_ERR_IO ? EFS_ERR_IO : EFS_ERR_STORE;
+        unsigned passes = rc == EFS_ERR_IO ? kv_seg_apply_io_failed() : 0;
+        apply_scope.failed = rc == EFS_ERR_IO && passes < KV_APPLY_IO_PASSES ? EFS_ERR_IO : EFS_ERR_STORE;
+        if (rc == EFS_ERR_IO && passes)
+            efs_telemetry_log(0, "kv-store: apply read error, pass %u of %d%s\n", passes, KV_APPLY_IO_PASSES,
+                              passes < KV_APPLY_IO_PASSES ? ", retried" : ", lasting");
         if (apply_scope.failed == EFS_ERR_STORE)
             efs_telemetry_log(0, "kv-store: apply read failed rc=%d key_len=%u key=%02x%02x%02x\n", rc, klen,
                               klen > 0 ? key[0] : 0, klen > 1 ? key[1] : 0, klen > 2 ? key[2] : 0);
