@@ -56,7 +56,7 @@ static int efs_client_delegation_view(efs_ino_t ino, uint64_t gen, const struct 
                                       struct efs_delegation_view *view)
 { (void)ino; (void)gen; assert(id->session_epoch==3); *view=snapshot_view; return EFS_OK; }
 struct dirty_snap {uint64_t chunk_count; efs_ino_t *chunk_inos;};
-struct report_held {efs_ino_t ino; uint32_t ci; int gone;};
+struct report_held {efs_ino_t ino; uint32_t ci; int gone; int first;};
 struct unit_sent {efs_ino_t ino; uint32_t lo, hi;};
 static uint64_t record_visits, cache_reads, index_allocs, hold_calls;
 static int scaling, fail_index;
@@ -160,7 +160,7 @@ int main(void){
  fail_index=failure;ends[0][0]=ends[0][1]=0;ends[1][0]=4096;
  {struct efs_chunk_rec c[4]={{.ino=7,.chunk_index=0},{.ino=9},{.ino=7,.chunk_index=1},{.ino=9,.chunk_index=0}};
   uint64_t cq[4]={70,90,71,91};struct unit_sent u[3]={{.ino=7},{.ino=9},{.ino=7}};uint32_t n=4,nu=3,nheld=1;
-  struct report_held *held=calloc(1,sizeof(*held));held[0]=(struct report_held){11,3,0};
+  struct report_held *held=calloc(1,sizeof(*held));held[0]=(struct report_held){11,3,0,0};
   struct efs_ino_size_rec three[3]={{.ino=7},{.ino=9},{.ino=11,.mtime=5}};uint64_t c3[3]={10,20,30};
   assert(report_claim_sizes(c,cq,&n,three,c3,3,u,&nu,&held,&nheld)==3);
   assert(n==2&&c[0].ino==9&&c[1].ino==9&&cq[0]==90&&cq[1]==91&&nu==1&&u[0].ino==9);

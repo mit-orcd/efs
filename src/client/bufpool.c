@@ -28,6 +28,14 @@ static pthread_mutex_t g_bp_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_once_t g_bp_once = PTHREAD_ONCE_INIT;
 struct buf_credit { uint64_t body, metadata; };
 static __thread struct buf_credit *t_credit_owner;
+/* Borrowed credit is only spent under g_bp_mu; its owner's thread-specific value, which frees it, does not move. */
+struct buf_credit *efs_buf_credit_self(void) { return t_credit_owner; }
+struct buf_credit *efs_buf_credit_borrow(struct buf_credit *credit)
+{
+    struct buf_credit *had = t_credit_owner;
+    t_credit_owner = credit;
+    return had;
+}
 static pthread_key_t g_credit_key;
 static int g_credit_key_error;
 static __thread unsigned t_drain;
@@ -153,6 +161,7 @@ void efs_buf_pressure_begin(struct efs_buf_pressure_waiter *w)
     memset(w, 0, sizeof(*w));
     w->best = UINT64_MAX;
     efs_wait_begin(&w->wait);
+    w->rec = efs_wait_record();
     __atomic_fetch_add(&g_pressure_nwaiters, 1, __ATOMIC_SEQ_CST);
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     w->registered = 1;
@@ -210,7 +219,7 @@ void efs_buf_pressure_need(uint64_t bytes, uint64_t metadata)
     pthread_mutex_unlock(&g_bp_mu);
 }
 /* A replay thread names the waiter of the pass it works for, so what it frees is not taken for
- * another thread's event. Only compared, never dereferenced. */
+ * another thread's event. Dereferenced only under g_bp_mu; the submitter joins its threads first. */
 struct efs_buf_pressure_waiter *efs_buf_pressure_self(void) { return t_pressure_waiter; }
 struct efs_buf_pressure_waiter *efs_buf_pressure_behalf(struct efs_buf_pressure_waiter *w)
 {
@@ -291,6 +300,11 @@ void efs_buf_pressure_progress(void)
     pressure_changed_locked(1);
     pthread_mutex_unlock(&g_bp_mu);
 }
+/* The waiter of this thread's pass: its own, or the one a helper works for. */
+static struct efs_buf_pressure_waiter *pass_waiter(void)
+{
+    return t_pressure_waiter ? t_pressure_waiter : t_pressure_owner;
+}
 /* K171/D64: a cached body's bytes reached the members (its first acknowledged
  * PUT), or its record committed and its room came back. A short head keeps
  * every other reservation out, and one that passes a head that fits takes only
@@ -307,6 +321,9 @@ void efs_buf_pressure_renew(void)
     if (!pressure_waiters()) return;
     pthread_mutex_lock(&g_bp_mu);
     uint64_t now = efs_wait_now_ms();
+    const void *rec = efs_wait_record(); /* K396: this call published: PUT pool threads join its record */
+    for (struct efs_buf_pressure_waiter *r = g_pressure_waiters; rec && r; r = r->next)
+        if (r->rec == rec) r->spent = 0;
     for (struct efs_buf_pressure_waiter *r = pressure_head_locked(); r; r = r->next)
         r->moved_ms = now;
     pressure_changed_locked(1);
@@ -344,6 +361,7 @@ int efs_buf_pressure_wait(uint64_t end_ms)
     }
     /* Queued with the room no nearer: the drains this writer runs next share the wait's B. */
     efs_wait_operation_stalled(&w->wait);
+    if (rc == EFS_OK) w->owed = 1;
     pthread_mutex_unlock(&g_bp_mu);
     return rc;
 }
@@ -627,6 +645,15 @@ static void *buf_alloc(uint32_t len, int speculative, int *rc)
         g_live += charge;
         if (t_credit_owner) t_credit_owner->body -= credit;
         g_reserved -= credit;
+        /* K396, D64: the first buffer of a flush pass after a granted wait is the call's progress, at most once
+         * between two publishes of this call, so refused uploads do not renew it for ever. Only the flush's
+         * waiter (request UINT64_MAX): a write() waiting for admission is renewed by its queue's progress. */
+        struct efs_buf_pressure_waiter *w = pass_waiter();
+        if (t_pressure_alloc && w && w->bytes == UINT64_MAX && w->owed && !w->spent) {
+            w->owed = 0;
+            w->spent = 1;
+            efs_wait_operation_moved(efs_wait_now_ms());
+        }
     }
 out:
     if (rc)
@@ -644,6 +671,35 @@ void *efs_buf_alloc_prefetch(uint32_t len) { return buf_alloc(len, 1, NULL); }
 void *efs_buf_alloc_read(uint32_t len) { return buf_alloc(len, 2, NULL); }
 void *efs_buf_alloc(uint32_t len) { return buf_alloc(len, 0, NULL); }
 void *efs_buf_alloc_result(uint32_t len, int *rc) { return buf_alloc(len, 0, rc); }
+
+/* K474: a dirty entry's own-byte record, far smaller than a chunk: charged at its size and zeroed. The caller's
+ * reservation covers it (a write() reserves four chunks a chunk); without one it needs room inside the normal budget.
+ * It never takes from the drain headroom, so records cannot keep a flush from its copy. */
+void *efs_buf_record_alloc(uint32_t len)
+{
+    void *p = NULL;
+    pthread_once(&g_bp_once, buf_init);
+    pthread_mutex_lock(&g_bp_mu);
+    uint64_t credit = !t_drain && t_credit_owner && t_credit_owner->body >= len ? len : 0;
+    if ((credit || (len <= g_hard && g_live + g_reserved <= g_hard - len)) && (p = calloc(1, len))) {
+        g_live += len;
+        if (credit)
+            t_credit_owner->body -= credit;
+        g_reserved -= credit;
+    }
+    pthread_mutex_unlock(&g_bp_mu);
+    return p;
+}
+void efs_buf_record_free(void *p, uint32_t len)
+{
+    if (!p)
+        return;
+    free(p);
+    pthread_mutex_lock(&g_bp_mu);
+    g_live -= len;
+    pressure_changed_locked(0);
+    pthread_mutex_unlock(&g_bp_mu);
+}
 
 void efs_buf_free(void *p, uint32_t len)
 {

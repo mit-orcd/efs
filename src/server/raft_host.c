@@ -1152,6 +1152,9 @@ static int mview_formed;
 static uint32_t mview_state;
 static uint64_t mview_cluster;
 static struct efs_membership mview_prop;
+/* K498: this store is a seed that has proposed nothing, so it takes no raft message: with an empty directory in place
+ * of a lost one it would vote as that member. Read without the lock on every frame; written under mview_mu. */
+static int mview_unproposed;
 /* A joining store is a formation candidate while its HELLOs (every second)
  * keep arriving. */
 #define HOST_CAND_FRESH_US 3000000ull
@@ -1163,6 +1166,7 @@ static void mview_publish(const struct efs_membership *m)
     mview_formed = 1;
     mview_state = EFS_MEMBER_FORMED;
     mview_cluster = m->cluster;
+    __atomic_store_n(&mview_unproposed, 0, __ATOMIC_RELEASE);
     pthread_mutex_unlock(&mview_mu);
 }
 
@@ -1172,6 +1176,7 @@ static void mview_publish_store(const struct member_store *ms)
     if (!mview_formed) {
         mview_state = ms->state;
         mview_cluster = ms->cluster;
+        __atomic_store_n(&mview_unproposed, ms->state == EFS_MEMBER_SEED, __ATOMIC_RELEASE);
         if (ms->state == EFS_MEMBER_PROMISED)
             mview_prop = ms->members;
     }
@@ -16815,6 +16820,13 @@ int server_raft_host_inbox(const uint8_t *payload, uint32_t plen)
 #if EFS_FAULTS
     host_fault_ae_gap(payload);
 #endif
+    if (__atomic_load_n(&mview_unproposed, __ATOMIC_ACQUIRE)) {
+        static int said;
+        if (!__atomic_exchange_n(&said, 1, __ATOMIC_RELAXED))
+            efs_telemetry_log(0, "raft-host: an unformed seed that has proposed nothing takes no raft message "
+                    "(first: type %u group %u)\n", payload[0], payload[1]);
+        return EFS_OK;
+    }
     if (host_read_control(h,payload,plen)) return EFS_OK;
     pthread_mutex_lock(&h->inbox_mu);
     if (host_inbox_coalesce(h,payload,plen)) {

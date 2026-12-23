@@ -1993,6 +1993,33 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+### D193 (Dec 23, 2026): Astra does verify work again, and only that
+
+The user, typed in fable's session and passed on by fable: "yes, verify work for astra, astra is started, it will pick up the work once it's in the efs tracker. lets make sure, we aren't blocking testing by blocking 4 nodes for medium orcd clusters, that we may not need at this moment", then "maybe the tracker needs some fine tuning around hosts... medium clusters we only need sometimes". It lifts [D185](#d185--astra-is-wound-down-the-tech-lead-builds-the-client-improvements-and-extracts-the-metadata-database-user-dec-22) for verify work; the client and metadata work stays with the tech lead.
+
+Terms, by fable and the coordinator: devel as it is, no source change, one page per row on a branch, the state of a row is set by the coordinator, no exclusive hold on a host the 1.0.1 lists use. The queue: [K20](../status/k/K020.md); [K341](../status/k/K341.md), [K367](../status/k/K367.md) and [K369](../status/k/K369.md) by one series; [K5](../status/k/K005.md); [K224](../status/k/K224.md); the wiring of [K31](../status/k/K031.md)'s cell into a suite.
+
+### D192 (Dec 23, 2026): the metadata rows are regrouped into 1.4 and a new 1.5
+
+The user, typed in fable's session and passed on by fable. Asked: "Do you want the metadata items regrouped into 1.4 and a new 1.5 as proposed?" Answer: "yes regroup". It follows [D184](#d184--the-metadata-database-runs-by-itself-first-then-it-is-filled-then-optimized-user-dec-22).
+
+- **1.4**, the metadata database by itself, filled and measured: [K354](../status/k/K354.md), [K361](../status/k/K361.md) (from 1.1), [K275](../status/k/K275.md), [K276](../status/k/K276.md), [K279](../status/k/K279.md), [K334](../status/k/K334.md), [K357](../status/k/K357.md) (from 1.3).
+- **1.5**, new, optimising the full metadata store after the fill: [K360](../status/k/K360.md), [K362](../status/k/K362.md), [K364](../status/k/K364.md), [K368](../status/k/K368.md) (from 1.1), [K463](../status/k/K463.md), [K244](../status/k/K244.md).
+
+The fill to 2^32 items per node is therefore 1.4, not 1.1. The answer covers no other row. Older texts on these rows name the earlier release.
+
+### D191 (Dec 23, 2026): an early 1.0.1 with the fixes of the 1.0 defects
+
+The user, typed in the coordinator's session: "Yes: 1.0 defect fixes: an early 1.0.1". It is cut from devel once the points of
+[the page of Dec 23](../status/2026-12/alpha-1.0-warning-fixes-20261223.md) are on it and does not wait for the rest of 1.2. The coordinator's working
+rule, recommended by fable too and not part of the user's words: 1.0.1 opens a cluster made by 1.0. So C1b (D166), D173 and
+[K506](../status/k/K506.md), which refuse a 1.0 store, land after the cut. Devel `a3cb44c19` opens a 1.0 cluster's stores after a full stop (session K395, fcstor003, TCP, claude/compat-101 b88daa02b): 8,051 to 20,052 old entries compared, no difference; after `kill -9` of all servers under load 4,559 and 4,930 calls whose `fsync()` had returned 0, none lost; a half-received 1.0 group image does not stop the start. The two builds do not run in one cluster: a member asks for the group image without end. fable, Dec 23: enough as the working basis, with its limits (one host, TCP, no power loss or host failure). Two conditions of the cut, on the head that becomes 1.0.1, because [K475](../status/k/K475.md) and [K398](../status/k/K398.md) still change messages: (a) the take-over once more on distinct hosts and over hardware RDMA; (b) a 1.0 mount on a 1.0.1 server, the reverse, and a 1.0 server among 1.0.1 members are each refused at the declaration with both numbers, nothing written. For the notes of 1.0.1: after a crash the operator fences the dead mount's session first; never both builds in one cluster; `statvfs()` free space can differ on the same data ([K443](../status/k/K443.md)); going back to 1.0 is no promise.
+
+### D190 (Dec 23, 2026): the 1.0 warning is not published; the defects are fixed
+
+The user, relayed by fable: "we dont publish this, tech lead needs to start a session to fix it". The text for the release page v1.0.0-alpha
+stays in the repository's release notes only. Points, rows and what each lacks: [the page of Dec 23](../status/2026-12/alpha-1.0-warning-fixes-20261223.md).
+
 ### D189 (Dec 23, 2026): a defect that shows as a rate is VERIFIED only on a count
 
 fable, after [K262](../status/k/K262.md) was found violated in 13 of 60 runs although VERIFIED on 0 of 6: a row whose defect shows only in a part of the runs is VERIFIED only on a count that would have shown the old rate with 95 % certainty, and the row states that count. In a merge gate such a test is compared with the base, not passed or ignored: same host, alternating, 30 runs each, the count on the row. The VERIFIED blocking rows of this kind are being listed with their run counts.

@@ -23,6 +23,7 @@ struct efs_wb_job {
     /* If set, this is the allocation that contains buf (stolen FUSE
      * receive buffer). Free this instead of buf when the job completes. */
     char *free_base;
+    struct buf_credit *credit; /* K474: the submitter's reservation, held while it waits */
     /* Non-zero: buf/free_base came from the bounce pool (see bounce_release). */
     size_t buf_cap;
     uint64_t queued_ms;
@@ -356,8 +357,10 @@ static void *efs_wb_thread(void *arg)
                 ilock = NULL;
         }
         if (rc == EFS_OK) {
+            struct buf_credit *had = efs_buf_credit_borrow(job.credit);
             rc = efs_client_write_no_replicate(job.ino, job.offset, job.size,
                                               job.buf);
+            efs_buf_credit_borrow(had);
         }
         if (ilock)
             efs_qlock_unlock(ilock);
@@ -532,6 +535,7 @@ int efs_wb_enqueue_owned(efs_ino_t ino, uint64_t offset, size_t size,
     g_wb.q[g_wb.tail].size = size;
     g_wb.q[g_wb.tail].buf = copy;
     g_wb.q[g_wb.tail].free_base = free_base;
+    g_wb.q[g_wb.tail].credit = efs_buf_credit_self();
     g_wb.q[g_wb.tail].buf_cap = buf_cap;
     g_wb.q[g_wb.tail].queued_ms = stats_now_ms();
     g_wb.queued_bytes += size;

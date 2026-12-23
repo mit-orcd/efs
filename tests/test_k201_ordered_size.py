@@ -16,6 +16,7 @@ a claim raising nothing after a cut; the cut of a re-dirtied copy at the lost by
 table, the walk and the discard from three threads at once (checked under EFS_TEST_TSAN=1). Not covered here: a file
 written by several clients, a partly applied REPORT, and anything mounted.
 """
+import dcache_own
 from pathlib import Path
 import os, re, shlex, subprocess, sys, tempfile
 
@@ -60,6 +61,11 @@ rest = fn('report_drop_rest')  # K459: its list can fail
 assert rest.count('realloc(ci,') == 1
 product = 'static int rest_nomem;\nstatic void *rest_realloc(void *p,size_t n){return rest_nomem?NULL:realloc(p,n);}\n' + \
     product.replace(rest, rest.replace('realloc(ci,', 'rest_realloc(ci,'))
+# The count of the last report-drop line.
+remark_fn = fn('report_units_remark')
+assert product.count(remark_fn) == 1 and remark_fn.count('if (chunks || kept) {') == 1
+product = 'static uint32_t told_chunks;\n' + product.replace(
+    remark_fn, remark_fn.replace('if (chunks || kept) {', 'if (chunks || kept) { told_chunks += chunks;'))
 # Hooks around the cut's walk of the cache, for what happens beside a REPORT between its reads of the lost byte.
 walk = fn('report_cut_files')
 assert product.count(walk) == 1
@@ -80,6 +86,7 @@ units += '\n'.join(fn(n) for n in ('unit_ord_cmp', 'unit_rec_find'))
 shape = '\n'.join(fn(n) for n in ('report_units_shape', 'report_units_published', 'unit_gate_cut'))
 product = '\n' + units + product + shape
 # The ends the cut reads are kept by the snapshot and by its landing, a statement inside dcache_put_now_budgeted.
+product = dcache_own.block(src) + product
 product += '\nstatic uint64_t g_dcache_seq;\n' + fn('dcache_seq_next') + '\n' + fn('dcache_body_first_put')
 a = src.rindex('\n        if (de', 0, src.index('de->object_gen = obj;\n'))  # with its guard against an older PUT
 product += ('\n#define dcache_index_set(slots, s) ((void)(s))\n'
@@ -97,7 +104,7 @@ code = r'''
 #define CS 131072ull
 #define DCACHE_SLOTS 128u
 #define DCACHE_SHARDS 2u
-struct report_held {efs_ino_t ino; uint32_t ci; int gone;};
+struct report_held {efs_ino_t ino; uint32_t ci; int gone; int first;};
 struct unit_sent {efs_ino_t ino; uint32_t lo, hi; uint64_t version;};
 struct dcache_ent {efs_ino_t ino; uint32_t ci, len, wend, stored_end, snapshots; int dirty, pin_held, stalled; void *writer; uint8_t *data;
  uint8_t room_noted;
@@ -105,7 +112,7 @@ struct dcache_ent {efs_ino_t ino; uint32_t ci, len, wend, stored_end, snapshots;
  efs_node_id_t object_nodes[EFS_NUM_FRAGMENTS]; uint8_t object_cks[EFS_NUM_FRAGMENTS][EFS_SUM_SIZE];
  uint32_t object_delta_off, object_delta_len, object_delta_base_n, object_publish_flags;
  uint64_t object_span_base_gen, object_delta_base_seq, object_publish_epoch;
- uint8_t nrange; int have_base; uint32_t roff[32], rlen[32]; uint64_t base_gen, mutation;};
+ uint64_t *own; int on_dirty; int have_base; uint64_t base_gen, mutation;};
 static struct {struct dcache_ent e[DCACHE_SLOTS]; pthread_mutex_t shard[DCACHE_SHARDS];
  uint64_t pressure_slots[DCACHE_SHARDS][DCACHE_SLOTS/DCACHE_SHARDS/64];} g_dcache;
 static uint32_t dcache_slot(efs_ino_t ino,uint32_t ci){(void)ino;return ci%DCACHE_SLOTS;}
@@ -228,7 +235,7 @@ static int dead(const struct round *r){int n=0;for(uint32_t i=0;i<r->nheld;i++)n
 static struct unit_span *span(uint32_t lo,uint32_t hi){
  struct unit_ino *u=unit_find(7,1);assert(u);
  if(!u->cap){u->cap=8;u->span=calloc(u->cap,sizeof(*u->span));assert(u->span);}
- assert(u->n<u->cap);u->span[u->n]=(struct unit_span){lo,hi,0,++g_unit_version,0};return &u->span[u->n++];}
+ assert(u->n<u->cap);u->span[u->n]=(struct unit_span){lo,hi,0,++g_unit_version,0,0};return &u->span[u->n++];}
 static unsigned spans(void){struct unit_ino *u=unit_find(7,0);return u?u->n:0;}
 /* A built REPORT in the production order, shape then claim, of the landed chunks `ci` of file 7 and chunk 0 of file 9. */
 static struct unit_sent *us;static uint32_t nus;
@@ -384,7 +391,8 @@ int main(void){
  dcache_identity_abandon(7,1,101,1);CHECK(efs_client_lost_byte(7)==UINT64_MAX&&!given_up);
  {const uint32_t c[1]={3};shaped(&r,c,1);}
  CHECK(r.ir[0].size==4*CS&&carries(&r,3)&&dead(&r)==2);
- CHECK(!remark(&r)&&cached(7)==1&&entry(7,3)&&forgot==2&&reopened==1&&!spans()&&!g_unit_dead&&losses==1);
+ told_chunks=0;CHECK(!remark(&r)&&cached(7)==1&&entry(7,3)&&forgot==2&&reopened==1&&!spans()&&!g_unit_dead&&losses==1);
+ CHECK(told_chunks==2); /* a member without a cache entry is discarded and counted like the cached one */
  /* Its bound: the claim alone discards nothing, so after a REPORT that fails (no report_units_remark) both members are
   * still cached. The next REPORT claims again and, applied, discards them. */
  begin("unit-below-report-fails");efs_client_published_note(7,0,4*CS);landed(7,1,CS);landed(7,2,CS);span(1,2);
@@ -408,8 +416,11 @@ int main(void){
   * its records leave, and it is retired once its writer left. */
  begin("unit-copying");efs_client_published_note(7,0,CS);landed(7,1,CS);landed(7,2,CS);
  dcache_identity_abandon(7,1,101,1);CHECK(efs_client_lost_byte(7)==CS);span(1,2)->writers=1;
- {const uint32_t c[1]={2};shaped(&r,c,1);}CHECK(!carries(&r,2)&&dead(&r)==2&&!remark(&r)&&!cached(7)&&spans()==1);
- unit_find(7,0)->span[0].writers=0;report_units_remark(&(struct report_held){7,1,2},1);CHECK(!spans()&&!g_unit_dead);
+ told_chunks=0;{const uint32_t c[1]={2};shaped(&r,c,1);}CHECK(!carries(&r,2)&&dead(&r)==2&&!remark(&r)&&!cached(7)&&spans()==1);
+ /* The unit stays while its writer is in it: a later REPORT cuts it again and counts nothing twice. */
+ CHECK(told_chunks==2);landed(7,0,CS);{const uint32_t below[1]={0};shaped(&r,below,1);}
+ CHECK(!remark(&r)&&spans()==1&&told_chunks==2);
+ unit_find(7,0)->span[0].writers=0;report_units_remark(&(struct report_held){7,1,2,0},1);CHECK(!spans()&&!g_unit_dead);
  /* A dead unit that no record of this REPORT names is neither retired by the shape nor forgotten. */
  begin("unit-unnamed");efs_client_published_note(7,0,8*CS);landed(7,1,CS);landed(7,5,CS);span(1,2);
  dcache_identity_abandon(7,1,101,1);{const uint32_t c[1]={5};shape(&r,c,1);}CHECK(spans()==1);
@@ -539,7 +550,7 @@ int main(void){
  /* Without memory to mark a dead unit's members, what was already held of them stays held. */
  begin("unit-no-memory");landed(7,1,CS);landed(7,2,CS);span(1,2)->dead=1;g_unit_dead=1;
  free(r.held);memset(&r,0,sizeof(r));r.ir[0].ino=7;r.held=calloc(2,sizeof(*r.held));assert(r.held);
- r.held[0]=(struct report_held){7,1,0};r.held[1]=(struct report_held){9,3,0};r.nheld=2;
+ r.held[0]=(struct report_held){7,1,0,0};r.held[1]=(struct report_held){9,3,0,0};r.nheld=2;
  no_memory=1;report_cut_units(r.c,r.seq,&r.n,r.ir,1,&r.held,&r.nheld);no_memory=0;
  CHECK(r.nheld==2&&r.held[0].ino==7&&r.held[0].ci==1&&r.held[1].ino==9);
  report_cut_units(r.c,r.seq,&r.n,r.ir,1,&r.held,&r.nheld);
@@ -690,7 +701,7 @@ int main(void){
   begin("recut");efs_client_published_note(7,2,100);
   struct dcache_ent *e=landed(7,0,200); /* its older object is carried; with nothing below the byte, given up */
   if(none){e->committed_object=e->object_gen;e->committed_seq=1;}
-  static uint8_t image[CS];e->data=image;e->dirty=1;e->len=CS;e->pin_held=1;e->nrange=1;e->roff[0]=none?100:10;e->rlen[0]=none?100:190;
+  static uint8_t image[CS];e->data=image;e->dirty=1;e->len=CS;e->pin_held=1;own_set(e,none?100:10,none?100:190);
   CHECK(efs_client_lost_note(7,0,200));if(peer)efs_client_published_note(7,2,300);
   filled(&r);uint64_t size=r.ir[0].size;uint32_t held=r.nheld;int marked=gone(&r);
   CHECK(r.n==(unsigned)!none&&size==(none?0:100));
@@ -703,7 +714,7 @@ int main(void){
   * marks it done in the same call. Dirty again, nothing is left below the byte: no record, nothing claimed. */
  begin("given-up-above");efs_client_published_note(7,2,100);
  {static uint8_t image[CS];struct dcache_ent *e=landed(7,0,150);e->data=image;e->len=CS;e->pin_held=1;
-  e->nrange=1;e->roff[0]=100;e->rlen[0]=100;e->wend=e->stored_end=200;e->object_gen=101;e->object_seq=e->snap_seq=2;e->snapshots=1;
+  own_set(e,100,100);e->wend=e->stored_end=200;e->object_gen=101;e->object_seq=e->snap_seq=2;e->snapshots=1;
   dcache_identity_abandon(7,0,100,1);CHECK(efs_client_lost_byte(7)==UINT64_MAX);
   filled(&r);CHECK(r.n==1&&r.c[0].chunk_generation==101&&r.ir[0].size==200);
   dcache_identity_abandon(7,0,101,2);CHECK(efs_client_lost_byte(7)==100&&e->committed_object==101&&e->committed_seq==2);
@@ -714,7 +725,7 @@ int main(void){
   * carried with a claim at the published size; after it, no record and nothing claimed. */
  begin("above-unreported");efs_client_published_note(7,2,100);
  {static uint8_t image[CS];struct dcache_ent *e=landed(7,0,200);e->data=image;e->len=CS;e->pin_held=1;e->dirty=1;
-  e->nrange=1;e->roff[0]=100;e->rlen[0]=100;CHECK(efs_client_lost_note(7,0,200));
+  own_set(e,100,100);CHECK(efs_client_lost_note(7,0,200));
   filled(&r);CHECK(r.n==1&&r.c[0].chunk_generation==100&&r.ir[0].size==100);
   CHECK(!dcache_cut_at_lost(e,0));filled(&r);CHECK(!r.n&&!r.ir[0].size);(void)remark(&r);CHECK(!cached(7));}
  begin("threads");landed(7,0,CS);dirty(7,1,CS);landed(7,2,CS);landed(9,0,4096); /* every chunk exists first */
