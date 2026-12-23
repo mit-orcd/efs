@@ -534,6 +534,7 @@ test-wb-runtime:
 	python3 tests/test_k474_bound_unit.py
 	python3 tests/test_k485_unreported_base.py
 	python3 tests/test_k500_base_label.py
+	python3 tests/test_k508_cut_unconditional.py
 	python3 tests/test_k500_stuck_whole.py
 	python3 tests/test_k459_late_write_unit.py
 	python3 tests/test_k459_lost_end_unit.py
