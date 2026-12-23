@@ -92,9 +92,14 @@ Head aea9087462ac (claude/fix-k265-rebased) against base de97431ac70a, node9900,
 - **Order unit:** red on the old order (the expected assert), green with the fix. test_get_integrity rc=0 on
   aea9087462ac and on f25fe1cf6424.
 - **TSan:** k263_read_pair and k264_rdcache PASS.
-- **ASan:** client_memory PASS (fcstor007, tree 909a0cd24c54-k265c, /data1/07/k265r-asan). k264's ASan on node9900 is
-  NOTRUN: no ASan runtime there.
+- **ASan:** client_memory PASS (fcstor007, tree 909a0cd24c54-k265c, /data1/07/k265r-asan). k264's ASan was NOTRUN on node9900 (no
+  runtime) and passes on fcstor010: tests/test_rdcache_steal.py with EFS_TEST_SANITIZE=1, rc=0, no report
+  (/data1/01/k265r-asan010). The sanitizer list has no ASan entry for it (EFS_SAN_ONLY=k264_rdcache selects nothing).
 - **Units that take source from read.c and have no sanitizer entry** (found by text match): delta_reprobe_gate and
   test_ fence_read, fragment_attempt, get_integrity, get_pair_budget, get_pair_readiness, get_pool_budget,
   get_pool_startup, k185_read, k236_shared_read_growth, node_probe_exchange, pressure_signals, put_window_chunk,
   read_admission, read_failure_admission, read_recorded_nodes.
+
+**Hosts (tech lead, Dec 23):** client node9900 or one of fcstor003 to 006, members fcstor007, 008, 010, 011, ten
+alternating pairs a cell, fresh stores /data1/02-07/k265c-1223. Path: RDMA over InfiniBand (IPoIB addresses
+172.16.223.x for the rendezvous), device mlx5_2 on fcstor, mlx5_0 on node9900.
