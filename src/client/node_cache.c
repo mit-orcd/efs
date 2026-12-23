@@ -1772,17 +1772,31 @@ efs_node_id_t efs_client_hold_members(uint64_t end_ms)
     return 0;
 }
 
-/* K387: 1 when a watcher that parks on the conn it holds would leave callers none: no dial to the member is open
- * and every conn to it is that one or one of the `parked` other watchers already sit on. */
-int efs_client_conn_last(efs_node_id_t nid, int parked)
+/* K387: parked delegation polls per member, under conn_lock[idx]. */
+static int node_parked[EFS_MAX_NODES];
+
+/* 1: the caller may send a parking poll on the conn it holds to nid, and owes efs_client_conn_park_give(). A place
+ * stays for other callers: a conn or, while the member takes dials, room to open one. */
+int efs_client_conn_park_take(efs_node_id_t nid)
 {
-    int idx = node_index_for_id(nid), held = 0, last = 0;
+    int idx = node_index_for_id(nid), held = 0, ok;
     if (idx < 0)
         return 0;
     pthread_mutex_lock(&g_client.conn_lock[idx]);
     for (int s = 0; s < pool_size(); s++)
         held += g_client.conn[idx][s] && g_client.conn_wait[idx][s] != CONN_WAIT_CUT;
-    last = held <= parked + 1 && (g_client.node_noaccept[idx] == NOACCEPT_FULL || held >= pool_size());
+    ok = node_parked[idx] + 1 < (g_client.node_noaccept[idx] ? held : pool_size());
+    node_parked[idx] += ok;
     pthread_mutex_unlock(&g_client.conn_lock[idx]);
-    return last;
+    return ok;
+}
+
+void efs_client_conn_park_give(efs_node_id_t nid)
+{
+    int idx = node_index_for_id(nid);
+    if (idx < 0)
+        return;
+    pthread_mutex_lock(&g_client.conn_lock[idx]);
+    node_parked[idx]--;
+    pthread_mutex_unlock(&g_client.conn_lock[idx]);
 }

@@ -287,6 +287,7 @@ static void start(struct W *w,int slot){assert(!socketpair(AF_UNIX,SOCK_STREAM,0
 static void reset(void){
  g_client.node_exch_end_ms[0]=0;memset(g_client.node_mute,0,sizeof g_client.node_mute);g_client.node_fail_streak[0]=0;g_client.node_down_until_ms[0]=0;
  declares=0;}
+static void *take(void *a){(void)a;return efs_client_conn_park_take(3)?(void *)1:NULL;}
 static void probe_ended(void){for(int busy=1;busy;){pthread_mutex_lock(&g_client.conn_lock[0]);busy=g_client.node_probe_inflight[0];pthread_mutex_unlock(&g_client.conn_lock[0]);}}
 static void finish(struct W *w,int slot){close(w->sv[0]);close(w->sv[1]);free(w->c);g_client.conn[0][slot]=NULL;g_client.conn_busy[0][slot]=0;}
 int main(int argc,char **argv){
@@ -442,15 +443,28 @@ int main(int argc,char **argv){
    closing=1;mode=CLOSED;assert(refused_ms(3)<1000&&g_client.node_noaccept[0]);    /* a new state */
    probe_ended();
   }else if(!strcmp(which,"dial_only")){
-   /* what a watcher asks before it parks: would that leave callers no conn and no dial */
+   /* a parking delegation poll leaves callers a conn, or a dial while the member takes dials */
    for(int i=0;i<2;i++){g_client.conn[0][i]=calloc(1,sizeof(struct efs_conn));g_client.conn[0][i]->last_ok_ms=monotonic_ms();}
    g_client.node_noaccept[0]=2;
-   assert(!efs_client_conn_last(3,0));                  /* two: one stays for callers */
-   assert(efs_client_conn_last(3,1));                   /* two, the other watcher on one of them */
-   g_client.conn_wait[0][1]=CONN_WAIT_CUT;assert(efs_client_conn_last(3,0));        /* a cut one is not handed out */
-   g_client.conn_wait[0][1]=0;
-   efs_client_conn_drop(3,g_client.conn[0][1]);assert(efs_client_conn_last(3,0));   /* the second is closed */
-   g_client.node_noaccept[0]=0;assert(!efs_client_conn_last(3,0)&&!efs_client_conn_last(3,1)); /* a dial is open */
+   pthread_t t[2];void *won[2];                             /* two watchers at the same moment, two conns */
+   for(int i=0;i<2;i++)assert(!pthread_create(&t[i],NULL,take,NULL));
+   for(int i=0;i<2;i++)pthread_join(t[i],&won[i]);
+   assert(!!won[0]+!!won[1]==1);                            /* one parks, the other asks unparked */
+   int64_t t0=monotonic_ms();struct efs_conn *c=efs_client_conn_get(3);
+   assert(c&&monotonic_ms()-t0<500);efs_client_conn_release(3,c);  /* a PUT gets one at once */
+   efs_client_conn_park_give(3);
+   g_client.conn[0][2]=calloc(1,sizeof(struct efs_conn));g_client.conn[0][2]->last_ok_ms=monotonic_ms();
+   assert(efs_client_conn_park_take(3)&&efs_client_conn_park_take(3)&&!efs_client_conn_park_take(3)); /* three: both */
+   efs_client_conn_park_give(3);efs_client_conn_park_give(3);
+   g_client.conn_wait[0][1]=CONN_WAIT_CUT;g_client.conn_wait[0][2]=CONN_WAIT_CUT;
+   assert(!efs_client_conn_park_take(3));                   /* a cut conn is not handed out: one left */
+   g_client.conn_wait[0][1]=g_client.conn_wait[0][2]=0;
+   efs_client_conn_drop(3,g_client.conn[0][2]);efs_client_conn_drop(3,g_client.conn[0][1]);
+   assert(!efs_client_conn_park_take(3));                   /* the pool shrank to one */
+   g_client.node_noaccept[0]=NOACCEPT_SILENT;assert(!efs_client_conn_park_take(3)); /* no dial then either */
+   g_client.node_noaccept[0]=0;                             /* dials open: one conn parks, a pool of one never */
+   if(pool_size()>2){assert(efs_client_conn_park_take(3));efs_client_conn_park_give(3);}
+   assert(!node_parked[0]);
   }else if(!strcmp(which,"dial_kept")){
    /* marked down at the start: the start does not wait, and a conn is held once the member answers, with no call */
    g_client.node_mute[0]=1;g_client.node_down_until_ms[0]=monotonic_ms()+EFS_NODE_DOWN_MS;mode=ANSWER;probe_dials=100;int64_t t0=monotonic_ms();

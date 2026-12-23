@@ -410,8 +410,9 @@ int efs_client_delegation_read_attrs(efs_ino_t, uint64_t, const struct efs_opid 
 int efs_client_delegation_report_quota(efs_ino_t, uint64_t, const struct efs_opid *, uint64_t,
                                        const struct efs_inode *);
 int efs_client_delegation_next(uint32_t, const struct efs_opid *, efs_ino_t *, uint64_t *, int *unparked);
-/* K387: parking on a conn to this member would leave callers none; `parked`: other watchers parked there */
-int efs_client_conn_last(efs_node_id_t nid, int parked);
+/* K387: may this poll park on a conn to the member; 1 owes the give */
+int efs_client_conn_park_take(efs_node_id_t nid);
+void efs_client_conn_park_give(efs_node_id_t nid);
 void efs_client_delegation_unpark(const struct efs_opid *);
 int efs_client_delegation_apply(efs_ino_t, uint64_t, const struct efs_opid *, unsigned,
                                 uint64_t expected, uint64_t detail);
