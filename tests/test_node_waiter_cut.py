@@ -67,6 +67,7 @@ root=Path(__file__).resolve().parents[1];s=(root/'src/client/node_cache.c').read
 def cut(t,x,y):return t[t.index(x):t.index(y)]
 CC=shlex.split(os.environ.get('CC','cc'))
 def build(d,code):
+ code='#define efs_wait_watched() 0 /* K465: no kill watch here: tests/test_k465_reply_turns.py */\n#define efs_wait_cancelled() 0\n'+code
  flags=['-std=gnu11', '-include', str(root/'src/client/progress.h'), '-include',
         str(root/'tests/k171_wait_stubs.h'), '-pthread'] + cflags()
  flags+=['-Wall','-Wextra','-Werror','-Wno-unused-function','-I'+str(root/'include'),'-I'+str(root/'src/client')]
