@@ -636,8 +636,9 @@ Historical October 22 legend (retained):
 | K510 | truncate(), open(O_TRUNC) and an extending fallocate() return EIO after 8 s although the members are alive and answer | client, false error under load | OPEN | no | [K510](k/K510.md) |
 | K511 | after a failed upload retry, a given-up older write leaves no mark: fsync() returns EIO once, later calls 0, although older bytes stand there | client, lost write reported only once | OPEN | no | [K511](k/K511.md) |
 | K512 | an upload that ends while a retry of the same part is under way is thrown away; if the retry fails and an older upload is given up, bytes are lost with one EIO | client, lost write reported only once, several faults at once | OPEN | no | [K512](k/K512.md) |
+| K513 | two thread races reported by ThreadSanitizer: the transaction finisher's stop flag in the server, the member count in the client | server and client, thread safety | OPEN | no | [K513](k/K513.md) |
 
-Current counts: 49 FIXED / 248 VERIFIED / 27 VERIFY / 17 CLOSED / 9 DECIDED / 162 OPEN (512 rows).
+Current counts: 49 FIXED / 248 VERIFIED / 27 VERIFY / 17 CLOSED / 9 DECIDED / 163 OPEN (513 rows).
 <!-- K-REGISTER:END -->
 
 

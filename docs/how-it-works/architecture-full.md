@@ -1995,7 +1995,7 @@ remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). E
 
 ### D194 (Dec 23, 2026): K508 moves to 1.2
 
-The user, typed in the coordinator's session: "yes, move to 1.2", after the coordinator's report that [K508](../status/k/K508.md) (zeros over another mount's bytes after a given-up write) looks unlikely in normal use. It no longer holds 1.0.1; it stays a defect to be fixed. Two source questions are still being answered; if one shows a real event that leads there, it is put to the user again before 1.0.1 is cut.
+The user, typed in the coordinator's session: "yes, move to 1.2", after the coordinator's report that [K508](../status/k/K508.md) (zeros over another mount's bytes after a given-up write) looks unlikely in normal use. It no longer holds 1.0.1; it stays a defect to be fixed. Two source questions are still being answered; if one shows a real event that leads there, it is put to the user again before 1.0.1 is cut. The second is a yes by source (wave 1782): [K501](../status/k/K501.md)'s planned give-up would lead there as designed. K501 does not land without the proof that it does not; the user is asked whether K508 stays in 1.2 on that condition.
 
 ### D193 (Dec 23, 2026): Astra does verify work again, and only that
 
