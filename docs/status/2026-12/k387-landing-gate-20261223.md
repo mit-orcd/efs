@@ -231,7 +231,7 @@ fstor007; times UTC, Dec 23):
   reached three copies is **not shown**.
 - Like it elsewhere: lines for a member nobody restarted also appear in `g2` (merged head `248eede334`, one mount, 382 lines,
   same `put-early-exit` then `A`), and in the earlier 12-mount rounds at limit 128 with no restart, on devel
-  (`k387load/devel-c128-*`, up to 241 a round) and on the trial (`trial-c128-*`, up to 245); none at the stock limit. None in
+  (`k387load/devel-c128-*`, up to 257 lines a round) and on the trial (`trial-c128-*`, up to 245); none at the stock limit. None in
   trial rounds 1 to 3 or head rounds 1 and 2 of the restart cell. So it is not new in the merged head; the member cells of the
   gate look for it.
 
