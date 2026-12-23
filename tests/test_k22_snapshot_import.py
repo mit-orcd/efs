@@ -36,6 +36,7 @@ for b in (EFSD, MGMT):
 
 KEEP = os.environ.get('K22_KEEP') == '1'
 EVIDENCE_MOUNTS = os.environ.get('K22_EVIDENCE_MOUNTS')
+EVIDENCE_HOST = os.environ.get('K22_EVIDENCE_HOST')
 if EVIDENCE_MOUNTS and not KEEP:
     sys.exit('K22_EVIDENCE_MOUNTS requires K22_KEEP=1')
 
@@ -63,7 +64,8 @@ def mgmt(*args):
 
 
 def Cluster(name, ids):
-    return _Cluster(work, name, ids, env,
+    hosts = dict.fromkeys(ids, EVIDENCE_HOST) if EVIDENCE_HOST else None
+    return _Cluster(work, name, ids, env, hosts=hosts,
                     evidence_mount_root=Path(EVIDENCE_MOUNTS) if EVIDENCE_MOUNTS else None)
 
 

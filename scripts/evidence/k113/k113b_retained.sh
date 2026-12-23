@@ -12,7 +12,7 @@ ports=${5:?reserved private port range}
 [[ $ports =~ ^[0-9]+-[0-9]+$ ]]
 scratch="${HOME:?}/orcd/scratch/efs/$run"
 [[ $tree == "$scratch/tree" && -d $tree ]]
-logs="/data1/efs/logs/$source_commit/$run"
+logs="/data1/efs/logs/${source_commit:0:12}/$run"
 [[ -d $logs && -w $logs && -x $logs ]]
 cd "$tree"
 
@@ -28,6 +28,7 @@ printf 'devel=%s verification=%s utc=%s host=%s ports=%s\n' \
 export TMPDIR="$scratch/tmp" EFS_STORE_ROOT="/data1/efs/runs/$run"
 export K22_KEEP=1 K22_EVIDENCE_MOUNTS="/data1/efs/mounts/$run"
 export EFS_TEST_NORMAL_UNMOUNT=1 PYTHONDONTWRITEBYTECODE=1
+export K22_EVIDENCE_HOST=172.16.99.0
 export EFS_TRANSPORT=rdma EFS_RDMA_DEV=mlx5_0 EFS_EVIDENCE_PORTS="$ports"
 unset EFS_FAULT_SNAP_BYTES EFS_RAFT_SNAP_BYTES K22_STOP_DEADLINE K22_CATCH_BOUND K22_DRAIN_BOUND
 unset K22_QUOTA K22_BIG_RING K22_RSS_FACTOR K22_RSS_SLACK MEMBER_PROOF
