@@ -71,6 +71,15 @@ int main(void){create_row();g_client.export_id=1;pthread_t tid;int result=99;ass
  create_row();for(unsigned i=0;i<EFS_OPID_REPLY_CACHE;i++)assert(!efs_open_lock_call(1,42,EFS_FLOCK_WAIT|EFS_FLOCK_EX|EFS_FLOCK_FCNTL,1000+i,0,1,NULL,NULL));assert(g_open_wait_nodes==EFS_OPID_REPLY_CACHE);int before=calls;assert(efs_open_lock_call(1,42,EFS_FLOCK_WAIT|EFS_FLOCK_EX|EFS_FLOCK_FCNTL,2000,0,1,NULL,NULL)==EFS_ERR_BUSY&&calls==before);
  pthread_mutex_lock(&edge);assert(!efs_open_release_pending(42)&&row&&!row->wait_count&&!g_open_wait_nodes);assert(efs_close_note(42,&leased));assert(!efs_open_release_pending(42)&&!row);pthread_mutex_unlock(&edge);
 
+ /* K520: with every place taken by waiting requests, LOCK_UN and the release at close still go out. */
+ create_row();for(unsigned i=0;i<2;i++){assert(!efs_open_lock_call(1,42,EFS_FLOCK_EX|EFS_FLOCK_NB,500+i,0,UINT64_MAX,NULL,NULL));pthread_mutex_lock(&edge);assert(!efs_open_release_pending(42));pthread_mutex_unlock(&edge);}
+ for(unsigned i=0;i<EFS_OPID_REPLY_CACHE;i++)assert(!efs_open_lock_call(1,42,EFS_FLOCK_WAIT|EFS_FLOCK_EX|EFS_FLOCK_FCNTL,1000+i,0,1,NULL,NULL));
+ assert(g_open_wait_nodes==EFS_OPID_REPLY_CACHE);int sent=raw_unlocks;
+ assert(!efs_open_lock_call(1,42,EFS_FLOCK_UN,500,0,UINT64_MAX,NULL,NULL)&&raw_unlocks==sent+1);
+ pthread_mutex_lock(&edge);assert(!efs_open_flock_release_locked(42,501)&&raw_unlocks==sent+2);
+ assert(row->wait_count==EFS_OPID_REPLY_CACHE&&g_open_wait_nodes==EFS_OPID_REPLY_CACHE);
+ assert(!efs_open_release_pending(42)&&!row->wait_count&&!g_open_wait_nodes);assert(efs_close_note(42,&leased));assert(!efs_open_release_pending(42)&&!row);pthread_mutex_unlock(&edge);
+
  /* Idle FLOCK ownership ledgers consume no ACK positions and preserve the
   * existing 32-owner/inode bound; CLOSE needs no new memory allocation. */
  create_row();for(unsigned i=0;i<EFS_LOCK_CAP;i++){
