@@ -20,7 +20,10 @@ fn = s[a:s.index('\n}\n', b) + 3]
 start = s.index('int efs_fuse_getattr_paused(')
 paused = s[start:s.index('\n}\n', start) + 3]
 c0 = s.index('\nint check_access(const struct efs_inode *ino, uid_t uid, gid_t gid,\n') + 1  # the definition, not the prototype
-CA = s[c0:s.index('\n}\n', c0) + 3]
+CA = s[s.index('\nint check_mode(const struct efs_inode') + 1:s.index('\n}\n', c0) + 3]
+ac_at=s.index('static int access_capable(')
+ac=s[ac_at:s.index('\n}\n',ac_at)+3]
+CA = ac + CA
 PRE = r'''
 #include <assert.h>
 #include <errno.h>
@@ -38,6 +41,14 @@ struct fuse_file_info { uint64_t fh; };
 struct fuse_ctx { uid_t uid; gid_t gid; };
 static struct fuse_ctx context={100, 100};
 static const struct fuse_ctx *ll_ctx(void){return &context;}
+#define CAP_CHOWN 0
+#define CAP_DAC_OVERRIDE 1
+#define CAP_DAC_READ_SEARCH 2
+#define CAP_FOWNER 3
+#define CAP_FSETID 4
+/* K450: stands for /proc; here uid 0 has every capability (tests/test_k450_capable.py runs the real one). */
+static int capable; /* a non-root caller holding the capability */
+static int __attribute__((unused)) caller_capable(int c,long long u,long long g){(void)c;(void)u;(void)g;return context.uid==0||capable;}
 #define FUSE_SET_ATTR_MODE 1
 #define FUSE_SET_ATTR_UID 2
 #define FUSE_SET_ATTR_GID 4
@@ -179,6 +190,9 @@ int main(void)
     r_getattr = EFS_OK;
     context.uid = 0;
     assert(go(A | M, 0, 0, 0, 0, 0) == 0);                      /* root: CAP_FOWNER */
+    context.uid = 300; capable = 1;
+    assert(go(A | M, 0, 0, 0, 0, 0) == 0);                      /* CAP_FOWNER without uid 0 */
+    capable = 0;
     context.uid = 200;
     assert(go(A | M, 0, 0, 0, 0, 0) == 0);                      /* the owner, mode 0644 */
     held.mode = 0100400;
@@ -280,7 +294,7 @@ muts = (('combined kernel mode treated as chmod', fn.replace(' && mode_only', ''
         ('export root write check bypassed', fn.replace(
             'touch ? check_access(&row, ctx->uid, ctx->gid, W_OK) : -EPERM',
             'touch ? (row.ino == 1 ? 0 : check_access(&row, ctx->uid, ctx->gid, W_OK)) : -EPERM')),
-        ('root checked', fn.replace('virt_kind(ino) || !ctx || ctx->uid == 0)\n        return 0;\n    struct efs_inode row;', 'virt_kind(ino) || !ctx)\n        return 0;\n    struct efs_inode row;')),
+        ('CAP_FOWNER not asked', fn.replace(' || caller_capable(CAP_FOWNER, row.uid, -1)', '')),
         ('truncate times checked', fn.replace('if (!(to_set & FUSE_SET_ATTR_SIZE)) {', 'if (1) {')))
 muts += (("file group passed as the caller's", fn.replace(
     'check_access(&row, ctx->uid, ctx->gid, W_OK)', 'check_access(&row, ctx->uid, row.gid, W_OK)')),)

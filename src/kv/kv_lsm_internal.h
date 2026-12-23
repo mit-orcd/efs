@@ -6,6 +6,7 @@
  * break. Publishers of a MANIFEST (flush thread, compaction, reader requirement) hold it from the snapshot of
  * the level lists to the rename, so MANIFESTs reach disk in the order their lists were taken. */
 #include "kv_order.h"
+#include "efs/byteorder.h"
 
 #include "efs/checksum.h"
 #include <time.h>
@@ -676,5 +677,41 @@ int kv_seg_w_add(struct kv_seg_w *w, uint8_t op, const uint8_t *key,
 uint64_t kv_seg_w_bytes(const struct kv_seg_w *w);
 int kv_seg_w_finish(struct kv_seg_w *w);
 void kv_seg_w_abort(struct kv_seg_w *w);
+
+/* A group image is a 24-byte header and then the records (u8 PUT · u32 klen · u32 vlen · key · val, little-endian):
+ * magic, row count (LE64), FNV-1a-64 of those 16 bytes (LE64). The file export completes the header last; until
+ * then it starts with zeros, which the reader refuses. The rows themselves have no checksum (K469). */
+#define KV_IMG_HDR   24u
+#define KV_IMG_MAGIC "EFSKVX02"
+static inline uint64_t kv_img_sum(const uint8_t *h)
+{
+    uint64_t s = 1469598103934665603ull;
+    for (int i = 0; i < 16; i++) s = (s ^ h[i]) * 1099511628211ull;
+    return s;
+}
+static inline void kv_img_put64(uint8_t *p, uint64_t v)
+{
+    efs_store_le32(p, (uint32_t)v);
+    efs_store_le32(p + 4, (uint32_t)(v >> 32));
+}
+static inline uint64_t kv_img_get64(const uint8_t *p)
+{
+    return efs_load_le32(p) | (uint64_t)efs_load_le32(p + 4) << 32;
+}
+static inline void kv_img_hdr_put(uint8_t h[KV_IMG_HDR], uint64_t rows)
+{
+    memcpy(h, KV_IMG_MAGIC, 8);
+    kv_img_put64(h + 8, rows);
+    kv_img_put64(h + 16, kv_img_sum(h));
+}
+
+/* Unit entries only (K352): the row count starts at `start`, so a unit can cross 2^32 rows without writing them.
+ * The export writes start + rows in the header; the import of that incoming image expects the same. Nothing in a
+ * product build passes anything but 0. */
+struct efs_kv_import;
+int efs_kv_lsm_view_export_from(struct efs_kv_lsm_view *v, uint8_t group,
+                                const char *path, uint64_t start);
+int efs_kv_import_open_from(struct efs_kv *kv, uint8_t group, const char *incoming,
+                            const char *local, uint64_t start, struct efs_kv_import **out);
 
 #endif

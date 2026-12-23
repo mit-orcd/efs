@@ -1481,6 +1481,50 @@ static void test_partitioned_flush(void)
 
 /* Two flushed L0s share keys. The export heap must keep the newest
  * value, drop a newer tombstone, and omit the other raft group. */
+/* K352: a group image holds more than 2^32 - 1 rows. The start count stands in
+ * for the rows before the three real ones. */
+static void test_view_export_past_u32(void)
+{
+    struct efs_kv_lsm_cfg cfg;
+    struct efs_kv *kv;
+    struct efs_kv_lsm_view *view = NULL;
+    char path[600];
+
+    rmtree(g_dir);
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.sync_mode = EFS_KV_LSM_NOSYNC;
+    kv = efs_kv_lsm_open(g_dir, &cfg);
+    CHECK(kv != NULL, "k352 open");
+    if (!kv)
+        return;
+    CHECK(put_ino(kv, 1, 1, "a") == EFS_OK, "a");
+    CHECK(put_ino(kv, 1, 11, "b") == EFS_OK, "b");
+    CHECK(put_ino(kv, 1, 21, "c") == EFS_OK, "c");
+    CHECK(efs_kv_lsm_flush(kv) == EFS_OK, "k352 flush");
+    CHECK(efs_kv_lsm_view_pin(kv, &view) == EFS_OK && view, "k352 pin");
+    snprintf(path, sizeof(path), "%s/snap.bin", g_dir);
+    for (int d = -1; view && d <= 1; d++) {
+        uint64_t start = (uint64_t)0xffffffffu - 3 + (uint64_t)(int64_t)d;
+        int rc = efs_kv_lsm_view_export_from(view, EFS_RAFT_GROUP_SHARD, path, start);
+
+        if (rc != EFS_OK)
+            fprintf(stderr, "k352: %llu rows: rc=%d\n",
+                    (unsigned long long)(start + 3), rc);
+        CHECK(rc == EFS_OK, d < 0 ? "limit-1 rows" : d ? "limit+1 rows" : "limit rows");
+        uint8_t h[KV_IMG_HDR] = {0};
+        FILE *f = fopen(path, "rb");
+        CHECK(f && fread(h, 1, sizeof(h), f) == sizeof(h) && !memcmp(h, KV_IMG_MAGIC, 8) &&
+                  kv_img_get64(h + 8) == start + 3 && kv_img_get64(h + 16) == kv_img_sum(h),
+              "header holds the 64-bit row count");
+        if (f)
+            fclose(f);
+    }
+    if (view)
+        efs_kv_lsm_view_unpin(view);
+    efs_kv_lsm_close(kv);
+    rmtree(g_dir);
+}
+
 static void test_view_export_overlap(void)
 {
     struct efs_kv_lsm_cfg cfg;
@@ -2543,6 +2587,7 @@ int main(int argc, char **argv)
     RUN(test_sync_hold);
     RUN(test_partitioned_flush);
     RUN(test_view_export_overlap);
+    RUN(test_view_export_past_u32);
     RUN(test_flush_with_unapplied_wal);
 
 report:

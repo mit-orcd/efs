@@ -21,6 +21,13 @@ static struct fuse_ctx context={1001,2001};
 static int have_context=1;
 static const struct fuse_ctx *ll_ctx(void){return have_context?&context:NULL;}
 static int caller_in_group(gid_t group){return group==2001 || group==2002;}
+#define CAP_CHOWN 0
+#define CAP_DAC_OVERRIDE 1
+#define CAP_DAC_READ_SEARCH 2
+#define CAP_FOWNER 3
+#define CAP_FSETID 4
+/* K450: stands for /proc; here uid 0 has every capability (tests/test_k450_capable.py runs the real one). */
+static int __attribute__((unused)) caller_capable(int c,long long u,long long g){(void)c;(void)u;(void)g;return context.uid==0;}
 '''+function+r'''
 int main(void){
  struct efs_inode row={0};row.uid=3001;row.gid=4001;

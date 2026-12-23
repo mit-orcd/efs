@@ -14,7 +14,7 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K376](k/K376.md) | OPEN | no | D164 | Folded into K374's fix (fable): send 0 so the member stamps its own clock; red-before with a faked process clock, no host clock change; a plan line when its cases exist. |
 | [K377](k/K377.md) | OPEN | no | D164 | Before code: where the max rule came from (decision id or none) and where the member keeps when an explicit time was set; then in K374's fix, with the XFS comparison script. |
 | [K382](k/K382.md) | OPEN | no | D164 | Second-apply cells green on devel first; late-aborted-copy cell; commits 1-4 in the times change, each through ASan units and test_compare; the P sentence. |
-| [K387](k/K387.md) | OPEN | no | D164 | Close the residual connection-cap cases with matched controls, dial/refusal attribution and rebuild/recovery coverage. |
+| [K387](k/K387.md) | OPEN | yes | D164 | Close the residual connection-cap cases with matched controls, dial/refusal attribution and rebuild/recovery coverage. |
 | [K395](k/K395.md) | OPEN | no | K-row Owed / review #3649 | Show the full member's connections in both shapes; red cell with control; then peer admission in efsd.c. K397 depends on this investigation. |
 | [K398](k/K398.md) | OPEN | no | D164 | where the watermark lives, every writer of it, and whether each can bring it back lower (see Item); architecture.md corrected. |
 | [K400](k/K400.md) | OPEN | no | D129 | a model case for several requests in flight per file, then the capability back on, with the price cells as the measure. |
@@ -60,7 +60,7 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K367](k/K367.md) | VERIFY | no | D164 | Qualify the fixed head with a focused natural-election cell that checks errno. The repetition series gates beta under D168. |
 | [K369](k/K369.md) | VERIFY | no | D164 | the K342 rerun with K367; merged-head lists, storms and `make asan-check` are done. |
 | [K372](k/K372.md) | VERIFIED | yes | K-row Owed / review #3649 | VERIFIED for the 1.0 check. In 1.2, check the receive deadline for a silent member and whether a leader change ends the wait. Cover the remaining L44 create outcome alongside K106 and K205. |
-| [K378](k/K378.md) | OPEN | no | D164 | A deterministic near-quota red cell: the spare is placed elsewhere on four members, visible debt on three; a design note for b and c, then code on fable's order; a goes with K436. |
+| [K378](k/K378.md) | OPEN | no | D164 | A deterministic near-quota red cell: the spare is placed elsewhere on four members, visible debt on three; a design note for b and c, then code on fable's order. Part a is on devel. |
 | [K383](k/K383.md) | VERIFIED | no | K-row Owed / review #3649 | VERIFIED for the 1.0 check. In 1.2, observe live `efs-mgmt status` during the mounted four- and six-member restarts with K379. |
 | [K393](k/K393.md) | VERIFY | no | D164 | Which deadline (constant, value, where set); for a sample of the 2,025 single-attempt cases, how long the third member took to answer that PUT and where. No deadline is raised as a fix. |
 | [K397](k/K397.md) | OPEN | no | D164 | K395's cause (this row's EIO); the retry figures for the title's minutes; the overshoot past 30 s goes to K417. |
@@ -110,7 +110,7 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K430](k/K430.md) | FIXED | no | K-row Owed (D164) | Use an operation bound for the timing-sensitive test, with a red-before on a slowed disk and a verdict on the G reference host. |
 | [K433](k/K433.md) | FIXED | no | K-row Owed (D164) | Fix G part 1 group selection and fault builds in the test runner after the gate freeze, using the original G part 1 failure as the red-before. Investigate why two-way sanitizer execution gives little speedup. |
 | [K434](k/K434.md) | FIXED | no | Fable, Dec 21 | A red run of the tool on a cluster, then read the reply with its real structure. |
-| [K436](k/K436.md) | OPEN | no | Fable, Dec 21 | Print the batch time and the frames per batch under names that say so, with a red case first. Needed before any 1.4 transport comparison. |
+| [K436](k/K436.md) | FIXED | no | Fable, Dec 21 | Print the batch time and the frames per batch under names that say so, with a red case first. Needed before any 1.4 transport comparison. |
 | [K437](k/K437.md) | FIXED | no | Fable, Dec 21 | Every refused fault in efs-bench prints its BENCH_FAIL line, or the test reads the exit code alone; red case first. |
 | [K439](k/K439.md) | OPEN | no | Fable, Dec 22 | write() never returns EBUSY on a regular file: wait for the unit's discard, EIO with a line at the progress bound; on K403's branch |
 | [K440](k/K440.md) | FIXED | no | Fable, Dec 22 | unmount does not wait on the open-retry worker's 100 ms sleep: wake on append due or stop |
@@ -121,18 +121,35 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K446](k/K446.md) | FIXED | no | Fable, Dec 22 | a fenced mount's read() returns EIO, also on a descriptor opened before the fence (D92) |
 | [K447](k/K447.md) | FIXED | no | Fable, Dec 22 | role and term change records are never dropped by the telemetry queue |
 | [K448](k/K448.md) | CLOSED | no | Fable, Dec 22 | four test-long cells fit their rows on every gate host, or the host's sync floor is in the row text |
-| [K449](k/K449.md) | OPEN | no | Fable, Dec 22 | a call meeting a hung but connected member learns within about an election time, not 5 s |
-| [K450](k/K450.md) | OPEN | no | User, Dec 22 (D180) | a caller with CAP_FOWNER gets Linux's result from utimensat() and chmod() |
+| [K449](k/K449.md) | FIXED | no | Fable, Dec 22 | a call meeting a hung but connected member learns within about an election time, not 5 s |
+| [K450](k/K450.md) | FIXED | no | User, Dec 22 (D180) | a caller with CAP_FOWNER gets Linux's result from utimensat() and chmod() |
 | [K451](k/K451.md) | OPEN | no | User, Dec 22 (D180) | touch of the mount's top directory needs write permission or ownership |
 | [K452](k/K452.md) | FIXED | no | Fable, Dec 22 | client.sh stop reaches the mount with no metadata leader |
 | [K453](k/K453.md) | FIXED | no | Fable, Dec 22 | a give-up at unmount prints the session uuid and the fence command |
 | [K454](k/K454.md) | OPEN | no | Fable, Dec 22 | no row or inode number of a removed directory stays in the metadata store; metadata track |
-| [K455](k/K455.md) | OPEN | no | D180; fable, Dec 22 | listing the mount's top directory needs read permission on it |
+| [K455](k/K455.md) | FIXED | no | D180; fable, Dec 22 | listing the mount's top directory needs read permission on it |
 | [K456](k/K456.md) | OPEN | no | fable, Dec 22 | a snapshot transfer starts again whenever the leader takes a newer image |
-| [K457](k/K457.md) | OPEN | no | fable, Dec 22 | a failed look at a store root is taken for absent; a PUT can write a second copy |
-| [K458](k/K458.md) | OPEN | no | coordinator, Dec 22 | stat() can show the old mode for 50 ms after another mount's chmod(); red on devel |
-| [K459](k/K459.md) | OPEN | no | fable, Dec 22 | fsync() keeps returning EIO on a growing file after its kept bytes were stored; red cells kept, below-read |
+| [K457](k/K457.md) | FIXED | no | fable, Dec 22 | a failed look at a store root is taken for absent; a PUT can write a second copy |
+| [K458](k/K458.md) | FIXED | no | coordinator, Dec 22 | stat() can show the old mode for 50 ms after another mount's chmod(); red on devel |
+| [K459](k/K459.md) | FIXED | no | fable, Dec 22 | fsync() keeps returning EIO on a growing file after its kept bytes were stored; red cells kept, below-read |
 | [K460](k/K460.md) | OPEN | no | fable, Dec 22 | a mount keeps up to 62 connections per member; bounded by use, idle ones returned (1.1) |
 | [K461](k/K461.md) | OPEN | no | fable, Dec 22 | a new leader may prepare full images again and again and send none; red unit owed |
 | [K462](k/K462.md) | OPEN | no | fable, Dec 22 | new small files of one directory use one of 4 or 7 of 14 drives per member (1.1) |
 | [K463](k/K463.md) | OPEN | no | fable, Dec 22 | a bound for the metadata block cache of the whole store; alpha 1.4, measurement first |
+| [K464](k/K464.md) | OPEN | no | fable, Dec 22 | The unmount total also counts the chunks fsync() marks; red unit first. |
+| [K465](k/K465.md) | OPEN | no | fable, Dec 22 | A name lookup answered BUSY ends by time without progress, not after 16 tries; red unit first. |
+| [K466](k/K466.md) | OPEN | unstated | fable, Dec 22 | RELEASE ends with EIO on slow drives; first show whether bytes are missing, by a read-back of known bytes. |
+| [K467](k/K467.md) | OPEN | no | fable, Dec 22 | A mode and owner change in one request is stored as two; make it one entry on the member. |
+| [K468](k/K468.md) | FIXED | no | fable, Dec 22 | A member is silent while it flushes a received image; move the flush to the import thread. |
+| [K469](k/K469.md) | OPEN | no | fable, Dec 22 | A snapshot image has no checksum over its rows; a checksum per chunk, checked before install. |
+| [K470](k/K470.md) | OPEN | no | fable, Dec 22 | open(O_CREAT|O_EXCL) creates the file, then returns EBUSY without a log line when a later step gets no answer. |
+| [K471](k/K471.md) | FIXED | no | fable, Dec 22 | Two packer jobs write backoff_until_ns without an atomic; the pause after a failed copy can be cut short. |
+| [K472](k/K472.md) | OPEN | no | fable, Dec 22 | stat() or open() waiting for another mount returns EINTR on an ordinary signal; Linux file systems do not. |
+| [K473](k/K473.md) | OPEN | yes | fable, Dec 22 | read() beside a repeated overwrite of the same bytes can return EIO; the file is whole. |
+| [K474](k/K474.md) | OPEN | yes | fable, Dec 22 | 33 small separate write() calls into one chunk after a failed read of it can store zeros over its other bytes. |
+| [K475](k/K475.md) | OPEN | no | fable, Dec 22 | A member whose drive hangs is not reported anywhere; redundancy is lost without a word. |
+| [K476](k/K476.md) | OPEN | no | fable, Dec 22 | A read finds a damaged fragment and nobody repairs or reports it. |
+| [K477](k/K477.md) | OPEN | no | fable, Dec 22 | Small unsaved changes are never written out by time; Linux does it after about 30 s (D188). |
+| [K478](k/K478.md) | OPEN | no | fable, Dec 22 | Four calls return EBUSY where Linux returns EIO after a flush without progress. |
+| [K479](k/K479.md) | OPEN | no | fable, Dec 22 | One mark per chunk: a second damaged copy is counted as good by fsync(). |
+| [K480](k/K480.md) | OPEN | no | fable, Dec 22 | The limit of 4,096 connections per member can't be set, and nobody is told when it is near. |

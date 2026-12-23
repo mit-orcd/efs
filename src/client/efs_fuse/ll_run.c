@@ -34,11 +34,9 @@ void ll_lookup(fuse_req_t req, fuse_ino_t parent, const char *name)
     struct deep_callback_sample path_sample = deep_callback_begin(req, name);
     struct attr_call call = {.req = req, .ino = parent, .name = name};
     efs_attr_call_begin(&call);
-    t_lookup_memo_serial = lookup_memo_start();
     t_req = req;
     ll_t0 = stats_now_ms();
     rc = efs_fuse_lookup_at(parent, name, &e);
-    t_lookup_memo_serial = 0;
     t_req = NULL;
     if (efs_attr_call_parked(&call))
         return;
@@ -101,7 +99,6 @@ void ll_setattr_run(fuse_req_t req, fuse_ino_t ino, struct stat *attr,
     struct stat st;
     off_t old_size = -1;
     int rc;
-    lookup_memo_mutation_begin();
     t_req = req;
     ll_t0 = stats_now_ms();
     if (to_set & FUSE_SET_ATTR_SIZE) {
@@ -111,7 +108,6 @@ void ll_setattr_run(fuse_req_t req, fuse_ino_t ino, struct stat *attr,
             old_size = (off_t)row.size;
     }
     rc = efs_fuse_setattr_ino(ino, attr, to_set, fi, &st);
-    lookup_memo_mutation_end();
     t_req = NULL;
     if (rc)
         fuse_reply_err(req, -rc);
@@ -155,7 +151,6 @@ void ll_mkdir_run(fuse_req_t req, fuse_ino_t parent, const char *name,
     struct efs_inode created = {0};
     int rc;
     struct deep_callback_sample path_sample = deep_callback_begin(req, name);
-    lookup_memo_mutation_begin();
     t_req = req;
     ll_t0 = stats_now_ms();
     uint64_t previous = efs_client_rpc_deadline_ms();
@@ -174,7 +169,6 @@ void ll_mkdir_run(fuse_req_t req, fuse_ino_t parent, const char *name,
             fill_entry_row((fuse_ino_t)new_ino, &e, &created);
     }
     efs_client_rpc_set_deadline_ms(previous);
-    lookup_memo_mutation_end();
     t_req = NULL;
     deep_callback_reply_begin(&path_sample);
     if (rc)
@@ -187,11 +181,9 @@ void ll_mkdir_run(fuse_req_t req, fuse_ino_t parent, const char *name,
 void ll_unlink_run(fuse_req_t req, fuse_ino_t parent, const char *name)
 {
     int rc;
-    lookup_memo_mutation_begin();
     t_req = req;
     ll_t0 = stats_now_ms();
     rc = efs_fuse_unlink_at(parent, name);
-    lookup_memo_mutation_end();
     t_req = NULL;
     fuse_reply_err(req, rc ? -rc : 0);
 }
@@ -200,7 +192,6 @@ void ll_rmdir_run(fuse_req_t req, fuse_ino_t parent, const char *name)
 {
     int rc;
     struct deep_callback_sample path_sample = deep_callback_begin(req, name);
-    lookup_memo_mutation_begin();
     t_req = req;
     ll_t0 = stats_now_ms();
     /* Same namespace callback budget as MKDIR, covering parent reads and
@@ -211,7 +202,6 @@ void ll_rmdir_run(fuse_req_t req, fuse_ino_t parent, const char *name)
     efs_client_rpc_set_deadline_ms(deadline);
     rc = efs_fuse_rmdir_at(parent, name);
     efs_client_rpc_set_deadline_ms(previous);
-    lookup_memo_mutation_end();
     t_req = NULL;
     deep_callback_reply_begin(&path_sample);
     fuse_reply_err(req, rc ? -rc : 0);
@@ -224,14 +214,12 @@ void ll_symlink_run(fuse_req_t req, const char *link, fuse_ino_t parent,
     efs_ino_t new_ino = 0;
     struct fuse_entry_param e;
     int rc;
-    lookup_memo_mutation_begin();
     t_req = req;
     ll_t0 = stats_now_ms();
     rc = efs_fuse_symlink_at(link, parent, name, &new_ino);
     if (rc == 0)
         rc = lookup_fill_committed((fuse_ino_t)new_ino, &e, "symlink",
                                    parent, name);
-    lookup_memo_mutation_end();
     t_req = NULL;
     if (rc)
         fuse_reply_err(req, -rc);
@@ -245,11 +233,9 @@ void ll_rename_run(fuse_req_t req, fuse_ino_t parent, const char *name,
 {
     int rc;
     efs_ino_t src_ino = 0;
-    lookup_memo_mutation_begin();
     t_req = req;
     ll_t0 = stats_now_ms();
     rc = efs_fuse_rename_at(parent, name, newparent, newname, flags, &src_ino);
-    lookup_memo_mutation_end();
     t_req = NULL;
     (void)src_ino;
     fuse_reply_err(req, rc ? -rc : 0);
@@ -260,13 +246,11 @@ void ll_link_run(fuse_req_t req, fuse_ino_t ino, fuse_ino_t newparent,
 {
     struct fuse_entry_param e;
     int rc;
-    lookup_memo_mutation_begin();
     t_req = req;
     ll_t0 = stats_now_ms();
     rc = efs_fuse_link_at(ino, newparent, newname);
     if (rc == 0)
         rc = lookup_fill_committed(ino, &e, "link", newparent, newname);
-    lookup_memo_mutation_end();
     t_req = NULL;
     if (rc)
         fuse_reply_err(req, -rc);
@@ -277,16 +261,11 @@ void ll_link_run(fuse_req_t req, fuse_ino_t ino, fuse_ino_t newparent,
 void ll_open_run(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi)
 {
     int rc;
-    int mutating = fi && (fi->flags & O_TRUNC);
-    if (mutating)
-        lookup_memo_mutation_begin();
     t_req = req;
     ll_t0 = stats_now_ms();
     struct open_call call = {.req = req};
     efs_open_call_begin(&call);
     rc = efs_fuse_open_ino(ino, fi);
-    if (mutating)
-        lookup_memo_mutation_end();
     t_req = NULL;
     if (efs_open_call_parked(&call, ino, NULL, fi, NULL))
         return;
@@ -425,11 +404,9 @@ void ll_write_run(fuse_req_t req, fuse_ino_t ino, const char *buf,
                      size_t size, off_t off, struct fuse_file_info *fi)
 {
     int n;
-    lookup_memo_mutation_begin();
     t_req = req;
     ll_t0 = stats_now_ms();
     n = efs_fuse_write(ino, buf, size, off, fi);
-    lookup_memo_mutation_end();
     t_req = NULL;
     if (n < 0)
         fuse_reply_err(req, -n);
@@ -441,11 +418,9 @@ void ll_write_buf_run(fuse_req_t req, fuse_ino_t ino, struct fuse_bufvec *bufv,
                          off_t off, struct fuse_file_info *fi)
 {
     int n;
-    lookup_memo_mutation_begin();
     t_req = req;
     ll_t0 = stats_now_ms();
     n = efs_fuse_write_buf(ino, bufv, off, fi);
-    lookup_memo_mutation_end();
     t_req = NULL;
     if (n < 0)
         fuse_reply_err(req, -n);
@@ -456,14 +431,12 @@ void ll_write_buf_run(fuse_req_t req, fuse_ino_t ino, struct fuse_bufvec *bufv,
 void ll_flush_run(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi)
 {
     int rc;
-    lookup_memo_mutation_begin();
     t_req = req;
     ll_t0 = stats_now_ms();
     rc = efs_fuse_flush_ino(ino, fi);
     int lock_rc = efs_fuse_plock_flush(ino, fi); /* K226: after the data, whatever its result */
     if (!rc)
         rc = lock_rc;
-    lookup_memo_mutation_end();
     t_req = NULL;
     fuse_reply_err(req, rc ? -rc : 0);
 }
@@ -471,7 +444,6 @@ void ll_flush_run(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi)
 void ll_release(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi)
 {
     int rc;
-    lookup_memo_mutation_begin();
     t_req = req;
     ll_t0 = stats_now_ms();
     if (efs_dcache_trace_on())
@@ -479,7 +451,6 @@ void ll_release(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi)
     rc = efs_fuse_release_ino(ino, fi);
     if (efs_dcache_trace_on())
         fprintf(stderr, "release ino=%llu rc=%d\n", (unsigned long long)ino, rc);
-    lookup_memo_mutation_end();
     t_req = NULL;
     fuse_reply_err(req, rc ? -rc : 0);
 }
@@ -488,11 +459,9 @@ void ll_fsync_run(fuse_req_t req, fuse_ino_t ino, int datasync,
                      struct fuse_file_info *fi)
 {
     int rc;
-    lookup_memo_mutation_begin();
     t_req = req;
     ll_t0 = stats_now_ms();
     rc = efs_fuse_fsync_ino(ino, datasync, fi);
-    lookup_memo_mutation_end();
     t_req = NULL;
     fuse_reply_err(req, rc ? -rc : 0);
 }
@@ -519,24 +488,20 @@ void ll_fallocate_run(fuse_req_t req, fuse_ino_t ino, int mode, off_t offset,
     uint64_t end;
     int rc, vk = virt_kind(ino);
 
-    lookup_memo_mutation_begin();
     t_req = req;
     ll_t0 = stats_now_ms();
     if (vk) {
-        lookup_memo_mutation_end();
         t_req = NULL;
         fuse_reply_err(req, vk == 2 ? EISDIR : EACCES);
         return;
     }
     if (offset < 0 || length <= 0 ||
         (uint64_t)offset > UINT64_MAX - (uint64_t)length) {
-        lookup_memo_mutation_end();
         t_req = NULL;
         fuse_reply_err(req, EINVAL);
         return;
     }
     if (mode & ~FALLOC_FL_KEEP_SIZE) {
-        lookup_memo_mutation_end();
         t_req = NULL;
         fuse_reply_err(req, EOPNOTSUPP);
         return;
@@ -544,7 +509,6 @@ void ll_fallocate_run(fuse_req_t req, fuse_ino_t ino, int mode, off_t offset,
     end = (uint64_t)offset + (uint64_t)length;
     rc = efs_append_flush_report("fallocate", (efs_ino_t)ino);
     if (rc != EFS_OK) {
-        lookup_memo_mutation_end();
         t_req = NULL;
         fuse_reply_err(req, -efs_rc_to_errno(rc));
         return;
@@ -578,7 +542,6 @@ void ll_fallocate_run(fuse_req_t req, fuse_ino_t ino, int mode, off_t offset,
     int end_rc = efs_metadata_end(&barrier);
     if (!rc)
         rc = efs_rc_to_errno(end_rc);
-    lookup_memo_mutation_end();
     t_req = NULL;
     fuse_reply_err(req, rc ? -rc : 0);
 }
@@ -768,7 +731,6 @@ void ll_mknod_run(fuse_req_t req, fuse_ino_t parent, const char *name,
     struct fuse_entry_param e;
     int rc;
     (void)rdev;
-    lookup_memo_mutation_begin();
     t_req = req;
     ll_t0 = stats_now_ms();
     if (!S_ISREG(mode))
@@ -779,7 +741,6 @@ void ll_mknod_run(fuse_req_t req, fuse_ino_t parent, const char *name,
             rc = lookup_fill_committed((fuse_ino_t)new_ino, &e, "mknod",
                                        parent, name);
     }
-    lookup_memo_mutation_end();
     t_req = NULL;
     if (rc)
         fuse_reply_err(req, -rc);
@@ -790,7 +751,6 @@ void ll_mknod_run(fuse_req_t req, fuse_ino_t parent, const char *name,
 void ll_create_run(fuse_req_t req, fuse_ino_t parent, const char *name,
                       mode_t mode, struct fuse_file_info *fi)
 {
-    lookup_memo_mutation_begin();
     t_req = req;
     ll_t0 = stats_now_ms();
     struct open_call call = {.req = req};
@@ -799,7 +759,6 @@ void ll_create_run(fuse_req_t req, fuse_ino_t parent, const char *name,
     int rc = efs_fuse_create_at(parent, name, mode, fi, NULL, &created);
     t_req = NULL;
     if (efs_open_call_parked(&call, parent, name, fi, &created)) {
-        lookup_memo_mutation_end();
         return;
     }
     ll_finish_create(req, fi, &created, rc);
@@ -825,7 +784,6 @@ void ll_finish_create(fuse_req_t req, struct fuse_file_info *fi,
         /* O_CREAT without O_EXCL may have opened an existing file. */
         rc = lookup_fill((fuse_ino_t)efs_file_ino(fi, 0), &e, fi);
     }
-    lookup_memo_mutation_end();
     t_req = NULL;
     if (rc) {
         /* A successful open followed by failed reply construction has no
@@ -916,7 +874,6 @@ void ll_setxattr_run(fuse_req_t req, fuse_ino_t ino, const char *name,
 {
     int rc;
 
-    lookup_memo_mutation_begin();
     t_req = req;
     ll_t0 = stats_now_ms();
     rc = xattr_user_name(name);
@@ -939,7 +896,6 @@ void ll_setxattr_run(fuse_req_t req, fuse_ino_t ino, const char *name,
         if (rc)
             rc = efs_rc_to_errno(rc);
     }
-    lookup_memo_mutation_end();
     t_req = NULL;
     fuse_reply_err(req, rc ? -rc : 0);
 }
@@ -1005,7 +961,6 @@ void ll_removexattr_run(fuse_req_t req, fuse_ino_t ino, const char *name)
 {
     int rc;
 
-    lookup_memo_mutation_begin();
     t_req = req;
     ll_t0 = stats_now_ms();
     rc = xattr_user_name(name);
@@ -1018,7 +973,6 @@ void ll_removexattr_run(fuse_req_t req, fuse_ino_t ino, const char *name)
         if (rc)
             rc = efs_rc_to_errno(rc);
     }
-    lookup_memo_mutation_end();
     t_req = NULL;
     fuse_reply_err(req, rc ? -rc : 0);
 }

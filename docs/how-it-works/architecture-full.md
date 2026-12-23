@@ -1993,6 +1993,42 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+### D188 (Dec 22, 2026): small unsaved changes are written out after about 30 seconds, as Linux does
+
+The user, typed in the coordinator's session as the answer to "Should EFS save small unsaved changes after about 30 seconds, as Linux does?": "Yes, like Linux". This changes the behaviour described under D28: a mount writes dirty data out by time as well, not only on `fsync()`, `close()`, a complete part, memory shortage or another mount's look. What D28 guarantees stays: only a successful `fsync()` protects a write against the death of the client. Row [K477](../status/k/K477.md), 1.2, behind the [K474](../status/k/K474.md) fix.
+
+### D187 (Dec 22, 2026): fcstor010 may be used again
+
+The user, typed in the coordinator's session as the answer to "Can we use fcstor010 again?": "Yes, use it again". The coordinator's order to keep off that host ends. It is a server host only, with no mounts, and is taken through the tracker like any other. The question named three leftovers of the [K458](../status/k/K458.md) test that its session may remove there: `/data1/10/k458t/store`, `/tmp/efs/bin/k458/efsd` and `/tmp/efs/logs/k458d.log`. Every other deletion on the host needs a yes of its own.
+
+### D186 (Dec 22, 2026): network rules on efs4 for the K234 test
+
+The user allows tc/netem on the loopback interface (lo) of efs4, for the [K234](../status/k/K234.md) test only, with the rule removed on every exit of its script. The user's words, in the coordinator's session: "Yes, all three", as the answer to a question that named this permission (L) and two merges. Runs had already been made there without permission; the user had been told so before the answer. Every other network rule on efs4 needs a new yes; D149 stays as it is for the hosts it names.
+
+### D185 — Astra is wound down; the tech lead builds the client improvements and extracts the metadata database (user, Dec 22)
+
+The user, Dec 22, to fable, passed on to the coordinator: "we need to wind down astra. i need he tech lead to take over building the client improvements and extraction of metadata database".
+
+fable's reading and steps, marked as such:
+
+- Astra gets no new work. Runs already started (the K264 pairs of 30 s, the ASan sweep on fcstor006, the M2 repeat) finish and report; the rest is withdrawn. A final hand-over names each worker's outputs, everything not on devel with its hash and every kept path on the hosts. Nothing is deleted; kept paths wait for the user, by exact path.
+- Metadata track (D173, [D184](#d184--the-metadata-database-runs-by-itself-first-then-it-is-filled-then-optimized-user-dec-22)): the standalone start, then the seed operation, the 64-bit census and [K352](../status/k/K352.md); the fills too.
+- Client track (D161, D166): payload-only 64 KiB fragments with the header in the file name, the smaller checksum, and the [K462](../status/k/K462.md) placement fix that belongs with the layout.
+- Measurements that Astra did become work of the tech lead's sessions. This replaces D183's division of work.
+
+### D184 — The metadata database runs by itself first, then it is filled, then optimized (user, Dec 22)
+
+The user, Dec 22, to fable, passed on to the coordinator, on whether the 2^32 planning figures become gates: "i think we first need to extract the database so it can run by itself and then we can optimized it that includes checking wehtehr it can handle 2^32 elements. in fact, optimzing it and profiling we should do when it's really full".
+
+fable's reading, marked as such:
+
+- Order of the metadata track: the standalone start (D173), then filling the store up to 2^32 items per node (D178), then profiling and optimizing the full store.
+- The figures in section 6 of the [metadata database design](../status/2026-12/metadata-database-design-20261222.md) stay planning targets, not gates.
+- No metadata performance fix is chosen from runs on an empty store. [K360](../status/k/K360.md), [K368](../status/k/K368.md), [K362](../status/k/K362.md) and [K463](../status/k/K463.md) wait for the filled store. [K352](../status/k/K352.md) does not wait: it is a correctness limit on the way to a full store.
+- Defects keep their order; D173 takes the place after [K456](../status/k/K456.md).
+- Code on the way to a full store (fable, from Astra's fill plan; metadata lane, after D173, in this order): (a) a supported seed operation that binds a bulk-built store to each member's identity, Raft log and applied position, checked first on a small store by restart and by equality across the members; (b) a read-only census by group and row kind with 64-bit counts, independent of the snapshot format; (c) K352, before any image above 2^31 files. Until then only the bulk tool is calibrated, at 100 million files on one physical host.
+- Tracing overhead for alpha 1.3 (K302 to K308): the user answered later the same day, at the approvals desk: "it's a goal". So at most 1% slower with the totals always on, and at most 3% with 1 call in 100 traced, are goals, not gates.
+
 ### D183 — Astra finds evidence and measures; code changes go to the tech lead (user, Dec 22)
 
 The user, Dec 22, to fable, passed on to the coordinator: "i changed my mind, i want astra to continue finding evidence and do measurements or graphify analysis, but code changes, pass them on to tech lead."

@@ -1062,6 +1062,28 @@ static void test_query_capable_refuses_dirty(void)
 
 /* C1/C2: an image still QUEUED when the member has applied past it (or leads)
  * is dropped before the KV is touched; below it, the import runs as before. */
+static int cancel_then_fail(void)
+{
+    (void)cancel_during_flush();
+    return 1;
+}
+
+/* K468: a job cancelled while it flushes says nothing, though the flush fails. */
+static void test_cancelled_flush_says_nothing(void)
+{
+    struct fixture f;
+    char line[4096];
+
+    fixture_make(&f);
+    CHECK(send_chunk(&f) == EFS_ERR_BUSY, "queued");
+    late = &f;
+    in_job_flush = cancel_then_fail;
+    pass_captured(f.h, line, sizeof(line));
+    CHECK(!in_job_flush && f.h->g[0].import_state == SNAP_IMP_IDLE, "cancelled during the flush");
+    CHECK(strstr(line, "raft-snap:") == NULL, "nothing is reported");
+    fixture_free(&f);
+}
+
 static void test_queued_import_dropped(uint64_t applied, int role, int expect_drop)
 {
     struct fixture f;
@@ -1080,7 +1102,12 @@ static void test_queued_import_dropped(uint64_t applied, int role, int expect_dr
     CHECK(send_chunk(&f) == EFS_ERR_BUSY, "chunk of X queues the import");
     snprintf(path, sizeof(path), "%s", g->import_path);
     CHECK(access(path, F_OK) == 0, "the image file exists");
+    char handed[64], at[EFS_MAX_PATH + 64] = "";
+    snprintf(handed, sizeof(handed), "/proc/self/fd/%d", g->import_fd1 - 1);
     pass_captured(f.h, line, sizeof(line));
+    CHECK(strstr(line, "raft-snap: import file flush group=0 incl=10 rc=0") != NULL, "a current job logs its flush");
+    CHECK(!g->import_fd1 && (readlink(handed, at, sizeof(at) - 1) < 0 || !strstr(at, ".part")),
+          "the pass closed the handed-over descriptor");
     if (expect_drop) {
         CHECK(import_open_calls == 0 && step_calls == 0, "the KV import was never called");
         CHECK(!converged(&f) && !g->import_im, "the KV is untouched");
@@ -1375,6 +1402,7 @@ int main(void)
     test_prewrite_fail_after_installed_settle();
     test_query_capable_refuses_dirty();
     test_read_gate_refuses_dirty();
+    test_cancelled_flush_says_nothing();
     test_queued_import_dropped(INCL, EFS_RAFT_FOLLOWER, 1);
     test_queued_import_dropped(INCL + 5, EFS_RAFT_FOLLOWER, 1);
     test_queued_import_dropped(INCL - 1, EFS_RAFT_LEADER, 1);

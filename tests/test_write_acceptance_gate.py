@@ -27,6 +27,8 @@ static int dirty_set_has(uint64_t *keys,uint64_t mask,efs_ino_t ino){return keys
 static void *idirty_find(efs_ino_t ino){(void)ino;return NULL;} /* the slots' missed asks: no flush pool here */
 static void meta_flush_queue(efs_ino_t ino,unsigned delay){(void)ino;(void)delay;}
 static void meta_flush_enqueue(efs_ino_t ino){assert(ino==42);published++;server_size=logical_size;}
+static int efs_wb_inode_stalled(efs_ino_t i){(void)i;return 0;}
+static void write_accept_end(int slot);
 '''+s[s.index('#define PUB_SLOTS'):s.index('/* ---- end of the publication slots ---- */')]+'\n'+function('pub_wait_end_ms')+'\n'+function('write_accept_begin')+'\n'+function('write_accept_end')+r'''
 static uint32_t data_chunk_size(void){return 131072;}
 static int efs_write_extent_valid(uint64_t off,uint32_t len,uint32_t cs){return cs&&len&&off<=UINT64_MAX-len?0:-1;}
@@ -65,6 +67,18 @@ int main(void){
  pthread_mutex_unlock(&g_client.dirty_mu);outer=report_clock_ms()+5;
  assert(write_accept_begin(42)<0);outer=0;
  for(int i=0;i<PUB_SLOTS;i++)pub_slots[slots[i]]=(struct pub_slot){0};
+ /* K459: what ending a lost byte inside a REPORT may rely on. A file's own REPORT keeps a new write() out. */
+ pthread_mutex_lock(&g_client.dirty_mu);int own=pub_get_locked(42,1,0);pthread_mutex_unlock(&g_client.dirty_mu);
+ assert(own>=0);outer=report_clock_ms()+5;assert(write_accept_begin(42)<0);outer=0;
+ pthread_mutex_lock(&g_client.dirty_mu);pub_free_locked(own);pthread_mutex_unlock(&g_client.dirty_mu);
+ /* A whole-set REPORT does not: it starts beside a write() already inside, and a second write() still joins that one. */
+ uint64_t key=42;int inside=write_accept_begin(42);assert(inside>=0);
+ pthread_mutex_lock(&g_client.dirty_mu);int set=pub_get_locked(0,1,0);assert(set>=0);pub_slots[set].keys=&key;
+ pthread_mutex_unlock(&g_client.dirty_mu);
+ int joined=write_accept_begin(42);assert(joined==inside&&pub_slots[inside].acceptors==2);
+ write_accept_end(joined);write_accept_end(inside);
+ outer=report_clock_ms()+5;assert(write_accept_begin(42)<0);outer=0; /* once none is inside, the set keeps them out */
+ pthread_mutex_lock(&g_client.dirty_mu);pub_free_locked(set);pthread_mutex_unlock(&g_client.dirty_mu);
  puts("write acceptance: early reclaim excludes REPORT until exact EOF, shared writers, partial failure and bounded admission PASS");
 }
 '''

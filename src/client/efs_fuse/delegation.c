@@ -1678,7 +1678,6 @@ static void finish_pending_open(struct pending_open *p, int status, int interrup
             rc = status == EFS_ERR_NOT_FOUND ? -ESTALE : fuse_stat_errno(status);
     }
     if (p->name[0]) {
-        lookup_memo_mutation_begin();
         ll_finish_create(p->req, &p->fi, &p->created, rc);
     } else
         ll_finish_open(p->req, p->ino, &p->fi, rc);
