@@ -335,6 +335,8 @@ test-report-pressure:
 	python3 tests/test_node_waiter_cut.py full_flush
 	python3 tests/test_node_waiter_cut.py dial_kept
 	python3 tests/test_node_waiter_cut.py dial_only
+	python3 tests/test_node_waiter_cut.py dial_back
+	python3 tests/test_node_waiter_cut.py dial_view
 	python3 tests/test_k387_voter_walk.py
 	python3 tests/test_k114_read_sites.py getchunks
 	python3 tests/test_k114_read_sites.py query

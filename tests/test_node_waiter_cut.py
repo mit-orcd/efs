@@ -8,7 +8,7 @@ conns of every waiter whose reply is not already readable, so their receive fail
 answered exchange leaves the wait alone. The stub declaration blocks on a semaphore the test releases, so no sleep
 and no polling: a missed cut hangs the waiter and the alarm fails the test. EFS_NODE_PROBE_MS is scaled to 40 ms
 and EFS_IO_TIMEOUT_MS to 300 ms.
-Usage: test_node_waiter_cut.py halted|slow|two|noreply|deadline|race|gating|ticket_halted|ticket_slow|ticket_src|drop_one|dial_marks|dial_all_threads|dial_refused|dial_late|dial_deadline|dial_cut|dial_marked|dial_first|dial_answered|dial_answered_silent|dial_cuts_waits|dial_closed|dial_closed_wait|dial_closed_helper_held|dial_closed_says|dial_closed_once|dial_closed_two|dial_closed_ends|full_flush|dial_kept|dial_only|answers_dial|answers_exchange|answers_probe|rdma (one scenario each):
+Usage: test_node_waiter_cut.py halted|slow|two|noreply|deadline|race|gating|ticket_halted|ticket_slow|ticket_src|drop_one|dial_marks|dial_all_threads|dial_refused|dial_late|dial_deadline|dial_cut|dial_marked|dial_first|dial_answered|dial_answered_silent|dial_cuts_waits|dial_closed|dial_closed_wait|dial_closed_helper_held|dial_closed_says|dial_closed_once|dial_closed_two|dial_closed_ends|full_flush|dial_kept|dial_only|dial_back|dial_view|answers_dial|answers_exchange|answers_probe|rdma (one scenario each):
  halted   the peer sends nothing, its declaration is never answered: the waiter's conn is cut (a transport error);
  slow     the declaration is answered, the original reply comes later: not cut, completes, no node-waiter-cut line;
  two      two waiters on one node: one exchange runs, both get the verdict;
@@ -62,7 +62,7 @@ from pathlib import Path
 import os,shlex,subprocess,sys,tempfile
 sys.path.insert(0,str(Path(__file__).resolve().parent));from sanitize_env import cflags,wrap
 from harness_build import build_harness
-case=sys.argv[1];assert case in('halted','slow','two','noreply','deadline','race','gating','ticket_halted','ticket_slow','ticket_src','drop_one','dial_marks','dial_all_threads','dial_refused','dial_late','dial_deadline','dial_cut','dial_marked','dial_first','dial_answered','dial_answered_silent','dial_cuts_waits','dial_closed','dial_closed_two','dial_closed_wait','dial_closed_says','dial_closed_once','dial_closed_helper_held','dial_closed_ends','dial_closed_reset','dial_closed_held','dial_closed_dies','dial_closed_silent','full_flush','dial_kept','dial_only','answers_dial','answers_exchange','answers_probe','rdma'),case
+case=sys.argv[1];assert case in('halted','slow','two','noreply','deadline','race','gating','ticket_halted','ticket_slow','ticket_src','drop_one','dial_marks','dial_all_threads','dial_refused','dial_late','dial_deadline','dial_cut','dial_marked','dial_first','dial_answered','dial_answered_silent','dial_cuts_waits','dial_closed','dial_closed_two','dial_closed_wait','dial_closed_says','dial_closed_once','dial_closed_helper_held','dial_closed_ends','dial_closed_reset','dial_closed_held','dial_closed_dies','dial_closed_silent','full_flush','dial_kept','dial_only','dial_back','dial_view','answers_dial','answers_exchange','answers_probe','rdma'),case
 root=Path(__file__).resolve().parents[1];s=(root/'src/client/node_cache.c').read_text();r=(root/'src/client/inode_rpc.c').read_text()
 def cut(t,x,y):return t[t.index(x):t.index(y)]
 CC=shlex.split(os.environ.get('CC','cc'))
@@ -202,15 +202,17 @@ int efs_rdma_available(void){return 0;}
 int efs_rdma_client_upgrade(struct efs_conn *c){(void)c;return 0;}
 int efs_conn_send_msg(struct efs_conn *c,uint8_t t,const void *b,uint32_t n){(void)c;(void)t;(void)b;(void)n;return 0;}
 int efs_conn_recv_msg(struct efs_conn *c,uint8_t *t,void **p,uint32_t *n){char x;if(recv(c->fd,&x,1,0)!=1)return -1;*t=0;*p=NULL;*n=0;return 0;}
-static _Atomic int probe_dials;static int reply_in_declare; /* probe connects that succeed; a reply on another conn lands during a declaration */
+static _Atomic int probe_dials,cap_after;static int reply_in_declare; /* probe connects that succeed; a reply on another conn lands during a declaration */
 int efs_connect_tcp(const char *h,uint16_t p){if(closing){int sv[2];assert(!socketpair(AF_UNIX,SOCK_STREAM,0,sv));if(closing==2)assert(write(sv[0],"x",1)==1); /* unread at its close: a reset */close(sv[1]);peer[1]=-1;return sv[0];}
+ if(!mine&&cap_after&&probe_dials<=0){int sv[2];sem_post(&probed);mode=CLOSED;assert(!socketpair(AF_UNIX,SOCK_STREAM,0,sv));close(sv[1]);peer[1]=-1;return sv[0];} /* the member at its limit */
  if(!mine){sem_post(&probed);if(probe_dials<=0){errno=ECONNREFUSED;return -1;} /* a probe here only has to be seen starting */
  probe_dials--;assert(!socketpair(AF_UNIX,SOCK_STREAM,0,peer));return peer[0];}
  if(refuse){errno=ECONNREFUSED;return -1;}assert(!strcmp(h,"10.0.0.2")&&p==1234);assert(!socketpair(AF_UNIX,SOCK_STREAM,0,peer));
  if(mark_in_connect){g_client.node_mute[0]=1;g_client.node_down_until_ms[0]=connect_mark=monotonic_ms()+20000;}return peer[0];}
 int efs_set_recv_timeout(int fd,int ms){(void)fd;(void)ms;return 0;}
 int efs_set_send_timeout(int fd,int ms){(void)fd;(void)ms;return 0;}
-struct efs_conn *efs_conn_wrap_tcp(int fd,int server){(void)server;return (struct efs_conn *)(intptr_t)(fd+1);}
+static int real_conns; /* a case that takes a pooled conn a second time needs a conn that can be read */
+struct efs_conn *efs_conn_wrap_tcp(int fd,int server){(void)server;if(real_conns){struct efs_conn *c=calloc(1,sizeof(*c));c->fd=fd;return c;}return (struct efs_conn *)(intptr_t)(fd+1);}
 static int destroyed;static void *destroyed_conn;
 void efs_conn_destroy(struct efs_conn *c){if((uintptr_t)c<65536){close((int)(intptr_t)c-1);close(peer[1]);}else{destroyed++;destroyed_conn=c;}}
 uint64_t efs_net_deadline_ms(void){return (uint64_t)deadline_abs;}
@@ -265,7 +267,16 @@ static int node_refused[EFS_MAX_NODES];static uint32_t probe_verdicts[EFS_MAX_NO
 #define EFS_NODE_ADMISSION_MS 5000
 #define EFS_NODE_DOWN_FAILS 4
 static int64_t monotonic_ms(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (int64_t)t.tv_sec*1000+t.tv_nsec/1000000;}
-'''+macclock+'static int node_index_or_await(efs_node_id_t);\n'+cut(s,'static int pool_size(void)','void efs_client_conn_init(void)')+cut(s,'#define EFS_CLIENT_CONN_IDLE_MS','/* K33 live client view')+s[a:b]+'static int node_index_or_await(efs_node_id_t id){return node_index_for_id(id);}\nint efs_rdma_transport(void){return 0;}\n#define pthread_cond_timedwait(c,m,t) free_a_slot(m)\n'+cut(s,'struct efs_conn *efs_client_conn_get(','/* conn_wait: 0 no wait')+'#undef pthread_cond_timedwait\n'+cut(s,'void efs_client_node_note_reply(','static void node_probe_maybe_start(int idx, int64_t now);')+cut(s,'/* K106: members whose protocol','void efs_client_nodes_force_reprobe(void)')+cut(s,'/* conn_wait: 0 no wait','void efs_client_conn_invalidate_node')+cut(s,'void efs_client_conn_invalidate_node','void efs_client_conn_drop_one(')+cut(s,'void efs_client_conn_drop_one(','/* K106 (a): a request waiting')+cut(s,'void efs_client_conn_await_reply(','static char g_shutdown_reason')+'/* the helper\'s wait-scope calls: a read() has none */\nint efs_client_rpc_past_deadline(void){return 0;}\nint efs_wait_cancelled(void){return 0;}\nuint64_t efs_wait_now_ms(void){return 0;}\nuint64_t (efs_wait_until)(struct efs_wait *w,const struct efs_progress *p){(void)w;(void)p;return 0;}\n'+s[s.index('/* K387: members the start left without a conn.'):]+s[s.index('static void op_silent_drop('):s.index('\n}\n',s.index('int efs_client_nodes_wait_answer('))+3]+cut(r,'static int rpc_mkfs_exchange(','/* Raw session replies')+r'''
+'''+macclock+'static int node_index_or_await(efs_node_id_t);\n'+cut(s,'static int pool_size(void)','void efs_client_conn_init(void)')+cut(s,'#define EFS_CLIENT_CONN_IDLE_MS','/* K33 live client view')+s[a:b]+'static int node_index_or_await(efs_node_id_t id){return node_index_for_id(id);}\nint efs_rdma_transport(void){return 0;}\n#define pthread_cond_timedwait(c,m,t) free_a_slot(m)\n'+cut(s,'struct efs_conn *efs_client_conn_get(','/* conn_wait: 0 no wait')+'#undef pthread_cond_timedwait\n'+cut(s,'void efs_client_node_note_reply(','static void node_probe_maybe_start(int idx, int64_t now);')+cut(s,'/* K106: members whose protocol','void efs_client_nodes_force_reprobe(void)')+cut(s,'/* conn_wait: 0 no wait','void efs_client_conn_invalidate_node')+cut(s,'void efs_client_conn_invalidate_node','void efs_client_conn_drop_one(')+cut(s,'void efs_client_conn_drop_one(','/* K106 (a): a request waiting')+cut(s,'void efs_client_conn_await_reply(','static char g_shutdown_reason')+'/* the helper\'s wait-scope calls: a read() has none */\nint efs_client_rpc_past_deadline(void){return 0;}\nint efs_wait_cancelled(void){return 0;}\nuint64_t efs_wait_now_ms(void){return 0;}\nuint64_t (efs_wait_until)(struct efs_wait *w,const struct efs_progress *p){(void)w;(void)p;return 0;}\n'+s[s.index('/* K387: members the start left without a conn.'):]+s[s.index('static void op_silent_drop('):s.index('\n}\n',s.index('int efs_client_nodes_wait_answer('))+3]+r'''
+/* the member-list poll's one round, as the product has it; its view is not under test */
+#include "efs/membership.h"
+#define EFS_VIEW_INVALID 0
+static struct {pthread_mutex_t mu;uint32_t next;struct efs_membership cur;} g_view={.mu=PTHREAD_MUTEX_INITIALIZER};
+static int view_asked;
+static int view_reply(int fd,struct efs_conn *c,struct efs_membership *o){(void)fd;(void)c;(void)o;view_asked++;return EFS_OK;}
+static int view_consider(efs_node_id_t id,const struct efs_membership *m){(void)id;(void)m;return 0;}
+static void view_refused_locked(int why,efs_node_id_t id,const struct efs_membership *m,const char *t){(void)why;(void)id;(void)m;(void)t;}
+'''+cut(s,'/* One round: ask the next member','static void *view_thread(')+cut(r,'static int rpc_mkfs_exchange(','/* Raw session replies')+r'''
 struct W{struct efs_conn *c;int sv[2];int done;pthread_t t;};
 static void *waiter(void *p){struct W *w=p;mine=1;efs_client_conn_await_reply(3,w->c);__atomic_store_n(&w->done,1,__ATOMIC_SEQ_CST);return NULL;}
 static int xrc;static int other_saw;
@@ -471,7 +482,43 @@ int main(int argc,char **argv){
    g_client.nodes[n].id=9;__atomic_store_n(&g_client.node_count,n+1,__ATOMIC_RELEASE);
    efs_client_conn_park_give(3);assert(!node_parked[0]&&!node_parked[n]);
    g_client.node_count=n;
+  }else if(!strcmp(which,"dial_back")){
+   real_conns=1;
+   /* the probe that clears a down mark leaves the pooled conn, with no call and no further dial */
+   mode=ANSWER;probe_dials=100;g_client.node_down_until_ms[0]=monotonic_ms()+EFS_NODE_DOWN_MS;
+   assert(efs_client_node_is_down(3));probe_ended();
+   assert(g_client.conn[0][0]&&!g_client.conn_busy[0][0]&&!g_client.node_down_until_ms[0]);
+   assert(probe_dials==98&&DECLARES==2);                         /* the hello, then the pooled one */
+   struct efs_conn *c=efs_client_conn_get(3);assert(c&&probe_dials==98);efs_client_conn_drop_one(3,c);
+   /* at its limit: the mark is cleared, no conn is made and the probe does not go on */
+   probe_dials=1;cap_after=1;g_client.node_probe_after_ms[0]=0;g_client.node_down_until_ms[0]=monotonic_ms()+EFS_NODE_DOWN_MS;
+   while(!sem_trywait(&probed)){}
+   assert(efs_client_node_is_down(3));probe_ended();usleep(200000);
+   int dials=0;while(!sem_trywait(&probed))dials++;
+   assert(dials==2&&!g_client.conn[0][0]&&!g_client.node_down_until_ms[0]&&!g_client.node_fail_streak[0]&&g_client.node_noaccept[0]==NOACCEPT_FULL);
+   /* the pooled dial fails: counted once, as any caller's, and no retry */
+   g_client.node_noaccept[0]=0;mode=ANSWER;cap_after=0;probe_dials=1;g_client.node_probe_after_ms[0]=0;
+   g_client.node_down_until_ms[0]=monotonic_ms()+EFS_NODE_DOWN_MS;
+   assert(efs_client_node_is_down(3));probe_ended();usleep(200000);
+   dials=0;while(!sem_trywait(&probed))dials++;
+   assert(dials==2&&!g_client.conn[0][0]&&!g_client.node_down_until_ms[0]&&g_client.node_fail_streak[0]==1);
+  }else if(!strcmp(which,"dial_view")){
+   /* one round of the member-list poll starts the probe of every down member, at 3 members and at 9, and still asks one */
+   for(int i=1;i<9;i++){g_client.nodes[i]=g_client.nodes[0];g_client.nodes[i].id=10+i;}
+   for(uint32_t n=3;n<=9;n+=6){
+    for(uint32_t down=1;down<=2;down++){
+     g_client.node_count=n;g_view.next=0;view_asked=0;probe_dials=0;
+     for(uint32_t i=0;i<n;i++){g_client.node_probe_after_ms[i]=0;g_client.node_down_until_ms[i]=i>=n-down?monotonic_ms()+EFS_NODE_DOWN_MS:0;
+      if(!g_client.conn[i][0]){g_client.conn[i][0]=calloc(1,sizeof(struct efs_conn));}
+      g_client.conn[i][0]->last_ok_ms=monotonic_ms();}
+     int64_t t0=monotonic_ms();view_round(0);assert(monotonic_ms()-t0<500&&view_asked==1);
+     uint32_t seen=0;while(seen<down&&monotonic_ms()-t0<2000){if(!sem_trywait(&probed))seen++;else usleep(1000);}
+     if(seen!=down){fprintf(stderr,"n=%u down=%u: %u probes in one round\n",n,down,seen);return 1;}
+     for(uint32_t i=0;i<n;i++)for(int busy=1;busy;){pthread_mutex_lock(&g_client.conn_lock[i]);busy=g_client.node_probe_inflight[i];pthread_mutex_unlock(&g_client.conn_lock[i]);}
+    }
+   }
   }else if(!strcmp(which,"dial_kept")){
+   real_conns=1;
    /* marked down at the start: the start does not wait, and a conn is held once the member answers, with no call */
    g_client.node_mute[0]=1;g_client.node_down_until_ms[0]=monotonic_ms()+EFS_NODE_DOWN_MS;mode=ANSWER;probe_dials=100;int64_t t0=monotonic_ms();
    assert(efs_client_hold_members((uint64_t)t0+10000)==0&&monotonic_ms()-t0<1000);
@@ -672,7 +719,7 @@ with tempfile.TemporaryDirectory(prefix='efs-node-waiter-cut-') as d:
  print(q.stdout,end='');err=q.stderr
  assert q.returncode==0,(q.returncode,err)
 cutl=[l for l in err.splitlines() if l.startswith('node-waiter-cut:')]
-want={'rdma':['conns=1 '],'drop_one':[],'dial_marks':[],'dial_all_threads':[],'dial_refused':[],'dial_late':[],'dial_deadline':[],'dial_cut':['conns=1 dials=1 '],'dial_marked':[],'dial_first':[],'dial_answered':['conns=1 dials=1 '],'dial_answered_silent':['conns=1 dials=1 '],'dial_cuts_waits':[],'dial_closed':[],'dial_closed_two':[],'dial_closed_wait':[],'dial_closed_helper_held':[],'dial_closed_says':[],'dial_closed_once':[],'dial_closed_ends':[],'dial_closed_reset':[],'dial_closed_held':[],'dial_closed_dies':[],'dial_closed_silent':[],'full_flush':[],'dial_kept':[],'dial_only':[],'ticket_halted':['conns=1 '],'ticket_slow':[],'halted':['conns=1 '],'two':['conns=2 '],'deadline':['conns=1 '],'race':['conns=1 '],'slow':[],'noreply':[],'answers_dial':[],'answers_exchange':['conns=1 '],'answers_probe':[]}[case]   # a live member's request is never cut
+want={'rdma':['conns=1 '],'drop_one':[],'dial_marks':[],'dial_all_threads':[],'dial_refused':[],'dial_late':[],'dial_deadline':[],'dial_cut':['conns=1 dials=1 '],'dial_marked':[],'dial_first':[],'dial_answered':['conns=1 dials=1 '],'dial_answered_silent':['conns=1 dials=1 '],'dial_cuts_waits':[],'dial_closed':[],'dial_closed_two':[],'dial_closed_wait':[],'dial_closed_helper_held':[],'dial_closed_says':[],'dial_closed_once':[],'dial_closed_ends':[],'dial_closed_reset':[],'dial_closed_held':[],'dial_closed_dies':[],'dial_closed_silent':[],'full_flush':[],'dial_kept':[],'dial_only':[],'dial_back':[],'dial_view':[],'ticket_halted':['conns=1 '],'ticket_slow':[],'halted':['conns=1 '],'two':['conns=2 '],'deadline':['conns=1 '],'race':['conns=1 '],'slow':[],'noreply':[],'answers_dial':[],'answers_exchange':['conns=1 '],'answers_probe':[]}[case]   # a live member's request is never cut
 assert case!='dial_answered_silent' or 'did not answer the protocol' not in err,err
 assert len(cutl)==len(want) and all('node=3 '+w in l for l,w in zip(cutl,want)),cutl
 # one line per mark a dial made, with the dials it ended
