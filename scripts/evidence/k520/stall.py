@@ -238,8 +238,9 @@ for line in sys.stdin:
 '''
 
 
-def unlock(c, w_name, h, n, where):
-    """n processes of w wait in flock() for x; its holder (on w or on h) then unlocks, three times, then closes."""
+def unlock(c, w_name, h, n, where, form='unlock'):
+    """n processes of w wait in flock() for x; its holder (on w or on h) then unlocks, three times, then closes;
+    with form 'close' it only closes, with 'exit' it is only killed."""
     m = k.Mount(c, 1, w_name)
     x = m.path / f'{w_name}-x'
     x.write_bytes(b'0' * 4096)
@@ -268,14 +269,14 @@ def unlock(c, w_name, h, n, where):
             assert a.wait('ready', 30)
         time.sleep(3)
         res = {'unlock_case': n, 'holder': where, 'refused': sum(bool(a.line('done')) for a in ws)}
-        res['unlock_calls'] = []
-        for _ in range(3):
+        res['form'], res['unlock_calls'] = form, []
+        for _ in range(3 if form == 'unlock' else 0):
             res['unlock_calls'].append(tell('un'))
             time.sleep(2)
             if res['unlock_calls'][-1] == 'unlock errno 0':
                 break
         res['granted_after_unlock_calls'] = got()
-        res['close'] = tell('close')
+        res['close'] = tell('close') if form != 'exit' else '-'
         time.sleep(BOUND)
         res['granted_10s_after_close'] = got()
         holder.kill(); holder.wait(10)
@@ -314,6 +315,8 @@ def main():
         for rnd in range(1, a.rounds + 1):
             for i, (n, where) in enumerate((n, where) for n in (15, 16) for where in ('other', 'same')):
                 print(json.dumps({**unlock(c, f'u{rnd}-{i}', h, n, where), 'round': rnd}), flush=True)
+            for i, form in enumerate(('close', 'exit')):
+                print(json.dumps({**unlock(c, f'v{rnd}-{i}', h, 16, 'same', form), 'round': rnd}), flush=True)
             if a.unlock_only:
                 continue
             for i, (kind, n, where) in enumerate(cases):

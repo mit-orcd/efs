@@ -1,6 +1,6 @@
 # K520: 16 places for blocking lock requests on a mount, and what happens when they run out
 
-[K520](../k/K520.md). Dec 23. Measurement only, no code change. Verdict: **FAIL**
+[K520](../k/K520.md). Dec 23. Verdict: **FAIL**
 against Linux on a local file system. Devel `afbb48a296` and 1.0 `d6c2a095ec2a`
 behave the same in every case below.
 
@@ -12,7 +12,8 @@ Three rounds per tree; every round agreed.
 1. **A holder on the same mount cannot release its `flock()`.** 16 processes of
    `w` wait in `flock(LOCK_EX)`, the holder is also on `w`. Its
    `flock(LOCK_UN)` returns -1 `EAGAIN` (3 tries, 2 s apart), `close()` returns
-   0, the process exits, and 20 s later none of the 16 has the lock. With 15
+   0, the process exits, and 20 s later none of the 16 has the lock (how it clears
+   later: below). With 15
    waiting, or the holder on `h`, the unlock succeeds. Linux: `LOCK_UN` succeeds.
    The mount keeps retrying the release and is refused by the same 16 places the
    waiters occupy. With 140 waiting, `LOCK_UN` of an **unrelated** lock on `w`
@@ -98,7 +99,49 @@ Yes, for the window of numbers. No code was changed or tried.
   nodes per mount). It also counts against the unlock, which must never need a
   place that only waiters can give back.
 
-## What this means for part 1 (by reading, not tried)
+## How the stuck lock clears today
+
+One round per tree and way, 16 waiters, holder on the same mount, `h` asking
+`flock(LOCK_EX|LOCK_NB)` every 5 s (`scripts/evidence/k520/stuck.py`).
+
+| What is done after the refused unlock | Result (devel and 1.0) |
+|---|---|
+| nothing | waiters give up with `EAGAIN` after about 3 to 4 minutes (L50); the release then goes through and one waiter gets the lock (first seen at 156 to 186 s) |
+| `SIGKILL` the 16 waiters at 20 s | they stay in state `D` until their wait ends; `h` gets the lock at 186 to 216 s |
+| kill the mount's `efs-fuse` at 20 s | waiters get `ENOTCONN` at once; `open()` of the file from `h` returns `EIO` for the 330 s watched |
+| control: kill the `efs-fuse` of a mount that only holds the lock, no waiters (devel) | the same `EIO` for 330 s |
+
+So the lock is not held for ever while the mount lives: it lasts until the
+waiters give up. With new waiters still arriving the places can be taken again
+(by reading). Killing `efs-fuse` is worse than waiting; the control shows that
+`EIO` is not this defect (no session expires by itself, L30, by reading; the
+operator fence was not tried). Unmount and member restart were not tried.
+A holder on another mount cannot release it: only the owner's mount can (by
+reading).
+
+## The change (`claude/fix-k520`)
+
+`open_wait_start()` (`open.c`) no longer counts the 16 places against
+`EFS_FLOCK_UN`. One condition; no new waiting, the 17th waiter keeps `EAGAIN`.
+
+- Why the promise in the comment above it did not hold: the held lock's ledger
+  node is reused, but the cap was checked for a reused node too. `close()` and
+  exit send nothing: the release is refused locally on every retry (264 lines
+  in one diagnostic run).
+- `fcntl(F_UNLCK)` does not share this path (it returns before any ledger).
+- `tests/test_u4_wait_close.py` with 16 places taken: fails on devel's `open.c`,
+  passes with the change, also under tsan (`EFS_TEST_TSAN=1`).
+- Mounted, `stall.py --unlock-only`, 3 rounds, 16 waiters, holder on the same
+  mount: `LOCK_UN`, `close()` without unlock and exit each leave one waiter with
+  the lock (3 of 3); on devel none does (3 of 3). No mounted tsan run.
+- Also run green on the fixed tree: `test_flock_description_release`,
+  `test_k120_flock_resend`, `test_k146_flock_release_retry`,
+  `test_k146_unlock_refused_window`, `test_k228_setlkw_open`,
+  `test_open_interface`, `test_k106_flock_guards` arms 1 and 2. Arm 3 of that
+  test fails on devel and on the fixed tree alike (`flock()` returns `EAGAIN`
+  at line 88).
+
+## Part 1 as first ruled, withdrawn (by reading, not tried)
 
 - Letting a 17th blocking `flock()` wait for a place, as `fcntl()` does, leaves
   item 1 as it is: the unlock is still refused while 16 wait.
@@ -130,4 +173,4 @@ Yes, for the window of numbers. No code was changed or tried.
 - Left on `fcstor003`, no process or mount: `/data1/07/k520` (stores, logs,
   `screen/`), empty directories under `/tmp/efs/mounts/k520`, and
   `~/orcd/scratch/efs/afbb48a296-k520` and `d6c2a095ec2a-k520` (trees, `up/`
-  parts, scripts, results).
+  parts, scripts, results, the `fix/` tree).
