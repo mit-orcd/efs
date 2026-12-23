@@ -204,7 +204,7 @@ def two():
 m = None
 try:
     for i in (1, 2, 3):
-        c.start(i, join=None if i == 1 else 1, quota='4G')
+        c.start(i, join=None if i == 1 else 1, quota=os.environ.get('K387_QUOTA', '4G'))  # 64 KiB a file: 4G ends at 65536 files
     c.wait_members([1, 2, 3], 3)
     k.place_leaders(c, 1)
     if ARM.startswith('two'):
