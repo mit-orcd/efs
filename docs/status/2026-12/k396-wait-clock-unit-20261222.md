@@ -8,7 +8,7 @@ The sections below record the reproducers as first run, red on devel 0ccae8d46, 
 
 ## The `fsync()`/`close()` room wait (append.c, `append_flush_room_run`)
 
-`python3 tests/test_k396_flush_room.py`: the real flush room loop over the real `bufpool.c` and `progress.c`, fake clock, publish pass stubbed. Before the fix the upload after a room granted at 21 s was cut at 31 s. Now the first buffer after a granted wait counts as progress, at most once between two publishes of the call (the first PUT acknowledgement on any thread joined to the call's record, or a returned record). Uploads refused for ever still end (31 s with rooms every 5 s). Not covered: an acknowledgement or commit on a thread that did not join the call's record (the background reporter) does not re-arm it, so the wait can end sooner there.
+`python3 tests/test_k396_flush_room.py`: the real flush room loop over the real `bufpool.c` and `progress.c`, fake clock, publish pass stubbed. Before the fix the upload after a room granted at 21 s was cut at 31 s. Now the first buffer after a granted wait counts as progress, at most once between two publishes of the call (the first PUT acknowledgement on any thread joined to the call's record, or a returned record). Uploads refused for ever still end (31 s with rooms every 5 s). Only the flush's waiter (request `UINT64_MAX`) is stamped; a `write()` waiting for admission is renewed by its queue's progress (unit case `admission`, red without the condition). Not covered: an acknowledgement or commit on a thread that did not join the call's record (the background reporter) does not re-arm it, so the wait can end sooner there.
 
 When that flush ends without progress the caller sees, by source and not run: `write()` `EIO` (`ENOSPC` if the store is full), `write()` with `O_NONBLOCK` `EAGAIN`, `fsync()` and `close()` `EIO`, and `truncate()`, `ftruncate()`, `fallocate()` or `utimensat()` setting mtime `EBUSY`. The last group differs from Linux (D180) and is not fixed here.
 
@@ -24,9 +24,26 @@ PASS for the trace and for the fault cells. 3 members and one client, built `mak
 | `busy_fsync` (24 writers, 576 `fsync()`) | none fails |
 | `refused`, `room_refused` (every upload answers BUSY) | `write()`, `fsync()`, `close()` end `EIO` at 30 s; `room_refused` `fsync()` 30 s |
 
-Trace, head: the flush waiter (`flush=1`) is stamped 5 times and cleared 5 times, 4 of them by a PUT pool thread, around an `fsync()` that waited for room (33 passes) and succeeded. The same code also stamps `write()` admission waiters: 780 stamps, 780 clears, 517 by pool threads. Both arms returned 1 from the final unmount (cause not investigated; it was 0 in the runs without `busy_fsync`).
+Trace, head: the flush waiter (`flush=1`) is stamped 5 times and cleared 5 times, 4 of them by a PUT pool thread, around an `fsync()` that waited for room (33 passes) and succeeded. That head also stamped `write()` admission waiters (780 stamps), which the condition above removes.
 
 Not shown: a refused upload inside a flush's room wait (`room_refused` and `refused` print no `flush-room-wait` line), so the bound for refused uploads rests on the unit.
+
+Rerun of head with the flush-only condition (trace commit `4b740f6229ce`, same command, fcstor004): flush waiter 6 stamps, 6 clears, 4 by pool threads; admission waiters 0; the phase results as in the table; final stop rc 0 and no client left.
+
+### The final stop that returned 1 (harness, not the client)
+
+The first runs with `busy_fsync` ended with `unmount_rc: 1`, on head and devel: the cell script never closed `fsync.kick`. Run of 2026-12-23 00:04 EST (trace `54697d5dfce2`):
+
+- Last calls before the stop: `write()`, `fsync()`, `close()` of `refused.bin`, each `EIO` after 30 s; the busy marker removed; `scripts/client.sh stop <mount>` at 00:04:32: rc 1 after 0.1 s, `ERROR: <mount> is in use by: python3(2918391); stop refused (stop --force-discard accepts loss)`.
+- The cell then ran `fusermount3 -uz`; the members were stopped. The client stayed while the script lived (300 s).
+- The script exit closed the file. Client log (UTC): `05:09:34.842 release ino=4097 begin`, `05:10:08.792 release ino=4097 rc=-5`, `05:10:39.048 unmount: session end gave up: revoke rc=-6 phase=begin shard=0 touched=0; the name may appear until the operator fences`, `05:10:39.051 unmount did not complete cleanly; exit 1`.
+
+The refusal and the exit are what `client.sh` and the client say they do for an open file and stopped members. With the file closed the stop is rc 0.
+
+### Open points for the row
+
+- A commit handled by the background reporter does not re-arm the stamp: a flush can end 30 s after its start, its last queue progress or its one stamp even with a newer commit (by source, not run).
+- `truncate()`, `ftruncate()`, `fallocate()` and `utimensat()` return `EBUSY` from a flush without progress; K465 does not change it (K478).
 
 ## Invariant (D64, as the row states it)
 
