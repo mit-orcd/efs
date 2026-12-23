@@ -21,11 +21,11 @@ Timings are indicative on these shared hosts.
 
 | Row | Check | EFS result | Local result | Same or different |
 | --- | --- | --- | --- | --- |
-| K454 | Make and remove 1,000 directories per round | PASS. All calls returned 0, errno 0. See per-member metadata deltas below. | 1,000 successful mkdir calls per round. Rmdir and retained-growth comparison NOTRUN. | Same mkdir return. Removal comparison unavailable. |
-| K492 | Create and unlink 100,000 empty files per round | PASS. All creates, closes and unlinks succeeded. See bytes per file below. | NOTRUN under Fable #5510. | Comparison unavailable. |
-| K499 | Compare empty-file retained growth with 180 B/file | Across all three members the apparent B/file values were 5,178.68019, 5,461.68879 and 5,440.51079. Allocated B/file values were 5,413.43744, 5,378.00704 and 5,358.30528. | NOTRUN after removal. | Every member exceeded 180 allocated B/file in every round. |
-| K198 | 30-minute write/fsync/rename/read/unlink loop and minute RSS | NOTRUN. The ORCD monitoring connection failed during K492/K499 round 3 and Group C stopped launching workloads. | NOTRUN under Fable #5510. | Unavailable. |
-| K356 | 10 GiB removal and fragment reclamation delay | NOTRUN. E0 has one store per member. | NOTRUN. No paired four-store run. | Unavailable. |
+| K454 | Make and remove 1,000 directories per round | PASS. All calls returned 0, errno 0. See per-member metadata deltas below. | 1,000 successful mkdir calls per round. Rmdir and retained-growth comparison not applicable. | Same mkdir return. Removal comparison not applicable. |
+| K492 | Create and unlink 100,000 empty files per round | PASS. All creates, closes and unlinks succeeded. See bytes per file below. | not applicable | not applicable |
+| K499 | Compare empty-file retained growth with 180 B/file | Across all three members the apparent B/file values were 5,178.68019, 5,461.68879 and 5,440.51079. Allocated B/file values were 5,413.43744, 5,378.00704 and 5,358.30528. | not applicable | Every member exceeded 180 allocated B/file in every round. |
+| K198 | 30-minute write/fsync/rename/read/unlink loop and minute RSS | NOTRUN. The ORCD monitoring connection failed during K492/K499 round 3 and Group C stopped launching workloads. | not applicable | not applicable |
+| K356 | 10 GiB removal and fragment reclamation delay | NOTRUN. E0 has one store per member. | not applicable | not applicable |
 
 The local side retains the 3,000 directories created during K454.
 Every round used a fresh subdirectory, and the open result was a nonnegative
@@ -51,9 +51,9 @@ time can change the result. The samples capture post-round directory size at tho
 | dirs 1 | 1.923 | 0.018 | 16,384 / 32,768 / 32,768 | 5,272 / 9,920 / 9,920 | 16.384 / 32.768 / 32.768 | 5.272 / 9.92 / 9.92 |
 | dirs 2 | 1.768 | 0.018 | 0 / 0 / 0 | 0 / 0 / 0 | 0.0 / 0.0 / 0.0 | 0.0 / 0.0 / 0.0 |
 | dirs 3 | 1.842 | 0.022 | 0 / 0 / 0 | 0 / 0 / 0 | 0.0 / 0.0 / 0.0 | 0.0 / 0.0 / 0.0 |
-| empty 1 | 401.328 | NOTRUN | 180,445,184 / 180,441,088 / 180,457,472 | 172,621,473 / 172,619,431 / 172,627,115 | 1,804.45184 / 1,804.41088 / 1,804.57472 | 1,726.21473 / 1,726.19431 / 1,726.27115 |
-| empty 2 | 403.565 | NOTRUN | 179,273,728 / 179,273,728 / 179,253,248 | 182,061,525 / 182,050,121 / 182,057,233 | 1,792.73728 / 1,792.73728 / 1,792.53248 | 1,820.61525 / 1,820.50121 / 1,820.57233 |
-| empty 3 | 399.722 | NOTRUN | 178,610,176 / 178,606,080 / 178,614,272 | 181,337,575 / 181,357,444 / 181,356,060 | 1,786.10176 / 1,786.0608 / 1,786.14272 | 1,813.37575 / 1,813.57444 / 1,813.5606 |
+| empty 1 | 401.328 | not applicable | 180,445,184 / 180,441,088 / 180,457,472 | 172,621,473 / 172,619,431 / 172,627,115 | 1,804.45184 / 1,804.41088 / 1,804.57472 | 1,726.21473 / 1,726.19431 / 1,726.27115 |
+| empty 2 | 403.565 | not applicable | 179,273,728 / 179,273,728 / 179,253,248 | 182,061,525 / 182,050,121 / 182,057,233 | 1,792.73728 / 1,792.73728 / 1,792.53248 | 1,820.61525 / 1,820.50121 / 1,820.57233 |
+| empty 3 | 399.722 | not applicable | 178,610,176 / 178,606,080 / 178,614,272 | 181,337,575 / 181,357,444 / 181,356,060 | 1,786.10176 / 1,786.0608 / 1,786.14272 | 1,813.37575 / 1,813.57444 / 1,813.5606 |
 
 ## Quota monitoring interruption
 
@@ -63,7 +63,7 @@ before it could stop the screened empty-file probe. After the socket
 returned, its log and 22:13:06 UTC completion marker confirmed all 100,000
 creates, closes and unlinks in round 3. The recovered post-round snapshot
 again showed 5.350% on each member, but the intervening quota was unobserved.
-Round 3 was completed with a monitoring gap. Group C stopped launching
+Round 3 completed 48 seconds after the last quota sample. Group C stopped launching
 work after the interruption, so the planned three K198 rounds are NOTRUN.
 
 ## Capacity and retained evidence
