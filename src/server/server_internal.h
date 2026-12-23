@@ -294,7 +294,9 @@ int server_frag_open(const char *path, int flags, mode_t mode);
 static inline uint32_t path_spread_hash(const struct efsd_server *s, efs_ino_t ino,
                                         uint32_t chunk_index, uint32_t fragment_index)
 {
-    uint64_t k = (uint64_t)ino;
+    /* K462: one directory's inode numbers step by 4096; mixed before the fold.
+     * UINT32_MAX: not a lock table, only the finalizer is wanted. */
+    uint64_t k = efs_ino_lock_slot(ino, UINT32_MAX);
     k ^= (uint64_t)chunk_index * 0x9E3779B97F4A7C15ULL;
     k ^= (uint64_t)fragment_index * 0xBF58476D1CE4E5B9ULL;
     if (s)
