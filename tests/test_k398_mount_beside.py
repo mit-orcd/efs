@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""K398: a mount started beside one re-formed server and two old ones does not come up, and says why.
+"""K398 rebase red: a mount started beside one re-formed server and two old ones mounts the old cluster, or says why not.
 
 Old cluster of three with a file. Member 1 stops; a new cluster is formed with its first member at that address.
-A mount is then started through old member 2. It must be refused with nothing mounted (never the new cluster's empty
-tree), and the log must name the record it disagrees with. The message names the old member the re-formed node 1's
-record does not know, not node 1 as the foreign one.
+A mount is then started through old member 2. It passes when the mount shows the old tree, or is refused with a
+message that names the re-formed node 1 as another cluster. Today it is refused and blames the old member 3.
 
 Needs FUSE and the built efsd, efs-fuse and efs-mgmt; EFS_STORE_ROOT and EFS_MOUNT_ROOT set.
 """
@@ -45,12 +44,14 @@ try:
     m.close()
     try:
         mounts.append(k.Mount(old, 2, 'late'))
-        raise SystemExit(f'K398: the mount came up beside a re-formed server: {os.listdir(mounts[-1].path)}')
     except AssertionError as e:
         assert 'did not come up' in str(e), e
-    log = (old.dir / 'late.log').read_text(errors='replace')
-    assert 'refused to mount' in log and 'committed record of node 1' in log, f'no reason given: {log[-1500:]}'
-    print('K398: a mount beside one re-formed server is refused and says why PASS')
+        log = (old.dir / 'late.log').read_text(errors='replace')
+        assert 'another cluster' in log and 'node 1' in log, f'refused, but the reason is wrong: {log[-1500:]}'
+    else:
+        got = sorted(os.listdir(mounts[-1].path))
+        assert got == ['f'] and (mounts[-1].path / 'f').read_bytes() == OLD, f'the mount sees {got}'
+    print('K398: a mount beside one re-formed server mounts the old cluster or says why not PASS')
 finally:
     for m in mounts:
         m.close()

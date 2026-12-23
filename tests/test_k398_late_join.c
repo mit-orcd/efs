@@ -85,9 +85,14 @@ int main(void)
         snprintf(what, sizeof what, "%s on a joiner with no identity", writes[i].name);
         expect(what, frame(&early, writes[i].type), EFS_GATE_REFUSE);
     }
-    /* the join itself and the look at a joiner stay served */
+    /* the look at a joiner stays served; its identity arrives in the reply to its own HELLO, not inbound.
+     * Gate level only: the handlers behind it are not run. */
     expect("HEARTBEAT on a joiner", frame(&early, EFS_MSG_HEARTBEAT), EFS_GATE_DISPATCH);
     expect("HELLO on a joiner", frame(&early, EFS_MSG_HELLO), EFS_GATE_DISPATCH);
+    expect("STATUS on a joiner", frame(&early, EFS_MSG_STATUS), EFS_GATE_DISPATCH);
+    expect("VERSION on a joiner", frame(&early, EFS_MSG_VERSION), EFS_GATE_DISPATCH);
+    expect("RAFT_STATUS on a joiner", frame(&early, EFS_MSG_RAFT_STATUS), EFS_GATE_DISPATCH);
+    expect("MEMBERSHIP_READ on a joiner", frame(&early, EFS_MSG_MEMBERSHIP_READ), EFS_GATE_DISPATCH);
 
     puts("-- b: a mount that declares 0");
     efs_declare_member(5); /* b: a formed member */
