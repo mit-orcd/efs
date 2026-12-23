@@ -561,7 +561,7 @@ to PASS. See the [open defects](../release-notes/alpha-1.0.md#open-defects-and-k
 
 While the metadata members do not answer, `open()`, `stat()` and `unlink()` of a name the mount already knows return
 `EIO` after about 60 s, and calls on a name it does not know after about 30 s (measured with all members stopped;
-before K465: 19 s and 10 s). A signal, `SIGKILL` included, does not end the wait.
+before K465: 19 s and 10 s). One system call can be two requests to the mount, each with its own wait.
 
 There is no automatic repair beyond rebuild on return, no indication of
 degraded state on the mount itself (only in `status` and the client log), no
