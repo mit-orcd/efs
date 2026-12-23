@@ -759,29 +759,6 @@ int efs_client_node_full_unheld(efs_node_id_t node_id)
     return unheld;
 }
 
-/* K387: the start's rule. One conn is held to every member that is not down, and the idle reap keeps it: a member
- * that later reaches its connection limit still serves this mount. end_ms is on CLOCK_MONOTONIC. Returns 0, or the
- * id of the first member that gave none by then. */
-efs_node_id_t efs_client_hold_members(uint64_t end_ms)
-{
-    uint32_t n = __atomic_load_n(&g_client.node_count, __ATOMIC_ACQUIRE);
-    for (uint32_t i = 0; i < n; i++) {
-        efs_node_id_t id = g_client.nodes[i].id;
-        for (unsigned attempt = 0; !efs_client_node_is_down(id); attempt++) {
-            struct efs_conn *conn = efs_client_conn_get(id);
-            if (conn) {
-                efs_client_conn_release(id, conn);
-                break;
-            }
-            uint64_t now = (uint64_t)monotonic_ms(), pace = EFS_BUSY_PACE_MS(attempt);
-            if (now >= end_ms)
-                return id;
-            usleep((useconds_t)((pace < end_ms - now ? pace : end_ms - now) * 1000u));
-        }
-    }
-    return 0;
-}
-
 /* One real exchange with a peer: connect and have the protocol declaration
  * answered, the proof a checkout needs. A stopped process's kernel accepts
  * TCP and answers nothing, so a bare connect proves nothing. Bounded by the
@@ -1722,5 +1699,28 @@ int efs_client_discover_nodes(struct efs_client *c, const char *host, uint16_t p
     free(payload);
     close(fd);
     efs_client_conn_init();
+    return 0;
+}
+
+/* K387: the start's rule. One conn is held to every member that is not down, and the idle reap keeps it: a member
+ * that later reaches its connection limit still serves this mount. end_ms is on CLOCK_MONOTONIC. Returns 0, or the
+ * id of the first member that gave none by then. */
+efs_node_id_t efs_client_hold_members(uint64_t end_ms)
+{
+    uint32_t n = __atomic_load_n(&g_client.node_count, __ATOMIC_ACQUIRE);
+    for (uint32_t i = 0; i < n; i++) {
+        efs_node_id_t id = g_client.nodes[i].id;
+        for (unsigned attempt = 0; !efs_client_node_is_down(id); attempt++) {
+            struct efs_conn *conn = efs_client_conn_get(id);
+            if (conn) {
+                efs_client_conn_release(id, conn);
+                break;
+            }
+            uint64_t now = (uint64_t)monotonic_ms(), pace = EFS_BUSY_PACE_MS(attempt);
+            if (now >= end_ms)
+                return id;
+            usleep((useconds_t)((pace < end_ms - now ? pace : end_ms - now) * 1000u));
+        }
+    }
     return 0;
 }
