@@ -7,7 +7,7 @@ again; mount B creates a file, which gets the same inode number. No call of A ev
 cluster (the page cache may still answer the old bytes), and every call made once A has seen the new members answers
 EIO, fsync() and close() included; every operation of the mount's table is walked. A mount that makes no call is
 fenced too. A second case: one member's address served by another cluster leaves the mount working."""
-import errno, fcntl, os, re, shutil, sys, tempfile, threading, time
+import errno, fcntl, mmap, os, re, shutil, signal, sys, tempfile, threading, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import k33_daemons as k
@@ -177,6 +177,8 @@ try:
     reading = os.open(a.path / 'f', os.O_RDONLY)
     writing = os.open(a.path / 'f', os.O_WRONLY)
     assert os.pread(reading, 4096, 0) == OLD
+    mapped = mmap.mmap(reading, len(OLD), flags=mmap.MAP_PRIVATE, prot=mmap.PROT_READ)
+    assert mapped[:] == OLD  # the page is resident before the fence
     reader = threading.Thread(target=loop, args=(reading, a.path / 'f'), daemon=True)
     reader.start()
     for node in (1, 2, 3):  # one by one: stop_all() would unmount A
@@ -195,6 +197,7 @@ try:
     after = time.monotonic()
     time.sleep(2)
     walk(a.path, reading, writing)
+    call('pread old descriptor', lambda: os.pread(reading, 4096, 0))  # read() of bytes this mount has served
     call('stat new name', lambda: os.stat(a.path / 'other-file'))
     call('open+read new name', lambda: reopen(a.path / 'other-file'))
     call('stat old name', lambda: os.stat(a.path / 'f'))
@@ -211,10 +214,21 @@ try:
     leaked = sorted({(label, got) for _, label, err, got in calls
                      if not err and got not in (None, OLD, len(OLD))})
     bad = {}
+    seen = {}
     for start, label, err, got in calls:
-        # The page cache may answer a range read before: old bytes, never anything else.
-        cached = label == 'pread old descriptor' and not err and got == OLD
-        if start >= after and err != errno.EIO and not cached:
+        if start >= after:
+            seen.setdefault(label, {}).setdefault((errno.errorcode.get(err, err), got if not err else None), [0])[0] += 1
+    for label, results in sorted(seen.items()):
+        print('after the fence', label, {what: n[0] for what, n in results.items()})
+    child = os.fork()  # in a child: a page the kernel dropped faults, the read is refused and the access is SIGBUS
+    if not child:
+        os._exit(0 if mapped[:] == OLD else 1)
+    got = os.waitpid(child, 0)[1]
+    print('after the fence, a page mapped before it:', 'SIGBUS' if got & 127 == signal.SIGBUS else
+          'old bytes' if not got else f'status {got}')
+    mapped.close()
+    for start, label, err, got in calls:
+        if start >= after and err != errno.EIO:
             bad.setdefault(label, (err, got))
     for label, what in sorted(bad.items()):
         print(f'after the restart, {label}: errno {what[0]} {what[1]!r}')
