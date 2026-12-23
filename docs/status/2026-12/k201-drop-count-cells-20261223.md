@@ -21,6 +21,16 @@ whole). In every cell `write()` succeeded and `close()` returned the first error
 "entry gone" cells count 6 (`bytes` stays 655360: an absent entry has no extent), contents right; the unchanged mounted
 `dropped` test passes; `tests/test_k201_ordered_size.py` was red on devel in the two new checks.
 
+**Which state fits the old failure:** the absent entry does, the pinned form does not. The failed run had passed the
+checks before the count (`close()` `EIO`, then `fsync()` success on that description), and with a pinned chunk that
+`fsync()` returns `EIO`, with the change and without it.
+
+**That second `EIO` is the same loss told twice**, by source: `close()` had returned it to the description, and the later
+drop of the pinned member records a new loss (`report_drop_chunk()`, `wb_error_record_lost()`), although its bytes are
+of the same failed `write()` and nothing newer is unstored. The guard for a second report,
+`wb_error_record_dropped()`, covers only the settled given-up copy. Whether a real `PUT` of a unit member can still be in
+flight at that drop is not established; the pin here is synthetic.
+
 **Reproduce:** `scripts/evidence/k201/trace_patch.py`, then `scripts/evidence/k201/cells_patch.py`, in a throwaway copy of the commit, then
 `STORE=<run dir> OUT=<dir> scripts/evidence/k201/cells.sh <copy>`.
 
