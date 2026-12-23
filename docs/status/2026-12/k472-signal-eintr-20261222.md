@@ -1,6 +1,6 @@
 # K472: `stat()` returned `EINTR` for a signal the program handles (Dec 22)
 
-Verdict on the fix: units PASS; Linux build, TSan and the mounted cell `NOTRUN` (no ORCD socket). Base: `K410`
+Verdict: units PASS; mounted `stat()` PASS; mounted `open()` `NOTRUN`. Base: `K410`
 (`claude/reverent-maxwell-f5a6fe`).
 
 ## What the program saw
@@ -29,3 +29,15 @@ Units, `tests/delegation_attr_wake.py`: `signal-stat`, `kill-stat`, `signal-open
 Read from the probe, not traced: it forks one short child per iteration and then calls `stat()` before `open()`. The
 child's one `SIGCHLD` arrives during the `stat()` wait, so the `open()` that follows usually has no signal left to
 take. A low `open()` count says nothing about `open()`; the unit cases cover it.
+
+## Linux run (node9900, `fa4c539d771b`)
+
+`make -j48 all tests/faults/efsd`; the cell of `claude/k472-mounted-signal-eintr` copied into the tree, twice, run with
+`EFS_STORE_ROOT`, `EFS_MOUNT_ROOT` and `TMPDIR` under the run's directories; `make -i test`; `make tsan-check`.
+
+- Cell, both rounds: `stat()` PASS in both signal arms, 0 `EINTR` in 1,865/1,773 and 582/545 calls, of which
+  1,834/1,773 and 550/545 waited over 10 ms (`devel`: 477 of 509). `open()`: 0 waited calls, `NOTRUN`; by its own rule
+  the cell as a whole is `NOTRUN`.
+- `make -i test`: 0 ignored failures.
+- TSan: 138 run, 2 failed: `session_latch` (the entry does not compile on the base either; fixed on `devel` by
+  `61a341d26`) and `tsan_tsd_destructor` (`NOTRUN`, this toolchain does not show the case).
