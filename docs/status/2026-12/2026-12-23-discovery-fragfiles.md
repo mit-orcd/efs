@@ -1,6 +1,6 @@
 # D3 fragment-file storage cost · 2026-12-23
 
-K351 discovery, tracker #767. All six workload batches passed readback. The 4 KiB file batches added **52.004 bytes of allocated store space per logical byte written** across the three stores. The 16 MiB batches added **1.786 bytes per logical byte**. Every counted fragment file occupied 69,632 bytes (68 KiB) on XFS in both phases. The delete-rate follow-up stopped during verification of its first batch and produced no rate. The client and all three members shut down cleanly, and both tracker holds were released.
+K351 discovery, tracker #767. All six workload batches passed readback. The 4 KiB file batches added **52.004 bytes of allocated store space per logical byte written** across the three stores. The 16 MiB batches added **1.786 bytes per logical byte**. Every counted fragment file occupied 69,632 bytes (68 KiB) on XFS in both phases. The delete-rate follow-up measured five batches after the first batch stopped on a listing mismatch. The client and all three members shut down cleanly, and both tracker holds were released.
 
 ## Configuration
 
@@ -75,3 +75,35 @@ Tracker #771 authorized only the six named file sets. The original stores restar
 All 256 unlink calls for `small-1` returned success. The immediate directory enumeration was nonempty, so the assertion halted the job before the other five batches. The assertion preceded the timing record. This run yielded neither a verified completion nor a usable rate. Each store's pre-unlink inventory had 1,560 matched fragments and 136,056,832 allocated bytes. The post-stop-condition inventory job produced no result, so the physical allocation delta is unknown.
 
 The client drained and unmounted normally with exit 0, and the three members stopped in order with exits 0. Both holds were released. The client follow-up logs are under the original client log path in `delete-771`. The coordinator retained `delete-before.log`, `delete-timed.log`, `delete-client-exit.log`, `delete-server-exits.log` and `delete-releases.json` in the same D3 evidence directory. The stores, logs and workload directories were retained.
+
+### Five untouched batches
+
+Under tracker reply 5286, the original cluster was mounted again without formatting. Read-only listings of `small-1` were empty at the initial check and after 10 and 60 seconds, leaving no names to stat or open. The original stopped attempt logged neither the first listing's count nor its latency after the last unlink. No unlink was repeated in `small-1`.
+
+Preflight verified the exact remaining 524 names, regular files, sizes and within-batch digests. The digests matched those recorded in the earlier follow-up. On the same shared TCP layout, each unlink loop was timed before verification. Every unlink returned success, and direct stat returned `ENOENT` for every name. Each immediate directory listing still showed every original name in its batch.
+
+| Batch | Files | Unlink seconds | Unlinks/s | Stat ENOENT | Names listed |
+|---|---:|---:|---:|---:|---:|
+| small-2 | 256 | 0.181528 | 1,410.25 | 256 | 256 |
+| small-3 | 256 | 0.178900 | 1,430.97 | 256 | 256 |
+| large-1 | 4 | 0.011940 | 335.02 | 4 | 4 |
+| large-2 | 4 | 0.012007 | 333.15 | 4 | 4 |
+| large-3 | 4 | 0.011736 | 340.84 | 4 | 4 |
+
+The two small batches ranged from 1,410.25 to 1,430.97 unlinks/s. The three large batches ranged from 333.15 to 340.84 unlinks/s, median 335.02. These shared-host client rates are indicative. Store inventories below track observed on-disk changes separately.
+
+For the original `small-1` attempt, the script opened the directory during preflight with `O_DIRECTORY | O_NOFOLLOW`, checked its names and files, then listed and checked file identities again before mutation. It ran 256 sequential `os.unlink(name, dir_fd=directory)` calls on that pre-opened descriptor. After the last call returned, it computed elapsed time and called `os.listdir(directory)` on the same descriptor without requesting a fresh directory open. The nonempty-list assertion stopped execution before reporting elapsed time, listing names or count. Whether the listed names belonged to the 256 targets is unknown. No direct stat followed that unlink loop. The later five-batch script also retained the preflight directory descriptors. It recorded elapsed time after the unlink loop, then called direct stat on each original name, then separately listed each directory and recorded the names.
+
+| Sample start after last unlink | Matched fragments per store | Allocated bytes, slot 08 | Slot 09 | Slot 10 |
+|---|---:|---:|---:|---:|
+| Before | 1,560 | 135,307,264 | 135,307,264 | 135,307,264 |
+| 58.915 s | 0 | 26,365,952 | 26,349,568 | 26,361,856 |
+| 58.924 s | 0 | 26,365,952 | 26,349,568 | 26,361,856 |
+| 60.001 s | 0 | 24,506,368 | 24,506,368 | 24,506,368 |
+| 300.098 s | 0 | 24,506,368 | 24,506,368 | 24,506,368 |
+
+The sampler first read the shared completion marker at about 59 seconds. The nominal immediate and 10-second samples therefore missed their targets and are shown at their actual times. All 1,560 matched fragments per store were gone by the first observed sample. By 60 seconds, measured tree allocation had decreased by 110,800,896 bytes per store and was unchanged at 300 seconds. The reclaim time inside the first 59 seconds is unknown. This is the net change in reported store allocation, which also includes other store files and directories.
+
+Client evidence is in `final-771` under the retained client log directory. Server inventories `final-pre.log` and `samples.log` are in the retained server scratch directory. The coordinator evidence directory holds those inventories, `observe1.log`, `unlink5.log` and the shutdown evidence.
+
+The final client drain and normal unmount completed with exit 0. All three members exited 0 in ordinary shutdown, and both shared holds were released. All directories, stores and logs were preserved.
