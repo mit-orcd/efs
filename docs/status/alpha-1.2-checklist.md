@@ -56,7 +56,7 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K170](k/K170.md) | VERIFY | no | D164 | Truncate ENOMEM site not located at d86d58e98: the cell first locates it or drops the claim. Candidate run, ior shape. At the deadline write() EAGAIN, fsync()/close() EIO. NUL bytes: K191. |
 | [K217](k/K217.md) | VERIFY | no | D164 | the give-up is hook-forced (real stuck flush not provoked); a given-up multi-chunk set and a revoked delegation (K236) need own cases. K201: failed bytes below size. |
 | [K220](k/K220.md) | VERIFY | no | D164 | 4 KiB by 8 processes: non-root 0.942 of uid 0, the held-mode read takes `idx_mu` per write(); decide after K224 changes that lock. A mount by real root. Limit: a root remount removing nosuid. |
-| [K224](k/K224.md) | VERIFY | no | D164 | Mounted cell owed: a sanitized client from a Linux clang build. By reading only: the lock hold added to the chunk-growth check on the store path (no check there). |
+| [K224](k/K224.md) | VERIFIED | no | D164 | Verified Dec 23 on two sanitizer series with controls (wave 1859) |
 | [K234](k/K234.md) | VERIFIED | yes | K-row Owed / review #3649 | VERIFIED for the 1.0 check. In 1.2, add the slow and loss cases from `scripts/evidence/k234/throttle.sh` to `test-long`. |
 | [K261](k/K261.md) | FIXED | no | D123 and D95 Dec 13 amendment | Run the candidate. Coverage gaps include a leader change or member stop with a batch in flight, non-admitted tickets under load, and more than four members on one host. |
 | [K273](k/K273.md) | VERIFY | no | D164 | a counter at the append flush's room-wait deadline, shown to print, then the load cell on a larger host under the K329 40-fdatasync load. RDMA, direct I/O, sanitized client. |
@@ -200,4 +200,8 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K516](k/K516.md) | OPEN | no | fable, Dec 22 | one slow drive lets 12 mounts fill a member's connections |
 | [K517](k/K517.md) | OPEN | no | fable, Dec 22 | many calls return EBUSY where Linux has EIO |
 | [K518](k/K518.md) | OPEN | no | fable, Dec 22 | calls fail after 1 s behind one older operation |
+| [K519](k/K519.md) | OPEN | no | fable, Dec 22 | a server at its connection limit is listed as DOWN |
+| [K520](k/K520.md) | OPEN | no | fable, Dec 22 | the 17th waiting flock() of a mount fails with EAGAIN |
+| [K521](k/K521.md) | OPEN | no | fable, Dec 22 | 4 KiB random writes cost the mount 21 times the CPU of sequential ones |
+| [K522](k/K522.md) | OPEN | no | fable, Dec 22 | rewinddir() returns names already removed |
 | [K262](k/K262.md) | OPEN | yes | fable, Dec 23 | A read() beside writes of the same mount returns two versions in some runs; reopened. |

@@ -1,0 +1,133 @@
+diff --git a/src/server/store.c b/src/server/store.c
+index baa2471a0..9880196b0 100644
+--- a/src/server/store.c
++++ b/src/server/store.c
+@@ -3091,6 +3091,34 @@ static int fragment_read_root(struct efsd_server *s, uint32_t root,
+     return rc;
+ }
+ 
++/* K505 counting only, never merged. [0] file data, [1] metadata table pages. */
++static uint64_t k505r[2][7]; /* calls, table, hash, search, nocopy, failed_opens, first_failed */
++extern void k505_writer_print(void);
++#define K505_ADD(m, i) __atomic_add_fetch(&k505r[m][i], 1, __ATOMIC_RELAXED)
++static void *k505_printer(void *arg)
++{
++    (void)arg;
++    for (;;) {
++        sleep(2);
++        for (int m = 0; m < 2; m++) {
++            uint64_t v[7];
++            for (int i = 0; i < 7; i++)
++                v[i] = __atomic_load_n(&k505r[m][i], __ATOMIC_RELAXED);
++            fprintf(stderr, "K505 read meta=%d calls=%llu table=%llu hash=%llu search=%llu nocopy=%llu failed_opens=%llu first_failed=%llu\n",
++                    m, (unsigned long long)v[0], (unsigned long long)v[1], (unsigned long long)v[2], (unsigned long long)v[3],
++                    (unsigned long long)v[4], (unsigned long long)v[5], (unsigned long long)v[6]);
++        }
++        k505_writer_print();
++    }
++    return NULL;
++}
++__attribute__((constructor)) static void k505_start(void)
++{
++    pthread_t t;
++    if (!pthread_create(&t, NULL, k505_printer, NULL))
++        pthread_detach(t);
++}
++
+ /* EFS_OK: the bytes of a copy that verified; checksum is then the payload
+  * digest and *sum_ok is EFS_STORE_SUM_PRESENT. Roots: the cached one, the
+  * writer's home (K267), then 0..n-1. A copy that cannot be read or does not
+@@ -3121,13 +3149,22 @@ static int read_fragment_verified(struct efsd_server *s, struct efs_export *ex,
+         home = path_spread_hash(s, ino, chunk_index, fragment_index) % n;
+     }
+     int failed = EFS_ERR_NOT_FOUND;
++    int km = efs_ino_is_meta_table(ino) ? 1 : 0, tries = 0;
++    K505_ADD(km, 0);
+     for (uint32_t k = 0; k < n + 2; k++) {
+         uint32_t ri = k == 0 ? cached : k == 1 ? home : k - 2;
+         if (ri >= n || (k > 0 && ri == cached) || (k > 1 && ri == home))
+             continue;
+         int rc = fragment_read_root(s, ri, ex, ino, chunk_index, fragment_index,
+                                     data, data_len, checksum);
++        if (rc != EFS_OK) {
++            K505_ADD(km, 5);
++            if (!tries)
++                K505_ADD(km, 6);
++        }
++        tries++;
+         if (rc == EFS_OK) {
++            K505_ADD(km, k == 0 ? 1 : k == 1 ? 2 : 3);
+             if (loc && ri != cached)
+                 frag_loc_note(ex->id, ino, chunk_index, fragment_index,
+                               efs_tls_chunk_gen, ri);
+@@ -3141,6 +3178,7 @@ static int read_fragment_verified(struct efsd_server *s, struct efs_export *ex,
+             (failed == EFS_ERR_NOT_FOUND && rc != EFS_ERR_NOT_FOUND))
+             failed = rc;
+     }
++    K505_ADD(km, 4);
+     return failed;
+ }
+ 
+diff --git a/src/server/writer.c b/src/server/writer.c
+index 9af826158..c2855489b 100644
+--- a/src/server/writer.c
++++ b/src/server/writer.c
+@@ -147,14 +147,38 @@ int server_default_writer_threads(void)
+ /* existing is the root already holding this fragment, or -1.
+  * The caller probes before taking g_pool.lock: the probe used to
+  * run under that lock and every PUT waited on six directory walks. */
++/* K505 counting only, never merged. */
++static uint64_t k505_picks, k505_held, k505_narrow, k505_offhash;
++static uint64_t k505_to[EFS_MAX_STORAGE_PATHS], k505_qsum[EFS_MAX_STORAGE_PATHS], k505_qmax[EFS_MAX_STORAGE_PATHS];
++#define K505_INC(x, v) __atomic_add_fetch(&(x), (v), __ATOMIC_RELAXED)
++#define K505_GET(x) ((unsigned long long)__atomic_load_n(&(x), __ATOMIC_RELAXED))
++void k505_writer_print(void)
++{
++    uint32_t n = (uint32_t)g_pool.npaths;
++    fprintf(stderr, "K505 write drives=%u picks=%llu held=%llu narrow=%llu offhash=%llu\n", n, K505_GET(k505_picks),
++            K505_GET(k505_held), K505_GET(k505_narrow), K505_GET(k505_offhash));
++    for (uint32_t i = 0; i < n; i++)
++        fprintf(stderr, "K505 drive=%u picked=%llu qsum=%llu qmax=%llu\n", i, K505_GET(k505_to[i]),
++                K505_GET(k505_qsum[i]), K505_GET(k505_qmax[i]));
++}
++
+ static uint32_t pick_write_path(struct writer_job *job, int existing, uint32_t unreadable)
+ {
+     uint32_t n = (uint32_t)g_pool.npaths;
+     if (n <= 1)
+         return 0;
+ 
+-    if (existing >= 0 && (uint32_t)existing < n)
++    if (existing >= 0 && (uint32_t)existing < n) {
++        K505_INC(k505_held, 1);
+         return (uint32_t)existing;
++    }
++    K505_INC(k505_picks, 1);
++    for (uint32_t i = 0; i < n; i++) {
++        uint64_t q = (uint64_t)__atomic_load_n(&g_pool.inflight[i], __ATOMIC_RELAXED);
++        K505_INC(k505_qsum[i], q);
++        if (q > K505_GET(k505_qmax[i]))
++            __atomic_store_n(&k505_qmax[i], q, __ATOMIC_RELAXED);
++    }
+ 
+     uint64_t score[EFS_MAX_STORAGE_PATHS];
+     uint64_t best_score = UINT64_MAX;
+@@ -176,10 +200,14 @@ static uint32_t pick_write_path(struct writer_job *job, int existing, uint32_t u
+         if (!(unreadable >> i & 1) && score[i] <= best_score + slack)
+             cand[nc++] = i;
+     }
+-    if (nc <= 1)
+-        return cand[0];
+-    return cand[path_spread_hash(job->s, job->ino, job->chunk_index,
+-                                 job->fragment_index) % nc];
++    uint32_t h = path_spread_hash(job->s, job->ino, job->chunk_index, job->fragment_index);
++    uint32_t pick = nc <= 1 ? cand[0] : cand[h % nc];
++    if (nc < n)
++        K505_INC(k505_narrow, 1);
++    if (pick != h % n)
++        K505_INC(k505_offhash, 1);
++    K505_INC(k505_to[pick], 1);
++    return pick;
+ }
+ 
+ static int run_job(struct writer_job *job)

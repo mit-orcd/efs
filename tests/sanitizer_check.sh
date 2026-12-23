@@ -299,6 +299,7 @@ stop_blocked_stderr|tests/test_stop_blocked_stderr.py
 k005_fence|tests/test_k005_fenced_mutations.py
 snap_import_host|tests/test_snap_import_host
 snap_import_pump|tests/test_snap_import_pump
+k500_base_label|tests/test_k500_base_label.py
 LEOF
 }
 
@@ -495,6 +496,7 @@ k109_stalled_member|tests/test_k109_stalled_member_unmount.py
 k106_accept_starved|tests/test_k106_accept_starved.py
 # K79: SIGTERM with stderr a full pipe exits rc 0 within the stop bound.
 stop_blocked_stderr|tests/test_stop_blocked_stderr.py
+k500_base_label|tests/test_k500_base_label.py
 LEOF
 }
 
