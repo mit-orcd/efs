@@ -588,6 +588,13 @@ static int sigkill_pending(int tid)
     return pending;
 }
 
+/* K472: stat() and open() end with EINTR only for a SIGKILL, not for a signal the program handles (SIGCHLD,
+ * SIGWINCH), SA_RESTART or not. */
+int fuse_req_killed(fuse_req_t req)
+{
+    return fuse_req_interrupted(req) && sigkill_pending((int)fuse_req_ctx(req)->pid);
+}
+
 /* libfuse calls this once for an interrupted request, under that request's lock.
  * Only a pending SIGKILL ends the call's waits: an ordinary signal must not turn
  * a write into an error. The kernel sends no second interrupt for a SIGKILL

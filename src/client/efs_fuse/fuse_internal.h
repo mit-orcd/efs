@@ -74,6 +74,7 @@ extern __thread fuse_req_t t_req;
 /* write.c: a SIGKILL, and no other signal, ends the waits of the request being served; both are called inside its
  * wait scope. */
 void fuse_kill_watch(void);
+int fuse_req_killed(fuse_req_t req);
 int fuse_interrupt_end(int rc);
 
 /* Helpers every handler calls: the handle behind fi->fh (support.c),
