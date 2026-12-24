@@ -62,7 +62,7 @@ body() {
         rc=$?
         why=$(python3 $T/scripts/evidence/gate101/p7_judge.py $tbl $line $D/$line.out); j=$?
         echo "LINE $line $why (cell rc $rc, not read for the verdict; output $D/$line.out)"
-        # the one allowed red (k510_judge.py): K387C only in K510's shape; never counted as a pass
+        # the one allowed red (k510_judge.py): K387C only in the shape of K510 or K538; never counted as a pass
         if [ $j,$line = 1,k387 ] && [ "$SMALL" != 1 ] && python3 $D/k510_judge.py --cell $D/$line.out $ld > $D/judge.out 2>&1; then
             j=allowed; sed -n "s/^ALLOWED /allowed: /p" $D/judge.out >> $D/allowed.txt
         fi
@@ -89,6 +89,6 @@ if [ $L = a ] || [ $L = f ]; then   # f: pair_load.sh takes 1.0 by the same sha
         commit-tree 'd6c2a095ec2a^{tree}' -m 'gate101: the 1.0 tree (d6c2a095ec2a) without history') \
         && bash "$GATE_SEND" $base >/dev/null || gate_fail "send-src of the 1.0 tree failed; nothing was started"
 fi
-GATE_EXTRA=(k510_judge.py)
+GATE_EXTRA=(k510_judge.py p3_judge.py)
 eval "$(declare -f body | sed "s/@LINES@/${P7_LINES:-}/g; s/@BASE@/$base/g; s/@TAGTREE@/$tagtree/g")"
 gate_main p7$L $H $A $M "1.0.1 gate part 7$L: cells of the 1.0.1 rows" body "$@"

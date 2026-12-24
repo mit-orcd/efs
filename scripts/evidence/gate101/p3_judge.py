@@ -23,6 +23,11 @@ CALL = re.compile(HEAD + r'failed call: (\w+) errno=(\d+) ino=(\d+) returned ([\
 ASSERT = 'AssertionError: write()/fsync()/close() failed: (start s, call, duration s, errno) '
 
 
+def early(seconds):
+    """K538's bound, also k510_judge.py's: back before 30 s (ms either side of the 30 s count as 30)"""
+    return round(float(seconds), 1) < 30.0
+
+
 def named(text):
     """(kind, lines to print) of the entry's red, or (None, []). K538: every member refused for the whole of every failed
     call, earlier fsync()ed files read back right (more than none), failed files nothing or the written bytes, every
@@ -46,7 +51,7 @@ def named(text):
             or not all(c[2] == '5' and c[5] == 'yes' for c in calls)):
         return None, []
     held = [c for c in calls if c[1] != 'open']   # the test tolerates a failed open(): it is not on the clock
-    if any(round(float(c[4]), 1) < 30.0 for c in held):   # the 30 s bound runs from the call's start: ms either side
+    if any(early(c[4]) for c in held):   # the 30 s bound runs from the call's start
         return None, []
     return 'K538', ['K538: failed calls back ' + ', '.join(c[4] for c in held) + ' s after the first refused connection'
                     + ''.join(f'; open() EIO at {c[4]} s, tolerated by the test' for c in calls if c[1] == 'open')]

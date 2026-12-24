@@ -3,7 +3,7 @@
 # K106 and K111 on the plain tree. One mount host. --small: group K330 and one K106 run.
 # Usage: p10a.sh COMMIT [HOST] [--small]; GATE_SLOT on a host with numbered data slots (default host fcstor006).
 . "$(dirname "$0")/common.sh"
-GATE_EXTRA=(p10_groups.py k510_judge.py)
+GATE_EXTRA=(p10_groups.py k510_judge.py p3_judge.py)
 
 body() {
     # candidate_run needs a plain tree with the test helpers and a fault tree, one libfuse each
@@ -36,7 +36,7 @@ body() {
     python3 $D/p10_groups.py --src $T --faults $FAULTS --sha $C --dir $STORE/c --out $D "${items[@]}" > $D/p10.out 2>&1 || rc=$?
     cat $D/p10.out
     [ $rc -eq 3 ] && grep -E '^ITEM .* NOTRUN ' $D/p10.out > $D/notrun.txt
-    # the one allowed red: K387C only in K510's shape, judged from the cell's own logs; never counted as a pass
+    # the one allowed red: K387C only in the shape of K510 or K538, judged from the cell's own logs; never counted as a pass
     if [ "$SMALL" != 1 ] && [ $rc -eq 1 ]; then
         python3 $D/k510_judge.py $D/p10.out $STORE/c/tcp > $D/judge.out 2>&1 && rc=0
         cat $D/judge.out
