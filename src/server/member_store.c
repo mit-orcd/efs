@@ -23,7 +23,7 @@ static const uint8_t ident_magic[8] = {'E', 'F', 'S', 'I', 'D', 'N', 'T', 0};
  * one-byte lock values. */
 /* 15: the fence history carries complete_from (format 3) and a publication pin the staged reach (K208). */
 /* 16: fragment checksums are 8 bytes in rows, raft log, tickets and fragment records (K363). */
-#define IDENT_VERSION 16u
+#define IDENT_VERSION 17u
 #define IDENT_SUM_AT (EFS_IDENTITY_FILE_LEN - 32u)
 
 static void ms_err(char *err, size_t errlen, const char *fmt, ...)
