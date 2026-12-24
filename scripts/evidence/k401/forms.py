@@ -24,11 +24,11 @@ def c8(t):
     sub_in(t, 'src/client/client_internal.h', '#define EFS_READ_SEQ_CURSORS 4', '#define EFS_READ_SEQ_CURSORS 8')
 
 
-def gap(t):
+def gap(t, repeats=1, nearest=False):
     """A new cursor keeps the gap from the read before it; a read at exactly end + gap continues it, and the
     prefetch then takes the next positions of that stride, not the bytes between."""
     sub_in(t, 'src/client/client_internal.h', 'uint64_t end, used; uint32_t last;',
-           'uint64_t end, used, gap; uint32_t last;')
+           'uint64_t end, used, gap; uint32_t last, seen;')
     sub_in(t, 'src/client/read.c', 'static __thread int t_seq_answer; /* that request\'s answer; -1 not asked yet */',
            'static __thread int t_seq_answer; /* that request\'s answer; -1 not asked yet */\n'
            'static __thread uint32_t t_seq_step; /* chunks between this stride\'s reads; 0 none */')
@@ -42,6 +42,10 @@ def gap(t):
            '            hit = i;\n'
            '            if (size <= cs && !((q->c[i].gap + size) % cs))\n'
            '                t_seq_step = (uint32_t)((q->c[i].gap + size) / cs);\n'
+           '            if (++q->c[i].seen < ' + str(repeats) + ') {\n'
+           '                quiet = 1;\n'
+           '                t_seq_step = 0;\n'
+           '            }\n'
            '        }\n'
            '    if (hit < 0) {\n        /* A free cursor')
     sub_in(t, 'src/client/read.c', '    i = hit >= 0 ? hit : old;\n',
@@ -49,9 +53,11 @@ def gap(t):
            '    if (hit < 0) { /* the gap from the read before this one */\n'
            '        int j, mru = -1;\n'
            '        for (j = 0; j < EFS_READ_SEQ_CURSORS; j++)\n'
-           '            if (q->c[j].used && (mru < 0 || q->c[j].used > q->c[mru].used))\n'
+           '            if (q->c[j].used && ' + ('off > q->c[j].end && (mru < 0 || q->c[j].end > q->c[mru].end)'
+                                       if nearest else '(mru < 0 || q->c[j].used > q->c[mru].used)') + ')\n'
            '                mru = j;\n'
            '        q->c[i].gap = mru >= 0 && off > q->c[mru].end ? off - q->c[mru].end : 0;\n'
+           '        q->c[i].seen = 0;\n'
            '    }\n')
     sub_in(t, 'src/client/read.c', 'static void prefetch_ahead(efs_ino_t ino, uint32_t from_ci, uint64_t file_size)\n{',
            'static void prefetch_ahead(efs_ino_t ino, uint32_t from_ci, uint64_t file_size)\n{\n'
@@ -67,6 +73,11 @@ def gap(t):
     decl = 'static __thread uint32_t t_seq_step; /* chunks between this stride\'s reads; 0 none */\n'
     text = sub(text, decl, '')
     read.write_text(sub(text, '#define EFS_READ_PREFETCH_DEPTH 16u\n', '#define EFS_READ_PREFETCH_DEPTH 16u\n' + decl))
+    sub_in(t, 'src/client/read.c', '    int i, hit = -1, old = 0, fresh = -1, nfresh = 0;',
+           '    int i, hit = -1, old = 0, fresh = -1, nfresh = 0, quiet = 0;')
+    sub_in(t, 'src/client/read.c', '    q->c[i].confirmed = hit >= 0;', '    q->c[i].confirmed = hit >= 0 && !quiet;')
+    sub_in(t, 'src/client/read.c', 'return t_seq_answer = hit >= 0 || off == 0;',
+           'return t_seq_answer = !quiet && (hit >= 0 || off == 0);')
 
 
 def newest(t):
@@ -96,9 +107,24 @@ def sub_in(t, name, old, new):
     (t / name).write_text(sub((t / name).read_text(), old, new))
 
 
+def gap2(t):
+    gap(t, repeats=2)
+
+
+def near(t):
+    gap(t, nearest=True)
+
+
+def gap2near(t):
+    gap(t, repeats=2, nearest=True)
+
+
 FORMS = [('devel', None), ('today (w8 c4)', ()), ('w16 c4', (w16,)), ('newest', (newest,)),
          ('newest w16', (newest, w16)), ('newest aged', (aged,)), ('newest aged w16', (aged, w16)),
-         ('c8', (c8,)), ('c8 w16', (c8, w16)), ('c8 gap', (c8, gap))]
+         ('c8', (c8,)), ('c8 w16', (c8, w16)), ('c8 newest', (c8, newest)), ('c8 aged', (c8, aged)),
+         ('c8 gap', (c8, gap)), ('c8 gap twice', (c8, gap2)), ('c8 gap nearest', (c8, near)),
+         ('c8 gap twice nearest', (c8, gap2near)), ('c8 newest gap twice nearest', (c8, newest, gap2near)),
+         ('c8 aged gap nearest', (c8, aged, near)), ('c8 aged gap twice nearest', (c8, aged, gap2near))]
 rows = {}
 for form, edits in FORMS:
     with tempfile.TemporaryDirectory(prefix='efs-k401-forms-') as d:

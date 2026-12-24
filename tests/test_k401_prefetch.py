@@ -257,6 +257,9 @@ static void table(void){
  fresh(1u<<20);for(unsigned r=0;r<4;r++)do_read(0,(500000+r*10007)*(uint64_t)CS,CS);
  for(unsigned r=0;r<64;r++)for(unsigned s=0;s<2;s++)do_read(0,(s*1024+1+r)*(uint64_t)CS,CS);
  row("2-streams-after-4-random");
+ fresh(1u<<20);for(unsigned r=0;r<16;r++)do_read(0,(400000+r*r*1009)*(uint64_t)CS,CS);
+ for(unsigned r=0;r<64;r++)for(unsigned s=0;s<2;s++)do_read(0,(s*1024+1+r)*(uint64_t)CS,CS);
+ row("2-streams-after-16-random");
  rng=401;random_reads("#",8192,CS,1,0);row("random-128k");
  rng=401;random_reads("#",8192,8*CS,1,0);row("random-1m");
 }
