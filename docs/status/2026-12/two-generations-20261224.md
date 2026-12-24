@@ -15,8 +15,10 @@ Plain devel `b8f7bd263177`, three members on one host, 120 files of one 128 KiB 
 - `efs-mgmt status`: `Degraded chunks: 0`. No degraded-acknowledgement or `why=` line; the mount's unmount summary is
   all zeros.
 
-No run showed a named set with fewer than three slots. A five-file listing seen earlier (one set with slots 1 and 2
-only) was the other set, half removed or half written: after unmount every generation had three slots, in all runs.
+No run of this probe saw a set with fewer than three slots, named or not. A five-file listing seen earlier in a test
+run (one set with slots 1 and 2 only) is taken to be the other set, half removed or half written; that is an inference
+from the runs here: after unmount every generation had three slots, and every one of the 31 writer mounts whose log is
+kept ends with `degraded acknowledgements at unmount` all zeros.
 
 ## Where the other set comes from
 
@@ -57,7 +59,8 @@ python3 scripts/evidence/two-generations/probe.py 60 0
 
 ORCD fstor007, private libfuse 3.18.3, TCP over loopback; the host was shared. Kept, nothing removed:
 `/data1/efs/runs/twogen-a5dcbd9c/` (stores and logs of every run), the logs `probe3-devel.log` and `alt-*.log` in the
-two trees, `alt-a5dcbd9c.results` under `~/orcd/scratch/efs`.
+two trees (the second series overwrote the first devel series' `alt-*.log`; its counts are in
+`alt-a5dcbd9c.results.first`), `alt-a5dcbd9c.results` under `~/orcd/scratch/efs`.
 
 ## K row
 
