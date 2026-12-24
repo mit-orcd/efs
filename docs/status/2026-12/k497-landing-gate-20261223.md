@@ -72,3 +72,22 @@ fc7ac42ce0 (only `tests/budgets.tsv` conflicted, both rows kept), beside devel f
 | K497 seed and `mkdir` cells | join PASS; devel FAIL (`fsync()`/`close()` `EIO`, `mkdir()` `EBUSY`) |
 | `tests/test_k398_{reformat,six_member,fsync_mounted,mount_beside}.py` | 4 of 4 PASS |
 | `make docs-check`, `tests/test_make_test_recipe.py` | pass |
+
+## Joined with the K465/K470 pair (current join)
+
+`claude/k497-landing` fa677e19be = `claude/pair-k470-landing` 2308ffb39d (on K398) with K497; no conflict. Over the pair,
+`src` differs only by K497 (`client_internal.h`, `inode_rpc.c`, `node_cache.c`). Gate run on c3bfd47ee0 (same code; the
+later commit is the pair's sanitizer catalogue count), devel fc7ac42ce0 beside it:
+
+| Part | Result |
+|---|---|
+| `make -i test` (fcstor006) | 904 commands; two ignored lines, both the pair's harnesses, below; devel had none; `NOTRUN`/`SKIP` lines identical |
+| TSan / ASan, entries by name (fcstor004) | 32 of 33 and 15 of 16; the one red is `k410_setattr_busy`; the K497 units pass |
+| K106, K109, one of 4 killed (fcstor003) | pass on both; K106 0 errors, 10172 and 10328 operations |
+| K497 seed and `mkdir` cells | join PASS; devel FAIL |
+| K398's four long tests | 4 of 4 PASS |
+| `make docs-check`, `tests/test_make_test_recipe.py` | pass |
+
+**Red, not K497's.** `tests/test_k410_setattr_busy.py` and `tests/test_k518_lock_window.py` do not compile: implicit
+declaration of `LL_REPLACED`. `test_k410_setattr_busy.py` fails the same way on 2308ffb39d alone (the pair without K497);
+it passed on the join of K398 and K497 without the pair. The repair belongs to the pair's branch.
