@@ -88,7 +88,7 @@ static struct efs_raft_msg *msg_copy_deep(const struct efs_raft_msg *src)
 
 struct app {
     int n;
-    int park_apply;
+    int park_apply, apply_eio; /* K545: the state machine's storage has failed */
     int hold_snapshot, snapshot_busy_calls;
     uint64_t apply_limit;
     uint8_t last;
@@ -316,6 +316,7 @@ static int apply_cmd(void *app, uint64_t index, uint64_t term, const uint8_t *cm
                      uint32_t clen)
 {
     struct app *a = app;
+    if (a->apply_eio) return EFS_ERR_IO;
     if (a->park_apply || (a->apply_limit && index > a->apply_limit)) return EFS_ERR_BUSY;
     (void)index;
     (void)term;
@@ -1814,6 +1815,42 @@ static void tick_all(struct net *n, int ticks)
 {
     for (int t = 0; t < ticks; t++)
         for (int i = 0; i < n->n; i++) (void)efs_raft_tick(n->r[i]);
+}
+
+/* K545: a leader whose apply fails with EIO keeps its heartbeats, so nobody else is elected and no change is ever
+ * applied where clients read it. It must give the group up, and lead again only once it applies. */
+static void test_k545_apply_eio_leader_gives_up(void)
+{
+    struct net n={.n=3};struct app app[3]={0};struct efs_raft_store *store[3];
+    struct efs_raft_cfg cfg={0};
+    cfg.n=3;cfg.send=send_now;cfg.net=&n;cfg.apply=apply_cmd;cfg.heartbeat_ticks=1;
+    for(int i=0;i<3;i++) {
+        store[i]=efs_raft_mem_create();cfg.id=i;cfg.store=store[i];cfg.store_ctx=store[i];
+        cfg.election_ticks=4+i*4;cfg.app=&app[i];n.r[i]=test_raft_new(&cfg);
+    }
+    CHECK(elect(&n,20)==1,"k545 elects");
+    int sick=leader_id(&n);uint64_t index=0;uint8_t cmd='K';
+    app[sick].apply_eio=1;
+    (void)efs_raft_propose(n.r[sick],&cmd,1,&index);
+    tick_all(&n,200);
+    int now=leader_id(&n);
+    CHECK(now>=0 && now!=sick,"k545 a member that cannot apply gives up leadership");
+    if(now>=0 && now!=sick) {
+        CHECK(efs_raft_applied(n.r[now])>=index,"k545 the new leader applied the entry");
+        tick_all(&n,200);
+        CHECK(leader_id(&n)==now,"k545 the sick member does not take the group back");
+    }
+    /* every member sick: nobody leads; the storage comes back: somebody does */
+    for(int i=0;i<3;i++)app[i].apply_eio=1;
+    now=leader_id(&n);
+    if(now>=0)(void)efs_raft_propose(n.r[now],&cmd,1,&index);
+    tick_all(&n,200);
+    CHECK(leader_id(&n)<0,"k545 no leader while no member can apply");
+    for(int i=0;i<3;i++)app[i].apply_eio=0;
+    tick_all(&n,200);
+    now=leader_id(&n);
+    CHECK(now>=0 && efs_raft_applied(n.r[now])>=index,"k545 a leader again once apply works");
+    for(int i=0;i<3;i++){efs_raft_free(n.r[i]);efs_raft_mem_free(store[i]);}
 }
 
 static void k399_reply_m(struct net *n, int lid, int from, int success, uint64_t match)
@@ -5669,6 +5706,7 @@ int main(int argc, char **argv)
         RUN(test_multi_entry_arena_growth);
         RUN(test_step_down_no_campaign);
         RUN(test_k399_leader_without_quorum);
+        RUN(test_k545_apply_eio_leader_gives_up);
         RUN(test_replicate_and_readindex);
         RUN(test_readindex_outstanding_batch);
         RUN(test_read_probe_committed_prefix);
