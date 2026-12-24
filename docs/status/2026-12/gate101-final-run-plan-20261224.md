@@ -258,6 +258,66 @@ on Linux at `9ca8cdc68c` by the static pass. One row does change what runs: part
 older `src/kv/` code, so it does not stand for `H`; the running `p4/131140` replaces it if it passes. `src/` and `include/`
 are unchanged from `177b41f64a` to `9ca8cdc68c`.
 
+### Why the rows with changed files are not owed (fable read their diffs)
+
+1. The pre-start rows (the `Makefile`'s `test-bins` line; `common.sh`'s `GATE_OVERRIDDEN` refusal and `GATE_DEEPEST` start
+   check; `p5.sh`/`p6a.sh`'s `GATE_DEEPEST` line; `p7e.sh`'s release-run refusal) extend the 6b reading: before the start,
+   can only refuse.
+2. Two are not of that shape and stand for another reason. `p2.sh` and `p3.sh` gained the D117 line: it changes where the
+   run mounts. It stands because the trials' own `run.sh` carry that line, lines 143-145 of both
+   `~/orcd/scratch/efs/gate101/815a4bc7ca25/p2/104518/run.sh` and `.../815a4bc7ca25/p3/110247/run.sh`:
+   ```
+       case $STORE in
+           /data1/[0-9][0-9]/*)
+               export EFS_MOUNT_ROOT=/tmp/efs/mounts/p$RUNID;
+               mkdir -p $EFS_MOUNT_ROOT
+   ```
+   `p6d.sh` gained `gate_count_k109` and its call, a judge that runs after the cell and can fail the part. It stands
+   because 6d's trial was launched with that script and printed its four lines
+   (`177b41f64aed/p6d/114528/log.txt`):
+   ```
+   COUNT k109 [--runs 3 --refused 1]: asked 4, reached 4, passed 4
+   COUNT k109 [--park --runs 1]: asked 2, reached 2, passed 2
+   COUNT k109 [--sigstop --runs 1]: asked 2, reached 2, passed 2
+   COUNT k109 [--silent2]: asked 1, reached 1, passed 1
+   ```
+   `p6a.sh` and `p6d.sh` carry the D117 line without effect on node9900 (`STORE` is not under `/data1/NN`).
+
+### Who books and starts each part at `H`
+
+Each part books its own host (`common.sh:163`), and a release run refuses a caller-set `GATE_CHECKOUT`. `checkout.sh`
+grants again to the session that already holds (`checkout: already held by this session`), except when alone is asked
+over a shared hold. So the sessions that start the parts pre-hold the hosts an hour before `H`, and **nobody else starts a
+part**. The sessions below are the ones whose trials the tracker shows: proposed, the tech lead confirms.
+`277c4315` is this page's session, `bac30908` parts 5 and 4's, `2134454c` part 7's.
+
+| Part | Starting session | Host(s) | Activity | Hold |
+|---|---|---|---|---|
+| 1 (AVX-512), 1b, 1c | `local_bac30908` | fstor007 | cluster | shared |
+| 1 again | `local_277c4315` | fcstor004 | cluster | shared |
+| 2, 3, 10a | `local_277c4315` | fcstor005 | cluster | shared |
+| 4 | `local_2134454c` | node9900 | performance | **alone** |
+| 5 | `local_bac30908` | node9901 | performance | **alone** |
+| 6a, 6c, 6d, 6e | `local_277c4315` | node9900 | cluster | shared |
+| 6b | `local_277c4315` | fcstor006 | cluster | shared |
+| 7a | `local_2134454c` | fcstor006 | performance | **alone** |
+| 7b | `local_2134454c` | fcstor003 | performance | **alone** |
+| 7c | `local_2134454c` | fcstor003 | cluster | shared |
+| 7d | `local_2134454c` | fcstor005 | cluster | shared |
+| 7e | `local_2134454c` | efs4 | cluster | shared |
+| 7f | `local_2134454c` | node9900 | performance | **alone** |
+| 8, 8b | `local_277c4315` | fcstor006; servers fcstor008, 009, 011 | cluster | shared |
+| 9 | `local_277c4315` | fcstor006; members fcstor008, 009, 011 | cluster | shared |
+
+**Three hosts cannot be pre-held for all their parts at once.** An alone hold and another session's shared hold refuse
+each other: node9900 (4 and 7f alone against 6a to 6e shared), fcstor006 (7a alone against 6b, 8, 8b, 9), fcstor005 has
+no alone part. There the first part's session pre-holds, and the next one books when that part releases; the queue order
+above is the order.
+
+**The proof from a log does not exist as asked:** `common.sh:163` sends `checkout.sh`'s output to `/dev/null`, so no
+part's launcher output carries `already held by this session`. Seen today: two further checkouts by this page's session on
+fcstor005, while its 10a hold was open, were both granted (the tracker then showed the newer activity and purpose).
+
 ## How each part runs in the final run
 
 Commands are under `scripts/evidence/gate101/`, each with `GATE_RELEASE=H` and the session's own id; on fcstor hosts
