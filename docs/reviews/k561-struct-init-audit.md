@@ -10,13 +10,16 @@ Status: docs only. Mac reading, tests excluded. Read-only; no source changed.
 ## Method
 
 1. **Structs found.** A parser reads every `struct`/`union` definition in `src` and `include` (.c and .h) at `v1.0.0-alpha` and at `f68be40ea313`, after stripping comments and preprocessor lines. It parses 782 structs at the old revision and 788 at the new. It compares field declarations by name.
-2. **Changed.** 37 structs gained or changed a field, and `lookup_memo` disappeared: 38 entries in the diff.
+2. **Changed.** Of the structs defined in both revisions, 30 gained or changed a field. 7 structs are new since v1.0.0-alpha (absent there), and `lookup_memo` disappeared. 38 entries in total.
 3. **Creation sites.** `git grep -P` over `src` and `include` at f68be40 finds every declaration and allocation whose element type is a changed struct: 109 candidate lines, each classified by reading the code around it. Heap allocations are found by a textual scan of all 553 allocation lines (`calloc`, `malloc`, `realloc`): the element type comes from the `sizeof` argument, or from the declaration of the `sizeof(*x)` variable within 300 lines above. 24 resolve to a changed type (listed in the heap section). The earlier figure of 47 came from a broader pointer-name match and is retired. Embedding structs are followed up to their owning objects.
 4. **New locals.** A diff of `+` lines between the two revisions finds 115 added C declarations without an initialiser. 69 are at function or block scope. Each is read on the lines that follow it at f68be40, and the ones that depend on a condition are traced to the write that guards them.
 
-## Structs with changed fields (37, plus lookup_memo removed)
+## Structs with changed fields (30), new (7), removed (1)
 
-bench_slot, chunk_get_job, chunk_put_job, dcache_ent, dcache_init, efs_append_stage, efs_buf_pressure_waiter, efs_chunk_entry, efs_client, efs_decl_gate, efs_fragment_name, efs_fragment_split, efs_kv_import, efs_msg_client_hello, efs_msg_client_hello_reply, efs_raft, efs_raft_group_status, efs_raft_host, efs_raft_peer_progress, efs_raft_peer_status, efs_request_end, efs_wb_error_state, efs_wb_job, host_group, host_outbox, host_tx_obs, imp_rd, kv_lsm, ll_cut, ll_request, pull_absent, read_timing, report_held, report_streak, status_health, unit_span, vx_src. Removed: `lookup_memo`.
+Changed: bench_slot, chunk_get_job, chunk_put_job, dcache_ent, dcache_init, efs_append_stage, efs_buf_pressure_waiter, efs_chunk_entry, efs_client, efs_decl_gate, efs_kv_import, efs_msg_client_hello, efs_msg_client_hello_reply, efs_raft, efs_raft_group_status, efs_raft_host, efs_raft_peer_progress, efs_raft_peer_status, efs_wb_error_state, efs_wb_job, host_group, host_outbox, host_tx_obs, imp_rd, kv_lsm, pull_absent, report_held, report_streak, unit_span, vx_src.
+
+New since v1.0.0-alpha: efs_fragment_name, efs_fragment_split, ll_cut, ll_request, efs_request_end, read_timing, status_health. Removed: lookup_memo.
+
 
 ## Table
 
@@ -79,6 +82,7 @@ bench_slot, chunk_get_job, chunk_put_job, dcache_ent, dcache_init, efs_append_st
 | 54 | delegation `after` | delegation.c:419 | `efs_client_delegation_view` writes `*v` on success | safe |
 | 56 | chunk_put_job `flush_obs` | write.c:6619, 10087 | written by `j->flush_obs = *obs` before use | safe |
 | 57 | efs_raft_log_progress `lp` | raft.c:3516 | `efs_raft_log_progress` memsets `*out` before any early return | safe |
+| 58 | efs_kv_import | kv_snap.c:704 (`calloc`) | not a new field: `n_in` and `n_loc` widen from `uint32_t` to `uint64_t`; calloc zeroes them | safe |
 
 Notes:
 - Row 32 is a name match on `s`, not a host_group allocation. Recorded so the count is honest.
@@ -129,6 +133,16 @@ Near-miss lines: allocation lines with a changed-struct name within two lines of
 - kv_lsm.c:439 `struct manifest_snap` (not changed)
 - raft_host.c:25503 `struct host_expiry_birth` (not changed)
 - raft_host.c:30650 `struct efs_txn_pending_rec` (not changed)
+
+## Comparison with 4ec410b396
+
+Source: `docs/status/2026-12/k561-struct-list-20261224.md` at `4ec410b396` (on `claude/k561-struct-list`). It lists 29 changed, 7 new and no removed structs. This page lists 30 changed, 7 new and 1 removed.
+
+- Agreement: all 29 of its changed structs are among the 30 here; all 7 new structs agree.
+- Only here: `efs_kv_import`. Between the revisions `n_in` and `n_loc` widen from `uint32_t` to `uint64_t` (kv_snap.c). It is calloc'd at kv_snap.c:704, the same site its imp_rd row names, so the wider counters start at zero. No field is new, so there is no unset member. Its list tracks only imp_rd's new `start` field.
+- Only here: `lookup_memo`, removed between the revisions. It has no creation site at f68be40, so there is no initialisation question.
+- Only there: none.
+- Correction to the first draft of this page: it counted the 7 new structs as changed. They are absent from v1.0.0-alpha. Its 37 changed was 30 changed plus 7 new.
 
 ## Reproduce
 
