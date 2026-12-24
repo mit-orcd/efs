@@ -11,4 +11,6 @@ body() {
         grep -h "^TOTAL" summary.txt 2>/dev/null | sed "s/^/COUNT p1: /"
     fi
 }
-gate_main p1 node9901 cluster 30 "1.0.1 gate part 1: make test-all, group G" body "$@"
+# HOST: the second argument (COMMIT HOST [--small]); the default is the host the part was measured on
+case "${2:-}" in ""|--small) HOST_ARG=node9901;; *) HOST_ARG=$2; set -- "$1" "${@:3}";; esac
+gate_main p1 "$HOST_ARG" cluster 30 "1.0.1 gate part 1: make test-all, group G" body "$@"

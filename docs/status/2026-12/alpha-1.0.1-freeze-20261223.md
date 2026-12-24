@@ -46,8 +46,8 @@ Alpha scope (user, Dec 19): the POSIX suites and the tests that qualify each fix
 | Part | What | Host | Minutes (earlier runs) |
 |---|---|---|---|
 | 1 | `make test-all`, group G | one | 30 or more; `make test-long` alone took longer on Dec 23 |
-| 2 | AddressSanitizer list, 159 entries (count grows with the fixes) | fcstor or fstor007 | 10 |
-| 3 | ThreadSanitizer list, 151 entries | x86 ORCD host | 15 |
+| 2 | AddressSanitizer list, 178 entries (count grows with the fixes) | fcstor or fstor007 | 10 |
+| 3 | ThreadSanitizer list, 171 entries | x86 ORCD host | 15 |
 | 4 | POSIX suites, three members, TCP (Q3T) | one | 79 |
 | 5 | POSIX suites over RDMA (Q3R), once (fable, Dec 23), because 1.0.1 changes the client's waits | hardware RDMA | 78 |
 | 6 | Member cells: frozen (also with truncate()), stalled, one killed; K22, K108, K109, K111, K113 (SIT) | one | 189, the longest |
@@ -66,3 +66,38 @@ Alpha scope (user, Dec 19): the POSIX suites and the tests that qualify each fix
 - `tests/test_posix_phase_trace.py` failed once in a parallel run on the Mac and the failing line was not kept; it then passed 27 of 27 there and 3 of 3 on fcstor006. If it shows again, keep the line and open a row.
 - With `GATE_RELEASE` set, no part starts while a row of `scripts/evidence/gate101/part7-rows.tsv` names a commit that is not in the release head.
 - Then the notes, the tag and the push, each on the user's word.
+
+## Trials on devel 355ecfd277 (Dec 24, evening)
+
+| Part | Host | Form | Result | Wall time |
+|---|---|---|---|---|
+| 2 | fcstor004 | ASan, three entries (k171_progress, k106_accept_starved, k383_recovery_forward) | RESULT failed (rc 1): PASS k383, PASS k171, FAIL k106_accept_starved (write()/fsync() EIO, errno 5, at 5.1 s and 9.1 s, 30 s each); VERDICT FAIL, 3 run, 1 failed | about 4 min (141 s build, 85 s the run) |
+| 1 | node9901 | full | not started: held alone by another session | not measured |
+| 3 | node9900 | TSan, three entries | not started: held alone by another session | not measured |
+| 4 | fcstor003 | Q3T, one cell | not started: no allowed host free | not measured |
+| 5 | fstor007 | Q3R, one cell | not started: no allowed host free | not measured |
+| 6 | fcstor005 and fcstor003 | one SIT row and one K106 run | not started: no allowed host free | not measured |
+
+The k106_accept_starved failure under AddressSanitizer is not in the freeze page's list of known reds (only its ThreadSanitizer case is named). Another gate ran on that host at the time, and the entry passed in K485's list on the same source; it is being repeated on a quiet host before a row is opened.
+The part scripts 1 to 6 now take `COMMIT HOST [--small]`; each keeps its measured host as the default. The commit is 6024ec6464.
+
+## Host plan for the gate (Dec 24)
+
+The servers fcstor008 to fcstor013 take no mount, not even for a moment: make test-all, the sanitizer lists, the POSIX suites
+and the member cells mount. fcstor013 refuses sessions; fcstor014 and fcstor015 are down; the tracker's "free" is not a host to use.
+Mount hosts only: fcstor003, fcstor004, fcstor005, fcstor006, fstor007, node9900, node9901. Servers without mounts may use fcstor007 to fcstor012
+(not the m1 volumes of fcstor007 to fcstor009).
+
+| Part | Host | Note |
+|---|---|---|
+| 1 `make test-all` | node9901 | the long one; first to start |
+| 2 AddressSanitizer | fstor007 | ASan does not run on node9900 or node9901 |
+| 3 ThreadSanitizer | fcstor003 | x86 with libtsan; may share a host with activity sanitizer |
+| 4 Q3T (TCP) | fcstor004 | |
+| 5 Q3R (RDMA) | node9900 | members on the same host, as in 1.0's gate; `qualify.py` cannot place them elsewhere |
+| 6 member cells | fcstor005 | |
+| 8 refusals | fcstor006 | |
+| 7 and 9 | after the first parts are done | |
+
+Holds on the tracker at this writing: every host above is held (fcstor003 to fcstor006 and fstor007 by other sessions; node9900 and node9901 each
+for one `make -i test`). K473, K531 and K527's step 1 go before this gate.
