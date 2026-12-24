@@ -36,8 +36,8 @@ the index from the `applied.N` file, and the replica would skip the log up to it
 ## Design
 
 **A halted member must be rebuildable.** [K549](../k/K549.md) is to stop a member whose store holds an overlapping
-pair, and K507's branch (`claude/k507-devel` 4334eeea85) halts a group on an unreadable block and answers an image
-with BUSY, "this store cannot take an image". So the rebuild cannot be a request to a running daemon, and cannot
+pair, and K507's branch (`claude/k507-devel`, read at 4334eeea85 and 226d5aa1ba) halts a group on an unreadable block and answers an
+image with BUSY, "this store cannot take an image"; that halt is in memory only (`halt_txn`, nothing stored). So the rebuild cannot be a request to a running daemon, and cannot
 need the damaged engine to open. fable's ruling: K549 lands only with or after this.
 
 **1. Rebuild offline, once:** `efsd --rebuild-kv STORAGE [ROOT...]` with the member stopped (the form of
@@ -63,10 +63,11 @@ command cannot check that and its text says so.
 this does not collide with K507's change to them. Touched: `efsd.c` (the option), one function beside the marks in
 `raft_host.c`, the start refusal. No `src/kv` change. K507's "use ..." log line should name the command.
 
-By source, startup with an empty engine goes on: a missing membership row is skipped
+By source, startup with an empty engine goes on (the four callers of `efs_meta_apply_export_salt` are on demand or
+return on NOT_FOUND): a missing membership row is skipped
 (`host_membership_reconcile`, 11177), the cursor's absence with no `applied.N` gives index 0, and the marks are
 read at attach (10926) before the pump starts. **Not proven:** that nothing else at startup needs a row from the
-engine (the export salt, the query tracking), that a log compacted past index 0 attaches with applied 0, or another
+engine (the query tracking), that a log compacted past index 0 attaches with applied 0, or another
 node-local row (a grep of `raft_host.c` shows the cursors at 4279 and the marks only).
 
 **Not chosen:** `raft-resync --rebuild` on the running daemon (does not reach a member K549 stops); writing every
