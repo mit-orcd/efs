@@ -41,6 +41,8 @@ parts finish.
 | Part | Script | What it runs | Host (ORCD) | Minutes |
 |---|---|---|---|---|
 | 1 | `scripts/evidence/gate101/p1.sh` | `make test-all`, group G | node9901 | 30 (estimate) |
+| 1b | `scripts/evidence/gate101/p1b.sh` | G part 2: `scripts/run_fault_gate.py` (`docs/testing/test-plan.md` 248-252): a private fault tree and a plain one, the 54 fault-tree commands and the plain control `test_faults_env_ignored.py` (55 lines, each PASS, FAIL or NOTRUN; 1 on a red, 3 on a NOTRUN) | the mount host the tracker gives (activity cluster), TMPDIR on local disk | not yet measured |
+| 1c | `scripts/evidence/gate101/p1c.sh` | the plain commands node9901 cannot run: `test_k236_cross_mount.py` line, `test_readindex_pair.py`, `test_host_outbox.py`, `test_kv_key_prefix.py`, `test_raft_ack_window.py`, `test_stage_evict_lru.py`, `test_sanitizer_gate.py`, `test_k136_removed_parent.py` (three runs, one item), `test_efs_build.py` in a clone, `test_qualify_rdma_live.py`: ten items, passes only if all ten print their pass line ("N of 10") | fstor007 | not yet measured |
 | 2 | `scripts/evidence/gate101/p2.sh` | AddressSanitizer list (`tests/sanitizer_check.sh asan`) | fcstor004 | 10 (estimate) |
 | 3 | `scripts/evidence/gate101/p3.sh` | ThreadSanitizer list (`tests/sanitizer_check.sh tsan`) | node9900 | 15 (estimate) |
 | 4 | `scripts/evidence/gate101/p4.sh` | POSIX suites, three members, TCP (`qualify.py`, Q3T) | fcstor003 | 79 (estimate) |
@@ -52,10 +54,12 @@ parts finish.
 | 6e | `scripts/evidence/gate101/p6e.sh` | killed member cell K111 (unchanged driver), 3 and 5 members: each arm runs until 60 rounds reach the state, at most 75 rounds; counted by `scripts/evidence/gate101/k111_arms.py` | fcstor004 | 5 per 60 rounds (measured on 73b3bbaf1ece before this rule: both verdicts PASS; the 5-member arm reached 56 of 60) |
 | 7 | `scripts/evidence/gate101/p7.sh` | one cell per row of the 1.0.1 list | fcstor004 | see the table below |
 
+Part 3 is judged per entry (`scripts/evidence/gate101/p3_judge.py`, rule of the freeze page, wave 1950): `tsan_tsd_destructor` with the toolchain NOTRUN is allowed and named in the RESULT line; any other failed, NOTRUN or missing entry fails the part. Part 2 allows nothing. Check: `scripts/evidence/gate101/test_p3_judge.py`.
+
 The rows of part 7 are in `scripts/evidence/gate101/part7-rows.tsv` (one line per row: status, where, command, red before, minutes, reason).
 | 8 | `scripts/evidence/gate101/p8.sh` | the C1b session's `compat101/gate.sh 8` run from the Mac; this wrapper writes its RESULT line | fcstor006 (its holds) | — |
 | 8b | `scripts/evidence/gate101/p8b.sh` | the C1b session's `compat101/gate.sh 9`, 1.0's stores taken over; TCP; over RDMA only with Mike's word. Its RESULT line is labelled p8b in the wrapper; gate.sh writes its own line as p9 | fcstor008–010, fcstor006 | — |
-| 9 | `scripts/evidence/gate101/p9.sh`, NOTRUN until `takeover.sh` is in | [K475](../status/k/K475.md)'s cell: a member whose drive hangs is named; distinct hosts, hardware RDMA, run directories of its own | four | — |
+| 9 | `scripts/evidence/gate101/p9.sh` with `scripts/evidence/k475/takeover.sh`; trial passed 9 of 9 on b2532dce338a | [K475](../status/k/K475.md)'s cell: a member whose drive hangs is named; distinct hosts, hardware RDMA, run directories of its own | four | — |
 
 Part 8 and part 8b belong to the C1b session; part 9 is K475's cell (until Dec 24 the scripts called 8b "part 9"). The part 8 wrapper calls its `compat101/gate.sh 8` from the Mac; part 8 passed on 73b3bbaf1ece (small form, fcstor006, `RESULT p8 73b3bbaf1ece passed`). Part 8b waits for its hosts, and for RDMA for the user's word. The wrappers' exit 0 means started: the verdict is the RESULT line in `result.txt`.
 
@@ -111,3 +115,19 @@ With `GATE_RELEASE` set to the release head, `scripts/evidence/gate101/common.sh
 ## The RESULT line: TRIAL or release
 
 Without `GATE_RELEASE`, every part's RESULT line ends with `TRIAL, rows not checked`, so a gate reader cannot count it as a release result. With `GATE_RELEASE` set, the part's COMMIT must be the same commit as `GATE_RELEASE`, or the part does not start (`no part started`); the part 7 row check then runs, and a row not ready stops the part before it starts. `GATE_DRY=<file>` writes the run script to that file and starts nothing; it still sends the source to the shared repository first (the send step runs before the dry stop).
+
+## NOTRUN allowed in the 1.0.1 gate (committed before the final run)
+
+At most two lines may stay NOTRUN; any other NOTRUN fails the part. A NOTRUN is never a pass.
+
+| command | part | what is missing | last green |
+|---|---|---|---|
+| `tests/test_cluster_stop.py` | 1 | the cluster scripts (`EFS_CLUSTER_SCRIPTS`, `~/git/cluster`) on every allowed host; it uses stand-ins only and is run on the coordinator's Mac, again on the release head | Mac, devel `1856fe2cf2`, cluster scripts `5d96864`, Dec 24, both Pythons |
+| `tsan_tsd_destructor` (TSan entry) | 3 | gcc 11.5 does not show the case ([K343](../status/k/K343.md)); no host allowed until Jan 10 has a toolchain that does | amd, devel `49b127718951` (K343 settled Dec 11, 2026; its amd row: gcc 15.2.0, libtsan2 16); the commit of the amd run itself is not written on the K343 page |
+
+The gate report writes `TSan 175 passed, 1 NOTRUN by the committed list`, never `176 of 176`. Part 3's acceptance of that one entry is in `p3.sh` (another session's change).
+
+`rdma_memcheck` is not on this list: it runs as the eleventh item of part 1c under the private valgrind 3.28.0 in `$HOME/.local/valgrind-3.28.0` (PATH and CPATH for that command only). A missing directory fails the item.
+
+`test_fault_gate_list.py` and `test_qualify_rdma_live.py` are not NOTRUN. Both print PASS. Two of their words were read as NOTRUN marks by `scripts/make_test_summary.sh`, and both were reworded (the qualify PASS line, and the U1 excluded reason in `tests/test_make_test_recipe.py`); the runner test has a red and a green case for the rule. `test_qualify_rdma_live.py` runs without
+hardware on every host (a stand-in runner checks which transport the driver picks); it has no hardware arm. The driver itself runs over RDMA in part 5.

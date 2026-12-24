@@ -28,7 +28,7 @@ for b in (k33_daemons.EFSD, MGMT):
     if not b.exists():
         sys.exit(f'{b} missing: run make first')
 work = Path(tempfile.mkdtemp(prefix='efs-settings-', dir=os.environ.get('TMPDIR')))
-env = {k: v for k, v in os.environ.items() if not k.startswith(('EFS_FAULT', 'EFS_PACK', 'EFS_RAFT', 'EFS_DCACHE'))}
+env = {k: v for k, v in os.environ.items() if not k.startswith(('EFS_FAULT', 'EFS_PACK', 'EFS_RAFT', 'EFS_DCACHE', 'EFS_TRANSPORT'))}
 
 
 def listing(out):

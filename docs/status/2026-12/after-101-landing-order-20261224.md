@@ -21,6 +21,7 @@ heuristic.
 2. **K517 carries K510 and K478.** `fix-k510` is wholly inside `fix-k517-2`, so they land together and K509 cannot
    sit between them. K401's head contains K265; K537's contains K535.
 3. **No head holds K506, K469 and K507 together**: each lacks a commit of another. Merge all three as one group.
+   *(Dec 24, wave 1951:* group 3 is held: K506's mounted case is red ([K506](../k/K506.md)), K507 alone is not yet tried with it, K469 waits behind both.)*
 4. **K489 is a stand-in.** It moved to 1.2 (D202) and its row does not have a head to land; `k489-on-join`
    `296f0a4e1d` (which contains `k489-queue-expiry`) is merged here to show what it touches. **K521 has no branch.**
    K520 is on devel already.

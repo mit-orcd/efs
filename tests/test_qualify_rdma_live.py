@@ -66,4 +66,4 @@ assert g.fixture['transport'] == 'tcp' and 'EFS_RDMA_DEV' not in ' '.join(c for 
 assert 'ao-readdir' in {x.name for x in Q.gates(Q.default_plugins({}, []))}
 for script in ('scripts/evidence/k14/k14_atomic_cluster.sh',):
     assert subprocess.run(['bash', '-n', str(root / script)]).returncode == 0, script
-print('PASS test_qualify_rdma_live (RDMA hardware runs NOTRUN here)')
+print('PASS test_qualify_rdma_live (RDMA gates run in part 5 on an RDMA host)')

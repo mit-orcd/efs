@@ -478,6 +478,7 @@ def fenced_barrier(cluster, work):
             os.write(gate, b'L')
         fails_eio(pending.result, 40)
         verify(opened(stack, b.path / 'cut', os.O_RDONLY), body)
+    print('PASS fenced_barrier: the fenced truncate() fails EIO and its barrier does not hide the file from another mount', flush=True)
 
 
 def contended_recall(cluster, a, b, c):
@@ -2238,6 +2239,11 @@ def main():
     count = args.members
     if not k.fuse_ok():
         print('NOTRUN: needs /dev/fuse, fusermount3 and efs-fuse')
+        return 77
+    # fenced_barrier and reopen switch the mount to the fault-build client; without it the mount cannot start.
+    # Refused here, before any cluster starts, as NOTRUN: never a pass. test-bins builds the client in the gate.
+    if set(chosen) & {'fenced_barrier', 'reopen'} and not (k.root / 'tests/faults/fullwait-client').exists():
+        print('NOTRUN: needs tests/faults/fullwait-client (make tests/faults/fullwait-client); not a pass', flush=True)
         return 77
     work = Path(tempfile.mkdtemp(prefix='efs-k236-delegation-20261202-'))
     nodes = list(range(1, count + 1))

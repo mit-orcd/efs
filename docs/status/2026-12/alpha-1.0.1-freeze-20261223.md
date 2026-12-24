@@ -14,7 +14,7 @@ a later release, or a line in the notes; a finding that loses data goes to the u
 
 | # | Rows | Branch and commit | Owed before it lands |
 |---|---|---|---|
-| 3 | [K473](../k/K473.md) | `claude/k473-on-join` | shown: 35 of 40 reads EIO on the base, 0 of 84,218 with it; units, lists, member cells |
+| 3 | [K473](../k/K473.md) | landed Dec 24, 01beda6a2b (`claude/k473-on-k485`) | shown: 35 of 40 reads EIO on the base, 0 of 84,218 with it; units, lists, member cells |
 | 4 | [K531](../k/K531.md) (D201) | `claude/k531-bounded` 0161371fef | its conditions, on the head of 2; else a line in the notes |
 
 [K489](../k/K489.md) went to 1.2 ([D202](../decisions.md)). [K508](../k/K508.md)'s gate cell runs on the VM efs4.
@@ -45,6 +45,9 @@ Alpha scope (user, Dec 19): the POSIX suites and the tests that qualify each fix
 | Part | What | Host | Minutes (earlier runs) |
 |---|---|---|---|
 | 1 | `make test-all`, group G | one | 30 or more; `make test-long` alone took longer on Dec 23 |
+| 1, again | `make test-all` once more on a processor without AVX-512, as in 1.0's gate: `src/kv/kv_seg.c`, which has processor-specific code (the CRC of the block hash), changed since 1.0, though not in those lines, and every build uses `-march=native`: 79 files of src and include changed | fcstor004 or fcstor006 | 30 or more |
+| 1b | the fault-build tests, G part 2: `scripts/run_fault_gate.py`, 54 commands and one plain control ([test plan](../../testing/test-plan.md)); missing here until Dec 24 (wave 1943) | one with mounts | 10 (579 s on fcstor003, Dec 22) |
+| 1c | what part 1 cannot run on node9901 (strace, LeakSanitizer, a git checkout, RDMA hardware) | fstor007 | not measured |
 | 2 | AddressSanitizer list, 181 entries on devel Dec 24 (count grows with the fixes) | fcstor or fstor007 | 10 |
 | 3 | ThreadSanitizer list, 174 entries on devel Dec 24 | x86 ORCD host | 15 |
 | 4 | POSIX suites, three members, TCP (Q3T) | one | 79 |
@@ -54,11 +57,21 @@ Alpha scope (user, Dec 19): the POSIX suites and the tests that qualify each fix
 | 8 | 1.0 and 1.0.1 refuse each other in every pairing, nothing written; a 1.0 cluster opens under 1.0.1 (rehearsal running now) | one | 30 |
 | 8b | 1.0.1 takes over 1.0's stores after a clean stop and after kill -9 with the fence (`compat101/gate.sh 9`); TCP; over RDMA only with the user's word | four | 30 |
 | 9 | [K475](../k/K475.md)'s take-over on distinct hosts with hardware RDMA, in run directories of its own, nothing wiped (not on a standing cluster); the user, Dec 23: "yes, run part 9 over RDMA" | four | 30 |
+| 10 | groups of the 1.0 gate that this plan left out without a decision (found by fable, wave 1944), by `scripts/candidate_run.py --groups`: a, the short groups of single rows, the H groups, IN PN RH RN ML LF SC E3 and what of SIT is not in part 6; b, OT over TCP and OR over RDMA; c, Q6 and Q9 on both transports | three or more | a about 80 without SIT, b 73 and 86, c 107 and 106 |
 
+- Part 10: the user's rule of Dec 19 (POSIX suites and the tests that qualify a fix, over TCP and RDMA) has a and b in the alpha set; c is added on fable's advice, since 1.0.1
+  changes join and member waits. Out: SIR (8 h), the soaks, decoder fuzzing, Hh (in 1.2), and Hg: one hour of load on one host with
+  a series of space readings (K17), an endurance run by the same rule, though 1.0's gate ran it. A page maps every group to its part before the first run.
 - Side by side on seven hosts the wall time is that of part 6, a bit over three hours. The parts do not depend on each other.
 - A red is compared with the same test on 1.0 or on the head before the fix, and named. Every NOTRUN has its reason; known now:
   `tsan_tsd_destructor` (the toolchain cannot show its case), `test_cluster_stop.py` (no cluster scripts), `test_rdma_memcheck.py` (no valgrind header),
-  `k249` and `k252` of `test-long` on a plain build (they need the fault build).
+  `k249` and `k252` of `test-long` on a plain build (they need the fault build; part 1b runs them there).
+- A NOTRUN of part 1 counts as covered only if the same test passes in part 1b or 1c. What is left stands on a list committed before the final run: the tool or
+  right that is missing, that no allowed host has it, and the commit and host of its last green run. Any other NOTRUN fails the part (fable, Dec 24).
+- Part 3 passes when every entry passes but `tsan_tsd_destructor`, and that one says NOTRUN with its toolchain reason ([K343](../k/K343.md): gcc 11.5 does not show the
+  case; the host that shows it, amd, is not allowed until Jan 10). `p3.sh` checks the name and the text; any other entry that is not a pass fails the part.
+- Parts 2 and 3 as full trials (Dec 24, devel 781232bcd450, by the session's report): ASan 183 of 183 on fcstor005, 17 min; TSan 175 of 176 on node9900, 25 min, the one
+  being that entry. Not the release head, so neither counts as the gate.
 - Known reds that are named, not cleared: `test_k211_turn_content.py` ([K388](../k/K388.md), wrong bytes when one mount appends beside another's write(); a limit of 1.0 too),
   and `k106_accept_starved`, scenario all_starved, under a sanitizer. This page asked for ten of ten once K387 was in; that is withdrawn (Dec 24): after
   K387 it is red in 2 of 20 runs alone under AddressSanitizer, from an older cause ([K538](../k/K538.md)), not from K387. Rule (fable and the coordinator, Dec 24):
@@ -70,6 +83,9 @@ Alpha scope (user, Dec 19): the POSIX suites and the tests that qualify each fix
     runs once more and must be green; two reds, or any other red, fail the part.
   - A second shape was seen once (K480's tree, ThreadSanitizer, fstor007): no silent dial, `node-waiter-cut` marks members 3, 1 and 2 within
     1.4 s, `fsync()` EIO at 30.3 s. It is **not** K538 by its lines and fails the part, until a unit shows that the cause is the same.
+  - **Dec 24, wave 1952: this rule is on hold.** The repair does not clear the entry: plain, on node9901, 1 red of 20 without it and 1 of 20 with it, and the red with it has another shape
+    (one unanswered dial, no down mark, a LOOKUP or REPORT without an answer for 30 s). Two causes at least stand behind the one assertion. The reds of 1.0 and of devel are being
+    sorted by shape on one host; the new rule names each allowed shape by its lines and shows it on 1.0, before parts 2 and 3 run on the release head. Until then a red of this entry fails the part.
   - Owed before the 40 start: the exact lines as a build without trace prints them. Without them this red is not a named one.
 - `k171_progress` under AddressSanitizer was the test's fault (it needed two writers to meet by chance); repaired on devel since wave 1877.
 - A red of `tests/test_put_retry_budget.py` without an assert line and with a run time near 5 s is its harness's limit (a whole run takes about 4 s on the Mac): run it alone again. The limit is not raised; a shorter sweep is 1.2.
@@ -110,7 +126,7 @@ Mount hosts only: fcstor003, fcstor004, fcstor005, fcstor006, fstor007, node9900
 | 7 and 9 | after the first parts are done | |
 
 Holds on the tracker at this writing: every host above is held (fcstor003 to fcstor006 and fstor007 by other sessions; node9900 and node9901 each
-for one `make -i test`). K473, K531 and K527's step 1 go before this gate.
+for one `make -i test`). K473 has landed; K531 and K527's step 1 wait for the user and would go before this gate.
 
 ## Collecting the part results
 

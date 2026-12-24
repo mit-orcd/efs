@@ -102,7 +102,7 @@ Not counted as gate items: "calculated", "not measured" and "not tested" in the 
 |---|---|
 | `tsan_tsd_destructor` | 3 runs it; NOTRUN by the toolchain |
 | `test_cluster_stop.py`, `test_rdma_memcheck.py` | 1 runs them; NOTRUN on a host without the scripts or the header |
-| `k249`, `k252` "need the fault build" | 1 runs them plain; **no part** runs them with the fault build |
+| `k249`, `k252` "need the fault build" | 1 runs them plain; part 1b (added Dec 24, wave 1943) runs them and the other fault-build tests, 54 commands |
 
 Part 6 on the freeze page also names K108, K109, K111 and K113: `p6a.sh` and `p6b.sh` run the two K22 rows,
 `p6d.sh` K109, `p6e.sh` K111. No script names K108 or K113.

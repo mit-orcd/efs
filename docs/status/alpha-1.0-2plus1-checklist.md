@@ -596,7 +596,7 @@ Historical October 22 legend (retained):
 | K470 | open(O_CREAT/O_EXCL) creates the file and then returns EBUSY without a log line when a later step of the open gets no answer | FUSE client, create and open | FIXED | no | [K470](k/K470.md) |
 | K471 | two packer jobs write the pause after a failed copy without an atomic | Member daemon, packer | FIXED | no | [K471](k/K471.md) |
 | K472 | stat() or open() that waits for another mount returns EINTR when the program gets an ordinary signal | FUSE client, metadata reads and open | FIXED | no | [K472](k/K472.md) |
-| K473 | read() can return EIO beside a write to the same bytes, although both copies are whole | FUSE client, read path | OPEN | yes | [K473](k/K473.md) |
+| K473 | read() can return EIO beside a write to the same bytes, although both copies are whole | FUSE client, read path | FIXED | yes | [K473](k/K473.md) |
 | K474 | after a failed read of the old chunk, 33 small separate write() calls can store zeros over its other bytes; fsync() returns 0 | FUSE client, write cache; silent loss | FIXED | yes | [K474](k/K474.md) |
 | K475 | a member whose drive hangs is not reported: no log line on it or on the leader, only a rising number in raft-status | Server, operator's view | VERIFY | yes | [K475](k/K475.md) |
 | K476 | a read that finds a damaged fragment is served from the other copies, but the damaged one is not repaired and not shown | Storage server and client read path, durability | OPEN | no | [K476](k/K476.md) |
@@ -663,7 +663,7 @@ Historical October 22 legend (retained):
 | K537 | efs-fuse --stop with a path through a symlink does not find the mount and blames TMPDIR | command refused with a wrong reason; or, under a second mount on the same path, the hidden mount stopped; no loss shown | OPEN | no | [K537](k/K537.md) |
 | K538 | A mount marks a member down that is answering it on open connections, when a new connection to it stays unanswered 5 s | write() or fsync() returns EIO though the member answers | OPEN | no | [K538](k/K538.md) |
 
-Current counts: 68 FIXED / 254 VERIFIED / 18 VERIFY / 19 CLOSED / 9 DECIDED / 170 OPEN (538 rows).
+Current counts: 69 FIXED / 254 VERIFIED / 18 VERIFY / 19 CLOSED / 9 DECIDED / 169 OPEN (538 rows).
 <!-- K-REGISTER:END -->
 
 

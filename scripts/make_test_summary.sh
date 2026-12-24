@@ -111,7 +111,7 @@ import os, re, signal, subprocess, sys, time
 # `host limit` and is counted `HOSTLIMIT n` on line 1. These are the
 # tests' own reason texts. A new entry needs the ledger's standing note first.
 HOST_LIMITS=re.compile(r"valgrind is not installed|valgrind/memcheck\.h is not installed|valgrind missing|"
-                       r"RDMA hardware runs NOTRUN here|is absent \(EFS_CLUSTER_SCRIPTS\)")
+                       r"is absent \(EFS_CLUSTER_SCRIPTS\)")
 lines=open("cmds.txt").read().split("\n"); cmds=[]; cur=""
 for l in lines:
     cur=cur+("\n" if cur else "")+l
