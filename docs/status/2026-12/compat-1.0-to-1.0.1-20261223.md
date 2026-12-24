@@ -390,3 +390,6 @@ id). Each log says which transport came up: for TCP, `transport tcp` in all of t
 - Kept, nothing deleted: run directories `/data1/13/g101p*` on fcstor006, 008, 009 and 010; built trees and
   `gate101/` under `~/orcd/scratch/efs`; `a5dcbd9c-ping` there (a 1 s latency screen on fcstor008 ran before the hold). The
   1.0 tree `d6c2a095ec2a-a5dcbd9c` is the script's default: **keep it**.
+
+Limit of `cell.py`: `lead()` (used by `cell_snap()` alone, which the gate parts 8 and 8b do not run) takes server N for node
+N. Where the members joined in another order it fails; it cannot pass falsely.
