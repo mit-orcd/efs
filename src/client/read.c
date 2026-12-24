@@ -1694,7 +1694,8 @@ struct chunk_get_job {
 };
 
 /* K401: one mapping job outstanding per chunk group for the strided read-ahead. A slot holds the group asked for
- * until its job ends or is dropped; two groups sharing a slot only cost a second job. */
+ * until its job ends or is dropped; two groups sharing a slot only cost a second job. The key keeps the inode's low
+ * 32 bits: of two files that differ only above them, the second waits out the first's job for that group. */
 static uint64_t g_map_asked[64];
 static uint64_t *map_asked_slot(efs_ino_t ino, uint32_t ci, uint64_t *key)
 {
@@ -2000,12 +2001,12 @@ static void *get_job_run(void *arg)
     efs_client_rpc_set_deadline_ms(deadline);
     if (efs_client_rpc_past_deadline())
         job->rc = EFS_ERR_BUSY;
-    else if (job->map_end) {
+    else if (job->map_end)
         job->rc = efs_client_pull_chunks_range(job->ino, job->ci, job->map_end);
-        map_asked_done(job->ino, job->ci);
-    }
     else
         chunk_get_worker(job);
+    if (job->map_end) /* however it ended: a mark left set is a group never asked for again */
+        map_asked_done(job->ino, job->ci);
     efs_client_rpc_set_deadline_ms(previous);
     return NULL;
 }
@@ -2251,8 +2252,10 @@ static int get_pool_try_submit(struct chunk_get_job *job)
 static void read_ahead_group(efs_ino_t ino, uint32_t ci0, uint32_t ci1)
 {
     struct chunk_get_job *job = calloc(1, sizeof(*job));
-    if (!job)
+    if (!job) {
+        map_asked_done(ino, ci0);
         return;
+    }
     job->ino = ino;
     job->ci = ci0;
     job->map_end = ci1;

@@ -29,7 +29,7 @@ ahead = read[read.index('#define EFS_READ_PREFETCH_DEPTH'):read.index('/* A read
 per_open = 'static int seq_note(' in read
 marker = 'static __thread struct efs_read_seq t_seq_local' if per_open else 'static __thread efs_ino_t t_seq_ino;'
 state = read[read.index(marker):read.index('/* End of the mapping refresh')]
-body = (read[read.index('static uint64_t g_map_asked'):read.index('static void map_asked_done(')] + fn('static void map_asked_done(') + fn('static void read_ahead_group(') + ahead + fn('static void maybe_prefetch(') + state + fn('static uint32_t refresh_end(') +
+body = ('#define calloc job_calloc\n' + read[read.index('static uint64_t g_map_asked'):read.index('static void map_asked_done(')] + fn('static void map_asked_done(') + fn('static void read_ahead_group(') + ahead + fn('static void maybe_prefetch(') + state + fn('static uint32_t refresh_end(') +
         fn('static int read_round_check(') + refs + fn('static int client_read_run(') +
         read[read.index('static int shared_maps('):read.index('#define READ_SNAPSHOT_ROUNDS')] + wrap +
         fn('int efs_client_read_open('))
@@ -119,6 +119,8 @@ static int fetch_mapping(efs_ino_t i,uint32_t c,uint8_t*p,uint32_t n,const struc
 {(void)i;(void)c;(void)p;(void)n;(void)m;(void)pub;return EFS_OK;}
 static int take(uint32_t ci){if(cached[ci])return 0;cached[ci]=1;fetched++;return 1;}
 /* A mapping-only job runs off the read path: its mappings are there afterwards, and nobody waited for it. */
+static int no_job; /* no memory for a job */
+static void*job_calloc(size_t n,size_t m){return no_job?NULL:calloc(n,m);}
 static void map_asked_done(efs_ino_t,uint32_t);
 static int get_pool_try_submit(struct chunk_get_job*j){
  if(j->map_end){uint32_t g=j->ci/EFS_CHUNK_GROUP_SIZE;map_jobs++;
@@ -291,6 +293,24 @@ static void stride_unanswered(void){
  char want[80];snprintf(want,sizeof(want),"%lu jobs, at most %u unanswered for one group",map_jobs,most_waiting);
  verdict("stride of 40, a leader that does not answer",256,most_waiting<=1,want);
 }
+/* No memory for the mapping job: the group is asked for again once there is. */
+static void stride_no_job(void){
+ fresh(1u<<20);unmapped=1;memset(known,0,sizeof(known));map_jobs=0;no_job=1;
+ for(unsigned i=0;i<8;i++)do_read(0,(uint64_t)i*40*CS,CS);
+ no_job=0;unsigned long before=demand;
+ for(unsigned i=8;i<10;i++)do_read(0,(uint64_t)i*40*CS,CS);
+ before=demand;
+ for(unsigned i=10;i<64;i++)do_read(0,(uint64_t)i*40*CS,CS);
+ unmapped=0;
+ char want[64];snprintf(want,sizeof(want),"%lu jobs, %lu waits after memory returned",map_jobs,demand-before);
+ verdict("stride of 40, no job to be had at first",64,map_jobs>0&&demand-before<=4,want);
+}
+/* The next read of a stride lies past the end of the file: nothing is asked for there, and it ends. */
+static void stride_past_end(void){
+ fresh(1000);
+ for(unsigned i=0;i<4;i++)do_read(0,(uint64_t)i*300*CS,CS);
+ verdict("stride whose next read is past the end",4,fetched<=20&&demand<=4,"at most the 4 read and 16 ahead of the first");
+}
 /* A stride must not carry into the next request of the thread: another open file read in order. */
 static void stride_then_other_file(void){
  fresh(1u<<20);
@@ -395,7 +415,7 @@ int main(void){
   for(int i=0;i<4;i++)strided(k[i],t[i]);
   {static const unsigned long t20[2]={4352,256};strided(20,t20);}}
  two_strided();strided_unmapped();after_random();nine_uneven();
- stride_slow_leader();stride_unanswered();stride_then_other_file();
+ stride_slow_leader();stride_unanswered();stride_no_job();stride_past_end();stride_then_other_file();
  limit_row("256 KiB every 24 chunks",2*CS,24*CS,0,0,128,128);
  byte_stride("128 KiB every 12 chunks and a half",CS,12*CS+CS/2,256,8,448);
  byte_stride("64 KiB every 96 KiB, under one chunk",CS/2,3*CS/4,256,8,256);
