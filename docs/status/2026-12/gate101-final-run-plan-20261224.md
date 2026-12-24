@@ -11,7 +11,7 @@ fstor007.
 | Open | What ends it |
 |---|---|
 | part 6b has no result at today's scripts: `e8898b7b5c/p6b/115007`, fcstor006, running | its `RESULT` line |
-| 7c and part 5 at the head | 7c at `177b41f64a` has a result (below); part 5 at `177b41f64a` is running |
+| 7c and part 5 at the head | both have a whole trial at `177b41f64a` (below); the final run repeats them at `H` |
 | part 9 has no whole trial of a landed script (its 05:59 pass was built from the unmerged `ea3e51233f`) | a whole trial of the repair `claude/gate101-p9-build-id` (`9b303916ce`, running), then its landing |
 | 7b, 7d, 7f: their trials do not stand at their own heads (`p7_judge.py` changed, table below) | a whole trial of each, ordered from the part-7 session |
 | 1b, 1c, 8b, 10a: whole trial owed (table below) | each whole with its own script, after part 1's result |
@@ -32,7 +32,7 @@ characters; 7e is on efs4 under `/data1/efs/runs/`). `†`: the trial is named *
 | 2 | `815a4bc7ca` | fcstor005 | `p2/104518` | passed 11:01 | `VERDICT: PASS (183 run, 0 failed, 844s)` |
 | 3 | `815a4bc7ca` | fcstor005 | `p3/110247` | passed 11:32, allowed `tsan_tsd_destructor` NOTRUN | `p3: 175 passed, 1 NOTRUN by the committed list` (176 expected) |
 | 4 † | `5ae80a0403` | node9901 | `p4/100153` | passed 11:20 | `gates selected 28, passed 28, failed 0, NOTRUN 0` |
-| 5 | `5ae80a0403` | node9901 | `p5/084125` | passed 10:01; a trial at `177b41f64a` is running (the lead) | `gates selected 29, passed 29, failed 0, NOTRUN 0` |
+| 5 | `177b41f64a` | node9901 | `p5/112558` | passed 12:45; the one SKIP is `posix-extras` `mmap_write_read` (the tech lead) | `gates selected 29, passed 29, failed 0, NOTRUN 0` |
 | 6a | `177b41f64a` | node9900 | `p6a/111440` | passed 11:16 | `k22-leader-admission: reps asked 3, passed 3` |
 | 6b | `5a0d77ece3` | fcstor004 | `p6b/054328` | passed 07:31 (107 min) | `k22-snapshot-import-1gib: reps asked 1, passed 1` |
 | 6c | `177b41f64a` | node9900 | `p6c/112444` | passed 11:43 | `K106: runs asked 30, ran 30, passed 30` |
@@ -109,7 +109,7 @@ builds it.
 | 1c | `68decf2c21` 12:25 | `a0512862ad` 05:50 | OLDER: `Makefile`, `common.sh`, `p1c.sh`, `qualify.py`, `k31_rdma_mount_cell.py`, `test_k106_accept_starved.py`, `test_k473_read_path.py`, `test_qualify_rdma_live.py`. Can alter: `scripts/qualify.py`, `test_qualify_rdma_live.py` (the K31 one-host form), `test_k473_read_path.py` | **owed** | only on its own new run directory | yes, as every run does |
 | 2, 3 | `68decf2c21` 12:25 | `815a4bc7ca` 10:45, 11:02 | 2: OLDER: `Makefile`, `common.sh`, `p2.sh`. 3: OLDER: `Makefile`, `common.sh`, `p3.sh`. Can alter: the build only: two more programs under each sanitizer; the mount-root line was already in both `run.sh` | no (`--small` at `656a9a2849` built both programs: `p2/122848` on fcstor004, `p3/122841` on node9900) | only on its own new run directory | yes, as every run does |
 | 4 | `68decf2c21` 12:25 | `5ae80a0403` 10:01 | OLDER: `Makefile`, `common.sh`, `p4.sh`. Can alter: none | not for files; one is ordered on fcstor003 | only on its own new run directory | yes, as every run does |
-| 5 | `68decf2c21` 12:25 | `5ae80a0403` 08:41 (a later trial at `177b41f64a` has no result yet) | OLDER: `Makefile`, `common.sh`, `p5.sh`. Can alter: none | no | only on its own new run directory | yes, as every run does |
+| 5 | `68decf2c21` 12:25 | `177b41f64a` 11:26 | OLDER: `Makefile`, `common.sh`, `p5.sh`. Can alter: none | no | only on its own new run directory | yes, as every run does |
 | 6a, 6c, 6e | `68decf2c21` 12:25 | `177b41f64a` 11:14, 11:24, 11:18 | 6a: OLDER: `Makefile`, `common.sh`, `p6a.sh`. 6c, 6e: OLDER: `Makefile`, `common.sh`. Can alter: none | no | only on its own new run directory | yes, as every run does |
 | 6b | `68decf2c21` 12:25 | `5a0d77ece3` 05:43; `e8898b7b5c` 11:50 running | OLDER: `Makefile`, `common.sh`, `p6b.sh`, `k33_daemons.py`. Can alter: against `5a0d77ece3`: mounts move to `/tmp/efs/mounts` on a numbered slot, `k33_daemons.py`; against `e8898b7b5c`: none (`Makefile` adds two programs 6b does not build; `common.sh` and `p6b.sh` add the start check of the deeper socket path) | no if `e8898b7b5c` passes | only on its own new run directory | yes, as every run does |
 | 6d | `68decf2c21` 12:25 | `177b41f64a` 11:45 (launched with `p6d.sh` of `b251880880`) | OLDER: `Makefile`, `common.sh`, `p6d.sh`. Can alter: none | no | only on its own new run directory | yes, as every run does |
