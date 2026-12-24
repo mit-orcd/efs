@@ -83,6 +83,9 @@ Alpha scope (user, Dec 19): the POSIX suites and the tests that qualify each fix
     runs once more and must be green; two reds, or any other red, fail the part.
   - A second shape was seen once (K480's tree, ThreadSanitizer, fstor007): no silent dial, `node-waiter-cut` marks members 3, 1 and 2 within
     1.4 s, `fsync()` EIO at 30.3 s. It is **not** K538 by its lines and fails the part, until a unit shows that the cause is the same.
+  - **Dec 24, wave 1952: this rule is on hold.** The repair does not clear the entry: plain, on node9901, 1 red of 20 without it and 1 of 20 with it, and the red with it has another shape
+    (one unanswered dial, no down mark, a LOOKUP or REPORT without an answer for 30 s). Two causes at least stand behind the one assertion. The reds of 1.0 and of devel are being
+    sorted by shape on one host; the new rule names each allowed shape by its lines and shows it on 1.0, before parts 2 and 3 run on the release head. Until then a red of this entry fails the part.
   - Owed before the 40 start: the exact lines as a build without trace prints them. Without them this red is not a named one.
 - `k171_progress` under AddressSanitizer was the test's fault (it needed two writers to meet by chance); repaired on devel since wave 1877.
 - A red of `tests/test_put_retry_budget.py` without an assert line and with a run time near 5 s is its harness's limit (a whole run takes about 4 s on the Mac): run it alone again. The limit is not raised; a shorter sweep is 1.2.
