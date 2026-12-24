@@ -47,8 +47,8 @@ Found: 160 diagnostic keys in 400 (key, function) rows, 38 error codes; 494 `fpr
 | -34 | `EFS_ERR_NOTDIR` | ENOTDIR: the name is not a directory and the call needs one |
 | -35 | `EFS_ERR_REPORT_ABORTED` | the REPORT's publication id is aborted: send the records under a new id |
 | -36 | `EFS_ERR_DELEGATION` | file publication was admitted under a surrendered cache grant |
-| -37 | `EFS_ERR_STORE` | this member's KV store holds a block it cannot read; never a command's verdict |
 | -37 | `EFS_ERR_FOREIGN` | K398: the member answered as another cluster than the mounted one |
+| -38 | `EFS_ERR_STORE` | this member's KV store holds a block it cannot read; never a command's verdict |
 
 ## Diagnostic keys
 

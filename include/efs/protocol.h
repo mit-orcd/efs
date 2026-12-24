@@ -823,7 +823,6 @@ struct efs_raft_group_status {
     uint8_t young;   /* K475: the leader began under 2 s ago: an unanswered voter is not yet known */
     uint8_t halted;  /* K507: apply halted on this member: 1 unreadable KV block, 2 any other cause */
     uint8_t pad2[1];
-    uint8_t pad2[2];
     uint64_t term;
     uint64_t commit_index;
     uint64_t applied_index;
