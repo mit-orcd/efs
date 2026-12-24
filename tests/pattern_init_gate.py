@@ -34,6 +34,10 @@ ROOT = Path(__file__).resolve().parents[1]
 FLAG = '-ftrivial-auto-var-init=pattern'
 GCC14 = os.environ.get('EFS_PI_GCC14', '/opt/rh/gcc-toolset-14/root/usr/bin')
 DAEMONS = ('efsd', 'efs-fuse', 'efs-mgmt', 'tests/faults/efsd', 'tests/nodirect_fs')
+# Tests of the build itself, which the shim and the flag change; named, never silently left out.
+NOT_HERE = {'test_build_libfuse.py': 'checks the build commands, which the shim changes',
+            'test_harness_build.py': 'checks the build commands, which the shim changes',
+            'test_txn_stack_frames.py': 'a stack frame limit; the flag changes frame sizes'}
 COMMAND = re.compile(r'^(?:\w+=\S* )*(?:timeout \S+ )?(?:(?:python3|bash) (?:-\S+ )*(?:tests|scripts)/|\./tests/)')
 
 
@@ -62,6 +66,9 @@ def mounted_here():
 
 
 def run_one(index, command, env, out, timeout):
+    why = next((w for t, w in NOT_HERE.items() if t in command), None)
+    if why:
+        return 'NOTRUN', why
     log = out / ('%d.compile' % index)
     log.write_text('')
     with open(out / ('%d.out' % index), 'w+', errors='replace') as fh:
@@ -85,7 +92,8 @@ def run_one(index, command, env, out, timeout):
     if started:
         return 'NOTRUN', 'starts ' + ' '.join(started)
     if 'BUILDFAIL' in notes:
-        return 'NOTRUN', 'cannot build: ' + next((l for l in text.splitlines() if 'error' in l), '')[:160]
+        error = next((l for l in text.splitlines() if 'error' in l), text.strip().rsplit('\n', 1)[-1])
+        return 'NOTRUN', 'cannot build: ' + error[:160]
     last = text.strip().splitlines()[-1][:160] if text.strip() else ''
     if rc in (0, 77):
         return 'NOTRUN', last
@@ -128,10 +136,11 @@ def main():
     if lib.returncode:
         print('pattern-init gate: FAIL, libefs.a does not build (%s)' % (out / 'build.log'))
         return 1
-    units = make('-k', '-j%d' % args.jobs, 'CC=' + str(out / 'shim/cc'), *bins)
+    bins = sorted(set(bins).union(*(re.findall(r'\./(tests/[\w/]+)', c) for c in commands)))
+    units = make('-k', '-j%d' % args.jobs, 'CC=' + str(out / 'shim/cc'), *bins, 'decoder-bins', 'efs-kv-bench')
     (out / 'build.log').write_text(lib.stdout + lib.stderr + units.stdout + units.stderr)
     for d in DAEMONS:
-        script(ROOT / d, 'echo "DAEMON %s" >> "${EFS_PI_LOG:-/dev/null}"\nexit 127\n' % d)
+        script(ROOT / d, 'echo "DAEMON %s" >> "${EFS_PI_LOG:-%s}"\nexit 127\n' % (d, out / 'unattributed'))
 
     seen, done = set(), threading.Event()
 
@@ -142,6 +151,16 @@ def main():
     threading.Thread(target=watch, daemon=True).start()
     with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
         results = list(pool.map(lambda ic: run_one(ic[0], ic[1], env, out, args.timeout), enumerate(commands, 1)))
+    # A test that empties the environment hides which unit started the stand-in: each FAIL runs again alone.
+    unattributed = out / 'unattributed'
+    for i, (verdict, why) in enumerate(results):
+        if verdict != 'FAIL':
+            continue
+        unattributed.write_text('')
+        again = run_one(i + 1, commands[i], env, out, args.timeout)
+        started = sorted(set(re.findall(r'^DAEMON (\S+)', unattributed.read_text(), re.M)))
+        if started and again[0] != 'PASS':
+            results[i] = 'NOTRUN', 'starts ' + ' '.join(started)
     done.set()
     count = {v: 0 for v in ('PASS', 'FAIL', 'NOTRUN')}
     for i, (c, (verdict, why)) in enumerate(zip(commands, results), 1):
