@@ -23,7 +23,7 @@ static uint64_t put_over(uint64_t gen) {
     (void)dcache_snapshot_done_locked(e);
     return seq;
 }
-/* A: w0, uploaded, its record sent; w1 far away, uploaded. first: the first record is answered stored (1) or not
+/* A: w0, uploaded; w1 far away, uploaded. first: the first record is answered stored (1) or not
  * stored at all (0). b: the other mount then stores 'B' at w0. The second record is refused and the replay runs.
  * 1: the row is wrong. */
 static int later(int first, int b) {
@@ -40,8 +40,6 @@ static int later(int first, int b) {
     static uint8_t a_img[CS];
     memcpy(a_img, sent, CS);
     uint64_t a_seq = put_over(101);
-    struct efs_chunk_rec r = { .ino = 7, .chunk_index = 0, .chunk_generation = 101, .base_gen = 3 };
-    dcache_cycle_sent(&r, a_seq);
     part_write(100000, 'w');
     flush_part(0);
     (void)put_over(102);
