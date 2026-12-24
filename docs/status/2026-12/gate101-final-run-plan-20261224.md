@@ -238,8 +238,16 @@ Before any part starts: every branch or sha a row of `part7-rows.tsv` names is i
    mount on fcstor005). That is what the owed trial is for.
 3. At `H` the start check measures the cells' deeper TMPDIR for 6b (105 of 107 bytes), 5 (103) and 6a (107, margin 0)
    for the first time by the script itself: it came with `9fb4f6b8eb` (12:00), and those trials started earlier (6b 11:50,
-   5 11:25, 6a 11:14; their commits have no `GATE_DEEPEST`). The figures are this page's author's, computed by the
-   script's formula (store path + `GATE_DEEPEST` + 34). Part 4's `p4/131140` (103, started 13:11 from a tree with the
+   5 11:25, 6a 11:14; their commits have no `GATE_DEEPEST`). The figures are
+   printed by the script's own check, called alone (`bash -c '. scripts/evidence/gate101/common.sh; gate_sun_check <path>'`
+   at devel `9a7c37b3e9`; the path is the host's store root, a run name with a six-digit run id, and the part's
+   `GATE_DEEPEST`; nothing was created):
+   ```
+   sun_path check ok: control socket path 107 bytes (limit 107), TMPDIR /data1/efs/runs/gp6a-abcdef-123456/tmp/efs-x6-k22-leader-admission-XXXXXX
+   sun_path check ok: control socket path 105 bytes (limit 107), TMPDIR /data1/09/gp6b-abcdef-123456/tmp/efs-x6-k22-snapshot-import-1gib-XXXXXX
+   sun_path check ok: control socket path 103 bytes (limit 107), TMPDIR /data1/efs/runs/gp5-abcdef-123456/q3r/w/live/o/k269-getattr-reuse/run
+   ```
+   Part 4's `p4/131140` (103, started 13:11 from a tree with the
    line) took that form, inferred from its commit: the check's printout stays on the launcher. 10c's line came with the
    same commit; 10c has no row on this page.
 
