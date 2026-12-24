@@ -1308,6 +1308,21 @@ failed:
     return -1;
 }
 
+/* K387's start rule: a mount has started only with a connection to every member that is not down. 0, or -1 with
+ * the member named. */
+static int boot_hold_members(void)
+{
+    efs_net_set_deadline_ms((uint64_t)g_boot_deadline_ms);
+    efs_node_id_t unheld = efs_client_hold_members((uint64_t)(g_boot_deadline_ms - EFS_BOOT_MARGIN_MS));
+    efs_net_set_deadline_ms(0);
+    if (!unheld)
+        return 0;
+    fprintf(stderr, "efs-fuse: node %u is at its connection limit or restarting: no connection to it within "
+            "the start bound. Try the mount again later.\n", unheld);
+    fflush(stderr);
+    return -1;
+}
+
 static int efs_fuse_main_mt(int argc, char *argv[], const char **nodes, uint32_t node_count)
 {
     struct fuse_args args = FUSE_ARGS_INIT(argc, argv);
@@ -1402,21 +1417,24 @@ static int efs_fuse_main_mt(int argc, char *argv[], const char **nodes, uint32_t
         ret = 1;
         goto out;
     }
-    {
-        /* K387's start rule: a mount has started only with a connection to every member that is not down.
-         * K484: before the session, whose few tries end long before the start bound if a full member leads its group. */
-        efs_net_set_deadline_ms((uint64_t)g_boot_deadline_ms);
-        efs_node_id_t unheld = efs_client_hold_members((uint64_t)(g_boot_deadline_ms - EFS_BOOT_MARGIN_MS));
-        efs_net_set_deadline_ms(0);
-        if (unheld) {
-            fprintf(stderr, "efs-fuse: node %u is at its connection limit or restarting: no connection to it within "
-                    "the start bound. Try the mount again later.\n", unheld);
-            fflush(stderr);
+    /* K484: a session start is a few tries (about 4 s), and a member at its connection limit that leads the owner's
+     * group answers none. NET only means no answer (refused, reset, closed, timed out): hold the members, which
+     * waits inside the start bound and names one that stays full, then ask again while a try as long as the last fits.
+     * Every other verdict, and a mount fenced by another cluster, ends here at once. */
+    int session_rc;
+    for (;;) {
+        long long t0 = boot_now_ms();
+        session_rc = efs_client_session_start();
+        long long took = boot_now_ms() - t0;
+        if (session_rc != EFS_ERR_NET || efs_client_session_fenced())
+            break;
+        if (boot_hold_members()) {
             ret = 1;
             goto out;
         }
+        if (boot_now_ms() + took >= g_boot_deadline_ms - EFS_BOOT_MARGIN_MS)
+            break;
     }
-    int session_rc = efs_client_session_start();
     if (session_rc != EFS_OK) {
         fprintf(stderr, "Could not establish the mount session (%s).", efs_strerror(session_rc));
         /* K449: name the members that gave no answer; the errno alone tells a user nothing to do. */
@@ -1434,6 +1452,10 @@ static int efs_fuse_main_mt(int argc, char *argv[], const char **nodes, uint32_t
         for (unsigned i = 0; i < EFS_OPID_UUID_LEN; i++)
             snprintf(hex + 2 * i, 3, "%02x", g_client.opid_uuid[i]);
         printf("session uuid=%s epoch=%u\n", hex, g_client.opid_epoch);
+    }
+    if (boot_hold_members()) {
+        ret = 1;
+        goto out;
     }
     fflush(stdout);
 

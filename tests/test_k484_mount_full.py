@@ -13,6 +13,7 @@ member at its limit does. Cases (arguments; default all, one cluster):
   hold        the member that leads every group closes every dial after the protocol check's: the background mount waits
               its start bound, then fails naming that member
   hold-other  the same member closes, but leads no group: the same result
+  hold-recovers  the leading member closes for 10 s and then takes dials again: the mount comes up
   full-daemon  full, without -f: the mount's own message, not the parent's "did not start serving"
 
 Skipped (NOTRUN, exit 0) without /dev/fuse, fusermount3 or efs-fuse.
@@ -140,7 +141,7 @@ def case(name, work, proxies, env, c):
     for x in proxies:
         x.reset()
     if name.startswith('hold'):
-        print(f'{name}: leaders before the mount {lead_on(c, 3 if name == "hold" else 1)}', flush=True)
+        print(f'{name}: leaders before the mount {lead_on(c, 1 if name == "hold-other" else 3)}', flush=True)
     if name == 'discovery':
         proxies[0].closes = (1,)
     elif name == 'declare':   # the first front's first dial is discovery: close the check's dial of every member
@@ -150,6 +151,9 @@ def case(name, work, proxies, env, c):
             x.full = True
     elif name.startswith('hold'):
         proxies[2].closes = range(2, 1 << 30)
+    back = threading.Timer(10, setattr, (proxies[2], 'closes', ())) if name == 'hold-recovers' else None
+    if back:
+        back.start()
     t0 = time.monotonic()
     p, mnt, text = start(work, name, [f'127.0.0.1:{proxies[0].port}'], env, foreground=name not in ('hold', 'hold-other', 'full-daemon'))
     try:
@@ -160,7 +164,7 @@ def case(name, work, proxies, env, c):
         last = [line for line in text().splitlines() if line.strip()][-1:]
         print(f'{name}: up={up} in {took} s exit={rc} held per member={held} closed={[x.closed for x in proxies]} '
               f'last line: {last}', flush=True)
-        if name.startswith(('hold', 'full')):
+        if name.startswith('full') or name in ('hold', 'hold-other'):
             said = [line for line in text().splitlines() if 'connection limit' in line]
             print(f'{name}: exit={rc} message={said}', flush=True)
             assert not up and rc not in (None, 0), 'a mount with a member closing every dial did not fail'
@@ -173,6 +177,8 @@ def case(name, work, proxies, env, c):
                 assert took >= 30, f'gave up after {took} s, inside the start bound'
             return
         assert up, f'the mount did not come up: {last}'
+        if back:
+            assert took >= 10, f'up after {took} s, while the member was still closing'
         if name == 'late':
             for x in proxies:
                 x.full = True
@@ -192,6 +198,8 @@ def case(name, work, proxies, env, c):
             assert all(held), f'the started mount holds no connection to a member: {held}'
             assert (mnt / 'late').read_bytes() == data
     finally:
+        if back:
+            back.cancel()
         for x in proxies:
             x.reset()
         stop_mount(p, mnt, text)
@@ -203,7 +211,7 @@ def main():
     if not fuse_ok():
         print('NOTRUN (FUSE unavailable)')
         return 0
-    cases = sys.argv[1:] or ['discovery', 'declare', 'full', 'full-daemon', 'hold', 'hold-other', 'late']
+    cases = sys.argv[1:] or ['discovery', 'declare', 'full', 'full-daemon', 'hold', 'hold-other', 'hold-recovers', 'late']
     env = {k: v for k, v in os.environ.items() if not k.startswith(('EFS_FAULT_', 'EFS_TEST_'))}
     env['EFS_TRANSPORT'] = 'tcp'   # the proxy carries the data
     failed = []
