@@ -1,17 +1,17 @@
 # 1.0.1: known reds and NOTRUN at `claude/final-join-pair` `cfae126f87` (Dec 23)
 
-Read from the gates' pages, rows and test sources; nothing run for this page. For the
+Read from the gates' pages, rows and test sources; the full sanitizer lists and `test-long` were run for this page. For the
 [freeze page](alpha-1.0.1-freeze-20261223.md)'s rule that every red and NOTRUN is named before the gate starts.
 A red that is not on this page, or has a different text or cause, is new: stop and give it a row.
 
 ## What has been run at this head
 
 - `make -i test`: 904 commands, no ignored line, exit 0 (K497's session).
-- The full ASan and TSan lists were not run on `cfae126f87`. The K465/K470 pair's two run on `200da8c1cf`, which is
-  **not** the same `src`: it lacks K497 (`client_internal.h`, `inode_rpc.c`, `node_cache.c`). K497's gate ran the entries
-  that read those files, by name, on the join. Pair, `200da8c1cf`: ASan 160 run, 0 failed; TSan 152 run, 150 pass,
-  `tsan_tsd_destructor` NOTRUN, `d4_progress` 1 report. Full lists on `cfae126f87` itself (fstor007): ASan 160 run, 0 failed; TSan 152
-  run, 151 pass, `tsan_tsd_destructor` NOTRUN; `d4_progress` and `k106_accept_starved` passed in both.
+- The full ASan and TSan lists on `cfae126f87` itself (fstor007, logs `~/orcd/scratch/efs/tl101/asan.log` and
+  `tsan.log`): ASan 160 run, 0 failed; TSan 152 run, 151 pass, `tsan_tsd_destructor` NOTRUN. `d4_progress` and
+  `k106_accept_starved` passed in that run; they stay listed below because they are intermittent.
+- The K465/K470 pair's own lists on `200da8c1cf`, without K497: ASan 160 run, 0 failed; TSan 152 run, 150 pass,
+  `tsan_tsd_destructor` NOTRUN, `d4_progress` 1 report.
 - `tests/test_k518_lock_window.py` is in no sanitizer list and starts threads: run by hand under TSan on a copy of
   `cfae126f87` (fcstor006, x86_64), pass, 0 reports.
 - `make test-long` on `cfae126f87`, node9900, 8 jobs (`scripts/make_test_summary.sh`, which runs each command of the
