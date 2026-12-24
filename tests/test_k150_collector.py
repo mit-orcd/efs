@@ -85,6 +85,8 @@ static void wait_n(int want) {
 }
 /* "nothing more happens": a few quiet windows (10 ms each) and a retry minimum (50 ms) long */
 static void settle(void) { usleep(120 * 1000); }
+/* later writes take the lock their reader holds */
+#define SET(mu, x, v) do { pthread_mutex_lock(&mu); (x) = (v); pthread_mutex_unlock(&mu); } while (0)
 int main(void) {
     assert(collect_next_delay(50) == 100 && collect_next_delay(100) == 120 && collect_next_delay(120) == 120); /* 200 would overshoot */
     g_client.session_started = 1;
@@ -99,17 +101,17 @@ int main(void) {
     edge(); settle();
     assert(n() == 1);                       /* the ack did not move: nothing to do */
     /* a skip answers the sweep: done follows the ack, no timer */
-    next_skipped = 3; g_client.opid_next = 21;
+    SET(smu, next_skipped, 3); SET(opid_mu, g_client.opid_next, 21);
     edge(); wait_n(2);
     assert(last_op == 20 && last_wait == 0);
     settle(); assert(n() == 2);
     edge(); settle(); assert(n() == 2);
     /* an apply-level refusal is the same */
-    next_skipped = 0; next_rc = EFS_ERR_PROTO; g_client.opid_next = 31;
+    SET(smu, next_skipped, 0); SET(smu, next_rc, EFS_ERR_PROTO); SET(opid_mu, g_client.opid_next, 31);
     edge(); wait_n(3);
     settle(); assert(n() == 3);
     /* a transport failure repeats on the doubling timer; every gap is at least the delay */
-    next_rc = EFS_ERR_NOT_PRIMARY; g_client.opid_next = 41;
+    SET(smu, next_rc, EFS_ERR_NOT_PRIMARY); SET(opid_mu, g_client.opid_next, 41);
     edge(); wait_n(4);
     uint64_t t4 = at[3];
     /* an idle edge in the middle of the pending retry must not bring it forward */
@@ -119,15 +121,15 @@ int main(void) {
     assert(at[4] - t4 >= 50);               /* 50 ms retry, not the 10 ms quiet window */
     wait_n(6); assert(at[5] - at[4] >= 100);
     wait_n(7); assert(at[6] - at[5] >= 120); /* 120 ms cap: the doubling (200) is clamped */
-    next_rc = EFS_OK;                       /* the leader is back: the next retry answers and ends the series */
+    SET(smu, next_rc, EFS_OK);                       /* the leader is back: the next retry answers and ends the series */
     wait_n(8);
     int after = n();
     settle(); assert(n() == after);
     /* an op in flight: the op space has no ack, the wait space (unchanged) none either, so nothing runs */
-    g_client.opid_next = 51; g_client.opid_inflight[1] = 50;
+    SET(opid_mu, g_client.opid_next, 51); SET(opid_mu, g_client.opid_inflight[1], 50);
     edge(); settle();
     assert(n() == after);
-    g_client.opid_inflight[1] = 0;          /* it ends: the idle edge sweeps ack 50 */
+    SET(opid_mu, g_client.opid_inflight[1], 0);          /* it ends: the idle edge sweeps ack 50 */
     edge(); wait_n(after + 1);
     assert(last_op == 50);
     efs_client_receipt_collector_stop();
