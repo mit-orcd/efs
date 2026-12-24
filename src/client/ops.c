@@ -398,8 +398,9 @@ static uint64_t apply_chunk_recs(efs_ino_t lock_ino, const struct efs_chunk_rec 
         }
         (void)efs_export_set_chunk_snap(&g_client.export, recs[i].ino,
                                         recs[i].chunk_index, snap);
-        (void)efs_export_set_chunk_own(&g_client.export, recs[i].ino, recs[i].chunk_index,
-                                       have ? 0 : floor, 0);
+        /* K560: the row keeps its request's number, so a reply sent earlier and answered later is refused above.
+         * A GETCHUNKS answer follows a ReadIndex: a later-sent one is never the older state. */
+        (void)efs_export_set_chunk_own(&g_client.export, recs[i].ino, recs[i].chunk_index, asked, 0);
         if (!same)
             efs_rdcache_invalidate(recs[i].ino, recs[i].chunk_index);
         efs_client_stage_touch(recs[i].ino);
