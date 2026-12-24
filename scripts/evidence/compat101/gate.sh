@@ -6,7 +6,7 @@
 #   env: CELL_MOUNT (fcstor006), CELL_SERVERS ("fcstor008 fcstor009 fcstor010"), CELL_SLOT (13, a data slot this run may
 #        use on all four hosts), CELL_TRANSPORT=tcp|rdma (rdma only with CELL_RDMA_OK=1, on Mike's word),
 #        CELL_OLD_TREE (built 1.0 tree on the shared disk), CELL_NET_DEV (the server hosts' device for that transport)
-# It starts and returns, so exit 0 means STARTED, not passed; the result is the one line "RESULT p8|p9 COMMIT passed|failed" in result.txt, whose path it prints.
+# It starts and returns, so exit 0 means STARTED, not passed; the result is the one line "RESULT p8|p8b COMMIT passed|failed" in result.txt, whose path it prints.
 # Limits: written for the fcstor layout (/data1/NN slots, mounts under /tmp/efs/mounts, ens10f0np0 and ibs1f0); parts 8
 # and 9 use the same ports, so do not run both on the same hosts at once. The 1.0 tree default is a kept build: do not remove it.
 # Steps and checks are cell.py's; each ends "STEP name PASS|FAIL".
@@ -36,6 +36,7 @@ bash "$coord/send-src.sh" "$full"
 for h in "$mnt" "${srv[@]}"; do    # the holds first: nothing touches a host before all four are granted
   bash "$coord/checkout.sh" "$CLAUDE_CODE_HOST_SESSION_ID" "gate101 p$part" "1.0/1.0.1 on separate hosts, $tr, $c" "$h" cluster >/dev/null
 done
+name=$part; [ "$part" != 9 ] || name=8b   # the gate table calls the take-over 8b; its part 9 is K475's cell
 run="g101p$part-${c:0:8}-$(date +%H%M%S)"
 D="/home/erbmi1/orcd/scratch/efs/gate101/$c/p$part/$run"
 addrs=$(for h in "${srv[@]}"; do "$O" "$h" "ip -4 -o addr show dev $dev | awk '{split(\$4,a,\"/\"); print a[1]; exit}'"; done | paste -sd, -)
@@ -49,7 +50,7 @@ done
 "$O" "$mnt" "cat > $D/run.sh" <<EOF2
 #!/bin/bash
 $env
-result() { echo "RESULT p$part $c \$1 (\$(date +%H:%M)) log $D" | tee -a $D/result.txt; touch $D/rpc/done; }
+result() { echo "RESULT p$name $c \$1 (\$(date +%H:%M)) log $D" | tee -a $D/result.txt; touch $D/rpc/done; }
 T=\$HOME/orcd/scratch/efs/$c-$run
 (
   echo "gate101 p$part tests commit $c; servers ${srv[*]} ($addrs), mount $mnt, $tr, 1.0 tree $old"
