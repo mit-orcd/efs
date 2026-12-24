@@ -308,6 +308,7 @@ struct host_group {
      * is set again at startup when the mark is found. import_failed hands a
      * failure to the pump once (log, resync request if dirty). */
     int import_dirty;
+    int rebuild_named;
     uint64_t import_marked_gen; /* import_gen whose first batch found the mark synced */
     int import_settle;       /* snap_mu: a finished import awaits its install check */
     uint64_t import_settle_incl;
@@ -4688,6 +4689,7 @@ static int snap_import_mark_clear(struct efs_raft_host *h, struct host_group *g)
         rc = EFS_OK;    /* already gone: cleared */
     if (rc == EFS_OK)
         __atomic_store_n(&g->import_dirty, 0, __ATOMIC_RELEASE);
+        g->rebuild_named = 0;
     return rc;
 }
 
@@ -4998,8 +5000,14 @@ static int snap_import_failed(struct efs_raft_host *h, struct host_group *g)
     dirty = __atomic_load_n(&g->import_dirty, __ATOMIC_ACQUIRE);
     pthread_mutex_unlock(&h->snap_mu);
     efs_telemetry_log(0, "raft-snap: import failed group=%u incl=%llu rc=%d: "
-            "%s; if it keeps failing, stop this member and run efsd --rebuild-kv STORAGE\n", g->group,
-            (unsigned long long)incl, rc, dirty ? "store changed, waiting for an image" : "cleared");
+            "%s\n", g->group, (unsigned long long)incl, rc, dirty ?
+            "store changed, waiting for an image" : "cleared");
+    /* K548: once, until an image installs: the command for a store that cannot take one. */
+    if (!g->rebuild_named) {
+        g->rebuild_named = 1;
+        efs_telemetry_log(0, "raft-snap: group=%u if imports keep failing, stop this member and run "
+                "efsd --rebuild-kv STORAGE\n", g->group);
+    }
     /* Untouched store: the member is an ordinary follower again and the
      * leader's snapshot mode or log catches it up. A resync would make it
      * reject every AppendEntries and not campaign. */

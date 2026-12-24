@@ -1,4 +1,4 @@
-# K548: resync merges through the damaged store's own reads; a rebuild design (not built)
+# K548: resync merges through the damaged store's own reads; `efsd --rebuild-kv` replaces it
 
 For [K548](../k/K548.md), bucket 1.0.2. Verdict: **defect shown** (FAIL) on the Mac, by the red unit
 `tests/test_k548_resync.c` (build line in its header): a planted store whose point lookups hide 300 rows that
@@ -9,6 +9,31 @@ product-damaged store was measured before on three members: 242 of 242 hidden ro
 that had come back; what stays is the hidden rows, and everything when a block stays unreadable. The unit shows
 the import's defect and exports with `efs_kv_group_export` (the server flushes and uses a view export); the design
 below leaves the import alone, so the unit stays red under it.
+
+## Built (Dec 24, after fable's go; branch claude/k548-resync-replace, not merged)
+
+`efsd --rebuild-kv STORAGE` (`--meta-storage` as for a start; no `ROOT` arguments, only `mdraft` is read). The code is
+`src/server/kv_rebuild.c`, not beside the marks in `raft_host.c`, so that its units run without the host; the mark key
+moved to `kv_rebuild.h` for both. Order and cuts are the ones below, with two refusals more than the design had: a
+store without `mdraft/kv` (move it back first) and any `kv.damaged` without the marker.
+
+- **Running member (fable's condition 5):** the command takes `flock(LOCK_EX|LOCK_NB)` on `mdraft/owner.lock`, the
+  lock `member_store_open` holds for a running `efsd`. A lock, not a pid file. `efsd` looks for the marker under it.
+- **One unit per cut** (condition 1): `tests/test_k548_rebuild.py` stops the command after each of the five steps, twice,
+  and compares the finished state with an uninterrupted run. Its live arm (a real `efsd` on a private one-member store)
+  is the refusal beside a running server and the refused start on the marker.
+- **Cut log, mark, older then current image** (condition 2): `test_resync_cut_log_empty_store` in `tests/test_raft.c`.
+  The member starts at its cut over an empty store; the leader's older image is not installed and marks the leader
+  wanting a new one; after the leader cuts again the image installs and both agree. The unit cuts where the host does on
+  `efs_raft_snap_wanted`. It passes on devel: the core is unchanged.
+- **The three items not read before** (condition 3), by source, `raft_host.c` and `cluster.c`:
+  the pump reads no metadata row on a dirty follower (the applied cursor, absent gives 0, and a snapshot at an unchanged
+  applied index returns without an export, `raft.c` `efs_raft_snapshot`); the query worker reads the commands policy,
+  absent, and idles; the rejoin thread takes membership from the member store (`membership_copy`), not the engine.
+- **Status line:** one `raft-snap` line after the first failed import names the command (once until an image installs). `resync_rc` in `raft-status` is
+  not built (1.0.2's protocol number).
+- **Owed for the landing:** the mounted three-member cell with its red-before (plain `raft-resync`), rows equal on both
+  groups by point lookup and by scan (condition 4). Not written.
 
 ## What a resync does, by source
 
@@ -99,7 +124,7 @@ The release note says the same. `<storage>` is the path the command resolves (th
 `kv.damaged` already exists beside a `kv` and no `kv.new`, the command refuses and names it: it never overwrites
 the old engine of an earlier rebuild. The drive needs room for both.
 
-**The refusal and the re-run, one unit per cut** (fable's point 3; written with the command, **not built**).
+**The refusal and the re-run, one unit per cut** (fable's point 3; built, above).
 The re-run does what the disk still needs:
 
 | Cut | On disk beside `mdraft/rebuild` | `--rebuild-kv` again |
