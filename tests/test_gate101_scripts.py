@@ -27,7 +27,7 @@ checks = [[sys.executable, str(gate / script), '--self-check']
           for script in ('collect_results.py', 'p7_judge.py', 'p7_ab.py', 'k508_blocks.py',
                          '../k518/window_reach.py')]
 checks += [['bash', str(gate / 'test_gate_hooks.sh')], ['bash', str(gate / 'test_gate_rdma.sh')], [sys.executable, str(gate / 'test_p3_judge.py')]]
-checks += [[sys.executable, str(gate / 'test_p1_judge.py')], [sys.executable, str(gate / 'test_p10_k510_judge.py')], ['bash', str(gate / 'test_pair_load_checks.sh')]]
+checks += [[sys.executable, str(gate / 'test_p1_judge.py')], [sys.executable, str(gate / 'test_k510_judge.py')], ['bash', str(gate / 'test_pair_load_checks.sh')]]
 for check in checks:
     # their output only on failure: a passing command's text with a verdict word in it is counted as not run
     r = subprocess.run(check, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
