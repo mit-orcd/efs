@@ -9,7 +9,10 @@ fable accepted the table and ruled its four open points; the rulings are in the 
 **Every line is judged by its pattern only, never by the exit code:** some cells exit 0 without FUSE or with wrong reads.
 The same words stand at the top of `part7-rows.tsv`.
 
-A line passes only when the cell's own count reaches the floor **and** nothing failed. Exit 0 alone does not pass. A line
+A line passes only when the cell's own count reaches the floor **and** nothing failed. The count of reach lines is exact
+(more than the row asks is failed: a step ran again); a row whose state only some of its runs reach writes it as "lo-hi"
+(`k518-frozen`, 3-5).
+`k503-memory` asks 2+2: two peak lines from the head tree and two from 1.0, which `compare.sh` marks `head` and `base`. Exit 0 alone does not pass. A line
 whose count is below the floor is NOTRUN with its reason, and part 7 does not pass while one stands. A cell that cannot
 reach its state within the floor on these hosts is decided row by row, as it comes up; the notes then say "small test".
 
@@ -188,6 +191,7 @@ The idle samples add as long again to the line (about 28 minutes).
 ### K508: efs4, its own line (p7e), from the Mac. Needs the VM efs4
 
 `scripts/evidence/gate101/p7e.sh COMMIT` (also `p7.sh e`). efs4 not free or not up is a refused hold: nothing starts.
+`p7e.sh` has no dry path (`GATE_DRY` is not read), and it does not go through `gate_main`.
 The `k508` line of `part7-rows.tsv` runs `scripts/evidence/gate101/k508_blocks.py`: each form (`K508_ROOM=stop`, then `delete`) in blocks of 10
 tries until its state was reached at least once, at most 60 tries a form. A wrong file fails at once; a form at the cap is
 NOTRUN and goes to the tech lead. Tries, reached and wrong are printed per form. 4 GiB must be free on `/data1` and on

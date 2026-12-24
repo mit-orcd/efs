@@ -26,10 +26,10 @@ STATE = P + ("end state: all_starved: EIO ['fsync@33.0s after 33.0s'] of 1; memb
              "read-back: fsync()ed 8/8 right, failed files old 0 new 1 other []")
 
 
-def call(returned, end='none', whole='yes', errno=5, put=45057):
+def call(returned, end='none', whole='yes', errno=5):
     words = {'giving-up': 'attempt 4 failed: network error (efs_rc=-6) \u2014 giving up',
              'failing-fast': 'only 1/3 peers live, cannot reach EC quorum \u2014 failing fast'}
-    line = f' [put_fragments ino={put} chunk=0: {words[end]}]' if end in words else ''
+    line = f' [put_fragments ino=45057 chunk=0: {words[end]}]' if end in words else ''
     return (f'{P}failed call: fsync errno={errno} ino=45057 returned {returned} s after the first refused connection, '
             f'refused-whole {whole}, end={end}{line}')
 
@@ -42,35 +42,16 @@ def red(*calls, state=STATE, more=''):
 
 assert named(red(call('33.0')))[0] == 'K538'
 assert named(red(call('29.995')))[0] == 'K538'
-assert named(red(call('8.7', 'giving-up'), call('33.0')))[0] == 'K541'
-assert named(red(call('23.1', 'failing-fast')))[0] == 'K541'
 opened = call('21.3').replace('call: fsync', 'call: open')
 assert named(red(call('33.0'), more=''))[0] == 'K538'
 with_open = red(call('33.0')).replace(call('33.0'), opened + '\n' + call('33.0'))     # open() is not in the asserted list
 assert named(with_open)[0] == 'K538'                                                   # a tolerated open() beside it
-def cut(ino=45057, durable=1, mark=2, degraded=True):
-    lines = [f'node-dial-silent: node={mark} marked down, other dials ended=0 waits ended=0',
-             f'put_fragments ino={ino} chunk=0 gen=ab12 nodes=1,2,3: degraded acknowledgement, fragment 1 for node 2 not '
-             'acknowledged; published degraded for rebuild on return (why=busy marks=1:D,2:D)' if degraded else 'x',
-             f'fsync ino={ino} chunk=0 gen=ab12 nodes=1,2,3 fragments=PMD: {durable} of 3 durable; need 2 (rc=-1)']
-    return call('22.6', 'commit-cut') + ' [' + ' || '.join(lines) + ']'
-
-
-assert named(red(cut()))[0] == 'K541'
 # Must stay red.
-for text in (red(call('22.6', 'commit-cut')),                             # without the line
-             red(cut(ino=40961)),                                         # another file's line
-             red(cut(durable=0)),
-             red(cut(mark=4)),                                            # no member of the object marked down
-             red(cut(degraded=False)),
-             red(cut().replace('refused-whole yes', 'refused-whole no')),
-             red(cut(), state=STATE.replace('8/8', '7/8'))):
-    assert named(text) == (None, []), text
 for text in (red(call('8.7')),                                             # early, no give-up line
-             red(call('8.7', 'giving-up', put=40961)),                     # the line is another file's
+             red(call('8.7', 'giving-up'), call('33.0')),                  # K541's end: not accepted
+             red(call('23.1', 'failing-fast')),
              red(call('29.9')),
              red(call('33.0', whole='no')),
-             red(call('7.9', 'giving-up', whole='no')),                    # early, a member not refusing
              red(call('33.0'), state=STATE.replace('3/3', '2/3')),
              red(call('33.0'), state=STATE.replace('other []', "other [('f', 'fsync', 7)]")),  # a failed file holds other bytes
              red(call('33.0'), state=STATE.replace('8/8', '7/8')),

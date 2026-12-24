@@ -30,7 +30,7 @@ reported: they wait for the next election, longer when the new leader needs a co
 a new connection can start, whoever leads, so that case is judged by the leaders, the hand-over count and the log lines. Usage:
 test_k106_accept_starved.py [scenario...] (no arguments omit calls and all six-member scenarios).
 Run six, sixcut and sixcalls as singletons. The gate runs `handover` alone (make test-long); the other scenarios are run by hand. Linux, cc for the shim."""
-import datetime, errno, os, re, resource, signal, socket, subprocess, sys, tempfile, threading, time
+import datetime, errno, math, os, re, resource, signal, socket, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 
 which = sys.argv[1:] or ['handover', 'all_starved', 'two_starved', 'one_healthy', 'toggle', 'prlimit']
@@ -83,9 +83,11 @@ c = k.Cluster(work, 'c', IDS, env)
 ok = False
 
 
-def poke(i, n=1, starved=False):
+def poke(i, n=1, starved=False, since=None):
     """n connections to member i: TCP completes in the backlog, accept() is called and refused while it is starved.
-    With `starved` they stay open until the member's log says its flag is up (set lines exceed cleared lines)."""
+    With `starved` they stay open until the member's log says its flag is up (set lines exceed cleared lines). A flag
+    that can fall by itself (the real descriptor limit; a flag file holds it up) is also taken when a "set" line came
+    after the caller's count `since`: it can be down again 40 ms later."""
     socks = []
     for _ in range(n):
         s = socket.socket()
@@ -95,7 +97,8 @@ def poke(i, n=1, starved=False):
     if starved and os.environ.get('K106_POKE_HOLD'):  # a build without the log line (devel): hold the dials a fixed time instead
         time.sleep(float(os.environ['K106_POKE_HOLD']))
     elif starved:
-        wait(lambda: count(i, r'accept-starved: set') > count(i, r'accept-starved: cleared'), f'member {i} raising its flag', 10)
+        wait(lambda: (n_set := count(i, r'accept-starved: set')) > (math.inf if since is None else since) or n_set > count(i, r'accept-starved: cleared'),
+             f'member {i} raising its flag', 10)
     for s in socks:
         s.close()
 
@@ -544,14 +547,16 @@ try:
             used = {int(x) for x in os.listdir(f'/proc/{pid}/fd')}
             old = resource.prlimit(pid, resource.RLIMIT_NOFILE)
             low = next(i for i in range(len(used) + 1) if i not in used)
+            since, cleared = count(3, r'accept-starved: set'), count(3, r'accept-starved: cleared')
+            emfile = count(3, r'accept-starved: set \(Too many open files')
             resource.prlimit(pid, resource.RLIMIT_NOFILE, (low, old[1]))
             try:
-                poke(3, 3, True)
-                wait(lambda: count(3, r'accept-starved: set \(Too many open files') >= 1, 'the real EMFILE raising the flag')
+                poke(3, 3, True, since)
+                wait(lambda: count(3, r'accept-starved: set \(Too many open files') > emfile, 'the real EMFILE raising the flag')
                 wait(lambda: nid3 not in leaders().values(), 'the hand-over')
             finally:
                 resource.prlimit(pid, resource.RLIMIT_NOFILE, old)
-            wait(lambda: count(3, r'accept-starved: cleared') >= 1, 'the flag clearing after the limit was restored', 10)
+            wait(lambda: count(3, r'accept-starved: cleared') > cleared, 'the flag clearing after the limit was restored', 10)
             print('K106 accept starved: the real descriptor limit: flag set by EMFILE, handed over, cleared PASS', flush=True)
     ok = True
 finally:

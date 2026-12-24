@@ -153,9 +153,13 @@ untouched. The sanitizer lists run the whole entry, once each with the new test:
 
 ## The gate's judge and these runs
 
-The judge of parts 2 and 3 (`scripts/evidence/gate101/p3_judge.py`) names a state, never a build: `head-19` meets every
-condition of K541 (three members refused through the call, "giving up" at attempt 4 just before, 7.9 s) and counts as
-K541 there. Whether K480's change makes such runs more frequent is a question of counts; K480 is not in 1.0.1.
+The judge of parts 2 and 3 (`scripts/evidence/gate101/p3_judge.py`) names a state, never a build, and since Dec 24 it
+accepts K538 only (in 60 runs under each sanitizer at `05914b7589` the 10 K538 reds were all accepted by name, a red of
+another shape was refused). K541's end was seen once in 34 read-bearing TSan runs on Dec 24; not accepted: an early `EIO`
+is a plain red. Read-bearing: test variants with one more log read before each starved dial; that run returned `EIO` at
+11.7 s after "giving up" at attempt 4 (kept store `c-4rpoloag` on fstor007). `head-19` meets every condition of
+K541 (three members refused through the call, "giving up" at attempt 4 just before, 7.9 s) and would now be such a red.
+Whether K480's change makes such runs more frequent is a question of counts; K480 is not in 1.0.1.
 
 ## A third early end (K541 end (c))
 
@@ -173,9 +177,9 @@ bound or count is reached: the round's wait ends because every job has ended, so
 fragment (node 3), one pending (node 1), one never acknowledged (node 2), and returns `EFS_ERR_IO`. As in K541, a down
 mark ends the call before the 30 s of D64; unlike it, the PUT itself succeeded.
 
-The judge names it (`end=commit-cut`, counted under K541) only with the K541 state and, from the mount log: the
-`fsync ino=N ... 1 of 3 durable; need 2 (rc=-1)` line, the same object's `published degraded` line, and a
-`node-dial-silent: node=M marked down` line for one of its members within 30 s before the return.
+The test prints it as `end=commit-cut` when the mount log has the `fsync ino=N ... 1 of 3 durable; need 2 (rc=-1)`
+line, the same object's `published degraded` line, and a `node-dial-silent: node=M marked down` line for one of its
+members within 30 s before the return. The judge does not accept it, like every early end.
 
 ## What the caller sees
 

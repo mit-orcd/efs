@@ -3,11 +3,12 @@
 # --small: three named entries (k171_progress k106_accept_starved k383_recovery_forward).
 # About 10 min (the candidate groups' figure, SANA). --small: one entry, k171_progress, through EFS_SAN_ONLY.
 # A full list with a red is judged per entry (p3_judge.py, shipped with the run): only k106_accept_starved's named red
-# K538 or K541 is allowed, never counted as passed, and the RESULT line says how many of each.
+# K538 is allowed, never counted as passed, and the RESULT line says how many.
 . "$(dirname "$0")/common.sh"
 GATE_EXTRA=(p3_judge.py)
 body() {
     local rc=0
+    case $STORE in /data1/[0-9][0-9]/*) export EFS_MOUNT_ROOT=/tmp/efs/mounts/p$RUNID; mkdir -p $EFS_MOUNT_ROOT;; esac   # D117
     if [ "$SMALL" = 1 ]; then
         EFS_SAN_ONLY="k171_progress k106_accept_starved k383_recovery_forward" EFS_SAN_JOBS=16 EFS_SAN_LOGDIR=$D/san-asan bash tests/sanitizer_check.sh asan > $D/asan.out 2>&1 || rc=$?
     else
