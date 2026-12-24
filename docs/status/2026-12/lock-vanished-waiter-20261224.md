@@ -35,6 +35,35 @@ rights row had no owner for a file A had written and closed, so the UUID came fr
 Earlier run without a fence (`lock4-36d91ad6`, store `/data1/09/lock4-36d91ad6/store`, cluster `c-koqzcihu`): B's
 `LOCK_EX|LOCK_NB` probe was refused EAGAIN once a second for 300 s, and no fence was run.
 
+## Verdicts per arm
+
+A verdict is PASS when the arm measured what this page says it measures; for the limit arms the expectation is the
+documented behaviour (a granted waiter is held until the fence). FAIL is a different result; NOTRUN is not run here.
+
+| Arm | Verdict | Basis |
+|-----|---------|-------|
+| fence run (`lockf2-36d91ad6`, `lock_fence.py`) | PASS | The grant to the dead waiter is held until the fence; B's first `LOCK_EX\|LOCK_NB` succeeds in the fence second (20.1 s). |
+| no-fence run (`lock4-36d91ad6`, `lock_vanished.py`, branch `claude/lock-arm4-vanished` `0cbbd31dc74e`) | PASS | B's `LOCK_EX\|LOCK_NB` refused EAGAIN once a second for 300 s; no fence was run. |
+| first attempt (`lockf-36d91ad6`) | NOTRUN | Stopped before the fence (no owner in the rights row); its store is kept. |
+| server parked-waiter reading | NOTRUN | Source reading of devel `177b41f64aed`; nothing was run. |
+| v1.0.0-alpha, same sequence | NOTRUN | Not built and not run. |
+
+## Scripts on this branch
+
+- [`scripts/evidence/setattr-stale/lock_fence.py`](../../../scripts/evidence/setattr-stale/lock_fence.py): the fence run above.
+- [`scripts/evidence/setattr-stale/lock_vanished.py`](../../../scripts/evidence/setattr-stale/lock_vanished.py): the no-fence run above.
+- [`scripts/evidence/setattr-stale/killed_creator.py`](../../../scripts/evidence/setattr-stale/killed_creator.py): its results are on the killed-creator page on `claude/setattr-killed-cell`, not on this branch.
+- [`scripts/evidence/setattr-stale/cell.py`](../../../scripts/evidence/setattr-stale/cell.py): no result on this page.
+
+## What the page still owes
+
+- The limit line for the POSIX page ("a blocked lock request of a killed client is granted and held until the operator
+  fences its session") is not on devel: P39 covers truncates and overlapping writes, and names no waiting lock.
+- The server change (no grant to a waiter whose connection is gone) has no row yet; it needs a connection-to-session
+  record that does not exist.
+- v1.0.0-alpha: the same sequence is not run.
+- The verdicts above were measured on devel `177b41f64aed`, not on the merge with devel `831fc6cb0abd`; no rerun was made.
+
 ## Load
 
 fcstor006 was under gate part 6b's load during the first runs (1-minute load 573 at 11:59, 305 at 12:01 by the lead's
