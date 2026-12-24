@@ -139,7 +139,7 @@ h=h[0]; print(h.get('store_root') or ''); print(h.get('mount_root') or ''); prin
         echo "git -C \$HOME/orcd/scratch/efs/efs-src.git cat-file -e $full^{commit} || { echo \"RESULT \$PART \$C failed no source on this host\" | tee -a \$D/result.txt; exit 1; }"
         echo "rm -rf \$T && mkdir -p \$T && git -C \$HOME/orcd/scratch/efs/efs-src.git archive $full | tar -x -C \$T"
         echo "echo \"gate101 \$PART tests commit \$C (\$(date +%H:%M)) host \$(hostname -s) store \$STORE\" | tee -a \$D/log.txt"
-        declare -f gate_faults gate_group "$bodyfn"
+        declare -f gate_faults gate_group gate_sun_check gate_count_sit gate_count_k106 gate_count_qualify gate_count_k111 "$bodyfn"
         echo 'FAULTS=""'
         echo "rc=0; (cd \$T && $bodyfn) >> \$D/log.txt 2>&1 || rc=\$?"
         echo "gate_build_check >> \$D/log.txt 2>&1 || { [ \$rc -eq 0 ] && rc=1; }   # a build id that differs fails the part"
@@ -191,5 +191,27 @@ r = json.load(open(sys.argv[1]))
 g = r.get('gates', []); c = r.get('counts', {})
 print(f"COUNT {r.get('driver', 'qualify')}: gates selected {len(g)}, passed {c.get('PASS', 0)}, failed {c.get('FAIL', 0)}, NOTRUN {c.get('NOTRUN', 0)}")
 sys.exit(0 if g and c.get('PASS', 0) == len(g) else 1)
+PY
+}
+
+# gate_count_k111 OUT_FILE ROUNDS: K111 prints one JSON row per round; per arm (members), rows printed and rounds that reached
+# the state (first_put_seen, t_kill_M, write ok) against rounds asked. Returns 1 when any arm is short.
+gate_count_k111() {
+    python3 - "$1" "$2" <<'PY'
+import json, sys, collections
+out, asked = sys.argv[1], int(sys.argv[2])
+rows = collections.defaultdict(list)
+for line in open(out, errors='replace'):
+    if line.startswith('{"round"'):
+        r = json.loads(line); rows[r['members']].append(r)
+short = 0
+for m in sorted(rows):
+    rs = rows[m]
+    reached = sum(1 for r in rs if r.get('first_put_seen') and r.get('t_kill_M') and r.get('write') == 'ok')
+    print(f"COUNT K111 arm {m} members: rounds asked {asked}, rows {len(rs)}, reached {reached}")
+    short += len(rs) < asked or reached < asked
+if not rows:
+    print('COUNT K111: no rows printed'); short += 1
+sys.exit(1 if short else 0)
 PY
 }
