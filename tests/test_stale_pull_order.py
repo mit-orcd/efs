@@ -14,10 +14,13 @@ The older reply is asked before the rewrite by a second thread (a mapping-ahead 
   between: released after a newer pull, before the next read()
   inside:  released during the next read(), after its own lookup, before the row is used
 each with and without a truncate, cached and strict (K236 shared) reads.
+rights_given_back=1 adds the open stamp a mount puts on the file when it returns its cached rights
+(efs_client_map_opened, delegation.c:388) between the old request and the rewrite; without it no stamp is modelled.
 A first control run switches off read()'s own look and must serve the old bytes.
 
-RED on devel b2e704eded and v1.0.0-alpha d6c2a095ec: "inside truncate=0 strict=0 slow=0" returns the old bytes with
-no error. It is in no test list. Not shown: that a mount can produce this order (recall between the two requests).
+RED on devel b2e704eded and v1.0.0-alpha d6c2a095ec only in "inside truncate=0 strict=0 slow=0 rights_given_back=0":
+the old bytes with no error. With the stamp that arm returns the new bytes. A non-strict read needs cached rights and
+another mount publishes only after they are returned, so no mount order that gives the red has been shown.
 """
 from pathlib import Path
 import platform
@@ -241,10 +244,11 @@ static void rewrite(int truncate)
 
 int main(int argc, char **argv)
 {
-    assert(argc == 6);
+    assert(argc == 7);
     int inside = !strcmp(argv[1], "inside"), truncate = atoi(argv[2]), strict = atoi(argv[3]);
     int slow = atoi(argv[4]); /* hold past the 200 ms freshness window */
     int reads_first = atoi(argv[5]); /* "between": a read() between the rewrite and the late reply */
+    int stamped = atoi(argv[6]); /* the mount gave its rights back after the old request left (delegation.c:388) */
     pthread_mutex_init(&g_client.idx_mu, NULL);
     efs_export_init(&g_client.export, 1, "t");
     g_client.export.chunk_size = CS;
@@ -261,6 +265,11 @@ int main(int argc, char **argv)
     }
     usleep(250000);
     hold_old_reply(); /* asked now: the server still has the old generation */
+    if (stamped) {
+        usleep(1000);
+        efs_client_map_opened(INO);
+        usleep(1000);
+    }
     rewrite(truncate);
     if (slow)
         usleep(250000);
@@ -271,7 +280,7 @@ int main(int argc, char **argv)
         got = first_byte(strict);
         if (!hook_fired)
             release_old_reply();
-        printf("inside truncate=%d strict=%d slow=%d: read()=%s row=%llu hook=%d\n", truncate, strict, slow,
+        printf("inside truncate=%d strict=%d slow=%d rights_given_back=%d: read()=%s row=%llu hook=%d\n", truncate, strict, slow, stamped,
                got == 'O' ? "OLD" : got == 'N' ? "new" : "error", (unsigned long long)row_gen(), hook_fired);
         if (!hook_fired)
             return 3; /* the arm did not test what it names */
@@ -343,14 +352,14 @@ def build(d, blind=False):
     return str(d / 'test')
 
 
-ARMS = [('between', t, s, slow, rf) for t in (0, 1) for s in (0, 1) for slow in (0, 1) for rf in (0, 1)] + \
-       [('inside', t, s, slow, 0) for t in (0, 1) for s in (0, 1) for slow in (0, 1)]
+ARMS = [('between', t, s, slow, rf, 0) for t in (0, 1) for s in (0, 1) for slow in (0, 1) for rf in (0, 1)] + \
+       [('inside', t, s, slow, 0, g) for t in (0, 1) for s in (0, 1) for slow in (0, 1) for g in (0, 1)]
 
 with tempfile.TemporaryDirectory(prefix='efs-stale-pull-') as tmp:
     exe = build(Path(tmp))
     bad = 0
     (Path(tmp) / 'blind').mkdir()
-    r = subprocess.run(wrap() + [build(Path(tmp) / 'blind', True), 'between', '0', '0', '0', '0'],
+    r = subprocess.run(wrap() + [build(Path(tmp) / 'blind', True), 'between', '0', '0', '0', '0', '0'],
                        capture_output=True, text=True, timeout=30)
     print('control, read() trusting held rows: %s' % ('OLD, as required' if r.returncode == 1 else
                                                     'FAIL rc=%d %s' % (r.returncode, r.stdout + r.stderr[-300:])))
