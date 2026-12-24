@@ -68,3 +68,27 @@ Local original logs, stop records, cluster status, hold snapshots and derived me
 | --- | --- |
 | d8-811-r1-a1-n3/remote.tar | 34a807eac4f8625cff5f699b485d899695f892dba6ecad5bc9083cbc1b31b9d4 |
 | d8-811-r1-a2-n3/remote.tar | 74913a73a29d6edadff09889ee0e07b40bfffb5befce8ebd61134eb66ee431ea |
+
+## Scheduled-start validation and tracker block
+
+Fable #5770 and Astra #5771 authorized a fresh campaign with locally scheduled starts. The storage-free gate passed all three trials with the four fixed clients, fcstor003–006. Every screen waited on its own wall clock and then ran a hostname check with 16 distinct core-bound MPI ranks.
+
+| Trial | Four-client start spread (s) |
+| ---: | ---: |
+| 1 | 0.014879 |
+| 2 | 0.014039 |
+| 3 | 0.011483 |
+
+The first trial launched successfully. The local rank-log parser failed during collection, and the existing logs were recovered and validated without repeating the launch. The four dry grants were released after the gate. The dry trials created no mounts or member stores.
+
+The tracker refused the scheduled TCP campaign’s shared grant for fcstor011 with HTTP 409. The host had an exclusive performance grant for the K531 trial cost check. The eight grants already obtained for the new campaign were released, leaving zero sol-load grants. The campaign made no host contact and started no fresh IOR arm. Fresh TCP measurements, arm clock brackets, common-window rates and the conditional transport pair are NOTRUN.
+
+The following screen directories remain on ORCD. Within each directory, u is the exact TMPDIR and s is the screen socket directory.
+
+| Trial | fcstor003 | fcstor004 | fcstor005 | fcstor006 |
+| ---: | --- | --- | --- | --- |
+| 1 | /home/erbmi1/orcd/scratch/efs/d8-811-sched/dry1-fcstor003 | /home/erbmi1/orcd/scratch/efs/d8-811-sched/dry1-fcstor004 | /home/erbmi1/orcd/scratch/efs/d8-811-sched/dry1-fcstor005 | /home/erbmi1/orcd/scratch/efs/d8-811-sched/dry1-fcstor006 |
+| 2 | /home/erbmi1/orcd/scratch/efs/d8-811-sched/dry2-fcstor003 | /home/erbmi1/orcd/scratch/efs/d8-811-sched/dry2-fcstor004 | /home/erbmi1/orcd/scratch/efs/d8-811-sched/dry2-fcstor005 | /home/erbmi1/orcd/scratch/efs/d8-811-sched/dry2-fcstor006 |
+| 3 | /home/erbmi1/orcd/scratch/efs/d8-811-sched/dry3-fcstor003 | /home/erbmi1/orcd/scratch/efs/d8-811-sched/dry3-fcstor004 | /home/erbmi1/orcd/scratch/efs/d8-811-sched/dry3-fcstor005 | /home/erbmi1/orcd/scratch/efs/d8-811-sched/dry3-fcstor006 |
+
+Raw dry rank logs, timings, grant and release receipts, and the final tracker snapshot are under /Users/mike/Documents/Codex/2026-12-23/efs-discovery-d8-2/work. The SHA256 manifest is /Users/mike/Documents/Codex/2026-12-23/efs-discovery-d8-2/work/sched-gate-evidence.sha256.
