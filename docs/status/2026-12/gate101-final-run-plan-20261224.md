@@ -360,7 +360,8 @@ on fcstor005; at its end, none. Not established: the cause, or whether load play
 delegation query (`inode_rpc.c:5659-5660`); the mask is the cell's own `O_TRUNC` round; `resource busy` in the quoted log
 is not the cause.
 
-**fable's ruling after the read:** a 1.0 limit by source, row K558: `fsync()` `EIO` within seconds when leadership moves
+**fable's ruling after the read** ("a 1.0 limit" is withdrawn since: whether 1.0 reaches it is not determined), row
+[K558](../k/K558.md): `fsync()` `EIO` within seconds when leadership moves
 while the mount replays a record refused STALE after the file's own `O_TRUNC`; the replay's delegation query
 (`inode_rpc.c:5659-5660`) returns one BUSY at once. The rerun to learn is dropped. **Decided since (the user, D213): both repairs go into 1.0.1**, the print stall (landed, `fc76d414e1`) and K558's retry
 (`claude/k558-busy-retry`, being built). So **10a runs with no judge**: `claude/gate101-p10a-judge` is not landed, and a
