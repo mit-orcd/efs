@@ -2,7 +2,7 @@
 # Part 7 of the 1.0.1 gate: the cells of the 1.0.1 rows. Every command, floor and host is in part7-rows.tsv; a line
 # passes by p7_judge.py on its own output, never by its exit code.
 #   p7.sh LETTER COMMIT [HOST] [--small]  LETTER a..d runs the lines of p7a..p7d; e is K508 on the VM efs4 (p7e.sh);
-#   f is k465-pairs, a part of its own: it needs RDMA and /data1 (node9900 or fstor007, alone), p7b an fcstor host.
+#   f is k465-pairs, a part of its own: it needs RDMA and /data1 (node9900, node9901 or fstor007, alone), p7b an fcstor host.
 #   P7_LINES="k398 k484" p7.sh ...    only those lines (a trial). The others are NOTRUN and the part does not pass.
 . "$(dirname "$0")/common.sh"
 L=${1:?usage: p7.sh a|b|c|d|e|f COMMIT}; shift

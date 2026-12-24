@@ -141,9 +141,9 @@ The freeze page's host plan runs parts 7 and 9 after the first parts are done, s
 | K465+K518 | `python3 scripts/evidence/k518/test_k518_frozen_cell.py` with `K106_THREADS=20`, five runs, plain tree, each followed by `scripts/evidence/k518/window_reach.py` on its call log | at least one counted call (below) that succeeded and no counted call that failed, in at least 3 runs. Pass also: no strict failure, longest call at most 26.0 s | 4 |
 | K500 | `python3 scripts/evidence/k500/forced_print.py .` then fault build and `python3 scripts/evidence/k500/forced.py`, copy; twice | 2 of 2 print "REPORT sent from the held flush; … still held=True". Pass: all B bytes "present" after the REPORT and at the end, `A fsync errno=[0]`, no "LOST" | 5 |
 
-### p7f: node9900 or fstor007 alone (RDMA and /data1)
+### p7f: node9900, node9901 or fstor007 alone (RDMA and /data1)
 
-`p7.sh f COMMIT [HOST]`. node9901 has TCP only: calls and waits, not the comparison. Part 7 gives `pair_load.sh` the
+`p7.sh f COMMIT [HOST]`; node9901 also has `mlx5_0`. Part 7 gives `pair_load.sh` the
 commit without parents that holds 1.0's tree, and prints that tree's hash.
 
 | Row | Command | Floor, and what passes | min |
