@@ -102,7 +102,8 @@ static int arm(const char *root, const char *name, int at_open, int enomem, int 
     char dir[EFS_TEST_PATH + 64];
     uint8_t k[EFS_KV_KEY_MAX], v[VAL];
     uint32_t kl = 0;
-    int bad, *fault = enomem ? &fail_alloc : &fail_read;
+    int bad;
+    _Atomic int *fault = enomem ? &fail_alloc : &fail_read;
 
     snprintf(dir, sizeof(dir), "%s/%s", root, name);
     struct efs_kv *kv = efs_kv_lsm_open(dir, &cfg);
