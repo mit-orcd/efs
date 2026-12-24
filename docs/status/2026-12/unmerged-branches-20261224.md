@@ -8,7 +8,7 @@ row states and the coordinator's pending notes. No test was run and most diffs w
 test or trial means its row is closed or the commits are held elsewhere, not that every arm was compared. Check a sha before
 deleting where that matters.
 
-Counts: 32 after the cut, 32 still useful, 26 obsolete, 7 all on devel; 97 in all. `(wt)` = checked out in a worktree whose session is
+Counts: 31 after the cut, 32 still useful, 26 obsolete, 8 all on devel; 97 in all. `(wt)` = checked out in a worktree whose session is
 not in the running list.
 
 | Branch | Head | Row | What devel lacks | Verdict |
@@ -101,7 +101,7 @@ not in the running list.
 | `claude/scratch-k470-k520` | `9b1776eb51` | K470, K520 | a scratch merge | obsolete, because it only merges fix-k520 into the K470 work, both kept elsewhere |
 | `claude/scratch-landing-k520` | `345e32aa2d` | K520 | a scratch merge | obsolete, because coord/k520-land carries K520 |
 | `claude/scratch-pair-k508` | `440591327b` | K508 | a scratch pairing | obsolete, because the commit says not for landing; git cherry finds nothing new |
-| `claude/store-durability-asan` (wt) | `5be357a8e1` | K506 | the test_store_durability.c overread fix | after the cut: lands as tests only; devel lists store_durability but the buffer fix is not in the test |
+| `claude/store-durability-asan` (wt) | `eaea51f601` | K506 | comment lines | all on devel, in another form (597da54cfd lists the test, devel's test allocates the longer length). Devel's form frees its buffer too |
 | `claude/test-k234-09a2e6` | `603e003eff` | K234, K474 | netem driver test_k234_net.py, k474_pwrite.py, page parts | still useful: two drivers devel does not have; rows refer to them |
 | `claude/test-k421-red` | `0943064080` | K421, K395 | red unit test_k421_crossed_hints.py | still useful: the unit for OPEN K421 |
 | `test/k156-coord-refusal` (wt) | `82610884da` | K156 | a sliced coordinator unit | still useful: a unit devel does not have; row VERIFIED |
