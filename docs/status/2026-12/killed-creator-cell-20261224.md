@@ -108,8 +108,15 @@ doing: the driver starts every call at its second, and the mount log shows the q
   STALE or success.
 - The setattr-STALE candidate: no STALE reached a SETATTR in any arm. The killed arms refuse at the attr wait before a
   SETATTR is sent (`attr-resume`), and the control gets no refusal. So the candidate is part of P25's state.
-- Queueing: the calls on one file serialise on the attr wait (fifteen 30 s waits in a row). The mount log does not say
-  which lock; that is not established.
+- Queueing, the cause (client source, read for this page, no run): there is one `attr_events` thread per mount,
+  started once (`src/client/efs_fuse/delegation.c:1821`). It takes the parked attr requests one at a time and runs
+  each to completion with `run_attr_step` (`delegation.c:1432`), whose `metadata_step` (`delegation.c:1297`) waits up
+  to the 30 s budget before the next request starts. Reply-eio is printed at `delegation.c:1500`. So the fifteen
+  calls queue behind one another on this mount's single attr thread. It is not the kernel inode lock: stat takes none
+  (the chain includes stat), and the queue is per mount, not per inode.
+- Setattr-STALE candidate: CLOSED as part of P25. Live holder: 600 of 600 calls OK (alive arm, row shared at
+  second 1). Killed holder: no STALE reached a SETATTR; the refusal is at attr-resume. Earlier live-holder runs
+  (635 and 982 calls per operation, all rc 0, row shared throughout) are green.
 
 ## Not measured
 
