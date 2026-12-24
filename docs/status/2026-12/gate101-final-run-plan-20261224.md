@@ -14,7 +14,7 @@ fstor007.
 | 7c and part 5 at the head | both have a whole trial at `177b41f64a` (below); the final run repeats them at `H` |
 | parts 8, 8b, 9: passed whole and plain at `82ff6a06fe` (13:55, 14:03, 13:37; table below) | done; they land with `claude/gate101-8b-servers` |
 | part 7b: passed whole at `9a7c37b3e9` (13:50, `p7b/134558`, fcstor003 alone); 7d and 7f passed whole at `656a9a2849` | done |
-| 10a: red, K558 (a 1.0 limit by source); judge built (`claude/gate101-p10a-judge` `c6a466480e`), used only on the user's yes to K558; count running | the user's answer, the count, one trial of 10a with the final script |
+| 10a: red; a 1.0 limit by source (K558); judge built on `claude/gate101-p10a-judge` `e511bf9e2f`, used only on the user's yes; count with read-back running | the user's answer, the count, one trial of 10a |
 | the K475 print stall | the user's answer; a `src` change would move the head, and then 6a to 6e, 7c, 4 and 5 run once more |
 
 ## Newest whole trial per part
@@ -29,6 +29,7 @@ characters; 7e is on efs4 under `/data1/efs/runs/`). `†`: the trial is named *
 | 1, again | `05914b7589` | fcstor004 | fcstor004 | `p1/073323` | passed 07:57; one FAIL, the known red [K388](../k/K388.md); 14 NOTRUN (below) | `TOTAL 1267 FAIL 1 NOTRUN 14` |
 | 1, with the K543 units | `656a9a2849` | fcstor004 | fcstor004 | `p1/122553` | passed 12:50; one FAIL, the known red [K388](../k/K388.md); 14 NOTRUN, by name the 14 below; both K543 units exit 0 (`p2 --small` of ours ran beside it 12:28-12:33) | `TOTAL 1271 FAIL 1 NOTRUN 14` |
 | 1, AVX-512 | `ef639163c7` | fstor007 | fstor007 | `p1/130819` | passed 13:30; one FAIL, the known red [K388](../k/K388.md); 14 NOTRUN; `OVERBUDGET 13 HOSTLIMIT 2` (load 65 at start); both K543 units exit 0; `blake3_avx512` in `build.log` | `TOTAL 1271 FAIL 1 NOTRUN 14` |
+| 1, before `H` (fable) | `8162a574b7` | fcstor004 | fcstor004 | `p1/151244` | passed 15:37; `1256 passed, 1 known red K388, 14 NOTRUN to be covered`; `OVERBUDGET 37 HOSTLIMIT 2`; load 1.70 at start | `TOTAL 1271 FAIL 1 NOTRUN 14` |
 | 1b | `b79b111ba6` | fstor007 | fstor007 | `p1b/133302` | passed 14:05 (1959 s; no `Storage quota` refusal in its logs; `bash scripts/evidence/gate101/p1b.sh b79b111ba6a3`, default host; store `/data1/efs/runs/gp1b-b79b11-133302`) | `TOTAL 55 PASS=55 FAIL=0 NOTRUN=0` |
 | 1c † | `656a9a2849` | fstor007 | fstor007 | `p1c/124816` | passed 12:50; about 2 minutes (also 05:50-05:52 at `a0512862ad`) | `p1c: 21 of 21 passed; failed 0; NOTRUN none` |
 | 2 | `815a4bc7ca` | fcstor005 | fcstor005 | `p2/104518` | passed 11:01 | `VERDICT: PASS (183 run, 0 failed, 844s)` |
@@ -405,10 +406,15 @@ name ends the part.** Both parts use the same judge (`p3_judge.py`; `p2.sh` call
 is for one such shape, a failed call back before 30 s (K541, not accepted): 1 in 34 read-bearing ThreadSanitizer runs on
 Dec 24. Any other shape `named()` does not know ends the part too; no figure for those (read from the script, not run).
 
+**Part 1's `OVERBUDGET` is the host's:** 37 entries in `p1/151244`, 35 in `p1/122553` (`656a9a2849`), both on fcstor004,
+the same 35 in both with close times; the two more are just over (`test_k122_same_chunk.py 4k-disjoint` 20.5 of 20 s,
+`test_k225_patched_image.py` 8.6 of 8.25 s; no seconds are listed for them in the earlier run). fstor007's `p1/130819`
+had 13. `OVERBUDGET` does not change the verdict.
+
 ## The static pass, redefined (fable): the recipe's lines that run no built binary and start no daemon or mount
 
 The list is [gate101-static-lines-20261224.txt](gate101-static-lines-20261224.txt), one command a line: the recipe's
-**151** such lines plus `make docs-check`. **At `8162a574b7d3`: found 151, run 151, all rc 0** (fcstor005, unbuilt clone,
+**151** such lines (151 of 151) plus `make docs-check`, 152 in the file. **At `8162a574b7d3`: found 151, run 151, all rc 0** (fcstor005, unbuilt clone,
 Dec 24 from 15:20), and `make docs-check` rc 0 (15:13 to 15:18). A docs landing from now names this list's result. Run each
 line from the tree's root.
 
@@ -417,7 +423,7 @@ its `test-*` prerequisites and `$(MAKE)` sub-targets) ran on an unbuilt tree wit
 run of a program it linked, and every shared library it built. 599 ran something they built; 44 failed for want of a built
 binary, `libefs.a`, a store directory or (two) a compile of their own; 5 reported NOTRUN; 151 passed having run nothing
 built. The recipe's other 135 lines are binaries and compiles. Not seen by this: a compiler called by an absolute path.
-An earlier list of this pass (162) was drawn from the scripts' text and held 10 lines that run a binary they compile.
+An earlier list of this pass (162, `make docs-check` included) was drawn from the scripts' text and held 10 lines that run a binary they compile.
 `tests/test_make_test_recipe.py` is a `test-long` line, not in this list.
 
 ## How each part runs in the final run
