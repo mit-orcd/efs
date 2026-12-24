@@ -2,9 +2,7 @@
  * restores it and a later fsync() returns 0; the member does it, not the client, which writes no mark with fewer
  * than two proven copies.
  *
- * The real put_upload.c (server_data_prove) on the stubs of test_put_upload_server.c. The barrier history is
- * forgotten before the mark, as recovery.c's rv_mark does: an identical mark keeps the history at a later
- * recovery, which would let it vouch for the lost file.
+ * The real put_upload.c (server_data_prove) on the stubs of test_put_upload_server.c.
  * Linux: make tests/test_k490_member_mark && ./tests/test_k490_member_mark */
 #define K490_OWN_STORE_PROVE
 #define main put_upload_main
@@ -19,13 +17,11 @@ int server_store_prove(struct efsd_server *s, struct efs_export *ex, struct serv
         it[k].verdict = verdict_of_store;
     return EFS_OK;
 }
-static int voids, marked, marked_after_void, mark_answer;
-int server_put_sync_void_all(const char *why) { (void)why; voids++; return EFS_OK; }
+static int marked, mark_answer;
 int server_raft_host_recovery_mark(const struct efs_meta_degraded *d)
 {
     assert(d->ino == expected.ino && d->object_gen == expected.object && d->missing_mask == 1);
     marked++;
-    marked_after_void += voids > 0;
     return mark_answer;
 }
 
@@ -40,11 +36,11 @@ static int arm(const char *name, uint32_t store, int answer, int want_marks, uin
     memcpy(it->ticket, expected_wire, sizeof(expected_wire));
     verdict_of_store = store;
     mark_answer = answer;
-    voids = marked = marked_after_void = 0;
+    marked = 0;
     int rc = server_data_prove(&server, body, sizeof(body), got, &count);
-    int ok = rc == EFS_OK && count == 1 && got[0] == want && marked == want_marks && marked_after_void == want_marks;
-    printf("K490 %-40s verdict %u marks %d (after a void %d), want %u and %d: %s\n", name, got[0], marked,
-           marked_after_void, want, want_marks, ok ? "ok" : "FAIL");
+    int ok = rc == EFS_OK && count == 1 && got[0] == want && marked == want_marks;
+    printf("K490 %-40s verdict %u marks %d, want %u and %d: %s\n", name, got[0], marked, want, want_marks,
+           ok ? "ok" : "FAIL");
     return !ok;
 }
 

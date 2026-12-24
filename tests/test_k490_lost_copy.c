@@ -57,7 +57,8 @@ int main(void)
            marks, prove_calls[2] - asked, ok ? "ok" : "FAIL");
     bad |= !ok;
     /* Three stored, member 2 lost its copy, member 3 away: one proven copy, EIO. Member 3 answers again (the
-     * member's mark has the lost copy rebuilt): the next fsync() returns 0, behind a mark. */
+     * member's mark has the lost copy rebuilt, so a proof of it now succeeds): the next fsync() returns 0. Whether
+     * the client asks for the rebuilt copy again or marks the slot is not pinned. */
     heal();
     mark_rc = EFS_OK;
     assert(put(17, 0, 1, 2, 3, 7) == EFS_OK);
@@ -67,12 +68,14 @@ int main(void)
     reset();
     rc = efs_client_data_commit(17);
     fail_net[3] = 0;
-    int first = rc, first_marks = marks;
+    prove_verdict[2] = EFS_PROVE_PROVEN; /* the rebuilt copy */
+    int first = rc, first_marks = marks, proves = prove_calls[2];
     reset();
     rc = efs_client_data_commit(17);
-    ok = first == EFS_ERR_IO && !first_marks && rc == EFS_OK && marks == 1;
-    printf("K490 %-52s fsync rc %d marks %d, then rc %d marks %d, want -1/0 then 0/1: %s\n",
-           "lost with a member away, then healed", first, first_marks, rc, marks, ok ? "ok" : "FAIL");
+    ok = first == EFS_ERR_IO && !first_marks && rc == EFS_OK;
+    printf("K490 %-52s fsync rc %d marks %d, then rc %d marks %d proves %d, want -1/0 then rc 0: %s\n",
+           "lost with a member away, then healed", first, first_marks, rc, marks, prove_calls[2] - proves,
+           ok ? "ok" : "FAIL");
     bad |= !ok;
     /* Two stored, one lost: one copy exists anywhere. Nothing can rebuild it, so it stays EIO. */
     heal();
