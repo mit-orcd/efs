@@ -84,7 +84,10 @@ failed with "the cell tested nothing" and arm 3 of the second with `UNMOUNT FAIL
 ## Taken off this page
 
 - `k106_accept_starved` under TSan (`fsync()` `EIO`, the member at its accept limit, [K106](../k/K106.md)): with
-  [K387](../k/K387.md) in, 10 of 10 pass on `17d871b6db`. A red of it from here on blocks.
+  [K387](../k/K387.md) in, 10 of 10 passed on `17d871b6db`. **Corrected Dec 24:** K387 does not cover it. It went red under ASan
+  on `355ecfd277` (fcstor004, another gate beside it) with the known text. K387 changes a dial that is closed or reset; here all three
+  members leave the dial unanswered. Six requests on held connections to member 3 also got no answer for 5 s, unexplained. It counts as
+  blocking until that is explained; ten runs on a host alone are next.
 - `test_member_view`: port collision in the test, repaired by `9d8ef17df5` (in `cfae126f87`).
 - `test_k410_setattr_busy.py`, `test_k518_lock_window.py` not compiling (`LL_REPLACED`): repaired by `1453a62dce` (in).
 - `k36_recovery` under TSan ("node 3 did not refuse one"): seen only with K387's client; K387's landing changes the
