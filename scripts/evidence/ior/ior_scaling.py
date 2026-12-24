@@ -329,6 +329,9 @@ class Cell:
             argv += [str(store), '--quota', self.a.quota, '--discovery-port', '0']
             if self.a.efsd_arg:
                 argv += self.a.efsd_arg
+            if i == 0:  # K498: a new cluster is founded once; the start below is the ordinary one
+                subprocess.run([str(self.tree / 'efsd'), '--init-cluster', self.addrs[0], str(store)], env=self.env,
+                               check=True, capture_output=True, timeout=120)
             self.argvs.append(argv)
             p = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=self.env, start_new_session=True)
             self.procs.append(p)
