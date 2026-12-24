@@ -1,0 +1,121 @@
+diff --git a/src/client/put_ticket_owner.c b/src/client/put_ticket_owner.c
+index c9f848e..19e7b79 100644
+--- a/src/client/put_ticket_owner.c
++++ b/src/client/put_ticket_owner.c
+@@ -1052,3 +1052,79 @@ void efs_client_put_settle_stop(void)
+     fprintf(stderr, "efs: put tickets outstanding at unmount: %u (settle rc=%d)\n",
+             efs_client_put_outstanding(), rc);
+ }
++
++/* K531 prints only (not for landing). */
++static uint32_t k531_cnt[3][8];
++
++static uint64_t k531_ms(void)
++{
++    struct timespec t;
++    clock_gettime(CLOCK_MONOTONIC, &t);
++    return (uint64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
++}
++
++static void *k531_sampler(void *arg)
++{
++    static uint16_t c[4096];
++    uint32_t printed = 0, last[3][8] = {{0}};
++    (void)arg;
++    for (;;) {
++        uint32_t max = 0, shard = 0;
++        pthread_mutex_lock(&g_ledger.mu);
++        memset(c, 0, sizeof(c));
++        for (uint32_t i = g_ledger.head; i < g_ledger.end; i++)
++            if (!g_ledger.e[i].gone) {
++                uint32_t sh = ticket_shard(&g_ledger.e[i].ticket) & 4095u;
++                if (++c[sh] > max) { max = c[sh]; shard = sh; }
++            }
++        pthread_mutex_unlock(&g_ledger.mu);
++        if (max >= printed + 64) { printed = max; fprintf(stderr, "k531-peak live=%u shard=%u\n", max, shard); }
++        if (max > EFS_PUT_TICKET_MAX / 2)
++            for (uint32_t i = 0; i < 4096; i++)
++                if (c[i] > EFS_PUT_TICKET_MAX / 2) fprintf(stderr, "k531-over shard=%u live=%u by=sample\n", i, c[i]);
++        for (uint32_t p = 0; p < 8; p++) {
++            uint32_t v[3];
++            for (int k = 0; k < 3; k++) v[k] = __atomic_load_n(&k531_cnt[k][p], __ATOMIC_RELAXED);
++            if (v[0] != last[0][p] || v[1] != last[1][p] || v[2] != last[2][p]) {
++                fprintf(stderr, "k531-cnt ci=%u rec=%u full=%u ans=%u\n", p, v[0], v[1], v[2]);
++                for (int k = 0; k < 3; k++) last[k][p] = v[k];
++            }
++        }
++        struct timespec ts = { 0, 10000000 };
++        nanosleep(&ts, NULL);
++    }
++    return NULL;
++}
++
++static void k531_start(void)
++{
++    pthread_t t;
++    if (!pthread_create(&t, NULL, k531_sampler, NULL)) pthread_detach(t);
++}
++
++static pthread_once_t k531_once = PTHREAD_ONCE_INIT;
++
++void k531_count(uint32_t what, uint32_t ci)
++{
++    pthread_once(&k531_once, k531_start);
++    if (ci < 8) __atomic_add_fetch(&k531_cnt[what][ci], 1, __ATOMIC_RELAXED);
++}
++
++void k531_point(efs_ino_t ino, uint32_t ci)
++{
++    static uint64_t seen[64];
++    uint32_t shard = efs_kv_lane_shard(ino, ci % EFS_META_LANES), live = 0;
++    pthread_once(&k531_once, k531_start);
++    pthread_mutex_lock(&g_ledger.mu);
++    if (g_ledger.n > EFS_PUT_TICKET_MAX / 2)
++        for (uint32_t i = g_ledger.head; i < g_ledger.end; i++)
++            live += !g_ledger.e[i].gone && ticket_shard(&g_ledger.e[i].ticket) == shard;
++    pthread_mutex_unlock(&g_ledger.mu);
++    if (live > EFS_PUT_TICKET_MAX / 2) {
++        uint64_t ms = k531_ms();
++        if (ms - __atomic_load_n(&seen[ci % 64], __ATOMIC_RELAXED) >= 10) {
++            __atomic_store_n(&seen[ci % 64], ms, __ATOMIC_RELAXED);
++            fprintf(stderr, "k531-over shard=%u live=%u by=point\n", shard & 4095u, live);
++        }
++    }
++}
+diff --git a/src/client/write.c b/src/client/write.c
+index 06598f7..a2adc3e 100644
+--- a/src/client/write.c
++++ b/src/client/write.c
+@@ -40,6 +40,8 @@
+ #endif
+ #include <pthread.h>
+ #include <sys/stat.h>
++void k531_point(efs_ino_t ino, uint32_t ci); /* K531 prints */
++void k531_count(uint32_t what, uint32_t ci);
+ 
+ /* U1 deterministic mounted schedule. Fault builds only; no wait under a
+  * cache/table mutex. A one-shot file names "phase ci fifo [ino]" (with ino, only that inode's chunk). The controller
+@@ -7499,6 +7501,7 @@ static int dcache_put_now_budgeted(efs_ino_t ino, uint32_t ci, const uint8_t *ch
+             }
+         }
+         /* K171 rule B: a close()'s own copy is not overtaken by a later take, or a rewriter keeps every one out. */
++        if (!span) k531_point(ino, ci);
+         int owned = put_win_is_owned(ino, ci, snap_seq);
+         efs_client_lock_dir(ino);
+         pthread_mutex_lock(&g_client.idx_mu);
+@@ -9467,6 +9470,7 @@ static void span_of(efs_ino_t ino, uint32_t ci, uint64_t bg, const uint64_t *own
+     uint32_t a = 0, n = 0;
+     if (bg == EFS_CHUNK_BASE_UNCOND || !dcache_one_run(own, len, &a, &n) || n >= len)
+         return;
++    k531_point(ino, ci);
+     memset(&ce, 0, sizeof(ce));
+     if (export_chunk_copy(ino, ci, &ce) == 0) {
+         struct efs_chunk_rec mine = {0};
+@@ -12122,6 +12126,7 @@ static int dcache_note_committed(efs_ino_t ino, uint32_t ci, uint64_t gen,
+ 
+     if (!ino)
+         return 0;
++    k531_count(2, ci);
+     /* K485: before the body can go. With or without an entry here: the row is what a read uses next. */
+     efs_client_row_committed(ino, ci);
+     dcache_ensure();
