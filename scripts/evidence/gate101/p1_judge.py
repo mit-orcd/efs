@@ -65,8 +65,9 @@ def k535(log):
     if not first:
         return False
     one = 'a' if first[1] == '1, 0' else 'b'   # the start that ended with rc 1; alive [] lists a, then b
-    said = f'refusal {one} (rc 1): efs-fuse: cannot establish safe-stop control channel'
-    return (rows[:2] == ['$ ' + K535, '# exit 1'] and said in rows[3:5]
+    said = re.compile(rf'refusal {one} \(rc 1\): (\d{{4}}-\d\d-\d\dT[\d:.]+Z )?'   # efs-fuse stamps its log lines
+                      r'efs-fuse: cannot establish safe-stop control channel')
+    return (rows[:2] == ['$ ' + K535, '# exit 1'] and any(said.fullmatch(r) for r in rows[3:5])
             and bool(re.search(r'test_k432_k425_mounted\.py", line \d+, in cell_race$', rows[-3]))
             and rows[-2:] == ['    assert up(p, mnt)', 'AssertionError']
             and sum('FAIL' in r for r in rows) == 1 and log.count('Traceback') == 1
