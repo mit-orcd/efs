@@ -727,6 +727,12 @@ int kv_seg_last_key(struct kv_seg *s, const uint8_t **key, uint32_t *klen)
             tail_kl = kl;
             off += 9 + kl + vl;
         }
+        if (off != r->len) {
+            /* a parse that stops short must not name an earlier key as the last */
+            seg_log_damage(s, s->nblocks - 1);
+            free(blk);
+            return EFS_ERR_PROTO;
+        }
         seg_note_last(s, tail, tail_kl);
     }
     free(blk);
