@@ -326,6 +326,8 @@ snap_import_pump|tests/test_snap_import_pump
 k500_base_label|tests/test_k500_base_label.py
 # K485: a reader's pull beside this mount's commit, both on the row floors.
 k485_row_floor|tests/test_k485_late_row.py floor-race
+# K344: the store's proof and durability cases (threaded sync roots).
+store_durability|tests/test_store_durability
 LEOF
 }
 
@@ -547,6 +549,8 @@ waiter_cut_full_flush|tests/test_node_waiter_cut.py full_flush
 put_retry_two_full|tests/test_put_retry_budget.py two_full
 put_retry_two_full_held|tests/test_put_retry_budget.py two_full_held
 put_retry_one_down_one_full|tests/test_put_retry_budget.py one_down_one_full
+# K344: the store's proof and durability cases (threaded sync roots).
+store_durability|tests/test_store_durability
 LEOF
 }
 
