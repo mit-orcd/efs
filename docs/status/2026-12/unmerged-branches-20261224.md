@@ -8,7 +8,7 @@ row states and the coordinator's pending notes. No test was run and most diffs w
 test or trial means its row is closed or the commits are held elsewhere, not that every arm was compared. Check a sha before
 deleting where that matters.
 
-Counts: 32 after the cut, 30 still useful, 28 obsolete, 7 all on devel; 97 in all. `(wt)` = checked out in a worktree whose session is
+Counts: 32 after the cut, 32 still useful, 26 obsolete, 7 all on devel; 97 in all. `(wt)` = checked out in a worktree whose session is
 not in the running list.
 
 | Branch | Head | Row | What devel lacks | Verdict |
@@ -94,7 +94,7 @@ not in the running list.
 | `claude/k535-mount-race` | `72d4e10dba` | K535 | earlier page and script | obsolete, because claude/k535-lock and k537-stop-path carry the race script and page |
 | `claude/libfuse-bounded` (wt) | `938856410e` | build | make libfuse uses a fetched copy first and bounds network calls | still useful: devel's build_libfuse.sh has neither |
 | `claude/live-gate` | `8004cef63c` | K262 | trace tools and recorded tables | still useful: only as the K262 record; K262 is OPEN |
-| `claude/r2-distinct` (wt) | `bc26b172bc` | K109, K113 | plan lines for distinct-host groups | obsolete, because the candidate plan has moved since (conflict-free but the groups are placeholders); not run |
+| `claude/r2-distinct` (wt) | `bc26b172bc` | K109, K113 | plan lines for distinct-host groups | still useful: placeholder plan lines for distinct-host groups that devel does not have; K109 is still VERIFY |
 | `claude/r2-rdma-cells` (wt) | `f57a9bfd68` | RDMA cells | EFS_TEST_HOST in tests/k33_daemons.py | still useful: one line devel lacks; needed for a one-host RDMA cell |
 | `claude/r3-cells-a` (wt) | `5c2a79bb8c` | K75, K106, K130 | three mounted tests | still useful: tests devel does not have |
 | `claude/read-log-race` | `ace0188d28` | client | atomic rate limits for two log lines in read.c | still useful: devel's read.c still has the plain static |
@@ -108,7 +108,7 @@ not in the running list.
 | `test/k480-red-units-20261223` | `f4eaa2d93f` | K480 | red units for K480 | after the cut: lands with K480 (compare first with claude/k480-conn-limit, left out here) |
 | `claude/unit-k534-k517` (wt) | `a09936e248` | K534, K517 | two test-only changes | after the cut: lands with K517 or as tests only (coordinator notes) |
 | `claude/upload-belief-units` (wt) | `34f9e0c564` | K497, K501 | test-only units and page | still useful: the K501 row refers to them |
-| `claude/val-c12` (wt) | `3a562d27e9` | K393, K387 | 5 source files, network_internal.h | obsolete, because it is a Dec 17 review branch on a send path since rewritten; not compared change by change |
+| `claude/val-c12` (wt) | `3a562d27e9` | K393, K387 | 5 source files, network_internal.h | still useful: not judged: a Dec 17 review branch of the send path; 30 of 976 added lines are on devel and it was not compared change by change |
 | `claude/verify-k20-df` (wt) | `0e8b7e0899` | K20 | a df check at each growth size in test_b_geometry.py | still useful: eight lines devel lacks; K20 is VERIFY |
 
 ## Left out
