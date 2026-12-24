@@ -1,15 +1,12 @@
 #!/bin/bash
 # Part 7 of the 1.0.1 gate: the cells of the 1.0.1 rows. Every command, floor and host is in part7-rows.tsv; a line
 # passes by p7_judge.py on its own output, never by its exit code.
-#   p7.sh LETTER COMMIT [--small]     LETTER a..d runs the lines of p7a..p7d; e is K508, which needs the VM.
+#   p7.sh LETTER COMMIT [--small]     LETTER a..d runs the lines of p7a..p7d; e is K508 on the VM efs4 (p7e.sh).
 #   P7_LINES="k398 k484" p7.sh ...    only those lines (a trial). The others are NOTRUN and the part does not pass.
 . "$(dirname "$0")/common.sh"
 L=${1:?usage: p7.sh a|b|c|d|e COMMIT}; shift
 case $L in a) H=fcstor005; A=performance; M=40;; b) H=fstor007; A=performance; M=60;; c) H=fcstor004; A=cluster; M=20;; d) H=fcstor006; A=cluster; M=20;;
-    e)  # no runner until efs4 is up; a result directory all the same, so the collector shows the line and its reason
-        c=$(git -C "$GATE_ROOT" rev-parse --short=12 "${1:?commit}^{commit}") || gate_fail "no commit $1"
-        d=$(mktemp -d -t gate101-p7e); echo "gate101 p7e tests commit $c ($(date +%H:%M)) host efs4" > $d/log.txt
-        echo "RESULT p7e $c NOTRUN needs the VM efs4 (K508): ask the tracker; the runner is not written (rc 3, $(date +%H:%M))" | tee $d/result.txt; echo "result dir $d"; exit 3;;
+    e) exec bash "$(dirname "$0")/p7e.sh" "$@";;   # K508, on the VM efs4
     *) gate_fail "unknown part letter $L";; esac
 body() {
     local tbl=$T/scripts/evidence/gate101/part7-rows.tsv src=$HOME/orcd/scratch/efs/efs-src.git bad=0 skip=0
