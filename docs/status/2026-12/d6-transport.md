@@ -1,10 +1,10 @@
 # D6 TCP beside RDMA
 
-This page records the initial stopped attempts and the follow-up measurement. The follow-up compares alternating TCP and RDMA pairs with matching tracker holds, controlled workload shape, and transport evidence from the owned client.
+Across three alternating pairs with matching tracker holds, RDMA median IOR reads were 69.7% faster with one file per rank and 88.6% faster with a shared file. RDMA median writes were 23.3% and 21.9% slower, respectively. Both hosts were shared, and the three members used one physical store filesystem. Reads immediately followed writes with cache state uncontrolled. The standalone a4 TCP observation and the initial stopped attempts are shown separately from the three-pair results.
 
 ## Topology and measurement
 
-Stock devel 89c55a73d17ebae23c13c6f7a76d553185191f9f, private libfuse 3.18.3 and installed Open MPI 5.0.11rc1. Three logical members shared the node9900 XFS filesystem, with one private store per member. XFS reported 32 KiB stripe units and 64 KiB stripe width. A single fstor007 mount served the local MPI ranks. Both physical hosts had shared tracker grants, so other activity can affect rates and CPU. The two endpoint pairs were 10.1.99.0 and 10.1.4.127 for TCP, and 172.16.99.0 and 172.16.4.127 for RDMA. The TCP check identified the owned FUSE PID and TCP seed socket. The RDMA FUSE log recorded strict RDMA on mlx5_0 and three segmented-v1 connections, with TCP used for setup. The launcher required an independently captured RDMA CM row for that PID, device and peer. Its filtered capture was empty. The evidence does not establish why.
+Stock devel 89c55a73d17ebae23c13c6f7a76d553185191f9f, private libfuse 3.18.3 and installed Open MPI 5.0.11rc1. Three logical members shared the node9900 XFS filesystem, with one private store per member. XFS reported 32 KiB stripe units and 64 KiB stripe width. A single fstor007 mount served the local MPI ranks. Both physical hosts had shared tracker grants, so other activity can affect rates and CPU. The two endpoint pairs were 10.1.99.0 and 10.1.4.127 for TCP, and 172.16.99.0 and 172.16.4.127 for RDMA. The TCP check identified the owned FUSE PID and TCP seed socket. In the initial a4 RDMA attempt, the owned FUSE log recorded strict RDMA on mlx5_0 and three segmented-v1 connections, with TCP used for setup. That attempt stopped before I/O because its filtered RDMA CM capture was empty. The cause of the empty capture is unknown. The follow-up arms used owned FUSE transport-up records and QP counters to verify RDMA traffic.
 
 The 16-rank check ran inside each client screen before mounting. PMIx warned that it lacked a compression library. IOR used 16 core-bound ranks, POSIX buffered I/O, 16 MiB per rank, 1 MiB transfers, one segment and 256 MiB per phase. Each write included fsync and was followed by an immediate read with uncontrolled cache state.
 
@@ -36,6 +36,27 @@ Operations per second from one TCP invocation per row. The installed mdtest 4.0.
 | 64 | 1 | 4096 | 4096 | 822.50 | 19818.94 | 1472.34 |
 | 64 | 64 | 0 | 4096 | 3233.88 | 17863.77 | 9220.56 |
 | 64 | 64 | 4096 | 4096 | 2123.39 | 17632.37 | 9507.47 |
+
+## Run TMPDIRs
+
+The normal client template was `/home/erbmi1/orcd/scratch/efs/sol-d6-810/k<seed-port>/u`. The single repeat of pair 2 used `q<seed-port>/u` under the same root because the short directory prefix was changed for repeat attempts. Client TMPDIR was also the PRTE temporary base. Each mounted arm used the same client TMPDIR for its ordinary stop. Member TMPDIR used the corresponding `t` directory.
+
+| Arm | fstor007 client TMPDIR | node9900 member TMPDIR |
+| --- | --- | --- |
+| sol-d6-810-r1-a1-tcp | No client launch | `/home/erbmi1/orcd/scratch/efs/sol-d6-810/sol-d6-810-r1-a1-tcp/server-tmp` |
+| sol-d6-810-r1-a2-tcp | Unknown. Intended `/home/erbmi1/orcd/scratch/efs/sol-d6-810/sol-d6-810-r1-a2-tcp/client-tmp`; wrapper logs absent | `/home/erbmi1/orcd/scratch/efs/sol-d6-810/sol-d6-810-r1-a2-tcp/server-tmp` |
+| sol-d6-810-r1-a3-tcp | `/home/erbmi1/orcd/scratch/efs/sol-d6-810/k19266/u` | `/home/erbmi1/orcd/scratch/efs/sol-d6-810/k19266/t` |
+| sol-d6-810-r1-a4-rdma | `/home/erbmi1/orcd/scratch/efs/sol-d6-810/k19272/u` | `/home/erbmi1/orcd/scratch/efs/sol-d6-810/k19272/t` |
+| sol-d6-810-r1-a4-tcp | `/home/erbmi1/orcd/scratch/efs/sol-d6-810/k19269/u` | `/home/erbmi1/orcd/scratch/efs/sol-d6-810/k19269/t` |
+| sol-d6-810-r1-a5-rdma | `/home/erbmi1/orcd/scratch/efs/sol-d6-810/k19278/u` | `/home/erbmi1/orcd/scratch/efs/sol-d6-810/k19278/t` |
+| sol-d6-810-r1-a5-tcp | `/home/erbmi1/orcd/scratch/efs/sol-d6-810/k19275/u` | `/home/erbmi1/orcd/scratch/efs/sol-d6-810/k19275/t` |
+| sol-d6-810-r2-a5-rdma | `/home/erbmi1/orcd/scratch/efs/sol-d6-810/k19281/u` | `/home/erbmi1/orcd/scratch/efs/sol-d6-810/k19281/t` |
+| sol-d6-810-r2-a6-rdma | `/home/erbmi1/orcd/scratch/efs/sol-d6-810/q19293/u` | `/home/erbmi1/orcd/scratch/efs/sol-d6-810/q19293/t` |
+| sol-d6-810-r2-a6-tcp | `/home/erbmi1/orcd/scratch/efs/sol-d6-810/q19260/u` | `/home/erbmi1/orcd/scratch/efs/sol-d6-810/q19260/t` |
+| sol-d6-810-r3-a5-rdma | `/home/erbmi1/orcd/scratch/efs/sol-d6-810/k19290/u` | `/home/erbmi1/orcd/scratch/efs/sol-d6-810/k19290/t` |
+| sol-d6-810-r3-a5-tcp | `/home/erbmi1/orcd/scratch/efs/sol-d6-810/k19287/u` | `/home/erbmi1/orcd/scratch/efs/sol-d6-810/k19287/t` |
+
+The first MPI-only screen validation used `/home/erbmi1/orcd/scratch/efs/sol-d6-810/tmp`. The short-path rank-only preflight used `/home/erbmi1/orcd/scratch/efs/sol-d6-810/p3/t`. Neither preflight mounted EFS.
 
 ## Stops and evidence
 
