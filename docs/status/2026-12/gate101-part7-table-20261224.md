@@ -148,7 +148,12 @@ Transport: each run prints `TRANSPORT <run> logs=N rdma=M other=K` from the `tra
 starts with; a log without `transport rdma: rdma on mlx5_0`, or any other `transport` line, prints `TRANSPORT-BAD` and
 the line is red (the `run= transport=` line prints only the setting). No log at all is `TRANSPORT-BAD` too.
 All members and mounts of this line run on one host. The log line says which transport a program chose, not that bytes
-went over the adapter. Part 7 gives `pair_load.sh` the
+went over the adapter.
+So each run also prints `RDMA-COUNTER <run> port_rcv_bytes=N`, the growth of `mlx5_0`'s `port_rcv_data` (times 4) over
+the run; below 150,000,000, or unreadable, prints `RDMA-BAD` and the line is red. It is the only counter that moves for
+RDMA within one host (measured by `local_bac30908`: per MiB, 1.96 to 2.10 MB on write and `fsync()`, 1.24 to 1.26 MB on
+read; TCP mounts with RDMA members 0.36 and 0.16 MB; all TCP about 0). It counts the whole port, other traffic too
+(idle up to 0.54 MB/s), hence the host alone. Part 7 gives `pair_load.sh` the
 commit without parents that holds 1.0's tree, and prints that tree's hash.
 
 | Row | Command | Floor, and what passes | min |
@@ -246,6 +251,12 @@ greater part: 154 to 160 `creat()` a second, the same on 1.0 in every round:
 | 5 | 155 | 156 | 159 | 160 |
 
 `LINE k503-rate passed: reached 2 of 2, passed 2 of 2` (ratio of medians 1.006 in both layouts).
+
+### The `p7c` lines at devel `05914b7589` (`fcstor004`, shared, trial)
+
+`k488` 9 of 9, `k485-k482` 18 of 18, `k398` 1 of 1 and `k484` passed (run `05914b758928/p7c/063013`). The `k484` pass says
+nothing about its defect: the repair is not on devel, and its red comes and goes (case "hold", red in two of three earlier
+trials). After K484 lands, the row runs three times in the trial, all green.
 
 ## Rows where units and cluster tests are enough (tech lead): no part 7 line
 
