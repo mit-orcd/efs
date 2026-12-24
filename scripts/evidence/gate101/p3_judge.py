@@ -23,11 +23,26 @@ CALL = re.compile(HEAD + r'failed call: (\w+) errno=(\d+) ino=(\d+) returned ([\
 ASSERT = 'AssertionError: write()/fsync()/close() failed: (start s, call, duration s, errno) '
 
 
+def ended(c):
+    """True when the mount's own lines, printed beside the call, show how it ended early: the PUT of that file said
+    "giving up" or "failing fast"; or (commit-cut) the PUT published degraded, the COMMIT round then found 1 of 3
+    durable, and a member of the object was marked down."""
+    ino, end, lines = c[3], c[6], c[7] or ''
+    words = {'giving-up': 'giving up', 'failing-fast': 'failing fast'}
+    if end in words:
+        return bool(re.search(rf'put_fragments ino={ino}\b.*{words[end]}', lines))
+    need = re.search(rf'fsync ino={ino} chunk=\d+ gen=(\w+) nodes=(\d+),(\d+),(\d+) fragments=\w+: 1 of 3 durable; '
+                     r'need 2 \(rc=-1\)', lines)
+    return (end == 'commit-cut' and bool(need)
+            and bool(re.search(rf'put_fragments ino={ino} chunk=\d+ gen={need[1]} [^|]*published degraded', lines))
+            and any(n in need.groups()[1:] for n in re.findall(r'node-dial-silent: node=(\d+) marked down', lines)))
+
+
 def named(text):
     """(kind, lines to print) of the entry's red, or (None, []). K538: every member refused for the whole of every failed
     call, earlier fsync()ed files read back right (more than none), failed files nothing or the written bytes, every
     failed call but a tolerated open() back 30 s or more after the first refused connection. K541: the same, but a call came back earlier, and
-    the mount's fragment PUT of that file said "giving up" or "failing fast" just before.
+    the mount's own lines for that file just before show how it ended (ended()).
     shortcut: the mount logs no progress for a file, so the clock starts at the first refusal; use the progress line
     when one exists."""
     rows = text.split('\n')
@@ -47,8 +62,7 @@ def named(text):
         return None, []
     held = [c for c in calls if c[1] != 'open']   # the test tolerates a failed open(): it is not on the clock
     early = [c for c in held if round(float(c[4]), 1) < 30.0]   # the 30 s bound runs from the call's start: ms either side
-    words = {'giving-up': 'giving up', 'failing-fast': 'failing fast'}
-    if any(c[6] not in words or not re.search(rf'put_fragments ino={c[3]}\b.*{words[c[6]]}', c[7] or '') for c in early):
+    if not all(ended(c) for c in early):
         return None, []
     if early:
         return 'K541', [f'K541: {c[1]}() EIO {c[4]} s after the first refused connection, ended by {c[6]}' for c in early]
