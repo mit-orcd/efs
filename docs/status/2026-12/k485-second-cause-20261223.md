@@ -211,3 +211,7 @@ No difference shown. The head sends 575 GETCHUNKS on the first read against 520,
 
 **Units** (tests/test_k485_late_row.py): the base of a refused store, `kept-base` and `kept-absent`; the floor rule,
 `raise-only-rows`, `evicted-lru`, `evicted-tab`, `evicted-late`.
+
+## Join with K387 and K501 (Mac only, no host run)
+
+K508's cut changes what `tests/test_k485_unreported_base.py` reads after `dcache_cut_at_lost()`. Both directions were run: the old expectations fail on the join (byte 0 `A`, want `r`), and the new ones fail on step 2 without K508 (byte 0 `r`, want `A`).
