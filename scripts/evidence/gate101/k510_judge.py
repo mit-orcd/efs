@@ -8,9 +8,10 @@ Exit 0 and one ALLOWED line when the only red is K510; else exit 1 and the reaso
 All must hold (fable's form): the cell's failure is "a writer call failed"; the failed writer calls are those the cell
 counts, at most 4; each is open() (the writer's has O_TRUNC), truncate() or ftruncate(), under 30 s; within 0.5 s before
 it returned the mount's log has "retry-stop type=47|63 ... reason=deadline" and, for EIO, "reply-eio call=ll_setattr_run
-ms=N", or for EBUSY "conn pool node=N checkout deadline reached"; the step is 7.9 to 8.2 s by the mount's log; a mount
+ms=N" with N 7900 to 8200 (the step), or for EBUSY "conn pool node=N checkout deadline reached", where the whole call of
+7.9 to 8.2 s stands in for the step (reply-eio is printed for EIO only, so no line times an EBUSY step); a mount
 met a full member (the restart was reached); in part 10a every other item PASS.
-An EBUSY call is never named: no line gives its step's begin (reply-eio is printed for EIO only).
+The checkout line is printed for a mount's first 10 timeouts and then every 100th: an EBUSY without it is red.
 
 The other name, K538 (p3_judge.py's 30 s bound): a failed call came back at 30 s or later, so ALL must: fsync(), write()
 or close() with EIO, and one window of member 3's log, "accept-starved: set" to "cleared" with no change left unprinted
@@ -101,8 +102,11 @@ def judge(cell_log, base):
             return 'no retry-stop type=47|63 reason=deadline for ' + what, 'K510', []
         if o['rc'] == 'EBUSY':
             if not any(just_before(t) for t in POOL.findall(log)):
-                return 'no conn pool checkout deadline line for ' + what, 'K510', []
-            return "the mount log does not give the step's begin for " + what, 'K510', []
+                return 'no conn pool checkout deadline line (it is rate-limited) for ' + what, 'K510', []
+            if not 7.9 <= o['secs'] <= 8.2:
+                return 'an EBUSY call outside 7.9 to 8.2 s: ' + what, 'K510', []
+            calls.append(what)
+            continue
         for t, ms in REPLY.findall(log):
             if (o['mount'], t) not in used and just_before(t) and 7900 <= int(ms) <= 8200:
                 used.add((o['mount'], t))

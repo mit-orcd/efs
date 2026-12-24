@@ -735,5 +735,7 @@ do not show in its run directory (after the cut).
 
 `scripts/evidence/gate101/k510_judge.py` (its cases: `scripts/evidence/gate101/test_k510_judge.py`) would name one allowed
 red in `K387C`, for part 10a and part 7c's K387 line, only in the shape of K510 or of K538; the rule is in the script's
-header. An `EBUSY` call stays red: no log line gives its step's begin. It does not check that a K538 call's bytes were
+header. For an `EBUSY` call the whole call of 7.9 to 8.2 s stands in for the step, with the mount's checkout-deadline line.
+**That line is rate-limited** (a mount's first 10 timeouts, then every 100th): an `EBUSY` without it is red for that
+reason alone. It does not check that a K538 call's bytes were
 stored; without that the red has no name.

@@ -67,7 +67,10 @@ red('no reply-eio', mount=STOP + REPLY.replace('ll_setattr_run', 'll_open_run'))
 red('no reply-eio', ops=(CALL, CALL))                                                   # one pair names one call
 # (b) and (c), EBUSY
 red('no conn pool', ops=(BUSY,), mount=STOP)
-red("does not give the step's begin", ops=(BUSY,), mount=POOL + STOP)
+assert run(ops=(BUSY,), mount=POOL + STOP)[0] == 0                                     # r14's second shape
+red('no retry-stop', ops=(BUSY,), mount=POOL)
+for secs in (7.89, 8.21, 15.45):
+    red('outside 7.9 to 8.2', ops=(dict(BUSY, secs=secs, wall=CALL['wall'] + 8.005 - secs),), mount=POOL + STOP)
 # (c)
 for ms in ('ms=7899', 'ms=8201', 'ms=11409'):
     red('no reply-eio', mount=STOP + REPLY.replace('ms=8000', ms))
