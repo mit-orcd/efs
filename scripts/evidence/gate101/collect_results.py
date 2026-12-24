@@ -117,15 +117,25 @@ def table(rows):
             '; '.join(r['notrun']), r['why']]) + ' |')
     return '\n'.join(out)
 
+# assignments that may differ between a NOTRUN command and the line that covers it: where it runs and how many at once
+FREE_ENV = {'TMPDIR', 'EFS_STORE_ROOT', 'EFS_MOUNT_ROOT', 'EFS_TEST_JOBS', 'EFS_SAN_JOBS'}
+
 def _key(cmd):
-    """The command with its arguments; only leading environment assignments and the interpreter's path may differ."""
-    return re.sub(r'^(?:env )?(?:[A-Za-z_]\w*=\S* )*(?:(?:\S*/)?python3?[\d.]* )?', '', cmd.strip())
+    """The command with its arguments and every environment assignment outside FREE_ENV; the interpreter's path may differ."""
+    m = re.match(r'^(?:env )?((?:[A-Za-z_]\w*=\S* )*)(?:(?:\S*/)?python3?[\d.]* )?(.*)$', cmd.strip())
+    kept = sorted(a for a in m[1].split() if a.split('=', 1)[0] not in FREE_ENV)
+    return ' '.join(kept + [m[2]])
+
+def _differs(cmd, other):
+    """True when two commands of one key are not written with the same assignments (only FREE_ENV's can differ)."""
+    env = lambda c: sorted(re.findall(r'(?<!\S)[A-Za-z_]\w*=\S*(?= )', c.split('tests/', 1)[0]))
+    return env(cmd) != env(other)
 
 def listed(page=GATE_PAGE):
-    """Part 1's lines on the committed NOTRUN list."""
+    """Part 1's commands on the committed NOTRUN list, as written there."""
     text = _read(page) or ''
     body = text.split('## NOTRUN allowed', 1)[-1].split('\n## ', 1)[0] if '## NOTRUN allowed' in text else ''
-    return {_key(c) for c, part in re.findall(r'^\| `([^`]+)`[^|]*\| (\w+) \|', body, re.M) if part == '1'}
+    return {c for c, part in re.findall(r'^\| `([^`]+)`[^|]*\| (\w+) \|', body, re.M) if part == '1'}
 
 def items(d):
     """(status, command) of each item a part 1b or 1c run printed."""
@@ -146,9 +156,11 @@ def items(d):
         out.append(('FAIL' if 'FAIL' in s else 'PASS' if s.count('PASS') >= 3 else 'NOTRUN', k136[0][1]))
     return out
 
-def cover(rows, allowed=None):
-    """Turns part 1's "to be covered" into passed, or leaves it failed and names what is not covered."""
+def cover(rows, allowed=None, notes=None):
+    """Turns part 1's "to be covered" into passed, or leaves it failed and names what is not covered.
+    notes gets every pair that covers although its FREE_ENV assignments differ."""
     allowed = listed() if allowed is None else allowed
+    notes = [] if notes is None else notes
     for r in rows:
         cmds = r.pop('uncovered', [])
         want = r.pop('tocover', None)
@@ -161,9 +173,15 @@ def cover(rows, allowed=None):
                 for i in items(o['dir'])]
         left = []
         for cmd in cmds:
-            same = [s for s, c in have if _key(c) == _key(cmd)]
-            if _key(cmd) not in allowed and not (same and all(s == 'PASS' for s in same)):
+            same = [(s, c) for s, c in have if _key(c) == _key(cmd)]
+            on_list = [c for c in allowed if _key(c) == _key(cmd)]
+            ran = bool(same) and all(s == 'PASS' for s, _ in same)
+            if not ran and not on_list:
                 left.append(cmd)
+                continue
+            for other in ([c for _, c in same] if ran else on_list)[:1]:
+                if _differs(cmd, other):
+                    notes.append(f'covered with other assignments: {cmd} <- {other}')
         if left:
             r.update(status='failed', why=f'{len(left)} of {len(cmds)} NOTRUN not covered: ' + '; '.join(left))
         else:
@@ -225,7 +243,7 @@ def main(argv):
     carried = {part: tuple(v.split(',')) for part, v in (x.split('=', 1) for x in a.carried)}
     rows = [collect_one(d) for d in a.dirs]
     notes = gate_rules(rows, a.trial, carried)   # before cover(): it asks for p1b and p1c at part 1's commit
-    rows = with_missing(cover(rows), PARTS)
+    rows = with_missing(cover(rows, notes=notes), PARTS)
     if a.trial:
         print('TRIAL collection, not the gate')
     print('\n'.join(notes + [table(rows)]))

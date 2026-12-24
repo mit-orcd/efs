@@ -79,9 +79,9 @@ def alone(i, a, b, fresh, cluster, work):
     pa = os.open(a.path / f'g{i}', os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600)
     assert os.pwrite(pa, b'0' * CHUNK, 0) == CHUNK
     os.fsync(pa)
+    ino = os.fstat(pa).st_ino
+    held = work / f'pause.{ino}.held'
     try:
-        ino = os.fstat(pa).st_ino
-        held = work / f'pause.{ino}.held'
         held.write_text('')
         (work / f'pause.{ino}').write_text('')
         assert os.pwrite(pa, b'X' * N, X_AT) == N
@@ -108,6 +108,7 @@ def alone(i, a, b, fresh, cluster, work):
         assert got == [N], f'pwrite() on B: {got}'
         os.fsync(pa)
     finally:   # also on a failed set-up: an open file makes the unmount fail with EBUSY
+        held.unlink(missing_ok=True)   # first: close() sends the REPORT, and a held one ends in EIO
         os.close(pa)
     f = os.open(fresh.path / f'g{i}', os.O_RDONLY)
     data = os.pread(f, CHUNK, 0)
