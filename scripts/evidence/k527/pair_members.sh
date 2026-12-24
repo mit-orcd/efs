@@ -44,7 +44,7 @@ stop) # only the three pids this script wrote; stores are kept
         for _ in $(seq 300); do kill -0 $p 2>/dev/null || break; sleep 0.1; done
         ! kill -0 $p 2>/dev/null || { echo "member $i pid $p still running"; exit 1; }
     done
-    p=$(cat "$OUT/poll.pid" 2>/dev/null) && grep -q "$RUN" /proc/$p/cmdline 2>/dev/null && kill $p
+    p=$(cat "$OUT/poll.pid" 2>/dev/null) && grep -qF "$OUT" /proc/$p/cmdline 2>/dev/null && kill $p # the loop names only OUT
     echo STOPPED
     ;;
 esac
