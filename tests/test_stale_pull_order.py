@@ -14,6 +14,10 @@ The older reply is asked before the rewrite by a second thread (a mapping-ahead 
   between: released after a newer pull, before the next read()
   inside:  released during the next read(), after its own lookup, before the row is used
 each with and without a truncate, cached and strict (K236 shared) reads.
+A first control run switches off read()'s own look and must serve the old bytes.
+
+RED on devel b2e704eded and v1.0.0-alpha d6c2a095ec: "inside truncate=0 strict=0 slow=0" returns the old bytes with
+no error. It is in no test list. Not shown: that a mount can produce this order (recall between the two requests).
 """
 from pathlib import Path
 import platform
