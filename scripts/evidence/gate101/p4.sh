@@ -22,4 +22,5 @@ body() {
 # HOST: the second argument (COMMIT HOST [--small]); the default is the host the part was measured on
 case "${2:-}" in ""|--small) HOST_ARG=fcstor003;; *) HOST_ARG=$2; set -- "$1" "${@:3}";; esac
 # held alone: the soak step is NOTRUN beside any other efsd or make of this user
+GATE_DEEPEST=/q3t/w/live/o/k269-getattr-reuse/run   # qualify.py: the longest TMPDIR of its live gates
 gate_main p4 "$HOST_ARG" performance 79 "1.0.1 gate part 4: POSIX suites, three members, TCP (Q3T)" body "$@"
