@@ -102,7 +102,8 @@ int main(void)
         first = efs_client_data_commit(ino);
         fail_net[3] = !back;
         assert(put(ino, 1, 1, 2, 3, back ? 7 : 3) == EFS_OK);
-        prove_verdict[2] = EFS_PROVE_PROVEN;
+        /* The old copy stays lost (node 2 still answers ABSENT): only "superseded" may end the EIO. */
+        int queried = object_queries;
         object_rc = EFS_OK;
         object_live = 0;
         mark_rc = EFS_ERR_NOT_FOUND;
@@ -110,7 +111,7 @@ int main(void)
         int again = efs_client_data_commit(ino);
         object_rc = EFS_ERR_NET;
         object_live = 1;
-        ok = first == EFS_ERR_IO && rc == EFS_OK && again == EFS_OK;
+        ok = first == EFS_ERR_IO && rc == EFS_OK && again == EFS_OK && object_queries > queried;
         printf("K490 %-52s fsync rc %d, rewritten: %d then %d, want -1, 0, 0: %s\n",
                back ? "one copy lost, then rewritten, member 3 back" : "one copy lost, then rewritten, member 3 down",
                first, rc, again, ok ? "ok" : "FAIL");
