@@ -80,7 +80,7 @@ A daemon or mounted cell with a really hidden row (a level-1 overlap as in K507 
 
 The alternative, a committed record of every deletion that outlives its reaping, answers without a peer but grows with every unlink; not proposed.
 
-## The undecided list, as built (fable's ruling; NOT yet compiled on Linux or run)
+## The undecided list, as built (fable's ruling)
 
 `.efs-reclaim-undecided` in the storage root: header, 24-byte records (kind, export, inode or segment id, generation), a sum; written by temporary file, `fsync`, rename, directory `fsync`. At most **65,536** entries (1.5 MiB); past that the rebuild walk waits and asks the listed ones again, with one line. Nothing listed is journaled or fenced.
 
@@ -91,5 +91,5 @@ The alternative, a committed record of every deletion that outlives its reaping,
 - Status: `reclaim_undecided=N` (a new field of `struct efs_reclaim_status`; the protocol number is the tech lead's to place).
 - `recovery.c` (`rv_journal`) reads only `fail_closed` and `recovering`: with the bar lifted and entries listed it reports the journal verified. The listed files are still on disk, unfenced.
 
-Tests: `tests/test_reclaim.c` cases `K546 ...` (missing, short, wrong sum, survives restart, decided dead, decided live, bar lifts and another inode writes, a later real reclaim is fenced, count, full list), red `1ae2896602`. It needs a Linux build. `test_k546_undecided_waits` passes on the Mac.
+Tests: `tests/test_reclaim.c` cases `K546 ...` (missing, short, wrong sum, survives restart, decided dead, decided live, bar lifts and another inode writes, a later real reclaim is fenced, count, full list), red `1ae2896602`. On fcstor006, head `13b5682782`: `test_reclaim` 44 of 44 cases pass (base `abc35f46b7` 37 of 37), no sanitizer run. The full-list case found a defect (an entry waiting for room was never asked again), fixed in `08486157d3`. Slice tests against the base: the only reds left are `test_k546_hidden_row` and `test_k546_segment_absent` (the voter query is not written) and `test_make_test_recipe`, because those two are not in `make test` yet.
 
