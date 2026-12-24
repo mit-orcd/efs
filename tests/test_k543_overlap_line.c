@@ -232,6 +232,7 @@ int main(void)
         int n = lines(dir), want = arm == 3;
         printf("K543-overlap-line %-22s %d line(s), expected %s\n", name[arm], n, want ? "at least 1" : "none");
         bad |= want ? n < 1 : n != 0;
+        bad |= unread != 0; /* every block of these stores can be read */
     }
     /* Sound stores with more than one level 1 segment: the line must stay silent on each.
      * two-ranges: one segment per key range. split: one range over 64 MiB, cut into two outputs by one compaction.
@@ -260,7 +261,7 @@ int main(void)
             list_l1(dir, 9999999ull);
             int n = lines(dir);
             printf("K543-overlap-line %-22s %d line(s), expected none\n", "wide", n);
-            bad |= n != 0;
+            bad |= n != 0 || unread;
             assert((kv = efs_kv_lsm_open(dir, &cfg)));
         } else if (arm == 0) {
             rows_of(kv, 9, ROWS, 100);
@@ -281,7 +282,7 @@ int main(void)
         int n = lines(dir), l1 = level1(dir);
         printf("K543-overlap-line %-22s %d line(s), expected none; %d level 1 segments\n",
                arm == 2 ? "half-way" : more[arm], n, l1);
-        bad |= n != 0 || l1 < 2;
+        bad |= n != 0 || unread || l1 < 2;
     }
     /* One segment (rows 10..609), then a second listed over its upper half: the store's own segment is first by
      * key. The unreadable last block is the first's, the second's, the only one's, or a malloc fails. */
