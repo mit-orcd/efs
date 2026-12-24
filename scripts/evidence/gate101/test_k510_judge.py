@@ -122,6 +122,6 @@ red('restart was not reached', ops=(A,), member=MEMBER, full='')
 # (5) four named calls of both kinds, five are red
 pairs = ''.join(later(STOP + REPLY, '21:13:%06.3f' % (48.690 + 2 * i)) for i in range(3))
 mixed = [A, ends(0), ends(2), ends(4)]
-assert 'known red K510 and K395 (K387C), 4 calls, K395 window' in run(ops=mixed[:4], mount=pairs, member=MEMBER)[1]
+assert 'known red K395 and K510 (K387C), 4 calls, K395 window' in run(ops=mixed[:4], mount=pairs, member=MEMBER)[1]
 red('more than 4', ops=mixed + [B], mount=pairs, member=MEMBER)
 print('K510/K395 judge: PASS')
