@@ -14,8 +14,8 @@ fstor007.
 | 7c and part 5 at the head | both have a whole trial at `177b41f64a` (below); the final run repeats them at `H` |
 | parts 8, 8b, 9: passed whole and plain at `82ff6a06fe` (13:55, 14:03, 13:37; table below) | done; they land with `claude/gate101-8b-servers` |
 | part 7b: passed whole at `9a7c37b3e9` (13:50, `p7b/134558`, fcstor003 alone); 7d and 7f passed whole at `656a9a2849` | done |
-| 10a: red at `3bb04d3209` (K558); **decided** ([D213](../decisions.md)): K558's retry is repaired in 1.0.1 (`claude/k558-busy-retry`, being built) | the repair lands; then the reruns below; no judge |
-| the K475 print stall: **decided** (D213), repair landed (devel `fc76d414e1`) | the reruns below, after K558's repair lands too |
+| 10a: red at `3bb04d3209` (K558); **decided** ([D213](../decisions.md)): K558's retry is repaired in 1.0.1 (`claude/k558-busy-retry` `304eb06196`); no judge | the joint head; then the trials and the final run below |
+| the K475 print stall: **decided** (D213), repair landed (devel `fc76d414e1`) | in the joint head |
 
 ## Newest whole trial per part
 
@@ -559,11 +559,26 @@ there got 76 refusals), so part 1 is held there.
 
 After the cut: a start check of this in `gate_hooks.sh`.
 
-## Rerun after both repairs (planned; D213)
+## The shortened run (fable): trials at the joint head, then one round that is the final run
 
-Both repairs change `src`. When **both** have landed, every part that builds the candidate runs again as a whole trial at
-the new head, then `H`. No part starts its rerun before K558's repair lands. Lines, slots and hosts are the table below
-(the new head for `H`, no `GATE_RELEASE`); 8 and 8b for their new side. Minutes are the newest measured whole trial's.
+**The joint head** is K558's repair (`claude/k558-busy-retry` `304eb06196`) on devel, plus K560's
+(`claude/stale-pull-repair`) if it is ready; the same set of runs covers both. `H` is named as that head.
+
+**Before the final run**, at the joint head, in trial form (no `GATE_RELEASE`):
+
+| Order | What | Line | Host | Min |
+|---|---|---|---|---|
+| 1, before the merge | Linux gate `make test-all` (part 1's script); run by this page's session | `GATE_SLOT=12 p1.sh <head> fcstor005` | fcstor005, after `p10a/161949` ends | 24 |
+| 2, side by side | 10a whole, no judge | `GATE_SLOT=12 p10a.sh <head> fcstor005` | fcstor005 | 34 |
+| 2, side by side | part 4 | `p4.sh <head> node9900` | node9900, **alone** | 80 |
+| 2, side by side | parts 2 and 3 | `GATE_SLOT=09 p2.sh <head> fcstor004`, then `p3.sh` the same | fcstor004 (proposed: `p2` has run there, `p3` has not; a shared sanitizer hold of another lane is on it) | 46 |
+
+`make test-all` is proposed on fcstor005 and not on fcstor003, which another session's count holds alone.
+
+**The final run is one round at `H` in the release form from the start**; there is no trial round. Every part that builds
+the candidate runs: the chains below, each part's line from the next table with `GATE_RELEASE=H`. A red costs one more run
+of **that host's chain**, not of the whole run. The dry release-form start of one part that uses `common.sh`, once `H`
+exists, stays.
 
 | Host, in this order | Part (minutes) | Hold | Starting session | Chain |
 |---|---|---|---|---|
@@ -585,9 +600,10 @@ Order: each host's alone parts first; the chains run side by side. 8 and 8b also
 free just before its start**, written into the start line; otherwise it runs on node9900 after 7f and before 6a, and its
 80 minutes move there.
 
-**Total: 607 host-minutes. One round takes 163 minutes (2 h 43 min), the fcstor006 chain; if part 5 moves to node9900,
-220 minutes (3 h 40 min). The round at the new head and then the run at `H`: about 5 h 26 min, or 7 h 20 min**, Mac items,
-hand steps and time between parts on top. The sessions are those of the booking table above (proposed there).
+**Total from a ready joint head, by the measured times: 24 (`make test-all`) + 80 (the trials, part 4 the longest) + 163
+(the round, fcstor006's chain) = 267 minutes, 4 h 27 min; if part 5 moves to node9900, 324 minutes, 5 h 24 min.** Mac
+items, hand steps and time between parts on top. The round alone is 607 host-minutes. The sessions are those of the
+booking table above (proposed there).
 
 ## Final-run lines and hosts (fable's ruling: the trial's command, verbatim)
 
