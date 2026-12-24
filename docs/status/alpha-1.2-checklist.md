@@ -163,10 +163,10 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K479](k/K479.md) | OPEN | no | fable, Dec 22 | One mark per chunk: a second damaged copy is counted as good by fsync(). |
 | [K480](k/K480.md) | OPEN | no | fable, Dec 22 | The limit of 4,096 connections per member can't be set, and nobody is told when it is near. |
 | [K481](k/K481.md) | OPEN | no | fable, Dec 22 | fsync() on a full store waits 30 s and mostly returns EIO instead of ENOSPC. |
-| [K482](k/K482.md) | OPEN | yes | fable, Dec 22 | After ftruncate(), a read() of a part just written again can return zeros until it is published. |
+| [K482](k/K482.md) | FIXED | yes | fable, Dec 22 | After ftruncate(), a read() of a part just written again can return zeros until it is published. |
 | [K483](k/K483.md) | OPEN | no | fable, Dec 22 | A mount told to stop while calls run prints nothing until they end. |
 | [K484](k/K484.md) | FIXED | no | fable, Dec 22 | A new mount fails at once while the members are at their connection limit, perhaps with wrong advice. |
-| [K485](k/K485.md) | OPEN | yes | fable, Dec 22 | A read() can return the bytes from before a write() that had already returned on this mount. |
+| [K485](k/K485.md) | FIXED | yes | fable, Dec 22 | A read() can return the bytes from before a write() that had already returned on this mount. |
 | [K486](k/K486.md) | OPEN | no | fable, Dec 22 | After one copy is found missing on a member, its other copies are not checked until an unclean restart. |
 | [K487](k/K487.md) | OPEN | no | fable, Dec 22 | With all members at their connection limit, metadata leadership moves on hundreds of times in minutes. |
 | [K488](k/K488.md) | OPEN | no | fable, Dec 22 | One stat() in about nine runs takes 14 to 15 s while a member is frozen, against at most 7 s. |
@@ -192,7 +192,7 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K508](k/K508.md) | FIXED | no | fable, Dec 22 | zeros in place of old data after a given-up write() |
 | [K509](k/K509.md) | OPEN | no | fable, Dec 22 | two bad members and a free one: fsync() returns EIO after about 60 s, the free one is not tried |
 | [K510](k/K510.md) | OPEN | no | fable, Dec 22 | truncate(), open(O_TRUNC), fallocate(): EIO after a fixed 8 s though the members answer |
-| [K511](k/K511.md) | OPEN | no | fable, Dec 22 | After a failed upload retry a given-up older write leaves no lost mark; EIO once |
+| [K511](k/K511.md) | FIXED | no | fable, Dec 22 | After a failed upload retry a given-up older write leaves no lost mark; EIO once |
 | [K512](k/K512.md) | OPEN | no | fable, Dec 22 | An upload ending during a retry that then fails is thrown away; EIO once |
 | [K513](k/K513.md) | OPEN | no | fable, Dec 22 | two ThreadSanitizer reports: a stop flag in the server, the member count in the client |
 | [K514](k/K514.md) | OPEN | no | fable, Dec 22 | EIO for a write() that a retry would have stored, two mounts on one part |

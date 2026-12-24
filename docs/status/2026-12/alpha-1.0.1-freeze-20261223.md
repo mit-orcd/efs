@@ -8,13 +8,12 @@ a later release, or a line in the notes; a finding that loses data goes to the u
 [K474](../k/K474.md), [K475](../k/K475.md), [K488](../k/K488.md), [K494](../k/K494.md), [K498](../k/K498.md), [K500](../k/K500.md) with
 [K514](../k/K514.md), [K503](../k/K503.md), [K399](../k/K399.md)'s step-down, [K508](../k/K508.md). Since wave 1901 (devel b7029ebb11):
 [K491](../k/K491.md), [K398](../k/K398.md), [K497](../k/K497.md), [K465](../k/K465.md) with [K518](../k/K518.md) and [K470](../k/K470.md),
-[K387](../k/K387.md) with [K484](../k/K484.md) and the first half of [K502](../k/K502.md); the scripts of the gate. Since wave 1902: [K501](../k/K501.md).
+[K387](../k/K387.md) with [K484](../k/K484.md) and the first half of [K502](../k/K502.md); the scripts of the gate. Since wave 1902: [K501](../k/K501.md); since wave 1905: [K485](../k/K485.md) with [K482](../k/K482.md) and [K511](../k/K511.md).
 
 ## Still to land, in this order (evening of Dec 23)
 
 | # | Rows | Branch and commit | Owed before it lands |
 |---|---|---|---|
-| 2 | [K485](../k/K485.md) steps 1 and 2, with [K482](../k/K482.md) and [K511](../k/K511.md) | `claude/k485-on-join` a355efddd9 | its gate (running) |
 | 3 | [K473](../k/K473.md) | `claude/k473-on-join` | shown: 35 of 40 reads EIO on the base, 0 of 84,218 with it; units, lists, member cells |
 | 4 | [K531](../k/K531.md) (D201) | `claude/k531-bounded` 0161371fef | its conditions, on the head of 2; else a line in the notes |
 | beside, if small (D199) | [K520](../k/K520.md) | `claude/fix-k520` c2ff3dce7a | fable's go; the merge onto devel |
@@ -64,5 +63,6 @@ Alpha scope (user, Dec 19): the POSIX suites and the tests that qualify each fix
   and `k106_accept_starved` under ThreadSanitizer until K387 is in; then it must be green ten times of ten.
 - `k171_progress` under AddressSanitizer was the test's fault (it needed two writers to meet by chance); repaired on devel since wave 1877.
 - A red of `tests/test_put_retry_budget.py` without an assert line and with a run time near 5 s is its harness's limit (a whole run takes about 4 s on the Mac): run it alone again. The limit is not raised; a shorter sweep is 1.2.
+- `tests/test_posix_phase_trace.py` failed once in a parallel run on the Mac and the failing line was not kept; it then passed 27 of 27 there and 3 of 3 on fcstor006. If it shows again, keep the line and open a row.
 - With `GATE_RELEASE` set, no part starts while a row of `scripts/evidence/gate101/part7-rows.tsv` names a commit that is not in the release head.
 - Then the notes, the tag and the push, each on the user's word.

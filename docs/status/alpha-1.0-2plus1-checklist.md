@@ -605,10 +605,10 @@ Historical October 22 legend (retained):
 | K479 | a chunk with one copy missing since its publication and a second one damaged cannot hold a second mark; fsync() counts the damaged copy as good | metadata and client, durability | OPEN | no | [K479](k/K479.md) |
 | K480 | a member's limit of 4,096 connections is a constant: an operator can neither raise it nor see that it is near | Server, operator's view, scale | OPEN | no | [K480](k/K480.md) |
 | K481 | fsync() on a full store waits 30 s and returns EIO to most callers, where ENOSPC is owed at once | client, error numbers and waits at a full quota | OPEN | no | [K481](k/K481.md) |
-| K482 | after ftruncate(), read() of a part this mount has just written again returns zeros for up to about 100 ms, with no error | client, read path; read after write | OPEN | yes | [K482](k/K482.md) |
+| K482 | after ftruncate(), read() of a part this mount has just written again returns zeros for up to about 100 ms, with no error | client, read path; read after write | FIXED | yes | [K482](k/K482.md) |
 | K483 | a mount that gets SIGTERM while calls are in flight prints nothing until they have ended, for a minute and more | client, unmount, diagnostics | OPEN | no | [K483](k/K483.md) |
 | K484 | a new mount fails at once when the members are at their connection limit, and may tell the operator to upgrade | client, mount start-up, operator's view | FIXED | no | [K484](k/K484.md) |
-| K485 | read() returns the version before a write() that had returned 30 and 77 ms earlier on the same mount | client, read path; read after write | OPEN | yes | [K485](k/K485.md) |
+| K485 | read() returns the version before a write() that had returned 30 and 77 ms earlier on the same mount | client, read path; read after write | FIXED | yes | [K485](k/K485.md) |
 | K486 | after a member has found one of its copies missing, nothing checks its other copies | server, durability, operator's view | OPEN | no | [K486](k/K486.md) |
 | K487 | with every member near its connection limit, the metadata leaders are handed on hundreds of times within minutes | server, leadership under overload | OPEN | no | [K487](k/K487.md) |
 | K488 | one stat() takes 14 to 15 s while a member is frozen; the others take at most 7 s | client or metadata leader change; latency with a member down | FIXED | no | [K488](k/K488.md) |
@@ -634,7 +634,7 @@ Historical October 22 legend (retained):
 | K508 | a full-chunk write() over existing data leaves zeros in the file when an earlier write() of the same file was given up | client, write-back after an error | FIXED | no | [K508](k/K508.md) |
 | K509 | with two members bad at once and a third free, an upload never tries the free one: fsync() returns EIO after about 60 s | client, error although a good member is free | OPEN | no | [K509](k/K509.md) |
 | K510 | truncate(), open(O_TRUNC) and an extending fallocate() return EIO after 8 s although the members are alive and answer | client, false error under load | OPEN | no | [K510](k/K510.md) |
-| K511 | after a failed upload retry, a given-up older write leaves no mark: fsync() returns EIO once, later calls 0, although older bytes stand there | client, lost write reported only once | OPEN | no | [K511](k/K511.md) |
+| K511 | after a failed upload retry, a given-up older write leaves no mark: fsync() returns EIO once, later calls 0, although older bytes stand there | client, lost write reported only once | FIXED | no | [K511](k/K511.md) |
 | K512 | an upload that ends while a retry of the same part is under way is thrown away; if the retry fails and an older upload is given up, bytes are lost with one EIO | client, lost write reported only once, several faults at once | OPEN | no | [K512](k/K512.md) |
 | K513 | two thread races reported by ThreadSanitizer: the transaction finisher's stop flag in the server, the member count in the client | server and client, thread safety | OPEN | no | [K513](k/K513.md) |
 | K514 | fsync() returns EIO for a write() that a retry would have stored, when another mount writes the same 128 KiB part | client, write-back after a refusal | FIXED | no | [K514](k/K514.md) |
@@ -662,7 +662,7 @@ Historical October 22 legend (retained):
 | K536 | one call can use several waits of its own in a row: write() and fsync() of up to 103 s with a refusing store | client, waits on a full or refusing store (D64) | OPEN | no | [K536](k/K536.md) |
 | K537 | efs-fuse --stop with a path through a symlink does not find the mount and blames TMPDIR | command refused with a wrong reason; nothing lost | OPEN | no | [K537](k/K537.md) |
 
-Current counts: 64 FIXED / 254 VERIFIED / 22 VERIFY / 17 CLOSED / 9 DECIDED / 171 OPEN (537 rows).
+Current counts: 67 FIXED / 254 VERIFIED / 22 VERIFY / 17 CLOSED / 9 DECIDED / 168 OPEN (537 rows).
 <!-- K-REGISTER:END -->
 
 

@@ -89,8 +89,8 @@ the source, not run). This missing reason is [K523](../status/k/K523.md).
 
 ## The rest of the notes: headings only
 
-- **Wrong or old bytes, fixed:** [K474](../status/k/K474.md), [K500](../status/k/K500.md), [K501](../status/k/K501.md); also
-  **[NOT LANDED: K485, K482, K511]**.
+- **Wrong or old bytes, fixed:** [K474](../status/k/K474.md), [K500](../status/k/K500.md), [K501](../status/k/K501.md),
+  [K485](../status/k/K485.md), [K482](../status/k/K482.md), [K511](../status/k/K511.md).
 - **Calls that failed though they should not, fixed:** [K514](../status/k/K514.md), [K465](../status/k/K465.md), [K518](../status/k/K518.md),
   [K497](../status/k/K497.md), [K470](../status/k/K470.md), [K491](../status/k/K491.md); also **[NOT LANDED: K473]**.
 - **Slow or hung members:** [K475](../status/k/K475.md), [K488](../status/k/K488.md), [K399](../status/k/K399.md): a hung
