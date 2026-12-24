@@ -955,8 +955,8 @@ create a backwards-moving ctime rather than prevent one. That monotonicity
 is **enforced, not assumed**: `CLOCK_REALTIME` can step backwards, so
 implicit time updates are clamped by `MAX` — a documented HPC-suited choice,
 not bit-exact wall-clock POSIX. **atime is
-`noatime`** (reads do not update atime at all); there is no `relatime` option,
-and strict per-read atime is deliberately not offered.
+`noatime` by default** (reads do not update atime at all), `relatime` a
+coalesced mount option (not built); strict per-read atime is deliberately not offered.
 
 **Truncate is logical; reclamation is deferred (D25 — this replaces the
 earlier in-entry range delete, the per-lane `LANE_FENCE` entries and the
