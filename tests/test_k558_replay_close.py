@@ -44,6 +44,39 @@ def borrow(name, upto, env=None):
     return ns
 
 
+def body(path, signature):
+    text = (root / path).read_text()
+    if signature not in text:
+        return ''
+    a = text.index(signature)
+    return text[a:text.index('\n}', a) + 2] + '\n'
+
+
+rpc = 'src/client/inode_rpc.c'
+helper = body(rpc, 'int efs_client_delegation_view_retry(')
+RETRY = r'''
+#include "efs/busy_pace.h"
+static uint64_t hnow=1000,hdeadline,hrequest;static int busy_left,killed;static unsigned asks;
+#define efs_wait_now_ms() hnow
+#define efs_wait_scope_end_ms() ((uint64_t)0)
+#define efs_request_end_ms() hrequest
+#define efs_client_rpc_deadline_ms() hdeadline
+#define efs_client_rpc_set_deadline_ms(x) (hdeadline=(x))
+#define efs_client_rpc_past_deadline() (killed||(hdeadline&&hnow>=hdeadline))
+#define usleep(us) (hnow+=(us)/1000)
+int efs_client_delegation_view(efs_ino_t i,uint64_t g,const struct efs_opid *id,struct efs_delegation_view *v)
+{(void)i;(void)g;(void)id;asks++;memset(v,0,sizeof(*v));
+ if(busy_left){if(busy_left>0)busy_left--;return EFS_ERR_BUSY;}return EFS_OK;}
+''' + (body(rpc, 'static int rpc_writer_retry_pause(unsigned attempt)\n{') + helper if helper else
+           '#define efs_client_delegation_view_retry efs_client_delegation_view\n')
+client_h = (root / 'src/client/client_internal.h').read_text()
+
+
+def struct(text, name):
+    a = text.index('struct ' + name + ' {')
+    return text[a:text.index('\n};', a) + 3] + '\n'
+
+
 ns = borrow('test_k38_stale_span_replay.py', "if 'uint8_t stale_retry;' not in src:")
 src, fn = ns['src'], ns['fn']
 code = ns['code'][:ns['code'].index('static void reset(void)')]
@@ -90,10 +123,8 @@ swap('static void putid_miss_note(efs_ino_t ino,uint32_t ci,const efs_node_id_t 
      'static int dcache_pending_of(efs_ino_t ino,uint32_t ci);\n'
      'static void report_retry_without_identity(efs_ino_t ino,uint32_t ci){if(dcache_pending_of(ino,ci))marked[ci]=1;}')
 
-code += fn('dcache_keep_on_drop', True) + fn('dcache_pending_of') + r'''
-static int view_rc;
+code += RETRY + fn('dcache_keep_on_drop', True) + fn('dcache_pending_of') + r'''
 #define efs_client_publication_id(n,id) (memset(id,0,sizeof(*(id))),EFS_OK)
-#define efs_client_delegation_view(i,g,id,v) ((void)(id),memset(v,0,sizeof(*(v))),view_rc)
 #define report_replay_stale(i) ((void)(i))
 #define report_owed_keep(i) ((void)(i))
 ''' + fn('report_snap_live') + fn('report_replay_snapshot') + r'''
@@ -143,7 +174,9 @@ uint64_t b_sent_object(uint32_t ci){return sent_object[ci];}
 uint64_t b_object(uint32_t ci){return slots[ci].object_gen;}
 unsigned b_puts(void){return nput;}
 unsigned b_missed(void){return missed;}
-void b_view(int rc){view_rc=rc;}
+void b_view(int busy){busy_left=busy;}
+void b_bound(unsigned ms){hrequest=ms?hnow+ms:0;}
+uint64_t b_clock(void){return hnow;}
 void b_put_fails(void){put_fail=1;}
 void b_lose_body(void){free(slots[CI].data);slots[CI].data=NULL;}
 /* The writer's one pwrite() of the file, its eight PUTs done, on rows this file's O_TRUNC (EPOCH) masked. */
@@ -191,9 +224,9 @@ decl = r'''
 int b_replay(uint64_t,efs_ino_t *,uint32_t *,const struct efs_chunk_rec *,const uint64_t *,uint32_t);
 int b_fill(efs_ino_t,uint32_t,struct efs_chunk_rec *,uint64_t *,const efs_node_id_t *);
 int b_member(const struct efs_chunk_rec *,uint32_t),b_read(uint32_t),b_abandon(efs_ino_t,uint32_t,uint64_t,uint64_t);
-uint64_t b_base(efs_ino_t,uint32_t),b_sent_object(uint32_t),b_object(uint32_t);
+uint64_t b_clock(void),b_base(efs_ino_t,uint32_t),b_sent_object(uint32_t),b_object(uint32_t);
 void b_note(efs_ino_t,uint32_t,uint64_t,uint64_t,uint64_t),b_drop(efs_ino_t,uint32_t,uint64_t,uint64_t);
-void b_table(uint32_t,struct efs_chunk_entry *),b_mark(uint32_t),b_view(int),b_put_fails(void),b_lose_body(void),b_written(void);
+void b_table(uint32_t,struct efs_chunk_entry *),b_mark(uint32_t),b_view(int),b_bound(unsigned),b_put_fails(void),b_lose_body(void),b_written(void);
 unsigned b_marked(uint32_t),b_sent(void),b_puts(void),b_missed(void);
 '''
 cut('static int report_send_records(', 'static uint64_t efs_client_rpc_last_sent', decl +
@@ -242,8 +275,8 @@ cut('static int run(void){', '    int rc = EFS_ERR_NET;', r'''static int report(
 ''')
 code += r'''
 /* fsync() as in 10a: the replay's view answers BUSY, in the loop and again after the resolve's partial STALE. */
-static int fsync_busy(void)
-{mode=6;b_view(EFS_ERR_BUSY);int rc=report();b_view(EFS_OK);mode=0;return rc;}
+static int fsync_busy(int busy) /* how many views answer BUSY; -1: every one */
+{mode=6;b_view(busy);int rc=report();b_view(0);mode=0;return rc;}
 static void reader(const char *who,int want7)
 {
  printf("%s: another mount reads",who);
@@ -255,15 +288,29 @@ int main(int argc,char **argv)
 {
  assert(argc==2);const char *arm=argv[1];int rc;
  now=1000;b_written();
- rc=fsync_busy();
+ if(!strcmp(arm,"one-busy")){
+  b_bound(30000);rc=fsync_busy(1);
+  printf("one-busy: fsync rc=%d\n",rc);fflush(stdout);
+  assert(rc==EFS_OK&&b_puts()==1&&b_sent()==0xff);
+  reader("one-busy",'C');
+  return 0;
+ }
+ if(!strcmp(arm,"always-busy")){
+  b_bound(1000);uint64_t start=b_clock();rc=fsync_busy(-1);
+  printf("always-busy: fsync rc=%d after %llu ms of 1000\n",rc,(unsigned long long)(b_clock()-start));fflush(stdout);
+  assert(rc==EFS_ERR_BUSY&&b_clock()-start==1000&&!b_puts());
+  return 0;
+ }
+ rc=fsync_busy(-1);
  assert(rc==EFS_ERR_BUSY&&!b_puts()&&b_sent()==0xff);
  printf("%s: fsync rc=%d (BUSY), nothing published\n",arm,rc);
  for(uint32_t ci=0;ci<8;ci++)assert(b_read(ci)==0); /* all eight still masked */
  if(!strcmp(arm,"applied")){
   rc=report();
   printf("applied: close rc=%d, chunks in its last report: mask %02x\n",rc,b_sent());fflush(stdout);
-  assert(rc==EFS_OK&&b_puts()==1&&b_sent()==0xff&&b_sent_object(7)==b_object(7)&&!b_missed());
-  reader("applied",'C');
+  assert(rc==EFS_OK&&b_puts()==1);
+  reader("applied",'C'); /* first what the next reader gets, then what was sent */
+  assert(b_sent()==0xff&&b_sent_object(7)==b_object(7)&&!b_missed());
   rc=report(); /* the mark the replay's PUT left */
   assert(rc==EFS_OK&&b_missed()==1&&!b_sent());
   reader("applied, next run",'C');
@@ -279,6 +326,41 @@ int main(int argc,char **argv)
 }
 '''
 loop_tu = code
+
+end_tu = r'''
+#include "delegation_wait.h"
+#include "efs/protocol.h"
+#include "efs_fuse/delegation.h"
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+''' + struct(client_h, 'efs_delegation_view') + struct((root / 'src/client/efs_fuse/delegation.c').read_text(),
+    'barrier_cleanup') + RETRY + r'''
+#define efs_delegation_leave(l) ((void)(l))
+#define efs_buf_metadata_free(c,n) ((void)(c))
+#define observable_view(v) 1
+#define cancel_barrier(c,u) ((void)(u),EFS_OK)
+#define cleanup_add(c) ((void)(c))
+''' + body('src/client/efs_fuse/delegation.c', 'int efs_metadata_end(') + r'''
+static int stat_end(int busy,unsigned bound)
+{
+ static struct barrier_cleanup c;struct efs_metadata_barrier b;memset(&b,0,sizeof(b));
+ b.cleanup=&c;b.observing_shared=1;b.shared_revision=0;busy_left=busy;asks=0;hrequest=bound?hnow+bound:0;
+ return efs_metadata_end(&b);
+}
+int main(void)
+{
+ int rc=stat_end(1,30000);printf("stat, one BUSY: rc=%d asks=%u\n",rc,asks);fflush(stdout);
+ assert(rc==EFS_OK&&asks==2&&!hdeadline);
+ uint64_t start=hnow;rc=stat_end(-1,1000);
+ printf("stat, always BUSY: rc=%d after %llu ms of 1000\n",rc,(unsigned long long)(hnow-start));fflush(stdout);
+ assert(rc==EFS_ERR_BUSY&&hnow-start==1000&&!hdeadline);
+ killed=1;start=hnow;rc=stat_end(-1,30000);assert(rc==EFS_ERR_BUSY&&hnow==start&&asks==1);killed=0;
+ rc=stat_end(-1,0);assert(rc==EFS_ERR_BUSY&&asks==1); /* no bound: no retry */
+ return 0;
+}
+'''
 
 # the mutant: the rebuilt report (the loop's STALE branch) leaves chunk 7 out
 rebuild = 'if (!report_fill_owned('
@@ -299,8 +381,11 @@ with tempfile.TemporaryDirectory(prefix='efs-k558-') as tmp:
         return str(d / name)
 
     real, bad = build('real', loop_tu), build('mutant', mutant)
-    failed = any([subprocess.run(wrap() + [real, a]).returncode for a in ('applied', 'no-body', 'put-fails')])
+    (d / 'end.c').write_text(end_tu)
+    subprocess.run(cc + [str(d / 'end.c'), '-o', str(d / 'end')], check=True)
+    failed = any([subprocess.run(wrap() + [real, a]).returncode for a in ('applied', 'no-body', 'put-fails', 'one-busy',
+                                                             'always-busy')] + [subprocess.run(wrap() + [str(d / 'end')]).returncode])
     red = subprocess.run(wrap() + [bad, 'applied'], capture_output=True, text=True)
     print('mutant (chunk 7 left out of the rebuilt report): rc=%d' % red.returncode)
     print(red.stdout + red.stderr[-300:], end='')
-    sys.exit(1 if failed or red.returncode == 0 or 'close rc=0' not in red.stdout or 'mask 7f' not in red.stdout else 0)
+    sys.exit(1 if failed or red.returncode == 0 or 'close rc=0' not in red.stdout or 'mask 7f' not in red.stdout or 'zeros' not in red.stdout else 0)
