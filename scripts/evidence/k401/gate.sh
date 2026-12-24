@@ -4,6 +4,8 @@
 # fresh mount. MEMBERS="ip:port ..." (first is the seed), cluster already started and empty. One JSON line per run
 # in OUT/runs.jsonl: client CPU seconds per delivered GiB, fragment GETs per delivered GiB, member disk bytes.
 # Round 0 is a discarded warm pass (members' page cache cannot be dropped). The cell order rotates by round.
+# In pieces, so the client host can be given back between them: FIRST=r runs rounds r..ROUNDS, KEEP=1 uses the
+# cluster and file an earlier piece left (no mkfs, no fill), ONLY="cell ..." picks cells.
 set -euo pipefail
 export EFS_TRANSPORT=rdma EFS_RDMA_DEV=${RDEV:-mlx5_2} # node9900: RDEV=mlx5_0 MROOT=/data1/efs/mounts
 OUT=$1 ROUNDS=$2 SECS=$3
@@ -35,6 +37,7 @@ counters() { # fragment GETs and disk read bytes, summed over the members
 }
 ticks() { awk '{print $14+$15}' /proc/$FUSE_PID/stat; }
 
+if [ -z "${KEEP:-}" ]; then
 formed=
 for _ in $(seq 120); do "$BASE/efs-mgmt" raft-mkfs "$SEED" >>"$OUT/mkfs.log" 2>&1 && { formed=1; break; }; sleep 0.5; done
 [ -n "$formed" ] || { tail -3 "$OUT/mkfs.log"; exit 1; }
@@ -42,6 +45,7 @@ mnt "$BASE"
 "$OUT/cells" fill $MNT/big $SPAN # a pattern cells checks on every read
 unmnt
 echo filled
+fi
 
 # name mode readers block-or-stride-or-streams [span in MiB, default the whole file]
 # The 1 MiB, 16-reader over 8 GiB and 64 MiB re-read cells are K265's earlier gate arms; 2 and 4 streams on one
@@ -75,8 +79,13 @@ j.update(round=int(r),tree=tree,cell=cell,client_cpu_s_per_gib=(c1-c0)/clk/gib,g
 print(json.dumps(j))' "$out" "$1" "$2" "$4" $g0 $g1 $d0 $d1 $c0 $c1 $CLK >>"$OUT/runs.jsonl"
     tail -1 "$OUT/runs.jsonl"
 }
+if [ -n "${ONLY:-}" ]; then
+    all=("${CELLS[@]}"); CELLS=()
+    for c in "${all[@]}"; do [[ " $ONLY " != *" ${c%% *} "* ]] || CELLS+=("$c"); done
+    [ ${#CELLS[@]} = $(wc -w <<<"$ONLY") ] || { echo "unknown cell in ONLY" >&2; exit 1; }
+fi
 n=${#CELLS[@]}
-for r in $(seq 0 "$ROUNDS"); do
+for r in $(seq "${FIRST:-0}" "$ROUNDS"); do
     for i in $(seq 0 $((n - 1))); do
         read -r name mode readers arg span <<<"${CELLS[$(((i + r * 6) % n))]}"
         for k in $(seq 0 $((${#TREES[@]} - 1))); do
