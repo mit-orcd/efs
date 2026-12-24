@@ -92,6 +92,17 @@ def real_lines(root):
     said = []
     assert c.cover(rows, notes=said)[0]['status'] == 'passed' and said and 'TMPDIR=/b' in said[0], said
     assert judge([f'/usr/bin/python3 tests/test_two.py'], form, cc=cl)['status'] == 'passed'
+    vg = 'env PATH={0}/bin:/usr/bin CPATH={0}/include '
+    good = '/home/x/.local/valgrind-3.28.0'
+    mem = 'python3 tests/test_rdma_memcheck.py'
+    line = lambda env, cmd: f'plain-9 PASS {env}{cmd} | \n'
+    rows = [part(root, 'p1', form.format(1), 0, f'COUNT p1-notrun: {mem}\n'),
+            part(root, 'p1c', 'passed', 0, files={'p1c-summary.txt': line(vg.format(good), mem)})]
+    said = []
+    assert c.cover(rows, notes=said)[0]['status'] == 'passed' and said and good in said[0], (rows[0], said)
+    assert judge([mem], form, cc=line(vg.format('/opt/valgrind'), mem))['status'] == 'failed'     # another directory
+    assert judge([two], form, cc=line(vg.format(good), two))['status'] == 'failed'                # another command
+    assert judge([mem], form, cc=line(f'env PATH=/opt/bin:{good}/bin:/usr/bin CPATH={good}/include ', mem))['status'] == 'failed'
     gate_rules(root)
 
 def whole(root, **change):
