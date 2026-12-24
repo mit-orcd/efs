@@ -1,0 +1,64 @@
+# 1.0.1 gate part 1, "1, again": trial on fcstor004 (Dec 24)
+
+**Purpose:** a whole trial of part 1 on a processor without AVX-512, with the export of
+`EFS_TRANSPORT=tcp`. **Verdict: FAIL** (a trial, not the counting run: K484 may still
+change `src`).
+
+- **Commit** `4c681f3d47`; plain `make -j16 all efsd` on the host.
+- **Host** `fcstor004` (shared), store `/data1/06/gp1-4c681f-025029`, loopback mounts, TCP, 8 jobs.
+- **Command** `GATE_SLOT=06 bash scripts/evidence/gate101/p1.sh 4c681f3d47 fcstor004`.
+- **Time** 02:50 to 03:15; the run itself 1398 s.
+- **RESULT** `RESULT p1 4c681f3d4722 failed TRIAL, rows not checked (rc 1, 03:15)`
+- **Summary** `TOTAL 1266 FAIL 5 NOTRUN 15 STATUS FAIL (1398s) OVERBUDGET 37 HOSTLIMIT 2`
+- **Kept** `~/orcd/scratch/efs/gate101/4c681f3d4722/p1/025029` and the store above.
+
+## Reds
+
+| Test | First assertion line | Alone, after the trial |
+|---|---|---|
+| `test_k211_turn_content.py` | `AssertionError: ('past', 'bad file', "['f0: 159136 bytes of B for 163840, 0 unknown']")` | K388, the named known red |
+| `test_read_errno.py` | `test.c:140:16: error: implicit declaration of function ‘read_errno’` | PASS from `cc5fe59b1d` |
+| `test_k485_errno.py` | `test.c:50:5: error: ‘t_lost_since’ undeclared` | PASS from `cc5fe59b1d` |
+| `test_k122_same_chunk.py` | `longest call 1.61s, bound 1.00s (tag+pwrite+fsync or close timing only): FAIL` (content and replicas PASS) | three runs, load 4: 0.81 s PASS, 1.49 s FAIL, 1.66 s FAIL |
+| `test_k398_reformat.py` | `AssertionError: UNMOUNT FAILED: .../case-1136/efs-k398-ae_6y0ut/.m/cluster/a: fusermount3 -u failed and the path is still mounted; users: no user pid found by fuser -m` | not repeated |
+
+`test_k122_same_chunk.py` is K213's fifth case and must pass three times on the
+candidate's host: it did not here. The longest calls are `tag+pwrite+fsync`. No bound
+is changed. [K473's comparison](k473-alpha-101-20261223.md) on `node9901` had 20 of 20
+under the bound.
+
+## The two that were red on `6d6aa00c1fc2`
+
+- `test_k33_growth.py`: green (50.2 s). Its test commits `071a0716c6`, `0903a48109`
+  and `cc9777a0ab` came after that run.
+- `test_k236_cross_mount.py --concurrent-shared-writes`: green (10.6 s). No change was
+  needed here: `fcstor004` allows the read of `/proc/PID/syscall`.
+
+## To be covered (15)
+
+```
+python3 tests/test_efs_build.py
+python3 tests/test_cluster_stop.py
+python3 tests/test_rdma_memcheck.py
+./tests/test_declaration_gate
+./tests/test_rdma_xprt
+./tests/test_rdma_segmented normal
+./tests/test_rdma_segmented interrupt
+./tests/test_rdma_segmented tcp-violation
+./tests/test_rdma_segmented deadline
+./tests/test_rdma_segmented burst
+./tests/test_rdma_segmented burst-asym
+./tests/test_rdma_segmented churn
+python3 tests/test_fault_linked.py tests/faults/units/libefs.a
+python3 tests/test_k252_mounted.py
+python3 tests/test_k249_close_slot_put.py
+```
+
+## Over budget: 37 lines
+
+The first look (`a35ad2576d`, same host, 02:23 to 02:48, not a gate trial) had 37 too,
+when the host was shared and loaded. 36 are the same commands; only the first look has
+`test_pub_unit_forward_abort.py`, only this run `test_k157_stop_lock.py`. This run
+started with less load from others (another session's two-mount rounds may still have
+run for its first minutes), so their load does not explain the lines. What does is not
+shown. No budget is raised.
