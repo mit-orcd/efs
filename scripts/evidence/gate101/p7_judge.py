@@ -44,6 +44,15 @@ def self_check():
     assert judge('head\nhead\nSAME\n', *halves[1:])[0] == 3
     assert judge('head\nhead\nhead\nhead\nSAME\n', *halves[1:])[0] != 0
     assert judge(halves[0] + 'head\nbase\n', *halves[1:])[0] == 1
+    # the real k503-memory row: two trees, two peak lines each
+    head, *rows = [r.split('\t') for r in open(__file__.replace('p7_judge.py', 'part7-rows.tsv')).read().splitlines() if r]
+    r = next(x for x in (dict(zip(head, f)) for f in rows) if x['line'] == 'k503-memory')
+    def cell(*trees):
+        out = 'SAME-BYTES\n' + ''.join(f'{t} k503 export peak: 1\n{t} k503 compaction peak: 1\n' for t in trees)
+        return judge(out, r['reach'], r['reach_n'], r['pass'], int(r['pass_n']), r['bad'])[0]
+    assert cell('head', 'base') == 0
+    assert cell('head') == 3, 'a run without the 1.0 half is not NOTRUN'
+    assert cell('head', 'head') != 0 and cell('head', 'base', 'base') != 0
     print('SELF-CHECK PASS')
     return 0
 
