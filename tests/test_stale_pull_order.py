@@ -18,6 +18,8 @@ rights_given_back=1 adds the open stamp a mount puts on the file when it returns
 (efs_client_map_opened, delegation.c:388) between the old request and the rewrite; without it no stamp is modelled.
 A first control run switches off read()'s own look and must serve the old bytes.
 
+  body: a read-ahead job decodes the old body from the old map after the rewrite (old object held), then read()
+  fallback: never-truncated file, read()'s second pull fails and it serves the rows it has
   late: a whole-chunk read, released after read()'s freshness check and before its worker copies the row
 RED on devel b2e704eded (no truncate): "inside ... slow=0 rights_given_back=0" and every "late truncate=0" arm, the open
 stamp and a hold past 200 ms included: the old bytes with no error. Not seen on a mount.
@@ -65,6 +67,7 @@ static int hook_armed, hook_fired, hook_in_fetch;
 static int after_check; /* "late": the whole-chunk read, released after its freshness check */
 
 static uint64_t seq;
+static int slow_proof, proof_pulls; /* "fallback": the read's proof takes past the freshness window, later pulls fail */
 uint64_t efs_client_seq_next(void) { return __atomic_add_fetch(&seq, 1, __ATOMIC_ACQ_REL); }
 
 int efs_client_rpc_getchunks(efs_export_id_t x, efs_ino_t ino, uint32_t ci, struct efs_chunk_rec *r, uint32_t *n)
@@ -72,6 +75,11 @@ int efs_client_rpc_getchunks(efs_export_id_t x, efs_ino_t ino, uint32_t ci, stru
     (void)x;
     __atomic_add_fetch(&pulls_sent, 1, __ATOMIC_ACQ_REL);
     uint64_t gen = srv.gen, epoch = srv.epoch, rev = srv.rev; /* what the server held when the request arrived */
+    if (slow_proof) {
+        if (proof_pulls++)
+            return EFS_ERR_NET;
+        usleep(250000);
+    }
     memset(r, 0, sizeof(*r));
     r->ino = ino, r->chunk_index = ci, r->chunk_generation = gen;
     r->read_view.chunk_size = CS;
@@ -265,6 +273,8 @@ int main(int argc, char **argv)
     g_client.export.chunk_size = CS;
     g_client.export_id = g_client.export.id;
     g_client.conn_pool_size = 16;
+    if (!strcmp(argv[1], "fallback"))
+        srv.epoch = 0; /* never truncated: read.c's `!inode.content_epoch` */
     struct efs_inode ino;
     fill(INO, &ino);
     assert(efs_export_upsert_inode(&g_client.export, &ino) == 0);
@@ -273,6 +283,33 @@ int main(int argc, char **argv)
     if (warm != 'O') {
         fprintf(stderr, "warm read: %c rc=%d fetches=%d pulls=%d\n", warm, last_rc, members_fetch, pulls_sent);
         return 4;
+    }
+    if (!strcmp(argv[1], "body")) { /* a read-ahead job decodes the old body from the old map; the old object is held */
+        efs_rdcache_invalidate(INO, 0);
+        rewrite(truncate);
+        int fetched = __atomic_load_n(&members_fetch, __ATOMIC_ACQUIRE);
+        efs_client_prefetch_open(INO, CS);
+        uint8_t probe[16] = {0};
+        for (int k = 0; k < 500 && efs_rdcache_copy(INO, 0, 0, probe, sizeof(probe)); k++)
+            usleep(10000);
+        if (members_fetch == fetched || probe[0] != 'O')
+            return fprintf(stderr, "the old body never reached the cache (%d fetches)\n", members_fetch - fetched), 3;
+        char g = first_byte(strict);
+        printf("body truncate=%d strict=%d: old body cached by a read-ahead job, read()=%s row=%llu\n", truncate, strict,
+               g == 'O' ? "OLD" : g == 'N' ? "new" : "error", (unsigned long long)row_gen());
+        return g == 'O' ? 1 : 0;
+    }
+    if (!strcmp(argv[1], "fallback")) { /* the run's second pull fails on a never-truncated file */
+        usleep(250000);
+        rewrite(0);
+        slow_proof = 1, proof_pulls = stamped; /* control (stamped): the first pull of the read already fails */
+        want = CS; /* the fallback is the batch path's: a read inside one chunk returns the pull's error */
+        char g = first_byte(strict);
+        printf("fallback strict=%d: proof slow, next pull fails (%d pulls), read()=%s row=%llu\n", strict, proof_pulls,
+               g == 'O' ? "OLD" : g == 'N' ? "new" : "error", (unsigned long long)row_gen());
+        if (!stamped && proof_pulls < (strict ? 1 : 2))
+            return 3;
+        return g == 'O' ? 1 : 0;
     }
     usleep(250000);
     hold_old_reply(); /* asked now: the server still has the old generation */
@@ -327,12 +364,19 @@ static int fetch_mapping(efs_ino_t ino, uint32_t ci, uint8_t *buf, uint32_t len,
 '''
 
 
-def build(d, blind=False):
+def build(d, blind=False, unproven=False):
     read = (root / 'src/client/read.c').read_text()
     if blind:  # control: read() trusts the rows it holds
         for a, b in (('int held = !k.moved && read_held(ino, ci0, ci1, off + size, &k);', 'int held = 1;'),
                      ('if (same && read_held(ino, ci0, ci1, off + size, &k)) {', 'if (1) {')):
             assert read.count(a) == 1
+            read = read.replace(a, b)
+    if unproven:  # control: read_open_view() proves nothing
+        for a, b in (('    if (read_view_paired(ino, off, size, row))', '    if (0)'),
+                     ('    return efs_client_pull_chunks_range(ino, (uint32_t)(off / cs),\n',
+                      '    return 0 & efs_client_chunk_size() & (uint32_t)(off / cs),\n'
+                      '           efs_client_chunk_size() ? EFS_OK : efs_client_pull_chunks_range(ino, (uint32_t)(off / cs),\n')):
+            assert read.count(a) == 1, a
             read = read.replace(a, b)
     a = re.search(r'^static int fetch_mapping\([^;{]*\)\s*\{', read, re.M).start()  # the definition
     end = read.index('\n}\n', a) + 3
@@ -368,7 +412,8 @@ def build(d, blind=False):
 
 ARMS = [('between', t, s, slow, rf, 0) for t in (0, 1) for s in (0, 1) for slow in (0, 1) for rf in (0, 1)] + \
        [('inside', t, s, slow, 0, g) for t in (0, 1) for s in (0, 1) for slow in (0, 1) for g in (0, 1)] + \
-       [('late', t, 0, slow, 0, g) for t in (0, 1) for slow in (0, 1) for g in (0, 1)]
+       [('late', t, 0, slow, 0, g) for t in (0, 1) for slow in (0, 1) for g in (0, 1)] + \
+       [('body', t, 0, 0, 0, 0) for t in (0, 1)] + [('fallback', 0, s, 0, 0, 0) for s in (0, 1)]
 
 with tempfile.TemporaryDirectory(prefix='efs-stale-pull-') as tmp:
     exe = build(Path(tmp))
@@ -378,6 +423,12 @@ with tempfile.TemporaryDirectory(prefix='efs-stale-pull-') as tmp:
                        capture_output=True, text=True, timeout=30)
     print('control, read() trusting held rows: %s' % ('OLD, as required' if r.returncode == 1 else
                                                     'FAIL rc=%d %s' % (r.returncode, r.stdout + r.stderr[-300:])))
+    bad |= r.returncode != 1
+    (Path(tmp) / 'unproven').mkdir()
+    r = subprocess.run(wrap() + [build(Path(tmp) / 'unproven', unproven=True), 'fallback', '0', '0', '0', '0', '1'],
+                       capture_output=True, text=True, timeout=30)
+    print('control, fallback with no proof: %s' % ('OLD, as required' if r.returncode == 1 else
+                                                  'FAIL rc=%d %s' % (r.returncode, r.stdout + r.stderr[-300:])))
     bad |= r.returncode != 1
     for arm in ARMS:
         r = subprocess.run(wrap() + [exe] + [str(x) for x in arm], capture_output=True, text=True, timeout=30)
