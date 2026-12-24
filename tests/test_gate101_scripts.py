@@ -6,3 +6,4 @@ from pathlib import Path
 gate = Path(__file__).resolve().parents[1] / 'scripts/evidence/gate101'
 for script in ('collect_results.py', 'p7_judge.py', 'p7_ab.py'):
     subprocess.run([sys.executable, str(gate / script), '--self-check'], check=True)
+subprocess.run([sys.executable, str(gate / 'test_p3_judge.py')], check=True)

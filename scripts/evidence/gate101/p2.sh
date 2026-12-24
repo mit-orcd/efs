@@ -2,7 +2,10 @@
 # Part 2 of the 1.0.1 gate: AddressSanitizer list (tests/sanitizer_check.sh asan). Host fcstor004 (ORCD).
 # --small: three named entries (k171_progress k106_accept_starved k383_recovery_forward).
 # About 10 min (the candidate groups' figure, SANA). --small: one entry, k171_progress, through EFS_SAN_ONLY.
+# A full list with a red is judged per entry (p3_judge.py, shipped with the run): only k106_accept_starved's named red
+# K538 or K541 is allowed, never counted as passed, and the RESULT line says how many of each.
 . "$(dirname "$0")/common.sh"
+GATE_EXTRA=(p3_judge.py)
 body() {
     local rc=0
     if [ "$SMALL" = 1 ]; then
@@ -12,6 +15,11 @@ body() {
     fi
     grep -h "^VERDICT" $D/asan.out | tail -1 | sed "s/^/COUNT p2: /"
     tail -1 $D/asan.out
+    if [ "$SMALL" != 1 ] && [ $rc -eq 1 ]; then
+        rc=0; python3 $D/p3_judge.py $D/asan.out $T asan > $D/judge.out 2>&1 || rc=1
+        cat $D/judge.out
+        sed -n "s/^ALLOWED /allowed: /p" $D/judge.out > $D/allowed.txt
+    fi
     [ $rc -eq 3 ] && echo "the compiler cannot build or run an AddressSanitizer program on this host" > $D/notrun.txt
     return $rc
 }
