@@ -1,9 +1,29 @@
 #!/usr/bin/env python3
 """The 1.0.1 gate's readers check themselves on the lines the parts write, so that a changed line is caught by make test."""
-import subprocess, sys, tempfile
+import re, subprocess, sys, tempfile
 from pathlib import Path
 
 gate = Path(__file__).resolve().parents[1] / 'scripts/evidence/gate101'
+# D117: a part that can mount sends the mounts of a numbered-slot host to /tmp/efs/mounts (without it they land under
+# /data1/NN). Every p*.sh carries the line or is named here with the reason and the text that shows it.
+MOUNT_LINE = re.compile(r'EFS_MOUNT_ROOT=(/tmp/efs/mounts/|\$MROOT\b)')
+EXEMPT = {  # part: (file that shows it, text there, why no line)
+    'p1b.sh': ('p1b.sh', '--mount-dir "$mountfresh"', 'run_fault_gate.py mounts under --mount-dir, from the mount root'),
+    'p7e.sh': ('p7e.sh', 'd=/data1/efs/runs/$run', 'runs on the VM efs4 only, which has no numbered slot'),
+    'p8.sh': ('../compat101/gate.sh', 'CELL_MNT=/tmp/efs/mounts/$run', 'its cells mount under CELL_MNT'),
+    'p8b.sh': ('../compat101/gate.sh', 'CELL_MNT=/tmp/efs/mounts/$run', 'its cells mount under CELL_MNT'),
+    'p9.sh': ('../k475/takeover.sh', 'MNT=$(mounts_of "$CLIENT"', 'mounts under the tracker\'s mount_root'),
+}
+LATER = ('p1c.sh', 'p6a.sh', 'p6b.sh', 'p6c.sh', 'p6d.sh', 'p6e.sh')  # lacks the line; mounts under its store on a
+# /data1/NN host (p1c mounts where its store is); gets the line in one commit before the final run
+where = Path(sys.argv[1]) if len(sys.argv) > 1 else gate  # an argument checks another copy of the parts
+parts = sorted(p.name for p in where.glob('p[0-9]*.sh'))
+bad = [f'{n}: no EFS_MOUNT_ROOT line' for n in parts if n not in EXEMPT and n not in LATER and not MOUNT_LINE.search((where / n).read_text())]
+bad += [f'{n}: has the line now; take it off LATER' for n in LATER if MOUNT_LINE.search((where / n).read_text())]
+bad += [f'{n}: exempt ({why}), but {f} no longer shows it' for n, (f, text, why) in EXEMPT.items() if text not in (gate / f).read_text()]
+if bad or len(parts) < 20:
+    sys.exit('mount root (%d parts):\n' % len(parts) + '\n'.join(bad))
+
 checks = [[sys.executable, str(gate / script), '--self-check']
           for script in ('collect_results.py', 'p7_judge.py', 'p7_ab.py', 'k508_blocks.py',
                          '../k518/window_reach.py')]
