@@ -39,4 +39,5 @@ body() {
     echo "$(date +%H:%M:%S) step: end k22-snapshot-import-1gib rc=$rc" | tee -a $D/progress.txt
     return $rc
 }
+GATE_CELL=k22-snapshot-import-1gib   # the cell label run_cmds.sh puts in TMPDIR
 gate_main p6b fcstor004 cluster 0 "1.0.1 gate part 6b: SIT row k22-snapshot-import-1gib (four snapshots past a stopped member; with EFS_RAFT_DBG)" body "$@"
