@@ -13,9 +13,10 @@ from pathlib import Path
 
 src = Path('/data1/efs/src')
 cell = Path(__file__).resolve().parent / 'plain_full_disk.py'
-arms = [('head', 'ecda824293'), ('ctl', '4f40b7c16f9f')]
+arms = [('ctl', '4f40b7c16f9f'), ('head', 'ecda824293')]
 delays = ['0.3', '0.3', '1', '2', '2']
 total = {k: [0, 0, 0, 0] for k, _ in arms}  # shown, tries, wrong, wrong among shown
+total['head'] = [2, 5, 0, 0]  # k508n-head0, the same rule; the run was cut short for space
 
 for turn in range(12):
     for name, commit in arms:
