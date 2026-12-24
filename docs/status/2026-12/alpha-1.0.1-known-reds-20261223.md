@@ -10,7 +10,8 @@ A red that is not on this page, or has a different text or cause, is new: stop a
 - The full ASan and TSan lists were not run on `cfae126f87`. The K465/K470 pair's two run on `200da8c1cf`, which is
   **not** the same `src`: it lacks K497 (`client_internal.h`, `inode_rpc.c`, `node_cache.c`). K497's gate ran the entries
   that read those files, by name, on the join. Pair, `200da8c1cf`: ASan 160 run, 0 failed; TSan 152 run, 150 pass,
-  `tsan_tsd_destructor` NOTRUN, `d4_progress` 1 report. Full lists on `cfae126f87` itself (fstor007): ASan 160 run, 0 failed; TSan **RUNNING**.
+  `tsan_tsd_destructor` NOTRUN, `d4_progress` 1 report. Full lists on `cfae126f87` itself (fstor007): ASan 160 run, 0 failed; TSan 152
+  run, 151 pass, `tsan_tsd_destructor` NOTRUN; `d4_progress` and `k106_accept_starved` passed in both.
 - `tests/test_k518_lock_window.py` is in no sanitizer list and starts threads: run by hand under TSan on a copy of
   `cfae126f87` (fcstor006, x86_64), pass, 0 reports.
 - `make test-long` on `cfae126f87`, node9900, 8 jobs (`scripts/make_test_summary.sh`, which runs each command of the
@@ -31,7 +32,7 @@ No red on `cfae126f87`. Two stay listed because they are intermittent and nothin
 | --- | --- | --- | --- | --- | --- |
 | `tsan_tsd_destructor` (TSan) | `FAIL tsan_tsd_destructor: test rc=3, entry reported NOTRUN (0s)`; `NOTRUN: this toolchain does not show the case (no report without the suppression, rc=0)` | the toolchain gives no report to suppress | none; named on the freeze page | every TSan list on the fcstor and fstor007 toolchain | the list says `VERDICT: FAIL`; with only this entry it is a pass with one NOTRUN |
 | `k106_accept_starved` (TSan) | `write()/fsync()/close() failed: (start s, call, duration s, errno)`: `fsync()` `EIO` after 6 to 38 s | the member is at its accept limit | [K106](../k/K106.md), [K387](../k/K387.md) | `devel` `fc7ac42ce0` 1 of 10; K474 head 1 red, then 0 of 3; K508 head 2 of 7, base 1 of 6; K497 head 0 of 11; K387 build 0 of 10 | **until K387** named known red. With K387 in: 10 of 10 or it blocks |
-| `d4_progress` (TSan) | `WARNING: ThreadSanitizer: data race`: read in `query_page_capture` against the atomic write in `host_query_thread` (thread `efsd-query`), one or two reports | server data race; no wrong result seen | [K513](../k/K513.md), 1.2, does not block | `devel` 1 of 1 once, 0 of 3 alternating; K508 head 1 of 4; 0 of 1 on a later `devel`-based full list; pair's full list 1 report | named if every report is this pair, one or two (no repeats needed); any other pair is new |
+| `d4_progress` (TSan) | `WARNING: ThreadSanitizer: data race`: read in `query_page_capture` against the atomic write in `host_query_thread` (thread `efsd-query`), one or two reports | server data race; no wrong result seen | [K513](../k/K513.md), 1.2, does not block | `devel` 1 of 1 once, 0 of 3 alternating; K508 head 1 of 4; 0 of 1 on a later `devel`-based full list; pair's full list 1 report; 0 of 1 on the `cfae126f87` full list | named if every report is this pair, one or two (no repeats needed); any other pair is new |
 
 ## `test-long` (run at `cfae126f87`, node9900; repeats alone beside `devel` `fc7ac42ce`)
 
