@@ -296,9 +296,9 @@ static void t_und_accept(void)
     wait_drained();assert(!inode_dir_exists(9502));
 }
 /* More than the list holds: the walk waits, it does not drop. */
+static void t_und_full_prepare(void){host_active=1;boot();for(efs_ino_t i=9600;i<9606;i++)assert(!put(i,0,0));}
 static void t_und_full(void)
 {
-    for(efs_ino_t i=9600;i<9606;i++)assert(!put(i,0,0));
     ndead=0;hide(9600,6);
     char p[8192];und_file(p,sizeof(p));assert(!unlink(p));
     host_active=1;boot();
@@ -1443,6 +1443,7 @@ int main(int argc, char **argv)
     run("K546 survives restart, decided dead",t_und_dead,0);
     run("K546 short list walks, decided live",t_und_live,0);
     run("K546 wrong sum walks, a real reclaim is fenced",t_und_accept,0);
+    run("K546 full list prepare",t_und_full_prepare,0);
     run("K546 full list: the walk waits",t_und_full,0);
     run("header-only segment at next",t_state_rules,1);
     run("leftover removed",t_state_rules_replay,1);
