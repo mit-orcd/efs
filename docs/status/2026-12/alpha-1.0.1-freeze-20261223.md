@@ -68,6 +68,8 @@ Alpha scope (user, Dec 19): the POSIX suites and the tests that qualify each fix
     second, rarer cause.
   - Then a red of this entry in part 2 or 3 is named K538 if its log has the plain lines (silent dial, leader marked down, `fsync()` EIO at about 35 s). It
     runs once more and must be green; two reds, or any other red, fail the part.
+  - A second shape was seen once (K480's tree, ThreadSanitizer, fstor007): no silent dial, `node-waiter-cut` marks members 3, 1 and 2 within
+    1.4 s, `fsync()` EIO at 30.3 s. It is **not** K538 by its lines and fails the part, until a unit shows that the cause is the same.
   - Owed before the 40 start: the exact lines as a build without trace prints them. Without them this red is not a named one.
 - `k171_progress` under AddressSanitizer was the test's fault (it needed two writers to meet by chance); repaired on devel since wave 1877.
 - A red of `tests/test_put_retry_budget.py` without an assert line and with a run time near 5 s is its harness's limit (a whole run takes about 4 s on the Mac): run it alone again. The limit is not raised; a shorter sweep is 1.2.
