@@ -11,7 +11,10 @@ fstor007.
 | Open | What ends it |
 |---|---|
 | part 6b has no result at today's scripts: `e8898b7b5c/p6b/115007`, fcstor006, running | its `RESULT` line |
-| 7c and part 5 at the head | 7c at `177b41f64a` has a result (below); part 5 at `177b41f64a` is running |
+| 7c and part 5 at the head | both have a whole trial at `177b41f64a` (below); the final run repeats them at `H` |
+| part 9 has no whole trial of a landed script (its 05:59 pass was built from the unmerged `ea3e51233f`) | a whole trial of the repair `claude/gate101-p9-build-id` (`9b303916ce`, running), then its landing |
+| 7b, 7d, 7f: their trials do not stand at their own heads (`p7_judge.py` changed, table below) | a whole trial of each, ordered from the part-7 session |
+| 1 (node9901), 1b, 8b, 10a: whole trial owed (table below; 1c ran at `656a9a2849`) | 1b from the part-5 session; 8, 8b, 9 and 10a after 6b, on fcstor006; part 1 on node9901 has no order yet |
 | the K475 print stall | the user's answer; a `src` change would move the head, and then 6a to 6e, 7c, 4 and 5 run once more |
 
 ## Newest whole trial per part
@@ -24,12 +27,13 @@ characters; 7e is on efs4 under `/data1/efs/runs/`). `†`: the trial is named *
 |---|---|---|---|---|---|
 | 1 | `0effc12e35` | node9901 | `p1/052754` | passed 05:48; one FAIL, the known red [K388](../k/K388.md); 22 NOTRUN (below) | `TOTAL 1267 FAIL 1 NOTRUN 22` |
 | 1, again | `05914b7589` | fcstor004 | `p1/073323` | passed 07:57; one FAIL, the known red [K388](../k/K388.md); 14 NOTRUN (below) | `TOTAL 1267 FAIL 1 NOTRUN 14` |
+| 1, with the K543 units | `656a9a2849` | fcstor004 | `p1/122553` | passed 12:50; one FAIL, the known red [K388](../k/K388.md); 14 NOTRUN, by name the 14 below; both K543 units exit 0 (`p2 --small` of ours ran beside it 12:28-12:33) | `TOTAL 1271 FAIL 1 NOTRUN 14` |
 | 1b | `f6af3d6335` | fcstor003 | `p1b/055148` | passed 06:26 | `TOTAL 55 PASS=55 FAIL=0 NOTRUN=0` |
-| 1c † | `a0512862ad` | fstor007 | `p1c/055024` | passed 05:52 | `p1c: 21 of 21 passed; failed 0; NOTRUN none` |
+| 1c † | `656a9a2849` | fstor007 | `p1c/124816` | passed 12:50; about 2 minutes (also 05:50-05:52 at `a0512862ad`) | `p1c: 21 of 21 passed; failed 0; NOTRUN none` |
 | 2 | `815a4bc7ca` | fcstor005 | `p2/104518` | passed 11:01 | `VERDICT: PASS (183 run, 0 failed, 844s)` |
 | 3 | `815a4bc7ca` | fcstor005 | `p3/110247` | passed 11:32, allowed `tsan_tsd_destructor` NOTRUN | `p3: 175 passed, 1 NOTRUN by the committed list` (176 expected) |
 | 4 † | `5ae80a0403` | node9901 | `p4/100153` | passed 11:20 | `gates selected 28, passed 28, failed 0, NOTRUN 0` |
-| 5 | `5ae80a0403` | node9901 | `p5/084125` | passed 10:01; a trial at `177b41f64a` is running (the lead) | `gates selected 29, passed 29, failed 0, NOTRUN 0` |
+| 5 | `177b41f64a` | node9901 | `p5/112558` | passed 12:45; the one SKIP is `posix-extras` `mmap_write_read` (the tech lead) | `gates selected 29, passed 29, failed 0, NOTRUN 0` |
 | 6a | `177b41f64a` | node9900 | `p6a/111440` | passed 11:16 | `k22-leader-admission: reps asked 3, passed 3` |
 | 6b | `5a0d77ece3` | fcstor004 | `p6b/054328` | passed 07:31 (107 min) | `k22-snapshot-import-1gib: reps asked 1, passed 1` |
 | 6c | `177b41f64a` | node9900 | `p6c/112444` | passed 11:43 | `K106: runs asked 30, ran 30, passed 30` |
@@ -62,14 +66,103 @@ So **14 are left uncovered by part 1's two runs**. Other parts ran 13 of them, a
 | `test_efs_build.py` | the tree has no `.git` | 1c, the same run (`efsbuild`) |
 | `test_rdma_memcheck.py` | `valgrind/memcheck.h` not installed | 1c, the same run (`rdmamemcheck`) |
 | `test_k249_close_slot_put.py`, `test_k252_mounted.py` | need the fault build | 1b, `f6af3d6335/p1b/055148` |
-| `test_cluster_stop.py` | the cluster scripts (`EFS_CLUSTER_SCRIPTS`) are not on the host | **no part** |
+| `test_cluster_stop.py` | the cluster scripts (`EFS_CLUSTER_SCRIPTS`) are not on the host | **no part**: a Mac-run item of the final run |
+
+`test_cluster_stop.py` is run on the Mac at H by the tech lead and its output line quoted: its subject is the
+operator's scripts, which live on the Mac and not on a host, so the Mac is where it is real (this is no exception to "a
+Mac result needs its Linux repeat"). At `5bd0fb3580c2` the tech lead's run printed `cluster scripts: detached discovery,
+drain refusal retains servers, remount preflight PASS`, rc 0. The runs of 1b and 1c that cover part 1's other NOTRUN
+repeat in the final run at H, so the cover is at one head.
+
+**`p1/122553` (`656a9a2849`, fcstor004).** That the one FAIL is K388's and that the 14 NOTRUN are by name the 14
+above is this session's reading of `src/summary.txt`; the tech lead read `RESULT`, `SMALL=0`, `TOTAL` and the two K543
+timing lines. It serves the row "1, again" only, **not the node9901 row**: `CFLAGS` has `-march=native`, so node9901
+builds and runs the AVX-512 BLAKE3 code that fcstor004 does not have, and since node9901's trial (`0effc12e35`) the head
+changed `src/client/efs_fuse/main.c`, `src/kv/` and tests, among them the two K543 units. The node9901 row is owed at this
+head.
+
+Over-budget commands: `OVERBUDGET 35 HOSTLIMIT 2`, equal to `05914b7589` on the same host, and the same 35 by name, so
+the `p2 --small` beside it added none. node9901's run had 9 and 2 (another host). No rule about other work on part 1's
+host follows from this.
+
+After the cut: `p1c.sh` books its hold for 120 minutes and takes about 2.
 
 ### The two K543 units
 
-Parts 2 and 3 neither build nor run `tests/test_k543_lastkey_fault` and `tests/test_k543_overlap_line`:
+Parts 2 and 3 run neither `tests/test_k543_lastkey_fault` nor `tests/test_k543_overlap_line`:
 `tests/sanitizer_check.sh`'s list names neither, so the 183 runs under AddressSanitizer and the 176 entries under
-ThreadSanitizer hold no run of them. Only part 1 (`make test-all`) runs them, and it needs a head where `make test-bins`
-builds them: its whole passes above are older than both units.
+ThreadSanitizer of the trials above hold no run of them. Its build is `make test-bins`, so from the head that carries
+this page's `Makefile` line the two are **built** under both sanitizers (`--small` runs at `656a9a2849` built both: `p2/122848`, `p3/122841`, passed). Only part 1 (`make test-all`) runs
+them, and its whole passes above are older than both units. The two `--small` runs show only that the two programs
+compile under each sanitizer: parts 2 and 3 build them and do not run them (only part 1 does), so the final run's parts 2
+and 3 take no first run of them.
+
+### Each part's files against its newest whole trial
+
+Head compared: `656a9a2849` (devel `2435737a5f` with `claude/test-bins-k543`). "Files" are the part script, what it
+sources and runs (`common.sh`, `gate_hooks.sh`, judges, cell scripts, their imports, `qualify.py` with its matrix) and
+the `Makefile`, followed by a script kept outside the repository; a file named only by a built string can be missed.
+"Changed" is the tree difference between the trial's commit and the head, not a comparison of times. The script that
+launches a part comes from the launcher's checkout, not from the tested commit: where that matters, the run's `run.sh`
+was read. In every row, `common.sh` changed only what is checked before a start (the socket path of a deeper `TMPDIR`,
+a release run's refusal of caller settings) or a function only part 5 calls, and part 5's trial already called it.
+The part scripts' own changes named in a row (`p4.sh` to `p6a.sh`) add the socket-path check before a start. Where a
+`Makefile` change is not explained in a row, it adds commands to `make test`, `make test-slow` or `make test-bins`,
+which that part does not run.
+
+A final run on fresh trees takes every skip-if-present block for the first time unless a trial did, so a trial counts
+only if it is newer than every file the part runs **and** ran those blocks. "Own run directory" means a condition on
+state inside the new directory each run makes (tree copies, built binaries, cluster identity, mount root), which no
+earlier run can satisfy. libfuse 3.18.3 is a precondition, not a block: the `Makefile` stops without it, and only 7f
+builds it.
+
+| Part | Newest commit touching its files | Newest whole trial (start, Dec 24) | Files changed since; then what can alter the run | Whole trial | Skip-if-present blocks | Did the kept trial run them |
+|---|---|---|---|---|---|---|
+| 1 | `f2fbaf0516` 12:25 | `656a9a2849` 12:25 | newer | **owed on node9901**; the fcstor004 row: no (`p1/122553`) | only on its own new run directory | yes, as every run does |
+| 1b | `f2fbaf0516` 12:25 | `f6af3d6335` 05:51 | OLDER: `Makefile`, `common.sh`, `k33_daemons.py`, `test_fault_linked.py`, `test_make_test_recipe.py`, `test_startup_signal.py`. Can alter: `tests/k33_daemons.py` (how a cluster takes its ports), `test_startup_signal.py` | **owed** | only on its own new run directory | yes, as every run does |
+| 1c | `68decf2c21` 12:25 | `656a9a2849` 12:48 | newer | no (`p1c/124816`) | only on its own new run directory | yes, as every run does |
+| 2, 3 | `68decf2c21` 12:25 | `815a4bc7ca` 10:45, 11:02 | 2: OLDER: `Makefile`, `common.sh`, `p2.sh`. 3: OLDER: `Makefile`, `common.sh`, `p3.sh`. Can alter: the build only: two more programs under each sanitizer; the mount-root line was already in both `run.sh` | no (`--small` at `656a9a2849` built both programs: `p2/122848` on fcstor004, `p3/122841` on node9900) | only on its own new run directory | yes, as every run does |
+| 4 | `68decf2c21` 12:25 | `5ae80a0403` 10:01 | OLDER: `Makefile`, `common.sh`, `p4.sh`. Can alter: none | not for files; one is ordered on fcstor003 | only on its own new run directory | yes, as every run does |
+| 5 | `68decf2c21` 12:25 | `177b41f64a` 11:26 | OLDER: `Makefile`, `common.sh`, `p5.sh`. Can alter: none | no | only on its own new run directory | yes, as every run does |
+| 6a, 6c, 6e | `68decf2c21` 12:25 | `177b41f64a` 11:14, 11:24, 11:18 | 6a: OLDER: `Makefile`, `common.sh`, `p6a.sh`. 6c, 6e: OLDER: `Makefile`, `common.sh`. Can alter: none | no | only on its own new run directory | yes, as every run does |
+| 6b | `68decf2c21` 12:25 | `5a0d77ece3` 05:43; `e8898b7b5c` 11:50 running | OLDER: `Makefile`, `common.sh`, `p6b.sh`, `k33_daemons.py`. Can alter: against `5a0d77ece3`: mounts move to `/tmp/efs/mounts` on a numbered slot, `k33_daemons.py`; against `e8898b7b5c`: none (`Makefile` adds two programs 6b does not build; `common.sh` and `p6b.sh` add the start check of the deeper socket path) | no if `e8898b7b5c` passes | only on its own new run directory | yes, as every run does |
+| 6d | `68decf2c21` 12:25 | `177b41f64a` 11:45 (launched with `p6d.sh` of `b251880880`) | OLDER: `Makefile`, `common.sh`, `p6d.sh`. Can alter: none | no | only on its own new run directory | yes, as every run does |
+| 7a, 7c, 7e | `68decf2c21` 12:25 | `ec738a6110` 10:51, `177b41f64a` 11:26, `ec738a6110` 10:52 | 7a, 7e: OLDER: `Makefile`, `common.sh`, `p7e.sh`. 7c: OLDER: `Makefile`, `common.sh`. Can alter: none (`p7e.sh`: a release run's refusal only; 7a does not run it) | no | 7a, 7c: only on the run directory. 7e: `p7e.sh` copies the source to `/data1/efs/src/<commit>-k508plain` only if absent and builds in it | 7a, 7c: yes. 7e: yes, built fresh (290 compile lines) |
+| 7b, 7d, 7f | `68decf2c21` 12:25 | `ec4dee9750` 08:15, `5ae80a0403` 08:49, `ae9e6d993b` 10:42 | OLDER: `Makefile`, `common.sh`, `p7_judge.py`, `p7e.sh`, `part7-rows.tsv`. Can alter: `p7_judge.py`: more matches than `reach_n` now fail a line; 7b's row asks 3 to 5 | **owed** | 7b, 7d: only on the run directory. 7f: `pair_load.sh` extracts `t-<sha>` under a shared `pairload/` only if absent; `build_arm.sh` runs `make libfuse` and `make` in it | 7b, 7d: yes. 7f: libfuse installed and both trees compiled whole (344 and 310 lines); the 1.0 tree's extraction was skipped (earlier runs had made it) |
+| 8 | `2360246108` 05:07 | `2360246108` 05:09 | newer | no | the 1.0 tree is a fixed, already built directory that `gate.sh` never builds | reused (binaries of Dec 23 16:15), as every run will |
+| 8b | `2360246108` 05:07 | `9802662a07` 04:35 | OLDER: `compat101/cell.py`. Can alter: `compat101/cell.py` (which server the status check wants DOWN) | **owed** | as part 8 | reused, as every run will |
+| 9 | `9f4ead0934` 04:23 | `f6af3d6335` 05:52 | newer by files, but the build check cannot pass on a fresh build (`takeover.sh` exports the 40-character id and greps the 12-character one) | **owed**: no whole trial of a landed script, the 05:59 pass ran an unmerged fix (`ea3e51233f`); repair `9b303916ce` is running whole | `takeover.sh` builds only if `$BIN/built` is missing (per host and commit) | built fresh: the four trees' `build.log` are of 05:53 to 05:55, after the 05:52 start |
+| 10a | `68decf2c21` 12:25 | `f6af3d6335` 05:48 | OLDER: `Makefile`, `common.sh`, `qualify.py`, `k33_daemons.py`, `test_k398_reformat.py`, `test_k484_mount_full.py`. Can alter: `k33_daemons.py`, `test_k398_reformat.py`, `test_k484_mount_full.py`, `qualify.py` | **owed** | only on its own new run directory | yes, as every run does |
+
+These trials exercise each part's scripts and tests as they now are, so that the final run is no part's first run of its
+script; they do not need the release head for that. After any later change the table is applied once more by the same
+method (tree difference over what each part runs): a part whose scripts and tests did not move keeps its script-trial; a
+change under `src/` voids only the parts named for the product's sake. For the stall repair, if the user says yes (it
+changes `src/server/raft_host.c` and `tests/test_k475_silent.py`, no gate file), voided for the product's sake: 2 and 3,
+6a to 6e, 7c, 4, 5, and the readers of the "voter node" line (part 9's take-over, `k475_silent_live`).
+
+### The 1.0 trees the final run takes from the hosts
+
+Both lie on ORCD's shared scratch, under `/home/erbmi1/orcd/scratch/efs/`; do not remove or edit them.
+
+| Parts | Directory | What the part checks at its start |
+|---|---|---|
+| 8, 8b | `d6c2a095ec2a-a5dcbd9c` (built Dec 23; the name carries another session's tag) | the source tree, file by file, against `v1.0.0-alpha`'s, from `claude/gate101-8b-servers` (`2da02e74dfe9`; a difference fails the part before its build). Binaries: `efsd` and `efs-fuse` are there, print the id `d6c2a095ec2a` and hold no fault hooks; that is their cover |
+| 7f | `pairload/t-047beaae139948ba72bb2c132e571ab438aa4e3d` | **not the tree**: `p7.sh` checks on the Mac that the 1.0 commit's tree is `v1.0.0-alpha`'s, but `pair_load.sh` extracts only if the directory is absent and never compares what is there |
+
+**The final run depends on both directories: do not remove, rename or copy over them.**
+
+**A step of the final run at `H`, before 7f starts** (7f's script does not change now), from the repository on the Mac,
+with its output quoted on this page. The expected output is exactly one difference, `src/client/inode_rpc.c` (the line
+`pair_load.sh` patches in both arms); anything else stops 7f:
+
+```sh
+git -c core.quotepath=false ls-tree -r v1.0.0-alpha -- Makefile include src deps tests scripts |
+  .claude/coord-scripts/orcd node9900 "$(cat scripts/evidence/gate101/gate_hooks.sh); gate_tree_check /home/erbmi1/orcd/scratch/efs/pairload/t-047beaae139948ba72bb2c132e571ab438aa4e3d"
+```
+
+Read so on Dec 24: that one difference (7f); the 8/8b tree matched in all 3769 files. After the cut: `pair_load.sh`
+compares its tree itself.
 
 ## How each part runs in the final run
 
@@ -85,7 +178,7 @@ also `GATE_SLOT=NN` (a data slot the run may use, never `m1` or `m2`). Hold: `al
 | 1c | `p1c.sh H` | fstor007 (ptrace, RDMA) | shared, both | the tests' own | 72 (35) |
 | 2 | `p2.sh H` | ASan: not node9900 or 9901 | shared, TCP | the tests' own | 77 (30), note F |
 | 3 | `p3.sh H` | x86 ORCD; default node9900 | shared, TCP | the tests' own | 83 (24), note F |
-| 4 | `p4.sh H node9901` | node9901 (below); a mount host with no other efsd or make of ours | **alone**, TCP | 18900, 18940 up, soak 19820 up; never beside 5 | 103 (4) |
+| 4 | `p4.sh H` | fcstor003 (below); a mount host with no other efsd or make of ours | **alone**, TCP | 18900, 18940 up, soak 19820 up | 97 (10) |
 | 5 | `p5.sh H` | RDMA hardware and as part 4; default node9901; fcstor has `mlx5_2`, untried | **alone**, RDMA (three steps TCP) | as part 4 | 103 (4) |
 | 6a | `p6a.sh H fcstor004` | an fcstor host only (note F); default fcstor005 | shared, TCP | the SIT harness's | 101 (6) |
 | 6b | `p6b.sh H fcstor006` | an fcstor host only (note F); default fcstor004 | shared, TCP | the test's own | 105 (2) |
@@ -103,11 +196,9 @@ also `GATE_SLOT=NN` (a data slot the run may use, never `m1` or `m2`). Hold: `al
 | 9 | `TAKEOVER_MOUNT=fcstor005 p9.sh H` | mount fcstor005 (proven) + three server hosts | shared, RDMA | 18620-18629 | not computed |
 | 10a | `p10a.sh H fcstor004` | a mount host; default fcstor006 | shared, TCP | 19600, 19650; not beside 6e | 75 (32) |
 
-**Part 4's host: node9901**, not the script's default fcstor003. Its only whole pass is there (`p4/100153`), and the final
-run is not the place for a host's first run; the 4-byte margin is certain, because the names have fixed lengths and the
-k269 path a node9901 run recorded is the computed one. The price: 4 and 5 are both `alone` on node9901 and run one
-after the other (about 80 minutes each). fcstor003 (margin 10) would let them run side by side after a whole trial of
-part 4 there.
+**Part 4's host: fcstor003**, the script's default, on the tech lead's ruling: a whole trial there is ordered, and on its
+pass the final run uses it, with the wider socket margin (10 against node9901's 4) and part 4 beside part 5 instead of
+after it. Its only whole pass so far is on node9901 (`p4/100153`).
 
 Before any part starts: every branch or sha a row of `part7-rows.tsv` names is in `H`. After the last part:
 `scripts/evidence/gate101/compare-builds.sh` over every part's host, then release the holds.
@@ -118,9 +209,24 @@ Before any part starts: every branch or sha a row of `part7-rows.tsv` names is i
 - Same head: the whole part again (a part has no partial rerun that counts). 4, 5, 7a, 7b and 7f need the host alone
   again. In 6b a second teardown red is a finding, not a retry.
 - A red that needs a source change moves the head, and every part repeats.
+- A red of 6a or 6b by time-to-caught-up in the K22 cells (`k22-leader-admission`, `k22-snapshot-import-1gib`) is read
+  against the signed difference (leader commit minus the member's applied index) from the member logs before it is
+  called a product red: the test's check is `abs(applied - commit) < 2000` with the commit read first, at about 9,000
+  commits a second, so it can fail a member that is AHEAD of the earlier-read commit. The one-sided check is a test fix
+  for after the cut. Source: `docs/status/2026-12/k515-resend-pause-20261223.md` on `claude/k515-resend-pause`.
 - [K398](../k/K398.md): a red of the `fusermount3 -u` assertion of a fenced mount (`tests/test_k398_reformat.py`, seen
-  once in `4c681f3d47`'s part 1) in the final run is a red, and is judged from its log. The harness's kill of mount "a"
-  is the one expected kill, counted per part (the tech lead).
+  once in `4c681f3d47`'s part 1) in the final run is a red, and is judged from its log. The harness's kill of mount "a" is
+  expected by the cell; no part prints a count of kills; a kill of any other mount would not be seen by this gate. A
+  printed count (or `Mount.close()` failing on a kill, branch `claude/k398-mount-close`) is on the after-the-cut list
+  (the tech lead).
+
+Parts 8, 8b and 9 take `fcstor008`, `009` and `011` by default since `claude/gate101-8b-servers` (`4b6c815028a7`); part
+9's `log.txt` first line says the mount and member hosts and whether each was given or defaulted. A unit in
+`tests/test_gate101_scripts.py` refuses `fcstor010` in every `.py`, `.sh` and `.cmds` under `scripts/` and `tests/`, the
+`Makefile` and `qualify_matrix.json` (comments apart). It does not scan what no part runs: the campaign folders `dw`,
+`orcd`, `task-ey`, `task-gd`, `u3`, `k753` and `gate-budget` under `scripts/evidence/`, the by-hand cluster, measure,
+stress and perf scripts under `tests/`, and itself. Part 9's other hand-given settings (`TAKEOVER_SLOT` among them) still
+do not show in its run directory (after the cut).
 
 ## Notes
 
