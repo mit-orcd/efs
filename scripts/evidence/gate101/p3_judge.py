@@ -3,7 +3,7 @@
 
 usage: p3_judge.py OUT TREE [tsan|asan]
 Passes only if every entry of TREE's list has a PASS line, except (tsan) tsan_tsd_destructor when it reported the
-toolchain NOTRUN, and the entry k106_accept_starved when its red is the named K538 or K541 (named()). Neither counts
+toolchain NOTRUN, and the entry k106_accept_starved when its red is the named K538 (named()). Neither counts
 as passed; both are printed. Exit 0 passed, 1 failed (the reasons are printed).
 """
 import ast
@@ -19,30 +19,15 @@ HEAD = 'K106 accept starved: '
 STATE = re.compile(HEAD + r'end state: all_starved: .*; members refusing 3/3 from 0 to [\d.]+ s; '
                    r'read-back: fsync\(\)ed (\d+)/(\d+) right, failed files old \d+ new \d+ other \[\]$')
 CALL = re.compile(HEAD + r'failed call: (\w+) errno=(\d+) ino=(\d+) returned ([\d.]+) s after the first refused connection, '
-                  r'refused-whole (yes|no), end=([\w-]+)(?: \[(.*)\])?')
+                  r'refused-whole (yes|no), end=')
 ASSERT = 'AssertionError: write()/fsync()/close() failed: (start s, call, duration s, errno) '
-
-
-def ended(c):
-    """True when the mount's own lines, printed beside the call, show how it ended early: the PUT of that file said
-    "giving up" or "failing fast"; or (commit-cut) the PUT published degraded, the COMMIT round then found 1 of 3
-    durable, and a member of the object was marked down."""
-    ino, end, lines = c[3], c[6], c[7] or ''
-    words = {'giving-up': 'giving up', 'failing-fast': 'failing fast'}
-    if end in words:
-        return bool(re.search(rf'put_fragments ino={ino}\b.*{words[end]}', lines))
-    need = re.search(rf'fsync ino={ino} chunk=\d+ gen=(\w+) nodes=(\d+),(\d+),(\d+) fragments=\w+: 1 of 3 durable; '
-                     r'need 2 \(rc=-1\)', lines)
-    return (end == 'commit-cut' and bool(need)
-            and bool(re.search(rf'put_fragments ino={ino} chunk=\d+ gen={need[1]} [^|]*published degraded', lines))
-            and any(n in need.groups()[1:] for n in re.findall(r'node-dial-silent: node=(\d+) marked down', lines)))
 
 
 def named(text):
     """(kind, lines to print) of the entry's red, or (None, []). K538: every member refused for the whole of every failed
     call, earlier fsync()ed files read back right (more than none), failed files nothing or the written bytes, every
-    failed call but a tolerated open() back 30 s or more after the first refused connection. K541: the same, but a call came back earlier, and
-    the mount's own lines for that file just before show how it ended (ended()).
+    failed call but a tolerated open() back 30 s or more after the first refused connection. A call back earlier is a
+    plain red: that end (K541) was seen once in 34 read-bearing TSan runs on Dec 24; not accepted.
     shortcut: the mount logs no progress for a file, so the clock starts at the first refusal; use the progress line
     when one exists."""
     rows = text.split('\n')
@@ -61,11 +46,8 @@ def named(text):
             or not all(c[2] == '5' and c[5] == 'yes' for c in calls)):
         return None, []
     held = [c for c in calls if c[1] != 'open']   # the test tolerates a failed open(): it is not on the clock
-    early = [c for c in held if round(float(c[4]), 1) < 30.0]   # the 30 s bound runs from the call's start: ms either side
-    if not all(ended(c) for c in early):
+    if any(round(float(c[4]), 1) < 30.0 for c in held):   # the 30 s bound runs from the call's start: ms either side
         return None, []
-    if early:
-        return 'K541', [f'K541: {c[1]}() EIO {c[4]} s after the first refused connection, ended by {c[6]}' for c in early]
     return 'K538', ['K538: failed calls back ' + ', '.join(c[4] for c in held) + ' s after the first refused connection'
                     + ''.join(f'; open() EIO at {c[4]} s, tolerated by the test' for c in calls if c[1] == 'open')]
 
@@ -131,7 +113,7 @@ def main(out_path, tree, mode='tsan'):
     bad, passed, allowed, kinds, notes = judge(read(out_path), list(cmds), expected, cmds, read)
     for line in bad + notes:
         print(f'{part} judge: {line}')
-    known = f'{kinds.count("K538")} known red K538, {kinds.count("K541")} known red K541'
+    known = f'{len(kinds)} known red K538'
     print(f'COUNT {part}-list: {len(cmds)} entries in the list, {expected} expected')
     print(f'COUNT {part}: {passed} passed, {int(allowed)} NOTRUN by the committed list'
           f'{", " + known if kinds else ""}{", failed" if bad else ""}')
