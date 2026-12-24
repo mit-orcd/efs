@@ -206,7 +206,10 @@ try:
     shutil.rmtree(c.dir / 'n5')
     c.start(5, join=3)
     assert c.wait_exit(5) == 1, c.last_run(5)[-2000:]
-    # K498: the joiner refuses by itself, before any HELLO; the cluster's own words would mean that this was lost
+    # K498: the joiner refuses by itself, before any HELLO. The cluster's words ("can never be a member") come only
+    # after a HELLO, which goes out only when the asked member's list does not name this endpoint (for example the
+    # same endpoint under another address string); this wiped store is recorded at its endpoint, so that path does
+    # not arise here. Seeing those words in this log would mean the refusal was lost.
     assert 'is recorded at this address' in c.last_run(5), c.last_run(5)[-2000:]
     c.stop(4)
     c.start(4, join=2)
