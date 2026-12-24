@@ -34,7 +34,7 @@ churn() {
     if [ -f "$D/bg.pause" ]; then touch "$D/churn.paused"; sleep 1; continue; fi
     rm -f "$D/churn.paused"
     i=$((i + 1))
-    python3 - "$d" "$i" <<'PY' 2>> "$D/logs/churn.err" || echo "$(date -u +%T) iteration $i rc=$?" >> "$D/logs/churn.err"
+    python3 - "$d" "$i" <<'PY' 2>> "$D/logs/churn.err" || { r=$?; echo "$(date -u +%T) iteration $i rc=$r" >> "$D/logs/churn.err"; }
 import os, random, sys
 d, i = sys.argv[1], int(sys.argv[2]); r = random.Random(i)
 for k in range(8):

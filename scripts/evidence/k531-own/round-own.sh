@@ -17,10 +17,10 @@ mountpoint -q $M/a && mountpoint -q $M/b || { echo "$(now) MOUNT_FAILED" >> $LOG
 f=$M/a/$ARM-$K; head -c 1048576 /dev/urandom > $f && sync $f || { echo "$(now) CREATE_FAILED" >> $LOG; exit 1; }
 c=$M/a/cand; mkdir $c && for i in $(seq 200); do : > $c/$i; done
 echo "$(now) LOAD start" >> $LOG
-K473_BYTES=1048576 timeout 900 $L 60 $f $f > $OUT/load.json 2> $OUT/load.err; echo "$(now) LOAD rc=$?" >> $LOG
+K473_BYTES=1048576 timeout 900 $L 60 $f $f > $OUT/load.json 2> $OUT/load.err; r=$?; echo "$(now) LOAD rc=$r" >> $LOG
 W=$(grep -o '"writes":[0-9]*' $OUT/load.json | grep -o '[0-9]*$'); echo "writes=$W" >> $LOG
-fusermount3 -u $M/b; wait $PB 2>/dev/null; echo "$(now) UNMOUNT b rc=$?" >> $LOG
-fusermount3 -u $M/a; echo "$(now) UNMOUNT a rc=$?" >> $LOG
+fusermount3 -u $M/b; wait $PB 2>/dev/null; r=$?; echo "$(now) UNMOUNT b rc=$r" >> $LOG
+fusermount3 -u $M/a; r=$?; echo "$(now) UNMOUNT a rc=$r" >> $LOG
 for i in $(seq 240); do kill -0 $PA 2>/dev/null || break; sleep 1; done
 if kill -0 $PA 2>/dev/null; then echo "$(now) CLIENT_STILL_RUNNING" >> $LOG; for i in $(seq 600); do kill -0 $PA 2>/dev/null || break; sleep 1; done; fi
 wait $PA 2>/dev/null; CR=$?; echo "$(now) CLIENT_EXIT rc=$CR" >> $LOG
