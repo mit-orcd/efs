@@ -14,8 +14,8 @@ fstor007.
 | 7c and part 5 at the head | both have a whole trial at `177b41f64a` (below); the final run repeats them at `H` |
 | parts 8, 8b, 9: passed whole and plain at `82ff6a06fe` (13:55, 14:03, 13:37; table below) | done; they land with `claude/gate101-8b-servers` |
 | part 7b: passed whole at `9a7c37b3e9` (13:50, `p7b/134558`, fcstor003 alone); 7d and 7f passed whole at `656a9a2849` | done |
-| 10a: red; a 1.0 limit by source (K558); judge built on `claude/gate101-p10a-judge` `e511bf9e2f`, used only on the user's yes; count with read-back running | the user's answer, the count, one trial of 10a |
-| the K475 print stall | the user's answer; a `src` change would move the head, and then 6a to 6e, 7c, 4 and 5 run once more |
+| 10a: red at `3bb04d3209` (K558); **decided** ([D213](../decisions.md)): K558's retry is repaired in 1.0.1 (`claude/k558-busy-retry`, being built) | the repair lands; then the reruns below; no judge |
+| the K475 print stall: **decided** (D213), repair landed (devel `fc76d414e1`) | the reruns below, after K558's repair lands too |
 
 ## Newest whole trial per part
 
@@ -362,12 +362,10 @@ is not the cause.
 
 **fable's ruling after the read:** a 1.0 limit by source, row K558: `fsync()` `EIO` within seconds when leadership moves
 while the mount replays a record refused STALE after the file's own `O_TRUNC`; the replay's delegation query
-(`inode_rpc.c:5659-5660`) returns one BUSY at once. The rerun to learn is dropped. Part 10a gets a judge for this one
-shape (`p10_judge.py`, on the branch above): it prints `allowed: … 1 known red K558 (K387C)` only when every other item passed, the cell
-counts exactly one failed call, and it is an `fsync()` `EIO` under 30 s with its `report-giveup`, busy and `pub-stale`
-lines; the item is not counted as passed; anything else ends the part. 10a has no whole pass at this head's shape, so its
-trial is still owed: once, with the final script, on a host with no foreign daemon, on the tech lead's word. A count of
-the restart arm (20 runs, read-back) runs separately.
+(`inode_rpc.c:5659-5660`) returns one BUSY at once. The rerun to learn is dropped. **Decided since (the user, D213): both repairs go into 1.0.1**, the print stall (landed, `fc76d414e1`) and K558's retry
+(`claude/k558-busy-retry`, being built). So **10a runs with no judge**: `claude/gate101-p10a-judge` is not landed, and a
+red `K387C` ends the part. 10a's whole run at `b2e704eded` (`p10a/161949`, fcstor005 held alone, no foreign `efsd` at
+start) is a data point on K558's rate, not a trial for `H`.
 
 ### Every earlier restart-arm run with the K387 fix that the pages and kept logs show
 
@@ -395,9 +393,10 @@ The two earlier 10a trials on fcstor005 ran beside 3 and 9 foreign `efsd` and th
 not distinguish the red run.
 
 **The count with read-back** (another session, fcstor003 alone, a stamped copy of the cell; its figures as the tech lead
-gave them): after 9 runs, 0 `fsync()` `EIO` in 314,241 writer calls. Two other shapes are **under reading** by their
-owners, no cause stated: one `open(O_CREAT|O_TRUNC)` `EIO` after 15.45 s with no mount log line, and 2 `read()` `EIO`
-`decode error (efs_rc=-9)` in 62,848 read-backs of saved files, both right on a retry 5 s later. No wrong byte.
+gave them): after 9 runs, 0 `fsync()` `EIO` in 314,241 writer calls. Two other shapes were seen, both now read: the `open(O_CREAT|O_TRUNC)` `EIO` after 15.45 s is **K510**
+(`SETATTR`'s fixed 8 s; logged as `reply-eio call=ll_setattr_run ms=8001`); the 2 `read()` `EIO`
+`decode error (efs_rc=-9)` in 62,848 read-backs (both right on a retry 5 s later, no wrong byte) are a reachability
+error with all three fragments stored, seen only under the connection cap so far; its row K559 is owed.
 
 ### Running the restart arm alone
 
@@ -558,6 +557,36 @@ node9901's `/data1` (not in the table): 3.0T, 2.4T used, 603G free, 80%, at the 
 there got 76 refusals), so part 1 is held there.
 
 After the cut: a start check of this in `gate_hooks.sh`.
+
+## Rerun after both repairs (planned; D213)
+
+Both repairs change `src`. When **both** have landed, every part that builds the candidate runs again as a whole trial at
+the new head, then `H`. No part starts its rerun before K558's repair lands. Lines, slots and hosts are the table below
+(the new head for `H`, no `GATE_RELEASE`); 8 and 8b for their new side. Minutes are the newest measured whole trial's.
+
+| Host, in this order | Part (minutes) | Hold | Starting session | Chain |
+|---|---|---|---|---|
+| fcstor006 | 7a (26) | **alone** | `local_2134454c` | |
+| | 6b (107), 9 (6), 8 (17), 8b (7) | shared | `local_277c4315` | **163** |
+| node9900 | 4 (80), 7f (31) | **alone** | `local_2134454c` | |
+| | 6a (2), 6c (19), 6d (2), 6e (6) | shared | `local_277c4315` | **140** |
+| fcstor005 | 2 (16), 3 (30), 10a (34) | shared | `local_277c4315` | |
+| | 7d (32) | shared | `local_2134454c` | **112** |
+| node9901 | 5 (80) | **alone** | `local_bac30908` | **80** |
+| fstor007 | 1 AVX-512 (20), 1c (2), 1b (34) | shared | `local_bac30908` | **56** |
+| fcstor003 | 7b (5) | **alone** | `local_2134454c` | |
+| | 7c (23) | shared | `local_2134454c` | **28** |
+| fcstor004 | 1 again (24) | shared | `local_277c4315` | **24** |
+| efs4 | 7e (4) | shared | `local_2134454c` | **4** |
+
+Order: each host's alone parts first; the chains run side by side. 8 and 8b also hold fcstor008, 009, 011 as servers,
+9 as members. 10a not beside 6e (ports 19600, 19650). **Part 5 stays on node9901 only if `df` there shows at least 650G
+free just before its start**, written into the start line; otherwise it runs on node9900 after 7f and before 6a, and its
+80 minutes move there.
+
+**Total: 607 host-minutes. One round takes 163 minutes (2 h 43 min), the fcstor006 chain; if part 5 moves to node9900,
+220 minutes (3 h 40 min). The round at the new head and then the run at `H`: about 5 h 26 min, or 7 h 20 min**, Mac items,
+hand steps and time between parts on top. The sessions are those of the booking table above (proposed there).
 
 ## Final-run lines and hosts (fable's ruling: the trial's command, verbatim)
 
