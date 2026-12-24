@@ -176,7 +176,6 @@ struct get_batch;
 static __thread int t_reader_fetch;
 static __attribute__((unused)) int put_win_open_in(efs_ino_t i, uint32_t a, uint32_t b) { (void)i; (void)a; (void)b; return 0; }
 static int get_exact(struct chunk_get_job *j, uint32_t n) { (void)j; (void)n; assert(0); return -1; }
-static int efs_client_rpc_getattr(efs_export_id_t e, efs_ino_t i, struct efs_inode *r) { (void)e; (void)i; (void)r; return -1; }
 ''' + cut(write, 'int efs_dcache_own_aside(') + cut(write, 'void efs_dcache_aside_paint(') \
         + cut(read, 'int efs_client_fetch_published_chunk_obs(').replace('int efs_client', 'static int efs_client', 1) \
         + ''.join(cut(read, h) for h in ('static int export_row_absent(', 'static int chunk_overlay(',
