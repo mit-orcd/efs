@@ -34,5 +34,7 @@ if __name__ == '__main__':
     head, *rows = [r.split('\t') for r in open(tsv).read().splitlines() if r]
     r = next(x for x in (dict(zip(head, f)) for f in rows) if x['line'] == line)
     rc, why = judge(open(out, errors='replace').read(), r['reach'], int(r['reach_n']), r['pass'], int(r['pass_n']), r['bad'])
+    if rc == 3:   # the cell's own reason, printed with the verdict
+        why += ''.join('; ' + x.strip()[:150] for x in re.findall(r'^.*NOTRUN.*$', open(out, errors='replace').read(), re.M)[:2])
     print(why)
     sys.exit(rc)

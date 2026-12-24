@@ -42,6 +42,7 @@ def run():
     assert t.count('\n') == len(rows) + 1, t
     assert c.main([]) == 2
     full = c.with_missing([got['ok']], ['p1', 'p9'])
+    assert [r['part'] for r in c.with_missing([dict(got['ok'], part='p7a')], ['p7a', 'p7b'])][1:] == ['p7b'], 'p7a alone must not satisfy p7b'
     miss = [r for r in full if r['part'] == 'p9']
     assert miss and miss[0]['status'] == 'failed' and miss[0]['why'] == 'no result for this part', full
     assert c.group_status([got['ok']]) == {'p1': 'passed'}
