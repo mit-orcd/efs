@@ -15,4 +15,6 @@ body() {
     gate_count_k106 "$D/k106/group.out" 30 || { [ $grc -eq 0 ] && grc=3; }
     return $grc
 }
-gate_main p6c fcstor003 cluster 18 "1.0.1 gate part 6c: frozen member cell K106 with truncate arm (30 runs)" body "$@"
+# HOST: the second argument (COMMIT HOST [--small]); the default is the host the part was measured on
+case "${2:-}" in ""|--small) HOST_ARG=fcstor003;; *) HOST_ARG=$2; set -- "$1" "${@:3}";; esac
+gate_main p6c "$HOST_ARG" cluster 18 "1.0.1 gate part 6c: frozen member cell K106 with truncate arm (30 runs)" body "$@"
