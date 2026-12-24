@@ -150,9 +150,11 @@ The freeze page's host plan runs parts 7 and 9 after the first parts are done, s
 ### K508: efs4, its own line (p7e), from the Mac. Needs the VM efs4
 
 `scripts/evidence/gate101/p7e.sh COMMIT` (also `p7.sh e`). efs4 not free or not up is a refused hold: nothing starts.
-It needs 4 GiB free on `/data1` and on `/data2` before the run (the cell then fills the small disk under one member, by
-design). Command: the `k508` line of `part7-rows.tsv`, both forms (`K508_ROOM=stop`, then `delete`), ten delays each.
-Floor: reached above 0 in each form. Pass: `wrong=0` in both and no `WRONG` line. About 6 min.
+The `k508` line of `part7-rows.tsv` runs `k508_blocks.py`: each form (`K508_ROOM=stop`, then `delete`) in blocks of 10
+tries until its state was reached at least once, at most 60 tries a form. A wrong file fails at once; a form at the cap is
+NOTRUN and goes to the tech lead. Tries, reached and wrong are printed per form. 4 GiB must be free on `/data1` and on
+`/data2` before each block (the cell then fills the small disk under one member, by design). A block takes about 96 s
+(measured, two blocks), so about 4 min when both forms reach at once and about 20 min at the cap, build included.
 
 ## Rows where units and cluster tests are enough (tech lead): no part 7 line
 
