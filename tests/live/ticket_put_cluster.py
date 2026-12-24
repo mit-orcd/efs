@@ -34,7 +34,7 @@ def exact(sock, n):
 
 def declare(sock):
     sock.sendall(HELLO);n=struct.unpack('>I',exact(sock,4))[0];reply=exact(sock,n)
-    assert n==17 and reply[0]==166 and struct.unpack('=iI',reply[1:9])==(0,27),('declaration refused',reply)
+    assert n==17 and reply[0]==166 and struct.unpack('=iI',reply[1:9])==(0,28),('declaration refused',reply)
 
 cluster = ticket_put.Cluster(a.source, work, members=4, base=a.port, extra=['--quota', '1G'], env=os.environ)
 

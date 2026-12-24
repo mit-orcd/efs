@@ -48,7 +48,7 @@ s=socket.create_connection(('127.0.0.1',int(sys.argv[1])),60)
 s.sendall(struct.pack('>IB',25,165)+b'EFSP'+struct.pack('=IQQ',28,2,0))
 hello=b''
 while len(hello)<21:hello+=s.recv(21-len(hello))
-assert hello[4]==166 and struct.unpack('=iI',hello[5:13])==(0,27),hello.hex()
+assert hello[4]==166 and struct.unpack('=iI',hello[5:13])==(0,28),hello.hex()
 s.sendall(struct.pack('>IB',len(body)+1,95)+body)
 n=struct.unpack('>I',s.recv(4))[0];data=b''
 while len(data)<n:data+=s.recv(n-len(data))

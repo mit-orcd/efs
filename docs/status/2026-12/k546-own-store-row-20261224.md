@@ -118,3 +118,21 @@ So the bound is on what a walk can pass over, not on time: a member with more th
 
 Tests: `tests/test_reclaim.c` cases `K546 ...` (missing, short, wrong sum, survives restart, decided dead, decided live, bar lifts and another inode writes, a later real reclaim is fenced, count, full list), red `1ae2896602`. On fcstor006, head `13b5682782`: `test_reclaim` 44 of 44 cases pass (base `abc35f46b7` 37 of 37). On fcstor004, head `c658094ed3`: `test_reclaim` passes plain, under ASan+UBSan and under TSan with no report (`make CC="gcc -fsanitize=..." tests/test_reclaim && ./tests/test_reclaim`, `EFS_STORE_ROOT` set). The full-list case found a defect (an entry waiting for room was never asked again), fixed in `08486157d3`. Slice tests against the base: the only reds left are `test_k546_hidden_row` and `test_k546_segment_absent` (the voter query is not written) and `test_make_test_recipe`, because those two are not in `make test` yet.
 
+## Joined onto K545, batched, protocol 28 (Dec 24, later)
+
+Branch `claude/k546-on-k545`: the 27 commits above rebased onto K545 `248e4fce7f`; `7d7359d2e0` keeps the unrebased
+form. Where this section differs from the text above, this section holds.
+
+- K545 and the list: a failed store gives no verdict. The walk and the settle rounds stop and start over, the list's
+  entries stay listed, and the marker is not removed.
+- The voter query is `EFS_MSG_INODE_ROWS_READ` **252/253** (251 is D173's `EFS_MSG_MODE_REFUSED`), up to 1,024 files
+  of one group per request. **Protocol 28.** On the D166 and D173 branches 28 and 29 are used too; the join that
+  brings them together has to give one number.
+- The walk collects the files this member finds dead, per group. For 1,000,000 such files split evenly over the two
+  groups, three voters each: 489 requests per other voter per group, **1,956** in all, plus a short last one. None for
+  files this member finds present. Listed entries are asked again 1,024 at a time, both groups mixed. `recovery.c`
+  and the segment question are still one at a time.
+- Cost of a wrong "alive" in `recovery.c` (by source): the barrier history is voided, once a boot, and a rebuild
+  mark is proposed. The apply refuses it if the chunk row is gone; if the row is not yet swept the mark is written and
+  the rebuild pass retires it once the object is gone. Neither step loops.
+
