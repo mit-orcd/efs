@@ -107,6 +107,7 @@ static int dcache_snapshot_done_locked(struct dcache_ent *e) { e->snapshots--; r
 static void dcache_given_up_drop(efs_ino_t i, uint32_t c, uint64_t g, uint64_t q) { (void)i; (void)c; (void)g; (void)q; assert(0); }
 static int dcache_retire_gone(efs_ino_t i, uint32_t c, int rc) { (void)i; (void)c; (void)rc; return 0; }
 static int put_win_open(efs_ino_t i, uint32_t c, uint64_t q) { (void)i; (void)c; (void)q; return 0; }
+static uint64_t put_win_mark(void) { return 42; }
 static void put_win_close(efs_ino_t i, uint32_t c) { (void)i; (void)c; }
 static void put_win_failed(efs_ino_t i, uint32_t c) { (void)i; (void)c; }
 static void report_idle_ask(efs_ino_t i) { (void)i; }
@@ -160,7 +161,7 @@ static int dcache_put_now(efs_ino_t i, uint32_t c, const uint8_t *p, uint32_t n,
     'dcache_add_range') + (('dcache_lazy_open', 'dcache_lazy_takes', 'dcache_lazy_settle') if 'dcache_lazy_open' in s else ()) + (
     'dcache_patch', 'dcache_take',
     'dcache_apply_init', 'dcache_store_owned_locked', 'dcache_merge_owned', 'dcache_load_and_patch',
-    'dcache_install_image', 'efs_dcache_copy', 'efs_dcache_overlay', 'dcache_fetch_merge_base', 'span_of',
+    'dcache_install_image', 'dcache_look', 'efs_dcache_copy', 'efs_dcache_probe_mark', 'efs_dcache_overlay', 'dcache_fetch_merge_base', 'span_of',
     'dcache_cut_at_lost', 'dcache_steal_dirty_budgeted')) + r'''
 static void dcache_ensure(void) {}
 
@@ -221,6 +222,9 @@ int main(void) {
     reset(); put(0, HALF, 1);
     {
         uint8_t dst[CS];
+        uint64_t mark = 0;
+        assert(efs_dcache_probe_mark(7, 0, HALF, 4096, &mark) == -1 && mark == 42); /* K473 */
+        assert(efs_dcache_probe_mark(7, 0, 100, 4096, &mark) == 0);
         assert(efs_dcache_copy(7, 0, HALF, dst, 4096) == -1);
         assert(efs_dcache_copy(7, 0, 100, dst, 4096) == 0 && !memcmp(dst, want + 100, 4096));
         memset(dst, 'B', CS);

@@ -197,6 +197,8 @@ k263_read_pair|tests/test_read_refs_window.py
 k264_rdcache|tests/test_rdcache_steal.py
 # K262: read() against write() spans of one mount.
 k262_rw_span|tests/test_k262_rw_span.py
+# K473: read() beside PUT windows that never stop opening.
+k473_read_path|tests/test_k473_read_path.py
 k171_ticket_wait|tests/test_k171_ticket_wait.py
 k171_report_wait|tests/test_k171_report_wait.py
 k257_rolling_flush|tests/test_k257_rolling_flush.py
@@ -415,6 +417,8 @@ write_gate_refusal|tests/test_write_gate_refusal.py
 k171_progress|tests/test_k171_progress.py
 # K262: read() against write() spans of one mount.
 k262_rw_span|tests/test_k262_rw_span.py
+# K473: read() beside PUT windows that never stop opening.
+k473_read_path|tests/test_k473_read_path.py
 k171_ticket_wait|tests/test_k171_ticket_wait.py
 k171_report_wait|tests/test_k171_report_wait.py
 k257_rolling_flush|tests/test_k257_rolling_flush.py

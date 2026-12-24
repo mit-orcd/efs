@@ -64,13 +64,11 @@
  *                    thread deadline or the scope's end. A window opened later
  *                    keeps it waiting and does not renew it. A window opened
  *                    without a scope renews it only by closing.
- *   efs_dcache_put_win_wait  the reader's wait for the bytes [offset,
- *                    offset + size) in chunks of cs: 0 at once, without the
- *                    mutex, when no window of any inode is open; otherwise
- *                    put_win_wait(ino, 8000) over the windows of the chunks
- *                    those bytes touch only (every chunk when cs or size is
- *                    0). Windows of other chunks neither hold nor renew it.
- *                    No reader has a wait scope.
+ *   readers          (K473, read.c) wait per chunk, only for a chunk the dcache cannot serve, and only for the
+ *                    windows opened up to the mark taken with that miss (put_win_wait_ci_mark), at most 8 s. A later
+ *                    window carries bytes written after the read began. A failed PUT re-dirties its bytes before
+ *                    its window closes, so the reader's second look finds them. A window keeps the body in its
+ *                    dcache entry, so a hit needs no wait.
  *
  * The window does not tell you what bounds the PUT itself (its deadline,
  * retries, quorum and completion): that is docs/how-it-works/put-lifecycle.md. */
@@ -106,8 +104,15 @@ int put_win_flush_next(struct put_win_flush *r, uint32_t *ci);
 void put_win_flush_again(struct put_win_flush *r, uint32_t ci);
 void put_win_flush_done(struct put_win_flush *r, uint32_t ci);
 void put_win_failed(efs_ino_t ino, uint32_t ci);
-/* The windows of chunk ci open at the call; 0 none, 1 waited, EFS_ERR_BUSY at the bound (as put_win_wait). */
+/* The windows of chunk ci open at the call, or opened up to a put_win_mark(); 0 none, 1 waited, EFS_ERR_BUSY at the
+ * bound (as put_win_wait). */
 int put_win_wait_ci_open(efs_ino_t ino, uint32_t ci, unsigned max_ms);
+uint64_t put_win_mark(void);
+int put_win_wait_ci_mark(efs_ino_t ino, uint32_t ci, uint64_t mark, unsigned max_ms);
+/* 1 when a window of (ino, ci) was opened after a put_win_mark(), closed or not; may say 1 for another chunk. */
+int put_win_opened_since(efs_ino_t ino, uint32_t ci, uint64_t mark);
+/* 1 while a window of ino is open for a chunk in [ci0, ci_last]; never waits. */
+int put_win_open_in(efs_ino_t ino, uint32_t ci0, uint32_t ci_last);
 int put_win_wait_ci(efs_ino_t ino, uint32_t ci, unsigned max_ms);
 /* The PUT of snapshot seq returned OK (dcache_put_now, after its record and mark). */
 void put_win_marked(efs_ino_t ino, uint32_t ci, uint64_t seq);
@@ -129,9 +134,5 @@ int put_win_open(efs_ino_t ino, uint32_t ci, uint64_t seq);
 void put_win_close(efs_ino_t ino, uint32_t ci);
 int put_win_busy(efs_ino_t ino);
 int put_win_wait(efs_ino_t ino, unsigned max_ms);
-/* The only declaration; read.c includes this header. client_internal.h does
- * not, so a test that stubs the name does not clash. */
-int efs_dcache_put_win_wait(efs_ino_t ino, uint32_t cs, uint64_t offset,
-                            uint64_t size);
 
 #endif

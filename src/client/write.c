@@ -7810,10 +7810,10 @@ static int dcache_image_current(const struct dcache_ent *e, const struct efs_chu
            (e->base_gen == EFS_CHUNK_BASE_UNCOND && dcache_unpublished(e)); /* a cut image over a plain row */
 }
 
-int efs_dcache_copy(efs_ino_t ino, uint32_t ci, uint32_t off,
-                    uint8_t *dst, uint32_t len)
+static int dcache_look(efs_ino_t ino, uint32_t ci, uint32_t off,
+                       uint8_t *dst, uint32_t len, uint64_t *mark)
 {
-    if (!dst || !len)
+    if (!len)
         return -1;
     struct efs_chunk_entry ce;
     int mapped = export_chunk_copy(ino, ci, &ce) == 0;
@@ -7830,12 +7830,28 @@ int efs_dcache_copy(efs_ino_t ino, uint32_t ci, uint32_t off,
     if (e && !e->writer && (uint64_t)off + len <= e->len &&
         (dcache_image_current(e, mapped ? &ce : NULL) ||
          (dcache_unpublished(e) && dcache_range_covered(e, off, len)))) {
-        memcpy(dst, e->data + off, len);
+        if (dst)
+            memcpy(dst, e->data + off, len);
         pthread_mutex_unlock(mu);
         return 0;
     }
+    if (mark) /* under the slot lock, as a steal opens its window: none slips between the miss and the mark */
+        *mark = put_win_mark();
     pthread_mutex_unlock(mu);
     return -1;
+}
+
+int efs_dcache_copy(efs_ino_t ino, uint32_t ci, uint32_t off,
+                    uint8_t *dst, uint32_t len)
+{
+    return dst ? dcache_look(ino, ci, off, dst, len, NULL) : -1;
+}
+
+/* K473: would efs_dcache_copy serve [off, off+len)? 0 yes; -1 no, and *mark covers the windows open at the miss. */
+int efs_dcache_probe_mark(efs_ino_t ino, uint32_t ci, uint32_t off,
+                          uint32_t len, uint64_t *mark)
+{
+    return dcache_look(ino, ci, off, NULL, len, mark);
 }
 
 int efs_dcache_copy_kept(efs_ino_t ino, uint32_t ci, uint32_t off,

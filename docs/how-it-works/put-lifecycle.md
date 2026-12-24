@@ -103,14 +103,14 @@ Functions: `src/client/write.c`: `put_recv_reply` `dcache_put_now_budgeted` `flu
 ## 7. The link to the PUT window
 
 - The window of a chunk opens in `dcache_steal_dirty_budgeted` (or `dcache_flush_slot_inner_budgeted`) and closes in `flush_pipe_retire` (or after the in-line PUT). So it is open for: later steals of the same pass until the pipe fills or drains, each with a possible merge-base fetch; its PUT; the wait until the flushing thread next reaps.
-- A window names its chunk. A waiter (`put_win_wait` from `efs_dcache_flush_ino`: every chunk of the inode; `efs_dcache_put_win_wait` from the read path: only the chunks its bytes touch) waits for all of that, not for one PUT. It is woken by every `put_win_close`, or at its bound, and looks again; it does not poll.
+- A window names its chunk. A waiter (`put_win_wait` from `efs_dcache_flush_ino`: every chunk of the inode; `put_win_wait_ci_mark` from the read path: one chunk the cache cannot serve, the windows open at that miss) waits for all of that, not for one PUT. It is woken by every `put_win_close`, or at its bound, and looks again; it does not poll.
 - In a wait scope (K171) the waiter gives up `EFS_WAIT_B_MS` (30 s) after the later of its start, the close of a window that was open when it started and the progress of such a window's opener (its PUT acknowledgements among them), or at `D` or the scope's end. A window opened later keeps it waiting and renews nothing; a window opened by a thread without a scope renews it only by closing.
 - Without a scope (the unmount path, flush threads that no operation waits for) the bound is the smaller of 8 s and `D`. The owner's work is bounded by its own `D`: up to 30 s for a batch with no caller deadline, after up to 63 more steals (31 once a flush of more than 64 chunks is refilling its pipe). So there the window can outlast the waiter (not measured), and the waiter gets `EFS_ERR_BUSY` (the flusher logs `dcache-flush-fail stage=put-window`).
-- A reader gets no scope of its own here: `efs_dcache_put_win_wait` passes a bound of 8 s, which applies when the thread is in no wait scope.
+- A reader (K473) waits only when the cache cannot serve the chunk, and only for windows opened up to the mark taken at that miss; a window opened later does not hold it. A fetch that finds no object while a window of the chunk is open, or after the mapping changed, is read again. `efs_client_read_refs` takes no window wait: beside one it returns no refs and the copy path reads.
 - Only a close or a record's progress wakes a waiter before its bound.
 - An opener that cannot allocate its window leaves the slot dirty and fails with `EFS_ERR_NOMEM`. A close matches the window of its chunk that its own wait record opened, so it is made on the thread and in the scope of the open.
 
-Functions: `src/client/put_window.c`: `put_win_open` `put_win_close` `put_win_wait` `efs_dcache_put_win_wait`; `src/client/write.c`: `dcache_steal_dirty_budgeted` `dcache_flush_slot_inner_budgeted` `flush_pipe_drain` `flush_pipe_add` `efs_dcache_flush_ino`
+Functions: `src/client/put_window.c`: `put_win_open` `put_win_close` `put_win_wait`; `src/client/write.c`: `dcache_steal_dirty_budgeted` `dcache_flush_slot_inner_budgeted` `flush_pipe_drain` `flush_pipe_add` `efs_dcache_flush_ino`
 
 ## Question → where the answer lives
 
