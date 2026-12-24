@@ -41,6 +41,7 @@ parts finish.
 | Part | Script | What it runs | Host (ORCD) | Minutes |
 |---|---|---|---|---|
 | 1 | `scripts/evidence/gate101/p1.sh` | `make test-all`, group G | node9901 | 30 (estimate) |
+| 1b | `scripts/evidence/gate101/p1b.sh` | the part 1 NOTRUN lines node9901 causes, thirteen items: eight plain commands (`test_k236_cross_mount.py` line, `test_readindex_pair.py`, `test_host_outbox.py`, `test_kv_key_prefix.py`, `test_raft_ack_window.py`, `test_stage_evict_lru.py`, `test_sanitizer_gate.py`, `test_faults_env_ignored.py`); `test_k136_removed_parent.py` (three runs, one item); `test_efs_build.py` in a clone; `test_qualify_rdma_live.py`; two in a fault tree (`make fault-gate-bins` alone, in a copy): `test_k249_close_slot_put.py`, `test_k252_mounted.py`. Passes only if all thirteen print their pass line ("N of 13"). Left NOTRUN with their part 1 reasons: `test_cluster_stop.py`, `test_rdma_memcheck.py`, `test_fault_gate_list.py`. `test_fault_linked.py` is out: its one skip is by design in every tree. | fstor007 | not yet measured |
 | 2 | `scripts/evidence/gate101/p2.sh` | AddressSanitizer list (`tests/sanitizer_check.sh asan`) | fcstor004 | 10 (estimate) |
 | 3 | `scripts/evidence/gate101/p3.sh` | ThreadSanitizer list (`tests/sanitizer_check.sh tsan`) | node9900 | 15 (estimate) |
 | 4 | `scripts/evidence/gate101/p4.sh` | POSIX suites, three members, TCP (`qualify.py`, Q3T) | fcstor003 | 79 (estimate) |
