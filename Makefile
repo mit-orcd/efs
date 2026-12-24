@@ -2230,9 +2230,10 @@ test-long: all $(TEST_SPECIAL_BINS) test-fault-units tests/test_k503_export_memo
 # make test-slow: the test-long cells that take 95 s or more at eight copies at once, split off so test-long keeps its
 # 1,750 s bound. Not part of `make test` or `make test-long`; `make test-all` runs all three, so nothing leaves the gate.
 .PHONY: test-slow
-test-slow: all $(TEST_SPECIAL_BINS) test-fault-units tests/test_k506_wrap_len tests/test_k506_wrap_compact
+test-slow: all $(TEST_SPECIAL_BINS) test-fault-units tests/test_k506_wrap_len tests/test_k506_wrap_compact tests/test_k506_lastkey_fault
 	./tests/test_k506_wrap_len
 	./tests/test_k506_wrap_compact
+	./tests/test_k506_lastkey_fault
 	python3 tests/test_k33_growth.py
 	python3 tests/test_k35_fsync_degraded.py
 	python3 tests/test_k121_late_entry.py
@@ -2343,6 +2344,10 @@ tests/test_snap_import_host: tests/test_snap_import_host.c src/server/raft_host.
 # K507: the real host_apply over a damaged segment.
 tests/test_k506_wrap_len: tests/test_k506_wrap_len.c $(LIB) src/kv/kv_lsm_internal.h
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< $(LIB) $(LDFLAGS)
+
+# -rdynamic: the test names kv_seg_last_key on its stack to know which read to fail
+tests/test_k506_lastkey_fault: tests/test_k506_lastkey_fault.c $(LIB)
+	$(CC) $(CFLAGS) $(INCLUDES) -rdynamic -Wl,--wrap=pread -Wl,--wrap=malloc -o $@ $< $(LIB) $(LDFLAGS)
 
 tests/test_k506_wrap_compact: tests/test_k506_wrap_compact.c $(LIB) src/kv/kv_lsm_internal.h
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< $(LIB) $(LDFLAGS)
