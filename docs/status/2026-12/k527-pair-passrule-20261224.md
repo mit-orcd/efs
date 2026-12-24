@@ -1,5 +1,40 @@
 # K501's cell with two mounts where the stream fills: script and pass rule (Dec 24, before any run)
 
+## Calibration with the client delay (Dec 24): the state is out of reach by load
+
+**NOTRUN, stopped after the 6 tries the tech lead allowed: in no try was there a background REPORT with a chunk record
+to delay, so no arm was run.** devel `4d3318861a` only; client fcstor004, three members on fcstor012, RDMA. Hook
+`claude/k527-hook` `98312087bb` (`EFS_FAULT_REPORT_DELAY`, at the send) plus `scripts/evidence/k527/pair_peak.py`;
+script `claude/k527-pair` `54ab83b4db`, `k527_pair.py --cal SEED 6 OUT ARMS`.
+
+| try | uploads at the check | overtaken | background REPORTs sent | stored answers per part | `read()` EIO |
+|---|---|---|---|---|---|
+| 1 | 373,416 | 97.3% | 6,623 | 2 | 11 |
+| 2 | 313,459 | 98.1% | 6,655 | 2 | 11 |
+| 3 | 283,225 | 98.0% | 6,718 | 2 | 11 |
+| 4 | 252,835 | 98.5% | 6,776 | 2 | 11 |
+| 5 | 244,190 | 98.8% | 6,729 | 2 | 11 |
+| 6 | 93,008 | 97.7% | 6,838 | 1 | 12 |
+
+- The delay takes the first background REPORT that carries a chunk record of the file. It took none in 90 s in any try.
+- The hook works: `scripts/evidence/k527/pair_control.py` (one 1.5 GiB file, delay armed) delayed a background REPORT
+  of 32 chunk records for 3 s and it then went.
+- Stored answers per part are 2 in tries 1 to 5: the create's `fsync()` and the last one. So under this load the file's
+  bytes were published by `fsync()` only. 97 to 99% of uploads are overtaken; why the other 1 to 3%, which are marked
+  dirty, ride in no REPORT is not established.
+- **Try 6 failed on devel:** `flush` EIO after 58 s, then `fsync()` EIO and `close()` EIO after 30 s each
+  (`resource busy`, `efs_rc=-13`), the stream full (4,158 tickets outstanding at unmount) and `UNMOUNT DATA LOSS`:
+  8 chunks never stored. The delay never engaged in that try.
+- Plain build, with and without the hook, `EFS_BUILD_TIME` pinned: 143 objects, only `settings.o` differs (the hook
+  count, 154 to 155); `write.o` is byte-equal.
+- Not explained: the earlier counted runs held a REPORT at the member 4 to 23 s after arming.
+- The rule the arms would have used (none ran): 12 rounds, one try per arm; in the state = X written, B's `fsync()` back
+  before the delay ended, the stream over half between X and that; wrong = the third mount reads anything but Z; the
+  bound's actions counted in that window, none in the bound arms = NOTRUN; fewer than 5 tries in the state = NOTRUN for
+  that arm.
+- Members stopped, hosts released. Kept: `~/orcd/scratch/efs/k527-pair/` (`hook2/`, `k527-bca85b/`, `k527-bca85c/`),
+  fcstor012 `/data1/{08..13}/k527-bca85b/` and `k527-bca85c/`.
+
 ## Result (Dec 24): NOTRUN, no try reached the state
 
 **The bound's question ("does it add wrong reads?") is not answered: the bound acted in no try in the state, because
