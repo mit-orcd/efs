@@ -176,7 +176,8 @@ def case(name, work, proxies, env, c):
             said = [line for line in text().splitlines() if 'Could not establish the mount session' in line]
             print(f'{name}: exit={rc} message={said}', flush=True)
             assert not up and rc not in (None, 0), 'a mount whose session request is never answered did not fail'
-            assert 30 <= took <= START_S, f'ended after {took} s, not inside the start bound'
+            # the loop starts no try that would not fit: the end is at least 34 s - a try (~4 s) - a pause (0.8 s)
+            assert 28 <= took <= START_S, f'ended after {took} s, not inside the start bound'
             assert said and 'accepted a connection' in said[0], 'the message does not say the members were held'
             assert all(f'node {c.node_id(n)} (' in said[0] for n in (1, 2, 3)), 'the message does not name the members'
             return
