@@ -32,6 +32,15 @@ store without `mdraft/kv` (move it back first) and any `kv.damaged` without the 
   absent, and idles; the rejoin thread takes membership from the member store (`membership_copy`), not the engine.
 - **Status line:** one `raft-snap` line after the first failed import names the command (once until an image installs). `resync_rc` in `raft-status` is
   not built (1.0.2's protocol number).
+- **Linux, no mounts (fcstor011, fe96d08e5d, tree and stores under `/data1/06/k548b-185223`):** build ok, no warning
+  in the touched files; `test_raft`, `test_snap_import_host`, `test_snap_import_pump` and `test_k548_rebuild.py` with
+  its live arm rc 0; the three C entries under `sanitizer_check.sh asan` (`EFS_SAN_ONLY`) and the K548 test against
+  that ASan library rc 0. Of the 225 `tests/test_*.py` that name `raft_host`, 223 rc 0. Not passed:
+  `test_k389_held_slice` (link, `efs_raft_fault_*`; the same on 6bff6dad0647 on Dec 24, not in the Makefile) and
+  `test_k22_leader_admission`, **NOTRUN**: it mounts, so it does not belong on this host; it stopped at its first
+  daemon start (no `EFS_STORE_ROOT`) and mounted nothing. No tsan run.
+  Reproduce: unpack the commit, `make -j16 FUSE_ROOTS=$HOME/efs/libfuse all tests/faults/efsd tests/test_raft
+  tests/test_snap_import_host tests/test_snap_import_pump`, then run those with `EFS_STORE_ROOT` under `/data1/NN`.
 - **Owed for the landing:** the mounted three-member cell with its red-before (plain `raft-resync`), rows equal on both
   groups by point lookup and by scan (condition 4). Not written.
 
