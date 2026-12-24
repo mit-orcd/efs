@@ -104,10 +104,11 @@ Units (red at `41d516a751`; both edited after that commit, then run red again ag
 | the one whose own append failed in `append_local` | `EIO`; the entry is not in the log. Not retried: `rpc_resolve_identified` acts only on `BUSY`/`NET` after a lost reply |
 | **one whose entry was appended and whose disk sync then failed** (`efs_raft_propose_local`, then `efs_raft_disk_sync_release(_wait)`, `src/server/raft_host.c`) | **`EIO` for an entry that is in the leader's memory log, can be sent and can commit on the two followers.** `EIO` is not resolved by identity, so a repeat by the application can meet `EEXIST` or `ENOENT`. Old code, not changed here; a line for a row |
 | an identified mutation (create, unlink, link) appended and not yet answered when the leader left | `host_wait_applied_mode` returns `BUSY` at its cap (2 s; 30 s for progress-only waits); the client resends the same identity, the member refuses at its read gate with `NOT_PRIMARY`, the client goes to another member, and `host_opid_replay` / `host_remove_replay` there answers from the receipt or runs it once |
-| rename | the same for the resend. A `STALE` answer is resent under a new identity (K165); not traced whether a committed rename can be answered `STALE` |
+| rename | resends inside one call keep the identity. **`efs_client_rename_at` itself calls again, under a new identity, when the call returns `BUSY`, `NET` or `NO_QUORUM`** (up to 8 tries inside the deadline): a first rename that committed and was not resolved can then answer `ENOENT` |
+| create with `O_EXCL`, unlink | one call: no new identity. An unresolved outcome reaches the application as an error; its own repeat is a new operation |
 | the same, past the client's 30 s | `EBUSY`/`EIO`, outcome unknown, as during any long election |
 | `stat`, `readdir` on a member with a failed apply | `host_read_index` refuses with `NOT_PRIMARY`; another member serves them |
-| `stat`, `readdir` on a member fenced after a failed append | a follower with no leader: `host_remote_cmd_impl` waits 400 ms for one, answers `NOT_PRIMARY` with no hint, and the client goes to another member |
+| `stat`, `readdir` on a member fenced after a failed append | a follower with no leader: `host_remote_cmd_impl` waits 400 ms for one, answers `NOT_PRIMARY` with no hint, and the client goes to another member. That holds for one reader: concurrent readers share a round (`host_remote_read_index`) and can time out with `BUSY`, on which the client stays with this member. For the member cell |
 
 **Not stepped down: the member's other group.** After a failed apply read in one group the member refuses its own reads in both, and still leads the other group until that group's apply fails too. By source a follower's read there still gets its proof from this leader (`server_raft_host_submit`, `clen == 0`, is not gated). Whether that group's calls all get through is for the member cell.
 
@@ -178,7 +179,19 @@ Only `EIO` (and, after an `EIO`, any refusal until a success): one election time
 
 ## Linux, fcstor006 (shared host), no daemons of a cluster
 
-Builds rc 0: `d16b30fb4a`, base `03dab82519`, and joined with `claude/k507-devel` `db99d012e8` (one conflict in `host_snap_chunk`: both refusals kept). `test_raft` and the three host units pass plain, ASan+UBSan and TSan, on the branch and joined; the joined K545+K507 test passes all three ways with no report (100 ms error: applied, no halt; lasting: halt at try 5, 2.0 s). The first joined TSan run reported a race in the test's own fault flag, and the joined image unit did not compile; both were the tests (fixed `3d47d03fc0` and in the scratch). Every `tests/test_*.py` and unit that names `raft.c`, `raft_host.c` or `reclaim.c`: branch 109 run, 4 red; base 106, 3 red. The three common reds (`test_fault_units`, `test_k329_stat`, `test_k389_held_slice`) are red on the base; the fourth was `test_make_test_recipe` (the three new units were not in `make test`), fixed here. **Not run:** the member cells on both trees, the mounted case with calls resuming, the all-members case.
+Builds rc 0: `d16b30fb4a`, base `03dab82519`, and **a join with an old K507** (`claude/k507-devel` `226d5aa1ba`, not `db99d012e8` as written here before; one conflict in `host_snap_chunk`: both refusals kept). `test_raft` and the three host units pass plain, ASan+UBSan and TSan, on the branch and joined; the joined K545+K507 test passes all three ways with no report (100 ms error: applied, no halt; lasting: halt at try 5, 2.0 s). The first joined TSan run reported a race in the test's own fault flag, and the joined image unit did not compile; both were the tests (fixed `3d47d03fc0` and in the scratch). Every `tests/test_*.py` and unit that names `raft.c`, `raft_host.c` or `reclaim.c`: branch 109 run, 4 red; base 106, 3 red. The three reds in both trees were harnesses the sweep ran the wrong way, not results (see "The swept reds"); the fourth was `test_make_test_recipe` (the three new units were not in `make test`), fixed here. **Not run:** the member cells on both trees, the mounted case with calls resuming, the all-members case.
+
+## The swept reds
+
+| test | in the sweep | run as meant (`fcstor004`) |
+|---|---|---|
+| `test_fault_units` | NOTRUN: needs `K416_CC` and `K416_CPPFLAGS`, which `make test-fault-units` sets | `make test-fault-units`: base `03dab82519` 36 harnesses, 0 failed. **At `e11f12f3e0` two K389 cases of the fault build's `test_raft` were red**, from a guard the at-once step-down had put inside `send_ae`; fixed in `8e74e46207` |
+| `test_k389_held_slice` | NOTRUN: needs a `make EFS_FAULTS=1` library | PASS, both trees |
+| `test_k329_stat` | NOTRUN: a mounted three-member cell that takes a mode argument | run with the hold cells below |
+
+## The group-hold hook
+
+`EFS_FAULT_GROUP_APPLY_FILE` (K136, K149, K329 cells) answered `EFS_ERR_IO` for a member that only lags. With K545 that is a failed store: the member refuses every read and gives up its lead. The hook now answers `EFS_ERR_BUSY` (`c20fc254ad`). `EFS_FAULT_TXN_APPLY_FILE` stands for refused persistence and still answers `IO`.
 
 ## The command the log line names
 
