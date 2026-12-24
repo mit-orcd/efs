@@ -291,28 +291,38 @@ over a shared hold. So the sessions that start the parts pre-hold the hosts an h
 part**. The sessions below are the ones whose trials the tracker shows: proposed, the tech lead confirms.
 `277c4315` is this page's session, `bac30908` parts 5 and 4's, `2134454c` part 7's.
 
-| Part | Starting session | Host(s) | Activity | Hold |
-|---|---|---|---|---|
-| 1 (AVX-512), 1b, 1c | `local_bac30908` | fstor007 | cluster | shared |
-| 1 again | `local_277c4315` | fcstor004 | cluster | shared |
-| 2, 3, 10a | `local_277c4315` | fcstor005 | cluster | shared |
-| 4 | `local_2134454c` | node9900 | performance | **alone** |
-| 5 | `local_bac30908` | node9901 | performance | **alone** |
-| 6a, 6c, 6d, 6e | `local_277c4315` | node9900 | cluster | shared |
-| 6b | `local_277c4315` | fcstor006 | cluster | shared |
-| 7a | `local_2134454c` | fcstor006 | performance | **alone** |
-| 7b | `local_2134454c` | fcstor003 | performance | **alone** |
-| 7c | `local_2134454c` | fcstor003 | cluster | shared |
-| 7d | `local_2134454c` | fcstor005 | cluster | shared |
-| 7e | `local_2134454c` | efs4 | cluster | shared |
-| 7f | `local_2134454c` | node9900 | performance | **alone** |
-| 8, 8b | `local_277c4315` | fcstor006; servers fcstor008, 009, 011 | cluster | shared |
-| 9 | `local_277c4315` | fcstor006; members fcstor008, 009, 011 | cluster | shared |
+| Part | Starting session | Host(s) | Activity | Hold | hold is shared during |
+|---|---|---|---|---| --- |
+| 1 (AVX-512), 1b, 1c | `local_bac30908` | fstor007 | cluster | shared | 1 (AVX-512), 1b, 1c |
+| 1 again | `local_277c4315` | fcstor004 | cluster | shared | 1 again |
+| 2, 3, 10a | `local_277c4315` | fcstor005 | cluster | shared | 2, 3, 10a |
+| 4 | `local_2134454c` | node9900 | performance | **alone** | none |
+| 5 | `local_bac30908` | node9901 | performance | **alone** | none |
+| 6a, 6c, 6d, 6e | `local_277c4315` | node9900 | cluster | shared | 6a, 6c, 6d, 6e |
+| 6b | `local_277c4315` | fcstor006 | cluster | shared | 6b |
+| 7a | `local_2134454c` | fcstor006 | performance | **alone** | none |
+| 7b | `local_2134454c` | fcstor003 | performance | **alone** | none |
+| 7c | `local_2134454c` | fcstor003 | cluster | shared | 7c |
+| 7d | `local_2134454c` | fcstor005 | cluster | shared | 7d |
+| 7e | `local_2134454c` | efs4 | cluster | shared | 7e |
+| 7f | `local_2134454c` | node9900 | performance | **alone** | none |
+| 8, 8b | `local_277c4315` | fcstor006; servers fcstor008, 009, 011 | cluster | shared | 8, 8b |
+| 9 | `local_277c4315` | fcstor006; members fcstor008, 009, 011 | cluster | shared | 9 |
 
-**Three hosts cannot be pre-held for all their parts at once.** An alone hold and another session's shared hold refuse
-each other: node9900 (4 and 7f alone against 6a to 6e shared), fcstor006 (7a alone against 6b, 8, 8b, 9), fcstor005 has
-no alone part. There the first part's session pre-holds, and the next one books when that part releases; the queue order
-above is the order.
+**Order and pre-holds (fable's ruling).** A hold has no end time, and a second checkout by the same session **rewrites the
+hold's activity** (alone becomes shared and back; tried by the tech lead on fcstor009). So:
+
+1. Each host's chain runs its **alone** parts first; no part's command line changes. fcstor006: 7a, then 6b, 9, 8, 8b (6b
+   starts 26 minutes later; the chain stays 163 minutes). node9900: 4, 7f, then 6a, 6c, 6d, 6e. fcstor003: 7b, then 7c.
+   The order within a chain is not something a trial proved: each part was tried by itself.
+2. The sessions that start the parts pre-hold the hosts an hour before `H`, with the first part's activity; the part's own
+   checkout (`common.sh:163`) meets its own hold. On node9900 and fcstor006 the alone parts are one session's and the rest
+   another's, so the second books when the first releases.
+3. Lanes stay off the gate hosts from an hour before `H` until the tech lead says the run has ended (each lane told by
+   name). The tech lead reads the held list before each part's start; a foreign hold means the launcher waits. A lane
+   appearing on fcstor006 during 6b: the K22 reading rule applies to a red, nothing else is excused.
+4. After the cut: a tracker hold that only widens, or a gate flag. A suggestion for the tracker's owner, not ours to
+   change.
 
 **The proof from a log does not exist as asked:** `common.sh:163` sends `checkout.sh`'s output to `/dev/null`, so no
 part's launcher output carries `already held by this session`. Seen today: two further checkouts by this page's session on
@@ -487,13 +497,13 @@ all InfiniBand.
 
 | Host | Parts in this order (minutes) | Total |
 |---|---|---|
-| node9900 | 4 (79), 6a (2), 6c (19), 6d (2), 6e (6), 7f (31) | 139 |
+| node9900 | 4 (79), 7f (31), 6a (2), 6c (19), 6d (2), 6e (6) | 139 |
 | node9901 | 5 (80) | 80 |
 | fstor007 | 1 (AVX-512) (20), 1c (2), 1b (34) | 56 |
 | fcstor003 | 7b (5), 7c (23) | 28 |
 | fcstor004 | 1, again (24) | 24 |
 | fcstor005 | 2 (16), 3 (30), 7d (32), 10a (34) | 112 |
-| fcstor006 | 6b (107), 9 (6), 8 (17), 8b (7), 7a (26) | 163 |
+| fcstor006 | 7a (26), 6b (107), 9 (6), 8 (17), 8b (7) | 163 |
 | efs4 | 7e (4) | 4 |
 
 **Branch A** (node9901 has room before `H`): the longest chain is **fcstor006, 163 minutes**; node9900 is 139.
