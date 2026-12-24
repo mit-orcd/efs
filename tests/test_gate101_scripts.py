@@ -54,4 +54,21 @@ with tempfile.TemporaryDirectory() as tmp:
     r = subprocess.run(['bash', '-c', release, 'release', tmp, str(gate)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     if r.returncode:
         sys.exit('common.sh release branch: rc %d\n%s' % (r.returncode, r.stdout))
-print('PASS: gate101 readers check themselves (%d)' % (len(checks) + 1))
+# p6d.sh's count of the K109 cell's outcome lines: the four forms as the cell prints them pass; a missing, repeated or
+# not-ok line, or a total that differs, does not
+count = re.search(r'^gate_count_k109\(\) \{\n.*?\n\}\n', (gate / 'p6d.sh').read_text(), re.M | re.S)[0]
+run1, run2 = 'stalled=1 run=%d stop_rc=0 exit=0 unmount_s=0.4 clean=1 ok=1\n  efs: line\n', 'stalled=2 run=1 stop_rc=1 exit=1 unmount_s=15.3 clean=0 ok=1\n'
+stop = 'node 1 stopped with fence workers waiting on the stopped node 3: exit 0 in 4.2 s\n'
+silent = 'silent2: node 1 stopped with an unmount handler waiting for two parked members: exit 0 in 0.2 s (limit 12 s) ok=1; unmount client exit 1\n'
+forms = {'--runs 3 --refused 1': [run1 % 1, run1 % 2, run1 % 3, run2, 'PASS 4/4\n'], '--park --runs 1': [run1 % 1, stop, 'PASS 2/2\n'],
+         '--sigstop --runs 1': [run1 % 1, stop, 'PASS 2/2\n'], '--silent2': [silent, 'PASS 1/1\n']}
+with tempfile.TemporaryDirectory() as tmp:
+    for form, lines in forms.items():
+        bad = [lines[:i] + lines[i + 1:] for i in range(len(lines))] + [lines + lines[:1]]
+        bad.append([l.replace(' ok=1', ' ok=0').replace('exit 0 in', 'exit 1 in') for l in lines])
+        for case, text in enumerate([lines] + bad):
+            (Path(tmp) / 'out').write_text(''.join(text) + 'kept /w\n')
+            r = subprocess.run(['bash', '-c', count + 'gate_count_k109 "$1" "$2"', 'k109', tmp + '/out', form], stdout=subprocess.PIPE, text=True)
+            if (r.returncode == 0) != (case == 0):
+                sys.exit('p6d count [%s] case %d: rc %d %s' % (form, case, r.returncode, r.stdout))
+print('PASS: gate101 readers check themselves (%d)' % (len(checks) + 2))
