@@ -77,12 +77,16 @@ int efs_client_map_snapshot(efs_ino_t i,uint32_t a,uint32_t b,uint64_t*k){(void)
 static int flap;     /* the map moves once: the read path repeats the request */
 int efs_client_map_snapshot_same(efs_ino_t i,uint32_t a,uint32_t b,const uint64_t*k){(void)i;(void)a;(void)b;(void)k;
  if(flap){flap=0;return 0;}return 1;}
+static int unmapped;   /* a mapping is local only once pulled */
+static unsigned char known[1u<<20];
 int efs_export_get_chunk(struct efs_export*e,efs_ino_t i,uint32_t ci,struct efs_chunk_entry*r){(void)e;
+ if(unmapped&&!known[ci])return EFS_ERR_NOT_FOUND;
  if(r){memset(r,0,sizeof(*r));r->ino=i;r->chunk_index=ci;r->generation=1;r->read_view.count=1;}return EFS_OK;}
 int efs_client_pull_chunks_range(efs_ino_t i,uint32_t a,uint32_t b){(void)i;(void)a;(void)b;return EFS_OK;}
 int efs_client_pull_chunks_range_mine(efs_ino_t i,uint32_t a,uint32_t b,uint32_t base,uint32_t n,struct efs_chunk_entry*m,uint64_t*hits){(void)base;(void)n;(void)m;*hits=0;return efs_client_pull_chunks_range(i,a,b);} /* K485 */
 int efs_dcache_own_aside(efs_ino_t i,uint32_t c,uint32_t n,uint8_t**a){(void)i;(void)c;(void)n;*a=NULL;return EFS_OK;} /* K485 */
-int efs_client_pull_layout_miss(efs_ino_t i,uint32_t a,uint32_t b){(void)i;(void)a;(void)b;return EFS_OK;}
+int efs_client_pull_layout_miss(efs_ino_t i,uint32_t a,uint32_t b){(void)i;(void)b;
+ for(uint32_t c=a;c<a+16&&c<(1u<<20);c++)known[c]=1;return EFS_OK;}
 int efs_client_ino_has_unpublished_data(efs_ino_t i){(void)i;return 0;}
 int efs_dcache_has(efs_ino_t i,uint32_t c){(void)i;(void)c;return 0;}
 int efs_dcache_copy(efs_ino_t i,uint32_t c,uint32_t o,uint8_t*p,uint32_t n){(void)i;(void)c;(void)o;(void)p;(void)n;return -1;}
@@ -193,8 +197,11 @@ static void set_order(int shuffled){
 }
 /* Streams read interleaved, stream s from start+s*1024 chunks. t is today's {chunk fetches, demand}.
  * SAME: fetch total as today (a row without read-ahead today may gain it) and at most one more demand fetch per
- *       stream. SHUFFLED: no more fetches than today, at most 8 more demand fetches. LOSS: the stated limit. */
-enum { SAME, SHUFFLED, LOSS };
+ *       stream. SHUFFLED: no more fetches than today, at most 8 more demand fetches. ONCE: today's count plus a
+ *       one-time excess. 4 and 5 streams on one descriptor, equally spaced, look like a stride until each comes back:
+ *       16 and 31 chunks fetched and 2 and 3 more waits, the same after 64 reads and after 512. The price of
+ *       recognising strides (fable's choice, Dec 24); without it 5 streams waited for 304 of 320 reads. */
+enum { SAME, SHUFFLED, ONCE4, ONCE5 };
 static void sequential(const char*name,size_t len,unsigned streams,unsigned reads,uint64_t start,int one_fd,
                        int kind,const unsigned long*t){
  rng=8;set_order(kind==SHUFFLED);fresh(1u<<20);
@@ -204,9 +211,10 @@ static void sequential(const char*name,size_t len,unsigned streams,unsigned read
  unsigned long need=(reads*len+CS-1)/CS*streams;
  int ahead=t[0]>need,ok;
  if(kind==SHUFFLED)ok=fetched>=need&&fetched<=t[0]&&demand<=t[1]+8;
- else if(kind==LOSS)ok=fetched>=need&&fetched<=need+16*streams;
+ else if(kind==ONCE4)ok=fetched==t[0]+16&&demand<=t[1]+streams+2;
+ else if(kind==ONCE5)ok=fetched==t[0]+31&&demand<=t[1]+streams+3;
  else ok=demand<=t[1]+streams&&(ahead?fetched==t[0]:fetched>=need&&fetched<=need+16*streams);
- char want[64];snprintf(want,sizeof(want),"today %lu, %lu demand%s",t[0],t[1],kind==LOSS?" (stated loss)":"");
+ char want[64];snprintf(want,sizeof(want),"today %lu, %lu demand%s",t[0],t[1],kind==ONCE4||kind==ONCE5?", plus the one-time excess":"");
  verdict(name,reads*streams,ok,want);
 }
 /* One descriptor: a stream reads twice, then has four random reads between its reads. It may wait for 4 chunks. */
@@ -227,14 +235,28 @@ static void after_finished(void){
  verdict("2 new streams after 4 finished, 1 descriptor",192,demand-before<=8,want);
 }
 /* 256 reads of 128 KiB, every k-th chunk. t is today's {chunk fetches, demand}. Within the window (k <= 9) the
- * reader waits for at most one chunk more than today; past it, k = 12 has no read-ahead: the stated loss. */
+ * reader waits for at most one chunk more than today; past it the repeated gap is fetched ahead, the chunks it will
+ * ask for and not the ones between: at most 4 waits and 32 chunks too many. */
 static void strided(unsigned k,const unsigned long*t){
  fresh(1u<<20);
  for(unsigned i=0;i<256;i++)do_read(0,(uint64_t)i*k*CS,CS);
- int ok=k<=9?demand<=t[1]+1&&fetched>=256&&fetched<=t[0]:fetched>=256&&fetched<=t[0];
+ int ok=k<=9?demand<=t[1]+1&&fetched>=256&&fetched<=t[0]:demand<=4&&fetched>=256&&fetched<=288;
  char name[64],want[64];snprintf(name,sizeof(name),"strided 128 KiB, every %u chunks",k);
- snprintf(want,sizeof(want),"today %lu, %lu demand%s",t[0],t[1],k>9?" (stated loss)":"");
+ snprintf(want,sizeof(want),"today %lu, %lu demand",t[0],t[1]);
  verdict(name,256,ok,want);
+}
+/* Two readers striding through one descriptor in turn: each meets its own gap. */
+static void two_strided(void){
+ fresh(1u<<20);
+ for(unsigned i=0;i<256;i++)for(unsigned s=0;s<2;s++)do_read(0,(s*65536+(uint64_t)i*12)*CS,CS);
+ verdict("2 strided readers in turn, 1 descriptor",512,demand<=8&&fetched<=576,"today 6154, 2 demand");
+}
+/* A stride's chunks have no mapping until it is pulled: the read-ahead pulls it. */
+static void strided_unmapped(void){
+ fresh(1u<<20);unmapped=1;memset(known,0,sizeof(known));
+ for(unsigned i=0;i<256;i++)do_read(0,(uint64_t)i*40*CS,CS);
+ unmapped=0;
+ verdict("stride of 40 chunks, mappings not local",256,demand<=4&&fetched<=288,"at most 4 demand");
 }
 /* The same split in a sequential 1 MiB reader must keep its read-ahead. */
 static void split_stream(void){
@@ -279,7 +301,9 @@ int main(void){
  shared=0;
  mixed();after_finished();split_stream();
  {static const unsigned long t[4][2]={{527,1},{1037,1},{2057,1},{3077,1}};static const unsigned k[4]={2,4,8,12};
-  for(int i=0;i<4;i++)strided(k[i],t[i]);}
+  for(int i=0;i<4;i++)strided(k[i],t[i]);
+  {static const unsigned long t20[2]={4352,256};strided(20,t20);}}
+ two_strided();strided_unmapped();
  /* {total, demand} today, on one worker and on a new worker per read(). The 64 KiB and 4 KiB rows with a new
   * worker have no read-ahead today (the second half of K401); a change may give it to them. */
  static const unsigned long today[2][14][2]={
@@ -299,8 +323,9 @@ int main(void){
   sequential("128 KiB, 65 streams, 65 descriptors",CS,65,32,0,0,SAME,today[roam][9]);
   sequential("128 KiB, 128 streams, 128 descriptors",CS,128,32,0,0,SAME,today[roam][10]);
   sequential("128 KiB, 2 streams, 1 descriptor",CS,2,128,0,1,SAME,today[roam][11]);
-  sequential("128 KiB, 4 streams, 1 descriptor",CS,4,64,0,1,SAME,today[roam][12]);
-  sequential("128 KiB, 5 streams, 1 descriptor",CS,5,64,0,1,LOSS,today[roam][13]);
+  sequential("128 KiB, 4 streams, 1 descriptor",CS,4,64,0,1,ONCE4,today[roam][12]);
+  sequential("128 KiB, 5 streams, 1 descriptor",CS,5,64,0,1,ONCE5,today[roam][13]);
+  {static const unsigned long t[2]={2640,5};sequential("128 KiB, 5 streams, 1 descriptor, long",CS,5,512,0,1,ONCE5,t);}
  }
 #ifdef PER_OPEN
  one_open_four_threads();

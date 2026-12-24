@@ -3,11 +3,11 @@
 product code: each form is this tree with a few lines replaced in a temporary copy."""
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parents[3]
+BASE = '3943e740fa'  # the tree the sketches replace lines of
 DEVEL = '8bfa61d6de:src/client/read.c'  # devel's sequential state, on this branch's headers
 
 
@@ -129,8 +129,8 @@ rows = {}
 for form, edits in FORMS:
     with tempfile.TemporaryDirectory(prefix='efs-k401-forms-') as d:
         t = Path(d)
-        for part in ('tests', 'src/client', 'src/common', 'include'):
-            shutil.copytree(root / part, t / part)
+        tar = subprocess.check_output(['git', '-C', str(root), 'archive', BASE, 'tests', 'src', 'include'])
+        subprocess.run(['tar', '-x', '-C', str(t)], input=tar, check=True)
         if edits is None:
             (t / 'src/client/read.c').write_bytes(subprocess.check_output(['git', '-C', str(root), 'show', DEVEL]))
         for edit in edits or ():

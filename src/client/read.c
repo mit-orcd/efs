@@ -2371,9 +2371,12 @@ static void rdcache_cancel(efs_ino_t ino, uint32_t ci)
  * does not negotiate FUSE_MAX_PAGES, so DIO sequential reads arrive as
  * 128 KiB FUSE requests; this is what keeps queue depth off the kernel. */
 #define EFS_READ_PREFETCH_DEPTH 16u
+/* The request's stride in chunks, set by seq_note(); 0 when it reads in order or is not a stride. */
+static __thread uint32_t t_seq_step;
 _Static_assert(EFS_READ_PREFETCH_DEPTH <= EFS_WRITE_PIPELINE, "prefetch within the pipeline");
 
-static void prefetch_ahead(efs_ino_t ino, uint32_t from_ci, uint64_t file_size)
+/* The next chunks from from_ci, `step` apart. */
+static void prefetch_ahead(efs_ino_t ino, uint32_t from_ci, uint64_t file_size, uint32_t step)
 {
     uint32_t cs = data_chunk_size();
     uint32_t depth = EFS_READ_PREFETCH_DEPTH;
@@ -2384,11 +2387,12 @@ static void prefetch_ahead(efs_ino_t ino, uint32_t from_ci, uint64_t file_size)
         return;
     max_ci = (uint32_t)((file_size + cs - 1) / cs);
     for (i = 0; i < depth; i++) {
-        uint32_t ci = from_ci + i;
+        uint64_t at = from_ci + (uint64_t)i * step;
+        uint32_t ci = (uint32_t)at;
         struct chunk_get_job *job;
         int have_ce;
 
-        if (ci >= max_ci)
+        if (at >= max_ci)
             break;
         if (rdcache_hit(ino, ci) || efs_dcache_has(ino, ci))
             continue;
@@ -2396,6 +2400,12 @@ static void prefetch_ahead(efs_ino_t ino, uint32_t from_ci, uint64_t file_size)
         have_ce = (efs_export_get_chunk(&g_client.export, ino, ci,
                                         NULL) == EFS_OK);
         pthread_mutex_unlock(&g_client.idx_mu);
+        /* A stride's chunks lie past what the read's own mapping pull covers. */
+        if (!have_ce && step > 1 && efs_client_pull_layout_miss(ino, ci, ci + 1) == EFS_OK) {
+            pthread_mutex_lock(&g_client.idx_mu);
+            have_ce = (efs_export_get_chunk(&g_client.export, ino, ci, NULL) == EFS_OK);
+            pthread_mutex_unlock(&g_client.idx_mu);
+        }
         if (!have_ce)
             continue;
         job = calloc(1, sizeof(*job));
@@ -2432,7 +2442,7 @@ void efs_client_prefetch_open(efs_ino_t ino, uint64_t size)
      * 61-byte file instead of 1). */
     if (size < data_chunk_size())
         return;
-    prefetch_ahead(ino, 0, size);
+    prefetch_ahead(ino, 0, size, 1);
 }
 
 static void maybe_prefetch(int want, efs_ino_t ino, uint64_t end_off,
@@ -2444,6 +2454,10 @@ static void maybe_prefetch(int want, efs_ino_t ino, uint64_t end_off,
     if (!want || !cs)
         return;
     next_ci = (uint32_t)((end_off + cs - 1) / cs);
+    if (t_seq_step) { /* a stride: the chunks it will ask for, not the ones between */
+        prefetch_ahead(ino, next_ci + t_seq_step - 1, file_size, t_seq_step);
+        return;
+    }
     /* Map window one data window ahead of this prefetch. A miss inside
      * the file still fails the read; this only warms the map. */
     if (file_size > end_off) {
@@ -2464,7 +2478,7 @@ static void maybe_prefetch(int want, efs_ino_t ino, uint64_t end_off,
         if (a0 < max_ci && !have)
             (void)efs_client_pull_layout_miss(ino, a0, a0 + 1);
     }
-    prefetch_ahead(ino, next_ci, file_size);
+    prefetch_ahead(ino, next_ci, file_size, 1);
 }
 
 /* Zero-copy read (Oct 1 read review): a chunk-aligned read whose every
@@ -2486,16 +2500,18 @@ void efs_read_seq_request(struct efs_read_seq *q)
     t_seq_answer = -1;
 }
 
-/* K401: 1 to read ahead: the read starts the file or continues one of its cursors. A request that the read path
- * repeats (rw_span.c, a moved map) keeps its first answer: asked again, a random read would continue itself. */
+/* K401: 1 to read ahead: the read starts the file, continues one of its cursors, or repeats a cursor's stride for
+ * the second time (then t_seq_step says where to read). A request that the read path repeats (rw_span.c, a moved
+ * map) keeps its first answer: asked again, a random read would continue itself. */
 static int seq_note(efs_ino_t ino, uint64_t off, size_t size)
 {
     struct efs_read_seq *q = t_seq_open ? t_seq_open : &t_seq_local;
     uint64_t end = off + size, w = 8 * (uint64_t)size;
-    int i, hit = -1, old = 0, fresh = -1, nfresh = 0;
+    int i, hit = -1, old = 0, fresh = -1, nfresh = 0, quiet = 0;
 
     if (t_seq_open && t_seq_answer >= 0)
         return t_seq_answer;
+    t_seq_step = 0;
     /* A cursor's window, both ways: 8 requests, at least the kernel's read-ahead size, at most 8 MiB. */
     if (w < (128u << 10))
         w = 128u << 10;
@@ -2518,6 +2534,20 @@ static int seq_note(efs_ino_t ino, uint64_t off, size_t size)
     for (i = 0; i < EFS_READ_SEQ_CURSORS && hit < 0; i++)
         if (q->c[i].used && off <= q->c[i].end + w && off + w >= q->c[i].end)
             hit = i;
+    /* A stride: exactly the cursor's gap again, the same size. After the plain test, or streams equally spaced
+     * and read in turn would take each other's cursors. Ahead only from the second time, and only where the next
+     * read is a whole number of chunks on. */
+    for (i = 0; i < EFS_READ_SEQ_CURSORS && hit < 0; i++)
+        if (q->c[i].used && q->c[i].gap && off == q->c[i].end + q->c[i].gap && size == q->c[i].last) {
+            uint32_t cs = data_chunk_size();
+            uint64_t step = q->c[i].gap + size;
+
+            hit = i;
+            if (++q->c[i].seen >= 2 && cs && size <= cs && !(step % cs) && step / cs <= UINT32_MAX)
+                t_seq_step = (uint32_t)(step / cs);
+            else
+                quiet = 1;
+        }
     if (hit < 0) {
         /* A free cursor (used 0 is the oldest); else the oldest never-continued one if there are two or more, so
          * random reads replace each other and two new streams still both start; else the oldest of all. */
@@ -2534,13 +2564,23 @@ static int seq_note(efs_ino_t ino, uint64_t off, size_t size)
             old = fresh;
     }
     i = hit >= 0 ? hit : old;
+    if (hit < 0) { /* the distance from the nearest reader behind: two strided readers each meet their own */
+        uint64_t near = 0;
+        int j;
+
+        for (j = 0; j < EFS_READ_SEQ_CURSORS; j++)
+            if (q->c[j].used && off > q->c[j].end && q->c[j].end > near)
+                near = q->c[j].end;
+        q->c[i].gap = near ? off - near : 0;
+        q->c[i].seen = 0;
+    }
     if (hit < 0 || end > q->c[i].end)
         q->c[i].end = end;
-    q->c[i].confirmed = hit >= 0;
+    q->c[i].confirmed = hit >= 0 && !quiet;
     q->c[i].used = ++q->tick;
     q->c[i].last = (uint32_t)size;
     pthread_mutex_unlock(&q->mu);
-    return t_seq_answer = hit >= 0 || off == 0;
+    return t_seq_answer = !quiet && (hit >= 0 || off == 0);
 }
 
 /* End of the mapping refresh for a read of chunks [ci0, ci1). A sequential
@@ -3280,7 +3320,7 @@ static int shared_read_round(efs_ino_t ino, uint64_t offset, size_t size, char *
      * group, up to as many as it reads, and starts fetching them. */
     uint64_t end_ci = (before.size + cs - 1) / cs;
     uint32_t ahead = 0;
-    if (seq_note(ino, offset, size) && last + 1 < end_ci) {
+    if (seq_note(ino, offset, size) && !t_seq_step && last + 1 < end_ci) {
         uint32_t room = shared_window((uint32_t)last + 1, UINT32_MAX);
         ahead = count < EFS_READ_PREFETCH_DEPTH ? count : EFS_READ_PREFETCH_DEPTH;
         if (ahead > room)
