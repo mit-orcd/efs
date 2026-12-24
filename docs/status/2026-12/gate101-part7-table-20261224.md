@@ -151,17 +151,17 @@ Part 1 runs each on the release head. Parts 2 and 3 run their whole lists, so ev
 
 ## The "promised, run by no part" lines, one answer each
 
-A withdrawal is a proposal to fable and the tech lead, not decided.
+fable has ruled on the four withdrawals; the tech lead's word on them is still to come.
 
 | Line | Answer |
 |---|---|
 | K108, K113 | part 6b (`test_k22_snapshot_import.py`) |
-| K108's other owed items | **withdraw** for 1.0.1: no cell exists for them, and the row is VERIFIED |
+| K108's other owed items | agreed by fable: withdrawn **from this gate** only. The row is VERIFIED from 1.0 and 1.0.1 changes nothing in it; the items (production-scale recheck, kill before the snapshot record, audit) stay owed for beta |
 | K249, K252 with the fault build | p7d |
 | K387, group K387C (a real command) | p7c |
 | K398, group K398C (a real command) | p7c |
-| K399, group K399C (**a placeholder that exits 1**) | **withdraw** the group: it runs nothing; `test_follower_bound.py` in part 1 is the test |
-| K399, the mounted face | **withdraw** for 1.0.1: no hook cuts a member off from its followers, so no cell can be written |
+| K399, group K399C (**a placeholder that exits 1**) | withdrawn, agreed by fable: it runs nothing; `test_follower_bound.py` in part 1 is the test. The K399 row's Owed line loses the group's name |
+| K399, the mounted face | withdrawn from 1.0.1, agreed by fable: no hook cuts a member off from its followers; it stays owed on the row for 1.2 |
 | K465 with K518 | p7b |
 | K470 | p7d |
 | K473, K531 (not landed) | a line when it lands; none until then |
@@ -170,7 +170,7 @@ A withdrawal is a proposal to fable and the tech lead, not decided.
 | K482, K485 | p7c |
 | K484 | p7c |
 | K488, the frozen-member cell | p7c |
-| K488, time of one `stat()` beside 1.0 | **withdraw** for 1.0.1: no script measures it, and the notes promise no time |
+| K488, time of one `stat()` | not withdrawn (fable): only the comparison beside 1.0 goes. p7c's K488 line bounds the longest `stat()` of each of nine runs at 6.0 s |
 | K497, K501 | p7c |
 | K500 | p7b |
 | K503, rate, compaction, memory | p7a; snapshot test in parts 1 and 6b |
