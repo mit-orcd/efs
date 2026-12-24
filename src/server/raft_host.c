@@ -5066,6 +5066,13 @@ static int host_snap_chunk(void *app, uint64_t incl, uint64_t incl_term,
 
     if (!h || !h->kv)
         return EFS_ERR_INVAL;
+    if (efs_raft_apply_failed(g->r)) { /* K545: BUSY, the answer K507 gives for a damaged store */
+        static int said;
+        if (!__atomic_exchange_n(&said, 1, __ATOMIC_RELAXED))
+            efs_telemetry_log(0, "raft-host: group=%u this store fails with I/O errors: refusing the snapshot image "
+                    "at index=%llu\n", g->group, (unsigned long long)incl);
+        return EFS_ERR_BUSY;
+    }
     /* Retry of the chunk that closed the file, including a one-chunk
      * snapshot whose retry comes back at offset 0. The bytes are already
      * in the .part; the GC thread is diffing them into the KV. */
