@@ -414,6 +414,7 @@ class Cluster:
 
     def node_id(self, i):
         """The node id the cluster gave the daemon started as logical node i."""
+        self.wait_log(i, r'node \d+ listening on ')   # printed after "raft-host: up", which a test may have waited for
         m = re.findall(r'node (\d+) listening on ', self.last_run(i))
         assert m, self.last_run(i)[-2000:]
         return int(m[-1])
