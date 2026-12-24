@@ -11,6 +11,7 @@ body() {
     python3 scripts/qualify.py run --matrix scripts/qualify_matrix.json --topology loopback-3 --candidate $C \
         --work $STORE/q3r/w --out $D/q3r/o --rdma-dev $RDMA_DEV --rdma-ip $RDMA_IP $only > $D/qualify.out 2>&1 || rc=$?
     tail -1 $D/qualify.out
+    gate_count_qualify "$D/q3r/o" || { [ $rc -eq 0 ] && rc=1; }
     [ $rc -eq 3 ] && echo "qualify returned NOTRUN: see $D/qualify.out" > $D/notrun.txt
     return $rc
 }

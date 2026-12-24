@@ -181,3 +181,15 @@ gate_count_k106() {
     echo "COUNT K106: runs asked $2, ran $ran, passed $ok"
     [ "$ok" -eq "$2" ] && [ "$ran" -eq "$2" ]
 }
+
+# gate_count_qualify OUT: reads OUT/run.json (qualify.py): one COUNT line with gates selected, passed, failed and NOTRUN.
+# Returns 0 only when at least one gate was selected and every selected gate passed.
+gate_count_qualify() {
+    python3 - "$1/run.json" <<'PY'
+import json, sys
+r = json.load(open(sys.argv[1]))
+g = r.get('gates', []); c = r.get('counts', {})
+print(f"COUNT {r.get('driver', 'qualify')}: gates selected {len(g)}, passed {c.get('PASS', 0)}, failed {c.get('FAIL', 0)}, NOTRUN {c.get('NOTRUN', 0)}")
+sys.exit(0 if g and c.get('PASS', 0) == len(g) else 1)
+PY
+}
