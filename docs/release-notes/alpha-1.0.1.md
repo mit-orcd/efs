@@ -114,10 +114,11 @@ These say how it was shown, not how often it happens in use.
 - **Another mount's saved bytes lost** ([K500](../status/k/K500.md), mount test with test hooks). Two mounts write the same 128 KiB
   part: after the second mount's `fsync()` had returned 0, its bytes could read back as zeros. A small test also showed `read()`
   on the first mount giving the old contents after the other's `close()`. Now the bytes are kept.
-- **Older bytes stored again over newer ones** ([K501](../status/k/K501.md), small test). A mount could store bytes it had already
+- **Older bytes stored again over newer ones** ([K501](../status/k/K501.md), small test; the test on a mounted cluster did
+  not reach the state in 20 tries). A mount could store bytes it had already
   saved a second time, over another mount's newer write, with every call returning 0. One way is now fixed: the server's answer
   arrives while the mount has more to write in the same part, before it has sent that part again. Other ways stay, shown by a
-  small test; see the limits ([K527](../status/k/K527.md)). The test on a mounted cluster did not reach this state in 20 tries.
+  small test; see the limits ([K527](../status/k/K527.md)).
 - **`read()` returning the previous version** ([K485](../status/k/K485.md), mount test). A `read()` on the same mount, after a `write()` had
   returned, could give the bytes of the write before. Now it gives the written bytes.
 - **Zeros after `ftruncate()` and rewrite** ([K482](../status/k/K482.md), mount test). For up to about 100 ms `read()` of a part just written again
@@ -223,6 +224,10 @@ Each limit: when, what the program sees, what to do. The limits of [alpha 1.0](a
   the mount has sent the part again (small test). It stays when that answer is lost or has not arrived when the part is sent
   again, and when uploads of one part keep overlapping, as they can under a program that rewrites without a pause (small tests;
   not seen on a mount).
+- **A save ends in `EIO` when the servers accept no new connection** ([K538](../status/k/K538.md), mount test; 1.0 has it too).
+  *When:* the servers answer on the connections a mount already holds but accept no new one (the test forces this).
+  *You see:* `write()` or `fsync()` can return `EIO` after 30 to 40 s, though the servers still answer. *Do:* check why the
+  servers accept no new connection, then write the data again and call `fsync()` (not tested).
 - **Listing after `rewinddir()`** ([K522](../status/k/K522.md), mount test). *When:* a directory is read again on the same open stream. *You see:* the
   old list, also names since removed. *Do:* `closedir()` and `opendir()` again.
 - **A server restart can leave two copies of three** ([K524](../status/k/K524.md), test run under a thread checker). *When:* a server resets connections while
