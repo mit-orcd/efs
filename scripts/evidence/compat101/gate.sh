@@ -56,6 +56,8 @@ addrs=$(for h in "${srv[@]}"; do "$O" "$h" "ip -4 -o addr show dev $dev | awk '{
 old=${CELL_OLD_TREE:-/home/erbmi1/orcd/scratch/efs/d6c2a095ec2a-a5dcbd9c}
 env="export CELL_NEW=$c CELL_SUF=$run CELL_W=$D/cells CELL_RUN=/data1/$slot/$run CELL_MNT=/tmp/efs/mounts/$run CELL_RPC=$D/rpc CELL_OLD_TREE=$old CELL_TRANSPORT=$tr CELL_HOSTS=$(IFS=,; echo "${srv[*]}") CELL_ADDRS=$addrs"
 "$O" "$mnt" "set -e; mkdir -p -m 700 $D $D/rpc; mkdir -p $D/cells $D/rpc/0 $D/rpc/1 $D/rpc/2; cat > $D/cell.py" < "$here/cell.py"
+# the kept 1.0 tree is checked against the released one, file by file, before any step (run.sh below)
+git -C "$repo" -c core.quotepath=false ls-tree -r 'v1.0.0-alpha' -- Makefile include src deps tests scripts | "$O" "$mnt" "cat > $D/old-tree.txt"
 for i in 0 1 2; do
   "$O" "${srv[$i]}" "$env; screen -dmS $run-agent$i bash -c 'python3 $D/cell.py agent $i > $D/agent$i.log 2>&1'"
 done
@@ -68,7 +70,8 @@ T=\$HOME/orcd/scratch/efs/$c-$run
   echo "gate101 p$name tests commit $c (\$(date +%H:%M)) host $mnt servers ${srv[*]} ($addrs) $tr, 1.0 tree $old"
   [ -x $old/efsd ] && [ -x $old/efs-fuse ] || exit 3
   mkdir -p \$T && git -C \$HOME/orcd/scratch/efs/efs-src.git archive $full Makefile include src deps scripts | tar -x -C \$T \\
-    && (cd \$T && make -j16 EFS_GIT_ID=$c EFS_GIT_DESCRIBE=$c EFS_GIT_BRANCH=gate101 efsd efs-fuse efs-mgmt > $D/build.log 2>&1) \\
+    && bash \$T/scripts/evidence/gate101/gate_hooks.sh tree $old < $D/old-tree.txt || exit 1
+  (cd \$T && make -j16 EFS_GIT_ID=$c EFS_GIT_DESCRIBE=$c EFS_GIT_BRANCH=gate101 efsd efs-fuse efs-mgmt > $D/build.log 2>&1) \\
     && sha256sum $old/efsd $old/efs-fuse \$T/efsd \$T/efs-fuse \\
     && C=d6c2a095ec2a GATE_RELEASE=${GATE_RELEASE:-} bash \$T/scripts/evidence/gate101/gate_hooks.sh plain $old/efsd $old/efs-fuse \\
     && C=$c GATE_RELEASE=${GATE_RELEASE:-} bash \$T/scripts/evidence/gate101/gate_hooks.sh plain \$T/efsd \$T/efs-fuse || exit 1

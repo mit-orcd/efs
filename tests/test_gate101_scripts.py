@@ -118,4 +118,9 @@ ran += (gate.parent / 'k475').glob('takeover*')
 named = ['%s:%d' % (f.name, n) for f in ran for n, l in enumerate(f.read_text().split('\n'), 1) if 'fcstor010' in l]
 if len(ran) < 20 or named:
     sys.exit('a gate script names fcstor010 (of %d files): %s' % (len(ran), sorted(named)))
-print('PASS: gate101 readers check themselves (%d)' % (len(checks) + 5))
+# parts 8 and 8b run a kept, already built 1.0 tree: gate.sh compares it with the tag's tree before any step
+cell = (gate.parent / 'compat101' / 'gate.sh').read_text()
+need = ["ls-tree -r 'v1.0.0-alpha' -- Makefile include src deps tests scripts", 'gate_hooks.sh tree $old < $D/old-tree.txt || exit 1']
+if not all(n in cell for n in need) or cell.index(need[1]) > cell.index('for s in \\$S'):
+    sys.exit('gate.sh does not check the kept 1.0 tree against v1.0.0-alpha before its steps')
+print('PASS: gate101 readers check themselves (%d)' % (len(checks) + 6))
