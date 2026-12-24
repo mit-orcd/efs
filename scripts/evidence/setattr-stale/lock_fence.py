@@ -114,9 +114,11 @@ def main(run):
         assert holder.stdout.readline().strip() == 'held', 'holder on B did not take the lock'
         sink('H (mount B) holds LOCK_EX')
         row = holder_row(c, ino)
-        uuid_a = owner_uuid(row)
         sink(f'rights row before the kill: {row[:200]}')
-        sink(f'A session (rights-row owner uuid, to be fenced): {uuid_a}')
+        m = re.search(r'session uuid=([0-9a-f]{32}) epoch=(\d+)', a.logp.read_text(errors='replace'))
+        assert m, 'mount A log has no session line'
+        uuid_a = m.group(1)
+        sink(f'A session (from mount A\'s log, to be fenced): uuid={uuid_a} epoch={m.group(2)}')
         waiter = subprocess.Popen([sys.executable, '-c', WAITER, str(path_a)], stdout=subprocess.PIPE, text=True)
         procs.append(waiter)
         assert waiter.stdout.readline().strip() == 'ready'
