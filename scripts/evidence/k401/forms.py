@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The read-ahead forms of K401 side by side in the unit (tests/test_k401_prefetch.py, table mode). Sketches, not
-product code: each form is this tree with a few lines replaced in a temporary copy. No arguments."""
+product code: each form is this tree with a few lines replaced in a temporary copy."""
 import os
 from pathlib import Path
 import shutil
@@ -69,12 +69,36 @@ def gap(t):
     read.write_text(sub(text, '#define EFS_READ_PREFETCH_DEPTH 16u\n', '#define EFS_READ_PREFETCH_DEPTH 16u\n' + decl))
 
 
+def newest(t):
+    """All cursors never continued: the newcomer takes the newest of them, not the oldest."""
+    sub_in(t, 'src/client/read.c', '        if (q->c[old].used && nfresh >= 2)\n            old = fresh;\n',
+           '        if (q->c[old].used && nfresh >= 2)\n            old = fresh;\n'
+           '        if (nfresh == EFS_READ_SEQ_CURSORS)\n'
+           '            for (i = 0; i < EFS_READ_SEQ_CURSORS; i++)\n'
+           '                if (q->c[i].used > q->c[old].used)\n'
+           '                    old = i;\n')
+
+
+def aged(t):
+    """newest, but a never-continued cursor that 2 x cursors reads have passed by goes first."""
+    newest(t)
+    sub_in(t, 'src/client/read.c', '                    old = i;\n    }\n',
+           '                    old = i;\n'
+           '        for (i = 0; i < EFS_READ_SEQ_CURSORS; i++)\n'
+           '            if (q->c[i].used && !q->c[i].confirmed && q->tick - q->c[i].used >= 2 * EFS_READ_SEQ_CURSORS &&\n'
+           '                (q->tick - q->c[old].used < 2 * EFS_READ_SEQ_CURSORS || q->c[old].confirmed ||\n'
+           '                 q->c[i].used < q->c[old].used))\n'
+           '                old = i;\n'
+           '    }\n')
+
+
 def sub_in(t, name, old, new):
     (t / name).write_text(sub((t / name).read_text(), old, new))
 
 
-FORMS = [('devel', None), ('w8 c4 (K401 today)', ()), ('w16 c4', (w16,)), ('w8 c8', (c8,)),
-         ('w8 c8 + gap', (c8, gap))]
+FORMS = [('devel', None), ('today (w8 c4)', ()), ('w16 c4', (w16,)), ('newest', (newest,)),
+         ('newest w16', (newest, w16)), ('newest aged', (aged,)), ('newest aged w16', (aged, w16)),
+         ('c8', (c8,)), ('c8 w16', (c8, w16)), ('c8 gap', (c8, gap))]
 rows = {}
 for form, edits in FORMS:
     with tempfile.TemporaryDirectory(prefix='efs-k401-forms-') as d:
@@ -93,7 +117,7 @@ for form, edits in FORMS:
             print('need:', line.split('; ')[1])
         if not line.startswith(('ok', 'FAIL')):
             rows.setdefault(f[0], {})[form] = '%s / %s' % (f[1], f[2])
-print('| pattern (fetches / waited) | ' + ' | '.join(f for f, _ in FORMS) + ' |')
-print('|---' * (len(FORMS) + 1) + '|')
-for name, v in rows.items():
-    print('| %s | %s |' % (name, ' | '.join(v[f] for f, _ in FORMS)))
+print('| fetches / waited | ' + ' | '.join(rows) + ' |')
+print('|---' * (len(rows) + 1) + '|')
+for form, _ in FORMS:
+    print('| %s | %s |' % (form, ' | '.join(v[form] for v in rows.values())))

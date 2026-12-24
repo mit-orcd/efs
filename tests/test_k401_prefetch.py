@@ -245,15 +245,18 @@ static void split_stream(void){
 /* EFS_K401_TABLE: one line of counts per pattern, for comparing forms (scripts/evidence/k401/forms.py); no verdict. */
 static void row(const char*name){printf("%s %lu %lu\n",name,fetched,demand);}
 static void table(void){
- static const unsigned k[3]={9,12,20},n[4]={4,5,8,9};char name[32];
+ static const unsigned k[3]={9,12,20},n[5]={4,5,6,8,9};char name[32];
  for(int i=0;i<3;i++){fresh(1u<<20);for(unsigned r=0;r<256;r++)do_read(0,(uint64_t)r*k[i]*CS,CS);
   snprintf(name,sizeof(name),"stride-%u",k[i]);row(name);}
- for(int i=0;i<4;i++){fresh(1u<<20);for(unsigned r=0;r<64;r++)for(unsigned s=0;s<n[i];s++)do_read(0,(s*1024+r)*(uint64_t)CS,CS);
+ for(int i=0;i<5;i++){fresh(1u<<20);for(unsigned r=0;r<64;r++)for(unsigned s=0;s<n[i];s++)do_read(0,(s*1024+r)*(uint64_t)CS,CS);
   snprintf(name,sizeof(name),"streams-%u",n[i]);row(name);}
  fresh(1u<<20);for(unsigned r=0;r<64;r++)for(unsigned s=0;s<9;s++)do_read(0,(s*1024+s*s*7+r)*(uint64_t)CS,CS);
  row("streams-9-uneven");
  fresh(1u<<20);for(unsigned r=0;r<256;r++)for(unsigned s=0;s<2;s++)do_read(0,(s*65536+(uint64_t)r*12)*CS,CS);
  row("two-stride-12");
+ fresh(1u<<20);for(unsigned r=0;r<4;r++)do_read(0,(500000+r*10007)*(uint64_t)CS,CS);
+ for(unsigned r=0;r<64;r++)for(unsigned s=0;s<2;s++)do_read(0,(s*1024+1+r)*(uint64_t)CS,CS);
+ row("2-streams-after-4-random");
  rng=401;random_reads("#",8192,CS,1,0);row("random-128k");
  rng=401;random_reads("#",8192,8*CS,1,0);row("random-1m");
 }
