@@ -34,7 +34,7 @@ GATE_COORD="${GATE_COORD:-$(cd "$(git -C "$GATE_ROOT" rev-parse --git-common-dir
 GATE_ORCD="${GATE_ORCD:-$GATE_COORD/orcd}"
 GATE_CHECKOUT="${GATE_CHECKOUT:-$GATE_COORD/checkout.sh}"
 GATE_SEND="${GATE_SEND:-$GATE_COORD/send-src.sh}"
-GATE_TRACKER="http://127.0.0.1:8765"
+GATE_TRACKER="${GATE_TRACKER:-http://127.0.0.1:8765}"
 
 gate_fail() { echo "gate101: $*" >&2; exit 2; }
 
@@ -160,7 +160,7 @@ h=h[0]; print(h.get('store_root') or ''); print(h.get('mount_root') or ''); prin
         echo "git -C \$HOME/orcd/scratch/efs/efs-src.git cat-file -e $full^{commit} || { echo \"RESULT \$PART \$C failed no source on this host\" | tee -a \$D/result.txt; exit 1; }"
         echo "rm -rf \$T && mkdir -p \$T && git -C \$HOME/orcd/scratch/efs/efs-src.git archive $full | tar -x -C \$T"
         echo "echo \"gate101 \$PART tests commit \$C (\$(date +%H:%M)) host \$(hostname -s) store \$STORE\" | tee -a \$D/log.txt"
-        declare -f gate_faults gate_hooks gate_tree_check gate_build_check gate_group gate_sun_check gate_count_sit gate_count_k106 gate_count_qualify gate_count_k111 "$bodyfn"
+        declare -f $(declare -F | awk '$3 != "gate_main" {print $3}')   # every helper, and every function of the part script
         echo 'FAULTS=""'
         echo "rc=0; (cd \$T && $bodyfn) >> \$D/log.txt 2>&1 || rc=\$?"
         echo "gate_build_check >> \$D/log.txt 2>&1 || { [ \$rc -eq 0 ] && rc=1; }   # a build id that differs fails the part"
