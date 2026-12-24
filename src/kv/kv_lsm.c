@@ -1982,6 +1982,12 @@ int efs_kv_lsm_overlap(struct efs_kv *kv, uint32_t nth, struct efs_kv_lsm_overla
     return rc;
 }
 
+int efs_kv_lsm_damaged(struct efs_kv *kv)
+{
+    struct efs_kv_lsm_overlap o;
+    return efs_kv_lsm_overlap(kv, 0, &o) == EFS_OK;
+}
+
 int efs_kv_lsm_compact(struct efs_kv *kv)
 {
     struct kv_lsm *l;

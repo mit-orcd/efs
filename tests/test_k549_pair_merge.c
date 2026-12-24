@@ -143,6 +143,7 @@ static int arm(const char *root, const struct arm *x)
     struct efs_kv_lsm_overlap o;
     while (efs_kv_lsm_overlap(kv, pairs, &o) == EFS_OK)
         pairs++;
+    assert(efs_kv_lsm_damaged(kv) == (pairs != 0));
     for (int s = 0; s < 2; s++)
         for (uint32_t i = x->l0[s]; i < x->l0[s] + x->l0_n[s]; i++) {
             uint8_t k[EFS_KV_KEY_MAX], v[100];

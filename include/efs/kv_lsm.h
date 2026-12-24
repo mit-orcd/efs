@@ -103,6 +103,8 @@ struct efs_kv_lsm_overlap {
     uint32_t lo_len, hi_len;
 };
 int efs_kv_lsm_overlap(struct efs_kv *kv, uint32_t nth, struct efs_kv_lsm_overlap *out);
+/* 1 if the store holds any such pair: the server reads it at attach. */
+int efs_kv_lsm_damaged(struct efs_kv *kv);
 int efs_kv_lsm_seg_count(struct efs_kv *kv, uint32_t *l0, uint32_t *l1);
 /* Shape snapshot for the pump's `kv-obs` line (the W23 stalled-compactor
  * test samples it). mt_bytes grows past memtable_max while L0 stays hot
