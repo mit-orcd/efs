@@ -84,7 +84,7 @@ static int rpc_writer_retry_pause(unsigned attempt) {(void)attempt;usleep(10000)
 
 static uint64_t last_ack,last_seq;
 static int rpc_status_to_efs(uint8_t status) { return status?EFS_ERR_IO:EFS_OK; }
-static int send(uint8_t type,const void *buf,uint32_t length,void *out,uint32_t outlen) {
+static int send_msg(uint8_t type,const void *buf,uint32_t length,void *out,uint32_t outlen) {
     assert(!dir_locks);assert(!pthread_mutex_trylock(&g_client.idx_mu));pthread_mutex_unlock(&g_client.idx_mu);
     (void)type;assert(length>EFS_OPID_WIRE_LEN);calls++;
     struct efs_opid_req q;
@@ -96,11 +96,11 @@ static int send(uint8_t type,const void *buf,uint32_t length,void *out,uint32_t 
 }
 static int rpc_send_recv_owner(efs_ino_t ino,uint8_t type,const void *buf,uint32_t length,
                               uint8_t reply,void *out,uint32_t outlen) {
-    (void)ino;(void)reply;return send(type,buf,length,out,outlen);
+    (void)ino;(void)reply;return send_msg(type,buf,length,out,outlen);
 }
 static int rpc_send_recv_dual(uint8_t type,const void *buf,uint32_t length,uint8_t reply,
                               void *out,uint32_t outlen,int unused) {
-    (void)reply;(void)unused;return send(type,buf,length,out,outlen);
+    (void)reply;(void)unused;return send_msg(type,buf,length,out,outlen);
 }
 '''+'\n'.join(function(name) for name in ('opid_seed_locked','opid_take_locked','opid_begin','opid_end','opid_suffix',
                                         'rpc_create_target','efs_client_rpc_create','efs_client_rpc_symlink','efs_client_rpc_unlink',

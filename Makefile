@@ -326,6 +326,22 @@ test-report-pressure:
 	python3 tests/test_node_waiter_cut.py deadline
 	python3 tests/test_node_waiter_cut.py race
 	python3 tests/test_node_waiter_cut.py gating
+	python3 tests/test_node_waiter_cut.py dial_closed
+	python3 tests/test_node_waiter_cut.py dial_closed_wait
+	python3 tests/test_node_waiter_cut.py dial_closed_helper_held
+	python3 tests/test_node_waiter_cut.py dial_closed_says
+	python3 tests/test_node_waiter_cut.py dial_closed_once
+	python3 tests/test_k387_oneshot.py
+	python3 tests/test_node_waiter_cut.py dial_closed_reset
+	python3 tests/test_node_waiter_cut.py dial_closed_held
+	python3 tests/test_node_waiter_cut.py dial_closed_dies
+	python3 tests/test_node_waiter_cut.py dial_closed_silent
+	python3 tests/test_node_waiter_cut.py dial_closed_two
+	python3 tests/test_node_waiter_cut.py dial_closed_ends
+	python3 tests/test_node_waiter_cut.py full_flush
+	python3 tests/test_node_waiter_cut.py dial_kept
+	python3 tests/test_node_waiter_cut.py dial_only
+	python3 tests/test_k387_voter_walk.py
 	python3 tests/test_k114_read_sites.py getchunks
 	python3 tests/test_k114_read_sites.py query
 	python3 tests/test_k114_read_sites.py pinned
@@ -2189,6 +2205,14 @@ test-long: all $(TEST_SPECIAL_BINS) test-fault-units tests/test_k503_export_memo
 	./tests/test_raft_store
 	./tests/test_meta_apply
 	python3 tests/test_put_retry_budget.py
+	python3 tests/test_put_retry_budget.py two_full
+	python3 tests/test_put_retry_budget.py two_full_held
+	python3 tests/test_put_retry_budget.py one_down_one_full
+	python3 tests/test_put_retry_budget.py two_stopped
+	python3 tests/test_put_retry_budget.py two_stopped_flapping
+	python3 tests/test_put_retry_budget.py flapping_forever
+	python3 tests/test_put_retry_budget.py one_killed
+	python3 tests/test_put_retry_budget.py writer_killed
 	python3 tests/test_make_test_recipe.py
 	python3 tests/test_stage_evict_lru.py
 	python3 tests/test_create_retry_ack.py
