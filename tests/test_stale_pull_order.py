@@ -21,6 +21,8 @@ The first control is built without the request number on the row (K560) and must
   body: a read-ahead job decodes the old body from the old map after the rewrite (old object held), then read()
   fallback: never-truncated file, read()'s second pull fails and it serves the rows it has
   late: a whole-chunk read, released after read()'s freshness check and before its worker copies the row
+  merge: write.c's merge-base fetch with its reply refused (a later pull, this mount's commit, the row gone): its bytes
+  and the row it names are the new ones, and the unset members of its pull do not matter
   refused: after the earlier-sent reply is refused, the row, the decoded cache and two reads stay on the new bytes
 K560: red before the request number was kept on the row (devel b2e704eded and v1.0.0-alpha, every "late truncate=0"
 arm). Not seen on a mount.
@@ -256,6 +258,16 @@ static uint64_t row_gen(void)
     struct efs_chunk_entry ce;
     return efs_export_get_chunk(&g_client.export, INO, 0, &ce) == EFS_OK ? ce.generation : 0;
 }
+int merge_base(efs_ino_t ino, uint32_t ci, uint8_t *base, uint32_t len, struct efs_chunk_entry *obs, int *have);
+static uint8_t merged[CS];
+static struct efs_chunk_entry merged_obs;
+static int merged_rc = -1, merged_have;
+static void *old_merge(void *a) /* a writer's merge-base fetch, its reply held */
+{
+    hold_me = 1;
+    merged_rc = merge_base(INO, 0, merged, CS, &merged_obs, &merged_have);
+    return a;
+}
 static void rewrite(int truncate)
 {
     srv.gen = NEW_GEN;
@@ -313,6 +325,30 @@ int main(int argc, char **argv)
         if (!stamped && proof_pulls < (strict ? 1 : 2))
             return 3;
         return g == 'O' ? 1 : 0;
+    }
+    if (!strcmp(argv[1], "merge")) { /* truncate argument: how the row moved past the held reply */
+        held = released = 0;
+        assert(!pthread_create(&holder, NULL, old_merge, NULL));
+        pthread_mutex_lock(&mu);
+        while (!held)
+            pthread_cond_wait(&cv, &mu);
+        pthread_mutex_unlock(&mu);
+        rewrite(0);
+        if (truncate == 0) /* a later-sent pull installed */
+            assert(efs_client_pull_chunks_range(INO, 0, 1) == EFS_OK);
+        else if (truncate == 1) /* this mount committed the chunk (K485) */
+            efs_client_row_committed(INO, 0);
+        else { /* the row left the table */
+            pthread_mutex_lock(&g_client.idx_mu);
+            efs_client_row_floor_raise(INO);
+            assert(efs_export_drop_chunk(&g_client.export, INO, 0));
+            pthread_mutex_unlock(&g_client.idx_mu);
+        }
+        release_old_reply();
+        printf("merge row %s: rc=%d base=%c row the image names=%llu\n",
+               truncate == 0 ? "newer" : truncate == 1 ? "committed" : "gone", merged_rc, merged[0],
+               (unsigned long long)(merged_have ? merged_obs.generation : 0));
+        return merged_rc == EFS_OK && merged[0] == 'N' && merged_have && merged_obs.generation == NEW_GEN ? 0 : 1;
     }
     if (!strcmp(argv[1], "refused")) {
         uint8_t probe[16] = {0};
@@ -385,6 +421,37 @@ static int fetch_mapping(efs_ino_t ino, uint32_t ci, uint8_t *buf, uint32_t len,
 '''
 
 
+# write.c's dcache_fetch_merge_base on the real pulls. The stack under it is filled first, so that a member its pull
+# leaves unset is never a lucky zero: an unset `refused` is not NULL and its range [rbase, rend) is [0, ~0).
+BASE = r'''
+#include <string.h>
+#include "client_internal.h"
+#define BASE_STEP(rc, call) (rc) = (call)
+/* macros, not stubs: a call before the pull would write its arguments over the filled stack */
+#define cbase_hint(i, c, d) ((void)(i), (void)(c), (void)(d), (uint64_t)0)
+static int dcache_trace_on(void) { return 0; }
+static int export_chunk_copy(efs_ino_t ino, uint32_t ci, struct efs_chunk_entry *out)
+{
+    pthread_mutex_lock(&g_client.idx_mu);
+    int rc = efs_export_get_chunk(&g_client.export, ino, ci, out);
+    pthread_mutex_unlock(&g_client.idx_mu);
+    return rc == EFS_OK ? 0 : -1;
+}
+%s
+static __attribute__((noinline)) void fill_stack(void)
+{
+    volatile uint64_t w[32768]; /* 256 KiB; 8-byte words, so every 8-byte slot reads {0, ~0} as two uint32_t */
+    for (unsigned i = 0; i < 32768; i++)
+        w[i] = (uint64_t)UINT32_MAX << 32;
+}
+int merge_base(efs_ino_t ino, uint32_t ci, uint8_t *base, uint32_t len, struct efs_chunk_entry *obs, int *have)
+{
+    fill_stack();
+    return dcache_fetch_merge_base(ino, ci, base, len, obs, have);
+}
+'''
+
+
 def build(d, unproven=False, unordered=False):
     read = (root / 'src/client/read.c').read_text()
     if unproven:  # control: read_open_view() proves nothing
@@ -398,6 +465,11 @@ def build(d, unproven=False, unordered=False):
     end = read.index('\n}\n', a) + 3
     (d / 'read_model.c').write_text(read[:a] + MODEL + read[end:])
     (d / 'stubs.c').write_text(STUBS)
+    write = (root / 'src/client/write.c').read_text()
+    a = write.index('static int dcache_fetch_merge_base(efs_ino_t ino, uint32_t ci, uint8_t *base,\n'
+                    '                                    uint32_t len, struct efs_chunk_entry *obs,\n'
+                    '                                    int *have_obs)\n{')
+    (d / 'base.c').write_text(BASE % write[a:write.index('\n}\n', a) + 3])
     inc = ['-I' + str(root / p) for p in ('include', 'src/common', 'src/client', 'deps/blake3')]
     cc = shlex.split(os.environ.get('CC', 'cc')) + cflags() + ['-std=gnu11', '-D_GNU_SOURCE', '-pthread'] + inc
     ops = root / 'src/client/ops.c'
@@ -408,7 +480,7 @@ def build(d, unproven=False, unordered=False):
         ops = d / 'ops.c'
         ops.write_text(text.replace(a, 'recs[i].chunk_index, have ? 0 : floor, 0);'))
     objs = []
-    for src in (d / 'read_model.c', ops, d / 'stubs.c', root / 'src/meta/metadata.c',
+    for src in (d / 'read_model.c', ops, d / 'stubs.c', d / 'base.c', root / 'src/meta/metadata.c',
                 root / 'src/common/common.c'):
         obj = d / (src.stem + '.o')
         subprocess.run(cc + ['-w', '-c', str(src), '-o', str(obj)], check=True)
@@ -436,7 +508,7 @@ def build(d, unproven=False, unordered=False):
 ARMS = [('between', t, s, slow, rf, 0) for t in (0, 1) for s in (0, 1) for slow in (0, 1) for rf in (0, 1)] + \
        [('inside', t, s, slow, 0, g) for t in (0, 1) for s in (0, 1) for slow in (0, 1) for g in (0, 1)] + \
        [('late', t, 0, slow, 0, g) for t in (0, 1) for slow in (0, 1) for g in (0, 1)] + \
-       [('body', t, 0, 0, 0, 0) for t in (0, 1)] + [('refused', t, 0, 0, 0, 0) for t in (0, 1)] + [('fallback', 0, s, 0, 0, 0) for s in (0, 1)]
+       [('body', t, 0, 0, 0, 0) for t in (0, 1)] + [('refused', t, 0, 0, 0, 0) for t in (0, 1)] + [('merge', t, 0, 0, 0, 0) for t in (0, 1, 2)] + [('fallback', 0, s, 0, 0, 0) for s in (0, 1)]
 
 with tempfile.TemporaryDirectory(prefix='efs-stale-pull-') as tmp:
     exe = build(Path(tmp))
