@@ -33,8 +33,8 @@ a pack object lookup. Client reads never ask.
 ## Form A: halt, as K507 does for a damaged block
 
 - `host_store_damaged` on the group. K545's `host_store_failed` is member-wide, so **both** groups' reads and reclaim
-  verdicts stop here; calling it a halt of one group would be wrong. The group that leads with a damaged store elsewhere
-  is not stepped down (K545 page), so both groups should be marked.
+  verdicts stop here; calling it a halt of one group would be wrong. By the K545 page, a failed store does
+  not by itself make the member's other group give up the lead, so both groups should be marked.
 - **Caller, two other members healthy:** no errno; this member answers `NOT_PRIMARY` with a hint, a group it led elects
   (calls wait for that).
 - **Caller, a second member also out:** no quorum; metadata calls wait and return -1 `EIO` after 30 s (reads up to 60 s).
