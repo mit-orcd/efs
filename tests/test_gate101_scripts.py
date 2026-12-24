@@ -47,6 +47,8 @@ part() { rm -f run.sh; printf 'row\tstatus\twhere\n%s\t%s\t%s\n' K1 $1 $(git rev
 part devel HEAD && grep -q '^echo "RESULT $PART $C $st (rc ' run.sh || { echo "release RESULT line is tagged or missing"; cat out; exit 1; }
 # the stubs above are overrides: without GATE_DRY a release run refuses them, before anything is sent or booked
 unset GATE_DRY; ! part devel HEAD && grep -q 'set by the caller: GATE_CHECKOUT GATE_SEND' out || { echo "stubbed booking not refused"; cat out; exit 1; }
+# p7e.sh books for itself (no gate_main, no dry path): a release run of it refuses the same
+! GATE_COORD=$1 GATE_RELEASE=HEAD bash "$2/p7e.sh" HEAD > out 2>&1 && grep -q 'set by the caller: GATE_COORD GATE_CHECKOUT GATE_SEND' out || { echo "p7e: stubbed booking not refused"; cat out; exit 1; }
 """
 with tempfile.TemporaryDirectory() as tmp:
     r = subprocess.run(['bash', '-c', release, 'release', tmp, str(gate)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)

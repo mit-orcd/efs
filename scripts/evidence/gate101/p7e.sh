@@ -8,6 +8,7 @@ full=$(git -C "$GATE_ROOT" rev-parse --verify "$commit^{commit}" 2>/dev/null) ||
 c=${full:0:12}
 tag=" TRIAL, rows not checked"
 if [ -n "${GATE_RELEASE:-}" ]; then
+    [ -z "$GATE_OVERRIDDEN" ] || gate_fail "set by the caller:$GATE_OVERRIDDEN: a release run books by the coordinator's scripts only"
     [ "$(git -C "$GATE_ROOT" rev-parse "$GATE_RELEASE^{commit}")" = "$full" ] || gate_fail "COMMIT is not GATE_RELEASE; not started"
     python3 "$GATE_DIR/check_rows.py" --release "$GATE_RELEASE" --repo "$GATE_ROOT" || gate_fail "part 7 rows are not ready; not started"
     tag=""
