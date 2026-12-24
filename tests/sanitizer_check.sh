@@ -421,6 +421,8 @@ k171_progress|tests/test_k171_progress.py
 k262_rw_span|tests/test_k262_rw_span.py
 # K473: read() beside PUT windows that never stop opening.
 k473_read_path|tests/test_k473_read_path.py
+# K560: a second thread's pull held while read() runs.
+stale_pull_order|tests/test_stale_pull_order.py
 k171_ticket_wait|tests/test_k171_ticket_wait.py
 k171_report_wait|tests/test_k171_report_wait.py
 k257_rolling_flush|tests/test_k257_rolling_flush.py
