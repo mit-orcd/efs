@@ -42,6 +42,13 @@ A writer that leaves [4096, 8192) of a part clean never makes it a full part, so
 ticket in calibrations 1 and 2, the other parts up to 3,507). The writer now rewrites everything until the stream is
 over half, and X goes into that part. No verdict rule changed.
 
+## Run 1 (Dec 24): void, stopped after 5 tries
+
+No hold engaged in time: the gate file made on the client host was seen on the member host 27 s later (measured; 0.23 s
+when the member reads the directory), so the held line came after the script's 60 s wait. The member script now reads
+the directory every 0.2 s. Seen in those tries and not judged: the devel try lost data at unmount (`A close` EIO,
+`UNMOUNT DATA LOSS`); in each bound and step1 try B's call failed with EIO, with the late hold on the file.
+
 ## fable's additions (accepted Dec 24, before the run)
 
 1. Each try in the state is labelled with what saw it (`sample`, `bound-test`); every arm also gives the count by the

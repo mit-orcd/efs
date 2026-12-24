@@ -30,8 +30,12 @@ start)
         sleep 2
         kill -0 $! || { echo "member $i died"; tail -5 "$OUT/members/m$i.log"; exit 1; }
     done
+    sleep 10 # the members form first; an earlier mkfs was refused
     "$T"/efs-mgmt raft-mkfs $IP:$PORT
     echo "MKFS rc=$?"
+    # NFS: a member sees the client host's new gate file about 30-60 s late unless the directory is read
+    nohup sh -c 'while :; do ls -f "$0" >/dev/null; sleep 0.2; done' "$OUT" >/dev/null 2>&1 </dev/null &
+    echo $! >"$OUT/poll.pid"
     ;;
 stop) # only the three pids this script wrote; stores are kept
     for i in 0 1 2; do
@@ -40,6 +44,7 @@ stop) # only the three pids this script wrote; stores are kept
         for _ in $(seq 300); do kill -0 $p 2>/dev/null || break; sleep 0.1; done
         ! kill -0 $p 2>/dev/null || { echo "member $i pid $p still running"; exit 1; }
     done
+    p=$(cat "$OUT/poll.pid" 2>/dev/null) && grep -q "$RUN" /proc/$p/cmdline 2>/dev/null && kill $p
     echo STOPPED
     ;;
 esac
