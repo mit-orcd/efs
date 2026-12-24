@@ -1,6 +1,6 @@
 # K545: a leader that cannot apply gives the group up (design and red unit, Dec 24 2026)
 
-For 1.0.2. Nothing here lands before the 1.0.1 cut. Source: devel `03dab82519`. Row: [K545](../k/K545.md).
+For 1.0.2. Nothing here lands before the 1.0.1 cut. fable accepted the direction; the change is on `claude/k545-apply-stepdown`, not merged. Source: devel `03dab82519`. Row: [K545](../k/K545.md).
 
 ## Where it stops (by source)
 
@@ -21,29 +21,70 @@ for f in blake3 blake3_dispatch blake3_portable blake3_neon; do cc -c -Ideps/bla
 cc -D_GNU_SOURCE -Iinclude -Isrc/common -Isrc/raft -Ideps/blake3 -o $S/t tests/test_raft.c src/raft/{raft,raft_mem,raft_log,raft_disk}.c src/common/{batch_obs,metrics,common,checksum}.c $S/stub.c $S/blake3*.o && $S/t test_k545_apply_eio_leader_gives_up
 ```
 
-Devel: 4 failures (two checks in two fixture modes). With the prototype below: the case passes and the whole `test_raft` is OK.
+Devel: 4 failures (two checks in two fixture modes). With the change: the case passes and the whole `test_raft` is OK (Mac, no sanitizer).
 
-## Design
+## The change
 
-In the raft core, so that it covers every cause of a failing apply:
+- `apply_committed` (`src/raft/raft.c`) remembers whether the last apply returned `EFS_ERR_IO` and prints one line when that changes.
+- `low_capacity` counts it like KV pressure: the leader steps down, the member holds its own campaigns, and retries the entry.
+- `host_read_index` and `host_read_index_pair` (`src/server/raft_host.c`) refuse with `EFS_ERR_NOT_PRIMARY` while any group's apply has failed.
+- The member still votes and still stores log entries, so the other two commit and apply.
 
-- `apply_committed` remembers whether the last apply returned `EFS_ERR_IO`, and prints one line when that changes: which group, which index, that this member does not lead until apply works.
-- `low_capacity` counts it like KV pressure. The existing exits then apply unchanged: the leader steps down after 4 election timeouts (so one failed apply that succeeds on retry moves nothing), the member holds its own campaigns, and retries the entry once per election timeout.
-- The step-down line should name the reason `apply-failed`, not `low capacity` (not in the prototype).
+## 1. What the member answers as a follower
 
-The prototype is 10 lines in `src/raft/raft.c`; it is not committed (copy: the session notes, `k545-proto.patch`).
+Rule: a member with a failed apply answers no linearizable read, in any group (the two groups share one store). A group whose apply failed cannot reach a new read index anyway (its applied index stays below the commit index). The hole is the other group: with nothing left to apply it would answer from the failed store. Red unit `tests/test_k545_reads_refused.py` (`2c0df076d7`), green with the check.
 
-The member still votes and still stores log entries, so the other two commit and apply.
+Read paths that do not go through `host_read_index`: audit pending (next section of this page when done).
+
+## 2. What bounds its log
+
+It stores entries and never applies them, so no snapshot moves past them. The existing bound covers it: a follower refuses an AppendEntries that would hold more than `max_unapplied` entries past `last_applied`, keeps what it has and prints `raft: group=N AE busy: unapplied=... max=...` (`on_append`, `src/raft/raft.c`); a leader refuses new proposals at the same bound. `max_unapplied` is `mem_budget / 256` entries, never under 256 (`efs_raft_unapplied_cap`): 524,288 per group for the 128 MiB budget of a host with 2 GiB or more. The bound is in entries, not bytes: a log of large commands is not limited by it. No new bound proposed.
+
+## 3. Retrying a part-failed apply
+
+Safe for the store. `host_apply` stages every write of an entry in one apply scope (`efs_kv_lsm_apply_begin`), and `efs_kv_lsm_apply_end` writes them together with the apply cursor as one `lsm_batch`, one WAL record; on any failure nothing is written. If the WAL record is written but the memory table refuses it, `io_failed` is set and only a restart, which replays the whole record, clears it. Process state outside the store (counter notes, the GC pending list) is aborted or separate (`docs/how-it-works/apply-visibility.md`); not audited here.
+
+## 4. The step-down line
+
+```
+raft: group=N apply fails with an I/O error; this member does not lead until it works at index=I
+raft: group=N leader steps down: apply-failed for T ticks (pressure=0 applied=A commit=C)
+```
+
+The first prints only when the state changes (`apply works again at index=I` when it clears). A leader also prints its usual `leader steps down ... why=apply-failed` line. The wait is `4 * election_ticks` = 400 ticks of 5 ms: 2 s at the default, then an election (0.5 to 1 s). Shown so far by `test_raft`, not by `efsd`.
+
+## With K507's apply part
+
+K507 (`claude/k507-devel` `4334eeea85`) makes a failed block read during apply `EFS_ERR_IO` for passes 1 and 2 and `EFS_ERR_STORE` at pass 3, which halts the group (`host_mark_incompatible`) until a restart. K545 acts on `EFS_ERR_IO` only. Together, on one member:
+
+| | leader | follower | reads |
+|---|---|---|---|
+| pass 1, 2 | state noted, still leads | state noted, holds campaigns | refused |
+| pass 3 | halted: steps down at once, never campaigns | halted | must stay refused (see below) |
+| after | until restart | until restart | refused |
+
+- **The passes are not spaced.** The entry is retried on every leader message (heartbeats are 50 ms apart), and `kv_seg_apply_io_failed` counts retries, not time. By source a read error lasting about 100 ms halts the group until a restart; K545's 2 s dwell never acts on a read error. If one transient error must move nothing, the passes need a time between them (an election timeout). For lane 2 and fable.
+- A write error (`io_failed`) has no pass count, so it stays `EFS_ERR_IO` and K545 handles it.
+- **Halted members and reads:** `host_store_failed` looks only at the raft core's flag. With K507 merged it must also count a group halted with `EFS_ERR_STORE`; that line is owed when the two meet.
+- `test_k507_apply_read` on `k507-devel` merged with this branch (clean merge, Mac): PASS, 18 of 600 rows not read, none accepted by `apply_end`.
+- **K549's entry point:** `int efs_kv_lsm_damaged(struct efs_kv *kv)` (lane 2 sets it), read by the host at `attach_replica`, which then calls K507's `host_store_damaged` for the group.
+- **K548:** K507's `host_store_damaged` stops asking for images and `host_snap_chunk` answers BUSY. That is the function K548 would change; to be agreed with lane 1 through the tech lead before either edits.
+
+## The release wait found under K398 (a client row, not part of K545)
+
+- `ll_release` (`src/client/efs_fuse/ll_run.c:519`) → `efs_delegation_detach` (`delegation.c:969-980`) → `reconcile(f, 0, CLOSE_DESCRIPTION)` for the last handle.
+- `reconcile` asks the delegation view; with no voter connection `delegation_query` returns `EFS_ERR_NET` without sending (`src/client/inode_rpc.c:5613`).
+- `reconcile` treats it as an election (`delegation.c:441`, `:628`) and retries until 30 s without progress. Nothing on the path looks at `session_fenced`.
+
+Measured: 33.95 s ([the mount evidence page](mount-close-exit-evidence-20261224.md), branch `claude/mount-exit-evidence`).
 
 ## If every member is in that state
 
-The group has no leader. Calls fail after the client's 30 s, as they do today, `raft-status` shows no leader and each member's log says why. A cause that goes away (space freed for an entry that failed for it) heals by the retry. `io_failed` does not go away: the members need a restart after the drive is repaired. A single-member group is left as it is: it has nobody to give the group to.
+The group has no leader. Calls fail after the client's 30 s, as they do today, `raft-status` shows no leader and each member's log says why. A cause that goes away heals by the retry. `io_failed` does not go away: the members need a restart after the drive is repaired. A single-member group is left as it is.
 
 ## Not covered
 
 - Only `EFS_ERR_IO` counts. `host_apply` passes `EFS_ERR_NOMEM` up the same way; a lasting one would leave the leader in place.
-- The fault build's `host_apply` returns `EFS_ERR_IO` on purpose (a held group, `EFS_FAULT_TXN_APPLY_FILE`): with this change a leader in such a cell steps down. Those cells need a run.
-- That clients add too little to reach the backlog exit is inferred; `max_unapplied` was not read.
-- Not run on a cluster: no mounted case shows calls resuming. Local_95f118ec's fault cell on fcstor005 is the case to run.
-- Not examined: what a member with a failed store answers on follower reads (K387).
-- K545 also asks for a count of refused REPORT records in `raft-status` and notes lines for 1.0 and 1.0.1: not done.
+- The fault build's `host_apply` returns `EFS_ERR_IO` on purpose (a held group, `EFS_FAULT_TXN_APPLY_FILE`): with this change a leader in such a cell steps down and the member refuses reads. Those cells need a run.
+- Owed before a landing form, on hosts when the gate leaves them: `test_raft` under both sanitizers, the slice tests that need `libefs.a` (7 cannot run on the Mac, before and after), the member cells on both trees, a mounted case showing calls resume after the damaged leader gives up, and the all-members case.
+- The count of refused REPORT records in `raft-status`: not done.
