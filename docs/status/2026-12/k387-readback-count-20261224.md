@@ -4,7 +4,7 @@
 each file back through the next mount after `close()`, and writes its own records; that changes the load and the
 timing. The diff is at the end. Nothing here is a gate result for the cell.
 
-**Verdict: the client FAILS.** One of 24 capped runs ended with `efs-fuse` dead of SIGSEGV. In the 43 complete runs no
+**Verdict: the client FAILS.** One of 24 capped runs ended with `efs-fuse` dead of SIGSEGV (K561). In the 43 complete runs no
 read-back returned wrong bytes; some calls failed ([K510](../k/K510.md), [K559](../k/K559.md)).
 
 | Series (member connection cap) | Complete runs | Writer calls | Read-backs | K510 `open()` | K559 `read()` | Other failed call | Wrong bytes | Crash |
@@ -21,7 +21,7 @@ writer's file through the next mount.
 
 | Run | Kind | Call, errno | Mount, writer, round | Time | Seconds | Note |
 |---|---|---|---|---|---|---|
-| r10 | K510 | `open(O_CREAT\|O_TRUNC)`, EIO | 11, 2, after round 17 | 20:38:54.979 | 15.45 | `reply-eio call=ll_setattr_run ms=8001` at 20:39:10.430 |
+| r10 | K510 | `open(O_CREAT\|O_TRUNC)`, EIO | 11, 2, after round 17 | 20:38:54.979 | 15.45 | `retry-stop type=47 attempts=0 reason=deadline`, then `reply-eio call=ll_setattr_run ms=8001`, at 20:39:10.430 |
 | r19 | K510 | `open(O_CREAT\|O_TRUNC)`, EIO | 6, 0, after round 64 | 21:40:45.286 | 8.06 | `inode-rpc: retry-stop type=47 ... reason=deadline` |
 | r25 | K510 | `open(O_CREAT\|O_TRUNC)`, EBUSY | 3, 2, after round 58 | 21:52:08.389 | 10.65 | `retry-stop type=63 ... reason=deadline` |
 | r05 | K559 | `read()` on mount 8, EIO | 7, 2, round 49 | 20:29:59.572 | 10.91 | the retry 5 s later was right |
@@ -140,8 +140,13 @@ of the restart; the read-backs were all equal.
   stores on `/data1/14` (1% used), buffered I/O.
 - Binaries (sha256, first 16): cap 128 `efs-fuse` 63b61f6dba5ec8ff, `efsd` 74e176307d64d56c; cap 4,096 `efs-fuse`
   2b08ed322eda3180, `efsd` 301b3930a56169fd. `--version` of the cap 128 `efs-fuse` says `8162a574b7d3`; both trees were built with that build id.
-- The copy is `scripts/evidence/k387-readback/limit_restart_cell.py` on branch `claude/k387-readback` (`d8c1d9d513`),
-  not merged. `K387_READBACK_BREAK=1` is its proof arm: with it every read-back must say OTHER (it did: 4,777 of 4,777).
+- The copy is [`scripts/evidence/k387-readback/limit_restart_cell.py`](../../../scripts/evidence/k387-readback/limit_restart_cell.py)
+  (as `d8c1d9d513`). `K387_READBACK_BREAK=1` is its proof arm: with it every read-back must say OTHER (it did: 4,777
+  of 4,777).
+- Beside it, each taking run directories as arguments: `check.py RUNDIR [nocap]` (the failed calls, their log lines
+  and the stop rule), `totals.py RUNDIR...`, `geterr.py RUNDIR...` (each member's first and last get `errors=`),
+  `leaders.py RUNDIR/rt...` (leader changes). `check.py` here is its last form; earlier runs' `check.txt` came from
+  earlier forms. The series loop and the one-off tabulations name this host's paths and are not committed.
 - Build: `make efsd efs-fuse efs-mgmt tests/faults/efsd`; for cap 128, first set `EFS_SERVER_MAX_CONNS` to 128 in
   `src/server/server_internal.h`, as K387's `gate.sh` does.
 - One run, on a host with no other `efsd`, with `D` a new directory on the data volume and `M` a new mount root:
@@ -154,8 +159,8 @@ env EFS_STORE_ROOT=$D/stores TMPDIR=$D/stores EFS_MOUNT_ROOT=$M EFS_TRANSPORT=tc
   tries; a failed call was recorded and the series went on. r26 stopped it.
 - Kept on fcstor003: `/data1/14/k387count-bac30908/` (every run; r26 whole, its trace in
   `rt/c/k387cap-gate-1/w0-gate-1.log`) and `~/orcd/scratch/efs/8162a574b7d3-k387count-bac30908/` (the built tree and
-  binary). No core file was found. Nothing was removed or copied elsewhere. The per-run checking scripts are not
-  committed (`~/orcd/scratch/efs/k387count-scripts-bac30908/`).
+  binary). No core file was found. Nothing was removed or copied elsewhere. The one-off scripts are in
+  `~/orcd/scratch/efs/k387count-scripts-bac30908/`.
 
 ## The copy's diff against the cell
 
