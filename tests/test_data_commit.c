@@ -189,7 +189,6 @@ static void heal(void)
     memset(prove_verdict, 0, sizeof(prove_verdict)); memset(prove_bad, 0, sizeof(prove_bad));
     memset(prove_calls, 0, sizeof(prove_calls)); memset(prove_items, 0, sizeof(prove_items)); prove_max_batch = 0;
     memset(end_late, 0, sizeof(end_late));
-    memset(finds, 0, sizeof(finds));
 }
 /* One acknowledged PUT object: ack bit i set = fragment i acknowledged. */
 static int put_unpublished(efs_ino_t ino, uint32_t ci, efs_node_id_t a, efs_node_id_t b, efs_node_id_t c,

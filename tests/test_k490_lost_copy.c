@@ -21,7 +21,7 @@ static int arm(const char *name, efs_ino_t ino, unsigned acked, efs_node_id_t lo
     assert(put(ino, 0, 1, 2, 3, acked) == EFS_OK);
     if (lost) {
         prove_verdict[lost] = EFS_PROVE_ABSENT;
-        finds[lost] = 1;
+        finds[lost]++; /* a member's count never goes back in a run */
         epochs[lost] += new_verifier;
     }
     reset();
@@ -49,7 +49,7 @@ int main(void)
     mark_rc = EFS_OK;
     assert(put(16, 0, 1, 2, 3, 7) == EFS_OK);
     prove_verdict[2] = EFS_PROVE_PROVEN;
-    finds[2] = 1;
+    finds[2]++;
     reset();
     int asked = prove_calls[2], rc = efs_client_data_commit(16);
     int ok = rc == EFS_OK && !marks && prove_calls[2] - asked == 1;
