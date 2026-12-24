@@ -128,8 +128,9 @@ def run_arm(c, path_a, path_b, arm, kill, with_open, a, sink):
                 t.start()
                 threads.append(t)
             time.sleep(max(0.0, 1.0 - (time.time() - start)))
+        drain_end = time.time() + 60  # one bound for all calls: a call can take minutes, the drain must not add up
         for t in threads:
-            t.join(timeout=60)
+            t.join(timeout=max(0.0, drain_end - time.time()))
         with lock:
             done = list(results)
         stats, first_ok = {}, {}
@@ -163,7 +164,10 @@ def main(run):
     def sink(line):
         print(line, flush=True)
 
+    only = os.environ.get('ARMS_ONLY')  # comma list of arm names; unset runs all three
     for arm, kill, with_open in ARMS:
+        if only and arm not in only.split(','):
+            continue
         work = Path('/tmp/efs/runs') / f'{run}-{arm}'
         work.mkdir(parents=True, exist_ok=True)
         c = start_members(work)
