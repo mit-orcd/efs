@@ -83,9 +83,12 @@ c = k.Cluster(work, 'c', IDS, env)
 ok = False
 
 
-def poke(i, n=1, starved=False):
+def poke(i, n=1, starved=False, since=None):
     """n connections to member i: TCP completes in the backlog, accept() is called and refused while it is starved.
-    With `starved` they stay open until the member's log says its flag is up (set lines exceed cleared lines)."""
+    With `starved` they stay open until the member's log says its flag is up (set lines exceed cleared lines) or was
+    raised since the first dial, or since the caller's count `since`: it can be down again 40 ms later."""
+    if since is None:
+        since = count(i, r'accept-starved: set') if starved else 0
     socks = []
     for _ in range(n):
         s = socket.socket()
@@ -95,7 +98,8 @@ def poke(i, n=1, starved=False):
     if starved and os.environ.get('K106_POKE_HOLD'):  # a build without the log line (devel): hold the dials a fixed time instead
         time.sleep(float(os.environ['K106_POKE_HOLD']))
     elif starved:
-        wait(lambda: count(i, r'accept-starved: set') > count(i, r'accept-starved: cleared'), f'member {i} raising its flag', 10)
+        wait(lambda: (n_set := count(i, r'accept-starved: set')) > since or n_set > count(i, r'accept-starved: cleared'),
+             f'member {i} raising its flag', 10)
     for s in socks:
         s.close()
 
@@ -544,9 +548,10 @@ try:
             used = {int(x) for x in os.listdir(f'/proc/{pid}/fd')}
             old = resource.prlimit(pid, resource.RLIMIT_NOFILE)
             low = next(i for i in range(len(used) + 1) if i not in used)
+            since = count(3, r'accept-starved: set')
             resource.prlimit(pid, resource.RLIMIT_NOFILE, (low, old[1]))
             try:
-                poke(3, 3, True)
+                poke(3, 3, True, since)
                 wait(lambda: count(3, r'accept-starved: set \(Too many open files') >= 1, 'the real EMFILE raising the flag')
                 wait(lambda: nid3 not in leaders().values(), 'the hand-over')
             finally:
