@@ -3,6 +3,7 @@
  * seq     READERS threads, each its own descriptor and lane of SPAN/READERS, pread() BLOCK in order, wrapping
  * abandon READERS threads: 8 preads of 128 KiB in order (1 MiB), then the next place 5 MiB on, in its lane
  * stride  one reader, 128 KiB every K-th chunk; each pass starts one chunk later than the one before
+ * stride2 one thread, one descriptor, two such strided readers in turn, each in its half of SPAN
  * rand    READERS threads, 128 KiB at random chunk offsets, seed = reader number
  * rand1m  READERS threads, 1 MiB at random chunk offsets into a malloc() buffer (two READs each)
  * streams one thread, one descriptor, K streams (at most 16) of 128 KiB preads in turn, each in its K-th of SPAN
@@ -83,6 +84,11 @@ static void *run(void *arg)
             pos += stride * CHUNK;
             if (pos + CHUNK > span)
                 pos = (++pass % stride) * CHUNK;
+        } else if (!strcmp(mode, "stride2")) {
+            uint64_t half = span / 2 / CHUNK * CHUNK;
+            unsigned s = w->calls % 2;
+            off = s * half + at[s];
+            at[s] = (at[s] + stride * CHUNK) % (half - CHUNK);
         } else if (!strcmp(mode, "streams")) {
             uint64_t part = span / stride / CHUNK * CHUNK;
             unsigned s = w->calls % stride;

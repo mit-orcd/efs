@@ -2382,6 +2382,7 @@ static void prefetch_ahead(efs_ino_t ino, uint32_t from_ci, uint64_t file_size, 
     uint32_t depth = EFS_READ_PREFETCH_DEPTH;
     uint32_t max_ci;
     uint32_t i;
+    uint64_t asked = 0; /* a stride: mappings asked for up to here */
 
     if (!cs || !depth || file_size == 0)
         return;
@@ -2400,14 +2401,15 @@ static void prefetch_ahead(efs_ino_t ino, uint32_t from_ci, uint64_t file_size, 
         have_ce = (efs_export_get_chunk(&g_client.export, ino, ci,
                                         NULL) == EFS_OK);
         pthread_mutex_unlock(&g_client.idx_mu);
-        /* A stride's chunks lie past what the read's own mapping pull covers. */
-        if (!have_ce && step > 1 && efs_client_pull_layout_miss(ino, ci, ci + 1) == EFS_OK) {
-            pthread_mutex_lock(&g_client.idx_mu);
-            have_ce = (efs_export_get_chunk(&g_client.export, ino, ci, NULL) == EFS_OK);
-            pthread_mutex_unlock(&g_client.idx_mu);
-        }
-        if (!have_ce)
+        if (!have_ce) {
+            /* A stride's chunks lie past the read's own mapping pull. Ask for this one's group off the read path
+             * (a full queue drops it): the read this rides on waits for nothing, a later read fetches the chunk. */
+            if (step > 1 && at >= asked) {
+                asked = (at / EFS_CHUNK_GROUP_SIZE + 1) * EFS_CHUNK_GROUP_SIZE;
+                read_ahead_group(ino, ci, (uint32_t)(asked < max_ci ? asked : max_ci));
+            }
             continue;
+        }
         job = calloc(1, sizeof(*job));
         if (!job)
             return;
@@ -2498,6 +2500,7 @@ void efs_read_seq_request(struct efs_read_seq *q)
 {
     t_seq_open = q;
     t_seq_answer = -1;
+    t_seq_step = 0;
 }
 
 /* K401: 1 to read ahead: the read starts the file, continues one of its cursors, or repeats a cursor's stride for

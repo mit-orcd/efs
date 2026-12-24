@@ -51,9 +51,9 @@ CELLS=(
     "seq-r1-32k seq 1 32768" "seq-r8-32k seq 8 32768" "seq-r32-32k seq 32 32768"
     "seq-r1-64k seq 1 65536" "seq-r8-64k seq 8 65536"
     "abandon-r32 abandon 32 0"
-    "stride-2 stride 1 2" "stride-4 stride 1 4" "stride-8 stride 1 8" "stride-12 stride 1 12"
+    "stride-2 stride 1 2" "stride-4 stride 1 4" "stride-8 stride 1 8" "stride-12 stride 1 12" "stride-20 stride 1 20" "stride2-12 stride2 1 12"
     "rand-r1-128k rand 1 0" "rand-r32-128k rand 32 0" "rand1m-malloc-r8 rand1m 8 0"
-    "streams2-1fd streams 1 2" "streams4-1fd streams 1 4" "streams5-1fd streams 1 5"
+    "streams2-1fd streams 1 2" "streams4-1fd streams 1 4" "streams5-1fd streams 1 5" "streams8-1fd streams 1 8" "streams9-1fd streams 1 9"
     "seq-r1-1m seq 1 1048576" "seq-r8-1m seq 8 1048576" "seq-r16-1m seq 16 1048576" "seq-r32-1m seq 32 1048576"
     "seq-r16-1m-8g seq 16 1048576 8192" "reread-64m seq 1 1048576 64"
 )
