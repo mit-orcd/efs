@@ -226,7 +226,8 @@ Each limit: when, what the program sees, what to do. The limits of [alpha 1.0](a
   not seen on a mount).
 - **A save ends in `EIO` when the servers accept no new connection** ([K538](../status/k/K538.md), mount test; 1.0 has it too).
   *When:* the servers answer on the connections a mount already holds but accept no new one (the test forces this).
-  *You see:* `fsync()` can return `EIO` after 30 to 40 s, though the servers still answer. *Do:* check why the
+  *You see:* `fsync()` can return `EIO`, usually after 30 to 40 s and sometimes sooner (from 8 s in our
+  tests, [K541](../status/k/K541.md)), though the servers still answer. *Do:* check why the
   servers accept no new connection, then write the data again and call `fsync()` (not tested).
 - **Listing after `rewinddir()`** ([K522](../status/k/K522.md), mount test). *When:* a directory is read again on the same open stream. *You see:* the
   old list, also names since removed. *Do:* `closedir()` and `opendir()` again.
