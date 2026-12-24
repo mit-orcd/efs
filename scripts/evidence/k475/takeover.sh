@@ -71,7 +71,7 @@ fi
 SLOT=${TAKEOVER_SLOT:-12}
 [[ $SLOT =~ ^(0[1-9]|1[0-3])$ ]] || die "slot $SLOT: 01 to 13"
 CL=k475-$RUNID; RUN=$CL; TRANSPORT=rdma
-M_HOST=(${TAKEOVER_MEMBERS:-fcstor008 fcstor009 fcstor010})
+M_HOST=(${TAKEOVER_MEMBERS:-fcstor008 fcstor009 fcstor011})
 M_PORT=(18620 18620 18620); RANGE_LO=18620; RANGE_HI=18629; ports_ok || die "ports"
 M_STORE=(/data1/$SLOT/$CL/store /data1/$SLOT/$CL/store /data1/$SLOT/$CL/store)
 CLIENT=${TAKEOVER_MOUNT:-fcstor006}; MOUNT_NAMES=$CL

@@ -3,7 +3,7 @@
 #   gate.sh 8|9 COMMIT        8: the refusals (1.0 against COMMIT both ways, and a 1.0 server among new ones)
 #                                and the 1.0 stores (a fresh copy) open under COMMIT
 #                             9: COMMIT takes over 1.0's stores after a clean stop and after kill -9 with the fence
-#   env: CELL_MOUNT (fcstor006), CELL_SERVERS ("fcstor008 fcstor009 fcstor010"), CELL_SLOT (13, a data slot this run may
+#   env: CELL_MOUNT (fcstor006), CELL_SERVERS ("fcstor008 fcstor009 fcstor011"), CELL_SLOT (13, a data slot this run may
 #        use on all four hosts), CELL_TRANSPORT=tcp|rdma (rdma only with CELL_RDMA_OK=1, on Mike's word),
 #        CELL_OLD_TREE (built 1.0 tree on the shared disk), CELL_NET_DEV (the server hosts' device for that transport),
 #        CELL_DRY=1: print the plan and stop; no host is touched
@@ -27,7 +27,7 @@ if [ -n "${GATE_RELEASE:-}" ]; then
   trial=""
 fi
 : "${CLAUDE_CODE_HOST_SESSION_ID:?the session id, for checkout.sh}"
-mnt=${CELL_MOUNT:-fcstor006}; read -r -a srv <<<"${CELL_SERVERS:-fcstor008 fcstor009 fcstor010}"
+mnt=${CELL_MOUNT:-fcstor006}; read -r -a srv <<<"${CELL_SERVERS:-fcstor008 fcstor009 fcstor011}"
 slot=${CELL_SLOT:-13}; tr=${CELL_TRANSPORT:-tcp}
 [ ${#srv[@]} = 3 ] || { echo "gate.sh: three server hosts" >&2; exit 2; }
 case "$part" in

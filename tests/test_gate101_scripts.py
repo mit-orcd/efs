@@ -112,4 +112,10 @@ script = '\n'.join([export.replace('\\$', '$')] + [l.replace('$C12', '"$C12"') f
 r = subprocess.run(['bash', '-c', 'C=$1 C12=$2\n' + script, 'p9', 'a' * 40, 'a' * 12], stdout=subprocess.DEVNULL)
 if r.returncode:
     sys.exit('p9 build block: the check does not accept the id the build was given:\n' + script)
-print('PASS: gate101 readers check themselves (%d)' % (len(checks) + 4))
+# no test may run on fcstor010: no script the gate runs names it, so no part's default takes it
+ran = [f for d in (gate, gate.parent / 'compat101') for f in d.iterdir() if f.suffix in ('.sh', '.py') and not f.name.startswith('test_')]
+ran += (gate.parent / 'k475').glob('takeover*')
+named = ['%s:%d' % (f.name, n) for f in ran for n, l in enumerate(f.read_text().split('\n'), 1) if 'fcstor010' in l]
+if len(ran) < 20 or named:
+    sys.exit('a gate script names fcstor010 (of %d files): %s' % (len(ran), sorted(named)))
+print('PASS: gate101 readers check themselves (%d)' % (len(checks) + 5))
