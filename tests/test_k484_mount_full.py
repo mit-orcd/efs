@@ -55,10 +55,15 @@ int connect(int fd, const struct sockaddr *a, socklen_t len)
 START_S = 40.0 * SLOW   # the mount's own start bound is 35 s (EFS_BOOT_BOUND_MS)
 
 
+# frame head of a session command: 24 (type byte + group byte + 22 command bytes), EFS_MSG_RAFT_MKFS; view and create
+SESSION = b'\x00\x00\x00\x18\x5f'
+
+
 class Proxy:
     """One member's front. closes: numbers of the dials to close (1 is the first); full: close every dial. live: open connections."""
     def __init__(self, port):
         self.port, self.closes, self.full, self.live, self.dials, self.closed = port, (), False, 0, 0, 0
+        self.mute = False   # close a conn that carries a session command: accepted, never answered
         self.lock = threading.Lock()
         self.s = socket.socket()
         self.s.bind(('127.0.0.1', 0))
@@ -67,7 +72,7 @@ class Proxy:
         threading.Thread(target=self.accept, daemon=True).start()
 
     def reset(self):
-        self.closes, self.full, self.dials, self.closed = (), False, 0, 0
+        self.closes, self.full, self.dials, self.closed, self.mute = (), False, 0, 0, False
 
     def accept(self):
         while True:
@@ -90,7 +95,7 @@ class Proxy:
         try:
             while True:
                 d = src.recv(65536)
-                if not d:
+                if not d or self.mute and SESSION in d:
                     break
                 dst.sendall(d)
         except OSError:
@@ -151,11 +156,14 @@ def case(name, work, proxies, env, c):
             x.full = True
     elif name.startswith('hold'):
         proxies[2].closes = range(2, 1 << 30)
+    elif name == 'mute':
+        for x in proxies:
+            x.mute = True
     back = threading.Timer(10, setattr, (proxies[2], 'closes', ())) if name == 'hold-recovers' else None
     if back:
         back.start()
     t0 = time.monotonic()
-    p, mnt, text = start(work, name, [f'127.0.0.1:{proxies[0].port}'], env, foreground=name not in ('hold', 'hold-other', 'full-daemon'))
+    p, mnt, text = start(work, name, [f'127.0.0.1:{proxies[0].port}'], env, foreground=name not in ('hold', 'hold-other', 'full-daemon', 'mute'))
     try:
         up = wait_start(p, mnt, text)
         took = round(time.monotonic() - t0, 2)
@@ -164,6 +172,14 @@ def case(name, work, proxies, env, c):
         last = [line for line in text().splitlines() if line.strip()][-1:]
         print(f'{name}: up={up} in {took} s exit={rc} held per member={held} closed={[x.closed for x in proxies]} '
               f'last line: {last}', flush=True)
+        if name == 'mute':
+            said = [line for line in text().splitlines() if 'Could not establish the mount session' in line]
+            print(f'{name}: exit={rc} message={said}', flush=True)
+            assert not up and rc not in (None, 0), 'a mount whose session request is never answered did not fail'
+            assert 30 <= took <= START_S, f'ended after {took} s, not inside the start bound'
+            assert said and 'accepted a connection' in said[0], 'the message does not say the members were held'
+            assert all(f'node {c.node_id(n)} (' in said[0] for n in (1, 2, 3)), 'the message does not name the members'
+            return
         if name.startswith('full') or name in ('hold', 'hold-other'):
             said = [line for line in text().splitlines() if 'connection limit' in line]
             print(f'{name}: exit={rc} message={said}', flush=True)
@@ -211,7 +227,7 @@ def main():
     if not fuse_ok():
         print('NOTRUN (FUSE unavailable)')
         return 0
-    cases = sys.argv[1:] or ['discovery', 'declare', 'full', 'full-daemon', 'hold', 'hold-other', 'hold-recovers', 'late']
+    cases = sys.argv[1:] or ['discovery', 'declare', 'full', 'full-daemon', 'hold', 'hold-other', 'hold-recovers', 'mute', 'late']
     env = {k: v for k, v in os.environ.items() if not k.startswith(('EFS_FAULT_', 'EFS_TEST_'))}
     env['EFS_TRANSPORT'] = 'tcp'   # the proxy carries the data
     failed = []

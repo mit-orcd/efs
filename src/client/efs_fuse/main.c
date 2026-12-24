@@ -1422,7 +1422,7 @@ static int efs_fuse_main_mt(int argc, char *argv[], const char **nodes, uint32_t
      * waits inside the start bound and names one that stays full, then ask again while a try as long as the last fits.
      * Every other verdict, and a mount fenced by another cluster, ends here at once. */
     int session_rc;
-    for (;;) {
+    for (unsigned attempt = 0;; attempt++) {
         long long t0 = boot_now_ms();
         session_rc = efs_client_session_start();
         long long took = boot_now_ms() - t0;
@@ -1432,16 +1432,32 @@ static int efs_fuse_main_mt(int argc, char *argv[], const char **nodes, uint32_t
             ret = 1;
             goto out;
         }
-        if (boot_now_ms() + took >= g_boot_deadline_ms - EFS_BOOT_MARGIN_MS)
+        /* A member whose own forward failed answers NET at once: pause as the start's other tries do. */
+        long long pace = EFS_BUSY_PACE_MS(attempt);
+        if (boot_now_ms() + pace + took >= g_boot_deadline_ms - EFS_BOOT_MARGIN_MS)
             break;
+        usleep((useconds_t)pace * 1000u);
     }
     if (session_rc != EFS_OK) {
-        fprintf(stderr, "Could not establish the mount session (%s).", efs_strerror(session_rc));
-        /* K449: name the members that gave no answer; the errno alone tells a user nothing to do. */
+        int silent = 0;
         for (uint32_t i = 0; i < g_client.node_count; i++)
+            silent |= g_boot_silent[i];
+        /* K484: NET here, unfenced and past the hold step, is members that took a connection and did not answer. */
+        int held = session_rc == EFS_ERR_NET && !silent && !efs_client_session_fenced();
+        if (held)
+            fputs("Could not establish the mount session: no answer to the session request within the start bound, "
+                  "although these members accepted a connection:", stderr);
+        else
+            fprintf(stderr, "Could not establish the mount session (%s).", efs_strerror(session_rc));
+        /* K449: name the members; the errno alone tells a user nothing to do. */
+        for (uint32_t i = 0; i < g_client.node_count; i++) {
             if (g_boot_silent[i])
                 fprintf(stderr, " No answer from node %u (%s:%u).", g_client.nodes[i].id,
                         g_client.nodes[i].addr, g_client.nodes[i].port);
+            else if (held && !efs_client_node_is_down(g_client.nodes[i].id))
+                fprintf(stderr, " node %u (%s:%u)", g_client.nodes[i].id,
+                        g_client.nodes[i].addr, g_client.nodes[i].port);
+        }
         fputc('\n', stderr);
         fflush(stderr);
         ret = 1;
