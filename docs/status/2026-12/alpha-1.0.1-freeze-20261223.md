@@ -8,13 +8,12 @@ a later release, or a line in the notes; a finding that loses data goes to the u
 [K474](../k/K474.md), [K475](../k/K475.md), [K488](../k/K488.md), [K494](../k/K494.md), [K498](../k/K498.md), [K500](../k/K500.md) with
 [K514](../k/K514.md), [K503](../k/K503.md), [K399](../k/K399.md)'s step-down, [K508](../k/K508.md). Since wave 1901 (devel b7029ebb11):
 [K491](../k/K491.md), [K398](../k/K398.md), [K497](../k/K497.md), [K465](../k/K465.md) with [K518](../k/K518.md) and [K470](../k/K470.md),
-[K387](../k/K387.md) with [K484](../k/K484.md) and the first half of [K502](../k/K502.md); the scripts of the gate.
+[K387](../k/K387.md) with [K484](../k/K484.md) and the first half of [K502](../k/K502.md); the scripts of the gate. Since wave 1902: [K501](../k/K501.md).
 
 ## Still to land, in this order (evening of Dec 23)
 
 | # | Rows | Branch and commit | Owed before it lands |
 |---|---|---|---|
-| 1 | [K501](../k/K501.md) | `coord/land-k501`, from `claude/k501-on-join` e2d8044216 | gated, fable's go is given; the user's word for the merge |
 | 2 | [K485](../k/K485.md) steps 1 and 2, with [K482](../k/K482.md) and [K511](../k/K511.md) | `claude/k485-on-join` a355efddd9 | its gate (running) |
 | 3 | [K473](../k/K473.md) | `claude/k473-on-join` | shown: 35 of 40 reads EIO on the base, 0 of 84,218 with it; units, lists, member cells |
 | 4 | [K531](../k/K531.md) (D201) | `claude/k531-bounded` 0161371fef | its conditions, on the head of 2; else a line in the notes |

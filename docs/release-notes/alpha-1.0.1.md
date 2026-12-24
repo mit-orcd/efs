@@ -89,8 +89,8 @@ the source, not run). This missing reason is [K523](../status/k/K523.md).
 
 ## The rest of the notes: headings only
 
-- **Wrong or old bytes, fixed:** [K474](../status/k/K474.md), [K500](../status/k/K500.md); also
-  **[NOT LANDED: K501, K485, K482, K511]**.
+- **Wrong or old bytes, fixed:** [K474](../status/k/K474.md), [K500](../status/k/K500.md), [K501](../status/k/K501.md); also
+  **[NOT LANDED: K485, K482, K511]**.
 - **Calls that failed though they should not, fixed:** [K514](../status/k/K514.md), [K465](../status/k/K465.md), [K518](../status/k/K518.md),
   [K497](../status/k/K497.md), [K470](../status/k/K470.md), [K491](../status/k/K491.md); also **[NOT LANDED: K473]**.
 - **Slow or hung members:** [K475](../status/k/K475.md), [K488](../status/k/K488.md), [K399](../status/k/K399.md): a hung
@@ -105,7 +105,7 @@ the source, not run). This missing reason is [K523](../status/k/K523.md).
 - **Limit: connections:** 4,096 per server, compiled in; about 64 busy mounts reach it
   ([K480](../status/k/K480.md)). What an operator sees then: to be written.
 - **Limit: two computers writing the same place in a file** ([K527](../status/k/K527.md), D200): 1.0.1 closes the common way in which one computer's
-  older bytes replace the newer saved bytes of another **[NOT LANDED: K501]**. A narrow way stays: one computer has two uploads of the
+  older bytes replace the newer saved bytes of another. A narrow way stays: one computer has two uploads of the
   same 128 KiB part under way, another saves bytes that were in the first upload, and the second upload is then sent again. No call reports an
   error. It was found by reading the code, not seen in use; 1.0 has it too, and wider.
 - **Limit: rewinddir()** gives the old listing again ([K522](../status/k/K522.md)).
