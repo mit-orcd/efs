@@ -636,6 +636,7 @@ struct efs_reclaim_status {
     uint64_t pending_bytes, credited_bytes, phys_avail_bytes, phys_refused;
     uint32_t fail_closed, recovering;
     uint64_t recovered;
+    uint64_t undecided; /* K546: dirs/segments a rebuild could not judge; kept and asked again */
 };
 /* Process-local observations, reset on restart. Namespace bytes are logical
  * metadata bytes observed at deletion, never physical reclaimed bytes. */

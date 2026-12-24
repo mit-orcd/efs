@@ -30,6 +30,10 @@ int server_gc_sync_roots(struct efsd_server *s)
 {int rc=real_gc_sync_roots(s);if(!rc&&after_root_sync)after_root_sync();return rc;}
 static int proof_thread_create(pthread_t *, const pthread_attr_t *, void *(*)(void *), void *);
 #define pthread_create proof_thread_create
+/* K546: small list, short waits */
+#define RJ_UND_CAP 4u
+#define RJ_UND_SETTLE 5
+#define RJ_UND_RETRY_MS 100
 #include "../src/server/reclaim.c"
 #undef pthread_create
 #include "../src/server/segment_store.c"
@@ -109,6 +113,9 @@ static int proof_unlink(const char *path)
 static int host_active; /* read by the recovery thread: atomic */
 static efs_ino_t dead_set[64];
 static int ndead;
+/* Inodes and a segment id the oracle cannot judge yet (a lost row under election, a group without a leader). */
+static efs_ino_t hidden_set[8];
+static int nhidden; /* read by the recovery thread: atomic */
 void server_raft_host_expiry_status(struct efs_expiry_status *out){memset(out,0,sizeof(*out));}
 int64_t server_raft_host_ledger_count(unsigned gi,int kind){(void)gi;(void)kind;return -1;}
 int server_raft_host_active(void){return __atomic_load_n(&host_active,__ATOMIC_ACQUIRE);}
@@ -116,6 +123,7 @@ int server_raft_host_store_failed(void){return 0;}
 int server_raft_host_inode_reaped(efs_ino_t ino,int *dead)
 {
     *dead=0;
+    for(int i=0;i<__atomic_load_n(&nhidden,__ATOMIC_ACQUIRE);i++) if(hidden_set[i]==ino) return EFS_ERR_BUSY;
     for(int i=0;i<ndead;i++) if(dead_set[i]==ino) *dead=1;
     return EFS_OK;
 }
@@ -227,6 +235,78 @@ static void run(const char *name,void (*fn)(void),int expect_crash)
     int st;assert(waitpid(p,&st,0)==p);
     if(!WIFEXITED(st)||WEXITSTATUS(st)){fprintf(stderr,"%s: FAILED\n",name);exit(1);}
     printf("  %s: ok\n",name);
+}
+/* K546: what a rebuild cannot judge is listed, not dropped and not waited for for ever. */
+static uint64_t und_count(void){struct efs_reclaim_status st;server_reclaim_status(&S,&st);return st.undecided;}
+static void und_file(char *out,size_t n){snprintf(out,n,"%s/.efs-reclaim-undecided",roots[0]);}
+static void und_wait(uint64_t want){for(int i=0;i<400&&und_count()!=want;i++)usleep(25000);assert(und_count()==want);}
+static void hide(efs_ino_t a,int n){for(int i=0;i<n;i++)hidden_set[i]=a+(efs_ino_t)i;__atomic_store_n(&nhidden,n,__ATOMIC_RELEASE);}
+/* damage 0: unlink, 1: short, 2: one byte flipped. Each must walk again, never read as "none undecided". */
+static void und_boot_damaged(int damage)
+{
+    char p[8192];und_file(p,sizeof(p));
+    if(damage==0){assert(!unlink(p)||errno==ENOENT);}
+    else if(damage==1){assert(!truncate(p,7));}
+    else{int fd=open(p,O_RDWR);assert(fd>=0);uint8_t x;assert(pread(fd,&x,1,12)==1);x^=0xff;assert(pwrite(fd,&x,1,12)==1);close(fd);}
+    __atomic_store_n(&host_active,0,__ATOMIC_RELEASE);
+    boot();
+    assert(__atomic_load_n(&S.reclaim_fail_closed,__ATOMIC_ACQUIRE));
+    __atomic_store_n(&host_active,1,__ATOMIC_RELEASE);
+    wait_readmitted();
+}
+static void t_und_prepare(void){host_active=1;boot();assert(!put(9500,0,0));assert(!put(9501,0,1));assert(!put(9502,0,0));}
+static void t_und_listed(void)
+{
+    ndead=1;dead_set[0]=9500;hide(9501,1);
+    und_boot_damaged(0); /* missing file */
+    assert(und_count()==1);
+    assert(!put(9502,1,0)); /* the bar lifted: another inode writes */
+    assert(put(9500,1,0)==EFS_ERR_STALE);
+    char p[8192];und_file(p,sizeof(p));assert(!access(p,F_OK));
+}
+static void t_und_dead(void)
+{
+    hide(9501,1);ndead=0;host_active=1;boot();
+    assert(!__atomic_load_n(&S.reclaim_fail_closed,__ATOMIC_ACQUIRE)); /* a good file: no walk */
+    assert(und_count()==1); /* survived the restart */
+    ndead=1;dead_set[0]=9501;__atomic_store_n(&nhidden,0,__ATOMIC_RELEASE);
+    und_wait(0);
+    assert(put(9501,1,0)==EFS_ERR_STALE);
+    wait_drained();assert(!inode_dir_exists(9501));
+}
+static void t_und_live(void)
+{
+    hide(9502,1);ndead=0;
+    und_boot_damaged(1); /* short */
+    assert(und_count()==1);
+    __atomic_store_n(&nhidden,0,__ATOMIC_RELEASE);
+    und_wait(0);
+    assert(!put(9502,1,0)&&inode_dir_exists(9502));
+}
+/* An undecided entry fences nothing and does not swallow a later real reclaim of the same inode. */
+static void t_und_accept(void)
+{
+    hide(9502,1);ndead=0;
+    und_boot_damaged(2); /* wrong sum */
+    assert(und_count()==1);
+    assert(!put(9502,1,0));
+    accept_range(9502,1,EFS_OK);
+    assert(put(9502,1,0)==EFS_ERR_STALE);
+    wait_drained();assert(!inode_dir_exists(9502));
+}
+/* More than the list holds: the walk waits, it does not drop. */
+static void t_und_full(void)
+{
+    for(efs_ino_t i=9600;i<9606;i++)assert(!put(i,0,0));
+    ndead=0;hide(9600,6);
+    char p[8192];und_file(p,sizeof(p));assert(!unlink(p));
+    host_active=1;boot();
+    usleep(1500000);
+    assert(__atomic_load_n(&S.reclaim_fail_closed,__ATOMIC_ACQUIRE));
+    assert(und_count()==RJ_UND_CAP);
+    __atomic_store_n(&nhidden,4,__ATOMIC_RELEASE); /* two become decidable: all six are accounted for */
+    wait_readmitted();
+    assert(und_count()==4);
 }
 /* Live data the earlier scenarios leave on the shared roots: 6000 (2) and 7001 (1). */
 static uint64_t base_after_settle(void){return 3ull*EFS_FRAGMENT_SIZE;}
@@ -1357,6 +1437,12 @@ int main(int argc, char **argv)
     run("torn tail cut",t_torn,0);
     run("fail-closed prepare",t_fail_closed_prepare,1);
     run("fail closed, recover, re-admit",t_fail_closed,0);
+    run("K546 undecided prepare",t_und_prepare,0);
+    run("K546 missing list walks, lists, writes resume",t_und_listed,0);
+    run("K546 survives restart, decided dead",t_und_dead,0);
+    run("K546 short list walks, decided live",t_und_live,0);
+    run("K546 wrong sum walks, a real reclaim is fenced",t_und_accept,0);
+    run("K546 full list: the walk waits",t_und_full,0);
     run("header-only segment at next",t_state_rules,1);
     run("leftover removed",t_state_rules_replay,1);
     run("segments without state fail closed",t_state_missing,0);
