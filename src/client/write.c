@@ -9488,6 +9488,9 @@ static int dcache_row_if_covers(efs_ino_t ino, uint32_t ci, const uint64_t *own,
         efs_client_rpc_getattr(g_client.export_id, ino, &seen) != EFS_OK ||
         seen.size > (uint64_t)ci * data_chunk_size() + n)
         return 0;
+    for (uint32_t i = 0; i < row.ndelta; i++) /* an append's bytes can be in the row before its end is in the size */
+        if ((uint64_t)row.deltas[i].off + row.deltas[i].len > n)
+            return 0;
     *obs = row;
     *have_obs = have;
     return 1;
@@ -10903,6 +10906,11 @@ int efs_dcache_flush_ino(efs_ino_t ino)
             break;
         }
         rc = dcache_flush_ci(ino, ci, &took, &seq);
+        if (rc != EFS_OK && dcache_truncate_skips(ino, ci)) { /* K490: the pass stepped past it; so do the rounds */
+            put_win_flush_done(&r, ci);
+            rc = EFS_OK;
+            continue;
+        }
         if (rc == EFS_OK && took && dcache_landed_seq(ino, ci) >= seq) {
             put_win_flush_done(&r, ci);
             continue;

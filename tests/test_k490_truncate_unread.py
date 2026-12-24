@@ -44,6 +44,14 @@ if m:
     for n in ('efs_dcache_truncate_scope', 'efs_dcache_truncate_unread'):
         a = re.search(r'^void ' + n + r'\([^;]+?\)\n\{', write, re.M)
         new += write[a.start():write.index('\n}', a.end()) + 2] + '\n'
+# the flush a truncate really runs: efs_dcache_flush_ino over the real windows (src/client/put_window.c)
+for line in ('put_win_open(efs_ino_t', 'put_win_close(efs_ino_t', 'put_win_failed(efs_ino_t', 'put_win_busy(efs_ino_t'):
+    code, n = re.subn(r'^static \w+ ' + re.escape(line) + r'.*$', '', code, flags=re.M)
+    assert n == 1, line
+code = '#include "put_window.h"\n#include "progress.h"\n' + code
+flush = fn(write, 'dcache_landed_seq') + '\n' + fn(write, 'dcache_flush_ci') + '\n'
+a = re.search(r'^int efs_dcache_flush_ino\([^;]+?\)\n\{', write, re.M)
+flush += write[a.start():write.index('\n}', a.end()) + 2] + '\n'
 ns_src = csrc.module('efs_fuse')
 i = ns_src.index('static int efs_fuse_truncate_run(')
 truncate_run = ns_src[i:ns_src.index('\n}\n', i) + 3]
@@ -70,6 +78,23 @@ static int efs_client_rpc_past_deadline(void) { return 0; }
 void efs_dcache_drop_if_clean(efs_ino_t i, uint32_t c) { (void)i; (void)c; }
 #define dcache_steal_dirty dcache_steal_dirty_budgeted
 ''' + new + fn(write, 'dcache_flush_ino_pass') + r'''
+static int dcache_flush_capture(efs_ino_t i, struct put_win_flush *r) {
+    (void)i;
+    for (uint32_t c = 0; c < 2; c++) if (g_dcache.e[c].dirty) put_win_flush_add(r, c);
+    return put_win_flush_captured(r);
+}
+static int dcache_flush_owned_pass(efs_ino_t i, struct put_win_flush *r, uint64_t q) { (void)i; (void)r; (void)q; assert(0); return -1; }
+static int dcache_own_look(efs_ino_t i, uint32_t c, uint64_t a, uint64_t b, int d, uint64_t *w) {
+    (void)i; (void)c; (void)a; (void)b; (void)d; (void)w; assert(0); return 0; }
+static int dcache_flush_ino_devel(efs_ino_t i) { /* a pass, the windows, a pass: none is open here */
+    int rc = dcache_flush_ino_pass(i, 0);
+    return rc == EFS_OK ? dcache_flush_ino_pass(i, 0) : rc;
+}
+uint64_t efs_net_deadline_ms(void) { return 0; }
+void efs_buf_pressure_progress(void) {}
+#define EFS_METRIC_SCOPE(x) ((void)0)
+#define EFS_FLUSH_ROUNDS_MS 200u
+''' + flush + r'''
 typedef uint64_t fuse_ino_t;
 struct fuse_file_info { uint64_t fh; };
 struct fuse_ctx { uint32_t uid, gid; };
@@ -79,7 +104,7 @@ static int efs_client_stat_refresh(efs_ino_t i, struct efs_inode *r) { (void)i; 
 static const struct fuse_ctx *ll_ctx(void) { return 0; }
 static int check_access(struct efs_inode *r, uint32_t u, uint32_t g, int w) { (void)r; (void)u; (void)g; (void)w; return 0; }
 static int fuse_kill_privileges(fuse_ino_t i) { (void)i; return 0; }
-static int efs_append_flush_report(const char *c, efs_ino_t i) { (void)c; return dcache_flush_ino_pass(i, 0); }
+static int efs_append_flush_report(const char *c, efs_ino_t i) { (void)c; return efs_dcache_flush_ino(i); }
 static int efs_client_truncate(efs_ino_t i, uint64_t n) { (void)i; (void)n; cuts++; return cut_rc; }
 static int efs_rc_to_errno(int rc) { return rc == EFS_OK ? 0 : rc == EFS_ERR_BUSY ? -16 : -5; }
 ''' + truncate_run + r'''
@@ -149,5 +174,7 @@ with tempfile.TemporaryDirectory(prefix='efs-k490-trunc-') as d:
     exe = Path(d) / 't'
     subprocess.run(shlex.split('cc') + ns['cflags']() + ['-std=gnu11', '-Wall', '-Wextra', '-Werror',
                    '-Wno-unused-function', '-Wno-unused-variable', '-pthread', '-I' + str(ns['root'] / 'include'),
-                   str(c), str(ns['root'] / 'src/common/common.c'), '-o', str(exe)], check=True)
+                   str(c), str(ns['root'] / 'src/common/common.c'),
+                   '-I' + str(ns['root'] / 'src/client'), str(ns['root'] / 'src/client/put_window.c'),
+                   str(ns['root'] / 'src/client/progress.c'), '-o', str(exe)], check=True)
     sys.exit(subprocess.run(ns['wrap']() + [str(exe)]).returncode)

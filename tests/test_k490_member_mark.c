@@ -67,6 +67,20 @@ int main(void)
     bad |= arm("lost, another slot already marked", EFS_PROVE_ABSENT, EFS_ERR_STALE, 1, EFS_PROVE_ABSENT);
     bad |= arm("lost, object superseded", EFS_PROVE_ABSENT, EFS_ERR_NOT_FOUND, 1, EFS_PROVE_ABSENT);
     bad |= arm("lost, no leader: ask again", EFS_PROVE_ABSENT, EFS_ERR_BUSY, 1, EFS_PROVE_ERROR);
+    /* A batch with no leader waits for one once. */
+    uint8_t two[sizeof(struct efs_msg_data_prove) + 2 * sizeof(struct efs_data_prove_item)] = {0};
+    struct efs_msg_data_prove *q = (void *)two;
+    struct efs_data_prove_item *it = (void *)(q + 1);
+    uint32_t got[2] = {0}, count = 0;
+    q->count = 2;
+    for (int i = 0; i < 2; i++)
+        memcpy(it[i].ticket, expected_wire, sizeof(expected_wire));
+    verdict_of_store = EFS_PROVE_ABSENT;
+    mark_answer = EFS_ERR_BUSY;
+    marked = 0;
+    assert(server_data_prove(&server, two, sizeof(two), got, &count) == EFS_OK && count == 2);
+    bad |= !(marked == 1 && got[0] == EFS_PROVE_ERROR && got[1] == EFS_PROVE_ERROR);
+    printf("K490 two lost, no leader: marks %d verdicts %u %u\n", marked, got[0], got[1]);
     printf("K490 %s\n", bad ? "FAIL" : "PASS");
     return bad;
 }

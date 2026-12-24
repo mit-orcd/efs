@@ -94,6 +94,9 @@ int main(void) {
         row_pulls = 0; peer_at_pull = 2; /* a peer publishes past the write as the row is pulled for the rewrite */
         bad |= arm("peer extends as the row is pulled (control)", 0, OLD, EFS_ERR_IO, slot);
         peer_at_pull = 0; published = OLD;
+        published = 6000; /* an append's delta is in the row (to 8192) before its end is in the size */
+        bad |= arm("row holds a delta past the run (control)", 0, 6000, EFS_ERR_IO, slot);
+        published = OLD;
         getattr_rc = EFS_ERR_NET;
         bad |= arm("published end unknown (control)", 0, OLD, EFS_ERR_IO, slot);
         getattr_rc = EFS_OK;
