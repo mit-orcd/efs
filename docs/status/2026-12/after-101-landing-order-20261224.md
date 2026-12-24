@@ -68,7 +68,7 @@ generated counts in settings and diagnostics). "Lists" is `sanitizer_check.sh`, 
 | K517+K510 | none | `budgets.tsv` | 1 |
 | K509 | none | `test_put_phase.py`, `test_put_retry_budget.py` | 1 |
 | K480 | `efsd.c`, `efs_mgmt.c` (with D173, K506) | none | 1 |
-| K480 units | none | four `test_k480_*.py`: the older copy of K480's own tests, drop this branch | none |
+| K480 units | none | four `test_k480_*.py`, which `k480-conn-limit` also adds: compare, then drop one | none |
 | K535+K537 | none | none | none |
 | K536 | `write.c` `put_fragments_parallel_once`, `_run` (with K509) | none | 1 |
 | three ports | none | none | none |
@@ -102,7 +102,7 @@ head with a freshly formatted cluster. Only the extra part differs.
 | # | Group | Must be joined because | Extra in this gate |
 |---|---|---|---|
 | 1 | K515 + its hook | the hook is how K515 is measured | silent-follower traffic (`d173-mute/rate.py`) |
-| 2 | D173 + C1b | one number decision, one pass over 26 literal files; shared `efsd.c`, `handler.c`, `cmd_status` | POSIX suites, C1b damaged-copy cells and RDMA run, D173 metadata-only cells |
+| 2 | D173 + C1b | one number decision, one pass over the version literals in about 25 files; shared `efsd.c`, `handler.c`, `cmd_status` | POSIX suites, C1b damaged-copy cells and RDMA run, D173 metadata-only cells |
 | 3 | K506, K469, K507, resend cell | one protocol number and status layout | damaged-store and lost-reply cells |
 | 4 | K265, K505, K401 | all client and drive speed, one held physical host | speed cells of each, every byte checked |
 | 5 | K378 b | shares `dg_one` with group 2 | full-member rebuild cells |
