@@ -4,6 +4,11 @@ Dec 24, 2026. **A proposal for fable and the tech lead; `p7.sh` is not changed y
 `bd67aee4f6`. Second form, with their orders folded in. Every trial names its devel commit; a part changed after its
 trial is tried again. The wording for the notes is [beside this page](gate101-notes-wording-20261224.md). This table becomes `scripts/evidence/gate101/part7-rows.tsv`; `p7.sh` will run exactly what a line says. Each floor will be written there as a pattern and a minimum count.
 
+fable accepted the table and ruled its four open points; the rulings are in the lines below.
+
+**Every line is judged by its pattern only, never by the exit code:** some cells exit 0 without FUSE or with wrong reads.
+The same words stand at the top of `part7-rows.tsv`.
+
 A line passes only when the cell's own count reaches the floor **and** nothing failed. Exit 0 alone does not pass. A line
 whose count is below the floor is NOTRUN with its reason, and part 7 does not pass while one stands. A cell that cannot
 reach its state within the floor on these hosts is decided row by row, as it comes up; the notes then say "small test".
@@ -34,15 +39,15 @@ The freeze page's host plan runs parts 7 and 9 after the first parts are done, s
 
 | Row | Command | Floor, and what passes | min |
 |---|---|---|---|
-| K503 rate | `python3 scripts/evidence/k454/create_rate.py TREE 10000`, fault trees of the head and of 1.0 (`d6c2a095ec2a`), five alternating rounds. **No script alternates the trees or compares the medians: that wrapper is to be written** | 10 RATE lines for each layout. Pass: head's median at least 0.95 of 1.0's (my proposal). K503's page found the rate bounded by something both trees share, so a pass shows no loss of rate and nothing about a create's cost below that bound | 25 |
+| K503 rate | `python3 scripts/evidence/k454/create_rate.py TREE 10000`, fault trees of the head and of 1.0 (`d6c2a095ec2a`), five alternating rounds. **No script alternates the trees or compares the medians: that wrapper is to be written** | 10 RATE lines for each layout. Pass: head's median at least 0.95 of 1.0's (fable), both spreads printed beside the medians; a miss is read by fable with the spreads before it counts as red. K503's page found the rate bounded by something both trees share, so a pass shows no loss of rate and nothing about a create's cost below that bound | 25 |
 | K503 memory | `sh scripts/evidence/k503/compare.sh FIXDIR BASEDIR` (BASE `abca27290`, as measured; it builds both trees) | `SAME-BYTES` and the `k503` lines of both. It shows export memory and equal output, not rate or time | 3 |
-| K503 compaction | `sh scripts/evidence/k503/merge_time.sh FIXDIR BASEDIR {D}/w` (FIX head, BASE 1.0) | 5 rounds, 2 shapes, both trees: 20 TIME lines. Pass: head's median compaction and export time at most 1.1 of 1.0's (my proposal) | 5 |
+| K503 compaction | `sh scripts/evidence/k503/merge_time.sh FIXDIR BASEDIR {D}/w` (FIX head, BASE 1.0) | 5 rounds, 2 shapes, both trees: 20 TIME lines. Pass: head's median compaction and export time at most 1.1 of 1.0's (fable), alternating rounds, spreads printed; a miss is read by fable first. The memory line is the one K503 is about | 5 |
 
 ### p7b: fstor007, one line at a time, about 25 min
 
 | Row | Command | Floor, and what passes | min |
 |---|---|---|---|
-| K465 load pairs | `bash scripts/evidence/k465/pair_load.sh HEAD BASE 5` (BASE = 1.0) | 5 of 5 pairs with 12 mounts and 96 of 96 files read back. Pass: no failed call, no member down, `open()` p99 not higher on the head | 14 |
+| K465 load pairs | `bash scripts/evidence/k465/pair_load.sh HEAD BASE 5` (BASE = 1.0) | 5 of 5 pairs with 12 mounts and 96 of 96 files read back. Pass (fable): no failed call, no member down, 96 of 96, and the head's median `open()` p99 over the five pairs at most 1.1 of the base's; all ten p99 printed | 14 |
 | K465+K518 | `python3 scripts/evidence/k518/test_k518_frozen_cell.py`, five runs, fault tree | each run: "M started while node 3 was frozen" with M > 0 and "opid-admission BUSY lines" above 0; "waited >1 s and succeeded" above 0 in at least 3 runs. Pass: no strict failure, longest call at most 26.0 s. (Without FUSE the script exits 0, so the line is read) | 4 |
 | K500 | `python3 scripts/evidence/k500/forced_print.py .` then fault build and `python3 scripts/evidence/k500/forced.py`, copy; twice | 2 of 2 print "REPORT sent from the held flush; … still held=True". Pass: all B bytes "present" after the REPORT and at the end, `A fsync errno=[0]`, no "LOST" | 5 |
 
@@ -50,7 +55,7 @@ The freeze page's host plan runs parts 7 and 9 after the first parts are done, s
 
 | Row | Command | Floor, and what passes | min |
 |---|---|---|---|
-| K488 | `K106_META=1 K106_QUOTA=16G python3 tests/test_k106_halt_fsync_live.py`, plain | one "K106 halt fsync: N ops" line with N > 0. Pass: 0 errors. One run is weak (red was 1 of 9); nine runs cost about 6 min more | 1 |
+| K488 | `K106_META=1 K106_QUOTA=16G python3 tests/test_k106_halt_fsync_live.py`, plain | nine runs (fable: the red came 1 of 9): 9 of 9 "K106 halt fsync: N ops" lines with N > 0. Pass: 0 errors in all | 7 |
 | K501 | `python3 tests/test_k501_mounted.py --tries 10`, and again with `--alone`, fault | 10 of 10 "try" lines each (a line is printed only after the member held the REPORT, which is asserted; its True/False says whether the second call waited). Pass: "0 of 10 tries with wrong bytes", twice | 3 |
 | K485, K482 | `gcc -O2 -pthread -o {D}/k473_load scripts/evidence/k473/k473_load.c && python3 scripts/evidence/k485/mounted_loops.py . gate {D}/k473_load scripts/evidence/k485`, plain | 4 own-cut, 6 two-mount and 18 "of 200 reads" lines, 4 `k473_load` lines, `LOOPS_DONE`. Pass: every PASS, "0 of 200 reads wrong" 18 times, `serve_cond rc=0`, loader `"zeros":0` in all three classes with `reads` above 0 (the script exits 0 with wrong reads) | 5 |
 | K497 seed | `python3 -u scripts/evidence/k497/seed_cell.py`, plain | both ARM seed lines and 16 "file n step: ok" lines in them. Pass: "K497 seed cell PASS" | 4 |
@@ -66,14 +71,15 @@ The freeze page's host plan runs parts 7 and 9 after the first parts are done, s
 | K475 | `python3 tests/live/k475_silent_live.py`, plain (idle arm 600 s) | 12 arms printed. Pass: "K475 live: 12/12 arms passed" | 15 |
 | K470 | `python3 scripts/evidence/k470/busy_patch.py`, then `make -j16 all tests/faults/efsd` and `python3 scripts/evidence/k470/mounted_busy.py`, copy | the two `open()` calls under BUSY answer and "lines: 1 plain, 1 create". Pass: "K470 mounted: PASS" | 3 |
 | K520 (as listed) | `python3 -u scripts/evidence/k520/waiters.py --rounds 3`, plain | 42 summary rows. Pass: 15 and 16 waiters all granted in every round. 17 and more are still refused (1.2), so those rows do not decide | 8 |
-| K520 unlock, added | `python3 -u scripts/evidence/k520/stuck.py wait`, three runs, plain. **Added beside `waiters.py`, which cannot show the unlock:** its holder is on mount `h`; the red was a holder on `w` with 16 waiting on `w`, which `stuck.py` does | 3 of 3 print an `unlock` line with 16 waiters up. Pass: `"unlock": "done 0"` three times and a waiter takes the lock | 3 |
+| K520 unlock, added | `python3 -u scripts/evidence/k520/stuck.py wait`, three runs, plain. **Added beside `waiters.py`, which cannot show the unlock:** its holder is on mount `h`; the red was a holder on `w` with 16 waiting on `w`, which `stuck.py` does | 3 of 3 print an `unlock` line with 16 waiters up. Pass: `"unlock": "done 0"` three times and a waiter takes the lock. In the trial it is shown red once on the tree before K520 (`bd6d72a395`), so the floor is known to bite (fable) | 3 |
 | K249 | `python3 tests/test_k249_close_slot_put.py`, fault | each of close and fsync: at least 2 of 3 iterations reached. Pass: "slot flush: PASS" | 2 |
 | K252 | `python3 tests/test_k252_mounted.py`, fault | 8 case lines. Pass: "K252 mounted: PASS" | 3 |
 | K474 | `python3 -u tests/test_k474_base_lost.py`, plain | every arm prints "N of M rounds lost" with M > 0. Pass: 0 of M, "K474 mounted PASS" | 1 |
 
-### K508: efs4, its own line (p7e), from the Mac. Waits for the VM
+### K508: efs4, its own line (p7e), from the Mac. Needs the VM, asked of Mike
 
-Until Mike starts efs4 the line reads "waits for the VM", never a silent NOTRUN, and part 7 does not pass.
+Until Mike has started efs4 the line reads "needs the VM, asked of Mike". It is never a silent NOTRUN, and it is not counted
+against the part without his word (fable).
 
 `K508_ROOM=stop K508_AFTER=0 python3 scripts/evidence/k508/plain_full_disk.py . {D} 192.168.2.17 0.3 0.3 0.3 1 1 1 2 2 5 5`,
 then `K508_ROOM=delete` with a new `{D}`. Floor: reached above 0 in each form. Pass: `wrong=0`; exit 77 is NOTRUN.
@@ -117,7 +123,7 @@ A withdrawal is a proposal to fable and the tech lead, not decided.
 | K497, K501 | p7c |
 | K500 | p7b |
 | K503, rate, compaction, memory | p7a; snapshot test in parts 1 and 6b |
-| K508 | p7e: **waits for the VM** (efs4, which Mike starts) |
+| K508 | p7e: **needs the VM, asked of Mike** |
 | K520 | p7d |
 
 Parts 8 and 8b (the stale `gate.sh`, the status lines, the old server's address) are with `local_a5dcbd9c`; part 9's
