@@ -39,6 +39,7 @@ struct reader {
     double first_err_at_s;
     double max_read_s, max_gone_s;
     uint64_t gone_reads, gone_errs, mixed, old, bad;
+    struct timespec max_read_end; /* wall clock, to set beside the mount log */
 };
 
 static double now_s(void) {
@@ -129,7 +130,7 @@ static void *reader_main(void *arg) {
                                             began - g_t0, gone, (unsigned long long)v, (unsigned long long)done);
             }
         }
-        if (took > rd->max_read_s) rd->max_read_s = took;
+        if (took > rd->max_read_s) { rd->max_read_s = took; clock_gettime(CLOCK_REALTIME, &rd->max_read_end); }
         errno = err;
         rd->reads++;
         if (n < 0) {
@@ -300,6 +301,8 @@ int main(int argc, char **argv) {
         printf("},\"gone_reads\":%llu,\"gone_failed\":%llu,\"max_gone_ms\":%.1f,\"mixed\":%llu,\"old\":%llu,\"bad\":%llu",
                (unsigned long long)r->gone_reads, (unsigned long long)r->gone_errs, r->max_gone_s * 1e3,
                (unsigned long long)r->mixed, (unsigned long long)r->old, (unsigned long long)r->bad);
+        printf(",\"slowest_ended_utc\":\"%02ld:%02ld:%02ld.%03ld\"", (long)(r->max_read_end.tv_sec / 3600 % 24),
+               (long)(r->max_read_end.tv_sec / 60 % 60), (long)(r->max_read_end.tv_sec % 60), r->max_read_end.tv_nsec / 1000000);
         printf(",\"first_error_after_writes\":%lld,\"first_error_at_s\":%.3f,\"max_read_ms\":%.1f}",
                r->first_err_after_writes, r->first_err_at_s, r->max_read_s * 1e3);
     }
