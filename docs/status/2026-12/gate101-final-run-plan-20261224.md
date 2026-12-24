@@ -14,7 +14,7 @@ fstor007.
 | 7c and part 5 at the head | both have a whole trial at `177b41f64a` (below); the final run repeats them at `H` |
 | parts 8, 8b, 9: passed whole and plain at `82ff6a06fe` (13:55, 14:03, 13:37; table below) | done; they land with `claude/gate101-8b-servers` |
 | part 7b: passed whole at `9a7c37b3e9` (13:50, `p7b/134558`, fcstor003 alone); 7d and 7f passed whole at `656a9a2849` | done |
-| 10a: **RED** at `3bb04d3209` (`K387C`, section below) | the read, then the rerun as ruled |
+| 10a: red, K558 (a 1.0 limit by source); judge built (`claude/gate101-p10a-judge` `c6a466480e`), used only on the user's yes to K558; count running | the user's answer, the count, one trial of 10a with the final script |
 | the K475 print stall | the user's answer; a `src` change would move the head, and then 6a to 6e, 7c, 4 and 5 run once more |
 
 ## Newest whole trial per part
@@ -355,10 +355,14 @@ The connection limit was reached (12 of 12 mounts); the twelve-mount half passed
 on fcstor005; at its end, none. Not established: the cause, or whether load played a part. **Nothing rerun; read first**
 (the K527 session reads the kept logs). Kept: `/data1/12/gp10a-3bb04d-140442/c/tcp/k387`, log `c/tcp/logs/K387C.log`.
 
-**fable's ruling:** no rerun before the read; stores and logs stay; the check stays in. After the read, one rerun of all
-41 items by the plain line on a host with no foreign daemon, once, on the tech lead's word only; a second red of that shape
-ends the trial. A green rerun alone does not close it: if the read says the hand-over itself, the restart arm gets its own
-count (the arm alone, 20 times, clean host) before `H`.
+**fable's ruling after the read:** a 1.0 limit by source, row K558: `fsync()` `EIO` within seconds when leadership moves
+while the mount replays a record refused STALE after the file's own `O_TRUNC`; the replay's delegation query
+(`inode_rpc.c:5659-5660`) returns one BUSY at once. The rerun to learn is dropped. Part 10a gets a judge for this one
+shape (`p10_judge.py`, on the branch above): it prints `allowed: … 1 known red K558 (K387C)` only when every other item
+passed and every counted failed call is an `fsync()` `EIO` under 30 s with its `report-giveup`, busy and `pub-stale`
+lines; the item is not counted as passed; anything else ends the part. 10a has no whole pass at this head's shape, so its
+trial is still owed: once, with the final script, on a host with no foreign daemon, on the tech lead's word. A count of
+the restart arm (20 runs, read-back) runs separately.
 
 ### Every earlier restart-arm run with the K387 fix that the pages and kept logs show
 
