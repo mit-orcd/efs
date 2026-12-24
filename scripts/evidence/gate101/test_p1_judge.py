@@ -11,9 +11,9 @@ def summary(*rows, status='INCOMPLETE'):
     return '\n'.join([f'TOTAL 4 FAIL 0 NOTRUN {len(rows)} STATUS {status} (9s) BUILD 1s', *rows, ''])
 
 
-def run(text, results=(), cmds=CMDS):
+def run(text, results=(), cmds=CMDS, log=''):
     tries = iter(results)
-    return judge(text, cmds, lambda n: next(tries))
+    return judge(text, cmds, lambda n: next(tries), lambda path: log)
 
 
 HELD, OK, AGAIN = summary(NR % 1), (0, 'PASS'), (0, 'NOTRUN (no hold)')
@@ -35,4 +35,23 @@ limit, budget = NR % 3 + '\thost limit', 'OVERBUDGET\t0\t9.0\t5\t./tests/test_ra
 assert run(summary(limit, budget))[1] == 1 and run(summary(NR % 3, budget))[1] == 0
 assert run('TOTAL 0 FAIL 1 NOTRUN 0 STATUS FAIL (build or command enumeration failed)\n')[1] == 1
 assert run('', cmds='')[1] == 1                             # no summary.txt
+# K388's known red: its command and its lines only
+def red(cmd='python3 tests/test_k211_turn_content.py'):
+    return summary('0\t1\t%s\tAssertionError\ttmp/fail-0.log' % cmd, status='FAIL')
+
+
+def log(*entries, shape='past'):
+    return '$ x\n# exit 1\nTraceback (most recent call last):\n  ...\nAssertionError: %r\n' % ((shape, 'bad file', repr(list(entries))),)
+
+
+KNOWN = log("f1: A's bytes at 4198400 differ", 'f1: 58896 bytes of B for 65536, 0 unknown')
+lines, rc, n = run(red(), log=KNOWN)
+assert rc == 0 and any(x.startswith('COUNT p1-known-red: K388') for x in lines), lines
+for other in (log('a writer had not returned after 130 s on f1'), log('f1: 65536 bytes of B for 65536, 4 unknown'),
+              log('f1: 69632 bytes of B for 65536, 0 unknown'), log("f1: A's bytes at 1 differ", shape='below'), log(),
+              KNOWN + 'Traceback (most recent call last):\nOSError: x\n', ''):
+    assert run(red(), log=other)[1] == 1, other
+assert run(red('python3 tests/test_other.py'), log=KNOWN)[1] == 1          # another command with those lines
+lines, rc, n = run(summary(status='PASS'), log=KNOWN)                       # k211 green: nothing named
+assert rc == 0 and not any('known-red' in x for x in lines)
 print('p1 judge: PASS')
