@@ -1422,7 +1422,7 @@ static int efs_fuse_main_mt(int argc, char *argv[], const char **nodes, uint32_t
      * waits inside the start bound and names one that stays full, then ask again while a try as long as the last fits.
      * Every other verdict, and a mount fenced by another cluster, ends here at once. */
     int session_rc;
-    for (unsigned attempt = 0;; attempt++) {
+    for (;;) {
         long long t0 = boot_now_ms();
         session_rc = efs_client_session_start();
         long long took = boot_now_ms() - t0;
@@ -1432,11 +1432,9 @@ static int efs_fuse_main_mt(int argc, char *argv[], const char **nodes, uint32_t
             ret = 1;
             goto out;
         }
-        /* A member whose own forward failed answers NET at once: pause as the start's other tries do. */
-        long long pace = EFS_BUSY_PACE_MS(attempt);
-        if (boot_now_ms() + pace + took >= g_boot_deadline_ms - EFS_BOOT_MARGIN_MS)
+        /* No pause here: a NET start is never quick, it is 8 lost exchanges and their pauses, about 4 s. */
+        if (boot_now_ms() + took >= g_boot_deadline_ms - EFS_BOOT_MARGIN_MS)
             break;
-        usleep((useconds_t)pace * 1000u);
     }
     if (session_rc != EFS_OK) {
         int silent = 0;

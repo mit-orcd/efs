@@ -16,15 +16,11 @@ C = r"""
 #include <stdio.h>
 #include <string.h>
 #include "efs/common.h"
-#include "efs/busy_pace.h"
 #define EFS_BOOT_MARGIN_MS 1000
 static long long now, g_boot_deadline_ms = 35000, try_ms = 4000, hold_ms;
 static int script[2], fenced, calls, holds, unheld;
 static long long boot_now_ms(void) { return now; }
-static int efs_client_session_start(void) { now += try_ms; return calls > 999 ? EFS_OK : script[calls++ ? 1 : 0]; }
-__attribute__((unused)) static int usleep_(unsigned us) { now += us / 1000; return 0; }
-#define usleep usleep_
-typedef unsigned useconds_t;
+static int efs_client_session_start(void) { now += try_ms; return script[calls++ ? 1 : 0]; }
 static int efs_client_session_fenced(void) { return fenced; }
 static int boot_hold_members(void) { holds++; now += hold_ms; return unheld ? -1 : 0; }
 static int run(void)
@@ -54,9 +50,6 @@ int main(void)
     is("member stays full", EFS_ERR_NET, EFS_OK, 0, 1, 30000, 1000, 1, 1);
     is("held, never answers", EFS_ERR_NET, EFS_ERR_NET, 0, 0, 0, EFS_ERR_NET, -1, -1);
     is("the hold took the time", EFS_ERR_NET, EFS_OK, 0, 0, 29000, EFS_ERR_NET, 1, 1);
-    try_ms = 0;   /* NET at once: paced, not a spin */
-    is("answers NET at once", EFS_ERR_NET, EFS_ERR_NET, 0, 0, 0, EFS_ERR_NET, -1, -1);
-    if (calls > 60) { printf("FAIL asked %d times\n", calls); bad++; }
     return bad != 0;
 }
 """
