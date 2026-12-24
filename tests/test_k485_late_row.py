@@ -9,7 +9,7 @@ row's generation (7 'o', 600 'A', 700 'B', 900 'C'). "Late" is a hook inside the
 As in production and stubbed here: a PUT's landing writes the new object into the local row (put_row()).
 
 The fix: a commit stamps the row and sets its "pull first" bit, removals raise a floor per inode bucket, and a read
-sets its own unpublished bytes aside before its request takes a number. evicted-late must fail with the floor
+sets its own unpublished bytes aside before its request takes a number. evicted-lru must fail with the floor
 disabled (built a second time that way).
 
 usage: test_k485_late_row.py [case]   (all without an argument)
@@ -512,8 +512,8 @@ with tempfile.TemporaryDirectory(prefix='efs-k485-row-') as d:
         assert text.count(floor) == 1
         (d / 'nofloor.c').write_text(text.replace(floor, 'return 0;'))
         subprocess.run(build(str(d / 'nofloor.c'), str(d / 'nofloor')), check=True)
-        r = subprocess.run(wrap() + [str(d / 'nofloor'), 'evicted-late'], capture_output=True, text=True, timeout=60)
-        print('K485 late row evicted-late with the floor disabled: %s' % ('red as required' if r.returncode == 1 else
+        r = subprocess.run(wrap() + [str(d / 'nofloor'), 'evicted-lru'], capture_output=True, text=True, timeout=60)
+        print('K485 late row evicted-lru with the floor disabled: %s' % ('red as required' if r.returncode == 1 else
                                                                        'FAIL (rc=%d)' % r.returncode))
         bad |= r.returncode != 1
     if 'floor-race' in sys.argv[1:] and '-fsanitize=thread' in cflags():

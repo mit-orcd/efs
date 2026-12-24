@@ -16,13 +16,14 @@ The older reply is asked before the rewrite by a second thread (a mapping-ahead 
 each with and without a truncate, cached and strict (K236 shared) reads.
 rights_given_back=1 adds the open stamp a mount puts on the file when it returns its cached rights
 (efs_client_map_opened, delegation.c:388) between the old request and the rewrite; without it no stamp is modelled.
-A first control run switches off read()'s own look and must serve the old bytes.
+The first control is built without the request number on the row (K560) and must serve the old bytes.
 
   body: a read-ahead job decodes the old body from the old map after the rewrite (old object held), then read()
   fallback: never-truncated file, read()'s second pull fails and it serves the rows it has
   late: a whole-chunk read, released after read()'s freshness check and before its worker copies the row
-RED on devel b2e704eded (no truncate): "inside ... slow=0 rights_given_back=0" and every "late truncate=0" arm, the open
-stamp and a hold past 200 ms included: the old bytes with no error. Not seen on a mount.
+  refused: after the earlier-sent reply is refused, the row, the decoded cache and two reads stay on the new bytes
+K560: red before the request number was kept on the row (devel b2e704eded and v1.0.0-alpha, every "late truncate=0"
+arm). Not seen on a mount.
 """
 from pathlib import Path
 import platform
@@ -312,6 +313,20 @@ int main(int argc, char **argv)
             return 3;
         return g == 'O' ? 1 : 0;
     }
+    if (!strcmp(argv[1], "refused")) {
+        uint8_t probe[16] = {0};
+        assert(!efs_rdcache_copy(INO, 0, 0, probe, sizeof(probe)) && probe[0] == 'O'); /* the old body is cached */
+        hold_old_reply();
+        rewrite(truncate);
+        assert(efs_client_pull_chunks_range(INO, 0, 1) == EFS_OK);
+        release_old_reply();
+        uint64_t row = row_gen();
+        int served_old = !efs_rdcache_copy(INO, 0, 0, probe, sizeof(probe)) && probe[0] == 'O';
+        char one = first_byte(strict), two = first_byte(strict);
+        printf("refused truncate=%d: row=%llu, cached old body served=%d, reads=%c%c\n", truncate,
+               (unsigned long long)row, served_old, one, two);
+        return row == NEW_GEN && !served_old && one == 'N' && two == 'N' ? 0 : 1;
+    }
     usleep(250000);
     hold_old_reply(); /* asked now: the server still has the old generation */
     if (stamped) {
@@ -344,6 +359,10 @@ int main(int argc, char **argv)
         assert(row_gen() == NEW_GEN || (strict && reads_first)); /* a shared read() writes no row */
         release_old_reply();
         uint64_t after = row_gen();
+        if (after != NEW_GEN && !(strict && reads_first)) { /* a shared read() writes no row */
+            printf("between: the earlier-sent reply replaced the row (%llu)\n", (unsigned long long)after);
+            return 1;
+        }
         int before = pulls_sent;
         got = first_byte(strict);
         printf("between truncate=%d strict=%d slow=%d read_first=%d: row after the late reply=%llu, next read()=%s, "
@@ -365,13 +384,8 @@ static int fetch_mapping(efs_ino_t ino, uint32_t ci, uint8_t *buf, uint32_t len,
 '''
 
 
-def build(d, blind=False, unproven=False):
+def build(d, unproven=False, unordered=False):
     read = (root / 'src/client/read.c').read_text()
-    if blind:  # control: read() trusts the rows it holds
-        for a, b in (('int held = !k.moved && read_held(ino, ci0, ci1, off + size, &k);', 'int held = 1;'),
-                     ('if (same && read_held(ino, ci0, ci1, off + size, &k)) {', 'if (1) {')):
-            assert read.count(a) == 1
-            read = read.replace(a, b)
     if unproven:  # control: read_open_view() proves nothing
         for a, b in (('    if (read_view_paired(ino, off, size, row))', '    if (0)'),
                      ('    return efs_client_pull_chunks_range(ino, (uint32_t)(off / cs),\n',
@@ -385,8 +399,15 @@ def build(d, blind=False, unproven=False):
     (d / 'stubs.c').write_text(STUBS)
     inc = ['-I' + str(root / p) for p in ('include', 'src/common', 'src/client', 'deps/blake3')]
     cc = shlex.split(os.environ.get('CC', 'cc')) + cflags() + ['-std=gnu11', '-D_GNU_SOURCE', '-pthread'] + inc
+    ops = root / 'src/client/ops.c'
+    if unordered:  # control: a row does not keep its request's number, as before K560
+        a = 'recs[i].chunk_index, asked, 0);'
+        text = ops.read_text()
+        assert text.count(a) == 1
+        ops = d / 'ops.c'
+        ops.write_text(text.replace(a, 'recs[i].chunk_index, have ? 0 : floor, 0);'))
     objs = []
-    for src in (d / 'read_model.c', root / 'src/client/ops.c', d / 'stubs.c', root / 'src/meta/metadata.c',
+    for src in (d / 'read_model.c', ops, d / 'stubs.c', root / 'src/meta/metadata.c',
                 root / 'src/common/common.c'):
         obj = d / (src.stem + '.o')
         subprocess.run(cc + ['-w', '-c', str(src), '-o', str(obj)], check=True)
@@ -414,16 +435,16 @@ def build(d, blind=False, unproven=False):
 ARMS = [('between', t, s, slow, rf, 0) for t in (0, 1) for s in (0, 1) for slow in (0, 1) for rf in (0, 1)] + \
        [('inside', t, s, slow, 0, g) for t in (0, 1) for s in (0, 1) for slow in (0, 1) for g in (0, 1)] + \
        [('late', t, 0, slow, 0, g) for t in (0, 1) for slow in (0, 1) for g in (0, 1)] + \
-       [('body', t, 0, 0, 0, 0) for t in (0, 1)] + [('fallback', 0, s, 0, 0, 0) for s in (0, 1)]
+       [('body', t, 0, 0, 0, 0) for t in (0, 1)] + [('refused', t, 0, 0, 0, 0) for t in (0, 1)] + [('fallback', 0, s, 0, 0, 0) for s in (0, 1)]
 
 with tempfile.TemporaryDirectory(prefix='efs-stale-pull-') as tmp:
     exe = build(Path(tmp))
     bad = 0
-    (Path(tmp) / 'blind').mkdir()
-    r = subprocess.run(wrap() + [build(Path(tmp) / 'blind', True), 'between', '0', '0', '0', '0', '0'],
-                       capture_output=True, text=True, timeout=30)
-    print('control, read() trusting held rows: %s' % ('OLD, as required' if r.returncode == 1 else
-                                                    'FAIL rc=%d %s' % (r.returncode, r.stdout + r.stderr[-300:])))
+    (Path(tmp) / 'unordered').mkdir()
+    old = build(Path(tmp) / 'unordered', unordered=True)
+    r = subprocess.run(wrap() + [old, 'late', '0', '0', '1', '0', '1'], capture_output=True, text=True, timeout=30)
+    print('control, rows without the request number: %s' % ('OLD, as required' if r.returncode == 1 else
+                                                         'FAIL rc=%d %s' % (r.returncode, r.stdout + r.stderr[-300:])))
     bad |= r.returncode != 1
     (Path(tmp) / 'unproven').mkdir()
     r = subprocess.run(wrap() + [build(Path(tmp) / 'unproven', unproven=True), 'fallback', '0', '0', '0', '0', '1'],
