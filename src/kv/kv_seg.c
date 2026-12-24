@@ -7,6 +7,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <time.h>
 #include <string.h>
 #include <unistd.h>
 #if defined(__x86_64__) && defined(__SSE4_2__)
@@ -90,6 +91,7 @@ struct kv_seg {
     int damage_logged; /* one line per segment, not one per read */
     uint64_t io_off;   /* K507: block whose read errors apply is counting */
     uint32_t io_fails; /* failed apply passes on it since its last good read */
+    uint64_t io_since; /* monotonic ms of the first of them */
     uint32_t hash_bytes; /* soft budget across slots; atomic */
     struct seg_cslot cslot[KV_SEG_CACHE_SLOTS];
     /* Shared LSM readers probe, install and copy cached blocks in parallel.
@@ -427,7 +429,7 @@ void kv_seg_apply_io_forget(void)
 }
 
 /* Count one failed apply pass against the block of the last IO; 0 if none. */
-unsigned kv_seg_apply_io_failed(void)
+unsigned kv_seg_apply_io_failed(uint64_t *ms)
 {
     struct kv_seg *s = seg_io_failed.s;
 
@@ -439,6 +441,12 @@ unsigned kv_seg_apply_io_failed(void)
         __atomic_store_n(&s->io_fails, 0, __ATOMIC_RELAXED);
     }
     unsigned n = __atomic_add_fetch(&s->io_fails, 1, __ATOMIC_RELAXED);
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    uint64_t now = (uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u;
+    if (n == 1)
+        __atomic_store_n(&s->io_since, now, __ATOMIC_RELAXED);
+    *ms = now - __atomic_load_n(&s->io_since, __ATOMIC_RELAXED);
     const char *base = strrchr(s->path, '/');
     pthread_mutex_lock(&seg_io_state_mu);
     seg_io_state.pass = n;

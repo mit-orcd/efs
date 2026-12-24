@@ -1,6 +1,7 @@
 /* K507: a member that cannot read its own store must not record a verdict for a committed command. The real
  * host_apply over a real segment in which one value length is damaged: a CREATE and an UNLINK must not be consumed
  * (non-OK return, the durable cursor stays, the group halts). The controls on a sound store (EEXIST, NOENT) must be consumed. */
+#include <unistd.h>
 #include "../src/server/raft_host.c"
 #include "efs/kv_lsm.h"
 #include "test_tmpdir.h"
@@ -22,7 +23,7 @@ ssize_t __wrap_pread(int fd, void *p, size_t n, off_t off)
 }
 #define CHECK(c, m) do { if (!(c)) { fprintf(stderr, "FAIL %s:%d %s\n", __FILE__, __LINE__, m); exit(1); } } while (0)
 
-static const struct efs_kv_lsm_cfg nosync = {.sync_mode = EFS_KV_LSM_NOSYNC};
+static const struct efs_kv_lsm_cfg nosync = {.sync_mode = EFS_KV_LSM_NOSYNC, .apply_io_dwell_ms = 1};
 
 struct member {
     char dir[EFS_TEST_PATH + 8];
@@ -263,6 +264,7 @@ static void entry_case(const char *top)
         host_kv_cursor(m.g->group, 777, ck, cv);
         struct efs_kv_item cur = {EFS_KV_PUT, ck, sizeof(ck), cv, sizeof(cv)};
         for (int pass = 1; pass <= 3; pass++) {
+            usleep(2000); /* past the 1 ms dwell by the third */
             int want = pass < 3 ? EFS_ERR_IO : EFS_ERR_STORE, rc;
 
             vlen = sizeof(val);

@@ -32,6 +32,9 @@ struct efs_kv_lsm_cfg {
     /* L0 byte cap; 0 = the production 1 GiB. Not an operator setting:
      * tests size it, and fault builds take EFS_FAULT_L0_BYTES. */
     uint64_t l0_bytes;
+    /* K507: a failing read of the store's own block is EFS_ERR_IO (retried) until it has failed on every attempt for
+     * this long, at least three of them; then EFS_ERR_STORE. 0 = 2000, four default election timeouts. */
+    uint32_t apply_io_dwell_ms;
 };
 
 /* Creates dir if absent, else recovers from it: load segments, replay the
