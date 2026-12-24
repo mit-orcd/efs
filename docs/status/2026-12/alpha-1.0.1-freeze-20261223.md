@@ -67,28 +67,6 @@ Alpha scope (user, Dec 19): the POSIX suites and the tests that qualify each fix
 - With `GATE_RELEASE` set, no part starts while a row of `scripts/evidence/gate101/part7-rows.tsv` names a commit that is not in the release head.
 - Then the notes, the tag and the push, each on the user's word.
 
-## Host plan for the gate (tracker facts, Dec 24 evening)
-
-Holds on the tracker at that time: fcstor012 and fstor007 (E0), fcstor003, fcstor006 and fcstor007 (D10), fcstor003 (w159), fcstor005 (K408).
-Free on ORCD: fcstor004, fcstor008, fcstor009, fcstor010, fcstor011, fcstor013, fcstor014, fcstor015, node9900, node9901.
-The user's rule (Dec 21): ORCD hosts only until Jan 10, 2027, and the Mac VMs when started. The tracker decides; check again before each checkout.
-
-Seven parts run at once, one host each:
-
-| Part | Host (free today) | Why |
-|---|---|---|
-| 1 `make test-all` | fcstor013 | one build and unit host |
-| 2 ASan list | fcstor010 | sanitizer build, x86 |
-| 3 TSan list | fcstor011 | x86 ORCD host with libtsan |
-| 4 Q3T (TCP) | fcstor008 | three members on one host |
-| 5 Q3R (RDMA) | node9900 | hardware RDMA (mlx5_2) |
-| 6 member cells | fcstor009 | three members on one host, slots 02 to 13 |
-| 8 refusals | fcstor014 | one cluster per pairing |
-
-Part 7 (two hosts) and part 9 (four hosts, RDMA) start when the first hosts finish, on fcstor004, fcstor015 and node9901. K508's cell runs again on the release head, on the VM efs4, once it is up.
-
-Not done in this section: the scripts of parts 1 to 6 are not yet parameterized for commit, host and TMPDIR (their current forms take the host from the file), and no trial run of the short parts has happened on this head. Each part's script is still to be run once before the real gate.
-
 ## Trials on devel 355ecfd277 (Dec 24, evening)
 
 | Part | Host | Form | Result | Wall time |
@@ -100,10 +78,10 @@ Not done in this section: the scripts of parts 1 to 6 are not yet parameterized 
 | 5 | fstor007 | Q3R, one cell | not started: no allowed host free | not measured |
 | 6 | fcstor005 and fcstor003 | one SIT row and one K106 run | not started: no allowed host free | not measured |
 
-The k106_accept_starved failure under AddressSanitizer is not in the freeze page's list of known reds (only its ThreadSanitizer case is named). It is a finding to open a row for, not a script error.
+The k106_accept_starved failure under AddressSanitizer is not in the freeze page's list of known reds (only its ThreadSanitizer case is named). Another gate ran on that host at the time, and the entry passed in K485's list on the same source; it is being repeated on a quiet host before a row is opened.
 The part scripts 1 to 6 now take `COMMIT HOST [--small]`; each keeps its measured host as the default. The commit is 6024ec6464.
 
-## Corrected host plan (Dec 24, lead's rule and proposal)
+## Host plan for the gate (Dec 24)
 
 The servers fcstor008 to fcstor013 take no mount, not even for a moment: make test-all, the sanitizer lists, the POSIX suites
 and the member cells mount. fcstor013 refuses sessions; fcstor014 and fcstor015 are down; the tracker's "free" is not a host to use.
@@ -116,7 +94,7 @@ Mount hosts only: fcstor003, fcstor004, fcstor005, fcstor006, fstor007, node9900
 | 2 AddressSanitizer | fstor007 | ASan does not run on node9900 or node9901 |
 | 3 ThreadSanitizer | fcstor003 | x86 with libtsan; may share a host with activity sanitizer |
 | 4 Q3T (TCP) | fcstor004 | |
-| 5 Q3R (RDMA) | node9900 as client | members on a server-only host over RDMA; `qualify.py` has no option for members on another host yet, so this layout is not runnable |
+| 5 Q3R (RDMA) | node9900 | members on the same host, as in 1.0's gate; `qualify.py` cannot place them elsewhere |
 | 6 member cells | fcstor005 | |
 | 8 refusals | fcstor006 | |
 | 7 and 9 | after the first parts are done | |
