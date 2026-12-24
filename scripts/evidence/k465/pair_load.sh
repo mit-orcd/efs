@@ -1,7 +1,8 @@
 #!/bin/bash
 # 12 mounts x 8 writers, alternating head/base on one RDMA host alone, with each run's metadata calls and waits.
-# usage: pair_load.sh HEAD BASE PAIRS   (commits present in ~/orcd/scratch/efs/efs-src.git; run on fstor007 or node9900)
-# PAIR_TRANSPORT=tcp (node9901): calls and waits only, not the RDMA open() p99 comparison.
+# usage: pair_load.sh HEAD BASE PAIRS   (commits present in ~/orcd/scratch/efs/efs-src.git; run on node9900, node9901 or fstor007, alone)
+# PAIR_TRANSPORT=tcp: calls and waits only, not the RDMA open() p99 comparison.
+# Each run prints TRANSPORT from the first lines of its members and mounts; TRANSPORT-BAD: one did not say RDMA.
 H=$1 B=$2 N=$3
 P=$HOME/orcd/scratch/efs; RUN=${PAIR_RUN:-$(date +%m%d-%H%M%S)} # a run directory is never used twice: the harness refuses it, and old results would be read again
 R=$P/pairload; S=/data1/efs/runs/pairload/$RUN; M=/data1/efs/mounts/pairload/$RUN
@@ -26,6 +27,10 @@ run_one() { # tree label pair
   (cd $R/$1 && EFS_STORE_ROOT=$S/$name EFS_MOUNT_ROOT=$M/$name TMPDIR=$S/$name/tmp K387_MOUNTS=12 K387_WRITERS=8 /usr/bin/python3 $R/wrap_driver.py $2 $3 $R/out/$RUN/$name > $R/out/$RUN/$name/driver.log 2>&1); local rc=$?
   /usr/bin/python3 $R/summ.py $R/out/$RUN/$name $1 $2 $3 $rc >> out/$RUN/results.tsv
   echo "done $name rc=$rc load=$(cut -d' ' -f1 /proc/loadavg)"
+  local logs=($S/$name/*/*.log) want="transport rdma: rdma on $EFS_RDMA_DEV" ok other
+  ok=$(grep -lE "(efsd|efs-fuse): $want" "${logs[@]}" 2>/dev/null | wc -l); other=$(grep -hE '(efsd|efs-fuse): transport ' "${logs[@]}" 2>/dev/null | grep -vc "$want")
+  echo "TRANSPORT $name logs=${#logs[@]} rdma=$ok other=$other"
+  [ $ok -eq ${#logs[@]} ] && [ $other -eq 0 ] || echo "TRANSPORT-BAD $name"
   tail -1 out/$RUN/results.tsv | tr '\t' ' ' | grep -o 'wall_s=.*' | cut -c1-600
   echo "counts $name $(/usr/bin/python3 $R/t-$H/scripts/evidence/k465/rpc_counts.py $S/$name)"
 }
