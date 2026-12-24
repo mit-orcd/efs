@@ -543,6 +543,8 @@ waiter_cut_full_flush|tests/test_node_waiter_cut.py full_flush
 put_retry_two_full|tests/test_put_retry_budget.py two_full
 put_retry_two_full_held|tests/test_put_retry_budget.py two_full_held
 put_retry_one_down_one_full|tests/test_put_retry_budget.py one_down_one_full
+# K401: several threads noting reads on one open file's cursors.
+k401_prefetch|tests/test_k401_prefetch.py
 LEOF
 }
 
