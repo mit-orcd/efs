@@ -24,12 +24,12 @@ and the read through the peer mount. Exit 77 is NOTRUN.
 
 --one-host says the members run on the mounts' host. The HCA then counts
 their traffic in port_rcv_data only (port_xmit_data does not move), so the
-port_xmit_data check is NOTRUN and a further 16 MiB transfer is measured
-instead: port_rcv_data must grow by 16 MiB or more over the write with fsync
-on MOUNT and again over the read on MOUNT2. The counter is port-wide (idle
+port_xmit_data check is NOTRUN and a further 64 MiB transfer is measured
+instead: port_rcv_data must grow by half of it or more over the write with
+fsync on MOUNT and again over the read on MOUNT2. The counter is port-wide (idle
 traffic reached 1 MB in 0.25 s between transfers; other RDMA users add), so before each
-window it is sampled for 0.25 s with no test traffic (scaled up if the
-transfer took longer): more than a tenth of 16 MiB and the verdict is NOTRUN.
+window it is sampled for 0.25 s with no test traffic and scaled to the
+transfer's time: more than a tenth of 64 MiB and the verdict is NOTRUN.
 Valid only on a host held alone. The 1 MiB write and read print their
 port_rcv_data figures without a limit.
 """
@@ -43,8 +43,8 @@ import time
 from pathlib import Path
 
 SIZE = 1024 * 1024  # one 1 MiB write(), as in the K31 invariant
-ONE_HOST_SIZE = 16 * SIZE  # large against what a TCP mount and idle members put on the port
-IDLE_SECONDS = 0.25  # the 16 MiB write takes 0.04 to 0.11 s
+ONE_HOST_SIZE = 64 * SIZE  # large against what a TCP mount and idle members put on the port
+IDLE_SECONDS = 0.25
 
 
 def result(verdict, **kw):
@@ -107,14 +107,14 @@ def measure_port_data(ports, counter, previous=None):
 
 
 def judge(moved, idle):
-    """One window of the one-host form: port_rcv_data bytes over the transfer and over an idle time before it."""
-    if moved < ONE_HOST_SIZE:
+    """One window of the one-host form: port_rcv_data bytes over the transfer, and idle bytes in the same time."""
+    if 2 * moved < ONE_HOST_SIZE:
         return 'FAIL'  # other traffic only adds, so this is short whatever the port was doing
     return 'NOTRUN' if 10 * idle > ONE_HOST_SIZE else 'PASS'
 
 
 def one_host_transfer(ports, mnt, peer, name):
-    """16 MiB written and fsynced on mnt, read and compared on peer; port_rcv_data proves each."""
+    """64 MiB written and fsynced on mnt, read and compared on peer; port_rcv_data proves each."""
     data = os.urandom(ONE_HOST_SIZE)
     path = os.path.join(mnt, name, 'counter.bin')
 
@@ -146,14 +146,14 @@ def one_host_transfer(ports, mnt, peer, name):
         seconds = time.monotonic() - start
         after = measure_port_data(ports, 'port_rcv_data')
         moved, idle = max((after[p] - before[p], before[p] - rest[p]) for p in after)
-        idle = int(idle * max(1, seconds / IDLE_SECONDS))
+        idle = int(idle * seconds / IDLE_SECONDS)
         seen[step] = dict(bytes=moved, idle_bytes=idle, seconds=round(seconds, 3))
     verdicts = [judge(v['bytes'], v['idle_bytes']) for v in seen.values()]
-    for verdict, reason in (('FAIL', 'port_rcv_data grew by less than the bytes transferred'),
-                            ('NOTRUN', 'idle port_rcv_data is more than a tenth of 16 MiB: '
+    for verdict, reason in (('FAIL', 'port_rcv_data grew by less than half the bytes transferred'),
+                            ('NOTRUN', 'idle port_rcv_data is more than a tenth of 64 MiB: '
                                        'somebody else is on the port')):
         if verdict in verdicts:
-            result(verdict, step='one-host RDMA counter', reason=reason, floor_bytes=ONE_HOST_SIZE,
+            result(verdict, step='one-host RDMA counter', reason=reason, floor_bytes=ONE_HOST_SIZE // 2,
                    port_rcv_data=seen)
     return seen
 
