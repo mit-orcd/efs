@@ -1,82 +1,76 @@
-# 1.0.1: known reds and NOTRUN before the gate (Dec 23)
+# 1.0.1: known reds and NOTRUN at `claude/final-join-pair` `cfae126f87` (Dec 23)
 
-Read from the pages of today's gates, nothing run. For the [freeze page](alpha-1.0.1-freeze-20261223.md)'s rule that every
-red and NOTRUN is named before the gate starts.
+Read from the gates' pages, rows and test sources; nothing run for this page. For the
+[freeze page](alpha-1.0.1-freeze-20261223.md)'s rule that every red and NOTRUN is named before the gate starts.
+A red that is not on this page, or has a different text or cause, is new: stop and give it a row.
 
-## Look at these first
+## What has been run at this head
 
-1. **One `pwrite()` `EIO` in a K508 fix arm, no row yet.** Given a reason (stopped and full member, no quorum); K508's
-   session owns the answer.
-2. **`test_telemetry` abort: unexplained.** Carried by [K447](../k/K447.md) only as a "watch" note on a row whose state is FIXED.
-3. **Still open:** K485 step 1's gate is not closed (member cells still running); K508's ASan list (not run yet) and the
-   rest of its TSan list. **`k201_ordered_size` is red under ASan on `devel` (LeakSanitizer), no row yet.**
-4. **No page shows a `test-long` run** for any of the six: it is part 1 of the release gate (`make test-all`).
-   `test_k211_turn_content.py` ([K388](../k/K388.md)) and the `k249` / `k252` fault-build cases therefore have no figure
-   from today.
+- `make -i test`: 904 commands, no ignored line, exit 0 (K497's session).
+- The full ASan and TSan lists were **not** run on `cfae126f87`: its gate ran entries by name
+  (`docs/status/2026-12/k497-landing-gate-20261223.md` at that head); the last full lists there were on `f000422713`, before the joins.
+- **No `test-long` run**, which is part of gate part 1 (`make test-all`).
 
-## Pages read
+## `make -i test`
 
-| Gate | Branch and page (on that branch) | Head / base |
-| --- | --- | --- |
-| K465 with K518 | `claude/pair-k465-k518` `cf361f65e`, `k465-k518-pair-gate-20261223.md` | `fa77264fb9` / `9c38d50927` |
-| K398 | `claude/k398-landing` `49473f11c`, `k398-protocol-27-20261223.md` | `aaf671b7ba` / K498 head |
-| K497 | `claude/k497-landing` `25aa0bb04`, `k497-landing-gate-20261223.md` | `f000422713` / `f3ef950d96` |
-| K508 | `claude/k508-landing` `1ade1d678`, `k508-fix-20261223.md` | `6fe944d8547f` / K500 head `f3572ed8a7`, `devel` |
-| K485 step 1 | `claude/k485-step1-landing` `ac2fd847f`; figures from its session's message, logs not re-read by it | `ac2fd847f` / `a1141b92d` |
-| K387 | `claude/trial-k387-k484-k500` `4e2c194e1`, `k387-landing-gate-20261223.md`; counts from its session, filled page on `claude/k387-landing` `723c57229` | `434bd8121c` / `9f247620a` |
+No red on `cfae126f87`. Two stay listed because they are intermittent and nothing landed or landing ends them.
 
-K508's landing runs after its page, as its session reports them (partial): `make -i test` on fstor007, head `52e5b313d455` or
-`e312ca305972` (same `src` as `1ade1d678670`) and base `8dd3392ac70b`, no ignored or aborted line on either; member cells
-(frozen, frozen with truncate, stalled, one killed) on node9900, head `e312ca305972` beside `db71a4976b49`, three rounds,
-24 of 24 rc 0.
-
-## Reds
-
-Red / runs. "None" in the row column means no K row carries it.
-
-| Test | List | Host | Head | Base | Reason | Row |
-| --- | --- | --- | --- | --- | --- | --- |
-| `test_member_view` ("member 2 moved", line 92; "mount refuses a table the record contradicts", line 346) | make -i test (K497) | fcstor006 | 1 of 1; alone 0 of 20; both sanitizers pass | 0 of 1; alone 0 of 20 | shown by forcing it: the test's "another endpoint", `ports[2] + 1000`, was another member's port; test only | none; repaired by `9d8ef17df5`, lands with K497, no known red after that |
-| `test_node_probe_exchange.py short_read` | make -i test (K387) | fstor007 | 1 of 1 (plain build); alone 0 of 340; with a 100 ms delay 5 of 5 | 0 of 1; alone 0 of 340; delayed 5 of 5 | product race: a silent member answers between the two looks | [K525](../k/K525.md) |
-| `k36_recovery` ("node 3 did not refuse one"), test as it was | TSan (K387) | fstor007 | 4 of 19 | 0 of 19 | a reset dial marks a restarting member full; `fsync()` returns 0 with two copies of three | [K524](../k/K524.md), named limit |
-| `k36_recovery`, test as changed on the landing branch (waits for the restarted member) | TSan (K387) | fstor007 | 0 of 20 | 0 of 5 | the same, waited out by the test | [K524](../k/K524.md) |
-| `k106_accept_starved` (green; listed because it must be ten of ten) | TSan (K387) | fstor007 | 0 of 10 | not run | known red until K387 is in | [K106](../k/K106.md) |
-| `k106_accept_starved` (`fsync()` `EIO` after 33 s) | TSan (K508), `TMPDIR` on NFS | fstor007 | 1 of 4 | 1 of 3 (K500 head) | the same | [K387](../k/K387.md) |
-| `k106_accept_starved` | TSan (K508), `TMPDIR` on data volume | fstor007 | 1 of 3 | 0 of 3 (K500 head) | the same | [K387](../k/K387.md) |
-| `k106_accept_starved` (`fsync()` `EIO` after 32.8 and 37.8 s) | TSan (K497 and K474 sessions) | not said | not run | 1 of 10, `devel` `fc7ac42ce0` | member at its accept limit; the freeze wants 10 of 10 with K387 in | [K387](../k/K387.md) |
-| `d4_progress` (2 reports, a data race at `raft_host.c:16290`, `query_page_capture`, among them) | TSan (K508, full list, still running) | fcstor003 (head), fstor007 (base) | 1 of 1, head `e312ca305972` | running | server data race, not K508's (client only) | [K513](../k/K513.md) |
-| `k201_ordered_size` (LeakSanitizer) | ASan (K485 step 1) | not said | head passes | 1 of 1 | a leak on `devel` | **none** |
-| `test_telemetry` abort | make -i test (K398) | fcstor005 | 0 of 1 | 1 of 1 | unexplained, seen once before (`test_telemetry.c:183`) | [K447](../k/K447.md), watch note on a FIXED row |
-| `tsan_tsd_destructor` (counted as failed) | TSan (K387, K398) | fstor007, fcstor005 | 1 of 1 each | 1 of 1 (K398) | toolchain cannot show its case; a NOTRUN | named on the freeze page |
-| K508 fix arm, try 4: first `pwrite()` `EIO` before `SIGTERM` | mounted arm (K508) | efs4 | 1 try; the arm stopped there | 0 of 40 (`devel` and K500) | stopped member plus full member: no quorum, four attempts; before the discard the fix changes | **none** |
-
-`make -i test` on `claude/final-join-pair` `cfae126f87`: 904 commands, no ignored line, exit 0 (K497's session).
-
-Repaired before the pair's gate head, listed so nobody meets them as new: the first head run `4d3fba833e` failed 27
-`test_node_waiter_cut` commands, 10 TSan entries and the K518 lock unit (test-only stub repairs and `9667f165bc`).
-
-## NOTRUN
-
-| Test or arm | List | Host | Head / base | Reason | Row |
+| Test | Exact failing text | Cause | Row | How often seen | Gate reader |
 | --- | --- | --- | --- | --- | --- |
-| `test_cluster_stop.py` | make -i test | pair, K387 | both | no cluster scripts | freeze page |
-| `test_rdma_memcheck.py` | make -i test | pair, K387 | both | no cluster scripts, no valgrind header | freeze page |
-| `test_sparse_metadata.py` | make -i test (K387) | fstor007 | base only | no huge page | none (host) |
-| cluster stop/remount scripts | make -i test (K497) | fcstor006 | both | no `~/git/cluster` (`EFS_CLUSTER_SCRIPTS`) | freeze page |
-| RDMA Memcheck gate | make -i test (K497) | fcstor006 | both | no `valgrind/memcheck.h` | freeze page |
-| `test_qualify_rdma_live`, hardware runs (the test passes) | make -i test (K497) | fcstor006 | both | needs RDMA hardware runs, not made there | none (host) |
-| `efs-build.sh` step (`SKIP`) | make -i test (K497) | fcstor006 | both | tree unpacked without `.git` | none (tree) |
-| 12 x 8 load pairs | load (pair) | fstor007 or node9900, RDMA | both | no RDMA host free on its own | [K465](../k/K465.md) |
-| `killexit` first round | cells (pair) | fcstor004 | base only | its tree lacked the script; two later rounds ran | [K465](../k/K465.md) |
-| `seed_cell.py`, `mkdir_cell.py` original arms | cells (K497) | fcstor | both | with K498 the emptied server exits | [K497](../k/K497.md) |
-| `K106_TRUNC=1` | member cells (K497) | fcstor003 | both | not in that head (`ae5a02d6d`) | [K510](../k/K510.md) |
-| late join, live RDMA half | K398 | | head | needs RDMA hardware; release gate | [K398](../k/K398.md) |
-| `test_k236_cross_mount.py --concurrent-shared-writes` | release gate (K398) | node9900 | head | `ptrace_scope=2` | none (host) |
-| `test-long` | all six | | | not run on these heads | release gate |
-| `stays_up.py` (devel fault build, plain, 1.0) | cell (K508) | efs4 | all | the state was not reached | [K508](../k/K508.md) |
-| cluster scripts, `memcheck.h` | make -i test (K485 step 1) | fstor007 | both, no failure on either | as for K497 | freeze page |
-| a THP line (exact text not re-read) | make -i test (K485 step 1) | fstor007 | head | not said | |
-| member cells: round 1 trunc, killed2, killed3 | member cells (K485 step 1) | fstor007 | head | the cell scripts were wrong; round 2 of the three rc 0 | [K485](../k/K485.md) |
-| ASan list | K508 landing | | | not run yet (follows TSan) | [K508](../k/K508.md) |
-| `tsan_tsd_destructor` | TSan (K508) | fcstor003 | head; base not run | toolchain cannot show its case | freeze page |
-| RDMA, network faults, POSIX suites | K497, K387 | | both | the 1.0.1 gate's | freeze page |
+| `test_node_probe_exchange.py short_read` | `a short read probes a member marked mute before it fails` (assertion) | product race: a silent member answers between the two looks of a short `read()`; `EIO` once, the next `read()` returns the bytes | [K525](../k/K525.md) | 1 of 1 on a K387 build; alone 0 of 340 (both trees); with a 100 ms delay 5 of 5, also without K387 | named; rerun alone and count. Any other assertion of this file is new |
+| `test_telemetry` | `tests/test_telemetry.c:183: ... seen == 200' failed`, abort | unexplained | [K447](../k/K447.md), watch note on a FIXED row | 1 of 1 once on K398's base; 0 of 1 on its head; once before | named; rerun alone, keep the output, report it |
+
+## Sanitizer lists
+
+| Test (list) | Exact failing text | Cause | Row | How often seen | Gate reader |
+| --- | --- | --- | --- | --- | --- |
+| `tsan_tsd_destructor` (TSan) | `FAIL tsan_tsd_destructor: test rc=3, entry reported NOTRUN (0s)`; `NOTRUN: this toolchain does not show the case (no report without the suppression, rc=0)` | the toolchain gives no report to suppress | none; named on the freeze page | every TSan list on the fcstor and fstor007 toolchain | the list says `VERDICT: FAIL`; with only this entry it is a pass with one NOTRUN |
+| `k106_accept_starved` (TSan) | `write()/fsync()/close() failed: (start s, call, duration s, errno)`: `fsync()` `EIO` after 6 to 38 s | the member is at its accept limit | [K106](../k/K106.md), [K387](../k/K387.md) | `devel` `fc7ac42ce0` 1 of 10; K474 head 1 red, then 0 of 3; K508 head 2 of 7, base 1 of 6; K497 head 0 of 11; K387 build 0 of 10 | **until K387** named known red. With K387 in: 10 of 10 or it blocks |
+| `d4_progress` (TSan) | `WARNING: ThreadSanitizer: data race`: read in `query_page_capture` against the atomic write in `host_query_thread` (thread `efsd-query`), two reports | server data race; no wrong result seen | [K513](../k/K513.md), 1.2, does not block | `devel` 1 of 1 once, 0 of 3 alternating; K508 head 1 of 4; 0 of 1 on a later `devel`-based full list | named if both reports are this pair; any other pair is new |
+
+## `test-long` (no run yet; from mounted sweeps of the K474 head and base)
+
+| Test | Exact text | Cause | Row | How often seen | Gate reader |
+| --- | --- | --- | --- | --- | --- |
+| `test_k211_turn_content.py` | assertion `('past', 'bad file', [...])`: wrong bytes in the appending mount's ranges | a `write()` beside another mount's append is not atomic | [K388](../k/K388.md), 1.2 (freeze page: a limit of 1.0 too) | head and base of the K474 sweep, 1 of 1 each | named known red |
+| `test_k249_close_slot_put.py` | `K249: NOTRUN (driver exit 77); not a pass` | needs a fault build | none (build) | every plain build | NOTRUN with this reason; passed on `EFS_FAULTS=1` trees |
+| `test_k252_mounted.py` | `K252 mounted: NOTRUN (plain build: efs-fuse has no EFS_FAULT_U1_PATCH_REFUSE hook; needs make EFS_FAULTS=1)` | the same | none (build) | every plain build | the same |
+
+Failed in that sweep but run by no gate list (not in the `Makefile`): `test_k208_shrink_beside_fsync` ("the cell tested
+nothing", head and base) and `test_k106_flock_guards` arm 3 (`UNMOUNT FAILED`, the test's own holder, head and base).
+
+## NOTRUN and SKIP lines of `make -i test`
+
+| Line | Reason | Gate reader |
+| --- | --- | --- |
+| `NOTRUN: cluster stop/remount scripts: <home>/git/cluster is absent (EFS_CLUSTER_SCRIPTS)` | the host has no cluster scripts | named on the freeze page |
+| `NOTRUN: RDMA Memcheck gate: valgrind/memcheck.h is not installed` | host package | named on the freeze page |
+| `PASS test_qualify_rdma_live (RDMA hardware runs NOTRUN here)` | the hardware arm is a separate run | pass; hardware is gate parts 5 and 9 |
+| `SKIP: efs-build.sh needs a Git checkout (this tree has no .git)` | tree unpacked with `git archive` | accept, or run from a checkout |
+| `excluded: tests/test_u1_flush_direct_mounted.py: ...` | needs a fault-enabled client and an approved run | stays NOTRUN |
+| `NOTRUN: host did not materialize THP negative; fixed small-page proof still ran` (`test_sparse_metadata.py`) | host gave no huge page | accept; host dependent |
+
+## Cell arms not run on the row gates (for gate parts 5 to 7)
+
+| Arm | Reason | Row |
+| --- | --- | --- |
+| 12 x 8 load pairs over RDMA | no RDMA host free on its own | [K465](../k/K465.md) |
+| late join, live RDMA half | needs RDMA hardware | [K398](../k/K398.md) |
+| `test_k236_cross_mount.py --concurrent-shared-writes` | `ptrace_scope=2` on node9900 | none (host) |
+| `K106_TRUNC=1` (frozen member with `truncate()`, part 6) | the arm (`ae5a02d6d`) is not in `cfae126f87` | [K510](../k/K510.md) |
+| K472 `open()` arms | the state was not reached | K474 gate |
+
+## Taken off this page
+
+- `test_member_view`: port collision in the test, repaired by `9d8ef17df5` (in `cfae126f87`).
+- `test_k410_setattr_busy.py`, `test_k518_lock_window.py` not compiling (`LL_REPLACED`): repaired by `1453a62dce` (in).
+- `k36_recovery` under TSan ("node 3 did not refuse one"): seen only with K387's client; K387's landing changes the
+  test to wait for the restarted member (0 of 20). The behaviour it showed stays a named limit, [K524](../k/K524.md).
+- K508 fix arm, one `pwrite()` `EIO`: answered on `docs/status/2026-12/k508-fix-20261223.md` at that head: one member stopped and one full
+  leaves no quorum. Not a gate test.
+- `k201_ordered_size` LeakSanitizer: a leak in the test harness, seen only in a by-hand ASan run; not on a gate list.
+  Its repair (`25b5b751d2`) is not in `cfae126f87`.
+
+## Not in this head
+
+K387, K485 step 1, K491 and K501 are not in `cfae126f87`. Add their reds and NOTRUN lines when each lands.
