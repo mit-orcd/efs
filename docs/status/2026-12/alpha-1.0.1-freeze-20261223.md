@@ -45,7 +45,7 @@ Alpha scope (user, Dec 19): the POSIX suites and the tests that qualify each fix
 | Part | What | Host | Minutes (earlier runs) |
 |---|---|---|---|
 | 1 | `make test-all`, group G | one | 30 or more; `make test-long` alone took longer on Dec 23 |
-| 1, again | `make test-all` once more on a processor without AVX-512, as in 1.0's gate: no file with processor-specific code of its own changed since 1.0, but every build uses `-march=native` and 79 files of src and include changed | fcstor004 or fcstor006 | 30 or more |
+| 1, again | `make test-all` once more on a processor without AVX-512, as in 1.0's gate: `src/kv/kv_seg.c`, which has processor-specific code (the CRC of the block hash), changed since 1.0, though not in those lines, and every build uses `-march=native`: 79 files of src and include changed | fcstor004 or fcstor006 | 30 or more |
 | 1b | the fault-build tests, G part 2: `scripts/run_fault_gate.py`, 54 commands and one plain control ([test plan](../../testing/test-plan.md)); missing here until Dec 24 (wave 1943) | one with mounts | 10 (579 s on fcstor003, Dec 22) |
 | 1c | what part 1 cannot run on node9901 (strace, LeakSanitizer, a git checkout, RDMA hardware) | fstor007 | not measured |
 | 2 | AddressSanitizer list, 181 entries on devel Dec 24 (count grows with the fixes) | fcstor or fstor007 | 10 |
