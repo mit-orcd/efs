@@ -58,9 +58,13 @@ pread; then one rule together with [K538](../k/K538.md) (a member marked down wh
 
 Not placed yet: K507's apply part (lane 1 or 3 once lane 2 has named its files).
 
-## Proposed by fable, the user has not decided
+## Added by the user on Dec 24
 
-Open rows where data can be lost or wrong without the program being told, not in the three above:
+Proposed by fable as open rows where data can be lost or wrong without the program being told. Asked "Add K531, K527 and
+K490 to 1.0.2, with a design first for K506?", the user answered in the "fable questions" session: "Yes, add them". So K531,
+K527 and K490 are 1.0.2 content; K506 gets a design first, and whether its change of the stored format enters 1.0.2 is asked
+again with that design. Lanes for the four are the tech lead's to set; K527 and K531 share the client write path with each
+other and not with lane 4.
 
 | Row | In POSIX terms | Note |
 |---|---|---|
@@ -72,4 +76,4 @@ Open rows where data can be lost or wrong without the program being told, not in
 ## What is not checked
 
 The lanes are the tech lead's message, not yet seen running. The K550 figures are one session's report of one host. The
-proposed rows were chosen by their titles and kinds, not by a full read of each row.
+four added rows were chosen by their titles and kinds, not by a full read of each row; no lane holds them yet.
