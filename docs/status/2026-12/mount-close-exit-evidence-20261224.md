@@ -73,9 +73,23 @@ The one: `k398/cluster-fgtub9zn/a.log`, the mount left up across a re-format. It
 
 **Earlier trials** (kept logs, read only): in all 8 p7c trials that ran `k398`, `a.log` has no `finishing after unmount` and the `idle` mount begins finishing 30.0 s after the last reply of `a`. fcstor004: `gp7c-005a7e-012539`, `gp7c-05914b-063013`, `gp7c-cf44d9-020314`, `gp7c-c2c8de-083558`; fcstor005: `gp7c-12d683-040543`, `gp7c-1a5f76-041156`, `gp7c-9314c7-035229`, `gp7c-e18603-042422`.
 
-**With a 120 s wait** (a copy of `tests/test_k398_reformat.py`, its `a.close()` replaced; source `dab6eef285`, `src` equal to `c2c8de6c2598`; fcstor006, plain build, store under `/data1/07/k485-k398`): in four valid runs the mount ended by itself with exit 1, 34.16 to 34.21 s after `fusermount3 -u`, and the test printed PASS. A fifth run with `gdb` attached ended the same, 34.21 s. One earlier run failed the test's own assertion before the unmount (no `fstat old descriptor` after the fence; cause not established), and two were lost to a missing import in the copy.
+**With a 120 s wait** (a copy of `tests/test_k398_reformat.py`, its `a.close()` replaced; source `dab6eef285`, `src` equal to `c2c8de6c2598`; fcstor006, plain build, store under `/data1/07/k485-k398`): in four valid runs the mount ended by itself with exit 1, 34.16 to 34.21 s after `fusermount3 -u`, and the test printed PASS. A fifth run with `gdb` attached ended the same, 34.21 s. One earlier run failed the test's own assertion before the unmount (below), and two were lost to a missing import in the copy.
 
 **What it does.** One FUSE `release`, of the old reading descriptor, takes 33.95 s (`reply-eio call=ll_release ms=33950`). Stack at 10 s: `ll_release` → `efs_fuse_release_ino` → `efs_delegation_detach` → `reconcile(CLOSE_DESCRIPTION)` in its wait. By `gdb` (one sample) the delegation view query gets no connection (`raft_voter_conn_skip` returns NULL), which `delegation_query` returns as `EFS_ERR_NET` without sending. By source, `reconcile` retries that like an election until its 30 s no-progress budget, and nothing on the path looks at the session fence. Not explained: why there is no connection, and the time beyond 30 s. Teardown after the release takes 0.2 s: the unstored writes are discarded, the session revoke fails (`rc=-6`), `unmount did not complete cleanly; exit 1`, no `UNMOUNT DATA LOSS` line. [The design page](k398-fence-design-20261214.md) says `release` is left alone "so unmount works" and "the fenced mount unmounts cleanly".
+
+### Run r1: the test's own assertion
+
+`assert any(start >= after and label == 'fstat old descriptor' ...)`. Kept: `fcstor006:/data1/07/k485-k398/cluster-pvpbb4q1`.
+
+- **Why it fired (from the log):** the reader process recorded 12 calls in its first 1.2 s and then none. Its last, `re-open old path`, returned `EIO` only at about 14:10:18.9, after the main process had touched `stop` (14:10:05.1). The reader stops after the call it is in, so it made no `fstat` that started after `after`. The test assumes the reader's calls are short.
+- **Why that call was so long: only partly established.** Lookups in flight when the mount was fenced (14:09:51.8) replied after 27.8 and 30.0 s (`reply-eio call=ll_lookup`, 14:10:18.8), just before the reader's records were written. So a wait that started before the fence ran its whole 30 s. That the reader's call was one of these is inferred: the lines carry no process. The 16 s read of ino 20481 (ended 14:09:46.4) is not the reader's file and was not traced.
+- **Rate:** 1 of 8 starts of my copy. Not established as a rate.
+
+### The release, by source
+
+- **No voter connection:** after the re-format every member answers the protocol declaration as another cluster, and the client refuses it (`EFS_ERR_FOREIGN`, `src/common/protocol.c:888`; `a.log` has `declaration: refused a member of cluster ...`). So there is no connection to give `delegation_query`.
+- **The 3.95 s over 30: not established.** The stack at 10 s is in `reconcile`. After it the release still runs `efs_close_note` and, for a leased open, `efs_open_release_pending`, which has its own retries (`release.c`): a candidate. A stack at 32 s would settle it.
+- **A mount that is not fenced but reaches no voter: the same wait.** `reconcile` (`delegation.c:603`) has no fence check anywhere, and `EFS_ERR_NET` is retried (`delegation.c:441`, `:628`) until 30 s without progress. It is entered for every last close of a handle with delegation state (`delegation.c:980`). `close()` itself does not wait for it (`RELEASE` is asynchronous); unmount does. There the wait is meant: the members may come back.
 
 ## p7e, p8, p8b, p9
 
