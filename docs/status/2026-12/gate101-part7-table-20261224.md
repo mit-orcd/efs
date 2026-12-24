@@ -85,6 +85,7 @@ fcstor006 without a hold by mistake and stopped within a minute, while it was st
 | `p7c`: k501-units, k501-mounted | `80b149106f40`, fcstor004 | units passed; mounted: state not reached, 0 wrong of 10, no failed unmount |
 | `p7e`: k508 | `e9b534ad96e7`, efs4 | NOTRUN: the runner gave the cell a relative build path, no try ran |
 | `p7e`: k508 | `0fe118dcaa7e`, efs4 | NOTRUN: stop form reached 0 of 10, delete form 2 of 10; 0 wrong of 20 |
+| `p7e`: k508, blocks of 10 | `cdf95a5c45a1` (now `df5460f8a5`, the same change), efs4 | passed: stop form 10 tries, 3 reached; delete form 10 tries, 4 reached; 0 wrong |
 
 `p7a` and `p7b` have not run: they need a host held alone and none was free.
 
