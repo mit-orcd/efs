@@ -33,6 +33,24 @@ reach its state within the floor on these hosts is decided row by row, as it com
   on node9901).
 - **K508:** `p7.sh e` prints NOTRUN, "needs the VM, asked of Mike". Its runner on efs4 is not written.
 
+## Trial, Dec 24 (not the gate)
+
+`p7c` on fcstor004 and `p7d` on fcstor006, at `005a7eba69` (devel `83c15128f0` under it), then the changed lines at
+`d94ab49123` (devel `9b61dff643`). Plain or fault builds as the `.tsv` says, TCP, private clusters.
+
+| Line | Result |
+|---|---|
+| k488 | passed, 9 of 9 runs; longest `stat()` per run 0.02 to 0.06 s in seven, 5.58 and 5.57 s in two (bound 6 s) |
+| k501 | **NOTRUN.** Two-pwrite arm: A's second `pwrite()` did not return while the first was held (10 of 10), so the state is not reached; 0 tries wrong. `--alone`: "no background REPORT of X was held". By the rule the notes say "small test" |
+| k485-k482 | passed at `d94ab49123` (18 of 18); the first try passed the script's directory for `serve_cond.py` |
+| k497-seed, k497-mkdir, k387, k398 | passed |
+| k484 | **1 of 2 runs failed**: case `hold`, the mount failed without naming the member ("node 3") in its connection-limit line; it printed "node-full: node=3" and "Could not establish the mount session (network error)". Passed 6 of 6 at `d94ab49123`. Not explained |
+| k475, k470, k520, k249 | passed |
+| k252 | passed at `d94ab49123` (8 of 8); the first try lacked `tests/faults/fullwait-client` |
+
+Not tried: `p7a` and `p7b` (fcstor005 and fstor007 refused a hold both times) and `p7e` (VM off). Run directories stay
+under `~/orcd/scratch/efs/gate101/` and `/data1/10/gp7*` on the two hosts.
+
 ## Must land first
 
 The three files are on this branch (`1643424b06`, which names their sources). The same `k473_load.c` (blob `08ccbe9574`) is
