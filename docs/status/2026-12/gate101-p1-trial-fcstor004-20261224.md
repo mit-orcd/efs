@@ -27,6 +27,11 @@ candidate's host: it did not here. The longest calls are `tag+pwrite+fsync`. No 
 is changed. [K473's comparison](k473-k122-latency-20261224.md) on `node9901` had 20 of 20
 under the bound.
 
+This red is older than K473 (merged the same day, 01:33): [K213](../k/K213.md)'s row has
+7 of 20 alone on `fcstor006`, up to 2.03 s (Dec 22, `1daa59904`), and 4 of 5 on
+`fcstor005` at 1.17 to 1.44 s (Dec 23). It depends on the host; part 1's own host is
+`node9901`.
+
 ## The two that were red on `6d6aa00c1fc2`
 
 - `test_k33_growth.py`: green (50.2 s). Its test commits `071a0716c6`, `0903a48109`
