@@ -625,6 +625,7 @@ test-wb-runtime:
 	python3 tests/test_w155_identified_resolve.py
 	python3 tests/test_report_span_base.py
 	python3 tests/test_k38_stale_span_replay.py
+	python3 tests/test_k558_replay_close.py
 	python3 tests/test_k38_report_bound.py
 	python3 tests/test_k122_report_loop.py
 	python3 tests/test_k208_epoch_wait.py
