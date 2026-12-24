@@ -188,7 +188,7 @@ These say how it was shown, not how often it happens in use.
   ([K510](../status/k/K510.md)), and `fsync()` after 31 and 32 s ([K395](../status/k/K395.md), below). Some data was still stored on only two of three servers until rebuilt: 85, 373 and 167 parts of 128 KiB for each GiB
   written, against 3,412, 4,532 and 3,906 before (the old build also wrote only about a tenth as much). If every server stays at
   its limit, a call still ends with `EIO` after about 30 s. While a server restarts and the others are at their limit, `read()`
-  can return `EIO` after about 11 s although the data is stored ([K559](../status/k/K559.md); 3 of 90,520 reads in the same test).
+  can return `EIO` after about 11 s although the data is stored ([K559](../status/k/K559.md); 4 of 157,662 reads in the same test).
   Repeat the call: the second `read()` returned the right bytes each time.
 - **A new mount failing after a few seconds** ([K484](../status/k/K484.md), mount test). A mount failed after about 4 s when the
   server that had to answer it was at its connection limit. Now it waits and asks again within its start time of 35 s; if that
