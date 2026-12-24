@@ -46,6 +46,10 @@ def block(start, end):
     return src[a:src.index(end, a)+len(end)]
 
 
+# K501: `since` begins again in dcache_seq_next(); a stub without that keeps a mount's own bytes for ever.
+RESET = fn('dcache_since_reset') if 'static void dcache_since_reset(' in src else ''
+SEQ_NEXT = (RESET + 'static uint64_t dcache_seq_next(struct dcache_ent *e){' +
+            ('dcache_since_reset(e);' if RESET else '') + 'e->snap_seq=++seqctr;return seqctr;}\n')
 code = r'''
 #include "client_internal.h"
 __thread const struct efs_chunk_rec *efs_replay_source;
@@ -120,7 +124,7 @@ void efs_client_map_opened(efs_ino_t ino){assert(ino==INO);opens++;}
 void *efs_buf_alloc(uint32_t len){return malloc(len);}
 void efs_buf_free(void *p,uint32_t len){(void)len;free(p);}
 void *efs_buf_alloc_result(uint32_t len,int *rc){void *p=malloc(len);*rc=p?EFS_OK:EFS_ERR_NOMEM;return p;}
-static uint64_t dcache_seq_next(struct dcache_ent *e){e->snap_seq=++seqctr;return seqctr;}
+''' + SEQ_NEXT + r'''
 static uint64_t dcache_seq_now(void){return seqctr;}
 static void export_forget_unreported(efs_ino_t ino,uint32_t ci){(void)ino;(void)ci;}
 static int export_chunk_copy(efs_ino_t ino,uint32_t ci,struct efs_chunk_entry *out)

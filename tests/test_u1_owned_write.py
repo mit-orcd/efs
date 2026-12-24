@@ -100,7 +100,7 @@ static __attribute__((unused)) __thread int t_slot_put; /* write.c, EFS_FAULTS: 
 static __attribute__((unused)) void dcache_given_up_drop(efs_ino_t i,uint32_t c,uint64_t g,uint64_t s){(void)i;(void)c;(void)g;(void)s;assert(0);} /* K217: no entry here is marked */
 static __attribute__((unused)) int shared_take_back_chunk(efs_ino_t i,uint32_t c){(void)i;(void)c;assert(0);return 0;} /* K236: no entry here is taken back */
 ''' + '\n'.join(fn(w, name) for name in (
-    'u1_fault_hold', 'u1_fault_patch_refused', 'dcache_seq_next', 'dcache_full_overwrite', 'dcache_pin_release',
+    'u1_fault_hold', 'u1_fault_patch_refused', 'dcache_since_reset', 'dcache_seq_next', 'dcache_full_overwrite', 'dcache_pin_release',
     'dcache_snapshot_done_locked', 'dcache_snapshot_done', 'dcache_snapshot_superseded', 'dcache_snapshot_committed_after',
     'dcache_install_image', 'dcache_steal_dirty_budgeted')) + r'''
 int dcache_steal_dirty(efs_ino_t i,uint32_t c,uint8_t **b,uint32_t *n,uint64_t *g,uint64_t *q,uint32_t *e,uint32_t *o,uint32_t *l,struct efs_chunk_entry *obs,int *h)

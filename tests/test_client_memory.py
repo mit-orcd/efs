@@ -235,7 +235,7 @@ int main(void) {
         assert(!dcache_store_owned(1,ci,p,EFS_CHUNK_SIZE,SPARSE));
     }
     assert(g_live==parts*PART);
-    assert(!efs_buf_alloc(EFS_CHUNK_SIZE));
+    assert(!efs_buf_alloc(PART)); /* K501: no room for another part with its record */
     assert(dirty_bytes==parts*(uint64_t)EFS_CHUNK_SIZE);
     assert(efs_dcache_pressure_ino(0)==1 && !efs_dcache_pressure_ino(1));
     flush_error=EFS_ERR_IO;
