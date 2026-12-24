@@ -184,3 +184,61 @@ inference from the source and the measured same-name serialisation, not a per-ca
 The measured wider effect is "reads of the same name queue, each waiting its own 30 s". Reads of other names
 in the same directory do not wait. The proposed P25 sentence "attribute reads of other files … wait behind it" is
 NOT supported by this arm, so it is not added.
+
+## Kernel inference: arm 1 (two stats of one name) and arm 2 (same-directory creates)
+
+Script: `scripts/evidence/setattr-stale/kernel_arms.py` (this branch). Devel `a9097736007e` (ancestor of devel), built on
+fcstor005 in my own tree. Shared `cluster` hold on fcstor005 (sanitizer holds there; load 19 at the start). Two mounts:
+A creates `d/f` (64 KiB), keeps it open and its efs-fuse is SIGKILLed while it holds f's rights; B probes. Attribute and
+entry timeouts are 0. Runs `k538arm1-36d91ad6` and `k538arm2-36d91ad6`, stores `/data1/09/k538arm-36d91ad6/`, logs
+`~/orcd/scratch/efs/k538-arms-36d91ad6/`.
+
+**Arm 1.** B runs with `--strace` (efs-fuse's own `strace -tt` on the daemon, `main.c` 581–600), so every FUSE request
+read from /dev/fuse and every reply written to it is timed. strace attached after the mount, so the device fds are not
+in the file; a message is taken as FUSE when its header length equals the syscall's return value. The 32-byte buffers
+hold no caller pid, so requests are matched to the two driver processes by time (the two replies that end them).
+Times from the first driver issue (the trace runs 1.138 s behind the driver's clock; the match is exact on both ends).
+
+| process | issued | request arrived at the daemon | reply | errno |
+|---|---|---|---|---|
+| P1 | 0.010 s | LOOKUP of f, 0.010 s | 30.014 s | EIO |
+| P2 | 0.011 s | LOOKUP of f, 0.010 s (same moment as P1's) | none in the trace | — |
+| P2, second request | (not a new call) | LOOKUP of f, 30.014 s: sent by the kernel after P1's reply | 60.016 s | EIO |
+
+So both LOOKUPs reached the daemon together, and P2's own request was never answered in the trace. The request that
+ended P2 arrived only when P1's reply went out, and then waited its own 30 s. Each call's clock started at its own
+issue; the second wait started again when the second request was sent, which is the kernel's doing (one lookup of a name
+at a time), not a 30 s wait inside the daemon. What the trace does not say: why request 16 got no reply; the kernel
+re-sent the lookup, and the first attempt was not answered before the mount closed (about 62 s).
+
+Answer to the peer's question: the driver calls by path (`os.stat`, `os.chmod`, `os.utime`, `os.chown`, `os.truncate` on
+the path, `killed_creator.py` lines 77–82), so each of the 15 calls began with a kernel LOOKUP of the name. The log
+`reply-eio … call=attr-resume` line does not carry the request's start, so the mount log alone cannot show arrivals;
+arm 1 shows the pattern directly. An fstat on an open fd would test the same thing without a LOOKUP, not run here.
+
+**Arm 2.** One stat of `d/f` waits; from 1 s, creates of a new name in `d` (the dead file's directory) and in `e` (control,
+same mount), one a second, one outstanding per directory; one unlink of `d/x` at 5 s and one rename of `d/y` at 10 s.
+
+| call | issued | returned | took | errno |
+|---|---|---|---|---|
+| stat `d/f` | 0 s | 30.015 s | 30.015 s | EIO |
+| create in `d`, the first (`new1`) | 1 s | 30.020 s | 29.004 s | OK |
+| creates in `d` at 2–30 s | skipped: one create still outstanding (29 seconds) | | | |
+| creates in `d` at 31–60 s | 31–60 s | 31.017–60.019 s | 3–6 ms each | OK, 30 of 30 |
+| unlink of `d/x` | 5 s | 30.024 s | 25.0 s | OK |
+| rename of `d/y` | 10 s | 30.033 s | 20.0 s | OK |
+| creates in `e` (control), 1–60 s | 1–60 s | | 4–8 ms each | OK, 60 of 60 |
+
+Result: a create, an unlink and a rename of other names in the dead file's directory wait for the parked lookup and go on
+the moment it returns. A directory's lookup and namespace changes are serialised behind the parked LOOKUP of one of its
+names; the control directory is not. So the P25 limit covers that directory's namespace calls, not only that file. This
+is not attributed to the kernel's directory lock by measurement; the arm shows the wait, the cause is inferred (a parked
+lookup holds the parent directory shared, which a create, unlink or rename needs exclusively). Unmeasured: other
+directories of the same mount beyond `e`; a second dead file in `d`.
+
+## Corrections carried by this arm
+
+- The attr thread holds no 30 s wait (see the correction above). The chain is the kernel's one-lookup-per-name.
+- P25's sentence should name the directory for namespace changes (creates, unlinks, renames) of its names, and the
+  file for reads of it. Proposed for fable's decision; the wider "attribute reads of other files" sentence stays out
+  (the stat-behind arm above).
