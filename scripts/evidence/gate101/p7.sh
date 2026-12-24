@@ -58,7 +58,7 @@ body() {
         cmd=${cmd//\{C\}/$full}; cmd=${cmd//\{RUNID\}/$RUNID}; cmd=${cmd//\{BASESHA\}/@BASE@}
         [ "$SMALL" = 1 ] && cmd=${cmd//seq [0-9])/seq 1)}
         echo "== $line ($row) $(date +%H:%M) on $(hostname -s): $cmd"
-        ( cd $dir && EFS_STORE_ROOT=$ld TMPDIR=$ld/t EFS_MOUNT_ROOT=$MROOT timeout -k 30 $((mins * 60)) bash -c "$cmd" ) < /dev/null > $D/$line.out 2>&1
+        ( cd $dir && EFS_STORE_ROOT=$ld TMPDIR=$ld/t EFS_MOUNT_ROOT=$MROOT GATE_RELEASE=${GATE_RELEASE:-} timeout -k 30 $((mins * 60)) bash -c "$cmd" ) < /dev/null > $D/$line.out 2>&1
         rc=$?
         why=$(python3 $T/scripts/evidence/gate101/p7_judge.py $tbl $line $D/$line.out); j=$?
         echo "LINE $line $why (cell rc $rc, not read for the verdict; output $D/$line.out)"
