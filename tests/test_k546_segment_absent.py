@@ -27,7 +27,7 @@ C = r'''
 #define EFS_PACK_READ_DEGRADED_BAD 0x80000000u
 struct efs_pack_object { struct { int phase; } ledger; };
 struct efs_reclaim_item { uint32_t export_id; uint64_t ino, generation; };
-struct efs_raft_host { void *kv; };
+struct efs_raft_host { void *kv; int raft_id; };
 static struct efs_raft_host host = { &host }, *g_host = &host;
 static int peer_has_object;
 __attribute__((unused)) static int host_peer_pack_object(uint32_t g, uint64_t id) { (void)g; (void)id; return peer_has_object; }
@@ -38,6 +38,10 @@ static int host_read_index(struct efs_raft_host *h, uint8_t g, int *hint) { (voi
 static int host_pack_object_remote(struct efs_raft_host *h, uint32_t g, uint64_t id, uint64_t gen,
                                    struct efs_pack_object *o, uint32_t *d)
 { (void)h; (void)g; (void)id; (void)gen; (void)o; (void)d; return peer_has_object ? EFS_OK : EFS_ERR_NOT_FOUND; }
+/* the fix passes how many absent answers this member already counts as its own */
+#define host_pack_object_remote(h, g, id, gen, o, d, ...) host_pack_object_remote(h, g, id, gen, o, d)
+__attribute__((unused)) static uint32_t host_route_voters(struct efs_raft_host *h, uint8_t g) { (void)h; (void)g; return 7u; }
+__attribute__((unused)) static int hosts_group(int rid, uint32_t v) { return (v >> rid) & 1u; }
 static int efs_pack_object_get(void *kv, uint32_t g, uint64_t id, uint64_t gen, struct efs_pack_object *o)
 { (void)kv; (void)g; (void)id; (void)gen; (void)o; return EFS_ERR_NOT_FOUND; }
 static uint32_t host_pack_degraded_mask(struct efs_raft_host *h, uint32_t g, uint64_t id, uint64_t gen)

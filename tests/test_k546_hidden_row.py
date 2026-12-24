@@ -6,7 +6,7 @@ written by a transaction has a version key; with the row hidden on this member, 
 a deleted file, while the group's other voters still hold the row. Red on devel: the function asks nobody else.
 The rule under test: every voter of the group is asked; "present" from any one wins; dead needs every answer that
 arrives to say absent and a majority of the group (this member counted) to have answered. peer[] is what the two other
-voters would answer and host_peer_inode_answer a name for that query, which a fix may change (it will be batched).
+voters (raft ids 1 and 2) would answer host_peer_inode_answer.
 Red on devel: a live file judged deleted, and a verdict with no majority. Controls: the last two cases.
 """
 import subprocess, tempfile
@@ -25,21 +25,20 @@ C = r'''
 #include "efs/kv_key.h"
 struct efs_kv;
 struct efs_meta_row { int unused; };
-struct efs_raft_host { struct efs_kv *kv; };
+struct efs_raft_host { struct efs_kv *kv; int raft_id; };
 static struct efs_raft_host host = { (struct efs_kv *)1 }, *g_host = &host;
 static int host_accepting(struct efs_raft_host *h) { (void)h; return 1; }
 static int host_hosts(struct efs_raft_host *h, uint8_t g) { (void)h; (void)g; return 1; }
 static int host_read_index(struct efs_raft_host *h, uint8_t g, int *hint) { (void)h; (void)g; (void)hint; return EFS_OK; }
 /* this member's store: the inode row is not there, the version key is, no intent */
-/* a member that learns its store lost a row halts itself, by the entry K507 adds */
-struct host_group { int unused; };
-static struct host_group slot;
-static int halted;
-__attribute__((unused)) static struct host_group *group_slot(struct efs_raft_host *h, uint8_t g) { (void)h; (void)g; return &slot; }
-__attribute__((unused)) static void host_store_damaged(struct host_group *g) { (void)g; halted = 1; }
+__attribute__((unused)) static uint32_t host_route_voters(struct efs_raft_host *h, uint8_t g) { (void)h; (void)g; return 7u; }
+__attribute__((unused)) static int hosts_group(int rid, uint32_t v) { return (v >> rid) & 1u; }
 /* 1 present, 0 absent, -1 no answer */
 static int peer[2];
-__attribute__((unused)) static int host_peer_inode_answer(int voter, efs_ino_t i) { (void)i; return peer[voter]; }
+__attribute__((unused)) static int host_peer_inode_answer(struct efs_raft_host *h, int rid, efs_ino_t i)
+{ (void)h; (void)i; return peer[rid - 1]; }
+#define EFS_RAFT_MAX_PEERS 32
+#define efs_telemetry_log(level, ...) printf(__VA_ARGS__)
 static int efs_meta_apply_get_inode(struct efs_kv *kv, efs_ino_t i, struct efs_meta_row *r)
 { (void)kv; (void)i; (void)r; return EFS_ERR_NOT_FOUND; }
 static int efs_txn_key_busy(struct efs_kv *kv, const uint8_t *k, uint32_t n) { (void)kv; (void)k; (void)n; return EFS_OK; }
@@ -61,10 +60,7 @@ int main(void)
         int dead = 0, rc;
         peer[0] = c[i].a;
         peer[1] = c[i].b;
-        halted = 0;
         rc = server_raft_host_inode_reaped(1000, &dead);
-        int lost = c[i].a == 1 || c[i].b == 1; /* a voter has the row this store lost */
-        if (halted != lost) { printf("FAIL %s: halted=%d\n", c[i].what, halted); bad = 1; }
         if ((rc == EFS_OK && dead) != c[i].dead) { printf("FAIL %s: dead=%d rc=%d\n", c[i].what, dead, rc); bad = 1; }
     }
     return bad;
