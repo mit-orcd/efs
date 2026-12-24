@@ -5,7 +5,7 @@ grep -q ' /data1/04 ' /proc/mounts || { echo "no /data1/04 volume"; echo ALLDONE
 mkdir -p $W $M $L || { echo ALLDONE; exit 1; }
 for d in /sys/class/infiniband/*; do echo "rdma device $(basename $d) link=$(cat $d/ports/1/link_layer) state=$(cat $d/ports/1/state) rate=$(cat $d/ports/1/rate)"; done
 for a in head base; do t=$a-load; mkdir $R/$t && tar xzf $R/$([ $a = head ] && echo head2 || echo base).tar.gz -C $R/$t && cp $R/$([ $a = head ] && echo head2 || echo base-perf)/.commit $R/$t/ && cp $R/k387_cap_cell.py $R/$t/tests/ || { echo ALLDONE; exit 1; }
-  (cd $R/$t && make -j48 all tests/faults/efsd > $L/build-$t.log 2>&1); echo "$(date +%F_%T) host=$(hostname -s) built $t commit=$(cat $R/$t/.commit) rc=$? 'make -j48 all tests/faults/efsd' cc=$(gcc -dumpfullversion)"; done
+  (cd $R/$t && make -j48 all tests/faults/efsd > $L/build-$t.log 2>&1); r=$?; echo "$(date +%F_%T) host=$(hostname -s) built $t commit=$(cat $R/$t/.commit) rc=$r 'make -j48 all tests/faults/efsd' cc=$(gcc -dumpfullversion)"; done
 export K387_MOUNTS=12 K387_WRITERS=8
 for i in 1 2 3 4 5; do
   for t in $([ $((i%2)) = 1 ] && echo base-load head-load || echo head-load base-load); do

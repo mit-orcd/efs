@@ -135,7 +135,7 @@ facts='facts() {
             echo "REFUSED $(hostname -s): efs-fuse finds no private libfuse here: run scripts/deploy-libfuse.sh on $(hostname -s) (efsd, efs-mgmt, efs-bench are in place)" >&2
             return 1
         fi
-        v=$(./$b --version) || { echo "REFUSED $(hostname -s): $b --version failed (status $?)" >&2; return 1; }
+        v=$(./$b --version) || { r=$?; echo "REFUSED $(hostname -s): $b --version failed (status $r)" >&2; return 1; }
         printf "%s\n" "$v" | sed "s/ on [^ ]*)\$/)/"
     done
 }'

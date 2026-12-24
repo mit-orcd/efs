@@ -12,7 +12,8 @@ pgrep -u "$(id -u)" -x 'efsd|efs-fuse' > /dev/null && { echo "HOST NOT QUIET"; e
 one() { # name tree mode args...
     local name=$1 tree=$2 mode=$3; shift 3
     timeout -k 30 900 python3 "$D" "$mode" "$tree" "$out/$name" "$@" > "$out/$name.log" 2>&1
-    echo "$(date +%T) $name rc=$? $(grep '^RESULT' "$out/$name.log" | cut -c8-)"
+    local r=$?
+    echo "$(date +%T) $name rc=$r $(grep '^RESULT' "$out/$name.log" | cut -c8-)"
 }
 for i in 1 2 3 4 5 6; do
     order="devel head"; [ $((i % 2)) = 0 ] && order="head devel"
