@@ -353,6 +353,7 @@ def main():
     t.write_text(src)
     exe = d / 'test'
     cc = os.environ.get('CC', 'cc').split()
+    # TSan does not report a missing opid_mu here (tried end_seq, oldest_seq, end_all, step_to and the real opid_end): step_to() takes that mutex every tick and orders the threads.
     subprocess.run(cc + ['-std=gnu11', '-D_GNU_SOURCE', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function', *sanitize_env.cflags(),
                          '-I' + str(root / 'src/client'), '-I' + str(root / 'src/client/efs_fuse'),
                          '-I' + str(root / 'include'), str(t), str(root / 'src/sim/opid.c'), '-lpthread', '-o', str(exe)], check=True)
