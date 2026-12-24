@@ -19,6 +19,11 @@
 #include "test_tmpdir.h"
 
 #define ROWS 600u
+#ifdef __SANITIZE_THREAD__
+#define TSAN 1 /* its runtime cannot start threads in a forked child: the two killed arms do not run */
+#else
+#define TSAN 0
+#endif
 
 static struct efs_kv_lsm_cfg cfg = {.sync_mode = EFS_KV_LSM_NOSYNC, .memtable_max = 64u << 20, .l0_max = 512};
 static int die; /* 1: before the MANIFEST rename, 2: after it */
@@ -214,7 +219,12 @@ int main(void)
     for (int arm = 0; arm < 4; arm++) {
         snprintf(dir, sizeof(dir), "%s/%s", root, name[arm]);
         build(dir);
-        pid_t pid = fork();
+        int killed = arm == 1 || arm == 2; /* only these need a child: it ends inside the compaction */
+        if (killed && TSAN) {
+            printf("K543-overlap-line %-22s not run under TSan (fork)\n", name[arm]);
+            continue;
+        }
+        pid_t pid = killed ? fork() : 0;
         assert(pid >= 0);
         if (!pid) {
             struct efs_kv *kv = efs_kv_lsm_open(dir, &cfg);
@@ -223,10 +233,11 @@ int main(void)
             assert(efs_kv_lsm_compact(kv) == EFS_OK);
             assert(!die); /* a killed arm must have reached the rename */
             efs_kv_lsm_close(kv);
-            _exit(0);
+            if (killed)
+                _exit(0);
         }
         int st;
-        assert(waitpid(pid, &st, 0) == pid && WIFEXITED(st) && !WEXITSTATUS(st));
+        assert(!killed || (waitpid(pid, &st, 0) == pid && WIFEXITED(st) && !WEXITSTATUS(st)));
         if (arm == 3)
             list_l1(dir, 9999999ull);
         int n = lines(dir), want = arm == 3;
