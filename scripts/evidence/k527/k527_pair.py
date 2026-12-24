@@ -78,7 +78,7 @@ def one(r, arm, seed, out, arms, memlogs, cal=False):
         for name, build in (('a', arm), ('b', arm), ('c', 'devel')):
             mounts.append(mount(arms / build / 'efs-fuse', seed, mroot / name, out / f'r{r}-{arm}-{name}.log'))
         (a, _), (b, _), (c, _) = mounts
-        path = f'r{r}-{arm}'
+        path = f'r{r}-{arm}-{os.getpid()}'
         fa = os.open(a / path, os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600)
         assert os.pwrite(fa, b'0' * SIZE, 0) == SIZE
         os.fsync(fa)
