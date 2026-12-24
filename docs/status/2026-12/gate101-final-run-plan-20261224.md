@@ -62,14 +62,49 @@ So **14 are left uncovered by part 1's two runs**. Other parts ran 13 of them, a
 | `test_efs_build.py` | the tree has no `.git` | 1c, the same run (`efsbuild`) |
 | `test_rdma_memcheck.py` | `valgrind/memcheck.h` not installed | 1c, the same run (`rdmamemcheck`) |
 | `test_k249_close_slot_put.py`, `test_k252_mounted.py` | need the fault build | 1b, `f6af3d6335/p1b/055148` |
-| `test_cluster_stop.py` | the cluster scripts (`EFS_CLUSTER_SCRIPTS`) are not on the host | **no part** |
+| `test_cluster_stop.py` | the cluster scripts (`EFS_CLUSTER_SCRIPTS`) are not on the host | **no part**: a Mac-run item of the final run |
+
+`test_cluster_stop.py` is run on the Mac at H by the tech lead and its output line quoted: its subject is the
+operator's scripts, which live on the Mac and not on a host, so the Mac is where it is real (this is no exception to "a
+Mac result needs its Linux repeat"). At `5bd0fb3580c2` the tech lead's run printed `cluster scripts: detached discovery,
+drain refusal retains servers, remount preflight PASS`, rc 0. The runs of 1b and 1c that cover part 1's other NOTRUN
+repeat in the final run at H, so the cover is at one head.
 
 ### The two K543 units
 
-Parts 2 and 3 neither build nor run `tests/test_k543_lastkey_fault` and `tests/test_k543_overlap_line`:
+Parts 2 and 3 run neither `tests/test_k543_lastkey_fault` nor `tests/test_k543_overlap_line`:
 `tests/sanitizer_check.sh`'s list names neither, so the 183 runs under AddressSanitizer and the 176 entries under
-ThreadSanitizer hold no run of them. Only part 1 (`make test-all`) runs them, and it needs a head where `make test-bins`
-builds them: its whole passes above are older than both units.
+ThreadSanitizer of the trials above hold no run of them. Its build is `make test-bins`, so from the head that carries
+this page's `Makefile` line the two are **built** under both sanitizers (`--small` runs at `656a9a2849` built both: `p2/122848`, `p3/122841`, passed). Only part 1 (`make test-all`) runs
+them, and its whole passes above are older than both units.
+
+### Each part's files against its newest whole trial
+
+Head compared: `656a9a2849` (devel `2435737a5f` with `claude/test-bins-k543`). "Files" are the part script, what it
+sources and runs (`common.sh`, `gate_hooks.sh`, judges, cell scripts, their imports, `qualify.py` with its matrix) and
+the `Makefile`, followed by a script kept outside the repository; a file named only by a built string can be missed.
+"Changed" is the tree difference between the trial's commit and the head, not a comparison of times. The script that
+launches a part comes from the launcher's checkout, not from the tested commit: where that matters, the run's `run.sh`
+was read. In every row, `common.sh` changed only what is checked before a start (the socket path of a deeper `TMPDIR`,
+a release run's refusal of caller settings) or a function only part 5 calls, and part 5's trial already called it.
+
+| Part | Newest commit touching its files | Newest whole trial (start, Dec 24) | Changed since that can alter the run | Whole trial |
+|---|---|---|---|---|
+| 1 | `f2fbaf0516` 12:25 | `05914b7589` 07:33 | `Makefile` (commands added to `test` and `test-slow`), `budgets.tsv`, `test_make_test_recipe.py` | **owed** (running at `656a9a2849`) |
+| 1b | `f2fbaf0516` 12:25 | `f6af3d6335` 05:51 | `tests/k33_daemons.py` (how a cluster takes its ports), `test_startup_signal.py` | **owed** |
+| 1c | `68decf2c21` 12:25 | `a0512862ad` 05:50 | `scripts/qualify.py`, `test_qualify_rdma_live.py` (the K31 one-host form), `test_k473_read_path.py` | **owed** |
+| 2, 3 | `68decf2c21` 12:25 | `815a4bc7ca` 10:45, 11:02 | the build only: two more programs under each sanitizer; the mount-root line was already in both `run.sh` | no (`--small` at `656a9a2849` built both programs: `p2/122848` on fcstor004, `p3/122841` on node9900) |
+| 4 | `68decf2c21` 12:25 | `5ae80a0403` 10:01 | none | not for files; one is ordered on fcstor003 |
+| 5 | `68decf2c21` 12:25 | `5ae80a0403` 08:41 (a later trial at `177b41f64a` has no result yet) | none | no |
+| 6a, 6c, 6e | `68decf2c21` 12:25 | `177b41f64a` 11:14, 11:24, 11:18 | none | no |
+| 6b | `68decf2c21` 12:25 | `5a0d77ece3` 05:43; `e8898b7b5c` 11:50 running | against `5a0d77ece3`: mounts move to `/tmp/efs/mounts` on a numbered slot, `k33_daemons.py`; against `e8898b7b5c`: none | no if `e8898b7b5c` passes |
+| 6d | `68decf2c21` 12:25 | `b251880880` 11:45 | none | no |
+| 7a, 7c, 7e | `68decf2c21` 12:25 | `ec738a6110` 10:51, `177b41f64a` 11:26, `ec738a6110` 10:52 | none (`p7e.sh`: a release run's refusal only; 7a does not run it) | no |
+| 7b, 7d, 7f | `68decf2c21` 12:25 | `ec4dee9750` 08:15, `5ae80a0403` 08:49, `ae9e6d993b` 10:42 | `p7_judge.py`: more matches than `reach_n` now fail a line; 7b's row asks 3 to 5 | **owed** |
+| 8 | `2360246108` 05:07 | `2360246108` 05:09 | newer | no |
+| 8b | `2360246108` 05:07 | `9802662a07` 04:35 | `compat101/cell.py` (which server the status check wants DOWN) | **owed** |
+| 9 | `9f4ead0934` 04:23 | `f6af3d6335` 05:52 | none, but the build check cannot pass on a fresh build (`takeover.sh` exports the 40-character id and greps the 12-character one) | **owed** (repair on `claude/gate101-p9-build-id`) |
+| 10a | `68decf2c21` 12:25 | `f6af3d6335` 05:48 | `k33_daemons.py`, `test_k398_reformat.py`, `test_k484_mount_full.py`, `qualify.py` | **owed** |
 
 ## How each part runs in the final run
 
@@ -119,8 +154,10 @@ Before any part starts: every branch or sha a row of `part7-rows.tsv` names is i
   again. In 6b a second teardown red is a finding, not a retry.
 - A red that needs a source change moves the head, and every part repeats.
 - [K398](../k/K398.md): a red of the `fusermount3 -u` assertion of a fenced mount (`tests/test_k398_reformat.py`, seen
-  once in `4c681f3d47`'s part 1) in the final run is a red, and is judged from its log. The harness's kill of mount "a"
-  is the one expected kill, counted per part (the tech lead).
+  once in `4c681f3d47`'s part 1) in the final run is a red, and is judged from its log. The harness's kill of mount "a" is
+  expected by the cell; no part prints a count of kills; a kill of any other mount would not be seen by this gate. A
+  printed count (or `Mount.close()` failing on a kill, branch `claude/k398-mount-close`) is on the after-the-cut list
+  (the tech lead).
 
 ## Notes
 
