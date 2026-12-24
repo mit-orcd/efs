@@ -6,7 +6,6 @@ Red before: a plain start on an empty directory comes up as the seed of a new cl
 
 Needs the built tests/faults/efsd and efs-mgmt; EFS_STORE_ROOT set.
 """
-import fcntl
 import hashlib
 import os, re, shutil, signal, socket, struct, subprocess, sys, tempfile, threading, time
 from pathlib import Path
@@ -119,41 +118,37 @@ try:
             assert '--join' not in got[1] and '--init-cluster ADDR' not in got[1], got[1]
         (shut / 'mdraft').chmod(0o755)
 
-    # 1.0.1: a store a 1.0 seed wrote (tests/fixtures/k498-10-seed, v1.0.0-alpha at 127.0.0.1:18111) is a member's:
-    # the plain start reads it and refuses only the changed endpoint, never "no member identity"
+    # D173: a store a 1.0 seed wrote (identity version 16) is refused as such, never as "no member identity"
     ten = fresh('ten')
     shutil.copytree(Path(__file__).resolve().parent / 'fixtures' / 'k498-10-seed', ten / 'mdraft')
-    refused('a store of a 1.0 seed, plain start at another port', run(c.ep(1), ten), 'is node 1 at 127.0.0.1:18111',
-            'cluster 1c1f232398438619', 'a member keeps its endpoint')
-    refused('a store of a 1.0 seed, --init-cluster', init(ten), 'already has a member identity')
+    old = 'another version (16, this build reads 17)'
+    refused('a store of a 1.0 seed, plain start', run(c.ep(1), ten), old)
+    refused('a store of a 1.0 seed, --init-cluster', init(ten), old)
 
-    # 1.0.1 with metadata apart: a formed 1.0 member (tests/fixtures/k498-10-member, v1.0.0-alpha, member 1 of three
-    # at 127.0.0.1:18112) starts; with a drive missing exactly one refusal speaks, K498's when the identity is the
-    # missing part, K494's when only the storage is
+    # a formed member with metadata apart (member 1 of three, made here): it starts; with a drive missing exactly one
+    # refusal speaks, K498's when the identity is the missing part, K494's when only the storage is
     meta, root = fresh('member-meta'), fresh('member-root')
-    fixture = Path(__file__).resolve().parent / 'fixtures' / 'k498-10-member'
-    (meta / 'mdraft').mkdir()
-    for n in ('identity.bin', 'boot.bin'):
-        shutil.copy(fixture / n, meta / 'mdraft' / n)
-    shutil.copy(fixture / 'efs-engine', root / '.efs-engine')
-    argv = [str(k.EFSD), '127.0.0.1:18112', str(root), '--meta-storage', str(meta), '--writers', '2',
-            '--discovery-port', '0']
-    # the store records its endpoint, so the port is fixed: one copy at a time on a host (a lock on /dev/null writes
-    # nothing and holds across trees)
-    turn = open(os.devnull)
-    fcntl.flock(turn, fcntl.LOCK_EX)
+    f = k.Cluster(work, 'member', [1, 2, 3], env)
+    try:
+        f.start(1, store=root, args=('--meta-storage', str(meta)))
+        for i in (2, 3):
+            f.start(i, join=1)
+        f.wait_log(1, r'raft-host: formed: 3 members', timeout=60)
+    finally:
+        f.stop_all()
+    argv = [str(k.EFSD), f.ep(1), str(root), '--meta-storage', str(meta), '--writers', '2', '--discovery-port', '0']
     with open(work / 'member.log', 'w') as log:
         p = subprocess.Popen(argv, env=env, stdout=log, stderr=subprocess.STDOUT)
     try:
         due = time.monotonic() + 60
         while 'listening on ' not in (said := (work / 'member.log').read_text()):
-            assert p.poll() is None and time.monotonic() < due, f'1.0 member did not start: {said[-1500:]}'
+            assert p.poll() is None and time.monotonic() < due, f'the member did not start: {said[-1500:]}'
             time.sleep(0.2)
     finally:
         p.terminate()
         p.wait(60)
     assert '(3 committed members)' in said and 'no member identity' not in said, said[-1500:]
-    print('K498: a formed 1.0 member with --meta-storage starts PASS')
+    print('K498: a formed member with --meta-storage starts PASS')
 
     def one(name, data, ident, word, other):
         for d, there in ((root, data), (meta, ident)):
@@ -173,7 +168,6 @@ try:
     one('metadata drive missing', True, False, k498, k494)
     both = one('both missing', False, False, k498, k494)
     assert f'mounted at {meta} and at {root}.' in both, both[-1500:]
-    turn.close()
     print('K498/K494: one refusal for each missing drive, naming it PASS')
 
     refused('--join-with-member-down without --join', run(c.ep(1), d, '--join-with-member-down'),
