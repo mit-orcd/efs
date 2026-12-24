@@ -1,6 +1,7 @@
 /* K543: the open names two level 1 segments over one key range. Printed for a store that has such a pair (made here
  * by listing a copy of a segment in the MANIFEST); silent for the sound store and for one whose compaction was
- * killed before or after its MANIFEST rename. */
+ * killed before or after its MANIFEST rename. A level 1 segment whose last block cannot be read hides such a pair
+ * from the overlap test, so it gets a line of its own (link with -rdynamic and --wrap=pread,malloc). */
 #include "efs/common.h"
 #include "efs/kv.h"
 #include "efs/kv_key.h"
@@ -8,6 +9,8 @@
 #include "../src/kv/kv_lsm_internal.h"
 #include <dirent.h>
 #include <assert.h>
+#include <errno.h>
+#include <execinfo.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -30,6 +33,53 @@ int __wrap_rename(const char *a, const char *b)
     if (manifest)
         _exit(0);
     return rc;
+}
+
+/* Faults only while kv_seg_last_key() is on the stack. fail_read: 1 the store's own segment, 2 the added one. */
+static int fail_read, fail_alloc, faults;
+
+static int in_last_key(void)
+{
+    void *frame[16];
+    int n = backtrace(frame, 16), in = 0;
+    char **name = backtrace_symbols(frame, n);
+    for (int i = 0; name && i < n; i++)
+        in |= strstr(name[i], "kv_seg_last_key") != NULL;
+    free(name);
+    return in;
+}
+
+ssize_t __real_pread(int fd, void *p, size_t n, off_t off);
+ssize_t __wrap_pread(int fd, void *p, size_t n, off_t off)
+{
+    if (fail_read) {
+        char proc[64], path[1024] = {0};
+        snprintf(proc, sizeof(proc), "/proc/self/fd/%d", fd);
+        if (readlink(proc, path, sizeof(path) - 1) > 0 && strstr(path, "/seg-1-") &&
+            !strstr(path, "seg-1-0009999999") == (fail_read == 1) && in_last_key()) {
+            faults++;
+            errno = EIO;
+            return -1;
+        }
+    }
+    return __real_pread(fd, p, n, off);
+}
+
+void *__real_malloc(size_t n);
+void *__wrap_malloc(size_t n)
+{
+    static __thread int busy; /* backtrace_symbols() allocates */
+    if (fail_alloc && !busy) {
+        busy = 1;
+        int hit = in_last_key();
+        busy = 0;
+        if (hit) {
+            faults++;
+            errno = ENOMEM;
+            return NULL;
+        }
+    }
+    return __real_malloc(n);
 }
 
 static void write_rows(struct efs_kv *kv, char fill)
@@ -74,9 +124,11 @@ static void compact_all(struct efs_kv *kv)
         rc = efs_kv_lsm_compact(kv);
 }
 
-/* Open dir with stderr in a file; how many overlap lines it printed. */
+/* Open dir with stderr in a file; how many overlap lines it printed. unread: how many unreadable-block lines. */
+static int unread;
 static int lines(const char *dir)
 {
+    unread = 0;
     char log[EFS_TEST_PATH + 80], line[1024];
     int n = 0, saved = dup(2);
     snprintf(log, sizeof(log), "%s.log", dir);
@@ -91,7 +143,10 @@ static int lines(const char *dir)
     FILE *f = fopen(log, "r");
     assert(f);
     while (fgets(line, sizeof(line), f))
-        if (strstr(line, "cover one key range")) {
+        if (strstr(line, "cannot be read") && strstr(line, "(K543)")) {
+            printf("  %s", line);
+            unread++;
+        } else if (strstr(line, "cover one key range")) {
             printf("  %s", line);
             n++;
         }
@@ -227,6 +282,45 @@ int main(void)
         printf("K543-overlap-line %-22s %d line(s), expected none; %d level 1 segments\n",
                arm == 2 ? "half-way" : more[arm], n, l1);
         bad |= n != 0 || l1 < 2;
+    }
+    /* One segment (rows 10..609), then a second listed over its upper half: the store's own segment is first by
+     * key. The unreadable last block is the first's, the second's, the only one's, or a malloc fails. */
+    static const struct { const char *name; int pair, read, alloc, overlap, unread; } u[] = {
+        {"unread-first", 1, 1, 0, 0, 1},
+        {"unread-second", 1, 2, 0, 1, 1},
+        {"unread-sound", 0, 1, 0, 0, 1},
+        {"nomem", 1, 0, 1, 0, 0},
+    };
+    for (int arm = 0; arm < 4; arm++) {
+        snprintf(dir, sizeof(dir), "%s/%s", root, u[arm].name);
+        struct efs_kv *kv = efs_kv_lsm_open(dir, &cfg);
+        assert(kv);
+        write_rows(kv, 'a');
+        assert(efs_kv_lsm_flush(kv) == EFS_OK);
+        assert(efs_kv_lsm_compact(kv) == EFS_OK);
+        efs_kv_lsm_close(kv);
+        if (u[arm].pair) {
+            char path[EFS_TEST_PATH + 96];
+            snprintf(path, sizeof(path), "%s/seg-1-%010llu.sst", dir, 9999999ull);
+            struct kv_seg_w *w;
+            assert(kv_seg_w_open(path, &w) == EFS_OK);
+            for (uint32_t i = ROWS / 2; i < ROWS * 3 / 2; i++) {
+                uint8_t k[EFS_KV_KEY_MAX], v[100] = {0};
+                uint32_t kl = 0;
+                assert(efs_kv_key_inode(5, i + 10, k, &kl) == EFS_OK);
+                assert(kv_seg_w_add(w, KV_OP_PUT, k, kl, v, sizeof(v)) == EFS_OK);
+            }
+            assert(kv_seg_w_finish(w) == EFS_OK);
+            list_l1(dir, 9999999ull);
+        }
+        fail_read = u[arm].read;
+        fail_alloc = u[arm].alloc;
+        faults = 0;
+        int n = lines(dir);
+        fail_read = fail_alloc = 0;
+        printf("K543-overlap-line %-22s %d overlap, %d unread, expected %d and %d; %d fault(s)\n", u[arm].name, n,
+               unread, u[arm].overlap, u[arm].unread, faults);
+        bad |= n != u[arm].overlap || unread != u[arm].unread || !faults;
     }
     char cmd[EFS_TEST_PATH + 16];
     snprintf(cmd, sizeof(cmd), "rm -rf '%s'", root);

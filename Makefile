@@ -2223,7 +2223,7 @@ test-long: all $(TEST_SPECIAL_BINS) test-fault-units tests/test_k503_export_memo
 
 
 tests/test_k543_overlap_line: tests/test_k543_overlap_line.c $(LIB)
-	$(CC) $(CFLAGS) $(INCLUDES) -Wl,--wrap=rename -o $@ $< $(LIB) $(LDFLAGS)
+	$(CC) $(CFLAGS) $(INCLUDES) -rdynamic -Wl,--wrap=rename -Wl,--wrap=pread -Wl,--wrap=malloc -o $@ $< $(LIB) $(LDFLAGS)
 
 # make test-slow: the test-long cells that take 95 s or more at eight copies at once, split off so test-long keeps its
 # 1,750 s bound. Not part of `make test` or `make test-long`; `make test-all` runs all three, so nothing leaves the gate.
