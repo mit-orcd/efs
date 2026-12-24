@@ -24,8 +24,12 @@ and the read through the peer mount. Exit 77 is NOTRUN.
 
 --one-host says the members run on the mounts' host. The HCA then counts
 their traffic in port_rcv_data only (port_xmit_data does not move), so the
-write is proven by port_rcv_data too and the port_xmit_data check is NOTRUN.
-The counters are port-wide: other RDMA traffic on the host adds to them.
+port_xmit_data check is NOTRUN and a further 16 MiB transfer is measured
+instead: port_rcv_data must grow by 16 MiB or more over the write with fsync
+on MOUNT and again over the read on MOUNT2. The counter is port-wide (idle
+heartbeats: up to 0.54 MB in a second; foreign RDMA adds), so an idle sample
+of the same length follows each window, and at a tenth of the measured value
+or more the verdict is NOTRUN. Valid only on a host held alone.
 """
 import argparse
 import hashlib
@@ -33,9 +37,11 @@ import json
 import os
 import stat
 import sys
+import time
 from pathlib import Path
 
 SIZE = 1024 * 1024  # one 1 MiB write(), as in the K31 invariant
+ONE_HOST_SIZE = 16 * SIZE  # large against what a TCP mount and idle members put on the port
 
 
 def result(verdict, **kw):
@@ -95,6 +101,57 @@ def measure_port_data(ports, counter, previous=None):
              before_bytes=previous, after_bytes=current, delta_bytes=deltas,
              expected_min_bytes_on_one_port=SIZE)
     return deltas
+
+
+def judge(moved, idle):
+    """One window of the one-host form: port_rcv_data bytes over the transfer and over an equal idle time."""
+    if moved < ONE_HOST_SIZE:
+        return 'FAIL'  # other traffic only adds, so this is short whatever the port was doing
+    return 'NOTRUN' if 10 * idle >= moved else 'PASS'
+
+
+def one_host_transfer(ports, mnt, peer, name):
+    """16 MiB written and fsynced on mnt, read and compared on peer; port_rcv_data proves each."""
+    data = os.urandom(ONE_HOST_SIZE)
+    path = os.path.join(mnt, name, 'counter.bin')
+
+    def write():
+        fd = os.open(path, os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o644)
+        try:
+            view = memoryview(data)
+            while view:
+                view = view[os.write(fd, view):]
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
+    def read():
+        got = read_all(os.path.join(peer, name, 'counter.bin'))
+        if got != data:
+            fail('counter read-back', None, bytes_read=len(got), bytes_wanted=ONE_HOST_SIZE)
+
+    seen = {}
+    for step, transfer in (('write', write), ('read', read)):
+        before = measure_port_data(ports, 'port_rcv_data')
+        start = time.monotonic()
+        try:
+            transfer()
+        except OSError as exc:
+            fail('counter %s' % step, exc, path=path)
+        seconds = time.monotonic() - start
+        after = measure_port_data(ports, 'port_rcv_data')
+        time.sleep(seconds)  # the idle sample, not a wait for anything
+        rest = measure_port_data(ports, 'port_rcv_data')
+        moved, idle = max((after[p] - before[p], rest[p] - after[p]) for p in after)
+        seen[step] = dict(bytes=moved, idle_bytes=idle, seconds=round(seconds, 3))
+    verdicts = [judge(v['bytes'], v['idle_bytes']) for v in seen.values()]
+    for verdict, reason in (('FAIL', 'port_rcv_data grew by less than the bytes transferred'),
+                            ('NOTRUN', 'idle port_rcv_data is a tenth of the measured value or more: '
+                                       'somebody else is on the port')):
+        if verdict in verdicts:
+            result(verdict, step='one-host RDMA counter', reason=reason, floor_bytes=ONE_HOST_SIZE,
+                   port_rcv_data=seen)
+    return seen
 
 
 def rdma_mounts(device, paths):
@@ -173,8 +230,8 @@ def main():
     seed = hashlib.sha256(name.encode()).digest()
     data = (seed * (SIZE // len(seed) + 1))[:SIZE]
     path = os.path.join(d, 'payload.bin')
-    write_counter = 'port_rcv_data' if args.one_host else 'port_xmit_data'
-    tx_before = measure_port_data(ports, write_counter) if ports else {}
+    far = [] if args.one_host else ports  # the 1 MiB counter checks need the members elsewhere
+    tx_before = measure_port_data(far, 'port_xmit_data') if far else {}
     try:
         fd = os.open(path, os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o644)
     except OSError as e:
@@ -193,13 +250,13 @@ def main():
     finally:
         os.close(fd)
 
-    tx_delta = measure_port_data(ports, write_counter, tx_before) if ports else {}
+    tx_delta = measure_port_data(far, 'port_xmit_data', tx_before) if far else {}
     digest = hashlib.sha256(data).hexdigest()
     readers = [('mount1', mnt)] + ([('mount2', mnt2)] if mnt2 else [])
     seen = {}
     rx_delta = {}
     for label, root in readers:
-        if ports and label == 'mount2':
+        if far and label == 'mount2':
             rx_before = measure_port_data(ports, 'port_rcv_data')
         p = os.path.join(root, name, 'payload.bin')
         try:
@@ -211,21 +268,20 @@ def main():
         if got != data:
             first = next(i for i in range(SIZE) if got[i] != data[i])
             fail('read-back(%s)' % label, None, path=p, first_diff_offset=first, bytes_read=len(got))
-        if ports and label == 'mount2':
+        if far and label == 'mount2':
             rx_delta = measure_port_data(ports, 'port_rcv_data', rx_before)
         seen[label] = hashlib.sha256(got).hexdigest()
 
     proof = {}
+    if args.one_host and ports:
+        proof = dict(port_rcv_data=one_host_transfer(ports, mnt, mnt2, name),
+                     port_xmit_data='NOTRUN: members on the mounts\' host, the port does not count it')
     if args.rdma_dev:
         if rdma_mounts(args.rdma_dev, (mnt, mnt2)) != clients:
             fail('verify original RDMA clients still serving', None, clients=clients)
-        proof = dict(rdma_dev=args.rdma_dev, daemon_pids=clients,
-                     rdma_peer_read_rcv_delta_bytes=rx_delta)
-        if args.one_host:
-            proof.update(rdma_write_rcv_delta_bytes=tx_delta,
-                         port_xmit_data='NOTRUN: members on the mounts\' host, the port does not count it')
-        else:
-            proof.update(rdma_write_xmit_delta_bytes=tx_delta)
+        proof.update(rdma_dev=args.rdma_dev, daemon_pids=clients)
+        if not args.one_host:
+            proof.update(rdma_write_xmit_delta_bytes=tx_delta, rdma_peer_read_rcv_delta_bytes=rx_delta)
     result('PASS', dir=d, bytes=SIZE, sha256=digest, readback=seen, **proof)
 
 

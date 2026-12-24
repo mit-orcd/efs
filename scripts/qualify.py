@@ -1251,7 +1251,7 @@ def g_k31_rdma_mount(q, g):
     rc, output = g.run('rdma-posix', host, cmd)
     verdict, reason = outcome_from_rc(rc, output, g.commands[-1].get('timed_out'))
     if one_host and verdict == PASS:
-        reason = 'port_xmit_data check NOTRUN: every member is on the mounts\' host; write and read proven by port_rcv_data'
+        reason = 'port_xmit_data check NOTRUN: every member is on the mounts\' host; a 16 MiB write and read proven by port_rcv_data'
     return verdict, reason
 
 

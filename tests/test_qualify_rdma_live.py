@@ -85,6 +85,16 @@ for member_hosts, one in ((('h', 'h', 'h'), True), (('h', 'i', 'h'), False)):
     verdict, reason = Q.g_k31_rdma_mount(q, g)
     assert verdict == Q.PASS and ('--one-host' in g.cmds[0][1]) == one, (member_hosts, g.cmds)
     assert ('port_xmit_data check NOTRUN' in reason) == one, reason
+# K31 one-host counter, figures measured on node9901 (port_rcv_data over the transfer, over an equal idle time)
+spec = importlib.util.spec_from_file_location('k31', root / 'tests/k31_rdma_mount_cell.py')
+K = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(K)
+for moved, idle, want in (
+        (29360740, 468784, 'PASS'), (18914652, 490252, 'PASS'),           # RDMA mounts: write, read
+        (2199844, 59040, 'FAIL'), (863864, 14376, 'FAIL'), (390624, 0, 'FAIL'),  # TCP mounts, RDMA members
+        (224256496, 38929848, 'NOTRUN')):                                 # seven more transfers on the port
+    assert K.judge(moved, idle) == want, (moved, idle, want)
+
 for script in ('scripts/evidence/k14/k14_atomic_cluster.sh',):
     assert subprocess.run(['bash', '-n', str(root / script)]).returncode == 0, script
 print('PASS test_qualify_rdma_live (RDMA gates run in part 5 on an RDMA host)')
