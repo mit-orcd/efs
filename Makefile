@@ -1131,6 +1131,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_k545_reads_refused.py
 	python3 tests/test_k545_halted_member.py
 	python3 tests/test_k545_image_refused.py
+	python3 tests/test_k546_undecided_waits.py
 	python3 tests/test_raft_read_probe.py
 	python3 tests/test_raft_read_admission.py
 	python3 tests/test_kv_leader_pressure.py
