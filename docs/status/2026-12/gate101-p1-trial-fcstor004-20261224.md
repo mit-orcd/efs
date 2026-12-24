@@ -24,7 +24,7 @@ change `src`).
 
 `test_k122_same_chunk.py` is K213's fifth case and must pass three times on the
 candidate's host: it did not here. The longest calls are `tag+pwrite+fsync`. No bound
-is changed. [K473's comparison](k473-alpha-101-20261223.md) on `node9901` had 20 of 20
+is changed. [K473's comparison](k473-k122-latency-20261224.md) on `node9901` had 20 of 20
 under the bound.
 
 ## The two that were red on `6d6aa00c1fc2`
