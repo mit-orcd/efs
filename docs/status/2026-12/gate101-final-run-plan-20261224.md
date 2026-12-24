@@ -730,3 +730,9 @@ do not show in its run directory (after the cut).
   trial at `e8898b7b5c49` (fcstor006, 11:50) the load was 90 before the cell started, 585 at 12:00 and 12 to 23 from
   12:04 with the cell doing the same work, while another session's hold there ended at 12:03. Several hundred is
   therefore not a property of 6b; where it came from is not shown.
+
+## The K510 judge (on a branch; not used unless the user accepts it)
+
+`scripts/evidence/gate101/k510_judge.py` (its cases: `scripts/evidence/gate101/test_k510_judge.py`) would name one allowed
+red in `K387C`, for part 10a and part 7c's K387 line, only in the shape of K510; the rule is in the script's header. An
+`EBUSY` call stays red: no log line gives its step's begin.
