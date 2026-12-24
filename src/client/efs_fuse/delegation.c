@@ -1440,11 +1440,15 @@ static void run_attr_step(struct pending_attr *p, int stop)
     p->wakes = attr_wakes[p->barrier.ino % DELEG_BUCKETS];
     pthread_mutex_unlock(&mu);
     int rc;
+    t_req = p->req;
+    fuse_kill_watch(); /* K465: a kill during the step ends its RPC waits; an interrupt already sent calls it at once */
     int interrupted = !stop && fuse_req_killed(p->req);
     if (stop || interrupted || efs_wait_now_ms() >= until)
         rc = EFS_ERR_NO_QUORUM;
     else
         rc = metadata_step(&p->barrier, 1, &p->seen, &w, &p->last);
+    (void)fuse_interrupt_end(0);
+    t_req = NULL;
     p->moved = w.seen_ms;
     efs_client_rpc_set_deadline_ms(previous);
     uint64_t rewalk_until = efs_wait_until(&w, NULL);
@@ -1679,9 +1683,9 @@ static void finish_pending_open(struct pending_open *p, int status, int interrup
         if (interrupted)
             rc = -EINTR;
         else if (p->created.ino)
-            rc = fuse_stat_errno_create(status, "delegation", p->ino, p->name);
+            rc = fuse_open_step_errno(status, "delegation", p->ino, p->name);
         else
-            rc = status == EFS_ERR_NOT_FOUND ? -ESTALE : fuse_stat_errno(status);
+            rc = open_gone_errno(status, (efs_ino_t)p->ino);
     }
     if (p->name[0]) {
         ll_finish_create(p->req, &p->fi, &p->created, rc);

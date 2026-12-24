@@ -30,6 +30,19 @@ static void ll_reply_err(fuse_req_t req, int err, const char *call)
 /* K398: a mount of a cluster that no longer exists serves nothing but its own .efs files. */
 #define LL_REPLACED(req, ino) do { if (!virt_kind(ino) && efs_client_other_cluster()) { \
     fuse_reply_err(req, EIO); return; } } while (0)
+/* K465: one request's metadata calls share one end, and a SIGKILL, no other signal, ends their waits. Scoped around
+ * the handler's work: left before the reply, which frees req, and before a parked call is handed on. follow_only: the
+ * RPCs keep the bounds of a caller without a scope. A dying caller never sees the errno, so none is turned into
+ * EINTR. */
+struct ll_request { struct efs_request_end end; struct efs_wait_scope scope; };
+static void ll_request_leave(struct ll_request *q)
+{
+    (void)fuse_interrupt_end(0);
+    efs_wait_scope_leave(&q->scope);
+    efs_request_end_leave(&q->end);
+}
+#define LL_REQUEST(q) struct ll_request q __attribute__((cleanup(ll_request_leave))); efs_request_end_enter(&q.end); \
+    efs_wait_scope_enter(&q.scope, 0); q.scope.follow_only = 1; fuse_kill_watch()
 
 void ll_lookup(fuse_req_t req, fuse_ino_t parent, const char *name)
 {
@@ -41,7 +54,10 @@ void ll_lookup(fuse_req_t req, fuse_ino_t parent, const char *name)
     efs_attr_call_begin(&call);
     t_req = req;
     ll_t0 = stats_now_ms();
-    rc = efs_fuse_lookup_at(parent, name, &e);
+    {
+        LL_REQUEST(q);
+        rc = efs_fuse_lookup_at(parent, name, &e);
+    }
     t_req = NULL;
     if (efs_attr_call_parked(&call))
         return;
@@ -87,7 +103,10 @@ void ll_getattr(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi)
     efs_attr_call_begin(&call);
     t_req = req;
     ll_t0 = stats_now_ms();
-    rc = efs_fuse_getattr_ino(ino, &st, fi);
+    {
+        LL_REQUEST(q);
+        rc = efs_fuse_getattr_ino(ino, &st, fi);
+    }
     t_req = NULL;
     if (efs_attr_call_parked(&call))
         return;
@@ -114,7 +133,10 @@ void ll_setattr_run(fuse_req_t req, fuse_ino_t ino, struct stat *attr,
         if (efs_client_stat_ino((efs_ino_t)ino, &row) == EFS_OK)
             old_size = (off_t)row.size;
     }
-    rc = efs_fuse_setattr_ino(ino, attr, to_set, fi, &st);
+    {
+        LL_REQUEST(q);
+        rc = efs_fuse_setattr_ino(ino, attr, to_set, fi, &st);
+    }
     t_req = NULL;
     if (rc)
         fuse_reply_err(req, -rc);
@@ -143,7 +165,10 @@ void ll_readlink(fuse_req_t req, fuse_ino_t ino)
     int rc;
     t_req = req;
     ll_t0 = stats_now_ms();
-    rc = efs_fuse_readlink_ino(ino, buf, sizeof(buf));
+    {
+        LL_REQUEST(q);
+        rc = efs_fuse_readlink_ino(ino, buf, sizeof(buf));
+    }
     t_req = NULL;
     if (rc)
         fuse_reply_err(req, -rc);
@@ -162,22 +187,25 @@ void ll_mkdir_run(fuse_req_t req, fuse_ino_t parent, const char *name,
     struct deep_callback_sample path_sample = deep_callback_begin(req, name);
     t_req = req;
     ll_t0 = stats_now_ms();
-    uint64_t previous = efs_client_rpc_deadline_ms();
-    uint64_t deadline = stats_now_ms() + 30000;
-    if (previous && previous < deadline) deadline = previous;
-    efs_client_rpc_set_deadline_ms(deadline);
-    rc = efs_fuse_mkdir_at(parent, name, mode, &new_ino, &created);
-    if (rc == 0) {
-        /* CREATE already returned the authoritative committed row. As for
-         * regular CREATE, reply that exact identity and attributes rather
-         * than starting another GETATTR after success. Zero cache timeouts
-         * still require fresh authorization/attributes on later operations. */
-        if (created.ino != new_ino || !efs_mode_is_dir(created.mode))
-            rc = -EIO;
-        else
-            fill_entry_row((fuse_ino_t)new_ino, &e, &created);
+    {
+        LL_REQUEST(q);
+        uint64_t previous = efs_client_rpc_deadline_ms();
+        uint64_t deadline = stats_now_ms() + 30000;
+        if (previous && previous < deadline) deadline = previous;
+        efs_client_rpc_set_deadline_ms(deadline);
+        rc = efs_fuse_mkdir_at(parent, name, mode, &new_ino, &created);
+        if (rc == 0) {
+            /* CREATE already returned the authoritative committed row. As for
+             * regular CREATE, reply that exact identity and attributes rather
+             * than starting another GETATTR after success. Zero cache timeouts
+             * still require fresh authorization/attributes on later operations. */
+            if (created.ino != new_ino || !efs_mode_is_dir(created.mode))
+                rc = -EIO;
+            else
+                fill_entry_row((fuse_ino_t)new_ino, &e, &created);
+        }
+        efs_client_rpc_set_deadline_ms(previous);
     }
-    efs_client_rpc_set_deadline_ms(previous);
     t_req = NULL;
     deep_callback_reply_begin(&path_sample);
     if (rc)
@@ -193,7 +221,13 @@ void ll_unlink_run(fuse_req_t req, fuse_ino_t parent, const char *name)
     int rc;
     t_req = req;
     ll_t0 = stats_now_ms();
-    rc = efs_fuse_unlink_at(parent, name);
+    {
+        LL_REQUEST(q);
+        uint64_t previous = efs_client_rpc_deadline_ms();
+        efs_client_rpc_set_deadline_ms(previous && previous < efs_request_end_ms() ? previous : efs_request_end_ms());
+        rc = efs_fuse_unlink_at(parent, name);
+        efs_client_rpc_set_deadline_ms(previous);
+    }
     t_req = NULL;
     fuse_reply_err(req, rc ? -rc : 0);
 }
@@ -207,12 +241,15 @@ void ll_rmdir_run(fuse_req_t req, fuse_ino_t parent, const char *name)
     ll_t0 = stats_now_ms();
     /* Same namespace callback budget as MKDIR, covering parent reads and
      * same-opid admission retries together. Never extend an inherited bound. */
-    uint64_t previous = efs_client_rpc_deadline_ms();
-    uint64_t deadline = stats_now_ms() + 30000;
-    if (previous && previous < deadline) deadline = previous;
-    efs_client_rpc_set_deadline_ms(deadline);
-    rc = efs_fuse_rmdir_at(parent, name);
-    efs_client_rpc_set_deadline_ms(previous);
+    {
+        LL_REQUEST(q);
+        uint64_t previous = efs_client_rpc_deadline_ms();
+        uint64_t deadline = stats_now_ms() + 30000;
+        if (previous && previous < deadline) deadline = previous;
+        efs_client_rpc_set_deadline_ms(deadline);
+        rc = efs_fuse_rmdir_at(parent, name);
+        efs_client_rpc_set_deadline_ms(previous);
+    }
     t_req = NULL;
     deep_callback_reply_begin(&path_sample);
     fuse_reply_err(req, rc ? -rc : 0);
@@ -228,10 +265,13 @@ void ll_symlink_run(fuse_req_t req, const char *link, fuse_ino_t parent,
     int rc;
     t_req = req;
     ll_t0 = stats_now_ms();
-    rc = efs_fuse_symlink_at(link, parent, name, &new_ino);
-    if (rc == 0)
-        rc = lookup_fill_committed((fuse_ino_t)new_ino, &e, "symlink",
-                                   parent, name);
+    {
+        LL_REQUEST(q);
+        rc = efs_fuse_symlink_at(link, parent, name, &new_ino);
+        if (rc == 0)
+            rc = lookup_fill_committed((fuse_ino_t)new_ino, &e, "symlink",
+                                       parent, name);
+    }
     t_req = NULL;
     if (rc)
         fuse_reply_err(req, -rc);
@@ -248,7 +288,10 @@ void ll_rename_run(fuse_req_t req, fuse_ino_t parent, const char *name,
     efs_ino_t src_ino = 0;
     t_req = req;
     ll_t0 = stats_now_ms();
-    rc = efs_fuse_rename_at(parent, name, newparent, newname, flags, &src_ino);
+    {
+        LL_REQUEST(q);
+        rc = efs_fuse_rename_at(parent, name, newparent, newname, flags, &src_ino);
+    }
     t_req = NULL;
     (void)src_ino;
     fuse_reply_err(req, rc ? -rc : 0);
@@ -262,9 +305,15 @@ void ll_link_run(fuse_req_t req, fuse_ino_t ino, fuse_ino_t newparent,
     int rc;
     t_req = req;
     ll_t0 = stats_now_ms();
-    rc = efs_fuse_link_at(ino, newparent, newname);
-    if (rc == 0)
-        rc = lookup_fill_committed(ino, &e, "link", newparent, newname);
+    {
+        LL_REQUEST(q);
+        uint64_t previous = efs_client_rpc_deadline_ms();
+        efs_client_rpc_set_deadline_ms(previous && previous < efs_request_end_ms() ? previous : efs_request_end_ms());
+        rc = efs_fuse_link_at(ino, newparent, newname);
+        if (rc == 0)
+            rc = lookup_fill_committed(ino, &e, "link", newparent, newname);
+        efs_client_rpc_set_deadline_ms(previous);
+    }
     t_req = NULL;
     if (rc)
         fuse_reply_err(req, -rc);
@@ -280,7 +329,10 @@ void ll_open_run(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi)
     ll_t0 = stats_now_ms();
     struct open_call call = {.req = req};
     efs_open_call_begin(&call);
-    rc = efs_fuse_open_ino(ino, fi);
+    {
+        LL_REQUEST(q);
+        rc = efs_fuse_open_ino(ino, fi);
+    }
     t_req = NULL;
     if (efs_open_call_parked(&call, ino, NULL, fi, NULL))
         return;
@@ -598,7 +650,11 @@ void ll_opendir(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi)
     }
     {
         struct efs_inode row;
-        int rc = efs_client_stat_ino((efs_ino_t)ino, &row);
+        int rc;
+        {
+            LL_REQUEST(q);
+            rc = efs_client_stat_ino((efs_ino_t)ino, &row);
+        }
         t_req = NULL;
         if (rc != EFS_OK) {
             fuse_reply_err(req, -fuse_stat_errno(rc));
@@ -652,7 +708,10 @@ void ll_readdir(fuse_req_t req, fuse_ino_t ino, size_t size, off_t off,
         return;
     }
     if (!dh->listed) {
-        rc = dirh_fill(dh, ino);
+        {
+            LL_REQUEST(q);
+            rc = dirh_fill(dh, ino);
+        }
         if (rc != 0) {
             t_req = NULL;
             fuse_reply_err(req, -rc);
@@ -719,7 +778,10 @@ void ll_statfs(fuse_req_t req, fuse_ino_t ino)
     (void)ino;
     t_req = req;
     ll_t0 = stats_now_ms();
-    rc = efs_fuse_statfs(NULL, &stbuf);
+    {
+        LL_REQUEST(q);
+        rc = efs_fuse_statfs(NULL, &stbuf);
+    }
     t_req = NULL;
     if (rc)
         fuse_reply_err(req, -rc);
@@ -734,7 +796,10 @@ void ll_access(fuse_req_t req, fuse_ino_t ino, int mask)
     struct deep_callback_sample path_sample = deep_callback_begin(req, NULL);
     t_req = req;
     ll_t0 = stats_now_ms();
-    rc = efs_fuse_access_ino(ino, mask);
+    {
+        LL_REQUEST(q);
+        rc = efs_fuse_access_ino(ino, mask);
+    }
     t_req = NULL;
     deep_callback_reply_begin(&path_sample);
     fuse_reply_err(req, rc ? -rc : 0);
@@ -759,6 +824,7 @@ void ll_mknod_run(fuse_req_t req, fuse_ino_t parent, const char *name,
     if (!S_ISREG(mode))
         rc = -EPERM;
     else {
+        LL_REQUEST(q);
         rc = efs_fuse_create_at(parent, name, mode, NULL, &new_ino, NULL);
         if (rc == 0)
             rc = lookup_fill_committed((fuse_ino_t)new_ino, &e, "mknod",
@@ -780,7 +846,11 @@ void ll_create_run(fuse_req_t req, fuse_ino_t parent, const char *name,
     struct open_call call = {.req = req};
     efs_open_call_begin(&call);
     struct efs_inode created = {0};
-    int rc = efs_fuse_create_at(parent, name, mode, fi, NULL, &created);
+    int rc;
+    {
+        LL_REQUEST(q);
+        rc = efs_fuse_create_at(parent, name, mode, fi, NULL, &created);
+    }
     t_req = NULL;
     if (efs_open_call_parked(&call, parent, name, fi, &created)) {
         return;
@@ -844,7 +914,13 @@ void ll_setlk(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi,
     int rc;
     t_req = req;
     ll_t0 = stats_now_ms();
-    rc = efs_fuse_setlk_ino(ino, fi, lock, sleep);
+    if (!sleep || lock->l_type == F_UNLCK) {
+        /* K518: a non-blocking lock or an unlock waits for an operation number as the request does (its end); F_SETLKW
+         * keeps its own wait */
+        LL_REQUEST(q);
+        rc = efs_fuse_setlk_ino(ino, fi, lock, sleep);
+    } else
+        rc = efs_fuse_setlk_ino(ino, fi, lock, sleep);
     t_req = NULL;
     fuse_reply_err(req, rc ? -rc : 0);
 }
@@ -918,12 +994,15 @@ void ll_setxattr_run(fuse_req_t req, fuse_ino_t ino, const char *name,
             rc = -EINVAL;
     }
     if (rc == 0) {
-        rc = efs_client_rpc_xattr(g_client.export_id, (efs_ino_t)ino,
-                                  EFS_XATTR_SET, (uint32_t)flags, name,
-                                  (uint16_t)strlen(name), value, (uint32_t)size,
-                                  NULL, NULL);
-        if (rc)
-            rc = efs_rc_to_errno(rc);
+        {
+            LL_REQUEST(q);
+            rc = efs_client_rpc_xattr(g_client.export_id, (efs_ino_t)ino,
+                                      EFS_XATTR_SET, (uint32_t)flags, name,
+                                      (uint16_t)strlen(name), value, (uint32_t)size,
+                                      NULL, NULL);
+            if (rc)
+                rc = efs_rc_to_errno(rc);
+        }
     }
     t_req = NULL;
     fuse_reply_err(req, rc ? -rc : 0);
@@ -943,11 +1022,14 @@ void ll_getxattr(fuse_req_t req, fuse_ino_t ino, const char *name,
     if (rc == 0 && virt_kind(ino))
         rc = -EOPNOTSUPP;
     if (rc == 0) {
-        rc = efs_client_rpc_xattr(g_client.export_id, (efs_ino_t)ino,
-                                  EFS_XATTR_GET, 0, name,
-                                  (uint16_t)strlen(name), NULL, 0, buf, &n);
-        if (rc)
-            rc = efs_rc_to_errno(rc);
+        {
+            LL_REQUEST(q);
+            rc = efs_client_rpc_xattr(g_client.export_id, (efs_ino_t)ino,
+                                      EFS_XATTR_GET, 0, name,
+                                      (uint16_t)strlen(name), NULL, 0, buf, &n);
+            if (rc)
+                rc = efs_rc_to_errno(rc);
+        }
     }
     t_req = NULL;
     if (rc)
@@ -972,10 +1054,13 @@ void ll_listxattr(fuse_req_t req, fuse_ino_t ino, size_t size)
     if (virt_kind(ino))
         rc = -EOPNOTSUPP;
     if (rc == 0) {
-        rc = efs_client_rpc_xattr(g_client.export_id, (efs_ino_t)ino,
-                                  EFS_XATTR_LIST, 0, NULL, 0, NULL, 0, buf, &n);
-        if (rc)
-            rc = efs_rc_to_errno(rc);
+        {
+            LL_REQUEST(q);
+            rc = efs_client_rpc_xattr(g_client.export_id, (efs_ino_t)ino,
+                                      EFS_XATTR_LIST, 0, NULL, 0, NULL, 0, buf, &n);
+            if (rc)
+                rc = efs_rc_to_errno(rc);
+        }
     }
     t_req = NULL;
     if (rc)
@@ -999,11 +1084,14 @@ void ll_removexattr_run(fuse_req_t req, fuse_ino_t ino, const char *name)
     if (rc == 0 && virt_kind(ino))
         rc = -EOPNOTSUPP;
     if (rc == 0) {
-        rc = efs_client_rpc_xattr(g_client.export_id, (efs_ino_t)ino,
-                                  EFS_XATTR_REMOVE, 0, name,
-                                  (uint16_t)strlen(name), NULL, 0, NULL, NULL);
-        if (rc)
-            rc = efs_rc_to_errno(rc);
+        {
+            LL_REQUEST(q);
+            rc = efs_client_rpc_xattr(g_client.export_id, (efs_ino_t)ino,
+                                      EFS_XATTR_REMOVE, 0, name,
+                                      (uint16_t)strlen(name), NULL, 0, NULL, NULL);
+            if (rc)
+                rc = efs_rc_to_errno(rc);
+        }
     }
     t_req = NULL;
     fuse_reply_err(req, rc ? -rc : 0);
