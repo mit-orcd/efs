@@ -8,6 +8,7 @@ approximate (counts and version numbers most of all). OUTDIR/r.json also has, pe
 conflict and the src/include functions both change."""
 import subprocess, re, json, collections, sys, tempfile, atexit
 HEADS, DEV, S = sys.argv[1:4]
+import os; os.makedirs(S, exist_ok=True)
 W = tempfile.mkdtemp(prefix='efs-land-') + '/wt'
 subprocess.run(['git', 'worktree', 'add', '-q', '--detach', W, DEV], check=True)
 atexit.register(lambda: subprocess.run(['git', 'worktree', 'remove', '--force', W]))
@@ -106,7 +107,8 @@ for name in N:
             try: t=open(W+'/'+f,errors='replace').read()
             except OSError: nums[f]=False; continue
             hs=re.findall(r'^<<<<<<<[^\n]*\n(.*?)^=======\n(.*?)^>>>>>>>',t,re.M|re.S)
-            strip=lambda x: re.sub(r'\d+','#',re.sub(r'/\*.*?(\*/|$)|#.*$','',x,flags=re.M)).split()
+            com=r'/\*.*?(\*/|$)|^\s*\*.*$' + ('' if f.endswith(('.c','.h')) else r'|#.*$')   # '#' starts a #define in C
+            strip=lambda x: re.sub(r'\d+','N',re.sub(com,'',x,flags=re.M)).split()
             nums[f]=bool(hs) and all(strip(a)==strip(b) for a,b in hs)
         g('merge','--abort')
         r=g('merge','--no-ff','--no-edit','-X','theirs',info[name]['sha'],ok=False)
@@ -119,3 +121,48 @@ for name in N:
     chain.append(dict(n=name,conf=c,nums=[f for f in c if nums.get(f)],lists=L,proto=P))
     print(name,'proto',P,'lists',L,' '.join(f"{'num' if nums.get(f) else kind(f)}:{f}" for f in c))
 json.dump(dict(info=info,pairs=pairs,chain=chain,head=g('rev-parse','HEAD').stdout.strip()),open(S+'/r.json','w'),indent=1)
+
+# Reports the page quotes: pairs by group, sanitizer sums, the entries that reach read.c's two log lines.
+GROUPS={1:'K515 K515hook',2:'D173 C1b',3:'K506 K469 K507 K506cell',4:'K265 K505 K401',5:'K378b',6:'K517+K510 K509',
+        7:'K480 K535+K537',8:'K536 K489',9:'port-log port-fuse port-rdma'}
+of={n:k for k,v in GROUPS.items() for n in v.split()}
+def code(f): return bool(re.match(r'(src|include)/',f)) and not f.endswith(('settings.h','README.md'))
+print('--- code conflicts between groups')
+gc=collections.defaultdict(set)
+for p in pairs:
+    a,b=of.get(p['a']),of.get(p['b'])
+    if a and b and a!=b:
+        for f in p['conf']:
+            if code(f): gc[tuple(sorted((a,b)))].add(f)
+for k in sorted(gc): print(k, ' '.join(sorted(gc[k])))
+print('--- heads with code conflicts against devel alone')
+for n in N:
+    if info[n]['solo']: print(n, ' '.join(info[n]['solo'])[:300])
+def names(t,m):
+    s=show(t,'tests/sanitizer_check.sh'); i=s.index(f'default_list_{m}()'); j=s.index('\nLEOF',i)
+    return {l.split('|')[0]:l.split('|',1)[1] for l in s[i:j].split("LEOF'\n",1)[1].split('\n') if l and not l.startswith('#') and '|' in l}
+dl={m:names(DEV,m) for m in ('asan','tsan')}
+union={m:set() for m in dl}
+for n in N:
+    if n not in of: continue
+    mb=g('merge-base',DEV,info[n]['sha']).stdout.split()[0]
+    for m in dl:
+        add=set(names(info[n]['sha'],m))-set(names(mb,m))-set(dl[m])
+        union[m]|=add
+        if add: print('adds',n,m,sorted(add))
+print('sum after the named items', {m:len(dl[m])+len(union[m]) for m in dl})
+slicers=[l.split(':',1)[1] for l in g('grep','-lE','efs_client_fetch_published_chunk_obs|fetch_published_once',DEV,'--','tests/*.py').stdout.split()]
+mk=show(DEV,'Makefile')
+for m in dl:
+    a=[n for n,c in dl[m].items() if any(t in c for t in slicers)]
+    b=[]
+    for n,c in dl[m].items():
+        w=[x for x in c.split() if x.startswith(('tests/','scripts/'))]
+        if not w or n in a: continue
+        src=show(DEV,w[0]) or show(DEV,w[0]+'.c')
+        if w[0].endswith('.py'):
+            if re.search(r"src/client/read\.c|libefs\.a|['\"]efs-fuse['\"]|k33_daemons",src): b.append(n)
+        else:
+            rule=re.search(r'^'+re.escape(w[0])+r':(.*(?:\\\n.*)*)\n((?:\t.*\n)*)',mk,re.M)
+            if rule and re.search(r'read\.c|read\.o|libefs|CLIENT_OBJS|LIB_OBJS',rule[0]): b.append(n)
+    print(m,'slice:',len(a),a,'| by text match, link or mount read.c:',len(b))

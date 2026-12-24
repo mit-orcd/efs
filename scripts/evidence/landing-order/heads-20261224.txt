@@ -16,6 +16,7 @@ K480 claude/k480-conn-limit 9419870201
 K480units test/k480-red-units-20261223 f4eaa2d93f
 K535+K537 claude/k537-stop-path 79288a9a54
 K536 claude/k536-call-end 6c9d95c584
+K489 claude/k489-on-join 296f0a4e1d
 port-log claude/cut-read-log-race 51c67e0e1d
 port-fuse claude/cut-libfuse-bounded 432fb93f00
 port-rdma claude/cut-r2-rdma-cells 9ccc121ff8

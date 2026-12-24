@@ -101,7 +101,7 @@ not in the running list.
 | `claude/scratch-k470-k520` | `9b1776eb51` | K470, K520 | a scratch merge | obsolete, because it only merges fix-k520 into the K470 work, both kept elsewhere |
 | `claude/scratch-landing-k520` | `345e32aa2d` | K520 | a scratch merge | obsolete, because coord/k520-land carries K520 |
 | `claude/scratch-pair-k508` | `440591327b` | K508 | a scratch pairing | obsolete, because the commit says not for landing; git cherry finds nothing new |
-| `claude/store-durability-asan` (wt) | `eaea51f601` | K506 | comment lines, and a free() of its own buffer | all on devel, in another form (597da54cfd lists the test, devel's test allocates the longer length). Devel's form has no free(); whether LeakSanitizer reports that was not checked |
+| `claude/store-durability-asan` (wt) | `eaea51f601` | K506 | comment lines | all on devel, in another form (597da54cfd lists the test, devel's test allocates the longer length). Devel's form frees its buffer too |
 | `claude/test-k234-09a2e6` | `603e003eff` | K234, K474 | netem driver test_k234_net.py, k474_pwrite.py, page parts | still useful: two drivers devel does not have; rows refer to them |
 | `claude/test-k421-red` | `0943064080` | K421, K395 | red unit test_k421_crossed_hints.py | still useful: the unit for OPEN K421 |
 | `test/k156-coord-refusal` (wt) | `82610884da` | K156 | a sliced coordinator unit | still useful: a unit devel does not have; row VERIFIED |

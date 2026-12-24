@@ -4,22 +4,26 @@ Read and merge only: nothing was compiled or run, and no branch was changed. Dev
 ASan 182, TSan 175). Run it again after the cut; several heads are still moving.
 
 ```sh
-python3 scripts/evidence/landing-order/rehearse.py scripts/evidence/landing-order/heads-20261224.txt c2c994fb58 /tmp/out
+python3 scripts/evidence/landing-order/rehearse.py scripts/evidence/landing-order/heads-20261224.txt c2c994fb58 /tmp/landing
 ```
 
 Merges run in a throwaway worktree. A step with a conflict is redone with `-X theirs`, so later steps are
 approximate, most of all counts and protocol numbers. The pair tests (every head against every other) do not
-depend on order.
+depend on order. The script prints every table and count on this page; function names come from a line
+heuristic.
 
 ## Before the first merge
 
-1. **Protocol numbers.** Mike's order lands D173 (29) before C1b (28); K506 has 30. The number after C1b's landing
-   would go down. Proposed: C1b takes a number above 29 and K506 one above that. Decision for the tech lead.
+1. **Protocol numbers.** D173 has 29, C1b 28, K506 30. Landed as one joined head (group 2 below), D173 and C1b
+   declare 29, C1b's `GET_CHUNK` change is part of 29, and K506 keeps 30. Only if they land apart, in Mike's order,
+   would C1b need a new number above 29 (and K506 one above that). **K507 cannot land before K506:** it grows the
+   wire struct `efs_raft_group_status` and still declares 27; its 30 comes from K506.
 2. **K517 carries K510 and K478.** `fix-k510` is wholly inside `fix-k517-2`, so they land together and K509 cannot
    sit between them. K401's head contains K265; K537's contains K535.
 3. **No head holds K506, K469 and K507 together**: each lacks a commit of another. Merge all three as one group.
-4. **K489 has no landable code** (its row calls `k489-on-join` a trial that does not land; left out). **K521 has no
-   branch.** K520 is on devel already.
+4. **K489 is a stand-in.** It moved to 1.2 (D202) and its row does not have a head to land; `k489-on-join`
+   `296f0a4e1d` (which contains `k489-queue-expiry`) is merged here to show what it touches. **K521 has no branch.**
+   K520 is on devel already.
 
 ## Heads
 
@@ -45,11 +49,11 @@ depend on order.
 | K534/517unit | `unit-k534-k517` | `a09936e248` | K506store | `store-durability-asan` | `eaea51f601` |
 
 Branches without a prefix are `claude/*`. A session was still working on C1b, K480, K536, K537 and K527: their
-heads are those of 00:40.
+heads are those of 00:40 (K489 is in the pinned list too).
 
 ## Merging in Mike's order
 
-"num" is a conflict where the two sides differ only in numbers or comments (protocol literals in tests and scripts,
+"num" is a conflict where the two sides differ only in numbers or comment text (protocol literals in tests and scripts,
 generated counts in settings and diagnostics). "Lists" is `sanitizer_check.sh`, `sanitizer_run.py`, `budgets.tsv`.
 
 | Step | Real code | Tests, lists, Makefile | num / docs |
@@ -57,8 +61,8 @@ generated counts in settings and diagnostics). "Lists" is `sanitizer_check.sh`, 
 | K515 | none | none | none |
 | K515 hook | none | none | 2 |
 | D173 | none | none | 2 |
-| C1b | `protocol.h` (the number), `efsd.c` (shutdown table) | `test_shutdown_bounded.py` | 26 |
-| K506 | `protocol.h`, `efs_mgmt.c`, `raft_host.c` | none | 28 |
+| C1b | `efsd.c` (shutdown table) | `test_shutdown_bounded.py` | the version number in `protocol.h` and the literals |
+| K506 | `common.h` (two new error codes, -37 and -38: keep both), `protocol.h`, `efs_mgmt.c`, `raft_host.c` | none | the version literals |
 | K469, K507 | none | none | none |
 | K506 resend cell | none | Makefile, `budgets.tsv`, `test_k506_resend_cell.py` | 2 |
 | K265 | none | none | none |
@@ -71,12 +75,15 @@ generated counts in settings and diagnostics). "Lists" is `sanitizer_check.sh`, 
 | K480 units | none | four `test_k480_*.py`, which `k480-conn-limit` also adds: compare, then drop one | none |
 | K535+K537 | none | none | none |
 | K536 | `write.c` `put_fragments_parallel_once`, `_run` (with K509) | none | 1 |
+| K489 (stand-in) | `write.c` (with K509, K536) | `test_put_reply_deadline.py`, `test_put_retry_budget.py` | none |
 | three ports | none | none | none |
 
 Sanitizer lists after the named items: **ASan 188, TSan 181** (C1b +1/+1, K401 +1/+1, K378 b +2/+2, K517 +2/+2).
-K473 would add its own if it lands first. Set `EXPECTED` from the list length after each landing: two branches
-that both write 183 merge clean and are wrong. At the end of the rehearsal `gen_settings --check`, the recipe test
-and the env inventory fail, as expected after `-X theirs`; run all three on every real landing.
+That is devel plus the entries each branch adds; the rehearsal's own list ends lower because `-X theirs` drops
+lines. K473 would add its own if it lands first. Set `EXPECTED` from the list length after each landing: two branches
+that both write 183 merge clean and are wrong. On the rehearsal's final tree of the named items
+`gen_settings --check`, the recipe test and the env inventory fail; whether only `-X theirs` causes that was not
+separated. Run all three on every real landing.
 
 ## Clean merges that change the same function or structure
 
@@ -103,7 +110,7 @@ head with a freshly formatted cluster. Only the extra part differs.
 |---|---|---|---|
 | 1 | K515 + its hook | the hook is how K515 is measured | silent-follower traffic (`d173-mute/rate.py`) |
 | 2 | D173 + C1b | one number decision, one pass over the version literals in about 25 files; shared `efsd.c`, `handler.c`, `cmd_status` | POSIX suites, C1b damaged-copy cells and RDMA run, D173 metadata-only cells |
-| 3 | K506, K469, K507, resend cell | one protocol number and status layout | damaged-store and lost-reply cells |
+| 3 | K506, K469, K507, resend cell | one protocol number and status layout | damaged-store and lost-reply cells. K469 is a design and a red unit, no fix: keep the unit out of the recipe |
 | 4 | K265, K505, K401 | all client and drive speed, one held physical host | speed cells of each, every byte checked |
 | 5 | K378 b | shares `dg_one` with group 2 | full-member rebuild cells |
 | 6 | K517+K510+K478, K509 | the errno of a failed call, the slow member | errno cells on a mount, slow and stopped member cells |
@@ -111,7 +118,20 @@ head with a freshly formatted cluster. Only the extra part differs.
 | 8 | K536 | rewrites the same PUT loop as K509: rebase on group 6 | the one-clock cells; K489's frozen member |
 | 9 | the three ports | nothing; small | TSan entries of `read.c`, libfuse build on Linux, one-host RDMA cell |
 
-Groups 1, 4, 7 and 9 share no conflicting code with each other. Group 3 after 2, group 6 before 8.
+Code conflicts between groups (pair tests, settings counts and READMEs left out):
+
+| Groups | Files | So |
+|---|---|---|
+| 2 and 3 | `common.h`, `protocol.h`, `efs_mgmt.c` (`cmd_raft_status`), `raft_host.c` (status and snapshot import), with D173 | 3 after 2 |
+| 2 and 4 | `store.c` `read_fragment_verified` (C1b, K505) | 4 after 2 |
+| 2 and 7 | `efsd.c` (D173, K480) | 7 after 2 |
+| 3 and 7 | `efs_mgmt.c` (K506, K480) | 7 after 3 |
+| 6 and 8 | `write.c` PUT loop (K509 with K536, and K489) | 8 rebased on 6 |
+
+Also 8 after 2 (`get_fragment_run`, clean merge, above). No conflict among groups 1, 4, 7 and 9.
+
+These conflict with devel by themselves, whatever the order: K515 hook and K506 resend cell (settings counts),
+K509 (two tests), K461 (`raft.c`), K388, K501 upload-wait; several others only in `sanitizer_run.py`.
 
 **`read.c` entries for the read-log port:** 12 ASan and 13 TSan entries slice the two functions (`put_window_callers_*`,
 `k274_lazy_load`, `k274_skip_flush_read`, `k171_unit_gate`; TSan also `k485_row_floor`). Entries that link or mount
@@ -126,6 +146,6 @@ Groups 1, 4, 7 and 9 share no conflicting code with each other. Group 3 after 2,
 | K412 | conflicts with K517 in `efs_fuse_truncate_ino`: rebase after group 6 |
 | K501 upload-wait | conflicts in `write.c` and four tests: a 1.2 starting point, not a merge |
 | K388 design, K388 cell | 1,000 commits and protocol 26 behind; `protocol.h`, `ll_run.c`, `main.c`, ~25 tests: port, do not merge |
-| K481, K465, K469-red, K529, K527 pair | red units or cells: land each with its fix (K465 with group 6, K469-red is already inside group 3) |
+| K481, K465, K469-red, K529, K527 pair | red units or cells: each waits for its fix (K465 with group 6; K469-red is the unit already in `k469-image-sum`) |
 | K534, K534/K517 unit | tests only; after group 6, drop the unit's copy of `test_k517_reply_errno.py` |
-| `store-durability-asan` | on devel in another form (below) |
+| `store-durability-asan` | on devel in another form (its row in [the branch table](unmerged-branches-20261224.md) is corrected) |
