@@ -755,3 +755,7 @@ do not show in its run directory (after the cut).
   same script, trees and command lines, output on `/data1`: PASS 10, FAIL 0, NOTRUN 0. Both halves: efsd ff8bde45caf18ba7, efs-fuse
   49d964feca375841, efs-mgmt 9604ed7e12a88d63; both trees match the commit. No RESULT line exists for it. fable accepts it
   for the landing; at H the part runs whole. H waits until the scratch accepts files, `send-src` of H and the dry start have worked.
+- **K.** Part 4's trial at f316eb243f2d (node9900 alone, `p4/171330`, 79 min): "qualify: PASS", `COUNT scripts/qualify.py: gates selected
+  28, passed 28, failed 0, NOTRUN 0`, build ids and tree match the commit. The part itself wrote no RESULT line: its copy of the results to
+  the ORCD scratch ended with "Disk quota exceeded", and its count reads that copy. The count above is the part's own
+  function (`gate_count_qualify` from its `run.sh`), run on the originals in `/data1/efs/runs/gp4-f316eb-171330/q3t/o`, whose `SHA256SUMS` hold.
