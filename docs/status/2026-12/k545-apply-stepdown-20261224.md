@@ -133,6 +133,10 @@ Before: only the 3/4-backlog exit, which light load never reaches, so the group'
 
 Only `EIO` (and, after an `EIO`, any refusal until a success): one election timeout, **500 ms** at the default, instead of the next leader message (50 ms). Every other code, `ENOMEM` included, is retried on the next message as before.
 
+## Joined with K507
+
+`claude/k545-k507-joined-scratch` (this branch merged with `claude/k507-devel` `226d5aa1ba`, clean; merged nowhere). Mac, no sanitizer: a real raft follower whose apply reads a real store through a failing `pread`, heartbeats in real time: a 100 ms error ends applied with no halt (2 attempts, 0.7 s); a lasting one halts at the 4th attempt after 2.1 s. `test_k507_apply_time` and the whole `test_raft` pass there.
+
 ## Not covered
 
 - The fault build's `host_apply` returns `EFS_ERR_IO` on purpose (a held group, `EFS_FAULT_TXN_APPLY_FILE`): with this change a leader in such a cell steps down and the member refuses reads. Those cells need a run.
