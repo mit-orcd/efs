@@ -7,12 +7,17 @@ mount W writes the whole chunk 1 and fsync()s. A member that leads no group is s
 ('2'). One ballast file inside n2's store fills its disk down to the write floor. A gets SIGTERM; DELAY seconds later
 the stopped member gets SIGCONT. A fresh mount reads f: zero bytes in chunk 1 are wrong.
 
-State reached: A logs force-discard of f chunk 1 and, after it, keep-putfail (no fix) or stop-refused (the fix) of the
-same chunk: the older upload failed after the discard. Each DELAY is one try. The last line counts tries, reached and
+State reached (fixed before the run of Dec 23 on ecda824293): the older upload of f chunk 1 is out when A logs
+force-discard of it, no put-record of the chunk follows for it (the next such line, if any, is keep-putfail), and A logs
+0 put tickets outstanding at unmount. A try that does not meet this is NOTRUN, not a pass. Right file: chunk 0 as A
+fsync()ed it, chunk 1 the accepted '1' bytes below the cut and B's from the cut on (1*B*), no zeros.
+Each DELAY is one try. The last line counts tries, reached and
 wrong. A try whose write() fails before the SIGTERM (no quorum) is not counted as reached: neither pass nor fail,
 though zeros in it still count as wrong. Exit 1 when any try is wrong, 77 (NOTRUN) when none reached the state or a wait timed out, 0 otherwise. K508_ROOM=stop|delete|before; K508_AFTER=s: with delete, the ballast goes s after the line. usage: plain_full_disk.py BUILD RUN HOST DELAY...   (no EFS_FAULT_* in the environment)
 Creates /data1/efs/{runs,mounts}/RUN and /data2/efs/k443/RUN; removes only the ballast."""
+import errno
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -80,10 +85,10 @@ try:
         st.mkdir()
         join = [ep, str(st)] if i == 0 else ['--join', eps[0], '--listen', ep, str(st)]
         if i == 0 and b'--init-cluster' in (build / 'efsd').read_bytes():  # K498: the one-time first start
-            subprocess.run([str(build / 'efsd'), '--init-cluster', *join, '--quota', '1G', '--writers', '2',
+            subprocess.run([str(build / 'efsd'), '--init-cluster', *join, '--quota', '256M', '--writers', '2',
                             '--discovery-port', '0'], env=env, check=True, timeout=120, stdout=open(top / 'init.log', 'w'),
                            stderr=subprocess.STDOUT)
-        members.append(spawn([str(build / 'efsd'), *join, '--quota', '1G', '--writers', '2',
+        members.append(spawn([str(build / 'efsd'), *join, '--quota', '256M', '--writers', '2',
                               '--discovery-port', '0'], f'n{i + 1}.log'))
     until(lambda: 'voters=0x7' in raft(eps[0]) and all(sum(f'group {g} hosted=1 role=LEADER' in raft(ep) for ep in eps) == 1
                                                     for g in (0, 2)), 120, 'voter set and leaders')
@@ -154,17 +159,26 @@ try:
             step(f'SIGCONT n{s + 1}')
         rc = a.wait(timeout=240)
         took = time.time() - t0
+        closed = []  # close() of x, then f: 0 or the errno name (A has exited: the mount is gone)
         for h in (x, f):
             try:
                 os.close(h)
-            except OSError:
-                pass
+                closed.append(0)
+            except OSError as e:
+                closed.append(errno.errorcode.get(e.errno, e.errno))
         ballast.unlink(missing_ok=True)
         log = (top / f'a{t}.log').read_text(errors='replace')
         lines = log.splitlines()
         disc = next((i for i, ln in enumerate(lines) if f'force-discard ino={ino} ci=1 ' in ln), None)
         failed = (f'ino={ino} ci=1 keep-putfail', f'ino={ino} ci=1 stop-refused')
-        state = disc is not None and any(k in ln for ln in lines[disc:] for k in failed)
+        state = False
+        if disc is not None:
+            n = lambda what: sum(f'ino={ino} ci=1 {what}' in ln for ln in lines[:disc])
+            out = n('snap-copy') - n('put-record') - n('keep-putfail')
+            after = next((ln for ln in lines[disc:] if f'ino={ino} ci=1 put-record' in ln
+                          or f'ino={ino} ci=1 keep-putfail' in ln), '')
+            tickets = any('put tickets outstanding at unmount: 0 ' in ln for ln in lines[disc:])
+            state = out > 0 and 'put-record' not in after and tickets
         for ln in lines:
             if any(k in ln for k in (*failed, 'force-discard ino=', 'put-full-verdict')):
                 print('  ', ln[:170], flush=True)
@@ -174,13 +188,13 @@ try:
         part = data[CS:2 * CS]
         got = {chr(c) if c else '0': part.count(c) for c in set(part)}
         print(f'try={t} delay={delay} stopped=n{s + 1} leaders={sorted(i + 1 for i in leaders)} '
-              f'pwrite={first},{bn},{r1},{r2},{r3} exit={rc} took_s={took:.1f} discarded={disc is not None} '
+              f'pwrite={first},{bn},{r1},{r2},{r3} close={closed} exit={rc} took_s={took:.1f} discarded={disc is not None} '
               f'state={state} size={len(data)} got={got}', flush=True)
         counted = r3 is not None
         uncounted += not counted
         state = state and counted
         reached += state
-        if part.count(0) or len(data) != 2 * CS:
+        if len(data) != 2 * CS or data[:CS] != b'o' * CS or not re.fullmatch(rb'1*B*', part):
             wrong += 1
             print(f'WRONG try={t}; store kept', flush=True)
 finally:
