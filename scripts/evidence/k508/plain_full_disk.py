@@ -79,7 +79,11 @@ try:
     for i, (ep, st) in enumerate(zip(eps, stores)):
         st.mkdir()
         join = [ep, str(st)] if i == 0 else ['--join', eps[0], '--listen', ep, str(st)]
-        members.append(spawn([str(build / 'efsd'), *join, '--quota', '2G', '--writers', '2',
+        if i == 0 and b'--init-cluster' in (build / 'efsd').read_bytes():  # K498: the one-time first start
+            subprocess.run([str(build / 'efsd'), '--init-cluster', *join, '--quota', '1G', '--writers', '2',
+                            '--discovery-port', '0'], env=env, check=True, timeout=120, stdout=open(top / 'init.log', 'w'),
+                           stderr=subprocess.STDOUT)
+        members.append(spawn([str(build / 'efsd'), *join, '--quota', '1G', '--writers', '2',
                               '--discovery-port', '0'], f'n{i + 1}.log'))
     until(lambda: 'voters=0x7' in raft(eps[0]) and all(sum(f'group {g} hosted=1 role=LEADER' in raft(ep) for ep in eps) == 1
                                                     for g in (0, 2)), 120, 'voter set and leaders')
