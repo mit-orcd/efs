@@ -323,8 +323,8 @@ enum efs_msg_type {
     EFS_MSG_KV_DIGEST_REPLY = 250,
     /* K546: does this voter's store hold the inode row, after its own
      * ReadIndex? Request efs_msg_inode_row_read, reply ..._reply. */
-    EFS_MSG_INODE_ROW_READ = 251,
-    EFS_MSG_INODE_ROW_READ_REPLY = 252,
+    EFS_MSG_INODE_ROWS_READ = 252,       /* 251 is D173's */
+    EFS_MSG_INODE_ROWS_READ_REPLY = 253,
 };
 #define EFS_KV_DIGEST_KINDS 64u
 #define EFS_KV_DIGEST_KEYS 48u
@@ -497,7 +497,7 @@ struct efs_msg_pack_compact_reply {
  * 26 = fragment checksums are 8 bytes (K363); retained abandon, 185/186 (K372); shared with times-fix and K398;
  * 27 = the raft status carries young, log_floor, match_age and image (K475); the declaration and its reply carry the
  * cluster's identity (K398). */
-#define EFS_PROTOCOL_VERSION 27u /* K475; the number is shared with K398 */
+#define EFS_PROTOCOL_VERSION 28u /* 1.0.2: K546; the number is shared by the 1.0.2 changes */
 /* features bit: the declaring end is a daemon (peer_pool.c); a client declares 0. */
 #define EFS_HELLO_F_SERVER 1ull
 /* K398: an operator's tool (efs-mgmt, the harnesses): served with cluster 0. Not authentication. */
@@ -596,8 +596,12 @@ struct efs_msg_segment_put_reply { int32_t rc; };
 struct efs_msg_pack_object_read { uint32_t group, reserved; uint64_t id, generation; };
 /* rc: EFS_OK (the row is there), EFS_ERR_NOT_FOUND (absent after the
  * ReadIndex, no pending intent), anything else is no answer. */
-struct efs_msg_inode_row_read { uint64_t ino; };
-struct efs_msg_inode_row_read_reply { uint64_t ino; int32_t rc; uint32_t reserved; };
+#define EFS_INODE_ROWS_MAX 1024u
+#define EFS_INODE_ROW_ABSENT 0u
+#define EFS_INODE_ROW_PRESENT 1u
+#define EFS_INODE_ROW_UNKNOWN 2u
+struct efs_msg_inode_rows_read { uint32_t group, count; uint64_t ino[EFS_INODE_ROWS_MAX]; };
+struct efs_msg_inode_rows_read_reply { int32_t rc; uint32_t group, count; uint8_t row[EFS_INODE_ROWS_MAX]; };
 /* rc: EFS_OK (object[0..len) is the encoded object), EFS_ERR_NOT_FOUND
  * (absent after the ReadIndex: proven gone), anything else refuses. */
 /* degraded (K37): the segment's degraded-mark mask at the same read

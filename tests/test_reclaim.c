@@ -127,6 +127,8 @@ int server_raft_host_inode_reaped(efs_ino_t ino,int *dead)
     for(int i=0;i<ndead;i++) if(dead_set[i]==ino) *dead=1;
     return EFS_OK;
 }
+void server_raft_host_inodes_reaped(const efs_ino_t *ino,uint32_t n,int *rc,uint8_t *dead)
+{for(uint32_t i=0;i<n;i++){int d=0;rc[i]=server_raft_host_inode_reaped(ino[i],&d);dead[i]=d!=0;}}
 
 /* Segment authority oracle (W125): one object whose phase a test sets;
  * phase 0 means absent. */

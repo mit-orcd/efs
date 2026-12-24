@@ -31,10 +31,17 @@ VERDICT = r'''
 #include <stdio.h>
 #include "efs/common.h"
 #include "efs/kv_key.h"
+#include "efs/protocol.h"
+#include <stddef.h>
+#include <stdlib.h>
+#include <string.h>
+#define EFS_RAFT_GROUP_SHARD 0
+#define EFS_RAFT_GROUP_SHARD2 2
+#define EFS_RAFT_MAX_PEERS 8
 #define HOST_NGROUPS 2
 struct efs_kv; struct efs_meta_row { int unused; }; struct efs_raft { int failed; };
 struct host_group { struct efs_raft *r; int hosted, damaged_row, group; };
-struct efs_raft_host { struct host_group g[HOST_NGROUPS]; struct efs_kv *kv; int rp; };
+struct efs_raft_host { struct host_group g[HOST_NGROUPS]; struct efs_kv *kv; int rp, raft_id; };
 static struct efs_raft sound;
 static struct efs_raft_host host = {{{&sound, 1, 0, 1}, {&sound, 1, 0, 2}}, (struct efs_kv *)1, 0}, *g_host = &host;
 __attribute__((unused)) static int efs_raft_apply_failed(const struct efs_raft *r) { return r->failed; }
@@ -47,7 +54,12 @@ static int efs_txn_key_busy(struct efs_kv *kv, const uint8_t *k, uint32_t n) { (
 static int efs_txn_ver_get(struct efs_kv *kv, const uint8_t *k, uint32_t n, uint64_t *v)
 { (void)kv; (void)k; (void)n; *v = 1; return EFS_OK; }
 int efs_kv_key_inode(uint32_t sh, efs_ino_t i, uint8_t *out, uint32_t *len) { (void)sh; (void)i; out[0] = 0; *len = 1; return EFS_OK; }
-uint8_t efs_raft_shard_group(uint32_t sh) { (void)sh; return 1; }
+uint8_t efs_raft_shard_group(uint32_t sh) { (void)sh; return 0; }
+static uint32_t host_route_voters(struct efs_raft_host *h, uint8_t g) { (void)h; (void)g; return 1u; }
+static int hosts_group(int rid, uint32_t v) { return (v >> rid) & 1u; }
+static int host_inode_rpc_peer(struct efs_raft_host *h, int rid, uint8_t t, const void *q, uint32_t qn, uint8_t rt,
+                               void *out, uint32_t n) { return -1; }
+#define efs_telemetry_log(level, ...) ((void)0)
 @FN@
 int main(void)
 {
@@ -117,6 +129,17 @@ struct recover_seg { struct efs_reclaim_item *batch; uint32_t *nb; };
 static int failed, cleared, sleeps;
 static int server_raft_host_active(void) { return 1; }
 __attribute__((unused)) static int server_raft_host_store_failed(void) { return failed; }
+#define RJ_UNDECIDED_FILE "undecided"
+#define RJ_UND_RETRY_MS 1
+#define RJ_UND_SETTLE 1
+static uint32_t nund, ncand[2];
+static uint64_t ndecided;
+static int server_raft_host_inode_reaped(efs_ino_t i, int *d) { (void)i; *d = 0; return EFS_OK; }
+static void und_nap(uint32_t ms) { (void)ms; }
+static void und_count_set(uint32_t n) { nund = n; }
+static uint32_t und_round(void) { return 0; }
+static int und_write(void) { return EFS_OK; }
+static void walk_judge() {}
 static void recover_walk() {}
 static void recover_segment() {}
 static void server_segment_scan(struct efsd_server *s, void (*f)(), void *a) { (void)s; (void)f; (void)a; failed = 1; }
@@ -137,7 +160,9 @@ int main(void)
 
 bad = 0
 with tempfile.TemporaryDirectory() as d:
-    for name, c, fn in (('verdict', VERDICT, pred + cut(host, 'int server_raft_host_inode_reaped(')),
+    for name, c, fn in (('verdict', VERDICT, pred + ''.join(cut(host, h) for h in ('static int host_inode_row_dead(', 'static void host_inode_rows_ask(',
+                                                                 'void server_raft_host_inodes_reaped(',
+                                                                 'int server_raft_host_inode_reaped('))),
                         ('delete', DELETE, cut(reclaim, 'static void *deleter_main(')),
                         ('complete', COMPLETE, cut(reclaim, 'static void *recover_main('))):
         src = Path(d) / (name + '.c')

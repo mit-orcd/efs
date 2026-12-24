@@ -944,9 +944,11 @@ int server_put_sync_settled(void);
  * local replica). NOT_FOUND when absent; INVAL when the group is not hosted.
  * _state also returns the segment's degraded-mark mask at the same read
  * (0 unmarked, EFS_PACK_READ_DEGRADED_BAD for an unreadable mark). */
-/* K546: answer EFS_MSG_INODE_ROW_READ (hosting voters only). */
-void server_raft_host_inode_row_serve(const struct efs_msg_inode_row_read *q,
-                                      struct efs_msg_inode_row_read_reply *r);
+/* K546: answer EFS_MSG_INODE_ROWS_READ (hosting voters only). */
+void server_raft_host_inode_rows_serve(const struct efs_msg_inode_rows_read *q,
+                                       struct efs_msg_inode_rows_read_reply *r);
+/* The verdict of server_raft_host_inode_reaped for n <= EFS_INODE_ROWS_MAX files at once. */
+void server_raft_host_inodes_reaped(const efs_ino_t *ino, uint32_t n, int *rc, uint8_t *dead);
 /* K28/W151: answer EFS_MSG_PACK_OBJECT_READ (hosting voters only). */
 void server_raft_host_pack_object_serve(const struct efs_msg_pack_object_read *q,
                                         struct efs_msg_pack_object_read_reply *r);

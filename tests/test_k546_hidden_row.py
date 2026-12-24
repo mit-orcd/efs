@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """K546: a member whose own store lacks a live file's inode row must not call the file deleted.
 
-Compiles server_raft_host_inode_reaped (raft_host.c) over stubs of one member's store. A file whose row was ever
+Compiles server_raft_host_inode_reaped and what is under it (raft_host.c) over stubs of one member's store. A file whose row was ever
 written by a transaction has a version key; with the row hidden on this member, its store looks exactly like that of
 a deleted file, while the group's other voters still hold the row. Red on devel: the function asks nobody else.
 The rule under test: every voter of the group is asked; "present" from any one wins; dead needs every answer that
 arrives to say absent and a majority of the group (this member counted) to have answered. peer[] is what the two other
-voters (raft ids 1 and 2) would answer host_peer_inode_answer.
+voters (raft ids 1 and 2) would answer EFS_MSG_INODE_ROWS_READ.
 Red on devel: a live file judged deleted, and a verdict with no majority. Controls: the last two cases.
 """
 import subprocess, tempfile
@@ -15,13 +15,18 @@ from pathlib import Path
 import csrc
 
 s = csrc.module('raft_host')
-a = s.index('int server_raft_host_inode_reaped(')
-fn = s[a:s.index('\n}\n', a) + 3]
+a = s.index('static int host_inode_row_dead(')
+fn = s[a:s.index('\n}\n', s.index('int server_raft_host_inode_reaped(')) + 3]
 
 C = r'''
+#include <assert.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #include "efs/common.h"
+#include "efs/protocol.h"
 #include "efs/kv_key.h"
 struct efs_kv;
 struct efs_meta_row { int unused; };
@@ -34,9 +39,23 @@ static int host_read_index(struct efs_raft_host *h, uint8_t g, int *hint) { (voi
 __attribute__((unused)) static uint32_t host_route_voters(struct efs_raft_host *h, uint8_t g) { (void)h; (void)g; return 7u; }
 __attribute__((unused)) static int hosts_group(int rid, uint32_t v) { return (v >> rid) & 1u; }
 /* 1 present, 0 absent, -1 no answer */
-static int peer[2];
-__attribute__((unused)) static int host_peer_inode_answer(struct efs_raft_host *h, int rid, efs_ino_t i)
-{ (void)h; (void)i; return peer[rid - 1]; }
+static int peer[2], asked;
+#define EFS_RAFT_GROUP_SHARD 0
+#define EFS_RAFT_GROUP_SHARD2 2
+static int host_inode_rpc_peer(struct efs_raft_host *h, int rid, uint8_t t, const void *req, uint32_t qn,
+                               uint8_t rt, void *out, uint32_t n)
+{
+    const struct efs_msg_inode_rows_read *q = req;
+    struct efs_msg_inode_rows_read_reply *r = out;
+    (void)h;
+    assert(t == EFS_MSG_INODE_ROWS_READ && rt == EFS_MSG_INODE_ROWS_READ_REPLY && n == sizeof(*r));
+    assert(qn == offsetof(struct efs_msg_inode_rows_read, ino) + q->count * sizeof(q->ino[0]));
+    asked++;
+    if (peer[rid - 1] < 0) return -1;
+    r->rc = EFS_OK; r->group = q->group; r->count = q->count;
+    memset(r->row, peer[rid - 1] ? EFS_INODE_ROW_PRESENT : EFS_INODE_ROW_ABSENT, q->count);
+    return 0;
+}
 #define EFS_RAFT_MAX_PEERS 32
 #define efs_telemetry_log(level, ...) printf(__VA_ARGS__)
 static int efs_meta_apply_get_inode(struct efs_kv *kv, efs_ino_t i, struct efs_meta_row *r)
@@ -45,7 +64,7 @@ static int efs_txn_key_busy(struct efs_kv *kv, const uint8_t *k, uint32_t n) { (
 static int efs_txn_ver_get(struct efs_kv *kv, const uint8_t *k, uint32_t n, uint64_t *v)
 { (void)kv; (void)k; (void)n; *v = 1; return EFS_OK; }
 int efs_kv_key_inode(uint32_t sh, efs_ino_t i, uint8_t *out, uint32_t *len) { (void)sh; (void)i; out[0] = 0; *len = 1; return EFS_OK; }
-uint8_t efs_raft_shard_group(uint32_t sh) { (void)sh; return 1; }
+uint8_t efs_raft_shard_group(uint32_t sh) { (void)sh; return 0; }
 @FN@
 int main(void)
 {
@@ -63,6 +82,17 @@ int main(void)
         rc = server_raft_host_inode_reaped(1000, &dead);
         if ((rc == EFS_OK && dead) != c[i].dead) { printf("FAIL %s: dead=%d rc=%d\n", c[i].what, dead, rc); bad = 1; }
     }
+    /* 1,024 dead files of both groups: one request per group and voter, not one per file. */
+    static efs_ino_t ino[EFS_INODE_ROWS_MAX];
+    static int rc[EFS_INODE_ROWS_MAX];
+    static uint8_t dead[EFS_INODE_ROWS_MAX];
+    for (unsigned i = 0; i < EFS_INODE_ROWS_MAX; i++) ino[i] = 1000 + i;
+    peer[0] = peer[1] = 0;
+    asked = 0;
+    server_raft_host_inodes_reaped(ino, EFS_INODE_ROWS_MAX, rc, dead);
+    for (unsigned i = 0; i < EFS_INODE_ROWS_MAX; i++)
+        if (rc[i] != EFS_OK || !dead[i]) { printf("FAIL batch: file %u rc=%d\n", i, rc[i]); return 1; }
+    if (asked > 4) { printf("FAIL batch: %d requests for 1024 files\n", asked); bad = 1; }
     return bad;
 }
 '''

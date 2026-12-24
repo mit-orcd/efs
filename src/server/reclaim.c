@@ -36,6 +36,8 @@
 #include "efs/checksum.h"
 #include "efs/storage_capacity.h"
 #include "efs/pack_mapping.h"
+#include "efs/kv_key.h"
+#include "efs/raft.h"
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -1179,17 +1181,30 @@ static void recover_flush(struct efs_reclaim_item *batch, uint32_t *nb)
     }
     *nb = 0;
 }
-/* 1: proven dead (reclaim it). 0: live, or not this node's to judge. -1: cannot tell yet. */
-static int und_decide(const struct efs_reclaim_item *it)
+/* d[i]: 1 proven dead (reclaim it). 0: live, or not this node's to judge. -1: cannot tell yet. The inodes are asked
+ * in one call. Only the recovery thread comes here; n <= 1024. */
+static void und_decide(const struct efs_reclaim_item *it, uint32_t n, int8_t *d)
 {
-    if (server_raft_host_store_failed()) return -1; /* K545: a failed store gives no verdicts */
-    if (it->kind == EFS_RECLAIM_SEGMENT) {
-        int rc = segment_acceptable(it);
-        return rc == EFS_OK ? 1 : rc == EFS_ERR_EXIST || rc == EFS_ERR_INVAL ? 0 : -1;
+    static efs_ino_t ino[1024];
+    static uint32_t at[1024];
+    static int rc[1024];
+    static uint8_t dead[1024];
+    uint32_t ni = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        d[i] = -1;
+        if (server_raft_host_store_failed()) continue; /* K545: a failed store gives no verdicts */
+        if (it[i].kind == EFS_RECLAIM_SEGMENT) {
+            int r = segment_acceptable(&it[i]);
+            d[i] = r == EFS_OK ? 1 : r == EFS_ERR_EXIST || r == EFS_ERR_INVAL ? 0 : -1;
+        } else {
+            at[ni] = i;
+            ino[ni++] = it[i].ino;
+        }
     }
-    int dead = 0;
-    int rc = server_raft_host_inode_reaped(it->ino, &dead);
-    return rc == EFS_OK ? !!dead : rc == EFS_ERR_INVAL ? 0 : -1;
+    if (!ni) return;
+    server_raft_host_inodes_reaped(ino, ni, rc, dead);
+    for (uint32_t k = 0; k < ni; k++)
+        d[at[k]] = rc[k] == EFS_OK ? !!dead[k] : rc[k] == EFS_ERR_INVAL ? 0 : -1;
 }
 
 static void und_nap(uint32_t ms)
@@ -1204,14 +1219,19 @@ static void und_nap(uint32_t ms)
 static uint32_t und_round(void)
 {
     static struct efs_reclaim_item dead[1024];
+    static int8_t d[1024];
     uint32_t nd = 0, keep = 0, n = nund;
-    for (uint32_t i = 0; i < n; i++) {
-        int d = __atomic_load_n(&rj.stop, __ATOMIC_ACQUIRE) ? -1 : und_decide(&und[i]);
-        if (d < 0) { und[keep++] = und[i]; continue; }
-        ndecided++;
-        if (d) {
-            dead[nd] = und[i];
-            if (++nd == 1024) recover_flush(dead, &nd);
+    for (uint32_t base = 0, k; base < n; base += k) {
+        k = n - base < 1024 ? n - base : 1024;
+        if (__atomic_load_n(&rj.stop, __ATOMIC_ACQUIRE)) memset(d, -1, k);
+        else und_decide(&und[base], k, d);
+        for (uint32_t i = 0; i < k; i++) {
+            if (d[i] < 0) { und[keep++] = und[base + i]; continue; }
+            ndecided++;
+            if (d[i]) {
+                dead[nd] = und[base + i];
+                if (++nd == 1024) recover_flush(dead, &nd);
+            }
         }
     }
     recover_flush(dead, &nd);
@@ -1234,7 +1254,8 @@ static void und_add(const struct efs_reclaim_item *it)
     for (int said = 0; nund == RJ_UND_CAP && !__atomic_load_n(&rj.stop, __ATOMIC_ACQUIRE) && !server_raft_host_store_failed();) {
         if (und_round()) continue;
         /* The entry waiting for room may be decidable itself: the list need not be what frees the walk. */
-        int d = und_decide(it);
+        int8_t d;
+        und_decide(it, 1, &d);
         if (d >= 0) {
             struct efs_reclaim_item one = *it;
             uint32_t n = d;
@@ -1249,6 +1270,27 @@ static void und_add(const struct efs_reclaim_item *it)
     if (nund == RJ_UND_CAP) return; /* stopping or a failed store: the walk runs again */
     und[nund] = *it;
     und_count_set(nund + 1);
+}
+
+/* The walk's files wait here, per metadata group, so that each question to another voter is a full one. */
+static struct efs_reclaim_item cand[2][1024];
+static uint32_t ncand[2];
+
+/* What cannot be told is listed and asked again, never skipped. An inode this node cannot judge (its group is not
+ * hosted here) stays unfenced: a leaked fragment, never a lost live one. */
+static void walk_judge(unsigned g, struct efs_reclaim_item *batch, uint32_t *nb)
+{
+    static int8_t d[1024];
+    uint32_t n = ncand[g];
+    ncand[g] = 0;
+    und_decide(cand[g], n, d);
+    for (uint32_t i = 0; i < n; i++) {
+        if (d[i] < 0) { und_add(&cand[g][i]); continue; }
+        ndecided++;
+        if (!d[i]) continue;
+        batch[*nb] = cand[g][i];
+        if (++*nb == 1024) recover_flush(batch, nb);
+    }
 }
 
 static void recover_walk(const char *path, int level, uint64_t prefix, uint32_t eid,
@@ -1267,14 +1309,9 @@ static void recover_walk(const char *path, int level, uint64_t prefix, uint32_t 
         efs_ino_t ino = (efs_ino_t)p;
         if (ino <= EFS_ROOT_INO || efs_ino_is_meta_table(ino)) continue;
         struct efs_reclaim_item it = {.export_id = eid, .ino = ino, .generation = 0};
-        /* Asked once here: what cannot be told is listed and asked again, never skipped. An inode this node
-         * cannot judge (its group is not hosted here) stays unfenced: a leaked fragment, never a lost live one. */
-        int dead = und_decide(&it);
-        if (dead < 0) { und_add(&it); continue; }
-        ndecided++;
-        if (!dead) continue;
-        batch[*nb] = it;
-        if (++*nb == 1024) recover_flush(batch, nb);
+        unsigned g = efs_raft_shard_group(efs_kv_inode_shard(ino)) == EFS_RAFT_GROUP_SHARD2;
+        cand[g][ncand[g]] = it;
+        if (++ncand[g] == 1024) walk_judge(g, batch, nb);
     }
     closedir(d);
 }
@@ -1290,7 +1327,8 @@ static void recover_segment(void *arg, uint32_t group, uint64_t id, uint64_t gen
     for (uint32_t i = 0; i < *rs->nb; i++)
         if (rs->batch[i].kind == it.kind && rs->batch[i].ino == id && rs->batch[i].export_id == it.export_id)
             return; /* another fragment of the same segment */
-    int dead = und_decide(&it);
+    int8_t dead;
+    und_decide(&it, 1, &dead);
     if (dead < 0) { und_add(&it); return; }
     ndecided++;
     if (!dead) return;
@@ -1325,6 +1363,7 @@ again:
         und_nap(200);
     }
     und_count_set(0); /* the walk finds them again */
+    ncand[0] = ncand[1] = 0;
     for (uint32_t r = 0; r < (rj.s->storage_path_count ? rj.s->storage_path_count : 1); r++) {
         char base[4200];
         snprintf(base, sizeof(base), "%s/data/exports", rj.s->storage_paths[r]);
@@ -1341,6 +1380,8 @@ again:
         }
         closedir(d);
     }
+    for (unsigned g = 0; g < 2; g++)
+        walk_judge(g, batch, &nb);
     struct recover_seg rs = {batch, &nb};
     server_segment_scan(rj.s, recover_segment, &rs);
     recover_flush(batch, &nb);
