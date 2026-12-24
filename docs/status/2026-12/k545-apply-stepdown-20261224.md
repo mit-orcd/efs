@@ -56,7 +56,7 @@ It stores entries and never applies them, so its own snapshot point never moves 
 
 **The drive, by source.** The raft log honours **no** free-space floor: `log_write_locked` and `log_reserve_locked` (`src/raft/raft_log.c`) only try to allocate and write. When the drive fills, a failed write sets `io_failed`, which stays until a restart and covers every group on the member, and the raft core fences its storage (`fence_storage`: follower, no campaigns). The log is in `mdraft/log` under the metadata storage path, by default the first fragment root.
 
-The fragment store does have a floor, `efs_storage_phys_floor` (5 % of the filesystem or 1 GiB, plus 256 MiB), enforced by `server_phys_admit_locked`. **Reusing it for the log is not safe:** a full fragment store stops *at* that floor, so every member would then refuse every log entry, and the `unlink` that would free space could not commit. Not built; a lower line for the log than for data is proposed to fable.
+The fragment store does have a floor, `efs_storage_phys_floor` (5 % of the filesystem or 1 GiB, plus 256 MiB), enforced by `server_phys_admit_locked`. **Reusing it for the log is not safe:** a full fragment store stops *at* that floor, so every member would then refuse every log entry, and the `unlink` that would free space could not commit. No floor for the log is built (ruled, Dec 24); the tech lead's row carries the drive case.
 
 At real entry sizes (a few hundred bytes) the entry bound is reached at a few hundred MiB of log. **Devel has the same state for the same time:** a member whose apply fails there stores and never applies until `AE busy` at the same entry bound. It is an old limit.
 
@@ -91,9 +91,9 @@ Red units `tests/test_k545_halted_member.py` (`b9283e6e8d`), green with `e963e23
 
 ## The two at-once step-downs
 
-Unit (red at `41d516a751`, green from `d6b26d3055`): `test_k545_first_failed_read_steps_down` and `test_k545_append_failed_leader_leaves` in `tests/test_raft.c`.
+Units (red at `41d516a751`; both edited after that commit, then run red again against its `raft.c`, green with the fix): `test_k545_first_failed_read_steps_down` and `test_k545_append_failed_leader_leaves` in `tests/test_raft.c`.
 
-**Election times while the read is held (a measurement, not a rule).** Heartbeat 10 ticks, election timeout 100 on the sick member and 120 and 140 on the others, 5 ms a tick, one deterministic run on the Mac: the others elect after 199 ticks (1.0 s) in the group whose apply read blocks and after 169 ticks (0.85 s) in the member's other group. The second figure rests on source, not on a cluster: the host's pump ticks both groups in one loop (`efs_raft_tick`, `src/server/raft_host.c`), and the apply runs inside it, so a blocked read stops both groups' heartbeats. The unit models that by ticking neither group of the sick member.
+**Election times while the read is held (a measurement, not a rule).** A follower's deadline is random in one to two election timeouts (`reset_election`), and a voter that heard the leader within its own timeout refuses; so with the default 500 ms expect about 0.5 to 1 s, longer after a refused round. The unit's figures are not the default's: heartbeat 10 ticks, election timeout 100 on the sick member and 120 and 140 on the others (so that member 0 wins at boot), 5 ms a tick, the same on the Mac and Linux: the others elect after 199 ticks (1.0 s) in the group whose apply read blocks and after 169 ticks (0.85 s) in the member's other group. The second figure rests on source, not on a cluster: the host's pump ticks both groups in one loop (`efs_raft_tick`, `src/server/raft_host.c`), and the apply runs inside it, so a blocked read stops both groups' heartbeats. The unit models that by ticking neither group of the sick member.
 
 **The append unit's transport.** The test's `send_now` returns the peer's `efs_raft_recv` result, and `start_prevote` gives up on any send error but `EFS_ERR_AGAIN`, so a fenced member as first peer would stop every campaign. `host_send` returns only `OK` or `AGAIN`. The unit cuts the fenced member off for that reason. A real wire is shown only by the member cell, not run.
 
@@ -101,10 +101,13 @@ Unit (red at `41d516a751`, green from `d6b26d3055`): `test_k545_first_failed_rea
 
 | call | answer |
 |---|---|
-| the one whose own append failed | `EIO`; the entry is not in the log. It is not retried: `rpc_resolve_identified` acts only on `BUSY`/`NET` after a lost reply |
-| an identified mutation (create, unlink, link, rename) whose entry was appended and not yet answered | `host_wait_applied_mode` returns `BUSY` at its cap (2 s; 30 s for progress-only waits); the client resends the same identity, the member refuses at its read gate with `NOT_PRIMARY`, the client goes to another member, and `host_opid_replay` / `host_remove_replay` there answers from the receipt or runs it once. No false `EEXIST` or `ENOENT` |
+| the one whose own append failed in `append_local` | `EIO`; the entry is not in the log. Not retried: `rpc_resolve_identified` acts only on `BUSY`/`NET` after a lost reply |
+| **one whose entry was appended and whose disk sync then failed** (`efs_raft_propose_local`, then `efs_raft_disk_sync_release(_wait)`, `src/server/raft_host.c`) | **`EIO` for an entry that is in the leader's memory log, can be sent and can commit on the two followers.** `EIO` is not resolved by identity, so a repeat by the application can meet `EEXIST` or `ENOENT`. Old code, not changed here; a line for a row |
+| an identified mutation (create, unlink, link) appended and not yet answered when the leader left | `host_wait_applied_mode` returns `BUSY` at its cap (2 s; 30 s for progress-only waits); the client resends the same identity, the member refuses at its read gate with `NOT_PRIMARY`, the client goes to another member, and `host_opid_replay` / `host_remove_replay` there answers from the receipt or runs it once |
+| rename | the same for the resend. A `STALE` answer is resent under a new identity (K165); not traced whether a committed rename can be answered `STALE` |
 | the same, past the client's 30 s | `EBUSY`/`EIO`, outcome unknown, as during any long election |
-| `stat`, `readdir` on the member | `host_read_index` refuses with `NOT_PRIMARY`; another member serves them |
+| `stat`, `readdir` on a member with a failed apply | `host_read_index` refuses with `NOT_PRIMARY`; another member serves them |
+| `stat`, `readdir` on a member fenced after a failed append | a follower with no leader: `host_remote_cmd_impl` waits 400 ms for one, answers `NOT_PRIMARY` with no hint, and the client goes to another member |
 
 **Not stepped down: the member's other group.** After a failed apply read in one group the member refuses its own reads in both, and still leads the other group until that group's apply fails too. By source a follower's read there still gets its proof from this leader (`server_raft_host_submit`, `clen == 0`, is not gated). Whether that group's calls all get through is for the member cell.
 
