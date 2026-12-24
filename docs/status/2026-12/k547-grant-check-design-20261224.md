@@ -102,6 +102,23 @@ The last close does send the lease CLOSE without asking whether bytes are unpubl
 that is harmless as long as the table holds. My first answer on this page's history (hold the lease row,
 `f97c1e14ee`) rested on that alone and is withdrawn.
 
+**The mount's answer**, PASS (TCP, quota 4G per member; fcstor004, kernel 5.14.0-687.39.1.el9_8, head `44abe7c660`, three members, one mount,
+private libfuse 3.18.3): `MAP_SHARED` fails with errno 19 `ENODEV`, with and without `PROT_WRITE`; `MAP_PRIVATE`
+maps, and a store into a writable private mapping leaves the file unchanged. `tests/test_k398_reformat.py` maps
+`MAP_PRIVATE`, `PROT_READ` (line 190): FUSE refuses only shared mappings under `direct_io`; a private one is filled
+through the page cache and is never written back.
+
+Reproduce with `scripts/evidence/k547/mmap_fact.py` (its header has the command). Built with `make all tests/faults/efsd`; stores under `/data1/05/k547m-100432`, logs in
+`~/orcd/scratch/efs/k547m/100432` (kept). On the same host and head: `test_open_interface`,
+`test_k547_no_grant0_bytes.py`, `test_k547_lane.py`, `test_report_activation.py` and `test_fuse_lease_retention.py`
+passed; the build had 22 warnings (not compared with devel).
+
+The gate's posix run shows the same on RDMA (gate part 5, `5ae80a04032c`, read by the tech lead):
+`~/orcd/scratch/efs/gate101/5ae80a04032c/p5/084125/q3r/o/gates/posix-extras/results.tsv` on node9901 has
+`mmap_write_read SKIP mmap unsupported: [Errno 19] No such device` and `mmap_private_not_visible PASS`.
+
+**Not in the 1.0.2 trial:** the check where the lease is dropped (`44abe7c660`, the `lease-close` line and its abort);
+its author has not run it against the fault cells.
 **A refusal that can happen:** a shared `write()` that already returned EIO with an unknown REPORT outcome can
 still reach the server after the CLOSE and get -36. Its bytes were discarded at the client.
 
@@ -126,7 +143,7 @@ down, then recovery); a refusal count of 0 over the suites (NOTRUN, no host).
   `chmod`, `utimens` and `truncate`.
 
 **Sender-less requests.** A REPORT without a session is already refused by the raft host, so a grant-0 record
-always has a sender for the lease check. An earlier version of this page said the opposite from `handler.c` alone.
+always has a sender for the lease check (unit: `tests/test_k547_lane.py`, `host_report_once()` with no session). An earlier version of this page said the opposite from `handler.c` alone.
 
 ## Upgrade from 1.0 or 1.0.1 (condition 3)
 

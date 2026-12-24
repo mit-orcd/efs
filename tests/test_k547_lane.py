@@ -5,6 +5,9 @@ apply_activate_lane_cmd(); it must refuse, and a proposer publishes only after a
 (host_pub_pack_inner, host_report_once). Every proposer in the server appends a session, so the 25-byte form has
 no legitimate sender.
 
+Also: a REPORT that names no session is refused before anything is proposed (the head of host_report_once()), so
+every publication record a member applies has a sender.
+
 Needs libefs.a (EFS_TEST_LIBEFS names it where the tree's does not build, as on a Mac)."""
 from sanitize_env import cflags, libefs, wrap  # K416: the libefs.a this harness links
 from pathlib import Path
@@ -43,9 +46,22 @@ static uint64_t rd64be(const uint8_t *p) { return efs_load_be64(p); }
 static void wr64be(uint8_t *p, uint64_t v) { efs_store_be64(p, v); }
 ''' + part('static int pack_activate_at_cmd(', '\n/* D25 floor') + \
     part('static int apply_activate_lane_cmd(', '\n/* D25 sweep commands') + r'''
+struct efs_raft_host *g_host;
+static int host_accepting(struct efs_raft_host *h) { (void)h; return 1; }
+static void set_inode_rc(struct efs_msg_inode_reply *out, int rc, int hint) { (void)hint; out->status = (uint32_t)rc; }
+''' + part('static void host_report_once(', '    if (count == 0) {') + r'''
+    out->status = 200; /* past the sender checks */
+}
 int main(void)
 {
     struct efs_raft_host h = { efs_kv_mem_create() };
+    struct efs_msg_inode_reply rep;
+    struct efs_opid who = {.client_uuid = {0xbb}, .session_epoch = 1};
+    g_host = &h;
+    host_report_once(NULL, 0, NULL, 0, 0, NULL, NULL, &rep);
+    assert(rep.status == EFS_INODE_RPC_UNREGISTERED);
+    host_report_once(NULL, 0, NULL, 0, EFS_REPORT_F_SESSION, &who, NULL, &rep);
+    assert(rep.status == 200);
     struct efs_kv *kv = h.kv;
     const struct efs_meta_attrs owner = {1000, 1000, T0};
     const uint8_t b[EFS_OPID_UUID_LEN] = {0xbb};
@@ -96,4 +112,4 @@ with tempfile.TemporaryDirectory(prefix='efs-k547-lane-') as d:
                    ['-std=gnu11', '-w', '-I' + str(root / 'include'), str(p), libefs(), '-pthread', '-lm', '-o', exe],
                    check=True)
     subprocess.run([*wrap(), exe], check=True, timeout=15)
-print('K547 lane: the sessionless activation is refused PASS')
+print('K547 lane: the sessionless activation and a sessionless REPORT are refused PASS')
