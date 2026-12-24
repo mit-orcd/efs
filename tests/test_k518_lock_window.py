@@ -26,6 +26,8 @@ Usage: test_k518_lock_window.py
 import os, re, subprocess, sys, tempfile
 from pathlib import Path
 
+import sanitize_env
+
 root = Path(__file__).resolve().parents[1]
 ino = (root / 'src/client/inode_rpc.c').read_text()
 ll = (root / 'src/client/efs_fuse/ll_run.c').read_text()
@@ -351,10 +353,11 @@ def main():
     t.write_text(src)
     exe = d / 'test'
     cc = os.environ.get('CC', 'cc').split()
-    subprocess.run(cc + ['-std=gnu11', '-D_GNU_SOURCE', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function',
+    # TSan does not report a missing opid_mu here (tried end_seq, oldest_seq, end_all, step_to and the real opid_end): step_to() takes that mutex every tick and orders the threads.
+    subprocess.run(cc + ['-std=gnu11', '-D_GNU_SOURCE', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function', *sanitize_env.cflags(),
                          '-I' + str(root / 'src/client'), '-I' + str(root / 'src/client/efs_fuse'),
                          '-I' + str(root / 'include'), str(t), str(root / 'src/sim/opid.c'), '-lpthread', '-o', str(exe)], check=True)
-    r = subprocess.run([str(exe)], capture_output=True, text=True, timeout=300)
+    r = subprocess.run([*sanitize_env.wrap(), str(exe)], capture_output=True, text=True, timeout=sanitize_env.timeout(300))
     print(r.stdout, r.stderr[-600:], end='')
     return r.returncode
 
