@@ -1,7 +1,7 @@
 # EFS alpha 1.0.1: release notes (DRAFT, not released)
 
 **Draft of Dec 23, 2026. Nothing here is published.** Mike decides the wording and the publication. A mark
-**[NOT LANDED: K…]** means that the sentence depends on a fix that is not on devel yet (checked at devel `d7f8c0c70`);
+**[NOT LANDED: K…]** means that the sentence depends on a fix that is not on devel yet (checked at devel `bfb5b46d40`);
 **[NOT RUN]** means that the final 1.0.1 build has not been run for it. The printed lines below were recorded on devel
 `5b909410181d` and the crash take-over was run on devel `a3cb44c19`, neither on the final build
 ([page](../status/2026-12/compat-1.0-to-1.0.1-20261223.md)).
@@ -87,52 +87,143 @@ the source, not run). This missing reason is [K523](../status/k/K523.md).
 - **Going back to 1.0 is not promised.** Do not plan on it.
 - **Not tested:** power loss and host failure. The crash tests killed processes only.
 
-## The rest of the notes: headings only
+## Fixed since 1.0
 
-- **Wrong or old bytes, fixed:** [K474](../status/k/K474.md), [K500](../status/k/K500.md), [K501](../status/k/K501.md),
-  [K485](../status/k/K485.md), [K482](../status/k/K482.md), [K511](../status/k/K511.md).
-- **Calls that failed though they should not, fixed:** [K514](../status/k/K514.md), [K465](../status/k/K465.md), [K518](../status/k/K518.md),
-  [K497](../status/k/K497.md), [K470](../status/k/K470.md), [K491](../status/k/K491.md); also **[NOT LANDED: K473]**.
-- **Slow or hung members:** [K475](../status/k/K475.md), [K488](../status/k/K488.md), [K399](../status/k/K399.md): a hung
-  drive is reported, `stat()` waits less with a frozen member, a cut-off leader steps down.
-- **Servers on empty storage:** [K494](../status/k/K494.md), [K498](../status/k/K498.md): a server with an empty or
-  unmounted store refuses to start as a member. A new server waits, and says for whom, while a listed member does not
-  answer; `--join-with-member-down` joins without waiting.
-- **Metadata images:** [K503](../status/k/K503.md): writing one no longer takes memory that grows with the store.
-- **Connection limit** ([K387](../status/k/K387.md), [K484](../status/k/K484.md)): mounts that work keep working when members are at their limit. A mount may need some time to
-  connect again to a member that restarted at its limit, up to about 16 s seen ([K502](../status/k/K502.md)); no call failed.
-- **Inode numbers** ([K398](../status/k/K398.md)): an old number is not mistaken for a new file.
-- **Limit: connections:** 4,096 per server, compiled in; about 64 busy mounts reach it
-  ([K480](../status/k/K480.md)). What an operator sees then: to be written.
-- **Limit: two computers writing the same place in a file** ([K527](../status/k/K527.md), D200): 1.0.1 closes the common way in which one computer's
-  older bytes replace the newer saved bytes of another. A narrow way stays: one computer has two uploads of the
-  same 128 KiB part under way, another saves bytes that were in the first upload, and the second upload is then sent again. No call reports an
-  error. It is shown by a small test, not seen in use; 1.0 has it too, and wider.
-- **Limit: rewinddir()** gives the old listing again ([K522](../status/k/K522.md)).
-- **Limit: a server restart can store two of three**, with K387 ([K524](../status/k/K524.md)).
-- **Limit: read() can fail once with `EIO`** as a silent member answers again ([K525](../status/k/K525.md)).
-- **Limit: uploads that stay blocked** ([K529](../status/k/K529.md)): if one upload request is delayed for a long time under very heavy writing, `write()`
-  and `fsync()` in a part of the mount can return `EIO` until the mount is restarted. Shown by a small test, not seen in use; 1.0 has it too.
-- **Limit: after an I/O error, lost bytes are not marked in one rare case** ([K512](../status/k/K512.md)): when the retry of an upload fails and an older upload of the same
-  128 KiB part is given up, `fsync()` or `close()` returns `EIO` once, and later reads may return older bytes without an error. After an `EIO`, write the data again.
-  Shown by a small test, not seen in use; 1.0 has it too.
-- **Limit: a store that refuses to write** ([K489](../status/k/K489.md), D202): `fsync()` and `close()` return `EIO` only after 3.5 to 6 minutes, not after 30 s.
-  No wrong data was seen.
-- **Limit: a program that rewrites the same megabyte without a pause** ([K531](../status/k/K531.md)): this can leave a mount unable to store that part of the file;
-  `close()` or `fsync()` returns `EIO`, what was written since the last successful `fsync()` may be lost, and another mount cannot open the file until the first one is unmounted.
-  **[NOT LANDED: K531]** 1.0.1 closes the way that was seen; a second, rarer one stays.
-- **Limit: two starts on one mount point within a second** ([K535](../status/k/K535.md)) can leave a dead mount: `stat()` gives `ENOTCONN` and a new start fails until
-  `fusermount3 -u` on it.
-- **Limit: a slow drive** on one server can fill its connections with 12 mounts ([K516](../status/k/K516.md)).
-- **Limit: SQLite in WAL mode** ([L11](alpha-1.0.md)): the first `CREATE TABLE` fails with "disk I/O error", because the `-shm` file needs a shared
-  mapping, which EFS refuses with `ENODEV`. The default journal mode works. WAL works if `PRAGMA locking_mode=EXCLUSIVE` is set first, for one
-  connection at a time.
-- **Limit: an unlock can be refused** and leave the lock held for 3 to 4 minutes ([K520](../status/k/K520.md)); a fix enters 1.0.1 if it is small (D199)
-  **[NOT LANDED: K520]**.
-- **Limit: a full server** is listed `DOWN`, and a new mount calls it an older daemon or down
-  ([K519](../status/k/K519.md)).
-- **Not in 1.0.1:** [K480](../status/k/K480.md), [K395](../status/k/K395.md), [K478](../status/k/K478.md),
-  [K507](../status/k/K507.md), [K509](../status/k/K509.md), [K510](../status/k/K510.md), [K517](../status/k/K517.md),
-  [K520](../status/k/K520.md) part 2.
-- **Limits of 1.0:** they stay as in [alpha 1.0](alpha-1.0.md) unless listed here as fixed.
-- **What was tested:** the release gate. **[NOT RUN]**
+How each defect was shown before it was fixed:
+
+- **(mount test)** a test on a mounted cluster showed it, often with a forced fault, a slowed server or a lowered limit.
+- **(small test)** only a test of the code by itself showed it; no mounted run reached it.
+- **(by reading)** it was found by reading the code.
+
+These say how it was found, not how often it happens in use.
+
+### Wrong or old bytes
+
+- **Small separate writes into an existing file** ([K474](../status/k/K474.md), mount test). After 33 or more small writes into one 128 KiB
+  part, every `write()` and `fsync()` returned success but the bytes between them could read as zeros on every mount. Now only the
+  bytes you write change.
+- **Zeros after a write that failed** ([K508](../status/k/K508.md), mount test). After a `write()` was given up and `fsync()` had returned
+  `EIO`, a later 128 KiB write of the same part could succeed and then read as zeros from the first lost byte on, also over another
+  mount's saved data. This is limit L101 of 1.0. Now each byte is the old or the new one. **[NOT RUN]** the check on the final build.
+- **Another mount's bytes missing after its `close()`** ([K500](../status/k/K500.md), mount test). `read()` could return the old contents of a
+  part after the other mount's `close()` had returned 0. Now it returns the new bytes.
+- **Older bytes stored again over newer ones** ([K501](../status/k/K501.md), small test). After a lost server answer a mount could store bytes it
+  had already saved a second time, over another mount's newer write, with every call returning 0. Now it does not, except in the
+  narrow case listed under the limits ([K527](../status/k/K527.md)).
+- **`read()` returning the previous version** ([K485](../status/k/K485.md), mount test). A `read()` on the same mount, after a `write()` had
+  returned, could give the bytes of the write before. Now it gives the written bytes.
+- **Zeros after `ftruncate()` and rewrite** ([K482](../status/k/K482.md), mount test). For up to about 100 ms `read()` of a part just written again
+  could return zeros. Now it returns the written bytes.
+- **A lost write reported only once and then forgotten** ([K511](../status/k/K511.md), small test). After `fsync()` had returned `EIO`, the mount could
+  forget which bytes were lost, so older bytes stayed without a sign. Now they stay marked as lost until written again. One rarer case
+  stays ([K512](../status/k/K512.md), below).
+
+### Calls that failed although they should not
+
+- **`fsync()` `EIO` when two mounts write the same part** ([K514](../status/k/K514.md), by reading, then small test). The first mount's bytes were
+  dropped although another try would have stored both. Now it tries again.
+- **`open()` `EIO` from a busy server** ([K465](../status/k/K465.md), mount test). `open()` gave up after 16 tries, 16 to 18 s, although all servers
+  answered. Now it keeps trying while there is progress; it gives up after 30 s without any.
+- **`truncate()`, `utimensat()`, `setxattr()` failing after 1 s with one server hung** ([K518](../status/k/K518.md), mount test). They returned `EBUSY`
+  although two servers served. Now they wait for room, up to 30 s without progress.
+- **One server with an empty data directory** ([K497](../status/k/K497.md), mount test). `fsync()` and `close()` returned `EIO` after 30 s and `mkdir()`
+  `EBUSY` after 38 s, although two servers were healthy. Now they succeed.
+- **`open(O_CREAT|O_EXCL)` returning `EBUSY`** ([K470](../status/k/K470.md), mount test). The file had been created, and nothing was logged. Now such a
+  failure is `EIO` with one log line. `truncate()` can still return `EBUSY` after 8 s ([K510](../status/k/K510.md)).
+- **A new write dropped after a failed one** ([K491](../status/k/K491.md), small test). A `write()` made just as the mount cleared away failed bytes
+  could be lost while the next `fsync()` returned 0. Now it is not dropped silently: the call reports `EIO`.
+
+**[NOT LANDED: K473]** (mount test)
+
+- **`read()` `EIO` while the same bytes are being rewritten** ([K473](../status/k/K473.md)). With a writer overwriting a part without pause, a `read()`
+  of it could return `EIO` although the file was whole. Now it returns the bytes before or after a write.
+
+**[NOT LANDED: K520]** (mount test)
+
+- **An unlock refused** ([K520](../status/k/K520.md)). With 16 lock calls of one mount already waiting, an unlock could be refused and the lock
+  stayed held for 3 to 4 minutes. Now an unlock is never refused for that reason. The 17th waiting lock call is still refused (below).
+
+### Slow, hung or failing servers
+
+- **A server whose drive hangs** ([K475](../status/k/K475.md), mount test). The cluster went on with two and the status said all was
+  well. Now `efs-mgmt status` shows that server as "Not storing".
+- **`stat()` taking 14 to 15 s with one server frozen** ([K488](../status/k/K488.md), mount test). `close()` could also end in `EIO` there. The wait on the
+  frozen server is now cut and another one is asked. No time is promised.
+- **A server started on empty storage** ([K494](../status/k/K494.md), mount test). If its data drive was missing after a boot, it started as the same
+  server with nothing on it. Now it refuses to start.
+- **The first server started on an empty data directory** ([K498](../status/k/K498.md), by reading; no wrong result was seen). It could vote in the old
+  cluster. Now such a server takes no part. A new server waits while a listed server does not answer, and says for which;
+  `--join-with-member-down` joins without waiting. **Do not use `--init-cluster` on an existing cluster.**
+- **Memory while saving metadata** ([K503](../status/k/K503.md), by reading; measured on a kept test store). A server's memory use grew with the size of the store while it
+  wrote a metadata snapshot. It no longer does.
+
+### Connections and inode numbers
+
+- **Working mounts getting `EIO` when servers are at their connection limit** ([K387](../status/k/K387.md), mount test with a lowered
+  limit). `fsync()` could return `EIO` on a healthy cluster, and much data was stored on two of three servers. In the test with a
+  server restarted at its limit no call fails now. Some data can still be stored on two of three until it is rebuilt, far less
+  than before.
+- **A new mount failing at once and advising an upgrade** ([K484](../status/k/K484.md), mount test). At the limit, a mount of a healthy cluster failed
+  at once. Now it waits, and at the end says that a server is at its connection limit or restarting.
+- **Old inode numbers** ([K398](../status/k/K398.md), by reading, then small test; nothing was seen). After a cluster is formed anew, an old mount is
+  refused, so it cannot reach a different file through an old number.
+
+## Known limits
+
+Each limit: when, what the program sees, what to do. The limits of [alpha 1.0](alpha-1.0.md) stay unless listed above as fixed.
+
+- **Connection limit: 4,096 per server, fixed** ([K480](../status/k/K480.md), [K502](../status/k/K502.md)). *When:* about 64 busy mounts (L86).
+  *You see:* new mounts fail while busy mounts hold all connections; after a server at its limit restarts, a mount can need up to
+  about 16 s to reconnect, with no failed call. *Do:* keep the number of busy mounts well below 64.
+- **A full server is called `DOWN`** ([K519](../status/k/K519.md)). *When:* it has no free connection. *You see:* `efs-mgmt status` shows it `DOWN`,
+  and a new mount calls it an older server or down. *Do:* check the server is running before you replace it.
+- **A slow drive fills connections** ([K516](../status/k/K516.md)). *When:* one server's drive is slow and many mounts write (12 in the test).
+  *You see:* calls succeed, but that server reaches its limit and new mounts are refused there for a while. *Do:* no setting helps; replacing
+  the slow drive removes the cause (not tested).
+- **17 or more waiting locks** ([K520](../status/k/K520.md)). *When:* 16 `flock()` calls of one mount already wait. *You see:* the next blocking
+  `flock()` returns `EAGAIN` at once. *Do:* treat `EAGAIN` as "try again"; keep fewer waiters.
+  **[NOT LANDED: K520]** *Add this sentence if the unlock fix does not enter:* in the same state an unlock can be refused too, and
+  the lock then stays held for 3 to 4 minutes.
+- **Two computers writing the same place** ([K527](../status/k/K527.md), small test; not seen on a mount). *When:* one mount has two uploads of the
+  same 128 KiB part under way, another saves bytes that were in the first, and the second is then sent again. *You see:* no error;
+  the other computer's saved bytes are replaced by older ones. 1.0 has it too, and wider. *Do:* no tested way around it is known.
+- **Listing after `rewinddir()`** ([K522](../status/k/K522.md), mount test). *When:* a directory is read again on the same open stream. *You see:* the
+  old list, also names since removed. *Do:* `closedir()` and `opendir()` again.
+- **A server restart can leave two copies of three** ([K524](../status/k/K524.md), test run under a thread checker). *When:* a server resets connections while
+  it restarts. *You see:* calls succeed; the data is on two servers until it is rebuilt. *Do:* nothing; look at the status before
+  you stop another server.
+- **One `read()` `EIO` as a silent server returns** ([K525](../status/k/K525.md), small test). *When:* one copy is reachable and a second server has
+  just answered again. *You see:* `read()` returns `EIO` once. *Do:* read again.
+- **Uploads that stay blocked** ([K529](../status/k/K529.md), small test; not seen on a mount). *When:* one upload request is delayed for long while
+  very many others pass it. *You see:* `write()`, `fsync()` and `close()` on part of the mount return `EIO`. *Do:* mount again.
+  1.0 has it too.
+- **Lost bytes not marked after `EIO`** ([K512](../status/k/K512.md), small test; not seen on a mount). *When:* a retried upload fails and an older
+  one of the same part is given up. *You see:* `EIO` once from `fsync()` or `close()`, later reads may give older bytes.
+  *Do:* after any `EIO`, write the data again. 1.0 has it too.
+- **A store that refuses to write** ([K489](../status/k/K489.md), mount test). *When:* every server refuses new data for minutes. *You see:*
+  `fsync()` and `close()` return `EIO` only after 3.5 to 6 minutes, not 30 s; no wrong data was seen. *Do:* wait for the call to
+  return; repair the servers that refuse.
+- **Rewriting the same place without pause** ([K531](../status/k/K531.md), mount test; L104). Use one of the two entries.
+
+  **[NOT LANDED: K531]** *A, if the fix does not enter:* *When:* a program writes the same part again and again with no pause.
+  *You see:* from some point `fsync()` or `close()` returns `EIO`; what was written since the last successful `fsync()` can be
+  lost, and calls on other files of that mount can fail too. *Do:* check `fsync()` and `close()`, and call `fsync()` where the
+  data must survive.
+
+  **[NOT LANDED: K531]** *B, if the fix enters:* 1.0.1 closes the way that was seen on 1.0. A rarer one stays. *When:* a program
+  rewrites the same part with no pause. *You see:* `fsync()` or `close()` returns `EIO`, and what was written since the last
+  successful `fsync()` can be lost. *Do:* check `fsync()` and `close()`, and call `fsync()` where the data must survive.
+- **Two mount starts at once** ([K535](../status/k/K535.md), mount test). *When:* two `efs-fuse` starts on one mount point within a second. *You see:*
+  `stat()` gives `ENOTCONN` and a new start fails. *Do:* `fusermount3 -u` the mount point, then start once.
+- **SQLite in WAL mode** (L11). *When:* the first `CREATE TABLE` of a WAL database. *You see:* "disk I/O error", because shared
+  mappings are refused with `ENODEV`. *Do:* use the default journal mode, or set `PRAGMA locking_mode=EXCLUSIVE` first and use
+  one connection at a time.
+
+### Not in 1.0.1
+
+[K480](../status/k/K480.md), [K395](../status/k/K395.md), [K478](../status/k/K478.md), [K507](../status/k/K507.md), [K509](../status/k/K509.md),
+[K510](../status/k/K510.md), [K517](../status/k/K517.md), and the second part of [K520](../status/k/K520.md).
+
+## What was tested
+
+The release gate. **[NOT RUN]**
