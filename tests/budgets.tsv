@@ -744,6 +744,8 @@ python3 tests/test_k545_reads_refused.py	30	1	fast suite, 30 s ceiling	test	serv
 python3 tests/test_k545_halted_member.py	30	1	fast suite, 30 s ceiling	test	server/raft_host,server/reclaim	A member whose store failed gives no verdict, deletes nothing and does not report recovery complete
 python3 tests/test_k545_image_refused.py	30	1	fast suite, 30 s ceiling	test	server/raft_host	A member whose store failed takes no snapshot image into it
 python3 tests/test_k546_undecided_waits.py	30	1	fast suite, 30 s ceiling	test	server/reclaim	What recovery cannot decide is listed, not dropped and not waited for in place
+python3 tests/test_k546_hidden_row.py	30	1	fast suite, 30 s ceiling	test	server/raft-host	One store lacking an inode row does not make a live file dead
+python3 tests/test_k546_segment_absent.py	30	1	fast suite, 30 s ceiling	test	server/raft-host	One store lacking a pack object does not make its segment dead
 python3 tests/test_raft_read_probe.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.read_index	Actual bounded sender read probe
 python3 tests/test_raft_read_admission.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.read_index	Concurrent lock-free admissions select only rounds whose probes follow arrival
 python3 tests/test_kv_leader_pressure.py	30	1	fast suite, 30 s ceiling	test	server/raft_host	W166: admission and leadership share one KV pressure predicate
