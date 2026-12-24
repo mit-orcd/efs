@@ -548,15 +548,16 @@ try:
             used = {int(x) for x in os.listdir(f'/proc/{pid}/fd')}
             old = resource.prlimit(pid, resource.RLIMIT_NOFILE)
             low = next(i for i in range(len(used) + 1) if i not in used)
-            since = count(3, r'accept-starved: set')
+            since, cleared = count(3, r'accept-starved: set'), count(3, r'accept-starved: cleared')
+            emfile = count(3, r'accept-starved: set \(Too many open files')
             resource.prlimit(pid, resource.RLIMIT_NOFILE, (low, old[1]))
             try:
                 poke(3, 3, True, since)
-                wait(lambda: count(3, r'accept-starved: set \(Too many open files') >= 1, 'the real EMFILE raising the flag')
+                wait(lambda: count(3, r'accept-starved: set \(Too many open files') > emfile, 'the real EMFILE raising the flag')
                 wait(lambda: nid3 not in leaders().values(), 'the hand-over')
             finally:
                 resource.prlimit(pid, resource.RLIMIT_NOFILE, old)
-            wait(lambda: count(3, r'accept-starved: cleared') >= 1, 'the flag clearing after the limit was restored', 10)
+            wait(lambda: count(3, r'accept-starved: cleared') > cleared, 'the flag clearing after the limit was restored', 10)
             print('K106 accept starved: the real descriptor limit: flag set by EMFILE, handed over, cleared PASS', flush=True)
     ok = True
 finally:

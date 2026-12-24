@@ -52,4 +52,35 @@ assert run(SET, ''), 'already up before the dial'
 assert not run(SET + CLEARED, ''), 'an old, cleared flag is not this dial\'s'
 if 'since' in [a.arg for a in fn.args.args]:
     assert run(SET + CLEARED, '', since=0), 'raised and cleared before the dial, counted from before the cause'
-print('K106 poke wait: a flag shorter than the poll is seen, an old one is not taken: PASS')
+
+# The prlimit step's own two waits, run as written: lines of earlier scenarios are not this limit's.
+block = next(n.body for n in ast.walk(ast.parse(src)) if isinstance(n, ast.If) and ast.unparse(n.test) == "s == 'prlimit'")
+
+
+def prlimit(on_dial):
+    """None when the step passes, else the name of the wait that gave up. The log starts with an earlier scenario's lines."""
+    text = [SET + CLEARED]
+
+    def poke(*a):
+        text[0] += on_dial
+
+    def wait(cond, what, timeout=20):
+        if not cond():
+            raise AssertionError(what)
+
+    proc = type('P', (), {'pid': 1})
+    ns = {'c': type('C', (), {'procs': {3: proc}}), 'os': type('O', (), {'listdir': staticmethod(lambda d: ['0'])}),
+          'resource': type('R', (), {'RLIMIT_NOFILE': 7, 'prlimit': staticmethod(lambda *a: (9, 9))}),
+          'poke': poke, 'wait': wait, 'count': lambda i, pat: len(re.findall(pat, text[0])), 're': re,
+          'leaders': lambda: {0: 1, 2: 1}, 'nid3': 3, 'print': lambda *a, **k: None}
+    try:
+        exec(compile(ast.Module(block, []), 'prlimit', 'exec'), ns)
+    except AssertionError as e:
+        return str(e)
+    return None
+
+
+assert prlimit(SET + CLEARED) is None, prlimit(SET + CLEARED)
+assert prlimit('') == 'the real EMFILE raising the flag', ('the limit raised nothing', prlimit(''))
+assert prlimit(SET) == 'the flag clearing after the limit was restored', ('raised and never cleared', prlimit(SET))
+print('K106 poke wait: a flag shorter than the poll is seen; lines of earlier scenarios are not taken: PASS')
