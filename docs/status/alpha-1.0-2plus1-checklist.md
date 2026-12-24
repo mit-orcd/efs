@@ -675,8 +675,14 @@ Historical October 22 legend (retained):
 | K549 | a merge that meets two level 1 segments over one key range picks a winner in silence: newer values are lost | metadata store, silent wrong data; needs K543's damage first | OPEN | no | [K549](k/K549.md) |
 | K550 | a member whose listen backlog is full is never marked silent: a waiting request is held the whole 30 s instead of about 6 s | availability, client waits | OPEN | no | [K550](k/K550.md) |
 | K551 | the fsync-split log line always prints report_ms 0 | diagnostics, a wrong figure; no call affected | OPEN | no | [K551](k/K551.md) |
+| K552 | a chunk-mapping request waits behind a data fetch because both use the same fetch workers | client, read path; speed, no errno, no wrong byte | OPEN | no | [K552](k/K552.md) |
+| K553 | setting the modification time of a directory with 65,536 or more names can fail after a mkdir, rmdir, link, rename or unlink in it | metadata, spread directory; errno; an old limit, in 1.0 by source | OPEN | no | [K553](k/K553.md) |
+| K554 | release() and flock(LOCK_UN) hold a per-file-stripe mutex across sends to silent members, so another file's open() fails with EIO after 30 s | client, open path; errno on an unrelated file while members are silent | OPEN | no | [K554](k/K554.md) |
+| K555 | a file record left EXCLUSIVE after an abandoned create or a cut give-back is put right only when another mount asks for the file | delegation state; no errno and no hidden bytes seen; work left undone until asked for | OPEN | no | [K555](k/K555.md) |
+| K556 | a create, unlink or rename of a name waits behind a parked lookup of another name in its directory | client, namespace calls beside a dead holder's lookup | OPEN | no | [K556](k/K556.md) |
+| K557 | a lock granted to a waiter whose mount is gone blocks other mounts' lock requests until the fence | limit, lock; not a crash; the fence releases it | OPEN | no | [K557](k/K557.md) |
 
-Current counts: 69 FIXED / 254 VERIFIED / 18 VERIFY / 19 CLOSED / 9 DECIDED / 182 OPEN (551 rows).
+Current counts: 69 FIXED / 254 VERIFIED / 18 VERIFY / 19 CLOSED / 9 DECIDED / 188 OPEN (557 rows).
 <!-- K-REGISTER:END -->
 
 
