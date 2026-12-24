@@ -21,8 +21,10 @@ def cut(s, head):
     return s[a:s.index('\n}\n', a) + 3]
 
 
-pred = ''.join(cut(host, h) for h in ('static int host_store_failed(', 'static int host_read_index(struct efs_raft_host *h,uint8_t group,int *hint)\n{')
+pred = ''.join(cut(host, h) for h in ('static int host_store_failed(', 'static int host_refuse_failed_store(',
+                                    'static int host_read_index(struct efs_raft_host *h,uint8_t group,int *hint)\n{')
                if h in host)
+pred = 'static int host_halted_hint(struct efs_raft_host *h, uint8_t g) { (void)h; (void)g; return -1; }\n' + pred
 
 VERDICT = r'''
 #include <stdint.h>

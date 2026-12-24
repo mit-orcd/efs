@@ -3,6 +3,8 @@
 
 Compiles host_read_index (raft_host.c) over stubs: the read proof itself succeeds, and one group's core reports a
 failed apply. Red without the check: the group that had nothing left to apply still answers from the failed store.
+The refusal names the group's leader when this member knows one (a new mount that is told no leader asks only this
+member and fails), and names nobody when it knows none or only itself.
 """
 import subprocess, tempfile
 from pathlib import Path
@@ -14,6 +16,14 @@ a = s.index('static int host_store_failed(') if 'static int host_store_failed(' 
 b = s.index('static int host_read_index(struct efs_raft_host *h,uint8_t group,int *hint)\n{')
 fn = s[b if a is None else a:s.index('\n}\n', b) + 3]
 
+
+def cut(head):
+    i = s.index(head)
+    return s[i:s.index('\n}\n', i) + 3]
+
+
+fn = cut('static int host_halted_hint(') + fn + cut('static int host_read_index_pair(')
+
 C = r'''
 #include <stdint.h>
 #include <stdio.h>
@@ -23,7 +33,11 @@ C = r'''
 #define HOST_NGROUPS 2
 struct efs_raft { int failed; };
 struct host_group { struct efs_raft *r; int hosted, damaged_row; };
-struct efs_raft_host { struct host_group g[HOST_NGROUPS]; int rp; void *kv; };
+struct efs_raft_host { struct host_group g[HOST_NGROUPS]; int rp; void *kv; int gv, raft_id; };
+struct host_view { int leader; };
+static int view_leader = -1;
+static int host_group_retired(struct efs_raft_host *h, uint8_t g) { (void)h; (void)g; return 0; }
+static void host_view_get(const int *gv, uint8_t g, struct host_view *v) { (void)gv; (void)g; v->leader = view_leader; }
 struct efs_opid_reply { int rc; uint64_t ino; int64_t extra; };
 struct efs_meta_row { int unused; };
 struct efs_meta_stat { int unused; };
@@ -36,6 +50,8 @@ static void host_stat_from_row(const struct efs_meta_row *r, struct efs_meta_sta
 static void stat_to_inode(const struct efs_meta_stat *s, void *i) { (void)s; (void)i; }
 __attribute__((unused)) static int efs_raft_apply_failed(const struct efs_raft *r) { return r->failed; }
 static int read_proof_read(int *rp, uint8_t g, int *hint) { (void)rp; (void)g; (void)hint; return EFS_OK; }
+static int read_proof_read_pair(int *rp, uint8_t a, uint8_t b, int *hint)
+{ (void)rp; (void)a; (void)b; (void)hint; return EFS_OK; }
 @FN@
 int main(void)
 {
@@ -46,6 +62,21 @@ int main(void)
     sick.failed = 1;
     if (host_read_index(&h, 1, &hint) == EFS_OK) { puts("FAIL failed member answered in the idle group"); bad = 1; }
     if (host_read_index(&h, 2, &hint) == EFS_OK) { puts("FAIL failed member answered in the failed group"); bad = 1; }
+    /* this member is raft id 0; view_leader: the leader it knows of */
+    static const struct { int knows, names; const char *what; } arm[] = {
+        {2, 2, "a follower that knows the leader"}, {-1, -1, "no leader known"}, {0, -1, "only itself known"}};
+    for (unsigned i = 0; i < 3; i++)
+        for (int pair = 0; pair < 2; pair++) {
+            view_leader = arm[i].knows;
+            hint = -1;
+            int rc = pair ? host_read_index_pair(&h, 1, 2, &hint) : host_read_index(&h, 1, &hint);
+            if (rc != EFS_ERR_NOT_PRIMARY || hint != arm[i].names) {
+                printf("FAIL %s%s: rc=%d names %d, wanted %d\n", arm[i].what, pair ? " (two groups)" : "",
+                       rc, hint, arm[i].names);
+                bad = 1;
+            }
+        }
+    hint = -1;
     struct efs_opid_reply rep = {EFS_OK, 7, 1};
     struct efs_msg_inode_reply out = {0};
     host_remove_reply(&h, 1, "n", &rep, hint, &out);

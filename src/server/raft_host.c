@@ -6700,10 +6700,18 @@ static int host_store_failed(const struct efs_raft_host *h)
     return 0;
 }
 
+/* K545: name the leader when known. A new mount told of none asks only this member and fails. */
+static int host_refuse_failed_store(struct efs_raft_host *h, uint8_t group, int *hint)
+{
+    if (hint)
+        *hint = host_halted_hint(h, group);
+    return EFS_ERR_NOT_PRIMARY;
+}
+
 static int host_read_index(struct efs_raft_host *h,uint8_t group,int *hint)
 {
     if (host_store_failed(h))
-        return EFS_ERR_NOT_PRIMARY;
+        return host_refuse_failed_store(h, group, hint);
     return read_proof_read(&h->rp,group,hint);
 }
 
@@ -6720,7 +6728,7 @@ static int host_read_index_pair(struct efs_raft_host *h,uint8_t first,
                                 uint8_t second,int *hint)
 {
     if (host_store_failed(h))
-        return EFS_ERR_NOT_PRIMARY;
+        return host_refuse_failed_store(h, first, hint);
     return read_proof_read_pair(&h->rp,first,second,hint);
 }
 
