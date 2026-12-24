@@ -16,9 +16,9 @@ reach its state within the floor on these hosts is decided row by row, as it com
 | `claude/k475-live-cell` `2a70ad3a6e` | `tests/live/k475_silent_live.py` | K475: devel's copy stops at its emptied-server arm |
 | `claude/fix-k454` `84b459f06a` | `scripts/evidence/k454/create_rate.py` | K503: the create rate |
 
-| `claude/k33-growth-join-down` `0903a48109` | `tests/test_k33_growth.py` | K498: it leans on `test-slow` (k33_growth, seed_loss, interrupt, autoid) in part 1 |
 
-K387's `gate.sh` and K484's test are already on devel.
+K387's `gate.sh` and K484's test are already on devel, and since `b2532dce33` so is the k33_growth repair that K498
+needs in part 1.
 
 ## Lines
 
