@@ -147,11 +147,9 @@ These say how it was shown, not how often it happens in use.
   as the mount cleared away failed bytes could be lost while the next `fsync()` returned 0. In the test the new bytes are now
   kept.
 
-**[NOT LANDED: K473]** (mount test)
-
-- **`read()` `EIO` while the same bytes are being rewritten** ([K473](../status/k/K473.md)). With a writer overwriting a part without
-  pause, a `read()` of it on the same mount could return `EIO` although the file was whole. In a test with a writer that paused
-  1 or 10 ms between writes, `read()` no longer failed. A writer that never pauses was not run; there `EIO` can still happen.
+- **`read()` `EIO` while the same bytes are being rewritten** ([K473](../status/k/K473.md), mount test). With a writer overwriting a part without
+  pause, a `read()` of it on the same mount could return `EIO` after 8 seconds although the file was whole. In our test with such a
+  writer 1.0's code (a later build of it) had 28 failed reads a minute; now none of about 780,000 reads failed.
 
 - **An unlock refused** ([K520](../status/k/K520.md), mount test). With 16 `flock()` calls of one mount waiting for a lock held on that same
   mount, the holder's unlock could be refused, and the lock stayed held for 3 to 4 minutes. Now an unlock is never refused for
