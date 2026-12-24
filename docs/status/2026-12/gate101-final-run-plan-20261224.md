@@ -286,6 +286,31 @@ there got 76 refusals), so part 1 is held there.
 
 After the cut: a start check of this in `gate_hooks.sh`.
 
+## Final-run hosts, proposed (for fable's ruling; not yet the plan)
+
+Proposal of the tech lead: a part runs on the host of its newest whole trial by the same plain invocation; it keeps
+another host only where two parts need one host alone at the same time or a default must change; between fcstor hosts
+(one CPU, same store layout, same or wider socket margin) a change of host is not a first; node hosts, fstor007 and parts
+judged by time are strict. **Nothing here orders a run.** Minutes are the newest whole trial's, run directory time to
+`RESULT` time (part 1 on fstor007: node9901's figure).
+
+| Part | Newest whole trial | Planned host | Why there | Can it run on the trial host? | Min | Owed because of the host |
+|---|---|---|---|---|---|---|
+| 1 (AVX-512) | node9901 `0effc12e35` | fstor007 | AVX-512 build; node9901 is not free of part 5 and waits for the deletion list | no: node9901 has part 5 alone | 20 | yes (a run at `ef639163c7` is ordered) |\n| 1, again | fcstor004 `656a9a2849` | fcstor004 | the build without AVX-512 | yes | 24 | no |\n| 1b | fcstor003 `f6af3d6335` | fcstor003 | its trial host; the script takes a host | yes | 34 | no |\n| 1c | fstor007 `656a9a2849` | fstor007 | default (ptrace, RDMA) | yes | 2 | no |\n| 2 | fcstor005 `815a4bc7ca` | fcstor005 | its trial host; ASan not on node9900 or 9901 | yes | 16 | no |\n| 3 | fcstor005 `815a4bc7ca` | fcstor005 | its trial host; the script takes a host | yes | 30 | no |\n| 4 | node9901 `5ae80a0403` | fcstor003 | alone; socket margin 10 against 4; beside part 5 (fable) | no: node9901 has part 5 alone | 79 | yes (a run on node9900 is not this row) |\n| 5 | node9901 `177b41f64a` | node9901 | default; alone; RDMA | yes | 80 | no |\n| 6a | node9900 `177b41f64a` | fcstor004 | socket path 107 on node9900, margin 0: fcstor only (note F) | no: the ruling of note F | 2 | yes (node to fcstor) |\n| 6b | fcstor004 `5a0d77ece3` | fcstor004 | fixed default of the script; socket path (note F) | yes | 107 | no |\n| 6c | node9900 `177b41f64a` | node9900 | its trial host; the script takes a host | yes | 19 | no |\n| 6d | node9900 `177b41f64a` | fcstor006 | fixed default of the script | no: only by a hand-given `GATE_HOST` | 2 | yes (node to fcstor) |\n| 6e | node9900 `177b41f64a` | fcstor004 | fixed default of the script; ports not beside 10a | no: only by a hand-given `GATE_HOST` | 6 | yes (node to fcstor) |\n| 7a | fcstor006 `ec738a6110` | fcstor006 | its trial host; alone; judged by rate | yes | 26 | no |\n| 7b | fcstor006 `ec4dee9750` | fcstor006 | its trial host; alone | yes | 4 | no |\n| 7c | fcstor003 `177b41f64a` | fcstor003 | its trial host | yes | 23 | no |\n| 7d | fcstor005 `656a9a2849` | fcstor005 | its trial host (13:10) | yes | 32 | no |\n| 7e | efs4 `ec738a6110` | efs4 | the VM only | yes | 4 | no |\n| 7f | node9900 `656a9a2849` | node9900 | default; alone; RDMA and `/data1` | yes | 31 | no |\n| 8 | fcstor004 `2360246108` | fcstor006 | the plain invocation's mount | no: only by a hand-given `CELL_MOUNT` | 18 | no by the same-CPU proposal; its trial today is on fcstor006 |\n| 8b | fcstor004 `9802662a07` | fcstor006 | the plain invocation's mount | no: only by a hand-given `CELL_MOUNT` | 7 | no by the same-CPU proposal; its trial today is on fcstor006 |\n| 9 | fcstor005 `9b303916ce` | fcstor006 | the plain invocation's mount | no: only by a hand-given `TAKEOVER_MOUNT` | 5 | no by the same-CPU proposal; its trial today is on fcstor006 |\n| 10a | fcstor005 `f6af3d6335` | fcstor005 | its trial host; the script takes a host | yes | 34 | no |
+
+One part at a time on a host, every host's queue started together (order inside a queue free):
+
+| Host | Parts in turn (minutes) | Total |
+|---|---|---|
+| node9901 | 5 (80) | 80 |\n| node9900 | 6c (19), 7f (31) | 50 |\n| fstor007 | 1 (AVX-512) (20), 1c (2) | 22 |\n| fcstor003 | 1b (34), 4 (79), 7c (23) | 136 |\n| fcstor004 | 1, again (24), 6a (2), 6b (107), 6e (6) | 139 |\n| fcstor005 | 2 (16), 3 (30), 7d (32), 10a (34) | 112 |\n| fcstor006 | 6d (2), 7a (26), 7b (4), 8 (18), 8b (7), 9 (5) | 62 |\n| efs4 | 7e (4) | 4 |
+
+**About 137 minutes**, set by fcstor004 (6b's 107); fcstor003 is 136. 8, 8b and 9 also share the server hosts
+fcstor008, 009 and 011. 1b could move to fcstor006 (same CPU): fcstor003 then 102.
+
+**Found while drawing it:** `p6b.sh`, `p6d.sh` and `p6e.sh` take **no host argument** (their host is fixed in `gate_main`;
+only `GATE_HOST` overrides). The command `p6b.sh H fcstor006` under "How each part runs" would stop with
+`unknown argument fcstor006` (by reading `common.sh`, not run). The plain form is `p6b.sh H`, on fcstor004.
+
 ## A red
 
 - **The reason is written down before the rerun starts. A second red of the same shape ends the run for that head.**
