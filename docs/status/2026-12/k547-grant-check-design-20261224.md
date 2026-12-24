@@ -114,9 +114,17 @@ down, then recovery); a refusal count of 0 over the suites (NOTRUN, no host).
   `tests/test_k547_grant.c` (B's `setxattr` on A's 0600 file, rc 0). It belongs to the by-path step, with
   `chmod`, `utimens` and `truncate`.
 
-## Upgrade from 1.0 or 1.0.1
+## Upgrade from 1.0 or 1.0.1 (condition 3)
 
-A changes what apply accepts, so members of different builds would diverge. No mixed builds and no kept stores:
-a freshly formatted cluster (AGENTS.md). The fix must make an older member or store refuse loudly, for instance
-by the protocol number (27 now, protocol.h:496). Not checked: whether members compare it with each other or
-with their store.
+A fresh cluster; no mixed builds. Both numbers are needed:
+
+| Who compares | Where | What it stops |
+| --- | --- | --- |
+| Member to member, client to member: exact `EFS_PROTOCOL_VERSION` (27) at CLIENT_HELLO, before any other frame | accept `src/server/handler.c` 283, `src/common/protocol.c` 963; dial `protocol.c` 871, used by `src/server/peer_pool.c` 319 | two builds talking to each other |
+| Member to its own store: exact `IDENT_VERSION` (16) in `identity.bin` | `src/server/member_store.c` 122 ("another build wrote this store; format a new cluster"), at start (`efsd.c` 1740) | a new build replaying an old store's log under the new rule, and an old build on a new store |
+
+The protocol number is kept in no store, so a protocol bump alone leaves an upgraded binary free to start on old
+stores; members that had applied different lengths of the log would then decide old entries by different rules.
+**Mechanism: bump both** (protocol 28, identity 17) with B. The by-path step bumps both again only if it lands
+separately. Not read: whether the RDMA data path declares the same way.
+
