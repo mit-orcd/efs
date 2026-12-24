@@ -14,7 +14,7 @@ fstor007.
 | 7c and part 5 at the head | both have a whole trial at `177b41f64a` (below); the final run repeats them at `H` |
 | part 9 has no whole trial of a landed script (its 05:59 pass was built from the unmerged `ea3e51233f`) | a whole trial of the repair `claude/gate101-p9-build-id` (`9b303916ce`, running), then its landing |
 | 7b, 7d, 7f: their trials do not stand at their own heads (`p7_judge.py` changed, table below) | a whole trial of each, ordered from the part-7 session |
-| 1b, 1c, 8b, 10a: whole trial owed (table below) | each whole with its own script, after part 1's result |
+| 1b, 1c, 8b, 10a: whole trial owed (table below) | each whole with its own script: 1b and 1c from the part-5 session; 8, 8b, 9 and 10a after 6b, on fcstor006 |
 | the K475 print stall | the user's answer; a `src` change would move the head, and then 6a to 6e, 7c, 4 and 5 run once more |
 
 ## Newest whole trial per part
@@ -27,6 +27,7 @@ characters; 7e is on efs4 under `/data1/efs/runs/`). `†`: the trial is named *
 |---|---|---|---|---|---|
 | 1 | `0effc12e35` | node9901 | `p1/052754` | passed 05:48; one FAIL, the known red [K388](../k/K388.md); 22 NOTRUN (below) | `TOTAL 1267 FAIL 1 NOTRUN 22` |
 | 1, again | `05914b7589` | fcstor004 | `p1/073323` | passed 07:57; one FAIL, the known red [K388](../k/K388.md); 14 NOTRUN (below) | `TOTAL 1267 FAIL 1 NOTRUN 14` |
+| 1, with the K543 units | `656a9a2849` | fcstor004 | `p1/122553` | passed 12:50; one FAIL, the known red [K388](../k/K388.md); 14 NOTRUN, by name the 14 below; both K543 units exit 0 (`p2 --small` of ours ran beside it 12:28-12:33) | `TOTAL 1271 FAIL 1 NOTRUN 14` |
 | 1b | `f6af3d6335` | fcstor003 | `p1b/055148` | passed 06:26 | `TOTAL 55 PASS=55 FAIL=0 NOTRUN=0` |
 | 1c † | `a0512862ad` | fstor007 | `p1c/055024` | passed 05:52 | `p1c: 21 of 21 passed; failed 0; NOTRUN none` |
 | 2 | `815a4bc7ca` | fcstor005 | `p2/104518` | passed 11:01 | `VERDICT: PASS (183 run, 0 failed, 844s)` |
@@ -104,7 +105,7 @@ builds it.
 
 | Part | Newest commit touching its files | Newest whole trial (start, Dec 24) | Files changed since; then what can alter the run | Whole trial | Skip-if-present blocks | Did the kept trial run them |
 |---|---|---|---|---|---|---|
-| 1 | `f2fbaf0516` 12:25 | `05914b7589` 07:33 | OLDER: `Makefile`, `common.sh`, `budgets.tsv`, `test_make_test_recipe.py`. Can alter: `Makefile` (commands added to `test` and `test-slow`), `budgets.tsv`, `test_make_test_recipe.py` | **owed** (running at `656a9a2849`) | only on its own new run directory | yes, as every run does |
+| 1 | `f2fbaf0516` 12:25 | `656a9a2849` 12:25 | newer | no (`p1/122553`) | only on its own new run directory | yes, as every run does |
 | 1b | `f2fbaf0516` 12:25 | `f6af3d6335` 05:51 | OLDER: `Makefile`, `common.sh`, `k33_daemons.py`, `test_fault_linked.py`, `test_make_test_recipe.py`, `test_startup_signal.py`. Can alter: `tests/k33_daemons.py` (how a cluster takes its ports), `test_startup_signal.py` | **owed** | only on its own new run directory | yes, as every run does |
 | 1c | `68decf2c21` 12:25 | `a0512862ad` 05:50 | OLDER: `Makefile`, `common.sh`, `p1c.sh`, `qualify.py`, `k31_rdma_mount_cell.py`, `test_k106_accept_starved.py`, `test_k473_read_path.py`, `test_qualify_rdma_live.py`. Can alter: `scripts/qualify.py`, `test_qualify_rdma_live.py` (the K31 one-host form), `test_k473_read_path.py` | **owed** | only on its own new run directory | yes, as every run does |
 | 2, 3 | `68decf2c21` 12:25 | `815a4bc7ca` 10:45, 11:02 | 2: OLDER: `Makefile`, `common.sh`, `p2.sh`. 3: OLDER: `Makefile`, `common.sh`, `p3.sh`. Can alter: the build only: two more programs under each sanitizer; the mount-root line was already in both `run.sh` | no (`--small` at `656a9a2849` built both programs: `p2/122848` on fcstor004, `p3/122841` on node9900) | only on its own new run directory | yes, as every run does |
