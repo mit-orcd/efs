@@ -39,6 +39,6 @@ The K531 run that does fill the stream has its members on one host and the clien
 
 ## Reproduce
 On an fcstor mount host after `checkout.sh`, with the source in the shared repo and these files plus
-`k473_streamdump.patch` (as `dbg.patch`) in `~/orcd/scratch/efs/k527`: `bash fc.sh build`, `bash rcal.sh` (RDMA),
-`bash fcrun.sh` (rounds). Stores `/data1/05/k527-bca85` (fcstor003), `/data1/efs/runs/k527` (node9900), mounts under
+`k473_streamdump.patch` (as `dbg.patch`) in `~/orcd/scratch/efs/k527`: `bash scripts/evidence/k527/fc.sh build`, `bash scripts/evidence/k527/rcal.sh` (RDMA),
+`bash scripts/evidence/k527/fcrun.sh` (rounds). Stores `/data1/05/k527-bca85` (fcstor003), `/data1/efs/runs/k527` (node9900), mounts under
 the host's mount root; both kept, nothing deleted.
