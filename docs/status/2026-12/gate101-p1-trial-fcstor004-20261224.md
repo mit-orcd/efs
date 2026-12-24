@@ -81,10 +81,12 @@ No other session held node9901 during the trial (tracker hold records, 08:40 to 
 |---|---|---|---|
 | `test_k432_k425_mounted.py race 20` | round 1: `want one mounted and one refused: alive [], dead rc [0, 1]` | `fail-1032.log` | K535 (OPEN, its row names this case: 17 failures on the base); the outcome fits, the mechanism was not re-shown |
 | `test_k211_turn_content.py` | `('past', 'bad file', "['f0: 145920 bytes of B for 147456, 0 unknown']")` | `fail-1132.log` | K388, the judge's known red |
-| `test_k33_autoid.py` | node 6's join line not seen: `bind failed for 127.0.0.1:55159: Address already in use` | `fail-964.log` | not K475's cause: `run.sh` sets no `EFS_EVIDENCE_PORTS`. A route was found afterwards: two tests starting together could hold one port (38 of 600 eight-way starts). Who held this one is not shown |
+| `test_k33_autoid.py` | node 6's join line not seen: `bind failed for 127.0.0.1:55159: Address already in use` | `fail-964.log` | not K475's cause: `run.sh` sets no `EFS_EVIDENCE_PORTS`. A route was found afterwards: two tests starting together could hold one port (38 of 600 eight-way starts). Who held this one is not shown; repair on `claude/k33-port-claim` |
 
 `race 20` is in the list because K425's row is out of date: e35d9cf645 took `lazy` and `race 20` out of `test-long`, and
 5f2ff9a432 (`make test-slow`, the same day) put both lines back into it.
+
+Picking test ports below the kernel's outgoing range (`e4630cf7bd`, branch `claude/k33-test-ports`) is hardening only, not for 1.0.1 and not landed.
 
 ### The 24 NOTRUN
 
