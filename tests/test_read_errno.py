@@ -70,13 +70,13 @@ struct efs_rw_span { int unused; };
 static int write_rc;
 static int efs_rw_write_begin(struct efs_rw_span *w, uint64_t ino, uint32_t lo, uint32_t hi)
 { (void)w; (void)ino; (void)lo; (void)hi; return write_rc; }
-''' + function('efs_rc_to_errno') + function('efs_fuse_read_ino') + function('fuse_write_span_begin') + r'''
+''' + function('efs_rc_to_errno') + function('read_errno') + function('efs_fuse_read_ino') + function('fuse_write_span_begin') + r'''
 int main(void)
 {
     assert(efs_rc_to_errno(EFS_ERR_NOMEM)==-ENOMEM);
     int cases[][2]={{EFS_ERR_NOMEM,-ENOMEM},{EFS_ERR_IO,-EIO},
         {EFS_ERR_NET,-EIO},{EFS_ERR_NO_QUORUM,-EIO},
-        {EFS_ERR_BUSY,-EBUSY},{EFS_ERR_AGAIN,-EAGAIN},
+        {EFS_ERR_BUSY,-EIO}, /* K473: read() gives no EBUSY */{EFS_ERR_AGAIN,-EAGAIN},
         {EFS_ERR_ACCES,-EACCES},{EFS_ERR_INVAL,-EINVAL},
         {EFS_ERR_NOT_FOUND,-ENOENT},{EFS_ERR_ILSEQ,-EILSEQ}};
     char buf[32]={0}; struct fuse_file_info fi={.fh=99};
