@@ -13,6 +13,17 @@ Line numbers are from `9c21ed7c73` (branch `claude/k475-silent-print`). Its only
 also changes the expected counts in `tests/sanitizer_run.py` (asan 183, tsan 176), which this repair leaves alone.
 It passed once with `EFS_TEST_TSAN=1` and once with `EFS_TEST_SANITIZE=1` by hand on fcstor004.
 
+## The repaired line on a running cluster
+
+Build of `aae8cb31f9` (the repair's code), fcstor003, three members on one host, RDMA (mlx5_0), one mount creating and
+fsyncing files, **pipes read**, member 3 killed 20 s in (`scripts/evidence/k505/stderr_serving.py ... drain kill`, on
+`claude/group4-k265-k505`): "voter node 3 is silent" reached the leader's log **2.1 s** after the kill (group 0, node 1
+or 2) and **3.0 s** (group 2); the line's own bound is 2 s without an answer. No call failed; longest 0.815 s.
+
+Readers of the line, on the same code: `tests/live/k475_silent_live.py` 12 of 12 arms (TCP, loopback);
+`scripts/evidence/k475/takeover.sh` 9 of 9 arms (four hosts, RDMA), run from a scratch copy that built with the
+12-character commit id its own check needs. No test, gate judge or `qualify.py` other than these two matches the line.
+
 ## Method
 
 - A regex scan (script not committed) of `src/server`, `raft`, `kv`, `common` and `meta`, then callers and locks
