@@ -111,6 +111,9 @@ for every part not repeated. A red at a cluster start, a port or a node id with 
   19820 (soak). Other sessions keep off these on their hosts.
 - The soak step is the matrix's 15-minute rehearsal (`soak_hours` 0.25), not the 4-hour soak. It keeps its members and
   mounts under `--out`, so `--out` is on the host's own store (it was on NFS) and the evidence is copied back after.
+- Part 5 fails unless every member and mount log it keeps shows `transport rdma: rdma on <dev>` and no other transport
+  (`gate_rdma`, line `TRANSPORT`; test: `scripts/evidence/gate101/test_gate_rdma.sh`). node9901's device is `mlx5_0` (tracker). Three steps are TCP by design: `k13-tickets`,
+  `fragment-integrity`, `d5-expiry`.
 - Each needs its host alone: beside any other `efsd` or `make` of this user the soak step is NOTRUN, and the part fails.
   So not fstor007 while the shared test cluster is on it.
 

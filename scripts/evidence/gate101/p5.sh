@@ -17,6 +17,7 @@ body() {
     # --out is on the local store: the soak step keeps its members and mounts under it, and $D is NFS. Its evidence comes back here
     mkdir -p $D/q3r && tar -C $STORE/q3r --exclude=runtime -cf - o | tar -C $D/q3r -xf - || { [ $rc -eq 0 ] && rc=1; }
     gate_count_qualify "$D/q3r/o" || { [ $rc -eq 0 ] && rc=1; }
+    gate_rdma "$D" "$RDMA_DEV" || { [ $rc -eq 0 ] && rc=1; }   # a fall back to TCP is not a pass
     [ $rc -eq 3 ] && echo "qualify returned NOTRUN: see $D/qualify.out" > $D/notrun.txt
     return $rc
 }
