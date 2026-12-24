@@ -749,3 +749,9 @@ do not show in its run directory (after the cut).
 - **H.** The client crash [K561](../k/K561.md) was found by the read-back copy of the K387 cell on the day of the plan, before the final run.
 - **I.** Part 1 needs `TMPDIR` on the store's file system: `test_k498_init_once.py` renames across the two (`EXDEV` otherwise). The part's
   script puts both under one `/data1` directory on every host.
+- **J.** 10a's trial at f316eb243f2d (fcstor005, `p10a/174913`) is in two halves, split at `SC.out`: `Errno 122`, the ORCD scratch refused
+  new files from about 18:05. First half, 17:49 to 18:18: all 31 groups PASS (rows: PASS 18, NOTRUN 18, FAIL 0, as in the whole pass at
+  b2e704eded70); it holds the K387 restart cell (K387C PASS). Second half, 18:20 to 18:24, the 10 single commands with the
+  same script, trees and command lines, output on `/data1`: PASS 10, FAIL 0, NOTRUN 0. Both halves: efsd ff8bde45caf18ba7, efs-fuse
+  49d964feca375841, efs-mgmt 9604ed7e12a88d63; both trees match the commit. No RESULT line exists for it. fable accepts it
+  for the landing; at H the part runs whole. H waits until the scratch accepts files, `send-src` of H and the dry start have worked.
