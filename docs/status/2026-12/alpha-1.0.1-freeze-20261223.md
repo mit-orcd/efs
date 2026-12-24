@@ -68,6 +68,10 @@ Alpha scope (user, Dec 19): the POSIX suites and the tests that qualify each fix
   `k249` and `k252` of `test-long` on a plain build (they need the fault build; part 1b runs them there).
 - A NOTRUN of part 1 counts as covered only if the same test passes in part 1b or 1c. What is left stands on a list committed before the final run: the tool or
   right that is missing, that no allowed host has it, and the commit and host of its last green run. Any other NOTRUN fails the part (fable, Dec 24).
+- Part 3 passes when every entry passes but `tsan_tsd_destructor`, and that one says NOTRUN with its toolchain reason ([K343](../k/K343.md): gcc 11.5 does not show the
+  case; the host that shows it, amd, is not allowed until Jan 10). `p3.sh` checks the name and the text; any other entry that is not a pass fails the part.
+- Parts 2 and 3 as full trials (Dec 24, devel 781232bcd450, by the session's report): ASan 183 of 183 on fcstor005, 17 min; TSan 175 of 176 on node9900, 25 min, the one
+  being that entry. Not the release head, so neither counts as the gate.
 - Known reds that are named, not cleared: `test_k211_turn_content.py` ([K388](../k/K388.md), wrong bytes when one mount appends beside another's write(); a limit of 1.0 too),
   and `k106_accept_starved`, scenario all_starved, under a sanitizer. This page asked for ten of ten once K387 was in; that is withdrawn (Dec 24): after
   K387 it is red in 2 of 20 runs alone under AddressSanitizer, from an older cause ([K538](../k/K538.md)), not from K387. Rule (fable and the coordinator, Dec 24):
