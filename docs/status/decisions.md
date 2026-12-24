@@ -29,6 +29,38 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+## D211 (Dec 24, 2026): a 1.0.2 release; K507 is fixed there, without a warning in the 1.0.1 notes
+
+The user: "Yes to a 1.0.2 release with K543's open parts, K507, K550, K531, K527 and K490, with a design for K506 first. K507 is
+fixed in 1.0.2; 1.0.1's notes keep no warning." So after 1.0.1 there is a 1.0.2 with [K543](k/K543.md)'s open parts
+([K545](k/K545.md) to [K549](k/K549.md)), [K507](k/K507.md), [K550](k/K550.md), [K531](k/K531.md), [K527](k/K527.md) and
+[K490](k/K490.md); [K506](k/K506.md) gets a design first. This replaces D209 for K507: the fix is 1.0.2 work and the 1.0.1 notes
+get no K507 line. 1.0.1 stays frozen (D198), its gate has the hosts first, and nothing of 1.0.2 lands on devel before the cut.
+Plan: [alpha-1.0.2-plan-20261224.md](2026-12/alpha-1.0.2-plan-20261224.md).
+
+## D210 (Dec 24, 2026): the final gate run is without parts 10b and 10c
+
+The user: "Yes, drop gate parts 10b and 10c". The 1.0.1 final run has no part 10b (the project's own runs) and no part 10c
+(the six- and nine-member suites); no trial of either is owed. The release is gated with three members, and its notes say so.
+
+## D209 (Dec 24, 2026; replaced the same day by D211): K507 goes to 1.2, with a warning in the 1.0.1 notes
+
+The user: "Yes, leave K507 for 1.2 with a warning in 1.0.1's notes". The [K507](k/K507.md) fix stays out of 1.0.1; its notes
+get a line: a server with a damaged metadata block may stop, again at every start, or go on and differ from the others; stop
+that server.
+
+## D208 (Dec 24, 2026): the K543 repair enters 1.0.1
+
+The user: "Yes, into 1.0.1", to the question whether the [K543](k/K543.md) repair enters the frozen release once its last two
+tests pass. They passed; the repair is merged at 6e0485a101bd. It prevents new damage and heals nothing already damaged. The
+startup line for damaged stores is a separate question. No K543 warning is added to the 1.0 notes afterwards (the user's word,
+relayed by the reviewer, Dec 24); what an operator must know goes into the 1.0.1 notes entry.
+
+## D207 (Dec 24, 2026): K531 and K527 stay out of 1.0.1
+
+The user: "Yes, leave both out", to the question whether the [K531](k/K531.md) and [K527](k/K527.md) repairs stay out of 1.0.1 and
+both problems are described in its notes. This ends D201's condition for K531. Both repairs are 1.2 work.
+
 ## D206 (Dec 24, 2026): merges into local devel on fable's go
 
 The user, typed in the coordinator's session: "Yes, always", to the question "May I merge what fable approves into local devel without asking you each time, starting with K520?"

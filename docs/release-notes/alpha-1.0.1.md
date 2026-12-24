@@ -181,9 +181,12 @@ These say how it was shown, not how often it happens in use.
   failed. Some data was still stored on only two of three servers until rebuilt: 85, 373 and 167 parts of 128 KiB for each GiB
   written, against 3,412, 4,532 and 3,906 before (the old build also wrote only about a tenth as much). If every server stays at
   its limit, a call still ends with `EIO` after about 30 s.
-- **A new mount failing at once** ([K484](../status/k/K484.md), mount test). At the limit, a mount of a healthy cluster failed at
-  once. Now it keeps trying for about half a minute; if the server is still full it fails and says that the server is at its
-  connection limit or restarting.
+- **A new mount failing after a few seconds** ([K484](../status/k/K484.md), mount test). A mount failed after about 4 s when the
+  server that had to answer it was at its connection limit. Now it waits and asks again within its start time of 35 s; if that
+  server is still full or restarting, the mount command exits with an error after about 34 s and names it. If a server accepts
+  the connection and closes it without answering, the mount waits the same way; the mount command exits with an error after 30 to
+  34 s and prints the servers that took a connection (tested with a stand-in that does this, not a real server). With only one
+  of three servers up, a mount still fails after about 8 s with `resource busy`.
 - **Old inode numbers** ([K398](../status/k/K398.md), mount test). A mount left up after a cluster was formed anew could read a
   different file's bytes. Now an old mount is refused. An old server that is still running is refused too, so it can no longer
   delete the new cluster's files. **[NOT RUN]** on the final build.
@@ -212,16 +215,7 @@ Each limit: when, what the program sees, what to do. The limits of [alpha 1.0](a
 - **Two mounts writing the same place** ([K527](../status/k/K527.md), small test; not seen on a mount). *When:* a mount sends a
   128 KiB part a second time before the first send is settled; the first is stored; another mount then changes bytes of the first
   and saves them; the second is refused and stored again. *You see:* no error; the other mount's saved bytes are replaced by
-  older ones. By reading the code, 1.0 has it too, in more cases. *Do:* no tested way around it is known. Keep at most one of the
-  two entries below, or neither.
-
-  **[NOT LANDED: K531]** *A, if the fix for rewriting without pause (K531) enters without K527's first step:* with that fix, a
-  program that rewrites the same place without a pause gives this more chances to happen (read from the code, not measured).
-
-  **[NOT LANDED: K527]** *B, if K527's first step enters too:* 1.0.1 also closes the case where the server's answer arrives after
-  the mount has sent the part again (small test). It stays when that answer is lost or has not arrived when the part is sent
-  again, and when uploads of one part keep overlapping, as they can under a program that rewrites without a pause (small tests;
-  not seen on a mount).
+  older ones. By reading the code, 1.0 has it too, in more cases. *Do:* no tested way around it is known.
 - **A save ends in `EIO` when the servers accept no new connection** ([K538](../status/k/K538.md), mount test; 1.0 has it too).
   *When:* the servers answer on the connections a mount already holds but accept no new one (the test forces this).
   *You see:* `fsync()` can return `EIO`, usually after 30 to 40 s and sometimes sooner (from 8 s in our
@@ -244,20 +238,11 @@ Each limit: when, what the program sees, what to do. The limits of [alpha 1.0](a
 - **A store that refuses to write** ([K489](../status/k/K489.md), mount test). *When:* every server refuses new data for minutes. *You see:*
   `write()`, `fsync()` and `close()` can return `EIO` only after 81 seconds to 6 minutes, not 30 s; no wrong data was seen. *Do:* wait for the call to
   return; repair the servers that refuse.
-- **Rewriting the same place without pause** ([K531](../status/k/K531.md), mount test; L104). Use one of the two entries.
-
-  **[NOT LANDED: K531]** *A, if the fix does not enter:* *When:* a program writes the same part again and again with no pause.
-  *You see:* from some point `fsync()` or `close()` returns `EIO`; what was written since the last successful `fsync()` can be
-  lost, and writes to some other files of that mount can fail too (seen on a development build). *Do:* check `fsync()` and
-  `close()`, call `fsync()` where the data must survive, and after unmounting wait until `efs-fuse` has ended and check its exit
-  code.
-
-  **[NOT LANDED: K531]** *B, if the fix enters:* 1.0.1 has a fix for the way we saw this happen in tests **[NOT RUN]**. One more
-  way into the same state is known and is not fixed. With the fix, such a program sends about four times as many fragments to the
-  servers (about 14,200 against 3,400 a second in a 20 s test on builds with extra prints). *When:* a program rewrites the same
-  part with no pause. *You see:* `fsync()` or `close()` returns `EIO`, and what was written since the last successful `fsync()`
-  can be lost. *Do:* check `fsync()` and `close()`, call `fsync()` where the data must survive, and after unmounting wait until
-  `efs-fuse` has ended and check its exit code.
+- **Rewriting the same place without pause** ([K531](../status/k/K531.md), mount test; L104). *When:* a program writes the
+  same part again and again with no pause. *You see:* from some point `fsync()` or `close()` returns `EIO`; what was written
+  since the last successful `fsync()` can be lost, and writes to some other files of that mount can fail too (seen on a
+  development build). *Do:* check `fsync()` and `close()`, call `fsync()` where the data must survive, and after unmounting
+  wait until `efs-fuse` has ended and check its exit code.
 - **Written data waits on the client** (L16 of 1.0, which says less; [K531](../status/k/K531.md), [K477](../status/k/K477.md),
   mount test). *When:* a program writes and neither calls `fsync()` nor closes the file. *You see:* the bytes can stay on the
   client, however long ago `write()` returned. This holds also for finished parts of a large `write()` and for existing files,

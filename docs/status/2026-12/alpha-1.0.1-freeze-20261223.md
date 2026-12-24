@@ -15,7 +15,7 @@ a later release, or a line in the notes; a finding that loses data goes to the u
 | # | Rows | Branch and commit | Owed before it lands |
 |---|---|---|---|
 | 3 | [K473](../k/K473.md) | landed Dec 24, 01beda6a2b (`claude/k473-on-k485`) | shown: 35 of 40 reads EIO on the base, 0 of 84,218 with it; units, lists, member cells |
-| 4 | [K531](../k/K531.md) (D201) | `claude/k531-bounded` 0161371fef | its conditions, on the head of 2; else a line in the notes |
+| - | [K531](../k/K531.md), [K527](../k/K527.md) | not in 1.0.1 ([D207](../decisions.md)) | described in the notes |
 
 [K489](../k/K489.md) went to 1.2 ([D202](../decisions.md)). [K508](../k/K508.md)'s gate cell runs on the VM efs4.
 
@@ -128,7 +128,7 @@ Mount hosts only: fcstor003, fcstor004, fcstor005, fcstor006, fstor007, node9900
 | 7 and 9 | after the first parts are done | |
 
 Holds on the tracker at this writing: every host above is held (fcstor003 to fcstor006 and fstor007 by other sessions; node9900 and node9901 each
-for one `make -i test`). K473 has landed; K531 and K527's step 1 wait for the user and would go before this gate.
+for one `make -i test`). K473 has landed; K531 and K527 stay out ([D207](../decisions.md)).
 
 ## Collecting the part results
 

@@ -32,7 +32,8 @@ reach its state within the floor on these hosts is decided row by row, as it com
 - **K501 (tech lead and fable):** the row passes by its units, `test_k501_after_answer.py` and
   `test_k497_superseded_stale.py`. The mounted cell stays as a second line: wrong bytes, a failed `pwrite()` or a failed
   unmount fail the part; "state not reached" is printed as its own COUNT and is
-  never a pass. The notes say "small test; the mounted test did not reach the state in 20 tries". The line is the two
+  never a pass. The notes say "small test; the mounted test did not reach the state in 20 tries".
+  `k501-mounted` stays **NOTRUN by name**: its state is never reached (below). The line is the two
   `pwrite()` form (10 tries): it checks that two mounts writing one part while a REPORT is held keep both bytes, read on
   a third mount. It cannot reach K501's own state: a mount runs one shared `write()` of a file at a time (`write.c`,
   `efs_delegation_write_begin`), so A's second `pwrite()` waits for the held first one.
@@ -149,12 +150,13 @@ starts with; a log without `transport rdma: rdma on mlx5_0`, or any other `trans
 the line is red (the `run= transport=` line prints only the setting). No log at all is `TRANSPORT-BAD` too.
 All members and mounts of this line run on one host. The log line says which transport a program chose, not that bytes
 went over the adapter.
-So each run also prints `RDMA-COUNTER <run> port_rcv_bytes=N`, the growth of `mlx5_0`'s `port_rcv_data` (times 4) over
-the run; below 150,000,000, or unreadable, prints `RDMA-BAD` and the line is red. It is the only counter that moves for
-RDMA within one host (measured by `local_bac30908`: per MiB, 1.96 to 2.10 MB on write and `fsync()`, 1.24 to 1.26 MB on
-read; TCP mounts with RDMA members 0.36 and 0.16 MB; all TCP about 0). It counts the whole port, other traffic too
-(idle up to 0.54 MB/s), hence the host alone. Part 7 gives `pair_load.sh` the
-commit without parents that holds 1.0's tree, and prints that tree's hash.
+So each run also prints `RDMA-COUNTER <run> port_rcv_bytes=N seconds=S written=W idle_bytes=I results=yes|no quiet=yes|no`:
+`mlx5_0`'s `port_rcv_data` (times 4) over the run and then over an idle time of the same length. N under three times the bytes the
+run's writers wrote (301,989,888), or an unreadable counter, prints `RDMA-BAD`: red. I a tenth of N or more prints
+`quiet=no` and `NOTRUN` with that reason: somebody else is on the port. The floor is ten runs with results and quiet. It
+is the only counter that moves for RDMA within one host (`port_xmit_data` stays 0; measured by `local_bac30908`), and it
+counts the whole port, hence the host alone. Both checks have a unit: `scripts/evidence/gate101/test_pair_load_checks.sh`.
+The idle samples add as long again to the line (about 28 minutes).
 
 | Row | Command | Floor, and what passes | min |
 |---|---|---|---|
@@ -170,7 +172,7 @@ commit without parents that holds 1.0's tree, and prints that tree's hash.
 | K497 seed | `python3 -u scripts/evidence/k497/seed_cell.py`, plain | both ARM seed lines and 16 "file n step: ok" lines in them. Pass: "K497 seed cell PASS" | 4 |
 | K497 mkdir | `python3 -u scripts/evidence/k497/mkdir_cell.py`, plain | 6 "mkdir n: ok" lines. Pass: "K497 mkdir cell PASS" | 3 |
 | K387 | group K387C's command: `make -j16 all tests/faults/efsd && sh scripts/evidence/k387/gate.sh {D}/k387`, copy (it rebuilds in place) | "reached, twelve: N" with N > 0 and "reached, restart: n of 12" with n > 0. Pass: "K387 gate: PASS" | 6 |
-| K484 | `python3 tests/test_k484_mount_full.py`, plain | 6 case lines. Pass: "0 of 6 cases failed" (without FUSE it exits 0) | 2 |
+| K484 | `python3 tests/test_k484_mount_full.py`, plain | 9 case lines since the K484 repair (devel c2c8de6c2598; 6 before). Pass: "0 of 9 cases failed" (without FUSE it exits 0) | 2 |
 | K398 | group K398C: `python3 tests/test_k398_reformat.py`, plain | the line "K398: a re-formatted cluster shows nothing to a mount left up" is reached. Pass: "VERDICT K398C PASS" (NOTRUN exits 3) | 2 |
 
 ### p7d: fcstor006, about 30 min
@@ -268,6 +270,11 @@ All members and mounts on one host. Logs under `~/orcd/scratch/efs/gate101/9a18a
 - **Trial** (`074016/`): `RESULT p7f ... passed TRIAL`, `LINE k465-pairs passed: reached 10 of 10, passed 5 of 5`. Every
   run `TRANSPORT logs=17 rdma=17 other=0` and `port_rcv_bytes` 435,813,160 to 450,172,796. p99 `open()` median 0.048 s
   (head), 0.068 s (1.0). `failed=0`, 96 of 96 read back, `marks_N=0 marks_D=0` in all ten.
+
+**Red proof of the two checks as they are now** (`9d7a345220`, `node9900` held alone, one pair with
+`PAIR_TRANSPORT=tcp`, log `~/orcd/scratch/efs/gate101/9d7a345220a2/p7f/tcpproof/pair.log`): `port_rcv_bytes` 15,593,448 and
+15,505,764 against 100,663,296 written, idle 592,264 and 785,080 (`quiet=yes`), `RDMA-BAD` and `TRANSPORT-BAD` on both
+runs, `p7_judge.py`: failed. The trial at `9a18a35566` above had the earlier floor and no idle sample: a rehearsal.
 
 ## Rows where units and cluster tests are enough (tech lead): no part 7 line
 

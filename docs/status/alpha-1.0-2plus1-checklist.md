@@ -668,8 +668,15 @@ Historical October 22 legend (retained):
 | K542 | two tests run far over their time budgets on node9901, on 1.0 and on 1.0.1's devel alike | tests, time; every run passes | OPEN | no | [K542](k/K542.md) |
 | K543 | a metadata compaction that cannot read one segment's last block answers success and brings deleted entries back, in 1.0 too | metadata store, data integrity; a read error on one member's drive | OPEN | no | [K543](k/K543.md) |
 | K544 | a branch of the stale replay stores the published bytes in place of the mount's own and answers success; no way to it is known | client, possible silent loss of an accepted write; by source | OPEN | no | [K544](k/K544.md) |
+| K545 | a member whose metadata compaction failed stops applying but keeps leading: every change returns EIO after 30 s until it is stopped, in 1.0 too | availability; a read error on one member's metadata drive | OPEN | no | [K545](k/K545.md) |
+| K546 | a member takes a row missing from its own store as proof that a file is dead (by source) | metadata store, possible data loss; by source, not run | OPEN | no | [K546](k/K546.md) |
+| K547 | sound members apply a write for a file without asking for a grant: a stranger's bytes and lane reach another file's rows | metadata, missing second line of defence; needs a wrong inode number first | OPEN | no | [K547](k/K547.md) |
+| K548 | an operator's resync of a damaged member merges into its store instead of replacing it, and nothing says why the local store could not be read | operations, recovery of a damaged member | OPEN | no | [K548](k/K548.md) |
+| K549 | a merge that meets two level 1 segments over one key range picks a winner in silence: newer values are lost | metadata store, silent wrong data; needs K543's damage first | OPEN | no | [K549](k/K549.md) |
+| K550 | a member whose listen backlog is full is never marked silent: a waiting request is held the whole 30 s instead of about 6 s | availability, client waits | OPEN | no | [K550](k/K550.md) |
+| K551 | the fsync-split log line always prints report_ms 0 | diagnostics, a wrong figure; no call affected | OPEN | no | [K551](k/K551.md) |
 
-Current counts: 69 FIXED / 254 VERIFIED / 18 VERIFY / 19 CLOSED / 9 DECIDED / 175 OPEN (544 rows).
+Current counts: 69 FIXED / 254 VERIFIED / 18 VERIFY / 19 CLOSED / 9 DECIDED / 182 OPEN (551 rows).
 <!-- K-REGISTER:END -->
 
 

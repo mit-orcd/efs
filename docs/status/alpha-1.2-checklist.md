@@ -226,4 +226,11 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K542](k/K542.md) | OPEN | no | fable, Dec 23 | test_e3_catchup.py and test_w159_apply_wait.py run about twice their budgets, on 1.0 too |
 | [K543](k/K543.md) | OPEN | no | fable, Dec 23 | a failed read of one segment's last block: the compaction answers success and deleted entries come back, on 1.0 too |
 | [K544](k/K544.md) | OPEN | no | fable, Dec 23 | stale replay: one branch would keep the published bytes instead of the mount's own and answer success; no way to it known |
+| [K545](k/K545.md) | OPEN | no | fable, Dec 23 | a member that cannot apply keeps leading: all changes EIO until it is stopped |
+| [K546](k/K546.md) | OPEN | no | fable, Dec 23 | a member's own missing row counts as 'file dead' (by source) |
+| [K547](k/K547.md) | OPEN | no | fable, Dec 23 | sound members apply a write without a grant (second line of defence) |
+| [K548](k/K548.md) | OPEN | no | fable, Dec 23 | resync must replace, not merge; say why the local store was unusable |
+| [K549](k/K549.md) | OPEN | no | fable, Dec 23 | a merge of overlapping level 1 segments loses newer values in silence |
+| [K550](k/K550.md) | OPEN | no | fable, Dec 23 | full listen backlog: member never marked, request held 30 s |
+| [K551](k/K551.md) | OPEN | no | fable, Dec 23 | fsync-split line: report_ms is always 0 |
 | [K262](k/K262.md) | OPEN | yes | fable, Dec 23 | A read() beside writes of the same mount returns two versions in some runs; reopened. |

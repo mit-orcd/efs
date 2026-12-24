@@ -5,7 +5,7 @@ Generated page: any source change that adds, renames or moves a diagnostic key m
 
 Look a log key or `rc` up here, then `graphify explain <Component>`. Scanned: every `.c` and `.h` under `src/` and `include/`; the calls `fprintf(stderr, "...")` and `efs_telemetry_log(level, "...")` (the other `*log*` functions take no literal key or are not diagnostics). A key is the leading `word-word` token of the literal, followed by a space or `:`. Recurring failures have a route that says what the line proves: [failure routes](failure-routes.md).
 
-Found: 159 diagnostic keys in 396 (key, function) rows, 37 error codes; 496 `fprintf(stderr` calls carry no key and are not listed.
+Found: 159 diagnostic keys in 399 (key, function) rows, 37 error codes; 497 `fprintf(stderr` calls carry no key and are not listed.
 
 ## Error codes
 
@@ -81,6 +81,7 @@ Found: 159 diagnostic keys in 396 (key, function) rows, 37 error codes; 496 `fpr
 | `degraded-mark` | `src/client/inode_rpc.c` | `efs_client_rpc_degraded_mark` | `client/inode_rpc` |
 | `efs-client` | `src/client/inode_rpc.c` | `efs_client_cluster_replaced` | `client/inode_rpc` |
 | `efs-client` | `src/client/inode_rpc.c` | `efs_client_session_fence` | `client/inode_rpc` |
+| `efs-fuse` | `src/client/efs_fuse/main.c` | `boot_hold_members` | `client/efs_fuse.main` |
 | `efs-fuse` | `src/client/efs_fuse/main.c` | `drain_wait_say` | `client/efs_fuse.main` |
 | `efs-fuse` | `src/client/efs_fuse/main.c` | `efs_fuse_bootstrap_body` | `client/efs_fuse.main` |
 | `efs-fuse` | `src/client/efs_fuse/main.c` | `efs_fuse_destroy` | `client/efs_fuse.main` |
@@ -163,9 +164,11 @@ Found: 159 diagnostic keys in 396 (key, function) rows, 37 error codes; 496 `fpr
 | `kv-flush` | `src/kv/kv_compact.c` | `flush_one` | `kv/kv_compact` |
 | `kv-flush` | `src/kv/kv_compact.c` | `kv_flush_finish_jobs` | `kv/kv_compact` |
 | `kv-flush-prof` | `src/kv/kv_compact.c` | `flush_one` | `kv/kv_compact` |
+| `kv-lsm` | `src/kv/kv_compact.c` | `compactor_main` | `kv/kv_compact` |
 | `kv-lsm` | `src/kv/kv_lsm.c` | `durable_format` | `kv/kv_lsm` |
 | `kv-lsm` | `src/kv/kv_lsm.c` | `manifest_load` | `kv/kv_lsm` |
 | `kv-lsm` | `src/kv/kv_lsm.c` | `manifest_lost_check` | `kv/kv_lsm` |
+| `kv-lsm` | `src/kv/kv_lsm.c` | `report_l1_overlaps` | `kv/kv_lsm` |
 | `kv-lsm` | `src/kv/kv_lsm_internal.h` | `lsm_lock` | `kv/kv_lsm_internal` |
 | `kv-seg` | `src/kv/kv_seg.c` | `kv_seg_open` | `kv/kv_seg` |
 | `kv-snap` | `src/kv/kv_snap.c` | `img_hdr_get` | `kv/kv_snap` |

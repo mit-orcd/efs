@@ -90,6 +90,22 @@ gate_group() {
     return $rc
 }
 
+# gate_rdma DIR DEV: every member and mount of the Q3R cell under DIR/q3r/o came up on RDMA DEV (candidate_run.py's own
+# proof), or 1. The three steps named run on TCP: their harnesses have no RDMA mode (qualify_matrix.json, "rdma")
+gate_rdma() {
+    PYTHONPATH=scripts python3 - "$1" "$2" <<'PY'
+import sys
+from pathlib import Path
+import candidate_run as cr
+d, dev = Path(sys.argv[1]), sys.argv[2]
+why = cr.cell_unshown(d, 'Q3R', dev)
+gates = sorted(x.parent.name for x in (d / 'q3r/o/gates').glob('*/result.json'))
+tcp = [g for g in ('k13-tickets', 'fragment-integrity', 'd5-expiry') if g in gates and why(g) == 'the gate runs on tcp']
+bad = [f'{g}: {why(g)}' for g in gates if g not in tcp and why(g)]
+print(f"TRANSPORT rdma on {dev}: {len(gates) - len(tcp) - len(bad)} steps, on tcp, no RDMA mode: {' '.join(tcp) or '-'}, not shown: {'; '.join(bad) or '-'}")
+sys.exit(0 if gates and not bad else 1)
+PY
+}
 # gate_main PART HOST ACTIVITY MINUTES "PURPOSE" body-function-name COMMIT [--small]
 gate_main() {
     local part=$1 host=${GATE_HOST:-$2} act=$3 minutes=$4 purpose=$5 bodyfn=$6; shift 6   # GATE_HOST: a proof run may name another host

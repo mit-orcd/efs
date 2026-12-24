@@ -1111,6 +1111,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	./tests/test_k398_late_join
 	python3 tests/test_declaration_gate_handler.py
 	python3 tests/test_rdma_fork_poller.py
+	python3 tests/test_k484_session_retry.py
 	python3 tests/test_kv_kind_unique.py
 	python3 tests/test_live_protocol_version.py
 	python3 tests/test_live_ticketed_put.py
@@ -2221,12 +2222,19 @@ test-long: all $(TEST_SPECIAL_BINS) test-fault-units tests/test_k503_export_memo
 	python3 tests/test_apply_ring.py
 	python3 tests/test_posix_phase_trace.py
 
+# -rdynamic: the test names kv_seg_last_key on its stack to know which read to fail
+tests/test_k543_lastkey_fault: tests/test_k543_lastkey_fault.c $(LIB)
+	$(CC) $(CFLAGS) $(INCLUDES) -rdynamic -Wl,--wrap=pread -Wl,--wrap=malloc -o $@ $< $(LIB) $(LDFLAGS)
 
+tests/test_k543_overlap_line: tests/test_k543_overlap_line.c $(LIB)
+	$(CC) $(CFLAGS) $(INCLUDES) -rdynamic -Wl,--wrap=rename -Wl,--wrap=pread -Wl,--wrap=malloc -o $@ $< $(LIB) $(LDFLAGS)
 
 # make test-slow: the test-long cells that take 95 s or more at eight copies at once, split off so test-long keeps its
 # 1,750 s bound. Not part of `make test` or `make test-long`; `make test-all` runs all three, so nothing leaves the gate.
 .PHONY: test-slow
-test-slow: all $(TEST_SPECIAL_BINS) test-fault-units
+test-slow: all $(TEST_SPECIAL_BINS) test-fault-units tests/test_k543_lastkey_fault tests/test_k543_overlap_line
+	./tests/test_k543_lastkey_fault
+	./tests/test_k543_overlap_line
 	python3 tests/test_k33_growth.py
 	python3 tests/test_k35_fsync_degraded.py
 	python3 tests/test_k121_late_entry.py
