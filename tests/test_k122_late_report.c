@@ -9,7 +9,7 @@
  * Cases (cases[]): cas, control, uncond (a), dsame, dfull (b), two (c), dtwo-same, dtwo-full (d): late copy refused,
  * X2 stands. Further: pipelined (a rewrite admitted before its predecessor published still publishes; the late
  * copy is refused), stamps (image_owner/image_stamp/admit_stamp values and that a span keeps the image's stamp),
- * admitted_after (a ticket admitted at or after the image's stamp publishes), layout (a chunk row or ticket value of another layout is refused, never misread).
+ * admitted_after (a ticket admitted at or after the image's stamp publishes), image_after_span (below), layout (a chunk row or ticket value of another layout is refused, never misread).
  * K205, report_copy: the same record applied again writes nothing after each first verdict, and an old copy never
  * wins; every case of cases[] applies its late and its current record once more with the same check.
  *
@@ -453,6 +453,39 @@ static int snapshot_order(void)
     return 0;
 }
 
+/* K512's repair in view: an older whole image (order 2) reaches the host after the same session's newer span (order 3).
+ * A span keeps the row's image order, so late_image() lets the older image through; the span list is what refuses it. */
+static int image_after_span(void)
+{
+    static const struct { const char *name; int uncond, names_span, want; } arm[] = {
+        {"CAS image built before the span", 0, 0, EFS_ERR_STALE},
+        {"unconditional image built before the span", 1, 0, EFS_ERR_STALE},
+        {"unconditional image whose list number reaches the span's", 1, 1, EFS_OK},
+    };
+    for (unsigned i = 0; i < sizeof(arm) / sizeof(arm[0]); i++) {
+        struct fx f;
+        if (setup(&f))
+            return 1;
+        struct efs_meta_pub base = rec(&f, 93, 1, 1, 0, 0), span = rec(&f, 93, 3, 0, 0, 1);
+        struct efs_meta_pub older = rec(&f, 93, 2, arm[i].uncond, base.candidate_gen, 0);
+        if (admit_ordered(&f, &base, 1) || admit_ordered(&f, &older, 2) || admit_ordered(&f, &span, 3))
+            return 1;
+        CHECK(efs_meta_apply_publish(f.kv, &base) == EFS_OK, "base image");
+        CHECK(efs_meta_apply_publish(f.kv, &span) == EFS_OK, "newer span");
+        if (arm[i].names_span) {
+            struct efs_meta_delta ds[EFS_CHUNK_DELTA_MAX];
+            uint32_t n = 0;
+            CHECK(efs_meta_apply_get_chunk_deltas(f.kv, f.ino, 0, ds, EFS_CHUNK_DELTA_MAX, &n,
+                                                  &older.delta_base_seq) == EFS_OK && n == 1, "span list");
+        }
+        int rc = efs_meta_apply_publish(f.kv, &older);
+        printf("image_after_span: %s: rc=%d\n", arm[i].name, rc);
+        CHECK(rc == arm[i].want, "%s: rc %d, want %d", arm[i].name, rc, arm[i].want);
+        efs_kv_mem_free(f.kv);
+    }
+    return 0;
+}
+
 static const struct { const char *name; int two, uncond, x1d, x2d, settle; } cases[] = {
     {"cas", 0, 0, 0, 0, 0},                 /* same client, CAS images: guard exists */
     {"control", 0, 1, 0, 0, 1},             /* same client, whole-chunk, T1 settled first */
@@ -478,6 +511,8 @@ int main(int argc, char **argv)
         rc |= layout();
     if (!*which || !strcmp(which, "snapshot_order"))
         rc |= snapshot_order();
+    if (!*which || !strcmp(which, "image_after_span"))
+        rc |= image_after_span();
     if (!*which || !strcmp(which, "report_copy"))
         rc |= report_copy();
     for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++)
