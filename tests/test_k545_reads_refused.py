@@ -17,11 +17,23 @@ fn = s[b if a is None else a:s.index('\n}\n', b) + 3]
 C = r'''
 #include <stdint.h>
 #include <stdio.h>
+#include <string.h>
+#include <sys/stat.h>
 #include "efs/common.h"
 #define HOST_NGROUPS 2
 struct efs_raft { int failed; };
 struct host_group { struct efs_raft *r; int hosted; };
-struct efs_raft_host { struct host_group g[HOST_NGROUPS]; int rp; };
+struct efs_raft_host { struct host_group g[HOST_NGROUPS]; int rp; void *kv; };
+struct efs_opid_reply { int rc; uint64_t ino; int64_t extra; };
+struct efs_meta_row { int unused; };
+struct efs_meta_stat { int unused; };
+struct efs_msg_inode_reply { int rc; struct { uint64_t ino, parent; uint32_t mode, nlink; char name[EFS_MAX_NAME]; } inode; };
+static int rows_read;
+static void set_inode_rc(struct efs_msg_inode_reply *out, int rc, int hint) { (void)hint; out->rc = rc; }
+static int efs_meta_apply_get_inode(void *kv, uint64_t ino, struct efs_meta_row *r)
+{ (void)kv; (void)ino; (void)r; rows_read++; return EFS_OK; }
+static void host_stat_from_row(const struct efs_meta_row *r, struct efs_meta_stat *s) { (void)r; (void)s; }
+static void stat_to_inode(const struct efs_meta_stat *s, void *i) { (void)s; (void)i; }
 __attribute__((unused)) static int efs_raft_apply_failed(const struct efs_raft *r) { return r->failed; }
 static int read_proof_read(int *rp, uint8_t g, int *hint) { (void)rp; (void)g; (void)hint; return EFS_OK; }
 @FN@
@@ -34,9 +46,16 @@ int main(void)
     sick.failed = 1;
     if (host_read_index(&h, 1, &hint) == EFS_OK) { puts("FAIL failed member answered in the idle group"); bad = 1; }
     if (host_read_index(&h, 2, &hint) == EFS_OK) { puts("FAIL failed member answered in the failed group"); bad = 1; }
+    struct efs_opid_reply rep = {EFS_OK, 7, 1};
+    struct efs_msg_inode_reply out = {0};
+    host_remove_reply(&h, 1, "n", &rep, hint, &out);
+    if (rows_read || out.rc != EFS_OK || out.inode.ino != 7) { puts("FAIL replayed remove read the failed store"); bad = 1; }
     return bad;
 }
 '''
+
+a = s.index('static void host_remove_reply(')
+fn += s[a:s.index('\n}\n', a) + 3]  # a replayed remove: attributes read with no proof of the inode's group
 
 with tempfile.TemporaryDirectory() as d:
     src = Path(d) / 't.c'

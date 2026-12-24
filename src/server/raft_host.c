@@ -22063,7 +22063,8 @@ static void host_remove_reply(struct efs_raft_host *h, efs_ino_t parent, const c
     struct efs_meta_row r2;
     struct efs_meta_stat st2;
 
-    if (rep->extra > 0 && efs_meta_apply_get_inode(h->kv, rep->ino, &r2) == EFS_OK) {
+    /* K545: the inode's group was not proven here, so a failed store does not supply attributes. */
+    if (rep->extra > 0 && !host_store_failed(h) && efs_meta_apply_get_inode(h->kv, rep->ino, &r2) == EFS_OK) {
         host_stat_from_row(&r2, &st2);
         stat_to_inode(&st2, &out->inode);
     } else {

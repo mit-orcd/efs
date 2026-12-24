@@ -38,7 +38,7 @@ The other read handlers prove through `host_read_index` first (getattr, readlink
 
 | function | answers | note |
 |---|---|---|
-| `host_remove_reply` | inode attributes on a replayed remove | the removed inode's group may not be the proven one: a failed member can answer. Not gated yet |
+| `host_remove_reply` | inode attributes on a replayed remove | the removed inode's group may not be the proven one. Gated: a failed member answers with the number only, as when the row is gone |
 | `server_raft_host_ledger_count` | put-orphan pending count | diagnostic-sized; not gated |
 | `server_raft_host_status`, `server_raft_host_kv_digest` | salt, has-root, raw row digest | status and diagnostics, meant to answer |
 | `host_publication_committed` | publication verdict | leader only; its caller takes `host_read_index` first, so only a failure inside that request slips through |
