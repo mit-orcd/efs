@@ -130,3 +130,30 @@ that marked it began near 13:10:05.6. **Why nothing marked member 1 in the rough
 By source, a waiting request probes the member every 1 s and does not mark it while it has answered something else since
 the probe began (`efs_client_conn_await_reply`); whether that happened here is not shown. It would take a run with
 per-call times and a print on that path. Nothing failed, and 21.7 s is under the 30 s no-progress bound.
+
+## A wait on a member that takes no new connection: the source reading and a red unit
+
+**By source** (devel ec4dee975078, `src/client/node_cache.c`), **not seen** on a cluster.
+
+- A request waiting on a held connection probes the member every 1 s (`efs_client_conn_await_reply`, :1405, :1435), one
+  exchange of at most 5 s (`node_exchange`, :805). Only the verdict SILENT marks the member down and ends the waits
+  (:1456-1461). Otherwise the connection's receive bound, 30 s, ends the wait (:1426).
+- A connect that runs out its 2 s (the member's listen backlog is full) is SILENT only if the member is already mute
+  (:851), else FAILED. So a member whose backlog fills before any silent verdict is never marked by a waiter.
+- A reply of any kind counts as a sign of life, before its status is read (`src/client/inode_rpc.c:1476`, :2418). That
+  is the designed rule (K106); K538 is about replies it does not count.
+
+**Unit** `tests/test_k106_backlog_full.py`, branch `claude/k106-backlog-red`, commit 622b5d07f399, not in any list.
+Run on fcstor005 (Dec 24, a loopback listener, no daemon, Python 3.9) from that commit's `git archive`:
+`python3 tests/test_k106_backlog_full.py full|open|held`.
+
+| arm | member | what ended the wait | time | result |
+|---|---|---|---|---|
+| full | backlog full, checked: a further connect timed out after 2.0 s | the receive bound; every probe FAILED; never marked | 30.0 s | **RED** (asserts < 10 s) |
+| open | backlog with room, declaration unanswered | the probe's SILENT verdict, marked down | 6.0 s | PASS |
+| held | as open, and the member's other replies noted every 500 ms | the receive bound; every probe SILENT, mute, not marked | 30.0 s | no assertion |
+
+Proof that the red is the stated one: the same commit with :851 reading `if (unconnected)` alone ends the full arm at
+3.0 s. That is a check of the unit, not a proposed repair. A member that answers declarations and never one request is
+already pinned by `tests/test_node_waiter_cut.py noreply` (the receive bound), with scaled times.
+Raw output: `~/orcd/scratch/efs/verify-bca85/k106bl/622b5d07f399.*.txt` on the ORCD home.
