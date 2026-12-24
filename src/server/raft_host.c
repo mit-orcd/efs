@@ -20381,7 +20381,11 @@ void server_raft_host_inode_row_serve(const struct efs_msg_inode_row_read *q,
     uint8_t group = efs_raft_shard_group(efs_kv_inode_shard(q->ino));
     if (!host_hosts(h, group)) return; /* never forward: only this member's own read counts */
     rc = host_read_index(h, group, &hint);
-    if (rc == EFS_OK) rc = efs_meta_apply_get_inode(h->kv, q->ino, &row);
+    if (rc != EFS_OK) {
+        r->rc = rc == EFS_ERR_NOT_FOUND ? EFS_ERR_BUSY : rc; /* no read, so never "absent" */
+        return;
+    }
+    rc = efs_meta_apply_get_inode(h->kv, q->ino, &row);
     if (rc == EFS_ERR_NOT_FOUND) {
         int busy = efs_kv_key_inode(efs_kv_inode_shard(q->ino), q->ino, key, &kl);
         if (busy == EFS_OK) busy = efs_txn_key_busy(h->kv, key, kl);
