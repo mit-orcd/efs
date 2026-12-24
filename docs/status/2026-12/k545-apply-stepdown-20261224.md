@@ -62,6 +62,18 @@ raft: group=N leader steps down: apply-failed for T ticks (pressure=0 applied=A 
 
 The first prints only when the state changes (`apply works again at index=I` when it clears). A leader also prints its usual `leader steps down ... why=apply-failed` line. The wait is `4 * election_ticks` = 400 ticks of 5 ms: 2 s at the default, then an election (0.5 to 1 s). Shown so far by `test_raft`, not by `efsd`.
 
+**What a caller could see through the replayed remove, before the gate:** nothing. Only the unlink paths call `host_remove_reply`. The reply carries the inode (mode, link count, size, times), but `efs_client_rpc_unlink` (`src/client/inode_rpc.c`) reads only `r.status`, and `unlink()`/`rmdir()` return 0 or an errno. The stale fields reached the wire and no syscall.
+
+## The member-wide gate
+
+A member halted for its store: a failed apply in any group, or a damaged row in any group (`host_store_failed`; K507's `host_store_damaged` marks the damaged row, so it is covered when the two meet). Such a member:
+
+- refuses every linearizable read, so it judges no inode (`inode_reaped`, `recovery_prove`);
+- runs no reclaim deletion: the journaled record stays (`deleter_main`);
+- does not report reclaim recovery complete: the walk stops, waits, and scans from the start once the store works (`recover_main`).
+
+Red units `tests/test_k545_halted_member.py` (`b9283e6e8d`), green with `e963e23bd4`. Not covered by this gate: recovery recovering from a **sound** member's 60 s without a provable read (K546's page), and the pack object read of a member that falls back to a voter.
+
 ## With K507's apply part
 
 K507 (`claude/k507-devel` `4334eeea85`) makes a failed block read during apply `EFS_ERR_IO` for passes 1 and 2 and `EFS_ERR_STORE` at pass 3, which halts the group (`host_mark_incompatible`) until a restart. K545 acts on `EFS_ERR_IO` only. Together, on one member:
@@ -77,7 +89,7 @@ K507 (`claude/k507-devel` `4334eeea85`) makes a failed block read during apply `
   Before the halt it behaves as above and retries once per election timeout. **That pacing is not in this branch:** the core retries the apply on every append; it has to back off after a failed one (`src/raft/raft.c`, this row). The time of the first failure belongs beside the block's count (`kv_seg.c`, lane 2).
   Units owed, one per step, and one where a 100 ms error ends with the member applying again and no halt.
 - A write error (`io_failed`) has no pass count, so it stays `EFS_ERR_IO` and K545 handles it.
-- **Halted members and reads:** `host_store_failed` looks only at the raft core's flag. With K507 merged it must also count a group halted with `EFS_ERR_STORE`; that line is owed when the two meet.
+- **Halted members:** covered by the member-wide gate above.
 - `test_k507_apply_read` on `k507-devel` merged with this branch (clean merge, Mac): PASS, 18 of 600 rows not read, none accepted by `apply_end`.
 - **K549's entry point:** `int efs_kv_lsm_damaged(struct efs_kv *kv)` (lane 2 sets it), read by the host at `attach_replica`, which then calls K507's `host_store_damaged` for the group.
 - **K548:** K507's `host_store_damaged` stops asking for images and `host_snap_chunk` answers BUSY. That is the function K548 would change; to be agreed with lane 1 through the tech lead before either edits.
