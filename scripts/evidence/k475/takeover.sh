@@ -153,11 +153,12 @@ if [ ! -f "\$BIN/built" ]; then
   : > "\$BIN/built"
 fi
 # members start the fault daemon, the mount a plain client (scripts/evidence/gate101/gate_hooks.sh)
-$(cat "$ROOT/scripts/evidence/gate101/gate_hooks.sh" | sed -n '/^gate_hooks() {/,/^}/p')
+$(cat "$ROOT/scripts/evidence/gate101/gate_hooks.sh" | sed -n '/^gate_hooks() {/,/^}/p;/^gate_tree_check() {/,/^}/p')
 GATE_RELEASE='${GATE_RELEASE:-}'
 C=$C12
+git -C \$HOME/orcd/scratch/efs/efs-src.git -c core.quotepath=false ls-tree -r \$C -- Makefile include src tests scripts deps | gate_tree_check "\$T" || exit 8
 if [ "\$MEMBER" = 1 ]; then gate_hooks faults "\$BIN/efsd" || exit 8; else gate_hooks plain "\$BIN/efs-fuse" || exit 8; fi
-cd "\$BIN" && ./efsd --version | grep -F \$C && ./efs-fuse --version | grep -F \$C
+cd "\$BIN" && ./efsd --version | grep "^efsd \$C " && ./efs-fuse --version | grep "^efs-fuse \$C "
 BODY
 done
 

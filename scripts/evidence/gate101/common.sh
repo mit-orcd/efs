@@ -43,6 +43,18 @@ gate_fail() { echo "gate101: $*" >&2; exit 2; }
 # cleaned once when copied: objects built plain are newer than their sources, so make EFS_FAULTS=1 would keep them.
 gate_faults() { [ -d "$D/faults" ] || { cp -a "$T" "$D/faults" && make -s -C "$D/faults" clean >/dev/null; } || return 1; FAULTS="$D/faults"; }
 . "$GATE_DIR/gate_hooks.sh"
+# gate_build_check [DIR ID NAME]: one BUILD line per efsd, efs-fuse and efs-mgmt of a built tree (default: the part's own
+# tree and commit); a binary whose --version does not report ID prints BUILD-MISMATCH and returns 1. compare-builds.sh
+# reads the lines: a tree named base is another commit's (1.0) and is not compared with the tested one.
+gate_build_check() {
+    local dir=${1:-$T} id=${2:-$C} name=${3:+ tree=$3} b f bad=0
+    for b in efsd efs-fuse efs-mgmt; do
+        f=$dir/$b; [ -x $f ] || f=$dir/bin/$b; [ -x $f ] || continue
+        if $f --version 2>/dev/null | grep -q "^$b $id "; then echo "BUILD $PART $(hostname -s) $b $(sha256sum $f | cut -c1-16) id=$id$name"
+        else echo "BUILD-MISMATCH $PART $b does not carry $id$name"; bad=1; fi
+    done
+    return $bad
+}
 # gate_sun_check TMPDIR: the daemon's safe-stop socket is $TMPDIR/efs-control-<16 hex>.sock (34 bytes after TMPDIR's
 # path) and must fit sockaddr_un.sun_path (107 bytes). Prints the length and returns 1 when it does not fit, so a run
 # stops before it starts instead of failing at 3 s with "cannot establish safe-stop control channel".
@@ -137,7 +149,6 @@ h=h[0]; print(h.get('store_root') or ''); print(h.get('mount_root') or ''); prin
         echo "D=\$HOME/orcd/scratch/efs/gate101/\$C/\$PART/\$RUNID; T=\$D/src; mkdir -p \$D \$STORE/tmp || exit 9"
         echo 'export TMPDIR=$STORE/tmp EFS_STORE_ROOT=$STORE'
         # every member and mount binary must carry this commit's build id (HELLO refuses a peer that differs)
-        echo "gate_build_check() { local b bad=0; for b in efsd efs-fuse efs-mgmt; do if [ -x \$T/\$b ] || [ -x \$T/bin/\$b ]; then local f=\$T/\$b; [ -x \$f ] || f=\$T/bin/\$b; if \$f --version 2>/dev/null | grep -q \"^\$b $C12 \"; then echo \"BUILD $PART \$(hostname -s) \$b \$(sha256sum \$f | cut -c1-16) id=$C12\"; else echo \"BUILD-MISMATCH $PART \$b does not carry $C12\"; bad=1; fi; fi; done; return \$bad; }"
         echo "export EFS_GIT_ID=\$C EFS_GIT_DESCRIBE=\$C EFS_GIT_BRANCH=gate101   # the binaries carry the commit (qualify refuses without it)"
         echo "mkdir -p \$D && cd \$D || exit 9"
         local f
@@ -149,10 +160,12 @@ h=h[0]; print(h.get('store_root') or ''); print(h.get('mount_root') or ''); prin
         echo "git -C \$HOME/orcd/scratch/efs/efs-src.git cat-file -e $full^{commit} || { echo \"RESULT \$PART \$C failed no source on this host\" | tee -a \$D/result.txt; exit 1; }"
         echo "rm -rf \$T && mkdir -p \$T && git -C \$HOME/orcd/scratch/efs/efs-src.git archive $full | tar -x -C \$T"
         echo "echo \"gate101 \$PART tests commit \$C (\$(date +%H:%M)) host \$(hostname -s) store \$STORE\" | tee -a \$D/log.txt"
-        declare -f gate_faults gate_hooks gate_group gate_sun_check gate_count_sit gate_count_k106 gate_count_qualify gate_count_k111 "$bodyfn"
+        declare -f gate_faults gate_hooks gate_tree_check gate_build_check gate_group gate_sun_check gate_count_sit gate_count_k106 gate_count_qualify gate_count_k111 "$bodyfn"
         echo 'FAULTS=""'
         echo "rc=0; (cd \$T && $bodyfn) >> \$D/log.txt 2>&1 || rc=\$?"
         echo "gate_build_check >> \$D/log.txt 2>&1 || { [ \$rc -eq 0 ] && rc=1; }   # a build id that differs fails the part"
+        # what was built is the commit's own source, in the tree and in its fault copy
+        echo "for t in \$T \$D/faults; do [ ! -d \$t ] || git -C \$HOME/orcd/scratch/efs/efs-src.git -c core.quotepath=false ls-tree -r $full -- Makefile include src deps tests scripts | gate_tree_check \$t >> \$D/log.txt 2>&1 || { [ \$rc -eq 0 ] && rc=1; }; done"
         echo 'case $rc in 0) st="passed$([ -s $D/allowed.txt ] && echo " $(cat $D/allowed.txt)")";; 3) st="NOTRUN $(cat $D/notrun.txt 2>/dev/null)";; *) st=failed;; esac'
         echo '[ $rc -eq 0 ] && [ -s $D/tocover.txt ] && st="passed, $(cat $D/tocover.txt)"'
         echo "echo \"RESULT \$PART \$C \$st$TAG (rc \$rc, \$(date +%H:%M)) log \$D\" | tee -a \$D/result.txt"

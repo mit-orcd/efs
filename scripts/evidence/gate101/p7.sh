@@ -12,14 +12,25 @@ case $L in a) H=fcstor005; A=performance; M=40;; b) H=fstor007; A=performance; M
 case "${2:-}" in ""|--small) ;; *) H=$2; set -- "$1" "${@:3}";; esac
 body() {
     local tbl=$T/scripts/evidence/gate101/part7-rows.tsv src=$HOME/orcd/scratch/efs/efs-src.git bad=0 skip=0
-    local row status where cmd line part tree mins rest dir ld rc why j full checked=" "
+    local row status where cmd line part tree mins rest dir ld rc why j full blog checked=" "
     mk() {  # mk DIR COMMIT MAKE-ARGS...: a tree of its own, built unless there are no arguments
         local d=$1 c=$2; shift 2
+        blog=$d.build.log
         mkdir -p $d && git -C $src archive $c | tar -x -C $d || return 1
-        [ $# -eq 0 ] || (cd $d && make -j16 "$@" > $d.build.log 2>&1)
+        [ $# -eq 0 ] || (cd $d && make -j16 "$@" > $d.build.log 2>&1) || return 1
+        git -C $src -c core.quotepath=false ls-tree -r $c -- Makefile include src deps tests scripts | gate_tree_check $d || return 1
+        case ${d##*/} in   # a copy tree is built by its own command: no line
+            plain) gate_build_check $d $C plain;; fault) gate_build_check $d $C faults;;
+            base) gate_build_check $d d6c2a095ec2a base;;
+        esac
     }
     mkdir -p $MROOT
     full=$(git -C $src rev-parse "$C^{commit}") || return 1
+    if [ @BASE@ != none ]; then   # the 1.0 tree as it arrived is the released one
+        local tree; tree=$(git -C $src rev-parse '@BASE@^{tree}')
+        echo "BASE @BASE@ tree $tree, v1.0.0-alpha tree @TAGTREE@"
+        [ "$tree" = @TAGTREE@ ] || { echo "BASE tree differs from v1.0.0-alpha: the part stops"; return 1; }
+    fi
     while IFS=$'\t' read -r row status where cmd line part tree mins rest; do
         [ "$part" = "$PART" ] || continue
         if [ -n "@LINES@" ] && [[ " @LINES@ " != *" $line "* ]]; then echo "LINE $line NOTRUN: not asked in this run"; skip=1; continue; fi
@@ -28,7 +39,7 @@ body() {
             fault) dir=$D/fault; [ -x $dir/efsd ] || mk $dir $full fault-gate-bins;;
             copy)  dir=$D/copy-$line; mk $dir $full;;
         esac && { [ $tree != base ] || [ -x $D/base/tests/faults/efsd ] || mk $D/base @BASE@ all tests/faults/efsd EFS_GIT_ID=d6c2a095ec2a EFS_GIT_DESCRIBE=d6c2a095ec2a; } \
-            || { echo "LINE $line failed: build (see $dir.build.log)"; bad=1; continue; }
+            || { echo "LINE $line failed: build (see $blog)"; bad=1; continue; }
         # what a line of this tree starts, checked once per tree; a mismatch stops the part
         case "$checked" in *" $tree "*) ;; *)
             case $tree in
@@ -64,11 +75,12 @@ body() {
 case ${P7_LINES:-} in *[!a-z0-9\ -]*) gate_fail "P7_LINES: line names only";; esac
 # The base lines (p7a) build 1.0 on the host. The shared repository is shallow and refuses d6c2a095ec2a with its history
 # ("missing necessary objects"), so its tree is sent as a commit without parents; the same one every time (fixed dates).
-base=none
+base=none tagtree=none
 if [ $L = a ]; then
+    tagtree=$(git -C "$GATE_ROOT" rev-parse --verify 'v1.0.0-alpha^{tree}') || gate_fail "no tag v1.0.0-alpha; nothing was started"
     base=$(GIT_AUTHOR_DATE='@0 +0000' GIT_COMMITTER_DATE='@0 +0000' git -C "$GATE_ROOT" -c user.name=gate101 -c user.email=gate101@localhost \
         commit-tree 'd6c2a095ec2a^{tree}' -m 'gate101: the 1.0 tree (d6c2a095ec2a) without history') \
         && bash "$GATE_SEND" $base >/dev/null || gate_fail "send-src of the 1.0 tree failed; nothing was started"
 fi
-eval "$(declare -f body | sed "s/@LINES@/${P7_LINES:-}/g; s/@BASE@/$base/g")"
+eval "$(declare -f body | sed "s/@LINES@/${P7_LINES:-}/g; s/@BASE@/$base/g; s/@TAGTREE@/$tagtree/g")"
 gate_main p7$L $H $A $M "1.0.1 gate part 7$L: cells of the 1.0.1 rows" body "$@"

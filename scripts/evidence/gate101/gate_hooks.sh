@@ -21,5 +21,18 @@ gate_hooks() {
     done
     return $bad
 }
-# called alone: C=<commit id> [GATE_RELEASE=<commit>] gate_hooks.sh faults|plain FILE...
-if [ "${BASH_SOURCE[0]:-}" = "$0" ]; then gate_hooks "$@"; fi
+# gate_tree_check DIR, the lines of 'git ls-tree -r COMMIT -- PATHS' on stdin: every listed file in DIR is the
+# commit's. The id a binary reports is only what its build was told, so an edited tree would report a clean commit.
+gate_tree_check() {
+    local dir=$1 want paths got
+    want=$(awk -F'\t' '{ split($1, m, " "); print m[3] " " $2 }')
+    [ -n "$want" ] || { echo "TREE-MISMATCH $dir: no file list"; return 1; }
+    paths=$(cut -d' ' -f2- <<<"$want")
+    got=$(cd "$dir" && git hash-object --no-filters --stdin-paths <<<"$paths" 2>&1 | paste -d' ' - <(echo "$paths"))
+    [ "$got" = "$want" ] || { echo "TREE-MISMATCH $dir"; diff <(echo "$want") <(echo "$got") | head -5; return 1; }
+    echo "TREE $dir matches its commit ($(grep -c . <<<"$want") files)"
+}
+# called alone: C=<commit id> [GATE_RELEASE=<commit>] gate_hooks.sh faults|plain FILE...   or: gate_hooks.sh tree DIR < list
+if [ "${BASH_SOURCE[0]:-}" = "$0" ]; then
+    if [ "${1:-}" = tree ]; then gate_tree_check "$2"; else gate_hooks "$@"; fi
+fi
