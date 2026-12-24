@@ -46,19 +46,37 @@ parts finish.
 | 4 | `scripts/evidence/gate101/p4.sh` | POSIX suites, three members, TCP (`qualify.py`, Q3T) | fcstor003 | 79 (estimate) |
 | 5 | `scripts/evidence/gate101/p5.sh` | POSIX suites over RDMA (Q3R) | fstor007 | 78 (estimate) |
 | 6a | `scripts/evidence/gate101/p6a.sh` | SIT row `k22-leader-admission`, 3 repetitions | fcstor005 | about 2 (from the proof) |
-| 6b | `scripts/evidence/gate101/p6b.sh` | SIT row `k22-snapshot-import-1gib` | fcstor004 | unmeasured |
-| 6c | `scripts/evidence/gate101/p6c.sh` | frozen member cell K106, 30 runs | fcstor003 | 19 (estimate) |
-| 6d | `scripts/evidence/gate101/p6d.sh` | K109 stalled-member clean unmount (live test) | fcstor005 | unmeasured |
-| 6e | `scripts/evidence/gate101/p6e.sh` | killed member cell K111, two runs | fcstor004 | 28 (estimate) |
+| 6b | `scripts/evidence/gate101/p6b.sh` | SIT row `k22-snapshot-import-1gib` (four snapshots past a stopped member, with `EFS_RAFT_DBG`) | fcstor004 | 107 (measured on 73b3bbaf1ece, FAILED at teardown; see below) |
+| 6c | `scripts/evidence/gate101/p6c.sh` | frozen member cell K106, 30 runs | fcstor003 | 18 (measured on 73b3bbaf1ece, passed) |
+| 6d | `scripts/evidence/gate101/p6d.sh` | K109 stalled-member clean unmount, four forms | fcstor006 | 2 (measured on 73b3bbaf1ece, passed) |
+| 6e | `scripts/evidence/gate101/p6e.sh` | killed member cell K111, 3 and 5 members, 60 rounds each | fcstor004 | 5 (measured on 73b3bbaf1ece, passed) |
 | 7 | `scripts/evidence/gate101/p7.sh` | one cell per row of the 1.0.1 list | fcstor004 | see the table below |
 
 The rows of part 7 are in `scripts/evidence/gate101/part7-rows.tsv` (one line per row: status, where, command, red before, minutes, reason).
 | 8 | `scripts/evidence/gate101/p8.sh` | the C1b session's `compat101/gate.sh 8` run from the Mac; this wrapper writes its RESULT line | fcstor006 (its holds) | — |
 | 9 | `scripts/evidence/gate101/p9.sh` | the C1b session's `compat101/gate.sh 9`; waits for its hosts and Mike's word for RDMA | fcstor008–010, fcstor006 | — |
-| 9 | — | owned by the C1b session | — | — |
 
-Part 8 and part 9 belong to the C1b session. Its script runs on its own hosts; this
-gate only records that the part is NOTRUN until that script is in the tree.
+Part 8 and part 9 belong to the C1b session. The part 8 wrapper calls its `compat101/gate.sh 8` from the Mac; part 8 passed on 73b3bbaf1ece (small form, fcstor006, `RESULT p8 73b3bbaf1ece passed`). Part 9 waits for its hosts and the user's word for RDMA. The wrappers' exit 0 means started: the verdict is the RESULT line in `result.txt`.
+
+## Part 6b: result on 73b3bbaf1ece (FAILED at teardown)
+
+Run `~/orcd/scratch/efs/gate101/73b3bbaf1ece/p6b/181532` on fcstor004; store `/data1/10/gp6b-73b3bb-181532` (kept; nothing deleted). Elapsed 6380 s. Result line: `RESULT p6b 73b3bbaf1ece failed (rc 1, 20:02)`.
+
+Results per check, as the test printed them:
+
+- warm node 3 RSS 37548 KiB, bound 636932 KiB
+- node 3 SIGSTOPped; every leader snapshotted past node 3 four times, 6193 s
+- node 3 INSTALLED a snapshot 93 s after resume
+- caught up 173 s after resume; node 3 RSS peak 387732 KiB
+- drain: node 3 applied every commit 0 s after the load stopped
+- 894 files read back byte-exact through node 3
+- `PASS`
+
+The rc 1 is the teardown only: `UNMOUNT FAILED` on the test's FUSE mount, with `fusermount3 -u` failing while a process was in the mount (`du -s --apparent-size` on the store directory). That process was a probe started from a shell on the Mac around 19:12 (it had timed out on the Mac side), and it was gone by 20:04, when the mount was no longer in `/proc/mounts`. This is the likely cause; the run is counted as failed, not as passed.
+
+Snapshot size reached: the test records snapshot indexes, not bytes. Last indexes at 6193 s: group 0 at 19666197 and group 2 at 19831787, against node 3's frozen match at 145683 and 147297. The leader logs were 7.1 to 7.3 GB, with `EFS_RAFT_DBG=1` set by the test (two text lines per applied create).
+
+For the gate reader: about 1 h 50 min. Start it first, beside the other parts. Nobody walks the run directory while it runs. Its time is with `EFS_RAFT_DBG`, not the product's speed. The store path above may be deleted once the 6b result is recorded elsewhere; nothing is deleted now.
 
 ## Smallest-case proofs
 
