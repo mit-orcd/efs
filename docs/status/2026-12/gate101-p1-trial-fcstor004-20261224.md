@@ -67,3 +67,11 @@ when the host was shared and loaded. 36 are the same commands; only the first lo
 started with less load from others (another session's two-mount rounds may still have
 run for its first minutes), so their load does not explain the lines. What does is not
 shown. No budget is raised.
+
+## Second trial: da5cbf70750a on node9901 (Dec 24, TRIAL, rows not checked)
+
+`p1.sh`, screen `gate101-p1-034544`, TCP, libfuse 3.18.3 without io_uring. TOTAL 1267, FAIL 3, NOTRUN 24, OVERBUDGET 9,
+HOSTLIMIT 2, build 21 s, 1170 s. Red: `test_k432_k425_mounted.py race 20` (round 1: neither mount alive),
+`test_k211_turn_content.py` (shape `past`, `f0` 145920 bytes of B of 147456), `test_k33_autoid.py` (node 6's join line
+not seen). Longest `test_k122_same_chunk.py` call: `4k-disjoint`, 5.3 s. None of the three reds was looked into.
+Logs: `~/orcd/scratch/efs/gate101/da5cbf70750a/p1/034544/`.
