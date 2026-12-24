@@ -151,8 +151,8 @@ the line is red (the `run= transport=` line prints only the setting). No log at 
 All members and mounts of this line run on one host. The log line says which transport a program chose, not that bytes
 went over the adapter.
 So each run also prints `RDMA-COUNTER <run> port_rcv_bytes=N seconds=S written=W idle_bytes=I results=yes|no quiet=yes|no`:
-`mlx5_0`'s `port_rcv_data` (times 4) over the run and then over an idle time of the same length. N under 300,000,000 (the
-run's writers write 100,663,296; `PAIR_RCV_FLOOR` sets another floor for a trial and is refused under `GATE_RELEASE`), or an unreadable counter, prints `RDMA-BAD`: red. I a tenth of N or more prints
+`mlx5_0`'s `port_rcv_data` (times 4) over the run and then over an idle time of the same length. N under three times the bytes the
+run's writers wrote (301,989,888), or an unreadable counter, prints `RDMA-BAD`: red. I a tenth of N or more prints
 `quiet=no` and `NOTRUN` with that reason: somebody else is on the port. The floor is ten runs with results and quiet. It
 is the only counter that moves for RDMA within one host (`port_xmit_data` stays 0; measured by `local_bac30908`), and it
 counts the whole port, hence the host alone. Both checks have a unit: `scripts/evidence/gate101/test_pair_load_checks.sh`.
