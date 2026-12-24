@@ -79,7 +79,9 @@ Parts 2 and 3 run neither `tests/test_k543_lastkey_fault` nor `tests/test_k543_o
 `tests/sanitizer_check.sh`'s list names neither, so the 183 runs under AddressSanitizer and the 176 entries under
 ThreadSanitizer of the trials above hold no run of them. Its build is `make test-bins`, so from the head that carries
 this page's `Makefile` line the two are **built** under both sanitizers (`--small` runs at `656a9a2849` built both: `p2/122848`, `p3/122841`, passed). Only part 1 (`make test-all`) runs
-them, and its whole passes above are older than both units.
+them, and its whole passes above are older than both units. The two `--small` runs show only that the two programs
+compile under each sanitizer: parts 2 and 3 build them and do not run them (only part 1 does), so the final run's parts 2
+and 3 take no first run of them.
 
 ### Each part's files against its newest whole trial
 
@@ -117,6 +119,13 @@ builds it.
 | 8b | `2360246108` 05:07 | `9802662a07` 04:35 | OLDER: `compat101/cell.py`. Can alter: `compat101/cell.py` (which server the status check wants DOWN) | **owed** | as part 8 | reused, as every run will |
 | 9 | `9f4ead0934` 04:23 | `f6af3d6335` 05:52 | newer by files, but the build check cannot pass on a fresh build (`takeover.sh` exports the 40-character id and greps the 12-character one) | **owed**: no whole trial of a landed script, the 05:59 pass ran an unmerged fix (`ea3e51233f`); repair `9b303916ce` is running whole | `takeover.sh` builds only if `$BIN/built` is missing (per host and commit) | built fresh: the four trees' `build.log` are of 05:53 to 05:55, after the 05:52 start |
 | 10a | `68decf2c21` 12:25 | `f6af3d6335` 05:48 | OLDER: `Makefile`, `common.sh`, `qualify.py`, `k33_daemons.py`, `test_k398_reformat.py`, `test_k484_mount_full.py`. Can alter: `k33_daemons.py`, `test_k398_reformat.py`, `test_k484_mount_full.py`, `qualify.py` | **owed** | only on its own new run directory | yes, as every run does |
+
+These trials exercise each part's scripts and tests as they now are, so that the final run is no part's first run of its
+script; they do not need the release head for that. After any later change the table is applied once more by the same
+method (tree difference over what each part runs): a part whose scripts and tests did not move keeps its script-trial; a
+change under `src/` voids only the parts named for the product's sake. For the stall repair, if the user says yes (it
+changes `src/server/raft_host.c` and `tests/test_k475_silent.py`, no gate file), voided for the product's sake: 2 and 3,
+6a to 6e, 7c, 4, 5, and the readers of the "voter node" line (part 9's take-over, `k475_silent_live`).
 
 ## How each part runs in the final run
 
