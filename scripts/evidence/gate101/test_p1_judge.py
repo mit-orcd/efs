@@ -56,4 +56,27 @@ for other in (log('a writer had not returned after 130 s on f1'), log('f1: 65536
 assert run(red('python3 tests/test_other.py'), log=KNOWN)[1] == 1          # another command with those lines
 lines, rc, n = run(summary(status='PASS'), log=KNOWN)                       # k211 green: nothing named
 assert rc == 0 and not any('known-red' in x for x in lines)
+# K122's bound alone on an fcstor host is a reading
+def k122log(over='1.61', bound='1.00', content='PASS', tail=True, errors='EIO=0 other_errors=0'):
+    rows = ['$ x', '# exit 1', 'writers=4 mode=whole %s longest=%ss' % (errors, over),
+            'longest call %ss, bound %ss (tag+pwrite+fsync or close timing only): FAIL' % (over, bound)]
+    if tail:
+        rows += ['final content check: %s (tags [(1, 250)], 131072 bytes)' % content, 'replicas identical: PASS']
+    return '\n'.join(rows) + '\n'
+
+
+def k122run(log, host):
+    text = summary('0\t1\tpython3 tests/test_k122_same_chunk.py\tkept\ttmp/fail-0.log', status='FAIL')
+    return judge(text, CMDS, lambda n: (0, ''), lambda path: log, host)
+
+
+lines, rc, n = k122run(k122log(), 'fcstor004')
+assert (rc, n) == (0, '3 passed, 1 K122 reading, 0 NOTRUN to be covered'), (n, lines)
+assert any('k122 reading on fcstor004: longest call 1.61 s, bound 1.00 s, not judged here, K213' in x for x in lines), lines
+assert k122run(k122log(content='FAIL'), 'fcstor004')[1] == 1
+assert k122run(k122log(), 'node9901')[1] == 1
+assert k122run(k122log(tail=False), 'fcstor004')[1] == 1                    # cut short
+assert k122run(k122log(errors='EIO=1 other_errors=0'), 'fcstor004')[1] == 1
+assert k122run(k122log(over='9.10', bound='8.00'), 'fcstor004')[1] == 1     # another bound
+assert k122run(k122log() + 'close writer=1 mount=m seconds=1.0 failed: OSError\n', 'fcstor004')[1] == 1
 print('p1 judge: PASS')
