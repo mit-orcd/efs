@@ -81,7 +81,7 @@ are joined.
 | What | devel, 1.0.1 | 1.0.2 (K507, K545, K546, K490) | 1.1: C1b, D173 and C2 joined | 1.1: C3 |
 |---|---|---|---|---|
 | `EFS_PROTOCOL_VERSION` | 27 | 28 | 29 | 30 |
-| Identity version | 16 | 17 | asked for at the join | asked for at the join |
+| `IDENT_VERSION` (`identity.bin`) | 16 | 17 | 18 (`b361b0a7ce04` still says 17) | asked for if the file changes |
 | Messages | up to 250 | 252, 253 (K546) | 251 (D173) | none |
 | `EFS_ERR_` codes | - | -38 `EFS_ERR_STORE` (K507) | -39 `EFS_ERR_METADATA_ONLY` (D173) | none |
 | KV kinds | - | none | 70 `EFS_KV_KIND_DIR_LANE` | none |
