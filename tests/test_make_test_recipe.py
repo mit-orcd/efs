@@ -136,6 +136,38 @@ assert not set(cross_reasons) - set(cross_modes), 'NOT_WIRED_MODES names no mode
 assert not unrun, 'Python tests never run by `make test-all` and not listed with a reason (W139): %s' % unrun
 stale = sorted(s for s in NOT_WIRED if s in tokens or not (root / s).exists())
 assert not stale, 'NOT_WIRED entries that are wired or gone: %s' % stale
+
+# A shell line that reads $? after a $( ) of the same command gets that substitution's status, not the command's:
+# `echo "$(date) rc=$?"` prints date's 0. Write `r=$?` first. Inside an unquoted heredoc both are written with a \.
+def status_lost(line):
+    if '\\$(' in line and '\\$?' in line and status_lost(line.replace('\\$', '$')):
+        return True
+    i, after, stack = 0, False, []
+    while i < len(line):
+        if line.startswith('$((', i):
+            stack += ['a', 'a']; i += 3; continue
+        if line.startswith('$(', i):
+            stack.append('s'); i += 2; continue
+        if line[i] == '(':
+            stack.append('p')
+        elif line[i] == ')' and stack:
+            after |= stack.pop() == 's' and 's' not in stack
+        elif after and 's' not in stack:
+            if line.startswith('$?', i) and line[i - 1] != '\\':
+                return True
+            if line[i] == ';' or line.startswith(('&&', '||'), i):
+                after = False
+        i += 1
+    return False
+
+
+assert status_lost('echo "$(date) rc=$?"') and status_lost('x || echo \\"\\$(date) rc=\\$?"')
+assert not status_lost('r=$?; echo "$(date) rc=$r"') and not status_lost('v=$(date); echo "rc=$?"')
+assert not status_lost('echo "rc=$? $(date)"') and not status_lost('echo "$((n + 1)) rc=$?"')
+lost = ['%s:%d' % (f.relative_to(root), n)
+        for f in [root / 'Makefile'] + sorted(g for d in ('scripts', 'tests', 'docs') for g in (root / d).rglob('*.sh'))
+        for n, line in enumerate(f.read_text(errors='replace').splitlines(), 1) if status_lost(line)]
+assert not lost, '$? read after a $( ) in the same command is the status of that substitution: %s' % lost
 assert PART2 <= set(NOT_WIRED), 'PART2 names no NOT_WIRED entry: %s' % (PART2 - set(NOT_WIRED))
 
 # fault-gate-bins builds `all` in a second make, so it refuses other goals (node9900: a truncated link).
