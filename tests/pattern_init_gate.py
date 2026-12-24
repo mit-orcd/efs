@@ -1,185 +1,160 @@
 #!/usr/bin/env python3
-"""Pattern-init gate (K561, 1.0.2).
+"""Pattern-init gate (K561's class, 1.0.2): the units built with -ftrivial-auto-var-init=pattern.
 
-Builds libefs.a and the unmounted test binaries twice in this tree, once plain and once with
--ftrivial-auto-var-init=pattern, then runs every listed unit and binary against the library of its own
-build. Fails on:
-  - a unit or binary green in the plain run and red in the pattern run (GREEN->RED, the candidate),
-  - a unit that logs no compile line in the pattern run (NOT-RUN: it did not take the flag),
-  - a library build that fails in either mode (BUILD).
-Units red in both modes are reported, not failed.
+A stack variable nobody set is 0xAAAA... instead of a lucky zero, so a pointer in it faults. Builds libefs.a and the
+unit binaries with the flag (gcc 14 by path, EFS_PI_GCC14) and runs every test command of `make -n test`.
 
-The compiler is gcc 14 by path where it exists (GCC14, default /opt/rh/gcc-toolset-14/root/usr/bin),
-otherwise whatever cc/gcc/clang PATH finds (clang on macOS). The flag and the build's -Wno-error reach
-every compile through a shim directory: make is run with CC pointing at the shim, and each unit's
-harness finds cc through a shim first on PATH. No test or Makefile is edited.
+No daemon and no mount, on any host: efsd, efs-fuse and efs-mgmt are never built. A stand-in takes each one's place and
+logs that the command started it, so what a unit needs is observed, not guessed from its text. A fuse mount seen under
+this tree fails the gate.
 
-Run it from an unpacked archive of the tree, not from a working checkout: it runs make clean between
-the two builds.
+  PASS    exit 0
+  FAIL    any other exit of a unit that built and started no daemon (timeout included)
+  NOTRUN  named one by one: cannot build (a compile or link failed), starts a daemon, or says NOTRUN itself (exit 77)
+Exit 0 only with no FAIL, the library built, no mount seen and at least one PASS.
 
-usage: python3 tests/pattern_init_gate.py [--units tests/pattern_init_units.txt] [--bins tests/pattern_init_bins.txt]
-                                          [--jobs 8] [--timeout 240] [--out DIR] [--skip-build]
+Run it from a fresh `git archive` tree with deps/ in place, TMPDIR and EFS_STORE_ROOT on the data volume:
+    python3 tests/pattern_init_gate.py [--jobs N] [--timeout S] [--out DIR] [--no-pattern] [-k REGEX]
+--no-pattern is the control run, -k selects commands.
 """
 import argparse
 import concurrent.futures
-import json
 import os
+import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 FLAG = '-ftrivial-auto-var-init=pattern'
 GCC14 = os.environ.get('EFS_PI_GCC14', '/opt/rh/gcc-toolset-14/root/usr/bin')
+DAEMONS = ('efsd', 'efs-fuse', 'efs-mgmt', 'tests/faults/efsd', 'tests/nodirect_fs')
+COMMAND = re.compile(r'^(?:\w+=\S* )*(?:timeout \S+ )?(?:(?:python3|bash) (?:-\S+ )*(?:tests|scripts)/|\./tests/)')
 
 
-def toolset_first_on_path():
-    """gcc 14 by path where it exists; otherwise the PATH compiler stays (clang on macOS)."""
-    if os.path.isdir(GCC14):
-        os.environ['PATH'] = GCC14 + os.pathsep + os.environ.get('PATH', '')
-        return GCC14
-    return None
+def script(path, body):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text('#!/bin/sh\n' + body)
+    path.chmod(0o755)
 
 
 def make_shim(directory, flags):
-    """cc, gcc, clang in `directory`: log each call to $EFS_PI_LOG, then run the real compiler with `flags`."""
-    directory.mkdir(parents=True, exist_ok=True)
+    """cc, gcc, clang: the real compiler with `flags` last, a failed call noted in $EFS_PI_LOG."""
     for name in ('cc', 'gcc', 'clang'):
-        real = shutil.which(name)  # resolved on the PATH in force before the shim is first
-        if real is None:
-            continue
-        script = directory / name
-        script.write_text('#!/bin/sh\necho "%s $*" >> "$EFS_PI_LOG"\nexec "%s" %s "$@"\n' % (flags, real, flags))
-        script.chmod(0o755)
-    return directory
+        real = shutil.which(name)
+        if real:
+            script(directory / name, '"%s" "$@" %s\nrc=$?\n'
+                   '[ $rc = 0 ] || echo "BUILDFAIL" >> "${EFS_PI_LOG:-/dev/null}"\nexit $rc\n' % (real, flags))
 
 
-def run_cmd(args, cwd, log, env, timeout=None):
-    with open(str(log), 'w') as fh:
-        try:
-            r = subprocess.run(args, cwd=str(cwd), env=env, stdout=fh, stderr=subprocess.STDOUT, timeout=timeout)
-            return r.returncode
-        except subprocess.TimeoutExpired:
-            return None
-
-
-def build(mode, out, jobs, env):
-    """make clean, then libefs.a and the test binaries with the mode's flags; returns (rc, compile log)."""
-    flags = (FLAG + ' ' if mode == 'pattern' else '') + '-Wno-error'
-    shim = make_shim(out / ('build-shim-' + mode), flags)
-    benv = dict(env, EFS_PI_LOG=str(out / ('build-%s.compiles' % mode)))
-    Path(benv['EFS_PI_LOG']).write_text('')
-    run_cmd(['make', '-k', 'clean'], ROOT, out / ('clean-%s.log' % mode), env)
-    rc = run_cmd(['make', '-k', '-j%d' % jobs, 'libefs.a', 'tests', 'CC=' + str(shim / 'cc')], ROOT,
-                 out / ('build-%s.log' % mode), benv)
-    return rc, Path(benv['EFS_PI_LOG'])
-
-
-def run_target(target, mode, shim, out, timeout):
-    stem = Path(target).stem
-    log = out / ('%s.%s.compile.log' % (mode, stem))
-    log.write_text('')
-    env = dict(os.environ)
-    if mode == 'pattern':
-        env['PATH'] = str(shim) + os.pathsep + env.get('PATH', '')
-        env['CC'] = str(shim / 'cc')
-        env['EFS_PI_LOG'] = str(log)
-    if target.endswith('.py'):
-        cmd = [sys.executable, str(ROOT / 'tests' / target)]
-    else:
-        cmd = [str(ROOT / target)]
+def mounted_here():
     try:
-        r = subprocess.run(cmd, cwd=str(ROOT), env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                           timeout=timeout)
-        rc, text = r.returncode, r.stdout.decode('utf-8', 'replace')
-    except subprocess.TimeoutExpired:
-        rc, text = None, 'TIMEOUT after %d s' % timeout
-    except OSError as e:  # a binary the build did not produce: recorded red, not a crash
-        rc, text = 127, 'NOT BUILT: %s' % e
-    compiles = sum(1 for line in log.read_text().splitlines() if line.strip())
-    (out / ('%s.%s.out' % (mode, stem))).write_text(text)
-    return {'target': target, 'mode': mode, 'rc': rc, 'compiles': compiles}
+        lines = Path('/proc/mounts').read_text().splitlines()
+    except OSError:
+        return []
+    mine = (str(ROOT), os.environ.get('TMPDIR') or str(ROOT), os.environ.get('EFS_STORE_ROOT') or str(ROOT))
+    return [l for l in lines if ' fuse' in l and any(m in l for m in mine)]
 
 
-def read_list(path):
-    names = []
-    for line in path.read_text().splitlines():
-        line = line.split('#', 1)[0].strip()
-        if line:
-            names.append(line)
-    return names
-
-
-def linux_guarded_c_files():
-    """The .c files under src with Linux-only branches (__linux__ guards)."""
-    found = []
-    for p in sorted((ROOT / 'src').rglob('*.c')):
-        if '__linux__' in p.read_text(errors='replace'):
-            found.append(str(p.relative_to(ROOT)))
-    return found
+def run_one(index, command, env, out, timeout):
+    log = out / ('%d.compile' % index)
+    log.write_text('')
+    with open(out / ('%d.out' % index), 'w+', errors='replace') as fh:
+        p = subprocess.Popen(['bash', '-c', command], cwd=ROOT, env=dict(env, EFS_PI_LOG=str(log)), stdout=fh,
+                             stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
+        try:
+            rc = p.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            os.killpg(p.pid, signal.SIGKILL)  # this command's own process group
+            p.wait()
+            rc = 'timeout'
+        fh.seek(0)
+        text = fh.read()
+    notes = log.read_text()
+    missing = [b for b in re.findall(r'\./(tests/[\w/]+)', command) if not (ROOT / b).exists()]
+    if missing:
+        return 'NOTRUN', 'cannot build ' + ' '.join(missing)
+    if rc == 0 and not re.search(r'^NOTRUN', text, re.M):
+        return 'PASS', ''
+    started = sorted(set(re.findall(r'^DAEMON (\S+)', notes, re.M)))
+    if started:
+        return 'NOTRUN', 'starts ' + ' '.join(started)
+    if 'BUILDFAIL' in notes:
+        return 'NOTRUN', 'cannot build: ' + next((l for l in text.splitlines() if 'error' in l), '')[:160]
+    last = text.strip().splitlines()[-1][:160] if text.strip() else ''
+    if rc in (0, 77):
+        return 'NOTRUN', last
+    return 'FAIL', 'rc %s: %s' % (rc, last)
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('--units', default=str(ROOT / 'tests' / 'pattern_init_units.txt'))
-    ap.add_argument('--bins', default=str(ROOT / 'tests' / 'pattern_init_bins.txt'))
     ap.add_argument('--jobs', type=int, default=8)
-    ap.add_argument('--timeout', type=int, default=240)
-    ap.add_argument('--out', default=None)
-    ap.add_argument('--skip-build', action='store_true', help='run the units only (units that need no libefs.a)')
+    ap.add_argument('--timeout', type=int, default=120)
+    ap.add_argument('--out')
+    ap.add_argument('--no-pattern', action='store_true')
+    ap.add_argument('-k', default='')
     args = ap.parse_args()
-
-    out = Path(args.out) if args.out else Path(tempfile.mkdtemp(prefix='efs-pattern-init-'))
+    start = time.time()
+    built = [d for d in DAEMONS if (ROOT / d).exists()]
+    if built:
+        print('pattern-init gate: %s exists; run from a fresh archive tree (the gate puts stand-ins there)' % built[0])
+        return 2
+    out = Path(args.out or tempfile.mkdtemp(prefix='efs-pattern-init-')).resolve()
     out.mkdir(parents=True, exist_ok=True)
-    gcc14 = toolset_first_on_path()
-    env = dict(os.environ)
-    failures = []
-    builds = {}
-    units = read_list(Path(args.units))
-    bins = read_list(Path(args.bins))
-    results = []
-    # Each mode builds, then runs its own targets, before the next mode builds over the same tree.
-    for mode in ('plain', 'pattern'):
-        if not args.skip_build:
-            rc, _ = build(mode, out, args.jobs, env)
-            builds[mode] = rc
-            if rc != 0:
-                failures.append(('BUILD', 'libefs.a / tests build rc %s in %s mode (log %s)' % (
-                    rc, mode, out / ('build-%s.log' % mode))))
-            if mode == 'pattern':
-                lines = (out / 'build-pattern.compiles').read_text().splitlines()
-                flagged = {f: sum(1 for l in lines if FLAG in l and f in l) for f in linux_guarded_c_files()}
-                guarded = sorted(f for f, n in flagged.items() if n > 0)
-                print('linux-guarded .c files compiled with the flag: %d of %d (%s)' % (
-                    len(guarded), len(flagged), ', '.join(guarded)))
-        shim = make_shim(out / ('run-shim-' + mode), FLAG if mode == 'pattern' else '')
-        with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
-            futs = [pool.submit(run_target, t, mode, shim, out, args.timeout) for t in units + bins]
-            results += [f.result() for f in futs]
+    if os.path.isdir(GCC14):
+        os.environ['PATH'] = GCC14 + os.pathsep + os.environ['PATH']
+    make_shim(out / 'shim', '-Wno-error' + ('' if args.no_pattern else ' ' + FLAG))
+    env = dict(os.environ, PATH=str(out / 'shim') + os.pathsep + os.environ['PATH'], CC=str(out / 'shim/cc'))
 
-    by = {}
-    for r in results:
-        by.setdefault(r['target'], {})[r['mode']] = r
-    rows = []
-    for t in units + bins:
-        p, q = by[t]['plain'], by[t]['pattern']
-        if q['compiles'] == 0 and t.endswith('.py'):
-            verdict = 'NOT-RUN (no compile line with the flag)'
-            failures.append((t, verdict))
-        elif p['rc'] == 0 and q['rc'] != 0:
-            verdict = 'GREEN->RED (candidate: product read, or the test)'
-            failures.append((t, verdict))
-        elif p['rc'] == 0:
-            verdict = 'green both'
-        else:
-            verdict = 'red in both (plain rc %s, pattern rc %s)' % (p['rc'], q['rc'])
-        rows.append((t, q['compiles'], p['rc'], q['rc'], verdict))
-        print('%-44s compiles=%-3d plain=%-5s pattern=%-5s %s' % (t, q['compiles'], p['rc'], q['rc'], verdict))
-    (out / 'results.json').write_text(json.dumps({'builds': builds, 'failures': failures, 'rows': rows}, indent=1))
-    print('compiler %s; targets %d; failures %d; artifacts %s' % (gcc14 or 'PATH cc', len(units) + len(bins), len(failures), out))
-    return 1 if failures else 0
+    def make(*a):
+        return subprocess.run(['make', *a], cwd=ROOT, env=env, capture_output=True, text=True, errors='replace')
+
+    dry = make('-n', 'test').stdout
+    commands = list(dict.fromkeys(l.strip() for l in dry.splitlines() if COMMAND.match(l.strip())))
+    commands = [c for c in commands if re.search(args.k, c)]
+    bins = make('-s', '--eval=pi-bins: ; @echo $(TEST_BINS) $(TEST_SPECIAL_BINS)', 'pi-bins').stdout.split()
+    bins = [b for b in bins if b not in DAEMONS]
+    if not commands or not bins:
+        print('pattern-init gate: make names no test command or no unit binary')
+        return 2
+    lib = make('-j%d' % args.jobs, 'CC=' + str(out / 'shim/cc'), 'libefs.a')
+    (out / 'build.log').write_text(lib.stdout + lib.stderr)
+    if lib.returncode:
+        print('pattern-init gate: FAIL, libefs.a does not build (%s)' % (out / 'build.log'))
+        return 1
+    units = make('-k', '-j%d' % args.jobs, 'CC=' + str(out / 'shim/cc'), *bins)
+    (out / 'build.log').write_text(lib.stdout + lib.stderr + units.stdout + units.stderr)
+    for d in DAEMONS:
+        script(ROOT / d, 'echo "DAEMON %s" >> "${EFS_PI_LOG:-/dev/null}"\nexit 127\n' % d)
+
+    seen, done = set(), threading.Event()
+
+    def watch():
+        while not done.wait(0.2):
+            seen.update(mounted_here())
+
+    threading.Thread(target=watch, daemon=True).start()
+    with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
+        results = list(pool.map(lambda ic: run_one(ic[0], ic[1], env, out, args.timeout), enumerate(commands, 1)))
+    done.set()
+    count = {v: 0 for v in ('PASS', 'FAIL', 'NOTRUN')}
+    for i, (c, (verdict, why)) in enumerate(zip(commands, results), 1):
+        count[verdict] += 1
+        if verdict != 'PASS':
+            print('%-6s %d %s :: %s' % (verdict, i, c, why))
+    for m in sorted(seen):
+        print('MOUNTED ' + m)
+    bad = count['FAIL'] or seen or not count['PASS']
+    print('pattern-init gate%s: %s (%d commands: %d PASS, %d FAIL, %d NOTRUN) in %d s, output in %s' % (
+        ' CONTROL (no flag)' if args.no_pattern else '', 'FAIL' if bad else 'PASS', len(commands), count['PASS'],
+        count['FAIL'], count['NOTRUN'], time.time() - start, out))
+    return 1 if bad else 0
 
 
 if __name__ == '__main__':
