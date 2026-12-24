@@ -91,5 +91,15 @@ The alternative, a committed record of every deletion that outlives its reaping,
 - Status: `reclaim_undecided=N` (a new field of `struct efs_reclaim_status`; the protocol number is the tech lead's to place).
 - `recovery.c` (`rv_journal`) reads only `fail_closed` and `recovering`: with the bar lifted and entries listed it reports the journal verified. The listed files are still on disk, unfenced.
 
+**The bound, and a list that stays full.** 65,536 entries (inodes and segments together). If none of them can be decided when one more has to be listed (`und_add`):
+
+- The walk stops at that entry and visits nothing after it, inodes or segments. It asks the listed entries and the waiting one again every 100 ms; each round is one query per entry.
+- The rebuild marker stays: new data PUTs and new reclaim requests are refused (`BUSY`), for as long as this lasts.
+- The list file is not written while the walk waits. A restart walks again from the start.
+- The log prints `reclaim: recovery cannot judge 65536 entries, the list is full: waiting` once. The status shows recovering and `reclaim_undecided=65536`.
+- The deleter goes on with records already journaled; up to 1023 dead inodes already collected by the walk but not yet journaled wait with it.
+
+So the bound is on what a walk can pass over, not on time: a member with more than 65,536 undecidable entries stays closed for writes until a majority answers. `und_listed` is linear, about 2 thousand million comparisons to fill the list (`shortcut:` in the code).
+
 Tests: `tests/test_reclaim.c` cases `K546 ...` (missing, short, wrong sum, survives restart, decided dead, decided live, bar lifts and another inode writes, a later real reclaim is fenced, count, full list), red `1ae2896602`. On fcstor006, head `13b5682782`: `test_reclaim` 44 of 44 cases pass (base `abc35f46b7` 37 of 37), no sanitizer run. The full-list case found a defect (an entry waiting for room was never asked again), fixed in `08486157d3`. Slice tests against the base: the only reds left are `test_k546_hidden_row` and `test_k546_segment_absent` (the voter query is not written) and `test_make_test_recipe`, because those two are not in `make test` yet.
 
