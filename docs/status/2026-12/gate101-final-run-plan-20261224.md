@@ -12,9 +12,9 @@ fstor007.
 |---|---|
 | part 6b has no result at today's scripts: `e8898b7b5c/p6b/115007`, fcstor006, running | its `RESULT` line |
 | 7c and part 5 at the head | both have a whole trial at `177b41f64a` (below); the final run repeats them at `H` |
-| part 9 has no whole trial of a landed script (its 05:59 pass was built from the unmerged `ea3e51233f`) | a whole trial of the repair `claude/gate101-p9-build-id` (`9b303916ce`, running), then its landing |
+| part 9 has no whole trial of a landed script (its 05:59 pass was built from the unmerged `ea3e51233f`) | its repair landed at `40bb0c416065`; one whole run by the plain `p9.sh` at the `claude/gate101-8b-servers` head (`af69dc5c2135`), after 6b |
 | 7b, 7d, 7f: their trials do not stand at their own heads (`p7_judge.py` changed, table below) | a whole trial of each, ordered from the part-7 session |
-| 1 (node9901), 1b, 8b, 10a: whole trial owed (table below; 1c ran at `656a9a2849`) | 1b from the part-5 session; 8, 8b, 9 and 10a after 6b, on fcstor006; part 1 on node9901 has no order yet |
+| 1 (node9901), 1b, 8b, 10a: whole trial owed (table below; 1c ran at `656a9a2849`) | 1b from the part-5 session; 8, 8b, 9 and 10a after 6b, on fcstor006; part 1 on node9901: ordered from the part-5 session after its 1b there, at devel's head |
 | the K475 print stall | the user's answer; a `src` change would move the head, and then 6a to 6e, 7c, 4 and 5 run once more |
 
 ## Newest whole trial per part
@@ -99,6 +99,10 @@ and 3 take no first run of them.
 
 ### Each part's files against its newest whole trial
 
+Devel `7e878a66e0f6` has the same files as the compared head below, `docs/` apart, but two: `scripts/evidence/k475/takeover.sh`
+(part 9's build-id repair) and `tests/test_gate101_scripts.py` (12 lines more, a unit part 1 runs under `make test-all`;
+`p1/122553` ran without them).
+
 Head compared: `656a9a2849` (devel `2435737a5f` with `claude/test-bins-k543`). "Files" are the part script, what it
 sources and runs (`common.sh`, `gate_hooks.sh`, judges, cell scripts, their imports, `qualify.py` with its matrix) and
 the `Makefile`, followed by a script kept outside the repository; a file named only by a built string can be missed.
@@ -131,7 +135,7 @@ builds it.
 | 7b, 7d, 7f | `68decf2c21` 12:25 | `ec4dee9750` 08:15, `5ae80a0403` 08:49, `ae9e6d993b` 10:42 | OLDER: `Makefile`, `common.sh`, `p7_judge.py`, `p7e.sh`, `part7-rows.tsv`. Can alter: `p7_judge.py`: more matches than `reach_n` now fail a line; 7b's row asks 3 to 5 | **owed** | 7b, 7d: only on the run directory. 7f: `pair_load.sh` extracts `t-<sha>` under a shared `pairload/` only if absent; `build_arm.sh` runs `make libfuse` and `make` in it | 7b, 7d: yes. 7f: libfuse installed and both trees compiled whole (344 and 310 lines); the 1.0 tree's extraction was skipped (earlier runs had made it) |
 | 8 | `2360246108` 05:07 | `2360246108` 05:09 | newer | no | the 1.0 tree is a fixed, already built directory that `gate.sh` never builds | reused (binaries of Dec 23 16:15), as every run will |
 | 8b | `2360246108` 05:07 | `9802662a07` 04:35 | OLDER: `compat101/cell.py`. Can alter: `compat101/cell.py` (which server the status check wants DOWN) | **owed** | as part 8 | reused, as every run will |
-| 9 | `9f4ead0934` 04:23 | `f6af3d6335` 05:52 | newer by files, but the build check cannot pass on a fresh build (`takeover.sh` exports the 40-character id and greps the 12-character one) | **owed**: no whole trial of a landed script, the 05:59 pass ran an unmerged fix (`ea3e51233f`); repair `9b303916ce` is running whole | `takeover.sh` builds only if `$BIN/built` is missing (per host and commit) | built fresh: the four trees' `build.log` are of 05:53 to 05:55, after the 05:52 start |
+| 9 | `9f4ead0934` 04:23 | `f6af3d6335` 05:52 | newer by files, but the build check cannot pass on a fresh build (`takeover.sh` exports the 40-character id and greps the 12-character one) | **owed**: no whole trial of a landed script, the 05:59 pass ran an unmerged fix (`ea3e51233f`); the repair landed at `40bb0c416065` and runs once more by the plain command at the `claude/gate101-8b-servers` head | `takeover.sh` builds only if `$BIN/built` is missing (per host and commit) | built fresh: the four trees' `build.log` are of 05:53 to 05:55, after the 05:52 start |
 | 10a | `68decf2c21` 12:25 | `f6af3d6335` 05:48 | OLDER: `Makefile`, `common.sh`, `qualify.py`, `k33_daemons.py`, `test_k398_reformat.py`, `test_k484_mount_full.py`. Can alter: `k33_daemons.py`, `test_k398_reformat.py`, `test_k484_mount_full.py`, `qualify.py` | **owed** | only on its own new run directory | yes, as every run does |
 
 These trials exercise each part's scripts and tests as they now are, so that the final run is no part's first run of its
@@ -147,7 +151,7 @@ Both lie on ORCD's shared scratch, under `/home/erbmi1/orcd/scratch/efs/`; do no
 
 | Parts | Directory | What the part checks at its start |
 |---|---|---|
-| 8, 8b | `d6c2a095ec2a-a5dcbd9c` (built Dec 23; the name carries another session's tag) | the source tree, file by file, against `v1.0.0-alpha`'s, from `claude/gate101-8b-servers` (`2da02e74dfe9`; a difference fails the part before its build). Binaries: `efsd` and `efs-fuse` are there, print the id `d6c2a095ec2a` and hold no fault hooks; that is their cover |
+| 8, 8b | `d6c2a095ec2a-a5dcbd9c` (built Dec 23; the name carries another session's tag) | the source tree, file by file, against `v1.0.0-alpha`'s, from the merge of `claude/gate101-8b-servers` (a difference fails the part before its build). Binaries: `efsd` and `efs-fuse` are there, print the id `d6c2a095ec2a` and hold no fault hooks; that is their cover |
 | 7f | `pairload/t-047beaae139948ba72bb2c132e571ab438aa4e3d` | **not the tree**: `p7.sh` checks on the Mac that the 1.0 commit's tree is `v1.0.0-alpha`'s, but `pair_load.sh` extracts only if the directory is absent and never compares what is there |
 
 **The final run depends on both directories: do not remove, rename or copy over them.**
@@ -193,7 +197,7 @@ also `GATE_SLOT=NN` (a data slot the run may use, never `m1` or `m2`). Hold: `al
 | 7f | `p7.sh f H` | node9900, node9901, fstor007 (RDMA and /data1) | **alone**, RDMA | the cell's own | 81 (26) |
 | 8 | `CELL_MOUNT=fcstor004 p8.sh H` | mount fcstor004 (proven) + fcstor008-010 | shared, TCP | 23601-23603 | not computed |
 | 8b | `CELL_MOUNT=fcstor004 p8b.sh H` | as 8; RDMA only on the user's word | shared, TCP | 23601-23603 | not computed |
-| 9 | `TAKEOVER_MOUNT=fcstor005 p9.sh H` | mount fcstor005 (proven) + three server hosts | shared, RDMA | 18620-18629 | not computed |
+| 9 | `p9.sh H` | mount fcstor006 by default, three server hosts by default | shared, RDMA | 18620-18629 | not computed |
 | 10a | `p10a.sh H fcstor004` | a mount host; default fcstor006 | shared, TCP | 19600, 19650; not beside 6e | 75 (32) |
 
 **Part 4's host: fcstor003**, the script's default, on the tech lead's ruling: a whole trial there is ordered, and on its
@@ -220,7 +224,7 @@ Before any part starts: every branch or sha a row of `part7-rows.tsv` names is i
   printed count (or `Mount.close()` failing on a kill, branch `claude/k398-mount-close`) is on the after-the-cut list
   (the tech lead).
 
-Parts 8, 8b and 9 take `fcstor008`, `009` and `011` by default since `claude/gate101-8b-servers` (`4b6c815028a7`); part
+Parts 8, 8b and 9 take `fcstor008`, `009` and `011` by default from the merge of `claude/gate101-8b-servers`; part
 9's `log.txt` first line says the mount and member hosts and whether each was given or defaulted. A unit in
 `tests/test_gate101_scripts.py` refuses `fcstor010` in every `.py`, `.sh` and `.cmds` under `scripts/` and `tests/`, the
 `Makefile` and `qualify_matrix.json` (comments apart). It does not scan what no part runs: the campaign folders `dw`,
