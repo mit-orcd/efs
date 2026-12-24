@@ -754,6 +754,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_k37_events.py
 	python3 tests/test_raft_log_entries.py
 	python3 tests/test_env_inventory.py
+	python3 tests/test_err_values.py
 	python3 tests/test_gate101_scripts.py
 	python3 tests/test_destructive_guards.py
 	python3 tests/test_k436_sender_obs.py
