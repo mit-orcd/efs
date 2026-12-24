@@ -6,14 +6,15 @@ devel `4d3318861a`; bound `61883062b8` (that devel with claude/k531-bounded merg
 claude/k527-step1 `733bce2c66` merged; one test file conflicted, src merged without a conflict). Each build carries
 `scripts/evidence/k527/peak.py` (samples the largest ticket stream every 100 ms).
 
-First the calibration (`--cal`): devel, the fill only. If part 0's stream does not pass half in 90 s, stop: NOTRUN.
+First the calibration (`--cal`): devel, the fill only. If no part's stream passes half in 90 s, stop: NOTRUN.
 Then 12 rounds, one try per round and arm, new mounts each time, the arm order rotating (36 tries, about an hour).
-On mount a a writer rewrites [0, 4096) and [8192, 1 MiB) without a pause and a reader reads the file (the shape of the load that
-filled: devel 3,200 to 4,100 in the kept k531-mib3 logs, the bound at most 2,050, its writer at offset 0). Once part
-0's stream is over half full (2,048 of 4,096) the next REPORT of the file is held at the member and A writes X at
-[4096, 8192) once; B writes Z over X and fsync()s; the hold is released 2 s later.
+On mount a a writer rewrites the whole 1 MiB without a pause and a reader reads it (the load that filled: devel 3,200 to
+4,100 in the kept k531-mib3 logs, the bound at most 2,050). The first part whose stream is over half full (2,048 of
+4,096) is the try's part; the next REPORT of the file is held at the member, the writer stops writing [4096, 8192) of
+that part, A writes X there once; B writes Z over X and fsync()s; the hold is released 2 s later. X and Z below mean
+that range.
 
-- **Over half:** a `k531-over` line for part 0's stream. It comes from a 100 ms sample (devel) and also from the
+- **Over half:** a `k531-over` line for the try's stream. It comes from a 100 ms sample (devel) and also from the
   bound's own test when it answers yes (bound, step1). **The arms are not seen the same way:** the bound holds the
   stream near 2,048, which the sample alone would mostly miss. fable rules on this before the run.
 - **In the state:** X was written, the member logged the hold, and a new over-half line appeared within 2 s after that.
@@ -34,6 +35,12 @@ Pass rule:
 With the writer at [8192, 1 MiB) only, part 0's stream held 1 ticket while parts 1 to 7 passed half (peak 2,081): part
 0's dirty bytes were one run, which goes as a span and takes no ticket. The writer now also rewrites [0, 4096), so part
 0 has two runs and goes as a full image. X's range is still written by nothing but X and B. No verdict rule changed.
+
+## Calibration 2 (Dec 24): the part is chosen by the run
+
+A writer that leaves [4096, 8192) of a part clean never makes it a full part, so that part takes no ticket (part 0: 1
+ticket in calibrations 1 and 2, the other parts up to 3,507). The writer now rewrites everything until the stream is
+over half, and X goes into that part. No verdict rule changed.
 
 ## fable's additions (accepted Dec 24, before the run)
 

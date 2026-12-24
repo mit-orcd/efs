@@ -5,11 +5,12 @@ usage: k527_pair.py [--cal] SEED ROUNDS OUT ARMS MEMLOGS
   ARMS     directory with <arm>/efs-fuse for arm in devel, bound, step1 (each with k527/peak.py's prints)
   MEMLOGS  the three members' logs (tests/faults/efsd with EFS_FAULT_REPORT_PAUSE_FILE=OUT/pause), on a shared path
 One try per round and arm, new mounts each try, arms in turn (the order rotates). Mount a and b on this host, mount c
-(devel) only reads. On a, a writer rewrites [0, 4096) and [8192, 1 MiB) without a pause and a reader reads the whole file. Once the
-ticket stream of part 0 is over half full, the next REPORT of the file is held at the member and A writes X at
-[4096, 8192) once. With the REPORT held and the stream over half full again the try is "in the state": B writes Z over
-X and fsync()s, the hold is released 2 s later, and c must read Z, then and after A's fsync() and close().
---cal: one devel try's fill only, no hold: says whether part 0's stream passes half."""
+(devel) only reads. On a, a writer rewrites the whole 1 MiB without a pause and a reader reads it. The first of the
+file's eight parts whose ticket stream passes half full is the try's part: the next REPORT of the file is held at the
+member, the writer stops writing [4096, 8192) of that part, and A writes X there once. With the REPORT held and that
+stream over half full again the try is "in the state": B writes Z over X and fsync()s, the hold is released 2 s later,
+and c must read Z, then and after A's fsync() and close().
+--cal: one devel try's fill only, no hold: says whether any part's stream passes half."""
 import json
 import os
 import re
@@ -36,6 +37,19 @@ def seen_by(new):
 
 def over_lines(text, shard):
     return b'\n'.join(re.findall(rb'k531-over shard=%d live=\d+' % shard, text))
+
+
+def part_shards(ino):
+    """Shard of each part's ticket stream (efs_kv_lane_shard)."""
+    stride = 2 * ((ino * 2654435761 & 0xffffffff) & 0x7ff) + 1
+    return [((ino & 0xfff) + p * stride) & 0xfff for p in range(SIZE // CHUNK)]
+
+
+def first_over(text, shards):
+    for s in re.findall(rb'k531-over shard=(\d+) live=', text):
+        if int(s) in shards:
+            return shards.index(int(s))
+    return None
 
 
 def peak(text):
@@ -83,7 +97,8 @@ def one(r, arm, seed, out, arms, memlogs, cal=False):
         assert os.pwrite(fa, b'0' * SIZE, 0) == SIZE
         os.fsync(fa)
         ino = os.fstat(fa).st_ino
-        shard = ino & 0xfff  # part 0's stream (efs_kv_lane_shard, lane 0)
+        shards = part_shards(ino)
+        hole, writing = [], threading.Lock()  # hole: the offset the writer no longer writes, once X is there
         errs = []
 
         def storm():
@@ -91,9 +106,13 @@ def one(r, arm, seed, out, arms, memlogs, cal=False):
             while not stop.is_set():
                 n += 1
                 try:
-                    # two dirty runs in part 0, so it goes as a full image with a ticket: one run goes as a span
-                    os.pwrite(fa, (b'%08d' % (n % 10 ** 8)) * (N // 8), 0)
-                    os.pwrite(fa, (b'%08d' % (n % 10 ** 8)) * ((SIZE - 2 * N) // 8), 2 * N)
+                    buf = (b'%08d' % (n % 10 ** 8)) * (SIZE // 8)
+                    with writing:
+                        if not hole:
+                            os.pwrite(fa, buf, 0)
+                        else:
+                            os.pwrite(fa, buf[:hole[0]], 0)
+                            os.pwrite(fa, buf[hole[0] + N:], hole[0] + N)
                 except OSError as e:
                     errs.append(e.errno)
                     time.sleep(0.01)
@@ -111,8 +130,10 @@ def one(r, arm, seed, out, arms, memlogs, cal=False):
         for t in threads:
             t.start()
         end = time.monotonic() + 90
-        while not over(alog.read_bytes(), shard) and time.monotonic() < end:
+        part = None
+        while part is None and time.monotonic() < end:
             time.sleep(0.05)
+            part = first_over(alog.read_bytes(), shards)
         acked = []
         x = (b'X%07d' % r) * (N // 8)
         z = (b'Z%07d' % r) * (N // 8)
@@ -120,7 +141,7 @@ def one(r, arm, seed, out, arms, memlogs, cal=False):
         def read_c(when):
             try:
                 fc = os.open(c / path, os.O_RDONLY)
-                got = os.pread(fc, N, AT)
+                got = os.pread(fc, N, at)
                 os.close(fc)
             except OSError as e:
                 res['stuck'].append(f'C {when} errno={e.errno}')
@@ -128,18 +149,22 @@ def one(r, arm, seed, out, arms, memlogs, cal=False):
             if got != z:
                 res['wrong'].append(f'{when}: {got[:8].decode(errors="replace")}')
 
-        if not over(alog.read_bytes(), shard):
-            res['why'] = 'stream of part 0 did not pass half in 90 s'
+        if part is None:
+            res['why'] = 'no part stream passed half in 90 s'
         elif cal:
-            res['why'] = 'calibration: stream of part 0 passed half'
+            res['why'] = f'calibration: stream of part {part} passed half'
         else:
+            shard, at = shards[part], part * CHUNK + AT
+            res['part'] = part
             before = held_lines(ino)
             gate, held = out / f'pause.{ino}', out / f'pause.{ino}.held'
             held.write_text('')
             gate.write_text('')
             res['times']['gate'] = time.time()
             try:
-                res['x'] = 'ok' if os.pwrite(fa, x, AT) == N else 'short'
+                with writing:
+                    hole.append(at)
+                    res['x'] = 'ok' if os.pwrite(fa, x, at) == N else 'short'
             except OSError as e:
                 res['x'] = f'errno={e.errno}'
                 res['stuck'].append(f'A write X errno={e.errno}')
@@ -162,7 +187,7 @@ def one(r, arm, seed, out, arms, memlogs, cal=False):
             def peer():
                 try:
                     fb = os.open(b / path, os.O_RDWR)
-                    if os.pwrite(fb, z, AT) == N:
+                    if os.pwrite(fb, z, at) == N:
                         os.fsync(fb)
                         acked.append(1)
                     os.close(fb)
@@ -222,6 +247,7 @@ def one(r, arm, seed, out, arms, memlogs, cal=False):
 
 
 def selfcheck():
+    assert part_shards(8193)[:3] == [1, 868, 1735] and first_over(b'k531-over shard=868 live=1', part_shards(8193)) == 1
     text = b'k531-over shard=12 live=3000\nk531-over shard=123 live=0\nk531-peak live=2050 shard=12\n'
     assert over(text, 12) == 1 and over(text, 123) == 1 and over(text, 1) == 0 and peak(text) == 2050 and peak(b'') == 0
     row = dict(arm='devel', in_state=True, wrong=['x'], stuck=[])
