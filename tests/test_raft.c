@@ -4952,6 +4952,15 @@ static int recv_test_apply(void *ctx,uint64_t index,uint64_t term,
     recv_test.applies++;
     return EFS_OK;
 }
+/* K545: after an EIO the retry waits an election timeout; heartbeats in between must not apply. */
+static void apply_retry_wait(struct efs_raft *r, struct efs_raft_msg *m)
+{
+    for(int t=0;t<9;t++) {
+        (void)efs_raft_tick(r);
+        CHECK(efs_raft_recv(r,m)==EFS_OK && !efs_raft_applied(r) && !recv_test.applies,"no retry inside the timeout");
+    }
+    (void)efs_raft_tick(r);
+}
 static void test_follower_apply_retry(void)
 {
     for(unsigned batch=0;batch<2;batch++) {
@@ -4969,7 +4978,9 @@ static void test_follower_apply_retry(void)
         int rc=batch?efs_raft_recv_batch(r,&m,1):efs_raft_recv(r,&m);
         CHECK(rc==(batch?EFS_ERR_IO:EFS_OK) && !efs_raft_applied(r) && !recv_test.applies,"IO cannot advance apply or lose durable ACK");
         m.prev_index=1;m.prev_term=2;m.nentries=0;
+        apply_retry_wait(r,&m);
         CHECK(efs_raft_recv(r,&m)==EFS_OK && !efs_raft_applied(r) && !recv_test.applies,"unchanged commit retries NOMEM without advancing");
+        apply_retry_wait(r,&m);
         CHECK(efs_raft_recv(r,&m)==EFS_OK && efs_raft_applied(r)==1 && recv_test.applies==1,"unchanged heartbeat completes stalled durable entry");
         CHECK(efs_raft_recv(r,&m)==EFS_OK && recv_test.applies==1,"successful apply never repeated");
         efs_raft_free(r);efs_raft_mem_free(store);
