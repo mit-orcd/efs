@@ -40,7 +40,7 @@ def run(log, on_dial, **kw):
           'count': lambda i, pat: len(re.findall(pat, text[0]))}
     exec(compile(ast.Module([fn], []), 'poke', 'exec'), ns)
     try:
-        ns['poke'](3, 1, True, **kw)
+        ns['poke'](3, 1, True, **(kw if 'since' in [x.arg for x in fn.args.args] else {}))  # the old form takes none
     except AssertionError:
         return False
     return True
