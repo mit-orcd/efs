@@ -70,7 +70,8 @@ def build2(code):
 if case in('view','lane_view','publication'):
  fnname={'view':'int efs_client_rpc_writer_view(','lane_view':'int efs_client_rpc_lane_writer_view(','publication':'int efs_client_rpc_publication('}[case]
  end={'view':'static int rpc_writer_retry_pause(unsigned attempt)\n{','lane_view':'int efs_client_rpc_lane_bootstrap(','publication':'\n}\n'}[case]
- fn=cut(r,'static struct efs_conn *rpc_hint_or_voter(','static int rpc_send_recv_dual(uint8_t type')+'\n'+cut(r,fnname,end)
+ full_stub='int efs_client_node_full_unheld(efs_node_id_t n){(void)n;return 0;}\n' # K387: no member is full here
+ fn=full_stub+cut(r,'static struct efs_conn *rpc_hint_or_voter(','static int rpc_send_recv_dual(uint8_t type')+'\n'+cut(r,fnname,end)
  if case=='publication':fn+='\n}\n'
  call={'view':'struct efs_msg_inode_writer_view_reply o;int rc=efs_client_rpc_writer_view(5,1,0,&o);',
        'lane_view':'struct efs_msg_lane_writer_view_reply o;int rc=efs_client_rpc_lane_writer_view(5,1,0,1<<20,&o);',
@@ -135,7 +136,8 @@ if case == 'query':
  exchange = cut(r, 'static int rpc_mkfs_exchange(', '\n}\n') + '\n}\n'
  raw_revoke = cut(r, 'static int session_revoke_submit(', '\n}\n') + '\n}\n'
  query = cut(r, 'static int park_at(', '\n}\n') + '\n}\n' + cut(r, 'static int delegation_query(', '\n}\n') + '\n}\n'
- query = 'static pthread_mutex_t parked_mu = PTHREAD_MUTEX_INITIALIZER;\nstatic efs_node_id_t parked[2];\nstatic int unparked;\n' + query
+ query = 'static pthread_mutex_t parked_mu = PTHREAD_MUTEX_INITIALIZER;\nstatic efs_node_id_t parked[2];\nstatic int unparked;\nint efs_client_conn_park_take(efs_node_id_t n) { (void)n; return 1; }\nvoid efs_client_conn_park_give(efs_node_id_t n) { (void)n; }\n' + query
+ query = cut(r, 'static uint32_t raft_group_voters(', '\n}\n') + '\n}\nstatic void rpc_note_leader(uint8_t g, efs_node_id_t n) { (void)g; (void)n; }\n' + query
  build2(r'''
 #include "client_internal.h"
 #include "efs/raft.h"
@@ -231,7 +233,7 @@ int main(void)
         past=scenario == 4;
         expected_shard=t == 1 ? 2 : 1;
         struct efs_msg_raft_mkfs_reply rep;
-        int rc=delegation_query(expected_shard,scenario == 9 ? EFS_MD_CMD_SESSION : tags[t],4097,3,&id,&rep);
+        int rc=delegation_query(expected_shard,scenario == 9 ? EFS_MD_CMD_SESSION : tags[t],4097,3,&id,&rep,NULL);
         if (scenario == 9) { assert(rc == EFS_ERR_INVAL && !sends); continue; }
         if (scenario == 4) { assert(rc == EFS_ERR_BUSY && !sends); continue; }
         if (scenario == 11) { assert(rc == EFS_ERR_NET && !sends); continue; }

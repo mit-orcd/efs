@@ -42,6 +42,8 @@ static struct efs_conn *raft_voter_conn_skip(uint32_t s, efs_node_id_t *n, efs_n
 static void rpc_retry_peer(uint32_t s, efs_node_id_t n, efs_node_id_t *t, efs_node_id_t *k, int f) { (void)s; (void)n; (void)t; (void)k; (void)f; assert(0); }
 static void efs_client_conn_drop(efs_node_id_t n, struct efs_conn *c) { (void)n; (void)c; assert(0); }
 static void efs_client_conn_release(efs_node_id_t n, struct efs_conn *c) { (void)n; (void)c; }
+/* K387: the checkout's pacing is test_metadata_retry_budget's; here every member gives a connection */
+static struct efs_conn *rpc_paced_conn(uint32_t s, efs_node_id_t *t, efs_node_id_t k, efs_node_id_t *n, unsigned *p) { (void)t; (void)p; return raft_voter_conn_skip(s, n, k); }
 static void efs_client_conn_await_reply(efs_node_id_t n, struct efs_conn *c) { (void)n; (void)c; now += 10000; }
 static int rpc_prof_enabled(void) { return 0; }
 static unsigned long long rpc_prof_now_us(void) { return 0; }

@@ -5,7 +5,7 @@ Generated page: any source change that adds, renames or moves a diagnostic key m
 
 Look a log key or `rc` up here, then `graphify explain <Component>`. Scanned: every `.c` and `.h` under `src/` and `include/`; the calls `fprintf(stderr, "...")` and `efs_telemetry_log(level, "...")` (the other `*log*` functions take no literal key or are not diagnostics). A key is the leading `word-word` token of the literal, followed by a space or `:`. Recurring failures have a route that says what the line proves: [failure routes](failure-routes.md).
 
-Found: 157 diagnostic keys in 392 (key, function) rows, 37 error codes; 494 `fprintf(stderr` calls carry no key and are not listed.
+Found: 159 diagnostic keys in 396 (key, function) rows, 37 error codes; 494 `fprintf(stderr` calls carry no key and are not listed.
 
 ## Error codes
 
@@ -82,6 +82,7 @@ Found: 157 diagnostic keys in 392 (key, function) rows, 37 error codes; 494 `fpr
 | `efs-client` | `src/client/inode_rpc.c` | `efs_client_cluster_replaced` | `client/inode_rpc` |
 | `efs-client` | `src/client/inode_rpc.c` | `efs_client_session_fence` | `client/inode_rpc` |
 | `efs-fuse` | `src/client/efs_fuse/main.c` | `drain_wait_say` | `client/efs_fuse.main` |
+| `efs-fuse` | `src/client/efs_fuse/main.c` | `efs_fuse_bootstrap_body` | `client/efs_fuse.main` |
 | `efs-fuse` | `src/client/efs_fuse/main.c` | `efs_fuse_destroy` | `client/efs_fuse.main` |
 | `efs-fuse` | `src/client/efs_fuse/main.c` | `efs_fuse_main_mt` | `client/efs_fuse.main` |
 | `efs-fuse` | `src/client/efs_fuse/main.c` | `efs_fuse_parse_cmdline` | `client/efs_fuse.main` |
@@ -174,6 +175,9 @@ Found: 157 diagnostic keys in 392 (key, function) rows, 37 error codes; 494 `fpr
 | `namespace-prof` | `src/server/raft_host.c` | `server_raft_host_mkdir` | `server/raft_host` |
 | `node-dial-silent` | `src/client/node_cache.c` | `efs_client_conn_get` | `client/node_cache` |
 | `node-dial-silent` | `src/client/node_cache.c` | `efs_client_node_mark_mute` | `client/node_cache` |
+| `node-full` | `src/client/node_cache.c` | `efs_client_conn_get` | `client/node_cache` |
+| `node-full` | `src/client/node_cache.c` | `node_exchange` | `client/node_cache` |
+| `node-full-ended` | `src/client/node_cache.c` | `node_full_ended_locked` | `client/node_cache` |
 | `node-waiter-cut` | `src/client/node_cache.c` | `efs_client_conn_await_reply` | `client/node_cache` |
 | `open-parked` | `src/client/efs_fuse/delegation.c` | `finish_pending_open` | `client/efs_fuse.delegation` |
 | `opid-admission` | `src/client/inode_rpc.c` | `opid_begin` | `client/inode_rpc` |

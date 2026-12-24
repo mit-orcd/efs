@@ -20,10 +20,14 @@ import sanitize_env
 root=Path(__file__).resolve().parents[1];s=(root/'src/client/node_cache.c').read_text()
 a=s.find('enum { NODE_EX_FAILED')
 if a<0:a=s.index('int efs_client_node_reprobe(') # the pre-K106 source: runs, then fails on its assertions
+full=''
+if 'static int node_full_unheld_locked(' in s: # K387: only the helper asks it; the exported caller of it is left out
+ u=s.index('static int node_full_unheld_locked(');full='static int pool_size(void){return (int)(sizeof g_client.conn[0]/sizeof g_client.conn[0][0]);}\n'+s[u:s.index('\n}\n',u)+3]
+ s=s[:u]+s[s.index('\n}\n',s.index('int efs_client_node_full_unheld('))+3:]
 b=s.index('struct efs_conn *efs_client_conn_get(')
 probe=s[a:b]
 if 'int efs_client_nodes_wait_answer(' in s: # K387: the helper and what it drops
- h=s.index('static void op_silent_drop(');probe+=s[h:s.index('\n}\n',s.index('int efs_client_nodes_wait_answer('))+3]
+ h=s.index('static void op_silent_drop(');probe+=full+s[h:s.index('\n}\n',s.index('int efs_client_nodes_wait_answer('))+3]
 r=(root/'src/client/read.c').read_text();k=r.index('static int read_reprobe_down(');short_read=r[k:r.index('\n}\n',k)+3]
 ci=s.index('static void cv_init_monotonic(');cvinit='#ifdef __APPLE__ /* no condition clock there: unit tests only */\n#define pthread_condattr_setclock(a,b) 0\n#endif\n'+s[ci:s.index('\n}',ci)+3] # conn_cv as the product builds it
 code=r'''

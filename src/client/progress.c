@@ -370,6 +370,11 @@ static void scope_install(struct efs_wait_scope *s, uint64_t absolute_ms)
     t_scope = s;
 }
 
+uint64_t efs_wait_scope_end_ms(void)
+{
+    return t_scope ? t_scope->absolute_ms : 0;
+}
+
 void efs_wait_scope_enter(struct efs_wait_scope *s, uint64_t absolute_ms)
 {
     memset(s, 0, sizeof(*s));
