@@ -11,7 +11,7 @@
 static int fails;
 
 /* linked with --wrap=pread: while set, every read of a segment's blocks fails with EIO */
-static int eio;
+static _Atomic int eio; /* a KV thread reads it */
 ssize_t __real_pread(int fd, void *p, size_t n, off_t off);
 ssize_t __wrap_pread(int fd, void *p, size_t n, off_t off)
 {

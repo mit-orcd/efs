@@ -19,7 +19,7 @@
 ssize_t __real_pread(int fd, void *p, size_t n, off_t off);
 
 #define DWELL_MS 300u
-static int fault; /* 0 none, 1 EIO, 2 short */
+static _Atomic int fault; /* 0 none, 1 EIO, 2 short; _Atomic: a KV thread reads it */
 
 ssize_t __wrap_pread(int fd, void *p, size_t n, off_t off)
 {
