@@ -29,7 +29,10 @@ start)
         mkdir $d $d/store
         stores=$stores${stores:+,}$d/store
     done
-    args="--init-cluster $ip:$PORT"; [ $4 = - ] || args="--join $4 --listen $ip:$PORT"
+    args="--join $4 --listen $ip:$PORT"
+    if [ $4 = - ]; then  # founding exits; the server then starts plainly
+        $D/efsd --init-cluster $ip:$PORT $stores >/data1/02/$run/init.log 2>&1; args=$ip:$PORT
+    fi
     screen -L -Logfile /data1/02/$run/efsd.log -dmS $run $D/efsd $args $stores --quota 60G --discovery-port 0
     sleep 3; screen -ls | grep -q "\.$run\b"
     echo $ip:$PORT
