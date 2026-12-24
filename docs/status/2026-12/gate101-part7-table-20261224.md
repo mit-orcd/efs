@@ -258,6 +258,17 @@ greater part: 154 to 160 `creat()` a second, the same on 1.0 in every round:
 nothing about its defect: the repair is not on devel, and its red comes and goes (case "hold", red in two of three earlier
 trials). After K484 lands, the row runs three times in the trial, all green.
 
+### `p7f`: the check proven, and the trial (`node9900` held alone, `9a18a35566`)
+
+All members and mounts on one host. Logs under `~/orcd/scratch/efs/gate101/9a18a35566f8/p7f/` on ORCD.
+
+- **The row turns red over TCP** (`tcpproof/pair.log`, one pair with `PAIR_TRANSPORT=tcp`): `port_rcv_bytes` 16,183,324
+  and 15,778,424, `TRANSPORT ... rdma=0` with 18 and 17 other lines, `TRANSPORT-BAD` and `RDMA-BAD` on both runs;
+  `p7_judge.py` on that output: failed.
+- **Trial** (`074016/`): `RESULT p7f ... passed TRIAL`, `LINE k465-pairs passed: reached 10 of 10, passed 5 of 5`. Every
+  run `TRANSPORT logs=17 rdma=17 other=0` and `port_rcv_bytes` 435,813,160 to 450,172,796. p99 `open()` median 0.048 s
+  (head), 0.068 s (1.0). `failed=0`, 96 of 96 read back, `marks_N=0 marks_D=0` in all ten.
+
 ## Rows where units and cluster tests are enough (tech lead): no part 7 line
 
 Part 1 runs each on the release head. Parts 2 and 3 run their whole lists, so every entry that reads a touched file runs.
