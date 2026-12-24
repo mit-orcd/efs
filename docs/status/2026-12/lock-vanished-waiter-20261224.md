@@ -11,7 +11,7 @@ a fence that fails to release.
 - Source: devel `177b41f64aed` (tree `~/orcd/scratch/efs/177b41f64aed-setattr` on fcstor006).
 - Cell: `scripts/evidence/setattr-stale/lock_fence.py`, commit `18cdb57df440` (ref `claude/lock-fence`).
   Earlier runs on `claude/lock-arm4-vanished` (`0cbbd31dc74e`): the same sequence without the fence.
-- Command: `EFS_STORE_ROOT=/data1/09/<run>/store TMPDIR=/tmp/efs/mounts/<run> EFS_EVIDENCE_PORTS=21000-21999 python3 scripts/evidence/setattr-stale/lock_fence.py <run>`
+- Command: `EFS_STORE_ROOT=/data1/09/<run>/store TMPDIR=/tmp/efs/mounts/<run> EFS_EVIDENCE_PORTS=21000-21999 python3 scripts/evidence/setattr-stale/lock_fence.py <run>`, run on fcstor003 to fcstor006 only, since the script's work directory is fixed at `/tmp/efs/runs/<run>`.
 - Environment: fcstor006, three members on loopback over TCP, one mount per member, run in a screen. One driver
   process, one call at a time (no threads).
 
