@@ -97,6 +97,7 @@ def run_arm(c, path_a, path_b, arm, kill, with_open, a, sink):
         sink(f'{arm} created ino={ino}; A writes 64 KiB, no fsync, no close')
         sink(f'{arm} row before kill: {holder_row(c, ino)}')
         if kill:
+            a.closing = True  # the harness watchdog takes this death as the test's own (not an unexpected death)
             a.p.send_signal(signal.SIGKILL)
             a.p.wait()
             sink(f'{arm} killed efs-fuse of mount A (pid {a.p.pid}, SIGKILL)')
