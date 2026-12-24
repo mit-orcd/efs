@@ -306,3 +306,16 @@ K502's half, older `devel`). `k398_reformat` and `k414_boot_bound` PASS on fstor
 - Among the tsan entries: `k171_progress`, `k387_checkout_order`, `k387_oneshot`, `k465_read_cap`, `waiter_cut_*` (the
   `node_cache.c` cases, `full_flush` and `dial_closed*` with them).
 
+**fable (Dec 23): the half lands.** K502's mounted measure is **not shown either way at 8 connections per mount; no bound asserted; one round 16.1 s, under the
+30 s budget and without a failed call** (fable: the base's mounts made a tenth of the calls, so the fair
+arm is the trial). The row stays open for its second half (1.2), whose cell needs mounts holding many idle connections to
+the full member, or the measure says nothing again.
+
+## Joined onto `coord/land-join` `bddc186cca`: `17d871b6db` (`claude/k387-on-join`, fstor007, Dec 23)
+
+No conflict. Against `9950636de9`, `src`, `include` and `tests` differ by K508's line in `write.c` and its 11 test lines.
+- `make -j8 -i -Otarget test`: rc 0, no `(ignored)` line. `test_k38_stale_span_replay.py` alone: rc 0.
+- Every sanitizer entry that slices `src/client/write.c`, by name: TSan 14 + 24 run, ASan 14 + 26 run, 0 failed.
+- `k106_accept_starved` under TSan: 10 of 10.
+- On the Mac: `test_sanitizer_run.py`, `test_make_test_recipe.py`, `test_env_inventory.py`, `gen_settings.py --check`,
+  `docs-check` rc 0; the lists hold 176 (ASan) and 168 (TSan).

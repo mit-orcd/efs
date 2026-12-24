@@ -80,3 +80,9 @@ Copies made by fable (wave 1490), nine files in `review-20261217/in/`, every bun
 - Merged on the user's word "Yes, merge it": Astra's page of 360 operator messages. Deleted on "Yes, delete them": seven old branches (a bundle keeps them).
 - Hosts: `make -i test` and the full sanitizer lists contain tests that mount. The coordinator had named fcstor007 to fcstor012 for them, which are servers only (D114, D117). Mounts happened on fcstor007, fcstor008 and fcstor009; none was left open. The results stay valid; such runs go to fcstor003 to 006, fstor007, node9900 and node9901.
 - The release gate's scripts are on `claude/gate101`: part 6 is split into five, part 7 waits for one command for each row from the owners. The K508 cell needs the VM efs4.
+
+## Dec 23, late evening (wave 1901)
+
+- The user, typed here: "yes to all four": K531's fix into 1.0.1, K489 to 1.2, K501's smaller fix into 1.0.1, and the merge of coord/land-next b7029ebb11 (no push). The merge is a fast-forward from f0aa06f2bd.
+- Astra's pages with it: [reference](d5-reference.md), [scaling](d2-scaling.md), [TCP beside RDMA](d6-transport.md). RDMA beside TCP, one mount, three pairs: reads faster by 70 and 89 %, writes with fsync slower by 22 to 23 %. Each phase took under a second, so this is a direction and no size; for the 1.1 track.
+- The one failure of `tests/test_put_retry_budget.py` came from K489's trial tree. On K387's joined tree 113 of 113 runs pass on the Mac.

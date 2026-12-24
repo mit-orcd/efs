@@ -34,6 +34,7 @@ THREADS = int(os.environ.get('K106_THREADS', 4))
 SIZE = int(os.environ.get('K106_SIZE', 256 * 1024))
 STOP = int(os.environ.get('K106_STOP', 3))
 META = bool(os.environ.get('K106_META'))  # also run the metadata requests (mkdir, stat, readdir, rename, unlink, rmdir) per iteration
+TRUNC = bool(os.environ.get('K106_TRUNC'))  # also run truncate() and fallocate() per iteration (the 8 s limits K510 removed)
 NOSTOP = bool(os.environ.get('K106_NOSTOP'))
 MOUNT_NODE = 1 if STOP != 1 else 2
 # No operation may outlast the hold by more than the node-waiter verdict (EFS_NODE_PROBE_MS + EFS_NODE_ADMISSION_MS, read from
@@ -48,6 +49,23 @@ def load(root, end, ops, lock):
     def run(t):
         d = root / f't{t}'
         d.mkdir()
+        def trunc_ops(n):
+            def falloc():
+                fd2 = os.open(d / f'f{n}', os.O_WRONLY)
+                try:
+                    os.posix_fallocate(fd2, 0, 2 * SIZE)
+                finally:
+                    os.close(fd2)
+            for op, fn in (('truncate', lambda: os.truncate(d / f'f{n}', SIZE // 2)), ('fallocate', falloc)):
+                t0 = time.time()
+                e = 0
+                try:
+                    fn()
+                except OSError as x:
+                    e = x.errno
+                with lock:
+                    ops.append((t, op, t0, round(time.time() - t0, 4), e))
+
         def meta_ops(n):
             for op, fn in (('mkdir', lambda: os.mkdir(d / f'm{n}')), ('stat', lambda: os.stat(d / f'f{n}')),
                            ('readdir', lambda: os.listdir(d)), ('rename', lambda: os.rename(d / f'f{n}', d / f'g{n}')),
@@ -83,6 +101,8 @@ def load(root, end, ops, lock):
             else:
                 if META:
                     meta_ops(n)
+                if TRUNC:
+                    trunc_ops(n)
                 continue
             if fd >= 0 and op != 'close':
                 try:
