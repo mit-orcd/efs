@@ -1242,11 +1242,17 @@ def g_k31_rdma_mount(q, g):
     host = a['host']
     src = shlex.quote(q.source(host))
     paths = ' '.join(shlex.quote(m['path']) for m in (a, b))
+    # With every member on the mounts' host the traffic stays in one HCA, which then counts it as received only.
+    nodes = q.cluster.get('nodes') or []
+    one_host = bool(nodes) and all(n.get('host') == host for n in nodes)
     cmd = (f'cd {src} && python3 tests/k31_rdma_mount_cell.py '
-           f'{paths} --rdma-dev {shlex.quote(dev)} --run-tag k31')
-    g.fixture.update(transport=transport, rdma_dev=dev, mounts=[a['path'], b['path']])
+           f'{paths} --rdma-dev {shlex.quote(dev)} --run-tag k31{" --one-host" if one_host else ""}')
+    g.fixture.update(transport=transport, rdma_dev=dev, mounts=[a['path'], b['path']], one_host=one_host)
     rc, output = g.run('rdma-posix', host, cmd)
-    return outcome_from_rc(rc, output, g.commands[-1].get('timed_out'))
+    verdict, reason = outcome_from_rc(rc, output, g.commands[-1].get('timed_out'))
+    if one_host and verdict == PASS:
+        reason = 'port_xmit_data check NOTRUN: every member is on the mounts\' host; a 64 MiB write and read proven by port_rcv_data'
+    return verdict, reason
 
 
 def scoped(g, outcome):
@@ -1398,7 +1404,7 @@ def b_append(q, src, work, port, transport):
 def b_k269(q, src, work, port, transport):
     """K269: a member answers a repeated GETATTR from its last reduction; a second mount must never see it late."""
     w, ports = shlex.quote(work), f'{port + 13}-{port + 19}'
-    return [('k269-two-mounts', f'mkdir -p {w}/run && EFS_EVIDENCE_PORTS={ports} TMPDIR={w}/run '
+    return [('k269-two-mounts', f'mkdir -p {w}/run && EFS_TRANSPORT={transport} EFS_EVIDENCE_PORTS={ports} TMPDIR={w}/run '
              'python3 tests/test_k269_two_mounts.py', False)], \
         dict(ports=ports, rounds=1000)
 
@@ -2874,13 +2880,13 @@ def gates(plugins):
         Gate('posix-2client', g_two_client, 'C1, C3', 'POSIX and concurrent I/O', deadline_s=3600,
              doc='posix_2client.py on the first two mounts'),
         Gate('k31-rdma-mount', g_k31_rdma_mount, 'C1, C2 (K31)', 'POSIX and concurrent I/O',
-             # 0.2202 s at eight copies, with the 1.25× margin and 5 s floor.
+             # 1.75 s at eight copies of the --one-host form (64 MiB), with the 1.25× margin and 5 s floor.
              deadline_s=5, doc='forked hardware RDMA mounts: stat, mkdir, 1 MiB write and exact read-back'),
         Gate('posix-durability', g_durability, 'C2, E2', 'POSIX and concurrent I/O', needs=('remount',),
              deadline_s=3600, doc='posix_persist.py prepare, clean remount, verify'),
         Gate('append-failover', live_gate(b_append, rdma=True), 'C3, C4 (K15/K29)', 'POSIX and concurrent I/O',
              deadline_s=3600, doc='tests/live/append_failover.py, private cluster'),
-        Gate('k269-getattr-reuse', live_gate(b_k269), 'C3 (K269)', 'POSIX and concurrent I/O', deadline_s=900,
+        Gate('k269-getattr-reuse', live_gate(b_k269, rdma=True), 'C3 (K269)', 'POSIX and concurrent I/O', deadline_s=900,
              doc='tests/test_k269_two_mounts.py, private cluster'),
         Gate('k14-torn-read', live_gate(b_k14, rdma=True), 'C4 (K14)', 'POSIX and concurrent I/O', deadline_s=3600,
              doc='scripts/evidence/k14/k14_atomic_cluster.sh, private cluster'),

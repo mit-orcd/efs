@@ -1,8 +1,10 @@
 #!/bin/bash
-# Part 5 of the 1.0.1 gate: POSIX suites over RDMA (Q3R), once. Host fstor007 (mlx5_0, RDMA hardware).
+# Part 5 of the 1.0.1 gate: POSIX suites over RDMA (Q3R), once. Host node9901 (mlx5_0, RDMA hardware).
 # About 78 min (the dry run's 5,284 s). --small: the identity gate only, over RDMA. The tracker's rdma_dev and rdma_addr.
 . "$(dirname "$0")/common.sh"
 body() {
+    local s=$STORE/q3r/w/live/o/k269-getattr-reuse/run/efs-control-0123456789abcdef.sock
+    [ ${#s} -le 107 ] || { echo "k269 control socket path would be ${#s} bytes, over sun_path's 107: shorten $STORE" > $D/notrun.txt; return 3; }
     make -j16 all efsd efs-fuse efs-mgmt tests/faults/efsd > $D/build.log 2>&1 || return 1   # qualify: ao-readdir and soak need the fault server
     [ -n "$RDMA_DEV" ] && [ -n "$RDMA_IP" ] || { echo "no RDMA device or address on this host" > $D/notrun.txt; return 3; }
     # the suites run on the plain tree; only ao-readdir and soak start the fault server
@@ -12,12 +14,16 @@ body() {
     [ "$SMALL" = 1 ] && only="--gates identity"
     local rc=0
     python3 scripts/qualify.py run --matrix scripts/qualify_matrix.json --topology loopback-3 --candidate $C \
-        --work $STORE/q3r/w --out $D/q3r/o --rdma-dev $RDMA_DEV --rdma-ip $RDMA_IP $only > $D/qualify.out 2>&1 || rc=$?
+        --work $STORE/q3r/w --out $STORE/q3r/o --rdma-dev $RDMA_DEV --rdma-ip $RDMA_IP $only > $D/qualify.out 2>&1 || rc=$?
     tail -1 $D/qualify.out
+    # --out is on the local store: the soak step keeps its members and mounts under it, and $D is NFS. Its evidence comes back here
+    mkdir -p $D/q3r && tar -C $STORE/q3r --exclude=runtime -cf - o | tar -C $D/q3r -xf - || { [ $rc -eq 0 ] && rc=1; }
     gate_count_qualify "$D/q3r/o" || { [ $rc -eq 0 ] && rc=1; }
+    gate_rdma "$D" "$RDMA_DEV" || { [ $rc -eq 0 ] && rc=1; }   # a fall back to TCP is not a pass
     [ $rc -eq 3 ] && echo "qualify returned NOTRUN: see $D/qualify.out" > $D/notrun.txt
     return $rc
 }
 # HOST: the second argument (COMMIT HOST [--small]); the default is the host the part was measured on
-case "${2:-}" in ""|--small) HOST_ARG=fstor007;; *) HOST_ARG=$2; set -- "$1" "${@:3}";; esac
-gate_main p5 "$HOST_ARG" cluster 78 "1.0.1 gate part 5: POSIX suites over RDMA (Q3R)" body "$@"
+case "${2:-}" in ""|--small) HOST_ARG=node9901;; *) HOST_ARG=$2; set -- "$1" "${@:3}";; esac
+# held alone: the soak step is NOTRUN beside any other efsd or make of this user
+gate_main p5 "$HOST_ARG" performance 78 "1.0.1 gate part 5: POSIX suites over RDMA (Q3R)" body "$@"

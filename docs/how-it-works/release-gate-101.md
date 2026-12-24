@@ -55,7 +55,7 @@ parts finish.
 | 2 | `scripts/evidence/gate101/p2.sh` | AddressSanitizer list (`tests/sanitizer_check.sh asan`) | fcstor004 | 10 (estimate) |
 | 3 | `scripts/evidence/gate101/p3.sh` | ThreadSanitizer list (`tests/sanitizer_check.sh tsan`) | node9900 | 15 (estimate) |
 | 4 | `scripts/evidence/gate101/p4.sh` | POSIX suites, three members, TCP (`qualify.py`, Q3T) | fcstor003 | 79 (estimate) |
-| 5 | `scripts/evidence/gate101/p5.sh` | POSIX suites over RDMA (Q3R) | fstor007 | 78 (estimate) |
+| 5 | `scripts/evidence/gate101/p5.sh` | POSIX suites over RDMA (Q3R) | node9901 | 78 (estimate) |
 | 6a | `scripts/evidence/gate101/p6a.sh` | SIT row `k22-leader-admission`, 3 repetitions | fcstor005 | about 2 (from the proof) |
 | 6b | `scripts/evidence/gate101/p6b.sh` | SIT row `k22-snapshot-import-1gib` (four snapshots past a stopped member, with `EFS_RAFT_DBG`) | fcstor004 | 106 (measured on 73b3bbaf1ece, FAILED at teardown; see below) |
 | 6c | `scripts/evidence/gate101/p6c.sh` | frozen member cell K106, 30 runs | fcstor003 | 18 (measured on 73b3bbaf1ece, passed) |
@@ -109,7 +109,32 @@ for every part not repeated. A red at a cluster start, a port or a node id with 
   ao-readdir and soak start the fault server (by qualify's preflight line; no log says which step started which binary). One `BINARY` line each shows id and hooks.
 - Never both on one host: each takes the matrix's fixed ports, from 18940 (members), 18900 (private clusters) and
   19820 (soak). Other sessions keep off these on their hosts.
-- The soak step is the matrix's 15-minute rehearsal (`soak_hours` 0.25), not the 4-hour soak.
+- The soak step is the matrix's 15-minute rehearsal (`soak_hours` 0.25), not the 4-hour soak. It keeps its members and
+  mounts under `--out`, so `--out` is on the host's own store (it was on NFS) and the evidence is copied back after.
+- Part 5 fails unless every member and mount log it keeps shows `transport rdma: rdma on <dev>` and no other transport
+  (`gate_rdma`, line `TRANSPORT`; test: `scripts/evidence/gate101/test_gate_rdma.sh`). node9901's device is `mlx5_0` (tracker). Three steps run on TCP and are allowed by name. That is a gap
+  of their harnesses, not a property of what they test, and no other step may join them without a line here:
+  - `k13-tickets`: `tests/live/k13_ticket_cluster.py` sets `EFS_TRANSPORT=tcp` for its own three members;
+  - `fragment-integrity`: `tests/live/fragment_integrity.py` has no RDMA mode; RDMA reads go through the same checked GET in `e1-manifest`;
+  - `d5-expiry`: `tests/posix/posix_expiry.py` sets `EFS_TRANSPORT=tcp` for its own four members.
+- Part 5's members and mounts share one host. The HCA then counts their traffic in `port_rcv_data` only, so
+  `k31-rdma-mount` says `port_xmit_data check NOTRUN` and measures a further 64 MiB, written with fsync on mount A and
+  read on mount B: FAIL when `port_rcv_data` grows by less than half of it for either. Before each window the cell
+  samples the port for 0.25 s, scales that to the transfer's time and is NOTRUN over a tenth of 64 MiB, so the form is
+  valid only on a host held alone. The counter is port-wide: other traffic of ours or of others adds.
+- Proof at `d20cf342dd90` on node9901, host alone: RDMA mounts 112 to 113 MB on write and 72 MB on read, 3 of 3 gate
+  runs PASS; TCP mounts with RDMA members 7.3 to 7.5 MB and 1.2 MB, 3 of 3 FAIL (the transfer alone: the cell's mount
+  check refuses such mounts first; log `~/orcd/scratch/efs/gate101/d20cf342dd90/g/082407/counter-proof.log`). The gate
+  step takes 1.2 to 1.3 s; eight copies at once 1.75 s each (limit 5 s).
+- The form of K31 with members on other hosts, which checks `port_xmit_data`, runs in no part of this gate.
+- Part 7f samples the idle port after each run for as long as the run. Without the samples the whole part took 16 min
+  (`9a18a35566`, `c75241020b1a`); they add at most the ten runs' own time again, so about 32 min at most against the
+  row's 60. No whole run with the samples has been timed.
+- `k269-getattr-reuse` puts a control socket under the run directory and `sun_path` holds 107 bytes: on node9901 part 5's
+  run directory name may be 21 characters at most (it is 17, so 4 bytes of margin). `p5.sh` refuses a longer path.
+- Part 5's `--small` run, before this check, did not show its transport.
+- Each needs its host alone: beside any other `efsd` or `make` of this user the soak step is NOTRUN, and the part fails.
+  So not fstor007 while the shared test cluster is on it.
 
 ## Part 6b: result on 73b3bbaf1ece (FAILED at teardown)
 

@@ -11,12 +11,15 @@ body() {
     [ "$SMALL" = 1 ] && only="--gates identity"
     local rc=0
     python3 scripts/qualify.py run --matrix scripts/qualify_matrix.json --topology loopback-3 --candidate $C \
-        --work $STORE/q3t/w --out $D/q3t/o $only > $D/qualify.out 2>&1 || rc=$?
+        --work $STORE/q3t/w --out $STORE/q3t/o $only > $D/qualify.out 2>&1 || rc=$?
     tail -1 $D/qualify.out
+    # --out is on the local store: the soak step keeps its members and mounts under it, and $D is NFS. Its evidence comes back here
+    mkdir -p $D/q3t && tar -C $STORE/q3t --exclude=runtime -cf - o | tar -C $D/q3t -xf - || { [ $rc -eq 0 ] && rc=1; }
     gate_count_qualify "$D/q3t/o" || { [ $rc -eq 0 ] && rc=1; }
     [ $rc -eq 3 ] && echo "qualify returned NOTRUN: see $D/qualify.out" > $D/notrun.txt
     return $rc
 }
 # HOST: the second argument (COMMIT HOST [--small]); the default is the host the part was measured on
 case "${2:-}" in ""|--small) HOST_ARG=fcstor003;; *) HOST_ARG=$2; set -- "$1" "${@:3}";; esac
-gate_main p4 "$HOST_ARG" cluster 79 "1.0.1 gate part 4: POSIX suites, three members, TCP (Q3T)" body "$@"
+# held alone: the soak step is NOTRUN beside any other efsd or make of this user
+gate_main p4 "$HOST_ARG" performance 79 "1.0.1 gate part 4: POSIX suites, three members, TCP (Q3T)" body "$@"
