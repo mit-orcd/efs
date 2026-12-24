@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """K473's load on one mount while one of three members is killed (SIGKILL), left out 40 s and started again.
 
-Run from a built tree root (make, tests/faults/efsd): killed_member.py LOAD leader|follower, with LOAD the compiled
+The third role, "nopause", kills nothing: one writer rewrites one 128 KiB part without a pause, four readers beside
+it, 60 s; it then counts the client log lines of K531's state.
+
+Run from a built tree root (make, tests/faults/efsd): killed_member.py LOAD leader|follower|nopause, with LOAD the compiled
 k473_load.c and EFS_STORE_ROOT set. Member 3 is killed; "leader" means it leads both Raft groups, "follower" neither.
 Prints the load's JSON (reads, reads while the member was gone, errno, wrong bytes, longest read). NOTRUN if no read
 met the killed member. It does not judge: compare the fix with devel."""
@@ -25,6 +28,12 @@ try:
     k.place_leaders(c, 3 if role == 'leader' else 1, groups=(0, 2), timeout=15)
     f = k.Mount(c, 1, 'mnt').path / 'f'
     f.write_bytes(bytes(1 << 20))
+    if role == 'nopause':
+        mount_log = c.mount_logs[-1]
+        e = {x: v for x, v in env.items() if x not in ('K473_BYTES', 'K473_PAUSE_US')}
+        p = subprocess.Popen([load, '60'] + [str(f)] * 5, stdout=subprocess.PIPE, text=True, env=dict(e, K473_CHECK='1'))
+        print(p.communicate(timeout=600)[0].strip(), flush=True)
+        raise SystemExit(0)
     p = subprocess.Popen([load, '120', str(f), str(f)], stdout=subprocess.PIPE, text=True,
                          env=dict(env, K473_CHECK='1', K473_BYTES=str(1 << 20), K473_PAUSE_US='10000'))
     time.sleep(10)
@@ -46,5 +55,13 @@ finally:
     if p and p.poll() is None:
         p.kill()
         p.wait()
-    c.stop_all()
-    print(f'work {work}')
+    try:
+        c.stop_all()  # an unmount that fails is part of K531's state, printed below
+    finally:
+        if role == 'nopause' and c.mount_logs:
+            log = Path(c.mount_logs[-1]).read_text(errors='replace')
+            print('LINES ' + ' '.join(f'{n}={log.count(t)}' for n, t in (
+                ('read_eio', 'reply-eio call=ll_read'), ('close_eio', 'reply-eio call=ll_flush'),
+                ('fsync_eio', 'reply-eio call=ll_fsync'), ('append_held', 'append-held'),
+                ('data_loss', 'UNMOUNT DATA LOSS'))), flush=True)
+        print(f'work {work}')
