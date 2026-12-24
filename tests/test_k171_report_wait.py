@@ -20,6 +20,46 @@ def function(name):
     m=re.search(r'^(?:static )?[^\n;]*\b'+name+r'\([^;]+?\)\n\{',w,re.M)
     assert m,name
     return w[m.start():w.index('\n}',m.end())+2]+'\n'
+rpc=(root/'src/client/inode_rpc.c').read_text()
+def rpc_body(signature):
+    a=rpc.index(signature); return rpc[a:rpc.index('\n}',a)+2]+'\n'
+# K558: the BUSY view's retry over the real slots, its RPC and deadline stubbed per thread; the pause really sleeps.
+K558=r'''
+#include "efs/busy_pace.h"
+#include <unistd.h>
+static int view_open,view_asks;static __thread int view_busy;static __thread uint64_t view_deadline;
+int efs_client_delegation_view(efs_ino_t i,uint64_t g,const struct efs_opid *id,struct efs_delegation_view *v)
+{(void)i;(void)g;(void)id;memset(v,0,sizeof(*v));if(!view_busy)return EFS_OK;
+ __atomic_add_fetch(&view_asks,1,__ATOMIC_ACQ_REL);return __atomic_load_n(&view_open,__ATOMIC_ACQUIRE)?EFS_OK:EFS_ERR_BUSY;}
+#define efs_client_rpc_deadline_ms() view_deadline
+#define efs_client_rpc_set_deadline_ms(x) (view_deadline=(x))
+#define efs_client_rpc_past_deadline() 0
+#define efs_request_end_ms() (UINT64_C(1)<<40)
+'''+rpc_body('static int rpc_writer_retry_pause(unsigned attempt)\n{')+rpc_body('int efs_client_delegation_view_retry(')+r'''
+#undef efs_client_rpc_deadline_ms
+#undef efs_client_rpc_set_deadline_ms
+#undef efs_client_rpc_past_deadline
+#undef efs_request_end_ms
+static int paused_done;
+static void *paused_report(void *arg)
+{
+ (void)arg;struct efs_delegation_view v;struct efs_opid id={0};
+ pthread_mutex_lock(&g_client.dirty_mu);int slot=pub_get_locked(7,1,0);pthread_mutex_unlock(&g_client.dirty_mu);
+ assert(slot>=0);view_busy=1;assert(efs_client_delegation_view_retry(7,1,&id,&v)==EFS_OK);
+ pub_release(slot);__atomic_store_n(&paused_done,1,__ATOMIC_RELEASE);return NULL;
+}
+/* While file 7's REPORT pauses on a BUSY view in its slot, file 8 takes a slot without a wait. */
+static void a_busy_view_holds_only_its_file(void)
+{
+ pthread_t a;unsigned n=SLEPT();struct efs_delegation_view v;struct efs_opid id={0};
+ assert(!pthread_create(&a,NULL,paused_report,NULL));
+ UNTIL(__atomic_load_n(&view_asks,__ATOMIC_ACQUIRE)>1);
+ pthread_mutex_lock(&g_client.dirty_mu);int slot=pub_get_locked(8,1,0);pthread_mutex_unlock(&g_client.dirty_mu);
+ assert(slot>=0&&SLEPT()==n&&efs_client_delegation_view_retry(8,1,&id,&v)==EFS_OK);
+ pub_release(slot);assert(!__atomic_load_n(&paused_done,__ATOMIC_ACQUIRE));
+ __atomic_store_n(&view_open,1,__ATOMIC_RELEASE);assert(!pthread_join(a,NULL));quiet();
+}
+'''
 def structure(name):
     a=w.index('struct '+name+' {'); return w[a:w.index('\n};',a)+3]+'\n'
 # K201 kick. Every exit of a REPORT that detached marks leaves its slot through report_release, after the marks are
@@ -978,6 +1018,7 @@ static void a_background_replays_acknowledgements_renew_the_waiter(void) {
         quiet();
     }
 }
+'''+K558+r'''
 int main(void) {
     assert(!pthread_mutex_init(&g_client.dirty_mu, NULL));
     report_limit_records = 8; report_limit_bytes = 16384;
@@ -991,6 +1032,7 @@ int main(void) {
     a_member_leaving_renews_the_queued_report();
     a_refused_caller_renews_nobody_behind();
     order_of_entry();
+    a_busy_view_holds_only_its_file();
     a_holder_learns_it_was_waited_for();
     a_snapshot_leaves_a_held_inode();
     a_queue_behind_a_slot_wait_follows_the_slots();
