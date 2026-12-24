@@ -330,6 +330,8 @@ snap_import_pump|tests/test_snap_import_pump
 k500_base_label|tests/test_k500_base_label.py
 # K485: a reader's pull beside this mount's commit, both on the row floors.
 k485_row_floor|tests/test_k485_late_row.py floor-race
+# K560: a second thread's pull held while read() runs.
+stale_pull_order|tests/test_stale_pull_order.py
 # K344: the store's proof and durability cases (threaded sync roots).
 store_durability|tests/test_store_durability
 LEOF
@@ -421,6 +423,8 @@ k171_progress|tests/test_k171_progress.py
 k262_rw_span|tests/test_k262_rw_span.py
 # K473: read() beside PUT windows that never stop opening.
 k473_read_path|tests/test_k473_read_path.py
+# K560: a second thread's pull held while read() runs.
+stale_pull_order|tests/test_stale_pull_order.py
 k171_ticket_wait|tests/test_k171_ticket_wait.py
 k171_report_wait|tests/test_k171_report_wait.py
 k257_rolling_flush|tests/test_k257_rolling_flush.py

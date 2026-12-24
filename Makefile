@@ -560,6 +560,7 @@ test-wb-runtime:
 	python3 tests/test_k474_bound_unit.py
 	python3 tests/test_k485_unreported_base.py
 	python3 tests/test_k485_late_row.py
+	python3 tests/test_stale_pull_order.py
 	python3 tests/test_k485_errno.py
 	python3 tests/test_k500_base_label.py
 	python3 tests/test_k508_discard_putback.py
@@ -625,6 +626,7 @@ test-wb-runtime:
 	python3 tests/test_w155_identified_resolve.py
 	python3 tests/test_report_span_base.py
 	python3 tests/test_k38_stale_span_replay.py
+	python3 tests/test_k558_replay_close.py
 	python3 tests/test_k38_report_bound.py
 	python3 tests/test_k122_report_loop.py
 	python3 tests/test_k208_epoch_wait.py

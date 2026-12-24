@@ -143,6 +143,7 @@ struct efs_delegation_view { int owner, phase; uint64_t grant; };
 static struct efs_delegation_view snapshot_view = {.phase=EFS_DELEG_SHARED};
 static int efs_client_publication_id(uint64_t seq, struct efs_opid *id)
 { assert(seq==1); *id=(struct efs_opid){.session_epoch=3,.seq=seq}; return EFS_OK; }
+#define efs_client_delegation_view_retry efs_client_delegation_view
 static int efs_client_delegation_view(efs_ino_t ino, uint64_t gen, const struct efs_opid *id,
                                       struct efs_delegation_view *view)
 { (void)ino; (void)gen; assert(id->session_epoch==3); *view=snapshot_view; return EFS_OK; }

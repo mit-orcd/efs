@@ -398,8 +398,9 @@ static uint64_t apply_chunk_recs(efs_ino_t lock_ino, const struct efs_chunk_rec 
         }
         (void)efs_export_set_chunk_snap(&g_client.export, recs[i].ino,
                                         recs[i].chunk_index, snap);
-        (void)efs_export_set_chunk_own(&g_client.export, recs[i].ino, recs[i].chunk_index,
-                                       have ? 0 : floor, 0);
+        /* K560: the row keeps its request's number, so a reply sent earlier and answered later is refused above.
+         * A GETCHUNKS answer follows a ReadIndex: a later-sent one is never the older state. */
+        (void)efs_export_set_chunk_own(&g_client.export, recs[i].ino, recs[i].chunk_index, asked, 0);
         if (!same)
             efs_rdcache_invalidate(recs[i].ino, recs[i].chunk_index);
         efs_client_stage_touch(recs[i].ino);
@@ -1231,11 +1232,9 @@ int efs_client_pull_chunks_range(efs_ino_t ino, uint32_t start_ci,
 int efs_client_pull_chunks_range_absent(efs_ino_t ino, uint32_t start_ci,
                                         uint32_t end_ci, uint8_t *absent)
 {
-    struct pull_absent ab;
+    /* K485's members too: a refused reply writes through `refused` when it is not NULL */
+    struct pull_absent ab = {.bits = absent, .base = start_ci, .end = end_ci};
 
-    ab.bits = absent;
-    ab.base = start_ci;
-    ab.end = end_ci;
     return pull_groups_parallel(ino, start_ci, end_ci, absent ? &ab : NULL);
 }
 
