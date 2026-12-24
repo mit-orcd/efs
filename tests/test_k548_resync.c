@@ -2,7 +2,8 @@
  * The member's store is planted with two level-1 segments over one key range (keys 300..599 in both, different
  * values; as scripts/evidence/k543/pair_merge.c on claude/k543-cell), so point lookup and a scan disagree. The
  * source holds what the member's full scan shows, so the two exports are equal and the import writes nothing.
- * Exit 1 while a point lookup differs after the import.
+ * Exit 1 while a point lookup differs after the import. The last figure is the same image installed into an
+ * empty store, for comparison: that is what a rebuild of the member would do.
  * Not in the Makefile: red until K548 is fixed. From the root:
  *   echo 'int efs_log_timestamps_enabled(void){return 0;}' > /tmp/logstub.c
  *   cc -std=c99 -D_GNU_SOURCE -w -Iinclude -Isrc/common -Ideps/blake3 -I. -o /tmp/k548 tests/test_k548_resync.c \
@@ -132,6 +133,20 @@ int main(int argc, char **argv)
         printf("newer values in the %s segment: point lookups differing from the source %d before the resync, %d "
                "after; rows written %llu\n", high ? "higher" : "lower", before, after, (unsigned long long)diff);
         bad += after;
+        /* the same source image into an empty store */
+        char fresh[256], empty[300];
+        snprintf(fresh, sizeof(fresh), "%s/fresh%d", argv[1], high);
+        snprintf(empty, sizeof(empty), "%s.image", fresh);
+        struct efs_kv *f = efs_kv_lsm_open(fresh, &cfg);
+        assert(f);
+        uint32_t el = 0;
+        image(f, empty, &el);
+        assert(efs_kv_import_open(f, 0, in, empty, &im) == EFS_OK);
+        for (done = 0; !done;)
+            assert(efs_kv_import_step(im, &done) == EFS_OK);
+        efs_kv_import_close(im);
+        printf("  into an empty store: point lookups differing %d\n", differ(f, s));
+        efs_kv_lsm_close(f);
         efs_kv_lsm_close(m);
         efs_kv_lsm_close(s);
     }
