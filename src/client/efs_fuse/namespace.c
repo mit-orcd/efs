@@ -832,9 +832,15 @@ static int efs_fuse_truncate_run(fuse_ino_t ino, off_t size,
     if (prc != 0)
         return prc == -ENOENT && by_path ? -ESTALE : prc;
     /* K170: publish what is buffered first, waiting for cache room; at the deadline EAGAIN, uncut. */
+    /* K490: except bytes no flush can store, their chunk's old data being unreadable: they stay dirty, and those the
+     * cut removes are dropped after it. */
+    efs_dcache_truncate_scope(1);
     int rc = efs_append_flush_report("truncate", (efs_ino_t)ino);
+    efs_dcache_truncate_scope(0);
     if (rc == EFS_OK)
         rc = efs_client_truncate((efs_ino_t)ino, (uint64_t)size);
+    if (rc == EFS_OK)
+        efs_dcache_truncate_unread((efs_ino_t)ino, (uint64_t)size);
     if (rc == EFS_ERR_NOT_FOUND && by_path)
         return -ESTALE;
     return efs_rc_to_errno(rc);

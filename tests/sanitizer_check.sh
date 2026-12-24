@@ -142,6 +142,7 @@ query_dirty_deep|tests/test_query_disk_io dirty-deep
 query_delta|EFS_QUERY_DELTA_PARENTS=64 EFS_QUERY_DELTA_LANES=1 EFS_QUERY_DELTA_MULTI_LANES=1 tests/test_query_delta
 # Client write path (data commit workers) and the member view readers.
 data_commit|tests/test_data_commit
+k490_lost_copy|tests/test_k490_lost_copy
 member_view|tests/test_member_view
 # Task DM: the real write-back pool (workers, drains, stop) through writeback.h.
 wb_interface|tests/test_wb_interface
@@ -511,6 +512,7 @@ put_orphan|tests/test_put_orphan
 put_orphan_server|tests/test_put_orphan_server
 put_seq_floor|tests/test_put_seq_floor
 data_commit|tests/test_data_commit
+k490_lost_copy|tests/test_k490_lost_copy
 retained_namespace_audit|tests/test_retained_namespace_audit
 wire|tests/test_wire
 kv_lsm|tests/test_kv_lsm

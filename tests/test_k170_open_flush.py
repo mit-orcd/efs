@@ -95,8 +95,8 @@ product = (re.search(r'^#define FUSE_UNIT_GATED.*$', f, re.M)[0] + '\n' + fn(f, 
            ''.join(fn(f, n, True) for n in ('append_lock', 'append_retry_wait', 'append_publication_wait',
                                             'append_identity_take', 'append_release_sent')) +
            fn(r, 'efs_client_rpc_too_late', True) +
-           ''.join(fn(w, n) for n in ('efs_client_unit_begin', 'efs_client_unit_end',
-                                      'dcache_steal_dirty', 'dcache_flush_ino_pass')) +
+           ''.join(fn(w, n) for n in ('efs_client_unit_begin', 'efs_client_unit_end', 'dcache_steal_dirty')) +
+           'static int dcache_truncate_skips(efs_ino_t i, uint32_t c) { (void)i; (void)c; return 0; } /* K490: not a truncate */\n' + fn(w, 'dcache_flush_ino_pass') +
            fn(w, 'dcache_flush_ino_devel', True) + fn(w, 'dcache_flush_owned_pass', True) + fn(w, 'efs_dcache_flush_ino') +
            fn(f, 'efs_append_flush_report_run') + fn(f, 'append_flush_room_run', True) +
            fn(f, 'efs_append_flush_report') + fn(f, 'efs_utimens_flush_dirty') +
@@ -104,7 +104,7 @@ product = (re.search(r'^#define FUSE_UNIT_GATED.*$', f, re.M)[0] + '\n' + fn(f, 
            fn(f, 'fuse_unit_begin') + fn(f, 'fuse_append_prepared') +
            fn(f, 'fuse_fsync_run', True) + fn(f, 'efs_fuse_fsync_ino') +
            fn(f, 'efs_fuse_flush_ino') +
-           fn(f, 'efs_rc_to_errno') + fn(f, 'efs_fuse_truncate_run') + fn(f, 'truncate_same_size_own') + fn(f, 'efs_fuse_truncate_ino') +
+           fn(f, 'efs_rc_to_errno') + 'void efs_dcache_truncate_scope(int on) { (void)on; }\nvoid efs_dcache_truncate_unread(efs_ino_t i, uint64_t n) { (void)i; (void)n; }\n' + fn(f, 'efs_fuse_truncate_run') + fn(f, 'truncate_same_size_own') + fn(f, 'efs_fuse_truncate_ino') +
            fn(f, 'll_fallocate_run'))
 
 code = r'''

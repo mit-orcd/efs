@@ -287,6 +287,10 @@ python3 tests/test_session_revoke_parallel.py	30	1	fast suite, 30 s ceiling	test
 ./tests/test_put_orphan_server	30	1	fast suite, 30 s ceiling	test	server/put_fence,server/put_orphan	D31 member side: actual frame decoder, durable storage session floor and delete order of
 ./tests/test_data_commit	30	1	FH: nuc (8 CPUs) 3 solo runs 4.62 s with the K110 fate table (54 combinations, before and after) and malformed replies, 30 s ceiling kept; previously: fast suite, 30 s ceiling	test	client/data_commit	K35 (D42): fsync proves each stripe the file's writes touched
 ./tests/test_data_commit_index	30	1	fast suite, 30 s ceiling	test	client/data_commit	An 8 GiB/128 KiB file must not walk all earlier chunks at every PUT or again at fsync
+./tests/test_k490_lost_copy	30	1	fast suite, 30 s ceiling	test	client/data_commit	K490: fsync() does not count a copy its member has had a miss since
+./tests/test_k490_member_mark	30	1	fast suite, 30 s ceiling	test	server/put_upload	K490: a proof that finds a published copy lost writes its slot recovery mark
+python3 tests/test_k490_rewrite_short.py	30	1	fast suite, 30 s ceiling	test	client/write	K490: a lost short last chunk is rewritten only whole; a peer whole-chunk append is not zeroed
+python3 tests/test_k490_truncate_unread.py	30	1	fast suite, 30 s ceiling	test	client/write,client/efs_fuse/namespace	K490: a truncate steps past unreadable bytes and drops only what it cuts
 python3 tests/test_orcd_dd_profile.py	30	1	fast suite, 30 s ceiling	test	harness	A labelled profile must not silently sample a different product snapshot
 python3 tests/test_orcd_ior_exit.py	30	1	fast suite, 30 s ceiling	test	harness	A failed MPI/IOR case must fail its runner while retaining every case result
 python3 tests/test_applied_interval.py	30	1	fast suite, 30 s ceiling	test	server/raft_host	Actual marker helper: throttling, entry budget, sync errors and force drain

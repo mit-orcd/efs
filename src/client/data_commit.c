@@ -44,6 +44,7 @@ struct stripe {
     efs_node_id_t nodes[EFS_NUM_FRAGMENTS];
     uint64_t seq[EFS_NUM_FRAGMENTS], epoch[EFS_NUM_FRAGMENTS], ack[EFS_NUM_FRAGMENTS];
     uint8_t state[EFS_NUM_FRAGMENTS];
+    uint8_t suspect; /* K490: a bit per fragment whose member has had a miss since; once published only a proof counts */
     struct efs_put_ticket ticket; /* K344: the identity, length and BLAKE3 a restarted member proves a fragment by */
     uint8_t published; /* this object had a successful REPORT/receipt */
     uint8_t closed; /* durable ticket settlement forbids any later publication */
@@ -58,6 +59,8 @@ _Static_assert(EFS_MAX_NODES < COMMIT_NODES, "node ids index the COMMIT tables")
 
 static pthread_mutex_t commit_mu = PTHREAD_MUTEX_INITIALIZER;
 static uint64_t node_acked[COMMIT_NODES];
+static uint64_t finds_epoch[COMMIT_NODES]; /* K490: the last (verifier, miss count) each node answered; commit_mu */
+static uint32_t finds_seen[COMMIT_NODES];
 static struct stripe *g_st;
 static uint32_t g_st_cap, g_st_used, g_st_live, g_st_free;
 static uint32_t g_bucket[STRIPE_BUCKETS];
@@ -189,6 +192,7 @@ static int stripe_note_locked(const struct efs_put_ticket *t,
             if (seq[i] && (p->state[i] == FRAG_PENDING || p->state[i] == FRAG_MISSING ||
                            p->state[i] == FRAG_LOST)) {
                 p->state[i] = FRAG_PENDING;
+                p->suspect &= (uint8_t)~(1u << i);
                 p->seq[i] = seq[i];
                 p->epoch[i] = epoch[i];
                 p->ack[i] = ack[i];
@@ -282,6 +286,27 @@ void efs_client_stripe_closed(const struct efs_put_ticket *ticket)
     pthread_mutex_unlock(&commit_mu);
 }
 
+/* K490. Caller holds commit_mu. The node's miss count differs from what was last seen under this verifier (0 for a
+ * verifier not seen): it may have lost anything it has acknowledged, so none of that is taken on its word. */
+static void node_finds_note(efs_node_id_t node, uint64_t epoch, uint32_t finds)
+{
+    uint32_t was = finds_epoch[node] == epoch ? finds_seen[node] : 0;
+    finds_epoch[node] = epoch;
+    finds_seen[node] = finds;
+    if (finds == was)
+        return;
+    for (uint32_t k = 0; k < g_st_used; k++) {
+        struct stripe *p = &g_st[k];
+        for (int i = 0; p->ino && i < EFS_NUM_FRAGMENTS; i++) {
+            if (p->nodes[i] != node || p->state[i] == FRAG_MISSING || p->state[i] == FRAG_MARKED)
+                continue;
+            p->suspect |= (uint8_t)(1u << i);
+            if (p->state[i] == FRAG_DURABLE && p->published)
+                p->state[i] = FRAG_PENDING;
+        }
+    }
+}
+
 struct commit_group {
     pthread_mutex_t mu;
     struct efs_cv cv;
@@ -295,6 +320,7 @@ struct commit_job {
     struct commit_group *group;
     struct efs_data_commit_history *hist; /* the node's barrier history (K110) */
     uint32_t nhist;
+    uint32_t finds; /* K490: the reply's count of reads that found no fragment */
 };
 
 /* Did the node's earlier incarnation `epoch` complete a barrier covering a
@@ -351,6 +377,7 @@ static void *commit_one(void *arg)
                      * nothing on this node. */
                     j->rc = r->rc == EFS_OK && r->boot_epoch ? EFS_OK : EFS_ERR_IO;
                     j->epoch = r->boot_epoch;
+                    j->finds = r->reserved;
                 } else {
                     j->rc = EFS_ERR_PROTO;
                 }
@@ -580,8 +607,9 @@ static int stripe_prove(efs_ino_t ino, int all)
     uint64_t need = 0;
     for (uint32_t k = 0; k < ns; k++)
         for (int i = 0; i < EFS_NUM_FRAGMENTS; i++)
-            if (snap[k].state[i] == FRAG_PENDING)
-                need |= 1ull << snap[k].nodes[i];
+            if (snap[k].state[i] == FRAG_PENDING ||
+                (snap[k].state[i] == FRAG_LOST && snap[k].published && (snap[k].suspect >> i & 1)))
+                need |= 1ull << snap[k].nodes[i]; /* K490: a lost copy may have been rebuilt: asked again */
     for (efs_node_id_t node = 0; node < COMMIT_NODES; node++) {
         slot[node] = -1;
         if (!(need & (1ull << node)))
@@ -637,6 +665,9 @@ static int stripe_prove(efs_ino_t ino, int all)
          * may have proven or retired some meanwhile). */
         uint32_t ntodo = 0;
         pthread_mutex_lock(&commit_mu);
+        for (int i = 0; i < n; i++)
+            if (finished[i] && jobs[i].rc == EFS_OK)
+                node_finds_note(jobs[i].node, jobs[i].epoch, jobs[i].finds);
         for (uint32_t k = 0; k < ns; k++) {
             if (!snap[k].ino) continue;
             struct stripe *p = stripe_find(snap[k].ino, snap[k].ci, snap[k].object);
@@ -647,10 +678,14 @@ static int stripe_prove(efs_ino_t ino, int all)
             }
             for (int i = 0; i < EFS_NUM_FRAGMENTS; i++) {
                 int s = slot[p->nodes[i]];
-                if (p->state[i] != FRAG_PENDING || s < 0 || !finished[s] ||
-                    jobs[s].rc != EFS_OK || p->seq[i] > jobs[s].target)
+                int held = p->published && (p->suspect >> i & 1);
+                if ((p->state[i] != FRAG_PENDING && !(p->state[i] == FRAG_LOST && held && !pass)) || s < 0 ||
+                    !finished[s] || jobs[s].rc != EFS_OK || p->seq[i] > jobs[s].target)
                     continue;
-                if (p->epoch[i] == jobs[s].epoch) {
+                if (held) { /* K490: neither the verifier nor the history vouches for it */
+                    if (todo)
+                        todo[ntodo++] = (struct prove_todo){ k, i };
+                } else if (p->epoch[i] == jobs[s].epoch) {
                     p->state[i] = FRAG_DURABLE;
                 } else if (history_covers(&jobs[s], p->epoch[i], p->ack[i])) {
                     p->state[i] = FRAG_DURABLE;
@@ -695,7 +730,8 @@ static int stripe_prove(efs_ino_t ino, int all)
                     for (uint32_t j = 0; j < nb; j++) {
                         struct stripe *p = stripe_find(st[j]->ino, st[j]->ci, st[j]->object);
                         int s2 = slot[node];
-                        if (!p || prc != EFS_OK || p->state[sl[j]] != FRAG_PENDING || s2 < 0)
+                        if (!p || prc != EFS_OK || s2 < 0 ||
+                            (p->state[sl[j]] != FRAG_PENDING && p->state[sl[j]] != FRAG_LOST))
                             continue;
                         /* The verdict is about the acknowledgement the request was built from: a retried PUT
                          * acknowledged since (its ack came after the member's barrier) is judged by the next sweep. */
@@ -703,6 +739,7 @@ static int stripe_prove(efs_ino_t ino, int all)
                             continue;
                         if (verdict[j] == EFS_PROVE_PROVEN) {
                             p->state[sl[j]] = FRAG_DURABLE;
+                            p->suspect &= (uint8_t)~(1u << sl[j]);
                             p->epoch[sl[j]] = jobs[s2].epoch; /* durable at the member's incarnation */
                             by_verify++;
                         } else if (verdict[j] == EFS_PROVE_ABSENT) {
@@ -806,7 +843,7 @@ static int stripe_prove(efs_ino_t ino, int all)
                     if (logged++ < 8)
                         stripe_log(what, s, durable, s->state[0] == FRAG_LOST || s->state[1] == FRAG_LOST ||
                                    s->state[2] == FRAG_LOST
-                                       ? "need 2 (a member of another incarnation lost a fragment)"
+                                       ? "need 2 (a member no longer holds a fragment it acknowledged)"
                                        : "need 2", EFS_ERR_IO);
                 }
             }
