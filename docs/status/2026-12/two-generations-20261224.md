@@ -1,6 +1,6 @@
 # One `write()` and `fsync()` can leave two sets of fragment files (Dec 24)
 
-**Verdict: no wrong or lost bytes, no lost space; as built. Not a release blocker.** `fsync()` uploads a chunk a
+**Verdict: no wrong or lost bytes, no lost space; as built. Not a release blocker. Judged: 8 files with two sets, all right.** `fsync()` uploads a chunk a
 second time when another upload of it is still in flight; the set the metadata does not name is deleted within
 seconds. It is in 1.0.
 
@@ -19,6 +19,26 @@ No run of this probe saw a set with fewer than three slots, named or not. A five
 run (one set with slots 1 and 2 only) is taken to be the other set, half removed or half written; that is an inference
 from the runs here: after unmount every generation had three slots, and every one of the 31 writer mounts whose log is
 kept ends with `degraded acknowledgements at unmount` all zeros.
+
+## Five more, read with a member down while both sets were there
+
+Same base and host, `probe_member_down.py`, 2,242 more files (three clusters). The probe hard-links every fragment file
+as soon as `fsync()` returns 0. The server removes the superseded set within 0.1 to 3 s, so before each read the probe
+puts it back from those links: "both there" below is that recreated state, in the probe's own store.
+
+| File | Named set at `fsync()` return | Other set at `fsync()` return | Left by the server itself |
+|---|---|---|---|
+| f8, f177, f299, f540, f15 (one per cluster run) | 3 of 3 slots, all members | 3 of 3 slots, all members | the named set, whole |
+| f1123 | 3 of 3 slots | 1 slot, gone before it could be linked | the named set, whole |
+
+For the five with both sets: with no member down and with each member down in turn, from a fresh mount, `read()` was
+exact with both sets there and with the other set moved aside, and `EIO` with the named set moved aside (60 reads: 40
+exact, 20 `EIO`). So a degraded read did not build from the other set. Both sets hold the same bytes: the content alone
+cannot tell them apart, only the moved-aside reads do. f1123's partial set was already being removed (two slots gone at
+the first look, the third 0.1 s later).
+
+`fsync()`'s flush takes its own second snapshot of the chunk and uploads it under a new ticket while the write-back
+thread's upload of the first is in flight: two snapshots, not a resend.
 
 ## Where the other set comes from
 
@@ -55,6 +75,7 @@ In a built tree (`make all tests/faults/efsd`) on a data volume:
 ```bash
 EFS_DCACHE_TRACE=1 python3 scripts/evidence/two-generations/probe.py 120 2
 python3 scripts/evidence/two-generations/probe.py 60 0
+EFS_DCACHE_TRACE=1 python3 scripts/evidence/two-generations/probe_member_down.py 1100 4
 ```
 
 ORCD fstor007, private libfuse 3.18.3, TCP over loopback; the host was shared. Kept, nothing removed:
@@ -64,5 +85,4 @@ two trees (the second series overwrote the first devel series' `alt-*.log`; its 
 
 ## K row
 
-[K133](../k/K133.md) is about space that no one frees; this space is freed. No row recommended. If the second upload's
-traffic matters, it is a speed item for 1.2.
+[K540](../k/K540.md), 1.2: a speed item (the second upload's traffic). This page is its evidence.
