@@ -5,12 +5,12 @@ usage: k527_pair.py [--cal] SEED ROUNDS OUT ARMS MEMLOGS
   ARMS     directory with <arm>/efs-fuse for arm in devel, bound, step1 (each with k527/peak.py's prints)
   MEMLOGS  the three members' logs (tests/faults/efsd with EFS_FAULT_REPORT_PAUSE_FILE=OUT/pause), on a shared path
 One try per round and arm, new mounts each try, arms in turn (the order rotates). Mount a and b on this host, mount c
-(devel) only reads. On a, a writer rewrites the whole 1 MiB without a pause and a reader reads it. The first of the
-file's eight parts whose ticket stream passes half full is the try's part: the next REPORT of the file is held at the
-member, the writer stops writing [4096, 8192) of that part, A writes X there once and calls fsync() in a thread. With the REPORT held and that
-stream over half full again the try is "in the state": B writes Z over X and fsync()s, the hold is released 2 s later,
-and c must read Z, then and after A's fsync() and close().
---cal: one devel try's fill only, no hold: says whether any part's stream passes half."""
+(devel) only reads. On a, a writer rewrites the whole 1 MiB without a pause and a reader reads it. After 1 s the next background REPORT of
+the file is held at the member (not an fsync()'s: that holds the file's append lock and stops the writer). The first part whose ticket stream passes half full
+under that hold is the try's part: the writer stops writing [4096, 8192) of it, A writes X there once, B writes Z over
+X and fsync()s, then the hold is released and c must read Z, then and after A's fsync() and close(). "In the state": X
+written, B's fsync() back while the REPORT is held, and the stream seen over half after X.
+--cal: one devel try up to the fill: says whether the stream passes half under the hold."""
 import json
 import os
 import re
@@ -139,14 +139,10 @@ def one(r, arm, seed, out, arms, memlogs, cal=False):
         threads += [threading.Thread(target=t, daemon=True) for t in (storm, reader)]
         for t in threads:
             t.start()
-        end = time.monotonic() + 90
-        part = None
-        while part is None and time.monotonic() < end:
-            time.sleep(0.05)
-            part = first_over(alog.read_bytes(), shards)
         acked = []
         x = (b'X%07d' % r) * (N // 8)
         z = (b'Z%07d' % r) * (N // 8)
+        at = 0
 
         def read_c(when):
             try:
@@ -159,51 +155,40 @@ def one(r, arm, seed, out, arms, memlogs, cal=False):
             if got != z:
                 res['wrong'].append(f'{when}: {got[:8].decode(errors="replace")}')
 
-        if part is None:
-            res['why'] = 'no part stream passed half in 90 s'
-        elif cal:
-            res['why'] = f'calibration: stream of part {part} passed half'
+        time.sleep(1)  # the rewriter runs; the background REPORT comes at 8192 landed chunks or an idle window
+        before = held_lines(ino)
+        gate, held = out / f'pause.{ino}', out / f'pause.{ino}.held'
+        held.write_text('')
+        gate.write_text('')
+        res['times']['gate'] = time.time()
+        end = time.monotonic() + 90
+        while held_lines(ino) == before and time.monotonic() < end:
+            time.sleep(0.05)
+        got_held = held_lines(ino) > before
+        res['times']['held'] = time.time()
+        t_held, mark, part = time.monotonic(), len(alog.read_bytes()), None
+        while got_held and part is None and time.monotonic() < t_held + 15:
+            time.sleep(0.05)
+            part = first_over(alog.read_bytes()[mark:], shards)
+        if not got_held:
+            res['why'] = 'no REPORT held'
+        elif part is None:
+            res['why'] = 'no part stream over half while the REPORT was held'
         else:
+            res['part'], res['times']['over'] = part, time.time()
+        if part is not None and cal:
+            res['why'] = f'calibration: stream of part {part} over half {time.monotonic() - t_held:.1f} s into the hold'
+        elif part is not None:
             shard, at = shards[part], part * CHUNK + AT
-            res['part'] = part
-            before = held_lines(ino)
-            gate, held = out / f'pause.{ino}', out / f'pause.{ino}.held'
-            held.write_text('')
-            gate.write_text('')
-            res['times']['gate'] = time.time()
             try:
                 with writing:
                     hole.append(at)
                     before_x = counts(alog.read_bytes(), part)
+                    mark = len(alog.read_bytes())
                     res['x'] = 'ok' if os.pwrite(fa, x, at) == N else 'short'
             except OSError as e:
                 res['x'] = f'errno={e.errno}'
                 res['stuck'].append(f'A write X errno={e.errno}')
-
-            def send():  # a background REPORT may not go for minutes under the rewriter: fsync() sends one
-                try:
-                    os.fsync(fa)
-                except OSError as e:
-                    res['stuck'].append(f'A fsync with X errno={e.errno}')
-
-            ts = threading.Thread(target=send, daemon=True)
-            ts.start()
-            threads.append(ts)
-            end = time.monotonic() + 60
-            while held_lines(ino) == before and time.monotonic() < end:
-                time.sleep(0.1)
-            got_held = held_lines(ino) > before
-            res['times']['held'] = time.time()
-            mark = len(alog.read_bytes())
-            seen = over(alog.read_bytes(), shard)
-            end = time.monotonic() + 2
-            while got_held and over(alog.read_bytes(), shard) == seen and time.monotonic() < end:
-                time.sleep(0.05)
-            res['in_state'] = res['x'] == 'ok' and got_held and over(alog.read_bytes(), shard) > seen
-            if res['in_state']:
-                res['seen_by'] = seen_by(over_lines(alog.read_bytes()[mark:], shard))
-            if not res['in_state']:
-                res['why'] = 'no REPORT held' if not got_held else 'X not written' if res['x'] != 'ok' else 'stream not over half after the hold'
 
             def peer():
                 try:
@@ -217,15 +202,23 @@ def one(r, arm, seed, out, arms, memlogs, cal=False):
 
             tb = threading.Thread(target=peer, daemon=True)
             tb.start()
-            tb.join(2)
-            held.unlink()
-            res['times']['released'] = time.time()
-            tb.join(120)
+            tb.join(10)  # the client gives a REPORT up at 30 s: the hold stays under that
+            b_in_hold = bool(acked)
             time.sleep(0.05)  # the counters are printed every 10 ms
-            if acked and res['x'] == 'ok':
-                after = counts(alog.read_bytes(), part)
+            after = counts(alog.read_bytes(), part)
+            new = over_lines(alog.read_bytes()[mark:], shard)
+            res['in_state'] = res['x'] == 'ok' and b_in_hold and bool(new)
+            if res['in_state']:
+                res['seen_by'] = seen_by(new)
                 res['bound_acted'] = dict(rec=after[0] - before_x[0], full=after[1] - before_x[1])
                 res['answers'] = after[2] - before_x[2]
+            else:
+                res['why'] = 'X not written' if res['x'] != 'ok' else 'B fsync not back in the hold' if not b_in_hold else 'stream not over half after X'
+        if held.exists():
+            held.unlink()
+            res['times']['released'] = time.time()
+        if part is not None and not cal:
+            tb.join(120)
             if tb.is_alive():
                 res['stuck'].append('B did not return in 120 s')
             if acked and res['x'] == 'ok':

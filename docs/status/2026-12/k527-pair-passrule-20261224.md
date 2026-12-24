@@ -1,5 +1,33 @@
 # K501's cell with two mounts where the stream fills: script and pass rule (Dec 24, before any run)
 
+## Result (Dec 24): NOTRUN, no try reached the state
+
+**The bound's question ("does it add wrong reads?") is not answered: the bound acted in no try in the state, because
+there was none.** fcstor004 (client), fcstor012 (members, RDMA), script at `3f0abb2c8c` with the later changes through
+`87b329a637`.
+
+- Counted run: 10 tries (devel 4, bound 3, step1 3), stopped there on the tech lead's order after 6 identical misses.
+  All 10: "stream not over half after the hold". 0 wrong reads and 0 stuck in 10, none of them in the state.
+- Why: under the rewriter a part's stream is over half for 0.1 s or less (highest count seen in the tries looked at:
+  2,049 to 2,120), and the held REPORT arrives 4 to 23 s after it was armed.
+- Void tries, in no count: 11 (run 1: 5, the gate was seen late over NFS; run 2: 1, no REPORT under the rewriter; run
+  3: 5, the rule changed).
+- **The turned-round order (hold first, then let the stream fill) does not work on this client** (devel only, 9 tries,
+  uncounted):
+  - REPORT sent by A's `fsync()` in a thread, 3 tries: held within 1 s, the stream grew for under 1 s (highest 1,371
+    of 4,096) and never passed half. In the one log read, the writer was blocked by the `fsync()` for the whole hold
+    (`append-held ... holder_op=flush held_ms=15873`).
+  - A background REPORT, 6 tries (3 with a 20 s wait, 3 with 90 s): none was sent. One of them passed half without
+    any hold (highest 2,884).
+- **Which number decides "over half":** the client's own test, `live > EFS_PUT_TICKET_MAX / 2` (more than 2,048 of
+  4,096), printed as `k531-over` lines. `peak` in a try's line is coarser: it is printed only when the count passes the
+  last printed one by 64, so it can be up to 63 below the real highest (calibration "peak 2,020" did pass half).
+- K527 step 1 moved to `932b88ee9768` during the run; `src` differs from the built `733bce2c66` only in
+  `src/client/efs_fuse/open.c` (devel's K520), `write.c` is the same.
+
+Kept on the ORCD scratch: `~/orcd/scratch/efs/k527-pair/` (builds, `k527-bca85/` with every run's logs). Kept on
+fcstor012: `/data1/{08..13}/k527-bca85/`. Members stopped, hosts released.
+
 Hosts: client fcstor004 (mounts a, b and the reader c), members fcstor012 (three, two stores each), RDMA.
 Arms, one client build each, the members always devel's EFS_FAULTS build:
 devel `4d3318861a`; bound `61883062b8` (that devel with claude/k531-bounded merged); step1 `bc63de1f16` (the bound with
