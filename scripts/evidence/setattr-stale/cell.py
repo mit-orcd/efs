@@ -74,11 +74,22 @@ def call(fn):
     return e, time.time() - t0
 
 
-def rounds(path_a, path_b):
+def rights(c, ino):
+    out = []
+    for i in (1, 2, 3):
+        r = subprocess.run([str(k.MGMT), 'raft-rights-holder', c.ep(i), str(ino)], capture_output=True, text=True)
+        out.append(' '.join((r.stdout + r.stderr).split())[:160])
+    return out
+
+
+def rounds(c, path_a, path_b):
     print('-- arm 1: chmod, utimensat, chown from mount B on a file mount A holds open (A writes, keeps the file open)', flush=True)
+    ino = os.stat(path_a).st_ino
     for r in range(ROUNDS):
         mode = 0o600 if r % 2 else 0o640
         before = os.stat(path_b)
+        for i, text in enumerate(rights(c, ino), 1):
+            print(f'  rights holder via member {i} (ino {ino}): {text}', flush=True)
         e1, t1 = call(lambda: os.chmod(path_b, mode))
         mode_now = os.stat(path_b).st_mode & 0o7777
         e2, t2 = call(lambda: os.utime(path_b, (1600000000 + r, 1600000000 + r)))
@@ -130,7 +141,7 @@ def main(run):
         writer = subprocess.Popen([sys.executable, '-c', WRITER, str(path_a), '600'], stdout=subprocess.PIPE, text=True)
         holders.append(writer)
         assert writer.stdout.readline().strip() == 'ready'
-        rounds(path_a, path_b)
+        rounds(c, path_a, path_b)
         writer.kill()
         writer.wait()
         holders.remove(writer)
