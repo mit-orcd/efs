@@ -96,7 +96,7 @@ print(json.dumps(j))' $(for i in $(seq $n); do echo $W/cells-$i.json; done))
     MNT=$base
     # count_map.py trees only: each mount's exit line, summed; absent without the patch
     out=$(python3 -c 'import json,re,sys
-j=json.loads(sys.argv[1]); m=[x for f in sys.argv[2:] for x in re.findall(r"^efs: map (\d+) (\d+)$",open(f).read(),re.M)]
+j=json.loads(sys.argv[1]); m=[x for f in sys.argv[2:] for x in re.findall(r"efs: map (\d+) (\d+)$",open(f).read(),re.M)]
 if m: j.update(map_drops=sum(int(a) for a,b in m),read_map_pulls=sum(int(b) for a,b in m))
 print(json.dumps(j))' "$out" $(for i in $(seq ${MOUNTS:-1}); do [ ${MOUNTS:-1} = 1 ] && echo $W/fuse-${MNT##*/}.log || echo $W/fuse-${MNT##*/}-$i.log; done))
     python3 -c '
