@@ -2,7 +2,7 @@
 """K546/K380: reclaim recovery does not drop what it could not decide, then report itself complete.
 
 Compiles recover_walk, segment_acceptable and recover_segment (reclaim.c) over stubs: the proof fails for longer than
-600 tries (90 s at 100 ms each, plus) and then succeeds with "dead". Both must reach the reclaim batch, with one line
+600 tries and then succeeds with "dead". Both must reach the reclaim batch, with one line
 each while they were undecided.
 """
 import subprocess, tempfile

@@ -48,6 +48,12 @@ Design: one member-wide predicate, `host_store_failed` (added by K545, extended 
 
 Only an inode that this member finds absent, with a version above 0, needs the voters. `recover_walk` collects those and asks 1024 per request, the size of its reclaim batch. Worst case for 1,000,000 such inodes, split evenly over the two groups, three voters each: ceil(500,000 / 1024) = 489 requests per other voter per group, **1,956 requests** in all. A new message (inode numbers in, present or absent per inode out); no compatibility needed. Segments are far fewer and can use the same message form; not sized.
 
+## Undecided is not complete (the K380 cause, repaired with this change)
+
+On a sound cluster: `recover_main` waits only for the Raft host to run, not for a quorum. `recover_walk` gave an inode up after 600 tries (60 s), with no line, and the rebuild was then reported complete with it unfenced. `recover_segment` was worse: `segment_acceptable` answered `EFS_ERR_BUSY` both for "the segment is active" and for "no proof yet", so an undecided segment was given up at the **first** try. The files stay on the drives (space, not data: the allocator only moves forward, `alloc_next_free` and `alloc_hint_or_next` in `src/meta/meta_apply/init.c`).
+
+Fix: both loops wait until decided or stopped, and print one line after 600 tries; an active segment is now `EFS_ERR_EXIST`, so "active" and "no answer" differ. Writes stay refused while the rebuild waits, including on an error that never clears. Red unit `tests/test_k546_undecided_waits.py` (`385d24c0dc`), green with the fix. Not compiled or run on Linux. It meets `recover_walk` in K545's member-wide gate: both edit the walk's loop.
+
 ## Owed before a landing form
 
 A daemon or mounted cell with a really hidden row (a level-1 overlap as in K507 and K543), and the units for the halted member.

@@ -537,7 +537,7 @@ static int segment_acceptable(const struct efs_reclaim_item *it)
     struct efs_pack_object *o = malloc(sizeof(*o));
     if (!o) return EFS_ERR_NOMEM;
     int rc = server_raft_host_pack_object(it->export_id & 0xffu, it->ino, it->generation, o);
-    if (rc == EFS_OK && o->ledger.phase == EFS_PACK_ACTIVE) rc = EFS_ERR_BUSY;
+    if (rc == EFS_OK && o->ledger.phase == EFS_PACK_ACTIVE) rc = EFS_ERR_EXIST; /* decided: BUSY is "no answer" */
     if (rc == EFS_ERR_NOT_FOUND) rc = EFS_OK;
     free(o);
     return rc;
@@ -1116,13 +1116,16 @@ static void recover_walk(const char *path, int level, uint64_t prefix, uint32_t 
         efs_ino_t ino = (efs_ino_t)p;
         if (ino <= EFS_ROOT_INO || efs_ino_is_meta_table(ino)) continue;
         int dead = 0;
-        /* Transient doubt (no quorum yet) is retried; an inode this node
-         * cannot judge (its group is not hosted here) stays unfenced, which
-         * risks only a leaked fragment, never a lost live one. */
-        for (int tries = 0; tries < 600 && !__atomic_load_n(&rj.stop, __ATOMIC_ACQUIRE); tries++) {
+        /* Doubt (no quorum yet, this replica behind) waits: a skipped inode would leave the rebuild
+         * reported complete with it unfenced. An inode this node cannot judge (its group is not hosted
+         * here) stays unfenced, which risks only a leaked fragment, never a lost live one. */
+        for (int tries = 0; !__atomic_load_n(&rj.stop, __ATOMIC_ACQUIRE); tries++) {
             int rc = server_raft_host_inode_reaped(ino, &dead);
             if (rc == EFS_OK || rc == EFS_ERR_INVAL) break;
             dead = 0;
+            if (tries == 600)
+                efs_telemetry_log(0, "reclaim: recovery cannot decide ino=%llu (rc=%d): waiting\n",
+                        (unsigned long long)ino, rc);
             struct timespec ts = {0, 100 * 1000 * 1000};
             nanosleep(&ts, NULL);
         }
@@ -1145,9 +1148,12 @@ static void recover_segment(void *arg, uint32_t group, uint64_t id, uint64_t gen
         if (rs->batch[i].kind == it.kind && rs->batch[i].ino == id && rs->batch[i].export_id == it.export_id)
             return; /* another fragment of the same segment */
     int rc = EFS_ERR_BUSY;
-    for (int tries = 0; tries < 600 && !__atomic_load_n(&rj.stop, __ATOMIC_ACQUIRE); tries++) {
+    for (int tries = 0; !__atomic_load_n(&rj.stop, __ATOMIC_ACQUIRE); tries++) {
         rc = segment_acceptable(&it);
-        if (rc == EFS_OK || rc == EFS_ERR_BUSY || rc == EFS_ERR_INVAL) break;
+        if (rc == EFS_OK || rc == EFS_ERR_EXIST || rc == EFS_ERR_INVAL) break;
+        if (tries == 600)
+            efs_telemetry_log(0, "reclaim: recovery cannot decide segment g%u id=%llu (rc=%d): waiting\n",
+                    group, (unsigned long long)id, rc);
         struct timespec ts = {0, 100 * 1000 * 1000};
         nanosleep(&ts, NULL);
     }
