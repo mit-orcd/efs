@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """K387C's one allowed red, if the user accepts it: every failed call has the shape of K510 (SETATTR's fixed 8 s) or of
-K538 (a member restarted at its connection limit).
+K395 (a member at its connection cap does not take its leader's connection).
 
 usage: k510_judge.py P10_OUT TCP_DIR       part 10a (TCP_DIR: <store>/c/tcp)
        k510_judge.py --cell LOG LINE_DIR   part 7c (LOG: the k387 line's output; LINE_DIR: <store>/k387)
@@ -12,8 +12,8 @@ returned the mount's log has "retry-stop type=47|63 ... reason=deadline" and, fo
 ms=N" with N 7900 to 8200 (the step), or for EBUSY "conn pool node=N checkout deadline reached", where the whole call of
 7.9 to 8.2 s stands in for the step (reply-eio is printed for EIO only, so no line times an EBUSY step). The checkout
 line is printed for a mount's first 10 timeouts and then every 100th: an EBUSY without it is red.
-K538, a call back at 30 s or later (p3_judge.py's bound): fsync() or close() with EIO. The window is member 3's new
-process's own, from its first "accept-starved: set" after its start line to its "cleared", with no change left unprinted
+K395, a call back at 30 s or later (p3_judge.py's bound): fsync() or close() with EIO. The window is member 3's new
+process's own (member 3 is fixed: the cell restarts member 3; another member is red), from its first "accept-starved: set" after its start line to its "cleared", with no change left unprinted
 inside; it lies inside the call, the call returns within 0.5 s after "cleared", and the window with the restart (from the
 old process's shutdown line) covers all but the first 3 s of the call.
 Not checked here: whether the failed calls' bytes were stored. If they were not, the red has no name."""
@@ -67,8 +67,8 @@ def restarted(log):
     return None
 
 
-def k538(o, what, member):
-    """why o is not K538, or None"""
+def k395(o, what, member):
+    """why o is not K395, or None"""
     if o['op'] not in ('fsync', 'close') or o['rc'] != 'EIO':
         return 'another shape: ' + what
     if member is None:
@@ -102,11 +102,11 @@ def judge(cell_log, base):
     for o in bad:
         what = 'mount %d writer %d %s() %s after %.2f s' % (o['mount'], o['writer'], o['op'], o['rc'], o['secs'])
         if not early(o['secs']):
-            why = k538(o, what, member)
+            why = k395(o, what, member)
             if why:
-                return why, 'K538', []
-            names.add('K538')
-            calls.append('K538: ' + what)
+                return why, 'K395', []
+            names.add('K395')
+            calls.append('K395: ' + what)
             continue
         if o['op'] not in ('open', 'truncate', 'ftruncate') or o['rc'] not in ('EIO', 'EBUSY'):
             return 'another shape: ' + what, 'K510', []
@@ -128,7 +128,7 @@ def judge(cell_log, base):
                 return 'no reply-eio ll_setattr_run of 7900 to 8200 ms for ' + what, 'K510', []
         names.add('K510')
         calls.append('K510: ' + what)
-    tail = ', K538 window %.2f s' % (member[2] - member[1]) if 'K538' in names else ''
+    tail = ', K395 window %.2f s' % (member[2] - member[1]) if 'K395' in names else ''
     return None, (' and '.join(sorted(names)), tail), calls
 
 

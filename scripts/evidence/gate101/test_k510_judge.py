@@ -88,7 +88,7 @@ five = [ends(2 * i) for i in range(5)]
 many = ''.join(later(STOP + REPLY, '21:13:%06.3f' % (48.690 + 2 * i)) for i in range(5))
 assert run(ops=five[:4], mount=many)[1].endswith('4 calls\n')
 red('more than 4', ops=five, mount=many)
-# K538: r12's two fsync()s and its member 3 log
+# K395: r12's two fsync()s and its member 3 log
 A = dict(CALL, op='fsync', secs=32.134395495057106, wall=1798146587.4814951)
 B = dict(CALL, writer=1, op='fsync', secs=31.17769493162632, wall=1798146588.4384813)
 said = lambda t, what, more='': '2026-12-24T%sZ accept-starved: %s (connection cap, live_conns=128%s)\n' % (t, what, more)
@@ -98,13 +98,13 @@ SET, OVER = said('21:09:50.329', 'set'), said('21:10:19.583', 'cleared')
 OLD = said('21:09:47.528', 'set') + '2026-12-24T21:09:48.494Z handler: shutdown: closing connection\n'
 MEMBER = OLD + DOWN + UP + SET + OVER + said('21:10:20.770', 'set')
 assert run(ops=(A, B), member=MEMBER)[1] == (
-    'judge: K538: mount 11 writer 3 fsync() EIO after 32.13 s\n'
-    'judge: K538: mount 11 writer 1 fsync() EIO after 31.18 s\n'
-    'ALLOWED 2 items passed, 1 known red K538 (K387C), 2 calls, K538 window 29.25 s\n'), run(ops=(A, B), member=MEMBER)
+    'judge: K395: mount 11 writer 3 fsync() EIO after 32.13 s\n'
+    'judge: K395: mount 11 writer 1 fsync() EIO after 31.18 s\n'
+    'ALLOWED 2 items passed, 1 known red K395 (K387C), 2 calls, K395 window 29.25 s\n'), run(ops=(A, B), member=MEMBER)
 assert run(ops=(dict(A, op='close'),), member=MEMBER)[0] == 0
 # (1)
 for op in ({'op': 'open'}, {'op': 'write'}, {'rc': 'EBUSY'}):
-    red('not K538: another shape', ops=(dict(A, **op),), member=MEMBER)
+    red('not K395: another shape', ops=(dict(A, **op),), member=MEMBER)
 red('not K510: another shape', ops=(dict(A, secs=29.0),), member=MEMBER)
 # (2) the new process's own window
 for member in (OLD + UP + SET + OVER, OLD + DOWN + SET + OVER, OLD + DOWN + UP + SET, OLD + DOWN + UP + OVER,
@@ -122,6 +122,6 @@ red('restart was not reached', ops=(A,), member=MEMBER, full='')
 # (5) four named calls of both kinds, five are red
 pairs = ''.join(later(STOP + REPLY, '21:13:%06.3f' % (48.690 + 2 * i)) for i in range(3))
 mixed = [A, ends(0), ends(2), ends(4)]
-assert 'known red K510 and K538 (K387C), 4 calls, K538 window' in run(ops=mixed[:4], mount=pairs, member=MEMBER)[1]
+assert 'known red K510 and K395 (K387C), 4 calls, K395 window' in run(ops=mixed[:4], mount=pairs, member=MEMBER)[1]
 red('more than 4', ops=mixed + [B], mount=pairs, member=MEMBER)
-print('K510/K538 judge: PASS')
+print('K510/K395 judge: PASS')

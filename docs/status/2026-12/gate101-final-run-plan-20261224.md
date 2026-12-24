@@ -731,11 +731,12 @@ do not show in its run directory (after the cut).
   12:04 with the cell doing the same work, while another session's hold there ended at 12:03. Several hundred is
   therefore not a property of 6b; where it came from is not shown.
 
-## The K510 / K538 judge (on a branch; not used unless the user accepts it)
+## The K510 / K395 judge (on a branch; not used unless the user accepts it)
 
 `scripts/evidence/gate101/k510_judge.py` (its cases: `scripts/evidence/gate101/test_k510_judge.py`) would name one allowed
-red in `K387C`, for part 10a and part 7c's K387 line, only in the shape of K510 or of K538; the rule is in the script's
+red in `K387C`, for part 10a and part 7c's K387 line, only in the shape of K510 or of K395; the rule is in the script's
 header. It names at most 4 failed calls in a run, both names together. For an `EBUSY` call the whole call of 7.9 to 8.2 s stands in for the step, with the mount's checkout-deadline line.
 **That line is rate-limited** (a mount's first 10 timeouts, then every 100th): an `EBUSY` without it is red for that
-reason alone. It does not check that a K538 call's bytes were
+reason alone. It does not check that a K395 call's bytes were
 stored; without that the red has no name.
+Member 3 is fixed in the judge because the cell restarts member 3; another member would give a red, the safe side.

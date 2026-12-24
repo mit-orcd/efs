@@ -62,7 +62,7 @@ body() {
         rc=$?
         why=$(python3 $T/scripts/evidence/gate101/p7_judge.py $tbl $line $D/$line.out); j=$?
         echo "LINE $line $why (cell rc $rc, not read for the verdict; output $D/$line.out)"
-        # the one allowed red (k510_judge.py): K387C only in the shape of K510 or K538; never counted as a pass
+        # the one allowed red (k510_judge.py): K387C only in the shape of K510 or K395; never counted as a pass
         if [ $j,$line = 1,k387 ] && [ "$SMALL" != 1 ] && python3 $D/k510_judge.py --cell $D/$line.out $ld > $D/judge.out 2>&1; then
             j=allowed; sed -n "s/^ALLOWED /allowed: /p" $D/judge.out >> $D/allowed.txt
         fi
