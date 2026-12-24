@@ -9,12 +9,17 @@ dcache_replay_stale_ex_budgeted(), report_fill_owned() and the OK tail's loop, o
 tests/test_k38_stale_span_replay.py (made eight slots wide here). Modelled, in report() below: the run's loop around
 them (send, STALE, replay, `break` on its error at write.c "replay_rc != EFS_OK", rebuild, resend) and the member.
 
+Modelled as well: the eight finished PUTs (state set by hand), and dcache_put_now (the k38 stub; like the product it
+takes the record's epoch from the fetched view). v1.0.0-alpha is no control: it sends a whole write()'s record
+unconditional (before K500), which the masked-base rule does not refuse, so this state does not arise there.
+
 Arms: applied     fsync() returns BUSY, close() replays chunk 7 and publishes all eight; the next build meets the mark
                   the replay's PUT left and drops it (the "rejected unowned" line)
-      no-body     chunk 7's body is gone at close(): its record is still built, close() does not return 0
-      put-fails   the replay's PUT fails: close() returns that error
-      forced      chunk 7's identity is removed by hand after the replay (no product path found that does): close()
-                  returns 0 with 7 records and the row stays masked, which read() fills with zeros (read.c, masked part)
+      no-body     chunk 7's body is gone at close(): its record is still built; one round, the result is not 0
+      put-fails   the replay's PUT fails: one round, the result is not 0 and the mark is kept
+      forced      chunk 7's identity is removed by hand after the replay: close() returns 0 with 7 records and the row
+                  stays masked, which a fetch fills with zeros (read.c, fetch_mapping). The product's own removal at
+                  this point, replay_unheard() with a stored verdict, is for an object already published.
 """
 from pathlib import Path
 import os, re, shlex, subprocess, sys, tempfile
