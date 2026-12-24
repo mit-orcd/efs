@@ -301,8 +301,11 @@ static int overlaps(struct kv_seg *seg, const uint8_t *lo, uint32_t lol,
 
     if (kv_seg_first_key(seg, &fk, &fl) != EFS_OK)
         return 0;
-    if (kv_seg_last_key(seg, &lk, &ll) != EFS_OK)
-        return 0;
+    /* Unknown is neither "apart" nor "overlapping": either guess can put two level 1 segments over one range.
+     * The compaction fails instead. */
+    int rc = kv_seg_last_key(seg, &lk, &ll);
+    if (rc != EFS_OK)
+        return rc;
     return kv_key_cmp(fk, fl, hi, hil) <= 0 && kv_key_cmp(lk, ll, lo, lol) >= 0;
 }
 
@@ -692,7 +695,12 @@ int kv_compact_locked(struct kv_lsm *l, int async)
      * full merge; new flushes are one range per file. */
     if (!l0_only) {
         for (i = 0; i < l->n_l1; i++) {
-            if (!overlaps(l->l1[i].seg, lo, lol, hi, hil))
+            int ov = overlaps(l->l1[i].seg, lo, lol, hi, hil);
+            if (ov < 0) {
+                rc = ov;
+                goto cleanup;
+            }
+            if (!ov)
                 continue;
             if (n_drop >= cap) {
                 rc = EFS_ERR_NOMEM;
