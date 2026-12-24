@@ -30,7 +30,7 @@ reported: they wait for the next election, longer when the new leader needs a co
 a new connection can start, whoever leads, so that case is judged by the leaders, the hand-over count and the log lines. Usage:
 test_k106_accept_starved.py [scenario...] (no arguments omit calls and all six-member scenarios).
 Run six, sixcut and sixcalls as singletons. The gate runs `handover` alone (make test-long); the other scenarios are run by hand. Linux, cc for the shim."""
-import os, re, resource, signal, socket, subprocess, sys, tempfile, threading, time
+import errno, os, re, resource, signal, socket, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 
 which = sys.argv[1:] or ['handover', 'all_starved', 'two_starved', 'one_healthy', 'toggle', 'prlimit']
@@ -98,6 +98,35 @@ def poke(i, n=1, starved=False):
         wait(lambda: count(i, r'accept-starved: set') > count(i, r'accept-starved: cleared'), f'member {i} raising its flag', 10)
     for s in socks:
         s.close()
+
+
+PAYLOAD = b'x' * 65536
+
+
+def read_back(wr, node):
+    """Through a second mount, after the members accept again: a file whose fsync() returned 0 holds its bytes (K538);
+    one whose call failed holds nothing or the written bytes, never anything else. Returns (wrong synced, counts, wrong failed)."""
+    m = k.Mount(c, node, f'readback-{time.time_ns()}')
+
+    def read(path):
+        try:
+            with open(f'{m.path}/{os.path.basename(path)}', 'rb') as f:
+                return f.read()
+        except OSError as e:
+            return e.errno
+
+    wrong = [(os.path.basename(p), d if isinstance(d, int) else len(d)) for p in wr.synced if (d := read(p)) != PAYLOAD]
+    old = new = 0
+    other = []
+    for p, call in wr.failed:
+        d = read(p)
+        if d == PAYLOAD:
+            new += 1
+        elif d == b'' or (call == 'open' and d == errno.ENOENT):
+            old += 1
+        else:
+            other.append((os.path.basename(p), call, d if isinstance(d, int) else len(d)))
+    return wrong, (len(wr.synced), old, new), other
 
 
 def raft_status(i):
@@ -168,6 +197,7 @@ class Writers:
     def __init__(self, node, threads=2):
         self.m = k.Mount(c, node, f'mnt{node}-{time.time_ns()}')
         self.stop, self.ops, self.th = threading.Event(), [], []
+        self.synced, self.failed = [], []  # files whose fsync() returned 0; (file, call that failed)
         for t in range(threads):
             self.th.append(threading.Thread(target=self.run, args=(t,)))
         [t.start() for t in self.th]
@@ -191,10 +221,9 @@ class Writers:
                         fd = os.open(path, os.O_CREAT | os.O_WRONLY | os.O_EXCL, 0o644)
                     elif name == 'write':
                         # A retry would hide the failed single-call contract.
-                        payload = b'x' * 65536
-                        written = os.write(fd, payload)
-                        if written != len(payload):
-                            err = f'short write {written}/{len(payload)}'
+                        written = os.write(fd, PAYLOAD)
+                        if written != len(PAYLOAD):
+                            err = f'short write {written}/{len(PAYLOAD)}'
                     elif name == 'fsync':
                         os.fsync(fd)
                     else:
@@ -203,7 +232,11 @@ class Writers:
                 except OSError as e:
                     err = e.errno
                 self.ops.append((t0, time.monotonic() - t0, err, name))
+                if name == 'fsync' and not err:
+                    self.synced.append(path)
                 if err:
+                    if path not in self.synced:
+                        self.failed.append((path, name))
                     break
             if fd is not None:
                 try: os.close(fd)
@@ -326,7 +359,7 @@ try:
             wr = Writers(reach[0] if reach else 1) if (reach or s == 'all_starved') and k.fuse_ok() else None
             if wr:  # the mount holds its connections before anyone is starved: every writer thread has committed once
                 wait(lambda: wr.done() >= (40 if CUT else 2 * len(wr.th)), 'the writers committing before the flags')
-            stall = settled = time.monotonic()
+            stall = settled = flagged = time.monotonic()
             try:
                 for i in ids:
                     flags[i].touch()
@@ -366,6 +399,8 @@ try:
                     if sys.exc_info()[0]:  # what the application saw, when an assertion above ends the scenario
                         print(f'K106 accept starved: {s}: failed calls (start s, call, duration s, errno): write()/fsync()/close() '
                               f'{wr.lost}, open() {[(round(o[0] - wr.ops[0][0], 1), o[3], round(o[1], 1), o[2]) for o in wr.ops if o[2] and o[3] == "open"]}', flush=True)
+                refusing = sum(count(i, r'accept-starved: set') > count(i, r'accept-starved: cleared') for i in ids)
+                cleared_at = time.monotonic()
                 clear_all()
                 wait(lambda: total(r'accept-starved: cleared') - c0 >= len(ids), 'the flags clearing', 10)
                 if s == 'six':
@@ -373,6 +408,13 @@ try:
                 if s == 'two_starved':
                     c.procs[1].send_signal(signal.SIGCONT)
             if wr:
+                wrong, (synced, old, new), other = read_back(wr, reach[0] if reach else 1)
+                eio = [f'{o[3]}@{o[0] + o[1] - flagged:.1f}s after {o[1]:.1f}s' for o in wr.ops if o[2] == errno.EIO]
+                print(f'K106 accept starved: end state: {s}: EIO {eio[:4]} of {len(eio)}; members refusing {refusing}/{len(ids)} from 0 to '
+                      f'{cleared_at - flagged:.1f} s; read-back: fsync()ed {synced - len(wrong)}/{synced} right, failed files old {old} new {new} '
+                      f'other {other[:4]}', flush=True)
+                assert not wrong, f'bytes of a successful fsync() lost or changed: (file, length or errno) {wrong[:8]}'
+                assert not other, f'a failed call left other bytes: (file, call, length or errno) {other[:8]}'
                 assert not wr.lost, f'write()/fsync()/close() failed: (start s, call, duration s, errno) {wr.lost}'
             if wr and s == 'all_starved':  # the mount holds its connections: the leader stays, so no call fails or waits for an election
                 bad = wr.errs + [e for e in wr.early if e[3]]
