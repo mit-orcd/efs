@@ -1416,12 +1416,12 @@ def cell_alone(cell):
         t = time.time()
         while True:
             out = status(NEW)
-            want = [bool(re.search(r'node 3: %s +DOWN' % re.escape(ap(2)), out)), 'Cluster state: DEGRADED' in out] + [x in out for x in more]
+            want = [bool(re.search(r'node \d+: %s +DOWN' % re.escape(ap(2)), out)), 'Cluster state: DEGRADED' in out] + [x in out for x in more]
             if all(want) or time.time() - t > 90:
                 break
             time.sleep(5)
         print('----- efs-mgmt status of the new build, %s\n%s-----' % (when, out), flush=True)
-        check(all(want), 'status, %s: node 3 DOWN, cluster DEGRADED%s: %s' % (when, ''.join(', "%s"' % x for x in more), want))
+        check(all(want), 'status, %s: the old server DOWN, cluster DEGRADED%s: %s' % (when, ''.join(', "%s"' % x for x in more), want))
 
     time.sleep(30)
     judged('the old server up', [reason, 'upgrade the servers'])
