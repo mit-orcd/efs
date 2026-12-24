@@ -41,6 +41,9 @@ The group has no leader. Calls fail after the client's 30 s, as they do today, `
 
 ## Not covered
 
+- Only `EFS_ERR_IO` counts. `host_apply` passes `EFS_ERR_NOMEM` up the same way; a lasting one would leave the leader in place.
+- The fault build's `host_apply` returns `EFS_ERR_IO` on purpose (a held group, `EFS_FAULT_TXN_APPLY_FILE`): with this change a leader in such a cell steps down. Those cells need a run.
+- That clients add too little to reach the backlog exit is inferred; `max_unapplied` was not read.
 - Not run on a cluster: no mounted case shows calls resuming. Local_95f118ec's fault cell on fcstor005 is the case to run.
 - Not examined: what a member with a failed store answers on follower reads (K387).
 - K545 also asks for a count of refused REPORT records in `raft-status` and notes lines for 1.0 and 1.0.1: not done.
