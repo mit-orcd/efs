@@ -30,7 +30,7 @@ reported: they wait for the next election, longer when the new leader needs a co
 a new connection can start, whoever leads, so that case is judged by the leaders, the hand-over count and the log lines. Usage:
 test_k106_accept_starved.py [scenario...] (no arguments omit calls and all six-member scenarios).
 Run six, sixcut and sixcalls as singletons. The gate runs `handover` alone (make test-long); the other scenarios are run by hand. Linux, cc for the shim."""
-import errno, os, re, resource, signal, socket, subprocess, sys, tempfile, threading, time
+import datetime, errno, os, re, resource, signal, socket, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 
 which = sys.argv[1:] or ['handover', 'all_starved', 'two_starved', 'one_healthy', 'toggle', 'prlimit']
@@ -192,12 +192,48 @@ def leaders(i=1):
     return {int(g): int(n) for g, n in re.findall(r' group(\d+)=node(\d+)', out) if int(n)}
 
 
+def stamp(line):
+    """Wall seconds of a daemon or mount log line."""
+    return datetime.datetime.strptime(line[:23], '%Y-%m-%dT%H:%M:%S.%f').replace(tzinfo=datetime.timezone.utc).timestamp()
+
+
+def failed_call_lines(wr, ids, flagged_wall):
+    """One line per failed call, for the gate's judge (K538, K541): when it returned on the clock that starts at the first
+    refused connection, whether every member refused for the whole call, and how the mount's fragment PUT ended."""
+    offset = time.time() - time.monotonic()  # members, mount and test are on one host: one wall clock
+    sets = {i: [stamp(ln) for ln in re.findall(r'^.*accept-starved: set .*$', c.last_run(i), re.M) if stamp(ln) >= flagged_wall - 1]
+            for i in ids}
+    clears = {i: [stamp(ln) for ln in re.findall(r'^.*accept-starved: cleared .*$', c.last_run(i), re.M)] for i in ids}
+    first = min((s[0] for s in sets.values() if s), default=None)
+    log = wr.m.logp.read_text(errors='replace').split('\n')
+    for name, path, t0, dur, err in wr.bad:
+        start, back = t0 + offset, t0 + dur + offset
+        # A call in flight as the flags go up starts some ms before the first refusal is logged: 1 s of slack.
+        # Any one of a member's refusals may cover the call: it can clear and be refused again before the call starts.
+        whole = all(any(s <= start + 1 and not any(s < x < back for x in clears[i]) for s in sets[i]) for i in ids)
+        try:
+            ino = os.stat(f'{wr.m.path}/{os.path.basename(path)}').st_ino
+        except OSError:
+            ino = 0
+        end, seen = 'none', ''
+        for n, ln in enumerate(log):
+            if re.search(rf'efs-fuse (fsync|flush-meta): .*\bino={ino}\b', ln) and abs(stamp(ln) - back) < 1:
+                put = next((p for p in reversed(log[:n]) if f'put_fragments ino={ino} ' in p), '')
+                if put and stamp(ln) - stamp(put) < 1:
+                    end = 'giving-up' if 'giving up' in put else 'failing-fast' if 'failing fast' in put else 'none'
+                    seen = put
+        returned = f'{back - first:.3f}' if first else 'unknown'
+        print(f'K106 accept starved: failed call: {name} errno={err} ino={ino} returned {returned} s after the first refused '
+              f'connection, refused-whole {"yes" if whole else "no"}, end={end}' + (f' [{seen[25:225]}]' if seen else ''), flush=True)
+
+
 class Writers:
     """A mount writing, fsyncing and closing small files from `threads` threads; every call's duration and errno kept."""
     def __init__(self, node, threads=2):
         self.m = k.Mount(c, node, f'mnt{node}-{time.time_ns()}')
         self.stop, self.ops, self.th = threading.Event(), [], []
         self.synced, self.failed = [], []  # files whose fsync() returned 0; (file, call that failed)
+        self.bad = []  # (call, file, monotonic start, duration, errno) of every failed call
         for t in range(threads):
             self.th.append(threading.Thread(target=self.run, args=(t,)))
         [t.start() for t in self.th]
@@ -235,6 +271,7 @@ class Writers:
                 if name == 'fsync' and not err:
                     self.synced.append(path)
                 if err:
+                    self.bad.append((name, path, t0, time.monotonic() - t0, err))
                     if path not in self.synced:
                         self.failed.append((path, name))
                     break
@@ -360,6 +397,7 @@ try:
             if wr:  # the mount holds its connections before anyone is starved: every writer thread has committed once
                 wait(lambda: wr.done() >= (40 if CUT else 2 * len(wr.th)), 'the writers committing before the flags')
             stall = settled = flagged = time.monotonic()
+            flagged_wall = time.time()
             try:
                 for i in ids:
                     flags[i].touch()
@@ -413,6 +451,7 @@ try:
                 print(f'K106 accept starved: end state: {s}: EIO {eio[:4]} of {len(eio)}; members refusing {refusing}/{len(ids)} from 0 to '
                       f'{cleared_at - flagged:.1f} s; read-back: fsync()ed {synced - len(wrong)}/{synced} right, failed files old {old} new {new} '
                       f'other {other[:4]}', flush=True)
+                failed_call_lines(wr, ids, flagged_wall)
                 assert not wrong, f'bytes of a successful fsync() lost or changed: (file, length or errno) {wrong[:8]}'
                 assert not other, f'a failed call left other bytes: (file, call, length or errno) {other[:8]}'
                 assert not wr.lost, f'write()/fsync()/close() failed: (start s, call, duration s, errno) {wr.lost}'

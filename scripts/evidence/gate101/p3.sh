@@ -16,7 +16,7 @@ body() {
     grep -h "^VERDICT" $D/tsan.out | tail -1 | sed "s/^/COUNT p3: /"
     tail -1 $D/tsan.out
     if [ "$SMALL" != 1 ] && [ $rc -le 1 ]; then   # a full list that ran to its end: judged per entry
-        rc=0; python3 $D/p3_judge.py $D/tsan.out $T > $D/judge.out 2>&1 || rc=1
+        rc=0; python3 $D/p3_judge.py $D/tsan.out $T tsan > $D/judge.out 2>&1 || rc=1
         cat $D/judge.out
         sed -n "s/^ALLOWED /allowed: /p" $D/judge.out > $D/allowed.txt
     fi

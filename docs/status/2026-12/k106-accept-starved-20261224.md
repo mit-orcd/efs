@@ -103,7 +103,8 @@ ASan-build and K480 runs member 3 shows an earlier short refusal too.
 
 ### Read-back counts
 
-Two kinds, counted apart. Only the first is a promise.
+Two kinds, counted apart. Only the first is a promise, and it has been read in **three reds so far**; the committed test
+counts it at every further red.
 
 | Which reads | Reds read back | Files of an earlier successful `fsync()` | Files of the failed call | Absent after a failed `open()` | Wrong or unreadable |
 |---|---|---|---|---|---|
@@ -145,10 +146,32 @@ fstor007, shared host (load 8 to 12), whole entry, plain, three runs each, alter
 All six green. `make test-long` runs only `handover`, which has no writer and so no read-back: its budget row is
 untouched. The sanitizer lists run the whole entry, once each with the new test:
 
-- ASan: PASS (61 s).
-- TSan: **FAIL** (74 s), and it is this row's red, not a race report: no `ThreadSanitizer` warning; `all_starved` printed
+- ASan: PASS (61 s with the read-back; 51 s with the test before it, `83c15128f0`).
+- TSan: before, PASS (44 s), one run. With the read-back, **FAIL** (74 s), and it is this row's red, not a race report: no `ThreadSanitizer` warning; `all_starved` printed
   `EIO ['open@35.0s after 35.0s', 'fsync@36.8s after 36.8s'] of 2; members refusing 3/3 from 0 to 67.8 s; read-back:
   fsync()ed 8/8 right, failed files old 1 new 1 other []`. Not run again.
+
+## The gate's judge and these runs
+
+The judge of parts 2 and 3 (`scripts/evidence/gate101/p3_judge.py`) names a state, never a build: `head-19` meets every
+condition of K541 (three members refused through the call, "giving up" at attempt 4 just before, 7.9 s) and counts as
+K541 there. Whether K480's change makes such runs more frequent is a question of counts; K480 is not in 1.0.1.
+
+## A third early end (stays red in the judge)
+
+1.0 build with this test, fcstor003, `all_starved`: `fsync()` returned `EIO` 22.6 s after the first refused connection,
+all three members refusing from 0 to the end. The mount marked node 1 down at 11.8 s after `fuse serving`; at 22.7 s:
+
+```
+put_fragments ino=40961 ... nodes=1,2,3: degraded acknowledgement, fragment 1 for node 2 not acknowledged; published degraded
+fsync ino=40961 ... nodes=1,2,3 fragments=PMD: 1 of 3 durable; need 2 (rc=-1)
+```
+
+By source (`src/client/data_commit.c`, the same in 1.0 and devel): the COMMIT of node 1's fragment is a job of its own
+(`commit_one`). With node 1 marked down it gets no connection, the one re-probe fails at once, and the job ends. No
+bound or count is reached: the round's wait ends because every job has ended, so the sweep may judge, finds one durable
+fragment (node 3), one pending (node 1), one never acknowledged (node 2), and returns `EFS_ERR_IO`. As in K541, a down
+mark ends the call before the 30 s of D64; unlike it, the PUT itself succeeded.
 
 ## What the caller sees
 
@@ -169,16 +192,32 @@ clock, call durations its monotonic clock.
 - Refusal: the first `accept-starved: set` line of the member logs (`n1.log` to `n3.log`).
 - Return: the mount log's `reply-eio call=ll_fsync_run ms=N` line. Start: that time minus N.
 
+The same on the table's scale (seconds after `fuse serving`), with the marks logged before the return:
+
+| Run | Refusing from | `fsync()` start | Return | Marks before the return | Branch |
+|---|---|---|---|---|---|
+| 1.0, fcstor006, 15 | 0.15 | 0.14 | 23.3 | cut 3 at 6, dial 2 at 16 (cut 1 at 24 is later) | fewer than 2 live |
+| devel, fcstor006, 12 | 0.15 | 0.16 | 8.8 | dial 1 at 6 (dial 2 at 13 is later) | 4 attempts |
+| K480 `head-19` | -0.5 (member 3; cleared after 0.1 s, refusing again from 0.16), 0.11 | 0.16 | 7.4 | cut 1 at 7 | 4 attempts |
+| with change, 3 | 0.15 | 0.14 | 18.4 | dial 1 at 5 (member 2's dial unanswered at 10) | 4 attempts |
+| with change, 6 | 0.15 | 0.14 | 18.2 | dial 1 at 5 (member 2's dial unanswered at 10) | 4 attempts |
+| 1.0, fcstor006, 1 | 0.14 | 0.14 | 40.4 | none | 30 s not undercut |
+
+**1.0 returns early too:** its run 15 got `EIO` from `fsync()` 23.1 s after the call began, before 30 s had passed.
+
+The same on the wall clock:
+
 | Run | Refusing from | Call start | Return | Seconds on the clock | 30 s or more |
 |---|---|---|---|---|---|
 | devel, fcstor006, 12 | 07:32:32.098 | 07:32:32.107 | 07:32:40.800 | 8.7 | no |
-| K480 `head-19`, fstor007 | 07:12:28.866 (member 3, for 0.1 s; member 1 lasting from 29.472) | 07:12:29.526 | 07:12:36.752 | 7.9 (7.3) | no |
+| K480 `head-19`, fstor007 | 07:12:28.866 (member 3; all three lasting from 29.472 to 29.533) | 07:12:29.526 | 07:12:36.752 | 7.9 (7.3) | no |
 | with change, fcstor006, 3 | 07:38:03.142 | 07:38:03.137 | 07:38:21.411 | 18.3 | no |
 | with change, fcstor006, 6 | 07:40:09.296 | 07:40:09.291 | 07:40:27.314 | 18.0 | no |
 | 1.0, fcstor006, 15 | 07:20:54.438 | 07:20:54.432 | 07:21:17.548 | 23.1 | no |
 | 1.0, fcstor006, 1 | 07:04:41.235 | 07:04:41.230 | 07:05:21.519 | 40.3 | yes |
 
-So five runs fail the rule, one of them on 1.0.
+So five runs fail the rule, one of them on 1.0. In `head-19` member 3 cleared once, 0.1 s after its first refusal, and
+refused again from 07:12:29.527, before the failed call returned: all three members refused throughout it.
 
 The lines before each early reply:
 
