@@ -107,7 +107,7 @@ def a_log_hits(a):
     return [ln for ln in text.splitlines() if 'recall' in ln.lower() or 'deleg' in ln.lower() or 'exclusive' in ln.lower()]
 
 
-def write_phase(path_b, a, ctl, label, mode_value):
+def write_phase(c, path_b, a, ctl, label, mode_value, ino):
     ctl.write_text(mode_value)
     hits_before = len(a_log_hits(a))
     stats = {op: Counter() for op in ('chmod', 'chown', 'utimensat', 'truncate')}
@@ -133,12 +133,19 @@ def write_phase(path_b, a, ctl, label, mode_value):
                     s[f'retry {name(retry)}'] += 1
                 s['max s'] = max(s['max s'], round(dt, 2))
             k_idx += 1
+        for i in (1, 2, 3):
+            print(f'{label} round {r:2d} rights holder via member {i}: {member_ino(c, i, ino)}', flush=True)
         hits = a_log_hits(a)
         new = hits[hits_before:]
         hits_before = len(hits)
         print(f'{label} round {r:2d}: A log lines new={len(new)}' + (f' first: {new[0][:150]}' if new else ''), flush=True)
     for op in stats:
         print(f'{label} summary {op}: ' + ', '.join(f'{k2}={v}' for k2, v in sorted(stats[op].items())), flush=True)
+
+
+def member_ino(c, i, ino):
+    r = subprocess.run([str(k.MGMT), 'raft-rights-holder', c.ep(i), str(ino)], capture_output=True, text=True)
+    return ' '.join((r.stdout + r.stderr).split())[:200]
 
 
 def member_text(c, i, cmd):
@@ -167,8 +174,8 @@ def lock_window(c, label, procs_fn):
     for i in (1, 2, 3):
         print(f'LOCK {label} member {i} io-stats before: {st_before[i][:600]}', flush=True)
         print(f'LOCK {label} member {i} io-stats after:  {st_after[i][:600]}', flush=True)
-        print(f'LOCK {label} member {i} raft-status before: {rs_before[i][:400]}', flush=True)
-        print(f'LOCK {label} member {i} raft-status after:  {rs_after[i][:400]}', flush=True)
+        print(f'LOCK {label} member {i} raft-status before: {rs_before[i][:1500]}', flush=True)
+        print(f'LOCK {label} member {i} raft-status after:  {rs_after[i][:1500]}', flush=True)
     for p in procs:
         p.kill()
         p.wait()
@@ -195,8 +202,9 @@ def main(run):
         holder = subprocess.Popen([sys.executable, '-c', HOLDER, str(path_a), str(ctl)], stdout=subprocess.PIPE, text=True)
         holders.append(holder)
         assert holder.stdout.readline().strip() == 'ready'
-        write_phase(path_b, a, ctl, 'A-writing', 'write')
-        write_phase(path_b, a, ctl, 'A-idle', 'idle')
+        ino = path_a.stat().st_ino
+        write_phase(c, path_b, a, ctl, 'A-writing', 'write', ino)
+        write_phase(c, path_b, a, ctl, 'A-idle', 'idle', ino)
         holder.kill()
         holder.wait()
         holders.remove(holder)
