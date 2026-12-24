@@ -255,51 +255,51 @@ static void und_boot_damaged(int damage)
     __atomic_store_n(&host_active,1,__ATOMIC_RELEASE);
     wait_readmitted();
 }
-static void t_und_prepare(void){host_active=1;boot();assert(!put(9500,0,0));assert(!put(9501,0,1));assert(!put(9502,0,0));}
+static void t_und_prepare(void){host_active=1;boot();assert(!put(9900,0,0));assert(!put(9901,0,1));assert(!put(9902,0,0));}
 static void t_und_listed(void)
 {
-    ndead=1;dead_set[0]=9500;hide(9501,1);
+    ndead=1;dead_set[0]=9900;hide(9901,1);
     und_boot_damaged(0); /* missing file */
     assert(und_count()==1);
-    assert(!put(9502,1,0)); /* the bar lifted: another inode writes */
-    assert(put(9500,1,0)==EFS_ERR_STALE);
+    assert(!put(9902,1,0)); /* the bar lifted: another inode writes */
+    assert(put(9900,1,0)==EFS_ERR_STALE);
     char p[8192];und_file(p,sizeof(p));assert(!access(p,F_OK));
 }
 static void t_und_dead(void)
 {
-    hide(9501,1);ndead=0;host_active=1;boot();
+    hide(9901,1);ndead=0;host_active=1;boot();
     assert(!__atomic_load_n(&S.reclaim_fail_closed,__ATOMIC_ACQUIRE)); /* a good file: no walk */
     assert(und_count()==1); /* survived the restart */
-    ndead=1;dead_set[0]=9501;__atomic_store_n(&nhidden,0,__ATOMIC_RELEASE);
+    ndead=1;dead_set[0]=9901;__atomic_store_n(&nhidden,0,__ATOMIC_RELEASE);
     und_wait(0);
-    assert(put(9501,1,0)==EFS_ERR_STALE);
-    wait_drained();assert(!inode_dir_exists(9501));
+    assert(put(9901,1,0)==EFS_ERR_STALE);
+    wait_drained();assert(!inode_dir_exists(9901));
 }
 static void t_und_live(void)
 {
-    hide(9502,1);ndead=0;
+    hide(9902,1);ndead=0;
     und_boot_damaged(1); /* short */
     assert(und_count()==1);
     __atomic_store_n(&nhidden,0,__ATOMIC_RELEASE);
     und_wait(0);
-    assert(!put(9502,1,0)&&inode_dir_exists(9502));
+    assert(!put(9902,1,0)&&inode_dir_exists(9902));
 }
 /* An undecided entry fences nothing and does not swallow a later real reclaim of the same inode. */
 static void t_und_accept(void)
 {
-    hide(9502,1);ndead=0;
+    hide(9902,1);ndead=0;
     und_boot_damaged(2); /* wrong sum */
     assert(und_count()==1);
-    assert(!put(9502,1,0));
-    accept_range(9502,1,EFS_OK);
-    assert(put(9502,1,0)==EFS_ERR_STALE);
-    wait_drained();assert(!inode_dir_exists(9502));
+    assert(!put(9902,1,0));
+    accept_range(9902,1,EFS_OK);
+    assert(put(9902,1,0)==EFS_ERR_STALE);
+    wait_drained();assert(!inode_dir_exists(9902));
 }
 /* More than the list holds: the walk waits, it does not drop. */
-static void t_und_full_prepare(void){host_active=1;boot();for(efs_ino_t i=9600;i<9606;i++)assert(!put(i,0,0));}
+static void t_und_full_prepare(void){host_active=1;boot();for(efs_ino_t i=9950;i<9956;i++)assert(!put(i,0,0));}
 static void t_und_full(void)
 {
-    ndead=0;hide(9600,6);
+    ndead=0;hide(9950,6);
     char p[8192];und_file(p,sizeof(p));assert(!unlink(p));
     host_active=1;boot();
     usleep(1500000);
