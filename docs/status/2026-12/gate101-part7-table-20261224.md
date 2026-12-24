@@ -271,6 +271,11 @@ All members and mounts on one host. Logs under `~/orcd/scratch/efs/gate101/9a18a
   run `TRANSPORT logs=17 rdma=17 other=0` and `port_rcv_bytes` 435,813,160 to 450,172,796. p99 `open()` median 0.048 s
   (head), 0.068 s (1.0). `failed=0`, 96 of 96 read back, `marks_N=0 marks_D=0` in all ten.
 
+**Red proof of the two checks as they are now** (`9d7a345220`, `node9900` held alone, one pair with
+`PAIR_TRANSPORT=tcp`, log `~/orcd/scratch/efs/gate101/9d7a345220a2/p7f/tcpproof/pair.log`): `port_rcv_bytes` 15,593,448 and
+15,505,764 against 100,663,296 written, idle 592,264 and 785,080 (`quiet=yes`), `RDMA-BAD` and `TRANSPORT-BAD` on both
+runs, `p7_judge.py`: failed. The trial at `9a18a35566` above had the earlier floor and no idle sample: a rehearsal.
+
 ## Rows where units and cluster tests are enough (tech lead): no part 7 line
 
 Part 1 runs each on the release head. Parts 2 and 3 run their whole lists, so every entry that reads a touched file runs.
