@@ -172,7 +172,7 @@ The idle samples add as long again to the line (about 28 minutes).
 | K497 seed | `python3 -u scripts/evidence/k497/seed_cell.py`, plain | both ARM seed lines and 16 "file n step: ok" lines in them. Pass: "K497 seed cell PASS" | 4 |
 | K497 mkdir | `python3 -u scripts/evidence/k497/mkdir_cell.py`, plain | 6 "mkdir n: ok" lines. Pass: "K497 mkdir cell PASS" | 3 |
 | K387 | group K387C's command: `make -j16 all tests/faults/efsd && sh scripts/evidence/k387/gate.sh {D}/k387`, copy (it rebuilds in place) | "reached, twelve: N" with N > 0 and "reached, restart: n of 12" with n > 0. Pass: "K387 gate: PASS" | 6 |
-| K484 | `python3 tests/test_k484_mount_full.py`, plain | 6 case lines. Pass: "0 of 6 cases failed" (without FUSE it exits 0) | 2 |
+| K484 | `python3 tests/test_k484_mount_full.py`, plain | 9 case lines since the K484 repair (devel c2c8de6c2598; 6 before). Pass: "0 of 9 cases failed" (without FUSE it exits 0) | 2 |
 | K398 | group K398C: `python3 tests/test_k398_reformat.py`, plain | the line "K398: a re-formatted cluster shows nothing to a mount left up" is reached. Pass: "VERDICT K398C PASS" (NOTRUN exits 3) | 2 |
 
 ### p7d: fcstor006, about 30 min

@@ -12,7 +12,7 @@ K485	devel	devel	gcc -O2 -pthread -o {D}/k473_load scripts/evidence/k473/k473_lo
 K497	devel	devel	python3 -u scripts/evidence/k497/seed_cell.py	k497-seed	p7c	plain	10	file \d+ \S+: ok	16	^K497 seed cell PASS	1	cell FAIL|Traceback
 K497	devel	devel	python3 -u scripts/evidence/k497/mkdir_cell.py	k497-mkdir	p7c	plain	10	mkdir \d+: ok	6	^K497 mkdir cell PASS	1	cell FAIL|Traceback
 K387	devel	devel	make -j16 all tests/faults/efsd > {D}/build.log 2>&1 && sh scripts/evidence/k387/gate.sh {D}/k387	k387	p7c	copy	30	^reached, (twelve: [1-9]|restart: [1-9])	2	^K387 gate: PASS	1	^K387 gate: FAIL
-K484	devel	devel	python3 tests/test_k484_mount_full.py	k484	p7c	plain	10	^(ok    |FAIL  )	6	^0 of 6 cases failed	1	^FAIL  
+K484	devel	devel	python3 tests/test_k484_mount_full.py	k484	p7c	plain	10	^(ok    |FAIL  )	9	^0 of 9 cases failed	1	^FAIL  
 K398	devel	devel	python3 tests/test_k398_reformat.py	k398	p7c	plain	10	K398: a re-formatted cluster shows nothing	1	answer EIO PASS	1	Traceback|FAIL
 K475	devel	devel	python3 tests/live/k475_silent_live.py	k475	p7d	plain	40	^(PASS|FAIL) 	12	^K475 live: 12/12 arms passed	1	^FAIL |Traceback
 K470	devel	devel	python3 scripts/evidence/k470/busy_patch.py && make -j16 all tests/faults/efsd > {D}/build.log 2>&1 && python3 scripts/evidence/k470/mounted_busy.py	k470	p7d	copy	15	lines: 1 plain, 1 create	1	^K470 mounted: PASS	1	K470 mounted: FAIL|Traceback
