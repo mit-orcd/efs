@@ -1,0 +1,134 @@
+# Killed-creator cell: another mount's setattr and open after the creator's efs-fuse is SIGKILLed (2026-12-24)
+
+Status: the arms are measured; the long run (heal time, fence time) is cancelled, see "Not measured". Verdict on
+the setattr-STALE candidate: closes as part of P25 (docs/using/alpha-1.0-posix.md, P25: a mount killed while it holds
+a file's cache rights blocks that file until an operator fences it).
+
+## Build and command
+
+- Source: devel `177b41f64aed` (tree `~/orcd/scratch/efs/177b41f64aed-setattr` on fcstor006, built there with
+  `make libfuse LIBFUSE_VERSION=3.18.3` and `make FUSE_ROOTS=$HOME/efs/libfuse all efsd tests/faults/efsd efs-mgmt efs-fuse`).
+- Cell: `scripts/evidence/setattr-stale/killed_creator.py`, commit `cd37b58e79e2` (ref `claude/setattr-killed-cell`).
+  Earlier cells on that ref: `784c42be358f` (red-branch parent), `366594ebb0ce`.
+- Command: `EFS_STORE_ROOT=/data1/09/<run>/store TMPDIR=/tmp/efs/mounts/<run> EFS_EVIDENCE_PORTS=21000-21999 ARMS_ONLY=<arm> python3 scripts/evidence/setattr-stale/killed_creator.py <run>`
+- Environment: fcstor006, EPYC 7402P, three members on loopback over TCP, store `/data1/09/<run>/store`, one mount
+  per member (A on member 1, B on member 2), run in a screen.
+
+## Arms
+
+| Arm | Run (kept) | Log | What runs |
+|-----|------------|-----|-----------|
+| killed-setattr | `killed3-36d91ad6` | `~/orcd/scratch/efs/killed3-36d91ad6/cell.log` | A creates `f`, writes 64 KiB, no fsync, no close; A's efs-fuse SIGKILLed. B: stat, chmod, utimensat, chown, truncate once a second for 120 s |
+| killed-open | `killed4-36d91ad6` | `~/orcd/scratch/efs/killed4-36d91ad6/cell.log` | as killed-setattr, plus open(O_RDWR)+close on B |
+| alive-setattr (control) | `killed4-36d91ad6` | same log | as killed-setattr with A's efs-fuse left alive |
+
+Mount logs: `/data1/09/<run>/store/c-*/b.log` (B's efs-fuse log; the members' logs are in the same cluster directory).
+
+The killed-setattr run was stopped by its owner (pid) during the drain fix: no summary line, so the per-call lines
+are the data. The 120 s probe ended at second 119; the calls still blocked then were not waited on.
+
+## Host load (not the product's timing)
+
+fcstor006 was under gate part 6b while these runs went. The gate session's sar reading: load 90 at 11:50, 585 at 12:00,
+back to 12-23 from 12:04 (local time). Load can slow a call; it does not change which errno a call returns. The
+per-call seconds below are therefore marked "under load". The two killed arms and the control ran in that window.
+
+## Holder row, by second (killed-setattr)
+
+`raft-rights-holder` on members 1, 2 and 3 at each second:
+
+- before the kill: `phase=exclusive owner=A epoch=1 fenced=0 barrier none`
+- second 0: `phase=exclusive owner=A`
+- seconds 1 to 29: `phase=pausing owner=A epoch=1 fenced=0 barrier uuid=150a1207…` (B's first calls begin the barrier)
+- seconds 30 to 119: `phase=recall owner=A epoch=1 fenced=0 barrier none`
+
+The row never returned to `shared` and the owner never changed. The fence did not run within 120 s (`fenced=0`).
+
+Control (alive-setattr): `exclusive` at second 0, `shared owner none` at second 1, and it stayed shared.
+
+## Per-call table (killed-setattr)
+
+All 15 completed calls returned EIO. Each ended 30 s after the one before it, in a chain from second 0 to second 450.
+Start is the probe second the call was issued; end = start + seconds taken.
+
+| # | Start (s) | Call | Errno | Seconds taken | End (s) |
+|---|-----------|------|-------|---------------|---------|
+| 1 | 0 | stat | EIO | 30.00 | 30 |
+| 2 | 29 | chmod | EIO | 30.97 | 60 |
+| 3 | 59 | chmod | EIO | 30.94 | 90 |
+| 4 | 89 | truncate | EIO | 30.90 | 120 |
+| 5 | 119 | chmod | EIO | 30.87 | 150 |
+| 6 | 81 | chown | EIO | 98.92 | 180 |
+| 7 | 112 | chown | EIO | 97.88 | 210 |
+| 8 | 87 | truncate | EIO | 152.91 | 240 |
+| 9 | 117 | truncate | EIO | 152.88 | 270 |
+| 10 | 87 | chown | EIO | 212.92 | 300 |
+| 11 | 114 | truncate | EIO | 215.89 | 330 |
+| 12 | 58 | stat | EIO | 301.95 | 360 |
+| 13 | 102 | chmod | EIO | 287.91 | 390 |
+| 14 | 64 | chown | EIO | 355.95 | 420 |
+| 15 | 37 | stat | EIO | 412.98 | 450 |
+
+Reading: the ends are 30, 60, …, 450 s. The calls queued behind one another on the same file, each taking its 30 s in
+turn, and no call outlived its own 30 s. The 413 s stat (row 15) is the fifteenth in the queue.
+
+Mount B's log for the same run has exactly fifteen `reply-eio` lines, one per 30 s, all of the same form:
+
+```
+2026-12-24T16:49:42.069Z reply-eio call=attr-resume ms=30002     (row 1)
+...
+2026-12-24T16:56:42.091Z reply-eio call=attr-resume ms=30000     (row 15, the stat that took 412.98 s)
+```
+
+The lines carry no age and no last-refusal field: the handler is `attr-resume` and the wait is `ms`. Row 15's line is
+the 16:56:42 line above. The `create-eio`/`ll_lookup` lines at 16:57:00 come after the arm's teardown and are not
+part of the probe.
+
+No later call on the name succeeded in the 120 s probe.
+
+## Per-call table (killed-open)
+
+The arm was stopped at teardown. Of the 720 calls issued, the completed ones were: open EIO 3 (30.98 s max), stat EIO 2
+(93.92 s max), truncate EIO 1 (30.89 s). 714 of 720 were still blocked when the 60 s drain ended. Their ENOTCONN and
+ECONNABORTED results came after the arm's `done` line, from teardown; they are not measurements.
+
+Holder row at 119 s: `phase=recall owner=A epoch=1 fenced=0 barrier none`.
+
+## Driver and thread count
+
+One thread per call per second, no per-file lock in the driver. Five calls per second in the killed-setattr arm, six in
+killed-open, so about 600 to 720 threads over an arm, most blocked at once. This is not bounded and must be fixed before
+another arm (one outstanding call per kind, skips counted). The serialisation above is therefore not the driver's
+doing: the driver starts every call at its second, and the mount log shows the queue at the attr wait.
+
+## Reading against P25
+
+- P25 names `stat()`, `open()` and `unlink()` (EIO after 30 s on every try, until fenced). This arm adds `chmod()`,
+  `chown()` and `utimensat()`, and `truncate()` (P39). They fail the same way. Every call here was EIO; none was BUSY,
+  STALE or success.
+- The setattr-STALE candidate: no STALE reached a SETATTR in any arm. The killed arms refuse at the attr wait before a
+  SETATTR is sent (`attr-resume`), and the control gets no refusal. So the candidate is part of P25's state.
+- Queueing: the calls on one file serialise on the attr wait (fifteen 30 s waits in a row). The mount log does not say
+  which lock; that is not established.
+
+## Not measured
+
+- The fence: none ran in 120 s, so there is no fence time.
+- The heal time: the row stayed in RECALL to second 119. The configured session timeout and lease times were not read,
+  so there is no expiry to compare with.
+- v1.0.0-alpha: not built and not run.
+- Bytes after healing or remounting: not read; no heal.
+- Mirror-pending: `raft-rights-holder` does not print it.
+- Load: the runs were under gate part 6b's load; the seconds are not the product's timing (errnos stand).
+- The lock arm (vanished waiter) is on `claude/lock-arm4-vanished` (`0cbbd31dc74e`): the probe got EAGAIN for 300 s and no fence was seen.
+
+## Reproduce
+
+On a mount host (not under another gate's load), from the tree at commit `cd37b58e79e2`:
+
+```bash
+EFS_STORE_ROOT=/data1/NN/<run>/store TMPDIR=/tmp/efs/mounts/<run> EFS_EVIDENCE_PORTS=21000-21999 \
+  ARMS_ONLY=killed-setattr python3 scripts/evidence/setattr-stale/killed_creator.py <run>
+```
+
+Raw logs are not committed (see docs rules); the paths above name where they are kept.
