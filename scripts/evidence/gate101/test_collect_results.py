@@ -67,6 +67,10 @@ def real_lines(root):
     r = judge([one, two], form, cc=cl)                              # covered nowhere
     assert r['status'] == 'failed' and 'test_one' in r['why'] and 'test_two' not in r['why'], r
     assert judge([two], form, b=bl)['status'] == 'failed'           # p1c missing
+    run = lambda i, s: f'k136-{i} {s} python3 tests/test_k136_removed_parent.py | \n'
+    k = ['python3 tests/test_k136_removed_parent.py']
+    assert judge(k, form, cc=run(1, 'PASS') + run(2, 'NOTRUN') + run(3, 'PASS') + run(4, 'PASS'))['status'] == 'passed'
+    assert judge(k, form, cc=run(1, 'PASS') + run(2, 'NOTRUN') + run(3, 'PASS'))['status'] == 'failed'
     assert judge([two], form, cc=cl.replace('PASS', 'NOTRUN'))['status'] == 'failed'
     assert judge([one], form, b=bl, bc='0' * 12)['status'] == 'failed'   # p1b of another commit
     assert judge([two], form, cc=cl, count=2)['status'] == 'failed'      # a line short

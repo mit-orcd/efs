@@ -132,10 +132,16 @@ def items(d):
         m = re.match(r'^(PASS|FAIL|NOTRUN) \d+ \S+ (.+?) \(', line)
         if m:
             out.append((m[1], m[2]))
+    k136 = []   # p1c runs it until three passes: one item, and a run that did not reach its state does not count
     for line in (_read(os.path.join(d, 'p1c-summary.txt')) or '').splitlines():
-        m = re.match(r'^\S+ (PASS|FAIL|NOTRUN) (.+?) \|', line)
-        if m:
-            out.append((m[1], m[2]))
+        m = re.match(r'^(\S+) (PASS|FAIL|NOTRUN) (.+?) \|', line)
+        if m and m[1].startswith('k136-'):
+            k136.append((m[2], m[3]))
+        elif m:
+            out.append((m[2], m[3]))
+    if k136:
+        s = [x for x, _ in k136]
+        out.append(('FAIL' if 'FAIL' in s else 'PASS' if s.count('PASS') >= 3 else 'NOTRUN', k136[0][1]))
     return out
 
 def cover(rows, allowed=None):
