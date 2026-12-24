@@ -460,7 +460,7 @@ static int image_after_span(void)
     static const struct { const char *name; int uncond, names_span, want; } arm[] = {
         {"CAS image built before the span", 0, 0, EFS_ERR_STALE},
         {"unconditional image built before the span", 1, 0, EFS_ERR_STALE},
-        {"unconditional image whose list number reaches the span's", 1, 1, EFS_OK},
+        {"control: unconditional image whose list number reaches the span's", 1, 1, EFS_OK},
     };
     for (unsigned i = 0; i < sizeof(arm) / sizeof(arm[0]); i++) {
         struct fx f;
