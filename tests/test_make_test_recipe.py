@@ -109,6 +109,11 @@ assert set(c for c in slowest if runs(c)) <= set(c for c in cmds if runs(c)), 'm
 assert not set(c for c in slowest if runs(c)) & (set(c for c in fast if runs(c)) | set(c for c in slow if runs(c))), 'test or test-long runs a test-slow command'
 assert sum(map(runs, cmds)) > 100, 'make -n test-all printed %d test commands' % sum(map(runs, cmds))
 
+# the pool starts commands side by side after one `make test-bins`: a binary that only a test target builds is not there yet
+ran = set(re.findall(r'(?m)^(?:[A-Z_0-9]+=\S+ )*\./(tests/[\w./-]+)', '\n'.join(cmds)))
+made = set(re.findall(r'(?:^|\s)-o\s+(tests/[\w./-]+)', ' '.join(dry('test-bins')).replace('\\', ' ')))
+assert ran and not ran - made, 'run by `make test-all` but not built by `make test-bins`: %s' % sorted(ran - made)
+
 docs = [c for c in cmds if 'check-architecture' in c or 'docs-check' in c]
 assert not docs, 'the docs gate is inside the test recipe (W135): %s' % docs
 
