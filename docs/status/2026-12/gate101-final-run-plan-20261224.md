@@ -759,3 +759,13 @@ do not show in its run directory (after the cut).
   28, passed 28, failed 0, NOTRUN 0`, build ids and tree match the commit. The part itself wrote no RESULT line: its copy of the results to
   the ORCD scratch ended with "Disk quota exceeded", and its count reads that copy. The count above is the part's own
   function (`gate_count_qualify` from its `run.sh`), run on the originals in `/data1/efs/runs/gp4-f316eb-171330/q3t/o`, whose `SHA256SUMS` hold.
+
+## The K510 / K395 judge (accepted by the user, [D216](../decisions.md))
+
+`scripts/evidence/gate101/k510_judge.py` (its cases: `scripts/evidence/gate101/test_k510_judge.py`) names one allowed
+red in `K387C`, for part 10a and part 7c's K387 line, only in the shape of K510 or of K395; the rule is in the script's
+header. It names at most 4 failed calls in a run, both names together. For an `EBUSY` call the whole call of 7.9 to 8.2 s stands in for the step, with the mount's checkout-deadline line.
+**That line is rate-limited** (a mount's first 10 timeouts, then every 100th): an `EBUSY` without it is red for that
+reason alone. It does not check that a K395 call's bytes were
+stored; without that the red has no name.
+Member 3 is fixed in the judge because the cell restarts member 3; another member would give a red, the safe side.
