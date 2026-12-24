@@ -67,3 +67,44 @@ known only from a row or page, not from a log read today.
 
 Not done: part logs were read by their result and item lines, not test by test beyond the exit code; `scripts/evidence/`
 directories of the rows were listed, not all read.
+
+## Small runs, devel `ec4dee975078` (Dec 24, after the tables above)
+
+All passed; no rerun was needed. ORCD, private three-member clusters over TCP, no privileged command. Runs 1 to 3 on
+fcstor005 (stores and `TMPDIR` under `/data1/03/vb85`, mounts `/tmp/efs/mounts/vb85`); logs in
+`~/orcd/scratch/efs/verify-bca85/`.
+
+| run | build | verdict | time | log |
+|---|---|---|---|---|
+| `tests/test_k329_stat.py lag` | `make EFS_FAULTS=1` | `PASS K329 lag`: 16 of 16 files stored beside each lagging follower | 8 s | `k329-lag.log` |
+| `... busy` | same | `PASS K329 busy`: 16 `stat()` each return 12288, slowest 12.4 s (group held 12 s) | 28 s | `k329-busy.log` |
+| `... signal` | same | `PASS K329 signal`: 5 s after `SIGINT`, 1 and 8 of 16 `stat()` still waiting (the test allows this) | 20 s | `k329-signal.log` |
+| `... silent` | same | `PASS K329 silent`: 285 questions, longest answered after 405 ms | 18 s | `k329-silent.log` |
+| `tests/test_k217_set_cells.py` (1 round) | plain, with `tests/faults/fullwait-client` | `K217 set cells: PASS (0 of 5 differ)` | 4 s | `k217.log` |
+
+None of the two tests has a control arm. These are not the Owed cells of K329 (forced apply delay) or K217 (real stuck
+flush).
+
+`scripts/evidence/k387/k399_sight.py` (plain build plus the two print lines of
+`scripts/evidence/k387/member_listener.py lines`; ports 21000-21099; logs `k399-control.log`, `k399-experiment.log`).
+It prints observations, not PASS or FAIL, has one fault shape (member 1's `accept()` fails while its frames still go
+out), and is not a red-before without a run on a tree without the check-quorum fix.
+
+- **Control** (frames held, `accept()` works): member 1 led both groups for 90 s at unchanged terms; 0 failed calls,
+  longest 0.3 s.
+- **Experiment:** member 1 logged `leader steps down: no quorum heard within 200 ticks` for both groups about 1 s after the
+  holds; member 3 led both at term 2; 0 failed calls; **the longest call took 21.7 s** and only one call ended in the
+  first 10 s. The cause of that stall, after the new leader was up, was not looked at.
+
+K109, clean arm on distinct hosts (`scripts/evidence/k109/distinct_hosts.py`, method of
+[the Dec 23 page](k109-tcp-distinct-hosts-760.md), seed and members fcstor008, fcstor010, fcstor011, client fcstor006,
+port 31770, stores `/data1/07/vb85k`, the fault-cap stall on fcstor011): **`PASS 3/3`**, revoke 9 to 10 ms, stop about
+0.22 s, `storage-fence: member=3 floor=2 check=0 rc=-15` on the seed. Logs `~/orcd/scratch/efs/verify-bca85/k109/`
+(`driver.log`, one log per host). Still not shown: production caps, several mounts at once, RDMA.
+
+Why the two tests are in no make list (reasons recorded in `tests/test_make_test_recipe.py`):
+
+- `test_k217_set_cells.py`: "no budgets row yet". 4 s and no privilege, so it fits `test-long`.
+- `test_k329_stat.py`: `test-long` had no room; the recorded reason says candidate group K329 runs it, but
+  `scripts/candidate_groups.tsv` has no K329 group on this devel, so nothing runs it. 74 s here and no privilege, so it
+  belongs in a list.
