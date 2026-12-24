@@ -1232,11 +1232,9 @@ int efs_client_pull_chunks_range(efs_ino_t ino, uint32_t start_ci,
 int efs_client_pull_chunks_range_absent(efs_ino_t ino, uint32_t start_ci,
                                         uint32_t end_ci, uint8_t *absent)
 {
-    struct pull_absent ab;
+    /* K485's members too: a refused reply writes through `refused` when it is not NULL */
+    struct pull_absent ab = {.bits = absent, .base = start_ci, .end = end_ci};
 
-    ab.bits = absent;
-    ab.base = start_ci;
-    ab.end = end_ci;
     return pull_groups_parallel(ino, start_ci, end_ci, absent ? &ab : NULL);
 }
 
