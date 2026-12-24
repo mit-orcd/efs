@@ -14,6 +14,7 @@ back before the delay ended, and the stream seen over half between X and that.
 --cal: ROUNDS devel tries up to the fill: says whether the stream passes half under the hold."""
 import datetime
 import json
+import mmap
 import os
 import re
 import subprocess
@@ -133,19 +134,20 @@ def one(r, arm, seed, out, arms, cal=False):
         errs = []
 
         def storm():
-            n = 0
+            n, page = 0, mmap.mmap(-1, SIZE)  # page-aligned: each write() reaches the client as one request
             while not stop.is_set():
                 n += 1
                 try:
                     buf = (b'%08d' % (n % 10 ** 8)) * (SIZE // 8)
                     with writing:
+                        page[:] = buf
                         if xat:
-                            buf = buf[:xat[0]] + x + buf[xat[0] + N:]
+                            page[xat[0]:xat[0] + N] = x
                         if not hole:
-                            os.pwrite(fa, buf, 0)
+                            os.pwrite(fa, page, 0)
                         else:
-                            os.pwrite(fa, buf[:hole[0]], 0)
-                            os.pwrite(fa, buf[hole[0] + N:], hole[0] + N)
+                            os.pwrite(fa, memoryview(page)[:hole[0]], 0)
+                            os.pwrite(fa, memoryview(page)[hole[0] + N:], hole[0] + N)
                 except OSError as e:
                     errs.append(e.errno)
                     time.sleep(0.01)
