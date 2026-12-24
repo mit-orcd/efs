@@ -35,5 +35,6 @@ __attribute__((destructor)) static void mc_print(void)
 }
 #define efs_client_pull_chunks_range(...) (MC(1), efs_client_pull_chunks_range(__VA_ARGS__))
 #define efs_client_pull_chunks_range_mine(...) (MC(1), efs_client_pull_chunks_range_mine(__VA_ARGS__))
+#define efs_client_pull_layout_miss(...) (MC(1), efs_client_pull_layout_miss(__VA_ARGS__))
 """ + s[last:]
 p.write_text(s)
