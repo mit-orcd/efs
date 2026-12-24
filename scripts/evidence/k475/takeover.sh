@@ -34,7 +34,7 @@ s=\$(cat); printf '### %s\n%s\n' "\$h" "\$s" >> "$DRYLOG"
 printf '%s\n' "\$s" | bash -n || exit 99
 case "\$s" in
   *STEP:preflight-member*) echo "member preflight"; echo absent ;;
-  *STEP:efsd-pid*) echo 4242 ;;
+  *STEP:efsd-pid*|*STEP:entered-pid*) echo 4242 ;;
   *STEP:counts*) echo "1 1" ;;
   *STEP:proof*) echo "ok proof rdma on \$h" ;;
   *STEP:result*) cat "$OUT/canned.json" ;;
@@ -62,7 +62,7 @@ bad = ('Cluster state: DEGRADED (3 up, 0 down)\nNot storing: node 3, no progress
 raft = lambda i: ('  group 0 hosted=1 role=LEADER leader=0 term=2 commit=%d applied=1\n'
                   '    peer 2 next=8 match=7 inflight=0..0 ack_age=1\n' % (100 + i))
 json.dump({'healthy': [{'t': 0, 'rc': 0, 'out': ok}] * 3, 'idle_bad': [], 'follower': 3, 'follower_host': 'fcstor009',
-           'entered': 100.0, 'entered_pid': 4242, 'released': 180.0,
+           'paused': 100.0, 'released': 180.0,
            'held': [{'t': 101.0 + i, 'rc': 1, 'out': bad, 'raft': [raft(i)]} for i in range(59)],
            'sparse': [{'t': 170, 'rc': 1, 'out': bad}] * 4,
            'writes': [{'start': 101.0 + i, 'end': 101.5 + i, 'err': None} for i in range(30)],
@@ -83,19 +83,23 @@ lock
 [ "$(tracker_state)" = down ] || die "$TRACKER_NAME is not down: somebody uses it"
 curl -s "$TRACKER/api/session_use" | python3 -c '
 import json,sys
-me, cl = sys.argv[1], sys.argv[2]
-busy = [r for r in json.load(sys.stdin) if not r.get("ended_at") and r.get("cluster_name") == cl and r.get("session_id") != me]
-for r in busy: print("in use: %s %s %s" % (r.get("host_name"), r.get("session_id"), r.get("purpose")))
-sys.exit(1 if busy else 0)' "$SESSION" "$TRACKER_NAME" || die "another session holds $TRACKER_NAME"
+me, cl, hosts = sys.argv[1], sys.argv[2], sys.argv[3].split()
+rows = [r for r in json.load(sys.stdin) if not r.get("ended_at") and r.get("session_id") != me]
+for r in rows:
+    if r.get("cluster_name") == cl or r.get("host_name") in hosts:
+        print("open hold: %s %s %s %s" % (r.get("host_name"), r.get("session_id"), r.get("activity"), r.get("purpose")))
+sys.exit(1 if any(r.get("cluster_name") == cl for r in rows) else 0)' "$SESSION" "$TRACKER_NAME" "${M_HOST[*]} $CLIENT" \
+  || die "another session holds $TRACKER_NAME"
 
 HELD=0; UP=0; CLEANED=0
 cleanup() {
   [ "$CLEANED" = 0 ] || return 0; CLEANED=1
   if [ "$UP" = 1 ]; then
     set +e
-    rscript "$CLIENT" "CL=$CL" "SHARE=$TAG" "MNTP=$MNT" <<BODY
+    rscript "$CLIENT" "CL=$CL" "MNTP=$MNT" <<BODY
 # STEP:stop-client
 $FBIN_LINE
+screen -S "k475-takeover-$RUNID" -X quit >/dev/null 2>&1; sleep 2   # our own poller and writer, if still running
 for f in $RSHARE/hold-fcstor00?; do [ -f "\$f" ] && : > "\$f"; done
 mnt_down "\$MNTP"
 BODY
@@ -121,13 +125,13 @@ BODY
 trap cleanup EXIT
 
 hold_cluster "K475 take-over $C12"; HELD=1
-"$CHECKOUT" "$SESSION" "K475 take-over" "client for $TRACKER_NAME, K475 take-over $C12" "$CLIENT" >/dev/null || die "client hold refused on $CLIENT"
+"$CHECKOUT" "$SESSION" "K475 take-over" "client for $TRACKER_NAME, K475 take-over $C12" "$CLIENT" cluster >/dev/null || die "client hold refused on $CLIENT"
 pre_client
 i=0
 while [ "$i" -lt 3 ]; do
   H=${M_HOST[$i]}
   # standing's pre_member: host name, port free, no member running, only the allowed store path, space
-  pre_member "$i" <<<"" >"$OUT/pre-$H.log" 2>&1 || { cat "$OUT/pre-$H.log"; exit 3; }
+  (pre_member "$i") >"$OUT/pre-$H.log" 2>&1 || { cat "$OUT/pre-$H.log"; exit 3; }
   i=$((i+1))
 done
 
@@ -171,6 +175,8 @@ fi
 mkdir -p "\$STORE" $RSHARE && echo "store ready: \$STORE"
 BODY
 done
+# the stores now belong to this run's commit: standing's "start" must not run an older deploy's binaries on them
+rm -f "$STATE/$CL.commit"; tracker_patch "{\"build_commit\": \"$C12\"}" || die "tracker row not updated"
 set_hosts
 UP=1; set_state up
 rscript "${M_HOST[0]}" "CL=$CL" "ADDR=$(host_field "${M_HOST[0]}" tcp_addr)" "PORT=${M_PORT[0]}" "STORE=${M_STORE[0]}" <<BODY || die "init refused"
@@ -245,13 +251,18 @@ done
 # 5. what only the member and client hosts know
 get() { python3 -c 'import json,sys; v=json.load(open(sys.argv[1])).get(sys.argv[2]); print("" if v is None else v)' "$OUT/result.json" "$1"; }
 FH=$(get follower_host); FID=$(get follower)
-PID=""; STUCK=0; AGAIN=0; PROOFS=""
+PID=""; EPID=""; STUCK=0; AGAIN=0; PROOFS=""
 for i in 0 1 2; do
   H=${M_HOST[$i]}
   if [ "$H" = "$FH" ]; then
     PID=$(rscript "$H" "CL=$CL" "STORE=${M_STORE[$i]}" <<'BODY'
 # STEP:efsd-pid
 store_pid "$STORE"
+BODY
+)
+    EPID=$(rscript "$H" "CL=$CL" <<BODY || true
+# STEP:entered-pid
+cat $RSHARE/hold-$H.entered 2>/dev/null
 BODY
 )
   fi
@@ -275,13 +286,14 @@ proof_transport "\$(dirname "\$MNTP")/efs-fuse-\$(basename "\$MNTP").log" "\$(ca
 BODY
 )
 PROOFS="$PROOFS$p"
-python3 - "$OUT/extra.json" "${M_HOST[*]}" "$CLIENT" "${PID:-0}" "$STUCK" "$AGAIN" "$PROOFS" <<'PY'
+python3 - "$OUT/extra.json" "${M_HOST[*]}" "$CLIENT" "${PID:-0}" "$STUCK" "$AGAIN" "$PROOFS" "${EPID:-0}" <<'PY'
 import json, sys
-o, hosts, client, pid, stuck, again, proofs = sys.argv[1:]
-json.dump({'member_hosts': hosts.split(), 'client_host': client, 'efsd_pid': int(pid), 'log_stuck': int(stuck),
+o, hosts, client, pid, stuck, again, proofs, epid = sys.argv[1:]
+json.dump({'member_hosts': hosts.split(), 'client_host': client, 'efsd_pid': int(pid), 'entered_pid': int(epid), 'log_stuck': int(stuck),
            'log_again': int(again), 'proofs': [l for l in proofs.splitlines() if l]}, open(o, 'w'))
 PY
 cleanup
+echo "medium1 now holds a cluster of $C12: redeploy it before any other use"
 echo "commit $C; cluster $TRACKER_NAME; result and extra: $OUT"
 echo "kept on the hosts: ~/orcd/scratch/efs/$C12-takeover-<host>, ~/orcd/scratch/efs/k475-takeover/$TAG, <bin_dir>-takeover, the three stores"
 rc=0; python3 "$HERE/takeover_cell.py" judge "$OUT/result.json" "$OUT/extra.json" || rc=$?

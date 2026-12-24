@@ -7,11 +7,12 @@
 
 The hang is the fault build's EFS_FAULT_RECV_PERSIST_FILE: the member's thread that stores received Raft entries
 stops in front of its write while the file holds PAUSE, and writes <file>.entered with its pid. Its other threads
-answer on. All times here are this host's clock. tests/live/k475_silent_live.py is the same case on one host.
+answer on. All times here are this host's clock, counted from the write of PAUSE: a file the member creates on the
+shared home may show here late, so the driver reads .entered on the member's own host. tests/live/k475_silent_live.py is the same case on one host.
 """
 import json, os, re, subprocess, sys, threading, time
 
-SETTLE = 4          # s after the hold is entered before a miss counts (the bound under test is 2 s)
+SETTLE = 4          # s after PAUSE is written before a miss counts (the bound under test is 2 s)
 HELD = 60           # s of one poll a second
 MIN_HELD_POLLS = 30
 MIN_HELD_WRITES = 20
@@ -33,7 +34,7 @@ def run(a):
     binary, eps, mnt, hold_dir = a['mgmt'], a['endpoints'], a['mount'], a['hold_dir']
     hosts = a['hosts']                                   # endpoint address -> host name
     res = {'healthy': [], 'idle_bad': [], 'held': [], 'sparse': [], 'writes': [], 'return': None,
-           'follower': None, 'follower_host': None, 'entered': None, 'entered_pid': None, 'released': None}
+           'follower': None, 'follower_host': None, 'paused': None, 'released': None}
 
     def status(ep):
         rc, out = mgmt(binary, 'status', ep)
@@ -95,18 +96,8 @@ def run(a):
         hold = os.path.join(hold_dir, 'hold-' + res['follower_host'])
         with open(hold, 'w') as fh:
             fh.write('PAUSE\n')
-        end = time.time() + 20
-        while time.time() < end:
-            try:
-                with open(hold + '.entered') as fh:
-                    res['entered_pid'] = int(fh.read().split()[0])
-                res['entered'] = time.time()
-                break
-            except (OSError, IndexError, ValueError):
-                time.sleep(0.2)
-        if res['entered'] is None:
-            return res
-        end = res['entered'] + HELD
+        res['paused'] = time.time()
+        end = res['paused'] + HELD
         while time.time() < end:
             s = status(others[0])
             s['raft'] = [mgmt(binary, 'raft-status', e)[1] for e in others]
@@ -160,14 +151,14 @@ def judge(r, x):
     arm('distinct-hosts', len(set(hosts)) == 3 and x.get('client_host') not in hosts, ' '.join(hosts))
     proofs = x.get('proofs', [])
     arm('rdma', len(proofs) == 4 and all(p.startswith('ok ') for p in proofs), '; '.join(proofs) or 'no proof read')
-    if r.get('entered') is None:
+    if r.get('paused') is None or not x.get('entered_pid'):
         out.append(('reached', 'NOTRUN', 'the hold was never entered: ' + r.get('note', 'no .entered file')))
         return out
-    f, t0, t1 = r['follower'], r['entered'], r.get('released') or 0
+    f, t0, t1 = r['follower'], r['paused'], r.get('released') or 0
     st = standing([s for s in r['held'] if s['t'] >= t0 + SETTLE], f)
-    arm('reached', r.get('entered_pid') == x.get('efsd_pid') and bool(st),
+    arm('reached', x['entered_pid'] == x.get('efsd_pid') and bool(st),
         'held pid %s, efsd pid %s on %s; leader sees node %d match standing while commit moves: %s'
-        % (r.get('entered_pid'), x.get('efsd_pid'), r['follower_host'], f, st or 'no group'))
+        % (x['entered_pid'], x.get('efsd_pid'), r['follower_host'], f, st or 'no group'))
     bad = [s for s in r['healthy'] if not ok_full(s['rc'], s['out'])]
     arm('healthy', len(r['healthy']) == 3 and not bad, 'bad=%d' % len(bad))
     arm('idle', not r['idle_bad'], 'bad polls=%d' % len(r['idle_bad']))
@@ -213,12 +204,12 @@ def selfcheck():
                 '    peer 2 next=8 match=%d inflight=0..0 ack_age=1 match_age=9 image=0\n' % (100 + i, match))
 
     r = {'healthy': [{'t': 0, 'rc': 0, 'out': ok}] * 3, 'idle_bad': [], 'follower': 3, 'follower_host': 'c',
-         'entered': 100.0, 'entered_pid': 7, 'released': 180.0,
+         'paused': 100.0, 'released': 180.0,
          'held': [{'t': 101.0 + i, 'rc': 1, 'out': held, 'raft': [raft(i, 7)]} for i in range(59)],
          'sparse': [{'t': 170, 'rc': 1, 'out': held}] * 4,
          'writes': [{'start': 101.0 + i, 'end': 101.5 + i, 'err': None} for i in range(30)],
          'return': {'t': 182, 'rc': 0, 'out': ok}, 'writer_stuck': False}
-    x = {'member_hosts': ['a', 'b', 'c'], 'client_host': 'd', 'proofs': ['ok rdma'] * 4, 'efsd_pid': 7,
+    x = {'member_hosts': ['a', 'b', 'c'], 'client_host': 'd', 'proofs': ['ok rdma'] * 4, 'efsd_pid': 7, 'entered_pid': 7,
          'log_stuck': 1, 'log_again': 1}
     import copy
 
@@ -230,7 +221,7 @@ def selfcheck():
         return {n: v for n, v, _ in judge(rr, xx)}
 
     assert set(res().values()) == {'PASS'}, res()
-    assert res(lambda rr: rr.update(entered=None))['reached'] == 'NOTRUN'
+    assert res(change_x={'entered_pid': 0})['reached'] == 'NOTRUN'
     assert res(lambda rr: rr['held'][20].update(rc=0, out=ok))['named'] == 'FAIL'
     assert res(lambda rr: rr['held'][1].update(rc=0, out=ok))['named'] == 'PASS'      # within the settle time
     assert res(lambda rr: rr.update(held=[dict(s, raft=[raft(i, 7 + i)]) for i, s in enumerate(rr['held'])]))['reached'] == 'FAIL'
@@ -255,20 +246,14 @@ def selfcheck():
 
     real_sleep = time.sleep
     mgmt, HELD, SETTLE = fake, 1, 0
-    def nap(s):
-        p = os.path.join(tmp, 'hold-c')
-        if os.path.exists(p) and open(p).read().startswith('PAUSE'):    # the member enters its hang
-            with open(p + '.entered', 'w') as fh:
-                fh.write('7\n')
-        real_sleep(min(s, 0.05))
-    time.sleep = nap
+    time.sleep = lambda s: real_sleep(min(s, 0.05))
     try:
         got = run({'mgmt': 'x', 'endpoints': ['10.0.0.%d:18200' % n for n in (1, 2, 3)], 'mount': tmp,
                    'hold_dir': tmp, 'dir': 'w', 'idle': 0.1,
                    'hosts': {'10.0.0.1': 'a', '10.0.0.2': 'b', '10.0.0.3': 'c'}})
     finally:
         time.sleep = real_sleep
-    assert got['follower_host'] == 'c' and got['entered_pid'] == 7 and got['held'] and got['return']['rc'] == 0, got
+    assert got['follower_host'] == 'c' and got['paused'] and got['held'] and got['return']['rc'] == 0, got
     assert got['writes'] and not any(w['err'] for w in got['writes']) and open(os.path.join(tmp, 'hold-c')).read() == ''
     print('selfcheck ok')
     return 0

@@ -1,5 +1,8 @@
 # K475: the take-over on distinct hosts with hardware RDMA (1.0.1 gate, part 9), prepared
 
+This is read as K475's own case, the drive that hangs. The same word is also used for 1.0.1 taking over 1.0's stores
+(`scripts/evidence/compat101/gate.sh 9`, [the compatibility page](compat-1.0-to-1.0.1-20261223.md)); this page is not that.
+
 **NOTRUN.** Script and judge only; no host was held or touched. Item: [K475](../k/K475.md). The user's word for running
 part 9 over RDMA is recorded in the gate table of [the freeze page](alpha-1.0.1-freeze-20261223.md).
 
@@ -34,14 +37,18 @@ substitute: it gives a member that is DOWN, which is another case.
 
 The hold goes to a member that leads no group. The poller runs in a screen on fstor007, so every time is one clock.
 
+**After the run** `/data1/14/m1` on the three members holds this run's cluster. The script stops it, sets the
+tracker's `build_commit` to its commit and removes standing's record of the last deploy, so `medium1 start` refuses
+until a new `deploy`.
+
 ## What counts as pass
 
 | arm | pass |
 | --- | --- |
-| reached | `.entered` holds the pid of that member's efsd, and in some group the leader's raft-status shows the member's match standing while commit moves. No `.entered`: **NOTRUN**, exit 3 |
+| reached | `.entered`, read on the member's host, holds the pid of its efsd, and in some group the leader's raft-status shows the member's match standing while commit moves. No `.entered`: **NOTRUN**, exit 3 |
 | distinct-hosts, rdma | three member hosts, the client on a fourth; "RDMA transport up" on the right device in all four logs since this start |
 | healthy, idle | status `OK` and `full` from every member; no other answer in 60 idle seconds |
-| named | from 4 s after `.entered`, every poll (one a second, 60 s, at least 30): exit 1, `DEGRADED (3 up`, `Not storing: node N` or `Silent member: node N`, never `Protection: full` |
+| named | from 4 s after `PAUSE` is written, every poll (one a second, 60 s, at least 30): exit 1, `DEGRADED (3 up`, `Not storing: node N` or `Silent member: node N`, never `Protection: full` |
 | named-sparse | four polls 5 s apart say the same |
 | writes | at least 20 files written and fsync()ed under the hold, no error on any file, the writer not stuck |
 | return | after release `OK` and `full`; the leader logged `stores nothing` at least once and `stores again` as often |
