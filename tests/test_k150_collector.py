@@ -6,7 +6,7 @@ a transport failure repeats on the bounded timer only, an idle edge never shorte
 delay never passes its maximum; nothing runs while an op is in flight; stop joins; the open-retry worker never
 calls the sweep. Event driven: each positive check waits on the stub sweep's condition variable, the negative
 windows are a few quiet windows long, so a loaded host can only make a negative check weaker, never fail it.
-TSan sees col_mu taken out of collect_idle_edge(); it does not see opid_mu taken out of collect_once()."""
+TSan goes red with col_mu taken out of collect_idle_edge() or opid_mu out of collect_once() (ASan does not)."""
 from pathlib import Path
 import os, re, shlex, subprocess, tempfile
 import sanitize_env
