@@ -728,7 +728,8 @@ check:
 # Everything any test needs, built in one parallel make before tests start
 # (scripts/make_test_summary.sh).
 .PHONY: test-bins
-test-bins: all $(TEST_SPECIAL_BINS) decoder-bins tests/test_apply_wait
+test-bins: all $(TEST_SPECIAL_BINS) decoder-bins tests/test_apply_wait tests/test_k506_wrap_len tests/test_k506_wrap_compact tests/test_k506_lastkey_fault \
+	tests/test_k507_apply_read tests/test_k507_apply_compact tests/test_k507_apply_time tests/test_k507_key_length
 
 # make test: the fast, CPU-bound unit suite for every edit (each command well
 # under a second; about a minute in all). Slow tests belong in test-long.
