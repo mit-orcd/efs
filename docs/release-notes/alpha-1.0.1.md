@@ -42,22 +42,20 @@ write whose `fsync()` had returned 0 was lost.
 Every mix is refused. If one server is still on 1.0, **new mounts fail at start**. A mount that asks an upgraded server
 first prints this; the address is the server to upgrade (here a test host):
 
-**[NOT RUN]** since K398 and K387 changed the code that prints these two lines; read them again on the final build.
-
 ```
-node 10.1.223.58:23603 refused protocol 27 (rc=-7)
+declaration: refused the server at 10.1.223.66:23603: it speaks protocol 26, this binary 27: upgrade the servers
+node 10.1.223.66:23603 refused protocol 27 (rc=-7)
 Cluster does not support client protocol 27: upgrade the daemons before this client
 ```
 
-By reading the code, 1.0.1 also prints `declaration: refused the server at ADDR: it speaks protocol 26, this binary 27:
-upgrade the servers` (not run). A mount that is given the old server's own address can be expected to print that line and
-then the "Could not discover" line (read from the source, not run).
+A mount that is given the old server's own address prints the first of these lines, one or more times, and then `Could not
+discover cluster from any bootstrap node`.
 
-`efs-mgmt status` shows that server `DOWN` and the cluster `DEGRADED`. An earlier build did not say that the version is old;
-by reading the code, 1.0.1 also prints the reason line above (not run).
+`efs-mgmt status` shows that server `DOWN` and the cluster `DEGRADED`. Before the table it prints the reason line above, one
+or more times, and then:
 
 ```
-efs: 10.1.223.58:23603 refused or did not answer the protocol 27 declaration (rc=-7)
+efs: 10.1.223.66:23603 refused or did not answer the protocol 27 declaration (rc=-7)
 ```
 
 The forgotten server itself prints `efsd started` and exits 0 from `server.sh`; its log repeats `Failed to rejoin via
@@ -81,7 +79,7 @@ handler: refused declaration of protocol 26 from ADDR; this daemon serves only a
 ```
 
 A released 1.0 mount cannot be changed to say why ([K523](../status/k/K523.md)). A 1.0.1 mount on 1.0 servers prints the same
-"Could not discover" line, and also says why: `declaration: refused … upgrade the servers` (read from the source, not run).
+"Could not discover" line, and before it says why: `declaration: refused … upgrade the servers`.
 
 ### Also know
 
