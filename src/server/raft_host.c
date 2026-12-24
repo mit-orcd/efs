@@ -4407,7 +4407,7 @@ static int host_apply(void *app, uint64_t index, uint64_t term,
                 (unsigned long long)index,cmd[0],g->group);
         rc=EFS_ERR_IO;
     } else if (host_fault_group_held(g->group)) {
-        rc=EFS_ERR_IO; /* test-only: this member's apply of the group lags; the same index is retried */
+        rc=EFS_ERR_BUSY; /* test-only: this member's apply of the group lags, the store is sound (K545 takes IO) */
     } else
 #endif
     rc = host_apply_dispatch(h, index, term, g->group, cmd, clen);
