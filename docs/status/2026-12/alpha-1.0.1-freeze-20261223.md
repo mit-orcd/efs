@@ -45,6 +45,7 @@ Alpha scope (user, Dec 19): the POSIX suites and the tests that qualify each fix
 | Part | What | Host | Minutes (earlier runs) |
 |---|---|---|---|
 | 1 | `make test-all`, group G | one | 30 or more; `make test-long` alone took longer on Dec 23 |
+| 1, again | `make test-all` once more on a processor without AVX-512, as in 1.0's gate: no file with processor-specific code of its own changed since 1.0, but every build uses `-march=native` and 79 files of src and include changed | fcstor004 or fcstor006 | 30 or more |
 | 1b | the fault-build tests, G part 2: `scripts/run_fault_gate.py`, 54 commands and one plain control ([test plan](../../testing/test-plan.md)); missing here until Dec 24 (wave 1943) | one with mounts | 10 (579 s on fcstor003, Dec 22) |
 | 1c | what part 1 cannot run on node9901 (strace, LeakSanitizer, a git checkout, RDMA hardware) | fstor007 | not measured |
 | 2 | AddressSanitizer list, 181 entries on devel Dec 24 (count grows with the fixes) | fcstor or fstor007 | 10 |
@@ -59,7 +60,8 @@ Alpha scope (user, Dec 19): the POSIX suites and the tests that qualify each fix
 | 10 | groups of the 1.0 gate that this plan left out without a decision (found by fable, wave 1944), by `scripts/candidate_run.py --groups`: a, the short groups of single rows, the H groups, IN PN RH RN ML LF SC E3 and what of SIT is not in part 6; b, OT over TCP and OR over RDMA; c, Q6 and Q9 on both transports | three or more | a about 80 without SIT, b 73 and 86, c 107 and 106 |
 
 - Part 10: the user's rule of Dec 19 (POSIX suites and the tests that qualify a fix, over TCP and RDMA) has a and b in the alpha set; c is added on fable's advice, since 1.0.1
-  changes join and member waits. Out: SIR (8 h), the soaks, decoder fuzzing, Hg, Hh. A page maps every group to its part before the first run.
+  changes join and member waits. Out: SIR (8 h), the soaks, decoder fuzzing, Hh (in 1.2), and Hg: one hour of load on one host with
+  a series of space readings (K17), an endurance run by the same rule, though 1.0's gate ran it. A page maps every group to its part before the first run.
 - Side by side on seven hosts the wall time is that of part 6, a bit over three hours. The parts do not depend on each other.
 - A red is compared with the same test on 1.0 or on the head before the fix, and named. Every NOTRUN has its reason; known now:
   `tsan_tsd_destructor` (the toolchain cannot show its case), `test_cluster_stop.py` (no cluster scripts), `test_rdma_memcheck.py` (no valgrind header),
