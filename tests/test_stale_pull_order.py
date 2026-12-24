@@ -25,6 +25,7 @@ The first control is built without the request number on the row (K560) and must
 K560: red before the request number was kept on the row (devel b2e704eded and v1.0.0-alpha, every "late truncate=0"
 arm). Not seen on a mount.
 """
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import platform
 import re
@@ -452,8 +453,11 @@ with tempfile.TemporaryDirectory(prefix='efs-stale-pull-') as tmp:
     print('control, fallback with no proof: %s' % ('OLD, as required' if r.returncode == 1 else
                                                   'FAIL rc=%d %s' % (r.returncode, r.stdout + r.stderr[-300:])))
     bad |= r.returncode != 1
-    for arm in ARMS:
-        r = subprocess.run(wrap() + [exe] + [str(x) for x in arm], capture_output=True, text=True, timeout=30)
+    # the arms mostly sleep on their holds and share nothing: run them side by side
+    with ThreadPoolExecutor(8) as pool:
+        ran = list(pool.map(lambda arm: subprocess.run(wrap() + [exe] + [str(x) for x in arm], capture_output=True,
+                                                       text=True, timeout=30), ARMS))
+    for arm, r in zip(ARMS, ran):
         print(r.stdout.strip() or '%s: no result' % (arm,))
         if r.returncode:
             bad = 1
