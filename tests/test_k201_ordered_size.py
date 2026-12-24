@@ -87,7 +87,7 @@ shape = '\n'.join(fn(n) for n in ('report_units_shape', 'report_units_published'
 product = '\n' + units + product + shape
 # The ends the cut reads are kept by the snapshot and by its landing, a statement inside dcache_put_now_budgeted.
 product = dcache_own.block(src) + product
-product += '\nstatic uint64_t g_dcache_seq;\n' + fn('dcache_since_reset') + '\n' + fn('dcache_seq_next') + '\n' + fn('dcache_body_first_put')
+product += '\nstatic uint64_t g_dcache_seq;\n' + fn('efs_client_seq_next') + '\n' + fn('dcache_since_reset') + '\n' + fn('dcache_seq_next') + '\n' + fn('dcache_body_first_put')
 a = src.rindex('\n        if (de', 0, src.index('de->object_gen = obj;\n'))  # with its guard against an older PUT
 product += ('\n#define dcache_index_set(slots, s) ((void)(s))\n'
             'static void landed_end(struct dcache_ent *de, uint64_t obj, uint64_t snap_seq, uint32_t snap_end)\n{\n'

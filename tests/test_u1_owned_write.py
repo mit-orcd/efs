@@ -38,6 +38,8 @@ def block(text, name):
 
 code = dcache_own.CREDIT + r'''
 #include "client_internal.h"
+extern uint64_t g_dcache_seq; /* K485 */
+uint64_t efs_client_seq_next(void){return __atomic_add_fetch(&g_dcache_seq,1,__ATOMIC_RELAXED);}
 static uint64_t g_puts_done;
 #include "efs/write_extent.h"
 #include "efs/writer_state.h"

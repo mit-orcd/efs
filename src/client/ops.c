@@ -197,14 +197,19 @@ void efs_client_table_unlock(void)
     pthread_mutex_unlock(&g_client.lock);
 }
 
+static uint64_t row_floor(efs_ino_t ino);
 int efs_client_set_chunk(struct efs_export *ex, efs_ino_t ino,
                          uint32_t chunk_index,
                          const efs_node_id_t fragment_nodes[EFS_NUM_FRAGMENTS],
                          const uint8_t checksums[EFS_NUM_FRAGMENTS][EFS_SUM_SIZE])
 {
     efs_dcache_yield_extra(ino, chunk_index);
-    return efs_export_set_chunk(ex, ino, chunk_index, fragment_nodes,
-                                checksums);
+    int had = efs_export_get_chunk(ex, ino, chunk_index, NULL) == EFS_OK;
+    int rc = efs_export_set_chunk(ex, ino, chunk_index, fragment_nodes,
+                                  checksums);
+    if (rc == EFS_OK && !had) /* K485: a new row starts at its bucket's last removal */
+        (void)efs_export_set_chunk_own(ex, ino, chunk_index, row_floor(ino), 0);
+    return rc;
 }
 
 int efs_client_ensure_meta_room(uint64_t extra_inodes, uint64_t extra_chunks)
@@ -276,8 +281,74 @@ static uint64_t map_snap_next(void)
     return __atomic_add_fetch(&g_map_snap, 1, __ATOMIC_RELAXED);
 }
 
+/* K485: the last removal of a chunk row, per inode bucket. A reply asked before it may name what the row no longer
+ * did, so it creates no row. Under idx_mu. */
+#define ROW_FLOORS 1024
+static uint64_t g_row_floor[ROW_FLOORS];
+
+static uint64_t row_floor(efs_ino_t ino)
+{
+    return g_row_floor[ino % ROW_FLOORS];
+}
+
+static void row_floor_raise_at(efs_ino_t ino, uint64_t seq)
+{
+    if (g_row_floor[ino % ROW_FLOORS] < seq)
+        g_row_floor[ino % ROW_FLOORS] = seq;
+}
+
+void efs_client_row_floor_raise(efs_ino_t ino)
+{
+    row_floor_raise_at(ino, efs_client_seq_next());
+}
+
+void efs_client_row_floor_raise_all(void)
+{
+    uint64_t seq = efs_client_seq_next();
+    for (efs_ino_t i = 0; i < ROW_FLOORS; i++)
+        row_floor_raise_at(i, seq);
+}
+
+/* K485: this mount committed the chunk. Replies asked before now are older than that, and the next reader pulls. */
+void efs_client_row_committed(efs_ino_t ino, uint32_t ci)
+{
+    pthread_mutex_lock(&g_client.idx_mu);
+    if (efs_export_set_chunk_own(&g_client.export, ino, ci, efs_client_seq_next(), 1) != EFS_OK)
+        efs_client_row_floor_raise(ino);
+    pthread_mutex_unlock(&g_client.idx_mu);
+}
+
+struct pull_absent {
+    uint8_t *bits;
+    uint32_t base;
+    uint32_t end;
+    /* K485: a reply not installed is kept here for this caller, chunks [rbase, rend) */
+    struct efs_chunk_entry *refused;
+    uint32_t rbase, rend;
+    uint64_t hits;
+};
+
+/* The row a reply's record would install. */
+static void chunk_rec_entry(struct efs_chunk_entry *ce, const struct efs_chunk_rec *r)
+{
+    memset(ce, 0, sizeof(*ce));
+    ce->ino = r->ino;
+    ce->chunk_index = r->chunk_index;
+    ce->generation = r->chunk_generation ? r->chunk_generation : r->base_gen;
+    memcpy(ce->fragment_nodes, r->nodes, sizeof(ce->fragment_nodes));
+    memcpy(ce->checksums, r->checksums, sizeof(ce->checksums));
+    ce->ndelta = r->delta_base_n;
+    ce->delta_seq = r->delta_base_seq;
+    memcpy(ce->deltas, r->deltas, ce->ndelta * sizeof(ce->deltas[0]));
+    ce->read_view = r->read_view;
+    if (r->publish_flags & EFS_CHUNK_REC_F_PACKED)
+        (void)efs_pack_ref_decode(r->packed_ref, sizeof(r->packed_ref), &ce->packed);
+}
+
+/* asked: the request's efs_client_seq_next(), taken before it was sent. */
 static uint64_t apply_chunk_recs(efs_ino_t lock_ino, const struct efs_chunk_rec *recs,
-                                 uint32_t n)
+                                 uint32_t n, uint64_t asked, struct pull_absent *ab,
+                                 int *norow)
 {
     uint64_t snap = map_snap_next();
 
@@ -285,9 +356,18 @@ static uint64_t apply_chunk_recs(efs_ino_t lock_ino, const struct efs_chunk_rec 
     pthread_mutex_lock(&g_client.idx_mu);
     for (uint32_t i = 0; i < n; i++) {
         struct efs_chunk_entry old;
-        int same = efs_export_get_chunk(&g_client.export, recs[i].ino,
-                                        recs[i].chunk_index, &old) == EFS_OK &&
-                   chunk_rec_same_read(&old, &recs[i]);
+        int have = efs_export_get_chunk(&g_client.export, recs[i].ino, recs[i].chunk_index, &old) == EFS_OK;
+        uint64_t floor = row_floor(recs[i].ino);
+        if (asked < (have ? old.own_seq : floor)) {
+            if (ab && ab->refused && recs[i].chunk_index >= ab->rbase && recs[i].chunk_index < ab->rend) {
+                chunk_rec_entry(&ab->refused[recs[i].chunk_index - ab->rbase], &recs[i]);
+                ab->hits |= 1ull << (recs[i].chunk_index - ab->rbase);
+            }
+            if (!have)
+                *norow = 1; /* no row for it: the range is not fresh */
+            continue;
+        }
+        int same = have && chunk_rec_same_read(&old, &recs[i]);
         (void)efs_client_set_chunk(&g_client.export, recs[i].ino,
                                    recs[i].chunk_index, recs[i].nodes,
                                    recs[i].checksums);
@@ -318,6 +398,8 @@ static uint64_t apply_chunk_recs(efs_ino_t lock_ino, const struct efs_chunk_rec 
         }
         (void)efs_export_set_chunk_snap(&g_client.export, recs[i].ino,
                                         recs[i].chunk_index, snap);
+        (void)efs_export_set_chunk_own(&g_client.export, recs[i].ino, recs[i].chunk_index,
+                                       have ? 0 : floor, 0);
         if (!same)
             efs_rdcache_invalidate(recs[i].ino, recs[i].chunk_index);
         efs_client_stage_touch(recs[i].ino);
@@ -621,7 +703,7 @@ static void map_snapshot(efs_ino_t ino, uint32_t lo, uint32_t hi, uint64_t *keys
  * publish that installed a newer entry in between keeps it. */
 static void map_drop_absent(efs_ino_t ino, uint32_t lo, uint32_t hi,
                             const struct efs_chunk_rec *recs, uint32_t n,
-                            uint32_t asked, const uint64_t *before)
+                            uint32_t asked, const uint64_t *before, uint64_t seq)
 {
     uint32_t covered = n < asked ? hi : recs[n - 1].chunk_index + 1, r = 0;
     for (uint32_t ci = lo; ci < covered && ci < hi; ci++) {
@@ -638,20 +720,16 @@ static void map_drop_absent(efs_ino_t ino, uint32_t lo, uint32_t hi,
          * the entry to replay it (it read a dropped entry as truncated). */
         if (efs_export_get_chunk(&g_client.export, ino, ci, &ce) == 0 &&
             efs_chunk_read_key(&ce) == before[ci - lo] &&
-            !efs_client_putid_owns(ino, ci, ce.generation))
-            dropped = efs_export_drop_chunk(&g_client.export, ino, ci);
+            ce.own_seq < seq && /* K485: not committed since this reply was asked */
+            !efs_client_putid_owns(ino, ci, ce.generation) &&
+            (dropped = efs_export_drop_chunk(&g_client.export, ino, ci)))
+            row_floor_raise_at(ino, seq); /* at this reply's number: its other records stay good */
         pthread_mutex_unlock(&g_client.idx_mu);
         efs_client_unlock_dir(ino);
         if (dropped)
             efs_rdcache_invalidate(ino, ci);
     }
 }
-
-struct pull_absent {
-    uint8_t *bits;
-    uint32_t base;
-    uint32_t end;
-};
 
 static void pull_absent_mark(struct pull_absent *ab, uint32_t lo, uint32_t hi)
 {
@@ -780,7 +858,15 @@ int efs_client_map_fresh(efs_ino_t ino, uint32_t ci0, uint32_t ci1)
         if (!ok)
             return 0;
     }
-    return 1;
+    /* K485: a row this mount committed to is not fresh, however new its stamp. */
+    int ok = 1;
+    pthread_mutex_lock(&g_client.idx_mu);
+    for (uint32_t ci = ci0; ci < ci1 && ok; ci++) {
+        struct efs_chunk_entry ce;
+        ok = efs_export_get_chunk(&g_client.export, ino, ci, &ce) != EFS_OK || !ce.pull_first;
+    }
+    pthread_mutex_unlock(&g_client.idx_mu);
+    return ok;
 }
 
 /* K187: when a file's size was last asked of its server, kept as a mapping of a chunk no file has: tagged by inode,
@@ -799,12 +885,14 @@ static int pull_chunks_range(efs_ino_t ino, uint32_t start_ci, uint32_t end_ci,
     if (!ino || start_ci >= end_ci)
         return EFS_OK;
     uint32_t start = start_ci;
+    uint64_t give_up = 0;
+    int refused = 0;
     while (start < end_ci) {
         uint32_t group_end = pull_group_end(start, end_ci);
         uint32_t cur = start;
         while (cur < group_end) {
             if (efs_client_rpc_past_deadline())
-                return EFS_ERR_BUSY;
+                return give_up ? EFS_ERR_NET : EFS_ERR_BUSY; /* K485: a run of refusals is EIO, read() has no EBUSY */
             struct efs_chunk_rec recs[EFS_GETCHUNKS_MAX];
             uint64_t before[EFS_CHUNK_GROUP_SIZE];
             uint32_t n = group_end - cur, asked;
@@ -814,11 +902,12 @@ static int pull_chunks_range(efs_ino_t ino, uint32_t start_ci, uint32_t end_ci,
             map_snapshot(ino, cur, group_end, before);
             struct efs_map_tag tag;
             efs_client_read_tag(ino, &tag); /* K263: taken before the request leaves */
+            uint64_t seq = efs_client_seq_next(); /* K485: this too */
             int grc = efs_client_rpc_getchunks(g_client.export_id, ino, cur,
                                                recs, &n);
             if (grc != EFS_OK)
                 return grc;
-            map_drop_absent(ino, cur, group_end, recs, n, asked, before);
+            map_drop_absent(ino, cur, group_end, recs, n, asked, before, seq);
             if (n == 0) {
                 pull_absent_mark(ab, cur, group_end);
                 break;
@@ -835,7 +924,20 @@ static int pull_chunks_range(efs_ino_t ino, uint32_t start_ci, uint32_t end_ci,
             for (uint32_t i = 0; i < n; ++i)
                 if (chunk_rec_valid(&recs[i]) != EFS_OK)
                     return EFS_ERR_PROTO;
-            efs_client_read_tagged(&tag, apply_chunk_recs(ino, recs, n));
+            int norow = 0;
+            efs_client_read_tagged(&tag, apply_chunk_recs(ino, recs, n, seq, ab, &norow));
+            if (norow && !(ab && ab->refused)) {
+                /* K485: nobody keeps this reply: ask again, past the removal. Ends EIO at the thread's deadline (above)
+                 * or one D64 budget after the first of a run of refusals; a refusal renews neither. */
+                uint64_t now = map_fresh_now_us();
+                if (!give_up)
+                    give_up = now + EFS_IO_TIMEOUT_MS * 1000ull;
+                else if (now >= give_up)
+                    return EFS_ERR_NET;
+                continue;
+            }
+            give_up = 0;
+            refused |= norow;
             uint32_t next = recs[n - 1].chunk_index + 1;
             if (next <= cur)
                 break;
@@ -847,8 +949,48 @@ static int pull_chunks_range(efs_ino_t ino, uint32_t start_ci, uint32_t end_ci,
         }
         start = group_end;
     }
-    map_fresh_mark(ino, start_ci, end_ci, pulled_us);
+    if (!refused)
+        map_fresh_mark(ino, start_ci, end_ci, pulled_us);
     return EFS_OK;
+}
+
+/* K485: the reader's own pull: a record that creates no row goes to mine[ci - base], bit ci - base of *hits. */
+int efs_client_pull_chunks_range_mine(efs_ino_t ino, uint32_t start_ci, uint32_t end_ci, uint32_t base,
+                                      uint32_t count, struct efs_chunk_entry *mine, uint64_t *hits)
+{
+    struct pull_absent ab = {.refused = mine, .rbase = base, .rend = base + (count < 64 ? count : 64)};
+    int rc = pull_chunks_range(ino, start_ci, end_ci, &ab);
+    *hits = ab.hits;
+    return rc;
+}
+
+/* K485: a row this mount committed to since it was asked for is not the chunk: pull it once. 0: the table's row will
+ * do; 1: the reply was not installed, *mine is it, for this caller only; 2: this reply says there is no row;
+ * negative: the pull failed, and the old row is not used. */
+int efs_client_row_refresh(efs_ino_t ino, uint32_t ci, struct efs_chunk_entry *mine)
+{
+    struct efs_chunk_entry ce;
+    pthread_mutex_lock(&g_client.idx_mu);
+    int due = efs_export_get_chunk(&g_client.export, ino, ci, &ce) == EFS_OK && ce.pull_first;
+    pthread_mutex_unlock(&g_client.idx_mu);
+    if (!due)
+        return 0;
+    uint8_t absent = 0;
+    struct pull_absent ab = {.bits = &absent, .base = ci, .end = ci + 1,
+                             .refused = mine, .rbase = ci, .rend = ci + 1};
+    int rc = pull_chunks_range(ino, ci, ci + 1, &ab);
+    if (rc == EFS_ERR_NOT_FOUND)
+        return 0; /* unlinked and open: this mount's rows are all there is */
+    if (rc != EFS_OK)
+        return rc;
+    if (ab.hits)
+        return 1;
+    if (!(absent & 1u))
+        return 0;
+    pthread_mutex_lock(&g_client.idx_mu);
+    due = efs_export_get_chunk(&g_client.export, ino, ci, &ce) == EFS_OK && ce.pull_first;
+    pthread_mutex_unlock(&g_client.idx_mu);
+    return due ? 2 : 0;
 }
 
 uint64_t efs_client_map_clock(void)
@@ -972,14 +1114,17 @@ int efs_client_map_snapshot_same(efs_ino_t ino, uint32_t ci0, uint32_t ci1,
  * pull and stamp exactly those chunks fresh as of `pulled_us`, so the
  * first read does not ask the same owner for the same mapping again. */
 void efs_client_map_install(efs_ino_t ino, const struct efs_chunk_rec *recs,
-                            uint32_t n, uint64_t pulled_us)
+                            uint32_t n, uint64_t pulled_us, uint64_t asked)
 {
     if (!ino || !recs || !n)
         return;
     for (uint32_t i = 0; i < n; ++i)
         if (chunk_rec_valid(&recs[i]) != EFS_OK)
             return;
-    apply_chunk_recs(ino, recs, n);
+    int norow = 0;
+    apply_chunk_recs(ino, recs, n, asked, NULL, &norow);
+    if (norow)
+        return;
     for (uint32_t i = 0; i < n; ++i)
         map_fresh_mark(ino, recs[i].chunk_index, recs[i].chunk_index + 1, pulled_us);
 }
@@ -2098,7 +2243,10 @@ static int resize_file(efs_ino_t ino, uint64_t size, int grow_only)
          * and cached image predate the mask and must be pulled again. */
         drop = cs ? (uint32_t)(size / cs) : 0;
         old_nci = cs ? (uint32_t)((old_size + cs - 1) / cs) : 0;
+        uint64_t left = efs_export_chunk_rows_left();
         efs_export_drop_chunks_from(&g_client.export, ino, drop);
+        if (efs_export_chunk_rows_left() != left)
+            efs_client_row_floor_raise(ino); /* K485 */
     }
     efs_client_map_opened(ino); /* K185: chunks below the cut may predate a peer's rewrite */
     struct efs_inode held;
@@ -2237,8 +2385,9 @@ int efs_client_rename_at(efs_ino_t ino, efs_ino_t old_parent, const char *old_na
         efs_export_upsert_namespace(&g_client.export, &out);
     }
     if (efs_mode_is_dir(out.mode) &&
-        (old_parent != new_parent || strcmp(old_name, new_name) != 0))
-        efs_export_forget_name(&g_client.export, old_parent, old_name, ino);
+        (old_parent != new_parent || strcmp(old_name, new_name) != 0)) {
+        efs_export_forget_name(&g_client.export, old_parent, old_name, ino); /* keeps chunk rows: no floor */
+    }
     efs_client_stage_touch(ino);
     /* No dirty mark: the server committed the rename, so the mirror owes no
      * REPORT, and a mark with no data would answer this mount's old size and

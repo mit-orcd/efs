@@ -558,6 +558,8 @@ test-wb-runtime:
 	python3 tests/test_k474_nomem_unit.py
 	python3 tests/test_k474_bound_unit.py
 	python3 tests/test_k485_unreported_base.py
+	python3 tests/test_k485_late_row.py
+	python3 tests/test_k485_errno.py
 	python3 tests/test_k500_base_label.py
 	python3 tests/test_k508_discard_putback.py
 	python3 tests/test_k508_putback_sites.py

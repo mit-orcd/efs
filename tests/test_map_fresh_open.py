@@ -15,6 +15,8 @@ code=r'''
 static uint64_t now_us=1000000;
 static __attribute__((unused)) void efs_setting_u64(const char *n,unsigned long long v){(void)n;(void)v;}
 static uint64_t map_fresh_now_us(void);
+struct efs_client g_client;static int due_ci=-1; /* K485 */
+int efs_export_get_chunk(struct efs_export *e,efs_ino_t i,uint32_t c,struct efs_chunk_entry *ce){(void)e;(void)i;ce->pull_first=(int)c==due_ci;return EFS_OK;}
 '''+block+r'''
 static uint32_t data_chunk_size(void){return 131072;}
 static unsigned invalidates,drops;
@@ -26,6 +28,7 @@ int main(void) {
  (void)map_fresh_now_us_real;
  map_fresh_mark(5,0,4,now_us);
  now_us+=150000;assert(efs_client_map_fresh(5,0,4));
+ due_ci=2;assert(!efs_client_map_fresh(5,0,4)&&efs_client_map_fresh(5,0,2));due_ci=-1; /* K485 */
  assert(!efs_client_map_fresh(5,0,5));      /* ci 4 never pulled */
  assert(!efs_client_map_fresh(6,0,1));      /* other inode */
  now_us+=60000;assert(!efs_client_map_fresh(5,0,1)); /* past 200 ms */

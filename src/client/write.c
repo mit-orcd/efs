@@ -6846,6 +6846,11 @@ static struct dcache_ent *dcache_find_meta(uint32_t s, efs_ino_t ino, uint32_t c
  * 8/40 files NUL tail, warm read fine, Sep 20). */
 static uint64_t g_dcache_seq;
 
+uint64_t efs_client_seq_next(void)
+{
+    return __atomic_add_fetch(&g_dcache_seq, 1, __ATOMIC_RELAXED);
+}
+
 /* K501: nothing of an earlier snapshot is still to be answered, so `since` begins at the next one. */
 static void dcache_since_reset(struct dcache_ent *e)
 {
@@ -6855,7 +6860,7 @@ static void dcache_since_reset(struct dcache_ent *e)
 
 static uint64_t dcache_seq_next(struct dcache_ent *e)
 {
-    uint64_t s = __atomic_add_fetch(&g_dcache_seq, 1, __ATOMIC_RELAXED);
+    uint64_t s = efs_client_seq_next();
 
     dcache_since_reset(e);
     e->snap_seq = s;
@@ -7871,6 +7876,41 @@ int efs_dcache_copy_unpub(efs_ino_t ino, uint32_t ci, uint32_t off,
     }
     pthread_mutex_unlock(mu);
     return -1;
+}
+
+/* K485: the bytes of len, then their bitmap. *aside NULL: none are unpublished here. */
+int efs_dcache_own_aside(efs_ino_t ino, uint32_t ci, uint32_t len, uint8_t **aside)
+{
+    uint32_t s = dcache_slot(ino, ci);
+    int rc = EFS_OK;
+
+    *aside = NULL;
+    pthread_mutex_lock(dcache_mu(s));
+    struct dcache_ent *e = dcache_find(s, ino, ci);
+    if (e && !e->writer && e->data && e->own && dcache_unpublished(e)) {
+        uint8_t *a = calloc(1, (size_t)len + DCACHE_OWN_BYTES);
+        if (!a) {
+            rc = EFS_ERR_NOMEM;
+        } else {
+            uint32_t from, n, end = len < e->len ? len : e->len;
+            for (uint32_t pos = 0; dcache_run(e->own, end, pos, &from, &n); pos = from + n)
+                memcpy(a + from, e->data + from, n);
+            memcpy(a + len, e->own, DCACHE_OWN_BYTES);
+            *aside = a;
+        }
+    }
+    pthread_mutex_unlock(dcache_mu(s));
+    return rc;
+}
+
+void efs_dcache_aside_paint(const uint8_t *aside, uint8_t *dst, uint32_t len)
+{
+    uint32_t from, n;
+
+    if (!aside)
+        return;
+    for (uint32_t pos = 0; dcache_run((const uint64_t *)(aside + len), len, pos, &from, &n); pos = from + n)
+        memcpy(dst + from, aside + from, n);
 }
 
 /* dst holds the freshly decoded published chunk (or zeros when there is no
@@ -12082,6 +12122,8 @@ static int dcache_note_committed(efs_ino_t ino, uint32_t ci, uint64_t gen,
 
     if (!ino)
         return 0;
+    /* K485: before the body can go. With or without an entry here: the row is what a read uses next. */
+    efs_client_row_committed(ino, ci);
     dcache_ensure();
     s = dcache_slot(ino, ci);
     pthread_mutex_lock(dcache_mu(s));

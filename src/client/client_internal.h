@@ -1249,8 +1249,19 @@ void efs_client_read_tagged(const struct efs_map_tag *tag, uint64_t snap);
 void efs_client_map_held(efs_ino_t ino, uint32_t ci0, uint32_t ci1, uint64_t us);
 uint64_t efs_client_map_open_stamp(efs_ino_t ino);
 uint64_t efs_client_map_clock(void);
+/* K485: one rising number for row requests, commits and removals. */
+uint64_t efs_client_seq_next(void);
+void efs_client_row_floor_raise(efs_ino_t ino); /* idx_mu held */
+void efs_client_row_floor_raise_all(void);      /* idx_mu held */
+void efs_client_row_committed(efs_ino_t ino, uint32_t ci);
+int efs_client_row_refresh(efs_ino_t ino, uint32_t ci, struct efs_chunk_entry *mine);
+int efs_client_pull_chunks_range_mine(efs_ino_t ino, uint32_t start_ci, uint32_t end_ci, uint32_t base,
+                                      uint32_t count, struct efs_chunk_entry *mine, uint64_t *hits);
+/* K485: this mount's unpublished bytes of a chunk, set aside before a read looks at its row, and laid over after. */
+int efs_dcache_own_aside(efs_ino_t ino, uint32_t ci, uint32_t len, uint8_t **aside);
+void efs_dcache_aside_paint(const uint8_t *aside, uint8_t *dst, uint32_t len);
 void efs_client_map_install(efs_ino_t ino, const struct efs_chunk_rec *recs,
-                            uint32_t n, uint64_t pulled_us);
+                            uint32_t n, uint64_t pulled_us, uint64_t asked);
 void efs_client_prefetch_open(efs_ino_t ino, uint64_t size);
 /* W77 (I24, observation): make [ci0, ci1) (at most EFS_PUB_UNIT_MAX
  * chunks) one server snapshot in the local map and return each chunk's
