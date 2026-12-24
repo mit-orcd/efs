@@ -10,7 +10,7 @@ case $L in a) H=fcstor005; A=performance; M=40;; b) H=fstor007; A=performance; M
     *) gate_fail "unknown part letter $L";; esac
 body() {
     local tbl=$T/scripts/evidence/gate101/part7-rows.tsv src=$HOME/orcd/scratch/efs/efs-src.git bad=0 skip=0
-    local row status where cmd line part tree mins rest dir ld rc why j full
+    local row status where cmd line part tree mins rest dir ld rc why j full checked=" "
     mk() {  # mk DIR COMMIT MAKE-ARGS...: a tree of its own, built unless there are no arguments
         local d=$1 c=$2; shift 2
         mkdir -p $d && git -C $src archive $c | tar -x -C $d || return 1
@@ -27,6 +27,16 @@ body() {
             copy)  dir=$D/copy-$line; mk $dir $full;;
         esac && { [ $tree != base ] || [ -x $D/base/tests/faults/efsd ] || mk $D/base d6c2a095ec2a all tests/faults/efsd; } \
             || { echo "LINE $line failed: build (see $dir.build.log)"; bad=1; continue; }
+        # what a line of this tree starts, checked once per tree; a mismatch stops the part
+        case "$checked" in *" $tree "*) ;; *)
+            case $tree in
+                plain|base) gate_hooks plain $dir/efs-fuse $dir/efsd && gate_hooks faults $dir/tests/faults/efsd || return 1
+                    [ $tree != base ] || gate_hooks faults $D/base/tests/faults/efsd || return 1;;
+                fault) gate_hooks faults $dir/efs-fuse $dir/efsd $dir/tests/faults/efsd || return 1;;
+            esac
+            [ $tree = copy ] || checked="$checked$tree ";;
+        esac
+        [ $tree != copy ] || echo "HOOKS not checked for $line: its command builds its own tree"
         ld=$STORE/$line; mkdir -p $ld/t
         cmd=${cmd//\{SRC\}/$dir}; cmd=${cmd//\{BASE\}/$D\/base}; cmd=${cmd//\{D\}/$ld}
         cmd=${cmd//\{C\}/$full}; cmd=${cmd//\{RUNID\}/$RUNID}
