@@ -2,7 +2,8 @@
 """K395, the shape of run r12: every client place of a member carries an upload that is refused after 400 ms and sent
 again 50 ms later, and a leader dials. One efsd built with a cap of 128 (tests/faults/efsd-cap128); no mount.
 
-The dial declares as a member and sends one Raft frame, which the daemon hands to its host's inbox before it answers.
+The dial declares as a member and sends one Raft frame and waits for the transport reply. The frame is empty, which
+the host refuses before its inbox: this shows the accept path and a free handler, not the inbox.
 Red without the member allowance: every dial is closed. Green: each of 20 dials is answered inside 1 s while the 128
 connections stay busy. Needs EFS_STORE_ROOT. Run: python3 tests/test_k395_busy_uploads.py"""
 import os, socket, struct, subprocess, sys, tempfile, threading, time
