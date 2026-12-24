@@ -46,8 +46,8 @@ Alpha scope (user, Dec 19): the POSIX suites and the tests that qualify each fix
 | Part | What | Host | Minutes (earlier runs) |
 |---|---|---|---|
 | 1 | `make test-all`, group G | one | 30 or more; `make test-long` alone took longer on Dec 23 |
-| 2 | AddressSanitizer list, 159 entries (count grows with the fixes) | fcstor or fstor007 | 10 |
-| 3 | ThreadSanitizer list, 151 entries | x86 ORCD host | 15 |
+| 2 | AddressSanitizer list, 178 entries (count grows with the fixes) | fcstor or fstor007 | 10 |
+| 3 | ThreadSanitizer list, 171 entries | x86 ORCD host | 15 |
 | 4 | POSIX suites, three members, TCP (Q3T) | one | 79 |
 | 5 | POSIX suites over RDMA (Q3R), once (fable, Dec 23), because 1.0.1 changes the client's waits | hardware RDMA | 78 |
 | 6 | Member cells: frozen (also with truncate()), stalled, one killed; K22, K108, K109, K111, K113 (SIT) | one | 189, the longest |
@@ -66,3 +66,25 @@ Alpha scope (user, Dec 19): the POSIX suites and the tests that qualify each fix
 - `tests/test_posix_phase_trace.py` failed once in a parallel run on the Mac and the failing line was not kept; it then passed 27 of 27 there and 3 of 3 on fcstor006. If it shows again, keep the line and open a row.
 - With `GATE_RELEASE` set, no part starts while a row of `scripts/evidence/gate101/part7-rows.tsv` names a commit that is not in the release head.
 - Then the notes, the tag and the push, each on the user's word.
+
+## Host plan for the gate (tracker facts, Dec 24 evening)
+
+Holds on the tracker at that time: fcstor012 and fstor007 (E0), fcstor003, fcstor006 and fcstor007 (D10), fcstor003 (w159), fcstor005 (K408).
+Free on ORCD: fcstor004, fcstor008, fcstor009, fcstor010, fcstor011, fcstor013, fcstor014, fcstor015, node9900, node9901.
+The user's rule (Dec 21): ORCD hosts only until Jan 10, 2027, and the Mac VMs when started. The tracker decides; check again before each checkout.
+
+Seven parts run at once, one host each:
+
+| Part | Host (free today) | Why |
+|---|---|---|
+| 1 `make test-all` | fcstor013 | one build and unit host |
+| 2 ASan list | fcstor010 | sanitizer build, x86 |
+| 3 TSan list | fcstor011 | x86 ORCD host with libtsan |
+| 4 Q3T (TCP) | fcstor008 | three members on one host |
+| 5 Q3R (RDMA) | node9900 | hardware RDMA (mlx5_2) |
+| 6 member cells | fcstor009 | three members on one host, slots 02 to 13 |
+| 8 refusals | fcstor014 | one cluster per pairing |
+
+Part 7 (two hosts) and part 9 (four hosts, RDMA) start when the first hosts finish, on fcstor004, fcstor015 and node9901. K508's cell runs again on the release head, on the VM efs4, once it is up.
+
+Not done in this section: the scripts of parts 1 to 6 are not yet parameterized for commit, host and TMPDIR (their current forms take the host from the file), and no trial run of the short parts has happened on this head. Each part's script is still to be run once before the real gate.
