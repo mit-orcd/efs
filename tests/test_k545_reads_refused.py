@@ -22,7 +22,7 @@ C = r'''
 #include "efs/common.h"
 #define HOST_NGROUPS 2
 struct efs_raft { int failed; };
-struct host_group { struct efs_raft *r; int hosted; };
+struct host_group { struct efs_raft *r; int hosted, damaged_row; };
 struct efs_raft_host { struct host_group g[HOST_NGROUPS]; int rp; void *kv; };
 struct efs_opid_reply { int rc; uint64_t ino; int64_t extra; };
 struct efs_meta_row { int unused; };

@@ -6681,11 +6681,12 @@ static void read_prof_tick(void)
     efs_telemetry_log(0, "%s\n", line);
 }
 
-/* K545: the groups share one KV store, so one failed apply makes every read here suspect. */
+/* K545: the groups share one KV store, so one failed apply or damaged row makes every read and verdict here suspect. */
 static int host_store_failed(const struct efs_raft_host *h)
 {
     for (int i = 0; i < HOST_NGROUPS; i++)
-        if (h->g[i].hosted && h->g[i].r && efs_raft_apply_failed(h->g[i].r))
+        if (h->g[i].hosted && ((h->g[i].r && efs_raft_apply_failed(h->g[i].r)) ||
+                               __atomic_load_n(&h->g[i].damaged_row, __ATOMIC_ACQUIRE)))
             return 1;
     return 0;
 }
@@ -20540,6 +20541,11 @@ int server_raft_host_gc_running(void)
 {
     struct efs_raft_host *h = g_host;
     return h && __atomic_load_n(&h->running, __ATOMIC_ACQUIRE) && __atomic_load_n(&h->gc_running, __ATOMIC_ACQUIRE);
+}
+int server_raft_host_store_failed(void)
+{
+    struct efs_raft_host *h = g_host;
+    return h && __atomic_load_n(&h->running, __ATOMIC_ACQUIRE) && host_store_failed(h);
 }
 struct efs_kv *server_raft_host_kv(void)
 {
