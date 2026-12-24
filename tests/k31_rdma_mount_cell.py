@@ -21,6 +21,11 @@ The qualification suite supplies --rdma-dev to require active hardware and
 two live, daemonized mounts configured for strict RDMA. Hardware port
 counters must account for at least the payload size during the write/fsync
 and the read through the peer mount. Exit 77 is NOTRUN.
+
+--one-host says the members run on the mounts' host. The HCA then counts
+their traffic in port_rcv_data only (port_xmit_data does not move), so the
+write is proven by port_rcv_data too and the port_xmit_data check is NOTRUN.
+The counters are port-wide: other RDMA traffic on the host adds to them.
 """
 import argparse
 import hashlib
@@ -131,6 +136,7 @@ def main():
     parser.add_argument('peer_mount', nargs='?')
     parser.add_argument('--run-tag', default='k31')
     parser.add_argument('--rdma-dev')
+    parser.add_argument('--one-host', action='store_true')
     args = parser.parse_args()
     mnt, mnt2 = args.mount, args.peer_mount
     clients = {}
@@ -167,7 +173,8 @@ def main():
     seed = hashlib.sha256(name.encode()).digest()
     data = (seed * (SIZE // len(seed) + 1))[:SIZE]
     path = os.path.join(d, 'payload.bin')
-    tx_before = measure_port_data(ports, 'port_xmit_data') if ports else {}
+    write_counter = 'port_rcv_data' if args.one_host else 'port_xmit_data'
+    tx_before = measure_port_data(ports, write_counter) if ports else {}
     try:
         fd = os.open(path, os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o644)
     except OSError as e:
@@ -186,7 +193,7 @@ def main():
     finally:
         os.close(fd)
 
-    tx_delta = measure_port_data(ports, 'port_xmit_data', tx_before) if ports else {}
+    tx_delta = measure_port_data(ports, write_counter, tx_before) if ports else {}
     digest = hashlib.sha256(data).hexdigest()
     readers = [('mount1', mnt)] + ([('mount2', mnt2)] if mnt2 else [])
     seen = {}
@@ -213,8 +220,12 @@ def main():
         if rdma_mounts(args.rdma_dev, (mnt, mnt2)) != clients:
             fail('verify original RDMA clients still serving', None, clients=clients)
         proof = dict(rdma_dev=args.rdma_dev, daemon_pids=clients,
-                     rdma_write_xmit_delta_bytes=tx_delta,
                      rdma_peer_read_rcv_delta_bytes=rx_delta)
+        if args.one_host:
+            proof.update(rdma_write_rcv_delta_bytes=tx_delta,
+                         port_xmit_data='NOTRUN: members on the mounts\' host, the port does not count it')
+        else:
+            proof.update(rdma_write_xmit_delta_bytes=tx_delta)
     result('PASS', dir=d, bytes=SIZE, sha256=digest, readback=seen, **proof)
 
 

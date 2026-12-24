@@ -117,6 +117,10 @@ for every part not repeated. A red at a cluster start, a port or a node id with 
   - `k13-tickets`: `tests/live/k13_ticket_cluster.py` sets `EFS_TRANSPORT=tcp` for its own three members;
   - `fragment-integrity`: `tests/live/fragment_integrity.py` has no RDMA mode; RDMA reads go through the same checked GET in `e1-manifest`;
   - `d5-expiry`: `tests/posix/posix_expiry.py` sets `EFS_TRANSPORT=tcp` for its own four members.
+- Part 5's members and mounts share one host. The HCA then counts their traffic in `port_rcv_data` only, so
+  `k31-rdma-mount` proves the write and the read by that counter (1 MiB or more each) and says `port_xmit_data check
+  NOTRUN`. Measured on node9901: 1.96 MB and 1.24 MB with RDMA, under 0.4 MB with TCP mounts. The counter is port-wide,
+  so another tenant's RDMA traffic adds to it. With members on other hosts the cell checks `port_xmit_data` as before.
 - Part 5's `--small` run, before this check, did not show its transport.
 - Each needs its host alone: beside any other `efsd` or `make` of this user the soak step is NOTRUN, and the part fails.
   So not fstor007 while the shared test cluster is on it.
