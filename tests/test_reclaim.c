@@ -237,6 +237,7 @@ static void run(const char *name,void (*fn)(void),int expect_crash)
     printf("  %s: ok\n",name);
 }
 /* K546: what a rebuild cannot judge is listed, not dropped and not waited for for ever. */
+static void wait_readmitted(void);
 static uint64_t und_count(void){struct efs_reclaim_status st;server_reclaim_status(&S,&st);return st.undecided;}
 static void und_file(char *out,size_t n){snprintf(out,n,"%s/.efs-reclaim-undecided",roots[0]);}
 static void und_wait(uint64_t want){for(int i=0;i<400&&und_count()!=want;i++)usleep(25000);assert(und_count()==want);}
