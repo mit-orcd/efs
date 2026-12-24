@@ -81,14 +81,18 @@ gate_main() {
     local part=$1 host=${GATE_HOST:-$2} act=$3 minutes=$4 purpose=$5 bodyfn=$6; shift 6   # GATE_HOST: a proof run may name another host
     local commit=$1; shift || true
     SMALL=0
-    # before any part starts: with GATE_RELEASE set, every row of part7-rows.tsv must name heads on the release head
-    if [ -n "${GATE_RELEASE:-}" ]; then
-        python3 "$GATE_DIR/check_rows.py" --release "$GATE_RELEASE" --repo "$GATE_ROOT" || gate_fail "part 7 rows are not ready for the release head $GATE_RELEASE (see the STOP lines above); no part started"
-    fi
     for a in "$@"; do case "$a" in --small) SMALL=1;; *) gate_fail "unknown argument $a";; esac; done
     [ -n "$commit" ] || gate_fail "usage: $part.sh COMMIT [--small]"
     C12=$(git -C "$GATE_ROOT" rev-parse --verify --short=12 "$commit^{commit}" 2>/dev/null) || gate_fail "no commit $commit"
     local full; full=$(git -C "$GATE_ROOT" rev-parse "$commit^{commit}")
+    local TAG=" TRIAL, rows not checked"
+    if [ -n "${GATE_RELEASE:-}" ]; then
+        local rel; rel=$(git -C "$GATE_ROOT" rev-parse --verify "$GATE_RELEASE^{commit}" 2>/dev/null) || gate_fail "no release commit $GATE_RELEASE"
+        [ "$rel" = "$full" ] || gate_fail "COMMIT $full is not GATE_RELEASE $rel; no part started"
+        # before any part starts: every row of part7-rows.tsv must name heads on the release head
+        python3 "$GATE_DIR/check_rows.py" --release "$GATE_RELEASE" --repo "$GATE_ROOT" || gate_fail "part 7 rows are not ready for the release head $GATE_RELEASE (see the STOP lines above); no part started"
+        TAG=""
+    fi
     : "${CLAUDE_CODE_HOST_SESSION_ID:?set it to this session own id (checkout.sh refuses placeholders)}"
 
     # the tracker's store and mount roots for the host; the part's own run directory goes under them
@@ -148,12 +152,13 @@ h=h[0]; print(h.get('store_root') or ''); print(h.get('mount_root') or ''); prin
         echo "rc=0; (cd \$T && $bodyfn) >> \$D/log.txt 2>&1 || rc=\$?"
         echo "gate_build_check >> \$D/log.txt 2>&1 || { [ \$rc -eq 0 ] && rc=1; }   # a build id that differs fails the part"
         echo 'case $rc in 0) st=passed;; 3) st="NOTRUN $(cat $D/notrun.txt 2>/dev/null)";; *) st=failed;; esac'
-        echo "echo \"RESULT \$PART \$C \$st (rc \$rc, \$(date +%H:%M)) log \$D\" | tee -a \$D/result.txt"
+        echo "echo \"RESULT \$PART \$C \$st$TAG (rc \$rc, \$(date +%H:%M)) log \$D\" | tee -a \$D/result.txt"
         echo 'exit $rc'
     } > "$rs"
     # the run script is pushed over ssh; each part is independent, so one screen per (part, commit)
     local rdir="\$HOME/orcd/scratch/efs/gate101/$C12/$part/$runid"
     local cmd="mkdir -p $rdir && cat > $rdir/run.sh && chmod +x $rdir/run.sh && screen -dmS gate101-$part-$runid $rdir/run.sh && sleep 2 && screen -ls | grep gate101-$part-$runid"
+    if [ -n "${GATE_DRY:-}" ]; then cp "$rs" "$GATE_DRY"; rm -f "$rs"; echo "dry: run script written to $GATE_DRY; nothing started"; return 0; fi
     bash "$GATE_ORCD" "$host" "$cmd" < "$rs" || gate_fail "could not start the run on $host"
     rm -f "$rs"
     echo "started: screen gate101-$part-$runid on $host; logs and result in ~/orcd/scratch/efs/gate101/$C12/$part/$runid on $host (result.txt)"

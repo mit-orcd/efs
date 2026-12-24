@@ -106,3 +106,7 @@ With `GATE_RELEASE` set to the release head, `scripts/evidence/gate101/common.sh
 - Part 6e: the count that qualifies is the rounds with a put in flight at the stop (`first_put_seen`). The counter also requires the kill (`t_kill_M`) and a write that returned ok; a round missing either is not counted as reached.
 - Part 6b: nothing of ours may be in the mount before the unmount. A second red there (a process of ours still in the mount at teardown) is a finding, not a retry.
 - The result of the compat cell on saved data (C1b, parts 8 and 9) goes to Mike as a question before it is recorded as a gate result.
+
+## The RESULT line: TRIAL or release
+
+Without `GATE_RELEASE`, every part's RESULT line ends with `TRIAL, rows not checked`, so a gate reader cannot count it as a release result. With `GATE_RELEASE` set, the part's COMMIT must be the same commit as `GATE_RELEASE`, or the part does not start (`no part started`); the part 7 row check then runs, and a row not ready stops the part before it starts. `GATE_DRY=<file>` writes the run script to that file and starts nothing; it still sends the source to the shared repository first (the send step runs before the dry stop).
