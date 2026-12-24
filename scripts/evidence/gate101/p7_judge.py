@@ -1,20 +1,26 @@
 #!/usr/bin/env python3
 """Judges one part 7 line from its output alone; the cell's exit code is never read (some cells exit 0 without FUSE).
 reach_n is exact, or "lo-hi" for a state that only some of a line's runs reach. NOTRUN: fewer matches of reach (the
-state was not reached). failed: more of them (a step ran again), bad matches, or fewer than pass_n matches of pass. Usage: p7_judge.py ROWS.tsv LINE OUTFILE (exit 0 passed, 1 failed, 3 NOTRUN) | --self-check"""
+state was not reached). "A && B" with "2+2" counts each pattern by itself. failed: more of them (a step ran again), bad matches, or fewer than pass_n matches of pass. Usage: p7_judge.py ROWS.tsv LINE OUTFILE (exit 0 passed, 1 failed, 3 NOTRUN) | --self-check"""
 import re, sys
 
 
 def judge(text, reach, reach_n, ok, ok_n, bad):
     n = lambda rx: len(re.findall(rx, text, re.M))
-    got, good = n(reach), n(ok)
-    lo, _, hi = str(reach_n).partition('-')
-    lo, hi = int(lo), int(hi or lo)
+    good = n(ok)
+    # "A && B" with "2+2": each pattern has its own count, so two of one cannot stand in for two of the other
+    parts = []
+    rxs, wants = reach.split(' && '), str(reach_n).split('+')
+    assert len(rxs) == len(wants), f'row: {len(rxs)} reach patterns, {len(wants)} counts'
+    for rx, want in zip(rxs, wants):
+        lo, _, hi = want.partition('-')
+        parts.append((n(rx), int(lo), int(hi or lo)))
+    got = '+'.join(str(p[0]) for p in parts)
     if bad != '-' and n(bad):
         return 1, f'failed: a failure line ({bad}); reached {got} of {reach_n}, passed {good} of {ok_n}'
-    if got < lo:
+    if any(c < lo for c, lo, _ in parts):
         return 3, f'NOTRUN: reached {got} of {reach_n}'
-    if got > hi:
+    if any(c > hi for c, _, hi in parts):
         return 1, f'failed: reached {got} of {reach_n}, more than the row asks (did a step run again?)'
     if good < ok_n:
         return 1, f'failed: passed {good} of {ok_n}; reached {got}'
@@ -33,6 +39,11 @@ def self_check():
     assert judge(*ranged)[0] == 0
     assert judge('DONE 0 wrong\n', *ranged[1:])[0] == 3
     assert judge(a[0] + 'try 3: x\n', *ranged[1:])[0] == 1
+    halves = ('head\nhead\nbase\nbase\nSAME\n', '^head && ^base', '2+2', '^SAME', 1, '-')   # two things, each with its count
+    assert judge(*halves)[0] == 0, judge(*halves)
+    assert judge('head\nhead\nSAME\n', *halves[1:])[0] == 3
+    assert judge('head\nhead\nhead\nhead\nSAME\n', *halves[1:])[0] != 0
+    assert judge(halves[0] + 'head\nbase\n', *halves[1:])[0] == 1
     print('SELF-CHECK PASS')
     return 0
 
