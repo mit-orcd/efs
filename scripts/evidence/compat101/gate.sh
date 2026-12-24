@@ -69,7 +69,9 @@ T=\$HOME/orcd/scratch/efs/$c-$run
   [ -x $old/efsd ] && [ -x $old/efs-fuse ] || exit 3
   mkdir -p \$T && git -C \$HOME/orcd/scratch/efs/efs-src.git archive $full Makefile include src deps scripts | tar -x -C \$T \\
     && (cd \$T && make -j16 EFS_GIT_ID=$c EFS_GIT_DESCRIBE=$c EFS_GIT_BRANCH=gate101 efsd efs-fuse efs-mgmt > $D/build.log 2>&1) \\
-    && sha256sum $old/efsd $old/efs-fuse \$T/efsd \$T/efs-fuse || exit 1
+    && sha256sum $old/efsd $old/efs-fuse \$T/efsd \$T/efs-fuse \\
+    && C=d6c2a095ec2a bash \$T/scripts/evidence/gate101/gate_hooks.sh plain $old/efsd $old/efs-fuse \\
+    && C=$c GATE_RELEASE=${GATE_RELEASE:-} bash \$T/scripts/evidence/gate101/gate_hooks.sh plain \$T/efsd \$T/efs-fuse || exit 1
   S='$steps'; IFS='|'; for s in \$S; do IFS=' '
     echo "== \$s"
     python3 -u $D/cell.py \$s > $D/step.log 2>&1; rc=\$?; cat $D/step.log
