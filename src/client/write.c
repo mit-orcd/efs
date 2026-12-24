@@ -7324,6 +7324,7 @@ static void dcache_set_dirty(struct dcache_ent *e, uint32_t slot)
 {
     dcache_index_set(g_dcache.pressure_slots, slot);
     e->dirty = 1;
+    e->base_unread = 0; /* K490: only the flush that last failed says */
     dcache_dirty_link(e, slot);
 }
 
@@ -9759,12 +9760,12 @@ static int dcache_steal_dirty_budgeted(efs_ino_t ino, uint32_t ci, uint8_t **cop
             efs_buf_free(copy, len);
             pthread_mutex_lock(mu);
             e = dcache_find(s, ino, ci);
-            if (e && fetch_rc != EFS_ERR_BUSY && fetch_rc != EFS_ERR_NOMEM)
-                e->base_unread = 1;
             if (e && e->ino == ino && e->ci == ci && !e->dirty && !dcache_stop_refuses(e) && e->data) {
                 dcache_set_dirty(e, s);
                 dcache_note_dirty_bytes((int64_t)len);
             }
+            if (e) /* K490: this failure's verdict, after set_dirty cleared the last one */
+                e->base_unread = fetch_rc != EFS_ERR_BUSY && fetch_rc != EFS_ERR_NOMEM;
             put_win_failed(ino, ci); /* K249: before the close, the chunk dirty again or mu held until it is */
             pthread_mutex_unlock(mu);
             dcache_snapshot_done(ino, ci);
@@ -10282,12 +10283,12 @@ static int dcache_flush_slot_inner_budgeted(uint32_t s, efs_ino_t only_ino, int 
                     continue;
                 }
                 e = dcache_find(s, ino, ci);
-                if (e && rrc != EFS_ERR_BUSY && rrc != EFS_ERR_NOMEM)
-                    e->base_unread = 1;
                 if (e && !e->dirty && !dcache_stop_refuses(e)) {
                     dcache_set_dirty(e, s);
                     dcache_note_dirty_bytes((int64_t)len);
                 }
+                if (e) /* K490: this failure's verdict, after set_dirty cleared the last one */
+                    e->base_unread = rrc != EFS_ERR_BUSY && rrc != EFS_ERR_NOMEM;
                 put_win_failed(ino, ci); /* K249: before the close, the chunk dirty again or mu held until it is */
                 pthread_mutex_unlock(mu);
                 pthread_mutex_unlock(io);
@@ -10569,7 +10570,7 @@ static int dcache_truncate_skips(efs_ino_t ino, uint32_t ci)
     uint32_t s = dcache_slot(ino, ci);
     pthread_mutex_lock(dcache_mu(s));
     struct dcache_ent *e = dcache_find(s, ino, ci);
-    int unread = e && e->base_unread;
+    int unread = e && e->dirty && e->data && e->base_unread && !efs_writer_state_owned(e->writer);
     pthread_mutex_unlock(dcache_mu(s));
     return unread;
 }

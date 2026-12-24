@@ -48,6 +48,8 @@ ns_src = csrc.module('efs_fuse')
 i = ns_src.index('static int efs_fuse_truncate_run(')
 truncate_run = ns_src[i:ns_src.index('\n}\n', i) + 3]
 
+if 'base_unread;' in write:
+    new = '#define HAVE_BASE_UNREAD\n' + new
 code = "#include <sys/types.h>\n#include <unistd.h>\n" + code + r'''
 struct flush_pipe { int rc; };
 static int puts_of[2];
@@ -101,10 +103,15 @@ static uint32_t kept(uint32_t ci) {
     while (e->dirty && n < e->wend && e->data[n] == 'n') n++;
     return n;
 }
-static int bad;
+static int bad, was_unread, owned;
 static void arm(const char *name, uint32_t len0, uint32_t len1, uint64_t size, int rrc, int trc, int want,
                 uint32_t want0, int want_put1) {
     dirty(0, len0); dirty(1, len1);
+#ifdef HAVE_BASE_UNREAD
+    g_dcache.e[0].base_unread = (uint8_t)was_unread;
+#endif
+    static struct efs_writer_state ws; ws.has_publication = 1;
+    g_dcache.e[0].writer = owned ? &ws : NULL;
     g_dcache.e[0].next = &g_dcache.e[1]; /* steal walks the slot's chain */
     read_rc = rrc; cut_rc = trc; cuts = 0; puts_of[0] = puts_of[1] = 0; no_row = no_local = 0; lost = UINT64_MAX;
     struct fuse_file_info h = {5};
@@ -122,6 +129,14 @@ int main(void) {
     arm("refused truncate drops nothing", 4096, 0, 0, EFS_ERR_DECODE, EFS_ERR_BUSY, -16, 4096, 0);
     arm("a busy read is not an unreadable chunk", 4096, 0, 0, EFS_ERR_BUSY, EFS_OK, -16, 4096, 0);
     arm("readable chunk (control)", 4096, 0, 0, EFS_OK, EFS_OK, 0, 0, 0);
+    /* The verdict is the latest failure's: an earlier unreadable one must not let a busy flush pass. */
+    was_unread = 1;
+    arm("busy after an earlier unreadable read", 4096, 0, 0, EFS_ERR_BUSY, EFS_OK, -16, 4096, 0);
+    was_unread = 0;
+    /* The drop leaves writer-state entries, so the flush must not step past one. */
+    owned = was_unread = 1;
+    arm("a writer-state entry is not stepped past", 4096, 0, 0, EFS_ERR_DECODE, EFS_OK, -16, 4096, 0);
+    owned = was_unread = 0;
     printf("K490 truncate over unreadable bytes %s\n", bad ? "FAIL" : "PASS");
     free(g_dcache.e[0].data); free(g_dcache.e[1].data);
     return bad;
