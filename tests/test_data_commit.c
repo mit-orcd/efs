@@ -35,6 +35,7 @@ static int commits[NN], fail_io[NN], fail_net[NN], die_in_commit[NN];
 static int hold[NN];          /* reply withheld while set */
 static int down[NN];          /* in cooldown and not listening */
 static uint64_t epochs[NN];
+static uint32_t finds[NN];    /* K490: copies the node says it has found lost (the reply's reserved word) */
 static uint64_t reply_at[NN], commit_deadlines[NN], mark_at;
 static int expire_commit[NN];
 static struct efs_data_commit_history hist[NN][EFS_DATA_COMMIT_RING + 1]; /* a restarted node's barrier history (K110) */
@@ -128,6 +129,7 @@ int efs_conn_recv_msg(struct efs_conn *c, uint8_t *type, void **p, uint32_t *n)
     struct efs_msg_data_commit_reply *r = calloc(1, sizeof(*r) + nh * sizeof(hist[id][0]));
     r->rc = __atomic_load_n(&fail_io[id], __ATOMIC_ACQUIRE) ? EFS_ERR_IO : EFS_OK;
     r->roots = 1;
+    r->reserved = finds[id];
     r->boot_epoch = epochs[id];
     r->history = nh;
     memcpy(r + 1, hist[id], nh * sizeof(hist[id][0]));
@@ -187,6 +189,7 @@ static void heal(void)
     memset(prove_verdict, 0, sizeof(prove_verdict)); memset(prove_bad, 0, sizeof(prove_bad));
     memset(prove_calls, 0, sizeof(prove_calls)); memset(prove_items, 0, sizeof(prove_items)); prove_max_batch = 0;
     memset(end_late, 0, sizeof(end_late));
+    memset(finds, 0, sizeof(finds));
 }
 /* One acknowledged PUT object: ack bit i set = fragment i acknowledged. */
 static int put_unpublished(efs_ino_t ino, uint32_t ci, efs_node_id_t a, efs_node_id_t b, efs_node_id_t c,

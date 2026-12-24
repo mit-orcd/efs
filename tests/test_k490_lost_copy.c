@@ -2,27 +2,33 @@
  * stored it. fsync() must not count that copy: EIO with fewer than two copies left, else 0 only behind a degraded
  * mark for it.
  *
- * The real data_commit.c against the stub members of test_data_commit.c. A COMMIT names no fragment and its reply
- * carries only rc, the PUT verifier and the barrier history (handler.c, EFS_MSG_DATA_COMMIT), so the stub member
- * that lost a copy answers as before: same verifier. The fix gives it a way to say so (lose_copy()); the checks
- * here stay.
+ * The real data_commit.c against the stub members of test_data_commit.c. A member that lost a copy answers ABSENT
+ * to a DATA_PROVE of it (as server_store_prove does) and, as the design page of K490 proposes, counts the find in
+ * its COMMIT reply's reserved word. Today's client reads neither: it never asks. The two "verifier changed" arms
+ * are the route today's client does have, and pass.
  * Run: make tests/test_k490_lost_copy && ./tests/test_k490_lost_copy */
 #define main data_commit_main
 #include "test_data_commit.c"
 #undef main
 
-/* Member `node` no longer has the fragment it acknowledged, and a GET has told it so. Today no answer changes. */
-static void lose_copy(efs_node_id_t node) { (void)node; }
-
-static int arm(const char *name, efs_ino_t ino, unsigned acked, efs_node_id_t lost, int want_rc, int want_marks)
+/* marks < 0: not checked (with one copy stored and lost the sweep also probes the never-acknowledged slot). */
+static int arm(const char *name, efs_ino_t ino, unsigned acked, efs_node_id_t lost, int new_verifier, int want_rc,
+               int want_marks)
 {
     heal();
+    /* The publication's own mark stands for a slot that was never acknowledged. */
+    mark_rc = acked == 7 ? EFS_OK : EFS_ERR_STALE;
     assert(put(ino, 0, 1, 2, 3, acked) == EFS_OK);
-    if (lost)
-        lose_copy(lost);
+    if (lost) {
+        prove_verdict[lost] = EFS_PROVE_ABSENT;
+        finds[lost] = 1;
+        epochs[lost] += new_verifier;
+    }
     reset();
-    int rc = efs_client_data_commit(ino), ok = rc == want_rc && marks == want_marks;
-    printf("K490 %-34s fsync rc %d marks %d, want %d and %d: %s\n", name, rc, marks, want_rc, want_marks,
+    int asked = prove_calls[2], rc = efs_client_data_commit(ino);
+    int ok = rc == want_rc && (want_marks < 0 || marks == want_marks);
+    printf("K490 %-52s fsync rc %d marks %d proves %d, want rc %d%s: %s\n", name, rc, marks,
+           prove_calls[2] - asked, want_rc, want_marks < 0 ? "" : want_marks ? " and 1 mark" : " and no mark",
            ok ? "ok" : "FAIL");
     return !ok;
 }
@@ -32,10 +38,12 @@ int main(void)
     for (int i = 1; i < NN; i++)
         epochs[i] = 101;
     int bad = 0;
-    bad |= arm("all three stored (control)", 10, 7, 0, EFS_OK, 0);
-    bad |= arm("two stored (control)", 11, 3, 0, EFS_OK, 0);
-    bad |= arm("two stored, member 2 lost its copy", 12, 3, 2, EFS_ERR_IO, 0);
-    bad |= arm("three stored, member 2 lost its copy", 13, 7, 2, EFS_OK, 1);
+    bad |= arm("all three stored (control)", 10, 7, 0, 0, EFS_OK, 0);
+    bad |= arm("two stored (control)", 11, 3, 0, 0, EFS_OK, -1);
+    bad |= arm("two stored, member 2 lost its copy", 12, 3, 2, 0, EFS_ERR_IO, -1);
+    bad |= arm("three stored, member 2 lost its copy", 13, 7, 2, 0, EFS_OK, 1);
+    bad |= arm("two stored, lost, verifier changed (today's route)", 14, 3, 2, 1, EFS_ERR_IO, -1);
+    bad |= arm("three stored, lost, verifier changed (today's route)", 15, 7, 2, 1, EFS_OK, 1);
     printf("K490 %s\n", bad ? "FAIL" : "PASS");
     return bad;
 }
