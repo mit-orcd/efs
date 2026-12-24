@@ -29,10 +29,11 @@ TICKS = os.sysconf('SC_CLK_TCK')
 WRITER = r'''
 import os, sys, time
 fd = os.open(sys.argv[1], os.O_RDWR)
-os.pwrite(fd, b"x" * 4096, 0)
+for n in range(3):  # several writes and reads: a mount asks for its cache rights (the delegation) at the third use
+    os.pwrite(fd, b"x" * 4096, n * 4096)
+    os.pread(fd, 4096, n * 4096)
 os.fsync(fd)
-for _ in range(3):  # a mount asks for its cache rights (the delegation) at the third use (tests/k33_daemons.py cached())
-    os.pread(fd, 1, 0)
+time.sleep(1.0)
 print("ready", flush=True)
 time.sleep(float(sys.argv[2]))
 '''
