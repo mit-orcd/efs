@@ -17,7 +17,7 @@ for check in checks:
 # common.sh's release branch, on a repository of its own, with the tracker and the part's body stubbed: nothing is booked or started
 release = r"""
 set -e; cd "$1"; git init -q . ; for m in one two; do git -c user.name=t -c user.email=t@t commit -q --allow-empty -m $m; done
-export GATE_ROOT=$1 CLAUDE_CODE_HOST_SESSION_ID=t GATE_SEND=/dev/null GATE_CHECKOUT=/dev/null GATE_DRY=$1/run.sh
+export GATE_ROOT=$1 CLAUDE_CODE_HOST_SESSION_ID=t GATE_SEND=/dev/null GATE_CHECKOUT=/dev/null GATE_DRY=$1/run.sh GATE_ORCD=/dev/null
 . "$2/common.sh"; GATE_DIR=$1; cp "$2/check_rows.py" .
 curl() { echo '[{"name":"h","store_root":"/data1/efs/runs/<run>","mount_root":"/m/<run>"}]'; }
 body() { :; }
@@ -26,6 +26,8 @@ part() { rm -f run.sh; printf 'row\tstatus\twhere\n%s\t%s\t%s\n' K1 $1 $(git rev
 ! part devel HEAD~1 && grep -q 'is not GATE_RELEASE' out && [ ! -e run.sh ] || { echo "other commit not refused"; cat out; exit 1; }
 ! part PLACEHOLDER HEAD && grep -q '^STOP row K1' out && grep -q 'no part started' out && [ ! -e run.sh ] || { echo "row stop did not stop"; cat out; exit 1; }
 part devel HEAD && grep -q '^echo "RESULT $PART $C $st (rc ' run.sh || { echo "release RESULT line is tagged or missing"; cat out; exit 1; }
+# the stubs above are overrides: without GATE_DRY a release run refuses them, before anything is sent or booked
+unset GATE_DRY; ! part devel HEAD && grep -q 'set by the caller: GATE_CHECKOUT GATE_SEND' out || { echo "stubbed booking not refused"; cat out; exit 1; }
 """
 with tempfile.TemporaryDirectory() as tmp:
     r = subprocess.run(['bash', '-c', release, 'release', tmp, str(gate)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
