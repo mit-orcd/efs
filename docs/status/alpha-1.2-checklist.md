@@ -212,10 +212,11 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K528](k/K528.md) | OPEN | no | fable, Dec 23 | an unanswered upload holds its whole ticket stream |
 | [K529](k/K529.md) | OPEN | no | fable, Dec 23 | a given-up upload can close its ticket stream until remount |
 | [K530](k/K530.md) | OPEN | no | fable, Dec 23 | dead options of the qualify test |
-| [K531](k/K531.md) | OPEN | no | fable, Dec 23 | writers without a pause: the part can no longer be stored, close() EIO |
+| [K531](k/K531.md) | OPEN | no | fable, Dec 23 | a writer without a pause: the part can no longer be stored, close() EIO |
 | [K532](k/K532.md) | OPEN | no | fable, Dec 23 | two locks taken in both orders, by reading |
 | [K533](k/K533.md) | OPEN | no | fable, Dec 23 | two pieces of one close() carry the same number, by source |
 | [K534](k/K534.md) | OPEN | no | fable, Dec 23 | a telemetry test fails when the reporter pauses; test only |
 | [K535](k/K535.md) | OPEN | no | fable, Dec 23 | two starts on one mount point: the refused one can leave a dead mount |
 | [K536](k/K536.md) | OPEN | no | fable, Dec 23 | one call can wait several times in a row, up to 103 s |
+| [K537](k/K537.md) | OPEN | no | fable, Dec 23 | --stop through a symlink finds no mount, wrong reason printed |
 | [K262](k/K262.md) | OPEN | yes | fable, Dec 23 | A read() beside writes of the same mount returns two versions in some runs; reopened. |

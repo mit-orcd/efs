@@ -654,14 +654,15 @@ Historical October 22 legend (retained):
 | K528 | an upload whose report was never answered holds its whole ticket stream: later flush, fsync() and write() of files in that stream get no place | hang or honest error after 30 s; no wrong data seen | OPEN | no | [K528](k/K528.md) |
 | K529 | an upload ticket that reaches the server after 4,096 later ones of its stream, and is given up, closes that stream until the mount is restarted | EIO until the mount is restarted; no wrong data seen | OPEN | no | [K529](k/K529.md) |
 | K530 | two options of test_qualify_driver.py call functions that devel does not have | test only | OPEN | no | [K530](k/K530.md) |
-| K531 | after writers rewrote the same part of a file without a pause, a mount may no longer be able to store it: close() returns EIO, and calls on another file can stand | accepted write()s not stored, reported by EIO at close(); what the file holds then is not read yet | OPEN | no | [K531](k/K531.md) |
+| K531 | after a program rewrote the same part of a file without a pause, a mount may no longer be able to store it: close() returns EIO, and calls on another file can stand | accepted write()s not stored, reported by EIO at close(); what the file holds then is not read yet | OPEN | no | [K531](k/K531.md) |
 | K532 | the stop gate and control_mu are taken in both orders in the client | possible hang; by reading only | OPEN | no | [K532](k/K532.md) |
 | K533 | one close() can store a copy of its own that is a piece, and two pieces seen at one moment carry the same number | client, order of a mount's own uploads; by source | OPEN | no | [K533](k/K533.md) |
 | K534 | the unit test of telemetry events fails when the reporter pauses: it sends more than there is room for | test only | OPEN | no | [K534](k/K534.md) |
 | K535 | two efs-fuse starts on one mount point at the same moment: the one that is refused can unmount the other's mount | client, start and unmount | OPEN | no | [K535](k/K535.md) |
 | K536 | one call can use several waits of its own in a row: write() and fsync() of up to 103 s with a refusing store | client, waits on a full or refusing store (D64) | OPEN | no | [K536](k/K536.md) |
+| K537 | efs-fuse --stop with a path through a symlink does not find the mount and blames TMPDIR | command refused with a wrong reason; nothing lost | OPEN | no | [K537](k/K537.md) |
 
-Current counts: 64 FIXED / 254 VERIFIED / 22 VERIFY / 17 CLOSED / 9 DECIDED / 170 OPEN (536 rows).
+Current counts: 64 FIXED / 254 VERIFIED / 22 VERIFY / 17 CLOSED / 9 DECIDED / 171 OPEN (537 rows).
 <!-- K-REGISTER:END -->
 
 
