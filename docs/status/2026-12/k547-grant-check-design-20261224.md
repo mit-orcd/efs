@@ -81,26 +81,26 @@ commands. **For fable to decide separately; not part of the rule above.**
 
 ## Condition 1: a legitimate publication whose lease row is gone
 
-| Case | Exists? | By source (devel 6bff6dad0647) |
+**Answer: no case found, so no client change before B.** The rule looks at lease rows for grant 0 only, and grant-0
+bytes come only from a shared-mode `write()`, which publishes or discards them before it returns, so before any
+RELEASE. `tests/test_k547_no_grant0_bytes.py` (green on devel; a change that breaks a case reopens this):
+
+| Case | Why there is none | Unit |
 | --- | --- | --- |
-| Bytes kept after a failed `close()` | **Yes** | A failed REPORT re-marks its bytes (`write.c` 2160); RELEASE still sends the lease CLOSE (`release.c`, `open.c` 608): nothing asks for unpublished data. A later drain publishes with grant 0 and no row: -36 under B |
-| Release order | Covered by the hold | `release.c` detaches the delegation (an exclusive holder drains with its grant) before the CLOSE. Once the delegation entry is freed, later drains of left bytes carry grant 0 (`file_grant`, `delegation.c` 819) |
-| `mmap` writeback | **No** | Every open and create sets `direct_io` (`open.c` 1647, `namespace.c` 254), `DIRECT_IO_ALLOW_MMAP` is not requested and `WRITEBACK_CACHE` is cleared (`plock_init.c` 885): a shared mapping fails with ENODEV (`tests/test_k274_lazy_two_mounts.py`) |
-| Shared writer after its last CLOSE | No for `write()`; a failed append is case 1 | A shared-mode `write()` publishes or discards before it returns (K236, `efs_fuse/write.c`, `shared_write_finish`); RELEASE does not overlap a call on the same descriptor |
+| Bytes kept after a failed `close()` | Those are exclusive-mode bytes: they carry their grant, and the holder keeps it when its drain fails. A shared-mode failure discards what the call staged (O_APPEND too) | A, B |
+| Release order | A grant-0 publication ends inside its `write()`; exclusive holders drain with their grant before they give it back | A, B |
+| `mmap` writeback | No shared mapping: every open and create is `direct_io`, `DIRECT_IO_ALLOW_MMAP` is not requested (libfuse 3.18.3 does not set it by default, `fuse_lowlevel.c` 2801-2817), `WRITEBACK_CACHE` is cleared | C (source only) |
+| Shared writer after its last CLOSE | As release order | A |
 
-**Answer (to build before B): the lease row stays until the bytes are published or given up.** The one place is
-`efs_open_release_pending_run`: while `efs_client_ino_has_unpublished_data`, keep the retained row and send no
-CLOSE; the retry pass sends it once the file is clean. An `open()` meanwhile must not wait (K191's hold for an owed
-abandon does make it wait, so this is not that branch). Consequence: a file stuck on ENOSPC keeps its lease, and
-an unlinked one its space, until room returns or the bytes are discarded.
+The last close does send the lease CLOSE without asking whether bytes are unpublished (`release.c`, `open.c` 608);
+that is harmless as long as the table holds. My first answer on this page's history (hold the lease row,
+`f97c1e14ee`) rested on that alone and is withdrawn.
 
-**Unit (red today):** `K547_RED=1 python3 tests/test_fuse_lease_retention.py`: last close with unpublished bytes
-sends the CLOSE (rows on the server: 0). With a two-line throwaway hold it passed, the reopen included (not
-committed). Without the variable the test is unchanged and passes, `/usr/bin/python3` too.
+**A refusal that can happen:** a shared `write()` that already returned EIO with an unknown REPORT outcome can
+still reach the server after the CLOSE and get -36. Its bytes were discarded at the client.
 
-**Not proven:** that "unpublished" (dirty table or pinned dcache slot) covers a publication in flight from a
-background drain at RELEASE; publishers that are not the FUSE client. A mounted cell (close() failing with a
-member down, then recovery) and a refusal count of 0 over the suites are owed (NOTRUN, no host).
+**Not proven:** publishers that are not the FUSE client; a mount run of the cases (close() failing with a member
+down, then recovery); a refusal count of 0 over the suites (NOTRUN, no host).
 
 ## Upgrade from 1.0 or 1.0.1
 
