@@ -1,5 +1,5 @@
 /* K507: a read error on the store's own block halts apply by time, not by count: EFS_ERR_STORE only once the same
- * block failed on every attempt across apply_io_dwell_ms, at least three of them. A good read clears the count; a
+ * block failed on every attempt across the apply dwell, at least three of them. A good read clears the count; a
  * block that does not validate (a short read) halts at once.
  * link with -Wl,--wrap=pread (macOS: compile kv_seg.c with -Dpread=__wrap_pread) */
 #include "efs/common.h"
@@ -30,7 +30,7 @@ ssize_t __wrap_pread(int fd, void *p, size_t n, off_t off)
     return fault == 2 ? 0 : __real_pread(fd, p, n, off);
 }
 
-static const struct efs_kv_lsm_cfg cfg = {.sync_mode = EFS_KV_LSM_NOSYNC, .apply_io_dwell_ms = DWELL_MS};
+static const struct efs_kv_lsm_cfg cfg = {.sync_mode = EFS_KV_LSM_NOSYNC};
 static char dir[EFS_TEST_PATH + 32];
 static struct efs_kv *kv;
 
@@ -40,6 +40,7 @@ static void reopen(void) /* nothing cached, nothing counted */
     if (kv)
         efs_kv_lsm_close(kv);
     assert((kv = efs_kv_lsm_open(dir, &cfg)));
+    efs_kv_lsm_set_apply_io_dwell(kv, DWELL_MS);
 }
 
 /* One apply attempt that looks one row up: what apply_end answers. */

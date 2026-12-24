@@ -249,6 +249,7 @@ struct kv_lsm {
     uint32_t magic;
     char dir[KV_LSM_PATH_MAX];
     struct efs_kv_lsm_cfg cfg;
+    uint32_t apply_io_dwell_ms; /* K507; 0 = default */
     struct kv_wal *wal;
     struct kv_mtab mt;
     struct kv_mtab pending_mt; /* bounded, newer insertion buffer; l->mu */

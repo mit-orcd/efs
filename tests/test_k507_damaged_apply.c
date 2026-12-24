@@ -23,7 +23,7 @@ ssize_t __wrap_pread(int fd, void *p, size_t n, off_t off)
 }
 #define CHECK(c, m) do { if (!(c)) { fprintf(stderr, "FAIL %s:%d %s\n", __FILE__, __LINE__, m); exit(1); } } while (0)
 
-static const struct efs_kv_lsm_cfg nosync = {.sync_mode = EFS_KV_LSM_NOSYNC, .apply_io_dwell_ms = 1};
+static const struct efs_kv_lsm_cfg nosync = {.sync_mode = EFS_KV_LSM_NOSYNC};
 
 struct member {
     char dir[EFS_TEST_PATH + 8];
@@ -43,6 +43,7 @@ static void member_open(struct member *m)
     uint8_t group = efs_raft_shard_group(efs_kv_inode_shard(EFS_ROOT_INO));
 
     m->h->kv = efs_kv_lsm_open(m->dir, &nosync);
+    efs_kv_lsm_set_apply_io_dwell(m->h->kv, 1);
     CHECK(m->h->kv, "open kv");
     for (int i = 0; i < HOST_NGROUPS; i++) {
         m->h->g[i].host = m->h;

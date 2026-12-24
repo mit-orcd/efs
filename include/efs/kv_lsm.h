@@ -32,9 +32,6 @@ struct efs_kv_lsm_cfg {
     /* L0 byte cap; 0 = the production 1 GiB. Not an operator setting:
      * tests size it, and fault builds take EFS_FAULT_L0_BYTES. */
     uint64_t l0_bytes;
-    /* K507: a failing read of the store's own block is EFS_ERR_IO (retried) until it has failed on every attempt for
-     * this long, at least three of them; then EFS_ERR_STORE. 0 = 2000, four default election timeouts. */
-    uint32_t apply_io_dwell_ms;
 };
 
 /* Creates dir if absent, else recovers from it: load segments, replay the
@@ -160,6 +157,10 @@ struct efs_kv_read_state {
 };
 void efs_kv_lsm_read_state(struct efs_kv_read_state *out);
 int efs_kv_lsm_apply_begin(struct efs_kv *kv);
+/* K507: a failing read of the store's own block is EFS_ERR_IO (retried) until it has failed on every attempt for
+ * this long, at least three of them; then EFS_ERR_STORE. 0 = 2000, four default election timeouts. Tests shorten
+ * it; not a field of the cfg, which many callers initialize by position. */
+void efs_kv_lsm_set_apply_io_dwell(struct efs_kv *kv, uint32_t ms);
 int efs_kv_lsm_apply_end(struct efs_kv *kv, const struct efs_kv_item *cursor);
 
 /* A pinned view is the segment set at pin time. Flush and compaction

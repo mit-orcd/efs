@@ -83,7 +83,7 @@ static int apply_read_failed(struct kv_lsm *l, int rc, const uint8_t *key, uint3
     if (!apply_scope.failed) {
         uint64_t ms = 0;
         unsigned passes = rc == EFS_ERR_IO ? kv_seg_apply_io_failed(&ms) : 0;
-        uint32_t dwell = l->cfg.apply_io_dwell_ms ? l->cfg.apply_io_dwell_ms : KV_APPLY_IO_DWELL_MS;
+        uint32_t dwell = l->apply_io_dwell_ms ? l->apply_io_dwell_ms : KV_APPLY_IO_DWELL_MS;
         int lasting = passes >= KV_APPLY_IO_PASSES && ms >= dwell;
         apply_scope.failed = rc == EFS_ERR_IO && !lasting ? EFS_ERR_IO : EFS_ERR_STORE;
         if (rc == EFS_ERR_IO && passes)
@@ -2111,6 +2111,12 @@ int efs_kv_lsm_apply_room(struct efs_kv *kv, int admit)
     }
     lsm_unlock(l);
     return rc;
+}
+
+void efs_kv_lsm_set_apply_io_dwell(struct efs_kv *kv, uint32_t ms)
+{
+    if (kv && kv->ops == &lsm_ops && kv->ctx)
+        ((struct kv_lsm *)kv->ctx)->apply_io_dwell_ms = ms;
 }
 
 int efs_kv_lsm_apply_begin(struct efs_kv *kv)
