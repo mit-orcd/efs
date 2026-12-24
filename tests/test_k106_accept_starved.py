@@ -209,7 +209,8 @@ def failed_call_lines(wr, ids, flagged_wall):
     for name, path, t0, dur, err in wr.bad:
         start, back = t0 + offset, t0 + dur + offset
         # A call in flight as the flags go up starts some ms before the first refusal is logged: 1 s of slack.
-        whole = all(sets[i] and sets[i][0] <= start + 1 and not any(sets[i][0] < x < back for x in clears[i]) for i in ids)
+        # Any one of a member's refusals may cover the call: it can clear and be refused again before the call starts.
+        whole = all(any(s <= start + 1 and not any(s < x < back for x in clears[i]) for s in sets[i]) for i in ids)
         try:
             ino = os.stat(f'{wr.m.path}/{os.path.basename(path)}').st_ino
         except OSError:
@@ -221,7 +222,7 @@ def failed_call_lines(wr, ids, flagged_wall):
                 if put and stamp(ln) - stamp(put) < 1:
                     end = 'giving-up' if 'giving up' in put else 'failing-fast' if 'failing fast' in put else 'none'
                     seen = put
-        returned = f'{back - first:.1f}' if first else 'unknown'
+        returned = f'{back - first:.3f}' if first else 'unknown'
         print(f'K106 accept starved: failed call: {name} errno={err} ino={ino} returned {returned} s after the first refused '
               f'connection, refused-whole {"yes" if whole else "no"}, end={end}' + (f' [{seen[25:225]}]' if seen else ''), flush=True)
 

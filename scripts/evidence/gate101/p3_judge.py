@@ -18,8 +18,8 @@ K106_CMD = 'tests/test_k106_accept_starved.py'
 HEAD = 'K106 accept starved: '
 STATE = re.compile(HEAD + r'end state: all_starved: .*; members refusing 3/3 from 0 to [\d.]+ s; '
                    r'read-back: fsync\(\)ed (\d+)/(\d+) right, failed files old \d+ new \d+ other \[\]$')
-CALL = re.compile(HEAD + r'failed call: (\w+) errno=(\d+) ino=\d+ returned ([\d.]+) s after the first refused connection, '
-                  r'refused-whole (yes|no), end=([\w-]+)')
+CALL = re.compile(HEAD + r'failed call: (\w+) errno=(\d+) ino=(\d+) returned ([\d.]+) s after the first refused connection, '
+                  r'refused-whole (yes|no), end=([\w-]+)(?: \[(.*)\])?')
 ASSERT = 'AssertionError: write()/fsync()/close() failed: (start s, call, duration s, errno) '
 
 
@@ -43,14 +43,15 @@ def named(text):
         return None, []
     calls = [m for r in rows if (m := CALL.match(r))]
     if (not lost or not all(len(e) == 4 and e[3] == 5 for e in lost) or len([c for c in calls if c[1] != 'open']) != len(lost)
-            or not all(c[2] == '5' and c[4] == 'yes' for c in calls)):
+            or not all(c[2] == '5' and c[5] == 'yes' for c in calls)):
         return None, []
-    early = [c for c in calls if float(c[3]) < 30.0]
-    if any(c[5] not in ('giving-up', 'failing-fast') for c in early):
+    early = [c for c in calls if round(float(c[4]), 1) < 30.0]   # the 30 s bound runs from the call's start: ms either side
+    words = {'giving-up': 'giving up', 'failing-fast': 'failing fast'}
+    if any(c[6] not in words or not re.search(rf'put_fragments ino={c[3]}\b.*{words[c[6]]}', c[7] or '') for c in early):
         return None, []
     if early:
-        return 'K541', [f'K541: {c[1]}() EIO {c[3]} s after the first refused connection, ended by {c[5]}' for c in early]
-    return 'K538', ['K538: failed calls back ' + ', '.join(c[3] for c in calls) + ' s after the first refused connection']
+        return 'K541', [f'K541: {c[1]}() EIO {c[4]} s after the first refused connection, ended by {c[6]}' for c in early]
+    return 'K538', ['K538: failed calls back ' + ', '.join(c[4] for c in calls) + ' s after the first refused connection']
 
 
 def judge(out, names, expected, cmds=None, read_log=lambda path: ''):

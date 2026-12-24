@@ -26,9 +26,12 @@ STATE = P + ("end state: all_starved: EIO ['fsync@33.0s after 33.0s'] of 1; memb
              "read-back: fsync()ed 8/8 right, failed files old 0 new 1 other []")
 
 
-def call(returned, end='none', whole='yes', errno=5):
+def call(returned, end='none', whole='yes', errno=5, put=45057):
+    words = {'giving-up': 'attempt 4 failed: network error (efs_rc=-6) \u2014 giving up',
+             'failing-fast': 'only 1/3 peers live, cannot reach EC quorum \u2014 failing fast'}
+    line = f' [put_fragments ino={put} chunk=0: {words[end]}]' if end in words else ''
     return (f'{P}failed call: fsync errno={errno} ino=45057 returned {returned} s after the first refused connection, '
-            f'refused-whole {whole}, end={end}')
+            f'refused-whole {whole}, end={end}{line}')
 
 
 def red(*calls, state=STATE, more=''):
@@ -38,14 +41,15 @@ def red(*calls, state=STATE, more=''):
 
 
 assert named(red(call('33.0')))[0] == 'K538'
-assert named(red(call('30.0')))[0] == 'K538'
+assert named(red(call('29.995')))[0] == 'K538'
 assert named(red(call('8.7', 'giving-up'), call('33.0')))[0] == 'K541'
 assert named(red(call('23.1', 'failing-fast')))[0] == 'K541'
-# Must stay red. The line for another file is `end=none`: the test looks for the failed file's ino only.
-for text in (red(call('8.7')),                                             # early, no give-up line for that file
+# Must stay red.
+for text in (red(call('8.7')),                                             # early, no give-up line
+             red(call('8.7', 'giving-up', put=40961)),                     # the line is another file's
              red(call('29.9')),
              red(call('33.0', whole='no')),
-             red(call('7.9', 'giving-up', whole='no')),                    # K480's head-19: member 3 cleared after 0.1 s
+             red(call('7.9', 'giving-up', whole='no')),                    # early, a member not refusing
              red(call('33.0'), state=STATE.replace('3/3', '2/3')),
              red(call('33.0'), state=STATE.replace('other []', "other [('f', 'fsync', 7)]")),  # a failed file holds other bytes
              red(call('33.0'), state=STATE.replace('8/8', '7/8')),
