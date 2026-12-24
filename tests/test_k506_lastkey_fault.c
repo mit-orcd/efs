@@ -25,7 +25,7 @@
 #define VAL 64u
 #define GONE 100u
 static struct efs_kv_lsm_cfg cfg = {.sync_mode = EFS_KV_LSM_NOSYNC, .memtable_max = 64u << 20, .l0_max = 512};
-static int fail_read, fail_alloc;
+static _Atomic int fail_read, fail_alloc; /* a KV thread reads them */
 static unsigned failed_reads, failed_allocs;
 
 #ifdef __APPLE__
