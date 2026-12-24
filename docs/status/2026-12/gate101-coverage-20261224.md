@@ -59,6 +59,18 @@ All in `scripts/evidence/gate101/`, run as `bash pN.sh COMMIT` (parts 8, 8b and 
 | 253 | [K531](../k/K531.md) (not landed) | none |
 | 273 | "The release gate" | all parts |
 
+### Printed lines: what to grep for
+
+The run's `log.txt` on the mount host (`~/orcd/scratch/efs/gate101/<commit12>/p8/<run>/log.txt`). Fixed strings, so `grep -F`.
+None of these was run. The `declaration:` line goes through `efs_telemetry_log()`; whether it reaches stderr in a mount
+that is still starting was not checked.
+
+| Line of the notes | Step in the log | Grep for |
+|---|---|---|
+| 45, second line | `joiner rc`, after "what it printed" | `Cluster does not support client protocol` |
+| 54, 84 | `refuse rb old new`, after "what efs-fuse printed, attempt 1" | `declaration: refused the server at`, `upgrade the servers`, `Could not discover cluster from any bootstrap node` |
+| [K523](../k/K523.md), released 1.0 mount | `refuse ra new old`, same place | `Could not discover cluster from any bootstrap node` |
+
 Not counted as gate items: "calculated", "not measured" and "not tested" in the known limits, and line 154 (K473, not landed).
 
 ## Rows the release names, with something owed at the gate
@@ -94,6 +106,34 @@ Not counted as gate items: "calculated", "not measured" and "not tested" in the 
 
 Part 6 on the freeze page also names K108, K109, K111 and K113: `p6a.sh` and `p6b.sh` run the two K22 rows,
 `p6d.sh` K109, `p6e.sh` K111. No script names K108 or K113.
+
+## Promised by the freeze page or a row, run by no part
+
+"Promised" is the freeze page's part 7 ("one cell for each row of the list above"), its part 6, or a row's own "owed".
+Answer each line with a part, or withdraw the promise with a reason.
+
+| Row | What no part runs | What a part does run |
+|---|---|---|
+| [K108](../k/K108.md), [K113](../k/K113.md) | no part 6 script names them | the two K22 rows of the SIT group (6a, 6b) |
+| [K249](../k/K249.md), [K252](../k/K252.md) | their tests with the fault build | 1, plain build, NOTRUN |
+| [K387](../k/K387.md) | group K387C (`k387/gate.sh`) | units (1) |
+| [K399](../k/K399.md) | the mounted face (no hook yet); group K399C (the row calls it a placeholder that exits 1) | `test_follower_bound` (1) |
+| [K465](../k/K465.md), [K518](../k/K518.md) | the mounted frozen cell, red before the fix; the load pairs | units (1, 2, 3) |
+| [K470](../k/K470.md) | `k470/mounted_busy.py` | unit (1, 2, 3) |
+| [K473](../k/K473.md) (not landed) | no cell in any part | |
+| [K475](../k/K475.md) | the take-over (9 is a stub at this devel); `tests/live/k475_silent_live.py` | |
+| [K482](../k/K482.md), [K485](../k/K485.md) | `k485/mounted_loops.py` | unit (1) |
+| [K484](../k/K484.md) | `tests/test_k484_mount_full.py` | nothing |
+| [K488](../k/K488.md) | time of one `stat()` with a member frozen, beside 1.0 | the cell (7) |
+| [K497](../k/K497.md) | `k497/seed_cell.py`, `mkdir_cell.py` | units (1) |
+| [K500](../k/K500.md) | `k500/forced.py` | units (1) |
+| [K501](../k/K501.md) | the mounted cell `tests/test_k501_mounted.py`, red before the fix | unit (1) |
+| [K503](../k/K503.md) | create rate and compaction time beside devel | snapshot test (1, 6b) |
+| [K508](../k/K508.md) | the mounted cell `k508/plain_full_disk.py`, red before the fix | units (1) |
+| [K520](../k/K520.md) | `k520/waiters.py` | nothing |
+| [K531](../k/K531.md) (not landed) | no cell in any part | |
+
+Rows of the list whose test a part does run are not above: K398, K474, K491, K494, K498, K502, K511, K514.
 
 ## Check again at the final head
 
