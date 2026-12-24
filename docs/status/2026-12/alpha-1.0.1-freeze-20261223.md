@@ -71,7 +71,7 @@ Alpha scope (user, Dec 19): the POSIX suites and the tests that qualify each fix
 
 | Part | Host | Form | Result | Wall time |
 |---|---|---|---|---|
-| 2 | fcstor004 | ASan, three entries (k171_progress, k106_accept_starved, k383_recovery_forward) | RESULT failed (rc 1): PASS k383, PASS k171, FAIL k106_accept_starved (write()/fsync() EIO, errno 5, at 5.1 s and 9.1 s, 30 s each); VERDICT FAIL, 3 run, 1 failed | about 4 min (141 s build, 85 s the run) |
+| 2 | fcstor004 | ASan, three entries (k171_progress, k106_accept_starved, k383_recovery_forward) | RESULT failed (rc 1): PASS k383, PASS k171, FAIL k106_accept_starved (two fsync() EIO, started at 5.1 s and 9.1 s, 30 s each); VERDICT FAIL, 3 run, 1 failed | about 4 min (141 s build, 85 s the run) |
 | 1 | node9901 | full | not started: held alone by another session | not measured |
 | 3 | node9900 | TSan, three entries | not started: held alone by another session | not measured |
 | 4 | fcstor003 | Q3T, one cell | not started: no allowed host free | not measured |
