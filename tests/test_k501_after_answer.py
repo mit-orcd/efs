@@ -26,7 +26,9 @@ code += ('#define listed(e) own_runs(e)\n#define take(e, o, n) (own_add(e, o, n)
 # The real dcache_seq_next(): it is where `since` begins again (the K274 harness stubs it).
 seq_stub = 'static uint64_t dcache_seq_next(struct dcache_ent *e) { return ++e->snap_seq; }'
 assert seq_stub in code
-code = code.replace(seq_stub, 'static uint64_t g_dcache_seq;\nstatic uint64_t dcache_seq_next(struct dcache_ent *e);')
+code = code.replace(seq_stub, 'static uint64_t g_dcache_seq;\nuint64_t efs_client_seq_next(void) { return ++g_dcache_seq; } /* K485 */\n'
+                    'void efs_client_row_committed(efs_ino_t i, uint32_t c) { (void)i; (void)c; }\n'
+                    'static uint64_t dcache_seq_next(struct dcache_ent *e);')
 SINCE = 'static void dcache_since_reset(' in write
 SINCE_FNS = ('dcache_since_reset',) if SINCE else ()
 if not SINCE:
@@ -35,7 +37,7 @@ i = code.index('static int replay_unheard(')
 j = code.index('\n', code.index('}', code.index('{', i)))
 STUB = code[i:j + 1]
 code = code.replace(STUB, 'static int replay_unheard(efs_ino_t ino, uint32_t ci, uint64_t object, uint64_t seq, uint64_t put_seq,\n'
-                    '                          uint64_t taken, uint64_t before, uint64_t mutation, int *stored, int *left);\n')
+                    '                          uint64_t taken, uint64_t before, int *stored, int *left);\n')
 fetch = "reads++; memset(b, 'B', n);"
 assert fetch in code
 code = code.replace(fetch, fetch + ' if (have_row) memcpy(b, row_img, n); if (row_x) memset(b + row_x_at, row_x, 4);')

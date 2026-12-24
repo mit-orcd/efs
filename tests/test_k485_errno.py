@@ -42,6 +42,7 @@ struct efs_wait_scope { int none; };
 static efs_ino_t efs_client_strict_ino;
 static int fail;
 static uint32_t data_chunk_size(void) { return 1 << 17; }
+static int efs_client_other_cluster(void) { return 0; }
 static int efs_write_extent_valid(uint64_t o, uint64_t s, uint32_t c) { (void)o; (void)s; (void)c; return EFS_OK; }
 static int efs_client_read(efs_ino_t i, uint64_t o, size_t s, char *b, size_t *n) { (void)i; (void)o; (void)s; (void)b; (void)n; return EFS_ERR_NO_QUORUM; }
 static int read_open_view(efs_ino_t i, uint64_t o, size_t s, struct efs_inode *r, int *l) { (void)i; (void)o; (void)s; (void)r; *l = 0; return EFS_OK; }

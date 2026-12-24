@@ -754,6 +754,9 @@ def program(source):
         text = '#define DCACHE_HAS_CUT\n' + text
     if ' body_gen;' in source:
         text = '#define DCACHE_HAS_BODY\n' + text
+    lost_stub = 'int efs_client_lost_note(efs_ino_t i, uint64_t a, uint64_t e) { (void)i; (void)a; (void)e; return ++k508_noted; }'
+    assert text.count(lost_stub) == 1
+    text = text.replace(lost_stub, 'int efs_client_lost_note(efs_ino_t i, uint64_t a, uint64_t e);') # K508's, in the K274 harness: GIVE_UP_STUBS has this file's
     a = source.index('struct dcache_init {')
     slices = 'static void efs_client_row_committed(efs_ino_t i, uint32_t c) { (void)i; (void)c; }\n'
     slices += source[a:source.index('\n};', a) + 3] + '\n' + ''.join(fn(source, n) + '\n' for n in (
