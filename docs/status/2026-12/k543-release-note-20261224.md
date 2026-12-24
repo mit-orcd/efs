@@ -70,8 +70,11 @@ read by the tech lead): the compaction ends with rc -1, no pair, six of six crea
 - At `d729c0b675`, `report_l1_overlaps()` (`src/kv/kv_lsm.c`) returns nothing, changes nothing, and is called at the end of
   `manifest_load()` just before it returns success. It is the whole `src` difference from devel `ec4dee9750` (`src/kv/kv_lsm.c` only).
 - The repair `651bb30af146` adds only a print to the segment open (`src/kv/kv_seg.c`); the rest of it is in the compaction.
-- Run: `efsd` of `52ae5a3a4b` (the line, without the repair) started twice on a copy of a real store with a pair, printed the
-  line once per start and was still running 40 s later. A build with both changes was not started on such a store.
+- Run, fcstor003, `efsd` with `d729c0b675`'s `src` on copies of a real store with a pair, the read of a segment's last block
+  failing with `EIO` (the cells' preload): first segment unreadable, the new line only, once per start, two starts (the build of
+  `52ae5a3a4b` prints nothing there); second unreadable, both lines; both readable, the pair line only. The server was still
+  running 40 s later each time.
+- With `651bb30af146`'s `src` added, first segment unreadable: its `kv-seg: PATH: last block not read` line, then the new line.
 
 ## Not shown
 
