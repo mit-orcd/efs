@@ -170,7 +170,7 @@ These say how it was shown, not how often it happens in use.
   directory aside, not by a reboot.)
 - **The first server started on an empty data directory** ([K498](../status/k/K498.md), small test and one logged run; no lost file
   was seen). It could vote in the old cluster. Now such a server takes no part. A new server waits while a listed server does not
-  answer, and says for which; `--join-with-member-down` joins without waiting. **Do not use `--init-cluster` on an existing
+  answer, and says once for which; `--join-with-member-down` joins without waiting. **Do not use `--init-cluster` on an existing
   cluster.** **[NOT RUN]** until the gate for the long tests.
 - **Memory while saving metadata** ([K503](../status/k/K503.md), mount test). A server's memory use grew with the size of the store
   while it wrote a metadata snapshot. In the test it no longer does (parts of the store that overlap are still all open at once).
@@ -205,6 +205,10 @@ Each limit: when, what the program sees, what to do. The limits of [alpha 1.0](a
 - **A slow drive fills connections** ([K516](../status/k/K516.md)). *When:* one server's drive is slow and many mounts write (12 in the test).
   *You see:* calls succeed, but that server reaches its limit and new mounts are refused there for a while. *Do:* there is no setting for this. Replacing
   the slow drive should remove the cause (not tested).
+- **`efs-fuse --stop` under a second mount** ([K537](../status/k/K537.md), mount test; 1.0 has it too). *When:* another file system is
+  mounted over an EFS mount point. *You see:* `efs-fuse --stop` on that path returns 0 but stops the EFS mount underneath, and
+  `write()` to it then returns `EBUSY`. With `--force-discard` that mount ends and gives up what is not saved yet. *Do:* unmount the
+  upper one before `--stop`. After a plain stop, `efs-fuse --resume` allows writes again.
 - **17 or more waiting locks** ([K520](../status/k/K520.md)). *When:* 16 lock calls (`flock()` or `fcntl(F_SETLKW)`) of one mount already wait. *You see:* the next blocking
   `flock()` returns `EAGAIN` at once. A blocking `fcntl()` lock on another, free file also did not return within 30 s while 16
   others waited. *Do:* treat `EAGAIN` as "try again"; keep fewer waiters.
