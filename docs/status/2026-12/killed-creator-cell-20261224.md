@@ -142,3 +142,45 @@ EFS_STORE_ROOT=/data1/NN/<run>/store TMPDIR=/tmp/efs/mounts/<run> EFS_EVIDENCE_P
 ```
 
 Raw logs are not committed (see docs rules); the paths above name where they are kept.
+
+## Arm: does a read of another file wait behind a parked read? (measured, fcstor003, devel 177b41f64aed)
+
+Script: `scripts/evidence/setattr-stale/stat_behind_parked.py` (this branch). Run `stat-36d91ad6`, store
+`/data1/09/stat-36d91ad6/store`, mounts `/tmp/efs/mounts/stat-36d91ad6`, log `~/orcd/scratch/efs/stat-36d91ad6/cell.log`
+(raw log kept off git). Shared `cluster` hold (fcstor003, others on the host: load 0.5 at the start). Three members, three mounts:
+C writes G every 0.2 s (holds G's rights); A writes F (64 KiB), keeps it open, and its efs-fuse is SIGKILLed while it
+holds F's rights; B does the reads. Bounded driver: one G stat at a time in the main process, once a second; each F
+stat is its own short process running one `os.stat`. Attribute and entry timeouts are 0 (`lookup.c` 21–22), so every
+B stat reaches the client.
+
+| phase | B's G stats (issued each second) | seconds taken, max / mean | errno | F stats ahead |
+|---|---|---|---|---|
+| control: nothing parked | 20 | 0.023 / 0.0043 | OK 20 | none |
+| arm 1 | 60 | 0.022 / 0.0007 | OK 60 | one F stat: 30.001 s, EIO |
+| arm 3 | 60 | 0.022 / 0.0004 | OK 60 | three F stats: 30.000, 59.997, 89.998 s, all EIO |
+
+Result: no G stat waited behind a parked F stat (none over 0.03 s in 140). Reads of another file on the same
+mount, in the same directory, do not stand behind a parked read of the dead holder's file. The three F stats
+ended 30.0 s apart, one after another: reads of the SAME name serialise (the kernel allows one lookup of a name
+at a time), and each waits its own 30 s from its start. This is the measured form of the queue on page 1 above.
+
+Not measured here: whether G's stats needed a recall during the arm (no row was captured per second; the control
+shows the same ~ms reads); a create or unlink in the same directory as the parked lookup (the kernel's directory lock,
+not measured); a second dead file in the same directory.
+
+## Reconciling the 15 calls (killed3 run, the earlier chain)
+
+Lead's reading: only reads park (GETATTR by inode, LOOKUP by name), and chmod and the other changing calls wait on
+their own FUSE worker. The chain holds: a path-based chmod, chown, truncate or stat first makes a kernel LOOKUP of the
+name (only a LOOKUP parks: `ll_run.c` 54–62); that LOOKUP waits its 30 s and returns EIO, and the changing call then
+ends without a SETATTR. So all 15 calls reached the park through their LOOKUP (the log's 15 `attr-resume` lines are
+those LOOKUPs; the calls were stat, chmod, chown, truncate, utimensat by path). The spacing comes from the kernel's
+one-lookup-per-name, measured above. The earlier phrase "the attribute threads queue them" is withdrawn (see the
+correction above). The per-call line of the killed3 run does not name the LOOKUP separately; this is an
+inference from the source and the measured same-name serialisation, not a per-call trace.
+
+## What this changes for P25
+
+The measured wider effect is "reads of the same name queue, each waiting its own 30 s". Reads of other names
+in the same directory do not wait. The proposed P25 sentence "attribute reads of other files … wait behind it" is
+NOT supported by this arm, so it is not added.
