@@ -73,6 +73,7 @@ RACELOG = '\n'.join(['$ ' + RACE, '# exit 1', FAIL535, 'a: ' + TAIL, '', 'b: ' +
 lines, rc, n = run(race(), log=RACELOG)
 assert (rc, n) == (0, '3 passed, 1 known red K535, 0 NOTRUN to be covered'), (n, lines)
 assert 'COUNT p1-known-red: K535 ' + RACE in lines and 'COUNT p1-result: ' + n in lines, lines
+assert run(summary(status='PASS'), log=RACELOG)[1:] == (0, '')   # race 20 green: a pass, nothing named
 both = summary('0\t1\t%s\tx\ttmp/a.log' % RACE, '3\t1\tpython3 tests/test_k211_turn_content.py\tx\ttmp/b.log', status='FAIL')
 got = judge(both, CMDS, lambda n: (0, ''), lambda path: RACELOG if path == 'tmp/a.log' else KNOWN)
 assert got[1:] == (0, '2 passed, 1 known red K388, 1 known red K535, 0 NOTRUN to be covered'), got
