@@ -666,8 +666,9 @@ Historical October 22 legend (retained):
 | K540 | one write() of 128 KiB and fsync() sometimes uploads the same part twice | extra write traffic; no wrong bytes seen | OPEN | no | [K540](k/K540.md) |
 | K541 | fsync() can return EIO before 30 s without progress: four attempts that fail at once end it | error returned earlier than the stated wait; the error is reported, no wrong bytes seen | OPEN | no | [K541](k/K541.md) |
 | K542 | two tests run far over their time budgets on node9901, on 1.0 and on 1.0.1's devel alike | tests, time; every run passes | OPEN | no | [K542](k/K542.md) |
+| K543 | a metadata compaction that cannot read one segment's last block answers success and brings deleted entries back, in 1.0 too | metadata store, data integrity; a read error on one member's drive | OPEN | no | [K543](k/K543.md) |
 
-Current counts: 69 FIXED / 254 VERIFIED / 18 VERIFY / 19 CLOSED / 9 DECIDED / 173 OPEN (542 rows).
+Current counts: 69 FIXED / 254 VERIFIED / 18 VERIFY / 19 CLOSED / 9 DECIDED / 174 OPEN (543 rows).
 <!-- K-REGISTER:END -->
 
 
