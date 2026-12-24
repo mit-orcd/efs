@@ -27,13 +27,14 @@ body() {
             plain|base) dir=$D/plain; [ -x $dir/efsd ] || mk $dir $full all efsd efs-fuse efs-mgmt tests/faults/efsd;;
             fault) dir=$D/fault; [ -x $dir/efsd ] || mk $dir $full fault-gate-bins;;
             copy)  dir=$D/copy-$line; mk $dir $full;;
-        esac && { [ $tree != base ] || [ -x $D/base/tests/faults/efsd ] || mk $D/base d6c2a095ec2a all tests/faults/efsd; } \
+        esac && { [ $tree != base ] || [ -x $D/base/tests/faults/efsd ] || mk $D/base @BASE@ all tests/faults/efsd EFS_GIT_ID=d6c2a095ec2a EFS_GIT_DESCRIBE=d6c2a095ec2a; } \
             || { echo "LINE $line failed: build (see $dir.build.log)"; bad=1; continue; }
         # what a line of this tree starts, checked once per tree; a mismatch stops the part
         case "$checked" in *" $tree "*) ;; *)
             case $tree in
                 plain|base) gate_hooks plain $dir/efs-fuse $dir/efsd && gate_hooks faults $dir/tests/faults/efsd || return 1
-                    [ $tree != base ] || gate_hooks faults $D/base/tests/faults/efsd || return 1;;
+                    [ $tree != base ] || { C=d6c2a095ec2a gate_hooks plain $D/base/efs-fuse $D/base/efsd \
+                        && C=d6c2a095ec2a gate_hooks faults $D/base/tests/faults/efsd; } || return 1;;
                 fault) gate_hooks faults $dir/efs-fuse $dir/efsd $dir/tests/faults/efsd || return 1;;
             esac
             [ $tree = copy ] || checked="$checked$tree ";;
@@ -61,5 +62,13 @@ body() {
 }
 # the body runs on the host: the line selection goes with it as text
 case ${P7_LINES:-} in *[!a-z0-9\ -]*) gate_fail "P7_LINES: line names only";; esac
-eval "$(declare -f body | sed "s/@LINES@/${P7_LINES:-}/g")"
+# The base lines (p7a) build 1.0 on the host. The shared repository is shallow and refuses d6c2a095ec2a with its history
+# ("missing necessary objects"), so its tree is sent as a commit without parents; the same one every time (fixed dates).
+base=none
+if [ $L = a ]; then
+    base=$(GIT_AUTHOR_DATE='@0 +0000' GIT_COMMITTER_DATE='@0 +0000' git -C "$GATE_ROOT" -c user.name=gate101 -c user.email=gate101@localhost \
+        commit-tree 'd6c2a095ec2a^{tree}' -m 'gate101: the 1.0 tree (d6c2a095ec2a) without history') \
+        && bash "$GATE_SEND" $base >/dev/null || gate_fail "send-src of the 1.0 tree failed; nothing was started"
+fi
+eval "$(declare -f body | sed "s/@LINES@/${P7_LINES:-}/g; s/@BASE@/$base/g")"
 gate_main p7$L $H $A $M "1.0.1 gate part 7$L: cells of the 1.0.1 rows" body "$@"
