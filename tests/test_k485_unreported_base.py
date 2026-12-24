@@ -448,7 +448,9 @@ static struct dcache_ent *failed_replay(int at_fetch) {
 }
 /* K512, open, red: run by hand with the argument k512. A newer PUT finishes while the replay holds its number, is
  * thrown away as carried by that replay (dcache_snapshot_superseded(), production; what follows it is modelled), and
- * the replay fails. With an older PUT still out, giving up the older identity then notes no lost byte. */
+ * the replay fails. With an older PUT still out, giving up the older identity then notes no lost byte.
+ * The state is reached: neither flush site waits for an earlier PUT or for a REPORT's answer (K501's rule of one
+ * unanswered object per part is not built, K527). */
 static void newer_put_finishes(void) {
     struct dcache_ent *e = dcache_find(dcache_slot(7, 0), 7, 0);
     assert(dcache_snapshot_superseded(7, 0, number_before));
@@ -465,13 +467,17 @@ static int k512(void) {
     struct dcache_ent *e = dcache_find(dcache_slot(7, 0), 7, 0);
     whole_write('B');
     put_out(); /* the older PUT */
+    uint64_t older = e->snap_seq;
     whole_write('C');
     put_out(); /* the newer one */
+    assert(e->snapshots == 2 && !e->dirty && e->object_gen == 600 && e->committed_object != 600);
     number_before = e->snap_seq;
     pulls = 1;
     during_fetch = newer_put_finishes;
     assert(dcache_replay_stale_ex_budgeted(7, 0, 0) != EFS_OK);
     fetch_fail = 0, cas = 0;
+    /* the number is C's again, so the older PUT, ending well, is thrown away too */
+    assert(e->snapshots == 1 && dcache_snapshot_superseded(7, 0, older));
     notes = 0, noted = 1;
     (void)dcache_identity_abandon(7, 0, 600, e->object_seq);
     if (notes != 1) {
