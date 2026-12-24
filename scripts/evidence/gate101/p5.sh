@@ -3,6 +3,8 @@
 # About 78 min (the dry run's 5,284 s). --small: the identity gate only, over RDMA. The tracker's rdma_dev and rdma_addr.
 . "$(dirname "$0")/common.sh"
 body() {
+    local s=$STORE/q3r/w/live/o/k269-getattr-reuse/run/efs-control-0123456789abcdef.sock
+    [ ${#s} -le 107 ] || { echo "k269 control socket path would be ${#s} bytes, over sun_path's 107: shorten $STORE" > $D/notrun.txt; return 3; }
     make -j16 all efsd efs-fuse efs-mgmt tests/faults/efsd > $D/build.log 2>&1 || return 1   # qualify: ao-readdir and soak need the fault server
     [ -n "$RDMA_DEV" ] && [ -n "$RDMA_IP" ] || { echo "no RDMA device or address on this host" > $D/notrun.txt; return 3; }
     # the suites run on the plain tree; only ao-readdir and soak start the fault server

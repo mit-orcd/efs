@@ -122,9 +122,11 @@ for every part not repeated. A red at a cluster start, a port or a node id with 
   16 MiB or more over the write with fsync on mount A and over the read on mount B On node9901: RDMA mounts 28 to 29 MB and
   18.9 MB, TCP mounts with RDMA members 1.8 to 2.2 MB and 0.39 to 0.86 MB (FAIL), 0.4 s a run and 0.89 s at eight
   copies. The counter is
-  port-wide: idle heartbeats put up to 0.54 MB on it in a second and another tenant's RDMA traffic adds. The cell
-  prints an idle sample of the same length after each window and is NOTRUN when it reaches a tenth of the measured
-  value, so the form is valid only on a host held alone. With members on other hosts the cell is unchanged.
+  port-wide: idle heartbeats put up to 0.54 MB on it in a second and another tenant's RDMA traffic adds. Before
+  each window the cell samples the idle port for 0.25 s and is NOTRUN when that is more than a tenth of 16 MiB, so the
+  form is valid only on a host held alone. With members on other hosts the cell is unchanged.
+- `k269-getattr-reuse` puts a control socket under the run directory and `sun_path` holds 107 bytes: on node9901 part 5's
+  run directory name may be 21 characters at most (it is 17, so 4 bytes of margin). `p5.sh` refuses a longer path.
 - Part 5's `--small` run, before this check, did not show its transport.
 - Each needs its host alone: beside any other `efsd` or `make` of this user the soak step is NOTRUN, and the part fails.
   So not fstor007 while the shared test cluster is on it.
