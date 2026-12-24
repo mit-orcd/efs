@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Collect the gate's part results into one table.
 
-usage: collect_results.py DIR [DIR ...]   (each DIR is a part's run directory: result.txt and log.txt)
+usage: collect_results.py [--trial] [--carried PART=OLD,NEW ...] DIR [DIR ...]
+       (each DIR is a part's run directory: result.txt and log.txt)
        collect_results.py --self-check    (runs the test on made-up files)
 
 A part passes only if result.txt has a RESULT line with status "passed" and "(rc 0" in it.
@@ -9,9 +10,11 @@ A missing, cut-off or unreadable result.txt is "failed (incomplete)": a cut-off 
 Output: one table row per part, columns part, commit, host, status, rc, trial, minutes, counts, ignored, notrun.
 Part 1's "passed, ... M NOTRUN to be covered" is passed only when each of its M "COUNT p1-notrun:" commands passes in
 p1b or p1c at the same commit, or stands on the NOTRUN list of docs/how-it-works/release-gate-101.md.
+A part's TRIAL row fails unless --trial is given. All rows must carry one commit; a part carried over from another
+commit (src, include and tests the same) is named with --carried, and printed.
 Exit 0 only when every part passed; 1 otherwise.
 """
-import os, re, sys, tempfile
+import argparse, os, re, sys, tempfile
 
 # every part is expected by its own name: a missing one reads as failed. A split part is one more name here.
 PARTS = 'p1 p1b p1c p2 p3 p4 p5 p6a p6b p6c p6d p6e p7a p7b p7c p7d p7e p8 p8b p9 p10a p10b p10c'.split()
@@ -115,9 +118,8 @@ def table(rows):
     return '\n'.join(out)
 
 def _key(cmd):
-    """What a command tests: its test file's path (tech lead: match by path)."""
-    m = re.search(r'tests/[\w./-]+', cmd)
-    return m[0] if m else cmd
+    """The command with its arguments; only leading environment assignments and the interpreter's path may differ."""
+    return re.sub(r'^(?:env )?(?:[A-Za-z_]\w*=\S* )*(?:(?:\S*/)?python3?[\d.]* )?', '', cmd.strip())
 
 def listed(page=GATE_PAGE):
     """Part 1's lines on the committed NOTRUN list."""
@@ -159,7 +161,7 @@ def cover(rows, allowed=None):
                 for i in items(o['dir'])]
         left = []
         for cmd in cmds:
-            same = [s for s, c in have if c == cmd] or [s for s, c in have if _key(c) == _key(cmd)]
+            same = [s for s, c in have if _key(c) == _key(cmd)]
             if _key(cmd) not in allowed and not (same and all(s == 'PASS' for s in same)):
                 left.append(cmd)
         if left:
@@ -190,15 +192,47 @@ def group_status(rows):
         out[g] = 'passed' if (out.get(g, 'passed') == 'passed' and r['status'] == 'passed') else 'failed'
     return out
 
+def gate_rules(rows, trial_ok, carried):
+    """What only a gate run may pass: no trial row, and one commit. carried: {part: (old, gate commit)}, named by hand."""
+    notes = []
+    for r in rows:
+        old, new = carried.get(r['part'], (None, None))
+        if r['commit'] == old:
+            notes.append(f"carried: {r['part']} ran on {old}, counted for {new}")
+            r['commit'] = new
+        if r['trial'] and r['status'] == 'passed' and not trial_ok:
+            r.update(status='failed', why='trial, not a gate run')
+    return notes
+
+def commits(rows):
+    got = {}
+    for r in rows:
+        if r['commit'] != '?':
+            got.setdefault(r['commit'], []).append(r['part'])
+    return got
+
 def main(argv):
     if argv == ['--self-check']:
         import test_collect_results
         return test_collect_results.run()
-    if not argv:
+    ap = argparse.ArgumentParser(add_help=False)
+    ap.add_argument('--trial', action='store_true')
+    ap.add_argument('--carried', action='append', default=[], metavar='PART=OLD,NEW')
+    ap.add_argument('dirs', nargs='*')
+    a = ap.parse_args(argv)
+    if not a.dirs:
         print(__doc__); return 2
-    rows = with_missing(cover([collect_one(d) for d in argv]), PARTS)
-    print(table(rows))
-    return 0 if all(v == 'passed' for v in group_status(rows).values()) else 1
+    carried = {part: tuple(v.split(',')) for part, v in (x.split('=', 1) for x in a.carried)}
+    rows = [collect_one(d) for d in a.dirs]
+    notes = gate_rules(rows, a.trial, carried)   # before cover(): it asks for p1b and p1c at part 1's commit
+    rows = with_missing(cover(rows), PARTS)
+    if a.trial:
+        print('TRIAL collection, not the gate')
+    print('\n'.join(notes + [table(rows)]))
+    got = commits(rows)
+    if len(got) > 1:
+        print('FAILED: parts at different commits: ' + '; '.join(f'{c}: {" ".join(p)}' for c, p in got.items()))
+    return 0 if len(got) == 1 and all(v == 'passed' for v in group_status(rows).values()) else 1
 
 if __name__ == '__main__':
     sys.exit(main(sys.argv[1:]))

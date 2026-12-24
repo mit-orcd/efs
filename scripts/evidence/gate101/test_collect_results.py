@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Test of collect_results.py on made-up part directories: passed, NOTRUN, failed, trial, and a cut-off result (must be failed)."""
-import os, sys, tempfile
+import contextlib, io, os, sys, tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import collect_results as c
 
@@ -77,6 +77,39 @@ def real_lines(root):
     assert judge([two], 'passed', cc=cl)['status'] == 'failed'      # a plain "passed" beside NOTRUN lines disagrees
     r = judge([], k388)
     assert r['status'] == 'passed' and 'K388' in r['why'], r
+    # the whole command: another arm of the same test file covers nothing
+    arm = 'plain-0 PASS python3 tests/test_two.py --recovery | \n'
+    assert judge(['python3 tests/test_two.py --concurrent'], form, cc=arm)['status'] == 'failed'
+    assert judge(['python3 tests/test_cluster_stop.py --other'], form)['status'] == 'failed'
+    assert judge(['EFS_X=1 /usr/bin/python3 tests/test_two.py'], form, cc=cl)['status'] == 'passed'
+    gate_rules(root)
+
+def whole(root, **change):
+    """Every part passed at one commit, except those named: part=(status, commit). -> main()'s exit code and text."""
+    d = os.path.join(root, f'whole{len(os.listdir(root))}'); os.makedirs(d)
+    args = [part(d, p, *((change[p][0], 0) if p in change else ('passed', 0)), commit=change.get(p, (0, C))[1])['dir']
+            for p in c.PARTS]
+    return args
+
+def main_of(args):
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        rc = c.main(args)
+    return rc, out.getvalue()
+
+def gate_rules(root):
+    assert main_of(whole(root))[0] == 0
+    trial = whole(root, p3=('passed TRIAL, rows not checked', C))
+    rc, out = main_of(trial)
+    assert rc == 1 and 'trial, not a gate run' in out, out
+    rc, out = main_of(['--trial'] + trial)
+    assert rc == 0 and out.startswith('TRIAL collection'), out
+    old = '0' * 12
+    mixed = whole(root, p2=('passed', old))
+    rc, out = main_of(mixed)
+    assert rc == 1 and f'{old}: p2' in out, out
+    rc, out = main_of(['--carried', f'p2={old},{C}'] + mixed)
+    assert rc == 0 and f'carried: p2 ran on {old}' in out, out
 
 def run():
     root = tempfile.mkdtemp(prefix='collect-')
