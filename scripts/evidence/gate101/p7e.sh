@@ -22,8 +22,6 @@ vm "mountpoint -q /data1 && mountpoint -q /data2 && [ -w /data1/efs/runs ] && [ 
     || gate_fail "efs4: /data1 or /data2 is not mounted and writable; nothing was started"
 if ! vm "[ -d $src ]"; then
     git -C "$GATE_ROOT" archive "$full" | vm "mkdir $src && tar -x -C $src" || gate_fail "source copy to efs4 failed"
-    # blake3 sources of an earlier tree, so that the build fetches nothing
-    vm "p=\$(ls -td /data1/efs/src/*-k508plain/deps | head -1) && mkdir -p $src/deps && cp -a \$p/. $src/deps/"
 fi
 # the line's command and floor, from the commit's own table
 vm "cat > $d/run.sh" <<EOF
