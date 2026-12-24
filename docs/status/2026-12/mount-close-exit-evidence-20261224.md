@@ -79,11 +79,11 @@ The one: `k398/cluster-fgtub9zn/a.log`, the mount left up across a re-format. It
 
 ## p7e, p8, p8b, p9
 
-None of the four ends a mount through `Mount.close()`. No mount ended by a harness kill was found.
+None of the four ends a mount through `Mount.close()`. No mount ended by a harness kill was found. The 1.0 mounts are stopped by the 1.0 tree's own `client.sh stop` (`d6c2a095ec2a`): it waits for the process to exit and never signals it (`client_processes.py retire`), so rc 0 means the process ended by itself.
 
 | Part, trial | How its mounts are ended | Result |
 |---|---|---|
 | p7e `13efbc2316` | `k508/plain_full_disk.py`: each wait after an unmount or SIGTERM raises on timeout, so a PASS had every process end first | by source only: the run's logs on efs4 are gone, so the trial itself **cannot be seen** |
-| p8 `23602461089c` | `scripts/client.sh stop`, which never force-kills; 6 of 6 `clean unmount` PASS | 0 |
-| p8b `9802662a0705` | same, 5 of 5 PASS. The `kl` cell's 1.0 mount is killed on purpose | 0 by the harness's own wait |
+| p8 `23602461089c` | `scripts/client.sh stop`, which never force-kills; 6 of 6 `clean unmount` PASS (devel and 1.0) | 0. Mount logs without the end lines: 3 of 6, the 1.0 mount (1.0 prints no `finishing after unmount`) and two starts that were refused |
+| p8b `9802662a0705` | same, 5 of 5 PASS. The `kl` cell's 1.0 mount is killed on purpose | 0 by the harness's own wait. Without the end lines: 2 of 4, the 1.0 mount stopped cleanly and the one killed on purpose |
 | p9 `b2532dce338a` | `mnt_down`: `client.sh stop`, not forced | 0: the one mount log, `/tmp/efs/mounts/efs-fuse-k475-20261224-011401.log` on fcstor006, has both end lines |
