@@ -110,6 +110,10 @@ Unit (red at `41d516a751`, green from `d6b26d3055`): `test_k545_first_failed_rea
 
 `v1.0.0-alpha` has the same unfenced `append_local`. A failed deferred sync surfaces at the next append, which then fences.
 
+**Linux (`fcstor004`, `e11f12f3e0` and base `03dab82519`), purpose and verdict: PASS for the units.** `test_raft` and the three `test_k545_*.py` units pass plain, under ASan+UBSan and under TSan with no report; the election figures are the same as on the Mac. Every test that slices `raft.c` or `raft_host.c`: 99 run, 3 red (`test_fault_units`, `test_k329_stat`, `test_k389_held_slice`), the same three as on the base. Joined with `claude/k507-devel` `17403cd593` (scratch `6cbd009937`): the same units, `test_k507_import_halt`, the five K507 C units and `test_k545_k507_joined` pass plain and under ASan; under TSan `test_k507_apply_time` and `test_k507_damaged_apply` report a race on those tests' own fault flag (`__wrap_pread` against the main thread), all else is clean. Joined: a 100 ms read error is applied after 2 tries (505 ms), no halt; a lasting one halts at try 5 after 2.0 s. No mounted or cluster case was run.
+
+To reproduce, on a tree of the commit: `make -j all efsd libefs.a`, then `make tests/test_raft && ./tests/test_raft`, and `python3 tests/test_k545_reads_refused.py` (same for `halted_member`, `image_refused`); sanitizers with `CC="gcc -fsanitize=thread"` (or `address,undefined`), for the Python units through a `cc` shim of that command first in `PATH`; `EFS_STORE_ROOT` an owned directory on the data volume.
+
 ## With K507's apply part
 
 K507 (`claude/k507-devel` `4334eeea85`) makes a failed block read during apply `EFS_ERR_IO` for passes 1 and 2 and `EFS_ERR_STORE` at pass 3, which halts the group (`host_mark_incompatible`) until a restart. K545 acts on `EFS_ERR_IO` only. Together, on one member:
