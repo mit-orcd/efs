@@ -354,13 +354,17 @@ The connection limit was reached (12 of 12 mounts); the twelve-mount half passed
 ```
 **The host was shared:** at the cell's start (14:07:33 local) three `efsd` of another session's ThreadSanitizer run were up
 on fcstor005; at its end, none. Not established: the cause, or whether load played a part. **Nothing rerun; read first**
-(the K527 session reads the kept logs). Kept: `/data1/12/gp10a-3bb04d-140442/c/tcp/k387`, log `c/tcp/logs/K387C.log`.
+(read by the K527 session). Kept: `/data1/12/gp10a-3bb04d-140442/c/tcp/k387`, log `c/tcp/logs/K387C.log`.
+
+**The read:** the `REPORT` was refused STALE, not busy; the replay was tried twice and each try ended on one BUSY from the
+delegation query (`inode_rpc.c:5659-5660`); the mask is the cell's own `O_TRUNC` round; `resource busy` in the quoted log
+is not the cause.
 
 **fable's ruling after the read:** a 1.0 limit by source, row K558: `fsync()` `EIO` within seconds when leadership moves
 while the mount replays a record refused STALE after the file's own `O_TRUNC`; the replay's delegation query
 (`inode_rpc.c:5659-5660`) returns one BUSY at once. The rerun to learn is dropped. Part 10a gets a judge for this one
-shape (`p10_judge.py`, on the branch above): it prints `allowed: … 1 known red K558 (K387C)` only when every other item
-passed and every counted failed call is an `fsync()` `EIO` under 30 s with its `report-giveup`, busy and `pub-stale`
+shape (`p10_judge.py`, on the branch above): it prints `allowed: … 1 known red K558 (K387C)` only when every other item passed, the cell
+counts exactly one failed call, and it is an `fsync()` `EIO` under 30 s with its `report-giveup`, busy and `pub-stale`
 lines; the item is not counted as passed; anything else ends the part. 10a has no whole pass at this head's shape, so its
 trial is still owed: once, with the final script, on a host with no foreign daemon, on the tech lead's word. A count of
 the restart arm (20 runs, read-back) runs separately.
@@ -386,6 +390,14 @@ rate. Base (without the fix) failed 188 to 271 calls a run. Looked for `gp10a`/`
 fstor007 only; other kept runs may exist. **`src/` between the last green (`f6af3d6335`) and this red is not the same:**
 `src/client/efs_fuse/main.c` (the K484 session retry and others), `src/kv/kv_compact.c`, `kv_lsm.c`, `kv_lsm_internal.h`,
 `kv_seg.c` (K543).
+
+The two earlier 10a trials on fcstor005 ran beside 3 and 9 foreign `efsd` and their `K387C` passed, so foreign daemons do
+not distinguish the red run.
+
+**The count with read-back** (another session, fcstor003 alone, a stamped copy of the cell; its figures as the tech lead
+gave them): after 9 runs, 0 `fsync()` `EIO` in 314,241 writer calls. Two other shapes are **under reading** by their
+owners, no cause stated: one `open(O_CREAT|O_TRUNC)` `EIO` after 15.45 s with no mount log line, and 2 `read()` `EIO`
+`decode error (efs_rc=-9)` in 62,848 read-backs of saved files, both right on a retry 5 s later. No wrong byte.
 
 ### Running the restart arm alone
 
