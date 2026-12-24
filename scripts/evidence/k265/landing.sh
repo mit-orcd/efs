@@ -55,7 +55,7 @@ client)
     ticks() { awk '{print $14+$15}' /proc/$FUSE_PID/stat; }
     $D/efs-mgmt raft-mkfs $SEED
     mnt $D
-    dd if=/dev/urandom bs=1M count=16384 iflag=fullblock status=none | dd of=$M/big bs=1M iflag=fullblock conv=fsync status=none
+    $H/lanes3 fill $G16 $M/big  # a pattern lanes3 checks on every read
     unmnt
     for n in ${READERS:-32 16 8 1}; do for r in $(seq ${ROUNDS:-3}); do
         if [ $((r % 2)) = 1 ]; then trees="$D $H"; else trees="$H $D"; fi

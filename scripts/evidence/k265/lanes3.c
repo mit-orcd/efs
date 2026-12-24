@@ -2,7 +2,9 @@
  * Each reader reads its lane in 1 MiB records, wrapping inside the lane, until a shared
  * deadline; the figure is bytes read by all readers over the measured wall time.
  * Usage: lanes READERS SPAN_BYTES SECONDS FILE
- * Prints one JSON line. Exit 0 on success, 1 on any read error. */
+ * Every byte read is compared with the pattern `lanes fill BYTES FILE` wrote (each 8-byte word
+ * is its own file offset, mixed), so both builds pay the same check.
+ * Prints one JSON line. Exit 0 on success, 1 on any read error or wrong byte (error 84). */
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
@@ -37,6 +39,29 @@ struct worker {
     uint64_t span;
 };
 
+#define WORD(off) (((uint64_t)(off) + 1) * UINT64_C(0x9E3779B97F4A7C15))
+
+/* reads are at 8-byte offsets and lengths; 0 = every word is the pattern's */
+static int wrong(const void *buf, size_t n, uint64_t off)
+{
+    const uint64_t *w = buf;
+    uint64_t bad = 0;
+    for (size_t i = 0; i < n / 8; i++) bad |= w[i] ^ WORD(off + 8 * i);
+    return bad != 0;
+}
+
+static int fill(uint64_t bytes, const char *file)
+{
+    static uint64_t w[(1 << 20) / 8];
+    int fd = open(file, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd < 0) return 1;
+    for (uint64_t off = 0; off < bytes; off += sizeof w) {
+        for (size_t i = 0; i < sizeof w / 8; i++) w[i] = WORD(off + 8 * i);
+        if (pwrite(fd, w, sizeof w, (off_t)off) != (ssize_t)sizeof w) return 1;
+    }
+    return fsync(fd) || close(fd) ? 1 : 0;
+}
+
 static double monotonic(void)
 {
     struct timespec t;
@@ -62,6 +87,7 @@ static void *run(void *arg)
             ssize_t got = pread(fd, buf, CHUNK, (off_t)off);
             if (got < 0 && errno == EINTR) continue;
             if (got != (ssize_t)CHUNK) { w->error = got < 0 ? errno : EIO; break; }
+            if (wrong(buf, CHUNK, off)) { w->error = EILSEQ; break; }
             w->bytes += (uint64_t)got;
             w->calls++;
         }
@@ -81,6 +107,7 @@ static void *run(void *arg)
             ssize_t g2 = pread(fd, buf, n, (off_t)position);
             if (g2 < 0 && errno == EINTR) continue;
             if (g2 != (ssize_t)n) { w->error = g2 < 0 ? errno : EIO; break; }
+            if (wrong(buf, n, position)) { w->error = EILSEQ; break; }
             w->bytes += (uint64_t)g2;
             w->calls++;
             position += (uint64_t)g2;
@@ -99,6 +126,7 @@ static void *run(void *arg)
             ssize_t g3 = pread(fd, buf, n, (off_t)position);
             if (g3 < 0 && errno == EINTR) continue;
             if (g3 != (ssize_t)n) { w->error = g3 < 0 ? errno : EIO; break; }
+            if (wrong(buf, n, position)) { w->error = EILSEQ; break; }
             w->bytes += (uint64_t)g3;
             w->calls++;
             position += (uint64_t)g3;
@@ -111,6 +139,7 @@ static void *run(void *arg)
             w->error = got < 0 ? errno : EIO;
             break;
         }
+        if (wrong(buf, n, w->offset + position)) { w->error = EILSEQ; break; }
         w->bytes += (uint64_t)got;
         w->calls++;
         position += (uint64_t)got;
@@ -132,6 +161,7 @@ static void *timer(void *arg)
 
 int main(int argc, char **argv)
 {
+    if (argc == 4 && !strcmp(argv[1], "fill")) return fill(strtoull(argv[2], NULL, 10), argv[3]);
     if (argc != 5) return 2;
     if (getenv("K265_MODE")) mode = getenv("K265_MODE");
     if (getenv("K265_RECORD")) RECORD = strtoull(getenv("K265_RECORD"), NULL, 10);
@@ -141,7 +171,7 @@ int main(int argc, char **argv)
     seconds = atof(argv[3]);
     path = argv[4];
     if (readers < 1 || readers > 32 || !span || seconds <= 0) return 2;
-    if (span % readers || (span / readers) % RECORD) return 2;
+    if (span % readers || (span / readers) % RECORD || RECORD % 8) return 2;
     lane = span / readers;
 
     struct stat st;
