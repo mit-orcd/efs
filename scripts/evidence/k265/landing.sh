@@ -29,7 +29,7 @@ start)
         mkdir $d $d/store
         stores=$stores${stores:+,}$d/store
     done
-    args=$ip:$PORT; [ $4 = - ] || args="--join $4 --listen $ip:$PORT"
+    args="--init-cluster $ip:$PORT"; [ $4 = - ] || args="--join $4 --listen $ip:$PORT"
     screen -L -Logfile /data1/02/$run/efsd.log -dmS $run $D/efsd $args $stores --quota 60G --discovery-port 0
     sleep 3; screen -ls | grep -q "\.$run\b"
     echo $ip:$PORT
