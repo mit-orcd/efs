@@ -172,13 +172,14 @@ clock, call durations its monotonic clock.
 | Run | Refusing from | Call start | Return | Seconds on the clock | 30 s or more |
 |---|---|---|---|---|---|
 | devel, fcstor006, 12 | 07:32:32.098 | 07:32:32.107 | 07:32:40.800 | 8.7 | no |
-| K480 `head-19`, fstor007 | 07:12:28.866 (member 3, for 0.1 s; member 1 lasting from 29.472) | 07:12:29.526 | 07:12:36.752 | 7.9 (7.3) | no |
+| K480 `head-19`, fstor007 | 07:12:28.866 (member 3; all three lasting from 29.472 to 29.533) | 07:12:29.526 | 07:12:36.752 | 7.9 (7.3) | no |
 | with change, fcstor006, 3 | 07:38:03.142 | 07:38:03.137 | 07:38:21.411 | 18.3 | no |
 | with change, fcstor006, 6 | 07:40:09.296 | 07:40:09.291 | 07:40:27.314 | 18.0 | no |
 | 1.0, fcstor006, 15 | 07:20:54.438 | 07:20:54.432 | 07:21:17.548 | 23.1 | no |
 | 1.0, fcstor006, 1 | 07:04:41.235 | 07:04:41.230 | 07:05:21.519 | 40.3 | yes |
 
-So five runs fail the rule, one of them on 1.0.
+So five runs fail the rule, one of them on 1.0. In `head-19` member 3 cleared once, 0.1 s after its first refusal, and
+refused again from 07:12:29.527, before the failed call returned: all three members refused throughout it.
 
 The lines before each early reply:
 
