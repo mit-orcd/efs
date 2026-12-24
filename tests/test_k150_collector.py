@@ -5,9 +5,11 @@ a sweep the servers answered (skipped shards, an apply-level refusal) is never r
 a transport failure repeats on the bounded timer only, an idle edge never shortens a pending retry, the
 delay never passes its maximum; nothing runs while an op is in flight; stop joins; the open-retry worker never
 calls the sweep. Event driven: each positive check waits on the stub sweep's condition variable, the negative
-windows are a few quiet windows long, so a loaded host can only make a negative check weaker, never fail it."""
+windows are a few quiet windows long, so a loaded host can only make a negative check weaker, never fail it.
+TSan sees col_mu taken out of collect_idle_edge(); it does not see opid_mu taken out of collect_once()."""
 from pathlib import Path
 import os, re, shlex, subprocess, tempfile
+import sanitize_env
 root = Path(__file__).resolve().parents[1]
 src = (root/'src/client/inode_rpc.c').read_text()
 a = src.index('static pthread_mutex_t col_mu')
@@ -186,6 +188,6 @@ with tempfile.TemporaryDirectory(prefix='efs-k150-col-') as td:
         path = Path(td)/(name + '.c'); path.write_text(code)
         binary = path.with_suffix('')
         subprocess.run(shlex.split(os.environ.get('CC', 'cc')) +
-                       ['-std=gnu11', '-include', str(root/'src/client/progress.h'), '-include', str(root/'tests/k171_wait_stubs.h'), '-Wall', '-Wextra', '-Wno-unused-function', '-Werror', '-I' + str(root/'include'),
+                       ['-std=gnu11', *sanitize_env.cflags(), '-include', str(root/'src/client/progress.h'), '-include', str(root/'tests/k171_wait_stubs.h'), '-Wall', '-Wextra', '-Wno-unused-function', '-Werror', '-I' + str(root/'include'),
                         '-I' + str(root/'src/client'), str(path), '-o', str(binary), '-lpthread'], check=True)
-        subprocess.run([str(binary)], check=True, timeout=60, cwd=td)
+        subprocess.run([*sanitize_env.wrap(), str(binary)], check=True, timeout=sanitize_env.timeout(60), cwd=td)
