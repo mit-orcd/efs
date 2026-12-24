@@ -15,6 +15,9 @@ reach its state within the floor on these hosts is decided row by row, as it com
 
 ## Must land first
 
+One tests-only commit carries the three files (fable), so part 7 does not wait for K473's product change:
+`claude/gate101-part7-files` `dbeb246cf7`, on devel. It has no product code. None of the three has been run from it.
+
 | Branch and commit | File | For |
 |---|---|---|
 | `claude/k473-on-join` `63a6e99879` | `scripts/evidence/k473/k473_load.c` | K485, K482: the loader `mounted_loops.py` calls; no k473 file is on devel |
