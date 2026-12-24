@@ -40,7 +40,7 @@ code = sub(code, 'static int reads, pulls,', 'static int read_rc; static int rea
 new = ''
 m = re.search(r'^static __thread int t_truncating;.*$', write, re.M)
 if m:
-    new = m.group(0) + '\n' + ''.join(fn(write, n) + '\n' for n in ('dcache_truncate_unread_ent',))
+    new = m.group(0) + '\n' + ''.join(fn(write, n) + '\n' for n in ('dcache_truncate_unread_ent', 'dcache_truncate_skips'))
     for n in ('efs_dcache_truncate_scope', 'efs_dcache_truncate_unread'):
         a = re.search(r'^void ' + n + r'\([^;]+?\)\n\{', write, re.M)
         new += write[a.start():write.index('\n}', a.end()) + 2] + '\n'
@@ -105,6 +105,7 @@ static int bad;
 static void arm(const char *name, uint32_t len0, uint32_t len1, uint64_t size, int rrc, int trc, int want,
                 uint32_t want0, int want_put1) {
     dirty(0, len0); dirty(1, len1);
+    g_dcache.e[0].next = &g_dcache.e[1]; /* steal walks the slot's chain */
     read_rc = rrc; cut_rc = trc; cuts = 0; puts_of[0] = puts_of[1] = 0; no_row = no_local = 0; lost = UINT64_MAX;
     struct fuse_file_info h = {5};
     int rc = efs_fuse_truncate_run(7, (off_t)size, &h);

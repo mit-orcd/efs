@@ -6738,6 +6738,7 @@ struct dcache_ent {
     uint8_t stalled;
     uint8_t room_noted; /* K171: this body's first acknowledged PUT has renewed the cache room queue */
     unsigned char taken_back; /* K236: a failed shared-mode write() discarded the chunk while a PUT of it ran: it goes at that PUT's end */
+    uint8_t base_unread; /* K490: a flush could not read the old chunk under this body; a truncate steps past it */
     /* K485: the body does not hold every byte of this mount's image (dcache_cut_at_lost() zeroed some): never serve it
      * whole over another mount's span or cut. Cleared where a whole new or a fetched body goes in. */
     unsigned char cut;
@@ -9733,6 +9734,8 @@ static int dcache_steal_dirty_budgeted(efs_ino_t ino, uint32_t ci, uint8_t **cop
             efs_buf_free(copy, len);
             pthread_mutex_lock(mu);
             e = dcache_find(s, ino, ci);
+            if (e && fetch_rc != EFS_ERR_BUSY && fetch_rc != EFS_ERR_NOMEM)
+                e->base_unread = 1;
             if (e && e->ino == ino && e->ci == ci && !e->dirty && !dcache_stop_refuses(e) && e->data) {
                 dcache_set_dirty(e, s);
                 dcache_note_dirty_bytes((int64_t)len);
@@ -10250,6 +10253,8 @@ static int dcache_flush_slot_inner_budgeted(uint32_t s, efs_ino_t only_ino, int 
                     continue;
                 }
                 e = dcache_find(s, ino, ci);
+                if (e && rrc != EFS_ERR_BUSY && rrc != EFS_ERR_NOMEM)
+                    e->base_unread = 1;
                 if (e && !e->dirty && !dcache_stop_refuses(e)) {
                     dcache_set_dirty(e, s);
                     dcache_note_dirty_bytes((int64_t)len);
@@ -10499,6 +10504,69 @@ static int dcache_dirty_cis_of(efs_ino_t ino, uint32_t **out)
     return (int)n;
 }
 
+/* K490: set around the flush a truncate runs first: a chunk whose old data cannot be read does not fail it. */
+static __thread int t_truncating;
+
+/* The file now ends at `size`: of a body no flush could store, the bytes at and past it are dropped. Those below stay
+ * dirty. Caller holds the slot mutex. */
+static void dcache_truncate_unread_ent(struct dcache_ent *e, uint32_t s, uint64_t size)
+{
+    uint64_t base = (uint64_t)e->ci * data_chunk_size();
+    uint32_t cut = size > base && size - base < e->len ? (uint32_t)(size - base) : size > base ? e->len : 0;
+    if (cut >= e->wend)
+        return;
+    uint32_t a, n;
+    memset(e->data + cut, 0, e->len - cut);
+    if (e->own) {
+        dcache_own_mark(e->own, cut, e->len - cut, 0);
+        dcache_own_mark(DCACHE_OWN_SINCE(e->own), cut, e->len - cut, 0);
+    }
+    e->wend = cut;
+    e->body_gen = e->body_base = 0; /* K500: bytes were zeroed under the label */
+    e->cut = 1;
+    ++e->mutation;
+    if (cut && (!e->own || dcache_run(e->own, e->len, 0, &a, &n)))
+        return;
+    e->dirty = 0;
+    dcache_dirty_unlink(e, s);
+    dcache_note_dirty_bytes(-(int64_t)e->len);
+    dcache_pin_release(e);
+}
+
+static int dcache_truncate_skips(efs_ino_t ino, uint32_t ci)
+{
+    if (!t_truncating)
+        return 0;
+    uint32_t s = dcache_slot(ino, ci);
+    pthread_mutex_lock(dcache_mu(s));
+    struct dcache_ent *e = dcache_find(s, ino, ci);
+    int unread = e && e->base_unread;
+    pthread_mutex_unlock(dcache_mu(s));
+    return unread;
+}
+
+void efs_dcache_truncate_scope(int on)
+{
+    t_truncating = on;
+}
+
+/* K490: after the cut, never before: a refused truncate drops nothing. */
+void efs_dcache_truncate_unread(efs_ino_t ino, uint64_t size)
+{
+    uint32_t *cis = NULL;
+    int n = dcache_dirty_cis_of(ino, &cis);
+    for (int i = 0; i < n; i++) {
+        uint32_t ci = cis[i], s = dcache_slot(ino, ci);
+        pthread_mutex_lock(dcache_mu(s));
+        struct dcache_ent *e = dcache_find(s, ino, ci);
+        if (e && e->dirty && e->data && e->base_unread && !efs_writer_state_owned(e->writer))
+            dcache_truncate_unread_ent(e, s, size);
+        pthread_mutex_unlock(dcache_mu(s));
+        efs_dcache_drop_if_clean(ino, ci);
+    }
+    free(cis);
+}
+
 /* Until Oct 1 2026 this walked ci = 0 .. size/128 KiB from the staged
  * row (one chain walk under two mutexes per chunk, dirty or not) and
  * every slot once the file was 8 GiB; it was 36.9 % of the client's
@@ -10535,6 +10603,8 @@ static int dcache_flush_ino_pass(efs_ino_t ino, uint32_t max_chunks)
                                     &dlen, &obs, &have_obs);
 
         if (st < 0 && dcache_retire_gone(ino, ci, st))
+            continue;
+        if (st < 0 && dcache_truncate_skips(ino, ci)) /* K490: left dirty; the truncate drops what it cuts */
             continue;
         if (st < 0)
             pipe.rc = st;

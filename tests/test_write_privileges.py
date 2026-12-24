@@ -209,7 +209,7 @@ int main(void){
  return 0;
 }
 '''
-body='\n'.join(fn(n) for n in ['fuse_kill_privileges','fuse_kill_write_privileges','fuse_write_errno','fuse_write_remove_privileges','efs_fuse_write','efs_fuse_write_buf','ll_write_run','ll_write_buf_run','efs_fuse_truncate_run','truncate_same_size_own','efs_fuse_truncate_ino'])
+body='static void efs_dcache_truncate_scope(int on) { (void)on; }\nstatic void efs_dcache_truncate_unread(efs_ino_t i, uint64_t n) { (void)i; (void)n; }\n'+'\n'.join(fn(n) for n in ['fuse_kill_privileges','fuse_kill_write_privileges','fuse_write_errno','fuse_write_remove_privileges','efs_fuse_write','efs_fuse_write_buf','ll_write_run','ll_write_buf_run','efs_fuse_truncate_run','truncate_same_size_own','efs_fuse_truncate_ino'])
 def run(body):
     with tempfile.TemporaryDirectory(prefix='efs-write-privileges-') as d:
         c=pathlib.Path(d)/'a.c';c.write_text(pre+body+main)

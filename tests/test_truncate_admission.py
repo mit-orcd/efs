@@ -39,6 +39,8 @@ static int efs_append_flush_report(const char *caller,efs_ino_t ino) {(void)call
 static int efs_client_truncate(efs_ino_t ino,uint64_t size) {assert(ino==1&&size==0&&fixture_barriers==1&&efs_client_metadata_seq);truncates++;if(held_to)deadline=held_to;return truncate_rc;}
 int efs_metadata_local(struct efs_metadata_barrier *b,const struct efs_inode *row){(void)b;(void)row;return EFS_OK;}
 int efs_client_stat_open(efs_ino_t i,struct efs_inode *r){(void)i;(void)r;return EFS_ERR_IO;}
+static void efs_dcache_truncate_scope(int on) { (void)on; }
+static void efs_dcache_truncate_unread(efs_ino_t i, uint64_t n) { (void)i; (void)n; }
 '''+fn('efs_fuse_truncate_run')+fn('truncate_same_size_own')+fn('efs_fuse_truncate_ino')+r'''
 int main(void) {
  struct fuse_file_info fi={.fh=1};
