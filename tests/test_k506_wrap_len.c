@@ -25,9 +25,14 @@
 
 #define ROWS 600u
 #define VAL 64u
-enum { RIGHT = 10, WRONG, STORE_ERROR, OTHER_ERROR };
+enum { RIGHT = 10, WRONG, STORE_ERROR, PROTO_ERROR, OTHER_ERROR };
 enum { GET, SCAN, COMPACT, NREAD };
 #define STORE_RC (-38) /* EFS_ERR_STORE; devel has no name for it */
+
+static int kind(int rc)
+{
+    return rc == STORE_RC ? STORE_ERROR : rc == EFS_ERR_PROTO ? PROTO_ERROR : OTHER_ERROR;
+}
 static const char *const rname[NREAD] = {"get", "scan", "compaction"};
 static struct efs_kv_lsm_cfg cfg = {.sync_mode = EFS_KV_LSM_NOSYNC, .memtable_max = 64u << 20, .l0_max = 512};
 
@@ -63,7 +68,7 @@ static int get_all(struct efs_kv *kv)
     if (missing || wrong)
         return WRONG;
     if (errors)
-        out = first_rc == STORE_RC ? STORE_ERROR : OTHER_ERROR;
+        out = kind(first_rc);
     return out;
 }
 
@@ -90,13 +95,13 @@ static int read_back(const char *dir, int reader)
         printf("    %u rows given to the caller, rc %d\n", seen, rc);
         fflush(stdout);
         if (rc != EFS_OK)
-            return rc == STORE_RC ? STORE_ERROR : OTHER_ERROR;
+            return kind(rc);
         return seen == ROWS ? RIGHT : WRONG;
     }
     if (reader == COMPACT && (rc = efs_kv_lsm_compact(kv)) != EFS_OK) {
         printf("    compaction rc %d\n", rc);
         fflush(stdout);
-        return rc == STORE_RC ? STORE_ERROR : OTHER_ERROR;
+        return kind(rc);
     }
     return get_all(kv);
 }
@@ -190,9 +195,11 @@ int main(void)
             const char *said = out == RIGHT ? "all rows right"
                                : out == WRONG ? "WRONG or missing row, no error"
                                : out == STORE_ERROR ? "EFS_ERR_STORE"
+                               : out == PROTO_ERROR ? "EFS_ERR_PROTO"
                                : out == OTHER_ERROR ? "another error" : "CRASH";
             printf("K506-wrap %-12s %-10s %s\n", where[c], rname[r], said);
-            failed |= c ? out != STORE_ERROR : out != RIGHT;
+            /* Without block sums the store's answer to a read is "does not validate" (-7); apply makes it -38. */
+            failed |= c ? out != STORE_ERROR && !(!RESUM && out == PROTO_ERROR) : out != RIGHT;
         }
     printf("K506-wrap %s\n", failed ? "FAIL" : "PASS");
     return failed;
