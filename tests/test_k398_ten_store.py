@@ -19,6 +19,7 @@ p = subprocess.run([str(k.EFSD), '127.0.0.1:18111', str(work / 'n1'), '--writers
                    env=env, capture_output=True, text=True, timeout=30)
 out = p.stdout + p.stderr
 assert p.returncode == 1 and 'another version (16, this build reads %s)' % IDENT in out, (p.returncode, out[-1500:])
-assert {q.name: q.read_bytes() for q in mdraft.iterdir()} == before, 'the refusal changed the store'
+# owner.lock is the process's own empty lock file, taken before the identity is read
+assert {q.name: q.read_bytes() for q in mdraft.iterdir()} == {**before, 'owner.lock': b''}, 'the refusal changed the store'
 print('1.0.2: a 1.0 store is refused and left as it was PASS')
 shutil.rmtree(work)
