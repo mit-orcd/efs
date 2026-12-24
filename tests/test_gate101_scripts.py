@@ -112,12 +112,21 @@ script = '\n'.join([export.replace('\\$', '$')] + [l.replace('$C12', '"$C12"') f
 r = subprocess.run(['bash', '-c', 'C=$1 C12=$2\n' + script, 'p9', 'a' * 40, 'a' * 12], stdout=subprocess.DEVNULL)
 if r.returncode:
     sys.exit('p9 build block: the check does not accept the id the build was given:\n' + script)
-# no test may run on fcstor010: no script the gate runs names it, so no part's default takes it
-ran = [f for d in (gate, gate.parent / 'compat101') for f in d.iterdir() if f.suffix in ('.sh', '.py') and not f.name.startswith('test_')]
-ran += (gate.parent / 'k475').glob('takeover*')
-named = ['%s:%d' % (f.name, n) for f in ran for n, l in enumerate(f.read_text().split('\n'), 1) if 'fcstor010' in l]
-if len(ran) < 20 or named:
-    sys.exit('a gate script names fcstor010 (of %d files): %s' % (len(ran), sorted(named)))
+# no test may run on fcstor010: no script a gate part can execute names it, so no default takes it. Scanned: every .py,
+# .sh and .cmds under scripts/ and tests/, the Makefile and qualify_matrix.json, comments apart. NOT scanned, since
+# no gate part runs them: the campaign folders and by-hand cluster, measure, stress and perf scripts below, and this
+# file. One line is let through: standing_cluster.sh's self-test of refusing a host that is not a member.
+root = gate.parents[2]
+skip = tuple('scripts/evidence/%s/' % d for d in ('dw', 'orcd', 'task-ey', 'task-gd', 'u3', 'k753', 'gate-budget')) + (
+    'tests/stress/', 'tests/perf/', 'tests/measure/lib.sh', 'tests/measure/w8_', 'tests/cluster.sh', 'tests/wipe_cluster.sh',
+    'tests/preflight.sh', 'tests/run_tests.sh', 'tests/test_gate101_scripts.py')
+ran = [f for d in ('scripts', 'tests') for f in (root / d).rglob('*') if f.suffix in ('.py', '.sh', '.cmds')]
+ran += [root / 'Makefile', root / 'scripts/qualify_matrix.json']
+ran = [f for f in ran if not str(f.relative_to(root)).startswith(skip)]
+named = ['%s:%d' % (f.relative_to(root), n) for f in ran for n, l in enumerate(f.read_text(errors='replace').split('\n'), 1)
+         if 'fcstor010' in l.split(' #')[0] and not l.lstrip().startswith('#') and 'expect 1 "wipe refuses non-member host"' not in l]
+if len(ran) < 500 or named:
+    sys.exit('a script a gate part can execute names fcstor010 (of %d files): %s' % (len(ran), sorted(named)))
 # parts 8 and 8b run a kept, already built 1.0 tree: gate.sh compares it with the tag's tree before any step
 cell = (gate.parent / 'compat101' / 'gate.sh').read_text()
 need = ["ls-tree -r 'v1.0.0-alpha' -- Makefile include src deps tests scripts", 'gate_hooks.sh tree $old < $D/old-tree.txt || exit 1']

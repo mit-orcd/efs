@@ -242,7 +242,7 @@ report() {
   local line="RESULT p9 $C12 $v${2:+ $2} (rc $1, $(date +%H:%M))"
   rscript "$CLIENT" "CL=$CL" <<BODY || echo "result.txt not written"
 # STEP:report
-mkdir -p $d && { echo "gate101 p9 tests commit $C12 ($STARTED) host $CLIENT members ${M_HOST[*]}"; cat <<'LOG'; } > $d/log.txt
+mkdir -p $d && { echo "gate101 p9 tests commit $C12 ($STARTED) host $CLIENT members ${M_HOST[*]}; TAKEOVER_MOUNT=$CLIENT ($([ -n "${TAKEOVER_MOUNT:-}" ] && echo given || echo defaulted)) TAKEOVER_MEMBERS='${M_HOST[*]}' ($([ -n "${TAKEOVER_MEMBERS:-}" ] && echo given || echo defaulted))"; cat <<'LOG'; } > $d/log.txt
 $([ -z "${3:-}" ] || cat "$3")
 LOG
 echo "$line log $d" > $d/result.txt
