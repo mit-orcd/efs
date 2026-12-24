@@ -121,7 +121,7 @@ try:
         sz = os.stat(rm / f'f{t}').st_size
         unmount(r, rm)
         got = {chr(c) if c else '0': part.count(c) for c in set(part)}
-        print(f'try={t} mode={mode} ino={ino} r={r1},{r2},{r3},{r4} given_up={len(given)} got={got} size={os.stat(rm / f'f{t}').st_size if os.path.ismount(rm) else sz}', flush=True)
+        print(f'try={t} mode={mode} ino={ino} r={r1},{r2},{r3},{r4} given_up={len(given)} got={got} size={sz}', flush=True)
         for ln in [x for x in lines if f'ino={ino} ' in x and any(k in x for k in ('give-up', 'report-stuck', 'put-full-verdict', 'lost', 'force-discard'))][:6]:
             print('  ', ln[:180], flush=True)
         if part.count(0):
