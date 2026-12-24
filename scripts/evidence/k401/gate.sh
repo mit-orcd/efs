@@ -12,7 +12,7 @@ TREES=("$@")
 BASE=${TREES[0]#*=}
 read -ra M <<<"${MEMBERS:?}"
 SEED=${M[0]}
-W=/tmp/efs/logs/k401-gate
+W=${LOGDIR:-/tmp/efs/logs/k401-gate} # node9900: a directory under its run
 MNT=${MROOT:-/tmp/efs/mounts}/${RUN:-k401-gate}
 SPAN=$((16 << 30))
 CLK=$(getconf CLK_TCK)
