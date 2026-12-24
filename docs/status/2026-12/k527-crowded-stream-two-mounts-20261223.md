@@ -36,6 +36,8 @@ not engage on devel ("no background REPORT of X was held"), so the window was no
 
 The K531 run that does fill the stream has its members on one host and the client on another, over RDMA
 (`k531-bounded-20261223.md`, 4 of 6 rounds on devel). This cell's check would have to run on that pair.
+It was not run there: the form of the K531 fix is still being decided (the bound, or a REPORT when the stream is
+half full), and this check is worth running only on the form that lands.
 
 ## Reproduce
 On an fcstor mount host after `checkout.sh`, with the source in the shared repo and these files plus
