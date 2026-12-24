@@ -56,7 +56,10 @@ Alpha scope (user, Dec 19): the POSIX suites and the tests that qualify each fix
 | 8 | 1.0 and 1.0.1 refuse each other in every pairing, nothing written; a 1.0 cluster opens under 1.0.1 (rehearsal running now) | one | 30 |
 | 8b | 1.0.1 takes over 1.0's stores after a clean stop and after kill -9 with the fence (`compat101/gate.sh 9`); TCP; over RDMA only with the user's word | four | 30 |
 | 9 | [K475](../k/K475.md)'s take-over on distinct hosts with hardware RDMA, in run directories of its own, nothing wiped (not on a standing cluster); the user, Dec 23: "yes, run part 9 over RDMA" | four | 30 |
+| 10 | groups of the 1.0 gate that this plan left out without a decision (found by fable, wave 1944), by `scripts/candidate_run.py --groups`: a, the short groups of single rows, the H groups, IN PN RH RN ML LF SC E3 and what of SIT is not in part 6; b, OT over TCP and OR over RDMA; c, Q6 and Q9 on both transports | three or more | a about 80 without SIT, b 73 and 86, c 107 and 106 |
 
+- Part 10: the user's rule of Dec 19 (POSIX suites and the tests that qualify a fix, over TCP and RDMA) has a and b in the alpha set; c is added on fable's advice, since 1.0.1
+  changes join and member waits. Out: SIR (8 h), the soaks, decoder fuzzing, Hg, Hh. A page maps every group to its part before the first run.
 - Side by side on seven hosts the wall time is that of part 6, a bit over three hours. The parts do not depend on each other.
 - A red is compared with the same test on 1.0 or on the head before the fix, and named. Every NOTRUN has its reason; known now:
   `tsan_tsd_destructor` (the toolchain cannot show its case), `test_cluster_stop.py` (no cluster scripts), `test_rdma_memcheck.py` (no valgrind header),
