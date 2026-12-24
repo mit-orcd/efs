@@ -1,0 +1,133 @@
+# The final 1.0.1 gate run: a plan (Dec 24, 2026)
+
+For fable and the tech lead. A proposal: it changes no gate rule. Parts and scripts:
+[release gate](../../how-it-works/release-gate-101.md), [freeze](alpha-1.0.1-freeze-20261223.md). `H` is the release head,
+not yet chosen; devel was `9fb4f6b8eb` when this was brought up to date (Dec 24, about 12:15 EST). No schedule is given
+until `H` is known. Parts 10b and 10c are out of the final run ([D210](../decisions.md)); the start check refuses 10c on
+fstor007.
+
+## What is open
+
+| Open | What ends it |
+|---|---|
+| part 6b has no result at today's scripts: `e8898b7b5c/p6b/115007`, fcstor006, running | its `RESULT` line |
+| 7c and part 5 at the head | 7c at `177b41f64a` has a result (below); part 5 at `177b41f64a` is running |
+| the K475 print stall | the user's answer; a `src` change would move the head, and then 6a to 6e, 7c, 4 and 5 run once more |
+
+## Newest whole trial per part
+
+Times are Dec 24, EST. Run directories follow `~/orcd/scratch/efs/gate101/<commit>/` (commit as in the run's path, 12
+characters; 7e is on efs4 under `/data1/efs/runs/`). `†`: the trial is named **from the tech lead's reading**; its
+`RESULT` and count lines were read back from the run directory, except 7e. A trial is not the final run.
+
+| Part | Commit | Host | Run directory | `RESULT` | Count line |
+|---|---|---|---|---|---|
+| 1 | `0effc12e35` | node9901 | `p1/052754` | passed 05:48; 1 known red K388, 22 NOTRUN to be covered | `TOTAL 1267 FAIL 1 NOTRUN 22` (the FAIL is K388) |
+| 1, again | `05914b7589` | fcstor004 | `p1/073323` | passed 07:57; 1 known red K388, 14 NOTRUN to be covered | `TOTAL 1267 FAIL 1 NOTRUN 14` (the FAIL is K388) |
+| 1b | `f6af3d6335` | fcstor003 | `p1b/055148` | passed 06:26 | `TOTAL 55 PASS=55 FAIL=0 NOTRUN=0` |
+| 1c † | `a0512862ad` | fstor007 | `p1c/055024` | passed 05:52 | `p1c: 21 of 21 passed; failed 0; NOTRUN none` |
+| 2 | `815a4bc7ca` | fcstor005 | `p2/104518` | passed 11:01 | `VERDICT: PASS (183 run, 0 failed, 844s)` |
+| 3 | `815a4bc7ca` | fcstor005 | `p3/110247` | passed 11:32, allowed `tsan_tsd_destructor` NOTRUN | `p3: 175 passed, 1 NOTRUN by the committed list` (176 expected) |
+| 4 † | `5ae80a0403` | node9901 | `p4/100153` | passed 11:20 | `gates selected 28, passed 28, failed 0, NOTRUN 0` |
+| 5 | `5ae80a0403` | node9901 | `p5/084125` | passed 10:01; a trial at `177b41f64a` is running (the lead) | `gates selected 29, passed 29, failed 0, NOTRUN 0` |
+| 6a | `177b41f64a` | node9900 | `p6a/111440` | passed 11:16 | `k22-leader-admission: reps asked 3, passed 3` |
+| 6b | `5a0d77ece3` | fcstor004 | `p6b/054328` | passed 07:31 (107 min) | `k22-snapshot-import-1gib: reps asked 1, passed 1` |
+| 6c | `177b41f64a` | node9900 | `p6c/112444` | passed 11:43 | `K106: runs asked 30, ran 30, passed 30` |
+| 6d | `177b41f64a` | node9900 | `p6d/114528` | passed 11:47 (script of `b251880880`, the counting one) | k109 four forms: 4/4/4, 2/2/2, 2/2/2, 1/1/1 (asked, reached, passed) |
+| 6e | `177b41f64a` | node9900 | `p6e/111844` | passed 11:24 | `K111 arm 3: reached 60 of 60 run`, `arm 5: reached 60 of 64 run`, failures 0 |
+| 7a † | `ec738a6110` | fcstor006 | `p7a/105102` | passed 11:17 | lines `k503-rate` 2/2, `k503-compact` 4/4, `k503-memory` 1/1 |
+| 7b † | `ec4dee9750` | fcstor006 | `p7b/081554` | passed 08:20 | lines `k518-frozen` 4 of 3, `k500` 2/2 |
+| 7c | `177b41f64a` | fcstor003 | `p7c/112604` | passed 11:49 (the lead's list had it running) | every line passed but `k501-mounted NOTRUN: reached 0 of 10` (the row passes by its units) |
+| 7d † | `5ae80a0403` | fcstor006 | `p7d/084936` | passed 09:21 | 8 lines, all passed (`k475` 12 of 12 reached, `k520-waiters` 12/12) |
+| 7e † | `ec738a6110` | efs4 | `gp7e-ec738a-105250` | the lead's reading; not read for this page | the lead's reading; not read for this page |
+| 7f † | `ae9e6d993b` | node9900 | `p7f/104232` | passed 11:13 | line `k465-pairs` reached 10 of 10, passed 5 of 5 |
+| 8 | `2360246108` | fcstor004 | `p8/g101p8-23602461-050933` | passed 05:27 | `p8: steps asked 11, passed 11` |
+| 8b | `9802662a07` | fcstor004 | `p9/g101p9-9802662a-043531` | passed 04:42 | `p8b: steps asked 5, passed 5` |
+| 9 | `f6af3d6335` | fcstor005 | `p9/k475-20261224-055209` | passed 05:59 | `K475 take-over: PASS (9 of 9 arms passed)` |
+| 10a | `f6af3d6335` | fcstor005 | `p10a/054832` | passed 06:22 | `p10: 41 items, PASS 41, FAIL 0, NOTRUN 0` |
+
+## How each part runs in the final run
+
+Commands are under `scripts/evidence/gate101/`, each with `GATE_RELEASE=H` and the session's own id; on fcstor hosts
+also `GATE_SLOT=NN` (a data slot the run may use, never `m1` or `m2`). Hold: `alone` is the tracker's `performance`,
+`shared` is `cluster`; one part at a time on a host. The socket column is for the host in the command (note F).
+
+| Part | Command | Hosts it may use | Hold | Ports | Socket path, bytes (margin to 107) |
+|---|---|---|---|---|---|
+| 1 | `p1.sh H` | a mount host; default node9901 | shared, TCP | the tests' own | 80 (27), note F |
+| 1, again | `p1.sh H fcstor004` | no AVX-512: fcstor004 or 006 | shared, TCP | the tests' own | 74 (33), note F |
+| 1b | `p1b.sh H node9900` | a mount host; default fstor007 | shared, TCP | the tests' own | 80 (27), note F |
+| 1c | `p1c.sh H` | fstor007 (ptrace, RDMA) | shared, both | the tests' own | 72 (35) |
+| 2 | `p2.sh H` | ASan: not node9900 or 9901 | shared, TCP | the tests' own | 77 (30), note F |
+| 3 | `p3.sh H` | x86 ORCD; default node9900 | shared, TCP | the tests' own | 83 (24), note F |
+| 4 | `p4.sh H` | a mount host with no other efsd or make of ours; default fcstor003 | **alone**, TCP | 18900, 18940 up, soak 19820 up; never beside 5 | 97 (10) |
+| 5 | `p5.sh H` | RDMA hardware and as part 4; default node9901; fcstor has `mlx5_2`, untried | **alone**, RDMA (three steps TCP) | as part 4 | 103 (4) |
+| 6a | `p6a.sh H fcstor004` | an fcstor host only (note F); default fcstor005 | shared, TCP | the SIT harness's | 101 (6) |
+| 6b | `p6b.sh H fcstor006` | an fcstor host only (note F); default fcstor004 | shared, TCP | the test's own | 105 (2) |
+| 6c | `p6c.sh H fcstor004` | a mount host; default fcstor003 | shared, TCP | the test's own | 80 (27) |
+| 6d | `p6d.sh H` (fixed host: `GATE_HOST=fcstor003`) | a mount host; default fcstor006 | shared, TCP | 19760-19799 | 84 (23) |
+| 6e | `p6e.sh H` (`GATE_HOST=fcstor003`) | a mount host; default fcstor004 | shared, TCP | 19600-19800; not beside 10a | 66 (41) |
+| 7a | `p7.sh a H fcstor004` | a mount host; default fcstor005 | **alone**, TCP | the cells' own | 77 (30) |
+| 7b | `p7.sh b H fcstor004` | an fcstor host; default fcstor006 | **alone**, TCP | the cells' own | 78 (29) |
+| 7c | `p7.sh c H fcstor003` | a mount host; default fcstor004 | shared, TCP | the cells' own | 77 (30) |
+| 7d | `p7.sh d H fcstor003` | a mount host; default fcstor006 | shared, TCP | the cells' own | 77 (30) |
+| 7e | `p7.sh e H` | the VM efs4 only | shared, TCP | the cell's own | 75 (32) |
+| 7f | `p7.sh f H` | node9900, node9901, fstor007 (RDMA and /data1) | **alone**, RDMA | the cell's own | 81 (26) |
+| 8 | `CELL_MOUNT=fcstor004 p8.sh H` | mount fcstor004 (proven) + fcstor008-010 | shared, TCP | 23601-23603 | not computed |
+| 8b | `CELL_MOUNT=fcstor004 p8b.sh H` | as 8; RDMA only on the user's word | shared, TCP | 23601-23603 | not computed |
+| 9 | `TAKEOVER_MOUNT=fcstor005 p9.sh H` | mount fcstor005 (proven) + three server hosts | shared, RDMA | 18620-18629 | not computed |
+| 10a | `p10a.sh H fcstor004` | a mount host; default fcstor006 | shared, TCP | 19600, 19650; not beside 6e | 75 (32) |
+
+Before any part starts: every branch or sha a row of `part7-rows.tsv` names is in `H`. After the last part:
+`scripts/evidence/gate101/compare-builds.sh` over every part's host, then release the holds.
+
+## A red
+
+- **The reason is written down before the rerun starts. A second red of the same shape ends the run for that head.**
+- Same head: the whole part again (a part has no partial rerun that counts). 4, 5, 7a, 7b and 7f need the host alone
+  again. In 6b a second teardown red is a finding, not a retry.
+- A red that needs a source change moves the head, and every part repeats.
+
+## Notes
+
+- **A.** `k106_accept_starved` (parts 2 and 3): a red counts as known only when the judge names its K538 end; any other
+  end is a red, and the 40 runs before the parts are struck (tech lead, Dec 24). Judge proof at devel `05914b7589`, the
+  current entry 60 times under each sanitizer (one build, then `EFS_SAN_ONLY=k106_accept_starved
+  EFS_SAN_BUILD=<that build> bash tests/sanitizer_check.sh asan|tsan` per run, `p3_judge.judge()` on each red output): ASan (fcstor003) 55 passed, 5 K538; TSan (fstor007) 54 passed, 5 K538,
+  1 other shape (note D). All 10 K538 reds were accepted and named, the other one refused. No K541 end came, so it left
+  the judge (`d63219071e`): a K541 end in the final run is a red. One real output of each outcome, kept on ORCD:
+  K538 accepted `~/orcd/scratch/efs/k106judge/070912-asan/red53.out` and `~/orcd/scratch/efs/k106judge/070912-tsan/red17.out`; refused `~/orcd/scratch/efs/k106judge/070912-tsan/red55.out`.
+- **D.** The one other red (TSan run 55, `prlimit` scenario, "member 3 raising its flag did not happen in 10 s"). Member
+  3 (`/data1/efs/runs/kj070912/c-08y7lgy6/n3.log` on fstor007) raised the flag from the real `EMFILE` at 13:05:08.680,
+  90 ms after the leadership was put back on it, handed both groups over by .718 and cleared the flag at .720 on a
+  successful `accept()`. The test's wait asks whether there are more "set" than "cleared" lines **now**, every 0.1 s, so
+  it missed those 40 ms and ran out 50 s later (10 s, times 5 under a sanitizer): the server did its part, and a longer
+  wait would not help. `live_conns` was 27 through `toggle`, 26 at the set and 24 at the clear, so connections of
+  `toggle` were probably still closing when `prlimit` set the file limit, which let `accept()` succeed again at once
+  (inference). Whether host load matters is not shown: no member log of a passing run was kept. 1 of the 55 TSan runs
+  that reached `prlimit`, 0 of 55 under ASan. The repair is in `b8a6b004fa`: only `prlimit` also takes a "set" line
+  written since before the limit was lowered; a scenario with a flag file waits as before; no time limit changed
+  (`tests/test_k106_poke_wait.py` fails on the old wait and on the first repair). Not repaired: once under TSan the flag
+  fell 20 ms after it rose, by a successful `accept()`, before any hand-over (`did not happen in 20 s`, kept store
+  `/data1/efs/runs/kf082225/c-x8o1_ht7` on fstor007).
+- **E.** The first repair (`2b11aa0a18`, an extra log read before every starved dial) failed far more often under TSan,
+  mechanism unknown. Four test files on one TSan build on fstor007, 8 rounds in rotating order (`~/orcd/scratch/efs/k106fix/082225/four2.sh`,
+  results in `four2.log`): old test 7 passed, 1 K538; old test plus only that read 3 passed, 4 K538, 1 early `EIO`;
+  the first repair 2 passed, 6 K538; `b8a6b004fa`'s test file (run as `6cbcf0fcc2`) 8 passed, and 8 of 8 under ASan.
+  The old test is red with K538 at times, so these 8 do not show a lower rate than its own.
+  The early `EIO` (11.7 s, `put_fragments ... attempt 4 failed ... giving up`, kept store `c-4rpoloag`) is
+  [K541](../k/K541.md)'s end (a), which note A's judge no longer accepts.
+- **F.** The control socket is `$TMPDIR/efs-control-<16 hex>.sock` of the mount and must fit 107 bytes. The column is
+  the longest one a part's cells make on the host in "When, host", computed from the part scripts and `qualify.py`
+  (longest live gate: `k269-getattr-reuse`, `TMPDIR` `<store>/q3t/w/live/o/k269-getattr-reuse/run`; the k269 paths of
+  `5a0d77ece3/p4/054640` and `p5/055621` are exactly these). A `/data1/efs/runs` store (node9900, node9901, fstor007,
+  efs4) is 6 bytes longer than a `/data1/NN` one. 6a is 107 there and 6b 111, so both run on fcstor hosts (tech lead,
+  Dec 24); 6b failed that way on node9900 (`177b41f64aed/p6b/114314`). The start check refuses 10c on fstor007 (112,
+  computed; 10c is out of the run, D210, and never ran). Rows 1 to 3 and 7 are "plus harness directories not traced"
+  (margin 23 bytes or more). 8, 8b and 9: passed whole on their hosts, names unchanged, `common.sh`'s `gate_main` not on
+  their path.
+- **G.** 6b's load. The whole pass `5a0d77ece3/p6b/054328` (fcstor004, 05:44-07:31) ran with `sar -q` 1-minute load
+  mostly 9 to 18, peaks 29 and 52; `73b3bbaf1e/p6b/181532` (fcstor004, the day before) mostly 11 to 14, peak 26. In the
+  trial at `e8898b7b5c49` (fcstor006, 11:50) the load was 90 before the cell started, 585 at 12:00 and 12 to 23 from
+  12:04 with the cell doing the same work, while another session's hold there ended at 12:03. Several hundred is
+  therefore not a property of 6b; where it came from is not shown.
