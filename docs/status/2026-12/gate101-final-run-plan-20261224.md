@@ -33,7 +33,7 @@ characters; 7e is on efs4 under `/data1/efs/runs/`). `†`: the trial is named *
 | 1c † | `656a9a2849` | fstor007 | fstor007 | `p1c/124816` | passed 12:50; about 2 minutes (also 05:50-05:52 at `a0512862ad`) | `p1c: 21 of 21 passed; failed 0; NOTRUN none` |
 | 2 | `815a4bc7ca` | fcstor005 | fcstor005 | `p2/104518` | passed 11:01 | `VERDICT: PASS (183 run, 0 failed, 844s)` |
 | 3 | `815a4bc7ca` | fcstor005 | fcstor005 | `p3/110247` | passed 11:32, allowed `tsan_tsd_destructor` NOTRUN | `p3: 175 passed, 1 NOTRUN by the committed list` (176 expected) |
-| 4 † | `5ae80a0403` | node9901 | node9900 | `p4/100153` | passed 11:20 | `gates selected 28, passed 28, failed 0, NOTRUN 0` |
+| 4 | `8d2136228f` | node9900 | node9900 | `p4/131140` | passed 14:31 (80 min, alone; `bash scripts/evidence/gate101/p4.sh 8d2136228f2d node9900`; store `/data1/efs/runs/gp4-8d2136-131140`; socket 103 of 107; `/data1` 32% after); one SKIP inside a gate, `posix-extras` `mmap_write_read` (`ENODEV`, the documented limit) | `gates selected 28, passed 28, failed 0, NOTRUN 0` |
 | 5 | `177b41f64a` | node9901 | node9901 | `p5/112558` | passed 12:45; the one SKIP is `posix-extras` `mmap_write_read` (the tech lead). Evidence: the run directory `177b41f64aed/p5/112558/` (`result.txt`, `log.txt`, `qualify.out`; `q3r/o/`: `run.json`, `gates/`, `summary-draft.md`, `SHA256SUMS`); its store `/data1/efs/runs/gp5-177b41-112558` is on Mike's deletion list | `gates selected 29, passed 29, failed 0, NOTRUN 0` |
 | 6a | `177b41f64a` | node9900 | node9900 | `p6a/111440` | passed 11:16 | `k22-leader-admission: reps asked 3, passed 3` |
 | 6b | `e8898b7b5c` | fcstor006 | fcstor006 | `p6b/115007` | passed 13:31 (100 min) | `k22-snapshot-import-1gib: reps asked 1, passed 1` |
@@ -129,7 +129,7 @@ builds it.
 | 1b | `f2fbaf0516` 12:25 | `b79b111ba6` (14:05) | the trial is at `b79b111ba6`; see the list to `9ca8cdc68c` below (only `test_gate101_scripts.py`) | no (`p1b/133302`) | only on its own new run directory | yes, as every run does |
 | 1c | `68decf2c21` 12:25 | `656a9a2849` 12:48 | newer | no (`p1c/124816`) | only on its own new run directory | yes, as every run does |
 | 2, 3 | `68decf2c21` 12:25 | `815a4bc7ca` 10:45, 11:02 | 2: OLDER: `Makefile`, `common.sh`, `p2.sh`. 3: OLDER: `Makefile`, `common.sh`, `p3.sh`. Can alter: the build only: two more programs under each sanitizer; the mount-root line was already in both `run.sh` | no (`--small` at `656a9a2849` built both programs: `p2/122848` on fcstor004, `p3/122841` on node9900) | only on its own new run directory | yes, as every run does |
-| 4 | `68decf2c21` 12:25 | `5ae80a0403` 10:01 | OLDER: `Makefile`, `common.sh`, `p4.sh`. Can alter: none | not for files; one is ordered on fcstor003 | only on its own new run directory | yes, as every run does |
+| 4 | `68decf2c21` 12:25 | `8d2136228f` 13:11 | none to `9ca8cdc68c` (list below) | no (`p4/131140`) | only on its own new run directory | yes, as every run does |
 | 5 | `68decf2c21` 12:25 | `177b41f64a` 11:26 | OLDER: `Makefile`, `common.sh`, `p5.sh`. Can alter: none | no | only on its own new run directory | yes, as every run does |
 | 6a, 6c, 6e | `68decf2c21` 12:25 | `177b41f64a` 11:14, 11:24, 11:18 | 6a: OLDER: `Makefile`, `common.sh`, `p6a.sh`. 6c, 6e: OLDER: `Makefile`, `common.sh`. Can alter: none | no | only on its own new run directory | yes, as every run does |
 | 6b | `68decf2c21` 12:25 | `e8898b7b5c` 11:50 | `Makefile`, `common.sh`, `p6b.sh` changed up to devel `831fc6cb0a` (the 13 files of the part; no `src` or other test file it reads). None alters what runs: the `Makefile` line adds two units to `test-bins`, which 6b does not build; the other two move the start check to the cell's deeper TMPDIR (105 bytes at this store, under 107) | no (`p6b/115007`) | only on its own new run directory | yes, as every run does |
@@ -235,8 +235,7 @@ the files the part runs or sources, plus any `src/` or `include/` file, and for 
 | 1c | `656a9a2849` | U | 16 |
 | 2 | `815a4bc7ca` | `Makefile`, `common.sh`, `p2.sh`, U, R | 31 |
 | 3 | `815a4bc7ca` | `Makefile`, `common.sh`, `p3.sh`, U, R | 31 |
-| 4 (running `p4/131140`) | `8d2136228f` | none | 16 |
-| 4 (passed `p4/100153`) | `5ae80a0403` | `Makefile`, `common.sh`, `p4.sh`, `src/kv/kv_compact.c`, `kv_lsm.c`, `kv_lsm_internal.h`, `kv_seg.c` | 63 |
+| 4 | `8d2136228f` | none | 16 |
 | 5 | `177b41f64a` | `Makefile`, `common.sh`, `p5.sh` | 23 |
 | 6a | `177b41f64a` | `Makefile`, `common.sh`, `p6a.sh` | 23 |
 | 6b | `e8898b7b5c` | `Makefile`, `common.sh`, `p6b.sh` | 22 |
@@ -254,8 +253,7 @@ The list was expected to be empty and is not for the older trials. What the chan
 line (two K543 units; from `5ae80a0403` also their build rules and `test_k106_poke_wait.py` in the unit list);
 `common.sh`'s start check and release-run refusals; in the `pN.sh` files the deepest-TMPDIR line, a release-run refusal
 and the D117 mount line (parts 2 and 3; already in their trials' `run.sh`); U and R are unit files of parts 1 to 3, run
-on Linux at `9ca8cdc68c` by the static pass. One row does change what runs: part 4's passed trial at `5ae80a0403` has
-older `src/kv/` code, so it does not stand for `H`; the running `p4/131140` replaces it if it passes. `src/` and `include/`
+on Linux at `9ca8cdc68c` by the static pass. Part 4's row is `p4/131140`, which replaces the pass at `5ae80a0403` (older `src/kv/` code). `src/` and `include/`
 are unchanged from `177b41f64a` to `9ca8cdc68c`.
 
 ### Why the rows with changed files are not owed (fable read their diffs)
@@ -333,9 +331,13 @@ alone) and `p7.sh b` then starting with no refusal. After the cut: the part's lo
 > **WARNING: only `common.sh` reads `GATE_DRY`.** `p8.sh`, `p8b.sh` and `p9.sh` ignore it and **would really start**.
 > Nobody passes `GATE_DRY` to those three.
 
-**`H` must stay devel's head while parts start.** A release run first runs `check_rows.py --release H` over all rows of
-`part7-rows.tsv`, whichever the part; every row names `devel`, so if devel moves past `H` every row stops and no part
-starts (read from the script, not run).
+**A rule of the run: local devel stays exactly at `H` from the naming of `H` until the last part has started.** A release
+run first runs `check_rows.py --release H` over all rows of `part7-rows.tsv`, whichever the part; every row names
+`devel`, so if devel moves past `H` every row stops and no part starts (read from the script, not run). Both of the
+answers still open with the user are acted on before `H`.
+
+**`H` = the commit that contains this line's page** (devel's head after the page's last merge), not a sha written here:
+the page's last commit before the run is itself part of `H`.
 
 ## How each part runs in the final run
 
@@ -369,7 +371,7 @@ also `GATE_SLOT=NN` (a data slot the run may use, never `m1` or `m2`). Hold: `al
 | 9 | `p9.sh H` | fcstor006 | shared, RDMA | 18620-18629 | not computed |
 | 10a | `GATE_SLOT=12 p10a.sh H fcstor005` | fcstor005 | shared, TCP | 19600, 19650; not beside 6e | 75 (32) |
 
-**Part 4's host: node9900**, if its running whole trial `p4/131140` passes (alone, socket margin 4); else as ruled then.
+**Part 4's host: node9900**: its whole trial `p4/131140` passed there (14:31, alone, socket margin 4).
 
 **The AVX-512 host.** node9901 returns for the final run only once Mike has answered the deletion list (15 directories
 asked). If not, the final run's part 5 needs its host decided again (branch B below: a part 5 trial on node9900 alone; no other part needs node9901).
@@ -479,7 +481,7 @@ marked as derived. After the cut: the gate records the typed line, variables inc
 | 1c | `p1c.sh H` | fstor007 | `p1c/124816` | 72 (35) | 23% | shared | 2 | no |
 | 2 | `GATE_SLOT=07 p2.sh H fcstor005` | fcstor005 | `p2/104518` | 77 (30) | 5% at most | shared | 16 | no |
 | 3 | `GATE_SLOT=07 p3.sh H fcstor005` | fcstor005 | `p3/110247` | 77 (30) | 5% at most | shared | 30 | no |
-| 4 | `p4.sh H node9900` | node9900 | running `p4/131140` | 103 (4) | 32% | alone | 79 | until it passes |
+| 4 | `p4.sh H node9900` | node9900 | `p4/131140` | 103 (4) | 32% | alone | 80 | no |
 | 5 | `p5.sh H` | node9901 | `p5/112558` | 103 (4) | **80%** | alone | 80 | no, if the drive has room before `H` (else branch B) |
 | 6a | `p6a.sh H node9900` | node9900 | `p6a/111440` | 107 (0) | 32% | shared | 2 | no |
 | 6b | `GATE_HOST=fcstor006 GATE_SLOT=09 p6b.sh H` | fcstor006 | `p6b/115007` | 105 (2) | 2% | shared | 107 | no |
@@ -503,7 +505,7 @@ all InfiniBand.
 
 | Host | Parts in this order (minutes) | Total |
 |---|---|---|
-| node9900 | 4 (79), 7f (31), 6a (2), 6c (19), 6d (2), 6e (6) | 139 |
+| node9900 | 4 (80), 7f (31), 6a (2), 6c (19), 6d (2), 6e (6) | 140 |
 | node9901 | 5 (80) | 80 |
 | fstor007 | 1 (AVX-512) (20), 1c (2), 1b (34) | 56 |
 | fcstor003 | 7b (5), 7c (23) | 28 |
@@ -515,7 +517,7 @@ all InfiniBand.
 **Branch A** (node9901 has room before `H`): the longest chain is **fcstor006, 163 minutes**; node9900 is 139.
 **Branch B** (it does not): part 5 needs a trial on node9900 alone, its line is then `p5.sh H node9900`, and node9900 is
 **219 minutes**, the longest by far. Owing 6a, 6d or 6e on an fcstor host would take off only 2, 2 or 6 minutes (6d the
-cheapest to owe: not time-judged). The large items there are part 4 (79), part 5 (80) and 7f (31); part 4 on fcstor003
+cheapest to owe: not time-judged). The large items there are part 4 (80), part 5 (80) and 7f (31); part 4 on fcstor003
 (its script's default) would bring node9900 to 140 and fcstor003 to 107, at the price of a whole part 4 trial there.
 Mac items come on top.
 
