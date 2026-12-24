@@ -112,8 +112,12 @@ for every part not repeated. A red at a cluster start, a port or a node id with 
 - The soak step is the matrix's 15-minute rehearsal (`soak_hours` 0.25), not the 4-hour soak. It keeps its members and
   mounts under `--out`, so `--out` is on the host's own store (it was on NFS) and the evidence is copied back after.
 - Part 5 fails unless every member and mount log it keeps shows `transport rdma: rdma on <dev>` and no other transport
-  (`gate_rdma`, line `TRANSPORT`; test: `scripts/evidence/gate101/test_gate_rdma.sh`). node9901's device is `mlx5_0` (tracker). Three steps are TCP by design: `k13-tickets`,
-  `fragment-integrity`, `d5-expiry`.
+  (`gate_rdma`, line `TRANSPORT`; test: `scripts/evidence/gate101/test_gate_rdma.sh`). node9901's device is `mlx5_0` (tracker). Three steps run on TCP and are allowed by name. That is a gap
+  of their harnesses, not a property of what they test, and no other step may join them without a line here:
+  - `k13-tickets`: `tests/live/k13_ticket_cluster.py` sets `EFS_TRANSPORT=tcp` for its own three members;
+  - `fragment-integrity`: `tests/live/fragment_integrity.py` has no RDMA mode; RDMA reads go through the same checked GET in `e1-manifest`;
+  - `d5-expiry`: `tests/posix/posix_expiry.py` sets `EFS_TRANSPORT=tcp` for its own four members.
+- Part 5's `--small` run, before this check, did not show its transport.
 - Each needs its host alone: beside any other `efsd` or `make` of this user the soak step is NOTRUN, and the part fails.
   So not fstor007 while the shared test cluster is on it.
 
