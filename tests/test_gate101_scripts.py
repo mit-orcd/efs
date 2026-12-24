@@ -100,4 +100,16 @@ with tempfile.TemporaryDirectory() as tmp:
             r = subprocess.run(['bash', '-c', count + 'gate_count_k109 "$1" "$2"', 'k109', tmp + '/out', form], stdout=subprocess.PIPE, text=True)
             if (r.returncode == 0) != (case == 0):
                 sys.exit('p6d count [%s] case %d: rc %d %s' % (form, case, r.returncode, r.stdout))
+# part 9: the take-over's build block exports the id its own check greps for. Run its export line, its `C=` line and
+# its pattern as the remote shell gets them (C the full id, C12 as passed), with a daemon that prints what it was told.
+build = (gate.parent / 'k475' / 'takeover.sh').read_text().split('# STEP:build', 1)[1].split('\nBODY\n', 1)[0].split('\n')
+export = next(l for l in build if 'export EFS_GIT_ID=' in l).split('&& ', 1)[1]
+last = next(l for l in build if 'efsd --version | grep ' in l)
+pattern = last.split('grep ', 1)[1].split(' && ', 1)[0]
+assign = [l for l in build if l == 'C=$C12']
+script = '\n'.join([export.replace('\\$', '$')] + [l.replace('$C12', '"$C12"') for l in assign] +
+                   ['echo "efsd $EFS_GIT_DESCRIBE (branch x)" | grep ' + pattern.replace('\\$', '$')])
+r = subprocess.run(['bash', '-c', 'C=$1 C12=$2\n' + script, 'p9', 'a' * 40, 'a' * 12], stdout=subprocess.DEVNULL)
+if r.returncode:
+    sys.exit('p9 build block: the check does not accept the id the build was given:\n' + script)
 print('PASS: gate101 readers check themselves (%d)' % (len(checks) + 4))

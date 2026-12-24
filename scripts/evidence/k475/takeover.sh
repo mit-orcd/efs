@@ -145,7 +145,7 @@ T=\$HOME/orcd/scratch/efs/$C12-takeover-\$(hostname -s)
 if [ ! -f "\$BIN/built" ]; then
   [ ! -e "\$T" ] || { echo "partial tree \$T: remove it first"; exit 7; }
   mkdir -p "\$T" && git -C \$HOME/orcd/scratch/efs/efs-src.git archive \$C Makefile include src tests scripts deps | tar -x -C "\$T" || exit 7
-  cd "\$T" && export EFS_GIT_ID=\$C EFS_GIT_DESCRIBE=\$C EFS_GIT_BRANCH=takeover-\$C12
+  cd "\$T" && export EFS_GIT_ID=\$C12 EFS_GIT_DESCRIBE=\$C12 EFS_GIT_BRANCH=takeover-\$C12
   targets="efsd efs-fuse efs-mgmt"; [ "\$MEMBER" = 0 ] || targets="\$targets tests/faults/efsd"
   make -j8 \$targets LIBFUSE_VERSION=\$FUSEV > build.log 2>&1 || { tail -n 40 build.log; exit 6; }
   mkdir -p "\$BIN" && cp efs-fuse efs-mgmt "\$BIN/" && cp -R scripts "\$BIN/" || exit 6
