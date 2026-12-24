@@ -31,7 +31,11 @@ reach its state within the floor on these hosts is decided row by row, as it com
 - **K520:** `stuck.py wait` three times, and `waiters.py --rounds 3` (42 rows; 15 and 16 waiters all granted).
 - **K501 (tech lead and fable):** the row passes by its units, `test_k501_after_answer.py` and
   `test_k497_superseded_stale.py`. The mounted cell stays as a second line: wrong bytes, a failed `pwrite()` or a failed
-  unmount fail the part; "state not reached" is printed as its own COUNT and is not a pass. The notes keep "small test".
+  unmount fail the part; "state not reached", the `--alone` set-up assertion included, is printed as its own COUNT and is never a pass. Why
+  `--alone` finds no background REPORT, by source (`write.c`, `dcache_reclaim_main()`, not run): it writes 4 KiB into a
+  published 128 KiB chunk, and the background upload passes over a chunk that is written in part while the dirty total
+  is under its limit, so the bytes stay on the mount until `fsync()`, `close()` or memory pressure. The notes say "small
+  test; the mounted test did not reach the state in 20 tries".
 - **K473:** three rounds of each role, judged by the script's `VERDICT` line.
 - **Left to part 1:** K491, K494, K498, K502, K511, K514 and K474 (`test_k474_base_lost.py` is in `test-long`, mounted
   on node9901).

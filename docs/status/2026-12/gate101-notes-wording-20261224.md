@@ -20,10 +20,10 @@ hosts. A failed line gets neither: it is a red.
 |---|---|---|
 | K473, K474, K485, K482, K465, K518, K497, K470, K488, K484, K398, K387, K503, K520 | "mount test, before the fix and on the final build" | "mount test before the fix; small test on the final build" |
 | K500 | "mount test with test hooks, before the fix and on the final build" | "mount test with test hooks before the fix; small test on the final build" |
-| K501 | "small test before the fix; mount test on the final build" | "small test" |
+| K501 | "small test before the fix; mount test on the final build" | "small test; the mounted test did not reach the state in 20 tries" |
 | K508 | "mount test, before the fix and on the final build" | "mount test before the fix; not run on the final build (the test machine)" |
 | K475 | "mount test before the fix; live test and take-over on separate servers on the final build" | "mount test before the fix; small test on the final build" |
 
 K473 has landed; its entry takes the words of the first row when its two lines pass. K520's second part is not a fixed entry until it lands. K502's first half is inside K387's entry.
 
-K501 as tried on Dec 24: the cell did not reach its state, so its words are "small test".
+K501 (ruled, tech lead and fable): its units decide, so its words are the second column, whatever the mounted line reads.
