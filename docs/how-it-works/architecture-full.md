@@ -1993,6 +1993,10 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+### D205 (Dec 23, 2026): K512 goes to 1.2, with a line in the 1.0.1 notes
+
+The user, typed in the coordinator's session: "yes for both", with a list of two questions. This one: "move K512 to 1.2, with a line in the 1.0.1 notes instead of a fix?" The other: publish the [K531](../status/k/K531.md) warning on the v1.0.0-alpha release page, with the wording of L104 (D204).
+
 ### D204 (Dec 23, 2026): users of 1.0 are warned about K531
 
 The user, typed in the coordinator's session: "yes to all", with a list of three questions. This one: "add a K531 warning to the published 1.0 notes? The bug has now been shown on 1.0". The coordinator and fable had recommended no separate warning. The text is L104 of the [1.0 notes](../release-notes/alpha-1.0.md); it is published only after the user has seen it. [D190](#d190-dec-23-2026-the-10-warning-is-not-published-the-defects-are-fixed) stays as it is for the other points.
