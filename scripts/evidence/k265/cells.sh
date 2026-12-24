@@ -46,11 +46,12 @@ client)
     $H/cells fill $M/hot $((64 << 20))
     unmnt
     big=$((16 << 30)) hot=$((64 << 20))
+    all=($D $H); for c in ${MORE:-}; do all+=($S/$c-k265c); done; n_t=${#all[@]}   # MORE="commit ..": more trees, in rotation
     # name: load(s), each "file span readers block"; mode is rand but for the mixed cell's sequential half
     for r in $(seq ${ROUNDS:-3}); do
         for cell in ${CELLS:-c128-8 c128-32 c4-8 c4-32 h128-8 h128-32 h4-8 h4-32 mix}; do
-            if [ $((r % 2)) = 1 ]; then trees="$D $H"; else trees="$H $D"; fi
-            for t in $trees; do
+            for k in $(seq 0 $((n_t - 1))); do
+                t=${all[$(((k + r - 1) % n_t))]}; name=${t##*/}; name=${name%-k265c}; if [ $t = $D ]; then name=devel; fi
                 mnt $t; g0=$(stats)
                 n=${cell##*-}
                 case $cell in
@@ -72,7 +73,7 @@ c=[int(x) for x in rdc.split()[2:6]]
 o=dict(cell=cell,round=int(r),tree=tree,gib_s=a["gib_s"],gets_per_gib=round((float(g1)-float(g0))/gib,1),
        copy_hit=c[0],copy_miss=c[1],acq_hit=c[2],acq_miss=c[3])
 if b: o["seq_gib_s"]=b["gib_s"]
-print(json.dumps(o))' "$a" "$b" $cell $r $([ $t = $D ] && echo devel || echo head) $g0 $g1 "$rdc" | tee -a $OUT/runs.jsonl
+print(json.dumps(o))' "$a" "$b" $cell $r $name $g0 $g1 "$rdc" | tee -a $OUT/runs.jsonl
             done
         done
     done

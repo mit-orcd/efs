@@ -60,9 +60,10 @@ client)
     mnt $D
     $H/lanes3 fill $G16 $M/big  # a pattern lanes3 checks on every read
     unmnt
+    all=($D $H); for c in ${MORE:-}; do all+=($S/$c-${SUF:-k265s}); done; n_t=${#all[@]}   # MORE="commit ..": more trees, in rotation
     for n in ${READERS:-32 16 8 1}; do for r in $(seq ${ROUNDS:-3}); do
-        if [ $((r % 2)) = 1 ]; then trees="$D $H"; else trees="$H $D"; fi
-        for t in $trees; do
+        for k in $(seq 0 $((n_t - 1))); do
+            t=${all[$(((k + r - 1) % n_t))]}
             mnt $t
             d0=$(disk_read); g0=$(gets); c0=$(ticks); t0=$(date +%s.%N)
             out=$($H/lanes3 $n $G16 15 $M/big)
