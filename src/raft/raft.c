@@ -89,6 +89,7 @@ struct efs_raft {
     uint64_t peer_starved_until[EFS_RAFT_MAX_PEERS]; /* K106: ticks until which the peer said its listener cannot accept */
     int pressure;              /* host: state machine at its watermark */
     int listener_starved;      /* host (K106): the member's listener cannot take a connection: it refuses a TimeoutNow */
+    int apply_failed; /* the last apply returned EIO */
     uint64_t pressure_ticks;   /* consecutive low-capacity leader ticks */
     uint64_t campaigns_held, capacity_stepdowns, capacity_log_tick;
     unsigned last_commit_bits; /* W145: quorum that made the last leader commit */
@@ -680,6 +681,12 @@ static int apply_committed(struct efs_raft *r)
             maybe_leave(r);
         } else if (r->apply && clen > 0) {
             rc = r->apply(r->app, idx, term, cmd, clen);
+            if ((rc == EFS_ERR_IO) != r->apply_failed) {
+                __atomic_store_n(&r->apply_failed, rc == EFS_ERR_IO, __ATOMIC_RELEASE);
+                efs_telemetry_log(0, "raft: group=%u apply %s at index=%llu\n", r->group,
+                        r->apply_failed ? "fails with an I/O error; this member does not lead until it works" : "works again",
+                        (unsigned long long)idx);
+            }
             if (rc != EFS_OK) {
                 free(cmd);
                 return rc;
@@ -1463,7 +1470,7 @@ static int become_leader(struct efs_raft *r)
  * its no-op and the tail but admits no new work until they are applied. */
 static int low_capacity(const struct efs_raft *r)
 {
-    if (r->pressure)
+    if (r->pressure || r->apply_failed)
         return 1;
     if (!r->max_unapplied)
         return 0;
@@ -2708,13 +2715,15 @@ int efs_raft_tick(struct efs_raft *r)
         if (!solo(r) && low_capacity(r)) {
             if (++r->pressure_ticks >= 4u * (uint64_t)r->election_ticks) {
                 r->capacity_stepdowns++;
-                efs_telemetry_log(0, "raft: group=%u leader steps down: low capacity "
+                const char *why = r->apply_failed ? "apply-failed" : "capacity";
+                efs_telemetry_log(0, "raft: group=%u leader steps down: %s "
                         "for %llu ticks (pressure=%d applied=%llu commit=%llu)\n",
-                        r->group, (unsigned long long)r->pressure_ticks,
+                        r->group, r->apply_failed ? why : "low capacity",
+                        (unsigned long long)r->pressure_ticks,
                         r->pressure, (unsigned long long)r->last_applied,
                         (unsigned long long)r->commit_index);
                 r->pressure_ticks = 0;
-                leader_step_down_now(r, "capacity");
+                leader_step_down_now(r, why);
                 return EFS_OK;
             }
         } else {
@@ -3080,6 +3089,11 @@ static int leader_over_bound(struct efs_raft *r)
 void efs_raft_set_max_unapplied(struct efs_raft *r, uint64_t max)
 {
     if (r) r->max_unapplied = max;
+}
+
+int efs_raft_apply_failed(const struct efs_raft *r)
+{
+    return r ? __atomic_load_n(&r->apply_failed, __ATOMIC_ACQUIRE) : 0;
 }
 
 void efs_raft_set_pressure(struct efs_raft *r, int over)

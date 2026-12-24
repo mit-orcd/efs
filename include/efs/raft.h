@@ -373,6 +373,8 @@ int efs_raft_log_progress(struct efs_raft *r, struct efs_raft_log_progress *out)
  * a follower refuses an AppendEntries batch that would cross it (busy
  * reply, no drop), a leader refuses proposals with EFS_ERR_BUSY. Heartbeats
  * and commit/apply always proceed, so the backlog drains. 0 = unbounded. */
+/* K545: 1 while the last apply returned EFS_ERR_IO. */
+int efs_raft_apply_failed(const struct efs_raft *r);
 void efs_raft_set_max_unapplied(struct efs_raft *r, uint64_t max);
 /* The cap derived from the replica's memory budget (bytes): each retained
  * unapplied entry costs a resident index record; budget/256, at least two

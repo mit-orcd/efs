@@ -6681,8 +6681,19 @@ static void read_prof_tick(void)
     efs_telemetry_log(0, "%s\n", line);
 }
 
+/* K545: the groups share one KV store, so one failed apply makes every read here suspect. */
+static int host_store_failed(const struct efs_raft_host *h)
+{
+    for (int i = 0; i < HOST_NGROUPS; i++)
+        if (h->g[i].hosted && h->g[i].r && efs_raft_apply_failed(h->g[i].r))
+            return 1;
+    return 0;
+}
+
 static int host_read_index(struct efs_raft_host *h,uint8_t group,int *hint)
 {
+    if (host_store_failed(h))
+        return EFS_ERR_NOT_PRIMARY;
     return read_proof_read(&h->rp,group,hint);
 }
 
@@ -6698,6 +6709,8 @@ static unsigned host_read_start_requested(struct efs_raft_host *h)
 static int host_read_index_pair(struct efs_raft_host *h,uint8_t first,
                                 uint8_t second,int *hint)
 {
+    if (host_store_failed(h))
+        return EFS_ERR_NOT_PRIMARY;
     return read_proof_read_pair(&h->rp,first,second,hint);
 }
 
