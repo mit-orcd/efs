@@ -206,9 +206,13 @@ Before any part starts: every branch or sha a row of `part7-rows.tsv` names is i
   printed count (or `Mount.close()` failing on a kill, branch `claude/k398-mount-close`) is on the after-the-cut list
   (the tech lead).
 
-After the cut, also: part 9's run directory keeps no `run.sh` or invocation line, only `log.txt` and `result.txt`.
-`log.txt`'s first line names the mount and member hosts, so a hand-given `TAKEOVER_MOUNT` or `TAKEOVER_MEMBERS` shows
-there; other hand-given settings, `TAKEOVER_SLOT` among them, do not show in that line.
+Parts 8, 8b and 9 take `fcstor008`, `009` and `011` by default since `claude/gate101-8b-servers` (`4b6c815028a7`); part
+9's `log.txt` first line says the mount and member hosts and whether each was given or defaulted. A unit in
+`tests/test_gate101_scripts.py` refuses `fcstor010` in every `.py`, `.sh` and `.cmds` under `scripts/` and `tests/`, the
+`Makefile` and `qualify_matrix.json` (comments apart). It does not scan what no part runs: the campaign folders `dw`,
+`orcd`, `task-ey`, `task-gd`, `u3`, `k753` and `gate-budget` under `scripts/evidence/`, the by-hand cluster, measure,
+stress and perf scripts under `tests/`, and itself. Part 9's other hand-given settings (`TAKEOVER_SLOT` among them) still
+do not show in its run directory (after the cut).
 
 ## Notes
 
