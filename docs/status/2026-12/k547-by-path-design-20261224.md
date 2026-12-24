@@ -18,13 +18,13 @@ them in `tests/test_k547_grant.c` (`chmod` and `setxattr` by a stranger on a 060
 
 `SETATTR`, `UTIMENS`, `XATTR` and `TRUNCATE` (client request and log command) gain: uid, gid, supplementary groups
 (bounded, as in the query message), and two bits the mount sets: *capable* (its check passed only by a capability)
-and, for truncate, *by open handle*. Apply reads the row in the inode's group and refuses with `EFS_ERR_ACCES`
-(`EACCES`; POSIX says `EPERM` for the ownership cases, but this answer is only reached when the client's own check
-was misinformed).
+and, for truncate, *by open handle*. Apply reads the row in the inode's group and refuses: ownership rows with `EPERM` (a
+new wire code beside `EFS_ERR_ACCES`), permission rows with `EACCES`. A refusal needs no damage: a `chown` from
+another mount between the client's check and the apply reaches it, and the answer is then what POSIX says.
 
 | Change | Accepted when (`capable` passes every row) |
 | --- | --- |
-| `chmod` | caller owns the file; **or** the new mode only clears set-ID bits and the caller has write permission (K392: a `write()` by a non-owner, `fuse_kill_privileges`) |
+| `chmod` | caller owns the file; **or** the new mode only clears set-ID bits and the sender holds the file's lease row (K392: a `write()` by a non-owner, whose descriptor may be another uid's or older than a `chmod`, `namespace.c` 577) |
 | `chown`/`chgrp` | caller owns it, keeps the owner, and the group is unchanged or one of the caller's |
 | `utimens` with given times | caller owns it |
 | `utimens` "now" | caller owns it or has write permission; the request must say which of the two it is |
