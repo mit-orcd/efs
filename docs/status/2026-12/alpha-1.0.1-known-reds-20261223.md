@@ -17,6 +17,9 @@ A red that is not on this page, or has a different text or cause, is new: stop a
 - `make test-long` on `cfae126f87`, node9900, 8 jobs (`scripts/make_test_summary.sh`, which runs each command of the
   target and records every failure; no `(ignored)` lines): 310 commands, 3 failed, 8 NOTRUN, 1 over budget. Below.
 
+With K387 joined (`claude/k387-on-join` `17d871b6db` = `coord/land-join` `bddc186cca` + `9950636de9`, fstor007): `make -i
+test` exit 0, no ignored line; `k106_accept_starved` under TSan 10 of 10, so it is no longer a named red.
+
 ## `make -i test`
 
 No red on `cfae126f87`. Two stay listed because they are intermittent and nothing landed or landing ends them.
@@ -31,7 +34,6 @@ No red on `cfae126f87`. Two stay listed because they are intermittent and nothin
 | Test (list) | Exact failing text | Cause | Row | How often seen | Gate reader |
 | --- | --- | --- | --- | --- | --- |
 | `tsan_tsd_destructor` (TSan) | `FAIL tsan_tsd_destructor: test rc=3, entry reported NOTRUN (0s)`; `NOTRUN: this toolchain does not show the case (no report without the suppression, rc=0)` | the toolchain gives no report to suppress | none; named on the freeze page | every TSan list on the fcstor and fstor007 toolchain | the list says `VERDICT: FAIL`; with only this entry it is a pass with one NOTRUN |
-| `k106_accept_starved` (TSan) | `write()/fsync()/close() failed: (start s, call, duration s, errno)`: `fsync()` `EIO` after 6 to 38 s | the member is at its accept limit | [K106](../k/K106.md), [K387](../k/K387.md) | `devel` `fc7ac42ce0` 1 of 10; K474 head 1 red, then 0 of 3; K508 head 2 of 7, base 1 of 6; K497 head 0 of 11; K387 build 0 of 10 | **until K387** named known red. With K387 in: 10 of 10 or it blocks |
 | `d4_progress` (TSan) | `WARNING: ThreadSanitizer: data race`: read in `query_page_capture` against the atomic write in `host_query_thread` (thread `efsd-query`), one or two reports | server data race; no wrong result seen | [K513](../k/K513.md), 1.2, does not block | `devel` 1 of 1 once, 0 of 3 alternating; K508 head 1 of 4; 0 of 1 on a later `devel`-based full list; pair's full list 1 report; 0 of 1 on the `cfae126f87` full list | named if every report is this pair, one or two (no repeats needed); any other pair is new |
 
 ## `test-long` (run at `cfae126f87`, node9900; repeats alone beside `devel` `fc7ac42ce`)
@@ -81,6 +83,8 @@ failed with "the cell tested nothing" and arm 3 of the second with `UNMOUNT FAIL
 
 ## Taken off this page
 
+- `k106_accept_starved` under TSan (`fsync()` `EIO`, the member at its accept limit, [K106](../k/K106.md)): with
+  [K387](../k/K387.md) in, 10 of 10 pass on `17d871b6db`. A red of it from here on blocks.
 - `test_member_view`: port collision in the test, repaired by `9d8ef17df5` (in `cfae126f87`).
 - `test_k410_setattr_busy.py`, `test_k518_lock_window.py` not compiling (`LL_REPLACED`): repaired by `1453a62dce` (in).
 - `k36_recovery` under TSan ("node 3 did not refuse one"): seen only with K387's client; K387's landing changes the
@@ -92,4 +96,4 @@ failed with "the cell tested nothing" and arm 3 of the second with `UNMOUNT FAIL
 
 ## Not in this head
 
-K387, K485 step 1, K491 and K501 are not in `cfae126f87`. Add their reds and NOTRUN lines when each lands.
+K485 step 1, K491 and K501 are not in `cfae126f87`; K387 is joined as above (its named limit is [K524](../k/K524.md)). Add their reds and NOTRUN lines when each lands.
