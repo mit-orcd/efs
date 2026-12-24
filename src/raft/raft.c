@@ -89,7 +89,7 @@ struct efs_raft {
     uint64_t peer_starved_until[EFS_RAFT_MAX_PEERS]; /* K106: ticks until which the peer said its listener cannot accept */
     int pressure;              /* host: state machine at its watermark */
     int listener_starved;      /* host (K106): the member's listener cannot take a connection: it refuses a TimeoutNow */
-    int apply_failed;
+    int apply_failed, apply_lost; /* apply_lost: an image went over a failing store; only a rebuild ends it */
     uint64_t apply_try_tick; /* the last apply returned EIO */
     uint64_t pressure_ticks;   /* consecutive low-capacity leader ticks */
     uint64_t campaigns_held, capacity_stepdowns, capacity_log_tick;
@@ -648,7 +648,7 @@ static void apply_note(struct efs_raft *r, int rc, uint64_t idx)
     int now = rc == EFS_OK ? APPLY_OK : rc == EFS_ERR_IO ? APPLY_IO :
               rc == EFS_ERR_NOMEM && r->apply_failed == APPLY_OK ? APPLY_NOMEM : r->apply_failed;
 
-    if (now == r->apply_failed)
+    if (now == r->apply_failed || r->apply_lost)
         return;
     __atomic_store_n(&r->apply_failed, now, __ATOMIC_RELEASE);
     efs_telemetry_log(0, "raft: group=%u apply %s at index=%llu\n", r->group,
@@ -702,7 +702,7 @@ static int apply_committed(struct efs_raft *r)
             maybe_leave(r);
         } else if (r->apply && clen > 0) {
             /* K545/K507: a failed apply is retried once per election timeout; heartbeats call here far more often. */
-            if (r->apply_failed == APPLY_IO && r->ticks - r->apply_try_tick < (uint64_t)r->election_ticks) {
+            if (r->apply_failed == APPLY_IO && !r->apply_lost && r->ticks - r->apply_try_tick < (uint64_t)r->election_ticks) {
                 free(cmd);
                 return EFS_ERR_IO;
             }
@@ -2245,6 +2245,12 @@ static int snap_installed(struct efs_raft *r, struct efs_raft_msg *m,
     uint64_t last_i = 0, last_t = 0;
     int rc;
 
+    /* K545: an import running when the store failed finishes here; a later good apply must not end the state. */
+    if (r->apply_failed == APPLY_IO && !r->apply_lost) {
+        r->apply_lost = 1;
+        efs_telemetry_log(0, "raft: group=%u snapshot image at index=%llu installed over a failing store; this member "
+                "stays out until it is rebuilt: efsd --rebuild-kv\n", r->group, (unsigned long long)incl);
+    }
     /* Persist membership before save_snap may discard its log entries. */
     if (take_cfg) {
         __atomic_store_n(&r->app_old, cfg_old, __ATOMIC_RELEASE);

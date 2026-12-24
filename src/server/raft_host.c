@@ -4953,7 +4953,11 @@ static int snap_import_poll(struct efs_raft_host *h, struct host_group *g,
          * state the apply refused, so the halt heals with it. The import
          * itself decodes every row it writes: an image this build cannot
          * serve fails the import instead, and the halt stands. */
-        if (__atomic_load_n(&g->incompatible, __ATOMIC_ACQUIRE) &&
+        if (g->halt_txn == EFS_ERR_STORE) { /* K545: a damaged store is not repaired by an image laid over it */
+            efs_telemetry_log(0, "raft-host: group=%u snapshot import incl=%llu finished on a damaged store: the halt "
+                    "stands; rebuild this member with efsd --rebuild-kv\n",
+                    g->group, (unsigned long long)g->import_incl);
+        } else if (__atomic_load_n(&g->incompatible, __ATOMIC_ACQUIRE) &&
             g->import_incl >= g->incompat_index) {
             __atomic_store_n(&g->damaged_row, 0, __ATOMIC_RELEASE);
             __atomic_store_n(&g->incompatible, 0, __ATOMIC_RELEASE);
