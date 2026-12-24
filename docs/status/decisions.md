@@ -29,6 +29,11 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+## D207 (Dec 24, 2026): K531 and K527 stay out of 1.0.1
+
+The user: "Yes, leave both out", to the question whether the [K531](k/K531.md) and [K527](k/K527.md) repairs stay out of 1.0.1 and
+both problems are described in its notes. This ends D201's condition for K531. Both repairs are 1.2 work.
+
 ## D206 (Dec 24, 2026): merges into local devel on fable's go
 
 The user, typed in the coordinator's session: "Yes, always", to the question "May I merge what fable approves into local devel without asking you each time, starting with K520?"

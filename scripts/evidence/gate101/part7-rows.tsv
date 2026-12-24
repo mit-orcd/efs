@@ -23,4 +23,3 @@ K473	devel	devel	gcc -O2 -pthread -o {D}/k473_load scripts/evidence/k473/k473_lo
 K249	devel	devel	python3 tests/test_k249_close_slot_put.py	k249	p7d	fault	10	^K249 (close|fsync): driver exit 0	2	slot flush: PASS	1	FAIL|Traceback
 K252	devel	devel	python3 tests/test_k252_mounted.py	k252	p7d	fault	10	^(refuse|full) .*: pwrite=	8	^K252 mounted: PASS	1	K252 mounted: FAIL|Traceback
 K508	devel	devel	python3 scripts/evidence/gate101/k508_blocks.py "$PWD" {RUNID} 192.168.2.17	k508	p7e	vm	30	^K508 form=\w+ tries=\d+ reached=[1-9]\d* 	2	^K508 form=\w+ tries=\d+ reached=\d+ wrong=0$	2	^WRONG |^K508 form=.* wrong=[1-9]
-K531	OPEN (freeze: fourth; D201)	devel: scripts/evidence/k531-own/round-own.sh, drive-own.sh, drive-one.sh, members-own.sh (on ORCD hosts)	bash scripts/evidence/k531-own/drive-one.sh (ORCD only; needs two built trees and a free fcstor005/fcstor009 pair)	-	-	-	0	-	0	-	0	-
