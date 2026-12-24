@@ -56,8 +56,11 @@ static int arm(const char *name, uint32_t off, uint32_t len, int want_rc, int sl
         }
     }
     int ok = rc == want_rc;
-    printf("K490 %-44s %-10s rc %d reads %d, want rc %d: %s\n", name, slot ? "slot flush" : "steal", rc, reads,
-           want_rc, ok ? "ok" : "FAIL");
+    /* A refused entry stays dirty: every later flush of the file meets it, the one truncate runs first included. */
+    printf("K490 %-44s %-10s rc %d reads %d dirty %d, want rc %d: %s\n", name, slot ? "slot flush" : "steal", rc, reads,
+           e->dirty, want_rc, ok ? "ok" : "FAIL");
+    if (want_rc != EFS_OK)
+        ok = ok && e->dirty;
     return !ok;
 }
 int main(void) {
