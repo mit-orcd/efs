@@ -45,16 +45,14 @@ characters; 7e is on efs4 under `/data1/efs/runs/`). `†`: the trial is named *
 | 7d † | `5ae80a0403` | fcstor006 | fcstor003: **owed** (other host) | `p7d/084936` | passed 09:21 | 8 lines, all passed (`k475` 12 of 12 reached, `k520-waiters` 12/12) |
 | 7e † | `ec738a6110` | efs4 | efs4 | `gp7e-ec738a-105250` | passed 10:56 | `k508 passed: reached 2 of 2, passed 2 of 2`; `stop` reached in 4 of 10 tries, `delete` in 3 of 10, wrong 0 |
 | 7f † | `ae9e6d993b` | node9900 | node9900 | `p7f/104232` | passed 11:13 | line `k465-pairs` reached 10 of 10, passed 5 of 5 |
-| 8 | `2360246108` | fcstor004 | fcstor004 | `p8/g101p8-23602461-050933` | passed 05:27 | `p8: steps asked 11, passed 11` |
-| 8b | `9802662a07` | fcstor004 | fcstor004 | `p9/g101p9-9802662a-043531` | passed 04:42 | `p8b: steps asked 5, passed 5` |
+| 8 | `2360246108` | fcstor004 | fcstor006: **owed** (other host) | `p8/g101p8-23602461-050933` | passed 05:27 | `p8: steps asked 11, passed 11` |
+| 8b | `9802662a07` | fcstor004 | fcstor006: **owed** (other host) | `p9/g101p9-9802662a-043531` | passed 04:42 | `p8b: steps asked 5, passed 5` |
 | 9 | `f6af3d6335` | fcstor005 | fcstor006: **owed** (other host) | `p9/k475-20261224-055209` | passed 05:59 | `K475 take-over: PASS (9 of 9 arms passed)` |
 | 10a | `f6af3d6335` | fcstor005 | fcstor004: **owed** (other host) | `p10a/054832` | passed 06:22 | `p10: 41 items, PASS 41, FAIL 0, NOTRUN 0` |
 
 **Host rule** (the tech lead): a part whose newest trial ran on another host than its final-run host is owed. "Host in the
-final run" is read from the commands under "How each part runs". By this table as it stands: 1b, 2, 3, 4, 6a, 6b, 6c, 6d, 6e, 7a, 7b, 7d, 9, 10a. Part 1 has
-its fcstor004 row covered and its fstor007 row owed. Trials that ran after a row was written are not in the table. For 8
-and 8b the command names mount fcstor004, while their trials now owed run by the plain command (mount fcstor006): one of
-the two has to change before these can cover each other.
+final run" is read from the commands under "How each part runs". By this table as it stands: 1b, 2, 3, 4, 6a, 6b, 6c, 6d, 6e, 7a, 7b, 7d, 8, 8b, 9, 10a. Part 1 has
+its fcstor004 row covered and its fstor007 row owed. Trials that ran after a row was written are not in the table.
 
 ### Part 1's NOTRUN
 
@@ -157,7 +155,7 @@ Both lie on ORCD's shared scratch, under `/home/erbmi1/orcd/scratch/efs/`; do no
 
 | Parts | Directory | What the part checks at its start |
 |---|---|---|
-| 8, 8b | `d6c2a095ec2a-a5dcbd9c` (built Dec 23; the name carries another session's tag) | the source tree, file by file, against `v1.0.0-alpha`'s, from the merge of `claude/gate101-8b-servers` (a difference fails the part before its build). Binaries: `efsd` and `efs-fuse` are there, print the id `d6c2a095ec2a` and hold no fault hooks; that is their cover |
+| 8, 8b | `d6c2a095ec2a-a5dcbd9c` (built Dec 23; the name carries another session's tag) | the source tree, file by file, against `v1.0.0-alpha`'s, from the merge of `claude/gate101-8b-servers` (a difference fails the part before its build). Binaries: `efsd` and `efs-fuse` are there, print the id `d6c2a095ec2a` and hold no fault hooks; their sha256 is compared with the values committed in `gate.sh` (below) |
 | 7f | `pairload/t-047beaae139948ba72bb2c132e571ab438aa4e3d` | **not the tree**: `p7.sh` checks on the Mac that the 1.0 commit's tree is `v1.0.0-alpha`'s, but `pair_load.sh` extracts only if the directory is absent and never compares what is there |
 
 **The final run depends on both directories: do not remove, rename or copy over them.**
@@ -175,11 +173,9 @@ The tree's objects are mixed: `libefs.a` and 104 of 143 `.o` files were rebuilt 
 
 The fcstor gate hosts are Zen 2 without `avx512f`; fstor007 is Zen 4.
 
-**A hand step of the final run at `H`, before 8 and 8b:** read the three sums again; they must equal the ones above.
-
-```sh
-.claude/coord-scripts/orcd fcstor006 'cd ~/orcd/scratch/efs/d6c2a095ec2a-a5dcbd9c && sha256sum efsd efs-fuse efs-mgmt'
-```
+**Checked by the script**, from `claude/gate101-8b-servers` (`82ff6a06fe`): `gate.sh` compares the three sums above,
+committed in it, with the files before any step and fails the part on a difference (no hand step). The sums were read from
+the files on fcstor006 on Dec 24, and the committed line was run there: three `OK`, and a changed sum `FAILED`.
 
 **A step of the final run at `H`, before 7f starts** (7f's script does not change now), from the repository on the Mac,
 with its output quoted on this page. The expected output is exactly one difference, `src/client/inode_rpc.c` (the line
@@ -220,14 +216,20 @@ also `GATE_SLOT=NN` (a data slot the run may use, never `m1` or `m2`). Hold: `al
 | 7d | `p7.sh d H fcstor003` | a mount host; default fcstor006 | shared, TCP | the cells' own | 77 (30) |
 | 7e | `p7.sh e H` | the VM efs4 only | shared, TCP | the cell's own | 75 (32) |
 | 7f | `p7.sh f H` | node9900, node9901, fstor007 (RDMA and /data1) | **alone**, RDMA | the cell's own | 81 (26) |
-| 8 | `CELL_MOUNT=fcstor004 p8.sh H` | mount fcstor004 (proven) + fcstor008, 009, 011 | shared, TCP | 23601-23603 | not computed |
-| 8b | `CELL_MOUNT=fcstor004 p8b.sh H` | as 8; RDMA only on the user's word | shared, TCP | 23601-23603 | not computed |
+| 8 | `p8.sh H` | mount fcstor006 by default + fcstor008, 009, 011 | shared, TCP | 23601-23603 | not computed |
+| 8b | `p8b.sh H` | as 8; RDMA only on the user's word | shared, TCP | 23601-23603 | not computed |
 | 9 | `p9.sh H` | mount fcstor006 by default, three server hosts by default | shared, RDMA | 18620-18629 | not computed |
 | 10a | `p10a.sh H fcstor004` | a mount host; default fcstor006 | shared, TCP | 19600, 19650; not beside 6e | 75 (32) |
 
 **Part 4's host: fcstor003**, the script's default, on the tech lead's ruling: a whole trial there is ordered, and on its
 pass the final run uses it, with the wider socket margin (10 against node9901's 4) and part 4 beside part 5 instead of
 after it. Its only whole pass so far is on node9901 (`p4/100153`).
+
+**fcstor006's queue in the final run** (one part at a time on a host): 6b (107 min), 8 (18), 8b (7) and 9 (7), about
+139 minutes in a row by today's trials; 8, 8b and 9 also share their three server hosts, so they are serial anyway. 10a
+is planned on fcstor004. Whether this lengthens the final run depends on the longest host queue, which is not summed here.
+fcstor005 has no part in this plan and could take 6b, leaving fcstor006 about 32 minutes; 6b would then be owed there
+under the host rule.
 
 **The AVX-512 host.** node9901 returns for the final run only once Mike has answered the deletion list (15 directories
 asked). If not, the final run's part 5 needs its host decided again (part 4 is on fcstor003; no other part needs node9901).
