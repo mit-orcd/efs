@@ -5,16 +5,16 @@ Status: docs only. Mac reading, tests excluded. Read-only; no source changed.
 ## Verdict
 
 - NOT SET read at once: **one site**, devel `src/client/ops.c:1234`. `struct pull_absent ab;` sets `bits`, `base`, `end` (1236-1238) and never sets `refused`, `rbase`, `rend` or `hits`. The local's address goes to `pull_groups_parallel` (ops.c:1240), and the pointer reads at ops.c:362 and 929 use those fields. At f68be40ea313 the line is `struct pull_absent ab = {.bits = absent, .base = start_ci, .end = end_ci};` (ops.c:1236), which zero-fills the rest. The fix is present there.
-- Every other site in this table is safe on reading: initialised on every path that reads it, or zero-filled by `calloc`, `memset`, a designated or compound initialiser, or static storage.
+- Every other site in this table is safe on reading: initialised on every path that reads it, or zero-filled by `calloc`, `memset`, a designated or compound initialiser, or static storage. Nothing in the gate reads uninitialised memory: no sanitizer or tsan run reports this class of defect, and the gate has no step that checks it (K561's Owed).
 
 ## Method
 
 1. **Structs found.** A parser reads every `struct`/`union` definition in `src` and `include` (.c and .h) at `v1.0.0-alpha` and at `f68be40ea313`, after stripping comments and preprocessor lines. It parses 782 structs at the old revision and 788 at the new. It compares field declarations by name.
-2. **Changed.** 38 structs gained or changed a field. `lookup_memo` disappeared. Names are listed below.
-3. **Creation sites.** `git grep -P` over `src` and `include` at f68be40 finds every declaration and allocation whose element type is a changed struct: 109 candidate lines. Each is classified by reading the code around it. 47 are heap allocations (`calloc`, `malloc`, `realloc`) by the `sizeof(*x)` pattern. Embedding structs are followed up to their owning objects.
+2. **Changed.** 37 structs gained or changed a field, and `lookup_memo` disappeared: 38 entries in the diff.
+3. **Creation sites.** `git grep -P` over `src` and `include` at f68be40 finds every declaration and allocation whose element type is a changed struct: 109 candidate lines, each classified by reading the code around it. Heap allocations are found by a textual scan of all 553 allocation lines (`calloc`, `malloc`, `realloc`): the element type comes from the `sizeof` argument, or from the declaration of the `sizeof(*x)` variable within 300 lines above. 24 resolve to a changed type (listed in the heap section). The earlier figure of 47 came from a broader pointer-name match and is retired. Embedding structs are followed up to their owning objects.
 4. **New locals.** A diff of `+` lines between the two revisions finds 115 added C declarations without an initialiser. 69 are at function or block scope. Each is read on the lines that follow it at f68be40, and the ones that depend on a condition are traced to the write that guards them.
 
-## Structs with changed fields (38, plus 1 removed)
+## Structs with changed fields (37, plus lookup_memo removed)
 
 bench_slot, chunk_get_job, chunk_put_job, dcache_ent, dcache_init, efs_append_stage, efs_buf_pressure_waiter, efs_chunk_entry, efs_client, efs_decl_gate, efs_fragment_name, efs_fragment_split, efs_kv_import, efs_msg_client_hello, efs_msg_client_hello_reply, efs_raft, efs_raft_group_status, efs_raft_host, efs_raft_peer_progress, efs_raft_peer_status, efs_request_end, efs_wb_error_state, efs_wb_job, host_group, host_outbox, host_tx_obs, imp_rd, kv_lsm, ll_cut, ll_request, pull_absent, read_timing, report_held, report_streak, status_health, unit_span, vx_src. Removed: `lookup_memo`.
 
@@ -38,7 +38,7 @@ bench_slot, chunk_get_job, chunk_put_job, dcache_ent, dcache_init, efs_append_st
 | 12 | chunk_put_job | write.c:14050-14065 | `memset` each element, then `credit` set | safe |
 | 13 | chunk_put_job | write.c:13348 | block `memset` per element | safe |
 | 14 | chunk_put_job | write.c:9919, 9946 (`flush_pipe`) | `flush_pipe_init` memsets | safe |
-| 15 | chunk_put_job | write.c:13927 | read on assigned elements only | safe |
+| 15 | chunk_put_job | write.c:13927 (`job->credit`, read in `chunk_put_worker`, write.c:13900-13930) | set by `jobs[i].credit = efs_buf_credit_self();` at write.c:14065, in the same loop as `memset(&jobs[i], 0, ...)` at 14057, before `put_pool_run`. The other producers leave `credit` at the zero from `memset` (13348, flush_pipe), a defined NULL that `efs_buf_credit_borrow` stores without reading | safe |
 | 16 | dcache_ent | write.c:7173 (`g_dcache.e[]`) | static storage, zero | safe |
 | 17 | dcache_init | write.c: init and copy | designated or compound | safe |
 | 18 | efs_fragment_name | fragment_layout.c:53, 40-75 | every field set on the only success path before `*out = name` | safe |
@@ -68,7 +68,6 @@ bench_slot, chunk_get_job, chunk_put_job, dcache_ent, dcache_init, efs_append_st
 | 42 | efs_buf_pressure_waiter, efs_decl_gate | `= {0}` | zero-filled | safe |
 | 43 | efs_client | global `g_client` | static storage | safe |
 | 44 | efs_append_stage | write.c:11908-11930 (calloc) | calloc | safe |
-| 45 | unit_sent | write.c:11730 (`realloc`) | the new slot is set by the caller before use | safe; checked by hand |
 | 46 | write.c `len` | write.c:9629, 9655-9661 | set on every path that reaches its use | safe |
 | 47 | read.c `mark` | read.c:2834-2836 | `dcache_look` writes `*mark` on the miss path; the caller's `len` is never 0 (loop guard) | safe |
 | 48 | lookup.c `scope` | lookup.c:548-562 | entered and left under the same `if (watch)` | safe |
@@ -78,20 +77,58 @@ bench_slot, chunk_get_job, chunk_put_job, dcache_ent, dcache_init, efs_append_st
 | 52 | cluster `h`, `hello` | cluster.c:54, 691 | `hello_build` memsets (cluster.c:22) | safe |
 | 53 | efsd `silent` | efsd.c:1014 | `join_members_silent` sets `who[0]` before any return | safe |
 | 54 | delegation `after` | delegation.c:419 | `efs_client_delegation_view` writes `*v` on success | safe |
-| 55 | struct put_batch `bp` | write.c:13836 | every field set in `put_pool_run` | safe |
 | 56 | chunk_put_job `flush_obs` | write.c:6619, 10087 | written by `j->flush_obs = *obs` before use | safe |
 | 57 | efs_raft_log_progress `lp` | raft.c:3516 | `efs_raft_log_progress` memsets `*out` before any early return | safe |
 
 Notes:
 - Row 32 is a name match on `s`, not a host_group allocation. Recorded so the count is honest.
-- Row 45: `realloc` does not zero the new tail. Its slots are assigned by the caller before any read, checked by hand.
 - Two conditional locals (`len`, `mark`) depend on a helper's writes. Both were checked on every path that reaches a read.
+- Rows 45 and 55 of the first version were removed: `unit_sent` and `put_batch` are not in the changed set (their definitions are identical at both revisions), so they are not sites for this audit.
+
+## Heap allocation sites (changed element type)
+
+Resolved to a changed type (24, file:line, type):
+- src/bench/bench_local.c:745 bench_slot
+- src/client/efs_fuse/support.c:808 ll_cut
+- src/client/read.c:2256 chunk_get_job
+- src/client/read.c:2420 chunk_get_job
+- src/client/read.c:3331 efs_chunk_entry
+- src/client/read.c:3347 efs_chunk_entry
+- src/client/read.c:3430 chunk_get_job
+- src/client/write.c:2856 report_held
+- src/client/write.c:2944 report_held
+- src/client/write.c:3505 report_streak
+- src/client/write.c:11442 unit_span
+- src/client/write.c:11757 report_held
+- src/client/write.c:11908 efs_append_stage
+- src/client/write.c:12484 report_held
+- src/kv/kv_lsm.c:1684 kv_lsm
+- src/kv/kv_lsm.c:2866 vx_src
+- src/kv/kv_snap.c:704 efs_kv_import
+- src/meta/metadata.c:2388 efs_chunk_entry
+- src/meta/metadata.c:2472 efs_chunk_entry
+- src/meta/metadata.c:3564 efs_chunk_entry
+- src/meta/metadata.c:3938 efs_chunk_entry
+- src/meta/metadata.c:4043 efs_chunk_entry
+- src/raft/raft.c:2560 efs_raft
+- src/server/raft_host.c:16403 efs_raft_host
+
 
 ## Not covered
 
+- Scope of the search: text on the Mac. The Mac compiled only the branches of each file that its own preprocessor selects. 12 files under `src` and `include` carry Linux-only guards (`__linux__`, 17 lines in client, server, meta, kv, raft and common). Their branches were read as text and not compiled, so a field written or read only there was checked by reading and not by a build.
+
 - Tests, under `tests/`, excluded by the brief.
-- Linux-only paths compiled out on the Mac. The sanitizer and tsan runs are the existing gate for runtime uninitialised reads.
-- The 47 heap hits are not all listed as rows. The table covers each one that writes a changed struct's new field; the rest are pointer-name matches of other types.
+
+Near-miss lines: allocation lines with a changed-struct name within two lines of the call but no resolved changed element type. Each is left out for the reason given:
+- read.c:3248 `struct efs_chunk_rec *wire` (efs_chunk_rec, not changed)
+- read.c:3430 `job` plus `maps` (the `maps` term is efs_chunk_entry: a changed element, in the same allocation as row 11; checked by hand, zeroed by calloc)
+- write.c:3062 `efs_ino_t *sized` (not changed)
+- write.c:3728 `cseq` with `sizeof(*cseq) + sizeof(*judged)` (report_streak context; the second type is not resolved)
+- write.c:7907 `uint8_t *a` (byte buffer)
+- kv_lsm.c:439 `struct manifest_snap` (not changed)
+- raft_host.c:25503 `struct host_expiry_birth` (not changed)
+- raft_host.c:30650 `struct efs_txn_pending_rec` (not changed)
 
 ## Reproduce
 
