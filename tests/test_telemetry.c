@@ -11,6 +11,7 @@
 #include <unistd.h>
 #include <sys/socket.h>
 #include <sys/eventfd.h>
+#include <sys/stat.h>
 
 static uint64_t renders;
 static double now(void)
@@ -157,6 +158,24 @@ static int count_events(const char *text, int n)
     for (int i = 0; i < n; i++) { char l[48]; snprintf(l, sizeof(l), "raft-obs: g0 term %d->%d\n", i, i+1); seen += !!strstr(text, l); }
     return seen;
 }
+/* K534: events have 16 reserved slots and never wait for room, so the case may send the next batch only after the
+ * reporter has taken the last one: a marker event after the batch is on the sink (FIFO). pread and fstat only: the
+ * reporter writes at this descriptor's shared offset. */
+static void wait_on_sink(int fd, const char *line)
+{
+    double end = now() + 30;
+    for (;;) {
+        struct stat st;
+        assert(!fstat(fd, &st));
+        char *text = calloc(1, (size_t)st.st_size + 1); assert(text);
+        assert(pread(fd, text, (size_t)st.st_size, 0) >= 0);
+        int there = strstr(text, line) != NULL;
+        free(text);
+        if (there) return;
+        assert(now() < end);
+        usleep(200);
+    }
+}
 /* (a) the mailbox is busy under four threads' lines (lock contention and a full queue): all 200 events arrive. */
 static void events_contended(void)
 {
@@ -167,7 +186,13 @@ static void events_contended(void)
     struct efs_telemetry *r = efs_telemetry_start(render); assert(r);
     pthread_t th[4];
     for (int i = 0; i < 4; i++) assert(!pthread_create(&th[i], NULL, noise, r));
-    for (int i = 0; i < 200; i++) { K447_EMIT(r, "raft-obs: g0 term %d->%d\n", i, i+1); if (i % 8 == 7) usleep(1000); }
+    for (int i = 0; i < 200; i++) {
+        K447_EMIT(r, "raft-obs: g0 term %d->%d\n", i, i+1);
+        if (i % 8 != 7) continue;
+        char mark[32]; snprintf(mark, sizeof(mark), "batch-done=%d\n", i);
+        efs_telemetry_event(r, "%s", mark);   /* never the call under test: it must arrive in the red build too */
+        wait_on_sink(fileno(f), mark);
+    }
     for (int i = 0; i < 4; i++) pthread_join(th[i], NULL);
     efs_telemetry_flush();
     efs_telemetry_stop(r);
