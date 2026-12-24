@@ -64,7 +64,7 @@ $env
 result() { echo "RESULT p$name $c \$1$trial (rc \$2, \$(date +%H:%M)) log $D" | tee -a $D/result.txt; touch $D/rpc/done; }
 T=\$HOME/orcd/scratch/efs/$c-$run
 (
-  echo "gate101 p$name tests commit $c (\$(date +%H:%M)) host $mnt; servers ${srv[*]} ($addrs), mount $mnt, $tr, 1.0 tree $old"
+  echo "gate101 p$name tests commit $c (\$(date +%H:%M)) host $mnt servers ${srv[*]} ($addrs) $tr, 1.0 tree $old"
   [ -x $old/efsd ] && [ -x $old/efs-fuse ] || exit 3
   mkdir -p \$T && git -C \$HOME/orcd/scratch/efs/efs-src.git archive $full Makefile include src deps scripts | tar -x -C \$T \\
     && (cd \$T && make -j16 EFS_GIT_ID=$c EFS_GIT_DESCRIBE=$c EFS_GIT_BRANCH=gate101 efsd efs-fuse efs-mgmt > $D/build.log 2>&1) \\
