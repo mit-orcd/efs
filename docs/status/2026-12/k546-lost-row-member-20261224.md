@@ -30,6 +30,32 @@ For a segment, `host_pack_object_remote` stops at the first voter that has the o
 It is found only when something asks: the rebuild walk after a lost reclaim journal, the undecided list, recovery, and
 a pack object lookup. Client reads never ask.
 
+## At which applied index the answers are compared
+
+**At none: 253 carries no index** (`rc`, `group`, `count`, one byte per row; 251/252 and the pack reply carry none either).
+It needs none, so **no new field**: an index could not be used, because this member cannot read its store at a past one.
+The order of the reads does the work:
+
+1. This member takes its ReadIndex, then reads its row.
+2. It sends the query. Each voter takes **its own** ReadIndex after the request arrives: a leader starts a round begun
+   after the arrival, a follower never joins a round already sent (`read_proof.c`), and both wait until applied.
+3. So every row a voter reads is at an index no older than anything this member had applied when it read. Each row
+   may be read at a different, later index; that does not matter, since a number is never given out again.
+
+| case | why it cannot read as a loss |
+|---|---|
+| a voter is behind | it waits for its ReadIndex; without one it answers no row (no answer) |
+| row removed a moment ago | removed before this member's read: the voter says absent. Removed after it: this member saw the row, or had already lost it |
+| row created a moment ago | the number was collected (a fragment file, a listed entry) before the ReadIndex, so the create is covered |
+| **an answer that crossed an apply** | **open in the built code.** This member and a voter read the row, then ask for an intent. A RESOLVE applying between the two reads as "absent, no intent" |
+
+**Rule for the last line:** each local read, on both ends, asks for the intent **before** the row (or reads both from
+one pinned view, `efs_kv_lsm_view_pin`). One RESOLVE is one atomic batch (`include/efs/kv.h`; that a concurrent reader
+sees it at once was not checked). Before halting, take a fresh ReadIndex and read again: a row there now is not a loss.
+Local change, no wire. A voter's **present** is one read of one key and needs no such care; it is the only answer that
+counts towards a loss. The same window is in the built deletion rule (a false "absent" counts towards dead) and should
+be closed before K546 lands; whether a create can answer before its RESOLVE is applied was not traced.
+
 ## Form A: halt, as K507 does for a damaged block
 
 - `host_store_damaged` on the group. K545's `host_store_failed` is member-wide, so **both** groups' reads and reclaim
@@ -42,12 +68,18 @@ a pack object lookup. Client reads never ask.
   and `fsync()` then return with 2+1 placement: not traced.
 - **Wire: none.**
 - Needs: (1) a **durable mark**: `damaged_row` is in memory, a restart clears it, and unlike a bad block a missing row is
-  not tripped over again until a walk asks; a file inside the KV directory, so a resync with an empty directory removes
-  it. (2) its own reason and line: today's halt says "unreadable block". It should name the inodes.
-- **Way back:** bring the member in again with an empty store directory ([K548](../k/K548.md): a merge onto the old
-  store keeps what it wrongly shows). Those steps are on `claude/k543-resync`, not merged; `efsd --rebuild-kv` does not
-  exist. I did not run or check them. **If they do not hold, 1.0.2 has no way back** and the cluster runs on two of
-  three until one exists.
+  not tripped over again until a walk asks. Kept inside `mdraft/kv`, so K548's rebuild, which puts a new directory
+  there, leaves it behind (not checked that the engine tolerates the extra file). (2) its own reason and line: today's
+  halt says "unreadable block". It should name the inodes.
+- **Way back, K548's order** (design on `claude/k548-resync-replace` `8146cb7b7d`, **not built**):
+  1. stop the member; the other two stay up;
+  2. `efsd --rebuild-kv STORAGE [ROOT...]`: keeps identity, vote, log and fragments, starts a new `mdraft/kv` with both
+     groups' import marks, renames the old one to `mdraft/kv.damaged`;
+  3. start the member; it asks each leader for an image and imports it into the empty store.
+
+  Today nothing keeps the member: `raft-resync` writes through the damaged store, an emptied store is not taken back
+  (remove it and join a new node), and moving only `mdraft/kv` aside is unsafe (the log before the applied index is
+  skipped). So **A lands with or after K548**, as fable ruled for K549.
 
 ## Form B: repair the row from the majority
 
@@ -63,8 +95,7 @@ a pack object lookup. Client reads never ask.
 
 A store shown to have lost one row cannot be trusted for the rows nobody asked about. Repair fixes the evidence and
 leaves the defect serving. Halt on **present on every other voter** only; in the other two lines keep the file as today
-and log the member and the inodes. A costs one spare copy until the member is resynced, so it should not land before
-the resync steps are verified (K548).
+and log the member and the inodes. A costs one spare copy until the member is rebuilt (K548).
 
-Red units it would owe: both others present halts and survives a restart; one present with one absent, and one present
+Red units it would owe: a RESOLVE applied between the two reads is not "absent"; both others present halts and survives a restart; one present with one absent, and one present
 with one silent, do not halt; a voter count of one keeps today's rule.
