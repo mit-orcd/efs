@@ -92,7 +92,7 @@ The freeze page's host plan runs parts 7 and 9 after the first parts are done, s
 
 | Row | Command | Floor, and what passes | min |
 |---|---|---|---|
-| K503 rate | `python3 scripts/evidence/k454/create_rate.py TREE 10000`, fault trees of the head and of 1.0 (`d6c2a095ec2a`), five alternating rounds. **No script alternates the trees or compares the medians: that wrapper is to be written** | 10 RATE lines for each layout. Pass: the tech lead's rule above, with medians and spreads printed. K503's page found the rate bounded by something both trees share, so a pass shows no loss of rate and nothing about a create's cost below that bound | 25 |
+| K503 rate | `python3 scripts/evidence/k454/create_rate.py TREE 10000`, trees of the head and of 1.0, built with `make all tests/faults/efsd`, (`d6c2a095ec2a`), five alternating rounds. **No script alternates the trees or compares the medians: that wrapper is to be written** | 10 RATE lines for each layout. Pass: the tech lead's rule above, with medians and spreads printed. K503's page found the rate bounded by something both trees share, so a pass shows no loss of rate and nothing about a create's cost below that bound | 25 |
 | K503 memory | `sh scripts/evidence/k503/compare.sh FIXDIR BASEDIR` (BASE `abca27290`, as measured; it builds both trees) | `SAME-BYTES` and the `k503` lines of both. It shows export memory and equal output, not rate or time | 3 |
 | K503 compaction | `sh scripts/evidence/k503/merge_time.sh FIXDIR BASEDIR {D}/w` (FIX head, BASE 1.0) | 5 rounds, 2 shapes, both trees: 20 TIME lines. Pass: the tech lead's rule above, spreads printed. The memory line is the one K503 is about | 5 |
 
