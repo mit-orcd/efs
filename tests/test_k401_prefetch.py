@@ -108,6 +108,16 @@ void efs_rdcache_unpin(void*p){(void)p;}
 static uint8_t*rdcache_steal_body(uint32_t n){(void)n;return NULL;}
 void*efs_buf_alloc_prefetch(uint32_t n){return malloc(n);}
 static void*demand_read_alloc(uint32_t n){return malloc(n);}
+/* K473: no PUT window is ever open in this model (test_k473_read_path.py covers them). */
+#define put_win_open_in(i,a,b) 0
+static int read_wait_misses(efs_ino_t i,uint64_t o,size_t n){(void)i;(void)o;(void)n;return 0;}
+static __attribute__((unused)) int read_lost_fetch(efs_ino_t i,uint32_t c,int rc,uint64_t k,uint64_t m){(void)i;(void)c;(void)rc;(void)k;(void)m;return 0;}
+static __attribute__((unused)) uint64_t put_win_mark(void){return 0;}
+static uint64_t rdcache_map_gen(efs_ino_t i,uint32_t c){(void)i;(void)c;return 0;}
+#define READ_CHANGED 2
+#define READ_TIMED(i) struct {unsigned rounds;} timing={0};(void)timing
+#define efs_wait_cancelled() 0
+static __thread uint64_t t_lost_since;
 void efs_buf_free(void*p,uint32_t n){(void)n;free(p);}
 __thread efs_ino_t efs_client_strict_ino;
 int efs_pack_ref_decode(const uint8_t *p,size_t n,struct efs_pack_ref *r){(void)p;(void)n;(void)r;abort();}
