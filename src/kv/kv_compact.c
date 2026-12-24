@@ -299,10 +299,17 @@ static int overlaps(struct kv_seg *seg, const uint8_t *lo, uint32_t lol,
     const uint8_t *fk = NULL, *lk = NULL;
     uint32_t fl = 0, ll = 0;
 
+    /* Fails only for a segment with no block, which open refuses: "apart" is then true. */
     if (kv_seg_first_key(seg, &fk, &fl) != EFS_OK)
         return 0;
-    if (kv_seg_last_key(seg, &lk, &ll) != EFS_OK)
-        return 0;
+    /* The caller reads a negative result as the error. */
+    _Static_assert(EFS_ERR_IO < 0 && EFS_ERR_NOMEM < 0 && EFS_ERR_PROTO < 0 && EFS_ERR_NOT_FOUND < 0,
+                   "overlaps() returns an error code");
+    /* Unknown is neither "apart" nor "overlapping": either guess can put two level 1 segments over one range.
+     * The compaction fails instead. */
+    int rc = kv_seg_last_key(seg, &lk, &ll);
+    if (rc != EFS_OK)
+        return rc;
     return kv_key_cmp(fk, fl, hi, hil) <= 0 && kv_key_cmp(lk, ll, lo, lol) >= 0;
 }
 
@@ -554,6 +561,8 @@ int kv_compact_locked(struct kv_lsm *l, int async)
     int l0_only;
     uint64_t t0;
 
+    l->bad_seg[0] = 0;
+
     if (l->n_l0 == 0)
         return EFS_OK;
     memset(&c, 0, sizeof(c));
@@ -692,7 +701,16 @@ int kv_compact_locked(struct kv_lsm *l, int async)
      * full merge; new flushes are one range per file. */
     if (!l0_only) {
         for (i = 0; i < l->n_l1; i++) {
-            if (!overlaps(l->l1[i].seg, lo, lol, hi, hil))
+            int ov = overlaps(l->l1[i].seg, lo, lol, hi, hil);
+            if (ov < 0 && ov != EFS_ERR_NOMEM) { /* a failed malloc says nothing about the store */
+                const char *path = kv_seg_filepath(l->l1[i].seg), *name = strrchr(path, '/');
+                snprintf(l->bad_seg, sizeof(l->bad_seg), "%s", name ? name + 1 : path);
+            }
+            if (ov < 0) {
+                rc = ov;
+                goto cleanup;
+            }
+            if (!ov)
                 continue;
             if (n_drop >= cap) {
                 rc = EFS_ERR_NOMEM;
@@ -1241,8 +1259,18 @@ static void *compactor_main(void *arg)
         if (rc == EFS_OK && kv_memtable_bytes(l) >=
                 (l->cfg.memtable_max ? l->cfg.memtable_max : KV_LSM_MEM_DEFAULT))
             rc = kv_maybe_flush_locked(l);
-        if (rc != EFS_OK && rc != EFS_ERR_BUSY)
+        if (rc != EFS_OK && rc != EFS_ERR_BUSY) {
+            /* A merge that failed after it started has set io_failed and printed its "end rc=" line. */
+            if (!l->io_failed && l->bad_seg[0])
+                efs_telemetry_log(0, "kv-lsm: %s: compaction failed (rc %d) %s: this server takes no more metadata"
+                        " changes; stop this server and do not let it supply its metadata to another (K543)\n",
+                        l->dir, rc, l->bad_seg);
+            else if (!l->io_failed)
+                efs_telemetry_log(0, "kv-lsm: %s: compaction failed (rc %d): this server takes no more metadata"
+                        " changes until it is restarted; if this line comes back, check its metadata drive\n",
+                        l->dir, rc);
             l->io_failed = 1;
+        }
         pthread_cond_broadcast(&l->cv);
         /* A failed merge must not spin. The next flush or quiesce kicks. */
         if (rc != EFS_OK && !l->compact_stop && !l->compact_req)

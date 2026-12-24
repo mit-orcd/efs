@@ -510,8 +510,12 @@ int kv_seg_open(const char *path, struct kv_seg **out)
 
         s->rlo = kv_key_range(s->idx[0].key, s->idx[0].klen);
         s->rhi = KV_RANGE_N - 1;
-        if (kv_seg_last_key(s, &lk, &ll) == EFS_OK)
+        int lrc = kv_seg_last_key(s, &lk, &ll);
+        if (lrc == EFS_OK)
             s->rhi = kv_key_range(lk, ll);
+        else
+            fprintf(stderr, "kv-seg: %s: last block not read (rc %d); segment served without its last key\n",
+                    path, lrc);
         if (s->rhi < s->rlo)
             s->rhi = s->rlo;
     }
