@@ -23,6 +23,15 @@ there was none.** fcstor004 (client), fcstor012 (members, RDMA), script at `3f0a
   REPORT blocks the writer and no background REPORT is sent under the rewriter. A cell that reaches the state needs
   either a test hook that holds one REPORT at the member without blocking the writer's stream, or a unit-level
   two-mount harness. Neither is designed or built.
+- **A writer pause does not send the REPORT either** (Dec 24, devel only, uncounted, tech lead asked for a trigger). The
+  member hold was armed, then the writer paused for 10 or 15 s, or the writer and the reader for 15 s (6 tries). The
+  member's `report held` line came 3 to 7 ms after the script's own `fsync()` each time, so it was that REPORT; no
+  background REPORT of the file was seen. Six first tries are void: the gate was written where the members did not look.
+- **The client hook is not used.** `claude/k527-hook` sleeps before the chunk records are filled, so what it delays would
+  carry newer uploads: it is at the wrong point. The member hold already keeps a sent REPORT.
+- **`read()` returns EIO on devel under this load** (the writing mount, `efs_rc=-1`, after 8,000 ms): in the `a` mount's
+  log of run 1 6/6 tries, run 2 3/3, run 3 5/6, run 4 4/12, and 5 of the 6 tries of the "writer pauses 1 s" check. It was
+  not counted in the counted run and is not explained here.
 - **Which number decides "over half":** the client's own test, `live > EFS_PUT_TICKET_MAX / 2` (more than 2,048 of
   4,096), printed as `k531-over` lines. `peak` in a try's line is coarser: it is printed only when the count passes the
   last printed one by 64, so it can be up to 63 below the real highest (calibration "peak 2,020" did pass half).
