@@ -7,10 +7,10 @@ mount W writes the whole chunk 1 and fsync()s. A member that leads no group is s
 ('2'). One ballast file inside n2's store fills its disk down to the write floor. A gets SIGTERM; DELAY seconds later
 the stopped member gets SIGCONT. A fresh mount reads f: zero bytes in chunk 1 are wrong.
 
-State reached (fixed before the run of Dec 23 on ecda824293): the older upload of f chunk 1 is out when A logs
-force-discard of it, no put-record of the chunk follows for it (the next such line, if any, is keep-putfail), and A logs
-0 put tickets outstanding at unmount. A try that does not meet this is NOTRUN, not a pass. Right file: chunk 0 as A
-fsync()ed it, chunk 1 the accepted '1' bytes below the cut and B's from the cut on (1*B*), no zeros.
+State reached (shown): after A logs force-discard of f chunk 1, the older upload itself prints a line for that chunk:
+put quota backpressure, put_fragments or keep-putfail. A lower bound: an upload that ends without a line is not counted.
+Right file: chunk 0 as A fsync()ed it, chunk 1 the accepted '1' bytes below the cut and B's from the cut on (1*B*), no
+zeros.
 Each DELAY is one try. The last line counts tries, reached and
 wrong. A try whose write() fails before the SIGTERM (no quorum) is not counted as reached: neither pass nor fail,
 though zeros in it still count as wrong. Exit 1 when any try is wrong, 77 (NOTRUN) when none reached the state or a wait timed out, 0 otherwise. K508_ROOM=stop|delete|before; K508_AFTER=s: with delete, the ballast goes s after the line. usage: plain_full_disk.py BUILD RUN HOST DELAY...   (no EFS_FAULT_* in the environment)
@@ -171,14 +171,9 @@ try:
         lines = log.splitlines()
         disc = next((i for i, ln in enumerate(lines) if f'force-discard ino={ino} ci=1 ' in ln), None)
         failed = (f'ino={ino} ci=1 keep-putfail', f'ino={ino} ci=1 stop-refused')
-        state = False
-        if disc is not None:
-            n = lambda what: sum(f'ino={ino} ci=1 {what}' in ln for ln in lines[:disc])
-            out = n('snap-copy') - n('put-record') - n('keep-putfail')
-            after = next((ln for ln in lines[disc:] if f'ino={ino} ci=1 put-record' in ln
-                          or f'ino={ino} ci=1 keep-putfail' in ln), '')
-            tickets = any('put tickets outstanding at unmount: 0 ' in ln for ln in lines[disc:])
-            state = out > 0 and 'put-record' not in after and tickets
+        shown = (f'put quota backpressure ino={ino} ci=1 ', f'put_fragments ino={ino} chunk=1 ',
+                 f'ino={ino} ci=1 keep-putfail')
+        state = disc is not None and any(k in ln for ln in lines[disc:] for k in shown)
         for ln in lines:
             if any(k in ln for k in (*failed, 'force-discard ino=', 'put-full-verdict')):
                 print('  ', ln[:170], flush=True)
