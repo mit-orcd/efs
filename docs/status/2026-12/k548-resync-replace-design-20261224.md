@@ -35,38 +35,52 @@ the index from the `applied.N` file, and the replica would skip the log up to it
 
 ## Design
 
-**1. Rebuild in place.** `efs-mgmt raft-resync --rebuild` on a follower (a leader is stopped first):
+**A halted member must be rebuildable.** [K549](../k/K549.md) is to stop a member whose store holds an overlapping
+pair, and K507's branch (`claude/k507-devel` 4334eeea85) halts a group on an unreadable block and answers an image
+with BUSY, "this store cannot take an image". So the rebuild cannot be a request to a running daemon, and cannot
+need the damaged engine to open. fable's ruling: K549 lands only with or after this.
 
-1. open a new engine `mdraft/kv.new`, write both groups' import marks (`\xff\xffimpt`) into it and sync;
-2. remove `applied.0` and `applied.2`, swap the engine in for `mdraft/kv`, keep the old one as `mdraft/kv.damaged`
-   (the server never deletes it);
-3. restart the replicas: the marks mean "store partly at an image", so they neither apply nor campaign, ask for a
-   resync, and the existing import writes every row, the local image being empty.
+**1. Rebuild offline, once:** `efsd --rebuild-kv STORAGE [ROOT...]` with the member stopped (the form of
+`--init-cluster`). It reads `identity.bin` and never opens `mdraft/kv`:
+
+1. open a new engine `mdraft/kv.new`, write both groups' import marks (`\xff\xffimpt`) into it, sync, close;
+2. remove `applied.0` and `applied.2`;
+3. rename `mdraft/kv` to `mdraft/kv.damaged` (the server never deletes it), rename `kv.new` to `kv`, sync `mdraft`.
+
+The next ordinary start sees the marks ("store partly at an image"): it neither applies nor campaigns, asks each
+leader for an image, and the **unchanged** import writes every row, the local image being empty. A fresh process
+holds no halt state from the old engine, so K507's BUSY does not apply to it.
+
+A crash part way: `efsd` refuses to start while `kv.new` exists ("unfinished rebuild; run --rebuild-kv again"), and
+the command can be run again from any point. Without that refusal a start between the two renames would create an
+empty engine with no marks.
 
 Kept, unlike today's way: the member's identity (`identity.bin`, `boot.bin`), its vote and log (`mdraft/log`) and
-its data fragments. All its groups are rebuilt together (one engine), so it is refused unless the other two
-members are healthy. No `src/kv` change. Order of 2 matters: a crash between must leave either the old store whole
-or the new one with its marks; that is a test case below.
+its data fragments. Both groups are rebuilt (one engine), so the other two members must be up for the images; the
+command cannot check that and its text says so.
+
+**Image functions: none edited.** `host_snap_chunk`, the import pass and the mark functions are used as they are, so
+this does not collide with K507's change to them. Touched: `efsd.c` (the option), one function beside the marks in
+`raft_host.c`, the start refusal. No `src/kv` change. K507's "use ..." log line should name the command.
 
 By source, startup with an empty engine goes on: a missing membership row is skipped
 (`host_membership_reconcile`, 11177), the cursor's absence with no `applied.N` gives index 0, and the marks are
 read at attach (10926) before the pump starts. **Not proven:** that nothing else at startup needs a row from the
-engine, or another node-local row (a grep of `raft_host.c` shows the cursors at 4279 and the marks only).
+engine (the export salt, the query tracking), that a log compacted past index 0 attaches with applied 0, or another
+node-local row (a grep of `raft_host.c` shows the cursors at 4279 and the marks only).
 
-**Not chosen:** writing every incoming row into the old store (it deletes nothing the store wrongly shows, and by
-source the hiding segments stay); merging overlapping segments after the import (`src/kv`, and no help for an
-unreadable block).
-
-**Plain `raft-resync`** should use the same path once the cell passes, for the operator's and recovery's requests;
-the price is a full copy of the engine's groups.
+**Not chosen:** `raft-resync --rebuild` on the running daemon (does not reach a member K549 stops); writing every
+incoming row into the old store (it deletes nothing the store wrongly shows, and by source the hiding segments
+stay); merging overlapping segments after the import (`src/kv`, and no help for an unreadable block).
 
 **2. Say why, once.** The host logs one line at the first failed export or import of a request, with group, rc and
-"use --rebuild"; `raft-status` shows `resync_rc=` beside `resync=` (a reply field: protocol number up).
+"stop this member and run efsd --rebuild-kv"; `raft-status` shows `resync_rc=` beside `resync=` (a reply field: protocol number up).
 
 **3. Tested way to rebuild (the gate).** A three-member cell on private stores (NOTRUN, needs a host): the planted
-copy, rebuild, then every key by point lookup and by scan against a sound member (`resync.sh` compares); again with
-the block unreadable; again with the member killed between steps 1 and 3; the refusal with a second member down.
-Red-before: the same cell with plain `raft-resync`.
+copy, stop, rebuild, start, then every key by point lookup and by scan against a sound member (`resync.sh`
+compares); again with the block unreadable; again with the command killed between each of its steps; a member halted
+by K549 once that exists. Red-before: the same cell with plain `raft-resync`. Plain `raft-resync` stays as it is:
+right for a sound store that is behind.
 
 ## Upgrade from 1.0 or 1.0.1
 
