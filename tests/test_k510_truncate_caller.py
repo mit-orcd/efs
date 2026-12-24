@@ -206,7 +206,7 @@ static int rpc_send_recv_dual_once(uint8_t t, const void *q, uint32_t n, uint8_t
 typedef struct fake_req *fuse_req_t;
 struct fake_req { int unused; };
 struct fuse_ctx { int pid; };
-struct fuse_file_info { int unused; };
+struct fuse_file_info { int unused; unsigned long long fh; };
 struct stat_stub { int unused; };
 #define FUSE_SET_ATTR_MODE 1
 #define FUSE_SET_ATTR_UID 2
@@ -456,13 +456,15 @@ static void expect_caller(const char *name, int want_errno, uint64_t min_ms, uin
            (unsigned long long)took, sends, probes);
     fflush(stdout);
 }
+/* ftruncate() is the same SETATTR size with the open file's handle (fi set); truncate() passes none. */
+static struct fuse_file_info k510_fi, *k510_fi_arg;
 static void trunc_caller(const char *name, int want_errno, uint64_t min_ms, uint64_t max_ms)
 {
     uint64_t began = now;
     struct stat_stub attr, reply;
     ends = ends_under_scope = 0;
     t_req = &one_req;
-    int err = caller_of(efs_fuse_setattr_ino(42, &attr, FUSE_SET_ATTR_SIZE, NULL, &reply));
+    int err = caller_of(efs_fuse_setattr_ino(42, &attr, FUSE_SET_ATTR_SIZE, k510_fi_arg, &reply));
     t_req = NULL;
     took = now - began;
     int ok = err == want_errno && took >= min_ms && took <= max_ms && !packets_differ && !efs_wait_current();
@@ -494,6 +496,15 @@ int main(void)
     trunc_caller("truncate(): no reply at all", -EIO, B, B + 1000);
     reset();
     trunc_caller("truncate(): refused for ever, file still", -EIO, B, B + 1000);
+    /* K510: ftruncate() with the handle: refused 10 s, then accepted; no reply; refused for ever. */
+    k510_fi.fh = 1; k510_fi_arg = &k510_fi;
+    reset(); w.accept_at = now + 10000;
+    trunc_caller("ftruncate(): refused 10 s, then accepted", 0, 10000, 11000);
+    reset(); w.lost = 1;
+    trunc_caller("ftruncate(): no reply at all", -EIO, B, B + 1000);
+    reset();
+    trunc_caller("ftruncate(): refused for ever, file still", -EIO, B, B + 1000);
+    k510_fi_arg = NULL;
     /* Bounded callers: as on devel. */
     reset(); deadline = now + 8000;
     expect("thread deadline 8 s (truncate, fallocate)", -EBUSY, 8000, 8000);
