@@ -34,7 +34,16 @@ Devel: 4 failures (two checks in two fixture modes). With the change: the case p
 
 Rule: a member with a failed apply answers no linearizable read, in any group (the two groups share one store). A group whose apply failed cannot reach a new read index anyway (its applied index stays below the commit index). The hole is the other group: with nothing left to apply it would answer from the failed store. Red unit `tests/test_k545_reads_refused.py` (`2c0df076d7`), green with the check.
 
-Read paths that do not go through `host_read_index`: audit pending (next section of this page when done).
+The other read handlers prove through `host_read_index` first (getattr, readlink, lookup, readdir, getchunks, writer and lane views, xattr, locks, recovery scan, pack reads, query), and a follower's proof returns only once its applied index reaches the leader's (`host_wait_applied_mode`). Static reading (a delegated audit, not run). What still answers from the store without that proof, in `src/server/raft_host.c`:
+
+| function | answers | note |
+|---|---|---|
+| `host_remove_reply` | inode attributes on a replayed remove | the removed inode's group may not be the proven one: a failed member can answer. Not gated yet |
+| `server_raft_host_ledger_count` | put-orphan pending count | diagnostic-sized; not gated |
+| `server_raft_host_status`, `server_raft_host_kv_digest` | salt, has-root, raw row digest | status and diagnostics, meant to answer |
+| `host_publication_committed` | publication verdict | leader only; its caller takes `host_read_index` first, so only a failure inside that request slips through |
+
+Also open: only `EFS_ERR_IO` sets the flag, so another apply error that stalls a group leaves the idle group answering unless that error halts it (K507's halt, owed above).
 
 ## 2. What bounds its log
 
