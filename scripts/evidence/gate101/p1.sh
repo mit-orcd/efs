@@ -7,6 +7,10 @@ body() {
     make -j16 all efsd > $D/build.log 2>&1 || return 1
     export EFS_TRANSPORT=tcp   # the hosts have RDMA devices: a test that sets no transport would take RDMA
     echo "p1: transport tcp (EFS_TRANSPORT=$EFS_TRANSPORT)"
+    # a numbered slot: mounts go under /tmp/efs/mounts (D117), with a short TMPDIR for the control sockets
+    case $STORE in /data1/[0-9][0-9]/*)
+        export TMPDIR=$(dirname $STORE)/t$RUNID EFS_MOUNT_ROOT=/tmp/efs/mounts/p$RUNID; mkdir -p $TMPDIR $EFS_MOUNT_ROOT;;
+    esac
     if [ "$SMALL" = 1 ]; then
         python3 tests/test_make_test_recipe.py
         return
