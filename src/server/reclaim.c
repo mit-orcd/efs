@@ -1233,6 +1233,15 @@ static void und_add(const struct efs_reclaim_item *it)
     if (und_listed(it)) return;
     for (int said = 0; nund == RJ_UND_CAP && !__atomic_load_n(&rj.stop, __ATOMIC_ACQUIRE) && !server_raft_host_store_failed();) {
         if (und_round()) continue;
+        /* The entry waiting for room may be decidable itself: the list need not be what frees the walk. */
+        int d = und_decide(it);
+        if (d >= 0) {
+            struct efs_reclaim_item one = *it;
+            uint32_t n = d;
+            ndecided++;
+            recover_flush(&one, &n);
+            return;
+        }
         if (!said++)
             efs_telemetry_log(0, "reclaim: recovery cannot judge %u entries, the list is full: waiting\n", nund);
         und_nap(100);
