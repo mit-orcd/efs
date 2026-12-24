@@ -41,6 +41,8 @@ parts finish.
 | Part | Script | What it runs | Host (ORCD) | Minutes |
 |---|---|---|---|---|
 | 1 | `scripts/evidence/gate101/p1.sh` | `make test-all`, group G | node9901 | 30 (estimate) |
+| 1b | `scripts/evidence/gate101/p1b.sh` | G part 2: `scripts/run_fault_gate.py` (`docs/testing/test-plan.md` 248-252): a private fault tree and a plain one, the 54 fault-tree commands and the plain control `test_faults_env_ignored.py` (55 lines, each PASS, FAIL or NOTRUN; 1 on a red, 3 on a NOTRUN) | the mount host the tracker gives (activity cluster), TMPDIR on local disk | not yet measured |
+| 1c | `scripts/evidence/gate101/p1c.sh` | the plain commands node9901 cannot run: `test_k236_cross_mount.py` line, `test_readindex_pair.py`, `test_host_outbox.py`, `test_kv_key_prefix.py`, `test_raft_ack_window.py`, `test_stage_evict_lru.py`, `test_sanitizer_gate.py`, `test_k136_removed_parent.py` (three runs, one item), `test_efs_build.py` in a clone, `test_qualify_rdma_live.py`: ten items, passes only if all ten print their pass line ("N of 10") | fstor007 | not yet measured |
 | 2 | `scripts/evidence/gate101/p2.sh` | AddressSanitizer list (`tests/sanitizer_check.sh asan`) | fcstor004 | 10 (estimate) |
 | 3 | `scripts/evidence/gate101/p3.sh` | ThreadSanitizer list (`tests/sanitizer_check.sh tsan`) | node9900 | 15 (estimate) |
 | 4 | `scripts/evidence/gate101/p4.sh` | POSIX suites, three members, TCP (`qualify.py`, Q3T) | fcstor003 | 79 (estimate) |
@@ -113,3 +115,18 @@ With `GATE_RELEASE` set to the release head, `scripts/evidence/gate101/common.sh
 ## The RESULT line: TRIAL or release
 
 Without `GATE_RELEASE`, every part's RESULT line ends with `TRIAL, rows not checked`, so a gate reader cannot count it as a release result. With `GATE_RELEASE` set, the part's COMMIT must be the same commit as `GATE_RELEASE`, or the part does not start (`no part started`); the part 7 row check then runs, and a row not ready stops the part before it starts. `GATE_DRY=<file>` writes the run script to that file and starts nothing; it still sends the source to the shared repository first (the send step runs before the dry stop).
+
+## NOTRUN allowed in the 1.0.1 gate (committed before the final run)
+
+At most two lines may stay NOTRUN; any other NOTRUN fails the part. A NOTRUN is never a pass.
+
+| command | part | what is missing | last green |
+|---|---|---|---|
+| `tests/test_cluster_stop.py` | 1 | `EFS_CLUSTER_SCRIPTS` directory absent (no `~/git/cluster`) on node9901, fstor007 and fcstor003-006; no green run found in devel's status pages | none found |
+| `tsan_tsd_destructor` (TSan entry) | 3 | gcc 11.5 does not show the case ([K343](../status/k/K343.md)); no host allowed until Jan 10 has a toolchain that does | amd, devel `49b127718951` (K343 settled Dec 11, 2026; its amd row: gcc 15.2.0, libtsan2 16); the commit of the amd run itself is not written on the K343 page |
+
+The gate report writes `TSan 175 passed, 1 NOTRUN by the committed list`, never `176 of 176`. Part 3's acceptance of that one entry is in `p3.sh` (another session's change).
+
+`rdma_memcheck` is not on this list: it runs as the eleventh item of part 1c under the private valgrind 3.28.0 in `$HOME/.local/valgrind-3.28.0` (PATH and CPATH for that command only). A missing directory fails the item.
+
+`test_fault_gate_list.py` and `test_qualify_rdma_live.py` are not NOTRUN. Both print PASS. Two of their words were read as NOTRUN marks by `scripts/make_test_summary.sh`, and both were reworded (the qualify PASS line, and the U1 excluded reason in `tests/test_make_test_recipe.py`); the runner test has a red and a green case for the rule.
