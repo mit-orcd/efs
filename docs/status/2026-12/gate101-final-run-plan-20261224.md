@@ -239,14 +239,33 @@ Before any part starts: every branch or sha a row of `part7-rows.tsv` names is i
 3. At `H` the start check measures the cells' deeper TMPDIR for 6b (105 of 107 bytes), 5 (103) and 6a (107, margin 0)
    for the first time by the script itself: it came with `9fb4f6b8eb` (12:00), and those trials started earlier (6b 11:50,
    5 11:25, 6a 11:14; their commits have no `GATE_DEEPEST`). The figures are
-   printed by the script's own check, called alone (`bash -c '. scripts/evidence/gate101/common.sh; gate_sun_check <path>'`
-   at devel `9a7c37b3e9`; the path is the host's store root, a run name with a six-digit run id, and the part's
-   `GATE_DEEPEST`; nothing was created):
+   printed by the script's own check, called alone; the strings come from `common.sh`'s own lines 142-148 and each part's
+   `GATE_DEEPEST` line. The call (`bash` on it, from the repository root; nothing is created):
    ```
-   sun_path check ok: control socket path 107 bytes (limit 107), TMPDIR /data1/efs/runs/gp6a-abcdef-123456/tmp/efs-x6-k22-leader-admission-XXXXXX
-   sun_path check ok: control socket path 105 bytes (limit 107), TMPDIR /data1/09/gp6b-abcdef-123456/tmp/efs-x6-k22-snapshot-import-1gib-XXXXXX
-   sun_path check ok: control socket path 103 bytes (limit 107), TMPDIR /data1/efs/runs/gp5-abcdef-123456/q3r/w/live/o/k269-getattr-reuse/run
+   G=scripts/evidence/gate101; . $G/common.sh; C12=$(git rev-parse --short=12 devel)
+   for a in "p6a node9900" "p6b fcstor006" "p5 node9901"; do set -- $a; part=$1
+     store_tpl=$(curl -s "$GATE_TRACKER/api/host" | /usr/bin/python3 -c "import json,sys;print([h for h in json.load(sys.stdin) if h['name']=='$2'][0]['store_root'])")
+     GATE_SLOT=09
+     eval "$(sed -n '142,148p' $G/common.sh | sed 's/^ *local runid; //;s/^ *local run=/run=/')"
+     eval "$(grep '^GATE_DEEPEST=' $G/$part.sh)"
+     echo "$part $2:"; gate_sun_check "$STORE$GATE_DEEPEST"
+   done
    ```
+   It printed (devel `9a7c37b3e9`; the run id is the clock at the call):
+   ```
+   p6a node9900:
+   sun_path check ok: control socket path 107 bytes (limit 107), TMPDIR /data1/efs/runs/gp6a-9a7c37-134200/tmp/efs-x6-k22-leader-admission-XXXXXX
+   p6b fcstor006:
+   sun_path check ok: control socket path 105 bytes (limit 107), TMPDIR /data1/09/gp6b-9a7c37-134200/tmp/efs-x6-k22-snapshot-import-1gib-XXXXXX
+   p5 node9901:
+   sun_path check ok: control socket path 103 bytes (limit 107), TMPDIR /data1/efs/runs/gp5-9a7c37-134200/q3r/w/live/o/k269-getattr-reuse/run
+   ```
+   6a's 107 of 107 is exact: the check refuses above 107. Every component has a fixed length: the store root,
+   `gp6a-`, six of the commit, six digits of time (`common.sh:142-143`), `/tmp/efs-x6-k22-leader-admission-` with
+   `mktemp`'s six characters (`x6/run_cmds.sh:22`), and `/efs-control-` with 16 hex digits and `.sock`
+   (`client/stop_control.h:107`, `%016llx`). That path has fitted once: the trial `p6a/111440` (passed) mounted its
+   client there, under `TMPDIR` `.../gp6a-177b41-111440/tmp/efs-x6-k22-leader-admission-xCjnyu` (73 bytes, 107 with the
+   socket); `efs-fuse` does not start when it cannot bind that socket.
    Part 4's `p4/131140` (103, started 13:11 from a tree with the
    line) took that form, inferred from its commit: the check's printout stays on the launcher. 10c's line came with the
    same commit; 10c has no row on this page.
