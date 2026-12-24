@@ -230,6 +230,23 @@ static int parse_arm(const char *root)
     return bad;
 }
 
+/* Lines of the file that say the store takes no more changes, and whether each names a level 1 segment. */
+static int stop_lines(const char *log)
+{
+    char line[1024];
+    int n = 0;
+    FILE *f = fopen(log, "r");
+    assert(f);
+    while (fgets(line, sizeof(line), f))
+        if (strstr(line, "takes no more metadata changes")) {
+            printf("  %s", line);
+            assert(strstr(line, "seg-1-") && strstr(line, "do not let it supply its metadata"));
+            n++;
+        }
+    fclose(f);
+    return n;
+}
+
 /* The compaction as a member runs it, on its own thread. The level 1 byte count reads the key first and only skips
  * the segment on a failure, so overlaps() fails when the SECOND read fails too: with one failed allocation nothing
  * happens, with two the compaction fails and the store takes no write until it is reopened. */
@@ -260,14 +277,28 @@ static int background_arm(const char *root, const char *name, int nfail)
         assert((i < GONE ? efs_kv_del(kv, k, kl) : efs_kv_put(kv, k, kl, v, VAL)) == EFS_OK);
     }
     failed_allocs = 0;
+    char log[EFS_TEST_PATH + 80];
+    snprintf(log, sizeof(log), "%s.log", dir);
+    int saved = dup(2);
+    fflush(stderr);
+    assert(freopen(log, "w", stderr));
     outside_open = nfail;
     int flush = efs_kv_lsm_flush(kv), quiesce = efs_kv_lsm_quiesce(kv);
+    /* A second try, the fault still armed: the line is printed once per store. */
+    outside_open = nfail;
+    int again = efs_kv_lsm_flush(kv), again_q = efs_kv_lsm_quiesce(kv);
     outside_open = 0;
+    fflush(stderr);
+    dup2(saved, 2);
+    close(saved);
+    int said = stop_lines(log), want = nfail == 2;
+    printf("K543-lastkey %-26s second flush rc %d, quiesce rc %d; %d line(s), expected %d\n", name, again, again_q,
+           said, want);
     row(3 * GONE, k, &kl, v, 'n');
     int put = efs_kv_put(kv, k, kl, v, VAL);
     printf("K543-lastkey %-26s %u allocations failed, flush rc %d, quiesce rc %d, then put() rc %d\n", name,
            failed_allocs, flush, quiesce, put);
-    int bad = look(kv, name, "after it");
+    int bad = look(kv, name, "after it") | (said != want);
     efs_kv_lsm_close(kv);
     kv = efs_kv_lsm_open(dir, &cfg);
     assert(kv);
