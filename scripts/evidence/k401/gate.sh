@@ -25,7 +25,7 @@ cc -O2 -Wall -Wextra -Werror -pthread "$(dirname "$0")/cells.c" -o "$OUT/cells"
 FUSE_PID=
 mnt() { # tree
     ! mountpoint -q $MNT || { echo "$MNT already mounted" >&2; exit 1; }
-    "$1/efs-fuse" "$SEED" $MNT -f >$W/fuse.log 2>&1 </dev/null &
+    "$1/efs-fuse" "$SEED" $MNT -f >$W/fuse-${MNT##*/}.log 2>&1 </dev/null &
     FUSE_PID=$!
     for _ in $(seq 300); do mountpoint -q $MNT && return; kill -0 $FUSE_PID; sleep 0.1; done
     return 1
@@ -94,6 +94,11 @@ print(json.dumps(j))' $(for i in $(seq $n); do echo $W/cells-$i.json; done))
         FUSE_PID=${fpids[i]}; unmnt
     done
     MNT=$base
+    # count_map.py trees only: each mount's exit line, summed; absent without the patch
+    out=$(python3 -c 'import json,re,sys
+j=json.loads(sys.argv[1]); m=[x for f in sys.argv[2:] for x in re.findall(r"^efs: map (\d+) (\d+)$",open(f).read(),re.M)]
+if m: j.update(map_drops=sum(int(a) for a,b in m),read_map_pulls=sum(int(b) for a,b in m))
+print(json.dumps(j))' "$out" $(for i in $(seq ${MOUNTS:-1}); do [ ${MOUNTS:-1} = 1 ] && echo $W/fuse-${MNT##*/}.log || echo $W/fuse-${MNT##*/}-$i.log; done))
     python3 -c '
 import json,sys
 j=json.loads(sys.argv[1]); r,tree,cell=sys.argv[2:5]; g0,g1,d0,d1,c0,c1,clk=map(float,sys.argv[5:12])
