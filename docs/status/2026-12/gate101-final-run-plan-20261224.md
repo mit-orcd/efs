@@ -207,6 +207,14 @@ after it. Its only whole pass so far is on node9901 (`p4/100153`).
 Before any part starts: every branch or sha a row of `part7-rows.tsv` names is in `H`. After the last part:
 `scripts/evidence/gate101/compare-builds.sh` over every part's host, then release the holds.
 
+### Known firsts
+
+1. The final run's part 1 on fcstor004 runs the 12-line-longer unit in `tests/test_gate101_scripts.py` for the first
+   time on that host. It is green on the Mac and has no host dependence; fable accepts it as a known first, with no second
+   fcstor004 trial. Part 1 on node9901 at devel's head runs it.
+2. Part 9's plain run, on its default mount fcstor006, is the first on that mount host (its earlier whole pass had the
+   mount on fcstor005). That is what the owed trial is for.
+
 ### Disk room: a hand step before `H`
 
 `efsd` refuses a store when the free space of its filesystem is at or under one fifth of it (at least 1 GiB), and budgets
