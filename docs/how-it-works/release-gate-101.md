@@ -49,7 +49,7 @@ parts finish.
 | 6b | `scripts/evidence/gate101/p6b.sh` | SIT row `k22-snapshot-import-1gib` (four snapshots past a stopped member, with `EFS_RAFT_DBG`) | fcstor004 | 106 (measured on 73b3bbaf1ece, FAILED at teardown; see below) |
 | 6c | `scripts/evidence/gate101/p6c.sh` | frozen member cell K106, 30 runs | fcstor003 | 18 (measured on 73b3bbaf1ece, passed) |
 | 6d | `scripts/evidence/gate101/p6d.sh` | K109 stalled-member clean unmount, four forms | fcstor006 | 2 (measured on 73b3bbaf1ece, passed) |
-| 6e | `scripts/evidence/gate101/p6e.sh` | killed member cell K111, 3 and 5 members, 60 rounds each | fcstor004 | 5 (measured on 73b3bbaf1ece: both verdicts PASS; NOTRUN by the reached count: 3 members 60 of 60, 5 members 56 of 60) |
+| 6e | `scripts/evidence/gate101/p6e.sh` | killed member cell K111 (unchanged driver), 3 and 5 members: each arm runs until 60 rounds reach the state, at most 75 rounds; counted by `scripts/evidence/gate101/k111_arms.py` | fcstor004 | 5 per 60 rounds (measured on 73b3bbaf1ece before this rule: both verdicts PASS; the 5-member arm reached 56 of 60) |
 | 7 | `scripts/evidence/gate101/p7.sh` | one cell per row of the 1.0.1 list | fcstor004 | see the table below |
 
 The rows of part 7 are in `scripts/evidence/gate101/part7-rows.tsv` (one line per row: status, where, command, red before, minutes, reason).
@@ -89,3 +89,9 @@ p8 the build step. Part 6c, 6d and 6e were not proven as separate parts.
 
 Part 7 runs one command per row of the 1.0.1 list. The table of commands and their red-before
 evidence is in the handover; a row with no command is NOTRUN with the reason "no cell".
+
+## Part 6e: the reached count
+
+The K111 driver (`scripts/evidence/k111/second_kill.py`) is not changed. A round counts as reached when a put is in flight at the kill (`first_put_seen`), the member is killed and the write returns ok. Each arm runs the driver until 60 rounds have reached the state, with at most 75 rounds in all; when a call ends short, the next call asks the driver for the rounds still missing, with the same settings. Every round, reached or not, counts for failures: a `VERDICT K111 FAIL`, a non-zero exit, or a missing verdict fails the part. A count still short at the cap is NOTRUN. The RESULT line reports `reached N of M run` per arm. Short rounds stay in the output with their reason.
+
+Measured on devel `73b3bbaf1ece` before this rule: both verdicts PASS (60 rounds each, 120 rows, no EIO left at fsync, no readback mismatch). Reached: 3 members 60 of 60; 5 members 56 of 60. Under the earlier rule that was NOTRUN. The arithmetic of the new rule was checked on dry outputs (target 3, cap 4, one round short, a second call asking for the missing round, a failing round in a short call, and a cap reached short exits NOTRUN); no full run has been made on the new commit. The release head runs the part.
