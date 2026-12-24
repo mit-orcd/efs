@@ -7,7 +7,7 @@ usage: k527_pair.py [--cal] SEED ROUNDS OUT ARMS MEMLOGS
 One try per round and arm, new mounts each try, arms in turn (the order rotates). Mount a and b on this host, mount c
 (devel) only reads. On a, a writer rewrites the whole 1 MiB without a pause and a reader reads it. The first of the
 file's eight parts whose ticket stream passes half full is the try's part: the next REPORT of the file is held at the
-member, the writer stops writing [4096, 8192) of that part, and A writes X there once. With the REPORT held and that
+member, the writer stops writing [4096, 8192) of that part, A writes X there once and calls fsync() in a thread. With the REPORT held and that
 stream over half full again the try is "in the state": B writes Z over X and fsync()s, the hold is released 2 s later,
 and c must read Z, then and after A's fsync() and close().
 --cal: one devel try's fill only, no hold: says whether any part's stream passes half."""
@@ -168,6 +168,16 @@ def one(r, arm, seed, out, arms, memlogs, cal=False):
             except OSError as e:
                 res['x'] = f'errno={e.errno}'
                 res['stuck'].append(f'A write X errno={e.errno}')
+
+            def send():  # a background REPORT may not go for minutes under the rewriter: fsync() sends one
+                try:
+                    os.fsync(fa)
+                except OSError as e:
+                    res['stuck'].append(f'A fsync with X errno={e.errno}')
+
+            ts = threading.Thread(target=send, daemon=True)
+            ts.start()
+            threads.append(ts)
             end = time.monotonic() + 60
             while held_lines(ino) == before and time.monotonic() < end:
                 time.sleep(0.1)

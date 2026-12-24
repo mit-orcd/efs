@@ -49,6 +49,12 @@ when the member reads the directory), so the held line came after the script's 6
 the directory every 0.2 s. Seen in those tries and not judged: the devel try lost data at unmount (`A close` EIO,
 `UNMOUNT DATA LOSS`); in each bound and step1 try B's call failed with EIO, with the late hold on the file.
 
+## Run 2 (Dec 24): void, stopped in its first tries
+
+With the gate seen in time, no background REPORT of the file went out within 60 s of X under the rewriter, so the hold
+had nothing to catch. A now calls fsync() in a thread right after writing X: that REPORT is the one held. Its errno is
+counted as stuck. No verdict rule changed.
+
 ## fable's additions (accepted Dec 24, before the run)
 
 1. Each try in the state is labelled with what saw it (`sample`, `bound-test`); every arm also gives the count by the
