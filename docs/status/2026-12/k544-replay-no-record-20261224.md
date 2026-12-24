@@ -71,3 +71,36 @@ tests/faults/fullwait-client`. Each cell: `K544_LOG=<file> EFS_STORE_ROOT=<dir> 
 18,358 stale replays; arm taken 0, `UNCOND` arm 0, no-base 0, DIFFER 0, unknown 0. No cell reaches the arm, so the
 judge was exercised only on the Mac (K500, K508 and a hand-set state). **Not run:** a mounted single writer with a
 span publish followed by a STALE (no existing cell makes that STALE).
+
+## A whole write answered by a span (traced after the count)
+
+Source devel `05914b758928`, same file; by reading, not run. **It cannot happen.** An answer ends a pending whole
+`write()` only if its object is numbered at or after it (`object_seq >= whole_seq`, 12177). Every such object holds
+the whole body.
+
+**The numbers that reach 12177** are those of sent records (`cseq`, 3786 and 4124, passed at 2661 and 4302) and of the
+unheard object (12942): each was given to an upload by `dcache_put_now()` (7577). The typed publication also takes a
+number (8182), but `efs_dcache_snapshot_publication()` has no caller, so that one is never sent.
+
+- **Uploads of the body** copy it and take the number in one hold of the slot mutex. A whole `write()` sets an `UNCOND`
+  base (8636, 9130). Later writers of `base_gen` leave `UNCOND` in place (9773, 10403, 12155, 13167), or cannot meet a
+  pending whole write: 9152 (partial `apply_init`) runs only after `dcache_take()` (9175, 9182, 9200, 12075), which ends
+  `whole_seq`, and the call on a live body (9316) takes the full arm; 9300 needs a lazy entry with no base; the cut
+  (9541) ends `whole_seq`. An `UNCOND` snapshot skips both base fetches (9704, 10217), so `span_of()` gets `UNCOND` and
+  makes no span (9484). Replays of a body upload the whole image (13161).
+- **The one upload that is a span and numbered late** is the replay of a span whose body is gone: it fetches from the
+  store and only then takes its number (12907). No whole `write()` can arrive in that window. Every `write()` first
+  takes the file's publication slot (`write_accept_begin()`, 1589) and waits while anything else holds the file
+  (`pub_enter_locked()`, 1480). The REPORT takes that slot when its run starts (3663-3664), its replays return before
+  it is released (4081 and 4275, threads joined at 2365; release 4346-4370), and a whole-file-set REPORT holds every
+  file it took marks of, chunk marks alone too (2047-2052, 3683, `pub_slot_holds()` 1187-1190); files others hold are
+  left out of its snapshot (2123). A wait that ends returns `EAGAIN` and stores nothing.
+- **The other writer of `whole_seq`**, a failed whole upload put back (10376), runs under the slot's I/O mutex
+  (10297-10413), which the replay holds from before it sees the body gone (12990-12995).
+
+So no span's answer leaves a body with no record. The body that a **whole** answer leaves with no record (a later
+upload was numbered before the answer) is the K500 state of the table above.
+
+**Still not done from the count's review:** the flag "an accepted answer held the whole write" and the run with it; a
+verdict on the `UNCOND` arm (can another mount's bytes be in the row by then); whether the judge's "covered" can follow
+a span's answer past a `write()` outside the span (it should check the range); "same" counted as open, per cell.
