@@ -88,7 +88,7 @@ static struct efs_raft_msg *msg_copy_deep(const struct efs_raft_msg *src)
 
 struct app {
     int n;
-    int park_apply, apply_eio; /* K545: the state machine's storage has failed */
+    int park_apply, apply_eio, eio_tries; /* K545: the state machine's storage has failed */
     int hold_snapshot, snapshot_busy_calls;
     uint64_t apply_limit;
     uint8_t last;
@@ -316,7 +316,7 @@ static int apply_cmd(void *app, uint64_t index, uint64_t term, const uint8_t *cm
                      uint32_t clen)
 {
     struct app *a = app;
-    if (a->apply_eio) return EFS_ERR_IO;
+    if (a->apply_eio) { a->eio_tries++; return EFS_ERR_IO; }
     if (a->park_apply || (a->apply_limit && index > a->apply_limit)) return EFS_ERR_BUSY;
     (void)index;
     (void)term;
@@ -1850,6 +1850,29 @@ static void test_k545_apply_eio_leader_gives_up(void)
     tick_all(&n,200);
     now=leader_id(&n);
     CHECK(now>=0 && efs_raft_applied(n.r[now])>=index,"k545 a leader again once apply works");
+    for(int i=0;i<3;i++){efs_raft_free(n.r[i]);efs_raft_mem_free(store[i]);}
+}
+
+/* K545/K507: a failed apply is retried once per election timeout, not on every message: the store counts attempts over
+ * a time, and a member must not spin on a drive that fails. It applies again within a timeout of the fault ending. */
+static void test_k545_apply_retry_paced(void)
+{
+    struct net n={.n=3};struct app app[3]={0};struct efs_raft_store *store[3];
+    struct efs_raft_cfg cfg={0};
+    cfg.n=3;cfg.send=send_now;cfg.net=&n;cfg.apply=apply_cmd;cfg.heartbeat_ticks=1;cfg.election_ticks=20;
+    for(int i=0;i<3;i++) {
+        store[i]=efs_raft_mem_create();cfg.id=i;cfg.store=store[i];cfg.store_ctx=store[i];
+        cfg.app=&app[i];n.r[i]=test_raft_new(&cfg);
+    }
+    CHECK(elect(&n,200)==1,"k545 pace elects");
+    int lead=leader_id(&n),sick=(lead+1)%3;uint64_t index=0;uint8_t cmd='K';
+    app[sick].apply_eio=1;
+    (void)efs_raft_propose(n.r[lead],&cmd,1,&index);
+    tick_all(&n,400);
+    CHECK(app[sick].eio_tries>=3 && app[sick].eio_tries<=400/20+1,"k545 one apply retry per election timeout");
+    app[sick].apply_eio=0;
+    tick_all(&n,40);
+    CHECK(efs_raft_applied(n.r[sick])>=index,"k545 the member applies again within a timeout");
     for(int i=0;i<3;i++){efs_raft_free(n.r[i]);efs_raft_mem_free(store[i]);}
 }
 
@@ -5707,6 +5730,8 @@ int main(int argc, char **argv)
         RUN(test_step_down_no_campaign);
         RUN(test_k399_leader_without_quorum);
         RUN(test_k545_apply_eio_leader_gives_up);
+        RUN(test_k545_apply_retry_paced);
+    RUN(test_k545_apply_retry_paced);
         RUN(test_replicate_and_readindex);
         RUN(test_readindex_outstanding_batch);
         RUN(test_read_probe_committed_prefix);
