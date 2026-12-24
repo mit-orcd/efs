@@ -1,0 +1,359 @@
+#!/usr/bin/env python3
+"""A GETCHUNKS reply that arrives after a newer one for the same chunk: what does read() on that mount return?
+
+Built from the whole of src/client/read.c and src/client/ops.c (read(), the K263 revalidation, the pulls,
+apply_chunk_recs, the freshness window, the decoded cache) on the real row table (metadata.c, common.c).
+Model: the metadata server (one file, one chunk: generation, content epoch, revision), the members (a generation's
+bytes stay fetchable after it is superseded, as before GC), and this mount's writer cache and PUT windows (empty).
+
+Stubbed, against the source: efs_client_rpc_getchunks notes authority_epoch (inode_rpc.c:3995), the GETATTRs note
+content_epoch (inode_rpc.c:2329, 2428); fetch_mapping (read.c) returns the bytes its row's generation names.
+Every other outside symbol aborts with its name.
+
+The older reply is asked before the rewrite by a second thread (a mapping-ahead or prefetch pull) and held.
+  between: released after a newer pull, before the next read()
+  inside:  released during the next read(), after its own lookup, before the row is used
+each with and without a truncate, cached and strict (K236 shared) reads.
+"""
+from pathlib import Path
+import platform
+import shlex
+import subprocess
+import sys
+import os
+import tempfile
+
+root = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(root / 'tests'))
+from sanitize_env import cflags, wrap  # noqa: E402
+
+STUBS = r'''
+#include "client_internal.h"
+#include "efs/metrics.h"
+#include "put_window.h"
+#include <assert.h>
+#include <pthread.h>
+#include <semaphore.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+
+struct efs_client g_client;
+#define INO ((efs_ino_t)42)
+#define CS 131072u
+#define OLD_GEN 7
+#define NEW_GEN 900
+
+/* The server's one file. */
+static struct { uint64_t gen, epoch, rev; } srv = {OLD_GEN, 1, 5};
+static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t cv = PTHREAD_COND_INITIALIZER;
+static int held, released, pulls_sent;
+static __thread int hold_me;
+static pthread_t holder;
+static int hook_armed, hook_fired, hook_in_fetch;
+
+static uint64_t seq;
+uint64_t efs_client_seq_next(void) { return __atomic_add_fetch(&seq, 1, __ATOMIC_ACQ_REL); }
+
+int efs_client_rpc_getchunks(efs_export_id_t x, efs_ino_t ino, uint32_t ci, struct efs_chunk_rec *r, uint32_t *n)
+{
+    (void)x;
+    __atomic_add_fetch(&pulls_sent, 1, __ATOMIC_ACQ_REL);
+    uint64_t gen = srv.gen, epoch = srv.epoch, rev = srv.rev; /* what the server held when the request arrived */
+    memset(r, 0, sizeof(*r));
+    r->ino = ino, r->chunk_index = ci, r->chunk_generation = gen;
+    r->read_view.chunk_size = CS;
+    r->read_view.count = 1;
+    r->read_view.parts[0].len = CS;
+    r->read_view.fence_epoch = epoch;
+    r->read_view.revision = rev; /* protocol.h: efs_chunk_rec_view_valid */
+    *n = ci == 0 ? 1 : 0;
+    if (hold_me) {
+        pthread_mutex_lock(&mu);
+        held = 1;
+        pthread_cond_broadcast(&cv);
+        while (!released)
+            pthread_cond_wait(&cv, &mu);
+        pthread_mutex_unlock(&mu);
+    }
+    efs_client_epoch_note(ino, epoch);
+    return EFS_OK;
+}
+
+/* The strict (shared) read's own lookup: its records never enter the row table. */
+int efs_client_rpc_getchunks_fileid(efs_export_id_t x, efs_ino_t ino, uint64_t generation, uint32_t ci,
+                                    struct efs_chunk_rec *r, uint32_t *n, uint64_t *resolved)
+{
+    int rc = efs_client_rpc_getchunks(x, ino, ci, r, n);
+    if (resolved)
+        *resolved = generation;
+    return rc;
+}
+
+static void *old_pull(void *a)
+{
+    hold_me = 1;
+    assert(efs_client_pull_chunks_range(INO, 0, 1) == EFS_OK);
+    return a;
+}
+static void hold_old_reply(void)
+{
+    held = released = 0;
+    assert(!pthread_create(&holder, NULL, old_pull, NULL));
+    pthread_mutex_lock(&mu);
+    while (!held)
+        pthread_cond_wait(&cv, &mu);
+    pthread_mutex_unlock(&mu);
+}
+/* Returns once the old reply has been applied. */
+static void release_old_reply(void)
+{
+    pthread_mutex_lock(&mu);
+    released = 1;
+    pthread_cond_broadcast(&cv);
+    pthread_mutex_unlock(&mu);
+    assert(!pthread_join(holder, NULL));
+}
+
+static void fill(efs_ino_t ino, struct efs_inode *r)
+{
+    memset(r, 0, sizeof(*r));
+    r->ino = ino;
+    r->mode = 0100644;
+    r->nlink = 1;
+    r->size = CS;
+    r->generation = 1; /* the file's: a rewrite keeps it */
+    r->content_epoch = srv.epoch;
+    r->revision = srv.rev;
+    efs_client_epoch_note(ino, r->content_epoch);
+}
+int efs_client_rpc_getattr(efs_export_id_t x, efs_ino_t ino, struct efs_inode *r) { (void)x; fill(ino, r); return EFS_OK; }
+struct efs_conn *efs_client_rpc_getattr_send(efs_ino_t ino, efs_node_id_t *nid)
+{
+    static char c;
+    (void)ino;
+    *nid = 1;
+    return (struct efs_conn *)&c;
+}
+int efs_client_rpc_getattr_recv(efs_ino_t ino, efs_node_id_t nid, struct efs_conn *c, struct efs_inode *r)
+{
+    (void)nid; (void)c;
+    fill(ino, r);
+    return EFS_OK;
+}
+
+/* The members and this mount's idle writer. */
+static uint8_t byte_of(uint64_t gen) { return gen == OLD_GEN ? 'O' : gen == NEW_GEN ? 'N' : '?'; }
+static int members_fetch;
+int stale_model_fetch(uint8_t *buf, uint32_t len, const struct efs_chunk_entry *ce)
+{
+    __atomic_add_fetch(&members_fetch, 1, __ATOMIC_ACQ_REL);
+    if (hook_armed && hook_in_fetch) { /* the shared read never asks the writer cache */
+        hook_armed = 0, hook_fired++;
+        release_old_reply();
+    }
+    memset(buf, byte_of(ce->generation), len);
+    return EFS_OK;
+}
+/* client_read_run asks the writer cache after its own lookup and before it takes the row: the "inside" release. */
+int efs_dcache_copy(efs_ino_t i, uint32_t c, uint32_t o, uint8_t *p, uint32_t n)
+{
+    (void)i; (void)c; (void)o; (void)p; (void)n;
+    if (hook_armed) {
+        hook_armed = 0, hook_fired++;
+        release_old_reply();
+    }
+    return -1;
+}
+int efs_dcache_copy_unpub(efs_ino_t i, uint32_t c, uint32_t o, uint8_t *p, uint32_t n)
+{ (void)i; (void)c; (void)o; (void)p; (void)n; return -1; }
+int efs_dcache_copy_kept(efs_ino_t i, uint32_t c, uint32_t o, uint8_t *p, uint32_t n)
+{ (void)i; (void)c; (void)o; (void)p; (void)n; return -1; }
+int efs_dcache_probe_mark(efs_ino_t i, uint32_t c, uint32_t o, uint32_t n, uint64_t *mark)
+{ (void)i; (void)c; (void)o; (void)n; *mark = 0; return -1; }
+int efs_dcache_own_aside(efs_ino_t i, uint32_t c, uint32_t n, uint8_t **a) { (void)i; (void)c; (void)n; *a = NULL; return EFS_OK; }
+void efs_dcache_aside_paint(const uint8_t *a, uint8_t *d, uint32_t n) { (void)a; (void)d; (void)n; }
+int efs_dcache_overlay(efs_ino_t i, uint32_t c, uint8_t *d, uint32_t n) { (void)i; (void)c; (void)d; (void)n; return EFS_OK; }
+int efs_dcache_has(efs_ino_t i, uint32_t c) { (void)i; (void)c; return 0; }
+uint64_t efs_dcache_discards(void) { return 0; }
+void efs_dcache_yield_extra(efs_ino_t i, uint32_t c) { (void)i; (void)c; }
+uint64_t put_win_mark(void) { return 0; }
+int put_win_open_in(efs_ino_t i, uint32_t a, uint32_t b) { (void)i; (void)a; (void)b; return 0; }
+int put_win_opened_since(efs_ino_t i, uint32_t c, uint64_t m) { (void)i; (void)c; (void)m; return 0; }
+int put_win_wait_ci_mark(efs_ino_t i, uint32_t c, uint64_t m, unsigned ms) { (void)i; (void)c; (void)m; (void)ms; return 0; }
+int efs_client_ino_has_unpublished_data(efs_ino_t i) { (void)i; return 0; }
+void efs_client_stage_touch(efs_ino_t i) { (void)i; }
+int efs_client_stage_is_open(efs_ino_t i) { (void)i; return 0; }
+int efs_client_rpc_past_deadline(void) { return 0; }
+uint64_t efs_client_rpc_deadline_ms(void) { return 0; }
+int efs_wait_cancelled(void) { return 0; }
+void *efs_buf_alloc_read(uint32_t n) { return malloc(n); }
+void efs_buf_free(void *p, uint32_t n) { (void)n; free(p); }
+void efs_buf_pressure_progress(void) {}
+void *efs_buf_alloc_prefetch(uint32_t n) { return malloc(n); }
+
+void efs_client_rpc_set_deadline_ms(uint64_t ms) { (void)ms; }
+uint64_t efs_wait_now_ms(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (uint64_t)t.tv_sec * 1000 + (uint64_t)t.tv_nsec / 1000000;
+}
+struct efs_metric_scope efs_metric_begin(enum efs_metric id) { struct efs_metric_scope s = {id, 0, 0}; return s; }
+void efs_metric_end(struct efs_metric_scope *s) { (void)s; }
+static uint8_t out[4096];
+static int last_rc;
+static char first_byte(int strict)
+{
+    size_t got = 0;
+    efs_client_strict_ino = strict ? INO : 0;
+    int rc = efs_client_read_open(INO, 0, sizeof(out), (char *)out, &got);
+    efs_client_strict_ino = 0;
+    last_rc = rc;
+    if (rc != EFS_OK || got != sizeof(out))
+        return 'E';
+    for (size_t k = 1; k < got; k++)
+        assert(out[k] == out[0]);
+    return (char)out[0];
+}
+static uint64_t row_gen(void)
+{
+    struct efs_chunk_entry ce;
+    return efs_export_get_chunk(&g_client.export, INO, 0, &ce) == EFS_OK ? ce.generation : 0;
+}
+static void rewrite(int truncate)
+{
+    srv.gen = NEW_GEN;
+    srv.rev++;
+    if (truncate)
+        srv.epoch++;
+}
+
+int main(int argc, char **argv)
+{
+    assert(argc == 6);
+    int inside = !strcmp(argv[1], "inside"), truncate = atoi(argv[2]), strict = atoi(argv[3]);
+    int slow = atoi(argv[4]); /* hold past the 200 ms freshness window */
+    int reads_first = atoi(argv[5]); /* "between": a read() between the rewrite and the late reply */
+    pthread_mutex_init(&g_client.idx_mu, NULL);
+    efs_export_init(&g_client.export, 1, "t");
+    g_client.export.chunk_size = CS;
+    g_client.export_id = g_client.export.id;
+    g_client.conn_pool_size = 16;
+    struct efs_inode ino;
+    fill(INO, &ino);
+    assert(efs_export_upsert_inode(&g_client.export, &ino) == 0);
+
+    char warm = first_byte(strict); /* this mount has read the file once */
+    if (warm != 'O') {
+        fprintf(stderr, "warm read: %c rc=%d fetches=%d pulls=%d\n", warm, last_rc, members_fetch, pulls_sent);
+        return 4;
+    }
+    usleep(250000);
+    hold_old_reply(); /* asked now: the server still has the old generation */
+    rewrite(truncate);
+    if (slow)
+        usleep(250000);
+
+    char got;
+    if (inside) {
+        hook_armed = 1, hook_in_fetch = strict; /* a pool thread fetches: not the thread-local mark */
+        got = first_byte(strict);
+        if (!hook_fired)
+            release_old_reply();
+        printf("inside truncate=%d strict=%d slow=%d: read()=%s row=%llu hook=%d\n", truncate, strict, slow,
+               got == 'O' ? "OLD" : got == 'N' ? "new" : "error", (unsigned long long)row_gen(), hook_fired);
+        if (!hook_fired)
+            return 3; /* the arm did not test what it names */
+    } else {
+        if (reads_first)
+            assert(first_byte(strict) == 'N');
+        else
+            assert(efs_client_pull_chunks_range(INO, 0, 1) == EFS_OK);
+        assert(row_gen() == NEW_GEN || (strict && reads_first)); /* a shared read() writes no row */
+        release_old_reply();
+        uint64_t after = row_gen();
+        int before = pulls_sent;
+        got = first_byte(strict);
+        printf("between truncate=%d strict=%d slow=%d read_first=%d: row after the late reply=%llu, next read()=%s, "
+               "lookups in it=%d\n", truncate, strict, slow, reads_first, (unsigned long long)after,
+               got == 'O' ? "OLD" : got == 'N' ? "new" : "error", pulls_sent - before);
+    }
+    return got == 'O' ? 1 : 0;
+}
+'''
+
+MODEL = r'''
+int stale_model_fetch(uint8_t *buf, uint32_t len, const struct efs_chunk_entry *ce);
+static int fetch_mapping(efs_ino_t ino, uint32_t ci, uint8_t *buf, uint32_t len,
+                         const struct efs_chunk_entry *ce, int published)
+{
+    (void)ino; (void)ci; (void)published;
+    return stale_model_fetch(buf, len, ce);
+}
+'''
+
+
+def build(d, blind=False):
+    read = (root / 'src/client/read.c').read_text()
+    if blind:  # control: read() trusts the rows it holds
+        for a, b in (('int held = !k.moved && read_held(ino, ci0, ci1, off + size, &k);', 'int held = 1;'),
+                     ('if (same && read_held(ino, ci0, ci1, off + size, &k)) {', 'if (1) {')):
+            assert read.count(a) == 1
+            read = read.replace(a, b)
+    head = 'static int fetch_mapping(efs_ino_t ino, uint32_t ci, uint8_t *buf, uint32_t len,'
+    a = read.index(head, read.index(head) + 1)  # the definition, after the declaration
+    end = read.index('\n}\n', a) + 3
+    (d / 'read_model.c').write_text(read[:a] + MODEL + read[end:])
+    (d / 'stubs.c').write_text(STUBS)
+    inc = ['-I' + str(root / p) for p in ('include', 'src/common', 'src/client', 'deps/blake3')]
+    cc = shlex.split(os.environ.get('CC', 'cc')) + cflags() + ['-std=gnu11', '-D_GNU_SOURCE', '-pthread'] + inc
+    objs = []
+    for src in (d / 'read_model.c', root / 'src/client/ops.c', d / 'stubs.c', root / 'src/meta/metadata.c',
+                root / 'src/common/common.c'):
+        obj = d / (src.stem + '.o')
+        subprocess.run(cc + ['-w', '-c', str(src), '-o', str(obj)], check=True)
+        objs.append(str(obj))
+    # every symbol nothing defines aborts with its name, so a path that needs a model says which
+    link = cc + objs
+    r = subprocess.run(link + ['-o', str(d / 'test')], capture_output=True, text=True)
+    if r.returncode:
+        mac = platform.system() == 'Darwin'
+        missing = []
+        for line in r.stderr.splitlines():
+            if mac and line.startswith('  "') and '", referenced from' in line:
+                missing.append(line.split('"')[1][1:])
+            elif not mac and 'undefined reference to' in line:
+                missing.append(line.split('undefined reference to ')[1].strip("`'"))
+        missing = sorted(set(missing))
+        assert missing, r.stderr[-2000:]
+        (d / 'aborts.c').write_text('#include <stdio.h>\n#include <stdlib.h>\n' + ''.join(
+            'void %s(void) { fputs("unmodelled: %s\\n", stderr); abort(); }\n' % (n, n) for n in missing))
+        subprocess.run(cc + ['-w', '-c', str(d / 'aborts.c'), '-o', str(d / 'aborts.o')], check=True)
+        subprocess.run(link + [str(d / 'aborts.o'), '-o', str(d / 'test')], check=True)
+    return str(d / 'test')
+
+
+ARMS = [('between', t, s, slow, rf) for t in (0, 1) for s in (0, 1) for slow in (0, 1) for rf in (0, 1)] + \
+       [('inside', t, s, slow, 0) for t in (0, 1) for s in (0, 1) for slow in (0, 1)]
+
+with tempfile.TemporaryDirectory(prefix='efs-stale-pull-') as tmp:
+    exe = build(Path(tmp))
+    bad = 0
+    (Path(tmp) / 'blind').mkdir()
+    r = subprocess.run(wrap() + [build(Path(tmp) / 'blind', True), 'between', '0', '0', '0', '0'],
+                       capture_output=True, text=True, timeout=30)
+    print('control, read() trusting held rows: %s' % ('OLD, as required' if r.returncode == 1 else
+                                                    'FAIL rc=%d %s' % (r.returncode, r.stdout + r.stderr[-300:])))
+    bad |= r.returncode != 1
+    for arm in ARMS:
+        r = subprocess.run(wrap() + [exe] + [str(x) for x in arm], capture_output=True, text=True, timeout=30)
+        print(r.stdout.strip() or '%s: no result' % (arm,))
+        if r.returncode:
+            bad = 1
+            print('  FAIL rc=%d %s' % (r.returncode, r.stderr.strip()[-300:]))
+    print('stale pull order: %s' % ('FAIL' if bad else 'PASS'))
+    sys.exit(bad)
