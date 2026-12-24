@@ -207,6 +207,34 @@ after it. Its only whole pass so far is on node9901 (`p4/100153`).
 Before any part starts: every branch or sha a row of `part7-rows.tsv` names is in `H`. After the last part:
 `scripts/evidence/gate101/compare-builds.sh` over every part's host, then release the holds.
 
+### Known firsts
+
+1. The final run's part 1 on fcstor004 runs the 12-line-longer unit in `tests/test_gate101_scripts.py` for the first
+   time on that host. It is green on the Mac and has no host dependence; fable accepts it as a known first, with no second
+   fcstor004 trial. Part 1 on node9901 at devel's head runs it.
+2. Part 9's plain run, on its default mount fcstor006, is the first on that mount host (its earlier whole pass had the
+   mount on fcstor005). That is what the owed trial is for.
+
+### Disk room: a hand step before `H`
+
+`efsd` refuses a store when the free space of its filesystem is at or under one fifth of it (at least 1 GiB), and budgets
+7/8 of what is above that (`include/efs/storage_capacity.h`, the line `Storage quota ... exceeds safe maximum`). So before
+the final run, read `df -B1G` of `/data1` on every gate host, and of each fcstor slot a part uses, and write the lines
+here. Each must be below 80% used, with room above that line for the part's stores (8/7 of their size). No gate script
+changes for this now.
+
+Read Dec 24 at 13:05 (GiB: size, used, free):
+
+| Host | Filesystem | Size | Used | Free | Used % | Used by |
+|---|---|---|---|---|---|---|
+| fcstor006 | `/data1/09` | 7154 | 89 | 7066 | 2% | 6b, 10a |
+| fcstor004 | `/data1/09` | 7154 | 27 | 7128 | 1% | part 1 |
+
+node9901's `/data1` (not one of the two): 3.0T, 2.4T used, 603G free, 80%, at the refusal line (the tech lead; a 1.1 run
+there got 76 refusals), so part 1 is held there.
+
+After the cut: a start check of this in `gate_hooks.sh`.
+
 ## A red
 
 - **The reason is written down before the rerun starts. A second red of the same shape ends the run for that head.**
