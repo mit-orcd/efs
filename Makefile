@@ -1492,12 +1492,6 @@ tests/test_k393_clock_writer: tests/test_k393_clock_writer.c src/server/writer.c
 tests/test_k393_clock_peer: tests/test_k393_clock_peer.c src/server/peer_pool.c src/server/server_internal.h
 	$(CC) $(CFLAGS) $(INCLUDES) -Isrc/server -o $@ $< -lpthread
 
-tests/test_k393_clock_writer: tests/test_k393_clock_writer.c src/server/writer.c src/server/server_internal.h src/common/metrics.c
-	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< src/common/metrics.c -lpthread
-
-tests/test_k393_clock_peer: tests/test_k393_clock_peer.c src/server/peer_pool.c src/server/server_internal.h
-	$(CC) $(CFLAGS) $(INCLUDES) -Isrc/server -o $@ $< -lpthread
-
 tests/test_writer_routing: tests/test_writer_routing.c src/server/writer.c src/server/server_internal.h src/common/metrics.c
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< src/common/metrics.c -lpthread
 

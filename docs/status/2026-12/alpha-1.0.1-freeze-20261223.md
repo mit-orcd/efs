@@ -46,14 +46,15 @@ Alpha scope (user, Dec 19): the POSIX suites and the tests that qualify each fix
 | Part | What | Host | Minutes (earlier runs) |
 |---|---|---|---|
 | 1 | `make test-all`, group G | one | 30 or more; `make test-long` alone took longer on Dec 23 |
-| 2 | AddressSanitizer list, 178 entries (count grows with the fixes) | fcstor or fstor007 | 10 |
-| 3 | ThreadSanitizer list, 171 entries | x86 ORCD host | 15 |
+| 2 | AddressSanitizer list, 181 entries on devel Dec 24 (count grows with the fixes) | fcstor or fstor007 | 10 |
+| 3 | ThreadSanitizer list, 174 entries on devel Dec 24 | x86 ORCD host | 15 |
 | 4 | POSIX suites, three members, TCP (Q3T) | one | 79 |
 | 5 | POSIX suites over RDMA (Q3R), once (fable, Dec 23), because 1.0.1 changes the client's waits | hardware RDMA | 78 |
 | 6 | Member cells: frozen (also with truncate()), stalled, one killed; K22, K108, K109, K111, K113 (SIT) | one | 189, the longest |
 | 7 | One cell for each row of the list above, on plain builds; for K508, K501 and K465 with K518 the mounted cell that was red before the fix, with the number of tries | two | about 60 |
 | 8 | 1.0 and 1.0.1 refuse each other in every pairing, nothing written; a 1.0 cluster opens under 1.0.1 (rehearsal running now) | one | 30 |
-| 9 | [K475](../k/K475.md)'s take-over on distinct hosts with hardware RDMA; on one of the standing medium clusters; the user, Dec 23: "yes, run part 9 over RDMA" | four | 30 |
+| 8b | 1.0.1 takes over 1.0's stores after a clean stop and after kill -9 with the fence (`compat101/gate.sh 9`); TCP; over RDMA only with the user's word | four | 30 |
+| 9 | [K475](../k/K475.md)'s take-over on distinct hosts with hardware RDMA, in run directories of its own, nothing wiped (not on a standing cluster); the user, Dec 23: "yes, run part 9 over RDMA" | four | 30 |
 
 - Side by side on seven hosts the wall time is that of part 6, a bit over three hours. The parts do not depend on each other.
 - A red is compared with the same test on 1.0 or on the head before the fix, and named. Every NOTRUN has its reason; known now:
@@ -71,7 +72,7 @@ Alpha scope (user, Dec 19): the POSIX suites and the tests that qualify each fix
 
 | Part | Host | Form | Result | Wall time |
 |---|---|---|---|---|
-| 2 | fcstor004 | ASan, three entries (k171_progress, k106_accept_starved, k383_recovery_forward) | RESULT failed (rc 1): PASS k383, PASS k171, FAIL k106_accept_starved (write()/fsync() EIO, errno 5, at 5.1 s and 9.1 s, 30 s each); VERDICT FAIL, 3 run, 1 failed | about 4 min (141 s build, 85 s the run) |
+| 2 | fcstor004 | ASan, three entries (k171_progress, k106_accept_starved, k383_recovery_forward) | RESULT failed (rc 1): PASS k383, PASS k171, FAIL k106_accept_starved (two fsync() EIO, started at 5.1 s and 9.1 s, 30 s each); VERDICT FAIL, 3 run, 1 failed | about 4 min (141 s build, 85 s the run) |
 | 1 | node9901 | full | not started: held alone by another session | not measured |
 | 3 | node9900 | TSan, three entries | not started: held alone by another session | not measured |
 | 4 | fcstor003 | Q3T, one cell | not started: no allowed host free | not measured |
@@ -101,3 +102,10 @@ Mount hosts only: fcstor003, fcstor004, fcstor005, fcstor006, fstor007, node9900
 
 Holds on the tracker at this writing: every host above is held (fcstor003 to fcstor006 and fstor007 by other sessions; node9900 and node9901 each
 for one `make -i test`). K473, K531 and K527's step 1 go before this gate.
+
+## Collecting the part results
+
+`scripts/evidence/gate101/collect_results.py DIR [DIR ...]` reads each part's run directory (`result.txt` and `log.txt`) and prints one table:
+part, commit, host, status, rc, trial, minutes, counts, "(ignored)" lines, NOTRUN reasons. A part passes only with a `passed` RESULT line and rc 0.
+A missing, empty or cut-off result reads as failed. Its test is `scripts/evidence/gate101/test_collect_results.py` (run it by hand: `python3 test_collect_results.py`);
+it runs on made-up files, including a cut-off one.

@@ -13,9 +13,11 @@ never EBUSY):
      fuse_stat_errno maps the last BUSY to EBUSY (support.c), with no line.
 
 Usage: test_k470_open_real.py [REPO_ROOT]   (default: this checkout). Python 3.9 compatible.
+One thread and the sliced open.c functions take no lock, so TSan has nothing to see here.
 """
 from pathlib import Path
-import errno as E, os, re, subprocess, sys, tempfile
+import errno as E, os, re, shlex, subprocess, sys, tempfile
+import sanitize_env
 
 root = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else Path(__file__).resolve().parents[1]
 op = (root / 'src/client/efs_fuse/open.c').read_text()
@@ -139,7 +141,10 @@ int main(int argc, char **argv) {
 
 
 def run_case(exe, *args):
-    out = subprocess.run([str(exe)] + [str(a) for a in args], capture_output=True, text=True)
+    out = subprocess.run(sanitize_env.wrap() + [str(exe)] + [str(a) for a in args], capture_output=True, text=True,
+                         timeout=sanitize_env.timeout(60))
+    if out.returncode:  # every path of the harness returns 0
+        sys.exit('harness rc=%d\n%s' % (out.returncode, out.stderr[-3000:]))
     line = [l for l in out.stdout.splitlines() if l.startswith('RESULT')]
     return (line[0] if line else out.stdout), out.stderr.strip()
 
@@ -150,7 +155,7 @@ def main():
         src.write_text(code)
         exe = Path(d) / 'open_real'
         cc = os.environ.get('CC', 'cc')
-        subprocess.run([cc, '-std=gnu11', '-Wall', '-Wno-unused-function', '-include', 'sys/stat.h',
+        subprocess.run(shlex.split(cc) + ['-std=gnu11', *sanitize_env.cflags(), '-Wall', '-Wno-unused-function', '-include', 'sys/stat.h',
                         '-include', 'fcntl.h', '-include', 'sys/types.h',
                         '-I', str(root / 'include'), '-I', str(root / 'src/common'),
                         '-I', str(root / 'src/client/efs_fuse'), '-I', str(root / 'src/client'),

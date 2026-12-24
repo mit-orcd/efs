@@ -3,10 +3,12 @@
 without a lease edge, and a momentarily full identity window is waited out at
 release. The open.c edges this test used to prove are cases of
 tests/test_open_interface.c (Task ER); these two are release.c's and open.h
-does not expose them."""
+does not expose them.
+One thread, so TSan cannot see g_open_mu taken out."""
 from pathlib import Path
 import os, re, shlex, subprocess, tempfile
 import csrc
+import sanitize_env
 root = Path(__file__).resolve().parents[1]
 text = csrc.module('efs_fuse')
 def function(name):
@@ -103,7 +105,7 @@ int main(void) {
 """
 with tempfile.TemporaryDirectory(prefix='efs-open-lease-') as directory:
     path = Path(directory) / 'test.c'; path.write_text(source)
-    command = shlex.split(os.environ.get('CC', 'cc')) + ['-std=gnu11', '-D_GNU_SOURCE', '-Wall', '-Wextra', '-Werror', '-pthread', '-I' + str(root / 'include'), '-I' + str(root / 'src/client')]
+    command = shlex.split(os.environ.get('CC', 'cc')) + ['-std=gnu11', '-D_GNU_SOURCE', '-Wall', '-Wextra', '-Werror', '-pthread', *sanitize_env.cflags(), '-I' + str(root / 'include'), '-I' + str(root / 'src/client')]
     command += shlex.split(os.environ.get('LEASE_TEST_CFLAGS', ''))
     subprocess.run(command + [str(path), '-o', str(path.with_suffix(''))], check=True)
-    subprocess.run([str(path.with_suffix(''))], check=True)
+    subprocess.run([*sanitize_env.wrap(), str(path.with_suffix(''))], check=True, timeout=sanitize_env.timeout(60))
