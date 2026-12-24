@@ -29,5 +29,6 @@ body() {
     [ $rc -eq 3 ] && grep -E '^ITEM .* NOTRUN ' $D/p10.out > $D/notrun.txt
     return $rc
 }
+GATE_DEEPEST=/c/rdma/q6r/w/live/o/k269-getattr-reuse/run   # qualify.py: the longest TMPDIR of its live gates
 case "${2:-}" in ""|--small) HOST_ARG=fstor007;; *) HOST_ARG=$2; set -- "$1" "${@:3}";; esac
 gate_main p10c "$HOST_ARG" cluster 220 "1.0.1 gate part 10c: qualification cells Q6 and Q9, TCP and RDMA" body "$@"

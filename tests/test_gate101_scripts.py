@@ -54,7 +54,7 @@ with tempfile.TemporaryDirectory() as tmp:
     r = subprocess.run(['bash', '-c', release, 'release', tmp, str(gate)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     if r.returncode:
         sys.exit('common.sh release branch: rc %d\n%s' % (r.returncode, r.stdout))
-# gate_sun_check's limit, and the two parts whose cell has its own TMPDIR below the store: nothing is booked or started
+# gate_sun_check's limit, and the parts whose cells set a deeper TMPDIR below the store: nothing is booked or started
 paths = r"""
 set -e; cd "$1"; git init -q .; git -c user.name=t -c user.email=t@t commit -q --allow-empty -m one; export GATE_ROOT=$1; . "$2/common.sh"
 gate_sun_check /$(printf '%72s' | tr ' ' x) | grep -q ' 107 bytes' || { echo "107 refused"; exit 1; }
@@ -65,6 +65,9 @@ repo=$2; part() { rm -f run.sh; GATE_HOST=$2 bash "$repo/$1.sh" HEAD > out 2>&1;
 ! part p6b node9900 && grep -q 'would be 111 bytes' out && [ ! -e run.sh ] || { echo "6b on a /data1/efs/runs store not refused"; cat out; exit 1; }
 part p6b fcstor006 && grep -q 'control socket path 105 bytes' out || { echo "6b on a slot store refused"; cat out; exit 1; }
 part p6a node9900 && grep -q 'control socket path 107 bytes' out || { echo "6a on a /data1/efs/runs store refused"; cat out; exit 1; }
+part p4 node9900 && grep -q 'control socket path 103 bytes' out || { echo "4 on a /data1/efs/runs store refused"; cat out; exit 1; }
+! part p10c node9900 && grep -q 'would be 112 bytes' out && [ ! -e run.sh ] || { echo "10c on a /data1/efs/runs store not refused"; cat out; exit 1; }
+part p10c fcstor006 && grep -q 'control socket path 106 bytes' out || { echo "10c on a slot store refused"; cat out; exit 1; }
 """
 with tempfile.TemporaryDirectory() as tmp:
     r = subprocess.run(['bash', '-c', paths, 'paths', tmp, str(gate)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
