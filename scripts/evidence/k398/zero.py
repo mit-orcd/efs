@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""k398zero.py same|reform: mount A reads an open file in a loop while the three members are stopped one by one and then
+"""zero.py same|reform: a process that never forks reads an open file in a loop while the three members are stopped one by one and then
 the same stores start again (same) or are re-formatted (reform). Every successful read that is not the old bytes is
-printed with its start and end (UTC) and the size fstat gave around it. Exit 10 when one is all zero bytes."""
-import datetime, mmap, os, select, shutil, subprocess, sys, tempfile, threading, time
+printed with its start and end (UTC) and the size fstat gave around it. The reads run in a process of their own that
+never forks, forked before any helper is started. Exit 10 when one is all zero bytes."""
+import datetime, mmap, os, pickle, shutil, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'tests'))
 import k33_daemons as k
@@ -66,6 +67,26 @@ def loop(fd, path):
         time.sleep(0.1)
 
 
+def reader_process(fd, path, out, stopfile):
+    # its own process, which never forks: a fork() beside a read can leave its buffer unfilled (P2, K010)
+    pid = os.fork()
+    if pid:
+        return pid
+    try:
+        def watch():
+            while not stopfile.exists():
+                time.sleep(0.05)
+            stop.set()
+        threading.Thread(target=watch, daemon=True).start()
+        loop(fd, path)
+        for i, r in enumerate(reads):
+            if isinstance(r[4], os.stat_result):
+                reads[i] = r[:4] + (r[4].st_size,)
+        out.write_bytes(pickle.dumps(reads))
+    finally:
+        os._exit(0)
+
+
 def waiting(name, fn):
     def run():
         t = time.time()
@@ -96,8 +117,7 @@ try:
     assert os.pread(reading, 4096, 0) == OLD
     mapped = mmap.mmap(reading, len(OLD), flags=mmap.MAP_PRIVATE, prot=mmap.PROT_READ)
     assert mapped[:] == OLD
-    reader = threading.Thread(target=loop, args=(reading, a.path / 'f'), daemon=True)
-    reader.start()
+    reader = reader_process(reading, a.path / 'f', work / 'reads', work / 'stop')
     helper = subprocess.Popen([sys.executable, '-c', 'import os,sys\nfd=os.open(sys.argv[1], os.O_WRONLY)\nprint("ready", flush=True)\nsys.stdin.readline()\ntry:\n    os.pwrite(fd, b"Z"*8192, 0); os.fsync(fd); e=0\nexcept OSError as x:\n    e=x.errno\nprint(e, flush=True)', str(a.path / 'w')], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
     assert helper.stdout.readline().strip() == 'ready'
     for node in (1, 2, 3):
@@ -130,8 +150,9 @@ try:
         put(b.path / 'd' / 'look', b'new-look')
         mark('new files written')
     time.sleep(14)
-    stop.set()
-    reader.join(60)
+    (work / 'stop').touch()
+    os.waitpid(reader, 0)
+    reads.extend(pickle.loads((work / 'reads').read_bytes()))
     lookup.join(60)
     unlink.join(60)
     neighbour.wait(60)
@@ -165,6 +186,12 @@ try:
             pass
 finally:
     stop.set()
+    (work / 'stop').touch()
+    if 'reader' in globals() and isinstance(reader, int):
+        try:
+            os.waitpid(reader, 0)  # it holds descriptors on the mount
+        except ChildProcessError:
+            pass
     for m in mounts:
         try:
             m.close()
