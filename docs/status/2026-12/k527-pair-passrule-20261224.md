@@ -25,6 +25,10 @@ there was none.** fcstor004 (client), fcstor012 (members, RDMA), script at `3f0a
 - K527 step 1 moved to `932b88ee9768` during the run; `src` differs from the built `733bce2c66` only in
   `src/client/efs_fuse/open.c` (devel's K520), `write.c` is the same.
 
+Scripts: `scripts/evidence/k527/k527_pair.py` (the cell), `scripts/evidence/k527/pair_build.sh` (the three arms),
+`scripts/evidence/k527/pair_peak.py` (the prints), `scripts/evidence/k527/pair_members.sh` (the members); devel's print
+diff is `scripts/evidence/k527/devel-print.diff`.
+
 Kept on the ORCD scratch: `~/orcd/scratch/efs/k527-pair/` (builds, `k527-bca85/` with every run's logs). Kept on
 fcstor012: `/data1/{08..13}/k527-bca85/`. Members stopped, hosts released.
 
