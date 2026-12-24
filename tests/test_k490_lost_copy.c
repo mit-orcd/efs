@@ -44,6 +44,18 @@ int main(void)
     bad |= arm("three stored, member 2 lost its copy", 13, 7, 2, 0, EFS_OK, 1);
     bad |= arm("two stored, lost, verifier changed (today's route)", 14, 3, 2, 1, EFS_ERR_IO, -1);
     bad |= arm("three stored, lost, verifier changed (today's route)", 15, 7, 2, 1, EFS_OK, 1);
+    /* A count raised for nothing (the copy is there): read back once, proven, fsync 0. */
+    heal();
+    mark_rc = EFS_OK;
+    assert(put(16, 0, 1, 2, 3, 7) == EFS_OK);
+    prove_verdict[2] = EFS_PROVE_PROVEN;
+    finds[2] = 1;
+    reset();
+    int asked = prove_calls[2], rc = efs_client_data_commit(16);
+    int ok = rc == EFS_OK && !marks && prove_calls[2] - asked == 1;
+    printf("K490 %-52s fsync rc %d marks %d proves %d, want rc 0, 1 prove: %s\n", "count raised, copy there", rc,
+           marks, prove_calls[2] - asked, ok ? "ok" : "FAIL");
+    bad |= !ok;
     printf("K490 %s\n", bad ? "FAIL" : "PASS");
     return bad;
 }
