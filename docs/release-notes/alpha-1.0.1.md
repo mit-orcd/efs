@@ -153,9 +153,7 @@ These say how it was shown, not how often it happens in use.
   pause, a `read()` of it on the same mount could return `EIO` although the file was whole. In a test with a writer that paused
   1 or 10 ms between writes, `read()` no longer failed. A writer that never pauses was not run; there `EIO` can still happen.
 
-**[NOT LANDED: K520]** (mount test)
-
-- **An unlock refused** ([K520](../status/k/K520.md)). With 16 `flock()` calls of one mount waiting for a lock held on that same
+- **An unlock refused** ([K520](../status/k/K520.md), mount test). With 16 `flock()` calls of one mount waiting for a lock held on that same
   mount, the holder's unlock could be refused, and the lock stayed held for 3 to 4 minutes. Now an unlock is never refused for
   that reason. The 17th waiting `flock()` is still refused (below).
 
@@ -210,8 +208,6 @@ Each limit: when, what the program sees, what to do. The limits of [alpha 1.0](a
 - **17 or more waiting locks** ([K520](../status/k/K520.md)). *When:* 16 lock calls (`flock()` or `fcntl(F_SETLKW)`) of one mount already wait. *You see:* the next blocking
   `flock()` returns `EAGAIN` at once. A blocking `fcntl()` lock on another, free file also did not return within 30 s while 16
   others waited. *Do:* treat `EAGAIN` as "try again"; keep fewer waiters.
-  **[NOT LANDED: K520]** *Add this sentence if the unlock fix does not enter:* in the same state the unlock by a holder on that mount
-  can be refused too, and the lock then stays held for 3 to 4 minutes.
 - **Two mounts writing the same place** ([K527](../status/k/K527.md), small test; not seen on a mount). *When:* a mount sends a
   128 KiB part a second time before the first send is settled; the first is stored; another mount then changes bytes of the first
   and saves them; the second is refused and stored again. *You see:* no error; the other mount's saved bytes are replaced by

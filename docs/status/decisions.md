@@ -29,6 +29,12 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+## D206 (Dec 24, 2026): merges into local devel on fable's go
+
+The user, typed in the coordinator's session: "Yes, always", to the question "May I merge what fable approves into local devel without asking you each time, starting with K520?"
+
+The coordinator's reading of the limits, not the user's words: local devel only, at a commit that has fable's go. Pushes, deletions, installs, the tag and questions of scope (what enters a frozen release) stay with the user.
+
 ## D205 (Dec 23, 2026): K512 goes to 1.2, with a line in the 1.0.1 notes
 
 The user, typed in the coordinator's session: "yes for both", with a list of two questions. This one: "move K512 to 1.2, with a line in the 1.0.1 notes instead of a fix?" The other: publish the [K531](k/K531.md) warning on the v1.0.0-alpha release page, with the wording of L104 (D204).
