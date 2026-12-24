@@ -162,8 +162,8 @@ int main(void){
   print(q.stdout,end='');assert q.returncode==0,(q.returncode,q.stderr)
  sys.exit(0)
 if case=='ticket_src':
- for f,end in(('static int rpc_put_ticket(','int efs_client_rpc_put_ticket('),('static int session_command_reply(','int efs_client_rpc_identity_revoked('),('int efs_client_rpc_degraded_mark(','int efs_client_rpc_publication(')):
-  body=cut(r,f,end);assert 'rpc_mkfs_exchange(' in body and 'efs_conn_recv_msg' not in body and 'efs_conn_send_msg' not in body,f
+ for f in('static int rpc_put_ticket(','static int session_command_reply(','int efs_client_rpc_degraded_mark('):
+  a=r.index(f);body=r[a:r.index('\n}\n',a)+3];assert 'rpc_mkfs_exchange(' in body and 'efs_conn_recv_msg' not in body and 'efs_conn_send_msg' not in body,f
  h=cut(r,'static int rpc_mkfs_exchange(','/* Raw session replies');assert h.index('efs_conn_send_msg')<h.index('efs_client_conn_await_reply')<h.index('efs_conn_recv_msg')
  print('client waiter cut: scenario PASS');sys.exit(0)
 a=s.find('static int node_cut_slot_locked(')
