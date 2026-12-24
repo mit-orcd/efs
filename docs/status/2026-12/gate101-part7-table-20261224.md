@@ -32,7 +32,8 @@ reach its state within the floor on these hosts is decided row by row, as it com
 - **K501 (tech lead and fable):** the row passes by its units, `test_k501_after_answer.py` and
   `test_k497_superseded_stale.py`. The mounted cell stays as a second line: wrong bytes, a failed `pwrite()` or a failed
   unmount fail the part; "state not reached" is printed as its own COUNT and is
-  never a pass. The notes say "small test; the mounted test did not reach the state in 20 tries". The line is the two
+  never a pass. The notes say "small test; the mounted test did not reach the state in 20 tries".
+  `k501-mounted` stays **NOTRUN by name**: its state is never reached (below). The line is the two
   `pwrite()` form (10 tries): it checks that two mounts writing one part while a REPORT is held keep both bytes, read on
   a third mount. It cannot reach K501's own state: a mount runs one shared `write()` of a file at a time (`write.c`,
   `efs_delegation_write_begin`), so A's second `pwrite()` waits for the held first one.
@@ -149,12 +150,13 @@ starts with; a log without `transport rdma: rdma on mlx5_0`, or any other `trans
 the line is red (the `run= transport=` line prints only the setting). No log at all is `TRANSPORT-BAD` too.
 All members and mounts of this line run on one host. The log line says which transport a program chose, not that bytes
 went over the adapter.
-So each run also prints `RDMA-COUNTER <run> port_rcv_bytes=N`, the growth of `mlx5_0`'s `port_rcv_data` (times 4) over
-the run; below 150,000,000, or unreadable, prints `RDMA-BAD` and the line is red. It is the only counter that moves for
-RDMA within one host (measured by `local_bac30908`: per MiB, 1.96 to 2.10 MB on write and `fsync()`, 1.24 to 1.26 MB on
-read; TCP mounts with RDMA members 0.36 and 0.16 MB; all TCP about 0). It counts the whole port, other traffic too
-(idle up to 0.54 MB/s), hence the host alone. Part 7 gives `pair_load.sh` the
-commit without parents that holds 1.0's tree, and prints that tree's hash.
+So each run also prints `RDMA-COUNTER <run> port_rcv_bytes=N written=W idle_bytes=I results=yes|no quiet=yes|no`:
+`mlx5_0`'s `port_rcv_data` (times 4) over the run and then over an idle time of the same length. N under the bytes the
+run's writers wrote (100,663,296), or an unreadable counter, prints `RDMA-BAD`: red. I a tenth of N or more prints
+`quiet=no` and `NOTRUN` with that reason: somebody else is on the port. The floor is ten runs with results and quiet. It
+is the only counter that moves for RDMA within one host (`port_xmit_data` stays 0; measured by `local_bac30908`), and it
+counts the whole port, hence the host alone. Both checks have a unit: `scripts/evidence/gate101/test_pair_load_checks.sh`.
+The idle samples add as long again to the line (about 28 minutes).
 
 | Row | Command | Floor, and what passes | min |
 |---|---|---|---|
