@@ -2230,8 +2230,9 @@ test-long: all $(TEST_SPECIAL_BINS) test-fault-units tests/test_k503_export_memo
 # make test-slow: the test-long cells that take 95 s or more at eight copies at once, split off so test-long keeps its
 # 1,750 s bound. Not part of `make test` or `make test-long`; `make test-all` runs all three, so nothing leaves the gate.
 .PHONY: test-slow
-test-slow: all $(TEST_SPECIAL_BINS) test-fault-units tests/test_k506_wrap_len
+test-slow: all $(TEST_SPECIAL_BINS) test-fault-units tests/test_k506_wrap_len tests/test_k506_wrap_compact
 	./tests/test_k506_wrap_len
+	./tests/test_k506_wrap_compact
 	python3 tests/test_k33_growth.py
 	python3 tests/test_k35_fsync_degraded.py
 	python3 tests/test_k121_late_entry.py
@@ -2341,6 +2342,9 @@ tests/test_snap_import_host: tests/test_snap_import_host.c src/server/raft_host.
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ tests/test_snap_import_host.c tests/decoders/efsd.o $(filter-out src/server/efsd.o src/server/raft_host.o,$(SERVER_OBJS)) $(LIB) $(LDFLAGS)
 # K507: the real host_apply over a damaged segment.
 tests/test_k506_wrap_len: tests/test_k506_wrap_len.c $(LIB) src/kv/kv_lsm_internal.h
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< $(LIB) $(LDFLAGS)
+
+tests/test_k506_wrap_compact: tests/test_k506_wrap_compact.c $(LIB) src/kv/kv_lsm_internal.h
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< $(LIB) $(LDFLAGS)
 
 tests/test_k507_damaged_apply: tests/test_k507_damaged_apply.c src/server/raft_host.c tests/decoders/efsd.o $(filter-out src/server/efsd.o src/server/raft_host.o,$(SERVER_OBJS)) $(LIB)
