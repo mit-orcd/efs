@@ -1,0 +1,243 @@
+#!/usr/bin/env python3
+"""K501's cell with two mounts where the ticket stream fills (K527 beside K531's bound). Run on the client host.
+
+usage: k527_pair.py [--cal] SEED ROUNDS OUT ARMS MEMLOGS
+  ARMS     directory with <arm>/efs-fuse for arm in devel, bound, step1 (each with k527/peak.py's prints)
+  MEMLOGS  the three members' logs (tests/faults/efsd with EFS_FAULT_REPORT_PAUSE_FILE=OUT/pause), on a shared path
+One try per round and arm, new mounts each try, arms in turn (the order rotates). Mount a and b on this host, mount c
+(devel) only reads. On a, a writer rewrites [8192, 1 MiB) without a pause and a reader reads the whole file. Once the
+ticket stream of part 0 is over half full, the next REPORT of the file is held at the member and A writes X at
+[4096, 8192) once. With the REPORT held and the stream over half full again the try is "in the state": B writes Z over
+X and fsync()s, the hold is released 2 s later, and c must read Z, then and after A's fsync() and close().
+--cal: one devel try's fill only, no hold: says whether part 0's stream passes half."""
+import json
+import os
+import re
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+ARM_NAMES = ('devel', 'bound', 'step1')
+SIZE, AT, N, CHUNK, HALF = 1 << 20, 4096, 4096, 128 * 1024, 2048
+
+
+def over(text, shard):
+    """Lines saying this stream is over half full (the 100 ms sample, or the bound's own test)."""
+    return len(re.findall(rb'k531-over shard=%d live=' % shard, text))
+
+
+def peak(text):
+    return max([int(v) for v in re.findall(rb'k531-peak live=(\d+)', text)] or [0])
+
+
+def summary(done):
+    out = []
+    for arm in ARM_NAMES:
+        t = [d for d in done if d['arm'] == arm]
+        s = [d for d in t if d['in_state']]
+        out.append(f'ARM {arm}: rounds={len(t)} in_state={len(s)} wrong_in_state={sum(bool(d["wrong"]) for d in s)} '
+                   f'wrong_outside={sum(bool(d["wrong"]) for d in t if not d["in_state"])} '
+                   f'stuck={sum(bool(d["stuck"]) for d in t)}' + ('' if s else ' NOTRUN'))
+    return '\n'.join(out)
+
+
+def mount(exe, seed, d, log):
+    d.mkdir(parents=True, exist_ok=True)
+    f = open(log, 'ab')
+    p = subprocess.Popen([str(exe), seed, str(d), '-f'], stdin=subprocess.DEVNULL, stdout=f, stderr=f)
+    end = time.monotonic() + 30
+    while not os.path.ismount(d):
+        assert p.poll() is None and time.monotonic() < end, f'mount {d.name} did not come up, see {log}'
+        time.sleep(0.1)
+    return d, p
+
+
+def one(r, arm, seed, out, arms, memlogs, cal=False):
+    res = dict(round=r, arm=arm, in_state=False, peak=0, x='', times={}, wrong=[], stuck=[], why='')
+    alog = out / f'r{r}-{arm}-a.log'
+    mroot = Path('/tmp/efs/mounts') / out.name
+    mounts, stop, gate, held, fa, threads = [], threading.Event(), None, None, None, []
+
+    def held_lines(ino):
+        line = f'host-fault: report held ino={ino}\n'.encode()
+        return sum(p.read_bytes().count(line) for p in memlogs.glob('*.log'))
+
+    try:
+        for name, build in (('a', arm), ('b', arm), ('c', 'devel')):
+            mounts.append(mount(arms / build / 'efs-fuse', seed, mroot / name, out / f'r{r}-{arm}-{name}.log'))
+        (a, _), (b, _), (c, _) = mounts
+        path = f'r{r}-{arm}'
+        fa = os.open(a / path, os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600)
+        assert os.pwrite(fa, b'0' * SIZE, 0) == SIZE
+        os.fsync(fa)
+        ino = os.fstat(fa).st_ino
+        shard = ino & 0xfff  # part 0's stream (efs_kv_lane_shard, lane 0)
+        errs = []
+
+        def storm():
+            n = 0
+            while not stop.is_set():
+                n += 1
+                try:
+                    os.pwrite(fa, (b'%08d' % (n % 10 ** 8)) * ((SIZE - 2 * N) // 8), 2 * N)
+                except OSError as e:
+                    errs.append(e.errno)
+                    time.sleep(0.01)
+
+        def reader():
+            fr = os.open(a / path, os.O_RDONLY)
+            while not stop.is_set():
+                try:
+                    os.pread(fr, SIZE, 0)
+                except OSError:
+                    time.sleep(0.01)
+            os.close(fr)
+
+        threads += [threading.Thread(target=t, daemon=True) for t in (storm, reader)]
+        for t in threads:
+            t.start()
+        end = time.monotonic() + 90
+        while not over(alog.read_bytes(), shard) and time.monotonic() < end:
+            time.sleep(0.05)
+        acked = []
+        x = (b'X%07d' % r) * (N // 8)
+        z = (b'Z%07d' % r) * (N // 8)
+
+        def read_c(when):
+            try:
+                fc = os.open(c / path, os.O_RDONLY)
+                got = os.pread(fc, N, AT)
+                os.close(fc)
+            except OSError as e:
+                res['stuck'].append(f'C {when} errno={e.errno}')
+                return
+            if got != z:
+                res['wrong'].append(f'{when}: {got[:8].decode(errors="replace")}')
+
+        if not over(alog.read_bytes(), shard):
+            res['why'] = 'stream of part 0 did not pass half in 90 s'
+        elif cal:
+            res['why'] = 'calibration: stream of part 0 passed half'
+        else:
+            before = held_lines(ino)
+            gate, held = out / f'pause.{ino}', out / f'pause.{ino}.held'
+            held.write_text('')
+            gate.write_text('')
+            res['times']['gate'] = time.time()
+            try:
+                res['x'] = 'ok' if os.pwrite(fa, x, AT) == N else 'short'
+            except OSError as e:
+                res['x'] = f'errno={e.errno}'
+                res['stuck'].append(f'A write X errno={e.errno}')
+            end = time.monotonic() + 60
+            while held_lines(ino) == before and time.monotonic() < end:
+                time.sleep(0.1)
+            got_held = held_lines(ino) > before
+            res['times']['held'] = time.time()
+            seen = over(alog.read_bytes(), shard)
+            end = time.monotonic() + 2
+            while got_held and over(alog.read_bytes(), shard) == seen and time.monotonic() < end:
+                time.sleep(0.05)
+            res['in_state'] = res['x'] == 'ok' and got_held and over(alog.read_bytes(), shard) > seen
+            if not res['in_state']:
+                res['why'] = 'no REPORT held' if not got_held else 'X not written' if res['x'] != 'ok' else 'stream not over half after the hold'
+
+            def peer():
+                try:
+                    fb = os.open(b / path, os.O_RDWR)
+                    if os.pwrite(fb, z, AT) == N:
+                        os.fsync(fb)
+                        acked.append(1)
+                    os.close(fb)
+                except OSError as e:
+                    res['stuck'].append(f'B errno={e.errno}')
+
+            tb = threading.Thread(target=peer, daemon=True)
+            tb.start()
+            tb.join(2)
+            held.unlink()
+            res['times']['released'] = time.time()
+            tb.join(120)
+            if tb.is_alive():
+                res['stuck'].append('B did not return in 120 s')
+            if acked and res['x'] == 'ok':
+                time.sleep(1)
+                read_c('after B fsync')
+        stop.set()
+        for t in threads:
+            t.join(120)
+        for name, call in (('A fsync', os.fsync), ('A close', os.close)):
+            try:
+                call(fa)
+            except OSError as e:
+                res['stuck'].append(f'{name} errno={e.errno}')
+        fa = None
+        if acked and res['x'] == 'ok':
+            read_c('after A close')
+        res['write_errnos'] = sorted(set(errs))
+    except (AssertionError, OSError) as e:
+        res['why'] = f'setup: {e}'[:200]
+    finally:
+        stop.set()
+        for p in (gate, held):
+            if p and p.exists():
+                p.unlink()
+        for t in threads:
+            t.join(120)
+        if fa is not None:
+            try:
+                os.close(fa)
+            except OSError as e:
+                res['stuck'].append(f'A close errno={e.errno}')
+        if alog.exists():
+            res['peak'] = peak(alog.read_bytes())
+        for d, p in reversed(mounts):
+            try:
+                subprocess.run(['fusermount3', '-u', str(d)], timeout=600)
+                if p.wait(600):
+                    res['stuck'].append(f'client {d.name} exit {p.returncode}')
+            except subprocess.TimeoutExpired:
+                res['stuck'].append(f'client {d.name} pid {p.pid} still running')
+        if alog.exists() and b'UNMOUNT DATA LOSS' in alog.read_bytes():
+            res['stuck'].append('UNMOUNT DATA LOSS')
+    return res
+
+
+def selfcheck():
+    text = b'k531-over shard=12 live=3000\nk531-over shard=123 live=0\nk531-peak live=2050 shard=12\n'
+    assert over(text, 12) == 1 and over(text, 123) == 1 and over(text, 1) == 0 and peak(text) == 2050 and peak(b'') == 0
+    row = dict(arm='devel', in_state=True, wrong=['x'], stuck=[])
+    text = summary([row, dict(row, in_state=False, wrong=[], stuck=['A close errno=5'])])
+    assert 'ARM devel: rounds=2 in_state=1 wrong_in_state=1 wrong_outside=0 stuck=1' in text and text.count('NOTRUN') == 2
+    print('selfcheck ok')
+
+
+def main():
+    if sys.argv[1:] == ['--selfcheck']:
+        return selfcheck()
+    cal = sys.argv[1] == '--cal'
+    argv = sys.argv[2:] if cal else sys.argv[1:]
+    seed, rounds, out, arms, memlogs = argv[0], int(argv[1]), Path(argv[2]), Path(argv[3]), Path(argv[4])
+    assert os.environ.get('EFS_TRANSPORT') == 'rdma' and os.environ.get('EFS_RDMA_DEV'), 'set EFS_TRANSPORT=rdma EFS_RDMA_DEV'
+    out.mkdir(parents=True, exist_ok=True)
+    print(f'transport=rdma dev={os.environ["EFS_RDMA_DEV"]}', flush=True)
+    if cal:
+        res = one(0, 'devel', seed, out, arms, memlogs, cal=True)
+        print('CAL ' + json.dumps(res))
+        return 0 if res['why'].startswith('calibration') else 1
+    done = []
+    for r in range(1, rounds + 1):
+        for k in range(len(ARM_NAMES)):
+            res = one(r, ARM_NAMES[(r - 1 + k) % len(ARM_NAMES)], seed, out, arms, memlogs)
+            done.append(res)
+            print('TRY ' + json.dumps(res), flush=True)
+            if any('still running' in s for s in res['stuck']):
+                print('STOP: a client did not exit; nothing further is started', flush=True)
+                print(summary(done))
+                return 1
+    print(summary(done))
+
+
+sys.exit(main())

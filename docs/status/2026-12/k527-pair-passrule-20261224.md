@@ -1,0 +1,38 @@
+# K501's cell with two mounts where the stream fills: script and pass rule (Dec 24, before any run)
+
+Hosts: client fcstor004 (mounts a, b and the reader c), members fcstor012 (three, two stores each), RDMA.
+Arms, one client build each, the members always devel's EFS_FAULTS build:
+devel `4d3318861a`; bound `61883062b8` (that devel with claude/k531-bounded merged); step1 `bc63de1f16` (the bound with
+claude/k527-step1 `733bce2c66` merged; one test file conflicted, src merged without a conflict). Each build carries
+`scripts/evidence/k527/peak.py` (samples the largest ticket stream every 100 ms).
+
+First the calibration (`--cal`): devel, the fill only. If part 0's stream does not pass half in 90 s, stop: NOTRUN.
+Then 12 rounds, one try per round and arm, new mounts each time, the arm order rotating (36 tries, about an hour).
+On mount a a writer rewrites [8192, 1 MiB) without a pause and a reader reads the file (the shape of the load that
+filled: devel 3,200 to 4,100 in the kept k531-mib3 logs, the bound at most 2,050, its writer at offset 0). Once part
+0's stream is over half full (2,048 of 4,096) the next REPORT of the file is held at the member and A writes X at
+[4096, 8192) once; B writes Z over X and fsync()s; the hold is released 2 s later.
+
+- **Over half:** a `k531-over` line for part 0's stream. It comes from a 100 ms sample (devel) and also from the
+  bound's own test when it answers yes (bound, step1). **The arms are not seen the same way:** the bound holds the
+  stream near 2,048, which the sample alone would mostly miss. fable rules on this before the run.
+- **In the state:** X was written, the member logged the hold, and a new over-half line appeared within 2 s after that.
+- **Wrong read:** c reads anything but Z at [4096, 8192), after B's fsync() or after A's fsync() and close().
+- **Stuck:** A's fsync() or close() or B's call fails, B does not return in 120 s, a client does not exit cleanly, or
+  `UNMOUNT DATA LOSS`.
+
+Pass rule:
+1. An arm with no try in the state is NOTRUN. Fewer than 5 is reported as too few to decide, not as a pass.
+2. **bound+step1 passes** with no wrong read in its tries in the state and no more stuck rounds than devel.
+3. **bound** is reported beside it on the same two counts; a wrong read there and none in bound+step1 shows step 1 doing
+   its work.
+4. A wrong read on devel is K527 (or K501) without the bound; it is counted, and does not by itself fail the others.
+5. No wrong read in any arm says "not seen in N tries in the state", not that the window is closed.
+
+Limits: the refusal of A's later upload is not forced; B's write is what makes it stale. The held REPORT stands for
+"a REPORT out". The gate files are on the shared (NFS) directory, so the member may see them late; times are printed.
+All three arms carry the print patch, so this is not the "bound without prints" the K531 row owes. `write()` errnos of
+the storm are listed per try and are not counted as stuck; an errno on X is.
+
+Builds: the two bound arms are my merges, not yet confirmed as the bound's build (local_1951adf1 has not answered).
+Still needed before the run: member slots, address and port on fcstor012, and both hosts free.
