@@ -703,7 +703,9 @@ class Mount:
         busy = um.returncode
         if busy and self.mounted():
             # no lazy unmount (D-ruling): name who holds it, then fail once efs-fuse is stopped
-            failed = f'{self.path}: fusermount3 -u failed and the path is still mounted; fusermount3: {um.stderr.decode(errors="replace").strip()!r}; users: {"; ".join(self.holders())}'
+            said = um.stderr.decode(errors='replace').strip()
+            hint = '; busy: another process may be looking at /proc/PID/fd' if 'busy' in said else ''
+            failed = f'{self.path}: fusermount3 -u failed and the path is still mounted; fusermount3: {said!r}{hint}; users: {"; ".join(self.holders())}'
         try:
             self.p.wait(timeout=(5 if busy else 30) * SLOW)
         except subprocess.TimeoutExpired:
