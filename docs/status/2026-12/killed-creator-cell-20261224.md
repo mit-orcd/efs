@@ -108,12 +108,15 @@ doing: the driver starts every call at its second, and the mount log shows the q
   STALE or success.
 - The setattr-STALE candidate: no STALE reached a SETATTR in any arm. The killed arms refuse at the attr wait before a
   SETATTR is sent (`attr-resume`), and the control gets no refusal. So the candidate is part of P25's state.
-- Queueing, the cause (client source, read for this page, no run): there is one `attr_events` thread per mount,
-  started once (`src/client/efs_fuse/delegation.c:1821`). It takes the parked attr requests one at a time and runs
-  each to completion with `run_attr_step` (`delegation.c:1432`), whose `metadata_step` (`delegation.c:1297`) waits up
-  to the 30 s budget before the next request starts. Reply-eio is printed at `delegation.c:1500`. So the fifteen
-  calls queue behind one another on this mount's single attr thread. It is not the kernel inode lock: stat takes none
-  (the chain includes stat), and the queue is per mount, not per inode.
+- Queueing, corrected (client source, read for this page; no run). The earlier reading (one attr thread runs each
+  parked call for its whole 30 s, so they queue) is WRONG. `run_attr_step` (`src/client/efs_fuse/delegation.c:1432`)
+  runs one non-waiting step per due request; each call's end is its own: `w.from_ms = p->from` and `until` at 1437–1441.
+  The attr thread (`attr_events`, started once at 1821) re-queues a waiting call every 20 ms and holds no 30 s wait.
+  So parked calls on different files do not queue behind one another in EFS. The fifteen 30 s waits are sequential
+  because each call's LOOKUP is sent only after the previous call's LOOKUP returned EIO: a path-based chmod, chown,
+  truncate or stat issues a kernel LOOKUP of the same name first (only lookup and getattr park: ll_run.c 54–62, 103–111).
+  The likely serialiser is the kernel's same-name lookup (one lookup of a name at a time), not a client lock. Not
+  measured; inference from the 30.0 s spacing of the ends and the 412.98 s stat.
 - Setattr-STALE candidate: CLOSED as part of P25. Live holder: 600 of 600 calls OK (alive arm, row shared at
   second 1). Killed holder: no STALE reached a SETATTR; the refusal is at attr-resume. Earlier live-holder runs
   (635 and 982 calls per operation, all rc 0, row shared throughout) are green.
