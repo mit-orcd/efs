@@ -156,7 +156,7 @@ static int dcache_put_now(efs_ino_t i, uint32_t c, const uint8_t *p, uint32_t n,
     memcpy(sent, p, CS); sent_bg = bg; sent_n++; return EFS_OK;
 }
 #define dcache_stop_refuses(e) 0 /* K508: no stop here */
-#define dcache_covers_published(i, c, o, n) 0 /* K490: tests/test_k490_rewrite_short.py */
+#define dcache_row_if_covers(i, c, o, n, r, h) 0 /* K490: tests/test_k490_rewrite_short.py */
 ''' + ''.join(fn(s, n) + '\n' for n in (
     'dcache_full_overwrite', 'dcache_range_covered', 'dcache_unpublished', 'dcache_image_current', 'dcache_keep_on_drop',
     'dcache_add_range') + (('dcache_lazy_open', 'dcache_lazy_takes', 'dcache_lazy_settle') if 'dcache_lazy_open' in s else ()) + (

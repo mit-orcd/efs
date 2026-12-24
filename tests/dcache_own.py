@@ -51,8 +51,8 @@ def block(s, held=True, alloc=True):
         out += 'static void dcache_note_dirty_bytes(int64_t n);\n'
         out += ''.join('__attribute__((unused)) ' + _fn(s, n) + '\n' for n in HELD)
         out += SET
-    if 'dcache_covers_published(' in s:  # K490: the old chunk is never covered by the published end here
-        out += '#define dcache_covers_published(i, c, o, n) 0\n'
+    if 'dcache_row_if_covers(' in s:  # K490: the old chunk is never covered by the published end here
+        out += '#define dcache_row_if_covers(i, c, o, n, r, h) 0\n'
     if 'dcache_stop_refuses(' in s:  # K508: no stop's discard in these harnesses (tests/test_k508_discard_putback.py has it)
         out += '#define dcache_stop_refuses(e) 0\n'
     return out

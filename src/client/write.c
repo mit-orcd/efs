@@ -9439,20 +9439,6 @@ static void dcache_img_to_rdcache(efs_ino_t ino, uint32_t ci, uint8_t *img,
  * without changing its identity. Failures must preserve the local snapshot.
  * base NULL (K274): the snapshot's own range covers the chunk, so no old byte would survive the overlay. The row is
  * still pulled and observed, and no data is read. */
-/* K490: 1 when this client's bytes are one run from the chunk's start to at least where the published file ends in
- * it. Then no byte of the old chunk survives the flush, and a read of it that fails need not fail the flush. The end is
- * the members': the local size already holds this write. The PUT stays conditional on the row's generation. */
-static int dcache_covers_published(efs_ino_t ino, uint32_t ci, const uint64_t *own, uint32_t len)
-{
-    uint32_t a, n;
-    struct efs_inode seen;
-    uint64_t base = (uint64_t)ci * data_chunk_size();
-    if (!own || !dcache_one_run(own, len, &a, &n) || a ||
-        efs_client_rpc_getattr(g_client.export_id, ino, &seen) != EFS_OK)
-        return 0;
-    return seen.size <= base + n;
-}
-
 static int dcache_fetch_merge_base(efs_ino_t ino, uint32_t ci, uint8_t *base,
                                     uint32_t len, struct efs_chunk_entry *obs,
                                     int *have_obs)
@@ -9483,6 +9469,27 @@ static int dcache_fetch_merge_base(efs_ino_t ino, uint32_t ci, uint8_t *base,
     BASE_STEP(rc, efs_client_fetch_published_chunk_obs(ino, ci, base, len, obs,
                                                        have_obs));
     return rc;
+}
+
+/* K490: after the old chunk could not be read. 1 when this client's bytes are one run from the chunk's start to at
+ * least where the published file ends in it: no old byte survives the flush, so it builds on zeros over the row. The
+ * row is pulled before the size is asked, so a peer's later bytes there change its generation and refuse the PUT.
+ * The end is the members': the local size already holds this write. */
+static int dcache_row_if_covers(efs_ino_t ino, uint32_t ci, const uint64_t *own, uint32_t len,
+                                struct efs_chunk_entry *obs, int *have_obs)
+{
+    uint32_t a, n;
+    int have = 0;
+    struct efs_chunk_entry row;
+    struct efs_inode seen;
+    if (!own || !dcache_one_run(own, len, &a, &n) || a ||
+        dcache_fetch_merge_base(ino, ci, NULL, len, &row, &have) != EFS_OK ||
+        efs_client_rpc_getattr(g_client.export_id, ino, &seen) != EFS_OK ||
+        seen.size > (uint64_t)ci * data_chunk_size() + n)
+        return 0;
+    *obs = row;
+    *have_obs = have;
+    return 1;
 }
 
 /* One disjoint owned range can append a span. Any overlap with a committed
@@ -9742,9 +9749,9 @@ static int dcache_steal_dirty_budgeted(efs_ino_t ino, uint32_t ci, uint8_t **cop
 
         int fetch_rc = dcache_fetch_merge_base(ino, ci, base, len, &obs,
                                                 &have_obs);
-        if (fetch_rc != EFS_OK && base && dcache_covers_published(ino, ci, own, len)) {
+        if (fetch_rc != EFS_OK && base && dcache_row_if_covers(ino, ci, own, len, &obs, &have_obs)) {
             memset(base, 0, len);
-            fetch_rc = dcache_fetch_merge_base(ino, ci, NULL, len, &obs, &have_obs); /* the row, no data */
+            fetch_rc = EFS_OK;
         }
         if (fetch_rc != EFS_OK) {
             /* Do not PUT a zero base over a chunk we failed to read. */
@@ -10258,9 +10265,9 @@ static int dcache_flush_slot_inner_budgeted(uint32_t s, efs_ino_t only_ino, int 
             }
             int rrc = dcache_fetch_merge_base(ino, ci, base, len,
                                                &merge_obs, &merge_have_obs);
-            if (rrc != EFS_OK && base && dcache_covers_published(ino, ci, own, len)) {
+            if (rrc != EFS_OK && base && dcache_row_if_covers(ino, ci, own, len, &merge_obs, &merge_have_obs)) {
                 memset(base, 0, len);
-                rrc = dcache_fetch_merge_base(ino, ci, NULL, len, &merge_obs, &merge_have_obs);
+                rrc = EFS_OK;
             }
             if (rrc != EFS_OK) {
                 int retired = dcache_retire_gone(ino, ci, rrc);

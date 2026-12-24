@@ -21,11 +21,11 @@ ns = {'__file__': str(here / 'test_k274_skip_flush_read.py'), '__name__': 'k274'
 exec((here / 'test_k274_skip_flush_read.py').read_text().split('\ndef run(')[0], ns)
 
 code = ns['program'](ns['write']).split('int main(void) {')[0]
-covers = '#define dcache_covers_published(i, c, o, n) 0\n' # dcache_own.block's
+covers = '#define dcache_row_if_covers(i, c, o, n, r, h) 0\n' # dcache_own.block's
 assert code.count(covers) == 1
 code = code.replace(covers, '')
-i = code.index('static int dcache_fetch_merge_base')
-code = code[:i] + ns['fn'](ns['write'], 'dcache_covers_published') + '\n' + code[i:]
+i = code.index('\n}\n', code.index('static int dcache_fetch_merge_base')) + 3
+code = code[:i] + ns['fn'](ns['write'], 'dcache_row_if_covers') + '\n' + code[i:]
 read = "reads++; memset(b, 'B', n); row(o); *h = 1; return EFS_OK;"
 assert code.count(read) == 1
 client = 'static struct { int meta_flush_started; } g_client;'
@@ -38,6 +38,10 @@ code = code.replace(stub, '#define OLD 40000 /* the published file ends this far
                     'static int efs_client_rpc_getattr(efs_export_id_t x, efs_ino_t i, struct efs_inode *o) '
                     '{ (void)x; (void)i; o->size = published; return getattr_rc; }')
 code = code.replace(read, "(void)b; (void)n; reads++; row(o); *h = 1; return EFS_ERR_IO;")
+pull = 'int efs_client_pull_chunks_range_absent(efs_ino_t i, uint32_t a, uint32_t b, uint8_t *absent) {'
+assert code.count(pull) == 1
+code = code.replace(pull, pull + ' if (++row_pulls == peer_at_pull) published = OLD + 1;')
+code = code.replace('#define OLD 40000', 'static int row_pulls, peer_at_pull;\n#define OLD 40000')
 # the put stub of the whole harness compares against its own image; here only the result is asked
 code += r'''
 static int arm(const char *name, uint32_t off, uint32_t len, int want_rc, int slot) {
@@ -87,6 +91,9 @@ int main(void) {
         published = OLD + 1; /* a peer's byte landed past what this write covers */
         bad |= arm("published end past the write (control)", 0, OLD, EFS_ERR_IO, slot);
         published = OLD;
+        row_pulls = 0; peer_at_pull = 2; /* a peer publishes past the write as the row is pulled for the rewrite */
+        bad |= arm("peer extends as the row is pulled (control)", 0, OLD, EFS_ERR_IO, slot);
+        peer_at_pull = 0; published = OLD;
         getattr_rc = EFS_ERR_NET;
         bad |= arm("published end unknown (control)", 0, OLD, EFS_ERR_IO, slot);
         getattr_rc = EFS_OK;
