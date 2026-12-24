@@ -98,6 +98,8 @@ The alternative, a committed record of every deletion that outlives its reaping,
 - Changed behaviour: a node that does not host the group now needs two absent answers of three, not the first one.
 - Not done: the member whose store lacks a row does not halt for it (needs K507's `host_store_damaged`, on a join); one request per inode and voter, not batched; no mounted cell.
 
+Voter query checked: red `tests/test_k546_hidden_row.py`, `test_k546_segment_absent.py` and new cases of `test_pack_object_remote.py` before the fix. On `fcstor004` at `84808c2f31`: build, those three, `test_reclaim` plain, ASan+UBSan and TSan (no report) pass. Of the other tests that slice `raft_host.c`, four were red for reasons of the change (message type, hint sink, resendable list, recipe and budget lists), fixed in the tests and lists after that run and re-run on the Mac only; `test_code_graph` (an archive tree without its graph) and `test_k389_held_slice` (needs an `EFS_FAULTS=1` library) are NOTRUN.
+
 **The bound, and a list that stays full.** 65,536 entries (inodes and segments together). If none of them can be decided when one more has to be listed (`und_add`):
 
 - The walk stops at that entry and visits nothing after it, inodes or segments. It asks the listed entries and the waiting one again every 100 ms; each round is one query per entry.
