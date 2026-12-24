@@ -12,9 +12,9 @@ fstor007.
 |---|---|
 | part 6b has no result at today's scripts: `e8898b7b5c/p6b/115007`, fcstor006, running | its `RESULT` line |
 | 7c and part 5 at the head | both have a whole trial at `177b41f64a` (below); the final run repeats them at `H` |
-| part 9 has no whole trial of a landed script (its 05:59 pass was built from the unmerged `ea3e51233f`) | its repair landed at `40bb0c416065`; one whole run by the plain `p9.sh` at the `claude/gate101-8b-servers` head (`af69dc5c2135`), after 6b |
-| 7b, 7d, 7f: their trials do not stand at their own heads (`p7_judge.py` changed, table below) | a whole trial of each, ordered from the part-7 session |
-| 1 (AVX-512 build, fstor007), 1b, 8b, 10a: whole trial owed (table below; 1c ran at `656a9a2849`) | 1b from the part-5 session; 8, 8b, 9 and 10a after 6b, on fcstor006; the AVX-512 row of part 1 runs on fstor007 (the part-5 session, devel `ef639163c7a2`) |
+| part 9 has no whole trial of a landed script (its 05:59 pass was built from the unmerged `ea3e51233f`) | its repair landed at `40bb0c416065`; one whole run by the plain `p9.sh` at the `claude/gate101-8b-servers` head (`82ff6a06fe64`), after 6b |
+| 7b: its 08:20 pass does not stand at today's scripts (`p7_judge.py` changed, table below); 7d and 7f passed whole at `656a9a2849` today | 7b's whole trial, ordered from the part-7 session, on fcstor003 |
+| 1 (AVX-512 build, fstor007), 1b, 8b, 10a: whole trial owed (table below; 1c ran at `656a9a2849`) | the AVX-512 row of part 1 runs on fstor007 (the part-5 session, devel `ef639163c7a2`); 1b's run on node9901 is void (drive reserve), its repeat on fstor007 is ordered after it; 8, 8b, 9 and 10a after 6b, on fcstor006 |
 | the K475 print stall | the user's answer; a `src` change would move the head, and then 6a to 6e, 7c, 4 and 5 run once more |
 
 ## Newest whole trial per part
@@ -42,9 +42,9 @@ characters; 7e is on efs4 under `/data1/efs/runs/`). `†`: the trial is named *
 | 7a † | `ec738a6110` | fcstor006 | fcstor006 | `p7a/105102` | passed 11:17 | lines `k503-rate` 2/2, `k503-compact` 4/4, `k503-memory` 1/1 |
 | 7b † | `ec4dee9750` | fcstor006 | fcstor003 | `p7b/081554` | passed 08:20 | lines `k518-frozen` reached 4 (the row asks 3 to 5), passed 4; `k500` 2/2 |
 | 7c | `177b41f64a` | fcstor003 | fcstor003 | `p7c/112604` | passed 11:49 (the lead's list had it running) | every line passed but `k501-mounted NOTRUN: reached 0 of 10` (the row passes by its units) |
-| 7d † | `5ae80a0403` | fcstor006 | fcstor005 | `p7d/084936` | passed 09:21 | 8 lines, all passed (`k475` 12 of 12 reached, `k520-waiters` 12/12) |
+| 7d | `656a9a2849` | fcstor005 | fcstor005 | `p7d/123804` | passed 13:10 | 8 lines, all passed (`k475` 12 of 12 reached, `k520-waiters` 42 of 42) |
 | 7e † | `ec738a6110` | efs4 | efs4 | `gp7e-ec738a-105250` | passed 10:56 | `k508 passed: reached 2 of 2, passed 2 of 2`; `stop` reached in 4 of 10 tries, `delete` in 3 of 10, wrong 0 |
-| 7f † | `ae9e6d993b` | node9900 | node9900 | `p7f/104232` | passed 11:13 | line `k465-pairs` reached 10 of 10, passed 5 of 5 |
+| 7f | `656a9a2849` | node9900 | node9900 | `p7f/123757` | passed 13:08 | line `k465-pairs` reached 10 of 10, passed 5 of 5 |
 | 8 | `2360246108` | fcstor004 | fcstor006 | `p8/g101p8-23602461-050933` | passed 05:27 | `p8: steps asked 11, passed 11` |
 | 8b | `9802662a07` | fcstor004 | fcstor006 | `p9/g101p9-9802662a-043531` | passed 04:42 | `p8b: steps asked 5, passed 5` |
 | 9 | `f6af3d6335` | fcstor005 | fcstor006 | `p9/k475-20261224-055209` | passed 05:59 | `K475 take-over: PASS (9 of 9 arms passed)` |
@@ -308,7 +308,7 @@ marked as derived. After the cut: the gate records the typed line, variables inc
 | 7b | `GATE_SLOT=10 p7.sh b H fcstor003` | fcstor003 | **none on this line**: ordered after part 4 (its 08:20 pass was on fcstor006) | 78 (29) | 1% | alone | 4 | **yes** |
 | 7c | `GATE_SLOT=10 p7.sh c H fcstor003` | fcstor003 | `p7c/112604` | 77 (30) | 1% | shared | 23 | no |
 | 7d | `GATE_SLOT=10 p7.sh d H fcstor005` | fcstor005 | `p7d/123804` | 77 (30) | 2% | shared | 32 | no |
-| 7e | `p7.sh e H` | efs4 | `gp7e-ec738a-105250` | 75 (32) | not read | shared | 4 | no |
+| 7e | `p7.sh e H` | efs4 | `gp7e-ec738a-105250` | 75 (32) | 37% (13 of 20 GB free, 13:27) | shared | 4 | no |
 | 7f | `p7.sh f H` | node9900 | `p7f/123757` | 81 (26) | 32% | alone | 31 | no |
 | 8 | `p8.sh H` | fcstor006 | **none yet**: after 6b | not computed; names unchanged | 6% at most | shared | 18 | **yes** |
 | 8b | `p8b.sh H` | fcstor006 | **none yet**: after 6b | not computed; names unchanged | 6% at most | shared | 7 | **yes** |
@@ -336,6 +336,13 @@ all InfiniBand.
 cheapest to owe: not time-judged). The large items there are part 4 (79), part 5 (80) and 7f (31); part 4 on fcstor003
 (its script's default) would bring node9900 to 140 and fcstor003 to 106, at the price of a whole part 4 trial there.
 Mac items come on top.
+
+**The release form does not lengthen a path.** `GATE_RELEASE` changes the checks and the result tag only: the run
+directory is `run="g$part-${C12:0:6}-$runid"` (`common.sh:143`), `STORE` comes from it and each `GATE_DEEPEST` is fixed, so
+6a's 107 bytes, 6b's 105 and the 103 of parts 4 and 5 are the same at `H` as in a trial.
+
+**Length: about 2 h 45 min from `H` in branch A** (Mac items on top); branch B is an hour more, or first an 80-minute part
+5 trial on node9900.
 
 Argument parsing, by reading: every line above parses. p1 to p5, p1b, p1c, p10a take `COMMIT [HOST]`; `p7.sh` takes
 `LETTER COMMIT [HOST]`; `p6b.sh`, `p6d.sh`, `p6e.sh` take the commit only (a host argument stops them; `GATE_HOST` sets
