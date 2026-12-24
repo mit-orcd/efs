@@ -56,7 +56,7 @@ with tempfile.TemporaryDirectory() as tmp:
         sys.exit('common.sh release branch: rc %d\n%s' % (r.returncode, r.stdout))
 # gate_sun_check's limit, and the two parts whose cell has its own TMPDIR below the store: nothing is booked or started
 paths = r"""
-set -e; cd "$1"; . "$2/common.sh"
+set -e; cd "$1"; git init -q .; git -c user.name=t -c user.email=t@t commit -q --allow-empty -m one; export GATE_ROOT=$1; . "$2/common.sh"
 gate_sun_check /$(printf '%72s' | tr ' ' x) | grep -q ' 107 bytes' || { echo "107 refused"; exit 1; }
 ! gate_sun_check /$(printf '%73s' | tr ' ' x) > out || { echo "108 passed"; cat out; exit 1; }
 printf '%s\n' '#!/bin/sh' "echo '[{\"name\":\"node9900\",\"store_root\":\"/data1/efs/runs/<run>\"},{\"name\":\"fcstor006\",\"store_root\":\"/data1/NN\"}]'" > curl
