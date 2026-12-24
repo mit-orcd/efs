@@ -5,8 +5,8 @@ usage: k527_pair.py [--cal] SEED ROUNDS OUT ARMS MEMLOGS
   ARMS     directory with <arm>/efs-fuse for arm in devel, bound, step1 (each with k527/peak.py's prints)
   MEMLOGS  the three members' logs (tests/faults/efsd with EFS_FAULT_REPORT_PAUSE_FILE=OUT/pause), on a shared path
 One try per round and arm, new mounts each try, arms in turn (the order rotates). Mount a and b on this host, mount c
-(devel) only reads. On a, a writer rewrites the whole 1 MiB without a pause and a reader reads it. After 1 s the writer pauses for 1 s; the background
-REPORT sent as it goes on is held at the member (not an fsync()'s: that holds the file's append lock and stops the writer). The first part whose ticket stream passes half full
+(devel) only reads. On a, a writer rewrites the whole 1 MiB without a pause and a reader reads it. After 1 s writer and reader pause until the
+background REPORT is held at the member, then go on (not an fsync()'s: that holds the file's append lock and stops the writer). The first part whose ticket stream passes half full
 under that hold is the try's part: the writer stops writing [4096, 8192) of it, A writes X there once, B writes Z over
 X and fsync()s, then the hold is released and c must read Z, then and after A's fsync() and close(). "In the state": X
 written, B's fsync() back while the REPORT is held, and the stream seen over half after X.
@@ -108,6 +108,7 @@ def one(r, arm, seed, out, arms, memlogs, cal=False):
         os.fsync(fa)
         ino = os.fstat(fa).st_ino
         shards = part_shards(ino)
+        resting = threading.Event()  # the reader stops too while the writer pauses
         hole, writing = [], threading.Lock()  # hole: the offset the writer no longer writes, once X is there
         errs = []
 
@@ -130,6 +131,9 @@ def one(r, arm, seed, out, arms, memlogs, cal=False):
         def reader():
             fr = os.open(a / path, os.O_RDONLY)
             while not stop.is_set():
+                if resting.is_set():
+                    time.sleep(0.01)
+                    continue
                 try:
                     os.pread(fr, SIZE, 0)
                 except OSError:
@@ -162,13 +166,14 @@ def one(r, arm, seed, out, arms, memlogs, cal=False):
         gate.write_text('')
         res['times']['gate'] = time.time()
         time.sleep(0.5)  # the member sees the file; under the rewriter no REPORT comes to claim it
-        with writing:  # the writer pauses; the first upload landing after it sends the background REPORT
+        resting.set()
+        with writing:  # writer and reader pause: the client then sends its background REPORT
             res['times']['pause'] = time.time()
-            time.sleep(1)
-        end = time.monotonic() + 10
-        while held_lines(ino) == before and time.monotonic() < end:
-            time.sleep(0.01)
-        t_held, mark = time.monotonic(), len(alog.read_bytes())
+            end = time.monotonic() + 15
+            while held_lines(ino) == before and time.monotonic() < end:
+                time.sleep(0.01)
+            t_held, mark = time.monotonic(), len(alog.read_bytes())
+        resting.clear()
         got_held = held_lines(ino) > before
         res['times']['held'] = time.time()
         part = None
@@ -258,6 +263,7 @@ def one(r, arm, seed, out, arms, memlogs, cal=False):
         if alog.exists():
             res['peak'] = peak(alog.read_bytes())
             res['flush_eio'] = alog.read_bytes().count(b'reply-eio call=ll_flush')
+            res['read_eio'] = alog.read_bytes().count(b'reply-eio call=ll_read')
         for d, p in reversed(mounts):
             try:
                 subprocess.run(['fusermount3', '-u', str(d)], timeout=600)
