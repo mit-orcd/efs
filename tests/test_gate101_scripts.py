@@ -73,6 +73,16 @@ with tempfile.TemporaryDirectory() as tmp:
     r = subprocess.run(['bash', '-c', paths, 'paths', tmp, str(gate)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     if r.returncode:
         sys.exit('gate_sun_check: rc %d\n%s' % (r.returncode, r.stdout))
+# p4.sh, p5.sh and p10c.sh name qualify.py's longest live gate in GATE_DEEPEST: a longer one added there fails here
+sys.path.insert(0, str(gate.parents[1]))
+import qualify
+live = [g.name for g in qualify.gates(qualify.default_plugins({}, [])) if g.fn.__qualname__.startswith('live_gate.')]
+longest = max(map(len, live), default=0)
+for script in ('p4.sh', 'p5.sh', 'p10c.sh'):
+    named = re.search(r'^GATE_DEEPEST=\S*/live/o/([^/]+)/', (gate / script).read_text(), re.M)
+    if not named or named[1] not in live or len(named[1]) < longest:
+        sys.exit('%s: GATE_DEEPEST names %s; the longest live gate of qualify.py is %s (%d bytes)'
+                 % (script, named and named[1], max(live, key=len, default=None), longest))
 # p6d.sh's count of the K109 cell's outcome lines: the four forms as the cell prints them pass; a missing, repeated or
 # not-ok line, or a total that differs, does not
 count = re.search(r'^gate_count_k109\(\) \{\n.*?\n\}\n', (gate / 'p6d.sh').read_text(), re.M | re.S)[0]
@@ -90,4 +100,4 @@ with tempfile.TemporaryDirectory() as tmp:
             r = subprocess.run(['bash', '-c', count + 'gate_count_k109 "$1" "$2"', 'k109', tmp + '/out', form], stdout=subprocess.PIPE, text=True)
             if (r.returncode == 0) != (case == 0):
                 sys.exit('p6d count [%s] case %d: rc %d %s' % (form, case, r.returncode, r.stdout))
-print('PASS: gate101 readers check themselves (%d)' % (len(checks) + 3))
+print('PASS: gate101 readers check themselves (%d)' % (len(checks) + 4))
