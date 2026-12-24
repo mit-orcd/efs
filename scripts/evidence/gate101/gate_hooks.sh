@@ -13,7 +13,8 @@ gate_hooks() {
         case ${f##*/} in efs-fuse) mark=test-create-retry;; efsd) mark=EFS_FAULT_CRASH;; *) echo "HOOKS unknown binary $f"; return 1;; esac
         [ -x "$f" ] || { echo "HOOKS missing $f"; bad=1; continue; }
         if grep -qa "$mark" "$f"; then has=yes; else has=no; fi
-        if grep -qaF -- "$C" "$f"; then id=$C; else id=other; fi
+        # asked of the binary: the build directory, named by the part's commit, is inside every binary built in it
+        case $("$f" --version 2>/dev/null) in "${f##*/} $C "*) id=$C;; *) id=other;; esac
         echo "BINARY $f id=$id faults=$has"
         [ $id != other ] || [ -z "${GATE_RELEASE:-}" ] || { echo "ID-MISMATCH $f does not carry $C in a release run"; bad=1; }
         case $want,$has in faults,yes|plain,no) ;; *) echo "HOOKS-MISMATCH $f has faults=$has in a $want arm"; bad=1;; esac

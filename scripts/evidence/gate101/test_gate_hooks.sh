@@ -1,12 +1,13 @@
 #!/bin/bash
 # gate_hooks.sh: green on the right binaries, red both ways, red on nothing to check; the commit id in release and trial.
 H=$(dirname "$0")/gate_hooks.sh; T=$(mktemp -d) || exit 1; trap 'rm -f $T/*/*; rmdir $T/* $T' EXIT
-mkdir $T/f $T/p $T/b
 export C=111111111111; unset GATE_RELEASE
-printf 'x test-create-retry y' > $T/f/efs-fuse; printf 'x EFS_FAULT_CRASH y' > $T/f/efsd
-printf 'plain' > $T/p/efs-fuse; printf 'plain' > $T/p/efsd
-for f in $T/f/* $T/p/*; do printf ' %s' $C >> $f; done
-printf 'plain d6c2a095ec2a' > $T/b/efsd; chmod +x $T/*/*
+mk() { printf '#!/bin/sh\necho "%s %s (x)"\n# %s\n' "${1##*/}" "$2" "$3" > $1; }   # path, reported id, other bytes
+mkdir $T/f $T/p $T/b
+mk $T/f/efs-fuse $C test-create-retry; mk $T/f/efsd $C EFS_FAULT_CRASH
+mk $T/p/efs-fuse $C plain; mk $T/p/efsd $C plain
+mk $T/b/efsd d6c2a095ec2a $C      # the 1.0 binary holds the part's id too (its build path does); only --version tells
+chmod +x $T/*/*
 bad=0; t() { local want=$1; shift; bash $H "$@" > /dev/null; local rc=$?; [ $rc = $want ] || { echo "FAIL want rc $want got $rc: $*"; bad=1; }; }
 t 0 faults $T/f/efs-fuse $T/f/efsd; t 0 plain $T/p/efs-fuse $T/p/efsd
 t 1 faults $T/p/efs-fuse; t 1 faults $T/p/efsd; t 1 plain $T/f/efs-fuse; t 1 plain $T/f/efsd
