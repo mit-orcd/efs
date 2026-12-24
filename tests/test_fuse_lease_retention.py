@@ -80,6 +80,8 @@ static efs_ino_t owed_ino; /* K191: the file whose abandon is owed */
 int append_abandon_owed(efs_ino_t ino) {return owed_ino && (!ino || ino==owed_ino);}
 void append_abandon_stop(void) {}
 void append_abandon_pass(void) {}
+static efs_ino_t dirty_ino; /* K547: the file holding bytes no publication has taken */
+int efs_client_ino_has_unpublished_data(efs_ino_t ino) {return dirty_ino && ino==dirty_ino;}
 static void lookup_pin_expire(void) {}
 void efs_client_receipt_collector_start(void) {}
 void efs_client_receipt_collector_stop(void) {}
@@ -201,6 +203,20 @@ int main(void) {
  assert(efs_open_retry_pass(stats_now_ms()+200)==EFS_ERR_BUSY);
  owed_ino=0;assert(efs_open_retry_pass(stats_now_ms()+200)==EFS_OK);
  puts("FUSE lease retention: no CLOSE of a file with an owed abandon PASS");
+ /* K547, red until fixed, run with K547_RED=1: a close() that failed leaves its bytes to a later publication, so
+  * the last close must keep the lease row until they are published or given up. */
+ if(getenv("K547_RED")){
+  closes=0;assert(!efs_open_acquire(42));dirty_ino=42;
+  assert(efs_close_note(42,&leased) && leased);
+  int rc=efs_open_release_pending(42);
+  printf("K547: last close with unpublished bytes: rc %d, CLOSE sent %d, lease row on the server %d\n",rc,closes,server_hold);
+  if(closes||!server_hold){puts("FAIL");exit(1);}
+  /* the hold must not stall an open() of the file */
+  mock_deadline=stats_now_ms()+50;assert(!efs_open_acquire(42) && server_hold && !closes && g_open_refs->n==1);mock_deadline=0;
+  dirty_ino=0;assert(efs_close_note(42,&leased) && leased);
+  assert(!efs_open_release_pending(42) && !g_open_refs && closes==1 && !server_hold);
+  puts("K547: the CLOSE waits for the bytes PASS");
+ }
 }
 '''
 with tempfile.TemporaryDirectory(prefix='efs-lease-retention-') as d:

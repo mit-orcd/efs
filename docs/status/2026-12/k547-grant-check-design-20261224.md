@@ -79,6 +79,29 @@ client alone checks permission (lookup.c:446). The only member-side rule would b
 groups in the command and check ownership at apply. It stops a wrong number, not a forged uid, and changes four
 commands. **For fable to decide separately; not part of the rule above.**
 
+## Condition 1: a legitimate publication whose lease row is gone
+
+| Case | Exists? | By source (devel 6bff6dad0647) |
+| --- | --- | --- |
+| Bytes kept after a failed `close()` | **Yes** | A failed REPORT re-marks its bytes (`write.c` 2160); RELEASE still sends the lease CLOSE (`release.c`, `open.c` 608): nothing asks for unpublished data. A later drain publishes with grant 0 and no row: -36 under B |
+| Release order | Covered by the hold | `release.c` detaches the delegation (an exclusive holder drains with its grant) before the CLOSE. Once the delegation entry is freed, later drains of left bytes carry grant 0 (`file_grant`, `delegation.c` 819) |
+| `mmap` writeback | **No** | Every open and create sets `direct_io` (`open.c` 1647, `namespace.c` 254), `DIRECT_IO_ALLOW_MMAP` is not requested and `WRITEBACK_CACHE` is cleared (`plock_init.c` 885): a shared mapping fails with ENODEV (`tests/test_k274_lazy_two_mounts.py`) |
+| Shared writer after its last CLOSE | No for `write()`; a failed append is case 1 | A shared-mode `write()` publishes or discards before it returns (K236, `efs_fuse/write.c`, `shared_write_finish`); RELEASE does not overlap a call on the same descriptor |
+
+**Answer (to build before B): the lease row stays until the bytes are published or given up.** The one place is
+`efs_open_release_pending_run`: while `efs_client_ino_has_unpublished_data`, keep the retained row and send no
+CLOSE; the retry pass sends it once the file is clean. An `open()` meanwhile must not wait (K191's hold for an owed
+abandon does make it wait, so this is not that branch). Consequence: a file stuck on ENOSPC keeps its lease, and
+an unlinked one its space, until room returns or the bytes are discarded.
+
+**Unit (red today):** `K547_RED=1 python3 tests/test_fuse_lease_retention.py`: last close with unpublished bytes
+sends the CLOSE (rows on the server: 0). With a two-line throwaway hold it passed, the reopen included (not
+committed). Without the variable the test is unchanged and passes, `/usr/bin/python3` too.
+
+**Not proven:** that "unpublished" (dirty table or pinned dcache slot) covers a publication in flight from a
+background drain at RELEASE; publishers that are not the FUSE client. A mounted cell (close() failing with a
+member down, then recovery) and a refusal count of 0 over the suites are owed (NOTRUN, no host).
+
 ## Upgrade from 1.0 or 1.0.1
 
 A changes what apply accepts, so members of different builds would diverge. No mixed builds and no kept stores:
