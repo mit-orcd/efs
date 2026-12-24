@@ -746,6 +746,7 @@ python3 tests/test_k545_image_refused.py	30	1	fast suite, 30 s ceiling	test	serv
 python3 tests/test_k546_undecided_waits.py	30	1	fast suite, 30 s ceiling	test	server/reclaim	What recovery cannot decide is listed, not dropped and not waited for in place
 python3 tests/test_k546_row_serve.py	30	1	fast suite, 30 s ceiling	test	server/raft-host	A member answers absent only after its own ReadIndex, and a lost reply is no answer
 python3 tests/test_k546_hidden_row.py	30	1	fast suite, 30 s ceiling	test	server/raft-host	One store lacking an inode row does not make a live file dead
+python3 tests/test_k546_hidden_store.py	60	1	fast suite, 60 s ceiling (links libefs.a)	test	server/raft-host	A row hidden in one member's real store does not get the file's fragments deleted
 python3 tests/test_k546_segment_absent.py	30	1	fast suite, 30 s ceiling	test	server/raft-host	One store lacking a pack object does not make its segment dead
 python3 tests/test_raft_read_probe.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.read_index	Actual bounded sender read probe
 python3 tests/test_raft_read_admission.py	30	1	fast suite, 30 s ceiling	test	server/raft_host.read_index	Concurrent lock-free admissions select only rounds whose probes follow arrival
