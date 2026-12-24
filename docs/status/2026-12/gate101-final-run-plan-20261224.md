@@ -197,6 +197,10 @@ Before any part starts: every branch or sha a row of `part7-rows.tsv` names is i
   printed count (or `Mount.close()` failing on a kill, branch `claude/k398-mount-close`) is on the after-the-cut list
   (the tech lead).
 
+After the cut, also: part 9's run directory keeps no `run.sh` or invocation line, only `log.txt` and `result.txt`.
+`log.txt`'s first line names the mount and member hosts, so a hand-given `TAKEOVER_MOUNT` or `TAKEOVER_MEMBERS` shows
+there; other hand-given settings, `TAKEOVER_SLOT` among them, do not show in that line.
+
 ## Notes
 
 - **A.** `k106_accept_starved` (parts 2 and 3): a red counts as known only when the judge names its K538 end; any other
