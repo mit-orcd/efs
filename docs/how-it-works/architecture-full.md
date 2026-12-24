@@ -1993,6 +1993,24 @@ repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
 
+### D210 (Dec 24, 2026): the final gate run is without parts 10b and 10c
+
+The user: "Yes, drop gate parts 10b and 10c". The 1.0.1 final run has no part 10b (the project's own runs) and no part 10c
+(the six- and nine-member suites); no trial of either is owed. The release is gated with three members, and its notes say so.
+
+### D209 (Dec 24, 2026): K507 goes to 1.2, with a warning in the 1.0.1 notes
+
+The user: "Yes, leave K507 for 1.2 with a warning in 1.0.1's notes". The [K507](../status/k/K507.md) fix stays out of 1.0.1; its notes
+get a line: a server with a damaged metadata block may stop, again at every start, or go on and differ from the others; stop
+that server.
+
+### D208 (Dec 24, 2026): the K543 repair enters 1.0.1
+
+The user: "Yes, into 1.0.1", to the question whether the [K543](../status/k/K543.md) repair enters the frozen release once its last two
+tests pass. They passed; the repair is merged at 6e0485a101bd. It prevents new damage and heals nothing already damaged. The
+startup line for damaged stores is a separate question. No K543 warning is added to the 1.0 notes afterwards (the user's word,
+relayed by the reviewer, Dec 24); what an operator must know goes into the 1.0.1 notes entry.
+
 ### D207 (Dec 24, 2026): K531 and K527 stay out of 1.0.1
 
 The user: "Yes, leave both out", to the question whether the [K531](../status/k/K531.md) and [K527](../status/k/K527.md) repairs stay out of 1.0.1 and
