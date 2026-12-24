@@ -13,6 +13,8 @@ fstor007.
 | part 6b has no result at today's scripts: `e8898b7b5c/p6b/115007`, fcstor006, running | its `RESULT` line |
 | 7c and part 5 at the head | 7c at `177b41f64a` has a result (below); part 5 at `177b41f64a` is running |
 | part 9 has no whole trial of a landed script (its 05:59 pass was built from the unmerged `ea3e51233f`) | a whole trial of the repair `claude/gate101-p9-build-id` (`9b303916ce`, running), then its landing |
+| 7b, 7d, 7f: their trials do not stand at their own heads (`p7_judge.py` changed, table below) | a whole trial of each, ordered from the part-7 session |
+| 1b, 1c, 8b, 10a: whole trial owed (table below) | each whole with its own script, after part 1's result |
 | the K475 print stall | the user's answer; a `src` change would move the head, and then 6a to 6e, 7c, 4 and 5 run once more |
 
 ## Newest whole trial per part
@@ -130,7 +132,7 @@ also `GATE_SLOT=NN` (a data slot the run may use, never `m1` or `m2`). Hold: `al
 | 1c | `p1c.sh H` | fstor007 (ptrace, RDMA) | shared, both | the tests' own | 72 (35) |
 | 2 | `p2.sh H` | ASan: not node9900 or 9901 | shared, TCP | the tests' own | 77 (30), note F |
 | 3 | `p3.sh H` | x86 ORCD; default node9900 | shared, TCP | the tests' own | 83 (24), note F |
-| 4 | `p4.sh H node9901` | node9901 (below); a mount host with no other efsd or make of ours | **alone**, TCP | 18900, 18940 up, soak 19820 up; never beside 5 | 103 (4) |
+| 4 | `p4.sh H` | fcstor003 (below); a mount host with no other efsd or make of ours | **alone**, TCP | 18900, 18940 up, soak 19820 up | 97 (10) |
 | 5 | `p5.sh H` | RDMA hardware and as part 4; default node9901; fcstor has `mlx5_2`, untried | **alone**, RDMA (three steps TCP) | as part 4 | 103 (4) |
 | 6a | `p6a.sh H fcstor004` | an fcstor host only (note F); default fcstor005 | shared, TCP | the SIT harness's | 101 (6) |
 | 6b | `p6b.sh H fcstor006` | an fcstor host only (note F); default fcstor004 | shared, TCP | the test's own | 105 (2) |
@@ -148,11 +150,9 @@ also `GATE_SLOT=NN` (a data slot the run may use, never `m1` or `m2`). Hold: `al
 | 9 | `TAKEOVER_MOUNT=fcstor005 p9.sh H` | mount fcstor005 (proven) + three server hosts | shared, RDMA | 18620-18629 | not computed |
 | 10a | `p10a.sh H fcstor004` | a mount host; default fcstor006 | shared, TCP | 19600, 19650; not beside 6e | 75 (32) |
 
-**Part 4's host: node9901**, not the script's default fcstor003. Its only whole pass is there (`p4/100153`), and the final
-run is not the place for a host's first run; the 4-byte margin is certain, because the names have fixed lengths and the
-k269 path a node9901 run recorded is the computed one. The price: 4 and 5 are both `alone` on node9901 and run one
-after the other (about 80 minutes each). fcstor003 (margin 10) would let them run side by side after a whole trial of
-part 4 there.
+**Part 4's host: fcstor003**, the script's default, on the tech lead's ruling: a whole trial there is ordered, and on its
+pass the final run uses it, with the wider socket margin (10 against node9901's 4) and part 4 beside part 5 instead of
+after it. Its only whole pass so far is on node9901 (`p4/100153`).
 
 Before any part starts: every branch or sha a row of `part7-rows.tsv` names is in `H`. After the last part:
 `scripts/evidence/gate101/compare-builds.sh` over every part's host, then release the holds.
