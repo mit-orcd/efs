@@ -191,6 +191,7 @@ The idle samples add as long again to the line (about 28 minutes).
 ### K508: efs4, its own line (p7e), from the Mac. Needs the VM efs4
 
 `scripts/evidence/gate101/p7e.sh COMMIT` (also `p7.sh e`). efs4 not free or not up is a refused hold: nothing starts.
+`p7e.sh` has no dry path (`GATE_DRY` is not read), and it does not go through `gate_main`.
 The `k508` line of `part7-rows.tsv` runs `scripts/evidence/gate101/k508_blocks.py`: each form (`K508_ROOM=stop`, then `delete`) in blocks of 10
 tries until its state was reached at least once, at most 60 tries a form. A wrong file fails at once; a form at the cap is
 NOTRUN and goes to the tech lead. Tries, reached and wrong are printed per form. 4 GiB must be free on `/data1` and on

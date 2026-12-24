@@ -29,6 +29,8 @@
 
 GATE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 GATE_ROOT="${GATE_ROOT:-$(cd "$GATE_DIR/../../.." && pwd)}"
+# what the caller set of the booking and sending scripts: a release run refuses these (gate_main)
+GATE_OVERRIDDEN="${GATE_COORD:+ GATE_COORD}${GATE_CHECKOUT:+ GATE_CHECKOUT}${GATE_SEND:+ GATE_SEND}"
 # the coordinator scripts live in the main checkout (.claude/ is not tracked): found from the common git directory
 GATE_COORD="${GATE_COORD:-$(cd "$(git -C "$GATE_ROOT" rev-parse --git-common-dir)/.." && pwd)/.claude/coord-scripts}"
 GATE_ORCD="${GATE_ORCD:-$GATE_COORD/orcd}"
@@ -118,6 +120,7 @@ gate_main() {
     local TAG=" TRIAL, rows not checked"
     if [ -n "${GATE_RELEASE:-}" ]; then
         [ "$GATE_TRACKER" = http://127.0.0.1:8765 ] || gate_fail "GATE_TRACKER is $GATE_TRACKER: a release run books its hosts at the tracker only"
+        [ -z "$GATE_OVERRIDDEN" ] || [ -n "${GATE_DRY:-}" ] || gate_fail "set by the caller:$GATE_OVERRIDDEN: a release run books and sends by the coordinator's scripts only (GATE_DRY to try it)"
         local rel; rel=$(git -C "$GATE_ROOT" rev-parse --verify "$GATE_RELEASE^{commit}" 2>/dev/null) || gate_fail "no release commit $GATE_RELEASE"
         [ "$rel" = "$full" ] || gate_fail "COMMIT $full is not GATE_RELEASE $rel; no part started"
         # before any part starts: every row of part7-rows.tsv must name heads on the release head
