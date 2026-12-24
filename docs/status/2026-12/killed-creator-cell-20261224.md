@@ -122,6 +122,8 @@ doing: the driver starts every call at its second, and the mount log shows the q
 
 ## Reading against P25
 
+- The K510 red-first draft (`tests/test_setattr_stale_red.py`, on the two page branches before they landed, not on devel) asserted what the inner `efs_client_rpc_setattr` returns after one send (`STALE` for an exclusive holder and for a pending mirror). That is the layer below the resend loop, not an outcome a caller gets, so the test is dropped; no `STALE` reached a caller in any arm here.
+
 - P25 names `stat()`, `open()` and `unlink()` (EIO after 30 s on every try, until fenced). This arm adds `chmod()`,
   `chown()` and `utimensat()`, and `truncate()` (P39). They fail the same way. Every call here was EIO; none was BUSY,
   STALE or success.
@@ -153,7 +155,7 @@ doing: the driver starts every call at its second, and the mount log shows the q
 
 ## Reproduce
 
-On a mount host (not under another gate's load), from the tree at commit `cd37b58e79e2`:
+On fcstor003 to fcstor006 only (the script's work directory is fixed at `/tmp/efs/runs/<run>`), not under another gate's load, from the tree at commit `cd37b58e79e2`:
 
 ```bash
 EFS_STORE_ROOT=/data1/NN/<run>/store TMPDIR=/tmp/efs/mounts/<run> EFS_EVIDENCE_PORTS=21000-21999 \
