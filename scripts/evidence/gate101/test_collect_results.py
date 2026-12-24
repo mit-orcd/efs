@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Test of collect_results.py on made-up part directories: passed, NOTRUN, failed, trial, and a cut-off result (must be failed)."""
-import os, sys, tempfile
+import contextlib, io, os, sys, tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import collect_results as c
 
@@ -11,6 +11,105 @@ def mk(root, name, log, result):
     if result is not None:
         open(os.path.join(d, 'result.txt'), 'w').write(result)
     return d
+
+C = 'abc123def456'
+
+def part(root, name, status, rc, log='', files={}, commit=C):
+    """A run directory with the RESULT line common.sh writes."""
+    d = mk(root, f'{name}-{len(os.listdir(root))}', f'gate101 {name} tests commit {commit} (10:00) host h store /s\n' + log,
+           f'RESULT {name} {commit} {status} (rc {rc}, 10:31) log /home/x/{name}\n')
+    for f, text in files.items():
+        open(os.path.join(d, f), 'w').write(text)
+    return c.collect_one(d)
+
+def real_lines(root):
+    assert c.PARTS[:3] == ['p1', 'p1b', 'p1c'] and {'p6a', 'p6e', 'p7a', 'p7e', 'p10c'} <= set(c.PARTS)
+    for name in c.PARTS:
+        for status, rc, want in (('passed', 0, 'passed'), ('passed TRIAL, rows not checked', 0, 'passed'),
+                                 ('failed', 1, 'failed'), ('NOTRUN lines NOTRUN: see log.txt', 3, 'NOTRUN')):
+            r = part(root, name, status, rc)
+            assert (r['part'], r['status']) == (name, want), (name, status, r)
+        cut = c.collect_one(mk(root, f'{name}-cut', '', f'RESULT {name} {C} passed (rc 0, 10:'))
+        assert cut['status'] == 'failed', cut
+        # a line with no "(rc N" (compat101's and takeover.sh's old form) is never a pass
+        old = c.collect_one(mk(root, f'{name}-old', '', f'RESULT {name} {C} passed (10:31) log /x\n'))
+        assert old['status'] == 'failed', old
+    r = part(root, 'p3', 'passed allowed: tsan_tsd_destructor NOTRUN (gcc 11.5 does not show the case)', 0)
+    assert r['status'] == 'passed', r
+    r = part(root, 'p7e', 'NOTRUN needs the VM, asked of Mike (K508)', 3)
+    assert r['status'] == 'NOTRUN', r
+    for letter in 'abcde':   # one part 7 letter missing
+        rows = [part(root, 'p7' + x, 'passed', 0) for x in 'abcde' if x != letter]
+        gone = [x['part'] for x in c.with_missing(rows, c.PARTS) if x['part'].startswith('p7') and x['status'] == 'failed']
+        assert gone == ['p7' + letter], (letter, gone)
+    assert [x['part'] for x in c.with_missing([part(root, 'p1', 'passed', 0)], c.PARTS) if x['part'] == 'p1b'] == ['p1b']
+
+    # part 1's NOTRUN cover
+    one, two, lst = 'python3 tests/test_one.py --arm', 'python3 tests/test_two.py', 'python3 tests/test_cluster_stop.py'
+    assert 'tests/test_cluster_stop.py' in c.listed(), c.listed()
+    def judge(cmds, status, b=None, cc=None, count=None, bc=C):
+        log = ''.join(f'COUNT p1-notrun: {x}\n' for x in cmds)
+        rows = [part(root, 'p1', status.format(len(cmds) if count is None else count), 0, log)]
+        if b:
+            rows.append(part(root, 'p1b', 'passed', 0, files={'p1b-lines.txt': b}, commit=bc))
+        if cc:
+            rows.append(part(root, 'p1c', 'passed', 0, files={'p1c-summary.txt': cc}))
+        return c.cover(rows)[0]
+    form = 'passed, {} NOTRUN to be covered'
+    k388 = 'passed, 900 passed, 1 known red K388, {} NOTRUN to be covered'
+    bl = 'PASS 07 fault python3 tests/test_one.py --arm (exit 0, 3 s)\n'
+    cl = 'plain-0 PASS python3 tests/test_two.py | \n'
+    for f in (form, k388):
+        r = judge([one, two, lst], f, b=bl, cc=cl)
+        assert r['status'] == 'passed' and 'all 3 covered' in r['why'], r
+    assert judge([two], form, cc=cl)['status'] == 'passed'          # covered by p1c
+    assert judge([lst], form)['status'] == 'passed'                 # on the committed list
+    r = judge([one, two], form, cc=cl)                              # covered nowhere
+    assert r['status'] == 'failed' and 'test_one' in r['why'] and 'test_two' not in r['why'], r
+    assert judge([two], form, b=bl)['status'] == 'failed'           # p1c missing
+    run = lambda i, s: f'k136-{i} {s} python3 tests/test_k136_removed_parent.py | \n'
+    k = ['python3 tests/test_k136_removed_parent.py']
+    assert judge(k, form, cc=run(1, 'PASS') + run(2, 'NOTRUN') + run(3, 'PASS') + run(4, 'PASS'))['status'] == 'passed'
+    assert judge(k, form, cc=run(1, 'PASS') + run(2, 'NOTRUN') + run(3, 'PASS'))['status'] == 'failed'
+    assert judge([two], form, cc=cl.replace('PASS', 'NOTRUN'))['status'] == 'failed'
+    assert judge([one], form, b=bl, bc='0' * 12)['status'] == 'failed'   # p1b of another commit
+    assert judge([two], form, cc=cl, count=2)['status'] == 'failed'      # a line short
+    assert judge([two], 'passed', cc=cl)['status'] == 'failed'      # a plain "passed" beside NOTRUN lines disagrees
+    r = judge([], k388)
+    assert r['status'] == 'passed' and 'K388' in r['why'], r
+    # the whole command: another arm of the same test file covers nothing
+    arm = 'plain-0 PASS python3 tests/test_two.py --recovery | \n'
+    assert judge(['python3 tests/test_two.py --concurrent'], form, cc=arm)['status'] == 'failed'
+    assert judge(['python3 tests/test_cluster_stop.py --other'], form)['status'] == 'failed'
+    assert judge(['EFS_X=1 /usr/bin/python3 tests/test_two.py'], form, cc=cl)['status'] == 'passed'
+    gate_rules(root)
+
+def whole(root, **change):
+    """Every part passed at one commit, except those named: part=(status, commit). -> main()'s exit code and text."""
+    d = os.path.join(root, f'whole{len(os.listdir(root))}'); os.makedirs(d)
+    args = [part(d, p, *((change[p][0], 0) if p in change else ('passed', 0)), commit=change.get(p, (0, C))[1])['dir']
+            for p in c.PARTS]
+    return args
+
+def main_of(args):
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        rc = c.main(args)
+    return rc, out.getvalue()
+
+def gate_rules(root):
+    assert main_of(whole(root))[0] == 0
+    trial = whole(root, p3=('passed TRIAL, rows not checked', C))
+    rc, out = main_of(trial)
+    assert rc == 1 and 'trial, not a gate run' in out, out
+    rc, out = main_of(['--trial'] + trial)
+    assert rc == 0 and out.startswith('TRIAL collection'), out
+    old = '0' * 12
+    mixed = whole(root, p2=('passed', old))
+    rc, out = main_of(mixed)
+    assert rc == 1 and f'{old}: p2' in out, out
+    rc, out = main_of(['--carried', f'p2={old},{C}'] + mixed)
+    assert rc == 0 and f'carried: p2 ran on {old}' in out, out
 
 def run():
     root = tempfile.mkdtemp(prefix='collect-')
@@ -41,10 +140,10 @@ def run():
     t = c.table(rows)
     assert t.count('\n') == len(rows) + 1, t
     assert c.main([]) == 2
-    full = c.with_missing([got['ok']], ['p1', 'p9'])
-    miss = [r for r in full if r['part'] == 'p9']
-    assert miss and miss[0]['status'] == 'failed' and miss[0]['why'] == 'no result for this part', full
+    miss = [r for r in c.with_missing([got['ok']], ['p1', 'p9']) if r['part'] == 'p9']
+    assert miss and miss[0]['status'] == 'failed' and miss[0]['why'] == 'no result for this part', miss
     assert c.group_status([got['ok']]) == {'p1': 'passed'}
+    real_lines(root)
     print('SELF-CHECK PASS: passed, NOTRUN, failed, trial, and three cut-off or missing results (read as failed)')
     return 0
 

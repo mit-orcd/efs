@@ -1,17 +1,27 @@
 #!/usr/bin/env python3
 """Collect the gate's part results into one table.
 
-usage: collect_results.py DIR [DIR ...]   (each DIR is a part's run directory: result.txt and log.txt)
+usage: collect_results.py [--trial] [--carried PART=OLD,NEW ...] DIR [DIR ...]
+       (each DIR is a part's run directory: result.txt and log.txt)
        collect_results.py --self-check    (runs the test on made-up files)
 
 A part passes only if result.txt has a RESULT line with status "passed" and "(rc 0" in it.
 A missing, cut-off or unreadable result.txt is "failed (incomplete)": a cut-off file never reads as passed.
 Output: one table row per part, columns part, commit, host, status, rc, trial, minutes, counts, ignored, notrun.
+Part 1's "passed, ... M NOTRUN to be covered" is passed only when each of its M "COUNT p1-notrun:" commands passes in
+p1b or p1c at the same commit, or stands on the NOTRUN list of docs/how-it-works/release-gate-101.md.
+A part's TRIAL row fails unless --trial is given. All rows must carry one commit; a part carried over from another
+commit (src, include and tests the same) is named with --carried, and printed.
 Exit 0 only when every part passed; 1 otherwise.
 """
-import os, re, sys, tempfile
+import argparse, os, re, sys, tempfile
 
-RESULT_RE = re.compile(r'^RESULT (\S+) (\S+) (passed|failed|NOTRUN)(?: (.*))?$')
+# every part is expected by its own name: a missing one reads as failed. A split part is one more name here.
+PARTS = 'p1 p1b p1c p2 p3 p4 p5 p6a p6b p6c p6d p6e p7a p7b p7c p7d p7e p8 p8b p9 p10a p10b p10c'.split()
+GATE_PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../../docs/how-it-works/release-gate-101.md')
+TOCOVER_RE = re.compile(r'^(?:.*?, )?(\d+) NOTRUN to be covered')
+
+RESULT_RE = re.compile(r'^RESULT (\S+) (\S+) (passed|failed|NOTRUN),?(?: (.*))?$')
 RC_RE = re.compile(r' \(rc (\d+), (\d\d):(\d\d)\)(?: log \S+)?$')
 HEADER_RE = re.compile(r'\bhost (\S+)\b.*?\((\d\d):(\d\d)\)|\((\d\d):(\d\d)\).*?\bhost (\S+)')
 START_RE = re.compile(r'\((\d\d):(\d\d)\)')
@@ -84,6 +94,10 @@ def collect_one(d):
         row['minutes'] = _minutes(start, (int(hh), int(mm)))
     if status == 'passed' and int(rc) == 0:
         row['status'] = 'passed'
+        tc = TOCOVER_RE.match(reason.strip())
+        if tc:   # not passed until cover() has found every one of the commands
+            row.update(status='failed', tocover=int(tc[1]), why=reason.strip())
+        row['uncovered'] = re.findall(r'^COUNT p1-notrun: (.+?)\s*$', log, re.M)
     elif status == 'NOTRUN' or int(rc) == 3:
         row['status'] = 'NOTRUN'
     else:
@@ -103,16 +117,67 @@ def table(rows):
             '; '.join(r['notrun']), r['why']]) + ' |')
     return '\n'.join(out)
 
-EXPECTED = ['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'p8', 'p8b', 'p9']   # ten parts; p6 is p6a..p6e
+def _key(cmd):
+    """The command with its arguments; only leading environment assignments and the interpreter's path may differ."""
+    return re.sub(r'^(?:env )?(?:[A-Za-z_]\w*=\S* )*(?:(?:\S*/)?python3?[\d.]* )?', '', cmd.strip())
+
+def listed(page=GATE_PAGE):
+    """Part 1's lines on the committed NOTRUN list."""
+    text = _read(page) or ''
+    body = text.split('## NOTRUN allowed', 1)[-1].split('\n## ', 1)[0] if '## NOTRUN allowed' in text else ''
+    return {_key(c) for c, part in re.findall(r'^\| `([^`]+)`[^|]*\| (\w+) \|', body, re.M) if part == '1'}
+
+def items(d):
+    """(status, command) of each item a part 1b or 1c run printed."""
+    out = []
+    for line in (_read(os.path.join(d, 'p1b-lines.txt')) or '').splitlines():
+        m = re.match(r'^(PASS|FAIL|NOTRUN) \d+ \S+ (.+?) \(', line)
+        if m:
+            out.append((m[1], m[2]))
+    k136 = []   # p1c runs it until three passes: one item, and a run that did not reach its state does not count
+    for line in (_read(os.path.join(d, 'p1c-summary.txt')) or '').splitlines():
+        m = re.match(r'^(\S+) (PASS|FAIL|NOTRUN) (.+?) \|', line)
+        if m and m[1].startswith('k136-'):
+            k136.append((m[2], m[3]))
+        elif m:
+            out.append((m[2], m[3]))
+    if k136:
+        s = [x for x, _ in k136]
+        out.append(('FAIL' if 'FAIL' in s else 'PASS' if s.count('PASS') >= 3 else 'NOTRUN', k136[0][1]))
+    return out
+
+def cover(rows, allowed=None):
+    """Turns part 1's "to be covered" into passed, or leaves it failed and names what is not covered."""
+    allowed = listed() if allowed is None else allowed
+    for r in rows:
+        cmds = r.pop('uncovered', [])
+        want = r.pop('tocover', None)
+        if r['part'] != 'p1' or (want is None and not cmds):
+            continue
+        if (want or 0) != len(cmds):
+            r.update(status='failed', why=f'RESULT says {want or 0} NOTRUN to cover, the log names {len(cmds)}')
+            continue
+        have = [i for o in rows if o['part'] in ('p1b', 'p1c') and o['commit'] == r['commit'] and o['rc'] is not None
+                for i in items(o['dir'])]
+        left = []
+        for cmd in cmds:
+            same = [s for s, c in have if _key(c) == _key(cmd)]
+            if _key(cmd) not in allowed and not (same and all(s == 'PASS' for s in same)):
+                left.append(cmd)
+        if left:
+            r.update(status='failed', why=f'{len(left)} of {len(cmds)} NOTRUN not covered: ' + '; '.join(left))
+        else:
+            r.update(status='passed', why=r['why'] + f'; all {len(cmds)} covered')
+    return rows
 
 def group_of(part):
-    """p6a -> p6; p8b stays p8b; p1 -> p1."""
-    m = re.match(r'^(p\d+)[a-e]$', part)
-    return m.group(1) if m and part not in ('p8b',) else part
+    """p6a -> p6, p10b -> p10; p1b, p1c and p8b are parts of their own."""
+    m = re.match(r'^(p6|p7|p10)[a-e]$', part)
+    return m[1] if m else part
 
 def with_missing(rows, expected):
     """A part with no result counts as failed: its row says so."""
-    seen = {group_of(r['part']) for r in rows if r['part'] != '?'}
+    seen = {r['part'] for r in rows if r['part'] != '?'}
     for name in expected:
         if name not in seen:
             rows.append(dict(dir='-', part=name, commit='?', host='?', status='failed', rc=None, trial=False,
@@ -127,15 +192,47 @@ def group_status(rows):
         out[g] = 'passed' if (out.get(g, 'passed') == 'passed' and r['status'] == 'passed') else 'failed'
     return out
 
+def gate_rules(rows, trial_ok, carried):
+    """What only a gate run may pass: no trial row, and one commit. carried: {part: (old, gate commit)}, named by hand."""
+    notes = []
+    for r in rows:
+        old, new = carried.get(r['part'], (None, None))
+        if r['commit'] == old:
+            notes.append(f"carried: {r['part']} ran on {old}, counted for {new}")
+            r['commit'] = new
+        if r['trial'] and r['status'] == 'passed' and not trial_ok:
+            r.update(status='failed', why='trial, not a gate run')
+    return notes
+
+def commits(rows):
+    got = {}
+    for r in rows:
+        if r['commit'] != '?':
+            got.setdefault(r['commit'], []).append(r['part'])
+    return got
+
 def main(argv):
     if argv == ['--self-check']:
         import test_collect_results
         return test_collect_results.run()
-    if not argv:
+    ap = argparse.ArgumentParser(add_help=False)
+    ap.add_argument('--trial', action='store_true')
+    ap.add_argument('--carried', action='append', default=[], metavar='PART=OLD,NEW')
+    ap.add_argument('dirs', nargs='*')
+    a = ap.parse_args(argv)
+    if not a.dirs:
         print(__doc__); return 2
-    rows = with_missing([collect_one(d) for d in argv], EXPECTED)
-    print(table(rows))
-    return 0 if all(v == 'passed' for v in group_status(rows).values()) else 1
+    carried = {part: tuple(v.split(',')) for part, v in (x.split('=', 1) for x in a.carried)}
+    rows = [collect_one(d) for d in a.dirs]
+    notes = gate_rules(rows, a.trial, carried)   # before cover(): it asks for p1b and p1c at part 1's commit
+    rows = with_missing(cover(rows), PARTS)
+    if a.trial:
+        print('TRIAL collection, not the gate')
+    print('\n'.join(notes + [table(rows)]))
+    got = commits(rows)
+    if len(got) > 1:
+        print('FAILED: parts at different commits: ' + '; '.join(f'{c}: {" ".join(p)}' for c, p in got.items()))
+    return 0 if len(got) == 1 and all(v == 'passed' for v in group_status(rows).values()) else 1
 
 if __name__ == '__main__':
     sys.exit(main(sys.argv[1:]))
