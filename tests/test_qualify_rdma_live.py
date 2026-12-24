@@ -6,6 +6,7 @@ a real HCA are NOTRUN here; see docs/status/2026-10/rdma-qualification-driver-20
 """
 import importlib.util
 import subprocess
+import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -94,6 +95,19 @@ for moved, idle, want in (
         (7531028, 22623, 'FAIL'), (1160492, 239939, 'FAIL'), (7357612, 11163, 'FAIL'),  # TCP mounts, RDMA members
         (451189252, 81037242, 'NOTRUN')):                                            # seven more transfers on the port
     assert K.judge(moved, idle) == want, (moved, idle, want)
+
+# a PASS record carries what FAIL and NOTRUN carry: bytes, the scaled idle sample and the seconds, for write and read
+with tempfile.TemporaryDirectory() as tmp:
+    (Path(tmp) / 'd').mkdir()
+    size, samples = K.ONE_HOST_SIZE, []
+    for _ in ('write', 'read'):
+        samples += [{'1': 0}, {'1': 1000}, {'1': 1000 + size}]  # idle start, idle end, transfer end
+    K.measure_port_data, K.time.sleep = lambda *a: samples.pop(0), lambda s: None
+    seen = K.one_host_transfer(None, tmp, tmp, 'd')
+assert set(seen) == {'write', 'read'} and not samples, (seen, samples)
+for v in seen.values():
+    assert set(v) == {'bytes', 'idle_bytes', 'seconds'} and v['bytes'] == size, v
+    assert abs(v['idle_bytes'] - 1000 * v['seconds'] / K.IDLE_SECONDS) <= 4, v  # scaled to the transfer's time
 
 for script in ('scripts/evidence/k14/k14_atomic_cluster.sh',):
     assert subprocess.run(['bash', '-n', str(root / script)]).returncode == 0, script
