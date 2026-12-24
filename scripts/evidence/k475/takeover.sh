@@ -157,7 +157,7 @@ $(cat "$ROOT/scripts/evidence/gate101/gate_hooks.sh" | sed -n '/^gate_hooks() {/
 GATE_RELEASE='${GATE_RELEASE:-}'
 C=$C12
 if [ "\$MEMBER" = 1 ]; then gate_hooks faults "\$BIN/efsd" || exit 8; else gate_hooks plain "\$BIN/efs-fuse" || exit 8; fi
-cd "\$BIN" && ./efsd --version | grep -F \$C && ./efs-fuse --version | grep -F \$C
+cd "\$BIN" && ./efsd --version | grep "^efsd \$C " && ./efs-fuse --version | grep "^efs-fuse \$C "
 BODY
 done
 
