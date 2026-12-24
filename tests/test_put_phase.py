@@ -114,7 +114,7 @@ def flow_source():
     namespace = {'__file__': str(ROOT/'tests/test_put_retry_budget.py')}
     original = (ROOT/'tests/test_put_retry_budget.py').read_text()
     exec(compile(original[:original.index('# Moved from the retired')], str(ROOT/'tests/test_put_retry_budget.py'), 'exec'), namespace)
-    code = namespace['code'].split('int main(void){', 1)[0]
+    code = namespace['code'].split('int main(', 1)[0]
     def swap(old, new):  # a stub that moved must fail here, not drop its event
         nonlocal code
         assert old in code, old
@@ -129,7 +129,7 @@ static int virtual_sleep(unsigned us){event(80);virtual_ns+=(uint64_t)us*1000;re
 uint64_t efs_put_phase_test_clock(int *ok){clock_calls++;*ok=1;return virtual_ns;}
 ''')
     # progress.c, report_clock_ms and the owner's usleep all use the virtual clock
-    swap('static uint64_t stepped;\n', '')
+    swap('static int k387(', '__attribute__((unused)) static int k387(')  # only the retry cases call it
     swap('if(stepped)stepped+=attempt_ms;', '')
     swap('sibling,attempt_ms;', 'sibling;')
     swap('uint64_t efs_wait_now_ms(void){struct timespec t;if(stepped)return stepped;'

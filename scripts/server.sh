@@ -5,12 +5,14 @@ usage() {
     cat <<EOF
 Usage:
   $0 [--perf] <addr:port> <path[,path...][:quota]> [join-addr:port|join] [extra-efsd-args...]
+  $0 init <addr:port> <path[,path...][:quota]> [extra-efsd-args...]
   $0 stop <path[:quota]|path[,path...]|addr:port>
 
+  init:   once per cluster, on the first node's empty storage (efsd --init-cluster).
+          start never does this: empty storage there may be a drive that did not mount.
   start:  bind addr:port; one storage path or comma-separated 1..24 paths
           (optional :quota after the path list). Without a join target the
-          node creates a new cluster in fresh storage (efsd ADDR:PORT
-          STORAGE) or restarts; with join-addr:port it joins through that
+          storage must already name a member (after init, or a restart); with join-addr:port it joins through that
           member, with the word "join" through discovery on the local
           subnet (efsd --join [SEED] --listen ADDR:PORT STORAGE). Node ids
           come from the cluster.
@@ -167,6 +169,16 @@ if [ "$1" = "stop" ]; then
     exit "$stop_rc"
 fi
 
+if [ "$1" = "init" ]; then
+    shift
+    [ $# -ge 2 ] || usage
+    ADDR_PORT=$1
+    STORAGE=$2
+    shift 2
+    [[ "$STORAGE" =~ ^(.*):([0-9]+([TtGgMmKk][Ii]?[Bb]?)?)$ ]] && STORAGE=${BASH_REMATCH[1]}
+    exec ./efsd --init-cluster "$ADDR_PORT" "$STORAGE" "$@"
+fi
+
 if [ $# -lt 2 ]; then
     usage
 fi
@@ -201,6 +213,12 @@ QUOTA=""
 if [[ "$PATH_QUOTA" =~ ^(.*):([0-9]+([TtGgMmKk][Ii]?[Bb]?)?)$ ]]; then
     STORAGE=${BASH_REMATCH[1]}
     QUOTA=${BASH_REMATCH[2]}
+fi
+
+# K498: a store that names no member is left untouched (log/ or a pid file there would make a later
+# `init` refuse it): efsd says why in the foreground. Not with --meta-storage, where the identity is elsewhere.
+if [ -z "$JOIN" ] && [ ! -e "${STORAGE%%,*}/mdraft/identity.bin" ] && [[ " ${EXTRA_ARGS[*]} " != *" --meta-storage "* ]]; then
+    exec ./efsd "$ADDR_PORT" "$STORAGE" "${EXTRA_ARGS[@]}"
 fi
 
 # Create every local root; PID/log live under the first path.
@@ -246,7 +264,8 @@ LOG_MARK=$(wc -l < "$LOG_FILE" 2>/dev/null || echo 0)
 "${ARGS[@]}" >> "$LOG_FILE" 2>&1 &
 NEW_PID=$!
 echo "$NEW_PID" > "$PID_FILE"
-python3 ./scripts/server_processes.py record "$PID_FILE" "$FIRST_STORAGE"
+python3 ./scripts/server_processes.py record "$PID_FILE" "$FIRST_STORAGE" || {
+    echo "ERROR: efsd did not stay up. Last log lines:"; tail -n 20 "$LOG_FILE"; exit 1; }
 
 echo "efsd started (PID $NEW_PID); logs: $LOG_FILE"
 echo "Stop with: $0 stop $FIRST_STORAGE   # or: $0 stop $ADDR_PORT"

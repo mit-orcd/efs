@@ -15,6 +15,7 @@ code = r'''
 #include "efs/protocol.h"
 #include "efs/kv_key.h"
 #include "efs/raft.h"
+#define rpc_paced_conn(s,t,k,n,p) ((void)(t),(void)(p),(k)?raft_voter_conn_skip((s),(n),(k)):rpc_owner_conn_shard((s),(n))) /* K387: the pacing is test_k387_oneshot.py's */
 #include <assert.h>
 #include <stdlib.h>
 #include <string.h>

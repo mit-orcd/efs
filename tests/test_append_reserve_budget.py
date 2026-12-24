@@ -140,6 +140,7 @@ static uint64_t stats_now_ms(void) {return now;}
 static uint64_t efs_client_rpc_deadline_ms(void) {return deadline;}
 static int efs_client_rpc_past_deadline(void) {return deadline && now>=deadline;}
 static int cancelled,cancel_in_rpc;
+#undef efs_wait_cancelled /* k171_wait_stubs.h has a no-kill macro; this harness has its own */
 static __attribute__((unused)) int efs_wait_cancelled(void) {return cancelled;}
 static void usleep(unsigned micros) {
  NO_UNSENT_IDENTITY;

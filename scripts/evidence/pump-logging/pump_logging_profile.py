@@ -54,6 +54,8 @@ class SinkCluster(k.Cluster):
         k.store_root()
         store = self.dir / ('n%d' % i)
         store.mkdir()
+        if join is None:
+            self.init_cluster(i, store, ())
         argv = [str(k.EFSD)]
         argv += [self.ep(i), str(store)] if join is None else [
             '--join', self.ep(join), '--listen', self.ep(i), str(store)]

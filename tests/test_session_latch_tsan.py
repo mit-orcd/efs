@@ -88,6 +88,9 @@ uint64_t efs_client_rpc_deadline_ms(void) { return rpc_deadline; }
 void efs_client_rpc_set_deadline_ms(uint64_t m) { rpc_deadline = m; }
 /* efs_client_session_end also prints the degraded totals (degraded_reason.c, devel 828344273); the stub prints nothing. */
 void efs_degraded_totals_report(FILE *f) { (void)f; }
+/* K465: and the count of requests that outlasted a budget (progress.c). */
+#define EFS_WAIT_B_MS 30000
+static uint64_t efs_request_long_count(void) { return 0; }
 static char g_session_end_reason[192];
 #define EFS_CLIENT_REVOKE_PARALLEL 16u
 ''' + latch + '\n' + noted + '\n' + endfn + r'''

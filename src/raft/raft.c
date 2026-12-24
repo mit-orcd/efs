@@ -55,9 +55,16 @@ struct efs_raft {
     uint64_t ae_inflight_tick[EFS_RAFT_MAX_PEERS];
     uint64_t ae_inflight_commit[EFS_RAFT_MAX_PEERS];
     uint64_t ae_inflight_end[EFS_RAFT_MAX_PEERS]; /* last index that batch carried */
-    uint64_t peer_ack_tick[EFS_RAFT_MAX_PEERS]; /* transfer liveness only */
+    /* Tick of a peer's last append reply in this term (0: none). Readers: efs_raft_transfer() and
+     * efs_raft_read_starved() behind peer_ack_bits, and ack_age (the host's silent-voter log, raft status, the
+     * packer's quiet voters and host_peer_silent()). */
+    uint64_t peer_ack_tick[EFS_RAFT_MAX_PEERS];
+    /* K475: the peer's last image reply repeated its offset: it is importing, or still importing an earlier one */
+    uint8_t snap_importing[EFS_RAFT_MAX_PEERS];
     uint64_t peer_heard_tick[EFS_RAFT_MAX_PEERS]; /* any current-term reply: check-quorum only (K399) */
     uint64_t lead_tick; /* ticks when this replica last became leader */
+    /* K475, leader: the tick a peer lacking entries last advanced or fell behind (0: lacks none), and where it was */
+    uint64_t peer_lag_tick[EFS_RAFT_MAX_PEERS], peer_lag_match[EFS_RAFT_MAX_PEERS];
     unsigned peer_ack_bits;
     uint64_t ticks; /* efs_raft_tick count, for ae_inflight aging */
     uint64_t peer_boot[EFS_RAFT_MAX_PEERS];
@@ -832,6 +839,7 @@ static int send_snap(struct efs_raft *r, int to)
         return rc;
     if (r->snap_peer_incl[to] != incl) {
         r->snap_off[to] = 0;
+        r->snap_importing[to] = 0;
         r->snap_peer_incl[to] = incl;
         r->snap_retry_tick[to] = 0;
     }
@@ -1393,6 +1401,9 @@ static int become_leader(struct efs_raft *r)
     r->read_index = 0;
     r->read_acks = 0;
     r->peer_ack_bits = 0;
+    /* K475: an age from an earlier term says nothing about this one */
+    memset(r->peer_ack_tick, 0, sizeof(r->peer_ack_tick));
+    memset(r->peer_lag_tick, 0, sizeof(r->peer_lag_tick));
     for (i = 0; i < EFS_RAFT_MAX_PEERS; i++)
         r->peer_heard_tick[i] = r->ticks; /* a new leader gets one full window */
     reset_election(r);
@@ -1409,6 +1420,7 @@ static int become_leader(struct efs_raft *r)
     memset(r->snap_pending, 0, sizeof(r->snap_pending));
     memset(r->snap_peer_incl, 0, sizeof(r->snap_peer_incl));
     memset(r->snap_off, 0, sizeof(r->snap_off));
+    memset(r->snap_importing, 0, sizeof(r->snap_importing));
     memset(r->snap_retry_tick, 0, sizeof(r->snap_retry_tick));
     memset(r->ae_inflight, 0, sizeof(r->ae_inflight));
     memset(r->ae_inflight_commit, 0, sizeof(r->ae_inflight_commit));
@@ -2483,6 +2495,7 @@ static int on_snap_rep(struct efs_raft *r, const struct efs_raft_msg *in)
                     (unsigned long long)in->match_index,
                     (unsigned long long)r->snap_idx);
         r->snap_off[in->from] = 0;
+        r->snap_importing[in->from] = 0;
         r->snap_retry_tick[in->from] = 0;
         if (r->snap_idx)
             r->next_index[in->from] = r->snap_idx;
@@ -2496,10 +2509,14 @@ static int on_snap_rep(struct efs_raft *r, const struct efs_raft_msg *in)
             uint32_t hb = r->heartbeat_ticks ? r->heartbeat_ticks : 1;
 
             r->snap_retry_tick[in->from] = r->ticks + hb;
+            /* bytes are not owed while it imports: each such reply is progress */
+            r->snap_importing[in->from] = 1;
+            r->peer_lag_tick[in->from] = r->ticks;
             return EFS_OK;
         }
         r->snap_retry_tick[in->from] = 0;
         r->snap_off[in->from] = in->prev_index;
+        r->snap_importing[in->from] = 0;
         rc = send_snap(r, in->from);
         if (rc == EFS_ERR_AGAIN)
             return EFS_OK;
@@ -2510,6 +2527,7 @@ static int on_snap_rep(struct efs_raft *r, const struct efs_raft_msg *in)
         in->match_index < r->snap_peer_incl[in->from])
         return EFS_OK;
     r->snap_pending[in->from] = 0;
+    r->snap_importing[in->from] = 0;
     if (in->match_index > r->match_index[in->from])
         r->match_index[in->from] = in->match_index;
     r->next_index[in->from] = r->match_index[in->from] + 1;
@@ -2675,6 +2693,16 @@ int efs_raft_tick(struct efs_raft *r)
         return EFS_ERR_IO;
     r->ticks++;
     if (r->role == EFS_RAFT_LEADER) {
+        for (int i = 0; i < EFS_RAFT_MAX_PEERS; i++) {
+            /* while an image is being sent, progress is its acknowledged offset, not match; no offset reaches bit 63 */
+            uint64_t at = r->snap_pending[i] ? r->snap_off[i] | 1ull << 63 : r->match_index[i];
+            if (i == r->id || (!r->snap_pending[i] && r->match_index[i] >= r->match_index[r->id])) {
+                r->peer_lag_tick[i] = 0;
+            } else if (!r->peer_lag_tick[i] || at != r->peer_lag_match[i]) {
+                r->peer_lag_tick[i] = r->ticks;
+                r->peer_lag_match[i] = at;
+            }
+        }
         /* Pressure or a committed backlog only: a leader whose sole lag
          * is its own uncommitted tail keeps leading to commit it. */
         if (!solo(r) && low_capacity(r)) {
@@ -2754,8 +2782,12 @@ int efs_raft_recv(struct efs_raft *r, const struct efs_raft_msg *msg)
     boot = msg->boot_id ? msg->boot_id : 1;
     if (r->peer_boot[msg->from] && boot < r->peer_boot[msg->from])
         return EFS_OK;
-    if (boot > r->peer_boot[msg->from])
+    if (boot > r->peer_boot[msg->from]) {
         r->peer_boot[msg->from] = boot;
+        /* K475: a restarted member has had no time to show progress. Not on any late reply: one that stores nothing
+         * may go longer than the bound between replies and must not start over each time. */
+        r->peer_lag_tick[msg->from] = r->ticks;
+    }
     switch (msg->type) {
     case EFS_RAFT_MSG_VOTE_REQ:
         return on_vote_req(r, msg);
@@ -3433,6 +3465,10 @@ int efs_raft_peer_progress(const struct efs_raft *r, int peer,
     out->reject_hint = r->peer_reject_hint[peer];
     out->busy = r->peer_busy[peer];
     out->busy_hold = r->peer_busy_until[peer] > r->ticks;
+    out->match_age = r->peer_lag_tick[peer] ? r->ticks - r->peer_lag_tick[peer] : UINT64_MAX;
+    /* K475: 2 while an image is being sent; 1 when only an image can bring it on (send_ae's own condition) */
+    out->image = r->snap_pending[peer] ? (r->snap_importing[peer] ? 3 : 2) :
+        r->role == EFS_RAFT_LEADER && peer != r->id && r->next_index[peer] < efs_raft_log_floor(r);
     return EFS_OK;
 }
 

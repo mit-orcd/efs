@@ -98,6 +98,14 @@ static void rpc_busy_answered(uint8_t type, const void *reply)
         efs_client_rpc_set_deadline_ms(rpc_tl_busy_end);
 }
 
+/* K465: the loop's own bound on the thread, taken off on every way out. It bounds what a scope does not: a connection
+ * checkout and the wait for a reply. Set only where the caller had no deadline, so taking it off restores it. */
+static void rpc_unbind_request_end(const int *bound)
+{
+    if (*bound)
+        efs_client_rpc_set_deadline_ms(0);
+}
+
 /* 1 for a directory mutation framed with its op-id suffix (I16). */
 static int rpc_identified(uint8_t type, uint32_t req_len)
 {
@@ -533,7 +541,11 @@ static int opid_begin(struct efs_opid_req *q)
      * identity that ends renews it; `deadline` then only paces the sleep. Without
      * a scope or a deadline: one second. */
     const int scoped = efs_wait_current() && efs_client_rpc_bounded();
-    if (!deadline)
+    /* K518: a call inside a FUSE request (LL_REQUEST) waits for room as the request does: the request's end, read
+     * again on each pass (so it has only the time left), renewed when an operation of this mount ends. Without a
+     * request, scope or deadline: one second, as before. A killed call ends at once. */
+    const int in_request = !scoped && efs_request_end_ms() != 0;
+    if (!deadline && !in_request)
         deadline = (uint64_t)started.tv_sec * 1000 + started.tv_nsec / 1000000 + 1000;
     struct efs_wait w __attribute__((cleanup(efs_wait_done)));
     efs_wait_begin(&w);
@@ -543,8 +555,14 @@ static int opid_begin(struct efs_opid_req *q)
         struct timespec now;
         clock_gettime(CLOCK_MONOTONIC, &now);
         uint64_t now_ms = (uint64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+        uint64_t limit = deadline;
+        if (in_request) {
+            uint64_t req = efs_request_end_ms();
+            if (req && (!limit || req < limit)) limit = req;
+        }
+        if (efs_wait_cancelled()) break; /* K518: a pending SIGKILL ends the call at once; an ordinary signal does not */
         if (scoped ? efs_wait_over(&w) :
-            now_ms >= deadline || efs_client_rpc_past_deadline()) break;
+            now_ms >= limit || efs_client_rpc_past_deadline()) break;
         pthread_mutex_lock(&opid_mu);
         int slot=opid_take_locked(q, __builtin_return_address(0));
         if(slot>=0) {
@@ -566,9 +584,11 @@ static int opid_begin(struct efs_opid_req *q)
          * the mutex needed by the finishing owner. */
         if (scoped && looked && g_client.opid_changes != seen)
             efs_wait_moved(&w, now_ms);
+        if (in_request && looked && g_client.opid_changes != seen)
+            efs_request_end_renew(); /* K518: an operation of this mount ended, the oldest one included */
         seen = g_client.opid_changes;
         looked = 1;
-        uint64_t wait_ms = deadline > now_ms ? deadline - now_ms : 50;
+        uint64_t wait_ms = limit > now_ms ? limit - now_ms : 50;
         if (wait_ms > 50) wait_ms = 50;
         struct timespec until;
         clock_gettime(CLOCK_MONOTONIC, &until);
@@ -983,6 +1003,33 @@ static struct efs_conn *rpc_hint_or_voter(uint32_t shard, efs_node_id_t *target,
 }
 
 static int rpc_writer_retry_pause(unsigned attempt);
+/* K387: a checkout gives NULL undialled for a member at its connection cap with no conn held, until a probe is
+ * answered. For the calls with no retry loop of their own: ask again with that loop's pause while a voter of the
+ * shard is in that state. Any other NULL is returned at once. `pauses` is one count for the whole call, 15 at
+ * most: a conn got and then lost does not start them again, with or without a deadline. */
+static struct efs_conn *rpc_paced_conn(uint32_t shard, efs_node_id_t *target,
+                                       efs_node_id_t skip, efs_node_id_t *nid,
+                                       unsigned *pauses)
+{
+    for (;;) {
+        struct efs_conn *conn = rpc_hint_or_voter(shard, target, skip, nid);
+        if (conn)
+            return conn;
+        int n = (int)__atomic_load_n(&g_client.node_count, __ATOMIC_ACQUIRE);
+        uint32_t voters = raft_group_voters(efs_raft_shard_group(shard), n);
+        int full = 0;
+        for (int rid = 0; rid < n && rid < EFS_RAFT_MAX_PEERS; rid++)
+            full |= (voters & (1u << rid)) && efs_client_node_full_unheld((efs_node_id_t)(rid + 1));
+        if (!full)
+            return NULL;
+        if (*target) { /* the hinted member gave none: walk the other voters at once */
+            skip = *target;
+            *target = 0;
+        } else if (*pauses >= 15 || rpc_writer_retry_pause((*pauses)++) != EFS_OK) {
+            return NULL;
+        }
+    }
+}
 /* A NOT_PRIMARY without a hint (a stopping member, an election): the next pick skips the refuser and
  * asks another voter at once, with no new wait. The existing backoff applies only after every voter of
  * the group has refused. Returns EFS_OK to go on, else the backoff's refusal. */
@@ -1266,6 +1313,25 @@ static int rpc_send_recv_shard_once(uint32_t shard, uint8_t type, const void *re
     int prof = rpc_prof_enabled();
     int saw_busy = 0;
     int deadline_bounded = efs_client_rpc_bounded();
+    /* K465: a metadata read of a caller with no end of its own gets a fixed one, one no-progress budget (D64) after it
+     * began. Nothing renews it: a read has no intermediate state, only its answer is progress. Declared before w, so
+     * the scope is left after the wait. */
+    struct efs_wait_scope own __attribute__((cleanup(efs_wait_scope_leave))) = {0};
+    const uint64_t request_end = deadline_bounded ? 0 : efs_request_end_ms();
+    const int own_end = !deadline_bounded && (request_end ||
+        type == EFS_MSG_INODE_LOOKUP || type == EFS_MSG_INODE_LOOKUP_PATH || type == EFS_MSG_INODE_GETATTR ||
+         type == EFS_MSG_INODE_READLINK ||
+         (type == EFS_MSG_XATTR && req_len >= sizeof(struct efs_msg_xattr) &&
+          (((const struct efs_msg_xattr *)req)->op == EFS_XATTR_GET ||
+           ((const struct efs_msg_xattr *)req)->op == EFS_XATTR_LIST)));
+    const int bound __attribute__((cleanup(rpc_unbind_request_end))) = request_end != 0;
+    if (own_end) {
+        efs_wait_scope_enter(&own, request_end ? request_end : efs_wait_now_ms() + EFS_WAIT_B_MS);
+        deadline_bounded = 1;
+    }
+    if (bound)
+        efs_client_rpc_set_deadline_ms(request_end);
+    int unheard = 0; /* the last attempt got no reply */
     struct efs_wait w __attribute__((cleanup(efs_wait_done)));
     efs_wait_begin(&w);
     int attempt = 0, tried = 0;
@@ -1334,6 +1400,7 @@ static int rpc_send_recv_shard_once(uint32_t shard, uint8_t type, const void *re
         int metric_send_rc = conn ? efs_conn_send_msg(conn, type, req, req_len) : -1;
         efs_metric_end(&send_metric);
         if (!conn || metric_send_rc != 0) {
+            unheard = 1;
             if (conn)
                 efs_client_conn_drop(nid, conn);
             if (read_route && nid && nid <= 64 &&
@@ -1387,6 +1454,7 @@ static int rpc_send_recv_shard_once(uint32_t shard, uint8_t type, const void *re
             char ident[64];
             free(payload);
             rpc_tl_lost++;
+            unheard = 1;
             efs_client_conn_drop(nid, conn);
             if (read_route && nid && nid <= 64)
                 failed_read_hints |= 1ull << (nid - 1);
@@ -1403,6 +1471,7 @@ static int rpc_send_recv_shard_once(uint32_t shard, uint8_t type, const void *re
             }
             return EFS_ERR_NET;
         }
+        unheard = 0;
         efs_client_conn_release(nid, conn);
         efs_client_node_note_ok(nid);
         if (efs_client_rpc_past_deadline()) {
@@ -1509,6 +1578,7 @@ static int rpc_send_recv_shard_once(uint32_t shard, uint8_t type, const void *re
                     type, t3 - t2);
         if (r->status != EFS_INODE_RPC_NOT_PRIMARY) {
             rpc_note_slow_ok(type, attempt, saw_busy, r->status, t_start);
+            efs_request_end_renew();
             return EFS_OK;
         }
         /* NOT_PRIMARY: retry on the server-reported primary. No hint (or
@@ -1550,6 +1620,9 @@ static int rpc_send_recv_shard_once(uint32_t shard, uint8_t type, const void *re
             continue;
         }
         hinted = 1;
+        /* As GETCHUNKS does: past the 16 attempts a hint is paused on too, two members naming each other (K421). */
+        if (deadline_bounded && attempt >= 15 && rpc_writer_retry_pause((unsigned)attempt) != EFS_OK)
+            goto exhausted;
         rpc_forget_leader(efs_raft_shard_group(shard), nid, r->primary_id);
         target = r->primary_id;
     }
@@ -1565,6 +1638,8 @@ exhausted:
                 last_status, (rpc_prof_now_us() - t_start) / 1000ull,
                 (unsigned long long)efs_client_rpc_deadline_ms(),
                 rpc_req_ident(type, req, req_len, ident, sizeof(ident)));
+        if (own_end) /* the codes the 16 attempts gave */
+            return unheard ? EFS_ERR_NET : saw_busy ? EFS_ERR_BUSY : EFS_ERR_NOT_PRIMARY;
         return saw_busy || expired || stalled ? EFS_ERR_BUSY : EFS_ERR_NOT_PRIMARY;
     }
 }
@@ -2414,6 +2489,7 @@ int efs_client_rpc_readdir_cur(efs_export_id_t export_id, efs_ino_t parent,
     uint32_t shard = efs_kv_inode_shard(parent);
     int rc;
     unsigned attempt = 0, refusals = 0, transports = 0; /* own counter: a dropped connection is not a refusal */
+    unsigned pauses = 0; /* K387: see rpc_paced_conn */
 retry:
     payload = NULL;
     plen = 0;
@@ -2433,8 +2509,8 @@ retry:
         strncpy(req.after_name, name_io, EFS_MAX_NAME - 1);
     int prof = rpc_prof_enabled();
     unsigned long long t0 = prof ? rpc_prof_now_us() : 0;
-    conn = (attempt || transports) ? raft_voter_conn_skip(shard, &nid, skip) :
-                     rpc_owner_conn_shard(shard, &nid);
+    efs_node_id_t none = 0; /* a read: any live voter, never a hint */
+    conn = rpc_paced_conn(shard, &none, skip, &nid, &pauses);
     unsigned long long t1 = prof ? rpc_prof_now_us() : 0;
     if (!conn)
         goto transport_retry;
@@ -2552,11 +2628,12 @@ int efs_client_rpc_writer_view(efs_ino_t ino, uint64_t gen, uint32_t ci,
     uint32_t shard = efs_kv_inode_shard(ino);
     efs_node_id_t target = 0, skip = 0;
     unsigned refusals = 0;
+    unsigned pauses = 0; /* K387: see rpc_paced_conn */
     for (unsigned attempt = 0; attempt < 8; ++attempt) {
         if (efs_client_rpc_past_deadline())
             return EFS_ERR_BUSY;
         efs_node_id_t nid;
-        struct efs_conn *conn = rpc_hint_or_voter(shard, &target, skip, &nid);
+        struct efs_conn *conn = rpc_paced_conn(shard, &target, skip, &nid, &pauses);
         if (!conn)
             return EFS_ERR_NET;
         if (efs_conn_send_msg(conn, EFS_MSG_INODE_WRITER_VIEW, &req, sizeof(req))) {
@@ -2627,6 +2704,12 @@ static int rpc_writer_retry_pause(unsigned attempt)
         if (remaining < (delay + 999u) / 1000u)
             delay = (unsigned)(remaining * 1000u);
     }
+    /* D64: a call with an end of its own (K465) and no thread deadline ends at it, not one pause later. */
+    uint64_t end = efs_wait_scope_end_ms(), at = end ? efs_wait_now_ms() : 0;
+    if (end && end <= at) /* the end is reached: no pause; the caller's own check ends the call */
+        return efs_client_rpc_past_deadline() ? EFS_ERR_BUSY : EFS_OK;
+    if (end && end - at < delay / 1000u)
+        delay = (unsigned)(end - at) * 1000u;
     usleep(delay);
     return efs_client_rpc_past_deadline() ? EFS_ERR_BUSY : EFS_OK;
 }
@@ -2816,6 +2899,21 @@ void efs_client_session_fence(int rc)
                 "mutations now fail EIO until re-mount\n",hex,g_client.opid_epoch,
                 efs_strerror(rc));
     }
+}
+
+static int other_cluster_seen;
+
+int efs_client_other_cluster(void)
+{
+    return __atomic_load_n(&other_cluster_seen,__ATOMIC_ACQUIRE);
+}
+
+void efs_client_cluster_replaced(uint32_t foreign, uint32_t members)
+{
+    if (!__atomic_exchange_n(&other_cluster_seen,1,__ATOMIC_ACQ_REL))
+        fprintf(stderr,"efs-client: %u of %u members answer as another cluster (the cluster was re-formatted). "
+                "Every call now fails EIO (.efs files still answer): unmount, then mount again.\n", foreign, members);
+    efs_client_session_fence(EFS_ERR_FENCED);
 }
 
 int efs_client_session_fenced(void)
@@ -3522,10 +3620,11 @@ int efs_client_rpc_publication(const struct efs_msg_publication *request, int qu
     uint32_t shard=efs_kv_lane_shard(req.rec.ino,req.rec.chunk_index%EFS_META_LANES);
     efs_node_id_t target=0,skip=0;
     unsigned refusals=0;
+    unsigned pauses = 0; /* K387: see rpc_paced_conn */
     for(unsigned attempt=0;attempt<8;attempt++) {
         if(efs_client_rpc_past_deadline())return EFS_ERR_BUSY;
         efs_node_id_t nid;
-        struct efs_conn *conn=rpc_hint_or_voter(shard,&target,skip,&nid);
+        struct efs_conn *conn=rpc_paced_conn(shard,&target,skip,&nid,&pauses);
         if(!conn)return EFS_ERR_NET;
         uint8_t msg=query_only==2?EFS_MSG_PUBLICATION_RETIRE:query_only?EFS_MSG_PUBLICATION_STATUS:EFS_MSG_PUBLICATION;
         if(efs_conn_send_msg(conn,msg,&req,sizeof(req))) {
@@ -3592,11 +3691,12 @@ int efs_client_rpc_lane_writer_view(efs_ino_t ino, uint64_t gen, uint32_t ci, ui
     uint32_t shard = efs_kv_lane_shard(ino, ci % 64u);
     efs_node_id_t target = 0, skip = 0;
     unsigned refusals = 0;
+    unsigned pauses = 0; /* K387: see rpc_paced_conn */
     for (unsigned attempt = 0; attempt < 8; ++attempt) {
         if (efs_client_rpc_past_deadline())
             return EFS_ERR_BUSY;
         efs_node_id_t nid;
-        struct efs_conn *conn = rpc_hint_or_voter(shard, &target, skip, &nid);
+        struct efs_conn *conn = rpc_paced_conn(shard, &target, skip, &nid, &pauses);
         if (!conn)
             return EFS_ERR_NET;
         if (efs_conn_send_msg(conn, EFS_MSG_LANE_WRITER_VIEW, &req, sizeof(req))) {
@@ -3662,11 +3762,12 @@ int efs_client_rpc_lane_bootstrap(efs_export_id_t export_id, efs_ino_t ino, uint
     uint32_t shard = efs_kv_inode_shard(ino);
     efs_node_id_t target = 0, skip = 0;
     unsigned refusals = 0;
+    unsigned pauses = 0; /* K387: see rpc_paced_conn */
     for (unsigned attempt = 0; attempt < 8; ++attempt) {
         if (efs_client_rpc_past_deadline())
             return EFS_ERR_BUSY;
         efs_node_id_t nid;
-        struct efs_conn *conn = rpc_hint_or_voter(shard, &target, skip, &nid);
+        struct efs_conn *conn = rpc_paced_conn(shard, &target, skip, &nid, &pauses);
         if (!conn)
             return EFS_ERR_NET;
         if (efs_conn_send_msg(conn, EFS_MSG_LANE_BOOTSTRAP, &req, sizeof(req))) {
@@ -3764,14 +3865,24 @@ int efs_client_rpc_getchunks_fileid(efs_export_id_t export_id, efs_ino_t ino,
     struct efs_msg_inode_getchunks_reply *r = NULL;
     void *payload = NULL;
     efs_node_id_t target = 0, skip = 0;
-    /* K171: a data wait asks until it ends (its scope); any other caller
-     * keeps the 16 attempts, with or without a deadline. */
+    /* K171: a data wait asks until it ends (its scope); a caller with a deadline
+     * only keeps the 16 attempts. K465: one with no end of its own gets the
+     * fixed one, as the other metadata reads do. */
+    struct efs_wait_scope own __attribute__((cleanup(efs_wait_scope_leave))) = {0};
+    const int own_end = !efs_client_rpc_bounded();
+    const uint64_t request_end = own_end ? efs_request_end_ms() : 0;
+    const int bound __attribute__((cleanup(rpc_unbind_request_end))) = request_end != 0;
+    if (own_end)
+        efs_wait_scope_enter(&own, request_end ? request_end : efs_wait_now_ms() + EFS_WAIT_B_MS);
+    if (bound)
+        efs_client_rpc_set_deadline_ms(request_end);
+    int unheard = 0; /* the last attempt got no reply */
     const int scoped = efs_wait_current() && efs_client_rpc_bounded();
     struct efs_wait w __attribute__((cleanup(efs_wait_done)));
     efs_wait_begin(&w);
     for (unsigned attempt = 0; scoped || attempt < 16; attempt++) {
         if (efs_wait_over(&w))
-            return EFS_ERR_BUSY;
+            return own_end && unheard ? EFS_ERR_NET : EFS_ERR_BUSY;
         const int last = !scoped && attempt == 15;
         efs_node_id_t nid = 0;
         int prof = rpc_prof_enabled();
@@ -3796,6 +3907,7 @@ int efs_client_rpc_getchunks_fileid(efs_export_id_t export_id, efs_ino_t ino,
              * Drop a dead leader hint and choose a different live voter;
              * preserve FileID, range, outputs and the original deadline. */
             skip = nid; target = 0;
+            unheard = 1;
             if (last) return EFS_ERR_NET;
             if (!routed && rpc_writer_retry_pause(attempt) != EFS_OK)
                 return EFS_ERR_BUSY;
@@ -3815,6 +3927,7 @@ int efs_client_rpc_getchunks_fileid(efs_export_id_t export_id, efs_ino_t ino,
             efs_client_conn_drop(nid, conn);
             payload = NULL;
             skip = nid; target = 0;
+            unheard = 1;
             if (last) return EFS_ERR_NET;
             if (!routed && rpc_writer_retry_pause(attempt) != EFS_OK)
                 return EFS_ERR_BUSY;
@@ -3833,6 +3946,7 @@ int efs_client_rpc_getchunks_fileid(efs_export_id_t export_id, efs_ino_t ino,
             return EFS_ERR_PROTO;
         }
         r = payload;
+        unheard = 0;
         if (r->status == EFS_INODE_RPC_NOT_PRIMARY) {
             efs_node_id_t hint = r->primary_id;
             target = hint && hint != nid ? hint : 0;
@@ -3859,6 +3973,7 @@ int efs_client_rpc_getchunks_fileid(efs_export_id_t export_id, efs_ino_t ino,
         free(payload);
         return EFS_ERR_BUSY;
     }
+    efs_request_end_renew();
     if (r->status != EFS_INODE_RPC_OK) {
         int st = rpc_status_to_efs(r->status);
         free(payload);
@@ -4545,7 +4660,9 @@ static int rpc_past_deadline(void)
 
 int efs_client_rpc_past_deadline(void)
 {
-    return rpc_past_deadline();
+    /* K465: inside a request a killed caller's time is up: its RPCs already send nothing, so a retry loop above them
+     * that looked only at the clock would spin to the deadline. */
+    return rpc_past_deadline() || (efs_request_end_ms() && efs_wait_cancelled());
 }
 
 int efs_client_rpc_too_late(uint64_t *left_ms)
@@ -4575,6 +4692,7 @@ static int rpc_send_recv_dual_once(uint8_t type, const void *req, uint32_t req_l
     }
     efs_node_id_t target = 0;
     efs_node_id_t skip = rpc_tl_avoid;
+    efs_node_id_t lost = 0; /* K497: the member of the last try, if its connection closed */
     int saw_busy = 0;
     int deadline_bounded = efs_client_rpc_bounded();
     struct efs_wait w __attribute__((cleanup(efs_wait_done)));
@@ -4613,15 +4731,21 @@ static int rpc_send_recv_dual_once(uint8_t type, const void *req, uint32_t req_l
         }
         unsigned long long t1 = prof ? rpc_prof_now_us() : 0;
         if (!conn || efs_conn_send_msg(conn, type, req, req_len) != 0) {
-            if (conn)
+            /* A failed dial sent no copy: it leaves the count as it was. */
+            int again = conn && nid == lost;
+            if (conn) {
+                lost = nid;
                 efs_client_conn_drop(nid, conn);
+            }
             if (deadline_bounded || attempt + 1 < 16) {
                 /* A redirect is only a routing hint. If its endpoint is
                  * lost, every command (including MKDIR) must try another
                  * dual voter with the same request identity and deadline.
-                 * Without a redirect, retain ordinary routing: a brief
-                 * REPORT reply loss should replay its same-host receipt. */
-                if (target) { target = 0; skip = nid; }
+                 * Otherwise one closed connection is repeated at the same
+                 * member, whose receipt answers a lost REPORT reply; a second
+                 * in a row leaves it (K497: an unformed member closes every
+                 * time). */
+                if (target || again) { target = 0; skip = nid; }
                 if (rpc_writer_retry_pause((unsigned)attempt) != EFS_OK)
                     goto exhausted;
                 continue;
@@ -4649,6 +4773,7 @@ static int rpc_send_recv_dual_once(uint8_t type, const void *req, uint32_t req_l
             char ident[64];
             free(payload);
             rpc_tl_lost++;
+            int cut = efs_client_conn_was_cut(nid, conn); /* the drop frees the slot */
             efs_client_conn_drop(nid, conn);
             if (deadline_bounded || attempt + 1 < 16) {
                 /* recv_ms is the configured bound and wait_ms what this
@@ -4656,14 +4781,14 @@ static int rpc_send_recv_dual_once(uint8_t type, const void *req, uint32_t req_l
                  * deadline (a sync REPORT's 8 s budget), the bound, or the
                  * connection. A11 finding 2 read recv_ms=30001 on a receive
                  * the 8 s budget had cut. */
-                /* A redirect is only a routing hint. If its endpoint is
-                 * lost, every command (including MKDIR) must try another
-                 * dual voter with the same request identity and deadline.
-                 * Without a redirect, retain ordinary routing: a brief
-                 * REPORT reply loss should replay its same-host receipt. */
-                if (target) { target = 0; skip = nid; }
                 int bound = recv_ms > 0 ? recv_ms : EFS_IO_TIMEOUT_MS;
                 unsigned long long waited = (rpc_prof_now_us() - t_recv) / 1000ull;
+                /* As the send branch above. A wait that was cut, or ran into its bound or the
+                 * deadline, is not a close: that member may still run it. */
+                int closed = !cut && !rpc_past_deadline() && waited + 50u < (unsigned long long)bound;
+                int again = closed && nid == lost;
+                lost = closed ? nid : 0;
+                if (target || again) { target = 0; skip = nid; }
                 fprintf(stderr, "inode-rpc: retry type=%u attempt=%d why=recv rc=%d "
                         "req_len=%u recv_ms=%d wait_ms=%llu cut=%s nid=%u id=%s\n",
                         type, attempt, rc, req_len, bound, waited,
@@ -4679,6 +4804,7 @@ static int rpc_send_recv_dual_once(uint8_t type, const void *req, uint32_t req_l
         if (recv_ms > 0)
             efs_conn_set_recv_timeout(conn, 0); /* pooled conn: default again */
         efs_client_conn_release(nid, conn);
+        lost = 0;
         if (efs_client_rpc_past_deadline()) {
             free(payload);
             rpc_tl_lost++; /* a reply arrived too late to be used */
@@ -4734,6 +4860,7 @@ static int rpc_send_recv_dual_once(uint8_t type, const void *req, uint32_t req_l
         if (r->status != EFS_INODE_RPC_NOT_PRIMARY) {
             rpc_prof_add(type, t1 - t0, t2 - t1, t3 - t2, 0);
             rpc_note_slow_ok(type, attempt, saw_busy, r->status, t_start);
+            efs_request_end_renew();
             return EFS_OK;
         }
         if (r->primary_id == 0 || r->primary_id == nid) {
@@ -5453,8 +5580,10 @@ void efs_client_delegation_unpark(const struct efs_opid *id)
 }
 
 static int delegation_query(uint32_t shard, uint8_t tag, efs_ino_t ino, uint64_t gen,
-                            const struct efs_opid *id, struct efs_msg_raft_mkfs_reply *out)
+                            const struct efs_opid *id, struct efs_msg_raft_mkfs_reply *out, int *unparked)
 {
+    if (unparked)
+        *unparked = 0; /* K387: 1 when a poll that could have parked was asked without */
     /* Only these reads can cut a silent peer and repeat the same request.
      * In particular, the revoke ladder's BEGIN must keep its raw exchange:
      * a late BEGIN after FINISH could fence the next incarnation. */
@@ -5493,7 +5622,14 @@ static int delegation_query(uint32_t shard, uint8_t tag, efs_ino_t ino, uint64_t
                 efs_client_conn_release(nid, conn);
                 return out->rc = EFS_ERR_BUSY;
             }
+            /* K387: the member parks a poll that asks from the start (no file, gen 0). Where that would leave this
+             * mount's callers no place at the member, ask from (0, 1): the same events, answered at once. */
+            int from_start = tag == EFS_MD_REQ_DELEGATION_NEXT && !ino && !gen;
+            int parks = from_start && efs_client_conn_park_take(nid);
+            efs_store_be64(p + 38, from_start && !parks ? 1 : gen);
             int lost = rpc_mkfs_exchange(nid, conn, p, sizeof(p), &type, &reply, &len);
+            if (parks)
+                efs_client_conn_park_give(nid);
             (void)park_at(tag, shard, 0);
             if (lost) {
                 free(reply);
@@ -5508,10 +5644,19 @@ static int delegation_query(uint32_t shard, uint8_t tag, efs_ino_t ino, uint64_t
                 }
                 memcpy(out, reply, sizeof(*out));
                 free(reply);
+                if (unparked)
+                    *unparked = from_start && !parks;
                 if (out->rc == EFS_ERR_UNFORMED) { /* K289 */
                     out->rc = EFS_ERR_NOT_PRIMARY;
                     out->leader_hint = -1;
                 }
+                /* K387: a follower answers this read itself and names the leader. Note it, or the watcher keeps
+                 * asking a member that handed its leadership away (one at its connection cap). */
+                int lead = out->leader_hint;
+                if (out->rc == EFS_OK && lead >= 0 && lead < EFS_RAFT_MAX_PEERS && (efs_node_id_t)(lead + 1) != nid &&
+                    (raft_group_voters(efs_raft_shard_group(shard),
+                                       (int)__atomic_load_n(&g_client.node_count, __ATOMIC_ACQUIRE)) & (1u << lead)))
+                    rpc_note_leader(efs_raft_shard_group(shard), (efs_node_id_t)(lead + 1));
                 if (out->rc != EFS_ERR_NOT_PRIMARY)
                     return out->rc;
                 if (out->leader_hint < -1 || out->leader_hint >= EFS_MAX_NODES)
@@ -5538,7 +5683,7 @@ int efs_client_delegation_view(efs_ino_t ino, uint64_t gen, const struct efs_opi
                                struct efs_delegation_view *v)
 {
     struct efs_msg_raft_mkfs_reply r;
-    int rc = delegation_query(efs_kv_inode_shard(ino), EFS_MD_REQ_DELEGATION, ino, gen, id, &r);
+    int rc = delegation_query(efs_kv_inode_shard(ino), EFS_MD_REQ_DELEGATION, ino, gen, id, &r, NULL);
     if (rc != EFS_OK)
         return rc;
     if ((r.salt & 63) > EFS_DELEG_PAUSED ||
@@ -5555,10 +5700,10 @@ int efs_client_delegation_view(efs_ino_t ino, uint64_t gen, const struct efs_opi
 }
 
 int efs_client_delegation_next(uint32_t anchor, const struct efs_opid *id,
-                               efs_ino_t *ino, uint64_t *gen)
+                               efs_ino_t *ino, uint64_t *gen, int *unparked)
 {
     struct efs_msg_raft_mkfs_reply r;
-    int rc = delegation_query(anchor, EFS_MD_REQ_DELEGATION_NEXT, *ino, *gen, id, &r);
+    int rc = delegation_query(anchor, EFS_MD_REQ_DELEGATION_NEXT, *ino, *gen, id, &r, unparked);
     if (rc == EFS_OK) {
         *ino = r.index;
         *gen = r.salt;
@@ -5570,7 +5715,7 @@ int efs_client_delegation_read_attrs(efs_ino_t ino, uint64_t gen, const struct e
                                      struct efs_inode *row)
 {
     struct efs_msg_raft_mkfs_reply r;
-    int rc = delegation_query(efs_kv_inode_shard(ino), EFS_MD_REQ_DELEGATION_ATTRS, ino, gen, id, &r);
+    int rc = delegation_query(efs_kv_inode_shard(ino), EFS_MD_REQ_DELEGATION_ATTRS, ino, gen, id, &r, NULL);
     if (rc != EFS_OK)
         return rc;
     if (r.salt >= 1000000000u)
@@ -5885,6 +6030,8 @@ int efs_client_session_end(void)
             res.cleaned,res.probe_failed,
             rc==EFS_OK?"":" phase=",rc==EFS_OK?"":res.phase,stop);
     efs_degraded_totals_report(stderr);
+    fprintf(stderr, "efs: requests of %d s or more at unmount: %llu\n", EFS_WAIT_B_MS / 1000,
+            (unsigned long long)efs_request_long_count());
     if (rc!=EFS_OK)
         snprintf(g_session_end_reason,sizeof(g_session_end_reason),
                  "revoke rc=%d phase=%s shard=%u touched=%u%s%s%s%s",rc,res.phase,res.shard,

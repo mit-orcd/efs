@@ -170,6 +170,7 @@ _Static_assert(EFS_MAX_NODES >= EFS_NUM_FRAGMENTS && EFS_MAX_NODES < 32,
 #define EFS_ERR_DELEGATION -36 /* file publication was admitted under a surrendered cache grant */
 #define EFS_ERR_STORE      -37 /* this member's KV store holds a block it cannot read; never a command's verdict */
 #define EFS_ERR_REPORT_ABORTED -35 /* the REPORT's publication id is aborted: send the records under a new id */
+#define EFS_ERR_FOREIGN -37 /* K398: the member answered as another cluster than the mounted one */
 
 typedef uint64_t efs_ino_t;
 

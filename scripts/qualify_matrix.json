@@ -68,7 +68,7 @@
  },
  "fixture": {
   "about": "Stage 2 gate fixture defaults (scripts/qualify.py DEFAULT_FIXTURE holds the same values); a topology fixture overrides them. E4 scales with the member count: N x e4_small_per_member small files (1 B-16 KiB) and N x e4_large_per_member files of e4_large_mib MiB.",
-  "a13_members": 5,
+  "a13_members": 6,
   "a13_quota": "2G",
   "a13_port_offset": 100,
   "a13_files": 60,

@@ -22,7 +22,7 @@ from pathlib import Path
 root = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else Path(__file__).resolve().parents[1]
 CLIENT_HELLO, CLIENT_HELLO_REPLY, LIST_NODES, LIST_NODES_REPLY, MKFS, MKFS_REPLY = 165, 166, 12, 13, 95, 96
 NOT_PRIMARY = -15
-VERSION = 26  # EFS_PROTOCOL_VERSION
+VERSION = 27  # EFS_PROTOCOL_VERSION
 
 
 class Node(ctypes.Structure):  # struct efs_node (include/efs/common.h)
@@ -127,7 +127,7 @@ class Seed:
                 n, typ = struct.unpack('>IB', head)
                 req = exact(conn, n - 1)
                 if typ == CLIENT_HELLO:
-                    body, rt = struct.pack('=iI', 0, VERSION), CLIENT_HELLO_REPLY
+                    body, rt = struct.pack('=iIQ', 0, VERSION, 0), CLIENT_HELLO_REPLY
                 elif typ == LIST_NODES:
                     self.lists += 1
                     if self.list_limit is not None and self.lists > self.list_limit:

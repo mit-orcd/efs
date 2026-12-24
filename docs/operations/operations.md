@@ -109,7 +109,8 @@ CPU instructions can make binaries incompatible with a different host.
 ```bash
 # Disposable empty roots and free ports; do not reuse an active cluster here.
 export EFS_TRANSPORT=tcp
-./efsd 127.0.0.1:17432 /tmp/efs/s1 &                                    # creates the cluster
+./efsd --init-cluster 127.0.0.1:17432 /tmp/efs/s1                       # once: creates the cluster
+./efsd 127.0.0.1:17432 /tmp/efs/s1 &                                    # first node
 ./efsd --join 127.0.0.1:17432 --listen 127.0.0.1:17433 /tmp/efs/s2 &    # joins it
 ./efsd --join 127.0.0.1:17432 --listen 127.0.0.1:17434 /tmp/efs/s3 &    # third: forms
 
@@ -118,8 +119,10 @@ mkdir -p /mnt/efs
 ./efs-fuse 127.0.0.1:17432 /mnt/efs
 ```
 
-`efsd ADDR:PORT STORAGE` creates a cluster in fresh storage (this node is
-node 1 and mints the cluster identity) or restarts the node of that store.
+`efsd --init-cluster ADDR:PORT STORAGE` creates a cluster, once: it makes the
+empty store node 1, mints the cluster identity and exits. It refuses a store
+that is in use. `efsd ADDR:PORT STORAGE` starts the node of that store, and ends
+with an error on a store that names no member.
 `efsd --join [SEED] STORAGE` joins: through SEED (any member's
 `ADDR:PORT`, across subnets too) or, without SEED, through a cluster found on
 the local subnet (UDP broadcast on each interface's own subnet, port 17430;
@@ -192,12 +195,46 @@ store keeps its cluster, node id and endpoint (another endpoint is refused):
 If peers are down it starts standalone and retries in the background. Local
 data is kept.
 
-A first start that was killed before it finished (a seed or a `--join`) is
-retried with the same command and storage: a store whose initialization
-stopped before `identity.bin` initializes again, and a joining store the
-cluster never committed is added now (it gets the next node id). A store
-that started before and lost `identity.bin`, or a wiped store at a member's
-endpoint, is refused.
+A `--join` start that was killed before it finished is retried with the same
+command and storage: a store whose initialization stopped before
+`identity.bin` initializes again, and a joining store the cluster never
+committed is added now (it gets the next node id).
+
+An `--init-cluster` that was killed is refused when run again, naming
+`mdraft`. Only when the storage holds nothing but `mdraft/` and `lost+found/`,
+and `mdraft/` holds no `identity.bin`, `kv/` or `log/`, has that store never
+been a member: remove that `mdraft/` and run the command again. In any other
+case leave `mdraft/` alone.
+
+A store that started before and lost `identity.bin`, or a wiped store at a
+member's endpoint, is refused.
+
+### A member whose store is lost
+
+This version cannot repair it: there is no rebuild onto another server and no
+command that removes a member from the list. Both are K495, planned for 1.2.
+Until then:
+
+- keep the other members running. With three members you have two of three:
+  every file reads, and a write is acknowledged on two copies and counted as
+  degraded (`Degraded chunks` in `status`);
+- the loss of one more member stops the cluster;
+- do not run `--init-cluster` on it (that founds a second, separate cluster);
+- do not join a new server in its place. Nothing is rebuilt onto it, the lost
+  member stays listed and a voter, and on three members the newcomer adds to
+  those whose loss stops the cluster: two before, three after.
+
+The old address is refused (`can never be a member`). `efsd --join` waits
+while a listed member does not answer and sends no request to join; it logs
+`join waits:` with the members, again when that set changes, and joins by itself
+once all answer. `--join-with-member-down` joins without waiting, for adding
+capacity knowing the above. The check dials from the new server.
+
+`status` counts as degraded only what was written while the member was down,
+never the older files whose third copy went with its store: with nothing
+written since, it says `Protection: full`, which is wrong. Take the `DOWN` line,
+not that one. Measured Dec 23 on three members (K498,
+`tests/test_k498_lost_member.py`, red until K495).
 
 Membership is always persisted (`--no-persist` was removed, D42; efsd
 refuses it).

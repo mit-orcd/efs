@@ -116,6 +116,24 @@ def fsync_rc(m, name):
         return e.errno
 
 
+def answers(m, node, bound=30):
+    """Until a write of this mount is durable on every member. A dial reset while the member restarted leaves it
+    recorded full (K387), and only a call asks again: write, wait for that state to end, write again."""
+    end, n = time.monotonic() + bound, 0
+    while True:
+        said = m.logp.read_text().count('degraded')
+        assert fsync_rc(m, f'answers-{n}') == 0
+        if m.logp.read_text().count('degraded') == said:
+            return
+        while True:
+            log = m.logp.read_text()
+            assert time.monotonic() < end, (f'node {node} never answered this mount', log[-2000:])
+            if log.count(f'node-full: node={node}') <= log.count(f'node-full-ended: node={node}'):
+                break
+            time.sleep(0.05)
+        n += 1
+
+
 def verify(m, what, names=None):
     for name, size in sorted(files.items()):
         if names is not None and name not in names:
@@ -360,6 +378,7 @@ try:
     # mount A's fragments, so its barrier history cannot vouch for them. K344:
     # fsync of W1 may count them durable only after node 3 verified and synced
     # each one (DATA_PROVE).
+    answers(a, c.node_id(3))
     old_a = a.logp.read_text().count('\n')
     if 'W1' in files:
         # one of them keeps its length but not its bytes: node 3 must refuse it

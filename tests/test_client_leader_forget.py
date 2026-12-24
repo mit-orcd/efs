@@ -23,7 +23,7 @@ def body(signature):
     return s[a:s.index('\n}\n', a)]
 
 # The production loops call the helper on every NOT_PRIMARY they follow.
-shard = body('static int rpc_send_recv_shard_once(')
+shard = body('static void rpc_unbind_request_end(') + body('static int rpc_send_recv_shard_once(')
 hinted = shard[:shard.index('target = r->primary_id;\n    }\nexhausted:')]
 assert re.search(r'rpc_forget_leader\(efs_raft_shard_group\(shard\), nid, r->primary_id\);\s*$', hinted), \
     'shard loop: a hinted NOT_PRIMARY must forget the old leader'

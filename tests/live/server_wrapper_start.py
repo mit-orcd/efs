@@ -11,9 +11,11 @@ unrelated=subprocess.Popen(['sleep','180']);dead=subprocess.Popen(['true']);dead
 rows=[]
 try:
     for label,value in [('invalid','not-a-pid'),('unrelated',str(unrelated.pid)),('dead',str(dead.pid))]:
-        root=work/label;(root/'log').mkdir(parents=True);pidfile=root/'log/efsd.pid';pidfile.write_text(value)
+        root=work/label;root.mkdir()
         with socket.socket() as probe:
             probe.bind(('127.0.0.1',0));port=probe.getsockname()[1]
+        subprocess.run(['bash',str(source/'scripts/server.sh'),'init',f'127.0.0.1:{port}',str(root)],cwd=source,check=True,timeout=30)
+        (root/'log').mkdir();pidfile=root/'log/efsd.pid';pidfile.write_text(value)
         start=['bash',str(source/'scripts/server.sh'),f'127.0.0.1:{port}',str(root),'--discovery-port','0']
         try:
             with (work/(label+'-start.log')).open('w') as out:

@@ -39,7 +39,7 @@ from sanitize_env import cflags, timeout, wrap  # noqa: E402
 root = Path(__file__).resolve().parents[1]
 write = Path(os.environ.get('WRITER_TEST_SOURCE', root / 'src/client/write.c')).read_text()
 put_window = os.environ.get('PUT_WINDOW_SOURCE', str(root / 'src/client/put_window.c'))
-SCENARIOS = ['ok', 'fail', 'retired', 'drain', 'nomem', 'fetch', 'fetch_retired', 'mixed', 'retry', 'exits']
+SCENARIOS = ['ok', 'fail', 'retired', 'drain', 'nomem', 'fetch', 'fetch_retired', 'mixed', 'retry', 'exits', 'recall']
 
 
 def function(name):
@@ -199,6 +199,8 @@ static void span_of(efs_ino_t ino,uint32_t ci,uint64_t bg,const uint64_t *own,ui
 /* D71: the byte the client gave up, and what the last PUT carried. */
 static uint64_t lost_byte=UINT64_MAX;
 uint64_t efs_client_lost_byte(efs_ino_t ino) { (void)ino;return lost_byte; }
+__attribute__((unused)) static void wb_error_record_lost(efs_ino_t i) { (void)i; }
+int efs_client_lost_note(efs_ino_t i, uint64_t a, uint64_t e) { (void)i; (void)a; (void)e; return 1; }
 static uint32_t want_end=504,sent_end,nputs,give_up_at; /* want_end 0: only recorded */
 static uint8_t sent[CS];
 /* A newer write() of [550,700), accepted and given up from `at` on: its bytes and range stay in the entry. */
@@ -315,6 +317,7 @@ static void given_up_cases(void) {
          * also where every recorded range lies past it. */
         for(int past=0;past<2;past++) {
             reset();g_dcache.e[0].base_gen=EFS_CHUNK_BASE_UNCOND;own_zap(&g_dcache.e[0]);failed_write(past?550:600);
+            g_dcache.e[0].whole_seq=1; /* the whole write() is not committed, as patch_full leaves it */
             g_dcache.e[0].wend=CS;want_end=0;flush_again(direct);check("given up: patched whole image");
             carried(past?550:600,CS,0);carried(0,550,'O');if(!past)carried(550,600,'F');assert(sent_end==(past?550:600));
         }
@@ -410,6 +413,23 @@ static void exits_case(void) {
     put_win_test_nomem=1;put_win_flush_add(&r,8);
     assert(put_win_flush_captured(&r)==EFS_ERR_NOMEM&&put_win_flush_next(&r,&ci)==EFS_ERR_NOMEM);
     put_win_flush_end(&r);
+}
+/* K485 recall (a): a PUT of the file is in another flusher's window, its entry clean. The flush a recall runs before
+ * SURRENDER must not succeed until that window has closed; its deadline past, the wait returns at once. */
+static int passes;
+static int dcache_flush_ino_pass(efs_ino_t i, int x) { (void)i; (void)x; passes++; return EFS_OK; }
+''' + function('dcache_flush_ino_devel') + r'''
+static void recall(void) {
+    assert(put_win_open(1, 0, 5) == EFS_OK);
+    net_deadline = 1;
+    int rc = dcache_flush_ino_devel(1);
+    net_deadline = 0;
+    if (rc == EFS_OK) {
+        fprintf(stderr, "FAIL recall: the flush succeeded with a PUT of the file still out\n");
+        exit(1);
+    }
+    put_win_close(1, 0);
+    assert(dcache_flush_ino_devel(1) == EFS_OK && passes == 2);
 }
 int main(int argc,char **argv) {
     const char *sc=argc>1?argv[1]:"";
@@ -532,6 +552,8 @@ int main(int argc,char **argv) {
         assert(dcache_flush_slot_inner_budgeted(0,1,1)==EFS_OK);check("marked direct");assert(!slot_ok_seq);
         reset();pipe_one(0);check("marked pipe");
         assert(probes==3);probe_marks=0;
+    } else if(!strcmp(sc,"recall")) {
+        recall();
     } else {
         fprintf(stderr,"unknown scenario '%s'\n",sc);return 2;
     }

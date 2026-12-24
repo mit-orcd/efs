@@ -165,7 +165,7 @@ no raft message (K498); kept barrier history (K299); `statvfs()` free space now 
 
 ## To run on the head that becomes 1.0.1
 
-NOTRUN, all four; wanted once that head exists with its new protocol number (K398; 27 on `claude/k398-fence-3`, 1.0 has 26).
+NOTRUN on that head, all four (2 to 4 were rehearsed on devel over TCP on one host, [below](#rehearsal-of-the-refusals-and-of-the-take-over-devel-5b909410181d-dec-23)); wanted once that head exists with its new protocol number (K398; 27 on `claude/k398-fence-3`, 1.0 has 26).
 
 1. **Take-over on distinct hosts with hardware RDMA.** Three servers on three hosts and the mount on RDMA, stores made by 1.0 over RDMA; full stop, every binary changed,
    start, mount. Once after a clean stop and once after kill -9 with the fence step. Pass: as in the table above (no call lost whose `fsync()` had
@@ -175,17 +175,217 @@ NOTRUN, all four; wanted once that head exists with its new protocol number (K39
 4. **A 1.0 server among 1.0.1 members** (full stop, two members changed, the third started with 1.0). Pass: each side refuses the other; the two
    1.0.1 members go on serving `write()` and `fsync()`; the third, then started with 1.0.1, catches up to the same `kvdigest`.
 
-For 2 to 4 each refusal is at the declaration, the first message of a connection. Where to look, from the source (not run). The second line exists only on
-`claude/k398-fence-3`, not yet on devel. No server line names the peer's address today; [K398](../k/K398.md) adds the address and the advice by which side is older before 1.0.1 is cut:
-
-| Refusing side | Line | Numbers |
-|---|---|---|
-| any server, 1.0 or 1.0.1, in its log | `handler: refused declaration of protocol N; this daemon serves only after a protocol M declaration` | both |
-| 1.0.1 as the dialling side, mount or server | `declaration: refused a member of protocol N; this binary speaks M` | both |
-| 1.0 mount, on its stderr | `refused protocol 26`, then "upgrade the daemons before this client" | **26 only, and wrong advice here**: the released binary cannot be changed, so in 2 the server's log is the proof and the 1.0.1 notes should name the message |
+For 2 to 4 each refusal is at the declaration, the first message of a connection. **The texts first written here (wave
+1780, from the source) were wrong for the mounts**; the printed ones are under
+[What an operator sees](#what-an-operator-sees-word-for-word).
 
 "Nothing written" for 2 and 3: the commit index and `kvdigest` of both groups on every member, and the list of files under `data/`, are the same before and
 after ten refused mounts on an idle cluster. For 4: the 1.0 member's applied index does not move and its `data/` gets no file. Its raft term or vote may
 change by its own campaigns; report that, it is no message accepted from another build.
 
-`cell.py` cannot run these yet: it has one address for all members, sets `EFS_TRANSPORT=tcp`, and has no step for a refused mount or a refused member.
+`cell.py` now has the steps for 2 to 4; it still has one address for all members and sets `EFS_TRANSPORT=tcp`, so 1
+needs more.
+
+## Rehearsal of the refusals and of the take-over, devel `5b909410181d` (Dec 23)
+
+Branch `claude/compat101-rehearsal`; no product change. 1.0 is `d6c2a095ec2a` (protocol 26), new is devel `5b909410181d`
+(protocol 27). **A rehearsal: it is owed again on the head that becomes 1.0.1.** **TCP, all members and the mount on
+one host**; the take-over on distinct hosts and hardware RDMA is still NOTRUN.
+
+**Every mix is refused at the declaration, and no refused connection changes a store or a raft log (the server's text
+log gains refusal lines). Two things an operator will meet:**
+
+1. **A mount refused because every member is of the other version does not say so** (cases (a) and (b)).
+2. **One 1.0 server left up makes every new mount fail at start** (case (c)); `efs-mgmt status` shows that member `DOWN`
+   without naming its version. A mount made before it was started goes on working.
+
+| Case | Result | Exit code |
+|---|---|---|
+| (a) 1.0 mount, three new servers | refused, 10 of 10 and once by `client.sh`; nothing mounted | `efs-fuse` 1, `client.sh` 1 |
+| (b) new mount, three 1.0 servers | refused, the same | 1, 1 |
+| (c) 1.0 server started beside two new members | both sides refuse the other; the 1.0 `efsd` stays running and retries | `server.sh` 0 (it starts) |
+| (c) a new mount started meanwhile | refused at start | `efs-fuse` 1 |
+| (d) 1.0-made cluster, stopped whole, opened by the new build with plain starts (no `--init-cluster`) | **PASS**: 20,052 entries equal, new writes, `unlink()`, `rename()` held across a restart (20,302 entries equal) | 0 |
+
+### The text a user sees
+
+**(a) and (b), the mount, the only error line** (after the start and `transport tcp` lines):
+
+```
+Could not discover cluster from any bootstrap node
+```
+
+`client.sh` adds `ERROR: efs-fuse failed rc=1 (see <log>)`. The first server's log, for each of the first ten refusals
+(then every 1000th, so later mounts leave no line):
+
+```
+handler: refused declaration of protocol 26; this daemon serves only after a protocol 27 declaration; closing (1 so far)
+```
+
+(in (b) with 27 and 26 exchanged). After eleven attempts the log held ten such lines. The other two servers log
+nothing. By source, the same on devel and on `d6c2a095ec2a`: `efs_client_discover_nodes()` (`src/client/node_cache.c`)
+drops the result of `efs_fd_declare()`, so the "refused protocol" lines of `main.c` are reached only when discovery
+succeeds.
+
+**For (b) a fix is waiting:** by source, not run, `claude/k398-landing` (`4b5722542`, not on devel) prints inside
+`efs_fd_declare()`, which discovery calls: `declaration: refused the server at ADDR: it speaks protocol 26, this binary
+27: upgrade the servers`. **(a) cannot be fixed**, the 1.0 binary is released: the 1.0.1 notes have to quote the
+discovery line and the server's log line.
+
+**(c), a mount started while the 1.0 member is up** (discovery answered by a new member), exit 1:
+
+```
+node 10.1.223.58:23603 refused protocol 27 (rc=-7)
+Cluster does not support client protocol 27: upgrade the daemons before this client
+```
+
+**(c), `efs-mgmt status` of the new build**: `10.1.223.58:23603 refused or did not answer the protocol 27 declaration
+(rc=-7)`, node 3 `DOWN`, `Cluster state: DEGRADED (2 up, 1 down)`, `Protection: DEGRADED: node 3 is not up, ...`.
+It does not say the member is of another version. **(c), server logs**: new members log `refused declaration of protocol
+26; ... protocol 27`, the 1.0 member logs the reverse; for their own dialling the new members log only `voter node 3 is
+silent` and `unresponsive — marked down for 30s`.
+
+**(c), what the person starting the 1.0 server sees:** `efsd started (PID ...)` and exit 0. Its log never names a version
+for its own dialling; about once a second it repeats, and does not exit:
+
+```
+Trying to rejoin via persisted peer 10.1.223.58:23601 (node 1)...
+Failed to rejoin via 10.1.223.58:23601
+Could not rejoin any of the 2 persisted peer(s)
+Cannot connect to peer 10.1.223.58:23602
+```
+
+### What an operator sees, word for word
+
+These replace the wave-1780 texts (this page's earlier version and the 1.0.1 entry in `decisions.md`). Ruled (tech lead
+and fable, Dec 23): the refusal meets the gate (exit 1, nothing written); the missing reason at the mount is a 1.2 row
+(K523); the 1.0.1 notes quote the mount's line and say that the server's log has the reason. Timestamps, paths and pid
+differ from run to run; `build=` and the build date are the rehearsal's.
+
+**A released 1.0 mount on 1.0.1 servers**, `scripts/client.sh`, exit 1:
+
+```
+Stop with: ./scripts/client.sh stop /tmp/efs/mounts/compat-a5dcbd9c/sh
+Logging efs-fuse to /home/erbmi1/orcd/scratch/efs/compat-a5dcbd9c/fuse-ra-sh.log
+ERROR: efs-fuse failed rc=1 (see /home/erbmi1/orcd/scratch/efs/compat-a5dcbd9c/fuse-ra-sh.log)
+2026-12-23T21:21:55.247Z efs-fuse d6c2a095ec2a (branch compat101, built 2026-12-23T21:14:59Z on fcstor004), build=d6c2a095ec2a: starting export=default mount=/tmp/efs/mounts/compat-a5dcbd9c/sh
+2026-12-23T21:21:55.248Z efs-fuse daemon pid=394512
+2026-12-23T21:21:55.248Z efs-fuse: transport tcp (EFS_TRANSPORT=tcp)
+2026-12-23T21:21:55.248Z Could not discover cluster from any bootstrap node
+```
+
+**A 1.0.1 mount (devel `5b909410181d`) on 1.0 servers**, `scripts/client.sh`, exit 1:
+
+```
+Stop with: ./scripts/client.sh stop /tmp/efs/mounts/compat-a5dcbd9c/sh
+Logging efs-fuse to /home/erbmi1/orcd/scratch/efs/compat-a5dcbd9c/fuse-rb-sh.log
+ERROR: efs-fuse failed rc=1 (see /home/erbmi1/orcd/scratch/efs/compat-a5dcbd9c/fuse-rb-sh.log)
+2026-12-23T21:23:03.117Z efs-fuse 5b909410181d (branch compat101, built 2026-12-23T21:14:59Z on fcstor004), build=5b909410181d: starting export=default mount=/tmp/efs/mounts/compat-a5dcbd9c/sh
+2026-12-23T21:23:03.117Z efs-fuse daemon pid=395493
+2026-12-23T21:23:03.117Z efs-fuse: transport tcp (EFS_TRANSPORT=tcp)
+2026-12-23T21:23:03.117Z Could not discover cluster from any bootstrap node
+```
+
+**The reason, in the first server's log** (`<storage>/log/efsd.log`), for the first ten refusals and then every 1000th:
+
+```
+handler: refused declaration of protocol 26; this daemon serves only after a protocol 27 declaration; closing (1 so far)
+```
+
+On 1.0 servers the same line has 27 and 26 exchanged. It does not name the peer's address.
+
+By source, not run: a released 1.0 mount prints `refused protocol 26` only when the member that answers its discovery is
+still 1.0 (a mixed cluster); and no dialling side on devel logs `declaration: refused a member of protocol N`.
+
+### Nothing written
+
+Every file of every store by size and modification time, outside `log/`:
+
+- **(a), (b):** 30,026 files per member, **0 changed** during the ten attempts and in the 20 s control before them.
+  Commit and applied index of both groups identical before and after, and so were the first 200 characters of each
+  member's `kvdigest` (the key count and the first kinds; the script cuts it there). Under `log/` only `efsd.log` grew.
+- **(c):** the two new members: 0 changed with the 1.0 member up for 30 s. The 1.0 member: applied index unchanged
+  (162155 and 163061 while the others reached 162167 and 163067), no file under `data/` new or changed; **5 files of its
+  own changed** on start (`.efs-durable-epoch`, `mdraft/boot.bin`, `mdraft/kv/wal.13`, `mdraft/log/raft.log` shrunk from
+  54,525,952 to 53,964,650 bytes, `meta/usage.bin`). Control: the same member started alone on a copy of the same store
+  changes the same five files to the same sizes. A mount made before it started went on with `write()`, `fsync()` and
+  `read()` of 20 new files. Then all three on the new build: same applied index after 1 s, 20,051 old entries equal,
+  same `kvdigest` of both groups.
+
+### Method
+
+fcstor004 (tracker hold, activity cluster, released), RHEL 9.8, `5.14.0-687.39.1.el9_8`, private libfuse 3.18.3 for both
+builds, stores `/data1/02/compat-a5dcbd9c`, mounts `/tmp/efs/mounts/compat-a5dcbd9c`, address 10.1.223.58, ports
+23601-23603. sha256 (`efsd`, `efs-fuse`, `efs-mgmt`): 1.0 `1f5d86486f23`, `457cc753ff41`, `8a8b814e4951`; new
+`104c69a754a1`, `4cd9d6d64eff`, `b9acd00f89e7`. Trees `~/orcd/scratch/efs/<commit>-a5dcbd9c`
+(`git archive <commit> Makefile include src deps scripts`; the new tree's 2,475 files have the commit's sizes). Devel had
+no change under `src/`, `include/` or in `Makefile` after `5b909410181d` up to the time of writing.
+
+[cell.py](../../../scripts/evidence/compat101/cell.py) has the new steps `refuse`, `joiner`, `alone` and `dnew`, and
+takes its paths from the environment. In `~/orcd/scratch/efs/compat-a5dcbd9c`, in a screen, after `. ./env.sh`
+(`CELL_W`, `CELL_SUF=a5dcbd9c`, `CELL_NEW=5b909410181d`, `CELL_RUN`, `CELL_MNT`, `CELL_ADDR`):
+
+```
+bash build.sh
+python3 cell.py populate
+python3 cell.py copy dn; python3 cell.py dnew dn
+python3 cell.py copy ra; python3 cell.py refuse ra new old     # (a): new servers, 1.0 mount
+python3 cell.py copy rb; python3 cell.py refuse rb old new     # (b)
+python3 cell.py copy rc; python3 cell.py joiner rc             # (c)
+python3 cell.py copy rd; python3 cell.py alone rd              # control of (c), and status
+```
+
+All 11 steps ended `STEP ... PASS`; a step's PASS says the refusals happened and files read back, not that the texts are
+right. The 1.0 `server.sh` printed `efsd.log: No such file or directory` on a copied store, which `copy` leaves without
+`log/`. `status` of a copy shows the source cell's storage path for the member that is down.
+
+Kept for the tech lead to remove: `/data1/02/compat-a5dcbd9c`, `/tmp/efs/mounts/compat-a5dcbd9c`,
+`~/orcd/scratch/efs/compat-a5dcbd9c`, `.../d6c2a095ec2a-a5dcbd9c`, `.../5b909410181d-a5dcbd9c`.
+
+## Servers on three hosts, the mount on a fourth (Dec 23)
+
+Gate parts 8 and 9, proved over TCP: servers on fcstor008, 009 and 010 (10.1.223.62 to .64, ports 23601 to 23603, stores
+under `/data1/13`), mount on fcstor006. 1.0 binaries of `d6c2a095ec2a`, built on fcstor004; the other build made by the run.
+
+```bash
+scripts/evidence/compat101/gate.sh 9 COMMIT    # the take-over: clean stop, and kill -9 with the fence step
+scripts/evidence/compat101/gate.sh 8 COMMIT    # the refusals, and a 1.0 server among new ones
+```
+
+It takes the four holds, starts and returns; the result is one `RESULT p8|p9 COMMIT passed|failed` line in the `result.txt`
+it names. The nodes cannot ssh to each other, so one `cell.py agent` per server host takes a fixed set of requests through a
+directory on the shared disk.
+
+| Run | Devel commit (efsd, efs-fuse sha256) | Script | Result |
+|---|---|---|---|
+| part 9, clean stop | `69e6149b0895` (`d3f958442c98`, `f10c25f1d559`) | `9baae5113e` | **PASS**: 20,052 entries equal (all stat fields), new writes held across a restart (20,302) |
+| part 9, kill -9 | the same | `9baae5113e` | **PASS**: three servers killed within 2 ms (hosts' clocks) and the mount; 20,051 old entries equal; 9 of 8,056 files the dead mount wrote `EIO` until the fence; after it all 8,056 readable and deletable, and of 14,907 operations with `fsync()` returned, 0 wrong (12 cut) |
+| part 8 | `b9af23d8fa1a` (`d38578055589`, `705c9f0d483e`) | `f7a9b81d5` | **PASS**: 10 of 10 mounts refused each way with 10 refusal lines on the server asked, no file outside `log/` changed, raft indices and `kvdigest` equal; the 1.0 server refused and refusing on all sides, its applied index and `data/` unmoved; a new mount started beside it fails and names it |
+
+Earlier runs that failed, all on the script's own checks:
+
+- **Part 8 (`f86db27ba9b6`):** the copied stores still had files waiting for the packer (minimum age 60 s; inferred from
+  the new segment files), which ran after the 20 s control window. The cells now wait until stores and raft indices stand still.
+- **Part 9 (`69e6149b0895`):** 2 of 8,823 names whose `fsync()` had returned 0 answered `EIO` when read **before** the fence
+  (the known limit: the dead mount's session still holds them). The step now fences first, as the upgrade steps do. Those two
+  files' contents were never read; the same run deleted them.
+- An early part 8 run passed without asserting any refusal (the lines were only printed); it is not counted.
+
+**Checks in every step.** Each server's and mount's log names its build; another one stops the step (seen by forcing a wrong
+id). Each log says which transport came up: for TCP, `transport tcp` in all of them and no `RDMA transport up`; for RDMA,
+`rdma on DEV`, and at least two connections up per server and three per mount. The RDMA rule **fails** on the TCP logs
+(seen), and its passing side has never seen a run.
+
+**Limits.**
+- **RDMA not run**: it needs Mike's word (`CELL_TRANSPORT=rdma CELL_RDMA_OK=1`). No standing cluster was used.
+- "Every link" is not checked by peer: the RDMA line names none. It rests on `EFS_TRANSPORT=rdma` having no TCP fall back
+  (`peer_pool.c`, `node_cache.c`). `efs-mgmt` and the client's first contact are TCP by design.
+- The kill -9 step on separate hosts does not count the unapplied raft entries at the kill or the fragments left over, as
+  `mkill` on one host does.
+- Each passing run ran once. Power loss and a host failure were not run. No file under `src/`, `include/` or in `Makefile`
+  differs between the three commits tested.
+- The script assumes the fcstor layout (slots `/data1/NN`, mounts under `/tmp/efs/mounts`, `ens10f0np0`, `ibs1f0`); it
+  does not take these from the tracker, so fstor007 and node990x need changes.
+- Kept, nothing deleted: run directories `/data1/13/g101p*` on fcstor006, 008, 009 and 010; built trees and
+  `gate101/` under `~/orcd/scratch/efs`; `a5dcbd9c-ping` there (a 1 s latency screen on fcstor008 ran before the hold). The
+  1.0 tree `d6c2a095ec2a-a5dcbd9c` is the script's default: **keep it**.

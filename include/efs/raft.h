@@ -339,6 +339,8 @@ struct efs_raft_peer_progress {
     uint64_t inflight, inflight_end; /* outstanding catch-up batch; 0 = none */
     uint64_t inflight_age, ack_age;
     uint64_t lead_age;      /* K148: ticks since this replica became leader */
+    uint64_t match_age;     /* K475: ticks without progress while lacking entries; UINT64_MAX when it lacks none */
+    uint64_t image;         /* K475: 1 needs an image, 2 receiving one, 3 importing it, 0 none of these */
     uint64_t batches_sent;  /* entry batches handed to the transport */
     uint64_t send_again;    /* entry batches refused: peer outbox full */
     uint64_t send_blocked;  /* entry batches not built: host not ready */

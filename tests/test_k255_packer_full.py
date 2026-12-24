@@ -40,7 +40,7 @@ def counters(c):
 def used(c):
     rc, text = mgmt(c.env, 'status', c.ep(1))
     got = [int(x) for x in re.findall(r'^\s+bytes: used=(\d+) ', text, re.M)]
-    assert rc == 0 and len(got) == 3, text
+    assert len(got) == 3, text  # exit 1 while a group elects (K475), the bytes are still listed
     return got
 
 

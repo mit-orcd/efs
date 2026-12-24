@@ -70,7 +70,8 @@ def build2(code):
 if case in('view','lane_view','publication'):
  fnname={'view':'int efs_client_rpc_writer_view(','lane_view':'int efs_client_rpc_lane_writer_view(','publication':'int efs_client_rpc_publication('}[case]
  end={'view':'static int rpc_writer_retry_pause(unsigned attempt)\n{','lane_view':'int efs_client_rpc_lane_bootstrap(','publication':'\n}\n'}[case]
- fn=cut(r,'static struct efs_conn *rpc_hint_or_voter(','static int rpc_send_recv_dual(uint8_t type')+'\n'+cut(r,fnname,end)
+ full_stub='int efs_client_node_full_unheld(efs_node_id_t n){(void)n;return 0;}\n' # K387: no member is full here
+ fn=full_stub+cut(r,'static struct efs_conn *rpc_hint_or_voter(','static int rpc_send_recv_dual(uint8_t type')+'\n'+cut(r,fnname,end)
  if case=='publication':fn+='\n}\n'
  call={'view':'struct efs_msg_inode_writer_view_reply o;int rc=efs_client_rpc_writer_view(5,1,0,&o);',
        'lane_view':'struct efs_msg_lane_writer_view_reply o;int rc=efs_client_rpc_lane_writer_view(5,1,0,1<<20,&o);',
@@ -110,6 +111,7 @@ static void rpc_retry_peer(uint32_t sh,efs_node_id_t n,efs_node_id_t *t,efs_node
 int efs_conn_send_msg(struct efs_conn *c,uint8_t t,const void *b,uint32_t l){(void)c;(void)t;(void)b;(void)l;order[on++]='s';return 0;}
 void efs_client_conn_await_reply(efs_node_id_t n,struct efs_conn *c){assert(c==(n==1?&c1:&c2));order[on++]='h';calls++;down[n]=1;}
 int efs_conn_recv_msg(struct efs_conn *c,uint8_t *t,void **p,uint32_t *l){(void)c;(void)t;(void)p;(void)l;order[on++]='r';return -1;}
+int efs_client_conn_was_cut(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;return 0;}
 void efs_client_conn_drop(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;order[on++]='d';}
 void efs_client_conn_release(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;}
 """+fn+r"""
@@ -134,7 +136,8 @@ if case == 'query':
  exchange = cut(r, 'static int rpc_mkfs_exchange(', '\n}\n') + '\n}\n'
  raw_revoke = cut(r, 'static int session_revoke_submit(', '\n}\n') + '\n}\n'
  query = cut(r, 'static int park_at(', '\n}\n') + '\n}\n' + cut(r, 'static int delegation_query(', '\n}\n') + '\n}\n'
- query = 'static pthread_mutex_t parked_mu = PTHREAD_MUTEX_INITIALIZER;\nstatic efs_node_id_t parked[2];\nstatic int unparked;\n' + query
+ query = 'static pthread_mutex_t parked_mu = PTHREAD_MUTEX_INITIALIZER;\nstatic efs_node_id_t parked[2];\nstatic int unparked;\nint efs_client_conn_park_take(efs_node_id_t n) { (void)n; return 1; }\nvoid efs_client_conn_park_give(efs_node_id_t n) { (void)n; }\n' + query
+ query = cut(r, 'static uint32_t raft_group_voters(', '\n}\n') + '\n}\nstatic void rpc_note_leader(uint8_t g, efs_node_id_t n) { (void)g; (void)n; }\n' + query
  build2(r'''
 #include "client_internal.h"
 #include "efs/raft.h"
@@ -215,6 +218,7 @@ int efs_conn_recv_msg(struct efs_conn *c, uint8_t *type, void **body, uint32_t *
     *len=sizeof(rep)-(scenario == 2); *type=scenario == 13 ? 0 : EFS_MSG_RAFT_MKFS_REPLY;
     return 0;
 }
+int efs_client_conn_was_cut(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;return 0;}
 void efs_client_conn_drop(efs_node_id_t n, struct efs_conn *c)
 { assert(c == &connections[n]); drops++; }
 void efs_client_conn_release(efs_node_id_t n, struct efs_conn *c)
@@ -229,7 +233,7 @@ int main(void)
         past=scenario == 4;
         expected_shard=t == 1 ? 2 : 1;
         struct efs_msg_raft_mkfs_reply rep;
-        int rc=delegation_query(expected_shard,scenario == 9 ? EFS_MD_CMD_SESSION : tags[t],4097,3,&id,&rep);
+        int rc=delegation_query(expected_shard,scenario == 9 ? EFS_MD_CMD_SESSION : tags[t],4097,3,&id,&rep,NULL);
         if (scenario == 9) { assert(rc == EFS_ERR_INVAL && !sends); continue; }
         if (scenario == 4) { assert(rc == EFS_ERR_BUSY && !sends); continue; }
         if (scenario == 11) { assert(rc == EFS_ERR_NET && !sends); continue; }
@@ -331,6 +335,7 @@ static int hook_bound;
 void efs_client_conn_await_reply(efs_node_id_t n,struct efs_conn *c){assert(c==(n==1?&c1:&c2));order[on++]='h';hook_calls++;down[n]=1;hook_bound=c->recv_timeout_ms;}
 void efs_conn_set_recv_timeout(struct efs_conn *c,int ms){c->recv_timeout_ms=ms>0?ms:0;}
 int efs_conn_recv_msg(struct efs_conn *c,uint8_t *t,void **p,uint32_t *l){(void)c;(void)t;(void)p;(void)l;order[on++]='r';return -1;}
+int efs_client_conn_was_cut(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;return 0;}
 void efs_client_conn_drop(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;order[on++]='d';}
 void efs_client_conn_release(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;}
 '''+dual+r'''
@@ -347,7 +352,7 @@ int main(void){
  sys.exit(0)
 if case=='report':
  print('client read sites: scenario PASS');sys.exit(0)
-fn=cut(r,'int efs_client_rpc_getchunks_fileid(','/* Rare durability cleanup') if case=='getchunks' else cut(r,'static int query_snapshot_rpc(','int efs_client_rpc_query_snapshot(')
+fn=(cut(r,'static void rpc_unbind_request_end(','/* 1 for a directory mutation')+cut(r,'int efs_client_rpc_getchunks_fileid(','/* Rare durability cleanup')) if case=='getchunks' else cut(r,'static int query_snapshot_rpc(','int efs_client_rpc_query_snapshot(')
 code=r'''
 #include "client_internal.h"
 #include "efs/kv_key.h"
@@ -367,7 +372,11 @@ static void rpc_prof_add(int t,unsigned long long a,unsigned long long b,unsigne
 static int rpc_writer_retry_pause(unsigned a){(void)a;return EFS_OK;}
 static int rpc_status_to_efs(int s){return s;}
 int efs_client_rpc_past_deadline(void){return ++past>deadline_after;}
-uint64_t efs_client_rpc_deadline_ms(void){return 0;}
+uint64_t efs_wait_now_ms(void){return 0;} /* K465: the loop's own end; test_k465_read_cap.py drives the real one */
+void efs_wait_scope_enter(struct efs_wait_scope *s,uint64_t end){(void)s;(void)end;}
+void efs_wait_scope_leave(struct efs_wait_scope *s){(void)s;}
+uint64_t efs_client_rpc_deadline_ms(void){return 1;} /* a thread deadline, as past_deadline() plays it */
+void efs_client_rpc_set_deadline_ms(uint64_t d){(void)d;} /* K465: no request end here */
 struct efs_conn *efs_client_conn_get(efs_node_id_t n){(void)n;return &c2;}
 static efs_node_id_t getattr_route(efs_export_id_t e,efs_ino_t i){(void)e;(void)i;return 0;} /* K263: no note */
 static struct efs_conn *raft_voter_conn_skip(uint32_t sh,efs_node_id_t *n,efs_node_id_t skip){(void)sh;skips[nskip++]=skip;*n=skip==1?2:1;return skip==1?&c2:&c1;}
@@ -375,6 +384,7 @@ static struct efs_conn *raft_dual_voter_conn(efs_node_id_t *n,efs_node_id_t skip
 int efs_conn_send_msg(struct efs_conn *c,uint8_t t,const void *b,uint32_t l){(void)c;(void)t;(void)b;(void)l;order[on++]='s';sent++;return 0;}
 void efs_client_conn_await_reply(efs_node_id_t n,struct efs_conn *c){assert(c==(n==1?&c1:&c2));order[on++]='h';calls++;}
 int efs_conn_recv_msg(struct efs_conn *c,uint8_t *t,void **p,uint32_t *l){(void)c;(void)t;(void)p;(void)l;order[on++]='r';return -1;}
+int efs_client_conn_was_cut(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;return 0;}
 void efs_client_conn_drop(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;order[on++]='d';}
 void efs_client_conn_release(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;}
 void efs_client_epoch_note(efs_ino_t i,uint64_t e){(void)i;(void)e;}

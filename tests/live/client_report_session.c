@@ -74,6 +74,7 @@ static struct packet pack(const struct efs_chunk_rec *rec,const struct efs_opid 
 }
 int main(int argc,char **argv)
 {
+    efs_declare_admin();
     assert(argc==5 || argc==6);unsigned port=atoi(argv[1]);efs_ino_t ino=strtoull(argv[2],0,10);
     if(argc==6 && !strcmp(argv[4],"cold")) {
         struct packet p;FILE *f=fopen(argv[5],"rb");assert(f && fread(&p,sizeof(p),1,f)==1 && fgetc(f)==EOF);fclose(f);

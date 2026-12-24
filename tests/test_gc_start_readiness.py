@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the live harness startup functions without launching a fixture."""
 import ast
+import os
 from pathlib import Path
 import re
 import tempfile
@@ -50,7 +51,8 @@ class StartupReadiness(unittest.TestCase):
                 raise AssertionError(label + ' timed out')
             sleep = Mock()
             handles = []
-            ns.update(a=Options(port=19000, storage_roots=1, fixture_quota='1G',
+            ns.update(os=SimpleNamespace(path=SimpleNamespace(join=os.path.join,exists=lambda p:True)),  # K498: stores already founded
+                      a=Options(port=19000, storage_roots=1, fixture_quota='1G',
                                 expiry=expiry, kv_wal_persistence_only=follower),
                       roots=[root / str(i) for i in range(4)],
                       joined=set() if fresh else {1, 2, 3}, source=root, work=root,

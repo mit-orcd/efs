@@ -10,6 +10,7 @@
 #include <sys/wait.h>
 int main(int argc,char **argv)
 {
+    efs_declare_admin();
  assert(argc==5 || argc==6);unsigned port=(unsigned)atoi(argv[1]);efs_ino_t ino=strtoull(argv[2],NULL,10);
  struct efs_opid_req q={0};assert(strlen(argv[3])==32);
  for(unsigned i=0;i<16;i++){unsigned n;assert(sscanf(argv[3]+2*i,"%2x",&n)==1);q.id.client_uuid[i]=(uint8_t)n;}

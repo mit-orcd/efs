@@ -1,0 +1,18 @@
+#!/bin/bash
+# Part 5 of the 1.0.1 gate: POSIX suites over RDMA (Q3R), once. Host fstor007 (mlx5_0, RDMA hardware).
+# About 78 min (the dry run's 5,284 s). --small: the identity gate only, over RDMA. The tracker's rdma_dev and rdma_addr.
+. "$(dirname "$0")/common.sh"
+body() {
+    make -j16 all efsd efs-fuse efs-mgmt > $D/build.log 2>&1 || return 1
+    [ -n "$RDMA_DEV" ] && [ -n "$RDMA_IP" ] || { echo "no RDMA device or address on this host" > $D/notrun.txt; return 3; }
+    local only=""
+    [ "$SMALL" = 1 ] && only="--gates identity"
+    local rc=0
+    python3 scripts/qualify.py run --matrix scripts/qualify_matrix.json --topology loopback-3 --candidate $C \
+        --work $STORE/q3r/w --out $D/q3r/o --rdma-dev $RDMA_DEV --rdma-ip $RDMA_IP $only > $D/qualify.out 2>&1 || rc=$?
+    tail -1 $D/qualify.out
+    gate_count_qualify "$D/q3r/o" || { [ $rc -eq 0 ] && rc=1; }
+    [ $rc -eq 3 ] && echo "qualify returned NOTRUN: see $D/qualify.out" > $D/notrun.txt
+    return $rc
+}
+gate_main p5 fstor007 cluster 78 "1.0.1 gate part 5: POSIX suites over RDMA (Q3R)" body "$@"

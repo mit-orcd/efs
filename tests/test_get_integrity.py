@@ -68,7 +68,7 @@ production = '\n'.join(shared) + '\n' + production
 
 
 # The read cache is filled only from a fetch that returned EFS_OK.
-worker = function('chunk_get_worker')[1]
+worker = function('chunk_get_local')[1]
 fill = worker.index('if (job->rc == EFS_OK) {', worker.index('efs_rdcache_invalidate('))  # past the hit
 assert worker.count('rdcache_put_inner(') == 2
 assert all(m.start() > fill for m in re.finditer(r'rdcache_put_inner\(', worker))

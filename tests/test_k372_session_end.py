@@ -26,6 +26,9 @@ static uint64_t efs_client_rpc_deadline_ms(void) { return deadline_ms; }
 static void efs_client_rpc_set_deadline_ms(uint64_t d) { deadline_ms = d; }
 static void efs_buf_pressure_progress(void) {}
 static void efs_degraded_totals_report(FILE *f) { (void)f; }
+/* K465: and the count of requests that outlasted a budget (progress.c). */
+#define EFS_WAIT_B_MS 30000
+static uint64_t efs_request_long_count(void) { return 0; }
 static int efs_client_publication_id(uint64_t seq, struct efs_opid *out) { (void)seq; memset(out, 0, sizeof(*out)); return EFS_OK; }
 static int session_revoke_submit(void *ctx, const uint8_t *p, uint32_t n, struct efs_msg_raft_mkfs_reply *o) { (void)ctx; (void)p; (void)n; (void)o; return EFS_OK; }
 static int session_revoke_submit_noted(void *ctx, const uint8_t *p, uint32_t n, struct efs_msg_raft_mkfs_reply *o) { return session_revoke_submit(ctx, p, n, o); }

@@ -17,6 +17,7 @@ static struct deep_callback_sample deep_callback_begin(void *op,const char *ino)
 static void deep_callback_reply_begin(struct deep_callback_sample *sample){(void)sample;}
 static void deep_callback_end(struct deep_callback_sample sample,const char *op,unsigned long long ino,int rc){(void)sample;(void)op;(void)ino;(void)rc;}
 
+#define LL_REPLACED(req, ino) do { } while (0)
 #include <assert.h>
 #include <errno.h>
 #include <stdint.h>
@@ -27,6 +28,7 @@ static void deep_callback_end(struct deep_callback_sample sample,const char *op,
 typedef uint64_t fuse_ino_t;
 typedef void *fuse_req_t;
 struct fuse_entry_param {struct efs_inode row;};
+#define LL_REQUEST(q) (void)0 /* K465: the request's end is test_k410_setattr_busy.py's */
 static void *t_req;static uint64_t ll_t0;
 static int create_rc,stat_rc,deny,malformed,stats,creates,errors,replies,last_error,held;
 static uint64_t deadline,observed_deadline;

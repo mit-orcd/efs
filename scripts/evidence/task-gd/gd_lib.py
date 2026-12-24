@@ -44,7 +44,7 @@ def control(cl):
                      f'test -z "$(ss -ltnH sport = :{addr.split(":")[1]})"; '
                      f'test ! -e {store}.pid || test "$(cat {store}.rc)" = 0; '
                      f'echo pending > {store}.rc; mkdir -p {store}; '
-                     f'{self.client_env()} screen -dmS k15-{serial} bash -c {shlex.quote(job)}')
+                     f'{self.client_env()} screen -dmS gd-{serial} bash -c {shlex.quote(job)}')
             rc, text = g.run('screen-start', host, setup, 300)
             if rc:
                 return rc, text
@@ -87,12 +87,12 @@ def ssh(host, cmd, stdin=None, timeout=300):
         prefix = (f'mkdir -p {root}/tmp && cd {root} || exit 1; '
                   'export TMPDIR="$PWD/tmp" SCREENDIR="$PWD/screens" PYTHONDONTWRITEBYTECODE=1; '
                   'mkdir -pm700 "$SCREENDIR" || exit 1; ')
-        if stdin is not None or 'scripts/client.sh' in cmd or cmd.startswith('touch '):
+        if stdin is not None or 'scripts/client.sh' in cmd or 'efs-mgmt' in cmd or cmd.startswith('touch '):
             if stdin is not None:
                 prefix += f'cat >{token}.in || exit 1; '
                 cmd += f' <{token}.in'
             job = f'bash -c {shlex.quote(cmd)} >{token}.log 2>&1; echo $? >{token}.rc'
-            cmd = (f'screen -DmS k15-{token} bash -c {shlex.quote(job)}; '
+            cmd = (f'screen -DmS gd-{token} bash -c {shlex.quote(job)}; '
                    f'cat {token}.log; test -s {token}.rc || exit 1; exit "$(cat {token}.rc)"')
         cmd = prefix + cmd
     r = subprocess.run([SSH, host, cmd], input=stdin, capture_output=True, text=True, timeout=timeout)

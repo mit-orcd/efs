@@ -25,6 +25,7 @@ static unsigned selections;static efs_node_id_t last_skip;
 struct efs_conn {int unused;};static struct efs_conn connection;
 uint64_t efs_client_rpc_deadline_ms(void) {return deadline;}
 int efs_client_rpc_past_deadline(void) {return deadline&&now>=deadline;}
+void efs_client_rpc_set_deadline_ms(uint64_t d) {deadline=d;}
 static int fake_clock(int id,struct timespec *t) {(void)id;t->tv_sec=now/1000;t->tv_nsec=(now%1000)*1000000;return 0;}
 static int fake_sleep(unsigned us) {now+=us/1000;sleeps++;return 0;}
 static void test_free(void *p) {if(p)freed++;free(p);}
@@ -71,7 +72,7 @@ int efs_conn_recv_msg(struct efs_conn *c,uint8_t *type,void **p,uint32_t *n) {
  if(expire_recv)now=deadline;
  return fail_recv||(fail_once&&calls==1);
 }
-'''+fn('static int rpc_writer_retry_pause(unsigned attempt)\n{')+fn('int efs_client_rpc_getchunks_fileid(')+fn('int efs_client_rpc_object_live(')+r'''
+'''+fn('static int rpc_writer_retry_pause(unsigned attempt)\n{')+fn('static void rpc_unbind_request_end(')+fn('int efs_client_rpc_getchunks_fileid(')+fn('int efs_client_rpc_object_live(')+r'''
 static void reset(void) {calls=sleeps=freed=drops=releases=0;busy=fail_recv=bad_type=expire_recv=fail_once=fail_send=no_conn=not_primary=0;selections=last_skip=0;fake_scope=fake_stall=0;now=1000;deadline=0;request_max=2;object_view=reply_status=0;}
 static int run(uint32_t *count,uint64_t *gen) {struct efs_chunk_rec r[2];return efs_client_rpc_getchunks_fileid(1,123,456,0,r,count,gen);}
 int main(void) {

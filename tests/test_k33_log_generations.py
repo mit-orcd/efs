@@ -168,7 +168,7 @@ class LogGenerationsTest(unittest.TestCase):
         fixture._wd = True  # This fixture has no real process to watch.
         self.path.write_bytes(b'==== start old\nold record\n')
         offset = self.path.stat().st_size
-        with patch.object(k.subprocess, 'Popen') as popen:
+        with patch.object(k.subprocess, 'Popen') as popen, patch.object(k.Cluster, 'init_cluster'):
             self.assertIs(fixture.start(1), popen.return_value)
             popen.assert_called_once()
         self.append(b'new record\n')

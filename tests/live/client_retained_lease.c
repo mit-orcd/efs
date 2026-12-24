@@ -9,6 +9,7 @@
 #include <sys/wait.h>
 int main(int argc,char **argv)
 {
+    efs_declare_admin();
     assert(argc==4);
     unsigned port=(unsigned)atoi(argv[1]);
     efs_ino_t ino=strtoull(argv[2],NULL,10);

@@ -489,17 +489,33 @@ struct efs_msg_pack_compact_reply {
  * 12 = the append reply carries a starved-listener bit, byte 3 bit 2 (K106): an older member refuses the byte at decode;
  * 13 = a lock request carries the mount's request order, a lock record stores it (K226);
  * 14 = explicit termination attestation for a fenced UUID and epoch (K236);
- * 24 = the writer-view reply's fence history carries complete_from (K208). */
-#define EFS_PROTOCOL_VERSION 26u /* K363: fragment checksums are 8 bytes; K372: retained abandon (185/186); shared with times-fix and K398 */
+ * 24 = the writer-view reply's fence history carries complete_from (K208);
+ * 26 = fragment checksums are 8 bytes (K363); retained abandon, 185/186 (K372); shared with times-fix and K398;
+ * 27 = the raft status carries young, log_floor, match_age and image (K475); the declaration and its reply carry the
+ * cluster's identity (K398). */
+#define EFS_PROTOCOL_VERSION 27u /* K475; the number is shared with K398 */
 /* features bit: the declaring end is a daemon (peer_pool.c); a client declares 0. */
 #define EFS_HELLO_F_SERVER 1ull
-struct efs_msg_client_hello { uint8_t magic[4]; uint32_t version; uint64_t features; };
-struct efs_msg_client_hello_reply { int32_t rc; uint32_t version; };
+/* K398: an operator's tool (efs-mgmt, the harnesses): served with cluster 0. Not authentication. */
+#define EFS_HELLO_F_ADMIN 2ull
+/* cluster: the sender's (K398); 0 cannot say yet (before its first membership record, a joining store, efsd and
+ * efs-mgmt declaring). Two different nonzero values refuse the connection. */
+struct efs_msg_client_hello { uint8_t magic[4]; uint32_t version; uint64_t features; uint64_t cluster; };
+struct efs_msg_client_hello_reply { int32_t rc; uint32_t version; uint64_t cluster; };
+/* This process mounted `cluster`: it declares it. An answer from another one is EFS_ERR_FOREIGN, an answer that
+ * names none is EFS_ERR_UNFORMED: nothing more is sent on either connection. */
+void efs_declare_mounted(uint64_t cluster);
+/* An operator tool or harness, which mounted nothing, says so once. Never efs-fuse, never from the environment. */
+void efs_declare_admin(void);
+/* This process is a member of `cluster`: its gate answers it and refuses a declaration of another one. */
+void efs_declare_member(uint64_t cluster);
 /* Send the declaration and check the reply; 0 when accepted. */
 struct efs_conn;
 int efs_conn_declare(struct efs_conn *c);
 int efs_conn_declare_server(struct efs_conn *c); /* with EFS_HELLO_F_SERVER */
 int efs_fd_declare(int fd);
+/* The other side's protocol, when this thread's last declaration was refused for it; else 0. */
+uint32_t efs_declare_refused_version(void);
 /* Connect to an efsd and declare in one step; -1 (fd closed) when the
  * connection or the declaration fails. The declaration itself is bounded by
  * EFS_IO_TIMEOUT_MS; the fd is returned without socket timeouts, as
@@ -509,7 +525,8 @@ int efs_connect_declared(const char *host, uint16_t port);
 /* Server-side gate, one per accepted connection (handler.c). Every received
  * frame passes through efs_decl_gate_frame before dispatch. */
 /* server: the accepted declaration carried EFS_HELLO_F_SERVER. */
-struct efs_decl_gate { int declared; int server; };
+/* limited: declared with cluster 0 and neither flag, to a member that has one: bootstrap messages only. */
+struct efs_decl_gate { int declared; int server; int limited; int tcp_only; uint64_t cluster; /* declared */ int zero_reply; /* test hook */ };
 #define EFS_GATE_DISPATCH 0 /* serve the request */
 #define EFS_GATE_ANSWERED 1 /* a declaration: reply sent, keep the connection */
 #define EFS_GATE_REFUSE   2 /* refused: close the connection without a reply */
@@ -781,6 +798,8 @@ struct efs_msg_raft_mkfs_reply {
 /* Per-peer replication progress in raft-status (efs_raft_peer_progress).
  * Ages are Raft ticks (5 ms); UINT64_MAX = never. */
 #define EFS_RAFT_STATUS_PEERS EFS_MAX_NODES /* == EFS_RAFT_MAX_PEERS (raft.h) */
+/* K475: a voter whose ack_age reaches this (or is never) is silent to its leader. */
+#define EFS_RAFT_SILENT_TICKS 400u
 struct efs_raft_peer_status {
     uint64_t next_index, match_index;
     uint64_t inflight, inflight_end;
@@ -789,6 +808,8 @@ struct efs_raft_peer_status {
     uint64_t rejects, reject_hint;
     uint64_t busy;      /* K22: busy refusals/advisories from this peer */
     uint64_t busy_hold; /* K22: 1 while entries are withheld from it */
+    uint64_t match_age; /* K475: ticks without progress while lacking entries; UINT64_MAX when it lacks none */
+    uint64_t image;     /* K475: 1 needs an image, 2 receiving one, 3 importing it, 0 none of these */
 };
 
 struct efs_raft_group_status {
@@ -799,7 +820,9 @@ struct efs_raft_group_status {
     int32_t leader;  /* peer id, -1 unknown */
     uint32_t voters; /* committed voting-set bitmask (app_old) */
     uint8_t retired; /* K33: not a target voter; never campaigns or serves */
+    uint8_t young;   /* K475: the leader began under 2 s ago: an unanswered voter is not yet known */
     uint8_t halted;  /* K507: apply halted on this member: 1 unreadable KV block, 2 any other cause */
+    uint8_t pad2[1];
     uint8_t pad2[2];
     uint64_t term;
     uint64_t commit_index;
@@ -810,6 +833,7 @@ struct efs_raft_group_status {
     uint64_t last_log_index;
     uint64_t last_log_term;
     uint64_t snap_index;
+    uint64_t log_floor; /* K475: first index this replica's log still holds */
     uint64_t rejects_sent;
     uint64_t proto_drops;
     uint32_t npeers;

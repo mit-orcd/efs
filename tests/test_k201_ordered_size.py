@@ -47,7 +47,7 @@ product += src[a:src.index('};', a) + 3] + fn('cut_carried_cmp')
 product += '\n'.join(fn(n) for n in (
     'report_owed_find', 'report_owed_unlink', 'efs_client_append_reserved', 'efs_client_append_closed',
     'report_owed_keep', 'report_owed_claim', 'dcache_written_end', 'report_written_end', 'report_hold_file', 'dcache_unpublished_at',
-    'dcache_unpublished_from', 'report_cut_files', 'report_size_hash', 'report_claim_sizes', 'efs_dcache_discard_dirty', 'efs_dcache_discards',
+    'dcache_unpublished_from', 'report_cut_files', 'report_size_hash', 'report_claim_sizes', 'dcache_give_up_at_stop', 'efs_dcache_discard_dirty', 'efs_dcache_discards',
     'dcache_forget_images', 'dcache_given_up_drop', 'shared_take_back_chunk', 'efs_dcache_taken_back_pending', 'dcache_identity_abandon',
     'dcache_unpublished', 'report_drop_chunk', 'report_drop_rest', 'report_units_remark',
     'unit_find', 'unit_chunk_state', 'unit_empty', 'unit_kill', 'report_cut_units', 'unit_retire_dead',
@@ -87,7 +87,7 @@ shape = '\n'.join(fn(n) for n in ('report_units_shape', 'report_units_published'
 product = '\n' + units + product + shape
 # The ends the cut reads are kept by the snapshot and by its landing, a statement inside dcache_put_now_budgeted.
 product = dcache_own.block(src) + product
-product += '\nstatic uint64_t g_dcache_seq;\n' + fn('dcache_seq_next') + '\n' + fn('dcache_body_first_put')
+product += '\nstatic uint64_t g_dcache_seq;\n' + fn('efs_client_seq_next') + '\n' + fn('dcache_since_reset') + '\n' + fn('dcache_seq_next') + '\n' + fn('dcache_body_first_put')
 a = src.rindex('\n        if (de', 0, src.index('de->object_gen = obj;\n'))  # with its guard against an older PUT
 product += ('\n#define dcache_index_set(slots, s) ((void)(s))\n'
             'static void landed_end(struct dcache_ent *de, uint64_t obj, uint64_t snap_seq, uint32_t snap_end)\n{\n'
@@ -106,13 +106,13 @@ code = r'''
 #define DCACHE_SHARDS 2u
 struct report_held {efs_ino_t ino; uint32_t ci; int gone; int first;};
 struct unit_sent {efs_ino_t ino; uint32_t lo, hi; uint64_t version;};
-struct dcache_ent {efs_ino_t ino; uint32_t ci, len, wend, stored_end, snapshots; int dirty, pin_held, stalled; void *writer; uint8_t *data;
+struct dcache_ent {efs_ino_t ino; uint8_t stop_told; uint64_t whole_seq, unheard; uint32_t ci, len, wend, stored_end, snapshots; int dirty, pin_held, stalled; void *writer; uint8_t *data;
  uint8_t room_noted;
- uint64_t object_delegation_grant, object_gen, object_seq, snap_seq, committed_object, committed_seq, given_up_seq; unsigned char taken_back; struct dcache_ent *next;
+ uint64_t object_delegation_grant, object_gen, object_seq, snap_seq, committed_object, committed_seq, given_up_seq; unsigned char taken_back, cut; struct dcache_ent *next;
  efs_node_id_t object_nodes[EFS_NUM_FRAGMENTS]; uint8_t object_cks[EFS_NUM_FRAGMENTS][EFS_SUM_SIZE];
  uint32_t object_delta_off, object_delta_len, object_delta_base_n, object_publish_flags;
  uint64_t object_span_base_gen, object_delta_base_seq, object_publish_epoch;
- uint64_t *own; int on_dirty; int have_base; uint64_t base_gen, mutation;};
+ uint64_t *own; int on_dirty; int have_base; uint64_t base_gen, mutation, body_gen, body_base;};
 static struct {struct dcache_ent e[DCACHE_SLOTS]; pthread_mutex_t shard[DCACHE_SHARDS];
  uint64_t pressure_slots[DCACHE_SHARDS][DCACHE_SLOTS/DCACHE_SHARDS/64];} g_dcache;
 static uint32_t dcache_slot(efs_ino_t ino,uint32_t ci){(void)ino;return ci%DCACHE_SLOTS;}
@@ -123,8 +123,9 @@ static struct dcache_ent *dcache_find_meta(uint32_t s,efs_ino_t ino,uint32_t ci)
 static uint64_t data_chunk_size(void){return CS;}
 static int efs_writer_state_owned(const void *w){return w!=NULL;}
 static void dcache_ensure(void){}
-static void dcache_log_discard(const struct dcache_ent *e,const char *c){(void)e;(void)c;}
 static void dcache_note_dirty_bytes(int64_t d){(void)d;}
+static const char *g_stop_discarded;
+static void efs_buf_free(void *p,uint32_t n){(void)n;free(p);}
 static void dcache_dirty_unlink(struct dcache_ent *e,uint32_t s){(void)e;(void)s;}
 static void dcache_pin_release(struct dcache_ent *e){if(e->pin_held&&!e->stalled&&!e->snapshots)e->pin_held=0;}
 static pthread_mutex_t g_epoch_mu[64];
@@ -173,18 +174,25 @@ static int dcache_keep_on_drop(const struct dcache_ent *e);
 static void (*g_drop_before)(void);
 static int no_memory;
 static void *cut_realloc(void *p,size_t n){return no_memory?NULL:realloc(p,n);}
-static void dcache_drop_locked(efs_ino_t ino,uint32_t ci,int skip_dirty){
+static void dcache_own_drop(struct dcache_ent *e);
+static void dcache_uncount_extra(efs_ino_t ino){(void)ino;}
+static int dcache_drop_held(efs_ino_t ino,uint32_t ci,int skip_dirty){ /* caller holds the slot lock */
  uint32_t s=dcache_slot(ino,ci);struct dcache_ent *head=&g_dcache.e[s],*prev=NULL;
- if(g_drop_before)g_drop_before();
  at_drop=efs_dcache_discards();
- pthread_mutex_lock(dcache_mu(s));
  for(struct dcache_ent *e=head;e;prev=e,e=e->next){
   if(e->ino!=ino||e->ci!=ci)continue;
   if(e->writer||e->stalled||(skip_dirty>=0&&e->snapshots)||(skip_dirty>0&&dcache_keep_on_drop(e)))break;
+  dcache_own_drop(e);
   if(prev){prev->next=e->next;free(e);}
   else if(e->next){struct dcache_ent *n=e->next;*e=*n;free(n);}
   else memset(e,0,sizeof(*e));
   break;}
+ return 0;}
+static void dcache_drop_locked(efs_ino_t ino,uint32_t ci,int skip_dirty){
+ uint32_t s=dcache_slot(ino,ci);
+ if(g_drop_before)g_drop_before();
+ pthread_mutex_lock(dcache_mu(s));
+ (void)dcache_drop_held(ino,ci,skip_dirty);
  pthread_mutex_unlock(dcache_mu(s));}
 ''' + table + product + r'''
 static const char *what;static unsigned failures;
@@ -204,7 +212,8 @@ static struct dcache_ent *landed(efs_ino_t ino,uint32_t ci,uint32_t n){struct dc
 struct round {struct efs_chunk_rec c[8];uint64_t seq[8],cap[2];uint32_t n,nsent,nheld;struct efs_ino_size_rec ir[2];
  struct unit_sent sent[8];struct report_held *held;};
 static void begin(const char *name){what=name;dropped=0;marks=losses=resolved=putids=forgot=invalid=reopened=given_up=0;snapdrops=0;g_drop_before=NULL;
- for(uint32_t s=0;s<DCACHE_SLOTS;s++)for(struct dcache_ent *e=g_dcache.e[s].next,*n;e;e=n){n=e->next;free(e);}
+ for(uint32_t s=0;s<DCACHE_SLOTS;s++){dcache_own_drop(&g_dcache.e[s]); /* the slot head is inline */
+  for(struct dcache_ent *e=g_dcache.e[s].next,*n;e;e=n){n=e->next;dcache_own_drop(e);free(e);}}
  memset(g_dcache.e,0,sizeof(g_dcache.e));memset(g_dcache.pressure_slots,0,sizeof(g_dcache.pressure_slots));
  for(uint32_t b=0;b<UNIT_BUCKETS;b++){for(struct unit_ino *u=g_units[b],*n;u;u=n){n=u->next;free(u->span);free(u);}g_units[b]=NULL;}g_unit_dead=0;g_walk_before=g_walk_after=NULL;
  efs_client_published_cut(7,0);efs_client_published_cut(9,0);efs_client_append_closed(7);}
@@ -748,6 +757,7 @@ int main(void){
  CHECK(shared_take_back_chunk(7,3)==1&&!entry(7,3)&&putids==4&&!g_taken_back&&!efs_dcache_taken_back_pending(7,0,4));
  free(r.held);begin("end");
  if(failures){printf("K201 ordered size FAIL: %u checks\n",failures);return 1;}
+ begin("end"); /* the last case's entries and their records */
  puts("K201 ordered size PASS: no claim past an accepted byte that is neither stored nor published");return 0;
 }
 '''
