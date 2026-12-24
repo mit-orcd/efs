@@ -108,6 +108,7 @@ def check(mode, value, fuse, prior, fault):
               k=SimpleNamespace(place_leaders=lambda c, i, groups=(0, 2): dict.fromkeys(groups, i)),
               initial=BadPlacement() if fault == 'format' else {0: 3, 2: 3},
               print=lambda *a, **kw: events.append('legacy'),
+              ids=(2, 3, 5, 6), count=lambda i, text: 0, time=SimpleNamespace(monotonic=lambda: 0.),
               clear_all=lambda: step('clear'), wait=lambda *a: step('wait'))
     exec(helpers, ns)
     exec(restart, ns)
@@ -201,13 +202,13 @@ def one_write(result, jump=0, after=101, alive=False):
 
     fake_os = SimpleNamespace(O_CREAT=1, O_WRONLY=2, O_EXCL=4, open=opened, write=write,
                               fsync=lambda fd: events.append('fsync'), close=close)
-    ns = dict(os=fake_os, time=SimpleNamespace(monotonic=lambda: clock.now,
-                                              time=lambda: clock.now + clock.offset))
+    ns = dict(os=fake_os, PAYLOAD=b'x' * 65536, time=SimpleNamespace(monotonic=lambda: clock.now,
+                                                                     time=lambda: clock.now + clock.offset))
     exec(writer_class, ns)
     exec(helpers, ns)
     wr = object.__new__(ns['Writers'])
     wr.m = SimpleNamespace(path=Path('inert'))
-    wr.stop, wr.ops = stop, []
+    wr.stop, wr.ops, wr.synced, wr.failed, wr.bad = stop, [], [], [], []
     wr.th = [SimpleNamespace(name='worker', join=lambda timeout: events.append(('join', timeout)),
                              is_alive=lambda: alive)]
     wr.run(0)
@@ -227,6 +228,7 @@ for jump in (-60, 0, 60):
             assert events == ['open', 'write'] + (['fsync'] if full else []) + ['close', ('join', 120)]
             assert wr.stop.is_set() and wr.ops[1] == (101., 20., error, 'write')
             assert wr.done(after=after) == int(full)
+            assert (len(wr.synced), len(wr.failed), len(wr.bad)) == ((1, 0, 0) if full else (0, 1, 1))
             assert "'write': (1, 20.0)" in receipt
             entry = (1., 'write', 20., error)
             assert wr.lost == ([] if full else [entry])
@@ -242,5 +244,8 @@ for jump in (-60, 0, 60):
 wr, _, _, receipt = one_write(65536, alive=True)
 assert wr.lost == [('never returned', 'worker')] and "unfinished_threads=['worker']" in receipt
 # Include driver boundaries outside Writers.run. time_ns is only a mount name.
-assert not any(isinstance(n, ast.Call) and ast.unparse(n.func) == 'time.time' for n in ast.walk(tree))
+# The wall clock is read in two places only, to compare with the stamps of log lines; no duration comes from it.
+wall = [ast.unparse(n) for n in ast.walk(tree) if isinstance(n, ast.Assign) and 'time.time()' in ast.unparse(n)]
+assert sorted(wall) == ['flagged_wall = time.time()', 'offset = time.time() - time.monotonic()'], wall
+assert sum(isinstance(n, ast.Call) and ast.unparse(n.func) == 'time.time' for n in ast.walk(tree)) == 2
 print('K395 offline: 24 write/clock/boundary cases and unfinished worker PASS')
