@@ -27,9 +27,9 @@
 #define VAL 64u
 #define GONE 100u
 static struct efs_kv_lsm_cfg cfg = {.sync_mode = EFS_KV_LSM_NOSYNC, .memtable_max = 64u << 20, .l0_max = 512};
-static int fail_read, fail_alloc;
-static unsigned failed_reads, failed_allocs;
-static int outside_open; /* arms E: allocations still to fail in the compaction's reads of the last block */
+static _Atomic int fail_read, fail_alloc, fail_l1_only; /* _Atomic: arms E set them under a running compactor */
+static _Atomic unsigned failed_reads, failed_allocs;
+static _Atomic int outside_open; /* arms E: allocations still to fail in the compaction's reads of the last block */
 
 #ifdef __APPLE__
 #define __real_pread pread
@@ -38,6 +38,21 @@ static int outside_open; /* arms E: allocations still to fail in the compaction'
 ssize_t __real_pread(int fd, void *p, size_t n, off_t off);
 void *__real_malloc(size_t n);
 #endif
+
+static int level1(int fd)
+{
+    char path[1024] = {0};
+#ifdef __APPLE__
+    if (fcntl(fd, F_GETPATH, path))
+        return 0;
+#else
+    char proc[64];
+    snprintf(proc, sizeof(proc), "/proc/self/fd/%d", fd);
+    if (readlink(proc, path, sizeof(path) - 1) < 0)
+        return 0;
+#endif
+    return strstr(path, "/seg-1-") != NULL;
+}
 
 static int in_last_key(void)
 {
@@ -56,7 +71,7 @@ static int in_last_key(void)
 
 ssize_t __wrap_pread(int fd, void *p, size_t n, off_t off)
 {
-    if (fail_read && in_last_key()) {
+    if (fail_read && in_last_key() && (!fail_l1_only || level1(fd))) {
         failed_reads++;
         errno = EIO;
         return -1;
@@ -113,7 +128,8 @@ static int arm(const char *root, const char *name, int at_open, int enomem, int 
     char dir[EFS_TEST_PATH + 64];
     uint8_t k[EFS_KV_KEY_MAX], v[VAL];
     uint32_t kl = 0;
-    int bad, *fault = enomem ? &fail_alloc : &fail_read;
+    int bad;
+    _Atomic int *fault = enomem ? &fail_alloc : &fail_read;
 
     snprintf(dir, sizeof(dir), "%s/%s", root, name);
     struct efs_kv *kv = efs_kv_lsm_open(dir, &cfg);
@@ -230,8 +246,9 @@ static int parse_arm(const char *root)
     return bad;
 }
 
-/* Lines of the file that say the store takes no more changes, and whether each names a level 1 segment. */
-static int stop_lines(const char *log)
+/* Lines of the file that say the store takes no more changes. named: a segment's last key could not be used, so the
+ * line names it and says to give the store up; else it was a passing cause and the line says neither. */
+static int stop_lines(const char *log, int named)
 {
     char line[1024];
     int n = 0;
@@ -240,7 +257,10 @@ static int stop_lines(const char *log)
     while (fgets(line, sizeof(line), f))
         if (strstr(line, "takes no more metadata changes")) {
             printf("  %s", line);
-            assert(strstr(line, "seg-1-") && strstr(line, "do not let it supply its metadata"));
+            assert(named ? strstr(line, "seg-1-") && strstr(line, "do not let it supply its metadata") &&
+                           strstr(line, "(K543)")
+                         : !strstr(line, "seg-1-") && !strstr(line, "do not let") && !strstr(line, "K543") &&
+                           strstr(line, "until it is restarted"));
             n++;
         }
     fclose(f);
@@ -250,7 +270,7 @@ static int stop_lines(const char *log)
 /* The compaction as a member runs it, on its own thread. The level 1 byte count reads the key first and only skips
  * the segment on a failure, so overlaps() fails when the SECOND read fails too: with one failed allocation nothing
  * happens, with two the compaction fails and the store takes no write until it is reopened. */
-static int background_arm(const char *root, const char *name, int nfail)
+static int background_arm(const char *root, const char *name, int nfail, int eio)
 {
     struct efs_kv_lsm_cfg one = cfg;
     char dir[EFS_TEST_PATH + 64];
@@ -267,11 +287,13 @@ static int background_arm(const char *root, const char *name, int nfail)
     }
     assert(efs_kv_lsm_flush(kv) == EFS_OK && efs_kv_lsm_compact(kv) == EFS_OK);
     efs_kv_lsm_close(kv);
-    failed_allocs = 0;
-    fail_alloc = 1; /* the key is not learned at open */
+    _Atomic int *fault = eio ? &fail_read : &fail_alloc;
+    failed_allocs = failed_reads = 0;
+    fail_l1_only = 1; /* E3 is one bad block of the level 1 segment, not every last block of the store */
+    *fault = 1; /* the key is not learned at open */
     kv = efs_kv_lsm_open(dir, &one);
-    fail_alloc = 0;
-    assert(kv && failed_allocs);
+    *fault = 0;
+    assert(kv && failed_allocs + failed_reads);
     for (uint32_t i = 0; i < 2 * GONE; i++) {
         row(i, k, &kl, v, 'n');
         assert((i < GONE ? efs_kv_del(kv, k, kl) : efs_kv_put(kv, k, kl, v, VAL)) == EFS_OK);
@@ -283,15 +305,18 @@ static int background_arm(const char *root, const char *name, int nfail)
     fflush(stderr);
     assert(freopen(log, "w", stderr));
     outside_open = nfail;
+    fail_read = eio;
     int flush = efs_kv_lsm_flush(kv), quiesce = efs_kv_lsm_quiesce(kv);
     /* A second try, the fault still armed: the line is printed once per store. */
     outside_open = nfail;
     int again = efs_kv_lsm_flush(kv), again_q = efs_kv_lsm_quiesce(kv);
     outside_open = 0;
+    fail_read = 0;
+    fail_l1_only = 0;
     fflush(stderr);
     dup2(saved, 2);
     close(saved);
-    int said = stop_lines(log), want = nfail == 2;
+    int said = stop_lines(log, eio), want = eio || nfail == 2;
     printf("K543-lastkey %-26s second flush rc %d, quiesce rc %d; %d line(s), expected %d\n", name, again, again_q,
            said, want);
     row(3 * GONE, k, &kl, v, 'n');
@@ -322,8 +347,9 @@ int main(void)
     failed |= arm(root, "A-EIO-new-low-row", 1, 0, 1);
     failed |= arm(root, "C-ENOMEM-new-low-row", 1, 1, 1);
     failed |= parse_arm(root);
-    failed |= background_arm(root, "E1-ENOMEM-once", 1);
-    failed |= background_arm(root, "E2-ENOMEM-twice", 2);
+    failed |= background_arm(root, "E1-ENOMEM-once", 1, 0);
+    failed |= background_arm(root, "E2-ENOMEM-twice", 2, 0);
+    failed |= background_arm(root, "E3-EIO", 0, 1);
     printf("K543-lastkey %s\n", failed ? "FAIL" : "PASS");
     return failed;
 }

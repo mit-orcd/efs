@@ -561,6 +561,8 @@ int kv_compact_locked(struct kv_lsm *l, int async)
     int l0_only;
     uint64_t t0;
 
+    l->bad_seg[0] = 0;
+
     if (l->n_l0 == 0)
         return EFS_OK;
     memset(&c, 0, sizeof(c));
@@ -700,7 +702,7 @@ int kv_compact_locked(struct kv_lsm *l, int async)
     if (!l0_only) {
         for (i = 0; i < l->n_l1; i++) {
             int ov = overlaps(l->l1[i].seg, lo, lol, hi, hil);
-            if (ov < 0) {
+            if (ov < 0 && ov != EFS_ERR_NOMEM) { /* a failed malloc says nothing about the store */
                 const char *path = kv_seg_filepath(l->l1[i].seg), *name = strrchr(path, '/');
                 snprintf(l->bad_seg, sizeof(l->bad_seg), "%s", name ? name + 1 : path);
             }
@@ -1259,10 +1261,14 @@ static void *compactor_main(void *arg)
             rc = kv_maybe_flush_locked(l);
         if (rc != EFS_OK && rc != EFS_ERR_BUSY) {
             /* A merge that failed after it started has set io_failed and printed its "end rc=" line. */
-            if (!l->io_failed)
+            if (!l->io_failed && l->bad_seg[0])
                 efs_telemetry_log(0, "kv-lsm: %s: compaction failed (rc %d) %s: this server takes no more metadata"
                         " changes; stop this server and do not let it supply its metadata to another (K543)\n",
                         l->dir, rc, l->bad_seg);
+            else if (!l->io_failed)
+                efs_telemetry_log(0, "kv-lsm: %s: compaction failed (rc %d): this server takes no more metadata"
+                        " changes until it is restarted; if this line comes back, check its metadata drive\n",
+                        l->dir, rc);
             l->io_failed = 1;
         }
         pthread_cond_broadcast(&l->cv);
