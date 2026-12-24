@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include "efs/kv.h"
+#include "efs/kv_key.h"
 #include "efs/kv_lsm.h"
 #include <pthread.h>
 #include <stddef.h>
@@ -52,7 +53,9 @@
 /* L0 admission. The file count is not the constraint (a read probes
  * every L0); 1 GiB of L0 is. The slot array grows to hold it. */
 #define KV_LSM_L0_BYTES     (1ull << 30)
-#define KV_LSM_KLEN_MAX     (64u * 1024u)
+/* The longest key any caller builds (kv_key.c). Scan callbacks copy keys into buffers of this size, so the
+ * writers, the block index and the iterator all refuse a longer one. */
+#define KV_LSM_KLEN_MAX     EFS_KV_KEY_MAX
 #define KV_LSM_VLEN_MAX     (16u * 1024u * 1024u)
 /* Enforced at append AND at replay: a record replay would refuse to read
  * must be impossible to commit, or a crash silently drops ACKed writes. */
@@ -621,6 +624,7 @@ int kv_seg_get(struct kv_seg *s, const uint8_t *key, uint32_t klen,
  * without the LSM lock; the segment stays alive across that only if the
  * caller pinned it first. */
 struct kv_seg_io {
+    struct kv_seg *seg;
     int fd;
     uint64_t off;
     uint32_t len;
@@ -632,6 +636,9 @@ int kv_seg_probe(struct kv_seg *s, const uint8_t *key, uint32_t klen,
                  struct kv_buf *val, uint8_t *op, int *need_io,
                  struct kv_seg_io *io);
 int kv_seg_read(const struct kv_seg_io *io, uint8_t **blk);
+/* K507: count one failed apply pass against the block of this thread's last
+ * read error; returns the consecutive count, 0 if there was none. */
+unsigned kv_seg_apply_io_failed(void);
 /* Takes ownership of blk. Caches it, then searches. */
 int kv_seg_install(struct kv_seg *s, const struct kv_seg_io *io, uint8_t *blk,
                    const uint8_t *key, uint32_t klen, struct kv_buf *val,

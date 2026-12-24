@@ -317,6 +317,13 @@ static void status_leader_placement(const struct efs_node *nodes, const uint8_t 
                                      (unsigned long long)gs->term);
         }
         printf("  node %u: leads %s\n", nodes[i].id, used ? list : "none");
+        for (uint32_t g = 0; g < r->ngroups && g < EFS_RAFT_HOST_MAX_GROUPS; g++)
+            if (r->groups[g].halted)
+                printf("  node %u: BAD: group %u halted%s\n", nodes[i].id, r->groups[g].group,
+                       r->groups[g].halted == 1 ? ", its KV store has an unreadable block" : "");
+        if (r->kv_read_pass)
+            printf("  node %u: BAD: KV read error on %.64s at %llu (errno %u), pass %u\n", nodes[i].id,
+                   r->kv_read_file, (unsigned long long)r->kv_read_off, r->kv_read_errno, r->kv_read_pass);
     }
     uint32_t distinct = 0, have = 0;
     for (uint32_t i = 0; i < n; i++)
@@ -1334,6 +1341,8 @@ static int cmd_raft_status(int argc, char **argv)
                (unsigned long long)g->capacity_stepdowns,
                g->resync_pending ? " resync=1" : "", g->young ? " young=1" : "",
                (unsigned long long)g->log_floor);
+        if (g->halted)
+            printf("    halted: %s\n", g->halted == 1 ? "unreadable KV block" : "entry or row it cannot apply");
         /* W145: replication progress per peer, as this node sees it. */
         for (uint32_t p = 0; g->hosted && g->role == EFS_RAFT_LEADER &&
                              p < g->npeers && p < EFS_RAFT_STATUS_PEERS; p++) {

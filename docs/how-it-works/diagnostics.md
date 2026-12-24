@@ -5,7 +5,7 @@ Generated page: any source change that adds, renames or moves a diagnostic key m
 
 Look a log key or `rc` up here, then `graphify explain <Component>`. Scanned: every `.c` and `.h` under `src/` and `include/`; the calls `fprintf(stderr, "...")` and `efs_telemetry_log(level, "...")` (the other `*log*` functions take no literal key or are not diagnostics). A key is the leading `word-word` token of the literal, followed by a space or `:`. Recurring failures have a route that says what the line proves: [failure routes](failure-routes.md).
 
-Found: 159 diagnostic keys in 398 (key, function) rows, 37 error codes; 497 `fprintf(stderr` calls carry no key and are not listed.
+Found: 160 diagnostic keys in 402 (key, function) rows, 38 error codes; 497 `fprintf(stderr` calls carry no key and are not listed.
 
 ## Error codes
 
@@ -48,6 +48,7 @@ Found: 159 diagnostic keys in 398 (key, function) rows, 37 error codes; 497 `fpr
 | -35 | `EFS_ERR_REPORT_ABORTED` | the REPORT's publication id is aborted: send the records under a new id |
 | -36 | `EFS_ERR_DELEGATION` | file publication was admitted under a surrendered cache grant |
 | -37 | `EFS_ERR_FOREIGN` | K398: the member answered as another cluster than the mounted one |
+| -38 | `EFS_ERR_STORE` | this member's KV store holds a block it cannot read; never a command's verdict |
 
 ## Diagnostic keys
 
@@ -173,6 +174,9 @@ Found: 159 diagnostic keys in 398 (key, function) rows, 37 error codes; 497 `fpr
 | `kv-snap` | `src/kv/kv_snap.c` | `img_hdr_get` | `kv/kv_snap` |
 | `kv-snap` | `src/kv/kv_snap.c` | `import_barrier_item` | `kv/kv_snap` |
 | `kv-snap` | `src/kv/kv_snap.c` | `rd_head` | `kv/kv_snap` |
+| `kv-store` | `src/kv/kv_lsm.c` | `apply_read_failed` | `kv/kv_lsm` |
+| `kv-store` | `src/kv/kv_seg.c` | `seg_log_damage` | `kv/kv_seg` |
+| `kv-store` | `src/kv/kv_seg.c` | `seg_pread` | `kv/kv_seg` |
 | `mtime-pin` | `src/client/write.c` | `efs_client_mtime_pin` | `client/write` |
 | `namespace-prof` | `src/server/raft_host.c` | `server_raft_host_mkdir` | `server/raft_host` |
 | `node-dial-silent` | `src/client/node_cache.c` | `efs_client_conn_get` | `client/node_cache` |
@@ -309,6 +313,7 @@ Found: 159 diagnostic keys in 398 (key, function) rows, 37 error codes; 497 `fpr
 | `raft-host` | `src/server/raft_host.c` | `host_membership_reconcile` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_mkfs_committed` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_namespace_capacity` | `server/raft_host` |
+| `raft-host` | `src/server/raft_host.c` | `host_note_verdict` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_opid_reply_ino` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_pack_retire_pass` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_pub_cut_apply` | `server/raft_host` |
