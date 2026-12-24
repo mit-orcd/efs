@@ -699,10 +699,11 @@ class Mount:
     def close(self):
         self.closing = True
         failed = None
-        busy = subprocess.run([tool('fusermount3'), '-u', str(self.path)], capture_output=True, **NO_COPY).returncode
+        um = subprocess.run([tool('fusermount3'), '-u', str(self.path)], capture_output=True, **NO_COPY)
+        busy = um.returncode
         if busy and self.mounted():
             # no lazy unmount (D-ruling): name who holds it, then fail once efs-fuse is stopped
-            failed = f'{self.path}: fusermount3 -u failed and the path is still mounted; users: {"; ".join(self.holders())}'
+            failed = f'{self.path}: fusermount3 -u failed and the path is still mounted; fusermount3: {um.stderr.decode(errors="replace").strip()!r}; users: {"; ".join(self.holders())}'
         try:
             self.p.wait(timeout=(5 if busy else 30) * SLOW)
         except subprocess.TimeoutExpired:
