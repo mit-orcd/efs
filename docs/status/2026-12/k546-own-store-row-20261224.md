@@ -138,3 +138,32 @@ form. Where this section differs from the text above, this section holds.
 - `test_gc_status_expiry` was red from this change, not before it: the status reply gained `undecided` and the test
   sent the old layout. The sentence above that calls it the same on `c658094ed3` compared two commits that both had
   the change. It passes now.
+- Segments on the normal path, by source: the retire pass has every fragment node accept while the object is still
+  there, and proposes `PACK_RETIRE` only afterwards, so a member that hosts the group asks nobody. The voters are asked
+  when the object is not found: a request resent after the retire, the rebuild walk, the listed entries.
+- The segment rule shares the inode commit `raft-host: K546: ask the other voters...`; its red is its own test file,
+  `tests/test_k546_segment_absent.py`.
+- Still waiting despite "never a waiting member": no first linearizable read, nothing ever decided, a full list of
+  65,536, a failed store. A member shown to have lost a row does not halt. The batched log line counts rows and does
+  not name the inodes.
+- Known limit: two stores of three hide the row and the third does not answer (or all three hide it).
+
+### Run record of the joined branch
+
+Source `claude/k546-on-k545`; fcstor008 (RHEL 9.8, x86_64, `make -j16`), store and tmp under
+`/data1/07/k485-k546-san/`; no daemon, no mount.
+
+- At `e2b5fa7d8d` (same source tree as the batching commit): build, `make test-bins`; 17 Python units, 16 pass,
+  `test_gc_status_expiry` red (fixed by the next commit but one). C: `test_reclaim`, `test_store_gc`,
+  `test_k340_first_write`, `test_ba_upload_retire put|rebuild|local-rebuild` pass.
+- Sanitizers: `EFS_SAN_ONLY='reclaim_inode_proof reclaim_segment_proof k171_reclaim_count' bash
+  tests/sanitizer_check.sh asan`, and the same with `reclaim` for `tsan`: pass. The ASan list has no `reclaim` entry:
+  `make CC='gcc -fsanitize=address,undefined' tests/test_reclaim && ./tests/test_reclaim` at `6684263f63`: pass, no
+  report. `raft_host.c`'s batch code has no sanitizer run.
+- At `23d0a61a8f`: `test_k546_hidden_store` passes; with the voter's answer ignored (a line mutated) it fails on the
+  live file. The non-daemon units that read `reclaim.c` pass, head and `248e4fce7f`.
+- Mac: the recipe's `python3 tests/...` lines, head `dd33f12755` plus the batching edits against `248e4fce7f`: 254
+  red against 255; the one new red, `test_live_protocol_version`, is fixed. A red-on-both unit says nothing here.
+- **NOTRUN:** `make test` (the Mac has no libfuse; on fcstor008 auto mode refused the run); any daemon or mounted
+  cell, so the 8 KB query has crossed no socket, and `test_k36_recovery`'s earlier pass was for the one-file query.
+- `test_k168_hint_writers` is red on K545 `248e4fce7f` alone: 250 hint sinks against 248 expected.
