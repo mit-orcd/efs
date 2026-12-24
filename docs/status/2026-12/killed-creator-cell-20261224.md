@@ -268,5 +268,5 @@ directories of the same mount beyond `e`; a second dead file in `d`.
 
 - [`scripts/evidence/setattr-stale/killed_creator.py`](../../../scripts/evidence/setattr-stale/killed_creator.py): the 15 calls and the killed-open arm above.
 - [`scripts/evidence/setattr-stale/stat_behind_parked.py`](../../../scripts/evidence/setattr-stale/stat_behind_parked.py): the stat-behind arm above.
-- [`scripts/evidence/setattr-stale/kernel_arms.py`](../../../scripts/evidence/setattr-stale/kernel_arms.py): the kernel-inference arms and the directory arm, with the third mount.
+- `kernel_arms.py`: on devel (landed with the K556 follow-up, `bd224564225e`), not on this branch; the devel copy has the third mount that the directory arm uses. The kernel-inference arms and the directory arm are on that page's sections above.
 - [`scripts/evidence/setattr-stale/cell.py`](../../../scripts/evidence/setattr-stale/cell.py): the earlier cell for chmod, chown, utimensat and truncate beside a writer, and the lock windows. No result of it is on this page; it is kept as the reproduction of the STALE candidate that P25 closed, and its own results are not claimed here.
