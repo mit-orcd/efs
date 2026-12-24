@@ -2014,6 +2014,7 @@ static void test_k545_append_failed_leader_leaves(void)
     CHECK(efs_raft_role(n.r[0]) != EFS_RAFT_LEADER, "k545 it steps down in the same call");
     CHECK(efs_raft_propose(n.r[0], &cmd, 1, &at) == EFS_ERR_NOT_PRIMARY && k545_appends == 1,
           "k545 a later proposal is refused, the log not tried again");
+    n.drop[0] = 1; /* the test's transport hands a fenced member's refusal back to the sender; a wire does not */
     int now = -1;
     for (int t = 0; t < 1000 && (now = leader_id(&n)) <= 0; t++) tick_all(&n, 1);
     CHECK(now > 0, "k545 another member leads");

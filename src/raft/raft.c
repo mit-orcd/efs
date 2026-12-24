@@ -711,6 +711,13 @@ static int apply_committed(struct efs_raft *r)
             apply_note(r, rc, idx);
             if (rc != EFS_OK) {
                 free(cmd);
+                /* K545: a failed read on a leader does not wait out low_capacity's dwell: the same read blocking may
+                 * reach K507's halt first. The dwell stays for the other causes. */
+                if (rc == EFS_ERR_IO && r->role == EFS_RAFT_LEADER && !solo(r)) {
+                    efs_telemetry_log(0, "raft: group=%u leader steps down: apply-failed at index=%llu\n", r->group,
+                            (unsigned long long)idx); /* unthrottled: leader_exit_note may drop its line */
+                    leader_step_down_now(r, "apply-failed");
+                }
                 return rc;
             }
         }
@@ -741,8 +748,17 @@ static int append_local(struct efs_raft *r, uint64_t term, const uint8_t *cmd,
         return rc;
     idx = last_i + 1;
     rc = r->store->append(r->store_ctx, idx, term, cmd, clen);
-    if (rc != EFS_OK)
+    if (rc != EFS_OK) {
+        /* K545: a log that cannot be written stays so until a restart, and heartbeats write nothing: leave now,
+         * by the follower's path for the same failure. */
+        if (rc == EFS_ERR_IO && r->role == EFS_RAFT_LEADER) {
+            efs_telemetry_log(0, "raft: group=%u leader steps down: append-failed at index=%llu\n", r->group,
+                    (unsigned long long)idx);
+            leader_step_down_now(r, "append-failed");
+            fence_storage(r);
+        }
         return rc;
+    }
     r->match_index[r->id] = idx;
     install_log_cfg(r, cmd, clen, idx);
     if (index_out)
@@ -989,6 +1005,8 @@ static int send_commit_probe(struct efs_raft *r, int to)
     uint64_t end, pt = 0;
     int rc;
 
+    if (r->role != EFS_RAFT_LEADER)
+        return EFS_OK;
     end = r->match_index[to];
     memset(&m, 0, sizeof(m));
     m.type = EFS_RAFT_MSG_AE_REQ;
@@ -1078,6 +1096,8 @@ static int send_ae(struct efs_raft *r, int to, int data_only)
     uint64_t ni;
     int rc;
 
+    if (r->role != EFS_RAFT_LEADER)
+        return EFS_OK; /* K545: an apply or append inside this call may have ended the lead */
     memset(&m, 0, sizeof(m));
     m.type = EFS_RAFT_MSG_AE_REQ;
     m.to = to;
