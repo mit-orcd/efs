@@ -13,6 +13,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'tests'))
 import k33_daemons as k  # noqa: E402
 
+if not (Path(__file__).resolve().parents[3] / 'tests/faults/efsd').exists():
+    print('K490 cell NOTRUN: build tests/faults/efsd first')
+    sys.exit(77)
 DATA = (bytes(range(1, 252)) * 523)[:128 * 1024]
 work = Path(tempfile.mkdtemp(prefix='efs-k490-', dir=os.environ.get('TMPDIR')))
 env = {x: v for x, v in os.environ.items() if not x.startswith('EFS_FAULT_')}
@@ -73,7 +76,8 @@ try:
         if any(x in line for x in ('fsync', 'degraded', 'proof', 'proven', 'need 2')):
             print('mount:', line[:200])
     if first != 'EIO' or after != 'EIO':
-        sys.exit('NOTRUN: the removed copy was still readable')
+        print('K490 cell NOTRUN: the removed copy was still readable')
+        sys.exit(77)
     red = synced == '0'
     print('K490 cell', 'RED: fsync() 0, the bytes cannot be read' if red else f'PASS: fsync() {synced}')
 finally:

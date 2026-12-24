@@ -3,13 +3,14 @@
 from a tree with the change, alternating, on one physical host given alone.
 
 Three members, member 3 stopped. Each round mount 1 writes --files files of --stripes x 128 KiB (close, no fsync):
-that is the window of published unproven fragments, at most one per stripe per member, and never more than the
-mount's 2^18 records. Then every file is fsync()ed and only the fsync() calls are timed.
+that is the window of published unproven stripes, never more than the mount's 2^18 records; both live members hold
+a fragment of each. Then every file is fsync()ed and only the fsync() calls are timed.
   --finds none    nothing is lost: the two trees must not differ.
   --finds once    one stored copy of a spare file is removed and read from mount 2 before the first fsync().
   --finds series  the same before every file's fsync() (a drive giving finds in series).
 The change may pay one read-back of the window in once and series, never more: seconds(once or series) - seconds(none)
-of the changed tree is that cost, and "proven" (from the mount log) is at most files x stripes per round.
+of the changed tree is that cost, and "proven" (this round's, from the mount log) is at most 2 x files x stripes.
+"finds" is how many spare reads failed: fewer than planted and the round is NOTRUN.
 
 EFS_STORE_ROOT set, built tree:  python3 scripts/evidence/k490/k490_rate.py --finds once
 """
@@ -44,6 +45,7 @@ try:
     w = k.Mount(c, 1, 'w', env=env)
     r = k.Mount(c, 2, 'r', env=env)
     c.stop(3, signal.SIGKILL)
+    seen = 0
     for n in range(a.rounds):
         spare = []
         for s in range({'none': 0, 'once': 1, 'series': a.files}[a.finds]):
@@ -55,13 +57,13 @@ try:
         files = [w.path / f'f{n}-{i}' for i in range(a.files)]
         for p in files:
             p.write_bytes(os.urandom(CHUNK * a.stripes))
-        spent = 0.0
+        spent, finds, planted = 0.0, 0, len(spare)
         for p in files:
             if spare:
                 try:
                     spare.pop().read_bytes()
                 except OSError:
-                    pass   # one copy left: the read fails after the member was asked
+                    finds += 1   # one copy left: the read fails after the member was asked
             fd = os.open(p, os.O_RDONLY)
             try:
                 t = time.monotonic()
@@ -70,9 +72,13 @@ try:
             finally:
                 os.close(fd)
         log = (c.dir / 'w.log').read_text(errors='replace')
-        proven = sum(int(x) for x in re.findall(r'(\d+) fragments proven by verification', log))
+        total = sum(int(x) for x in re.findall(r'(\d+) fragments proven by verification', log))
+        proven, seen = total - seen, total
+        if finds != planted:
+            print(f'K490 rate NOTRUN: {finds} of {planted} planted finds happened')
+            sys.exit(77)
         print(f'K490 rate finds={a.finds} round={n} files={a.files} stripes={a.stripes} seconds={spent:.3f} '
-              f'fsync_per_s={a.files / spent:.1f} proven_total={proven}', flush=True)
+              f'fsync_per_s={a.files / spent:.1f} finds={finds} proven={proven}', flush=True)
 finally:
     c.stop_all()
     print(f'logs: {work}')
