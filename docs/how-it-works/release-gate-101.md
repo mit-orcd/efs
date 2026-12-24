@@ -82,7 +82,7 @@ trial's commit with devel for the part's script and for `src` and `include`. All
 |---|---|---|---|---|---|
 | 1 | `7e681ac507` | `0effc12e35` passed: 1,244 passed, 1 known red (K388), 22 NOTRUN, all covered | same | same | yes |
 | 1b | `9f4ead0934` | `a2d01b4681` passed | changed: hook and tree checks added | same | no: the new checks have not run |
-| 1c | `66955dbe42` | `8c6a4f812d` passed, with a script not yet on devel | changed | same | after that script lands |
+| 1c | `8c6a4f812d` | `a0512862ad` passed, 21 of 21, with the new harness | same | same | yes |
 | 2 | `346aad6111` | `781232bcd4` passed, 183 of 183 | changed: a judge for a red list added | same | list yes; the judge ran only on made-up logs |
 | 3 | `346aad6111` | `ed97284255` passed, 175 and 1 NOTRUN by the committed list | changed: one argument of the judge | same | yes but for that argument |
 | 4 | `6024ec6464` | none; `5a0d77ece3` was refused at the preflight, see below | changed | same | no |
@@ -90,8 +90,8 @@ trial's commit with devel for the part's script and for `src` and `include`. All
 | 6a | `03f523a532` | none; `--small` only (`73b3bbaf1e`) | changed | changed | no |
 | 6b | `03f523a532` | `73b3bbaf1e` failed at the unmount | changed | changed | no |
 | 6c | `03f523a532` | `54558163aa` passed, 30 of 30 | same | same | yes |
-| 6d | `03f523a532` | `73b3bbaf1e` passed; `2a75e1085a` (1.2's group 6) passed | changed | changed | no: `--small` only on this source |
-| 6e | `03f523a532` | `73b3bbaf1e` passed (Dec 23) | changed | changed | no: not run since `d381688ce3`, `arm_run` was not sent |
+| 6d | `03f523a532` | `f6af3d6335` passed, four forms | same | same | yes |
+| 6e | `03f523a532` | `2683b7280f` (K543's change) passed: 60 of 60 and 60 of 63 rounds reached, 0 failures | same | changed: K543 | on devel itself not yet |
 | 7e | `9f4ead0934` | `13efbc2316` passed | same | same | yes |
 | 8 | `3493db9c56` | `2360246108` passed, 11 of 11 | same | same | yes |
 | 8b | `3493db9c56` | `9802662a07` passed over TCP | same | same | TCP yes |
@@ -99,14 +99,14 @@ trial's commit with devel for the part's script and for `src` and `include`. All
 | 10a | `73b9e656da` | `74e7813844` failed, 39 of 41; the two passed when run alone | changed | same | no: no whole pass |
 
 The harness `tests/k33_daemons.py` belongs to every part's script. It changed with `0effc12e35` (a test cluster keeps its
-ports from the pick on; `node_id()` waits for its line). Only part 1's trial above ran with it; the final run is the first
+ports from the pick on; `node_id()` waits for its line). Only the trials of 1 and 1c above ran with it; the final run is the first
 for every part not repeated. A red at a cluster start, a port or a node id with the new harness: look there first.
 
 ### Parts 4 and 5
 
 - `qualify.py` refuses every gate at its preflight without `tests/faults/efsd`; the scripts did not build it, and
   `--small` (the identity gate alone) never asks. Built since `347f49a2fb`. The suites run on the plain tree; only
-  ao-readdir and soak start the fault server. One `BINARY` line each shows id and hooks.
+  ao-readdir and soak start the fault server (by qualify's preflight line; no log says which step started which binary). One `BINARY` line each shows id and hooks.
 - Never both on one host: each takes the matrix's fixed ports, from 18940 (members), 18900 (private clusters) and
   19820 (soak). Other sessions keep off these on their hosts.
 - The soak step is the matrix's 15-minute rehearsal (`soak_hours` 0.25), not the 4-hour soak.
