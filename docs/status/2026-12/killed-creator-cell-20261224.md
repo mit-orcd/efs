@@ -242,3 +242,10 @@ directories of the same mount beyond `e`; a second dead file in `d`.
 - P25's sentence should name the directory for namespace changes (creates, unlinks, renames) of its names, and the
   file for reads of it. Proposed for fable's decision; the wider "attribute reads of other files" sentence stays out
   (the stat-behind arm above).
+
+## Scripts on this branch
+
+- [`scripts/evidence/setattr-stale/killed_creator.py`](../../../scripts/evidence/setattr-stale/killed_creator.py): the 15 calls and the killed-open arm above.
+- [`scripts/evidence/setattr-stale/stat_behind_parked.py`](../../../scripts/evidence/setattr-stale/stat_behind_parked.py): the stat-behind arm above.
+- [`scripts/evidence/setattr-stale/kernel_arms.py`](../../../scripts/evidence/setattr-stale/kernel_arms.py): the kernel-inference arms and the directory arm, with the third mount.
+- [`scripts/evidence/setattr-stale/cell.py`](../../../scripts/evidence/setattr-stale/cell.py): the earlier cell for chmod, chown, utimensat and truncate beside a writer, and the lock windows. No result of it is on this page; it is kept as the reproduction of the STALE candidate that P25 closed, and its own results are not claimed here.
