@@ -79,3 +79,17 @@ Units: undecided survives a restart; a later majority decides it both ways; the 
 A daemon or mounted cell with a really hidden row (a level-1 overlap as in K507 and K543), and the units for the halted member.
 
 The alternative, a committed record of every deletion that outlives its reaping, answers without a peer but grows with every unlink; not proposed.
+
+## The undecided list, as built (fable's ruling; NOT yet compiled on Linux or run)
+
+`.efs-reclaim-undecided` in the storage root: header, 24-byte records (kind, export, inode or segment id, generation), a sum; written by temporary file, `fsync`, rename, directory `fsync`. At most **65,536** entries (1.5 MiB); past that the rebuild walk waits and asks the listed ones again, with one line. Nothing listed is journaled or fenced.
+
+- **A fresh root** gets the empty file just before its first state record, the way the journal treats its own missing state: a crash between the two starts over. Any other root with no rebuild marker and a missing, short or wrong-sum file is walked again.
+- Before walking, one linearizable read must answer (the first 64 ordinary inode numbers are tried); until then one line, and nothing is listed.
+- Each entry is asked once in the walk. What fails is listed and asked again for up to 600 rounds of 100 ms; then the file is written, the marker removed and the bar lifted. If **nothing at all** was ever decided, the bar stays.
+- Afterwards the recovery thread asks the listed entries again every 5 s; the dead are journaled before they leave the list.
+- Status: `reclaim_undecided=N` (a new field of `struct efs_reclaim_status`; the protocol number is the tech lead's to place).
+- `recovery.c` (`rv_journal`) reads only `fail_closed` and `recovering`: with the bar lifted and entries listed it reports the journal verified. The listed files are still on disk, unfenced.
+
+Tests: `tests/test_reclaim.c` cases `K546 ...` (missing, short, wrong sum, survives restart, decided dead, decided live, bar lifts and another inode writes, a later real reclaim is fenced, count, full list), red `1ae2896602`. It needs a Linux build. `test_k546_undecided_waits` passes on the Mac.
+
