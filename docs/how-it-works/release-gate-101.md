@@ -1,0 +1,112 @@
+# The 1.0.1 release gate: scripts and parts
+
+The gate for alpha 1.0.1 is the freeze's "The gate" section
+(`docs/status/2026-12/alpha-1.0.1-freeze-20261223.md`). Each part has one script under
+`scripts/evidence/gate101/`. This page names them. It does not change the gate's rules.
+
+## How a part runs
+
+Every part takes one commit (`COMMIT`, optional `--small` for its smallest case) and is
+run from the Mac:
+
+- `scripts/evidence/gate101/common.sh` is the shared runner. It sends the source with
+  `.claude/coord-scripts/send-src.sh`, takes a host with `checkout.sh` as its first link,
+  writes a run script with a timestamped run directory, and starts it in one screen
+  (`gate101-<part>-<runid>`).
+- Output goes to `~/orcd/scratch/efs/gate101/<C12>/<part>/<runid>/` on the host. The
+  run prints `BUILD` lines (see below) and ends with one `RESULT` line in `result.txt`:
+  `RESULT <part> <C12> passed|failed|NOTRUN <reason>`.
+- Exit codes: 0 passed, 3 NOTRUN (the reason is in `notrun.txt`), anything else failed.
+  A NOTRUN never counts as a pass.
+- Holds are released from the Mac after the result is read (the tracker's
+  `/api/release`). The runner does not release.
+- Stores are never the `m1` or `m2` stores. A bare data slot (`/data1/NN`) takes
+  `GATE_SLOT`, and each run owns a run directory under it.
+
+Each part's file header gives its host and its minutes. Minutes come from the freeze page
+and are estimates; a part with no measured time says so and uses 0.
+
+## Build id: one head on every host
+
+Every binary a part runs (`efsd`, `efs-fuse`, `efs-mgmt`) must carry the commit's build id
+(`EFS_GIT_ID`). The run prints a `BUILD` line per binary, and a binary without the id
+prints `BUILD-MISMATCH` and fails the part.
+
+`scripts/evidence/gate101/compare-builds.sh COMMIT PART HOST...` reads those lines from
+every host of a gate and stops when any host differs. It is run from the Mac after the
+parts finish.
+
+## The parts
+
+| Part | Script | What it runs | Host (ORCD) | Minutes |
+|---|---|---|---|---|
+| 1 | `scripts/evidence/gate101/p1.sh` | `make test-all`, group G | node9901 | 30 (estimate) |
+| 2 | `scripts/evidence/gate101/p2.sh` | AddressSanitizer list (`tests/sanitizer_check.sh asan`) | fcstor004 | 10 (estimate) |
+| 3 | `scripts/evidence/gate101/p3.sh` | ThreadSanitizer list (`tests/sanitizer_check.sh tsan`) | node9900 | 15 (estimate) |
+| 4 | `scripts/evidence/gate101/p4.sh` | POSIX suites, three members, TCP (`qualify.py`, Q3T) | fcstor003 | 79 (estimate) |
+| 5 | `scripts/evidence/gate101/p5.sh` | POSIX suites over RDMA (Q3R) | fstor007 | 78 (estimate) |
+| 6a | `scripts/evidence/gate101/p6a.sh` | SIT row `k22-leader-admission`, 3 repetitions | fcstor005 | about 2 (from the proof) |
+| 6b | `scripts/evidence/gate101/p6b.sh` | SIT row `k22-snapshot-import-1gib` (four snapshots past a stopped member, with `EFS_RAFT_DBG`) | fcstor004 | 106 (measured on 73b3bbaf1ece, FAILED at teardown; see below) |
+| 6c | `scripts/evidence/gate101/p6c.sh` | frozen member cell K106, 30 runs | fcstor003 | 18 (measured on 73b3bbaf1ece, passed) |
+| 6d | `scripts/evidence/gate101/p6d.sh` | K109 stalled-member clean unmount, four forms | fcstor006 | 2 (measured on 73b3bbaf1ece, passed) |
+| 6e | `scripts/evidence/gate101/p6e.sh` | killed member cell K111 (unchanged driver), 3 and 5 members: each arm runs until 60 rounds reach the state, at most 75 rounds; counted by `scripts/evidence/gate101/k111_arms.py` | fcstor004 | 5 per 60 rounds (measured on 73b3bbaf1ece before this rule: both verdicts PASS; the 5-member arm reached 56 of 60) |
+| 7 | `scripts/evidence/gate101/p7.sh` | one cell per row of the 1.0.1 list | fcstor004 | see the table below |
+
+The rows of part 7 are in `scripts/evidence/gate101/part7-rows.tsv` (one line per row: status, where, command, red before, minutes, reason).
+| 8 | `scripts/evidence/gate101/p8.sh` | the C1b session's `compat101/gate.sh 8` run from the Mac; this wrapper writes its RESULT line | fcstor006 (its holds) | — |
+| 9 | `scripts/evidence/gate101/p9.sh` | the C1b session's `compat101/gate.sh 9`; waits for its hosts and Mike's word for RDMA | fcstor008–010, fcstor006 | — |
+
+Part 8 and part 9 belong to the C1b session. The part 8 wrapper calls its `compat101/gate.sh 8` from the Mac; part 8 passed on 73b3bbaf1ece (small form, fcstor006, `RESULT p8 73b3bbaf1ece passed`). Part 9 waits for its hosts and the user's word for RDMA. The wrappers' exit 0 means started: the verdict is the RESULT line in `result.txt`.
+
+## Part 6b: result on 73b3bbaf1ece (FAILED at teardown)
+
+Run `~/orcd/scratch/efs/gate101/73b3bbaf1ece/p6b/181532` on fcstor004; store `/data1/10/gp6b-73b3bb-181532` (kept; nothing deleted). Elapsed 6380 s. Result line: `RESULT p6b 73b3bbaf1ece failed (rc 1, 20:02)`.
+
+Results per check, as the test printed them:
+
+- warm node 3 RSS 37548 KiB, bound 636932 KiB
+- node 3 SIGSTOPped; every leader snapshotted past node 3 four times, 6193 s
+- node 3 INSTALLED a snapshot 93 s after resume
+- caught up 173 s after resume; node 3 RSS peak 387732 KiB
+- drain: node 3 applied every commit 0 s after the load stopped
+- 894 files read back byte-exact through node 3
+- `PASS`
+
+The rc 1 is the teardown only: `UNMOUNT FAILED` on the test's FUSE mount, with `fusermount3 -u` failing while a process was in the mount (`du -s --apparent-size` on the store directory). That process was a probe started from a shell on the Mac around 19:12 (it had timed out on the Mac side), and it was gone by 20:04, when the mount was no longer in `/proc/mounts`. This is the likely cause; the run is counted as failed, not as passed.
+
+Snapshot size reached: the test records snapshot indexes, not bytes. Last indexes at 6193 s: group 0 at 19666197 and group 2 at 19831787, against node 3's frozen match at 145683 and 147297. The leader logs were 7.1 to 7.3 GB, with `EFS_RAFT_DBG=1` set by the test (two text lines per applied create).
+
+For the gate reader: about 1 h 50 min. Start it first, beside the other parts. Nobody walks the run directory while it runs. Its time is with `EFS_RAFT_DBG`, not the product's speed. The store path above may be deleted once the 6b result is recorded elsewhere; nothing is deleted now.
+
+## Smallest-case proofs
+
+Each script was proven on devel `09a1a81c8` with its smallest case (not the whole part):
+p1 the recipe unit, p2 and p3 one sanitizer entry (k171_progress, PASS), p4 and p5 the
+identity gate (p5 over RDMA), p6a one SIT repetition (rc 0 three times), p7 the K289 cell,
+p8 the build step. Part 6c, 6d and 6e were not proven as separate parts.
+
+## Part 7 rows
+
+Part 7 runs one command per row of the 1.0.1 list. The table of commands and their red-before
+evidence is in the handover; a row with no command is NOTRUN with the reason "no cell".
+
+## Part 6e: the reached count
+
+The K111 driver (`scripts/evidence/k111/second_kill.py`) is not changed. A round counts as reached when a put is in flight at the kill (`first_put_seen`), the member is killed and the write returns ok. Each arm runs the driver until 60 rounds have reached the state, with at most 75 rounds in all; when a call ends short, the next call asks the driver for the rounds still missing, with the same settings. Every round, reached or not, counts for failures: a `VERDICT K111 FAIL`, a non-zero exit, or a missing verdict fails the part. A count still short at the cap is NOTRUN. The RESULT line reports `reached N of M run` per arm. Short rounds stay in the output with their reason.
+
+Measured on devel `73b3bbaf1ece` before this rule: both verdicts PASS (60 rounds each, 120 rows, no EIO left at fsync, no readback mismatch). Reached: 3 members 60 of 60; 5 members 56 of 60. Under the earlier rule that was NOTRUN. The arithmetic of the new rule was checked on dry outputs (target 3, cap 4, one round short, a second call asking for the missing round, a failing round in a short call, and a cap reached short exits NOTRUN); no full run has been made on the new commit. The release head runs the part.
+
+## Before any part starts: the part 7 rows
+
+With `GATE_RELEASE` set to the release head, `scripts/evidence/gate101/common.sh` runs `scripts/evidence/gate101/check_rows.py` before a part starts. It reads `part7-rows.tsv` and stops, naming each row, when a row is PLACEHOLDER or OPEN (in its status or its text), when a row has no cell (status `none`), when a row names no branch, sha or devel, or when a branch or sha it names is not an ancestor of the release head (`git merge-base --is-ancestor`). A row that runs on devel names devel. `check_rows.py --self-check` runs one good row and one bad row.
+
+## Guide notes for the gate reader
+
+- `tests/test_k106_halt_fsync_live.py` is in no Makefile list. Only the gate runs it (part 6c and part 7's K488).
+- Part 6e: the count that qualifies is the rounds with a put in flight at the stop (`first_put_seen`). The counter also requires the kill (`t_kill_M`) and a write that returned ok; a round missing either is not counted as reached.
+- Part 6b: nothing of ours may be in the mount before the unmount. A second red there (a process of ours still in the mount at teardown) is a finding, not a retry.
+- The result of the compat cell on saved data (C1b, parts 8 and 9) goes to Mike as a question before it is recorded as a gate result.
+
+## The RESULT line: TRIAL or release
+
+Without `GATE_RELEASE`, every part's RESULT line ends with `TRIAL, rows not checked`, so a gate reader cannot count it as a release result. With `GATE_RELEASE` set, the part's COMMIT must be the same commit as `GATE_RELEASE`, or the part does not start (`no part started`); the part 7 row check then runs, and a row not ready stops the part before it starts. `GATE_DRY=<file>` writes the run script to that file and starts nothing; it still sends the source to the shared repository first (the send step runs before the dry stop).
