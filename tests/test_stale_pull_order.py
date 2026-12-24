@@ -17,6 +17,7 @@ each with and without a truncate, cached and strict (K236 shared) reads.
 """
 from pathlib import Path
 import platform
+import re
 import shlex
 import subprocess
 import sys
@@ -180,6 +181,8 @@ int efs_dcache_overlay(efs_ino_t i, uint32_t c, uint8_t *d, uint32_t n) { (void)
 int efs_dcache_has(efs_ino_t i, uint32_t c) { (void)i; (void)c; return 0; }
 uint64_t efs_dcache_discards(void) { return 0; }
 void efs_dcache_yield_extra(efs_ino_t i, uint32_t c) { (void)i; (void)c; }
+/* v1.0.0-alpha names the reader's window wait so; its windows are empty here too */
+int efs_dcache_put_win_wait(efs_ino_t i, uint32_t cs, uint64_t o, uint64_t n) { (void)i; (void)cs; (void)o; (void)n; return 0; }
 uint64_t put_win_mark(void) { return 0; }
 int put_win_open_in(efs_ino_t i, uint32_t a, uint32_t b) { (void)i; (void)a; (void)b; return 0; }
 int put_win_opened_since(efs_ino_t i, uint32_t c, uint64_t m) { (void)i; (void)c; (void)m; return 0; }
@@ -304,8 +307,7 @@ def build(d, blind=False):
                      ('if (same && read_held(ino, ci0, ci1, off + size, &k)) {', 'if (1) {')):
             assert read.count(a) == 1
             read = read.replace(a, b)
-    head = 'static int fetch_mapping(efs_ino_t ino, uint32_t ci, uint8_t *buf, uint32_t len,'
-    a = read.index(head, read.index(head) + 1)  # the definition, after the declaration
+    a = re.search(r'^static int fetch_mapping\([^;{]*\)\s*\{', read, re.M).start()  # the definition
     end = read.index('\n}\n', a) + 3
     (d / 'read_model.c').write_text(read[:a] + MODEL + read[end:])
     (d / 'stubs.c').write_text(STUBS)
