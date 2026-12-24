@@ -52,6 +52,8 @@ parts finish.
 | 6e | `scripts/evidence/gate101/p6e.sh` | killed member cell K111 (unchanged driver), 3 and 5 members: each arm runs until 60 rounds reach the state, at most 75 rounds; counted by `scripts/evidence/gate101/k111_arms.py` | fcstor004 | 5 per 60 rounds (measured on 73b3bbaf1ece before this rule: both verdicts PASS; the 5-member arm reached 56 of 60) |
 | 7 | `scripts/evidence/gate101/p7.sh` | one cell per row of the 1.0.1 list | fcstor004 | see the table below |
 
+Part 3 is judged per entry (`scripts/evidence/gate101/p3_judge.py`, rule of the freeze page, wave 1950): `tsan_tsd_destructor` with the toolchain NOTRUN is allowed and named in the RESULT line; any other failed, NOTRUN or missing entry fails the part. Part 2 allows nothing. Check: `scripts/evidence/gate101/test_p3_judge.py`.
+
 The rows of part 7 are in `scripts/evidence/gate101/part7-rows.tsv` (one line per row: status, where, command, red before, minutes, reason).
 | 8 | `scripts/evidence/gate101/p8.sh` | the C1b session's `compat101/gate.sh 8` run from the Mac; this wrapper writes its RESULT line | fcstor006 (its holds) | — |
 | 8b | `scripts/evidence/gate101/p8b.sh` | the C1b session's `compat101/gate.sh 9`, 1.0's stores taken over; TCP; over RDMA only with Mike's word. Its RESULT line is labelled p8b in the wrapper; gate.sh writes its own line as p9 | fcstor008–010, fcstor006 | — |

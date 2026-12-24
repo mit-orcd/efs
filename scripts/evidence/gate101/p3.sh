@@ -2,7 +2,10 @@
 # Part 3 of the 1.0.1 gate: ThreadSanitizer list (tests/sanitizer_check.sh tsan). Host node9900 (x86, libtsan, RDMA host).
 # --small: three named entries (k171_progress k106_accept_starved k383_recovery_forward).
 # About 15 min (SANT). --small: one entry, k171_progress, through EFS_SAN_ONLY.
+# The verdict is read per entry (p3_judge.py, shipped with the run): only tsan_tsd_destructor's toolchain NOTRUN is
+# allowed, and the RESULT line names it.
 . "$(dirname "$0")/common.sh"
+GATE_EXTRA=(p3_judge.py)
 body() {
     local rc=0
     if [ "$SMALL" = 1 ]; then
@@ -12,6 +15,11 @@ body() {
     fi
     grep -h "^VERDICT" $D/tsan.out | tail -1 | sed "s/^/COUNT p3: /"
     tail -1 $D/tsan.out
+    if [ "$SMALL" != 1 ] && [ $rc -le 1 ]; then   # a full list that ran to its end: judged per entry
+        rc=0; python3 $D/p3_judge.py $D/tsan.out $T > $D/judge.out 2>&1 || rc=1
+        cat $D/judge.out
+        sed -n "s/^ALLOWED /allowed: /p" $D/judge.out > $D/allowed.txt
+    fi
     [ $rc -eq 3 ] && echo "the compiler cannot build or run a ThreadSanitizer program on this host" > $D/notrun.txt
     return $rc
 }
