@@ -133,7 +133,7 @@ h=h[0]; print(h.get('store_root') or ''); print(h.get('mount_root') or ''); prin
     local rs; rs=$(mktemp -t gate101-run.XXXXXX)
     {
         echo '#!/bin/bash'
-        echo "PART=$part; C=$C12; RUNID=$runid; SMALL=$SMALL; STORE='$STORE'; MROOT='$MROOT'; RDMA_DEV='$rdev'; RDMA_IP='$rip'"
+        echo "PART=$part; C=$C12; RUNID=$runid; SMALL=$SMALL; STORE='$STORE'; MROOT='$MROOT'; RDMA_DEV='$rdev'; RDMA_IP='$rip'; GATE_RELEASE='${GATE_RELEASE:+$full}'"
         echo "D=\$HOME/orcd/scratch/efs/gate101/\$C/\$PART/\$RUNID; T=\$D/src; mkdir -p \$D \$STORE/tmp || exit 9"
         echo 'export TMPDIR=$STORE/tmp EFS_STORE_ROOT=$STORE'
         # every member and mount binary must carry this commit's build id (HELLO refuses a peer that differs)
