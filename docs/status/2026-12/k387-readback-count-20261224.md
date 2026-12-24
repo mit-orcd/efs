@@ -143,9 +143,9 @@ of the restart; the read-backs were all equal.
 - The copy is [`scripts/evidence/k387-readback/limit_restart_cell.py`](../../../scripts/evidence/k387-readback/limit_restart_cell.py)
   (as `d8c1d9d513`). `K387_READBACK_BREAK=1` is its proof arm: with it every read-back must say OTHER (it did: 4,777
   of 4,777).
-- Beside it, each taking run directories as arguments: `check.py RUNDIR [nocap]` (the failed calls, their log lines
-  and the stop rule), `totals.py RUNDIR...`, `geterr.py RUNDIR...` (each member's first and last get `errors=`),
-  `leaders.py RUNDIR/rt...` (leader changes). `check.py` here is its last form; earlier runs' `check.txt` came from
+- Beside it, each taking run directories as arguments: `scripts/evidence/k387-readback/check.py RUNDIR [nocap]` (the failed calls, their log lines
+  and the stop rule), `scripts/evidence/k387-readback/totals.py RUNDIR...`, `scripts/evidence/k387-readback/geterr.py RUNDIR...` (each member's first and last get `errors=`),
+  `scripts/evidence/k387-readback/leaders.py RUNDIR/rt...` (leader changes). `check.py` here is its last form; earlier runs' `check.txt` came from
   earlier forms. The series loop and the one-off tabulations name this host's paths and are not committed.
 - Build: `make efsd efs-fuse efs-mgmt tests/faults/efsd`; for cap 128, first set `EFS_SERVER_MAX_CONNS` to 128 in
   `src/server/server_internal.h`, as K387's `gate.sh` does.
