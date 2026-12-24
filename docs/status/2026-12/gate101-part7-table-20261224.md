@@ -31,7 +31,7 @@ reach its state within the floor on these hosts is decided row by row, as it com
 - **K520:** `stuck.py wait` three times, and `waiters.py --rounds 3` (42 rows; 15 and 16 waiters all granted).
 - **K501 (tech lead and fable):** the row passes by its units, `test_k501_after_answer.py` and
   `test_k497_superseded_stale.py`. The mounted cell stays as a second line: wrong bytes, a failed `pwrite()` or a failed
-  unmount fail the part; "state not reached", is printed as its own COUNT and is
+  unmount fail the part; "state not reached" is printed as its own COUNT and is
   never a pass. The notes say "small test; the mounted test did not reach the state in 20 tries". The line is the two
   `pwrite()` form (10 tries): it checks that two mounts writing one part while a REPORT is held keep both bytes, read on
   a third mount. It cannot reach K501's own state: a mount runs one shared `write()` of a file at a time (`write.c`,
@@ -41,7 +41,7 @@ reach its state within the floor on these hosts is decided row by row, as it com
   `src/client/write.c:13385`). Reworked (`f6e2b8765f` on `claude/k501-alone`, not landed: A under a 1 MiB
   `EFS_DCACHE_BYTES`, the second write from a thread) it held X's REPORT in 10 of 10 tries on devel and 10 of 10 on
   `55839f9492`, before the repair, with 0 wrong bytes on both (fcstor005,
-  `~/orcd/scratch/efs/k501alone/k501a-045844`); in all 20 the second `pwrite()` returned only after the hold was let go.
+  `~/orcd/scratch/efs/k501alone/k501a-045844`); in all 20 the second `pwrite()` had not returned 0.5 s after it was called, with the hold still on.
   By source: every `write()` takes the file's publication slot before it stages bytes (`write_accept_begin()`,
   `write.c:1589`), and a REPORT in flight holds it (`pub_enter_locked()`, `write.c:1470`), so X's REPORT is answered
   before Y can be sent.
