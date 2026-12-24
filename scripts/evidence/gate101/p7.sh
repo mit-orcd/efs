@@ -15,7 +15,8 @@ body() {
             echo -e "$row\tNOTRUN\t$reason" >> $D/rows.tsv; continue
         fi
         ( cd "$T" && K106_META=1 K106_QUOTA=16G timeout 1800 python3 tests/test_k106_halt_fsync_live.py ) > $D/K488.out 2>&1
-        local r=$?; [ $r -eq 0 ] && echo -e "$row\tpassed\t(rc 0)" >> $D/rows.tsv || echo -e "$row\tfailed\t(rc $r)" >> $D/rows.tsv
+        local r=$?; local k=$(grep -c "^K106 halt fsync: " $D/K488.out); echo "COUNT K488: runs asked 1, ran 1, rc $r, ops lines $k"
+        [ $r -eq 0 ] && echo -e "$row\tpassed\t(rc 0, 1 of 1 runs)" >> $D/rows.tsv || echo -e "$row\tfailed\t(rc $r)" >> $D/rows.tsv
     done
     cat $D/rows.tsv
     grep -q '	failed	' $D/rows.tsv && return 1

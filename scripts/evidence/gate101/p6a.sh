@@ -9,6 +9,7 @@ body() {
     local rc=0
     local rows=$D/row.cmds; grep -v '^k22-snapshot' $rows > $D/row1.cmds
     bash "$T/scripts/evidence/x6/run_cmds.sh" "$T" "$FAULTS" "$D/sit1" si tcp "$D/row1.cmds" || rc=$?
+    gate_count_sit "$D/sit1/si" || { echo "a count is short: see COUNT lines" > $D/notrun.txt; [ $rc -eq 0 ] && rc=3; }
     return $rc
 }
 gate_main p6a fcstor005 cluster 2 "1.0.1 gate part 6a: SIT row k22-leader-admission" body "$@"

@@ -9,6 +9,7 @@ body() {
     else
         EFS_SAN_JOBS=16 EFS_SAN_LOGDIR=$D/san-tsan bash tests/sanitizer_check.sh tsan > $D/tsan.out 2>&1 || rc=$?
     fi
+    grep -h "^VERDICT" $D/tsan.out | tail -1 | sed "s/^/COUNT p3: /"
     tail -1 $D/tsan.out
     [ $rc -eq 3 ] && echo "the compiler cannot build or run a ThreadSanitizer program on this host" > $D/notrun.txt
     return $rc

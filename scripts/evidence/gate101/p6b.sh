@@ -25,6 +25,7 @@ body() {
     echo "$(date +%H:%M:%S) step: start k22-snapshot-import-1gib" | tee -a $D/progress.txt
     bash "$T/scripts/evidence/x6/run_cmds.sh" "$T" "$FAULTS" "$D/sit2" si tcp "$D/row2.cmds" || rc=$?
     kill $hbpid 2>/dev/null; wait $hbpid 2>/dev/null
+    gate_count_sit "$D/sit2/si" || { rc=${rc:-0}; [ $rc -eq 0 ] && rc=3; }
     echo "$(date +%H:%M:%S) step: end k22-snapshot-import-1gib rc=$rc" | tee -a $D/progress.txt
     return $rc
 }

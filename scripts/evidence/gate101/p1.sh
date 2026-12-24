@@ -7,7 +7,8 @@ body() {
     if [ "$SMALL" = 1 ]; then
         python3 tests/test_make_test_recipe.py
     else
-        EFS_TEST_JOBS=8 EFS_TEST_TARGET=test-all bash scripts/make_test_summary.sh
+        EFS_TEST_JOBS=8 EFS_TEST_TARGET=test-all bash scripts/make_test_summary.sh || return 1
+        grep -h "^TOTAL" summary.txt 2>/dev/null | sed "s/^/COUNT p1: /"
     fi
 }
 gate_main p1 node9901 cluster 30 "1.0.1 gate part 1: make test-all, group G" body "$@"

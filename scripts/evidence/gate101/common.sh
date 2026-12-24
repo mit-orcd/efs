@@ -154,3 +154,30 @@ h=h[0]; print(h.get('store_root') or ''); print(h.get('mount_root') or ''); prin
     rm -f "$rs"
     echo "started: screen gate101-$part-$runid on $host; logs and result in ~/orcd/scratch/efs/gate101/$C12/$part/$runid on $host (result.txt)"
 }
+
+# gate_count_sit OUT: counts a SIT run (x6 run_cmds.sh output dir OUT) per row: reps asked (planned.tsv) against reps that
+# finished with rc 0 (results.tsv). Prints one COUNT line per row; returns 1 when any row is short (a short count is NOTRUN).
+gate_count_sit() {
+    python3 - "$1" <<'PY'
+import csv, sys, collections
+out = sys.argv[1]
+asked = {r['label']: int(r['reps']) for r in csv.DictReader(open(f'{out}/planned.tsv'), delimiter='\t')}
+done = collections.Counter(); secs = collections.defaultdict(int)
+for r in csv.DictReader(open(f'{out}/results.tsv'), delimiter='\t'):
+    if r['rc'] == '0': done[r['label']] += 1
+    secs[r['label']] += int(r['seconds'] or 0)
+short = 0
+for lab, n in asked.items():
+    print(f"COUNT {lab}: reps asked {n}, passed {done[lab]}, seconds {secs[lab]}")
+    short += done[lab] < n
+sys.exit(1 if short else 0)
+PY
+}
+
+# gate_count_k106 GROUP_OUT RUNS: the K106 group prints "run i rc R" per run; a PASS needs RUNS runs with rc 0.
+gate_count_k106() {
+    local ok ran
+    ok=$(grep -c '^run [0-9]* rc 0 ' "$1"); ran=$(grep -c '^run [0-9]* rc ' "$1")
+    echo "COUNT K106: runs asked $2, ran $ran, passed $ok"
+    [ "$ok" -eq "$2" ] && [ "$ran" -eq "$2" ]
+}

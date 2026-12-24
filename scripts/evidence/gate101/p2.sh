@@ -9,6 +9,7 @@ body() {
     else
         EFS_SAN_JOBS=16 EFS_SAN_LOGDIR=$D/san-asan bash tests/sanitizer_check.sh asan > $D/asan.out 2>&1 || rc=$?
     fi
+    grep -h "^VERDICT" $D/asan.out | tail -1 | sed "s/^/COUNT p2: /"
     tail -1 $D/asan.out
     [ $rc -eq 3 ] && echo "the compiler cannot build or run an AddressSanitizer program on this host" > $D/notrun.txt
     return $rc

@@ -11,6 +11,8 @@ body() {
         ( cd "$T" && python3 tests/test_k106_halt_fsync_live.py ) > $D/k106-small.out 2>&1
         local r=$?; tail -2 $D/k106-small.out; return $r
     fi
-    gate_group K106 "$D/k106"
+    local grc=0; gate_group K106 "$D/k106" || grc=$?
+    gate_count_k106 "$D/k106/group.out" 30 || { [ $grc -eq 0 ] && grc=3; }
+    return $grc
 }
 gate_main p6c fcstor003 cluster 18 "1.0.1 gate part 6c: frozen member cell K106 with truncate arm (30 runs)" body "$@"
