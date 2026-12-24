@@ -16,16 +16,14 @@ For fable and the tech lead. A proposal: it changes no gate rule. Parts and scri
 | parts with no whole PASS (below) | a whole trial each, before `H` is chosen |
 
 The final run is never a part's first run. Whole trials still owed: 4 and 5 (each one, with the soak-local script once it
-is on devel), 2, 3, 7a, 7b, 7f, and also 1 "again", 6b, 7c and 7d, whose whole trials failed; 10b and 10c only if the user keeps
-them. 64 + 18 and 62 + 18 minutes for parts 4 and 5 are sums of two runs, not a run.
+is on devel), 2, 3, 7a, 7b, 7f, and also 1 "again", 7c and 7d, whose whole trials failed. 10b and 10c are out of the final run
+([D210](../decisions.md): the user's word). 64 + 18 and 62 + 18 minutes for parts 4 and 5 are sums of two runs, not a run.
 
-**Both totals assume 10b and 10c take their scripts' figures; neither has ever run. 7a and 7b are
-estimates too.**
+**7a and 7b are estimates.**
 
 | Plan | Total, first start to last result | Set by |
 |---|---|---|
-| all parts | 222 min (3 h 42) | 10c |
-| user drops 10b and 10c | 135 min (2 h 15) | 4, 7c, 7d on fcstor003 |
+| without 10b and 10c ([D210](../decisions.md)) | 135 min (2 h 15) | 4, 7c, 7d on fcstor003 |
 
 ## Before any part starts
 
@@ -52,7 +50,7 @@ one part at a time on a host.
 | 4 | not proven whole | `p4.sh H` | a mount host with no other efsd or make of ours; default fcstor003 | **alone**, TCP | 82 = 64 (a NOTRUN run: `5a0d77ece3/p4/054640`, fstor007) + 18 (soak alone: `ba144d7556/p4/062816`, fcstor006) | 18900, 18940 up, soak 19820 up; never beside 5 | the soak branch on devel | 0-82 fcstor003 | 97 (10) |
 | 5 | not proven whole | `p5.sh H` | RDMA hardware and as part 4; default node9901; fcstor has `mlx5_2`, untried | **alone**, RDMA (three steps TCP) | 80 = 62 (**a FAILED run**: `5a0d77ece3/p5/055621`, node9901) + 18 (soak alone, TCP, fcstor006) | as part 4 | part 1 (same host); soak branch; note B | 20-100 node9901 | 103 (4) |
 | 6a | `5a0d77ece3` | `p6a.sh H fcstor004` | an fcstor host only (note F); default fcstor005 | shared, TCP | 3: `5a0d77ece3/p6a/054339`, fcstor005, passed | the SIT harness's | 6c (same host) | 172-175 fcstor004 | 101 (6) |
-| 6b | not proven | `p6b.sh H fcstor006` | an fcstor host only (note F); default fcstor004 | shared, TCP | 107: `73b3bbaf1e/p6b/181532`, fcstor004, **failed at unmount** **(a FAILED run)** | the test's own | none; start first, nobody walks its directory | 0-107 fcstor006 | 105 (2) |
+| 6b | `5a0d77ece3` | `p6b.sh H fcstor006` | an fcstor host only (note F); default fcstor004 | shared, TCP | 107: `5a0d77ece3/p6b/054328`, fcstor004, passed; note G | the test's own | none; start first, nobody walks its directory | 0-107 fcstor006 | 105 (2) |
 | 6c | `54558163aa` | `p6c.sh H fcstor004` | a mount host; default fcstor003 | shared, TCP | 18: `54558163aa/p6c/062004`, fcstor003, passed | the test's own | 10a (same host) | 154-172 fcstor004 | 80 (27) |
 | 6d | `f6af3d6335` | `p6d.sh H` (fixed host: `GATE_HOST=fcstor003`) | a mount host; default fcstor006 | shared, TCP | 2: `f6af3d6335/p6d/054827`, fcstor003, passed | 19760-19799 | 6e (same host) | 142-144 fcstor003 | 84 (23) |
 | 6e | `2a75e1085a` | `p6e.sh H` (`GATE_HOST=fcstor003`) | a mount host; default fcstor004 | shared, TCP | 7: `2a75e1085a/p6e/060348`, fcstor004, passed | 19600-19800; not beside 10a | 7d (same host) | 135-142 fcstor003 | 66 (41) |
@@ -66,8 +64,8 @@ one part at a time on a host.
 | 8b | `9802662a07` | `CELL_MOUNT=fcstor004 p8b.sh H` | as 8; RDMA only on the user's word | shared, TCP | 7: `9802662a07/p9/g101p9-9802662a-043531`, passed | 23601-23603 | 8 | 18-25, same | not computed |
 | 9 | `f6af3d6335` | `TAKEOVER_MOUNT=fcstor005 p9.sh H` | mount fcstor005 (proven) + three server hosts | shared, RDMA | 7: `f6af3d6335/p9/k475-20261224-055209`, passed (run id to result) | 18620-18629 | 8b | 25-32, fcstor005 + 008-010 | not computed |
 | 10a | `f6af3d6335` | `p10a.sh H fcstor004` | a mount host; default fcstor006 | shared, TCP | 34: `f6af3d6335/p10a/054832`, fcstor005, passed | 19600, 19650; not beside 6e | 7a (same host); note C | 120-154 fcstor004 | 75 (32) |
-| 10b (the user may drop it) | not proven | `p10b.sh H fcstor005` | RDMA mount host; default fstor007 | shared, both | est 170; never run | `candidate_run.py` groups | 9 (same host); note C | 32-202 fcstor005 | 89 (18) |
-| 10c (the user may drop it) | not proven | `p10c.sh H` | RDMA mount host; default fstor007 | shared, both | est 220; never run | `candidate_run.py` groups | 1c; note C | 2-222 fstor007 | **112 (-5): does not fit on fstor007** |
+| 10b (out, D210) | not proven | `p10b.sh H fcstor005` | RDMA mount host; default fstor007 | shared, both | est 170; never run | `candidate_run.py` groups | 9 (same host); note C | 32-202 fcstor005 | 89 (18) |
+| 10c (out, D210) | not proven | `p10c.sh H` | RDMA mount host; default fstor007 | shared, both | est 220; never run | `candidate_run.py` groups | 1c; note C | 2-222 fstor007 | the start check refuses it on fstor007 (112, -5) |
 
 ## Order, and who waits
 
@@ -79,11 +77,11 @@ only; they mount nothing. Whether the sanitizer lists could run there was not ch
 Wanted twice: **node9901** by 1 and 5 (5 waits 20 min); **node9900** by 3, 7f, 1b (the last two wait); **fcstor003** by
 4, 7c, 7d, 6e, 6d; **fcstor004** by 8, 8b, then "1, again", 7b, 7a, 10a, 6c, 6a in turn; **fcstor005** by 2, 9, 10b.
 
-Without 10b and 10c: 10a (32-66), 6c (66-84), 6a (84-87), 6e (87-94) and 6d (94-96) go to fcstor005; the last result is
-then fcstor003's at 135.
+Without 10b and 10c (D210) the "When" column's later turns change: 10a (32-66), 6c (66-84), 6a (84-87), 6e (87-94) and
+6d (94-96) go to fcstor005; the last result is then fcstor003's at 135. The column and the lists above still show the
+plan with them.
 
-If fcstor005 fails, 2 and 9 go to fcstor006 after 6b and 10b to fcstor003 after its chain: at most 314 min, or 195 with
-10b and 10c dropped.
+If fcstor005 fails, 2 and 9 go to fcstor006 after 6b: at most 195 min.
 
 ## The parts whose last whole trial failed
 
@@ -92,7 +90,6 @@ If fcstor005 fails, 2 and 9 go to fcstor006 after 6b and 10b to fcstor003 after 
 | 1, again (`4c681f3d47`, fcstor004; [page](gate101-p1-trial-fcstor004-20261224.md)) | `test_read_errno.py` and `test_k485_errno.py` did not compile | closed: pass from `cc5fe59b1d`, on devel |
 | the same | `test_k122_same_chunk.py`: 1.61 s for a 1.00 s bound | ruled ([K213](../k/K213.md), wave 1962): on an fcstor host a reading, never a pass; `p1_judge.py` prints it so (`ae6871f0ac`, on devel) |
 | the same | `test_k398_reformat.py`: `fusermount3 -u` failed, no user found | **open**: [K398](../k/K398.md) says it holds part 1 and is being repeated |
-| 6b (`73b3bbaf1e`) | unmount failed while our own `du` sat in the mount; the test itself passed | cause known and outside the product; **no whole run since** |
 | 7c (`cf44d95ff4`) | K484: "the message does not name the member"; K501's mounted cell reached 0 of 20 | K484's line passed at `05914b758928`; K501's `--alone` form left part 7 (`ce2c292b7f`); no whole 7c run since |
 | 7d (`fa7ce4c725`) | k249 and k252 did not build: `fault-gate-bins runs alone` | closed in the script (`80b149106f`); both passed there, no whole 7d run since |
 
@@ -102,9 +99,9 @@ If fcstor005 fails, 2 and 9 go to fcstor006 after 6b and 10b to fcstor003 after 
 
 - **The reason is written down before the rerun starts. A second red of the same shape ends the run for that head.**
 - Same head: the part's minutes again, on its own host after that host's chain (a part has no partial rerun that counts).
-  4, 5, 7a, 7b and 7f need the host alone again. A red in 10c repeats 220 min; in 6b, 107 min, and a second teardown red
+  4, 5, 7a, 7b and 7f need the host alone again. A red in 6b repeats 107 min, and a second teardown red
   there is a finding, not a retry.
-- A red that needs a source change moves the head: every part repeats, 135 or 222 min.
+- A red that needs a source change moves the head: every part repeats, 135 min.
 
 ## Notes
 
@@ -146,6 +143,13 @@ If fcstor005 fails, 2 and 9 go to fcstor006 after 6b and 10b to fcstor003 after 
   (longest live gate: `k269-getattr-reuse`, `TMPDIR` `<store>/q3t/w/live/o/k269-getattr-reuse/run`; the k269 paths of
   `5a0d77ece3/p4/054640` and `p5/055621` are exactly these). A `/data1/efs/runs` store (node9900, node9901, fstor007,
   efs4) is 6 bytes longer than a `/data1/NN` one. 6a is 107 there and 6b 111, so both run on fcstor hosts (tech lead,
-  Dec 24); 6b failed that way on node9900 (`177b41f64aed/p6b/114314`). 10c is computed only, never run. Parts 1 to 3:
-  directories a test makes below the script's `TMPDIR` were not traced. 8, 8b and 9 were not computed.
+  Dec 24); 6b failed that way on node9900 (`177b41f64aed/p6b/114314`). The start check refuses 10c on fstor007 (112,
+  computed; 10c is out of the run, D210, and never ran). Rows 1 to 3 and 7 are "plus harness directories not traced"
+  (margin 23 bytes or more). 8, 8b and 9: passed whole on their hosts, names unchanged, `common.sh`'s `gate_main` not on
+  their path.
+- **G.** 6b's load. The whole pass `5a0d77ece3/p6b/054328` (fcstor004, 05:44-07:31) ran with `sar -q` 1-minute load
+  mostly 9 to 18, peaks 29 and 52; `73b3bbaf1e/p6b/181532` (fcstor004, the day before) mostly 11 to 14, peak 26. In the
+  trial at `e8898b7b5c49` (fcstor006, 11:50) the load was 90 before the cell started, 585 at 12:00 and 12 to 23 from
+  12:04 with the cell doing the same work, while another session's hold there ended at 12:03. Several hundred is
+  therefore not a property of 6b; where it came from is not shown.
 - A PASS in the table is by the script of that day; the gate page lists which scripts changed since.
