@@ -61,9 +61,14 @@ Alpha scope (user, Dec 19): the POSIX suites and the tests that qualify each fix
   `k249` and `k252` of `test-long` on a plain build (they need the fault build).
 - Known reds that are named, not cleared: `test_k211_turn_content.py` ([K388](../k/K388.md), wrong bytes when one mount appends beside another's write(); a limit of 1.0 too),
   and `k106_accept_starved`, scenario all_starved, under a sanitizer. This page asked for ten of ten once K387 was in; that is withdrawn (Dec 24): after
-  K387 it is red in 2 of 20 runs alone under AddressSanitizer, from an older cause ([K538](../k/K538.md)), not from K387. Rule (fable): a red there is accepted
-  only when its log shows K538's order of events, and the entry then runs once more and must be green; any other red fails the part. The exact log lines
-  are owed and stand here before the final run; without them this red is not a named one.
+  K387 it is red in 2 of 20 runs alone under AddressSanitizer, from an older cause ([K538](../k/K538.md)), not from K387. Rule (fable and the coordinator, Dec 24):
+  - Before parts 2 and 3 the entry runs 40 times under AddressSanitizer on the release head plus K538's repair, on a host held alone. Both commits stand
+    here, and `git diff HEAD REPAIRED -- src include` shows the repair only. One red of the 40 is another cause and fails the part.
+  - 40 green show that the repair takes this red away at a rate of one in ten (about 1.5 % by luck). They do not show that the entry has no
+    second, rarer cause.
+  - Then a red of this entry in part 2 or 3 is named K538 if its log has the plain lines (silent dial, leader marked down, `fsync()` EIO at about 35 s). It
+    runs once more and must be green; two reds, or any other red, fail the part.
+  - Owed before the 40 start: the exact lines as a build without trace prints them. Without them this red is not a named one.
 - `k171_progress` under AddressSanitizer was the test's fault (it needed two writers to meet by chance); repaired on devel since wave 1877.
 - A red of `tests/test_put_retry_budget.py` without an assert line and with a run time near 5 s is its harness's limit (a whole run takes about 4 s on the Mac): run it alone again. The limit is not raised; a shorter sweep is 1.2.
 - `tests/test_posix_phase_trace.py` failed once in a parallel run on the Mac and the failing line was not kept; it then passed 27 of 27 there and 3 of 3 on fcstor006. If it shows again, keep the line and open a row.
