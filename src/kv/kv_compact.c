@@ -723,6 +723,18 @@ int kv_compact_locked(struct kv_lsm *l, int async)
             n_drop++;
         }
     }
+    /* K549: merged, the value of the segment that starts first wins and the newer one is left in no file. Refuse while
+     * nothing has changed; IO is never a command's verdict. */
+    for (uint32_t k = 0, a, b; kv_l1_pair(l, k, &a, &b); k++) {
+        unsigned long long sa = l->l1[a].seq, sb = l->l1[b].seq;
+        if (!id_has(drop, n_drop, 1, sa) && !id_has(drop, n_drop, 1, sb))
+            continue;
+        efs_telemetry_log(0, "kv-compact: seg-1-%010llu.sst and seg-1-%010llu.sst cover one key range: not merged\n",
+                sa, sb);
+        snprintf(l->bad_seg, sizeof(l->bad_seg), "seg-1-%010llu.sst", sa);
+        rc = EFS_ERR_IO;
+        goto cleanup;
+    }
     c.out_level = l0_only ? 0 : 1;
     t0 = mono_ms();
     efs_telemetry_log(0, "kv-compact: start l0=%u inputs=%u range=%d l0only=%d\n",

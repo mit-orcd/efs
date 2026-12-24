@@ -25,13 +25,13 @@ static void row(uint32_t i, uint8_t *k, uint32_t *kl, uint8_t *v, char fill)
     memset(v, fill, 100);
 }
 
-static void segment(const char *dir, unsigned long long seq, uint32_t from, char fill)
+static void segment(const char *dir, unsigned long long seq, uint32_t from, uint32_t count, char fill)
 {
     char path[EFS_TEST_PATH + 96];
     snprintf(path, sizeof(path), "%s/seg-1-%010llu.sst", dir, seq);
     struct kv_seg_w *w;
     assert(kv_seg_w_open(path, &w) == EFS_OK);
-    for (uint32_t i = from; i < from + 600; i++) {
+    for (uint32_t i = from; i < from + count; i++) {
         uint8_t k[EFS_KV_KEY_MAX], v[100];
         uint32_t kl = 0;
         row(i, k, &kl, v, fill);
@@ -40,8 +40,8 @@ static void segment(const char *dir, unsigned long long seq, uint32_t from, char
     assert(kv_seg_w_finish(w) == EFS_OK);
 }
 
-/* Add the two segments to the MANIFEST of the empty store. */
-static void list_pair(const char *dir)
+/* Add the segments (two, or three) to the MANIFEST of the empty store. */
+static void list_pair(const char *dir, int three)
 {
     char path[EFS_TEST_PATH + 96], text[4096] = "", line[256];
     unsigned long long h = 1469598103934665603ull, rows = 0;
@@ -57,6 +57,10 @@ static void list_pair(const char *dir)
     fclose(f);
     strcat(text, "1 9000001\n1 9000002\n");
     rows += 2;
+    if (three) {
+        strcat(text, "1 9000003\n");
+        rows++;
+    }
     for (const char *p = text; *p; p++)
         h = (h ^ (uint8_t)*p) * 1099511628211ull;
     f = fopen(path, "w");
@@ -81,10 +85,11 @@ static int level1(const char *dir, int *pair)
     return n;
 }
 
-static int newer(struct efs_kv *kv)
+/* Rows from..from+count that read as `fill` in the newer segment of the arm. */
+static int newer(struct efs_kv *kv, uint32_t from, uint32_t count)
 {
     int n = 0;
-    for (uint32_t i = 300; i < 600; i++) {
+    for (uint32_t i = from; i < from + count; i++) {
         uint8_t k[EFS_KV_KEY_MAX], v[100], got[128];
         uint32_t kl = 0, vl = sizeof(got);
         row(i, k, &kl, v, 'N');
@@ -93,69 +98,99 @@ static int newer(struct efs_kv *kv)
     return n;
 }
 
-static int named(const char *log)
+static int named(const char *log, const char *a, const char *b)
 {
     char line[1024];
     int n = 0;
     FILE *f = fopen(log, "r");
     assert(f);
     while (fgets(line, sizeof(line), f))
-        n += strstr(line, "seg-1-0009000001") && strstr(line, "seg-1-0009000002") && strstr(line, "not merged");
+        n += strstr(line, a) && strstr(line, b) && strstr(line, "not merged");
     fclose(f);
     return n;
 }
 
-static int arm(const char *root, const char *name, int both)
+struct arm {
+    const char *name;
+    uint32_t from[3], count[3]; /* segments 9000001.. ; count 0: no third one */
+    char fill[3];
+    uint32_t shared, shared_n;  /* rows both segments hold */
+    uint32_t l0[2], l0_n[2];    /* level 0 rows: the compaction's inputs */
+    int refused, pairs;
+    const char *a, *b;          /* the pair the refusal names */
+    uint32_t read_newer;        /* of the shared rows, how many a lookup reads from the newer segment; kept */
+};
+
+static int arm(const char *root, const struct arm *x)
 {
     char dir[EFS_TEST_PATH + 32], log[EFS_TEST_PATH + 64];
-    snprintf(dir, sizeof(dir), "%s/%s", root, name);
+    snprintf(dir, sizeof(dir), "%s/%s", root, x->name);
     snprintf(log, sizeof(log), "%s.log", dir);
     struct efs_kv *kv = efs_kv_lsm_open(dir, &cfg);
     assert(kv);
     efs_kv_lsm_close(kv);
-    segment(dir, 9000001, 0, 'o');
-    segment(dir, 9000002, 300, 'N');
-    list_pair(dir);
+    for (int s = 0; s < 3; s++)
+        if (x->count[s])
+            segment(dir, 9000001 + s, x->from[s], x->count[s], x->fill[s]);
+    list_pair(dir, x->count[2] != 0);
 
     fflush(stderr);
     int saved = dup(2);
     assert(freopen(log, "w", stderr));
     kv = efs_kv_lsm_open(dir, &cfg);
-    assert(kv && newer(kv) == 300);
-    /* level 0 rows that are none of the shared 300..599, enough for the range to be merged */
-    for (uint32_t i = 0; i < 900; i += 1) {
-        uint8_t k[EFS_KV_KEY_MAX], v[100];
-        uint32_t kl = 0;
-        if (i >= 300 && (!both || i < 600))
-            continue;
-        row(i, k, &kl, v, 'f');
-        assert(efs_kv_put(kv, k, kl, v, sizeof(v)) == EFS_OK);
-    }
+    assert(kv);
+    int before = newer(kv, x->shared, x->shared_n), pairs = 0;
+    struct efs_kv_lsm_overlap o;
+    while (efs_kv_lsm_overlap(kv, pairs, &o) == EFS_OK)
+        pairs++;
+    for (int s = 0; s < 2; s++)
+        for (uint32_t i = x->l0[s]; i < x->l0[s] + x->l0_n[s]; i++) {
+            uint8_t k[EFS_KV_KEY_MAX], v[100];
+            uint32_t kl = 0;
+            row(i, k, &kl, v, 'f');
+            assert(efs_kv_put(kv, k, kl, v, sizeof(v)) == EFS_OK);
+        }
     assert(efs_kv_lsm_flush(kv) == EFS_OK);
     int rc = efs_kv_lsm_compact(kv);
-    int after = newer(kv), pair, n = level1(dir, &pair);
+    int after = newer(kv, x->shared, x->shared_n), has, n = level1(dir, &has);
     efs_kv_lsm_close(kv);
     kv = efs_kv_lsm_open(dir, &cfg);
     assert(kv);
-    int reopened = newer(kv);
+    int reopened = newer(kv, x->shared, x->shared_n);
     efs_kv_lsm_close(kv);
     fflush(stderr);
     dup2(saved, 2);
     close(saved);
-    int said = named(log);
-    int ok = rc != EFS_OK && rc != EFS_ERR_BUSY && n == 2 && pair == 2 && after == 300 && reopened == 300 && said;
-    printf("K549 %-5s compaction rc %d, level 1 files %d (%d of the pair), newer value %d/%d of 300, "
-           "refusal lines naming both %d: %s\n", name, rc, n, pair, after, reopened, said, ok ? "ok" : "FAIL");
+    int said = named(log, x->a, x->b), want = (int)x->read_newer;
+    int ok = before == want && after == want && reopened == want && pairs == x->pairs && has == 2 &&
+             (x->refused ? rc != EFS_OK && rc != EFS_ERR_BUSY && said : rc == EFS_OK && !said);
+    printf("K549 %-8s pairs %d, compaction rc %d, level 1 files %d, newer read %d/%d/%d, want %d, refusal lines %d: %s\n",
+           x->name, pairs, rc, n, before, after, reopened, want, said, ok ? "ok" : "FAIL");
     return !ok;
 }
 
 int main(void)
 {
+#define S1 "seg-1-0009000001"
+#define S2 "seg-1-0009000002"
+#define S3 "seg-1-0009000003"
+    static const struct arm arms[] = {
+        /* older 0..599, newer 300..899; level 0 spans both, or the first only */
+        {"both", {0, 300}, {600, 600}, {'o', 'N'}, 300, 300, {0, 600}, {300, 300}, 1, 1, S1, S2, 300},
+        {"one", {0, 300}, {600, 600}, {'o', 'N'}, 300, 300, {0}, {300}, 1, 1, S1, S2, 300},
+        /* the other order: the newer one starts first, so a lookup of 300..599 reads the older one */
+        {"reversed", {300, 0}, {600, 600}, {'o', 'N'}, 300, 300, {600}, {300}, 1, 1, S2, S1, 0},
+        /* a wide segment over two others that do not touch: the third overlaps a segment that is not its neighbour */
+        {"nested", {0, 100, 300}, {900, 50, 50}, {'o', 'N', 'N'}, 300, 50, {350}, {200}, 1, 2, S1, S2, 50},
+        /* inputs nowhere near the pair: the compaction goes on, the pair stays and is still reported */
+        {"far", {0, 300}, {600, 600}, {'o', 'N'}, 300, 300, {2000}, {900}, 0, 1, S1, S2, 300},
+    };
     char root[EFS_TEST_PATH];
+    int failed = 0;
     efs_test_path(root, sizeof(root), "efs-k549-XXXXXX");
     assert(efs_test_mkdtemp(root));
-    int failed = arm(root, "both", 1);
-    failed |= arm(root, "one", 0);
+    for (unsigned i = 0; i < sizeof(arms) / sizeof(*arms); i++)
+        failed |= arm(root, &arms[i]);
     printf("K549 %s\n", failed ? "FAIL" : "PASS");
     return failed;
 }
