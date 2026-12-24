@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # K485/K482 mounted loops: three members and two mounts on one host, TCP. argv: TREE NAME K473_LOAD SERVE_COND
-# TREE is a tree built with `make test-bins`; K473_LOAD is scripts/evidence/k473/k473_load.c of claude/fix-k473, built
+# TREE is a tree built with `make test-bins tests/faults/efsd`; K473_LOAD is scripts/evidence/k473/k473_load.c of claude/fix-k473, built
 # with `gcc -O2 -pthread`; SERVE_COND is serve_cond.py beside this file. TMPDIR and EFS_STORE_ROOT must be under
 # /data1/efs/runs/<run>, so that the mounts land under /data1/efs/mounts/<run>.
 import os, subprocess, sys, tempfile

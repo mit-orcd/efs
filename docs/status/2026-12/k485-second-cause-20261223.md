@@ -226,3 +226,44 @@ wire encoding changes and the protocol number stays.
 this struct: nothing under `src/server` or `src/meta/meta_apply` calls `efs_export_set_chunk*()`, so a member pays only
 for the initial 16-row table of an export. A client pays 16 MB per million cached rows. For K503's 1.2 work:
 client-local fields belong in a client-side record.
+
+## Gate on the landing shape (Dec 23 and 24) — PASS
+
+**Heads.** `a355efddd9` (17d871b6db, K501 `d6ce3ac75d`, K485 steps 1 and 2) beside `d6ce3ac75d` without K485.
+**Hosts** (ORCD, RHEL 9.8, x86_64, private libfuse 3.18.3, TCP): fcstor006 for the lists and `make -i test`
+(stores `/data1/07/k485-join`, mounts and `TMPDIR` under `/tmp/efs/mounts/k485-join`), node9900 for the counts, the
+race and K501's mounted unit (stores `/data1/efs/runs/k485-join`, mounts `/data1/efs/mounts/k485-join`). Both shared
+with other sessions' runs. No privileged command.
+
+| check | result on `a355efddd9` |
+|---|---|
+| `bash tests/sanitizer_check.sh asan` | 177 run, 0 failed, rc 0 |
+| `bash tests/sanitizer_check.sh tsan` | 170 run, 1 failed: `tsan_tsd_destructor` NOTRUN (toolchain), expected beforehand |
+| `make -i test`, head and base | rc 0 and rc 0, no `(ignored)` line on either; the same two NOTRUN notes on both (cluster scripts absent, no `valgrind/memcheck.h`) |
+| `test_k501_mounted.py` (not in `make test`) | 0 of 20 tries with wrong bytes |
+| docs-check, `test_sanitizer_run.py`, `test_make_test_recipe.py` (Mac) | pass |
+| Mac, every unit naming a touched source file (239) | none fails that `d6ce3ac75d` passes, except one `test_posix_phase_trace.py` failure below |
+
+No member cells (fable: no line of `node_cache.c` or `inode_rpc.c` changes).
+
+`test_posix_phase_trace.py` failed once in a parallel Mac unit run; its failing line was not kept. It then passed 3 of 3
+on both trees, 24 of 24 under 24-way parallel load on the Mac, and 3 of 3 on fcstor006.
+
+**Requests and wrong reads at fixed work** (`scripts/evidence/k485/walk_count.py TREE NAME`, on a copy of each tree
+patched by `count_getchunks.py TREE` and built with `make -j32 && make -j32 tests/faults/efsd`; 100,000 files,
+`EFS_CLIENT_META_MB=64`, 20,000 rewrite and read pairs and fio beside each walk):
+
+| arm | GETCHUNKS head / base | walk head / base | wrong reads head / base (of 100,000 walked + 20,000 beside) |
+|---|---|---|---|
+| `stat` with fio | 102,604 / 102,443 (+0.16 %) | 10.00 / 11.13 s | 0 / 0 |
+| read with fio | 303,599 / 303,698 (-0.03 %) | 31.49 / 33.96 s | 0 / 0 |
+
+This arm does not show the defect on the base; the race does.
+
+**Zero-read race** (`scripts/evidence/k485/mounted_loops.py`, once per tree, on built trees with `tests/faults/efsd`).
+The first attempt did not build the fault daemon and ran no cell; it was run again.
+
+| | head | base |
+|---|---|---|
+| load reads returning zeros | 0 of 122,880 | 32 of 102,400 |
+| cells rewriting old data, 200 reads each | 0 wrong reads in every cell | 12 cells with wrong reads, up to 40 of 200 |
