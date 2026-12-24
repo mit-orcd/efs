@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
 """K501's cell with two mounts where the ticket stream fills (K527 beside K531's bound). Run on the client host.
 
-usage: k527_pair.py [--cal] SEED ROUNDS OUT ARMS MEMLOGS
-  ARMS     directory with <arm>/efs-fuse for arm in devel, bound, step1 (each with k527/peak.py's prints)
-  MEMLOGS  the three members' logs (tests/faults/efsd with EFS_FAULT_REPORT_PAUSE_FILE=OUT/pause), on a shared path
+usage: k527_pair.py [--cal] SEED ROUNDS OUT ARMS
+  ARMS     directory with <arm>/efs-fuse for arm in devel, bound, step1: the arm's tests/faults/fullwait-client with
+           claude/k527-hook's delay and pair_peak.py's prints
 One try per round and arm, new mounts each try, arms in turn (the order rotates). Mount a and b on this host, mount c
-(devel) only reads. On a, a writer rewrites the whole 1 MiB without a pause and a reader reads it. After 1 s writer and reader pause until the
-background REPORT is held at the member, then go on (not an fsync()'s: that holds the file's append lock and stops the writer). The first part whose ticket stream passes half full
-under that hold is the try's part: the writer stops writing [4096, 8192) of it, A writes X there once, B writes Z over
-X and fsync()s, then the hold is released and c must read Z, then and after A's fsync() and close(). "In the state": X
-written, B's fsync() back while the REPORT is held, and the stream seen over half after X.
+(devel) only reads. The clients of a and b are the arm's EFS_FAULTS build. On a, a writer rewrites the whole 1 MiB
+without a pause and a reader reads it. After 1 s the next background REPORT of the file is delayed HOLD_MS at its send
+(EFS_FAULT_REPORT_DELAY). The first part whose ticket stream passes half full under that delay is the try's part: A
+writes X at [4096, 8192) of it and rewrites the part with X in the range for 1 s, then leaves the range alone; B writes
+Z over it and fsync()s; c must read Z, then and after A's fsync() and close(). "In the state": X written, B's fsync()
+back before the delay ended, and the stream seen over half between X and that.
 --cal: ROUNDS devel tries up to the fill: says whether the stream passes half under the hold."""
+import datetime
 import json
 import os
 import re
@@ -21,6 +23,7 @@ import time
 from pathlib import Path
 
 ARM_NAMES = ('devel', 'bound', 'step1')
+HOLD_MS = 20000  # under the client's 30 s REPORT bound
 SIZE, AT, N, CHUNK, HALF = 1 << 20, 4096, 4096, 128 * 1024, 2048
 
 
@@ -77,10 +80,10 @@ def summary(done):
     return '\n'.join(out)
 
 
-def mount(exe, seed, d, log):
+def mount(exe, seed, d, log, env=None):
     d.mkdir(parents=True, exist_ok=True)
     f = open(log, 'ab')
-    p = subprocess.Popen([str(exe), seed, str(d), '-f'], stdin=subprocess.DEVNULL, stdout=f, stderr=f)
+    p = subprocess.Popen([str(exe), seed, str(d), '-f'], stdin=subprocess.DEVNULL, stdout=f, stderr=f, env=env)
     end = time.monotonic() + 30
     while not os.path.ismount(d):
         assert p.poll() is None and time.monotonic() < end, f'mount {d.name} did not come up, see {log}'
@@ -88,19 +91,36 @@ def mount(exe, seed, d, log):
     return d, p
 
 
-def one(r, arm, seed, out, arms, memlogs, cal=False):
+def behind(text, shard, t0, t1):
+    """Whole seconds of [t0, t1) in which the sample saw this stream over half full (log stamps, UTC)."""
+    secs = set()
+    for stamp in re.findall(rb'^(\S+)Z k531-over shard=%d live=\d+ by=sample' % shard, text, re.M):
+        t = datetime.datetime.fromisoformat(stamp.decode() + '+00:00').timestamp()
+        if t0 <= t < t1:
+            secs.add(int(t - t0))
+    return sorted(secs)
+
+
+def totals(text):
+    v = re.findall(rb'k531-tot up=(\d+) over=(\d+) rep_bg=(\d+) rep_sync=(\d+)', text)
+    return dict(zip(('up', 'overtaken', 'rep_bg', 'rep_sync'), map(int, v[-1]))) if v else None
+
+
+def one(r, arm, seed, out, arms, cal=False):
     res = dict(round=r, arm=arm, in_state=False, seen_by=[], bound_acted=None, answers=None, flush_eio=0, peak=0, x='', times={}, wrong=[], stuck=[], why='')
     alog = out / f'r{r}-{arm}-a.log'
     mroot = Path('/tmp/efs/mounts') / out.name
-    mounts, stop, gate, held, fa, threads = [], threading.Event(), None, None, None, []
+    mounts, stop, fa, threads = [], threading.Event(), None, []
+    delay = Path('/tmp/efs') / f'{out.name}-delay'  # mount a's EFS_FAULT_REPORT_DELAY, local to the client
+    delay.unlink(missing_ok=True)
 
-    def held_lines(ino):
-        line = f'host-fault: report held ino={ino}\n'.encode()
-        return sum(p.read_bytes().count(line) for p in memlogs.glob('*.log'))
+    def said(word):
+        return alog.read_bytes().count(word)
 
     try:
         for name, build in (('a', arm), ('b', arm), ('c', 'devel')):
-            mounts.append(mount(arms / build / 'efs-fuse', seed, mroot / name, out / f'r{r}-{arm}-{name}.log'))
+            env = dict(os.environ, EFS_FAULT_REPORT_DELAY=str(delay)) if name == 'a' else None
+            mounts.append(mount(arms / build / 'efs-fuse', seed, mroot / name, out / f'r{r}-{arm}-{name}.log', env))
         (a, _), (b, _), (c, _) = mounts
         path = f'r{r}-{arm}-{os.getpid()}'
         fa = os.open(a / path, os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600)
@@ -108,8 +128,8 @@ def one(r, arm, seed, out, arms, memlogs, cal=False):
         os.fsync(fa)
         ino = os.fstat(fa).st_ino
         shards = part_shards(ino)
-        resting = threading.Event()  # the reader stops too while the writer pauses
-        hole, writing = [], threading.Lock()  # hole: the offset the writer no longer writes, once X is there
+        hole, xat = [], []  # xat: X's offset, rewritten with every pass until hole says that range is left alone
+        writing = threading.Lock()
         errs = []
 
         def storm():
@@ -119,6 +139,8 @@ def one(r, arm, seed, out, arms, memlogs, cal=False):
                 try:
                     buf = (b'%08d' % (n % 10 ** 8)) * (SIZE // 8)
                     with writing:
+                        if xat:
+                            buf = buf[:xat[0]] + x + buf[xat[0] + N:]
                         if not hole:
                             os.pwrite(fa, buf, 0)
                         else:
@@ -131,9 +153,6 @@ def one(r, arm, seed, out, arms, memlogs, cal=False):
         def reader():
             fr = os.open(a / path, os.O_RDONLY)
             while not stop.is_set():
-                if resting.is_set():
-                    time.sleep(0.01)
-                    continue
                 try:
                     os.pread(fr, SIZE, 0)
                 except OSError:
@@ -159,25 +178,16 @@ def one(r, arm, seed, out, arms, memlogs, cal=False):
             if got != z:
                 res['wrong'].append(f'{when}: {got[:8].decode(errors="replace")}')
 
-        time.sleep(1)  # the rewriter runs; the background REPORT comes at 8192 landed chunks or an idle window
-        before = held_lines(ino)
-        gate, held = out / f'pause.{ino}', out / f'pause.{ino}.held'
-        held.write_text('')
-        gate.write_text('')
-        res['times']['gate'] = time.time()
-        time.sleep(0.5)  # the member sees the file; under the rewriter no REPORT comes to claim it
-        resting.set()
-        with writing:  # writer and reader pause: the client then sends its background REPORT
-            res['times']['pause'] = time.time()
-            end = time.monotonic() + 15
-            while held_lines(ino) == before and time.monotonic() < end:
-                time.sleep(0.01)
-            t_held, mark = time.monotonic(), len(alog.read_bytes())
-        resting.clear()
-        got_held = held_lines(ino) > before
-        res['times']['held'] = time.time()
-        part = None
-        while got_held and part is None and time.monotonic() < t_held + 15:
+        time.sleep(1)  # the rewriter runs
+        mark = len(alog.read_bytes())
+        delay.write_text(f'{ino} {HOLD_MS}')
+        end = time.monotonic() + 90
+        while not said(b'fault-report-delay ino=') and time.monotonic() < end:
+            time.sleep(0.05)
+        t_held, t0, part = time.monotonic(), time.time(), None
+        res['times']['held'] = t0
+        got_held = bool(said(b'fault-report-delay ino='))
+        while got_held and part is None and time.monotonic() < t_held + 10:
             time.sleep(0.05)
             part = first_over(alog.read_bytes()[mark:], shards)
         if not got_held:
@@ -186,19 +196,29 @@ def one(r, arm, seed, out, arms, memlogs, cal=False):
             res['why'] = 'no part stream over half while the REPORT was held'
         else:
             res['part'], res['times']['over'] = part, time.time()
-        if part is not None and cal:
-            res['why'] = f'calibration: stream of part {part} over half {time.monotonic() - t_held:.1f} s into the hold'
+        if got_held and cal:
+            while not said(b'fault-report-delay-done') and time.monotonic() < t_held + 60:
+                time.sleep(0.2)
+            text, n = alog.read_bytes(), HOLD_MS // 1000
+            seconds = {p: behind(text, shards[p], t0, t0 + n) for p in range(len(shards))}
+            best = max(seconds, key=lambda p: len(seconds[p]))
+            res.update(part=best, seconds_over=len(seconds[best]), of=n, over_at_release=n - 1 in seconds[best],
+                       why=f'calibration: part {best} over half in {len(seconds[best])} of the {n} s held')
         elif part is not None:
             shard, at = shards[part], part * CHUNK + AT
             try:
                 with writing:
-                    hole.append(at)
+                    x = (b'X%07d' % r) * (N // 8)
                     before_x = counts(alog.read_bytes(), part)
                     mark = len(alog.read_bytes())
                     res['x'] = 'ok' if os.pwrite(fa, x, at) == N else 'short'
+                    xat.append(at)
             except OSError as e:
                 res['x'] = f'errno={e.errno}'
                 res['stuck'].append(f'A write X errno={e.errno}')
+            time.sleep(1)  # A rewrites the part with X in the range
+            with writing:
+                hole.append(at)  # every write() of A over the range has returned before B's begins
 
             def peer():
                 try:
@@ -213,7 +233,7 @@ def one(r, arm, seed, out, arms, memlogs, cal=False):
             tb = threading.Thread(target=peer, daemon=True)
             tb.start()
             tb.join(10)  # the client gives a REPORT up at 30 s: the hold stays under that
-            b_in_hold = bool(acked)
+            b_in_hold = bool(acked) and not said(b'fault-report-delay-done')
             time.sleep(0.05)  # the counters are printed every 10 ms
             after = counts(alog.read_bytes(), part)
             new = over_lines(alog.read_bytes()[mark:], shard)
@@ -224,9 +244,6 @@ def one(r, arm, seed, out, arms, memlogs, cal=False):
                 res['answers'] = after[2] - before_x[2]
             else:
                 res['why'] = 'X not written' if res['x'] != 'ok' else 'B fsync not back in the hold' if not b_in_hold else 'stream not over half after X'
-        if held.exists():
-            held.unlink()
-            res['times']['released'] = time.time()
         if part is not None and not cal:
             tb.join(120)
             if tb.is_alive():
@@ -250,9 +267,7 @@ def one(r, arm, seed, out, arms, memlogs, cal=False):
         res['why'] = f'setup: {e}'[:200]
     finally:
         stop.set()
-        for p in (gate, held):
-            if p and p.exists():
-                p.unlink()
+        delay.unlink(missing_ok=True)
         for t in threads:
             t.join(120)
         if fa is not None:
@@ -262,6 +277,7 @@ def one(r, arm, seed, out, arms, memlogs, cal=False):
                 res['stuck'].append(f'A close errno={e.errno}')
         if alog.exists():
             res['peak'] = peak(alog.read_bytes())
+            res['totals'] = totals(alog.read_bytes())
             res['flush_eio'] = alog.read_bytes().count(b'reply-eio call=ll_flush')
             res['read_eio'] = alog.read_bytes().count(b'reply-eio call=ll_read')
         for d, p in reversed(mounts):
@@ -286,6 +302,10 @@ def selfcheck():
     two = b'k531-over shard=1 live=3000 by=point\nk531-over shard=1 live=2050 by=sample'
     assert seen_by(two) == ['point', 'sample'] and over_lines(two, 1) == two
     assert counts(b'k531-cnt ci=2 rec=1 full=0 ans=4\nk531-cnt ci=2 rec=3 full=1 ans=9', 2) == [3, 1, 9] and counts(b'', 2) == [0, 0, 0]
+    line = b'2026-12-24T06:00:01.500Z k531-over shard=7 live=2100 by=sample\n'
+    t0 = datetime.datetime.fromisoformat('2026-12-24T06:00:00+00:00').timestamp()
+    assert behind(line, 7, t0, t0 + 20) == [1] and behind(line, 8, t0, t0 + 20) == []
+    assert totals(b'k531-tot up=5 over=4 rep_bg=1 rep_sync=0')['overtaken'] == 4 and totals(b'') is None
     print('selfcheck ok')
 
 
@@ -294,23 +314,23 @@ def main():
         return selfcheck()
     cal = sys.argv[1] == '--cal'
     argv = sys.argv[2:] if cal else sys.argv[1:]
-    seed, rounds, out, arms, memlogs = argv[0], int(argv[1]), Path(argv[2]), Path(argv[3]), Path(argv[4])
+    seed, rounds, out, arms = argv[0], int(argv[1]), Path(argv[2]), Path(argv[3])
     assert os.environ.get('EFS_TRANSPORT') == 'rdma' and os.environ.get('EFS_RDMA_DEV'), 'set EFS_TRANSPORT=rdma EFS_RDMA_DEV'
-    assert memlogs == out / 'members', 'the members watch OUT/pause: OUT must be their run directory'
     out.mkdir(parents=True, exist_ok=True)
     print(f'transport=rdma dev={os.environ["EFS_RDMA_DEV"]}', flush=True)
     if cal:
         got = []
         for r in range(1, max(rounds, 1) + 1):
-            res = one(r, 'devel', seed, out, arms, memlogs, cal=True)
+            res = one(r, 'devel', seed, out, arms, cal=True)
             got.append(res['why'])
             print('CAL ' + json.dumps(res), flush=True)
-        print(f'CAL over half behind the held REPORT: {sum(w.startswith("calibration") for w in got)} of {len(got)}')
+        for why in got:
+            print(f'CAL {why}')
         return 0
     done = []
     for r in range(1, rounds + 1):
         for k in range(len(ARM_NAMES)):
-            res = one(r, ARM_NAMES[(r - 1 + k) % len(ARM_NAMES)], seed, out, arms, memlogs)
+            res = one(r, ARM_NAMES[(r - 1 + k) % len(ARM_NAMES)], seed, out, arms)
             done.append(res)
             print('TRY ' + json.dumps(res), flush=True)
             if any('still running' in s for s in res['stuck']):
