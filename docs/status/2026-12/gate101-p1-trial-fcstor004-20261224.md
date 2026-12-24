@@ -72,7 +72,8 @@ shown. No budget is raised.
 
 `p1.sh`, screen `gate101-p1-034544`, TCP, libfuse 3.18.3 without io_uring. TOTAL 1267, FAIL 3, NOTRUN 24, OVERBUDGET 9,
 HOSTLIMIT 2, build 21 s, 1170 s. Red: `test_k432_k425_mounted.py race 20` (round 1: neither mount alive),
-`test_k211_turn_content.py`, `test_k33_autoid.py`. Longest `test_k122_same_chunk.py` call: `4k-disjoint`, 5.3 s. Logs: `~/orcd/scratch/efs/gate101/da5cbf70750a/p1/034544/`.
+`test_k211_turn_content.py`, `test_k33_autoid.py`. `test_k122_same_chunk.py` passed: its bound is 1.00 s per call
+(`--max-call 1`; 5.3 s in its `4k-disjoint` line is the whole command's time, not a call's). Logs: `~/orcd/scratch/efs/gate101/da5cbf70750a/p1/034544/`.
 
 No other session held node9901 during the trial (tracker hold records, 08:40 to 09:10 UTC).
 
@@ -80,7 +81,7 @@ No other session held node9901 during the trial (tracker hold records, 08:40 to 
 |---|---|---|---|
 | `test_k432_k425_mounted.py race 20` | round 1: `want one mounted and one refused: alive [], dead rc [0, 1]` | `fail-1032.log` | K535 (OPEN, its row names this case: 17 failures on the base); the outcome fits, the mechanism was not re-shown |
 | `test_k211_turn_content.py` | `('past', 'bad file', "['f0: 145920 bytes of B for 147456, 0 unknown']")` | `fail-1132.log` | K388, the judge's known red |
-| `test_k33_autoid.py` | node 6's join line not seen: `bind failed for 127.0.0.1:55159: Address already in use` | `fail-964.log` | not K475's cause: `run.sh` sets no `EFS_EVIDENCE_PORTS`. Who held the port is not shown |
+| `test_k33_autoid.py` | node 6's join line not seen: `bind failed for 127.0.0.1:55159: Address already in use` | `fail-964.log` | not K475's cause: `run.sh` sets no `EFS_EVIDENCE_PORTS`. A route was found afterwards: two tests starting together could hold one port (38 of 600 eight-way starts). Who held this one is not shown |
 
 `race 20` is in the list because K425's row is out of date: e35d9cf645 took `lazy` and `race 20` out of `test-long`, and
 5f2ff9a432 (`make test-slow`, the same day) put both lines back into it.
@@ -98,7 +99,12 @@ Reasons from a rerun of the 24 commands on node9901 in the trial's built tree, n
 | `test_cluster_stop` | `~/git/cluster` absent (`EFS_CLUSTER_SCRIPTS`) |
 | `test_rdma_memcheck` | `valgrind/memcheck.h` not installed |
 | `test_sanitizer_gate` | real fixtures: the compiler cannot build or run a sanitized program |
-| `test_gate101_scripts`, `test_efs_build`, `test_fault_linked` | the rerun printed no reason line (all exit 0); not determined |
+| `test_efs_build` | `SKIP: efs-build.sh needs a Git checkout (this tree has no .git)` |
+| `test_fault_linked` | a passing command: it named the one harness it leaves out with the word `SKIP` |
+| `test_gate101_scripts` | a passing command: the text its readers print holds the word `NOTRUN` |
+
+The two passing commands no longer print those words, and part 1c takes the nine RDMA rows (branch
+`claude/gate101-p1-cover`, `8c6a4f812d`; its self-check places every remaining row in 1b, 1c or the committed list).
 
 ### The 9 over budget
 
