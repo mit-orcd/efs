@@ -130,6 +130,7 @@ reclaim_inode_proof|tests/test_reclaim --inode-proof-lock
 reclaim_segment_proof|tests/test_reclaim --segment-proof-lock
 k546_hidden_row|tests/test_k546_hidden_row.py
 k546_row_serve|tests/test_k546_row_serve.py
+k546_resolve_between|tests/test_k546_resolve_between.py
 k546_hidden_store|tests/test_k546_hidden_store.py
 k546_segment_absent|tests/test_k546_segment_absent.py
 k546_undecided_waits|tests/test_k546_undecided_waits.py
@@ -360,6 +361,7 @@ reclaim_inode_proof|tests/test_reclaim --inode-proof-lock
 reclaim_segment_proof|tests/test_reclaim --segment-proof-lock
 k546_hidden_row|tests/test_k546_hidden_row.py
 k546_row_serve|tests/test_k546_row_serve.py
+k546_resolve_between|tests/test_k546_resolve_between.py
 k546_hidden_store|tests/test_k546_hidden_store.py
 k546_segment_absent|tests/test_k546_segment_absent.py
 k546_undecided_waits|tests/test_k546_undecided_waits.py

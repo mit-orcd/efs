@@ -1135,6 +1135,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_k546_hidden_row.py
 	python3 tests/test_k546_hidden_store.py
 	python3 tests/test_k546_row_serve.py
+	python3 tests/test_k546_resolve_between.py
 	python3 tests/test_k546_segment_absent.py
 	python3 tests/test_raft_read_probe.py
 	python3 tests/test_raft_read_admission.py
