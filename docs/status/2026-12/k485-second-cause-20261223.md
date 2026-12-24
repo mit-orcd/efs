@@ -250,7 +250,7 @@ No member cells (fable: no line of `node_cache.c` or `inode_rpc.c` changes).
 on both trees, 24 of 24 under 24-way parallel load on the Mac, and 3 of 3 on fcstor006.
 
 **Requests and wrong reads at fixed work** (`scripts/evidence/k485/walk_count.py TREE NAME`, on a copy of each tree
-patched by `count_getchunks.py TREE` and built with `make -j32 && make -j32 tests/faults/efsd`; 100,000 files,
+patched by `scripts/evidence/k485/count_getchunks.py TREE` and built with `make -j32 && make -j32 tests/faults/efsd`; 100,000 files,
 `EFS_CLIENT_META_MB=64`, 20,000 rewrite and read pairs and fio beside each walk):
 
 | arm | GETCHUNKS head / base | walk head / base | wrong reads head / base (of 100,000 walked + 20,000 beside) |
