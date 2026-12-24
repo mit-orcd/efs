@@ -8,7 +8,6 @@ every member read their rows. Node 3 must halt the group, say so in raft-status,
 change: the other two serve every call and hold the same keys.
 """
 import os, re, struct, sys, tempfile, time
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from k33_daemons import (Cluster, EFSD, MGMT, Mount, mgmt, run_transport, fuse_ok,  # noqa: E402
@@ -37,15 +36,13 @@ try:
     d.mkdir()
     n = 0
     segments = []
-    # 16 creators: one at a time each create() waits for its own commit, and that was 51 of the run's 53 s
-    with ThreadPoolExecutor(16) as pool:
-        while n < FILES:
-            list(pool.map(lambda i: os.close(os.open(d / f'f{i:06d}', os.O_WRONLY | os.O_CREAT, 0o644)),
-                          range(n, n + 1000)))
-            n += 1000
-            segments = sorted((c.dir / 'n3').rglob('*.sst'))
-            if len(segments) >= 2:
-                break
+    while n < FILES:
+        for _ in range(1000):
+            os.close(os.open(d / f'f{n:06d}', os.O_WRONLY | os.O_CREAT, 0o644))
+            n += 1
+        segments = sorted((c.dir / 'n3').rglob('*.sst'))
+        if len(segments) >= 2:
+            break
     assert segments, f'node 3 wrote no segment after {n} files'
     print(f'[k507] {n} files; node 3 has {len(segments)} segments')
 
