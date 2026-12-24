@@ -80,6 +80,8 @@ int efs_client_map_snapshot_same(efs_ino_t i,uint32_t a,uint32_t b,const uint64_
 int efs_export_get_chunk(struct efs_export*e,efs_ino_t i,uint32_t ci,struct efs_chunk_entry*r){(void)e;
  if(r){memset(r,0,sizeof(*r));r->ino=i;r->chunk_index=ci;r->generation=1;r->read_view.count=1;}return EFS_OK;}
 int efs_client_pull_chunks_range(efs_ino_t i,uint32_t a,uint32_t b){(void)i;(void)a;(void)b;return EFS_OK;}
+int efs_client_pull_chunks_range_mine(efs_ino_t i,uint32_t a,uint32_t b,uint32_t base,uint32_t n,struct efs_chunk_entry*m,uint64_t*hits){(void)base;(void)n;(void)m;*hits=0;return efs_client_pull_chunks_range(i,a,b);} /* K485 */
+int efs_dcache_own_aside(efs_ino_t i,uint32_t c,uint32_t n,uint8_t**a){(void)i;(void)c;(void)n;*a=NULL;return EFS_OK;} /* K485 */
 int efs_client_pull_layout_miss(efs_ino_t i,uint32_t a,uint32_t b){(void)i;(void)a;(void)b;return EFS_OK;}
 int efs_client_ino_has_unpublished_data(efs_ino_t i){(void)i;return 0;}
 int efs_dcache_has(efs_ino_t i,uint32_t c){(void)i;(void)c;return 0;}
