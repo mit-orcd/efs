@@ -72,6 +72,32 @@ The rows of part 7 are in `scripts/evidence/gate101/part7-rows.tsv` (one line pe
 
 Part 8 and part 8b belong to the C1b session; part 9 is K475's cell (until Dec 24 the scripts called 8b "part 9"). The part 8 wrapper calls the commit's `compat101/gate.sh 8` from the Mac; part 8 passed on 73b3bbaf1ece (small form, fcstor006, `RESULT p8 73b3bbaf1ece passed`). Part 8b waits for its hosts, and for RDMA for the user's word. The wrappers' exit 0 means started: the verdict is the RESULT line in `result.txt`.
 
+## Last whole trial of each part (Dec 24, against devel f6af3d6335)
+
+A part is proven only by a whole trial (no `--small`) that passed with the script as it is now. "Same" compares the
+trial's commit with devel for the part's script and for `src` and `include`. All trials are older than the last change of
+`common.sh` (`bc984ebf4f`: every function is sent to the host). Part 7's lines have their own table.
+
+| Part | Script's last commit | Last whole trial | Script | `src` | Proven |
+|---|---|---|---|---|---|
+| 1 | `7e681ac507` | `da5cbf7075` failed | same | same | no: whole trial owed on the joined head |
+| 1b | `9f4ead0934` | `a2d01b4681` passed | changed: hook and tree checks added | same | no: the new checks have not run |
+| 1c | `66955dbe42` | `8c6a4f812d` passed, with a script not yet on devel | changed | same | after that script lands |
+| 2 | `346aad6111` | `781232bcd4` passed, 183 of 183 | changed: a judge for a red list added | same | list yes; the judge ran only on made-up logs |
+| 3 | `346aad6111` | `ed97284255` passed, 175 and 1 NOTRUN by the committed list | changed: one argument of the judge | same | yes but for that argument |
+| 4 | `6024ec6464` | none; `--small` only (`09a1a81c85`) | changed | changed | no |
+| 5 | `6024ec6464` | none; `--small` only (`09a1a81c85`) | changed | changed | no |
+| 6a | `03f523a532` | none; `--small` only (`73b3bbaf1e`) | changed | changed | no |
+| 6b | `03f523a532` | `73b3bbaf1e` failed at the unmount | changed | changed | no |
+| 6c | `03f523a532` | `54558163aa` passed, 30 of 30 | same | same | yes |
+| 6d | `03f523a532` | `73b3bbaf1e` passed; `2a75e1085a` (1.2's group 6) passed | changed | changed | no: `--small` only on this source |
+| 6e | `03f523a532` | `73b3bbaf1e` passed (Dec 23) | changed | changed | no: not run since `d381688ce3`, `arm_run` was not sent |
+| 7e | `9f4ead0934` | `13efbc2316` passed | same | same | yes |
+| 8 | `3493db9c56` | `2360246108` passed, 11 of 11 | same | same | yes |
+| 8b | `3493db9c56` | `9802662a07` passed over TCP | same | same | TCP yes |
+| 9 | `5dfd8b8b58` | `b2532dce33` passed, 9 of 9 | changed | changed | no: older source |
+| 10a | `73b9e656da` | `74e7813844` failed, 39 of 41; the two passed when run alone | changed | same | no: no whole pass |
+
 ## Part 6b: result on 73b3bbaf1ece (FAILED at teardown)
 
 Run `~/orcd/scratch/efs/gate101/73b3bbaf1ece/p6b/181532` on fcstor004; store `/data1/10/gp6b-73b3bb-181532` (kept; nothing deleted). Elapsed 6380 s. Result line: `RESULT p6b 73b3bbaf1ece failed (rc 1, 20:02)`.

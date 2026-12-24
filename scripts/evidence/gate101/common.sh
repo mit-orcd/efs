@@ -101,6 +101,7 @@ gate_main() {
     local full; full=$(git -C "$GATE_ROOT" rev-parse "$commit^{commit}")
     local TAG=" TRIAL, rows not checked"
     if [ -n "${GATE_RELEASE:-}" ]; then
+        [ "$GATE_TRACKER" = http://127.0.0.1:8765 ] || gate_fail "GATE_TRACKER is $GATE_TRACKER: a release run books its hosts at the tracker only"
         local rel; rel=$(git -C "$GATE_ROOT" rev-parse --verify "$GATE_RELEASE^{commit}" 2>/dev/null) || gate_fail "no release commit $GATE_RELEASE"
         [ "$rel" = "$full" ] || gate_fail "COMMIT $full is not GATE_RELEASE $rel; no part started"
         # before any part starts: every row of part7-rows.tsv must name heads on the release head
