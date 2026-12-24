@@ -317,6 +317,9 @@ above is the order.
 **The proof from a log does not exist as asked:** `common.sh:163` sends `checkout.sh`'s output to `/dev/null`, so no
 part's launcher output carries `already held by this session`. Seen today: two further checkouts by this page's session on
 fcstor005, while its 10a hold was open, were both granted (the tracker then showed the newer activity and purpose).
+One launch today did go own checkout first: 7b on fcstor003. Its session (`local_2134454c`) reports that its own
+`checkout.sh` was granted (`"since": "2026-12-24 18:45", "activity": "performance", "alone": true`) and that `p7.sh b`
+then started with no refusal; the message was not seen, for the reason above.
 
 ## How each part runs in the final run
 
