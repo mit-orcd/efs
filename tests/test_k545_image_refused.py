@@ -17,7 +17,7 @@ C = r'''
 #include <stdio.h>
 #include "efs/common.h"
 struct efs_raft_host { int kv; };
-struct host_group { struct efs_raft_host *host; void *r; unsigned group; };
+struct host_group { struct efs_raft_host *host; void *r; unsigned group; int halt_txn; }; /* halt_txn: K507's */
 static int failed, lines;
 static int efs_raft_apply_failed(const void *r) { (void)r; return failed; }
 static void efs_telemetry_log(int l, const char *f, ...) { (void)l; (void)f; lines++; }
