@@ -101,3 +101,10 @@ Mount hosts only: fcstor003, fcstor004, fcstor005, fcstor006, fstor007, node9900
 
 Holds on the tracker at this writing: every host above is held (fcstor003 to fcstor006 and fstor007 by other sessions; node9900 and node9901 each
 for one `make -i test`). K473, K531 and K527's step 1 go before this gate.
+
+## Collecting the part results
+
+`scripts/evidence/gate101/collect_results.py DIR [DIR ...]` reads each part's run directory (`result.txt` and `log.txt`) and prints one table:
+part, commit, host, status, rc, trial, minutes, counts, "(ignored)" lines, NOTRUN reasons. A part passes only with a `passed` RESULT line and rc 0.
+A missing, empty or cut-off result reads as failed. Its test is `scripts/evidence/gate101/test_collect_results.py` (run it by hand: `python3 test_collect_results.py`);
+it runs on made-up files, including a cut-off one.
