@@ -306,3 +306,7 @@ K502's half, older `devel`). `k398_reformat` and `k414_boot_bound` PASS on fstor
 - Among the tsan entries: `k171_progress`, `k387_checkout_order`, `k387_oneshot`, `k465_read_cap`, `waiter_cut_*` (the
   `node_cache.c` cases, `full_flush` and `dial_closed*` with them).
 
+**fable (Dec 23): the half lands.** K502's mounted measure is **not shown either way at 8 connections per mount; no bound asserted; one round 16.1 s, under the
+30 s budget and without a failed call** (fable: the base's mounts made a tenth of the calls, so the fair
+arm is the trial). The row stays open for its second half (1.2), whose cell needs mounts holding many idle connections to
+the full member, or the measure says nothing again.
