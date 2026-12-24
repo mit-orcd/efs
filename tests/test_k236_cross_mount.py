@@ -1422,6 +1422,19 @@ SECOND_PROCESS = ('import os,sys\nfd=os.open(sys.argv[1],os.O_WRONLY)\nprint(flu
                   'os.pwrite(fd,b"P"*4096,int(sys.argv[2]))')
 
 
+def child_syscall_readable():
+    """inside() reads /proc/PID/syscall of a child; ptrace_scope 2 refuses that."""
+    child = subprocess.Popen(['sleep', '10'])
+    try:
+        Path(f'/proc/{child.pid}/syscall').read_text()
+        return True
+    except PermissionError:
+        return False
+    finally:
+        child.kill()
+        child.wait()
+
+
 def inside(task, call, returned=lambda: False):
     """The task is blocked in that system call, or the call has returned."""
     deadline = time.monotonic() + 5
@@ -2244,6 +2257,9 @@ def main():
     # Refused here, before any cluster starts, as NOTRUN: never a pass. test-bins builds the client in the gate.
     if set(chosen) & {'fenced_barrier', 'reopen'} and not (k.root / 'tests/faults/fullwait-client').exists():
         print('NOTRUN: needs tests/faults/fullwait-client (make tests/faults/fullwait-client); not a pass', flush=True)
+        return 77
+    if 'concurrent_shared_writes' in chosen and not child_syscall_readable():
+        print('NOTRUN: cannot read /proc/PID/syscall of a child (ptrace_scope); not a pass', flush=True)
         return 77
     work = Path(tempfile.mkdtemp(prefix='efs-k236-delegation-20261202-'))
     nodes = list(range(1, count + 1))

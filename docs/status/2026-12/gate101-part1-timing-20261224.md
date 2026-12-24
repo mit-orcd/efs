@@ -10,7 +10,7 @@ Gate budget maxima from `tests/budgets.tsv` on this host: `test_e3_catchup.py 5`
 
 | test | devel `6d6aa00c1f` (wall s) | 1.0 (wall s) | budget (s) | note |
 |---|---|---|---|---|
-| `test_e3_catchup.py` | 5 members, 6 rounds: 226, 222 (own time 218, 215) | 3 members (default), 4 rounds: 148, 156 (own time 143, 152) | 129.1 | not the same size; see below |
+| `test_e3_catchup.py` | 5 members, 6 rounds: 226, 222 (own time 218, 215) | 3 members (default), 4 rounds: 148, 156 (own time 143, 152); 5 members, 6 rounds, five reruns below | 129.1 | 1.0 with 3 members is not the same size; see below |
 | `test_w159_apply_wait.py`, round 1 | 61 | 60 | 56.8 | |
 | `test_w159_apply_wait.py`, round 2 | 105 | 95 | 56.8 | |
 | `test_pump_logging.py`, round 1 | 87 | 129 | 89.3 | |
@@ -18,10 +18,32 @@ Gate budget maxima from `tests/budgets.tsv` on this host: `test_e3_catchup.py 5`
 
 The 1.0 runs used the 1.0 tree built for these timings; its build id was not re-checked for this page.
 
+## Reruns, node9901 held alone, Dec 24 (03:13 to 03:38)
+
+Runner: a one-off script on node9901 (not committed), run in order: five `test_e3_catchup.py 5` on the 1.0 tree
+`ecacc717ac-k538v10-549660` (labelled 1.0 (d6c2a095ec, sent as ecacc717ac)), then `test_w159_apply_wait.py` twice on 1.0,
+then twice on devel `6d6aa00c1f`. Each run's wall time is from the runner log; the own time and max catch-up are the test's PASS line.
+
+| run | wall (s) | own time (s) | other figures |
+|---|---|---|---|
+| `test_e3_catchup.py 5`, 1.0, run 1 | 226 | 220 | 6 rounds, 19138 acknowledged files, max catch-up 1.16 s, PASS |
+| `test_e3_catchup.py 5`, 1.0, run 2 | 239 | 232 | 6 rounds, 20481 acknowledged files, max catch-up 1.74 s, PASS |
+| `test_e3_catchup.py 5`, 1.0, run 3 | 247 | 239 | 6 rounds, 20533 acknowledged files, max catch-up 1.38 s, PASS |
+| `test_e3_catchup.py 5`, 1.0, run 4 | 248 | 241 | 6 rounds, 22053 acknowledged files, max catch-up 2.11 s, PASS |
+| `test_e3_catchup.py 5`, 1.0, run 5 | 235 | 228 | 6 rounds, 19619 acknowledged files, max catch-up 1.69 s, PASS |
+| `test_w159_apply_wait.py`, 1.0, run 1 | 61 | | apply wait PASS |
+| `test_w159_apply_wait.py`, 1.0, run 2 | 104 | | apply wait PASS |
+| `test_w159_apply_wait.py`, devel, run 1 | 62 | | apply wait PASS |
+| `test_w159_apply_wait.py`, devel, run 2 | 100 | | apply wait PASS |
+
+All five e3 runs on 1.0 were over the 129.1 s budget, with wall times from 226 s to 248 s. Every w159 run on both builds was over the 56.8 s budget:
+61 and 62 s on the first round, 104 and 100 s on the second. The reruns do not separate 1.0 from devel: devel's 5-member
+e3 runs are the earlier ones on this page (226 and 222 s, the same night, not in turns with 1.0's), and the w159 pairs are one run each per round.
+
 ## Member counts: the e3 comparison is not like for like
 
 The first runner passed `5` as an argument to the devel runs only. The 1.0 runs had no argument and used the default of
-three members. So the two e3 totals are not a speed comparison. The 1.0 run with five members is still owed.
+three members. So the two e3 totals are not a speed comparison. The 1.0 run with five members is in the reruns section above.
 
 ## Harness differences: the arguments are equal, the shared harness is not
 
@@ -32,7 +54,7 @@ not: `tests/k33_daemons.py` differs by 44 lines (the one-time cluster init step,
 The pump's 40 s gap between the builds is not placed in a phase. The test prints one PASS line and no timestamps, so the
 gap sits in setup or teardown, not in the measured runs. A timed copy of the test would show which.
 
-Still owed when node9901 is free: `test_e3_catchup.py 5` on 1.0, and `test_w159_apply_wait.py` twice more on each build.
+The reruns owed above are done (table in the reruns section).
 
 ## Test-slow files read, not run
 

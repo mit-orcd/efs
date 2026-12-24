@@ -1,10 +1,10 @@
 #!/bin/bash
 # Part 1c of the 1.0.1 gate: the plain commands that node9901 cannot run, which part 1 left NOTRUN. Not in the fault
 # tree: test_k249_close_slot_put.py and test_k252_mounted.py are in part 1b's 54 (run_fault_gate.py), and
-# test_faults_env_ignored.py is 1b's plain control. Eleven items, each one line in p1c-summary.txt: seven plain commands,
+# test_faults_env_ignored.py is 1b's plain control. Twelve items, each one line in p1c-summary.txt: eight plain commands,
 # k136 (until three runs pass, at most ten; one item), the build script in a clone, the RDMA live test, and rdma_memcheck
 # under the private valgrind 3.28.0 in $HOME/.local (that command only; a missing directory fails the item). The part
-# passes only if every item passes; the RESULT line gives "N of 11". Host fstor007 (ptrace_scope 0, RDMA devices).
+# passes only if every item passes; the RESULT line gives "N of 12". Host fstor007 (ptrace_scope 0, RDMA devices).
 . "$(dirname "$0")/common.sh"
 
 
@@ -17,8 +17,9 @@ body() {
         "python3 tests/test_raft_ack_window.py"
         "python3 tests/test_stage_evict_lru.py"
         "python3 tests/test_sanitizer_gate.py"
+        "python3 tests/test_k236_cross_mount.py --concurrent-shared-writes"   # needs ptrace_scope 0
     )
-    TOTAL=11
+    TOTAL=12
     # item_run TREE LABEL CMD PASSLINE: one command; its output in $D/LABEL.out; sets ITEM to PASS, FAIL or NOTRUN and
     # appends one line to p1c-summary.txt. With PASSLINE, rc 0 and that line make a PASS, whatever else the output says.
     # Without it, rc 0 is a PASS unless the output carries a NOTRUN mark. rc 77 is NOTRUN with the last output line.

@@ -661,11 +661,13 @@ Historical October 22 legend (retained):
 | K535 | two efs-fuse starts on one mount point at the same moment: the one that is refused can unmount the other's mount | client, start and unmount | OPEN | no | [K535](k/K535.md) |
 | K536 | one call can use several waits of its own in a row: write() and fsync() of up to 103 s with a refusing store | client, waits on a full or refusing store (D64) | OPEN | no | [K536](k/K536.md) |
 | K537 | efs-fuse --stop with a path through a symlink does not find the mount and blames TMPDIR | command refused with a wrong reason; or, under a second mount on the same path, the hidden mount stopped; no loss shown | OPEN | no | [K537](k/K537.md) |
-| K538 | A mount marks a member down that is answering it on open connections, when a new connection to it stays unanswered 5 s | write() or fsync() returns EIO though the member answers | OPEN | no | [K538](k/K538.md) |
+| K538 | A mount marks a member down that is answering it on open connections, when a new connection to it stays unanswered 5 s | fsync() returns EIO though the member answers | OPEN | no | [K538](k/K538.md) |
 | K539 | fsync() returns EIO after 30 s though two of three copies are stored, when the third member stays up and answers BUSY all that time | one member's trouble fails a save | OPEN | no | [K539](k/K539.md) |
 | K540 | one write() of 128 KiB and fsync() sometimes uploads the same part twice | extra write traffic; no wrong bytes seen | OPEN | no | [K540](k/K540.md) |
+| K541 | fsync() can return EIO before 30 s without progress: four attempts that fail at once end it | error returned earlier than the stated wait; the error is reported, no wrong bytes seen | OPEN | no | [K541](k/K541.md) |
+| K542 | two tests run far over their time budgets on node9901, on 1.0 and on 1.0.1's devel alike | tests, time; every run passes | OPEN | no | [K542](k/K542.md) |
 
-Current counts: 69 FIXED / 254 VERIFIED / 18 VERIFY / 19 CLOSED / 9 DECIDED / 171 OPEN (540 rows).
+Current counts: 69 FIXED / 254 VERIFIED / 18 VERIFY / 19 CLOSED / 9 DECIDED / 173 OPEN (542 rows).
 <!-- K-REGISTER:END -->
 
 

@@ -42,7 +42,7 @@ parts finish.
 |---|---|---|---|---|
 | 1 | `scripts/evidence/gate101/p1.sh` | `make test-all`, group G | node9901 | 30 (estimate) |
 | 1b | `scripts/evidence/gate101/p1b.sh` | G part 2: `scripts/run_fault_gate.py` (`docs/testing/test-plan.md` 248-252): a private fault tree and a plain one, the 54 fault-tree commands and the plain control `test_faults_env_ignored.py` (55 lines, each PASS, FAIL or NOTRUN; 1 on a red, 3 on a NOTRUN) | the mount host the tracker gives (activity cluster), TMPDIR on local disk | 30 min 39 s (1839 s; trial on node9900, commit a2d01b468198: 55 of 55 PASS, run_fault_gate.py rc 0) |
-| 1c | `scripts/evidence/gate101/p1c.sh` | the plain commands node9901 cannot run: `test_k236_cross_mount.py` line, `test_readindex_pair.py`, `test_host_outbox.py`, `test_kv_key_prefix.py`, `test_raft_ack_window.py`, `test_stage_evict_lru.py`, `test_sanitizer_gate.py`, `test_k136_removed_parent.py` (three runs, one item), `test_efs_build.py` in a clone, `test_qualify_rdma_live.py`: ten items, passes only if all ten print their pass line ("N of 10") | fstor007 | not yet measured |
+| 1c | `scripts/evidence/gate101/p1c.sh` | the plain commands node9901 cannot run: `test_k236_cross_mount.py` line, `test_readindex_pair.py`, `test_host_outbox.py`, `test_kv_key_prefix.py`, `test_raft_ack_window.py`, `test_stage_evict_lru.py`, `test_sanitizer_gate.py`, `test_k236_cross_mount.py --concurrent-shared-writes` (needs `ptrace_scope` 0), `test_k136_removed_parent.py` (three runs, one item), `test_efs_build.py` in a clone, `test_qualify_rdma_live.py`: twelve items, passes only if all twelve pass ("N of 12") | fstor007 | not yet measured |
 | 2 | `scripts/evidence/gate101/p2.sh` | AddressSanitizer list (`tests/sanitizer_check.sh asan`) | fcstor004 | 10 (estimate) |
 | 3 | `scripts/evidence/gate101/p3.sh` | ThreadSanitizer list (`tests/sanitizer_check.sh tsan`) | node9900 | 15 (estimate) |
 | 4 | `scripts/evidence/gate101/p4.sh` | POSIX suites, three members, TCP (`qualify.py`, Q3T) | fcstor003 | 79 (estimate) |
@@ -127,7 +127,7 @@ At most two lines may stay NOTRUN; any other NOTRUN fails the part. A NOTRUN is 
 
 The gate report writes `TSan 175 passed, 1 NOTRUN by the committed list`, never `176 of 176`. Part 3's acceptance of that one entry is in `p3.sh` (another session's change).
 
-`rdma_memcheck` is not on this list: it runs as the eleventh item of part 1c under the private valgrind 3.28.0 in `$HOME/.local/valgrind-3.28.0` (PATH and CPATH for that command only). A missing directory fails the item.
+`rdma_memcheck` is not on this list: it runs as the twelfth item of part 1c under the private valgrind 3.28.0 in `$HOME/.local/valgrind-3.28.0` (PATH and CPATH for that command only). A missing directory fails the item.
 
 `test_fault_gate_list.py` and `test_qualify_rdma_live.py` are not NOTRUN. Both print PASS. Two of their words were read as NOTRUN marks by `scripts/make_test_summary.sh`, and both were reworded (the qualify PASS line, and the U1 excluded reason in `tests/test_make_test_recipe.py`); the runner test has a red and a green case for the rule. `test_qualify_rdma_live.py` runs without
 hardware on every host (a stand-in runner checks which transport the driver picks); it has no hardware arm. The driver itself runs over RDMA in part 5.

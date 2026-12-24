@@ -222,4 +222,6 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K538](k/K538.md) | OPEN | no | fable, Dec 23 | leader marked down while it answers on open connections; EIO after 35 s; members accept no new connection |
 | [K539](k/K539.md) | OPEN | no | fable, Dec 23 | fsync() EIO after 30 s with two good copies, third member answers BUSY for good; by source, 1.0 too |
 | [K540](k/K540.md) | OPEN | no | fable, Dec 23 | one write() and fsync() sometimes stores a part twice; the extra copy goes within 90 s, bytes right |
+| [K541](k/K541.md) | OPEN | no | fable, Dec 23 | fsync() can return EIO before 30 s without progress, after four attempts that fail at once; in 1.0 too |
+| [K542](k/K542.md) | OPEN | no | fable, Dec 23 | test_e3_catchup.py and test_w159_apply_wait.py run about twice their budgets, on 1.0 too |
 | [K262](k/K262.md) | OPEN | yes | fable, Dec 23 | A read() beside writes of the same mount returns two versions in some runs; reopened. |
