@@ -193,11 +193,28 @@ Builds rc 0: `d16b30fb4a`, base `03dab82519`, and **a join with an old K507** (`
 
 `EFS_FAULT_GROUP_APPLY_FILE` (K136, K149, K329 cells) answered `EFS_ERR_IO` for a member that only lags. With K545 that is a failed store: the member refuses every read and gives up its lead. The hook now defers the entry with `EFS_ERR_BUSY` before anything runs. A first form (`c20fc254ad`) set `BUSY` where the dispatch's result is read, which for most commands is a verdict: the member skipped the entry, and the K136 cell found its replicas differing. `EFS_FAULT_TXN_APPLY_FILE` stands for refused persistence and still answers `IO`.
 
+## The member cell, base against this branch
+
+PASS for the change. Lane 2's cell, `scripts/evidence/k543/unreadable_block_cell.py` with `read_fault.c` (`claude/k543-cell` `48857f94d413`, not on devel): three members over TCP, one mount, one block of a level 1 segment unreadable on the leader of both groups. `fcstor004` (shared with another session's cluster run, so times are not measurements), TCP, buffered mount, base `03dab82519` and `ee5d32a709`, one run each. The cell asserts only its setup and exits 0 whenever it completes; the verdict is read from its lines.
+
+| | base `03dab82519` | `ee5d32a709` |
+|---|---|---|
+| `write`, `fsync`, `unlink` after the failed compaction | `EIO` after 30.00 s | ok, 0.02 s |
+| held 190 s, leader placed on the damaged member | write, fsync, create, unlink `EIO` at 30 s, read at 30 to 60 s | all ok at 0.0 s for 191 s |
+| the damaged member | keeps leading, applies nothing | `apply-failed` step-down in both groups 2 ms after the failed compaction; group 0 had its next leader 0.8 s later; it follows, applies nothing, and its `applied` falls behind `commit` |
+| made to lead again | leads, calls `EIO` | "could not be made to lead" (expected: it does not campaign) |
+
+The branch's run made 20,000 more files with no error (longest 1.51 s). Not covered by this cell: a member that leads only one of the two groups, and the all-members case.
+
+To reproduce, per tree on a mount host: `git archive <commit>` into a new directory, the same of `48857f94d413 scripts/evidence/k543` over it, `make -j8 all tests/faults/efsd`, then `K543_AT=middle K543_LEAD=1 python3 scripts/evidence/k543/unreadable_block_cell.py` with `EFS_STORE_ROOT`, `TMPDIR` and `EFS_MOUNT_ROOT` set to owned directories and `EFS_FUSE_PREFIX` to the private libfuse.
+
 ## The command the log line names
 
 The "installed over a failing store" line (`src/raft/raft.c`) names `efsd --rebuild-kv`. That flag does not exist yet (not on devel, not joined with K507): it is K548's. K545 should land with or after K548, or the words come out until then. K507's side of an import finishing on a damaged store is fixed there (`claude/k507-devel` `d3357dcaeb`, `test_k507_import_halt`; reported by that session, not run here).
 
 ## Not covered
+
+(Written before the runs above; the sanitizers, the slice tests and one member cell have run since.)
 
 - The fault build's `host_apply` returns `EFS_ERR_IO` on purpose (a held group, `EFS_FAULT_TXN_APPLY_FILE`): with this change a leader in such a cell steps down and the member refuses reads. Those cells need a run.
 - Owed before a landing form, on hosts when the gate leaves them: `test_raft` under both sanitizers, the slice tests that need `libefs.a` (7 cannot run on the Mac, before and after), the member cells on both trees, a mounted case showing calls resume after the damaged leader gives up, and the all-members case.
