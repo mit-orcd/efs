@@ -127,6 +127,20 @@ change under `src/` voids only the parts named for the product's sake. For the s
 changes `src/server/raft_host.c` and `tests/test_k475_silent.py`, no gate file), voided for the product's sake: 2 and 3,
 6a to 6e, 7c, 4, 5, and the readers of the "voter node" line (part 9's take-over, `k475_silent_live`).
 
+### The 1.0 trees the final run takes from the hosts
+
+Both lie on ORCD's shared scratch, under `/home/erbmi1/orcd/scratch/efs/`; do not remove or edit them.
+
+| Parts | Directory | What the part checks at its start |
+|---|---|---|
+| 8, 8b | `d6c2a095ec2a-a5dcbd9c` (built Dec 23) | **not the tree**: `gate.sh` checks that `efsd` and `efs-fuse` are there (NOTRUN if not), print the id `d6c2a095ec2a` and hold no fault hooks. It never runs `gate_tree_check` on it |
+| 7f | `pairload/t-047beaae139948ba72bb2c132e571ab438aa4e3d` | **not the tree**: `p7.sh` checks on the Mac that the 1.0 commit's tree is `v1.0.0-alpha`'s, but `pair_load.sh` extracts only if the directory is absent and never compares what is there. An altered or half-extracted directory would fail its build or be measured as 1.0 |
+
+Read back by hand on Dec 24, with `gate_tree_check`'s own function, against `v1.0.0-alpha` (`Makefile`, `include`, `src`,
+`deps`, `tests`, `scripts`): the first matches in all 3769 files; the second differs in `src/client/inode_rpc.c` alone,
+the one line `pair_load.sh` patches in both arms. That says nothing about the built binaries. Making either part verify
+its tree is a script change with its own trial; none is written.
+
 ## How each part runs in the final run
 
 Commands are under `scripts/evidence/gate101/`, each with `GATE_RELEASE=H` and the session's own id; on fcstor hosts
