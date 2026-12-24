@@ -13,6 +13,7 @@ import subprocess, tempfile
 from pathlib import Path
 
 import csrc
+from sanitize_env import cflags
 
 s = csrc.module('raft_host')
 a = s.index('static int host_inode_row_dead(')
@@ -100,7 +101,7 @@ int main(void)
 with tempfile.TemporaryDirectory() as d:
     src = Path(d) / 't.c'
     src.write_text(C.replace('@FN@', fn))
-    subprocess.run(['cc', '-std=c99', '-D_GNU_SOURCE', '-I', str(csrc.root / 'include'), '-o', d + '/t', str(src)],
+    subprocess.run(['cc', *cflags(), '-std=c99', '-D_GNU_SOURCE', '-I', str(csrc.root / 'include'), '-o', d + '/t', str(src)],
                    check=True)
     p = subprocess.run([d + '/t'])
     print('PASS' if not p.returncode else 'FAIL', 'test_k546_hidden_row')

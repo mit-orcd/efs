@@ -8,7 +8,7 @@ silence), the undecided list (records) and the journal (records what the walk ha
 modelled by deleting the inode row alone from this member's store.
 Linux libefs.a required. No daemon, mount or network.
 """
-from sanitize_env import libefs  # K416: the libefs.a this harness links
+from sanitize_env import cflags, libefs  # K416: the libefs.a this harness links
 from pathlib import Path
 import os, shlex, subprocess, tempfile
 
@@ -242,7 +242,7 @@ with tempfile.TemporaryDirectory(prefix='efs-k546-test-') as d:
     p = Path(d) / 't.c'
     p.write_text(code)
     (Path(d) / 'store').mkdir()
-    subprocess.run(shlex.split(os.environ.get('CC', 'cc')) + [
+    subprocess.run(shlex.split(os.environ.get('CC', 'cc')) + cflags() + [
         '-std=gnu11', '-O1', '-g', '-D_GNU_SOURCE', '-I' + str(root / 'include'), '-I' + str(root / 'tests'), str(p),
         libefs(), '-pthread', '-lm', '-ldl', '-o', d + '/t'], check=True)
     r = subprocess.run([d + '/t', d + '/store'], timeout=60)

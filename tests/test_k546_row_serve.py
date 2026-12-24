@@ -6,6 +6,7 @@ import subprocess, tempfile
 from pathlib import Path
 
 import csrc
+from sanitize_env import cflags
 
 s = csrc.module('raft_host')
 a = s.index('void server_raft_host_inode_rows_serve(')
@@ -95,7 +96,7 @@ int main(void)
 with tempfile.TemporaryDirectory() as d:
     src = Path(d) / 't.c'
     src.write_text(C.replace('@FN@', serve + ask))
-    subprocess.run(['cc', '-std=c99', '-D_GNU_SOURCE', '-I', str(csrc.root / 'include'), '-o', d + '/t', str(src)],
+    subprocess.run(['cc', *cflags(), '-std=c99', '-D_GNU_SOURCE', '-I', str(csrc.root / 'include'), '-o', d + '/t', str(src)],
                    check=True)
     subprocess.run([d + '/t'], check=True, timeout=10)
 print('PASS test_k546_row_serve')

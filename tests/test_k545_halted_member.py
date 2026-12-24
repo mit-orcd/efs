@@ -11,6 +11,7 @@ import subprocess, tempfile
 from pathlib import Path
 
 import csrc
+from sanitize_env import cflags
 
 host = csrc.module('raft_host')
 reclaim = (csrc.root / 'src/server/reclaim.c').read_text()
@@ -167,7 +168,7 @@ with tempfile.TemporaryDirectory() as d:
                         ('complete', COMPLETE, cut(reclaim, 'static void *recover_main('))):
         src = Path(d) / (name + '.c')
         src.write_text(c.replace('@FN@', fn))
-        subprocess.run(['cc', '-std=c11', '-D_GNU_SOURCE', '-w', '-I', str(csrc.root / 'include'), '-o', f'{d}/{name}',
+        subprocess.run(['cc', *cflags(), '-std=c11', '-D_GNU_SOURCE', '-w', '-I', str(csrc.root / 'include'), '-o', f'{d}/{name}',
                         str(src)], check=True)
         bad |= subprocess.run([f'{d}/{name}'], timeout=60).returncode != 0
 print('FAIL' if bad else 'PASS', 'test_k545_halted_member')

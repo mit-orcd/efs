@@ -9,6 +9,7 @@ import subprocess, tempfile
 from pathlib import Path
 
 import csrc
+from sanitize_env import cflags
 
 s = (csrc.root / 'src/server/reclaim.c').read_text()
 
@@ -95,7 +96,7 @@ int main(int argc, char **argv)
 with tempfile.TemporaryDirectory() as d:
     src = Path(d) / 't.c'
     src.write_text(C.replace('@FN@', fn))
-    subprocess.run(['cc', '-std=c11', '-D_GNU_SOURCE', '-w', '-I', str(csrc.root / 'include'), '-o', d + '/t', str(src)],
+    subprocess.run(['cc', *cflags(), '-std=c11', '-D_GNU_SOURCE', '-w', '-I', str(csrc.root / 'include'), '-o', d + '/t', str(src)],
                    check=True)
     Path(d, 'tree').mkdir()
     p = subprocess.run([d + '/t', d + '/tree'], timeout=60)
