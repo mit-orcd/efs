@@ -2474,9 +2474,72 @@ static void maybe_prefetch(int want, efs_ino_t ino, uint64_t end_off,
  * prefetch, or copies), or < 0 on error. The caller unpins every ref with
  * efs_rdcache_unpin after the reply. Prefetch and the sequential-run
  * bookkeeping run here too so the pipeline stays ahead. */
-static __thread efs_ino_t t_seq_ino;
-static __thread uint64_t t_seq_next;
-static __thread int t_seq_run;
+static __thread struct efs_read_seq t_seq_local = { .mu = PTHREAD_MUTEX_INITIALIZER }; /* no open file */
+static __thread struct efs_read_seq *t_seq_open; /* the open file of the request being served */
+static __thread int t_seq_answer; /* that request's answer; -1 not asked yet */
+
+void efs_read_seq_request(struct efs_read_seq *q)
+{
+    t_seq_open = q;
+    t_seq_answer = -1;
+}
+
+/* K401: 1 to read ahead: the read starts the file or continues one of its cursors. A request that the read path
+ * repeats (rw_span.c, a moved map) keeps its first answer: asked again, a random read would continue itself. */
+static int seq_note(efs_ino_t ino, uint64_t off, size_t size)
+{
+    struct efs_read_seq *q = t_seq_open ? t_seq_open : &t_seq_local;
+    uint64_t end = off + size, w = 8 * (uint64_t)size;
+    int i, hit = -1, old = 0, fresh = -1, nfresh = 0;
+
+    if (t_seq_open && t_seq_answer >= 0)
+        return t_seq_answer;
+    /* A cursor's window, both ways: 8 requests, at least the kernel's read-ahead size, at most 8 MiB. */
+    if (w < (128u << 10))
+        w = 128u << 10;
+    if (w > (8u << 20))
+        w = 8u << 20;
+    pthread_mutex_lock(&q->mu);
+    if (q->ino != ino) {
+        q->ino = ino;
+        memset(q->c, 0, sizeof(q->c));
+    }
+    /* A 1 MiB (max_read) read() into an unaligned buffer is two READs, the second under a page: it moves the cursor
+     * and decides nothing. */
+    for (i = 0; size < 4096 && i < EFS_READ_SEQ_CURSORS; i++)
+        if (q->c[i].used && off == q->c[i].end && q->c[i].last > (1u << 20) - 4096) {
+            q->c[i].end = end;
+            q->c[i].last = (uint32_t)size;
+            pthread_mutex_unlock(&q->mu);
+            return t_seq_answer = 0;
+        }
+    for (i = 0; i < EFS_READ_SEQ_CURSORS && hit < 0; i++)
+        if (q->c[i].used && off <= q->c[i].end + w && off + w >= q->c[i].end)
+            hit = i;
+    if (hit < 0) {
+        /* A free cursor (used 0 is the oldest); else the oldest never-continued one if there are two or more, so
+         * random reads replace each other and two new streams still both start; else the oldest of all. */
+        for (i = 0; i < EFS_READ_SEQ_CURSORS; i++) {
+            if (q->c[i].used < q->c[old].used)
+                old = i;
+            if (q->c[i].used && !q->c[i].confirmed) {
+                nfresh++;
+                if (fresh < 0 || q->c[i].used < q->c[fresh].used)
+                    fresh = i;
+            }
+        }
+        if (q->c[old].used && nfresh >= 2)
+            old = fresh;
+    }
+    i = hit >= 0 ? hit : old;
+    if (hit < 0 || end > q->c[i].end)
+        q->c[i].end = end;
+    q->c[i].confirmed = hit >= 0;
+    q->c[i].used = ++q->tick;
+    q->c[i].last = (uint32_t)size;
+    pthread_mutex_unlock(&q->mu);
+    return t_seq_answer = hit >= 0 || off == 0;
+}
 
 /* End of the mapping refresh for a read of chunks [ci0, ci1). A sequential
  * reader also refreshes the chunks it will read next (up to one GETCHUNKS,
@@ -2789,14 +2852,7 @@ int efs_client_read_refs(efs_ino_t ino, uint64_t offset, size_t size,
         return 0;
     }
     efs_client_stage_touch(ino);
-    if (t_seq_ino == ino && offset == t_seq_next)
-        t_seq_run++;
-    else
-        t_seq_run = 1;
-    t_seq_ino = ino;
-    t_seq_next = offset + size;
-    maybe_prefetch((t_seq_run >= 2) || (size >= cs), ino, offset + size,
-                   inode.size);
+    maybe_prefetch(seq_note(ino, offset, size), ino, offset + size, inode.size);
     return got;
 }
 
@@ -2900,14 +2956,8 @@ static int client_read_run(efs_ino_t ino, uint64_t offset, size_t size, char *bu
         size = (size_t)(file_size - offset);
     }
 
-    if (t_seq_ino == ino && offset == t_seq_next)
-        t_seq_run++;
-    else
-        t_seq_run = 1;
-    t_seq_ino = ino;
-    t_seq_next = offset + size;
     chunk_size = data_chunk_size();
-    want_pf = (t_seq_run >= 2) || (size >= chunk_size);
+    want_pf = seq_note(ino, offset, size);
 
     size_t total = 0;
     uint64_t end = offset + size;
@@ -3224,11 +3274,11 @@ static int shared_read_round(efs_ino_t ino, uint64_t offset, size_t size, char *
     if (num > SIZE_MAX / sizeof(struct efs_chunk_entry) || num > UINT32_MAX)
         return EFS_ERR_OVERFLOW;
     uint32_t count = num;
-    /* A read of whole chunks short of the end also maps the next chunks of
-     * its group, up to as many again, and starts fetching them. */
+    /* A sequential read short of the end also maps the next chunks of its
+     * group, up to as many as it reads, and starts fetching them. */
     uint64_t end_ci = (before.size + cs - 1) / cs;
     uint32_t ahead = 0;
-    if (size >= cs && last + 1 < end_ci) {
+    if (seq_note(ino, offset, size) && last + 1 < end_ci) {
         uint32_t room = shared_window((uint32_t)last + 1, UINT32_MAX);
         ahead = count < EFS_READ_PREFETCH_DEPTH ? count : EFS_READ_PREFETCH_DEPTH;
         if (ahead > room)

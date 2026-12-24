@@ -1019,6 +1019,16 @@ int efs_client_get_fragment(efs_node_id_t node_id, efs_ino_t ino, uint32_t chunk
 /* Read bytes from a file. Returns 0 on success. */
 int efs_client_read(efs_ino_t ino, uint64_t offset, size_t size, char *buf, size_t *out_len);
 int efs_client_read_open(efs_ino_t ino, uint64_t offset, size_t size, char *buf, size_t *out_len);
+/* K401: where the sequential readers of one open file stand. Zero but for mu. */
+#define EFS_READ_SEQ_CURSORS 4
+struct efs_read_seq {
+    pthread_mutex_t mu;
+    efs_ino_t ino;
+    uint64_t tick;
+    struct { uint64_t end, used; uint32_t last; int confirmed; } c[EFS_READ_SEQ_CURSORS]; /* used 0: free */
+};
+/* Begin a request on an open file's cursors; NULL ends it, and serves callers with no open file. */
+void efs_read_seq_request(struct efs_read_seq *q);
 /* Zero-copy read: pinned rdcache images for a chunk-aligned range. */
 struct efs_read_ref {
     const uint8_t *data;
