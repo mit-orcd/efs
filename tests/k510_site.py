@@ -99,34 +99,3 @@ static int efs_client_rpc_past_deadline(void){
     return (bound && now >= bound) || (e && efs_wait_cancelled());
 }
 '''
-
-
-def setattr_errno_chain(root):
-    """K510 point 3: what the real code does with a BUSY SETATTR that the request's end cuts. Checked in the source:
-
-    1. inode_rpc.c efs_client_rpc_setattr: the BUSY loop runs in a wait scope and ends at the request's end (K510: the
-       pause is not slept past it); the line after the loop turns NET and NO_QUORUM into EFS_ERR_IO and keeps BUSY.
-    2. ops.c resize_file returns that rc unchanged; efs_client_truncate and efs_client_extend pass it on.
-    3. namespace.c efs_rc_to_errno maps EFS_ERR_BUSY and EFS_ERR_NOT_PRIMARY to -EBUSY; the FUSE reply path
-       (ll_run.c efs_reply_err) turns EBUSY into EIO with a reply-eio line, so the caller gets EIO.
-
-    Returns (ok, message). This reads the source; it does not run the real loop (that needs the wire model of
-    test_k465_read_cap.py, not yet built)."""
-    rpc = (root / 'src/client/inode_rpc.c').read_text()
-    ops = (root / 'src/client/ops.c').read_text()
-    ns = (root / 'src/client/efs_fuse/namespace.c').read_text()
-    ll = (root / 'src/client/efs_fuse/ll_run.c').read_text()
-    body = function(rpc, 'efs_client_rpc_setattr')
-    conv = re.search(r'if \(rc == EFS_ERR_NET \|\| rc == EFS_ERR_NO_QUORUM\)\s*rc = EFS_ERR_IO;', body)
-    kept_busy = conv is not None and 'rc == EFS_ERR_BUSY) rc = EFS_ERR_IO' not in body
-    scoped = 'efs_wait_scope_enter(&scope, 0)' in body and 'efs_wait_over(&w)' in body
-    resize = function(ops, 'resize_file')
-    passes = 'rc = efs_client_rpc_setattr(' in resize and 'return rc;' in resize
-    rc_map = function(ns, 'efs_rc_to_errno')
-    busy = re.search(r'case EFS_ERR_BUSY:\s*return -EBUSY;', rc_map) is not None
-    notprim = re.search(r'case EFS_ERR_NOT_PRIMARY:\s*return -EBUSY;', rc_map) is not None
-    reply = re.search(r'int busy = err == EBUSY;[\s\S]*?if \(busy\)\s*err = EIO;', ll) is not None
-    ok = bool(conv and kept_busy and scoped and passes and busy and notprim)
-    return ok, ('setattr converts NET/NO_QUORUM, keeps BUSY: %s; scope: %s; resize_file passes it: %s; '
-                'EBUSY and NOT_PRIMARY -> -EBUSY: %s; reply EBUSY -> EIO: %s'
-                % (bool(conv and kept_busy), scoped, passes, busy and notprim, reply))

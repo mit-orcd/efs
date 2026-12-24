@@ -22,6 +22,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+from sanitize_env import cflags, wrap
 import k510_site as K
 
 root = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parents[1]
@@ -121,17 +122,14 @@ int main(void){
 
 
 def build_and_run():
-    ok, msg = K.setattr_errno_chain(root)
-    print('errno chain (source): ' + msg)
-    # report only: the source-text chain differs on devel (K517 names); the behaviour arms below decide
     with tempfile.TemporaryDirectory(prefix='efs-k510-open-trunc-') as d:
         p = Path(d) / 'test.c'
         p.write_text(CODE)
         exe = p.with_suffix('')
-        subprocess.run(['cc', '-O2', '-Wall', '-Wno-unused-function',
+        subprocess.run(['cc'] + cflags() + ['-O2', '-Wall', '-Wno-unused-function',
                         '-I' + str(root / 'tests'), '-I' + str(root / 'include'), '-I' + str(root / 'src/client'), '-I' + str(root / 'src/client/efs_fuse'),
                         str(p), '-o', str(exe)], check=True)
-        return subprocess.run([str(exe)], timeout=20).returncode
+        return subprocess.run(wrap() + [str(exe)], timeout=20).returncode
 
 
 if __name__ == '__main__':
