@@ -189,6 +189,17 @@ git -c core.quotepath=false ls-tree -r v1.0.0-alpha -- Makefile include src deps
 Read so on Dec 24: that one difference (7f); the 8/8b tree matched in all 3769 files. After the cut: `pair_load.sh`
 compares its tree itself.
 
+**Part 8's `SMALL`:** its runner (`compat101/gate.sh`) records no `SMALL` field in `run.sh` or the log, so "whole"
+rests on the call without `--small` and `COUNT p8: steps asked 11, passed 11` (13:55, `p8/g101p8-82ff6a06-133814`).
+Recording it is an after-the-cut item, with the typed line.
+
+**Devel `9a7c37b3e9` to `fc692757f9`:** `git diff --name-only` gives ten files: `docs/release-notes/alpha-1.0.1.md`,
+`docs/status/2026-12/killed-creator-cell-20261224.md`, `docs/status/2026-12/lock-vanished-waiter-20261224.md`,
+`docs/status/k/K557.md`, `docs/using/alpha-1.0-posix.md`, and `cell.py`, `killed_creator.py`, `lock_fence.py`,
+`lock_vanished.py`, `stat_behind_parked.py` under `scripts/evidence/setattr-stale/`. No part executes or sources any of
+them (`git grep setattr-stale` over `scripts`, `tests`, `src` and the `Makefile` finds nothing outside that directory).
+Static unit tests that scan `scripts/` or the K pages do read them; those run in part 1, at the final head.
+
 ## How each part runs in the final run
 
 Commands are under `scripts/evidence/gate101/`, each with `GATE_RELEASE=H` and the session's own id; on fcstor hosts
