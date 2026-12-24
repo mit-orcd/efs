@@ -9,7 +9,10 @@ fable accepted the table and ruled its four open points; the rulings are in the 
 **Every line is judged by its pattern only, never by the exit code:** some cells exit 0 without FUSE or with wrong reads.
 The same words stand at the top of `part7-rows.tsv`.
 
-A line passes only when the cell's own count reaches the floor **and** nothing failed. Exit 0 alone does not pass. A line
+A line passes only when the cell's own count reaches the floor **and** nothing failed. The count of reach lines is exact
+(more than the row asks is failed: a step ran again); a row whose state only some of its runs reach writes it as "lo-hi"
+(`k518-frozen`, 3-5).
+`k503-memory` asks 2+2: two peak lines from the head tree and two from 1.0, which `compare.sh` marks `head` and `base`. Exit 0 alone does not pass. A line
 whose count is below the floor is NOTRUN with its reason, and part 7 does not pass while one stands. A cell that cannot
 reach its state within the floor on these hosts is decided row by row, as it comes up; the notes then say "small test".
 
