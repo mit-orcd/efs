@@ -1,11 +1,13 @@
 #!/bin/bash
 # Part 7 of the 1.0.1 gate: the cells of the 1.0.1 rows. Every command, floor and host is in part7-rows.tsv; a line
 # passes by p7_judge.py on its own output, never by its exit code.
-#   p7.sh LETTER COMMIT [HOST] [--small]  LETTER a..d runs the lines of p7a..p7d; e is K508 on the VM efs4 (p7e.sh).
+#   p7.sh LETTER COMMIT [HOST] [--small]  LETTER a..d runs the lines of p7a..p7d; e is K508 on the VM efs4 (p7e.sh);
+#   f is k465-pairs, a part of its own: it needs RDMA and /data1 (node9900 or fstor007, alone), p7b an fcstor host.
 #   P7_LINES="k398 k484" p7.sh ...    only those lines (a trial). The others are NOTRUN and the part does not pass.
 . "$(dirname "$0")/common.sh"
-L=${1:?usage: p7.sh a|b|c|d|e COMMIT}; shift
-case $L in a) H=fcstor005; A=performance; M=40;; b) H=fstor007; A=performance; M=60;; c) H=fcstor004; A=cluster; M=20;; d) H=fcstor006; A=cluster; M=20;;
+L=${1:?usage: p7.sh a|b|c|d|e|f COMMIT}; shift
+case $L in a) H=fcstor005; A=performance; M=40;; b) H=fcstor006; A=performance; M=30;; c) H=fcstor004; A=cluster; M=20;; d) H=fcstor006; A=cluster; M=20;;
+    f) H=node9900; A=performance; M=60;;
     e) exec bash "$(dirname "$0")/p7e.sh" "$@";;   # K508, on the VM efs4
     *) gate_fail "unknown part letter $L";; esac
 # HOST: the second argument, as in p1.sh; the default is the host the part was measured on
@@ -76,7 +78,7 @@ case ${P7_LINES:-} in *[!a-z0-9\ -]*) gate_fail "P7_LINES: line names only";; es
 # The base lines (p7a) build 1.0 on the host. The shared repository is shallow and refuses d6c2a095ec2a with its history
 # ("missing necessary objects"), so its tree is sent as a commit without parents; the same one every time (fixed dates).
 base=none tagtree=none
-if [ $L = a ] || [ $L = b ]; then   # b: pair_load.sh takes 1.0 by the same sha
+if [ $L = a ] || [ $L = f ]; then   # f: pair_load.sh takes 1.0 by the same sha
     tagtree=$(git -C "$GATE_ROOT" rev-parse --verify 'v1.0.0-alpha^{tree}') || gate_fail "no tag v1.0.0-alpha; nothing was started"
     base=$(GIT_AUTHOR_DATE='@0 +0000' GIT_COMMITTER_DATE='@0 +0000' git -C "$GATE_ROOT" -c user.name=gate101 -c user.email=gate101@localhost \
         commit-tree 'd6c2a095ec2a^{tree}' -m 'gate101: the 1.0 tree (d6c2a095ec2a) without history') \

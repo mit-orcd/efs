@@ -134,13 +134,21 @@ The freeze page's host plan runs parts 7 and 9 after the first parts are done, s
 | K503 memory | `sh scripts/evidence/k503/compare.sh FIXDIR BASEDIR` (BASE `abca27290`, as measured; it builds both trees) | `SAME-BYTES` and the `k503` lines of both. It shows export memory and equal output, not rate or time | 3 |
 | K503 compaction | `sh scripts/evidence/k503/merge_time.sh FIXDIR BASEDIR {D}/w` (FIX head, BASE 1.0) | 5 rounds, 2 shapes, both trees: 20 TIME lines. Pass: head's median times at most 1.1 of 1.0's, spreads printed. The memory line is the one K503 is about | 5 |
 
-### p7b: fstor007, one line at a time, about 25 min
+### p7b: an fcstor host alone (default fcstor006)
+
+| Row | Command | Floor, and what passes | min |
+|---|---|---|---|
+| K465+K518 | `python3 scripts/evidence/k518/test_k518_frozen_cell.py` with `K106_THREADS=20`, five runs, plain tree, each followed by `scripts/evidence/k518/window_reach.py` on its call log | at least one counted call (below) that succeeded and no counted call that failed, in at least 3 runs. Pass also: no strict failure, longest call at most 26.0 s | 4 |
+| K500 | `python3 scripts/evidence/k500/forced_print.py .` then fault build and `python3 scripts/evidence/k500/forced.py`, copy; twice | 2 of 2 print "REPORT sent from the held flush; … still held=True". Pass: all B bytes "present" after the REPORT and at the end, `A fsync errno=[0]`, no "LOST" | 5 |
+
+### p7f: node9900 or fstor007 alone (RDMA and /data1)
+
+`p7.sh f COMMIT [HOST]`. node9901 has TCP only: calls and waits, not the comparison. Part 7 gives `pair_load.sh` the
+commit without parents that holds 1.0's tree, and prints that tree's hash.
 
 | Row | Command | Floor, and what passes | min |
 |---|---|---|---|
 | K465 load pairs | `bash scripts/evidence/k465/pair_load.sh HEAD BASE 5` (BASE = 1.0) | 5 of 5 pairs with 12 mounts and 96 of 96 files read back. Pass: no failed call, no member down, 96 of 96; all ten `open()` p99 printed | 14 |
-| K465+K518 | `python3 scripts/evidence/k518/test_k518_frozen_cell.py` with `K106_THREADS=20`, five runs, plain tree, each followed by `scripts/evidence/k518/window_reach.py` on its call log | at least one counted call (below) that succeeded and no counted call that failed, in at least 3 runs. Pass also: no strict failure, longest call at most 26.0 s | 4 |
-| K500 | `python3 scripts/evidence/k500/forced_print.py .` then fault build and `python3 scripts/evidence/k500/forced.py`, copy; twice | 2 of 2 print "REPORT sent from the held flush; … still held=True". Pass: all B bytes "present" after the REPORT and at the end, `A fsync errno=[0]`, no "LOST" | 5 |
 
 ### p7c: fcstor004, about 30 min
 
@@ -260,7 +268,7 @@ Three withdrawals are agreed by the tech lead and fable; K488's time is not with
 | K398, group K398C (a real command) | p7c |
 | K399, group K399C (**a placeholder that exits 1**) | withdrawn (tech lead and fable): it runs nothing; `test_follower_bound.py` in part 1 is the test. The K399 row's Owed line loses the group's name |
 | K399, the mounted face | withdrawn from 1.0.1 (tech lead and fable): no hook cuts a member off from its followers; it stays owed on the row for 1.2 |
-| K465 with K518 | p7b |
+| K465 with K518 | p7b (K518), p7f (K465 load pairs) |
 | K470 | p7d |
 | K531 (not landed) | a line when it lands; none until then |
 | K473 | p7d |
@@ -286,8 +294,8 @@ script with `local_78b6f7e6`; the upgrade over RDMA is the tech lead's question 
 
 ## Changes outside part 7
 
-`collect_results.py` groups `p7a` to `p7e` under p7 already, but it does not notice a letter that never ran: p7 would
-read passed with only `p7a`. It needs `p7a` to `p7e` expected. `common.sh` needs no change for `p7a` to `p7d`. Both belong to
+`collect_results.py` groups `p7a` to `p7f` under p7 already, but it does not notice a letter that never ran: p7 would
+read passed with only `p7a`. It needs `p7a` to `p7f` expected. `common.sh` needs no change for `p7a` to `p7d`. Both belong to
 `local_36d91ad6`.
 
 ## Not checked
