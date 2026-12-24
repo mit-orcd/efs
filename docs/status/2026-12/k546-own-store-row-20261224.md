@@ -91,6 +91,13 @@ The alternative, a committed record of every deletion that outlives its reaping,
 - Status: `reclaim_undecided=N` (a new field of `struct efs_reclaim_status`; the protocol number is the tech lead's to place).
 - `recovery.c` (`rv_journal`) reads only `fail_closed` and `recovering`: with the bar lifted and entries listed it reports the journal verified. The listed files are still on disk, unfenced.
 
+**The voter query.** Before a file or segment object is called dead, the group's other voters are asked (`EFS_MSG_INODE_ROW_READ` 251/252, and the existing `PACK_OBJECT_READ`). Each answers from its own store after its own `ReadIndex`, never forwarding.
+
+- Any voter that has it wins: an inode is kept (one log line, `this member's store lacks an inode row`), a segment object is judged by that voter's copy.
+- Dead or absent needs a majority of the voters, this member counted, to say so. Without it the answer is `BUSY`, and reclaim lists the entry as undecided.
+- Changed behaviour: a node that does not host the group now needs two absent answers of three, not the first one.
+- Not done: the member whose store lacks a row does not halt for it (needs K507's `host_store_damaged`, on a join); one request per inode and voter, not batched; no mounted cell.
+
 **The bound, and a list that stays full.** 65,536 entries (inodes and segments together). If none of them can be decided when one more has to be listed (`und_add`):
 
 - The walk stops at that entry and visits nothing after it, inodes or segments. It asks the listed entries and the waiting one again every 100 ms; each round is one query per entry.
