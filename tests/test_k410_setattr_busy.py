@@ -49,7 +49,7 @@ handler += [fn(write_c, p) for p in ('static void fuse_call_killed(', '\nvoid fu
 handler += [fn((root / 'src/client/write.c').read_text(), 'static void report_waits_on_epoch(')]
 handler += [fn(lookup_c, 'static int fuse_setattr_held(')]
 # K398: the handlers' first line; this harness's cluster is never replaced.
-handler += ['#define LL_REPLACED(req, ino) ((void)0)\n']
+handler += ['#define LL_REPLACED(req, ino) do { } while (0)\n']
 # K465: stat()'s handler over the real metadata read.
 ll_run = (root / 'src/client/efs_fuse/ll_run.c').read_text()
 handler += [ll_run[ll_run.index("/* K465: one request's metadata calls"):ll_run.index('void ll_lookup(')]]

@@ -46,7 +46,7 @@ FLOCK = func(ino, 'int efs_client_rpc_flock_ordered(')
 a = ll.index('struct ll_request {')
 LLREQ = ll[a:ll.index('fuse_kill_watch()\n', a) + len('fuse_kill_watch()\n')]
 # K398: the handler's first line; this harness's cluster is never replaced.
-LLSETLK = '#define LL_REPLACED(req, ino) ((void)0)\n' + func(ll, 'void ll_setlk(')
+LLSETLK = '#define LL_REPLACED(req, ino) do { } while (0)\n' + func(ll, 'void ll_setlk(')
 
 HEAD = r'''
 #include "client_internal.h"
