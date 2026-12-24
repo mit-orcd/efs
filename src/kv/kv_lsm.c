@@ -456,6 +456,35 @@ static struct manifest_snap *manifest_take(const struct kv_lsm *l)
  * count or hash that does not match its rows, and is refused. */
 #define MANIFEST_FNV_BASIS 1469598103934665603ull
 #define MANIFEST_FNV_PRIME 1099511628211ull
+/* K543: level 1 segments are disjoint, and a point get reads only one of them. Two over one range, left by a
+ * compaction of an earlier version, hide rows and can bring deleted ones back: name them. A segment whose last key
+ * cannot be read hides its pair from that test, and is the likely damaged one: it gets its own line. */
+static void report_l1_overlaps(const struct kv_lsm *l)
+{
+    const uint8_t *fk, *lk, *hi = NULL;
+    uint32_t fl, ll, hil = 0, at = 0;
+
+    for (uint32_t i = 0; i < l->n_l1; i++) {
+        int rc = kv_seg_last_key(l->l1[i].seg, &lk, &ll);
+        if (rc != EFS_OK && rc != EFS_ERR_NOMEM) /* a failed malloc says nothing about the store */
+            /* sync: startup, before the reporter exists */
+            fprintf(stderr, "kv-lsm: %s: the last block of level 1 segment seg-1-%010llu.sst cannot be read (rc %d):"
+                    " this server's metadata may be damaged; stop this server and do not let it supply its metadata to"
+                    " another (K543)\n", l->dir, (unsigned long long)l->l1[i].seq, rc);
+        if (hi && kv_seg_first_key(l->l1[i].seg, &fk, &fl) == EFS_OK && kv_key_cmp(fk, fl, hi, hil) <= 0)
+            /* sync: startup, before the reporter exists */
+            fprintf(stderr, "kv-lsm: %s: level 1 segments seg-1-%010llu.sst and seg-1-%010llu.sst cover one key range:"
+                    " reads of this store can miss rows and return deleted ones; stop this server and do not let it supply its"
+                    " metadata to another (K543)\n", l->dir,
+                    (unsigned long long)l->l1[at].seq, (unsigned long long)l->l1[i].seq);
+        if (rc == EFS_OK && (!hi || kv_key_cmp(lk, ll, hi, hil) > 0)) {
+            hi = lk;
+            hil = ll;
+            at = i;
+        }
+    }
+}
+
 static uint64_t manifest_fnv(uint64_t h, const char *s)
 {
     for (; *s; s++)
@@ -812,6 +841,7 @@ static int manifest_load(struct kv_lsm *l)
      * Keep exactly the order atomically persisted by the publisher. */
     if (l->n_l1 > 1)
         qsort(l->l1, l->n_l1, sizeof(l->l1[0]), kv_l1_cmp);
+    report_l1_overlaps(l);
     kv_candidates_changed(l);
     return EFS_OK;
 }

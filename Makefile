@@ -352,6 +352,7 @@ test-report-pressure:
 	python3 tests/test_k114_read_sites.py lane_view
 	python3 tests/test_k114_read_sites.py publication
 	python3 tests/test_k106_commit_cut.py
+	python3 tests/test_k106_poke_wait.py
 	python3 tests/test_k160_hosted_slot.py
 	python3 tests/test_node_waiter_cut.py ticket_halted
 	python3 tests/test_node_waiter_cut.py ticket_slow
@@ -630,6 +631,7 @@ test-wb-runtime:
 	python3 tests/test_k122_flush_direct.py
 	python3 tests/test_k38_install_order.py
 	python3 tests/test_k262_rw_span.py
+	python3 tests/test_k473_read_path.py
 	python3 tests/test_k38_swept_hint_live.py
 	python3 tests/test_k190_swept_base_live.py
 	python3 tests/test_k88_chunk_hints_live.py
@@ -724,7 +726,7 @@ check:
 # Everything any test needs, built in one parallel make before tests start
 # (scripts/make_test_summary.sh).
 .PHONY: test-bins
-test-bins: all $(TEST_SPECIAL_BINS) decoder-bins tests/test_apply_wait
+test-bins: all $(TEST_SPECIAL_BINS) decoder-bins tests/test_apply_wait tests/test_k543_lastkey_fault tests/test_k543_overlap_line
 
 # make test: the fast, CPU-bound unit suite for every edit (each command well
 # under a second; about a minute in all). Slow tests belong in test-long.
@@ -746,6 +748,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	python3 tests/test_k37_events.py
 	python3 tests/test_raft_log_entries.py
 	python3 tests/test_env_inventory.py
+	python3 tests/test_gate101_scripts.py
 	python3 tests/test_destructive_guards.py
 	python3 tests/test_k436_sender_obs.py
 	python3 tests/test_k378_rebuild_reply.py
@@ -1109,6 +1112,7 @@ test: all $(TEST_SPECIAL_BINS) decoder-bins
 	./tests/test_k398_late_join
 	python3 tests/test_declaration_gate_handler.py
 	python3 tests/test_rdma_fork_poller.py
+	python3 tests/test_k484_session_retry.py
 	python3 tests/test_kv_kind_unique.py
 	python3 tests/test_live_protocol_version.py
 	python3 tests/test_live_ticketed_put.py
@@ -1487,12 +1491,6 @@ tests/test_k393_why: tests/test_k393_why.c src/client/degraded_reason.c src/clie
 
 tests/test_iostats_snapshot: tests/test_iostats_snapshot.c src/server/iostats.c src/server/server_internal.h
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< src/server/iostats.c -lpthread
-
-tests/test_k393_clock_writer: tests/test_k393_clock_writer.c src/server/writer.c src/server/server_internal.h src/common/metrics.c
-	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< src/common/metrics.c -lpthread
-
-tests/test_k393_clock_peer: tests/test_k393_clock_peer.c src/server/peer_pool.c src/server/server_internal.h
-	$(CC) $(CFLAGS) $(INCLUDES) -Isrc/server -o $@ $< -lpthread
 
 tests/test_k393_clock_writer: tests/test_k393_clock_writer.c src/server/writer.c src/server/server_internal.h src/common/metrics.c
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< src/common/metrics.c -lpthread
@@ -2226,12 +2224,19 @@ test-long: all $(TEST_SPECIAL_BINS) test-fault-units tests/test_k503_export_memo
 	python3 tests/test_apply_ring.py
 	python3 tests/test_posix_phase_trace.py
 
+# -rdynamic: the test names kv_seg_last_key on its stack to know which read to fail
+tests/test_k543_lastkey_fault: tests/test_k543_lastkey_fault.c $(LIB)
+	$(CC) $(CFLAGS) $(INCLUDES) -rdynamic -Wl,--wrap=pread -Wl,--wrap=malloc -o $@ $< $(LIB) $(LDFLAGS)
 
+tests/test_k543_overlap_line: tests/test_k543_overlap_line.c $(LIB)
+	$(CC) $(CFLAGS) $(INCLUDES) -rdynamic -Wl,--wrap=rename -Wl,--wrap=pread -Wl,--wrap=malloc -o $@ $< $(LIB) $(LDFLAGS)
 
 # make test-slow: the test-long cells that take 95 s or more at eight copies at once, split off so test-long keeps its
 # 1,750 s bound. Not part of `make test` or `make test-long`; `make test-all` runs all three, so nothing leaves the gate.
 .PHONY: test-slow
-test-slow: all $(TEST_SPECIAL_BINS) test-fault-units
+test-slow: all $(TEST_SPECIAL_BINS) test-fault-units tests/test_k543_lastkey_fault tests/test_k543_overlap_line
+	./tests/test_k543_lastkey_fault
+	./tests/test_k543_overlap_line
 	python3 tests/test_k33_growth.py
 	python3 tests/test_k35_fsync_degraded.py
 	python3 tests/test_k121_late_entry.py

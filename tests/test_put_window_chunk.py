@@ -48,15 +48,19 @@ steal = body(write, 'static int dcache_steal_dirty_budgeted(')
 slot = body(write, 'static int dcache_flush_slot_inner_budgeted(')
 opens = args(steal, 'put_win_open') + args(slot, 'put_win_open')
 closes = args(write, 'put_win_close')
-refs = args(body(read, 'int efs_client_read_refs('), 'efs_dcache_put_win_wait')
-run = args(body(read, 'static int client_read_run('), 'efs_dcache_put_win_wait')
+refs = args(body(read, 'int efs_client_read_refs('), 'put_win_open_in')
+# read(): the production per-chunk wait, its cache probe answering "miss" for every chunk.
+misses = body(read, 'static int read_wait_misses(')
+assert len(args(body(read, 'static int client_read_run('), 'read_wait_misses')) == 2
 assert len(opens) == 2, opens
 assert len(closes) == 9, closes
-assert len(refs) == 1 and len(run) == 1, (refs, run)
+assert len(refs) == 1, refs
 
 code = r'''
 #include "put_window.h"
 #include <assert.h>
+#include <pthread.h>
+#include <sched.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
@@ -73,6 +77,11 @@ static uint64_t now_ms(void)
     return (uint64_t)t.tv_sec * 1000 + (uint64_t)t.tv_nsec / 1000000;
 }
 struct job_s { efs_ino_t ino; uint32_t ci; };
+static void *close_four(void *p) { /* after the reader had 20 ms to block */
+    for (uint64_t t = now_ms(); now_ms() - t < 20;) sched_yield();
+    put_win_close(*(efs_ino_t *)p, 4);
+    return NULL;
+}
 '''
 for i, a in enumerate(opens):
     code += ('static int open%d(efs_ino_t ino, uint32_t ci) { uint64_t s0 = 0, *seq_out = &s0, seq = 0; (void)ci; (void)seq_out; '
@@ -80,11 +89,12 @@ for i, a in enumerate(opens):
 for i, a in enumerate(closes):
     code += ('static void close%d(efs_ino_t ino, uint32_t ci) { struct job_s j = {ino, ci}, *job = &j; '
              '(void)job; (void)ci; (void)ino; put_win_close(%s); }\n') % (i, a)
+code += ('static int efs_dcache_probe_mark(efs_ino_t i, uint32_t c, uint32_t o, uint32_t n, uint64_t *mark) '
+         '{ (void)i; (void)c; (void)o; (void)n; *mark = put_win_mark(); return -1; }\n') + misses + '\n'
 code += ('static int reader0(efs_ino_t ino, uint64_t offset, size_t size) { uint32_t cs = CS; '
          'uint32_t rci0 = (uint32_t)(offset / cs), rci1 = (uint32_t)((offset + size - 1) / cs) + 1; '
-         '(void)cs; (void)rci0; (void)rci1; (void)offset; (void)size; return efs_dcache_put_win_wait(%s); }\n') % refs[0]
-code += ('static int reader1(efs_ino_t ino, uint64_t offset, size_t size) { (void)offset; (void)size; '
-         'return efs_dcache_put_win_wait(%s); }\n') % run[0]
+         '(void)cs; (void)rci0; (void)rci1; (void)offset; (void)size; return put_win_open_in(%s) ? EFS_ERR_BUSY : 0; }\n') % refs[0]
+code += 'static int reader1(efs_ino_t ino, uint64_t offset, size_t size) { return read_wait_misses(ino, offset, size); }\n'
 code += 'static int (*opens[])(efs_ino_t, uint32_t) = {%s};\n' % ', '.join('open%d' % i for i in range(len(opens)))
 code += 'static void (*closes[])(efs_ino_t, uint32_t) = {%s};\n' % ', '.join('close%d' % i for i in range(len(closes)))
 code += r'''
@@ -131,6 +141,17 @@ int main(void)
         ncl++;
         closes[c](ino, 3);
         assert(put_win_wait(ino, 20) == 0);
+    }
+    { /* chunk 4's window closes while chunk 3's stays open: a read() waiting for chunk 4 goes on */
+        efs_ino_t i = ino;
+        pthread_t t;
+        assert(put_win_open(ino, 3, 0) == EFS_OK && put_win_open(ino, 4, 0) == EFS_OK);
+        assert(!pthread_create(&t, NULL, close_four, &i));
+        __atomic_store_n(&rpc_deadline, now_ms() + 2000, __ATOMIC_RELEASE);
+        assert(reader1(ino, 4 * (uint64_t)CS, CS) == 0);
+        __atomic_store_n(&rpc_deadline, 0, __ATOMIC_RELEASE);
+        assert(!pthread_join(t, NULL));
+        put_win_close(ino, 3);
     }
     printf("other_chunk_waits=%u/%u same_chunk_waits=%u/%u edge_waits=%u closer_kept=%u/%u closer_freed_waits=%u flush=%u/8\n",
            other, other_n, same, same_n, edge, kept, ncl, freed, flush);

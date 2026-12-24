@@ -1096,7 +1096,7 @@ int efs_client_map_snapshot(efs_ino_t ino, uint32_t ci0, uint32_t ci1, uint64_t 
             map_snap_restamp(ino, ci0, ci1, keys))
             return EFS_OK;
     }
-    return EFS_ERR_BUSY;
+    return EFS_MAP_CHANGING;
 }
 
 int efs_client_map_snapshot_same(efs_ino_t ino, uint32_t ci0, uint32_t ci1,

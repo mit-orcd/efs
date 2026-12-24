@@ -1,0 +1,142 @@
+#!/usr/bin/env python3
+"""The 1.0.1 gate's readers check themselves on the lines the parts write, so that a changed line is caught by make test."""
+import re, subprocess, sys, tempfile
+from pathlib import Path
+
+gate = Path(__file__).resolve().parents[1] / 'scripts/evidence/gate101'
+# D117: a part that can mount sends the mounts of a numbered-slot host to /tmp/efs/mounts (without it they land under
+# /data1/NN). Every p*.sh carries the line or is named here with the reason and the text that shows it.
+MOUNT_LINE = re.compile(r'EFS_MOUNT_ROOT=(/tmp/efs/mounts/|\$MROOT\b)')
+EXEMPT = {  # part: (file that shows it, text there, why no line)
+    'p1b.sh': ('p1b.sh', '--mount-dir "$mountfresh"', 'run_fault_gate.py mounts under --mount-dir, from the mount root'),
+    'p7e.sh': ('p7e.sh', 'd=/data1/efs/runs/$run', 'runs on the VM efs4 only, which has no numbered slot'),
+    'p8.sh': ('../compat101/gate.sh', 'CELL_MNT=/tmp/efs/mounts/$run', 'its cells mount under CELL_MNT'),
+    'p8b.sh': ('../compat101/gate.sh', 'CELL_MNT=/tmp/efs/mounts/$run', 'its cells mount under CELL_MNT'),
+    'p9.sh': ('../k475/takeover.sh', 'MNT=$(mounts_of "$CLIENT"', 'mounts under the tracker\'s mount_root'),
+}
+LATER = ()  # parts that lack the line until a named commit adds it
+where = Path(sys.argv[1]) if len(sys.argv) > 1 else gate  # an argument checks another copy of the parts
+parts = sorted(p.name for p in where.glob('p[0-9]*.sh'))
+bad = [f'{n}: no EFS_MOUNT_ROOT line' for n in parts if n not in EXEMPT and n not in LATER and not MOUNT_LINE.search((where / n).read_text())]
+bad += [f'{n}: has the line now; take it off LATER' for n in LATER if MOUNT_LINE.search((where / n).read_text())]
+bad += [f'{n}: exempt ({why}), but {f} no longer shows it' for n, (f, text, why) in EXEMPT.items() if text not in (gate / f).read_text()]
+if bad or len(parts) < 20:
+    sys.exit('mount root (%d parts):\n' % len(parts) + '\n'.join(bad))
+
+checks = [[sys.executable, str(gate / script), '--self-check']
+          for script in ('collect_results.py', 'p7_judge.py', 'p7_ab.py', 'k508_blocks.py',
+                         '../k518/window_reach.py')]
+checks += [['bash', str(gate / 'test_gate_hooks.sh')], ['bash', str(gate / 'test_gate_rdma.sh')], [sys.executable, str(gate / 'test_p3_judge.py')]]
+checks += [[sys.executable, str(gate / 'test_p1_judge.py')], ['bash', str(gate / 'test_pair_load_checks.sh')]]
+for check in checks:
+    # their output only on failure: a passing command's text with a verdict word in it is counted as not run
+    r = subprocess.run(check, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    if r.returncode:
+        sys.exit('%s: rc %d\n%s' % (' '.join(check), r.returncode, r.stdout))
+# common.sh's release branch, on a repository of its own, with the tracker and the part's body stubbed: nothing is booked or started
+release = r"""
+set -e; cd "$1"; git init -q . ; for m in one two; do git -c user.name=t -c user.email=t@t commit -q --allow-empty -m $m; done
+export GATE_ROOT=$1 CLAUDE_CODE_HOST_SESSION_ID=t GATE_SEND=/dev/null GATE_CHECKOUT=/dev/null GATE_DRY=$1/run.sh GATE_ORCD=/dev/null
+. "$2/common.sh"; GATE_DIR=$1; cp "$2/check_rows.py" .
+curl() { echo '[{"name":"h","store_root":"/data1/efs/runs/<run>","mount_root":"/m/<run>"}]'; }
+body() { :; }
+part() { rm -f run.sh; printf 'row\tstatus\twhere\n%s\t%s\t%s\n' K1 $1 $(git rev-parse HEAD~1) > part7-rows.tsv
+         (GATE_RELEASE=HEAD gate_main p7a h cluster 1 x body $2) > out 2>&1; }
+! part devel HEAD~1 && grep -q 'is not GATE_RELEASE' out && [ ! -e run.sh ] || { echo "other commit not refused"; cat out; exit 1; }
+! part PLACEHOLDER HEAD && grep -q '^STOP row K1' out && grep -q 'no part started' out && [ ! -e run.sh ] || { echo "row stop did not stop"; cat out; exit 1; }
+part devel HEAD && grep -q '^echo "RESULT $PART $C $st (rc ' run.sh || { echo "release RESULT line is tagged or missing"; cat out; exit 1; }
+# the stubs above are overrides: without GATE_DRY a release run refuses them, before anything is sent or booked
+unset GATE_DRY; ! part devel HEAD && grep -q 'set by the caller: GATE_CHECKOUT GATE_SEND' out || { echo "stubbed booking not refused"; cat out; exit 1; }
+# p7e.sh books for itself (no gate_main, no dry path): a release run of it refuses the same
+! GATE_COORD=$1 GATE_RELEASE=HEAD bash "$2/p7e.sh" HEAD > out 2>&1 && grep -q 'set by the caller: GATE_COORD GATE_CHECKOUT GATE_SEND' out || { echo "p7e: stubbed booking not refused"; cat out; exit 1; }
+"""
+with tempfile.TemporaryDirectory() as tmp:
+    r = subprocess.run(['bash', '-c', release, 'release', tmp, str(gate)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    if r.returncode:
+        sys.exit('common.sh release branch: rc %d\n%s' % (r.returncode, r.stdout))
+# gate_sun_check's limit, and the parts whose cells set a deeper TMPDIR below the store: nothing is booked or started
+paths = r"""
+set -e; cd "$1"; git init -q .; git -c user.name=t -c user.email=t@t commit -q --allow-empty -m one; export GATE_ROOT=$1; . "$2/common.sh"
+gate_sun_check /$(printf '%72s' | tr ' ' x) | grep -q ' 107 bytes' || { echo "107 refused"; exit 1; }
+! gate_sun_check /$(printf '%73s' | tr ' ' x) > out || { echo "108 passed"; cat out; exit 1; }
+printf '%s\n' '#!/bin/sh' "echo '[{\"name\":\"node9900\",\"store_root\":\"/data1/efs/runs/<run>\"},{\"name\":\"fcstor006\",\"store_root\":\"/data1/NN\"}]'" > curl
+chmod +x curl; export PATH=$1:$PATH CLAUDE_CODE_HOST_SESSION_ID=t GATE_SEND=/dev/null GATE_CHECKOUT=/dev/null GATE_ORCD=/dev/null GATE_SLOT=09 GATE_DRY=$1/run.sh
+repo=$2; part() { rm -f run.sh; GATE_HOST=$2 bash "$repo/$1.sh" HEAD > out 2>&1; }
+! part p6b node9900 && grep -q 'would be 111 bytes' out && [ ! -e run.sh ] || { echo "6b on a /data1/efs/runs store not refused"; cat out; exit 1; }
+part p6b fcstor006 && grep -q 'control socket path 105 bytes' out || { echo "6b on a slot store refused"; cat out; exit 1; }
+part p6a node9900 && grep -q 'control socket path 107 bytes' out || { echo "6a on a /data1/efs/runs store refused"; cat out; exit 1; }
+part p4 node9900 && grep -q 'control socket path 103 bytes' out || { echo "4 on a /data1/efs/runs store refused"; cat out; exit 1; }
+! part p10c node9900 && grep -q 'would be 112 bytes' out && [ ! -e run.sh ] || { echo "10c on a /data1/efs/runs store not refused"; cat out; exit 1; }
+part p10c fcstor006 && grep -q 'control socket path 106 bytes' out || { echo "10c on a slot store refused"; cat out; exit 1; }
+"""
+with tempfile.TemporaryDirectory() as tmp:
+    r = subprocess.run(['bash', '-c', paths, 'paths', tmp, str(gate)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    if r.returncode:
+        sys.exit('gate_sun_check: rc %d\n%s' % (r.returncode, r.stdout))
+# p4.sh, p5.sh and p10c.sh name qualify.py's longest live gate in GATE_DEEPEST: a longer one added there fails here
+sys.path.insert(0, str(gate.parents[1]))
+import qualify
+live = [g.name for g in qualify.gates(qualify.default_plugins({}, [])) if g.fn.__qualname__.startswith('live_gate.')]
+longest = max(map(len, live), default=0)
+for script in ('p4.sh', 'p5.sh', 'p10c.sh'):
+    named = re.search(r'^GATE_DEEPEST=\S*/live/o/([^/]+)/', (gate / script).read_text(), re.M)
+    if not named or named[1] not in live or len(named[1]) < longest:
+        sys.exit('%s: GATE_DEEPEST names %s; the longest live gate of qualify.py is %s (%d bytes)'
+                 % (script, named and named[1], max(live, key=len, default=None), longest))
+# p6d.sh's count of the K109 cell's outcome lines: the four forms as the cell prints them pass; a missing, repeated or
+# not-ok line, or a total that differs, does not
+count = re.search(r'^gate_count_k109\(\) \{\n.*?\n\}\n', (gate / 'p6d.sh').read_text(), re.M | re.S)[0]
+run1, run2 = 'stalled=1 run=%d stop_rc=0 exit=0 unmount_s=0.4 clean=1 ok=1\n  efs: line\n', 'stalled=2 run=1 stop_rc=1 exit=1 unmount_s=15.3 clean=0 ok=1\n'
+stop = 'node 1 stopped with fence workers waiting on the stopped node 3: exit 0 in 4.2 s\n'
+silent = 'silent2: node 1 stopped with an unmount handler waiting for two parked members: exit 0 in 0.2 s (limit 12 s) ok=1; unmount client exit 1\n'
+forms = {'--runs 3 --refused 1': [run1 % 1, run1 % 2, run1 % 3, run2, 'PASS 4/4\n'], '--park --runs 1': [run1 % 1, stop, 'PASS 2/2\n'],
+         '--sigstop --runs 1': [run1 % 1, stop, 'PASS 2/2\n'], '--silent2': [silent, 'PASS 1/1\n']}
+with tempfile.TemporaryDirectory() as tmp:
+    for form, lines in forms.items():
+        bad = [lines[:i] + lines[i + 1:] for i in range(len(lines))] + [lines + lines[:1]]
+        bad.append([l.replace(' ok=1', ' ok=0').replace('exit 0 in', 'exit 1 in') for l in lines])
+        for case, text in enumerate([lines] + bad):
+            (Path(tmp) / 'out').write_text(''.join(text) + 'kept /w\n')
+            r = subprocess.run(['bash', '-c', count + 'gate_count_k109 "$1" "$2"', 'k109', tmp + '/out', form], stdout=subprocess.PIPE, text=True)
+            if (r.returncode == 0) != (case == 0):
+                sys.exit('p6d count [%s] case %d: rc %d %s' % (form, case, r.returncode, r.stdout))
+# part 9: the take-over's build block exports the id its own check greps for. Run its export line, its `C=` line and
+# its pattern as the remote shell gets them (C the full id, C12 as passed), with a daemon that prints what it was told.
+build = (gate.parent / 'k475' / 'takeover.sh').read_text().split('# STEP:build', 1)[1].split('\nBODY\n', 1)[0].split('\n')
+export = next(l for l in build if 'export EFS_GIT_ID=' in l).split('&& ', 1)[1]
+last = next(l for l in build if 'efsd --version | grep ' in l)
+pattern = last.split('grep ', 1)[1].split(' && ', 1)[0]
+assign = [l for l in build if l == 'C=$C12']
+script = '\n'.join([export.replace('\\$', '$')] + [l.replace('$C12', '"$C12"') for l in assign] +
+                   ['echo "efsd $EFS_GIT_DESCRIBE (branch x)" | grep ' + pattern.replace('\\$', '$')])
+r = subprocess.run(['bash', '-c', 'C=$1 C12=$2\n' + script, 'p9', 'a' * 40, 'a' * 12], stdout=subprocess.DEVNULL)
+if r.returncode:
+    sys.exit('p9 build block: the check does not accept the id the build was given:\n' + script)
+# no test may run on fcstor010: no script a gate part can execute names it, so no default takes it. Scanned: every .py,
+# .sh and .cmds under scripts/ and tests/, the Makefile and qualify_matrix.json, comments apart. NOT scanned, since
+# no gate part runs them: the campaign folders and by-hand cluster, measure, stress and perf scripts below, and this
+# file. One line is let through: standing_cluster.sh's self-test of refusing a host that is not a member.
+root = gate.parents[2]
+skip = tuple('scripts/evidence/%s/' % d for d in ('dw', 'orcd', 'task-ey', 'task-gd', 'u3', 'k753', 'gate-budget')) + (
+    'tests/stress/', 'tests/perf/', 'tests/measure/lib.sh', 'tests/measure/w8_', 'tests/cluster.sh', 'tests/wipe_cluster.sh',
+    'tests/preflight.sh', 'tests/run_tests.sh', 'tests/test_gate101_scripts.py')
+ran = [f for d in ('scripts', 'tests') for f in (root / d).rglob('*') if f.suffix in ('.py', '.sh', '.cmds')]
+ran += [root / 'Makefile', root / 'scripts/qualify_matrix.json']
+ran = [f for f in ran if not str(f.relative_to(root)).startswith(skip)]
+named = ['%s:%d' % (f.relative_to(root), n) for f in ran for n, l in enumerate(f.read_text(errors='replace').split('\n'), 1)
+         if 'fcstor010' in l.split(' #')[0] and not l.lstrip().startswith('#') and 'expect 1 "wipe refuses non-member host"' not in l]
+if len(ran) < 500 or named:
+    sys.exit('a script a gate part can execute names fcstor010 (of %d files): %s' % (len(ran), sorted(named)))
+# parts 8 and 8b run a kept, already built 1.0 tree: gate.sh compares it with the tag's tree before any step
+cell = (gate.parent / 'compat101' / 'gate.sh').read_text()
+need = ["ls-tree -r 'v1.0.0-alpha' -- Makefile include src deps tests scripts", 'gate_hooks.sh tree $old < $D/old-tree.txt || exit 1']
+if not all(n in cell for n in need) or cell.index(need[1]) > cell.index('for s in \\$S'):
+    sys.exit('gate.sh does not check the kept 1.0 tree against v1.0.0-alpha before its steps')
+# the kept 1.0 binaries are the ones the part was tried with: sha256 committed in gate.sh, compared before any step
+sums = ('1f5d86486f2320767ec73b8d916ebbc9c9e02f731165b7c57061e74417faaf2c efsd',
+        '457cc753ff41db46e01247e215b7c012aa60046573db0e7091c3f5472063d758 efs-fuse',
+        '8a8b814e4951f62e778008a1deff73033a8e08e5d8f58ee674cc9766ebd73fa3 efs-mgmt')
+check = "printf '%s  %s\\n' " + ' '.join(sums) + ' | (cd $old && sha256sum --strict -c -) || exit 1'
+if check not in cell or cell.index(check) > cell.index('for s in \\$S'):
+    sys.exit('gate.sh does not compare the three kept 1.0 binaries with their committed sha256 before its steps')
+print('PASS: gate101 readers check themselves (%d)' % (len(checks) + 7))

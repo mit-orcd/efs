@@ -41,7 +41,7 @@ def main(argv):
     failed = []
     for name in names:
         if name in SKIP:
-            print('SKIP %s: %s' % (name, SKIP[name]))
+            print("excluded, covered by 1b's plain control: %s: %s" % (name, SKIP[name]))
             continue
         env = dict(os.environ, EFS_TEST_LIBEFS=str(lib))
         t0 = time.time()

@@ -1,12 +1,14 @@
 """Run the task-gd append scorer with deterministic host receipts and no SSH."""
 import ast
 import contextlib
+import hashlib
 import io
 import json
 import runpy
 import sys
 import tempfile
 import unittest
+import warnings
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -16,7 +18,7 @@ with patch.object(sys, 'path', [str(HERE), *sys.path]):
 
 
 class AppendVerdict(unittest.TestCase):
-    def score(self, case, writer=None):
+    def score(self, case, writer=None, image=None):
         losses = [] if case in ('clean', 'zero') else [11, 22, 33, 44]
         failed = [[1, 2], [3, 4], [], []] if losses else [[], [], [], []]
         if case == 'peer':
@@ -28,7 +30,7 @@ class AppendVerdict(unittest.TestCase):
             if missing:
                 seq = []
             receipts[str(w)] = dict(acked=len(seq), acked_seq=seq, failed=failed[w],
-                nerr=len(failed[w]), errors=[[s, 5] for s in failed[w]], max_write_s=0.1,
+                nerr=len(failed[w]), errors=[[s, 5] for s in failed[w]], max_write_s=0.1, fsync_s=0.2,
                 fsync=None if missing else 0, closed=not missing, complete=not missing,
                 exceptions=[['open', 'denied']] if missing else [])
             if seq:
@@ -60,6 +62,8 @@ class AppendVerdict(unittest.TestCase):
                 n = next(reads)
                 view = dict(size=total * 4096, holes=0, nbad=0, disorder=0, writers=writers,
                             sha256=('b' if case == 'diverge' and n == 3 else 'a') * 64)
+                if image is not None:  # what the real reader says about a made-up file
+                    view = self.read(image)
                 return int(case == 'read' and n == 3), json.dumps(view), ''
             return 0, '', ''
 
@@ -84,10 +88,47 @@ class AppendVerdict(unittest.TestCase):
             return result['verdict'], exit_status.exception.code, result['reason']
 
     @staticmethod
-    def writer_code():
+    def writer_code(name='WRITE'):
         tree = ast.parse((HERE / 'k15_append.py').read_text())
         return next(ast.literal_eval(node.value) for node in tree.body
-                    if isinstance(node, ast.Assign) and node.targets[0].id == 'WRITE')
+                    if isinstance(node, ast.Assign) and node.targets[0].id == name)
+
+    def read(self, records):
+        rec_def = next(n for n in ast.parse(self.writer_code()).body
+                       if isinstance(n, ast.FunctionDef) and n.name == 'rec')
+        ns = {'hashlib': hashlib}
+        exec(compile(ast.Module([rec_def], []), 'rec', 'exec'), ns)
+        buf = io.StringIO()
+        with tempfile.NamedTemporaryFile() as f:
+            f.write(b''.join(ns['rec'](w, s) for w, s in records))
+            f.flush()
+            with contextlib.redirect_stdout(buf), patch.object(sys, 'argv', ['-', f.name]), \
+                    warnings.catch_warnings():
+                warnings.simplefilter('ignore', ResourceWarning)  # the reader is a one-shot script
+                exec(self.writer_code('READ'), {})
+        return json.loads(buf.getvalue())
+
+    def test_by_set(self):
+        # 'four': writer 0 failed 1 and 2, writer 1 failed 3 and 4.
+        gone = {(0, 1), (0, 2), (1, 3), (1, 4)}
+        good = [(w, s) for s in range(500) for w in range(4) if (w, s) not in gone]
+        i, j = good.index((2, 10)), good.index((2, 11))
+        swapped = list(good)
+        swapped[i], swapped[j] = swapped[j], swapped[i]
+        for name, image, word in [
+                ('lost', good[:i] + good[i + 1:], 'records missing [10]'),
+                ('doubled', good[:i] + [good[i]] + good[i:], '1 duplicated'),
+                ('swapped', swapped, '1 out of order'),
+                ('never written', good + [(2, 500)], 'never written [500]')]:
+            with self.subTest(name=name):
+                verdict, _, reason = self.score('four', image=image)
+                self.assertEqual(verdict, 'FAIL')
+                self.assertIn(word, reason)
+        # A record whose write() failed may be there; it is named either way.
+        k = good.index((0, 3))
+        verdict, _, reason = self.score('four', image=good[:k] + [(0, 2)] + good[k:])
+        self.assertEqual(verdict, 'PASS', reason)
+        self.assertIn('w0 s1 absent, w0 s2 present', reason)
 
     def test_writer_receipt(self):
         # Run the actual embedded writer without invoking the controller.
@@ -117,7 +158,7 @@ class AppendVerdict(unittest.TestCase):
         fake.write.return_value = 4096
         clock = Mock()
         # One slow call, then 499 instantaneous calls.
-        clock.monotonic.side_effect = [0.0] + [elapsed] * 999
+        clock.monotonic.side_effect = [0.0] + [elapsed] * 1001  # the last two: fsync()
         clock.time.side_effect = [0.0] + [wall] * 999
         buf = io.StringIO()
         with patch.dict(sys.modules, {'os': fake, 'time': clock}), contextlib.redirect_stdout(buf), \
@@ -145,14 +186,20 @@ class AppendVerdict(unittest.TestCase):
                 self.assertEqual(self.score('clean', row)[0], 'FAIL')
         del row['max_write_s']
         self.assertEqual(self.score('clean', row)[0], 'FAIL')
+        row = self.timed_writer(1., 1.)
+        for value in (30., None):
+            with self.subTest(fsync_s=value):
+                row['fsync_s'] = value
+                self.assertEqual(self.score('clean', row)[0], 'FAIL')
 
     def test_missing_writer(self):
         self.assertEqual(self.score('open')[:2], ('FAIL', 1))
 
     def test_four_losses(self):
         verdict, rc, reason = self.score('four')
-        self.assertEqual((verdict, rc), ('NOTRUN', 77))
-        self.assertIn('INCOMPLETE', reason)
+        self.assertEqual((verdict, rc), ('PASS', 0))
+        self.assertIn('w0 s1 absent', reason)
+        self.assertIn('(bound 30 s)', reason)
 
     def test_failures(self):
         for case in ('peer', 'host', 'zero', 'timeout', 'closed', 'fsync', 'partition', 'diverge', 'read'):

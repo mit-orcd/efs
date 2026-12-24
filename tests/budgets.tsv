@@ -241,6 +241,7 @@ python3 tests/test_decoder_inputs.py	30	1	fast suite, 30 s ceiling	test	common/r
 python3 tests/test_k37_events.py	30	1	fast suite, 30 s ceiling	test	harness	K37 regression: growth in an earlier node log must not select old losses
 python3 tests/test_raft_log_entries.py	30	1	fast suite, 30 s ceiling	test	harness	W140 oracle regression: legitimate background entries may advance indexes
 python3 tests/test_env_inventory.py	30	1	fast suite, 30 s ceiling	test	common/settings	A6: every EFS_* setting the product reads has an inventory row
+python3 tests/test_gate101_scripts.py	30	1	fast suite, 30 s ceiling	test	gate101	the 1.0.1 gate collector and judges read the lines the parts write; under 1 s on the Mac
 python3 tests/test_destructive_guards.py	30	1	fast suite, 30 s ceiling	test	common	guard: the five destructive cluster scripts exit 2 with no call unless EFS_EXCLUSIVE_HOSTS names every host
 python3 tests/test_k436_sender_obs.py	30	1	fast suite, 30 s ceiling	test	server/raft_host	K436: the sender's batch time and frames per batch, from the real renderer
 python3 tests/test_k378_rebuild_reply.py	30	1	fast suite, 30 s ceiling	test	server/raft_host	K378 a: the leader keeps the member's reply code for a rebuild PUT
@@ -514,6 +515,7 @@ python3 tests/test_k38_stale_span_replay.py	30	1	fast suite, 30 s ceiling	test	c
 python3 tests/test_k38_report_bound.py	30	1	fast suite, 30 s ceiling	test	client/write	K38/W161 bound: a REPORT stops re-sending a record that lost twice unchanged
 python3 tests/test_k38_install_order.py	30	1	fast suite, 30 s ceiling	test	client/write	K38 loopback finding: an older snapshot's image must not erase newer body bytes
 python3 tests/test_k262_rw_span.py	30	1	fast suite, 30 s ceiling	test	client/write	K262: a read() over several chunks sees no write() of its mount in part
+python3 tests/test_k473_read_path.py	30	1	fast suite, 30 s ceiling	test	client/write	K473: a read() beside a writer that never pauses waits only for the PUT windows open at its miss and never fails or reads zeros for it
 python3 tests/test_k38_swept_hint_live.py	15	1	Task DG: slowest median 11.7 s (node9900) -> 15 s; three solo runs per host (node9900 11.7/11.6/13.6; fstor007 11.8/11.6/11.6; 1.25x rounded up to 5 s)	test	client/write	K38: a truncate-swept CAS hint is retired after one image-base round and the unit publishes, on real daemons through efs-fuse	store-scratch
 python3 tests/test_k88_chunk_hints_live.py	10	1	Task DK: slowest median 4.1 s (node9900) -> 10 s; three solo runs per host at load < 2 (node9900 4.1/5.4/3.6; fstor007 4.2/3.4/3.6; 1.25x rounded up to 5 s)	test	client/write	K88: two chunks of one file committed in one REPORT keep their own CAS hints and both publish, on real daemons through the library writer	store-scratch
 python3 tests/test_inode_pending_eof.py	30	1	fast suite, 30 s ceiling	test	client/ops,client/write	Actual inode adoption/lookup blocks retain EOF after an inode-only REPORT
@@ -722,6 +724,7 @@ python3 tests/test_lane_bootstrap_export.py	30	1	fast suite, 30 s ceiling	test	s
 ./tests/test_k398_late_join	30	1	fast suite, 30 s ceiling	test	common/protocol	K398: a server without an identity serves six kinds; a connection from before the join or from another cluster is refused
 python3 tests/test_declaration_gate_handler.py	30	1	fast suite, 30 s ceiling	test	server/handler,client/node_cache,mgmt/efs_mgmt,server/peer_pool	W133 (K4): the handler runs every frame through the declaration gate before dispatch, and every program that
 python3 tests/test_rdma_fork_poller.py	30	1	fast suite, 30 s ceiling	test	client/efs_fuse.main	K31: the mount session must start after the daemon fork, and an RDMA device must refuse use from a process
+python3 tests/test_k484_session_retry.py	5	1	fstor007 (Dec 24), K484, 8 copies at once, three rounds, all rc 0, 0.09 to 0.11 s; 1.25 x 0.11 rounded up to 5 s; one host	test	client/efs_fuse.main	K484: a session start with no answer is asked again inside the start bound; other answers end the mount at once
 python3 tests/test_kv_kind_unique.py	30	1	fast suite, 30 s ceiling	test	kv	Every EFS_KV_KIND_* number is distinct (outside the reserved range markers)
 python3 tests/test_live_protocol_version.py	30	1	fast suite, 30 s ceiling	test	harness	Every live harness and script that hand-builds a CLIENT_HELLO declares EFS_PROTOCOL_VERSION and expects it
 python3 tests/test_live_ticketed_put.py	30	1	fast suite, 30 s ceiling	test	harness	Every live harness and script that hand-builds an EFS_MSG_PUT_CHUNK frame sends the K13 ticket header
@@ -1314,3 +1317,6 @@ python3 tests/test_k497_second_copy.py	30	1	fast suite, 30 s ceiling	test	server
 python3 tests/test_k398_six_member.py	15	1	K398: xefs1 (2-CPU VM, Dec 18), six members on one host (not a host-failure test): 6.0, 8.9 and 7.9 s, all passed; 1.25 x 8.9 = 11.1 s, rounded up to 15 s; one host	test-long	client/node_cache,client/efs_fuse.write	K398: six members, three answered by another cluster: the mount is fenced and every call answers EIO (six to three)	store-scratch
 python3 tests/test_k398_fsync_mounted.py	60	1	fcstor005 (Dec 23), run alone; not measured eight at once; ceiling	test-long	client/efs_fuse	K398: an fsync() waiting across the fence returns EIO on a mount	store-scratch
 python3 tests/test_k398_mount_beside.py	60	1	fcstor005 (Dec 23), three runs alone; not measured eight at once; ceiling	test-long	client/node_cache	K398: a mount beside one re-formed server mounts the old cluster or says why not	store-scratch
+python3 tests/test_k106_poke_wait.py	30	1	fast suite, 30 s ceiling	test	client/node_cache	K106: poke() of the accept-starved harness sees a flag shorter than its poll
+./tests/test_k543_lastkey_fault	5	1	slowest of eight copies on fcstor007 0.345 s, x1.25, rounded up to 5 s	test-slow	kv	K543: a failed read of a segment's last block brings no deleted or old row back	store-scratch
+./tests/test_k543_overlap_line	5	1	eight copies on fcstor009: 1.02-1.07 s, one 0.56 s; 5 s is the floor	test-slow	kv	K543: the open names two level 1 segments over one key range and says nothing for a sound or compaction-killed store	store-scratch

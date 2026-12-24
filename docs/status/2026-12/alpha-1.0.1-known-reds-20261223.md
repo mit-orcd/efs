@@ -40,7 +40,7 @@ No red on `cfae126f87`. Two stay listed because they are intermittent and nothin
 
 | Test | Exact text | Cause | Row | How often seen | Gate reader |
 | --- | --- | --- | --- | --- | --- |
-| `test_k432_k425_mounted.py race 20` | `want one mounted and one refused: alive [], dead rc [1, 0]` (one rc 1 and one rc 0), and the refused start's line `cannot establish safe-stop control channel` | by source, order not in the logs: of two mounts started at once, the refused one unmounts by path and takes the other's mount; each red left one dead mount (`Transport endpoint is not connected`) | K535 | `cfae126f87` 3 of 7 runs, `devel` 1 of 3; rounds 5 to 9 | named if one rc 1 and one rc 0, with the refusal line where the 300-character excerpt still shows it; if it is cut off, rerun alone and keep the full output. Any other outcome is new |
+| `test_k432_k425_mounted.py race 20` | `want one mounted and one refused: alive [], dead rc [1, 0]` (one rc 1 and one rc 0), and the refused start's line `cannot establish safe-stop control channel` | by source, order not in the logs: of two mounts started at once, the refused one unmounts by path and takes the other's mount; each red left one dead mount (`Transport endpoint is not connected`) | K535 | `cfae126f87` 3 of 7 runs, `devel` 1 of 3; rounds 5 to 9 | named if one rc 1 and one rc 0 and the start with rc 1 said `cannot establish safe-stop control channel` (the test prints that line from each start's whole output, `refusal a (rc 1): ...`). Without the line, or with any other outcome, it is new |
 | `test_k211_turn_content.py` | `('past', 'bad file', ...)`: bytes of B short in the appended file, sometimes `A's bytes at N differ` | a `write()` beside another mount's append is not atomic | [K388](../k/K388.md), 1.2 (freeze page: a limit of 1.0 too) | 4 of 4 on `cfae126f87`, 3 of 3 on `devel` | named known red |
 | `test_k236_cross_mount.py --concurrent-shared-writes` | `PermissionError: [Errno 1] Operation not permitted` | host: node9900 has `ptrace_scope=2` | none (host) | 1 of 1 on node9900; passes on fstor007 | run it on a host with `ptrace_scope=0` |
 
@@ -84,7 +84,10 @@ failed with "the cell tested nothing" and arm 3 of the second with `UNMOUNT FAIL
 ## Taken off this page
 
 - `k106_accept_starved` under TSan (`fsync()` `EIO`, the member at its accept limit, [K106](../k/K106.md)): with
-  [K387](../k/K387.md) in, 10 of 10 pass on `17d871b6db`. A red of it from here on blocks.
+  [K387](../k/K387.md) in, 10 of 10 passed on `17d871b6db`. **Corrected Dec 24:** K387 does not cover it. It went red under ASan
+  on `355ecfd277` (fcstor004, another gate beside it) with the known text. K387 changes a dial that is closed or reset; here all three
+  members leave the dial unanswered. Six requests on held connections to member 3 also got no answer for 5 s, unexplained. It counts as
+  blocking until that is explained; ten runs on a host alone are next.
 - `test_member_view`: port collision in the test, repaired by `9d8ef17df5` (in `cfae126f87`).
 - `test_k410_setattr_busy.py`, `test_k518_lock_window.py` not compiling (`LL_REPLACED`): repaired by `1453a62dce` (in).
 - `k36_recovery` under TSan ("node 3 did not refuse one"): seen only with K387's client; K387's landing changes the

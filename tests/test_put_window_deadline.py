@@ -63,7 +63,7 @@ static void start(struct holder *h) { assert(!pthread_create(&h->th, NULL, hold,
 static void quit(struct holder *h) { tell(h, QUIT); assert(!pthread_join(h->th, NULL)); }
 
 struct waiter {
-    pthread_t th; efs_ino_t ino; int scoped, reader; unsigned max_ms; uint64_t deadline;
+    pthread_t th; efs_ino_t ino; int scoped; unsigned max_ms; uint64_t deadline;
     int rc, done;
 };
 static void *wait_for(void *arg) {
@@ -71,7 +71,7 @@ static void *wait_for(void *arg) {
     struct efs_wait_scope scope;
     deadline = w->deadline;
     if (w->scoped) efs_wait_scope_enter(&scope, 0);
-    w->rc = w->reader ? efs_dcache_put_win_wait(w->ino, 0, 0, 0) : put_win_wait(w->ino, w->max_ms);
+    w->rc = put_win_wait(w->ino, w->max_ms);
     if (w->scoped) efs_wait_scope_leave(&scope);
     STORE(w->done, 1);
     return NULL;
@@ -179,28 +179,6 @@ static void the_threads_deadline_ends_a_scoped_wait(void) {
     block(&w); advance(B / 2, 0); end(&w, EFS_ERR_BUSY);
     tell(&h, CLOSE); quit(&h);
 }
-static void a_reader_waits_8s_whatever_the_openers_do(void) {
-    struct holder h = { .ino = 10, .scoped = 1 };
-    struct waiter w = { .ino = 10, .reader = 1 };
-    assert(!pthread_create(&w.th, NULL, wait_for, &w)); end(&w, 0); /* none open */
-    start(&h);
-    w = (struct waiter){ .ino = 11, .reader = 1 };      /* another inode's */
-    assert(!pthread_create(&w.th, NULL, wait_for, &w)); end(&w, 0);
-    w = (struct waiter){ .ino = 10, .reader = 1 };
-    block(&w);
-    for (unsigned t = 0; t + B / 2 < 8000; t += B / 2) {
-        advance(B / 2, 1); WAITING(w); tell(&h, EVENT);
-    }
-    advance(B / 2 - 1, 1); WAITING(w);
-    advance(1, 0); end(&w, EFS_ERR_BUSY);
-    w = (struct waiter){ .ino = 10, .reader = 1 };      /* silence does not cut it to B */
-    block(&w); advance(2 * B, 1); WAITING(w);
-    advance(8000 - 2 * B, 0); end(&w, EFS_ERR_BUSY);
-    w = (struct waiter){ .ino = 10, .reader = 1, .deadline = fake_now + 30 };
-    block(&w); advance(30, 0); end(&w, EFS_ERR_BUSY);
-    tell(&h, CLOSE); quit(&h);
-}
-
 /* K249: a waiter whose scope stalled 2 B before its mark wait (as test_flush_foreign_put_fail.py case s). */
 struct marker { pthread_t th; efs_ino_t ino, next_ino; int rc, next_rc, done; unsigned passes; };
 static void *mark_wait_stalled(void *arg) {
@@ -295,7 +273,6 @@ int main(void) {
     a_window_without_a_scope_renews_by_closing();
     only_its_opener_closes_a_window();
     the_threads_deadline_ends_a_scoped_wait();
-    a_reader_waits_8s_whatever_the_openers_do();
     assert(!put_wins && !put_win_total);
     puts("PUT window: own bound and caller deadline without a scope; in one, B after the entry "
          "windows' progress or close; a reader 8 s; closes by the opener only; a mark wait in a stalled scope: "

@@ -172,6 +172,9 @@ static int overlay_chunk_deltas_ce(efs_ino_t i, uint32_t c, uint8_t *b, uint32_t
 static uint64_t efs_dcache_discards(void) { return 0; }
 struct get_batch;
 ''' + cut(read, 'struct chunk_get_job {', '\n};\n') + r'''
+/* K473: the worker asks for an open window when there is no row, and marks a read()'s own fetch: no window here. */
+static __thread int t_reader_fetch;
+static __attribute__((unused)) int put_win_open_in(efs_ino_t i, uint32_t a, uint32_t b) { (void)i; (void)a; (void)b; return 0; }
 static int get_exact(struct chunk_get_job *j, uint32_t n) { (void)j; (void)n; assert(0); return -1; }
 static int efs_client_rpc_getattr(efs_export_id_t e, efs_ino_t i, struct efs_inode *r) { (void)e; (void)i; (void)r; return -1; }
 ''' + cut(write, 'int efs_dcache_own_aside(') + cut(write, 'void efs_dcache_aside_paint(') \

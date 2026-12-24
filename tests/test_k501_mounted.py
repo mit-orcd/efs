@@ -81,32 +81,35 @@ def alone(i, a, b, fresh, cluster, work):
     os.fsync(pa)
     ino = os.fstat(pa).st_ino
     held = work / f'pause.{ino}.held'
-    held.write_text('')
-    (work / f'pause.{ino}').write_text('')
-    assert os.pwrite(pa, b'X' * N, X_AT) == N
-    line = f'host-fault: report held ino={ino}\n'
-    end = time.monotonic() + 20
-    while not any(line in cluster.log(n) for n in (1, 2, 3)):
-        assert time.monotonic() < end, 'setup: no background REPORT of X was held'
-        time.sleep(0.01)
-    assert os.pwrite(pa, b'Y' * N, Y_AT) == N
-    got = []
+    try:
+        held.write_text('')
+        (work / f'pause.{ino}').write_text('')
+        assert os.pwrite(pa, b'X' * N, X_AT) == N
+        line = f'host-fault: report held ino={ino}\n'
+        end = time.monotonic() + 20
+        while not any(line in cluster.log(n) for n in (1, 2, 3)):
+            assert time.monotonic() < end, 'setup: no background REPORT of X was held'
+            time.sleep(0.01)
+        assert os.pwrite(pa, b'Y' * N, Y_AT) == N
+        got = []
 
-    def peer():
-        pb = os.open(b.path / f'g{i}', os.O_RDWR)
-        got.append(os.pwrite(pb, b'Z' * N, X_AT))
-        os.fsync(pb)
-        os.close(pb)
+        def peer():
+            pb = os.open(b.path / f'g{i}', os.O_RDWR)
+            got.append(os.pwrite(pb, b'Z' * N, X_AT))
+            os.fsync(pb)
+            os.close(pb)
 
-    tb = threading.Thread(target=peer)
-    tb.start()
-    tb.join(2)
-    early = not tb.is_alive()
-    held.unlink()
-    tb.join(60)
-    assert got == [N], f'pwrite() on B: {got}'
-    os.fsync(pa)
-    os.close(pa)
+        tb = threading.Thread(target=peer)
+        tb.start()
+        tb.join(2)
+        early = not tb.is_alive()
+        held.unlink()
+        tb.join(60)
+        assert got == [N], f'pwrite() on B: {got}'
+        os.fsync(pa)
+    finally:   # also on a failed set-up: an open file makes the unmount fail with EBUSY
+        held.unlink(missing_ok=True)   # first: close() sends the REPORT, and a held one ends in EIO
+        os.close(pa)
     f = os.open(fresh.path / f'g{i}', os.O_RDONLY)
     data = os.pread(f, CHUNK, 0)
     os.close(f)

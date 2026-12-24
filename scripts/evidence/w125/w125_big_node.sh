@@ -35,7 +35,7 @@ dd)
       if [ "$m" = "$(cat $SRC/r$s.md5)" ]; then r=ok; else r="FAIL md5 $m"; fi
       echo "$(now) dd $i size=${s}M bs=$bs write_MBps=$(echo "$s / ($t1 - $t0)" | bc) read_MBps=$(echo "$s / ($t2 - $t1)" | bc) $r" >> $L
     else
-      echo "$(now) dd $i size=${s}M bs=$bs FAIL dd rc=$?" >> $L
+      r=$?; echo "$(now) dd $i size=${s}M bs=$bs FAIL dd rc=$r" >> $L
     fi
     [ $i -ge 6 ] && rm -f $MNT/dd-$H/f$(printf %05d $((i - 6)))
     i=$((i + 1))
@@ -60,7 +60,7 @@ tiny)
   T=$1
   timeout $((END - $(date +%s))) python3 $T/tiny_files.py $MNT/tiny --max-files 100000 --max-file-size 4194304 \
     --max-depth 3 --max-files-per-folder 100 --workers 16 >> $L 2>&1
-  echo "$(now) tiny rc=$?" >> $L ;;
+  r=$?; echo "$(now) tiny rc=$r" >> $L ;;
 md5)
   T=$1; CMP=$2; k=0
   while [ "$(date +%s)" -lt "$END" ]; do

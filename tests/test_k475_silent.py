@@ -3,7 +3,8 @@
 member that cannot know; the leader logs one line per change of state.
 
 Compiles status_voter_states() (src/mgmt/efs_mgmt.c) and host_silent_log() (src/server/raft_host.c) from the
-sources with stubs: no daemons. Usage: python3 tests/test_k475_silent.py"""
+sources with stubs: no daemons. K475: on Linux, host_silent_log() runs once more with stderr a full unread pipe
+and the real log reporter bound: it runs on host_pump under h->mu, so it must not wait for the pipe. Usage: python3 tests/test_k475_silent.py"""
 import subprocess
 import sys
 import tempfile
@@ -27,10 +28,18 @@ C = r'''
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include "efs/telemetry.h"
 #include "efs/protocol.h"
 #include "efs/raft.h"
 #define HOST_NGROUPS 2
 #define HOST_ELECT_BASE 100
+#ifndef __linux__ /* src/common/log_ts.c is Linux only: the line goes straight to stderr */
+#include <stdarg.h>
+void efs_telemetry_log(int critical, const char *fmt, ...)
+{ va_list ap; va_start(ap, fmt); (void)critical; vfprintf(stderr, fmt, ap); va_end(ap); }
+#endif
 ''' + section(HOST, '#define HOST_UNRESPONSIVE_TICKS', '/* K367:') + r'''
 static uint64_t ack[8], age[8], img[8], lead_age; static uint32_t voters_ = 7; static int role = EFS_RAFT_LEADER;
 struct efs_raft { int x; };
@@ -70,8 +79,42 @@ static void base(void)
 #define P(g, p) r[0].groups[g].peers[p]
 #define LIM EFS_RAFT_SILENT_TICKS
 
-int main(void)
+#ifdef __linux__
+/* The line is printed with stderr a full pipe nobody reads: host_silent_log must return (alarm: red), and the
+ * line must come out once the pipe is read. */
+static int full_pipe(void)
 {
+    struct efs_raft raft; struct efs_raft_host host = { .raft_id = 0, .g = { { &raft, 0 }, { &raft, 2 } } };
+    for (int p = 0; p < 8; p++) { ack[p] = 6; age[p] = UINT64_MAX; }
+    ack[1] = UINT64_MAX; lead_age = 1000;
+    int fd[2]; static char all[1 << 20]; size_t got = 0;
+    assert(!pipe(fd) && !fcntl(fd[1], F_SETFL, O_NONBLOCK));
+    while (write(fd[1], "x", 1) == 1) { }
+    assert(!fcntl(fd[1], F_SETFL, 0) && dup2(fd[1], 2) == 2);
+    struct efs_telemetry *t = efs_telemetry_start(NULL);
+    assert(t);
+    alarm(5);
+    host_silent_log(&host, 0);
+    alarm(0);
+    puts("full pipe: host_silent_log returned"); fflush(stdout);
+    alarm(5); /* read until the queued line arrives */
+    while (!strstr(all, "voter node 2 is silent")) {
+        ssize_t n = read(fd[0], all + got, sizeof(all) - 1 - got);
+        assert(n > 0); got += (size_t)n;
+        for (size_t k = got - (size_t)n; k < got; k++) if (!all[k]) all[k] = ' ';
+    }
+    puts("full pipe: line delivered");
+    return 0;
+}
+#endif
+
+int main(int argc, char **argv)
+{
+    (void)argv;
+#ifdef __linux__
+    if (argc > 1) return full_pipe();
+#endif
+    (void)argc;
     base(); status_voter_states(r, 3, 0, &h);
     assert(h.ngroups == 2 && h.judged[0] && h.judged[1]);
     assert(!(h.silent[0] | h.stuck[0] | h.behind[0] | h.receiving[0] | h.pending[0]));
@@ -202,7 +245,6 @@ int main(void)
     assert(server_raft_host_unresponsive_voters(0) == 2);
     lead_age = 0; ack[1] = HOST_UNRESPONSIVE_TICKS;
     assert(server_raft_host_unresponsive_voters(0) == 2);
-    puts("K475 silent voters: PASS");
     return 0;
 }
 '''
@@ -212,7 +254,8 @@ with tempfile.TemporaryDirectory() as d:
     c.write_text(C)
     exe = str(Path(d) / 't')
     subprocess.run(['cc', '-std=c11', '-Wall', '-D_GNU_SOURCE', '-I', str(ROOT / 'include'), *sanitize_env.cflags(),
-                    str(c), '-o', exe], check=True)
+                    str(c), *([str(ROOT / 'src/common/telemetry.c'), str(ROOT / 'src/common/log_ts.c'), '-lpthread']
+                              if sys.platform.startswith('linux') else []), '-o', exe], check=True)
     out = subprocess.run([exe], capture_output=True, text=True)
     sys.stdout.write(out.stdout)
     assert out.returncode == 0, out.stderr
@@ -239,3 +282,8 @@ with tempfile.TemporaryDirectory() as d:
                      'raft-host: group 0: voter node 3 stores nothing (no progress for 2 s or more)',
                      'raft-host: group 0: voter node 3 stores again',
                      'raft-host: group 0: voter node 3: Receiving an image, stalled (no progress for 2 s or more)'], lines
+    if sys.platform.startswith('linux'):
+        full = subprocess.run([exe, 'full-pipe'], capture_output=True, text=True, timeout=60)
+        sys.stdout.write(full.stdout)
+        assert full.returncode == 0, f'K475: host_silent_log waited for a full stderr pipe (rc {full.returncode})'
+    print('K475 silent voters: PASS' + ('' if sys.platform.startswith('linux') else ' (full-pipe arm: NOTRUN, Linux only)'))

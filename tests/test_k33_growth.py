@@ -171,9 +171,11 @@ try:
 
     # 5. Seed loss; three joining stores at once: distinct ids by commit order.
     c.stop(1)
-    c.start(6, join=2)
-    c.start(7, join=4)
-    c.start(8, join=5)  # node 5 hosts no group-0 replica: it forwards
+    # K498: the seed is stopped, so each joiner waits for every listed member to answer before it says HELLO, and the
+    # seed never answers: without --join-with-member-down the join waits, and this test's own 90 s end it. The three joins are the ones the test means: each is accepted by commit order, not by a member's answer.
+    c.start(6, join=2, args=('--join-with-member-down',))
+    c.start(7, join=4, args=('--join-with-member-down',))
+    c.start(8, join=5, args=('--join-with-member-down',))  # node 5 hosts no group-0 replica: it forwards
     for i in (6, 7, 8):
         c.wait_log(i, r'raft-host: up raft_id=\d+ n=[678] formed', timeout=90)
     ids = {i: c.node_id(i) for i in (6, 7, 8)}
@@ -204,7 +206,11 @@ try:
     shutil.rmtree(c.dir / 'n5')
     c.start(5, join=3)
     assert c.wait_exit(5) == 1, c.last_run(5)[-2000:]
-    assert 'can never be a member' in c.last_run(5), c.last_run(5)[-2000:]
+    # K498: the joiner refuses by itself, before any HELLO. The cluster's words ("can never be a member") come only
+    # after a HELLO, which goes out only when the asked member's list does not name this endpoint (for example the
+    # same endpoint under another address string); this wiped store is recorded at its endpoint, so that path does
+    # not arise here. Seeing those words in this log would mean the refusal was lost.
+    assert 'is recorded at this address' in c.last_run(5), c.last_run(5)[-2000:]
     c.stop(4)
     c.start(4, join=2)
     c.wait_log(4, r'raft-host: up raft_id=3 n=8 formed')

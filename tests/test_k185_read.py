@@ -81,7 +81,17 @@ int efs_export_get_chunk(struct efs_export*e,efs_ino_t i,uint32_t ci,struct efs_
  if(r){memset(r,0,sizeof(*r));r->ino=i;r->chunk_index=ci;r->generation=map[ci].gen;r->read_view.count=map[ci].view;r->read_view.fence_epoch=map[ci].fence;}return EFS_OK;}
 int efs_dcache_copy_unpub(efs_ino_t i,uint32_t c,uint32_t o,uint8_t*p,uint32_t n){(void)i;(void)c;(void)o;(void)p;(void)n;return -1;}
 int efs_dcache_copy_kept(efs_ino_t i,uint32_t c,uint32_t o,uint8_t*p,uint32_t n){(void)i;(void)c;(void)o;(void)p;(void)n;return -1;}
-int efs_dcache_put_win_wait(efs_ino_t i,uint32_t cs,uint64_t o,uint64_t n){(void)i;(void)cs;(void)o;(void)n;return 0;}
+static int read_wait_misses(efs_ino_t i,uint64_t o,size_t n){(void)i;(void)o;(void)n;return 0;} /* test_k473_read_path.py */
+static __attribute__((unused)) int read_lost_fetch(efs_ino_t i,uint32_t c,int rc,uint64_t k,uint64_t m){(void)i;(void)c;(void)rc;(void)k;(void)m;return 0;}
+static __attribute__((unused)) uint64_t put_win_mark(void){return 0;}
+static uint64_t rdcache_map_gen(efs_ino_t i,uint32_t c){(void)i;(void)c;return 0;}
+#define READ_CHANGED 2
+#ifndef EFS_MAP_CHANGING
+#define EFS_MAP_CHANGING 1
+#endif
+static __thread uint64_t t_lost_since;
+#define READ_TIMED(i) struct {unsigned rounds;} timing={0};(void)timing
+#define efs_wait_cancelled() 0
 int efs_client_ino_has_unpublished_data(efs_ino_t i){(void)i;return unpub;}
 void efs_client_map_opened(efs_ino_t i){(void)i;fenced++;fresh=size_fresh=0;}
 int efs_client_map_fresh(efs_ino_t i,uint32_t a,uint32_t b){(void)i;assert(a<b);return a==SIZE_ASKED_CI?size_fresh:fresh;}
@@ -285,12 +295,15 @@ static int efs_client_rpc_getattr(int e, efs_ino_t i, struct efs_inode *r) { (vo
 static int acq, own, repaints, puts_seen, put_published;
 static uint64_t hit_published;
 static uint32_t data_chunk_size(void){return 8;}
+static int no_row,putting_now; /* K473: no map row; a window of the chunk is open */
+static int put_win_open_in(efs_ino_t i,uint32_t a,uint32_t b){(void)i;(void)a;(void)b;return putting_now;}
 static int efs_dcache_copy(efs_ino_t i,uint32_t c,uint32_t o,uint8_t*b,uint32_t n){(void)i;(void)c;(void)o;(void)b;(void)n;return 1;}
-static int efs_export_get_chunk(int*x,efs_ino_t i,uint32_t c,struct efs_chunk_entry*o){(void)x;(void)i;(void)c;if(o)o->key=7;return EFS_OK;}
+static int efs_export_get_chunk(int*x,efs_ino_t i,uint32_t c,struct efs_chunk_entry*o){(void)x;(void)i;(void)c;if(no_row)return EFS_ERR_NOT_FOUND;if(o)o->key=7;return EFS_OK;}
 static uint64_t efs_chunk_read_key(const struct efs_chunk_entry*e){return e->key;}
 static int rdcache_acquire(efs_ino_t i,uint32_t c,uint8_t*d,uint32_t n,uint64_t*p){(void)i;(void)c;(void)d;(void)n;if(!acq)*p=hit_published;return acq;}
 static uint64_t rdcache_map_gen(efs_ino_t i,uint32_t c){(void)i;(void)c;return 7;}
 static int overlay_chunk_deltas_ce(efs_ino_t i,uint32_t c,uint8_t*b,uint32_t n,const struct efs_chunk_entry*e){(void)i;(void)c;(void)b;(void)n;(void)e;repaints++;return EFS_OK;}
+static int t_reader_fetch,flag_seen;
 static uint64_t discards;static int discard_at,invalidations; /* K217: 1 cached bytes discarded during the overlay, 2 during the store */
 static uint64_t efs_dcache_discards(void){return discards;}
 static int efs_dcache_overlay(efs_ino_t i,uint32_t c,uint8_t*b,uint32_t n){(void)i;(void)c;(void)b;(void)n;if(discard_at==1)discards++;return own;}
@@ -301,7 +314,7 @@ static int exact_rc,fetch_rc,fetches,claim_rc,took; /* K236: a shared read's exa
 static int rdcache_claim(efs_ino_t i,uint32_t c,uint64_t k){(void)i;(void)c;assert(k==7);return claim_rc;}
 static int rdcache_exact(efs_ino_t i,uint32_t c,uint64_t k,uint8_t*d,uint32_t n){(void)i;(void)c;(void)d;(void)n;assert(k==7);return exact_rc;}
 static int fetch_mapping(efs_ino_t i,uint32_t c,uint8_t*d,uint32_t n,const struct efs_chunk_entry*m,int p){(void)i;(void)c;(void)d;(void)n;assert(m->key==7&&p);fetches++;return fetch_rc;}
-static int efs_client_fetch_published_chunk_obs(efs_ino_t i,uint32_t c,uint8_t*b,uint32_t n,struct efs_chunk_entry*o,int*have){(void)i;(void)c;(void)b;(void)n;o->key=7;*have=1;return EFS_OK;}
+static int efs_client_fetch_published_chunk_obs(efs_ino_t i,uint32_t c,uint8_t*b,uint32_t n,struct efs_chunk_entry*o,int*have){flag_seen=t_reader_fetch;(void)i;(void)c;(void)b;(void)n;o->key=7;*have=1;return EFS_OK;}
 static int rdcache_put_inner(efs_ino_t i,uint32_t c,const uint8_t*s,uint32_t n,int owned,uint64_t observed,int published){(void)i;(void)c;(void)s;(void)n;(void)owned;assert(observed==7);puts_seen++;if(discard_at==2)discards++;put_published=published;return owned&&took;}
 ''' + fn(read, 'static int get_exact(') + '''
 #include <stdlib.h>
@@ -316,7 +329,8 @@ int main(void){
  for(int k=0;k<3;k++){struct chunk_get_job j={.ino=1,.have_ce=1,.cacheable=1,.chunk=chunk};
   acq=0;hit_published=flags[k];repaints=0;chunk_get_worker(&j);assert(j.rc==EFS_OK&&repaints==(flags[k]!=7));}
  for(own=0;own<2;own++)for(int owned=0;owned<2;owned++){struct chunk_get_job j={.ino=1,.have_ce=1,.cacheable=1,.owned=owned,.chunk=chunk};
-  acq=1;puts_seen=0;chunk_get_worker(&j);assert(j.rc==EFS_OK&&puts_seen==1&&put_published==!own);}
+  acq=1;puts_seen=0;flag_seen=-1;chunk_get_worker(&j);assert(j.rc==EFS_OK&&puts_seen==1&&put_published==!own);
+  assert(flag_seen==!owned&&!t_reader_fetch);} /* K473: only a read()'s own fetch is a reader's */
  /* K217: an image stored after cached bytes were discarded is dropped again; one with no discard since is kept. */
  for(discard_at=0;discard_at<3;discard_at++)for(int owned=0;owned<2;owned++){struct chunk_get_job j={.ino=1,.have_ce=1,.cacheable=1,.owned=owned,.chunk=chunk};
   acq=1;own=1;puts_seen=invalidations=0;chunk_get_worker(&j);assert(j.rc==EFS_OK&&puts_seen==1&&invalidations==(discard_at!=0));}
@@ -329,6 +343,11 @@ int main(void){
  for(int k=0;k<3;k++){struct efs_chunk_entry m={.key=7};uint8_t*b=chunk;struct chunk_get_job j={.ino=1,.map=&m,.chunk=b,.owned=1};
   claim_rc=k>0;fetch_rc=k==2?EFS_ERR_STALE:0;took=1;fetches=puts_seen=cancels=put_published=0;chunk_get_worker(&j);
   assert(fetches==(k>0)&&puts_seen==(k==1)&&put_published==(k==1)&&cancels==(k>0)&&(j.chunk==NULL)==(k==1));}
+ /* K473: no row. Beside a PUT that is not a hole (unless nobody waits for the answer); without one it is. */
+ no_row=1;for(putting_now=0;putting_now<2;putting_now++)for(int owned=0;owned<2;owned++){uint8_t b[8];memset(b,9,8);struct chunk_get_job j={.ino=1,.owned=owned,.chunk=b};
+  acq=owned?0:1;own=0;cancels=0;if(owned)continue; chunk_get_worker(&j);assert(cancels==1);
+  if(putting_now)assert(j.rc==EFS_ERR_NOT_FOUND&&b[0]==9);else assert(j.rc==EFS_OK&&!b[0]);}
+ no_row=putting_now=0;
  /* the closing GETATTR job */
  {struct efs_inode a={0};struct chunk_get_job j={.ino=1,.attr=&a};chunk_get_worker(&j);assert(j.rc==EFS_OK&&a.size==5);}
  return 0;

@@ -112,6 +112,11 @@ to the common mount pathname and use the same fresh `PARENT` for both commands.
        --ssh ssh --mnt "$MOUNT" --parent "$PARENT" --results "$RESULTS"
    ```
 
+A test that reads on a mount from a thread must not start a child with `fork()` (`subprocess.Popen`, `os.fork`) meanwhile:
+on the kernels that P2 of the [alpha POSIX limits](../using/alpha-1.0-posix.md) names, such a read can answer success with
+part of its buffer never written ([K010](../status/k/K010.md)). Start helpers first, or by `posix_spawn()`, or read in a
+process of its own that starts none.
+
 ## Linux build prerequisites
 
 Test hosts, the shipped-tree workflow and the wave gate: [Test hosts and the wave gate](test-hosts.md).

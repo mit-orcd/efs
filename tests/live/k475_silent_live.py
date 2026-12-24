@@ -4,7 +4,7 @@ full protection over one.
 
 Arms: all healthy; idle for EFS_K475_IDLE seconds (600); a follower SIGSTOPped and continued; a follower whose Raft
 receive persist is held while another process writes (it answers probes and stores nothing); one server stopped; the
-first server restarted on an emptied directory. Uses one FUSE mount. Run from a built tree (make all
+first server started on an emptied directory (it refuses) and then on its own again. Uses one FUSE mount. Run from a built tree (make all
 tests/faults/efsd) with EFS_STORE_ROOT and TMPDIR set."""
 import os
 import re
@@ -77,6 +77,77 @@ def cluster(env, holds):
                 extra_env={'EFS_FAULT_RECV_PERSIST_FILE': str(holds[n])})
     c.wait_members([1, 2, 3], 3)
     return c
+
+
+def mkdir(c, members, name, timeout=40):
+    """A directory made through whichever of members leads: one more row the metadata group must hold everywhere."""
+    end = time.time() + timeout
+    while True:
+        for i in members:   # raft-create does not forward: only the leader answers status=0
+            rc, out = k.mgmt(c.env, 'raft-create', c.ep(i), '1', name, '040700')
+            if rc == 0 and 'status=0 ' in out:
+                return True
+        if time.time() > end:
+            return False
+        time.sleep(0.5)
+
+
+def digests_differ(c, timeout=60):
+    """None once members 1, 2 and 3 give one kvdigest for every group, else what was last seen."""
+    end, last = time.time() + timeout, None
+    while time.time() < end:
+        try:
+            got = [k.digest_verdict({i: k.kv_digest(c, i, g) for i in (1, 2, 3)}) for g in (0, 2)]
+            if all(v == 'same' for v, _ in got):
+                return None
+            last = got
+        except RuntimeError as e:
+            last = str(e)[-200:]
+        time.sleep(0.5)
+    return last
+
+
+def emptied_seed(env, holds):
+    """6. the first server on an emptied directory does not start (K498) and says to check its drives; the other two
+    go on, and status names it down, never full protection. With its directory back it is the old member again."""
+    for p in holds.values():
+        p.write_text('')
+    c = cluster(env, holds)
+    try:
+        for i in (1, 2, 3):
+            c.wait_log(i, r'raft-host: formed: 3 members')
+        due = time.time() + 60
+        while k.mgmt(c.env, 'raft-mkfs', c.ep(1))[0] != 0 and time.time() < due:
+            time.sleep(0.5)
+        made = mkdir(c, (1, 2, 3), 'before')
+        for i in (1, 2, 3):
+            c.stop(i)
+        (c.dir / 'n1').rename(c.dir / 'n1.aside')
+        c.start(2, join=1)
+        c.start(3, join=1)
+        c.start(1)
+        c.expect_exit(1)        # after start(), which clears it
+        try:
+            code = c.wait_exit(1)
+        except subprocess.TimeoutExpired:
+            check('emptied-seed', False, 'the seed started on the emptied directory and is still running')
+            return
+        said = c.log(1)
+        out = until(c, 2, lambda o: '2 up, 1 down' in o, 'emptied seed down')
+        made = made and mkdir(c, (2, 3), 'without-the-seed')      # also: 2 and 3 have a leader by now
+        rc, out = status(c, 2)
+        (c.dir / 'n1').rename(c.dir / 'n1.emptied')
+        (c.dir / 'n1.aside').rename(c.dir / 'n1')
+        c.start(1)
+        until(c, 2, lambda o: 'Cluster state: OK' in o, 'seed back')
+        differ = digests_differ(c)
+        check('emptied-seed', made and code == 1 and 'has no member identity' in said
+              and 'check that its drives are mounted' in said and rc == 1 and '2 up, 1 down' in out
+              and 'Protection: DEGRADED: node 1 is not up' in out and differ is None,
+              f'exit {code}; directories made {made}; kvdigest after its directory is back: '
+              f'{"same on 1, 2 and 3" if differ is None else differ}; rc={rc} ' + brief(out))
+    finally:
+        c.stop_all()
 
 
 def slow_import(env, tmp, steps=False):
@@ -238,25 +309,7 @@ def main():
     finally:
         c.stop_all()
 
-    # 6. the first server on an emptied directory (status_show.py of K352)
-    for p in holds.values():
-        p.write_text('')
-    c = cluster(env, holds)
-    try:
-        for i in (1, 2, 3):
-            c.wait_log(i, r'raft-host: formed: 3 members')
-        for i in (1, 2, 3):
-            c.stop(i)
-        (c.dir / 'n1').rename(c.dir / 'n1.aside')
-        c.start(2, join=1)
-        c.start(3, join=1)
-        c.start(1)
-        out = until(c, 2, lambda o: 'Silent member: node 1' in o, 'emptied seed named', timeout=30)
-        rc, _ = status(c, 2)
-        check('emptied-seed', 'Cluster state: DEGRADED' in out and 'Silent member: node 1' in out
-              and 'Protection: full' not in out, f'rc={rc} ' + brief(out))
-    finally:
-        c.stop_all()
+    emptied_seed(env, holds)
     slow_import(env, tmp)
     slow_import(env, tmp, steps=True)
     bad = [a for a, ok in RESULT if not ok]

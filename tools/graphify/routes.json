@@ -39,7 +39,7 @@
  {"question": "what closes a PUT window when the PUT fails", "component": "client/put_window",
   "why": "the caller (the flusher in write.c) owes one put_win_close per open on every exit; the owner does not detect a missing close"},
  {"question": "reader blocked while a chunk PUT is in progress", "component": "client/put_window",
-  "why": "efs_dcache_put_win_wait is the reader wait; a close wakes it"},
+  "why": "read.c waits in put_win_wait_ci_mark for the windows open at its cache miss; a close wakes it"},
  {"question": "another user sees my find results", "component": "client/efs_fuse.find_res",
   "why": "find_res fetches first and serves the caller's own result; another uid or gid gets its own"},
  {"question": "find query file reads old bytes after the search changed", "component": "client/efs_fuse.find_res",

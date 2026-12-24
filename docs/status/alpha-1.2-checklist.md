@@ -43,7 +43,7 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 |---|---|---|---|---|
 | [K005](k/K005.md) | VERIFY | no | D164 | Cell owed: the fence script enumerates every session-owned mutating entry point, each refusing an UNREGISTERED or FENCED epoch on a mount. Hardware-RDMA k05 groups; a candidate run. |
 | [K012](k/K012.md) | VERIFY | no | D164 | The historical trigger, still unisolated; and the candidate run. All four combinations are run (wave 1002 cells and the netem arm; see Dispositions). |
-| [K015](k/K015.md) | VERIFY | no | D164 | Run lost-reply mode on distinct hosts, a cold-remount read and the historical W52 A/B. See K110 for kill modes. |
+| [K015](k/K015.md) | FIXED | no | D164 | Run lost-reply mode on distinct hosts, a cold-remount read and the historical W52 A/B. See K110 for kill modes. |
 | [K020](k/K020.md) | VERIFY | no | D164 | Real-host capacity and protection-debt acceptance: a lane 2 cell on distinct hosts, 3 to 8 members: status and df equal the 3-of-N bound; a full member creates no silent debt. |
 | [K048](k/K048.md) | VERIFY | no | D164 | Cell owed (near the top of its lane): tests/test_w130_dir_fault.py with individually fsynced names and a live cross-group migration, exact set compared. W130 storm gate; K74 ORCD listing. |
 | [K062](k/K062.md) | VERIFIED | yes | D164 | Run the wider live authority matrix deferred in wave 1158 (D164). |
@@ -71,7 +71,7 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K372](k/K372.md) | VERIFIED | yes | K-row Owed / review #3649 | VERIFIED for the 1.0 check. In 1.2, check the receive deadline for a silent member and whether a leader change ends the wait. Cover the remaining L44 create outcome alongside K106 and K205. |
 | [K378](k/K378.md) | OPEN | no | D164 | A deterministic near-quota red cell: the spare is placed elsewhere on four members, visible debt on three; a design note for b and c, then code on fable's order. Part a is on devel. |
 | [K383](k/K383.md) | VERIFIED | no | K-row Owed / review #3649 | VERIFIED for the 1.0 check. In 1.2, observe live `efs-mgmt status` during the mounted four- and six-member restarts with K379. |
-| [K393](k/K393.md) | VERIFY | no | D164 | Which deadline (constant, value, where set); for a sample of the 2,025 single-attempt cases, how long the third member took to answer that PUT and where. No deadline is raised as a fix. |
+| [K393](k/K393.md) | OPEN | no | D164 | Which deadline (constant, value, where set); for a sample of the 2,025 single-attempt cases, how long the third member took to answer that PUT and where. No deadline is raised as a fix. |
 | [K397](k/K397.md) | OPEN | no | D164 | K395's cause (this row's EIO); the retry figures for the title's minutes; the overshoot past 30 s goes to K417. |
 | [K399](k/K399.md) | VERIFY | no | D164 | the mounted face (no hook yet) and the effect on K367 after. |
 | [K426](k/K426.md) | FIXED | no | D164 | rerun test_b6_room_claimant alone in a loop on one host to get the rate; trace which claim succeeded and whether the bytes fit. |
@@ -154,7 +154,7 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K470](k/K470.md) | FIXED | no | fable, Dec 22 | open(O_CREAT|O_EXCL) creates the file, then returns EBUSY without a log line when a later step gets no answer. |
 | [K471](k/K471.md) | FIXED | no | fable, Dec 22 | Two packer jobs write backoff_until_ns without an atomic; the pause after a failed copy can be cut short. |
 | [K472](k/K472.md) | OPEN | no | fable, Dec 22 | stat() or open() waiting for another mount returns EINTR on an ordinary signal; Linux file systems do not. |
-| [K473](k/K473.md) | OPEN | yes | fable, Dec 22 | read() beside a repeated overwrite of the same bytes can return EIO; the file is whole. |
+| [K473](k/K473.md) | FIXED | yes | fable, Dec 22 | read() beside a repeated overwrite of the same bytes can return EIO; the file is whole. |
 | [K474](k/K474.md) | OPEN | yes | fable, Dec 22 | 33 small separate write() calls into one chunk after a failed read of it can store zeros over its other bytes. |
 | [K475](k/K475.md) | OPEN | yes | fable, Dec 22 | A member whose drive hangs is not reported anywhere; redundancy is lost without a word. |
 | [K476](k/K476.md) | OPEN | no | fable, Dec 22 | A read finds a damaged fragment and nobody repairs or reports it. |
@@ -218,5 +218,19 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K534](k/K534.md) | OPEN | no | fable, Dec 23 | a telemetry test fails when the reporter pauses; test only |
 | [K535](k/K535.md) | OPEN | no | fable, Dec 23 | two starts on one mount point: the refused one can leave a dead mount |
 | [K536](k/K536.md) | OPEN | no | fable, Dec 23 | one call can wait several times in a row, up to 103 s |
-| [K537](k/K537.md) | OPEN | no | fable, Dec 23 | --stop through a symlink finds no mount, wrong reason printed |
+| [K537](k/K537.md) | OPEN | no | fable, Dec 23 | --stop through a symlink finds no mount; under a second mount on the path it stops the hidden one |
+| [K538](k/K538.md) | OPEN | no | fable, Dec 23 | leader marked down while it answers on open connections; EIO after 35 s; members accept no new connection |
+| [K539](k/K539.md) | OPEN | no | fable, Dec 23 | fsync() EIO after 30 s with two good copies, third member answers BUSY for good; by source, 1.0 too |
+| [K540](k/K540.md) | OPEN | no | fable, Dec 23 | one write() and fsync() sometimes stores a part twice; the extra copy goes within 90 s, bytes right |
+| [K541](k/K541.md) | OPEN | no | fable, Dec 23 | fsync() can return EIO before 30 s without progress, after four attempts that fail at once; in 1.0 too |
+| [K542](k/K542.md) | OPEN | no | fable, Dec 23 | test_e3_catchup.py and test_w159_apply_wait.py run about twice their budgets, on 1.0 too |
+| [K543](k/K543.md) | OPEN | no | fable, Dec 23 | a failed read of one segment's last block: the compaction answers success and deleted entries come back, on 1.0 too |
+| [K544](k/K544.md) | OPEN | no | fable, Dec 23 | stale replay: one branch would keep the published bytes instead of the mount's own and answer success; no way to it known |
+| [K545](k/K545.md) | OPEN | no | fable, Dec 23 | a member that cannot apply keeps leading: all changes EIO until it is stopped |
+| [K546](k/K546.md) | OPEN | no | fable, Dec 23 | a member's own missing row counts as 'file dead' (by source) |
+| [K547](k/K547.md) | OPEN | no | fable, Dec 23 | sound members apply a write without a grant (second line of defence) |
+| [K548](k/K548.md) | OPEN | no | fable, Dec 23 | resync must replace, not merge; say why the local store was unusable |
+| [K549](k/K549.md) | OPEN | no | fable, Dec 23 | a merge of overlapping level 1 segments loses newer values in silence |
+| [K550](k/K550.md) | OPEN | no | fable, Dec 23 | full listen backlog: member never marked, request held 30 s |
+| [K551](k/K551.md) | OPEN | no | fable, Dec 23 | fsync-split line: report_ms is always 0 |
 | [K262](k/K262.md) | OPEN | yes | fable, Dec 23 | A read() beside writes of the same mount returns two versions in some runs; reopened. |

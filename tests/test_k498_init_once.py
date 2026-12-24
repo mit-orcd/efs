@@ -280,7 +280,8 @@ try:
     c.wait_log(3, r'can never be a member')   # told to all the same, the cluster still refuses that endpoint
     c.stop(3)
     shutil.rmtree(c.dir / 'n3')
-    c.ports[3] = k.free_port()
+    c.ports[3], held = k.claim_port()
+    c.held.append(held)
     hellos = sum(c.log(i).count('joining store') for i in (1, 2))
     def receivers():    # the records a declaration could change, and what the members hold open
         return ([hashlib.sha256((c.dir / f'n{i}' / 'mdraft' / n).read_bytes()).hexdigest()

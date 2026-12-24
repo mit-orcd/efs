@@ -183,6 +183,17 @@ def cell_lazy(c, env):
     return bad
 
 
+def refusal(p):
+    """The line of a start's whole output that says why it refused; the tails below are cut short."""
+    rows = out(p).splitlines()
+    for w in ('cannot establish safe-stop control channel', 'another efs-fuse is starting', 'still serving',
+              'Permission denied', 'in use'):
+        for r in rows:
+            if w in r:
+                return r.strip()
+    return 'no line that says why'
+
+
 def cell_race(c, rounds, env):
     """Two starts on one mount point after an unmount: exactly one mounts, the other refuses."""
     mnt = c.mnt / 'race'
@@ -203,7 +214,10 @@ def cell_race(c, rounds, env):
         dead = [q for q in (a, b) if q.poll() is not None]
         if len(alive) != 1 or len(dead) != 1 or not os.path.ismount(mnt) or dead[0].returncode == 0:
             bad.append(f'round {i}: want one mounted and one refused: alive {[q.pid for q in alive]}, dead rc '
-                       f'{[q.returncode for q in dead]}\na: {out(a)[-300:]}\nb: {out(b)[-300:]}')
+                       f'{[q.returncode for q in dead]}\n'
+                       + ''.join(f'refusal {n} (rc {q.returncode}): {refusal(q)}\n'
+                                 for n, q in (('a', a), ('b', b)) if q.poll() is not None)
+                       + f'a: {out(a)[-300:]}\nb: {out(b)[-300:]}')
             print('FAIL', bad[-1], flush=True)
             for q in alive:
                 q.kill()

@@ -20,7 +20,7 @@ publication stage (`pub_stage.c`, `efs_meta_pub_stage_visible` in
 | State | Meaning | Who can read it |
 |---|---|---|
 | **staged** | Written into the apply thread's scope, not yet in the committed table | Only the applying thread (`apply_scope` is `__thread`; `lookup`/`merge_scan` in `kv_lsm.c` read `apply_scope.mt` while `apply_staging(l)` holds) |
-| **committed** | `efs_kv_lsm_apply_end` wrote the scope's items plus the apply cursor as one atomic WAL record (`lsm_batch`) and released the writers lock | Every reader, including a table scan on another thread (`lsm_scan_from` takes `lsm_rlock`, a read hold on `l->view_rw` in `kv_lsm_internal.h`, not `l->writers`, and so sees "the old committed table" until then: `kv_lsm.h`) |
+| **committed** | `efs_kv_lsm_apply_end` wrote the scope's items plus the apply cursor as one atomic WAL record (`lsm_batch`), which merges them into the readable memtable and drops the view lock before `apply_end` releases the writers lock | Every reader, including a table scan on another thread (`lsm_scan_from` takes `lsm_rlock`, a read hold on `l->view_rw` in `kv_lsm_internal.h`, not `l->writers`, and so sees "the old committed table" until then: `kv_lsm.h`) |
 | **visible** (to a derived counter) | The counter's delta was noted (`efs_meta_gc_pending_note`, `degraded_note`, both in `gc.c`) | Any thread at once, through `efs_meta_gc_pending_peek` / `efs_meta_degraded_count_peek`, under the counter's leaf mutex |
 
 The note is not tied to the commit. In efsd every note runs on the apply
@@ -68,13 +68,13 @@ at a time.
 5. **Commit or abort.** `host_apply` calls `efs_kv_lsm_apply_end` with the
    apply cursor when the normalized apply result (`ret`) is `EFS_OK`, else
     with NULL. A business refusal (`rc`) can still commit its receipt and
-    cursor; IO/NOMEM/UNSUPPORTED are infrastructure failures and abort. With a cursor
+    cursor; IO/NOMEM/UNSUPPORTED/TXN_FULL/TXN_VALUE are apply failures and abort. With a cursor
    it commits every staged item plus the cursor in one `lsm_batch` call
    (one WAL record); with NULL nothing staged escapes. Committed means
    readable, not yet fsynced: per `kv_lsm.h`, under a sync hold the WAL
    write is not fsynced until the last `efs_kv_lsm_sync_release`. It then clears the
-   scope and releases `l->writers`. Only after this do scans on other
-   threads see the rows.
+   scope and releases `l->writers`. Scans on other threads can see the rows
+   earlier: once `lsm_batch` has merged them and dropped the view lock.
 
 ## How a derived counter is derived
 
@@ -169,7 +169,7 @@ needed to settle a stage row in another group, the group's leader reads it
 before it appends the entry (`efs_meta_pub_stage_abort_hint`, called from
 `host_stage_hint_one` under `host_propose_impl`; the decision is read under
 the coordinator group's ReadIndex) and puts the result in the entry. The
-stage PREPARE is the 238-byte record plus a 16-byte trailer
+stage PREPARE is the 174-byte record plus a 16-byte trailer
 (`EFS_PUB_STAGE_PREPARE_LEN`): the txid of the stage's owner if the leader
 read that owner's decision as ABORT, else zeros. `efs_meta_apply_publication_stage`
 deletes the stage it meets only when its owner is that txid

@@ -21,7 +21,6 @@ K020	a	Q3T,Q6T,Q9T,Q3R,Q6R,Q9R	-	*=b-checks	-	either	9	79
 K021	a	Hc,OR	-	-	OR=k21-seven-clients	either	3	86
 K022	a	SIT,SIR	-	-	SIT+SIR=k22-leader-admission+k22-snapshot-import-1gib	either	3	480
 K028	b	G	test_member_limit,test_placement	-	-	tcp	3	30
-K029	a	OT,OR,SK,SR	-	-	OT+OR=w52-20k+stepdown-8k+lostreply-2k	either	7	270
 K031	a	G,OR	test_rdma_fork_poller,test_rdma_message	-	OR=*	either	3	86
 K033	a	Q3T,Q6T,Q9T,Q3R,Q6R,Q9R,Hd	-	*=a13-node-addition	-	either	9	79
 K034	a	Q3T,Q6T,Q9T,Q3R,Q6R,Q9R,OT,OR	-	*=b6-member-down	OT=k33-payload+e2-peer-stop-loop;OR=k33-payload+e2-peer-stop-loop-keep	either	9	86
@@ -254,7 +253,6 @@ K329	b	G	test_k329_resume,test_session_admission,test_namespace_authority,test_t
 K341	b	G	test_k341_read_round_start.py	-	-	tcp	3	30
 K300	a	OR	-	-	OR=k21-seven-clients	rdma	3	86
 K314	c	-	-	-	-	tcp	0	0
-K350	b	G	test_store_durability	-	-	tcp	3	30
 K352	c	-	-	-	-	tcp	0	0
 K363	b	G	test_frag_record,test_get_integrity,test_membership,test_sum_sizes	-	-	tcp	3	30
 K367	b	G	test_k367_beat.py,test_raft	-	-	tcp	3	30
@@ -273,7 +271,6 @@ K387	a	K387C	-	-	-	tcp	3	1
 K388	a	K388C	-	-	-	tcp	3	1
 K389	a	K389C	-	-	-	tcp	3	1
 K392	a	K392C	-	-	-	tcp	3	1
-K393	a	K393C	-	-	-	tcp	3	1
 K395	a	K395C	-	-	-	tcp	3	1
 K397	a	K397C	-	-	-	tcp	3	1
 K398	a	K398C	-	-	-	tcp	3	1
@@ -334,6 +331,7 @@ K501	c	-	-	-	-	tcp	0	0
 K485	c	-	-	-	-	tcp	0	0
 K482	c	-	-	-	-	tcp	0	0
 K511	c	-	-	-	-	tcp	0	0
+K473	c	-	-	-	-	tcp	0	0
 K500	c	-	-	-	-	tcp	0	0
 K503	c	-	-	-	-	tcp	0	0
 K514	c	-	-	-	-	tcp	0	0

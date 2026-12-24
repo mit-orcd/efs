@@ -4,7 +4,7 @@ import copy, importlib.util, json, os, pathlib, subprocess, tempfile
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 main_source=(ROOT/'src/client/efs_fuse/main.c').read_text()
 assert main_source.index('efs_metrics_start()') > main_source.index('pid_t child = fork()')
-assert main_source.index('efs_metrics_start()') < main_source.index('int session_rc = efs_client_session_start()')
+assert main_source.index('efs_metrics_start()') < main_source.index('session_rc = efs_client_session_start()')
 with tempfile.TemporaryDirectory(prefix='efs-metrics-') as td:
     binary=pathlib.Path(td)/'metrics'
     subprocess.run([os.environ.get('CC','cc'),'-std=c99','-D_GNU_SOURCE','-D_FORTIFY_SOURCE=2','-Wall','-Wextra','-Werror','-O2','-pthread','-Iinclude','tests/test_metrics.c','-o',str(binary)],cwd=ROOT,check=True)

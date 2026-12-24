@@ -168,7 +168,8 @@ or backend behavior. No new storage-performance claim follows from this move.
 ## Latency measurement contract
 
 Engine data latency surrounds the complete `slot_put` / `slot_get` call using
-`CLOCK_MONOTONIC`, rounded to integer microseconds. It includes admission,
+`CLOCK_MONOTONIC`, in whole microseconds (each clock reading is truncated before
+the subtraction). It includes admission,
 writer scheduling, filesystem work, I/O and return scheduling. It is not device
 latency or end-to-end FUSE latency. QD workers issue the next request only after
 the previous one completes: this measures a closed-loop workload and does not

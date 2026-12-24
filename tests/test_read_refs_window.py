@@ -43,7 +43,7 @@ uint64_t efs_client_map_clock(void){return 0;}
 void efs_client_map_held(efs_ino_t n,uint32_t a,uint32_t b,uint64_t u){(void)n;(void)a;(void)b;(void)u;}
 static __attribute__((unused)) void read_ahead_group(efs_ino_t n,uint32_t a,uint32_t b){(void)n;(void)a;(void)b;assert(0);}
 __thread efs_ino_t efs_client_strict_ino;
-int efs_dcache_put_win_wait(efs_ino_t n,uint32_t cs,uint64_t o,uint64_t len){(void)n;assert(cs==131072&&len>0&&o%cs==0);return window_rc;}
+int put_win_open_in(efs_ino_t n,uint32_t ci0,uint32_t ci_last){(void)n;assert(ci0<=ci_last);return window_rc;}
 int efs_dcache_has(efs_ino_t n,uint32_t ci){(void)n;(void)ci;return 0;}
 int efs_export_get_chunk(struct efs_export*e,efs_ino_t n,uint32_t ci,struct efs_chunk_entry*r){(void)e;(void)n;(void)ci;memset(r,0,sizeof(*r));if(map_epoch){r->read_view.count=1;r->read_view.fence_epoch=map_epoch;}return 0;}
 void *efs_rdcache_pin(efs_ino_t n,uint32_t ci,uint32_t len,const uint8_t **p){(void)n;(void)ci;(void)len;pins++;*p=data;return data;}
@@ -102,9 +102,8 @@ int main(void){struct efs_read_ref refs[2];pthread_mutex_init(&g_client.idx_mu,N
  assert(!efs_client_read_refs(42,UINT64_MAX-131071,131072,refs,2)&&!pins);
  assert(!efs_client_read_refs(42,(uint64_t)UINT32_MAX*131072,131072,refs,2)&&!pins);
  ready=0;assert(!efs_client_read_refs(42,0,131072,refs,2)&&!pulls&&!pins);ready=1;
- window_rc=EFS_ERR_BUSY;assert(efs_client_read_refs(42,0,131072,refs,2)==EFS_ERR_BUSY&&!pins&&!memcmp(saved,refs,sizeof(refs)));
- window_rc=EFS_ERR_IO;assert(efs_client_read_refs(42,0,131072,refs,2)==EFS_ERR_IO&&!pins);
- window_rc=1;assert(efs_client_read_refs(42,0,262144,refs,2)==2&&pins==2&&!unpins&&refs[0].data==data&&refs[1].len==131072);for(int i=0;i<2;i++)efs_rdcache_unpin(refs[i].pin);assert(unpins==2);
+ window_rc=1;assert(efs_client_read_refs(42,0,131072,refs,2)==0&&!pins&&!memcmp(saved,refs,sizeof(refs))); /* K473: beside a PUT the copy path reads */
+ window_rc=0;assert(efs_client_read_refs(42,0,262144,refs,2)==2&&pins==2&&!unpins&&refs[0].data==data&&refs[1].len==131072);for(int i=0;i<2;i++)efs_rdcache_unpin(refs[i].pin);assert(unpins==2);
  /* Each aligned cache hit still needs a current size and map. */
  int before=pulls,v0=views,p1=pins;
  assert(efs_client_read_refs(42,0,262144,refs,2)==2&&pulls==before+1&&views==v0+1);

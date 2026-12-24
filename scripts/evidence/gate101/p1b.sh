@@ -1,0 +1,37 @@
+#!/bin/bash
+# Part 1b of the 1.0.1 gate: G part 2 as docs/testing/test-plan.md (lines 248-252) defines it. scripts/run_fault_gate.py
+# builds a private fault tree (make fault-gate-bins) and a plain one, runs the 54 fault-tree commands and the plain control
+# (test_faults_env_ignored.py): 55 lines, each PASS, FAIL or NOTRUN, in the run's log. Exit 1 on a red, 3 on a NOTRUN.
+# Nothing is listed here: the list is the script's. Trees and per-command logs stay in the run's work directory.
+# Run from the gate's source tree (body runs in $T). Stores and mounts are fresh children of the host's roots.
+. "$(dirname "$0")/common.sh"
+
+body() {
+    local src full rc=0 start secs
+    src="$HOME/orcd/scratch/efs/efs-src.git"
+    full=$(git -C "$src" rev-parse --verify "$C^{commit}") || return 1
+    # the archive carries the commit id in its pax comment; run_fault_gate.py checks it against --commit
+    git -C "$src" archive --format=tar "$full" > "$D/src.tar" || return 1
+    start=$(date +%s)
+    # fresh children only: the run directory under the store, the mount beside the mount root, the work dir on the store
+    local runfresh="$STORE/fgrun" mountfresh
+    mountfresh="$(dirname "$MROOT")/fgrun"
+    python3 scripts/run_fault_gate.py --archive "$D/src.tar" --commit "$full" \
+        --run-dir "$runfresh" --mount-dir "$mountfresh" --work-dir "$STORE/fgwork" --jobs 8 \
+        > "$D/p1b-run.out" 2>&1 || rc=$?
+    secs=$(( $(date +%s) - start ))
+    # the runner built its own fault tree; what it started must have held the hooks (its plain tree starts nothing)
+    gate_hooks faults $STORE/fgwork/fault/efs-fuse $STORE/fgwork/fault/efsd $STORE/fgwork/fault/tests/faults/efsd || return 1
+    git -C "$src" -c core.quotepath=false ls-tree -r "$full" -- Makefile include src deps tests scripts | gate_tree_check $STORE/fgwork/fault || return 1
+    echo "p1b WALL ${secs}s (run_fault_gate.py rc $rc)"
+    grep -E '^(PASS|FAIL|NOTRUN|TOTAL) ' "$D/p1b-run.out" > "$D/p1b-lines.txt" || true
+    echo "p1b lines: $(grep -c -E '^(PASS|FAIL|NOTRUN) ' "$D/p1b-lines.txt") commands printed; $(tail -1 "$D/p1b-lines.txt")"
+    case $rc in
+        0) return 0 ;;
+        3) grep -E '^NOTRUN ' "$D/p1b-lines.txt" > "$D/notrun.txt"; return 3 ;;
+        *) return 1 ;;
+    esac
+}
+
+case "${2:-}" in ""|--small) HOST_ARG=fstor007;; *) HOST_ARG=$2; set -- "$1" "${@:3}";; esac
+gate_main p1b "$HOST_ARG" cluster 240 "1.0.1 gate part 1b: G part 2, run_fault_gate.py (54 fault-tree commands and the plain control)" body "$1"

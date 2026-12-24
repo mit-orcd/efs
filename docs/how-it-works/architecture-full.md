@@ -65,7 +65,7 @@ the user on Oct 9, 2026 (D36).** Earlier review history remains in
 [design history](../archive/design-history.md). The current §2 requirement takes
 precedence over that history; the four-node metadata protocol remains an
 explicit implementation/design gap, not a reason to weaken the requirement. The
-metadata layer described here replaces the current whole-table snapshot +
+metadata layer described here replaced the earlier whole-table snapshot +
 2PC design. The data path is unchanged in mechanism (client-direct RDMA,
 k+f EC) but its commit semantics are specified precisely (§7.3). The bar
 for the design is that it earns the *idea* of an "extreme filesystem": it
@@ -956,7 +956,7 @@ is **enforced, not assumed**: `CLOCK_REALTIME` can step backwards, so
 implicit time updates are clamped by `MAX` — a documented HPC-suited choice,
 not bit-exact wall-clock POSIX. **atime is
 `noatime` by default** (reads do not update atime at all), `relatime` a
-coalesced mount option; strict per-read atime is deliberately not offered.
+coalesced mount option (not built); strict per-read atime is deliberately not offered.
 
 **Truncate is logical; reclamation is deferred (D25 — this replaces the
 earlier in-entry range delete, the per-lane `LANE_FENCE` entries and the
@@ -1992,6 +1992,64 @@ The user limits this release to TCP/direct I/O/files and defers containers and
 repair/recovery qualification. This is a release scheduling decision, not a
 change to the numbered architectural protection contracts. [Exact decision,
 remaining gates and limits](../status/2026-10/v030-release-scope-20261012.md). Execution stays stopped.
+
+### D214 (Dec 24, 2026): the stale-read repair joins 1.0.1 if it is ready in time
+
+The user: "Yes, if ready", to the question whether the repair of [K560](../status/k/K560.md) (`read()` can return old bytes after another client's
+in-place rewrite) goes into 1.0.1 as well. It joins if it has passed review when [K558](../status/k/K558.md)'s repair has. If not, 1.0.1 does not
+wait and its notes get a line.
+
+### D213 (Dec 24, 2026): the K475 stall and K558 are repaired in 1.0.1 before the final gate run
+
+The user: "Both repairs first: the K475 stall repair and the K558 fsync() repair go into 1.0.1 before the final gate run." The stall repair
+([K475](../status/k/K475.md)) is merged at fc76d414e1eb. After [K558](../status/k/K558.md)'s repair every gate part that builds the product runs again; part 10a accepts no
+known failure.
+
+### D212 (Dec 24, 2026): the startup line for stores damaged by K543 enters 1.0.1
+
+The user: "Yes, into 1.0.1". A server whose store carries [K543](../status/k/K543.md)'s damage says so at its start. The line repairs nothing.
+
+### D211 (Dec 24, 2026): a 1.0.2 release; K507 is fixed there, without a warning in the 1.0.1 notes
+
+The user: "Yes to a 1.0.2 release with K543's open parts, K507, K550, K531, K527 and K490, with a design for K506 first. K507 is
+fixed in 1.0.2; 1.0.1's notes keep no warning." So after 1.0.1 there is a 1.0.2 with [K543](../status/k/K543.md)'s open parts
+([K545](../status/k/K545.md) to [K549](../status/k/K549.md)), [K507](../status/k/K507.md), [K550](../status/k/K550.md), [K531](../status/k/K531.md), [K527](../status/k/K527.md) and
+[K490](../status/k/K490.md); [K506](../status/k/K506.md) gets a design first. This replaces D209 for K507: the fix is 1.0.2 work and the 1.0.1 notes
+get no K507 line. 1.0.1 stays frozen (D198), its gate has the hosts first, and nothing of 1.0.2 lands on devel before the cut.
+Plan: [alpha-1.0.2-plan-20261224.md](../status/2026-12/alpha-1.0.2-plan-20261224.md).
+
+### D210 (Dec 24, 2026): the final gate run is without parts 10b and 10c
+
+The user: "Yes, drop gate parts 10b and 10c". The 1.0.1 final run has no part 10b (the project's own runs) and no part 10c
+(the six- and nine-member suites); no trial of either is owed. The release is gated with three members, and its notes say so.
+
+### D209 (Dec 24, 2026; replaced the same day by D211): K507 goes to 1.2, with a warning in the 1.0.1 notes
+
+The user: "Yes, leave K507 for 1.2 with a warning in 1.0.1's notes". The [K507](../status/k/K507.md) fix stays out of 1.0.1; its notes
+get a line: a server with a damaged metadata block may stop, again at every start, or go on and differ from the others; stop
+that server.
+
+### D208 (Dec 24, 2026): the K543 repair enters 1.0.1
+
+The user: "Yes, into 1.0.1", to the question whether the [K543](../status/k/K543.md) repair enters the frozen release once its last two
+tests pass. They passed; the repair is merged at 6e0485a101bd. It prevents new damage and heals nothing already damaged. The
+startup line for damaged stores is a separate question. No K543 warning is added to the 1.0 notes afterwards (the user's word,
+relayed by the reviewer, Dec 24); what an operator must know goes into the 1.0.1 notes entry.
+
+### D207 (Dec 24, 2026): K531 and K527 stay out of 1.0.1
+
+The user: "Yes, leave both out", to the question whether the [K531](../status/k/K531.md) and [K527](../status/k/K527.md) repairs stay out of 1.0.1 and
+both problems are described in its notes. This ends D201's condition for K531. Both repairs are 1.2 work.
+
+### D206 (Dec 24, 2026): merges into local devel on fable's go
+
+The user, typed in the coordinator's session: "Yes, always", to the question "May I merge what fable approves into local devel without asking you each time, starting with K520?"
+
+The coordinator's reading of the limits, not the user's words: local devel only, at a commit that has fable's go. Pushes, deletions, installs, the tag and questions of scope (what enters a frozen release) stay with the user.
+
+### D205 (Dec 23, 2026): K512 goes to 1.2, with a line in the 1.0.1 notes
+
+The user, typed in the coordinator's session: "yes for both", with a list of two questions. This one: "move K512 to 1.2, with a line in the 1.0.1 notes instead of a fix?" The other: publish the [K531](../status/k/K531.md) warning on the v1.0.0-alpha release page, with the wording of L104 (D204).
 
 ### D204 (Dec 23, 2026): users of 1.0 are warned about K531
 
@@ -10317,6 +10375,21 @@ Live cluster scheduling remains NOTRUN; next action is review and release
 qualification, not a claim of global acceptance. See
 [W172 evidence](../status/2026-11/apply-abort-ownership-20261112.md).
 
+### W173 — Client write path: five cleanups without a change of behaviour
+
+Class: maintainability. From Mike's inventory review of Dec 24, 2026 (notes outside this repository); recorded for
+1.2, nothing built, no system call affected. Lines are of `src/client/write.c` unless said.
+
+1. Two REPORT call sites fill a record by hand and `report_fill_owned()` then overwrites it: about 20 lines without effect.
+2. The cached-bytes label of `struct dcache_ent` (`have_base`, `lazy`, `body_gen`, `body_base`, `base_gen`) is set by hand in five
+   blocks (`dcache_patch_full`, `dcache_apply_init` twice, `dcache_merge_owned`, `dcache_install_image`); one setter.
+3. `data`, `len` and `have_base` are dropped in three places; one function that lets go of the body.
+4. Sixteen `object_*` fields and `stored_end` are written in one block in `dcache_put_now_budgeted`; a nested struct makes it one assignment.
+5. The REPORT record is built by repeated code; one builder.
+
+The wrong figure found by the same review is [K551](../status/k/K551.md). Gate when built: every `tests/*.py` that slices a touched
+function, the sanitizer entries by name, `make -i test` against the base.
+
 
 ## Appendix 6 — Naming
 
@@ -13697,7 +13770,8 @@ or backend behavior. No new storage-performance claim follows from this move.
 ### Latency measurement contract
 
 Engine data latency surrounds the complete `slot_put` / `slot_get` call using
-`CLOCK_MONOTONIC`, rounded to integer microseconds. It includes admission,
+`CLOCK_MONOTONIC`, in whole microseconds (each clock reading is truncated before
+the subtraction). It includes admission,
 writer scheduling, filesystem work, I/O and return scheduling. It is not device
 latency or end-to-end FUSE latency. QD workers issue the next request only after
 the previous one completes: this measures a closed-loop workload and does not

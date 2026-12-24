@@ -138,7 +138,7 @@ Historical October 22 legend (retained):
 | K12 | O_EXCL create answered EEXIST | correctness | VERIFY | no | [K012](k/K012.md) |
 | K13 | Folded span retry resurrects after history eviction (W88, W86) | publication correctness | VERIFIED | yes | [K013](k/K013.md) |
 | K14 | Multi-chunk publication is not atomic (torn reads, W77) | integration gap | VERIFIED | yes | [K014](k/K014.md) |
-| K15 | Append reservation replay across leader changes; slow REPORT (W64, W52) | correctness | VERIFY | no | [K015](k/K015.md) |
+| K15 | Append reservation replay across leader changes; slow REPORT (W64, W52) | correctness | FIXED | no | [K015](k/K015.md) |
 | K16 | Fragment integrity is not bound to identity (W75) | integrity | VERIFIED | yes | [K016](k/K016.md) |
 | K17 | STALE replay convergence: C1 passed, pub-stale criterion open (0a, D27) | correctness | VERIFIED | yes | [K017](k/K017.md) |
 | K18 | Fold/GC data loss (W54, W38): distinct-host RDMA gate not run | correctness | VERIFIED | yes | [K018](k/K018.md) |
@@ -152,7 +152,7 @@ Historical October 22 legend (retained):
 | K26 | LeakSanitizer aborts on node9900/node9901; F1 needs a working leak check | environment | VERIFIED | no | [K026](k/K026.md) |
 | K27 | ior easy write on `d94ca85bf` is 710–863 MiB/s against 1,329 MiB/s on `08cc16af4`, same cluster, thr | regression, unattributed | CLOSED | no | [K027](k/K027.md) |
 | K28 | clusters larger than four members (cap raised to 16) | implementation gap / scope | VERIFIED | yes | [K028](k/K028.md) |
-| K29 | Append path stalls near zero for minutes without a leader change | availability / performance | VERIFY | no | [K029](k/K029.md) |
+| K29 | Append path stalls near zero for minutes without a leader change | availability / performance | CLOSED | no | [K029](k/K029.md) |
 | K30 | Intermittent `make test` failures on devel on amd (32 CPU; Oct 23, merged `9b38af915`, full suite 1, | test correctness | VERIFIED | no | [K030](k/K030.md) |
 | K31 | RDMA clients lost larger replies when the mount session started before the daemon fork | correctness / transport, alpha blocker | VERIFIED | no | [K031](k/K031.md) |
 | K32 | ior easy write fell from ~1.3 GiB/s to ~0.36–0.5 GiB/s after the fourth wave; reads unchanged | performance regression (Stage 3 by D50) | DECIDED | no | [K032](k/K032.md) |
@@ -473,7 +473,7 @@ Historical October 22 legend (retained):
 | K347 | fsync() returns EIO after a data flush ends BUSY (rc -13) on a healthy cluster; the data is published 32-39 s later | Client, data upload under a seven-mount load (4 of 55 runs, Dec 13) | OPEN | no | [K347](k/K347.md) |
 | K348 | fsync() returns EIO after the 30 s flush bound although the data is stored, seven mounts on a saturated disk (not the L35 case) | Client, `fsync()` waiting behind another call on the same file under a seven-mount load (rare; seen once) | OPEN | no | [K348](k/K348.md) |
 | K349 | the seven-mount suite misses its test deadlines on intel1 over TCP (10 of 12 runs red on devel) | Test or server, seven mounts and three members on one host (intel1, one NVMe, load 12-17 on 8 CPUs) | OPEN | no | [K349](k/K349.md) |
-| K350 | a store on XFS: the first write of each new fragment file takes milliseconds of CPU in the allocator once free space is fragmented (node9900, Dec 12) | Server store on XFS, speed: every fragment PUT creates and first-writes a new file (no stored data at risk) | VERIFY | no | [K350](k/K350.md) |
+| K350 | a store on XFS: the first write of each new fragment file takes milliseconds of CPU in the allocator once free space is fragmented (node9900, Dec 12) | Server store on XFS, speed: every fragment PUT creates and first-writes a new file (no stored data at risk) | CLOSED | no | [K350](k/K350.md) |
 | K351 | fragment files are written without regard to the store filesystem's geometry (stripe unit and width, allocation alignment) | Server store layout, speed (alpha 1.1, by the user's word) | OPEN | no | [K351](k/K351.md) |
 | K352 | a metadata group with more than 4,294,967,295 live rows cannot write a snapshot, so a new or lagging member never catches up | Server metadata store (kv_lsm snapshot export), scale limit, alpha 1.1 by the user's word (found by reading code, not reproduced) | FIXED | no | [K352](k/K352.md) |
 | K353 | the metadata store holds one open file per segment, and a failed open is reported as NOT_FOUND, so running out of descriptors looks like a missing segment | Server metadata store (kv_seg), error mapping and descriptor use (EMFILE mapping reproduced on one valid segment); the EMFILE mapping fix alpha 1.2, the descriptor bound alpha 1.1 with the storage engine (D158; first set 1.1 by the user, Dec 13, wave 532) | FIXED | no | [K353](k/K353.md) |
@@ -516,7 +516,7 @@ Historical October 22 legend (retained):
 | K390 | fstat() after a mount's own fsync() returned a size 1,728 bytes short of its write's end, once, with another mount appending (K388 probe) | Client size after fsync; seen once in the K388 probes | OPEN | no | [K390](k/K390.md) |
 | K391 | after a member restart every new fragment takes the fallback placement path, and PUTs are slower with 14 stores than with 4 | Server fragment placement after reopen; store-count scaling (D113) | OPEN | no | [K391](k/K391.md) |
 | K392 | write() by the owner returns EIO, and every later write() on that descriptor, after the same mount set set-ID bits on the open file (chmod or fchmod); nothing is stored and the bits stay set | Client and member setattr; set-ID clearing on the owner's write | VERIFIED | yes | [K392](k/K392.md) |
-| K393 | chunks are acknowledged with two of three copies on a healthy cluster under load: the third PUT's deadline passes with no member stopped | Client fragment upload; redundancy on a healthy cluster (D113, D64) | VERIFY | no | [K393](k/K393.md) |
+| K393 | chunks are acknowledged with two of three copies on a healthy cluster under load: the third PUT's deadline passes with no member stopped | Client fragment upload; redundancy on a healthy cluster (D113, D64) | OPEN | no | [K393](k/K393.md) |
 | K394 | fsync() returned EBUSY after 64 s for a 300 MiB file whose data was stored (seven-mount suite, once; corrected from EIO) | Client fsync wait; seen once in the K342 diag series | CLOSED | no | [K394](k/K394.md) |
 | K395 | a member that restarts while another member is at its connection cap cannot connect to it; if it then becomes leader, the full member is without a leader for 22 to 29 s and open() can return EIO | member connection cap and leadership (src/server/efsd.c accept path) | OPEN | no | [K395](k/K395.md) |
 | K396 | write(), fsync() or close() can return EIO although data of the file was acknowledged, or its own wait was granted, less than 30 s before: the no-progress clock of a call is not reset by progress it depends on | Client no-progress clock (D64); by source, not seen | OPEN | no | [K396](k/K396.md) |
@@ -596,7 +596,7 @@ Historical October 22 legend (retained):
 | K470 | open(O_CREAT/O_EXCL) creates the file and then returns EBUSY without a log line when a later step of the open gets no answer | FUSE client, create and open | FIXED | no | [K470](k/K470.md) |
 | K471 | two packer jobs write the pause after a failed copy without an atomic | Member daemon, packer | FIXED | no | [K471](k/K471.md) |
 | K472 | stat() or open() that waits for another mount returns EINTR when the program gets an ordinary signal | FUSE client, metadata reads and open | FIXED | no | [K472](k/K472.md) |
-| K473 | read() can return EIO beside a write to the same bytes, although both copies are whole | FUSE client, read path | OPEN | yes | [K473](k/K473.md) |
+| K473 | read() can return EIO beside a write to the same bytes, although both copies are whole | FUSE client, read path | FIXED | yes | [K473](k/K473.md) |
 | K474 | after a failed read of the old chunk, 33 small separate write() calls can store zeros over its other bytes; fsync() returns 0 | FUSE client, write cache; silent loss | FIXED | yes | [K474](k/K474.md) |
 | K475 | a member whose drive hangs is not reported: no log line on it or on the leader, only a rising number in raft-status | Server, operator's view | VERIFY | yes | [K475](k/K475.md) |
 | K476 | a read that finds a damaged fragment is served from the other copies, but the damaged one is not repaired and not shown | Storage server and client read path, durability | OPEN | no | [K476](k/K476.md) |
@@ -630,7 +630,7 @@ Historical October 22 legend (retained):
 | K504 | an I/O error on a server's first data drive makes that server refuse every upload, though its other drives are healthy | storage member, drive failure | OPEN | no | [K504](k/K504.md) |
 | K505 | a read looks for a fragment on one drive after the other when its first guess is wrong: the cost grows with the number of drives | storage engine, read path, performance | OPEN | no | [K505](k/K505.md) |
 | K506 | the metadata store's files have no checksum over their rows: a bit that changes on the drive is read back as metadata without an error | metadata store, data integrity | OPEN | no | [K506](k/K506.md) |
-| K507 | a member with a damaged metadata block records a committed change as refused while the other members carry it out | metadata store, data integrity | OPEN | no | [K507](k/K507.md) |
+| K507 | a member with a damaged metadata block records a committed change as refused while the other members carry it out | metadata store, data integrity; also the efsd SIGSEGV on a damaged segment (kv_seg.c) | OPEN | no | [K507](k/K507.md) |
 | K508 | a full-chunk write() over existing data leaves zeros in the file when an earlier write() of the same file was given up | client, write-back after an error | FIXED | no | [K508](k/K508.md) |
 | K509 | with two members bad at once and a third free, an upload never tries the free one: fsync() returns EIO after about 60 s | client, error although a good member is free | OPEN | no | [K509](k/K509.md) |
 | K510 | truncate(), open(O_TRUNC) and an extending fallocate() return EIO after 8 s although the members are alive and answer | client, false error under load | OPEN | no | [K510](k/K510.md) |
@@ -660,9 +660,32 @@ Historical October 22 legend (retained):
 | K534 | the unit test of telemetry events fails when the reporter pauses: it sends more than there is room for | test only | OPEN | no | [K534](k/K534.md) |
 | K535 | two efs-fuse starts on one mount point at the same moment: the one that is refused can unmount the other's mount | client, start and unmount | OPEN | no | [K535](k/K535.md) |
 | K536 | one call can use several waits of its own in a row: write() and fsync() of up to 103 s with a refusing store | client, waits on a full or refusing store (D64) | OPEN | no | [K536](k/K536.md) |
-| K537 | efs-fuse --stop with a path through a symlink does not find the mount and blames TMPDIR | command refused with a wrong reason; nothing lost | OPEN | no | [K537](k/K537.md) |
+| K537 | efs-fuse --stop with a path through a symlink does not find the mount and blames TMPDIR | command refused with a wrong reason; or, under a second mount on the same path, the hidden mount stopped; no loss shown | OPEN | no | [K537](k/K537.md) |
+| K538 | A mount marks a member down that is answering it on open connections, when a new connection to it stays unanswered 5 s | fsync() returns EIO though the member answers | OPEN | no | [K538](k/K538.md) |
+| K539 | fsync() returns EIO after 30 s though two of three copies are stored, when the third member stays up and answers BUSY all that time | one member's trouble fails a save | OPEN | no | [K539](k/K539.md) |
+| K540 | one write() of 128 KiB and fsync() sometimes uploads the same part twice | extra write traffic; no wrong bytes seen | OPEN | no | [K540](k/K540.md) |
+| K541 | fsync() can return EIO before 30 s without progress: four attempts that fail at once end it | error returned earlier than the stated wait; the error is reported, no wrong bytes seen | OPEN | no | [K541](k/K541.md) |
+| K542 | two tests run far over their time budgets on node9901, on 1.0 and on 1.0.1's devel alike | tests, time; every run passes | OPEN | no | [K542](k/K542.md) |
+| K543 | a metadata compaction that cannot read one segment's last block answers success and brings deleted entries back, in 1.0 too | metadata store, data integrity; a read error on one member's drive | OPEN | no | [K543](k/K543.md) |
+| K544 | a branch of the stale replay stores the published bytes in place of the mount's own and answers success; no way to it is known | client, possible silent loss of an accepted write; by source | OPEN | no | [K544](k/K544.md) |
+| K545 | a member whose metadata compaction failed stops applying but keeps leading: every change returns EIO after 30 s until it is stopped, in 1.0 too | availability; a read error on one member's metadata drive | OPEN | no | [K545](k/K545.md) |
+| K546 | a member takes a row missing from its own store as proof that a file is dead (by source) | metadata store, possible data loss; by source, not run | OPEN | no | [K546](k/K546.md) |
+| K547 | sound members apply a write for a file without asking for a grant: a stranger's bytes and lane reach another file's rows | metadata, missing second line of defence; needs a wrong inode number first | OPEN | no | [K547](k/K547.md) |
+| K548 | an operator's resync of a damaged member merges into its store instead of replacing it, and nothing says why the local store could not be read | operations, recovery of a damaged member | OPEN | no | [K548](k/K548.md) |
+| K549 | a merge that meets two level 1 segments over one key range picks a winner in silence: newer values are lost | metadata store, silent wrong data; needs K543's damage first | OPEN | no | [K549](k/K549.md) |
+| K550 | a member whose listen backlog is full is never marked silent: a waiting request is held the whole 30 s instead of about 6 s | availability, client waits | OPEN | no | [K550](k/K550.md) |
+| K551 | the fsync-split log line always prints report_ms 0 | diagnostics, a wrong figure; no call affected | OPEN | no | [K551](k/K551.md) |
+| K552 | a chunk-mapping request waits behind a data fetch because both use the same fetch workers | client, read path; speed, no errno, no wrong byte | OPEN | no | [K552](k/K552.md) |
+| K553 | setting the modification time of a directory with 65,536 or more names can fail after a mkdir, rmdir, link, rename or unlink in it | metadata, spread directory; errno; an old limit, in 1.0 by source | OPEN | no | [K553](k/K553.md) |
+| K554 | release() and flock(LOCK_UN) hold a per-file-stripe mutex across sends to silent members, so another file's open() fails with EIO after 30 s | client, open path; errno on an unrelated file while members are silent | OPEN | no | [K554](k/K554.md) |
+| K555 | a file record left EXCLUSIVE after an abandoned create or a cut give-back is put right only when another mount asks for the file | delegation state; no errno and no hidden bytes seen; work left undone until asked for | OPEN | no | [K555](k/K555.md) |
+| K556 | a create, unlink or rename of a name waits behind a parked lookup of another name in its directory | client, namespace calls beside a dead holder's lookup | OPEN | no | [K556](k/K556.md) |
+| K557 | a lock granted to a waiter whose mount is gone blocks other mounts' lock requests until the fence | limit, lock; not a crash; the fence releases it | OPEN | no | [K557](k/K557.md) |
+| K558 | fsync() returns EIO within seconds when a replayed record meets one BUSY answer | client, false error; the later close() stored the bytes (by a unit on a model of the path, not on a mount) | OPEN | yes | [K558](k/K558.md) |
+| K559 | read() returns EIO after about 11 s when two of three fragments cannot be fetched in time | client, false error on read(); no wrong byte | OPEN | no | [K559](k/K559.md) |
+| K560 | read() can return old bytes after another client rewrote them in place and closed the file | wrong data returned with success; reachable by source, never seen on a mount | OPEN | no | [K560](k/K560.md) |
 
-Current counts: 67 FIXED / 254 VERIFIED / 22 VERIFY / 17 CLOSED / 9 DECIDED / 168 OPEN (537 rows).
+Current counts: 69 FIXED / 254 VERIFIED / 18 VERIFY / 19 CLOSED / 9 DECIDED / 191 OPEN (560 rows).
 <!-- K-REGISTER:END -->
 
 

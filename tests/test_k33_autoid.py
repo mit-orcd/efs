@@ -29,7 +29,7 @@ M4' (promise formation) and M1 (discovery finds peers only).
 import os, re, shutil, signal, subprocess, sys, tempfile, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from k33_daemons import Cluster, EFSD, MGMT, free_port, mgmt as _mgmt  # noqa: E402
+from k33_daemons import Cluster, EFSD, MGMT, free_port, claim_port, mgmt as _mgmt  # noqa: E402
 
 for b in (EFSD, MGMT):
     if not b.exists():
@@ -135,7 +135,9 @@ try:
                timeout=60)
     found = re.search(r'Joined cluster .* as node 6', c.last_run(6))
     assert found and c.alive(6)
-    p = subprocess.Popen([str(EFSD), '--join', c.ep(1), '--listen', '127.0.0.1:%d' % free_port(),
+    late_port, held = claim_port()
+    c.held.append(held)
+    p = subprocess.Popen([str(EFSD), '--join', c.ep(1), '--listen', '127.0.0.1:%d' % late_port,
                           str(c.dir / 'late'), '--quota', '1G', '--writers', '2',
                           '--discovery-port', str(disc)], stdout=open(c.dir / 'late.log', 'w'),
                          stderr=subprocess.STDOUT, env=env)

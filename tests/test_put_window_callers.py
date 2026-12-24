@@ -278,7 +278,6 @@ static void check(const char *what) {
         fprintf(stderr,"FAIL %s: opens=%u closes=%u wait=%d\n",what,opens,closes,put_win_wait(1,0));
         exit(1);
     }
-    assert(efs_dcache_put_win_wait(1, 0, 0, 0)==0);
     assert(!g_dcache.e[0].snapshots);
     if(asks+silent!=closes) { fprintf(stderr,"FAIL %s: asks=%u silent=%u closes=%u\n",what,asks,silent,closes); exit(1); }
     opens=closes=asks=silent=0;

@@ -17,9 +17,10 @@ pass silently.
 """
 # Python tests the recipe does not run, each with its reason.
 NOT_WIRED = {
-    'tests/test_k484_mount_full.py': 'K484 mounted cell (three daemons behind a proxy each and a FUSE mount, Linux), not in make test because it needs a mount and takes six cases on one cluster: by hand, make -j4 all then EFS_STORE_ROOT=<run dir> TMPDIR=<run dir> python3 tests/test_k484_mount_full.py [discovery|declare|full|late|hold|full-daemon]',
+    'tests/test_k484_mount_full.py': 'K484 mounted cell (three daemons behind a proxy each and a FUSE mount, Linux), not in make test because it needs a mount and takes six cases on one cluster: by hand, make -j4 all then EFS_STORE_ROOT=<run dir> TMPDIR=<run dir> python3 tests/test_k484_mount_full.py [discovery|declare|full|full-daemon|hold|hold-other|hold-recovers|mute|late]',
     'tests/test_k498_lost_member.py': 'K495 walk, by hand: green since K475 (status says DEGRADED for a listed down member); nothing asserts a way back to three copies',
     'tests/test_k386_multi8_bound.py': 'K386 red-before of alpha 1.1 (D159): multi8 with its 8 s bound (four writers, or `two`), RED under load; by hand, the gate keeps test_k122_same_chunk.py multi8 without a time bound',
+    'tests/test_k527_refused_later.py': 'K527 red-before (design k527-design-20261224.md): red until K527 step 1 lands; by hand: python3 tests/test_k527_refused_later.py',
     'tests/test_k501_mounted.py': 'K501 mounted cell, three daemons and FUSE: by hand: EFS_STORE_ROOT=<run dir> TMPDIR=<run dir> python3 tests/test_k501_mounted.py',
     'tests/test_k458_memo_stat.py': 'K458 mounted case, run by hand with two mounts',
     'tests/test_k42_busy_budget.py': 'K42 owed cell (one shard append cleanup held BUSY through the 20 s budget): three daemons and FUSE, EFS_FAULTS build, about 45 s; to be placed by budget later, by hand: make -j4 all tests/faults/efsd then EFS_STORE_ROOT=<run> TMPDIR=<run>/tmp python3 tests/test_k42_busy_budget.py',
@@ -60,7 +61,7 @@ NOT_WIRED = {
     'tests/test_k237_report_inflight.py': 'K237 by-hand probe (modes sync|write, release R|L): two threads of one mount while the first REPORT answer is held; passes on devel too (not forceable red), so it guards nothing the gate needs; the gate guard is test_k237_again_wait.py; see docs/status/2026-12/k237-again-wait-20261202.md',
     'tests/test_resolve_diag.py': 'Control of the compile-time RESOLVE timing diagnostic (EFS_RESOLVE_DIAG) merged from the append candidate on Dec 2 (e0516c81d); it models the Linux thread id and clock, so it is run by hand on the Mac with the diagnostic work, not in the gate',
     'tests/test_k249_slot_put_mounted.py': 'K249 mounted slot-put case requires Linux FUSE and an EFS_FAULTS=1 build (make EFS_FAULTS=1 all tests/faults/efsd), fresh --work efs-K249-* under TMPDIR plus external --out, as the U1 mounted test; run by hand, see docs/status/2026-12/clientflush-close-rule-20261204.md section 18',
-    'tests/test_u1_flush_direct_mounted.py': 'U1 deterministic mounted experiment requires an explicitly fault-enabled client and fresh --work /tmp/efs-U1-* plus external --out, approved AMD preflight/gate and checked cleanup; unqualified Linux/live gate remains NOTRUN, see docs/status/2026-11/u1-flush-direct-order-20261118.md',
+    'tests/test_u1_flush_direct_mounted.py': 'U1 deterministic mounted experiment requires an explicitly fault-enabled client and fresh --work /tmp/efs-U1-* plus external --out, approved AMD preflight/gate and checked cleanup; unqualified Linux/live gate is not run by the gate, see docs/status/2026-11/u1-flush-direct-order-20261118.md',
     'tests/test_xattr_replay_live.py': 'Manual Linux FUSE regression requiring a fault-enabled client; frozen original negative control and repaired live path are recorded in results/soak/mac-20261120-repair.md',
     'tests/test_code_graph.py': 'Developer-only canonical graph gate: make code-graph-check rebuilds with pinned graphify and validates tracked scope via a Git index; an archived graph snapshot alone is insufficient',
     'tests/test_k106_halt_fsync_live.py': 'K106 live reproducer (halt a member under write load, any fsync/close error fails): still fails on the fixed tree in 4 of 30 runs (2 put-window, 2 REPORT in flight), run by hand, see docs/status/2026-11/k106-halt-fsync-20261112.md',
@@ -108,6 +109,13 @@ assert set(c for c in slowest if runs(c)) <= set(c for c in cmds if runs(c)), 'm
 assert not set(c for c in slowest if runs(c)) & (set(c for c in fast if runs(c)) | set(c for c in slow if runs(c))), 'test or test-long runs a test-slow command'
 assert sum(map(runs, cmds)) > 100, 'make -n test-all printed %d test commands' % sum(map(runs, cmds))
 
+# the pool starts commands side by side after one `make test-bins`: a binary that only a test target builds is not there yet
+ran = set(re.findall(r'(?m)^(?:[A-Z_0-9]+=\S+ )*\./(tests/[\w./-]+)', '\n'.join(cmds)))
+# -B: print every build line, also for the binaries this tree already has (the pool runs this file after the build)
+every = subprocess.run(['make', '-n', '-B', 'test-bins'], cwd=root, env=env, capture_output=True, text=True, check=True).stdout
+made = set(re.findall(r'(?:^|\s)-o\s+(tests/[\w./-]+)', every.replace('\\\n', ' ')))
+assert ran and not ran - made, 'run by `make test-all` but not built by `make test-bins`: %s' % sorted(ran - made)
+
 docs = [c for c in cmds if 'check-architecture' in c or 'docs-check' in c]
 assert not docs, 'the docs gate is inside the test recipe (W135): %s' % docs
 
@@ -135,6 +143,38 @@ assert not set(cross_reasons) - set(cross_modes), 'NOT_WIRED_MODES names no mode
 assert not unrun, 'Python tests never run by `make test-all` and not listed with a reason (W139): %s' % unrun
 stale = sorted(s for s in NOT_WIRED if s in tokens or not (root / s).exists())
 assert not stale, 'NOT_WIRED entries that are wired or gone: %s' % stale
+
+# A shell line that reads $? after a $( ) of the same command gets that substitution's status, not the command's:
+# `echo "$(date) rc=$?"` prints date's 0. Write `r=$?` first. Inside an unquoted heredoc both are written with a \.
+def status_lost(line):
+    if '\\$(' in line and '\\$?' in line and status_lost(line.replace('\\$', '$')):
+        return True
+    i, after, stack = 0, False, []
+    while i < len(line):
+        if line.startswith('$((', i):
+            stack += ['a', 'a']; i += 3; continue
+        if line.startswith('$(', i):
+            stack.append('s'); i += 2; continue
+        if line[i] == '(':
+            stack.append('p')
+        elif line[i] == ')' and stack:
+            after |= stack.pop() == 's' and 's' not in stack
+        elif after and 's' not in stack:
+            if line.startswith('$?', i) and line[i - 1] != '\\':
+                return True
+            if line[i] == ';' or line.startswith(('&&', '||'), i):
+                after = False
+        i += 1
+    return False
+
+
+assert status_lost('echo "$(date) rc=$?"') and status_lost('x || echo \\"\\$(date) rc=\\$?"')
+assert not status_lost('r=$?; echo "$(date) rc=$r"') and not status_lost('v=$(date); echo "rc=$?"')
+assert not status_lost('echo "rc=$? $(date)"') and not status_lost('echo "$((n + 1)) rc=$?"')
+lost = ['%s:%d' % (f.relative_to(root), n)
+        for f in [root / 'Makefile'] + sorted(g for d in ('scripts', 'tests', 'docs') for g in (root / d).rglob('*.sh'))
+        for n, line in enumerate(f.read_text(errors='replace').splitlines(), 1) if status_lost(line)]
+assert not lost, '$? read after a $( ) in the same command is the status of that substitution: %s' % lost
 assert PART2 <= set(NOT_WIRED), 'PART2 names no NOT_WIRED entry: %s' % (PART2 - set(NOT_WIRED))
 
 # fault-gate-bins builds `all` in a second make, so it refuses other goals (node9900: a truncated link).

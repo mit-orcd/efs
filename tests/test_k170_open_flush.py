@@ -219,7 +219,8 @@ static int dcache_steal_dirty_budgeted(efs_ino_t i,uint32_t c,uint8_t **copy,uin
  (void)end;(void)i;(void)c;(void)bg;(void)seq;(void)o;(void)n;(void)obs;(void)have;int rc;
  if(ndl<64)pass_dl[ndl++]=deadline;
  if(put_win_owning())own_passes++;else plain_passes++;
- if(park){__atomic_store_n(&parked,1,__ATOMIC_SEQ_CST);for(;;)pause();} /* a cancellation point inside the pass, no stub lock held */
+ /* a cancellation point inside the pass, no stub lock held; it polls: macOS can lose a cancel sent as a thread enters pause() */
+ if(park){__atomic_store_n(&parked,1,__ATOMIC_SEQ_CST);for(;;){pthread_testcancel();sched_yield();}}
  if(!quiet_during)__atomic_fetch_add(&store_refusals,1,__ATOMIC_RELAXED); /* another drain's PUT is refused while this call runs */
  if(fence_in_pass&&ndl>=2)__atomic_store_n(&fenced,1,__ATOMIC_SEQ_CST); /* after the pass's own fence check */
  if(refuse_next){refuse_next--;return EFS_ERR_DRAIN_BUDGET;}

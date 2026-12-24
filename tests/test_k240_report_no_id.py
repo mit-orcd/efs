@@ -25,6 +25,9 @@ if not k.fuse_ok():
 CS = 128 * 1024
 
 
+claimed = []
+
+
 def three_in_a_row(n):
     """The probe addresses member i at port+i-1: n free ports in a row, inside EFS_EVIDENCE_PORTS when that is set."""
     if k.LOW:  # a confined range: free_port walks it in order, so take ports until n in a row come
@@ -34,19 +37,17 @@ def three_in_a_row(n):
             got = got + [p] if got and p == got[-1] + 1 else [p]
         return got
     for _ in range(200):
-        p = k.free_port()
-        socks = []
+        p, first = k.claim_port()
+        socks = [first]
         try:
             for q in range(p + 1, p + n):
-                s = socket.socket()
-                s.bind((k.HOST, q))
-                socks.append(s)
-            return list(range(p, p + n))
+                socks.append(k.claim_port(port=q)[1])
         except OSError:
-            continue
-        finally:
             for s in socks:
                 s.close()
+            continue
+        claimed.extend(socks)   # kept to the end: the Cluster holds beside them
+        return list(range(p, p + n))
     raise AssertionError('no free ports in a row')
 
 

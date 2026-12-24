@@ -18,8 +18,10 @@ hb() {
     done
 }
 body() {
-    gate_faults
+    case $STORE in /data1/[0-9][0-9]/*) export EFS_MOUNT_ROOT=/tmp/efs/mounts/p$RUNID; mkdir -p $EFS_MOUNT_ROOT;; esac   # D117
+    gate_faults || return 1
     make -j16 EFS_FAULTS=1 -C "$T" efs-fuse efs-mgmt efs-bench tests/faults/efsd tests/faults/fullwait-client > $D/faults-build.log 2>&1 || return 1
+    gate_hooks faults $T/efs-fuse $T/tests/faults/efsd || return 1
     local cmds="$T/scripts/evidence/task-ey/controller/h/tcp-h15.cmds"
     if [ "$SMALL" = 1 ]; then head -1 "$cmds" > $D/row.cmds; else cut -f1-3 "$cmds" > $D/row.cmds; fi
     local rc=0
@@ -37,4 +39,5 @@ body() {
     echo "$(date +%H:%M:%S) step: end k22-snapshot-import-1gib rc=$rc" | tee -a $D/progress.txt
     return $rc
 }
+GATE_DEEPEST=/tmp/efs-x6-k22-snapshot-import-1gib-XXXXXX   # run_cmds.sh: TMPDIR of the cell
 gate_main p6b fcstor004 cluster 0 "1.0.1 gate part 6b: SIT row k22-snapshot-import-1gib (four snapshots past a stopped member; with EFS_RAFT_DBG)" body "$@"

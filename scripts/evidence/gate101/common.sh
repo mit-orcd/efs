@@ -29,18 +29,34 @@
 
 GATE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 GATE_ROOT="${GATE_ROOT:-$(cd "$GATE_DIR/../../.." && pwd)}"
+# what the caller set of the booking and sending scripts: a release run refuses these (gate_main)
+GATE_OVERRIDDEN="${GATE_COORD:+ GATE_COORD}${GATE_CHECKOUT:+ GATE_CHECKOUT}${GATE_SEND:+ GATE_SEND}"
 # the coordinator scripts live in the main checkout (.claude/ is not tracked): found from the common git directory
 GATE_COORD="${GATE_COORD:-$(cd "$(git -C "$GATE_ROOT" rev-parse --git-common-dir)/.." && pwd)/.claude/coord-scripts}"
 GATE_ORCD="${GATE_ORCD:-$GATE_COORD/orcd}"
 GATE_CHECKOUT="${GATE_CHECKOUT:-$GATE_COORD/checkout.sh}"
 GATE_SEND="${GATE_SEND:-$GATE_COORD/send-src.sh}"
-GATE_TRACKER="http://127.0.0.1:8765"
+GATE_TRACKER="${GATE_TRACKER:-http://127.0.0.1:8765}"
 
 gate_fail() { echo "gate101: $*" >&2; exit 2; }
 
 # Helpers for the parts, sent to the host with the body (run on the host).
 # gate_faults: the fault-build copy of the source tree, built by the group commands that use {FAULTS}.
-gate_faults() { [ -d "$D/faults" ] || cp -a "$T" "$D/faults"; FAULTS="$D/faults"; }
+# cleaned once when copied: objects built plain are newer than their sources, so make EFS_FAULTS=1 would keep them.
+gate_faults() { [ -d "$D/faults" ] || { cp -a "$T" "$D/faults" && make -s -C "$D/faults" clean >/dev/null; } || return 1; FAULTS="$D/faults"; }
+. "$GATE_DIR/gate_hooks.sh"
+# gate_build_check [DIR ID NAME]: one BUILD line per efsd, efs-fuse and efs-mgmt of a built tree (default: the part's own
+# tree and commit); a binary whose --version does not report ID prints BUILD-MISMATCH and returns 1. compare-builds.sh
+# reads the lines: a tree named base is another commit's (1.0) and is not compared with the tested one.
+gate_build_check() {
+    local dir=${1:-$T} id=${2:-$C} name=${3:+ tree=$3} b f bad=0
+    for b in efsd efs-fuse efs-mgmt; do
+        f=$dir/$b; [ -x $f ] || f=$dir/bin/$b; [ -x $f ] || continue
+        if $f --version 2>/dev/null | grep -q "^$b $id "; then echo "BUILD $PART $(hostname -s) $b $(sha256sum $f | cut -c1-16) id=$id$name"
+        else echo "BUILD-MISMATCH $PART $b does not carry $id$name"; bad=1; fi
+    done
+    return $bad
+}
 # gate_sun_check TMPDIR: the daemon's safe-stop socket is $TMPDIR/efs-control-<16 hex>.sock (34 bytes after TMPDIR's
 # path) and must fit sockaddr_un.sun_path (107 bytes). Prints the length and returns 1 when it does not fit, so a run
 # stops before it starts instead of failing at 3 s with "cannot establish safe-stop control channel".
@@ -76,6 +92,22 @@ gate_group() {
     return $rc
 }
 
+# gate_rdma DIR DEV: every member and mount of the Q3R cell under DIR/q3r/o came up on RDMA DEV (candidate_run.py's own
+# proof), or 1. The three steps named run on TCP: their harnesses have no RDMA mode (qualify_matrix.json, "rdma")
+gate_rdma() {
+    PYTHONPATH=scripts python3 - "$1" "$2" <<'PY'
+import sys
+from pathlib import Path
+import candidate_run as cr
+d, dev = Path(sys.argv[1]), sys.argv[2]
+why = cr.cell_unshown(d, 'Q3R', dev)
+gates = sorted(x.parent.name for x in (d / 'q3r/o/gates').glob('*/result.json'))
+tcp = [g for g in ('k13-tickets', 'fragment-integrity', 'd5-expiry') if g in gates and why(g) == 'the gate runs on tcp']
+bad = [f'{g}: {why(g)}' for g in gates if g not in tcp and why(g)]
+print(f"TRANSPORT rdma on {dev}: {len(gates) - len(tcp) - len(bad)} steps, on tcp, no RDMA mode: {' '.join(tcp) or '-'}, not shown: {'; '.join(bad) or '-'}")
+sys.exit(0 if gates and not bad else 1)
+PY
+}
 # gate_main PART HOST ACTIVITY MINUTES "PURPOSE" body-function-name COMMIT [--small]
 gate_main() {
     local part=$1 host=${GATE_HOST:-$2} act=$3 minutes=$4 purpose=$5 bodyfn=$6; shift 6   # GATE_HOST: a proof run may name another host
@@ -87,6 +119,8 @@ gate_main() {
     local full; full=$(git -C "$GATE_ROOT" rev-parse "$commit^{commit}")
     local TAG=" TRIAL, rows not checked"
     if [ -n "${GATE_RELEASE:-}" ]; then
+        [ "$GATE_TRACKER" = http://127.0.0.1:8765 ] || gate_fail "GATE_TRACKER is $GATE_TRACKER: a release run books its hosts at the tracker only"
+        [ -z "$GATE_OVERRIDDEN" ] || [ -n "${GATE_DRY:-}" ] || gate_fail "set by the caller:$GATE_OVERRIDDEN: a release run books and sends by the coordinator's scripts only (GATE_DRY to try it)"
         local rel; rel=$(git -C "$GATE_ROOT" rev-parse --verify "$GATE_RELEASE^{commit}" 2>/dev/null) || gate_fail "no release commit $GATE_RELEASE"
         [ "$rel" = "$full" ] || gate_fail "COMMIT $full is not GATE_RELEASE $rel; no part started"
         # before any part starts: every row of part7-rows.tsv must name heads on the release head
@@ -114,7 +148,9 @@ h=h[0]; print(h.get('store_root') or ''); print(h.get('mount_root') or ''); prin
     esac
     MROOT=${mroot_tpl/<run>/$run}
     case "$STORE" in /data1/[0-9][0-9]/m[12]*|/data1/[0-9][0-9]/m[12]) gate_fail "refused: $STORE is an m1 or m2 store";; esac
-    gate_sun_check "$STORE/tmp" || gate_fail "control socket would not fit sun_path under $STORE/tmp"
+    # a part whose cells set a deeper TMPDIR than $STORE/tmp names the longest one, below $STORE, in GATE_DEEPEST
+    local celltmp="$STORE${GATE_DEEPEST:-/tmp}"
+    gate_sun_check "$celltmp" || gate_fail "control socket would not fit sun_path under $celltmp"
 
     echo "gate101 $part on $host: commit $C12 ($full), smallest case: $([ $SMALL = 1 ] && echo yes || echo no)"
     echo "purpose: $purpose"
@@ -131,11 +167,10 @@ h=h[0]; print(h.get('store_root') or ''); print(h.get('mount_root') or ''); prin
     local rs; rs=$(mktemp -t gate101-run.XXXXXX)
     {
         echo '#!/bin/bash'
-        echo "PART=$part; C=$C12; RUNID=$runid; SMALL=$SMALL; STORE='$STORE'; MROOT='$MROOT'; RDMA_DEV='$rdev'; RDMA_IP='$rip'"
+        echo "PART=$part; C=$C12; RUNID=$runid; SMALL=$SMALL; STORE='$STORE'; MROOT='$MROOT'; RDMA_DEV='$rdev'; RDMA_IP='$rip'; GATE_RELEASE='${GATE_RELEASE:+$full}'"
         echo "D=\$HOME/orcd/scratch/efs/gate101/\$C/\$PART/\$RUNID; T=\$D/src; mkdir -p \$D \$STORE/tmp || exit 9"
         echo 'export TMPDIR=$STORE/tmp EFS_STORE_ROOT=$STORE'
         # every member and mount binary must carry this commit's build id (HELLO refuses a peer that differs)
-        echo "gate_build_check() { local b bad=0; for b in efsd efs-fuse efs-mgmt; do if [ -x \$T/\$b ] || [ -x \$T/bin/\$b ]; then local f=\$T/\$b; [ -x \$f ] || f=\$T/bin/\$b; if grep -q \"$C12\" \$f; then echo \"BUILD $PART \$(hostname -s) \$b \$(sha256sum \$f | cut -c1-16) id=$C12\"; else echo \"BUILD-MISMATCH $PART \$b does not carry $C12\"; bad=1; fi; fi; done; return \$bad; }"
         echo "export EFS_GIT_ID=\$C EFS_GIT_DESCRIBE=\$C EFS_GIT_BRANCH=gate101   # the binaries carry the commit (qualify refuses without it)"
         echo "mkdir -p \$D && cd \$D || exit 9"
         local f
@@ -147,11 +182,14 @@ h=h[0]; print(h.get('store_root') or ''); print(h.get('mount_root') or ''); prin
         echo "git -C \$HOME/orcd/scratch/efs/efs-src.git cat-file -e $full^{commit} || { echo \"RESULT \$PART \$C failed no source on this host\" | tee -a \$D/result.txt; exit 1; }"
         echo "rm -rf \$T && mkdir -p \$T && git -C \$HOME/orcd/scratch/efs/efs-src.git archive $full | tar -x -C \$T"
         echo "echo \"gate101 \$PART tests commit \$C (\$(date +%H:%M)) host \$(hostname -s) store \$STORE\" | tee -a \$D/log.txt"
-        declare -f gate_faults gate_group gate_sun_check gate_count_sit gate_count_k106 gate_count_qualify gate_count_k111 "$bodyfn"
+        declare -f $(declare -F | awk '$3 != "gate_main" {print $3}')   # every helper, and every function of the part script
         echo 'FAULTS=""'
         echo "rc=0; (cd \$T && $bodyfn) >> \$D/log.txt 2>&1 || rc=\$?"
         echo "gate_build_check >> \$D/log.txt 2>&1 || { [ \$rc -eq 0 ] && rc=1; }   # a build id that differs fails the part"
-        echo 'case $rc in 0) st=passed;; 3) st="NOTRUN $(cat $D/notrun.txt 2>/dev/null)";; *) st=failed;; esac'
+        # what was built is the commit's own source, in the tree and in its fault copy
+        echo "for t in \$T \$D/faults; do [ ! -d \$t ] || git -C \$HOME/orcd/scratch/efs/efs-src.git -c core.quotepath=false ls-tree -r $full -- Makefile include src deps tests scripts | gate_tree_check \$t >> \$D/log.txt 2>&1 || { [ \$rc -eq 0 ] && rc=1; }; done"
+        echo 'case $rc in 0) st="passed$([ -s $D/allowed.txt ] && echo " $(cat $D/allowed.txt)")";; 3) st="NOTRUN $(cat $D/notrun.txt 2>/dev/null)";; *) st=failed;; esac'
+        echo '[ $rc -eq 0 ] && [ -s $D/tocover.txt ] && st="passed, $(cat $D/tocover.txt)"'
         echo "echo \"RESULT \$PART \$C \$st$TAG (rc \$rc, \$(date +%H:%M)) log \$D\" | tee -a \$D/result.txt"
         echo 'exit $rc'
     } > "$rs"

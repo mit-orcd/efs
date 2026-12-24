@@ -20,7 +20,7 @@ PASS is the same: every call returns 0.
 `--times` (K412 case, RED until K412 is fixed; not run by the K280 group): a same-size ftruncate(fd) advances st_mtime and
 st_ctime and a same-size truncate(path) does not, as on xfs (see same_size_times).
 """
-import os, sys, tempfile, threading, time
+import os, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import k33_daemons as k  # noqa: E402
@@ -67,8 +67,19 @@ def redrives(c):
     return sum(c.log(i).count('raft-host: txn-sweep ') + c.log(i).count('raft-host: txn-recover ') for i in (1, 2, 3))
 
 
+# The leader move of --step-down-mid, retried on BUSY like k.place_leaders, held back until a line arrives on stdin.
+MOVE = ('read go && while :; do o=$("$0" "$@" 2>&1); r=$?; case $o in *rc=-13*) sleep .1;; *) break;; esac; done; '
+        'echo "$o"; exit $r')
+
+
 def one(c, mount, drop, name, op):
     path = mount.path / name
+    mover = None
+    if '--step-down-mid' in sys.argv:
+        # K395: a fork from this process flushes fd and waits there until the call on it ends, so the mover is started
+        # now, before fd is opened, and only told to go during the call (main() left group 0's leader on member 1)
+        mover = subprocess.Popen(['/bin/sh', '-c', MOVE, str(k.MGMT), 'raft-step-down', c.ep(1), '0', str(c.node_id(3))],
+                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=c.env, **k.NO_COPY)
     fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o644)
     try:
         for r in range(4):  # cache rights: the third data operation asks
@@ -109,11 +120,14 @@ def one(c, mount, drop, name, op):
             while sum(c.last_run(i).count('RESOLVE entry held') for i in (1, 2, 3)) <= held0:
                 assert time.monotonic() < end and t.is_alive(), ('no entry held while the call waited', out)
                 time.sleep(.005)
-            k.place_leaders(c, 3, groups=(0,), timeout=15)
+            said = mover.communicate('go\n', timeout=15)[0]
+            assert mover.returncode == 0, ('the leader did not move', said)
             assert t.is_alive(), 'the call ended before the leader moved: the change did not happen during the batch'
             print('%s: group 0 leader moved to member 3 %.2f s into the call' % (op, time.monotonic() - at), flush=True)
         t.join()
         err, took = out.get('err'), out['took']
+        if mover:
+            assert c.leader_placement(3)[0] == c.node_id(3), 'group 0 did not move to member 3'
         held, prev = 0, None
         end = time.monotonic() + 40
         counting = os.environ.get('K280_MAX_ENTRIES') or '--probe' in sys.argv
@@ -132,6 +146,8 @@ def one(c, mount, drop, name, op):
             print('%s: the pin finish proposed %d RESOLVE entries (each held by the fault)' % (op, held), flush=True)
         return took, err
     finally:
+        if mover and mover.poll() is None:
+            mover.kill()
         os.close(fd)
 
 
