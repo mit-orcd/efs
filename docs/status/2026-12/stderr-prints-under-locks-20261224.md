@@ -7,6 +7,12 @@ see k505-fix-20261223.md on `claude/group4-k265-k505`.
 Line numbers are from `9c21ed7c73` (branch `claude/k475-silent-print`). Its only `src/` change from devel
 `177b41f64aed` is the voter-silent line in `raft_host.c`; `raft_host.c` lines after it are one higher than on devel.
 
+## The repair's unit in the sanitizer lists
+
+`tests/test_k475_silent.py` (red on devel, green with the voter-silent line queued) is in neither list: an entry
+also changes the expected counts in `tests/sanitizer_run.py` (asan 183, tsan 176), which this repair leaves alone.
+It passed once with `EFS_TEST_TSAN=1` and once with `EFS_TEST_SANITIZE=1` by hand on fcstor004.
+
 ## Method
 
 - A regex scan (script not committed) of `src/server`, `raft`, `kv`, `common` and `meta`, then callers and locks
