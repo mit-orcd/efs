@@ -1007,6 +1007,8 @@ void server_handle_conn(struct efs_conn *conn)
             if (reply.head.rc == EFS_OK)
                 reply.head.rc = server_put_sync_commit(g_server, &reply.head.roots);
             reply.head.boot_epoch = g_server->put_boot_epoch;
+            /* K490: read after the barrier; the client proves again what this member acknowledged when it moves. */
+            reply.head.reserved = (uint32_t)__atomic_load_n(&g_server->put_lost_finds, __ATOMIC_ACQUIRE);
             /* K110: what an earlier incarnation's last barrier covered. */
             if (reply.head.rc == EFS_OK)
                 reply.head.history = server_put_sync_history(reply.hist);

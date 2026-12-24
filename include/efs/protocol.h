@@ -1028,7 +1028,7 @@ struct efs_msg_data_commit_reply {
     uint32_t roots;       /* async roots covered */
     uint64_t boot_epoch;  /* nonzero durability verifier; retained only after all-root clean stop */
     uint32_t history;     /* efs_data_commit_history entries that follow */
-    uint32_t reserved;
+    uint32_t reserved;    /* K490: reads under boot_epoch that found no fragment (low 32 bits) */
 };
 /* Barrier history (K110): one entry per predecessor incarnation of a root
  * whose last completed barrier is proven (clean verified recovery dropped

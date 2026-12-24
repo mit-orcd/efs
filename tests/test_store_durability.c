@@ -98,6 +98,18 @@ static void test_clean_verifier_selection(void)
     assert(!put_sync_reuse_epoch(server,&epoch) && !epoch);
     assert(!put_sync_record_write(&roots[1],4,1));
     server->storage_path_count=1;assert(!put_sync_reuse_epoch(server,&epoch) && !epoch);
+    /* K490: the count of reads that found nothing lives as long as the verifier: the largest of the roots'. */
+    uint64_t finds[2]={3,5};roots[0].finds=&finds[0];roots[1].finds=&finds[1];
+    server->storage_path_count=2;
+    assert(!put_sync_record_write(&roots[0],4,1));assert(!put_sync_record_write(&roots[1],4,1));
+    server->put_lost_finds=0;assert(!put_sync_reuse_epoch(server,&epoch) && epoch==101 && server->put_lost_finds==5);
+    assert(!put_sync_record_write(&roots[0],4,0));
+    server->put_lost_finds=0;assert(!put_sync_reuse_epoch(server,&epoch) && !epoch && !server->put_lost_finds);
+    assert(!put_sync_record_write(&roots[0],4,1));
+    /* A fragment no root holds counts one find. */
+    struct efs_export nowhere={.id=1};uint8_t got[64],cks[EFS_SUM_SIZE];uint32_t len=sizeof(got);int sum_ok=0;
+    assert(read_fragment_verified(server,&nowhere,4097,0,0,got,&len,cks,&sum_ok)==EFS_ERR_NOT_FOUND);
+    assert(server->put_lost_finds==1);
     server->storage_path_count=2;roots[1].verifier=102;
     assert(!put_sync_record_write(&roots[1],4,1));assert(!put_sync_reuse_epoch(server,&epoch) && !epoch);
     roots[1].verifier=101;assert(!put_sync_record_write(&roots[1],4,1));
@@ -675,7 +687,7 @@ static void test_barrier_history_fail_closed(void)
     assert(pwrite(fd,bad,sizeof(bad),0)==(ssize_t)sizeof(bad) && put_sync_record_read(fd,&rec)==EFS_ERR_IO);
     memcpy(bad,good,sizeof(bad));memcpy(bad,"EFSDUR02",8);
     assert(pwrite(fd,bad,sizeof(bad),0)==(ssize_t)sizeof(bad) && put_sync_record_read(fd,&rec)==EFS_ERR_IO);
-    memcpy(bad,good,sizeof(bad));memcpy(bad,"EFSDUR04",8);
+    memcpy(bad,good,sizeof(bad));memcpy(bad,"EFSDUR03",8);
     assert(pwrite(fd,bad,sizeof(bad),0)==(ssize_t)sizeof(bad) && put_sync_record_read(fd,&rec)==EFS_ERR_IO);
     memcpy(bad,good,sizeof(bad));
     assert(pwrite(fd,bad,sizeof(bad),0)==(ssize_t)sizeof(bad) && !put_sync_record_read(fd,&rec));
