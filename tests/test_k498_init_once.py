@@ -118,7 +118,7 @@ try:
             assert '--join' not in got[1] and '--init-cluster ADDR' not in got[1], got[1]
         (shut / 'mdraft').chmod(0o755)
 
-    # D173: a store a 1.0 seed wrote (identity version 16) is refused as such, never as "no member identity"
+    # 1.0.2: a store a 1.0 seed wrote (identity version 16) is refused as such, never as "no member identity"
     ten = fresh('ten')
     shutil.copytree(Path(__file__).resolve().parent / 'fixtures' / 'k498-10-seed', ten / 'mdraft')
     old = 'another version (16, this build reads 17)'
