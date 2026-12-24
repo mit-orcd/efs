@@ -63,12 +63,55 @@ command cannot check that and its text says so.
 this does not collide with K507's change to them. Touched: `efsd.c` (the option), one function beside the marks in
 `raft_host.c`, the start refusal. No `src/kv` change. K507's "use ..." log line should name the command.
 
-By source, startup with an empty engine goes on (the four callers of `efs_meta_apply_export_salt` are on demand or
-return on NOT_FOUND): a missing membership row is skipped
-(`host_membership_reconcile`, 11177), the cursor's absence with no `applied.N` gives index 0, and the marks are
-read at attach (10926) before the pump starts. **Not proven:** that nothing else at startup needs a row from the
-engine (the query tracking), that a log compacted past index 0 attaches with applied 0, or another
-node-local row (a grep of `raft_host.c` shows the cursors at 4279 and the marks only).
+**Startup with an empty engine, by source** (`raft_host.c`, read at `6bff6dad0647`, not run; fable's point 1):
+
+- **It reads three rows and needs none.** `server_raft_host_start` takes `formed` from the member store
+  (`identity.bin`), opens the engine, then: `host_membership_reconcile` (11177; NOT_FOUND is skipped), and per
+  group `attach_replica` → `load_applied` (9595; NOT_FOUND and no file give 0) and `snap_import_mark_load` (the mark).
+  `efs_kv_lsm_query_tracking` only turns on in-memory counters (`kv_lsm.c:1274`); `desired` voters and `formed`
+  are files; `host_retire_check` reads memory.
+- **A log cut past index 0 does not apply from a hole.** `efs_raft_new` sets applied and commit to the log's
+  snapshot index (raft.c:2624); `load_applied` returns 0, so nothing is restored; the mark then sets
+  `import_dirty` and asks for a resync. While dirty the host's apply returns BUSY (4351) and reads are refused
+  (6815); while a resync is requested the core does not campaign (raft.c:1510, 1602) and rejects appends with
+  match 0 (1726), which makes the leader send its image (`snap_want`, raft.c:2193) whether or not its log reaches
+  back to index 1. The same holds for an uncut log. The mark is written by the rebuild itself, so nothing depends
+  on the old engine.
+- **No other node-local row.** Outside the group key ranges `src/server` writes two keys: `\xff\xffraft` (applied
+  cursor, 4279) and `\xff\xffimpt` (mark, 4665). The other direct puts are fault hooks (3347, 22133), the close
+  step inside the group's range written by apply (3433, so the image carries it) and the cursor's rewind.
+  By grep of `efs_kv_put`/`efs_kv_del`.
+
+**Images come from the other two members and nothing protects an image in 1.0.2 (K469 open).** Both must be sound;
+rebuilding from a damaged leader is **not covered**: it copies what that leader's scan shows. The command prints:
+
+    rebuild: this member's metadata is taken from the other two members; both must be up and their stores sound.
+    rebuild: the old engine is kept at <storage>/mdraft/kv.damaged and is never deleted by the server.
+    rebuild: two engines are on this drive until you remove that directory by hand.
+
+The release note says the same. `<storage>` is the path the command resolves (the metadata storage when set). If
+`kv.damaged` already exists beside a `kv` and no `kv.new`, the command refuses and names it: it never overwrites
+the old engine of an earlier rebuild. The drive needs room for both.
+
+**The refusal and the re-run, one unit per cut** (fable's point 3; written with the command, **not built**):
+
+| Cut | On disk | `efsd` start | `--rebuild-kv` again |
+| --- | --- | --- | --- |
+| after `kv.new` is synced | `kv`, `kv.new` | refuses | removes and remakes `kv.new`, goes on |
+| after the `applied.N` files are removed | `kv`, `kv.new`, no `applied.N` | refuses | the same |
+| between the two renames | `kv.damaged`, `kv.new`, no `kv` | refuses | renames `kv.new` to `kv` |
+
+A start on the old engine with the `applied.N` files gone never happens: `kv.new` still exists then.
+
+**Reclaim while the store is empty** (fable's point 5, by source): no verdict about a file or an object is given
+while a group is dirty. `server_raft_host_inode_reaped`, `host_recovery_scan_local`, `server_raft_host_recovery_prove`,
+`server_raft_host_pack_state`, the orphan proof and the degraded check all pass `host_read_index` first, and
+`read_proof_read` refuses through `read_proof_host_gate` while `import_dirty` (read_proof.c:340, 355; K119). The
+packer reads the engine directly (`server_raft_host_kv`) only as a group's leader, and a dirty member does not
+campaign. Second guard for the deleter: an inode absent from an empty store has version 0, so `dead` stays 0.
+
+**Gate (the mounted three-member cell) adds:** after the rebuild, the member's rows equal both other members', both
+groups, row for row.
 
 **Not chosen:** `raft-resync --rebuild` on the running daemon (does not reach a member K549 stops); writing every
 incoming row into the old store (it deletes nothing the store wrongly shows, and by source the hiding segments
