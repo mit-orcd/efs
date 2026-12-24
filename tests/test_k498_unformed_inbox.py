@@ -15,7 +15,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from k33_daemons import Cluster, EFSD, HOST, mgmt  # noqa: E402
 
-PROTOCOL = 26  # EFS_PROTOCOL_VERSION
+PROTOCOL = 27  # EFS_PROTOCOL_VERSION
 CLIENT_HELLO, RAFT, VOTE_REQ, PREVOTE_REQ = 165, 93, 1, 8
 DROPPED = 'takes no raft message'
 VOTED = re.compile(r'raft: group=\d+ (pre)?vote (granted|refused)')
@@ -39,7 +39,7 @@ try:
     c.start(1)
     c.wait_log(1, r'raft-host: up ')
     with socket.create_connection((HOST, int(c.ep(1).rsplit(':', 1)[1])), timeout=30) as s:
-        _, rep = call(s, CLIENT_HELLO, b'EFSP' + struct.pack('=IQ', PROTOCOL, 1))
+        _, rep = call(s, CLIENT_HELLO, b'EFSP' + struct.pack('=IQQ', PROTOCOL, 1, 0))
         assert struct.unpack('=i', rep[:4])[0] == 0, rep
         for kind in (PREVOTE_REQ, VOTE_REQ):
             call(s, RAFT, frame(kind))
@@ -72,7 +72,8 @@ def leader(c, ids):
 
 
 def silent(c, what):
-    c.wait_log(1, DROPPED + '|' + VOTED.pattern)   # either way a member's frame has arrived
+    # a member of the old cluster has reached us: its frame arrived, or K398 refused its declaration
+    c.wait_log(1, DROPPED + '|' + VOTED.pattern + '|refused declaration of another cluster')
     said = VOTED.search(c.last_run(1))
     assert not said, f'{what}: the empty seed answered: {c.last_run(1)[said.start():][:300]}'
     rc, out = mgmt(c.env, 'raft-status', c.ep(1))
@@ -91,6 +92,7 @@ try:
         c.stop(i)
     (c.dir / 'n1').rename(c.dir / 'n1.aside')
 
+    c.init_cluster(1, c.dir / 'n1')  # K498: since the one-time step, an emptied server is a seed only by this mistake
     c.start(1)                       # the empty seed first
     c.start(2, join=1)
     c.start(3, join=1)

@@ -1915,6 +1915,20 @@ static int delegation_step(struct efs_kv *home, struct efs_kv *peer, efs_ino_t i
     return rc;
 }
 
+/* One walk of the events from cursor (0, gen): 2 * events + times `want` was among them, -1 on an error. */
+static int callback_walk(struct efs_kv *kv, uint32_t anchor, const struct efs_opid *id, uint64_t gen, efs_ino_t want)
+{
+    efs_ino_t ino = 0;
+    int n = 0, seen = 0;
+    do {
+        if (efs_delegation_next(kv, anchor, id, &ino, &gen) || n > 1000)
+            return -1;
+        n += ino != 0;
+        seen += ino == want;
+    } while (ino);
+    return 2 * n + seen;
+}
+
 static void test_delegation(void)
 {
     struct efs_kv *kv = efs_kv_mem_create();
@@ -1939,6 +1953,9 @@ static void test_delegation(void)
     CHECK(!delegation_step(kv, peer, ino, 1, &b, EFS_DELEG_BARRIER_BEGIN, 2, 0), "path request");
     CHECK(!delegation_step(kv, peer, ino, 1, &a, EFS_DELEG_SURRENDER, 3, 0), "quiesced");
     CHECK(!efs_delegation_get(kv, ino, 1, &s) && s.phase == EFS_DELEG_PAUSED, "paused through commit");
+    /* K488: a command asked again of another member after it applied, or arriving late, names a revision that
+     * moved: STALE, never a second hand-back. */
+    CHECK(delegation_step(kv, peer, ino, 1, &a, EFS_DELEG_SURRENDER, 3, 0) == EFS_ERR_STALE, "repeated surrender");
     CHECK(delegation_step(kv, peer, ino, 1, &a, EFS_DELEG_BARRIER_END, 4, 0)==EFS_ERR_STALE, "wrong caller");
     CHECK(!delegation_step(kv, peer, ino, 1, &b, EFS_DELEG_BARRIER_END, 4, 0), "operation completed");
     struct efs_meta_truncate_lazy cut = {
@@ -1954,11 +1971,15 @@ static void test_delegation(void)
     CHECK(!efs_delegation_get(kv, ino, 1, &s) && s.phase == EFS_DELEG_SHARED && !s.grant, "END reoffers nothing");
     CHECK(!delegation_step(kv, peer, ino, 1, &a, EFS_DELEG_ACCESS, 5, 0), "A asks again");
     CHECK(!delegation_step(kv, peer, ino, 1, &a, EFS_DELEG_GRANT_ACK, 6, 0), "regrant");
+    CHECK(delegation_step(kv, peer, ino, 1, &a, EFS_DELEG_GRANT_ACK, 6, 0) == EFS_ERR_STALE, "repeated ack");
+    CHECK(delegation_step(kv, peer, ino, 1, &a, EFS_DELEG_SURRENDER, 3, 0) == EFS_ERR_STALE, "late surrender after regrant");
+    CHECK(!efs_delegation_get(kv, ino, 1, &s) && s.phase == EFS_DELEG_EXCLUSIVE, "the new rights stand");
     CHECK(!efs_lease_open(kv, ino, 1, b.client_uuid, 1), "B lease");
     CHECK(!delegation_step(kv, peer, ino, 1, &b, EFS_DELEG_ACCESS, 7, 0), "recall");
     CHECK(!delegation_step(kv, peer, ino, 1, &a, EFS_DELEG_PROGRESS, 8, 19), "progress");
     CHECK(!delegation_step(kv, peer, ino, 1, &a, EFS_DELEG_PROGRESS, 9, 19), "duplicate progress");
     CHECK(!delegation_step(kv, peer, ino, 1, &a, EFS_DELEG_FLUSH_FAILED, 9, 28), "flush failed");
+    CHECK(delegation_step(kv, peer, ino, 1, &a, EFS_DELEG_FLUSH_FAILED, 9, 28) == EFS_ERR_STALE, "repeated failure");
     CHECK(!efs_delegation_get(kv, ino, 1, &s) && s.phase == EFS_DELEG_RECALL && s.error == -28 &&
           s.published == 19 && s.owner.client_uuid[15] == 91, "retain failing owner");
     struct efs_opid other_incarnation = a;
@@ -2030,7 +2051,15 @@ static void test_delegation(void)
     CHECK(!efs_lease_open(kv, full, 1, a.client_uuid, 1), "quota A open");
     CHECK(!delegation_step(kv, peer, full, 1, &a, EFS_DELEG_ACCESS, 0, 0), "quota offer");
     CHECK(!delegation_step(kv, peer, full, 1, &a, EFS_DELEG_GRANT_ACK, 1, 0), "quota grant");
+    /* K387: a watcher on a member's last conn asks from (0, 1), which the member does not park, in place of (0, 0).
+     * Same events, asked before and after one arrives, and after nobody asked for a while. */
+    uint32_t anchor = efs_kv_anchor_shard(full_shard);
+    int had = callback_walk(kv, anchor, &a, 0, full);
+    CHECK(had >= 0 && had == callback_walk(kv, anchor, &a, 1, full) && !(had & 1), "both cursors, before the recall");
     CHECK(!delegation_step(kv, peer, full, 1, &b, EFS_DELEG_BARRIER_BEGIN, 2, 1), "quota lookup");
+    for (int ask = 0; ask < 2; ask++)
+        CHECK(callback_walk(kv, anchor, &a, 1, full) == had + 2 + 1 && callback_walk(kv, anchor, &a, 0, full) == had + 2 + 1,
+              "the new event is there, once a walk, for both cursors, and still there when asked again");
     efs_ino_t next = full;
     uint64_t next_gen = 0;
     CHECK(!efs_delegation_next(kv, efs_kv_anchor_shard(full_shard), &a, &next, &next_gen) &&
@@ -2039,6 +2068,8 @@ static void test_delegation(void)
           EFS_ERR_STALE, "foreign mount cannot report owner data attributes");
     CHECK(!efs_delegation_apply_attrs(kv, full, 1, &a, EFS_DELEG_QUOTA_ATTRS, 3, 123, 78, 45),
           "quiesced owner supplies EOF and mtime");
+    CHECK(efs_delegation_apply_attrs(kv, full, 1, &a, EFS_DELEG_QUOTA_ATTRS, 3, 123, 78, 45) == EFS_ERR_STALE,
+          "repeated attributes");
     CHECK(!efs_delegation_get(kv, full, 1, &s) && s.phase == EFS_DELEG_PAUSING &&
           s.error == EFS_ERR_QUOTA && s.has_quota_attrs && s.quota_size == 123 &&
           s.quota_mtime == 78 && s.quota_nsec == 45 && s.grant == 1, "failed owner retains grant and snapshot");

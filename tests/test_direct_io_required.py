@@ -31,7 +31,8 @@ def port():
 
 
 def efsd_run(*storage, extra=()):
-    return subprocess.run([str(efsd), '127.0.0.1:%d' % port(), ','.join(map(str, storage)),
+    # --join: a plain start on a store without an identity is refused before the storage checks (K498)
+    return subprocess.run([str(efsd), '--join', '127.0.0.1:1', ','.join(map(str, storage)),
                            '--discovery-port', '0', *extra],
                           env=base, capture_output=True, text=True, timeout=30)
 
@@ -73,7 +74,10 @@ try:
         p = efsd_run(good / 'r2', extra=(flag,))
         assert p.returncode == 1 and f'{flag} was removed (D42)' in p.stderr, (flag, p.stderr[-400:])
     # Control: a root that supports O_DIRECT passes the check and serves.
-    srv = subprocess.Popen([str(efsd), '127.0.0.1:%d' % port(), str(good / 'ok'), '--discovery-port', '0'],
+    addr = '127.0.0.1:%d' % port()
+    subprocess.run([str(efsd), '--init-cluster', addr, str(good / 'ok')], env=base, check=True,
+                   capture_output=True, timeout=30)
+    srv = subprocess.Popen([str(efsd), addr, str(good / 'ok'), '--discovery-port', '0'],
                            env=base, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     try:
         deadline, line = time.time() + 30, ''

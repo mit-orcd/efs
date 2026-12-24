@@ -32,7 +32,7 @@ import argparse, concurrent.futures, errno, hashlib, json, os, random, re, socke
 import signal, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 
-PROTOCOL = 26  # EFS_PROTOCOL_VERSION
+PROTOCOL = 27  # EFS_PROTOCOL_VERSION
 MSG_HEARTBEAT, MSG_HEARTBEAT_ACK = 0, 1
 MSG_RAFT_MKFS, MSG_RAFT_MKFS_REPLY = 95, 96
 MSG_CLIENT_HELLO, MSG_CLIENT_HELLO_REPLY = 165, 166
@@ -183,7 +183,9 @@ def recv_frame(s):
 
 
 def hello(version, magic=b'EFSP'):
-    return magic + struct.pack('<IQ', version, 0)
+    # An admin tool mounted no cluster and says so (EFS_HELLO_F_ADMIN, 2), as efs-mgmt does; K398 refuses a
+    # dialer that names neither.
+    return magic + struct.pack('<IQQ', version, 2, 0)
 
 
 def connect(ep, timeout):

@@ -109,7 +109,7 @@ static void rpc_busy_answered(uint8_t t,const void *r){(void)t;(void)r;} /* K335
 static __thread efs_node_id_t rpc_tl_avoid __attribute__((unused));
 static void efs_client_rpc_set_deadline_ms(uint64_t d){(void)d;}
 '''
-code += '\n'.join(function(n) for n in ['rpc_status_to_efs','stale_retryable','stale_names_other','stale_to_caller','opid_suffix','rpc_forget_leader','rpc_retry_peer','rpc_type_mutates','rpc_identified','rpc_req_ident','rpc_resolve_ms','rpc_send_recv_shard_once'])
+code += '\n'.join(function(n) for n in ['rpc_status_to_efs','stale_retryable','stale_names_other','stale_to_caller','opid_suffix','rpc_forget_leader','rpc_retry_peer','rpc_type_mutates','rpc_identified','rpc_req_ident','rpc_resolve_ms','rpc_unbind_request_end','rpc_send_recv_shard_once'])
 code += r'''
 static int rpc_send_recv_dual_once(uint8_t type,const void *req,uint32_t len,uint8_t expect,void *reply,uint32_t size,int unused){(void)unused;return rpc_send_recv_shard_once(1,type,req,len,expect,reply,size,0,NULL,NULL);}
 '''

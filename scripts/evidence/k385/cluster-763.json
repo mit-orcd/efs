@@ -1,0 +1,48 @@
+{
+  "name": "k385-tcp",
+  "source": "/home/erbmi1/orcd/scratch/efs/940bcb3aa16c-astra763/stock",
+  "seed": "10.1.223.61:21763",
+  "nodes": [
+    {
+      "host": "fcstor007",
+      "addr": "10.1.223.61:21763",
+      "store": "/data1/11/k385-763-a/n1"
+    },
+    {
+      "host": "fcstor008",
+      "addr": "10.1.223.62:21763",
+      "store": "/data1/11/k385-763-a/n2"
+    },
+    {
+      "host": "fcstor009",
+      "addr": "10.1.223.63:21763",
+      "store": "/data1/11/k385-763-a/n3"
+    }
+  ],
+  "mounts": [
+    {
+      "host": "fcstor003",
+      "path": "/tmp/efs/mounts/k385-763-a/mnt-0"
+    }
+  ],
+  "transport": "tcp",
+  "quota": "16G per member",
+  "mgmt_host": "fcstor007",
+  "features": {
+    "efs_commands": "cluster commands-policy (default enabled)"
+  },
+  "private": {
+    "host": "fcstor007",
+    "root": "/data1/11/k385-763-a-live",
+    "port_base": 19500
+  },
+  "private_cluster": {
+    "root": "/data1/11/k385-763-a",
+    "mount_root": "/tmp/efs/mounts/k385-763-a",
+    "quota": "16G",
+    "ready_timeout_s": 300,
+    "env": {}
+  },
+  "ssh": "/Users/mike/git/efs/.claude/coord-scripts/orcd",
+  "screen_root": "/tmp/efs/logs/940bcb3aa16c-astra763/k385-763-a"
+}

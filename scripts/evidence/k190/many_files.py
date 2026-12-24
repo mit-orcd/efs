@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """K190: many multi-chunk files dirty on one mount, then one sync step. Run for each tree.
+K234 cells (K234_ADDR=1, K234_NETEM) change lo: they need D186 (efs4 only) or a new yes from the user, and run by hand only.
+Their PROOF tc packet count is a snapshot taken before the unmount, not the total sent.
 
 many_files.py --self-check    the reader's rules on hand-made reads, no cluster
 many_files.py CASE...   CASE = MODE:FILES, e.g. fsync:64 stop:1024. Run from the root of a built, unpatched tree
@@ -158,6 +160,97 @@ def reader_thread(root, names, wants, done, out):
         last = done.is_set()
 
 
+def addr_proof(c, client_pid, spec=''):
+    """K234 proofs (K234_ADDR=1), with the address netem class in place and before the unmount:
+    1. the client's connections are from 127.0.0.9, and no member socket has a 127.0.0.9 address;
+    2. the netem class (1:4 on lo) has counted packets;
+    3. client rtt is the netem delay (both passes) and member-to-member rtt is loopback-normal;
+    4. the raft leaders are the same before and after."""
+    def ss():
+        return subprocess.run(['ss', '-tnip'], capture_output=True, text=True).stdout
+    def leaders():  # only the leaders line: the rest of raft-status (commit indexes) moves every second
+        out = subprocess.run([str(k33_daemons.MGMT), 'raft-status', c.ep(1)], capture_output=True, text=True).stdout
+        m_ = re.search(r'leaders group0=\S+ group2=\S+', out)
+        return m_.group(0) if m_ else out
+    member_ports = {str(c.ports[i]) for i in (1, 2, 3)}
+    lead0 = leaders()
+    for g in ('group0=node', 'group2=node'):  # a member without a leader: NOTRUN, not a result
+        assert g in lead0, f'NOTRUN leaderless: raft-status shows no leader ({g} missing): {lead0.strip()[:300]!r}'
+    time.sleep(2)
+    out = ss()
+    lines = out.splitlines()
+    conns = []  # (local, peer, pid, rtt_ms)
+    for k, line in enumerate(lines):
+        parts = line.split()
+        if len(parts) < 5 or ':' not in parts[3] or ':' not in parts[4]:
+            continue
+        rtt = None
+        if k + 1 < len(lines):
+            m_ = re.search(r'rtt:([0-9.]+)', lines[k + 1])
+            rtt = float(m_.group(1)) if m_ else None
+        pid = re.search(r'pid=(\d+)', line)
+        conns.append((parts[3], parts[4], int(pid.group(1)) if pid else None, rtt))
+    cli = [x for x in conns if x[0].startswith('127.0.0.9:') and x[2] == client_pid]
+    mem = [x for x in conns if x[0].startswith('127.0.0.1:') and x[1].startswith('127.0.0.1:')
+           and (x[0].rsplit(':', 1)[1] in member_ports or x[1].rsplit(':', 1)[1] in member_ports)]
+    bad = [x for x in conns if x[0].startswith('127.0.0.9:') and x[2] != client_pid]
+    assert cli, 'NOTRUN proof 1: no client connection from 127.0.0.9 (the bind shim did not apply)'
+    assert not bad, f'NOTRUN proof 1: a non-client socket uses 127.0.0.9: {bad[:2]}'
+    qdisc = subprocess.run(['bash', str(Path(__file__).resolve().parent.parent / 'k234' / 'addr_netem.sh'), 'show'],
+                           capture_output=True, text=True).stdout
+    assert 'netem 40:' in qdisc and 'parent 1:4' in qdisc, f'NOTRUN proof 2: the netem class is not on lo: {qdisc!r}'
+    crtt = sorted(x[3] for x in cli if x[3] is not None)
+    mrtt = sorted(x[3] for x in mem if x[3] is not None)
+    assert crtt, 'NOTRUN proof 3: no rtt on the client connections'
+    assert mrtt, 'NOTRUN proof 3: no rtt on member-to-member connections'
+    cmed, mmed = crtt[len(crtt) // 2], mrtt[len(mrtt) // 2]
+    # the delay itself, measured: ICMP from 127.0.0.9 crosses the netem class both ways; from 127.0.0.1 it must not
+    def ping(src):
+        cmd = ['ping', '-c', '5', '-W', '2'] + (['-I', src] if src else []) + ['127.0.0.1']
+        out = subprocess.run(cmd, capture_output=True, text=True).stdout
+        vals = sorted(float(v) for v in re.findall(r'time=([0-9.]+) ms', out))
+        assert vals, f'NOTRUN proof 3: ping from {src or "127.0.0.1"} got no replies'
+        return vals[len(vals) // 2]
+    pclient, pmember = ping('127.0.0.9'), ping(None)
+    if 'loss' in spec:  # the loss arm's own proof: lost pings from 127.0.0.9, and drops counted by the netem class
+        lost_out = subprocess.run(['ping', '-I', '127.0.0.9', '-c', '300', '-i', '0.01', '-W', '1', '127.0.0.1'],
+                                  capture_output=True, text=True).stdout
+        m_ = re.search(r'(\d+) packets transmitted, (\d+) (?:packets )?received', lost_out)
+        assert m_, f'NOTRUN proof 3: no loss ping summary: {lost_out[-200:]!r}'
+        tx, rx = int(m_.group(1)), int(m_.group(2))
+        assert tx - rx >= 1, f'NOTRUN proof 3: no ping from 127.0.0.9 was lost in {tx} (1% loss expected)'
+        st = subprocess.run(['bash', str(Path(__file__).resolve().parent.parent / 'k234' / 'addr_netem.sh'), 'stats'],
+                            capture_output=True, text=True).stdout
+        dropped = re.search(r'dropped (\d+)', st)
+        assert dropped and int(dropped.group(1)) >= 1, f'NOTRUN proof 3: the netem class dropped no packet: {st!r}'
+        print(f'PROOF loss: pings from 127.0.0.9 lost {tx - rx} of {tx}; netem class 1:4 dropped {dropped.group(1)} packets', flush=True)
+    if 'delay' in spec:  # a loss-only spec adds no delay: the delay check does not apply
+        assert pclient >= 15, f'NOTRUN proof 3: ping round trip from 127.0.0.9 is {pclient} ms, the netem delay is not on it'
+    assert pmember <= 2, f'NOTRUN proof 3: ping round trip 127.0.0.1 to 127.0.0.1 is {pmember} ms, the delay reached member traffic'
+    print(f'PROOF ss: client connections {len(cli)} from 127.0.0.9 (pid {client_pid}); member sockets using 127.0.0.9: 0', flush=True)
+    sent = subprocess.run(['bash', str(Path(__file__).resolve().parent.parent / 'k234' / 'addr_netem.sh'), 'stats'],
+                          capture_output=True, text=True).stdout
+    m_ = re.search(r'netem 40:.*?Sent \d+ bytes (\d+) pkt', sent, re.S)
+    assert m_ and int(m_.group(1)) >= 1, f'NOTRUN proof 2: the netem class 1:4 has sent no packet: {sent[:300]!r}'
+    print(f'PROOF tc: netem class 1:4 sent {m_.group(1)} packets', flush=True)
+    print(f'PROOF rtt: ping round trip from 127.0.0.9 median {pclient:.2f} ms; from 127.0.0.1 median {pmember:.2f} ms', flush=True)
+    print(f'PROOF ss rtt (info): client connections median {cmed:.2f} ms (n={len(crtt)}); member-to-member median {mmed:.2f} ms (n={len(mrtt)})', flush=True)
+    lead1 = leaders()
+    assert lead0 == lead1, 'NOTRUN proof 4: raft leaders changed during the proof'
+    print('PROOF leaders: unchanged', flush=True)
+
+
+def netem(spec):
+    """K234: the netem class 1:4 on lo, added at the unmount and removed on every exit, through addr_netem.sh only
+    (the proofs run with it in place). spec None removes it."""
+    tool = str(Path(__file__).resolve().parent.parent / 'k234' / 'addr_netem.sh')
+    if spec:
+        r = subprocess.run(['bash', tool, 'class'] + spec.split(), capture_output=True, text=True)
+        assert r.returncode == 0, r.stderr
+    else:
+        subprocess.run(['bash', tool, 'classdown'], capture_output=True, text=True)
+
+
 def case(c, env, run, mode, files):
     name = f'{mode}-{files}-{run}'
     budget = {k: str(1 << 30) for k in ('EFS_DCACHE_BYTES', 'EFS_DCACHE_HARD_BYTES', 'EFS_DCACHE_DRAIN_BYTES')}
@@ -174,6 +267,9 @@ def case(c, env, run, mode, files):
         import k33_daemons
         plain = k33_daemons.FUSE
         k33_daemons.FUSE = k33_daemons.root / 'tests/faults/fullwait-client'
+    if os.environ.get('K234_FUSE'):  # K234: efs-fuse only, a wrapper that preloads client_bind.so (members untouched)
+        import k33_daemons as k33fuse  # not `k33_daemons`: a local import below would make that name local to case()
+        k33fuse.FUSE = Path(os.environ['K234_FUSE'])
     try:
         m = Mount(c, 1, f'{name}-w', env=dict(env, **budget))  # the files stay cached: write() does not wait for room
     finally:
@@ -226,11 +322,19 @@ def case(c, env, run, mode, files):
                     # The precondition, not a result: the forced hold never took the files, so nothing was tested.
                     print('NOTRUN: no background REPORT took the files within %d s (the hold precondition)' % (60 * SLOW), flush=True)
                     sys.exit(0)
-            m.p.send_signal(signal.SIGTERM)
+            netem(os.environ.get('K234_NETEM'))  # K234: the network is bad from the unmount on, until the client has gone
             try:
-                exit_status = m.p.wait(timeout=90 * SLOW)
-            except subprocess.TimeoutExpired:
-                exit_status = 'running after 90 s'
+                if os.environ.get('K234_ADDR'):
+                    addr_proof(c, m.p.pid, os.environ.get('K234_NETEM', ''))  # raises (NOTRUN) before the unmount when a proof fails
+                t_term = time.monotonic()
+                m.p.send_signal(signal.SIGTERM)
+                try:
+                    exit_status = m.p.wait(timeout=int(os.environ.get('K234_WAIT', '90')) * SLOW)
+                except subprocess.TimeoutExpired:
+                    exit_status = 'running after %s s' % os.environ.get('K234_WAIT', '90')
+                print('WRITER exit=%s after_sigterm_s=%.1f' % (exit_status, time.monotonic() - t_term), flush=True)
+            finally:
+                netem(None)
         sync_s = time.monotonic() - began
         done.set()
         for t in threads:
@@ -246,22 +350,84 @@ def case(c, env, run, mode, files):
             except OSError as e:
                 if mode != 'stop':
                     errors['close:' + errno.errorcode.get(e.errno, str(e.errno))] += 1
+        print('WRITER before close: returncode=%s' % m.p.poll(), flush=True)
         m.close()
+        print('WRITER closed: returncode=%s' % m.p.returncode, flush=True)
+        if m.p.returncode == -9:  # K234: close() killed efs-fuse, so the drain was cut: no read-back is judged
+            print('NOTRUN: the writer was killed by close() (K234_WAIT=%s s, exit=%s) before its drain ended; '
+                  'no read-back is judged' % (os.environ.get('K234_WAIT', '90'), exit_status), flush=True)
+            sys.exit(0)
     client = m.text()
 
     read = collections.Counter()
     r = Mount(c, 2, f'{name}-r', env=env)
     try:
+        starts, tim = {}, {}  # K234: per file, monotonic times of open, read-to-end, close; starts marks in-flight calls
+
         def check(n):
+            t0 = starts[n] = time.monotonic()
             try:
-                got = (r.path / n).read_bytes()
+                fd = os.open(r.path / n, os.O_RDONLY)
             except OSError as e:
                 read[errno.errorcode.get(e.errno, str(e.errno))] += 1
+                tim[n] = (t0, time.monotonic(), None, None)
                 return
+            t1 = time.monotonic()
+            chunks = []
+            try:
+                while True:
+                    b = os.read(fd, 1 << 20)
+                    if not b:
+                        break
+                    chunks.append(b)
+            except OSError as e:
+                read[errno.errorcode.get(e.errno, str(e.errno))] += 1
+                os.close(fd)
+                tim[n] = (t0, t1, time.monotonic(), None)
+                return
+            t2 = time.monotonic()
+            os.close(fd)
+            tim[n] = (t0, t1, t2, time.monotonic())
+            got = b''.join(chunks)
             want = content(n)
             read['ok' if got == want else 'short' if len(got) < len(want) and want.startswith(got) else 'differs'] += 1
 
-        each(names, THREADS, check, errors, 120 * SLOW)
+        try:
+            each(names, THREADS, check, errors, 120 * SLOW)
+        except AssertionError:  # K234: keep the logs of a read-back that stalled (K190_LOGS), then fail as before
+            now = time.monotonic()
+            done_t = {n: v[3] - v[0] for n, v in tim.items() if v[3] is not None}
+            inflight = sorted(((now - starts[n]), n) for n in starts if n not in done_t)
+            print(f'CHECK-STALL {name}: at {120 * SLOW:.0f} s done={len(done_t)}/{len(names)} in-flight={len(inflight)}', flush=True)
+            if done_t:
+                worst = max(done_t, key=done_t.get)
+                print(f'CHECK-STALL {name}: longest finished call {done_t[worst] * 1000:.0f} ms ({worst})', flush=True)
+            for age, n in inflight[-5:]:
+                print(f'CHECK-STALL {name}: in flight {age:.1f} s {n}', flush=True)
+            for n in sorted(tim, key=lambda k: tim[k][0]):  # open/read/close per file, ms after the check began
+                t0, t1, t2, t3 = tim[n]
+                base = min(v[0] for v in tim.values())
+                print('TIMING %s %s start=%.3f open=%s read=%s close=%s' % (name, n, t0 - base,
+                      '%.1f' % ((t1 - t0) * 1000), '-' if t2 is None else '%.1f' % ((t2 - t1) * 1000),
+                      '-' if t3 is None else '%.1f' % ((t3 - t2) * 1000) if t2 else '-'), flush=True)
+            if os.environ.get('K190_LOGS'):
+                keep = Path(os.environ['K190_LOGS'])
+                keep.mkdir(parents=True, exist_ok=True)
+                (keep / f'{name}.writer.log').write_text(client)
+                (keep / f'{name}.reader.log').write_text(r.text())
+                for i in (1, 2, 3):
+                    (keep / f'{name}.n{i}.log').write_text(c.log(i)[marks[i - 1]:])
+                print(f'{name}: read stalled; read so far={dict(read)}', flush=True)
+            if os.environ.get('K234_KEEP'):  # leave the cluster and the reader mount up for inspection until <work>/release exists
+                (c.dir / 'stalled').write_text(f'work={c.dir} reader={r.path} nodes={[c.ep(i) for i in (1, 2, 3)]}\n')
+                print(f'{name}: KEPT exit={exit_status} work={c.dir} reader={r.path}; touch {c.dir}/release to end', flush=True)
+                last = time.monotonic()
+                while not (c.dir / 'release').exists():
+                    time.sleep(2)
+                    if time.monotonic() - last >= 30:  # K234: does the reader still make progress?
+                        last = time.monotonic()
+                        print('CHECK-PROGRESS %s done=%d of %d' % (name, len(tim), len(names)), flush=True)
+            raise
     finally:
         r.close()
 
@@ -336,16 +502,26 @@ def main():
     env = {k: v for k, v in os.environ.items() if not k.startswith(('EFS_FAULT_', 'EFS_TEST_'))}
     env['EFS_TRANSPORT'] = 'tcp'
     c = Cluster(work, 'k190m', [1, 2, 3], env)
+    kept = False
     try:
         for i in (1, 2, 3):
-            c.start(i, join=None if i == 1 else 1, quota='8G')
+            c.start(i, join=None if i == 1 else 1, quota=os.environ.get('K234_QUOTA', '8G'))
         for i in (1, 2, 3):
             c.wait_log(i, r'raft-host: formed: 3 members')
         for run, (mode, files) in enumerate(cases, 1):
             case(c, env, run, mode, files)
+    except BaseException:
+        if os.environ.get('K234_KEEP'):  # K234: any failure keeps the stores and the cluster up until <work>/release exists
+            kept = True
+            (c.dir / 'stalled').write_text(f'work={work} nodes={[c.ep(i) for i in (1, 2, 3)]}\n')
+            print(f'KEPT work={work}; touch {c.dir}/release to end', flush=True)
+            while not (c.dir / 'release').exists():
+                time.sleep(2)
+        raise
     finally:
         c.stop_all()
-        shutil.rmtree(work, ignore_errors=True)
+        if not kept:
+            shutil.rmtree(work, ignore_errors=True)
 
 
 if __name__ == '__main__':

@@ -20,6 +20,8 @@ python3 witness.py patch <copy of a tree>: for a measurement build only, one std
 directory's slab list (the free that K224 is about); rounds then report how often B did, and how often the list moved.
 python3 witness.py patch-report <copy of a tree>: for a measurement build only, one stderr line (`k224-wholeset inos=
 chunks=`) each time a mount takes a whole-set REPORT snapshot; rounds then report how many, and the largest.
+python3 witness.py patch-chunkgrow <copy of a tree>: for a measurement build only, one stderr line each time the store
+path takes idx_mu for the chunk-growth check (a chunk not yet in the table); rounds then report how often B did.
 """
 import errno, json, os, queue, re, sys, threading, time
 from pathlib import Path
@@ -66,6 +68,13 @@ def patch_report(tree):
     assert s.count(old) == 1
     p.write_text(s.replace(old, old + '    if (!only_ino)\n        fprintf(stderr, "k224-wholeset inos=%llu chunks=%llu\\n", (unsigned long long)ds.ino_count,\n'
                                 '                (unsigned long long)ds.chunk_count);\n'))
+
+
+def patch_chunkgrow(tree):
+    p = tree / 'src/client/write.c'
+    s, old = p.read_text(), '        grow = efs_export_needs_chunk_grow(&g_client.export);\n        pthread_mutex_unlock(&g_client.idx_mu);\n'
+    assert s.count(old) == 1
+    p.write_text(s.replace(old, old + '        fprintf(stderr, "k224-chunkgrow\\n");\n'))
 
 
 def mount_b(k, c, n):
@@ -198,6 +207,8 @@ def main():
         return patch(Path(sys.argv[2]).resolve())
     if sys.argv[1] == 'patch-report':
         return patch_report(Path(sys.argv[2]).resolve())
+    if sys.argv[1] == 'patch-chunkgrow':
+        return patch_chunkgrow(Path(sys.argv[2]).resolve())
     tree, out, rounds = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(), int(sys.argv[3])
     assert 'EFS_EVIDENCE_PORTS' in os.environ
     sys.path.insert(0, str(tree / 'tests'))
@@ -231,15 +242,19 @@ def main():
             if wholes:
                 res.update(wholeset=len(wholes), wholeset_max_inos=max(int(x) for x, _ in wholes),
                            wholeset_max_chunks=max(int(y) for _, y in wholes))
+            holds = text[seen:].count('k224-chunkgrow')
+            if holds:
+                res['chunkgrow_holds'] = holds
             res['died'] = bool(fatal) or b.p.poll() is not None
             if res['died']:
                 res.update(exit=b.p.poll(), log=b.logp.name,
                            fatal=[x for x in b.logp.read_text(errors='replace').splitlines() if FATAL.search(x)][:5])
             (out / 'result.json').write_text(json.dumps(result, indent=1))
-            print('round %d %s %.1f s truncates %d new files opened %d errors %s stuck %d grows %s moved %s dirtied %s wholeset %s (max %s inos, %s chunks)' %
+            print('round %d %s %.1f s truncates %d new files opened %d errors %s stuck %d grows %s moved %s dirtied %s wholeset %s (max %s inos, %s chunks) chunkgrow %s' %
                   (n, 'DIED' if res['died'] else 'ok', res['seconds'], res['truncate'], res['opened'], res['errors'],
                    res['stuck'], res.get('grows'), res.get('moved'), res.get('dirtied'), res.get('wholeset'),
-                   res.get('wholeset_max_inos'), res.get('wholeset_max_chunks')), flush=True)
+                   res.get('wholeset_max_inos'), res.get('wholeset_max_chunks'),
+                   res.get('chunkgrow_holds')), flush=True)
             if res['stuck']:
                 break  # calls still hang: the state is unknown; keep the logs
             if res['died']:

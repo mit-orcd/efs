@@ -62,6 +62,7 @@ Usage: test_slot_flush_node_move.py [CASE...] [--mutants]   default: every case 
 by name; --mutants: every case, and each mutant of the fixes (K250, piece c) must fail a case.
 Sanitizers: EFS_TEST_TSAN=1 / EFS_TEST_SANITIZE=1. Source: WRITER_TEST_SOURCE.
 """
+import dcache_own
 from pathlib import Path
 import os
 import re
@@ -102,7 +103,7 @@ __attribute__((unused)) static uint64_t g_puts_done;
 #define DTRACE(...) ((void)0)
 #define CS EFS_MIN_CHUNK_SIZE
 void efs_buf_pressure_progress(void) {}
-''' + block('struct dcache_ent {') + r'''
+''' + block('struct dcache_ent {') + dcache_own.block(WRITE) + r'''
 static struct { struct dcache_ent e[1]; } g_dcache;
 static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER, io = PTHREAD_MUTEX_INITIALIZER;
 struct efs_client g_client;
@@ -149,6 +150,8 @@ void efs_buf_free(void *p, uint32_t n) { (void)n; free(p); }
 static void report_idle_ask(efs_ino_t i) { (void)i; }
 static void meta_flush_queue(efs_ino_t i, unsigned d) { (void)i; (void)d; }
 uint64_t efs_client_lost_byte(efs_ino_t ino) { (void)ino; return UINT64_MAX; }
+__attribute__((unused)) static void wb_error_record_lost(efs_ino_t i) { (void)i; }
+int efs_client_lost_note(efs_ino_t i, uint64_t a, uint64_t e) { (void)i; (void)a; (void)e; return 1; }
 static unsigned wb_errors;
 int efs_wb_inode_stalled(efs_ino_t ino) { (void)ino; return wb_errors != 0; }
 static uint64_t wb_error_record_add(efs_ino_t ino) { (void)ino; wb_errors++; return 0; }
@@ -165,8 +168,8 @@ static int dcache_fetch_merge_base(efs_ino_t ino, uint32_t ci, uint8_t *base, ui
     *have = 1;
     return EFS_OK;
 }
-static void span_of(efs_ino_t ino, uint32_t ci, uint64_t bg, uint8_t nr, const uint32_t *off, const uint32_t *len, uint32_t cs, uint32_t *o, uint32_t *l)
-{ (void)ino; (void)ci; (void)bg; (void)nr; (void)off; (void)len; (void)cs; *o = *l = 0; }
+static void span_of(efs_ino_t ino, uint32_t ci, uint64_t bg, const uint64_t *own, uint32_t cs, uint32_t *o, uint32_t *l)
+{ (void)ino; (void)ci; (void)bg; (void)own; (void)cs; *o = *l = 0; }
 static void dcache_drop_locked(efs_ino_t ino, uint32_t ci, int skip_dirty);
 static int dcache_snapshot_done_locked(struct dcache_ent *e);
 static void dcache_snapshot_done(efs_ino_t ino, uint32_t ci) { pthread_mutex_lock(&mu); (void)dcache_snapshot_done_locked(dcache_find_meta(0, ino, ci)); pthread_mutex_unlock(&mu); }
@@ -186,7 +189,7 @@ static void newer_commit(void)
     x->data = NULL;
     x->len = 0;
     x->have_base = 0;
-    x->nrange = 0;
+    own_zap(x);
     pthread_mutex_unlock(&mu);
 }
 static struct dcache_ent *reused_node;
@@ -248,7 +251,7 @@ int efs_client_rpc_getattr(uint32_t ex, efs_ino_t ino, struct efs_inode *out)
         newer_commit(); /* after the unlocked committed test, before the relock */
     return EFS_OK;
 }
-''' + function('dcache_keep_on_drop') + function('dcache_drop_locked') + \
+''' + function('dcache_keep_on_drop') + function('dcache_drop_held') + function('dcache_drop_locked') + \
         (function('dcache_chain_has') if 'dcache_chain_has(' in write else '') + \
     function('dcache_snapshot_done_locked') + function('dcache_snapshot_committed_after') + \
     function('dcache_retire_gone') + function('dcache_cut_at_lost') + function('dcache_full_overwrite') + \
@@ -272,9 +275,7 @@ int main(int argc, char **argv)
     merged = !strcmp(kase, "moved_landed_merged");
     if (merged) { /* a partial write of 10 bytes onto generation 7 */
         n->base_gen = 7;
-        n->nrange = 1;
-        n->roff[0] = 0;
-        n->rlen[0] = 10;
+        own_set(n, 0, 10);
     }
     head->next = n;
     struct dcache_ent *m = NULL;

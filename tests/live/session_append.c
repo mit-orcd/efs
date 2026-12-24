@@ -51,6 +51,7 @@ static struct efs_msg_raft_mkfs_reply next(int expected)
 }
 int main(int argc,char **argv)
 {
+    efs_declare_admin();
  assert(argc==5);port=atoi(argv[2]);assert(strlen(argv[3])==32);
  for(unsigned i=0;i<16;i++){unsigned b;assert(sscanf(argv[3]+2*i,"%2x",&b)==1);uuid[i]=b;}
  shard=efs_kv_inode_shard(strtoull(argv[4],NULL,10));

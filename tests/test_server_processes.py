@@ -73,6 +73,7 @@ int main(int argc,char **argv){
 '''
 with tempfile.TemporaryDirectory(prefix='efs-owner-') as work:
     directory=Path(work);storage=directory/'store';storage.mkdir();(storage/'log').mkdir()
+    (storage/'mdraft').mkdir();(storage/'mdraft/identity.bin').touch()  # server.sh runs an unnamed store in the foreground (K498)
     # nohup can give this Python runner an ignored SIGINT disposition. The
     # fake perf must model a recorder that handles SIGINT, not inherit ignore.
     source=directory/'process.c';source.write_text(FAKE)

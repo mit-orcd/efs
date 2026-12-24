@@ -9,6 +9,7 @@ def function(name):
     return r[m.start():r.index('\n}',m.end())+2]
 source=r'''
 #include "client_internal.h"
+int efs_client_row_refresh(efs_ino_t i,uint32_t c,struct efs_chunk_entry *m){(void)i;(void)c;(void)m;return 0;} /* K485 */
 #include "efs/checksum.h"
 #include <assert.h>
 #include <stdio.h>

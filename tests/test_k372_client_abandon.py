@@ -26,6 +26,7 @@ PRELUDE = r"""
 #include "efs/protocol.h"
 #include "efs/busy_pace.h"
 #include <stdio.h>
+#define efs_wait_scope_end_ms() ((uint64_t)0) /* no wait scope here */
 #include <string.h>
 #include <stdint.h>
 struct efs_client_create_request {

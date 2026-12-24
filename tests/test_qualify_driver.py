@@ -45,7 +45,7 @@ def node_fixture_children(binary):
     spawn = Q.subprocess.Popen
     def remember(argv, *args, **kwargs):
         proc = spawn(argv, *args, **kwargs)
-        if argv[0] == str(binary):
+        if argv[0] == str(binary) and '--init-cluster' not in argv:  # K498: that step ends by itself
             children.append(proc)
         return proc
     try:
@@ -781,7 +781,7 @@ try:
                         c.sendall(_st.pack('>IB', 1, 1))
                     elif t == 165:
                         good = body[:4] == b'EFSP' and _st.unpack('<I', body[4:8])[0] == H.PROTOCOL
-                        c.sendall(_st.pack('>IB', 9, 166) + _st.pack('<iI', 0 if good else -7, H.PROTOCOL))
+                        c.sendall(_st.pack('>IB', 17, 166) + _st.pack('<iIQ', 0 if good else -7, H.PROTOCOL, 0))
                         if not good:
                             return
                         ok = True
@@ -1003,7 +1003,15 @@ try:
     assert five_cluster['shape'] == five['shape'], 'main copies the matrix shape into the loopback description'
     assert len(five_cluster['nodes']) == 5
     assert len(five_cluster['mounts']) == 2
-    assert set(five['gates']) == {g.name for g in Q.gates(Q.default_plugins(five_cluster, []))}
+    assert set(five['gates']) == {g['gate'] for g in load(tmp / 'five-plan/run.json')['gates']}
+    known_gates = {gate.name for gate in Q.gates(Q.default_plugins(five_cluster, []))}
+    planned_gates = {gate for topology in matrix['topologies'].values()
+                     for gate in topology.get('gates', []) + topology.get('rdma_gates', [])}
+    assert known_gates <= planned_gates, sorted(known_gates - planned_gates)
+    for n in (3, 6, 9):
+        topo = matrix['topologies'][f'loopback-{n}']
+        assert 'k31-rdma-mount' in topo['rdma_gates']
+        assert 'k31-rdma-mount' not in topo['gates']
     assert set(matrix['items']) == set(Q.STAGE2_ITEMS)
     broken = json.loads(json.dumps(matrix))
     del broken['items']['E4']
@@ -1048,6 +1056,10 @@ try:
     (tree / 'efsd').write_text('#!/usr/bin/env python3\nimport socket, sys, signal, time\nfrom pathlib import Path\n'
                                'addr = next(a for a in sys.argv[1:] if a.count(":") == 1 and not a.startswith("-"))\n'
                                'h, p = addr.rsplit(":", 1)\n'
+                               'if sys.argv[1] == "--init-cluster":  # K498: the one-time step ends by itself\n'
+                               '    (Path(sys.argv[-1]) / "mdraft").mkdir(parents=True, exist_ok=True)\n'
+                               '    (Path(sys.argv[-1]) / "mdraft/identity.bin").touch()\n'
+                               '    sys.exit(0)\n'
                                'time.sleep(60 if Path(__file__).with_name("hold-listen").exists() else 0.5)\ns = socket.socket()\n'
                                's.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)\ns.bind((h, int(p)))\n'
                                's.listen()\nsignal.signal(signal.SIGTERM, lambda *a: sys.exit(0))\n'
@@ -1151,7 +1163,7 @@ try:
         raise Reached
 
     def a13(mount):
-        nodes = [dict(addr=f'127.0.0.1:{18001 + i}', host='local', store=f'/data1/efs/runs/r/n{i}') for i in range(5)]
+        nodes = [dict(addr=f'127.0.0.1:{18001 + i}', host='local', store=f'/data1/efs/runs/r/n{i}') for i in range(6)]
         q = SimpleNamespace(cluster=dict(a13=dict(nodes=nodes, root='/data1/efs/runs/r', mount=dict(host='local', path=mount))),
                             fixture=collections.defaultdict(int))
         return Q.g_a13(q, SimpleNamespace(fixture=SimpleNamespace(update=reached)))

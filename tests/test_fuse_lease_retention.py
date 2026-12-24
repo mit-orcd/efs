@@ -29,7 +29,8 @@ static uint64_t stats_now_ms(void);
 #include "client_internal.h"
 static __thread uint64_t t_open_read_size;
 uint64_t efs_client_map_clock(void){return 1;}
-void efs_client_map_install(efs_ino_t i,const struct efs_chunk_rec *r,uint32_t n,uint64_t u){(void)i;(void)r;(void)n;(void)u;}
+void efs_client_map_install(efs_ino_t i,const struct efs_chunk_rec *r,uint32_t n,uint64_t u,uint64_t a){(void)i;(void)r;(void)n;(void)u;(void)a;}
+uint64_t efs_client_seq_next(void){return 1;} /* K485 */
 void efs_client_prefetch_open(efs_ino_t i,uint64_t s){(void)i;(void)s;}
 #include "efs/session.h"
 #include "efs_fuse/open_retry_wait.h"

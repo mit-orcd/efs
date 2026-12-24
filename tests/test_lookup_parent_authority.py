@@ -65,7 +65,7 @@ static int k159_is_armed(pid_t p){(void)p;return 0;}
 static void k159_walked(pid_t p){(void)p;}
 static int efs_fuse_open_ino(fuse_ino_t n,struct fuse_file_info*fi){(void)n;(void)fi;return 0;}
 static void k159_pin_put(fuse_ino_t n,pid_t p,const struct fuse_file_info*fi){(void)n;(void)p;(void)fi;}
-'''+fn('fuse_stat_errno')+fn('fuse_create_eio_note')+fn('fuse_stat_errno_create')+fn('lookup_regular_barrier')+fn('efs_fuse_lookup_at')+r'''
+'''+fn('fuse_stat_errno')+fn('fuse_eio_line')+fn('fuse_create_eio_note')+fn('fuse_stat_errno_create')+fn('lookup_regular_barrier')+fn('efs_fuse_lookup_at')+r'''
 int main(void){
  struct fuse_entry_param e={0};
  assert(!efs_fuse_lookup_at(7,"name",&e));

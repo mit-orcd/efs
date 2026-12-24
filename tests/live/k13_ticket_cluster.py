@@ -74,6 +74,8 @@ def start_node(i):
         cmd = [src / 'efsd', '--join', f'127.0.0.1:{a.port}', '--listen', ep, roots[i]]
         joined.add(i)
     else:
+        if not i and not (roots[0] / 'mdraft' / 'identity.bin').exists():  # a new cluster is made once (K498)
+            subprocess.run([str(src / 'efsd'), '--init-cluster', ep, str(roots[0])], env=env, stdout=f, stderr=f, check=True)
         cmd = [src / 'efsd', ep, roots[i]]
     cmd += ['--quota', '4G', '--discovery-port', '0']
     servers[i] = subprocess.Popen([str(c) for c in cmd], env=env, stdout=f, stderr=f)

@@ -84,6 +84,7 @@ print(json.dumps(dict(size=len(data), sha256=hashlib.sha256(data).hexdigest(), h
 
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument('--cluster', required=True); ap.add_argument('--out', required=True)
+    ap.add_argument("--keep", action="store_true")
     ap.add_argument('--source', required=True); ap.add_argument('--records', type=int, default=20000)
     ap.add_argument('--wph', type=int, default=2); ap.add_argument('--failover', default='none', choices=['none', 'step-down'])
     ap.add_argument('--interval', type=float, default=4); ap.add_argument('--first-event', type=float, default=3)
@@ -226,7 +227,8 @@ def main():
         read_views('cold')
     if len(views) != (4 if a.cold else 2) or len({v['sha256'] for v in views.values()}) != 1:
         bad.append('missing or inconsistent file views')
-    ssh(mounts[0]['host'], f'rm -f {mounts[0]["path"]}/{name}')
+    if not a.keep:
+        ssh(mounts[0]['host'], f'rm -f {mounts[0]["path"]}/{name}')
     collect(cl, out)
     doc = dict(summary=dict(transport=cl.get('transport'), records=a.records, writer_outcomes=outcomes, acknowledged=total, seconds=secs, failover=a.failover,
                             step_downs=len(events), step_down_failed=sum(1 for e in events if e['rc']), accounting=accounting, views=views), events=events)

@@ -60,6 +60,7 @@ try:
             log.flush()
             c.procs[1] = subprocess.Popen(argv, stdout=log, stderr=subprocess.STDOUT, env=env)
 
+    c.init_cluster(1, csv(roots[0], roots[1]))  # K498: the one-time step
     start_roots(roots[0], roots[1])
     c.wait_log(1, r'node 1 listening on .*\(2 paths')
     rc, out = mgmt(env, 'add-storage', c.ep(1), str(roots[2]))

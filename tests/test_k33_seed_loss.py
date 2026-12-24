@@ -85,12 +85,13 @@ try:
     assert rc == 0, out
 
     # 3. Additions with the seed down.
-    c.start(4, join=3)
+    DOWN = ('--join-with-member-down',)  # K498: a join with a listed member down is refused without it
+    c.start(4, join=3, args=DOWN)
     c.wait_log(4, r'raft-host: up raft_id=3 n=4 formed', timeout=60)
     c.wait_voters([2, 3, 4], lambda i, v: voters_ok(i, v, 4), timeout=90)
-    c.start(5, join=4)
+    c.start(5, join=4, args=DOWN)
     c.wait_log(5, r'raft-host: up raft_id=4 n=5 formed', timeout=60)
-    c.start(6, join=5)
+    c.start(6, join=5, args=DOWN)
     c.wait_log(6, r'raft-host: up raft_id=5 n=6 formed', timeout=60)
     c.wait_members([2, 3, 4, 5, 6], 6)
     for i in (2, 3, 4, 5, 6):

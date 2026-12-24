@@ -28,7 +28,11 @@ def port():
 
 def serve_until_listening(env, store):
     """Start efsd; return its stderr once it listens (then stop it)."""
-    p = subprocess.Popen([str(efsd), '127.0.0.1:%d' % port(), str(store), '--discovery-port', '0'],
+    addr = '127.0.0.1:%d' % port()
+    if not (Path(store) / 'mdraft' / 'identity.bin').exists():   # K498: the one-time step
+        subprocess.run([str(efsd), '--init-cluster', addr, str(store)], env=base, check=True, capture_output=True,
+                       timeout=30)
+    p = subprocess.Popen([str(efsd), addr, str(store), '--discovery-port', '0'],
                          env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     try:
         deadline, line = time.time() + 30, ''

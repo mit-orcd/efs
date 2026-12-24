@@ -58,6 +58,7 @@ static int unit_chunk_state(efs_ino_t ino,uint32_t ci,uint64_t *object){
  return !e || (!e->dirty&&!e->snapshots&&!e->stalled);
 }
 static int export_chunk_copy(efs_ino_t ino,uint32_t ci,struct efs_chunk_entry *out){(void)ino;(void)ci;(void)out;return -1;}
+int efs_client_any_lost(void){return 0;}uint64_t efs_client_lost_byte(efs_ino_t i){(void)i;return UINT64_MAX;}
 static uint64_t export_chunk_gen_of(efs_ino_t ino,uint32_t ci){(void)ino;(void)ci;return 0;}
 """
 c += '\n'+fn(w,'efs_dcache_drop_if_clean')+'\n'+fn(w,'dcache_unpublished')+'\n'+fn(w,'dcache_image_current')+'\n'+fn(w,'efs_dcache_overlay')
@@ -123,8 +124,9 @@ static void clean(void){
  efs_buf_fault_alloc_after(-1);
  for(unsigned s=0;s<DCACHE_SLOTS;s++){
   struct dcache_ent *e=g_dcache.e[s].next;
-  while(e){struct dcache_ent *next=e->next;if(e->data)efs_buf_free(e->data,e->len);efs_buf_metadata_free(e,sizeof(*e));e=next;}
+  while(e){struct dcache_ent *next=e->next;if(e->data)efs_buf_free(e->data,e->len);efs_buf_record_free(e->own,DCACHE_OWN_BYTES);efs_buf_metadata_free(e,sizeof(*e));e=next;}
   if(g_dcache.e[s].data)efs_buf_free(g_dcache.e[s].data,g_dcache.e[s].len);
+  efs_buf_record_free(g_dcache.e[s].own,DCACHE_OWN_BYTES);
   memset(&g_dcache.e[s],0,sizeof(g_dcache.e[s]));
  }
  for(unsigned i=0;i<UNIT_BUCKETS;i++){
@@ -233,12 +235,12 @@ int main(void){
  efs_client_append_stage_free(p);assert(unit_find(1,0)==other->unit);
  assert(!efs_client_append_stage_enter(other));
  efs_client_append_stage_free(other);assert(!unit_find(1,0));clean();
- /* A partial body with no range left for another write: publish first. */
+ /* A partial body takes any further bytes (K474: its record has no number of pieces): the append is not sent back. */
  efs_buf_fault_alloc_after(-1);owner_end=100;assert(efs_fuse_write_admitted_run_inner(NULL,data,8,0,&fi)==8);
- efs_buf_fault_alloc_after(-1);e=entry(0);assert(e&&!e->have_base);e->nrange=DCACHE_NR;
+ efs_buf_fault_alloc_after(-1);e=entry(0);assert(e&&!e->have_base&&e->own);
  assert(!efs_client_append_stage_alloc(1,8,&p));
  p->unit->n=0; /* its unit is published; the body is still partial */
- assert(efs_client_append_stage_enter(p)==EFS_ERR_AGAIN&&p->slot<0&&!pub_queue);
+ assert(!efs_client_append_stage_enter(p));
  efs_client_append_stage_free(p);clean();
  stage_queues_in_order();clean();
  /* K272: bytes a pwrite() added past the end are unknown to the member until a REPORT applies them, so no

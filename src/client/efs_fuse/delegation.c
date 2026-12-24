@@ -413,9 +413,15 @@ static int answer(struct efs_file_delegation *f, const struct efs_opid *id,
      * resolved from durable state. A failed flush returns to its caller. */
     rc = recall_apply(f, id, action, p.revision, w);
     if (mark && rc == EFS_ERR_STALE) { /* refused: the state moved first, perhaps by a peer's recall */
-        pthread_mutex_lock(&mu);
-        f->own_loss = before;
-        pthread_mutex_unlock(&mu);
+        /* K488: or this SURRENDER applied and was asked again. A recall leaves the mount the owner until it
+         * surrenders, so a view that no longer names it shows its own hand-back: the mark stays.
+         * shortcut: a fence or reclaim also drops the owner and is then not counted; the session is lost anyway. */
+        struct efs_delegation_view after;
+        if (recall_view(f, id, &after, w) != EFS_OK || after.owner) {
+            pthread_mutex_lock(&mu);
+            f->own_loss = before;
+            pthread_mutex_unlock(&mu);
+        }
     }
 #if EFS_FAULTS
     if (rc == EFS_OK) {
@@ -769,7 +775,8 @@ static void *callbacks(void *group)
         int found = 0;
         uint64_t asked = efs_wait_now_ms();
         id.seq = held_shard(efs_raft_shard_group(g + 1));
-        int rc = efs_client_delegation_next(g + 1, &id, &cursor, &gen);
+        int unparked = 0;
+        int rc = efs_client_delegation_next(g + 1, &id, &cursor, &gen, &unparked);
         if (rc == EFS_ERR_FENCED)
             efs_client_session_fence(rc);
         if (rc == EFS_OK && cursor) {
@@ -780,7 +787,10 @@ static void *callbacks(void *group)
                 file_put(f);
         } else if (rc != EFS_OK)
             cursor = gen = 0;
-        if (!found && efs_wait_now_ms() - asked < 50) /* the member did not wait: an event is outstanding, or an error */
+        /* K387: the conn was given back, so callers get it now; ten polls a second and group until it may park */
+        if (!found && unparked)
+            pause_work(100);
+        else if (!found && efs_wait_now_ms() - asked < 50) /* the member did not wait: an event is outstanding, or an error */
             pause_work(50);
     }
     return NULL;
@@ -1434,11 +1444,15 @@ static void run_attr_step(struct pending_attr *p, int stop)
     p->wakes = attr_wakes[p->barrier.ino % DELEG_BUCKETS];
     pthread_mutex_unlock(&mu);
     int rc;
+    t_req = p->req;
+    fuse_kill_watch(); /* K465: a kill during the step ends its RPC waits; an interrupt already sent calls it at once */
     int interrupted = !stop && fuse_req_killed(p->req);
     if (stop || interrupted || efs_wait_now_ms() >= until)
         rc = EFS_ERR_NO_QUORUM;
     else
         rc = metadata_step(&p->barrier, 1, &p->seen, &w, &p->last);
+    (void)fuse_interrupt_end(0);
+    t_req = NULL;
     p->moved = w.seen_ms;
     efs_client_rpc_set_deadline_ms(previous);
     uint64_t rewalk_until = efs_wait_until(&w, NULL);
@@ -1673,9 +1687,9 @@ static void finish_pending_open(struct pending_open *p, int status, int interrup
         if (interrupted)
             rc = -EINTR;
         else if (p->created.ino)
-            rc = fuse_stat_errno_create(status, "delegation", p->ino, p->name);
+            rc = fuse_open_step_errno(status, "delegation", p->ino, p->name);
         else
-            rc = status == EFS_ERR_NOT_FOUND ? -ESTALE : fuse_stat_errno(status);
+            rc = open_gone_errno(status, (efs_ino_t)p->ino);
     }
     if (p->name[0]) {
         ll_finish_create(p->req, &p->fi, &p->created, rc);

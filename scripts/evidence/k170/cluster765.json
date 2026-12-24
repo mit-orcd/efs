@@ -1,0 +1,52 @@
+{
+  "name": "k170-tcp",
+  "source": "/home/erbmi1/orcd/scratch/efs/262873ed3507-astra765/stock",
+  "seed": "10.1.223.61:21765",
+  "nodes": [
+    {
+      "host": "fcstor007",
+      "addr": "10.1.223.61:21765",
+      "store": "/data1/11/k170-765-a/n1"
+    },
+    {
+      "host": "fcstor008",
+      "addr": "10.1.223.62:21765",
+      "store": "/data1/11/k170-765-a/n2"
+    },
+    {
+      "host": "fcstor009",
+      "addr": "10.1.223.63:21765",
+      "store": "/data1/11/k170-765-a/n3"
+    }
+  ],
+  "mounts": [
+    {
+      "host": "fcstor003",
+      "path": "/tmp/efs/mounts/k170-765-a/mnt-0"
+    },
+    {
+      "host": "fcstor003",
+      "path": "/tmp/efs/mounts/k170-765-a/mnt-1"
+    }
+  ],
+  "transport": "tcp",
+  "quota": "64G per member",
+  "mgmt_host": "fcstor007",
+  "features": {
+    "efs_commands": "cluster commands-policy (default enabled)"
+  },
+  "private": {
+    "host": "fcstor007",
+    "root": "/data1/11/k170-765-a-live",
+    "port_base": 19500
+  },
+  "private_cluster": {
+    "root": "/data1/11/k170-765-a",
+    "mount_root": "/tmp/efs/mounts/k170-765-a",
+    "quota": "64G",
+    "ready_timeout_s": 300,
+    "env": {}
+  },
+  "ssh": "/Users/mike/git/efs/.claude/coord-scripts/orcd",
+  "screen_root": "/tmp/efs/logs/262873ed3507-astra765/k170-765-a"
+}

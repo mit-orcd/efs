@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """A completed PUT still owns its body until REPORT; late loaders must fold."""
+import dcache_own
 from pathlib import Path
 import os, re, shlex, subprocess, tempfile
 root = Path(__file__).resolve().parents[1]
@@ -22,7 +23,7 @@ int efs_client_putid_owns(efs_ino_t ino,uint32_t ci,uint64_t g) {(void)ino;(void
 #define DCACHE_NR 32
 #define DTRACE(...) ((void)0)
 #define CS EFS_MIN_CHUNK_SIZE
-''' + entry + '\n' + init + r'''
+''' + entry + dcache_own.block(text) + '\n' + init + r'''
 static struct dcache_ent entry;
 static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
 static int replaced, frees, charged, inject;
@@ -35,7 +36,7 @@ static int observed_unlock(pthread_mutex_t *m) {
         if (!entry.data) entry.data=calloc(1,CS);
         entry.ino=1;entry.len=CS;entry.dirty=entry.pin_held=1;
         memset(entry.data,'A',100);
-        entry.roff[entry.nrange]=0;entry.rlen[entry.nrange++]=100;
+        own_add(&entry,0,100);
         pthread_mutex_unlock(m);
     }
     return rc;
@@ -54,7 +55,7 @@ static int dcache_store_owned(efs_ino_t ino,uint32_t ci,uint8_t *chunk,
                                uint32_t cs,const struct dcache_init *in) {
     (void)ino;(void)ci;(void)cs; STORE_LOCK;
     ++replaced;free(entry.data);entry.data=chunk;entry.ino=1;entry.len=CS;
-    entry.dirty=entry.pin_held=1;entry.nrange=1;entry.roff[0]=in->off;entry.rlen[0]=in->len;
+    entry.dirty=entry.pin_held=1;own_set(&entry,in->off,in->len);
     STORE_UNLOCK; return 0;
 }
 ''' .replace('dcache_store_owned(',store_name+'(').replace('STORE_LOCK;', 'assert(pthread_mutex_trylock(&mu)!=0);' if store_name.endswith('_locked') else 'pthread_mutex_lock(&mu);').replace('STORE_UNLOCK;', '' if store_name.endswith('_locked') else 'pthread_mutex_unlock(&mu);') + '\n#define pthread_mutex_unlock observed_unlock\n' + '\n'.join(function(n) for n in ['dcache_keep_on_drop','dcache_add_range','dcache_lazy_open','dcache_lazy_takes','dcache_lazy_settle','dcache_apply_init','dcache_patch_full','dcache_merge_owned']) + r'''
@@ -63,37 +64,37 @@ int main(void) {
     for (unsigned mode=0;mode<3;++mode) {
         memset(&entry,0,sizeof(entry));replaced=frees=charged=0;
         entry.ino=1;entry.data=calloc(1,CS);entry.len=CS;entry.pin_held=1;
-        memset(entry.data,'A',100);entry.nrange=1;entry.rlen[0]=100;
+        memset(entry.data,'A',100);own_set(&entry,0,100);
         entry.object_gen=100;entry.committed_object=99;entry.object_seq=2;entry.committed_seq=1;
         if (mode==1) {entry.object_gen=entry.committed_object=100;entry.pin_held=1;}
         if (mode==2) entry.dirty=1;
         uint8_t src[100];memset(src,'B',sizeof(src));
         uint8_t *loaded=calloc(1,CS);memcpy(loaded+200,src,100);
-        struct dcache_init in={0,0,0,200,100,0};
+        struct dcache_init in={0,0,0,200,100,0,NULL};
         assert(dcache_merge_owned(1,0,200,src,100,loaded,CS,&in)==1);
         assert(!replaced && frees==1 && entry.dirty && entry.pin_held);
-        assert(charged==(mode!=2) && entry.nrange==2 && entry.object_gen==100);
+        assert(charged==(mode!=2) && own_runs(&entry)==2 && entry.object_gen==100);
         for (unsigned i=0;i<100;++i) assert(entry.data[i]=='A' && entry.data[200+i]=='B');
         assert(!pthread_mutex_trylock(&mu));pthread_mutex_unlock(&mu);free(entry.data);
     }
     memset(&entry,0,sizeof(entry));inject=1;
     uint8_t src[100];memset(src,'B',100);uint8_t *loaded=calloc(1,CS);memcpy(loaded+200,src,100);
-    struct dcache_init in={0,0,0,200,100,0};
+    struct dcache_init in={0,0,0,200,100,0,NULL};
     assert(dcache_merge_owned(1,0,200,src,100,loaded,CS,&in)==0);
     for (unsigned i=0;i<100;++i) assert(entry.data[i]=='A' && entry.data[200+i]=='B');
-    assert(entry.nrange==2);free(entry.data);
+    assert(own_runs(&entry)==2);free(entry.data);
     memset(&entry,0,sizeof(entry));entry.ino=1;entry.len=CS;
     entry.data=calloc(1,CS);entry.dirty=entry.pin_held=1;
-    entry.nrange=1;entry.rlen[0]=10;entry.img_seq=1;
+    own_set(&entry,0,10);entry.img_seq=1;
     loaded=malloc(CS);memset(loaded,'F',CS);in=(struct dcache_init){.full=1};
     inject=1;
     assert(dcache_merge_owned(1,0,0,loaded,CS,loaded,CS,&in)==1);
     assert(entry.base_gen==EFS_CHUNK_BASE_UNCOND && entry.have_base);
-    assert(entry.img_seq==50 && entry.nrange==1 && entry.rlen[0]==100);
+    assert(entry.img_seq==50 && own_runs(&entry)==1 && own_len0(&entry)==100);
     for(unsigned i=0;i<CS;++i) assert(entry.data[i]==(i<100?'A':'F'));
     loaded=malloc(CS);memset(loaded,'G',CS);inject=1;
     assert(dcache_patch_full(1,0,loaded,CS)==0);
-    assert(entry.img_seq==50 && entry.nrange==1 && entry.rlen[0]==100);
+    assert(entry.img_seq==50 && own_runs(&entry)==1 && own_len0(&entry)==100);
     for(unsigned i=0;i<CS;++i) assert(entry.data[i]==(i<100?'A':'G'));
     free(loaded);free(entry.data);
     puts("load merge: pending PUT, retained pin and dirty ownership survive late loaders PASS");

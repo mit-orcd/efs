@@ -44,6 +44,19 @@ VERIFIED, blocks-alpha rows whose `Reproducer:` line names a live test outside `
 - `delegation.c`: K287, K288
 - `bufpool.c`: none
 
+## Live reproducers of the guarded rows, once each
+
+`scripts/evidence/second-group-gate/repro.sh`, fcstor005 shared, tcp loopback, `make -j48 all tests/faults/efsd tests/faults/fullwait-client`, `2ef293559e62` and `afccb6613`; none NOTRUN, both trees the same.
+
+| Row | Reproducer | Head | Base |
+|---|---|---|---|
+| [K287](../k/K287.md) | `scripts/evidence/k285/probe.py` (an observation, asserts only its set-up) | A `pread()` after B's read returns 4096 bytes | same |
+| [K288](../k/K288.md) | same run | B `truncate()` and `chmod()`: `ENOSPC` after 0.1 s, no `EIO` | same |
+| [K156](../k/K156.md) | `tests/live/member_stop_loop.py`, 20 `SIGTERM` + 20 `SIGKILL` stops. **Rate-type** (the row's `EIO` was 1 in 2,600 runs), one run, no series | 0 application errors, plain and with `y3-not-running-diag-v2.patch` | same |
+| [K335](../k/K335.md) | `scripts/evidence/k208/mounted.py together pinned`. **Rate-type** (2 of 64 cells on the old devel), one run | 4 of 4 cells ok | same |
+
+The host stores were not really full: the probe fills one member with a 4 MiB quota, not the rows' amd setup.
+
 ## Reproduce
 
-Scripts: `scripts/evidence/second-group-gate/lane.sh`, `scripts/evidence/second-group-gate/live.sh`, `scripts/evidence/second-group-gate/cells.sh`, `scripts/evidence/second-group-gate/k262.sh`, `scripts/evidence/second-group-gate/load.sh`, `scripts/evidence/second-group-gate/mutate2.py`, `scripts/evidence/second-group-gate/mounted2.py`, `scripts/evidence/second-group-gate/revert_open.py`. To run: unpack `git archive` of each commit as `~/orcd/scratch/efs/dce4e254f-second/{head,base}-{test,live,perf}` and `head-san` (`k262.sh` and `load.sh` also use `head2`, the same of `2ef293559e62`, and `head2.tar.gz`), take a tracker hold, run the script in a screen. `mutate2.py` and `mounted2.py` are the K410 session's cell (a member that refuses while a flag file exists). `load.sh` needs `tests/k387_cap_cell.py` as of `9b496ef5f` beside it. Logs: `~/orcd/scratch/efs/dce4e254f-second/logs` (kept: a red and torn reads).
+Scripts: `scripts/evidence/second-group-gate/lane.sh`, `scripts/evidence/second-group-gate/live.sh`, `scripts/evidence/second-group-gate/cells.sh`, `scripts/evidence/second-group-gate/k262.sh`, `scripts/evidence/second-group-gate/load.sh`, `scripts/evidence/second-group-gate/mutate2.py`, `scripts/evidence/second-group-gate/mounted2.py`, `scripts/evidence/second-group-gate/revert_open.py`, `scripts/evidence/second-group-gate/repro.sh`. To run: unpack `git archive` of each commit as `~/orcd/scratch/efs/dce4e254f-second/{head,base}-{test,live,perf}` and `head-san` (`k262.sh` and `load.sh` also use `head2`, the same of `2ef293559e62`, and `head2.tar.gz`), take a tracker hold, run the script in a screen. `mutate2.py` and `mounted2.py` are the K410 session's cell (a member that refuses while a flag file exists). `load.sh` needs `tests/k387_cap_cell.py` as of `9b496ef5f` beside it. Logs: `~/orcd/scratch/efs/dce4e254f-second/logs` (kept: a red and torn reads).

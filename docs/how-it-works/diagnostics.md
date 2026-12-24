@@ -5,7 +5,7 @@ Generated page: any source change that adds, renames or moves a diagnostic key m
 
 Look a log key or `rc` up here, then `graphify explain <Component>`. Scanned: every `.c` and `.h` under `src/` and `include/`; the calls `fprintf(stderr, "...")` and `efs_telemetry_log(level, "...")` (the other `*log*` functions take no literal key or are not diagnostics). A key is the leading `word-word` token of the literal, followed by a space or `:`. Recurring failures have a route that says what the line proves: [failure routes](failure-routes.md).
 
-Found: 155 diagnostic keys in 385 (key, function) rows, 36 error codes; 467 `fprintf(stderr` calls carry no key and are not listed.
+Found: 159 diagnostic keys in 396 (key, function) rows, 37 error codes; 494 `fprintf(stderr` calls carry no key and are not listed.
 
 ## Error codes
 
@@ -47,12 +47,13 @@ Found: 155 diagnostic keys in 385 (key, function) rows, 36 error codes; 467 `fpr
 | -34 | `EFS_ERR_NOTDIR` | ENOTDIR: the name is not a directory and the call needs one |
 | -35 | `EFS_ERR_REPORT_ABORTED` | the REPORT's publication id is aborted: send the records under a new id |
 | -36 | `EFS_ERR_DELEGATION` | file publication was admitted under a surrendered cache grant |
+| -37 | `EFS_ERR_FOREIGN` | K398: the member answered as another cluster than the mounted one |
 
 ## Diagnostic keys
 
 | Key | File | Function | Component |
 |---|---|---|---|
-| `accept-starved` | `src/server/efsd.c` | `accept_starved_set` | `server/efsd` |
+| `accept-starved` | `src/server/efsd.c` | `accept_starved_say` | `server/efsd` |
 | `append-abandon` | `src/client/efs_fuse/append.c` | `append_abandon_identity` | `client/efs_fuse.append` |
 | `append-abandon` | `src/server/raft_host.c` | `host_append_abandon` | `server/raft_host` |
 | `append-foreign-open` | `src/client/efs_fuse/append.c` | `append_reserve_offset` | `client/efs_fuse.append` |
@@ -76,9 +77,12 @@ Found: 155 diagnostic keys in 385 (key, function) rows, 36 error codes; 467 `fpr
 | `dcache-flush-fail` | `src/client/write.c` | `efs_dcache_flush_ino` | `client/write` |
 | `dcache-inode-gone` | `src/client/write.c` | `dcache_retire_gone` | `client/write` |
 | `dcache-pressure` | `src/client/efs_fuse/write.c` | `fuse_write_admit_run` | `client/efs_fuse.write` |
+| `dcache-record` | `src/client/write.c` | `dcache_own_new` | `client/write` |
 | `degraded-mark` | `src/client/inode_rpc.c` | `efs_client_rpc_degraded_mark` | `client/inode_rpc` |
+| `efs-client` | `src/client/inode_rpc.c` | `efs_client_cluster_replaced` | `client/inode_rpc` |
 | `efs-client` | `src/client/inode_rpc.c` | `efs_client_session_fence` | `client/inode_rpc` |
 | `efs-fuse` | `src/client/efs_fuse/main.c` | `drain_wait_say` | `client/efs_fuse.main` |
+| `efs-fuse` | `src/client/efs_fuse/main.c` | `efs_fuse_bootstrap_body` | `client/efs_fuse.main` |
 | `efs-fuse` | `src/client/efs_fuse/main.c` | `efs_fuse_destroy` | `client/efs_fuse.main` |
 | `efs-fuse` | `src/client/efs_fuse/main.c` | `efs_fuse_main_mt` | `client/efs_fuse.main` |
 | `efs-fuse` | `src/client/efs_fuse/main.c` | `efs_fuse_parse_cmdline` | `client/efs_fuse.main` |
@@ -112,6 +116,7 @@ Found: 155 diagnostic keys in 385 (key, function) rows, 36 error codes; 467 `fpr
 | `flush-prepare-fail` | `src/client/efs_fuse/append.c` | `efs_append_flush_report_run` | `client/efs_fuse.append` |
 | `flush-room-wait` | `src/client/efs_fuse/append.c` | `append_flush_room_run` | `client/efs_fuse.append` |
 | `force-discard` | `src/client/efs_fuse/release.c` | `efs_control_drain` | `client/efs_fuse.release` |
+| `force-discard` | `src/client/write.c` | `dcache_give_up_at_stop` | `client/write` |
 | `force-discard` | `src/client/write.c` | `dcache_log_discard` | `client/write` |
 | `fsync-split` | `src/client/efs_fuse/write.c` | `fuse_fsync_run` | `client/efs_fuse.write` |
 | `gc-health` | `src/server/cluster.c` | `heartbeat_thread` | `server/cluster` |
@@ -142,14 +147,17 @@ Found: 155 diagnostic keys in 385 (key, function) rows, 36 error codes; 467 `fpr
 | `k019-lane-sweep-refused` | `src/meta/meta_apply/sweep.c` | `efs_meta_apply_lane_sweep` | `meta/meta_apply.sweep` |
 | `k132-hashed-create` | `src/server/raft_host.c` | `host_hashed_create_txn` | `server/raft_host` |
 | `k136-retire` | `src/meta/meta_apply/readdir.c` | `rmdir_admitted` | `meta/meta_apply.readdir` |
-| `k250-head-move` | `src/client/write.c` | `dcache_drop_locked` | `client/write` |
+| `k250-head-move` | `src/client/write.c` | `dcache_drop_held` | `client/write` |
 | `k389-held` | `src/server/raft_host.c` | `host_propose_impl` | `server/raft_host` |
 | `k389-hold-refused` | `src/server/raft_host.c` | `host_propose_impl` | `server/raft_host` |
 | `k389-released` | `src/server/raft_host.c` | `host_propose_impl` | `server/raft_host` |
 | `kv-bound` | `src/kv/kv_lsm.c` | `efs_kv_lsm_apply_room` | `kv/kv_lsm` |
+| `kv-compact` | `src/kv/kv_compact.c` | `cm_failed` | `kv/kv_compact` |
 | `kv-compact` | `src/kv/kv_compact.c` | `kv_compact_locked` | `kv/kv_compact` |
 | `kv-compact` | `src/kv/kv_compact.c` | `kv_compactor_start` | `kv/kv_compact` |
 | `kv-compact` | `src/kv/kv_compact.c` | `kv_maybe_flush_locked` | `kv/kv_compact` |
+| `kv-export` | `src/kv/kv_lsm.c` | `vx_open` | `kv/kv_lsm` |
+| `kv-export` | `src/kv/kv_lsm.c` | `vx_pull` | `kv/kv_lsm` |
 | `kv-fault` | `src/kv/kv_compact.c` | `compactor_main` | `kv/kv_compact` |
 | `kv-fault` | `src/kv/kv_lsm.c` | `efs_kv_lsm_open` | `kv/kv_lsm` |
 | `kv-flush` | `src/kv/kv_compact.c` | `flush_one` | `kv/kv_compact` |
@@ -167,6 +175,9 @@ Found: 155 diagnostic keys in 385 (key, function) rows, 36 error codes; 467 `fpr
 | `namespace-prof` | `src/server/raft_host.c` | `server_raft_host_mkdir` | `server/raft_host` |
 | `node-dial-silent` | `src/client/node_cache.c` | `efs_client_conn_get` | `client/node_cache` |
 | `node-dial-silent` | `src/client/node_cache.c` | `efs_client_node_mark_mute` | `client/node_cache` |
+| `node-full` | `src/client/node_cache.c` | `efs_client_conn_get` | `client/node_cache` |
+| `node-full` | `src/client/node_cache.c` | `node_exchange` | `client/node_cache` |
+| `node-full-ended` | `src/client/node_cache.c` | `node_full_ended_locked` | `client/node_cache` |
 | `node-waiter-cut` | `src/client/node_cache.c` | `efs_client_conn_await_reply` | `client/node_cache` |
 | `open-parked` | `src/client/efs_fuse/delegation.c` | `finish_pending_open` | `client/efs_fuse.delegation` |
 | `opid-admission` | `src/client/inode_rpc.c` | `opid_begin` | `client/inode_rpc` |
@@ -323,6 +334,7 @@ Found: 155 diagnostic keys in 385 (key, function) rows, 36 error codes; 467 `fpr
 | `raft-host` | `src/server/raft_host.c` | `host_retire_send` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_seed_propose` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_session_append_step` | `server/raft_host` |
+| `raft-host` | `src/server/raft_host.c` | `host_silent_log` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_stage_hint_coord` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_stop_leading` | `server/raft_host` |
 | `raft-host` | `src/server/raft_host.c` | `host_tag_refused` | `server/raft_host` |

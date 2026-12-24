@@ -21,6 +21,7 @@ Red on devel 057029962: job rc EIO and the entry dirty with the piece's bytes (r
 piece). See docs/status/2026-12/clientflush-close-rule-20261204.md section 21.
 Usage: test_d53_failed_piece.py   (EFS_TEST_TSAN / EFS_TEST_SANITIZE pass through; WRITER_TEST_SOURCE for write.c)
 """
+import dcache_own
 from pathlib import Path
 import os
 import re
@@ -47,7 +48,7 @@ def block(name):
     return text[a:text.index('\n};', a) + 3]
 
 
-code = r'''
+code = dcache_own.CREDIT + r'''
 #include "client_internal.h"
 #include "efs/put_ticket.h"
 #include <assert.h>
@@ -112,7 +113,7 @@ static int dcache_put_now(efs_ino_t ino, uint32_t ci, const uint8_t *p, uint32_t
     (void)ino; (void)ci; (void)p; (void)n; (void)bg; (void)q; (void)end; (void)off; (void)len; (void)obs;
     return EFS_ERR_IO;
 }
-''' + fn('dcache_flush_keep') + '\n' + fn('dcache_flush_complete') + '\n' + fn('steal_and_put') + '\n' + fn('chunk_put_worker') + r'''
+''' + '#define dcache_stop_refuses(e) 0 /* K508: no stop here */\n' + fn('dcache_flush_keep') + '\n' + fn('dcache_flush_complete') + '\n' + fn('steal_and_put') + '\n' + fn('chunk_put_worker') + r'''
 int main(void)
 {
     memset(old, 'o', CS);

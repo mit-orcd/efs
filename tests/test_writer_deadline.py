@@ -9,6 +9,7 @@ source=r'''
 #include "efs/busy_pace.h"
 #include "efs/common.h"
 #include <assert.h>
+#define efs_wait_scope_end_ms() ((uint64_t)0) /* no wait scope here */
 #include <stdio.h>
 #include <time.h>
 static uint64_t now=1000,deadline;static unsigned slept;

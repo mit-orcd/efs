@@ -9,7 +9,8 @@ it and every chunk's record names its newest landed object; otherwise the
 whole unit is held back for re-marking. Only the carried, unchanged unit
 retires after success."""
 from pathlib import Path
-import subprocess, tempfile
+import os, shlex, subprocess, tempfile
+from sanitize_env import cflags, wrap, timeout
 import unit_block
 
 root = Path(__file__).resolve().parents[1]
@@ -169,7 +170,7 @@ int main(void)
     {
         enum { FILES = 500 };
         static struct efs_chunk_rec many[2 * FILES + 6]; static uint64_t manyseq[2 * FILES + 6];
-        struct efs_unit_writer w;
+        struct efs_unit_writer w = {0};
         landed(0, 0xA); landed(1, 0xB); landed(10, 0xC); landed(11, 0xD);
         for (uint32_t f = 0; f < FILES; f++) {
             assert(efs_client_unit_begin(100 + f, 0, 2 * CS, &w) == EFS_OK);
@@ -202,7 +203,7 @@ int main(void)
     {
         enum { BIG = 832 };
         static struct efs_chunk_rec big[BIG + 2]; static uint64_t bigseq[BIG + 2];
-        struct efs_unit_writer w;
+        struct efs_unit_writer w = {0};
         free(sent); sent = NULL; ns = 0; free(held); held = NULL; nh = 0;
         for (uint32_t ci = 20; ci < 20 + BIG; ci++) { landed(ci, 0xE); big[ci - 20] = rec(5000, ci, 0xE); }
         landed(0, 0xA); landed(1, 0xB);
@@ -218,7 +219,7 @@ int main(void)
         n = shape(big, bigseq, BIG + 2, &sent, &ns, &held, &nh);
         assert(ns == BIG / 64 && sent[0].ino == 5000 && sent[ns - 1].ino == 5000 && n == BIG && nh == 2 && held[0].ino == 5001 && t_shape_capped);
     }
-    free(sent);
+    free(sent); free(held);
     puts("publication units: merge, cap, hold, whole-unit framing, retirement and dead units PASS");
     return 0;
 }
@@ -238,10 +239,10 @@ assert 'g_shutdown_unstored = rc == EFS_OK ? 0 : report_unstored_locked(&infligh
 with tempfile.TemporaryDirectory(prefix='efs-pub-units-') as d:
     p = Path(d) / 't.c'
     p.write_text(code)
-    subprocess.run(['cc', '-std=gnu11', '-D_GNU_SOURCE', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function',
+    subprocess.run(shlex.split(os.environ.get('CC', 'cc')) + cflags() + ['-std=gnu11', '-D_GNU_SOURCE', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function',
                     '-pthread', '-I' + str(root / 'include'), '-I' + str(root / 'src/client'), str(p),
                     str(root / 'src/client/progress.c'), '-o', str(p.with_suffix(''))], check=True)
-    run = subprocess.run([str(p.with_suffix(''))], timeout=10, capture_output=True, text=True)
+    run = subprocess.run(wrap() + [str(p.with_suffix(''))], timeout=timeout(10), capture_output=True, text=True)
     assert run.returncode == 0, run.stderr[-1500:]
     out = run.stdout
     print(out.strip())

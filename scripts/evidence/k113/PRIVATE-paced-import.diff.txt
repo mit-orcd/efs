@@ -1,0 +1,61 @@
+PRIVATE - K113 build patch, never to land. Base devel 526761db9. Print-only and pacing for the K113 counted run; not a fix.
+Pacing: EFS_FAULT_IMPORT_PACE_MS (fault builds only), set on the rejoining member. Prints: 'raft-snap: refused image incl=N off=0' and 'raft-snap: late ack dropped group=G from=F match=M peer_incl=P'.
+
+--- a/src/server/raft_host.c	2026-12-22 13:15:37
++++ b/src/server/raft_host.c	2026-12-22 13:18:48
+@@ -5029,12 +5029,17 @@
+      * in the .part; the GC thread is diffing them into the KV. */
+     if (done && snap_import_poll(h, g, incl, incl_term, &rc))
+         return rc;
+-    if (offset == 0 && snap_import_active(h, g))
++    if (offset == 0 && snap_import_active(h, g)) {
+         /* An image is being imported: a chunk of any snapshot at offset 0
+          * would throw that work away. Refuse it (the leader retries) until
+          * the import is installed; no byte of the newer image is kept. The
+          * core must tell this from BUSY, which queued a closing chunk. */
++#if EFS_FAULTS  /* private K113 build: print each refusal */
++        fprintf(stderr, "raft-snap: refused image incl=%llu off=0 (import active)\n",
++                (unsigned long long)incl);
++#endif
+         return EFS_ERR_AGAIN;
++    }
+     if (offset == 0) {
+         snap_import_cancel(h, g);
+         if (g->part_fd >= 0) {
+@@ -5122,6 +5127,18 @@
+             (void)snap_import_failed(h, g);
+             continue;
+         }
++#if EFS_FAULTS
++        /* K113 private pacing (rejoining member only, never landed): one import step per
++         * EFS_FAULT_IMPORT_PACE_MS of wall time from the last part, so an import takes about
++         * that long. */
++        if (st == SNAP_IMP_DONE && getenv("EFS_FAULT_IMPORT_PACE_MS")) {
++            static uint64_t pace_incl[HOST_NGROUPS], pace_t0[HOST_NGROUPS];
++            uint64_t now = now_us_() / 1000ull, want = strtoull(getenv("EFS_FAULT_IMPORT_PACE_MS"), NULL, 10);
++            if (pace_incl[gi] != incl) { pace_incl[gi] = incl; pace_t0[gi] = now; }
++            if (now - pace_t0[gi] < want)
++                continue;
++        }
++#endif
+         if (st != SNAP_IMP_DONE || !snap_import_poll(h, g, incl, term, &rc))
+             continue;
+         if (rc != EFS_OK && rc != EFS_ERR_BUSY) {
+--- a/src/raft/raft.c	2026-12-22 13:18:48
++++ b/src/raft/raft.c	2026-12-22 13:18:48
+@@ -2507,8 +2507,14 @@
+     }
+     /* A delayed ACK for an older image cannot release a newer import. */
+     if (r->snap_pending[in->from] &&
+-        in->match_index < r->snap_peer_incl[in->from])
++        in->match_index < r->snap_peer_incl[in->from]) {
++#if EFS_FAULTS
++        efs_telemetry_log(0, "raft-snap: late ack dropped group=%u from=%d match=%llu peer_incl=%llu\n",
++                r->group, in->from, (unsigned long long)in->match_index,
++                (unsigned long long)r->snap_peer_incl[in->from]);
++#endif
+         return EFS_OK;
++    }
+     r->snap_pending[in->from] = 0;
+     if (in->match_index > r->match_index[in->from])
+         r->match_index[in->from] = in->match_index;

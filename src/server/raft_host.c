@@ -78,6 +78,7 @@
 #define HOST_SEND_IO_MS    250
 /* K41 and K367: a voter silent, or a pump without progress, for this many ticks is unresponsive. */
 #define HOST_UNRESPONSIVE_TICKS (4u * HOST_ELECT_BASE)
+_Static_assert(HOST_UNRESPONSIVE_TICKS == EFS_RAFT_SILENT_TICKS, "efs-mgmt status judges by the same span");
 /* K367: a sender repeats a leader's liveness probe while the pump is inside a pass, at the heartbeat interval, until
  * the pump made no progress for HOST_UNRESPONSIVE_TICKS (the span of the core's own step-down of a leader that cannot
  * take work): past it a stuck or dead-disk leader must be replaced. */
@@ -457,6 +458,7 @@ struct efs_raft_host {
     /* 1 while a snapshot diff batch holds the LSM lock. Every group's
      * apply returns BUSY so the pump does not block behind that batch. */
     int snap_batch;
+    uint32_t silent_logged[HOST_NGROUPS], stuck_logged[HOST_NGROUPS]; /* K475: pump only, bit per raft id */
     /* No host-wide handler lock: ReadIndex rounds are batched under h->mu
      * (host_read_index) and the apply is the arbiter of every check-then-
      * propose (guards, CAS, reductions). The old read_mu that every inode
@@ -4810,6 +4812,22 @@ static int snap_import_poll(struct efs_raft_host *h, struct host_group *g,
         *rc = EFS_ERR_BUSY;
         return 1;
     }
+#if EFS_FAULTS
+    /* Test-only (K475): while that file exists and is not empty an install takes one step per 150 ms; the pump goes on. */
+    if (st == SNAP_IMP_DONE) {
+        static uint64_t step_at; /* pump thread only */
+        const char *hold = getenv("EFS_FAULT_IMPORT_HOLD_FILE");
+        struct stat hs;
+        if (hold && stat(hold, &hs) == 0 && hs.st_size) { /* sync: test-only fault or debug hook */
+            if (now_us_() - step_at < 150000) {
+                pthread_mutex_unlock(&h->snap_mu);
+                *rc = EFS_ERR_BUSY;
+                return 1;
+            }
+            step_at = now_us_();
+        }
+    }
+#endif
     if (st == SNAP_IMP_DONE) {
         struct efs_kv_import *im = g->import_im;
         int done = 0, mark_failed = 0;
@@ -10438,6 +10456,49 @@ static int host_heartbeat_due(uint64_t now, uint64_t *previous, uint64_t tick_ga
     return 1;
 }
 
+/* K475: one line when a voter falls silent or stops storing, one when it returns; by change of state, so a
+ * flapping voter logs each change and a steady one nothing more. */
+static void host_silent_log(struct efs_raft_host *h, int i)
+{
+    static const char *const msg[2][2] = {
+        { "answers again", "is silent (no answer for 2 s or more)" },
+        { "stores again", "stores nothing (no progress for 2 s or more)" } };
+    /* a stalled transfer or import is logged under the words status prints */
+    static const char *const image_msg[2] = {
+        "Receiving an image, stalled (no progress for 2 s or more)",
+        "Importing an image, stalled (no progress for 2 s or more)" };
+    struct efs_raft *r = h->g[i].r;
+    if (efs_raft_role(r) != EFS_RAFT_LEADER) {
+        h->silent_logged[i] = h->stuck_logged[i] = 0;
+        return;
+    }
+    uint32_t voters = efs_raft_voters(r);
+    h->silent_logged[i] &= voters; /* a removed voter's state goes with it */
+    h->stuck_logged[i] &= voters;
+    for (int p = 0; p < EFS_RAFT_MAX_PEERS; p++) {
+        struct efs_raft_peer_progress pp;
+        if (!(voters & (1u << p)) || p == h->raft_id || efs_raft_peer_progress(r, p, &pp) != EFS_OK)
+            continue;
+        if (pp.lead_age < HOST_UNRESPONSIVE_TICKS)
+            return; /* a young leader has had no chance to hear from anyone */
+        uint32_t bit = 1u << p;
+        /* a member moving an image may answer no append: it is silent only when the image stands still too */
+        int still = pp.match_age != UINT64_MAX && pp.match_age >= HOST_UNRESPONSIVE_TICKS;
+        int silent = (pp.image < 2 || still) && (pp.ack_age == UINT64_MAX || pp.ack_age >= HOST_UNRESPONSIVE_TICKS);
+        int stuck = !silent && pp.image != 1 && still;
+        uint32_t *was[2] = { &h->silent_logged[i], &h->stuck_logged[i] };
+        int now[2] = { silent, stuck };
+        for (int k = 0; k < (silent ? 1 : 2); k++) {
+            if (now[k] == !!(*was[k] & bit))
+                continue;
+            *was[k] ^= bit;
+            int image = k == 1 && now[k] && pp.image >= 2;
+            fprintf(stderr, "raft-host: group %u: voter node %d%s %s\n", h->g[i].group, p + 1, image ? ":" : "",
+                    image ? image_msg[pp.image - 2] : msg[k][now[k]]);
+        }
+    }
+}
+
 static void *host_pump(void *arg)
 {
     struct efs_raft_host *h = arg;
@@ -10565,6 +10626,7 @@ static void *host_pump(void *arg)
                         efs_raft_set_pressure(h->g[i].r, kv_over ||
                                 snap_import_pending(h, &h->g[i]));
                         (void)efs_raft_tick(h->g[i].r);
+                        host_silent_log(h, i);
                     }
                 }
                 last_tick_us = now;
@@ -13282,6 +13344,15 @@ static void host_snap_export_pass(struct efs_raft_host *h)
 static void host_snap_import_pass(struct efs_raft_host *h)
 {
     int gi;
+
+#if EFS_FAULTS
+    /* Test-only (K475, tests/live/k475_silent_live.py): while the file EFS_FAULT_IMPORT_HOLD_FILE exists and is empty
+     * a queued import is not started; the follower goes on answering each repeated piece. */
+    const char *hold = getenv("EFS_FAULT_IMPORT_HOLD_FILE");
+    struct stat hs;
+    if (hold && stat(hold, &hs) == 0 && hs.st_size == 0) /* sync: test-only fault or debug hook */
+        return;
+#endif
 
     for (gi = 0; gi < HOST_NGROUPS && __atomic_load_n(&h->gc_running, __ATOMIC_ACQUIRE); gi++) {
         char path[EFS_MAX_PATH], local[EFS_MAX_PATH];
@@ -19493,6 +19564,7 @@ void server_raft_host_status(struct efs_msg_raft_status_reply *out)
                 gs->low_capacity = starved_report ? 2u : lp.low_capacity; /* 2: the listener cannot accept */
                 gs->campaigns_held = lp.campaigns_held;
                 gs->capacity_stepdowns = lp.capacity_stepdowns;
+                gs->log_floor = efs_raft_log_floor(h->g[i].r);
             }
             gs->resync_pending = efs_raft_resync_pending(h->g[i].r) ? 1u : 0u;
             gs->npeers = __atomic_load_n(&h->n,__ATOMIC_ACQUIRE) < EFS_RAFT_STATUS_PEERS ? (uint32_t)__atomic_load_n(&h->n,__ATOMIC_ACQUIRE) :
@@ -19517,6 +19589,9 @@ void server_raft_host_status(struct efs_msg_raft_status_reply *out)
                 ps->reject_hint = pp.reject_hint;
                 ps->busy = pp.busy;
                 ps->busy_hold = (uint64_t)pp.busy_hold;
+                ps->match_age = pp.match_age;
+                ps->image = pp.image;
+                gs->young = pp.lead_age < HOST_UNRESPONSIVE_TICKS;
             }
         }
         /* The local log/indices above are historical on a retired replica.
@@ -20424,7 +20499,10 @@ uint32_t server_raft_host_unresponsive_voters(uint8_t group)
             if (!(voters & (1u << p)) || p == h->raft_id ||
                 efs_raft_peer_progress(r, p, &pp) != EFS_OK)
                 continue;
-            if (pp.ack_age == UINT64_MAX || pp.ack_age >= HOST_UNRESPONSIVE_TICKS)
+            /* K475: a new leader has heard nobody yet; never answered counts once it is an election timeout old,
+             * the age host_peer_silent() asks for */
+            if (pp.ack_age == UINT64_MAX ? pp.lead_age >= HOST_ELECT_BASE
+                                         : pp.ack_age >= HOST_UNRESPONSIVE_TICKS)
                 out |= 1u << p;
         }
     }

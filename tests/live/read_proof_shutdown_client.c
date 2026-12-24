@@ -9,6 +9,7 @@
 #include <sys/socket.h>
 int main(int argc,char **argv)
 {
+    efs_declare_admin();
     assert(argc==3);
     int fd=efs_connect_declared("127.0.0.1",(uint16_t)atoi(argv[1]));
     assert(fd>=0);

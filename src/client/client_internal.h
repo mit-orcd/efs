@@ -63,6 +63,13 @@ void efs_buf_pressure_scratch(int published);
  * status. Outside the scope a budget refusal remains NOMEM. */
 #define EFS_ERR_DRAIN_BUDGET (-1000)
 void *efs_buf_alloc_result(uint32_t len, int *rc);
+void *efs_buf_record_alloc(uint32_t len);
+void efs_buf_record_free(void *p, uint32_t len);
+/* A write() waits for its write-back job holding its reservation: the thread that stores the job's bytes spends it
+ * (K474), so a full pool cannot refuse them. borrow() returns what the thread had, to be borrowed back. */
+struct buf_credit;
+struct buf_credit *efs_buf_credit_self(void);
+struct buf_credit *efs_buf_credit_borrow(struct buf_credit *credit);
 int efs_buf_pressure_alloc_active(void);
 int efs_buf_pressure_alloc_scope(int active); /* returns previous thread scope */
 void efs_buf_pressure_watch(struct efs_qlock *stripe, int watch);
@@ -209,6 +216,9 @@ struct efs_client {
     /* K106: a hello went unanswered while the member's replies on other conns kept arriving (a server out of file
      * descriptors): checkouts take or queue for the conns held and open none, until a hello is answered. */
     int node_noaccept[EFS_MAX_NODES];
+    /* K387: the current full state: when it began, when it was last said, closed probes since */
+    int64_t node_full_since_ms[EFS_MAX_NODES], node_full_said_ms[EFS_MAX_NODES];
+    uint32_t node_full_probes[EFS_MAX_NODES];
     int64_t node_reply_ms[EFS_MAX_NODES]; /* when a reply from the member was last accepted (atomic) */
 /* A hello silent since `since` while a reply was accepted since then says the member takes no new connection, not that
  * it is gone. A reply still unread does not count: it may be older than the hello. */
@@ -399,7 +409,10 @@ int efs_client_delegation_view(efs_ino_t, uint64_t, const struct efs_opid *, str
 int efs_client_delegation_read_attrs(efs_ino_t, uint64_t, const struct efs_opid *, struct efs_inode *);
 int efs_client_delegation_report_quota(efs_ino_t, uint64_t, const struct efs_opid *, uint64_t,
                                        const struct efs_inode *);
-int efs_client_delegation_next(uint32_t, const struct efs_opid *, efs_ino_t *, uint64_t *);
+int efs_client_delegation_next(uint32_t, const struct efs_opid *, efs_ino_t *, uint64_t *, int *unparked);
+/* K387: may this poll park on a conn to the member; 1 owes the give */
+int efs_client_conn_park_take(efs_node_id_t nid);
+void efs_client_conn_park_give(efs_node_id_t nid);
 void efs_client_delegation_unpark(const struct efs_opid *);
 int efs_client_delegation_apply(efs_ino_t, uint64_t, const struct efs_opid *, unsigned,
                                 uint64_t expected, uint64_t detail);
@@ -420,6 +433,10 @@ void efs_client_session_fence(int rc);
 /* The standard retry pause (busy pace, ends at the rpc deadline) for retry loops outside inode_rpc.c. */
 int efs_client_retry_pause(unsigned attempt);
 int efs_client_session_fenced(void);
+/* K398: `foreign` of the view's `members` answer as another cluster (a re-format): the session is fenced and every
+ * call on the file system answers EIO, for good. */
+void efs_client_cluster_replaced(uint32_t foreign, uint32_t members);
+int efs_client_other_cluster(void);
 /* D92: EFS_OK while this mount may use a cache right; asks the session's owner group at most once per D64 budget. */
 int efs_client_session_usable(void);
 /* D31: revoke this mount's own session at clean unmount (inode_rpc.c). */
@@ -939,7 +956,8 @@ void efs_dcache_take_back(efs_ino_t ino, uint32_t first, uint32_t end);
 int efs_dcache_taken_back_pending(efs_ino_t ino, uint32_t first, uint32_t end);
 /* Patch a cached chunk, loading it (rdcache / servers / zeros) on miss.
  * 0 = cached (size updated if the write grew the file), -1 = cannot cache.
- * -EAGAIN = acceptance gate expired before any byte was accepted. */
+ * -EAGAIN = acceptance gate expired before any byte was accepted. -ENOMEM = no memory for the first chunk's record,
+ * nothing changed; a positive count = no memory for a later chunk's, that many bytes are stored. */
 int efs_dcache_try_patch(efs_ino_t ino, uint64_t offset, uint32_t len,
                          const uint8_t *src);
 /* Staged D25 binding: only a clean existing body may acquire a FileID/epoch.
@@ -1099,12 +1117,19 @@ void efs_client_view_counters(uint64_t *installs, uint64_t *refusals);
 /* Borrow a live conn for node_id (1-based). Blocks until a pool slot is
  * free. Caller must efs_client_conn_release(node_id, conn) or _drop(...). */
 struct efs_conn *efs_client_conn_get(efs_node_id_t node_id);
+/* node_noaccept: the member takes no new conn. SILENT (K106): a dial or exchange stayed unanswered while the member
+ * answered elsewhere. FULL (K387): it closed or reset a dial before a reply byte, as a member at its connection cap
+ * does; never a down mark, never a count. An answered hello ends both; refused or silent ends FULL. */
+#define NOACCEPT_SILENT 1
+#define NOACCEPT_FULL 2
 
 /* Return a healthy connection to the pool. */
 void efs_client_conn_release(efs_node_id_t node_id, struct efs_conn *conn);
 /* Before a replay-safe reply wait on a TCP conn: returns when the reply is
  * readable, the thread's deadline is out, or the conn was cut (K106 a). */
 void efs_client_conn_await_reply(efs_node_id_t node_id, struct efs_conn *conn);
+/* 1 when a wait verdict shut this busy conn down (ask before efs_client_conn_drop). */
+int efs_client_conn_was_cut(efs_node_id_t node_id, struct efs_conn *conn);
 
 /* Close a broken connection and free its pool slot. Also closes other
  * idle pooled conns to the same node (they are often stale after an
@@ -1123,6 +1148,8 @@ void efs_client_node_note_fail(efs_node_id_t node_id);
 void efs_client_node_note_reply(efs_node_id_t node_id);
 /* True while the peer is in the short connect-skip cooldown. */
 int efs_client_node_is_down(efs_node_id_t node_id);
+int efs_client_node_full_unheld(efs_node_id_t node_id);
+efs_node_id_t efs_client_hold_members(uint64_t end_ms);
 void efs_client_node_mark_mute(efs_node_id_t node_id);
 /* K106: per-operation (thread-local) mark of a member whose declaration was silent for the whole bound. */
 void efs_client_op_silent_mark(efs_node_id_t node_id);
@@ -1222,8 +1249,19 @@ void efs_client_read_tagged(const struct efs_map_tag *tag, uint64_t snap);
 void efs_client_map_held(efs_ino_t ino, uint32_t ci0, uint32_t ci1, uint64_t us);
 uint64_t efs_client_map_open_stamp(efs_ino_t ino);
 uint64_t efs_client_map_clock(void);
+/* K485: one rising number for row requests, commits and removals. */
+uint64_t efs_client_seq_next(void);
+void efs_client_row_floor_raise(efs_ino_t ino); /* idx_mu held */
+void efs_client_row_floor_raise_all(void);      /* idx_mu held */
+void efs_client_row_committed(efs_ino_t ino, uint32_t ci);
+int efs_client_row_refresh(efs_ino_t ino, uint32_t ci, struct efs_chunk_entry *mine);
+int efs_client_pull_chunks_range_mine(efs_ino_t ino, uint32_t start_ci, uint32_t end_ci, uint32_t base,
+                                      uint32_t count, struct efs_chunk_entry *mine, uint64_t *hits);
+/* K485: this mount's unpublished bytes of a chunk, set aside before a read looks at its row, and laid over after. */
+int efs_dcache_own_aside(efs_ino_t ino, uint32_t ci, uint32_t len, uint8_t **aside);
+void efs_dcache_aside_paint(const uint8_t *aside, uint8_t *dst, uint32_t len);
 void efs_client_map_install(efs_ino_t ino, const struct efs_chunk_rec *recs,
-                            uint32_t n, uint64_t pulled_us);
+                            uint32_t n, uint64_t pulled_us, uint64_t asked);
 void efs_client_prefetch_open(efs_ino_t ino, uint64_t size);
 /* W77 (I24, observation): make [ci0, ci1) (at most EFS_PUB_UNIT_MAX
  * chunks) one server snapshot in the local map and return each chunk's

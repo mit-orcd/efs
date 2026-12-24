@@ -170,6 +170,7 @@ put_window_callers_nomem|tests/test_put_window_callers.py nomem
 put_window_callers_fetch|tests/test_put_window_callers.py fetch
 put_window_callers_fetch_retired|tests/test_put_window_callers.py fetch_retired
 put_window_callers_exits|tests/test_put_window_callers.py exits
+put_window_callers_recall|tests/test_put_window_callers.py recall
 # K250: the slot flush's failed PUT where its cache node moved or was dropped (real flush and drop code).
 slot_flush_node_move|tests/test_slot_flush_node_move.py
 slot_flush_node_move_third|tests/test_slot_flush_node_move.py moved_third
@@ -201,7 +202,16 @@ k171_report_wait|tests/test_k171_report_wait.py
 k257_rolling_flush|tests/test_k257_rolling_flush.py
 k274_skip_flush_read|tests/test_k274_skip_flush_read.py
 k274_lazy_load|tests/test_k274_lazy_load.py
+# K474: the own-byte record; the bound unit runs one write()'s workers against the real pool at once.
+k474_uncond_rule|tests/test_k474_uncond_rule.py
+k474_base_lost_unit|tests/test_k474_base_lost_unit.py
+k474_race_unit|tests/test_k474_race_unit.py
+k474_model_unit|tests/test_k474_model_unit.py
+k474_nomem_unit|tests/test_k474_nomem_unit.py
+k474_bound_unit|tests/test_k474_bound_unit.py
 k171_setattr_wait|tests/test_k171_setattr_wait.py
+k465_read_cap|tests/test_k465_read_cap.py
+k518_lock_window|tests/test_k518_lock_window.py
 k410_setattr_busy|tests/test_k410_setattr_busy.py
 k165_report_wait|tests/test_k165_report_wait.py
 k171_fixture_barrier|tests/test_k171_fixture_barrier.py
@@ -236,6 +246,23 @@ waiter_cut_noreply|tests/test_node_waiter_cut.py noreply
 waiter_cut_deadline|tests/test_node_waiter_cut.py deadline
 waiter_cut_race|tests/test_node_waiter_cut.py race
 waiter_cut_gating|tests/test_node_waiter_cut.py gating
+waiter_cut_dial_closed|tests/test_node_waiter_cut.py dial_closed
+waiter_cut_dial_closed_wait|tests/test_node_waiter_cut.py dial_closed_wait
+waiter_cut_dial_closed_helper_held|tests/test_node_waiter_cut.py dial_closed_helper_held
+waiter_cut_dial_closed_says|tests/test_node_waiter_cut.py dial_closed_says
+waiter_cut_dial_closed_once|tests/test_node_waiter_cut.py dial_closed_once
+k387_oneshot|tests/test_k387_oneshot.py
+waiter_cut_dial_closed_reset|tests/test_node_waiter_cut.py dial_closed_reset
+waiter_cut_dial_closed_held|tests/test_node_waiter_cut.py dial_closed_held
+waiter_cut_dial_closed_dies|tests/test_node_waiter_cut.py dial_closed_dies
+waiter_cut_dial_closed_silent|tests/test_node_waiter_cut.py dial_closed_silent
+waiter_cut_dial_closed_two|tests/test_node_waiter_cut.py dial_closed_two
+waiter_cut_dial_closed_ends|tests/test_node_waiter_cut.py dial_closed_ends
+waiter_cut_full_flush|tests/test_node_waiter_cut.py full_flush
+# K387: the PUT loop with two members at their connection cap: it waits and succeeds.
+put_retry_two_full|tests/test_put_retry_budget.py two_full
+put_retry_two_full_held|tests/test_put_retry_budget.py two_full_held
+put_retry_one_down_one_full|tests/test_put_retry_budget.py one_down_one_full
 read_sites_getchunks|tests/test_k114_read_sites.py getchunks
 read_sites_query|tests/test_k114_read_sites.py query
 read_sites_pinned|tests/test_k114_read_sites.py pinned
@@ -274,6 +301,8 @@ member_limit|tests/test_member_limit.py
 pump_logging|tests/test_pump_logging.py
 k122_flush_direct|tests/test_k122_flush_direct.py
 k122_report_loop|tests/test_k122_report_loop.py
+pub_units|tests/test_pub_units.py
+pressure_notifications|tests/test_pressure_notifications.py
 k208_epoch_wait|tests/test_k208_epoch_wait.py
 # K224: table readers against a writer that grows the table.
 k224_table_race|tests/test_k224_table_race.py
@@ -291,6 +320,9 @@ stop_blocked_stderr|tests/test_stop_blocked_stderr.py
 k005_fence|tests/test_k005_fenced_mutations.py
 snap_import_host|tests/test_snap_import_host
 snap_import_pump|tests/test_snap_import_pump
+k500_base_label|tests/test_k500_base_label.py
+# K485: a reader's pull beside this mount's commit, both on the row floors.
+k485_row_floor|tests/test_k485_late_row.py floor-race
 LEOF
 }
 
@@ -341,6 +373,8 @@ recorder_start|tests/test_recorder_start.py
 session_combined_group|tests/test_session_combined_group.py
 k122_flush_direct|tests/test_k122_flush_direct.py
 k122_report_loop|tests/test_k122_report_loop.py
+pub_units|tests/test_pub_units.py
+pressure_notifications|tests/test_pressure_notifications.py
 k208_epoch_wait|tests/test_k208_epoch_wait.py
 report_snapshot_locks|tests/test_report_snapshot_locks.py
 resolver_deadline|tests/test_resolver_deadline.py
@@ -381,7 +415,16 @@ k171_report_wait|tests/test_k171_report_wait.py
 k257_rolling_flush|tests/test_k257_rolling_flush.py
 k274_skip_flush_read|tests/test_k274_skip_flush_read.py
 k274_lazy_load|tests/test_k274_lazy_load.py
+# K474: the own-byte record; the bound unit runs one write()'s workers against the real pool at once.
+k474_uncond_rule|tests/test_k474_uncond_rule.py
+k474_base_lost_unit|tests/test_k474_base_lost_unit.py
+k474_race_unit|tests/test_k474_race_unit.py
+k474_model_unit|tests/test_k474_model_unit.py
+k474_nomem_unit|tests/test_k474_nomem_unit.py
+k474_bound_unit|tests/test_k474_bound_unit.py
 k171_setattr_wait|tests/test_k171_setattr_wait.py
+k465_read_cap|tests/test_k465_read_cap.py
+k518_lock_window|tests/test_k518_lock_window.py
 k410_setattr_busy|tests/test_k410_setattr_busy.py
 k165_report_wait|tests/test_k165_report_wait.py
 k171_fixture_barrier|tests/test_k171_fixture_barrier.py
@@ -419,6 +462,7 @@ put_window_callers_nomem|tests/test_put_window_callers.py nomem
 put_window_callers_fetch|tests/test_put_window_callers.py fetch
 put_window_callers_fetch_retired|tests/test_put_window_callers.py fetch_retired
 put_window_callers_exits|tests/test_put_window_callers.py exits
+put_window_callers_recall|tests/test_put_window_callers.py recall
 # K250: the slot flush's failed PUT where its cache node moved or was dropped (real flush and drop code).
 slot_flush_node_move|tests/test_slot_flush_node_move.py
 slot_flush_node_move_third|tests/test_slot_flush_node_move.py moved_third
@@ -479,6 +523,24 @@ k109_stalled_member|tests/test_k109_stalled_member_unmount.py
 k106_accept_starved|tests/test_k106_accept_starved.py
 # K79: SIGTERM with stderr a full pipe exits rc 0 within the stop bound.
 stop_blocked_stderr|tests/test_stop_blocked_stderr.py
+k500_base_label|tests/test_k500_base_label.py
+# K387: a member at its connection cap, the units under ASan too.
+waiter_cut_dial_closed|tests/test_node_waiter_cut.py dial_closed
+waiter_cut_dial_closed_wait|tests/test_node_waiter_cut.py dial_closed_wait
+waiter_cut_dial_closed_helper_held|tests/test_node_waiter_cut.py dial_closed_helper_held
+waiter_cut_dial_closed_says|tests/test_node_waiter_cut.py dial_closed_says
+waiter_cut_dial_closed_once|tests/test_node_waiter_cut.py dial_closed_once
+k387_oneshot|tests/test_k387_oneshot.py
+waiter_cut_dial_closed_reset|tests/test_node_waiter_cut.py dial_closed_reset
+waiter_cut_dial_closed_held|tests/test_node_waiter_cut.py dial_closed_held
+waiter_cut_dial_closed_dies|tests/test_node_waiter_cut.py dial_closed_dies
+waiter_cut_dial_closed_silent|tests/test_node_waiter_cut.py dial_closed_silent
+waiter_cut_dial_closed_two|tests/test_node_waiter_cut.py dial_closed_two
+waiter_cut_dial_closed_ends|tests/test_node_waiter_cut.py dial_closed_ends
+waiter_cut_full_flush|tests/test_node_waiter_cut.py full_flush
+put_retry_two_full|tests/test_put_retry_budget.py two_full
+put_retry_two_full_held|tests/test_put_retry_budget.py two_full_held
+put_retry_one_down_one_full|tests/test_put_retry_budget.py one_down_one_full
 LEOF
 }
 

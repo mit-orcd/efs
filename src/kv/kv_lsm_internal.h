@@ -574,6 +574,10 @@ int kv_mtab_set(struct kv_mtab *m, uint8_t op, const uint8_t *key,
 /* Advances past keys below lower; sets done at the end of the source. */
 int kv_msrc_advance(struct kv_lsm *l, struct msrc *s, const uint8_t *lower,
                     uint32_t lower_len);
+/* K503: a merge opens a segment only when it reaches its first key. The first row of the reader it just opened,
+ * made sequential, must be `first` (the index's), else the segment is damaged (PROTO). */
+int kv_seg_merge_first(struct kv_seg_iter *it, const uint8_t *first, uint32_t first_len, const uint8_t **key,
+                       uint32_t *klen, const uint8_t **val, uint32_t *vlen, uint8_t *op);
 /* Caller holds mu and owns manifest_busy or is alone (open). */
 int kv_manifest_write(struct kv_lsm *l);
 /* Caller holds mu. Waits for manifest_busy, writes the lists as they stand; with drop_mu (outermost hold only)

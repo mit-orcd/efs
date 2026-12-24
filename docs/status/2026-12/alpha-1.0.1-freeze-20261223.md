@@ -1,0 +1,68 @@
+# Alpha 1.0.1: what is in it, the landing order and the gate (Dec 23)
+
+Scope frozen by the user on Dec 23 ([D198](../decisions.md)). Local devel 541a431b1. Nothing new enters. A new finding gets a row and
+a later release, or a line in the notes; a finding that loses data goes to the user as a question.
+
+## On devel already
+
+[K474](../k/K474.md), [K475](../k/K475.md), [K488](../k/K488.md), [K494](../k/K494.md), [K498](../k/K498.md), [K500](../k/K500.md) with
+[K514](../k/K514.md), [K503](../k/K503.md), [K399](../k/K399.md)'s step-down, [K508](../k/K508.md). Since wave 1901 (devel b7029ebb11):
+[K491](../k/K491.md), [K398](../k/K398.md), [K497](../k/K497.md), [K465](../k/K465.md) with [K518](../k/K518.md) and [K470](../k/K470.md),
+[K387](../k/K387.md) with [K484](../k/K484.md) and the first half of [K502](../k/K502.md); the scripts of the gate. Since wave 1902: [K501](../k/K501.md); since wave 1905: [K485](../k/K485.md) with [K482](../k/K482.md) and [K511](../k/K511.md).
+
+## Still to land, in this order (evening of Dec 23)
+
+| # | Rows | Branch and commit | Owed before it lands |
+|---|---|---|---|
+| 3 | [K473](../k/K473.md) | `claude/k473-on-join` | shown: 35 of 40 reads EIO on the base, 0 of 84,218 with it; units, lists, member cells |
+| 4 | [K531](../k/K531.md) (D201) | `claude/k531-bounded` 0161371fef | its conditions, on the head of 2; else a line in the notes |
+| beside, if small (D199) | [K520](../k/K520.md) | `claude/fix-k520` c2ff3dce7a | fable's go; the merge onto devel |
+
+[K489](../k/K489.md) went to 1.2 ([D202](../decisions.md)). [K508](../k/K508.md)'s gate cell runs on the VM efs4.
+
+## Decided on Dec 23
+
+- [K491](../k/K491.md) no longer holds the cut: a new write() gets EIO, it is not dropped. Its small repair still lands, `claude/fix-k491`, after 2 and before 8.
+- [K520](../k/K520.md): an unlock can be refused and leave a lock held for 3 to 4 minutes. The user: it enters this release if the change is small ([D199](../decisions.md)); else a line in the notes.
+
+## Not in 1.0.1
+
+- [K480](../k/K480.md): only red units exist; its row already names it first among the 1.2 server items. The notes carry the limit in plain terms:
+  4,096 connections per member, compiled in; about 64 busy mounts reach it; what an operator sees then, with K387's fix.
+- [K522](../k/K522.md): rewinddir() gives an old listing; a line in the notes.
+- [K523](../k/K523.md): a released 1.0 mount on a 1.0.1 cluster says only "Could not discover cluster from any bootstrap node"; the notes quote that line. With K398 a 1.0.1 mount says why.
+- [K527](../k/K527.md): the narrow window K501's fix leaves; the user: ship with it, a line in the notes ([D200](../decisions.md)). K501's landing also carries the closure of K508's last case (STALE replay, never zeros).
+- [K526](../k/K526.md).
+- [K524](../k/K524.md) (comes with K387, a named limit) and [K525](../k/K525.md).
+- [K520](../k/K520.md) part 2, [K517](../k/K517.md), [K510](../k/K510.md), [K478](../k/K478.md), [K507](../k/K507.md), [K509](../k/K509.md), [K519](../k/K519.md), K516's form B, [K395](../k/K395.md).
+- After the cut, not before: C1b (D166), D173, [K506](../k/K506.md), [K505](../k/K505.md), [K265](../k/K265.md), [K378](../k/K378.md) b, [K515](../k/K515.md), [K521](../k/K521.md).
+
+Work outside the list goes on only where it takes no host, landing place or attention from it.
+
+## The gate, on one head that does not move
+
+Alpha scope (user, Dec 19): the POSIX suites and the tests that qualify each fix; no soaks, no fuzzing, no repetition batches.
+
+| Part | What | Host | Minutes (earlier runs) |
+|---|---|---|---|
+| 1 | `make test-all`, group G | one | 30 or more; `make test-long` alone took longer on Dec 23 |
+| 2 | AddressSanitizer list, 159 entries (count grows with the fixes) | fcstor or fstor007 | 10 |
+| 3 | ThreadSanitizer list, 151 entries | x86 ORCD host | 15 |
+| 4 | POSIX suites, three members, TCP (Q3T) | one | 79 |
+| 5 | POSIX suites over RDMA (Q3R), once (fable, Dec 23), because 1.0.1 changes the client's waits | hardware RDMA | 78 |
+| 6 | Member cells: frozen (also with truncate()), stalled, one killed; K22, K108, K109, K111, K113 (SIT) | one | 189, the longest |
+| 7 | One cell for each row of the list above, on plain builds; for K508, K501 and K465 with K518 the mounted cell that was red before the fix, with the number of tries | two | about 60 |
+| 8 | 1.0 and 1.0.1 refuse each other in every pairing, nothing written; a 1.0 cluster opens under 1.0.1 (rehearsal running now) | one | 30 |
+| 9 | [K475](../k/K475.md)'s take-over on distinct hosts with hardware RDMA; on one of the standing medium clusters; the user, Dec 23: "yes, run part 9 over RDMA" | four | 30 |
+
+- Side by side on seven hosts the wall time is that of part 6, a bit over three hours. The parts do not depend on each other.
+- A red is compared with the same test on 1.0 or on the head before the fix, and named. Every NOTRUN has its reason; known now:
+  `tsan_tsd_destructor` (the toolchain cannot show its case), `test_cluster_stop.py` (no cluster scripts), `test_rdma_memcheck.py` (no valgrind header),
+  `k249` and `k252` of `test-long` on a plain build (they need the fault build).
+- Known reds that are named, not cleared: `test_k211_turn_content.py` ([K388](../k/K388.md), wrong bytes when one mount appends beside another's write(); a limit of 1.0 too),
+  and `k106_accept_starved` under ThreadSanitizer until K387 is in; then it must be green ten times of ten.
+- `k171_progress` under AddressSanitizer was the test's fault (it needed two writers to meet by chance); repaired on devel since wave 1877.
+- A red of `tests/test_put_retry_budget.py` without an assert line and with a run time near 5 s is its harness's limit (a whole run takes about 4 s on the Mac): run it alone again. The limit is not raised; a shorter sweep is 1.2.
+- `tests/test_posix_phase_trace.py` failed once in a parallel run on the Mac and the failing line was not kept; it then passed 27 of 27 there and 3 of 3 on fcstor006. If it shows again, keep the line and open a row.
+- With `GATE_RELEASE` set, no part starts while a row of `scripts/evidence/gate101/part7-rows.tsv` names a commit that is not in the release head.
+- Then the notes, the tag and the push, each on the user's word.

@@ -36,7 +36,7 @@ client = ''.join([
     fn('static int rpc_writer_retry_pause(', 2), fn('static void rpc_forget_leader(')+fn('static void rpc_retry_peer('),
     fn('static int rpc_type_mutates('), fn('static int rpc_identified('),
     fn('static const char *rpc_req_ident('), fn('static uint64_t rpc_resolve_ms(').replace('return 8000;', 'return %d;' % int(os.environ.get('W155_RESOLVE_MS', '8000'))),
-    fn('static int rpc_send_recv_shard_once('), fn('static int rpc_resolve_identified('),
+    fn('static void rpc_unbind_request_end(')+fn('static int rpc_send_recv_shard_once('), fn('static int rpc_resolve_identified('),
     fn('static int rpc_send_recv_shard('), fn('static int rpc_send_recv_dual_once(', 2),
     fn('static int rpc_send_recv_dual(', 2)])
 
@@ -85,6 +85,7 @@ static struct efs_conn *raft_dual_voter_conn(efs_node_id_t*n,efs_node_id_t skip)
 /* K372: the injectable clock the paced retry uses; this unit's clock is `now` (ms) */
 static uint64_t efs_wait_now_ms(void){return now;}
 static struct efs_conn *raft_voter_conn_avoid(uint32_t sh,efs_node_id_t*n,efs_node_id_t skip,uint64_t dead){(void)dead;return raft_voter_conn_skip(sh,n,skip);}
+static int efs_client_conn_was_cut(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;return 0;}
 static void efs_client_conn_drop(efs_node_id_t n,struct efs_conn*c){(void)n;c->have=0;}
 static void efs_client_conn_release(efs_node_id_t n,struct efs_conn*c){(void)n;(void)c;}
 static void efs_client_conn_await_reply(efs_node_id_t n,struct efs_conn*c){(void)n;(void)c;}

@@ -50,13 +50,13 @@ try:
     c = Cluster(work, 'retry', [1, 2, 3, 4, 5], env)
 
     # 1. The seed's initialization interrupted, then the same command.
-    c.start(1, extra_env=hook('before-identity'))
-    c.wait_log(1, r'EFS_FAULT_MEMBER_EXIT at before-identity')
-    assert c.wait_exit(1) == 86
+    (c.dir / 'n1').mkdir()
+    r = c.init_cluster(1, c.dir / 'n1', extra_env=hook('before-identity'))
+    assert r.returncode == 86 and 'EFS_FAULT_MEMBER_EXIT at before-identity' in r.stderr, (r.returncode, r.stderr)
     md = mdraft(c, 1)
     assert (md / 'boot.bin').exists() and not (md / 'identity.bin').exists(), sorted(os.listdir(md))
-    c.start(1)
-    c.wait_log(1, r'node 1: store .* \(initialized now\), seed')
+    c.start(1)   # K498: --init-cluster goes on where the stopped one left off
+    c.wait_log(1, r'node 1: store .*, seed')
     c.start(2, join=1)
     c.start(3, join=1)
     for i in (1, 2, 3):
@@ -112,9 +112,10 @@ try:
     assert c.wait_exit(5) == 1, c.last_run(5)[-2000:]
     assert 'lost identity.bin' in c.last_run(5), c.last_run(5)[-2000:]
     shutil.rmtree(c.dir / 'n5')
+    # K498: an empty store at that member's endpoint is refused by the check, before any HELLO
     c.start(5, join=3)
     assert c.wait_exit(5) == 1, c.last_run(5)[-2000:]
-    assert 'can never be a member' in c.last_run(5), c.last_run(5)[-2000:]
+    assert 'is recorded at this address' in c.last_run(5), c.last_run(5)[-2000:]
     tab = c.members(2)
     assert sorted(tab) == [1, 2, 3, 4, 5] and tab[5][1] == 'down', tab
 finally:

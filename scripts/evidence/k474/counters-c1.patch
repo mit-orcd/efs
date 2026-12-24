@@ -1,0 +1,119 @@
+--- a/src/client/write.c
++++ b/src/client/write.c
+@@ -7111,11 +7111,35 @@
+ } g_dcache;
+ static pthread_once_t g_dcache_once = PTHREAD_ONCE_INIT;
+ 
++uint64_t k474_fetch, k474_whole, k474_merged;
++static uint64_t k474_peak_dirty, k474_peak_live;
++static void k474_report(void)
++{
++    fprintf(stderr, "k474-diag exit fetch=%llu whole=%llu merged=%llu peak_dirty=%llu peak_live=%llu\n",
++            (unsigned long long)k474_fetch, (unsigned long long)k474_whole, (unsigned long long)k474_merged,
++            (unsigned long long)k474_peak_dirty, (unsigned long long)k474_peak_live);
++}
++static void k474_max(uint64_t *m, uint64_t v)
++{
++    uint64_t c = __atomic_load_n(m, __ATOMIC_RELAXED);
++    while (v > c && !__atomic_compare_exchange_n(m, &c, v, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED))
++        ;
++}
+ static void dcache_note_dirty_bytes(int64_t delta)
+ {
+-    if (delta > 0)
+-        __atomic_add_fetch(&g_dcache.dirty_bytes, (uint64_t)delta,
+-                           __ATOMIC_RELAXED);
++    if (delta > 0) {
++        static int once;
++        static uint64_t calls;
++        uint64_t now = __atomic_add_fetch(&g_dcache.dirty_bytes, (uint64_t)delta, __ATOMIC_RELAXED);
++        if (!__atomic_exchange_n(&once, 1, __ATOMIC_RELAXED))
++            atexit(k474_report);
++        k474_max(&k474_peak_dirty, now);
++        if (!(__atomic_fetch_add(&calls, 1, __ATOMIC_RELAXED) % 64)) { /* sampled: the pool's lock */
++            uint64_t live = 0;
++            efs_buf_budget_stats(&live, NULL, NULL, NULL);
++            k474_max(&k474_peak_live, live);
++        }
++    }
+     else if (delta < 0) {
+         uint64_t sub = (uint64_t)(-delta);
+         uint64_t cur = __atomic_load_n(&g_dcache.dirty_bytes, __ATOMIC_RELAXED);
+@@ -7155,7 +7179,7 @@
+     if (!e->own)
+         return;
+     if (e->on_dirty)
+-        dcache_note_dirty_bytes(-(int64_t)DCACHE_OWN_BYTES);
++        (void)0; /* K474 diagnostic: record not counted dirty */
+     efs_buf_record_free(e->own, DCACHE_OWN_BYTES);
+     e->own = NULL;
+ }
+@@ -7167,7 +7191,7 @@
+     e->own = *spare;
+     *spare = NULL;
+     if (e->on_dirty)
+-        dcache_note_dirty_bytes((int64_t)DCACHE_OWN_BYTES);
++        (void)0; /* K474 diagnostic: record not counted dirty */
+ }
+ 
+ 
+@@ -7240,7 +7264,7 @@
+     g_dcache.dirty_head[sh] = e;
+     e->on_dirty = 1;
+     if (e->own)
+-        dcache_note_dirty_bytes((int64_t)DCACHE_OWN_BYTES);
++        (void)0; /* K474 diagnostic: record not counted dirty */
+     e->reclaim_claimed = 0;
+ }
+ 
+@@ -7262,7 +7286,7 @@
+     e->on_dirty = 0;
+     e->reclaim_claimed = 0;
+     if (e->own)
+-        dcache_note_dirty_bytes(-(int64_t)DCACHE_OWN_BYTES);
++        (void)0; /* K474 diagnostic: record not counted dirty */
+ }
+ 
+ static void dcache_set_dirty(struct dcache_ent *e, uint32_t slot)
+@@ -9362,6 +9386,7 @@
+                     (unsigned long long)obs->generation);
+         return EFS_OK;
+     }
++    __atomic_add_fetch(&k474_fetch, 1, __ATOMIC_RELAXED);
+     BASE_STEP(rc, efs_client_fetch_published_chunk_obs(ino, ci, base, len, obs,
+                                                        have_obs));
+     return rc;
+@@ -9540,6 +9565,7 @@
+     pthread_mutex_unlock(mu);
+     pthread_mutex_unlock(io);
+     int merged = 0;
++    __atomic_add_fetch(bg != EFS_CHUNK_BASE_UNCOND ? &k474_merged : &k474_whole, 1, __ATOMIC_RELAXED);
+     if (bg != EFS_CHUNK_BASE_UNCOND) {
+         merged = 1;
+         uint32_t a, n;
+--- a/src/client/efs_fuse/main.c
++++ b/src/client/efs_fuse/main.c
+@@ -390,6 +390,7 @@
+     efs_stop_mutation_leave();
+ }
+ 
++extern uint64_t k474_fetch, k474_whole, k474_merged;
+ static void ll_fsync(fuse_req_t req, fuse_ino_t ino, int datasync,
+                      struct fuse_file_info *fi)
+ {
+@@ -399,7 +400,15 @@
+         fuse_reply_err(req, EIO);
+         return;
+     }
++    uint64_t f = k474_fetch, w = k474_whole, m = k474_merged;
++    struct timespec a, b;
++    clock_gettime(CLOCK_MONOTONIC, &a);
+     ll_fsync_run(req, ino, datasync, fi);
++    clock_gettime(CLOCK_MONOTONIC, &b);
++    fprintf(stderr, "k474-diag fsync fetch=%llu whole=%llu merged=%llu ms=%ld\n",
++            (unsigned long long)(k474_fetch - f), (unsigned long long)(k474_whole - w),
++            (unsigned long long)(k474_merged - m),
++            (long)((b.tv_sec - a.tv_sec) * 1000 + (b.tv_nsec - a.tv_nsec) / 1000000));
+     efs_stop_mutation_leave();
+ }
+ 

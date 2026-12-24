@@ -20,6 +20,8 @@ int efs_export_drop_chunk(struct efs_export *e,efs_ino_t ino,uint32_t ci){(void)
 void efs_rdcache_invalidate(efs_ino_t ino,uint32_t ci){assert(ino==9);invalid[ci]++;}
 static uint64_t owned_gen[256];
 int efs_client_putid_owns(efs_ino_t ino,uint32_t ci,uint64_t gen){assert(ino==9);return gen&&owned_gen[ci]==gen;}
+static unsigned floors;
+static void row_floor_raise_at(efs_ino_t i,uint64_t s){assert(i==9&&s==50);floors++;}
 '''+fn('map_snapshot')+fn('map_drop_absent')+r'''
 static struct efs_chunk_rec rec(uint32_t ci){struct efs_chunk_rec r;memset(&r,0,sizeof(r));r.ino=9;r.chunk_index=ci;return r;}
 int main(void){
@@ -30,7 +32,8 @@ int main(void){
  r[0]=rec(3);r[1]=rec(10);
  key[5]=999; /* a local publish replaced chunk 5 during the RPC */
  owned_gen[7]=key[7]; /* chunk 7 is this client's PUT awaiting its REPORT */
- map_drop_absent(9,0,64,r,2,64,before);
+ map_drop_absent(9,0,64,r,2,64,before,50);
+ assert(floors>0); /* K485: a removed row raises its bucket's floor */
  assert(!dropped[3]&&!dropped[10]&&!invalid[3]);
  assert(!dropped[5]&&key[5]==999);
  assert(dropped[0]&&dropped[4]&&dropped[63]&&invalid[63]);
@@ -39,11 +42,11 @@ int main(void){
  memset(dropped,0,sizeof(dropped));for(int c=64;c<128;c++)key[c]=100+c;
  map_snapshot(9,64,128,before);
  for(uint32_t i=0;i<64;i++)r[i]=rec(64+i);
- map_drop_absent(9,64,128,r,64,64,before);
+ map_drop_absent(9,64,128,r,64,64,before,50);
  for(int c=64;c<128;c++)assert(!dropped[c]);
  /* Empty reply: the whole group is absent; never-seen entries untouched. */
  key[130]=0;key[131]=7;map_snapshot(9,128,192,before);key[130]=5;
- map_drop_absent(9,128,192,r,0,64,before);
+ map_drop_absent(9,128,192,r,0,64,before,50);
  assert(dropped[131]&&!dropped[130]&&key[130]==5);
  return 0;}
 '''

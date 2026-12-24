@@ -15,7 +15,7 @@ out = Path(sys.argv[1]).resolve()
 out.mkdir(parents=True, exist_ok=True)
 source = (root/'src/client/write.c').read_text()
 reset = '        prev_sig = 0; /* a resend after BUSY/NET is not two STALE rounds in a row */\n'
-streak = '            report_streak_note(&streaks, &nstreaks, crecs, cn);\n'
+streak = '            report_streak_note(&streaks, &nstreaks, crecs, cn, judged, nj);\n'
 oldbreak = "                break; /* rc is the host's STALE */\n"
 mutants = {
     'r2-zero-only-on-busy': (reset, reset.replace('prev_sig = 0;', 'if (rc == EFS_ERR_BUSY) prev_sig = 0;')),

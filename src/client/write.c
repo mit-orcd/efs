@@ -768,11 +768,9 @@ static int putid_fill(efs_ino_t ino, uint32_t ci, struct efs_chunk_rec *rec,
         if (seq) *seq = p->seq;
         rec->delta_off = p->delta_off;
         rec->delta_len = p->delta_len;
-        /* A later full overwrite can change the dirty slot to UNCOND
-         * before this older span is reported. Its mapping and CAS base
-         * must come from the same owned PUT, not that newer dirty image. */
-        if (p->delta_len)
-            rec->base_gen = p->span_base_gen;
+        /* K500: the entry's base_gen moves on (a second flush's fetch, a whole-chunk write()) while this object is
+         * still unreported. The CAS base comes from the PUT that built the object, never from the entry. */
+        rec->base_gen = p->span_base_gen;
         rec->delta_base_n = p->delta_base_n;
         rec->delta_base_seq = p->delta_base_seq;
         rec->publish_epoch = p->publish_epoch;
@@ -3468,6 +3466,7 @@ struct report_streak {
     uint32_t stale;
     uint64_t gen, base;
     uint32_t off, len;
+    uint32_t alone; /* K514: in a round's build: the record would be judged stuck but for the count */
 };
 
 static int report_streak_cmp(const void *a, const void *b)
@@ -3496,9 +3495,12 @@ static int report_streak_same(const struct report_streak *s,
 }
 
 /* The round that sent crecs[0..cn) got STALE. On NOMEM the previous streaks
- * stay (the bound may come one round late; the REPORT budget still holds). */
+ * stay (the bound may come one round late; the REPORT budget still holds).
+ * K514: only a round the record lost on its own counts (judged[].alone, taken when the round was built); a STALE
+ * with a unit on the committed base says nothing about the record. */
 static void report_streak_note(struct report_streak **st, uint32_t *n,
-                               const struct efs_chunk_rec *crecs, uint32_t cn)
+                               const struct efs_chunk_rec *crecs, uint32_t cn,
+                               const struct report_streak *judged, uint32_t nj)
 {
     struct report_streak *next = cn ? malloc((size_t)cn * sizeof(*next)) : NULL;
 
@@ -3507,9 +3509,11 @@ static void report_streak_note(struct report_streak **st, uint32_t *n,
     for (uint32_t k = 0; k < cn; k++) {
         const struct report_streak *was =
             report_streak_find(*st, *n, crecs[k].ino, crecs[k].chunk_index);
+        const struct report_streak *j =
+            report_streak_find(judged, nj, crecs[k].ino, crecs[k].chunk_index);
         next[k] = (struct report_streak){
             .ino = crecs[k].ino, .ci = crecs[k].chunk_index,
-            .stale = was && report_streak_same(was, &crecs[k]) ? was->stale + 1 : 1,
+            .stale = !(j && j->alone) ? 0 : was && report_streak_same(was, &crecs[k]) ? was->stale + 1 : 1,
             .gen = crecs[k].chunk_generation, .base = crecs[k].base_gen,
             .off = crecs[k].delta_off, .len = crecs[k].delta_len};
     }
@@ -3569,6 +3573,22 @@ static int report_no_progress(uint64_t *prev, const struct efs_chunk_rec *r,
     return 0;
 }
 
+/* A STALE of this record would be its own loss: it goes on a CAS base other than the chunk's committed
+ * generation. */
+static int report_rec_lost_alone(const struct efs_chunk_rec *r, uint64_t committed)
+{
+    if (r->base_gen == EFS_CHUNK_BASE_UNCOND || r->base_gen == committed)
+        return 0;
+    /* The export table also carries our unpublished PUT placeholder. For
+     * a full image, observing its own generation there is not proof that
+     * the server's CAS base moved: an absent row still expects base zero.
+     * The STALE classifier alone may ACK a fresh authoritative match. Do
+     * not convert a unit bystander's unchanged owned retry into permanent
+     * writeback failure from this ambiguous table observation. The normal
+     * REPORT attempt/deadline and failed-rebase bounds still apply. */
+    return r->delta_len || r->chunk_generation != committed;
+}
+
 /* A rebuilt record that two consecutive STALE rounds already sent unchanged,
  * on a CAS base other than the chunk's committed generation, can only lose
  * again (the base never comes back) and takes its K32 unit with it. Its
@@ -3581,16 +3601,7 @@ static const struct report_streak *report_rec_stuck(const struct report_streak *
 {
     const struct report_streak *was;
 
-    if (r->base_gen == EFS_CHUNK_BASE_UNCOND || r->base_gen == committed)
-        return NULL;
-    /* The export table also carries our unpublished PUT placeholder. For
-     * a full image, observing its own generation there is not proof that
-     * the server's CAS base moved: an absent row still expects base zero.
-     * The STALE classifier alone may ACK a fresh authoritative match. Do
-     * not convert a unit bystander's unchanged owned retry into permanent
-     * writeback failure from this ambiguous table observation. The normal
-     * REPORT attempt/deadline and failed-rebase bounds still apply. */
-    if (!r->delta_len && r->chunk_generation == committed)
+    if (!report_rec_lost_alone(r, committed))
         return NULL;
     was = report_streak_find(st, n, r->ino, r->chunk_index);
     return was && was->stale >= 2 && report_streak_same(was, r) ? was : NULL;
@@ -3680,6 +3691,8 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
     uint64_t *cseq = NULL;
     struct efs_ino_size_rec *irecs = NULL;
     uint32_t cn = 0, in = 0;
+    struct report_streak *judged = NULL; /* K514: the built round's verdicts; one allocation with cseq */
+    uint32_t nj = 0;
     /* Chunk-rec inos whose staged row was missing: validated by a read-only
      * server getattr after the snapshot unlock (RPCs do not belong under the
      * table lock). Bounded; beyond the cap the rec ships without a size
@@ -3712,7 +3725,9 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
     /* calloc: flags/padding must be zero on the wire. */
     if (ds.chunk_count) {
         crecs = calloc(ds.chunk_count, sizeof(*crecs));
-        cseq = calloc(ds.chunk_count, sizeof(*cseq));
+        cseq = calloc(ds.chunk_count, sizeof(*cseq) + sizeof(*judged));
+        if (cseq)
+            judged = (struct report_streak *)(cseq + ds.chunk_count);
     }
     uint64_t *icap = NULL; /* K188: per irec, the cached size; one allocation with irecs */
     if (ds.ino_count + extra_cap)
@@ -3760,9 +3775,6 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
         crecs[cn].chunk_index = ds.chunk_idxs[i];
         memcpy(crecs[cn].nodes, ce.fragment_nodes, sizeof(crecs[cn].nodes));
         memcpy(crecs[cn].checksums, ce.checksums, sizeof(crecs[cn].checksums));
-        /* CAS expected is the dcache base, never the object name. */
-        crecs[cn].base_gen = dcache_base_gen_of(ds.chunk_inos[i],
-                                               ds.chunk_idxs[i], 0);
         crecs[cn].delta_off = 0;
         crecs[cn].delta_len = 0;
         crecs[cn].delta_base_n = 0;
@@ -3776,8 +3788,12 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
             continue;
         }
         cbase_apply(&crecs[cn]);
+        judged[nj++] = (struct report_streak){.ino = crecs[cn].ino, .ci = crecs[cn].chunk_index,
+                                              .alone = report_rec_lost_alone(&crecs[cn], ce.generation)};
         cn++;
     }
+    if (nj) /* a record the shaping below holds back leaves an unused verdict: looked up by (ino, chunk), harmless */
+        qsort(judged, nj, sizeof(*judged), report_streak_cmp);
     shape_rc = report_units_shape(crecs, cseq, &cn, &usent, &nusent, &uheld, &nuheld);
     report_pubid_mint(&pubid);
     report_sent = 0;
@@ -4042,7 +4058,7 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
              * fsync/close retries. */
             if (!sync && attempt >= 2)
                 break;
-            report_streak_note(&streaks, &nstreaks, crecs, cn);
+            report_streak_note(&streaks, &nstreaks, crecs, cn, judged, nj);
             /* Back off BEFORE the replay, not after it: the replay admits new
              * tickets, and a ticket is late (K122) when another image
              * publishes between its admission and its REPORT. A pause in
@@ -4080,6 +4096,7 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
             uint64_t view_h = 1469598103934665603ull; /* what the pull showed of every record's chunk */
             uint64_t epoch_max = 0;
             cn = 0;
+            nj = 0;
             for (uint64_t i = 0; i < ds.chunk_count; i++) {
                 struct efs_chunk_entry ce;
                 if (!ds.chunk_inos[i])
@@ -4096,8 +4113,6 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
                        sizeof(crecs[cn].nodes));
                 memcpy(crecs[cn].checksums, ce.checksums,
                        sizeof(crecs[cn].checksums));
-                crecs[cn].base_gen = dcache_base_gen_of(ds.chunk_inos[i],
-                                                       ds.chunk_idxs[i], 0);
                 crecs[cn].delta_off = 0;
                 crecs[cn].delta_len = 0;
                 crecs[cn].delta_base_n = 0;
@@ -4137,8 +4152,12 @@ static int report_dirty_ino_run(efs_ino_t only_ino, int sync,
                     nstuck++;
                     continue;
                 }
+                judged[nj++] = (struct report_streak){.ino = crecs[cn].ino, .ci = crecs[cn].chunk_index,
+                                                      .alone = report_rec_lost_alone(&crecs[cn], ce.generation)};
                 cn++;
             }
+            if (nj)
+                qsort(judged, nj, sizeof(*judged), report_streak_cmp);
             /* A rebuilt REPORT is a new publication with its own units. */
             shape_rc = report_units_shape(crecs, cseq, &cn, &usent, &nusent,
                                           &uheld, &nuheld);
@@ -6280,6 +6299,21 @@ static int put_fragments_parallel_run(const struct efs_put_ticket *ticket,
             counted -= scoped;
             continue;
         }
+        /* K387: fewer than two members can store a copy and one of the others is only silent, or at its
+         * connection cap with no conn of ours held: wait for it, inside this PUT's own budget, and do not
+         * count the attempt. A refused one is not waited for. */
+        int usable = 0;
+        for (int i = 0; i < EFS_NUM_FRAGMENTS; i++)
+            usable += nodes[i] != 0 && (acked[i] || (!efs_client_node_is_down(nodes[i]) && !efs_client_node_full_unheld(nodes[i])));
+        if (usable < 2) {
+            int back = efs_client_nodes_wait_answer(nodes, EFS_NUM_FRAGMENTS, own);
+            if (back < 0)
+                return back;
+            if (back > 0) {
+                counted -= scoped;
+                continue;
+            }
+        }
         ++hard_attempts;
         /* Only hard I/O failures invalidate a node's idle pool. failed[] is
          * also set for POLLOUT soft-misses (window backpressure) and down-skip,
@@ -6570,6 +6604,7 @@ struct chunk_put_job {
     int deferred;
     uint64_t object_gen;
     int pressure_alloc; /* submitting pressure scope, restored after worker job */
+    struct buf_credit *credit; /* K474: a write-back job's writer's reservation */
     int flush_put; /* 1: dcache_put_now(flush_buf) — W3 fsync pipeline */
     int reclaim_take; /* 1: steal ino/ci here, then PUT it (dcache reclaim) */
     int take_rc;      /* of that steal: 1 taken, 0 another took it, <0 error */
@@ -6606,13 +6641,18 @@ static int dcache_put_now(efs_ino_t ino, uint32_t ci, const uint8_t *chunk,
  * serialized PUTs on one mutex and tanked 4k IOPS) — the caller PUTs now. */
 #define DCACHE_SLOTS  65536
 #define DCACHE_SHARDS 64
-/* Disjoint dirty ranges kept per chunk. peer_shared_pwrite puts 16
- * non-adjacent 4 KiB blocks in one 128 KiB chunk; the old cap of 8
- * collapsed the rest into one whole-chunk range and an unconditional
- * CAS, so the last fsync of the chunk published this client's image
- * over the peer's blocks (496 of 1000 half-blocks). 32 covers a full
- * chunk of 4 KiB pages. */
-#define DCACHE_NR     32
+/* K474: the bytes of an entry's data[] this client wrote, one bit a byte, so that no pattern of small writes ever
+ * collapses the record. A flush merges them onto a fresh base. The record is charged to the pool (its hard bound) and not
+ * to the dirty bytes: counted there it made reclaim start an eighth of the data earlier. */
+/* The record is two maps: `own`, then `since` (K501): the own bytes written since a snapshot taken with nothing
+ * outstanding. A "stored" answer keeps only those.
+ * shortcut: one `since` per entry, not one per snapshot: with a second object outstanding throughout, a STALE replay
+ * can lay bytes an earlier answer stored; a set per snapshot closes it (1.2). */
+#define DCACHE_OWN_WORDS (EFS_CHUNK_SIZE / 64)
+#define DCACHE_OWN_BYTES (2 * 8 * DCACHE_OWN_WORDS)
+#define DCACHE_OWN_SINCE(own) ((own) + DCACHE_OWN_WORDS)
+/* A flush, a snapshot and a replay copy the record onto their stack (none of the three is entered under another). */
+_Static_assert(8 * DCACHE_OWN_WORDS <= 16 * 1024, "a larger chunk needs the record copies off the thread stacks");
 struct dcache_ent {
     /* Optional D25 state; legacy entries leave this NULL. Slot lock owns it. */
     struct efs_writer_state *writer;
@@ -6629,11 +6669,14 @@ struct dcache_ent {
      * clean→dirty transition, cleared when the slot's data is published
      * or dropped). Guards against double-count on re-dirty. */
     int pin_held;
-    uint8_t nrange;
-    uint32_t roff[DCACHE_NR];
-    uint32_t rlen[DCACHE_NR];
+    /* DCACHE_OWN_BYTES from the first piece; NULL: none recorded (a whole-chunk image, or no body). */
+    uint64_t *own;
     /* Committed generation the slot's dirty ranges were patched onto.
      * EFS_CHUNK_BASE_UNCOND = aligned last-writer-wins (no RMW). */
+    /* K500: the row or object whose bytes the body holds besides this mount's own, 0 none. Set only where the body's
+     * bytes are set; base_gen moves ahead of the body (a flush's fetch) and object_gen before the image is installed. */
+    uint64_t body_gen;
+    uint64_t body_base; /* the row that image was merged from: the body is current for it until the object is the row */
     uint64_t base_gen;
     /* D25: inode content epoch the slot's image was formed at (a whole-chunk
      * write, or a base fetched from a view). An UNCOND full image carries it
@@ -6654,6 +6697,7 @@ struct dcache_ent {
     uint64_t committed_seq; /* local PUT snapshot whose REPORT was accepted */
     /* K225: nonzero while the body holds a whole write() that no accepted REPORT covers: the first snapshot sequence
      * that includes it. Until then every byte of the chunk is this client's, also after a patch. */
+    uint8_t stop_told; /* K508: the stop has named this part */
     uint64_t whole_seq;
     uint64_t sent_whole; /* K225: this client's object that the next whole image rests on; 0: it goes UNCOND */
     /* K225: the oldest such image sent in a REPORT with no accepted answer since (object, snapshot, PUT sequence;
@@ -6694,6 +6738,9 @@ struct dcache_ent {
     uint8_t stalled;
     uint8_t room_noted; /* K171: this body's first acknowledged PUT has renewed the cache room queue */
     unsigned char taken_back; /* K236: a failed shared-mode write() discarded the chunk while a PUT of it ran: it goes at that PUT's end */
+    /* K485: the body does not hold every byte of this mount's image (dcache_cut_at_lost() zeroed some): never serve it
+     * whole over another mount's span or cut. Cleared where a whole new or a fetched body goes in. */
+    unsigned char cut;
     uint64_t given_up_seq; /* K217: object_seq of a given-up copy that goes when the last PUT of the chunk ends */
     uint64_t object_file_generation;
     uint64_t object_publish_epoch;
@@ -6725,6 +6772,60 @@ struct dcache_ent {
     uint64_t table_seq; /* K171: newest snapshot whose upload changed the export table; set under idx_mu */
 };
 
+/* The only reader of an own record's words: the next run of set bytes in [from, end), 0 when there is none. */
+static int dcache_run(const uint64_t *own, uint32_t end, uint32_t from, uint32_t *off, uint32_t *n)
+{
+    if (!own || from >= end)
+        return 0;
+    uint32_t w = from >> 6;
+    uint64_t bits = own[w] & (~0ull << (from & 63));
+    while (!bits) {
+        if ((++w << 6) >= end)
+            return 0;
+        bits = own[w];
+    }
+    uint32_t a = (w << 6) + (uint32_t)__builtin_ctzll(bits);
+    if (a >= end)
+        return 0;
+    bits = ~own[w] & (~0ull << (a & 63));
+    while (!bits && (++w << 6) < end)
+        bits = ~own[w];
+    uint32_t b = bits ? (w << 6) + (uint32_t)__builtin_ctzll(bits) : end;
+    *off = a;
+    *n = (b < end ? b : end) - a;
+    return 1;
+}
+
+static void dcache_own_mark(uint64_t *own, uint32_t off, uint32_t len, int set)
+{
+    for (uint32_t a = off, end = off + len; a < end; ) {
+        uint32_t k = 64 - (a & 63);
+        if (k > end - a)
+            k = end - a;
+        uint64_t m = (k == 64 ? ~0ull : (1ull << k) - 1) << (a & 63);
+        if (set)
+            own[a >> 6] |= m;
+        else
+            own[a >> 6] &= ~m;
+        a += k;
+    }
+}
+
+/* 1: exactly one run below `end`. */
+static int dcache_one_run(const uint64_t *own, uint32_t end, uint32_t *off, uint32_t *n)
+{
+    uint32_t o, m;
+    return dcache_run(own, end, 0, off, n) && !dcache_run(own, end, *off + *n, &o, &m);
+}
+
+/* Lay this client's bytes of src over dst. */
+static void dcache_overlay_own(uint8_t *dst, const uint8_t *src, const uint64_t *own, uint32_t len)
+{
+    uint32_t off, n;
+    for (uint32_t pos = 0; dcache_run(own, len, pos, &off, &n); pos = off + n)
+        memcpy(dst + off, src + off, n);
+}
+
 _Static_assert(sizeof(struct dcache_ent) <= EFS_DCACHE_ENTRY_BUDGET,
                "update request metadata reservation for enlarged dcache entries");
 
@@ -6745,10 +6846,23 @@ static struct dcache_ent *dcache_find_meta(uint32_t s, efs_ino_t ino, uint32_t c
  * 8/40 files NUL tail, warm read fine, Sep 20). */
 static uint64_t g_dcache_seq;
 
+uint64_t efs_client_seq_next(void)
+{
+    return __atomic_add_fetch(&g_dcache_seq, 1, __ATOMIC_RELAXED);
+}
+
+/* K501: nothing of an earlier snapshot is still to be answered, so `since` begins at the next one. */
+static void dcache_since_reset(struct dcache_ent *e)
+{
+    if (e->own && !e->unheard && !e->snapshots && e->object_gen == e->committed_object)
+        memset(DCACHE_OWN_SINCE(e->own), 0, 8 * DCACHE_OWN_WORDS);
+}
+
 static uint64_t dcache_seq_next(struct dcache_ent *e)
 {
-    uint64_t s = __atomic_add_fetch(&g_dcache_seq, 1, __ATOMIC_RELAXED);
+    uint64_t s = efs_client_seq_next();
 
+    dcache_since_reset(e);
     e->snap_seq = s;
     return s;
 }
@@ -6781,9 +6895,9 @@ static void dcache_trace_ranges(const struct dcache_ent *e, char *buf, size_t n)
     size_t k = 0;
 
     buf[0] = 0;
-    for (uint8_t i = 0; i < e->nrange && k + 24 < n; i++)
-        k += (size_t)snprintf(buf + k, n - k, "%s[%u,%u)", i ? "," : "",
-                              e->roff[i], e->roff[i] + e->rlen[i]);
+    uint32_t off, len;
+    for (uint32_t pos = 0; k + 24 < n && dcache_run(e->own, e->len, pos, &off, &len); pos = off + len)
+        k += (size_t)snprintf(buf + k, n - k, "%s[%u,%u)", pos ? "," : "", off, off + len);
 }
 
 #define DTRACE(e, fmt, ...)                                                    \
@@ -7076,6 +7190,45 @@ static void dcache_note_dirty_bytes(int64_t delta)
         }
     }
 }
+
+/* A record is charged to the pool while it exists, and counted with the dirty bytes while its entry is on a dirty
+ * list (dcache_dirty_link/unlink). It is allocated outside the slot mutex; give and drop are under it. */
+/* len: the entry's. The record has one bit per byte of an EFS_CHUNK_SIZE chunk, so a longer entry gets none: its
+ * write is refused before anything changes, never marked past the record. */
+static uint64_t *dcache_own_new(uint32_t len)
+{
+    if (len > EFS_CHUNK_SIZE) {
+        static int said;
+        if (!__atomic_exchange_n(&said, 1, __ATOMIC_RELAXED))
+            fprintf(stderr, "dcache-record refused len=%u max=%u\n", len, (unsigned)EFS_CHUNK_SIZE);
+        return NULL;
+    }
+    return efs_buf_record_alloc(DCACHE_OWN_BYTES);
+}
+
+static void dcache_own_unused(uint64_t **own)
+{
+    if (*own)
+        efs_buf_record_free(*own, DCACHE_OWN_BYTES);
+}
+
+static void dcache_own_drop(struct dcache_ent *e)
+{
+    if (!e->own)
+        return;
+    efs_buf_record_free(e->own, DCACHE_OWN_BYTES);
+    e->own = NULL;
+}
+
+static void dcache_own_give(struct dcache_ent *e, uint64_t **spare)
+{
+    if (e->own || !*spare)
+        return;
+    e->own = *spare;
+    *spare = NULL;
+}
+
+
 
 static void dcache_init(void)
 {
@@ -7512,6 +7665,7 @@ static struct dcache_ent *dcache_chain_reuse(uint32_t s)
             struct dcache_ent *nx = e->next;
 
             efs_writer_state_free(e->writer);
+            dcache_own_drop(e);
             memset(e, 0, sizeof(*e));
             e->next = nx;
             return e;
@@ -7539,6 +7693,7 @@ void efs_dcache_trim_metadata(void)
                     if (dcache_metadata_idle(e)) {
                         prev->next = e->next;
                         efs_writer_state_free(e->writer);
+                        dcache_own_drop(e);
                         efs_buf_metadata_free(e, sizeof(*e));
                     } else {
                         prev = e;
@@ -7568,9 +7723,9 @@ static struct dcache_ent *dcache_find_meta(uint32_t s, efs_ino_t ino, uint32_t c
 /* Sequential full-chunk overwrite. Append and partial writes keep ranges
  * and must retain the body so a later close does not rebuild from a short
  * published size and zero the prefix. */
-static int dcache_full_overwrite(int have_base, uint64_t bg, uint8_t nrange)
+static int dcache_full_overwrite(int have_base, uint64_t bg, const uint64_t *own)
 {
-    return have_base && nrange == 0 && bg == EFS_CHUNK_BASE_UNCOND;
+    return have_base && !own && bg == EFS_CHUNK_BASE_UNCOND;
 }
 
 /* Hand the slot body to the PUT. No second buffer: a sequential writer
@@ -7607,31 +7762,8 @@ static int dcache_range_covered(const struct dcache_ent *e, uint32_t off,
         }
         return need>=end;
     }
-    uint32_t need = off;
-    uint32_t end = off + len;
-    while (need < end) {
-        int hit = 0;
-        for (uint8_t i = 0; i < e->nrange; i++) {
-            uint32_t a = e->roff[i], b = a + e->rlen[i];
-            if (a <= need && need < b) {
-                need = b;
-                hit = 1;
-                break;
-            }
-        }
-        if (!hit)
-            return 0;
-    }
-    return 1;
-}
-
-/* Local chunk-map generation for (ino,ci); 0 = no mapping. Read BEFORE
- * taking the slot's dcache_mu (idx_mu is never taken under dcache_mu). */
-static uint64_t export_chunk_gen_of(efs_ino_t ino, uint32_t ci)
-{
-    struct efs_chunk_entry ce;
-
-    return export_chunk_copy(ino, ci, &ce) == 0 ? ce.generation : 0;
+    uint32_t a, n;
+    return off + len <= e->len && dcache_run(e->own, off + len, off, &a, &n) && a == off && n == len;
 }
 
 /* Slot data this client has written but not yet published: the flush
@@ -7650,22 +7782,32 @@ static int dcache_unpublished(const struct dcache_ent *e)
  * anyone did. Current iff the map still names our base (nothing landed
  * since; our unpublished ranges are newer than anything remote) or names
  * our own committed object (image == that object). A full-overwrite
- * (UNCOND) slot is entirely ours: current while unpublished, and after
- * publish iff the map names our object. Serving a stale image whole was
+ * (UNCOND) slot is entirely ours: current while still on its way to the row, whatever the
+ * map's spans or cut say (K485, K482), and otherwise by the map as above. Serving a stale image whole was
  * the IO-500 hard `-W` mismatch: 5053/36000 warm, 0 after a cold remount
  * of the same bytes. */
-static int dcache_image_current(const struct dcache_ent *e, uint64_t tg)
+static int dcache_image_current(const struct dcache_ent *e, const struct efs_chunk_entry *m)
 {
     if (!e->have_base || efs_writer_state_owned(e->writer))
         return 0;
-    if (e->object_gen && tg == e->object_gen)
+    /* This mount's whole image still on its way to the row replaces the chunk, so the row's spans or cut are its older
+     * state: dirty, a PUT out of a newer image, or an object not reported yet. committed_seq is the newest number that
+     * is published or given up. Not an image with a lost byte in its written part: cut already, or the next PUT cuts. */
+    if (e->base_gen == EFS_CHUNK_BASE_UNCOND && !e->cut &&
+        (e->dirty || (e->snapshots && !e->taken_back && e->snap_seq > e->committed_seq) ||
+         (e->object_gen && (e->committed_object != e->object_gen || e->committed_seq != e->object_seq))) &&
+        !(efs_client_any_lost() &&
+          efs_client_lost_byte(e->ino) < (uint64_t)e->ci * data_chunk_size() + e->wend))
         return 1;
-    if (e->base_gen == EFS_CHUNK_BASE_UNCOND)
-        return dcache_unpublished(e);
-    /* tg == 0: the map names nothing (hole, or truncate range-deleted
-     * it). A clean base_gen=0 image there is the pre-truncate chunk —
-     * never current (posix trunc_zero_then_high_pwrite read OLDPREFIX). */
-    return tg != 0 && tg == e->base_gen;
+    /* A span hangs off the row without changing its generation: a peer's span is not in this body, whatever row or
+     * base it is labelled with. Here, not at the callers, so that no caller can leave it out. */
+    if (m && (m->ndelta > 0 || (m->read_view.count && m->read_view.parts[0].len < m->read_view.chunk_size)))
+        return 0;
+    uint64_t tg = m ? m->generation : 0;
+    /* tg == 0: the map names nothing (hole, or truncate range-deleted it). A clean body of an absent row is then the
+     * pre-truncate chunk: never current (posix trunc_zero_then_high_pwrite read OLDPREFIX). */
+    return (tg && (tg == e->body_gen || tg == e->body_base)) ||
+           (e->base_gen == EFS_CHUNK_BASE_UNCOND && dcache_unpublished(e)); /* a cut image over a plain row */
 }
 
 int efs_dcache_copy(efs_ino_t ino, uint32_t ci, uint32_t off,
@@ -7673,19 +7815,8 @@ int efs_dcache_copy(efs_ino_t ino, uint32_t ci, uint32_t off,
 {
     if (!dst || !len)
         return -1;
-    uint64_t tg = export_chunk_gen_of(ino, ci);
-    int spans = 0;
-    {
-        struct efs_chunk_entry ce;
-
-        /* Spans hang off the base generation. The cached whole image is
-         * that base (or an older fold) and does not include a peer span
-         * that landed later. Unpublished ranges are still ours. */
-        if (export_chunk_copy(ino, ci, &ce) == 0 &&
-            (ce.ndelta > 0 || (ce.read_view.count &&
-             ce.read_view.parts[0].len < ce.read_view.chunk_size)))
-            spans = 1;
-    }
+    struct efs_chunk_entry ce;
+    int mapped = export_chunk_copy(ino, ci, &ce) == 0;
     uint32_t s = dcache_slot(ino, ci);
     pthread_mutex_t *mu = dcache_mu(s);
     pthread_mutex_lock(mu);
@@ -7697,7 +7828,7 @@ int efs_dcache_copy(efs_ino_t ino, uint32_t ci, uint32_t off,
      * A clean image the map no longer names is skipped: the caller fetches
      * the published chunk (a peer moved it). */
     if (e && !e->writer && (uint64_t)off + len <= e->len &&
-        ((dcache_image_current(e, tg) && !spans) ||
+        (dcache_image_current(e, mapped ? &ce : NULL) ||
          (dcache_unpublished(e) && dcache_range_covered(e, off, len)))) {
         memcpy(dst, e->data + off, len);
         pthread_mutex_unlock(mu);
@@ -7747,6 +7878,41 @@ int efs_dcache_copy_unpub(efs_ino_t ino, uint32_t ci, uint32_t off,
     return -1;
 }
 
+/* K485: the bytes of len, then their bitmap. *aside NULL: none are unpublished here. */
+int efs_dcache_own_aside(efs_ino_t ino, uint32_t ci, uint32_t len, uint8_t **aside)
+{
+    uint32_t s = dcache_slot(ino, ci);
+    int rc = EFS_OK;
+
+    *aside = NULL;
+    pthread_mutex_lock(dcache_mu(s));
+    struct dcache_ent *e = dcache_find(s, ino, ci);
+    if (e && !e->writer && e->data && e->own && dcache_unpublished(e)) {
+        uint8_t *a = calloc(1, (size_t)len + DCACHE_OWN_BYTES);
+        if (!a) {
+            rc = EFS_ERR_NOMEM;
+        } else {
+            uint32_t from, n, end = len < e->len ? len : e->len;
+            for (uint32_t pos = 0; dcache_run(e->own, end, pos, &from, &n); pos = from + n)
+                memcpy(a + from, e->data + from, n);
+            memcpy(a + len, e->own, DCACHE_OWN_BYTES);
+            *aside = a;
+        }
+    }
+    pthread_mutex_unlock(dcache_mu(s));
+    return rc;
+}
+
+void efs_dcache_aside_paint(const uint8_t *aside, uint8_t *dst, uint32_t len)
+{
+    uint32_t from, n;
+
+    if (!aside)
+        return;
+    for (uint32_t pos = 0; dcache_run((const uint64_t *)(aside + len), len, pos, &from, &n); pos = from + n)
+        memcpy(dst + from, aside + from, n);
+}
+
 /* dst holds the freshly decoded published chunk (or zeros when there is no
  * mapping). Lay this client's newer bytes over it: the whole image when it
  * is the committed chunk, else ONLY the unpublished ranges. A clean slot
@@ -7756,23 +7922,12 @@ int efs_dcache_copy_unpub(efs_ino_t ino, uint32_t ci, uint32_t off,
  * peers had long since overwritten. */
 int efs_dcache_overlay(efs_ino_t ino, uint32_t ci, uint8_t *dst, uint32_t len)
 {
-    int spans = 0, copied = 0;
+    int copied = 0;
 
     if (!dst || !len)
         return 0;
-    {
-        struct efs_chunk_entry ce;
-
-        /* Same rule as efs_dcache_copy: a whole image is the base, and a
-         * span hanging off it (this client's or a peer's, folded into the
-         * fetch) is not in that image. Stamping the image over the fetch
-         * hid the peer span (peer_overlap_pwrite_partial). */
-        if (export_chunk_copy(ino, ci, &ce) == 0 &&
-            (ce.ndelta > 0 || (ce.read_view.count &&
-             ce.read_view.parts[0].len < ce.read_view.chunk_size)))
-            spans = 1;
-    }
-    uint64_t tg = export_chunk_gen_of(ino, ci);
+    struct efs_chunk_entry ce;
+    int mapped = export_chunk_copy(ino, ci, &ce) == 0;
     uint32_t s = dcache_slot(ino, ci);
     pthread_mutex_t *mu = dcache_mu(s);
     pthread_mutex_lock(mu);
@@ -7781,20 +7936,14 @@ int efs_dcache_overlay(efs_ino_t ino, uint32_t ci, uint8_t *dst, uint32_t len)
         pthread_mutex_unlock(mu);
         return 0;
     }
-    if (!spans && dcache_image_current(e, tg) && len <= e->len) {
+    if (dcache_image_current(e, mapped ? &ce : NULL) && len <= e->len) {
         memcpy(dst, e->data, len);
         pthread_mutex_unlock(mu);
         return 1;
     }
     if (dcache_unpublished(e)) {
-        for (uint8_t i = 0; i < e->nrange; i++) {
-            uint32_t a = e->roff[i], n = e->rlen[i];
-            if (a >= len || !n || a >= e->len)
-                continue;
-            if (a + n > len)
-                n = len - a;
-            if (a + n > e->len)
-                n = e->len - a;
+        uint32_t a, n, end = len < e->len ? len : e->len;
+        for (uint32_t pos = 0; dcache_run(e->own, end, pos, &a, &n); pos = a + n) {
             memcpy(dst + a, e->data + a, n);
             copied = 1;
         }
@@ -7852,7 +8001,7 @@ int efs_dcache_retire_clipped(efs_ino_t ino, uint64_t generation, uint32_t ci,
         if (e->dirty) dcache_note_dirty_bytes(-(int64_t)e->len);
         dcache_dirty_unlink(e,slot);e->dirty=0;dcache_pin_release(e);
         if (e->data) efs_buf_free(e->data,e->len);
-        e->data=NULL;e->len=0;e->have_base=0;e->nrange=0;
+        e->data=NULL;e->len=0;e->have_base=0;dcache_own_drop(e);
     }
     pthread_mutex_unlock(mu);return rc;
 }
@@ -8065,6 +8214,7 @@ int efs_dcache_finish_publication(efs_ino_t ino, uint64_t generation, uint32_t c
         memcpy(e->object_nodes,report.nodes,sizeof(e->object_nodes));
         memcpy(e->object_cks,report.checksums,sizeof(e->object_cks));
         e->object_delta_off=e->object_delta_len=0;
+        e->object_span_base_gen=report.base_gen;
         e->object_delta_base_n=report.delta_base_n;e->object_delta_base_seq=report.delta_base_seq;
         e->object_file_generation=report.file_generation;
         e->object_publish_epoch=report.publish_epoch;e->object_publish_flags=report.publish_flags;
@@ -8115,7 +8265,7 @@ int efs_dcache_complete_publication(efs_ino_t ino, uint64_t generation, uint32_t
             /* Cached input is an owned overlay, not the newly materialized
              * peer image. Re-read committed data rather than promoting it. */
             if (e->data) efs_buf_free(e->data,e->len);
-            e->data=NULL;e->len=0;e->have_base=0;e->nrange=0;
+            e->data=NULL;e->len=0;e->have_base=0;dcache_own_drop(e);
         }
     }
 done:
@@ -8225,7 +8375,7 @@ int efs_dcache_consume_publication(efs_ino_t ino, uint64_t generation, uint32_t 
                 if (e->dirty) dcache_note_dirty_bytes(-(int64_t)e->len);
                 dcache_dirty_unlink(e,slot);e->dirty=0;dcache_pin_release(e);
                 if (e->data) efs_buf_free(e->data,e->len);
-                e->data=NULL;e->len=0;e->have_base=0;e->nrange=0;
+                e->data=NULL;e->len=0;e->have_base=0;dcache_own_drop(e);
             }
         }
     }
@@ -8284,19 +8434,17 @@ static void dcache_uncount_extra(efs_ino_t ino)
         pthread_mutex_unlock(&g_client.idx_mu);
 }
 
-static void dcache_drop_locked(efs_ino_t ino, uint32_t ci, int skip_dirty)
+/* The caller holds the slot lock. 1: an extra was counted for the entry; dcache_uncount_extra() once unlocked. */
+static int dcache_drop_held(efs_ino_t ino, uint32_t ci, int skip_dirty)
 {
     uint32_t s = dcache_slot(ino, ci);
-    pthread_mutex_t *mu = dcache_mu(s);
     int extra = 0;
-    pthread_mutex_lock(mu);
     struct dcache_ent *head = &g_dcache.e[s];
     if (head->ino == ino && head->ci == ci) {
         if (efs_writer_state_owned(head->writer) || head->stalled ||
             (skip_dirty >= 0 && head->snapshots) || (skip_dirty > 0 && dcache_keep_on_drop(head))) {
             DTRACE(head, "drop-KEEP unreported");
-            pthread_mutex_unlock(mu);
-            return;
+            return 0;
         }
         DTRACE(head, "drop skip_dirty=%d", skip_dirty);
         if (head->dirty && head->len)
@@ -8310,6 +8458,7 @@ static void dcache_drop_locked(efs_ino_t ino, uint32_t ci, int skip_dirty)
         dcache_pin_release(head);
         dcache_dirty_unlink(head, s);
         efs_writer_state_free(head->writer);
+        dcache_own_drop(head);
         efs_buf_free(head->data, head->len);
         if (head->next) {
 #if EFS_FAULTS
@@ -8331,10 +8480,7 @@ static void dcache_drop_locked(efs_ino_t ino, uint32_t ci, int skip_dirty)
         } else {
             memset(head, 0, sizeof(*head));
         }
-        pthread_mutex_unlock(mu);
-        if (extra)
-            dcache_uncount_extra(ino);
-        return;
+        return extra;
     }
     struct dcache_ent *prev = head;
     for (struct dcache_ent *e = head->next; e; prev = e, e = e->next) {
@@ -8357,11 +8503,20 @@ static void dcache_drop_locked(efs_ino_t ino, uint32_t ci, int skip_dirty)
             dcache_dirty_unlink(e, s);
             prev->next = e->next;
             efs_writer_state_free(e->writer);
+            dcache_own_drop(e);
             efs_buf_free(e->data, e->len);
             efs_buf_metadata_free(e, sizeof(*e));
             break;
         }
     }
+    return extra;
+}
+
+static void dcache_drop_locked(efs_ino_t ino, uint32_t ci, int skip_dirty)
+{
+    pthread_mutex_t *mu = dcache_mu(dcache_slot(ino, ci));
+    pthread_mutex_lock(mu);
+    int extra = dcache_drop_held(ino, ci, skip_dirty);
     pthread_mutex_unlock(mu);
     if (extra)
         dcache_uncount_extra(ino);
@@ -8374,16 +8529,17 @@ void efs_dcache_drop_if_clean(efs_ino_t ino, uint32_t ci)
 
 /* Slot state a store installs together with the buffer, under the same
  * lock. dcache_take marks the slot dirty; a flusher that took the slot
- * between that and a second locked section saw `dirty=1 nrange=0`, PUT
- * the buffer as a full image, and the merge overlay (which walks nrange)
+ * between that and a second locked section saw `dirty=1` and no ranges, PUT
+ * the buffer as a full image, and the merge overlay (which walks the record)
  * then dropped this write's bytes (IOR hard shared chunks, Sep 30:
  * `snap-inner | dirty=1 hb=1 bg=0 obj=0 r=` on a first partial write). */
 struct dcache_init {
     int have_base;
     uint64_t base_gen; /* ignored when full */
-    int full;          /* whole-chunk image: nrange 0, UNCOND */
+    int full;          /* whole-chunk image: no record, UNCOND */
     uint32_t off, len; /* the range this write owns (partial) */
     int lazy;          /* K274: no base was read; the first of the pieces that may cover the chunk */
+    uint64_t **own;    /* K474: a partial write's record, allocated before the lock; taken if the entry has none */
 };
 /* Caller holds the slot mutex through ownership lookup and installation. */
 static int dcache_store_owned_locked(efs_ino_t ino, uint32_t ci, uint8_t *chunk,
@@ -8406,61 +8562,16 @@ static void dcache_add_range(struct dcache_ent *e, uint32_t off, uint32_t len)
     uint32_t end = off + len;
     if (end > e->wend)
         e->wend = end;
-    int merged = 0;
-    for (uint8_t i = 0; i < e->nrange; i++) {
-        uint32_t a = e->roff[i], b = a + e->rlen[i];
-        if (off <= b && a <= end) {
-            uint32_t lo = a < off ? a : off;
-            uint32_t hi = b > end ? b : end;
-            e->roff[i] = lo;
-            e->rlen[i] = hi - lo;
-            merged = 1;
-            break;
-        }
-    }
-    if (!merged && e->nrange < DCACHE_NR) {
-        e->roff[e->nrange] = off;
-        e->rlen[e->nrange] = len;
-        e->nrange++;
-    } else if (!merged) {
-        /* 9th disjoint range: the flush GET+merge only replays nrange
-         * windows onto the published base. Dropping one would zero that
-         * write. Collapse to the whole chunk so every dirty byte is kept
-         * (peer bytes in true holes are the same loss as have_base=1). */
-        e->roff[0] = 0;
-        e->rlen[0] = e->len ? e->len : end;
-        e->nrange = 1;
-        /* Overflow: retry is a full overwrite (no base). */
-        e->base_gen = EFS_CHUNK_BASE_UNCOND;
-        return;
-    }
-    /* A merge into range i can now touch a neighbour that the first
-     * pass did not ( [0,4) + [4,6) after filling the gap ). */
-    for (uint8_t i = 0; i < e->nrange; i++) {
-        uint32_t a = e->roff[i], b = a + e->rlen[i];
-        for (uint8_t j = (uint8_t)(i + 1); j < e->nrange; ) {
-            uint32_t c = e->roff[j], d = c + e->rlen[j];
-            if (a <= d && c <= b) {
-                if (c < a)
-                    a = c;
-                if (d > b)
-                    b = d;
-                e->roff[i] = a;
-                e->rlen[i] = b - a;
-                e->nrange--;
-                e->roff[j] = e->roff[e->nrange];
-                e->rlen[j] = e->rlen[e->nrange];
-                continue;
-            }
-            j++;
-        }
+    if (e->own) { /* a partial write took the record first */
+        dcache_own_mark(e->own, off, len, 1);
+        dcache_own_mark(DCACHE_OWN_SINCE(e->own), off, len, 1);
     }
 }
 
 /* K274: a lazy entry holds zeros outside its one range. A piece that touches or overlaps that range keeps it one
  * range, and a range of the whole chunk makes the entry the whole chunk's bytes: have_base=1, as after a load.
- * Any other piece would add a second range (DCACHE_NR + 1 ranges collapse to UNCOND and would publish the zeros as the chunk's
- * bytes), so it is refused here and the base is read for it. Caller holds the slot mutex. */
+ * Any other piece would add a second range over gaps that are not the chunk's bytes, so it is refused here and the base
+ * is read for it. Caller holds the slot mutex. */
 static int dcache_lazy_open(const struct dcache_ent *e)
 {
     return e->lazy && !e->have_base;
@@ -8468,12 +8579,14 @@ static int dcache_lazy_open(const struct dcache_ent *e)
 
 static int dcache_lazy_takes(const struct dcache_ent *e, uint32_t off, uint32_t len)
 {
-    return e->nrange == 1 && off <= e->roff[0] + e->rlen[0] && e->roff[0] <= off + len;
+    uint32_t a, n;
+    return dcache_one_run(e->own, e->len, &a, &n) && off <= a + n && a <= off + len;
 }
 
 static void dcache_lazy_settle(struct dcache_ent *e)
 {
-    if (dcache_lazy_open(e) && e->nrange == 1 && !e->roff[0] && e->rlen[0] == e->len) {
+    uint32_t a, n;
+    if (dcache_lazy_open(e) && dcache_one_run(e->own, e->len, &a, &n) && !a && n == e->len) {
         e->have_base = 1;
         e->lazy = 0;
         DTRACE(e, "lazy-settle");
@@ -8502,8 +8615,10 @@ static int dcache_patch_full(efs_ino_t ino, uint32_t ci, const uint8_t *src,
     dcache_add_range(e, 0, cs);
     e->have_base = 1;
     e->lazy = 0;
-    e->nrange = 0;
-    e->base_gen = EFS_CHUNK_BASE_UNCOND;
+    e->cut = 0;
+    dcache_own_drop(e);
+    e->base_gen = EFS_CHUNK_BASE_UNCOND; /* UNCOND-OK: src is the whole chunk */
+    e->body_gen = e->body_base = 0;
     e->image_epoch = efs_client_epoch_get(ino);
     e->img_seq = dcache_seq_now();
     e->whole_seq = e->img_seq + 1;
@@ -8520,13 +8635,24 @@ static int dcache_patch(efs_ino_t ino, uint32_t ci, uint32_t off, const uint8_t 
         return -1;
     uint32_t s = dcache_slot(ino, ci);
     pthread_mutex_t *mu = dcache_mu(s);
+    __attribute__((cleanup(dcache_own_unused))) uint64_t *own = NULL;
+    struct dcache_ent *e;
+again:
     pthread_mutex_lock(mu);
-    struct dcache_ent *e = dcache_find(s, ino, ci);
+    e = dcache_find(s, ino, ci);
     if (e && e->data && off + len <= e->len && dcache_lazy_open(e) && !dcache_lazy_takes(e, off, len)) {
         pthread_mutex_unlock(mu);
         return -1; /* K274: the load reads the base and folds this piece in */
     }
     if (e && e->data && off + len <= e->len) {
+        if (!e->own && !own) { /* before anything changes */
+            uint32_t elen = e->len;
+            pthread_mutex_unlock(mu);
+            if (!(own = dcache_own_new(elen)))
+                return -ENOMEM;
+            goto again;
+        }
+        dcache_own_give(e, &own);
         memcpy(e->data + off, src, len);
         if (!e->dirty) {
             /* The entry is mid-flush: its snapshot was taken and dirty cleared,
@@ -8625,12 +8751,23 @@ static void base_step_end(struct base_step *b)
 static int dcache_load_and_patch(efs_ino_t ino, uint32_t ci, uint32_t off,
                                  const uint8_t *src, uint32_t len, uint32_t cs)
 {
-    if (dcache_patch(ino, ci, off, src, len) == 0)
-        return 0;
+    int prc = dcache_patch(ino, ci, off, src, len);
+    if (prc == 0 || prc == -ENOMEM)
+        return prc;
 
     uint8_t *chunk = efs_buf_alloc(cs);
     if (!chunk)
         return -1;
+    __attribute__((cleanup(dcache_own_unused))) uint64_t *own = NULL;
+    uint32_t s = dcache_slot(ino, ci);
+    pthread_mutex_lock(dcache_mu(s));
+    struct dcache_ent *held = dcache_find_meta(s, ino, ci);
+    int recorded = held && held->own;
+    pthread_mutex_unlock(dcache_mu(s));
+    if (!recorded && !(own = dcache_own_new(cs))) { /* before anything changes */
+        efs_buf_free(chunk, cs);
+        return -ENOMEM;
+    }
 
     int have_base = 0, lazy = 0, lazy_refused = 0;
     uint64_t bg = 0;
@@ -8656,7 +8793,7 @@ again:
     }
     memcpy(chunk + off, src, len);
     {
-        struct dcache_init in = { have_base, bg, 0, off, len, lazy };
+        struct dcache_init in = { have_base, bg, 0, off, len, lazy, &own };
         int folded = dcache_merge_owned(ino, ci, off, src, len, chunk, cs,
                                         &in);
 
@@ -8665,9 +8802,13 @@ again:
             lazy_refused = 1;
             goto again;
         }
+        if (folded == -ENOMEM && !own && (own = dcache_own_new(cs))) {
+            have_base = lazy = 0; /* the entry's record left meanwhile */
+            goto again;
+        }
         if (folded < 0) {
             efs_buf_free(chunk, cs);
-            return -1;
+            return folded == -ENOMEM ? folded : -1;
         }
     }
     return 0;
@@ -8730,7 +8871,7 @@ static int dcache_store_full_chunk(efs_ino_t ino, uint32_t ci,
         if (!chunk)
             return -1;
         memcpy(chunk, src, cs);
-        struct dcache_init in = { 1, 0, 1, 0, 0, 0 };
+        struct dcache_init in = { 1, 0, 1, 0, 0, 0, NULL };
         if (dcache_merge_owned(ino, ci, 0, src, cs, chunk, cs, &in) < 0) {
             efs_buf_free(chunk, cs);
             return -1;
@@ -8751,7 +8892,7 @@ static int dcache_store_full_owned_run(efs_ino_t ino, uint32_t ci, uint8_t *chun
     if (dcache_patch_full(ino, ci, chunk, cs) == 0) {
         efs_buf_free(chunk, cs);
     } else {
-        struct dcache_init in = { 1, 0, 1, 0, 0, 0 };
+        struct dcache_init in = { 1, 0, 1, 0, 0, 0, NULL };
 
         if (dcache_merge_owned(ino, ci, 0, chunk, cs, chunk, cs, &in) < 0)
             return -1;
@@ -8800,6 +8941,8 @@ static int dcache_try_patch_run(efs_ino_t ino, uint64_t offset, uint32_t len,
             rc = 0;
         else
             rc = dcache_load_and_patch(ino, ci, off, p, n, cs);
+        if (rc == -ENOMEM) /* no write-back fallback; the chunks before it are stored: the short count */
+            return pos > offset ? (int)(pos - offset) : rc;
         if (rc != 0)
             return -1;
         dcache_note_size(ino, pos + n);
@@ -8828,9 +8971,20 @@ static int dcache_patch_sparse(efs_ino_t ino, uint32_t ci, uint32_t off,
         return -1;
     uint32_t s = dcache_slot(ino, ci);
     pthread_mutex_t *mu = dcache_mu(s);
+    __attribute__((cleanup(dcache_own_unused))) uint64_t *own = NULL;
+    struct dcache_ent *e;
+again:
     pthread_mutex_lock(mu);
-    struct dcache_ent *e = dcache_find(s, ino, ci);
+    e = dcache_find(s, ino, ci);
     if (e && e->data && off + len <= e->len) {
+        if (!e->own && !own) {
+            uint32_t elen = e->len;
+            pthread_mutex_unlock(mu);
+            if (!(own = dcache_own_new(elen)))
+                return -ENOMEM;
+            goto again;
+        }
+        dcache_own_give(e, &own);
         memcpy(e->data + off, src, len);
         if (!e->dirty) {
             dcache_set_dirty(e, s);
@@ -8867,6 +9021,8 @@ static int dcache_take(struct dcache_ent *e, efs_ino_t ino, uint32_t ci,
     if (e->data && e->data != chunk)
         efs_buf_free(e->data, e->len);
     e->data = chunk;
+    e->body_gen = e->body_base = 0; /* K500: dcache_apply_init() labels it */
+    e->cut = 0;
     e->len = chunk_size;
     if (e->ino != ino || e->ci != ci) {
         e->wend = 0;
@@ -8877,7 +9033,7 @@ static int dcache_take(struct dcache_ent *e, efs_ino_t ino, uint32_t ci,
     dcache_set_dirty(e, dcache_slot(ino, ci));
     e->have_base = 1;
     e->lazy = 0;
-    e->nrange = 0;
+    dcache_own_drop(e);
     e->whole_seq = 0;
     e->sent_whole = e->unheard = 0;
     e->object_gen = 0;
@@ -8953,8 +9109,10 @@ static void dcache_apply_init(struct dcache_ent *e,
         e->wend = e->len;
         e->have_base = 1;
         e->lazy = 0;
-        e->nrange = 0;
-        e->base_gen = EFS_CHUNK_BASE_UNCOND;
+        e->cut = 0;
+        dcache_own_drop(e);
+        e->base_gen = EFS_CHUNK_BASE_UNCOND; /* UNCOND-OK: a whole-chunk write */
+        e->body_gen = e->body_base = 0;
         e->image_epoch = efs_client_epoch_get(e->ino);
         e->whole_seq = dcache_seq_now() + 1;
         e->sent_whole = e->unheard = 0;
@@ -8976,7 +9134,10 @@ static void dcache_apply_init(struct dcache_ent *e,
      * generation makes the flush pull the row, fetch it and overlay only
      * this write's ranges, under a CAS on what it fetched. */
     e->base_gen = in->have_base ? in->base_gen : 0;
-    e->nrange = 0;
+    e->body_gen = e->base_gen;
+    e->body_base = 0;
+    dcache_own_drop(e);
+    dcache_own_give(e, in->own);
     dcache_add_range(e, in->off, in->len);
     if (e->lazy)
         DTRACE(e, "lazy-store off=%u len=%u", in->off, in->len);
@@ -8988,6 +9149,8 @@ static int dcache_store_owned_locked(efs_ino_t ino, uint32_t ci, uint8_t *chunk,
 {
     if (!chunk || !chunk_size)
         return EFS_ERR_INVAL;
+    if (in && !in->full && !(in->own && *in->own))
+        return -ENOMEM; /* before the entry changes */
     uint32_t s = dcache_slot(ino, ci);
     struct dcache_ent *e = dcache_find_meta(s, ino, ci); /* see dcache_store */
     if (e) {
@@ -9058,7 +9221,7 @@ static int efs_dcache_admit_lane_write_run(efs_ino_t ino, uint64_t generation, u
         else rc=dcache_store_owned_locked(ino,ci,body,view->chunk_size,NULL);
         if (rc==EFS_OK) {
             e=dcache_find_meta(slot,ino,ci);e->writer=writer;
-            e->have_base=0;e->nrange=0;
+            e->have_base=0;dcache_own_drop(e);
             writer=NULL;body=NULL;
         }
         pthread_mutex_unlock(mu);
@@ -9098,6 +9261,14 @@ static int dcache_merge_owned(efs_ino_t ino, uint32_t ci, uint32_t off,
     pthread_mutex_lock(mu);
     struct dcache_ent *e = dcache_find(s, ino, ci);
     if (e && dcache_keep_on_drop(e) && e->len >= cs && off + len <= e->len) {
+        if (!(in && in->full)) {
+            if (in && in->own)
+                dcache_own_give(e, in->own);
+            if (!e->own) {
+                pthread_mutex_unlock(mu);
+                return -ENOMEM; /* before the entry changes */
+            }
+        }
         if (dcache_lazy_open(e) && !(in && in->full) && !dcache_lazy_takes(e, off, len)) {
             /* K274: a second range on an entry whose gaps are zeros. */
             if (in && in->lazy) {
@@ -9106,12 +9277,12 @@ static int dcache_merge_owned(efs_ino_t ino, uint32_t ci, uint32_t off,
             }
             if (in && in->have_base) {
                 /* The base as read, our earlier range over it, this piece over both: what a load would have made. */
-                for (uint8_t i = 0; i < e->nrange; i++)
-                    memcpy(chunk + e->roff[i], e->data + e->roff[i], e->rlen[i]);
+                dcache_overlay_own(chunk, e->data, e->own, cs);
                 memcpy(chunk + off, src, len);
                 memcpy(e->data, chunk, cs);
                 e->have_base = 1;
-                e->base_gen = in->base_gen;
+                e->base_gen = e->body_gen = in->base_gen;
+                e->body_base = 0;
             }
             e->lazy = 0; /* no base was read (a failed load): sparse, as before */
         }
@@ -9153,7 +9324,7 @@ static int dcache_merge_owned(efs_ino_t ino, uint32_t ci, uint32_t off,
 /* Install the image this flush/replay just PUT (`img` = base + our ranges
  * as of the snapshot) as the slot's have_base image, dcache_mu held. If
  * writes landed since the snapshot (e->dirty), their bytes live only in
- * e->data and their ranges are already in e->roff; lay every current range
+ * e->data and are already in e->own; lay every byte of it
  * over img so the result is committed-base + ALL our bytes. Storing img
  * whole here zeroed those late bytes under their own ranges — the next
  * flush then published the zeros (concurrent_appends: 190/200 lines, 20
@@ -9181,19 +9352,15 @@ static void dcache_install_image(struct dcache_ent *e, uint8_t *img,
      * published the chunk without them (K38 loopback test, Oct 25: a whole
      * 47008-byte record read back as zeros). */
     if (e->dirty || (seq && e->snap_seq > seq)) {
-        for (uint8_t i = 0; i < e->nrange; i++) {
-            uint32_t a = e->roff[i], n = e->rlen[i];
-
-            if (a >= len)
-                continue;
-            if (a + n > len)
-                n = len - a;
-            memcpy(img + a, e->data + a, n);
-        }
+        dcache_overlay_own(img, e->data, e->own, len);
     }
     memcpy(e->data, img, len);
     e->have_base = 1;
     e->lazy = 0;
+    /* K500: the image this PUT stored. A failed PUT's image carries 0: the next reader fetches the row. */
+    int noted = seq && seq == e->object_seq; /* a span's object is never the row's generation: the base is */
+    e->body_gen = noted ? e->object_gen : 0;
+    e->body_base = noted && e->object_span_base_gen != EFS_CHUNK_BASE_UNCOND ? e->object_span_base_gen : 0;
 }
 
 /* D23 (decided Oct 2 2026): a clean body whose publish has COMMITTED is
@@ -9206,7 +9373,7 @@ static void dcache_install_image(struct dcache_ent *e, uint8_t *img,
  * the committed gen, so the fetch and the CAS base are right).
  *
  * Commit time, not PUT-landed time: between PUT and REPORT the body and
- * e->roff are the only record of which bytes are THIS client's, and a
+ * e->own are the only record of which bytes are THIS client's, and a
  * STALE on the REPORT (a peer's fold landed in between) is replayed by
  * re-merging exactly those ranges over the committed base. Handing the
  * body over at PUT time left nothing to replay (peer_shared_pwrite ci=1,
@@ -9234,7 +9401,7 @@ static int dcache_body_to_rdcache(struct dcache_ent *e, uint8_t **img,
     *len = e->len;
     e->data = NULL;
     e->len = 0;
-    e->nrange = 0;
+    dcache_own_drop(e);
     DTRACE(e, "to-rdcache len=%u", *len);
     return 1;
 }
@@ -9290,15 +9457,15 @@ static int dcache_fetch_merge_base(efs_ino_t ino, uint32_t ci, uint8_t *base,
 /* One disjoint owned range can append a span. Any overlap with a committed
  * span needs a full CAS fold of the freshly fetched image: trimming a covered
  * prefix drops application overwrites in that prefix. */
-static void span_of(efs_ino_t ino, uint32_t ci, uint64_t bg, uint8_t nrange,
-                    const uint32_t *roff, const uint32_t *rlen, uint32_t len,
+static void span_of(efs_ino_t ino, uint32_t ci, uint64_t bg, const uint64_t *own,
+                    uint32_t len,
                     uint32_t *off, uint32_t *sp)
 {
     struct efs_chunk_entry ce;
     *off = 0;
     *sp = 0;
-    if (bg == EFS_CHUNK_BASE_UNCOND || nrange != 1 || !roff || !rlen ||
-        rlen[0] == 0 || (uint64_t)roff[0] + rlen[0] > len || rlen[0] >= len)
+    uint32_t a = 0, n = 0;
+    if (bg == EFS_CHUNK_BASE_UNCOND || !dcache_one_run(own, len, &a, &n) || n >= len)
         return;
     memset(&ce, 0, sizeof(ce));
     if (export_chunk_copy(ino, ci, &ce) == 0) {
@@ -9313,7 +9480,7 @@ static void span_of(efs_ino_t ino, uint32_t ci, uint64_t bg, uint8_t nrange,
          * packed base under per-file spans), since a file above the
          * threshold is never repacked (closure C3, 2026-10-21). */
         if (ci == 0 && ce.packed.segment_id &&
-            (uint64_t)roff[0] + rlen[0] > EFS_PACK_THRESHOLD)
+            (uint64_t)a + n > EFS_PACK_THRESHOLD)
             return;
         /* Our unreported local span is not committed coverage. The next
          * snapshot must still include every application byte it owns. */
@@ -9323,18 +9490,18 @@ static void span_of(efs_ino_t ino, uint32_t ci, uint64_t bg, uint8_t nrange,
             const struct efs_chunk_delta *d = &ce.deltas[i];
             if (mine_gen && d->generation == mine_gen)
                 continue;
-            if (d->len && d->off < roff[0] + rlen[0] &&
-                roff[0] < d->off + d->len)
+            if (d->len && d->off < a + n &&
+                a < d->off + d->len)
                 return;
         }
     }
-    *off = roff[0];
-    *sp = rlen[0];
+    *off = a;
+    *sp = n;
 }
 
 /* D71/K217: a re-dirtied copy of the chunk that holds the lost byte would store given-up bytes above the size. Zeroes
- * this client's bytes from that byte on and ends its ranges there; how the entry is stored stays as it was, and a whole
- * image (an unconditional store sends all of it, patched or not) stays whole. 0: nothing of this client's is left below
+ * this client's bytes from that byte on and ends its ranges there; a partial body is stored as before, a whole image
+ * stops being one (K508, below). 0: nothing of this client's is left below
  * the byte, and the entry is left clean, to be discarded. Every PUT of a cached body asks this before it copies. Caller
  * holds the slot's mutex. */
 static int dcache_cut_at_lost(struct dcache_ent *e, uint32_t s)
@@ -9344,20 +9511,41 @@ static int dcache_cut_at_lost(struct dcache_ent *e, uint32_t s)
     if (lost <= base || lost - base >= e->wend || efs_writer_state_owned(e->writer))
         return 1;
     uint32_t cut = (uint32_t)(lost - base);
-    int whole = e->base_gen == EFS_CHUNK_BASE_UNCOND || !e->nrange, own = whole;
-    if (whole)
+    int left = 0;
+    if (e->base_gen != EFS_CHUNK_BASE_UNCOND && !e->own) {
         memset(e->data + cut, 0, e->len - cut);
-    for (uint8_t i = 0; i < e->nrange; i++) {
-        uint32_t end = e->roff[i] + e->rlen[i], from = e->roff[i] > cut ? e->roff[i] : cut;
-        if (end > from) {
-            memset(e->data + from, 0, end - from);
-            e->rlen[i] -= end - from;
+        e->have_base &= e->object_gen != 0; /* K508: with no object either, the cut body is not the chunk's bytes */
+        left = 1;
+    } else if (e->base_gen == EFS_CHUNK_BASE_UNCOND) {
+        /* K508: cut, a whole image is no longer one. Stored with no condition it put zeros over what the store holds
+         * past the cut; so only [0, cut) is this mount's from here, and the rest comes from the fetched base. */
+        /* With a record and no whole write() pending, the record already says which bytes are this mount's. */
+        int all = !e->own || e->whole_seq;
+        memset(e->data + cut, 0, e->len - cut);
+        e->base_gen = 0;
+        e->have_base = 0;
+        e->whole_seq = 0;
+        if (e->own || (e->own = dcache_own_new(e->len))) {
+            if (all)
+                dcache_own_mark(e->own, 0, cut, 1), dcache_own_mark(DCACHE_OWN_SINCE(e->own), 0, cut, 1);
+        } else { /* no record says which part is this mount's: none of it is stored */
+            efs_client_lost_note(e->ino, base, base + cut);
+            wb_error_record_lost(e->ino);
         }
-        own |= e->rlen[i] != 0;
+    }
+    if (e->own) {
+        uint32_t a, n;
+        for (uint32_t pos = cut; dcache_run(e->own, e->len, pos, &a, &n); pos = a + n)
+            memset(e->data + a, 0, n);
+        dcache_own_mark(e->own, cut, e->len - cut, 0);
+        dcache_own_mark(DCACHE_OWN_SINCE(e->own), cut, e->len - cut, 0);
+        left |= dcache_run(e->own, e->len, 0, &a, &n);
     }
     e->wend = cut;
+    e->body_gen = e->body_base = 0; /* K500: bytes were zeroed under the label */
+    e->cut = 1;
     ++e->mutation;
-    if (own)
+    if (left)
         return 1;
     e->committed_object = e->object_gen;
     e->committed_seq = e->object_seq;
@@ -9368,6 +9556,42 @@ static int dcache_cut_at_lost(struct dcache_ent *e, uint32_t s)
     }
     dcache_pin_release(e);
     return 0;
+}
+
+/* K508: the cause of the stop's discard; NULL before it. From then on no failed upload is put back as unsaved. */
+static const char *g_stop_discarded;
+
+/* Caller holds the slot mutex. The whole part is given up: named, claimed no further, body dropped. Put back, a newer
+ * body was cut at the lost byte and stored as a whole image with no condition: zeros over another mount's bytes. */
+static void dcache_give_up_at_stop(struct dcache_ent *e, const char *cause)
+{
+    uint64_t base = (uint64_t)e->ci * data_chunk_size();
+    uint32_t wend = e->wend ? e->wend : e->len, stored = e->stored_end < e->wend ? e->stored_end : e->wend;
+    if (!e->stop_told) { /* once per part, though several uploads of it may fail */
+        e->stop_told = 1;
+        fprintf(stderr, "force-discard ino=%llu ci=%u off=0 len=%u cause=%s\n", (unsigned long long)e->ino, e->ci, wend,
+                cause);
+        if (e->wend) /* K201: no later REPORT claims past what is given up here */
+            efs_client_lost_note(e->ino, base + (e->object_gen ? stored : 0), base + e->wend);
+    }
+    if (e->data && !efs_writer_state_owned(e->writer)) {
+        dcache_own_drop(e);
+        efs_buf_free(e->data, e->len);
+        e->data = NULL;
+        e->len = 0;
+        e->have_base = 0;
+    }
+}
+
+static int dcache_stop_refuses(struct dcache_ent *e)
+{
+    const char *cause = __atomic_load_n(&g_stop_discarded, __ATOMIC_ACQUIRE);
+    if (!cause)
+        return 0;
+    DTRACE(e, "stop-refused");
+    if (e->data || e->wend) /* a body evicted meanwhile still has unsaved bytes to name */
+        dcache_give_up_at_stop(e, cause);
+    return 1;
 }
 
 /* W3: steal one dirty (ino,ci) so the PUT can run on the write pipeline
@@ -9386,8 +9610,7 @@ static int dcache_steal_dirty_budgeted(efs_ino_t ino, uint32_t ci, uint8_t **cop
     pthread_mutex_t *mu = dcache_mu(s);
     struct dcache_ent *e;
     uint8_t *copy;
-    uint32_t len, roff[DCACHE_NR], rlen[DCACHE_NR];
-    uint8_t nrange = 0;
+    uint32_t len;
     int have_base;
     uint64_t bg;
 
@@ -9424,11 +9647,12 @@ static int dcache_steal_dirty_budgeted(efs_ino_t ino, uint32_t ci, uint8_t **cop
     }
     len = e->len;
     have_base = e->have_base;
-    nrange = e->nrange;
     bg = e->base_gen;
-    if (nrange) {
-        memcpy(roff, e->roff, (size_t)nrange * sizeof(uint32_t));
-        memcpy(rlen, e->rlen, (size_t)nrange * sizeof(uint32_t));
+    uint64_t own_copy[DCACHE_OWN_WORDS];
+    const uint64_t *own = NULL;
+    if (e->own) {
+        memcpy(own_copy, e->own, sizeof(own_copy));
+        own = own_copy;
     }
     *seq_out = dcache_seq_next(e);
     *end_out = e->wend;
@@ -9463,15 +9687,15 @@ static int dcache_steal_dirty_budgeted(efs_ino_t ino, uint32_t ci, uint8_t **cop
     int merged = 0;
     if (bg != EFS_CHUNK_BASE_UNCOND) {
         merged = 1;
-        int covered = nrange == 1 && !roff[0] && rlen[0] == len; /* K274 */
+        uint32_t a, n;
+        int covered = dcache_one_run(own, len, &a, &n) && !a && n == len; /* K274 */
         uint8_t *base = covered ? NULL : efs_buf_alloc_result(len, &alloc_rc);
-        uint8_t i;
 
         if (!covered && !base) {
             efs_buf_free(copy, len);
             pthread_mutex_lock(mu);
             e = dcache_find(s, ino, ci);
-            if (e && e->ino == ino && e->ci == ci && e->data && !e->dirty) {
+            if (e && e->ino == ino && e->ci == ci && !e->dirty && !dcache_stop_refuses(e) && e->data) {
                 dcache_set_dirty(e, s);
                 dcache_note_dirty_bytes((int64_t)len);
             }
@@ -9493,7 +9717,7 @@ static int dcache_steal_dirty_budgeted(efs_ino_t ino, uint32_t ci, uint8_t **cop
             efs_buf_free(copy, len);
             pthread_mutex_lock(mu);
             e = dcache_find(s, ino, ci);
-            if (e && e->ino == ino && e->ci == ci && e->data && !e->dirty) {
+            if (e && e->ino == ino && e->ci == ci && !e->dirty && !dcache_stop_refuses(e) && e->data) {
                 dcache_set_dirty(e, s);
                 dcache_note_dirty_bytes((int64_t)len);
             }
@@ -9505,10 +9729,7 @@ static int dcache_steal_dirty_budgeted(efs_ino_t ino, uint32_t ci, uint8_t **cop
             return fetch_rc;
         }
         if (base) {
-            for (i = 0; i < nrange; i++) {
-                if (roff[i] + rlen[i] <= len)
-                    memcpy(base + roff[i], copy + roff[i], rlen[i]);
-            }
+            dcache_overlay_own(base, copy, own, len);
             memcpy(copy, base, len);
             efs_buf_free(base, len);
         }
@@ -9541,14 +9762,14 @@ static int dcache_steal_dirty_budgeted(efs_ino_t ino, uint32_t ci, uint8_t **cop
     *bg_out = bg;
     /* D1: a sub-range is a span even with have_base. A full overwrite
      * (span_of returns 0, or dcache_full_overwrite) replaces the chain. */
-    if (!dcache_full_overwrite(have_base, bg, nrange) && doff && dlen)
-        span_of(ino, ci, bg, nrange, roff, rlen, len, doff, dlen);
+    if (!dcache_full_overwrite(have_base, bg, own) && doff && dlen)
+        span_of(ino, ci, bg, own, len, doff, dlen);
 #if EFS_FAULTS
     int held = u1_fault_hold("detached", ino, ci);
     if (held != EFS_OK) {
         pthread_mutex_lock(mu);
         e = dcache_find(s, ino, ci);
-        if (e && e->data && !e->dirty) {
+        if (e && !e->dirty && !dcache_stop_refuses(e) && e->data) {
             dcache_set_dirty(e, s);
             dcache_note_dirty_bytes((int64_t)len);
         }
@@ -9602,7 +9823,7 @@ static int dcache_flush_keep(efs_ino_t ino, uint32_t ci, uint8_t *copy,
             pthread_mutex_unlock(mu);
             return 1;
         }
-        if (e && e->ino == ino && e->ci == ci && e->data && !e->dirty) {
+        if (e && e->ino == ino && e->ci == ci && !e->dirty && !dcache_stop_refuses(e) && e->data) {
             dcache_set_dirty(e, s);
             dcache_note_dirty_bytes((int64_t)len);
             DTRACE(e, "keep-putfail");
@@ -9866,14 +10087,22 @@ static int flush_pipe_add(struct flush_pipe *p, efs_ino_t ino, uint32_t ci,
  * entries whose dirty bit survived the PUT snapshot. No I/O under locks. */
 static void dcache_log_discard(const struct dcache_ent *e, const char *cause)
 {
-    uint32_t ranges = e->nrange ? e->nrange : 1;
-    for (uint32_t k = 0; k < ranges; ++k) {
-        uint32_t off = e->nrange ? e->roff[k] : e->object_delta_off;
-        uint32_t len = e->nrange ? e->rlen[k] :
-            e->object_delta_len ? e->object_delta_len : data_chunk_size();
-        fprintf(stderr, "force-discard ino=%llu ci=%u off=%u len=%u cause=%s\n",
-                (unsigned long long)e->ino, e->ci, off, len, cause);
-    }
+    uint32_t off = e->object_delta_off;
+    uint32_t len = e->object_delta_len ? e->object_delta_len : data_chunk_size();
+    uint32_t pos = 0, k = 0;
+    int own = dcache_run(e->own, e->len, 0, &off, &len);
+    do { /* 32 lines at most: the log stays bounded, and the last one says how many ranges it leaves out */
+        uint32_t more = 0;
+        char rest[32] = "";
+        if (own && k == 31)
+            for (uint32_t p = off + len, a, n; dcache_run(e->own, e->len, p, &a, &n); p = a + n)
+                more++;
+        if (more)
+            snprintf(rest, sizeof(rest), " and %u more", more);
+        fprintf(stderr, "force-discard ino=%llu ci=%u off=%u len=%u cause=%s%s\n",
+                (unsigned long long)e->ino, e->ci, off, len, cause, rest);
+        pos = off + len;
+    } while (own && ++k < 32 && dcache_run(e->own, e->len, pos, &off, &len));
 }
 
 uint64_t efs_dcache_pending_records(const char *discard_cause)
@@ -9934,16 +10163,16 @@ static int dcache_flush_slot_inner_budgeted(uint32_t s, efs_ino_t only_ino, int 
         uint32_t len = e->len;
         int have_base = e->have_base;
         uint64_t slot_bg = e->base_gen;
-        uint8_t nrange = e->nrange;
-        uint32_t roff[DCACHE_NR], rlen[DCACHE_NR];
         uint32_t doff = 0, dlen = 0;
-        if (nrange) {
-            memcpy(roff, e->roff, (size_t)nrange * sizeof(uint32_t));
-            memcpy(rlen, e->rlen, (size_t)nrange * sizeof(uint32_t));
+        uint64_t own_copy[DCACHE_OWN_WORDS];
+        const uint64_t *own = NULL;
+        if (e->own) {
+            memcpy(own_copy, e->own, sizeof(own_copy));
+            own = own_copy;
         }
         uint64_t seq = dcache_seq_next(e);
         uint32_t send = e->wend;
-        int full = dcache_full_overwrite(have_base, slot_bg, nrange);
+        int full = dcache_full_overwrite(have_base, slot_bg, own);
         uint8_t *copy;
         copy = efs_buf_alloc(len > EFS_CHUNK_SIZE / 2 ? len : EFS_CHUNK_SIZE);
         if (!copy) {
@@ -9970,14 +10199,15 @@ static int dcache_flush_slot_inner_budgeted(uint32_t s, efs_ino_t only_ino, int 
 
         memset(&merge_obs, 0, sizeof(merge_obs));
         if (slot_bg != EFS_CHUNK_BASE_UNCOND) {
-            int covered = nrange == 1 && !roff[0] && rlen[0] == len; /* K274 */
+            uint32_t a, n;
+            int covered = dcache_one_run(own, len, &a, &n) && !a && n == len; /* K274 */
             uint8_t *base = covered ? NULL : efs_buf_alloc(len);
             if (!covered && !base) {
                 efs_buf_free(copy, len);
                 pthread_mutex_lock(io);
                 pthread_mutex_lock(mu);
                 e = dcache_find(s, ino, ci);
-                if (e && !e->dirty) {
+                if (e && !e->dirty && !dcache_stop_refuses(e)) {
                     dcache_set_dirty(e, s);
                     dcache_note_dirty_bytes((int64_t)len);
                 }
@@ -10004,7 +10234,7 @@ static int dcache_flush_slot_inner_budgeted(uint32_t s, efs_ino_t only_ino, int 
                     continue;
                 }
                 e = dcache_find(s, ino, ci);
-                if (e && !e->dirty) {
+                if (e && !e->dirty && !dcache_stop_refuses(e)) {
                     dcache_set_dirty(e, s);
                     dcache_note_dirty_bytes((int64_t)len);
                 }
@@ -10017,10 +10247,7 @@ static int dcache_flush_slot_inner_budgeted(uint32_t s, efs_ino_t only_ino, int 
                 return rrc;
             }
             if (base) {
-                for (uint8_t i = 0; i < nrange; i++) {
-                    if (roff[i] + rlen[i] <= len)
-                        memcpy(base + roff[i], copy + roff[i], rlen[i]);
-                }
+                dcache_overlay_own(base, copy, own, len);
                 memcpy(copy, base, len);
                 efs_buf_free(base, len);
             }
@@ -10034,7 +10261,7 @@ static int dcache_flush_slot_inner_budgeted(uint32_t s, efs_ino_t only_ino, int 
         if (full)
             doff = dlen = 0;
         else
-            span_of(ino, ci, slot_bg, nrange, roff, rlen, len, &doff, &dlen);
+            span_of(ino, ci, slot_bg, own, len, &doff, &dlen);
 #if EFS_FAULTS
         t_slot_put = 1;
 #endif
@@ -10122,25 +10349,28 @@ static int dcache_flush_slot_inner_budgeted(uint32_t s, efs_ino_t only_ino, int 
                 rc = prc;
             if (full) {
                 struct dcache_ent *back = dcache_find_meta(s, ino, ci);
-                if (back && !back->data) {
+                if (!back || dcache_stop_refuses(back)) {
+                    /* K508 */
+                } else if (!back->data) {
                     back->data = copy;
                     back->len = len;
                     dcache_set_dirty(back, s);
                     back->have_base = 1;
-                    back->nrange = 0;
-                    back->base_gen = EFS_CHUNK_BASE_UNCOND;
+                    dcache_own_drop(back);
+                    back->base_gen = EFS_CHUNK_BASE_UNCOND; /* UNCOND-OK: the failed whole-chunk snapshot */
                     back->whole_seq = dcache_seq_now() + 1;
                     dcache_pin_add(back);
                     dcache_note_dirty_bytes((int64_t)len);
                     copy = NULL;
-                } else if (back && back->data && !back->dirty) {
+                } else if (!back->dirty) {
                     /* The full snapshot keeps its body; a refused PUT must
                      * still make it retryable. Never replace bytes a
                      * concurrent writer may own. */
                     dcache_set_dirty(back, s);
                     dcache_note_dirty_bytes((int64_t)back->len);
                 }
-            } else if (e->ino == ino && e->ci == ci && e->data && !e->dirty) {
+            } else if (e->ino == ino && e->ci == ci && !e->dirty && !dcache_stop_refuses(e) &&
+                       e->data) {
                 /* PUT failed: this slot is the only copy. Keep it dirty. */
                 dcache_set_dirty(e, s);
                 dcache_note_dirty_bytes((int64_t)len);
@@ -10644,6 +10874,7 @@ int efs_dcache_drain_pending(void)
 void efs_dcache_discard_dirty(const char *cause)
 {
     dcache_ensure();
+    __atomic_store_n(&g_stop_discarded, cause, __ATOMIC_RELEASE);
     for (uint32_t s = 0; s < DCACHE_SLOTS; ++s) {
         for (;;) { /* one entry per hold of the unit lock, which comes before the slot's: no REPORT shapes in between */
             struct dcache_ent *e;
@@ -10658,16 +10889,12 @@ void efs_dcache_discard_dirty(const char *cause)
             }
             efs_ino_t ino = e->ino;
             uint32_t ci = e->ci;
-            uint64_t at = 0, base = (uint64_t)ci * data_chunk_size(), end = e->wend ? base + e->wend : 0;
-            dcache_log_discard(e, cause);
-            if (e->wend) { /* K201: no later REPORT claims past what is given up here */
-                uint32_t stored = e->stored_end < e->wend ? e->stored_end : e->wend;
-                efs_client_lost_note(ino, base + (e->object_gen ? stored : 0), end);
-            }
+            uint64_t at = 0, end = e->wend ? (uint64_t)ci * data_chunk_size() + e->wend : 0;
             dcache_note_dirty_bytes(-(int64_t)e->len);
             dcache_dirty_unlink(e, s);
             e->dirty = 0;
             dcache_pin_release(e);
+            dcache_give_up_at_stop(e, cause);
             pthread_mutex_unlock(dcache_mu(s));
             if (unit_kill(ino, ci, &at, &end) && end) /* and a unit goes from its first byte */
                 efs_client_lost_note(ino, at, end);
@@ -10722,8 +10949,7 @@ static int dcache_object_of(efs_ino_t ino, uint32_t ci, struct efs_chunk_rec *re
         if (seq) *seq = e->object_seq;
         rec->delta_off = e->object_delta_off;
         rec->delta_len = e->object_delta_len;
-        if (e->object_delta_len)
-            rec->base_gen = e->object_span_base_gen;
+        rec->base_gen = e->object_span_base_gen; /* K500: as putid_fill() */
         rec->delta_base_n = e->object_delta_base_n;
         rec->delta_base_seq = e->object_delta_base_seq;
         rec->publish_epoch = e->object_publish_epoch;
@@ -11619,6 +11845,7 @@ struct efs_append_stage {
     struct unit_ino *unit;
     uint8_t **body;
     struct dcache_ent **node;
+    uint64_t **own; /* K474: taken before the reservation, as the bodies are */
 };
 
 void efs_client_append_stage_leave(struct efs_append_stage *p)
@@ -11650,8 +11877,9 @@ void efs_client_append_stage_free(struct efs_append_stage *p)
     for (uint32_t i = 0; i < p->count; ++i) {
         if (p->body && p->body[i]) efs_buf_free(p->body[i], p->cs);
         if (p->node && p->node[i]) efs_buf_metadata_free(p->node[i], sizeof(*p->node[i]));
+        if (p->own && p->own[i]) efs_buf_record_free(p->own[i], DCACHE_OWN_BYTES);
     }
-    free(p->body); free(p->node); free(p);
+    free(p->body); free(p->node); free(p->own); free(p);
 }
 
 int efs_client_append_stage_alloc(efs_ino_t ino, size_t size, struct efs_append_stage **out)
@@ -11667,11 +11895,13 @@ int efs_client_append_stage_alloc(efs_ino_t ino, size_t size, struct efs_append_
     p->count = (uint32_t)((size + cs - 1) / cs) + 1;
     p->body = calloc(p->count, sizeof(*p->body));
     p->node = calloc(p->count, sizeof(*p->node));
-    if (!p->body || !p->node) goto nomem;
+    p->own = calloc(p->count, sizeof(*p->own));
+    if (!p->body || !p->node || !p->own) goto nomem;
     for (uint32_t i = 0; i < p->count; ++i) {
         p->body[i] = efs_buf_alloc(cs);
         p->node[i] = efs_buf_metadata_alloc(sizeof(*p->node[i]));
-        if (!p->body[i] || !p->node[i]) goto nomem;
+        p->own[i] = dcache_own_new(cs);
+        if (!p->body[i] || !p->node[i] || !p->own[i]) goto nomem;
         memset(p->body[i], 0, cs);
         memset(p->node[i], 0, sizeof(*p->node[i]));
     }
@@ -11743,8 +11973,7 @@ int efs_client_append_stage_enter(struct efs_append_stage *p)
                 bits &= bits - 1;
                 for (struct dcache_ent *e = &g_dcache.e[s]; e; e = e->next) {
                     if (e->ino == p->ino && (efs_writer_state_owned(e->writer) ||
-                        (e->data && e->len != p->cs) || (e->unreserved && e->wend) ||
-                        (!e->have_base && e->nrange >= DCACHE_NR))) {
+                        (e->data && e->len != p->cs) || (e->unreserved && e->wend))) {
                         conflict = 1; break;
                     }
                 }
@@ -11826,13 +12055,14 @@ void efs_client_append_stage_commit(struct efs_append_stage *p, uint64_t offset,
             if (dcache_take(e, p->ino, ci, p->body[i], p->cs) != EFS_OK) abort();
             p->body[i] = NULL;
             /* Never claim zeros outside our range are a published base. */
-            struct dcache_init in = {0, 0, 0, off, n, 0};
+            struct dcache_init in = {0, 0, 0, off, n, 0, &p->own[i]};
             dcache_apply_init(e, &in);
         } else {
             if (!e->dirty) {
                 dcache_set_dirty(e, s); dcache_pin_add(e);
                 dcache_note_dirty_bytes((int64_t)e->len);
             }
+            dcache_own_give(e, &p->own[i]);
             dcache_add_range(e, off, n);
         }
         memcpy(e->data + off, src, n);
@@ -11877,14 +12107,10 @@ void efs_client_append_stage_commit(struct efs_append_stage *p, uint64_t offset,
  * overwrite semantics are independent of the committed gen). Returns 1
  * when the slot still holds that object.
  *
- * The base advances even when the slot's object is already a NEWER one of
- * ours (two closes of one file overlapped: A's PUT was reported and
- * committed while B's PUT — a superset image, later snap_seq — was still
- * in flight). B's publish must CAS on the committed gen A; leaving the
- * base at the pre-A gen made B STALE by construction, and a close-kicked
- * report gives up after two STALE rounds, so B's bytes stayed unpublished
- * until some later close of the SAME file — which never came for the last
- * appends of concurrent_appends (cold read: tail NUL, warm read: fine). */
+ * The entry's base advances even when the slot's object is already a NEWER
+ * one of ours (two closes of one file overlapped). It is the base of the NEXT
+ * PUT only: a record carries the base its own object was built on (K500), so
+ * an object PUT before the older one's answer is refused once and replayed. */
 static int dcache_note_committed(efs_ino_t ino, uint32_t ci, uint64_t gen,
                                   uint64_t object_gen, uint64_t object_seq)
 {
@@ -11896,6 +12122,8 @@ static int dcache_note_committed(efs_ino_t ino, uint32_t ci, uint64_t gen,
 
     if (!ino)
         return 0;
+    /* K485: before the body can go. With or without an entry here: the row is what a read uses next. */
+    efs_client_row_committed(ino, ci);
     dcache_ensure();
     s = dcache_slot(ino, ci);
     pthread_mutex_lock(dcache_mu(s));
@@ -11923,6 +12151,8 @@ static int dcache_note_committed(efs_ino_t ino, uint32_t ci, uint64_t gen,
             e->committed_object = object_gen;
             e->committed_seq = object_seq;
         }
+        /* K501: the answered object holds what was written before its snapshot: only the later bytes stay own. */
+        int answered = hit || (object_gen && e->unheard == object_gen);
         /* K225: an accepted image at or after the unheard one rests on it, so it needs no verdict of its own. */
         if (e->unheard && (object_gen == e->unheard ||
                            (gen && gen == object_gen && object_seq >= e->unheard_seq)))
@@ -11931,6 +12161,8 @@ static int dcache_note_committed(efs_ino_t ino, uint32_t ci, uint64_t gen,
         int whole_ended = e->whole_seq && object_seq >= e->whole_seq;
         if (whole_ended)
             e->whole_seq = 0;
+        if (answered && e->own && !e->whole_seq)
+            memcpy(e->own, DCACHE_OWN_SINCE(e->own), 8 * DCACHE_OWN_WORDS);
         /* This object's ranges are committed. A later pwrite must record
          * only its own bytes: keeping the previous span made a STALE
          * replay paint the old image over a peer's exclusive range
@@ -11952,7 +12184,7 @@ static int dcache_note_committed(efs_ino_t ino, uint32_t ci, uint64_t gen,
         }
         if (owns_body) {
             returned = e->data != NULL; /* freed below, or reclaimable in the rdcache */
-            e->nrange = 0;
+            dcache_own_drop(e);
             e->wend = e->stored_end = 0;
             e->unreserved = 0;
             dcache_pin_release(e);
@@ -11984,7 +12216,7 @@ static int dcache_note_committed(efs_ino_t ino, uint32_t ci, uint64_t gen,
     return hit;
 }
 
-/* The record as it is about to be sent, its base still the entry's. K225: of an UNCOND entry only the first object of a
+/* The record as it is about to be sent, its base the one its PUT was given. K225: of an UNCOND entry only the first object of a
  * whole write() goes UNCOND. A later image is a compare-and-swap on an object of this client, learned of or not, and
  * claims no span: if that object was never stored, or another mount stored anything since, the STALE answer replays. A
  * replay's object goes on the base it was built on, with the spans it read. One REPORT of a file at a time: an answer,
@@ -11996,11 +12228,11 @@ static void dcache_cycle_sent(struct efs_chunk_rec *r, uint64_t seq)
     struct dcache_ent *e = dcache_find_meta(s, r->ino, r->chunk_index);
     if (e && seq && e->pending_seq == seq && e->object_seq == seq)
         e->pending_sent = 1;
-    if (e && seq && !r->delta_len && e->base_gen == EFS_CHUNK_BASE_UNCOND &&
+    if (e && seq && !r->delta_len && (e->base_gen == EFS_CHUNK_BASE_UNCOND || r->base_gen == EFS_CHUNK_BASE_UNCOND) &&
         (e->whole_seq ? seq >= e->whole_seq : e->sent_whole != 0)) {
         if (!e->unheard)
             e->unheard = r->chunk_generation, e->unheard_seq = seq, e->unheard_put = r->put_seq;
-        uint64_t on = e->object_gen == r->chunk_generation ? e->object_span_base_gen : EFS_CHUNK_BASE_UNCOND;
+        uint64_t on = r->base_gen; /* what this object was built on: its PUT's (K500) */
         if (on == EFS_CHUNK_BASE_UNCOND && e->sent_whole && e->sent_whole != r->chunk_generation) {
             r->base_gen = e->sent_whole;
             r->delta_base_n = 0, r->delta_base_seq = 0;
@@ -12319,17 +12551,23 @@ static int report_drop_chunk(efs_ino_t ino, uint32_t ci, int dead, uint32_t *chu
             wb_error_record_resolve(ino);
         }
     }
+    int stays = (past && held) || (!past && (!had || held || busy));
+    int extra = 0;
+    if (!stays) {
+        if (wend && settled) /* the given-up copy itself */
+            wb_error_record_dropped(ino);
+        else if (wend) /* told before they go: no fsync() in between answers success */
+            wb_error_record_lost(ino);
+        if (had) /* K491: in the hold that judged it, or a write() in between is dropped with it */
+            extra = dcache_drop_held(ino, ci, 0);
+    }
     pthread_mutex_unlock(dcache_mu(s));
     if (past && held)
         return 0;
-    if (!past && (!had || held || busy))
+    if (stays)
         return !(held || busy); /* bytes below the lost one wait for their own REPORT */
-    if (wend && settled) /* the given-up copy itself */
-        wb_error_record_dropped(ino);
-    else if (wend) /* told before they go: no fsync() in between answers success */
-        wb_error_record_lost(ino);
-    if (had)
-        dcache_drop_locked(ino, ci, 0);
+    if (extra)
+        dcache_uncount_extra(ino);
     putid_drop(ino, ci, 0);
     export_forget_unreported(ino, ci);
     dcache_forget_images(ino, ci);
@@ -12363,11 +12601,14 @@ static int shared_take_back_chunk(efs_ino_t ino, uint32_t ci)
         e->stalled = 0;
         wb_error_record_resolve(ino);
     }
+    int extra = 0;
+    if (e && !held) /* K491: in the hold that cleared the mark; the next write() is let in once it is */
+        extra = dcache_drop_held(ino, ci, 0);
     pthread_mutex_unlock(dcache_mu(s));
     if (held)
         return 0;
-    if (e)
-        dcache_drop_locked(ino, ci, 0);
+    if (extra)
+        dcache_uncount_extra(ino);
     putid_drop(ino, ci, 0);
     export_forget_unreported(ino, ci);
     dcache_forget_images(ino, ci);
@@ -12536,6 +12777,20 @@ static void report_lost_ends(efs_ino_t only_ino, const struct dirty_snap *ds)
                 report_lost_end(ds->held_keys[i]);
 }
 
+/* K485: a replay's snapshot number names OLDER bytes. When it stores nothing under it, put `before` back: left
+ * raised, snap_seq says newer bytes of the chunk are still out, so read() serves a given-up image and
+ * dcache_identity_abandon() notes no lost byte (K511). Only while the number is still the replay's and no object
+ * carries it. A write() since changes nothing: it set dirty, which every reader of the number tests first. */
+static void replay_seq_undo(efs_ino_t ino, uint32_t ci, uint64_t taken, uint64_t before)
+{
+    uint32_t s = dcache_slot(ino, ci);
+    pthread_mutex_lock(dcache_mu(s));
+    struct dcache_ent *e = dcache_find_meta(s, ino, ci);
+    if (e && e->snap_seq == taken && e->object_seq != taken)
+        e->snap_seq = before;
+    pthread_mutex_unlock(dcache_mu(s));
+}
+
 /* K38: STALE replay of a chunk whose dcache body is gone. Its putid can
  * still name a span PUT whose CAS base the host has moved past. Returning
  * OK without a change rebuilt that record unchanged every round, and its
@@ -12628,9 +12883,11 @@ static int replay_span_without_body(efs_ino_t ino, uint32_t ci, int absent)
     }
     seq = p.seq;
     uint32_t end = 0;
+    uint64_t before = 0;
     pthread_mutex_lock(dcache_mu(s));
     e = dcache_find_meta(s, ino, ci);
     if (e) {
+        before = e->snap_seq;
         seq = dcache_seq_next(e);
         end = e->stored_end; /* a replay rebuilds older bytes: it stores nothing new */
     }
@@ -12643,6 +12900,8 @@ static int replay_span_without_body(efs_ino_t ino, uint32_t ci, int absent)
                 (unsigned long long)seq);
     rc = dcache_put_now(ino, ci, img, len, committed, seq, end, p.delta_off, p.delta_len,
                         have_obs ? &obs : NULL);
+    if (rc != EFS_OK)
+        replay_seq_undo(ino, ci, seq, before);
     efs_buf_free(img, len);
     return rc;
 }
@@ -12650,10 +12909,10 @@ static int replay_span_without_body(efs_ino_t ino, uint32_t ci, int absent)
 /* K225: the verdict of the entry's unheard image (the host rejects it first if it is still admitted, and a ticket
  * rejected stays readable). *stored 1: it was published, and is noted as committed; *left: the entry still lists
  * ranges after that. *stored 0: it never will be. Any error is no verdict: the caller stores nothing and the REPORT
- * returns it. The caller's snapshot (`taken`, over `before`, of `mutation`) is undone for the commit when nothing
- * was written since: it would else keep the committed bytes as this client's. */
+ * returns it. The caller's snapshot (`taken`, over `before`) is undone for the commit: it would else keep the committed
+ * bytes as this client's. */
 static int replay_unheard(efs_ino_t ino, uint32_t ci, uint64_t object, uint64_t seq, uint64_t put_seq,
-                          uint64_t taken, uint64_t before, uint64_t mutation, int *stored, int *left)
+                          uint64_t taken, uint64_t before, int *stored, int *left)
 {
     int v;
     BASE_STEP(v, efs_client_put_verdict(ino, ci, object, put_seq));
@@ -12663,17 +12922,13 @@ static int replay_unheard(efs_ino_t ino, uint32_t ci, uint64_t object, uint64_t 
     uint32_t s = dcache_slot(ino, ci);
     struct dcache_ent *e;
     if (v) {
-        pthread_mutex_lock(dcache_mu(s));
-        e = dcache_find_meta(s, ino, ci);
-        if (e && e->snap_seq == taken && e->mutation == mutation)
-            e->snap_seq = before;
-        pthread_mutex_unlock(dcache_mu(s));
+        replay_seq_undo(ino, ci, taken, before);
         (void)dcache_note_committed(ino, ci, object, object, seq);
         putid_drop_snapshot(ino, ci, object, seq);
     }
     pthread_mutex_lock(dcache_mu(s));
     e = dcache_find_meta(s, ino, ci);
-    *left = e && e->nrange;
+    *left = e && e->own;
     if (!v && e && e->unheard == object)
         e->unheard = 0; /* the replayed image is the next to be waited for */
     pthread_mutex_unlock(dcache_mu(s));
@@ -12695,8 +12950,7 @@ static int replay_busy_step(efs_ino_t ino, uint32_t ci, const char *step, int rc
  * bytes: base + ranges for a partial write, the full image otherwise. */
 static int dcache_replay_stale_ex_budgeted(efs_ino_t ino, uint32_t ci, int absent)
 {
-    uint32_t s, len, roff[DCACHE_NR], rlen[DCACHE_NR];
-    uint8_t nrange = 0;
+    uint32_t s, len;
     uint64_t bg, committed, seq, mutation;
     uint8_t *copy = NULL, *base = NULL;
     struct dcache_ent *e;
@@ -12733,17 +12987,19 @@ static int dcache_replay_stale_ex_budgeted(efs_ino_t ino, uint32_t ci, int absen
     }
     bg = e->base_gen;
     len = e->len;
-    nrange = e->nrange;
     have_base = e->have_base;
     int whole = e->whole_seq != 0;
     uint64_t unheard = e->unheard, unheard_seq = e->unheard_seq, unheard_put = e->unheard_put;
     object_gen = e->object_gen;
+    const uint64_t body_gen = e->body_gen;
     span_off = e->object_delta_off;
     span_len = e->object_delta_len;
-    if (nrange)
-        memcpy(roff, e->roff, (size_t)nrange * sizeof(uint32_t));
-    if (nrange)
-        memcpy(rlen, e->rlen, (size_t)nrange * sizeof(uint32_t));
+    uint64_t own_copy[DCACHE_OWN_WORDS];
+    const uint64_t *own = NULL;
+    if (e->own) {
+        memcpy(own_copy, e->own, sizeof(own_copy));
+        own = own_copy;
+    }
     int alloc_rc;
     copy = efs_buf_alloc_result(len, &alloc_rc);
     if (!copy) {
@@ -12769,6 +13025,7 @@ static int dcache_replay_stale_ex_budgeted(efs_ino_t ino, uint32_t ci, int absen
     base = efs_buf_alloc_result(len, &alloc_rc);
     if (!base) {
         efs_buf_free(copy, len);
+        replay_seq_undo(ino, ci, seq, before);
         pthread_mutex_unlock(io);
         return replay_busy_step(ino, ci, "alloc", alloc_rc);
     }
@@ -12795,9 +13052,9 @@ static int dcache_replay_stale_ex_budgeted(efs_ino_t ino, uint32_t ci, int absen
         }
     }
     if (dcache_trace_on())
-        fprintf(stderr, "dcache ino=%llu ci=%u replay committed=%llx fetch_rc=%d nrange=%u absent=%d\n",
+        fprintf(stderr, "dcache ino=%llu ci=%u replay committed=%llx fetch_rc=%d own=%d absent=%d\n",
                 (unsigned long long)ino, ci, (unsigned long long)committed, rc,
-                nrange, absent);
+                own != NULL, absent);
     if (rc != EFS_OK) {
         /* A zero-checksum stub returns OK above. This is a span object
          * we could not read. Zero-filling and publishing that image
@@ -12805,16 +13062,18 @@ static int dcache_replay_stale_ex_budgeted(efs_ino_t ino, uint32_t ci, int absen
          * NUL records). Leave the chain in place. */
         efs_buf_free(base, len);
         efs_buf_free(copy, len);
+        replay_seq_undo(ino, ci, seq, before);
         pthread_mutex_unlock(io);
         return replay_busy_step(ino, ci, "fetch", rc);
     }
     if (unheard) {
         /* K225: a whole body is stored only once the image sent before it is known not to have been. */
         int stored = 0, left = 0;
-        rc = replay_unheard(ino, ci, unheard, unheard_seq, unheard_put, seq, before, mutation, &stored, &left);
-        if (rc != EFS_OK || (stored && (!nrange || !left))) { /* no verdict, or nothing of ours is left to store */
+        rc = replay_unheard(ino, ci, unheard, unheard_seq, unheard_put, seq, before, &stored, &left);
+        if (rc != EFS_OK || (stored && (!own || !left))) { /* no verdict, or nothing of ours is left to store */
             efs_buf_free(base, len);
             efs_buf_free(copy, len);
+            replay_seq_undo(ino, ci, seq, before);
             pthread_mutex_unlock(io);
             return replay_busy_step(ino, ci, "verdict", rc);
         }
@@ -12840,12 +13099,8 @@ static int dcache_replay_stale_ex_budgeted(efs_ino_t ino, uint32_t ci, int absen
          * the ranges of a partial write or the span.
          * CAS on the empty row (not UNCOND): a peer span that lands
          * first STALEs us into a normal round instead of being erased. */
-        if (nrange) {
-            uint8_t i;
-
-            for (i = 0; i < nrange; i++)
-                if (roff[i] + rlen[i] <= len)
-                    memcpy(base + roff[i], copy + roff[i], rlen[i]);
+        if (own) {
+            dcache_overlay_own(base, copy, own, len);
         } else if (span_len && (uint64_t)span_off + span_len <= len) {
             memcpy(base + span_off, copy + span_off, span_len);
         } else {
@@ -12853,31 +13108,38 @@ static int dcache_replay_stale_ex_budgeted(efs_ino_t ino, uint32_t ci, int absen
         }
         bg = 0;
     } else if (have_base && object_gen && committed == object_gen &&
+               (!own || body_gen == object_gen) && /* K500: a body cut or not installed since is merged, not copied */
                !chunk_obs_has_live_spans(&obs) && !chunk_obs_masked(&obs)) {
         memcpy(base, copy, len);
         bg = committed;
-    } else if (!nrange) {
-        /* A span publish clears nrange once it commits. The bytes
+    } else if (!own) {
+        /* A span publish drops the record once it commits. The bytes
          * outside that span are not this client's; copying the whole
          * image deletes a peer's exclusive range. A full-chunk image
          * (span_len == 0) is still a full overwrite. */
         if (span_len && (uint64_t)span_off + span_len <= len) {
             memcpy(base + span_off, copy + span_off, span_len);
             bg = committed;
+        } else if (!have_base) {
+            /* K474: no record and no base: the body is not the whole chunk's bytes. Never stored; the entry is kept,
+             * and the round ends EIO for the REPORT's caller (fsync(), close()). No path is known that gets here. */
+            fprintf(stderr, "replay ino=%llu ci=%u: a body with no record and no base is not stored\n",
+                    (unsigned long long)ino, ci);
+            efs_buf_free(base, len);
+            efs_buf_free(copy, len);
+            replay_seq_undo(ino, ci, seq, before);
+            pthread_mutex_unlock(io);
+            return EFS_ERR_IO;
         } else if (!(have_base && object_gen &&
                      (committed != object_gen ||
                       chunk_obs_has_live_spans(&obs)))) {
             memcpy(base, copy, len);
-            bg = EFS_CHUNK_BASE_UNCOND;
+            bg = EFS_CHUNK_BASE_UNCOND; /* UNCOND-OK: have_base and no record: the whole chunk */
         } else {
             bg = committed;
         }
     } else {
-        uint8_t i;
-        for (i = 0; i < nrange; i++) {
-            if (roff[i] + rlen[i] <= len)
-                memcpy(base + roff[i], copy + roff[i], rlen[i]);
-        }
+        dcache_overlay_own(base, copy, own, len);
         bg = committed;
     }
     rc = dcache_put_now(ino, ci, base, len, bg, seq, end, 0, 0,
@@ -12903,6 +13165,8 @@ static int dcache_replay_stale_ex_budgeted(efs_ino_t ino, uint32_t ci, int absen
         }
     }
     pthread_mutex_unlock(dcache_mu(s));
+    if (rc != EFS_OK)
+        replay_seq_undo(ino, ci, seq, before);
     efs_buf_free(base, len);
     efs_buf_free(copy, len);
     pthread_mutex_unlock(io);
@@ -13101,7 +13365,7 @@ static void *dcache_reclaim_main(void *arg)
                             continue;
                         is_full = dcache_full_overwrite(e->have_base,
                                                         e->base_gen,
-                                                        e->nrange);
+                                                        e->own);
                         if (!is_full && dirty <= g_reclaim.lim)
                             continue;
                         e->reclaim_claimed = 1;
@@ -13644,14 +13908,20 @@ static void *chunk_put_worker(void *arg)
     uint64_t lo = job->offset > start ? job->offset : start;
     uint64_t hi = job->end < start + cs ? job->end : start + cs;
     job->deferred = 1; /* the cache owner, never this caller, records the PUT */
-    if (dcache_try_patch_run(job->ino, lo, (uint32_t)(hi - lo),
-                            (const uint8_t *)job->buf + (lo - job->offset))) {
+    struct buf_credit *had = efs_buf_credit_borrow(job->credit);
+    int patched = dcache_try_patch_run(job->ino, lo, (uint32_t)(hi - lo),
+                                       (const uint8_t *)job->buf + (lo - job->offset));
+    efs_buf_credit_borrow(had);
+    if (patched) {
         /* No unowned fragment fallback on a cache refusal, and the refused
          * range is not retained: write() fails and the inode records the loss
          * so that every open description's next fsync/close fails too,
          * whatever the single sticky writeback error holds for another inode.
          * EIO, not NOMEM: POSIX does not list ENOMEM for write(2). Ranges
-         * already accepted stay dirty. */
+         * already accepted stay dirty. A write() itself that cannot get its
+         * entry's record does fail ENOMEM, as Linux does (K474), and is not
+         * queued. Here the record comes out of the reservation the waiting
+         * write() holds (job->credit), so a full pool does not end a job. */
         wb_error_record_lost(job->ino);
         job->rc = EFS_ERR_IO;
         return NULL;
@@ -13776,6 +14046,7 @@ static int write_chunks_no_replicate(efs_ino_t ino, uint64_t offset, size_t size
             jobs[i].end = end;
             jobs[i].rc = EFS_ERR_IO;
             jobs[i].deferred = 0;
+            jobs[i].credit = efs_buf_credit_self();
         }
         put_pool_run(jobs, batch);
 

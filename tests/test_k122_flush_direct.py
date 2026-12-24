@@ -11,6 +11,7 @@ publication. Before the fix the worker PUT both replacement chunks directly with
 byte order 0 while the old window was open (the K122 overlap). Mounted proof:
 tests/test_u1_flush_direct_mounted.py; ownership details: test_u1_owned_write.py.
 """
+import dcache_own
 from pathlib import Path
 import os
 import re
@@ -30,7 +31,7 @@ a=write.index('struct dcache_ent {')
 entry=write[a:write.index('\n};',a)+3]
 a=write.index('struct chunk_put_job {')
 job=write[a:write.index('\n};',a)+3]
-code=r'''
+code=dcache_own.CREDIT + r'''
 #include "efs/protocol.h"
 #include "efs/write_extent.h"
 #include "efs/metadata.h"
@@ -48,7 +49,7 @@ void efs_buf_pressure_unlock(pthread_mutex_t *m){pthread_mutex_unlock(m);}
 #define CS (128*1024)
 #define DCACHE_NR 32
 #define DTRACE(...) ((void)0)
-''' + entry + r'''
+''' + entry + dcache_own.block(write) + r'''
 static struct {struct dcache_ent e[1];} g_dcache;
 static pthread_mutex_t cache_mu=PTHREAD_MUTEX_INITIALIZER, cache_io=PTHREAD_MUTEX_INITIALIZER;
 static int patch_calls, enqueues, windows;
@@ -71,7 +72,7 @@ void *efs_buf_alloc_result(uint32_t n,int *rc){void *p=efs_buf_alloc(n);*rc=p?EF
 void efs_buf_free(void *p,uint32_t n){(void)n;free(p);}
 static int dcache_fetch_merge_base(efs_ino_t i,uint32_t c,uint8_t *b,uint32_t n,struct efs_chunk_entry *o,int *h){(void)i;(void)c;(void)b;(void)n;(void)o;(void)h;assert(0);return EFS_ERR_IO;}
 static int dcache_cut_at_lost(struct dcache_ent *e,uint32_t s){(void)e;(void)s;return 1;} /* no byte given up: test_put_window_callers.py */
-static void span_of(efs_ino_t i,uint32_t c,uint64_t g,uint8_t nr,const uint32_t *o,const uint32_t *n,uint32_t cs,uint32_t *off,uint32_t *len){(void)i;(void)c;(void)g;(void)nr;(void)o;(void)n;(void)cs;(void)off;(void)len;assert(0);}
+static void span_of(efs_ino_t i,uint32_t c,uint64_t g,const uint64_t *own,uint32_t cs,uint32_t *off,uint32_t *len){(void)i;(void)c;(void)g;(void)own;(void)cs;(void)off;(void)len;assert(0);}
 ''' + fn('src/client/write.c','dcache_full_overwrite') + '\n' + fn('src/client/write.c','dcache_steal_dirty_budgeted') + r'''
 static unsigned char cached[CS];
 static uint32_t data_chunk_size(void){return CS;}

@@ -87,7 +87,7 @@ uint32_t efs_kv_lane_shard(efs_ino_t ino,uint8_t lane){(void)ino;return 1u+(lane
 /* One call is one log entry. The one-lane layout (26 B SWEEP_DONE, 31+16n TRUNC_SWEEP) is decoded too, so
  * EFS_TRUNC_GC_SOURCE=<a raft_host.c from before K282> times the old round. */
 static int host_gc_propose(struct efs_raft_host *h,uint8_t group,const uint8_t *cmd,uint32_t len){
- (void)h;int old=cmd[0]==EFS_MD_CMD_TRUNC_SWEEP?(len-31)%16==0:len==26;unsigned ino=index_of(rd64be(cmd+1));calls++;clock_us+=commit_us;
+ (void)h;int old=cmd[0]==EFS_MD_CMD_TRUNC_SWEEP?(len-31)%16==0:len==27;unsigned ino=index_of(rd64be(cmd+1));calls++;clock_us+=commit_us;
  if(ino<=blocked)return EFS_ERR_BUSY;
  if(cmd[0]==EFS_MD_CMD_TRUNC_SWEEP){
   uint64_t lanes=old?1ull<<cmd[17]:rd64be(cmd+17);

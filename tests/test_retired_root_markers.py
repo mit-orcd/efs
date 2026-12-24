@@ -11,7 +11,7 @@ for marker in ('repair-active', 'repair-store', 'repair-job'):
         os.makedirs(f'{root}/meta')
         Path(f'{root}/meta/{marker}').write_bytes(b'')
         # Port 1 is never bound: refusal must precede listen.
-        p = subprocess.run([str(efsd), '127.0.0.1:1', root, '--quota', '1G',
+        p = subprocess.run([str(efsd), '--join', '127.0.0.1:1', root, '--quota', '1G',
                             '--discovery-port', '0'],
                            capture_output=True, text=True, timeout=30)
         assert p.returncode == 1, (marker, p.returncode, p.stderr[-400:])

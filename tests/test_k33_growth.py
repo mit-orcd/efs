@@ -191,7 +191,7 @@ try:
         assert v[0][1] == 7 and v[2][1] == 0xe, (i, v)
         assert (v[0][0] == 1) == (nid in (2, 3)) and (v[2][0] == 1) == (nid in (2, 3, 4)), (i, v)
     rc, out = mgmt('status', c.ep(3))
-    assert rc == 0 and 'Cluster nodes (8)' in out, out
+    assert 'Cluster nodes (8)' in out, out  # the listing only: exit 1 while a group elects (K475)
     # A9/D42: elections alone place the leaders (no balance pump); status
     # reports where they are. Each group's leader is one of its voters.
     led = c.leader_placement(3)

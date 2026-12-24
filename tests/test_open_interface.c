@@ -259,7 +259,8 @@ int efs_client_rpc_getchunks_fileid(efs_export_id_t ex, efs_ino_t ino, uint64_t 
     return EFS_OK;
 }
 uint64_t efs_client_map_clock(void) { return 1; }
-void efs_client_map_install(efs_ino_t i, const struct efs_chunk_rec *r, uint32_t n, uint64_t u) { (void)i; (void)r; (void)n; (void)u; }
+void efs_client_map_install(efs_ino_t i, const struct efs_chunk_rec *r, uint32_t n, uint64_t u, uint64_t a) { (void)i; (void)r; (void)n; (void)u; (void)a; }
+uint64_t efs_client_seq_next(void) { return 1; } /* K485 */
 void efs_client_prefetch_open(efs_ino_t i, uint64_t s) { (void)i; (void)s; }
 int efs_client_read(efs_ino_t ino, uint64_t off, size_t size, char *buf, size_t *out) { (void)ino; (void)off; (void)size; (void)buf; *out = 0; return EFS_OK; }
 int efs_client_read_open(efs_ino_t ino, uint64_t off, size_t size, char *buf, size_t *out) { (void)ino; (void)off; (void)size; (void)buf; *out = 0; return EFS_OK; }
@@ -307,6 +308,7 @@ int feature_enabled(uint32_t bit) { (void)bit; return 0; }
 int find_res_open(struct fuse_file_info *fi, fuse_ino_t ino, efs_ino_t d, const char *q, const char *p) { (void)fi; (void)ino; (void)d; (void)q; (void)p; return 0; }
 int find_query_read(efs_ino_t d, const char *q, const char *p, char *b, size_t s, off_t o) { (void)d; (void)q; (void)p; (void)b; (void)s; (void)o; return 0; }
 int fuse_stat_errno(int rc) { return rc ? EIO : 0; }
+void fuse_open_eio_note(efs_ino_t ino, int rc) { (void)ino; (void)rc; }
 int stats_snapshot(efs_ino_t d, struct stats_ent *out) { (void)d; (void)out; return 0; }
 int virt_kind(fuse_ino_t ino) { (void)ino; return 0; }
 efs_ino_t virt_parent(fuse_ino_t ino) { return (efs_ino_t)ino; }

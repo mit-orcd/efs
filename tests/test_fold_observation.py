@@ -2,6 +2,7 @@
 """Compile production replay/PUT code with deterministic fragment/RPC stubs.
 Keep byte images separate from metadata to expose W38's false observation.
 """
+import dcache_own
 from pathlib import Path
 import os
 import re
@@ -46,7 +47,7 @@ struct efs_client g_client;
 uint64_t efs_client_epoch_get(efs_ino_t ino) {(void)ino;return 0;}
 static uint64_t dcache_cycle_epoch(efs_ino_t ino,uint64_t observed) {(void)ino;return observed;}
 void efs_client_epoch_note(efs_ino_t ino,uint64_t e) {(void)ino;(void)e;}
-''' + entry + r'''
+''' + entry + dcache_own.block(write) + r'''
 static struct dcache_ent slot;
 static struct efs_chunk_entry map, remote, sent_obs;
 static uint8_t remote_bytes[CS], sent[CS], uploaded[CS];
@@ -176,7 +177,7 @@ static void put_win_failed(efs_ino_t ino,uint32_t ci){(void)ino;(void)ci;} /* K2
 /* K38 body-less span replay: covered by test_k38_stale_span_replay.py. */
 static int replay_span_without_body(efs_ino_t ino,uint32_t ci,int absent) { (void)ino;(void)ci;(void)absent;return EFS_OK; }
 ''' + ("#define OWN_WHOLE() (slot.whole_seq=1)\n" if "whole_seq" in write else "#define OWN_WHOLE() ((void)0)\n") + "\n".join(function(name) for name in (["dcache_index_set"] if "static void dcache_index_set(" in write else []) + ["chunk_obs_has_live_spans", "chunk_obs_masked",
-    "dcache_snapshot_superseded", "dcache_table_stamp", "dcache_newest_stored", "dcache_install_image", "dcache_flush_keep", "replay_busy_step", "dcache_replay_stale_ex_budgeted",
+    "dcache_snapshot_superseded", "dcache_table_stamp", "dcache_newest_stored", "dcache_install_image", "dcache_flush_keep", "replay_busy_step", "replay_seq_undo", "dcache_replay_stale_ex_budgeted",
     "dcache_body_first_put",
     "dcache_put_now_budgeted"]) + r'''
 static void reset(void) {
@@ -191,7 +192,7 @@ static void reset(void) {
 }
 static void replay_tests(void) {
     for(int ranges=0;ranges<2;++ranges) {
-        reset();slot.nrange=ranges;slot.roff[0]=100;slot.rlen[0]=64;
+        reset();own_zap(&slot);if(ranges)own_add(&slot,100,64);
         if(ranges)memset(slot.data+100,'N',64);
         assert(dcache_replay_stale_ex_budgeted(1,0,0)==EFS_OK && captures==1);
         assert(sent_obs.ndelta==1 && sent_obs.delta_seq==9 && sent_bg==7);
@@ -244,7 +245,7 @@ static void put_tests(void) {
     assert(slot.object_publish_epoch==3 && (slot.object_publish_flags & EFS_CHUNK_REC_F_CAPTURED_EPOCH));
     expect_tag=UINT64_MAX;free(slot.data);
     reset();map=remote;before=map;add_error=EFS_ERR_NOMEM;
-    slot.object_seq=17;slot.nrange=1;slot.roff[0]=100;slot.rlen[0]=64;
+    slot.object_seq=17;own_set(&slot,100,64);
     memset(slot.data+100,'N',64);
     assert(dcache_put_now_budgeted(1,0,slot.data,CS,7,1,164,100,64,NULL)==EFS_ERR_STALE);
     assert(!slot.stored_end);
@@ -252,7 +253,7 @@ static void put_tests(void) {
     assert(puts_sent==1 && released_given_up==1 && !released_landed); /* span ticket abandoned */
     assert(!slot.object_delta_len && slot.object_seq==17);
     dcache_flush_keep(1,0,slot.data,CS,0,1);
-    assert(slot.dirty && slot.nrange==1 && slot.data[100]=='N');free(slot.data);
+    assert(slot.dirty && own_runs(&slot)==1 && slot.data[100]=='N');free(slot.data);
     reset();map=remote;map.ndelta=EFS_CHUNK_DELTA_MAX;add_error=EFS_ERR_NOMEM;
     remote.read_view.count=1;remote.read_view.fence_epoch=6;
     before=remote; /* image fetched against this list, table subsequently grew */

@@ -9,6 +9,7 @@ body hold them); a STALE replay that copies the body before PUT 646 installs
 would otherwise publish the chunk without them. K38_WRITE_SOURCE selects
 another write.c (the pre-fix source) for the negative control.
 """
+import dcache_own
 from pathlib import Path
 import os, re, shlex, subprocess, tempfile
 
@@ -30,7 +31,9 @@ code = r'''
 #include <string.h>
 #define DCACHE_NR 32
 #define DTRACE(e, ...) do { (void)(e); } while (0)
-''' + src[a:src.index('\n};', a)+3] + '\n' + fn('dcache_install_image') + r'''
+''' + src[a:src.index('\n};', a)+3] + dcache_own.block(src, held=False) + '\n' + fn('dcache_install_image') + r'''
+static uint64_t words[DCACHE_OWN_WORDS];
+static void owns(struct dcache_ent *e,uint32_t off,uint32_t len){memset(words,0,sizeof(words));e->own=words;dcache_own_mark(words,off,len,1);}
 int main(void)
 {
  static uint8_t body[64], img[64];
@@ -38,7 +41,7 @@ int main(void)
  memset(&e,0,sizeof(e));e.data=body;e.len=64;e.have_base=1;e.img_seq=628;
  memset(body,'o',64);memset(body,'A',10);           /* snapshot 641 copies 'A' */
  memcpy(img,body,64);                              /* PUT 641's image */
- memset(body+10,'B',10);e.nrange=1;e.roff[0]=0;e.rlen[0]=20;
+ memset(body+10,'B',10);owns(&e,0,20);
  e.snap_seq=646;e.dirty=0;                         /* snapshot 646 has 'B', clears dirty */
  dcache_install_image(&e,img,64,641);              /* the older PUT lands */
  for(int i=10;i<20;i++)
@@ -53,7 +56,7 @@ int main(void)
  memset(img,'N',64);e.snap_seq=700;dcache_install_image(&e,img,64,700);
  assert(body[0]=='N'&&body[15]=='N'&&e.img_seq==700);
  /* dirty ranges stay overlaid, as before */
- e.dirty=1;e.roff[0]=30;e.rlen[0]=4;memset(body+30,'D',4);memset(img,'M',64);
+ e.dirty=1;owns(&e,30,4);memset(body+30,'D',4);memset(img,'M',64);
  dcache_install_image(&e,img,64,701);assert(body[29]=='M'&&body[30]=='D'&&body[34]=='M');
  puts("K38 install order: an older snapshot's image keeps newer body ranges; newer/skip/dirty behaviour kept PASS");
  return 0;

@@ -12,6 +12,7 @@ Compare-and-swap: the row's generation changes after the pull, before the REPORT
 the current generation). The covered flush's REPORT must be refused, the production replay
 (dcache_replay_stale_ex_budgeted) must read the data and its REPORT, on the new generation, store the writer's bytes.
 """
+import dcache_own
 from pathlib import Path
 import re
 import shlex
@@ -51,7 +52,7 @@ def program(s):
 #define DCACHE_NR 32
 #define DTRACE(...) ((void)0)
 #define BASE_STEP(rc, call) do { (rc) = (call); } while (0)
-''' + entry + r'''
+''' + entry + dcache_own.block(s) + r'''
 struct put_id { uint64_t gen; };
 static struct { struct dcache_ent e[1]; } g_dcache;
 static struct { int meta_flush_started; } g_client;
@@ -65,6 +66,10 @@ static struct dcache_ent *dcache_find(uint32_t s, efs_ino_t i, uint32_t c) { (vo
 static struct dcache_ent *dcache_find_meta(uint32_t s, efs_ino_t i, uint32_t c) { return dcache_find(s, i, c); }
 static uint32_t data_chunk_size(void) { return CS; }
 uint64_t efs_client_lost_byte(efs_ino_t i) { (void)i; return lost; }
+__attribute__((unused)) static void wb_error_record_lost(efs_ino_t i) { (void)i; }
+__attribute__((unused)) static int k508_noted;
+int efs_client_lost_note(efs_ino_t i, uint64_t a, uint64_t e) { (void)i; (void)a; (void)e; return ++k508_noted; }
+int efs_client_any_lost(void) { return lost != UINT64_MAX; }
 static uint64_t dcache_seq_next(struct dcache_ent *e) { return ++e->snap_seq; }
 static uint64_t dcache_seq_now(void) { return 1; }
 static void dcache_set_dirty(struct dcache_ent *e, uint32_t s) { (void)s; e->dirty = 1; }
@@ -139,13 +144,13 @@ static int dcache_put_now(efs_ino_t i, uint32_t c, const uint8_t *p, uint32_t n,
 static void dcache_ensure(void) {}
 static void export_forget_unreported(efs_ino_t i, uint32_t c) { (void)i; (void)c; assert(0); }
 static int replay_span_without_body(efs_ino_t i, uint32_t c, int a) { (void)i; (void)c; (void)a; assert(0); return 0; }
-static int replay_unheard(efs_ino_t i, uint32_t c, uint64_t o, uint64_t q, uint64_t pq, uint64_t t, uint64_t b, uint64_t m,
-                          int *stored, int *left) { (void)i; (void)c; (void)o; (void)q; (void)pq; (void)t; (void)b; (void)m;
+static int replay_unheard(efs_ino_t i, uint32_t c, uint64_t o, uint64_t q, uint64_t pq, uint64_t t, uint64_t b,
+                          int *stored, int *left) { (void)i; (void)c; (void)o; (void)q; (void)pq; (void)t; (void)b;
                           (void)stored; (void)left; assert(0); return 0; }
 static uint64_t dcache_cycle_epoch(efs_ino_t i, uint64_t seen) { (void)i; return seen; }
 uint64_t efs_client_epoch_get(efs_ino_t i) { (void)i; return 0; }
 ''' + ''.join(fn(s, n) + '\n' for n in ('chunk_obs_has_live_spans', 'chunk_obs_masked', 'replay_busy_step',
-                                          'dcache_replay_stale_ex_budgeted')) + r'''
+                                          'replay_seq_undo', 'dcache_replay_stale_ex_budgeted')) + r'''
 /* The members' check of a REPORT: unconditional, or on the current generation. */
 static int report(void) { return sent_bg == EFS_CHUNK_BASE_UNCOND || sent_bg == server_gen ? EFS_OK : EFS_ERR_STALE; }
 struct shape { const char *name; uint8_t n; uint32_t off[2], len[2]; uint64_t lost; int absent, local, reads; };
@@ -161,10 +166,11 @@ static const struct shape shapes[] = {
 static void run(const struct shape *h, int slot) {
     struct dcache_ent *e = &g_dcache.e[0];
     free(e->data);
+    own_zap(e);
     memset(e, 0, sizeof(*e));
     *e = (struct dcache_ent){ .ino = 7, .data = malloc(CS), .len = CS, .dirty = 1, .have_base = 1, .base_gen = 3,
-                              .nrange = h->n, .wend = CS };
-    for (int k = 0; k < h->n; k++) { e->roff[k] = h->off[k]; e->rlen[k] = h->len[k]; }
+                              .wend = CS };
+    own_zap(e); for (int k = 0; k < h->n; k++) own_add(e, h->off[k], h->len[k]);
     for (uint32_t k = 0; k < CS; k++) e->data[k] = (uint8_t)(k * 31 + 5);
     reads = pulls = puts_done = 0;
     lost = h->lost; no_row = h->absent; no_local = !h->local;
@@ -202,9 +208,11 @@ static void run(const struct shape *h, int slot) {
 static void changed_under(int slot) {
     struct dcache_ent *e = &g_dcache.e[0];
     free(e->data);
+    own_zap(e);
     memset(e, 0, sizeof(*e));
     *e = (struct dcache_ent){ .ino = 7, .data = malloc(CS), .len = CS, .dirty = 1, .have_base = 1, .base_gen = 3,
-                              .nrange = 1, .rlen = {CS}, .wend = CS };
+                              .wend = CS };
+    own_add(e, 0, CS);
     for (uint32_t k = 0; k < CS; k++) e->data[k] = (uint8_t)(k * 31 + 5);
     memcpy(want, e->data, CS);
     reads = pulls = no_row = no_local = 0;
@@ -261,7 +269,7 @@ def run(source, directory, name, quiet=False):
 MUTANTS = [
     ('REPORT sent unconditionally', '*have_obs = export_chunk_copy(ino, ci, obs) == 0;',
      '*have_obs = export_chunk_copy(ino, ci, obs) == 0; obs->generation = EFS_CHUNK_BASE_UNCOND;', 1),
-    ('condition one byte loose', 'rlen[0] == len; /* K274 */', 'rlen[0] >= len - 1; /* K274 */', 2),
+    ('condition one byte loose', 'n == len; /* K274 */', 'n >= len - 1; /* K274 */', 2),
     ('observation not taken from the row', '*have_obs = export_chunk_copy(ino, ci, obs) == 0;', '*have_obs = 0;', 1),
     ('steal site always reads', 'uint8_t *base = covered ? NULL : efs_buf_alloc_result(len, &alloc_rc);',
      'uint8_t *base = efs_buf_alloc_result(len, &alloc_rc);', 1),

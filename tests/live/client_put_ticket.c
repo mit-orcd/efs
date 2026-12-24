@@ -151,6 +151,7 @@ struct w88_state {uint8_t first[EFS_PUT_TICKET_WIRE_LEN];struct efs_chunk_rec re
  * create|unlink <name> (ino 0), admit <ci> <fill> <save>, noid one|two (K240). */
 int main(int argc,char **argv)
 {
+    efs_declare_admin();
     /* Offline F4 probe: production codec, named field, no cluster/RPC. */
     if (argc == 5 && !strcmp(argv[1], "--mutate-ticket")) {
         uint8_t wire[EFS_PUT_TICKET_WIRE_LEN], changed[EFS_PUT_TICKET_WIRE_LEN];

@@ -42,7 +42,8 @@ build switch, no environment variable; findings F7 and F8 closed).
 
 | Argument or option | Alpha | Reason |
 | --- | --- | --- |
-| `efsd ADDR:PORT STORAGE` | in | Creates a cluster in fresh storage, or restarts the node of that store (K33) |
+| `efsd --init-cluster ADDR:PORT STORAGE` | in | Once, on an empty store: creates a cluster and exits (K498) |
+| `efsd ADDR:PORT STORAGE` | in | Starts or restarts the node of that store; refuses a store that names no member (K33, K498) |
 | `efsd --join [SEED] STORAGE` | in | Joins through SEED or local-subnet discovery, or restarts a joined store |
 | `STORAGE` (1–24 roots, comma-separated) | in | Deployment input |
 | `--listen ADDR:PORT` | in | A joiner's own endpoint; needed when it cannot be derived (several nodes on one host) |

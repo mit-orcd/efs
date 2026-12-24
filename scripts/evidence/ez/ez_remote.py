@@ -7,12 +7,23 @@ RemoteCluster  k33_daemons.Cluster whose members run on other hosts: start()
              spawns through the member's agent, logs are written by the agent
              into a shared-home directory and read from there.
 """
-import json, os, re, subprocess, sys, threading, time
+import errno, json, os, re, subprocess, sys, threading, time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / 'tests'))
 import k33_daemons as K  # noqa: E402
+
+
+def _nfs_read_json(path, tries=50):
+    """state.json is rewritten by the agent while the controller reads it over NFS: a stale handle
+    (errno ESTALE) only means the name changed under the reader, so open it again."""
+    for n in range(tries):
+        try:
+            return json.loads(path.read_text())
+        except OSError as e:
+            if e.errno != errno.ESTALE or n == tries - 1:
+                raise
 
 
 class Agent:
@@ -28,7 +39,7 @@ class Agent:
     def state(self, max_age=0.2):
         t, st = self.cached
         if time.monotonic() - t > max_age:
-            st = json.loads((self.d / 'state.json').read_text())
+            st = _nfs_read_json(self.d / 'state.json')
             assert time.time() - st['t'] < 20, f'agent on {self.host} silent for {time.time()-st["t"]:.0f}s'
             self.cached = (time.monotonic(), st)
         return st
@@ -71,7 +82,10 @@ class RemoteProc:
 
     def poll(self):
         if self.returncode is None:
-            st = self.agent.state()['procs'].get(self.name)
+            try:
+                st = self.agent.state()['procs'].get(self.name)
+            except OSError:
+                return None  # the watcher must survive a transient read error on NFS
             if st and st['pid'] == self.pid:
                 self.returncode = st['rc']
         return self.returncode

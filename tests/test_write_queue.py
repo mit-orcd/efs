@@ -5,6 +5,7 @@ K171: a full queue is waited for in arrival order; in a wait scope the wait
 ends B (here 1 s) after the caller's place in line last moved, not after 8 s.
 The scoped cases run on a stopped clock and order themselves on the line.
 """
+import dcache_own
 from pathlib import Path
 import os,re,shlex,subprocess,tempfile
 import csrc
@@ -15,7 +16,7 @@ def function(name):
     m=re.search(r'^(?:static )?[^\n;]*\b'+name+r'\([^;]+?\)\n\{',f,re.M)
     return f[m.start():f.index('\n}',m.end())+2]
 a=f.index('struct efs_wb_job {');job=f[a:f.index('\n};',a)+3]
-source=r'''
+source=dcache_own.CREDIT + r'''
 #include "client_internal.h"
 #include "progress.h"
 #include <assert.h>

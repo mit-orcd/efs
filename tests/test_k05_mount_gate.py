@@ -38,7 +38,8 @@ with tempfile.TemporaryDirectory(prefix='efs-k05-mount-') as directory:
     runs = []
     for client_rc in (1, 0):
         rel = work / f'rel{client_rc}'
-        script(rel / 'efsd', "echo listening; echo 'raft-host: formed: 3 members'; exec sleep 30")
+        script(rel / 'efsd', "[ \"$1\" = --init-cluster ] && exit 0\n"  # K498: the founding step returns
+                             "echo listening; echo 'raft-host: formed: 3 members'; exec sleep 30")
         script(rel / 'efs-fuse', 'exit 1')
         # An answer every later check of the old gate accepted, so that it ran to its end at once.
         script(rel / 'efs-mgmt', "echo 'rc=0 status=0 epoch=2 state=1 epoch=1 state=1'")

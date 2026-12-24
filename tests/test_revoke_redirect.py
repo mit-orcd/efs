@@ -38,6 +38,8 @@ int efs_conn_recv_msg(struct efs_conn *c,uint8_t *t,void **p,uint32_t *n){
  *p=r;*n=sizeof(*r);*t=EFS_MSG_RAFT_MKFS_REPLY;return 0;
 }
 static int rpc_writer_retry_pause(unsigned n){assert(n<8);pauses++;return EFS_OK;}
+/* K488: only a DELEGATE takes the cut exchange, and none of these is one. */
+static int rpc_mkfs_exchange(efs_node_id_t n,struct efs_conn *c,const uint8_t *b,uint32_t l,uint8_t *t,void **p,uint32_t *bytes){(void)n;(void)c;(void)b;(void)l;(void)t;(void)p;(void)bytes;assert(0);return -1;}
 '''+s[a:b]+r'''
 static void reset(void){sends=pauses=drops=0;expired=fail_recv=fail_node1=busy=all_refuse=0;down[1]=down[2]=down[3]=0;hint=-1;cached=1;leader=2;}
 int main(void){

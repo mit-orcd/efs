@@ -187,6 +187,8 @@ struct efs_wait_scope {
 /* Install s. A nested scope reports into the same record and can only narrow
  * the absolute end. Leave in reverse order, on the same thread. */
 void efs_wait_scope_enter(struct efs_wait_scope *s, uint64_t absolute_ms);
+/* The absolute end of this thread's scope, 0 with none: a retry pause is never longer than what is left of it. */
+uint64_t efs_wait_scope_end_ms(void);
 /* For a job another thread runs for an operation (a PUT on a pool worker): its
  * events and steps go to that operation's record. rec is what the submitter
  * got from efs_wait_record(), NULL if it had no scope (then nothing is
@@ -339,6 +341,16 @@ void efs_file_stored(efs_ino_t ino);
  * blocking call, a sleep on a condition progress.c made on that clock;
  * until_ms 0 = no limit. Returns 0, ETIMEDOUT or an error. */
 uint64_t efs_wait_now_ms(void);
+
+/* K465: the end of the FUSE request this thread serves, one no-progress budget from the handler's entry, shared by its
+ * metadata calls; 0 outside a request. Not a deadline: a D64 wait or a lock does not read it. Scoped: the leave
+ * restores what the enter found. */
+struct efs_request_end { uint64_t prev, began; };
+void efs_request_end_enter(struct efs_request_end *r);
+void efs_request_end_leave(struct efs_request_end *r);
+void efs_request_end_renew(void); /* a metadata call of the request completed: that is progress (D64) */
+uint64_t efs_request_end_ms(void);
+uint64_t efs_request_long_count(void); /* requests that lasted a budget or more: only these can the end have ended */
 #ifdef EFS_WAIT_HOOKS
 int efs_wait_sleep(pthread_cond_t *cv, pthread_mutex_t *mu, uint64_t until_ms);
 /* efs_wait_until on any record, for the test's pinned times. */

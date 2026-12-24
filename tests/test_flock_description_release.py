@@ -30,6 +30,7 @@ struct efs_wait_scope { int active; };
 static int efs_delegation_shared_write_failed(struct fuse_file_info *fi, struct efs_wait_scope *s)
 { assert(fi && !s->active); return 0; }
 static void efs_wait_scope_leave(struct efs_wait_scope *s){assert(!s->active);}
+static int efs_client_other_cluster(void){return 0;}
 static uint64_t efs_delegation_flush_begin(struct fuse_file_info *fi){assert(fi);return 0;}
 static void efs_delegation_flush_unknown(struct fuse_file_info *fi,uint64_t cookie){(void)fi;(void)cookie;assert(0);}
 struct efs_file_handle{efs_ino_t ino;uint64_t flock_owner;int flock_owner_known,read_only;};
