@@ -289,6 +289,7 @@ def main():
     argv = sys.argv[2:] if cal else sys.argv[1:]
     seed, rounds, out, arms, memlogs = argv[0], int(argv[1]), Path(argv[2]), Path(argv[3]), Path(argv[4])
     assert os.environ.get('EFS_TRANSPORT') == 'rdma' and os.environ.get('EFS_RDMA_DEV'), 'set EFS_TRANSPORT=rdma EFS_RDMA_DEV'
+    assert memlogs == out / 'members', 'the members watch OUT/pause: OUT must be their run directory'
     out.mkdir(parents=True, exist_ok=True)
     print(f'transport=rdma dev={os.environ["EFS_RDMA_DEV"]}', flush=True)
     if cal:
