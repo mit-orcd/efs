@@ -4,7 +4,7 @@ Purpose: list the log statements that can block a serving member whose stderr (o
 Verdict: inventory only, by source reading; nothing was run, so no row is closed by it. For the stall measurement
 see k505-fix-20261223.md on `claude/group4-k265-k505`.
 
-Line numbers are from `9c21ed7c73` (branch `claude/k475-silent-print`). Its only `src/` change from devel
+Line numbers are from `3f61f8e5c4` (branch `claude/k475-silent-print`). Its only `src/` change from devel
 `177b41f64aed` is the voter-silent line in `raft_host.c`; `raft_host.c` lines after it are one higher than on devel.
 
 ## The repair's unit in the sanitizer lists
