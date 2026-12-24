@@ -15,7 +15,7 @@ true, because `e->writer` is never set. The three functions that set it are reac
 `tests/test_publication_writeback.py` already fails when any of these names gains a use in `src` (K217).
 
 `efs_writer_state_owned()` is therefore always false in a mount, but it is not removable alone: `write.c` asks it at
-about 30 places, and units and `tests/live/client_publication_writeback.c` use the code behind it. It belongs to the
+more than 20 places, and units and `tests/live/client_publication_writeback.c` use the code behind it. It belongs to the
 parked publication code that the dead-code review lists as W1
 (`docs/reviews/dead-code-review-20261021.md`, "keep parked or archive as one unit").
 
