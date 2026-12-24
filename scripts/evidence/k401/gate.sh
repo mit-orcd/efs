@@ -5,7 +5,7 @@
 # in OUT/runs.jsonl: client CPU seconds per delivered GiB, fragment GETs per delivered GiB, member disk bytes.
 # Round 0 is a discarded warm pass (members' page cache cannot be dropped). The cell order rotates by round.
 set -euo pipefail
-export EFS_TRANSPORT=rdma EFS_RDMA_DEV=mlx5_2
+export EFS_TRANSPORT=rdma EFS_RDMA_DEV=${RDEV:-mlx5_2} # node9900: RDEV=mlx5_0 MROOT=/data1/efs/mounts
 OUT=$1 ROUNDS=$2 SECS=$3
 shift 3
 TREES=("$@")
@@ -13,7 +13,7 @@ BASE=${TREES[0]#*=}
 read -ra M <<<"${MEMBERS:?}"
 SEED=${M[0]}
 W=/tmp/efs/logs/k401-gate
-MNT=/tmp/efs/mounts/k401-gate
+MNT=${MROOT:-/tmp/efs/mounts}/${RUN:-k401-gate}
 SPAN=$((16 << 30))
 CLK=$(getconf CLK_TCK)
 mkdir -p "$W" "$MNT" "$OUT"
