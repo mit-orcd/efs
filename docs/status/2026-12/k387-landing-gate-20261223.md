@@ -297,3 +297,12 @@ K502's half, older `devel`). `k398_reformat` and `k414_boot_bound` PASS on fstor
   by first connection (one round 16.1 s). By time without a connection the ranges overlap. Against the trial's three it is
   lower in two rounds, higher in one. The row's earlier figure without the half was 31 to 71 s. No bound asserted.
 
+## Full gate on the final head (fstor007, `7b9faabe04` = `932b1a2465` plus page lines, Dec 23, gcc 11.5.0)
+
+- `make -j8 -i -Otarget test`: rc 0, no `(ignored)` line.
+- `sanitizer_check.sh asan`: PASS, 176 run, 0 failed.
+- `sanitizer_check.sh tsan`: 168 run, 167 passed, `tsan_tsd_destructor` **NOTRUN** ("this toolchain does not show the
+  case"), which the runner counts as failed. The same on `cfae126f87` without this branch.
+- Among the tsan entries: `k171_progress`, `k387_checkout_order`, `k387_oneshot`, `k465_read_cap`, `waiter_cut_*` (the
+  `node_cache.c` cases, `full_flush` and `dial_closed*` with them).
+
