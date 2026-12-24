@@ -215,3 +215,14 @@ No difference shown. The head sends 575 GETCHUNKS on the first read against 520,
 ## Join with K387 and K501 (Mac only, no host run)
 
 K508's cut changes what `tests/test_k485_unreported_base.py` reads after `dcache_cut_at_lost()`. Both directions were run: the old expectations fail on the join (byte 0 `A`, want `r`), and the new ones fail on step 2 without K508 (byte 0 `r`, want `A`).
+
+**`own_seq` and `pull_first` are neither stored nor sent** (read from source). A member's store holds `struct efs_meta_chunk`,
+written field by field by `pack_chunk()` (`src/meta/meta_apply/rows.c`). A GETCHUNKS reply is `struct efs_chunk_rec`,
+zeroed and filled field by field in `host_getchunks_collect()` (`src/server/raft_host.c`). Neither takes a
+`struct efs_chunk_entry`; its `sizeof` appears only in allocations, memory accounting and one count bound. So no row or
+wire encoding changes and the protocol number stays.
+
+**Memory.** `struct efs_chunk_entry` is 856 bytes on 17d871b6db and 872 here (+16). Members do not keep their rows in
+this struct: nothing under `src/server` or `src/meta/meta_apply` calls `efs_export_set_chunk*()`, so a member pays only
+for the initial 16-row table of an export. A client pays 16 MB per million cached rows. For K503's 1.2 work:
+client-local fields belong in a client-side record.
