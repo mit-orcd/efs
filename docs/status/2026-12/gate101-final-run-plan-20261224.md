@@ -12,6 +12,7 @@ fstor007.
 |---|---|
 | part 6b has no result at today's scripts: `e8898b7b5c/p6b/115007`, fcstor006, running | its `RESULT` line |
 | 7c and part 5 at the head | 7c at `177b41f64a` has a result (below); part 5 at `177b41f64a` is running |
+| part 9 has no whole trial of a landed script (its 05:59 pass was built from the unmerged `ea3e51233f`) | a whole trial of the repair `claude/gate101-p9-build-id` (`9b303916ce`, running), then its landing |
 | the K475 print stall | the user's answer; a `src` change would move the head, and then 6a to 6e, 7c, 4 and 5 run once more |
 
 ## Newest whole trial per part
@@ -91,23 +92,29 @@ The part scripts' own changes named in a row (`p4.sh` to `p6a.sh`) add the socke
 `Makefile` change is not explained in a row, it adds commands to `make test`, `make test-slow` or `make test-bins`,
 which that part does not run.
 
-| Part | Newest commit touching its files | Newest whole trial (start, Dec 24) | Files changed since; then what can alter the run | Whole trial |
-|---|---|---|---|---|
-| 1 | `f2fbaf0516` 12:25 | `05914b7589` 07:33 | OLDER: `Makefile`, `common.sh`, `budgets.tsv`, `test_make_test_recipe.py`. Can alter: `Makefile` (commands added to `test` and `test-slow`), `budgets.tsv`, `test_make_test_recipe.py` | **owed** (running at `656a9a2849`) |
-| 1b | `f2fbaf0516` 12:25 | `f6af3d6335` 05:51 | OLDER: `Makefile`, `common.sh`, `k33_daemons.py`, `test_fault_linked.py`, `test_make_test_recipe.py`, `test_startup_signal.py`. Can alter: `tests/k33_daemons.py` (how a cluster takes its ports), `test_startup_signal.py` | **owed** |
-| 1c | `68decf2c21` 12:25 | `a0512862ad` 05:50 | OLDER: `Makefile`, `common.sh`, `p1c.sh`, `qualify.py`, `k31_rdma_mount_cell.py`, `test_k106_accept_starved.py`, `test_k473_read_path.py`, `test_qualify_rdma_live.py`. Can alter: `scripts/qualify.py`, `test_qualify_rdma_live.py` (the K31 one-host form), `test_k473_read_path.py` | **owed** |
-| 2, 3 | `68decf2c21` 12:25 | `815a4bc7ca` 10:45, 11:02 | 2: OLDER: `Makefile`, `common.sh`, `p2.sh`. 3: OLDER: `Makefile`, `common.sh`, `p3.sh`. Can alter: the build only: two more programs under each sanitizer; the mount-root line was already in both `run.sh` | no (`--small` at `656a9a2849` built both programs: `p2/122848` on fcstor004, `p3/122841` on node9900) |
-| 4 | `68decf2c21` 12:25 | `5ae80a0403` 10:01 | OLDER: `Makefile`, `common.sh`, `p4.sh`. Can alter: none | not for files; one is ordered on fcstor003 |
-| 5 | `68decf2c21` 12:25 | `5ae80a0403` 08:41 (a later trial at `177b41f64a` has no result yet) | OLDER: `Makefile`, `common.sh`, `p5.sh`. Can alter: none | no |
-| 6a, 6c, 6e | `68decf2c21` 12:25 | `177b41f64a` 11:14, 11:24, 11:18 | 6a: OLDER: `Makefile`, `common.sh`, `p6a.sh`. 6c, 6e: OLDER: `Makefile`, `common.sh`. Can alter: none | no |
-| 6b | `68decf2c21` 12:25 | `5a0d77ece3` 05:43; `e8898b7b5c` 11:50 running | OLDER: `Makefile`, `common.sh`, `p6b.sh`, `k33_daemons.py`. Can alter: against `5a0d77ece3`: mounts move to `/tmp/efs/mounts` on a numbered slot, `k33_daemons.py`; against `e8898b7b5c`: none (`Makefile` adds two programs 6b does not build; `common.sh` and `p6b.sh` add the start check of the deeper socket path) | no if `e8898b7b5c` passes |
-| 6d | `68decf2c21` 12:25 | `177b41f64a` 11:45 (launched with `p6d.sh` of `b251880880`) | OLDER: `Makefile`, `common.sh`, `p6d.sh`. Can alter: none | no |
-| 7a, 7c, 7e | `68decf2c21` 12:25 | `ec738a6110` 10:51, `177b41f64a` 11:26, `ec738a6110` 10:52 | 7a, 7e: OLDER: `Makefile`, `common.sh`, `p7e.sh`. 7c: OLDER: `Makefile`, `common.sh`. Can alter: none (`p7e.sh`: a release run's refusal only; 7a does not run it) | no |
-| 7b, 7d, 7f | `68decf2c21` 12:25 | `ec4dee9750` 08:15, `5ae80a0403` 08:49, `ae9e6d993b` 10:42 | OLDER: `Makefile`, `common.sh`, `p7_judge.py`, `p7e.sh`, `part7-rows.tsv`. Can alter: `p7_judge.py`: more matches than `reach_n` now fail a line; 7b's row asks 3 to 5 | **owed** |
-| 8 | `2360246108` 05:07 | `2360246108` 05:09 | newer | no |
-| 8b | `2360246108` 05:07 | `9802662a07` 04:35 | OLDER: `compat101/cell.py`. Can alter: `compat101/cell.py` (which server the status check wants DOWN) | **owed** |
-| 9 | `9f4ead0934` 04:23 | `f6af3d6335` 05:52 | newer by files, but the build check cannot pass on a fresh build (`takeover.sh` exports the 40-character id and greps the 12-character one) | **owed** (repair on `claude/gate101-p9-build-id`) |
-| 10a | `68decf2c21` 12:25 | `f6af3d6335` 05:48 | OLDER: `Makefile`, `common.sh`, `qualify.py`, `k33_daemons.py`, `test_k398_reformat.py`, `test_k484_mount_full.py`. Can alter: `k33_daemons.py`, `test_k398_reformat.py`, `test_k484_mount_full.py`, `qualify.py` | **owed** |
+A final run on fresh trees takes every skip-if-present block for the first time unless a trial did, so a trial counts
+only if it is newer than every file the part runs **and** ran those blocks. "Own run directory" means a condition on
+state inside the new directory each run makes (tree copies, built binaries, cluster identity, mount root), which no
+earlier run can satisfy. libfuse 3.18.3 is a precondition, not a block: the `Makefile` stops without it, and only 7f
+builds it.
+
+| Part | Newest commit touching its files | Newest whole trial (start, Dec 24) | Files changed since; then what can alter the run | Whole trial | Skip-if-present blocks | Did the kept trial run them |
+|---|---|---|---|---|---|---|
+| 1 | `f2fbaf0516` 12:25 | `05914b7589` 07:33 | OLDER: `Makefile`, `common.sh`, `budgets.tsv`, `test_make_test_recipe.py`. Can alter: `Makefile` (commands added to `test` and `test-slow`), `budgets.tsv`, `test_make_test_recipe.py` | **owed** (running at `656a9a2849`) | only on its own new run directory | yes, as every run does |
+| 1b | `f2fbaf0516` 12:25 | `f6af3d6335` 05:51 | OLDER: `Makefile`, `common.sh`, `k33_daemons.py`, `test_fault_linked.py`, `test_make_test_recipe.py`, `test_startup_signal.py`. Can alter: `tests/k33_daemons.py` (how a cluster takes its ports), `test_startup_signal.py` | **owed** | only on its own new run directory | yes, as every run does |
+| 1c | `68decf2c21` 12:25 | `a0512862ad` 05:50 | OLDER: `Makefile`, `common.sh`, `p1c.sh`, `qualify.py`, `k31_rdma_mount_cell.py`, `test_k106_accept_starved.py`, `test_k473_read_path.py`, `test_qualify_rdma_live.py`. Can alter: `scripts/qualify.py`, `test_qualify_rdma_live.py` (the K31 one-host form), `test_k473_read_path.py` | **owed** | only on its own new run directory | yes, as every run does |
+| 2, 3 | `68decf2c21` 12:25 | `815a4bc7ca` 10:45, 11:02 | 2: OLDER: `Makefile`, `common.sh`, `p2.sh`. 3: OLDER: `Makefile`, `common.sh`, `p3.sh`. Can alter: the build only: two more programs under each sanitizer; the mount-root line was already in both `run.sh` | no (`--small` at `656a9a2849` built both programs: `p2/122848` on fcstor004, `p3/122841` on node9900) | only on its own new run directory | yes, as every run does |
+| 4 | `68decf2c21` 12:25 | `5ae80a0403` 10:01 | OLDER: `Makefile`, `common.sh`, `p4.sh`. Can alter: none | not for files; one is ordered on fcstor003 | only on its own new run directory | yes, as every run does |
+| 5 | `68decf2c21` 12:25 | `5ae80a0403` 08:41 (a later trial at `177b41f64a` has no result yet) | OLDER: `Makefile`, `common.sh`, `p5.sh`. Can alter: none | no | only on its own new run directory | yes, as every run does |
+| 6a, 6c, 6e | `68decf2c21` 12:25 | `177b41f64a` 11:14, 11:24, 11:18 | 6a: OLDER: `Makefile`, `common.sh`, `p6a.sh`. 6c, 6e: OLDER: `Makefile`, `common.sh`. Can alter: none | no | only on its own new run directory | yes, as every run does |
+| 6b | `68decf2c21` 12:25 | `5a0d77ece3` 05:43; `e8898b7b5c` 11:50 running | OLDER: `Makefile`, `common.sh`, `p6b.sh`, `k33_daemons.py`. Can alter: against `5a0d77ece3`: mounts move to `/tmp/efs/mounts` on a numbered slot, `k33_daemons.py`; against `e8898b7b5c`: none (`Makefile` adds two programs 6b does not build; `common.sh` and `p6b.sh` add the start check of the deeper socket path) | no if `e8898b7b5c` passes | only on its own new run directory | yes, as every run does |
+| 6d | `68decf2c21` 12:25 | `177b41f64a` 11:45 (launched with `p6d.sh` of `b251880880`) | OLDER: `Makefile`, `common.sh`, `p6d.sh`. Can alter: none | no | only on its own new run directory | yes, as every run does |
+| 7a, 7c, 7e | `68decf2c21` 12:25 | `ec738a6110` 10:51, `177b41f64a` 11:26, `ec738a6110` 10:52 | 7a, 7e: OLDER: `Makefile`, `common.sh`, `p7e.sh`. 7c: OLDER: `Makefile`, `common.sh`. Can alter: none (`p7e.sh`: a release run's refusal only; 7a does not run it) | no | 7a, 7c: only on the run directory. 7e: `p7e.sh` copies the source to `/data1/efs/src/<commit>-k508plain` only if absent and builds in it | 7a, 7c: yes. 7e: yes, built fresh (290 compile lines) |
+| 7b, 7d, 7f | `68decf2c21` 12:25 | `ec4dee9750` 08:15, `5ae80a0403` 08:49, `ae9e6d993b` 10:42 | OLDER: `Makefile`, `common.sh`, `p7_judge.py`, `p7e.sh`, `part7-rows.tsv`. Can alter: `p7_judge.py`: more matches than `reach_n` now fail a line; 7b's row asks 3 to 5 | **owed** | 7b, 7d: only on the run directory. 7f: `pair_load.sh` extracts `t-<sha>` under a shared `pairload/` only if absent; `build_arm.sh` runs `make libfuse` and `make` in it | 7b, 7d: yes. 7f: libfuse installed and both trees compiled whole (344 and 310 lines); the 1.0 tree's extraction was skipped (earlier runs had made it) |
+| 8 | `2360246108` 05:07 | `2360246108` 05:09 | newer | no | the 1.0 tree is a fixed, already built directory that `gate.sh` never builds | reused (binaries of Dec 23 16:15), as every run will |
+| 8b | `2360246108` 05:07 | `9802662a07` 04:35 | OLDER: `compat101/cell.py`. Can alter: `compat101/cell.py` (which server the status check wants DOWN) | **owed** | as part 8 | reused, as every run will |
+| 9 | `9f4ead0934` 04:23 | `f6af3d6335` 05:52 | newer by files, but the build check cannot pass on a fresh build (`takeover.sh` exports the 40-character id and greps the 12-character one) | **owed**: no whole trial of a landed script, the 05:59 pass ran an unmerged fix (`ea3e51233f`); repair `9b303916ce` is running whole | `takeover.sh` builds only if `$BIN/built` is missing (per host and commit) | built fresh: the four trees' `build.log` are of 05:53 to 05:55, after the 05:52 start |
+| 10a | `68decf2c21` 12:25 | `f6af3d6335` 05:48 | OLDER: `Makefile`, `common.sh`, `qualify.py`, `k33_daemons.py`, `test_k398_reformat.py`, `test_k484_mount_full.py`. Can alter: `k33_daemons.py`, `test_k398_reformat.py`, `test_k484_mount_full.py`, `qualify.py` | **owed** | only on its own new run directory | yes, as every run does |
 
 ## How each part runs in the final run
 
@@ -156,6 +163,11 @@ Before any part starts: every branch or sha a row of `part7-rows.tsv` names is i
 - Same head: the whole part again (a part has no partial rerun that counts). 4, 5, 7a, 7b and 7f need the host alone
   again. In 6b a second teardown red is a finding, not a retry.
 - A red that needs a source change moves the head, and every part repeats.
+- A red of 6a or 6b by time-to-caught-up in the K22 cells (`k22-leader-admission`, `k22-snapshot-import-1gib`) is read
+  against the signed difference (leader commit minus the member's applied index) from the member logs before it is
+  called a product red: the test's check is `abs(applied - commit) < 2000` with the commit read first, at about 9,000
+  commits a second, so it can fail a member that is AHEAD of the earlier-read commit. The one-sided check is a test fix
+  for after the cut. Source: `docs/status/2026-12/k515-resend-pause-20261223.md` on `claude/k515-resend-pause`.
 - [K398](../k/K398.md): a red of the `fusermount3 -u` assertion of a fenced mount (`tests/test_k398_reformat.py`, seen
   once in `4c681f3d47`'s part 1) in the final run is a red, and is judged from its log. The harness's kill of mount "a" is
   expected by the cell; no part prints a count of kills; a kill of any other mount would not be seen by this gate. A
