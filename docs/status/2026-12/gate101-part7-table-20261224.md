@@ -76,6 +76,17 @@ Not run at the final head: `p7d` (fcstor006 refused a hold), and `p7a`, `p7b`, `
 fcstor006 without a hold by mistake and stopped within a minute, while it was still building; its directories remain
 (`~/orcd/scratch/efs/gate101/k520-red-bd6d`, `/data1/10/k520red-bd6d`).
 
+### Later the same day (trials, not the gate)
+
+| lines | commit, host | result |
+|---|---|---|
+| `p7d`: k475, k470, k520-waiters, k520, k473-nopause, k473-killed | `fa7ce4c725f4`, fcstor005 | passed |
+| `p7d`: k249, k252 | `80b149106f40`, fcstor005 | passed (the run at `fa7ce4c725f4` failed to build the fault tree; `p7.sh` fixed) |
+| `p7c`: k501-units, k501-mounted | `80b149106f40`, fcstor004 | units passed; mounted: state not reached, 0 wrong of 10, no failed unmount |
+| `p7e`: k508 | `0fe118dcaa7e`, efs4 | NOTRUN: stop form reached 0 of 10, delete form 2 of 10; 0 wrong of 20 |
+
+`p7a` and `p7b` have not run: they need a host held alone and none was free.
+
 ## Must land first
 
 The three files are on devel (`dbeb246cf7`, merged by `2856d48097`); `k473_load.c` is blob `08ccbe9574`.
