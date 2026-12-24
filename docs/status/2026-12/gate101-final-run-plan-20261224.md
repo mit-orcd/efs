@@ -323,16 +323,54 @@ One part at a time on a host:
 | fcstor003 | 1b (34), 7c (23) | 57 |
 | fcstor004 | 1, again (24), 6e (6) | 30 |
 | fcstor005 | 2 (16), 3 (30), 7d (32), 10a (34) | 112 |
-| fcstor006 | 9 (5), 8 (18), 8b (7), 6b (107), 7a (26), 7b (4), 6d (2) | 169 |
+| fcstor006 | 6b (107, alone), 9 (5), 8 (18), 8b (7), then 7a (26), 7b (4), 6d (2) | 169 |
 | efs4 | 7e (4) | 4 |
 
-**The longest chain is fcstor006, about 169 minutes**, then node9900 131 and fcstor005 112. fcstor006 carries 7a and 7b
-(same-host rule) besides 9, 8, 8b and 6b. Running 6b on its default fcstor004 instead would give fcstor004 137 and
-fcstor006 62, with no default to change, and would owe 6b a whole trial on fcstor004 at today's scripts.
+**The longest chain is fcstor006** (fable: it stays). Order (the tech lead): 6b first and alone, then 9, 8, 8b as in
+today's trials, none beside 6b while it is judged by time: about 139 minutes (2 h 20 min) from `H`. **7a, 7b and 6d are
+planned on fcstor006 too** (their trials' host, and 6d's default): with them the chain is about 169 minutes (2 h 50 min).
+Mac items come on top. The next longest are node9900 (131) and fcstor005 (112).
 
 `p6b.sh`, `p6d.sh` and `p6e.sh` take no host argument (the host is fixed in `gate_main`; only `GATE_HOST` overrides), so
 6b on fcstor006 by a plain command needs the default in `p6b.sh` changed, with its trial before `H`. With part 4 on
 node9900, fcstor003 is not needed for part 4, and 7b stays on fcstor006.
+
+### Trial commands against the final-run rows
+
+The typed command line is in no run directory. Each command below is **derived** from the run's `log.txt` first line
+(commit, host, store slot) and `run.sh`, against the script's default host; a variable is named where the host or list
+cannot be had without it. A host given to a script that takes one may equally have been `GATE_HOST`. `C` is the trial's
+commit. Rows also take `GATE_RELEASE=H`, and `GATE_SLOT=NN` on fcstor hosts.
+
+| Part | Newest whole trial's command | Final-run row | Equal? |
+|---|---|---|---|
+| 1 | `p1.sh C` (node9901, the default then) | `p1.sh H fstor007` | differs: host (strict class) |
+| 1, again | `GATE_SLOT=09 p1.sh C fcstor004` | `p1.sh H fcstor004` | equal |
+| 1b | `GATE_SLOT=12 p1b.sh C fcstor003` | `p1b.sh H fcstor003` | equal |
+| 1c | `p1c.sh C` | `p1c.sh H` | equal |
+| 2 | `GATE_SLOT=07 p2.sh C fcstor005` | `p2.sh H fcstor005` | equal |
+| 3 | `GATE_SLOT=07 p3.sh C fcstor005` | `p3.sh H fcstor005` | equal |
+| 4 | `p4.sh C node9901`; running: `p4.sh C node9900` | `p4.sh H node9900` | equal to the running one only |
+| 5 | `p5.sh C` | `p5.sh H` | equal |
+| 6a | `p6a.sh C node9900` | `p6a.sh H node9900` | equal |
+| 6b | `GATE_HOST=fcstor006 GATE_SLOT=09 p6b.sh C` (running); `GATE_SLOT=09 p6b.sh C` (fcstor004, passed) | `p6b.sh H` once its default is fcstor006 | **differs: `GATE_HOST`** (proposed to fable: the trial's command verbatim) |
+| 6c | `p6c.sh C node9900` | `p6c.sh H node9900` | equal |
+| 6d | `GATE_HOST=node9900 p6d.sh C` | `p6d.sh H` | **differs: `GATE_HOST`; the row runs on fcstor006** |
+| 6e | `GATE_HOST=node9900 p6e.sh C` | `p6e.sh H` | **differs: `GATE_HOST`; the row runs on fcstor004** |
+| 7a | `GATE_SLOT=10 p7.sh a C fcstor006` | `p7.sh a H fcstor006` | equal |
+| 7b | `GATE_SLOT=10 p7.sh b C` (fcstor006, the default) | `p7.sh b H fcstor006` | equal |
+| 7c | `GATE_SLOT=10 p7.sh c C fcstor003` | `p7.sh c H fcstor003` | equal |
+| 7d | `GATE_SLOT=10 p7.sh d C fcstor005` | `p7.sh d H fcstor005` | equal |
+| 7e | `p7.sh e C` | `p7.sh e H` | equal |
+| 7f | `p7.sh f C` | `p7.sh f H` | equal |
+| 8 | `CELL_MOUNT=fcstor004 CELL_HOSTS=fcstor003,fcstor012,fcstor007 p8.sh C` | `p8.sh H` | differs: `CELL_MOUNT`, `CELL_HOSTS`; the run after 6b is the row's command |
+| 8b | `CELL_MOUNT=fcstor004 CELL_HOSTS=fcstor003,fcstor005,fcstor012 p8b.sh C` | `p8b.sh H` | differs: as 8 |
+| 9 | `TAKEOVER_MOUNT=fcstor005 TAKEOVER_MEMBERS="fcstor008 fcstor009 fcstor011" p9.sh C` | `p9.sh H` | differs: both; the run after 6b is the row's command |
+| 10a | `GATE_SLOT=12 p10a.sh C fcstor005` | `p10a.sh H fcstor005` | equal |
+
+Argument parsing, by reading: every final-run row parses. p1 to p5, p1b, p1c and p10a take `COMMIT [HOST]`; `p7.sh`
+takes `LETTER COMMIT [HOST]` (`e` passes to `p7e.sh`); `p6b.sh`, `p6d.sh`, `p6e.sh` take the commit only and **stop** on a
+host (`unknown argument`); `p8.sh`, `p8b.sh`, `p9.sh` read the commit only and **silently ignore** a host.
 
 ## A red
 
