@@ -214,6 +214,9 @@ k474_bound_unit|tests/test_k474_bound_unit.py
 k171_setattr_wait|tests/test_k171_setattr_wait.py
 k465_read_cap|tests/test_k465_read_cap.py
 k518_lock_window|tests/test_k518_lock_window.py
+k150_collector|tests/test_k150_collector.py
+open_lease|tests/test_open_lease.py
+k470_open_real|tests/test_k470_open_real.py
 k410_setattr_busy|tests/test_k410_setattr_busy.py
 k165_report_wait|tests/test_k165_report_wait.py
 k171_fixture_barrier|tests/test_k171_fixture_barrier.py
@@ -325,6 +328,8 @@ snap_import_pump|tests/test_snap_import_pump
 k500_base_label|tests/test_k500_base_label.py
 # K485: a reader's pull beside this mount's commit, both on the row floors.
 k485_row_floor|tests/test_k485_late_row.py floor-race
+# K344: the store's proof and durability cases (threaded sync roots).
+store_durability|tests/test_store_durability
 LEOF
 }
 
@@ -429,6 +434,9 @@ k474_bound_unit|tests/test_k474_bound_unit.py
 k171_setattr_wait|tests/test_k171_setattr_wait.py
 k465_read_cap|tests/test_k465_read_cap.py
 k518_lock_window|tests/test_k518_lock_window.py
+k150_collector|tests/test_k150_collector.py
+open_lease|tests/test_open_lease.py
+k470_open_real|tests/test_k470_open_real.py
 k410_setattr_busy|tests/test_k410_setattr_busy.py
 k165_report_wait|tests/test_k165_report_wait.py
 k171_fixture_barrier|tests/test_k171_fixture_barrier.py
@@ -545,6 +553,8 @@ waiter_cut_full_flush|tests/test_node_waiter_cut.py full_flush
 put_retry_two_full|tests/test_put_retry_budget.py two_full
 put_retry_two_full_held|tests/test_put_retry_budget.py two_full_held
 put_retry_one_down_one_full|tests/test_put_retry_budget.py one_down_one_full
+# K344: the store's proof and durability cases (threaded sync roots).
+store_durability|tests/test_store_durability
 LEOF
 }
 

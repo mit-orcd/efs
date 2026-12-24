@@ -31,7 +31,9 @@ if sys.argv[5] == 'tcp' and 'tcp-h04' in expected:
         with open(out / 'long-ready', 'rb', buffering=0) as f: assert f.read(1) == b'L'
         with open(out / 'short-ready', 'wb', buffering=0) as f: f.write(b'S')
 if os.environ.get('HOLD') and name in ('tcp-h04', 'tcp-h02'):
-    print('READY', os.getpid(), flush=True)
+    # One write: two lanes share the pipe, and an unbuffered print() (PYTHONUNBUFFERED) sends word, number and newline
+    # apart, which mixes them into "READYREADY  12 34".
+    os.write(1, b'READY %d\\n' % os.getpid())
     with open(out / 'hold', 'rb') as f: f.read()
 with (out / 'finished').open('a') as f: f.write(name + '\\n')
 sys.exit(1 if name == os.environ.get('FAIL_GROUP') else 0)

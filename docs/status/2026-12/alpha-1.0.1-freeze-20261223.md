@@ -8,7 +8,7 @@ a later release, or a line in the notes; a finding that loses data goes to the u
 [K474](../k/K474.md), [K475](../k/K475.md), [K488](../k/K488.md), [K494](../k/K494.md), [K498](../k/K498.md), [K500](../k/K500.md) with
 [K514](../k/K514.md), [K503](../k/K503.md), [K399](../k/K399.md)'s step-down, [K508](../k/K508.md). Since wave 1901 (devel b7029ebb11):
 [K491](../k/K491.md), [K398](../k/K398.md), [K497](../k/K497.md), [K465](../k/K465.md) with [K518](../k/K518.md) and [K470](../k/K470.md),
-[K387](../k/K387.md) with [K484](../k/K484.md) and the first half of [K502](../k/K502.md); the scripts of the gate. Since wave 1902: [K501](../k/K501.md); since wave 1905: [K485](../k/K485.md) with [K482](../k/K482.md) and [K511](../k/K511.md).
+[K387](../k/K387.md) with [K484](../k/K484.md) and the first half of [K502](../k/K502.md); the scripts of the gate. Since wave 1902: [K501](../k/K501.md); since wave 1905: [K485](../k/K485.md) with [K482](../k/K482.md) and [K511](../k/K511.md); since wave 1922 (devel 9e18a758a6): [K520](../k/K520.md)'s unlock part.
 
 ## Still to land, in this order (evening of Dec 23)
 
@@ -16,7 +16,6 @@ a later release, or a line in the notes; a finding that loses data goes to the u
 |---|---|---|---|
 | 3 | [K473](../k/K473.md) | `claude/k473-on-join` | shown: 35 of 40 reads EIO on the base, 0 of 84,218 with it; units, lists, member cells |
 | 4 | [K531](../k/K531.md) (D201) | `claude/k531-bounded` 0161371fef | its conditions, on the head of 2; else a line in the notes |
-| beside, if small (D199) | [K520](../k/K520.md) | `claude/fix-k520` c2ff3dce7a | fable's go; the merge onto devel |
 
 [K489](../k/K489.md) went to 1.2 ([D202](../decisions.md)). [K508](../k/K508.md)'s gate cell runs on the VM efs4.
 
@@ -46,23 +45,76 @@ Alpha scope (user, Dec 19): the POSIX suites and the tests that qualify each fix
 | Part | What | Host | Minutes (earlier runs) |
 |---|---|---|---|
 | 1 | `make test-all`, group G | one | 30 or more; `make test-long` alone took longer on Dec 23 |
-| 2 | AddressSanitizer list, 159 entries (count grows with the fixes) | fcstor or fstor007 | 10 |
-| 3 | ThreadSanitizer list, 151 entries | x86 ORCD host | 15 |
+| 2 | AddressSanitizer list, 181 entries on devel Dec 24 (count grows with the fixes) | fcstor or fstor007 | 10 |
+| 3 | ThreadSanitizer list, 174 entries on devel Dec 24 | x86 ORCD host | 15 |
 | 4 | POSIX suites, three members, TCP (Q3T) | one | 79 |
 | 5 | POSIX suites over RDMA (Q3R), once (fable, Dec 23), because 1.0.1 changes the client's waits | hardware RDMA | 78 |
 | 6 | Member cells: frozen (also with truncate()), stalled, one killed; K22, K108, K109, K111, K113 (SIT) | one | 189, the longest |
 | 7 | One cell for each row of the list above, on plain builds; for K508, K501 and K465 with K518 the mounted cell that was red before the fix, with the number of tries | two | about 60 |
 | 8 | 1.0 and 1.0.1 refuse each other in every pairing, nothing written; a 1.0 cluster opens under 1.0.1 (rehearsal running now) | one | 30 |
-| 9 | [K475](../k/K475.md)'s take-over on distinct hosts with hardware RDMA; on one of the standing medium clusters; the user, Dec 23: "yes, run part 9 over RDMA" | four | 30 |
+| 8b | 1.0.1 takes over 1.0's stores after a clean stop and after kill -9 with the fence (`compat101/gate.sh 9`); TCP; over RDMA only with the user's word | four | 30 |
+| 9 | [K475](../k/K475.md)'s take-over on distinct hosts with hardware RDMA, in run directories of its own, nothing wiped (not on a standing cluster); the user, Dec 23: "yes, run part 9 over RDMA" | four | 30 |
 
 - Side by side on seven hosts the wall time is that of part 6, a bit over three hours. The parts do not depend on each other.
 - A red is compared with the same test on 1.0 or on the head before the fix, and named. Every NOTRUN has its reason; known now:
   `tsan_tsd_destructor` (the toolchain cannot show its case), `test_cluster_stop.py` (no cluster scripts), `test_rdma_memcheck.py` (no valgrind header),
   `k249` and `k252` of `test-long` on a plain build (they need the fault build).
 - Known reds that are named, not cleared: `test_k211_turn_content.py` ([K388](../k/K388.md), wrong bytes when one mount appends beside another's write(); a limit of 1.0 too),
-  and `k106_accept_starved` under ThreadSanitizer until K387 is in; then it must be green ten times of ten.
+  and `k106_accept_starved`, scenario all_starved, under a sanitizer. This page asked for ten of ten once K387 was in; that is withdrawn (Dec 24): after
+  K387 it is red in 2 of 20 runs alone under AddressSanitizer, from an older cause ([K538](../k/K538.md)), not from K387. Rule (fable and the coordinator, Dec 24):
+  - Before parts 2 and 3 the entry runs 40 times under AddressSanitizer on the release head plus K538's repair, on a host held alone. Both commits stand
+    here, and `git diff HEAD REPAIRED -- src include` shows the repair only. One red of the 40 is another cause and fails the part.
+  - 40 green show that the repair takes this red away at a rate of one in ten (about 1.5 % by luck). They do not show that the entry has no
+    second, rarer cause.
+  - Then a red of this entry in part 2 or 3 is named K538 if its log has the plain lines (silent dial, leader marked down, `fsync()` EIO at about 35 s). It
+    runs once more and must be green; two reds, or any other red, fail the part.
+  - A second shape was seen once (K480's tree, ThreadSanitizer, fstor007): no silent dial, `node-waiter-cut` marks members 3, 1 and 2 within
+    1.4 s, `fsync()` EIO at 30.3 s. It is **not** K538 by its lines and fails the part, until a unit shows that the cause is the same.
+  - Owed before the 40 start: the exact lines as a build without trace prints them. Without them this red is not a named one.
 - `k171_progress` under AddressSanitizer was the test's fault (it needed two writers to meet by chance); repaired on devel since wave 1877.
 - A red of `tests/test_put_retry_budget.py` without an assert line and with a run time near 5 s is its harness's limit (a whole run takes about 4 s on the Mac): run it alone again. The limit is not raised; a shorter sweep is 1.2.
 - `tests/test_posix_phase_trace.py` failed once in a parallel run on the Mac and the failing line was not kept; it then passed 27 of 27 there and 3 of 3 on fcstor006. If it shows again, keep the line and open a row.
 - With `GATE_RELEASE` set, no part starts while a row of `scripts/evidence/gate101/part7-rows.tsv` names a commit that is not in the release head.
 - Then the notes, the tag and the push, each on the user's word.
+
+## Trials on devel 355ecfd277 (Dec 24, evening)
+
+| Part | Host | Form | Result | Wall time |
+|---|---|---|---|---|
+| 2 | fcstor004 | ASan, three entries (k171_progress, k106_accept_starved, k383_recovery_forward) | RESULT failed (rc 1): PASS k383, PASS k171, FAIL k106_accept_starved (two fsync() EIO, started at 5.1 s and 9.1 s, 30 s each); VERDICT FAIL, 3 run, 1 failed | about 4 min (141 s build, 85 s the run) |
+| 1 | node9901 | full | not started: held alone by another session | not measured |
+| 3 | node9900 | TSan, three entries | not started: held alone by another session | not measured |
+| 4 | fcstor003 | Q3T, one cell | not started: no allowed host free | not measured |
+| 5 | fstor007 | Q3R, one cell | not started: no allowed host free | not measured |
+| 6 | fcstor005 and fcstor003 | one SIT row and one K106 run | not started: no allowed host free | not measured |
+
+The k106_accept_starved failure under AddressSanitizer is not in the freeze page's list of known reds (only its ThreadSanitizer case is named). Another gate ran on that host at the time, and the entry passed in K485's list on the same source; it is being repeated on a quiet host before a row is opened.
+The part scripts 1 to 6 now take `COMMIT HOST [--small]`; each keeps its measured host as the default. The commit is 6024ec6464.
+
+## Host plan for the gate (Dec 24)
+
+The servers fcstor008 to fcstor013 take no mount, not even for a moment: make test-all, the sanitizer lists, the POSIX suites
+and the member cells mount. fcstor013 refuses sessions; fcstor014 and fcstor015 are down; the tracker's "free" is not a host to use.
+Mount hosts only: fcstor003, fcstor004, fcstor005, fcstor006, fstor007, node9900, node9901. Servers without mounts may use fcstor007 to fcstor012
+(not the m1 volumes of fcstor007 to fcstor009).
+
+| Part | Host | Note |
+|---|---|---|
+| 1 `make test-all` | node9901 | the long one; first to start |
+| 2 AddressSanitizer | fstor007 | ASan does not run on node9900 or node9901 |
+| 3 ThreadSanitizer | fcstor003 | x86 with libtsan; may share a host with activity sanitizer |
+| 4 Q3T (TCP) | fcstor004 | |
+| 5 Q3R (RDMA) | node9900 | members on the same host, as in 1.0's gate; `qualify.py` cannot place them elsewhere |
+| 6 member cells | fcstor005 | |
+| 8 refusals | fcstor006 | |
+| 7 and 9 | after the first parts are done | |
+
+Holds on the tracker at this writing: every host above is held (fcstor003 to fcstor006 and fstor007 by other sessions; node9900 and node9901 each
+for one `make -i test`). K473, K531 and K527's step 1 go before this gate.
+
+## Collecting the part results
+
+`scripts/evidence/gate101/collect_results.py DIR [DIR ...]` reads each part's run directory (`result.txt` and `log.txt`) and prints one table:
+part, commit, host, status, rc, trial, minutes, counts, "(ignored)" lines, NOTRUN reasons. A part passes only with a `passed` RESULT line and rc 0.
+A missing, empty or cut-off result reads as failed. Its test is `scripts/evidence/gate101/test_collect_results.py` (run it by hand: `python3 test_collect_results.py`);
+it runs on made-up files, including a cut-off one.

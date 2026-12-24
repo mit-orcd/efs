@@ -14,4 +14,6 @@ body() {
     [ $rc -eq 3 ] && echo "qualify returned NOTRUN: see $D/qualify.out" > $D/notrun.txt
     return $rc
 }
-gate_main p4 fcstor003 cluster 79 "1.0.1 gate part 4: POSIX suites, three members, TCP (Q3T)" body "$@"
+# HOST: the second argument (COMMIT HOST [--small]); the default is the host the part was measured on
+case "${2:-}" in ""|--small) HOST_ARG=fcstor003;; *) HOST_ARG=$2; set -- "$1" "${@:3}";; esac
+gate_main p4 "$HOST_ARG" cluster 79 "1.0.1 gate part 4: POSIX suites, three members, TCP (Q3T)" body "$@"

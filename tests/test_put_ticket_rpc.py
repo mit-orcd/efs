@@ -9,7 +9,7 @@ EIO. The degraded mark (fsync with a member down) follows the same rule."""
 from pathlib import Path
 import os,shlex,subprocess,tempfile
 root=Path(__file__).resolve().parents[1];s=Path(os.environ.get('EFS_INODE_RPC_SOURCE',root/'src/client/inode_rpc.c')).read_text()
-a=s.index('static int rpc_put_ticket(');b=s.index('int efs_client_rpc_publication(',a)
+a=s.index('static int rpc_put_ticket(');b=s.index('\n}\n',s.index('int efs_client_rpc_degraded_mark(',a))+3
 h=s[s.index('static int rpc_mkfs_exchange('):s.index('/* Raw session replies')]
 STUB='static unsigned awaits;static void efs_client_conn_await_reply(efs_node_id_t n,struct efs_conn *c){(void)n;(void)c;awaits++;}\n'
 

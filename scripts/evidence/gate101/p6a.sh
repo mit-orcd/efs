@@ -12,4 +12,6 @@ body() {
     gate_count_sit "$D/sit1/si" || { echo "a count is short: see COUNT lines" > $D/notrun.txt; [ $rc -eq 0 ] && rc=3; }
     return $rc
 }
-gate_main p6a fcstor005 cluster 2 "1.0.1 gate part 6a: SIT row k22-leader-admission" body "$@"
+# HOST: the second argument (COMMIT HOST [--small]); the default is the host the part was measured on
+case "${2:-}" in ""|--small) HOST_ARG=fcstor005;; *) HOST_ARG=$2; set -- "$1" "${@:3}";; esac
+gate_main p6a "$HOST_ARG" cluster 2 "1.0.1 gate part 6a: SIT row k22-leader-admission" body "$@"

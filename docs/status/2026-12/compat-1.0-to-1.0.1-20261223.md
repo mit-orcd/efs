@@ -361,6 +361,7 @@ directory on the shared disk.
 | part 9, clean stop | `69e6149b0895` (`d3f958442c98`, `f10c25f1d559`) | `9baae5113e` | **PASS**: 20,052 entries equal (all stat fields), new writes held across a restart (20,302) |
 | part 9, kill -9 | the same | `9baae5113e` | **PASS**: three servers killed within 2 ms (hosts' clocks) and the mount; 20,051 old entries equal; 9 of 8,056 files the dead mount wrote `EIO` until the fence; after it all 8,056 readable and deletable, and of 14,907 operations with `fsync()` returned, 0 wrong (12 cut) |
 | part 8 | `b9af23d8fa1a` (`d38578055589`, `705c9f0d483e`) | `f7a9b81d5` | **PASS**: 10 of 10 mounts refused each way with 10 refusal lines on the server asked, no file outside `log/` changed, raft indices and `kvdigest` equal; the 1.0 server refused and refusing on all sides, its applied index and `data/` unmoved; a new mount started beside it fails and names it |
+| part 8 with the opening (`dnew`), K501 and K485 in | `355ecfd277cd` (`0f88e04dec69`, `1068899d0c74`) | `522c2829ba` | **PASS**: the refusals as above; a copy of the 1.0 stores opens under it, 20,052 entries equal (all stat fields), new writes held across a restart (20,302). Mount on fcstor004 (`CELL_MOUNT`) |
 
 Earlier runs that failed, all on the script's own checks:
 

@@ -138,7 +138,7 @@ Historical October 22 legend (retained):
 | K12 | O_EXCL create answered EEXIST | correctness | VERIFY | no | [K012](k/K012.md) |
 | K13 | Folded span retry resurrects after history eviction (W88, W86) | publication correctness | VERIFIED | yes | [K013](k/K013.md) |
 | K14 | Multi-chunk publication is not atomic (torn reads, W77) | integration gap | VERIFIED | yes | [K014](k/K014.md) |
-| K15 | Append reservation replay across leader changes; slow REPORT (W64, W52) | correctness | VERIFY | no | [K015](k/K015.md) |
+| K15 | Append reservation replay across leader changes; slow REPORT (W64, W52) | correctness | FIXED | no | [K015](k/K015.md) |
 | K16 | Fragment integrity is not bound to identity (W75) | integrity | VERIFIED | yes | [K016](k/K016.md) |
 | K17 | STALE replay convergence: C1 passed, pub-stale criterion open (0a, D27) | correctness | VERIFIED | yes | [K017](k/K017.md) |
 | K18 | Fold/GC data loss (W54, W38): distinct-host RDMA gate not run | correctness | VERIFIED | yes | [K018](k/K018.md) |
@@ -152,7 +152,7 @@ Historical October 22 legend (retained):
 | K26 | LeakSanitizer aborts on node9900/node9901; F1 needs a working leak check | environment | VERIFIED | no | [K026](k/K026.md) |
 | K27 | ior easy write on `d94ca85bf` is 710–863 MiB/s against 1,329 MiB/s on `08cc16af4`, same cluster, thr | regression, unattributed | CLOSED | no | [K027](k/K027.md) |
 | K28 | clusters larger than four members (cap raised to 16) | implementation gap / scope | VERIFIED | yes | [K028](k/K028.md) |
-| K29 | Append path stalls near zero for minutes without a leader change | availability / performance | VERIFY | no | [K029](k/K029.md) |
+| K29 | Append path stalls near zero for minutes without a leader change | availability / performance | CLOSED | no | [K029](k/K029.md) |
 | K30 | Intermittent `make test` failures on devel on amd (32 CPU; Oct 23, merged `9b38af915`, full suite 1, | test correctness | VERIFIED | no | [K030](k/K030.md) |
 | K31 | RDMA clients lost larger replies when the mount session started before the daemon fork | correctness / transport, alpha blocker | VERIFIED | no | [K031](k/K031.md) |
 | K32 | ior easy write fell from ~1.3 GiB/s to ~0.36–0.5 GiB/s after the fourth wave; reads unchanged | performance regression (Stage 3 by D50) | DECIDED | no | [K032](k/K032.md) |
@@ -473,7 +473,7 @@ Historical October 22 legend (retained):
 | K347 | fsync() returns EIO after a data flush ends BUSY (rc -13) on a healthy cluster; the data is published 32-39 s later | Client, data upload under a seven-mount load (4 of 55 runs, Dec 13) | OPEN | no | [K347](k/K347.md) |
 | K348 | fsync() returns EIO after the 30 s flush bound although the data is stored, seven mounts on a saturated disk (not the L35 case) | Client, `fsync()` waiting behind another call on the same file under a seven-mount load (rare; seen once) | OPEN | no | [K348](k/K348.md) |
 | K349 | the seven-mount suite misses its test deadlines on intel1 over TCP (10 of 12 runs red on devel) | Test or server, seven mounts and three members on one host (intel1, one NVMe, load 12-17 on 8 CPUs) | OPEN | no | [K349](k/K349.md) |
-| K350 | a store on XFS: the first write of each new fragment file takes milliseconds of CPU in the allocator once free space is fragmented (node9900, Dec 12) | Server store on XFS, speed: every fragment PUT creates and first-writes a new file (no stored data at risk) | VERIFY | no | [K350](k/K350.md) |
+| K350 | a store on XFS: the first write of each new fragment file takes milliseconds of CPU in the allocator once free space is fragmented (node9900, Dec 12) | Server store on XFS, speed: every fragment PUT creates and first-writes a new file (no stored data at risk) | CLOSED | no | [K350](k/K350.md) |
 | K351 | fragment files are written without regard to the store filesystem's geometry (stripe unit and width, allocation alignment) | Server store layout, speed (alpha 1.1, by the user's word) | OPEN | no | [K351](k/K351.md) |
 | K352 | a metadata group with more than 4,294,967,295 live rows cannot write a snapshot, so a new or lagging member never catches up | Server metadata store (kv_lsm snapshot export), scale limit, alpha 1.1 by the user's word (found by reading code, not reproduced) | FIXED | no | [K352](k/K352.md) |
 | K353 | the metadata store holds one open file per segment, and a failed open is reported as NOT_FOUND, so running out of descriptors looks like a missing segment | Server metadata store (kv_seg), error mapping and descriptor use (EMFILE mapping reproduced on one valid segment); the EMFILE mapping fix alpha 1.2, the descriptor bound alpha 1.1 with the storage engine (D158; first set 1.1 by the user, Dec 13, wave 532) | FIXED | no | [K353](k/K353.md) |
@@ -516,7 +516,7 @@ Historical October 22 legend (retained):
 | K390 | fstat() after a mount's own fsync() returned a size 1,728 bytes short of its write's end, once, with another mount appending (K388 probe) | Client size after fsync; seen once in the K388 probes | OPEN | no | [K390](k/K390.md) |
 | K391 | after a member restart every new fragment takes the fallback placement path, and PUTs are slower with 14 stores than with 4 | Server fragment placement after reopen; store-count scaling (D113) | OPEN | no | [K391](k/K391.md) |
 | K392 | write() by the owner returns EIO, and every later write() on that descriptor, after the same mount set set-ID bits on the open file (chmod or fchmod); nothing is stored and the bits stay set | Client and member setattr; set-ID clearing on the owner's write | VERIFIED | yes | [K392](k/K392.md) |
-| K393 | chunks are acknowledged with two of three copies on a healthy cluster under load: the third PUT's deadline passes with no member stopped | Client fragment upload; redundancy on a healthy cluster (D113, D64) | VERIFY | no | [K393](k/K393.md) |
+| K393 | chunks are acknowledged with two of three copies on a healthy cluster under load: the third PUT's deadline passes with no member stopped | Client fragment upload; redundancy on a healthy cluster (D113, D64) | OPEN | no | [K393](k/K393.md) |
 | K394 | fsync() returned EBUSY after 64 s for a 300 MiB file whose data was stored (seven-mount suite, once; corrected from EIO) | Client fsync wait; seen once in the K342 diag series | CLOSED | no | [K394](k/K394.md) |
 | K395 | a member that restarts while another member is at its connection cap cannot connect to it; if it then becomes leader, the full member is without a leader for 22 to 29 s and open() can return EIO | member connection cap and leadership (src/server/efsd.c accept path) | OPEN | no | [K395](k/K395.md) |
 | K396 | write(), fsync() or close() can return EIO although data of the file was acknowledged, or its own wait was granted, less than 30 s before: the no-progress clock of a call is not reset by progress it depends on | Client no-progress clock (D64); by source, not seen | OPEN | no | [K396](k/K396.md) |
@@ -660,9 +660,10 @@ Historical October 22 legend (retained):
 | K534 | the unit test of telemetry events fails when the reporter pauses: it sends more than there is room for | test only | OPEN | no | [K534](k/K534.md) |
 | K535 | two efs-fuse starts on one mount point at the same moment: the one that is refused can unmount the other's mount | client, start and unmount | OPEN | no | [K535](k/K535.md) |
 | K536 | one call can use several waits of its own in a row: write() and fsync() of up to 103 s with a refusing store | client, waits on a full or refusing store (D64) | OPEN | no | [K536](k/K536.md) |
-| K537 | efs-fuse --stop with a path through a symlink does not find the mount and blames TMPDIR | command refused with a wrong reason; nothing lost | OPEN | no | [K537](k/K537.md) |
+| K537 | efs-fuse --stop with a path through a symlink does not find the mount and blames TMPDIR | command refused with a wrong reason; or, under a second mount on the same path, the hidden mount stopped; no loss shown | OPEN | no | [K537](k/K537.md) |
+| K538 | A mount marks a member down that is answering it on open connections, when a new connection to it stays unanswered 5 s | write() or fsync() returns EIO though the member answers | OPEN | no | [K538](k/K538.md) |
 
-Current counts: 67 FIXED / 254 VERIFIED / 22 VERIFY / 17 CLOSED / 9 DECIDED / 168 OPEN (537 rows).
+Current counts: 68 FIXED / 254 VERIFIED / 18 VERIFY / 19 CLOSED / 9 DECIDED / 170 OPEN (538 rows).
 <!-- K-REGISTER:END -->
 
 

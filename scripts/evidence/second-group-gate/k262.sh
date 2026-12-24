@@ -3,7 +3,7 @@
 R=$HOME/orcd/scratch/efs/dce4e254f-second; W=/data1/04/dce4e254f-second/k262; M=/tmp/efs/mounts/dce4e254f-second-k262; L=$R/logs/k262
 grep -q ' /data1/04 ' /proc/mounts || { echo "no /data1/04 volume"; echo ALLDONE; exit 1; }
 mkdir -p $W $M $L || { echo ALLDONE; exit 1; }
-for t in head2 base-perf; do (cd $R/$t && make -j48 all tests/faults/efsd > $L/build-$t.log 2>&1); echo "$(date +%F_%T) host=$(hostname -s) built $t commit=$(cat $R/$t/.commit) rc=$? 'make -j48 all tests/faults/efsd' cc=$(gcc -dumpfullversion) $(grep -m1 '^CFLAGS' $R/$t/Makefile)"; done
+for t in head2 base-perf; do (cd $R/$t && make -j48 all tests/faults/efsd > $L/build-$t.log 2>&1); r=$?; echo "$(date +%F_%T) host=$(hostname -s) built $t commit=$(cat $R/$t/.commit) rc=$r 'make -j48 all tests/faults/efsd' cc=$(gcc -dumpfullversion) $(grep -m1 '^CFLAGS' $R/$t/Makefile)"; done
 for i in $(seq 1 30); do
   for t in $([ $((i%2)) = 1 ] && echo base-perf head2 || echo head2 base-perf); do
     l0=$(cut -d' ' -f1 /proc/loadavg)

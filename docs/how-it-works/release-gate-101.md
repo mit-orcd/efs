@@ -54,9 +54,10 @@ parts finish.
 
 The rows of part 7 are in `scripts/evidence/gate101/part7-rows.tsv` (one line per row: status, where, command, red before, minutes, reason).
 | 8 | `scripts/evidence/gate101/p8.sh` | the C1b session's `compat101/gate.sh 8` run from the Mac; this wrapper writes its RESULT line | fcstor006 (its holds) | — |
-| 9 | `scripts/evidence/gate101/p9.sh` | the C1b session's `compat101/gate.sh 9`; waits for its hosts and Mike's word for RDMA | fcstor008–010, fcstor006 | — |
+| 8b | `scripts/evidence/gate101/p8b.sh` | the C1b session's `compat101/gate.sh 9`, 1.0's stores taken over; TCP; over RDMA only with Mike's word. Its RESULT line is labelled p8b in the wrapper; gate.sh writes its own line as p9 | fcstor008–010, fcstor006 | — |
+| 9 | `scripts/evidence/gate101/p9.sh`, NOTRUN until `takeover.sh` is in | [K475](../status/k/K475.md)'s cell: a member whose drive hangs is named; distinct hosts, hardware RDMA, run directories of its own | four | — |
 
-Part 8 and part 9 belong to the C1b session. The part 8 wrapper calls its `compat101/gate.sh 8` from the Mac; part 8 passed on 73b3bbaf1ece (small form, fcstor006, `RESULT p8 73b3bbaf1ece passed`). Part 9 waits for its hosts and the user's word for RDMA. The wrappers' exit 0 means started: the verdict is the RESULT line in `result.txt`.
+Part 8 and part 8b belong to the C1b session; part 9 is K475's cell (until Dec 24 the scripts called 8b "part 9"). The part 8 wrapper calls its `compat101/gate.sh 8` from the Mac; part 8 passed on 73b3bbaf1ece (small form, fcstor006, `RESULT p8 73b3bbaf1ece passed`). Part 8b waits for its hosts, and for RDMA for the user's word. The wrappers' exit 0 means started: the verdict is the RESULT line in `result.txt`.
 
 ## Part 6b: result on 73b3bbaf1ece (FAILED at teardown)
 
@@ -105,7 +106,7 @@ With `GATE_RELEASE` set to the release head, `scripts/evidence/gate101/common.sh
 - `tests/test_k106_halt_fsync_live.py` is in no Makefile list. Only the gate runs it (part 6c and part 7's K488).
 - Part 6e: the count that qualifies is the rounds with a put in flight at the stop (`first_put_seen`). The counter also requires the kill (`t_kill_M`) and a write that returned ok; a round missing either is not counted as reached.
 - Part 6b: nothing of ours may be in the mount before the unmount. A second red there (a process of ours still in the mount at teardown) is a finding, not a retry.
-- The result of the compat cell on saved data (C1b, parts 8 and 9) goes to Mike as a question before it is recorded as a gate result.
+- The result of the compat cell on saved data (C1b, parts 8 and 8b) goes to Mike as a question before it is recorded as a gate result.
 
 ## The RESULT line: TRIAL or release
 

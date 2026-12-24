@@ -20,6 +20,7 @@ NOT_WIRED = {
     'tests/test_k484_mount_full.py': 'K484 mounted cell (three daemons behind a proxy each and a FUSE mount, Linux), not in make test because it needs a mount and takes six cases on one cluster: by hand, make -j4 all then EFS_STORE_ROOT=<run dir> TMPDIR=<run dir> python3 tests/test_k484_mount_full.py [discovery|declare|full|late|hold|full-daemon]',
     'tests/test_k498_lost_member.py': 'K495 walk, by hand: green since K475 (status says DEGRADED for a listed down member); nothing asserts a way back to three copies',
     'tests/test_k386_multi8_bound.py': 'K386 red-before of alpha 1.1 (D159): multi8 with its 8 s bound (four writers, or `two`), RED under load; by hand, the gate keeps test_k122_same_chunk.py multi8 without a time bound',
+    'tests/test_k527_refused_later.py': 'K527 red-before (design k527-design-20261224.md): red until K527 step 1 lands; by hand: python3 tests/test_k527_refused_later.py',
     'tests/test_k501_mounted.py': 'K501 mounted cell, three daemons and FUSE: by hand: EFS_STORE_ROOT=<run dir> TMPDIR=<run dir> python3 tests/test_k501_mounted.py',
     'tests/test_k458_memo_stat.py': 'K458 mounted case, run by hand with two mounts',
     'tests/test_k42_busy_budget.py': 'K42 owed cell (one shard append cleanup held BUSY through the 20 s budget): three daemons and FUSE, EFS_FAULTS build, about 45 s; to be placed by budget later, by hand: make -j4 all tests/faults/efsd then EFS_STORE_ROOT=<run> TMPDIR=<run>/tmp python3 tests/test_k42_busy_budget.py',
@@ -135,6 +136,38 @@ assert not set(cross_reasons) - set(cross_modes), 'NOT_WIRED_MODES names no mode
 assert not unrun, 'Python tests never run by `make test-all` and not listed with a reason (W139): %s' % unrun
 stale = sorted(s for s in NOT_WIRED if s in tokens or not (root / s).exists())
 assert not stale, 'NOT_WIRED entries that are wired or gone: %s' % stale
+
+# A shell line that reads $? after a $( ) of the same command gets that substitution's status, not the command's:
+# `echo "$(date) rc=$?"` prints date's 0. Write `r=$?` first. Inside an unquoted heredoc both are written with a \.
+def status_lost(line):
+    if '\\$(' in line and '\\$?' in line and status_lost(line.replace('\\$', '$')):
+        return True
+    i, after, stack = 0, False, []
+    while i < len(line):
+        if line.startswith('$((', i):
+            stack += ['a', 'a']; i += 3; continue
+        if line.startswith('$(', i):
+            stack.append('s'); i += 2; continue
+        if line[i] == '(':
+            stack.append('p')
+        elif line[i] == ')' and stack:
+            after |= stack.pop() == 's' and 's' not in stack
+        elif after and 's' not in stack:
+            if line.startswith('$?', i) and line[i - 1] != '\\':
+                return True
+            if line[i] == ';' or line.startswith(('&&', '||'), i):
+                after = False
+        i += 1
+    return False
+
+
+assert status_lost('echo "$(date) rc=$?"') and status_lost('x || echo \\"\\$(date) rc=\\$?"')
+assert not status_lost('r=$?; echo "$(date) rc=$r"') and not status_lost('v=$(date); echo "rc=$?"')
+assert not status_lost('echo "rc=$? $(date)"') and not status_lost('echo "$((n + 1)) rc=$?"')
+lost = ['%s:%d' % (f.relative_to(root), n)
+        for f in [root / 'Makefile'] + sorted(g for d in ('scripts', 'tests', 'docs') for g in (root / d).rglob('*.sh'))
+        for n, line in enumerate(f.read_text(errors='replace').splitlines(), 1) if status_lost(line)]
+assert not lost, '$? read after a $( ) in the same command is the status of that substitution: %s' % lost
 assert PART2 <= set(NOT_WIRED), 'PART2 names no NOT_WIRED entry: %s' % (PART2 - set(NOT_WIRED))
 
 # fault-gate-bins builds `all` in a second make, so it refuses other goals (node9900: a truncated link).
