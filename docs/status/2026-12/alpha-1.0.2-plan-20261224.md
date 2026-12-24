@@ -88,6 +88,12 @@ are joined.
 | `QUERY_DISK_FORMAT` | 7 | 7 | 8 | asked for at the join |
 | Durability record | `EFSDUR03` | `EFSDUR04` (K490) | `EFSDUR04` after the join | `EFSDUR04` |
 
+## The gate's source trees (fable, Dec 24)
+
+On Dec 24 the shared ORCD scratch refused new files (`EDQUOT`) while two gate trials of 1.0.1 ran; many unpacked source trees lay there.
+For 1.0.2's gate each part unpacks its tree on `/data1` of its own host and removes it at its end; the shared scratch holds the
+bare repository only.
+
 ## What is not checked
 
 The lanes are the tech lead's message, not yet seen running. The K550 figures are one session's report of one host. The
