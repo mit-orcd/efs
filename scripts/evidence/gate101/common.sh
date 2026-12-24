@@ -40,7 +40,23 @@ gate_fail() { echo "gate101: $*" >&2; exit 2; }
 
 # Helpers for the parts, sent to the host with the body (run on the host).
 # gate_faults: the fault-build copy of the source tree, built by the group commands that use {FAULTS}.
-gate_faults() { [ -d "$D/faults" ] || cp -a "$T" "$D/faults"; FAULTS="$D/faults"; }
+# cleaned once when copied: objects built plain are newer than their sources, so make EFS_FAULTS=1 would keep them.
+gate_faults() { [ -d "$D/faults" ] || { cp -a "$T" "$D/faults" && make -s -C "$D/faults" clean >/dev/null; } || return 1; FAULTS="$D/faults"; }
+# gate_hooks faults|plain FILE...: each efs-fuse or efsd a part is about to start holds the fault hooks (faults) or
+# none (plain); one line per binary; returns 1 on a missing file or a mismatch, so the part stops.
+# tests/faults/efsd is a fault binary also inside a plain tree: an arm that starts it names it under faults.
+gate_hooks() {
+    local want=$1 f mark has id bad=0; shift
+    for f in "$@"; do
+        case ${f##*/} in efs-fuse) mark=test-create-retry;; efsd) mark=EFS_FAULT_CRASH;; *) echo "HOOKS unknown binary $f"; return 1;; esac
+        [ -x "$f" ] || { echo "HOOKS missing $f"; bad=1; continue; }
+        if grep -qa "$mark" "$f"; then has=yes; else has=no; fi
+        if grep -qa "$C" "$f"; then id=$C; else id=other; fi
+        echo "BINARY $f id=$id faults=$has"
+        case $want,$has in faults,yes|plain,no) ;; *) echo "HOOKS-MISMATCH $f has faults=$has in a $want arm"; bad=1;; esac
+    done
+    return $bad
+}
 # gate_sun_check TMPDIR: the daemon's safe-stop socket is $TMPDIR/efs-control-<16 hex>.sock (34 bytes after TMPDIR's
 # path) and must fit sockaddr_un.sun_path (107 bytes). Prints the length and returns 1 when it does not fit, so a run
 # stops before it starts instead of failing at 3 s with "cannot establish safe-stop control channel".
@@ -147,7 +163,7 @@ h=h[0]; print(h.get('store_root') or ''); print(h.get('mount_root') or ''); prin
         echo "git -C \$HOME/orcd/scratch/efs/efs-src.git cat-file -e $full^{commit} || { echo \"RESULT \$PART \$C failed no source on this host\" | tee -a \$D/result.txt; exit 1; }"
         echo "rm -rf \$T && mkdir -p \$T && git -C \$HOME/orcd/scratch/efs/efs-src.git archive $full | tar -x -C \$T"
         echo "echo \"gate101 \$PART tests commit \$C (\$(date +%H:%M)) host \$(hostname -s) store \$STORE\" | tee -a \$D/log.txt"
-        declare -f gate_faults gate_group gate_sun_check gate_count_sit gate_count_k106 gate_count_qualify gate_count_k111 "$bodyfn"
+        declare -f gate_faults gate_hooks gate_group gate_sun_check gate_count_sit gate_count_k106 gate_count_qualify gate_count_k111 "$bodyfn"
         echo 'FAULTS=""'
         echo "rc=0; (cd \$T && $bodyfn) >> \$D/log.txt 2>&1 || rc=\$?"
         echo "gate_build_check >> \$D/log.txt 2>&1 || { [ \$rc -eq 0 ] && rc=1; }   # a build id that differs fails the part"
