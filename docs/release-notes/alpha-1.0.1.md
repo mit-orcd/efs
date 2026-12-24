@@ -260,6 +260,8 @@ Each limit: when, what the program sees, what to do. The limits of [alpha 1.0](a
 [K510](../status/k/K510.md), [K517](../status/k/K517.md), [K526](../status/k/K526.md) (`truncate()` beyond the largest file size
 returns `EIO` instead of `EFBIG`), and the second part of [K520](../status/k/K520.md).
 
+- P25 is wider than 1.0's notes said: on the mount where a call on the dead file waits, creates, removals and renames of other names in that directory wait up to 30 s and then succeed ([P25](../using/alpha-1.0-posix.md); [K556](../status/k/K556.md)).
+
 ## What was tested
 
 The release gate. **[NOT RUN]**
