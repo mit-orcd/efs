@@ -19,6 +19,10 @@ there was none.** fcstor004 (client), fcstor012 (members, RDMA), script at `3f0a
     (`append-held ... holder_op=flush held_ms=15873`).
   - A background REPORT, 6 tries (3 with a 20 s wait, 3 with 90 s): none was sent. One of them passed half without
     any hold (highest 2,884).
+- **What this says about reaching the window:** hold-first cannot fill on this client, because an `fsync()`-sent
+  REPORT blocks the writer and no background REPORT is sent under the rewriter. A cell that reaches the state needs
+  either a test hook that holds one REPORT at the member without blocking the writer's stream, or a unit-level
+  two-mount harness. Neither is designed or built.
 - **Which number decides "over half":** the client's own test, `live > EFS_PUT_TICKET_MAX / 2` (more than 2,048 of
   4,096), printed as `k531-over` lines. `peak` in a try's line is coarser: it is printed only when the count passes the
   last printed one by 64, so it can be up to 63 below the real highest (calibration "peak 2,020" did pass half).
@@ -29,6 +33,7 @@ Scripts: `scripts/evidence/k527/k527_pair.py` (the cell), `scripts/evidence/k527
 `scripts/evidence/k527/pair_peak.py` (the prints), `scripts/evidence/k527/pair_members.sh` (the members); devel's print
 diff is `scripts/evidence/k527/devel-print.diff`.
 
+The stores and logs stay until the tech lead has read this page.
 Kept on the ORCD scratch: `~/orcd/scratch/efs/k527-pair/` (builds, `k527-bca85/` with every run's logs). Kept on
 fcstor012: `/data1/{08..13}/k527-bca85/`. Members stopped, hosts released.
 
