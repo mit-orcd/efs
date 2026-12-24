@@ -21,27 +21,10 @@ ns = {'__file__': str(here / 'test_k274_skip_flush_read.py'), '__name__': 'k274'
 exec((here / 'test_k274_skip_flush_read.py').read_text().split('\ndef run(')[0], ns)
 
 code = ns['program'](ns['write']).split('int main(void) {')[0]
-covers = '#define dcache_row_if_covers(i, c, o, n, r, h) 0\n' # dcache_own.block's
-assert code.count(covers) == 1
-code = code.replace(covers, '')
-i = code.index('\n}\n', code.index('static int dcache_fetch_merge_base')) + 3
-code = code[:i] + ns['fn'](ns['write'], 'dcache_row_if_covers') + '\n' + code[i:]
 read = "reads++; memset(b, 'B', n); row(o); *h = 1; return EFS_OK;"
 assert code.count(read) == 1
-client = 'static struct { int meta_flush_started; } g_client;'
-assert code.count(client) == 1
-code = code.replace(client, 'static struct { int meta_flush_started; efs_export_id_t export_id; } g_client;')
-stub = 'static int efs_client_rpc_getattr(efs_export_id_t x, efs_ino_t i, struct efs_inode *o) { (void)x; (void)i; (void)o; return EFS_ERR_NET; }'
-assert code.count(stub) == 1
-code = code.replace(stub, '#define OLD 40000 /* the published file ends this far into the chunk */\n'
-                    'static uint64_t published = OLD; static int getattr_rc;\n'
-                    'static int efs_client_rpc_getattr(efs_export_id_t x, efs_ino_t i, struct efs_inode *o) '
-                    '{ (void)x; (void)i; o->size = published; return getattr_rc; }')
 code = code.replace(read, "(void)b; (void)n; reads++; row(o); *h = 1; return EFS_ERR_IO;")
-pull = 'int efs_client_pull_chunks_range_absent(efs_ino_t i, uint32_t a, uint32_t b, uint8_t *absent) {'
-assert code.count(pull) == 1
-code = code.replace(pull, pull + ' if (++row_pulls == peer_at_pull) published = OLD + 1;')
-code = code.replace('#define OLD 40000', 'static int row_pulls, peer_at_pull;\n#define OLD 40000')
+code = code.replace('static uint64_t server_gen = 7;', '#define OLD 40000 /* the published file ends this far into the chunk */\nstatic uint64_t server_gen = 7;')
 row = 'o->deltas[0].generation = 8; o->deltas[0].off = 4096; o->deltas[0].len = 4096;\n'
 assert code.count(row) == 1
 code = code.replace(row, row + '    if (peer_image) o->ndelta = 0;\n')

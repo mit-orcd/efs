@@ -9472,30 +9472,6 @@ static int dcache_fetch_merge_base(efs_ino_t ino, uint32_t ci, uint8_t *base,
     return rc;
 }
 
-/* K490: after the old chunk could not be read. 1 when this client's bytes are one run from the chunk's start to at
- * least where the published file ends in it: no old byte survives the flush, so it builds on zeros over the row. The
- * row is pulled before the size is asked, so a peer's later bytes there change its generation and refuse the PUT.
- * The end is the members': the local size already holds this write. */
-static int dcache_row_if_covers(efs_ino_t ino, uint32_t ci, const uint64_t *own, uint32_t len,
-                                struct efs_chunk_entry *obs, int *have_obs)
-{
-    uint32_t a, n;
-    int have = 0;
-    struct efs_chunk_entry row;
-    struct efs_inode seen;
-    if (!own || !dcache_one_run(own, len, &a, &n) || a ||
-        dcache_fetch_merge_base(ino, ci, NULL, len, &row, &have) != EFS_OK ||
-        efs_client_rpc_getattr(g_client.export_id, ino, &seen) != EFS_OK ||
-        seen.size > (uint64_t)ci * data_chunk_size() + n)
-        return 0;
-    for (uint32_t i = 0; i < row.ndelta; i++) /* an append's bytes can be in the row before its end is in the size */
-        if ((uint64_t)row.deltas[i].off + row.deltas[i].len > n)
-            return 0;
-    *obs = row;
-    *have_obs = have;
-    return 1;
-}
-
 /* One disjoint owned range can append a span. Any overlap with a committed
  * span needs a full CAS fold of the freshly fetched image: trimming a covered
  * prefix drops application overwrites in that prefix. */
@@ -9753,10 +9729,6 @@ static int dcache_steal_dirty_budgeted(efs_ino_t ino, uint32_t ci, uint8_t **cop
 
         int fetch_rc = dcache_fetch_merge_base(ino, ci, base, len, &obs,
                                                 &have_obs);
-        if (fetch_rc != EFS_OK && base && dcache_row_if_covers(ino, ci, own, len, &obs, &have_obs)) {
-            memset(base, 0, len);
-            fetch_rc = EFS_OK;
-        }
         if (fetch_rc != EFS_OK) {
             /* Do not PUT a zero base over a chunk we failed to read. */
             efs_buf_free(base, len);
@@ -10269,10 +10241,6 @@ static int dcache_flush_slot_inner_budgeted(uint32_t s, efs_ino_t only_ino, int 
             }
             int rrc = dcache_fetch_merge_base(ino, ci, base, len,
                                                &merge_obs, &merge_have_obs);
-            if (rrc != EFS_OK && base && dcache_row_if_covers(ino, ci, own, len, &merge_obs, &merge_have_obs)) {
-                memset(base, 0, len);
-                rrc = EFS_OK;
-            }
             if (rrc != EFS_OK) {
                 int retired = dcache_retire_gone(ino, ci, rrc);
                 efs_buf_free(base, len);

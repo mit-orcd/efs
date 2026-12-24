@@ -287,7 +287,7 @@ python3 tests/test_session_revoke_parallel.py	30	1	fast suite, 30 s ceiling	test
 ./tests/test_data_commit_index	30	1	fast suite, 30 s ceiling	test	client/data_commit	An 8 GiB/128 KiB file must not walk all earlier chunks at every PUT or again at fsync
 ./tests/test_k490_lost_copy	30	1	fast suite, 30 s ceiling	test	client/data_commit	K490: fsync() does not count a copy its member has had a miss since
 ./tests/test_k490_member_mark	30	1	fast suite, 30 s ceiling	test	server/put_upload	K490: a proof that finds a published copy lost writes its slot recovery mark
-python3 tests/test_k490_rewrite_short.py	30	1	fast suite, 30 s ceiling	test	client/write	K490: a lost short last chunk rewritten to the published end is stored
+python3 tests/test_k490_rewrite_short.py	30	1	fast suite, 30 s ceiling	test	client/write	K490: a lost short last chunk is rewritten only whole; a peer whole-chunk append is not zeroed
 python3 tests/test_k490_truncate_unread.py	30	1	fast suite, 30 s ceiling	test	client/write,client/efs_fuse/namespace	K490: a truncate steps past unreadable bytes and drops only what it cuts
 python3 tests/test_orcd_dd_profile.py	30	1	fast suite, 30 s ceiling	test	harness	A labelled profile must not silently sample a different product snapshot
 python3 tests/test_orcd_ior_exit.py	30	1	fast suite, 30 s ceiling	test	harness	A failed MPI/IOR case must fail its runner while retaining every case result
