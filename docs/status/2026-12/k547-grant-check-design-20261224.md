@@ -1,8 +1,10 @@
 # K547: what a member checks about the sender, and a rule for it (design, not built)
 
 For [K547](../k/K547.md), bucket 1.0.2. Verdict: **defect shown** (FAIL) on the Mac, by the red unit
-`tests/test_k547_grant.c` (build line in its header): a session with no open on a 0600 file publishes to a lane
-of either group and chmods it to 0666, 3 of 3 accepted. Source `6bff6dad0647`, read on the Mac; no host run.
+`tests/test_k547_grant.c` (build line in its header), by the K543 route: B's create carries A's live file number,
+the sound store gives B another one and no open of A's file, and B then writes to it on a lane of either group
+(chunk 1 leaves size 131088, as in the cell) and chmods it to 0666: 3 of 3 accepted. Source `6bff6dad0647`, read
+on the Mac; no host run.
 
 ## Apply paths that change a file's bytes, size or attributes
 
@@ -20,7 +22,10 @@ of either group and chmods it to 0666, 3 of 3 accepted. Source `6bff6dad0647`, r
 | APPEND_ATOMIC 3275, CATCHUP 3289 | session |
 | APPEND_COMPLETE_ATOMIC 5429 | the reservation's owner |
 | ACTIVATE_LANE 2659 | session in the fenced form; the unfenced form is also accepted |
-| CREATE/UNLINK/RENAME/LINK (nlink, ctime) | session, names; no open |
+| CREATE, UNLINK, RMDIR (nlink, ctime) | session, names; no open |
+| DIR 3325, TXN and TXN_BATCH 4010/4164 (rename, link, cross-group) | apply the proposer's row images; no sender check seen |
+| SESSION (lease open/close, delegate, hold), LOCK | session; change no bytes, size or attributes |
+| PUT_TICKET admit/settle, expiry, mkfs, members | change no file bytes or attributes |
 | degraded, recovery, sweeps, pack, reap | sent by members, no client sender |
 
 Nowhere does apply ask whether the sender has the file open. A stranger's write in the K543 cell (case u2,
@@ -40,18 +45,29 @@ A record with grant 0 is applied only if its session holds a lease row (normal o
   after a failed close, release order, mmap writeback) would become EIO. Not checked. Gate: count refusals in
   the whole POSIX suite and the fault cells with the rule on; the count must be 0.
 
-**The other group.** Lease rows live in the inode's group. A lane of the other group cannot read them at apply.
-Lane 0 is always in the inode's group, so one-chunk files are covered.
+**The other group.** Lease rows live in the inode's group; a lane of the other group cannot read them at apply.
+Lanes alternate groups, so every odd chunk is in the other one: the reported write (chunk 1) is one. Lane 0 is
+always in the inode's group.
 
-| Option | Covers | Cost per write |
-| --- | --- | --- |
-| A: check at apply in the inode's group, and in ACTIVATE_LANE | home lanes; a new lane of either group | one KV point read per file per REPORT; no new entry, row or wire byte |
-| B: A, plus the other group's leader asks the home group before proposing | every lane, but only the proposer checks | one cross-group read per (mount, file), cacheable |
-| C: mirror open leases to the other group | every lane, at every replica's apply | one raft entry per open for writing |
+| Option | Stops the reported write | Still accepted | Cost |
+| --- | --- | --- | --- |
+| A: check at apply in the inode's group, on publications and on ACTIVATE_LANE | yes, at activation: the 1000-byte file had only lane 0 | an already active lane of the other group | one KV point read per file per REPORT; no entry, row or wire byte |
+| B: A, plus the other group's leader asks the home group before proposing | yes | the same lanes when the damaged member leads (its own table shows B's open) | plus one cross-group read per (mount, file) |
+| C: mirror open leases to the other group | yes | nothing | one raft entry per open for writing |
 
-**Recommended: B.** The case to stop is a wrong inode number, not a hostile member, so a check by the proposer
-is enough, and C puts a write on every open. With B the red unit's "other group" line stays accepted at apply;
-its test then has to go through the handler. If the invariant must hold at every replica, it is C.
+B's create puts B's open on the right number on sound members, and on the live number only on the damaged one.
+So A's apply check holds on sound members whoever leads. B's proposer check does not: with the damaged member
+leading both groups it passes. In the K543 cells the writes landed after that member was stopped.
+
+**Recommended: B**, on the judgement that a damaged member still leading is K543's own case, fixed at its source,
+and that C puts a write on every open. The row's invariant says what a sound member applies; read strictly it
+needs C. Fable's call.
+
+**A writer whose grant was recalled** still has the file open, so it publishes with grant 0 and passes. A record
+that carries the old grant is refused -36, as today. **Release order** (release.c): the lease CLOSE runs whatever
+`efs_delegation_detach` returned, so a last flush that failed does not keep the open. Kept bytes under an
+exclusive grant carry that grant and are judged by it; whether a shared writer can publish after its last CLOSE
+is not proven either way. That is the risk above.
 
 ## SETATTR, UTIMENS, XATTR, TRUNCATE by path
 
