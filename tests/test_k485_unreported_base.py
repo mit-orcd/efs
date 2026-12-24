@@ -228,8 +228,7 @@ static void serve(const char *what, int then_small, int spans) {
 /* A byte of the unreported whole write() is given up and the body is cut there (dcache_cut_at_lost, production). With a
  * delta on the row such an entry is not the chunk: its own recorded ranges below the cut come from the body, everything
  * else from the row. Its zeros past the cut are never read over the row (fsync() has said EIO; K508 is what is stored).
- * A whole write() records no own ranges, so below the cut the row is read too, as on the base (same bytes there): a
- * limit K508's fix ends, by giving the cut image own ranges [0, cut). */
+ * K508 gives the cut image own ranges [0, cut): a whole write()'s accepted bytes below the cut are read from the body. */
 static void cut_read(uint8_t *got) {
     memset(got, 'r', CS); /* the row's bytes */
     if (efs_dcache_copy(7, 0, 0, got, CS) != 0)
@@ -252,7 +251,8 @@ static void given(void) {
         row_spans = 1;
         cut_read(got);
         for (uint32_t k = 0; k < CS; k++) {
-            uint8_t want = then_small && k >= 8192 && k < 12288 ? 'C' : 'r';
+            /* K508: the accepted bytes below the lost one are this mount's, the store's from it on */
+            uint8_t want = k >= CS / 2 ? 'r' : then_small && k >= 8192 && k < 12288 ? 'C' : 'A';
             if (got[k] != want) {
                 printf("FAIL cut whole write%s, delta on the row: byte %u is '%c', want '%c'\n",
                        then_small ? " then small" : "", k, got[k] ? got[k] : '0', want);
@@ -269,8 +269,8 @@ static void given(void) {
         lost = CS / 2;
         row_spans = 0; /* control, as before: no delta, the cut body is what this mount will store */
         cut_read(got);
-        if (got[0] != 'A' || got[CS - 1] != 0) {
-            printf("FAIL control: cut body without a delta is not served\n");
+        if (got[0] != 'A' || got[CS - 1] != 'r') {
+            printf("FAIL control: cut body without a delta\n");
             bad = 1;
         }
         lost = UINT64_MAX;
