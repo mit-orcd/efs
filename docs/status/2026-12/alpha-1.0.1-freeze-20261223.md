@@ -45,6 +45,8 @@ Alpha scope (user, Dec 19): the POSIX suites and the tests that qualify each fix
 | Part | What | Host | Minutes (earlier runs) |
 |---|---|---|---|
 | 1 | `make test-all`, group G | one | 30 or more; `make test-long` alone took longer on Dec 23 |
+| 1b | the fault-build tests, G part 2: `scripts/run_fault_gate.py`, 54 commands and one plain control ([test plan](../../testing/test-plan.md)); missing here until Dec 24 (wave 1943) | one with mounts | 10 (579 s on fcstor003, Dec 22) |
+| 1c | what part 1 cannot run on node9901 (strace, LeakSanitizer, a git checkout, RDMA hardware) | fstor007 | not measured |
 | 2 | AddressSanitizer list, 181 entries on devel Dec 24 (count grows with the fixes) | fcstor or fstor007 | 10 |
 | 3 | ThreadSanitizer list, 174 entries on devel Dec 24 | x86 ORCD host | 15 |
 | 4 | POSIX suites, three members, TCP (Q3T) | one | 79 |
@@ -58,7 +60,9 @@ Alpha scope (user, Dec 19): the POSIX suites and the tests that qualify each fix
 - Side by side on seven hosts the wall time is that of part 6, a bit over three hours. The parts do not depend on each other.
 - A red is compared with the same test on 1.0 or on the head before the fix, and named. Every NOTRUN has its reason; known now:
   `tsan_tsd_destructor` (the toolchain cannot show its case), `test_cluster_stop.py` (no cluster scripts), `test_rdma_memcheck.py` (no valgrind header),
-  `k249` and `k252` of `test-long` on a plain build (they need the fault build).
+  `k249` and `k252` of `test-long` on a plain build (they need the fault build; part 1b runs them there).
+- A NOTRUN of part 1 counts as covered only if the same test passes in part 1b or 1c. What is left stands on a list committed before the final run: the tool or
+  right that is missing, that no allowed host has it, and the commit and host of its last green run. Any other NOTRUN fails the part (fable, Dec 24).
 - Known reds that are named, not cleared: `test_k211_turn_content.py` ([K388](../k/K388.md), wrong bytes when one mount appends beside another's write(); a limit of 1.0 too),
   and `k106_accept_starved`, scenario all_starved, under a sanitizer. This page asked for ten of ten once K387 was in; that is withdrawn (Dec 24): after
   K387 it is red in 2 of 20 runs alone under AddressSanitizer, from an older cause ([K538](../k/K538.md)), not from K387. Rule (fable and the coordinator, Dec 24):
