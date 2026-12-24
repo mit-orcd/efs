@@ -421,6 +421,11 @@ static int seg_pread(struct kv_seg *s, uint8_t *p, uint32_t n, uint64_t off)
     return rc;
 }
 
+void kv_seg_apply_io_forget(void)
+{
+    seg_io_failed.s = NULL;
+}
+
 /* Count one failed apply pass against the block of the last IO; 0 if none. */
 unsigned kv_seg_apply_io_failed(void)
 {

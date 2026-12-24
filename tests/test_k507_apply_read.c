@@ -52,6 +52,37 @@ static void damage(const char *dir)
     assert(pwrite(fd, &c, 1, o + 7) == 1 && close(fd) == 0);
 }
 
+static int count_row(void *user, const uint8_t *k, uint32_t kl, const uint8_t *v, uint32_t vl)
+{
+    (void)k, (void)kl, (void)v, (void)vl;
+    (*(uint32_t *)user)++;
+    return 0;
+}
+
+/* Every engine read an apply handler has: del (get is the loop in main), the three efs_kv scans and the two bounded
+ * ones. Each must meet the damaged block, fail, and make apply_end refuse. */
+static int other_paths(struct efs_kv *kv)
+{
+    static const char *name[] = {"del", "scan", "scan_prefix", "scan_from", "scan_work", "scan_yield"};
+    uint8_t first[EFS_KV_KEY_MAX], bad[EFS_KV_KEY_MAX], resume[EFS_KV_KEY_MAX];
+    uint32_t fl = 0, bl = 0, rl = 0, rows = 0, passed = 0;
+
+    assert(efs_kv_key_inode(0, 10, first, &fl) == EFS_OK && efs_kv_key_inode(0, 582 + 10, bad, &bl) == EFS_OK);
+    for (int i = 0; i < 6; i++) {
+        assert(efs_kv_lsm_apply_begin(kv) == EFS_OK);
+        int rc = i == 0 ? efs_kv_del(kv, bad, bl)
+               : i == 1 ? efs_kv_scan(kv, count_row, &rows)
+               : i == 2 ? efs_kv_scan_prefix(kv, first, 3, count_row, &rows)
+               : i == 3 ? efs_kv_scan_from(kv, first, 3, bad, bl, count_row, &rows)
+               : i == 4 ? efs_kv_lsm_scan_work(kv, first, 3, NULL, 0, 1000, count_row, &rows, resume, &rl)
+                        : efs_kv_lsm_scan_yield(kv, first, 3, 1000, count_row, &rows);
+        int end = efs_kv_lsm_apply_end(kv, NULL);
+        printf("K507-apply-read %s: rc %d, apply_end rc %d\n", name[i], rc, end);
+        passed += rc < 0 && rc != EFS_ERR_NOT_FOUND && end != EFS_OK;
+    }
+    return passed == 6;
+}
+
 int main(void)
 {
     char root[EFS_TEST_PATH], dir[EFS_TEST_PATH + 32];
@@ -85,8 +116,9 @@ int main(void)
             consumed += end == EFS_OK;
         }
     }
+    int paths = other_paths(kv);
     efs_kv_lsm_close(kv);
     printf("K507-apply-read %u of %u rows not read, %u of them accepted by apply_end: %s\n", missing, ROWS, consumed,
-           missing && !consumed ? "PASS" : "FAIL");
-    return !missing || consumed;
+           missing && !consumed && paths ? "PASS" : "FAIL");
+    return !missing || consumed || !paths;
 }

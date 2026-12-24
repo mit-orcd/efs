@@ -639,6 +639,7 @@ int kv_seg_read(const struct kv_seg_io *io, uint8_t **blk);
 /* K507: count one failed apply pass against the block of this thread's last
  * read error; returns the consecutive count, 0 if there was none. */
 unsigned kv_seg_apply_io_failed(void);
+void kv_seg_apply_io_forget(void);
 /* Takes ownership of blk. Caches it, then searches. */
 int kv_seg_install(struct kv_seg *s, const struct kv_seg_io *io, uint8_t *blk,
                    const uint8_t *key, uint32_t klen, struct kv_buf *val,

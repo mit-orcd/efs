@@ -918,6 +918,7 @@ static int lookup(struct kv_lsm *l, const uint8_t *key, uint32_t klen,
 {
     int guard = 0;
     int kr = kv_key_range(key, klen);
+    kv_seg_apply_io_forget(); /* only this call's failed read may be counted */
     if (apply_staging(l)) {
         int found;
         uint32_t at = kv_mtab_pos(&apply_scope.mt, key, klen, &found);
@@ -972,6 +973,8 @@ static int lookup(struct kv_lsm *l, const uint8_t *key, uint32_t klen,
             if (shared)
                 pthread_rwlock_rdlock(&l->view_rw);
             if (rc != EFS_OK) {
+                /* counted under the pin: a compaction during the pread leaves it the only reference */
+                rc = apply_read_failed(l, rc, key, klen);
                 kv_seg_unpin(s);
                 return rc;
             }
@@ -1103,6 +1106,7 @@ static int merge_scan(struct kv_lsm *l, int private_read,
     int from_cb = 0;
 
     t_scan_stats.scans++;
+    kv_seg_apply_io_forget();
     kv_candidates_init(l, &candidates, seek, seek_len, prefix, plen, 0, private_read);
     sizing = candidates;
     if (private_read) {
