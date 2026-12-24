@@ -4414,6 +4414,10 @@ static int host_apply(void *app, uint64_t index, uint64_t term,
         if (gate && access(gate,F_OK)==0) return EFS_ERR_BUSY;
     }
     host_fault_leader_apply_hold(g);
+    /* This member's apply of the group lags, its store is sound: defer the entry here, before anything runs.
+     * Not IO, which K545 takes for a failed store; and not through the dispatch below, where BUSY is a verdict. */
+    if (host_fault_group_held(g->group))
+        return EFS_ERR_BUSY;
 #endif
     if (raft_obs_on())
         a0 = now_us_();
@@ -4437,8 +4441,6 @@ static int host_apply(void *app, uint64_t index, uint64_t term,
         fprintf(stderr,"txn-fault: refused persistence index=%llu tag=%u group=%u\n",
                 (unsigned long long)index,cmd[0],g->group);
         rc=EFS_ERR_IO;
-    } else if (host_fault_group_held(g->group)) {
-        rc=EFS_ERR_IO; /* test-only: this member's apply of the group lags; the same index is retried */
     } else
 #endif
     rc = host_apply_dispatch(h, index, term, g->group, cmd, clen);
@@ -5125,6 +5127,13 @@ static int host_snap_chunk(void *app, uint64_t incl, uint64_t incl_term,
         return EFS_ERR_INVAL;
     if (g->halt_txn == EFS_ERR_STORE)
         return EFS_ERR_BUSY; /* K507: this store cannot take an image */
+    if (efs_raft_apply_failed(g->r)) { /* K545: BUSY, the answer K507 gives for a damaged store */
+        static int said;
+        if (!__atomic_exchange_n(&said, 1, __ATOMIC_RELAXED))
+            efs_telemetry_log(0, "raft-host: group=%u this store fails with I/O errors: refusing the snapshot image "
+                    "at index=%llu\n", g->group, (unsigned long long)incl);
+        return EFS_ERR_BUSY;
+    }
     /* Retry of the chunk that closed the file, including a one-chunk
      * snapshot whose retry comes back at offset 0. The bytes are already
      * in the .part; the GC thread is diffing them into the KV. */
@@ -6740,8 +6749,28 @@ static void read_prof_tick(void)
     efs_telemetry_log(0, "%s\n", line);
 }
 
+/* K545: the groups share one KV store, so one failed apply or damaged row makes every read and verdict here suspect. */
+static int host_store_failed(const struct efs_raft_host *h)
+{
+    for (int i = 0; i < HOST_NGROUPS; i++)
+        if (h->g[i].hosted && ((h->g[i].r && efs_raft_apply_failed(h->g[i].r)) ||
+                               __atomic_load_n(&h->g[i].damaged_row, __ATOMIC_ACQUIRE)))
+            return 1;
+    return 0;
+}
+
+/* K545: name the leader when known. A new mount told of none asks only this member and fails. */
+static int host_refuse_failed_store(struct efs_raft_host *h, uint8_t group, int *hint)
+{
+    if (hint)
+        *hint = host_halted_hint(h, group);
+    return EFS_ERR_NOT_PRIMARY;
+}
+
 static int host_read_index(struct efs_raft_host *h,uint8_t group,int *hint)
 {
+    if (host_store_failed(h))
+        return host_refuse_failed_store(h, group, hint);
     return read_proof_read(&h->rp,group,hint);
 }
 
@@ -6757,6 +6786,8 @@ static unsigned host_read_start_requested(struct efs_raft_host *h)
 static int host_read_index_pair(struct efs_raft_host *h,uint8_t first,
                                 uint8_t second,int *hint)
 {
+    if (host_store_failed(h))
+        return host_refuse_failed_store(h, first, hint);
     return read_proof_read_pair(&h->rp,first,second,hint);
 }
 
@@ -20598,6 +20629,11 @@ int server_raft_host_gc_running(void)
     struct efs_raft_host *h = g_host;
     return h && __atomic_load_n(&h->running, __ATOMIC_ACQUIRE) && __atomic_load_n(&h->gc_running, __ATOMIC_ACQUIRE);
 }
+int server_raft_host_store_failed(void)
+{
+    struct efs_raft_host *h = g_host;
+    return h && __atomic_load_n(&h->running, __ATOMIC_ACQUIRE) && host_store_failed(h);
+}
 struct efs_kv *server_raft_host_kv(void)
 {
     struct efs_raft_host *h = g_host;
@@ -22120,7 +22156,8 @@ static void host_remove_reply(struct efs_raft_host *h, efs_ino_t parent, const c
     struct efs_meta_row r2;
     struct efs_meta_stat st2;
 
-    if (rep->extra > 0 && efs_meta_apply_get_inode(h->kv, rep->ino, &r2) == EFS_OK) {
+    /* K545: the inode's group was not proven here, so a failed store does not supply attributes. */
+    if (rep->extra > 0 && !host_store_failed(h) && efs_meta_apply_get_inode(h->kv, rep->ino, &r2) == EFS_OK) {
         host_stat_from_row(&r2, &st2);
         stat_to_inode(&st2, &out->inode);
     } else {

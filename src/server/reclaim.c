@@ -703,7 +703,9 @@ static void *deleter_main(void *arg)
             uint64_t counted = 0;
             /* Directory syncs are deferred to retirement (retire_some). */
             int rc;
-            if (copy.kind == EFS_RECLAIM_SUPERSEDED) {
+            if (server_raft_host_store_failed()) {
+                rc = EFS_ERR_BUSY; /* K545: kept in the journal */
+            } else if (copy.kind == EFS_RECLAIM_SUPERSEDED) {
                 rc = server_gc_superseded_delete(rj.s, copy.eid, copy.ino, copy.ci, copy.fi,
                                                  copy.gen, copy.sum, 0);
             } else if (copy.kind == EFS_RECLAIM_SEGMENT) {
@@ -1104,7 +1106,7 @@ static void recover_walk(const char *path, int level, uint64_t prefix, uint32_t 
     DIR *d = opendir(path);
     if (!d) return;
     struct dirent *de;
-    while ((de = readdir(d)) && !__atomic_load_n(&rj.stop, __ATOMIC_ACQUIRE)) {
+    while ((de = readdir(d)) && !__atomic_load_n(&rj.stop, __ATOMIC_ACQUIRE) && !server_raft_host_store_failed()) {
         uint64_t v;
         if (decode_seg4(de->d_name, &v)) continue;
         uint64_t p = prefix * 10000ull + v;
@@ -1156,7 +1158,10 @@ static void recover_segment(void *arg, uint32_t group, uint64_t id, uint64_t gen
 static void *recover_main(void *arg)
 {
     (void)arg;
-    while (!server_raft_host_active() && !__atomic_load_n(&rj.stop, __ATOMIC_ACQUIRE)) {
+again:
+    /* K545: a failed store gives no verdicts; wait, and scan from the start once it works. */
+    while ((!server_raft_host_active() || server_raft_host_store_failed()) &&
+           !__atomic_load_n(&rj.stop, __ATOMIC_ACQUIRE)) {
         struct timespec ts = {0, 200 * 1000 * 1000};
         nanosleep(&ts, NULL);
     }
@@ -1184,6 +1189,7 @@ static void *recover_main(void *arg)
     recover_flush(batch, &nb);
     free(batch);
     if (__atomic_load_n(&rj.stop, __ATOMIC_ACQUIRE)) return NULL; /* still fail closed */
+    if (server_raft_host_store_failed()) goto again;
     if (recovering_clear() != EFS_OK) { /* still fail closed: the next start rebuilds again */
         efs_telemetry_log(0, "reclaim: recovery scan finished but %s/" RJ_RECOVERING_FILE " could not be removed (errno=%d); data PUTs stay refused\n",
                 rj.root, errno);

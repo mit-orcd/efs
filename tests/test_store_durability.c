@@ -51,6 +51,7 @@ static int barrier_close(int fd)
 #include "../src/server/storage_roots.c"
 #include "../src/server/store.c"
 #include "../src/server/reclaim.c"
+int server_raft_host_store_failed(void){return 0;}
 #include "../src/server/segment_store.c"
 #include "test_tmpdir.h"
 #undef open

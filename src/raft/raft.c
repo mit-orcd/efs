@@ -89,6 +89,8 @@ struct efs_raft {
     uint64_t peer_starved_until[EFS_RAFT_MAX_PEERS]; /* K106: ticks until which the peer said its listener cannot accept */
     int pressure;              /* host: state machine at its watermark */
     int listener_starved;      /* host (K106): the member's listener cannot take a connection: it refuses a TimeoutNow */
+    int apply_failed, apply_lost; /* apply_lost: an image went over a failing store; only a rebuild ends it */
+    uint64_t apply_try_tick; /* the last apply returned EIO */
     uint64_t pressure_ticks;   /* consecutive low-capacity leader ticks */
     uint64_t campaigns_held, capacity_stepdowns, capacity_log_tick;
     unsigned last_commit_bits; /* W145: quorum that made the last leader commit */
@@ -637,6 +639,24 @@ static int read_own_term_committed(struct efs_raft *r)
     return log_term(r,r->commit_index,&term)==EFS_OK && term==r->current_term;
 }
 
+/* K545: why the last apply could not run. Only a failed store also stops reads and reclaim (efs_raft_apply_failed);
+ * both causes give up the lead. Only a success ends it: another refusal of the same entry is not "works again". */
+enum { APPLY_OK, APPLY_IO, APPLY_NOMEM };
+
+static void apply_note(struct efs_raft *r, int rc, uint64_t idx)
+{
+    int now = rc == EFS_OK ? APPLY_OK : rc == EFS_ERR_IO ? APPLY_IO :
+              rc == EFS_ERR_NOMEM && r->apply_failed == APPLY_OK ? APPLY_NOMEM : r->apply_failed;
+
+    if (now == r->apply_failed || r->apply_lost)
+        return;
+    __atomic_store_n(&r->apply_failed, now, __ATOMIC_RELEASE);
+    efs_telemetry_log(0, "raft: group=%u apply %s at index=%llu\n", r->group,
+            now == APPLY_IO ? "fails with an I/O error; this member does not lead until it works" :
+            now == APPLY_NOMEM ? "fails for lack of memory; this member does not lead until it works" : "works again",
+            (unsigned long long)idx);
+}
+
 static int apply_committed(struct efs_raft *r)
 {
     if (r->recv_replies)
@@ -655,8 +675,10 @@ static int apply_committed(struct efs_raft *r)
         rc = r->store->get(r->store_ctx, idx, &term, NULL, &clen);
         if (rc == EFS_ERR_INVAL) {
             cmd = clen ? malloc(clen) : NULL;
-            if (clen && !cmd)
+            if (clen && !cmd) {
+                apply_note(r, EFS_ERR_NOMEM, idx);
                 return EFS_ERR_NOMEM;
+            }
             rc = r->store->get(r->store_ctx, idx, &term, cmd, &clen);
         }
         if (rc != EFS_OK) {
@@ -679,9 +701,23 @@ static int apply_committed(struct efs_raft *r)
             }
             maybe_leave(r);
         } else if (r->apply && clen > 0) {
+            /* K545/K507: a failed apply is retried once per election timeout; heartbeats call here far more often. */
+            if (r->apply_failed == APPLY_IO && !r->apply_lost && r->ticks - r->apply_try_tick < (uint64_t)r->election_ticks) {
+                free(cmd);
+                return EFS_ERR_IO;
+            }
+            r->apply_try_tick = r->ticks;
             rc = r->apply(r->app, idx, term, cmd, clen);
+            apply_note(r, rc, idx);
             if (rc != EFS_OK) {
                 free(cmd);
+                /* K545: a failed read on a leader does not wait out low_capacity's dwell: the same read blocking may
+                 * reach K507's halt first. The dwell stays for the other causes. */
+                if (rc == EFS_ERR_IO && r->role == EFS_RAFT_LEADER && !solo(r)) {
+                    efs_telemetry_log(0, "raft: group=%u leader steps down: apply-failed at index=%llu\n", r->group,
+                            (unsigned long long)idx); /* unthrottled: leader_exit_note may drop its line */
+                    leader_step_down_now(r, "apply-failed");
+                }
                 return rc;
             }
         }
@@ -712,8 +748,17 @@ static int append_local(struct efs_raft *r, uint64_t term, const uint8_t *cmd,
         return rc;
     idx = last_i + 1;
     rc = r->store->append(r->store_ctx, idx, term, cmd, clen);
-    if (rc != EFS_OK)
+    if (rc != EFS_OK) {
+        /* K545: a log that cannot be written stays so until a restart, and heartbeats write nothing: leave now,
+         * by the follower's path for the same failure. */
+        if (rc == EFS_ERR_IO && r->role == EFS_RAFT_LEADER && !solo(r)) {
+            efs_telemetry_log(0, "raft: group=%u leader steps down: append-failed at index=%llu\n", r->group,
+                    (unsigned long long)idx);
+            leader_step_down_now(r, "append-failed");
+            fence_storage(r);
+        }
         return rc;
+    }
     r->match_index[r->id] = idx;
     install_log_cfg(r, cmd, clen, idx);
     if (index_out)
@@ -1463,7 +1508,7 @@ static int become_leader(struct efs_raft *r)
  * its no-op and the tail but admits no new work until they are applied. */
 static int low_capacity(const struct efs_raft *r)
 {
-    if (r->pressure)
+    if (r->pressure || r->apply_failed)
         return 1;
     if (!r->max_unapplied)
         return 0;
@@ -2107,6 +2152,8 @@ static int on_ae_rep(struct efs_raft *r, const struct efs_raft_msg *in)
             (void)send_ae(r, in->from, 1);
         try_commit(r);
         apply_committed(r);
+        if (r->role != EFS_RAFT_LEADER)
+            return EFS_OK; /* K545: a failed apply read ended the lead: send nothing as a leader */
         if (r->commit_index != prev_commit) {
             /* Commit advanced: push the new commit index to every peer NOW.
              * A follower's local apply (and anyone waiting on it, e.g. a
@@ -2216,6 +2263,12 @@ static int snap_installed(struct efs_raft *r, struct efs_raft_msg *m,
     uint64_t last_i = 0, last_t = 0;
     int rc;
 
+    /* K545: an import running when the store failed finishes here; a later good apply must not end the state. */
+    if (r->apply_failed == APPLY_IO && !r->apply_lost) {
+        r->apply_lost = 1;
+        efs_telemetry_log(0, "raft: group=%u snapshot image at index=%llu installed over a failing store; this member "
+                "stays out until it is rebuilt: efsd --rebuild-kv\n", r->group, (unsigned long long)incl);
+    }
     /* Persist membership before save_snap may discard its log entries. */
     if (take_cfg) {
         __atomic_store_n(&r->app_old, cfg_old, __ATOMIC_RELEASE);
@@ -2535,6 +2588,8 @@ static int on_snap_rep(struct efs_raft *r, const struct efs_raft_msg *in)
     r->snap_retry_tick[in->from] = 0;
     try_commit(r);
     apply_committed(r);
+    if (r->role != EFS_RAFT_LEADER)
+        return EFS_OK;
     if (r->next_index[in->from] <= r->match_index[r->id])
         return send_ae(r, in->from, 0);
     return EFS_OK;
@@ -2708,13 +2763,16 @@ int efs_raft_tick(struct efs_raft *r)
         if (!solo(r) && low_capacity(r)) {
             if (++r->pressure_ticks >= 4u * (uint64_t)r->election_ticks) {
                 r->capacity_stepdowns++;
-                efs_telemetry_log(0, "raft: group=%u leader steps down: low capacity "
+                const char *why = r->apply_failed == APPLY_IO ? "apply-failed" :
+                        r->apply_failed == APPLY_NOMEM ? "apply-failed: no memory" : "capacity";
+                efs_telemetry_log(0, "raft: group=%u leader steps down: %s "
                         "for %llu ticks (pressure=%d applied=%llu commit=%llu)\n",
-                        r->group, (unsigned long long)r->pressure_ticks,
+                        r->group, r->apply_failed ? why : "low capacity",
+                        (unsigned long long)r->pressure_ticks,
                         r->pressure, (unsigned long long)r->last_applied,
                         (unsigned long long)r->commit_index);
                 r->pressure_ticks = 0;
-                leader_step_down_now(r, "capacity");
+                leader_step_down_now(r, why);
                 return EFS_OK;
             }
         } else {
@@ -3080,6 +3138,11 @@ static int leader_over_bound(struct efs_raft *r)
 void efs_raft_set_max_unapplied(struct efs_raft *r, uint64_t max)
 {
     if (r) r->max_unapplied = max;
+}
+
+int efs_raft_apply_failed(const struct efs_raft *r)
+{
+    return r && __atomic_load_n(&r->apply_failed, __ATOMIC_ACQUIRE) == APPLY_IO;
 }
 
 void efs_raft_set_pressure(struct efs_raft *r, int over)

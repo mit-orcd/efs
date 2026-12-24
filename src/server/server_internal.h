@@ -613,6 +613,8 @@ void server_nodes_keep_members(struct efsd_server *s, const struct efs_membershi
  * EFS_TEST_MEMBER_EXIT names it (cluster.c). Unset in every deployment. */
 void server_test_member_exit(const char *point);
 int server_raft_host_inode_reaped(efs_ino_t ino, int *dead);
+/* K545: 1 while this member's KV store has failed; it then deletes nothing and gives no verdict. */
+int server_raft_host_store_failed(void);
 /* Borrowed immutable query image; group slots are 0 and 2. Only background
  * refresh builds catalogs. The callback must enforce fresh authorization and
  * never retain pointers. Failed refresh preserves source/build watermarks. */

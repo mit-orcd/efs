@@ -88,7 +88,9 @@ static struct efs_raft_msg *msg_copy_deep(const struct efs_raft_msg *src)
 
 struct app {
     int n;
-    int park_apply;
+    int park_apply, apply_eio, eio_tries, apply_nomem;
+    void (*hold)(struct app *); /* K545: the apply's read blocks before it answers */
+    int k545_g; /* K545: the state machine's storage has failed */
     int hold_snapshot, snapshot_busy_calls;
     uint64_t apply_limit;
     uint8_t last;
@@ -316,6 +318,8 @@ static int apply_cmd(void *app, uint64_t index, uint64_t term, const uint8_t *cm
                      uint32_t clen)
 {
     struct app *a = app;
+    if (a->apply_eio) { a->eio_tries++; if (a->hold) a->hold(a); return EFS_ERR_IO; }
+    if (a->apply_nomem) return EFS_ERR_NOMEM;
     if (a->park_apply || (a->apply_limit && index > a->apply_limit)) return EFS_ERR_BUSY;
     (void)index;
     (void)term;
@@ -1816,6 +1820,214 @@ static void tick_all(struct net *n, int ticks)
         for (int i = 0; i < n->n; i++) (void)efs_raft_tick(n->r[i]);
 }
 
+/* K545: a leader whose apply fails with EIO keeps its heartbeats, so nobody else is elected and no change is ever
+ * applied where clients read it. It must give the group up, and lead again only once it applies. */
+static void test_k545_apply_eio_leader_gives_up(void)
+{
+    struct net n={.n=3};struct app app[3]={0};struct efs_raft_store *store[3];
+    struct efs_raft_cfg cfg={0};
+    cfg.n=3;cfg.send=send_now;cfg.net=&n;cfg.apply=apply_cmd;cfg.heartbeat_ticks=1;
+    for(int i=0;i<3;i++) {
+        store[i]=efs_raft_mem_create();cfg.id=i;cfg.store=store[i];cfg.store_ctx=store[i];
+        cfg.election_ticks=4+i*4;cfg.app=&app[i];n.r[i]=test_raft_new(&cfg);
+    }
+    CHECK(elect(&n,20)==1,"k545 elects");
+    int sick=leader_id(&n);uint64_t index=0;uint8_t cmd='K';
+    app[sick].apply_eio=1;
+    (void)efs_raft_propose(n.r[sick],&cmd,1,&index);
+    tick_all(&n,200);
+    int now=leader_id(&n);
+    CHECK(now>=0 && now!=sick,"k545 a member that cannot apply gives up leadership");
+    if(now>=0 && now!=sick) {
+        CHECK(efs_raft_applied(n.r[now])>=index,"k545 the new leader applied the entry");
+        tick_all(&n,200);
+        CHECK(leader_id(&n)==now,"k545 the sick member does not take the group back");
+    }
+    /* every member sick: nobody leads; the storage comes back: somebody does */
+    for(int i=0;i<3;i++)app[i].apply_eio=1;
+    now=leader_id(&n);
+    if(now>=0)(void)efs_raft_propose(n.r[now],&cmd,1,&index);
+    tick_all(&n,200);
+    CHECK(leader_id(&n)<0,"k545 no leader while no member can apply");
+    for(int i=0;i<3;i++)app[i].apply_eio=0;
+    tick_all(&n,200);
+    now=leader_id(&n);
+    CHECK(now>=0 && efs_raft_applied(n.r[now])>=index,"k545 a leader again once apply works");
+    for(int i=0;i<3;i++){efs_raft_free(n.r[i]);efs_raft_mem_free(store[i]);}
+}
+
+/* K545/K507: a failed apply is retried once per election timeout, not on every message: the store counts attempts over
+ * a time, and a member must not spin on a drive that fails. It applies again within a timeout of the fault ending. */
+static void test_k545_apply_retry_paced(void)
+{
+    struct net n={.n=3};struct app app[3]={0};struct efs_raft_store *store[3];
+    struct efs_raft_cfg cfg={0};
+    cfg.n=3;cfg.send=send_now;cfg.net=&n;cfg.apply=apply_cmd;cfg.heartbeat_ticks=1;cfg.election_ticks=20;
+    for(int i=0;i<3;i++) {
+        store[i]=efs_raft_mem_create();cfg.id=i;cfg.store=store[i];cfg.store_ctx=store[i];
+        cfg.app=&app[i];n.r[i]=test_raft_new(&cfg);
+    }
+    CHECK(elect(&n,200)==1,"k545 pace elects");
+    int lead=leader_id(&n),sick=(lead+1)%3;uint64_t index=0;uint8_t cmd='K';
+    app[sick].apply_eio=1;
+    (void)efs_raft_propose(n.r[lead],&cmd,1,&index);
+    tick_all(&n,400);
+    CHECK(app[sick].eio_tries>=3 && app[sick].eio_tries<=400/20+1,"k545 one apply retry per election timeout");
+    CHECK(efs_raft_apply_failed(n.r[sick]),"k545 reads are refused while the apply fails");
+    app[sick].apply_eio=0;
+    tick_all(&n,40);
+    CHECK(efs_raft_applied(n.r[sick])>=index,"k545 the member applies again within a timeout");
+    CHECK(!efs_raft_apply_failed(n.r[sick]),"k545 reads are back on after the first good apply");
+    for(int i=0;i<3;i++){efs_raft_free(n.r[i]);efs_raft_mem_free(store[i]);}
+}
+
+/* K545 (e): a leader that cannot apply for lack of memory gives the group up like one with a failed drive, but its
+ * store is sound: efs_raft_apply_failed stays 0, which is what keeps the host's reads and reclaim deleter running. */
+static void test_k545_apply_nomem_leader_gives_up(void)
+{
+    struct net n={.n=3};struct app app[3]={0};struct efs_raft_store *store[3];
+    struct efs_raft_cfg cfg={0};
+    cfg.n=3;cfg.send=send_now;cfg.net=&n;cfg.apply=apply_cmd;cfg.heartbeat_ticks=1;
+    for(int i=0;i<3;i++) {
+        store[i]=efs_raft_mem_create();cfg.id=i;cfg.store=store[i];cfg.store_ctx=store[i];
+        cfg.election_ticks=4+i*4;cfg.app=&app[i];n.r[i]=test_raft_new(&cfg);
+    }
+    CHECK(elect(&n,20)==1,"k545 nomem elects");
+    int sick=leader_id(&n);uint64_t index=0;uint8_t cmd='K';
+    app[sick].apply_nomem=1;
+    (void)efs_raft_propose(n.r[sick],&cmd,1,&index);
+    tick_all(&n,200);
+    int now=leader_id(&n);
+    CHECK(now>=0 && now!=sick,"k545 a member out of memory for apply gives up leadership");
+    CHECK(!efs_raft_apply_failed(n.r[sick]),"k545 lack of memory stops no reads and no reclaim");
+    app[sick].apply_nomem=0;
+    tick_all(&n,200);
+    CHECK(efs_raft_applied(n.r[sick])>=index,"k545 it applies again once memory is there");
+    for(int i=0;i<3;i++){efs_raft_free(n.r[i]);efs_raft_mem_free(store[i]);}
+}
+
+/* K545: what the leader's pump does not do while its apply read blocks: nothing is sent and nothing arrives, for both
+ * groups it leads; the other two members run on. */
+static struct { struct net *n[2]; int sick[2], ticks, elected[2], tries_leading, tries; } k545_h;
+
+static void k545_hold(struct app *a)
+{
+    int g = a->k545_g;
+    struct efs_raft *me = k545_h.n[g]->r[k545_h.sick[g]];
+    k545_h.tries_leading += efs_raft_role(me) == EFS_RAFT_LEADER;
+    if (k545_h.tries++) return; /* only the first read blocks */
+    for (int i = 0; i < 2; i++) k545_h.n[i]->drop[k545_h.sick[i]] = 1;
+    for (int t = 1; t <= k545_h.ticks; t++)
+        for (int i = 0; i < 2; i++) {
+            struct net *n = k545_h.n[i];
+            for (int m = 0; m < n->n; m++)
+                if (m != k545_h.sick[i]) (void)efs_raft_tick(n->r[m]);
+            int now = leader_id(n);
+            if (!k545_h.elected[i] && now >= 0 && now != k545_h.sick[i]) k545_h.elected[i] = t;
+        }
+    /* stays cut off until the unit has looked: no reply with a newer term may be what takes its lead */
+}
+
+/* Two groups led by member 0: heartbeat 10, election timeout 100 ticks there, 120 and 140 on the others; 5 ms a tick. */
+static void k545_boot(struct net *n, struct efs_raft_store **store, struct efs_raft_store *wrap, struct app *app)
+{
+    struct efs_raft_cfg cfg = {0};
+    cfg.n = 3; cfg.send = send_now; cfg.net = n; cfg.apply = apply_cmd; cfg.heartbeat_ticks = 10;
+    for (int i = 0; i < 3; i++) {
+        store[i] = efs_raft_mem_create(); wrap[i] = *store[i]; cfg.id = i; cfg.store = &wrap[i];
+        cfg.store_ctx = store[i]; cfg.election_ticks = i ? 100 + i * 20 : 100; cfg.app = &app[i];
+        n->r[i] = test_raft_new(&cfg);
+    }
+    CHECK(elect(n, 400) == 1 && leader_id(n) == 0, "k545 member 0 leads");
+}
+
+/* K545: the first apply read that fails on a leader ends its lead at once; the other tries are made as a follower. */
+static void test_k545_first_failed_read_steps_down(void)
+{
+    static struct net n[2];
+    struct efs_raft_store *store[2][3], wrap[2][3];
+    struct app app[2][3];
+    uint64_t at[2] = {0, 0};
+    uint8_t cmd = 'K';
+
+    memset(n, 0, sizeof(n)); memset(app, 0, sizeof(app)); memset(&k545_h, 0, sizeof(k545_h));
+    for (int i = 0; i < 3; i++) app[1][i].k545_g = 1;
+    for (int i = 0; i < 2; i++) { n[i].n = 3; k545_boot(&n[i], store[i], wrap[i], app[i]); k545_h.n[i] = &n[i]; }
+    /* Commit the entry with the apply parked, so both followers hold it; then one reply handed to the leader as its
+     * own receive runs the failing read (not nested in a follower's send). */
+    app[0][0].park_apply = 1;
+    (void)efs_raft_propose(n[0].r[0], &cmd, 1, &at[0]);
+    for (int t = 0; t < 20; t++) tick_all(&n[0], 1);
+    CHECK(efs_raft_commit(n[0].r[0]) >= at[0] && efs_raft_applied(n[0].r[1]) >= at[0] &&
+          efs_raft_applied(n[0].r[2]) >= at[0], "k545 both followers hold the entry");
+    app[0][0].park_apply = 0; app[0][0].apply_eio = 1; app[0][0].hold = k545_hold;
+    k545_h.ticks = 600; /* H: 3 s */
+    struct efs_raft_msg rep = {0};
+    rep.type = EFS_RAFT_MSG_AE_REP; rep.from = 1; rep.to = 0; rep.term = efs_raft_term(n[0].r[0]);
+    rep.success = 1; rep.match_index = at[0];
+    (void)efs_raft_recv(n[0].r[0], &rep);
+    CHECK(k545_h.tries == 1, "k545 the read blocked once");
+    CHECK(efs_raft_role(n[0].r[0]) != EFS_RAFT_LEADER, "k545 it no longer leads when the failed read returns");
+    for (int g = 0; g < 2; g++) n[g].drop[0] = 0;
+    printf("    k545 hold 600 ticks: the others elected after %d ticks (group A), %d (group B); 5 ms a tick\n",
+           k545_h.elected[0], k545_h.elected[1]);
+    for (int t = 0; t < 1000 && k545_h.tries < 3; t++) tick_all(&n[0], 1);
+    CHECK(k545_h.tries >= 3 && k545_h.tries_leading == 1, "k545 tries two and three are made as a follower");
+    int now = leader_id(&n[0]);
+    CHECK(now > 0, "k545 another member leads");
+    if (now > 0) {
+        CHECK(!efs_raft_propose(n[0].r[now], &cmd, 1, &at[0]), "k545 a proposal is taken");
+        for (int t = 0; t < 20; t++) tick_all(&n[0], 1);
+        CHECK(efs_raft_applied(n[0].r[now]) >= at[0], "k545 the proposal succeeds");
+    }
+    /* "Works again": the same command applies; the member may lead again without a restart. */
+    app[0][0].apply_eio = 0;
+    for (int t = 0; t < 400; t++) tick_all(&n[0], 1);
+    CHECK(!efs_raft_apply_failed(n[0].r[0]), "k545 a read that failed once ends when the command applies");
+    /* And it may lead again, without a restart. */
+    if (now > 0) n[0].drop[now] = 1;
+    for (int t = 0; t < 2000 && leader_id(&n[0]) != 0; t++) tick_all(&n[0], 1);
+    CHECK(leader_id(&n[0]) == 0, "k545 the member leads again");
+    for (int g = 0; g < 2; g++)
+        for (int i = 0; i < 3; i++) { efs_raft_free(n[g].r[i]); efs_raft_mem_free(store[g][i]); }
+}
+
+static int k545_appends;
+static int k545_append_fails(void *ctx, uint64_t index, uint64_t term, const uint8_t *cmd, uint32_t clen)
+{
+    (void)ctx; (void)index; (void)term; (void)cmd; (void)clen;
+    k545_appends++;
+    return EFS_ERR_IO;
+}
+
+/* K545: a leader whose log append fails leaves at once; io_failed lasts until a restart. */
+static void test_k545_append_failed_leader_leaves(void)
+{
+    static struct net n;
+    struct efs_raft_store *store[3], wrap[3];
+    struct app app[3];
+    uint64_t at = 0;
+    uint8_t cmd = 'K';
+
+    memset(&n, 0, sizeof(n)); memset(app, 0, sizeof(app)); k545_appends = 0;
+    n.n = 3; k545_boot(&n, store, wrap, app);
+    wrap[0].append = k545_append_fails;
+    CHECK(efs_raft_propose(n.r[0], &cmd, 1, &at) == EFS_ERR_IO, "k545 the append fails");
+    CHECK(efs_raft_role(n.r[0]) != EFS_RAFT_LEADER, "k545 it steps down in the same call");
+    CHECK(efs_raft_propose(n.r[0], &cmd, 1, &at) == EFS_ERR_NOT_PRIMARY && k545_appends == 1,
+          "k545 a later proposal is refused, the log not tried again");
+    n.drop[0] = 1; /* the test's transport hands a fenced member's refusal back to the sender; a wire does not */
+    int now = -1;
+    for (int t = 0; t < 1000 && (now = leader_id(&n)) <= 0; t++) tick_all(&n, 1);
+    CHECK(now > 0, "k545 another member leads");
+    if (now > 0) {
+        CHECK(!efs_raft_propose(n.r[now], &cmd, 1, &at), "k545 a proposal is taken after the append failure");
+        for (int t = 0; t < 20; t++) tick_all(&n, 1);
+        CHECK(efs_raft_applied(n.r[now]) >= at, "k545 and it succeeds");
+    }
+    for (int i = 0; i < 3; i++) { efs_raft_free(n.r[i]); efs_raft_mem_free(store[i]); }
+}
+
 static void k399_reply_m(struct net *n, int lid, int from, int success, uint64_t match)
 {
     struct efs_raft_msg m;
@@ -2992,6 +3204,48 @@ static void test_snapshot_imported_without_retry(void)
     CHECK(efs_raft_applied(n.r[follower])==incl&&efs_raft_snap_index(n.r[follower])==incl,
           "snapshot and applied index are the image's");
     CHECK(efs_raft_snap_imported(n.r[follower],incl,term)==EFS_ERR_INVAL,"installed once");
+    for(int i=0;i<n.ndeferred;i++){msg_free_deep(n.deferred[i]);n.deferred[i]=NULL;}
+    n.ndeferred=0;
+    free_n(&n,st,3);
+}
+
+static void test_k545_import_keeps_failed_state(void)
+{
+    struct net n; struct efs_raft_store *st[3]; struct app app[3];
+    struct efs_raft_cfg cfg;
+    boot_n(&n,st,app,&cfg,3,7);
+    cfg.snap_open=snap_open;cfg.snap_read=snap_read;
+    cfg.snap_close=snap_close;cfg.snap_chunk=snap_chunk;
+    for(int i=0;i<3;i++) {
+        efs_raft_free(n.r[i]);cfg.id=i;cfg.store=st[i];cfg.store_ctx=st[i];
+        cfg.app=&app[i];cfg.election_ticks=10+(uint32_t)i*10;cfg.heartbeat_ticks=1;
+        n.r[i]=test_raft_new(&cfg);
+    }
+    CHECK(elect(&n,40)==1,"imported election");
+    int leader=leader_id(&n);
+    if(leader<0){free_n(&n,st,3);return;}
+    int follower=(leader+1)%3;
+    uint8_t first=72;uint64_t at=0;
+    app[follower].apply_eio=1; /* the store fails */
+    CHECK(!efs_raft_propose(n.r[leader],&first,1,&at),"entry the follower cannot apply");
+    for(int i=0;i<3;i++)tick_all(&n,1);
+    CHECK(efs_raft_apply_failed(n.r[follower]),"follower's store has failed");
+    app[follower].park_apply=1;app[follower].hold_snapshot=1;
+    n.defer_on=1;n.defer_to=follower;
+    uint8_t cmd=73;uint64_t index=0;
+    CHECK(!efs_raft_propose(n.r[leader],&cmd,1,&index),"queue original append");
+    CHECK(!efs_raft_snapshot(n.r[leader]),"compact");
+    for(int i=0;i<5;i++)(void)efs_raft_tick(n.r[leader]);
+    CHECK(app[follower].snapshot_busy_calls>0,"receiver prepares import");
+    uint64_t incl=efs_raft_snap_index(n.r[leader]),term=efs_raft_term(n.r[leader]);
+    CHECK(efs_raft_snap_imported(n.r[follower],incl,term)==EFS_OK,"the running import finishes");
+    /* The store answers again and a later entry applies: the member stays failed until it is rebuilt. */
+    app[follower].apply_eio=0;app[follower].park_apply=0;n.defer_on=0;
+    uint8_t after=74;
+    CHECK(!efs_raft_propose(n.r[leader],&after,1,&at),"entry after the image");
+    for(int i=0;i<200;i++)tick_all(&n,1);
+    CHECK(efs_raft_applied(n.r[follower])>=at,"later entries still apply");
+    CHECK(efs_raft_apply_failed(n.r[follower]),"k545 an import does not end the failed state");
     for(int i=0;i<n.ndeferred;i++){msg_free_deep(n.deferred[i]);n.deferred[i]=NULL;}
     n.ndeferred=0;
     free_n(&n,st,3);
@@ -4892,6 +5146,15 @@ static int recv_test_apply(void *ctx,uint64_t index,uint64_t term,
     recv_test.applies++;
     return EFS_OK;
 }
+/* K545: after an EIO the retry waits an election timeout; heartbeats in between must not apply. */
+static void apply_retry_wait(struct efs_raft *r, struct efs_raft_msg *m)
+{
+    for(int t=0;t<9;t++) {
+        (void)efs_raft_tick(r);
+        CHECK(efs_raft_recv(r,m)==EFS_OK && !efs_raft_applied(r) && !recv_test.applies,"no retry inside the timeout");
+    }
+    (void)efs_raft_tick(r);
+}
 static void test_follower_apply_retry(void)
 {
     for(unsigned batch=0;batch<2;batch++) {
@@ -4909,7 +5172,9 @@ static void test_follower_apply_retry(void)
         int rc=batch?efs_raft_recv_batch(r,&m,1):efs_raft_recv(r,&m);
         CHECK(rc==(batch?EFS_ERR_IO:EFS_OK) && !efs_raft_applied(r) && !recv_test.applies,"IO cannot advance apply or lose durable ACK");
         m.prev_index=1;m.prev_term=2;m.nentries=0;
+        apply_retry_wait(r,&m);
         CHECK(efs_raft_recv(r,&m)==EFS_OK && !efs_raft_applied(r) && !recv_test.applies,"unchanged commit retries NOMEM without advancing");
+        apply_retry_wait(r,&m);
         CHECK(efs_raft_recv(r,&m)==EFS_OK && efs_raft_applied(r)==1 && recv_test.applies==1,"unchanged heartbeat completes stalled durable entry");
         CHECK(efs_raft_recv(r,&m)==EFS_OK && recv_test.applies==1,"successful apply never repeated");
         efs_raft_free(r);efs_raft_mem_free(store);
@@ -5669,6 +5934,13 @@ int main(int argc, char **argv)
         RUN(test_multi_entry_arena_growth);
         RUN(test_step_down_no_campaign);
         RUN(test_k399_leader_without_quorum);
+        RUN(test_k545_apply_eio_leader_gives_up);
+        RUN(test_k545_apply_retry_paced);
+        RUN(test_k545_apply_nomem_leader_gives_up);
+        RUN(test_k545_import_keeps_failed_state);
+        RUN(test_k545_first_failed_read_steps_down);
+        RUN(test_k545_append_failed_leader_leaves);
+    RUN(test_k545_apply_retry_paced);
         RUN(test_replicate_and_readindex);
         RUN(test_readindex_outstanding_batch);
         RUN(test_read_probe_committed_prefix);
