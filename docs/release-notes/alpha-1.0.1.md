@@ -113,6 +113,9 @@ the source, not run). This missing reason is [K523](../status/k/K523.md).
 - **Limit: read() can fail once with `EIO`** as a silent member answers again ([K525](../status/k/K525.md)).
 - **Limit: uploads that stay blocked** ([K529](../status/k/K529.md)): if one upload request is delayed for a long time under very heavy writing, `write()`
   and `fsync()` in a part of the mount can return `EIO` until the mount is restarted. Shown by a small test, not seen in use; 1.0 has it too.
+- **Limit: after an I/O error, lost bytes are not marked in one rare case** ([K512](../status/k/K512.md)): when the retry of an upload fails and an older upload of the same
+  128 KiB part is given up, `fsync()` or `close()` returns `EIO` once, and later reads may return older bytes without an error. After an `EIO`, write the data again.
+  Shown by a small test, not seen in use; 1.0 has it too.
 - **Limit: a store that refuses to write** ([K489](../status/k/K489.md), D202): `fsync()` and `close()` return `EIO` only after 3.5 to 6 minutes, not after 30 s.
   No wrong data was seen.
 - **Limit: a program that rewrites the same megabyte without a pause** ([K531](../status/k/K531.md)): this can leave a mount unable to store that part of the file;
