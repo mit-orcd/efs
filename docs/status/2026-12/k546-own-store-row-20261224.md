@@ -54,6 +54,26 @@ On a sound cluster: `recover_main` waits only for the Raft host to run, not for 
 
 Fix: both loops wait until decided or stopped, and print one line after 600 tries; an active segment is now `EFS_ERR_EXIST`, so "active" and "no answer" differ. Writes stay refused while the rebuild waits, including on an error that never clears. Red unit `tests/test_k546_undecided_waits.py` (`385d24c0dc`), green with the fix. Not compiled or run on Linux. It meets `recover_walk` in K545's member-wide gate: both edit the walk's loop.
 
+## Ruled (fable, Dec 24): no endless wait; undecided entries are journaled
+
+This replaces the endless wait of `4a02be91ff` (not built yet). (1) After 600 tries an inode or segment is written durably to the reclaim journal as undecided, with one line. (2) When every entry is decided or recorded, the bar on writes lifts. (3) The log never says "recovery complete" alone: it gives the count kept undecided, and the status shows it while above 0. (4) The deleter asks again at a slow fixed pace and decides by the rule above; nothing undecided is deleted.
+
+### Is it safe to lift the bar with undecided entries? By source: yes
+
+| case | why |
+|---|---|
+| undecided inode that is live | later writes are stored with its files and stay |
+| undecided inode that is dead | no legitimate write arrives, and the number is never given out again (`alloc_next_free`, `alloc_hint_or_next` only move forward) |
+| undecided segment | the bar never covered segment PUTs: `segment_store.c` admits one only after a linearizable read of an ACTIVE object that names this node, so an absent object is refused. A file exists only after its admission committed (`packer.c`: propose `PACK_ADMIT`, then PUT) |
+| segment number reused | `pk_segment_id` is `CLOCK_REALTIME` ns shifted left 8, with the node id in the low byte; generation is 1. Nothing persists the last number and apply refuses a reused one only while the old row exists, so reuse takes a clock that returns the exact nanosecond (or 2^56 ns, about 2.3 years, later). Even then the later question finds the object present and keeps the file |
+
+### Two things the build has to get right
+
+- **An undecided record must be its own kind.** It must install no fence, and `accept_internal`'s duplicate check must not match it, or a later real reclaim of that inode would be acknowledged without being fenced or deleted.
+- **A long-lived record must not pin the journal.** The delete cursor and retirement pass only deleted records, so one undecided entry at the head would hold every segment after it. It needs its own small file, or re-appending at the tail. Choice for review.
+
+Units: undecided survives a restart; a later majority decides it both ways; the bar lifts with undecided entries and a write to another inode succeeds; the count in the status.
+
 ## Owed before a landing form
 
 A daemon or mounted cell with a really hidden row (a level-1 overlap as in K507 and K543), and the units for the halted member.
