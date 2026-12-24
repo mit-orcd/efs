@@ -122,8 +122,34 @@ def free_ports(n):
     return sorted(ports)
 
 
+def claim_port(host='', port=None):
+    """(port, socket): a port and the socket that keeps it, taken by one bind, so no other test can get the number
+    between the pick and the hold. The bind is made without SO_REUSEADDR (a second claim then fails) and the option
+    is set afterwards: efsd, which sets it too (src/common/network.c), binds and listens beside the claim. port=None
+    takes a free one (the confined range when EFS_EVIDENCE_PORTS is set); a named port that is taken raises OSError.
+    host='' claims the number on every address."""
+    for p in (port,) if port else PORTS if LOW else (0,):
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        if LOW and os.environ.get('EFS_EVIDENCE_REUSE'):
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            s.bind((host, p))
+        except OSError as e:
+            s.close()
+            if port or not LOW or e.errno != errno.EADDRINUSE:
+                raise
+            continue
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        return s.getsockname()[1], s
+    raise AssertionError(f'no free port left in {LOW}..{HIGH}')
+
+
+_OWN_PICKERS = free_port, free_ports
+
+
 def hold_port(host, port):
-    """A socket bound (not listening) to host:port with SO_REUSEADDR, kept
+    """For a port the caller names (Cluster() takes its own with claim_port).
+    A socket bound (not listening) to host:port with SO_REUSEADDR, kept
     for the life of a Cluster. The kernel never hands the port to another
     test's `bind(0)` (free_port) while it is held, and efsd, which binds
     its listener with SO_REUSEADDR too (src/common/network.c), binds and
@@ -168,8 +194,13 @@ class Cluster:
         self.env = env
         self.disc_port = disc_port
         self.hosts = hosts or {}
-        self.ports = dict(zip(ids, free_ports(len(ids))))
-        self.held = [h for h in (hold_port(self.hosts.get(i, HOST), p) for i, p in self.ports.items()) if h]
+        if (free_port, free_ports) == _OWN_PICKERS:
+            claims = sorted((claim_port() for _ in ids), key=lambda c: c[0])
+            self.ports = dict(zip(ids, (p for p, _ in claims)))
+            self.held = [s for _, s in claims]
+        else:   # a script names the ports by replacing a picker
+            self.ports = dict(zip(ids, free_ports(len(ids))))
+            self.held = [h for h in (hold_port(self.hosts.get(i, HOST), p) for i, p in self.ports.items()) if h]
         self.procs = {}
         self._log_starts = {}
         self.mounts = []      # live Mounts of this cluster, unmounted by stop_all
@@ -211,6 +242,8 @@ class Cluster:
                 elif not self.dead:
                     how = f'signal {signal.Signals(-rc).name}' if rc < 0 else f'status {rc}'
                     self.dead = f'{name} died unexpectedly: exit {how}; log {logp}'
+                    if isinstance(key, int):
+                        self.dead += self.port_holder(key)
                     print(f'[harness] {self.dead}', file=sys.stderr, flush=True)
                     # The fixture may be deleted by whoever ran the test (a parallel runner's
                     # TMPDIR): the reason an efsd exited must survive in the test's own output.
@@ -323,6 +356,21 @@ class Cluster:
                         return text.rsplit('==== start', 1)[-1]
         return self.log(i).rsplit('==== start', 1)[-1]
 
+    def port_holder(self, i):
+        """'' unless node i's last start could not bind its port; then who has it, as ss shows it now (own user's
+        processes are named), said once per cluster and node. A socket that is only bound is not listed."""
+        m = re.search(r'bind failed for [\d.]+:(\d+): Address already in use', self.last_run(i))
+        said = self.__dict__.setdefault('_port_said', set())
+        if not m or i in said:
+            return ''
+        said.add(i)
+        try:
+            out = subprocess.run(['ss', '-tanp', f'( sport = :{m[1]} or dport = :{m[1]} )'],
+                                 capture_output=True, text=True, timeout=10).stdout
+        except (OSError, subprocess.SubprocessError) as e:
+            out = f'ss did not run: {e}\n'
+        return f'\n[harness] port {m[1]}, ss -tanp:\n{out}'
+
     def wait_log(self, i, pattern, timeout=30, run=True, count=1):
         """Wait until node i's log has pattern count times. (Count here: a pattern that chains count copies with
         '.*' takes time that doubles with each copy.)"""
@@ -340,7 +388,7 @@ class Cluster:
                     return
                 break
             time.sleep(0.05)
-        raise AssertionError(f'node {i}: {pattern!r} not seen\n{self.last_run(i)[-3000:]}\n' +
+        raise AssertionError(f'node {i}: {pattern!r} not seen{self.port_holder(i)}\n{self.last_run(i)[-3000:]}\n' +
                              self.others(i))
 
     def others(self, i):
