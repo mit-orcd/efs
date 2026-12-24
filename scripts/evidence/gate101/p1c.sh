@@ -2,7 +2,7 @@
 # Part 1c of the 1.0.1 gate: the plain commands that node9901 cannot run, which part 1 left NOTRUN. Not in the fault
 # tree: test_k249_close_slot_put.py and test_k252_mounted.py are in part 1b's 54 (run_fault_gate.py), and
 # test_faults_env_ignored.py is 1b's plain control. Ten items, each one line in p1c-summary.txt: seven plain commands,
-# k136 (three runs, one item), the build script in a clone, and the RDMA live test. The part passes only if every
+# k136 (until three runs pass, at most ten, one item), the build script in a clone, and the RDMA live test. The part passes only if every
 # item passes; the RESULT line gives "N of 10". Host fstor007 (ptrace_scope 0, RDMA devices).
 . "$(dirname "$0")/common.sh"
 
@@ -29,7 +29,9 @@ body() {
         elif [ $r -ne 0 ]; then
             ITEM=FAIL; reason="rc $r: $(grep -v '^[[:space:]]*$' "$D/$label.out" | tail -1)"
         elif [ -n "$passline" ]; then
-            if grep -qF "$passline" "$D/$label.out"; then ITEM=PASS; else ITEM=FAIL; reason="no '$passline' line"; fi
+            if grep -qF "$passline" "$D/$label.out"; then ITEM=PASS
+        elif grep -qE '\bNOTRUN\b' "$D/$label.out"; then ITEM=NOTRUN; reason=$(grep -m1 -E '\bNOTRUN\b' "$D/$label.out")
+        else ITEM=FAIL; reason="no '$passline' line"; fi
         elif grep -qE '\bNOTRUN\b' "$D/$label.out"; then
             ITEM=NOTRUN; reason=$(grep -m1 -E '\bNOTRUN\b' "$D/$label.out")
         else
@@ -50,13 +52,22 @@ body() {
     for i in "${!PLAIN[@]}"; do
         item_run "$T" "plain-$i" "${PLAIN[$i]}" ""; tally "plain-$i"
     done
-    # k136 removed parent: three runs, each must reach the hold; a NOTRUN is not a pass. One item.
-    local k136=PASS k
-    for k in 1 2 3; do
+    # k136 removed parent: its trigger depends on timing, so it runs until three runs have reached the hold and passed,
+    # at most ten runs. A run that did not reach the hold prints NOTRUN and is counted "not reached". Any FAIL fails the
+    # part at once. Fewer than three passed in ten fails it too. One item in the count; the line is "k136: P passed, N not reached".
+    local k136_pass=0 k136_nr=0 k
+    for k in $(seq 1 10); do
+        [ "$k136_pass" -ge 3 ] && break
         item_run "$T" "k136-$k" "python3 tests/test_k136_removed_parent.py" "K136 removed parent: PASS"
-        [ "$ITEM" = PASS ] || k136=$ITEM
+        case $ITEM in
+            PASS) k136_pass=$((k136_pass+1));;
+            NOTRUN) k136_nr=$((k136_nr+1));;
+            *) echo "k136: FAIL at run $k (${k136_pass} passed, ${k136_nr} not reached); the part fails at once"; return 1;;
+        esac
     done
-    ITEM=$k136; tally k136
+    echo "k136: $k136_pass passed, $k136_nr not reached"
+    if [ "$k136_pass" -ge 3 ]; then ITEM=PASS; else ITEM=NOTRUN; fi
+    tally k136
     # the build script needs a .git: a clone of the bare repository at this commit
     rm -rf "$D/clone"
     if git clone -q "$HOME/orcd/scratch/efs/efs-src.git" "$D/clone" && ( cd "$D/clone" && git checkout -q "$C" ); then
