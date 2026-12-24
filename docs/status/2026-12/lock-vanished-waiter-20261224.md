@@ -41,6 +41,21 @@ fcstor006 was under gate part 6b's load during the first runs (1-minute load 573
 reading). The fence run began after the load fell (1-minute load 8.05 at 12:14). The timings here are not the
 product's worst case; the outcome is a functional result.
 
+## The server's parked waiter (devel source, read for this page)
+
+- The waiter is the RPC thread of the request's connection, in `host_lock_wait` (`src/server/raft_host.c` 20923–21076).
+  Its record `struct host_lock_wait` (382–400) has no connection, socket or fd field; the loop cannot see whether the
+  client's connection is open.
+- What the loop checks: `abort` and `fenced` (21010; set only by session fencing in `host_lock_wait_drop_session`,
+  called at 3632, defined 21077, setting `fenced` at 21091), leader and running state (21006), and head-of-queue (21017), then `efs_lock_blocked` (21021).
+- The grant: `raft_host.c:21028`, `pack_lock_cmd(... EFS_MD_LOCK_WAIT_GRANT ...)`, proposed at 21030. It runs at the
+  head once the range is free, with no connection check before it.
+- WAIT_CANCEL: sent by the client only when the waiting syscall is interrupted (client `open.c` 458–464, cancel
+  path); the server applies it at `raft_host.c` 21167–21186 (`efs_lock_wait_cancel`, 3771). Closing the connection
+  sends nothing. So a killed client's waiter is not withdrawn; the grant at 21028 goes to it.
+- Proposed change for the next wave (the row the tech lead holds): no grant to a waiter whose connection is gone.
+  This needs a connection-to-session record on the server, checked before 21028.
+
 ## Not measured
 
 - The server's own lock table: `F_GETLK` from B is the only read. It names no owner pid (pid 0): the holder is a
