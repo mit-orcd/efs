@@ -1,5 +1,7 @@
 # K475: the take-over on distinct hosts with hardware RDMA (1.0.1 gate, part 9), prepared
 
+**Limit:** the members run a fault build and the hang is a held persist thread, not a drive whose fsync() does not return.
+
 **NOTRUN.** Script and judge only; no host was held or touched. Item: [K475](../k/K475.md). The user's word for running
 part 9 over RDMA is recorded in the gate table of [the freeze page](alpha-1.0.1-freeze-20261223.md). Part 9 is this
 cell; the 1.0 store take-over (`compat101/gate.sh 9`) is part 8b and another session's.
