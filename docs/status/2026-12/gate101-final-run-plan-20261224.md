@@ -133,13 +133,22 @@ Both lie on ORCD's shared scratch, under `/home/erbmi1/orcd/scratch/efs/`; do no
 
 | Parts | Directory | What the part checks at its start |
 |---|---|---|
-| 8, 8b | `d6c2a095ec2a-a5dcbd9c` (built Dec 23) | **not the tree**: `gate.sh` checks that `efsd` and `efs-fuse` are there (NOTRUN if not), print the id `d6c2a095ec2a` and hold no fault hooks. It never runs `gate_tree_check` on it |
-| 7f | `pairload/t-047beaae139948ba72bb2c132e571ab438aa4e3d` | **not the tree**: `p7.sh` checks on the Mac that the 1.0 commit's tree is `v1.0.0-alpha`'s, but `pair_load.sh` extracts only if the directory is absent and never compares what is there. An altered or half-extracted directory would fail its build or be measured as 1.0 |
+| 8, 8b | `d6c2a095ec2a-a5dcbd9c` (built Dec 23; the name carries another session's tag) | the source tree, file by file, against `v1.0.0-alpha`'s, from `claude/gate101-8b-servers` (`2da02e74dfe9`; a difference fails the part before its build). Binaries: `efsd` and `efs-fuse` are there, print the id `d6c2a095ec2a` and hold no fault hooks; that is their cover |
+| 7f | `pairload/t-047beaae139948ba72bb2c132e571ab438aa4e3d` | **not the tree**: `p7.sh` checks on the Mac that the 1.0 commit's tree is `v1.0.0-alpha`'s, but `pair_load.sh` extracts only if the directory is absent and never compares what is there |
 
-Read back by hand on Dec 24, with `gate_tree_check`'s own function, against `v1.0.0-alpha` (`Makefile`, `include`, `src`,
-`deps`, `tests`, `scripts`): the first matches in all 3769 files; the second differs in `src/client/inode_rpc.c` alone,
-the one line `pair_load.sh` patches in both arms. That says nothing about the built binaries. Making either part verify
-its tree is a script change with its own trial; none is written.
+**The final run depends on both directories: do not remove, rename or copy over them.**
+
+**A step of the final run at `H`, before 7f starts** (7f's script does not change now), from the repository on the Mac,
+with its output quoted on this page. The expected output is exactly one difference, `src/client/inode_rpc.c` (the line
+`pair_load.sh` patches in both arms); anything else stops 7f:
+
+```sh
+git -c core.quotepath=false ls-tree -r v1.0.0-alpha -- Makefile include src deps tests scripts |
+  .claude/coord-scripts/orcd node9900 "$(cat scripts/evidence/gate101/gate_hooks.sh); gate_tree_check /home/erbmi1/orcd/scratch/efs/pairload/t-047beaae139948ba72bb2c132e571ab438aa4e3d"
+```
+
+Read so on Dec 24: that one difference (7f); the 8/8b tree matched in all 3769 files. After the cut: `pair_load.sh`
+compares its tree itself.
 
 ## How each part runs in the final run
 
