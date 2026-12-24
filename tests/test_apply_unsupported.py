@@ -350,6 +350,8 @@ int main(void){
 '''
 with tempfile.TemporaryDirectory(prefix='efs-apply-unsupported-') as d:
     d = Path(d); cc = shlex.split(os.environ.get('CC', 'cc')) + cflags()
+    if '-fsanitize=thread' in cc:
+        cc.append('-Wno-error=tsan')  # gcc cannot instrument apply_ring.h's fence (as test_apply_ring.py)
     flags = ['-std=gnu11', '-Wall', '-Wextra', '-Werror', '-D_GNU_SOURCE', '-I'+str(root/'include'), '-I'+str(root/'src/common')]
     (d/'apply.c').write_text(code)
     (d/'fault.c').write_text('#include "../src/kv/kv_lsm_internal.h"\nvoid fail_batch(struct efs_kv *kv) { ((struct kv_lsm *)kv->ctx)->fail_next_batch=1; }\n')

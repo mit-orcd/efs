@@ -277,6 +277,8 @@ int main(int argc,char **argv){
 '''
 with tempfile.TemporaryDirectory(prefix='efs-txn-apply-exact-') as d:
     d = Path(d); cc = shlex.split(os.environ.get('CC', 'cc')) + cflags()
+    if '-fsanitize=thread' in cc:
+        cc.append('-Wno-error=tsan')  # gcc cannot instrument apply_ring.h's fence (as test_apply_ring.py)
     flags = ['-std=gnu11', '-Wall', '-Wextra', '-Werror', '-D_GNU_SOURCE', '-I'+str(root/'include'), '-I'+str(root/'src/common')]
     (d/'t.c').write_text(code)
     subprocess.run(cc+flags+[str(d/'t.c'), libefs(), '-pthread', '-lm', '-ldl', '-o', str(d/'t')], check=True)
