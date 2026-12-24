@@ -286,6 +286,9 @@ the part. A run directory records host, store slot and `run.sh`'s variables, **n
 host argument show only as the host; part 9 writes no `run.sh`. The lines of past trials are derived that way. The final
 run's reds are searched for the prefix `Storage quota` (two wordings exist).
 
+Proposed to fable for the guard: the comparison is host, slot, every `run.sh` variable and the commit; the lines stay
+marked as derived. After the cut: the gate records the typed line, variables included, in `run.sh`, part 9 too.
+
 | Part | Line at `H` | Host | Trial it repeats | Socket (margin) | Room | Hold | Min | Owed |
 |---|---|---|---|---|---|---|---|---|
 | 1 (AVX-512) | `p1.sh H fstor007` | fstor007 | running at `ef639163c7` | 80 (27) | 23% | shared | 20 | until it passes |
