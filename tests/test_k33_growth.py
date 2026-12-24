@@ -207,8 +207,8 @@ try:
     shutil.rmtree(c.dir / 'n5')
     c.start(5, join=3)
     assert c.wait_exit(5) == 1, c.last_run(5)[-2000:]
-    # the joiner's own refusal (K498: recorded at this address, store not here) or the cluster's words for it
-    assert 'can never be a member' in c.last_run(5) or 'is recorded at this address' in c.last_run(5), c.last_run(5)[-2000:]
+    # K498: the joiner refuses by itself, before any HELLO; the cluster's own words would mean that this was lost
+    assert 'is recorded at this address' in c.last_run(5), c.last_run(5)[-2000:]
     c.stop(4)
     c.start(4, join=2)
     c.wait_log(4, r'raft-host: up raft_id=3 n=8 formed')
