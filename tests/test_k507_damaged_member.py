@@ -11,7 +11,7 @@ import os, re, struct, sys, tempfile, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from k33_daemons import (Cluster, EFSD, MGMT, Mount, mgmt, run_transport, fuse_ok,  # noqa: E402
-                         assert_replicas_identical)
+                         assert_replicas_identical, place_leaders)
 
 for b in (EFSD, MGMT):
     if not b.exists():
@@ -33,6 +33,8 @@ try:
     for i in (1, 2, 3):
         c.wait_log(i, r'raft-host: formed: 3 members', timeout=120)
     c.wait_voters([1, 2, 3], lambda i, v: v == {0: (1, 7), 2: (1, 7)})
+    # node 3 must not lead: a damaged LEADER that fails a compaction first answers EIO until K545's step-down
+    place_leaders(c, 1)
     m = Mount(c, 1, 'mnt')
     d = Path(m.path) / 'd'
     d.mkdir()
