@@ -1693,6 +1693,21 @@ struct chunk_get_job {
     uint64_t deadline;
 };
 
+/* K401: one mapping job outstanding per chunk group for the strided read-ahead. A slot holds the group asked for
+ * until its job ends or is dropped; two groups sharing a slot only cost a second job. */
+static uint64_t g_map_asked[64];
+static uint64_t *map_asked_slot(efs_ino_t ino, uint32_t ci, uint64_t *key)
+{
+    uint64_t group = ci / EFS_CHUNK_GROUP_SIZE;
+    *key = ((uint64_t)ino << 32 | group) + 1;
+    return &g_map_asked[(ino * 31 + group) % 64];
+}
+static void map_asked_done(efs_ino_t ino, uint32_t ci)
+{
+    uint64_t key, *slot = map_asked_slot(ino, ci, &key);
+    __atomic_compare_exchange_n(slot, &key, 0, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED);
+}
+
 /* A pool batch owns its jobs until every accepted worker completes. Only
  * queue admission is cancellable; never return while stack jobs are live. */
 static uint64_t get_budget_deadline(void)
@@ -1985,8 +2000,10 @@ static void *get_job_run(void *arg)
     efs_client_rpc_set_deadline_ms(deadline);
     if (efs_client_rpc_past_deadline())
         job->rc = EFS_ERR_BUSY;
-    else if (job->map_end)
+    else if (job->map_end) {
         job->rc = efs_client_pull_chunks_range(job->ino, job->ci, job->map_end);
+        map_asked_done(job->ino, job->ci);
+    }
     else
         chunk_get_worker(job);
     efs_client_rpc_set_deadline_ms(previous);
@@ -2240,8 +2257,10 @@ static void read_ahead_group(efs_ino_t ino, uint32_t ci0, uint32_t ci1)
     job->ci = ci0;
     job->map_end = ci1;
     job->owned = 1;
-    if (get_pool_try_submit(job) != 0)
+    if (get_pool_try_submit(job) != 0) {
+        map_asked_done(ino, ci0);
         free(job);
+    }
 }
 
 static int rdcache_hit(efs_ino_t ino, uint32_t ci)
@@ -2406,7 +2425,9 @@ static void prefetch_ahead(efs_ino_t ino, uint32_t from_ci, uint64_t file_size, 
              * (a full queue drops it): the read this rides on waits for nothing, a later read fetches the chunk. */
             if (step > 1 && at >= asked) {
                 asked = (at / EFS_CHUNK_GROUP_SIZE + 1) * EFS_CHUNK_GROUP_SIZE;
-                read_ahead_group(ino, ci, (uint32_t)(asked < max_ci ? asked : max_ci));
+                uint64_t key, *slot = map_asked_slot(ino, ci, &key);
+                if (__atomic_exchange_n(slot, key, __ATOMIC_RELAXED) != key)
+                    read_ahead_group(ino, ci, (uint32_t)(asked < max_ci ? asked : max_ci));
             }
             continue;
         }

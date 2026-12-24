@@ -29,7 +29,7 @@ ahead = read[read.index('#define EFS_READ_PREFETCH_DEPTH'):read.index('/* A read
 per_open = 'static int seq_note(' in read
 marker = 'static __thread struct efs_read_seq t_seq_local' if per_open else 'static __thread efs_ino_t t_seq_ino;'
 state = read[read.index(marker):read.index('/* End of the mapping refresh')]
-body = (fn('static void read_ahead_group(') + ahead + fn('static void maybe_prefetch(') + state + fn('static uint32_t refresh_end(') +
+body = (read[read.index('static uint64_t g_map_asked'):read.index('static void map_asked_done(')] + fn('static void map_asked_done(') + fn('static void read_ahead_group(') + ahead + fn('static void maybe_prefetch(') + state + fn('static uint32_t refresh_end(') +
         fn('static int read_round_check(') + refs + fn('static int client_read_run(') +
         read[read.index('static int shared_maps('):read.index('#define READ_SNAPSHOT_ROUNDS')] + wrap +
         fn('int efs_client_read_open('))
@@ -81,6 +81,8 @@ int efs_client_map_snapshot_same(efs_ino_t i,uint32_t a,uint32_t b,const uint64_
 static int unmapped;   /* a mapping is local only once pulled */
 static unsigned char known[1u<<20];
 static unsigned long map_jobs,sync_pulls;
+static int late;                  /* mapping jobs stay unanswered */
+static unsigned waiting[4096],most_waiting; /* unanswered jobs per group */
 static int slow_leader; /* a pull that the read path makes waits 20 ms */
 static void pulled(void){sync_pulls++;if(slow_leader){struct timespec w={0,20000000};nanosleep(&w,NULL);}}
 int efs_export_get_chunk(struct efs_export*e,efs_ino_t i,uint32_t ci,struct efs_chunk_entry*r){(void)e;
@@ -117,8 +119,11 @@ static int fetch_mapping(efs_ino_t i,uint32_t c,uint8_t*p,uint32_t n,const struc
 {(void)i;(void)c;(void)p;(void)n;(void)m;(void)pub;return EFS_OK;}
 static int take(uint32_t ci){if(cached[ci])return 0;cached[ci]=1;fetched++;return 1;}
 /* A mapping-only job runs off the read path: its mappings are there afterwards, and nobody waited for it. */
+static void map_asked_done(efs_ino_t,uint32_t);
 static int get_pool_try_submit(struct chunk_get_job*j){
- if(j->map_end){for(uint32_t c=j->ci;c<j->map_end&&c<(1u<<20);c++)known[c]=1;map_jobs++;}else take(j->ci);
+ if(j->map_end){uint32_t g=j->ci/EFS_CHUNK_GROUP_SIZE;map_jobs++;
+  if(late){if(g<4096&&++waiting[g]>most_waiting)most_waiting=waiting[g];}
+  else{for(uint32_t c=j->ci;c<j->map_end&&c<(1u<<20);c++)known[c]=1;map_asked_done(j->ino,j->ci);}}else take(j->ci);
  free(j->chunk);free(j);return 0;}
 static void get_pool_run(struct chunk_get_job*j,uint32_t n){for(uint32_t i=0;i<n;i++){
  if(j[i].attr){j[i].rc=efs_client_rpc_getattr(0,j[i].ino,j[i].attr);continue;}
@@ -278,6 +283,14 @@ static void stride_slow_leader(void){
  char want[80];snprintf(want,sizeof(want),"%lu pulls by reads, %ld ms, %lu jobs off the path",sync_pulls,ms,map_jobs);
  verdict("stride of 40, a leader 20 ms slow",256,sync_pulls<=8&&ms<1000&&demand<=8,want);
 }
+/* A leader that does not answer: one job for a group, not one per strided read. */
+static void stride_unanswered(void){
+ fresh(1u<<20);unmapped=1;late=1;memset(known,0,sizeof(known));memset(waiting,0,sizeof(waiting));most_waiting=0;map_jobs=0;
+ for(unsigned i=0;i<256;i++)do_read(0,(uint64_t)i*40*CS,CS);
+ late=unmapped=0;
+ char want[80];snprintf(want,sizeof(want),"%lu jobs, at most %u unanswered for one group",map_jobs,most_waiting);
+ verdict("stride of 40, a leader that does not answer",256,most_waiting<=1,want);
+}
 /* A stride must not carry into the next request of the thread: another open file read in order. */
 static void stride_then_other_file(void){
  fresh(1u<<20);
@@ -302,7 +315,7 @@ static void slow_stream(unsigned long most,unsigned long devel_waits){
  fresh(1u<<20);unsigned long waited=0;
  for(unsigned i=0;i<64;i++){unsigned long before=demand;do_read(0,(uint64_t)i*CS,CS);waited+=demand-before;
   for(int k=0;k<20;k++)do_read(0,(4096+rnd((1u<<20)-8192))*CS,CS);}
- printf("LOSS %-41s  64 reads of the stream waited %lu times; devel: %lu\n","a stream 21 reads apart",waited,devel_waits);
+ printf("LOSS %-41s  64 reads of the stream waited %lu times, %lu chunk fetches in all; devel: %lu\n","a stream 21 reads apart",waited,fetched,devel_waits);
  if(waited>most)bad=1;
 }
 /* 256 reads of 128 KiB, every k-th chunk. t is today's {chunk fetches, demand}. Within the window (k <= 9) the
@@ -375,7 +388,7 @@ int main(void){
   for(int i=0;i<4;i++)strided(k[i],t[i]);
   {static const unsigned long t20[2]={4352,256};strided(20,t20);}}
  two_strided();strided_unmapped();after_random();nine_uneven();
- stride_slow_leader();stride_then_other_file();
+ stride_slow_leader();stride_unanswered();stride_then_other_file();
  limit_row("256 KiB every 24 chunks",2*CS,24*CS,0,0,128,128);
  limit_row("every 12 chunks and a half",CS,12*CS+CS/2,0,0,94,1);
  limit_row("backwards, every 12 chunks",CS,-12*(int64_t)CS,800*(uint64_t)CS,0,64,64);
