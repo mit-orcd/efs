@@ -162,7 +162,7 @@ Source `claude/k546-on-k545`; fcstor008 (RHEL 9.8, x86_64, `make -j16`), store a
   report. `raft_host.c`'s batch code has no sanitizer run.
 - At `23d0a61a8f`: `test_k546_hidden_store` passes; with the voter's answer ignored (a line mutated) it fails on the
   live file. The non-daemon units that read `reclaim.c` pass, head and `248e4fce7f`.
-- Mac: the recipe's `python3 tests/...` lines, head `dd33f12755` plus the batching edits against `248e4fce7f`: 254
+- Mac: the recipe's `python3 tests/...` lines, head at the batching commit against `248e4fce7f`: 254
   red against 255; the one new red, `test_live_protocol_version`, is fixed. A red-on-both unit says nothing here.
 - **NOTRUN:** `make test` (the Mac has no libfuse; on fcstor008 auto mode refused the run); any daemon or mounted
   cell, so the 8 KB query has crossed no socket, and `test_k36_recovery`'s earlier pass was for the one-file query.
