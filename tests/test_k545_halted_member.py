@@ -1,0 +1,147 @@
+#!/usr/bin/env python3
+"""K545/K546: a member halted for its store deletes nothing for reclaim, gives no recovery verdict, and does not report
+its reclaim recovery complete.
+
+Three checks, each over the real function and stubs:
+ verdict  server_raft_host_inode_reaped, the damaged row in the OTHER group (red without the member-wide predicate)
+ delete   deleter_main: a journaled record stays on the drive while the store has failed
+ complete recover_main: the store fails during the scan; the recovering mark is not removed
+"""
+import subprocess, tempfile
+from pathlib import Path
+
+import csrc
+
+host = csrc.module('raft_host')
+reclaim = (csrc.root / 'src/server/reclaim.c').read_text()
+
+
+def cut(s, head):
+    a = s.index(head)
+    return s[a:s.index('\n}\n', a) + 3]
+
+
+pred = ''.join(cut(host, h) for h in ('static int host_store_failed(', 'static int host_read_index(struct efs_raft_host *h,uint8_t group,int *hint)\n{')
+               if h in host)
+
+VERDICT = r'''
+#include <stdint.h>
+#include <stdio.h>
+#include "efs/common.h"
+#include "efs/kv_key.h"
+#define HOST_NGROUPS 2
+struct efs_kv; struct efs_meta_row { int unused; }; struct efs_raft { int failed; };
+struct host_group { struct efs_raft *r; int hosted, damaged_row, group; };
+struct efs_raft_host { struct host_group g[HOST_NGROUPS]; struct efs_kv *kv; int rp; };
+static struct efs_raft sound;
+static struct efs_raft_host host = {{{&sound, 1, 0, 1}, {&sound, 1, 0, 2}}, (struct efs_kv *)1, 0}, *g_host = &host;
+__attribute__((unused)) static int efs_raft_apply_failed(const struct efs_raft *r) { return r->failed; }
+static int read_proof_read(int *rp, uint8_t g, int *hint) { (void)rp; (void)g; (void)hint; return EFS_OK; }
+static int host_accepting(struct efs_raft_host *h) { (void)h; return 1; }
+static int host_hosts(struct efs_raft_host *h, uint8_t g) { (void)h; (void)g; return 1; }
+static int efs_meta_apply_get_inode(struct efs_kv *kv, efs_ino_t i, struct efs_meta_row *r)
+{ (void)kv; (void)i; (void)r; return EFS_ERR_NOT_FOUND; }
+static int efs_txn_key_busy(struct efs_kv *kv, const uint8_t *k, uint32_t n) { (void)kv; (void)k; (void)n; return EFS_OK; }
+static int efs_txn_ver_get(struct efs_kv *kv, const uint8_t *k, uint32_t n, uint64_t *v)
+{ (void)kv; (void)k; (void)n; *v = 1; return EFS_OK; }
+int efs_kv_key_inode(uint32_t sh, efs_ino_t i, uint8_t *out, uint32_t *len) { (void)sh; (void)i; out[0] = 0; *len = 1; return EFS_OK; }
+uint8_t efs_raft_shard_group(uint32_t sh) { (void)sh; return 1; }
+@FN@
+int main(void)
+{
+    int dead = 0;
+    host.g[1].damaged_row = 2;
+    int rc = server_raft_host_inode_reaped(1000, &dead);
+    if (rc == EFS_OK) { printf("FAIL verdict: a halted member judged an inode, dead=%d\n", dead); return 1; }
+    return 0;
+}
+'''
+
+DELETE = r'''
+#include <pthread.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <time.h>
+#include "efs/common.h"
+#define RJ_DELETE_BATCH 8
+#define EFS_RECLAIM_SUPERSEDED 1
+#define EFS_RECLAIM_SEGMENT 2
+#define efs_node test_node
+struct efs_node { uint64_t used; };
+struct efsd_server { pthread_mutex_t lock; };
+struct rj_rec { uint32_t eid, ci, fi; uint64_t ino, gen, sum, removed; int kind, deleted, claimed, credited; };
+static struct efsd_server srv = {PTHREAD_MUTEX_INITIALIZER};
+static struct rj_rec rec;
+static struct { pthread_mutex_t mu; pthread_cond_t work, idle; int stop, hold; uint64_t delete_cursor, head, tail, deleted;
+                struct efsd_server *s; } rj = {PTHREAD_MUTEX_INITIALIZER, PTHREAD_COND_INITIALIZER,
+                                               PTHREAD_COND_INITIALIZER, 0, 0, 0, 0, 1, 0, &srv};
+static int deletions;
+static struct rj_rec *rec_at(uint64_t i) { (void)i; return &rec; }
+__attribute__((unused)) static int server_raft_host_store_failed(void) { return 1; }
+static int server_gc_superseded_delete() { deletions++; return EFS_OK; }
+static int server_segment_delete() { deletions++; return EFS_OK; }
+static int server_gc_inode_delete() { deletions++; return EFS_OK; }
+static struct efs_node *server_local_node(struct efsd_server *s) { (void)s; return 0; }
+static void server_quota_freed(struct efsd_server *s, uint64_t n) { (void)s; (void)n; }
+static void server_usage_mark_dirty(struct efsd_server *s) { (void)s; }
+static void settle_record(struct rj_rec *r) { (void)r; rj.stop = 1; }
+static int stop_sleep(const struct timespec *a, struct timespec *b) { (void)a; (void)b; rj.stop = 1; return 0; }
+#define nanosleep stop_sleep
+@FN@
+int main(void)
+{
+    deleter_main(0);
+    if (deletions || rec.deleted) { puts("FAIL delete: a halted member deleted a journaled record"); return 1; }
+    return 0;
+}
+'''
+
+COMPLETE = r'''
+#include <dirent.h>
+#include <errno.h>
+#include <pthread.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <time.h>
+#include "efs/common.h"
+#define RJ_RECOVERING_FILE "mark"
+struct efs_reclaim_item { uint64_t ino; };
+struct efsd_server { uint32_t storage_path_count; char storage_paths[1][32]; int reclaim_fail_closed; };
+static struct efsd_server srv = {1, {"/nonexistent-k545"}, 1};
+static struct { pthread_mutex_t mu; int stop, recovering; uint64_t recovered; const char *root; struct efsd_server *s; }
+    rj = {PTHREAD_MUTEX_INITIALIZER, 0, 1, 0, "r", &srv};
+struct recover_seg { struct efs_reclaim_item *batch; uint32_t *nb; };
+static int failed, cleared, sleeps;
+static int server_raft_host_active(void) { return 1; }
+__attribute__((unused)) static int server_raft_host_store_failed(void) { return failed; }
+static void recover_walk() {}
+static void recover_segment() {}
+static void server_segment_scan(struct efsd_server *s, void (*f)(), void *a) { (void)s; (void)f; (void)a; failed = 1; }
+static void recover_flush(struct efs_reclaim_item *b, uint32_t *n) { (void)b; (void)n; }
+static int recovering_clear(void) { cleared++; return EFS_OK; }
+static void server_inode_gc_epoch_bump(void) {}
+static void efs_telemetry_log(int l, const char *f, ...) { (void)l; (void)f; }
+static int stop_sleep(const struct timespec *a, struct timespec *b) { (void)a; (void)b; if (++sleeps > 3) rj.stop = 1; return 0; }
+#define nanosleep stop_sleep
+@FN@
+int main(void)
+{
+    recover_main(0);
+    if (cleared || !rj.recovering) { puts("FAIL complete: recovery reported complete by a halted member"); return 1; }
+    return 0;
+}
+'''
+
+bad = 0
+with tempfile.TemporaryDirectory() as d:
+    for name, c, fn in (('verdict', VERDICT, pred + cut(host, 'int server_raft_host_inode_reaped(')),
+                        ('delete', DELETE, cut(reclaim, 'static void *deleter_main(')),
+                        ('complete', COMPLETE, cut(reclaim, 'static void *recover_main('))):
+        src = Path(d) / (name + '.c')
+        src.write_text(c.replace('@FN@', fn))
+        subprocess.run(['cc', '-std=c11', '-D_GNU_SOURCE', '-w', '-I', str(csrc.root / 'include'), '-o', f'{d}/{name}',
+                        str(src)], check=True)
+        bad |= subprocess.run([f'{d}/{name}'], timeout=60).returncode != 0
+print('FAIL' if bad else 'PASS', 'test_k545_halted_member')
+raise SystemExit(bad)
