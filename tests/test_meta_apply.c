@@ -4018,6 +4018,8 @@ static void test_truncate_range_del(void)
     pub(kv, ino, 0, EFS_MIN_CHUNK_SIZE, 0xC1, 0, T0 + 1, "pub0b");
     pub(kv, ino, 64, 2ULL * EFS_MIN_CHUNK_SIZE, 0xC2, 0, T0 + 2, "pub64b");
     CHECK(trunc_to(kv, ino, EFS_MIN_CHUNK_SIZE) == EFS_OK, "aligned");
+    CHECK(view_len(kv, ino, 0) == EFS_MIN_CHUNK_SIZE && view_len(kv, ino, 64) == 0,
+          "a truncate below a chunk's start masks it"); /* K490 */
     sweep_all(kv, ino);
     CHECK(efs_meta_apply_get_chunk(kv, ino, 0, &got) == EFS_OK && got.base_clip == 0,
           "prefix kept whole");
