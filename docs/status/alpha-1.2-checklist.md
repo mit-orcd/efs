@@ -219,4 +219,5 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K535](k/K535.md) | OPEN | no | fable, Dec 23 | two starts on one mount point: the refused one can leave a dead mount |
 | [K536](k/K536.md) | OPEN | no | fable, Dec 23 | one call can wait several times in a row, up to 103 s |
 | [K537](k/K537.md) | OPEN | no | fable, Dec 23 | --stop through a symlink finds no mount; under a second mount on the path it stops the hidden one |
+| [K538](k/K538.md) | OPEN | no | fable, Dec 23 | leader marked down while it answers on open connections; EIO after 35 s; members accept no new connection |
 | [K262](k/K262.md) | OPEN | yes | fable, Dec 23 | A read() beside writes of the same mount returns two versions in some runs; reopened. |

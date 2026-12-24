@@ -661,8 +661,9 @@ Historical October 22 legend (retained):
 | K535 | two efs-fuse starts on one mount point at the same moment: the one that is refused can unmount the other's mount | client, start and unmount | OPEN | no | [K535](k/K535.md) |
 | K536 | one call can use several waits of its own in a row: write() and fsync() of up to 103 s with a refusing store | client, waits on a full or refusing store (D64) | OPEN | no | [K536](k/K536.md) |
 | K537 | efs-fuse --stop with a path through a symlink does not find the mount and blames TMPDIR | command refused with a wrong reason; or, under a second mount on the same path, the hidden mount stopped; no loss shown | OPEN | no | [K537](k/K537.md) |
+| K538 | A mount marks a member down that is answering it on open connections, when a new connection to it stays unanswered 5 s | write() or fsync() returns EIO though the member answers | OPEN | no | [K538](k/K538.md) |
 
-Current counts: 68 FIXED / 254 VERIFIED / 18 VERIFY / 19 CLOSED / 9 DECIDED / 169 OPEN (537 rows).
+Current counts: 68 FIXED / 254 VERIFIED / 18 VERIFY / 19 CLOSED / 9 DECIDED / 170 OPEN (538 rows).
 <!-- K-REGISTER:END -->
 
 
