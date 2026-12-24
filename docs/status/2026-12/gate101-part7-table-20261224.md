@@ -31,17 +31,20 @@ reach its state within the floor on these hosts is decided row by row, as it com
 - **K520:** `stuck.py wait` three times, and `waiters.py --rounds 3` (42 rows; 15 and 16 waiters all granted).
 - **K501 (tech lead and fable):** the row passes by its units, `test_k501_after_answer.py` and
   `test_k497_superseded_stale.py`. The mounted cell stays as a second line: wrong bytes, a failed `pwrite()` or a failed
-  unmount fail the part; "state not reached", the `--alone` set-up assertion included, is printed as its own COUNT and is
-  never a pass. The notes say "small test; the mounted test did not reach the state in 20 tries". By source, per form:
-  - **Two `pwrite()`s** (10 tries): checks that two mounts writing one part while a REPORT is held keep both bytes, read
-    on a third mount. It cannot reach K501's own state: a mount runs one shared `write()` of a file at a time (`write.c`,
-    `efs_delegation_write_begin`), so A's second `pwrite()` waits for the held first one.
-  - **`--alone`** (10 tries): stops in its set-up, before B writes anything, so as written it checks nothing. It writes
-    4 KiB into a published 128 KiB chunk, and `dcache_reclaim_main()` passes over a chunk without a base
-    (`src/client/write.c:13379`) or written in part while the dirty total is at or under its limit (`:13385`;
-    `EFS_DCACHE_BYTES`, 128 MiB, at least 1 MiB, `:13255`): the bytes stay on the mount until `fsync()`, `close()` or
-    memory pressure, and no background REPORT is held. Over the limit such a chunk is uploaded; a reworked form is owed
-    and does not hold the cut.
+  unmount fail the part; "state not reached", is printed as its own COUNT and is
+  never a pass. The notes say "small test; the mounted test did not reach the state in 20 tries". The line is the two
+  `pwrite()` form (10 tries): it checks that two mounts writing one part while a REPORT is held keep both bytes, read on
+  a third mount. It cannot reach K501's own state: a mount runs one shared `write()` of a file at a time (`write.c`,
+  `efs_delegation_write_begin`), so A's second `pwrite()` waits for the held first one.
+  **`--alone` left the line** (Dec 24): it cannot tell a build with K501's repair from one without. As committed it
+  stopped in its set-up (no background REPORT: under the dirty limit a chunk written in part is not uploaded,
+  `src/client/write.c:13385`). Reworked (`f6e2b8765f` on `claude/k501-alone`, not landed: A under a 1 MiB
+  `EFS_DCACHE_BYTES`, the second write from a thread) it held X's REPORT in 10 of 10 tries on devel and 10 of 10 on
+  `55839f9492`, before the repair, with 0 wrong bytes on both (fcstor005,
+  `~/orcd/scratch/efs/k501alone/k501a-045844`); in all 20 the second `pwrite()` returned only after the hold was let go.
+  By source: every `write()` takes the file's publication slot before it stages bytes (`write_accept_begin()`,
+  `write.c:1589`), and a REPORT in flight holds it (`pub_enter_locked()`, `write.c:1470`), so X's REPORT is answered
+  before Y can be sent.
 - **K473:** three rounds of each role, judged by the script's `VERDICT` line.
 - **Left to part 1:** K491, K494, K498, K502, K511, K514 and K474 (`test_k474_base_lost.py` is in `test-long`, mounted
   on node9901).
@@ -139,7 +142,7 @@ The freeze page's host plan runs parts 7 and 9 after the first parts are done, s
 | Row | Command | Floor, and what passes | min |
 |---|---|---|---|
 | K488 | `K106_META=1 K106_QUOTA=16G python3 tests/test_k106_halt_fsync_live.py`, plain | nine runs (fable: the red came 1 of 9): 9 of 9 "K106 halt fsync: N ops" lines with N > 0. Pass: 0 errors in all | 7 |
-| K501 | units `python3 tests/test_k501_after_answer.py` and `python3 tests/test_k497_superseded_stale.py`, plain; then `python3 tests/test_k501_mounted.py --tries 10`, and again with `--alone`, fault | Row: both units print their PASS line. Mounted line: wrong bytes, a failed `pwrite()` or unmount, or a hang fail the part; "state not reached" is counted, not a pass | 3 |
+| K501 | units `python3 tests/test_k501_after_answer.py` and `python3 tests/test_k497_superseded_stale.py`, plain; then `python3 tests/test_k501_mounted.py --tries 10`, fault | Row: both units print their PASS line. Mounted line: wrong bytes, a failed `pwrite()` or unmount, or a hang fail the part; "state not reached" is counted, not a pass | 3 |
 | K485, K482 | `gcc -O2 -pthread -o {D}/k473_load scripts/evidence/k473/k473_load.c && python3 scripts/evidence/k485/mounted_loops.py . gate {D}/k473_load scripts/evidence/k485`, plain | 4 own-cut, 6 two-mount and 18 "of 200 reads" lines, 4 `k473_load` lines, `LOOPS_DONE`. Pass: every PASS, "0 of 200 reads wrong" 18 times, `serve_cond rc=0`, loader `"zeros":0` in all three classes with `reads` above 0 (the script exits 0 with wrong reads) | 5 |
 | K497 seed | `python3 -u scripts/evidence/k497/seed_cell.py`, plain | both ARM seed lines and 16 "file n step: ok" lines in them. Pass: "K497 seed cell PASS" | 4 |
 | K497 mkdir | `python3 -u scripts/evidence/k497/mkdir_cell.py`, plain | 6 "mkdir n: ok" lines. Pass: "K497 mkdir cell PASS" | 3 |
