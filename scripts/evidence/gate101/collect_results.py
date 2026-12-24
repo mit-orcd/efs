@@ -103,12 +103,12 @@ def table(rows):
             '; '.join(r['notrun']), r['why']]) + ' |')
     return '\n'.join(out)
 
-EXPECTED = ['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'p8', 'p8b', 'p9']   # ten parts; p6 is p6a..p6e
+EXPECTED = ['p1', 'p1b', 'p1c', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'p8', 'p8b', 'p9']   # p6 is p6a..p6e; p1b, p1c are whole parts
 
 def group_of(part):
     """p6a -> p6; p8b stays p8b; p1 -> p1."""
     m = re.match(r'^(p\d+)[a-e]$', part)
-    return m.group(1) if m and part not in ('p8b',) else part
+    return m.group(1) if m and part not in ('p1b', 'p1c', 'p8b') else part
 
 def with_missing(rows, expected):
     """A part with no result counts as failed: its row says so."""

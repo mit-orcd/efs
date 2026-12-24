@@ -220,6 +220,15 @@ try:
     head(s[0], 2, 0, 1, 'INCOMPLETE')
     assert s[1] == "NOTRUN\t1\techo 'NOTRUN: no RDMA device'\tNOTRUN: no RDMA device", s
 
+    # A passing command whose PASS line has no NOTRUN/SKIP word is PASS (the reworded qualify line).
+    rc, s, d = run("true\necho 'PASS test_qualify_rdma_live (RDMA gates run in part 5 on an RDMA host)'\n"); dirs.append(d)
+    assert rc == 0, (rc, s)
+    head(s[0], 2, 0, 0, 'PASS')
+    # The old PASS line counts NOTRUN: its word is a mark, not a pass (red case).
+    rc, s, d = run("true\necho 'PASS test_qualify_rdma_live (RDMA hardware runs NOTRUN here)'\n"); dirs.append(d)
+    assert rc == 3, (rc, s)
+    head(s[0], 2, 0, 1, 'INCOMPLETE')
+
     # Exit 77 is NOTRUN with the last output line as its reason, never PASS or FAIL.
     rc, s, d = run("true\necho first; echo 'K252: plain build'; exit 77\n"); dirs.append(d)
     assert rc == 3, (rc, s)
