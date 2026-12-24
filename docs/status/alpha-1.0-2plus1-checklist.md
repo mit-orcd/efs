@@ -681,11 +681,11 @@ Historical October 22 legend (retained):
 | K555 | a file record left EXCLUSIVE after an abandoned create or a cut give-back is put right only when another mount asks for the file | delegation state; no errno and no hidden bytes seen; work left undone until asked for | OPEN | no | [K555](k/K555.md) |
 | K556 | a create, unlink or rename of a name waits behind a parked lookup of another name in its directory | client, namespace calls beside a dead holder's lookup | OPEN | no | [K556](k/K556.md) |
 | K557 | a lock granted to a waiter whose mount is gone blocks other mounts' lock requests until the fence | limit, lock; not a crash; the fence releases it | OPEN | no | [K557](k/K557.md) |
-| K558 | fsync() returns EIO within seconds when a replayed record meets one BUSY answer | client, false error; the later close() stored the bytes (by a unit on a model of the path, not on a mount) | OPEN | yes | [K558](k/K558.md) |
+| K558 | fsync() returns EIO within seconds when a replayed record meets one BUSY answer | client, false error; the later close() stored the bytes (by a unit on a model of the path, not on a mount) | FIXED | yes | [K558](k/K558.md) |
 | K559 | read() returns EIO after about 11 s when two of three fragments cannot be fetched in time | client, false error on read(); no wrong byte | OPEN | no | [K559](k/K559.md) |
-| K560 | read() can return old bytes after another client rewrote them in place and closed the file | wrong data returned with success; reachable by source, never seen on a mount | OPEN | no | [K560](k/K560.md) |
+| K560 | read() can return old bytes after another client rewrote them in place and closed the file | wrong data returned with success; reachable by source, never seen on a mount | FIXED | no | [K560](k/K560.md) |
 
-Current counts: 69 FIXED / 254 VERIFIED / 18 VERIFY / 19 CLOSED / 9 DECIDED / 191 OPEN (560 rows).
+Current counts: 71 FIXED / 254 VERIFIED / 18 VERIFY / 19 CLOSED / 9 DECIDED / 189 OPEN (560 rows).
 <!-- K-REGISTER:END -->
 
 

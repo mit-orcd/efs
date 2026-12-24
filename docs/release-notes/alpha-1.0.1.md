@@ -131,6 +131,12 @@ These say how it was shown, not how often it happens in use.
 - **`fsync()` `EIO` when two mounts write the same part** ([K514](../status/k/K514.md), by reading, then small test). The first
   mount's bytes could be dropped although another try would have stored both. In the test it now tries again; no mounted run.
   **[NOT RUN]** until the gate for the long tests.
+- **`fsync()` `EIO` after a few seconds while leadership moves** ([K558](../status/k/K558.md), seen once on a mount; repair by
+  small test). One "busy" answer ended the call after 3 s although two of three servers were up. Now the mount asks again until
+  the call's own time is over. `stat()` and opening a file by name now wait the same way instead of returning `EBUSY` at once.
+- **`read()` returning old bytes after another client rewrote them** ([K560](../status/k/K560.md), small test; not seen on a
+  mount; 1.0 has it too). *When it could happen:* a client rewrote part of a file without truncating it and closed it, while an
+  older answer about that file was still on its way to the reader. Now an answer older than the one in use is refused.
 - **`open()` `EIO` from a busy server** ([K465](../status/k/K465.md), mount test). With the connection limit lowered, `open()` gave up
   after 16 tries, 16 to 18.5 s, although all servers answered. In tests it now keeps trying while there is progress and gives up
   after 30 s without any; some calls ended only after 60 s.
@@ -140,7 +146,7 @@ These say how it was shown, not how often it happens in use.
 - **The first server with an empty data directory** ([K497](../status/k/K497.md), mount test). `fsync()` and `close()` returned `EIO`
   after 30 s and `mkdir()` `EBUSY` after 38 s, although two servers were healthy. Now they succeed.
 - **`open(O_CREAT|O_EXCL)` returning `EBUSY`** ([K470](../status/k/K470.md), mount test). The file had been created, and nothing was
-  logged. Now such a failure is `EIO` with one log line. `truncate()` and `open()` with `O_TRUNC` can still return `EIO` after 8 s
+  logged. Now such a failure is `EIO` with one log line. `truncate()` and `open()` with `O_TRUNC` can still return `EIO` or `EBUSY` after 8 s
   ([K510](../status/k/K510.md)).
 - **A new write dropped after a failed one** ([K491](../status/k/K491.md), small test). In a test of the code, a `write()` made just
   as the mount cleared away failed bytes could be lost while the next `fsync()` returned 0. In the test the new bytes are now
@@ -178,7 +184,8 @@ These say how it was shown, not how often it happens in use.
 - **Working mounts getting `EIO` when servers are at their connection limit** ([K387](../status/k/K387.md), mount test with a lowered
   limit). `fsync()` could return `EIO` on a healthy cluster, and much data was stored on two of three servers. In three runs with
   a server restarted at its limit (limit lowered to 128, 12 mounts), no writer call failed; without the change 249, 271 and 250
-  failed. Some data was still stored on only two of three servers until rebuilt: 85, 373 and 167 parts of 128 KiB for each GiB
+  failed. In 20 later runs with the change, two runs had two failed calls each: `open()` with `O_TRUNC` after 8 s
+  ([K510](../status/k/K510.md)), and `fsync()` after 31 and 32 s ([K395](../status/k/K395.md), below). Some data was still stored on only two of three servers until rebuilt: 85, 373 and 167 parts of 128 KiB for each GiB
   written, against 3,412, 4,532 and 3,906 before (the old build also wrote only about a tenth as much). If every server stays at
   its limit, a call still ends with `EIO` after about 30 s. While a server restarts and the others are at their limit, `read()`
   can return `EIO` after about 11 s although the data is stored ([K559](../status/k/K559.md); 3 of 90,520 reads in the same test).
@@ -202,6 +209,12 @@ Each limit: when, what the program sees, what to do. The limits of [alpha 1.0](a
   connections. In a test before the last connection change, new mounts got in less often with this release's change (2 of 9)
   than without it (9 of 9); not measured since. After a server at its limit restarted, the longest wait of a mount to reconnect
   was 4.7, 16.1 and 3.6 s in three runs (limit 128), with no failed call. *Do:* keep the number of busy mounts well below 64.
+- **A restarted server filled by the mounts** ([K395](../status/k/K395.md), mount test with the limit lowered to 128, 12 mounts).
+  *When:* a server restarts and the mounts take all its connections before the other servers reach it. A server at its limit
+  keeps no place for the others. *You see:* calls wait, and `fsync()` can return `EIO` after about 30 s; seen in 1 of 20 runs
+  (two calls; the restarted server was out of reach for 29 s). The next `close()` and `fsync()` returned 0. No lost data was
+  seen, but this test cannot prove it. 1.0 has the same limit; whether it waits the same way was not tested. *Do:* write the
+  data again and call `fsync()` (not tested); keep the number of busy mounts well below 64.
 - **A full server is called `DOWN`** ([K519](../status/k/K519.md)). *When:* it has no free connection. *You see:* `efs-mgmt status` shows it `DOWN`,
   A new mount says it is at its connection limit or restarting. *Do:* check the server is running before you replace it.
 - **A slow drive fills connections** ([K516](../status/k/K516.md)). *When:* one server's drive is slow and many mounts write (12 in the test).
