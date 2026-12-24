@@ -41,7 +41,7 @@ int __wrap_rename(const char *a, const char *b)
 }
 
 /* Faults only while kv_seg_last_key() is on the stack. fail_read: 1 the store's own segment, 2 the added one. */
-static int fail_read, fail_alloc, faults;
+static _Atomic int fail_read, fail_alloc, faults; /* read by the flush and bloom threads */
 
 static int in_last_key(void)
 {
