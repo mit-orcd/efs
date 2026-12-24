@@ -111,7 +111,9 @@ assert sum(map(runs, cmds)) > 100, 'make -n test-all printed %d test commands' %
 
 # the pool starts commands side by side after one `make test-bins`: a binary that only a test target builds is not there yet
 ran = set(re.findall(r'(?m)^(?:[A-Z_0-9]+=\S+ )*\./(tests/[\w./-]+)', '\n'.join(cmds)))
-made = set(re.findall(r'(?:^|\s)-o\s+(tests/[\w./-]+)', ' '.join(dry('test-bins')).replace('\\', ' ')))
+# -B: print every build line, also for the binaries this tree already has (the pool runs this file after the build)
+every = subprocess.run(['make', '-n', '-B', 'test-bins'], cwd=root, env=env, capture_output=True, text=True, check=True).stdout
+made = set(re.findall(r'(?:^|\s)-o\s+(tests/[\w./-]+)', every.replace('\\\n', ' ')))
 assert ran and not ran - made, 'run by `make test-all` but not built by `make test-bins`: %s' % sorted(ran - made)
 
 docs = [c for c in cmds if 'check-architecture' in c or 'docs-check' in c]
