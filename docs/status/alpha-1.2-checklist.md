@@ -220,4 +220,6 @@ The 76 entries cover fixes, verification, limits with follow-up and completed ob
 | [K536](k/K536.md) | OPEN | no | fable, Dec 23 | one call can wait several times in a row, up to 103 s |
 | [K537](k/K537.md) | OPEN | no | fable, Dec 23 | --stop through a symlink finds no mount; under a second mount on the path it stops the hidden one |
 | [K538](k/K538.md) | OPEN | no | fable, Dec 23 | leader marked down while it answers on open connections; EIO after 35 s; members accept no new connection |
+| [K539](k/K539.md) | OPEN | no | fable, Dec 23 | fsync() EIO after 30 s with two good copies, third member answers BUSY for good; by source, 1.0 too |
+| [K540](k/K540.md) | OPEN | no | fable, Dec 23 | one write() and fsync() sometimes stores a part twice; the extra copy goes within 90 s, bytes right |
 | [K262](k/K262.md) | OPEN | yes | fable, Dec 23 | A read() beside writes of the same mount returns two versions in some runs; reopened. |
