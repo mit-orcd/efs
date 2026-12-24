@@ -304,6 +304,7 @@ class Server(object):
         self.device = device
         self.proc = None
         self.log_path = log_path or os.path.join(storage, "efsd.log")
+        self.founded = False
 
     def argv(self):
         # K33: the seed creates the cluster at its endpoint; the others join
@@ -331,8 +332,15 @@ class Server(object):
     def start(self):
         assert_safe_storage(self.storage)
         os.makedirs(self.storage, exist_ok=True)
-        self.log_offset = os.path.getsize(self.log_path) if os.path.exists(self.log_path) else 0
         log = open(self.log_path, "ab")
+        # K498: the seed founds its cluster once; a store that lost its identity later stays refused.
+        if not self.join and not self.founded and \
+                not os.path.exists(os.path.join(self.storage, "mdraft", "identity.bin")):
+            subprocess.run([self.binary, "--init-cluster", "127.0.0.1:%d" % self.port, self.storage],
+                           stdout=log, stderr=log, check=True, timeout=120,
+                           env=fixture_env(self.transport, self.device), cwd=os.path.dirname(self.binary) or None)
+        self.founded = True
+        self.log_offset = os.path.getsize(self.log_path)
         self.proc = track(subprocess.Popen(
             self.argv(), stdout=log, stderr=log,
             env=fixture_env(self.transport, self.device),

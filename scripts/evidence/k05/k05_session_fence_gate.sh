@@ -93,6 +93,7 @@ PATH=$D/shim:$PATH
 for i in 1 2 3; do
     # K33: the seed starts on its endpoint, members join it; ids come from the cluster.
     if [ $i = 1 ]; then node=("$ADDR:$((PORT+1))" "$D/n1")
+        "$REL/efsd" --init-cluster "$ADDR:$((PORT+1))" "$D/n1" >> "$D/logs/efsd-n1.log" 2>&1  # K498: found once
     else node=(--join "$ADDR:$((PORT+1))" --listen "$ADDR:$((PORT+i))" "$D/n$i"); fi
     nohup "$REL/efsd" "${node[@]}" --quota 2G --discovery-port 0 >> "$D/logs/efsd-n$i.log" 2>&1 &
     echo $! > "$D/logs/n$i.pid"
