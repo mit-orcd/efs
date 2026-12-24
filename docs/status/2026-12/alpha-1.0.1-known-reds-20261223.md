@@ -7,8 +7,9 @@ A red that is not on this page, or has a different text or cause, is new: stop a
 ## What has been run at this head
 
 - `make -i test`: 904 commands, no ignored line, exit 0 (K497's session).
-- The full ASan and TSan lists: the K465/K470 pair's two on `200da8c1cf` (same `src` and `include` as `cfae126f87`)
-  stand for it. **COUNTS OWED** (K497's session sends them). `cfae126f87` itself ran entries by name only.
+- The full ASan and TSan lists were not run on `cfae126f87`. The K465/K470 pair's two run on `200da8c1cf`, which is
+  **not** the same `src`: it lacks K497 (`client_internal.h`, `inode_rpc.c`, `node_cache.c`). K497's gate ran the entries
+  that read those files, by name, on the join. **COUNTS OWED** (K497's session sends the pair's).
 - `tests/test_k518_lock_window.py` is in no sanitizer list and starts threads. **TSan RUN BY HAND OWED**: result and host.
 - **No `test-long` run**, which is part of gate part 1 (`make test-all`).
 
