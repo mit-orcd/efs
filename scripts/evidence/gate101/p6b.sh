@@ -1,7 +1,11 @@
 #!/bin/bash
-# Part 6b of the 1.0.1 gate: SIT row k22-snapshot-import-1gib (1 GiB, 1 rep), the second SIT row. Host fcstor004 (ORCD).
-# Minutes: UNMEASURED: the 1 GiB row is hours of load (its own script says so); the only timed snapshot import on record is
-# 249.6 s (build 58b87f0ed, size not stated in its page). Progress: $D/progress.txt gets one line per minute while the row
+# Part 6b of the 1.0.1 gate: SIT row k22-snapshot-import-1gib (row label from tcp-h15.cmds; 1 rep), the second SIT row. Host fcstor004 (ORCD).
+# What the test proves: every group's leader snapshots past a SIGSTOPped member four times (tests/test_k22_snapshot_import.py, stop loop),
+# then the resume installs a snapshot and the member catches up. The 1 GiB in the row name is its script's design note, not a checked size:
+# the reached snapshot size is written beside the result when the run ends.
+# Minutes: UNMEASURED. The test sets EFS_RAFT_DBG=1 (tests/test_k22_snapshot_import.py:60), which prints two lines per applied create
+# (src/server/raft_host.c:1012), so any time from this row is WITH EFS_RAFT_DBG, not the product's speed. The only timed snapshot import
+# on record is 249.6 s (build 58b87f0ed, size not stated in its page). Progress: $D/progress.txt gets one line per minute while the row
 # runs (time, n1.log bytes, last applied create index on the first member's log), and $D/sit2 shows the step lines.
 . "$(dirname "$0")/common.sh"
 hb() {
@@ -29,4 +33,4 @@ body() {
     echo "$(date +%H:%M:%S) step: end k22-snapshot-import-1gib rc=$rc" | tee -a $D/progress.txt
     return $rc
 }
-gate_main p6b fcstor004 cluster 0 "1.0.1 gate part 6b: SIT row k22-snapshot-import-1gib (1 GiB)" body "$@"
+gate_main p6b fcstor004 cluster 0 "1.0.1 gate part 6b: SIT row k22-snapshot-import-1gib (four snapshots past a stopped member; with EFS_RAFT_DBG)" body "$@"
