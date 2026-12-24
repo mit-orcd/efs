@@ -55,6 +55,29 @@ With the gate seen in time, no background REPORT of the file went out within 60 
 had nothing to catch. A now calls fsync() in a thread right after writing X: that REPORT is the one held. Its errno is
 counted as stuck. No verdict rule changed.
 
+## Run 3 (Dec 24): void, stopped after 5 tries when the rule below changed
+
+None of the 5 was in the state (stream not over half after the hold, or no REPORT held within 60 s).
+
+## Same means in every arm, and what the bound did in the window (fable and the tech lead, before round 1 counts)
+
+This replaces the "Over half" bullet and fable's addition 1 where they differ.
+- **Over half** is seen the same way in all three arms: a **10 ms** sample of the ledger, and the bound's own comparison
+  at the bound's two code points (devel: the print alone). `by=sample` or `by=point` labels what saw it.
+- Prints only: `scripts/evidence/k527/devel-print.diff` is the devel arm's whole `src` diff against plain devel: 81
+  lines added, none removed (it starts one sampling thread and takes the ledger's lock briefly, so timing is not plain
+  devel's). In the bound arms the one changed line is the bound's `return`, which now counts first.
+- Per try in the state, on X's part, between A's write of X and B's `fsync()` returning: **bound acted** (`rec`: an
+  image recorded because the stream was crowded; `full`: a span turned into a full image; bound and step1 only) and
+  the **stored answers** that arrived (every arm).
+- **If the bound acted in no try in the state in the bound arms, the result is NOTRUN for "does the bound add wrong
+  reads"**, whatever c read, and says so in its first line; it is then still a K501 two-mount result for devel.
+- Wrong reads are given per try in the state and over all tries. If the bound arms are in the state more often than
+  devel, they are compared per try in the state, with both counts.
+- If the calibration does not fill on this pair, it is repeated on node9900 with fcstor011 before any NOTRUN.
+- local_1951adf1's clean build of the bound (`323ddf654d` against `31a003b4a5`) has the same patch-id as the bound arm
+  (`cddeb7c709d75975`).
+
 ## fable's additions (accepted Dec 24, before the run)
 
 1. Each try in the state is labelled with what saw it (`sample`, `bound-test`); every arm also gives the count by the

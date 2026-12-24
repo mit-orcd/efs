@@ -30,13 +30,18 @@ def over(text, shard):
 
 
 def seen_by(new):
-    """What called the stream over half in these lines: the 100 ms sample prints a count, the bound's test live=0."""
-    live = {int(v) for v in re.findall(rb'k531-over shard=\d+ live=(\d+)', new)}
-    return sorted({'sample' if v else 'bound-test' for v in live})
+    """What saw the stream over half in these lines: the 10 ms sample, or the check at the bound's code point."""
+    return sorted({v.decode() for v in re.findall(rb'k531-over shard=\d+ live=\d+ by=(\w+)', new)})
 
 
 def over_lines(text, shard):
-    return b'\n'.join(re.findall(rb'k531-over shard=%d live=\d+' % shard, text))
+    return b'\n'.join(re.findall(rb'k531-over shard=%d live=\d+ by=\w+' % shard, text))
+
+
+def counts(text, part):
+    """rec, full, ans of this part at the end of this text."""
+    v = re.findall(rb'k531-cnt ci=%d rec=(\d+) full=(\d+) ans=(\d+)' % part, text)
+    return [int(x) for x in v[-1]] if v else [0, 0, 0]
 
 
 def part_shards(ino):
@@ -58,12 +63,17 @@ def peak(text):
 
 def summary(done):
     out = []
+    acted = sum(bool(d.get('bound_acted') and sum(d['bound_acted'].values())) for d in done if d['arm'] != 'devel' and d['in_state'])
+    if not acted:
+        out.append('NOTRUN for "does the bound add wrong reads": the bound acted in the window of no try in the state')
     for arm in ARM_NAMES:
         t = [d for d in done if d['arm'] == arm]
         s = [d for d in t if d['in_state']]
         out.append(f'ARM {arm}: rounds={len(t)} in_state={len(s)} in_state_by_sample={sum("sample" in d.get("seen_by", []) for d in s)} wrong_total={sum(bool(d["wrong"]) for d in t)} wrong_in_state={sum(bool(d["wrong"]) for d in s)} '
                    f'wrong_outside={sum(bool(d["wrong"]) for d in t if not d["in_state"])} '
-                   f'stuck={sum(bool(d["stuck"]) for d in t)}' + ('' if s else ' NOTRUN'))
+                   f'stuck={sum(bool(d["stuck"]) for d in t)} '
+                   f'bound_acted_in_window={sum(bool(d.get("bound_acted") and sum(d["bound_acted"].values())) for d in s)} '
+                   f'answers_in_window={sum(d.get("answers") or 0 for d in s)}' + ('' if s else ' NOTRUN'))
     return '\n'.join(out)
 
 
@@ -79,7 +89,7 @@ def mount(exe, seed, d, log):
 
 
 def one(r, arm, seed, out, arms, memlogs, cal=False):
-    res = dict(round=r, arm=arm, in_state=False, seen_by=[], flush_eio=0, peak=0, x='', times={}, wrong=[], stuck=[], why='')
+    res = dict(round=r, arm=arm, in_state=False, seen_by=[], bound_acted=None, answers=None, flush_eio=0, peak=0, x='', times={}, wrong=[], stuck=[], why='')
     alog = out / f'r{r}-{arm}-a.log'
     mroot = Path('/tmp/efs/mounts') / out.name
     mounts, stop, gate, held, fa, threads = [], threading.Event(), None, None, None, []
@@ -164,6 +174,7 @@ def one(r, arm, seed, out, arms, memlogs, cal=False):
             try:
                 with writing:
                     hole.append(at)
+                    before_x = counts(alog.read_bytes(), part)
                     res['x'] = 'ok' if os.pwrite(fa, x, at) == N else 'short'
             except OSError as e:
                 res['x'] = f'errno={e.errno}'
@@ -210,6 +221,11 @@ def one(r, arm, seed, out, arms, memlogs, cal=False):
             held.unlink()
             res['times']['released'] = time.time()
             tb.join(120)
+            time.sleep(0.05)  # the counters are printed every 10 ms
+            if acked and res['x'] == 'ok':
+                after = counts(alog.read_bytes(), part)
+                res['bound_acted'] = dict(rec=after[0] - before_x[0], full=after[1] - before_x[1])
+                res['answers'] = after[2] - before_x[2]
             if tb.is_alive():
                 res['stuck'].append('B did not return in 120 s')
             if acked and res['x'] == 'ok':
@@ -258,13 +274,14 @@ def one(r, arm, seed, out, arms, memlogs, cal=False):
 
 def selfcheck():
     assert part_shards(8193)[:3] == [1, 868, 1735] and first_over(b'k531-over shard=868 live=1', part_shards(8193)) == 1
-    text = b'k531-over shard=12 live=3000\nk531-over shard=123 live=0\nk531-peak live=2050 shard=12\n'
+    text = b'k531-over shard=12 live=3000 by=sample\nk531-over shard=123 live=2049 by=point\nk531-peak live=2050 shard=12\n'
     assert over(text, 12) == 1 and over(text, 123) == 1 and over(text, 1) == 0 and peak(text) == 2050 and peak(b'') == 0
     row = dict(arm='devel', in_state=True, wrong=['x'], stuck=[])
     text = summary([row, dict(row, in_state=False, wrong=[], stuck=['A close errno=5'])])
-    assert 'ARM devel: rounds=2 in_state=1 in_state_by_sample=0 wrong_total=1 wrong_in_state=1 wrong_outside=0 stuck=1' in text and text.count('NOTRUN') == 2
-    assert seen_by(b'k531-over shard=1 live=0\nk531-over shard=1 live=2050') == ['bound-test', 'sample']
-    assert over_lines(b'k531-over shard=1 live=7\nk531-over shard=12 live=0', 1) == b'k531-over shard=1 live=7'
+    assert 'ARM devel: rounds=2 in_state=1 in_state_by_sample=0 wrong_total=1 wrong_in_state=1 wrong_outside=0 stuck=1' in text and text.count('NOTRUN') == 3
+    two = b'k531-over shard=1 live=3000 by=point\nk531-over shard=1 live=2050 by=sample'
+    assert seen_by(two) == ['point', 'sample'] and over_lines(two, 1) == two
+    assert counts(b'k531-cnt ci=2 rec=1 full=0 ans=4\nk531-cnt ci=2 rec=3 full=1 ans=9', 2) == [3, 1, 9] and counts(b'', 2) == [0, 0, 0]
     print('selfcheck ok')
 
 
