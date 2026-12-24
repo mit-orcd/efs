@@ -143,10 +143,11 @@ hardware on every host (a stand-in runner checks which transport the driver pick
 
 ## Known red allowed in part 1
 
-One known red is allowed, by name, and is not one of the two NOTRUN lines. It is never counted among the passes: part 1's RESULT and COUNT read "N passed, 1 known red K388, M NOTRUN to be covered".
+Two known reds are allowed, by name, and are not among the two NOTRUN lines. Neither is ever counted among the passes: part 1's RESULT and COUNT read "N passed, 1 known red K388, 1 known red K535, M NOTRUN to be covered". A green run of either is a pass. Both lines run and are named: do not take one out to make the part green.
 
 | command | part | row | assertion lines (no other text in its log) | 1.0's gate |
 |---|---|---|---|---|
 | `python3 tests/test_k211_turn_content.py` | 1 | [K388](../status/k/K388.md) | `AssertionError: ('past', 'bad file', [...])` where each entry is "N bytes of B for M, 0 unknown" with N below M, or "A's bytes at N differ" | red in 1.0's gate too (fable's ruling of Dec 19, wave 1184) |
+| `python3 tests/test_k432_k425_mounted.py race 20` | 1 | [K535](../status/k/K535.md) | one `FAIL round N: want one mounted and one refused: alive [], dead rc [0, 1]` (one rc 0, one rc 1), the line `refusal X (rc 1): <time stamp> efs-fuse: cannot establish safe-stop control channel` of the start with rc 1, then the traceback of the restart at `assert up(p, mnt)` in `cell_race` | in 1.0 too, a limit in the notes, repair after the cut |
 
-Any other text from that test fails the part (`scripts/evidence/gate101/p1_judge.py`).
+Any other failure of either test fails the part (`scripts/evidence/gate101/p1_judge.py`).

@@ -31,17 +31,24 @@ reach its state within the floor on these hosts is decided row by row, as it com
 - **K520:** `stuck.py wait` three times, and `waiters.py --rounds 3` (42 rows; 15 and 16 waiters all granted).
 - **K501 (tech lead and fable):** the row passes by its units, `test_k501_after_answer.py` and
   `test_k497_superseded_stale.py`. The mounted cell stays as a second line: wrong bytes, a failed `pwrite()` or a failed
-  unmount fail the part; "state not reached", the `--alone` set-up assertion included, is printed as its own COUNT and is never a pass. Why
-  `--alone` finds no background REPORT, by source (`write.c`, `dcache_reclaim_main()`, not run): it writes 4 KiB into a
-  published 128 KiB chunk, and the background upload passes over a chunk that is written in part while the dirty total
-  is under its limit, so the bytes stay on the mount until `fsync()`, `close()` or memory pressure. The notes say "small
-  test; the mounted test did not reach the state in 20 tries".
+  unmount fail the part; "state not reached", the `--alone` set-up assertion included, is printed as its own COUNT and is
+  never a pass. The notes say "small test; the mounted test did not reach the state in 20 tries". By source, per form:
+  - **Two `pwrite()`s** (10 tries): checks that two mounts writing one part while a REPORT is held keep both bytes, read
+    on a third mount. It cannot reach K501's own state: a mount runs one shared `write()` of a file at a time (`write.c`,
+    `efs_delegation_write_begin`), so A's second `pwrite()` waits for the held first one.
+  - **`--alone`** (10 tries): stops in its set-up, before B writes anything, so as written it checks nothing. It writes
+    4 KiB into a published 128 KiB chunk, and `dcache_reclaim_main()` passes over a chunk without a base
+    (`src/client/write.c:13379`) or written in part while the dirty total is at or under its limit (`:13385`;
+    `EFS_DCACHE_BYTES`, 128 MiB, at least 1 MiB, `:13255`): the bytes stay on the mount until `fsync()`, `close()` or
+    memory pressure, and no background REPORT is held. Over the limit such a chunk is uploaded; a reworked form is owed
+    and does not hold the cut.
 - **K473:** three rounds of each role, judged by the script's `VERDICT` line.
 - **Left to part 1:** K491, K494, K498, K502, K511, K514 and K474 (`test_k474_base_lost.py` is in `test-long`, mounted
   on node9901).
 - **K473** (landed Dec 24): two lines in `p7d`, `killed_member.py LOAD nopause` and `LOAD leader`, three rounds each; pass is
   three `VERDICT ... PASS` lines. Neither has run here.
-- **K531 and K489** have rows with no line: `check_rows.py` stops a release on them until they land or are ruled out.
+- **K531** has a row with no line: `check_rows.py` stops a release on it until it lands or is ruled out.
+- **K489** has no row: it is OPEN, settled for 1.2, and does not land in 1.0.1.
 - **K508:** `p7.sh e` runs `p7e.sh` from the Mac: it holds efs4 at the tracker, builds the commit there and runs both forms in a screen.
 
 Commit ids in `BINARY` and `BUILD` lines printed before `1a5f76cee3` prove nothing (found by `grep`; the build path holds the commit); the hook string (`faults=`) in them stands.
@@ -206,7 +213,7 @@ script with `local_78b6f7e6`; the upgrade over RDMA is the tech lead's question 
 
 ### Not in the table
 
-- K473 has landed and has two lines. K531 and K527 wait on Mike. K489 went to 1.2. `check_rows.py` stops on an OPEN line, so
+- K473 has landed and has two lines. K531 and K527 wait on Mike. K489 went to 1.2 and its row is gone. `check_rows.py` stops on an OPEN line, so
   none of these has one.
 
 ## Changes outside part 7

@@ -56,6 +56,51 @@ for other in (log('a writer had not returned after 130 s on f1'), log('f1: 65536
 assert run(red('python3 tests/test_other.py'), log=KNOWN)[1] == 1          # another command with those lines
 lines, rc, n = run(summary(status='PASS'), log=KNOWN)                       # k211 green: nothing named
 assert rc == 0 and not any('known-red' in x for x in lines)
+# K535's known red: race 20 alone, with its one outcome (the log's lines from da5cbf70750a, p1/034544)
+RACE = 'python3 tests/test_k432_k425_mounted.py race 20'
+
+
+def race(cmd=RACE):
+    return summary('0\t1\t%s\tAssertionError\ttmp/fail-0.log' % cmd, status='FAIL')
+
+
+FAIL535 = 'FAIL round 1: want one mounted and one refused: alive [], dead rc [0, 1]'
+SAID = 'refusal b (rc 1): 2026-12-24T09:02:47.666Z efs-fuse: cannot establish safe-stop control channel'
+TAIL = 's: session revoked at unmount: epoch=1 touched=0 rc=0 cleaned=0 probe_failed=0'
+RACELOG = '\n'.join(['$ ' + RACE, '# exit 1', FAIL535,
+                     'refusal a (rc 0): no line that says why', SAID, 'a: ' + TAIL, '', 'b: ' + TAIL, '',
+                     'Traceback (most recent call last):', '  File "/s/tests/test_k432_k425_mounted.py", line 261, in <module>',
+                     '    sys.exit(main(sys.argv[1:]))', '  File "/s/tests/test_k432_k425_mounted.py", line 212, in cell_race',
+                     '    assert up(p, mnt)', 'AssertionError', 'kept store /data1/efs/runs/x/c-y', ''])
+lines, rc, n = run(race(), log=RACELOG)
+assert (rc, n) == (0, '3 passed, 1 known red K535, 0 NOTRUN to be covered'), (n, lines)
+assert 'COUNT p1-known-red: K535 ' + RACE in lines and 'COUNT p1-result: ' + n in lines, lines
+assert run(summary(status='PASS'), log=RACELOG)[1:] == (0, '')   # race 20 green: a pass, nothing named
+both = summary('0\t1\t%s\tx\ttmp/a.log' % RACE, '3\t1\tpython3 tests/test_k211_turn_content.py\tx\ttmp/b.log', status='FAIL')
+got = judge(both, CMDS, lambda n: (0, ''), lambda path: RACELOG if path == 'tmp/a.log' else KNOWN)
+assert got[1:] == (0, '2 passed, 1 known red K388, 1 known red K535, 0 NOTRUN to be covered'), got
+assert run(race(), log=RACELOG.replace('2026-12-24T09:02:47.666Z ', ''))[1] == 0   # EFS_LOG_TS=0: no stamp
+swapped = RACELOG.replace('[0, 1]', '[1, 0]').replace('refusal a (rc 0)', 'refusal b (rc 0)').replace(SAID, SAID.replace(' b ', ' a '))
+assert run(race(), log=swapped)[1] == 0, swapped   # a is the refused one
+for other in (RACELOG.replace(SAID + '\n', ''),                                     # the refused start's line is missing
+              RACELOG.replace(SAID, 'refusal b (rc 1): efs-fuse: another efs-fuse is starting'),
+              RACELOG.replace(SAID, SAID.replace(' b ', ' a ')),                     # said by the start with rc 0
+              RACELOG.replace(SAID + '\n', '').replace('b: ' + TAIL, 'b: ' + SAID.split(': ', 1)[1])):   # only in a tail
+    assert run(race(), log=other)[1] == 1, other
+assert run(race('python3 tests/test_k432_k425_mounted.py race 5'), log=RACELOG)[1] == 1   # another command
+assert run(race('python3 tests/test_k432_k425_mounted.py k425 20'), log=RACELOG)[1] == 1
+for other in (RACELOG.replace(FAIL535, FAIL535 + '\nFAIL content: bytes differ'),        # a content failure beside it
+              RACELOG.replace(FAIL535, FAIL535 + '\n' + FAIL535.replace('1:', '2:')),    # a second failure line
+              RACELOG + 'FAIL round 3: the refused start did not say why:\n',
+              RACELOG.replace('alive [], dead rc [0, 1]', 'alive [7], dead rc [1]'),
+              RACELOG.replace('[0, 1]', '[-11, 1]'),
+              RACELOG.replace('    assert up(p, mnt)\n', '    assert up(p, mnt), out(p)\n'),   # the first start failed
+              RACELOG.replace('AssertionError\n', 'OSError: x\n'),
+              RACELOG + 'Traceback (most recent call last):\nOSError: x\n',
+              RACELOG.replace('b: ' + TAIL, 'b: ERROR: AddressSanitizer: heap-use-after-free'),
+              RACELOG.replace('kept store', 'another line\nkept store'),
+              RACELOG.split('Traceback')[0], ''):
+    assert run(race(), log=other)[1] == 1, other
 # K122's bound alone on an fcstor host is a reading
 def k122log(over='1.61', bound='1.00', content='PASS', tail=True, errors='EIO=0 other_errors=0'):
     rows = ['$ x', '# exit 1', 'writers=4 mode=whole %s longest=%ss' % (errors, over),

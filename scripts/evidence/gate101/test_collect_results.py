@@ -77,6 +77,10 @@ def real_lines(root):
     assert judge([two], 'passed', cc=cl)['status'] == 'failed'      # a plain "passed" beside NOTRUN lines disagrees
     r = judge([], k388)
     assert r['status'] == 'passed' and 'K388' in r['why'], r
+    k535 = 'passed, 900 passed, 1 known red K388, 1 known red K535, {} NOTRUN to be covered'
+    r = judge([two], k535, cc=cl)
+    assert r['status'] == 'passed' and 'K535' in r['why'] and 'all 1 covered' in r['why'], r
+    assert judge([two], k535)['status'] == 'failed'
     # the whole command: another arm of the same test file covers nothing
     arm = 'plain-0 PASS python3 tests/test_two.py --recovery | \n'
     assert judge(['python3 tests/test_two.py --concurrent'], form, cc=arm)['status'] == 'failed'
