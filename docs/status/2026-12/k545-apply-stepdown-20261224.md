@@ -26,7 +26,10 @@ Devel: 4 failures (two checks in two fixture modes). With the change: the case p
 ## The change
 
 - `apply_committed` (`src/raft/raft.c`) remembers whether the last apply returned `EFS_ERR_IO` and prints one line when that changes.
-- `low_capacity` counts it like KV pressure: the leader steps down, the member holds its own campaigns, and retries the entry.
+- On a leader the first failed apply read ends the lead in the same call (`leader steps down: apply-failed at index=N`). The member holds its own campaigns and retries the entry; tries two and three are made as a follower.
+- A leader whose log append fails with `EFS_ERR_IO` leaves in the same call and is fenced by the follower's path (`append-failed`): no campaign, and no further proposal until a restart. Every sticky failure of the disk log is `EFS_ERR_IO` (`log_write_locked`, `raft_log.c`). A single-member group is left as it is.
+- The dwell of four election timeouts remains only for causes that are neither a failed read nor a failed append (`ENOMEM`, KV pressure).
+- "Works again" after a read that failed once: the same entry applies at a later try. The member may then lead again, without a restart.
 - `host_read_index` and `host_read_index_pair` (`src/server/raft_host.c`) refuse with `EFS_ERR_NOT_PRIMARY` while any group's apply has failed.
 - The member still votes and still stores log entries, so the other two commit and apply.
 
@@ -86,13 +89,34 @@ A member halted for its store: a failed apply in any group, or a damaged row in 
 
 Red units `tests/test_k545_halted_member.py` (`b9283e6e8d`), green with `e963e23bd4`. Not covered by this gate: recovery recovering from a **sound** member's 60 s without a provable read (K546's page), and the pack object read of a member that falls back to a voter.
 
+## The two at-once step-downs
+
+Unit (red at `41d516a751`, green from `d6b26d3055`): `test_k545_first_failed_read_steps_down` and `test_k545_append_failed_leader_leaves` in `tests/test_raft.c`.
+
+**Election times while the read is held (a measurement, not a rule).** Heartbeat 10 ticks, election timeout 100 on the sick member and 120 and 140 on the others, 5 ms a tick, one deterministic run on the Mac: the others elect after 199 ticks (1.0 s) in the group whose apply read blocks and after 169 ticks (0.85 s) in the member's other group. The second figure rests on source, not on a cluster: the host's pump ticks both groups in one loop (`efs_raft_tick`, `src/server/raft_host.c`), and the apply runs inside it, so a blocked read stops both groups' heartbeats. The unit models that by ticking neither group of the sick member.
+
+**The append unit's transport.** The test's `send_now` returns the peer's `efs_raft_recv` result, and `start_prevote` gives up on any send error but `EFS_ERR_AGAIN`, so a fenced member as first peer would stop every campaign. `host_send` returns only `OK` or `AGAIN`. The unit cuts the fenced member off for that reason. A real wire is shown only by the member cell, not run.
+
+**What callers get (by source, not run).**
+
+| call | answer |
+|---|---|
+| the one whose own append failed | `EIO`; the entry is not in the log. It is not retried: `rpc_resolve_identified` acts only on `BUSY`/`NET` after a lost reply |
+| an identified mutation (create, unlink, link, rename) whose entry was appended and not yet answered | `host_wait_applied_mode` returns `BUSY` at its cap (2 s; 30 s for progress-only waits); the client resends the same identity, the member refuses at its read gate with `NOT_PRIMARY`, the client goes to another member, and `host_opid_replay` / `host_remove_replay` there answers from the receipt or runs it once. No false `EEXIST` or `ENOENT` |
+| the same, past the client's 30 s | `EBUSY`/`EIO`, outcome unknown, as during any long election |
+| `stat`, `readdir` on the member | `host_read_index` refuses with `NOT_PRIMARY`; another member serves them |
+
+**Not stepped down: the member's other group.** After a failed apply read in one group the member refuses its own reads in both, and still leads the other group until that group's apply fails too. By source a follower's read there still gets its proof from this leader (`server_raft_host_submit`, `clen == 0`, is not gated). Whether that group's calls all get through is for the member cell.
+
+`v1.0.0-alpha` has the same unfenced `append_local`. A failed deferred sync surfaces at the next append, which then fences.
+
 ## With K507's apply part
 
 K507 (`claude/k507-devel` `4334eeea85`) makes a failed block read during apply `EFS_ERR_IO` for passes 1 and 2 and `EFS_ERR_STORE` at pass 3, which halts the group (`host_mark_incompatible`) until a restart. K545 acts on `EFS_ERR_IO` only. Together, on one member:
 
 | | leader | follower | reads |
 |---|---|---|---|
-| pass 1, 2 | state noted, still leads | state noted, holds campaigns | refused |
+| pass 1, 2 | steps down at pass 1 | state noted, holds campaigns | refused |
 | pass 3 | halted: steps down at once, never campaigns | halted | must stay refused (see below) |
 | after | until restart | until restart | refused |
 
