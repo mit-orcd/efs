@@ -64,6 +64,13 @@ So **14 are left uncovered by part 1's two runs**. Other parts ran 13 of them, a
 | `test_k249_close_slot_put.py`, `test_k252_mounted.py` | need the fault build | 1b, `f6af3d6335/p1b/055148` |
 | `test_cluster_stop.py` | the cluster scripts (`EFS_CLUSTER_SCRIPTS`) are not on the host | **no part** |
 
+### The two K543 units
+
+Parts 2 and 3 neither build nor run `tests/test_k543_lastkey_fault` and `tests/test_k543_overlap_line`:
+`tests/sanitizer_check.sh`'s list names neither, so the 183 runs under AddressSanitizer and the 176 entries under
+ThreadSanitizer hold no run of them. Only part 1 (`make test-all`) runs them, and it needs a head where `make test-bins`
+builds them: its whole passes above are older than both units.
+
 ## How each part runs in the final run
 
 Commands are under `scripts/evidence/gate101/`, each with `GATE_RELEASE=H` and the session's own id; on fcstor hosts
