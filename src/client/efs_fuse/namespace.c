@@ -885,5 +885,8 @@ int efs_fuse_truncate_ino(fuse_ino_t ino, off_t size,
     int end = efs_metadata_end(&barrier);
     if (!rc && end != EFS_OK)
         rc = efs_rc_to_errno(end);
+    /* K510: a spent bound (the caller's or the request's) answers EIO; a BUSY from the pool's checkout deadline is not a refusal. */
+    if (rc == -EBUSY && efs_client_rpc_past_deadline())
+        rc = -EIO;
     return rc;
 }

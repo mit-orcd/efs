@@ -575,7 +575,11 @@ int efs_fuse_setattr_ino(fuse_ino_t ino, struct stat *attr, int to_set,
     /* Linux can combine SIZE with mode/timestamps. The nested truncate
      * then uses this compound barrier; the request's end (K510, D64) bounds
      * discovery, apply, reply attributes and barrier completion. */
-    return fuse_setattr_held(ino, attr, to_set, fi, reply);
+    int rc = fuse_setattr_held(ino, attr, to_set, fi, reply);
+    /* K510: a spent bound (the caller's or the request's) answers EIO, as the truncate step does (namespace.c). */
+    if (rc == -EBUSY && efs_client_rpc_past_deadline())
+        rc = -EIO;
+    return rc;
 }
 
 int dirbuf_add(fuse_req_t req, char *buf, size_t bufsize, size_t *used,

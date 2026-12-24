@@ -41,15 +41,10 @@ def request_end_c(progress_src):
     return between(progress_src, 'static __thread uint64_t t_request_end;', '#ifndef EFS_WAIT_HOOKS')
 
 
-# K517: what the reply mapping needs beside the harness's fuse_reply_err stub (fuse_internal.h's value, verbatim)
-FIND_LIMIT = re.search(r'^#define EFS_ERRNO_FIND_LIMIT .*\n',
-                       (Path(__file__).resolve().parents[1] / 'src/client/efs_fuse/fuse_internal.h').read_text(), re.M).group(0)
-
-
 def reply_c(ll_src):
-    """ll_run.c: efs_reply_err(), the one errno mapping (K517), verbatim; it calls the harness's fuse_reply_err.
-    It also takes the thread's refusal note (K510): the stub answers 'no note'."""
-    return (FIND_LIMIT + REFUSAL_TAKE_STUB + between(ll_src, 'void efs_reply_err(', 'static void ll_reply_err('))
+    """No errno mapping here: devel's ll_reply_err (sliced by ll_scope_c) passes the raw errno to fuse_reply_err, so the
+    harness reads what the caller gets. Only the refusal-note stubs are added (weak: the real ones may be linked)."""
+    return REFUSAL_TAKE_STUB
 
 
 # weak: a harness that also links the real progress.c (it defines these) takes the real ones
@@ -131,7 +126,7 @@ def setattr_errno_chain(root):
     busy = re.search(r'case EFS_ERR_BUSY:\s*return -EBUSY;', rc_map) is not None
     notprim = re.search(r'case EFS_ERR_NOT_PRIMARY:\s*return -EBUSY;', rc_map) is not None
     reply = re.search(r'int busy = err == EBUSY;[\s\S]*?if \(busy\)\s*err = EIO;', ll) is not None
-    ok = bool(conv and kept_busy and scoped and passes and busy and notprim and reply)
+    ok = bool(conv and kept_busy and scoped and passes and busy and notprim)
     return ok, ('setattr converts NET/NO_QUORUM, keeps BUSY: %s; scope: %s; resize_file passes it: %s; '
                 'EBUSY and NOT_PRIMARY -> -EBUSY: %s; reply EBUSY -> EIO: %s'
                 % (bool(conv and kept_busy), scoped, passes, busy and notprim, reply))

@@ -30,6 +30,7 @@ parts += [fn(rpc, p) for p in (
     'static void rpc_forget_leader(', 'static void rpc_retry_peer(')]
 # The send loop's per-thread BUSY settings, as the source declares them.
 parts += re.findall(r'^static __thread \w+ rpc_tl_busy\w*;.*\n', rpc, re.M)
+parts += [fn(rpc, 'static void rpc_busy_answered(')]
 parts += [fn(rpc, p) for p in (
     'static int rpc_type_mutates(',
     'static int rpc_identified(', 'static const char *rpc_req_ident(',
@@ -60,7 +61,7 @@ handler += [fn(ll_run, 'void ll_getattr(')]
 import k510_site as K  # noqa: E402  (this file lives in tests/)
 # (k538_primitive_red.py inserts the same mapping before this point: then it is already defined.)
 handler += ['#ifndef EFS_ERRNO_FIND_LIMIT\n', K.reply_c(ll_run), '#endif\n',
-            'static int caller_of(int err) { if (!err) return 0; replied = 0; efs_reply_err(NULL, -err, "expect", 0); return -replied; }\n']
+            'static int caller_of(int err) { return err; }\n']
 # K465: what the retry loops above the RPC layer and the handlers' own EINTR look at.
 handler += ['#define efs_client_rpc_past_deadline real_past_deadline\n', fn(rpc, 'int efs_client_rpc_past_deadline('),
             '#undef efs_client_rpc_past_deadline\n',
