@@ -14,8 +14,7 @@ EXEMPT = {  # part: (file that shows it, text there, why no line)
     'p8b.sh': ('../compat101/gate.sh', 'CELL_MNT=/tmp/efs/mounts/$run', 'its cells mount under CELL_MNT'),
     'p9.sh': ('../k475/takeover.sh', 'MNT=$(mounts_of "$CLIENT"', 'mounts under the tracker\'s mount_root'),
 }
-LATER = ('p1c.sh', 'p6a.sh', 'p6b.sh', 'p6c.sh', 'p6d.sh', 'p6e.sh')  # lacks the line; mounts under its store on a
-# /data1/NN host (p1c mounts where its store is); gets the line in one commit before the final run
+LATER = ()  # parts that lack the line until a named commit adds it
 where = Path(sys.argv[1]) if len(sys.argv) > 1 else gate  # an argument checks another copy of the parts
 parts = sorted(p.name for p in where.glob('p[0-9]*.sh'))
 bad = [f'{n}: no EFS_MOUNT_ROOT line' for n in parts if n not in EXEMPT and n not in LATER and not MOUNT_LINE.search((where / n).read_text())]
