@@ -19,6 +19,11 @@ ns = (root / 'src/client/efs_fuse/namespace.c').read_text()
 write = (root / 'src/client/efs_fuse/write.c').read_text()
 
 
+def line(s, head):
+    a = s.index('\n' + head) + 1
+    return s[a:s.index('\n', a) + 1]
+
+
 def cut(s, head):
     a = s.index('\n' + head) + 1
     return s[a:s.index('\n}\n', a) + 3]
@@ -35,12 +40,14 @@ program = r'''
 #include "efs/common.h"
 #include "efs/metadata.h"
 #define EFS_METRIC_SCOPE(x)
-#define READ_SNAPSHOT_ROUNDS 3
 typedef uint64_t fuse_ino_t;
 struct fuse_file_info { int flags; };
 struct efs_wait_scope { int none; };
 static efs_ino_t efs_client_strict_ino;
-static int fail;
+static int fail, cancelled;
+/* The clock read_timing_end() reads for its slow-read line, and the record's cancel (progress.c): no record here. */
+static uint64_t efs_wait_now_ms(void) { return 0; }
+static int efs_wait_cancelled(void) { return cancelled; }
 static uint32_t data_chunk_size(void) { return 1 << 17; }
 static int efs_client_other_cluster(void) { return 0; }
 static int efs_write_extent_valid(uint64_t o, uint64_t s, uint32_t c) { (void)o; (void)s; (void)c; return EFS_OK; }
@@ -61,7 +68,10 @@ static int efs_client_data_commit(efs_ino_t i) { (void)i; return EFS_OK; }
 static void efs_fuse_log_err(const char *w, int rc, efs_ino_t i, uint64_t o, size_t s, const char *n) {
     (void)w; (void)rc; (void)i; (void)o; (void)s; (void)n;
 }
-''' + cut(read, 'int efs_client_read_open(') + cut(ns, 'int efs_rc_to_errno(') + cut(write, 'static int fuse_write_errno(') \
+''' + line(read, 'static __thread uint64_t t_lost_since;') \
+    + read[read.index('\nstruct read_timing {') + 1:read.index('\n', read.index('efs_wait_now_ms(), 0}')) + 1] \
+    + line(read, '#define READ_CHANGED ') + line(read, '#define READ_SNAPSHOT_ROUNDS ') \
+    + cut(read, 'int efs_client_read_open(') + cut(ns, 'int efs_rc_to_errno(') + cut(write, 'static int fuse_write_errno(') \
     + cut(write, 'static int fuse_fsync_run(fuse_ino_t ino, int isdatasync,\n                          struct fuse_file_info *fi, const char *caller)\n{') + r'''
 int main(void) {
     const int fails[] = { EFS_ERR_BUSY, EFS_ERR_NET };
@@ -78,7 +88,12 @@ int main(void) {
         printf("rc=%d read=%d write=%d fsync=%d\n", fail, r, w, s);
         bad |= r != -EIO || w != -EIO || s != -EIO;
     }
-    return bad;
+    char buf[16];
+    size_t n;
+    cancelled = 1;
+    int c = efs_rc_to_errno(efs_client_read_open(7, 0, sizeof(buf), buf, &n));
+    printf("cancelled read=%d\n", c);
+    return bad || c != -EIO;
 }
 '''
 
