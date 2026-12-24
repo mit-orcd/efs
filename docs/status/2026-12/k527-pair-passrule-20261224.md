@@ -31,7 +31,8 @@ there was none.** fcstor004 (client), fcstor012 (members, RDMA), script at `3f0a
   carry newer uploads: it is at the wrong point. The member hold already keeps a sent REPORT.
 - **`read()` returns EIO on devel under this load** (the writing mount, `efs_rc=-1`, after 8,000 ms): in the `a` mount's
   log of run 1 6/6 tries, run 2 3/3, run 3 5/6, run 4 4/12, and 5 of the 6 tries of the "writer pauses 1 s" check. It was
-  not counted in the counted run and is not explained here.
+  not counted in the counted run. The same reply under the same load is on
+  `k527-crowded-stream-two-mounts-20261223.md`, which names K473.
 - **Which number decides "over half":** the client's own test, `live > EFS_PUT_TICKET_MAX / 2` (more than 2,048 of
   4,096), printed as `k531-over` lines. `peak` in a try's line is coarser: it is printed only when the count passes the
   last printed one by 64, so it can be up to 63 below the real highest (calibration "peak 2,020" did pass half).
