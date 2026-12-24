@@ -747,3 +747,5 @@ do not show in its run directory (after the cut).
   12:04 with the cell doing the same work, while another session's hold there ended at 12:03. Several hundred is
   therefore not a property of 6b; where it came from is not shown.
 - **H.** The client crash [K561](../k/K561.md) was found by the read-back copy of the K387 cell on the day of the plan, before the final run.
+- **I.** Part 1 needs `TMPDIR` on the store's file system: `test_k498_init_once.py` renames across the two (`EXDEV` otherwise). The part's
+  script puts both under one `/data1` directory on every host.
