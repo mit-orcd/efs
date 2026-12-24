@@ -30,6 +30,10 @@ body() {
     bash "$T/scripts/evidence/x6/run_cmds.sh" "$T" "$FAULTS" "$D/sit2" si tcp "$D/row2.cmds" || rc=$?
     kill $hbpid 2>/dev/null; wait $hbpid 2>/dev/null
     gate_count_sit "$D/sit2/si" || { rc=${rc:-0}; [ $rc -eq 0 ] && rc=3; }
+    # the reached snapshot size, beside the result: the last snapshot index per group against the stopped member's match,
+    # and the leader log size (the test records indexes, not bytes; the log size is the text the run wrote)
+    local smp; smp=$(find "$STORE" -maxdepth 2 -name samples.log 2>/dev/null | head -1)
+    [ -n "$smp" ] && { echo "SIZE 6b: last sample: $(tail -2 "$smp" | tr "\n" " ")"; echo "SIZE 6b: leader n1.log bytes $(stat -c %s "$(dirname "$smp")/n1.log" 2>/dev/null) with EFS_RAFT_DBG"; } | tee -a $D/progress.txt
     echo "$(date +%H:%M:%S) step: end k22-snapshot-import-1gib rc=$rc" | tee -a $D/progress.txt
     return $rc
 }
