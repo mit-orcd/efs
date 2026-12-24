@@ -16,15 +16,24 @@ Rates in the capped series: K510 3 in 23 runs, 3 in 788,313 writer calls. K559 4
 
 ## The calls that failed (capped)
 
-| Run | Kind | Call, errno | Whole call, seconds | Note |
-|---|---|---|---|---|
-| r10 | K510 by shape | `open(O_CREAT\|O_TRUNC)`, EIO | 15.45 | no mount-log line names it |
-| r19 | K510 | `open(O_CREAT\|O_TRUNC)`, EIO | 8.06 | `inode-rpc: retry-stop type=47 ... reason=deadline` |
-| r25 | K510 | `open(O_CREAT\|O_TRUNC)`, EBUSY | 10.65 | `retry-stop type=63 ... reason=deadline` |
-| r05 | K559 | `read()`, EIO | 10.91 | the retry 5 s later was right |
-| r10 | K559 | `read()`, EIO | 19.70 | the retry was right |
-| r13 | K559 | `read()`, EIO | 17.57 | the retry was right |
-| r25 | K559 | `read()`, EIO | 10.51 | the retry was right |
+Time is UTC: the call's start for `open()`, the mount's decode-error line for `read()`. A `read()` is of the named
+writer's file through the next mount.
+
+| Run | Kind | Call, errno | Mount, writer, round | Time | Seconds | Note |
+|---|---|---|---|---|---|---|
+| r10 | K510 by shape | `open(O_CREAT\|O_TRUNC)`, EIO | 11, 2, after round 17 | 20:38:54.979 | 15.45 | no mount-log line names it |
+| r19 | K510 | `open(O_CREAT\|O_TRUNC)`, EIO | 6, 0, after round 64 | 21:40:45.286 | 8.06 | `inode-rpc: retry-stop type=47 ... reason=deadline` |
+| r25 | K510 | `open(O_CREAT\|O_TRUNC)`, EBUSY | 3, 2, after round 58 | 21:52:08.389 | 10.65 | `retry-stop type=63 ... reason=deadline` |
+| r05 | K559 | `read()` on mount 8, EIO | 7, 2, round 49 | 20:29:59.572 | 10.91 | the retry 5 s later was right |
+| r10 | K559 | `read()` on mount 11, EIO | 10, 2, round 10 | 20:39:16.477 | 19.70 | the retry was right |
+| r13 | K559 | `read()` on mount 9, EIO | 8, 0, round 113 | 20:51:51.177 | 17.57 | the retry was right |
+| r25 | K559 | `read()` on mount 3, EIO | 2, 3, round 50 | 21:52:18.706 | 10.51 | the retry was right |
+
+None of the four `read()` errors has its own `read-fragments:` lines: r05, r10 and r13 ran before the variable was on,
+and r25's mount had already printed its 64.
+
+Each member's `errors=` on its `iostats: get` line is non-zero in every run, clean ones included, and counts every GET
+reply that is not OK (NOT_FOUND too), so it does not show whether a store read failed.
 
 No `fsync()`, `write()` or `close()` failed in a complete run. Mount logs of the capped series: `efs-fuse read:
 decode error` 4 lines, `fetch published ... rc=-9` 5 lines, in 4 of 23 runs. Default cap: none of either in 20 runs.
@@ -43,14 +52,17 @@ Mount 0's `efs-fuse`: `fatal SIGSEGV (11)`. No other log of any run has a fatal 
 Cause, from the source (no red test): `efs_client_pull_chunks_range_absent` declares `struct pull_absent ab;` and sets
 `bits`, `base` and `end` only. `refused`, `rbase`, `rend` and `hits`, added by K485 (`75c4894a12`), hold stack bytes. A
 reply older than the row's `own_seq` is then written through that pointer. This can also overwrite memory without
-crashing; the read-backs above do not rule that out for the other runs.
+crashing; the read-backs above do not rule that out for the other runs. The struct is still declared this way at
+devel `1ac16d6dc2a6`.
 
 **Calls failed because of the crash: 15 writer calls on mount 0** (`open()` ENOTCONN 7, `close()` ENOTCONN 3,
 `fsync()` ECONNABORTED 2 and ENOTCONN 1, `write()` ECONNABORTED 1, `stat()` ENOTCONN 1). One more, an `open()` on
 mount 11 with ENOTCONN after 13.81 s, ended while the harness was unmounting after the crash (inferred).
 
 **Files mount 0 had `fsync()`ed successfully: all right.** 175 read-backs through mount 1 of its four writers' files
-(44, 44, 43, 44) after a successful `fsync()`, all equal. They were not read again after the crash.
+(44, 44, 43, 44) after a successful `fsync()`, all equal. All 175 were read before the crash; no `fsync()`ed data of
+mount 0 was read after it. The one mount 0 file read after the crash was empty, as a successful `O_TRUNC` followed by a
+failed `write()` leaves it.
 
 The other 6 of r26's 2,075 read-backs: 3 of mount 11's files read through the dead mount 0 (ENOTCONN); 2 of mount 0's
 files whose `fsync()` returned ECONNABORTED (ENOTCONN, during the harness's teardown, inferred); 1 empty file whose
@@ -60,7 +72,7 @@ files whose `fsync()` returned ECONNABORTED (ENOTCONN, during the harness's tear
 
 Every run started with no other `efsd` on the host (`pgrep -c -x efsd` = 0). Seconds are the whole cell. Leader
 changes: `became leader` lines of the three members from 3 s before member 3's second start to 92 s after it. Every
-capped run reached the cap on all 12 mounts. r04 and r15 are empty directories that stopped the loop, not runs.
+capped run reached the cap on all 12 mounts, and no mount of a default run did. r04 and r15 are empty directories that stopped the loop, not runs.
 
 ### Cap 128
 
@@ -127,7 +139,7 @@ of the restart; the read-backs were all equal.
   5.14.0-687.39.1.el9_8, libfuse 3.18.3, TCP, three members on the one host (2+1), 12 mounts of 4 writers, 1 MiB files,
   stores on `/data1/14` (1% used), buffered I/O.
 - Binaries (sha256, first 16): cap 128 `efs-fuse` 63b61f6dba5ec8ff, `efsd` 74e176307d64d56c; cap 4,096 `efs-fuse`
-  2b08ed322eda3180, `efsd` 301b3930a56169fd. `--version` of both says `8162a574b7d3`.
+  2b08ed322eda3180, `efsd` 301b3930a56169fd. `--version` of the cap 128 `efs-fuse` says `8162a574b7d3`; both trees were built with that build id.
 - The copy is `scripts/evidence/k387-readback/limit_restart_cell.py` on branch `claude/k387-readback` (`d8c1d9d513`),
   not merged. `K387_READBACK_BREAK=1` is its proof arm: with it every read-back must say OTHER (it did: 4,777 of 4,777).
 - Build: `make efsd efs-fuse efs-mgmt tests/faults/efsd`; for cap 128, first set `EFS_SERVER_MAX_CONNS` to 128 in
