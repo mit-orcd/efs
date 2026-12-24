@@ -144,6 +144,95 @@ Source: `docs/status/2026-12/k561-struct-list-20261224.md` at `4ec410b396` (on `
 - Only there: none.
 - Correction to the first draft of this page: it counted the 7 new structs as changed. They are absent from v1.0.0-alpha. Its 37 changed was 30 changed plus 7 new.
 
+## Pattern-init sweep at f316eb243f2d (Mac)
+
+Method: the tree at f316eb243f2d (`git archive`). 361 test files name a client or server source path (text match). Each runs plain, then with `CC` set to a wrapper that logs every compile line and runs `cc -ftrivial-auto-var-init=pattern`. 8 jobs, 240 s cap. A unit counts as having taken the flag only when its log has at least one compile line.
+
+Proof of method: with ops.c's K561 initialiser taken back and the test's stack fill removed (a copy, `test_stale_pull_order_nofill`), the merge arm "gone" is red with the pattern (`base=? row=0`, `merge base norow`, rc 1). Plain, the same build passes. So the pattern exposes the defect without the test's own filler.
+
+Result: 212 of 361 units took the flag. Green-to-red: 0. Red in both modes: 45, all infrastructure (no `libefs.a`, no FUSE, no `EFS_STORE_ROOT`, no built `tests/faults/efsd`, Linux-only calls, argument errors, NOTRUN). None is a product-code read.
+
+Denominator: 149 did not take the flag. 75 are client-side units, which 92b77ff3's run covered (115 of 126 compiled, none newly red). The 74 below are the non-client units that did not take the flag:
+
+- test_append_reservation_reply
+- test_apply_unsupported
+- test_code_graph
+- test_declaration_gate_handler
+- test_efsd_cap_refusals
+- test_faults_env_ignored
+- test_forward_once
+- test_graph_community_labels
+- test_k114_read_sites
+- test_k120_flock_resend
+- test_k135_refused_full_put
+- test_k137_status_map
+- test_k146_unlock_refused_window
+- test_k161_fault_hooks
+- test_k164_rmdir_order
+- test_k165_pin_source
+- test_k166_rename_dseq
+- test_k168_hint_down
+- test_k171_fixture_barrier
+- test_k185_read
+- test_k190_replay_busy_step
+- test_k190_wave_again
+- test_k236_one_request_proof
+- test_k236_shared_read_growth
+- test_k274_lazy_load
+- test_k274_skip_flush_read
+- test_k329_stat
+- test_k32_entry_count
+- test_k33_join_retry
+- test_k34_stop_put
+- test_k35_placement
+- test_k363_rebuild_bad_source
+- test_k367_retract
+- test_k372_abandon_map
+- test_k372_abandon_receipt
+- test_k383c_recovery_hold
+- test_k389_held_slice
+- test_k423_band
+- test_k457_eio_unit
+- test_k474_bound_unit
+- test_k474_nomem_unit
+- test_k475_silent
+- test_k485_late_row
+- test_k497_second_copy
+- test_k501_after_answer
+- test_k508_putback_sites
+- test_k527_refused_later
+- test_lookup_parent_boundary
+- test_lookup_parent_wire
+- test_net_receive_deadline
+- test_not_running_reply
+- test_publication_writeback
+- test_put_drain
+- test_put_ticket_batch
+- test_rdma_setup_reentry
+- test_read_failure_admission
+- test_read_refs_window
+- test_rebuild_local_authority
+- test_recovery_seal_race
+- test_recovery_stream_sweep
+- test_report_append_join
+- test_report_inode_only
+- test_resolve_diag
+- test_resolver_deadline
+- test_stage3_h_correlation
+- test_store_tls
+- test_symlink_read_rpc
+- test_tests_for
+- test_tmpdir_hygiene
+- test_txn_apply_exact
+- test_txn_batch_apply
+- test_txn_batch_mixed
+- test_txn_decision_sweep
+- test_xattr_wire
+
+Linux-only branches: 17 `__linux__` guards in 12 files were read, not compiled with the pattern.
+
+For a 1.0.2 gate list: (1) a committed unit list and a runner that sets `CC` to the pattern flag and fails on any green-to-red change against the plain run; (2) the runner logs compile lines and fails a unit that logs zero, so a unit that ignores `CC` is reported as not run; (3) the 74 need a shared PATH shim for the hard-coded `cc` callers (35), and the rest (39) stay not run.
+
 ## Reproduce
 
 Script output is not committed. Re-run the parser with the revisions above; the candidate list comes from `git grep -P` on the same `sizeof(*x)` and declaration patterns.
