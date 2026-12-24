@@ -61,8 +61,8 @@ extra = fn(read, 'int efs_client_read_open(') + fn(read, 'int efs_client_read_re
 if 'static int read_wait_misses(' in read:  # the fix's helpers
     code_helpers = (fn(read, 'static uint64_t rdcache_map_gen(') + fn(read, 'static int read_wait_misses(') +
                     fn(read, 'static int read_lost_fetch(') + '#define READ_CHANGED 2\n')
-    probe = ('int efs_dcache_probe_mark(efs_ino_t i,uint32_t ci,uint32_t o,uint32_t n,uint64_t*mark){(void)i;(void)o;(void)n;'
-             'if(look(ci))return 0;*mark=put_win_mark();return -1;}\n')
+    probe = ('static int looked;\nint efs_dcache_probe_mark(efs_ino_t i,uint32_t ci,uint32_t o,uint32_t n,uint64_t*mark){(void)i;(void)o;(void)n;'
+             'if(look(ci))return 0;*mark=put_win_mark();__atomic_store_n(&looked,1,__ATOMIC_RELEASE);return -1;}\n')
     # read.c's own clock only: each look is a second later, so its 8 s bound needs no 8 s
     probe += ('static __thread uint64_t t_lost_since;static __thread uint32_t t_lost_ci;static uint64_t read_now(void){return stepped+=1000;}\n#define efs_wait_now_ms read_now\n'
               'static int cancel_after,rounds_seen;static uint64_t deadline_at;static int read_cancelled(void){return cancel_after&&++rounds_seen>cancel_after;}\n#define efs_wait_cancelled read_cancelled\n#define efs_client_rpc_past_deadline() (deadline_at&&stepped>=deadline_at)\n')
@@ -84,21 +84,29 @@ static uint64_t now_ms(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t)
 /* A writer that never pauses: at least one window of (ino, ci) is open while it runs; each is newer than the last. */
 static int churn;
 static struct { efs_ino_t ino; uint32_t ci; int stop, opened; pthread_t th; } wr[2];
+/* after_look: the writers open only once the read has its mark, so no window of theirs is one it must wait for,
+ * however late the reading thread runs; the first window closes only after each has opened one (late). */
+static int after_look, busy_done, late;
 static void*writer(void*a){int k=(int)(intptr_t)a;uint64_t seq=100;
+ while(after_look&&!__atomic_load_n(&looked,__ATOMIC_ACQUIRE)&&!__atomic_load_n(&wr[k].stop,__ATOMIC_ACQUIRE))usleep(200);
  while(!__atomic_load_n(&wr[k].stop,__ATOMIC_ACQUIRE)){usleep(2000);put_win_open(wr[k].ino,wr[k].ci,++seq);
-  if(churn)put_win_close(wr[k].ino,wr[k].ci);else wr[k].opened++;}
+  if(churn)put_win_close(wr[k].ino,wr[k].ci);else __atomic_add_fetch(&wr[k].opened,1,__ATOMIC_RELEASE);}
  for(int n=0;n<wr[k].opened+churn;n++)put_win_close(wr[k].ino,wr[k].ci);
  return NULL;}
 /* The window open when the read enters closes after 50 ms; the writer's later ones go on. */
 static pthread_t closer;static efs_ino_t first_ino;static unsigned first_mask;
-static int first_closed;
-static void*close_first(void*a){(void)a;usleep(50000);__atomic_store_n(&first_closed,1,__ATOMIC_RELEASE);for(uint32_t c=0;c<4;c++)if(first_mask&1u<<c){__atomic_store_n(&not_landed[c],0,__ATOMIC_RELEASE);put_win_close(first_ino,c);}return NULL;}
-static void busy_start(efs_ino_t ino,unsigned mask,int writers){first_closed=0;first_ino=ino;first_mask=mask;
+static int first_closed,writers_n;
+static int opened_each(void){int min=__atomic_load_n(&wr[0].opened,__ATOMIC_ACQUIRE);
+ for(int k=1;k<writers_n;k++){int n=__atomic_load_n(&wr[k].opened,__ATOMIC_ACQUIRE);if(n<min)min=n;}return min;}
+static void*close_first(void*a){(void)a;
+ while(after_look&&!opened_each()&&!__atomic_load_n(&busy_done,__ATOMIC_ACQUIRE))usleep(200);
+ late=after_look?opened_each():0;usleep(50000);__atomic_store_n(&first_closed,1,__ATOMIC_RELEASE);for(uint32_t c=0;c<4;c++)if(first_mask&1u<<c){__atomic_store_n(&not_landed[c],0,__ATOMIC_RELEASE);put_win_close(first_ino,c);}return NULL;}
+static void busy_start(efs_ino_t ino,unsigned mask,int writers){first_closed=looked=busy_done=late=0;writers_n=writers;first_ino=ino;first_mask=mask;
  for(uint32_t c=0;c<4;c++)if(mask&1u<<c)put_win_open(ino,c,1);
  for(int k=0;k<writers;k++){wr[k].ino=ino;wr[k].ci=k;wr[k].stop=0;wr[k].opened=0;if(churn)put_win_open(ino,k,2); /* so one is open at every moment */
   pthread_create(&wr[k].th,NULL,writer,(void*)(intptr_t)k);}
  pthread_create(&closer,NULL,close_first,NULL);}
-static void busy_stop(int writers){pthread_join(closer,NULL);for(int k=0;k<writers;k++){__atomic_store_n(&wr[k].stop,1,__ATOMIC_RELEASE);pthread_join(wr[k].th,NULL);}}
+static void busy_stop(int writers){__atomic_store_n(&busy_done,1,__ATOMIC_RELEASE);pthread_join(closer,NULL);after_look=0;for(int k=0;k<writers;k++){__atomic_store_n(&wr[k].stop,1,__ATOMIC_RELEASE);pthread_join(wr[k].th,NULL);}}
 static int failures;
 static void file(void){ino++;srv.size=cli.size=4*CS;srv.epoch=cli.epoch=0;
  for(int c=0;c<4;c++){srv.gen[c]=10+c;map[c].have=1;map[c].view=0;map[c].gen=10+c;memset(&ent[c],0,sizeof(ent[c]));not_landed[c]=0;}
@@ -115,9 +123,9 @@ int main(void){
  file();holds(0,0x22);busy_start(ino,1,1);CASE("cache hit, whole chunk",(rc_=ro(0,CS),ok=!rc_&&got==CS&&all(0,CS,0x22)));busy_stop(1);
  file();holds(0,0x22);busy_start(ino,1,1);CASE("cache hit, part of a chunk",(rc_=ro(8,16),ok=!rc_&&got==16&&all(0,16,0x22)));busy_stop(1);
  /* a miss (spans): wait for the window open now, then the map */
- file();holds(0,0x22);ent[0].spans=1;busy_start(ino,1,1);CASE("miss waits for the entry's windows only",(rc_=ro(0,CS),ok=WAITED(!rc_&&got==CS&&all(0,CS,10))));busy_stop(1);
+ file();holds(0,0x22);ent[0].spans=1;after_look=1;busy_start(ino,1,1);CASE("miss waits for the entry's windows only",(rc_=ro(0,CS),ok=late>0&&WAITED(!rc_&&got==CS&&all(0,CS,10))));busy_stop(1);
  /* across chunks: one held, one not */
- file();holds(0,0x22);busy_start(ino,3,2);CASE("across chunks",(rc_=ro(0,2*CS),ok=WAITED(!rc_&&got==2*CS&&all(0,CS,0x22)&&all(CS,2*CS,11))));busy_stop(2);
+ file();holds(0,0x22);after_look=1;busy_start(ino,3,2);CASE("across chunks",(rc_=ro(0,2*CS),ok=late>0&&WAITED(!rc_&&got==2*CS&&all(0,CS,0x22)&&all(CS,2*CS,11))));busy_stop(2);
  /* not yet published: no row; the written bytes, never zeros */
  file();map[0].have=0;srv.gen[0]=0;holds(0,0x33);busy_start(ino,1,1);CASE("unpublished chunk returns written bytes",(rc_=ro(0,CS),ok=!rc_&&got==CS&&all(0,CS,0x33)));busy_stop(1);
  /* past the published size: the size the read sees is this client's (row or overlay), the bytes are in the entry */
