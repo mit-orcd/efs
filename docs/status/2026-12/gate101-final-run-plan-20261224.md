@@ -18,12 +18,12 @@ fstor007.
 
 Times are Dec 24, EST. Run directories follow `~/orcd/scratch/efs/gate101/<commit>/` (commit as in the run's path, 12
 characters; 7e is on efs4 under `/data1/efs/runs/`). `†`: the trial is named **from the tech lead's reading**; its
-`RESULT` and count lines were read back from the run directory, except 7e. A trial is not the final run.
+`RESULT` and count lines were read back from the run directory (7e on efs4, read-only). A trial is not the final run.
 
 | Part | Commit | Host | Run directory | `RESULT` | Count line |
 |---|---|---|---|---|---|
-| 1 | `0effc12e35` | node9901 | `p1/052754` | passed 05:48; 1 known red K388, 22 NOTRUN to be covered | `TOTAL 1267 FAIL 1 NOTRUN 22` (the FAIL is K388) |
-| 1, again | `05914b7589` | fcstor004 | `p1/073323` | passed 07:57; 1 known red K388, 14 NOTRUN to be covered | `TOTAL 1267 FAIL 1 NOTRUN 14` (the FAIL is K388) |
+| 1 | `0effc12e35` | node9901 | `p1/052754` | passed 05:48; one FAIL, the known red [K388](../k/K388.md); 22 NOTRUN (below) | `TOTAL 1267 FAIL 1 NOTRUN 22` |
+| 1, again | `05914b7589` | fcstor004 | `p1/073323` | passed 07:57; one FAIL, the known red [K388](../k/K388.md); 14 NOTRUN (below) | `TOTAL 1267 FAIL 1 NOTRUN 14` |
 | 1b | `f6af3d6335` | fcstor003 | `p1b/055148` | passed 06:26 | `TOTAL 55 PASS=55 FAIL=0 NOTRUN=0` |
 | 1c † | `a0512862ad` | fstor007 | `p1c/055024` | passed 05:52 | `p1c: 21 of 21 passed; failed 0; NOTRUN none` |
 | 2 | `815a4bc7ca` | fcstor005 | `p2/104518` | passed 11:01 | `VERDICT: PASS (183 run, 0 failed, 844s)` |
@@ -36,15 +36,33 @@ characters; 7e is on efs4 under `/data1/efs/runs/`). `†`: the trial is named *
 | 6d | `177b41f64a` | node9900 | `p6d/114528` | passed 11:47 (script of `b251880880`, the counting one) | k109 four forms: 4/4/4, 2/2/2, 2/2/2, 1/1/1 (asked, reached, passed) |
 | 6e | `177b41f64a` | node9900 | `p6e/111844` | passed 11:24 | `K111 arm 3: reached 60 of 60 run`, `arm 5: reached 60 of 64 run`, failures 0 |
 | 7a † | `ec738a6110` | fcstor006 | `p7a/105102` | passed 11:17 | lines `k503-rate` 2/2, `k503-compact` 4/4, `k503-memory` 1/1 |
-| 7b † | `ec4dee9750` | fcstor006 | `p7b/081554` | passed 08:20 | lines `k518-frozen` 4 of 3, `k500` 2/2 |
+| 7b † | `ec4dee9750` | fcstor006 | `p7b/081554` | passed 08:20 | lines `k518-frozen` reached 4 (the row asks 3 to 5), passed 4; `k500` 2/2 |
 | 7c | `177b41f64a` | fcstor003 | `p7c/112604` | passed 11:49 (the lead's list had it running) | every line passed but `k501-mounted NOTRUN: reached 0 of 10` (the row passes by its units) |
 | 7d † | `5ae80a0403` | fcstor006 | `p7d/084936` | passed 09:21 | 8 lines, all passed (`k475` 12 of 12 reached, `k520-waiters` 12/12) |
-| 7e † | `ec738a6110` | efs4 | `gp7e-ec738a-105250` | the lead's reading; not read for this page | the lead's reading; not read for this page |
+| 7e † | `ec738a6110` | efs4 | `gp7e-ec738a-105250` | passed 10:56 | `k508 passed: reached 2 of 2, passed 2 of 2`; `stop` reached in 4 of 10 tries, `delete` in 3 of 10, wrong 0 |
 | 7f † | `ae9e6d993b` | node9900 | `p7f/104232` | passed 11:13 | line `k465-pairs` reached 10 of 10, passed 5 of 5 |
 | 8 | `2360246108` | fcstor004 | `p8/g101p8-23602461-050933` | passed 05:27 | `p8: steps asked 11, passed 11` |
 | 8b | `9802662a07` | fcstor004 | `p9/g101p9-9802662a-043531` | passed 04:42 | `p8b: steps asked 5, passed 5` |
 | 9 | `f6af3d6335` | fcstor005 | `p9/k475-20261224-055209` | passed 05:59 | `K475 take-over: PASS (9 of 9 arms passed)` |
 | 10a | `f6af3d6335` | fcstor005 | `p10a/054832` | passed 06:22 | `p10: 41 items, PASS 41, FAIL 0, NOTRUN 0` |
+
+### Part 1's NOTRUN
+
+The FAIL in both runs is [K388](../k/K388.md) (`tests/test_k211_turn_content.py`). The 14 NOTRUN of
+`05914b7589/p1/073323` (fcstor004) are all among the 22 of `0effc12e35/p1/052754` (node9901). The other 8 of the 22 ran
+on fcstor004: `test_readindex_pair`, `test_host_outbox`, `test_kv_key_prefix`, `test_raft_ack_window`,
+`test_stage_evict_lru` (LeakSanitizer refused on node9901), `test_sanitizer_gate` (no sanitized build), and the two
+`test_k236_cross_mount` forms (ptrace).
+
+So **14 are left uncovered by part 1's two runs**. Other parts ran 13 of them, at their own heads:
+
+| NOTRUN in both part 1 runs | Reason | Ran and passed in |
+|---|---|---|
+| `test_declaration_gate`, `test_rdma_xprt`, `test_rdma_segmented` (7 forms): 9 commands | no RDMA device | 1c, `a0512862ad/p1c/055024` (`verbs-0` to `verbs-8`) |
+| `test_efs_build.py` | the tree has no `.git` | 1c, the same run (`efsbuild`) |
+| `test_rdma_memcheck.py` | `valgrind/memcheck.h` not installed | 1c, the same run (`rdmamemcheck`) |
+| `test_k249_close_slot_put.py`, `test_k252_mounted.py` | need the fault build | 1b, `f6af3d6335/p1b/055148` |
+| `test_cluster_stop.py` | the cluster scripts (`EFS_CLUSTER_SCRIPTS`) are not on the host | **no part** |
 
 ## How each part runs in the final run
 
@@ -60,7 +78,7 @@ also `GATE_SLOT=NN` (a data slot the run may use, never `m1` or `m2`). Hold: `al
 | 1c | `p1c.sh H` | fstor007 (ptrace, RDMA) | shared, both | the tests' own | 72 (35) |
 | 2 | `p2.sh H` | ASan: not node9900 or 9901 | shared, TCP | the tests' own | 77 (30), note F |
 | 3 | `p3.sh H` | x86 ORCD; default node9900 | shared, TCP | the tests' own | 83 (24), note F |
-| 4 | `p4.sh H` | a mount host with no other efsd or make of ours; default fcstor003 | **alone**, TCP | 18900, 18940 up, soak 19820 up; never beside 5 | 97 (10) |
+| 4 | `p4.sh H node9901` | node9901 (below); a mount host with no other efsd or make of ours | **alone**, TCP | 18900, 18940 up, soak 19820 up; never beside 5 | 103 (4) |
 | 5 | `p5.sh H` | RDMA hardware and as part 4; default node9901; fcstor has `mlx5_2`, untried | **alone**, RDMA (three steps TCP) | as part 4 | 103 (4) |
 | 6a | `p6a.sh H fcstor004` | an fcstor host only (note F); default fcstor005 | shared, TCP | the SIT harness's | 101 (6) |
 | 6b | `p6b.sh H fcstor006` | an fcstor host only (note F); default fcstor004 | shared, TCP | the test's own | 105 (2) |
@@ -78,6 +96,12 @@ also `GATE_SLOT=NN` (a data slot the run may use, never `m1` or `m2`). Hold: `al
 | 9 | `TAKEOVER_MOUNT=fcstor005 p9.sh H` | mount fcstor005 (proven) + three server hosts | shared, RDMA | 18620-18629 | not computed |
 | 10a | `p10a.sh H fcstor004` | a mount host; default fcstor006 | shared, TCP | 19600, 19650; not beside 6e | 75 (32) |
 
+**Part 4's host: node9901**, not the script's default fcstor003. Its only whole pass is there (`p4/100153`), and the final
+run is not the place for a host's first run; the 4-byte margin is certain, because the names have fixed lengths and the
+k269 path a node9901 run recorded is the computed one. The price: 4 and 5 are both `alone` on node9901 and run one
+after the other (about 80 minutes each). fcstor003 (margin 10) would let them run side by side after a whole trial of
+part 4 there.
+
 Before any part starts: every branch or sha a row of `part7-rows.tsv` names is in `H`. After the last part:
 `scripts/evidence/gate101/compare-builds.sh` over every part's host, then release the holds.
 
@@ -87,6 +111,9 @@ Before any part starts: every branch or sha a row of `part7-rows.tsv` names is i
 - Same head: the whole part again (a part has no partial rerun that counts). 4, 5, 7a, 7b and 7f need the host alone
   again. In 6b a second teardown red is a finding, not a retry.
 - A red that needs a source change moves the head, and every part repeats.
+- [K398](../k/K398.md): a red of the `fusermount3 -u` assertion of a fenced mount (`tests/test_k398_reformat.py`, seen
+  once in `4c681f3d47`'s part 1) in the final run is a red, and is judged from its log. The harness's kill of mount "a"
+  is the one expected kill, counted per part (the tech lead).
 
 ## Notes
 
@@ -118,7 +145,7 @@ Before any part starts: every branch or sha a row of `part7-rows.tsv` names is i
   The early `EIO` (11.7 s, `put_fragments ... attempt 4 failed ... giving up`, kept store `c-4rpoloag`) is
   [K541](../k/K541.md)'s end (a), which note A's judge no longer accepts.
 - **F.** The control socket is `$TMPDIR/efs-control-<16 hex>.sock` of the mount and must fit 107 bytes. The column is
-  the longest one a part's cells make on the host in "When, host", computed from the part scripts and `qualify.py`
+  the longest one a part's cells make on the host in the command, computed from the part scripts and `qualify.py`
   (longest live gate: `k269-getattr-reuse`, `TMPDIR` `<store>/q3t/w/live/o/k269-getattr-reuse/run`; the k269 paths of
   `5a0d77ece3/p4/054640` and `p5/055621` are exactly these). A `/data1/efs/runs` store (node9900, node9901, fstor007,
   efs4) is 6 bytes longer than a `/data1/NN` one. 6a is 107 there and 6b 111, so both run on fcstor hosts (tech lead,
