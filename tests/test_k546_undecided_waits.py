@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""K546/K380: reclaim recovery does not drop what it could not decide, then report itself complete.
+"""K546/K380: reclaim recovery does not drop what it could not decide, and does not wait on it where it stands.
 
-Compiles recover_walk, segment_acceptable and recover_segment (reclaim.c) over stubs: the proof fails for longer than
-600 tries and then succeeds with "dead". Both must reach the reclaim batch, with one line
-each while they were undecided.
+Compiles und_decide, recover_walk, segment_acceptable and recover_segment (reclaim.c) over stubs: a proof that
+fails hands the entry to the undecided list after one asking; one that answers "dead" goes to the reclaim batch.
 """
 import subprocess, tempfile
 from pathlib import Path
@@ -18,8 +17,8 @@ def cut(head):
     return s[a:s.index('\n}\n', a) + 3]
 
 
-fn = ''.join(cut(h) for h in ('static int decode_seg4(', 'static void recover_walk(', 'static int segment_acceptable(',
-                              'static void recover_segment('))
+fn = ''.join(cut(h) for h in ('static int segment_acceptable(', 'static int und_decide(', 'static int decode_seg4(',
+                              'static void recover_walk(', 'static void recover_segment('))
 
 C = r'''
 #include <dirent.h>
@@ -37,15 +36,14 @@ struct efs_pack_object { struct { int phase; } ledger; };
 struct efs_reclaim_item { uint32_t export_id; uint64_t ino, generation; int kind; };
 static struct { int stop; } rj;
 struct recover_seg { struct efs_reclaim_item *batch; uint32_t *nb; };
-static int calls, lines;
+static int calls, listed, hidden;
+static uint64_t ndecided;
+static void und_add(const struct efs_reclaim_item *it) { (void)it; listed++; }
 static int server_raft_host_inode_reaped(efs_ino_t i, int *dead)
-{ (void)i; if (++calls > 5000) rj.stop = 1; if (calls <= 700) return EFS_ERR_NOT_PRIMARY; *dead = 1; return EFS_OK; }
+{ (void)i; calls++; if (hidden) return EFS_ERR_NOT_PRIMARY; *dead = 1; return EFS_OK; }
 static int server_raft_host_pack_object(uint32_t g, uint64_t id, uint64_t gen, struct efs_pack_object *o)
-{ (void)g; (void)id; (void)gen; (void)o; if (++calls > 5000) rj.stop = 1; return calls <= 700 ? EFS_ERR_BUSY : EFS_ERR_NOT_FOUND; }
+{ (void)g; (void)id; (void)gen; (void)o; calls++; return hidden ? EFS_ERR_BUSY : EFS_ERR_NOT_FOUND; }
 static void recover_flush(struct efs_reclaim_item *b, uint32_t *n) { (void)b; *n = 0; }
-static void efs_telemetry_log(int l, const char *f, ...) { (void)l; (void)f; lines++; }
-static int no_sleep(const struct timespec *a, struct timespec *b) { (void)a; (void)b; return 0; }
-#define nanosleep no_sleep
 @FN@
 int main(int argc, char **argv)
 {
@@ -60,14 +58,17 @@ int main(int argc, char **argv)
         if (c == '/' || !c) { *p = 0; mkdir(path, 0700); *p = c; }
         if (!c) break;
     }
-    recover_walk(argv[1], 0, 0, 1, batch, &nb);
-    if (nb != 1) { printf("FAIL inode dropped undecided after %d tries\n", calls); bad = 1; }
-    if (lines != 1) { printf("FAIL inode: %d lines while undecided\n", lines); bad = 1; }
-    nb = 0; calls = 0; lines = 0; rj.stop = 0;
     struct recover_seg rs = {batch, &nb};
-    recover_segment(&rs, 1, 7, 1);
-    if (nb != 1) { printf("FAIL segment dropped undecided after %d tries\n", calls); bad = 1; }
-    if (lines != 1) { printf("FAIL segment: %d lines while undecided\n", lines); bad = 1; }
+    for (hidden = 1; hidden >= 0; hidden--) {
+        nb = 0; calls = 0; listed = 0;
+        recover_walk(argv[1], 0, 0, 1, batch, &nb);
+        if (nb != !hidden || listed != hidden || calls != 1) {
+            printf("FAIL inode hidden=%d: batch=%u listed=%d asked=%d\n", hidden, nb, listed, calls); bad = 1; }
+        nb = 0; calls = 0; listed = 0;
+        recover_segment(&rs, 1, 7, 1);
+        if (nb != !hidden || listed != hidden || calls != 1) {
+            printf("FAIL segment hidden=%d: batch=%u listed=%d asked=%d\n", hidden, nb, listed, calls); bad = 1; }
+    }
     return bad;
 }
 '''
