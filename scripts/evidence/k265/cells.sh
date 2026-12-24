@@ -42,8 +42,8 @@ client)
     stats() { for m in $MEMBERS; do $D/efs-mgmt io-stats $m; done | awk '$1=="get_chunk"{split($2,a,"=");g+=a[2]}END{printf "%.0f\n",g}'; }
     $D/efs-mgmt raft-mkfs $SEED
     mnt $D
-    dd if=/dev/urandom bs=1M count=16384 iflag=fullblock status=none | dd of=$M/big bs=1M iflag=fullblock conv=fsync status=none
-    dd if=/dev/urandom bs=1M count=64 iflag=fullblock status=none | dd of=$M/hot bs=1M iflag=fullblock conv=fsync status=none
+    $H/cells fill $M/big $((16 << 30))  # patterns cells checks on every read
+    $H/cells fill $M/hot $((64 << 20))
     unmnt
     big=$((16 << 30)) hot=$((64 << 20))
     # name: load(s), each "file span readers block"; mode is rand but for the mixed cell's sequential half
