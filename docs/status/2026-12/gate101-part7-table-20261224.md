@@ -190,9 +190,17 @@ and `/data1/11/k518/work`), the script's count on each round's `ops.jsonl`:
 |---|---|---|
 | `d0c5778da3`, without the fix | 19 of 30 | 19 |
 | `9ca1fc27a8`, with the fix | 0 of 30 | call logs not kept |
+| `fbf431ec95`, the row as written, trial on `fcstor006` | 0 of 5 | 5 of 5: 8, 6, 15, 10 and 25 counted calls, none failed |
 
 In 17 of the 19 a counted call is itself among the failed; in rounds 11 and 17 (one failed call each) it is not. Without
 the two lock kinds 17 of 19 rounds are counted: rounds 11 and 17 are missed.
+
+### Trials of the 1.0 lines (Dec 24, `fcstor006` held alone; trials, not the gate)
+
+The 1.0 tree sent as a commit without parents builds; its tree is that of `v1.0.0-alpha` and its three binaries pass the
+hook check. `k503-compact` passed 4 of 4 (`c7333666cd`). `k503-rate` needs about 23 minutes (20 measurements of 63 s),
+so its limit went from 20 to 30; then passed (`fbf431ec95`): create rate 1.006 of 1.0 in both layouts.
+`k465-pairs` has not run: it needs `fstor007`, `node9900` or `node9901` held alone.
 
 ## Rows where units and cluster tests are enough (tech lead): no part 7 line
 
