@@ -10332,6 +10332,21 @@ Live cluster scheduling remains NOTRUN; next action is review and release
 qualification, not a claim of global acceptance. See
 [W172 evidence](../status/2026-11/apply-abort-ownership-20261112.md).
 
+### W173 — Client write path: five cleanups without a change of behaviour
+
+Class: maintainability. From Mike's inventory review of Dec 24, 2026 (notes outside this repository); recorded for
+1.2, nothing built, no system call affected. Lines are of `src/client/write.c` unless said.
+
+1. Two REPORT call sites fill a record by hand and `report_fill_owned()` then overwrites it: about 20 lines without effect.
+2. The cached-bytes label of `struct dcache_ent` (`have_base`, `lazy`, `body_gen`, `body_base`, `base_gen`) is set by hand in five
+   blocks (`dcache_patch_full`, `dcache_apply_init` twice, `dcache_merge_owned`, `dcache_install_image`); one setter.
+3. `data`, `len` and `have_base` are dropped in three places; one function that lets go of the body.
+4. Sixteen `object_*` fields and `stored_end` are written in one block in `dcache_put_now_budgeted`; a nested struct makes it one assignment.
+5. The REPORT record is built by repeated code; one builder.
+
+The wrong figure found by the same review is [K551](../status/k/K551.md). Gate when built: every `tests/*.py` that slices a touched
+function, the sanitizer entries by name, `make -i test` against the base.
+
 
 ## Appendix 6 — Naming
 

@@ -181,9 +181,12 @@ These say how it was shown, not how often it happens in use.
   failed. Some data was still stored on only two of three servers until rebuilt: 85, 373 and 167 parts of 128 KiB for each GiB
   written, against 3,412, 4,532 and 3,906 before (the old build also wrote only about a tenth as much). If every server stays at
   its limit, a call still ends with `EIO` after about 30 s.
-- **A new mount failing at once** ([K484](../status/k/K484.md), mount test). At the limit, a mount of a healthy cluster failed at
-  once. Now it keeps trying for about half a minute; if the server is still full it fails and says that the server is at its
-  connection limit or restarting.
+- **A new mount failing after a few seconds** ([K484](../status/k/K484.md), mount test). A mount failed after about 4 s when the
+  server that had to answer it was at its connection limit. Now it waits and asks again within its start time of 35 s; if that
+  server is still full or restarting, the mount command exits with an error after about 34 s and names it. If a server accepts
+  the connection and closes it without answering, the mount waits the same way; the mount command exits with an error after 30 to
+  34 s and prints the servers that took a connection (tested with a stand-in that does this, not a real server). With only one
+  of three servers up, a mount still fails after about 8 s with `resource busy`.
 - **Old inode numbers** ([K398](../status/k/K398.md), mount test). A mount left up after a cluster was formed anew could read a
   different file's bytes. Now an old mount is refused. An old server that is still running is refused too, so it can no longer
   delete the new cluster's files. **[NOT RUN]** on the final build.
