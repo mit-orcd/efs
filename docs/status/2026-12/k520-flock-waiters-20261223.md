@@ -151,6 +151,23 @@ A full set does not drop an old answer either: `cache_put()` (`src/sim/opid.c`)
 refuses the new one and the caller gets `BUSY`; an answer leaves only when the
 mount's acknowledgement passes it.
 
+## What bounds the request count now
+
+By source. `g_open_wait_nodes` grows only in `open_wait_start()`, and an unlock
+reaches it from one place, the barrier re-sending a release on a node that
+already exists and holds a lock (`open.c`, `release_after && held`). So an
+unlock adds no node; it marks a held one pending again. The count is at most the
+16 waiting or new requests plus the mount's held `flock()` records that are
+being released, and an unlock that is in flight also needs one of the 16
+ordinary numbers (without one it is counted out again and retried). The FUSE
+workers do not bound it: a release owed by `close()` stays after the call. Only
+the count itself depends on it; no array is sized by it.
+
+`LOCK_UN` with no record on the client never gets there:
+`open_flock_unlock_locked()` finds nothing and answers 0 without a request;
+`F_UNLCK` returns before the count in `open_lock_call_locked()`. The change does
+not touch either; `test_u4_wait_close` now asserts the first with 16 waiting.
+
 ## The whole chain after the unlock (`scripts/evidence/k520/chain.py`, `cd8068d44`)
 
 16 processes of `w` wait in `flock(LOCK_EX)` for `x`, five others on `w` hold
@@ -224,8 +241,6 @@ wait window and is not a red case.
 - Commits were rebased after the runs, so the shas above are those the runs
   used. The code commit is now `71153d201a`, the same patch (`git patch-id`) as
   `f1a7fc920`.
-- An unlock with no held node now makes a 17th request node. Nothing is sized by
-  that count (`open.c`), and the unit covers only the reused nodes.
 - Also run green on the fixed tree: `test_flock_description_release`,
   `test_k120_flock_resend`, `test_k146_flock_release_retry`,
   `test_k146_unlock_refused_window`, `test_k228_setlkw_open`,
