@@ -1005,8 +1005,6 @@ static int send_commit_probe(struct efs_raft *r, int to)
     uint64_t end, pt = 0;
     int rc;
 
-    if (r->role != EFS_RAFT_LEADER)
-        return EFS_OK;
     end = r->match_index[to];
     memset(&m, 0, sizeof(m));
     m.type = EFS_RAFT_MSG_AE_REQ;
@@ -1096,8 +1094,6 @@ static int send_ae(struct efs_raft *r, int to, int data_only)
     uint64_t ni;
     int rc;
 
-    if (r->role != EFS_RAFT_LEADER)
-        return EFS_OK; /* K545: an apply or append inside this call may have ended the lead */
     memset(&m, 0, sizeof(m));
     m.type = EFS_RAFT_MSG_AE_REQ;
     m.to = to;
@@ -2156,6 +2152,8 @@ static int on_ae_rep(struct efs_raft *r, const struct efs_raft_msg *in)
             (void)send_ae(r, in->from, 1);
         try_commit(r);
         apply_committed(r);
+        if (r->role != EFS_RAFT_LEADER)
+            return EFS_OK; /* K545: a failed apply read ended the lead: send nothing as a leader */
         if (r->commit_index != prev_commit) {
             /* Commit advanced: push the new commit index to every peer NOW.
              * A follower's local apply (and anyone waiting on it, e.g. a
@@ -2590,6 +2588,8 @@ static int on_snap_rep(struct efs_raft *r, const struct efs_raft_msg *in)
     r->snap_retry_tick[in->from] = 0;
     try_commit(r);
     apply_committed(r);
+    if (r->role != EFS_RAFT_LEADER)
+        return EFS_OK;
     if (r->next_index[in->from] <= r->match_index[r->id])
         return send_ae(r, in->from, 0);
     return EFS_OK;
