@@ -27,6 +27,7 @@ scripts/server_processes.py stop-file exactly as stop.sh does:
 from pathlib import Path
 import os, shutil, socket, subprocess, sys, tempfile, threading, time
 from store_root import store_root
+from k33_daemons import claim_port
 
 root = Path(__file__).resolve().parents[1]
 binary = root/'tests/faults/efsd'
@@ -42,20 +43,15 @@ print('work:', work, flush=True)
 
 
 _ports_lock = threading.Lock()
-_ports_given = set()
+_claimed = []
 
 
 def free_port():
-    """A free port never handed out before in this process: the case groups
-    run concurrently, and a just-closed probe port can be returned again."""
+    """A port this test keeps to its end: a daemon restarts on it, and no other test can take it between."""
+    port, held = claim_port()
     with _ports_lock:
-        while True:
-            with socket.socket() as probe:
-                probe.bind(('127.0.0.1', 0))
-                port = probe.getsockname()[1]
-            if port not in _ports_given:
-                _ports_given.add(port)
-                return port
+        _claimed.append(held)
+    return port
 
 
 def transient(name):

@@ -28,6 +28,7 @@ wait gives up (negative control: run one case per argument, e.g.
 from pathlib import Path
 import os, shutil, socket, subprocess, sys, tempfile, threading, time
 from store_root import store_root
+from k33_daemons import claim_port
 
 root = Path(__file__).resolve().parents[1]
 binary = Path(os.environ.get('EFS_SHUTDOWN_FAULT_BINARY') or root/'tests/faults/efsd')
@@ -45,16 +46,13 @@ print('work:', work, 'binary:', binary, flush=True)
 
 
 def free_ports(n):
-    """n distinct free ports: the probes stay open together until all are
-    chosen, so concurrently run cases never pick the same one."""
-    probes = [socket.socket() for _ in range(n)]
-    try:
-        for probe in probes:
-            probe.bind(('127.0.0.1', 0))
-        return [probe.getsockname()[1] for probe in probes]
-    finally:
-        for probe in probes:
-            probe.close()
+    """n distinct free ports, each kept to the end of the test, so no other test can take one."""
+    claims = [claim_port() for _ in range(n)]
+    _claimed.extend(held for _, held in claims)
+    return [port for port, _ in claims]
+
+
+_claimed = []
 
 
 def read_record(store):

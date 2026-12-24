@@ -1,10 +1,11 @@
 #!/bin/bash
 # Part 1c of the 1.0.1 gate: the plain commands that node9901 cannot run, which part 1 left NOTRUN. Not in the fault
 # tree: test_k249_close_slot_put.py and test_k252_mounted.py are in part 1b's 54 (run_fault_gate.py), and
-# test_faults_env_ignored.py is 1b's plain control. Twelve items, each one line in p1c-summary.txt: eight plain commands,
+# test_faults_env_ignored.py is 1b's plain control. Twenty-one items, each one line in p1c-summary.txt: eight plain commands,
 # k136 (until three runs pass, at most ten; one item), the build script in a clone, the RDMA live test, and rdma_memcheck
-# under the private valgrind 3.28.0 in $HOME/.local (that command only; a missing directory fails the item). The part
-# passes only if every item passes; the RESULT line gives "N of 12". Host fstor007 (ptrace_scope 0, RDMA devices).
+# under the private valgrind 3.28.0 in $HOME/.local (that command only; a missing directory fails the item), and the nine
+# RDMA rows that part 1 runs under TCP, over RDMA with the same command text. The part
+# passes only if every item passes; the RESULT line gives "N of 21". Host fstor007 (ptrace_scope 0, RDMA devices).
 . "$(dirname "$0")/common.sh"
 
 
@@ -19,7 +20,18 @@ body() {
         "python3 tests/test_sanitizer_gate.py"
         "python3 tests/test_k236_cross_mount.py --concurrent-shared-writes"   # needs ptrace_scope 0
     )
-    TOTAL=12
+    VERBS=(
+        "./tests/test_declaration_gate"
+        "./tests/test_rdma_xprt"
+        "./tests/test_rdma_segmented normal"
+        "./tests/test_rdma_segmented interrupt"
+        "./tests/test_rdma_segmented tcp-violation"
+        "./tests/test_rdma_segmented deadline"
+        "./tests/test_rdma_segmented burst"
+        "./tests/test_rdma_segmented burst-asym"
+        "./tests/test_rdma_segmented churn"
+    )
+    TOTAL=21
     # item_run TREE LABEL CMD PASSLINE: one command; its output in $D/LABEL.out; sets ITEM to PASS, FAIL or NOTRUN and
     # appends one line to p1c-summary.txt. With PASSLINE, rc 0 and that line make a PASS, whatever else the output says.
     # Without it, rc 0 is a PASS unless the output carries a NOTRUN mark. rc 77 is NOTRUN with the last output line.
@@ -49,11 +61,18 @@ body() {
     tally() { case $ITEM in PASS) pass=$((pass+1));; FAIL) fail=$((fail+1));; NOTRUN) notrun="${notrun}${notrun:+, }$1";; esac; }
 
     # the plain tree: every binary the plain commands use, the fault client included (test-bins lists it)
-    make -j16 test-bins > "$D/plain-build.log" 2>&1 || return 1
+    make -j16 test-bins tests/test_declaration_gate tests/test_rdma_xprt tests/test_rdma_segmented > "$D/plain-build.log" 2>&1 || return 1
     type gate_build_check >/dev/null 2>&1 && { gate_build_check >> "$D/log.txt" 2>&1 || return 1; }
     for i in "${!PLAIN[@]}"; do
         item_run "$T" "plain-$i" "${PLAIN[$i]}" ""; tally "plain-$i"
     done
+    # the RDMA rows: the device from the tracker, the transport not forced
+    export EFS_RDMA_DEV=${RDMA_DEV:-mlx5_0}
+    unset EFS_TRANSPORT
+    for i in "${!VERBS[@]}"; do
+        item_run "$T" "verbs-$i" "${VERBS[$i]}" ""; tally "verbs-$i"
+    done
+    unset EFS_RDMA_DEV
     # k136 removed parent: its trigger depends on timing, so it runs until three runs have reached the hold and passed,
     # at most ten runs. A run that did not reach the hold prints NOTRUN and is counted "not reached". Any FAIL fails the
     # part at once. Fewer than three passed in ten fails it too. One item in the count; the line is "k136: P passed, N not reached".

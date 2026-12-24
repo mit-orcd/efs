@@ -14,7 +14,7 @@ import tempfile
 import time
 from zlib import crc32
 
-from k33_daemons import free_port, hold_port
+from k33_daemons import claim_port
 from store_root import store_dir
 
 REPO = Path(__file__).resolve().parents[1]
@@ -106,10 +106,8 @@ def run(work, predecessor_only=False):
     env = {k: v for k, v in os.environ.items() if not k.startswith("EFS_FAULT_") and k != "LD_PRELOAD"}
     env["EFS_TRANSPORT"] = "tcp"
     def listener(stack):
-        port = free_port()
+        port, held = claim_port()
         assert not 17000 <= port < 18000
-        held = hold_port("127.0.0.1", port)
-        assert held is not None
         stack.enter_context(contextlib.closing(held))
         return f"127.0.0.1:{port}"
     receipt = work / "recovery-hold"

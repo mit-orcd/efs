@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Test of collect_results.py on made-up part directories: passed, NOTRUN, failed, trial, and a cut-off result (must be failed)."""
-import contextlib, io, os, sys, tempfile
+import contextlib, io, os, re, subprocess, sys, tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import collect_results as c
+HERE = os.path.dirname(os.path.abspath(__file__))
 
 def mk(root, name, log, result):
     d = os.path.join(root, name); os.makedirs(d)
@@ -136,6 +137,36 @@ def gate_rules(root):
     rc, out = main_of(['--carried', f'p2={old},{C}'] + mixed)
     assert rc == 0 and f'carried: p2 ran on {old}' in out, out
 
+# The NOTRUN rows of the node9901 trial of da5cbf70750a (Dec 24). The first two were marks on passing tests' own text and
+# are gone; every other one has to be covered by a command the part scripts hold, or by the committed list.
+TRIAL_NOTRUN = ['python3 tests/test_gate101_scripts.py', 'python3 tests/test_fault_linked.py tests/faults/units/libefs.a'] + [
+    'python3 tests/' + t for t in (
+        'test_efs_build.py', 'test_readindex_pair.py', 'test_cluster_stop.py', 'test_rdma_memcheck.py',
+        'test_host_outbox.py', 'test_kv_key_prefix.py', 'test_k252_mounted.py', 'test_k249_close_slot_put.py',
+        'test_k236_cross_mount.py --recovery --unknown-outcome --idle-requests --fenced-resume --fenced-barrier',
+        'test_k236_cross_mount.py --concurrent-shared-writes', 'test_raft_ack_window.py', 'test_sanitizer_gate.py',
+        'test_stage_evict_lru.py')] + ['./tests/test_declaration_gate', './tests/test_rdma_xprt'] + [
+    './tests/test_rdma_segmented ' + m for m in 'normal interrupt tcp-violation deadline burst burst-asym churn'.split()]
+
+
+def trial_cover(extra=()):
+    """{command: where it is covered} for the trial's rows, from p1c.sh, run_fault_gate.py's list and the gate page."""
+    top = os.path.join(HERE, '..', '..', '..')
+    p1c = open(os.path.join(HERE, 'p1c.sh')).read()
+    in_1c = re.findall(r'^        "((?:python3 |\./)tests/[^"]+)"', p1c, re.M)
+    in_1c += re.findall(r'item_run "[^"]+" \S+ "((?:python3 |env [^"]*python3 )tests/[^"]+)"', p1c)
+    listing = subprocess.check_output([sys.executable, 'tests/test_fault_gate_list.py', '--list'], cwd=top, text=True)
+    gate = open(os.path.join(top, 'scripts/run_fault_gate.py')).read()
+    in_1b = listing.split('\n') + re.findall(r'^PLAIN = "([^"]+)"', gate, re.M)
+    key = lambda c: c[c.index('tests/'):].strip() if 'tests/' in c else None
+    where, listed = {}, {key(c) for c in c.listed()}
+    for cmd in TRIAL_NOTRUN[2:] + list(extra):
+        where[cmd] = ('1c' if key(cmd) in map(key, in_1c) else '1b' if key(cmd) in map(key, in_1b)
+                      else 'list' if key(cmd) in listed else None)
+    assert 'python3 tests/test_faults_env_ignored.py' in in_1b, '1b lost the plain control'
+    return where
+
+
 def run():
     root = tempfile.mkdtemp(prefix='collect-')
     head = 'gate101 p1 tests commit abc123def456 (10:00) host node9901 store /data1/10/x\n'
@@ -169,8 +200,15 @@ def run():
     assert miss and miss[0]['status'] == 'failed' and miss[0]['why'] == 'no result for this part', miss
     assert c.group_status([got['ok']]) == {'p1': 'passed'}
     real_lines(root)
+    where = trial_cover()
+    assert len(TRIAL_NOTRUN) == 24 and all(where.values()), [k for k, v in where.items() if not v]
+    assert trial_cover(['./tests/test_new_thing'])['./tests/test_new_thing'] is None
     print('SELF-CHECK PASS: passed, NOTRUN, failed, trial, and three cut-off or missing results (read as failed)')
     return 0
 
 if __name__ == '__main__':
+    if sys.argv[1:] == ['--trial-cover']:
+        for cmd, part_ in trial_cover().items():
+            print('%-4s %s' % (part_, cmd))
+        sys.exit(0)
     sys.exit(run())
