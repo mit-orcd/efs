@@ -4,6 +4,7 @@
 #   cells.sh build DEVEL HEAD            (client host; also builds the load program from K401's cells.c in HEAD's tree,
 #                                         copied to $S/<head>-k265c/cells.c, with a block size for its random mode)
 #   OUTNAME=.. CELLS=".." ROUNDS=3 cells.sh client RUN DEVEL HEAD SEED "MEMBER..."
+#   In pieces: FIRST=r runs rounds r..ROUNDS; KEEP=1 uses the cluster and files an earlier piece left (no mkfs, no fill).
 set -euo pipefail
 S=$HOME/orcd/scratch/efs
 export EFS_TRANSPORT=rdma EFS_RDMA_DEV=${RDEV:-mlx5_2}   # node9900: RDEV=mlx5_0 MROOT=/data1/efs/mounts
@@ -40,15 +41,17 @@ client)
     }
     unmnt() { fusermount3 -u $M; wait $FUSE_PID; }
     stats() { for m in $MEMBERS; do $D/efs-mgmt io-stats $m; done | awk '$1=="get_chunk"{split($2,a,"=");g+=a[2]}END{printf "%.0f\n",g}'; }
-    $D/efs-mgmt raft-mkfs $SEED
-    mnt $D
-    $H/cells fill $M/big $((16 << 30))  # patterns cells checks on every read
-    $H/cells fill $M/hot $((64 << 20))
-    unmnt
+    if [ -z "${KEEP:-}" ]; then
+        $D/efs-mgmt raft-mkfs $SEED
+        mnt $D
+        $H/cells fill $M/big $((16 << 30))  # patterns cells checks on every read
+        $H/cells fill $M/hot $((64 << 20))
+        unmnt
+    fi
     big=$((16 << 30)) hot=$((64 << 20))
     all=($D $H); for c in ${MORE:-}; do all+=($S/$c-k265c); done; n_t=${#all[@]}   # MORE="commit ..": more trees, in rotation
     # name: load(s), each "file span readers block"; mode is rand but for the mixed cell's sequential half
-    for r in $(seq ${ROUNDS:-3}); do
+    for r in $(seq ${FIRST:-1} ${ROUNDS:-3}); do
         for cell in ${CELLS:-c128-8 c128-32 c4-8 c4-32 h128-8 h128-32 h4-8 h4-32 mix}; do
             for k in $(seq 0 $((n_t - 1))); do
                 t=${all[$(((k + r - 1) % n_t))]}; name=${t##*/}; name=${name%-k265c}; if [ $t = $D ]; then name=devel; fi
