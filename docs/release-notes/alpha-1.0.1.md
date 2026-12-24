@@ -117,7 +117,7 @@ These say how it was shown, not how often it happens in use.
 - **Older bytes stored again over newer ones** ([K501](../status/k/K501.md), small test). A mount could store bytes it had already
   saved a second time, over another mount's newer write, with every call returning 0. One way is now fixed: the server's answer
   arrives while the mount has more to write in the same part, before it has sent that part again. Other ways stay, shown by a
-  small test; see the limits ([K527](../status/k/K527.md)).
+  small test; see the limits ([K527](../status/k/K527.md)). The test on a mounted cluster did not reach this state in 20 tries.
 - **`read()` returning the previous version** ([K485](../status/k/K485.md), mount test). A `read()` on the same mount, after a `write()` had
   returned, could give the bytes of the write before. Now it gives the written bytes.
 - **Zeros after `ftruncate()` and rewrite** ([K482](../status/k/K482.md), mount test). For up to about 100 ms `read()` of a part just written again
@@ -254,6 +254,11 @@ Each limit: when, what the program sees, what to do. The limits of [alpha 1.0](a
   part with no pause. *You see:* `fsync()` or `close()` returns `EIO`, and what was written since the last successful `fsync()`
   can be lost. *Do:* check `fsync()` and `close()`, call `fsync()` where the data must survive, and after unmounting wait until
   `efs-fuse` has ended and check its exit code.
+- **Written data waits on the client** (L16 of 1.0, which says less; [K531](../status/k/K531.md), [K477](../status/k/K477.md),
+  mount test). *When:* a program writes and neither calls `fsync()` nor closes the file. *You see:* the bytes can stay on the
+  client, however long ago `write()` returned. This holds also for finished parts of a large `write()` and for existing files,
+  not only for the last part of a new file. They are lost if the client dies. In a test, a second mount that read after 5 s got
+  the new bytes in 6 of 6 tries. *Do:* call `fsync()` where the data must survive.
 - **Two mount starts at once** ([K535](../status/k/K535.md), mount test). *When:* two `efs-fuse` starts on one mount point at the same moment. *You see:*
   `stat()` gives `ENOTCONN` and a new start fails. *Do:* `fusermount3 -u` the mount point, then start once.
 - **SQLite in WAL mode** (L11). *When:* the first `CREATE TABLE` of a WAL database. *You see:* "disk I/O error", because shared
