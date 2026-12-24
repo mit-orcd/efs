@@ -1,6 +1,7 @@
 #!/bin/bash
 # 1.0.1 gate parts 8 and 9 with three servers on three hosts and the mount on a fourth; run from the Mac.
 #   gate.sh 8|9 COMMIT        8: the refusals (1.0 against COMMIT both ways, and a 1.0 server among new ones)
+#                                and the 1.0 stores (a fresh copy) open under COMMIT
 #                             9: COMMIT takes over 1.0's stores after a clean stop and after kill -9 with the fence
 #   env: CELL_MOUNT (fcstor006), CELL_SERVERS ("fcstor008 fcstor009 fcstor010"), CELL_SLOT (13, a data slot this run may
 #        use on all four hosts), CELL_TRANSPORT=tcp|rdma (rdma only with CELL_RDMA_OK=1, on Mike's word),
@@ -22,7 +23,7 @@ mnt=${CELL_MOUNT:-fcstor006}; read -r -a srv <<<"${CELL_SERVERS:-fcstor008 fcsto
 slot=${CELL_SLOT:-13}; tr=${CELL_TRANSPORT:-tcp}
 [ ${#srv[@]} = 3 ] || { echo "gate.sh: three server hosts" >&2; exit 2; }
 case "$part" in
-  8) steps='populate|copy ra|copy rb|copy rc|refuse ra new old|refuse rb old new|joiner rc';;
+  8) steps='populate|copy ra|copy rb|copy rc|copy dn|refuse ra new old|refuse rb old new|joiner rc|dnew dn';;
   9) steps='populate|copy dn|copy kl|dnew dn|kill9 kl';;
   *) echo "gate.sh: part 8 or 9" >&2; exit 2;;
 esac
