@@ -55,7 +55,7 @@ parts finish.
 | 2 | `scripts/evidence/gate101/p2.sh` | AddressSanitizer list (`tests/sanitizer_check.sh asan`) | fcstor004 | 10 (estimate) |
 | 3 | `scripts/evidence/gate101/p3.sh` | ThreadSanitizer list (`tests/sanitizer_check.sh tsan`) | node9900 | 15 (estimate) |
 | 4 | `scripts/evidence/gate101/p4.sh` | POSIX suites, three members, TCP (`qualify.py`, Q3T) | fcstor003 | 79 (estimate) |
-| 5 | `scripts/evidence/gate101/p5.sh` | POSIX suites over RDMA (Q3R) | fstor007 | 78 (estimate) |
+| 5 | `scripts/evidence/gate101/p5.sh` | POSIX suites over RDMA (Q3R) | node9901 | 78 (estimate) |
 | 6a | `scripts/evidence/gate101/p6a.sh` | SIT row `k22-leader-admission`, 3 repetitions | fcstor005 | about 2 (from the proof) |
 | 6b | `scripts/evidence/gate101/p6b.sh` | SIT row `k22-snapshot-import-1gib` (four snapshots past a stopped member, with `EFS_RAFT_DBG`) | fcstor004 | 106 (measured on 73b3bbaf1ece, FAILED at teardown; see below) |
 | 6c | `scripts/evidence/gate101/p6c.sh` | frozen member cell K106, 30 runs | fcstor003 | 18 (measured on 73b3bbaf1ece, passed) |
@@ -109,7 +109,10 @@ for every part not repeated. A red at a cluster start, a port or a node id with 
   ao-readdir and soak start the fault server (by qualify's preflight line; no log says which step started which binary). One `BINARY` line each shows id and hooks.
 - Never both on one host: each takes the matrix's fixed ports, from 18940 (members), 18900 (private clusters) and
   19820 (soak). Other sessions keep off these on their hosts.
-- The soak step is the matrix's 15-minute rehearsal (`soak_hours` 0.25), not the 4-hour soak.
+- The soak step is the matrix's 15-minute rehearsal (`soak_hours` 0.25), not the 4-hour soak. It keeps its members and
+  mounts under `--out`, so `--out` is on the host's own store (it was on NFS) and the evidence is copied back after.
+- Each needs its host alone: beside any other `efsd` or `make` of this user the soak step is NOTRUN, and the part fails.
+  So not fstor007 while the shared test cluster is on it.
 
 ## Part 6b: result on 73b3bbaf1ece (FAILED at teardown)
 
