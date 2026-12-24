@@ -1074,14 +1074,15 @@ static int cmd_gc_status_mode(int argc, char **argv,int expiry_only)
         printf("reclaim_state=%s reclaim_accepted=%llu reclaim_deleted=%llu reclaim_checkpointed=%llu "
                "reclaim_retired=%llu reclaim_busy=%llu journal_records=%llu journal_segments=%llu "
                "journal_epoch=%016llx reclaim_pending_bytes=%llu reclaim_credited_bytes=%llu "
-               "phys_avail_bytes=%llu phys_refused=%llu reclaim_recovered=%llu\n",
+               "phys_avail_bytes=%llu phys_refused=%llu reclaim_recovered=%llu reclaim_undecided=%llu\n",
                c->fail_closed?(c->recovering?"fail_closed_recovering":"fail_closed"):"ok",
                (unsigned long long)c->accepted,(unsigned long long)c->deleted,
                (unsigned long long)c->checkpointed,(unsigned long long)c->retired,(unsigned long long)c->busy,
                (unsigned long long)c->journal_records,(unsigned long long)c->journal_segments,
                (unsigned long long)c->journal_epoch,(unsigned long long)c->pending_bytes,
                (unsigned long long)c->credited_bytes,(unsigned long long)c->phys_avail_bytes,
-               (unsigned long long)c->phys_refused,(unsigned long long)c->recovered);
+               (unsigned long long)c->phys_refused,(unsigned long long)c->recovered,
+               (unsigned long long)c->undecided);
     }
     {
         const char *names[] = {"checksum_read", "unlink", "dir_sync"};

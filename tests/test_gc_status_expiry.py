@@ -21,8 +21,8 @@ def exact(s,n):
 def accept_declaration(conn):
     """W133: efs-mgmt declares protocol 24 first; answer it as efsd does."""
     n=struct.unpack('>I',exact(conn,4))[0];hello=exact(conn,n)
-    assert n==25 and hello[0]==165 and hello[1:5]==b'EFSP' and struct.unpack('=IQQ',hello[5:])==(27,2,0),hello.hex()
-    reply=struct.pack('=iIQ',0,27,0)
+    assert n==25 and hello[0]==165 and hello[1:5]==b'EFSP' and struct.unpack('=IQQ',hello[5:])==(28,2,0),hello.hex()
+    reply=struct.pack('=iIQ',0,28,0)
     conn.sendall(struct.pack('>IB',len(reply)+1,166)+reply)
 
 
@@ -31,7 +31,7 @@ def probe(binary,command,version,payload_size=None,healthy=1,uncertain=0):
     io=struct.pack('=12Q',*([0]*12))
     expiry=struct.pack('=6I12Q2I',1,1,healthy,uncertain,1,1,
                        17,16384,2,3,4,5,1000,2000,64,0,3000,0,1,0)
-    reclaim=struct.pack('=12Q2IQ',*([0]*12),0,0,0)
+    reclaim=struct.pack('=12Q2I2Q',*([0]*12),0,0,0,0)
     trunc=struct.pack('=3Q',3,4,7)
     payload=base+io+expiry+reclaim+trunc
     if payload_size is not None:payload=payload[:payload_size]

@@ -76,8 +76,11 @@ int main(void){
  assert(o.ledger.segment_id==77&&o.ledger.segment_generation==3&&o.ledger.publication_group==2&&o.nodes[0]==5);
  /* Leader unreachable: another voter answers. Non-voters are never asked. */
  reset();fail[2]=1;assert(server_raft_host_pack_object(2,77,3,&o)==EFS_OK&&asked[2]==1&&asked[1]==1&&!asked[0]&&!asked[4]);
- /* NOT_FOUND only from a voter's own answer, after others refused. */
- reset();refuse[2]=refuse[1]=1;missing[3]=1;assert(server_raft_host_pack_object(2,77,3,&o)==EFS_ERR_NOT_FOUND);
+ /* K546: NOT_FOUND needs a majority of voters saying so; any voter that has the object wins. */
+ reset();refuse[2]=refuse[1]=1;missing[3]=1;assert(server_raft_host_pack_object(2,77,3,&o)==EFS_ERR_BUSY&&calls==3);
+ reset();refuse[2]=1;missing[3]=missing[1]=1;assert(server_raft_host_pack_object(2,77,3,&o)==EFS_ERR_NOT_FOUND);
+ reset();missing[2]=1;assert(server_raft_host_pack_object(2,77,3,&o)==EFS_OK);
+ reset();missing[2]=missing[1]=1;assert(server_raft_host_pack_object(2,77,3,&o)==EFS_OK&&asked[3]==1);
  /* Every failure mode ends in BUSY, never NOT_FOUND. */
  reset();fail[1]=fail[2]=fail[3]=1;assert(server_raft_host_pack_object(2,77,3,&o)==EFS_ERR_BUSY&&calls==3);
  reset();refuse[1]=refuse[2]=refuse[3]=1;assert(server_raft_host_pack_object(2,77,3,&o)==EFS_ERR_BUSY);
@@ -107,6 +110,14 @@ int main(void){
  reset();read_rc=EFS_ERR_UNSUPPORTED;
  assert(server_raft_host_pack_object(2,77,3,&o)==EFS_ERR_UNSUPPORTED && !calls);
  read_rc=0;remote_degraded=0;reset();
+ /* K546: a hosting voter's own absent is one answer of a majority, not proof. */
+ get_rc=EFS_ERR_NOT_FOUND;
+ reset();assert(server_raft_host_pack_object(2,77,3,&o)==EFS_OK&&calls==1);
+ reset();missing[2]=missing[3]=1;assert(server_raft_host_pack_object(2,77,3,&o)==EFS_ERR_NOT_FOUND&&calls==2);
+ reset();missing[2]=1;fail[3]=1;assert(server_raft_host_pack_object(2,77,3,&o)==EFS_ERR_NOT_FOUND);
+ reset();fail[2]=fail[3]=1;assert(server_raft_host_pack_object(2,77,3,&o)==EFS_ERR_BUSY);
+ reset();voters=0x2u;assert(server_raft_host_pack_object(2,77,3,&o)==EFS_ERR_NOT_FOUND&&!calls);voters=0xeu;
+ get_rc=0;reset();
  /* K37 local read: unmarked 0, the mark's mask, an unreadable mark BAD. */
  assert(server_raft_host_pack_state(2,77,3,&o,&dg)==EFS_OK&&dg==0);
  mark_rc=EFS_OK;mark_mask=2;assert(server_raft_host_pack_state(2,77,3,&o,&dg)==EFS_OK&&dg==2);

@@ -321,6 +321,10 @@ enum efs_msg_type {
      * Replicas of a group that applied the same index hold equal digests. */
     EFS_MSG_KV_DIGEST = 249,
     EFS_MSG_KV_DIGEST_REPLY = 250,
+    /* K546: does this voter's store hold the inode row, after its own
+     * ReadIndex? Request efs_msg_inode_row_read, reply ..._reply. */
+    EFS_MSG_INODE_ROWS_READ = 252,       /* 251 is D173's */
+    EFS_MSG_INODE_ROWS_READ_REPLY = 253,
 };
 #define EFS_KV_DIGEST_KINDS 64u
 #define EFS_KV_DIGEST_KEYS 48u
@@ -590,6 +594,14 @@ struct efs_msg_segment_put_reply { int32_t rc; };
  * EFS_PACK_OBJECT_MAX_BYTES (pack_mapping.h, asserted in raft_host.c). */
 #define EFS_PACK_OBJECT_READ_BYTES (128u + EFS_PACK_LEDGER_MAX_BYTES + EFS_HASH_SIZE)
 struct efs_msg_pack_object_read { uint32_t group, reserved; uint64_t id, generation; };
+/* rc: EFS_OK (the row is there), EFS_ERR_NOT_FOUND (absent after the
+ * ReadIndex, no pending intent), anything else is no answer. */
+#define EFS_INODE_ROWS_MAX 1024u
+#define EFS_INODE_ROW_ABSENT 0u
+#define EFS_INODE_ROW_PRESENT 1u
+#define EFS_INODE_ROW_UNKNOWN 2u
+struct efs_msg_inode_rows_read { uint32_t group, count; uint64_t ino[EFS_INODE_ROWS_MAX]; };
+struct efs_msg_inode_rows_read_reply { int32_t rc; uint32_t group, count; uint8_t row[EFS_INODE_ROWS_MAX]; };
 /* rc: EFS_OK (object[0..len) is the encoded object), EFS_ERR_NOT_FOUND
  * (absent after the ReadIndex: proven gone), anything else refuses. */
 /* degraded (K37): the segment's degraded-mark mask at the same read
@@ -636,6 +648,7 @@ struct efs_reclaim_status {
     uint64_t pending_bytes, credited_bytes, phys_avail_bytes, phys_refused;
     uint32_t fail_closed, recovering;
     uint64_t recovered;
+    uint64_t undecided; /* K546: dirs/segments a rebuild could not judge; kept and asked again */
 };
 /* Process-local observations, reset on restart. Namespace bytes are logical
  * metadata bytes observed at deletion, never physical reclaimed bytes. */
