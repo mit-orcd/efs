@@ -135,4 +135,6 @@ form. Where this section differs from the text above, this section holds.
 - Cost of a wrong "alive" in `recovery.c` (by source): the barrier history is voided, once a boot, and a rebuild
   mark is proposed. The apply refuses it if the chunk row is gone; if the row is not yet swept the mark is written and
   the rebuild pass retires it once the object is gone. Neither step loops.
-
+- `test_gc_status_expiry` was red from this change, not before it: the status reply gained `undecided` and the test
+  sent the old layout. The sentence above that calls it the same on `c658094ed3` compared two commits that both had
+  the change. It passes now.
