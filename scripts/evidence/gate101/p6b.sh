@@ -1,6 +1,18 @@
 #!/bin/bash
-# Part 6b of the 1.0.1 gate: SIT row k22-snapshot-import-1gib (1 GiB, 1 rep), the second SIT row. Host fcstor004 (ORCD). Estimate unmeasured.
+# Part 6b of the 1.0.1 gate: SIT row k22-snapshot-import-1gib (1 GiB, 1 rep), the second SIT row. Host fcstor004 (ORCD).
+# Minutes: UNMEASURED: the 1 GiB row is hours of load (its own script says so); the only timed snapshot import on record is
+# 249.6 s (build 58b87f0ed, size not stated in its page). Progress: $D/progress.txt gets one line per minute while the row
+# runs (time, n1.log bytes, last applied create index on the first member's log), and $D/sit2 shows the step lines.
 . "$(dirname "$0")/common.sh"
+hb() {
+    while sleep 60; do
+        local n s idx
+        n=$(find "$STORE" -maxdepth 3 -name 'n1.log' 2>/dev/null | head -1)
+        s=$(stat -c %s "$n" 2>/dev/null)
+        idx=$(tail -c 4000 "$n" 2>/dev/null | grep -o 'applied create index=[0-9]*' | tail -1)
+        echo "$(date +%H:%M:%S) n1.log=${s:-none} bytes ${idx:-no applied line yet}" >> $D/progress.txt
+    done
+}
 body() {
     gate_faults
     make -j16 EFS_FAULTS=1 -C "$T" efs-fuse efs-mgmt efs-bench tests/faults/efsd tests/faults/fullwait-client > $D/faults-build.log 2>&1 || return 1
@@ -8,7 +20,12 @@ body() {
     if [ "$SMALL" = 1 ]; then head -1 "$cmds" > $D/row.cmds; else cut -f1-3 "$cmds" > $D/row.cmds; fi
     local rc=0
     grep -v '^k22-leader' $D/row.cmds > $D/row2.cmds
+    export PYTHONUNBUFFERED=1
+    hb & local hbpid=$!
+    echo "$(date +%H:%M:%S) step: start k22-snapshot-import-1gib" | tee -a $D/progress.txt
     bash "$T/scripts/evidence/x6/run_cmds.sh" "$T" "$FAULTS" "$D/sit2" si tcp "$D/row2.cmds" || rc=$?
+    kill $hbpid 2>/dev/null; wait $hbpid 2>/dev/null
+    echo "$(date +%H:%M:%S) step: end k22-snapshot-import-1gib rc=$rc" | tee -a $D/progress.txt
     return $rc
 }
 gate_main p6b fcstor004 cluster 0 "1.0.1 gate part 6b: SIT row k22-snapshot-import-1gib (1 GiB)" body "$@"
