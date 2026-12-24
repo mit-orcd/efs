@@ -10,6 +10,8 @@ body() {
     make -j16 all $(sed -n 's/^TEST_SPECIAL_BINS = //p' Makefile) > $D/build.log 2>&1 || return 1
     gate_faults || return 1
     make -j16 -C "$FAULTS" fault-gate-bins > $D/faults-build.log 2>&1 || return 1
+    # the clean removed the special test helpers fault-gate-bins does not build (RH, RN need one)
+    make -j16 -C "$FAULTS" EFS_FAULTS=1 $(sed -n 's/^TEST_SPECIAL_BINS = //p' Makefile) >> $D/faults-build.log 2>&1 || return 1
     gate_hooks faults $FAULTS/efs-fuse $FAULTS/efsd $FAULTS/tests/faults/efsd || return 1
     # the plain arms (K106, K111) start this client and daemon; K106's tests/faults/efsd is a fault binary by design
     gate_hooks plain $T/efs-fuse $T/efsd && gate_hooks faults $T/tests/faults/efsd || return 1
