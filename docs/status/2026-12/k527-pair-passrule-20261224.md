@@ -8,7 +8,7 @@ claude/k527-step1 `733bce2c66` merged; one test file conflicted, src merged with
 
 First the calibration (`--cal`): devel, the fill only. If part 0's stream does not pass half in 90 s, stop: NOTRUN.
 Then 12 rounds, one try per round and arm, new mounts each time, the arm order rotating (36 tries, about an hour).
-On mount a a writer rewrites [8192, 1 MiB) without a pause and a reader reads the file (the shape of the load that
+On mount a a writer rewrites [0, 4096) and [8192, 1 MiB) without a pause and a reader reads the file (the shape of the load that
 filled: devel 3,200 to 4,100 in the kept k531-mib3 logs, the bound at most 2,050, its writer at offset 0). Once part
 0's stream is over half full (2,048 of 4,096) the next REPORT of the file is held at the member and A writes X at
 [4096, 8192) once; B writes Z over X and fsync()s; the hold is released 2 s later.
@@ -28,6 +28,12 @@ Pass rule:
    its work.
 4. A wrong read on devel is K527 (or K501) without the bound; it is counted, and does not by itself fail the others.
 5. No wrong read in any arm says "not seen in N tries in the state", not that the window is closed.
+
+## Calibration 1 (Dec 24, fcstor004/012): stopped, writer changed
+
+With the writer at [8192, 1 MiB) only, part 0's stream held 1 ticket while parts 1 to 7 passed half (peak 2,081): part
+0's dirty bytes were one run, which goes as a span and takes no ticket. The writer now also rewrites [0, 4096), so part
+0 has two runs and goes as a full image. X's range is still written by nothing but X and B. No verdict rule changed.
 
 ## fable's additions (accepted Dec 24, before the run)
 

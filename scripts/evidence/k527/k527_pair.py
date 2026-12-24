@@ -5,7 +5,7 @@ usage: k527_pair.py [--cal] SEED ROUNDS OUT ARMS MEMLOGS
   ARMS     directory with <arm>/efs-fuse for arm in devel, bound, step1 (each with k527/peak.py's prints)
   MEMLOGS  the three members' logs (tests/faults/efsd with EFS_FAULT_REPORT_PAUSE_FILE=OUT/pause), on a shared path
 One try per round and arm, new mounts each try, arms in turn (the order rotates). Mount a and b on this host, mount c
-(devel) only reads. On a, a writer rewrites [8192, 1 MiB) without a pause and a reader reads the whole file. Once the
+(devel) only reads. On a, a writer rewrites [0, 4096) and [8192, 1 MiB) without a pause and a reader reads the whole file. Once the
 ticket stream of part 0 is over half full, the next REPORT of the file is held at the member and A writes X at
 [4096, 8192) once. With the REPORT held and the stream over half full again the try is "in the state": B writes Z over
 X and fsync()s, the hold is released 2 s later, and c must read Z, then and after A's fsync() and close().
@@ -91,6 +91,8 @@ def one(r, arm, seed, out, arms, memlogs, cal=False):
             while not stop.is_set():
                 n += 1
                 try:
+                    # two dirty runs in part 0, so it goes as a full image with a ticket: one run goes as a span
+                    os.pwrite(fa, (b'%08d' % (n % 10 ** 8)) * (N // 8), 0)
                     os.pwrite(fa, (b'%08d' % (n % 10 ** 8)) * ((SIZE - 2 * N) // 8), 2 * N)
                 except OSError as e:
                     errs.append(e.errno)
