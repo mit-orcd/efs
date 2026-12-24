@@ -1,10 +1,12 @@
 # 1.0.1 gate part 7: commands, floors, hosts
 
 Dec 24, 2026. **A proposal for fable and the tech lead; `p7.sh` is not changed yet and nothing was run.** Read on devel
-`facdf1e063`. This table becomes `scripts/evidence/gate101/part7-rows.tsv`; `p7.sh` will run exactly what a line says. Each floor will be written there as a pattern and a minimum count.
+`bd67aee4f6`. Second form, with their orders folded in. Every trial names its devel commit; a part changed after its
+trial is tried again. The wording for the notes is [beside this page](gate101-notes-wording-20261224.md). This table becomes `scripts/evidence/gate101/part7-rows.tsv`; `p7.sh` will run exactly what a line says. Each floor will be written there as a pattern and a minimum count.
 
 A line passes only when the cell's own count reaches the floor **and** nothing failed. Exit 0 alone does not pass. A line
-whose count is below the floor is NOTRUN, and one NOTRUN means part 7 does not pass.
+whose count is below the floor is NOTRUN with its reason, and part 7 does not pass while one stands. A cell that cannot
+reach its state within the floor on these hosts is decided row by row, as it comes up; the notes then say "small test".
 
 ## Must land first
 
@@ -13,6 +15,8 @@ whose count is below the floor is NOTRUN, and one NOTRUN means part 7 does not p
 | `claude/k473-on-join` `63a6e99879` | `scripts/evidence/k473/k473_load.c` | K485, K482: the loader `mounted_loops.py` calls; no k473 file is on devel |
 | `claude/k475-live-cell` `2a70ad3a6e` | `tests/live/k475_silent_live.py` | K475: devel's copy stops at its emptied-server arm |
 | `claude/fix-k454` `84b459f06a` | `scripts/evidence/k454/create_rate.py` | K503: the create rate |
+
+| `claude/k33-growth-join-down` `0903a48109` | `tests/test_k33_growth.py` | K498: it leans on `test-slow` (k33_growth, seed_loss, interrupt, autoid) in part 1 |
 
 K387's `gate.sh` and K484's test are already on devel.
 
@@ -53,6 +57,7 @@ The freeze page's host plan runs parts 7 and 9 after the first parts are done, s
 | K497 mkdir | `python3 -u scripts/evidence/k497/mkdir_cell.py`, plain | 6 "mkdir n: ok" lines. Pass: "K497 mkdir cell PASS" | 3 |
 | K387 | group K387C's command: `make -j16 all tests/faults/efsd && sh scripts/evidence/k387/gate.sh {D}/k387`, copy (it rebuilds in place) | "reached, twelve: N" with N > 0 and "reached, restart: n of 12" with n > 0. Pass: "K387 gate: PASS" | 6 |
 | K484 | `python3 tests/test_k484_mount_full.py`, plain | 6 case lines. Pass: "0 of 6 cases failed" (without FUSE it exits 0) | 2 |
+| K398 | group K398C: `python3 tests/test_k398_reformat.py`, plain | the line "K398: a re-formatted cluster shows nothing to a mount left up" is reached. Pass: "VERDICT K398C PASS" (NOTRUN exits 3) | 2 |
 
 ### p7d: fcstor006, about 30 min
 
@@ -60,29 +65,68 @@ The freeze page's host plan runs parts 7 and 9 after the first parts are done, s
 |---|---|---|---|
 | K475 | `python3 tests/live/k475_silent_live.py`, plain (idle arm 600 s) | 12 arms printed. Pass: "K475 live: 12/12 arms passed" | 15 |
 | K470 | `python3 scripts/evidence/k470/busy_patch.py`, then `make -j16 all tests/faults/efsd` and `python3 scripts/evidence/k470/mounted_busy.py`, copy | the two `open()` calls under BUSY answer and "lines: 1 plain, 1 create". Pass: "K470 mounted: PASS" | 3 |
-| K520 unlock | `python3 -u scripts/evidence/k520/stuck.py wait`, three runs, plain. **This replaces `waiters.py`, which the tech lead named:** its holder is on mount `h`; the red was a holder on `w` with 16 waiting on `w`, which `stuck.py` does | 3 of 3 print an `unlock` line with 16 waiters up. Pass: `"unlock": "done 0"` three times and a waiter takes the lock | 3 |
+| K520 (as listed) | `python3 -u scripts/evidence/k520/waiters.py --rounds 3`, plain | 42 summary rows. Pass: 15 and 16 waiters all granted in every round. 17 and more are still refused (1.2), so those rows do not decide | 8 |
+| K520 unlock, added | `python3 -u scripts/evidence/k520/stuck.py wait`, three runs, plain. **Added beside `waiters.py`, which cannot show the unlock:** its holder is on mount `h`; the red was a holder on `w` with 16 waiting on `w`, which `stuck.py` does | 3 of 3 print an `unlock` line with 16 waiters up. Pass: `"unlock": "done 0"` three times and a waiter takes the lock | 3 |
 | K249 | `python3 tests/test_k249_close_slot_put.py`, fault | each of close and fsync: at least 2 of 3 iterations reached. Pass: "slot flush: PASS" | 2 |
 | K252 | `python3 tests/test_k252_mounted.py`, fault | 8 case lines. Pass: "K252 mounted: PASS" | 3 |
 | K474 | `python3 -u tests/test_k474_base_lost.py`, plain | every arm prints "N of M rounds lost" with M > 0. Pass: 0 of M, "K474 mounted PASS" | 1 |
-| K491 | `python3 tests/test_k491_discard_gap.py && python3 tests/test_k403_discard_unit.py`, plain | "of 10 cases". Pass: "0 of 10 cases drop a write() that returned" | 1 |
-| K511 | `python3 tests/test_k485_unreported_base.py && python3 tests/test_k38_stale_span_replay.py`, plain | both print PASS lines. Pass: both exit 0 | 1 |
-| K494, K498 | `python3 tests/test_k494_empty_roots.py && python3 tests/test_k498_init_once.py`, plain | K494's PASS line; K498 without NOTRUN | 2 |
-| K514, K502 | `python3 tests/test_k500_stuck_whole.py && python3 tests/test_k122_report_loop.py && python3 tests/test_node_waiter_cut.py full_flush`, plain | each prints its result. Pass: three exit 0 | 1 |
 
-### K508: efs4, its own line (p7e), from the Mac
+### K508: efs4, its own line (p7e), from the Mac. Waits for the VM
+
+Until Mike starts efs4 the line reads "waits for the VM", never a silent NOTRUN, and part 7 does not pass.
 
 `K508_ROOM=stop K508_AFTER=0 python3 scripts/evidence/k508/plain_full_disk.py . {D} 192.168.2.17 0.3 0.3 0.3 1 1 1 2 2 5 5`,
 then `K508_ROOM=delete` with a new `{D}`. Floor: reached above 0 in each form. Pass: `wrong=0`; exit 77 is NOTRUN.
 About 6 min. efs4 is not reached through the ORCD helper, so `p7e` is its own script run from the Mac, like `p8.sh`.
 
+## Rows where units and cluster tests are enough (tech lead): no part 7 line
+
+Part 1 runs each on the release head. Parts 2 and 3 run their whole lists, so every entry that reads a touched file runs.
+
+| Row | Part 1 runs | Own entry in parts 2 and 3 |
+|---|---|---|
+| K491 | `test_k491_discard_gap.py`, `test_k403_discard_unit.py` | none |
+| K494 | `test_k494_empty_roots.py` | none; no entry reads `member_store.c` or `storage_roots.c` |
+| K498 | `test_k498_init_once.py`, `test_k498_unformed_inbox.py`, and `test-slow`'s k33_growth, seed_loss, interrupt, autoid | none |
+| K502 | `test_node_waiter_cut.py` | `waiter_cut_*`, with `full_flush` |
+| K511 | `test_k485_unreported_base.py`, `test_k38_stale_span_replay.py` | none |
+| K514 | `test_k500_stuck_whole.py`, `test_k122_report_loop.py` | `test_k122_report_loop.py` |
+
+## The "promised, run by no part" lines, one answer each
+
+A withdrawal is a proposal to fable and the tech lead, not decided.
+
+| Line | Answer |
+|---|---|
+| K108, K113 | part 6b (`test_k22_snapshot_import.py`) |
+| K108's other owed items | **withdraw** for 1.0.1: no cell exists for them, and the row is VERIFIED |
+| K249, K252 with the fault build | p7d |
+| K387, group K387C (a real command) | p7c |
+| K398, group K398C (a real command) | p7c |
+| K399, group K399C (**a placeholder that exits 1**) | **withdraw** the group: it runs nothing; `test_follower_bound.py` in part 1 is the test |
+| K399, the mounted face | **withdraw** for 1.0.1: no hook cuts a member off from its followers, so no cell can be written |
+| K465 with K518 | p7b |
+| K470 | p7d |
+| K473, K531 (not landed) | a line when it lands; none until then |
+| K475, take-over | part 9, when its script lands after its trial |
+| K475, live cell | p7d |
+| K482, K485 | p7c |
+| K484 | p7c |
+| K488, the frozen-member cell | p7c |
+| K488, time of one `stat()` beside 1.0 | **withdraw** for 1.0.1: no script measures it, and the notes promise no time |
+| K497, K501 | p7c |
+| K500 | p7b |
+| K503, rate, compaction, memory | p7a; snapshot test in parts 1 and 6b |
+| K508 | p7e: **waits for the VM** (efs4, which Mike starts) |
+| K520 | p7d |
+
+Parts 8 and 8b (the stale `gate.sh`, the status lines, the old server's address) are with `local_a5dcbd9c`; part 9's
+script with `local_78b6f7e6`; the upgrade over RDMA is the tech lead's question to Mike.
+
 ### Not in the table
 
 - K473 comes in when it lands. K531 and K527 wait on Mike. K489 went to 1.2. `check_rows.py` stops on an OPEN line, so
   none of these has one.
-- **K108, K113:** K106's and K109's groups do not cover them; neither imports a snapshot. Part 6b does:
-  `test_k22_snapshot_import.py` is K113's reproducer and asserts K108's memory bound. No line of their own. K108's other
-  owed items (four-hour stall at production size, a kill before the snapshot record, the audit of writers) have no cell
-  anywhere.
 
 ## Changes outside part 7
 
